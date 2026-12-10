@@ -14,88 +14,88 @@
 #include <atomic>
 #include <format>
 
+/// <summary>The opening of an x64 function with a frame, `mov [rsp+8], rbx`. Decrypted game code is full of
+/// them and ciphertext has them only by chance, which is what tells the two apart.</summary>
+static constexpr uint8_t Prologue[] = { 0x48, 0x89, 0x5C, 0x24 };
+// Counted over all the samples. The packed image has a few by chance or left in the clear (2.4.2's four windows
+// hold 17 before the stub runs, 2.5's 16), a decrypted one hundreds (2.5's 362, with one window in its thunks).
+static constexpr int PrologueThreshold = 64;
+static constexpr size_t SampleSize = 0x10000;
+static constexpr int SampleCount = 4;
+
+/// <summary>
+/// The entry point is a wrapper the packer put there: `sub rsp,28 / call stub / add rsp,28 / jmp CRT`. The stub
+/// decrypts the half after its own call last of all, so these bytes turning up is the handover itself, and a
+/// more exact signal than the image merely looking mostly decrypted.
+/// </summary>
+static constexpr uint8_t Handover[] = { 0x48, 0x83, 0xC4, 0x28, 0xE9 };
+static constexpr size_t HandoverOffset = 9;
+
+static constexpr DWORD TimeoutMs = 60000;
+static constexpr DWORD CheckTimeoutMs = 300000;
+static constexpr DWORD PollMs = 2;
+// How long to let a 3.5+ menu tick before patching, so the packer's recheck runs on clean code while Core still
+// patches as early as it can: measured on 3.5.1, 1s still died (and left a null call at frame 1) and 3s was clean
+// over repeated runs, so 4s keeps a margin. Hooks then land while the menu is still on its login flow.
+static constexpr DWORD TickSettleMs = 4000;
+
+// 3.5 (CL-4000805) is the first build whose packer rechecks the code on the first tick after the menu map loads; up
+// to 3.3 (CL-3942182) it only checks once as the load ends, so those patch at UEngine::Init / the engine coming up
+// as they always have. The extra ticking wait is only for this changelist on, where frame-0 patches crash.
+static constexpr uint32_t FirstRecheckChangelist = 4000805;
+
+// 10.00 (CL-7704164 booted; CL-7658179 has the same four guards in its IDB, two of them on GMalloc +0x61E4F18) is
+// the first whose server dies of an unset guard key: CL-7704164's guard at exe+0x6D26729 adds key +0x12861BA xor
+// reference +0xFBBE4A to GMalloc +0x61DBE18. The stub leaves the key 0x2360A7C6 against 0x91DD4472, and the check
+// that copies the reference in (exe+0x6FA2FF0, after its hash compare at +0x6C7BE40) never ran in a -nullrhi server:
+// not in the ticks held before UEngine::Start, nor after it, with or without Core's patches. The other three keys
+// are set by then (one by the stub, two by checks before Start). 9.41 has four such guards and boots without this.
+static constexpr uint32_t FirstUnsetGuardKeyChangelist = 7658179;
+
+// Set from FCoreDelegates::OnFEngineLoopInitComplete's broadcast, on the game thread (WaitForCodeCheck).
+static HANDLE GEngineLoopInitComplete = nullptr;
+
+static void OnEngineLoopInitComplete()
+{
+    SetEvent(GEngineLoopInitComplete);
+}
+
+// A server holds UEngine::Start (RunBeforeEngineStart), so FEngineLoop::Init broadcasts OnFEngineLoopInitComplete
+// as soon as the standalone world is up, before the redirect can bind to it (#835: 11.00's redirect waited forever).
+// The server's Core sets this, named per process, when it patches the code and runs the held Start: past the check.
+static HANDLE EngineStartedEvent()
+{
+    return CreateEventW(nullptr, TRUE, FALSE, std::format(L"Local\\CoreV2.UEngine.Start.{}", GetCurrentProcessId()).c_str());
+}
+
+// The build's changelist from its version string in .rdata ("++Fortnite+Release-3.5-CL-4000805"); 0 when missing.
+
+static uint32_t BuildChangelist()
+{
+    static const uint32_t Changelist = []
+    {
+        // The first copy names the build ("++Fortnite+Release-4.5-CL-4166199") up to 4.5; 5.0 has the bare branch
+        // name ("++Fortnite+Release-5.0") first, so the first copy with a changelist counts.
+        static constexpr wchar_t Prefix[] = L"++Fortnite+";
+        for (uintptr_t Found = Finder::FindReadOnly(Prefix, sizeof(Prefix) - sizeof(wchar_t)); Found; Found = Finder::FindReadOnlyAfter(Prefix, sizeof(Prefix) - sizeof(wchar_t), Found))
+        {
+            std::wstring Version;
+            for (const wchar_t* Char = reinterpret_cast<const wchar_t*>(Found); Version.size() < 128 && Finder::IsReadable(Char, sizeof(wchar_t)) && *Char; ++Char)
+            {
+                Version.push_back(*Char);
+            }
+            const size_t At = Version.find(L"-CL-");
+            if (At != std::wstring::npos)
+            {
+                return static_cast<uint32_t>(std::wcstoul(Version.c_str() + At + 4, nullptr, 10));
+            }
+        }
+        return 0u;
+    }();
+    return Changelist;
+}
 namespace
 {
-    /// <summary>The opening of an x64 function with a frame, `mov [rsp+8], rbx`. Decrypted game code is full of
-    /// them and ciphertext has them only by chance, which is what tells the two apart.</summary>
-    constexpr uint8_t Prologue[] = { 0x48, 0x89, 0x5C, 0x24 };
-    // Counted over all the samples. The packed image has a few by chance or left in the clear (2.4.2's four windows
-    // hold 17 before the stub runs, 2.5's 16), a decrypted one hundreds (2.5's 362, with one window in its thunks).
-    constexpr int PrologueThreshold = 64;
-    constexpr size_t SampleSize = 0x10000;
-    constexpr int SampleCount = 4;
-
-    /// <summary>
-    /// The entry point is a wrapper the packer put there: `sub rsp,28 / call stub / add rsp,28 / jmp CRT`. The stub
-    /// decrypts the half after its own call last of all, so these bytes turning up is the handover itself, and a
-    /// more exact signal than the image merely looking mostly decrypted.
-    /// </summary>
-    constexpr uint8_t Handover[] = { 0x48, 0x83, 0xC4, 0x28, 0xE9 };
-    constexpr size_t HandoverOffset = 9;
-
-    constexpr DWORD TimeoutMs = 60000;
-    constexpr DWORD CheckTimeoutMs = 300000;
-    constexpr DWORD PollMs = 2;
-    // How long to let a 3.5+ menu tick before patching, so the packer's recheck runs on clean code while Core still
-    // patches as early as it can: measured on 3.5.1, 1s still died (and left a null call at frame 1) and 3s was clean
-    // over repeated runs, so 4s keeps a margin. Hooks then land while the menu is still on its login flow.
-    constexpr DWORD TickSettleMs = 4000;
-
-    // 3.5 (CL-4000805) is the first build whose packer rechecks the code on the first tick after the menu map loads; up
-    // to 3.3 (CL-3942182) it only checks once as the load ends, so those patch at UEngine::Init / the engine coming up
-    // as they always have. The extra ticking wait is only for this changelist on, where frame-0 patches crash.
-    constexpr uint32_t FirstRecheckChangelist = 4000805;
-
-    // 10.00 (CL-7704164 booted; CL-7658179 has the same four guards in its IDB, two of them on GMalloc +0x61E4F18) is
-    // the first whose server dies of an unset guard key: CL-7704164's guard at exe+0x6D26729 adds key +0x12861BA xor
-    // reference +0xFBBE4A to GMalloc +0x61DBE18. The stub leaves the key 0x2360A7C6 against 0x91DD4472, and the check
-    // that copies the reference in (exe+0x6FA2FF0, after its hash compare at +0x6C7BE40) never ran in a -nullrhi server:
-    // not in the ticks held before UEngine::Start, nor after it, with or without Core's patches. The other three keys
-    // are set by then (one by the stub, two by checks before Start). 9.41 has four such guards and boots without this.
-    constexpr uint32_t FirstUnsetGuardKeyChangelist = 7658179;
-
-    // Set from FCoreDelegates::OnFEngineLoopInitComplete's broadcast, on the game thread (WaitForCodeCheck).
-    HANDLE GEngineLoopInitComplete = nullptr;
-
-    void OnEngineLoopInitComplete()
-    {
-        SetEvent(GEngineLoopInitComplete);
-    }
-
-    // A server holds UEngine::Start (RunBeforeEngineStart), so FEngineLoop::Init broadcasts OnFEngineLoopInitComplete
-    // as soon as the standalone world is up, before the redirect can bind to it (#835: 11.00's redirect waited forever).
-    // The server's Core sets this, named per process, when it patches the code and runs the held Start: past the check.
-    HANDLE EngineStartedEvent()
-    {
-        return CreateEventW(nullptr, TRUE, FALSE, std::format(L"Local\\CoreV2.UEngine.Start.{}", GetCurrentProcessId()).c_str());
-    }
-
-    // The build's changelist from its version string in .rdata ("++Fortnite+Release-3.5-CL-4000805"); 0 when missing.
-
-    uint32_t BuildChangelist()
-    {
-        static const uint32_t Changelist = []
-        {
-            // The first copy names the build ("++Fortnite+Release-4.5-CL-4166199") up to 4.5; 5.0 has the bare branch
-            // name ("++Fortnite+Release-5.0") first, so the first copy with a changelist counts.
-            static constexpr wchar_t Prefix[] = L"++Fortnite+";
-            for (uintptr_t Found = Finder::FindReadOnly(Prefix, sizeof(Prefix) - sizeof(wchar_t)); Found; Found = Finder::FindReadOnlyAfter(Prefix, sizeof(Prefix) - sizeof(wchar_t), Found))
-            {
-                std::wstring Version;
-                for (const wchar_t* Char = reinterpret_cast<const wchar_t*>(Found); Version.size() < 128 && Finder::IsReadable(Char, sizeof(wchar_t)) && *Char; ++Char)
-                {
-                    Version.push_back(*Char);
-                }
-                const size_t At = Version.find(L"-CL-");
-                if (At != std::wstring::npos)
-                {
-                    return static_cast<uint32_t>(std::wcstoul(Version.c_str() + At + 4, nullptr, 10));
-                }
-            }
-            return 0u;
-        }();
-        return Changelist;
-    }
 
     struct FImage
     {
@@ -105,114 +105,114 @@ namespace
         size_t TextSize = 0;
         int TextSections = 0;
     };
+}
 
-    FImage Describe()
+static FImage Describe()
+{
+    FImage Image;
+    const auto* Base = reinterpret_cast<const uint8_t*>(GetModuleHandleW(nullptr));
+    if (!Base)
     {
-        FImage Image;
-        const auto* Base = reinterpret_cast<const uint8_t*>(GetModuleHandleW(nullptr));
-        if (!Base)
-        {
-            return Image;
-        }
-
-        const auto* DosHeader = reinterpret_cast<const IMAGE_DOS_HEADER*>(Base);
-        if (DosHeader->e_magic != IMAGE_DOS_SIGNATURE)
-        {
-            return Image;
-        }
-
-        const auto* NtHeaders = reinterpret_cast<const IMAGE_NT_HEADERS64*>(Base + DosHeader->e_lfanew);
-        if (NtHeaders->Signature != IMAGE_NT_SIGNATURE)
-        {
-            return Image;
-        }
-
-        Image.Base = Base;
-        Image.EntryPoint = Base + NtHeaders->OptionalHeader.AddressOfEntryPoint;
-
-        const auto* Section = IMAGE_FIRST_SECTION(NtHeaders);
-        for (WORD Index = 0; Index < NtHeaders->FileHeader.NumberOfSections; ++Index, ++Section)
-        {
-            if (memcmp(Section->Name, ".text", 6) != 0)
-            {
-                continue;
-            }
-
-            // Only the first .text holds the game; the second is the stub's own.
-            if (++Image.TextSections == 1)
-            {
-                Image.Text = Base + Section->VirtualAddress;
-                Image.TextSize = Section->SizeOfRawData;
-            }
-        }
         return Image;
     }
 
-    bool LooksDecrypted(const FImage& Image)
+    const auto* DosHeader = reinterpret_cast<const IMAGE_DOS_HEADER*>(Base);
+    if (DosHeader->e_magic != IMAGE_DOS_SIGNATURE)
     {
-        if (!Image.Text || Image.TextSize < sizeof(Prologue))
+        return Image;
+    }
+
+    const auto* NtHeaders = reinterpret_cast<const IMAGE_NT_HEADERS64*>(Base + DosHeader->e_lfanew);
+    if (NtHeaders->Signature != IMAGE_NT_SIGNATURE)
+    {
+        return Image;
+    }
+
+    Image.Base = Base;
+    Image.EntryPoint = Base + NtHeaders->OptionalHeader.AddressOfEntryPoint;
+
+    const auto* Section = IMAGE_FIRST_SECTION(NtHeaders);
+    for (WORD Index = 0; Index < NtHeaders->FileHeader.NumberOfSections; ++Index, ++Section)
+    {
+        if (memcmp(Section->Name, ".text", 6) != 0)
         {
-            return false;
+            continue;
         }
 
-        // Spread the samples over .text, counting across all of them. Its first pages are reached before the rest and
-        // a sample there would say "decrypted" early, and a single one further in is not enough either: a stretch of
-        // the generated registration thunks that 2.5 has at .text+0x100000, where the one sample used to go, is all
-        // `mov r9d, hash / lea rdx, name / lea rcx, slot / jmp` and holds no prologue at all.
-        const size_t Length = Image.TextSize < SampleSize ? Image.TextSize : SampleSize;
-        const size_t Room = Image.TextSize - Length;
-
-        int Count = 0;
-        for (int Sample = 1; Sample <= SampleCount; ++Sample)
+        // Only the first .text holds the game; the second is the stub's own.
+        if (++Image.TextSections == 1)
         {
-            const uint8_t* Bytes = Image.Text + Room * Sample / (SampleCount + 1);
-            for (size_t At = 0; At + sizeof(Prologue) <= Length; ++At)
-            {
-                if (memcmp(Bytes + At, Prologue, sizeof(Prologue)) == 0 && ++Count >= PrologueThreshold)
-                {
-                    return true;
-                }
-            }
+            Image.Text = Base + Section->VirtualAddress;
+            Image.TextSize = Section->SizeOfRawData;
         }
+    }
+    return Image;
+}
+
+static bool LooksDecrypted(const FImage& Image)
+{
+    if (!Image.Text || Image.TextSize < sizeof(Prologue))
+    {
         return false;
     }
 
-    bool HandedOver(const FImage& Image)
+    // Spread the samples over .text, counting across all of them. Its first pages are reached before the rest and
+    // a sample there would say "decrypted" early, and a single one further in is not enough either: a stretch of
+    // the generated registration thunks that 2.5 has at .text+0x100000, where the one sample used to go, is all
+    // `mov r9d, hash / lea rdx, name / lea rcx, slot / jmp` and holds no prologue at all.
+    const size_t Length = Image.TextSize < SampleSize ? Image.TextSize : SampleSize;
+    const size_t Room = Image.TextSize - Length;
+
+    int Count = 0;
+    for (int Sample = 1; Sample <= SampleCount; ++Sample)
     {
-        return Image.EntryPoint
-            && memcmp(Image.EntryPoint + HandoverOffset, Handover, sizeof(Handover)) == 0;
-    }
-
-    void (*GStart)() = nullptr;
-
-    DWORD WINAPI Watch(LPVOID)
-    {
-        const FImage Image = Describe();
-        const DWORD Deadline = GetTickCount() + TimeoutMs;
-
-        while (!HandedOver(Image) || !LooksDecrypted(Image))
+        const uint8_t* Bytes = Image.Text + Room * Sample / (SampleCount + 1);
+        for (size_t At = 0; At + sizeof(Prologue) <= Length; ++At)
         {
-            if (GetTickCount() > Deadline)
+            if (memcmp(Bytes + At, Prologue, sizeof(Prologue)) == 0 && ++Count >= PrologueThreshold)
             {
-                Log::Error(L"Packed exe: the stub did not hand over within {}s, starting anyway", TimeoutMs / 1000);
-                break;
+                return true;
             }
-            Sleep(PollMs);
         }
-
-        // Deliberately not holding the main thread still while Core starts. The handover means the stub has
-        // finished, so what runs next is the CRT's own start-up, and everything Core hooks belongs to the engine
-        // and is not reached until engine init. Suspending a thread that may hold the heap or loader lock while
-        // Core allocates and patches is a real deadlock, and buys very little.
-        Log::Info(L"Packed exe: the stub has handed over, starting Core");
-        GStart();
-        return 0;
     }
+    return false;
 }
 
+static bool HandedOver(const FImage& Image)
+{
+    return Image.EntryPoint
+        && memcmp(Image.EntryPoint + HandoverOffset, Handover, sizeof(Handover)) == 0;
+}
+
+static void (*GStart)() = nullptr;
+
+static DWORD WINAPI Watch(LPVOID)
+{
+    const FImage Image = Describe();
+    const DWORD Deadline = GetTickCount() + TimeoutMs;
+
+    while (!HandedOver(Image) || !LooksDecrypted(Image))
+    {
+        if (GetTickCount() > Deadline)
+        {
+            Log::Error(L"Packed exe: the stub did not hand over within {}s, starting anyway", TimeoutMs / 1000);
+            break;
+        }
+        Sleep(PollMs);
+    }
+
+    // Deliberately not holding the main thread still while Core starts. The handover means the stub has
+    // finished, so what runs next is the CRT's own start-up, and everything Core hooks belongs to the engine
+    // and is not reached until engine init. Suspending a thread that may hold the heap or loader lock while
+    // Core allocates and patches is a real deadlock, and buys very little.
+    Log::Info(L"Packed exe: the stub has handed over, starting Core");
+    GStart();
+    return 0;
+}
+
+static constexpr DWORD EngineTimeoutMs = 300000;
 namespace
 {
-    constexpr DWORD EngineTimeoutMs = 300000;
 
     using FEngineInit = void (*)(void* Engine, void* EngineLoop);
 
@@ -223,131 +223,132 @@ namespace
         void** VTable = nullptr;
         FEngineInit Original = nullptr;
     };
-    constexpr int32_t MaxHeldInits = 32;
-    FHeldInit HeldInits[MaxHeldInits];
-    std::atomic<int32_t> HeldInitCount = 0;
+}
 
-    void (*GBeforeEngineInit)() = nullptr;
-    std::atomic<bool> bBeforeEngineInitRan = false;
+static constexpr int32_t MaxHeldInits = 32;
+static FHeldInit HeldInits[MaxHeldInits];
+static std::atomic<int32_t> HeldInitCount = 0;
 
-    // HoldEngineInit's: set once RunBeforeEngineInit has named the callback. The Init slots are swapped before it is,
-    // so an engine that gets to Init first waits for it there.
-    HANDLE GBeforeEngineInitNamed = nullptr;
+static void (*GBeforeEngineInit)() = nullptr;
+static std::atomic<bool> bBeforeEngineInitRan = false;
 
-    void RunBeforeEngineInitOnce(const wchar_t* Where)
+// HoldEngineInit's: set once RunBeforeEngineInit has named the callback. The Init slots are swapped before it is,
+// so an engine that gets to Init first waits for it there.
+static HANDLE GBeforeEngineInitNamed = nullptr;
+
+static void RunBeforeEngineInitOnce(const wchar_t* Where)
+{
+    if (GBeforeEngineInitNamed)
     {
-        if (GBeforeEngineInitNamed)
-        {
-            WaitForSingleObject(GBeforeEngineInitNamed, INFINITE);
-        }
-        if (!bBeforeEngineInitRan.exchange(true))
-        {
-            Log::Info(L"Packed exe: {}", Where);
-            GBeforeEngineInit();
-        }
+        WaitForSingleObject(GBeforeEngineInitNamed, INFINITE);
     }
-
-    const FHeldInit* FindHeld(void** VTable)
+    if (!bBeforeEngineInitRan.exchange(true))
     {
-        for (int32_t Index = 0; Index < HeldInitCount.load(); ++Index)
+        Log::Info(L"Packed exe: {}", Where);
+        GBeforeEngineInit();
+    }
+}
+
+static const FHeldInit* FindHeld(void** VTable)
+{
+    for (int32_t Index = 0; Index < HeldInitCount.load(); ++Index)
+    {
+        if (HeldInits[Index].VTable == VTable)
         {
-            if (HeldInits[Index].VTable == VTable)
-            {
-                return &HeldInits[Index];
-            }
-        }
-        return nullptr;
-    }
-
-    // UEngine::Init, entered from FEngineLoop::Init on the engine's own thread just after it set GEngine: the initial
-    // load the packer checks at the end of is over, and nothing of the engine's own start-up has run yet.
-    void EngineInitHK(void* Engine, void* EngineLoop)
-    {
-        RunBeforeEngineInitOnce(L"the engine is about to initialise and the packer has checked its code; Core takes over here");
-
-        const FHeldInit* Held = FindHeld(*reinterpret_cast<void***>(Engine));
-        if (!Held)
-        {
-            Log::Fatal(L"Packed exe: UEngine::Init reached through a vtable Core didn't hold");
-            return;
-        }
-        Held->Original(Engine, EngineLoop);
-    }
-
-    const UObjectBase* ClassOf(const UObjectBase* Object)
-    {
-        return reinterpret_cast<const UObjectBase*>(Object->GetClass());
-    }
-
-    const UObjectBase* SuperOf(const UObjectBase* Class)
-    {
-        return *reinterpret_cast<const UObjectBase* const*>(reinterpret_cast<uintptr_t>(Class) + ObjectLayout::Current.UStruct_SuperStruct);
-    }
-
-    // Visits every class default object there is so far. The engine makes the default objects of its native classes
-    // as their modules load, before FEngineLoop::Init creates GEngine from one of those classes. GUObjectArray is a
-    // fixed block, so reading it while the engine adds to it is safe.
-    template <typename FVisit>
-    void ForEachDefaultObject(FVisit&& Visit)
-    {
-        const FUObjectArray* Array = Natives::GUObjectArray;
-        for (int32_t Index = 0; Array && Index < Array->GetObjectArrayNum(); ++Index)
-        {
-            const FUObjectItem* Item = Array->IndexToObject(Index);
-            UObjectBase* Object = Item ? Item->Object : nullptr;
-            if (Object && (Object->GetFlags() & RF_ClassDefaultObject) && Object->GetClass())
-            {
-                Visit(Object);
-            }
+            return &HeldInits[Index];
         }
     }
+    return nullptr;
+}
 
-    // The default object called Name, once the engine has made it.
-    const UObjectBase* FindDefaultObject(const wchar_t* Name)
+// UEngine::Init, entered from FEngineLoop::Init on the engine's own thread just after it set GEngine: the initial
+// load the packer checks at the end of is over, and nothing of the engine's own start-up has run yet.
+static void EngineInitHK(void* Engine, void* EngineLoop)
+{
+    RunBeforeEngineInitOnce(L"the engine is about to initialise and the packer has checked its code; Core takes over here");
+
+    const FHeldInit* Held = FindHeld(*reinterpret_cast<void***>(Engine));
+    if (!Held)
     {
-        const FName Wanted(Name, FNAME_Find);
-        const UObjectBase* Found = nullptr;
-        if (!Wanted.IsNone())
+        Log::Fatal(L"Packed exe: UEngine::Init reached through a vtable Core didn't hold");
+        return;
+    }
+    Held->Original(Engine, EngineLoop);
+}
+
+static const UObjectBase* ClassOf(const UObjectBase* Object)
+{
+    return reinterpret_cast<const UObjectBase*>(Object->GetClass());
+}
+
+static const UObjectBase* SuperOf(const UObjectBase* Class)
+{
+    return *reinterpret_cast<const UObjectBase* const*>(reinterpret_cast<uintptr_t>(Class) + ObjectLayout::Current.UStruct_SuperStruct);
+}
+
+// Visits every class default object there is so far. The engine makes the default objects of its native classes
+// as their modules load, before FEngineLoop::Init creates GEngine from one of those classes. GUObjectArray is a
+// fixed block, so reading it while the engine adds to it is safe.
+template <typename FVisit>
+static void ForEachDefaultObject(FVisit&& Visit)
+{
+    const FUObjectArray* Array = Natives::GUObjectArray;
+    for (int32_t Index = 0; Array && Index < Array->GetObjectArrayNum(); ++Index)
+    {
+        const FUObjectItem* Item = Array->IndexToObject(Index);
+        UObjectBase* Object = Item ? Item->Object : nullptr;
+        if (Object && (Object->GetFlags() & RF_ClassDefaultObject) && Object->GetClass())
         {
-            ForEachDefaultObject([&](UObjectBase* Object)
-            {
-                Found = !Found && Object->GetFName() == Wanted ? Object : Found;
-            });
+            Visit(Object);
         }
-        return Found;
     }
+}
 
-    // The class of the default object called Name, once the engine has made it.
-    const UObjectBase* ClassOfDefaultObject(const wchar_t* Name)
-    {
-        const UObjectBase* Found = FindDefaultObject(Name);
-        return Found ? ClassOf(Found) : nullptr;
-    }
-
-    // Holds Init in the vtable of every class there is so far that is Base or derives from it.
-    void HoldInits(const UObjectBase* Base)
+// The default object called Name, once the engine has made it.
+static const UObjectBase* FindDefaultObject(const wchar_t* Name)
+{
+    const FName Wanted(Name, FNAME_Find);
+    const UObjectBase* Found = nullptr;
+    if (!Wanted.IsNone())
     {
         ForEachDefaultObject([&](UObjectBase* Object)
         {
-            bool bDerived = false;
-            int32_t Depth = 0;
-            for (const UObjectBase* Class = ClassOf(Object); Class && Depth < 64 && !bDerived; Class = SuperOf(Class), ++Depth)
-            {
-                bDerived = Class == Base;
-            }
-            void** const VTable = *reinterpret_cast<void***>(Object);
-            const int32_t Count = HeldInitCount.load();
-            if (!bDerived || FindHeld(VTable) || Count >= MaxHeldInits)
-            {
-                return;
-            }
-
-            HeldInits[Count] = { VTable, reinterpret_cast<FEngineInit>(VTable[Natives::UEngine_InitIndex]) };
-            HeldInitCount.store(Count + 1);
-            const std::wstring Name = L"UEngine::Init (" + ClassOf(Object)->GetFName().ToStdString() + L")";
-            Hooks::SwapVTable(Name, VTable, Natives::UEngine_InitIndex, reinterpret_cast<void*>(&EngineInitHK));
+            Found = !Found && Object->GetFName() == Wanted ? Object : Found;
         });
     }
+    return Found;
+}
+
+// The class of the default object called Name, once the engine has made it.
+static const UObjectBase* ClassOfDefaultObject(const wchar_t* Name)
+{
+    const UObjectBase* Found = FindDefaultObject(Name);
+    return Found ? ClassOf(Found) : nullptr;
+}
+
+// Holds Init in the vtable of every class there is so far that is Base or derives from it.
+static void HoldInits(const UObjectBase* Base)
+{
+    ForEachDefaultObject([&](UObjectBase* Object)
+    {
+        bool bDerived = false;
+        int32_t Depth = 0;
+        for (const UObjectBase* Class = ClassOf(Object); Class && Depth < 64 && !bDerived; Class = SuperOf(Class), ++Depth)
+        {
+            bDerived = Class == Base;
+        }
+        void** const VTable = *reinterpret_cast<void***>(Object);
+        const int32_t Count = HeldInitCount.load();
+        if (!bDerived || FindHeld(VTable) || Count >= MaxHeldInits)
+        {
+            return;
+        }
+
+        HeldInits[Count] = { VTable, reinterpret_cast<FEngineInit>(VTable[Natives::UEngine_InitIndex]) };
+        HeldInitCount.store(Count + 1);
+        const std::wstring Name = L"UEngine::Init (" + ClassOf(Object)->GetFName().ToStdString() + L")";
+        Hooks::SwapVTable(Name, VTable, Natives::UEngine_InitIndex, reinterpret_cast<void*>(&EngineInitHK));
+    });
 }
 
 bool Packed::RunAfterStub(void (*Start)())
@@ -577,51 +578,48 @@ int32_t Packed::ArmGuardKeys()
     return Armed;
 }
 
-namespace
+// HoldEngineInit's: the engine class's base, and the thread that keeps holding its subclasses' Inits (as
+// RunBeforeEngineInit's own loop does) while the caller resolves the rest.
+static const UObjectBase* GHeldEngineBase = nullptr;
+static HANDLE GHoldInitsThread = nullptr;
+
+// The base class's default object exists a few seconds before the engine does (11.00: GameEngine's 3 s before
+// FortEngine's), and the config's subclass may only appear just before GEngine is set, so the scan repeats until
+// then. Nothing the engine broadcasts marks that moment.
+static bool HoldInitsUntilEngine(const UObjectBase* Base, DWORD Deadline)
 {
-    // HoldEngineInit's: the engine class's base, and the thread that keeps holding its subclasses' Inits (as
-    // RunBeforeEngineInit's own loop does) while the caller resolves the rest.
-    const UObjectBase* GHeldEngineBase = nullptr;
-    HANDLE GHoldInitsThread = nullptr;
-
-    // The base class's default object exists a few seconds before the engine does (11.00: GameEngine's 3 s before
-    // FortEngine's), and the config's subclass may only appear just before GEngine is set, so the scan repeats until
-    // then. Nothing the engine broadcasts marks that moment.
-    bool HoldInitsUntilEngine(const UObjectBase* Base, DWORD Deadline)
+    while (!*Natives::GEngine)
     {
-        while (!*Natives::GEngine)
+        if (GetTickCount() > Deadline)
         {
-            if (GetTickCount() > Deadline)
-            {
-                Log::Error(L"Packed exe: no engine after {}s", EngineTimeoutMs / 1000);
-                return false;
-            }
-            HoldInits(Base);
-            Sleep(PollMs);
+            Log::Error(L"Packed exe: no engine after {}s", EngineTimeoutMs / 1000);
+            return false;
         }
-        return true;
+        HoldInits(Base);
+        Sleep(PollMs);
     }
+    return true;
+}
 
-    DWORD WINAPI HoldInitsThread(void*)
-    {
-        HoldInitsUntilEngine(GHeldEngineBase, GetTickCount() + EngineTimeoutMs);
-        return 0;
-    }
+static DWORD WINAPI HoldInitsThread(void*)
+{
+    HoldInitsUntilEngine(GHeldEngineBase, GetTickCount() + EngineTimeoutMs);
+    return 0;
+}
 
-    const UObjectBase* FindEngineBase(const wchar_t* EngineDefaultObject, DWORD Deadline)
+static const UObjectBase* FindEngineBase(const wchar_t* EngineDefaultObject, DWORD Deadline)
+{
+    const UObjectBase* Base = nullptr;
+    while (!(Base = ClassOfDefaultObject(EngineDefaultObject)))
     {
-        const UObjectBase* Base = nullptr;
-        while (!(Base = ClassOfDefaultObject(EngineDefaultObject)))
+        if (*Natives::GEngine || GetTickCount() > Deadline)
         {
-            if (*Natives::GEngine || GetTickCount() > Deadline)
-            {
-                Log::Error(L"Packed exe: {} not found before the engine was created", EngineDefaultObject);
-                return nullptr;
-            }
-            Sleep(1);
+            Log::Error(L"Packed exe: {} not found before the engine was created", EngineDefaultObject);
+            return nullptr;
         }
-        return Base;
+        Sleep(1);
     }
+    return Base;
 }
 
 bool Packed::HoldEngineInit(const wchar_t* EngineDefaultObject)
@@ -727,58 +725,58 @@ namespace
 {
     using FEngineStart = void (*)(void* Engine);
     using FEngineTick = void (*)(void* Engine, float DeltaSeconds, bool bIdleMode);
+}
 
-    // UEngine's virtuals go Init, Start, PreExit, ReleaseAudioDeviceManager, Tick (Engine.h); 3.5.1's are 0x4A to 0x4E.
-    constexpr int32_t StartAfterInit = 1;
-    constexpr int32_t TickAfterInit = 4;
+// UEngine's virtuals go Init, Start, PreExit, ReleaseAudioDeviceManager, Tick (Engine.h); 3.5.1's are 0x4A to 0x4E.
+static constexpr int32_t StartAfterInit = 1;
+static constexpr int32_t TickAfterInit = 4;
 
-    // Set before the slots are swapped, and only used on the engine's thread after.
-    FEngineStart GHeldStart = nullptr;
-    FEngineTick GHeldTick = nullptr;
-    void (*GBeforeEngineStart)() = nullptr;
-    bool bStartHeld = false;
-    bool bStarted = false;
-    uint32_t HeldFrames = 0;
-    DWORD FirstHeldFrame = 0;
+// Set before the slots are swapped, and only used on the engine's thread after.
+static FEngineStart GHeldStart = nullptr;
+static FEngineTick GHeldTick = nullptr;
+static void (*GBeforeEngineStart)() = nullptr;
+static bool bStartHeld = false;
+static bool bStarted = false;
+static uint32_t HeldFrames = 0;
+static DWORD FirstHeldFrame = 0;
 
-    // UEngine::Start, FEngineLoop::Init's last call on the engine before its main loop: UGameEngine::Start has the game
-    // instance browse to the default map. Held, the engine goes into its loop with the empty world
-    // UGameInstance::InitializeStandalone made, and nothing of the server's has loaded, listened or registered yet.
-    void EngineStartHK(void* Engine)
+// UEngine::Start, FEngineLoop::Init's last call on the engine before its main loop: UGameEngine::Start has the game
+// instance browse to the default map. Held, the engine goes into its loop with the empty world
+// UGameInstance::InitializeStandalone made, and nothing of the server's has loaded, listened or registered yet.
+static void EngineStartHK(void* Engine)
+{
+    bStartHeld = true;
+    Log::Info(L"Packed exe: holding the engine at UEngine::Start, so its first ticks run on unpatched code for the packer's check");
+}
+
+// UEngine::Tick, called by FEngineLoop::Tick every frame. While Start is held it counts the frames the engine runs
+// without a map, and once they are past the packer's check (and a settle margin, as the client has) runs Core's
+// callback and then the held Start at the top of the frame: where the engine's own travel loads a map
+// (UGameEngine::Tick's TickWorldTravel), so the frame goes on to tick the world Start loaded.
+static void EngineTickHK(void* Engine, float DeltaSeconds, bool bIdleMode)
+{
+    if (bStartHeld && !bStarted)
     {
-        bStartHeld = true;
-        Log::Info(L"Packed exe: holding the engine at UEngine::Start, so its first ticks run on unpatched code for the packer's check");
-    }
-
-    // UEngine::Tick, called by FEngineLoop::Tick every frame. While Start is held it counts the frames the engine runs
-    // without a map, and once they are past the packer's check (and a settle margin, as the client has) runs Core's
-    // callback and then the held Start at the top of the frame: where the engine's own travel loads a map
-    // (UGameEngine::Tick's TickWorldTravel), so the frame goes on to tick the world Start loaded.
-    void EngineTickHK(void* Engine, float DeltaSeconds, bool bIdleMode)
-    {
-        if (bStartHeld && !bStarted)
+        const DWORD Now = GetTickCount();
+        if (HeldFrames++ == 0)
         {
-            const DWORD Now = GetTickCount();
-            if (HeldFrames++ == 0)
-            {
-                FirstHeldFrame = Now;
-                Log::Info(L"Packed exe: the engine is ticking without a map; letting it run {}ms past the packer's check before patching", TickSettleMs);
-            }
-            if (HeldFrames > 1 && Now - FirstHeldFrame >= TickSettleMs)
-            {
-                bStarted = true;
-                Log::Info(L"Packed exe: {} frames past the packer's check; Core patches the code and starts the engine", HeldFrames);
-                GBeforeEngineStart();
-                // Left open, so a redirect that opens it later still finds it set.
-                if (const HANDLE EngineStarted = EngineStartedEvent())
-                {
-                    SetEvent(EngineStarted);
-                }
-                GHeldStart(Engine);
-            }
+            FirstHeldFrame = Now;
+            Log::Info(L"Packed exe: the engine is ticking without a map; letting it run {}ms past the packer's check before patching", TickSettleMs);
         }
-        GHeldTick(Engine, DeltaSeconds, bIdleMode);
+        if (HeldFrames > 1 && Now - FirstHeldFrame >= TickSettleMs)
+        {
+            bStarted = true;
+            Log::Info(L"Packed exe: {} frames past the packer's check; Core patches the code and starts the engine", HeldFrames);
+            GBeforeEngineStart();
+            // Left open, so a redirect that opens it later still finds it set.
+            if (const HANDLE EngineStarted = EngineStartedEvent())
+            {
+                SetEvent(EngineStarted);
+            }
+            GHeldStart(Engine);
+        }
     }
+    GHeldTick(Engine, DeltaSeconds, bIdleMode);
 }
 
 bool Packed::RunBeforeEngineStart(void (*Callback)())

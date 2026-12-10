@@ -6,14 +6,11 @@
 #include <string>
 #include <string_view>
 
-namespace
-{
-    FCoreConfiguration Current;
+static FCoreConfiguration Current;
 
-    bool EqualsNoCase(std::wstring_view Left, std::wstring_view Right)
-    {
-        return Left.size() == Right.size() && _wcsnicmp(Left.data(), Right.data(), Left.size()) == 0;
-    }
+static bool EqualsNoCase(std::wstring_view Left, std::wstring_view Right)
+{
+    return Left.size() == Right.size() && _wcsnicmp(Left.data(), Right.data(), Left.size()) == 0;
 }
 
 void Configuration::Load()

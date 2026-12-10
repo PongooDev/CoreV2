@@ -19,38 +19,38 @@ namespace
         Running,
         Abandoned,
     };
+}
 
-    std::mutex QueueMutex;
-    std::vector<std::function<void()>> Pending;
-    std::atomic<DWORD> GameThreadId = 0;
-    bool bReadyLogged = false;
+static std::mutex QueueMutex;
+static std::vector<std::function<void()>> Pending;
+static std::atomic<DWORD> GameThreadId = 0;
+static bool bReadyLogged = false;
 
-    bool IsRequestingExit()
-    {
-        return Natives::GIsRequestingExit && *Natives::GIsRequestingExit;
-    }
+static bool IsRequestingExit()
+{
+    return Natives::GIsRequestingExit && *Natives::GIsRequestingExit;
+}
 
 #if WITH_SERVER_CODE
-    void LogReady()
+static void LogReady()
+{
+    UWorld* World = GWorld;
+    if (!World)
     {
-        UWorld* World = GWorld;
-        if (!World)
-        {
-            Log::Error(L"No world after the first engine tick");
-            return;
-        }
-
-        Log::Info(L"Game default map {}, global default game mode {}", UGameMapsSettings::GetGameDefaultMap().ToStdString(), UGameMapsSettings::GlobalDefaultGameModePath().ToStdString());
-
-        UNetDriver* NetDriver = World->NetDriver;
-        Log::Info(L"Server ready: {}, net mode {}, net driver {}, game mode {}",
-            World->GetFullName().ToStdString(),
-            static_cast<int32_t>(World->InternalGetNetMode()),
-            NetDriver ? NetDriver->GetFullName().ToStdString() : L"none",
-            World->AuthorityGameMode ? reinterpret_cast<UObject*>(World->AuthorityGameMode)->GetFullName().ToStdString() : L"none");
+        Log::Error(L"No world after the first engine tick");
+        return;
     }
-#endif
+
+    Log::Info(L"Game default map {}, global default game mode {}", UGameMapsSettings::GetGameDefaultMap().ToStdString(), UGameMapsSettings::GlobalDefaultGameModePath().ToStdString());
+
+    UNetDriver* NetDriver = World->NetDriver;
+    Log::Info(L"Server ready: {}, net mode {}, net driver {}, game mode {}",
+        World->GetFullName().ToStdString(),
+        static_cast<int32_t>(World->InternalGetNetMode()),
+        NetDriver ? NetDriver->GetFullName().ToStdString() : L"none",
+        World->AuthorityGameMode ? reinterpret_cast<UObject*>(World->AuthorityGameMode)->GetFullName().ToStdString() : L"none");
 }
+#endif
 
 bool GameThread::Enqueue(std::function<void()> Task)
 {

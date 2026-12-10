@@ -8,32 +8,29 @@
 #include <share.h>
 #include <string>
 
-namespace
+static std::mutex LogMutex;
+static FILE* LogFile = nullptr;
+
+static std::wstring ExecutableDirectory()
 {
-    std::mutex LogMutex;
-    FILE* LogFile = nullptr;
+    wchar_t Path[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, Path, MAX_PATH);
+    const std::wstring FullPath = Path;
+    return FullPath.substr(0, FullPath.find_last_of(L"\\/") + 1);
+}
 
-    std::wstring ExecutableDirectory()
+static const wchar_t* LevelName(ELogLevel Level)
+{
+    switch (Level)
     {
-        wchar_t Path[MAX_PATH] = {};
-        GetModuleFileNameW(nullptr, Path, MAX_PATH);
-        const std::wstring FullPath = Path;
-        return FullPath.substr(0, FullPath.find_last_of(L"\\/") + 1);
-    }
-
-    const wchar_t* LevelName(ELogLevel Level)
-    {
-        switch (Level)
-        {
-        case ELogLevel::Warning:
-            return L"Warning";
-        case ELogLevel::Error:
-            return L"Error";
-        case ELogLevel::Fatal:
-            return L"Fatal";
-        default:
-            return L"Info";
-        }
+    case ELogLevel::Warning:
+        return L"Warning";
+    case ELogLevel::Error:
+        return L"Error";
+    case ELogLevel::Fatal:
+        return L"Fatal";
+    default:
+        return L"Info";
     }
 }
 

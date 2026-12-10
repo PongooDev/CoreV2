@@ -7,74 +7,74 @@
 #include <utility>
 #include <vector>
 
+static std::mutex StubMutex;
+static uint8_t* StubPage = nullptr;
+static size_t StubUsed = 0;
+static constexpr size_t StubPageSize = 0x1000;
+static constexpr size_t StubSize = 16;
+
+static uint8_t* AllocatePageNear(void* Near)
+{
+    SYSTEM_INFO SystemInfo = {};
+    GetSystemInfo(&SystemInfo);
+
+    const uintptr_t Granularity = SystemInfo.dwAllocationGranularity;
+    const uintptr_t Origin = reinterpret_cast<uintptr_t>(Near) & ~(Granularity - 1);
+    const uintptr_t MinAddress = reinterpret_cast<uintptr_t>(SystemInfo.lpMinimumApplicationAddress);
+    const uintptr_t MaxAddress = reinterpret_cast<uintptr_t>(SystemInfo.lpMaximumApplicationAddress);
+    constexpr uintptr_t Range = 0x7FF00000;
+
+    for (uintptr_t Offset = Granularity; Offset < Range; Offset += Granularity)
+    {
+        for (const uintptr_t Candidate : { Origin + Offset, Origin - Offset })
+        {
+            if (Candidate < MinAddress || Candidate > MaxAddress)
+            {
+                continue;
+            }
+
+            if (void* Page = VirtualAlloc(reinterpret_cast<void*>(Candidate), StubPageSize, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE))
+            {
+                return static_cast<uint8_t*>(Page);
+            }
+        }
+    }
+
+    return nullptr;
+}
+
+static uint8_t* CreateJumpStub(void* Near, void* Destination)
+{
+    std::scoped_lock Lock(StubMutex);
+
+    if (!StubPage || StubUsed + StubSize > StubPageSize)
+    {
+        StubPage = AllocatePageNear(Near);
+        StubUsed = 0;
+        if (!StubPage)
+        {
+            return nullptr;
+        }
+    }
+
+    uint8_t* Stub = StubPage + StubUsed;
+    StubUsed += StubSize;
+
+    Stub[0] = 0xFF;
+    Stub[1] = 0x25;
+    *reinterpret_cast<int32_t*>(Stub + 2) = 0;
+    *reinterpret_cast<void**>(Stub + 6) = Destination;
+    FlushInstructionCache(GetCurrentProcess(), Stub, StubSize);
+    return Stub;
+}
+
+static bool IsRel32Reachable(const uint8_t* From, const void* To)
+{
+    const int64_t Distance = reinterpret_cast<const uint8_t*>(To) - From;
+    return Distance >= INT32_MIN && Distance <= INT32_MAX;
+}
 namespace
 {
-    std::mutex StubMutex;
-    uint8_t* StubPage = nullptr;
-    size_t StubUsed = 0;
-    constexpr size_t StubPageSize = 0x1000;
-    constexpr size_t StubSize = 16;
-
-    uint8_t* AllocatePageNear(void* Near)
-    {
-        SYSTEM_INFO SystemInfo = {};
-        GetSystemInfo(&SystemInfo);
-
-        const uintptr_t Granularity = SystemInfo.dwAllocationGranularity;
-        const uintptr_t Origin = reinterpret_cast<uintptr_t>(Near) & ~(Granularity - 1);
-        const uintptr_t MinAddress = reinterpret_cast<uintptr_t>(SystemInfo.lpMinimumApplicationAddress);
-        const uintptr_t MaxAddress = reinterpret_cast<uintptr_t>(SystemInfo.lpMaximumApplicationAddress);
-        constexpr uintptr_t Range = 0x7FF00000;
-
-        for (uintptr_t Offset = Granularity; Offset < Range; Offset += Granularity)
-        {
-            for (const uintptr_t Candidate : { Origin + Offset, Origin - Offset })
-            {
-                if (Candidate < MinAddress || Candidate > MaxAddress)
-                {
-                    continue;
-                }
-
-                if (void* Page = VirtualAlloc(reinterpret_cast<void*>(Candidate), StubPageSize, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE))
-                {
-                    return static_cast<uint8_t*>(Page);
-                }
-            }
-        }
-
-        return nullptr;
-    }
-
-    uint8_t* CreateJumpStub(void* Near, void* Destination)
-    {
-        std::scoped_lock Lock(StubMutex);
-
-        if (!StubPage || StubUsed + StubSize > StubPageSize)
-        {
-            StubPage = AllocatePageNear(Near);
-            StubUsed = 0;
-            if (!StubPage)
-            {
-                return nullptr;
-            }
-        }
-
-        uint8_t* Stub = StubPage + StubUsed;
-        StubUsed += StubSize;
-
-        Stub[0] = 0xFF;
-        Stub[1] = 0x25;
-        *reinterpret_cast<int32_t*>(Stub + 2) = 0;
-        *reinterpret_cast<void**>(Stub + 6) = Destination;
-        FlushInstructionCache(GetCurrentProcess(), Stub, StubSize);
-        return Stub;
-    }
-
-    bool IsRel32Reachable(const uint8_t* From, const void* To)
-    {
-        const int64_t Distance = reinterpret_cast<const uint8_t*>(To) - From;
-        return Distance >= INT32_MIN && Distance <= INT32_MAX;
-    }
 
     // Code changes held back by HoldCode, in the order they were asked for.
     struct FHeldWrite
@@ -83,38 +83,39 @@ namespace
         void* Address = nullptr;
         std::vector<uint8_t> Bytes;
     };
-    std::mutex HeldMutex;
-    bool bHoldingCode = false;
-    bool bEnableHeld = false;
-    std::vector<FHeldWrite> HeldWrites;
+}
 
-    bool Write(std::wstring_view Name, void* Address, std::span<const uint8_t> Bytes)
+static std::mutex HeldMutex;
+static bool bHoldingCode = false;
+static bool bEnableHeld = false;
+static std::vector<FHeldWrite> HeldWrites;
+
+static bool Write(std::wstring_view Name, void* Address, std::span<const uint8_t> Bytes)
+{
+    DWORD OldProtection = 0;
+    if (!Address || !VirtualProtect(Address, Bytes.size(), PAGE_EXECUTE_READWRITE, &OldProtection))
     {
-        DWORD OldProtection = 0;
-        if (!Address || !VirtualProtect(Address, Bytes.size(), PAGE_EXECUTE_READWRITE, &OldProtection))
-        {
-            Log::Error(L"Hook {}: cannot write 0x{:X} bytes at 0x{:X}", Name, Bytes.size(), reinterpret_cast<uintptr_t>(Address));
-            return false;
-        }
-
-        memcpy(Address, Bytes.data(), Bytes.size());
-        VirtualProtect(Address, Bytes.size(), OldProtection, &OldProtection);
-        FlushInstructionCache(GetCurrentProcess(), Address, Bytes.size());
-
-        Log::Info(L"Hook {}: patched 0x{:X} bytes at 0x{:X}", Name, Bytes.size(), reinterpret_cast<uintptr_t>(Address));
-        return true;
+        Log::Error(L"Hook {}: cannot write 0x{:X} bytes at 0x{:X}", Name, Bytes.size(), reinterpret_cast<uintptr_t>(Address));
+        return false;
     }
 
-    bool EnableDetours()
+    memcpy(Address, Bytes.data(), Bytes.size());
+    VirtualProtect(Address, Bytes.size(), OldProtection, &OldProtection);
+    FlushInstructionCache(GetCurrentProcess(), Address, Bytes.size());
+
+    Log::Info(L"Hook {}: patched 0x{:X} bytes at 0x{:X}", Name, Bytes.size(), reinterpret_cast<uintptr_t>(Address));
+    return true;
+}
+
+static bool EnableDetours()
+{
+    const MH_STATUS Status = MH_EnableHook(MH_ALL_HOOKS);
+    if (Status != MH_OK)
     {
-        const MH_STATUS Status = MH_EnableHook(MH_ALL_HOOKS);
-        if (Status != MH_OK)
-        {
-            Log::Error(L"Hooks: MH_EnableHook failed ({})", static_cast<int32_t>(Status));
-            return false;
-        }
-        return true;
+        Log::Error(L"Hooks: MH_EnableHook failed ({})", static_cast<int32_t>(Status));
+        return false;
     }
+    return true;
 }
 
 bool Hooks::Detour(std::wstring_view Name, void* Target, void* Replacement, void** Original)

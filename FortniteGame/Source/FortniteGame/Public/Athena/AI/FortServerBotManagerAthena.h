@@ -29,8 +29,12 @@ struct FCachedPOIVolumeLocations
     AFortPoiVolume* POIVolume;
     TArray<FVector> Locations;
     int32_t NextLocationIndex;
-    int32_t Pad;
+    // 21.40's bEQSQueryPending: set while the volume's FindLocationsAroundPOIQuery runs (12.10 0x192ED40 sets it,
+    // OnEQSFinished 0x191ECD0 clears it and adds the places). The query's delegate holds a raw pointer to this entry.
+    uint32_t bEQSQueryPending : 1;
 };
+
+static_assert(sizeof(FCachedPOIVolumeLocations) == 0x20);
 
 // 11.00's FBattleBusPOI (0xB8): a named location the manager's bots may drop at. The drop pick (CL-9562734 0x13C35A0)
 // walks BattleBusTagQueryPOIList (and SecondaryBattleBusTagQueryPOIList while the manager's secondary count lasts),
@@ -43,6 +47,10 @@ struct FBattleBusPOI
 public:
     DefineUProperty(FGameplayTagQuery, POIFilterQuery)
     DefineUProperty(TArray<AFortPoiVolume*>, ValidPOIVolumeList)
+    // EQS_Phoebe_FindLocationInPOI on every BP_PhoebeManager entry (12.00). A soft pointer: the build's setup only Gets it.
+    DefineUProperty(TAssetPtr<UObject>, FindLocationsAroundPOIQuery)
+
+    static bool HasFindLocationsAroundPOIQuery() { return Member_FindLocationsAroundPOIQuery.IsAvailable(); }
 };
 
 // 11.00's FNavigationPOI (0x78): a place a landed bot may travel to next. UFortAthenaAIBotEvaluator_SelectNextPOI's
@@ -290,8 +298,9 @@ private:
     // (0x109AD20 -> 0x13BEE80), which finds no cached volume and leaves the destination at FLT_MAX.
     void CacheBusDropPOIs();
     // The places CacheBusDropPOIs gives a POI volume (its foundations, at least MinPlaces of them) as a
-    // CachedValidPOIVolumeLocations entry. True when the volume has one, already or now.
-    bool CachePOIVolumeLocations(AFortPoiVolume* Volume);
+    // CachedValidPOIVolumeLocations entry. True when the volume has one, already or now. bLeaveToQuery adds the volume
+    // without places, for the build's own FindLocationsAroundPOIQuery.
+    bool CachePOIVolumeLocations(AFortPoiVolume* Volume, bool bLeaveToQuery = false);
     // The world's POI volumes Core could shape (AFortPoiVolume::GetFallbackBox).
     void GetShapedPOIVolumes(TArray<AFortPoiVolume*>& OutVolumes) const;
     // OnGroundTagQueryPOIList's ValidPOIVolumeList (Core's name and best guess; 21.40's CacheValidPOIVolumes and

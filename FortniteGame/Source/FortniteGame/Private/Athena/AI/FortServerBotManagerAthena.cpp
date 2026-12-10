@@ -60,7 +60,13 @@ void UFortServerBotManagerAthena::SetBotMutator(AFortAthenaMutator_Bots* InBotMu
         if (Finder::ResolveBusDropPOILocationsLive() && GetMember_CachedValidPOIVolumeLocations().Num() > 0)
         {
             Natives::UFortServerBotManagerAthena_CacheBusDropPOILocations(this);
-            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s ran the build's bus drop POI setup over %d cached POI volumes"), *GetName(), GetMember_CachedValidPOIVolumeLocations().Num());
+            int32_t Sampling = 0;
+            for (const FCachedPOIVolumeLocations& Entry : GetMember_CachedValidPOIVolumeLocations())
+            {
+                Sampling += Entry.bEQSQueryPending ? 1 : 0;
+            }
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s ran the build's bus drop POI setup over %d cached POI volumes (%d volumes wait for the build's FindLocationsAroundPOIQuery)"),
+                *GetName(), GetMember_CachedValidPOIVolumeLocations().Num(), Sampling);
         }
     }
     if (InBotMutator)
@@ -685,14 +691,40 @@ void UFortServerBotManagerAthena::GetShapedPOIVolumes(TArray<AFortPoiVolume*>& O
 #endif
 }
 
-bool UFortServerBotManagerAthena::CachePOIVolumeLocations(AFortPoiVolume* Volume)
+// Whether the build's bus drop setup (Finder::ResolveBusDropPOILocationsLive, 12.00+) will run Entry's
+// FindLocationsAroundPOIQuery over Volume: the query is loaded (loaded here) and the volume is placed by its own root
+// component (Epic's brush, from the server-assets pak).
+static bool CanSampleLocationsAroundPOI(FBattleBusPOI& Entry, AFortPoiVolume* Volume)
 {
 #if WITH_SERVER_CODE
-    // Epic's places come from EQS_Phoebe_FindLocationInPOI (FindLocationsAroundPOIQuery), run when the lists are set up.
-    // Core takes the world's static foundations inside each volume instead (CacheBusDropFoundations): ground the island
-    // was built on, found in the running world. The pick (0x13BF280) cycles through a volume's places and falls back to
-    // the volume's own location once they're used up, which is the world origin for a volume the client cook left
-    // without its root, so every volume keeps at least MinPlaces places (its foundations again, a little apart).
+    // The query's context (UFortQueryContext_BotPOIVolume, 12.10 0x17ABF30) and OnEQSFinished's fallback place are the
+    // volume's actor location, the world origin without a root component: the client cook strips it (FortPoiVolume.cpp),
+    // the server-assets pak (Apollo_LocationVolumes) keeps Epic's brush as the root.
+    if (!Volume || !reinterpret_cast<AActor*>(Volume)->RootComponent || !FBattleBusPOI::HasFindLocationsAroundPOIQuery() || !Finder::ResolveBusDropPOILocationsLive())
+    {
+        return false;
+    }
+    // The build's setup only Gets the soft pointer (12.10 0x1911230). Epic's load of it wasn't found; it most likely went
+    // with the manager's volume registration, which is missing too (no write to CachedValidPOIVolumeLocations in 12.10's
+    // bot code but the destructor 0x1906620 and EndPlay's reset 0x190FEA0).
+    // Loaded here, before the setup runs.
+    return Entry.GetMember_FindLocationsAroundPOIQuery().LoadSynchronous() != nullptr;
+#else
+    return false;
+#endif
+}
+
+bool UFortServerBotManagerAthena::CachePOIVolumeLocations(AFortPoiVolume* Volume, bool bLeaveToQuery)
+{
+#if WITH_SERVER_CODE
+    // Epic's places come from EQS_Phoebe_FindLocationInPOI (FindLocationsAroundPOIQuery), run when the lists are set up
+    // (12.10 0x190EBB0 -> 0x1911230 -> 0x192ED40, only for an entry with no places yet). Where that runs
+    // (bLeaveToQuery: CanSampleLocationsAroundPOI) the volume is added without places for it. Elsewhere (11.00-11.50,
+    // whose setup is gone or inlined, or a volume without Epic's root) Core takes the world's static foundations inside
+    // each volume (CacheBusDropFoundations): ground the island was built on, found in the running world. The pick
+    // (0x13BF280) cycles through a volume's places and falls back to the volume's own location once they're used up,
+    // which is the world origin for a volume the client cook left without its root, so every volume keeps at least
+    // MinPlaces places (its foundations again, a little apart).
     constexpr int32_t MinPlaces = 24;
     TArray<FCachedPOIVolumeLocations>& Cached = GetMember_CachedValidPOIVolumeLocations();
     for (const FCachedPOIVolumeLocations& Existing : Cached)
@@ -702,10 +734,24 @@ bool UFortServerBotManagerAthena::CachePOIVolumeLocations(AFortPoiVolume* Volume
             return true;
         }
     }
+    // A running query's OnEQSFinished writes through a raw pointer to its entry, so the array must not grow under it.
+    for (const FCachedPOIVolumeLocations& Existing : Cached)
+    {
+        if (Existing.bEQSQueryPending)
+        {
+            return false;
+        }
+    }
     const FBox Box = Volume ? Volume->GetShapeBox() : FBox();
     if (!Box.IsValid)
     {
         return false;
+    }
+    if (bLeaveToQuery)
+    {
+        FCachedPOIVolumeLocations& Added = Cached[Cached.AddZeroed()];
+        Added.POIVolume = Volume;
+        return true;
     }
     TArray<FVector> Inside;
     for (ABuildingFoundation* Foundation : GetMember_CachedBuildingFoundations())
@@ -770,7 +816,12 @@ void UFortServerBotManagerAthena::CacheBusDropPOIs()
             Valid.Reset();
             for (AFortPoiVolume* Volume : Volumes)
             {
-                if (MatchesTagQuery(Volume->GetMember_LocationTags(), Query) && CachePOIVolumeLocations(Volume))
+                if (!MatchesTagQuery(Volume->GetMember_LocationTags(), Query))
+                {
+                    continue;
+                }
+                const bool bLeaveToQuery = CanSampleLocationsAroundPOI(Entry, Volume);
+                if (CachePOIVolumeLocations(Volume, bLeaveToQuery))
                 {
                     Valid.Add(Volume);
                 }
@@ -779,12 +830,14 @@ void UFortServerBotManagerAthena::CacheBusDropPOIs()
         }
     }
     int32_t Places = 0;
+    int32_t Unplaced = 0;
     for (const FCachedPOIVolumeLocations& Entry : Cached)
     {
         Places += Entry.Locations.Num();
+        Unplaced += Entry.Locations.Num() == 0 ? 1 : 0;
     }
-    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s drops its bots at %d of %d bus POI entries (%d POI volumes, %d places from their foundations)"), *GetName(), EntriesWithVolumes,
-        Entries, Cached.Num(), Places);
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s drops its bots at %d of %d bus POI entries (%d POI volumes, %d places from their foundations, %d volumes left to the build's FindLocationsAroundPOIQuery)"),
+        *GetName(), EntriesWithVolumes, Entries, Cached.Num(), Places, Unplaced);
 #endif
 }
 

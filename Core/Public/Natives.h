@@ -1073,6 +1073,9 @@ namespace Natives
     inline int32_t AFortPlayerController_PayBuildableClassPlacementCostIndex = -1;
     inline int32_t AFortPlayerController_PayBuildingRepairCostIndex = -1;
     inline int32_t ABuildingActor_DieIndex = -1;
+    // ABuildingActor::GetStructuralGridWorldLocation (21.40 slot 343; 3.5.2 and 4.2 slot 281, 9.00 300, 12.10 308).
+    // Finder::BuildingActorGetStructuralGridWorldLocationSlot.
+    inline int32_t ABuildingActor_GetStructuralGridWorldLocationIndex = -1;
     inline int32_t ABuildingActor_InitializeBuildingActorIndex = -1;
     inline int32_t ABuildingActor_PostInitializeSpawnedBuildingActorIndex = -1;
     inline int32_t ABuildingSMActor_SetMirroredIndex = -1;

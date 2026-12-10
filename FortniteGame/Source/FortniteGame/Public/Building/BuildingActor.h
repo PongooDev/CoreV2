@@ -97,6 +97,11 @@ public:
     bool CountsTowardStructureLimit() const;
     float GetMaxHealth() const;
     FVector GetCentroid() const;
+    // Epic's virtual (21.40 slot 343, Natives::ABuildingActor_GetStructuralGridWorldLocationIndex): where the piece with
+    // its pivot at Location and Rotation sits on the structural grid; a null argument takes the actor's own.
+    FVector GetStructuralGridWorldLocation(const FVector* Location = nullptr, const FRotator* Rotation = nullptr) const;
+    // Finds the slot once (from 3.0, where both of the function's properties are). False when it isn't found.
+    static bool ResolveGetStructuralGridWorldLocation();
     // The player whose building this is: the match's player state whose WorldPlayerId is the building's
     // OwnerPersistentID (a player who left: the game mode's inactive ones, by their CachedPreviousWorldPlayerId). A
     // reflected native (7.10 0xD11970, 7.20 0xDED150); null without an owner, or on a build without the function.

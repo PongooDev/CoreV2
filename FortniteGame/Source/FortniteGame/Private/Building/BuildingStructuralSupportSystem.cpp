@@ -31,23 +31,6 @@ static UFunction* K2CanAddBuildingActorToGridFunction()
     return Function;
 }
 
-// ABuildingActor::GetStructuralGridWorldLocation (5.40 vtable slot 288, 0xCC5FD0): where a piece with its pivot at
-// Location and Rotation is on the grid, the pivot moved back by its BaseLocToPivotOffset turned with it, unless
-// bRotateInPlaceGame. ABuildingSMActor's constructor sets the offset half a cell along -Y (0xC761E0) and
-// ABuildingWall's sets bRotateInPlaceGame (0xCE7FC0), so a ramp's or a cone's place is its cell's middle and a
-// wall's its edge's. A native virtual whose slot moves between builds, so its body is followed with the building's
-// properties (both there from 3.0).
-static FVector GetStructuralGridWorldLocation(const UObject* Building, const FVector& Location, const FRotator& Rotation)
-{
-    static UProperty* OffsetProperty = ABuildingActor::StaticClass()->FindPropertyByName(FName(L"BaseLocToPivotOffset", FNAME_Find));
-    static UBoolProperty* RotateInPlaceProperty = static_cast<UBoolProperty*>(ABuildingActor::StaticClass()->FindPropertyByName(FName(L"bRotateInPlaceGame", FNAME_Find)));
-    if (!OffsetProperty || static_cast<size_t>(OffsetProperty->ElementSize) != sizeof(FVector) || (RotateInPlaceProperty && RotateInPlaceProperty->GetPropertyValue_InContainer(Building)))
-    {
-        return Location;
-    }
-    return Location - Rotation.Quaternion().RotateVector(*OffsetProperty->ContainerPtrToValuePtr<FVector>(Building));
-}
-
 bool UBuildingStructuralSupportSystem::HasCanAddBuildingActorToGrid()
 {
     return CanAddBuildingActorClassToGridFunction() || K2CanAddBuildingActorToGridFunction();
@@ -60,7 +43,7 @@ EFortStructuralGridQueryResults::Type UBuildingStructuralSupportSystem::CanAddBu
     // (0xD22780) at its GetStructuralGridWorldLocation for Location and Rotation. 3.5 to 4.2 reflect only that query by
     // actor (K2_CanAddBuildingActorToGrid, CanAddBuildingActorToGrid itself, 5.40 0x1388950), so the default object is
     // asked there at the place on the grid the 4.4+ function works out.
-    UObject* DefaultObject = BuildingSMActorClassToCheck && BuildingSMActorClassToCheck->IsChildOf(ABuildingSMActor::StaticClass()) ? BuildingSMActorClassToCheck->GetDefaultObject() : nullptr;
+    ABuildingActor* DefaultObject = BuildingSMActorClassToCheck && BuildingSMActorClassToCheck->IsChildOf(ABuildingSMActor::StaticClass()) ? static_cast<ABuildingActor*>(BuildingSMActorClassToCheck->GetDefaultObject()) : nullptr;
     UFunction* ByClass = CanAddBuildingActorClassToGridFunction();
     UFunction* Function = ByClass ? ByClass : K2CanAddBuildingActorToGridFunction();
     if (!DefaultObject || !Function)
@@ -71,7 +54,7 @@ EFortStructuralGridQueryResults::Type UBuildingStructuralSupportSystem::CanAddBu
     uint8_t* Result = Params.Get<uint8_t>(L"ReturnValue");
     const bool bSet = Result && Params.Set(L"WorldContextObject", WorldContextObject)
         && (ByClass ? Params.Set(L"BuildingSMActorClassToCheck", BuildingSMActorClassToCheck) : Params.Set(L"ActorToCheck", DefaultObject))
-        && Params.Set(L"Location", ByClass ? Location : GetStructuralGridWorldLocation(DefaultObject, Location, Rotation)) && Params.Set(L"Rotation", Rotation) && Params.Set(L"bMirrored", bMirrored)
+        && Params.Set(L"Location", ByClass ? Location : DefaultObject->GetStructuralGridWorldLocation(&Location, &Rotation)) && Params.Set(L"Rotation", Rotation) && Params.Set(L"bMirrored", bMirrored)
         && Params.Set(L"bAllowStaticOverlap", bAllowStaticOverlap);
     if (!bSet || !Params.Call(const_cast<UBuildingStructuralSupportSystem*>(this)))
     {
@@ -212,6 +195,12 @@ void UBuildingStructuralSupportSystem::InitializeGrid(const FVector* GridCenter,
         {
             Graph->InitializeCells(this);
         }
+    }
+    // CanAddBuildingActorClassToGrid asks the building's GetStructuralGridWorldLocation on 3.5 to 4.2 (4.4+'s native
+    // asks it itself); its slot is found once here, before the first query.
+    if (HasCanAddBuildingActorToGrid())
+    {
+        ABuildingActor::ResolveGetStructuralGridWorldLocation();
     }
 #endif
 }

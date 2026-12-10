@@ -19544,6 +19544,66 @@ int32_t Finder::VehicleForceSeatSinglePawnSlot()
     return -1;
 }
 
+int32_t Finder::BuildingActorGetStructuralGridWorldLocationSlot(int32_t RotateInPlaceByteOffset, uint8_t RotateInPlaceMask, int32_t BaseLocToPivotOffset)
+{
+    // ABuildingActor::GetStructuralGridWorldLocation(FVector* Result, const FVector* Location, const FRotator* Rotation)
+    // takes the actor's own place for a null argument, tests bRotateInPlaceGame and only then reads BaseLocToPivotOffset
+    // (3.5.2 CL-4008490 slot 281 0xA96FD0: test byte ptr [rbx+4B3h], 40h at 0xA97063; 4.2 slot 281 0xAE89B0; 9.00
+    // slot 300 0x11A28A0; 12.10 slot 308 0x1AB56F0). The other building functions that touch both read the offset first
+    // (3.5.2 0xA4D310) or copy the bit without a test (0xA49690). Read from ABuildingSMActor's vtable: the grid's pieces
+    // are building SM actors, and the body above is theirs (ABuildingActor's own slot doesn't read the offset).
+    void** const VTable = CdoVTable(L"/Script/FortniteGame.BuildingSMActor");
+    const auto TestsBitBeforeOffset = [=](uintptr_t Function)
+    {
+        // The test is in the first .pdata piece, the offset read in a later one (12.10 0x1AB56F0: pieces end 0x1AB57BD,
+        // 0x1AB585C), so the function's other pieces are looked up only once the first has the test.
+        std::vector<std::pair<uintptr_t, uintptr_t>> Pieces{ { Function, Finder::FunctionEnd(Function) } };
+        bool bTest = false;
+        for (size_t Piece = 0; Piece < Pieces.size(); ++Piece)
+        {
+            const auto [Begin, PieceEnd] = Pieces[Piece];
+            const uintptr_t End = (std::min)(PieceEnd, Begin + 0x800);
+            for (uintptr_t Address = Begin; Address < End;)
+            {
+                hde64s Instruction{};
+                const uint32_t Length = hde64_disasm(reinterpret_cast<const void*>(Address), &Instruction);
+                if (!Length || (Instruction.flags & F_ERROR))
+                {
+                    return false;
+                }
+                const bool bMember = (Instruction.flags & F_MODRM) && Instruction.modrm_mod == 2 && Instruction.modrm_rm != 5;
+                const int32_t Displacement = bMember ? static_cast<int32_t>(Instruction.disp.disp32) : 0;
+                // test r/m8, imm8 (F6 /0).
+                if (!bTest && bMember && Instruction.opcode == 0xF6 && Instruction.modrm_reg == 0 && Displacement == RotateInPlaceByteOffset && Instruction.imm.imm8 == RotateInPlaceMask)
+                {
+                    bTest = true;
+                }
+                else if (bMember && Displacement == BaseLocToPivotOffset)
+                {
+                    return bTest;
+                }
+                Address += Length;
+            }
+            if (Piece == 0 && bTest)
+            {
+                const std::vector<std::pair<uintptr_t, uintptr_t>> Chunks = Finder::FunctionChunks(Function);
+                Pieces.insert(Pieces.end(), Chunks.begin() + (Chunks.empty() ? 0 : 1), Chunks.end());
+            }
+        }
+        return false;
+    };
+    const int32_t Index = VTable && RotateInPlaceByteOffset > 0x7F && BaseLocToPivotOffset > 0x7F && RotateInPlaceMask
+        ? FirstVTableIndexWhere(VTable, [&](uintptr_t Entry) { return !Finder::IsStubFunction(Entry) && TestsBitBeforeOffset(Entry); }, 0x200) : -1;
+    if (Index < 0)
+    {
+        Log::Info(L"Finder: ABuildingActor::GetStructuralGridWorldLocation not found (vtable 0x{:X}, bRotateInPlaceGame +0x{:X} mask 0x{:X}, BaseLocToPivotOffset +0x{:X})",
+            VTable ? reinterpret_cast<uintptr_t>(VTable) - Finder::ImageBase() : 0, RotateInPlaceByteOffset, RotateInPlaceMask, BaseLocToPivotOffset);
+        return -1;
+    }
+    Log::Info(L"Finder: ABuildingActor::GetStructuralGridWorldLocation is slot 0x{:X} (0x{:X})", Index, reinterpret_cast<uintptr_t>(VTable[Index]) - Finder::ImageBase());
+    return Index;
+}
+
 int32_t Finder::DeployToVehicleOnOpenParachuteSlot(ptrdiff_t RoleOffset, ptrdiff_t SkydiveFlagsOffset, ptrdiff_t VehicleClassOffset, bool& bOutStripped)
 {
     // AFortAthenaMutator_DeployToVehicle's FortGameStateAthena_OnOpenParachute(bool, AFortPlayerPawn*) (21.40's name;

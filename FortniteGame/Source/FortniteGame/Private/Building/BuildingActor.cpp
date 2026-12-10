@@ -150,6 +150,57 @@ FVector ABuildingActor::GetCentroid() const
     return Params.Call(const_cast<ABuildingActor*>(this)) ? Params.Take<FVector>(L"ReturnValue") : FVector();
 }
 
+static UProperty* BaseLocToPivotOffsetProperty()
+{
+    static UProperty* Property = ABuildingActor::StaticClass()->FindPropertyByName(FName(L"BaseLocToPivotOffset", FNAME_Find));
+    return Property && static_cast<size_t>(Property->ElementSize) == sizeof(FVector) ? Property : nullptr;
+}
+
+static UBoolProperty* RotateInPlaceGameProperty()
+{
+    static UBoolProperty* Property = static_cast<UBoolProperty*>(ABuildingActor::StaticClass()->FindPropertyByName(FName(L"bRotateInPlaceGame", FNAME_Find)));
+    return Property;
+}
+
+bool ABuildingActor::ResolveGetStructuralGridWorldLocation()
+{
+    static const bool bResolved = []
+    {
+        UProperty* Offset = BaseLocToPivotOffsetProperty();
+        UBoolProperty* RotateInPlace = RotateInPlaceGameProperty();
+        if (Offset && RotateInPlace)
+        {
+            Natives::ABuildingActor_GetStructuralGridWorldLocationIndex = Finder::BuildingActorGetStructuralGridWorldLocationSlot(
+                RotateInPlace->GetOffset_ForInternal() + RotateInPlace->ByteOffset, RotateInPlace->FieldMask, Offset->GetOffset_ForInternal());
+        }
+        return Natives::ABuildingActor_GetStructuralGridWorldLocationIndex >= 0;
+    }();
+    return bResolved;
+}
+
+FVector ABuildingActor::GetStructuralGridWorldLocation(const FVector* Location, const FRotator* Rotation) const
+{
+    if (ResolveGetStructuralGridWorldLocation())
+    {
+        FVector Result;
+        CallVirtual<FVector*>(const_cast<ABuildingActor*>(this), Natives::ABuildingActor_GetStructuralGridWorldLocationIndex, &Result, Location, Rotation);
+        return Result;
+    }
+    // Fallback where the slot isn't found (the finder knows the function only by its bRotateInPlaceGame test ahead of
+    // BaseLocToPivotOffset, 3.5.2 to 12.10; a build whose body differs): Epic's body followed with the properties. The
+    // pivot moved back by BaseLocToPivotOffset turned with the piece (half a cell along -Y from ABuildingSMActor's
+    // constructor, 5.40 0xC761E0), unless bRotateInPlaceGame (set by ABuildingWall's, 0xCE7FC0).
+    const FVector PivotLocation = Location ? *Location : GetTransform().GetLocation();
+    UProperty* Offset = BaseLocToPivotOffsetProperty();
+    UBoolProperty* RotateInPlace = RotateInPlaceGameProperty();
+    if (!Offset || (RotateInPlace && RotateInPlace->GetPropertyValue_InContainer(this)))
+    {
+        return PivotLocation;
+    }
+    const FRotator PivotRotation = Rotation ? *Rotation : GetActorRotation();
+    return PivotLocation - PivotRotation.Quaternion().RotateVector(*Offset->ContainerPtrToValuePtr<FVector>(this));
+}
+
 AFortPlayerState* ABuildingActor::GetOwningPlayerState() const
 {
     UFunction* Function = FindStaticFunction_GetOwningPlayerState();

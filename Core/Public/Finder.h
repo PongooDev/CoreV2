@@ -339,6 +339,9 @@ namespace Finder
     int32_t VehicleHandleSeatChangeSlot(void** InterfaceVTable, int32_t ExitSlot);
     // AFortAthenaVehicle::ForceSeatSinglePawn(AFortPlayerPawn*, int32)'s slot, two after ForceSeatPawns. -1 when not found.
     int32_t VehicleForceSeatSinglePawnSlot();
+    // ABuildingActor::GetStructuralGridWorldLocation's slot in the building actor's vtable, from the bRotateInPlaceGame bit
+    // (its byte offset and mask) and BaseLocToPivotOffset. -1 when not found.
+    int32_t BuildingActorGetStructuralGridWorldLocationSlot(int32_t RotateInPlaceByteOffset, uint8_t RotateInPlaceMask, int32_t BaseLocToPivotOffset);
     // 9.00+: AFortAthenaMutator_DeployToVehicle::FortGameStateAthena_OnOpenParachute's slot, the short override reading
     // Role and the pawn's skydiving flags byte; bOutStripped when it never reads VehicleClass. -1 when not found.
     int32_t DeployToVehicleOnOpenParachuteSlot(ptrdiff_t RoleOffset, ptrdiff_t SkydiveFlagsOffset, ptrdiff_t VehicleClassOffset, bool& bOutStripped);

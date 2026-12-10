@@ -851,6 +851,17 @@ AActor* AFortCreativeMoveTool::SpawnActorWithTransform(AActor* ActorToSpawn, FTr
         FActorTemplateRecord Template;
         reinterpret_cast<void (*)(AActor*, FActorTemplateRecord*, int64_t)>(Natives::LevelSave_CreateTemplate)(ActorToSpawn, &Template, 0);
         Spawned = SpawnActorFromTemplate(ActorToSpawn->GetWorld(), Template, TargetTransform, Level, Controller, VolumeManager, bForPreviewing);
+        // 11.20 made bRegisterWithStructuralGrid SaveGame (flags 0x0020080001000015; 8.51 to 11.10 0x0020080000010001), so
+        // CreateTemplate records the preview copy's false and the piece placed from it kept it: ServerSpawnActorWithTransform
+        // never added it to the grid, and nothing above it had support (#1037, EFortStructuralGridQueryResults 3). 9.00+
+        // strip this body, so Epic's later handling can't be read; likely the placed piece takes its class's own value,
+        // which is what 8.51's template (without the flag) gave it.
+        ABuildingSMActor* SpawnedBuilding = Cast<ABuildingSMActor>(static_cast<UObject*>(Spawned));
+        ABuildingSMActor* SourceBuilding = Cast<ABuildingSMActor>(static_cast<UObject*>(ActorToSpawn));
+        if (!bForPreviewing && SpawnedBuilding && SourceBuilding && SourceBuilding->bIsForPreviewing)
+        {
+            SpawnedBuilding->bRegisterWithStructuralGrid = static_cast<ABuildingSMActor*>(SpawnedBuilding->GetClass()->GetDefaultObject())->bRegisterWithStructuralGrid;
+        }
         static UClass* LevelDuplicatable = ClassByPath(L"/Script/FortniteGame.LevelDuplicatable");
         if (Spawned && LevelDuplicatable && UKismetSystemLibrary::DoesImplementInterface(Spawned, LevelDuplicatable))
         {

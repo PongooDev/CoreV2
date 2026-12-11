@@ -14,6 +14,9 @@ class AFortMissionStormShield : public AActor
     DefineUnrealClass(AFortMissionStormShield, FortniteGame)
     DefineUFunction(SpawnSafeAreaAtLocation)
     DefineUFunction(RemoveAndDestroySafeArea)
+    // Knockout's shields (AFortAthenaMutator_Cobalt): their radius set as they spawn, and their removal at a round's end.
+    DefineUFunction(InitializeRadiusValue)
+    DefineUFunction(DestroyStormShield)
 
 public:
     DefineUProperty(UClass*, SafeAreaTemplate)

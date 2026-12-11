@@ -1,0 +1,142 @@
+#pragma once
+
+#include "Athena/Mutators/FortAthenaMutator.h"
+#include "Containers/Array.h"
+#include "Engine/EngineTypes.h"
+#include "Engine/NetSerialization.h"
+#include "GameplayEffect.h"
+#include "GameplayTagContainer.h"
+#include "Math/Vector.h"
+#include "Math/Vector2D.h"
+#include "Missions/FortMissionStormShield.h"
+#include "Reflection.h"
+#include "StructArray.h"
+
+class AController;
+class AFortAthenaMutator_Cobalt;
+class AFortGameStateAthena;
+class AFortPlayerStateAthena;
+
+// One place a round's storm shield may stand (FortAthenaMutator_Cobalt's POIList; 0x80 on 12.21).
+struct FTaggedPOI
+{
+    DefineUnrealStruct(FTaggedPOI, FortniteGame)
+    DefineUProperty(FGameplayTag, POITag)
+    DefineUStructProperty(FScalableFloat, Enabled)
+    DefineUProperty(FVector, SpawnOffset)
+    DefineUStructProperty(FScalableFloat, SelectFromAvailableShrinkLocation)
+    DefineUProperty(TArray<FVector2D>, AvailableShrinkLocations)
+};
+
+// One fight of a round: the two teams (one for a bye), their shield and its place, and the round's scores, which the
+// mutator's intact kill handler (AwardTeamScore, 12.21 0x19AAE00) and damage handler write by the team's index in Teams.
+struct FCobaltCombatStormShieldDataEntry : public FFastArraySerializerItem
+{
+    DefineUnrealStruct(FCobaltCombatStormShieldDataEntry, FortniteGame)
+    DefineUProperty(bool, bStormShieldActive)
+    DefineUProperty(TArray<uint8_t>, Teams)
+    DefineUProperty(AActor*, StormShieldActor)
+    DefineUProperty(FVector, StormShieldPOILocation)
+    DefineUProperty(FGameplayTag, POITag)
+    DefineUProperty(int8_t, RoundIndex)
+    DefineUProperty(TArray<int32_t>, TeamScores)
+    DefineUProperty(uint8_t, LeadingTeam)
+    DefineUProperty(uint8_t, TieBreakerTeam)
+    DefineUProperty(TArray<float>, TotalDamageDealt)
+    DefineUProperty(TArray<float>, TotalDamageTaken)
+    DefineUProperty(FVector2D, Team0RespawnPoint)
+    DefineUProperty(FVector2D, Team1RespawnPoint)
+};
+
+struct FCobaltCombatStormShieldArray : public FFastArraySerializer
+{
+    DefineUnrealStruct(FCobaltCombatStormShieldArray, FortniteGame)
+    DefineUStructArrayProperty(FCobaltCombatStormShieldDataEntry, Entries)
+};
+
+// A fight's storm shield (CobaltStormShield_C). Its StormShieldShrinkTimerComplete (12.21 0x17F2070, intact) shrinks it
+// to the mutator's StormShieldShrinkRadius at its StormShieldShrinkRate and moves it to CachedShrinkLocation; what set
+// that location and the timer is stripped with the mutator's round flow.
+class AAthenaCobaltStormShield : public AFortMissionStormShield
+{
+    DefineUnrealClass(AAthenaCobaltStormShield, FortniteGame)
+    DefineUFunction(StormShieldShrinkTimerComplete)
+
+public:
+    DefineUProperty(AFortAthenaMutator_Cobalt*, CachedMutator)
+    DefineUProperty(FTimerHandle, ShrinkTimerHandle)
+    DefineUProperty(float, ClientStormShieldShrinkTimerValue)
+
+    static bool IsAvailable();
+    // 21.40's CachedShrinkLocation: unreflected on 12.21, right after CachedMutator (+0x4D0, which the shrink reads).
+    FVector& GetCachedShrinkLocation() const;
+    void StormShieldShrinkTimerComplete();
+};
+
+// Spy Games' Operation: Knockout (12.20+, Playlist_Cobalt_Squads_P_Respawn; CobaltMutator_P_Respawn_C): squads paired in
+// a bracket, each pair fighting in its own storm shield at a POI for RoundDuration, the squad with more eliminations
+// going on. 12.21 (CL-12353830) keeps the mutator's data, its scoring (kills, damage), its respawn answers (in its fight's
+// shield; none for a team in TeamLosers) and its CheckWinConditionOnPlayerRemoval (slot 0xE8, 0x19B22F0: with respawns on
+// it always overrides the game's last-team check, so the mutator ends the match). The round flow is stripped: its
+// OnGamePhaseChanged (slot 0x18E, 0x19BC750) is a lone jmp to AFortAthenaMutator_GameModeBase's (0x19EA320), and
+// SetupStormShieldsForNextRound_*, BeginRoundTimer and IncrementActiveRound have no body left. Core restores the flow
+// from that override (HookVTables), with FTimerManager timers for the round's delays.
+class AFortAthenaMutator_Cobalt : public AFortAthenaMutator
+{
+    DefineUnrealClass(AFortAthenaMutator_Cobalt, FortniteGame)
+
+public:
+    DefineUProperty(UClass*, StormShieldClass)
+    DefineUStructArrayProperty(FTaggedPOI, POIList)
+    DefineUStructProperty(FScalableFloat, MinimumDistanceBetweenPOIs)
+    DefineUStructProperty(FScalableFloat, StormShieldRadius)
+    DefineUStructProperty(FScalableFloat, DelayBeforeStormShrink)
+    DefineUStructProperty(FScalableFloat, StormShieldShrinkLocationMinOffset)
+    DefineUStructProperty(FScalableFloat, StormShieldShrinkLocationMaxOffset)
+    DefineUStructProperty(FScalableFloat, DelayBeforeNextRound)
+    DefineUStructProperty(FScalableFloat, DelayBeforePushToSpectateMode)
+    DefineUStructProperty(FScalableFloat, RadiusRatioForRespawn)
+    DefineUStructProperty(FScalableFloat, HeightOfSpawnIntoNewStormShield)
+    DefineUStructProperty(FScalableFloat, DistanceBetweenPlayersOfSameTeamDuringRespawn)
+    DefineUStructProperty(FScalableFloat, RoundDuration)
+    DefineUStructProperty(FScalableFloat, MinimumVersusScreenDuration)
+    DefineUProperty(bool, bTeleportComplete)
+    DefineUProperty(bool, bRoundStartWidgetSequenceRunning)
+    DefineUStructProperty(FCobaltCombatStormShieldArray, CombatStormShieldArray)
+    DefineUProperty(int8_t, ActiveRound)
+    DefineUProperty(bool, bIsCobaltFinished)
+    DefineUProperty(int8_t, FirstRound)
+    DefineUProperty(TArray<uint8_t>, TeamWinners)
+    DefineUProperty(TArray<uint8_t>, TeamLosers)
+    DefineUProperty(bool, bClientPlaylistTimerStarted)
+
+    static bool IsAvailable();
+
+    // 21.40's AFortAthenaMutator_GameModeBase::OnGamePhaseChanged(EAthenaGamePhase), which the base's BeginPlay binds to
+    // the game state's GamePhaseChanged: the bracket starts as the match reaches the safe zones.
+    void OnGamePhaseChanged(uint8_t NewPhase);
+
+    // 21.40's names. The round's fights, the teleport into them, the round's timer and its end.
+    void SetupStormShieldsForNextRound_Bracket();
+    void TeleportPlayersToStormShields();
+    void BeginRoundTimer();
+    void OnRoundTimerComplete();
+    void IncrementActiveRound();
+    int32_t GetFinalRoundIndex() const;
+    TArray<AFortPlayerStateAthena*> GetPlayerStatesForTeam(uint8_t Team) const;
+
+    static void HookVTables();
+
+private:
+    // Core's: the teams still in the bracket that have a player state, in team order.
+    TArray<uint8_t> GetAdvancingTeams() const;
+    // Core's: the round's winner of a fight (TeamScores, then TieBreakerTeam, then TotalDamageDealt).
+    uint8_t DecideFightWinner(const FCobaltCombatStormShieldDataEntry& Entry) const;
+    // Core's: the losers are out (their pawns die, the intact respawn answer refuses them), then the next round or the end.
+    void EliminateLosers(const TArray<uint8_t>& Losers);
+    void FinishCobalt(uint8_t WinningTeam);
+    void DestroyStormShields();
+
+    static void OnGamePhaseChangedHK(AFortAthenaMutator_Cobalt* This, uint8_t NewPhase);
+    static inline void (*OnGamePhaseChangedSuper)(AFortAthenaMutator_Cobalt* This, uint8_t NewPhase) = nullptr;
+};

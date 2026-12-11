@@ -35,6 +35,7 @@
 #include "Athena/Mutators/FortAthenaMutator_Ashton.h"
 #include "Athena/Mutators/FortAthenaMutator_DeployToVehicle.h"
 #include "Athena/Mutators/FortAthenaMutator_CenterSafezonesOnPOIs.h"
+#include "Athena/Mutators/FortAthenaMutator_Cobalt.h"
 #include "Athena/Mutators/FortAthenaMutator_DadBro.h"
 #include "Athena/Tutorial/FortAthenaTutorialBase.h"
 #include "Athena/Mutators/FortAthenaMutator_Encounter.h"
@@ -637,6 +638,8 @@ static void InstallHooks()
             AFortAthenaTutorialBase::HookVTables();
             // The storm circles on given places (9.40+; 11.10's on the Storm King), stripped but for their data (#905).
             AFortAthenaMutator_CenterSafezonesOnPOIs::HookVTables();
+            // 12.20+ Spy Games' Knockout: the bracket's rounds, stripped from the mutator's OnGamePhaseChanged (Core-Backend #518).
+            AFortAthenaMutator_Cobalt::HookVTables();
             // 9.00+ deploy-to-vehicle mutators (9.30's Storm Chasers Driftboard): the bus jump's vehicle and its seating (#728).
             AFortAthenaMutator_DeployToVehicle::HookVTables();
             // 8.00+ LTM items: the give-items mutators' natives (Food Fight's glider and grappler, Gun Game, Air Royale; #643).

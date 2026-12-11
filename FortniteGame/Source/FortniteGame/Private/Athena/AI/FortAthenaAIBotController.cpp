@@ -2044,6 +2044,13 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
     // SendPlacementUpdateStatEvents).
     if (bInMatch)
     {
+        // Every player still in the match outlived the bot ("Outlive opponents", AthenaOutlive), as they outlive a player
+        // who is out (AFortPlayerControllerAthena::OnPawnDied) and Core's bots (FCoreAthenaBotManager::RemoveFromAliveBots).
+        // 11.00+ has no sender of the event left; Epic's bot was one of the match's players (Core-Backend #522).
+        if (GameMode)
+        {
+            GameMode->SendOutliveStatEvents(DeadPawn);
+        }
         // Epic's 11.00 bots aren't game members; Core's PlaceBotsInAircraft makes them so for GetSquadLeader. The bot
         // manager's PerformDeadBotsCleanup (CL-9562734 0x13C8600, CL-9603448 0x13C8CC0) keeps a dead bot while its squad's
         // map (filled from those members) holds any player state, so with the bot itself in it no bot was ever destroyed

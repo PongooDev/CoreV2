@@ -70,8 +70,12 @@ public:
     DefineUProperty(FGameplayTagContainer, AITagsContainer)
     // 4.2: one ItemDropChance for every tier group of the row, in place of the world and account item chances.
     DefineUProperty(float, ItemDropChance)
+    // 12.21 (and 21.40's FFortAIPawnLootDropData::WorldItemInstancedTierGroup): world items each player gets their own
+    // roll of (Uncommon, Rare and Mini-Boss rows), dropped with UFortKismetLibrary::DropInstancedLoot.
+    DefineUProperty(FName, WorldItemInstancedLootTierGroup)
 
     static bool HasItemDropChance() { return Member_ItemDropChance.IsAvailable(); }
+    static bool HasWorldItemInstancedLootTierGroup() { return Member_WorldItemInstancedLootTierGroup.IsAvailable(); }
 };
 
 // 4.0: a row of /Game/AIDirector/LootDropsModifiers: the chances of the encounter's pawns that have its tags, scaled.
@@ -100,6 +104,8 @@ struct FFortAIPawnLootDropData
     bool bSingleChance = false;
     float WorldItemLootDropChance = 0.0f;
     FName WorldItemTierGroup;
+    // 21.40's WorldItemInstancedTierGroup; None where the build's rows have no instanced group.
+    FName WorldItemInstancedTierGroup;
     float AccountItemLootDropChance = 0.0f;
     FName AccountItemTierGroup;
 };

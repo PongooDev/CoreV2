@@ -10,6 +10,7 @@
 class AActor;
 class AFortAIDirector;
 class AFortAIGoalManager;
+class AFortPawn;
 class AFortPickup;
 class AFortPlayerController;
 struct FGuid;
@@ -55,6 +56,8 @@ class UFortKismetLibrary : public UObject
     DefineUFunction(MakeGameplayEffectContainerSpecFromAbilityComponent)
     DefineUFunction(SpawnProjectile)
     DefineUFunction(CreateTossAmmoPickupForWeaponItemDefinitionAtLocation)
+    DefineUFunction(DropInstancedLoot)
+    DefineUFunction(DropInstancedLootAtLocation)
 
 public:
     // The game's team of Actor (3.5.1 0xC35E40): its IFortTeamActorInterface's GetTeam, else its Instigator's, else
@@ -123,6 +126,12 @@ public:
     // Core's callers ask it, read each time so a hotfix's [ConsoleVariables] counts. Core's name.
     static bool ShouldTossAmmoForWeaponPickup();
     static AFortPickup* CreateTossAmmoPickupForWeaponItemDefinitionAtLocation(UObject* WorldContextObject, const UFortWeaponItemDefinition* WeaponItemDefinition, const FGameplayTagContainer& SourceTags, const FVector& Location, uint8_t SourceTypeFlag, uint8_t SpawnSource);
+    // Instanced loot (Save the World): LootTierGroup rolled for each of RelevantPlayers, dropped as pickups only that
+    // player sees and may take (the pickup's OptionalOwnerID). DropInstancedLoot drops from PawnContext's location;
+    // DropInstancedLootAtLocation from DropLocation, with SourceTypeFlag (EFortPickupSourceTypeFlag). 12.21 (CL-12353830)
+    // strips both: their execs (0x...5FF28620, 0x...5FF28800) end in the shared empty-TArray stub (0x...5DDDC700).
+    static TArray<AFortPickup*> DropInstancedLoot(AFortPawn* PawnContext, FName LootTierGroup, const TArray<AFortPlayerController*>& RelevantPlayers, bool bAllowCombining);
+    static TArray<AFortPickup*> DropInstancedLootAtLocation(UObject* WorldContextObject, FName LootTierGroup, const TArray<AFortPlayerController*>& RelevantPlayers, bool bAllowCombining, const FVector& DropLocation, uint8_t SourceTypeFlag);
     static bool PickLootDrops(TStructArray<FFortItemEntry>& OutLootToDrop, FName TierGroupName, int32_t WorldLevel, int32_t ForcedLootTier);
     // The game's own GetSafeZoneLocation (6.30 0xFA82D0, in the build): the Battle Royale game mode's SafeZoneLocations
     // entry for SafeZoneIndex, the centre the storm's circle of that phase closes on. False outside Battle Royale, before
@@ -163,6 +172,8 @@ public:
     DECLARE_FUNCTION(execK2_SpawnPickupInWorld);
     DECLARE_FUNCTION(execK2_SpawnPickupInWorldWithClass);
     DECLARE_FUNCTION(execK2_GiveBuildingResource);
+    DECLARE_FUNCTION(execDropInstancedLoot);
+    DECLARE_FUNCTION(execDropInstancedLootAtLocation);
 
     static void HookNatives();
     // The pickup spawn natives and the mutators' calls to them, once, before the first map's actors begin play

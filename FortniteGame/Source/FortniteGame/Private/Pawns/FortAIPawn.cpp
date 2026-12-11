@@ -286,13 +286,28 @@ void AFortAIPawn::DropLoot(const FFortAIPawnLootDropData& LootDropData, const FG
     if (LootDropData.bSingleChance)
     {
         // 4.2's one LootDropChance: a single roll decides whether the pawn drops its loot, then every tier group drops
-        // (a Mini-Boss's row has 1.0 with world, instanced and cache groups). Its WorldItemInstancedLootTierGroup, loot
-        // each player gets a copy of, isn't dropped: a pickup on the server is one item for whoever takes it.
+        // (a Mini-Boss's row has 1.0 with world, instanced and cache groups).
         if (LootDropData.WorldItemLootDropChance <= 0.0f || FMath::FRand() >= LootDropData.WorldItemLootDropChance)
         {
             return;
         }
         DropFromTierGroup(LootDropData.WorldItemTierGroup, 1.0f, L"world");
+        // The instanced group (12.21's Uncommon, Rare and Mini-Boss rows; 21.40's FFortAIPawnLootDropData keeps it beside
+        // the world and account groups): each player's own roll and pickups, through UFortKismetLibrary::DropInstancedLoot.
+        // Best guess at RelevantPlayers (Epic's drop is stripped): every player in the world, as instanced loot is
+        // everyone's own copy.
+        if (!LootDropData.WorldItemInstancedTierGroup.IsNone())
+        {
+            TArray<AFortPlayerController*> RelevantPlayers;
+            for (TObjectIterator<AFortPlayerController> It; It; ++It)
+            {
+                if (It->GetWorld() == World && static_cast<APlayerState*>(It->PlayerState))
+                {
+                    RelevantPlayers.Add(*It);
+                }
+            }
+            UFortKismetLibrary::DropInstancedLoot(this, LootDropData.WorldItemInstancedTierGroup, RelevantPlayers, true);
+        }
         if (bEnemyItemCacheDrops)
         {
             DropFromTierGroup(LootDropData.AccountItemTierGroup, 1.0f, L"account");

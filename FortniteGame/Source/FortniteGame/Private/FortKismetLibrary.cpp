@@ -28,13 +28,18 @@
 #include "Logging/LogMacros.h"
 #include "Natives.h"
 #include "Packed.h"
+#include "Pawns/FortAIPawn.h"
 #include "Pawns/FortPawn.h"
+#include "Player/FortPlayerState.h"
+#include "FortGameState.h"
+#include "Kismet/KismetMathLibrary.h"
 #include "Player/FortCheatManager.h"
 #include "Player/FortPlayerController.h"
 #include "Templates/Casts.h"
 #include "UObject/UObjectIterator.h"
 
 #include <cmath>
+#include <cstring>
 #include <vector>
 #include "ReflectionParams.h"
 #include "UObject/Class.h"
@@ -736,6 +741,87 @@ bool UFortKismetLibrary::PickLootDrops(UObject* WorldContextObject, TStructArray
     return PickLootDrops(OutLootToDrop, TierGroupName, WorldLevel, ForcedLootTier);
 }
 
+// The roll and the pickups of DropInstancedLoot(AtLocation). Epic's bodies are in no build Core has (12.21 strips
+// both; the 21.40 PDB names them and UFortAnalytics::FireEvent_InstancedLootSpawned only). Best guess from the name and
+// the data: "instanced" loot is each relevant player's own, so the tier group is rolled once for each of them and the
+// pickups are spawned only relevant to that player and owned by them (AFortPickup::OptionalOwnerID, which the pickup's
+// CanInteract compares with the taker's WorldPlayerId). Launch: the AI pawn's loot cone and speed for a pawn's drop, as
+// its world items leave (AFortAIPawn::DropLoot), else the build's own toss onto DropLocation.
+static TArray<AFortPickup*> DropInstancedLootFor(UWorld* World, AFortPawn* PawnContext, FName LootTierGroup, const TArray<AFortPlayerController*>& RelevantPlayers, bool bAllowCombining, const FVector& DropLocation, int32_t SourceTypeFlag)
+{
+    TArray<AFortPickup*> Pickups;
+#if WITH_SERVER_CODE
+    if (!World || LootTierGroup.IsNone() || RelevantPlayers.Num() == 0)
+    {
+        return Pickups;
+    }
+    AFortGameState* const GameState = Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState()));
+    const int32_t WorldLevel = GameState ? static_cast<int32_t>(GameState->WorldLevel) : 0;
+    AFortAIPawn* const AIPawn = PawnContext ? Cast<AFortAIPawn>(reinterpret_cast<UObject*>(PawnContext)) : nullptr;
+    const FRotator Rotation(0.0f, 0.0f, 0.0f);
+    for (AFortPlayerController* const PlayerController : RelevantPlayers)
+    {
+        if (!PlayerController || PlayerController->GetWorld() != World)
+        {
+            continue;
+        }
+        const AFortPlayerState* const PlayerState = Cast<AFortPlayerState>(static_cast<APlayerState*>(PlayerController->PlayerState));
+        TStructArray<FFortItemEntry> LootDrops{};
+        UFortKismetLibrary::PickLootDrops(LootDrops, LootTierGroup, WorldLevel, -1);
+        for (int32_t Index = 0; Index < LootDrops.Num(); ++Index)
+        {
+            const FFortItemEntry& Entry = LootDrops[Index];
+            if (!Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(Entry.ItemDefinition)))
+            {
+                continue;
+            }
+            AFortPickup* const Pickup = AFortPickup::CreatePickup(World, Entry, &DropLocation, &Rotation, PlayerController, nullptr, SourceTypeFlag, 0, true);
+            if (!Pickup)
+            {
+                continue;
+            }
+            if (PlayerState && static_cast<int32_t>(Pickup->OptionalOwnerID) == -1)
+            {
+                Pickup->OptionalOwnerID = static_cast<int32_t>(PlayerState->WorldPlayerId);
+            }
+            if (AIPawn)
+            {
+                const float ConeHalfAngle = FMath::Max(static_cast<float>(AIPawn->LootDropConeHalfAngle), 0.0f) * 0.017453292f;
+                const FVector Direction = UKismetMathLibrary::RandomUnitVectorInCone(FVector(0.0f, 0.0f, 1.0f), ConeHalfAngle);
+                Pickup->TossFromContainer(DropLocation, Direction * static_cast<float>(AIPawn->LootDropSpeed));
+            }
+            else
+            {
+                Pickup->TossPickup(DropLocation, PawnContext, 0, true, SourceTypeFlag >= 0 ? static_cast<uint8_t>(SourceTypeFlag) : 0);
+            }
+            if (!bAllowCombining)
+            {
+                Pickup->SetCombinePickupsWhenTossCompletes(false);
+            }
+            Pickups.Add(Pickup);
+        }
+        LootDrops.Empty();
+    }
+    UE_LOG(LogFortKismetLibrary, Log, TEXT("DropInstancedLoot: %d pickup(s) of %s for %d player(s) at (%.0f, %.0f, %.0f) (world level %d)"), Pickups.Num(), *LootTierGroup.ToString(), RelevantPlayers.Num(),
+        DropLocation.X, DropLocation.Y, DropLocation.Z, WorldLevel);
+#endif
+    return Pickups;
+}
+
+TArray<AFortPickup*> UFortKismetLibrary::DropInstancedLoot(AFortPawn* PawnContext, FName LootTierGroup, const TArray<AFortPlayerController*>& RelevantPlayers, bool bAllowCombining)
+{
+    if (!PawnContext)
+    {
+        return TArray<AFortPickup*>();
+    }
+    return DropInstancedLootFor(PawnContext->GetWorld(), PawnContext, LootTierGroup, RelevantPlayers, bAllowCombining, PawnContext->GetTransform().GetLocation(), -1);
+}
+
+TArray<AFortPickup*> UFortKismetLibrary::DropInstancedLootAtLocation(UObject* WorldContextObject, FName LootTierGroup, const TArray<AFortPlayerController*>& RelevantPlayers, bool bAllowCombining, const FVector& DropLocation, uint8_t SourceTypeFlag)
+{
+    return DropInstancedLootFor(WorldContextObject ? WorldContextObject->GetWorld() : nullptr, nullptr, LootTierGroup, RelevantPlayers, bAllowCombining, DropLocation, SourceTypeFlag);
+}
+
 bool UFortKismetLibrary::PickLootDropsWithNamedWeights(UObject* WorldContextObject, TStructArray<FFortItemEntry>& OutLootToDrop, FName TierGroupName, int32_t WorldLevel, const TMap<FName, float>& NamedWeightsMap, int32_t ForcedLootTier)
 {
 #if WITH_SERVER_CODE
@@ -1136,6 +1222,47 @@ DEFINE_FUNCTION(UFortKismetLibrary::execK2_GiveBuildingResource)
     P_NATIVE_END;
 }
 
+DEFINE_FUNCTION(UFortKismetLibrary::execDropInstancedLoot)
+{
+    // 12.21's exec (0x...5FF28620): PawnContext, LootTierGroup, RelevantPlayers (a reference: stepped into a copy),
+    // bAllowCombining.
+    P_GET_OBJECT(AFortPawn, Z_Param_PawnContext);
+    P_GET_PROPERTY(UNameProperty, Z_Param_LootTierGroup);
+    TArray<AFortPlayerController*> Z_Param_RelevantPlayers;
+    P_STACK.StepCompiledIn<UArrayProperty>(&Z_Param_RelevantPlayers);
+    P_GET_UBOOL(Z_Param_bAllowCombining);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    *static_cast<TArray<AFortPickup*>*>(Z_Param__Result) = DropInstancedLoot(Z_Param_PawnContext, Z_Param_LootTierGroup, Z_Param_RelevantPlayers, Z_Param_bAllowCombining);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortKismetLibrary::execDropInstancedLootAtLocation)
+{
+    // 12.21's exec (0x...5FF28800): WorldContextObject, LootTierGroup, RelevantPlayers, bAllowCombining, DropLocation,
+    // SourceTypeFlag (EFortPickupSourceTypeFlag).
+    P_GET_OBJECT(UObject, Z_Param_WorldContextObject);
+    P_GET_PROPERTY(UNameProperty, Z_Param_LootTierGroup);
+    TArray<AFortPlayerController*> Z_Param_RelevantPlayers;
+    P_STACK.StepCompiledIn<UArrayProperty>(&Z_Param_RelevantPlayers);
+    P_GET_UBOOL(Z_Param_bAllowCombining);
+    P_GET_STRUCT(FVector, Z_Param_DropLocation);
+    P_GET_PROPERTY(UByteProperty, Z_Param_SourceTypeFlag);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    *static_cast<TArray<AFortPickup*>*>(Z_Param__Result) = DropInstancedLootAtLocation(Z_Param_WorldContextObject, Z_Param_LootTierGroup, Z_Param_RelevantPlayers, Z_Param_bAllowCombining, Z_Param_DropLocation, Z_Param_SourceTypeFlag);
+    P_NATIVE_END;
+}
+
+#if WITH_SERVER_CODE
+// The stub a stripped native returning a TArray is left with (12.21 0x...5DDDC700, 340 callers): the empty array.
+static bool IsEmptyArrayReturn(uintptr_t Function)
+{
+    static const uint8_t EmptyArrayReturn[] = { 0x33, 0xC0, 0x48, 0x89, 0x01, 0x48, 0x89, 0x41, 0x08, 0x48, 0x8B, 0xC1, 0xC3 };
+    return Function && std::memcmp(reinterpret_cast<const void*>(Function), EmptyArrayReturn, sizeof(EmptyArrayReturn)) == 0;
+}
+#endif
+
 void UFortKismetLibrary::HookNatives()
 {
     if (!Natives::FFrame_Step && !Finder::ResolveScriptFrame())
@@ -1281,6 +1408,21 @@ void UFortKismetLibrary::HookNatives()
         else
         {
             UE_LOG(LogFort, Log, TEXT("Finder: UFortKismetLibrary::K2_GiveBuildingResource is native in this build"));
+        }
+    }
+#endif
+
+#if WITH_SERVER_CODE
+    // Only where the build's exec calls the empty-array stub instead of the body (12.21) and the UFunction has the
+    // parameters the execs step (12.21's last ones); builds without the functions or with their bodies keep theirs.
+    for (const auto& [Function, Native, Name, LastParameter] : {
+             MakeTuple(FindStaticFunction_DropInstancedLoot(), &execDropInstancedLoot, L"UFortKismetLibrary::DropInstancedLoot", L"bAllowCombining"),
+             MakeTuple(FindStaticFunction_DropInstancedLootAtLocation(), &execDropInstancedLootAtLocation, L"UFortKismetLibrary::DropInstancedLootAtLocation", L"SourceTypeFlag") })
+    {
+        if (Function && Function->FindPropertyByName(FName(LastParameter, FNAME_Find)) && Finder::StrippedBodyCall(Function, &IsEmptyArrayReturn))
+        {
+            Function->SetNativeFunc(Native);
+            UE_LOG(LogFort, Log, TEXT("Hook %s: native"), Name);
         }
     }
 #endif

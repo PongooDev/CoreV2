@@ -801,7 +801,7 @@ static constexpr FCoreCheat CoreCheats[] = {
     { L"Player", L"RespawnPlayerServer", L"respawnplayerserver", L"respawn when dead", ECheatMode::Both },
     { L"Player", L"BackpackSetSize", L"backpacksetsize <slots>", L"backpack size", ECheatMode::Both },
     { L"Player", L"BuildWith", L"buildwith <wood | stone | metal> [1-3]", L"build material and level (levels: STW)", ECheatMode::Both },
-    { L"Player", nullptr, L"skin <HID or CID | reset>", L"wear a hero's or outfit's look", ECheatMode::Both },
+    { L"Player", nullptr, L"skin <HID, CID or cosmetic | reset>", L"wear a hero's or outfit's look, or (Battle Royale) a back bling, pickaxe, glider, contrail or other locker cosmetic (BID_, Pickaxe_ID_, Glider_ID_, Trails_ID_...)", ECheatMode::Both },
     { L"Player", nullptr, L"disguise <class, path or mesh> [scale]", L"become a prop or pawn (undisguise)", ECheatMode::Both },
     { L"Player", nullptr, L"disguiseview <back | hide | normal>", L"how you see your disguise", ECheatMode::Both },
     { L"Player", nullptr, L"dance [EID]", L"play an emote", ECheatMode::Both },

@@ -312,7 +312,8 @@ public:
 
     // Core's own command, "cheat skin <HID or CID | reset>" ("cheat hero" too; #134, #136): the player wears that hero's
     // look (a Save the World HID_*, a Battle Royale HID_*_Athena_*, or a CID_* outfit's hero), replicated to everyone.
-    // Cosmetic only: no perks, abilities or stats. FortCheatManagerDisguise.cpp.
+    // Cosmetic only: no perks, abilities or stats. In Battle Royale it also takes any cosmetic of the loadout (#1071: a
+    // back bling, pickaxe, glider, contrail...), put in the controller's and the pawn's loadout. FortCheatManagerDisguise.cpp.
     void Skin(const FString& Arguments);
     // Core's own commands, "cheat disguise <class, path or static mesh> [scale | HID]" and "cheat undisguise" (#134,
     // #136): a player pawn class (PlayerPawn_Ninja_C, ...) is possessed in the player's place with its hero's abilities,

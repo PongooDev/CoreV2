@@ -486,6 +486,11 @@ namespace
     {
         TWeakObjectPtr<AFortPlayerController> Controller;
         FString HeroTypePath;
+        // #1071: the back bling "cheat skin BID_..." chose, whose part goes back on after the outfit's (SetHeroType fills
+        // the backpack slot with the default one).
+        FString BackpackPath;
+        // The loadout slots a cosmetic replaced (property name, what the controller's loadout had), for "skin reset".
+        TArray<TPair<FString, FString>> OriginalSlots;
     };
 }
 
@@ -1509,13 +1514,230 @@ static AActor* SpawnMeshCarrier(APawn* Owner, UObject* Mesh, const FVector& Loca
     return Carrier;
 }
 
+// ------------------------------------------------------------------------------------------------------------------
+// Skin: cosmetics of the Battle Royale loadout (#1071)
+// ------------------------------------------------------------------------------------------------------------------
+
+// The slot of FFortAthenaLoadout a cosmetic goes in: the object property whose class it is (Glider, Pickaxe,
+// SkyDiveContrail, Backpack and, where the build has them, MusicPack, ItemWrapOverride, PetSkin...). The outfit
+// (Character) goes through the hero instead.
+static UObjectProperty* LoadoutSlotFor(UObject* Cosmetic)
+{
+    UScriptStruct* const Loadout = AFortPlayerControllerAthena::HasCosmeticLoadout() ? FFortAthenaLoadout::StaticStruct() : nullptr;
+    UClass* const ItemDefinitionClass = UFortItemDefinition::StaticClass();
+    UClass* const CharacterClass = UAthenaCharacterItemDefinition::StaticClass();
+    if (!Loadout || !Cosmetic || !ItemDefinitionClass || (CharacterClass && Cosmetic->IsA(CharacterClass)))
+    {
+        return nullptr;
+    }
+    for (TFieldIterator<UObjectProperty> It(Loadout); It; ++It)
+    {
+        UClass* const SlotClass = It->PropertyClass;
+        // A slot typed UObject (older builds' contrail and back bling) or UFortItemDefinition takes anything: not one to
+        // pick by.
+        if (SlotClass && !ItemDefinitionClass->IsChildOf(SlotClass) && Cosmetic->IsA(SlotClass))
+        {
+            return *It;
+        }
+    }
+    return nullptr;
+}
+
+// The primary asset types of the loadout's cosmetics, as the asset manager lists them: each slot class's name without
+// "ItemDefinition" or "Definition" (AthenaBackpack, AthenaPickaxe, AthenaGlider, AthenaSkyDiveContrail, AthenaItemWrap).
+static TArray<FString> LoadoutCosmeticTypes()
+{
+    TArray<FString> Types;
+    UScriptStruct* const Loadout = AFortPlayerControllerAthena::HasCosmeticLoadout() ? FFortAthenaLoadout::StaticStruct() : nullptr;
+    if (!Loadout)
+    {
+        return Types;
+    }
+    for (TFieldIterator<UObjectProperty> It(Loadout); It; ++It)
+    {
+        UClass* const SlotClass = It->PropertyClass;
+        FString Type = SlotClass ? SlotClass->GetName() : FString();
+        for (const wchar_t* Suffix : { L"ItemDefinition", L"Definition" })
+        {
+            if (Type.EndsWith(Suffix, ESearchCase::CaseSensitive))
+            {
+                Type = Type.LeftChop(static_cast<int32_t>(FCString::Strlen(Suffix)));
+                break;
+            }
+        }
+        if (Type.StartsWith(TEXT("Athena"), ESearchCase::CaseSensitive) && !Type.Equals(TEXT("AthenaCharacter")) && !Types.Contains(Type))
+        {
+            Types.Add(Type);
+        }
+    }
+    return Types;
+}
+
+// The loadout cosmetic a name means, by the locker's ids (BID_*, Pickaxe_ID_*, Glider_ID_*, Trails_ID_*...) or a path:
+// loaded already, else the asset manager's by its exact name, and with bPartial the shortest that has it in its name.
+static UObject* FindLoadoutCosmetic(const FString& Query, bool bPartial, FString& OutFound)
+{
+    if (Query.IsEmpty())
+    {
+        return nullptr;
+    }
+    const auto Fits = [](UObject* Object) { return LoadoutSlotFor(Object) ? Object : nullptr; };
+    if (Query[0] == L'/')
+    {
+        UObject* const Object = Fits(LoadQuietly<UFortItemDefinition>(Query));
+        OutFound = Object ? Object->GetName() : FString();
+        return Object;
+    }
+    if (UObject* const Loaded = Fits(FindObject<UFortItemDefinition>(ANY_PACKAGE, *Query)))
+    {
+        OutFound = Loaded->GetName();
+        return Loaded;
+    }
+    UAssetManager* const Manager = GEngine ? static_cast<UAssetManager*>(GEngine->AssetManager) : nullptr;
+    if (!Manager)
+    {
+        return nullptr;
+    }
+    const FString Wanted = Query.ToLower();
+    const FString WantedSimplified = Simplified(Query);
+    FString PartialName;
+    FString PartialPath;
+    for (const FString& Type : LoadoutCosmeticTypes())
+    {
+        TArray<FAssetData> AssetDataList;
+        if (!Manager->GetPrimaryAssetDataList(FName(*Type), AssetDataList))
+        {
+            continue;
+        }
+        for (int32_t Index = 0; Index < AssetDataList.Num(); ++Index)
+        {
+            const FString Name = AssetDataList[Index].AssetName.ToString();
+            if (Name.ToLower().Equals(Wanted))
+            {
+                if (UObject* const Object = Fits(LoadQuietly<UFortItemDefinition>(AssetDataList[Index].ObjectPath.ToString())))
+                {
+                    OutFound = Name;
+                    return Object;
+                }
+            }
+            else if (bPartial && !WantedSimplified.IsEmpty() && Simplified(Name).Contains(WantedSimplified, ESearchCase::CaseSensitive)
+                && (PartialName.IsEmpty() || Name.Len() < PartialName.Len()))
+            {
+                PartialName = Name;
+                PartialPath = AssetDataList[Index].ObjectPath.ToString();
+            }
+        }
+    }
+    UObject* const Partial = PartialPath.IsEmpty() ? nullptr : Fits(LoadQuietly<UFortItemDefinition>(PartialPath));
+    OutFound = Partial ? PartialName : FString();
+    return Partial;
+}
+
+// The back bling's backpack part on the player state, the one for the player's gender where it has one per gender, as
+// AFortPlayerState::ApplyCharacterCustomization puts the favorite back bling's on; it replicates (OnRep_CharacterParts).
+static bool WearBackpackParts(AFortPlayerState* PlayerState, UObject* Backpack)
+{
+    const EFortCustomPartType BackpackType = EFortCustomPartType::GetBackpack();
+    UProperty* const PartsProperty = Backpack ? Backpack->GetClass()->FindPropertyByName(FName(L"CharacterParts", FNAME_Find)) : nullptr;
+    if (!PlayerState || !PartsProperty || !PlayerState->HasCharacterParts() || !(BackpackType < EFortCustomPartType::GetNumTypes()))
+    {
+        return false;
+    }
+    const TArray<UCustomCharacterPart*>& Parts = *reinterpret_cast<const TArray<UCustomCharacterPart*>*>(reinterpret_cast<const uint8_t*>(Backpack) + PartsProperty->GetOffset_ForInternal());
+    UCustomCharacterPart* Chosen = nullptr;
+    for (UCustomCharacterPart* Part : Parts)
+    {
+        if (!Part || static_cast<EFortCustomPartType>(Part->CharacterPartType) != BackpackType)
+        {
+            continue;
+        }
+        if (!Chosen || (Part->GenderPermitted & PlayerState->CharacterGender) != 0)
+        {
+            Chosen = Part;
+        }
+    }
+    if (!Chosen)
+    {
+        return false;
+    }
+    PlayerState->GetCharacterPart(BackpackType) = Chosen;
+    PlayerState->OnRep_CharacterParts();
+    PlayerState->ForceNetUpdate();
+    return true;
+}
+
+// Puts the cosmetic in Slot of the controller's loadout (the one each new pawn copies, so it stays through respawns) and
+// of the pawn's, which replicates (OnRep_CustomizationLoadout sets the glider and contrail up on every client). The
+// inventory's pickaxe and the back bling's part follow it. Skin remembers what the controller's slot had, for "skin reset".
+static void WearLoadoutCosmetic(AFortPlayerControllerAthena* Controller, FSkin* Skin, UObjectProperty* Slot, UObject* Cosmetic)
+{
+    const int32_t Offset = Slot->GetOffset_ForInternal();
+    UObject*& ControllerValue = *reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(Controller->GetCosmeticLoadout()) + Offset);
+    const FString SlotName = Slot->GetName();
+    if (Skin && !Skin->OriginalSlots.ContainsByPredicate([&SlotName](const TPair<FString, FString>& Original) { return Original.Key == SlotName; }))
+    {
+        Skin->OriginalSlots.Add({ SlotName, ControllerValue ? ControllerValue->GetPathName() : FString() });
+    }
+    ControllerValue = Cosmetic;
+
+    AFortPlayerPawnAthena* const Pawn = Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(Controller->GetPawn()));
+    if (Pawn && Pawn->HasCustomizationLoadout())
+    {
+        *reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(Pawn->GetCosmeticLoadout()) + Offset) = Cosmetic;
+        if (UFunction* OnRepLoadout = AFortPlayerPawnAthena::FindCosmeticLoadoutOnRep())
+        {
+            Reflection::FParams Params(OnRepLoadout);
+            Params.Call(Pawn);
+        }
+        Pawn->ForceNetUpdate();
+    }
+
+    if (Slot->GetFName() == FName(L"Pickaxe", FNAME_Find))
+    {
+        // The harvesting tool the loadout's pickaxe gives (GetLoadoutPickaxe) takes the inventory's one's place.
+        const FFortItemEntry* const Old = Controller->FindPickaxeEntry(nullptr);
+        const UFortWorldItemDefinition* const NewTool = Controller->GetLoadoutPickaxe();
+        if (Old && NewTool && static_cast<UFortItemDefinition*>(Old->ItemDefinition) != NewTool)
+        {
+            const FGuid OldGuid = Old->ItemGuid;
+            Controller->RemoveInventoryItem(OldGuid, 1, true, true);
+            Controller->GiveLoadoutPickaxe();
+        }
+    }
+    if (Slot->GetFName() == FName(L"Backpack", FNAME_Find))
+    {
+        WearBackpackParts(FortPlayerStateOf(Controller), Cosmetic);
+        if (Skin)
+        {
+            Skin->BackpackPath = Cosmetic ? Cosmetic->GetPathName() : FString();
+        }
+    }
+    Controller->ForceNetUpdate();
+}
+
+// "skin reset": the loadout slots the cosmetics replaced get back what they had.
+static void RestoreLoadoutCosmetics(AFortPlayerControllerAthena* Controller, FSkin& Skin)
+{
+    UScriptStruct* const Loadout = Controller && AFortPlayerControllerAthena::HasCosmeticLoadout() ? FFortAthenaLoadout::StaticStruct() : nullptr;
+    for (const TPair<FString, FString>& Original : Skin.OriginalSlots)
+    {
+        UProperty* const Property = Loadout ? Loadout->FindPropertyByName(FName(*Original.Key, FNAME_Find)) : nullptr;
+        if (Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UObjectProperty))
+        {
+            WearLoadoutCosmetic(Controller, nullptr, static_cast<UObjectProperty*>(Property), Original.Value.IsEmpty() ? nullptr : LoadQuietly<UFortItemDefinition>(Original.Value));
+        }
+    }
+    Skin.OriginalSlots.Reset();
+    Skin.BackpackPath.Reset();
+}
+
 void UFortCheatManager::Skin(const FString& Arguments)
 {
 #if WITH_SERVER_CODE
     const TArray<FString> Words = SplitWords(Arguments);
     if (Words.Num() != 1)
     {
-        Reply(TEXT("Usage: skin <HID or CID | reset> (\"skin HID_Ninja_007_R_T01\", \"skin CID_005_Athena_Commando_M_Default\", or its path)"));
+        Reply(TEXT("Usage: skin <HID, CID or cosmetic | reset> (\"skin HID_Ninja_007_R_T01\", \"skin CID_005_Athena_Commando_M_Default\"; in Battle Royale also a back bling, pickaxe, glider, contrail or other locker cosmetic: \"skin BID_004_BlackKnight\", \"skin Pickaxe_ID_011_Medieval\", \"skin Glider_ID_001\", \"skin Trails_ID_001_Disco\"; or its path)"));
         return;
     }
     AFortPlayerController* PlayerController = GetPlayerController();
@@ -1535,8 +1757,12 @@ void UFortCheatManager::Skin(const FString& Arguments)
     if (Query.ToLower().Equals(TEXT("reset")) || Query.ToLower().Equals(TEXT("default")) || Query.ToLower().Equals(TEXT("off")))
     {
         // The player's own look: Battle Royale's hero (SetupHero sets it again), else the hero their pawn plays.
-        Skins.RemoveAll([PlayerController](const FSkin& Skin) { return Skin.Controller.Get() == PlayerController; });
         AFortPlayerControllerAthena* AthenaController = AFortGameModeAthena::GetCurrent(PlayerController) ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(PlayerController)) : nullptr;
+        if (FSkin* Chosen = FindSkin(PlayerController); Chosen && AthenaController && AFortPlayerControllerAthena::HasCosmeticLoadout())
+        {
+            RestoreLoadoutCosmetics(AthenaController, *Chosen);
+        }
+        Skins.RemoveAll([PlayerController](const FSkin& Skin) { return Skin.Controller.Get() == PlayerController; });
         UFortHero* Hero = nullptr;
         if (AthenaController && AthenaController->PlaysBattleRoyaleHeroes())
         {
@@ -1555,11 +1781,42 @@ void UFortCheatManager::Skin(const FString& Arguments)
         return;
     }
 
+    // #1071: a cosmetic of Battle Royale's loadout (back bling, pickaxe, glider, contrail...) by its whole name or path,
+    // else a hero or outfit, else a cosmetic by part of its name.
     FString Found;
-    UFortHeroType* HeroType = FindHeroType(Query, Found);
+    UFortHeroType* HeroType = nullptr;
+    UObject* Cosmetic = FindLoadoutCosmetic(Query, false, Found);
+    if (!Cosmetic)
+    {
+        HeroType = FindHeroType(Query, Found);
+    }
+    if (!Cosmetic && !HeroType)
+    {
+        Cosmetic = FindLoadoutCosmetic(Query, true, Found);
+    }
+    if (Cosmetic)
+    {
+        AFortPlayerControllerAthena* const AthenaController = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(PlayerController));
+        UObjectProperty* const Slot = LoadoutSlotFor(Cosmetic);
+        if (!AthenaController || !Slot)
+        {
+            Reply(FString::Printf(TEXT("%s is a Battle Royale cosmetic: only a Battle Royale player can wear it"), *Cosmetic->GetName()));
+            return;
+        }
+        FSkin* Skin = FindSkin(PlayerController);
+        if (!Skin)
+        {
+            Skin = &Skins[Skins.Emplace()];
+            Skin->Controller = TWeakObjectPtr<AFortPlayerController>(PlayerController);
+        }
+        WearLoadoutCosmetic(AthenaController, Skin, Slot, Cosmetic);
+        UE_LOG(LogFortDisguise, Log, TEXT("Skin: %s's loadout %s is %s"), *GetNameSafe(PlayerController), *Slot->GetName(), *Cosmetic->GetPathName());
+        Reply(FString::Printf(TEXT("Your %s is %s. \"cheat skin reset\" goes back"), *Slot->GetName(), *Cosmetic->GetName()));
+        return;
+    }
     if (!HeroType)
     {
-        Reply(FString::Printf(TEXT("No hero or outfit called '%s' (an HID_* or CID_* name, or its path: /Game/Heroes/Ninja/ItemDefinition/HID_Ninja_007_R_T01)"), *Query));
+        Reply(FString::Printf(TEXT("No hero, outfit or cosmetic called '%s' (an HID_*, CID_*, BID_*, Pickaxe_ID_*, Glider_ID_* or Trails_ID_* name, or its path: /Game/Heroes/Ninja/ItemDefinition/HID_Ninja_007_R_T01)"), *Query));
         return;
     }
     UFortHero* Hero = CreateHero(HeroType);
@@ -1581,6 +1838,10 @@ void UFortCheatManager::Skin(const FString& Arguments)
         Skin->Controller = TWeakObjectPtr<AFortPlayerController>(PlayerController);
     }
     Skin->HeroTypePath = HeroType->GetPathName();
+    if (!Skin->BackpackPath.IsEmpty())
+    {
+        WearBackpackParts(PlayerState, LoadQuietly<UFortItemDefinition>(Skin->BackpackPath));
+    }
 
     const FString Shown = Found.IsEmpty() || Found.ToLower().Equals(HeroType->GetName().ToLower()) ? HeroType->GetName() : FString::Printf(TEXT("%s (%s)"), *Found, *HeroType->GetName());
     UE_LOG(LogFortDisguise, Log, TEXT("Skin: %s wears %s (%s)"), *GetNameSafe(PlayerController), *Shown, *HeroType->GetPathName());
@@ -1598,13 +1859,19 @@ void UFortCheatManager::ReapplySkin(AFortPlayerController* PlayerController)
 #if WITH_SERVER_CODE
     FSkin* Skin = PlayerController ? FindSkin(PlayerController) : nullptr;
     AFortPlayerState* PlayerState = Skin ? FortPlayerStateOf(PlayerController) : nullptr;
-    UFortHeroType* HeroType = PlayerState ? LoadQuietly<UFortHeroType>(Skin->HeroTypePath) : nullptr;
+    UFortHeroType* HeroType = PlayerState && !Skin->HeroTypePath.IsEmpty() ? LoadQuietly<UFortHeroType>(Skin->HeroTypePath) : nullptr;
     UFortHero* Hero = HeroType && AFortPlayerState::CanSetHeroType() ? CreateHero(HeroType) : nullptr;
     if (Hero)
     {
         PlayerState->SetHeroType(Hero);
         PlayerState->ForceNetUpdate();
         UE_LOG(LogFortDisguise, Log, TEXT("ReapplySkin: %s wears %s again"), *GetNameSafe(PlayerController), *HeroType->GetName());
+    }
+    // #1071: the chosen back bling over the outfit's (the respawn's ApplyCharacterCustomization put the favorite one on).
+    // The other cosmetics are in the controller's loadout, which the new pawn copies.
+    if (PlayerState && !Skin->BackpackPath.IsEmpty())
+    {
+        WearBackpackParts(PlayerState, LoadQuietly<UFortItemDefinition>(Skin->BackpackPath));
     }
 #endif
 }

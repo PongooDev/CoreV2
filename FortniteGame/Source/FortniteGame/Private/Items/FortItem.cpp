@@ -314,6 +314,28 @@ int32_t UFortItem::GetLevel() const
     return Params.Call(const_cast<UFortItem*>(this)) ? Params.Take<int32_t>(L"ReturnValue") : 0;
 }
 
+AFortPlayerController* UFortItem::GetOwningController() const
+{
+    UFunction* const Function = FindStaticFunction_GetOwningController();
+    if (!Function)
+    {
+        return nullptr;
+    }
+    Reflection::FParams Params(Function);
+    return Params.Call(const_cast<UFortItem*>(this)) ? Params.Take<AFortPlayerController*>(L"ReturnValue") : nullptr;
+}
+
+bool UFortAccountItem::IsFavorite() const
+{
+    UFunction* const Function = FindStaticFunction_IsFavorite();
+    if (!Function)
+    {
+        return false;
+    }
+    Reflection::FParams Params(Function);
+    return Params.Call(const_cast<UFortAccountItem*>(this)) && Params.Take<bool>(L"ReturnValue");
+}
+
 EFortInventoryFilter UFortItem::GetFilterCategory() const
 {
     Reflection::FParams Params(StaticFunction_GetFilterCategory());

@@ -106,16 +106,38 @@ class UFortItem : public UObject
     DefineUFunction(GetNormalizedDurability)
     DefineUFunction(GetFilterCategory)
     DefineUFunction(GetActiveAlterations)
+    DefineUFunction(GetOwningController)
 
 public:
     UFortItemDefinition* GetItemDefinitionBP() const;
     int32_t GetLevel() const;
+    // A profile item's controller (12.21: the item's weak pointer, vtbl +0x498); null without one or the function.
+    AFortPlayerController* GetOwningController() const;
     // The item's perks that work (4.2 0xD31D00): its alteration slots whose MinRequiredLevel the item's level (or
     // PretendLevel, from 0) reaches and whose MinHostItemRarity its rarity does. Empty without the function.
     TArray<UObject*> GetActiveAlterations(int32_t PretendLevel = -1) const;
     bool HasDurability() const;
     float GetNormalizedDurability() const;
     EFortInventoryFilter GetFilterCategory() const;
+};
+
+// An item of an MCP profile.
+class UFortPersistableItem : public UFortItem
+{
+    DefineUnrealClass(UFortPersistableItem, FortniteGame)
+
+public:
+    DefineUProperty(FString, TemplateId)
+};
+
+class UFortAccountItem : public UFortPersistableItem
+{
+    DefineUnrealClass(UFortAccountItem, FortniteGame)
+    DefineUFunction(IsFavorite)
+
+public:
+    // The profile's favorite attribute, with a change the client hasn't sent yet (12.21 vtbl +0x4E8). False without the function.
+    bool IsFavorite() const;
 };
 
 class UFortWorldItem : public UFortItem

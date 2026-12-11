@@ -11,12 +11,15 @@
 #include "FortKismetLibrary.h"
 #include "Hooks.h"
 #include "Math/UnrealMathUtility.h"
+#include "McpProfile.h"
 #include "Natives.h"
 #include "Player/FortPlayerState.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
+#include "TimerManager.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
+#include "Engine/World.h"
 #include "Logging/LogMacros.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortPerkSystem, Log, All);
@@ -133,22 +136,87 @@ void UFortControllerComponent_PerkSystem::SetMutatorData(const FPerkMutatorData&
     CacheRoundStartInfo();
 }
 
-void UFortControllerComponent_PerkSystem::CacheRoundStartInfo()
+// 12.21's GetAndCacheFactionTag, found by HookCallSites: FGameplayTag returned through the hidden pointer (a member function).
+static FGameplayTag* (*GetAndCacheFactionTagNative)(UFortControllerComponent_PerkSystem* This, FGameplayTag* OutTag) = nullptr;
+
+FGameplayTag UFortControllerComponent_PerkSystem::GetAndCacheFactionTag()
 {
-    // The faction's tech up to the player's faction level. The level and faction are in the player's athena profile
-    // (PlayerTech:ptid_spyteam_01/_02), which the server doesn't read; Core's best guess is level 1 (PlayerPerkLevels[0],
-    // the starter tech) and the faction by team (Ego for the first team, Alter for the second), from the faction items
-    // the mutator's FactionItemMapping loaded, by name.
-    TArray<UFortSpyTechItemDefinition*>& Tech = SpyTechArray;
+    FGameplayTag Tag;
+    if (GetAndCacheFactionTagNative)
+    {
+        GetAndCacheFactionTagNative(this, &Tag);
+    }
+    return Tag;
+}
+
+// The controller's athena profile; bOutReady when its whole answer is in (UMcpProfile::ProfileRevision from -1), what
+// 12.21's client half waits for before it reads the faction items.
+static UMcpProfile* AthenaProfileOf(AFortPlayerControllerAthena* Controller, bool& bOutReady)
+{
+    UObject* const Object = Controller && AFortPlayerController::HasAthenaProfile() ? static_cast<UObject*>(Controller->AthenaProfile) : nullptr;
+    UMcpProfile* const Profile = Object && UMcpProfile::StaticClass() && Object->IsA(UMcpProfile::StaticClass()) ? static_cast<UMcpProfile*>(Object) : nullptr;
+    bOutReady = Profile && Profile->ProfileRevision >= 0;
+    return Profile;
+}
+
+static bool IsItemOfProfile(UFortItem* Item, UMcpProfile* Profile, AFortPlayerControllerAthena* Controller)
+{
+    for (UObject* Outer = Item->GetOuter(); Outer; Outer = Outer->GetOuter())
+    {
+        if (Outer == Profile)
+        {
+            return true;
+        }
+    }
+    return reinterpret_cast<UObject*>(Item->GetOwningController()) == reinterpret_cast<UObject*>(Controller);
+}
+
+// CacheRoundStartInfo's body. bWaitForProfile: as 12.21 does, wait for the profile (a roll that can't wait takes the guess).
+static void CacheRoundStartTech(UFortControllerComponent_PerkSystem* Component, bool bWaitForProfile)
+{
+    // Epic's flow (12.21's client half of this function and GetAndCacheFactionTag, the server half being stripped): the
+    // faction is the favorite of the two PlayerTech items in the player's athena profile (the lobby's faction choice), and
+    // its level is the faction level; PlayerPerkLevels[N] is what level N + 1 adds (GetPerksAtLevel 0xFFFF80095F633E00).
+    // While the profile isn't in, 12.21 waits a tick and tries again ("not ready to cache round start data - waiting").
+    // Without a chosen faction (Fort.LTM.Inf.OnlyUseFavorites, whose reader went with the server code) Core keeps its
+    // guess: the faction by team, level 1.
+    TArray<UFortSpyTechItemDefinition*>& Tech = Component->SpyTechArray;
     if (Tech.Num() > 0)
     {
         return;
     }
+    AFortPlayerControllerAthena* const Controller = Component->GetOwningController();
+    bool bProfileReady = false;
+    UMcpProfile* const AthenaProfile = AthenaProfileOf(Controller, bProfileReady);
+    UMcpProfile* const Profile = bProfileReady ? AthenaProfile : nullptr;
+    // Only a profile that is on its way is waited for (a controller with none takes the guess at once); a roll takes the
+    // guess too (RollPerks), which ends the wait.
+    if (AthenaProfile && !bProfileReady && bWaitForProfile)
+    {
+        if (UWorld* const World = Controller->GetWorld())
+        {
+            const TWeakObjectPtr<UFortControllerComponent_PerkSystem> WeakThis(Component);
+            World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakThis]()
+            {
+                if (UFortControllerComponent_PerkSystem* const Component = WeakThis.Get())
+                {
+                    Component->CacheRoundStartInfo();
+                }
+            }));
+            return;
+        }
+    }
     UClass* const PerksClass = UFortPlayerPerksItemDefinition::HasPlayerPerkLevels() ? UFortPlayerPerksItemDefinition::StaticClass() : nullptr;
+    UClass* const PerksItemClass = Profile ? UFortPlayerPerksItem::StaticClass() : nullptr;
     TArray<UFortPlayerPerksItemDefinition*> Factions;
+    UFortPlayerPerksItem* FavoriteItem = nullptr;
     for (TObjectIterator<UObject> It; PerksClass && It; ++It)
     {
-        if (It->IsA(PerksClass) && !It->IsTemplate())
+        if (It->IsTemplate())
+        {
+            continue;
+        }
+        if (It->IsA(PerksClass))
         {
             UFortPlayerPerksItemDefinition* const Faction = static_cast<UFortPlayerPerksItemDefinition*>(*It);
             int32_t Index = 0;
@@ -159,24 +227,51 @@ void UFortControllerComponent_PerkSystem::CacheRoundStartInfo()
             }
             Factions.Insert(Faction, Index);
         }
+        else if (PerksItemClass && !FavoriteItem && It->IsA(PerksItemClass))
+        {
+            UFortPlayerPerksItem* const Item = static_cast<UFortPlayerPerksItem*>(*It);
+            if (IsItemOfProfile(Item, Profile, Controller) && Item->IsFavorite())
+            {
+                FavoriteItem = Item;
+            }
+        }
     }
-    AFortPlayerControllerAthena* const Controller = GetOwningController();
-    AFortPlayerStateAthena* const PlayerState = Controller ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
-    UFortPlayerPerksItemDefinition* const Faction = Factions.Num() > 0 ? Factions[(PlayerState ? static_cast<int32_t>(PlayerState->TeamIndex) : 0) % Factions.Num()] : nullptr;
+    const FGameplayTag FactionTag = FavoriteItem ? Component->GetAndCacheFactionTag() : FGameplayTag();
+    UFortItemDefinition* const FavoriteDefinition = FavoriteItem ? FavoriteItem->GetItemDefinitionBP() : nullptr;
+    UFortPlayerPerksItemDefinition* Faction = FavoriteDefinition && PerksClass && reinterpret_cast<UObject*>(FavoriteDefinition)->IsA(PerksClass)
+        ? reinterpret_cast<UFortPlayerPerksItemDefinition*>(FavoriteDefinition) : nullptr;
+    int32_t Level = Faction ? FavoriteItem->GetLevel() : 1;
+    const bool bFromProfile = Faction != nullptr;
+    if (!Faction)
+    {
+        AFortPlayerStateAthena* const PlayerState = Controller ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
+        Faction = Factions.Num() > 0 ? Factions[(PlayerState ? static_cast<int32_t>(PlayerState->TeamIndex) : 0) % Factions.Num()] : nullptr;
+    }
     const TArray<FPlayerPerkLevel>* const Levels = Faction ? &static_cast<TArray<FPlayerPerkLevel>&>(Faction->PlayerPerkLevels) : nullptr;
     if (!Levels || Levels->Num() == 0)
     {
         UE_LOG(LogFortPerkSystem, Warning, TEXT("CacheRoundStartInfo: no faction tech for %s"), Controller ? *Controller->GetName() : TEXT("?"));
         return;
     }
-    for (UFortSpyTechItemDefinition* Item : (*Levels)[0].PlayerPerks)
+    Level = FMath::Clamp(Level, 1, Levels->Num());
+    for (int32_t Index = 0; Index < Level; ++Index)
     {
-        if (Item)
+        for (UFortSpyTechItemDefinition* Item : (*Levels)[Index].PlayerPerks)
         {
-            Tech.AddUnique(Item);
+            if (Item)
+            {
+                Tech.AddUnique(Item);
+            }
         }
     }
-    UE_LOG(LogFortPerkSystem, Log, TEXT("CacheRoundStartInfo: %s has %s's %d starter tech"), Controller ? *Controller->GetName() : TEXT("?"), *Faction->GetName(), Tech.Num());
+    UE_LOG(LogFortPerkSystem, Log, TEXT("CacheRoundStartInfo: %s has %s's %d tech at faction level %d (%s%s)"), Controller ? *Controller->GetName() : TEXT("?"), *Faction->GetName(),
+        Tech.Num(), Level, bFromProfile ? TEXT("their athena profile's chosen faction") : Profile ? TEXT("no faction chosen in their athena profile: by team") : TEXT("no athena profile: by team"),
+        bFromProfile ? *FString::Printf(TEXT(", tag %s"), FactionTag.IsValid() ? *FactionTag.TagName.ToString() : TEXT("not found")) : TEXT(""));
+}
+
+void UFortControllerComponent_PerkSystem::CacheRoundStartInfo()
+{
+    CacheRoundStartTech(this, true);
 }
 
 void UFortControllerComponent_PerkSystem::RollPerks(bool bReroll)
@@ -191,6 +286,7 @@ void UFortControllerComponent_PerkSystem::RollPerks(bool bReroll)
         --Rerolls;
     }
     CacheRoundStartInfo();
+    CacheRoundStartTech(this, false);
     const TArray<UFortSpyTechItemDefinition*>& Selected = AllSelectedPerks;
     const TArray<UFortSpyTechItemDefinition*>& Tech = SpyTechArray;
     const FPerkMutatorData& Data = MutatorData;
@@ -511,6 +607,23 @@ void UFortControllerComponent_PerkSystem::HookCallSites()
     const uintptr_t PawnLoaded = AFortAthenaMutator_PerkSystemMutator::OnClientPawnLoadedOverride();
     Redirect(L"UFortControllerComponent_PerkSystem::GrantAbilitiesFromSpyTech (pawn loaded)",
         PawnLoaded ? reinterpret_cast<uintptr_t>(Finder::StrippedCallIn(PawnLoaded, &Finder::IsStubFunction)) : 0, &GrantAbilitiesFromSpyTechHK);
+
+    // GetAndCacheFactionTag (12.21 0xFFFF80095F1670F0, intact; its log text names AFortAthenaMutator_Infiltration's
+    // OnRep_MutatorData). Taken only where it works on CachedFactionTag (12.21 `lea r12, [rcx+288h]` at +0x12).
+    const uintptr_t FactionTag = Member_CachedFactionTag.IsAvailable()
+        ? FunctionWithString(L"[AFortAthenaMutator_Infiltration::OnRep_MutatorData()] No Player Perk Items Founds?! No Faction Tag!!") : 0;
+    const int32_t CachedFactionTagOffset = FactionTag ? Member_CachedFactionTag.GetOffsetChecked() : -1;
+    bool bReadsCachedFactionTag = false;
+    for (uintptr_t Address = FactionTag; Address && Address + 4 <= FactionTag + 0x40 && !bReadsCachedFactionTag; ++Address)
+    {
+        bReadsCachedFactionTag = *reinterpret_cast<const int32_t*>(Address) == CachedFactionTagOffset;
+    }
+    GetAndCacheFactionTagNative = bReadsCachedFactionTag ? reinterpret_cast<decltype(GetAndCacheFactionTagNative)>(FactionTag) : nullptr;
+    if (Member_CachedFactionTag.IsAvailable())
+    {
+        UE_LOG(LogFortPerkSystem, Log, TEXT("Finder: UFortControllerComponent_PerkSystem::GetAndCacheFactionTag %s"),
+            GetAndCacheFactionTagNative ? *FString::Printf(TEXT("0x%llX"), FactionTag - Finder::ImageBase()) : TEXT("not found: the faction tag isn't cached on the server"));
+    }
 
     // Found here so a boot's log says whether a late joiner gets a component.
     AFortAthenaMutator_PerkSystemMutator::HandleInitNewPlayerIndex();

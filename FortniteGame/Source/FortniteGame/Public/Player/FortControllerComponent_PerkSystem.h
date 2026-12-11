@@ -4,6 +4,7 @@
 #include "GameplayEffect.h"
 #include "GameplayTagContainer.h"
 #include "Player/FortControllerComponent_Aircraft.h"
+#include "Items/FortItem.h"
 #include "Reflection.h"
 
 class AFortPlayerControllerAthena;
@@ -42,6 +43,13 @@ class UFortPlayerPerksItemDefinition : public UObject
 public:
     DefineUProperty(TArray<FPlayerPerkLevel>, PlayerPerkLevels)
     static bool HasPlayerPerkLevels() { return StaticClass() && Member_PlayerPerkLevels.IsAvailable(); }
+};
+
+// A faction's athena profile item (PlayerTech:ptid_spyteam_01/_02): its level is the player's faction level, and the
+// favorite one is the faction the player chose in the lobby (SetItemFavoriteStatus).
+class UFortPlayerPerksItem : public UFortAccountItem
+{
+    DefineUnrealClass(UFortPlayerPerksItem, FortniteGame)
 };
 
 // One roll's offer (12.21 0x10: TArray<UFortSpyTechItemDefinition*> Items).
@@ -84,6 +92,8 @@ public:
     DefineUProperty(TArray<FPerkItemSet>, PerkSelection)
     DefineUProperty(TArray<UFortSpyTechItemDefinition*>, SpyTechArray)
     DefineUStructProperty(FPerkMutatorData, MutatorData)
+    // 12.20+.
+    DefineUProperty(FGameplayTag, CachedFactionTag)
     static bool HasPerkMembers();
 
     // 12.21: the mutator's component maker (0xFFFF80095F140D70) hands the new component its MutatorData.
@@ -105,9 +115,13 @@ public:
     // system, taking off the ones it equipped before.
     void GrantAbilitiesFromSpyTech();
 
-    // The tech a roll picks from, from the faction's PlayerPerkLevels (the server half of 21.40's CacheRoundStartInfo,
-    // whose 12.21 body (0xFFFF80095F15A750) skips the profile with authority).
+    // The tech a roll picks from: the faction's PlayerPerkLevels up to the player's faction level (the server half of
+    // 21.40's CacheRoundStartInfo, whose 12.21 body (0xFFFF80095F15A750) skips the profile with authority).
     void CacheRoundStartInfo();
+    // The build's intact UFortControllerComponent_SpyTechPerkSystem::GetAndCacheFactionTag (21.40 name; 12.21
+    // 0xFFFF80095F1670F0): CachedFactionTag from the favorite PlayerTech item of the owner's athena profile, through
+    // MutatorData.FactionItemMapping, also put on the player state's ability system as a loose tag. None without it.
+    FGameplayTag GetAndCacheFactionTag();
 
     UAbilitySystemComponent* GetPlayerAbilitySystem() const;
     AFortPlayerControllerAthena* GetOwningController() const;

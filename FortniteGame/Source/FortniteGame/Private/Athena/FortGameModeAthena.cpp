@@ -1256,9 +1256,28 @@ static void UpdateMatchAccolades(FMatchPlayer& Player, AFortPlayerStateAthena* A
         // A once-a-day accolade (bOnlyAllowOncePerDay) carries its XP each time, so the backend, which holds the day's
         // punch card, can leave out one the account already has today.
         const bool bOncePerDay = Definition && UFortAccoladeItemDefinition::HasOnlyAllowOncePerDay() && Definition->bOnlyAllowOncePerDay;
-        Player.Accolades += FString::Printf(TEXT("%s{\"templateId\":\"%s\",\"count\":%d,\"medal\":%s%s}"), Player.Accolades.IsEmpty() ? TEXT("") : TEXT(","), *TemplateId,
+        // 12.20+: the XP it gives other tracks, by type (Spy Games' faction XP: the MCP adds it to the PlayerTech item whose
+        // definition's SecondaryXpSource is the type, as EndBattleRoyaleGame did with the match's accolades).
+        FString SecondaryXp;
+        if (Definition && UFortAccoladeItemDefinition::HasSecondaryXpValues())
+        {
+            TStructArray<FAccoladeSecondaryXpType>& Values = Definition->SecondaryXpValues;
+            for (int32_t ValueIndex = 0; ValueIndex < Values.Num(); ++ValueIndex)
+            {
+                FAccoladeSecondaryXpType& Value = Values[ValueIndex];
+                const FGameplayTag Type = Value.Type;
+                const FScalableFloat& Amount = Value.XpAmount;
+                const int32_t Xp = FMath::Max(static_cast<int32_t>(Amount.GetValueAtLevel(0.0f)), 0);
+                if (Type.IsValid() && Xp > 0)
+                {
+                    SecondaryXp += FString::Printf(TEXT("%s{\"type\":\"%s\",\"xp\":%d}"), SecondaryXp.IsEmpty() ? TEXT("") : TEXT(","), *Type.TagName.ToString(), Xp);
+                }
+            }
+        }
+        Player.Accolades += FString::Printf(TEXT("%s{\"templateId\":\"%s\",\"count\":%d,\"medal\":%s%s%s}"), Player.Accolades.IsEmpty() ? TEXT("") : TEXT(","), *TemplateId,
             static_cast<int32_t>(Accolade.Count), Definition && Definition->GetAccoladeType() == Medal ? TEXT("true") : TEXT("false"),
-            bOncePerDay ? *FString::Printf(TEXT(",\"oncePerDay\":true,\"xp\":%d"), FMath::Max(Definition->GetAccoladeXpValue(), 0)) : TEXT(""));
+            bOncePerDay ? *FString::Printf(TEXT(",\"oncePerDay\":true,\"xp\":%d"), FMath::Max(Definition->GetAccoladeXpValue(), 0)) : TEXT(""),
+            SecondaryXp.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(",\"secondaryXp\":[%s]"), *SecondaryXp));
     }
 }
 

@@ -16,6 +16,15 @@ class EFortAccoladeType
 };
 
 // An accolade (Athena/Items/Accolades): its XP (XpRewardAmount on AthenaAccoladeXP), its popup's place and its type.
+// 12.20+: XP an accolade also gives to another track (Type Accolade.Metadata.SecondaryXp.Faction: the Spy Games faction
+// whose UFortPlayerPerksItemDefinition::SecondaryXpSource is that tag).
+struct FAccoladeSecondaryXpType
+{
+    DefineUnrealStruct(FAccoladeSecondaryXpType, FortniteGame)
+    DefineUProperty(FGameplayTag, Type)
+    DefineUStructProperty(FScalableFloat, XpAmount)
+};
+
 class UFortAccoladeItemDefinition : public UFortItemDefinition
 {
     DefineUnrealClass(UFortAccoladeItemDefinition, FortniteGame)
@@ -26,10 +35,12 @@ class UFortAccoladeItemDefinition : public UFortItemDefinition
     DefineUProperty(bool, bOnlyAllowOncePerDay)
     // GetAccoladeXpValue's source: Value times the row of AthenaAccoladeXP it names.
     DefineUStructProperty(FScalableFloat, XpRewardAmount)
+    DefineUStructArrayProperty(FAccoladeSecondaryXpType, SecondaryXpValues)
 
 public:
     static bool HasOnlyAllowOncePerDay() { return Member_bOnlyAllowOncePerDay.IsAvailable(); }
     static bool HasXpRewardAmount() { return Member_XpRewardAmount.IsAvailable(); }
+    static bool HasSecondaryXpValues() { return FAccoladeSecondaryXpType::StaticStruct() && Member_SecondaryXpValues.IsAvailable(); }
     int32_t GetAccoladeXpValue() const { return CallGetter<int32_t>(FindStaticFunction_GetAccoladeXpValue()); }
     uint8_t GetAccoladeType() const { return CallGetter<uint8_t>(FindStaticFunction_GetAccoladeType()); }
     uint8_t GetPriority() const { return CallGetter<uint8_t>(FindStaticFunction_GetPriority()); }

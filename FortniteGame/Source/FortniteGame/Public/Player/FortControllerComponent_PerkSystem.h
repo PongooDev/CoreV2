@@ -59,8 +59,8 @@ struct FPerkMutatorData
     DefineUProperty(FGameplayTag, FirstRollTag)
     // TSubclassOf<UGameplayEffect>: one stack per perk to pick, each granting PerkTag (the client's perk screen opens while
     // the player state's ability system has the tag).
-    DefineUProperty(UClass*, PerkUnlockedGE)
-    DefineUProperty(UClass*, ShowPerkSelectGE)
+    DefineRenamedUProperty(UClass*, PerkUnlockedGameplayEffectClass, PerkUnlockedGE)
+    DefineRenamedUProperty(UClass*, ShowPerkSelectGameplayEffectClass, ShowPerkSelectGE)
     DefineUStructProperty(FScalableFloat, StartingRerollCount)
     DefineUStructProperty(FScalableFloat, RerollsToGivePerPerkUnlock)
 };
@@ -92,14 +92,14 @@ public:
     // FirstRollTag weapons). bReroll spends one of RerollCount.
     void RollPerks(bool bReroll);
     // 12.21 UnlockPerkForPlayer's (0xFFFF80095F14FBE0) three calls after its roll: the rerolls an unlock gives, the time the
-    // pick screen lets go, and the unlock itself (Count PerkUnlockedGE stacks; the select screen's effect unless
+    // pick screen lets go, and the unlock itself (Count PerkUnlockedGameplayEffectClass stacks; the select screen's effect unless
     // the mutator delays the screen).
     void AddRerollsForPerkUnlock();
     void SetServerTimeToRelease(float InServerTimeToRelease);
     void AddPerksToUnlock(int32_t Count, bool bShowSelectScreen);
     // The player's pick (OnMutatorItemSelected's ItemIndex) from the current offer, into AllSelectedPerks.
     void SelectPerk(int32_t ItemIndex);
-    // One unlock used: a PerkUnlockedGE stack off (OnMutatorItemSelected then rolls again while the tag is left).
+    // One unlock used: a PerkUnlockedGameplayEffectClass stack off (OnMutatorItemSelected then rolls again while the tag is left).
     void ConsumePerkUnlock();
     // Equips DefaultPerks' and AllSelectedPerks' ability sets (and their perk effects) on the player state's ability
     // system, taking off the ones it equipped before.

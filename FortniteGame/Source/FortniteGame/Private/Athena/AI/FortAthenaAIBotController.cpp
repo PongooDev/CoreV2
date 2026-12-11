@@ -618,7 +618,10 @@ void AFortAthenaAIBotController::TrackFreeFall()
         return;
     }
     Tracked = TWeakObjectPtr<AActor>(reinterpret_cast<AActor*>(this));
-    World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([World]()
+    // The timer manager, not the world: GetTimerManager is the game instance's when there is one, so the timer outlives
+    // this world when the match ends and the map restarts; reading the destroyed world then crashed the server.
+    FTimerManager* const TimerManager = &World->GetTimerManager();
+    TimerManager->SetTimer(Handle, FTimerDelegate::CreateLambda([TimerManager]()
     {
         static const FName DiveStatusKey(L"AIEvaluator_Dive_ExecutionStatus");
         static const FName GlideStatusKey(L"AIEvaluator_Glide_ExecutionStatus");
@@ -629,7 +632,7 @@ void AFortAthenaAIBotController::TrackFreeFall()
         UCharacterMovementComponent* const Movement = BotPawn ? static_cast<UCharacterMovementComponent*>(reinterpret_cast<ACharacter*>(BotPawn)->CharacterMovement) : nullptr;
         if (!Bot || !Movement || Ticks > 120)
         {
-            World->GetTimerManager().ClearTimer(Handle);
+            TimerManager->ClearTimer(Handle);
             return;
         }
         AActor* const Self = reinterpret_cast<AActor*>(Bot);
@@ -652,7 +655,7 @@ void AFortAthenaAIBotController::TrackFreeFall()
             Mode, CustomMode, BlackboardEnum(Blackboard, DiveStatusKey), BlackboardEnum(Blackboard, GlideStatusKey));
         if (Mode == 1)
         {
-            World->GetTimerManager().ClearTimer(Handle);
+            TimerManager->ClearTimer(Handle);
         }
     }), 1.0f, true);
 #endif

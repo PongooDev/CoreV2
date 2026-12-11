@@ -263,7 +263,7 @@ void UFortControllerComponent_PerkSystem::AddPerksToUnlock(int32_t Count, bool b
 {
     UAbilitySystemComponent* const AbilitySystem = GetPlayerAbilitySystem();
     const FPerkMutatorData& Data = MutatorData;
-    UClass* const UnlockedEffect = Data.PerkUnlockedGE;
+    UClass* const UnlockedEffect = Data.PerkUnlockedGameplayEffectClass;
     int32_t Applied = 0;
     for (int32_t Index = 0; Index < Count; ++Index)
     {
@@ -271,11 +271,11 @@ void UFortControllerComponent_PerkSystem::AddPerksToUnlock(int32_t Count, bool b
     }
     if (bShowSelectScreen)
     {
-        ApplyGameplayEffectToSelf(AbilitySystem, Data.ShowPerkSelectGE);
+        ApplyGameplayEffectToSelf(AbilitySystem, Data.ShowPerkSelectGameplayEffectClass);
     }
     AFortPlayerControllerAthena* const Controller = GetOwningController();
     UE_LOG(LogFortPerkSystem, Log, TEXT("AddPerksToUnlock: %s unlocks %d of %d perks (%s)"), Controller ? *Controller->GetName() : TEXT("?"), Applied, Count,
-        UnlockedEffect ? *UnlockedEffect->GetName() : TEXT("no PerkUnlockedGE"));
+        UnlockedEffect ? *UnlockedEffect->GetName() : TEXT("no PerkUnlockedGameplayEffectClass"));
 }
 
 void UFortControllerComponent_PerkSystem::SelectPerk(int32_t ItemIndex)
@@ -297,9 +297,9 @@ void UFortControllerComponent_PerkSystem::ConsumePerkUnlock()
 {
     UAbilitySystemComponent* const AbilitySystem = GetPlayerAbilitySystem();
     const FPerkMutatorData& Data = MutatorData;
-    if (AbilitySystem && Data.PerkUnlockedGE)
+    if (AbilitySystem && Data.PerkUnlockedGameplayEffectClass)
     {
-        AbilitySystem->RemoveActiveGameplayEffectBySourceEffect(Data.PerkUnlockedGE, nullptr, 1);
+        AbilitySystem->RemoveActiveGameplayEffectBySourceEffect(Data.PerkUnlockedGameplayEffectClass, nullptr, 1);
     }
 }
 

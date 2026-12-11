@@ -3505,7 +3505,34 @@ static void ResolveReplication()
     Require(L"UActorChannel::ReplicateActor", Natives::UActorChannel_ReplicateActor, ReplicateActor);
     Require(L"UActorChannel::SetChannelActor", Natives::UActorChannel_SetChannelActor, SetChannelActor);
     Require(L"FNetViewer::FNetViewer", Natives::FNetViewer_FNetViewer, NetViewer);
-    Require(L"FNetGUIDCache::SupportsObject", Natives::FNetGUIDCache_SupportsObject, FunctionOf(L"FNetGUIDCache::SupportsObject: %s NOT Supported."));
+    // SupportsObject opens with "if (!Object) return true" (test rdx, rdx). 12.21 inlines it into four more functions
+    // (first reference 0x...904280 is GetNetGUID-shaped: (this, FNetworkGUID* Out, Object), which zeroes *Out, the
+    // object's vtable, when called as SupportsObject); the real one there is the last reference (0x...919CB0). The
+    // first reference is kept whenever its function has that test, so builds with one copy resolve as before.
+    uintptr_t SupportsObject = 0;
+    {
+        const std::vector<uintptr_t> Refs = Finder::StringRefs(L"FNetGUIDCache::SupportsObject: %s NOT Supported.");
+        const auto TestsObject = [](uintptr_t Function)
+        {
+            return Function && FindInstruction(Function, Function + 0x20, { 0x48, 0x85, 0xD2 });
+        };
+        SupportsObject = Finder::FunctionStart(First(Refs));
+        if (Refs.size() > 1 && !TestsObject(SupportsObject))
+        {
+            for (size_t Index = 0; Index < Refs.size(); ++Index)
+            {
+                const uintptr_t Function = Finder::FunctionStart(Refs[Index]);
+                if (TestsObject(Function))
+                {
+                    Log::Info(L"Finder: FNetGUIDCache::SupportsObject 0x{:X} (reference {} of {}), not the first reference's 0x{:X}", Function - Finder::ImageBase(), Index + 1, Refs.size(),
+                        SupportsObject ? SupportsObject - Finder::ImageBase() : 0);
+                    SupportsObject = Function;
+                    break;
+                }
+            }
+        }
+    }
+    Require(L"FNetGUIDCache::SupportsObject", Natives::FNetGUIDCache_SupportsObject, SupportsObject);
     Require(L"FObjectReplicator::ValidateAgainstState", Natives::FObjectReplicator_ValidateAgainstState, FunctionOf(L"ValidateAgainstState: Properties changed for %s"));
 
     // 1.10's log adds ChSequence, and its call (0x1ACF7A5 to 0x1ABDCD0) sits 0x61 past the string. That string is

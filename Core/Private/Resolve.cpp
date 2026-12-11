@@ -25943,6 +25943,27 @@ bool Finder::ResolveBotTeamLive()
     return true;
 }
 
+bool Finder::ResolvePlaceBotOnTeamLive()
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::AFortGameModeAthena_PlaceBotOnTeam != nullptr;
+    }
+    bSearched = true;
+    // 12.21 0x186FB10 logs it at verbosity 6 after the team change and the squad.
+    const std::vector<uintptr_t> Refs = Finder::StringRefs(L"PlaceBotOnTeam for  %s TeamIdx = %d SquadId = %d TeamSquadCount = %d");
+    const uintptr_t Function = Refs.size() == 1 ? Finder::FunctionStart(Refs[0]) : 0;
+    if (!Function)
+    {
+        Log::Info(L"Finder: AFortGameModeAthena::PlaceBotOnTeam not found ({} reference(s) to its log)", Refs.size());
+        return false;
+    }
+    Natives::AFortGameModeAthena_PlaceBotOnTeam = reinterpret_cast<decltype(Natives::AFortGameModeAthena_PlaceBotOnTeam)>(Function);
+    Log::Info(L"Finder: AFortGameModeAthena::PlaceBotOnTeam at 0x{:X}", Function - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveBotBrainActivationLive(int32_t BehaviorTreeOffset)
 {
     static bool bSearched = false;

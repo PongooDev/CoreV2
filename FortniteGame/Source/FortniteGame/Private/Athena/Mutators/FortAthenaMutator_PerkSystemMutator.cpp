@@ -121,6 +121,34 @@ void AFortAthenaMutator_PerkSystemMutator::HandleInitNewPlayer(APlayerController
 #endif
 }
 
+bool AFortAthenaMutator_PerkSystemMutator::UnlockPerk(int32_t NumPerksToUnlock, bool bShowPerkSelectScreen, bool bFirstUnlock)
+{
+#if WITH_SERVER_CODE
+    using FUnlockPerk = void (*)(AFortAthenaMutator_PerkSystemMutator*, int32_t, bool, bool);
+    static const FUnlockPerk Native = []() -> FUnlockPerk
+    {
+        for (const uintptr_t Reference : Finder::StringRefs(L"[AFortAthenaMutator_PerkSystemMutator::UnlockPerk()] Unlocking [%d] perks for all players"))
+        {
+            if (const uintptr_t Start = Finder::FunctionStart(Reference))
+            {
+                UE_LOG(LogFortPerkSystem, Log, TEXT("Finder: AFortAthenaMutator_PerkSystemMutator::UnlockPerk at 0x%llX"), Start - Finder::ImageBase());
+                return reinterpret_cast<FUnlockPerk>(Start);
+            }
+        }
+        UE_LOG(LogFortPerkSystem, Warning, TEXT("Finder: AFortAthenaMutator_PerkSystemMutator::UnlockPerk not found"));
+        return nullptr;
+    }();
+    if (!Native)
+    {
+        return false;
+    }
+    Native(this, NumPerksToUnlock, bShowPerkSelectScreen, bFirstUnlock);
+    return true;
+#else
+    return false;
+#endif
+}
+
 void AFortAthenaMutator_PerkSystemMutator::HandleInitNewPlayerForAll(APlayerController* NewPlayer)
 {
 #if WITH_SERVER_CODE

@@ -19,6 +19,7 @@ class ABuildingSMActor;
 class AFortPlayerController;
 class AFortPlayerControllerAthena;
 class AFortPlayerStateAthena;
+class AFortTeamInfo;
 class AFortAthenaMutator_Bots;
 class AFortPawn;
 class APawn;
@@ -153,6 +154,9 @@ public:
     // has AFortGameStateAthena::AddTeamXPlayersLeftIfNeeded). Both bodies are intact, so this follows them instead: after a
     // bot's configure and the tick after a bot's death.
     void UpdateTeamXPlayersLeft();
+    // 11.00+: the build's own (Natives::AFortGameModeAthena_PlaceBotOnTeam): the bot's controller joins Team, its player
+    // state gets SquadId. False where the build's isn't found.
+    bool PlaceBotOnTeam(AFortPlayerStateAthena* PlayerState, AFortTeamInfo* Team, uint8_t SquadId);
     // For the log: ", 20 : 20 on the teams", or nothing outside a large team game.
     FString DescribeTeamXPlayersLeft() const;
     // The playlist's (3.2's Teams of 20: teams of several squads), and 50v50's squads. A large

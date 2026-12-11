@@ -383,6 +383,11 @@ namespace Natives
     // and CL-9728272 +0xEB8, +0xEC0): the next bot joins them while the team has room. Finder::ResolveBotTeamLive.
     inline ptrdiff_t UFortServerBotManagerAthena_LastBotTeamOffset = -1;
     inline ptrdiff_t UFortServerBotManagerAthena_LastBotSquadOffset = -1;
+    // 11.00+: AFortGameModeAthena::PlaceBotOnTeam(APlayerState* PlayerState, AFortTeamInfo* Team, uint8 SquadId) (21.40's
+    // name; 12.21 CL-12353830 0x186FB10): the game mode's AttemptChangeTeamInfoForController (slot 0x168) puts the bot's
+    // controller in Team, then its SquadId is set. Called by the bot manager's team step (12.21 0x194D304).
+    // Finder::ResolvePlaceBotOnTeamLive.
+    inline void (*AFortGameModeAthena_PlaceBotOnTeam)(void* GameMode, void* PlayerState, void* Team, uint8_t SquadId) = nullptr;
     // 11.00: FAILootOctree::AddLootActor (21.40's name; CL-9562734 0x1230E40, CL-9603448 0x1231500): this is the bot
     // manager's loot octree (+0x510, UFortServerBotManagerAthena_LootOctreeOffset), EntryType ELootElementType (Pickup
     // 0, Chest 1, SupplyDrop 2), EntryState 0. Adds nothing for an actor already in. Its only caller left is

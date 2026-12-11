@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Athena/Mutators/FortAthenaMutator_Cobalt.h"
+#include "Athena/Mutators/FortAthenaMutator_PerkSystemMutator.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
@@ -14,6 +15,7 @@
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/Pawn.h"
 #include "Hooks.h"
+#include "Kismet/GameplayStatics.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
 #include "Math/Rotator.h"
@@ -327,22 +329,44 @@ void AFortAthenaMutator_Cobalt::SetupStormShieldsForNextRound_Bracket()
         UE_LOG(LogFortCobalt, Log, TEXT("Knockout: round %d, teams %d and %d fight at %s (%.0f, %.0f, %.0f), radius %.0f"), static_cast<int32_t>(ActiveRound),
             static_cast<int32_t>(EntryTeams[0]), EntryTeams.Num() > 1 ? static_cast<int32_t>(EntryTeams[1]) : -1, *POI.POITag.TagName.ToString(), Location.X, Location.Y, Location.Z, Radius);
     }
+    const bool bFirstRound = ActiveRound == FirstRound;
     bTeleportComplete = false;
     bRoundStartWidgetSequenceRunning = true;
     ForceNetUpdate();
 
-    // Core's: the clients' versus screen (MinimumVersusScreenDuration) plays before the teleport, which 21.40's
+    // Knockout's CobaltPerkSystemMutator (MaxPerksToUnlock 4, one per bracket round) has no trigger left in the build:
+    // SpyRumble's UnlockPerk (0xFFFF80095F174CD0, at its bus phase) is the only caller of the perk mutator's, and Knockout
+    // has neither SpyRumble nor a bus (CoreV2 #1077). Best guess at Epic's site: one perk for every player as each round's
+    // versus screen begins, the first round's rolling the perks.
+    UClass* const PerkMutatorClass = AFortAthenaMutator_PerkSystemMutator::StaticClass();
+    for (AActor* const PerkMutator : PerkMutatorClass ? UGameplayStatics::GetAllActorsOfClass(this, PerkMutatorClass) : TArray<AActor*>())
+    {
+        static_cast<AFortAthenaMutator_PerkSystemMutator*>(reinterpret_cast<UObject*>(PerkMutator))->UnlockPerk(1, true, bFirstRound);
+    }
+
+    // Core's: the clients' versus screen (MinimumVersusScreenDuration) plays before the round, which 21.40's
     // AFortAthenaMutator_SynchronizedTeleport holds until every client has loaded (12.21 has no such state reflected).
+    // The first round's players are on the spawn island, which no shield covers: the Cobalt safe zone override (slot
+    // 256, 0xFFFF80095F0E2840) counts a pawn inside only within an active shield, so the island was all storm and open
+    // to fights for the whole versus screen (CoreV2 #1078). They skydive into their fights at once and the screen plays
+    // over the drop. Later rounds wait behind it in the last round's shields, which stay up until then.
+    if (bFirstRound)
+    {
+        TeleportPlayersToStormShields();
+    }
     const FWeakObjectPtr WeakThis(reinterpret_cast<UObject*>(this));
     const float Delay = FMath::Max(static_cast<const FScalableFloat&>(MinimumVersusScreenDuration).GetValueAtLevel(0.0f), 0.1f);
-    World->GetTimerManager().SetTimer(MatchStateOf(this).TeleportTimerHandle, FTimerDelegate::CreateLambda([WeakThis]()
+    World->GetTimerManager().SetTimer(MatchStateOf(this).TeleportTimerHandle, FTimerDelegate::CreateLambda([WeakThis, bFirstRound]()
     {
         if (AFortAthenaMutator_Cobalt* Mutator = reinterpret_cast<AFortAthenaMutator_Cobalt*>(WeakThis.Get()))
         {
-            // Core's: the last round's shields stay up (and active) until the winners leave them, so the versus screen
-            // isn't spent in the storm.
-            Mutator->DestroyStormShields();
-            Mutator->TeleportPlayersToStormShields();
+            if (!bFirstRound)
+            {
+                Mutator->DestroyStormShields();
+                Mutator->TeleportPlayersToStormShields();
+            }
+            Mutator->bRoundStartWidgetSequenceRunning = false;
+            Mutator->ForceNetUpdate();
             Mutator->BeginRoundTimer();
         }
     }), Delay, false);
@@ -386,16 +410,12 @@ void AFortAthenaMutator_Cobalt::TeleportPlayersToStormShields()
                 const float Offset = (static_cast<float>(Member) - static_cast<float>(States.Num() - 1) * 0.5f) * Spacing;
                 const FVector Location = FVector(Point.X, Point.Y, Height) + Across * Offset;
                 reinterpret_cast<AActor*>(Pawn)->TeleportTo(Location, FRotator(0.0f, Yaw, 0.0f));
-                if (Natives::AFortPlayerPawnAthena_BeginSkydiving)
-                {
-                    Pawn->BeginSkydiving(true);
-                }
+                Pawn->BeginSkydiving(true);
                 ++Teleported;
             }
         }
     }
     bTeleportComplete = true;
-    bRoundStartWidgetSequenceRunning = false;
     ForceNetUpdate();
     UE_LOG(LogFortCobalt, Log, TEXT("Knockout: round %d, %d players teleported into their fights"), static_cast<int32_t>(ActiveRound), Teleported);
 #endif

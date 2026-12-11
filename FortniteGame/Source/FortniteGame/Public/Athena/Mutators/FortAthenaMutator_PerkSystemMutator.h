@@ -22,6 +22,13 @@ public:
     void HandleInitNewPlayer(APlayerController* NewPlayer);
     static void HandleInitNewPlayerForAll(APlayerController* NewPlayer);
 
+    // The build's own (intact; 12.21 0xFFFF80095F14F890, by its "[AFortAthenaMutator_PerkSystemMutator::UnlockPerk()]"
+    // log): NumPerksToUnlock clamped to MinPerksToUnlock..MaxPerksToUnlock, then UnlockPerkForPlayer for every player
+    // controller; with bShowPerkSelectScreen and bFirstUnlock it first rolls everyone's perks (0xFFFF80095F1343A0).
+    // AFortAthenaMutator_SpyRumble::UnlockPerk (0xFFFF80095F174CD0) passes 1, its bShowSelectScreen and "none unlocked
+    // yet". False where not found.
+    bool UnlockPerk(int32_t NumPerksToUnlock, bool bShowPerkSelectScreen, bool bFirstUnlock);
+
     // The mutator's maker of a controller's perk component (12.21 0xFFFF80095F140D70, named by its "PerkSystemComponent"),
     // and its FortGameStateAthena_OnClientPawnLoaded override (12.21 slot 0x14F, 0xFFFF80095F13AEA0: the slot of
     // AFortAthenaMutator_Goose's, named by its log line). 0 where not found.

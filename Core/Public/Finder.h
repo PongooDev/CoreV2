@@ -691,6 +691,9 @@ namespace Finder
     // From 11.00: where the bot manager keeps the team and squad of the last bot it placed (Natives), off the team step's
     // "No more team for this Bot:%s" log. False where not found.
     bool ResolveBotTeamLive();
+    // From 11.00: AFortGameModeAthena::PlaceBotOnTeam (Natives), off its "PlaceBotOnTeam for  %s TeamIdx = %d ..." log.
+    // False where not found.
+    bool ResolvePlaceBotOnTeamLive();
     bool ResolveAthenaPawnDiedLive(ptrdiff_t PlaceOffset, ptrdiff_t SecondsAliveOffset, ptrdiff_t DeathCauseOffset, ptrdiff_t DeathInfoDBNOOffset, ptrdiff_t TeamMembersOffset);
     // AFortGameModeAthena::StartEndGamePhase (Natives) where the pawn-death handler is intact (1.8), by its "%s won the
     // match!" log; kept as ResolveAthenaPawnDiedLive found it where that ran.

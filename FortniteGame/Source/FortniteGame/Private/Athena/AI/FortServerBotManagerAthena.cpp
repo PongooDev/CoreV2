@@ -479,6 +479,54 @@ void UFortServerBotManagerAthena::PickNextBotTeam()
 #endif
 }
 
+// 12.21: a bot's respawn (AFortAthenaAIBotController::RespawnPlayerAfterDeath 0x...F2FD680) runs ConfigureBot
+// (0x...F08FF40) again, and its team step (0x...F07D0E0) takes the manager's last bot team or, when that team is full,
+// a new one from the game mode (picker 0x...F089010, 0x...EF9F1B0). The dead bot still counts in its own team, so its
+// respawn moved it to a fresh team (Knockout: squads 4 to 19 spread over teams 20 to 36, outside every fight and not
+// among the losers, CoreV2 #1075, #1081). Best guess at Epic's behaviour: a respawned bot keeps its team and squad, as a
+// player does. The team step runs after this call returns, so its placement is undone on the next tick through the
+// build's own PlaceBotOnTeam.
+static void KeepTeamAfterRespawn(AFortGameModeAthena* GameMode, AFortGameStateAthena* GameState, AFortPlayerStateAthena* State)
+{
+    AFortTeamInfo* const Team = State->PlayerTeam;
+    UWorld* const World = GameMode->GetWorld();
+    if (!Team || !World || !AFortPlayerStateAthena::HasSquadId() || static_cast<uint8_t>(State->SquadId) == 0 || !Finder::ResolvePlaceBotOnTeamLive())
+    {
+        return;
+    }
+    const uint8_t SquadId = State->SquadId;
+    const TWeakObjectPtr<AFortGameModeAthena> WeakGameMode(GameMode);
+    const TWeakObjectPtr<AFortGameStateAthena> WeakGameState(GameState);
+    const TWeakObjectPtr<AFortPlayerStateAthena> WeakState(State);
+    const TWeakObjectPtr<AFortTeamInfo> WeakTeam(Team);
+    World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakGameMode, WeakGameState, WeakState, WeakTeam, SquadId]
+    {
+        AFortGameModeAthena* const DeferredGameMode = WeakGameMode.Get();
+        AFortPlayerStateAthena* const DeferredState = WeakState.Get();
+        AFortTeamInfo* const OldTeam = WeakTeam.Get();
+        if (!DeferredGameMode || !DeferredState || !OldTeam || (DeferredState->PlayerTeam == OldTeam && static_cast<uint8_t>(DeferredState->SquadId) == SquadId))
+        {
+            return;
+        }
+        AFortTeamInfo* const NewTeam = DeferredState->PlayerTeam;
+        if (!DeferredGameMode->PlaceBotOnTeam(DeferredState, OldTeam, SquadId))
+        {
+            return;
+        }
+        if (AFortGameStateAthena* const DeferredGameState = WeakGameState.Get())
+        {
+            DeferredGameState->AddPlayerStateToGameMemberInfo(DeferredState);
+        }
+        static int32_t Logged = 0;
+        if (Logged++ < 8)
+        {
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s respawned and stays on %s, squad %d (the respawn's team step gave it %s)"), *DeferredState->GetPlayerName(),
+                *EFortTeam{ static_cast<uint8_t>(OldTeam->Team) }.ToString(), static_cast<int32_t>(SquadId),
+                NewTeam ? *EFortTeam{ static_cast<uint8_t>(NewTeam->Team) }.ToString() : TEXT("no team"));
+        }
+    }));
+}
+
 void UFortServerBotManagerAthena::OnBotConfigured(AFortAthenaAIBotController* Bot)
 {
 #if WITH_SERVER_CODE
@@ -493,6 +541,7 @@ void UFortServerBotManagerAthena::OnBotConfigured(AFortAthenaAIBotController* Bo
     {
         return;
     }
+    KeepTeamAfterRespawn(GameMode, static_cast<AFortGameStateAthena*>(CachedGameState), State);
     if (!FillsPlayersTeams())
     {
         // A bot spawned once the match is on (a Decoy Grenade's copy of its thrower, B_Athena_DangerGrape's BeginPlay:

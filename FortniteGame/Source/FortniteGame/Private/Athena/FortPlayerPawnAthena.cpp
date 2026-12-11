@@ -42,6 +42,15 @@ void AFortPlayerPawnAthena::BeginSkydiving(bool bFromBus)
 #if WITH_SERVER_CODE
     if (!Natives::AFortPlayerPawnAthena_BeginSkydiving)
     {
+        // The finder reads it off ExitAircraft's call, so a build whose ExitAircraft is stripped (12.21: no skydive at
+        // Knockout's round teleport, CoreV2 #1076) has none; its UFunction (12.21 FortPlayerPawn:BeginSkydiving, exec
+        // 0xFFFF800960034260 into 0xFFFF80095F909590) is the same body.
+        static UFunction* const BeginSkydivingFunction = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerPawn:BeginSkydiving");
+        Reflection::FParams Params(BeginSkydivingFunction, true);
+        if (BeginSkydivingFunction && Params.Set(L"bFromBus", bFromBus))
+        {
+            Params.Call(this);
+        }
         return;
     }
     // 1.7.2 to 1.8.2 (CoreV2 #449; 1.7.2 0x415E8C, 1.8 0x41DE6A): the build's BeginSkydiving sets the skydive up (bIsSkydiving, the tag, the contrail,

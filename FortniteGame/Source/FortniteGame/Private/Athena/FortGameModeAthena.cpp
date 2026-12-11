@@ -2967,6 +2967,20 @@ static AFortGameStateAthena* LargeTeamGameStateOf(const AFortGameModeAthena* Gam
     return GameState && AFortGameStateAthena::HasTeamXPlayersLeft() && AFortGameStateAthena::HasLargeTeamGame() && GameState->bIsLargeTeamGame ? GameState : nullptr;
 }
 
+bool AFortGameModeAthena::PlaceBotOnTeam(AFortPlayerStateAthena* PlayerState, AFortTeamInfo* Team, uint8_t SquadId)
+{
+#if WITH_SERVER_CODE
+    if (!PlayerState || !Team || !Finder::ResolvePlaceBotOnTeamLive())
+    {
+        return false;
+    }
+    Natives::AFortGameModeAthena_PlaceBotOnTeam(this, PlayerState, Team, SquadId);
+    return true;
+#else
+    return false;
+#endif
+}
+
 void AFortGameModeAthena::UpdateTeamXPlayersLeft()
 {
 #if WITH_SERVER_CODE

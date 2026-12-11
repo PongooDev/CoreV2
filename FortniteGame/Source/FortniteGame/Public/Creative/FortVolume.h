@@ -124,9 +124,15 @@ public:
     DefineUStructProperty(FFortCreativeBudgetTracker, BudgetTracker)
     DefineUProperty(bool, bRunNewVersion)
 
-    // Bound by the volume (12.21 0x1B78010, once it is Ready) to the actor added to it (AFortVolume::AddActor, 0x1B54DC0)
-    // and to OnActorExit: the island's budget takes the actor or gives it back. Their natives run the shared empty function
-    // on 12.00+ (12.21 execs 0x2670B30 / 0x2699B90), so the memory bar stayed at 0 (CoreV2 #1056).
+    // Bound by the volume (12.21 0x1B78010, from AFortVolume::BeginPlay 0x1B5B240 on the authority: its `+0xF0 == 3` is
+    // Role, not VolumeState +0x400) to the actor added to it (AFortVolume::AddActor, 0x1B54DC0, which broadcasts on the
+    // authority whatever the VolumeState) and to OnActorExit: the island's budget takes the actor or gives it back. Their
+    // natives run the shared empty function on 12.00+ (12.21 execs 0x2670B30 / 0x2699B90), so the memory bar stayed at 0
+    // (CoreV2 #1056). An island's first load is counted by the same path: ULevelRecordSpawner's spawn batch (0x1F5E300)
+    // calls AddActor(VolumeCurrentlySpawningWithin, actor) for every actor it spawns, and the Creative volumes begin play
+    // after the playlist is set (they're in its streamed levels), so the component exists before any island loads. 11.50's
+    // late creation for volumes that began play before the Creative playlist (the volume manager's pass over its volumes,
+    // 11.50 0x189C190, called from 0x1F49300) has no 12.21 copy; Core's flow never needs it.
     void AddActorAtLocation(AActor* Actor, const FVector& Location);
     void RemoveActor(AActor* Actor, UActorComponent* ActorComponent, APawn* InstigatorPawn, AFortVolume* Volume);
     static void HookNatives();

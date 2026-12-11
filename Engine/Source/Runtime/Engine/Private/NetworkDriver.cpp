@@ -631,6 +631,31 @@ FActorPriority::FActorPriority(UNetConnection* InConnection, FActorDestructionIn
 }
 
 #if WITH_SERVER_CODE
+// Diagnostic for Core-Backend #521 (12.21 Save the World). The client's JoinFromLobby (12.21 0x2033740) waits for the
+// lobby beacon's AFortLobbyBeaconState (MissionGeneratorDetailsRequirement, MissionGeneratorClassPath), and only this
+// loop opens its channel on the lobby beacon's net driver: the beacon client's own channel comes from its first RPC
+// (ClientOnConnected). The reporter's client log shows that one actor channel and no other, while the server had set
+// the state. Logs, once per actor or connection, what the loop decides on a beacon net driver (any driver that isn't
+// its world's game net driver). Remove once #521's cause is known.
+static TSet<const AActor*> LoggedBeaconActors;
+static TSet<const UNetConnection*> LoggedBeaconConnections;
+
+static bool IsBeaconNetDriver(const UNetDriver* Driver)
+{
+    UWorld* DriverWorld = Driver->World;
+    return DriverWorld && DriverWorld->GetNetDriver() && DriverWorld->GetNetDriver() != Driver;
+}
+
+static void LogBeaconActorOnce(const UNetDriver* Driver, const AActor* Actor, const TCHAR* Decision)
+{
+    if (!Actor || !IsBeaconNetDriver(Driver) || LoggedBeaconActors.Contains(Actor))
+    {
+        return;
+    }
+    LoggedBeaconActors.Add(Actor);
+    UE_LOG(LogNet, Log, TEXT("Beacon replication (%s): %s %s"), *Driver->GetName(), *Actor->GetName(), Decision);
+}
+
 int32_t UNetDriver::ServerReplicateActors_PrepConnections(const float DeltaSeconds)
 {
     int32_t NumClientsToTick = ClientConnections.Num();
@@ -664,6 +689,12 @@ int32_t UNetDriver::ServerReplicateActors_PrepConnections(const float DeltaSecon
 
         if (!bReady)
         {
+            if (IsBeaconNetDriver(this) && !LoggedBeaconConnections.Contains(Connection))
+            {
+                LoggedBeaconConnections.Add(Connection);
+                UE_LOG(LogNet, Log, TEXT("Beacon replication (%s): connection %s not ready: OwningActor %s State %d %.2f s since its last packet"), *GetName(), *Connection->GetName(),
+                    OwningActor ? *OwningActor->GetName() : TEXT("none"), static_cast<int32_t>(Connection->State), static_cast<float>(Connection->Driver->Time - Connection->LastReceiveTime));
+            }
             Connection->ViewTarget = nullptr;
             for (UChildConnection* Child : Connection->Children)
             {
@@ -710,6 +741,7 @@ void UNetDriver::ServerReplicateActors_BuildConsiderList(TArray<FNetworkObjectIn
 
         if (Actor->IsPendingKill() || Actor->GetRemoteRole() == ROLE_None)
         {
+            LogBeaconActorOnce(this, Actor, TEXT("removed from the list (pending kill or RemoteRole None)"));
             ActorsToRemove.Add(Actor);
             continue;
         }
@@ -717,22 +749,26 @@ void UNetDriver::ServerReplicateActors_BuildConsiderList(TArray<FNetworkObjectIn
         if (Actor->GetNetDriverName() != NetDriverName)
         {
             UE_LOG(LogNetTraffic, Error, TEXT("Actor %s in wrong network actors list!"), *Actor->GetName());
+            LogBeaconActorOnce(this, Actor, TEXT("skipped: its NetDriverName isn't this driver's"));
             continue;
         }
 
         if (!Actor->IsActorInitialized())
         {
+            LogBeaconActorOnce(this, Actor, TEXT("skipped: not initialized"));
             continue;
         }
 
         ULevel* Level = Actor->GetLevel();
         if (Level->HasVisibilityChangeRequestPending() || Level->bIsAssociatingLevel)
         {
+            LogBeaconActorOnce(this, Actor, TEXT("skipped: its level's visibility is changing"));
             continue;
         }
 
         if (Actor->NetDormancy == DORM_Initial && Actor->IsNetStartupActor())
         {
+            LogBeaconActorOnce(this, Actor, TEXT("removed from the list (initially dormant startup actor)"));
             NumInitiallyDormant++;
             ActorsToRemove.Add(Actor);
             continue;
@@ -902,6 +938,7 @@ int32_t UNetDriver::ServerReplicateActors_PrioritizeActors(UNetConnection* Conne
 
                 if (!PriorityConnection)
                 {
+                    LogBeaconActorOnce(this, Actor, TEXT("skipped: owner-only and not owned by the connection"));
                     if (!bHasNullViewTarget && Channel && Time - Channel->RelevantTime >= RelevantTimeout)
                     {
                         Channel->Close(EChannelCloseReason::Relevancy);
@@ -913,6 +950,7 @@ int32_t UNetDriver::ServerReplicateActors_PrioritizeActors(UNetConnection* Conne
             {
                 if (IsActorDormant(ActorInfo, Connection))
                 {
+                    LogBeaconActorOnce(this, Actor, TEXT("skipped: dormant on the connection"));
                     continue;
                 }
 
@@ -924,6 +962,14 @@ int32_t UNetDriver::ServerReplicateActors_PrioritizeActors(UNetConnection* Conne
 
             if (!Channel && (!IsLevelInitializedForActor(Actor, Connection) || !IsActorRelevantToConnection(Actor, ConnectionViewers)))
             {
+                if (IsBeaconNetDriver(this) && !LoggedBeaconActors.Contains(Actor))
+                {
+                    const FNetViewer& Viewer = ConnectionViewers[0];
+                    UE_LOG(LogNet, Log, TEXT("Beacon replication (%s): %s skipped: level initialized %d, relevant %d (viewer %s, view target %s)"), *GetName(), *Actor->GetName(),
+                        IsLevelInitializedForActor(Actor, Connection) ? 1 : 0, IsActorRelevantToConnection(Actor, ConnectionViewers) ? 1 : 0,
+                        Viewer.InViewer ? *Viewer.InViewer->GetName() : TEXT("none"), Viewer.ViewTarget ? *Viewer.ViewTarget->GetName() : TEXT("none"));
+                    LoggedBeaconActors.Add(Actor);
+                }
                 continue;
             }
 
@@ -1042,6 +1088,10 @@ int32_t UNetDriver::ServerReplicateActors_ProcessPrioritizedActors(UNetConnectio
 
         if (bIsRecentlyRelevant)
         {
+            if (!Channel && IsBeaconNetDriver(this) && !(GuidCache->SupportsObject(Actor->GetClass()) && GuidCache->SupportsObject(Actor->IsNetStartupActor() ? static_cast<UObject*>(Actor) : Actor->GetArchetype())))
+            {
+                LogBeaconActorOnce(this, Actor, TEXT("skipped: the GUID cache doesn't support it"));
+            }
             if (!Channel && GuidCache->SupportsObject(Actor->GetClass()) && GuidCache->SupportsObject(Actor->IsNetStartupActor() ? static_cast<UObject*>(Actor) : Actor->GetArchetype()))
             {
                 if (bLevelInitializedForActor)
@@ -1051,6 +1101,7 @@ int32_t UNetDriver::ServerReplicateActors_ProcessPrioritizedActors(UNetConnectio
                     {
                         Channel->SetChannelActor(Actor, ESetChannelActorFlags::None);
                     }
+                    LogBeaconActorOnce(this, Actor, Channel ? TEXT("channel opened") : TEXT("CreateChannel failed"));
                 }
                 else if (Actor->NetUpdateFrequency < 1.0f)
                 {
@@ -1124,6 +1175,19 @@ int32_t UNetDriver::ServerReplicateActors(float DeltaSeconds)
 
     // UE 4.20: a net driver with a replication driver (3.4's Battle Royale has UFortReplicationGraph; 3.3 and Save the
     // World leave it off) hands it the whole job.
+    static TSet<const UNetDriver*> LoggedBeaconDrivers;
+    if (IsBeaconNetDriver(this) && !LoggedBeaconDrivers.Contains(this))
+    {
+        LoggedBeaconDrivers.Add(this);
+        FString Names;
+        for (const TSharedPtr<FNetworkObjectInfo>& ObjectInfo : GetNetworkObjectList().GetActiveObjects())
+        {
+            Names += FString::Printf(TEXT(" %s"), ObjectInfo.Get() && ObjectInfo.Get()->Actor ? *ObjectInfo.Get()->Actor->GetName() : TEXT("null"));
+        }
+        UE_LOG(LogNet, Log, TEXT("Beacon replication (%s %s): %d connections, replication driver %d, active objects:%s"), *NetDriverName.ToString(), *GetName(), ClientConnections.Num(),
+            HasReplicationDriver() && ReplicationDriver ? 1 : 0, *Names);
+    }
+
     if (HasReplicationDriver())
     {
         if (UReplicationDriver* Driver = ReplicationDriver)

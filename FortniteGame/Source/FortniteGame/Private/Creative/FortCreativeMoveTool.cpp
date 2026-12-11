@@ -1239,46 +1239,84 @@ TSharedPtr<FCreativeUserContent> AFortCreativeMoveTool::ReadPlaysetContent(UObje
     };
     UObject* const PlaysetObject = !Item || Item->IsA(UFortPlaysetItemDefinition::StaticClass()) ? Item : ObjectMember(Item, L"PlaysetToSpawn");
     UFortPlaysetItemDefinition* const Playset = PlaysetObject && PlaysetObject->IsA(UFortPlaysetItemDefinition::StaticClass()) ? static_cast<UFortPlaysetItemDefinition*>(PlaysetObject) : nullptr;
-    const ULevelSaveRecord* const Record = Playset ? Playset->GetLevelSaveRecord() : static_cast<ULevelSaveRecord*>(ObjectMember(Item, L"ActorSaveRecord"));
+    // The records to read, each with its place in the content. A prop playset (bUsePlaysetProps, e.g. 12.10's
+    // PID_019_PG_Props_S_Loot) has no LevelSaveRecord of its own: its PlaysetPropLevelSaveRecordCollection
+    // (ULevelSaveRecordCollection) lists FLevelSaveRecordCollectionItems, each a prop's record (a soft path to the
+    // PPID's PlaysetPropActorSaveRecord) and its Transform in the playset. Epic merges them with
+    // ULevelSaveRecordCollection::CreateLevelSaveRecord (21.40 PDB; its signature isn't exported), best guess: each
+    // prop record's actors at the item's transform, as read here.
+    TArray<TPair<const ULevelSaveRecord*, FTransform>> Records;
+    if (const ULevelSaveRecord* const Own = Playset ? Playset->GetLevelSaveRecord() : static_cast<ULevelSaveRecord*>(ObjectMember(Item, L"ActorSaveRecord")))
+    {
+        Records.Add(TPair<const ULevelSaveRecord*, FTransform>{ Own, FTransform() });
+    }
+    else if (UObject* const Collection = Playset ? ObjectMember(Playset, L"PlaysetPropLevelSaveRecordCollection") : nullptr)
+    {
+        UArrayProperty* const ItemsMember = Cast<UArrayProperty>(Collection->GetClass()->FindPropertyByName(FName(L"Items", FNAME_Find)));
+        UStructProperty* const ItemMember = ItemsMember ? Cast<UStructProperty>(ItemsMember->Inner) : nullptr;
+        const UScriptStruct* const ItemStruct = ItemMember ? static_cast<const UScriptStruct*>(ItemMember->Struct) : nullptr;
+        UProperty* const RecordMember = ItemStruct ? ItemStruct->FindPropertyByName(FName(L"LevelSaveRecord", FNAME_Find)) : nullptr;
+        UProperty* const TransformMember = ItemStruct ? ItemStruct->FindPropertyByName(FName(L"Transform", FNAME_Find)) : nullptr;
+        if (RecordMember && RecordMember->GetClass()->HasAnyCastFlag(CASTCLASS_UAssetObjectProperty) && TransformMember && TransformMember->ElementSize == sizeof(FTransform))
+        {
+            const FScriptArray& Items = *reinterpret_cast<const FScriptArray*>(reinterpret_cast<const uint8_t*>(Collection) + ItemsMember->GetOffset_ForInternal());
+            const int32_t ItemSize = ItemMember->ElementSize;
+            for (int32_t Index = 0; Index < Items.Num(); ++Index)
+            {
+                const uint8_t* const ItemData = static_cast<const uint8_t*>(Items.GetData()) + static_cast<size_t>(Index) * ItemSize;
+                UObject* const PropRecord = reinterpret_cast<const TAssetPtr<UObject>*>(ItemData + RecordMember->GetOffset_ForInternal())->LoadSynchronous();
+                if (PropRecord && PropRecord->IsA(ULevelSaveRecord::StaticClass()))
+                {
+                    Records.Add(TPair<const ULevelSaveRecord*, FTransform>{ static_cast<const ULevelSaveRecord*>(PropRecord),
+                        *reinterpret_cast<const FTransform*>(ItemData + TransformMember->GetOffset_ForInternal()) });
+                }
+            }
+        }
+    }
     const UScriptStruct* const InstanceStruct = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.ActorInstanceRecord");
     const UScriptStruct* const TemplateStruct = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.ActorTemplateRecord");
     const int32_t InstanceSize = InstanceStruct ? InstanceStruct->GetStructureSize() : 0;
-    if (!Record || !ULevelSaveRecord::HasActorInstanceRecords() || (InstanceSize != sizeof(FActorInstanceRecord) && InstanceSize != sizeof(FActorInstanceRecordGuid))
+    if (Records.Num() <= 0 || !ULevelSaveRecord::HasActorInstanceRecords() || (InstanceSize != sizeof(FActorInstanceRecord) && InstanceSize != sizeof(FActorInstanceRecordGuid))
         || !TemplateStruct || TemplateStruct->GetStructureSize() != sizeof(FActorTemplateRecord))
     {
         return nullptr;
     }
     TSharedPtr<FCreativeUserContent> Content = MakeShared<FCreativeUserContent>();
-    const TMap<int32_t, FActorTemplateRecord>& Templates = reinterpret_cast<const TMap<int32_t, FActorTemplateRecord>&>(Record->TemplateRecords);
     int32_t NumLeftOut = 0;
     int32_t NumInstances = 0;
-    const auto AddInstance = [&](int32_t TemplateRecordID, const FTransform& RelativeTransform)
+    for (const TPair<const ULevelSaveRecord*, FTransform>& Entry : Records)
     {
-        ++NumInstances;
-        const FActorTemplateRecord* const Template = Templates.Find(TemplateRecordID);
-        // The phone moves building actors only.
-        if (!Template || !Template->GetActorClass() || !Template->GetActorClass()->IsChildOf(ABuildingActor::StaticClass()))
+        const ULevelSaveRecord* const Record = Entry.Key;
+        const TMap<int32_t, FActorTemplateRecord>& Templates = reinterpret_cast<const TMap<int32_t, FActorTemplateRecord>&>(Record->TemplateRecords);
+        const auto AddInstance = [&](int32_t TemplateRecordID, const FTransform& RecordTransform)
         {
-            ++NumLeftOut;
-            return;
+            ++NumInstances;
+            const FActorTemplateRecord* const Template = Templates.Find(TemplateRecordID);
+            // The phone moves building actors only.
+            if (!Template || !Template->GetActorClass() || !Template->GetActorClass()->IsChildOf(ABuildingActor::StaticClass()))
+            {
+                ++NumLeftOut;
+                return;
+            }
+            const FTransform RelativeTransform = RecordTransform * Entry.Value;
+            Content->Actors.Add(FCreativeUserContent::FSavedActor{ TSharedPtr<const FActorTemplateRecord>(TSharedPtr<const FActorTemplateRecord>(), Template), RelativeTransform });
+            // Half a building cell each way: the actors' own boxes aren't known before they spawn.
+            const FVector Location = RelativeTransform.Translation;
+            Content->Bounds += FBox(Location - FVector(256.0f, 256.0f, 0.0f), Location + FVector(256.0f, 256.0f, 384.0f));
+        };
+        if (InstanceSize == sizeof(FActorInstanceRecordGuid))
+        {
+            for (const TPair<FGuid, FActorInstanceRecordGuid>& Pair : reinterpret_cast<const TMap<FGuid, FActorInstanceRecordGuid>&>(Record->ActorInstanceRecords))
+            {
+                AddInstance(Pair.Value.TemplateRecordID, Pair.Value.RelativeTransform);
+            }
         }
-        Content->Actors.Add(FCreativeUserContent::FSavedActor{ TSharedPtr<const FActorTemplateRecord>(TSharedPtr<const FActorTemplateRecord>(), Template), RelativeTransform });
-        // Half a building cell each way: the actors' own boxes aren't known before they spawn.
-        const FVector Location = RelativeTransform.Translation;
-        Content->Bounds += FBox(Location - FVector(256.0f, 256.0f, 0.0f), Location + FVector(256.0f, 256.0f, 384.0f));
-    };
-    if (InstanceSize == sizeof(FActorInstanceRecordGuid))
-    {
-        for (const TPair<FGuid, FActorInstanceRecordGuid>& Pair : reinterpret_cast<const TMap<FGuid, FActorInstanceRecordGuid>&>(Record->ActorInstanceRecords))
+        else
         {
-            AddInstance(Pair.Value.TemplateRecordID, Pair.Value.RelativeTransform);
-        }
-    }
-    else
-    {
-        for (const TPair<FName, FActorInstanceRecord>& Pair : reinterpret_cast<const TMap<FName, FActorInstanceRecord>&>(Record->ActorInstanceRecords))
-        {
-            AddInstance(Pair.Value.TemplateRecordID, Pair.Value.RelativeTransform);
+            for (const TPair<FName, FActorInstanceRecord>& Pair : reinterpret_cast<const TMap<FName, FActorInstanceRecord>&>(Record->ActorInstanceRecords))
+            {
+                AddInstance(Pair.Value.TemplateRecordID, Pair.Value.RelativeTransform);
+            }
         }
     }
     // A playset's level is made on the building grid, from its origin.

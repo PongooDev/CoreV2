@@ -4,9 +4,16 @@
 #include "Athena/Mutators/FortMutatorListComponent.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "BackendRequest.h"
+#include "Containers/Map.h"
+#include "Containers/Set.h"
 #include "Creative/FortActorOptionsComponent.h"
+#include "Creative/FortCreativeMoveTool.h"
 #include "Creative/FortMinigameSettingsBuilding.h"
 #include "Creative/FortVolume.h"
+#include "Engine/BlueprintGeneratedClass.h"
+#include "Engine/InheritableComponentHandler.h"
+#include "Engine/SCS_Node.h"
+#include "Engine/SimpleConstructionScript.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortGameInstance.h"
@@ -1403,6 +1410,100 @@ FMulticastScriptDelegate* UFortLevelSaveComponent::LoadFromDssAsync()
 #endif
 }
 
+#if WITH_SERVER_CODE
+// Whether an actor of ActorClass gets through UFortActorOptionsComponent::InitializeComponent on the server. From 12.20 it
+// adds OverrideDisplayNameOption to PlayerOptions' Options without checking PlayerOptions (12.21 0x1CBA490: a read at
+// 0x38 of null), so an options component template with the first and not the second can't. Epic's devices name their
+// PlayerOptions in their own template (BP_CreativeRadio: Device_Radio_UserKnobs); 12.21's Creative_Device_Prop_Parent_C
+// names none, and an island with a bare one in it (#1054; likely saved on 12.10 or older, which have no
+// OverrideDisplayNameOption) crashed every load. Each
+// Blueprint's component templates are its SCS nodes', replaced by a child Blueprint's InheritableComponentHandler
+// record of the same variable name, so the class walks up from the actor's own and takes the first template per name.
+static bool CanInitializeActorOptions(UClass* ActorClass)
+{
+    UClass* const BlueprintClass = UBlueprintGeneratedClass::StaticClass();
+    UClass* const OptionsClass = UFortActorOptionsComponent::StaticClass();
+    if (!ActorClass || !BlueprintClass || !OptionsClass || !UFortActorOptionsComponent::HasOverrideDisplayNameOption())
+    {
+        return true;
+    }
+    TSet<FName> Seen;
+    const auto CannotInitialize = [&Seen, OptionsClass](FName VariableName, UActorComponent* Template)
+    {
+        bool bAlreadySeen = false;
+        Seen.Add(VariableName, &bAlreadySeen);
+        if (bAlreadySeen || !Template || !Template->IsA(OptionsClass))
+        {
+            return false;
+        }
+        const UFortActorOptionsComponent* const Options = static_cast<const UFortActorOptionsComponent*>(Template);
+        return Options->OverrideDisplayNameOption && !Options->PlayerOptions;
+    };
+    for (UClass* Class = ActorClass; Class; Class = Class->GetSuperClass())
+    {
+        if (!Class->IsA(BlueprintClass))
+        {
+            continue;
+        }
+        const UBlueprintGeneratedClass* const Blueprint = static_cast<const UBlueprintGeneratedClass*>(Class);
+        if (UInheritableComponentHandler* const Handler = Blueprint->InheritableComponentHandler)
+        {
+            TStructArray<FComponentOverrideRecord>& Records = Handler->Records;
+            for (int32_t Index = 0; Index < Records.Num(); ++Index)
+            {
+                if (CannotInitialize(Records[Index].ComponentKey.SCSVariableName, Records[Index].ComponentTemplate))
+                {
+                    return false;
+                }
+            }
+        }
+        if (USimpleConstructionScript* const Script = Blueprint->SimpleConstructionScript)
+        {
+            for (USCS_Node* const Node : Script->AllNodes)
+            {
+                if (Node && CannotInitialize(Node->InternalVariableName, Node->ComponentTemplate))
+                {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+// The island's templates whose actors this build can't spawn (CanInitializeActorOptions) lose their class, as a template
+// of a class the build doesn't have does: the record spawner (12.21 0x1F5E300) skips them with its own "TemplateRecordPtr's
+// ActorClass was null". Epic's servers only ever read islands their own build could spawn, so Epic has no such step;
+// Core's DSS read is where the bytes come in, before anything spawns. Returns the classes left out and their count.
+static FString ClearTemplatesThatCannotSpawn(ULevelSaveRecord* Record, int32_t& OutNumCleared)
+{
+    FString Cleared;
+    OutNumCleared = 0;
+    const UScriptStruct* const TemplateStruct = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.ActorTemplateRecord");
+    if (!Record || !UFortActorOptionsComponent::HasOverrideDisplayNameOption() || !ULevelSaveRecord::HasActorInstanceRecords() || !TemplateStruct
+        || TemplateStruct->GetStructureSize() != sizeof(FActorTemplateRecord))
+    {
+        return Cleared;
+    }
+    for (TPair<int32_t, FActorTemplateRecord>& Pair : reinterpret_cast<TMap<int32_t, FActorTemplateRecord>&>(Record->TemplateRecords))
+    {
+        FActorTemplateRecord& Template = Pair.Value;
+        UClass* const ActorClass = Template.GetActorClass();
+        if (CanInitializeActorOptions(ActorClass))
+        {
+            continue;
+        }
+        Cleared += (OutNumCleared++ > 0 ? TEXT(", ") : TEXT("")) + ActorClass->GetName();
+        Template.ActorClassWeak[0] = -1;
+        Template.ActorClassWeak[1] = 0;
+        Template.ActorClassTag = 0;
+        Template.ActorClassPath = NAME_None;
+        Template.ActorClassSubPath = FString();
+    }
+    return Cleared;
+}
+#endif
+
 void UFortLevelSaveComponent::FinalizeDownload(const TArray<uint8_t>& Contents)
 {
 #if WITH_SERVER_CODE
@@ -1422,6 +1523,13 @@ void UFortLevelSaveComponent::FinalizeDownload(const TArray<uint8_t>& Contents)
             !Record ? L"no record" : Natives::ULevelSaveRecord_ReadFromBuffer ? L"its header doesn't read, or ULevelSaveRecord::ReadFromArchive failed" : L"ULevelSaveRecord::ReadFromBuffer not found");
         FinishPlotLoad(false, L"read_failed");
         return;
+    }
+    int32_t NumCleared = 0;
+    const FString Cleared = ClearTemplatesThatCannotSpawn(Record, NumCleared);
+    if (NumCleared > 0)
+    {
+        UE_LOG(LogFortLevelSaveComponent, Warning, TEXT("Creative: %s's island %s has %d actor template(s) this build can't spawn (an options component with OverrideDisplayNameOption and no PlayerOptions), left out: %s"),
+            *User, *File, NumCleared, *Cleared);
     }
     if (static_cast<UFortCreativeRealEstatePlotItem*>(LoadedPlot))
     {

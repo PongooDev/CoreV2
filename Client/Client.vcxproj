@@ -302,6 +302,10 @@
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Engine\ReplicationDriver.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Engine\StaticMesh.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Engine\StaticMeshActor.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Engine\BlueprintGeneratedClass.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Engine\InheritableComponentHandler.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Engine\SCS_Node.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Engine\SimpleConstructionScript.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Engine\World.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\GameFramework\Actor.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\GameFramework\Character.h" />

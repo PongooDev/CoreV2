@@ -7,6 +7,7 @@
 #include "Reflection.h"
 #include "UObject/ScriptDelegates.h"
 
+class UPlaylistUserOptionBase;
 class UPlaylistUserOptions;
 
 // The options panel of a placed Creative device or prop (7.00 on): PlayerOptions lists its options, PlayerOptionData
@@ -21,6 +22,11 @@ class UFortActorOptionsComponent : public UActorComponent
 
 public:
     DefineUProperty(UPlaylistUserOptions*, PlayerOptions)
+    // 12.20+: the hidden option a player's own name for the device is kept in. InitializeComponent (12.21 0x1CBA490) adds
+    // it to PlayerOptions' Options on the server without checking PlayerOptions, so a template with it and no
+    // PlayerOptions crashes there.
+    DefineOptionalUProperty(UPlaylistUserOptionBase*, OverrideDisplayNameOption)
+    static bool HasOverrideDisplayNameOption() { return Member_OverrideDisplayNameOption.IsAvailable(); }
     DefineUStructProperty(FPropertyOverrideData, PlayerOptionData)
     static int32_t PlayerOptionDataOffset() { return Member_PlayerOptionData.IsAvailable() ? static_cast<int32_t>(Member_PlayerOptionData.GetOffsetChecked()) : -1; }
     DefineUProperty(FMulticastScriptDelegate, OnAnyPropertyChanged)

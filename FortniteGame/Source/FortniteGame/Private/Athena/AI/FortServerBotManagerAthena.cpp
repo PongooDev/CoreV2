@@ -502,10 +502,35 @@ void UFortServerBotManagerAthena::OnBotConfigured(AFortAthenaAIBotController* Bo
         // markers), so a decoy PlaceBotOnTeam (0x18305C0) put on its thrower's team had no marker above its head
         // (CoreV2 #1063). Best guess at Epic's site: the bot's placement, as Core's players get theirs when placed.
         AFortGameStateAthena* const GameState = static_cast<AFortGameStateAthena*>(CachedGameState);
-        if (GameState && GameState->GamePhase > EAthenaGamePhase::GetWarmup())
+        if (!GameState || GameState->GamePhase <= EAthenaGamePhase::GetWarmup())
+        {
+            return;
+        }
+        UWorld* const World = AFortPlayerStateAthena::HasSquadId() && static_cast<uint8_t>(State->SquadId) == 0 ? GameState->GetWorld() : nullptr;
+        if (!World)
         {
             GameState->AddPlayerStateToGameMemberInfo(State);
+            return;
         }
+        // 12.21 SpawnBot (0x...F09FE40) configures the bot (this call) before its PlaceBotOnTeam (sub 0x...F07D0E0 ->
+        // AFortGameModeAthena::PlaceBotOnTeam 0x...EF9FB10: ChangeTeam, then SquadId = the bot data's CustomSquadId or
+        // the manager's), and a Bot Grenade's BP JoinTeam()s its bots to the thrower's team right after SpawnBot returns.
+        // So the squad is still 0 here and the add skipped every grenade bot (CoreV2 #1073: no friendly marker). Without
+        // the squad map AFortAthenaAIBotController::GetSquadLeader (0x...ECEF250) finds no leader, so
+        // UFortAthenaAIBotEvaluator_SelectNextPOI clears the bot's NextPOI and PatrolAround sends it to the safe zone
+        // phase's location (GetRandomLocationSafeToReach 0x...F08B7D0), the map's centre before the storm (#1070).
+        // Epic's own writer isn't in the build; add once the spawn's placement and the BP's JoinTeam are done.
+        const TWeakObjectPtr<AFortGameStateAthena> WeakGameState(GameState);
+        const TWeakObjectPtr<AFortPlayerStateAthena> WeakState(State);
+        World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakGameState, WeakState]
+        {
+            AFortGameStateAthena* const DeferredGameState = WeakGameState.Get();
+            AFortPlayerStateAthena* const DeferredState = WeakState.Get();
+            if (DeferredGameState && DeferredState && DeferredGameState->GamePhase > EAthenaGamePhase::GetWarmup())
+            {
+                DeferredGameState->AddPlayerStateToGameMemberInfo(DeferredState);
+            }
+        }));
         return;
     }
     AFortTeamInfo* const Team = State->PlayerTeam;

@@ -183,7 +183,11 @@ void AFortPlayerControllerOutpost::ServerCleanUpOnExit_Implementation()
 
 void AFortPlayerControllerOutpost::OnCleanUpOnExit()
 {
-    Reflection::FParams Params(StaticFunction_OnCleanUpOnExit());
+    // A BlueprintEvent: Epic's thunk calls FindFunctionChecked, so BP_PlayerControllerOutpost's override runs. The
+    // native class's UFunction has no script, so calling it did nothing (CoreV2 #1061, 10.40). The override (12.21
+    // ubergraph 2034): if the Mission_Outpost's GenericBlank objective is InProgress it calls ForceQuitActiveDefense,
+    // else SetZoneCompletionResult(2) on the zone game state and LeaveOutpostAsParty (-> ServerLeaveOutpostAsParty).
+    Reflection::FParams Params(FindFunction(StaticFunction_OnCleanUpOnExit()->GetFName()));
     Params.Call(this);
 }
 

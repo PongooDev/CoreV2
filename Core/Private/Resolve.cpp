@@ -12403,6 +12403,45 @@ uint8_t* Finder::AthenaHearingDirectorGetCurrentCall()
     return reinterpret_cast<uint8_t*>(Sites[0]);
 }
 
+bool Finder::ResolveSpyTechGrantItemLive(void** GrantItemVTable, void** ParentVTable)
+{
+    if (Natives::UFortGameplayAbility_SpyTech_GrantItem_ItemsLoadedLea)
+    {
+        return true;
+    }
+    uintptr_t Found = 0;
+    int32_t Matches = 0;
+    // 12.21's vtable has 0xB6 slots, and GrantItemMulti's follows it: the walk stops at 0x100 or the first entry of either
+    // table that isn't code, and a second stub lea (the next vtable's) leaves it unresolved.
+    for (int32_t Slot = 0; GrantItemVTable && ParentVTable && Slot < 0x100; ++Slot)
+    {
+        const uintptr_t Function = reinterpret_cast<uintptr_t>(GrantItemVTable[Slot]);
+        const uintptr_t Parent = reinterpret_cast<uintptr_t>(ParentVTable[Slot]);
+        if (!IsInText(Function) || !IsInText(Parent))
+        {
+            break;
+        }
+        if (Function == Parent || Finder::FunctionStart(Function) != Function)
+        {
+            continue;
+        }
+        for (const auto& [Lea, Target] : Finder::DecodedAddressesTaken(Function))
+        {
+            if (IsInText(Target) && Finder::IsStubFunction(Target))
+            {
+                Found = Lea;
+                ++Matches;
+            }
+        }
+    }
+    if (Matches != 1)
+    {
+        return false;
+    }
+    Natives::UFortGameplayAbility_SpyTech_GrantItem_ItemsLoadedLea = reinterpret_cast<uint8_t*>(Found);
+    return true;
+}
+
 bool Finder::ResolveAthenaAIControllerUnregisterLive(ptrdiff_t AIControllersOffset, int32_t MinOffset, int32_t ClassSize, UFunction* UnPossess, void** ControllerVTable, void** ParentVTable)
 {
     // AAthenaAIController's UnPossess (6.21 CL-4526925 slot 0xD2, 0xAA6A90; 6.20 CL-4497486 0xAAD970; 6.22 0xAA8630):

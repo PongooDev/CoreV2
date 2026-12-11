@@ -392,6 +392,10 @@ namespace Finder
     // lists. Also the controller's ManagedTickIndex (Natives::AAthenaAIController_ManagedTickIndex), the unregister's
     // first clear of an index, when it lies in AAthenaAIController's own unreflected bytes (MinOffset to ClassSize).
     bool ResolveAthenaAIControllerUnregisterLive(ptrdiff_t AIControllersOffset, int32_t MinOffset, int32_t ClassSize, UFunction* UnPossess, void** ControllerVTable, void** ParentVTable);
+    // 12.20+: the lea of the stripped callback UFortGameplayAbility_SpyTech_GrantItem's ActivateAbility binds into its timer
+    // (Natives::UFortGameplayAbility_SpyTech_GrantItem_ItemsLoadedLea): the one lea of a stub among the class's own
+    // overrides (the slots that differ from ParentVTable's).
+    bool ResolveSpyTechGrantItemLive(void** GrantItemVTable, void** ParentVTable);
     // FCoreUObjectDelegates::GetPreGarbageCollectDelegate()'s delegate (Natives::FCoreUObjectDelegates_PreGarbageCollect):
     // the getter CollectGarbageInternal calls and broadcasts right after its "is flushing async loading" log. Checked on
     // UE 4.21 and 4.22 (6.21 to 7.40); false (logged once) where that shape isn't there.

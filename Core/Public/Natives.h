@@ -402,6 +402,10 @@ namespace Natives
     // AIEvaluator_Loot_InteractionExecutionStatus (CL-9562734 0x126C4D5, CL-9603448 0x126CB95): the shared
     // `mov al, 1; ret`. Finder::ResolvePhoebeLootLive.
     inline uint8_t* UFortAthenaBTService_PickUpLoot_InteractionStatusObserverLea = nullptr;
+    // 12.21: UFortGameplayAbility_SpyTech_GrantItem::ActivateAbility's (0xFFFF80095EC72950) `lea rcx, nullsub_3` at
+    // 0xFFFF80095EC729A0, the method of the FTimerDelegate it sets on the game instance's timer manager, whose body
+    // (the item grant) is stripped. Finder::ResolveSpyTechGrantItemLive.
+    inline uint8_t* UFortGameplayAbility_SpyTech_GrantItem_ItemsLoadedLea = nullptr;
     // 11.00: the bot controller's pawn-death handler's call (CL-9562734 0x109F55B in 0x109F430, CL-9603448 0x109FC1B)
     // that hands the droppable items it gathered, PlayerBotPawn and Inventory to the shared empty function.
     // Finder::ResolvePhoebeLootLive.

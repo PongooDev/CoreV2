@@ -52,7 +52,9 @@ class UFortPlayerPerksItem : public UFortAccountItem
     DefineUnrealClass(UFortPlayerPerksItem, FortniteGame)
 };
 
-// One roll's offer (12.21 0x10: TArray<UFortSpyTechItemDefinition*> Items).
+// One tech bundle of a roll (12.21 0x10: TArray<UFortSpyTechItemDefinition*> Items): the perk screen's entry widget i
+// shows PerkSelection[i].Items[0] and [1] and needs both (UInfiltrationPerkSelectionPanel::OnPerkSelectionEvent, 12.21
+// 0xFFFF800962181520), and the pick's ItemIndex is the bundle's index ("Select Tech Bundle").
 struct FPerkItemSet
 {
     TArray<UFortSpyTechItemDefinition*> Items;
@@ -65,6 +67,9 @@ struct FPerkMutatorData
     DefineUnrealStruct(FPerkMutatorData, FortniteGame)
     DefineUProperty(FGameplayTag, PerkTag)
     DefineUProperty(FGameplayTag, FirstRollTag)
+    // What a bundle pairs: one weapon or gadget (Tech.Spy.Item.*) and one passive (Tech.Spy.Passive.*).
+    DefineOptionalUProperty(FGameplayTag, ItemPerkTag)
+    DefineOptionalUProperty(FGameplayTag, PassivePerkTag)
     // TSubclassOf<UGameplayEffect>: one stack per perk to pick, each granting PerkTag (the client's perk screen opens while
     // the player state's ability system has the tag).
     DefineRenamedUProperty(UClass*, PerkUnlockedGameplayEffectClass, PerkUnlockedGE)
@@ -98,8 +103,8 @@ public:
 
     // 12.21: the mutator's component maker (0xFFFF80095F140D70) hands the new component its MutatorData.
     void SetMutatorData(const FPerkMutatorData& InMutatorData);
-    // Offers the next pick: up to three of the player's tech not picked yet into PerkSelection (a first roll offers the
-    // FirstRollTag weapons). bReroll spends one of RerollCount.
+    // Offers the next pick: three bundles (PerkSelection), each one item and one passive of the player's tech not picked
+    // yet (a first roll's items are the FirstRollTag ones). bReroll spends one of RerollCount.
     void RollPerks(bool bReroll);
     // 12.21 UnlockPerkForPlayer's (0xFFFF80095F14FBE0) three calls after its roll: the rerolls an unlock gives, the time the
     // pick screen lets go, and the unlock itself (Count PerkUnlockedGameplayEffectClass stacks; the select screen's effect unless
@@ -107,7 +112,8 @@ public:
     void AddRerollsForPerkUnlock();
     void SetServerTimeToRelease(float InServerTimeToRelease);
     void AddPerksToUnlock(int32_t Count, bool bShowSelectScreen);
-    // The player's pick (OnMutatorItemSelected's ItemIndex) from the current offer, into AllSelectedPerks.
+    // The player's pick (OnMutatorItemSelected's ItemIndex, the bundle's index) from the current offer: both of the
+    // bundle's tech into AllSelectedPerks.
     void SelectPerk(int32_t ItemIndex);
     // One unlock used: a PerkUnlockedGameplayEffectClass stack off (OnMutatorItemSelected then rolls again while the tag is left).
     void ConsumePerkUnlock();

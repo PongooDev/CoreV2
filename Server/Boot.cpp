@@ -141,6 +141,7 @@
 #include "Abilities/FortGameplayAbility.h"
 #include "Abilities/FortGameplayAbility_RangedWeapon.h"
 #include "Abilities/FortGameplayAbilityAthena_PeriodicItemGrant.h"
+#include "Abilities/FortGameplayAbility_SpyTech_GrantItem.h"
 #include "Items/FortHeldObjectComponent.h"
 #include "Missions/FortMissionLibrary.h"
 #include "AbilitySystemComponent.h"
@@ -665,6 +666,8 @@ static void InstallHooks()
             AFortAthenaMutator_GG::HookNatives();
             // 12.00+'s Spy Games: the perk component's stripped bodies (the perk screen's offer, the pick, the tech; Core-Backend #518).
             UFortControllerComponent_PerkSystem::HookCallSites();
+            // 12.00+: the weapon or gadget a picked tech gives (its timer callback is stripped; CoreV2 #1068).
+            UFortGameplayAbility_SpyTech_GrantItem::HookCallSites();
             // 10.40's The Combine: the player's control type, stripped from DetermineControlType (#850).
             AFortAthenaMutator_Crucible::HookNatives();
             // 8.40's Food Fight: Deep Fried: the lava stops at the mascots (#614).

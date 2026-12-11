@@ -29,7 +29,29 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFortPerkSystem)
 // are kept here (FFortAbilitySetHandle is opaque to Core: its bytes, sized by its UScriptStruct).
 static TMap<const UFortControllerComponent_PerkSystem*, TArray<TArray<uint8_t>>> AbilitySetHandles;
 
-static constexpr int32_t PerksPerRoll = 3;
+// The perk screen's three entry widgets (InfiltrationPerkSelectUI_Ver3's PerkWidget_0-2), two tech each.
+static constexpr int32_t BundlesPerRoll = 3;
+static constexpr int32_t TechPerBundle = 2;
+
+// Whether a tech's ItemTag is under Kind (Tech.Spy.Item.TacSMG under Tech.Spy.Item).
+static bool IsTechOfKind(const FGameplayTag& TechTag, const FGameplayTag& Kind)
+{
+    if (!TechTag.IsValid() || !Kind.IsValid())
+    {
+        return false;
+    }
+    const FString Tag = TechTag.TagName.ToString();
+    const FString Parent = Kind.TagName.ToString();
+    return Tag.Len() > Parent.Len() && Tag.StartsWith(*Parent) && Tag[Parent.Len()] == TEXT('.');
+}
+
+static UFortSpyTechItemDefinition* TakeRandom(TArray<UFortSpyTechItemDefinition*>& Pool)
+{
+    const int32_t Index = FMath::RandHelper(Pool.Num());
+    UFortSpyTechItemDefinition* const Item = Pool[Index];
+    Pool.RemoveAt(Index);
+    return Item;
+}
 
 bool UFortControllerComponent_PerkSystem::HasPerkMembers()
 {
@@ -300,8 +322,14 @@ void UFortControllerComponent_PerkSystem::RollPerks(bool bReroll)
         const FScalableFloat& Enabled = Item->IsEnabledAsFloat;
         bEnabledReadable |= Enabled.GetValueAtLevel(0.0f) > 0.0f;
     }
-    TArray<UFortSpyTechItemDefinition*> Candidates;
-    TArray<UFortSpyTechItemDefinition*> FirstRoll;
+    // Epic's roll (its body is stripped on 12.21) offers bundles of one item and one passive: the client's panel shows
+    // PerkSelection[i].Items[0] and [1] on entry widget i and leaves an entry with fewer as a placeholder.
+    const FGameplayTag ItemTag = Data.ItemPerkTag;
+    const FGameplayTag PassiveTag = Data.PassivePerkTag;
+    TArray<UFortSpyTechItemDefinition*> Items;
+    TArray<UFortSpyTechItemDefinition*> FirstRollItems;
+    TArray<UFortSpyTechItemDefinition*> Passives;
+    TArray<UFortSpyTechItemDefinition*> Others;
     for (UFortSpyTechItemDefinition* Item : Tech)
     {
         const FScalableFloat& Enabled = Item->IsEnabledAsFloat;
@@ -320,26 +348,57 @@ void UFortControllerComponent_PerkSystem::RollPerks(bool bReroll)
         {
             continue;
         }
-        Candidates.Add(Item);
-        const FGameplayTagContainer& Filters = Item->FilterTags;
-        if (FirstRollTag.IsValid() && Filters.HasTag(FirstRollTag))
+        const FGameplayTag TechTag = Item->ItemTag;
+        if (IsTechOfKind(TechTag, ItemTag))
         {
-            FirstRoll.Add(Item);
+            Items.Add(Item);
+            const FGameplayTagContainer& Filters = Item->FilterTags;
+            if (FirstRollTag.IsValid() && Filters.HasTag(FirstRollTag))
+            {
+                FirstRollItems.Add(Item);
+            }
+        }
+        else if (IsTechOfKind(TechTag, PassiveTag))
+        {
+            Passives.Add(Item);
+        }
+        else
+        {
+            Others.Add(Item);
         }
     }
-    TArray<UFortSpyTechItemDefinition*>& Pool = Selected.Num() == 0 && FirstRoll.Num() > 0 ? FirstRoll : Candidates;
-    FPerkItemSet Offer;
-    while (Offer.Items.Num() < PerksPerRoll && Pool.Num() > 0)
+    TArray<UFortSpyTechItemDefinition*>& ItemPool = Selected.Num() == 0 && FirstRollItems.Num() > 0 ? FirstRollItems : Items;
+    // A build or playlist without both kinds pairs any two of its tech.
+    if (ItemPool.Num() == 0 || Passives.Num() == 0)
     {
-        const int32_t Index = FMath::RandHelper(Pool.Num());
-        Offer.Items.Add(Pool[Index]);
-        Pool.RemoveAt(Index);
+        Others.Append(ItemPool);
+        Others.Append(Passives);
+        ItemPool.Reset();
+        Passives.Reset();
     }
     TArray<FPerkItemSet>& Selection = PerkSelection;
     Selection.Reset();
-    Selection.Add(Offer);
+    while (Selection.Num() < BundlesPerRoll)
+    {
+        FPerkItemSet Bundle;
+        if (ItemPool.Num() > 0 && Passives.Num() > 0)
+        {
+            Bundle.Items.Add(TakeRandom(ItemPool));
+            Bundle.Items.Add(TakeRandom(Passives));
+        }
+        else if (Others.Num() >= TechPerBundle)
+        {
+            Bundle.Items.Add(TakeRandom(Others));
+            Bundle.Items.Add(TakeRandom(Others));
+        }
+        else
+        {
+            break;
+        }
+        Selection.Add(Bundle);
+    }
     AFortPlayerControllerAthena* const Controller = GetOwningController();
-    UE_LOG(LogFortPerkSystem, Log, TEXT("RollPerks: %s is offered %d tech (reroll %d, %d rerolls left)"), Controller ? *Controller->GetName() : TEXT("?"), Offer.Items.Num(),
+    UE_LOG(LogFortPerkSystem, Log, TEXT("RollPerks: %s is offered %d tech bundles (reroll %d, %d rerolls left)"), Controller ? *Controller->GetName() : TEXT("?"), Selection.Num(),
         bReroll ? 1 : 0, Rerolls);
 }
 
@@ -376,17 +435,30 @@ void UFortControllerComponent_PerkSystem::AddPerksToUnlock(int32_t Count, bool b
 
 void UFortControllerComponent_PerkSystem::SelectPerk(int32_t ItemIndex)
 {
+    // ItemIndex is the bundle's (the panel's entry widget index, 0-2); OnMutatorItemSelected passes a random one for a
+    // closed or timed-out screen.
     TArray<FPerkItemSet>& Selection = PerkSelection;
-    if (Selection.Num() == 0 || ItemIndex < 0 || ItemIndex >= Selection[0].Items.Num() || !Selection[0].Items[ItemIndex])
+    if (Selection.Num() == 0)
     {
         return;
     }
-    UFortSpyTechItemDefinition* const Picked = Selection[0].Items[ItemIndex];
+    if (ItemIndex < 0 || ItemIndex >= Selection.Num())
+    {
+        ItemIndex = FMath::RandHelper(Selection.Num());
+    }
     TArray<UFortSpyTechItemDefinition*>& Selected = AllSelectedPerks;
-    Selected.AddUnique(Picked);
-    Selection.RemoveAt(0);
+    FString Picked;
+    for (UFortSpyTechItemDefinition* Item : Selection[ItemIndex].Items)
+    {
+        if (Item)
+        {
+            Selected.AddUnique(Item);
+            Picked += Picked.IsEmpty() ? Item->GetName() : FString(TEXT(" + ")) + Item->GetName();
+        }
+    }
+    Selection.Reset();
     AFortPlayerControllerAthena* const Controller = GetOwningController();
-    UE_LOG(LogFortPerkSystem, Log, TEXT("SelectPerk: %s picked %s"), Controller ? *Controller->GetName() : TEXT("?"), *Picked->GetName());
+    UE_LOG(LogFortPerkSystem, Log, TEXT("SelectPerk: %s picked bundle %d, %s"), Controller ? *Controller->GetName() : TEXT("?"), ItemIndex, *Picked);
 }
 
 void UFortControllerComponent_PerkSystem::ConsumePerkUnlock()
@@ -419,18 +491,22 @@ void UFortControllerComponent_PerkSystem::GrantAbilitiesFromSpyTech()
     {
         Tech.AddUnique(Item);
     }
+    // The passives' effects go on first: a weapon tech's grant reads Gunsmith's tag (GE_SpyTech_UpgradedWeapons) when it runs.
     UAbilitySystemComponent* const AbilitySystem = GetPlayerAbilitySystem();
+    for (UFortSpyTechItemDefinition* Item : Tech)
+    {
+        UClass* const PerkEffect = Item ? static_cast<UClass*>(Item->PerkGameplayEffect) : nullptr;
+        if (AbilitySystem && PerkEffect && AbilitySystem->GetGameplayEffectCount(PerkEffect, nullptr, true) == 0)
+        {
+            ApplyGameplayEffectToSelf(AbilitySystem, PerkEffect);
+        }
+    }
     for (UFortSpyTechItemDefinition* Item : Tech)
     {
         TArray<uint8_t> Handle;
         if (Item && Item->AbilitySet && EquipAbilitySet(PlayerState, Item->AbilitySet, Handle))
         {
             Handles.Add(Handle);
-        }
-        UClass* const PerkEffect = Item ? static_cast<UClass*>(Item->PerkGameplayEffect) : nullptr;
-        if (AbilitySystem && PerkEffect && AbilitySystem->GetGameplayEffectCount(PerkEffect, nullptr, true) == 0)
-        {
-            ApplyGameplayEffectToSelf(AbilitySystem, PerkEffect);
         }
     }
     UE_LOG(LogFortPerkSystem, Log, TEXT("GrantAbilitiesFromSpyTech: %s has %d tech ability sets"), *Controller->GetName(), Handles.Num());

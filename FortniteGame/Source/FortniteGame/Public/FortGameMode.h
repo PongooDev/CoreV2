@@ -48,6 +48,7 @@ public:
     DefineUProperty(bool, bContainersForceTossLoot)
     static bool HasContainersForceTossLoot() { return Member_bContainersForceTossLoot.IsAvailable(); }
     DefineUProperty(FGameplayTagContainer, GameContextTags)
+    static bool HasGameContextTags() { return Member_GameContextTags.IsAvailable(); }
     DefineUProperty(UFortSharedMissionLists*, SharedMissionLists)
     // From 1.7.2 (Battle Royale's quickbars: one harvest and five weapon slots, then the building pieces).
     DefineUProperty(bool, bOverrideQuickBars)

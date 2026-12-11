@@ -1281,6 +1281,45 @@ static void UpdateMatchAccolades(FMatchPlayer& Player, AFortPlayerStateAthena* A
     }
 }
 
+// The match's quest context as a JSON array of tag names: the game mode's GameContextTags, which every stat event of the
+// match carries, with the playlist-id tag the events add (UFortQuestManager::SendStatEventWithTagsHK). Core-Backend counts
+// the objectives Core leaves to the results (IsCountedFromResults: placement, eliminations) against them, as the server's
+// own matcher would. The id alone can't tell it: 12.21's Operation: Dropzone (Playlist_Rumble_Op, Athena.Playlist.Spygames:
+// win_match_operation, eliminate_players_operation) and Team Rumble's Playlist_Respawn_24 are both 280 (#1079). None for a
+// playlist that ignores the default quests (its context has every team size's tag, and its events count nothing), whose
+// report the backend keeps reading by its id.
+static FString MatchContextTagsJson(AFortGameModeAthena* GameMode)
+{
+    if (!AFortGameMode::HasGameContextTags())
+    {
+        return FString();
+    }
+    FGameplayTagContainer Context = static_cast<FGameplayTagContainer&>(GameMode->GameContextTags);
+    UWorld* World = GameMode->GetWorld();
+    AFortGameStateAthena* GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    UFortPlaylistAthena* Playlist = GameState && AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;
+    if (Playlist && UFortPlaylistAthena::HasIgnoreDefaultQuests() && Playlist->bIgnoreDefaultQuests)
+    {
+        return FString();
+    }
+    GameMode->AddPlaylistContextTag(Context);
+    FString Json;
+    for (const FGameplayTag& Tag : Context.GameplayTags)
+    {
+        const FString Name = Tag.TagName.ToString();
+        bool bPlain = !Name.IsEmpty() && Name != TEXT("None");
+        for (int32_t Index = 0; bPlain && Index < Name.Len(); ++Index)
+        {
+            bPlain = FChar::IsAlnum(Name[Index]) || Name[Index] == L'.' || Name[Index] == L'_' || Name[Index] == L'-';
+        }
+        if (bPlain)
+        {
+            Json += FString::Printf(TEXT("%s\"%s\""), Json.IsEmpty() ? TEXT("") : TEXT(","), *Name);
+        }
+    }
+    return Json;
+}
+
 // Brings the players up to date from their player states and reports those whose team has a place.
 static void CheckMatchResults(AFortGameModeAthena* GameMode, FMatchResults& Results)
 {
@@ -1384,10 +1423,12 @@ static void CheckMatchResults(AFortGameModeAthena* GameMode, FMatchResults& Resu
     if (Count > 0)
     {
         const int32_t PlaylistId = GameMode->CurrentPlaylistId;
+        const FString ContextTags = MatchContextTagsJson(GameMode);
         const FWeakObjectPtr WeakGameMode(GameMode);
         BackendRequest::PostJson(FString::Printf(TEXT("Battle Royale results of %d players"), Count), TEXT("/fortnite/api/game/v2/battleroyale/recordresults"),
-            FString::Printf(TEXT("{\"playlistId\":%d,\"results\":[%s],\"countWins\":%s,\"matchId\":\"%s\"}"), PlaylistId, *Body,
-                Results.bCountWins ? TEXT("true") : TEXT("false"), *Results.MatchId),
+            FString::Printf(TEXT("{\"playlistId\":%d,\"results\":[%s],\"countWins\":%s,\"matchId\":\"%s\"%s}"), PlaylistId, *Body,
+                Results.bCountWins ? TEXT("true") : TEXT("false"), *Results.MatchId,
+                ContextTags.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(",\"contextTags\":[%s]"), *ContextTags)),
             FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret, [WeakGameMode, Reported](uint32_t Status, const FString& Answer)
         {
             GameThread::Enqueue([WeakGameMode, Reported, bRecorded = Status == 200, Answer = Status == 200 ? Answer : FString()]()

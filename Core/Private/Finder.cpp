@@ -1055,7 +1055,40 @@ int32_t Finder::InterfaceImplementationIndex(UFunction* Function)
         Index = Displacement >= 0 && Displacement % 8 == 0 ? Displacement / 8 : -1;
         ++Calls;
     });
-    return Calls == 1 ? Index : -1;
+    // 12.21 (CL-12353830) tail-calls a void interface event without parameters: ILevelSaveSpawnable's
+    // execPostLevelSaveSpawnCleanup (0x77FF80, folded, a leaf without .pdata) is "add [rdx+20h] (the code pointer);
+    // mov rax, [rcx]; jmp qword ptr [rax+8]". Only for an exec without .pdata (no call was decoded above): read up to its
+    // first jump or return.
+    const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
+    int32_t JumpIndex = -1;
+    int32_t Jumps = 0;
+    if (Calls == 0 && Exec && !FunctionEnd(Exec))
+    {
+        for (uintptr_t Address = Exec; Address < Exec + 0x40;)
+        {
+            hde64s Instruction{};
+            const uint32_t Length = hde64_disasm(reinterpret_cast<const void*>(Address), &Instruction);
+            if (!Length || (Instruction.flags & F_ERROR) || Instruction.opcode == 0xC3 || Instruction.opcode == 0xC2 || Instruction.opcode == 0xE9 || Instruction.opcode == 0xEB
+                || Instruction.opcode == 0xE8)
+            {
+                break;
+            }
+            if (Instruction.opcode == 0xFF && (Instruction.flags & F_MODRM) && Instruction.modrm_reg == 4 && Instruction.modrm_mod != 3 && Instruction.modrm_rm != 4
+                && !(Instruction.modrm_mod == 0 && Instruction.modrm_rm == 5))
+            {
+                const int32_t Displacement = Instruction.modrm_mod == 0 ? 0 : Instruction.modrm_mod == 1 ? static_cast<int8_t>(Instruction.disp.disp8) : static_cast<int32_t>(Instruction.disp.disp32);
+                JumpIndex = Displacement >= 0 && Displacement % 8 == 0 ? Displacement / 8 : -1;
+                Jumps = 1;
+                break;
+            }
+            if (Instruction.opcode == 0xFF && (Instruction.flags & F_MODRM) && (Instruction.modrm_reg == 2 || Instruction.modrm_reg == 4))
+            {
+                break;
+            }
+            Address += Length;
+        }
+    }
+    return Calls == 1 ? Index : Calls == 0 && Jumps == 1 ? JumpIndex : -1;
 }
 
 std::vector<uintptr_t> Finder::RipReferencesTo(uintptr_t Target)

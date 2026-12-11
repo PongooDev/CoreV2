@@ -1165,6 +1165,8 @@ namespace Natives
     inline uintptr_t UWorld_LineTraceMultiByChannel = 0;
     inline uintptr_t ABuildingSMActor_ApplySavedSupportStatus = 0;
     inline uintptr_t ABuildingSMActor_AddToStructuralGrid = 0;
+    // void ABuildingSMActor::DelayedRetestSupportedByWorld() (12.21 0x1AED640).
+    inline uintptr_t ABuildingSMActor_DelayedRetestSupportedByWorld = 0;
     // What the start of a move does to a building (9.00 0x11B7160: stops its build animation, among others).
     inline uintptr_t ABuildingSMActor_PrepareForMove = 0;
     // The static TMulticastDelegate<void(AActor*)> a building's move start and end broadcast (relevancy).

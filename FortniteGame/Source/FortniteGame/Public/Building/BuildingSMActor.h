@@ -104,6 +104,9 @@ public:
     ELootQuotaLevel GetMaximumQuotaLevelBound();
     void SetChosenQuotaInfo(const FName& LootTierKey, int32_t LootTier);
     void OnQuotaNotChosen();
+    // ILevelSaveSpawnable (12.21 strips it, see HookPostLevelSaveSpawnCleanup).
+    void PostLevelSaveSpawnCleanup_Implementation();
+    void DelayedRetestSupportedByWorld();
 
     static bool ResolveLootQuota();
     static ptrdiff_t EditingPlayerOffset() { return Member_EditingPlayer.GetOffsetChecked(); }
@@ -122,4 +125,7 @@ private:
     static void PostUpdateHK(ABuildingSMActor* This, uint8_t State, FFortBuildingRandomList* RandomList);
     static void AttemptSpawnResourcesHK(ABuildingSMActor* This, AFortPawn* InstigatorPawn, float Damage, bool bJustHitWeakspot);
     static void ClearAnimatingMIDsHK(ABuildingSMActor* This);
+    static void HookPostLevelSaveSpawnCleanup();
+    static void PostLevelSaveSpawnCleanup_ImplementationHK(void* LevelSaveSpawnable);
+    static void PostLevelSaveSpawnCleanupOverrideHK(void* LevelSaveSpawnable);
 };

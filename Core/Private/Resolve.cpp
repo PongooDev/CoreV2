@@ -29617,3 +29617,55 @@ bool Finder::ResolveCreativeMoveToolLive(const FCreativeMoveToolAnchors& Anchors
         && Natives::ABuildingSMActor_AddToStructuralGrid && Natives::ABuildingSMActor_PrepareForMove && Natives::BuildingActorRelevancyChanged && Natives::ABuildingActor_ResolveCollisionTouchesIndex >= 0
         && Natives::AActor_GetComponentsBoundingBoxIndex >= 0;
 }
+
+// ABuildingSMActor::DelayedRetestSupportedByWorld: sets RetestSupportedByWorldTimerHandle to the retest (which clears
+// SavedDirectlySupportedStatus and registers the piece with the structural grid again). 12.21 (CL-12353830) 0x1AED640:
+// the first of WorldOverlapCheck's two timer setters (ABuildingActor vtable, 0x1AB9970), whose lea rax, [0x1B0C2B0] is
+// the retest, the function reading SavedDirectlySupportedStatus (+0x6B6).
+bool Finder::ResolveDelayedRetestSupportedByWorldLive(void** BuildingActorVTable, int32_t Slots, ptrdiff_t SavedSupportOffset)
+{
+    if (Natives::ABuildingSMActor_DelayedRetestSupportedByWorld)
+    {
+        return true;
+    }
+    const int32_t SupportOffset = static_cast<int32_t>(SavedSupportOffset);
+    const auto TimerCallback = [SupportOffset](uintptr_t Function)
+    {
+        const uintptr_t End = (std::min)(Finder::FunctionEnd(Function), Function + 0x100);
+        for (uintptr_t Lea = End > Function ? FindInstruction(Function, End, { 0x48, 0x8D, 0x05 }) : 0; Lea; Lea = FindInstruction(Lea + 1, End, { 0x48, 0x8D, 0x05 }))
+        {
+            const uintptr_t Target = Finder::RelativeTarget(Lea, 3, 7);
+            if (IsInText(Target) && Finder::FunctionStart(Target) == Target && Finder::ReadsMemberAt(Target, SupportOffset))
+            {
+                return Target;
+            }
+        }
+        return uintptr_t{ 0 };
+    };
+    for (int32_t Slot = 0; BuildingActorVTable && SupportOffset > 0x7F && Slot < Slots && !Natives::ABuildingSMActor_DelayedRetestSupportedByWorld; ++Slot)
+    {
+        const uintptr_t Function = reinterpret_cast<uintptr_t>(BuildingActorVTable[Slot]);
+        if (!IsInText(Function) || IsCoreFunction(Function) || Finder::IsStubFunction(Function))
+        {
+            continue;
+        }
+        const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = Finder::DecodedDirectCalls(Function);
+        for (size_t Index = 0; Index + 1 < Calls.size(); ++Index)
+        {
+            const uintptr_t Setter = Calls[Index].second;
+            const uintptr_t Retest = Calls[Index + 1].second != Setter && Finder::FunctionEnd(Setter) ? TimerCallback(Setter) : 0;
+            if (Retest)
+            {
+                Natives::ABuildingSMActor_DelayedRetestSupportedByWorld = Setter;
+                Log::Info(L"Finder: ABuildingSMActor::DelayedRetestSupportedByWorld at 0x{:X} (retest 0x{:X}, from ABuildingActor slot 0x{:X})", Setter - Finder::ImageBase(),
+                    Retest - Finder::ImageBase(), Slot);
+                break;
+            }
+        }
+    }
+    if (!Natives::ABuildingSMActor_DelayedRetestSupportedByWorld)
+    {
+        Log::Error(L"Finder: ABuildingSMActor::DelayedRetestSupportedByWorld not found (SavedDirectlySupportedStatus +0x{:X})", SupportOffset);
+    }
+    return Natives::ABuildingSMActor_DelayedRetestSupportedByWorld != 0;
+}

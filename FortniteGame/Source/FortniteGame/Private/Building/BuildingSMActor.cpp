@@ -439,6 +439,8 @@ void ABuildingSMActor::AttemptSpawnResources(AFortPawn* InstigatorPawn, float Da
 
 void ABuildingSMActor::HookVTables()
 {
+    HookPostLevelSaveSpawnCleanup();
+
     // 1.2: the resource spawn every building inherits is the shared empty function.
     if (Natives::ABuildingSMActor_AttemptSpawnResourcesIndex >= 0 || ResolveHarvest())
     {
@@ -513,6 +515,144 @@ void ABuildingSMActor::HookVTables()
             Hooks::RedirectCall(L"ABuildingSMActor::PostUpdate (Super, the empty function)", reinterpret_cast<uint8_t*>(Calls.front().first), reinterpret_cast<void*>(&PostUpdateHK));
         }
     }
+}
+
+// The level record spawner's batched post-update (12.21 0x1F4D8F0, "STAT_Record_Spawning_PostUpdate") calls
+// ILevelSaveSpawnable::Execute_PostLevelSaveSpawnCleanup (0x29EDBD0) on every actor it spawned from a record (Creative islands,
+// prefabs). A building left with its record's SavedDirectlySupportedStatus is tested against the world again once
+// RetestSupportedByWorldTimerHandle fires.
+void ABuildingSMActor::PostLevelSaveSpawnCleanup_Implementation()
+{
+#if WITH_SERVER_CODE
+    // Super is ABuildingActor's, empty.
+    if (Role == ROLE_Authority)
+    {
+        DelayedRetestSupportedByWorld();
+    }
+#endif
+}
+
+void ABuildingSMActor::DelayedRetestSupportedByWorld()
+{
+    if (Natives::ABuildingSMActor_DelayedRetestSupportedByWorld)
+    {
+        reinterpret_cast<void (*)(ABuildingSMActor*)>(Natives::ABuildingSMActor_DelayedRetestSupportedByWorld)(this);
+    }
+}
+
+// ILevelSaveSpawnable's offset in every building (ABuildingActor declares it) and the overrides that lost their
+// Super::PostLevelSaveSpawnCleanup_Implementation call, by interface vtable: Core's hook bookkeeping, not Epic's data.
+static ptrdiff_t LevelSaveSpawnableOffset = -1;
+static TMap<void**, void*> PostLevelSaveSpawnCleanupOverrides;
+
+void ABuildingSMActor::PostLevelSaveSpawnCleanup_ImplementationHK(void* LevelSaveSpawnable)
+{
+    reinterpret_cast<ABuildingSMActor*>(static_cast<uint8_t*>(LevelSaveSpawnable) - LevelSaveSpawnableOffset)->PostLevelSaveSpawnCleanup_Implementation();
+}
+
+void ABuildingSMActor::PostLevelSaveSpawnCleanupOverrideHK(void* LevelSaveSpawnable)
+{
+    PostLevelSaveSpawnCleanup_ImplementationHK(LevelSaveSpawnable);
+    void* const Override = PostLevelSaveSpawnCleanupOverrides.FindRef(*static_cast<void***>(LevelSaveSpawnable));
+    if (Override)
+    {
+        reinterpret_cast<void (*)(void*)>(Override)(LevelSaveSpawnable);
+    }
+}
+
+// 12.21 (CL-12353830) strips ABuildingSMActor::PostLevelSaveSpawnCleanup_Implementation: 12.10's (0x1AC1C80, the
+// ILevelSaveSpawnable vtable at +0x278 slot 1 of ABuildingSMActor and the eleven buildings that don't override it) calls
+// Super, then on authority DelayedRetestSupportedByWorld (0x1AAD950); 12.21 has the shared empty function there. The two
+// overrides lost their Super call with it: ABuildingProp's (props, containers; 12.10 0x1A91960 calls 0x1AC1C80 first,
+// 12.21 0x1ACB740 has no call) and ABuildingTrap's (12.10 0x1AF2C40; 12.21 0x1B3F3B0 calls the empty function first).
+// 12.10 and older have the body: nothing changes there.
+void ABuildingSMActor::HookPostLevelSaveSpawnCleanup()
+{
+#if WITH_SERVER_CODE
+    UClass* const Interface = FindObject<UClass>(nullptr, L"/Script/FortniteGame.LevelSaveSpawnable");
+    UFunction* const Cleanup = Interface ? FindObject<UFunction>(nullptr, L"/Script/FortniteGame.LevelSaveSpawnable:PostLevelSaveSpawnCleanup") : nullptr;
+    UObject* const Default = Cleanup && StaticClass() ? StaticClass()->GetDefaultObject(false) : nullptr;
+    if (!Default)
+    {
+        return;
+    }
+    if (!Natives::UObject_GetInterfaceAddress)
+    {
+        Finder::ResolveSpottingLive(FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortSpottableActorInterface"));
+    }
+    void* const Spawnable = Natives::UObject_GetInterfaceAddress ? Natives::UObject_GetInterfaceAddress(Default, Interface) : nullptr;
+    const int32_t Index = Spawnable ? Finder::InterfaceImplementationIndex(Cleanup) : -1;
+    if (Index < 0)
+    {
+        UE_LOG(LogFortBuilding, Error, TEXT("Finder: ABuildingSMActor's ILevelSaveSpawnable::PostLevelSaveSpawnCleanup slot not found (interface %s), so loaded buildings keep their saved support"),
+            (Spawnable != nullptr) ? TEXT("true") : TEXT("false"));
+        return;
+    }
+    void** const VTable = *static_cast<void***>(Spawnable);
+    if (!Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Index])))
+    {
+        UE_LOG(LogFortBuilding, Log, TEXT("Finder: ABuildingSMActor::PostLevelSaveSpawnCleanup_Implementation is native in this build"));
+        return;
+    }
+    UObject* const BuildingDefault = ABuildingActor::StaticClass() ? ABuildingActor::StaticClass()->GetDefaultObject(false) : nullptr;
+    if (!BuildingDefault || !Finder::ResolveDelayedRetestSupportedByWorldLive(*reinterpret_cast<void***>(BuildingDefault), 0x200, SavedDirectlySupportedStatusOffset()))
+    {
+        UE_LOG(LogFortBuilding, Error, TEXT("Finder: ABuildingSMActor::PostLevelSaveSpawnCleanup_Implementation is stripped and not restored: DelayedRetestSupportedByWorld not found"));
+        return;
+    }
+    LevelSaveSpawnableOffset = static_cast<uint8_t*>(Spawnable) - reinterpret_cast<uint8_t*>(Default);
+
+    TSet<void**> Seen;
+    TArray<uintptr_t> Redirected;
+    int32_t Swapped = 0;
+    int32_t Wrapped = 0;
+    for (TObjectIterator<UClass> It; It; ++It)
+    {
+        UClass* const Class = *It;
+        UObject* const ClassDefault = Class->IsChildOf(StaticClass()) ? Class->GetDefaultObject(false) : nullptr;
+        void* const ClassSpawnable = ClassDefault ? Natives::UObject_GetInterfaceAddress(ClassDefault, Interface) : nullptr;
+        if (!ClassSpawnable || static_cast<uint8_t*>(ClassSpawnable) - reinterpret_cast<uint8_t*>(ClassDefault) != LevelSaveSpawnableOffset)
+        {
+            continue;
+        }
+        void** const ClassVTable = *static_cast<void***>(ClassSpawnable);
+        if (Seen.Contains(ClassVTable))
+        {
+            continue;
+        }
+        Seen.Add(ClassVTable);
+        const uintptr_t Entry = reinterpret_cast<uintptr_t>(ClassVTable[Index]);
+        if (Entry == reinterpret_cast<uintptr_t>(&PostLevelSaveSpawnCleanup_ImplementationHK) || Entry == reinterpret_cast<uintptr_t>(&PostLevelSaveSpawnCleanupOverrideHK)
+            || Redirected.Contains(Entry))
+        {
+            continue;
+        }
+        if (Finder::IsStubFunction(Entry))
+        {
+            Swapped += Hooks::SwapVTable(L"ABuildingSMActor::PostLevelSaveSpawnCleanup_Implementation", ClassVTable, Index, reinterpret_cast<void*>(&PostLevelSaveSpawnCleanup_ImplementationHK)) ? 1 : 0;
+            continue;
+        }
+        // An override whose first call, made before anything could take rcx, is the empty function: its Super call.
+        const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = Finder::DecodedDirectCalls(Entry);
+        if (!Calls.empty() && Calls.front().first - Entry <= 0x40 && Finder::IsStubFunction(Calls.front().second))
+        {
+            Hooks::RedirectCall(L"ABuildingSMActor::PostLevelSaveSpawnCleanup_Implementation (Super)", reinterpret_cast<uint8_t*>(Calls.front().first),
+                reinterpret_cast<void*>(&PostLevelSaveSpawnCleanup_ImplementationHK));
+            Redirected.Add(Entry);
+            continue;
+        }
+        // The Super call compiled away with the empty body: ABuildingSMActor's runs first, where its Super call was.
+        void* Override = nullptr;
+        if (Hooks::SwapVTable(L"ABuildingSMActor::PostLevelSaveSpawnCleanup_Implementation (override's Super)", ClassVTable, Index,
+            reinterpret_cast<void*>(&PostLevelSaveSpawnCleanupOverrideHK), &Override))
+        {
+            PostLevelSaveSpawnCleanupOverrides.Add(ClassVTable, Override);
+            ++Wrapped;
+        }
+    }
+    UE_LOG(LogFortBuilding, Log, TEXT("Finder: ABuildingSMActor::PostLevelSaveSpawnCleanup_Implementation is stripped (ILevelSaveSpawnable +0x%llX slot %d): restored in %d vtables, ")
+        TEXT("Super restored in %d overrides by their call and %d by their slot"), static_cast<uint64_t>(LevelSaveSpawnableOffset), Index, Swapped, Redirected.Num(), Wrapped);
+#endif
 }
 
 void ABuildingSMActor::HookClientVTables()

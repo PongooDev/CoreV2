@@ -373,6 +373,15 @@ void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManage
     ABuildingContainer::LogWorldContainers(World);
     UNavigationSystem* NavSys = World ? World->GetNavigationSystem() : nullptr;
     AFortGameStateZone* GameState = World ? Cast<AFortGameStateZone>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    if (GameState && AFortLobbyBeaconState::HasWorldRecordLoaded())
+    {
+        // 12.x: the client's JoinFromLobby waits for this flag, which OnInitWorldRecordComplete sets on the lobby state the
+        // game state has by then (see AFortWorldManager::OnWorldRecordQueryComplete's line).
+        AFortLobbyBeaconState* LobbyGameState = GameState->LobbyGameState;
+        UE_LOG(LogGameMode, Log, TEXT("FinishWorldInitialization: LobbyGameState:%s MissionGeneratorDetailsRequirement:%d bWorldRecordLoaded:%d"),
+            LobbyGameState ? *LobbyGameState->GetName() : TEXT("none"), LobbyGameState ? static_cast<int32_t>(LobbyGameState->MissionGeneratorDetailsRequirement) : -1,
+            LobbyGameState && LobbyGameState->bWorldRecordLoaded ? 1 : 0);
+    }
     UBuildingStructuralSupportSystem* SupportSystem = GameState ? static_cast<UBuildingStructuralSupportSystem*>(GameState->StructuralSupportSystem) : nullptr;
 
     // Epic's world-ready step gives the building grid's bounds to UFortNavSystem::PrepareBoundsAndUnlock (6.31 0xB433E0,

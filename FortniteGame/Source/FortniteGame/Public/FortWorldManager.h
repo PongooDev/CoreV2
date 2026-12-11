@@ -123,7 +123,7 @@ public:
     static ptrdiff_t ZoneFinishedOffset();
     static ptrdiff_t ZoneCompletedOffset();
 
-    void OnWorldRecordQueryComplete();
+    void OnWorldRecordQueryComplete(bool bSuccess);
     void ServerTickLoadingOrCreatingWorld();
     void AddSharedMissionsToMissionManagerRecord();
     void LoadQuestDrivenMissionsForPlayer(AFortPlayerController* PlayerController);
@@ -152,8 +152,8 @@ public:
     static void HookCallSites();
 
 private:
-    static inline void (*OnWorldRecordQueryCompleteOG)(AFortWorldManager* This) = nullptr;
-    static void OnWorldRecordQueryCompleteHK(AFortWorldManager* This);
+    static inline void (*OnWorldRecordQueryCompleteOG)(AFortWorldManager* This, bool bSuccess) = nullptr;
+    static void OnWorldRecordQueryCompleteHK(AFortWorldManager* This, bool bSuccess);
     static inline void (*ServerTickLoadingOrCreatingWorldOG)(AFortWorldManager* This) = nullptr;
     static void ServerTickLoadingOrCreatingWorldHK(AFortWorldManager* This);
     static inline void (*SendNewPlayerEventOG)(AFortPlayerController* PlayerController) = nullptr;

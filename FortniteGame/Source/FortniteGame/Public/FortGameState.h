@@ -18,6 +18,7 @@ class AFortTimeOfDayManager;
 class AFortVisibilityManager;
 class IAbilitySystemInterface;
 class AFortWorldManager;
+class AFortLobbyBeaconState;
 class UBuildingStructuralSupportSystem;
 class AFortGlobalEnvironmentAbilityActor;
 class UFortGameplayModifierItemDefinition;
@@ -209,6 +210,7 @@ public:
     DefineUProperty(AFortMissionManager*, MissionManager)
     DefineUProperty(AFortWorldManager*, WorldManager)
     DefineUProperty(int32_t, WorldLevel)
+    DefineOptionalUProperty(AFortLobbyBeaconState*, LobbyGameState)
     DefineUProperty(AFortVisibilityManager*, VisibilityManager)
     // AFortGameStateBase's: the world's time of day.
     DefineOptionalUProperty(AFortTimeOfDayManager*, FortTimeOfDayManager)

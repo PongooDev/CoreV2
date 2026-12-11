@@ -366,20 +366,35 @@ AActor* AFortWorldManager::SpawnPlayerSpawnPad(const FFortPlayerSpawnPadPlacemen
 #endif
 }
 
-void AFortWorldManager::OnWorldRecordQueryComplete()
+// bSuccess: 12.21 0x1E6B8F0 tests it in dl (false drops the record and fails the world); builds without it ignore rdx.
+void AFortWorldManager::OnWorldRecordQueryComplete(bool bSuccess)
 {
-    OnWorldRecordQueryCompleteOG(this);
+    OnWorldRecordQueryCompleteOG(this, bSuccess);
 
 #if WITH_SERVER_CODE
+    UWorld* World = GetWorld();
+    AFortGameMode* GameMode = World ? Cast<AFortGameMode>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr;
+    AFortGameSession* GameSession = GameMode ? GameMode->FortGameSession : nullptr;
+    AFortLobbyBeaconHost* LobbyBeaconHost = GameSession ? GameSession->LobbyBeaconHost : nullptr;
+
+    if (AFortLobbyBeaconState::HasWorldRecordLoaded())
+    {
+        // The world-record delegate (world manager +0x848 on 12.21) runs AFortGameMode::OnInitWorldRecordComplete, which
+        // fills GameState->LobbyGameState for the client's JoinFromLobby; a lobby state made after this point never gets it.
+        AFortGameState* GameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+        AFortLobbyBeaconState* LobbyGameState = GameState ? GameState->LobbyGameState : nullptr;
+        UE_LOG(LogFortWorld, Log, TEXT("OnWorldRecordQueryComplete: Success:%d State:%d LobbyBeaconHost:%s LobbyGameState:%s MissionGeneratorDetailsRequirement:%d bWorldRecordLoaded:%d"),
+            bSuccess ? 1 : 0, static_cast<int32_t>(static_cast<uint8_t>(WorldManagerState)), LobbyBeaconHost ? *LobbyBeaconHost->GetName() : TEXT("none"),
+            LobbyGameState ? *LobbyGameState->GetName() : TEXT("none"), LobbyGameState ? static_cast<int32_t>(LobbyGameState->MissionGeneratorDetailsRequirement) : -1,
+            LobbyGameState && LobbyGameState->bWorldRecordLoaded ? 1 : 0);
+    }
+
     if (WorldManagerState != EFortWorldManagerState::GetWMS_WorldQueryComplete())
     {
         return;
     }
 
-    UWorld* World = GetWorld();
-    AFortGameMode* GameMode = World ? Cast<AFortGameMode>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr;
-    AFortGameSession* GameSession = GameMode ? GameMode->FortGameSession : nullptr;
-    if (AFortLobbyBeaconHost* LobbyBeaconHost = GameSession ? GameSession->LobbyBeaconHost : nullptr)
+    if (LobbyBeaconHost)
     {
         LobbyBeaconHost->SetWorldRecordLoaded(true);
     }
@@ -1274,9 +1289,9 @@ FFortTileLootData* AFortWorldManager::GetTileRecordCall(AFortWorldManager* This,
     return TileLootData;
 }
 
-void AFortWorldManager::OnWorldRecordQueryCompleteHK(AFortWorldManager* This)
+void AFortWorldManager::OnWorldRecordQueryCompleteHK(AFortWorldManager* This, bool bSuccess)
 {
-    This->OnWorldRecordQueryComplete();
+    This->OnWorldRecordQueryComplete(bSuccess);
 }
 
 void AFortWorldManager::ServerTickLoadingOrCreatingWorldHK(AFortWorldManager* This)

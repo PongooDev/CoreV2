@@ -103,7 +103,7 @@ void UFortControllerComponent_IndicatedActorManagement::AddIndicatedActors(const
         // An actor already shown the same way is shown again from now on.
         RemoveIndicatedActors([Actor, IndicatedType](FIndicatedActorInfoEntry& Entry)
         {
-            FIndicatedActorData& Data = Entry.IndicatedActorData;
+            FIndicatedActorData& Data = Entry.Data;
             return Entry.Actor == Actor && Data.IndicatedType == IndicatedType;
         });
         // The tick moves a deferred entry once its StartTime (> 0) has passed, so StepTime spreads the reveal out from
@@ -115,7 +115,7 @@ void UFortControllerComponent_IndicatedActorManagement::AddIndicatedActors(const
         Entry.Actor = Actor;
         Entry.StartTime = bDeferred ? Now + StepTime * static_cast<float>(Index) : Now;
         Entry.EndTime = Duration > 0.0f ? Entry.StartTime + Duration : 0.0f;
-        FIndicatedActorData& EntryData = Entry.IndicatedActorData;
+        FIndicatedActorData& EntryData = Entry.Data;
         DataStruct->CopyScriptStruct(&EntryData, &IndicatedActorData);
         if (!bDeferred)
         {
@@ -152,13 +152,15 @@ void UFortControllerComponent_IndicatedActorManagement::AddActorsToIndicatedList
     const float Now = World->GetTimeSeconds();
     AddIndicatedActors(IndicatedActors, IndicatedActorData, Now);
     // The tick's bIncludeSquad branch (stripped) would have copied deferred entries to the squad as they start; the
-    // squad gets its copies here instead, at the same times.
-    if (IndicatedActorData.bIncludeSquad)
+    // squad gets its copies here instead, at the same times. 12.21's ShareActorWith (SquadOnTeam or AllTeam) shares
+    // with the squad too: best guess for AllTeam, as a Battle Royale team is the squad.
+    if (IndicatedActorData.bIncludeSquad || IndicatedActorData.ShareActorWith != 0)
     {
         FStructOnScope SquadData(FIndicatedActorData::StaticStruct());
         FIndicatedActorData& Data = *reinterpret_cast<FIndicatedActorData*>(SquadData.GetStructMemory());
         FIndicatedActorData::StaticStruct()->CopyScriptStruct(&Data, &IndicatedActorData);
         Data.bIncludeSquad = false;
+        Data.ShareActorWith = 0;
         for (UFortControllerComponent_IndicatedActorManagement* Component : GetSquadComponents())
         {
             Component->AddIndicatedActors(IndicatedActors, Data, Now);
@@ -172,7 +174,7 @@ void UFortControllerComponent_IndicatedActorManagement::RemoveActorFromIndicated
 #if WITH_SERVER_CODE
     RemoveIndicatedActors([IndicatedActor, IndicatedType](FIndicatedActorInfoEntry& Entry)
     {
-        FIndicatedActorData& Data = Entry.IndicatedActorData;
+        FIndicatedActorData& Data = Entry.Data;
         return Entry.Actor == IndicatedActor && Data.IndicatedType == IndicatedType;
     });
     if (bIncludeSquad)
@@ -190,7 +192,7 @@ void UFortControllerComponent_IndicatedActorManagement::RemoveGroupFromIndicated
 #if WITH_SERVER_CODE
     RemoveIndicatedActors([&GroupIdentifier, IndicatedType](FIndicatedActorInfoEntry& Entry)
     {
-        FIndicatedActorData& Data = Entry.IndicatedActorData;
+        FIndicatedActorData& Data = Entry.Data;
         return Data.IndicatedType == IndicatedType && Data.GroupIdentifier == GroupIdentifier;
     });
     if (bIncludeSquad)
@@ -227,7 +229,13 @@ DEFINE_FUNCTION(UFortControllerComponent_IndicatedActorManagement::execAddActors
 DEFINE_FUNCTION(UFortControllerComponent_IndicatedActorManagement::execRemoveActorFromIndicatedList)
 {
     P_GET_OBJECT(AActor, Z_Param_IndicatedActor);
-    P_GET_PROPERTY(UByteProperty, Z_Param_IndicatedType);
+    // 12.21 (CL-12353830) drops IndicatedType: 0 then matches every entry, whose IndicatedType reads 0 too.
+    static const bool bTakesIndicatedType = FindStaticFunction_RemoveActorFromIndicatedList()->FindPropertyByName(FName(L"IndicatedType", FNAME_Find)) != nullptr;
+    uint8_t Z_Param_IndicatedType = 0;
+    if (bTakesIndicatedType)
+    {
+        P_STACK.StepCompiledIn<UByteProperty>(&Z_Param_IndicatedType);
+    }
     P_GET_UBOOL(Z_Param_bIncludeSquad);
     P_FINISH;
     P_NATIVE_BEGIN;
@@ -238,7 +246,12 @@ DEFINE_FUNCTION(UFortControllerComponent_IndicatedActorManagement::execRemoveAct
 DEFINE_FUNCTION(UFortControllerComponent_IndicatedActorManagement::execRemoveGroupFromIndicatedList)
 {
     P_GET_PROPERTY(UStrProperty, Z_Param_GroupIdentifier);
-    P_GET_PROPERTY(UByteProperty, Z_Param_IndicatedType);
+    static const bool bTakesIndicatedType = FindStaticFunction_RemoveGroupFromIndicatedList()->FindPropertyByName(FName(L"IndicatedType", FNAME_Find)) != nullptr;
+    uint8_t Z_Param_IndicatedType = 0;
+    if (bTakesIndicatedType)
+    {
+        P_STACK.StepCompiledIn<UByteProperty>(&Z_Param_IndicatedType);
+    }
     P_GET_UBOOL(Z_Param_bIncludeSquad);
     P_FINISH;
     P_NATIVE_BEGIN;

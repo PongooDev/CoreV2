@@ -20,7 +20,8 @@ struct FIndicatedActorDataWithFilter
     DefineUProperty(FGameplayTagContainer, IndicatedActorTags)
     DefineUProperty(TArray<uint8_t>, ObjectTypes)
     DefineUProperty(UClass*, ActorClassFilter)
-    DefineUStructProperty(FIndicatedActorData, IndicatedActorData)
+    // IndicatedActorData up to 12.10.
+    DefineRenamedUStructProperty(FIndicatedActorData, IndicatedData, IndicatedActorData)
     DefineUProperty(float, OverlapRadius)
 };
 

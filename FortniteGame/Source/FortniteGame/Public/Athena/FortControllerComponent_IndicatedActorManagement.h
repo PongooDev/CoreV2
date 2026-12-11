@@ -12,17 +12,19 @@
 class AActor;
 class UClass;
 
-// What the player is shown about an indicated actor: an outline or icon (IndicatedType) for Duration seconds (forever at
-// 0 or less), the actors of one call revealed StepTime apart, and copied to the player's squad when bIncludeSquad.
+// What the player is shown about an indicated actor for Duration seconds (forever at 0 or less), the actors of one call
+// revealed StepTime apart. 12.00/12.10 have IndicatedType (an outline or icon) and bIncludeSquad; 12.21 (CL-12353830)
+// drops both for ShareActorWith (EShareActorWith: None, SquadOnTeam, AllTeam), as 21.40 has it (CoreV2 #1058).
 struct FIndicatedActorData
 {
     DefineUnrealStruct(FIndicatedActorData, FortniteGame)
     DefineUProperty(FString, GroupIdentifier)
     DefineUProperty(float, Duration)
     DefineUProperty(float, StepTime)
-    // EFortIndicatedActorManagementType.
-    DefineUProperty(uint8_t, IndicatedType)
-    DefineUProperty(bool, bIncludeSquad)
+    // EFortIndicatedActorManagementType; reads 0 where the build has none.
+    DefineOptionalUProperty(uint8_t, IndicatedType)
+    DefineOptionalUProperty(bool, bIncludeSquad)
+    DefineOptionalUProperty(uint8_t, ShareActorWith)
 };
 
 struct FIndicatedActorInfoEntry : public FFastArraySerializerItem
@@ -32,7 +34,8 @@ struct FIndicatedActorInfoEntry : public FFastArraySerializerItem
     // Server world times: the entry joins the replicated list at StartTime and leaves it at EndTime (0: never).
     DefineUProperty(float, StartTime)
     DefineUProperty(float, EndTime)
-    DefineUStructProperty(FIndicatedActorData, IndicatedActorData)
+    // IndicatedActorData up to 12.10.
+    DefineRenamedUStructProperty(FIndicatedActorData, Data, IndicatedActorData)
 };
 
 struct FIndicatedActorInfoArray : public FFastArraySerializer

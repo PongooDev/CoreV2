@@ -51,7 +51,7 @@ void UFortIndicatedActorManagementLibrary::AddActorsInRadiusToIndicatedList(AFor
             Filter.OverlapRadius, FilterIndex);
         if (Indicated.Num() > 0)
         {
-            Component->AddActorsToIndicatedList(Indicated, Filter.IndicatedActorData);
+            Component->AddActorsToIndicatedList(Indicated, Filter.IndicatedData);
         }
     }
 #endif
@@ -132,7 +132,13 @@ DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execRemoveActorFromIndicat
 {
     P_GET_OBJECT(AFortPlayerControllerAthena, Z_Param_InstigatingController);
     P_GET_OBJECT(AActor, Z_Param_IndicatedActor);
-    P_GET_PROPERTY(UByteProperty, Z_Param_IndicatedType);
+    // 12.21 (CL-12353830) drops IndicatedType, as for the component's.
+    static const bool bTakesIndicatedType = FindStaticFunction_RemoveActorFromIndicatedList()->FindPropertyByName(FName(L"IndicatedType", FNAME_Find)) != nullptr;
+    uint8_t Z_Param_IndicatedType = 0;
+    if (bTakesIndicatedType)
+    {
+        P_STACK.StepCompiledIn<UByteProperty>(&Z_Param_IndicatedType);
+    }
     P_GET_UBOOL(Z_Param_bIncludeSquad);
     P_FINISH;
     P_NATIVE_BEGIN;
@@ -144,7 +150,12 @@ DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execRemoveGroupFromIndicat
 {
     P_GET_OBJECT(AFortPlayerControllerAthena, Z_Param_InstigatingController);
     P_GET_PROPERTY(UStrProperty, Z_Param_GroupIdentifier);
-    P_GET_PROPERTY(UByteProperty, Z_Param_IndicatedType);
+    static const bool bTakesIndicatedType = FindStaticFunction_RemoveGroupFromIndicatedList()->FindPropertyByName(FName(L"IndicatedType", FNAME_Find)) != nullptr;
+    uint8_t Z_Param_IndicatedType = 0;
+    if (bTakesIndicatedType)
+    {
+        P_STACK.StepCompiledIn<UByteProperty>(&Z_Param_IndicatedType);
+    }
     P_GET_UBOOL(Z_Param_bIncludeSquad);
     P_FINISH;
     P_NATIVE_BEGIN;

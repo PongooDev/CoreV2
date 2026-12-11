@@ -256,6 +256,14 @@ public: \
     Type& GetMember_##Name() const { return Reflection::AccessMember<Type>(this, Member_##Name); } \
     __declspec(property(get = GetMember_##Name)) Type Name;
 
+// A struct member Epic renamed: Name as 21.40 has it, FormerName the one older builds reflect it by.
+#define DefineRenamedUStructProperty(Type, Name, FormerName) \
+private: \
+    static inline Reflection::FMemberInfo Member_##Name{ &StaticReflectionOwner, TEXT(#Name), 0, Reflection::EMemberKind::Struct, &Type::StaticReflectionOwner, 0, TEXT(#FormerName) }; \
+public: \
+    Type& GetMember_##Name() const { return Reflection::AccessMember<Type>(this, Member_##Name); } \
+    __declspec(property(get = GetMember_##Name)) Type Name;
+
 #define DefineUStructArrayProperty(Type, Name) \
 private: \
     static inline Reflection::FMemberInfo Member_##Name{ &StaticReflectionOwner, TEXT(#Name), 0, Reflection::EMemberKind::StructArray, &Type::StaticReflectionOwner }; \

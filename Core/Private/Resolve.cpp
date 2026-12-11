@@ -18431,6 +18431,40 @@ static std::vector<uintptr_t> MutatorSpawnPickupInWorldCalls(const wchar_t* Clas
     return StubCalls;
 }
 
+static uintptr_t GameFeaturePluginManagerLoad()
+{
+    // 12.21 (CL-12353830 0x1E96AB0, imagebase 0): the string is logged by LoadBuiltInGameFeaturePlugins alone.
+    return FunctionOf(L"FortGameFeaturePluginManager is loading enabled features...");
+}
+
+uint8_t* Finder::GameFeaturePluginManagerLoadFeatureSite(uint8_t Frontend, uint8_t Loaded)
+{
+    // 12.21 (0x1E96AD2): mov dl, 6 (Frontend); call UFortAssetManager's feature state lookup (0x1CC3110); cmp al, 8 (Loaded).
+    const uintptr_t Function = GameFeaturePluginManagerLoad();
+    const uintptr_t End = Function ? Finder::FunctionEnd(Function) : 0;
+    const uintptr_t Site = End ? FindInstruction(Function, (std::min)(End, Function + 0x40), { 0xB2, Frontend, 0xE8, -1, -1, -1, -1, 0x3C, Loaded }) : 0;
+    return Site ? reinterpret_cast<uint8_t*>(Site + 1) : nullptr;
+}
+
+uint8_t* Finder::GameFeaturePluginManagerStateChangedFeatureSite(uint8_t Frontend, uint8_t Loaded)
+{
+    // 12.21 (0x1E98140, a raw delegate the manager's init binds to the asset manager's state change): cmp dl, 6; jnz;
+    // cmp r8b, 8; jnz (0x1E98150), then LoadBuiltInGameFeaturePlugins for each pass that waited.
+    const uintptr_t Load = GameFeaturePluginManagerLoad();
+    uintptr_t Found = 0;
+    for (const uintptr_t Call : Load ? Finder::CallsTo(Load, false) : std::vector<uintptr_t>())
+    {
+        const uintptr_t Function = Finder::FunctionStart(Call);
+        const uintptr_t Site = Function && Call > Function ? FindInstruction(Function, Call, { 0x80, 0xFA, Frontend, 0x75, -1, 0x41, 0x80, 0xF8, Loaded, 0x75 }) : 0;
+        if (Site && Found && Site != Found)
+        {
+            return nullptr;
+        }
+        Found = Site ? Site : Found;
+    }
+    return Found ? reinterpret_cast<uint8_t*>(Found + 2) : nullptr;
+}
+
 uint8_t* Finder::PawnPendingDestroyRemovalCall()
 {
     // The call is the first after the log line (CL-10082788 0x138BDBA, CL-9380822 0x124D52A: mov rdx, PlayerController; mov rcx,

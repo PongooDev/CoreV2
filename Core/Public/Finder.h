@@ -705,6 +705,12 @@ namespace Finder
     // ammo while the mode respawns its players. SpawnPickupInWorld: the UFunction, still with the game's exec. Null on
     // builds without the mutator or its CachedPercentAmmoToDrop.
     uint8_t* DiscoPawnDeathSpawnPickupCall(UFunction* SpawnPickupInWorld);
+    // From 12.00 (the GameFeatures plugins, FortniteGame/Plugins/GameFeatures): the EFortGameFeature immediates that
+    // UFortGameFeaturePluginManager waits on before it loads them, Frontend in the client build. LoadBuiltInGameFeaturePlugins'
+    // "mov dl, Frontend" before the asset manager's state lookup ("cmp al, Loaded" after), and its asset-manager
+    // state-change handler's "cmp dl, Frontend" (then "cmp r8b, Loaded"). Null where the build has no such manager.
+    uint8_t* GameFeaturePluginManagerLoadFeatureSite(uint8_t Frontend, uint8_t Loaded);
+    uint8_t* GameFeaturePluginManagerStateChangedFeatureSite(uint8_t Frontend, uint8_t Loaded);
     // AFortPlayerControllerAthena::PawnPendingDestroy's call that takes a player whose pawn is destroyed without dying out of the
     // match, where it is stripped (10.40, 11.11). Null on a build that keeps it (9.00).
     uint8_t* PawnPendingDestroyRemovalCall();

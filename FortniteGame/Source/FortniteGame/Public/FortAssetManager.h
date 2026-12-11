@@ -12,6 +12,7 @@ class EFortGameFeature
 {
     DefineUnrealEnum(EFortGameFeature, FortniteGame)
     DefineUEnumValue(DedicatedServer)
+    DefineUEnumValue(Frontend)
 };
 
 class EFortGameFeatureState

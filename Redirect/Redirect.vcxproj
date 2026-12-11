@@ -370,6 +370,7 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\AsyncTaskQueue.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\PlaysetLevelStreamComponent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\FortAssetManager.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\FortGameFeaturePluginManager.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\FortGameData.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\FortGameInstance.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\FortGameMode.h" />
@@ -716,6 +717,7 @@
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\AsyncTaskQueue.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\PlaysetLevelStreamComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\FortAssetManager.cpp" />
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\FortGameFeaturePluginManager.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\FortGameData.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\FortGameInstance.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\FortGameMode.cpp" />

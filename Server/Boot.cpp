@@ -24,6 +24,7 @@
 #include "UObject/Linker.h"
 #include "UObject/Object.h"
 #include "FortAssetManager.h"
+#include "FortGameFeaturePluginManager.h"
 #include "FortGameInstance.h"
 #include "FortGameMode.h"
 #include "Templates/Casts.h"
@@ -408,6 +409,7 @@ static void InstallHooks()
     UGameInstance::Hook();
     UFortGameInstance::Hook();
     UFortAssetManager::Hook();
+    UFortGameFeaturePluginManager::Hook();
     UFortHotfixManager::Hook();
     FOnlineSubsystemImpl::Hook();
     FOnlineVoiceImpl::Hook();

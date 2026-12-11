@@ -89,6 +89,10 @@ void ABuildingGameplayActorSpawnMachine::ResurrectPlayer(int32_t Index)
         {
             Controller->bPlayerIsWaiting = true;
         }
+        // Epic's own respawn of resurrected players (12.21 0x...F0F4870, a mutator's team respawn) sends this between
+        // the waiting flag and RespawnPlayerAfterDeath(true): without it the client keeps the death's HUD, spectating
+        // itself once its new pawn is the view target (#1082). Best guess for the van's lambda, which 21.40 leaves unnamed.
+        Controller->ClientClearDeathNotification();
         Reflection::FParams Respawn(AFortPlayerControllerAthena::StaticFunction_RespawnPlayerAfterDeath(), true);
         if (Respawn.Set(L"bEnterSkydiving", RebootPlayersInAir()))
         {

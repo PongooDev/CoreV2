@@ -220,6 +220,12 @@ public:
     // The build's SpectateOnDeath (1.9 0x438550, 3.3 0xA31650, 4.5 0xAAC400, 5.40 0xC34710), through its UFunction: what
     // the death's spectate timer calls (OnPawnDied).
     void SpectateOnDeath();
+    // AFortPlayerControllerZone's client RPC (12.21 _Implementation 0x...F9AE570): the client resets PlayerDeathReport and
+    // bClientNotifiedOfPawnDied, which ClientOnPawnDied set for a report with bNotifyUI. Nothing else clears that flag, and
+    // the HUD's IsClientNotifiedOfPawnDied keeps its death and spectating layout up while it is set (#1082). Through its
+    // UFunction; nothing on a build without it.
+    DefineUFunction(ClientClearDeathNotification)
+    void ClientClearDeathNotification();
     // Server: a player who is back in play (a respawn, or a warmup restart) stops spectating after their death: the
     // death's spectate timer goes and the player state stops watching anyone (Core's: the game's RespawnPlayerAfterDeath,
     // 4.5 0xAA8410, leaves both alone, and SpectateOnDeath only returns early for a view target that is alive).

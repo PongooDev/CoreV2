@@ -205,6 +205,15 @@ void AFortPlayerControllerAthena::SpectateOnDeath()
     Params.Call(this);
 }
 
+void AFortPlayerControllerAthena::ClientClearDeathNotification()
+{
+    if (UFunction* Function = FindStaticFunction_ClientClearDeathNotification())
+    {
+        Reflection::FParams Params(Function);
+        Params.Call(this);
+    }
+}
+
 void AFortPlayerControllerAthena::StopSpectatingOnDeath()
 {
 #if WITH_SERVER_CODE

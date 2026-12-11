@@ -23,9 +23,10 @@ public:
 
     DefineUProperty(FString, OptionKey)
 
-    // The option's default value, empty for one that can have no override (9.21 CL-6922310 0x14F8880; 9.30 calls
-    // GetDefaultOptionValue_Internal, vtable +0x258). Empty where the build's slot wasn't found.
-    FString GetDefaultOptionValue() const;
+    // The option's default value, empty for one that can have no override when bAllowNoOverride (9.21 CL-6922310
+    // 0x14F8880 has no parameter and always allows it; 12.10 CL-11883027 0x1DB2BF0 takes it, else GetDefaultOptionValue_Internal,
+    // vtable +0x290; 9.30's slot +0x258). Empty where the build's slot wasn't found.
+    FString GetDefaultOptionValue(bool bAllowNoOverride = true) const;
 
     // Whether the option may be left without a value (an empty one clears its override).
     DefineUProperty(bool, bCanHaveNoOverride)
@@ -46,6 +47,16 @@ class UPlaylistUserOptions : public UObject
 
 public:
     DefineUProperty(TArray<UPlaylistUserOptionBase*>, Options)
+
+    // Whether its options may be left without an override (an empty value); read only where the build has it. 12.10's
+    // CreativeIslandUserKnobs has it false, so ServerUpdateGameplayOptions_Implementation's filter (12.10 0x1DD9E60) refuses
+    // an empty island setting.
+    DefineUProperty(bool, bSupportNoOverride)
+    static bool HasSupportNoOverride() { return Member_bSupportNoOverride.IsAvailable(); }
+
+    // Whether Option may hold an empty value under these options (the filter's test: bSupportNoOverride && bCanHaveNoOverride).
+    // Where the build has no bSupportNoOverride, bCanHaveNoOverride alone, as before it.
+    bool AllowsNoOverride(const UPlaylistUserOptionBase* Option) const;
 
     // The option whose scoped key (GetOptionKey(true)) is OptionKey, ignoring case (9.10 CL-6573057 0x149D080).
     UPlaylistUserOptionBase* GetOption(const FString& OptionKey) const;

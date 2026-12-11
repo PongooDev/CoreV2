@@ -354,7 +354,10 @@ bool FPropertyOverrideData::SetPropertyOverrides(const FPropertyOverrideData& Ot
 }
 
 // 9.21 0x150EFF0: every option of the knobs with its default. The device options' and the mutator list's BeginPlay
-// (9.30 0x141D210, 0x114BB40) call it with false, so a loaded value stays.
+// (9.30 0x141D210, 0x114BB40) call it with false, so a loaded value stays. The default is empty ("no override") only
+// where the knobs support that (#1051: 12.10's CreativeIslandUserKnobs don't, and ServerUpdateGameplayOptions refuses
+// the whole My Island set when the clients send such a default back empty). 12.10's body is stripped; best guess that it
+// asks GetDefaultOptionValue(bAllowNoOverride) the way the RPC's filter (0x1DD9E60) tests an empty value.
 bool FPropertyOverrideData::SetPropertyOverrides(const UPlaylistUserOptions* UserOptions, bool bClobberExisting)
 {
     if (!UserOptions)
@@ -377,7 +380,7 @@ bool FPropertyOverrideData::SetPropertyOverrides(const UPlaylistUserOptions* Use
             PropertyName = Option->OptionKey;
         }
         FPropertyOverrideMk2* PropertyOverride = CreateOrFindPropertyOverride(PropertyName, PropertyScope);
-        PropertyOverride->DefaultPropertyData = Option->GetDefaultOptionValue();
+        PropertyOverride->DefaultPropertyData = Option->GetDefaultOptionValue(UserOptions->AllowsNoOverride(Option));
         PropertyOverride->PropertyKnob = Option;
         if (bClobberExisting || PropertyOverride->PropertyData.IsEmpty())
         {

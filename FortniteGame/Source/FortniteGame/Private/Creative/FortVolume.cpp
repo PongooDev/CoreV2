@@ -365,8 +365,26 @@ void UFortCreativeVolumeLinkComponent::PostFinishSpawning_Implementation()
             Settings.Remove(Key);
         }
     }
+    // #1051: islands Core saved before then hold an empty value for every knob that can have no override, which 12.10's
+    // CreativeIslandUserKnobs (bSupportNoOverride false) doesn't allow: the clients sent those back from My Island and
+    // ServerUpdateGameplayOptions refused the whole set. Such a value is left out here, as that RPC's filter (12.10
+    // 0x1DD9E60) leaves it out, so the knob keeps its default. Core's (Epic never saved one).
+    TArray<FString> NoOverrides;
+    for (const TPair<FString, FString>& Setting : Settings)
+    {
+        const UPlaylistUserOptionBase* const Option = Knobs && Setting.Value.IsEmpty() ? Knobs->GetOption(Setting.Key) : nullptr;
+        if (Option && !Knobs->AllowsNoOverride(Option))
+        {
+            NoOverrides.Add(Setting.Key);
+        }
+    }
+    for (const FString& Key : NoOverrides)
+    {
+        Settings.Remove(Key);
+    }
     List->SetPropertyOverrides(Settings);
-    UE_LOG(LogFortVolume, Log, TEXT("Creative: %s's settings machine gives the island its %d saved setting(s)"), *Volume->GetName(), Settings.Num());
+    UE_LOG(LogFortVolume, Log, TEXT("Creative: %s's settings machine gives the island its %d saved setting(s)%s"), *Volume->GetName(), Settings.Num(),
+        NoOverrides.Num() > 0 ? *FString::Printf(TEXT(", %d empty one(s) left at their knob's default (%s takes no empty value)"), NoOverrides.Num(), *Knobs->GetName()) : TEXT(""));
 
     // #979/#960: name the saved settings 11.20+'s SetPropertyOverrides still drops (no knob for them, even after the
     // redirects), so a live log shows which of an island's settings don't load.

@@ -207,7 +207,7 @@ FString AFortAthenaMutator_Bots::DescribeSpawningInfos() const
     // as the mutator wants (0x13F24C0: the playlist's MaxPlayers less the assigned players).
     const int32_t AssignedPlayers = Finder::ResolvePhoebeInitializeMMRInfosLive()
         ? *reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(this) + Natives::AFortAthenaMutator_Bots_AssignedPlayersOffset) : -1;
-    const int32_t Infos = Member_CachedMMRSpawningInfo.IsAvailable() && FMMRSpawingInfo::HasELOSpawningInfos() ? CachedMMRSpawningInfo.ELOSpawningInfos.Num() : -1;
+    const int32_t Infos = Member_CachedMMRSpawningInfo.IsAvailable() && FMMRSpawningBotsRuntimeInfo::HasELOSpawningInfos() ? CachedMMRSpawningInfo.ELOSpawningInfos.Num() : -1;
     UWorld* const World = GetWorld();
     AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     UFortPlaylistAthena* const Playlist = GameState && AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;

@@ -3,6 +3,7 @@
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Building/BuildingSMActor.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/PrimitiveComponent.h"
 #include "Creative/CreativeUserContentManager.h"
 #include "Creative/FortLevelSaveComponent.h"
@@ -1104,25 +1105,39 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
     Cut.Actors.Empty();
     Cut.FlashCounter = static_cast<int8_t>(Cut.FlashCounter + 1);
 
-    // The content stands before the player at the move tool's grab distance: the drag tick (11.31 0x7FF6BAB8FEF0) pulls a
-    // grabbed selection in to MovingFreely_MinInitialDistanceToPlayer (200) plus MinDistance_SelectionSetRadiusMultiplier
-    // (1.0) times its bounding sphere's radius (half the box's diagonal) from the view; the cvars are in every Creative
-    // build (7.10, 9.00, 11.31, 11.50), the defaults are 11.31's. Best guess at Epic's spawn point for the record (its
-    // stripped server half isn't in any build; 12.21's ServerAddItemToMoveTool_Implementation 0x2517420 keeps only the
-    // record's load and ClientAddItemToMoveToolComplete): the selection's centre there, along the view of the server's
-    // camera (the pawn's place and GetBaseAimRotation, 12.21 0x250D420 on a dedicated server). The client holds the
-    // copies where they replicate, camera-relative, and its auto tractor beam only pulls them in (12.21 drag tick
-    // 0x251CBA0). It keeps the rotation it was saved with, as a copy from the world does
+    // The content stands where the client's phone will hold it. The client takes its own camera as CameraToWorldAtDragStart
+    // when it sends the request (12.21 AddItemToMoveTool 0x24E5660 -> 0x251A3A0, the view from GetPlayerViewPoint) and
+    // holds the replicated selection at that camera-relative place (drag tick 0x251CBA0). Its auto tractor beam starts at
+    // the pawn's root projected on the camera's view (0x24EC470, ClosestPointOnSegment) and pulls the selection's pivot
+    // (its box's bottom centre) in to MovingFreely_MinInitialDistanceToPlayer (200) plus
+    // MinDistance_SelectionSetRadiusMultiplier (1.0) times its bounding sphere's radius (half the box's diagonal) past that
+    // start; the cvars are in every Creative build (7.10, 9.00, 11.31, 11.50), the defaults are 11.31's. Best guess at
+    // Epic's spawn point for the record (its stripped server half isn't in any build; 12.21's
+    // ServerAddItemToMoveTool_Implementation 0x2517420 keeps only the record's load and ClientAddItemToMoveToolComplete):
+    // the selection's centre on that view at the beam's hold distance, so the client holds it on its crosshair without a
+    // pull. The client's camera is the camera manager's cache its ServerUpdateCamera fills (third person, about 3 m
+    // behind the pawn: #1052's log); the move tool's own server camera (0x250D420 on a dedicated server: the pawn's root
+    // and GetBaseAimRotation) puts it that camera's offset below and beside the crosshair (#1052, after adae0f59). Without a camera the pawn's root
+    // is the view, as that function has it. It keeps the rotation it was saved with, as a copy from the world does
     // (ServerDuplicateStartInteracting gives it the original's transform). With grid snap on the phone never turns it:
     // 11.10's drag (0x1DDF340) takes the rotation of SelectionToWorldAtDragStart and snaps the place alone, so a turn
     // given here stayed off the grid (#915).
     const FRotator View = ServerViewRotation(FortPC);
     const FVector Forward = View.Quaternion().RotateVector(FVector(1.0f, 0.0f, 0.0f));
+    APlayerCameraManager* const CameraManager = static_cast<APlayerCameraManager*>(FortPC->PlayerCameraManager);
+    const FVector ClientCamera = IsLive(reinterpret_cast<UObject*>(CameraManager)) ? CameraManager->GetCameraLocation() : FVector();
+    const FVector Eye = ClientCamera.SizeSquared() > 0.0f ? ClientCamera : Origin;
+    const float BeamStart = FMath::Max((Origin - Eye) | Forward, 0.0f);
     const float MinInitialDistance = ConsoleFloat(L"CreativeMoveTool.MovingFreely_MinInitialDistanceToPlayer", 200.0f);
     const float RadiusMultiplier = ConsoleFloat(L"CreativeMoveTool.MovingFreely_MinDistance_SelectionSetRadiusMultiplier", 1.0f);
     const auto HoldCentre = [&](const FBox& Box)
     {
-        const FVector Centre = Origin + Forward * (MinInitialDistance + Box.GetExtent().Size() * RadiusMultiplier);
+        // The centre on the view at T, so the pivot, Extent.Z below it, is Hold from the eye: T^2 - 2 T h sin + h^2 = Hold^2.
+        const FVector Extent = Box.GetExtent();
+        const float Hold = BeamStart + MinInitialDistance + Extent.Size() * RadiusMultiplier;
+        const float Sin = Forward.Z;
+        const float T = Extent.Z * Sin + FMath::Sqrt(FMath::Max(Hold * Hold - Extent.Z * Extent.Z * (1.0f - Sin * Sin), 0.0f));
+        const FVector Centre = Eye + Forward * T;
         return VolumeManager->GetVolumeForLocation(Centre) == Volume ? Centre : Origin;
     };
     const FVector Pivot = HoldCentre(Content.Bounds) - Content.Bounds.GetCenter();
@@ -1189,9 +1204,9 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
     NumberOfReplicatedSelectedActors() = 0;
     bClientNeedsToWaitForReplication() = true;
     bClientNeedsToProcessNewlyPlacedActors = true;
-    // The server's own of it (11.10 0x1DD5870 on a dedicated server): the pawn's place and view.
+    // The view the client took as its own at the request (it doesn't replicate; the server's drag tick returns at once).
     FTransform Camera;
-    Camera.Translation = Origin;
+    Camera.Translation = Eye;
     Camera.Rotation = View.Quaternion();
     CameraToWorldAtDragStart() = Camera;
     StartInteracting(Copies);
@@ -1207,8 +1222,9 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
         return false;
     }
     const FVector Stands = static_cast<FTransform&>(SelectionToWorld).Translation;
-    UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s at (%.0f, %.0f, %.0f) looks pitch %.0f yaw %.0f: %d actor(s) stand at (%.0f, %.0f, %.0f)"), *NameOf(reinterpret_cast<UObject*>(Pawn)),
-        Origin.X, Origin.Y, Origin.Z, View.Pitch, View.Yaw, Copies.Num(), Stands.X, Stands.Y, Stands.Z);
+    UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s at (%.0f, %.0f, %.0f), camera %s(%.0f, %.0f, %.0f), looks pitch %.0f yaw %.0f: %d actor(s) stand at (%.0f, %.0f, %.0f)"),
+        *NameOf(reinterpret_cast<UObject*>(Pawn)), Origin.X, Origin.Y, Origin.Z, ClientCamera.SizeSquared() > 0.0f ? TEXT("") : TEXT("unknown, the pawn "), Eye.X, Eye.Y, Eye.Z, View.Pitch,
+        View.Yaw, Copies.Num(), Stands.X, Stands.Y, Stands.Z);
     if (UFunction* const Complete = FindStaticFunction_ClientAddItemToMoveToolComplete())
     {
         Reflection::FParams Params(Complete, true);

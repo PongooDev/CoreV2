@@ -1064,25 +1064,24 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
     // grabbed selection in to MovingFreely_MinInitialDistanceToPlayer (200) plus MinDistance_SelectionSetRadiusMultiplier
     // (1.0) times its bounding sphere's radius (half the box's diagonal) from the view; the cvars are in every Creative
     // build (7.10, 9.00, 11.31, 11.50), the defaults are 11.31's. Best guess at Epic's spawn point for the record (its
-    // stripped server half isn't in any build): there, along the view. It keeps the rotation it was saved with, as a copy
-    // from the world does (ServerDuplicateStartInteracting gives it the original's transform). With grid snap on the phone
-    // never turns it: 11.10's drag (0x1DDF340) takes the rotation of SelectionToWorldAtDragStart and snaps the place alone,
-    // so a turn given here stayed off the grid (#915).
+    // stripped server half isn't in any build; 12.21's ServerAddItemToMoveTool_Implementation 0x2517420 keeps only the
+    // record's load and ClientAddItemToMoveToolComplete): the selection's centre there, along the view of the server's
+    // camera (the pawn's place and GetBaseAimRotation, 12.21 0x250D420 on a dedicated server). The client holds the
+    // copies where they replicate, camera-relative, and its auto tractor beam only pulls them in (12.21 drag tick
+    // 0x251CBA0). It keeps the rotation it was saved with, as a copy from the world does
+    // (ServerDuplicateStartInteracting gives it the original's transform). With grid snap on the phone never turns it:
+    // 11.10's drag (0x1DDF340) takes the rotation of SelectionToWorldAtDragStart and snaps the place alone, so a turn
+    // given here stayed off the grid (#915).
     const FRotator View = ServerViewRotation(FortPC);
-    const float SelectionRadius = Content.Bounds.GetExtent().Size();
     const FVector Forward = View.Quaternion().RotateVector(FVector(1.0f, 0.0f, 0.0f));
-    const float Distance = ConsoleFloat(L"CreativeMoveTool.MovingFreely_MinInitialDistanceToPlayer", 200.0f)
-        + SelectionRadius * ConsoleFloat(L"CreativeMoveTool.MovingFreely_MinDistance_SelectionSetRadiusMultiplier", 1.0f);
-    FVector Centre = Origin + Forward * Distance;
-    if (VolumeManager->GetVolumeForLocation(Centre) != Volume)
+    const float MinInitialDistance = ConsoleFloat(L"CreativeMoveTool.MovingFreely_MinInitialDistanceToPlayer", 200.0f);
+    const float RadiusMultiplier = ConsoleFloat(L"CreativeMoveTool.MovingFreely_MinDistance_SelectionSetRadiusMultiplier", 1.0f);
+    const auto HoldCentre = [&](const FBox& Box)
     {
-        Centre = Origin;
-    }
-    FVector Pivot = Centre - Content.Bounds.GetCenter();
-    if (Content.bRequiresGridPlacement)
-    {
-        Pivot = SnapToBuildingGrid(Pivot);
-    }
+        const FVector Centre = Origin + Forward * (MinInitialDistance + Box.GetExtent().Size() * RadiusMultiplier);
+        return VolumeManager->GetVolumeForLocation(Centre) == Volume ? Centre : Origin;
+    };
+    const FVector Pivot = HoldCentre(Content.Bounds) - Content.Bounds.GetCenter();
 
     UPlaysetLevelStreamComponent* const LevelStream = UPlaysetLevelStreamComponent::GetForActor(reinterpret_cast<AActor*>(Volume));
     ULevelStreaming* const Streamed = LevelStream ? static_cast<ULevelStreaming*>(static_cast<UObject*>(LevelStream->StreamedLevel)) : nullptr;
@@ -1101,14 +1100,47 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
             UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s can't spawn a %s from the quickbar"), *NameOf(this), *(CopyClass ? CopyClass->GetName() : Saved.Template->ActorClassPath.ToString()));
             continue;
         }
-        CallVirtual<void>(Copy, Natives::ABuildingActor_ResolveCollisionTouchesIndex);
-        // The pair the client reports once the copy has replicated; nothing on the island is its original.
-        Placed.Add(FOriginalAndSpawnedPair{ Copy, Copy });
         Copies.Add(Copy);
     }
     if (Copies.Num() <= 0)
     {
         return false;
+    }
+    // A record's actors have no size before they spawn (ReadPlaysetContent gives each half a building cell), so the
+    // selection is measured from the copies as CalculateBounds does and moved to its place. Only a selection that moves
+    // on the building grid (UMoveBuildingsOnGrid, as SaveActorsToContent asks) is snapped: a device or prop from a
+    // prefab snapped too stood up to a cell low and aside (#1052: 370 under the floor, then pulled in to the player).
+    FBox CopiesBounds;
+    bool bOnGrid = false;
+    for (AActor* Copy : Copies)
+    {
+        FBox LocalBox;
+        if (!MeshBoundsOf(Copy, LocalBox))
+        {
+            LocalBox = ComponentsBoundingBoxInLocalSpace(Copy, false);
+        }
+        if (LocalBox.IsValid)
+        {
+            CopiesBounds += LocalBox.TransformBy(Copy->GetTransform());
+        }
+        bOnGrid = bOnGrid || IsChildOf(GetInteractionBehaviorForActor(Copy), UMoveBuildingsOnGrid::StaticClass());
+    }
+    FVector Target = CopiesBounds.IsValid ? Pivot + (HoldCentre(CopiesBounds) - CopiesBounds.GetCenter()) : Pivot;
+    if (bOnGrid)
+    {
+        Target = SnapToBuildingGrid(Target);
+    }
+    const FVector Offset = Target - Pivot;
+    for (AActor* Copy : Copies)
+    {
+        if (Offset.SizeSquared() > 0.0f)
+        {
+            Copy->SetActorLocation(Copy->GetTransform().Translation + Offset, false, true);
+            VolumeManager->ResaveActor(Copy);
+        }
+        CallVirtual<void>(Copy, Natives::ABuildingActor_ResolveCollisionTouchesIndex);
+        // The pair the client reports once the copy has replicated; nothing on the island is its original.
+        Placed.Add(FOriginalAndSpawnedPair{ Copy, Copy });
     }
     NumberOfReplicatedSelectedActors() = 0;
     bClientNeedsToWaitForReplication() = true;

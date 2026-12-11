@@ -161,7 +161,8 @@ bool AFortAthenaMutator_CenterSafezonesOnPOIs::CenterSafezones()
             Previous = Chosen;
         }
     }
-    if (Locations.Num() > 0 && InitialSafezoneForcedToMapCenter.GetValueAtLevel(0.0f) > 0.0f)
+    // 10.40 (CL-9380822) reflects UseFirstEntryForAllSafezones and the two lists but no InitialSafezoneForcedToMapCenter.
+    if (Locations.Num() > 0 && Member_InitialSafezoneForcedToMapCenter.IsAvailable() && InitialSafezoneForcedToMapCenter.GetValueAtLevel(0.0f) > 0.0f)
     {
         Locations[0] = MapInfo->GetTransform().GetLocation();
     }

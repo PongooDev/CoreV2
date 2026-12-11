@@ -1618,7 +1618,11 @@ void AFortAthenaAIBotController::HookCallSites()
         {
             Hooks::RedirectCall(L"AFortAthenaAIBotController::DropItemsOnDeath", Natives::AFortAthenaAIBotController_DropItemsOnDeathCall, reinterpret_cast<void*>(&DropItemsOnDeathCall));
         }
-        UFortAthenaBTService_PickUpLoot::HookObserver();
+        // 8.51 and 10.40 (CL-9380822) have the service but no InteractContextInfo on the controller for its observer to read.
+        if (Member_InteractContextInfo.IsAvailable())
+        {
+            UFortAthenaBTService_PickUpLoot::HookObserver();
+        }
         HookInventoryOwner();
     }
     // The evaluators whose initialisation caches the server bot manager from the stripped getter: Loot (11.00+) and

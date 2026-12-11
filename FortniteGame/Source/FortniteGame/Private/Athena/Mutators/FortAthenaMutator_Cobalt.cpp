@@ -74,13 +74,21 @@ static AController* ControllerOf(AFortPlayerStateAthena* PlayerState)
 bool AAthenaCobaltStormShield::IsAvailable()
 {
     // CachedShrinkLocation is the 0x10 between CachedMutator and ShrinkTimerHandle (12.21 +0x4C8, +0x4E0).
+    // bStormShieldActive is the byte after AFortMissionStormShield, ahead of the first reflected member.
     return StaticClass() && Member_CachedMutator.IsAvailable() && Member_ShrinkTimerHandle.IsAvailable() && Member_ClientStormShieldShrinkTimerValue.IsAvailable()
-        && Member_ShrinkTimerHandle.GetOffsetChecked() - Member_CachedMutator.GetOffsetChecked() == 0x18 && FindStaticFunction_StormShieldShrinkTimerComplete();
+        && Member_ShrinkTimerHandle.GetOffsetChecked() - Member_CachedMutator.GetOffsetChecked() == 0x18 && FindStaticFunction_StormShieldShrinkTimerComplete()
+        && AFortMissionStormShield::StaticClass() && AFortMissionStormShield::StaticClass()->GetPropertiesSize() < Member_CachedMutator.GetOffsetChecked();
 }
 
 FVector& AAthenaCobaltStormShield::GetCachedShrinkLocation() const
 {
     return *reinterpret_cast<FVector*>(reinterpret_cast<uint8_t*>(const_cast<AAthenaCobaltStormShield*>(this)) + Member_CachedMutator.GetOffsetChecked() + sizeof(void*));
+}
+
+void AAthenaCobaltStormShield::SetCobaltStormShieldActive(bool bInStormShieldActive)
+{
+    uint8_t& Flags = *(reinterpret_cast<uint8_t*>(this) + AFortMissionStormShield::StaticClass()->GetPropertiesSize());
+    Flags = bInStormShieldActive ? static_cast<uint8_t>(Flags | 1) : static_cast<uint8_t>(Flags & ~1);
 }
 
 void AAthenaCobaltStormShield::StormShieldShrinkTimerComplete()
@@ -290,6 +298,7 @@ void AFortAthenaMutator_Cobalt::SetupStormShieldsForNextRound_Bracket()
         Reflection::FParams RadiusParams(AFortMissionStormShield::StaticFunction_InitializeRadiusValue(), true);
         RadiusParams.Set(L"InRadius", Radius);
         RadiusParams.Call(Shield);
+        Shield->SetCobaltStormShieldActive(true);
 
         // The two teams come in on opposite sides of the shield (Core's: RadiusRatioForRespawn of its radius out).
         const float Angle = RandomRange(0.0f, 2.0f * 3.1415926535897932f);
@@ -330,6 +339,9 @@ void AFortAthenaMutator_Cobalt::SetupStormShieldsForNextRound_Bracket()
     {
         if (AFortAthenaMutator_Cobalt* Mutator = reinterpret_cast<AFortAthenaMutator_Cobalt*>(WeakThis.Get()))
         {
+            // Core's: the last round's shields stay up (and active) until the winners leave them, so the versus screen
+            // isn't spent in the storm.
+            Mutator->DestroyStormShields();
             Mutator->TeleportPlayersToStormShields();
             Mutator->BeginRoundTimer();
         }
@@ -538,7 +550,6 @@ void AFortAthenaMutator_Cobalt::OnRoundTimerComplete()
             {
                 if (AFortAthenaMutator_Cobalt* Next = reinterpret_cast<AFortAthenaMutator_Cobalt*>(WeakThis.Get()))
                 {
-                    Next->DestroyStormShields();
                     Next->IncrementActiveRound();
                     Next->SetupStormShieldsForNextRound_Bracket();
                 }
@@ -614,8 +625,9 @@ void AFortAthenaMutator_Cobalt::DestroyStormShields()
     {
         FCobaltCombatStormShieldDataEntry& Entry = Entries[Index];
         AActor* Shield = Entry.StormShieldActor;
-        if (Shield && !Shield->IsPendingKill())
+        if (Shield && !Shield->IsPendingKill() && static_cast<int8_t>(Entry.RoundIndex) != ActiveRound)
         {
+            reinterpret_cast<AAthenaCobaltStormShield*>(Shield)->SetCobaltStormShieldActive(false);
             Reflection::FParams Params(AFortMissionStormShield::StaticFunction_DestroyStormShield(), true);
             Params.Call(reinterpret_cast<UObject*>(Shield));
         }

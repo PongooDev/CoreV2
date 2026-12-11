@@ -71,6 +71,10 @@ public:
     // 21.40's CachedShrinkLocation: unreflected on 12.21, right after CachedMutator (+0x4D0, which the shrink reads).
     FVector& GetCachedShrinkLocation() const;
     void StormShieldShrinkTimerComplete();
+    // 21.40's: sets bStormShieldActive, the unreflected first bit after AFortMissionStormShield (12.21 +0x468, 21.40
+    // +0x5A0). The mutator's intact safe-zone override (12.21 Cobalt vtable slot 256, 0x19B2840) counts a pawn as inside
+    // only within an active shield's radius, so a shield left inactive is storm for everyone in it.
+    void SetCobaltStormShieldActive(bool bInStormShieldActive);
 };
 
 // Spy Games' Operation: Knockout (12.20+, Playlist_Cobalt_Squads_P_Respawn; CobaltMutator_P_Respawn_C): squads paired in
@@ -135,6 +139,7 @@ private:
     // Core's: the losers are out (their pawns die, the intact respawn answer refuses them), then the next round or the end.
     void EliminateLosers(const TArray<uint8_t>& Losers);
     void FinishCobalt(uint8_t WinningTeam);
+    // Core's: removes the earlier rounds' shields (not ActiveRound's), as the next round's teleport starts.
     void DestroyStormShields();
 
     static void OnGamePhaseChangedHK(AFortAthenaMutator_Cobalt* This, uint8_t NewPhase);

@@ -892,7 +892,10 @@ static void MakeConditionContext(FConditionContext& Context, UObject* TargetObje
     }
     if (AFortGameStateAthena* AthenaState = GameState ? Cast<AFortGameStateAthena>(GameState) : nullptr)
     {
-        Context.Numbers.FindOrAdd(L"athena.playersleft") = static_cast<int32_t>(AthenaState->PlayersLeft);
+        // Epic's context (11.40 CL-11039906 +0x1F07630) takes GetPlayersLeft's Total: the alive players and, from 11.00, the
+        // alive bots (Core-Backend #525: with Epic's bots PlayersLeft alone was the players only, so the Survivor medals'
+        // "Athena.PlayersLeft == 50" never held).
+        Context.Numbers.FindOrAdd(L"athena.playersleft") = AthenaState->GetPlayersLeft().Total;
         UFortPlaylistAthena* Playlist = AFortGameStateAthena::HasCurrentPlaylist() ? AthenaState->GetCurrentPlaylist() : nullptr;
         if (Playlist)
         {

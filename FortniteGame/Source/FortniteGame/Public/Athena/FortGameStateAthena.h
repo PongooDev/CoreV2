@@ -132,6 +132,14 @@ struct FMeshNetworkStatus
     DefineUProperty(uint8_t, GameServerNodeType)
 };
 
+// 21.40's FPlayersLeft (AFortGameStateAthena::GetPlayersLeft): the alive players, the alive bots and both together.
+struct FPlayersLeft
+{
+    int32_t Humans = 0;
+    int32_t Bots = 0;
+    int32_t Total = 0;
+};
+
 class AFortGameStateAthena : public AFortGameStateZone
 {
     DefineUnrealClass(AFortGameStateAthena, FortniteGame)
@@ -189,6 +197,20 @@ public:
     DefineUProperty(FMulticastScriptDelegate, OnCurrentPlaylistLoaded)
     static bool HasCurrentPlaylistLoaded() { return Member_OnCurrentPlaylistLoaded.IsAvailable(); }
     DefineUProperty(int32_t, PlayersLeft)
+    // From 11.00, Epic's bots in the match: AFortGameModeAthena's AddToAliveBots and RemoveFromAliveBots set it to the
+    // alive bots' count (11.40 CL-11039906 +0x1576F60, +0x15A1FB0), as AddToAlivePlayers and RemoveFromAlivePlayers
+    // (+0x15770C0, +0x15A21E0) set PlayersLeft to the alive players' only. 0 before 11.00.
+    DefineOptionalUProperty(int32_t, PlayerBotsLeft)
+    // 11.40's (+0x15D8DD0): PlayersLeft, PlayerBotsLeft and their sum. Before 11.00 Core's own bots are counted into
+    // PlayersLeft itself (FCoreAthenaBotManager::UpdateCounts).
+    FPlayersLeft GetPlayersLeft() const
+    {
+        FPlayersLeft Left;
+        Left.Humans = PlayersLeft;
+        Left.Bots = PlayerBotsLeft;
+        Left.Total = Left.Humans + Left.Bots;
+        return Left;
+    }
     // The most players the match had: AddToAlivePlayers (1.10 0x42A4A0) raises it to the alive players' count.
     DefineUProperty(int32_t, TotalPlayers)
     static bool HasTotalPlayers() { return Member_TotalPlayers.IsAvailable(); }

@@ -2,11 +2,15 @@
 
 #include "Building/BuildingActor.h"
 #include "Components/ActorComponent.h"
+#include "Containers/Map.h"
 #include "Creative/PropertyOverrideData.h"
 #include "GameFramework/Info.h"
 #include "GameplayTagContainer.h"
 #include "Reflection.h"
+#include "StructArray.h"
+#include "UObject/AssetPtr.h"
 #include "UObject/ScriptDelegates.h"
+#include "UObject/Stack.h"
 
 #include <cstdint>
 #include <vector>
@@ -15,6 +19,8 @@ class AController;
 class AFortAthenaCreativePortal;
 class AFortPlayerController;
 class AFortPlayerStartCreative;
+class AFortVolume;
+class APawn;
 class APlayerState;
 class UAsyncTaskQueue;
 class UFortPlaysetItemDefinition;
@@ -50,6 +56,21 @@ struct FMemoryBudget
     uint8_t Padding[8];
 };
 
+// One of an island's budgets (11.30 on; EFortBudgetCategory Memory = 0 is the memory bar).
+struct FFortCreativeBudget
+{
+    DefineUnrealStruct(FFortCreativeBudget, FortniteGame)
+
+public:
+    DefineUProperty(int32_t, TotalBudget)
+    DefineUProperty(int32_t, UsedBudget)
+    DefineUProperty(uint8_t, Category)
+};
+
+// The budget's asset counts: TMap<TSoftClassPtr<AActor>, int32> (AssetToInstances) and TMap<TSoftObjectPtr<UObject>, int32>
+// (UsedAssetDependencies), one layout.
+using FFortCreativeAssetCountMap = TMap<FSoftObjectPtr, int32_t>;
+
 // An island's cost budget (Epic's FFortCreativeBudgetTracker).
 struct FFortCreativeBudgetTracker
 {
@@ -58,6 +79,29 @@ struct FFortCreativeBudgetTracker
 public:
     DefineUProperty(FMemoryBudget, GlobalBudget)
     DefineUStructProperty(FFortCreativeClassInstanceTracker, ClassTracker)
+    // 11.30 on (12.21 CL-12353830 layout): unreflected InstanceActors (TArray<AActor*>) at +0, Budgets, unreflected
+    // AssetToInstances (TMap<TSoftClassPtr<AActor>, int32>) right after Budgets, AssetInstances (the actors' classes, one
+    // each), UsedAssetDependencies (Transient).
+    DefineUStructArrayProperty(FFortCreativeBudget, Budgets)
+    DefineUProperty(TArray<FSoftObjectPtr>, AssetInstances)
+private:
+    // DefineUProperty's setter would copy the map, which TMap doesn't allow.
+    static inline Reflection::FMemberInfo Member_UsedAssetDependencies{ &StaticReflectionOwner, TEXT("UsedAssetDependencies"), sizeof(FFortCreativeAssetCountMap), Reflection::EMemberKind::Value };
+
+public:
+    FFortCreativeAssetCountMap& UsedAssetDependencies() const { return Reflection::AccessMember<FFortCreativeAssetCountMap>(this, Member_UsedAssetDependencies); }
+    static bool HasBudgets()
+    {
+        return Member_Budgets.IsAvailable() && Member_AssetInstances.IsAvailable() && Member_UsedAssetDependencies.IsAvailable()
+            && Member_Budgets.GetOffsetChecked() == 0x10 && Member_AssetInstances.GetOffsetChecked() == Member_Budgets.GetOffsetChecked() + 0x60;
+    }
+    TArray<AActor*>& InstanceActors() const { return *reinterpret_cast<TArray<AActor*>*>(reinterpret_cast<uintptr_t>(&GetMember_Budgets()) - 0x10); }
+    FFortCreativeAssetCountMap& AssetToInstances() const { return *reinterpret_cast<FFortCreativeAssetCountMap*>(reinterpret_cast<uintptr_t>(&GetMember_Budgets()) + 0x10); }
+
+    // The island's cost of an actor that came onto it or left it (11.50 CL-11265652 0x1A0A290 / 0x1A23300; stripped with
+    // their only callers, UFortVolumeObjectTrackingComponent::AddActorAtLocation and RemoveActor, from 12.00).
+    bool AddActorInternal(AActor* Actor);
+    void RemoveActorInternal(AActor* Actor);
 
     // Epic's (9.00 0x12F6AD0 and 0x12F6B50, 9.10 0x136E9F0 and 0x136EA70): whether the island can take the new actors,
     // by class limits and their costs. 9.00 to 9.21 have no replacement form (8.51's 0x125A360 took actors to remove):
@@ -69,12 +113,27 @@ public:
 };
 
 // The volume's object tracking (11.30 CL-10708866 on): the island's budget moved here from AFortVolume.
-class UFortVolumeObjectTrackingComponent : public UObject
+class UFortVolumeObjectTrackingComponent : public UActorComponent
 {
     DefineUnrealClass(UFortVolumeObjectTrackingComponent, FortniteGame)
+    DefineUFunction(AddActorAtLocation)
+    DefineUFunction(RemoveActor)
 
 public:
+    DefineUProperty(AFortVolume*, ParentVolume)
     DefineUStructProperty(FFortCreativeBudgetTracker, BudgetTracker)
+    DefineUProperty(bool, bRunNewVersion)
+
+    // Bound by the volume (12.21 0x1B78010, once it is Ready) to the actor added to it (AFortVolume::AddActor, 0x1B54DC0)
+    // and to OnActorExit: the island's budget takes the actor or gives it back. Their natives run the shared empty function
+    // on 12.00+ (12.21 execs 0x2670B30 / 0x2699B90), so the memory bar stayed at 0 (CoreV2 #1056).
+    void AddActorAtLocation(AActor* Actor, const FVector& Location);
+    void RemoveActor(AActor* Actor, UActorComponent* ActorComponent, APawn* InstigatorPawn, AFortVolume* Volume);
+    static void HookNatives();
+
+private:
+    DECLARE_FUNCTION(execAddActorAtLocation);
+    DECLARE_FUNCTION(execRemoveActor);
 };
 
 // A Creative island's space (from 7.00; FortVolumeActor_Base_C in Athena_Playground): its playset (the island's own

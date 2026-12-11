@@ -29669,3 +29669,89 @@ bool Finder::ResolveDelayedRetestSupportedByWorldLive(void** BuildingActorVTable
     }
     return Natives::ABuildingSMActor_DelayedRetestSupportedByWorld != 0;
 }
+
+bool Finder::ResolveCreativeBudgetTrackingLive()
+{
+    // CostUsedByAssets (12.21 CL-12353830 0x1CE8870) logs a missing asset cost; CostUsedByActors (0x1CE8550) is the call of
+    // the keyed CanAddActors (0x1CE6950, call at 0x1CE69F1) that calls it.
+    std::vector<uintptr_t> CostLogs = Finder::StringRefs(L"FFortCreativeBudgetTracker: Could not find asset  costs for '%s'");
+    const uintptr_t AssetCost = CostLogs.size() == 1 ? Finder::FunctionStart(CostLogs.front()) : 0;
+    const uintptr_t CanAdd = Natives::bFortCreativeBudgetCanAddActorsTakesKey ? Natives::FFortCreativeBudgetTracker_CanAddActors : 0;
+    for (const auto& [Site, Target] : AssetCost && CanAdd ? Finder::DecodedDirectCalls(CanAdd) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        for (const auto& [Inner, InnerTarget] : Natives::FFortCreativeBudgetTracker_CostUsedByActors ? std::vector<std::pair<uintptr_t, uintptr_t>>() : Finder::DecodedDirectCalls(Target))
+        {
+            Natives::FFortCreativeBudgetTracker_CostUsedByActors = InnerTarget == AssetCost ? Target : 0;
+            if (Natives::FFortCreativeBudgetTracker_CostUsedByActors)
+            {
+                break;
+            }
+        }
+    }
+
+    // In CostUsedByAssets: FindId's calls are followed by cmp dword ptr [rax], -1 (83 38 FF; 0x1CE8992, three of nine);
+    // Emplace's one call sets up r9 = nullptr (xor r9d, r9d, 0x1CE8AD6) just before (0x1CE8AE9).
+    TMap<uintptr_t, int32_t> FindIdSites;
+    TMap<uintptr_t, int32_t> CallCounts;
+    TArray<uintptr_t> EmplaceCandidates;
+    const auto AssetCalls = AssetCost ? Finder::DecodedDirectCalls(AssetCost) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    for (const auto& [Site, Target] : AssetCalls)
+    {
+        ++CallCounts.FindOrAdd(Target);
+        if (Byte(Site + 5) == 0x83 && Byte(Site + 6) == 0x38 && Byte(Site + 7) == 0xFF)
+        {
+            ++FindIdSites.FindOrAdd(Target);
+        }
+        for (uintptr_t Setup = Site - 0x18; Setup + 3 <= Site; ++Setup)
+        {
+            if (Byte(Setup) == 0x45 && Byte(Setup + 1) == 0x33 && Byte(Setup + 2) == 0xC9)
+            {
+                EmplaceCandidates.Add(Target);
+                break;
+            }
+        }
+    }
+    Natives::FortCreativeAssetCountMap_FindId = 0;
+    for (const auto& Sites : FindIdSites)
+    {
+        Natives::FortCreativeAssetCountMap_FindId = FindIdSites.Num() == 1 && Sites.Value >= 2 ? Sites.Key : 0;
+    }
+    Natives::FortCreativeAssetCountMap_Emplace = 0;
+    for (const uintptr_t Candidate : EmplaceCandidates)
+    {
+        if (CallCounts.FindRef(Candidate) == 1 && Candidate != Natives::FortCreativeAssetCountMap_FindId)
+        {
+            Natives::FortCreativeAssetCountMap_Emplace = Natives::FortCreativeAssetCountMap_Emplace ? ~uintptr_t(0) : Candidate;
+        }
+    }
+    if (Natives::FortCreativeAssetCountMap_Emplace == ~uintptr_t(0))
+    {
+        Natives::FortCreativeAssetCountMap_Emplace = 0;
+    }
+
+    // The actor's check loads its stat name first (0x1B86160 at +0x9); the class's (0x1B861E0) and the volume's binding
+    // (0x1B77530) load it later.
+    const std::vector<uintptr_t> ClassChecks = Finder::StringRefs(L"STAT_Check_Class_ShouldSave");
+    Natives::FortVolume_ShouldSaveActor = nullptr;
+    for (const uintptr_t Ref : Finder::StringRefs(L"STAT_Check_Actor_ShouldSave"))
+    {
+        const uintptr_t Start = Finder::FunctionStart(Ref);
+        bool bClassCheck = false;
+        for (const uintptr_t ClassRef : ClassChecks)
+        {
+            bClassCheck = bClassCheck || Finder::FunctionStart(ClassRef) == Start;
+        }
+        if (Start && Ref - Start < 0x20 && !bClassCheck)
+        {
+            Natives::FortVolume_ShouldSaveActor = reinterpret_cast<bool (*)(const AActor*)>(Start);
+            break;
+        }
+    }
+
+    const auto Rva = [](uintptr_t Address) { return Address ? Address - Finder::ImageBase() : 0; };
+    Log::Info(L"Finder: FFortCreativeBudgetTracker add/remove pieces: CostUsedByActors 0x{:X}, asset map FindId 0x{:X}, Emplace 0x{:X}; actor ShouldSave 0x{:X}",
+        Rva(Natives::FFortCreativeBudgetTracker_CostUsedByActors), Rva(Natives::FortCreativeAssetCountMap_FindId), Rva(Natives::FortCreativeAssetCountMap_Emplace),
+        Rva(reinterpret_cast<uintptr_t>(Natives::FortVolume_ShouldSaveActor)));
+    return Natives::FFortCreativeBudgetTracker_CostUsedByActors && Natives::FortCreativeAssetCountMap_FindId && Natives::FortCreativeAssetCountMap_Emplace
+        && Natives::FortVolume_ShouldSaveActor;
+}

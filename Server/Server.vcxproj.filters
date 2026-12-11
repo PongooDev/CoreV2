@@ -2948,6 +2948,9 @@
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortCreativeBudgetTracker.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Creative</Filter>
     </ClCompile>
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortVolumeObjectTrackingComponent.cpp">
+      <Filter>FortniteGame\Source\FortniteGame\Private\Creative</Filter>
+    </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\CreativeQuickbarComponent.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Creative</Filter>
     </ClCompile>

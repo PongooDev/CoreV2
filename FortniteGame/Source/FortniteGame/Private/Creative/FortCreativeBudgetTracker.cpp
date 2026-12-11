@@ -1,6 +1,8 @@
 #include "pch.h"
 #include "Creative/FortVolume.h"
 #include "Natives.h"
+#include "GameFramework/Actor.h"
+#include "HAL/IConsoleManager.h"
 
 bool FFortCreativeBudgetTracker::CanAddActor(AActor* NewActor) const
 {
@@ -30,4 +32,164 @@ bool FFortCreativeBudgetTracker::CanAddActors(const TArray<AActor*>& NewActors) 
     }
     using FCanAddActors = bool (*)(const FFortCreativeBudgetTracker*, const TArray<AActor*>*);
     return reinterpret_cast<FCanAddActors>(Natives::FFortCreativeBudgetTracker_CanAddActors)(this, &NewActors);
+}
+
+// The build's own helpers (Finder::ResolveCreativeBudgetTrackingLive). Both asset maps have one element layout and the soft
+// path's hash, so the build looks both up with one FindId (12.21 0x15E97C0) and adds with one Emplace (0x1CDCC60).
+
+static int32_t CostUsedByActors(const FFortCreativeBudgetTracker* Tracker, AActor* Actor, uint8_t Category, bool bRemoving, FFortCreativeAssetCountMap* OutDependencies)
+{
+    // CostUsedByActors(Actors, Category, bOnlyNewAssets, bRemoving, OutDependencies) (12.21 0x1CE8550): an asset already on
+    // the island (AssetToInstances, AssetInstances) costs nothing more with bOnlyNewAssets.
+    using FCostUsedByActors = int32_t (*)(const FFortCreativeBudgetTracker*, const TArray<AActor*>*, uint8_t, bool, bool, FFortCreativeAssetCountMap*);
+    TArray<AActor*> Actors;
+    Actors.Add(Actor);
+    return reinterpret_cast<FCostUsedByActors>(Natives::FFortCreativeBudgetTracker_CostUsedByActors)(Tracker, &Actors, Category, true, bRemoving, OutDependencies);
+}
+
+static int32_t FindAssetId(FFortCreativeAssetCountMap& Map, const FSoftObjectPtr& Key)
+{
+    using FFindId = int32_t* (*)(FFortCreativeAssetCountMap*, int32_t*, const FSoftObjectPtr*);
+    int32_t Id = -1;
+    reinterpret_cast<FFindId>(Natives::FortCreativeAssetCountMap_FindId)(&Map, &Id, &Key);
+    return Id;
+}
+
+static int32_t* FindAssetCount(FFortCreativeAssetCountMap& Map, const FSoftObjectPtr& Key)
+{
+    const int32_t Id = FindAssetId(Map, Key);
+    return Id == -1 ? nullptr : &reinterpret_cast<FFortCreativeAssetCountMap::ElementSetType&>(Map)[FSetElementId(Id)].Value;
+}
+
+static void AddAssetCount(FFortCreativeAssetCountMap& Map, const FSoftObjectPtr& Key, int32_t Count)
+{
+    if (int32_t* Existing = FindAssetCount(Map, Key))
+    {
+        *Existing += Count;
+        return;
+    }
+    struct FPairInitializer
+    {
+        const FSoftObjectPtr* Key;
+        const int32_t* Value;
+    };
+    using FEmplace = void* (*)(FFortCreativeAssetCountMap*, int32_t*, const FPairInitializer*, bool*);
+    const FPairInitializer Pair{ &Key, &Count };
+    int32_t Id = -1;
+    reinterpret_cast<FEmplace>(Natives::FortCreativeAssetCountMap_Emplace)(&Map, &Id, &Pair, nullptr);
+}
+
+static bool IsSameAsset(const FSoftObjectPtr& A, const FSoftObjectPtr& B)
+{
+    return A.ObjectID.AssetPathName == B.ObjectID.AssetPathName && A.ObjectID.SubPathString == B.ObjectID.SubPathString;
+}
+
+// TSoftClassPtr<AActor>(Actor->GetClass()), as CostUsedByActors makes it.
+static FSoftObjectPtr ActorAsset(const AActor* Actor)
+{
+    FSoftObjectPtr Asset;
+    Asset.WeakPtr = FWeakObjectPtr(Actor->GetClass());
+    Asset.ObjectID.AssetPathName = FName(*Actor->GetClass()->GetPathName());
+    return Asset;
+}
+
+// Creative.Budget.Enabled (default 1; CanAddActors reads it first).
+static int32_t CreativeBudgetEnabled()
+{
+    static IConsoleVariable* const Variable = IConsoleManager::Get().FindConsoleVariable(L"Creative.Budget.Enabled");
+    return Variable ? Variable->GetInt() : 1;
+}
+
+bool FFortCreativeBudgetTracker::AddActorInternal(AActor* Actor)
+{
+    if (CreativeBudgetEnabled() == 0)
+    {
+        return true;
+    }
+    TArray<AActor*>& Instances = InstanceActors();
+    if (!Actor || Instances.Contains(Actor))
+    {
+        return false;
+    }
+    TStructArray<FFortCreativeBudget>& BudgetList = GetMember_Budgets();
+    for (int32_t Index = 0; Index < BudgetList.Num(); ++Index)
+    {
+        FFortCreativeBudget& Budget = BudgetList[Index];
+        FFortCreativeAssetCountMap Dependencies;
+        const uint8_t Category = Budget.Category;
+        Budget.UsedBudget = Budget.UsedBudget + CostUsedByActors(this, Actor, Category, false, &Dependencies);
+        if (Category == 0)
+        {
+            for (const auto& Dependency : Dependencies)
+            {
+                AddAssetCount(UsedAssetDependencies(), Dependency.Key, Dependency.Value);
+            }
+        }
+    }
+
+    const FSoftObjectPtr Asset = ActorAsset(Actor);
+    if (int32_t* Count = FindAssetCount(AssetToInstances(), Asset))
+    {
+        ++*Count;
+    }
+    else
+    {
+        AddAssetCount(AssetToInstances(), Asset, 1);
+        GetMember_AssetInstances().Add(Asset);
+    }
+    Instances.Add(Actor);
+    // 11.50 also counts the actor into its uniform grid (tracker +0x80) and logs the budget stats; neither feeds the bar.
+    return true;
+}
+
+void FFortCreativeBudgetTracker::RemoveActorInternal(AActor* Actor)
+{
+    TArray<AActor*>& Instances = InstanceActors();
+    const int32_t InstanceIndex = Actor ? Instances.Find(Actor) : -1;
+    if (CreativeBudgetEnabled() != 1 || InstanceIndex == -1)
+    {
+        return;
+    }
+    Instances.RemoveAt(InstanceIndex);
+
+    // The class's count first, so the class's own cost goes with its last instance.
+    const FSoftObjectPtr Asset = ActorAsset(Actor);
+    if (int32_t* Count = FindAssetCount(AssetToInstances(), Asset))
+    {
+        if (*Count <= 1)
+        {
+            reinterpret_cast<FFortCreativeAssetCountMap::ElementSetType&>(AssetToInstances()).Remove(FSetElementId(FindAssetId(AssetToInstances(), Asset)));
+            TArray<FSoftObjectPtr>& Instanced = GetMember_AssetInstances();
+            for (int32_t Index = Instanced.Num() - 1; Index >= 0; --Index)
+            {
+                if (IsSameAsset(Instanced[Index], Asset))
+                {
+                    Instanced.RemoveAt(Index);
+                }
+            }
+        }
+        else
+        {
+            --*Count;
+        }
+    }
+
+    TStructArray<FFortCreativeBudget>& BudgetList = GetMember_Budgets();
+    for (int32_t Index = 0; Index < BudgetList.Num(); ++Index)
+    {
+        FFortCreativeBudget& Budget = BudgetList[Index];
+        FFortCreativeAssetCountMap Dependencies;
+        const uint8_t Category = Budget.Category;
+        Budget.UsedBudget = Budget.UsedBudget - CostUsedByActors(this, Actor, Category, true, &Dependencies);
+        if (Category == 0)
+        {
+            for (const auto& Dependency : Dependencies)
+            {
+                if (int32_t* Used = FindAssetCount(UsedAssetDependencies(), Dependency.Key))
+                {
+                    *Used -= Dependency.Value;
+                }
+            }
+        }
+    }
 }

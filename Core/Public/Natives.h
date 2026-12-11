@@ -1128,6 +1128,14 @@ namespace Natives
     inline bool bFortCreativeBudgetCanAddActorsTakesKey = false;
     // The global table of asset costs FFortCreativeBudgetTracker reads (TMap<FCreativeActorId, FCreativeAssetCost>).
     inline void* FortCreativeAssetCosts = nullptr;
+    // 12.00+ (Finder::ResolveCreativeBudgetTrackingLive): what the restored FFortCreativeBudgetTracker::AddActorInternal and
+    // RemoveActorInternal call. CostUsedByActors (12.21 CL-12353830 0x1CE8550, CanAddActors' call), the asset maps' FindId
+    // (0x15E97C0) and Emplace (0x1CDCC60) (CostUsedByAssets' calls, 0x1CE8870), and the volume's check that an actor is one
+    // the island saves (ILevelSaveSpawnable and CanBeSavedToCreativeVolume, STAT_Check_Actor_ShouldSave, 0x1B86160).
+    inline uintptr_t FFortCreativeBudgetTracker_CostUsedByActors = 0;
+    inline uintptr_t FortCreativeAssetCountMap_FindId = 0;
+    inline uintptr_t FortCreativeAssetCountMap_Emplace = 0;
+    inline bool (*FortVolume_ShouldSaveActor)(const AActor* Actor) = nullptr;
     // 9.10 (CL-6573057, CL-6639283), UFortActorOptionsComponent::HookCallSites: the intact code the restored
     // SetPropertyOverrides/SetPropertyOverrideValues call. FPropertyOverrideData::SetPropertyOverrides(NewOptions,
     // bReplaceExisting: an override already set takes the new value)

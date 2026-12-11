@@ -695,6 +695,9 @@ static void InstallHooks()
             AFortPlayerControllerAthena::HookCreativeVTables();
             // 7.10's island codes, publishing and backups (#488).
             AFortPlayerControllerAthena::HookCreativeIslandTools();
+            // 12.00+ Creative (#1056): the island's budget takes the actors put on it (after HookCreativeVTables, whose
+            // move tool finder finds CanAddActors).
+            UFortVolumeObjectTrackingComponent::HookNatives();
             // 7.30's island edit permissions: the players on the island told of a change (the Creative phone).
             UFortLevelSaveComponent::HookPermissions();
             AFortMinigame::HookNatives();

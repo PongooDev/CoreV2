@@ -124,6 +124,45 @@ static FRotator ServerViewRotation(AFortPlayerControllerAthena* FortPC)
     return Params.Call(reinterpret_cast<UObject*>(FortPC)) ? Params.Take<FRotator>(L"ReturnValue") : FRotator();
 }
 
+// ILevelSaveSpawnable::Execute_CanBeSavedToCreativeVolume (12.21 0x29EDB00): the class's Blueprint event, else the
+// interface's _Implementation through the actor's interface address. The interface's own UFunction can't be called on
+// the actor: its exec (0x29EEC60, mov rax,[rcx]; call [rax+30h]) takes the interface pointer, so its slot is read from
+// there. True where the build lacks any of it (the quickbar's builds before it took every building).
+static bool CanBeSavedToCreativeVolume(AActor* Actor)
+{
+    static UClass* const Interface = ClassByPath(L"/Script/FortniteGame.LevelSaveSpawnable");
+    UFunction* const Event = Interface ? Interface->FindFunctionByName(FName(L"CanBeSavedToCreativeVolume", FNAME_Find)) : nullptr;
+    if (!Event)
+    {
+        return true;
+    }
+    // Core's FindFunction doesn't look into interfaces, so what it finds is a Blueprint's override.
+    if (UFunction* const Override = Actor->FindFunction(Event->GetFName()))
+    {
+        Reflection::FParams Params(Override, true);
+        const bool* Result = Params.Call(Actor) ? Params.Get<bool>(L"ReturnValue") : nullptr;
+        return !Result || *Result;
+    }
+    static const int32_t Slot = [Event]()
+    {
+        const uint8_t* const Exec = reinterpret_cast<const uint8_t*>(Event->GetNativeFunc());
+        for (int32_t Offset = 0; Exec && Finder::IsReadable(Exec, 0x40) && Offset + 6 <= 0x40; ++Offset)
+        {
+            if (Exec[Offset] == 0x48 && Exec[Offset + 1] == 0x8B && Exec[Offset + 2] == 0x01 && Exec[Offset + 3] == 0xFF && Exec[Offset + 4] == 0x50 && Exec[Offset + 5] % 8 == 0)
+            {
+                return static_cast<int32_t>(Exec[Offset + 5] / 8);
+            }
+        }
+        return -1;
+    }();
+    if (!Natives::UObject_GetInterfaceAddress)
+    {
+        Finder::ResolveSpottingLive(ClassByPath(L"/Script/FortniteGame.FortSpottableActorInterface"));
+    }
+    void* const Spawnable = Slot >= 0 && Natives::UObject_GetInterfaceAddress ? Natives::UObject_GetInterfaceAddress(reinterpret_cast<UObject*>(Actor), Interface) : nullptr;
+    return !Spawnable || (*static_cast<bool (***)(void*)>(Spawnable))[Slot](Spawnable);
+}
+
 // 8.51 0x1850950: the building grid point nearest Location (512 across, 384 up).
 static FVector SnapToBuildingGrid(const FVector& Location)
 {
@@ -995,14 +1034,19 @@ TSharedPtr<FCreativeUserContent> AFortCreativeMoveTool::SaveActorsToContent(AFor
     {
         return nullptr;
     }
+    // Best guess at Epic's server half (no build has it): the save the client runs on the same selection for its slot
+    // (PopulateQuickbarSlotFromSelection 12.21 0x1C54F80 -> 0x25128B0) asks no interaction behaviour and no island; a
+    // behaviour only marks the record bRequiresGridPlacement. Its ULevelSaveRecord::AddActorToSave (0x1F24200) refuses
+    // only what isn't ILevelSaveSpawnable or isn't CanBeSavedToCreativeVolume ("IS NOT A WHITELISTED CLASS"). Epic's own
+    // servers took Battle Royale island actors into the quickbar (#1055: C2S3 videos), so the behaviour's island check
+    // (GetInteractionBehaviorForActor on a dedicated server) isn't asked here.
     for (AActor* Actor : Actors)
     {
-        // A behaviour takes only what the player may edit on their island. Each actor is asked: DetermineActorMoveMode
-        // doesn't ask any of them for a selection of several (11.10 0x1DC7340).
-        if (!IsLive(Actor) || !IsChildOf(Actor, ABuildingActor::StaticClass()) || !GetInteractionBehaviorForActor(Actor))
+        const wchar_t* const Refusal = !IsLive(Actor) || !IsChildOf(Actor, ABuildingActor::StaticClass()) ? L"it isn't a building actor"
+            : !CanBeSavedToCreativeVolume(Actor) ? L"it can't be saved to a Creative volume" : nullptr;
+        if (Refusal)
         {
-            UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s can't save %s (%s): %s"), *NameOf(this), *NameOf(Actor), *ClassNameOf(Actor),
-                !IsLive(Actor) || !IsChildOf(Actor, ABuildingActor::StaticClass()) ? L"it isn't a building actor" : L"no interaction behaviour takes it");
+            UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s can't save %s (%s): %s"), *NameOf(this), *NameOf(Actor), *ClassNameOf(Actor), Refusal);
             return nullptr;
         }
     }

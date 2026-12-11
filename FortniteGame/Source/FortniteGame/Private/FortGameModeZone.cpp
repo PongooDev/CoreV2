@@ -8,6 +8,7 @@
 #include "Athena/CoreGalileoMeshRoot.h"
 #include "Athena/CoreSnowMeshRoot.h"
 #include "Athena/FortGameModeAthena.h"
+#include "Athena/Mutators/FortAthenaMutator_PerkSystemMutator.h"
 #include "Athena/FortPoiManager.h"
 #include "Athena/FortPoiVolume.h"
 #include "FortGameModeOutpost.h"
@@ -792,6 +793,12 @@ APlayerController* AFortGameModeZone::Login(UPlayer* NewPlayer, ENetRole InRemot
     if (AFortGameModeAthena* Athena = FortPlayerController && UniqueId.IsValid() ? Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(this)) : nullptr)
     {
         Athena->NotifyMatchEntered(FortPlayerController, UniqueId.ToString());
+    }
+    // AFortGameModeAthena::InitNewPlayer's mutator loop (ShouldInitNewPlayer, HandleInitNewPlayer) isn't in the client
+    // build; Spy Games' perk mutator makes the joined player's perk component there (12.00+).
+    if (FortPlayerController && Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(this)))
+    {
+        AFortAthenaMutator_PerkSystemMutator::HandleInitNewPlayerForAll(FortPlayerController);
     }
 
     AFortPlayerStateOutpost* OutpostPlayerState = Cast<AFortPlayerStateOutpost>(reinterpret_cast<UObject*>(PlayerState));

@@ -634,6 +634,7 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\UI\FrontEnd\FortMissionGenerator.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Weapons\FortWeapon.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Weapons\FortProjectileAthena.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Weapons\FortProjectileMovementComponent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Vehicles\FortCharacterVehicle.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Vehicles\FortCharacterVehicle_Ostrich.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Vehicles\FortVehicleSeatWeaponComponent.h" />

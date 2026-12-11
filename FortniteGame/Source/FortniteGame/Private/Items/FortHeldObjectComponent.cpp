@@ -15,6 +15,7 @@
 #include "Player/FortPlayerController.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
+#include "Weapons/FortProjectileMovementComponent.h"
 #include "UObject/Class.h"
 #include "UObject/ScriptInterface.h"
 #include "UObject/UObjectGlobals.h"
@@ -217,7 +218,16 @@ void UFortHeldObjectComponent::DetachFromOwningPawn(const FVector& DetachLocatio
         {
             Projectile->ProjectileGravityScale = GravityScale;
         }
-        Projectile->Velocity = Velocity;
+        // Through SetVelocity where the component has it: it replicates the velocity (ReplicatedVelocityData), so each
+        // client flies the object itself between the owner's ReplicatedMovement updates. Best guess at the stripped
+        // throw's call (21.40's ApplyMovementHeldObjectData; 12.21 doesn't replicate HeldObjectMovementReplicatedData).
+        // Velocity written alone moved it on the server only, and clients saw just the movement snaps at the
+        // BuildingActor's NetUpdateFrequency of 1 (12.21 ctor 0x...5F1E12EE) (#1072).
+        UFortProjectileMovementComponent* FortProjectile = Cast<UFortProjectileMovementComponent>(Projectile);
+        if (!FortProjectile || !FortProjectile->SetVelocity(Velocity))
+        {
+            Projectile->Velocity = Velocity;
+        }
     }
 
     FHeldObjectMovementReplicatedData& Movement = HeldObjectMovementReplicatedData;

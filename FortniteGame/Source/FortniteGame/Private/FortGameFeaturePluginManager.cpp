@@ -24,6 +24,16 @@ void UFortGameFeaturePluginManager::Hook()
     // whose intact _Validate (FPackageName::IsValidLongPackageName) refused the path and closed the connection (#1054, a
     // skydive over the Lake on Battle Royale, a run toward the Yacht in Creative). Core's best guess at the server
     // build's compiled-out branch: the same two checks wait on the server's own feature, DedicatedServer.
+    // Why the immediates and not a restore or API call (Area CD, 2026-12-11): the client build's own asset manager
+    // startup phase (12.21 0x1CD9540) takes DedicatedServer Loaded or Frontend Loaded alike, so Epic's server never had
+    // Frontend Loaded and its manager waited on DedicatedServer: a compile-time constant (UE_SERVER), not a stripped call.
+    // The only other routes are faking Frontend Loaded (it also drives the asset manager's phase and the frontend's own
+    // loads) or copying LoadBuiltInGameFeaturePlugins' intact body (IPluginManager walk, the .uplugin's GameFeature /
+    // Hotfixable / BuiltInAutoLoad, the plugin state machine at 0x1E908D0 / 0x1EA4690) into Core.
+    // Timing is Epic's: the non-hotfixable pass runs at StartInitialLoading; Hoagie, PhysicsProto and Template are
+    // Hotfixable, so they load when UFortUpdateManager's first check completes (0x2154740 -> 0x1E971B0), which the
+    // server's game session runs before CreateInternetSession and its MMS ticket. No player can be assigned before they
+    // are Active, however long after Core's "Server ready" line that is.
     const uint8_t Frontend = EFortGameFeature::GetFrontend();
     const uint8_t DedicatedServer = EFortGameFeature::GetDedicatedServer();
     const uint8_t Loaded = EFortGameFeatureState::GetLoaded();

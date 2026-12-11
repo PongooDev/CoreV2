@@ -1,0 +1,31 @@
+#pragma once
+
+#include "Athena/Mutators/FortAthenaMutator.h"
+#include "Reflection.h"
+
+class APlayerController;
+
+// Spy Games' perks (12.00+; Mutator_PerkSystem_Base_C and its playlist children, Operation: Dropzone's
+// Mutator_PerkSystem_Respawn_Op_C, Knockout's CobaltPerkSystemMutator). It gives each player controller a
+// UFortControllerComponent_PerkSystem (BeginPlay for the controllers there are, HandleInitNewPlayer for the ones that join
+// later), unlocks perks for them (UnlockPerk, from SpyRumble's bus phase), takes their pick (OnMutatorItemSelected) and
+// grants the tech as their pawn loads (FortGameStateAthena_OnClientPawnLoaded). 12.21 (CL-12353830) keeps these; the
+// component's server bodies are stripped (UFortControllerComponent_PerkSystem restores them).
+class AFortAthenaMutator_PerkSystemMutator : public AFortAthenaMutator
+{
+    DefineUnrealClass(AFortAthenaMutator_PerkSystemMutator, FortniteGame)
+
+public:
+    // 21.40's AFortAthenaMutator::HandleInitNewPlayer: 12.21's (slot 0xD6, 0xFFFF80095F140B40) makes the joined
+    // controller's perk component. The game mode's own call of it (InitNewPlayer's mutator loop) isn't in the client
+    // build, so Core's AFortGameModeZone::Login, which runs InitNewPlayer, calls it after. Nothing where the slot isn't found.
+    void HandleInitNewPlayer(APlayerController* NewPlayer);
+    static void HandleInitNewPlayerForAll(APlayerController* NewPlayer);
+
+    // The mutator's maker of a controller's perk component (12.21 0xFFFF80095F140D70, named by its "PerkSystemComponent"),
+    // and its FortGameStateAthena_OnClientPawnLoaded override (12.21 slot 0x14F, 0xFFFF80095F13AEA0: the slot of
+    // AFortAthenaMutator_Goose's, named by its log line). 0 where not found.
+    static uintptr_t PerkSystemComponentMaker();
+    static uintptr_t OnClientPawnLoadedOverride();
+    static int32_t HandleInitNewPlayerIndex();
+};

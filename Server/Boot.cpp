@@ -125,6 +125,7 @@
 #include "STW/FortGameStateBoss.h"
 #include "Player/FortCheatManager.h"
 #include "Player/FortControllerComponent_Aircraft.h"
+#include "Player/FortControllerComponent_PerkSystem.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerControllerDeployableBase.h"
 #include "DeployableBases/FortDeployableBaseLibrary.h"
@@ -657,6 +658,8 @@ static void InstallHooks()
             AFortAthenaMutator_Mash::HookNatives();
             // 10.40's Arsenal (Gun Game): the tier weapons, the server half of OnGamePhaseChanged and the kill handler (#888).
             AFortAthenaMutator_GG::HookNatives();
+            // 12.00+'s Spy Games: the perk component's stripped bodies (the perk screen's offer, the pick, the tech; Core-Backend #518).
+            UFortControllerComponent_PerkSystem::HookCallSites();
             // 10.40's The Combine: the player's control type, stripped from DetermineControlType (#850).
             AFortAthenaMutator_Crucible::HookNatives();
             // 8.40's Food Fight: Deep Fried: the lava stops at the mascots (#614).

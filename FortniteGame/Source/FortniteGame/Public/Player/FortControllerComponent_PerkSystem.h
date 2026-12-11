@@ -1,0 +1,127 @@
+#pragma once
+
+#include "Containers/Array.h"
+#include "GameplayEffect.h"
+#include "GameplayTagContainer.h"
+#include "Player/FortControllerComponent_Aircraft.h"
+#include "Reflection.h"
+
+class AFortPlayerControllerAthena;
+class UAbilitySystemComponent;
+class UFortAbilitySet;
+
+// Spy Games' tech (12.00+, Athena/Items/SpyTech/ItemDef/STID_*): a perk the player picks at the perk screen. Its ability
+// set gives the weapon or the passive (GE_SpyTech_GA_Grant_* grants GA_SpyTech_GrantItem_*, which gives the item).
+class UFortSpyTechItemDefinition : public UObject
+{
+    DefineUnrealClass(UFortSpyTechItemDefinition, FortniteGame)
+
+public:
+    DefineUProperty(UFortAbilitySet*, AbilitySet)
+    DefineUProperty(FGameplayTag, ItemTag)
+    DefineUProperty(FGameplayTagContainer, ExclusionTags)
+    // Tech.Spy.FirstRoll on the weapons a first roll offers.
+    DefineUProperty(FGameplayTagContainer, FilterTags)
+    // A row of the playlist's OverrideGameData (Infiltration.STID_*): 0 turns the tech off.
+    DefineUStructProperty(FScalableFloat, IsEnabledAsFloat)
+    DefineUProperty(UClass*, PerkGameplayEffect)
+};
+
+// One faction level's tech (12.21 0x10).
+struct FPlayerPerkLevel
+{
+    TArray<UFortSpyTechItemDefinition*> PlayerPerks;
+};
+static_assert(sizeof(FPlayerPerkLevel) == 0x10);
+
+// A faction's tech (PTID_SpyTeam_01 Ego, _02 Alter): PlayerPerkLevels[N] is what faction level N + 1 adds.
+class UFortPlayerPerksItemDefinition : public UObject
+{
+    DefineUnrealClass(UFortPlayerPerksItemDefinition, FortniteGame)
+
+public:
+    DefineUProperty(TArray<FPlayerPerkLevel>, PlayerPerkLevels)
+    static bool HasPlayerPerkLevels() { return StaticClass() && Member_PlayerPerkLevels.IsAvailable(); }
+};
+
+// One roll's offer (12.21 0x10: TArray<UFortSpyTechItemDefinition*> Items).
+struct FPerkItemSet
+{
+    TArray<UFortSpyTechItemDefinition*> Items;
+};
+static_assert(sizeof(FPerkItemSet) == 0x10);
+
+// The playlist's perk settings, AFortAthenaMutator_PerkSystemMutator's MutatorData, copied to each player's component.
+struct FPerkMutatorData
+{
+    DefineUnrealStruct(FPerkMutatorData, FortniteGame)
+    DefineUProperty(FGameplayTag, PerkTag)
+    DefineUProperty(FGameplayTag, FirstRollTag)
+    // TSubclassOf<UGameplayEffect>: one stack per perk to pick, each granting PerkTag (the client's perk screen opens while
+    // the player state's ability system has the tag).
+    DefineUProperty(UClass*, PerkUnlockedGE)
+    DefineUProperty(UClass*, ShowPerkSelectGE)
+    DefineUStructProperty(FScalableFloat, StartingRerollCount)
+    DefineUStructProperty(FScalableFloat, RerollsToGivePerPerkUnlock)
+};
+
+// Spy Games' perks on the player controller (12.00+; 21.40's UFortControllerComponent_SpyTechPerkSystem). The perk mutator
+// (AFortAthenaMutator_PerkSystemMutator) makes one per player, unlocks perks for them (SpyRumble at the bus phase), takes
+// their pick (OnMutatorItemSelected, from ServerSelectMutatorItem) and grants the tech on their pawn's load. 12.21
+// (CL-12353830) keeps the mutator's side and strips every server body of the component: each call of it the mutator
+// makes is the shared empty function (nullsub_3), and RollPerks (0xFFFF80095F171860) keeps only its guards. So no tech was
+// ever offered or granted: no perk screen, no starting pistol (Core-Backend #518). The bodies here are Core's, from the
+// data the build keeps; 21.40 names GrantAbilitiesFromSpyTech and CacheRoundStartInfo, the others are best guesses.
+class UFortControllerComponent_PerkSystem : public UFortControllerComponent
+{
+    DefineUnrealClass(UFortControllerComponent_PerkSystem, FortniteGame)
+
+public:
+    DefineUProperty(float, ServerTimeToRelease)
+    DefineUProperty(int32_t, RerollCount)
+    DefineUProperty(TArray<UFortSpyTechItemDefinition*>, AllSelectedPerks)
+    DefineUProperty(TArray<UFortSpyTechItemDefinition*>, DefaultPerks)
+    DefineUProperty(TArray<FPerkItemSet>, PerkSelection)
+    DefineUProperty(TArray<UFortSpyTechItemDefinition*>, SpyTechArray)
+    DefineUStructProperty(FPerkMutatorData, MutatorData)
+    static bool HasPerkMembers();
+
+    // 12.21: the mutator's component maker (0xFFFF80095F140D70) hands the new component its MutatorData.
+    void SetMutatorData(const FPerkMutatorData& InMutatorData);
+    // Offers the next pick: up to three of the player's tech not picked yet into PerkSelection (a first roll offers the
+    // FirstRollTag weapons). bReroll spends one of RerollCount.
+    void RollPerks(bool bReroll);
+    // 12.21 UnlockPerkForPlayer's (0xFFFF80095F14FBE0) three calls after its roll: the rerolls an unlock gives, the time the
+    // pick screen lets go, and the unlock itself (Count PerkUnlockedGE stacks; the select screen's effect unless
+    // the mutator delays the screen).
+    void AddRerollsForPerkUnlock();
+    void SetServerTimeToRelease(float InServerTimeToRelease);
+    void AddPerksToUnlock(int32_t Count, bool bShowSelectScreen);
+    // The player's pick (OnMutatorItemSelected's ItemIndex) from the current offer, into AllSelectedPerks.
+    void SelectPerk(int32_t ItemIndex);
+    // One unlock used: a PerkUnlockedGE stack off (OnMutatorItemSelected then rolls again while the tag is left).
+    void ConsumePerkUnlock();
+    // Equips DefaultPerks' and AllSelectedPerks' ability sets (and their perk effects) on the player state's ability
+    // system, taking off the ones it equipped before.
+    void GrantAbilitiesFromSpyTech();
+
+    // The tech a roll picks from, from the faction's PlayerPerkLevels (the server half of 21.40's CacheRoundStartInfo,
+    // whose 12.21 body (0xFFFF80095F15A750) skips the profile with authority).
+    void CacheRoundStartInfo();
+
+    UAbilitySystemComponent* GetPlayerAbilitySystem() const;
+    AFortPlayerControllerAthena* GetOwningController() const;
+
+    // The redirects, found from AFortAthenaMutator_PerkSystemMutator's own code (12.00+ only).
+    static void HookCallSites();
+
+private:
+    static void SetMutatorDataHK(UFortControllerComponent_PerkSystem* This, const FPerkMutatorData* InMutatorData);
+    static void RollPerksHK(UFortControllerComponent_PerkSystem* This, bool bReroll);
+    static void AddRerollsForPerkUnlockHK(UFortControllerComponent_PerkSystem* This);
+    static void SetServerTimeToReleaseHK(UFortControllerComponent_PerkSystem* This, float InServerTimeToRelease);
+    static void AddPerksToUnlockHK(UFortControllerComponent_PerkSystem* This, int32_t Count, bool bShowSelectScreen);
+    static void SelectPerkHK(UFortControllerComponent_PerkSystem* This, int32_t ItemIndex);
+    static void ConsumePerkUnlockHK(UFortControllerComponent_PerkSystem* This);
+    static void GrantAbilitiesFromSpyTechHK(UFortControllerComponent_PerkSystem* This);
+};

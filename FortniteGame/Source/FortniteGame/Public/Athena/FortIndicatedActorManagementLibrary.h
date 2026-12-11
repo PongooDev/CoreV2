@@ -22,6 +22,9 @@ struct FIndicatedActorDataWithFilter
     DefineUProperty(UClass*, ActorClassFilter)
     // IndicatedActorData up to 12.10.
     DefineRenamedUStructProperty(FIndicatedActorData, IndicatedData, IndicatedActorData)
+    // 12.20+: the outline for the same actors (AddActorsInRadiusToStenciledList).
+    DefineUStructProperty(FStenciledActorData, StenciledData)
+    static bool HasStenciledData() { return Member_StenciledData.IsAvailable(); }
     DefineUProperty(float, OverlapRadius)
 };
 
@@ -38,18 +41,36 @@ class UFortIndicatedActorManagementLibrary : public UObject
     DefineUFunction(AddActorsToIndicatedList)
     DefineUFunction(RemoveActorFromIndicatedList)
     DefineUFunction(RemoveGroupFromIndicatedList)
+    // 12.20+ (12.21 CL-12353830): the outline's four, stripped the same way (AddActorsInRadiusToStenciledList's exec
+    // 0x27DAB70 and AddActorsToStenciledList's 0x27DB010 only free their copies, RemoveActorFromStenciledList shares
+    // RemoveActorFromIndicatedList's stub exec 0x27DCB00, RemoveGroupFromStenciledList's 0x27DCC00 ends in the stub).
+    // GAB_InterrogatePlayer_Reveal's Reveal builds FStenciledActorData four times next to the indicated data.
+    DefineUFunction(AddActorsInRadiusToStenciledList)
+    DefineUFunction(AddActorsToStenciledList)
+    DefineUFunction(RemoveActorFromStenciledList)
+    DefineUFunction(RemoveGroupFromStenciledList)
 
 public:
     static void AddActorsInRadiusToIndicatedList(AFortPlayerControllerAthena* InstigatingController, const TStructArray<FIndicatedActorDataWithFilter>& IndicatedActorFilterDatas);
     static void AddActorsToIndicatedList(AFortPlayerControllerAthena* InstigatingController, const TArray<AActor*>& IndicatedActors, const FIndicatedActorData& IndicatedActorData);
     static void RemoveActorFromIndicatedList(AFortPlayerControllerAthena* InstigatingController, AActor* IndicatedActor, uint8_t IndicatedType, bool bIncludeSquad);
     static void RemoveGroupFromIndicatedList(AFortPlayerControllerAthena* InstigatingController, const FString& GroupIdentifier, uint8_t IndicatedType, bool bIncludeSquad);
+    static void AddActorsInRadiusToStenciledList(AFortPlayerControllerAthena* InstigatingController, const TStructArray<FIndicatedActorDataWithFilter>& StenciledActorFilterDatas);
+    static void AddActorsToStenciledList(AFortPlayerControllerAthena* InstigatingController, const TArray<AActor*>& StenciledActors, const FStenciledActorData& StenciledActorData);
+    static void RemoveActorFromStenciledList(AFortPlayerControllerAthena* InstigatingController, AActor* StenciledActor, bool bIncludeSquad);
+    static void RemoveGroupFromStenciledList(AFortPlayerControllerAthena* InstigatingController, const FString& GroupIdentifier, bool bIncludeSquad);
 
     static void HookNatives();
 
 private:
+    static void HookStenciledNatives();
+
     DECLARE_FUNCTION(execAddActorsInRadiusToIndicatedList);
     DECLARE_FUNCTION(execAddActorsToIndicatedList);
     DECLARE_FUNCTION(execRemoveActorFromIndicatedList);
     DECLARE_FUNCTION(execRemoveGroupFromIndicatedList);
+    DECLARE_FUNCTION(execAddActorsInRadiusToStenciledList);
+    DECLARE_FUNCTION(execAddActorsToStenciledList);
+    DECLARE_FUNCTION(execRemoveActorFromStenciledList);
+    DECLARE_FUNCTION(execRemoveGroupFromStenciledList);
 };

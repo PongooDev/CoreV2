@@ -344,6 +344,7 @@
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Kismet\KismetSystemLibrary.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Kismet\KismetTextLibrary.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Materials\MaterialInstanceDynamic.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Materials\MaterialParameterCollection.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\PhysicsEngine\BodySetup.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Public\EngineLogs.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Public\NetworkingDistanceConstants.h" />

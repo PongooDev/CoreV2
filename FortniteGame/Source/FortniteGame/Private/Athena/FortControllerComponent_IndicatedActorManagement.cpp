@@ -5,6 +5,10 @@
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
 #include "Finder.h"
+#include "FortAssetManager.h"
+#include "FortGameData.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Math/UnrealMathUtility.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/Pawn.h"
 #include "Algo/StableSort.h"
@@ -205,6 +209,176 @@ void UFortControllerComponent_IndicatedActorManagement::RemoveGroupFromIndicated
 #endif
 }
 
+FStenciledActorInfoArray* UFortControllerComponent_IndicatedActorManagement::GetDeferredStenciledActorList() const
+{
+    // 12.21's constructor (0x1BBF700) builds four lists: IndicatedActorList, its deferred twin, StenciledActorList and its
+    // deferred twin (+0x410), the second read as GetDeferredIndicatedActorList reads the first.
+    FStenciledActorInfoArray& List = GetMember_StenciledActorList();
+    const ptrdiff_t Offset = reinterpret_cast<uint8_t*>(&List) - reinterpret_cast<const uint8_t*>(this);
+    const int32_t ListSize = FStenciledActorInfoArray::StaticStruct()->GetStructureSize();
+    if (Offset + 2 * ListSize > StaticClass()->GetPropertiesSize())
+    {
+        return nullptr;
+    }
+    return reinterpret_cast<FStenciledActorInfoArray*>(reinterpret_cast<uint8_t*>(&List) + ListSize);
+}
+
+template <class PredicateType>
+void UFortControllerComponent_IndicatedActorManagement::RemoveStenciledActors(const PredicateType& Predicate)
+{
+    FStenciledActorInfoArray* Lists[] = { &GetMember_StenciledActorList(), GetDeferredStenciledActorList() };
+    for (FStenciledActorInfoArray* List : Lists)
+    {
+        if (!List)
+        {
+            continue;
+        }
+        TStructArray<FStenciledActorInfoEntry>& Entries = List->Entries;
+        bool bRemoved = false;
+        for (int32_t Index = Entries.Num() - 1; Index >= 0; --Index)
+        {
+            if (Predicate(Entries[Index]))
+            {
+                Entries.RemoveAt(Index);
+                bRemoved = true;
+            }
+        }
+        if (bRemoved)
+        {
+            List->MarkArrayDirty();
+        }
+    }
+}
+
+void UFortControllerComponent_IndicatedActorManagement::AddStenciledActors(const TArray<AActor*>& SortedActors, const FStenciledActorData& Data, float Now)
+{
+    UScriptStruct* DataStruct = FStenciledActorData::StaticStruct();
+    FStenciledActorInfoArray* DeferredList = GetDeferredStenciledActorList();
+    const float StepTime = Data.StepTime;
+    const float Duration = Data.Duration;
+    for (int32_t Index = 0; Index < SortedActors.Num(); ++Index)
+    {
+        AActor* Actor = SortedActors[Index];
+        if (!Actor)
+        {
+            continue;
+        }
+        // An actor already outlined is outlined again from now on (21.40 checks with IsActorInStenciledList).
+        RemoveStenciledActors([Actor](FStenciledActorInfoEntry& Entry)
+        {
+            return Entry.Actor == Actor;
+        });
+        const bool bDeferred = StepTime > 0.0f && DeferredList;
+        FStenciledActorInfoArray& List = bDeferred ? *DeferredList : GetMember_StenciledActorList();
+        TStructArray<FStenciledActorInfoEntry>& Entries = List.Entries;
+        FStenciledActorInfoEntry& Entry = Entries.AddDefaulted();
+        Entry.Actor = Actor;
+        Entry.StartTime = bDeferred ? Now + StepTime * static_cast<float>(Index) : Now;
+        Entry.EndTime = Duration > 0.0f ? Entry.StartTime + Duration : 0.0f;
+        FStenciledActorData& EntryData = Entry.Data;
+        DataStruct->CopyScriptStruct(&EntryData, &Data);
+        if (!bDeferred)
+        {
+            List.MarkItemDirty(Entry);
+        }
+    }
+}
+
+// A stencil name's index: its scalar in UFortGameData's StencilDefinitionCollection, rounded, the way the intact
+// UFortHighlightObjectInWorldComponent (12.21 BeginPlay 0x1C01520) fills FHighlightObjectData's indices from their names.
+// 0 for None or a name the collection doesn't have.
+static uint8_t StencilIndexOf(const UMaterialParameterCollection* Collection, FName StencilName)
+{
+    const FCollectionScalarParameter* Parameter = Collection && !StencilName.IsNone() ? Collection->GetScalarParameterByName(StencilName) : nullptr;
+    return Parameter ? static_cast<uint8_t>(FMath::RoundToInt(Parameter->DefaultValue)) : 0;
+}
+
+void UFortControllerComponent_IndicatedActorManagement::AddActorsToStenciledList(TArray<AActor*>& StenciledActors, const FStenciledActorData& Data)
+{
+#if WITH_SERVER_CODE
+    // Best guess at the stripped body (12.21's 0x1BC1DF0 keeps only the data copy's free), as AddActorsToIndicatedList:
+    // sorted from the pawn when StepTime spreads the reveal out, the squad given its own copies. The client applies the
+    // replicated indices as they are, so the names are turned into indices here.
+    UWorld* World = GetWorld();
+    if (!World || StenciledActors.Num() == 0)
+    {
+        return;
+    }
+    AController* Controller = Cast<AController>(GetOwner());
+    APawn* Pawn = Controller ? Controller->GetPawn() : nullptr;
+    USceneComponent* PawnRoot = Pawn ? Pawn->GetRootComponent() : nullptr;
+    if (PawnRoot && Data.StepTime > 0.0f)
+    {
+        const FVector Origin = PawnRoot->GetComponentLocation();
+        Algo::StableSort(StenciledActors, [&Origin](AActor* A, AActor* B)
+        {
+            USceneComponent* RootA = A ? A->GetRootComponent() : nullptr;
+            USceneComponent* RootB = B ? B->GetRootComponent() : nullptr;
+            const float DistA = RootA ? FVector::DistSquared(Origin, RootA->GetComponentLocation()) : 3.4e38f;
+            const float DistB = RootB ? FVector::DistSquared(Origin, RootB->GetComponentLocation()) : 3.4e38f;
+            return DistA < DistB;
+        });
+    }
+    FStructOnScope ResolvedData(FStenciledActorData::StaticStruct());
+    FStenciledActorData& Resolved = *reinterpret_cast<FStenciledActorData*>(ResolvedData.GetStructMemory());
+    FStenciledActorData::StaticStruct()->CopyScriptStruct(&Resolved, &Data);
+    UFortGameData* GameData = UFortGameData::HasStencilDefinitionCollection() ? UFortAssetManager::Get().GetGameData() : nullptr;
+    UObject* CollectionObject = GameData ? GameData->StencilDefinitionCollection.LoadSynchronous() : nullptr;
+    const UMaterialParameterCollection* Collection = CollectionObject ? Cast<UMaterialParameterCollection>(CollectionObject) : nullptr;
+    Resolved.FriendlyStencilIndex = StencilIndexOf(Collection, Resolved.FriendlyStencilName);
+    Resolved.EnemyStencilIndex = StencilIndexOf(Collection, Resolved.EnemyStencilName);
+    const float Now = World->GetTimeSeconds();
+    AddStenciledActors(StenciledActors, Resolved, Now);
+    // The tick's ShareActorWith branch is stripped to a GroupIdentifier copy; the squad gets its copies here, at the same
+    // times (AllTeam as the squad, as for the indicated actors).
+    if (Resolved.ShareActorWith != 0)
+    {
+        Resolved.ShareActorWith = 0;
+        for (UFortControllerComponent_IndicatedActorManagement* Component : GetSquadComponents())
+        {
+            Component->AddStenciledActors(StenciledActors, Resolved, Now);
+        }
+    }
+    UE_LOG(LogFort, Log, TEXT("IndicatedActorManagement: %s outlines %d actor(s) for %.1f s (group '%s', stencils %u/%u)"), *GetOwner()->GetName(), StenciledActors.Num(),
+        Resolved.Duration, *Resolved.GroupIdentifier, Resolved.FriendlyStencilIndex, Resolved.EnemyStencilIndex);
+#endif
+}
+
+void UFortControllerComponent_IndicatedActorManagement::RemoveActorFromStenciledList(AActor* StenciledActor, bool bIncludeSquad)
+{
+#if WITH_SERVER_CODE
+    RemoveStenciledActors([StenciledActor](FStenciledActorInfoEntry& Entry)
+    {
+        return Entry.Actor == StenciledActor;
+    });
+    if (bIncludeSquad)
+    {
+        for (UFortControllerComponent_IndicatedActorManagement* Component : GetSquadComponents())
+        {
+            Component->RemoveActorFromStenciledList(StenciledActor, false);
+        }
+    }
+#endif
+}
+
+void UFortControllerComponent_IndicatedActorManagement::RemoveGroupFromStenciledList(const FString& GroupIdentifier, bool bIncludeSquad)
+{
+#if WITH_SERVER_CODE
+    RemoveStenciledActors([&GroupIdentifier](FStenciledActorInfoEntry& Entry)
+    {
+        FStenciledActorData& Data = Entry.Data;
+        return Data.GroupIdentifier == GroupIdentifier;
+    });
+    if (bIncludeSquad)
+    {
+        for (UFortControllerComponent_IndicatedActorManagement* Component : GetSquadComponents())
+        {
+            Component->RemoveGroupFromStenciledList(GroupIdentifier, false);
+        }
+    }
+#endif
+}
+
 DEFINE_FUNCTION(UFortControllerComponent_IndicatedActorManagement::execAddActorsToIndicatedList)
 {
     // IndicatedActors is a reference parameter: Blueprint bytecode steps a copy of it into the array (a ProcessEvent
@@ -259,8 +433,44 @@ DEFINE_FUNCTION(UFortControllerComponent_IndicatedActorManagement::execRemoveGro
     P_NATIVE_END;
 }
 
+DEFINE_FUNCTION(UFortControllerComponent_IndicatedActorManagement::execAddActorsToStenciledList)
+{
+    // StenciledActors is a reference parameter, stepped into a copy as AddActorsToIndicatedList's.
+    TArray<AActor*> Z_Param_StenciledActors;
+    P_STACK.StepCompiledIn<UArrayProperty>(&Z_Param_StenciledActors);
+    FStructOnScope Z_Param_Data(FStenciledActorData::StaticStruct());
+    P_STACK.StepCompiledIn<UStructProperty>(Z_Param_Data.GetStructMemory());
+    // Core's add already replaces an actor's entry, so the list stays unique either way.
+    P_GET_UBOOL(Z_Param_bAddAsUnique);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortControllerComponent_IndicatedActorManagement*>(Context)->AddActorsToStenciledList(Z_Param_StenciledActors, *reinterpret_cast<const FStenciledActorData*>(Z_Param_Data.GetStructMemory()));
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortControllerComponent_IndicatedActorManagement::execRemoveActorFromStenciledList)
+{
+    P_GET_OBJECT(AActor, Z_Param_StenciledActor);
+    P_GET_UBOOL(Z_Param_bIncludeSquad);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortControllerComponent_IndicatedActorManagement*>(Context)->RemoveActorFromStenciledList(Z_Param_StenciledActor, Z_Param_bIncludeSquad);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortControllerComponent_IndicatedActorManagement::execRemoveGroupFromStenciledList)
+{
+    P_GET_PROPERTY(UStrProperty, Z_Param_GroupIdentifier);
+    P_GET_UBOOL(Z_Param_bIncludeSquad);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortControllerComponent_IndicatedActorManagement*>(Context)->RemoveGroupFromStenciledList(Z_Param_GroupIdentifier, Z_Param_bIncludeSquad);
+    P_NATIVE_END;
+}
+
 void UFortControllerComponent_IndicatedActorManagement::HookNatives()
 {
+    HookStenciledNatives();
     // The three are stripped together. Add's stripped body only frees its array copy, which no stub check knows, so
     // RemoveActorFromIndicatedList's exec, which ends in the shared empty function, stands for all three.
     UFunction* RemoveActor = StaticClass() ? FindStaticFunction_RemoveActorFromIndicatedList() : nullptr;
@@ -281,4 +491,27 @@ void UFortControllerComponent_IndicatedActorManagement::HookNatives()
     const UFortControllerComponent_IndicatedActorManagement* Default = static_cast<const UFortControllerComponent_IndicatedActorManagement*>(StaticClass()->GetDefaultObject());
     UE_LOG(LogFort, Log, TEXT("Hook UFortControllerComponent_IndicatedActorManagement: AddActorsToIndicatedList, RemoveActorFromIndicatedList, RemoveGroupFromIndicatedList natives%s"),
         Default && Default->GetDeferredIndicatedActorList() ? L"" : L" (no deferred list: every entry starts at once)");
+}
+
+void UFortControllerComponent_IndicatedActorManagement::HookStenciledNatives()
+{
+    // 12.20+. Stripped together; RemoveActorFromStenciledList's exec, the shared stub, stands for the three.
+    UFunction* RemoveActor = StaticClass() && HasStenciledActorList() ? FindStaticFunction_RemoveActorFromStenciledList() : nullptr;
+    UFunction* RemoveGroup = RemoveActor ? FindStaticFunction_RemoveGroupFromStenciledList() : nullptr;
+    UFunction* AddActors = RemoveGroup ? FindStaticFunction_AddActorsToStenciledList() : nullptr;
+    if (!AddActors || !FStenciledActorInfoArray::StaticStruct() || !FStenciledActorData::StaticStruct())
+    {
+        return;
+    }
+    if (!Finder::ExecRunsStub(RemoveActor))
+    {
+        UE_LOG(LogFort, Log, TEXT("Finder: UFortControllerComponent_IndicatedActorManagement's stenciled natives are intact in this build"));
+        return;
+    }
+    AddActors->SetNativeFunc(&execAddActorsToStenciledList);
+    RemoveActor->SetNativeFunc(&execRemoveActorFromStenciledList);
+    RemoveGroup->SetNativeFunc(&execRemoveGroupFromStenciledList);
+    const UFortControllerComponent_IndicatedActorManagement* Default = static_cast<const UFortControllerComponent_IndicatedActorManagement*>(StaticClass()->GetDefaultObject());
+    UE_LOG(LogFort, Log, TEXT("Hook UFortControllerComponent_IndicatedActorManagement: AddActorsToStenciledList, RemoveActorFromStenciledList, RemoveGroupFromStenciledList natives%s"),
+        Default && Default->GetDeferredStenciledActorList() ? L"" : L" (no deferred list: every entry starts at once)");
 }

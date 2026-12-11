@@ -71,6 +71,10 @@ public:
     // 4.0: the ability a spray plays through (GAB_Spray_Generic; the spray is the spec's source object).
     DefineUProperty(TAssetSubclassOf<UGameplayAbility>, SprayGameplayAbility)
     DefineUProperty(TAssetPtr<UFortWorldItemDefinition>, EditToolItem)
+    // 12.00+ (the stencil indices' names, e.g. 12.21 +0x14F0): a UMaterialParameterCollection whose scalars are the custom
+    // depth stencil values, read by name (UFortHighlightObjectInWorldComponent, the stenciled actors).
+    DefineUProperty(TAssetPtr<UObject>, StencilDefinitionCollection)
+    static bool HasStencilDefinitionCollection() { return Member_StencilDefinitionCollection.IsAvailable(); }
     DefineUStructArrayProperty(FItemDefinitionAndCount, DefaultInventoryList)
     DefineUProperty(TArray<TAssetSubclassOf<AFortAIDirector>>, AIDirectors)
     DefineUProperty(UClass*, SharedMissionListsClass)

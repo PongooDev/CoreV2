@@ -1333,6 +1333,9 @@
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Materials\MaterialInstanceDynamic.h">
       <Filter>Engine\Source\Runtime\Engine\Classes\Materials</Filter>
     </ClInclude>
+    <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Materials\MaterialParameterCollection.h">
+      <Filter>Engine\Source\Runtime\Engine\Classes\Materials</Filter>
+    </ClInclude>
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\PhysicsEngine\BodySetup.h">
       <Filter>Engine\Source\Runtime\Engine\Classes\PhysicsEngine</Filter>
     </ClInclude>

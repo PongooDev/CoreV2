@@ -37,13 +37,22 @@ FGameplayAttribute::FGameplayAttribute(UProperty* NewProperty)
     AttributeName = Attribute->GetName();
     if (HasFieldPath())
     {
-        // FFieldPath::Generate for a property of a UStruct: Path is its name, ResolvedOwner the struct.
+        // FFieldPath::Generate: Path is the field's name, then each owner's up to the package ("WeaponRateOfFire",
+        // "FortWeaponAttrSet", "/Script/FortniteGame"), and ResolvedOwner the struct. The engine's copy of a TFieldPath
+        // keeps ResolvedField only while its serial matches (12.21's copy constructor, inlined in
+        // execEvaluateAttributeValueWithTagsAndBase 0xFFFF80095DDEDEE0, compares it with a global); otherwise it resolves
+        // Path again (TryToResolvePath 0xFFFF80096042BF20), which needs the owners' names: with the field's name alone
+        // the copy came out empty and every attribute Core passed by value failed (#1074).
         UObject* Owner = GetOwnerUObject(Attribute);
         UStruct* const OwnerStruct = Owner && Owner->IsA(UStruct::StaticClass()) ? static_cast<UStruct*>(Owner) : nullptr;
         const FWeakObjectPtr ResolvedOwner(OwnerStruct);
         memcpy(&OwnerOrResolvedOwner, &ResolvedOwner, sizeof(OwnerOrResolvedOwner));
         TArray<FName>* const Path = new (FieldPath) TArray<FName>();
         Path->Add(Attribute->GetFName());
+        for (UObject* Outer = Owner; Outer; Outer = Outer->GetOuter())
+        {
+            Path->Add(Outer->GetFName());
+        }
         FieldPathAttributeOwner = OwnerStruct;
         return;
     }

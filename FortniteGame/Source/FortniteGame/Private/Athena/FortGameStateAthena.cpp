@@ -899,6 +899,21 @@ void AFortGameStateAthena::JumpBotsOffAircraft()
 #endif
 }
 
+#if WITH_SERVER_CODE
+// The id a player state's game member item goes by: its UniqueId, else a bot's BotUniqueId. A bot whose BotData sets
+// bRequiresUniqueNetId but isn't named by Core's name pick (a Decoy Grenade's copy, BD_DangerGrape_Default: SkinName)
+// gets no UniqueId from Core, only the BotUniqueId its name step makes (12.10 0x1571A70: the MCP identity's
+// CreateUniquePlayerId of its name), which the item's add finds it by.
+static const FUniqueNetIdRepl& GetGameMemberUniqueId(AFortPlayerStateAthena* PlayerState)
+{
+    if (!PlayerState->UniqueId.IsValid() && PlayerState->bIsABot && AFortPlayerStateAthena::HasBotUniqueId())
+    {
+        return PlayerState->GetMember_BotUniqueId();
+    }
+    return PlayerState->GetMember_UniqueId();
+}
+#endif
+
 void AFortGameStateAthena::AddPlayerStateToGameMemberInfo(AFortPlayerStateAthena* PlayerState)
 {
 #if WITH_SERVER_CODE
@@ -906,7 +921,7 @@ void AFortGameStateAthena::AddPlayerStateToGameMemberInfo(AFortPlayerStateAthena
     {
         return;
     }
-    const FUniqueNetIdRepl& UniqueId = PlayerState->UniqueId;
+    const FUniqueNetIdRepl& UniqueId = GetGameMemberUniqueId(PlayerState);
     const uint8_t SquadId = PlayerState->SquadId;
     const uint8_t TeamIndex = static_cast<uint8_t>(PlayerState->TeamIndex);
     // A player not placed yet: squad 0 is none, and the clients' maps would file them under it.
@@ -976,7 +991,7 @@ void AFortGameStateAthena::AddPlayerStateToGameMemberInfo(AFortPlayerStateAthena
 void AFortGameStateAthena::RemovePlayerStateFromGameMemberInfo(AFortPlayerStateAthena* PlayerState)
 {
 #if WITH_SERVER_CODE
-    if (Role != ROLE_Authority || !PlayerState || !HasGameMemberInfoArray() || !PlayerState->UniqueId.IsValid()
+    if (Role != ROLE_Authority || !PlayerState || !HasGameMemberInfoArray() || !GetGameMemberUniqueId(PlayerState).IsValid()
         || !Finder::ResolveGameMemberRemovedLive(FGameMemberInfoArray::OwningGameStateOffset()))
     {
         return;
@@ -987,7 +1002,7 @@ void AFortGameStateAthena::RemovePlayerStateFromGameMemberInfo(AFortPlayerStateA
         return;
     }
     TStructArray<FGameMemberInfo>& Members = MemberInfo.Members;
-    const FString Id = PlayerState->UniqueId.ToString();
+    const FString Id = GetGameMemberUniqueId(PlayerState).ToString();
     int32_t Removed = 0;
     for (int32_t Index = Members.Num() - 1; Index >= 0; --Index)
     {

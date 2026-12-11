@@ -489,8 +489,23 @@ void UFortServerBotManagerAthena::OnBotConfigured(AFortAthenaAIBotController* Bo
     }
     GameMode->UpdateTeamXPlayersLeft();
     AFortPlayerStateAthena* const State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(reinterpret_cast<AController*>(Bot)->PlayerState)));
-    if (!State || !FillsPlayersTeams())
+    if (!State)
     {
+        return;
+    }
+    if (!FillsPlayersTeams())
+    {
+        // A bot spawned once the match is on (a Decoy Grenade's copy of its thrower, B_Athena_DangerGrape's BeginPlay:
+        // SpawnBot; a Bot Grenade's; a respawn) never boards, so Core's PlaceBotsInAircraft never makes it a game member.
+        // The clients' team and squad maps come only from GameMemberInfoArray (12.10 NotifyGameMemberAdded 0x1879840,
+        // whose +0x1668 broadcast the HUD's player indicator layer binds at 0x49F99D0 to rebuild its teammates'
+        // markers), so a decoy PlaceBotOnTeam (0x18305C0) put on its thrower's team had no marker above its head
+        // (CoreV2 #1063). Best guess at Epic's site: the bot's placement, as Core's players get theirs when placed.
+        AFortGameStateAthena* const GameState = static_cast<AFortGameStateAthena*>(CachedGameState);
+        if (GameState && GameState->GamePhase > EAthenaGamePhase::GetWarmup())
+        {
+            GameState->AddPlayerStateToGameMemberInfo(State);
+        }
         return;
     }
     AFortTeamInfo* const Team = State->PlayerTeam;

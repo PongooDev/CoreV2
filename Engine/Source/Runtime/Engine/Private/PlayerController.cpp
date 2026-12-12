@@ -89,6 +89,12 @@ bool APlayerController::ClientSetViewTarget(AActor* A)
     return A && Params.Set(L"A", A) && Params.Call(this);
 }
 
+bool APlayerController::ClientSetLocation(const FVector& NewLocation, const FRotator& NewRotation)
+{
+    Reflection::FParams Params(FindStaticFunction_ClientSetLocation(), true);
+    return Params.Set(L"NewLocation", NewLocation) && Params.Set(L"NewRotation", NewRotation) && Params.Call(this);
+}
+
 void APlayerController::SendToConsole(const FString& Command)
 {
 #if ALLOW_CONSOLE

@@ -23,6 +23,7 @@ public:
     DefineUFunction(ServerAcknowledgePossession)
     DefineUFunction(ClientSetViewTarget)
     DefineUFunction(ServerRestartPlayer)
+    DefineUFunction(ClientSetLocation)
     // The engine's "waiting to respawn": ServerRestartPlayer restarts a Spectating controller only with it.
     DefineBitfieldUProperty(bPlayerIsWaiting)
     static bool HasPlayerIsWaiting() { return Member_bPlayerIsWaiting.IsAvailable(); }
@@ -39,6 +40,9 @@ public:
     // The server's camera manager sends it only when its own view target changes, so a view the client set on its own
     // (a camera actor) is only left through this. False where the build has no such function.
     bool ClientSetViewTarget(AActor* A);
+    // Server: the engine's ClientSetLocation RPC (reliable): the client's pawn is put at NewLocation at once, without
+    // waiting for the movement's correction of its next move. False where the build has no such UFunction.
+    bool ClientSetLocation(const FVector& NewLocation, const FRotator& NewRotation);
 
     static void Hook();
     // Client: every local player controller gets its cheat manager as soon as it exists (#75), the way the controller's

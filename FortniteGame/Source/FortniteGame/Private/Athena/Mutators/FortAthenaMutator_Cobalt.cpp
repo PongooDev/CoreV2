@@ -14,6 +14,7 @@
 #include "GameFramework/Controller.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
 #include "Hooks.h"
 #include "Kismet/GameplayStatics.h"
 #include "Log.h"
@@ -66,6 +67,17 @@ static void SwapElements(TArray<T>& Array, int32_t A, int32_t B)
     const T Temp = Array[A];
     Array[A] = Array[B];
     Array[B] = Temp;
+}
+
+// Core's: the rounds a bracket of NumTeams needs to leave one team (byes for an odd count).
+static int32_t RoundsToDecide(int32_t NumTeams)
+{
+    int32_t Rounds = 1;
+    while ((1 << Rounds) < NumTeams)
+    {
+        ++Rounds;
+    }
+    return Rounds;
 }
 
 static AController* ControllerOf(AFortPlayerStateAthena* PlayerState)
@@ -183,17 +195,16 @@ void AFortAthenaMutator_Cobalt::OnGamePhaseChanged(uint8_t NewPhase)
     }
     State.bCobaltStarted = true;
     // The bracket's first round is the one that leaves one team after the last round: 16 squads start at round 0, 3
-    // squads at FinalRound - 1 (one has a bye).
+    // squads at FinalRound - 1 (one has a bye). More teams than the playlist's MaxTeamCount (a solo player and 63 bots
+    // make 17) start below 0, so the two teams' round is still GetFinalRoundIndex(): the clients' round name is
+    // UCobaltWidgetBase::GetRoundNameIndex (12.21 0xFFFF800962132820: RoundNames.Num() + Max(ActiveRound, 0) -
+    // GetFinalRoundIndex() - 1), which showed "Invalid Round" for a fifth round from 0 and "Finals" with 3 teams left
+    // (CoreV2 #1089).
     const int32_t FinalRound = GetFinalRoundIndex();
-    int32_t RoundsNeeded = 1;
-    while ((1 << RoundsNeeded) < Teams.Num())
-    {
-        ++RoundsNeeded;
-    }
-    FirstRound = static_cast<int8_t>(FMath::Max(FinalRound - RoundsNeeded + 1, 0));
+    FirstRound = static_cast<int8_t>(FMath::Max(FinalRound - RoundsToDecide(Teams.Num()) + 1, -100));
     ActiveRound = FirstRound;
     bIsCobaltFinished = false;
-    UE_LOG(LogFortCobalt, Log, TEXT("Knockout: %d teams, rounds %d to %d"), Teams.Num(), static_cast<int32_t>(FirstRound), FinalRound);
+    UE_LOG(LogFortCobalt, Log, TEXT("Knockout: %d teams, rounds %d to %d (the final)"), Teams.Num(), static_cast<int32_t>(FirstRound), FinalRound);
     SetupStormShieldsForNextRound_Bracket();
 #endif
 }
@@ -326,8 +337,16 @@ void AFortAthenaMutator_Cobalt::SetupStormShieldsForNextRound_Bracket()
         Entry.Team0RespawnPoint = FVector2D(Location.X + Direction.X, Location.Y + Direction.Y);
         Entry.Team1RespawnPoint = FVector2D(Location.X - Direction.X, Location.Y - Direction.Y);
         Array.MarkItemDirty(Entry);
-        UE_LOG(LogFortCobalt, Log, TEXT("Knockout: round %d, teams %d and %d fight at %s (%.0f, %.0f, %.0f), radius %.0f"), static_cast<int32_t>(ActiveRound),
-            static_cast<int32_t>(EntryTeams[0]), EntryTeams.Num() > 1 ? static_cast<int32_t>(EntryTeams[1]) : -1, *POI.POITag.TagName.ToString(), Location.X, Location.Y, Location.Z, Radius);
+        if (EntryTeams.Num() > 1)
+        {
+            UE_LOG(LogFortCobalt, Log, TEXT("Knockout: round %d, teams %d and %d fight at %s (%.0f, %.0f, %.0f), radius %.0f"), static_cast<int32_t>(ActiveRound),
+                static_cast<int32_t>(EntryTeams[0]), static_cast<int32_t>(EntryTeams[1]), *POI.POITag.TagName.ToString(), Location.X, Location.Y, Location.Z, Radius);
+        }
+        else
+        {
+            UE_LOG(LogFortCobalt, Log, TEXT("Knockout: round %d, team %d has a bye at %s (%.0f, %.0f, %.0f), radius %.0f"), static_cast<int32_t>(ActiveRound),
+                static_cast<int32_t>(EntryTeams[0]), *POI.POITag.TagName.ToString(), Location.X, Location.Y, Location.Z, Radius);
+        }
     }
     const bool bFirstRound = ActiveRound == FirstRound;
     bTeleportComplete = false;
@@ -409,7 +428,21 @@ void AFortAthenaMutator_Cobalt::TeleportPlayersToStormShields()
                 }
                 const float Offset = (static_cast<float>(Member) - static_cast<float>(States.Num() - 1) * 0.5f) * Spacing;
                 const FVector Location = FVector(Point.X, Point.Y, Height) + Across * Offset;
-                reinterpret_cast<AActor*>(Pawn)->TeleportTo(Location, FRotator(0.0f, Yaw, 0.0f));
+                const FRotator Rotation(0.0f, Yaw, 0.0f);
+                reinterpret_cast<AActor*>(Pawn)->TeleportTo(Location, Rotation);
+                // A player's client learns of a server teleport only from the correction of its next move, a round trip
+                // later, while bIsSkydiving replicates with this frame's update: its pawn began the skydive where it
+                // stood, under the auto-deploy height, opened the glider at once and glided against the server's skydive
+                // until the server's own deploy (CoreV2 #1089; 182 of 218 moves rejected after a round's teleport). The
+                // reliable RPC goes out before this frame's property update, so the client is up there first. Epic's
+                // 12.21 Knockout respawns its players instead (AFortAthenaMutator_SynchronizedTeleport::
+                // HandlePlayerPawnPossessedPostRespawn, 0xFFFF80095F16A650, whose teleport is stripped), as Core's
+                // respawns in the air do: a new pawn skydives from its spawn. The teleport and skydive are
+                // AFortPlayerPawnAthena::TeleportToSkyDive's (0xFFFF80095F06B950: TeleportTo, then BeginSkydiving(true)).
+                if (APlayerController* PlayerController = Cast<APlayerController>(reinterpret_cast<UObject*>(Controller)))
+                {
+                    PlayerController->ClientSetLocation(Location, Rotation);
+                }
                 Pawn->BeginSkydiving(true);
                 ++Teleported;
             }
@@ -568,11 +601,22 @@ void AFortAthenaMutator_Cobalt::OnRoundTimerComplete()
         {
             MutatorWorld->GetTimerManager().SetTimer(MatchStateOf(Mutator).RoundEndTimerHandle, FTimerDelegate::CreateLambda([WeakThis]()
             {
-                if (AFortAthenaMutator_Cobalt* Next = reinterpret_cast<AFortAthenaMutator_Cobalt*>(WeakThis.Get()))
+                AFortAthenaMutator_Cobalt* Next = reinterpret_cast<AFortAthenaMutator_Cobalt*>(WeakThis.Get());
+                if (!Next)
                 {
-                    Next->IncrementActiveRound();
-                    Next->SetupStormShieldsForNextRound_Bracket();
+                    return;
                 }
+                // A team that left during the round can leave one team: it has won the bracket.
+                const TArray<uint8_t> Left = Next->GetAdvancingTeams();
+                if (Left.Num() <= 1)
+                {
+                    Next->bIsCobaltFinished = true;
+                    Next->ForceNetUpdate();
+                    Next->FinishCobalt(Left.Num() == 1 ? Left[0] : 0);
+                    return;
+                }
+                Next->IncrementActiveRound();
+                Next->SetupStormShieldsForNextRound_Bracket();
             }), NextRoundDelay, false);
         }
     }), SpectateDelay, false);
@@ -657,7 +701,9 @@ void AFortAthenaMutator_Cobalt::DestroyStormShields()
 
 void AFortAthenaMutator_Cobalt::IncrementActiveRound()
 {
-    ActiveRound = static_cast<int8_t>(ActiveRound + 1);
+    // Core's: a team that left skips the bracket ahead, so the round of the last two teams stays GetFinalRoundIndex().
+    const int32_t Aligned = GetFinalRoundIndex() - RoundsToDecide(GetAdvancingTeams().Num()) + 1;
+    ActiveRound = static_cast<int8_t>(FMath::Max(ActiveRound + 1, Aligned));
     ForceNetUpdate();
 }
 

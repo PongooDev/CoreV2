@@ -570,7 +570,9 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Items\FortSchematicItem.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Items\FortSchematicItemDefinition.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Minigame\FortMinigame.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Minigame\FortMinigameItemContainerComponent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Minigame\FortMinigameItemListComponent.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Minigame\FortMinigameSpawnerComponent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Minigame\FortMinigameLogicComponent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Minigame\FortMinigameManager.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Minigame\FortMinigameScoreRegistry.h" />
@@ -931,7 +933,9 @@
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Items\FortSchematicItem.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Items\FortSchematicItemDefinition.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Minigame\FortMinigame.cpp" />
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Minigame\FortMinigameItemContainerComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Minigame\FortMinigameItemListComponent.cpp" />
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Minigame\FortMinigameSpawnerComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Minigame\FortMinigameLogicComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Minigame\FortMinigameManager.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Minigame\FortMinigameScoreRegistry.cpp" />

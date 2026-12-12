@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Minigame/FortMinigameItemListComponent.h"
 #include "Creative/FortVolume.h"
+#include "Minigame/FortMinigameItemContainerComponent.h"
 #include "Finder.h"
 #include "Hooks.h"
 #include "Items/FortItemDefinition.h"
@@ -260,25 +261,13 @@ void UFortMinigameItemListComponent::SetTrackedIndexHK(IFortPickupInstigator* In
 }
 
 #if WITH_SERVER_CODE
-// The slot ClearItems' exec reaches through a virtual call thunk (E9 to mov rax, [rcx]; jmp qword ptr [rax+disp32]),
-// where this class's entry is a stub; -1 otherwise.
-static int32_t StrippedClearAllItemsIndex(UFunction* Clear)
+// UFortMinigameItemContainerComponent::ClearAllItems' slot where this class's entry is a stub; -1 otherwise.
+static int32_t StrippedClearAllItemsIndex()
 {
-    const uintptr_t Exec = reinterpret_cast<uintptr_t>(Clear->GetNativeFunc());
-    uintptr_t Thunk = 0;
-    for (uintptr_t Site = Exec; Site < Exec + 0x20 && !Thunk; ++Site)
-    {
-        Thunk = *reinterpret_cast<const uint8_t*>(Site) == 0xE9 ? Finder::RelativeTarget(Site, 1, 5) : 0;
-    }
-    const uint8_t* const Code = reinterpret_cast<const uint8_t*>(Thunk);
-    if (!Thunk || !Finder::IsReadable(Code, 10) || Code[0] != 0x48 || Code[1] != 0x8B || Code[2] != 0x01 || Code[3] != 0x48 || Code[4] != 0xFF || Code[5] != 0xA0)
-    {
-        return -1;
-    }
-    const int32_t Displacement = *reinterpret_cast<const int32_t*>(Code + 6);
-    UObject* const Default = UFortMinigameItemListComponent::StaticClass()->GetDefaultObject(false);
-    void** const VTable = Default && Displacement > 0 && Displacement % 8 == 0 ? *reinterpret_cast<void***>(Default) : nullptr;
-    return VTable && Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Displacement / 8])) ? Displacement / 8 : -1;
+    const int32_t Index = UFortMinigameItemContainerComponent::ClearAllItemsIndex();
+    UObject* const Default = Index >= 0 ? UFortMinigameItemListComponent::StaticClass()->GetDefaultObject(false) : nullptr;
+    void** const VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
+    return VTable && Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Index])) ? Index : -1;
 }
 
 // AddItem's remains: whatever it runs, it ends in "mov eax, -1" and its epilogue.
@@ -319,7 +308,7 @@ void UFortMinigameItemListComponent::HookNatives()
     // 12.10 (CL-11883027) moves the clear into UFortMinigameItemContainerComponent::ClearAllItems, a new virtual: execClearItems
     // (0x27F3110) jumps to 0x1F1A610, mov rax, [rcx]; jmp qword ptr [rax+3E8h], and this class's slot 0x7D is the empty stub.
     // The override is put back there, so the exec and AFortPlayerController::ServerClearItemList's call both reach it.
-    const int32_t ClearAllItemsIndex = Finder::ExecRunsStub(Clear) ? -1 : StrippedClearAllItemsIndex(Clear);
+    const int32_t ClearAllItemsIndex = Finder::ExecRunsStub(Clear) ? -1 : StrippedClearAllItemsIndex();
     if (AddCalls.empty() || !EndsInIndexNone(AddCalls.back().second) || !AddFromSpawnParamsCall || !Finder::ExecRunsStub(Remove)
         || (!Finder::ExecRunsStub(Clear) && ClearAllItemsIndex < 0))
     {

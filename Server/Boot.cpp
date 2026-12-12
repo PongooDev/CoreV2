@@ -91,6 +91,7 @@
 #include "Minigame/FortMinigame.h"
 #include "Items/FortPickupInstigatorRegistryComponent.h"
 #include "Minigame/FortMinigameItemListComponent.h"
+#include "Minigame/FortMinigameSpawnerComponent.h"
 #include "Online/NotForLicensees/FortMcpConfig.h"
 #include "OnlineSubsystemImpl.h"
 #include "OnlineVoiceImpl.h"
@@ -719,6 +720,8 @@ static void InstallHooks()
             ABuildingProp_CaptureArea::HookCallSites();
             // 11.00 Creative: the devices' item lists (AddItem, AddItemsFromSpawnParams, RemoveItem, ClearItems, stripped).
             UFortMinigameItemListComponent::HookNatives();
+            // 12.10+ Creative (#1098): the vending machine's and Item Spawner's Clear Items (ClearAllItems, stripped).
+            UFortMinigameSpawnerComponent::HookNatives();
             // 11.00 Creative: what becomes of a device's items (AddPickupInstigator, stripped), for the Capture Item Spawner's team, score,
             // drop and respawn (its item count, stripped).
             UFortPickupInstigatorRegistryComponent::HookNatives();

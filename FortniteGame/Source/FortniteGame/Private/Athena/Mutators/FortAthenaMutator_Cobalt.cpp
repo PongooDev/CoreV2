@@ -369,11 +369,23 @@ void AFortAthenaMutator_Cobalt::SetupStormShieldsForNextRound_Bracket()
     // 256, 0xFFFF80095F0E2840) counts a pawn inside only within an active shield, so the island was all storm and open
     // to fights for the whole versus screen (CoreV2 #1078). They skydive into their fights at once and the screen plays
     // over the drop. Later rounds wait behind it in the last round's shields, which stay up until then.
+    // The first round is set up from the phase's broadcast inside AFortGameModeAthena::SkipAircraft, which restarts every
+    // player as soon as the broadcast returns: FinishRestartPlayer (12.21 0xFFFF80095EF88860 -> AGameModeBase's) possesses
+    // the same pawn again, and the possession's Restart sets the default movement mode on the server and, through
+    // ClientRestart, on the client. A skydive begun here was undone at once and the player fell from the sky (CoreV2 #1076:
+    // "Possess" of the same pawn 3 ms after the teleport, server mode Falling). So the drop runs on the timer manager's
+    // next tick, after the restart.
+    const FWeakObjectPtr WeakThis(reinterpret_cast<UObject*>(this));
     if (bFirstRound)
     {
-        TeleportPlayersToStormShields();
+        World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakThis]()
+        {
+            if (AFortAthenaMutator_Cobalt* Mutator = reinterpret_cast<AFortAthenaMutator_Cobalt*>(WeakThis.Get()))
+            {
+                Mutator->TeleportPlayersToStormShields();
+            }
+        }));
     }
-    const FWeakObjectPtr WeakThis(reinterpret_cast<UObject*>(this));
     const float Delay = FMath::Max(static_cast<const FScalableFloat&>(MinimumVersusScreenDuration).GetValueAtLevel(0.0f), 0.1f);
     World->GetTimerManager().SetTimer(MatchStateOf(this).TeleportTimerHandle, FTimerDelegate::CreateLambda([WeakThis, bFirstRound]()
     {

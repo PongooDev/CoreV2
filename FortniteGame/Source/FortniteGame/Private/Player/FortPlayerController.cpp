@@ -2879,6 +2879,49 @@ void AFortPlayerController::EndWeaponAbilities(AFortWeapon* Weapon)
 #endif
 }
 
+void AFortPlayerController::SetClientPawnNewRotation(const FRotator& NewRotation)
+{
+#if WITH_SERVER_CODE
+    // Best guess (21.40 keeps only the UFunction's name): the server-only GA_Creative_Teleport calls it right after
+    // UFortMissionLibrary::TeleportPlayerPawn with the teleporter's yaw and pitch (GetTeleportedPawnYaw/Pitch). The
+    // teleport turns the pawn on the server alone; the owning client keeps aiming its old way until it hears its new
+    // control rotation, as AGameModeBase::FinishRestartPlayer tells a restarted player (roll dropped, camera reset).
+    const FRotator Rotation(NewRotation.Pitch, NewRotation.Yaw, 0.0f);
+    SetControlRotation(Rotation);
+    ClientSetRotation(Rotation, true);
+#endif
+}
+
+DEFINE_FUNCTION(AFortPlayerController::execSetClientPawnNewRotation)
+{
+    // The build's exec takes the rotator by reference; the native only reads it.
+    P_GET_STRUCT(FRotator, Z_Param_NewRotation);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortPlayerController*>(Context)->SetClientPawnNewRotation(Z_Param_NewRotation);
+    P_NATIVE_END;
+}
+
+void AFortPlayerController::HookClientPawnRotationNatives()
+{
+#if WITH_SERVER_CODE
+    // 11.40 and 12.21 (CL-12353830: exec 0x28D9090, shared with AFortPlayerStateEndless::AddBluGloActivityScoreForPlayer,
+    // steps the rotator and calls the shared empty function), so the function gets its own native. Builds without the
+    // UFunction, or with its body, are left alone.
+    UFunction* const Function = FindStaticFunction_SetClientPawnNewRotation();
+    if (!Function || !AController::FindStaticFunction_ClientSetRotation() || (!Natives::FFrame_Step && !Finder::ResolveScriptFrame()))
+    {
+        return;
+    }
+    const bool bStripped = Finder::ExecRunsStub(Function);
+    if (bStripped)
+    {
+        Function->SetNativeFunc(&execSetClientPawnNewRotation);
+    }
+    UE_LOG(LogFortPlayerController, Log, TEXT("Finder: AFortPlayerController::SetClientPawnNewRotation %s"), bStripped ? L"is stripped, restored (native)" : L"is native in this build");
+#endif
+}
+
 void AFortPlayerController::HookVTables()
 {
     UObject* PlayerControllerDefault = StaticClass()->GetDefaultObject(false);
@@ -3248,6 +3291,7 @@ void AFortPlayerController::HookVTables()
     HookEmoteVTables();
     HookSprayVTables();
     HookToyNatives();
+    HookClientPawnRotationNatives();
     HookPersonalVehicleVTables();
     HookQuickBarRecordVTables();
 }

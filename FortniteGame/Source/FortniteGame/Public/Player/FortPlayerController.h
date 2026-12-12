@@ -257,6 +257,7 @@ public:
     DefineUFunction(ServerEmote)
     DefineUFunction(ServerPlaySprayItem)
     DefineUFunction(SpawnToyInstance)
+    DefineUFunction(SetClientPawnNewRotation)
     DefineUFunction(ServerModifyStat)
     DefineUFunction(TogglePersonalVehicle)
     DefineUFunction(IsPersonalVehicleAvailable)
@@ -390,6 +391,9 @@ public:
     // SpawnToyInstance, whose body 5.0 strips. Core's spawns the toy, or moves the player's toy of that class, and fades
     // the oldest out past fort.NumToysAlivePerPlayer.
     AActor* SpawnToyInstance(UClass* ToyClass, const FTransform& SpawnPosition);
+    // Creative teleports (12.21 GA_Creative_Teleport, GA_TeleportPlayerToActor) turn the player through this native after
+    // TeleportPlayerPawn; 11.40 and 12.21 compile its body out.
+    void SetClientPawnNewRotation(const FRotator& NewRotation);
     // Personal vehicles (FortPlayerControllerPersonalVehicle.cpp): 3.0 strips the hoverboard's server RPC; Core's grants
     // and activates the vehicle's ability.
     void TogglePersonalVehicle_Implementation(bool bOn);
@@ -456,6 +460,7 @@ public:
     static void HookEmoteVTables();
     static void HookSprayVTables();
     static void HookToyNatives();
+    static void HookClientPawnRotationNatives();
     static void HookPersonalVehicleVTables();
     // After UFortVehicleSeatWeaponComponent::HookVTables: only where it restored EquipVehicleWeapon.
     static void HookForceEquipValidWeaponVTables();
@@ -473,6 +478,7 @@ public:
     DECLARE_FUNCTION(execCheat);
     DECLARE_FUNCTION(execOnRep_CheatMovement);
     DECLARE_FUNCTION(execSpawnToyInstance);
+    DECLARE_FUNCTION(execSetClientPawnNewRotation);
 
 private:
     static inline bool (*InitializeMcpProfileOG)(AFortPlayerController* This, const void* OnComplete) = nullptr;

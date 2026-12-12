@@ -33,6 +33,7 @@
 #include "Homebase/FortHomebaseManager.h"
 #include "Hooks.h"
 #include "FortKismetLibrary.h"
+#include "FortRuntimeOptions.h"
 #include "FortSpottableActorInterface.h"
 #include "FortTeamInfo.h"
 #include "Items/FortCampaignHeroLoadoutItem.h"
@@ -754,6 +755,18 @@ void AFortPlayerController::Possess(APawn* InPawn)
         // pawn kept its class defaults; PlayerPawn_Ninja's have no mesh or anim class, so without this its montages and
         // root motion never ran on the server (#102, #103). Battle Royale's SetupHero above already sets them on this pawn.
         AFortPlayerState* PartsState = !AthenaController ? Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState))) : nullptr;
+        // Update v12.10's locker in Save the World (#1092): with the runtime options' Battle Royale outfits on, Epic's
+        // AFortPlayerState::ApplyCharacterCustomization (12.21 0x22B89A0) dresses the player from the controller's cosmetic
+        // loadout, which GetOrInitializeHero (0x2233DA0) filled from the campaign profile's Save the World locker; it
+        // falls back to the hero's parts without one. Its caller in Save the World, AFortPlayerStateZone's
+        // ApplyCustomizationToCharacter (0x22B97C0, a virtual nothing in the client exe calls), is stripped server code,
+        // so the player kept the parts Core's SetHeroType gave from the hero. Called here, as Battle Royale's is from
+        // TrySetHeroImplementation, once the pawn exists; builds without the options keep the hero's parts.
+        if (PartsState && !bDisguisePossess && Role == ROLE_Authority && !AFortGameModeAthena::GetCurrent(this) && AFortPlayerState::CanApplyCharacterCustomization()
+            && UFortRuntimeOptions::UsesAthenaOutfitsInSTW())
+        {
+            PartsState->ApplyCharacterCustomization(PlayerPawn);
+        }
         if (PartsState)
         {
             PartsState->OnRep_CharacterParts();

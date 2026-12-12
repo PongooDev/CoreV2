@@ -20,8 +20,8 @@ void UFortNavSystem::OnNavDataRegistered(ANavigationData* NavData)
     Params.Call(this);
 }
 
-// PrepareBoundsAndUnlock's slot in UFortNavSystem's vtable (6.31 0x65). The function that logs its bounds, taken only
-// when it calls ConditionalPopulateNavOctree itself (a body that is there, not a stub left with its string).
+// PrepareBoundsAndUnlock's slot in UFortNavSystem's vtable (6.31 0x65, 12.21 0x7E). The function that logs its bounds,
+// taken only when it calls ConditionalPopulateNavOctree itself (a body that is there, not a stub left with its string).
 static int32_t PrepareBoundsAndUnlockIndex()
 {
     static const int32_t Index = []
@@ -35,9 +35,15 @@ static int32_t PrepareBoundsAndUnlockIndex()
         {
             bIntact = bIntact || Target == PopulateOctree;
         }
-        UObject* Default = bIntact && UFortNavSystem::StaticClass() ? UFortNavSystem::StaticClass()->GetDefaultObject() : nullptr;
+        UObject* Default = FunctionEnd && PopulateOctree && UFortNavSystem::StaticClass() ? UFortNavSystem::StaticClass()->GetDefaultObject() : nullptr;
         void* const* VTable = Default ? *reinterpret_cast<void* const* const*>(Default) : nullptr;
-        for (int32_t Slot = 0; VTable && Slot < 0x200; ++Slot)
+        // 10.10+ make ConditionalPopulateNavOctree virtual, so the intact body calls it through the vtable (call
+        // [rax+320h], UNavigationSystemV1 slot 0x64: 12.10 0x15F1BA0 -> 0x467F4A0, 12.21 0x162FF90 -> 0x472A6D0).
+        for (const int32_t Displacement : !bIntact && VTable ? Finder::DecodedVirtualCallDisplacements(Function) : std::vector<int32_t>())
+        {
+            bIntact = bIntact || (Displacement > 0 && Displacement % 8 == 0 && Displacement / 8 < 0x200 && reinterpret_cast<uintptr_t>(VTable[Displacement / 8]) == PopulateOctree);
+        }
+        for (int32_t Slot = 0; bIntact && VTable && Slot < 0x200; ++Slot)
         {
             if (reinterpret_cast<uintptr_t>(VTable[Slot]) == Function)
             {

@@ -12,6 +12,11 @@ class AFortProjectileBase : public AActor
 
 public:
     DefineUProperty(UProjectileMovementComponent*, ProjectileMovementComponent)
+
+    // The speed a shot of this projectile starts at (12.21's UFunction; 11.50 body 0xFFFF80089B1EF550): its
+    // ChargeUpInitialSpeed curve row at InChargePercent, else its InitialSpeed row at 0 (a rocket's is AthenaProjectiles
+    // Rocket_InitialSpeed_Athena), else its movement's InitialSpeed. Builds without the rows take the movement's.
+    float GetDefaultSpeed(float InChargePercent) const;
 };
 
 // Battle Royale's bullet projectiles (B_Prj_Bullet_Sniper and its children; a rocket is an AFortProjectileBase). Its pawn

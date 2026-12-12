@@ -5994,8 +5994,8 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
     // Tracking (11.40's focal point on a threat, 11.50 0xFFFF80089A360F20): the aim is on where the target was
     // TrackingReactionTime ago, led by its velocity then over that time (plus the prediction error), the velocity blended in
     // over TrackingInterpTime. A target that keeps its course is tracked; one that turns is aimed past for the reaction
-    // time. Epic also leads by the projectile's flight time (distance over its speed), which Core leaves out: 0 for the
-    // hitscan guns, and Core's rockets fly straight at the aim.
+    // time, and by the shot's flight time: the distance to that lagged spot over the held weapon's GetProjectileSpeed
+    // (0 for the hitscan guns; a launcher's rocket or grenade). Epic skips the lead when the sum is not positive.
     {
         TargetSamples.Add({ Now, TargetLocation });
         int32_t Stale = 0;
@@ -6031,7 +6031,15 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
         const float Blend = Aiming.TrackingInterpTime > 0.0f ? FMath::Min((Now - LastTrackTime) / Aiming.TrackingInterpTime, 1.0f) : 1.0f;
         TrackedVelocity = LaggedVelocity * Blend + TrackedVelocity * (1.0f - Blend);
         LastTrackTime = Now;
-        TrackedTargetLocation = LaggedLocation + TrackedVelocity * FMath::Max(Reaction + TrackingPredictionError, 0.0f);
+        FCoreAthenaBotWeapon* const HeldWeapon = !bPickaxeEquipped && EquippedIndex >= 0 && EquippedIndex < WeaponList.Num() ? &WeaponList[EquippedIndex] : nullptr;
+        AFortWeapon* const HeldActor = EquippedWeapon.Get();
+        if (HeldWeapon && HeldWeapon->ProjectileSpeed < 0.0f && HeldActor && static_cast<UFortWeaponItemDefinition*>(HeldActor->WeaponData) == HeldWeapon->WeaponDefinition)
+        {
+            HeldWeapon->ProjectileSpeed = FMath::Max(HeldActor->GetProjectileSpeed(0.0f), 0.0f);
+        }
+        const float ProjectileSpeed = HeldWeapon ? HeldWeapon->ProjectileSpeed : 0.0f;
+        const float TravelTime = ProjectileSpeed > 0.0f ? (LaggedLocation - Location).Size() / ProjectileSpeed : 0.0f;
+        TrackedTargetLocation = LaggedLocation + TrackedVelocity * FMath::Max(TravelTime + Reaction + TrackingPredictionError, 0.0f);
     }
     // The tracking offset: across the line of fire (Epic's is along the aim direction crossed with up, so never up or
     // down), the modifier times the weapon's MaxTrackingOffsetError at this distance (hip fire or aiming down sights),

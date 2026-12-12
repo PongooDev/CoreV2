@@ -31,6 +31,10 @@ public:
     // The magazine as this machine has it: a client's own count, which its shots take from before the server's AmmoCount
     // comes back (and only replaces it once one of the two is empty). -1 when the build has no such function.
     int32_t GetLocalMagazineAmmoCount() const;
+    // How fast its shot flies (a virtual from 11.50, a UFunction from 12.21): AFortWeaponRanged's (11.50
+    // 0xFFFF80089B1F2340) is its projectile's AFortProjectileBase::GetDefaultSpeed for a projectile weapon; 0 for a
+    // weapon that traces its shots (AFortWeapon's, 0xFFFF8008995D16B0).
+    float GetProjectileSpeed(float ChargePercent) const;
     void ModAmmo(int32_t AmmoDelta);
     void DestroyedDueToDurability();
     bool IsPendingDestroyDueToDurability() const;

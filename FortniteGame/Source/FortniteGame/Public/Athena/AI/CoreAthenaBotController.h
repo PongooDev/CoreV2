@@ -363,6 +363,9 @@ struct FCoreAthenaBotWeapon
     float IdealAttackRange = 1500.0f;
     float TargetingIdealAttackRange = 3000.0f;
     float MaxAttackRange = 4500.0f;
+    // AFortWeapon::GetProjectileSpeed of the gun once it is out (0 for a gun that traces its shots), -1 until read: the
+    // aim leads a target by its flight time.
+    float ProjectileSpeed = -1.0f;
     // When this gun can fire again (its FiringRate from its last shot): swapping guns doesn't skip a pump's delay.
     float ReadyTime = 0.0f;
     // Its stats row's spread (bHasSpread false for a row without the spread fields: the shot goes where it aims), and the

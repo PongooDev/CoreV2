@@ -1,5 +1,8 @@
 #include "pch.h"
 #include "Weapons/FortWeapon.h"
+#include "Items/FortItemDefinition.h"
+#include "Templates/Casts.h"
+#include "Weapons/FortProjectileAthena.h"
 #include "Finder.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
@@ -10,6 +13,21 @@ int32_t AFortWeapon::GetBulletsPerClip() const
 {
     Reflection::FParams Params(StaticFunction_GetBulletsPerClip());
     return Params.Call(const_cast<AFortWeapon*>(this)) ? Params.Take<int32_t>(L"ReturnValue") : 0;
+}
+
+float AFortWeapon::GetProjectileSpeed(float ChargePercent) const
+{
+#if WITH_SERVER_CODE
+    // Epic's AFortWeaponRanged keeps its projectile template's default object in a weak pointer (11.50 +0xC98, not
+    // reflected); Core takes the template from the weapon's definition (its ProjectileTemplate) instead.
+    UFortWeaponRangedItemDefinition* RangedDefinition = Cast<UFortWeaponRangedItemDefinition>(reinterpret_cast<UObject*>(static_cast<UFortWeaponItemDefinition*>(WeaponData)));
+    UClass* ProjectileClass = RangedDefinition ? RangedDefinition->GetProjectileTemplate() : nullptr;
+    const AFortProjectileBase* Projectile = ProjectileClass ? Cast<AFortProjectileBase>(ProjectileClass->GetDefaultObject()) : nullptr;
+    return Projectile ? Projectile->GetDefaultSpeed(ChargePercent) : 0.0f;
+#else
+    (void)ChargePercent;
+    return 0.0f;
+#endif
 }
 
 int32_t AFortWeapon::GetLocalMagazineAmmoCount() const

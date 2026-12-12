@@ -9,6 +9,7 @@ class UProjectileMovementComponent : public UMovementComponent
     DefineUnrealClass(UProjectileMovementComponent, Engine)
 
 public:
+    DefineUProperty(float, InitialSpeed)
     DefineUProperty(float, MaxSpeed)
     DefineUProperty(float, Bounciness)
     DefineUProperty(float, Friction)

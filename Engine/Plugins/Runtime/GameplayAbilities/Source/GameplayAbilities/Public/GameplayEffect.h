@@ -4,7 +4,9 @@
 #include "Delegates/Delegate.h"
 #include "Engine/CurveTable.h"
 #include "GameplayTagContainer.h"
+#include "Misc/Optional.h"
 #include "StructArray.h"
+#include "Templates/Function.h"
 #include "UObject/Object.h"
 
 class EGameplayModOp
@@ -18,6 +20,19 @@ class EGameplayEffectMagnitudeCalculation
 {
     DefineUnrealEnum(EGameplayEffectMagnitudeCalculation, GameplayAbilities)
     DefineUEnumValue(ScalableFloat)
+    DefineUEnumValue(AttributeBased)
+};
+
+class EGameplayEffectAttributeCaptureSource
+{
+    DefineUnrealEnum(EGameplayEffectAttributeCaptureSource, GameplayAbilities)
+    DefineUEnumValue(Target)
+};
+
+class EAttributeBasedFloatCalculationType
+{
+    DefineUnrealEnum(EAttributeBasedFloatCalculationType, GameplayAbilities)
+    DefineUEnumValue(AttributeMagnitude)
 };
 
 // A float, scaled by the curve's row at the effect's level when it has one.
@@ -31,11 +46,48 @@ struct FScalableFloat
     float GetValueAtLevel(float Level) const;
 };
 
+// Which attribute an effect reads, and off whom (the effect's source or its target).
+struct FGameplayEffectAttributeCaptureDefinition
+{
+    DefineUnrealStruct(FGameplayEffectAttributeCaptureDefinition, GameplayAbilities)
+    DefineUStructProperty(FGameplayAttribute, AttributeToCapture)
+    DefineUProperty(EGameplayEffectAttributeCaptureSource, AttributeSource)
+};
+
+// A magnitude made from an attribute: Coefficient x (attribute + PreMultiplyAdditiveValue) + PostMultiplyAdditiveValue,
+// the attribute first run through AttributeCurve when it has one.
+struct FAttributeBasedFloat
+{
+    DefineUnrealStruct(FAttributeBasedFloat, GameplayAbilities)
+    DefineUStructProperty(FScalableFloat, Coefficient)
+    DefineUStructProperty(FScalableFloat, PreMultiplyAdditiveValue)
+    DefineUStructProperty(FScalableFloat, PostMultiplyAdditiveValue)
+    DefineUStructProperty(FGameplayEffectAttributeCaptureDefinition, BackingAttribute)
+    DefineUStructProperty(FCurveTableRowHandle, AttributeCurve)
+    DefineUProperty(EAttributeBasedFloatCalculationType, AttributeCalculationType)
+    static bool IsAvailable()
+    {
+        return Member_Coefficient.IsAvailable() && Member_PreMultiplyAdditiveValue.IsAvailable() && Member_PostMultiplyAdditiveValue.IsAvailable()
+            && Member_BackingAttribute.IsAvailable() && Member_AttributeCurve.IsAvailable() && Member_AttributeCalculationType.IsAvailable();
+    }
+
+    // Epic's CalculateMagnitude(const FGameplayEffectSpec&) with the spec's level and the captured backing attribute's
+    // value given instead (Core has no spec to capture from). Only AttributeMagnitude reads are worked out: unset otherwise.
+    TOptional<float> CalculateMagnitude(float Level, float BackingAttributeValue) const;
+};
+
 struct FGameplayEffectModifierMagnitude
 {
     DefineUnrealStruct(FGameplayEffectModifierMagnitude, GameplayAbilities)
     DefineUProperty(EGameplayEffectMagnitudeCalculation, MagnitudeCalculationType)
     DefineUStructProperty(FScalableFloat, ScalableFloatMagnitude)
+    DefineUStructProperty(FAttributeBasedFloat, AttributeBasedMagnitude)
+    static bool HasAttributeBasedMagnitude() { return Member_AttributeBasedMagnitude.IsAvailable() && FAttributeBasedFloat::IsAvailable(); }
+
+    // Epic's AttemptCalculateMagnitude(const FGameplayEffectSpec&, float&, ...) for a scalable float or an attribute
+    // based magnitude, at Level; BackingAttributeValue gives the value of the attribute an attribute based one reads
+    // (unset when Core can't read it). Unset for the other kinds (custom calculation classes, set by caller).
+    TOptional<float> AttemptCalculateMagnitude(float Level, TFunctionRef<TOptional<float>(const FGameplayEffectAttributeCaptureDefinition&)> BackingAttributeValue) const;
 };
 
 // The tags a modifier needs on the source (or target) for it to count: a weapon perk's "weapon.ranged" or "weapon.melee".
@@ -57,12 +109,35 @@ struct FGameplayModifierInfo
     float GetAdditiveConstant(const UProperty* InAttribute) const;
 };
 
+// A modifier an execution calculation is given for one of the attributes it captures (the storm's OutgoingBaseDamage).
+struct FGameplayEffectExecutionScopedModifierInfo
+{
+    DefineUnrealStruct(FGameplayEffectExecutionScopedModifierInfo, GameplayAbilities)
+    DefineUStructProperty(FGameplayEffectAttributeCaptureDefinition, CapturedAttribute)
+    DefineUStructProperty(FGameplayEffectModifierMagnitude, ModifierMagnitude)
+};
+
+// One of an effect's execution calculations (FortDamageFormulaExecutionCalculation) with the modifiers it's given.
+struct FGameplayEffectExecutionDefinition
+{
+    DefineUnrealStruct(FGameplayEffectExecutionDefinition, GameplayAbilities)
+    DefineUStructArrayProperty(FGameplayEffectExecutionScopedModifierInfo, CalculationModifiers)
+};
+
 class UGameplayEffect : public UObject
 {
     DefineUnrealClass(UGameplayEffect, GameplayAbilities)
 
 public:
     DefineUStructArrayProperty(FGameplayModifierInfo, Modifiers)
+    // The seconds between a periodic effect's executions (0: not periodic).
+    DefineUStructProperty(FScalableFloat, Period)
+    DefineUStructArrayProperty(FGameplayEffectExecutionDefinition, Executions)
+    static bool HasExecutions()
+    {
+        return Member_Period.IsAvailable() && Member_Executions.IsAvailable() && FGameplayEffectExecutionDefinition::StaticStruct()
+            && FGameplayEffectExecutionScopedModifierInfo::StaticStruct();
+    }
 };
 
 struct FGameplayEffectModCallbackData;

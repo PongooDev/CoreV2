@@ -10867,7 +10867,7 @@ void FCoreAthenaBotController::TakeStormDamage(float Now)
     const bool bGameHurts = LastStormHealth >= 0.0f && Health < LastStormHealth - 0.1f;
     if (!bGameHurts)
     {
-        const float NewHealth = Health - Manager->GetStormDamagePerSecond();
+        const float NewHealth = Health - Manager->GetStormDamagePerSecond(Pawn);
         if (NewHealth <= 0.5f)
         {
             UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: the storm takes %s"), *BotName);

@@ -5,30 +5,76 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 
-float FScalableFloat::GetValueAtLevel(float Level) const
+// The row's curve at InXY (FCurveTableRowHandle::Eval, through DataTableFunctionLibrary::EvaluateCurveTableRow): unset when
+// the handle has no table or the table no such row.
+static TOptional<float> EvaluateCurveTableRow(const FCurveTableRowHandle& RowHandle, float InXY)
 {
-    const float BaseValue = Value;
-    const FCurveTableRowHandle& RowHandle = Curve;
     UCurveTable* CurveTable = RowHandle.CurveTable;
     if (!CurveTable)
     {
-        return BaseValue;
+        return {};
     }
     UFunction* Evaluate = FindObject<UFunction>(nullptr, L"/Script/Engine.DataTableFunctionLibrary:EvaluateCurveTableRow");
     UClass* Library = FindObject<UClass>(nullptr, L"/Script/Engine.DataTableFunctionLibrary");
     UObject* LibraryDefault = Library ? Library->GetDefaultObject() : nullptr;
     if (!Evaluate || !LibraryDefault)
     {
-        return BaseValue;
+        return {};
     }
     Reflection::FParams Params(Evaluate, true);
     // EEvaluateCurveTableResult::RowFound is 0.
-    if (!Params.Set(L"CurveTable", reinterpret_cast<UObject*>(CurveTable)) || !Params.Set(L"RowName", static_cast<FName>(RowHandle.RowName)) || !Params.Set(L"InXY", Level)
+    if (!Params.Set(L"CurveTable", reinterpret_cast<UObject*>(CurveTable)) || !Params.Set(L"RowName", static_cast<FName>(RowHandle.RowName)) || !Params.Set(L"InXY", InXY)
         || !Params.Call(LibraryDefault) || Params.Take<uint8_t>(L"OutResult") != 0)
     {
-        return BaseValue;
+        return {};
     }
-    return BaseValue * Params.Take<float>(L"OutXY");
+    return Params.Take<float>(L"OutXY");
+}
+
+float FScalableFloat::GetValueAtLevel(float Level) const
+{
+    const float BaseValue = Value;
+    const TOptional<float> CurveValue = EvaluateCurveTableRow(Curve, Level);
+    return CurveValue.IsSet() ? BaseValue * CurveValue.GetValue() : BaseValue;
+}
+
+TOptional<float> FAttributeBasedFloat::CalculateMagnitude(float Level, float BackingAttributeValue) const
+{
+    if (AttributeCalculationType != EAttributeBasedFloatCalculationType::GetAttributeMagnitude())
+    {
+        return {};
+    }
+    float AttributeValue = BackingAttributeValue;
+    const FCurveTableRowHandle& Curve = AttributeCurve;
+    if (static_cast<UCurveTable*>(Curve.CurveTable))
+    {
+        const TOptional<float> CurveValue = EvaluateCurveTableRow(Curve, AttributeValue);
+        if (!CurveValue.IsSet())
+        {
+            return {};
+        }
+        AttributeValue = CurveValue.GetValue();
+    }
+    const FScalableFloat& Scale = Coefficient;
+    const FScalableFloat& PreAdd = PreMultiplyAdditiveValue;
+    const FScalableFloat& PostAdd = PostMultiplyAdditiveValue;
+    return Scale.GetValueAtLevel(Level) * (AttributeValue + PreAdd.GetValueAtLevel(Level)) + PostAdd.GetValueAtLevel(Level);
+}
+
+TOptional<float> FGameplayEffectModifierMagnitude::AttemptCalculateMagnitude(float Level,
+    TFunctionRef<TOptional<float>(const FGameplayEffectAttributeCaptureDefinition&)> BackingAttributeValue) const
+{
+    if (MagnitudeCalculationType == EGameplayEffectMagnitudeCalculation::GetScalableFloat())
+    {
+        return static_cast<const FScalableFloat&>(ScalableFloatMagnitude).GetValueAtLevel(Level);
+    }
+    if (MagnitudeCalculationType == EGameplayEffectMagnitudeCalculation::GetAttributeBased() && HasAttributeBasedMagnitude())
+    {
+        const FAttributeBasedFloat& AttributeBased = AttributeBasedMagnitude;
+        const TOptional<float> Backing = BackingAttributeValue(AttributeBased.BackingAttribute);
+        return Backing.IsSet() ? AttributeBased.CalculateMagnitude(Level, Backing.GetValue()) : TOptional<float>();
+    }
+    return {};
 }
 
 FOnGameplayAttributeChange* FActiveGameplayEffectsContainer::RegisterGameplayAttributeEvent(FGameplayAttribute Attribute)

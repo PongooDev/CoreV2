@@ -281,8 +281,9 @@ public:
     // When the storm finishes closing in on the next safe zone (the indicator's SafeZoneFinishShrinkTime, world
     // seconds), -1 when unknown.
     float GetSafeZoneFinishShrinkTime() const;
-    // Core's stand-in storm damage a second to a bot pawn outside the circle without the game's storm, for the phase.
-    float GetStormDamagePerSecond() const;
+    // The storm's damage a second to a bot pawn outside the circle that the game's storm doesn't reach: the game mode's
+    // GE_OutsideSafeZone worked out at the circle's level for Pawn, Core's stand-in where it can't be.
+    float GetStormDamagePerSecond(const AFortPawn* Pawn) const;
     // A random spot on the ground near Around (a trace down from the sky), or false.
     bool FindGroundNear(const FVector& Around, float Radius, FVector& OutLocation) const;
     // A random warmup spot (a FortPlayerStartWarmup, where players respawn on the warmup island), or false.

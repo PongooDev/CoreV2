@@ -26,6 +26,7 @@
 #include "GameFramework/GameMode.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerState.h"
+#include "GameplayEffect.h"
 #include "GameplayTagContainer.h"
 #include "HAL/PlatformTime.h"
 #include "Heroes/FortHero.h"
@@ -1488,14 +1489,78 @@ float FCoreAthenaBotManager::GetSafeZoneFinishShrinkTime() const
     return Finish > 0.0f ? Finish : -1.0f;
 }
 
-float FCoreAthenaBotManager::GetStormDamagePerSecond() const
+// The storm's damage a second to Pawn at circle Level, from the effect's own definition as the ability system works it
+// out: GE_OutsideSafeZoneDamage_C (1.7.2 to 12.30 reflect the same members) is periodic (Period 1 s on 12.30) with
+// FortDamageFormulaExecutionCalculation given OutgoingBaseDamage (FortDamageSet) = the target's MaxHealth (FortHealthSet) x
+// AthenaGameData's Default.SafeZone.Damage at the effect's level, which each circle raises to SafeZonePhase
+// (StartNewSafeZonePhase, 6.10 0xC327B0). Unset when the effect has no such modifier Core can work out.
+static TOptional<float> OutsideSafeZoneDamagePerSecond(UClass* EffectClass, const AFortPawn* Pawn, float Level)
 {
-    // Core's stand-in, for a bot pawn the game's storm doesn't reach (TakeStormDamage): 1 a second in the first circles,
-    // more later 🟡. The game's own is GE_OutsideSafeZone's MaxHealth × AthenaGameData's Default.SafeZone.Damage at the
-    // circle's level, which a bot whose possession gave it the effect takes instead.
+    UGameplayEffect* Effect = EffectClass && UGameplayEffect::HasExecutions() ? Cast<UGameplayEffect>(EffectClass->GetDefaultObject()) : nullptr;
+    static UClass* DamageSet = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortDamageSet");
+    static UClass* HealthSet = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortHealthSet");
+    static UProperty* BaseDamage = DamageSet ? DamageSet->FindPropertyByName(FName(L"OutgoingBaseDamage", FNAME_Find)) : nullptr;
+    static UProperty* MaxHealth = HealthSet ? HealthSet->FindPropertyByName(FName(L"MaxHealth", FNAME_Find)) : nullptr;
+    if (!Effect || !Pawn || !BaseDamage)
+    {
+        return {};
+    }
+    const float Period = static_cast<const FScalableFloat&>(Effect->Period).GetValueAtLevel(Level);
+    if (Period <= 0.0f)
+    {
+        return {};
+    }
+    // The captured MaxHealth is the target's (the pawn's): the only backing attribute Core reads.
+    const auto BackingAttributeValue = [Pawn](const FGameplayEffectAttributeCaptureDefinition& Backing) -> TOptional<float>
+    {
+        const FGameplayAttribute& Attribute = Backing.AttributeToCapture;
+        if (MaxHealth && Attribute.GetUProperty() == MaxHealth && Backing.AttributeSource == EGameplayEffectAttributeCaptureSource::GetTarget())
+        {
+            return Pawn->GetMaxHealth();
+        }
+        return {};
+    };
+    const TStructArray<FGameplayEffectExecutionDefinition>& Executions = Effect->Executions;
+    for (int32_t Index = 0; Index < Executions.Num(); ++Index)
+    {
+        const TStructArray<FGameplayEffectExecutionScopedModifierInfo>& Modifiers = Executions[Index].CalculationModifiers;
+        for (int32_t ModifierIndex = 0; ModifierIndex < Modifiers.Num(); ++ModifierIndex)
+        {
+            const FGameplayEffectExecutionScopedModifierInfo& Modifier = Modifiers[ModifierIndex];
+            const FGameplayEffectAttributeCaptureDefinition& Captured = Modifier.CapturedAttribute;
+            if (static_cast<const FGameplayAttribute&>(Captured.AttributeToCapture).GetUProperty() != BaseDamage)
+            {
+                continue;
+            }
+            const TOptional<float> Damage = static_cast<const FGameplayEffectModifierMagnitude&>(Modifier.ModifierMagnitude).AttemptCalculateMagnitude(Level, BackingAttributeValue);
+            if (Damage.IsSet() && Damage.GetValue() > 0.0f)
+            {
+                return Damage.GetValue() / Period;
+            }
+        }
+    }
+    return {};
+}
+
+float FCoreAthenaBotManager::GetStormDamagePerSecond(const AFortPawn* Pawn) const
+{
+    // For a bot pawn the game's storm doesn't reach (TakeStormDamage): the game mode's own storm effect worked out for the
+    // pawn at the circle's level, so it loses what a player there would.
     AFortGameModeAthena* Athena = GetGameMode();
     const int32_t Phase = Athena ? static_cast<int32_t>(Athena->SafeZonePhase) : 0;
-    return Phase <= 2 ? 1.0f : Phase <= 4 ? 2.0f : Phase <= 6 ? 5.0f : 10.0f;
+    UClass* StormEffect = Athena && AFortGameModeAthena::HasOutsideSafeZoneEffect() ? static_cast<UClass*>(Athena->GE_OutsideSafeZone) : nullptr;
+    const TOptional<float> GameDamage = OutsideSafeZoneDamagePerSecond(StormEffect, Pawn, static_cast<float>(Phase));
+    // Core's stand-in where the build has no such effect (1.1 and 1.2 reflect no GE_OutsideSafeZone) or its damage isn't
+    // one Core can work out: 1 a second in the first circles, more later 🟡.
+    const float Damage = GameDamage.IsSet() ? GameDamage.GetValue() : Phase <= 2 ? 1.0f : Phase <= 4 ? 2.0f : Phase <= 6 ? 5.0f : 10.0f;
+    static int32_t LoggedPhase = -1;
+    if (LoggedPhase != Phase)
+    {
+        LoggedPhase = Phase;
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: the storm of circle %d takes %.1f a second off a bot it doesn't reach (%s)"), Phase, Damage,
+            GameDamage.IsSet() ? *FString::Printf(L"%s at level %d", *StormEffect->GetName(), Phase) : L"Core's stand-in: the game mode's storm effect can't be worked out");
+    }
+    return Damage;
 }
 
 bool FCoreAthenaBotManager::FindGroundNear(const FVector& Around, float Radius, FVector& OutLocation) const

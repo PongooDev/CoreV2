@@ -26126,6 +26126,37 @@ bool Finder::ResolveBotBrainActivationLive(int32_t BehaviorTreeOffset)
             }
         }
     }
+    // 12.30 made it AFortAthenaAIBotController's RunBehaviorTree override (0x1611730: test rdx, rdx; jz; mov [rcx+358h],
+    // rdx; ...; mov rcx, [rcx+408h]; ...; cmp byte ptr [rcx+4D0h], 0), which the configure step (0x19A68F0) calls through
+    // the vtable (call [rax+7A8h] 0x19A6B46): the one function in .text that opens with that store and checks the flag.
+    if (Matches == 0 && !ConfigureRefs.empty())
+    {
+        const std::initializer_list<int32_t> Keep = { 0x48, 0x85, 0xD2, 0x74, -1, 0x48, 0x89, -1, static_cast<int32_t>(BehaviorTreeOffset & 0xFF),
+            static_cast<int32_t>((BehaviorTreeOffset >> 8) & 0xFF), static_cast<int32_t>((BehaviorTreeOffset >> 16) & 0xFF), 0x00 };
+        for (uintptr_t At = FindInstruction(Finder::TextBegin(), Finder::TextEnd(), Keep); At; At = FindInstruction(At + 1, Finder::TextEnd(), Keep))
+        {
+            const uint8_t ModRm = Byte(At + 7);
+            const uintptr_t Start = Finder::FunctionStart(At);
+            if ((ModRm & 0xC0) != 0x80 || ((ModRm >> 3) & 7) != 2 || !Start || At - Start >= 0x20)
+            {
+                continue;
+            }
+            ptrdiff_t Flag = -1;
+            for (uintptr_t Check = At; Check + 7 <= At + 0x40 && Flag < 0; ++Check)
+            {
+                if (Byte(Check) == 0x80 && (Byte(Check + 1) & 0xF8) == 0xB8 && (Byte(Check + 1) & 0x07) != 0x04 && Byte(Check + 6) == 0x00)
+                {
+                    Flag = *reinterpret_cast<const int32_t*>(Check + 2);
+                }
+            }
+            if (Flag > 0 && Start != Found)
+            {
+                ++Matches;
+                Found = Start;
+                FlagOffset = Flag;
+            }
+        }
+    }
     if (Matches != 1)
     {
         Log::Info(L"Finder: the bot controller's behavior tree start not found ({} candidates), Epic's player bots keep their brains off", Matches);

@@ -1,16 +1,23 @@
 #include "pch.h"
 #include "Creative/FortPortalComponent.h"
 #include "BackendRequest.h"
+#include "Creative/FortVolume.h"
+#include "Engine/World.h"
 #include "Finder.h"
 #include "GameFramework/Actor.h"
 #include "GameThread.h"
+#include "HAL/IConsoleManager.h"
+#include "Hooks.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
+#include "Minigame/FortMinigame.h"
 #include "Natives.h"
 #include "Online/NotForLicensees/FortMcpConfig.h"
 #include "ReflectionParams.h"
+#include "TimerManager.h"
 #include "UObject/Class.h"
 #include "UObject/StructOnScope.h"
+#include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
 
@@ -20,6 +27,41 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFortPortalComponent)
 // What the links service answers for a code it has no live version of (Core-Backend's links route, as Epic's); used
 // for a code that isn't one and for no answer at all.
 static const wchar_t* const NoActiveVersionError = L"errors.com.epicgames.links.no_active_version";
+
+// The build's BeginPlay and EndPlay of UFortPortalComponent, called through (12.21: thunks to UActorComponent's).
+static void (*BeginPlayOriginal)(UFortPortalComponent*) = nullptr;
+static void (*EndPlayOriginal)(UFortPortalComponent*, EEndPlayReason::Type) = nullptr;
+
+// The game of the island Owner stands on: the volume manager's volume for it, and the minigame its
+// UFortMinigameVolumeComponent spawned for that volume (AFortMinigame::Volume).
+static AFortMinigame* FindIslandMinigame(AActor* Owner)
+{
+    AFortVolumeManager* const Manager = AFortVolumeManager::Get(Owner);
+    AFortVolume* const Volume = Manager ? Manager->GetVolumeForActor(Owner) : nullptr;
+    if (!Volume)
+    {
+        return nullptr;
+    }
+    for (TObjectIterator<AFortMinigame> It; It; ++It)
+    {
+        AFortMinigame* const Minigame = *It;
+        if (Minigame && !Minigame->HasAnyFlags(RF_ClassDefaultObject | RF_ArchetypeObject) && !Minigame->IsPendingKill() && static_cast<AFortVolume*>(Minigame->Volume) == Volume)
+        {
+            return Minigame;
+        }
+    }
+    return nullptr;
+}
+
+// The function a `jmp rel32` thunk goes to (a compiled-out override that only calls Super), 0 for anything else.
+static uintptr_t JumpThunkTarget(uintptr_t Function)
+{
+    if (Function < Finder::TextBegin() || Function + 5 > Finder::TextEnd() || *reinterpret_cast<const uint8_t*>(Function) != 0xE9)
+    {
+        return 0;
+    }
+    return Function + 5 + *reinterpret_cast<const int32_t*>(Function + 1);
+}
 
 bool UFortPortalComponent::CanSetLinkCode() const
 {
@@ -89,8 +131,8 @@ void UFortPortalComponent::ServerSetLinkCode(const FString& InLinkCode)
 // notifies, calls the intact OnRep_ functions itself (OnRep_LoadedLinkData broadcasts OnLinkDataLoaded,
 // OnRep_LinkDataErrorStatus OnLinkDataError, which the device's Blueprint binds). A refused code keeps the island the
 // portal had. The first link unlocks the code (Unlocked_NotSet to Unlocked), or locks it for an AlwaysLocked portal, so
-// CanSetLinkCode refuses players while its game runs. Core's: the WindowLocked lock at the game's start
-// (OnMinigameStarted, OnLinkCodeLockExpired) is stripped and unbound too, and isn't restored here.
+// CanSetLinkCode refuses players while its game runs. A WindowLocked portal locks at its game's start instead
+// (OnMinigameStarted).
 void UFortPortalComponent::ServerSetLinkCode_Complete(bool bSuccess, const FString& ErrorMessage, const FCreativeLoadedLinkData& InLinkData)
 {
 #if WITH_SERVER_CODE
@@ -135,6 +177,104 @@ void UFortPortalComponent::CallRepNotify(UFunction* RepNotify)
     {
         ProcessEvent(RepNotify, nullptr);
     }
+}
+
+// Best guess (12.21 keeps only Super's: the class's BeginPlay is a thunk to UActorComponent::BeginPlay, ICF-folded
+// with seven other classes' compiled-out overrides; 21.40 keeps only the name): OnMinigameStarted is a private UFunction
+// nothing in 12.21 binds (no "&UFortPortalComponent::" AddDynamic name is left), so Epic's BeginPlay bound it to the
+// island's game, as AFortMinigameSettingsBuilding's binds its own OnMinigameStarted.
+void UFortPortalComponent::BeginPlay()
+{
+    BeginPlayOriginal(this);
+#if WITH_SERVER_CODE
+    AActor* const Owner = GetOwner();
+    if (!Owner || Owner->Role != ROLE_Authority)
+    {
+        return;
+    }
+    AFortMinigame* const Minigame = FindIslandMinigame(Owner);
+    if (!Minigame)
+    {
+        UE_LOG(LogFortPortalComponent, Log, TEXT("Creative: %s has no island game to lock its code for"), *Owner->GetName());
+        return;
+    }
+    FMulticastScriptDelegate& Started = Minigame->MinigameStartedDelegate;
+    Started.AddUniqueDynamic(this, FindStaticFunction_OnMinigameStarted()->GetFName());
+#endif
+}
+
+// Best guess (compiled out to Super's like BeginPlay): the binding goes with the component.
+void UFortPortalComponent::EndPlay(EEndPlayReason::Type EndPlayReason)
+{
+#if WITH_SERVER_CODE
+    AActor* const Owner = GetOwner();
+    AFortMinigame* const Minigame = Owner && Owner->Role == ROLE_Authority ? FindIslandMinigame(Owner) : nullptr;
+    if (Minigame)
+    {
+        FMulticastScriptDelegate& Started = Minigame->MinigameStartedDelegate;
+        Started.RemoveDynamic(this, FindStaticFunction_OnMinigameStarted()->GetFName());
+    }
+#endif
+    EndPlayOriginal(this, EndPlayReason);
+}
+
+// Best guess (12.21's exec steps nothing and calls the shared empty function; 21.40 keeps only the name): the build's
+// console variable Portal.WindowLockExpirationSeconds ("The amount of time (seconds) before portal locks expire. 0
+// implies no lock no expiration", 60 by default) has no reader left, and the intact OnLinkCodeLockExpired (0x1E0B550:
+// a WindowLocked portal goes Unlocked, ForceNetUpdate) has no caller but its exec. So a WindowLocked portal ("Code
+// Override: On With Timeout") locks as its game starts, the clients count down LinkCodeLockExpirationTime
+// (GetRemainingLockDuration), and a timer calls OnLinkCodeLockExpired when it runs out. 12.21 has no timer handle member
+// (LinkCodeLockExpirationTime follows LinkCodeLockStatus; 21.40 adds ExpirationTimerHandle), so the handle is local.
+// Like OnLinkCodeLockExpired, the server calls no OnRep_LinkCodeLockStatus.
+void UFortPortalComponent::OnMinigameStarted()
+{
+#if WITH_SERVER_CODE
+    AActor* const Owner = GetOwner();
+    const EPortalLinkCodeLockMode LockMode = LinkCodeLockMode;
+    UWorld* const World = Owner && Owner->Role == ROLE_Authority && LockMode == EPortalLinkCodeLockMode::WindowLocked ? GetWorld() : nullptr;
+    if (!World)
+    {
+        return;
+    }
+    static IConsoleVariable* const ExpirationSeconds = IConsoleManager::Get().FindConsoleVariable(L"Portal.WindowLockExpirationSeconds");
+    const int32_t Seconds = ExpirationSeconds ? ExpirationSeconds->GetInt() : 0;
+    if (Seconds <= 0)
+    {
+        return;
+    }
+    LinkCodeLockStatus = EPortalLinkCodeLockStatus::Locked;
+    LinkCodeLockExpirationTime = FDateTime{ FDateTime::UtcNow().Ticks + static_cast<int64_t>(Seconds) * 10000000LL };
+    FTimerHandle Handle;
+    World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateUObject(this, &UFortPortalComponent::OnLinkCodeLockExpired), static_cast<float>(Seconds), false);
+    Owner->ForceNetUpdate();
+    UE_LOG(LogFortPortalComponent, Log, TEXT("Creative: %s's island code locks for %d s as its game starts"), *Owner->GetName(), Seconds);
+#endif
+}
+
+void UFortPortalComponent::OnLinkCodeLockExpired()
+{
+    if (UFunction* const Function = FindStaticFunction_OnLinkCodeLockExpired())
+    {
+        ProcessEvent(Function, nullptr);
+    }
+}
+
+void UFortPortalComponent::BeginPlayHK(UFortPortalComponent* This)
+{
+    This->BeginPlay();
+}
+
+void UFortPortalComponent::EndPlayHK(UFortPortalComponent* This, EEndPlayReason::Type EndPlayReason)
+{
+    This->EndPlay(EndPlayReason);
+}
+
+DEFINE_FUNCTION(UFortPortalComponent::execOnMinigameStarted)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortPortalComponent*>(Context)->OnMinigameStarted();
+    P_NATIVE_END;
 }
 
 DEFINE_FUNCTION(UFortPortalComponent::execServerSetLinkCode)
@@ -182,5 +322,73 @@ void UFortPortalComponent::HookNatives()
     }
     UE_LOG(LogFortPortalComponent, Log, TEXT("Finder: UFortPortalComponent::ServerSetLinkCode and its _Complete %s"),
         bStripped && bCompleteStripped ? L"are stripped, restored (natives)" : L"are native in this build, or only one is stripped (left alone)");
+#endif
+}
+
+void UFortPortalComponent::HookVTables()
+{
+#if WITH_SERVER_CODE
+    // 12.21 (CL-12353830): execOnMinigameStarted (0x61C300) is the shared empty exec of 380 UFunctions, so it gets its
+    // own native; OnLinkCodeLockExpired's (0x292C3F0) still reaches the game's body. The class's BeginPlay and EndPlay
+    // (vtable 0x5DA7240, slots 0x64 and 0x65) are `jmp` thunks to UActorComponent's: the overrides' bodies compiled
+    // out. Found by that shape: the first two consecutive slots that only jump to UActorComponent's own entries.
+    // Only where HookNatives restored the link, and the build keeps the lock's members.
+    UClass* const ComponentClass = StaticClass();
+    UFunction* const SetLinkCode = ComponentClass && UActorComponent::StaticClass() ? FindStaticFunction_ServerSetLinkCode() : nullptr;
+    UFunction* const MinigameStarted = SetLinkCode && SetLinkCode->GetNativeFunc() == &execServerSetLinkCode ? FindStaticFunction_OnMinigameStarted() : nullptr;
+    UFunction* const LockExpired = MinigameStarted ? FindStaticFunction_OnLinkCodeLockExpired() : nullptr;
+    if (!LockExpired || !Member_LinkCodeLockExpirationTime.IsAvailable() || !AFortMinigame::StaticClass() || !AFortMinigame::HasStartedAndEndedDelegates())
+    {
+        return;
+    }
+    if (!Finder::ExecRunsStub(MinigameStarted) || Finder::ExecRunsStub(LockExpired))
+    {
+        UE_LOG(LogFortPortalComponent, Log, TEXT("Finder: UFortPortalComponent::OnMinigameStarted is native in this build, or OnLinkCodeLockExpired is stripped too (lock window left alone)"));
+        return;
+    }
+    UObject* const ComponentDefault = ComponentClass->GetDefaultObject(false);
+    UObject* const BaseDefault = UActorComponent::StaticClass()->GetDefaultObject(false);
+    void** const VTable = ComponentDefault ? *reinterpret_cast<void***>(ComponentDefault) : nullptr;
+    void** const BaseVTable = BaseDefault ? *reinterpret_cast<void***>(BaseDefault) : nullptr;
+    int32_t Index = -1;
+    for (int32_t Slot = 0; VTable && BaseVTable && Slot < 0x200; ++Slot)
+    {
+        const uintptr_t Base = reinterpret_cast<uintptr_t>(BaseVTable[Slot]);
+        const uintptr_t Next = reinterpret_cast<uintptr_t>(BaseVTable[Slot + 1]);
+        if (Base < Finder::TextBegin() || Base >= Finder::TextEnd() || Next < Finder::TextBegin() || Next >= Finder::TextEnd())
+        {
+            break;
+        }
+        if (Base != Next && JumpThunkTarget(reinterpret_cast<uintptr_t>(VTable[Slot])) == Base && JumpThunkTarget(reinterpret_cast<uintptr_t>(VTable[Slot + 1])) == Next)
+        {
+            Index = Slot;
+            break;
+        }
+    }
+    if (Index < 0)
+    {
+        UE_LOG(LogFortPortalComponent, Log, TEXT("Finder: UFortPortalComponent's BeginPlay and EndPlay aren't Super-only thunks in this build (lock window left alone)"));
+        return;
+    }
+    void* const BeginPlayThunk = VTable[Index];
+    void* const EndPlayThunk = VTable[Index + 1];
+    BeginPlayOriginal = reinterpret_cast<void (*)(UFortPortalComponent*)>(BeginPlayThunk);
+    EndPlayOriginal = reinterpret_cast<void (*)(UFortPortalComponent*, EEndPlayReason::Type)>(EndPlayThunk);
+    MinigameStarted->SetNativeFunc(&execOnMinigameStarted);
+    int32_t Restored = 0;
+    for (TObjectIterator<UClass> It; It; ++It)
+    {
+        UClass* const Class = *It;
+        UObject* const ClassDefault = Class->IsChildOf(ComponentClass) ? Class->GetDefaultObject(false) : nullptr;
+        void** const ClassVTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+        if (ClassVTable && ClassVTable[Index] == BeginPlayThunk && ClassVTable[Index + 1] == EndPlayThunk)
+        {
+            const bool bBeginPlay = Hooks::SwapVTable(L"UFortPortalComponent::BeginPlay", ClassVTable, Index, reinterpret_cast<void*>(&BeginPlayHK));
+            const bool bEndPlay = Hooks::SwapVTable(L"UFortPortalComponent::EndPlay", ClassVTable, Index + 1, reinterpret_cast<void*>(&EndPlayHK));
+            Restored += bBeginPlay && bEndPlay ? 1 : 0;
+        }
+    }
+    UE_LOG(LogFortPortalComponent, Log, TEXT("Finder: UFortPortalComponent::OnMinigameStarted is stripped, restored (native); BeginPlay and EndPlay (slots 0x%X, 0x%X) restored in %d classes"),
+        Index, Index + 1, Restored);
 #endif
 }

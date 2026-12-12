@@ -718,8 +718,10 @@ static void InstallHooks()
             // 11.00 Creative: the Conditional Button's lock (Unlock, stripped).
             UFortCreativeKeyLockComponent::HookNatives();
             // 12.10+ Creative: the Matchmaking Portal's island code (ServerSetLinkCode, its _Complete and the player's
-            // ServerSetPortalLinkCode, stripped).
+            // ServerSetPortalLinkCode, stripped), and its "On With Timeout" lock at the game's start (OnMinigameStarted, and
+            // the BeginPlay and EndPlay that bind it, stripped).
             UFortPortalComponent::HookNatives();
+            UFortPortalComponent::HookVTables();
             UFortControllerComponent_Portal::HookVTables();
             // 11.00 Creative: the Capture Area's item capture (CaptureItemsFromPickup / FromPlayer, RemoveItemsFromPlayer, stripped) and its
             // watch on the inventories of the players inside (BindToControllerInventoryChangedEvent, stripped).

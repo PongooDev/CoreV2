@@ -394,7 +394,10 @@ namespace Finder
     bool ResolveAthenaAIControllerUnregisterLive(ptrdiff_t AIControllersOffset, int32_t MinOffset, int32_t ClassSize, UFunction* UnPossess, void** ControllerVTable, void** ParentVTable);
     // 12.20+: the lea of the stripped callback UFortGameplayAbility_SpyTech_GrantItem's ActivateAbility binds into its timer
     // (Natives::UFortGameplayAbility_SpyTech_GrantItem_ItemsLoadedLea): the one lea of a stub among the class's own
-    // overrides (the slots that differ from ParentVTable's).
+    // overrides (the slots that differ from ParentVTable's). 12.30+, where no override takes a stub's address: the one stub
+    // lea of the functions those overrides take the address of (UpgradeTagApplied's), and ActivateAbility's slot
+    // (Natives::UFortGameplayAbility_SpyTech_GrantItem_ActivateAbilityIndex), the one override whose first call is the
+    // parent's same slot.
     bool ResolveSpyTechGrantItemLive(void** GrantItemVTable, void** ParentVTable);
     // FCoreUObjectDelegates::GetPreGarbageCollectDelegate()'s delegate (Natives::FCoreUObjectDelegates_PreGarbageCollect):
     // the getter CollectGarbageInternal calls and broadcasts right after its "is flushing async loading" log. Checked on

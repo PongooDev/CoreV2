@@ -47,19 +47,42 @@ void UFortGameplayAbility_SpyTech_GrantItem::OnItemsLoaded()
         AFortPawn* const Pawn = GetActivatingPawn();
         Controller = Pawn ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(Pawn->Controller))) : nullptr;
     }
-    const TAssetPtr<UFortItemDefinition>& BaseItem = ItemToGrant;
-    UFortItemDefinition* const Base = BaseItem.LoadSynchronous();
+    UFortItemDefinition* Base = ItemDefToGrant;
+    if (!Base)
+    {
+        const TAssetPtr<UFortItemDefinition>& BaseItem = ItemToGrant;
+        Base = BaseItem.LoadSynchronous();
+    }
     if (!Controller || !Base)
     {
         return;
     }
 
-    // Gunsmith: the base weapon's row in UpgradeTable names its upgrade.
+    // Gunsmith: the base weapon's row in UpgradeTable names its upgrade (12.20-12.21); 12.30 lists it in UpgradeData.
     UFortItemDefinition* Item = Base;
     UDataTable* const Upgrades = UpgradeTable;
     AFortPlayerState* const PlayerState = Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState)));
     UAbilitySystemComponent* const AbilitySystem = PlayerState ? static_cast<UAbilitySystemComponent*>(PlayerState->AbilitySystemComponent) : nullptr;
-    if (!bSkipUpgradeCheck && Upgrades && AbilitySystem)
+    if (!bSkipUpgradeCheck && AbilitySystem && Member_UpgradeData.IsAvailable() && FSpyTechUpgradeData::StaticStruct())
+    {
+        // As 12.30's OnGiveAbility (0x1599020) reads it: only entries whose IsUpgradeEnabled is on count.
+        FGameplayTagContainer Owned;
+        AbilitySystem->GetOwnedGameplayTags(Owned);
+        TStructArray<FSpyTechUpgradeData>& Entries = UpgradeData;
+        for (int32_t Index = 0; Index < Entries.Num(); ++Index)
+        {
+            const FSpyTechUpgradeData& Entry = Entries[Index];
+            const FScalableFloat& Enabled = Entry.IsUpgradeEnabled;
+            const FGameplayTagContainer& UpgradeTags = Entry.UpgradeTags;
+            UFortItemDefinition* const UpgradedItem = Entry.UpgradedItem;
+            if (UpgradedItem && Enabled.GetValueAtLevel(0.0f) > 0.0f && Owned.HasAny(UpgradeTags))
+            {
+                Item = UpgradedItem;
+                break;
+            }
+        }
+    }
+    else if (!bSkipUpgradeCheck && Upgrades && AbilitySystem)
     {
         FGameplayTagContainer Owned;
         AbilitySystem->GetOwnedGameplayTags(Owned);
@@ -95,6 +118,19 @@ void UFortGameplayAbility_SpyTech_GrantItem::OnItemsLoadedThunk(UFortGameplayAbi
     }
 }
 
+static void (*ActivateAbilityNative)(UFortGameplayAbility_SpyTech_GrantItem* This, uint32_t Handle, const void* ActorInfo, const void* ActivationInfo, const void* TriggerEventData) = nullptr;
+
+void UFortGameplayAbility_SpyTech_GrantItem::ActivateAbilityHK(UFortGameplayAbility_SpyTech_GrantItem* This, uint32_t Handle, const void* ActorInfo, const void* ActivationInfo, const void* TriggerEventData)
+{
+    ActivateAbilityNative(This, Handle, ActorInfo, ActivationInfo, TriggerEventData);
+    // The build's body ends the ability when ItemDefToGrant is null; otherwise Epic's grant followed (compiled out with
+    // the stripped function it called).
+    if (This && This->ItemDefToGrant)
+    {
+        This->OnItemsLoaded();
+    }
+}
+
 void UFortGameplayAbility_SpyTech_GrantItem::HookCallSites()
 {
 #if WITH_SERVER_CODE
@@ -113,5 +149,10 @@ void UFortGameplayAbility_SpyTech_GrantItem::HookCallSites()
     }
     Hooks::RedirectAddress(L"UFortGameplayAbility_SpyTech_GrantItem::OnItemsLoaded", Natives::UFortGameplayAbility_SpyTech_GrantItem_ItemsLoadedLea,
         reinterpret_cast<void*>(&OnItemsLoadedThunk));
+    if (Natives::UFortGameplayAbility_SpyTech_GrantItem_ActivateAbilityIndex >= 0 && Member_ItemDefToGrant.IsAvailable())
+    {
+        Hooks::SwapVTable(L"UFortGameplayAbility_SpyTech_GrantItem::ActivateAbility", *reinterpret_cast<void** const*>(Default),
+            Natives::UFortGameplayAbility_SpyTech_GrantItem_ActivateAbilityIndex, reinterpret_cast<void*>(&ActivateAbilityHK), reinterpret_cast<void**>(&ActivateAbilityNative));
+    }
 #endif
 }

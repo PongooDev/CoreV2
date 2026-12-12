@@ -411,6 +411,12 @@ namespace Natives
     // 0xFFFF80095EC729A0, the method of the FTimerDelegate it sets on the game instance's timer manager, whose body
     // (the item grant) is stripped. Finder::ResolveSpyTechGrantItemLive.
     inline uint8_t* UFortGameplayAbility_SpyTech_GrantItem_ItemsLoadedLea = nullptr;
+    // 12.30: ActivateAbility no longer sets that timer (ItemDefToGrant is a hard reference, so the grant was a direct
+    // call to the stripped function and was compiled out). Its slot (12.30 0x7C, 0x15846D0: Super::ActivateAbility,
+    // then EndAbility when ItemDefToGrant is null) is swapped (UFortGameplayAbility_SpyTech_GrantItem::HookCallSites);
+    // -1 before 12.30. The timer's lea is then UpgradeTagApplied's (12.30 0x15A5DC2 in 0x15A5D80, bound by OnGiveAbility
+    // 0x1599020 to each UpgradeData tag): the next-tick re-grant after Gunsmith.
+    inline int32_t UFortGameplayAbility_SpyTech_GrantItem_ActivateAbilityIndex = -1;
     // 11.00: the bot controller's pawn-death handler's call (CL-9562734 0x109F55B in 0x109F430, CL-9603448 0x109FC1B)
     // that hands the droppable items it gathered, PlayerBotPawn and Inventory to the shared empty function.
     // Finder::ResolvePhoebeLootLive.

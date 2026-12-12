@@ -12486,11 +12486,56 @@ bool Finder::ResolveSpyTechGrantItemLive(void** GrantItemVTable, void** ParentVT
             }
         }
     }
+    // 12.30: no override takes a stub's address. The stub lea is one level down, in UpgradeTagApplied (0x15A5D80, its
+    // `lea rcx, nullsub_2` 0x15A5DC2), whose address OnGiveAbility (slot 0x76, 0x1599020) takes; and ActivateAbility (slot
+    // 0x7C, 0x15846D0) is the one override that calls the parent's same slot first.
+    int32_t ActivateAbilityIndex = -1;
+    int32_t ActivateAbilityMatches = 0;
+    const bool bSearchDeeper = Matches == 0;
+    for (int32_t Slot = 0; bSearchDeeper && GrantItemVTable && ParentVTable && Slot < 0x100; ++Slot)
+    {
+        const uintptr_t Function = reinterpret_cast<uintptr_t>(GrantItemVTable[Slot]);
+        const uintptr_t Parent = reinterpret_cast<uintptr_t>(ParentVTable[Slot]);
+        if (!IsInText(Function) || !IsInText(Parent))
+        {
+            break;
+        }
+        if (Function == Parent || Finder::FunctionStart(Function) != Function)
+        {
+            continue;
+        }
+        const auto Calls = Finder::DecodedDirectCalls(Function);
+        if (!Calls.empty() && Calls.front().second == Parent)
+        {
+            ActivateAbilityIndex = Slot;
+            ++ActivateAbilityMatches;
+        }
+        for (const auto& [Lea, Target] : Finder::DecodedAddressesTaken(Function))
+        {
+            if (!IsInText(Target) || Finder::IsStubFunction(Target) || Finder::FunctionStart(Target) != Target)
+            {
+                continue;
+            }
+            for (const auto& [InnerLea, InnerTarget] : Finder::DecodedAddressesTaken(Target))
+            {
+                if (IsInText(InnerTarget) && Finder::IsStubFunction(InnerTarget))
+                {
+                    Found = InnerLea;
+                    ++Matches;
+                }
+            }
+        }
+    }
     if (Matches != 1)
     {
         return false;
     }
+    if (ActivateAbilityMatches != 1)
+    {
+        ActivateAbilityIndex = -1;
+    }
     Natives::UFortGameplayAbility_SpyTech_GrantItem_ItemsLoadedLea = reinterpret_cast<uint8_t*>(Found);
+    Natives::UFortGameplayAbility_SpyTech_GrantItem_ActivateAbilityIndex = ActivateAbilityIndex;
     return true;
 }
 

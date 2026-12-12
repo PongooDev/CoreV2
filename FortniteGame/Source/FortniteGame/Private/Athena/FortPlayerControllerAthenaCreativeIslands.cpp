@@ -83,6 +83,7 @@ namespace
         FString Title;
         FString Tagline;
         FString Locale;
+        FString YoutubeVideoId;
     };
 }
 
@@ -250,8 +251,11 @@ static void OnIslandSaved(UFortLevelSaveComponent* Component, bool bSucceeded)
     }
     // CreateLink for the player (the links service's POST /api/`namespace/author/`accountid), the island's file as its
     // source, whose save the backend publishes.
-    const FString Body = FString::Printf(TEXT("{\"linkType\":\"Creative:Island\",\"metadata\":{\"title\":%s,\"tagline\":%s,\"locale\":%s,\"islandType\":%s,\"_sourcePath\":%s}}"),
-        *JsonString(Pending.Title), *JsonString(Pending.Tagline), *JsonString(Pending.Locale), *JsonString(Pending.IslandType), *JsonString(Pending.IslandFile));
+    // youtube_video_id: the publish menu's video, which Epic's links carried in their metadata and Core-Backend makes the
+    // island's picture from (PongooDev/CoreV2#1087).
+    const FString Body = FString::Printf(TEXT("{\"linkType\":\"Creative:Island\",\"metadata\":{\"title\":%s,\"tagline\":%s,\"locale\":%s,\"islandType\":%s,\"youtube_video_id\":%s,\"_sourcePath\":%s}}"),
+        *JsonString(Pending.Title), *JsonString(Pending.Tagline), *JsonString(Pending.Locale), *JsonString(Pending.IslandType), *JsonString(Pending.YoutubeVideoId),
+        *JsonString(Pending.IslandFile));
     BackendRequest::PostJson(FString::Printf(TEXT("publish of %s"), *Pending.IslandFile), FString::Printf(TEXT("/links/api/fn/author/%s"), *Pending.AccountId), Body,
         FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret, [WeakController, Pending](uint32_t Status, const FString& Answer)
     {
@@ -488,6 +492,7 @@ void AFortPlayerControllerAthena::PublishCreativePlot_Implementation(AFortVolume
     Pending.Title = MyPublishOptions.UserTitle;
     Pending.Tagline = MyPublishOptions.UserDescription;
     Pending.Locale = MyPublishOptions.UserLocale;
+    Pending.YoutubeVideoId = MyPublishOptions.UserYoutubeVideoId;
     if (!SaveIslandFor(Component, MoveTemp(Pending)))
     {
         UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s's publish refused: the island is being saved for another tool, or its save wasn't found"), *PlayerNameOf(this));

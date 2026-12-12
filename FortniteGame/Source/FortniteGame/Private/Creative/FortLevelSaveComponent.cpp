@@ -847,8 +847,8 @@ void UFortLevelSaveComponent::SetLoadedLinkData(const FString& LinkJson)
     {
         return;
     }
-    // The members 11.01's fills, from the link and its metadata; the alt_* texts (other locales) and the video are left
-    // out, as Core-Backend's links have none.
+    // The members 11.01's fills, from the link and its metadata; the alt_* texts (other locales) are left out, as
+    // Core-Backend's links have none.
     FCreativeLoadedLinkData& Link = LoadedLinkData;
     const FString Locale = LinkText(LinkJson, L"locale");
     const auto SetText = [&Locale](TStructArray<FLocalizedStringPair>& Pairs, const FString& Text)
@@ -871,7 +871,7 @@ void UFortLevelSaveComponent::SetLoadedLinkData(const FString& LinkJson)
     Link.Version = LinkJson.IsEmpty() ? -1 : FCString::Atoi(*BackendRequest::JsonField(LinkJson, L"version"));
     Link.CreatorName = Creator;
     Link.SupportCode = SupportCode.IsEmpty() ? Creator : SupportCode;
-    Link.LinkYoutubeId = FString();
+    Link.LinkYoutubeId = LinkText(LinkJson, L"youtube_video_id");
     Link.ImageUrl = LinkText(LinkJson, L"image_url");
     Link.IslandType = LinkText(LinkJson, L"islandType");
     Link.QuestContextTag = LinkText(LinkJson, L"questContextTag");

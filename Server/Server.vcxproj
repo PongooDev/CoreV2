@@ -609,6 +609,7 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Pawns\FortPlayerPetRepState.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortCheatManager.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\ChildCheatManager.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortCheatManagerMissions.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortCheatManagerSTW.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortControllerComponent_Aircraft.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortClientSettingsRecord.h" />
@@ -964,6 +965,7 @@
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortCheatManager.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortControllerComponent_Aircraft.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortCheatManagerDisguise.cpp" />
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortCheatManagerMissions.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortCheatManagerSTW.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\CaptureComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortControllerComponent_Ghost.cpp" />

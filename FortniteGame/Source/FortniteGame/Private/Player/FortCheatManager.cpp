@@ -63,6 +63,7 @@
 #include "Missions/FortObjectiveBase.h"
 #include "Pawns/FortPawn.h"
 #include "Player/ChildCheatManager.h"
+#include "Player/FortCheatManagerMissions.h"
 #include "Player/FortCheatManagerSTW.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerState.h"
@@ -961,14 +962,19 @@ static const TArray<UClass*>& ChildCheatManagerClasses()
     return Classes;
 }
 
-// The cheat manager's class, or one of its child cheat managers' classes, has the exec function.
+// The cheat manager's class, or one of its child cheat managers' classes, has the exec function. A child's compiled-out
+// cheats aren't exec functions any more (HideCompiledOutChildCheats).
 static bool HasCheatFunction(const UClass* Class, FName FunctionName)
 {
     if (Class && Class->FindFunctionByName(FunctionName))
     {
         return true;
     }
-    return ChildCheatManagerClasses().ContainsByPredicate([FunctionName](const UClass* ChildClass) { return ChildClass->FindFunctionByName(FunctionName) != nullptr; });
+    return ChildCheatManagerClasses().ContainsByPredicate([FunctionName](const UClass* ChildClass)
+    {
+        const UFunction* Function = ChildClass->FindFunctionByName(FunctionName);
+        return Function && Function->HasAnyFunctionFlags(FUNC_Exec);
+    });
 }
 
 void UFortCheatManager::CreateChildCheatManagers()
@@ -7938,6 +7944,77 @@ void UFortCheatManager::QueueForNextTick(const UObject* WorldContextObject, bool
     }));
 }
 
+static bool IsInGameText(uintptr_t Address)
+{
+    return Address >= Finder::TextBegin() && Address < Finder::TextEnd();
+}
+
+// A by-value FString parameter's compiled-out body only frees the string (12.21 0x6A4410, 0x1BC1DF0: mov rcx, [rdx]
+// or [r8]; test rcx, rcx; jnz FMemory::Free; ret).
+static bool OnlyFreesString(uintptr_t Function)
+{
+    if (!IsInGameText(Function))
+    {
+        return false;
+    }
+    const uint8_t* Code = reinterpret_cast<const uint8_t*>(Function);
+    const bool bLoad = (Code[0] == 0x48 && Code[1] == 0x8B && Code[2] == 0x0A) || (Code[0] == 0x49 && Code[1] == 0x8B && (Code[2] == 0x08 || Code[2] == 0x09));
+    static constexpr uint8_t TestJnz[] = { 0x48, 0x85, 0xC9, 0x0F, 0x85 };
+    return bLoad && FMemory::Memcmp(Code + 3, TestJnz, sizeof(TestJnz)) == 0 && Code[12] == 0xC3;
+}
+
+// The exec's cheat is compiled out of this build: it steps its parameters into the shared empty function, a body that
+// only frees its string, or a virtual whose slot in the class is the empty function (12.21
+// UFortCheatManagerSTW::execDumpAppliedHomebaseEffectsWithCoreAttributes, 0x25B47F0: jmp [rax+260h]).
+static bool IsCompiledOutCheat(UClass* Class, UFunction* Function)
+{
+    // Core's natives are outside the game's code.
+    const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
+    if (!IsInGameText(Exec))
+    {
+        return false;
+    }
+    if (ExecJumpsToStub(Function) || ExecCallsStub(Function))
+    {
+        return true;
+    }
+    for (const auto& [Site, Target] : Finder::DecodedDirectBranches(Exec))
+    {
+        if (Finder::IsStubFunction(Target) || OnlyFreesString(Target))
+        {
+            return true;
+        }
+    }
+    const int32_t Index = Finder::ImplementationIndex(Function);
+    UObject* const Default = Index >= 0 ? Class->GetDefaultObject(false) : nullptr;
+    void** const VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
+    return VTable && Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Index]));
+}
+
+// 12.21 as shipped never creates its child cheat managers (UFortCheatManager::CreateChildCheatManagers), so every command
+// on them was "Command not recognized". Core creates them for the cheats it gives a body; their other compiled-out exec
+// functions stop being exec functions, so UObject::ProcessConsoleExec doesn't take the command and do nothing: it goes on
+// to the next child, UFortCheatManager's own and the rest, and still says "Command not recognized" when none has it.
+// Intact ones (UFortCheatManagerMissions::DumpAllDisplayedMissions) and Core's natives stay.
+static void HideCompiledOutChildCheats()
+{
+    for (UClass* ChildClass : ChildCheatManagerClasses())
+    {
+        int32_t Hidden = 0;
+        for (UField* Field = ChildClass->Children; Field; Field = Field->Next)
+        {
+            UFunction* const Function = Cast<UFunction>(Field);
+            if (!Function || !Function->HasAnyFunctionFlags(FUNC_Exec) || !IsCompiledOutCheat(ChildClass, Function))
+            {
+                continue;
+            }
+            Function->FunctionFlags = static_cast<EFunctionFlags>(Function->FunctionFlags & ~FUNC_Exec);
+            ++Hidden;
+        }
+        UE_LOG(LogFortCheat, Log, TEXT("%s: %d compiled-out cheats are no longer exec functions"), *ChildClass->GetName(), Hidden);
+    }
+}
+
 void UFortCheatManager::HookNatives()
 {
     // Each of these is stripped on 1.2, 1.7.2 and 1.8 alike (Cheats.md): GiveWeapon, GiveAmmo, GiveTrap, GiveGadget(s),
@@ -8003,8 +8080,11 @@ void UFortCheatManager::HookNatives()
         }
     }
 
-    // 12.21 moved GiveBluGlo (and other Save the World cheats) to UFortCheatManagerSTW, where UFortCheatManager has none.
+    // 12.21 moved Save the World's cheats (GiveBluGlo, LoadMission...) to UFortCheatManagerSTW and UFortCheatManagerMissions,
+    // where UFortCheatManager has none.
     UFortCheatManagerSTW::HookNatives();
+    UFortCheatManagerMissions::HookNatives();
+    HideCompiledOutChildCheats();
 
     // 4.2 compiles out cheats that 4.1 still has (#312): BuildFree's and GiveAthenaFullKit's execs both tail-jump to the
     // shared empty function (4.2 0x1105C30 -> 0x4D4750; 4.1's reach 0xF1B070 and 0xF2BF80). Only a build whose exec does

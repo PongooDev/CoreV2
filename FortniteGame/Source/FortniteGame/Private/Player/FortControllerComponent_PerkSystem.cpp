@@ -55,7 +55,7 @@ static UFortSpyTechItemDefinition* TakeRandom(TArray<UFortSpyTechItemDefinition*
 
 bool UFortControllerComponent_PerkSystem::HasPerkMembers()
 {
-    return StaticClass() && FPerkMutatorData::StaticStruct() && UFortSpyTechItemDefinition::StaticClass() && Member_PerkSelection.IsAvailable()
+    return StaticClass() && FPerkMutatorData::StaticStruct() && UFortSpyTechItemDefinition::StaticClass() && FPerkItemSet::StaticStruct() && Member_PerkSelection.IsAvailable()
         && Member_AllSelectedPerks.IsAvailable() && Member_DefaultPerks.IsAvailable() && Member_SpyTechArray.IsAvailable() && Member_RerollCount.IsAvailable()
         && Member_ServerTimeToRelease.IsAvailable() && Member_MutatorData.IsAvailable();
 }
@@ -376,26 +376,31 @@ void UFortControllerComponent_PerkSystem::RollPerks(bool bReroll)
         ItemPool.Reset();
         Passives.Reset();
     }
-    TArray<FPerkItemSet>& Selection = PerkSelection;
-    Selection.Reset();
+    TStructArray<FPerkItemSet>& Selection = PerkSelection;
+    Selection.Empty();
     while (Selection.Num() < BundlesPerRoll)
     {
-        FPerkItemSet Bundle;
+        UFortSpyTechItemDefinition* First = nullptr;
+        UFortSpyTechItemDefinition* Second = nullptr;
         if (ItemPool.Num() > 0 && Passives.Num() > 0)
         {
-            Bundle.Items.Add(TakeRandom(ItemPool));
-            Bundle.Items.Add(TakeRandom(Passives));
+            First = TakeRandom(ItemPool);
+            Second = TakeRandom(Passives);
         }
         else if (Others.Num() >= TechPerBundle)
         {
-            Bundle.Items.Add(TakeRandom(Others));
-            Bundle.Items.Add(TakeRandom(Others));
+            First = TakeRandom(Others);
+            Second = TakeRandom(Others);
         }
         else
         {
             break;
         }
-        Selection.Add(Bundle);
+        // 12.30's FPerkItemSet::Time is left 0: the perk panel times the pick from ServerTimeToRelease
+        // (UInfiltrationPerkSelectionPanel::OnServerTimeToReleaseEvent, 12.30 0x4ADB140), and no reader of Time was found.
+        TArray<UFortSpyTechItemDefinition*>& Bundle = Selection.AddDefaulted().Items;
+        Bundle.Add(First);
+        Bundle.Add(Second);
     }
     AFortPlayerControllerAthena* const Controller = GetOwningController();
     UE_LOG(LogFortPerkSystem, Log, TEXT("RollPerks: %s is offered %d tech bundles (reroll %d, %d rerolls left)"), Controller ? *Controller->GetName() : TEXT("?"), Selection.Num(),
@@ -437,7 +442,7 @@ void UFortControllerComponent_PerkSystem::SelectPerk(int32_t ItemIndex)
 {
     // ItemIndex is the bundle's (the panel's entry widget index, 0-2); OnMutatorItemSelected passes a random one for a
     // closed or timed-out screen.
-    TArray<FPerkItemSet>& Selection = PerkSelection;
+    TStructArray<FPerkItemSet>& Selection = PerkSelection;
     if (Selection.Num() == 0)
     {
         return;
@@ -456,7 +461,7 @@ void UFortControllerComponent_PerkSystem::SelectPerk(int32_t ItemIndex)
             Picked += Picked.IsEmpty() ? Item->GetName() : FString(TEXT(" + ")) + Item->GetName();
         }
     }
-    Selection.Reset();
+    Selection.Empty();
     AFortPlayerControllerAthena* const Controller = GetOwningController();
     UE_LOG(LogFortPerkSystem, Log, TEXT("SelectPerk: %s picked bundle %d, %s"), Controller ? *Controller->GetName() : TEXT("?"), ItemIndex, *Picked);
 }

@@ -6,6 +6,7 @@
 #include "Player/FortControllerComponent_Aircraft.h"
 #include "Items/FortItem.h"
 #include "Reflection.h"
+#include "StructArray.h"
 
 class AFortPlayerControllerAthena;
 class UAbilitySystemComponent;
@@ -55,11 +56,14 @@ class UFortPlayerPerksItem : public UFortAccountItem
 // One tech bundle of a roll (12.21 0x10: TArray<UFortSpyTechItemDefinition*> Items): the perk screen's entry widget i
 // shows PerkSelection[i].Items[0] and [1] and needs both (UInfiltrationPerkSelectionPanel::OnPerkSelectionEvent, 12.21
 // 0xFFFF800962181520), and the pick's ItemIndex is the bundle's index ("Select Tech Bundle").
+// 12.30 adds float Time (0x18); read by the reflected size (TStructArray).
 struct FPerkItemSet
 {
-    TArray<UFortSpyTechItemDefinition*> Items;
+    DefineUnrealStruct(FPerkItemSet, FortniteGame)
+
+public:
+    DefineUProperty(TArray<UFortSpyTechItemDefinition*>, Items)
 };
-static_assert(sizeof(FPerkItemSet) == 0x10);
 
 // The playlist's perk settings, AFortAthenaMutator_PerkSystemMutator's MutatorData, copied to each player's component.
 struct FPerkMutatorData
@@ -94,7 +98,7 @@ public:
     DefineUProperty(int32_t, RerollCount)
     DefineUProperty(TArray<UFortSpyTechItemDefinition*>, AllSelectedPerks)
     DefineUProperty(TArray<UFortSpyTechItemDefinition*>, DefaultPerks)
-    DefineUProperty(TArray<FPerkItemSet>, PerkSelection)
+    DefineUStructArrayProperty(FPerkItemSet, PerkSelection)
     DefineUProperty(TArray<UFortSpyTechItemDefinition*>, SpyTechArray)
     DefineUStructProperty(FPerkMutatorData, MutatorData)
     // 12.20+.

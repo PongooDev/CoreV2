@@ -14,7 +14,9 @@
 #include "Player/FortPlayerState.h"
 #include "Online/FortMcpProfileCreative.h"
 #include "Online/NotForLicensees/FortMcpConfig.h"
+#include "Pawns/FortPlayerPawn.h"
 #include "ReflectionParams.h"
+#include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/Stack.h"
 #include "UObject/UObjectIterator.h"
@@ -673,6 +675,27 @@ void AFortPlayerControllerAthena::ServerLoadIslandCheckpoint_Implementation(AFor
 #endif
 }
 
+void AFortPlayerControllerAthena::ServerStartInteractWithIslandPortal_Implementation(AFortAthenaCreativePortal* Portal)
+{
+#if WITH_SERVER_CODE
+    // Best guess of Epic's body (21.40 keeps only the name): the rift told of the player's pawn. The rift's Blueprint
+    // checks the rest itself (StartTeleportByInteractionOnServer: authority, PortalTeleportsByInteraction, the pawn
+    // overlapping the rift) before StartTeleport.
+    AFortPlayerPawn* const Pawn = Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(static_cast<AFortPawn*>(MyFortPawn)));
+    if (!Portal || !Pawn)
+    {
+        return;
+    }
+    static bool bLogged = false;
+    if (!bLogged)
+    {
+        bLogged = true;
+        UE_LOG(LogFortCreative, Log, TEXT("Creative: %s interacts with the rift %s (restored ServerStartInteractWithIslandPortal_Implementation)"), *GetName(), *Portal->GetName());
+    }
+    Portal->ServerOnInteractWithIslandPortal(Pawn);
+#endif
+}
+
 bool AFortPlayerControllerAthena::ServerLoadPlotForPortalFromMnemonic_Validate(AFortAthenaCreativePortal* Portal, const FString& Mnemonic)
 {
 #if WITH_SERVER_CODE
@@ -813,6 +836,11 @@ void AFortPlayerControllerAthena::ServerSaveIslandCheckpoint_ImplementationHK(AF
 void AFortPlayerControllerAthena::ServerLoadIslandCheckpoint_ImplementationHK(AFortPlayerControllerAthena* This, AFortAthenaCreativePortal* Portal)
 {
     This->ServerLoadIslandCheckpoint_Implementation(Portal);
+}
+
+void AFortPlayerControllerAthena::ServerStartInteractWithIslandPortal_ImplementationHK(AFortPlayerControllerAthena* This, AFortAthenaCreativePortal* Portal)
+{
+    This->ServerStartInteractWithIslandPortal_Implementation(Portal);
 }
 
 bool AFortPlayerControllerAthena::ServerIslandCheckpoint_ValidateHK(AFortPlayerControllerAthena* This, AFortAthenaCreativePortal* Portal)
@@ -982,6 +1010,15 @@ void AFortPlayerControllerAthena::HookCreativeIslandTools()
     RestoreImplementation(SaveCheckpoint, reinterpret_cast<void*>(&ServerSaveIslandCheckpoint_ImplementationHK), L"ServerSaveIslandCheckpoint");
     RestoreImplementation(LoadCheckpoint, reinterpret_cast<void*>(&ServerLoadIslandCheckpoint_ImplementationHK), L"ServerLoadIslandCheckpoint");
 
+    // A rift that teleports by interaction (12.21 on; no _Validate: its exec calls the slot straight away).
+    FString InteractState = TEXT("not in this build");
+    if (UFunction* StartInteract = FindStaticFunction_ServerStartInteractWithIslandPortal())
+    {
+        InteractState = AFortAthenaCreativePortal::FindStaticFunction_ServerOnInteractWithIslandPortal()
+            ? (RestoreImplementation(StartInteract, reinterpret_cast<void*>(&ServerStartInteractWithIslandPortal_ImplementationHK), L"ServerStartInteractWithIslandPortal") ? TEXT("stripped: restored") : TEXT("not restored"))
+            : TEXT("not restored: the rift has no ServerOnInteractWithIslandPortal");
+    }
+
     // The save's end, which the publish and the backup wait for: Core's native on the component's class, with
     // OnFinishedWritingCloudFiles' signature.
     UClass* SaveClass = UFortLevelSaveComponent::StaticClass();
@@ -991,8 +1028,8 @@ void AFortPlayerControllerAthena::HookCreativeIslandTools()
     IslandSavedHandler = Signature && Finder::ResolveClassFunctionMap() ? SaveClass->AddNativeFunction(L"HandleIslandSavedForTools", &ExecHandleIslandSaved, Signature) : nullptr;
 
     UE_LOG(LogFortCreative, Log, TEXT("Finder: Creative's island tools: UFortLevelSaveComponent's mnemonic load 0x%llX; ServerLoadPlotForPortalFromMnemonic %s; %s %s; ")
-        TEXT("UpdateCreativePlotData %s; the save's end handler %s"), Address(reinterpret_cast<uintptr_t>(Natives::UFortLevelSaveComponent_LoadPlotFromMnemonic)), *MnemonicState,
-        bPublishTakesVolume ? L"PublishCreativePlot" : L"PublishMyCurrentCreativePlot", *PublishState, *UpdatePlotState,
+        TEXT("UpdateCreativePlotData %s; ServerStartInteractWithIslandPortal %s; the save's end handler %s"), Address(reinterpret_cast<uintptr_t>(Natives::UFortLevelSaveComponent_LoadPlotFromMnemonic)), *MnemonicState,
+        bPublishTakesVolume ? L"PublishCreativePlot" : L"PublishMyCurrentCreativePlot", *PublishState, *UpdatePlotState, *InteractState,
         IslandSavedHandler ? L"added" : L"not added");
     if (!Natives::UFortLevelSaveComponent_LoadPlotFromMnemonic || !IslandSavedHandler || !Natives::UFortLevelSaveComponent_CloudSave)
     {

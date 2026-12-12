@@ -155,6 +155,12 @@ void AFortAthenaCreativePortal::SetIsPublishedPortal(bool bInIsPublishedPortal)
 #endif
 }
 
+bool AFortAthenaCreativePortal::ServerOnInteractWithIslandPortal(const AFortPlayerPawn* InteractingPawn)
+{
+    Reflection::FParams Params(FindStaticFunction_ServerOnInteractWithIslandPortal(), true);
+    return Params.Set(L"InteractingPawn", const_cast<AFortPlayerPawn*>(InteractingPawn)) && Params.Call(this);
+}
+
 bool AFortAthenaCreativePortal::HasOwner() const
 {
     if (Member_OwningPlayerState.IsAvailable())

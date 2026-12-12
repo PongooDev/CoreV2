@@ -33,6 +33,9 @@ class AFortAthenaCreativePortal : public ABuildingActor
     DefineUFunction(OnRep_OwningPlayer)
     DefineUFunction(OnRep_PortalOpen)
     DefineUFunction(OnRep_PublishedPortal)
+    // 12.21 on: the Blueprint event a player's interaction reaches (BGA_IslandPortal: StartTeleportByInteractionOnServer,
+    // which teleports a pawn standing in the rift when PortalTeleportsByInteraction).
+    DefineUFunction(ServerOnInteractWithIslandPortal)
 
 public:
     DefineUProperty(int32_t, PortalIndex)
@@ -82,6 +85,9 @@ public:
     // 21.40's AFortAthenaCreativePortal::SetIsPublishedPortal. 12.21 has no native writer of bIsPublishedPortal
     // (+0xA00: only the constructor zeroes it), so the server code that set it is compiled out.
     void SetIsPublishedPortal(bool bInIsPublishedPortal);
+    // The generated caller of the Blueprint event above (12.21 has no native caller left: its server callers are compiled
+    // out). False where the build has no such event.
+    bool ServerOnInteractWithIslandPortal(const AFortPlayerPawn* InteractingPawn);
     // Whether the rift has an owner, and whether it is PlayerState's, by the player state (7.00) or its id (7.10).
     bool HasOwner() const;
     bool IsOwnedBy(const AFortPlayerState* PlayerState) const;

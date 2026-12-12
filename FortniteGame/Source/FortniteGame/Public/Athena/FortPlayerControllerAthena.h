@@ -644,6 +644,9 @@ public:
     DefineUFunction(ServerSaveIslandCheckpoint)
     DefineUFunction(ServerLoadIslandCheckpoint)
     DefineUFunction(ServerLoadPlotForPortalFromMnemonic)
+    // 12.21 (CL-12353830) on: BGA_IslandPortal's BlueprintOnLocalInteract sends it for a rift that teleports by
+    // interaction (its instance-set bPlayerMustInteractToUsePortal, PortalTeleportsByInteraction).
+    DefineUFunction(ServerStartInteractWithIslandPortal)
     // Restored (7.10 strips its body: 0x3918A0 only destroys the by-value options): the island the player is on, when it
     // is theirs, is saved and published through the links service; the client hears ClientPublishMyCurrentCreativePlotComplete.
     void PublishMyCurrentCreativePlot_Implementation(const FCreativePublishOptions& MyPublishOptions);
@@ -661,6 +664,9 @@ public:
     // Restored (7.10's are the shared empty function, slots 0x3FC and 0x3FA): the island's checkpoint, its backup.
     void ServerSaveIslandCheckpoint_Implementation(AFortAthenaCreativePortal* Portal);
     void ServerLoadIslandCheckpoint_Implementation(AFortAthenaCreativePortal* Portal);
+    // Restored (12.21's, slot 0x4B8, is the shared empty function; its exec 0x28E6500 calls only the slot, no _Validate):
+    // the rift hears the player's pawn interact (AFortAthenaCreativePortal::ServerOnInteractWithIslandPortal).
+    void ServerStartInteractWithIslandPortal_Implementation(AFortAthenaCreativePortal* Portal);
     // As 7.10 has them (0xC84F20, the same check as ServerLoadPlotForPortal's, and 0xC84E10), where a build strips them.
     bool ServerLoadPlotForPortalFromMnemonic_Validate(AFortAthenaCreativePortal* Portal, const FString& Mnemonic);
     void ServerLoadPlotForPortalFromMnemonic_Implementation(AFortAthenaCreativePortal* Portal, const FString& Mnemonic);
@@ -683,6 +689,7 @@ private:
     static inline void (*UpdateCreativePlotData_ImplementationOG)(AFortPlayerControllerAthena* This, AFortVolume* VolumeToPublish, FCreativeIslandInfo* MyInfo) = nullptr;
     static void ServerSaveIslandCheckpoint_ImplementationHK(AFortPlayerControllerAthena* This, AFortAthenaCreativePortal* Portal);
     static void ServerLoadIslandCheckpoint_ImplementationHK(AFortPlayerControllerAthena* This, AFortAthenaCreativePortal* Portal);
+    static void ServerStartInteractWithIslandPortal_ImplementationHK(AFortPlayerControllerAthena* This, AFortAthenaCreativePortal* Portal);
     static bool ServerIslandCheckpoint_ValidateHK(AFortPlayerControllerAthena* This, AFortAthenaCreativePortal* Portal);
     static bool ServerLoadPlotForPortalFromMnemonic_ValidateHK(AFortPlayerControllerAthena* This, AFortAthenaCreativePortal* Portal, const FString& Mnemonic);
     static void ServerLoadPlotForPortalFromMnemonic_ImplementationHK(AFortPlayerControllerAthena* This, AFortAthenaCreativePortal* Portal, const FString& Mnemonic);

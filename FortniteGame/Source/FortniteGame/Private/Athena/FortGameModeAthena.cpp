@@ -3424,6 +3424,8 @@ static void ReportIslandEvent(AFortGameModeAthena* Athena, const wchar_t* When)
         { L"BP_HauntedObject_Rework_C", L"haunted furniture" },
         { L"BP_Deimos_PropSpawner_C", L"props with a zombie" },
         { L"BP_CalendarProps_C", L"groups of decorations" },
+        // 9.30: the 14 Days of Summer's duck, which the day's BP_CalendarProps (EventFlag.Unvaulting.Day1 to Day14) spawns.
+        { L"Prop_FDS_BigDucky_C", L"huge rubber duckies" },
         { L"Apollo_Ghost_Spawner_C", L"ghost spawners" },
     };
     FName Names[UE_ARRAY_COUNT(EventActors)];

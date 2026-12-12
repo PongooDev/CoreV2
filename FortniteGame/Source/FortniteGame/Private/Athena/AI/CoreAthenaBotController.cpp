@@ -6230,25 +6230,32 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
             UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s opens fire on %s %.0f m away with %s (%d loaded)"), *BotName, *NameOf(Target), Distance / 100.0f,
                 EquippedWeapon.Get() ? *NameOf(static_cast<UFortWeaponItemDefinition*>(EquippedWeapon.Get()->WeaponData)) : L"nothing", EquippedWeapon.Get() ? static_cast<int32_t>(EquippedWeapon.Get()->AmmoCount) : 0);
         }
-        FireUntil = Now + 0.12f;
         FCoreAthenaBotWeapon* Held = !bPickaxeEquipped && EquippedIndex >= 0 && EquippedIndex < WeaponList.Num() ? &WeaponList[EquippedIndex] : nullptr;
         // Never faster than the gun itself (its stats row's FiringRate: a pump's or a bolt's delay is in it).
         const float WeaponInterval = bPickaxeEquipped ? 0.8f : Held && Held->FiringRate > 0.0f ? 1.0f / Held->FiringRate : 0.5f;
-        if (Held)
-        {
-            Held->ReadyTime = Now + WeaponInterval;
-        }
+        // Core's shot is one round, pressed and let go: the press lasts at most half the gun's interval (0.12 s for a slower
+        // gun), so the release comes before the next round is due. A fixed 0.12 s press held every gun to 7.5 rounds a
+        // second at the 30 Hz tick, and 9.30's SMGs (9-15/s), minigun (12/s) and drum guns (9-15.8/s) fire faster.
+        FireUntil = Now + FMath::Min(0.12f, WeaponInterval * 0.5f);
         // 11.40's UFortAthenaAIBotEvaluator_RangeAttack, as the fire starts (11.31 0x7FF6B9F2CBD0): the trigger is held for
         // GetRandomTriggerHoldDuration (released at once when it is 0), and the next press is due that hold plus
         // GetRandomFiringTimeDelay after this one. Core's shot is one round, so a held full-auto trigger is one shot per
-        // the gun's interval until the hold ends.
+        // the gun's interval until the hold ends. While it is held the gun keeps its own cadence: a round that was due
+        // since the last tick counts from when it was due, not from the tick (a weapon's refire timer carries its
+        // remainder), else the tick rounds 14 a second down to 10.
+        const bool bHeldTrigger = Now < BurstUntil && NextShotTime > Now - WeaponInterval && NextShotTime <= Now;
+        const float ShotTime = bHeldTrigger ? NextShotTime : Now;
+        if (Held)
+        {
+            Held->ReadyTime = ShotTime + WeaponInterval;
+        }
         if (Now >= BurstUntil)
         {
             const float Hold = RollWithDeviation(WeaponSkill.TriggerHoldDuration, WeaponSkill.TriggerHoldDeviationTime);
             BurstUntil = Now + Hold;
             NextTriggerPressTime = Now + Hold + RollWithDeviation(WeaponSkill.DelayBetweenShots, WeaponSkill.DelayDeviationTimeBetweenShots);
         }
-        NextShotTime = Now + WeaponInterval < BurstUntil ? Now + WeaponInterval : FMath::Max(NextTriggerPressTime, Now + WeaponInterval);
+        NextShotTime = ShotTime + WeaponInterval < BurstUntil ? ShotTime + WeaponInterval : FMath::Max(NextTriggerPressTime, ShotTime + WeaponInterval);
         // A held fire cue lasts while the trigger would be: through to the next shot when it follows at about the gun's
         // own rate, else for one shot's interval.
         if (!FireCueTag.IsNone())

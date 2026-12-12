@@ -585,9 +585,20 @@ AFortPickup* UFortKismetLibrary::K2_SpawnPickupInWorld(UObject* WorldContextObje
         PickupInstigatorHandle, SourceType, Source, OptionalOwnerPC, bPickupOnlyRelevantToOwner);
 }
 
-AFortPickup* UFortKismetLibrary::K2_SpawnPickupInWorldCall(UObject* WorldContextObject, UFortWorldItemDefinition* ItemDefinition, int32_t NumberToSpawn, const FVector& Position, const FVector& Direction, int32_t OverrideMaxStackCount, bool bToss, bool bRandomRotation, bool bBlockedFromAutoPickup, int32_t PickupInstigatorHandle)
+AFortPickup* UFortKismetLibrary::K2_SpawnPickupInWorldCall(UObject* WorldContextObject, UFortWorldItemDefinition* ItemDefinition, int32_t NumberToSpawn, const FVector& Position, const FVector& Direction, int32_t OverrideMaxStackCount, bool bToss, bool bRandomRotation, bool bBlockedFromAutoPickup, int32_t PickupInstigatorHandle,
+    uint8_t SourceType, uint8_t Source, AFortPlayerController* OptionalOwnerPC, bool bPickupOnlyRelevantToOwner)
 {
-    return K2_SpawnPickupInWorld(WorldContextObject, ItemDefinition, NumberToSpawn, Position, Direction, OverrideMaxStackCount, bToss, bRandomRotation, bBlockedFromAutoPickup, PickupInstigatorHandle);
+    // The call passes what the build's native takes, the parameters its UFunction has (as the exec reads them). 12.21's
+    // ItemDropOnDeath drop (CL-12353830 0x1A1B8B0, calls 0x1A1BBD2 and 0x1A1C218; 12.10 0x19B2A72 and 0x19B30B8) passes
+    // fourteen: handle INDEX_NONE, SourceType Tossed (0x10, a byte store), Source Unset, no owner and
+    // bPickupOnlyRelevantToOwner true. CreateFromData (12.21 0x1EFC9F0) ors SourceType into the pickup's
+    // PickupSourceTypeFlags; it applies bOnlyRelevantToOwner only with an owner, so without one the flag changes nothing.
+    static const bool bHasPickupInstigatorHandle = StaticFunction_K2_SpawnPickupInWorld()->FindPropertyByName(FName(L"PickupInstigatorHandle", FNAME_Find)) != nullptr;
+    static const bool bHasSource = StaticFunction_K2_SpawnPickupInWorld()->FindPropertyByName(FName(L"SourceType", FNAME_Find)) != nullptr;
+    static const bool bHasOptionalOwnerPC = StaticFunction_K2_SpawnPickupInWorld()->FindPropertyByName(FName(L"OptionalOwnerPC", FNAME_Find)) != nullptr;
+    return K2_SpawnPickupInWorld(WorldContextObject, ItemDefinition, NumberToSpawn, Position, Direction, OverrideMaxStackCount, bToss, bRandomRotation, bBlockedFromAutoPickup,
+        bHasPickupInstigatorHandle ? PickupInstigatorHandle : -1, bHasSource ? static_cast<int32_t>(SourceType) : -1, bHasSource ? Source : 0,
+        bHasOptionalOwnerPC ? OptionalOwnerPC : nullptr, bHasOptionalOwnerPC && bPickupOnlyRelevantToOwner);
 }
 
 AFortPickup* UFortKismetLibrary::K2_SpawnPickupInWorldWithClass(UObject* WorldContextObject, UFortWorldItemDefinition* ItemDefinition, UClass* PickupClass, int32_t NumberToSpawn, const FVector& Position, const FVector& Direction, int32_t OverrideMaxStackCount, bool bToss, bool bRandomRotation, bool bBlockedFromAutoPickup, int32_t PickupInstigatorHandle,
@@ -1496,8 +1507,8 @@ void UFortKismetLibrary::HookSpawnPickupNatives()
     // 6.01's Disco Domination. A player who dies while the mode still respawns its players leaves a share of each ammo
     // stack where they fell (Disco.AmmoDropPercent), and keeps the rest with everything else they held: the Disco
     // mutator's AFortGameModeAthena_OnPawnDeathBeforeRespawning spawns those pickups with K2_SpawnPickupInWorld, a call
-    // that reaches the stripped native, so nothing dropped. It passes the native's nine parameters, the ones
-    // K2_SpawnPickupInWorld takes here. The exec below still has the game's own function at this point: the finder reads
+    // that reaches the stripped native, so nothing dropped. It passes the native's nine parameters (6.x);
+    // K2_SpawnPickupInWorldCall reads as many as the build's native has. The exec below still has the game's own function at this point: the finder reads
     // the stub from it.
     if (uint8_t* SpawnPickupCall = Finder::DiscoPawnDeathSpawnPickupCall(StaticFunction_K2_SpawnPickupInWorld()))
     {
@@ -1506,8 +1517,8 @@ void UFortKismetLibrary::HookSpawnPickupNatives()
     }
 
     // 6.31's Team Rumble. A dead player leaves some of their ammo and a stack of wood, stone or metal: the
-    // ItemDropOnDeath mutator's AFortGameModeAthena_OnPawnDeathBeforeRespawning spawns them with the same nine-parameter
-    // K2_SpawnPickupInWorld call, and gives each pickup it gets back its despawn time.
+    // ItemDropOnDeath mutator's AFortGameModeAthena_OnPawnDeathBeforeRespawning spawns them with the same
+    // K2_SpawnPickupInWorld call (nine parameters on 6.31, fourteen from 10.00, with SourceType Tossed), and gives each pickup it gets back its despawn time.
     for (uint8_t* SpawnPickupCall : Finder::ItemDropOnDeathSpawnPickupCalls(StaticFunction_K2_SpawnPickupInWorld()))
     {
         Hooks::RedirectCall(L"AFortAthenaMutator_ItemDropOnDeath::AFortGameModeAthena_OnPawnDeathBeforeRespawning -> UFortKismetLibrary::K2_SpawnPickupInWorld", SpawnPickupCall,
@@ -1518,7 +1529,7 @@ void UFortKismetLibrary::HookSpawnPickupNatives()
     // stack and the mutator's ItemsToDrop (30 wood, 30 stone and 60 metal from AthenaCompositeGD_Barrier) where they
     // fell, and keeps everything else: the Barrier mutator's AFortGameModeAthena_OnPawnDeathBeforeRespawning spawns those
     // pickups with K2_SpawnPickupInWorld, two calls that reach the stripped native, so nothing dropped. They pass the
-    // native's nine parameters, as Disco's does.
+    // native's parameters, as Disco's does.
     for (uint8_t* SpawnPickupCall : Finder::BarrierPawnDeathSpawnPickupCalls(StaticFunction_K2_SpawnPickupInWorld()))
     {
         Hooks::RedirectCall(L"AFortAthenaMutator_Barrier::AFortGameModeAthena_OnPawnDeathBeforeRespawning -> UFortKismetLibrary::K2_SpawnPickupInWorld", SpawnPickupCall,

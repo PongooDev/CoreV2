@@ -105,8 +105,11 @@ public:
     // OptionalOwnerPC and bPickupOnlyRelevantToOwner from 10.00: the pickup's owner and whether only that owner sees it.
     static AFortPickup* K2_SpawnPickupInWorld(UObject* WorldContextObject, UFortWorldItemDefinition* ItemDefinition, int32_t NumberToSpawn, const FVector& Position, const FVector& Direction, int32_t OverrideMaxStackCount, bool bToss = true, bool bRandomRotation = false, bool bBlockedFromAutoPickup = false, int32_t PickupInstigatorHandle = -1,
         int32_t SourceType = -1, uint8_t Source = 0, AFortPlayerController* OptionalOwnerPC = nullptr, bool bPickupOnlyRelevantToOwner = false);
-    // The game's own calls of the stripped native (6.01 Disco, 6.30 Barrier, 6.31 ItemDropOnDeath) pass these ten.
-    static AFortPickup* K2_SpawnPickupInWorldCall(UObject* WorldContextObject, UFortWorldItemDefinition* ItemDefinition, int32_t NumberToSpawn, const FVector& Position, const FVector& Direction, int32_t OverrideMaxStackCount, bool bToss, bool bRandomRotation, bool bBlockedFromAutoPickup, int32_t PickupInstigatorHandle);
+    // The game's own calls of the stripped native (6.01 Disco, 6.30 Barrier, 6.31+ ItemDropOnDeath) pass the build's
+    // native's parameters: nine to 9.01, ten from 9.10, twelve from 9.30, fourteen from 10.00. Only those the build's
+    // UFunction has are read; the rest are stack slots the caller never wrote.
+    static AFortPickup* K2_SpawnPickupInWorldCall(UObject* WorldContextObject, UFortWorldItemDefinition* ItemDefinition, int32_t NumberToSpawn, const FVector& Position, const FVector& Direction, int32_t OverrideMaxStackCount, bool bToss, bool bRandomRotation, bool bBlockedFromAutoPickup, int32_t PickupInstigatorHandle,
+        uint8_t SourceType, uint8_t Source, AFortPlayerController* OptionalOwnerPC, bool bPickupOnlyRelevantToOwner);
     // From 6.00: K2_SpawnPickupInWorld with the pickup's class (null: the game's own pickup class). 9.00's (CL-6337466)
     // Creative Item Spawner (Minigame_Spawner_Component's Spawn) spawns its items through it as FortPickupCreative.
     static AFortPickup* K2_SpawnPickupInWorldWithClass(UObject* WorldContextObject, UFortWorldItemDefinition* ItemDefinition, UClass* PickupClass, int32_t NumberToSpawn, const FVector& Position, const FVector& Direction, int32_t OverrideMaxStackCount, bool bToss = true, bool bRandomRotation = false, bool bBlockedFromAutoPickup = false, int32_t PickupInstigatorHandle = -1,

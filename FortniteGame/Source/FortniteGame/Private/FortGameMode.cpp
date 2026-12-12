@@ -14,6 +14,7 @@
 #include "GameFramework/PlayerState.h"
 #include "Hooks.h"
 #include "Log.h"
+#include "Misc/CommandLine.h"
 #include "Missions/FortSharedMissionLists.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
@@ -68,13 +69,29 @@ static constexpr FPlaylistMap PlaylistMaps[] =
 
 void AFortGameMode::SetPlaylistsToServe()
 {
+    UWorld* World = GetWorld();
+    const FString MapPackage = World ? World->GetOutermost()->GetName() : FString();
     if (!Member_PlaylistsToServe.IsAvailable() || !Member_PlaylistsToExclude.IsAvailable())
     {
+        // 12.30 (CL-12624643) drops both members: AFortGameSessionDedicatedAthena::GetServerMatchmakingBucketIdsV2
+        // (0x208B980) reads the lists from the server's command line instead (FParse::Value "ServesPlaylists=" and
+        // "ExcludesPlaylists=", comma-separated, each name checked against the playlists in content), and without a valid
+        // one it ends the server with a fatal error ("shipping servers require at least one included or excluded playlist")
+        // as the session registers. Epic's fleet started its servers with them; Core adds them to FCommandLine.
+        static const bool bReadsCommandLine = !Finder::StringRefs(L"ExcludesPlaylists=").empty();
+        if (!bReadsCommandLine)
+        {
+            return;
+        }
+        for (const FPlaylistMap& Entry : PlaylistMaps)
+        {
+            const bool bOnItsMap = MapPackage.Len() > 0 && _wcsicmp(*MapPackage, Entry.MapPackage) == 0;
+            const FString Switch = FString::Printf(L"%s=%s", bOnItsMap ? L"ServesPlaylists" : L"ExcludesPlaylists", Entry.PlaylistName);
+            FCommandLine::AddSwitch(*Switch);
+        }
         return;
     }
 
-    UWorld* World = GetWorld();
-    const FString MapPackage = World ? World->GetOutermost()->GetName() : FString();
     // Epic's server ini set both lists (config properties) on AFortGameMode's class default object before any Blueprint
     // game mode class loaded. Set on the class defaults afterwards, they don't reach the game modes spawned next: a cooked
     // Blueprint class copies its arrays by a list of elements made as it loads (UBlueprintGeneratedClass::

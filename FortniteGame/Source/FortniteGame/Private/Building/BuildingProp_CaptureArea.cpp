@@ -4,6 +4,7 @@
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortKismetLibrary.h"
+#include "GameFramework/Controller.h"
 #include "Hooks.h"
 #include "Items/FortInventory.h"
 #include "Items/FortItem.h"
@@ -19,6 +20,7 @@
 #include "ReflectionParams.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
+#include "UObject/UnrealType.h"
 
 #include <cstring>
 
@@ -459,6 +461,7 @@ void ABuildingProp_CaptureArea::RegisterPlayerInsideArea(AFortPlayerController* 
         TeamsInfo[TeamIndex].InsideTeamIndex = Team;
     }
     TeamsInfo[TeamIndex].Players.Add(PlayerInside);
+    BindRegisteredPawnDied(PlayerInside, true);
     UE_LOG(LogFortBuilding, Log, TEXT("Capture area %s: %s of team %u is in it, %d team(s)"), *GetName(), *PlayerInside->GetName(), Team, TeamsInfo.Num());
     NotifyTeamsInfoChanged();
 #endif
@@ -467,9 +470,81 @@ void ABuildingProp_CaptureArea::RegisterPlayerInsideArea(AFortPlayerController* 
 void ABuildingProp_CaptureArea::UnregisterPlayerInsideArea(AFortPlayerController* OldPlayerInside)
 {
 #if WITH_SERVER_CODE
-    if (Role == ROLE_Authority && RemovePlayerInsideArea(OldPlayerInside))
+    if (Role != ROLE_Authority)
+    {
+        return;
+    }
+    BindRegisteredPawnDied(OldPlayerInside, false);
+    if (RemovePlayerInsideArea(OldPlayerInside))
     {
         NotifyTeamsInfoChanged();
+    }
+#endif
+}
+
+static UFunction* RegisteredPawnDiedHandler = nullptr;
+
+void ABuildingProp_CaptureArea::BindRegisteredPawnDied(AFortPlayerController* PlayerController, bool bBind)
+{
+#if WITH_SERVER_CODE
+    AFortPawn* const Pawn = RegisteredPawnDiedHandler && PlayerController ? Cast<AFortPawn>(reinterpret_cast<UObject*>(PlayerController->GetPawn())) : nullptr;
+    if (!Pawn)
+    {
+        return;
+    }
+    if (bBind)
+    {
+        Pawn->OnDied.AddUniqueDynamic(this, RegisteredPawnDiedHandler->GetFName());
+    }
+    else
+    {
+        Pawn->OnDied.RemoveDynamic(this, RegisteredPawnDiedHandler->GetFName());
+    }
+#endif
+}
+
+void ABuildingProp_CaptureArea::UnregisterAllRegisteredPlayerInsideArea()
+{
+#if WITH_SERVER_CODE
+    TArray<FCaptureAreaTeamInfo>& TeamsInfo = CaptureAreaTeamsInfo;
+    if (Role != ROLE_Authority || TeamsInfo.Num() == 0)
+    {
+        return;
+    }
+    for (FCaptureAreaTeamInfo& TeamInfo : TeamsInfo)
+    {
+        for (AFortPlayerController* const Player : TeamInfo.Players)
+        {
+            if (Player && !reinterpret_cast<UObject*>(Player)->IsPendingKill())
+            {
+                BindRegisteredPawnDied(Player, false);
+            }
+        }
+    }
+    TeamsInfo.Empty();
+    UE_LOG(LogFortBuilding, Log, TEXT("Capture area %s: everyone in it let go"), *GetName());
+    NotifyTeamsInfoChanged();
+#endif
+}
+
+void ABuildingProp_CaptureArea::OnFortPawnRegisteredInsideAreaDied(AActor* DamagedActor)
+{
+#if WITH_SERVER_CODE
+    // The build's own body (0x1B51440) up to its stripped call: a FortPawn whose controller is a registered
+    // AFortPlayerController.
+    AFortPawn* const Pawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(DamagedActor));
+    AFortPlayerController* const Controller = Pawn ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(Pawn->Controller)) : nullptr;
+    if (!Controller)
+    {
+        return;
+    }
+    for (const FCaptureAreaTeamInfo& TeamInfo : CaptureAreaTeamsInfo)
+    {
+        if (TeamInfo.Players.Contains(Controller))
+        {
+            UnregisterPlayerInsideArea(Controller);
+            return;
+        }
     }
 #endif
 }
@@ -480,6 +555,30 @@ DEFINE_FUNCTION(ABuildingProp_CaptureArea::execRegisterPlayerInsideArea)
     P_FINISH;
     P_NATIVE_BEGIN;
     reinterpret_cast<ABuildingProp_CaptureArea*>(Context)->RegisterPlayerInsideArea(Z_Param_PlayerInside);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(ABuildingProp_CaptureArea::execUnregisterAllRegisteredPlayerInsideArea)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    reinterpret_cast<ABuildingProp_CaptureArea*>(Context)->UnregisterAllRegisteredPlayerInsideArea();
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(ABuildingProp_CaptureArea::execOnFortPawnRegisteredInsideAreaDied)
+{
+    P_GET_OBJECT(AActor, Z_Param_DamagedActor);
+    P_GET_PROPERTY(UFloatProperty, Z_Param_Damage);
+    P_GET_OBJECT(AController, Z_Param_InstigatedBy);
+    P_GET_OBJECT(AActor, Z_Param_DamageCauser);
+    P_GET_STRUCT(FVector, Z_Param_HitLocation);
+    P_GET_OBJECT(UObject, Z_Param_FHitComponent);
+    P_GET_PROPERTY(UNameProperty, Z_Param_BoneName);
+    P_GET_STRUCT(FVector, Z_Param_Momentum);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    reinterpret_cast<ABuildingProp_CaptureArea*>(Context)->OnFortPawnRegisteredInsideAreaDied(Z_Param_DamagedActor);
     P_NATIVE_END;
 }
 
@@ -510,6 +609,20 @@ void ABuildingProp_CaptureArea::HookTeamsInfoNatives()
     Register->SetNativeFunc(&execRegisterPlayerInsideArea);
     Unregister->SetNativeFunc(&execUnregisterPlayerInsideArea);
     UE_LOG(LogFortBuilding, Log, TEXT("Hook ABuildingProp_CaptureArea::RegisterPlayerInsideArea and UnregisterPlayerInsideArea: native"));
+    // 12.30 on (above): only where the build has them, Register and Unregister being Core's.
+    UFunction* const UnregisterAll = FindStaticFunction_UnregisterAllRegisteredPlayerInsideArea();
+    if (UnregisterAll && Finder::ExecRunsStub(UnregisterAll))
+    {
+        UnregisterAll->SetNativeFunc(&execUnregisterAllRegisteredPlayerInsideArea);
+        UE_LOG(LogFortBuilding, Log, TEXT("Hook ABuildingProp_CaptureArea::UnregisterAllRegisteredPlayerInsideArea: native"));
+    }
+    UFunction* const PawnDied = FindStaticFunction_OnFortPawnRegisteredInsideAreaDied();
+    if (PawnDied && PawnDied->NumParms == 8)
+    {
+        PawnDied->SetNativeFunc(&execOnFortPawnRegisteredInsideAreaDied);
+        RegisteredPawnDiedHandler = PawnDied;
+        UE_LOG(LogFortBuilding, Log, TEXT("Hook ABuildingProp_CaptureArea::OnFortPawnRegisteredInsideAreaDied: native, bound to a registered player's pawn's OnDied"));
+    }
     UCaptureComponent::HookNatives();
 #endif
 }

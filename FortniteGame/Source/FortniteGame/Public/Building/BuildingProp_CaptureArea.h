@@ -49,6 +49,8 @@ class ABuildingProp_CaptureArea : public ABuildingSMActor
     DefineUFunction(OnOverlappedPlayerInventoryValidated)
     DefineUFunction(RegisterPlayerInsideArea)
     DefineUFunction(UnregisterPlayerInsideArea)
+    DefineUFunction(UnregisterAllRegisteredPlayerInsideArea)
+    DefineUFunction(OnFortPawnRegisteredInsideAreaDied)
 
 public:
     DefineUProperty(TArray<FCaptureAreaTeamInfo>, CaptureAreaTeamsInfo)
@@ -60,6 +62,15 @@ public:
     void UnregisterPlayerInsideArea(AFortPlayerController* OldPlayerInside);
     DECLARE_FUNCTION(execRegisterPlayerInsideArea);
     DECLARE_FUNCTION(execUnregisterPlayerInsideArea);
+    // 12.30 (CL-12624643) on: the Blueprint can let everyone go at once (UnregisterAllRegisteredPlayerInsideArea, the
+    // shared empty exec 0x649340), and a registered player's pawn dying takes them out
+    // (OnFortPawnRegisteredInsideAreaDied, exec 0x2656DD0 -> virtual 0x1B51440, slot 0x1D6: it finds the pawn's controller in
+    // CaptureAreaTeamsInfo and stops there, the UnregisterPlayerInsideArea call stripped). Nothing intact binds the
+    // handler (its name has no code reference), so Epic's stripped RegisterPlayerInsideArea bound it to the pawn's OnDied.
+    void UnregisterAllRegisteredPlayerInsideArea();
+    void OnFortPawnRegisteredInsideAreaDied(AActor* DamagedActor);
+    DECLARE_FUNCTION(execUnregisterAllRegisteredPlayerInsideArea);
+    DECLARE_FUNCTION(execOnFortPawnRegisteredInsideAreaDied);
 
     int32_t CaptureItemsFromPickup(const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPickup* Pickup, int32_t& AddedScore);
     // AmountToRemove: how many at most, -1 for all. 11.20 (CL-10297577) on: 1 as a player scores by standing in the area, -1
@@ -94,6 +105,8 @@ private:
     // Takes the player, and whoever is gone, out of their team's list; true when one was in it.
     bool RemovePlayerInsideArea(AFortPlayerController* PlayerController);
     void NotifyTeamsInfoChanged();
+    // Binds or unbinds the player's pawn's OnDied to OnFortPawnRegisteredInsideAreaDied, on builds that have it.
+    void BindRegisteredPawnDied(AFortPlayerController* PlayerController, bool bBind);
     static void HookTeamsInfoNatives();
 
     static int32_t CaptureItemsFromPickupCall(ABuildingProp_CaptureArea* This, const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPickup* Pickup, int32_t& AddedScore);

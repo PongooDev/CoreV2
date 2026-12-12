@@ -143,17 +143,20 @@ static uintptr_t FindUnique(std::initializer_list<int32_t> Pattern)
 // `this` in any register but rsp (6.22 CL-4543176 0xDDA850 / 0xDDA86D, 6.31 CL-4573279 0xE0A9A7 / 0xE0A9D8, both rsi).
 // Up to 6.22 the three sizes end right where GridOrigin begins. 6.30 (CL-4573096) put FloorIndexOffset, the cells of one
 // floor (X * Y, 6.31 0xE0AA2A), between MaxGridSizeZ and GridOrigin, as 21.40 still has it, so the sizes start 16 bytes
-// before GridOrigin there. -1 when the stores aren't found.
-static int32_t FindGridSizeOffset(uintptr_t InitializeGrid, int32_t GridOrigin)
+// before GridOrigin there. 12.21 (CL-12353830 0x1B77E23 / 0x1B77E68) stores X from edx and Y from r9d, so where no ecx
+// store pairs up, any source register is taken (a REX.B base still isn't). -1 when the stores aren't found.
+static int32_t FindGridSizeOffset(uintptr_t InitializeGrid, int32_t GridOrigin, bool bAnySource)
 {
     const uintptr_t End = InitializeGrid ? Finder::FunctionEnd(InitializeGrid) : 0;
-    // A REX prefix with R set would make the source r9d or r10d.
+    // A REX prefix with R set would make the source r9d or r10d; one with B or W set isn't a 32-bit store to the base.
     const auto HasRexR = [](uintptr_t Site) { const uint8_t Prefix = Byte(Site - 1); return (Prefix & 0xF0) == 0x40 && (Prefix & 0x04) != 0; };
+    const auto HasRexBaseOrWide = [](uintptr_t Site) { const uint8_t Prefix = Byte(Site - 1); return (Prefix & 0xF0) == 0x40 && (Prefix & 0x09) != 0; };
     for (uintptr_t Site = InitializeGrid + 1; End && Site + 6 <= End; ++Site)
     {
         const uint8_t ModRm = Byte(Site + 1);
-        // mov r/m32, r32 with a disp32 base (mod 10), source ecx (reg 001), not through a SIB byte (rm 100).
-        if (Byte(Site) != 0x89 || (ModRm & 0xF8) != 0x88 || (ModRm & 7) == 4 || HasRexR(Site))
+        // mov r/m32, r32 with a disp32 base (mod 10), source ecx (reg 001) unless bAnySource, not through a SIB byte (rm 100).
+        if (Byte(Site) != 0x89 || (ModRm & 0xC0) != 0x80 || (ModRm & 7) == 4
+            || (bAnySource ? HasRexBaseOrWide(Site) : ((ModRm & 0x38) != 0x08 || HasRexR(Site))))
         {
             continue;
         }
@@ -398,7 +401,11 @@ bool AFortNavigationGraph::ResolveNatives()
     // Read on 6.30+ as 12 bytes before GridOrigin, the sizes came out as (Y, Z, X * Y): a 100x100x60 grid was taken for
     // 100x60x10000, the graph's cells covered only part of the zone and the navigation bounds were cut to it, so husks
     // had no path to the players, encounters found no spawn spots (#469). Builds whose stores aren't found keep 12.
-    const int32_t GridSize = FindGridSizeOffset(InitializeGrid, GridOrigin);
+    int32_t GridSize = FindGridSizeOffset(InitializeGrid, GridOrigin, false);
+    if (GridSize < 0)
+    {
+        GridSize = FindGridSizeOffset(InitializeGrid, GridOrigin, true);
+    }
     Natives::UBuildingStructuralSupportSystem_GridSize = GridSize >= 0 ? GridSize : GridOrigin - 12;
     Natives::AFortNavigationGraph_DirtyBlocks = DirtyBlocks;
     Natives::AFortNavigationGraph_Flags = Displacement(ClearDirtyFlag + 2);

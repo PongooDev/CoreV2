@@ -9,6 +9,8 @@
 #include "STW/GameDataSTW.h"
 #include "FortKismetLibrary.h"
 #include "GameFramework/Actor.h"
+#include "Heroes/FortHero.h"
+#include "Heroes/FortHeroType.h"
 #include "Hooks.h"
 #include "Logging/LogMacros.h"
 #include "Natives.h"
@@ -22,10 +24,33 @@ void UFortGlobals::ApplyHeroEffectsAndAbilities(UFortHero* Hero, IAbilitySystemI
     EquipGenericPlayerAbilitySet(AbilitySystem, OutAbilitySetHandles);
 }
 
+// #1094 diagnostics (12.21 ninja took fall damage): what the game's grant gave. A ninja's class kit
+// (HCGD_Ninja's Kit_Perk_C_Ninja_MantisLeap_T01) applies GE_Perk_C_Ninja_MantisLeap_FallImmune, which owns
+// Gameplay.Status.ImmuneFallingDamage; 12.21's UFortHeroGameplayDefinition grant (CL-12353830 +0x2386CD0) is intact.
+static void LogHeroGrant(UFortHero* Hero, IAbilitySystemInterface* AbilitySystem, int32_t EffectsBefore, int32_t EffectsAfter)
+{
+#if WITH_SERVER_CODE
+    UAbilitySystemComponent* const AbilitySystemComponent = AbilitySystem ? AbilitySystem->GetAbilitySystemComponent() : nullptr;
+    AActor* const OwnerActor = AbilitySystemComponent ? AbilitySystemComponent->OwnerActor : nullptr;
+    if (!OwnerActor || OwnerActor->Role != ROLE_Authority)
+    {
+        return;
+    }
+    FGameplayTagContainer Owned;
+    AbilitySystemComponent->GetOwnedGameplayTags(Owned);
+    FGameplayTag FallImmuneTag;
+    FallImmuneTag.TagName = FName(L"Gameplay.Status.ImmuneFallingDamage", FNAME_Find);
+    UE_LOG(LogFort, Log, TEXT("ApplyHeroEffectsAndAbilities: %s's hero %s (%s): %d effects applied, falling damage immunity %s"), *GetNameSafe(OwnerActor), *GetNameSafe(Hero),
+        *GetNameSafe(Hero ? Hero->GetHeroTypeBP() : nullptr), EffectsAfter - EffectsBefore, FallImmuneTag.IsValid() && Owned.HasTag(FallImmuneTag) ? TEXT("yes") : TEXT("no"));
+#endif
+}
+
 void UFortGlobals::ApplyHeroEffectsAndAbilities(UFortCampaignHeroLoadoutItem* HeroLoadout, UFortHero* Hero, IAbilitySystemInterface* AbilitySystem, TArray<FActiveGameplayEffectHandle>& OutEffectHandles,
     FScriptArray& OutAbilitySetHandles)
 {
+    const int32_t EffectsBefore = OutEffectHandles.Num();
     ApplyHeroEffectsAndAbilitiesWithLoadoutOG(HeroLoadout, Hero, AbilitySystem, OutEffectHandles, OutAbilitySetHandles);
+    LogHeroGrant(Hero, AbilitySystem, EffectsBefore, OutEffectHandles.Num());
     EquipGenericPlayerAbilitySet(AbilitySystem, OutAbilitySetHandles);
 }
 

@@ -715,7 +715,7 @@ static void InstallHooks()
             ABuildingProp_LockDevice::HookVTables();
             // 12.00's Season 12 locks (ID scanners, keycard doors): the door walls' IOpenableInterface Open / Close (stripped).
             ABuildingWall::HookVTables();
-            // 11.00 Creative: the Conditional Button's lock (Unlock, stripped).
+            // 10.20+ Creative: the Conditional Button's lock (Unlock, stripped).
             UFortCreativeKeyLockComponent::HookNatives();
             // 12.10+ Creative: the Matchmaking Portal's island code (ServerSetLinkCode, its _Complete and the player's
             // ServerSetPortalLinkCode, stripped), and its "On With Timeout" lock at the game's start (OnMinigameStarted, and
@@ -723,20 +723,20 @@ static void InstallHooks()
             UFortPortalComponent::HookNatives();
             UFortPortalComponent::HookVTables();
             UFortControllerComponent_Portal::HookVTables();
-            // 11.00 Creative: the Capture Area's item capture (CaptureItemsFromPickup / FromPlayer, RemoveItemsFromPlayer, stripped) and its
+            // 10.20+ Creative: the Capture Area's item capture (CaptureItemsFromPickup / FromPlayer, RemoveItemsFromPlayer, stripped) and its
             // watch on the inventories of the players inside (BindToControllerInventoryChangedEvent, stripped).
             ABuildingProp_CaptureArea::HookCallSites();
-            // 11.00 Creative: the devices' item lists (AddItem, AddItemsFromSpawnParams, RemoveItem, ClearItems, stripped).
+            // 10.20+ Creative: the devices' item lists (AddItem, AddItemsFromSpawnParams, RemoveItem, ClearItems, stripped).
             UFortMinigameItemListComponent::HookNatives();
             // 12.10+ Creative (#1098): the vending machine's and Item Spawner's Clear Items (ClearAllItems, stripped).
             UFortMinigameSpawnerComponent::HookNatives();
-            // 11.00 Creative: what becomes of a device's items (AddPickupInstigator, stripped), for the Capture Item Spawner's team, score,
+            // 10.20+ Creative: what becomes of a device's items (AddPickupInstigator, stripped), for the Capture Item Spawner's team, score,
             // drop and respawn (its item count, stripped).
             UFortPickupInstigatorRegistryComponent::HookNatives();
             ABuildingProp_CaptureItemSpawner::HookNatives();
             // 7.40+ Creative: the radio's track and playback options (StartSongForOptionsChange, stripped).
             ABuildingPropMusicPlayer::HookNatives();
-            // 11.00+ Creative: the radio's "Play During ..." options and its play and stop channels (OnMinigameStateChanged,
+            // 10.20+ Creative: the radio's "Play During ..." options and its play and stop channels (OnMinigameStateChanged,
             // PlayReceiver, StopReceiver, stripped).
             ABuildingPropPlaygroundMusicPlayer::HookNatives();
             // 9.10 Creative: device and prop options (SetPropertyOverrideValues, stripped).

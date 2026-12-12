@@ -1260,12 +1260,14 @@ DEFINE_FUNCTION(AFortPlayerControllerAthena::execRemoveDroppableItems)
 void AFortPlayerControllerAthena::HookDroppableItemNatives()
 {
 #if WITH_SERVER_CODE
-    // 11.00 on, as the other Creative devices: 10.40 and older keep the build's. No ClearInventorySpaces (stripped too,
-    // 11.01 exec 0x1E934E0): neither the image nor a package of 11.00 or 11.01 calls it.
+    // 10.20 on, as the other Creative devices (10.31: Clear/RemoveDroppableItems run the shared empty exec 0xB33200, HasItems
+    // calls the stub "xor al, al"). 10.10 and older are stripped too but keep the build's (owner's rule for this widening,
+    // 2026-12-12: builds before 10.20 unchanged). No ClearInventorySpaces (stripped too, 11.01 exec 0x1E934E0): neither the
+    // image nor a package of 11.00 or 11.01 calls it.
     UFunction* const Clear = FindStaticFunction_ClearDroppableItems();
     UFunction* const Remove = FindStaticFunction_RemoveDroppableItems();
     UFunction* const Has = FindStaticFunction_HasItems();
-    if (Packed::Changelist() < 9562734 || !Clear || !Remove || !Has)
+    if (Packed::Changelist() < 8456527 || !Clear || !Remove || !Has)
     {
         return;
     }

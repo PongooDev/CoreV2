@@ -192,15 +192,16 @@ DEFINE_FUNCTION(ABuildingPropPlaygroundMusicPlayer::execHandleAddedToMinigame)
 void ABuildingPropPlaygroundMusicPlayer::HookNatives()
 {
 #if WITH_SERVER_CODE
-    // 11.00 on: 10.20 to 10.40 have the members too, but keep the build's behaviour.
-    if (Packed::Changelist() < 9562734 || !StaticClass())
+    // 10.20 on: its UFunctions are new there (9.00 has the class without them; 10.31's three execs call the shared empty
+    // function, as 11.00's). The checks below decide.
+    UFunction* const StateChanged = StaticClass() ? FindStaticFunction_OnMinigameStateChanged() : nullptr;
+    UFunction* const PlayFunction = StateChanged ? FindStaticFunction_PlayReceiver() : nullptr;
+    UFunction* const StopFunction = PlayFunction ? FindStaticFunction_StopReceiver() : nullptr;
+    if (!StopFunction)
     {
         return;
     }
-    UFunction* const StateChanged = FindStaticFunction_OnMinigameStateChanged();
-    UFunction* const PlayFunction = FindStaticFunction_PlayReceiver();
-    UFunction* const StopFunction = FindStaticFunction_StopReceiver();
-    if (!StateChanged || !PlayFunction || !StopFunction || !Member_MinigameLogicComponent.IsAvailable() || !Member_PlayReceiverComponent.IsAvailable() || !Member_StopReceiverComponent.IsAvailable()
+    if (!Member_MinigameLogicComponent.IsAvailable() || !Member_PlayReceiverComponent.IsAvailable() || !Member_StopReceiverComponent.IsAvailable()
         || !Member_PlayDuringPregame.IsAvailable() || !Member_PlayDuringWarmup.IsAvailable() || !Member_PlayDuringGameplay.IsAvailable() || !Member_PlayDuringRoundEnd.IsAvailable()
         || !Member_PlayDuringGameEnd.IsAvailable() || !UFortMinigameLogicComponent::StaticClass() || !UFortMinigameLogicComponent::HasMinigameEvents()
         || !UFortGameplayReceiverMessageComponent::StaticClass() || !UFortGameplayReceiverMessageComponent::HasOnGameplayMessageReceived())

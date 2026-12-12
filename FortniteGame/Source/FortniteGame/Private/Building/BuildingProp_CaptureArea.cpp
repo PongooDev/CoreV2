@@ -376,7 +376,12 @@ void ABuildingProp_CaptureArea::HookInventoryChangedNatives()
     UFunction* const Bind = FindStaticFunction_BindToControllerInventoryChangedEvent();
     UFunction* const Unbind = FindStaticFunction_UnbindToControllerInventoryChangedEvent();
     UFunction* const UnbindAll = FindStaticFunction_UnbindAllControllersToInventoryChangedEvent();
-    if (!Bind || !Unbind || !UnbindAll || !FindStaticFunction_OnOverlappedPlayerInventoryValidated() || !Member_InventoryChangedHandlesMap.IsAvailable() || !UFortMinigameItemListComponent::StaticClass())
+    // Not in 10.31 (the event is newer than the device's item capture).
+    if (!Bind)
+    {
+        return;
+    }
+    if (!Unbind || !UnbindAll || !FindStaticFunction_OnOverlappedPlayerInventoryValidated() || !Member_InventoryChangedHandlesMap.IsAvailable() || !UFortMinigameItemListComponent::StaticClass())
     {
         UE_LOG(LogFortBuilding, Error, TEXT("Finder: ABuildingProp_CaptureArea's inventory changed event isn't reflected as expected, not restored"));
         return;
@@ -512,15 +517,25 @@ void ABuildingProp_CaptureArea::HookTeamsInfoNatives()
 void ABuildingProp_CaptureArea::HookCallSites()
 {
 #if WITH_SERVER_CODE
-    // 11.00 on: Core restores the device's item capture from 11.00 (the build in development); 10.40 and older keep the build's.
-    if (Packed::Changelist() < 9562734 || !StaticClass())
+    // 10.20 on: 10.31's bodies are 11.00's folded ones (CaptureItemsFromPickup 0x13C0060, FromPlayer 0x13C0070,
+    // RemoveItemsFromPlayer the shared empty function). 10.10 and older have the device too and keep the build's
+    // (owner's rule for this widening, 2026-12-12: builds before 10.20 unchanged), not a layout difference.
+    if (Packed::Changelist() < 8456527 || !StaticClass())
     {
         return;
     }
-    RedirectStrippedBody(FindStaticFunction_CaptureItemsFromPickup(), [](uintptr_t Target) { return BodyIs(Target, { 0x41, 0xC7, 0x01, 0x00, 0x00, 0x00, 0x00, 0x33, 0xC0, 0xC3 }); },
+    // 10.20 (exec 0x1D196F0) and 10.10 fold CaptureItemsFromPickup's and CaptureItemsFromPlayer's execs into one, whose
+    // call would then run the pickup's body for both: left as the build's there.
+    UFunction* const FromPickup = FindStaticFunction_CaptureItemsFromPickup();
+    UFunction* const FromPlayer = FindStaticFunction_CaptureItemsFromPlayer();
+    if (FromPickup && FromPlayer && FromPickup->GetNativeFunc() == FromPlayer->GetNativeFunc())
+    {
+        UE_LOG(LogFortBuilding, Log, TEXT("Finder: ABuildingProp_CaptureArea::CaptureItemsFromPickup and CaptureItemsFromPlayer share one exec in this build, left alone"));
+        return;
+    }
+    RedirectStrippedBody(FromPickup, [](uintptr_t Target) { return BodyIs(Target, { 0x41, 0xC7, 0x01, 0x00, 0x00, 0x00, 0x00, 0x33, 0xC0, 0xC3 }); },
         reinterpret_cast<void*>(&CaptureItemsFromPickupCall), L"ABuildingProp_CaptureArea::CaptureItemsFromPickup");
     // 11.20 (CL-10297577 0x15BA8E0): AmountToRemove comes before AddedScore, so the stub writes through [rsp+30h].
-    UFunction* const FromPlayer = FindStaticFunction_CaptureItemsFromPlayer();
     const bool bHasAmount = FromPlayer && FromPlayer->FindPropertyByName(FName(L"AmountToRemove", FNAME_Find));
     RedirectStrippedBody(FromPlayer, [](uintptr_t Target) { return BodyIs(Target, { 0x48, 0x8B, 0x44, 0x24, 0x28, 0xC7, 0x00, 0x00, 0x00, 0x00, 0x00, 0x33, 0xC0, 0xC3 })
             || BodyIs(Target, { 0x48, 0x8B, 0x44, 0x24, 0x30, 0xC7, 0x00, 0x00, 0x00, 0x00, 0x00, 0x33, 0xC0, 0xC3 }); },

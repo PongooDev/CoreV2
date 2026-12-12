@@ -2336,8 +2336,10 @@ DEFINE_FUNCTION(AFortMinigame::execSetLapTimeStat)
 void AFortMinigame::HookLapTimeNative()
 {
 #if WITH_SERVER_CODE
+    // 10.20 on: 10.31's exec (0x1CF8B20) calls the shared empty function, as 11.00's. 10.10 (exec 0x1CEEEA0) and older
+    // are stripped too but keep the build's (owner's rule for this widening, 2026-12-12: builds before 10.20 unchanged).
     UFunction* const LapTime = FindStaticFunction_SetLapTimeStat();
-    if (Packed::Changelist() < 9562734 || !LapTime)
+    if (Packed::Changelist() < 8456527 || !LapTime)
     {
         return;
     }
@@ -2558,7 +2560,10 @@ void AFortMinigame::HookClassSlotNatives()
     UFunction* const SetClassSlot = FindStaticFunction_SetClassSlotForPlayer();
     UFunction* const CancelPending = FindStaticFunction_CancelPendingClassSlotChange();
     UFunction* const RefreshPreview = FindStaticFunction_RefreshGameRulesPreview();
-    if (Packed::Changelist() < 9562734 || !SetClassSlot || !CancelPending || !RefreshPreview)
+    // 10.20 on: 10.31's SetClassSlotForPlayer (0x1EBD310) and CancelPendingClassSlotChange (0x1DE0180) call the stubs and the
+    // default class (0x17451B0) has 11.00's two calls. 10.10 and older keep the build's (owner's rule for this widening,
+    // 2026-12-12: builds before 10.20 unchanged; 10.10's RefreshGameRulesPreview is the shared empty exec too).
+    if (Packed::Changelist() < 8456527 || !SetClassSlot || !CancelPending || !RefreshPreview)
     {
         return;
     }

@@ -87,8 +87,10 @@ bool UFortCreativeKeyLockComponent::UnlockCall(UFortCreativeKeyLockComponent* Th
 void UFortCreativeKeyLockComponent::HookNatives()
 {
 #if WITH_SERVER_CODE
-    // 11.00 on, as the other devices: 10.20 to 10.40 have the class too and keep the build's behaviour.
-    if (Packed::Changelist() < 9562734 || !StaticClass())
+    // 10.20 on (the class is new there; 10.31 Unlock 0x14F6AF0 is stripped the same way as 11.00's): the checks below decide.
+    // 10.20's lock takes one KeyItemDefinition and has no BlueprintHasKeysToInteract (Unlock 0x1525A10 reads only the
+    // state): a different device, left as the build's. 10.30 on have 11.00's key list.
+    if (!StaticClass() || !FindStaticFunction_BlueprintHasKeysToInteract())
     {
         return;
     }

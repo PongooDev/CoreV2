@@ -249,8 +249,9 @@ int32_t UFortPickupInstigatorRegistryComponent::AddPickupInstigatorCall(UFortPic
 void UFortPickupInstigatorRegistryComponent::HookNatives()
 {
 #if WITH_SERVER_CODE
-    // 11.00 on, as the item lists: 9.10 to 10.40 keep the build's behaviour.
-    if (Packed::Changelist() < 9562734 || !StaticClass() || !UFortMinigameItemListComponent::IsRestored())
+    // Only with the item lists (10.20 on), whose loaded list calls AddPickupInstigator: 9.10 to 10.10 have the registry
+    // but no UFortMinigameItemListComponent, and keep the build's behaviour.
+    if (!StaticClass() || !UFortMinigameItemListComponent::IsRestored())
     {
         return;
     }

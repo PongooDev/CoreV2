@@ -666,23 +666,30 @@ static UFortCreativeRealEstatePlotItemDefinition* FindPlotDefinition(const FStri
 // A published island now loads into the space: the hub rifts linked to it that nobody owns become published rifts (a
 // featured island's, or a code a player entered at such a rift). 12.21 has no native caller of SetIsPublishedPortal
 // (its server half is compiled out); best guess at Epic's place: the mnemonic load's start, which every published
-// island's load goes through. A player's own rift keeps its owner, and LoadPlotForUser clears the flag.
-static void SetLinkedRiftsPublished(UFortLevelSaveComponent* Component)
+// island's load goes through. A player's own rift keeps its owner, and LoadPlotForUser clears the flag. Returns how
+// many rifts are linked to the space.
+static int32_t SetLinkedRiftsPublished(UFortLevelSaveComponent* Component)
 {
     AFortVolume* const Volume = Component->GetVolume();
     AFortCreativePortalManager* const Manager = Volume ? AFortCreativePortalManager::Get(reinterpret_cast<AActor*>(Volume)) : nullptr;
     if (!Manager)
     {
-        return;
+        return 0;
     }
+    int32_t Linked = 0;
     const TArray<AFortAthenaCreativePortal*>& All = Manager->AllPortals;
     for (AFortAthenaCreativePortal* Portal : All)
     {
-        if (Portal && !Portal->bReturnToCreativeHub && static_cast<AFortVolume*>(Portal->LinkedVolume) == Volume && !Portal->HasOwner())
+        if (Portal && !Portal->bReturnToCreativeHub && static_cast<AFortVolume*>(Portal->LinkedVolume) == Volume)
         {
-            Portal->SetIsPublishedPortal(true);
+            ++Linked;
+            if (!Portal->HasOwner())
+            {
+                Portal->SetIsPublishedPortal(true);
+            }
         }
     }
+    return Linked;
 }
 
 void UFortLevelSaveComponent::LoadPlotFromMnemonic(const FUniqueNetIdRepl& UserId, const FString& Mnemonic)
@@ -735,7 +742,11 @@ void UFortLevelSaveComponent::LoadPlotFromMnemonic(const FUniqueNetIdRepl& UserI
     StopPeriodicSaveTimer();
     bIsLoaded = false;
     BroadcastResult(OnStartPlotLoadForUser, true, L"");
-    SetLinkedRiftsPublished(this);
+    if (SetLinkedRiftsPublished(this) == 0)
+    {
+        UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: no rift has registered for %s yet; its rift shows the island %s once the island's link is read"),
+            *VolumeActor->GetName(), *Code);
+    }
 
     Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &UFortLevelSaveComponent::ClearLevelRecordAsync));
     Queue->Add(Volume, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(Volume, &AFortVolume::SetVolumeStateAsync, uint8_t{ EVolumeState::ReadOnly }));
@@ -818,6 +829,17 @@ void UFortLevelSaveComponent::QueryLinkByMnemonicComplete(const FString& Mnemoni
     SetLoadedLinkData(LinkJson);
     reinterpret_cast<AActor*>(Volume)->ForceNetUpdate();
     UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: the island %s is %s on %s"), *Mnemonic, *FilePath, *IslandType);
+    // 12.21's hub: the featured spaces with a code of their own (LinkCodeNumberToAutoLoad 0 and 1, BGA_Featured01/02's)
+    // start their load in their UFortLevelSaveComponent::BeginPlay, before the hub's rifts have begun play and registered
+    // in AllPortals (#1093: FortVolumeActor17/18 at 06:33:27, no rift marked; the later spaces' rifts were). The link is
+    // read seconds later, once every rift has registered. 21.40's rift follows its island's load itself (its
+    // StartPlotLoadHandle / FinishedReadingCloudFilesHandle bindings, compiled out of 12.21); best guess: the link read.
+    // Gated to the builds whose rift needs the flag for its base and code screen (12.21 and on: AllPortals alone, no
+    // portal lists); 7.x to 12.10 keep the start's marking only.
+    if (!AFortCreativePortalManager::HasPortalLists())
+    {
+        SetLinkedRiftsPublished(this);
+    }
     if (!QueuePlayset(Queue, Volume, &static_cast<const TAssetPtr<UObject>&>(Definition->BasePlayset)))
     {
         UE_LOG(LogFortLevelSaveComponent, Warning, TEXT("Creative: %s streams no playset for the island %s"), *reinterpret_cast<AActor*>(Volume)->GetName(), *Mnemonic);

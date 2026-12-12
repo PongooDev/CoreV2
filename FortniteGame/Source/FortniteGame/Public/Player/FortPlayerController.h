@@ -416,6 +416,8 @@ public:
     void DropItemsOnPawnDestruction(EPawnDestructionReason Reason, const FGameplayTagContainer* DamageTags, AFortPawn* Pawn, bool* bOutDroppedBackpack);
     // The build's own (intact) virtual the drop asks; true where the build's slot isn't known.
     bool ShouldDropItemsBasedOnTags(EPawnDestructionReason Reason, const FGameplayTagContainer* DamageTags);
+    // 21.40's virtual (slot 978), absent or stripped in the client builds: Core's body, called by the drop above.
+    bool ShouldAlwaysDropItemOnDeathOrLogout(const UFortWorldItem* Item, bool bDeath);
     bool ModDurability(const FGuid& ItemGuid, float DurabilityMod, bool bForceSet);
     bool HandleItemZeroDurability(const FGuid& ItemGuid);
     bool DisassembleInventoryItem(const FGuid& ItemGuid, int32_t Count = 1);

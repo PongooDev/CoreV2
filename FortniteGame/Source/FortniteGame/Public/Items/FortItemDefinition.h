@@ -200,6 +200,11 @@ public:
     // Battle Royale's death drop goes by bCanBeDropped instead (AFortPlayerControllerAthena::DropInventoryOnDeath).
     DefineBitfieldUProperty(bDropOnDeath)
     bool ShouldDropOnDeath() const { return Member_bDropOnDeath.IsAvailable() && bDropOnDeath; }
+    // The item leaves its carrier when they leave the match (21.40: read by the stripped DropItemsOnPawnDestruction's Logout
+    // call in AFortPlayerController::PawnPendingDestroy; 12.21 has no reader of its bit). 12.21's data: the vault keycards,
+    // the Infinity Blade, the flag, Tina's boss item, the Smoke Bomb, BluGlo. False where the build doesn't reflect the flag.
+    DefineBitfieldUProperty(bDropOnLogout)
+    bool ShouldDropOnLogout() const { return Member_bDropOnLogout.IsAvailable() && bDropOnLogout; }
     // Focusing the item's quickbar slot activates (equips) it. True where the build doesn't reflect the flag.
     bool ShouldActivateWhenFocused() const { return !Member_bShouldActivateWhenFocused.IsAvailable() || bShouldActivateWhenFocused; }
 

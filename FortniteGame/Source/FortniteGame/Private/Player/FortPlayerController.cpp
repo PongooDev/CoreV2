@@ -2473,24 +2473,28 @@ void AFortPlayerController::DropItemsOnPawnDestruction(EPawnDestructionReason Re
     // next slot) and the definitions' bDropOnDeath / bDropOnLogout,
     // which nothing reads (21.40 adds ShouldAlwaysDropItemOnDeathOrLogout(const UFortWorldItem*, bool) for them). The
     // items flagged leave as whole stacks, each its own pickup tossed around the pawn, as Core's other death drops.
-    // Only the Death call reaches here (the Logout callers, 11.20 0x17E94DE / 0x1C2DE7C, keep the stub).
+    // Two callers reach here: the pawn-death handler (Death) and AFortPlayerController::PawnPendingDestroy (Logout: the
+    // pawn of a player who is disconnecting, 12.21 0x2251F60 calls it at 0x225202C with the pawn's tags, the pawn and a
+    // local bool). The other Logout caller (12.21 0x1D9AF90, the game state's, with no tags and no pawn; 11.20 0x1C2DE7C)
+    // keeps the stub: with no pawn there is no place to drop at.
     if (bOutDroppedBackpack)
     {
         *bOutDroppedBackpack = false;
     }
     AFortInventory* Inventory = WorldInventory;
-    if (Role != ROLE_Authority || !Pawn || !Inventory || Reason != EPawnDestructionReason::Death || !ShouldDropItemsBasedOnTags(Reason, DamageTags))
+    if (Role != ROLE_Authority || !Pawn || !Inventory || !ShouldDropItemsBasedOnTags(Reason, DamageTags))
     {
         return;
     }
+    const bool bDeath = Reason == EPawnDestructionReason::Death;
 
     TArray<FGuid> Drops;
     TArray<UFortWorldItem*>& Instances = Inventory->Inventory.ItemInstances;
     for (int32_t Index = 0; Index < Instances.Num(); ++Index)
     {
-        FFortItemEntry* ItemEntry = Instances[Index] ? &static_cast<FFortItemEntry&>(Instances[Index]->ItemEntry) : nullptr;
-        const UFortWorldItemDefinition* ItemDefinition = ItemEntry ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry->ItemDefinition)) : nullptr;
-        if (ItemDefinition && ItemDefinition->ShouldDropOnDeath() && ItemEntry->Count > 0)
+        const UFortWorldItem* WorldItem = Instances[Index];
+        const FFortItemEntry* ItemEntry = WorldItem ? &static_cast<const FFortItemEntry&>(WorldItem->ItemEntry) : nullptr;
+        if (ItemEntry && ItemEntry->Count > 0 && ShouldAlwaysDropItemOnDeathOrLogout(WorldItem, bDeath))
         {
             Drops.Add(ItemEntry->ItemGuid);
         }
@@ -2540,10 +2544,19 @@ void AFortPlayerController::DropItemsOnPawnDestruction(EPawnDestructionReason Re
     // death ran it, and an older build's DeathPenaltyData could take resources players keep today. bDroppedBackpack stays false.
     if (Drops.Num() > 0)
     {
-        UE_LOG(LogFort, Log, TEXT("DropItemsOnPawnDestruction: %s died and dropped %d of %d items (bDropOnDeath)%s"), *GetName(), Dropped, Drops.Num(),
-            Destroyed > 0 ? *FString::Printf(TEXT(", %d destroyed by their DropBehavior"), Destroyed) : TEXT(""));
+        UE_LOG(LogFort, Log, TEXT("DropItemsOnPawnDestruction: %s %s and dropped %d of %d items (%s)%s"), *GetName(), bDeath ? TEXT("died") : TEXT("left the match"), Dropped, Drops.Num(),
+            bDeath ? TEXT("bDropOnDeath") : TEXT("bDropOnLogout"), Destroyed > 0 ? *FString::Printf(TEXT(", %d destroyed by their DropBehavior"), Destroyed) : TEXT(""));
     }
 #endif
+}
+
+bool AFortPlayerController::ShouldAlwaysDropItemOnDeathOrLogout(const UFortWorldItem* Item, bool bDeath)
+{
+    // 21.40's virtual (slot 978); no client build Core supports reads either bit (12.21: no reader of UFortItemDefinition
+    // +0x323's bits 4 and 5), so the body is the definition's flag for the reason.
+    const FFortItemEntry* const ItemEntry = Item ? &static_cast<const FFortItemEntry&>(Item->ItemEntry) : nullptr;
+    const UFortWorldItemDefinition* const ItemDefinition = ItemEntry ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry->ItemDefinition)) : nullptr;
+    return ItemDefinition && (bDeath ? ItemDefinition->ShouldDropOnDeath() : ItemDefinition->ShouldDropOnLogout());
 }
 
 bool AFortPlayerController::ShouldDropItemsBasedOnTags(EPawnDestructionReason Reason, const FGameplayTagContainer* DamageTags)
@@ -2559,8 +2572,9 @@ void AFortPlayerController::DropItemsOnPawnDestructionCall(AFortPlayerController
     {
         return;
     }
-    // Battle Royale's controllers drop their own way, and move to their body there.
-    if (Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Controller)))
+    // Battle Royale's controllers drop their own way on a death, and move to their body there. A Logout (a leaving
+    // player's pawn, after any death drop) drops what bDropOnLogout says in every mode.
+    if (Reason == EPawnDestructionReason::Death && Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Controller)))
     {
         AFortPlayerControllerAthena::PawnDiedInventoryDropCall(Controller, nullptr, DamageTags, Pawn, bOutDroppedBackpack);
         return;
@@ -2573,6 +2587,11 @@ void AFortPlayerController::HookDropItemsOnPawnDestruction()
     if (uint8_t* Call = Finder::PawnDiedInventoryDropCall())
     {
         Hooks::RedirectCall(L"AFortPlayerControllerZone pawn-death inventory drop", Call, reinterpret_cast<void*>(&DropItemsOnPawnDestructionCall));
+    }
+    // After the death drop's finder, which names the slot.
+    if (uint8_t* Call = Finder::PawnPendingDestroyLogoutDropCall())
+    {
+        Hooks::RedirectCall(L"AFortPlayerController::PawnPendingDestroy logout inventory drop", Call, reinterpret_cast<void*>(&DropItemsOnPawnDestructionCall));
     }
 }
 

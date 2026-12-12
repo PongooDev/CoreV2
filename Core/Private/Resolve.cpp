@@ -18372,6 +18372,48 @@ uint8_t* Finder::PawnDiedInventoryDropCall()
     return nullptr;
 }
 
+uint8_t* Finder::PawnPendingDestroyLogoutDropCall()
+{
+    // AFortPlayerController::PawnPendingDestroy (21.40 slot 240; 12.21 0x2251F60, shared by every controller class's
+    // vtable, Athena's override 0x1900F40 ends in it): on the authority, when the controller is disconnecting (or has no
+    // connection) it calls DropItemsOnPawnDestruction(Logout, the pawn's tags, the pawn, &bool) before Super, at
+    // 0x225202C: mov edx, 1; call [rax+1B58h], the slot every controller fills with the shared empty function. Its only
+    // other Logout call (0x1D9AFCE, lea edx, [r9+1]) isn't a controller function. Looked for in the controller's own
+    // vtable functions: a virtual call to the drop's slot right after mov edx, 1.
+    const int32_t DropSlot = Natives::AFortPlayerController_ShouldDropItemsBasedOnTagsIndex - 1;
+    void** ZoneVTable = DropSlot > 0 ? CdoVTable(L"/Script/FortniteGame.FortPlayerControllerZone") : nullptr;
+    if (!ZoneVTable)
+    {
+        return nullptr;
+    }
+    std::vector<uintptr_t> Sites;
+    for (int32_t Slot = 0; Slot < 0x500; ++Slot)
+    {
+        const uintptr_t Function = VTableEntry(ZoneVTable, Slot);
+        if (!Function || reinterpret_cast<void*>(Function) == Natives::SharedEmptyFunction || Finder::FunctionStart(Function) != Function)
+        {
+            continue;
+        }
+        const uintptr_t End = Finder::FunctionEnd(Function);
+        for (uintptr_t Site = End > Function && End - Function < 0x1000 ? FindVirtualCall(Function, End) : 0; Site; Site = FindVirtualCall(Site + 1, End))
+        {
+            // mov edx, 1: BA 01 00 00 00, the instruction before the call.
+            if (VirtualSlot(Site) == DropSlot && Site >= Function + 5 && Byte(Site - 5) == 0xBA && *reinterpret_cast<const int32_t*>(Site - 4) == 1
+                && std::find(Sites.begin(), Sites.end(), Site) == Sites.end())
+            {
+                Sites.push_back(Site);
+            }
+        }
+    }
+    if (Sites.size() != 1)
+    {
+        Log::Info(L"Finder: AFortPlayerController::PawnPendingDestroy's stripped logout drop not found ({} candidates for slot 0x{:X}), a leaving player's bDropOnLogout items go with them", Sites.size(), DropSlot);
+        return nullptr;
+    }
+    Log::Info(L"Finder: AFortPlayerController::PawnPendingDestroy's logout drop is stripped at 0x{:X} (slot 0x{:X})", Sites[0] - Finder::ImageBase(), DropSlot);
+    return reinterpret_cast<uint8_t*>(Sites[0]);
+}
+
 uint8_t* Finder::StartGhostModeGiveItemCall()
 {
     // 6.00's AFortPlayerControllerGameplay::StartGhostMode (CL-4395664 0x1268130, the call after its exec's parameter):

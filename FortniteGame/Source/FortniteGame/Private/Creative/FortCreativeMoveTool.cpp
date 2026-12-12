@@ -249,6 +249,23 @@ static bool MeshBoundsOf(AActor* Actor, FBox& OutBox)
     }
     return false;
 }
+
+// The actor's box in its own space as CalculateBounds measures it: MeshBoundsOf, else its colliding components. A
+// device (a BuildingToyProp such as BP_Creative_Speaker_C) has no mesh on its root StaticMeshComponent0, so only its
+// components give it a size, and a copy just spawned for the phone came out with no colliding box on the server (#1052,
+// 12.21 build-1624: the speaker stood where the half-cell placeholder put it, 190 under the crosshair line and under the
+// floor). Its visible components (bNonColliding) are then its box, the mesh the client's own CalculateBounds measures on
+// its replicated copy. Best guess at the cause: the copy's collision is off while it's prepared (bIsForPreviewing).
+static FBox SelectionBoxOf(AActor* Actor)
+{
+    FBox Box;
+    if (MeshBoundsOf(Actor, Box))
+    {
+        return Box;
+    }
+    Box = ComponentsBoundingBoxInLocalSpace(Actor, false);
+    return Box.IsValid ? Box : ComponentsBoundingBoxInLocalSpace(Actor, true);
+}
 namespace
 {
 
@@ -539,12 +556,11 @@ void AFortCreativeMoveTool::CalculateBounds(FTransform& OutSelectionToWorld, FBo
             continue;
         }
         const FTransform ActorToSelection = Actor->GetTransform() * OutSelectionToWorld.Inverse();
-        FBox LocalBox;
-        if (!MeshBoundsOf(Actor, LocalBox))
+        const FBox LocalBox = SelectionBoxOf(Actor);
+        if (LocalBox.IsValid)
         {
-            LocalBox = ComponentsBoundingBoxInLocalSpace(Actor, false);
+            Bounds += LocalBox.TransformBy(ActorToSelection);
         }
-        Bounds += LocalBox.TransformBy(ActorToSelection);
     }
 
     const FVector Pivot((Bounds.Min.X + Bounds.Max.X) * 0.5f, (Bounds.Min.Y + Bounds.Max.Y) * 0.5f, Bounds.Min.Z);
@@ -1068,13 +1084,12 @@ TSharedPtr<FCreativeUserContent> AFortCreativeMoveTool::SaveActorsToContent(AFor
         TSharedPtr<FActorTemplateRecord> Template = MakeShared<FActorTemplateRecord>();
         reinterpret_cast<void (*)(AActor*, FActorTemplateRecord*, int64_t)>(Natives::LevelSave_CreateTemplate)(Actor, Template.Get(), 0);
         FTransform Transform = Actor->GetTransform();
-        FBox LocalBox;
-        if (!MeshBoundsOf(Actor, LocalBox))
-        {
-            LocalBox = ComponentsBoundingBoxInLocalSpace(Actor, false);
-        }
+        const FBox LocalBox = SelectionBoxOf(Actor);
         Transform.Translation = Transform.Translation - Pivot;
-        Content->Bounds += LocalBox.TransformBy(Transform);
+        if (LocalBox.IsValid)
+        {
+            Content->Bounds += LocalBox.TransformBy(Transform);
+        }
         Content->Actors.Add(FCreativeUserContent::FSavedActor{ MoveTemp(Template), Transform });
     }
     return Content;
@@ -1173,11 +1188,7 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
     bool bOnGrid = false;
     for (AActor* Copy : Copies)
     {
-        FBox LocalBox;
-        if (!MeshBoundsOf(Copy, LocalBox))
-        {
-            LocalBox = ComponentsBoundingBoxInLocalSpace(Copy, false);
-        }
+        const FBox LocalBox = SelectionBoxOf(Copy);
         if (LocalBox.IsValid)
         {
             CopiesBounds += LocalBox.TransformBy(Copy->GetTransform());
@@ -1222,9 +1233,11 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
         return false;
     }
     const FVector Stands = static_cast<FTransform&>(SelectionToWorld).Translation;
-    UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s at (%.0f, %.0f, %.0f), camera %s(%.0f, %.0f, %.0f), looks pitch %.0f yaw %.0f: %d actor(s) stand at (%.0f, %.0f, %.0f)"),
+    const FBox& StandsBox = SelectionSpaceActorsBounds;
+    const FVector StandsSize = StandsBox.IsValid ? StandsBox.Max - StandsBox.Min : FVector();
+    UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s at (%.0f, %.0f, %.0f), camera %s(%.0f, %.0f, %.0f), looks pitch %.0f yaw %.0f: %d actor(s) stand at (%.0f, %.0f, %.0f), box %.0f x %.0f x %.0f%s"),
         *NameOf(reinterpret_cast<UObject*>(Pawn)), Origin.X, Origin.Y, Origin.Z, ClientCamera.SizeSquared() > 0.0f ? TEXT("") : TEXT("unknown, the pawn "), Eye.X, Eye.Y, Eye.Z, View.Pitch,
-        View.Yaw, Copies.Num(), Stands.X, Stands.Y, Stands.Z);
+        View.Yaw, Copies.Num(), Stands.X, Stands.Y, Stands.Z, StandsSize.X, StandsSize.Y, StandsSize.Z, CopiesBounds.IsValid ? TEXT("") : TEXT(" (no size: the placeholder's place)"));
     if (UFunction* const Complete = FindStaticFunction_ClientAddItemToMoveToolComplete())
     {
         Reflection::FParams Params(Complete, true);

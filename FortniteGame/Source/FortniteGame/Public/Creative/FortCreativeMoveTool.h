@@ -169,6 +169,7 @@ class AFortCreativeMoveTool : public AFortWeapon
     DefineUFunction(ServerAddItemToMoveTool)
 
 public:
+    DefineUFunction(MulticastForceMoveActor)
     DefineUProperty(UObjectInteractionBehavior*, ActiveMovementMode)
     DefineUProperty(bool, bIsPreviewingMove)
     DefineUProperty(TArray<UObjectInteractionBehavior*>, InteractionBehaviors)

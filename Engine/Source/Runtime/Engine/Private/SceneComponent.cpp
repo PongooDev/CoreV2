@@ -8,3 +8,10 @@ FVector USceneComponent::GetComponentLocation() const
     Reflection::FParams Params(Function);
     return Function && Params.Call(const_cast<USceneComponent*>(this)) ? Params.Take<FVector>(L"ReturnValue") : FVector(0.0f, 0.0f, 0.0f);
 }
+
+void USceneComponent::SetMobility(EComponentMobility::Type NewMobility)
+{
+    Reflection::FParams Params(FindStaticFunction_SetMobility(), true);
+    Params.Set(L"NewMobility", static_cast<uint8_t>(NewMobility));
+    Params.Call(this);
+}

@@ -1095,6 +1095,31 @@ TSharedPtr<FCreativeUserContent> AFortCreativeMoveTool::SaveActorsToContent(AFor
     return Content;
 }
 
+// Epic's file-static ForceMoveActor (12.21 0x24FB070, STAT_ForceMoveActor), which MulticastForceMoveActor_Implementation
+// (0x250F000, vtable +0xB68) runs: a building's root is Static (ABuildingSMActor's constructor), and a Static root refuses
+// every move once its actor is initialized, so the root is made Movable (SetMobility) before SetActorTransform (teleport),
+// between the building's own before/after-move virtuals (+0xE60/+0xE68). A copy the phone just spawned is a building, so
+// SetActorLocation alone left it where the record's half-cell placeholder put it (#1052, 12.21 build-1629: the speaker,
+// box 65 x 39 x 47, stood ~218 under the crosshair line both times, at exactly the placeholder's hold place). Builds with
+// MulticastForceMoveActor run Epic's (on the server and each client that already has the actor); the others do its steps.
+static void ForceMoveActor(AFortCreativeMoveTool* MoveTool, AActor* Actor, const FTransform& NewTransform)
+{
+    if (UFunction* const ForceMove = AFortCreativeMoveTool::FindStaticFunction_MulticastForceMoveActor())
+    {
+        Reflection::FParams Params(ForceMove, true);
+        if (Params.Set(L"ActorToMove", Actor) && Params.Set(L"NewTransform", NewTransform) && Params.Call(MoveTool))
+        {
+            return;
+        }
+    }
+    USceneComponent* const Root = Actor->GetRootComponent();
+    if (IsLive(reinterpret_cast<UObject*>(Root)) && Root->Mobility != EComponentMobility::Movable)
+    {
+        Root->SetMobility(EComponentMobility::Movable);
+    }
+    Actor->SetActorLocation(NewTransform.Translation, false, true);
+}
+
 bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* FortPC, const FCreativeUserContent& Content)
 {
     // What the phone holds goes first: the client let go of it on its side (11.10 0x1DDDFF0). Cancelled, as HandleExitReleased
@@ -1205,7 +1230,9 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
     {
         if (Offset.SizeSquared() > 0.0f)
         {
-            Copy->SetActorLocation(Copy->GetTransform().Translation + Offset, false, true);
+            FTransform Moved = Copy->GetTransform();
+            Moved.Translation = Moved.Translation + Offset;
+            ForceMoveActor(this, Copy, Moved);
             VolumeManager->ResaveActor(Copy);
         }
         CallVirtual<void>(Copy, Natives::ABuildingActor_ResolveCollisionTouchesIndex);

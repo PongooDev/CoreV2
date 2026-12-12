@@ -62,6 +62,8 @@
 #include "Missions/FortMissionManager.h"
 #include "Missions/FortObjectiveBase.h"
 #include "Pawns/FortPawn.h"
+#include "Player/ChildCheatManager.h"
+#include "Player/FortCheatManagerSTW.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerState.h"
 #include "Quests/FortQuestManager.h"
@@ -937,6 +939,55 @@ static constexpr const wchar_t* UsefulThings[] = {
     L"/Game/Items/Ingredients/Ingredient_Duct_Tape", L"/Game/Items/Ingredients/Ingredient_Ore_Copper",
     L"/Game/Items/Ingredients/Ingredient_Powder_T01",
 };
+
+// Every UChildCheatManager class the build has (12.21: UFortCheatManagerSTW, UFortCheatManagerMissions,
+// UFortCheatManager_Coupled, UFortPlayerSurveyCheatManager); none before the split.
+static const TArray<UClass*>& ChildCheatManagerClasses()
+{
+    static TArray<UClass*> Classes;
+    static bool bFound = false;
+    UClass* const ChildClass = UChildCheatManager::StaticClass();
+    if (!bFound && ChildClass)
+    {
+        bFound = true;
+        for (TObjectIterator<UClass> It; It; ++It)
+        {
+            if (*It != ChildClass && It->IsChildOf(ChildClass))
+            {
+                Classes.Add(*It);
+            }
+        }
+    }
+    return Classes;
+}
+
+// The cheat manager's class, or one of its child cheat managers' classes, has the exec function.
+static bool HasCheatFunction(const UClass* Class, FName FunctionName)
+{
+    if (Class && Class->FindFunctionByName(FunctionName))
+    {
+        return true;
+    }
+    return ChildCheatManagerClasses().ContainsByPredicate([FunctionName](const UClass* ChildClass) { return ChildClass->FindFunctionByName(FunctionName) != nullptr; });
+}
+
+void UFortCheatManager::CreateChildCheatManagers()
+{
+#if WITH_SERVER_CODE
+    if (!HasChildCheatManagers() || ChildCheatManagers.Num() > 0)
+    {
+        return;
+    }
+    for (UClass* ChildClass : ChildCheatManagerClasses())
+    {
+        if (UObject* Child = NewObject<UObject>(this, ChildClass))
+        {
+            ChildCheatManagers.Add(Child);
+        }
+    }
+    UE_LOG(LogFortCheat, Log, TEXT("CreateChildCheatManagers: %s has %d child cheat managers"), *GetName(), ChildCheatManagers.Num());
+#endif
+}
 
 UClass* UFortCheatManager::FindActorClass(const FString& Query)
 {
@@ -1955,7 +2006,7 @@ void UFortCheatManager::ListCoreCheats(const FString& Filter)
         {
             continue;
         }
-        if (Cheat.Name && (!Class || !Class->FindFunctionByName(FName(Cheat.Name, FNAME_Find))))
+        if (Cheat.Name && !HasCheatFunction(Class, FName(Cheat.Name, FNAME_Find)))
         {
             continue;
         }
@@ -6913,11 +6964,16 @@ FString UFortCheatManager::ResolveCommandName(APlayerController* PlayerControlle
     // client has none) and its pawn's.
     UObject* CheatManagerObject = PlayerController ? static_cast<UObject*>(PlayerController->CheatManager) : nullptr;
     APawn* Pawn = PlayerController ? PlayerController->GetPawn() : nullptr;
-    const UClass* Classes[] = {
+    // From 12.21 also its child cheat managers' (UChildCheatManager), which its ProcessConsoleExec tries first.
+    TArray<const UClass*> Classes = {
         PlayerController ? PlayerController->GetClass() : nullptr,
         CheatManagerObject ? CheatManagerObject->GetClass() : UFortCheatManager::StaticClass(),
         Pawn ? Pawn->GetClass() : nullptr,
     };
+    for (UClass* ChildClass : ChildCheatManagerClasses())
+    {
+        Classes.Add(ChildClass);
+    }
     const auto IsCommand = [&](const FString& Candidate)
     {
         if (IsKnown && IsKnown(Candidate))
@@ -7946,6 +8002,9 @@ void UFortCheatManager::HookNatives()
             UE_LOG(LogFortCheat, Log, TEXT("Hook %s: native"), Name);
         }
     }
+
+    // 12.21 moved GiveBluGlo (and other Save the World cheats) to UFortCheatManagerSTW, where UFortCheatManager has none.
+    UFortCheatManagerSTW::HookNatives();
 
     // 4.2 compiles out cheats that 4.1 still has (#312): BuildFree's and GiveAthenaFullKit's execs both tail-jump to the
     // shared empty function (4.2 0x1105C30 -> 0x4D4750; 4.1's reach 0xF1B070 and 0xF2BF80). Only a build whose exec does

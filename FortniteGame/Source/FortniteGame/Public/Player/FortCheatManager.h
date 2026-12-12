@@ -81,6 +81,16 @@ public:
     // the pawn's Stamina at its maximum while its controller's cheat manager has it.
     DefineBitfieldUProperty(bInfiniteStamina)
     static bool HasInfiniteStaminaFlag() { return Member_bInfiniteStamina.IsAvailable(); }
+    // The child cheat managers (UChildCheatManager, 12.21 +0xC8) ProcessConsoleExec forwards commands to; builds before
+    // the split have none.
+    DefineUProperty(TArray<UObject*>, ChildCheatManagers)
+    static bool HasChildCheatManagers() { return Member_ChildCheatManagers.IsAvailable(); }
+    // One of each UChildCheatManager class, within this cheat manager. Epic most likely creates them in
+    // UFortCheatManager::InitCheatManager, which the shipping build compiled that out of: no code in 12.21 references
+    // any child class (UFortCheatManagerSTW's StaticClass has only its registration's xrefs), so ChildCheatManagers stayed
+    // empty and Save the World's cheats (givebluglo, #1091) were "Command not recognized". Core runs it before a cheat
+    // command reaches the console (AFortPlayerController::RunServerCheat). Does nothing once they exist.
+    void CreateChildCheatManagers();
 
     AFortPlayerController* GetPlayerController() const;
 

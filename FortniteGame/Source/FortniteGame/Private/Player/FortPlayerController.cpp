@@ -3829,6 +3829,11 @@ void AFortPlayerController::RunServerCheat(const FString& Msg)
     {
         UFortCheatManager::ReplyTo = this;
     }
+    // 12.21's Save the World cheats (givebluglo, #1091) are on child cheat managers the build never creates.
+    if (UFortCheatManager* RunnerCheatManager = Cast<UFortCheatManager>(static_cast<UObject*>(Runner->CheatManager)))
+    {
+        RunnerCheatManager->CreateChildCheatManagers();
+    }
     UFortCheatManager::CheatMoveSpeed = MoveSpeed;
     FString Result = Runner->ConsoleCommand(Command, false);
     UFortCheatManager::CheatMoveSpeed = 0.0f;

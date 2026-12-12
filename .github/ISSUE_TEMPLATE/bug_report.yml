@@ -90,6 +90,7 @@ body:
         - "12.00"
         - "12.10"
         - "12.21"
+        - "12.30"
         - Other (say which below)
     validations:
       required: true

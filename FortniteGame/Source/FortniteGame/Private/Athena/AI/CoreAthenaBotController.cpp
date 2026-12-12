@@ -1210,6 +1210,70 @@ static float PhoebeSkillSetValue(const wchar_t* Row, float SkillLevel, const flo
     return CurveTableValue(SkillSets, Row, Fallback, SkillLevel);
 }
 
+// AI_skill_phoebe_bot_healing's HealthItems and ShieldItems (UFortAthenaAIBotHealingSkillSet, TArray<FFortBotHealingItems>:
+// UseItemResourceThreshold, ItemTags), read from 12.30's asset (CL-12624643); their Phoebe_SkillSets rows are flat at
+// every skill and the same in 11.40 (CL-11039906) and 12.30. Constants because the backport bots run on builds without
+// Phoebe's assets; PhoebeSkillSetValue still reads the build's own rows where it ships them.
+struct FCoreAthenaBotHealingItems
+{
+    const wchar_t* ThresholdRow;
+    float Threshold1140[9];
+    const wchar_t* ItemTags[6];
+};
+
+static const FCoreAthenaBotHealingItems PhoebeHealthItems[3] = {
+    { L"Phoebe.Skill.HealingItems.UseItemResourceThreshold1", { 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f },
+        { L"Item.Consumable.MedKit", L"Item.Consumable.Bandage", L"Item.Consumable.ChugJug", L"phoebe.items.consumable.SmallFryFish", L"phoebe.items.consumable.FlopperFish", L"phoebe.items.consumable.SlurpFish" } },
+    { L"Phoebe.Skill.HealingItems.UseItemResourceThreshold2", { 70.0f, 70.0f, 70.0f, 70.0f, 70.0f, 70.0f, 70.0f, 70.0f, 70.0f },
+        { L"Item.Consumable.Bandage", L"phoebe.items.consumable.FlopperFish", L"phoebe.items.consumable.SlurpFish" } },
+    { L"Phoebe.Skill.HealingItems.UseItemResourceThreshold3", { 85.0f, 85.0f, 85.0f, 85.0f, 85.0f, 85.0f, 85.0f, 85.0f, 85.0f },
+        { L"Item.Consumable.MedKit", L"phoebe.items.consumable.SlurpFish" } },
+};
+
+static const FCoreAthenaBotHealingItems PhoebeShieldItems[2] = {
+    { L"Phoebe.Skill.ShieldItems.UseItemResourceThreshold1", { 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f },
+        { L"Item.Consumable.SmallShieldPotion", L"Item.Consumable.ShieldPotion", L"Item.Consumable.ChugJug", L"phoebe.items.consumable.SlurpFish" } },
+    { L"Phoebe.Skill.ShieldItems.UseItemResourceThreshold2", { 80.0f, 80.0f, 80.0f, 80.0f, 80.0f, 80.0f, 80.0f, 80.0f, 80.0f },
+        { L"Item.Consumable.ShieldPotion", L"phoebe.items.consumable.SlurpFish" } },
+};
+
+// Bit N set when entry N of Entries lists one of the definition's own GameplayTags.
+template <int32_t Count>
+static uint8_t HealingItemsEntriesOf(const UFortItemDefinition* Definition, const FCoreAthenaBotHealingItems (&Entries)[Count])
+{
+    uint8_t Mask = 0;
+    for (const FGameplayTag& Tag : Definition->GameplayTags.GameplayTags)
+    {
+        const FString TagName = Tag.TagName.ToString();
+        for (int32_t Entry = 0; Entry < Count; ++Entry)
+        {
+            for (const wchar_t* ItemTag : Entries[Entry].ItemTags)
+            {
+                if (ItemTag && TagName.Equals(ItemTag, ESearchCase::IgnoreCase))
+                {
+                    Mask |= 1 << Entry;
+                }
+            }
+        }
+    }
+    return Mask;
+}
+
+// The highest threshold among the entries Mask names: the item is used while the resource is under it.
+template <int32_t Count>
+static float HealingItemsUseThreshold(uint8_t Mask, const float (&Thresholds)[Count])
+{
+    float Threshold = 0.0f;
+    for (int32_t Entry = 0; Entry < Count; ++Entry)
+    {
+        if (Mask & (1 << Entry))
+        {
+            Threshold = FMath::Max(Threshold, Thresholds[Entry]);
+        }
+    }
+    return Threshold;
+}
+
 // 21.40's UFortAthenaAIBotPerceptionSkillSet terms Core's perception uses, as AI_skill_phoebe_bot_perception points
 // them at Phoebe_SkillSets' Phoebe.Skill.Perception rows, and its AlertLevelConfigs' sight configs (the rows
 // AlertLevel.Unaware.* and AlertLevel.AlertedAndUp.*; BP_PhoebePlayerController's own AISenseConfig_Sight has the
@@ -2304,8 +2368,14 @@ void FCoreAthenaBotController::InitializeSkills(int32_t Level)
     AIBotSkills.Perception = PerceptionSkillsAt(AIBotSkills.SkillLevel);
     AIBotSkills.Aiming = AimingSkillsAt(AIBotSkills.SkillLevel);
     RangedWeaponSkillsAt(AIBotSkills.SkillLevel, AIBotSkills.RangedWeaponSkills);
-    AIBotSkills.HealthItemsUseThreshold = PhoebeSkillSetValue(L"Phoebe.Skill.HealingItems.UseItemResourceThreshold1", AIBotSkills.SkillLevel, { 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f });
-    AIBotSkills.ShieldItemsUseThreshold = PhoebeSkillSetValue(L"Phoebe.Skill.ShieldItems.UseItemResourceThreshold1", AIBotSkills.SkillLevel, { 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f, 40.0f });
+    for (int32_t Entry = 0; Entry < static_cast<int32_t>(UE_ARRAY_COUNT(PhoebeHealthItems)); ++Entry)
+    {
+        AIBotSkills.HealthItemsUseThresholds[Entry] = PhoebeSkillSetValue(PhoebeHealthItems[Entry].ThresholdRow, AIBotSkills.SkillLevel, PhoebeHealthItems[Entry].Threshold1140);
+    }
+    for (int32_t Entry = 0; Entry < static_cast<int32_t>(UE_ARRAY_COUNT(PhoebeShieldItems)); ++Entry)
+    {
+        AIBotSkills.ShieldItemsUseThresholds[Entry] = PhoebeSkillSetValue(PhoebeShieldItems[Entry].ThresholdRow, AIBotSkills.SkillLevel, PhoebeShieldItems[Entry].Threshold1140);
+    }
     // max(DefaultWeaponSelectionDistance + U(-Deviation, Deviation), 0), as 11.31 0x7FF6B9D67346 rolls it.
     AIBotSkills.DefaultWeaponSelectionDistance = RollWithDeviation(
         PhoebeSkillSetValue(L"Phoebe.Skill.Inventory.DefaultWeaponSelectionDistance", AIBotSkills.SkillLevel, { 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f }),
@@ -4644,6 +4714,8 @@ const FCoreAthenaBotConsumable* FCoreAthenaBotController::GetConsumableInfo(UFor
         Info->Shield = 100.0f;
     }
     Info->MaxStackSize = FMath::Max(Definition->GetMaxStackSize(), 1);
+    Info->HealthItemsEntries = HealingItemsEntriesOf(Definition, PhoebeHealthItems);
+    Info->ShieldItemsEntries = HealingItemsEntriesOf(Definition, PhoebeShieldItems);
     // The Slurp Juice (GA_Athena_PurpleStuff, HealingAmount 1) heals over time through its own effect: not one of these.
     if (Info->Health < 5.0f && Info->Shield < 5.0f)
     {
@@ -9736,7 +9808,9 @@ bool FCoreAthenaBotController::Harvest(float Now)
         StopHarvesting();
         Target = nullptr;
     }
-    // Materials: out of a fight, up to a stack of each a player would build with (Core's 🟡 300 in all).
+    // Materials: out of a fight, up to a stack of each a player would build with (Core's 🟡 300 in all: Epic's bots
+    // have no counterpart; 12.30's AI_skill_phoebe_bot_harvest holds only DelayBetweenHarvest, DeviationTimeBetweenHarvest,
+    // HarvestingMaxDistance and WeakSpotHitProbability, and BT_Phoebe_Gameplay no harvest-amount check).
     const int32_t Total = Materials[0] + Materials[1] + Materials[2];
     if (IsInCombat(Now) || (!bHarvestToUnstick && Total >= 300))
     {
@@ -11123,9 +11197,13 @@ bool FCoreAthenaBotController::Heal(float Now)
     {
         return false;
     }
-    // The item that restores most for its time, without wasting much of it: at least 40 % of what it gives, and 25 or
-    // its half (a bandage below its cap of 75, a medkit at 60 health or less, a shield potion at 75 shield or less, a
-    // Chug Jug when both are low).
+    // Which items may be used: the healing skill set's (AI_skill_phoebe_bot_healing): an item its HealthItems or
+    // ShieldItems list is used while that resource is under the highest threshold of an entry listing it (a bandage
+    // under 70 health, a medkit under 85, a small shield under 40 shield, a shield potion under 80, a Chug Jug under 40
+    // of either) and below the item's own cap (its ability's HealingCap / SmallShieldCap). Core's best guess at
+    // UFortAthenaAIBotEvaluator_Heal's use of them: its body wasn't read (no 11.x IDB served for it). An item no entry
+    // lists (a build whose items lack those tags) keeps Core's own rule: at least 40 % of what it gives, and 25 or its
+    // half. Among the usable ones, the one that restores most for its time (Core's).
     const float Health = Pawn->GetHealth();
     const float Shield = Pawn->GetShield();
     const float MaxHealth = FMath::Max(Pawn->GetMaxHealth(), 1.0f);
@@ -11143,7 +11221,16 @@ bool FCoreAthenaBotController::Heal(float Now)
         const float HealthGain = FMath::Min(Info->Health, FMath::Max(FMath::Min(Info->HealthCap, MaxHealth) - Health, 0.0f));
         const float ShieldGain = FMath::Min(Info->Shield, FMath::Max(FMath::Min(Info->ShieldCap, MaxShield) - Shield, 0.0f));
         const float Worth = Info->Health + Info->Shield;
-        if (HealthGain + ShieldGain < FMath::Min(Worth * 0.5f, 25.0f) || (HealthGain + ShieldGain) < Worth * 0.4f)
+        if (Info->HealthItemsEntries || Info->ShieldItemsEntries)
+        {
+            const bool bForHealth = HealthGain > 0.0f && Health < HealingItemsUseThreshold(Info->HealthItemsEntries, AIBotSkills.HealthItemsUseThresholds);
+            const bool bForShield = ShieldGain > 0.0f && Shield < HealingItemsUseThreshold(Info->ShieldItemsEntries, AIBotSkills.ShieldItemsUseThresholds);
+            if (!bForHealth && !bForShield)
+            {
+                continue;
+            }
+        }
+        else if (HealthGain + ShieldGain < FMath::Min(Worth * 0.5f, 25.0f) || (HealthGain + ShieldGain) < Worth * 0.4f)
         {
             continue;
         }
@@ -11231,8 +11318,8 @@ bool FCoreAthenaBotController::LootHealing(float Now)
     }
     const float Health = Pawn->GetHealth();
     const float Shield = Pawn->GetShield();
-    const bool bNeedsHealth = Health < AIBotSkills.HealthItemsUseThreshold;
-    const bool bNeedsShield = Shield < AIBotSkills.ShieldItemsUseThreshold;
+    const bool bNeedsHealth = Health < AIBotSkills.HealthItemsUseThresholds[0];
+    const bool bNeedsShield = Shield < AIBotSkills.ShieldItemsUseThresholds[0];
     if (!bNeedsHealth && !bNeedsShield)
     {
         return false;

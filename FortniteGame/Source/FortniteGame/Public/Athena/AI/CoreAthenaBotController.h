@@ -199,10 +199,12 @@ struct FCoreAIBotSkills
     // 11.40's UFortAthenaAIBotRangeAttackDigestedSkillSet::RangedWeaponCategorySkills, by ECoreAthenaBotRangedWeaponCategory.
     FCoreAthenaBotRangedWeaponSkill RangedWeaponSkills[static_cast<int32_t>(ECoreAthenaBotRangedWeaponCategory::Count)];
     FCoreAthenaBotBuildingSkills Building;
-    // 11.40's AI_skill_phoebe_bot_healing (UFortAthenaAIBotHealingSkillSet): the lowest UseItemResourceThreshold of its
-    // HealthItems and ShieldItems, under which every listed health or shield item is used.
-    float HealthItemsUseThreshold = 40.0f;
-    float ShieldItemsUseThreshold = 40.0f;
+    // AI_skill_phoebe_bot_healing (UFortAthenaAIBotHealingSkillSet): each HealthItems / ShieldItems entry's
+    // UseItemResourceThreshold, under which the items its ItemTags list are used (FCoreAthenaBotConsumable's
+    // HealthItemsEntries / ShieldItemsEntries say which entries list an item). Entry 0 is the lowest, under which every
+    // listed item is used.
+    float HealthItemsUseThresholds[3] = { 40.0f, 70.0f, 85.0f };
+    float ShieldItemsUseThresholds[2] = { 40.0f, 80.0f };
     // 11.40's UFortAthenaAIBotInventoryDigestedSkillSet::DefaultWeaponSelectionDistance +- its deviation, rolled once (as
     // the controller keeps it, 11.31 0x7FF6B9D67346): the distance the weapon is chosen for with no threat.
     float DefaultWeaponSelectionDistance = 3000.0f;
@@ -394,6 +396,10 @@ struct FCoreAthenaBotConsumable
     float ShieldCap = 100.0f;
     float UseTime = 2.0f;
     int32_t MaxStackSize = 1;
+    // Bit N: the healing skill set's HealthItems / ShieldItems entry N lists one of the item's GameplayTags. Both 0
+    // for an item no entry lists (a build whose items carry none of those tags), which keeps Core's own choice.
+    uint8_t HealthItemsEntries = 0;
+    uint8_t ShieldItemsEntries = 0;
 };
 
 class FCoreAthenaBotController

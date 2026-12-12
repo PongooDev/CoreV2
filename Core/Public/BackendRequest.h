@@ -36,4 +36,12 @@ namespace BackendRequest
     // The value of a top-level "Name": "..." or "Name": number/true/false/null in a JSON object, as text (a string's
     // without its quotes, its escapes left in), or "" when it has none.
     FString JsonField(const FString& Json, const wchar_t* Name);
+
+    // The first "Name": "..." of a JSON object, unescaped (JsonField leaves a string's escapes in and ends it at an
+    // escaped quote): the links service's texts.
+    FString JsonText(const FString& Json, const wchar_t* Name);
+
+    // The links service's path of an island code, which may name a version ("1234-5678-9012?v=3", 11.01 0x1758AE0);
+    // empty for anything else a client sent.
+    FString LinksMnemonicPath(const FString& Mnemonic);
 }

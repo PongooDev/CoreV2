@@ -83,6 +83,8 @@
 #include "Building/BuildingWall.h"
 #include "Creative/FortActorOptionsComponent.h"
 #include "Creative/FortCreativeKeyLockComponent.h"
+#include "Creative/FortControllerComponent_Portal.h"
+#include "Creative/FortPortalComponent.h"
 #include "Creative/FortGameplayMessageDispatcherComponent.h"
 #include "Creative/FortAthenaCreativePortal.h"
 #include "Creative/FortLevelSaveComponent.h"
@@ -715,6 +717,10 @@ static void InstallHooks()
             ABuildingWall::HookVTables();
             // 11.00 Creative: the Conditional Button's lock (Unlock, stripped).
             UFortCreativeKeyLockComponent::HookNatives();
+            // 12.10+ Creative: the Matchmaking Portal's island code (ServerSetLinkCode, its _Complete and the player's
+            // ServerSetPortalLinkCode, stripped).
+            UFortPortalComponent::HookNatives();
+            UFortControllerComponent_Portal::HookVTables();
             // 11.00 Creative: the Capture Area's item capture (CaptureItemsFromPickup / FromPlayer, RemoveItemsFromPlayer, stripped) and its
             // watch on the inventories of the players inside (BindToControllerInventoryChangedEvent, stripped).
             ABuildingProp_CaptureArea::HookCallSites();

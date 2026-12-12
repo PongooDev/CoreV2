@@ -5,6 +5,7 @@
 #include "HAL/PlatformTime.h"
 #include "Log.h"
 #include "Misc/Base64.h"
+#include "Misc/Char.h"
 #include "Misc/CString.h"
 #include "Misc/ScopeLock.h"
 #include "Templates/UnrealTemplate.h"
@@ -367,4 +368,58 @@ FString BackendRequest::JsonField(const FString& Json, const wchar_t* Name)
         ++End;
     }
     return Json.Mid(Start, End - Start);
+}
+
+FString BackendRequest::JsonText(const FString& Json, const wchar_t* Name)
+{
+    int32_t At = Json.Find(*FString::Printf(TEXT("\"%s\":"), Name), ESearchCase::CaseSensitive);
+    if (At >= 0)
+    {
+        for (At += static_cast<int32_t>(wcslen(Name)) + 3; At < Json.Len() && (Json[At] == L' ' || Json[At] == L'\t' || Json[At] == L'\r' || Json[At] == L'\n'); ++At)
+        {
+        }
+    }
+    if (At < 0 || At >= Json.Len() || Json[At] != L'"')
+    {
+        return FString();
+    }
+    FString Text;
+    for (++At; At < Json.Len() && Json[At] != L'"'; ++At)
+    {
+        if (Json[At] != L'\\' || At + 1 >= Json.Len())
+        {
+            Text.AppendChar(Json[At]);
+            continue;
+        }
+        const wchar_t Escape = Json[++At];
+        if (Escape == L'u' && At + 4 < Json.Len())
+        {
+            Text.AppendChar(static_cast<wchar_t>(FCString::Strtoi(*Json.Mid(At + 1, 4), nullptr, 16)));
+            At += 4;
+        }
+        else
+        {
+            Text.AppendChar(Escape == L'n' ? L'\n' : Escape == L't' ? L'\t' : Escape == L'r' ? L'\r' : Escape);
+        }
+    }
+    return Text;
+}
+
+FString BackendRequest::LinksMnemonicPath(const FString& Mnemonic)
+{
+    FString Code = Mnemonic;
+    FString Version;
+    Mnemonic.Split(L"?v=", &Code, &Version);
+    bool bValid = !Code.IsEmpty() && Code.Len() <= 64 && Version.Len() <= 9;
+    for (int32_t Index = 0; bValid && Index < Code.Len(); ++Index)
+    {
+        const wchar_t Character = (*Code)[Index];
+        bValid = Character < 0x80 && (FChar::IsAlnum(Character) || Character == L'-' || Character == L'_');
+    }
+    for (int32_t Index = 0; bValid && Index < Version.Len(); ++Index)
+    {
+        bValid = (*Version)[Index] >= L'0' && (*Version)[Index] <= L'9';
+    }
+    return !bValid ? FString() : Version.IsEmpty() ? FString::Printf(L"/links/api/fn/mnemonic/%s", *Code)
+        : FString::Printf(L"/links/api/fn/mnemonic/%s?v=%s", *Code, *Version);
 }

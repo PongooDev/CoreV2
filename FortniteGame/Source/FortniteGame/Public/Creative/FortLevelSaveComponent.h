@@ -86,6 +86,10 @@ public:
     }
     static bool HasLocalizedDescription() { return Member_LinkTitle.IsAvailable() && Member_LinkTagline.IsAvailable() && Member_IslandIntroduction.IsAvailable(); }
     static bool HasStringDescription() { return Member_LinkTitleString.IsAvailable() && Member_LinkTaglineString.IsAvailable() && Member_IslandIntroductionString.IsAvailable(); }
+    // Core's (the links service's FOnlineLinkInfo conversion is the online subsystem's, which Core's backend calls
+    // replace): the members 11.01's SetLoadedLinkData fills, from a links service answer (an empty one empties them).
+    // False where the build's struct lacks them (before 8.20).
+    bool SetFromLink(const FString& LinkJson);
 };
 
 // The MCP's answer to a profile command (UMcpProfileGroup's FMcpQueryResult): bSucceeded is its first member.

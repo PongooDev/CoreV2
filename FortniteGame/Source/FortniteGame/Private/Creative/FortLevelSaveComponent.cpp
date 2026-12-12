@@ -589,64 +589,6 @@ static void BroadcastResult(const FMulticastScriptDelegate& Delegate, bool bSucc
     }
 }
 
-// The first "Name": "..." of a JSON object, unescaped (BackendRequest::JsonField leaves a string's escapes in and ends
-// it at an escaped quote).
-static FString LinkText(const FString& Json, const wchar_t* Name)
-{
-    int32_t At = Json.Find(*FString::Printf(TEXT("\"%s\":"), Name), ESearchCase::CaseSensitive);
-    if (At >= 0)
-    {
-        for (At += static_cast<int32_t>(wcslen(Name)) + 3; At < Json.Len() && (Json[At] == L' ' || Json[At] == L'\t' || Json[At] == L'\r' || Json[At] == L'\n'); ++At)
-        {
-        }
-    }
-    if (At < 0 || At >= Json.Len() || Json[At] != L'"')
-    {
-        return FString();
-    }
-    FString Text;
-    for (++At; At < Json.Len() && Json[At] != L'"'; ++At)
-    {
-        if (Json[At] != L'\\' || At + 1 >= Json.Len())
-        {
-            Text.AppendChar(Json[At]);
-            continue;
-        }
-        const wchar_t Escape = Json[++At];
-        if (Escape == L'u' && At + 4 < Json.Len())
-        {
-            Text.AppendChar(static_cast<wchar_t>(FCString::Strtoi(*Json.Mid(At + 1, 4), nullptr, 16)));
-            At += 4;
-        }
-        else
-        {
-            Text.AppendChar(Escape == L'n' ? L'\n' : Escape == L't' ? L'\t' : Escape == L'r' ? L'\r' : Escape);
-        }
-    }
-    return Text;
-}
-
-// The links service's path of a code, which may name a version ("1234-5678-9012?v=3", 11.01 0x1758AE0); empty for
-// anything else a client sent.
-static FString LinkPath(const FString& Mnemonic)
-{
-    FString Code = Mnemonic;
-    FString Version;
-    Mnemonic.Split(L"?v=", &Code, &Version);
-    bool bValid = !Code.IsEmpty() && Code.Len() <= 64 && Version.Len() <= 9;
-    for (int32_t Index = 0; bValid && Index < Code.Len(); ++Index)
-    {
-        const wchar_t Character = (*Code)[Index];
-        bValid = Character < 0x80 && (FChar::IsAlnum(Character) || Character == L'-' || Character == L'_');
-    }
-    for (int32_t Index = 0; bValid && Index < Version.Len(); ++Index)
-    {
-        bValid = (*Version)[Index] >= L'0' && (*Version)[Index] <= L'9';
-    }
-    return !bValid ? FString() : Version.IsEmpty() ? FString::Printf(L"/links/api/fn/mnemonic/%s", *Code)
-        : FString::Printf(L"/links/api/fn/mnemonic/%s?v=%s", *Code, *Version);
-}
-
 // The plot template a link's islandType names ("CreativePlot:temperate_medium"), from the asset manager.
 static UFortCreativeRealEstatePlotItemDefinition* FindPlotDefinition(const FString& IslandType)
 {
@@ -713,7 +655,7 @@ void UFortLevelSaveComponent::LoadPlotFromMnemonic(const FUniqueNetIdRepl& UserI
     UAsyncTaskQueue* const Queue = Volume && VolumeActor->Role == ROLE_Authority ? Volume->GetTaskQueue() : nullptr;
     // EBackupSaveState::InProgress: a checkpoint is being restored here.
     const bool bBusy = Queue && (!Queue->IsEmpty() || PendingLinkQueries.Contains(this) || (Member_RestoringState.IsAvailable() && RestoringState == 1));
-    const wchar_t* const Error = !Queue ? L"not_authorized" : LinkPath(Mnemonic).IsEmpty() ? L"invalid_mnemonic" : bBusy ? L"queue_busy" : nullptr;
+    const wchar_t* const Error = !Queue ? L"not_authorized" : BackendRequest::LinksMnemonicPath(Mnemonic).IsEmpty() ? L"invalid_mnemonic" : bBusy ? L"queue_busy" : nullptr;
     if (Error)
     {
         UE_LOG(LogFortLevelSaveComponent, Warning, TEXT("Creative: Rejecting plot load for mnemonic %s: %s"), *Code, Error);
@@ -789,7 +731,7 @@ FMulticastScriptDelegate* UFortLevelSaveComponent::QueryLinkByMnemonicAsync(FStr
     PendingLinkQueries.Add(this);
     const FWeakObjectPtr WeakThis(this);
     const FString Code = Mnemonic;
-    BackendRequest::GetJson(FString::Printf(TEXT("link of the island %s"), *Code), LinkPath(Mnemonic), FFortMcpConfig::DedicatedServerClientId,
+    BackendRequest::GetJson(FString::Printf(TEXT("link of the island %s"), *Code), BackendRequest::LinksMnemonicPath(Mnemonic), FFortMcpConfig::DedicatedServerClientId,
         FFortMcpConfig::DedicatedServerClientSecret, [WeakThis, Component = this, Code](uint32_t Status, const FString& Body)
     {
         GameThread::Enqueue([WeakThis, Component, Code, Status, Body]()
@@ -813,8 +755,8 @@ void UFortLevelSaveComponent::QueryLinkByMnemonicComplete(const FString& Mnemoni
     AFortVolume* const Volume = GetVolume();
     UAsyncTaskQueue* const Queue = Volume ? Volume->GetTaskQueue() : nullptr;
     const bool bFound = Status == 200 && !LinkJson.IsEmpty();
-    const FString IslandType = bFound ? LinkText(LinkJson, L"islandType") : FString();
-    const FString FilePath = bFound ? LinkText(LinkJson, L"_filePath") : FString();
+    const FString IslandType = bFound ? BackendRequest::JsonText(LinkJson, L"islandType") : FString();
+    const FString FilePath = bFound ? BackendRequest::JsonText(LinkJson, L"_filePath") : FString();
     UFortCreativeRealEstatePlotItemDefinition* const Definition = IslandType.IsEmpty() ? nullptr : FindPlotDefinition(IslandType);
     const wchar_t* const Error = !Queue ? L"invalid_owner" : !bFound || FilePath.IsEmpty() ? L"invalid_link_entry" : IslandType.IsEmpty() ? L"missing_island_type"
         : !Definition ? L"invalid_plot_definition" : nullptr;
@@ -891,14 +833,24 @@ FMulticastScriptDelegate* UFortLevelSaveComponent::LoadFromMnemonicLinkAsync(FSt
 void UFortLevelSaveComponent::SetLoadedLinkData(const FString& LinkJson)
 {
 #if WITH_SERVER_CODE
-    if (!Member_LoadedLinkData.IsAvailable() || !FCreativeLoadedLinkData::HasLocalizedDescription() || !FCreativeLoadedLinkData::HasCreator() || !FLocalizedStringPair::StaticStruct())
+    if (Member_LoadedLinkData.IsAvailable())
     {
-        return;
+        static_cast<FCreativeLoadedLinkData&>(LoadedLinkData).SetFromLink(LinkJson);
+    }
+#endif
+}
+
+bool FCreativeLoadedLinkData::SetFromLink(const FString& LinkJson)
+{
+#if WITH_SERVER_CODE
+    if (!HasLocalizedDescription() || !HasCreator() || !FLocalizedStringPair::StaticStruct())
+    {
+        return false;
     }
     // The members 11.01's fills, from the link and its metadata; the alt_* texts (other locales) are left out, as
     // Core-Backend's links have none.
-    FCreativeLoadedLinkData& Link = LoadedLinkData;
-    const FString Locale = LinkText(LinkJson, L"locale");
+    FCreativeLoadedLinkData& Link = *this;
+    const FString Locale = BackendRequest::JsonText(LinkJson, L"locale");
     const auto SetText = [&Locale](TStructArray<FLocalizedStringPair>& Pairs, const FString& Text)
     {
         Pairs.Empty();
@@ -909,21 +861,24 @@ void UFortLevelSaveComponent::SetLoadedLinkData(const FString& LinkJson)
             Pair.TextLiteral = Text;
         }
     };
-    SetText(Link.LinkTitle, LinkText(LinkJson, L"title"));
-    SetText(Link.LinkTagline, LinkText(LinkJson, L"tagline"));
-    SetText(Link.IslandIntroduction, LinkText(LinkJson, L"introduction"));
-    const FString Creator = LinkText(LinkJson, L"creatorName");
-    const FString SupportCode = LinkText(LinkJson, L"supportCode");
-    const FString OriginalAuthor = LinkText(LinkJson, L"originalAuthor");
-    Link.Mnemonic = LinkText(LinkJson, L"mnemonic");
+    SetText(Link.LinkTitle, BackendRequest::JsonText(LinkJson, L"title"));
+    SetText(Link.LinkTagline, BackendRequest::JsonText(LinkJson, L"tagline"));
+    SetText(Link.IslandIntroduction, BackendRequest::JsonText(LinkJson, L"introduction"));
+    const FString Creator = BackendRequest::JsonText(LinkJson, L"creatorName");
+    const FString SupportCode = BackendRequest::JsonText(LinkJson, L"supportCode");
+    const FString OriginalAuthor = BackendRequest::JsonText(LinkJson, L"originalAuthor");
+    Link.Mnemonic = BackendRequest::JsonText(LinkJson, L"mnemonic");
     Link.Version = LinkJson.IsEmpty() ? -1 : FCString::Atoi(*BackendRequest::JsonField(LinkJson, L"version"));
     Link.CreatorName = Creator;
     Link.SupportCode = SupportCode.IsEmpty() ? Creator : SupportCode;
-    Link.LinkYoutubeId = LinkText(LinkJson, L"youtube_video_id");
-    Link.ImageUrl = LinkText(LinkJson, L"image_url");
-    Link.IslandType = LinkText(LinkJson, L"islandType");
-    Link.QuestContextTag = LinkText(LinkJson, L"questContextTag");
-    Link.AccountId = OriginalAuthor.IsEmpty() ? LinkText(LinkJson, L"accountId") : OriginalAuthor;
+    Link.LinkYoutubeId = BackendRequest::JsonText(LinkJson, L"youtube_video_id");
+    Link.ImageUrl = BackendRequest::JsonText(LinkJson, L"image_url");
+    Link.IslandType = BackendRequest::JsonText(LinkJson, L"islandType");
+    Link.QuestContextTag = BackendRequest::JsonText(LinkJson, L"questContextTag");
+    Link.AccountId = OriginalAuthor.IsEmpty() ? BackendRequest::JsonText(LinkJson, L"accountId") : OriginalAuthor;
+    return true;
+#else
+    return false;
 #endif
 }
 

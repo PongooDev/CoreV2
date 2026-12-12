@@ -32,12 +32,15 @@ class AFortAthenaCreativePortal : public ABuildingActor
     DefineUFunction(OnRep_OwningPlayerState)
     DefineUFunction(OnRep_OwningPlayer)
     DefineUFunction(OnRep_PortalOpen)
+    DefineUFunction(OnRep_PublishedPortal)
 
 public:
     DefineUProperty(int32_t, PortalIndex)
     DefineUProperty(AActor*, DestinationActor)
     DefineUProperty(bool, bReturnToCreativeHub)
-    // A featured island's rift (from 12.21 the portal manager's free-rift check skips it).
+    // A rift showing a published island nobody owns, a featured one (replicated, OnRep_PublishedPortal). 12.21's
+    // BGA_IslandPortal shows its base and code entry screen on such a rift (PortalUsesCodeScreen: IsPortalInteractable
+    // && GetIsPublishedPortal), and its portal manager's free-rift check skips it.
     DefineOptionalUProperty(bool, bIsPublishedPortal)
     DefineUProperty(AFortVolume*, LinkedVolume)
     DefineUProperty(AFortPlayerState*, OwningPlayerState)
@@ -76,6 +79,9 @@ public:
     // CurrentPopulation counted again.
     void RefreshPortal();
     void SetOwningPlayerState(AFortPlayerState* NewOwner);
+    // 21.40's AFortAthenaCreativePortal::SetIsPublishedPortal. 12.21 has no native writer of bIsPublishedPortal
+    // (+0xA00: only the constructor zeroes it), so the server code that set it is compiled out.
+    void SetIsPublishedPortal(bool bInIsPublishedPortal);
     // Whether the rift has an owner, and whether it is PlayerState's, by the player state (7.00) or its id (7.10).
     bool HasOwner() const;
     bool IsOwnedBy(const AFortPlayerState* PlayerState) const;

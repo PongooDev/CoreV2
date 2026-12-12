@@ -7,6 +7,8 @@
 #include "Containers/Map.h"
 #include "Containers/Set.h"
 #include "Creative/FortActorOptionsComponent.h"
+#include "Creative/FortAthenaCreativePortal.h"
+#include "Creative/FortCreativePortalManager.h"
 #include "Creative/FortCreativeMoveTool.h"
 #include "Creative/FortMinigameSettingsBuilding.h"
 #include "Creative/FortVolume.h"
@@ -661,6 +663,28 @@ static UFortCreativeRealEstatePlotItemDefinition* FindPlotDefinition(const FStri
     return Path.IsEmpty() ? nullptr : Cast<UFortCreativeRealEstatePlotItemDefinition>(LoadObject<UObject>(nullptr, *Path));
 }
 
+// A published island now loads into the space: the hub rifts linked to it that nobody owns become published rifts (a
+// featured island's, or a code a player entered at such a rift). 12.21 has no native caller of SetIsPublishedPortal
+// (its server half is compiled out); best guess at Epic's place: the mnemonic load's start, which every published
+// island's load goes through. A player's own rift keeps its owner, and LoadPlotForUser clears the flag.
+static void SetLinkedRiftsPublished(UFortLevelSaveComponent* Component)
+{
+    AFortVolume* const Volume = Component->GetVolume();
+    AFortCreativePortalManager* const Manager = Volume ? AFortCreativePortalManager::Get(reinterpret_cast<AActor*>(Volume)) : nullptr;
+    if (!Manager)
+    {
+        return;
+    }
+    const TArray<AFortAthenaCreativePortal*>& All = Manager->AllPortals;
+    for (AFortAthenaCreativePortal* Portal : All)
+    {
+        if (Portal && !Portal->bReturnToCreativeHub && static_cast<AFortVolume*>(Portal->LinkedVolume) == Volume && !Portal->HasOwner())
+        {
+            Portal->SetIsPublishedPortal(true);
+        }
+    }
+}
+
 void UFortLevelSaveComponent::LoadPlotFromMnemonic(const FUniqueNetIdRepl& UserId, const FString& Mnemonic)
 {
 #if WITH_SERVER_CODE
@@ -671,6 +695,7 @@ void UFortLevelSaveComponent::LoadPlotFromMnemonic(const FUniqueNetIdRepl& UserI
     }
     if (!Natives::UFortLevelSaveComponent_LoadPlotFromMnemonicStripped)
     {
+        SetLinkedRiftsPublished(this);
         Natives::UFortLevelSaveComponent_LoadPlotFromMnemonic(this, UserId, Mnemonic);
         return;
     }
@@ -710,6 +735,7 @@ void UFortLevelSaveComponent::LoadPlotFromMnemonic(const FUniqueNetIdRepl& UserI
     StopPeriodicSaveTimer();
     bIsLoaded = false;
     BroadcastResult(OnStartPlotLoadForUser, true, L"");
+    SetLinkedRiftsPublished(this);
 
     Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &UFortLevelSaveComponent::ClearLevelRecordAsync));
     Queue->Add(Volume, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(Volume, &AFortVolume::SetVolumeStateAsync, uint8_t{ EVolumeState::ReadOnly }));

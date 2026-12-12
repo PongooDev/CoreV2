@@ -136,6 +136,25 @@ void AFortAthenaCreativePortal::SetOwningPlayerState(AFortPlayerState* NewOwner)
     ForceNetUpdate();
 }
 
+void AFortAthenaCreativePortal::SetIsPublishedPortal(bool bInIsPublishedPortal)
+{
+#if WITH_SERVER_CODE
+    if (!Member_bIsPublishedPortal.IsAvailable() || bIsPublishedPortal == bInIsPublishedPortal)
+    {
+        return;
+    }
+    bIsPublishedPortal = bInIsPublishedPortal;
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s %s"), *GetName(), bInIsPublishedPortal ? L"shows a published island (its code entry screen is offered)" : L"no longer shows a published island");
+    // OnRep_PublishedPortal (12.21 0x17E8200) sends CuratedPortalChanged, where BGA_IslandPortal updates its base and screen.
+    if (UFunction* OnRep = FindStaticFunction_OnRep_PublishedPortal())
+    {
+        Reflection::FParams Params(OnRep, true);
+        Params.Call(this);
+    }
+    ForceNetUpdate();
+#endif
+}
+
 bool AFortAthenaCreativePortal::HasOwner() const
 {
     if (Member_OwningPlayerState.IsAvailable())
@@ -394,6 +413,8 @@ void AFortAthenaCreativePortal::LoadPlotForUser(const FUniqueNetIdRepl& UserId, 
     // ServerLoadPlotForPortal_Implementation); the rift keeps a TeleportingPlayersText status for it (11.10 +0x7F0).
     // Best guess at Epic's place: here, before the load starts.
     ReturnIslandPlayersToHub(nullptr, L"its rift's owner picked another island");
+    // A player's own island: no longer a published one.
+    SetIsPublishedPortal(false);
     // Shut while the island loads: CloudLoadFinished opens it (the rift's FinishedReadingCloudFiles, 0xBAF020).
     bPortalOpen = false;
     if (UFunction* OnRep = FindStaticFunction_OnRep_PortalOpen())

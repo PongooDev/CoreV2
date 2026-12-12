@@ -1187,6 +1187,8 @@ namespace Natives
     inline uintptr_t UWorld_LineTraceSingleByChannel = 0;
     inline uintptr_t UWorld_LineTraceMultiByChannel = 0;
     inline uintptr_t ABuildingSMActor_ApplySavedSupportStatus = 0;
+    // 12.30+: the restore is a lambda's body, called with a capture whose +8 is the actor.
+    inline bool bApplySavedSupportStatusTakesCapture = false;
     inline uintptr_t ABuildingSMActor_AddToStructuralGrid = 0;
     // void ABuildingSMActor::DelayedRetestSupportedByWorld() (12.21 0x1AED640).
     inline uintptr_t ABuildingSMActor_DelayedRetestSupportedByWorld = 0;

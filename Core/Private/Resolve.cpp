@@ -29790,6 +29790,48 @@ bool Finder::ResolveCreativeMoveToolLive(const FCreativeMoveToolAnchors& Anchors
             }
         }
     }
+    // 12.30 (CL-12624643) binds a lambda instead: slot 0xA6 (0x1B064D0) calls 0x1B3B7B0, which builds the delegate instance
+    // (lea rax, [vtable 0x5D81C18], then 0x5D81C70; actor at +8) whose Execute (vtable+0x48, 0x1B3DEB0: mov rbx, [rcx+8];
+    // cmp byte ptr [rbx+6AEh], 0) restores the status, then the structural grid registration (0x1B3B590). Core calls the
+    // lambda's body with a capture holding the actor at +8.
+    const auto LambdaReader = [SupportOffset, &IsData](uintptr_t Function)
+    {
+        const uintptr_t End = (std::min)(Finder::FunctionEnd(Function), Function + 0x100);
+        for (uintptr_t Lea = End > Function ? FindInstruction(Function, End, { 0x48, 0x8D, 0x05 }) : 0; Lea; Lea = FindInstruction(Lea + 1, End, { 0x48, 0x8D, 0x05 }))
+        {
+            const uintptr_t VTable = Finder::RelativeTarget(Lea, 3, 7);
+            for (uintptr_t Entry = VTable; IsData(VTable) && Entry < VTable + 0x80; Entry += 8)
+            {
+                const uintptr_t Target = *reinterpret_cast<const uintptr_t*>(Entry);
+                if (IsInText(Target) && Finder::FunctionStart(Target) == Target && !Finder::IsStubFunction(Target)
+                    && FindInstruction(Target, Target + 0x10, { 0x48, 0x8B, -1, 0x08 }) && Finder::ReadsMemberAt(Target, SupportOffset))
+                {
+                    return Target;
+                }
+            }
+        }
+        return uintptr_t{ 0 };
+    };
+    for (int32_t Slot = 0; Anchors.BuildingActorVTable && SupportOffset > 0x7F && Slot < Anchors.BuildingActorVTableSlots && !Natives::ABuildingSMActor_ApplySavedSupportStatus; ++Slot)
+    {
+        const uintptr_t Function = reinterpret_cast<uintptr_t>(Anchors.BuildingActorVTable[Slot]);
+        if (!IsInText(Function) || IsCoreFunction(Function) || Finder::IsStubFunction(Function))
+        {
+            continue;
+        }
+        const FCalls Calls = Finder::DecodedDirectCalls(Function);
+        for (size_t Index = 0; Index + 1 < Calls.size(); ++Index)
+        {
+            const uintptr_t Reader = Calls[Index + 1].second != Calls[Index].second && Finder::FunctionEnd(Calls[Index].second) ? LambdaReader(Calls[Index].second) : 0;
+            if (Reader)
+            {
+                Natives::ABuildingSMActor_ApplySavedSupportStatus = Reader;
+                Natives::bApplySavedSupportStatusTakesCapture = true;
+                Natives::ABuildingSMActor_AddToStructuralGrid = Calls[Index + 1].second;
+                break;
+            }
+        }
+    }
 
     // ClientStartInteracting_Implementation (0x192F710) prepares each selected building as StartInteracting does on the
     // server: its callee that resets BuildingAnimation (0x11B7160).

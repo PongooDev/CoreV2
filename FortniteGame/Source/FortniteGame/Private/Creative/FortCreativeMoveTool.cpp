@@ -734,7 +734,16 @@ AActor* AFortCreativeMoveTool::SpawnActorFromTemplate(UWorld* World, const FActo
     }
     if (SpawnedBuilding)
     {
-        reinterpret_cast<void (*)(AActor*)>(Natives::ABuildingSMActor_ApplySavedSupportStatus)(SpawnedBuilding);
+        if (Natives::bApplySavedSupportStatusTakesCapture)
+        {
+            // 12.30: the lambda's body reads its captured actor at +8 (Finder::ResolveCreativeMoveToolLive).
+            void* Capture[2] = { nullptr, SpawnedBuilding };
+            reinterpret_cast<void (*)(void*)>(Natives::ABuildingSMActor_ApplySavedSupportStatus)(Capture);
+        }
+        else
+        {
+            reinterpret_cast<void (*)(AActor*)>(Natives::ABuildingSMActor_ApplySavedSupportStatus)(SpawnedBuilding);
+        }
         // Set opposite first: SetMirrored does nothing when the flag already matches.
         const bool bMirrored = TargetTransform.Scale3D.X < 0.0f;
         SpawnedBuilding->bMirrored = !bMirrored;

@@ -1083,6 +1083,15 @@ void FCoreAthenaBotManager::ForceNativeBots(bool bMatchPlaylist, bool bChanged)
         UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is %s, with no place for player bots: none are forced"), *Playlist->GetName(), SandboxKind);
         return;
     }
+    // The game mode made its server bot manager without a mutator once Force player AIs was off (CoreV2 #1088: the
+    // henchmen's spawners need one); a mutator placed now would meet it in its BeginPlay and skip Core's SetBotMutator.
+    UObject* const ExistingManager = Athena->GetServerBotManager();
+    if (ExistingManager && UFortServerBotManagerAthena::IsAvailable() && ExistingManager->IsA(UFortServerBotManagerAthena::StaticClass())
+        && !reinterpret_cast<UFortServerBotManagerAthena*>(ExistingManager)->CachedBotMutator)
+    {
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: Force player AIs came on after %s was made without bots: none are forced this match"), *ExistingManager->GetName());
+        return;
+    }
     constexpr int32_t FullMatchBots = 100;
     if (!AFortAthenaMutator_Bots::SpawnPhoebeMutator(Athena, Settings.Count > 0 ? Settings.Count : FullMatchBots))
     {

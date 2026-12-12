@@ -122,6 +122,10 @@ public:
     // players pick their own teams, bots come from Bot Grenades) or one with a single team. Epic gave them no player bots
     // and no bots mutator. What it is ("a Creative-mode playlist", "one team"), or null for any other playlist.
     static const wchar_t* SandboxPlaylistKind(const UFortPlaylistAthena* Playlist);
+    // Epic's own bots (11.00+): whether Force player AIs may still put Epic's Phoebe on this match (the backend's settings
+    // haven't answered yet, or they have it on and ForceNativeBots hasn't run). Until then the game mode makes no server
+    // bot manager without a mutator, so a forced mutator still finds none and gets its own.
+    bool IsNativeBotsForcePending() const { return !bNativeBotsSettled && (!bHasSettings || bSettingsEnabled); }
     // Where Core runs them: the bot controller hears its pawn's death (AFortAthenaAIBotController::BindPossessedPawnDied),
     // for the game mode, whose translation unit can't include the controller's header (its AAIController is
     // AI/FortAIGoalManager.h's).

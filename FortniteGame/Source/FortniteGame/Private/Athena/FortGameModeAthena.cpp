@@ -5088,12 +5088,18 @@ bool AFortGameModeAthena::ReadyToStartMatch_Implementation()
         {
             CreateServerBotManager(nullptr, reinterpret_cast<AFortAthenaMutator_Bots*>(BotMutators[0]));
         }
-        // A sandbox playlist has no bots mutator, yet the game spawns bots there through the game mode's manager: 12.00's
-        // Battle Lab Bot Grenades (B_Athena_FrenchYedoc_*'s BeginPlay: GetServerBotManager, IsValid, SpawnBot with its
-        // BotData; SpawnBot 0x18B2D00 and its configure step 0x18A4650 need only the manager's world and CachedGameMode).
-        // 🟡 Best guess, as above: Epic's game mode made the manager whatever the playlist. Core keeps the mutator-less one
-        // to the playlists ForceNativeBots never puts its Phoebe on, so a forced mutator still finds none and gets its own.
-        else if (FCoreAthenaBotManager::SandboxPlaylistKind(GameState->GetCurrentPlaylist()))
+        // A playlist with no bots mutator still spawns AI through the game mode's manager: 12.00's Battle Lab Bot Grenades
+        // (B_Athena_FrenchYedoc_*'s BeginPlay: GetServerBotManager, IsValid, SpawnBot with its BotData; SpawnBot 0x18B2D00
+        // and its configure step 0x18A4650 need only the manager's world and CachedGameMode), and Season 12's henchmen and
+        // bosses (BP_MANG_Spawner's SpawnAndConfigureAI spawns through GetServerBotManager) on every playlist whose
+        // AdditionalLevelsServerOnly bring the spy bases' *_MANG levels, Arena's Playlist_ShowdownAlt_* among them (12.21:
+        // ten MANG levels, its OverrideGameData keeps Default.Mang.Spawner.ShouldSpawn and the Boss rows at 1, and no
+        // Phoebe modifier), where none spawned (CoreV2 #1088). 🟡 Best guess, as above: Epic's game mode made the manager
+        // whatever the playlist. Core makes the mutator-less one only once no forced Phoebe can come (a sandbox playlist
+        // never gets one; elsewhere ForceNativeBots has settled or Force player AIs is off), so a forced mutator still
+        // finds none and gets its own.
+        else if (FCoreAthenaBotManager::SandboxPlaylistKind(GameState->GetCurrentPlaylist())
+            || (FCoreAthenaBotManager::Get() && !FCoreAthenaBotManager::Get()->IsNativeBotsForcePending()))
         {
             CreateServerBotManager(nullptr, nullptr);
         }

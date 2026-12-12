@@ -30,6 +30,17 @@ private:
     uint8_t* FindRowChecked(UScriptStruct* Type, FName RowName, const wchar_t* ContextString, bool bWarnIfRowMissing) const;
 };
 
+// From UE 4.21's engine (Fortnite's playlists use it from Season 12: AthenaCompositeLTD_Low); older builds reflect none.
+class UCompositeDataTable : public UDataTable
+{
+    DefineUnrealClass(UCompositeDataTable, Engine)
+
+public:
+    DefineUProperty(TArray<UDataTable*>, ParentTables)
+
+    static bool HasParentTables() { return StaticClass() && Member_ParentTables.IsAvailable(); }
+};
+
 struct FDataTableRowHandle
 {
     DefineUnrealStruct(FDataTableRowHandle, Engine)

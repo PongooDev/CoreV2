@@ -8,6 +8,7 @@
 #include "Athena/Mutators/FortAthenaMutator_SpawningPolicyData.h"
 #include "Dom/JsonObject.h"
 #include "Engine/DataTable.h"
+#include "GameplayTagContainer.h"
 #include "EnvironmentQuery/EnvQuery.h"
 #include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
@@ -49,6 +50,71 @@ static constexpr const wchar_t* PhoebeDeathmatchMutatorClassPath = L"/Game/Athen
 // 0x179BBC0), which RemoveFromAlivePlayers asks the game mode's mutators, ends the match once no player is left with
 // bots in it.
 static constexpr const wchar_t* BotsWinConditionClassPath = L"/Script/FortniteGame.FortAthenaMutator_BotsWinCondition";
+// Epic's Phoebe gameplay modifiers (FortGameplayModifierItemDefinition; Mutators: the mode's bots mutator, then
+// FortAthenaMutator_BotsWinCondition). Epic picked one per playlist through its own ModifierList: 12.21's
+// Playlist_DefaultSolo GameplayMod_Phoebe_DM_Solo (BP_Phoebe_Mutator_DM_Solo: Solo's override table), Playlist_DefaultDuo
+// GameplayMod_Phoebe_DM_Duo, Playlist_DefaultSquad GameplayMod_Phoebe_DM; 12.10 has those three. 12.21 adds Team
+// Rumble's, PhoebeTR/GameplayMod_Phoebe_DM_TR (BP_Phoebe_Mutator_TR, a BP_Phoebe_Mutator_DM child with
+// BP_PhoebeSpawningItemData_TR, whose pawn's controller is BP_PhoebePlayerController_TR with BT_Phoebe_TR), which no 12.21
+// playlist lists yet (Playlist_Respawn_24's ModifierList is RespawnGameplayModifier and ContextTutorial only). No Phoebe
+// table maps modes to modifiers (Phoebe_MutatorData has one SpawnInAir row), so the forced pick follows the playlists
+// Epic gave each to: Team Rumble's tag, else the team size.
+static constexpr const wchar_t* PhoebeTeamRumbleModifierPath = L"/Game/Athena/AI/PhoebeTR/GameplayMod_Phoebe_DM_TR.GameplayMod_Phoebe_DM_TR";
+static constexpr const wchar_t* PhoebeSoloModifierPath = L"/Game/Athena/AI/Phoebe/GameplayMod_Phoebe_DM_Solo.GameplayMod_Phoebe_DM_Solo";
+static constexpr const wchar_t* PhoebeDuoModifierPath = L"/Game/Athena/AI/Phoebe/GameplayMod_Phoebe_DM_Duo.GameplayMod_Phoebe_DM_Duo";
+static constexpr const wchar_t* PhoebeSquadModifierPath = L"/Game/Athena/AI/Phoebe/GameplayMod_Phoebe_DM.GameplayMod_Phoebe_DM";
+// 12.21's Team Rumble playlists (Playlist_Respawn_24: Athena.Playlist.TeamRumble, IsALargeTeamMode, Core).
+static constexpr const wchar_t* TeamRumbleTagName = L"Athena.Playlist.TeamRumble";
+
+// The Phoebe modifier Epic made for the playlist's mode, or null where the build has none of them.
+static UObject* LoadForcedPhoebeModifier(UFortPlaylistAthena* Playlist)
+{
+    TArray<const wchar_t*> Paths;
+    const FName TeamRumbleTag(TeamRumbleTagName, FNAME_Find);
+    UProperty* const TagsProperty = Playlist && TeamRumbleTag != FName() ? Playlist->GetClass()->FindPropertyByName(FName(L"GameplayTagContainer", FNAME_Find)) : nullptr;
+    if (TagsProperty && TagsProperty->ContainerPtrToValuePtr<FGameplayTagContainer>(Playlist)->HasTag(FGameplayTag{ TeamRumbleTag }))
+    {
+        Paths.Add(PhoebeTeamRumbleModifierPath);
+    }
+    const int32_t TeamSize = Playlist && UFortPlaylistAthena::HasMaxTeamSize() ? Playlist->MaxTeamSize : 0;
+    if (TeamSize == 1)
+    {
+        Paths.Add(PhoebeSoloModifierPath);
+    }
+    else if (TeamSize == 2)
+    {
+        Paths.Add(PhoebeDuoModifierPath);
+    }
+    Paths.Add(PhoebeSquadModifierPath);
+    for (const wchar_t* const Path : Paths)
+    {
+        if (UObject* const Modifier = StaticLoadObject(UObject::StaticClass(), nullptr, Path, nullptr, LOAD_NoWarn | LOAD_Quiet))
+        {
+            return Modifier;
+        }
+    }
+    return nullptr;
+}
+
+// The modifier's Mutators (TArray<TSoftClassPtr<AFortAthenaMutator>>), loaded.
+static TArray<UClass*> LoadModifierMutatorClasses(UObject* Modifier)
+{
+    TArray<UClass*> Classes;
+    UProperty* const MutatorsProperty = Modifier ? Modifier->GetClass()->FindPropertyByName(FName(L"Mutators", FNAME_Find)) : nullptr;
+    if (!MutatorsProperty)
+    {
+        return Classes;
+    }
+    for (const FSoftObjectPtr& Mutator : *MutatorsProperty->ContainerPtrToValuePtr<TArray<FSoftObjectPtr>>(Modifier))
+    {
+        const FString Path = Mutator.ObjectID.AssetPathName != FName() ? Mutator.ObjectID.AssetPathName.ToString() : FString();
+        if (UClass* const Class = Path.Len() > 0 ? LoadObject<UClass>(nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet) : nullptr)
+        {
+            Classes.Add(Class);
+        }
+    }
+    return Classes;
+}
 
 static void CheckForBotBrainActivation(AFortGameModeAthena* GameMode)
 {
@@ -244,10 +310,6 @@ AFortAthenaMutator_Bots* AFortAthenaMutator_Bots::SpawnPhoebeMutator(AFortGameMo
     // fill the match up to the playlist's MaxPlayers), so NumBots isn't applied.
     if (UClass* PlaylistMutatorClass = GetPlaylistPhoebeMutatorClass())
     {
-        if (UClass* DeathmatchMutatorClass = LoadObject<UClass>(nullptr, PhoebeDeathmatchMutatorClassPath, nullptr, LOAD_NoWarn | LOAD_Quiet))
-        {
-            PlaylistMutatorClass = DeathmatchMutatorClass;
-        }
         FTransform SpawnTransform;
         SpawnTransform.Rotation.W = 1.0f;
         // Owned by the game state, as a playlist modifier's mutators are (11.00 0x1721C70 spawns them with it as owner):
@@ -255,6 +317,36 @@ AFortAthenaMutator_Bots* AFortAthenaMutator_Bots::SpawnPhoebeMutator(AFortGameMo
         // With none it isn't registered there.
         UWorld* World = GameMode->GetWorld();
         AActor* GameState = World ? reinterpret_cast<AActor*>(World->GetGameState()) : nullptr;
+        AFortGameStateAthena* const AthenaState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GameState));
+        UFortPlaylistAthena* const Playlist = AthenaState && AFortGameStateAthena::HasCurrentPlaylist() ? AthenaState->GetCurrentPlaylist() : nullptr;
+        // The mode's modifier's mutators, as its playlist would place them: its bots mutator, and the others after it.
+        UObject* const Modifier = LoadForcedPhoebeModifier(Playlist);
+        TArray<UClass*> OtherMutatorClasses;
+        bool bModifierBots = false;
+        for (UClass* const Class : LoadModifierMutatorClasses(Modifier))
+        {
+            if (!bModifierBots && Class->IsChildOf(StaticClass()))
+            {
+                PlaylistMutatorClass = Class;
+                bModifierBots = true;
+            }
+            else
+            {
+                OtherMutatorClasses.Add(Class);
+            }
+        }
+        if (!bModifierBots)
+        {
+            if (UClass* DeathmatchMutatorClass = LoadObject<UClass>(nullptr, PhoebeDeathmatchMutatorClassPath, nullptr, LOAD_NoWarn | LOAD_Quiet))
+            {
+                PlaylistMutatorClass = DeathmatchMutatorClass;
+            }
+            OtherMutatorClasses.Reset();
+            if (UClass* const WinConditionClass = FindObject<UClass>(nullptr, BotsWinConditionClassPath))
+            {
+                OtherMutatorClasses.Add(WinConditionClass);
+            }
+        }
         AFortAthenaMutator_Bots* Mutator = Cast<AFortAthenaMutator_Bots>(UGameplayStatics::BeginDeferredActorSpawnFromClass(GameMode, PlaylistMutatorClass, SpawnTransform,
             ESpawnActorCollisionHandlingMethod::AlwaysSpawn, GameState));
         if (!Mutator)
@@ -279,20 +371,37 @@ AFortAthenaMutator_Bots* AFortAthenaMutator_Bots::SpawnPhoebeMutator(AFortGameMo
         // The modifier's win condition with it (CoreV2 #1039): forced without it, on a playlist Epic gave no bots (12.00's
         // Arena, Playlist_ShowdownAlt_*, whose ModifierList is ShowdownAbilityModifier only), no mutator ended the match
         // once the players were out or the bots were.
-        UClass* const WinConditionClass = FindObject<UClass>(nullptr, BotsWinConditionClassPath);
-        if (WinConditionClass && UGameplayStatics::GetAllActorsOfClass(GameMode, WinConditionClass).Num() == 0)
+        // Not on a playlist that respawns its players (CoreV2 #1099): FortAthenaMutator_BotsWinCondition (12.21
+        // 0x...5F0E2150, asked by RemoveFromAlivePlayers) ends the match once no human is left, and on 12.21's
+        // Playlist_Rumble_Op (InfiniteRespawnExceptStorm) the only human's storm death ended it at 33 of 150 with them
+        // placed first. Epic's Team Rumble modifier lists it too, for matches full of humans; a respawn playlist is won by
+        // its own mutators (MutatorControlledGoalScore), so Core's forced bots leave the end to them.
+        UFortPlaylistAthena* const RespawnPlaylist = Playlist && UFortPlaylistAthena::HasRespawnType() ? Playlist : nullptr;
+        const bool bPlaylistRespawns = RespawnPlaylist && RespawnPlaylist->RespawnType != EAthenaRespawnType::GetNone();
+        for (UClass* const OtherClass : OtherMutatorClasses)
         {
-            AActor* const WinCondition = UGameplayStatics::BeginDeferredActorSpawnFromClass(GameMode, WinConditionClass, SpawnTransform, ESpawnActorCollisionHandlingMethod::AlwaysSpawn, GameState);
-            if (WinCondition)
+            const bool bWinCondition = OtherClass->GetName() == FString(L"FortAthenaMutator_BotsWinCondition");
+            if (bWinCondition && bPlaylistRespawns)
             {
-                UGameplayStatics::FinishSpawningActor(WinCondition, SpawnTransform);
+                UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: Core's forced Phoebe leaves out %s: %s respawns its players, its own mutators end the match"), *OtherClass->GetName(),
+                    *Playlist->GetName());
+                continue;
+            }
+            if (UGameplayStatics::GetAllActorsOfClass(GameMode, OtherClass).Num() > 0)
+            {
+                continue;
+            }
+            AActor* const Other = UGameplayStatics::BeginDeferredActorSpawnFromClass(GameMode, OtherClass, SpawnTransform, ESpawnActorCollisionHandlingMethod::AlwaysSpawn, GameState);
+            if (Other)
+            {
+                UGameplayStatics::FinishSpawningActor(Other, SpawnTransform);
                 if (ModeMutators)
                 {
-                    ModeMutators->AddUnique(reinterpret_cast<UObject*>(WinCondition));
+                    ModeMutators->AddUnique(reinterpret_cast<UObject*>(Other));
                 }
             }
-            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: Core's forced Phoebe comes with %s, as GameplayMod_Phoebe_DM's mutators do"),
-                WinCondition ? *WinCondition->GetName() : TEXT("no FortAthenaMutator_BotsWinCondition (it didn't spawn)"));
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: Core's forced Phoebe comes with %s, as %s's mutators do"),
+                Other ? *Other->GetName() : *FString::Printf(L"no %s (it didn't spawn)", *OtherClass->GetName()), Modifier ? *Modifier->GetName() : L"GameplayMod_Phoebe_DM");
         }
         UObject* Manager = GameMode->GetServerBotManager();
         UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: Core's forced %s %s; the game mode's server bot manager is %s, its spawning policy manager %s (%d polic%s)"),

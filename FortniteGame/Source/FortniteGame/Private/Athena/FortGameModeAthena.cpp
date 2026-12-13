@@ -403,6 +403,9 @@ namespace
         // The playlist context tags SetPlaylistContextTags put in the game mode's GameContextTags, which the next
         // playlist's replace.
         TArray<FName> PlaylistContextTagNames;
+        // The game state gave the match's playlist context tags (SetPlaylistContextTags), so AddPlaylistContextTag's
+        // table, the stand-in for builds without them, adds nothing.
+        bool bHasPlaylistContextTags = false;
     };
 }
 
@@ -813,6 +816,16 @@ bool AFortGameModeAthena::AddPlaylistContextTag(FGameplayTagContainer& Tags)
     // playlist ids are MCP's, as the match's CurrentPlaylistId has them. The lobby's event queues EventN send playlists
     // 15, 13, 14, 17, 12, 16, 18, 19 for N = 1..8 (the matchmaking button's switch, 2.4.2 0x20FBC90), and their quests
     // (athenaeventN_playmatches) count Athena.Playlist.Event.N (Core-Backend #190, #195).
+    // From 4.4 the game state works the context out itself (AFortGameStateAthena::GetAthenaPlaylistContextTags, 4.5
+    // 0xA6ADF0, 12.30 0xFFFF80091FEBDAE0: the playlist's GameplayTagContainer plus Athena.Playlist.Solo, .Duo, .Squad (12.x
+    // also .Trios) or .LargeTeam by MaxTeamSize) and passes it with OnCurrentPlaylistLoaded, which SetPlaylistContextTags
+    // puts in GameContextTags. Once it has, this table is not Epic's and adds nothing: on 4.4+ it only ever repeated the
+    // team size tag, or named a bare Athena.Playlist (a parent of that tag) or a Season 3 queue tag whose quests the
+    // backend no longer grants there (50v50 is playlist 50 from 3.5, not 11).
+    if (MatchEventsOf(this).bHasPlaylistContextTags)
+    {
+        return false;
+    }
     const int32_t PlaylistId = CurrentPlaylistId;
     static const wchar_t* const EventNames[] = { L"Athena.Playlist.Event.5", L"Athena.Playlist.Event.2", L"Athena.Playlist.Event.3", L"Athena.Playlist.Event.1",
         L"Athena.Playlist.Event.6", L"Athena.Playlist.Event.4", L"Athena.Playlist.Event.7", L"Athena.Playlist.Event.8" };
@@ -4391,6 +4404,7 @@ void AFortGameModeAthena::SetPlaylistContextTags(const FGameplayTagContainer& Pl
     Kept.AppendTags(PlaylistContextTags);
     Context = Kept;
     Events.PlaylistContextTagNames.Reset();
+    Events.bHasPlaylistContextTags = true;
     FString Names;
     for (const FGameplayTag& Tag : PlaylistContextTags.GameplayTags)
     {

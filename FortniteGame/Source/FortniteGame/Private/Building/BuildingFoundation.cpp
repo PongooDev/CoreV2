@@ -92,6 +92,20 @@ DEFINE_FUNCTION(ABuildingFoundation::execSetDynamicFoundationTransform)
     P_NATIVE_END;
 }
 
+// Whether the plot's PostUpdate streams its level in whatever its enabled state: every dynamic type but the one that starts
+// disabled (6.20's Dynamic_StartDisabled, 8.20's StartDisabled), which PostUpdate streams only once it is on. Unknown names:
+// false, so nothing is changed.
+static bool PostUpdateStreamsWhileDisabled(uint8_t DynamicFoundationType)
+{
+    static Reflection::FEnumInfo DynamicFoundationTypeEnum(TEXT("FortniteGame"), TEXT("EDynamicFoundationType"));
+    uint8_t StartDisabled = DynamicFoundationTypeEnum.FindValue(TEXT("StartDisabled"));
+    if (StartDisabled == Reflection::InvalidEnumValue)
+    {
+        StartDisabled = DynamicFoundationTypeEnum.FindValue(TEXT("Dynamic_StartDisabled"));
+    }
+    return StartDisabled != Reflection::InvalidEnumValue && DynamicFoundationType != StartDisabled;
+}
+
 void ABuildingFoundation::SetDynamicFoundationEnabled(bool bEnabled)
 {
 #if WITH_SERVER_CODE
@@ -144,6 +158,24 @@ void ABuildingFoundation::SetDynamicFoundationEnabled(bool bEnabled)
     {
         SelectAndSetupMyBuildingLevel(nullptr);
     }
+    // Turned off before its PostUpdate, a plot that doesn't start disabled must not stream its level then. 12.30's PostUpdate
+    // (slot 0x104, 0x1B191D0) streams a StartEnabled_Stationary plot (and a StartEnabled_Dynamic one once bTransformSet is set)
+    // whatever its FoundationEnabledState; only StartDisabled waits for Enabled. Epic's servers ran one match each, so the
+    // calendar's swap (BP_CalendarDynamicPOISelect) came once the world was up, after PostUpdate. Core's server loads the map
+    // again after a match with the calendar already cached, and the swap comes at BeginPlay, ~20 s before the world manager
+    // PostUpdates the plots: the Yacht (LF_Athena_POI_15x31_2) was turned off, then streamed Apollo_POI_Yacht_001 and its
+    // Apollo_POI_Yacht_Security anyway, on the server only (clients follow the replicated state), under Deadpool's yacht
+    // (LF_Athena_POI_15x35, Apollo_POI_Yacht_002). Players stood on collision the server had and they didn't (corrected 31 u
+    // up, floating in the vault) and the server's sentries, cameras and disguise booths were the other yacht's (CoreV2 #1116).
+    // So the plot is marked as PostUpdated without a level, as PostUpdate leaves a plot it doesn't stream: its only other
+    // work is ABuildingSMActor::PostUpdate, empty on 12.30 (0x1B56C50, a verbose log). Turned on again, bStreamIn above
+    // streams it.
+    const bool bKeptOut = !bEnabled && Natives::ABuildingFoundation_bPostUpdateCalled >= 0 && !bPostUpdateCalled && !bConditionalFoundation && !LevelStreamInfo
+        && PostUpdateStreamsWhileDisabled(DynamicFoundationType);
+    if (bKeptOut)
+    {
+        bPostUpdateCalled = true;
+    }
     // The server's own level follows too. OnRep_FoundationEnabled(true) only shows the plot's LOD actors and registers the
     // plot with each client's streaming, and its false branch (0xD65660, then the world's foundation streaming) only
     // hides them and unregisters it: a client streams the level out itself, the server kept it. Checked on 6.21 with
@@ -192,7 +224,8 @@ void ABuildingFoundation::SetDynamicFoundationEnabled(bool bEnabled)
     }
     UE_LOG(LogFortBuilding, Log, TEXT("SetDynamicFoundationEnabled: %s is %s%s"), *GetName(), bEnabled ? TEXT("on") : TEXT("off"),
         bStreamIn ? (LevelStreamInfo ? TEXT(", its level streaming in") : TEXT(", its level not streamed (no level picked)"))
-        : bStreamFollows ? (bEnabled ? TEXT(", its level streaming in again") : TEXT(", its level streaming out")) : TEXT(""));
+        : bStreamFollows ? (bEnabled ? TEXT(", its level streaming in again") : TEXT(", its level streaming out"))
+        : bKeptOut ? TEXT(", before its PostUpdate: its level isn't streamed") : TEXT(""));
 #endif
 }
 

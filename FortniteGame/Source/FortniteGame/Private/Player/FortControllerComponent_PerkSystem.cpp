@@ -600,6 +600,23 @@ static TArray<uintptr_t> StubCalls(uintptr_t Function)
     return Sites;
 }
 
+// Whether one of the few instructions ahead of the call at Site moves a register into edx (`mov edx, r32`, 8B D0+r or
+// 89 C2+(r<<3), with or without a REX prefix): the call's second argument is set right there.
+static bool LoadsEdxBefore(uintptr_t Site)
+{
+    const uint8_t* const Bytes = reinterpret_cast<const uint8_t*>(Site);
+    for (int32_t Back = 2; Back <= 8; ++Back)
+    {
+        const uint8_t Opcode = Bytes[-Back];
+        const uint8_t ModRM = Bytes[-Back + 1];
+        if ((Opcode == 0x8B && (ModRM & 0xF8) == 0xD0) || (Opcode == 0x89 && (ModRM & 0xC7) == 0xC2))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 static uintptr_t FunctionWithString(const wchar_t* Text, uintptr_t* OutReference = nullptr)
 {
     for (const uintptr_t Reference : Finder::StringRefs(Text))
@@ -680,7 +697,22 @@ void UFortControllerComponent_PerkSystem::HookCallSites()
             AfterAlive.Add(Site);
         }
     }
-    Redirect(L"UFortControllerComponent_PerkSystem::SelectPerk", SelectStubs.Num() > 0 && SelectStubs[0] < AliveLog ? SelectStubs[0] : 0, &SelectPerkHK);
+    // SelectPerk is the stub before the alive check that is passed the index in edx. 12.30 (0x1A5E210) added two stubs
+    // ahead of it that take only the component (the "Perk selected after the end of the game" branch 0x1A5E299 and the
+    // TimeoutError case 0x1A5E40D), so the first stub is no longer SelectPerk there (0x1A5E5AB, `mov edx, esi`).
+    uintptr_t SelectSite = 0;
+    for (const uintptr_t Site : SelectStubs)
+    {
+        if (Site < AliveLog && LoadsEdxBefore(Site))
+        {
+            SelectSite = Site;
+        }
+    }
+    if (!SelectSite && SelectStubs.Num() > 0 && SelectStubs[0] < AliveLog)
+    {
+        SelectSite = SelectStubs[0];
+    }
+    Redirect(L"UFortControllerComponent_PerkSystem::SelectPerk", SelectSite, &SelectPerkHK);
     Redirect(L"UFortControllerComponent_PerkSystem::GrantAbilitiesFromSpyTech", AfterAlive.Num() >= 2 ? AfterAlive[0] : 0, &GrantAbilitiesFromSpyTechHK);
     Redirect(L"UFortControllerComponent_PerkSystem::ConsumePerkUnlock", AfterAlive.Num() >= 2 ? AfterAlive[1] : 0, &ConsumePerkUnlockHK);
 

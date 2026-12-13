@@ -655,7 +655,7 @@ uint32_t AFortPickup::GetPickupSourceTypeFlags() const
 }
 
 AFortPickup* AFortPickup::CreatePickup(UWorld* World, const FFortItemEntry& ItemEntry, const FVector* SpawnLocation, const FRotator* SpawnRotation, AFortPlayerController* OptionalOwner, UClass* OverrideClass,
-    int32_t InPickupSourceTypeFlags, uint8_t InPickupSpawnSource, bool bOnlyRelevantToOwner)
+    int32_t InPickupSourceTypeFlags, uint8_t InPickupSpawnSource, bool bOnlyRelevantToOwner, AActor* InSpawnOwner)
 {
     if (!Natives::AFortPickup_CreatePickup && !Finder::ResolvePickupLive())
     {
@@ -671,6 +671,7 @@ AFortPickup* AFortPickup::CreatePickup(UWorld* World, const FFortItemEntry& Item
         PickupData.SpawnRotation = SpawnRotation;
         PickupData.PlayerController = OptionalOwner;
         PickupData.OverrideClass = OverrideClass;
+        PickupData.SpawnOwner = InSpawnOwner;
         PickupData.bOnlyRelevantToOwner = bOnlyRelevantToOwner;
         // Other, the build's (15 on 4.1, 0 by 6.00, where 15 is Player | Destruction | Container | AI), unless the caller
         // says where the pickup came from.

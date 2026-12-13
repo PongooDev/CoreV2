@@ -195,8 +195,12 @@ public:
     static void CombineItemEntries(TStructArray<FFortItemEntry>& Entries, AFortInventory* Inventory);
     // 4.1 on, the pickup is marked with InPickupSourceTypeFlags (EFortPickupSourceTypeFlag bits; -1 for the build's
     // Other) and, from 7.20, InPickupSpawnSource (EFortPickupSpawnSource, Unset 0): the FFortCreatePickupData fields.
+    // InSpawnOwner (4.1 on, FFortCreatePickupData::SpawnOwner) is the actor that spawns it: CreateFromData raises a
+    // pickup spawned between the owner's root and the pickup capsule's half height over it to that height, and makes
+    // the owner the pickup's Owner unless OptionalOwner takes it (12.30: whenever given; 4.1: with bOnlyRelevantToOwner).
+    // Builds before 4.1 ignore it.
     static AFortPickup* CreatePickup(UWorld* World, const FFortItemEntry& ItemEntry, const FVector* SpawnLocation = nullptr, const FRotator* SpawnRotation = nullptr, AFortPlayerController* OptionalOwner = nullptr, UClass* OverrideClass = nullptr,
-        int32_t InPickupSourceTypeFlags = -1, uint8_t InPickupSpawnSource = 0, bool bOnlyRelevantToOwner = false);
+        int32_t InPickupSourceTypeFlags = -1, uint8_t InPickupSpawnSource = 0, bool bOnlyRelevantToOwner = false, AActor* InSpawnOwner = nullptr);
     // bToss false (1.8 on) puts the pickup at FinalLocation instead of tossing it there; before 1.8 a toss always flies.
     // InPickupSourceTypeFlags (6.22 on: EFortPickupSourceTypeFlag bits, or'd into PickupSourceTypeFlags) is 0, Other.
     void TossPickup(const FVector& FinalLocation, AFortPawn* ItemOwner, int32_t OverrideMaxStackCount, bool bToss = true, uint8_t InPickupSourceTypeFlags = 0);

@@ -406,6 +406,9 @@ namespace
         // OnFloorLootLevelHidden.
         FWeakObjectPtr StreamedLevel;
         bool bInStreamedLevel = false;
+        // The floor loot container, the pickups' spawn owner while it stands (bDestroyContainerOnSearch takes it away
+        // after its first roll, so a roll again spawns without one).
+        FWeakObjectPtr Container;
         TArray<FWeakObjectPtr> Pickups;
     };
 }
@@ -488,7 +491,8 @@ static void SpawnFloorLootAt(int32_t SpotIndex, UWorld* World, int32_t WorldLeve
         FVector SpawnLocation;
         FVector FinalLocation;
         GetFloorLootLocations(Spot, Index, LootDrops.Num(), SpawnLocation, FinalLocation);
-        if (AFortPickup* Pickup = AFortPickup::CreatePickup(World, Entry, &SpawnLocation, &SpawnRotation))
+        AActor* const SpawnOwner = static_cast<AActor*>(Spot.Container.Get());
+        if (AFortPickup* Pickup = AFortPickup::CreatePickup(World, Entry, &SpawnLocation, &SpawnRotation, nullptr, nullptr, -1, 0, false, SpawnOwner && !SpawnOwner->IsPendingKill() ? SpawnOwner : nullptr))
         {
             Pickup->TossPickup(FinalLocation, nullptr, 0);
             SpawnedPickups.Emplace(Pickup);
@@ -616,6 +620,7 @@ void ABuildingContainer::SpawnFloorLoot()
     const FTransform ContainerTransform = GetTransform();
     FFloorLootSpot Spot;
     Spot.World = World;
+    Spot.Container = this;
     Spot.Base = ContainerTransform.GetLocation();
     Spot.Forward = GetAthenaTossForward();
     Spot.Height = FMath::Max(ContainerTransform.TransformPosition(LootSpawnLocation).Z - Spot.Base.Z, 30.0f);
@@ -1120,7 +1125,7 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
             {
                 Entry->LoadFullClip();
             }
-            if (AFortPickup* Pickup = AFortPickup::CreatePickup(World, *Entry, &SpawnLocation, &SpawnRotation, nullptr, nullptr, PickupSourceTypeFlags, InPickupSpawnSource))
+            if (AFortPickup* Pickup = AFortPickup::CreatePickup(World, *Entry, &SpawnLocation, &SpawnRotation, nullptr, nullptr, PickupSourceTypeFlags, InPickupSpawnSource, false, this))
             {
                 if (Looter)
                 {
@@ -1167,7 +1172,10 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
                     // from 11.00 the pickup SpawnWeaponAmmo tosses from the container after the weapon.
                     Entry.LoadFullClip();
                 }
-                if (AFortPickup* Pickup = AFortPickup::CreatePickup(World, Entry, &SpawnLocation, &SpawnRotation, nullptr, nullptr, PickupSourceTypeFlags, InPickupSpawnSource))
+                // The container is the pickup's spawn owner, as in the game's own container spawns (12.30's
+                // ABuildingCustomizableSpawnContainer::SpawnLoot 0xFFFF8009200EE570 passes itself to CreateFromData);
+                // this SpawnLoot is compiled out, so that's Epic's likely call here too.
+                if (AFortPickup* Pickup = AFortPickup::CreatePickup(World, Entry, &SpawnLocation, &SpawnRotation, nullptr, nullptr, PickupSourceTypeFlags, InPickupSpawnSource, false, this))
                 {
                     if (bToss && bAthena && UFortKismetLibrary::HasTossPickupFromContainer() && Member_LootTossDirection_Athena.IsAvailable() && Member_LootTossSpeed_Athena.IsAvailable()
                         && Member_LootTossConeHalfAngle_Athena.IsAvailable())

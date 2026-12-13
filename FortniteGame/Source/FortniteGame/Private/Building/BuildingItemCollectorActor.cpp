@@ -328,7 +328,8 @@ void ABuildingItemCollectorActor::GrantOutput(AFortPlayerController* PlayerContr
     const FRotator SpawnRotation(0.0f, 0.0f, 0.0f);
     for (FFortItemEntry* Entry : Entries)
     {
-        AFortPickup* Pickup = AFortPickup::CreatePickup(World, *Entry, &SpawnLocation, &SpawnRotation);
+        // The machine is the pickup's spawn owner, as in 12.30's Battle Lab vending spawn (0xFFFF8009200EB690).
+        AFortPickup* Pickup = AFortPickup::CreatePickup(World, *Entry, &SpawnLocation, &SpawnRotation, nullptr, nullptr, -1, 0, false, this);
         if (!Pickup)
         {
             continue;

@@ -2104,3 +2104,70 @@ void UFortLevelSaveComponent::UnloadPlotForUser()
     reinterpret_cast<AActor*>(Volume)->ForceNetUpdate();
 #endif
 }
+
+void UFortPlaysetItemDefinition::LoadPlaysetProps() const
+{
+    const TArray<TAssetPtr<UObject>>& Props = AssociatedPlaysetProps;
+    for (int32_t Index = 0; Index < Props.Num(); ++Index)
+    {
+        SoftElementAt(Props, Index).LoadSynchronous();
+    }
+}
+
+// The playset's ILevelSaveRecordProvider vtable slot 3 (21.40 order), which the volume's level save component calls as
+// it takes the record for a prefab or gallery it spawned (12.30 0x1FB3C20, ULevelSaveBaseComponent vtable slot 128). For
+// a bUsePlaysetProps playset the build's body (12.30 0x1BCBED0) builds the record with
+// ULevelSaveRecordCollection::CreateLevelSaveRecord (0x1F8BAF0), which only finds its props' records
+// ("PPID_X:PlaysetPropActorSaveRecord") through FSoftObjectPath::ResolveObject (0x2DD3650), never a load. Nothing on the
+// server loads the props: the build has no UFortPlaysetItemDefinition::LoadPlaysetProps (21.40 has it, and lambdas in
+// its ProvideLevelSaveRecord), so the volume spawned empty (#1123). Best guess at Epic's place: the props loaded here,
+// then the build's own body. The load is synchronous, so no GC runs before the records are read.
+static ULevelSaveRecord* (*ProvideLevelSaveRecordOriginal)(void*, UObject*) = nullptr;
+static int32_t LevelSaveRecordProviderOffset = 0;
+
+ULevelSaveRecord* UFortPlaysetItemDefinition::ProvideLevelSaveRecordHK(void* LevelSaveRecordProvider, UObject* Outer)
+{
+    const UFortPlaysetItemDefinition* const Playset = reinterpret_cast<const UFortPlaysetItemDefinition*>(static_cast<uint8_t*>(LevelSaveRecordProvider) - LevelSaveRecordProviderOffset);
+    if (Playset->bUsePlaysetProps)
+    {
+        Playset->LoadPlaysetProps();
+    }
+    return ProvideLevelSaveRecordOriginal(LevelSaveRecordProvider, Outer);
+}
+
+void UFortPlaysetItemDefinition::HookVTables()
+{
+#if WITH_SERVER_CODE
+    UClass* const Class = StaticClass();
+    if (!Class || !Member_bUsePlaysetProps.IsAvailable() || !Member_AssociatedPlaysetProps.IsAvailable() || !Class->GetSuperClass())
+    {
+        return;
+    }
+    // ILevelSaveRecordProvider is the playset's first interface, right after UFortAccountItemDefinition's members (12.30
+    // +0x388, vtable 0x5DA4CE0). Its slot 0 is the destructor's this-adjusting thunk (sub rcx, <offset>; jmp).
+    UObject* const Default = Class->GetDefaultObject(false);
+    const int32_t Offset = (Class->GetSuperClass()->GetPropertiesSize() + 7) & ~7;
+    void** const* VTableAddress = Default ? reinterpret_cast<void** const*>(reinterpret_cast<uint8_t*>(Default) + Offset) : nullptr;
+    void** const VTable = VTableAddress && Finder::IsReadable(VTableAddress, sizeof(void*)) ? *VTableAddress : nullptr;
+    const auto IsCode = [](const void* Address)
+    {
+        return reinterpret_cast<uintptr_t>(Address) >= Finder::TextBegin() && reinterpret_cast<uintptr_t>(Address) < Finder::TextEnd();
+    };
+    bool bShape = VTable && Finder::IsReadable(VTable, 4 * sizeof(void*));
+    for (int32_t Index = 0; bShape && Index < 4; ++Index)
+    {
+        bShape = IsCode(VTable[Index]);
+    }
+    const uint8_t* const Destructor = bShape ? static_cast<const uint8_t*>(VTable[0]) : nullptr;
+    if (!Destructor || Destructor[0] != 0x48 || Destructor[1] != 0x81 || Destructor[2] != 0xE9 || *reinterpret_cast<const int32_t*>(Destructor + 3) != Offset)
+    {
+        UE_LOG(LogFortLevelSaveComponent, Error, TEXT("Finder: UFortPlaysetItemDefinition's ILevelSaveRecordProvider vtable not found at +0x%X, so prop prefabs and galleries spawn empty"), Offset);
+        return;
+    }
+    LevelSaveRecordProviderOffset = Offset;
+    Hooks::SwapVTable(L"UFortPlaysetItemDefinition::ProvideLevelSaveRecord", VTable, 3, reinterpret_cast<void*>(&ProvideLevelSaveRecordHK),
+        reinterpret_cast<void**>(&ProvideLevelSaveRecordOriginal));
+    UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Finder: UFortPlaysetItemDefinition::ProvideLevelSaveRecord (ILevelSaveRecordProvider +0x%X, vtable +0x%llX, game's +0x%llX) loads the playset's props first"),
+        Offset, reinterpret_cast<uintptr_t>(VTable) - Finder::ImageBase(), reinterpret_cast<uintptr_t>(ProvideLevelSaveRecordOriginal) - Finder::ImageBase());
+#endif
+}

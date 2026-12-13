@@ -706,6 +706,8 @@ static void InstallHooks()
             // 12.00+ Creative (#1056): the island's budget takes the actors put on it (after HookCreativeVTables, whose
             // move tool finder finds CanAddActors).
             UFortVolumeObjectTrackingComponent::HookNatives();
+            // Prop prefabs and galleries (bUsePlaysetProps, #1123): their props loaded as the volume takes the record.
+            UFortPlaysetItemDefinition::HookVTables();
             // 7.30's island edit permissions: the players on the island told of a change (the Creative phone).
             UFortLevelSaveComponent::HookPermissions();
             AFortMinigame::HookNatives();

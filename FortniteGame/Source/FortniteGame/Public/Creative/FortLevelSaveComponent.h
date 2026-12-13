@@ -184,7 +184,19 @@ class UFortPlaysetItemDefinition : public UObject
 
 public:
     DefineUProperty(ULevelSaveRecord*, LevelSaveRecord)
+    // A prop playset (11.x on: a gallery, a prefab such as 12.30's PID_019_PG_Farmstead_S_Shack_a) has no LevelSaveRecord:
+    // its record is made from its props' (the UFortPlaysetPropItemDefinitions it lists in AssociatedPlaysetProps).
+    DefineBitfieldUProperty(bUsePlaysetProps)
+    DefineUProperty(TArray<TAssetPtr<UObject>>, AssociatedPlaysetProps)
     ULevelSaveRecord* GetLevelSaveRecord() const { return Member_LevelSaveRecord.IsAvailable() ? LevelSaveRecord : nullptr; }
+
+    // Loads the props in AssociatedPlaysetProps (21.40 PDB name), so their records can be found by path.
+    void LoadPlaysetProps() const;
+    // ILevelSaveRecordProvider::ProvideLevelSaveRecord with the props loaded first (see the .cpp).
+    static void HookVTables();
+
+private:
+    static ULevelSaveRecord* ProvideLevelSaveRecordHK(void* LevelSaveRecordProvider, UObject* Outer);
 };
 
 // A volume's record of its actors (from 6.20): it keeps the record, saves it on a timer (TimeBetweenSaves) and applies

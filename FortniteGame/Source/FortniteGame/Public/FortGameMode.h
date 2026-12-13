@@ -86,8 +86,9 @@ public:
     // The playlists: the game mode's PlaylistManager, from 9.00 the world's game instance's (9.00 0x1375970:
     // GetWorld()->OwningGameInstance +0x800). Null without one.
     UFortPlaylistManager* GetPlaylistManager() const;
-    // The server's share of the playlists that run on a map of their own (10.40's The Combine: Athena_Crucible): a server
-    // on such a map serves only its playlists, any other server excludes them.
+    // The server's share of the playlists that run on a map of their own (10.40's The Combine: Athena_Crucible; 12.00's
+    // Creative: Creative_NoApollo_Terrain): a server on such a map serves only its playlists, any other server excludes
+    // The Combine.
     void SetPlaylistsToServe();
 
     TSubclassOf<AGameSession> GetGameSessionClass() const;

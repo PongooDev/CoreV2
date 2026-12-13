@@ -56,15 +56,25 @@ namespace
     {
         const wchar_t* PlaylistName;
         const wchar_t* MapPackage;
+        // Whether servers on other maps exclude the playlist, as Epic's other pools did.
+        bool bExcludedElsewhere;
     };
 }
 
 // Playlists whose map isn't the server's default one. Epic ran them on server pools started on that map with
 // PlaylistsToServe set, the other pools excluding them: server settings, not in the build (no playlist field, asset or
 // ini names the map). The Combine's map has the course and its player starts (FortPlayerStart*).
+// Creative (CoreV2 #1109): from 12.00 (CL-11556442) the paks have Creative_NoApollo_Terrain (11.31 has none), Creative's
+// persistent map without the Battle Royale island; 12.00's DefaultGame.ini cooks it as a Map primary asset, and nothing
+// else in the build names it (12.30 CL-12624643: no string in the exe, Playlist_PlaygroundV2 has only AdditionalLevels).
+// The hub its AdditionalLevels stream sits at the world's centre on 12.30 (CreativeHub_S11_01_Creative_Spawns'
+// FortPlayerStartCreative_01 at 6276, 2466), which on Apollo_Terrain is the middle of the island. Battle Royale servers
+// keep taking Creative parties, as they did before Creative servers ran here (Core-Backend sends a playlist's tickets
+// to a server serving it first); a server started on that map takes only Creative.
 static constexpr FPlaylistMap PlaylistMaps[] =
 {
-    { L"Playlist_Crucible_Solo", L"/Game/Athena/Maps/Crucible/Athena_Crucible" },
+    { L"Playlist_Crucible_Solo", L"/Game/Athena/Maps/Crucible/Athena_Crucible", true },
+    { L"Playlist_PlaygroundV2", L"/Game/Creative/Maps/Creative_NoApollo_Terrain", false },
 };
 
 void AFortGameMode::SetPlaylistsToServe()
@@ -86,6 +96,10 @@ void AFortGameMode::SetPlaylistsToServe()
         for (const FPlaylistMap& Entry : PlaylistMaps)
         {
             const bool bOnItsMap = MapPackage.Len() > 0 && _wcsicmp(*MapPackage, Entry.MapPackage) == 0;
+            if (!bOnItsMap && !Entry.bExcludedElsewhere)
+            {
+                continue;
+            }
             const FString Switch = FString::Printf(L"%s=%s", bOnItsMap ? L"ServesPlaylists" : L"ExcludesPlaylists", Entry.PlaylistName);
             FCommandLine::AddSwitch(*Switch);
         }
@@ -101,6 +115,10 @@ void AFortGameMode::SetPlaylistsToServe()
     for (const FPlaylistMap& Entry : PlaylistMaps)
     {
         const bool bOnItsMap = MapPackage.Len() > 0 && _wcsicmp(*MapPackage, Entry.MapPackage) == 0;
+        if (!bOnItsMap && !Entry.bExcludedElsewhere)
+        {
+            continue;
+        }
         TArray<FString>& List = bOnItsMap ? GetMember_PlaylistsToServe() : GetMember_PlaylistsToExclude();
         bool bListed = false;
         for (int32_t Index = 0; Index < List.Num() && !bListed; ++Index)

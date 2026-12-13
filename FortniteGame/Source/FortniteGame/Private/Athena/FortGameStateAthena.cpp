@@ -109,6 +109,18 @@ UFortPlaylistAthena* AFortGameStateAthena::GetCurrentPlaylist() const
     return nullptr;
 }
 
+bool AFortGameStateAthena::IsBattleLabModePlaylist() const
+{
+    if (UFunction* const Function = FindStaticFunction_IsBattleLabModePlaylist())
+    {
+        Reflection::FParams Params(Function, true);
+        return Params.Call(const_cast<AFortGameStateAthena*>(this)) && Params.Take<bool>(L"ReturnValue");
+    }
+    const UFortPlaylistAthena* const Playlist = HasCurrentPlaylist() ? GetCurrentPlaylist() : nullptr;
+    const FName BattleLabTag(L"Athena.BattleLab", FNAME_Find);
+    return Playlist && !BattleLabTag.IsNone() && Playlist->GameplayTagContainer.HasTag(FGameplayTag{ BattleLabTag });
+}
+
 bool AFortGameStateAthena::SetCurrentPlaylist(UFortPlaylistAthena* Playlist)
 {
 #if WITH_SERVER_CODE

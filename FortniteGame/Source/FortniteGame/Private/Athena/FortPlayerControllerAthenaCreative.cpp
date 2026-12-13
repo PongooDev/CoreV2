@@ -1743,11 +1743,17 @@ void AFortPlayerControllerAthena::HandlePermissions(AFortVolume* Volume)
     UFortLevelSaveComponent* Component = Volume ? UFortLevelSaveComponent::GetForVolume(reinterpret_cast<AActor*>(Volume)) : nullptr;
     const FUniqueNetIdRepl* UserId = UniqueIdOf(this);
     const bool bReadOnly = Volume && static_cast<uint8_t>(Volume->VolumeState) == 1;
-    const bool bMayEdit = Component && !bReadOnly && UserId && Component->DoesPlayerHavePermissionToEdit(*UserId);
+    // Battle Lab (bEnableCreativeMode, its island a BP_FortVolume_BattleLab with a level save) gives no Creative tools:
+    // its owner has the Battle Lab device picker (UFortControllerComponent_BattleLabDeviceManager), and the build's own
+    // IsAllowedToFly (12.30 0x22ED330) asks for a Creative playlist that isn't Battle Lab before the island's edit
+    // permission. Best guess that Epic's server half gated creative mode the same way (it is compiled out, CoreV2 #1107).
+    AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GetWorld() ? GetWorld()->GetGameState() : nullptr));
+    const bool bBattleLab = GameState && GameState->IsBattleLabModePlaylist();
+    const bool bMayEdit = !bBattleLab && Component && !bReadOnly && UserId && Component->DoesPlayerHavePermissionToEdit(*UserId);
     if (bMayEdit != IsCreativeModeEnabledOnServer())
     {
         UE_LOG(LogFortCreative, Log, TEXT("Creative: %s %s (HandlePermissions, %s)"), *PlayerNameOf(this), bMayEdit ? L"may edit here: creative mode on" : L"may not edit here: creative mode off",
-            Volume ? *FString::Printf(L"the island %s%s", *Volume->GetName(), bReadOnly ? L", read-only" : L"") : L"no island");
+            Volume ? *FString::Printf(L"the island %s%s%s", *Volume->GetName(), bReadOnly ? L", read-only" : L"", bBattleLab ? L", Battle Lab" : L"") : L"no island");
     }
     SetIsCreativeModeEnabled(bMayEdit);
 #endif

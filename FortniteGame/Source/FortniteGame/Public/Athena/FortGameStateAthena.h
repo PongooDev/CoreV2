@@ -250,6 +250,11 @@ public:
     // The match's playlist: CurrentPlaylistData, or CurrentPlaylistInfo's (its OverridePlaylist, else its BasePlaylist,
     // as the game reads it everywhere). Null while the game state has none, and on a build before 3.5.
     UFortPlaylistAthena* GetCurrentPlaylist() const;
+    // The game's own where the build reflects it (12.21, 12.30: 12.30's body 0x18F9DB0 looks for the playlist's
+    // Athena.BattleLab tag, in its GameplayTagContainer's tags then their parents); the same tag lookup on builds without
+    // the UFunction (12.00 and 12.10 have Battle Lab).
+    DefineUFunction(IsBattleLabModePlaylist)
+    bool IsBattleLabModePlaylist() const;
     // Makes Playlist the game state's, where the build keeps it. 3.5 to 6.00: CurrentPlaylistData, which replicates as
     // the pointer it is. From 6.01: CurrentPlaylistInfo's BasePlaylist, which FPlaylistPropertyArray::NetDeltaSerialize
     // (6.01 0xEF6450) sends to a connection whose last state has another PlaylistReplicationKey (every new connection

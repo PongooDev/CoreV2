@@ -171,7 +171,8 @@ void ABuildingFoundation::SetDynamicFoundationEnabled(bool bEnabled)
     // work is the Super call, the stripped ABuildingSMActor::PostUpdate (12.30 0x1B56C50, 12.21 0x1B08810, 11.00 0x15039D0,
     // 9.41 0x1313240: a verbose log) that Core restores, which only picks a destruction loot mesh set no plot has. Turned on
     // again, bStreamIn above streams it.
-    // Only where PostUpdate returns once the bit is set (9.41 on). 6.21's (0xD733D0) and 9.00's (0x1182100) don't test it:
+    // Only where PostUpdate returns once the bit is set (9.30 0x12B3920 on; 9.30's TOB01 select turns the Pressure Plant
+    // crater, LF_Athena_POI_15x23, StartEnabled_Stationary, off the same way). 6.21's (0xD733D0) and 9.00's (0x1182100) don't test it:
     // they stream the plot anyway and set the bit after, so a mark there keeps nothing out, and a plot turned on again
     // before PostUpdate would be streamed twice (bStreamIn, then SelectAndSetupMyBuildingLevel, which doesn't check
     // LevelStreamInfo: 6.21 0xD75EA0).

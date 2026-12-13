@@ -1743,7 +1743,7 @@ namespace Natives
     inline uint32_t ABuildingFoundation_bTransformSetMask = 0;
     inline ptrdiff_t ABuildingFoundation_bPostUpdateCalled = -1;
     inline uint32_t ABuildingFoundation_bPostUpdateCalledMask = 0;
-    // From 9.41: ABuildingFoundation::PostUpdate returns at once when bPostUpdateCalled is already set.
+    // From 9.30 (not 9.00): ABuildingFoundation::PostUpdate returns at once when bPostUpdateCalled is already set.
     inline bool ABuildingFoundation_bPostUpdateReturnsIfCalled = false;
 
     // From 6.20 (the Playground's leaderboards), off UFortPlaysetItemDefinition::SpawnOrGetMinigameScoreRegistry's native

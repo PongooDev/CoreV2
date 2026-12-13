@@ -28766,7 +28766,7 @@ bool Finder::ResolveBuildingFoundationLive(void** FoundationVTable, ptrdiff_t Dy
     Natives::ABuildingFoundation_bPostUpdateCalled = PostUpdateCalledByte & ~ptrdiff_t(3);
     Natives::ABuildingFoundation_bPostUpdateCalledMask = static_cast<uint32_t>(PostUpdateCalledBit) << (8 * (PostUpdateCalledByte & 3));
     Natives::ABuildingFoundation_SelectAndSetupMyBuildingLevel = reinterpret_cast<decltype(Natives::ABuildingFoundation_SelectAndSetupMyBuildingLevel)>(Select);
-    // From 9.41 (CL-7609292 0x12DFAA0; 11.00 0x14D97B0, 12.21 0x1ACBB80) PostUpdate first returns if bPostUpdateCalled is
+    // From 9.30 (CL-7095426 0x12B3920; 9.41 0x12DFAA0, 11.00 0x14D97B0, 12.21 0x1ACBB80) PostUpdate first returns if bPostUpdateCalled is
     // already set (test byte ptr [rcx+0B31h], 4 ahead of the Super call); 6.21 (0xD733D0) and 9.00 (0x1182100) don't test it.
     const uintptr_t SuperCall = FindRawCall(PostUpdate, End);
     for (uintptr_t At = PostUpdate; SuperCall && At + 7 <= SuperCall && !Natives::ABuildingFoundation_bPostUpdateReturnsIfCalled; ++At)

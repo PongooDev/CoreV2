@@ -29922,7 +29922,7 @@ bool Finder::ResolveCreativeMoveToolLive(const FCreativeMoveToolAnchors& Anchors
 // SavedDirectlySupportedStatus and registers the piece with the structural grid again). 12.21 (CL-12353830) 0x1AED640:
 // the first of WorldOverlapCheck's two timer setters (ABuildingActor vtable, 0x1AB9970), whose lea rax, [0x1B0C2B0] is
 // the retest, the function reading SavedDirectlySupportedStatus (+0x6B6).
-bool Finder::ResolveDelayedRetestSupportedByWorldLive(void** BuildingActorVTable, int32_t Slots, ptrdiff_t SavedSupportOffset)
+bool Finder::ResolveDelayedRetestSupportedByWorldLive(void** BuildingActorVTable, int32_t Slots, ptrdiff_t SavedSupportOffset, bool* bOutRetestsDirectly)
 {
     if (Natives::ABuildingSMActor_DelayedRetestSupportedByWorld)
     {
@@ -29942,6 +29942,10 @@ bool Finder::ResolveDelayedRetestSupportedByWorldLive(void** BuildingActorVTable
         }
         return uintptr_t{ 0 };
     };
+    // 9.00 (CL-6337466) has no delayed retest: WorldOverlapCheck calls the retest directly (0x1132920 calls 0x11B2F00,
+    // which clears SavedDirectlySupportedStatus +0x65E and re-registers the piece with the structural grid).
+    uintptr_t DirectRetest = 0;
+    int32_t DirectRetestSlot = -1;
     for (int32_t Slot = 0; BuildingActorVTable && SupportOffset > 0x7F && Slot < Slots && !Natives::ABuildingSMActor_DelayedRetestSupportedByWorld; ++Slot)
     {
         const uintptr_t Function = reinterpret_cast<uintptr_t>(BuildingActorVTable[Slot]);
@@ -29950,9 +29954,18 @@ bool Finder::ResolveDelayedRetestSupportedByWorldLive(void** BuildingActorVTable
             continue;
         }
         const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = Finder::DecodedDirectCalls(Function);
-        for (size_t Index = 0; Index + 1 < Calls.size(); ++Index)
+        for (size_t Index = 0; Index < Calls.size(); ++Index)
         {
             const uintptr_t Setter = Calls[Index].second;
+            if (!DirectRetest && IsInText(Setter) && Finder::FunctionStart(Setter) == Setter && Finder::ReadsMemberAt(Setter, SupportOffset))
+            {
+                DirectRetest = Setter;
+                DirectRetestSlot = Slot;
+            }
+            if (Index + 1 >= Calls.size())
+            {
+                break;
+            }
             const uintptr_t Retest = Calls[Index + 1].second != Setter && Finder::FunctionEnd(Setter) ? TimerCallback(Setter) : 0;
             if (Retest)
             {
@@ -29963,7 +29976,17 @@ bool Finder::ResolveDelayedRetestSupportedByWorldLive(void** BuildingActorVTable
             }
         }
     }
-    if (!Natives::ABuildingSMActor_DelayedRetestSupportedByWorld)
+    const bool bRetestsDirectly = !Natives::ABuildingSMActor_DelayedRetestSupportedByWorld && DirectRetest != 0;
+    if (bOutRetestsDirectly)
+    {
+        *bOutRetestsDirectly = bRetestsDirectly;
+    }
+    if (bRetestsDirectly)
+    {
+        Log::Info(L"Finder: ABuildingSMActor::DelayedRetestSupportedByWorld isn't in this build: ABuildingActor slot 0x{:X} retests directly (0x{:X}, SavedDirectlySupportedStatus +0x{:X})",
+            DirectRetestSlot, DirectRetest - Finder::ImageBase(), SupportOffset);
+    }
+    else if (!Natives::ABuildingSMActor_DelayedRetestSupportedByWorld)
     {
         Log::Error(L"Finder: ABuildingSMActor::DelayedRetestSupportedByWorld not found (SavedDirectlySupportedStatus +0x{:X})", SupportOffset);
     }

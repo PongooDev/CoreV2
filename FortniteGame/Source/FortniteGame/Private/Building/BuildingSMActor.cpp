@@ -574,7 +574,7 @@ void ABuildingSMActor::PostLevelSaveSpawnCleanupOverrideHK(void* LevelSaveSpawna
 // Super, then on authority DelayedRetestSupportedByWorld (0x1AAD950); 12.21 has the shared empty function there. The two
 // overrides lost their Super call with it: ABuildingProp's (props, containers; 12.10 0x1A91960 calls 0x1AC1C80 first,
 // 12.21 0x1ACB740 has no call) and ABuildingTrap's (12.10 0x1AF2C40; 12.21 0x1B3F3B0 calls the empty function first).
-// 12.10 and older have the body: nothing changes there.
+// 12.10 has the body: nothing changes there. Before 12.10 the slot is empty too but the build has no DelayedRetest to call.
 void ABuildingSMActor::HookPostLevelSaveSpawnCleanup()
 {
 #if WITH_SERVER_CODE
@@ -603,10 +603,26 @@ void ABuildingSMActor::HookPostLevelSaveSpawnCleanup()
         UE_LOG(LogFortBuilding, Log, TEXT("Finder: ABuildingSMActor::PostLevelSaveSpawnCleanup_Implementation is native in this build"));
         return;
     }
-    UObject* const BuildingDefault = ABuildingActor::StaticClass() ? ABuildingActor::StaticClass()->GetDefaultObject(false) : nullptr;
-    if (!BuildingDefault || !Finder::ResolveDelayedRetestSupportedByWorldLive(*reinterpret_cast<void***>(BuildingDefault), 0x200, SavedDirectlySupportedStatusOffset()))
+    if (SavedDirectlySupportedStatusOffset() < 0)
     {
-        UE_LOG(LogFortBuilding, Error, TEXT("Finder: ABuildingSMActor::PostLevelSaveSpawnCleanup_Implementation is stripped and not restored: DelayedRetestSupportedByWorld not found"));
+        // Builds without the member have no saved support status for a level-save spawn to leave behind.
+        UE_LOG(LogFortBuilding, Log, TEXT("Finder: ABuildingSMActor::PostLevelSaveSpawnCleanup_Implementation is empty in this build, which has no SavedDirectlySupportedStatus: left as the build has it"));
+        return;
+    }
+    UObject* const BuildingDefault = ABuildingActor::StaticClass() ? ABuildingActor::StaticClass()->GetDefaultObject(false) : nullptr;
+    bool bRetestsDirectly = false;
+    if (!BuildingDefault || !Finder::ResolveDelayedRetestSupportedByWorldLive(*reinterpret_cast<void***>(BuildingDefault), 0x200, SavedDirectlySupportedStatusOffset(), &bRetestsDirectly))
+    {
+        if (bRetestsDirectly)
+        {
+            // 9.00 (CL-6337466) has the empty function in this slot and retests only from WorldOverlapCheck's direct call
+            // (0x1132920 -> 0x11B2F00); 12.10's body (Super, then DelayedRetestSupportedByWorld) has nothing to call there.
+            UE_LOG(LogFortBuilding, Log, TEXT("Finder: ABuildingSMActor::PostLevelSaveSpawnCleanup_Implementation is empty in this build and it has no DelayedRetestSupportedByWorld (pre-12.10): left as the build has it"));
+        }
+        else
+        {
+            UE_LOG(LogFortBuilding, Error, TEXT("Finder: ABuildingSMActor::PostLevelSaveSpawnCleanup_Implementation is stripped and not restored: DelayedRetestSupportedByWorld not found"));
+        }
         return;
     }
     LevelSaveSpawnableOffset = static_cast<uint8_t*>(Spawnable) - reinterpret_cast<uint8_t*>(Default);

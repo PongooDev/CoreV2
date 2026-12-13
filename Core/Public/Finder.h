@@ -470,7 +470,7 @@ namespace Finder
     // Logs each result; false when one is missing (nothing is restored then).
     bool ResolveCreativeMoveToolLive(const FCreativeMoveToolAnchors& Anchors);
     // From ABuildingActor's vtable and ABuildingSMActor::SavedDirectlySupportedStatus's offset (Natives).
-    bool ResolveDelayedRetestSupportedByWorldLive(void** BuildingActorVTable, int32_t Slots, ptrdiff_t SavedSupportOffset);
+    bool ResolveDelayedRetestSupportedByWorldLive(void** BuildingActorVTable, int32_t Slots, ptrdiff_t SavedSupportOffset, bool* bOutRetestsDirectly = nullptr);
     // 12.00+: CostUsedByActors, the asset maps' FindId and Emplace and the volume's ShouldSave check, which the restored
     // FFortCreativeBudgetTracker::AddActorInternal/RemoveActorInternal call. Needs FFortCreativeBudgetTracker_CanAddActors.
     bool ResolveCreativeBudgetTrackingLive();

@@ -20,6 +20,18 @@
 DEFINE_LOG_CATEGORY_STATIC(LogAthenaSupplyDrop, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogAthenaSupplyDrop)
 
+// What a supply drop's (or llama's) pickups are marked with: the Container source flag (4.1 on; -1, the build's Other,
+// without the flags) and the SupplyDrop spawn source (7.20 on; Unset before), the FFortCreatePickupData fields. 12.30's
+// execSpawnPickup (0xffff800920d08770) is stripped; Epic's other spawners pass these with themselves as SpawnOwner
+// (BuildingContainer::SpawnLoot, 12.30's Battle Lab vending spawn 0xFFFF8009200EB690), so the drop does too (best guess).
+static void GetSupplyDropPickupSource(int32_t& OutPickupSourceTypeFlags, uint8_t& OutPickupSpawnSource)
+{
+    const uint8_t Container = static_cast<uint8_t>(EFortPickupSourceTypeFlag::GetContainer());
+    OutPickupSourceTypeFlags = AFortPickup::HasPickupSourceTypeFlags() && Container != Reflection::InvalidEnumValue ? static_cast<int32_t>(Container) : -1;
+    const uint8_t SupplyDrop = static_cast<uint8_t>(EFortPickupSpawnSource::GetSupplyDrop());
+    OutPickupSpawnSource = SupplyDrop != Reflection::InvalidEnumValue ? SupplyDrop : 0;
+}
+
 AFortPickup* AFortAthenaSupplyDrop::SpawnPickup(UFortWorldItemDefinition* ItemDefinition, int32_t NumberToSpawn, AFortPawn* TriggeringPawn, const FVector& Position, const FVector& Direction)
 {
 #if WITH_SERVER_CODE
@@ -38,7 +50,10 @@ AFortPickup* AFortAthenaSupplyDrop::SpawnPickup(UFortWorldItemDefinition* ItemDe
     ItemEntry->LoadFullClip();
 
     const FRotator SpawnRotation = Direction.Rotation();
-    AFortPickup* Pickup = AFortPickup::CreatePickup(World, *ItemEntry, &Position, &SpawnRotation);
+    int32_t PickupSourceTypeFlags = -1;
+    uint8_t PickupSpawnSource = 0;
+    GetSupplyDropPickupSource(PickupSourceTypeFlags, PickupSpawnSource);
+    AFortPickup* Pickup = AFortPickup::CreatePickup(World, *ItemEntry, &Position, &SpawnRotation, nullptr, nullptr, PickupSourceTypeFlags, PickupSpawnSource, false, this);
     EntryStruct->DestroyStruct(ItemEntry);
 
     // The pawn that searched the crate is the toss's item owner.
@@ -82,7 +97,10 @@ AFortPickup* AFortAthenaSupplyDrop::SpawnPickupFromItemEntry(UFortWorldItemDefin
     ItemEntry->Count = NumberToSpawn;
 
     const FRotator SpawnRotation = Direction.Rotation();
-    AFortPickup* Pickup = AFortPickup::CreatePickup(World, *ItemEntry, &Position, &SpawnRotation);
+    int32_t PickupSourceTypeFlags = -1;
+    uint8_t PickupSpawnSource = 0;
+    GetSupplyDropPickupSource(PickupSourceTypeFlags, PickupSpawnSource);
+    AFortPickup* Pickup = AFortPickup::CreatePickup(World, *ItemEntry, &Position, &SpawnRotation, nullptr, nullptr, PickupSourceTypeFlags, PickupSpawnSource, false, this);
     EntryStruct->DestroyStruct(ItemEntry);
 
     // The pawn that opened the drop is the toss's item owner, as SpawnPickup's.
@@ -115,7 +133,10 @@ AFortPickup* AFortAthenaSupplyDrop::SpawnGameModePickup(UFortWorldItemDefinition
     FFortItemEntry::Construct(ItemEntry, ItemDefinition, NumberToSpawn, 0);
 
     const FRotator SpawnRotation = Direction.Rotation();
-    AFortPickup* Pickup = AFortPickup::CreatePickup(World, *ItemEntry, &Position, &SpawnRotation, nullptr, SpawnClass);
+    int32_t PickupSourceTypeFlags = -1;
+    uint8_t PickupSpawnSource = 0;
+    GetSupplyDropPickupSource(PickupSourceTypeFlags, PickupSpawnSource);
+    AFortPickup* Pickup = AFortPickup::CreatePickup(World, *ItemEntry, &Position, &SpawnRotation, nullptr, SpawnClass, PickupSourceTypeFlags, PickupSpawnSource, false, this);
     EntryStruct->DestroyStruct(ItemEntry);
     // Core's: tossed as SpawnPickup's are, the pawn that opened the drop its item owner.
     if (Pickup)

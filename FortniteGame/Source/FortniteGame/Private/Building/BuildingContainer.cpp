@@ -498,9 +498,9 @@ static void SpawnFloorLootAt(int32_t SpotIndex, UWorld* World, int32_t WorldLeve
             // final position too, so AFortPickupAthena's toss (vtable +0x6E8, 0x1857270) sends it 512 away in a random
             // direction at Location's height. FinalLocation is the floor itself: the pickup started with half its
             // collision in the ground and its toss ran along it, and some ammo fell through. It starts where the
-            // pickup's root rests over the weapon's spot instead (its capsule's half height, 80).
-            constexpr float PickupHalfHeight = 80.0f;
-            const FVector AmmoLocation(FinalLocation.X, FinalLocation.Y, Spot.Base.Z + PickupHalfHeight);
+            // pickup's root rests over the weapon's spot instead (its capsule's half height, the build's own:
+            // AFortPickup::GetCollisionHalfHeight, 60 on 12.30).
+            const FVector AmmoLocation(FinalLocation.X, FinalLocation.Y, Spot.Base.Z + AFortPickup::GetCollisionHalfHeight());
             if (AFortPickup* Ammo = UFortKismetLibrary::ShouldTossAmmoForWeaponPickup() ? SpawnWeaponAmmo(World, WorldItemDefinition, Spot.Tags, AmmoLocation, FloorLootSourceTypeFlag(), 0) : nullptr)
             {
                 SpawnedPickups.Emplace(Ammo);

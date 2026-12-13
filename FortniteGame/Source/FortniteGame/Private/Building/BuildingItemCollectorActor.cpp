@@ -282,14 +282,13 @@ void ABuildingItemCollectorActor::GrantOutput(AFortPlayerController* PlayerContr
     AFortPawn* Pawn = PlayerController->MyFortPawn;
 
     // LootSpawnLocation is inside the machine and the floor: (0, 50, 20) is short of the front of
-    // SM_VendingMachineQuest's collision, and the pickup's own capsule (radius 30, half height 80: AFortPickup's
-    // constructor) started 60 into the ground, so its toss was blocked from the start and the items dropped where they
-    // spawned, half inside the machine (#944, 5.40). As for the containers' loot (ABuildingContainer::
-    // GetAthenaLootSpawnLocation, #90), the output leaves from that point moved out to just past the front of the
-    // collector's collision, no lower than where the pickup rests on the collector's floor. The server code that placed
-    // it is not in any client build; this is a best guess at Epic's spawn point.
+    // SM_VendingMachineQuest's collision, and the pickup's own capsule (radius 30, half height 80 on 5.40; the build's
+    // own, AFortPickup::GetCollisionHalfHeight, 60 on 12.30) started 60 into the ground, so its toss was blocked from
+    // the start and the items dropped where they spawned, half inside the machine (#944, 5.40). As for the containers'
+    // loot (ABuildingContainer::GetAthenaLootSpawnLocation, #90), the output leaves from that point moved out to just
+    // past the front of the collector's collision, no lower than where the pickup rests on the collector's floor. The
+    // server code that placed it is not in any client build; this is a best guess at Epic's spawn point.
     constexpr float PickupRadius = 30.0f;
-    constexpr float PickupHalfHeight = 80.0f;
     FVector Forward = Transform.Rotation.RotateVector(LocalDirection);
     Forward.Z = 0.0f;
     const float ForwardSize = FMath::Sqrt(Forward.X * Forward.X + Forward.Y * Forward.Y);
@@ -303,7 +302,7 @@ void ABuildingItemCollectorActor::GrantOutput(AFortPlayerController* PlayerContr
         SpawnLocation = SpawnLocation + Forward * FMath::Max(Front + PickupRadius - (SpawnLocation | Forward), 0.0f);
     }
     const float FloorZ = Transform.GetLocation().Z;
-    SpawnLocation.Z = FMath::Max(SpawnLocation.Z, FloorZ + PickupHalfHeight);
+    SpawnLocation.Z = FMath::Max(SpawnLocation.Z, FloorZ + AFortPickup::GetCollisionHalfHeight());
 
     TArray<uint8_t> DefinedStorage;
     TArray<FFortItemEntry*> Entries;

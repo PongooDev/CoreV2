@@ -259,6 +259,14 @@ public:
     DefineBitfieldUProperty(bUsingAnonymousMode)
     static bool HasUsingAnonymousMode() { return Member_bUsingAnonymousMode.IsAvailable(); }
 
+    // Streamer Mode (6.x to 7.20, before Anonymous Mode): replicated to everyone (7.10 +0xED8 mask 0x4). Only
+    // AFortPlayerControllerAthena::ServerEnableStreamerMode sets it. Each client's player name (7.10 0xC8FB70) shows a
+    // player of another team who has it as "Streamer" (Athena.StreamerMode_Streamer) with their PlayerId
+    // (Athena.StreamerModeFormat "{0}[{1}]"). StreamerModeName, which a viewer in Streamer Mode sees for the others, is
+    // filled by the intact hero setup (7.10 0xC705E0).
+    DefineBitfieldUProperty(bUsingStreamerMode)
+    static bool HasUsingStreamerMode() { return Member_bUsingStreamerMode.IsAvailable(); }
+
     // 8.30's Reboot Van: the player is being rebooted (replicated). The resurrection component sets it when the van's
     // interaction starts (8.30 0x1008D80); ChoosePlayerStart and PlayerCanRestart (0xF04200, 0xF1F130) let such a player
     // restart at the van, and FinishRestartPlayer (0xF08870) clears it.

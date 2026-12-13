@@ -337,18 +337,21 @@ public:
     static void HookQuickChatVTables();
 
     // RPCs that only fill the sender's own player state: a squadmate the player's client calls a friend (from 3.0,
-    // AFortPlayerStateAthena::FriendsInSquad) and the player's Anonymous Mode setting (from 7.30, bUsingAnonymousMode).
+    // AFortPlayerStateAthena::FriendsInSquad) and the player's Anonymous Mode setting (from 7.30, bUsingAnonymousMode),
+    // which replaced Streamer Mode (6.x to 7.20, bUsingStreamerMode).
     DefineUFunction(ServerSendSquadFriend)
     DefineUFunction(ServerEnableAnonymousMode)
+    DefineUFunction(ServerEnableStreamerMode)
     void ServerSendSquadFriend_Implementation(AFortPlayerStateAthena* FriendInSquad);
     void ServerEnableAnonymousMode_Implementation();
+    void ServerEnableStreamerMode_Implementation();
     // 9.20 on: the player's answer to the match abandon dialog (Leave Match or Continue Match), for their own player
     // state's MatchAbandonState (AFortGameModeAthena::RespondToAbandonMatch).
     DefineUFunction(ServerRespondToAbandonMatch)
     void ServerRespondToAbandonMatch_Implementation(bool bAbandon);
     // Where the build strips them: their _Implementation slots hold the shared empty function (7.30's ServerSendSquadFriend
-    // 0x41B and ServerEnableAnonymousMode 0x419, in every Athena controller class; ServerRespondToAbandonMatch 9.21 0x41A,
-    // 9.41 0x41C).
+    // 0x41B and ServerEnableAnonymousMode 0x419, in every Athena controller class; ServerEnableStreamerMode 7.10 0x413;
+    // ServerRespondToAbandonMatch 9.21 0x41A, 9.41 0x41C).
     static void HookPlayerStateRpcVTables();
     // The player's pick among a mutator's offered items (12.21 Spy Games' perk panel, UInfiltrationPerkSelectionPanel::
     // OnSelectionMade). 12.21 (CL-12353830): exec 0xFFFF800960015BB0, _Implementation slot 0x493 the shared empty function.
@@ -727,6 +730,7 @@ private:
     static inline void (*ServerPlaySquadQuickChatMessage_ImplementationOG)(AFortPlayerControllerAthena* This, FAthenaQuickChatActiveEntry* ChatEntry, void* SenderID) = nullptr;
     static void ServerSendSquadFriend_ImplementationHK(AFortPlayerControllerAthena* This, AFortPlayerStateAthena* FriendInSquad);
     static void ServerEnableAnonymousMode_ImplementationHK(AFortPlayerControllerAthena* This);
+    static void ServerEnableStreamerMode_ImplementationHK(AFortPlayerControllerAthena* This);
     static void ServerRespondToAbandonMatch_ImplementationHK(AFortPlayerControllerAthena* This, bool bAbandon);
     static void ServerSelectMutatorItem_ImplementationHK(AFortPlayerControllerAthena* This, AFortAthenaMutator* Mutator, int32_t ItemIndex);
 

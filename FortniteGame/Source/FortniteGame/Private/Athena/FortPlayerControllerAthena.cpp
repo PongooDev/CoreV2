@@ -906,6 +906,30 @@ void AFortPlayerControllerAthena::ServerEnableAnonymousMode_ImplementationHK(AFo
     This->ServerEnableAnonymousMode_Implementation();
 }
 
+// Streamer Mode (6.x to 7.20, the setting Anonymous Mode replaced): the client's OnReadyToStartMatch (7.10 0xC7DEC0) sends
+// ServerEnableStreamerMode when the local setting is on (0x1318110). Its _Implementation is the shared empty function
+// (7.10 slot 0x413, after _Validate's return true; 6.21 0x3F6 too), and nothing else sets the player state's replicated
+// bUsingStreamerMode, which every other team's client reads to show the player as "Streamer" (0xC8FB70): their name
+// showed instead. No build on hand keeps the body; the RPC (no parameters), the replicated member and its reader are the
+// evidence, as for ServerEnableAnonymousMode.
+void AFortPlayerControllerAthena::ServerEnableStreamerMode_Implementation()
+{
+#if WITH_SERVER_CODE
+    AFortPlayerStateAthena* AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
+    if (!AthenaState || AthenaState->bUsingStreamerMode)
+    {
+        return;
+    }
+    AthenaState->bUsingStreamerMode = true;
+    UE_LOG(LogFort, Log, TEXT("ServerEnableStreamerMode: %s plays in Streamer Mode"), *GetName());
+#endif
+}
+
+void AFortPlayerControllerAthena::ServerEnableStreamerMode_ImplementationHK(AFortPlayerControllerAthena* This)
+{
+    This->ServerEnableStreamerMode_Implementation();
+}
+
 // The match abandon dialog (9.30 on; FortTournamentAbandonMatchDialog's Leave Match and Continue Match) sends
 // ServerRespondToAbandonMatch. Its _Implementation is the shared empty function (9.21 slot 0x41A, 9.41 0x41C, after
 // _Validate's return true), so an answer changed nothing and OnMatchAbandonTimeout kicked every team still CanAbandon
@@ -947,6 +971,7 @@ void AFortPlayerControllerAthena::HookPlayerStateRpcVTables()
     const TTuple<UFunction*, bool, void*, const wchar_t*> Restorations[] = {
         MakeTuple(FindStaticFunction_ServerSendSquadFriend(), AFortPlayerStateAthena::HasFriendsInSquad(), reinterpret_cast<void*>(&ServerSendSquadFriend_ImplementationHK), L"AFortPlayerControllerAthena::ServerSendSquadFriend_Implementation"),
         MakeTuple(FindStaticFunction_ServerEnableAnonymousMode(), AFortPlayerStateAthena::HasUsingAnonymousMode(), reinterpret_cast<void*>(&ServerEnableAnonymousMode_ImplementationHK), L"AFortPlayerControllerAthena::ServerEnableAnonymousMode_Implementation"),
+        MakeTuple(FindStaticFunction_ServerEnableStreamerMode(), AFortPlayerStateAthena::HasUsingStreamerMode(), reinterpret_cast<void*>(&ServerEnableStreamerMode_ImplementationHK), L"AFortPlayerControllerAthena::ServerEnableStreamerMode_Implementation"),
         MakeTuple(FindStaticFunction_ServerRespondToAbandonMatch(), AFortPlayerStateAthena::HasMatchAbandonState(), reinterpret_cast<void*>(&ServerRespondToAbandonMatch_ImplementationHK), L"AFortPlayerControllerAthena::ServerRespondToAbandonMatch_Implementation"),
         MakeTuple(FindStaticFunction_ServerSelectMutatorItem(), AFortAthenaMutator::OnMutatorItemSelectedIndex() >= 0, reinterpret_cast<void*>(&ServerSelectMutatorItem_ImplementationHK), L"AFortPlayerControllerAthena::ServerSelectMutatorItem_Implementation"),
     };

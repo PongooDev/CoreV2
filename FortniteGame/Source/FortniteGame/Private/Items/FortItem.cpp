@@ -461,6 +461,10 @@ int32_t UFortWorldItem::GetMaxStackRegen()
     {
         return CallVirtual<int32_t>(this, Natives::UFortWorldItem_GetMaxStackRegenIndex);
     }
+    if (Natives::UFortWorldItem_GetMaxStackRegen)
+    {
+        return Natives::UFortWorldItem_GetMaxStackRegen(this);
+    }
     const UFortItemDefinition* Definition = static_cast<FFortItemEntry&>(ItemEntry).ItemDefinition;
     return Definition ? Definition->GetMaxStackSize() : 0;
 }

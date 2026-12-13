@@ -1374,9 +1374,12 @@ void UFortKismetLibrary::HookNatives()
         UE_LOG(LogFort, Log, TEXT("Finder: UFortKismetLibrary::K2_RemoveItemsFromPlayerByIntStateValue (0x%llX) %s"), Body - Finder::ImageBase(), bStripped ? L"is stripped, restored" : L"is native in this build");
     }
 
-    // 11.00+ (CL-9603448 exec 0x1FEBCC0, 11.01 0x1FECE70): the exec reads its five parameters and calls the shared empty function.
-    UFunction* const AddRegenItem = Packed::Changelist() >= 9562734 ? FindStaticFunction_AddRegenItemToInventoryOwner() : nullptr;
-    if (uint8_t* const AddRegenItemCall = AddRegenItem ? Finder::ImplementationCall(AddRegenItem) : nullptr)
+    // Stripped from 9.21 on at least (9.21, 9.30, 9.40, 9.41, 10.00-10.40, 11.00 CL-9603448 exec 0x1FEBCC0, 11.01 0x1FECE70,
+    // through 12.30; 10.40 exec 0x1E5B770): the exec reads its five parameters and calls the shared empty function. Older
+    // builds decide by the stub test; a signature other than the five parameters stepped below is left alone.
+    UFunction* const AddRegenItem = FindStaticFunction_AddRegenItemToInventoryOwner();
+    const bool bAddRegenItemSignature = AddRegenItem && AddRegenItem->NumParms == 5 && AddRegenItem->FindPropertyByName(FName(L"bResetRegenCooldown", FNAME_Find)) != nullptr;
+    if (uint8_t* const AddRegenItemCall = bAddRegenItemSignature ? Finder::ImplementationCall(AddRegenItem) : nullptr)
     {
         const bool bStripped = Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(AddRegenItemCall), 1, 5));
         if (bStripped)

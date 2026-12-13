@@ -14483,7 +14483,7 @@ bool Finder::ResolveWorldItemSetNumInStackLive(ptrdiff_t RegenCooldownOffset, pt
 
 bool Finder::ResolveWorldItemMaxStackRegenLive()
 {
-    if (Natives::UFortWorldItem_GetMaxStackRegenIndex >= 0)
+    if (Natives::UFortWorldItem_GetMaxStackRegenIndex >= 0 || Natives::UFortWorldItem_GetMaxStackRegen)
     {
         return true;
     }
@@ -14504,6 +14504,25 @@ bool Finder::ResolveWorldItemMaxStackRegenLive()
             Natives::UFortWorldItem_GetMaxStackRegenIndex = Slot;
             Log::Info(L"Finder: UFortWorldItem::GetMaxStackRegen is slot 0x{:X}", Slot);
             return true;
+        }
+    }
+    // Before it was virtual (9.30 CL-7095426: UpdateRegenCooldownTimer 0x1682CC0 does call [rax+330h] GetNumInStack, then
+    // call 0x1670EE0 GetMaxStackRegen; cmp ebx, eax): the timer's first direct call, its result compared with the count.
+    const std::vector<std::pair<uintptr_t, uintptr_t>> TimerCalls = End > UpdateTimer ? DirectCalls(UpdateTimer, End) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    if (!TimerCalls.empty() && FindVirtualCall(UpdateTimer, TimerCalls.front().first))
+    {
+        const uintptr_t After = TimerCalls.front().first + 5;
+        for (uintptr_t At = After; At < After + 8 && At + 2 <= End; ++At)
+        {
+            // cmp r32, eax: 39 with eax in ModRM.reg, or 3B with eax in ModRM.rm.
+            const uint8_t Opcode = Byte(At);
+            const uint8_t ModRm = Byte(At + 1);
+            if ((Opcode == 0x39 && (ModRm & 0xF8) == 0xC0) || (Opcode == 0x3B && (ModRm & 0xC7) == 0xC0))
+            {
+                Natives::UFortWorldItem_GetMaxStackRegen = reinterpret_cast<decltype(Natives::UFortWorldItem_GetMaxStackRegen)>(TimerCalls.front().second);
+                Log::Info(L"Finder: UFortWorldItem::GetMaxStackRegen is not virtual in this build: +0x{:X}", TimerCalls.front().second - Finder::ImageBase());
+                return true;
+            }
         }
     }
     Log::Error(L"Finder: UFortWorldItem::GetMaxStackRegen slot not found");

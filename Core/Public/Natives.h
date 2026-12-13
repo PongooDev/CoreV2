@@ -781,6 +781,8 @@ namespace Natives
     inline int32_t UFortWorldItem_SetLoadedAmmoIndex = -1;
     inline int32_t UFortWorldItem_SetNumInStackIndex = -1;
     inline int32_t UFortWorldItem_GetMaxStackRegenIndex = -1;
+    // Up to 10.x GetMaxStackRegen isn't virtual (9.30 CL-7095426 0x1670EE0).
+    inline int32_t (*UFortWorldItem_GetMaxStackRegen)(UFortWorldItem* This) = nullptr;
     inline int32_t UFortWorldItem_SetDurabilityIndex = -1;
     inline int32_t UFortNeverPersistItemDefinition_OnItemCountAddedIndex = -1;
     inline int32_t UFortNeverPersistItemDefinition_OnItemCountRemovedIndex = -1;

@@ -168,10 +168,15 @@ void ABuildingFoundation::SetDynamicFoundationEnabled(bool bEnabled)
     // (LF_Athena_POI_15x35, Apollo_POI_Yacht_002). Players stood on collision the server had and they didn't (corrected 31 u
     // up, floating in the vault) and the server's sentries, cameras and disguise booths were the other yacht's (CoreV2 #1116).
     // So the plot is marked as PostUpdated without a level, as PostUpdate leaves a plot it doesn't stream: its only other
-    // work is ABuildingSMActor::PostUpdate, empty on 12.30 (0x1B56C50, a verbose log). Turned on again, bStreamIn above
-    // streams it.
-    const bool bKeptOut = !bEnabled && Natives::ABuildingFoundation_bPostUpdateCalled >= 0 && !bPostUpdateCalled && !bConditionalFoundation && !LevelStreamInfo
-        && PostUpdateStreamsWhileDisabled(DynamicFoundationType);
+    // work is the Super call, the stripped ABuildingSMActor::PostUpdate (12.30 0x1B56C50, 12.21 0x1B08810, 11.00 0x15039D0,
+    // 9.41 0x1313240: a verbose log) that Core restores, which only picks a destruction loot mesh set no plot has. Turned on
+    // again, bStreamIn above streams it.
+    // Only where PostUpdate returns once the bit is set (9.41 on). 6.21's (0xD733D0) and 9.00's (0x1182100) don't test it:
+    // they stream the plot anyway and set the bit after, so a mark there keeps nothing out, and a plot turned on again
+    // before PostUpdate would be streamed twice (bStreamIn, then SelectAndSetupMyBuildingLevel, which doesn't check
+    // LevelStreamInfo: 6.21 0xD75EA0).
+    const bool bKeptOut = !bEnabled && Natives::ABuildingFoundation_bPostUpdateReturnsIfCalled && Natives::ABuildingFoundation_bPostUpdateCalled >= 0
+        && !bPostUpdateCalled && !bConditionalFoundation && !LevelStreamInfo && PostUpdateStreamsWhileDisabled(DynamicFoundationType);
     if (bKeptOut)
     {
         bPostUpdateCalled = true;

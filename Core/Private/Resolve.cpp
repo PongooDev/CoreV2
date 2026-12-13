@@ -28766,8 +28766,17 @@ bool Finder::ResolveBuildingFoundationLive(void** FoundationVTable, ptrdiff_t Dy
     Natives::ABuildingFoundation_bPostUpdateCalled = PostUpdateCalledByte & ~ptrdiff_t(3);
     Natives::ABuildingFoundation_bPostUpdateCalledMask = static_cast<uint32_t>(PostUpdateCalledBit) << (8 * (PostUpdateCalledByte & 3));
     Natives::ABuildingFoundation_SelectAndSetupMyBuildingLevel = reinterpret_cast<decltype(Natives::ABuildingFoundation_SelectAndSetupMyBuildingLevel)>(Select);
-    Log::Info(L"Finder: ABuildingFoundation::PostUpdate 0x{:X}: SelectAndSetupMyBuildingLevel 0x{:X}, bTransformSet +0x{:X} & 0x{:X}, bPostUpdateCalled +0x{:X} & 0x{:X}",
-        Rva(PostUpdate), Rva(Select), TransformSetByte, TransformSetBit, PostUpdateCalledByte, PostUpdateCalledBit);
+    // From 9.41 (CL-7609292 0x12DFAA0; 11.00 0x14D97B0, 12.21 0x1ACBB80) PostUpdate first returns if bPostUpdateCalled is
+    // already set (test byte ptr [rcx+0B31h], 4 ahead of the Super call); 6.21 (0xD733D0) and 9.00 (0x1182100) don't test it.
+    const uintptr_t SuperCall = FindRawCall(PostUpdate, End);
+    for (uintptr_t At = PostUpdate; SuperCall && At + 7 <= SuperCall && !Natives::ABuildingFoundation_bPostUpdateReturnsIfCalled; ++At)
+    {
+        Natives::ABuildingFoundation_bPostUpdateReturnsIfCalled = Byte(At) == 0xF6 && IsDisp32Operand(At + 1, 0) && Disp32(At + 2) == PostUpdateCalledByte
+            && Byte(At + 6) == PostUpdateCalledBit;
+    }
+    Log::Info(L"Finder: ABuildingFoundation::PostUpdate 0x{:X}: SelectAndSetupMyBuildingLevel 0x{:X}, bTransformSet +0x{:X} & 0x{:X}, bPostUpdateCalled +0x{:X} & 0x{:X} ({})",
+        Rva(PostUpdate), Rva(Select), TransformSetByte, TransformSetBit, PostUpdateCalledByte, PostUpdateCalledBit,
+        Natives::ABuildingFoundation_bPostUpdateReturnsIfCalled ? L"PostUpdate returns once it is set" : L"PostUpdate doesn't test it");
     return true;
 }
 

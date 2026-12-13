@@ -120,6 +120,15 @@ public:
     static bool HasPlayerBotPawn() { return StaticClass() && Member_PlayerBotPawn.IsAvailable(); }
     static int32_t PlayerBotPawnOffset() { return Member_PlayerBotPawn.GetOffsetChecked(); }
     DefineUProperty(UObject*, CachedBotManager)
+    // The tree the configure step gave the bot (UBehaviorTree*), which RunBehaviorTree keeps.
+    DefineOptionalUProperty(UObject*, BehaviorTree)
+    // 21.40's AFortAthenaAIBotController::RunBehaviorTree override (vtable +0x850; Natives::
+    // AFortAthenaAIBotController_StartBehaviorTree): keeps a non-null BTAsset in BehaviorTree, then runs the tree
+    // (AAIController::RunBehaviorTree) only while CachedBotManager is null or has bCanActivateBotsBrain. 11.00 to 12.21
+    // hand AAIController the kept tree, so Core's callers passed null; 12.30 (CL-12624643 0x1611730) hands it its own
+    // argument, and a null one ran nothing (every 12.30 bot and henchman stood still, #1106). A null BTAsset here runs the
+    // kept tree on every build. Whether the tree runs.
+    bool RunBehaviorTree(UObject* BTAsset);
     // The interaction UFortAthenaBTService_PickUpLoot fills for the loot the bot reached (its ReceivingActor).
     DefineUProperty(UObject*, InteractContextInfo)
     DefineUProperty(FString, BotPlayerName)

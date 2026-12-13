@@ -376,8 +376,11 @@ namespace Natives
     // StopBehaviorTree): keeps InBehaviorTree (null: the kept BehaviorTree), and runs it (AAIController::RunBehaviorTree)
     // only while CachedBotManager is null or has bCanActivateBotsBrain (+0x3D0, 21.40's UAthenaAIServicePlayerBots name),
     // then writes the alert level and the game phase and step to the blackboard. Its only caller is the bot manager's
-    // configure step (0x13C6EC0). Finder::ResolveBotBrainActivationLive.
-    inline void (*AFortAthenaAIBotController_StartBehaviorTree)(AActor* This, UObject* InBehaviorTree) = nullptr;
+    // configure step (0x13C6EC0). 12.30 (CL-12624643 0x1611730) made it the RunBehaviorTree override the configure step
+    // calls through the vtable (+0x7A8), and it hands AAIController::RunBehaviorTree its own argument, not the kept tree:
+    // call it through AFortAthenaAIBotController::RunBehaviorTree. Returns whether the tree runs.
+    // Finder::ResolveBotBrainActivationLive.
+    inline bool (*AFortAthenaAIBotController_StartBehaviorTree)(AActor* This, UObject* InBehaviorTree) = nullptr;
     inline ptrdiff_t UFortServerBotManagerAthena_CanActivateBotsBrainOffset = -1;
     // 11.00+: the bot manager's team and squad of the last bot it placed (AFortTeamInfoAthena*, uint8; Core's names; CL-9603448
     // and CL-9728272 +0xEB8, +0xEC0): the next bot joins them while the team has room. Finder::ResolveBotTeamLive.

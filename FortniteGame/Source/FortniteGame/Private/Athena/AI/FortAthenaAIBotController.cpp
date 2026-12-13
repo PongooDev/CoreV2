@@ -396,6 +396,19 @@ static FString DescribePath(AActor* Controller, const FVector& Start, const FVec
 }
 #endif
 
+bool AFortAthenaAIBotController::RunBehaviorTree(UObject* BTAsset)
+{
+    if (!Natives::AFortAthenaAIBotController_StartBehaviorTree)
+    {
+        return false;
+    }
+    if (!BTAsset)
+    {
+        BTAsset = BehaviorTree;
+    }
+    return Natives::AFortAthenaAIBotController_StartBehaviorTree(reinterpret_cast<AActor*>(this), BTAsset);
+}
+
 bool AFortAthenaAIBotController::ExitAircraft()
 {
 #if WITH_SERVER_CODE
@@ -427,9 +440,9 @@ bool AFortAthenaAIBotController::ExitAircraft()
     Reflection::FParams SkydiveParams(BeginSkydivingFunction, true);
     const bool bSkydive = BotPawn && BeginSkydivingFunction && SkydiveParams.Set(L"bFromBus", true) && SkydiveParams.Call(reinterpret_cast<UObject*>(BotPawn));
     const bool bWasRunning = IsBrainRunning(Self);
-    if (!bWasRunning && Natives::AFortAthenaAIBotController_StartBehaviorTree)
+    if (!bWasRunning)
     {
-        Natives::AFortAthenaAIBotController_StartBehaviorTree(Self, nullptr);
+        RunBehaviorTree(nullptr);
     }
     // A player's jump spawns a fresh pawn at the bus, which replicates at once. The bot's pawn comes from the warmup island
     // (teleported by the exit), where the clients on the bus had closed its channel: send it now so they see it leave.
@@ -526,9 +539,9 @@ void AFortAthenaAIBotController::RestartInAir()
     }
     BotPawn->bCanBeDamaged = true;
     const int32_t ItemsTaken = ResetToStartingItems();
-    if (!IsBrainRunning(Self) && Natives::AFortAthenaAIBotController_StartBehaviorTree)
+    if (!IsBrainRunning(Self))
     {
-        Natives::AFortAthenaAIBotController_StartBehaviorTree(Self, nullptr);
+        RunBehaviorTree(nullptr);
     }
     BotPawn->ForceNetUpdate();
     BindBotPawnLanded();

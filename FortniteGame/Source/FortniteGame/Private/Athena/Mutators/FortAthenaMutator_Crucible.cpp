@@ -156,7 +156,7 @@ void AFortAthenaMutator_Crucible::ActivateCourseBotBrains(AFortGameModeAthena* G
             AController* const Controller = Cast<AController>(reinterpret_cast<UObject*>(Actor));
             if (Controller && Controller->Pawn)
             {
-                Natives::AFortAthenaAIBotController_StartBehaviorTree(Actor, nullptr);
+                reinterpret_cast<AFortAthenaAIBotController*>(Actor)->RunBehaviorTree(nullptr);
             }
         }
     }

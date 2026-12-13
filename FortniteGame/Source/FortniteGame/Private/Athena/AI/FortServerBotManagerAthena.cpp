@@ -134,7 +134,7 @@ void UFortServerBotManagerAthena::CheckForBotBrainActivation()
             continue;
         }
         ++Bots;
-        Natives::AFortAthenaAIBotController_StartBehaviorTree(Actor, nullptr);
+        reinterpret_cast<AFortAthenaAIBotController*>(Actor)->RunBehaviorTree(nullptr);
         UObject* const Brain = BrainProperty ? *reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(Actor) + BrainProperty->GetOffset_ForInternal()) : nullptr;
         UFunction* const IsRunning = Brain ? Brain->FindFunction(FName(L"IsRunning")) : nullptr;
         Reflection::FParams Params(IsRunning, true);

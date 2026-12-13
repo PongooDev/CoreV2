@@ -1826,6 +1826,12 @@ void AFortPickup::GivePickupToAI(AFortAIPawn* AIPawn, IFortInventoryOwnerInterfa
 #endif
 }
 
+static UCapsuleComponent* GetDefaultCollisionCapsule()
+{
+    AActor* const Default = static_cast<AActor*>(AFortPickup::StaticClass()->GetDefaultObject());
+    return Default ? Cast<UCapsuleComponent>(Default->GetRootComponent()) : nullptr;
+}
+
 // The pickup class's default object's root capsule (CollisionCylinder). AFortPickup::CreateFromData (12.30
 // 0xFFFF800920528E20) raises a pickup spawned with a SpawnOwner whose point is between the owner's root and that height
 // above it to just over it, reading the same default object (12.30 Creative containers' SpawnLoot, 0xFFFF8009200EE570,
@@ -1838,8 +1844,7 @@ float AFortPickup::GetCollisionHalfHeight()
     static float HalfHeight = 0.0f;
     if (HalfHeight <= 0.0f)
     {
-        AActor* const Default = static_cast<AActor*>(AFortPickup::StaticClass()->GetDefaultObject());
-        UCapsuleComponent* const Capsule = Default ? Cast<UCapsuleComponent>(Default->GetRootComponent()) : nullptr;
+        UCapsuleComponent* const Capsule = GetDefaultCollisionCapsule();
         HalfHeight = Capsule ? Capsule->GetScaledCapsuleHalfHeight() : 0.0f;
         if (HalfHeight <= 0.0f)
         {
@@ -1847,6 +1852,23 @@ float AFortPickup::GetCollisionHalfHeight()
         }
     }
     return HalfHeight;
+}
+
+// The same default capsule's radius: 30 in AFortPickup's constructor on 1.7.2 (0x65BA90) and 12.30 (0xFFFF80092051E8F0).
+float AFortPickup::GetCollisionRadius()
+{
+    constexpr float FallbackRadius = 30.0f;
+    static float Radius = 0.0f;
+    if (Radius <= 0.0f)
+    {
+        UCapsuleComponent* const Capsule = GetDefaultCollisionCapsule();
+        Radius = Capsule ? Capsule->GetScaledCapsuleRadius() : 0.0f;
+        if (Radius <= 0.0f)
+        {
+            return FallbackRadius;
+        }
+    }
+    return Radius;
 }
 
 float AFortPickup::GetRandomFlyTime()

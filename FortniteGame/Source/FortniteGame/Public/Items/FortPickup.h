@@ -239,6 +239,8 @@ public:
     static float GetRandomFlyTime();
     // Core's: the half height of a spawned pickup's collision (its root capsule), where it rests over a floor.
     static float GetCollisionHalfHeight();
+    // Core's: the radius of a spawned pickup's collision (its root capsule), how far its middle stays from a wall.
+    static float GetCollisionRadius();
     static ptrdiff_t PrimaryPickupItemEntryOffset();
     static ptrdiff_t PickedUpOffset();
     static void HookVTables();

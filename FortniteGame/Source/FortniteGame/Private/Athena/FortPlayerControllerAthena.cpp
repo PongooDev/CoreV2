@@ -492,7 +492,7 @@ TArray<FVector> AFortPlayerControllerAthena::GetInventoryDropSpots(AActor* DeadP
     constexpr float FirstRingRadius = 75.0f;
     constexpr float RingSpacing = 65.0f;
     constexpr float PickupSpacing = 70.0f;
-    constexpr float PickupRadius = 30.0f;
+    const float PickupRadius = AFortPickup::GetCollisionRadius();
     constexpr float TraceHeight = 50.0f;
     constexpr float TraceDepth = 100000.0f;
     TArray<FVector> Spots;

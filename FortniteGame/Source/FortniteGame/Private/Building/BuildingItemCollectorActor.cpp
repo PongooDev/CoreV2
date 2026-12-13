@@ -288,7 +288,7 @@ void ABuildingItemCollectorActor::GrantOutput(AFortPlayerController* PlayerContr
     // loot (ABuildingContainer::GetAthenaLootSpawnLocation, #90), the output leaves from that point moved out to just
     // past the front of the collector's collision, no lower than where the pickup rests on the collector's floor. The
     // server code that placed it is not in any client build; this is a best guess at Epic's spawn point.
-    constexpr float PickupRadius = 30.0f;
+    const float PickupRadius = AFortPickup::GetCollisionRadius();
     FVector Forward = Transform.Rotation.RotateVector(LocalDirection);
     Forward.Z = 0.0f;
     const float ForwardSize = FMath::Sqrt(Forward.X * Forward.X + Forward.Y * Forward.Y);

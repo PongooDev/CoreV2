@@ -566,7 +566,7 @@ FVector ABuildingContainer::GetAthenaLootSpawnLocation()
     // height AFortPickup::CreateFromData itself raises a pickup to over its SpawnOwner's root (80 over the pivot on 1.7.2,
     // 60 on 12.30). Epic's search is compiled out; its pickups likely had the container as SpawnOwner, as the 12.30
     // Creative containers' do, and Core leaves SpawnOwner unset (it becomes the pickup's Owner too).
-    constexpr float PickupRadius = 30.0f;
+    const float PickupRadius = AFortPickup::GetCollisionRadius();
     ABuildingContainer* Default = static_cast<ABuildingContainer*>(GetClass()->GetDefaultObject());
     const FVector LocalLocation = Member_LootSpawnLocation_Athena.IsAvailable() ? static_cast<FVector>(LootSpawnLocation_Athena)
         : Default && Default != this ? static_cast<FVector>(Default->LootSpawnLocation) : static_cast<FVector>(LootSpawnLocation);

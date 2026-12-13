@@ -6606,7 +6606,10 @@ namespace
     // its stats row (FFortRangedWeaponStats in the item definition's WeaponStatHandle table, read again for every shot,
     // 1.9 0x3CF110), and only the hits go to the server. Spread is Spread times the aiming, crouching and moving
     // multipliers, and every shot heats it up by Spread again (1.9 0x933ED0); aiming down sights lerps it by
-    // SpreadDownsights (0x95C590). Recoil is RecoilVert and RecoilHoriz (times their keyboard or gamepad scales) through
+    // SpreadDownsights (0x95C590). The reticle spread is clamped to the heat curve's keys on a shot (HeatX1 is its floor,
+    // 2.85 on an assault rifle) and to the cool curve's keys while it cools (0x95C590), so with only Spread zeroed hipfire
+    // keeps that floor; the heat and cool keys are zeroed too (CoreV2 #1113). Recoil is RecoilVert and RecoilHoriz (times
+    // their keyboard or gamepad scales) through
     // UFortWeaponAttrSet's recoil attributes, clamped at 0 (0x948070, 0x9419E0), or in Battle Royale, when the game's
     // console variable asks for it, a random magnitude and roll between AthenaRecoilMagnitudeMin/Max and
     // AthenaRecoilRollMagnitudeMin/Max (0x9339C0). Core sets those to 0 in the rows of the weapons this player holds, and
@@ -6619,7 +6622,8 @@ namespace
     };
 }
 
-static constexpr const wchar_t* BloomFields[] = { L"Spread", L"SpreadDownsights" };
+static constexpr const wchar_t* BloomFields[] = { L"Spread", L"SpreadDownsights", L"HeatX1", L"HeatX2", L"HeatX3", L"HeatY1",
+    L"HeatY2", L"HeatY3", L"CoolX1", L"CoolX2", L"CoolX3", L"CoolY1", L"CoolY2", L"CoolY3" };
 static constexpr const wchar_t* RecoilFields[] = { L"RecoilVert", L"RecoilHoriz", L"AthenaRecoilMagnitudeMin", L"AthenaRecoilMagnitudeMax", L"AthenaRecoilRollMagnitudeMin", L"AthenaRecoilRollMagnitudeMax" };
 namespace
 {

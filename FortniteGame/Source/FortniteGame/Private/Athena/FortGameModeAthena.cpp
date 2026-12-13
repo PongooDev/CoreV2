@@ -226,7 +226,10 @@ static AFortAthenaMapInfo* FindMapInfo(UWorld* World)
 // Blitz 80 and 90, Sky Supply 1 and 1 on 3.0 to 3.3 and 0 and 0 on 3.5. An ammo box's rows are fractions (0.65 and
 // 0.8) read through the map info's own scale (65 and 80 on 6.30), so its value is read by its size: over 1 a percent.
 // Read that way, Sky Supply's 1% of the chests was every chest.
-static void ApplySpawnPercent(UWorld* World, UClass* ContainerClass, const FScalableFloat& MinSpawnPercent, const FScalableFloat& MaxSpawnPercent, bool bPercent, const wchar_t* What)
+// Excluded: the classes of the other spawn infos (TreasureChestSpawnInfos), whose own percents roll their containers even
+// where they are children of ContainerClass.
+static void ApplySpawnPercent(UWorld* World, UClass* ContainerClass, const FScalableFloat& MinSpawnPercent, const FScalableFloat& MaxSpawnPercent, bool bPercent, const wchar_t* What,
+    const TArray<UClass*>& Excluded = TArray<UClass*>())
 {
     if (!ContainerClass)
     {
@@ -242,7 +245,8 @@ static void ApplySpawnPercent(UWorld* World, UClass* ContainerClass, const FScal
     for (TObjectIterator<ABuildingContainer> It; It; ++It)
     {
         ABuildingContainer* Container = *It;
-        if (Container->GetWorld() == World && !Container->HasAnyFlags(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)) && Container->IsA(ContainerClass) && !Container->bDestroyed)
+        if (Container->GetWorld() == World && !Container->HasAnyFlags(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)) && Container->IsA(ContainerClass) && !Container->bDestroyed
+            && !Excluded.ContainsByPredicate([Container, ContainerClass](UClass* Other) { return Other && Other != ContainerClass && Container->IsA(Other); }))
         {
             Containers.Add(Container);
         }
@@ -354,6 +358,53 @@ static void ApplySpawnPercents(AFortGameModeAthena* GameMode)
     if (AFortAthenaMapInfo::HasAmmoBoxSpawnPercent())
     {
         ApplySpawnPercent(World, MapInfo->AmmoBoxClass, MapInfo->AmmoBoxMinSpawnPercent, MapInfo->AmmoBoxMaxSpawnPercent, false, L"ammo boxes");
+    }
+    // 12.21 and 12.30 (FFortTreasureChestSpawnInfo, FFortAmmoBoxSpawnInfo; the 21.40 PDB still has them) keep a list per
+    // kind instead, read the same way: their DefaultMapInfo has Tiered_Chest_Athena at Default.TreasureChest (100%),
+    // Tiered_Ammo_Athena at Default.AmmoBox (65-70%), and the two faction chests at Default.FactionTreasure, which is 0.
+    // Season 12's faction chests stood in the henchmen's bases on Epic's servers (#1083 is about their loot), so
+    // whatever brought them back is in the stripped server code too: a kind whose percents are both 0 keeps every
+    // placed one, as before. The golden POI percents (Default.TreasureChest.GoldenPoi.*: 50-70%) go with the places the
+    // game state's GoldenPoiLocationTags name, which only that code picks, so every chest gets the normal percents.
+    if (AFortAthenaMapInfo::HasTreasureChestSpawnInfos())
+    {
+        const TStructArray<FFortTreasureChestSpawnInfo>& Infos = MapInfo->TreasureChestSpawnInfos;
+        TArray<UClass*> Classes;
+        for (int32_t Index = 0; Index < Infos.Num(); ++Index)
+        {
+            Classes.Add(Infos[Index].TreasureChestClass);
+        }
+        for (int32_t Index = 0; Index < Infos.Num(); ++Index)
+        {
+            const FFortTreasureChestSpawnInfo& Info = Infos[Index];
+            const FString What = Info.TreasureChestClass ? Info.TreasureChestClass->GetName() : FString(TEXT("treasure chest"));
+            if (Info.TreasureChestMinSpawnPercent.GetValueAtLevel(0.0f) <= 0.0f && Info.TreasureChestMaxSpawnPercent.GetValueAtLevel(0.0f) <= 0.0f)
+            {
+                UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: every placed %s spawns (its spawn percents are 0, left to code the build doesn't have)"), *What);
+                continue;
+            }
+            ApplySpawnPercent(World, Info.TreasureChestClass, Info.TreasureChestMinSpawnPercent, Info.TreasureChestMaxSpawnPercent, true, *What, Classes);
+        }
+    }
+    if (AFortAthenaMapInfo::HasAmmoBoxSpawnInfos())
+    {
+        const TStructArray<FFortAmmoBoxSpawnInfo>& Infos = MapInfo->AmmoBoxSpawnInfos;
+        TArray<UClass*> Classes;
+        for (int32_t Index = 0; Index < Infos.Num(); ++Index)
+        {
+            Classes.Add(Infos[Index].AmmoBoxClass);
+        }
+        for (int32_t Index = 0; Index < Infos.Num(); ++Index)
+        {
+            const FFortAmmoBoxSpawnInfo& Info = Infos[Index];
+            const FString What = Info.AmmoBoxClass ? Info.AmmoBoxClass->GetName() : FString(TEXT("ammo box"));
+            if (Info.AmmoBoxMinSpawnPercent.GetValueAtLevel(0.0f) <= 0.0f && Info.AmmoBoxMaxSpawnPercent.GetValueAtLevel(0.0f) <= 0.0f)
+            {
+                UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: every placed %s spawns (its spawn percents are 0, left to code the build doesn't have)"), *What);
+                continue;
+            }
+            ApplySpawnPercent(World, Info.AmmoBoxClass, Info.AmmoBoxMinSpawnPercent, Info.AmmoBoxMaxSpawnPercent, false, *What, Classes);
+        }
     }
     ApplyVehicleSpawnPercents(GameMode);
 }

@@ -40,6 +40,28 @@ struct FVehicleClassDetails
     static bool IsAvailable() { return StaticStruct() && Member_VehicleClass.IsAvailable() && Member_VehicleMinSpawnPercent.IsAvailable() && Member_VehicleMaxSpawnPercent.IsAvailable(); }
 };
 
+// One kind of placed chest and how many of it a match keeps (AFortAthenaMapInfo::TreasureChestSpawnInfos, which replaces
+// TreasureChestClass and its Min/MaxSpawnPercent; 12.21 and 12.30 have it). The golden POI percents apply to the chests of
+// the places the game state's GoldenPoiLocationTags name, which only the stripped server code picks.
+struct FFortTreasureChestSpawnInfo
+{
+    DefineUnrealStruct(FFortTreasureChestSpawnInfo, FortniteGame)
+    DefineUProperty(UClass*, TreasureChestClass)
+    DefineUStructProperty(FScalableFloat, TreasureChestMinSpawnPercent)
+    DefineUStructProperty(FScalableFloat, TreasureChestMaxSpawnPercent)
+    static bool IsAvailable() { return StaticStruct() && Member_TreasureChestClass.IsAvailable() && Member_TreasureChestMinSpawnPercent.IsAvailable() && Member_TreasureChestMaxSpawnPercent.IsAvailable(); }
+};
+
+// The same for the ammo boxes (AFortAthenaMapInfo::AmmoBoxSpawnInfos).
+struct FFortAmmoBoxSpawnInfo
+{
+    DefineUnrealStruct(FFortAmmoBoxSpawnInfo, FortniteGame)
+    DefineUProperty(UClass*, AmmoBoxClass)
+    DefineUStructProperty(FScalableFloat, AmmoBoxMinSpawnPercent)
+    DefineUStructProperty(FScalableFloat, AmmoBoxMaxSpawnPercent)
+    static bool IsAvailable() { return StaticStruct() && Member_AmmoBoxClass.IsAvailable() && Member_AmmoBoxMinSpawnPercent.IsAvailable() && Member_AmmoBoxMaxSpawnPercent.IsAvailable(); }
+};
+
 // Battle Royale's map settings (from 1.7.2; DefaultMapInfo_C, placed in Athena_Terrain). AFortGameModeAthena's own
 // FinishWorldInitialization (1.7.2 0x3CF860) finds it and sets AFortGameStateAthena::MapInfo.
 class AFortAthenaMapInfo : public AActor
@@ -100,6 +122,12 @@ public:
     static bool HasVehicleClassDetails() { return Member_VehicleClassDetails.IsAvailable() && FVehicleClassDetails::IsAvailable(); }
 
     static bool HasTreasureChestSpawnPercent() { return Member_TreasureChestClass.IsAvailable() && Member_TreasureChestMinSpawnPercent.IsAvailable() && Member_TreasureChestMaxSpawnPercent.IsAvailable(); }
+    // The later layout: one entry per kind of chest or ammo box (12.30: Tiered_Chest_Athena, the two faction chests,
+    // Tiered_Ammo_Athena).
+    DefineUStructArrayProperty(FFortTreasureChestSpawnInfo, TreasureChestSpawnInfos)
+    DefineUStructArrayProperty(FFortAmmoBoxSpawnInfo, AmmoBoxSpawnInfos)
+    static bool HasTreasureChestSpawnInfos() { return Member_TreasureChestSpawnInfos.IsAvailable() && FFortTreasureChestSpawnInfo::IsAvailable(); }
+    static bool HasAmmoBoxSpawnInfos() { return Member_AmmoBoxSpawnInfos.IsAvailable() && FFortAmmoBoxSpawnInfo::IsAvailable(); }
     static bool HasAmmoBoxSpawnPercent() { return Member_AmmoBoxClass.IsAvailable() && Member_AmmoBoxMinSpawnPercent.IsAvailable() && Member_AmmoBoxMaxSpawnPercent.IsAvailable(); }
     // Whether the build has Supply Llamas (3.3 on) and the native code that places them (Finder::ResolveSupplyDropSpawnLive).
     static bool HasLlamas();

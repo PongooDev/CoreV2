@@ -233,6 +233,8 @@ public:
     void OnServerBounceCallback(const FHitResult& Hit, const FVector& ImpactVelocity);
 
     static float GetRandomFlyTime();
+    // Core's: the half height of a spawned pickup's collision (its root capsule), where it rests over a floor.
+    static float GetCollisionHalfHeight();
     static ptrdiff_t PrimaryPickupItemEntryOffset();
     static ptrdiff_t PickedUpOffset();
     static void HookVTables();

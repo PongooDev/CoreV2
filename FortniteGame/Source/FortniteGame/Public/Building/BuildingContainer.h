@@ -59,6 +59,8 @@ public:
     DefineUStructProperty(FFortSearchBounceData, SearchBounceData)
     // The search's time in seconds; the build's PostLoad points its table at the game data's.
     DefineUStructProperty(FCurveTableRowHandle, SearchSpeed)
+    // From 2.4.2: Battle Royale's loot start, which no mesh set copies over (LootSpawnLocation is the mesh set's).
+    DefineUProperty(FVector, LootSpawnLocation_Athena)
     // From 1.7.2 (Battle Royale): loot is tossed onto the ground, and floor loot is out from the start.
     DefineUProperty(FRotator, LootTossDirection_Athena)
     DefineUProperty(float, LootTossSpeed_Athena)

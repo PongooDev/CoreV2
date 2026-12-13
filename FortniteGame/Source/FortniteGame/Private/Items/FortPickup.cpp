@@ -5,6 +5,7 @@
 #include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/SceneComponent.h"
 #include "Curves/CurveBase.h"
 #include "Engine/EngineTypes.h"
@@ -1822,6 +1823,29 @@ void AFortPickup::GivePickupToAI(AFortAIPawn* AIPawn, IFortInventoryOwnerInterfa
     TossEntry(OldEntry, OldEntry.Count);
     Inventory->RemoveWorldItem(OldItem);
 #endif
+}
+
+// The pickup class's default object's root capsule (CollisionCylinder). AFortPickup::CreateFromData (12.30
+// 0xFFFF800920528E20) raises a pickup spawned with a SpawnOwner whose point is between the owner's root and that height
+// above it to just over it, reading the same default object (12.30 Creative containers' SpawnLoot, 0xFFFF8009200EE570,
+// spawns at the container's pivot with itself as SpawnOwner). The size isn't the same in every build: radius 30 and
+// half height 80 on 1.7.2 (0x65BA90) and 1.8 (0x677F80), half height 60 on 12.30 (0xFFFF80092051E8F0;
+// AFortPickupAthena's constructor keeps it).
+float AFortPickup::GetCollisionHalfHeight()
+{
+    constexpr float FallbackHalfHeight = 80.0f;
+    static float HalfHeight = 0.0f;
+    if (HalfHeight <= 0.0f)
+    {
+        AActor* const Default = static_cast<AActor*>(AFortPickup::StaticClass()->GetDefaultObject());
+        UCapsuleComponent* const Capsule = Default ? Cast<UCapsuleComponent>(Default->GetRootComponent()) : nullptr;
+        HalfHeight = Capsule ? Capsule->GetScaledCapsuleHalfHeight() : 0.0f;
+        if (HalfHeight <= 0.0f)
+        {
+            return FallbackHalfHeight;
+        }
+    }
+    return HalfHeight;
 }
 
 float AFortPickup::GetRandomFlyTime()

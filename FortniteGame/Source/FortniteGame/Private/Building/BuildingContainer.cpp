@@ -555,19 +555,22 @@ FVector ABuildingContainer::GetAthenaLootSpawnLocation()
     // started there, 31 above a chest's lid (Tiered_Chest_6_Parent's mesh is 69 high) and 51 above an ammo box's (49).
     // The class's own point (its default object's) is the one its blueprint sets: a chest's (0, 42, 72) is just past its
     // front (local +Y, 30 from the pivot) at the top of the lid, an ammo box's (Tiered_Short_Ammo_3_Parent) (0, 0, 32)
-    // is inside it. The loot leaves from that point, moved out to just past the front of the container's collision, and
-    // no lower than where the pickup's own collision (a capsule, radius 30, half height 80: AFortPickup's constructor,
-    // 1.7.2 0x65BA90, 1.8 0x677F80) would sit on the container's floor, as its toss can't start inside the floor. For
-    // both that is 80 over the pivot (where the pickup comes to rest on the floor in front), 11 above a chest's lid.
+    // is inside it. Where the build has Battle Royale's own point, LootSpawnLocation_Athena (no mesh set copies over it;
+    // 12.30 Tiered_Chest_Athena (0, 50, 30), LootSpawnLocation (0, 42, 40)), the loot leaves from that. The point is
+    // moved out to just past the front of the container's collision, and no lower than where the pickup's own collision
+    // (AFortPickup::GetCollisionHalfHeight) sits on the container's floor, as its toss can't start inside the floor: the
+    // height AFortPickup::CreateFromData itself raises a pickup to over its SpawnOwner's root (80 over the pivot on 1.7.2,
+    // 60 on 12.30). Epic's search is compiled out; its pickups likely had the container as SpawnOwner, as the 12.30
+    // Creative containers' do, and Core leaves SpawnOwner unset (it becomes the pickup's Owner too).
     constexpr float PickupRadius = 30.0f;
-    constexpr float PickupHalfHeight = 80.0f;
     ABuildingContainer* Default = static_cast<ABuildingContainer*>(GetClass()->GetDefaultObject());
-    const FVector LocalLocation = Default && Default != this ? static_cast<FVector>(Default->LootSpawnLocation) : static_cast<FVector>(LootSpawnLocation);
+    const FVector LocalLocation = Member_LootSpawnLocation_Athena.IsAvailable() ? static_cast<FVector>(LootSpawnLocation_Athena)
+        : Default && Default != this ? static_cast<FVector>(Default->LootSpawnLocation) : static_cast<FVector>(LootSpawnLocation);
     const FTransform ContainerTransform = GetTransform();
     FVector Location = ContainerTransform.TransformPosition(LocalLocation);
     const FVector Forward = GetAthenaTossForward();
     Location = Location + Forward * FMath::Max(GetAthenaLootFront() + PickupRadius - (Location | Forward), 0.0f);
-    Location.Z = FMath::Max(Location.Z, ContainerTransform.GetLocation().Z + PickupHalfHeight);
+    Location.Z = FMath::Max(Location.Z, ContainerTransform.GetLocation().Z + AFortPickup::GetCollisionHalfHeight());
     return Location;
 }
 

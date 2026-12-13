@@ -21,6 +21,18 @@ AActor* UGameplayStatics::FinishSpawningActor(AActor* Actor, const FTransform& S
     return Params.Call(StaticClass()->GetDefaultObject()) ? Params.Take<AActor*>(L"ReturnValue") : nullptr;
 }
 
+void UGameplayStatics::FlushLevelStreaming(const UObject* WorldContextObject)
+{
+    UFunction* Function = FindStaticFunction_FlushLevelStreaming();
+    if (!Function || !StaticClass() || !WorldContextObject)
+    {
+        return;
+    }
+    Reflection::FParams Params(Function);
+    Params.Set(L"WorldContextObject", WorldContextObject);
+    Params.Call(StaticClass()->GetDefaultObject());
+}
+
 TArray<AActor*> UGameplayStatics::GetAllActorsOfClass(const UObject* WorldContextObject, UClass* ActorClass)
 {
     UFunction* Function = FindStaticFunction_GetAllActorsOfClass();

@@ -7,6 +7,7 @@
 #include "ReflectionParams.h"
 #include "UObject/Class.h"
 #include "Engine/LevelStreaming.h"
+#include "Kismet/GameplayStatics.h"
 #include "UObject/UObjectGlobals.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
@@ -176,6 +177,17 @@ void ABuildingFoundation::SetDynamicFoundationEnabled(bool bEnabled)
         if (!bEnabled && Member_bServerStreamedInLevel.IsAvailable() && bServerStreamedInLevel)
         {
             bServerStreamedInLevel = false;
+        }
+        // The level goes now, not over the next frames: the plot swapped in for it can share its space, and while both are
+        // loaded the new level's building actors are destroyed as they are added. 12.30's DPY01 swap turns the Yacht
+        // (LF_Athena_POI_15x31_2) off and Deadpool's (LF_Athena_POI_15x35, the same spot) on in one call; with the Yacht's
+        // Apollo_POI_Yacht_001 still being removed, the server destroyed ~230 of Apollo_POI_Yacht_002's lower-deck actors
+        // (the engines, the vault's faction chests, the DJ booth) as it streamed in, and their destruction infos made every
+        // client drop its own copies (CoreV2 #1116). The engine's own level streaming flush (UWorld::FlushLevelStreaming,
+        // through UGameplayStatics) removes it before that; Epic's body is stripped, so where it did this is a best guess.
+        if (!bEnabled)
+        {
+            UGameplayStatics::FlushLevelStreaming(this);
         }
     }
     UE_LOG(LogFortBuilding, Log, TEXT("SetDynamicFoundationEnabled: %s is %s%s"), *GetName(), bEnabled ? TEXT("on") : TEXT("off"),

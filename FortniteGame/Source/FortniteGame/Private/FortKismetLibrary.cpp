@@ -878,6 +878,33 @@ bool UFortKismetLibrary::HasCreateTossAmmoPickup()
     return bHas;
 }
 
+bool UFortKismetLibrary::HasTossPickupFromContainer()
+{
+    static const bool bHas = FindStaticFunction_TossPickupFromContainer() != nullptr;
+    return bHas;
+}
+
+void UFortKismetLibrary::TossPickupFromContainer(UObject* WorldContextObject, AActor* Container, AFortPickup* Pickup, int32_t NumSteps, int32_t Step, float LootTossConeHalfAngle, const FRotator& LootTossDirection, float LootTossSpeed, bool bForceHidePickupMinimapIndicator)
+{
+    UFunction* Function = HasTossPickupFromContainer() ? FindStaticFunction_TossPickupFromContainer() : nullptr;
+    UObject* Default = Function && StaticClass() ? StaticClass()->GetDefaultObject() : nullptr;
+    if (!Default || !Container || !Pickup)
+    {
+        return;
+    }
+    Reflection::FParams Params(Function, true);
+    Params.Set(L"WorldContextObject", WorldContextObject);
+    Params.Set(L"Container", Container);
+    Params.Set(L"Pickup", Pickup);
+    Params.Set(L"NumSteps", NumSteps);
+    Params.Set(L"Step", Step);
+    Params.Set(L"LootTossConeHalfAngle", LootTossConeHalfAngle);
+    Params.Set(L"LootTossDirection", LootTossDirection);
+    Params.Set(L"LootTossSpeed", LootTossSpeed);
+    Params.Set(L"bForceHidePickupMinimapIndicator", bForceHidePickupMinimapIndicator);
+    Params.Call(Default);
+}
+
 bool UFortKismetLibrary::ShouldTossAmmoForWeaponPickup()
 {
     if (!HasCreateTossAmmoPickup())

@@ -56,6 +56,7 @@ class UFortKismetLibrary : public UObject
     DefineUFunction(MakeGameplayEffectContainerSpecFromAbilityComponent)
     DefineUFunction(SpawnProjectile)
     DefineUFunction(CreateTossAmmoPickupForWeaponItemDefinitionAtLocation)
+    DefineUFunction(TossPickupFromContainer)
     DefineUFunction(DropInstancedLoot)
     DefineUFunction(DropInstancedLootAtLocation)
 
@@ -129,6 +130,14 @@ public:
     // Core's callers ask it, read each time so a hotfix's [ConsoleVariables] counts. Core's name.
     static bool ShouldTossAmmoForWeaponPickup();
     static AFortPickup* CreateTossAmmoPickupForWeaponItemDefinitionAtLocation(UObject* WorldContextObject, const UFortWeaponItemDefinition* WeaponItemDefinition, const FGameplayTagContainer& SourceTags, const FVector& Location, uint8_t SourceTypeFlag, uint8_t SpawnSource);
+    // A container's toss of its Step-th of NumSteps pickups, the build's own (12.30 CL-12624643 exec 0xffff800920e46150,
+    // body 0xffff8009203FB720): the items fan out in columns across LootTossConeHalfAngle (one column per 18 degrees,
+    // alternating sides of LootTossDirection turned with the container) and rows whose speed runs from 0.7 to 1.0 of
+    // LootTossSpeed; the pickup's toss (0xffff80092053F9C0) sets its movement's velocity, bTossedFromContainer and
+    // bForceHidePickupMinimapIndicator, and leaves bCombinePickupsWhenTossCompletes off. In 12.21 and 12.30; not in 9.30
+    // and older (the builds between aren't on hand). Whether the build has it, looked up once.
+    static bool HasTossPickupFromContainer();
+    static void TossPickupFromContainer(UObject* WorldContextObject, AActor* Container, AFortPickup* Pickup, int32_t NumSteps, int32_t Step, float LootTossConeHalfAngle, const FRotator& LootTossDirection, float LootTossSpeed, bool bForceHidePickupMinimapIndicator);
     // Instanced loot (Save the World): LootTierGroup rolled for each of RelevantPlayers, dropped as pickups only that
     // player sees and may take (the pickup's OptionalOwnerID). DropInstancedLoot drops from PawnContext's location;
     // DropInstancedLootAtLocation from DropLocation, with SourceTypeFlag (EFortPickupSourceTypeFlag). 12.21 (CL-12353830)

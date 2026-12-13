@@ -66,6 +66,8 @@ public:
     DefineBitfieldUProperty(bStartAlreadySearched_Athena)
     // The dungeons' treasure urns: the loot is tossed out, as Battle Royale's is.
     DefineBitfieldUProperty(bForceTossLootOnSpawn)
+    // Passed to the build's container toss (UFortKismetLibrary::TossPickupFromContainer): the pickups get no minimap marker.
+    DefineBitfieldUProperty(bForceHidePickupMinimapIndicator)
     // From 3.2: PostUpdate keeps the random list's next value here for InitializeTierGroupData's show roll.
     DefineUProperty(float, SavedReservedRandomValueResult)
 

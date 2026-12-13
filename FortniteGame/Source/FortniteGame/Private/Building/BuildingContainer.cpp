@@ -1166,7 +1166,17 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
                 }
                 if (AFortPickup* Pickup = AFortPickup::CreatePickup(World, Entry, &SpawnLocation, &SpawnRotation, nullptr, nullptr, PickupSourceTypeFlags, InPickupSpawnSource))
                 {
-                    if (bToss)
+                    if (bToss && bAthena && UFortKismetLibrary::HasTossPickupFromContainer() && Member_LootTossDirection_Athena.IsAvailable() && Member_LootTossSpeed_Athena.IsAvailable()
+                        && Member_LootTossConeHalfAngle_Athena.IsAvailable())
+                    {
+                        // Where the build has its container toss (12.21+), the loot leaves through it, in its fan rather
+                        // than Core's random cone, and doesn't combine when it lands (the toss leaves
+                        // bCombinePickupsWhenTossCompletes off). Epic's search, compiled out, likely made this call
+                        // for each item; Step is the item's index.
+                        const bool bHideMinimap = Member_bForceHidePickupMinimapIndicator.IsAvailable() && bForceHidePickupMinimapIndicator;
+                        UFortKismetLibrary::TossPickupFromContainer(World, this, Pickup, LootDrops.Num(), Index, LootTossConeHalfAngle_Athena, LootTossDirection_Athena, LootTossSpeed_Athena, bHideMinimap);
+                    }
+                    else if (bToss)
                     {
                         Pickup->TossFromContainer(FinalLocation, GetAthenaLootTossVelocity());
                     }

@@ -7,6 +7,7 @@
 #include "Math/Transform.h"
 #include "Natives.h"
 #include "ReflectionParams.h"
+#include "UObject/UObjectIterator.h"
 
 #include <type_traits>
 #include "Logging/LogMacros.h"
@@ -63,6 +64,67 @@ void AFortOctopusVehicle::ServerSetTowhookAttachState(const FNetTowhookAttachSta
     Reflection::FParams Params(StaticFunction_ServerSetTowhookAttachState());
     Params.Set(L"InTowhookAttachState", InTowhookAttachState);
     Params.Call(this);
+}
+
+// The Baller's driver aims the towhook on his client (12.30 CL-12624643 0x1960A50, from the vehicle's tick) and, once
+// enough time has passed, sends the aim with ServerUpdateTowhook (12.30 0x2900AD0). The client builds compile its
+// _Implementation out (12.30: slot 0x1D4 is the shared empty function; 8.30 CL-5793395: nothing but the constructor
+// writes NetTowhookAimDir, +0x13D4), so NetTowhookAimDir never replicates and the other players see the Baller's
+// towhook aimed straight ahead. Best guess at Epic's body: keep the aim for replication, and take it on the server as
+// every other machine does in OnRep_NetTowhookAimDir (12.30 0x19428F0: the aim the towhook model uses, unless the
+// vehicle is locally controlled).
+void AFortOctopusVehicle::ServerUpdateTowhook_Implementation(const FVector& InNetTowhookAimDir)
+{
+#if WITH_SERVER_CODE
+    NetTowhookAimDir = InNetTowhookAimDir;
+    OnRep_NetTowhookAimDir();
+#endif
+}
+
+void AFortOctopusVehicle::OnRep_NetTowhookAimDir()
+{
+    Reflection::FParams Params(StaticFunction_OnRep_NetTowhookAimDir());
+    Params.Call(this);
+}
+
+void AFortOctopusVehicle::ServerUpdateTowhook_ImplementationHK(AFortOctopusVehicle* This, const FVector& InNetTowhookAimDir)
+{
+    This->ServerUpdateTowhook_Implementation(InNetTowhookAimDir);
+}
+
+void AFortOctopusVehicle::HookVTables()
+{
+#if WITH_SERVER_CODE
+    // 8.10+: the RPC, its replicated aim and the OnRep (7.20 to 7.40's AFortOctopusVehicle has none of them).
+    UFunction* Function = StaticClass() ? FindStaticFunction_ServerUpdateTowhook() : nullptr;
+    if (!Function || !FindStaticFunction_OnRep_NetTowhookAimDir()
+        || !StaticClass()->FindPropertyByName(FName(L"NetTowhookAimDir", FNAME_Find)))
+    {
+        return;
+    }
+    UObject* Default = StaticClass()->GetDefaultObject(false);
+    void** DefaultVTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
+    const int32_t Index = Finder::ImplementationIndex(Function);
+    if (!DefaultVTable || Index < 0 || DefaultVTable[Index] != Natives::SharedEmptyFunction)
+    {
+        UE_LOG(LogFortVehicle, Log, TEXT("Finder: AFortOctopusVehicle::ServerUpdateTowhook_Implementation is native in this build"));
+        return;
+    }
+    int32_t Swapped = 0;
+    for (TObjectIterator<UClass> It; It; ++It)
+    {
+        UClass* Class = *It;
+        UObject* ClassDefault = Class->IsChildOf(StaticClass()) ? Class->GetDefaultObject(false) : nullptr;
+        void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+        if (VTable && VTable[Index] == Natives::SharedEmptyFunction)
+        {
+            Hooks::SwapVTable(L"AFortOctopusVehicle::ServerUpdateTowhook_Implementation", VTable, Index,
+                reinterpret_cast<void*>(&ServerUpdateTowhook_ImplementationHK));
+            ++Swapped;
+        }
+    }
+    UE_LOG(LogFortVehicle, Log, TEXT("Finder: AFortOctopusVehicle::ServerUpdateTowhook_Implementation (slot 0x%X) is stripped, restored in %d classes"), Index, Swapped);
+#endif
 }
 
 void AFortOctopusVehicle::HookCallSites()

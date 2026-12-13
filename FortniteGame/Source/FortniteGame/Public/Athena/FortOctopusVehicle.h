@@ -25,15 +25,25 @@ class AFortOctopusVehicle : public AFortAthenaVehicle
 {
     DefineUnrealClass(AFortOctopusVehicle, FortniteGame)
     DefineUFunction(ServerSetTowhookAttachState)
+    DefineUFunction(ServerUpdateTowhook)
+    DefineUFunction(OnRep_NetTowhookAimDir)
+    // FVector_NetQuantizeNormal (an FVector).
+    DefineUProperty(FVector, NetTowhookAimDir)
 
 public:
     // The towhook has hit Component at WorldLocation (WorldNormal): attach the vehicle there.
     void SetTowhookAttachState(const TWeakObjectPtr<UPrimitiveComponent>& Component, const FVector& WorldLocation, const FVector& WorldNormal);
     void ServerSetTowhookAttachState(const FNetTowhookAttachState& InTowhookAttachState);
 
+    // Restored (stripped from 8.10 on, see the .cpp): the driver's towhook aim, for the other players' Ballers.
+    void ServerUpdateTowhook_Implementation(const FVector& InNetTowhookAimDir);
+    void OnRep_NetTowhookAimDir();
+
     static void HookCallSites();
+    static void HookVTables();
 
 private:
+    static void ServerUpdateTowhook_ImplementationHK(AFortOctopusVehicle* This, const FVector& InNetTowhookAimDir);
     static void SetTowhookAttachStateCall(AFortOctopusVehicle* This, const TWeakObjectPtr<UPrimitiveComponent>& Component, const FVector& WorldLocation, const FVector& WorldNormal);
     // 12.00 on: the projectile passes the TWeakObjectPtr by value (in rdx), not by reference.
     static void SetTowhookAttachStateCallByValue(AFortOctopusVehicle* This, TWeakObjectPtr<UPrimitiveComponent> Component, const FVector& WorldLocation, const FVector& WorldNormal);

@@ -689,6 +689,8 @@ static void InstallHooks()
             // ... and an ability's own weapon for the seat (EquipVehicleWeapon, stripped).
             UFortGameplayAbility::HookVehicleWeaponNative();
             AFortOctopusVehicle::HookCallSites();
+            // ... and the towhook aim its driver sends (ServerUpdateTowhook_Implementation, stripped).
+            AFortOctopusVehicle::HookVTables();
             Finder::ResolveAthenaHeroLive();
             ABuildingTrap::HookVTables();
             ABuildingItemCollectorActor::HookVTables();

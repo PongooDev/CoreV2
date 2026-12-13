@@ -165,6 +165,18 @@ void ABuildingFoundation::SetDynamicFoundationEnabled(bool bEnabled)
                 Params.Call(reinterpret_cast<UObject*>(Streaming));
             }
         }
+        // 12.30 (CL-12624643): the server no longer has the level, so its replicated bServerStreamedInLevel goes too.
+        // OnLevelStreamedIn (0x1B15620) set it when the level loaded, and a client's OnRep_ServerStreamedInLevel
+        // (0x1B16FA0) adds a dynamic plot with it to its own foundation streaming without looking at the enabled state;
+        // only the DynamicFoundationRepData OnRep's handler (0x1B10F30) takes it out again, and only once the plot has
+        // begun play on that client. The Yacht (Apollo_POI_Foundations' LF_Athena_POI_15x31_2, StartEnabled_Stationary)
+        // streams in at PostUpdate before BP_CalendarDynamicPOISelect turns it off for DPY01 (Deadpool's
+        // LF_Athena_POI_15x35): left set, players saw both yachts (CoreV2 #1110). Turned on again, OnLevelStreamedIn
+        // sets it again when the level has loaded.
+        if (!bEnabled && Member_bServerStreamedInLevel.IsAvailable() && bServerStreamedInLevel)
+        {
+            bServerStreamedInLevel = false;
+        }
     }
     UE_LOG(LogFortBuilding, Log, TEXT("SetDynamicFoundationEnabled: %s is %s%s"), *GetName(), bEnabled ? TEXT("on") : TEXT("off"),
         bStreamIn ? (LevelStreamInfo ? TEXT(", its level streaming in") : TEXT(", its level not streamed (no level picked)"))

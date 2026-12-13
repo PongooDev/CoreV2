@@ -202,7 +202,7 @@ void AFortAthenaMutator_Cobalt::OnGamePhaseChanged(uint8_t NewPhase)
     // The bracket holds the playlist's MaxTeamCount teams (Epic's BeginPlay caches it as NumOfTeams) and never starts
     // below round 0: the clients read ActiveRound as an unsigned byte (12.30 UCobaltRoundStartWidgetBase::
     // HandleUpdateRoundStartWidgetVisibility 0xFFFF800923062260 passes it + 1 to HandleUpdateVsInfo_BP), so round -1 was
-    // round 256 and the versus screen never went away (CoreV2 #1120). More teams than that only come from Core's forced
+    // round 256 on the versus screen (CoreV2 #1120). More teams than that only come from Core's forced
     // bots (a solo player and 63 bots make 17): the smallest bot-only teams over the bracket's size are out before it
     // starts, as the losers of a round are.
     const int32_t FinalRound = GetFinalRoundIndex();
@@ -430,6 +430,13 @@ void AFortAthenaMutator_Cobalt::SetupStormShieldsForNextRound_Bracket()
     // ClientRestart, on the client. A skydive begun here was undone at once and the player fell from the sky (CoreV2 #1076:
     // "Possess" of the same pawn 3 ms after the teleport, server mode Falling). So the drop runs on the timer manager's
     // next tick, after the restart.
+    // bTeleportComplete is set only when the versus screen's time is up, for the first round too (best guess at Epic's
+    // order: 21.40 keeps a MinimumVersusScreenDurationTimerHandle and bMinimumVersusScreenDurationTimerActive beside it,
+    // the server body is stripped). Its OnRep is the clients' only
+    // hide of the versus screen (12.30 OnRep_TeleportComplete 0xFFFF80091FFD8BD0 broadcasts OnUpdateVsDisplayVisibility
+    // with !bTeleportComplete), and LTMCobaltRoundStartWidget plays its Intro only once the round info's perk intro has
+    // finished (Round0Intro, a 5 s Delay, Round0Outro, then OnPerkIntroFinished): set at the first round's drop, the hide
+    // came 0.2 s after the show, before the Intro, so the screen came up after its hide and stayed (CoreV2 #1120).
     const FWeakObjectPtr WeakThis(reinterpret_cast<UObject*>(this));
     if (bFirstRound)
     {
@@ -451,6 +458,7 @@ void AFortAthenaMutator_Cobalt::SetupStormShieldsForNextRound_Bracket()
                 Mutator->DestroyStormShields();
                 Mutator->TeleportPlayersToStormShields();
             }
+            Mutator->bTeleportComplete = true;
             Mutator->bRoundStartWidgetSequenceRunning = false;
             Mutator->ForceNetUpdate();
             Mutator->BeginRoundTimer();
@@ -515,8 +523,6 @@ void AFortAthenaMutator_Cobalt::TeleportPlayersToStormShields()
             }
         }
     }
-    bTeleportComplete = true;
-    ForceNetUpdate();
     UE_LOG(LogFortCobalt, Log, TEXT("Knockout: round %d, %d players teleported into their fights"), static_cast<int32_t>(ActiveRound), Teleported);
 #endif
 }

@@ -6161,9 +6161,11 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
     }
     else if (Distance > IdealAttackRange)
     {
-        // Into the range with a margin, Core's (Epic's RangeReachHysteresisRatio is data not found), so the bot doesn't
-        // stop and start at its edge.
-        MoveTowards(TargetLocation, Now, IdealAttackRange * 0.8f);
+        // 12.30's evaluator (sub_FFFF80091FDCE120) only sets MoveToDestination while the target is past IdealAttackRange,
+        // and BT_Phoebe_MoveToRange's "Range Move To" walks to the target with AcceptableRadius 50 until its decorator
+        // aborts it, so the bot stops at the range's edge (the else branch here). RangeReachHysteresisRatio (21.40) is a
+        // later addition: 12.30's constructor sets no such member. 50 is the BT's value, which no backport build ships.
+        MoveTowards(TargetLocation, Now, 50.0f);
     }
     else
     {

@@ -7,6 +7,7 @@
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
+#include "Algo/Sort.h"
 #include "Athena/FortPoiVolume.h"
 #include "Engine/World.h"
 #include "Finder.h"
@@ -187,7 +188,7 @@ void AFortAthenaMutator_Cobalt::OnGamePhaseChanged(uint8_t NewPhase)
     {
         return;
     }
-    const TArray<uint8_t> Teams = GetAdvancingTeams();
+    TArray<uint8_t> Teams = GetAdvancingTeams();
     if (Teams.Num() == 0)
     {
         UE_LOG(LogFortCobalt, Warning, TEXT("Knockout: no team has a player as the safe zones begin, the bracket doesn't start"));
@@ -195,17 +196,71 @@ void AFortAthenaMutator_Cobalt::OnGamePhaseChanged(uint8_t NewPhase)
     }
     State.bCobaltStarted = true;
     // The bracket's first round is the one that leaves one team after the last round: 16 squads start at round 0, 3
-    // squads at FinalRound - 1 (one has a bye). More teams than the playlist's MaxTeamCount (a solo player and 63 bots
-    // make 17) start below 0, so the two teams' round is still GetFinalRoundIndex(): the clients' round name is
-    // UCobaltWidgetBase::GetRoundNameIndex (12.21 0xFFFF800962132820: RoundNames.Num() + Max(ActiveRound, 0) -
-    // GetFinalRoundIndex() - 1), which showed "Invalid Round" for a fifth round from 0 and "Finals" with 3 teams left
-    // (CoreV2 #1089).
+    // squads at FinalRound - 1 (one has a bye), so the two teams' round is GetFinalRoundIndex(): the clients' round name
+    // is UCobaltWidgetBase::GetRoundNameIndex (12.21 0xFFFF800962132820: RoundNames.Num() + Max(ActiveRound, 0) -
+    // GetFinalRoundIndex() - 1), which showed "Invalid Round" for a fifth round from 0 (CoreV2 #1089).
+    // The bracket holds the playlist's MaxTeamCount teams (Epic's BeginPlay caches it as NumOfTeams) and never starts
+    // below round 0: the clients read ActiveRound as an unsigned byte (12.30 UCobaltRoundStartWidgetBase::
+    // HandleUpdateRoundStartWidgetVisibility 0xFFFF800923062260 passes it + 1 to HandleUpdateVsInfo_BP), so round -1 was
+    // round 256 and the versus screen never went away (CoreV2 #1120). More teams than that only come from Core's forced
+    // bots (a solo player and 63 bots make 17): the smallest bot-only teams over the bracket's size are out before it
+    // starts, as the losers of a round are.
     const int32_t FinalRound = GetFinalRoundIndex();
-    FirstRound = static_cast<int8_t>(FMath::Max(FinalRound - RoundsToDecide(Teams.Num()) + 1, -100));
+    const int32_t BracketSize = 2 << FinalRound;
+    TArray<uint8_t> LeftOut;
+    if (Teams.Num() > BracketSize)
+    {
+        struct FTeamSeat
+        {
+            uint8_t Team = 0;
+            bool bHasHuman = false;
+            int32_t Players = 0;
+        };
+        TArray<FTeamSeat> Seats;
+        for (const uint8_t Team : Teams)
+        {
+            FTeamSeat& Seat = Seats[Seats.AddDefaulted()];
+            Seat.Team = Team;
+            for (AFortPlayerStateAthena* const PlayerState : GetPlayerStatesForTeam(Team))
+            {
+                Seat.bHasHuman = Seat.bHasHuman || Cast<APlayerController>(reinterpret_cast<UObject*>(ControllerOf(PlayerState))) != nullptr;
+                ++Seat.Players;
+            }
+        }
+        Algo::Sort(Seats, [](const FTeamSeat& A, const FTeamSeat& B)
+        {
+            if (A.bHasHuman != B.bHasHuman)
+            {
+                return A.bHasHuman;
+            }
+            return A.Players != B.Players ? A.Players > B.Players : A.Team < B.Team;
+        });
+        TArray<uint8_t>& AllLosers = TeamLosers;
+        for (int32_t Index = BracketSize; Index < Seats.Num(); ++Index)
+        {
+            LeftOut.Add(Seats[Index].Team);
+            AllLosers.AddUnique(Seats[Index].Team);
+            Teams.RemoveSingle(Seats[Index].Team);
+        }
+        UE_LOG(LogFortCobalt, Log, TEXT("Knockout: %d teams for a bracket of %d, %d bot team(s) left out"), Seats.Num(), BracketSize, LeftOut.Num());
+    }
+    FirstRound = static_cast<int8_t>(FMath::Max(FinalRound - RoundsToDecide(Teams.Num()) + 1, 0));
     ActiveRound = FirstRound;
     bIsCobaltFinished = false;
     UE_LOG(LogFortCobalt, Log, TEXT("Knockout: %d teams, rounds %d to %d (the final)"), Teams.Num(), static_cast<int32_t>(FirstRound), FinalRound);
     SetupStormShieldsForNextRound_Bracket();
+    if (LeftOut.Num() > 0 && GetWorld())
+    {
+        // After the phase's restart of every player (see the first round's drop), so the kill isn't undone.
+        const FWeakObjectPtr WeakThis(reinterpret_cast<UObject*>(this));
+        GetWorld()->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakThis, LeftOut]()
+        {
+            if (AFortAthenaMutator_Cobalt* Mutator = reinterpret_cast<AFortAthenaMutator_Cobalt*>(WeakThis.Get()))
+            {
+                Mutator->EliminateLosers(LeftOut);
+            }
+        }));
+    }
 #endif
 }
 
@@ -714,6 +769,7 @@ void AFortAthenaMutator_Cobalt::DestroyStormShields()
 void AFortAthenaMutator_Cobalt::IncrementActiveRound()
 {
     // Core's: a team that left skips the bracket ahead, so the round of the last two teams stays GetFinalRoundIndex().
+    // OnGamePhaseChanged caps the bracket's teams, so this never goes below 0 (the clients read the round unsigned).
     const int32_t Aligned = GetFinalRoundIndex() - RoundsToDecide(GetAdvancingTeams().Num()) + 1;
     ActiveRound = static_cast<int8_t>(FMath::Max(ActiveRound + 1, Aligned));
     ForceNetUpdate();

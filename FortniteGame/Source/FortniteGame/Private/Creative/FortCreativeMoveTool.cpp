@@ -1436,6 +1436,15 @@ void AFortCreativeMoveTool::ServerSpawnActorWithTransform_Implementation(AActor*
     ABuildingSMActor* Building = Cast<ABuildingSMActor>(static_cast<UObject*>(Spawned));
     if (!bForPreviewing && Building && Building->bRegisterWithStructuralGrid)
     {
+        // 12.21 and 12.30 (likely from 11.20, where bRegisterWithStructuralGrid became SaveGame): the support restore in
+        // SpawnActorFromTemplate runs while the piece still has its preview's false, so its AddToGrid (12.30 0x1B31020)
+        // skips the grid, and the call below is no registration on these builds: ABuildingActor's slot pair is
+        // DelayedRetestSupportedByWorld and a timer (12.30 0x1B3B590, 12.21 0x1AED420) to the structural check (slot
+        // 0x199, 12.30 0x1B39070), which finds a piece outside the grid unsupported and destroys it a few seconds after
+        // it's placed (#1108; a piece built against it had no support either). The piece joins the grid first with the
+        // build's own ABuildingSMActor::AddToGrid (guarded against a second add; SavedDirectlySupportedStatus is
+        // cleared, so it tests the world for direct support). Epic's server body is stripped from 9.00: best guess.
+        Building->AddToGrid();
         reinterpret_cast<void (*)(AActor*)>(Natives::ABuildingSMActor_AddToStructuralGrid)(Building);
     }
 }

@@ -83,6 +83,8 @@ public:
     DefineBitfieldUProperty(bRegisterWithStructuralGrid)
     DefineBitfieldUProperty(bIsForPreviewing)
     DefineUProperty(uint8_t, SavedDirectlySupportedStatus)
+    // 12.21+ reflect it (12.30 execAddToGrid 0x2660A50 -> 0x1B31020); older builds may not.
+    DefineUFunction(AddToGrid)
     DefineUProperty(uint8_t, BuildingAnimation)
     static ptrdiff_t BuildingAnimationOffset() { return Member_BuildingAnimation.IsAvailable() ? Member_BuildingAnimation.GetOffsetChecked() : -1; }
     static ptrdiff_t SavedDirectlySupportedStatusOffset() { return Member_SavedDirectlySupportedStatus.IsAvailable() ? Member_SavedDirectlySupportedStatus.GetOffsetChecked() : -1; }
@@ -107,6 +109,7 @@ public:
     // ILevelSaveSpawnable (12.21 strips it, see HookPostLevelSaveSpawnCleanup).
     void PostLevelSaveSpawnCleanup_Implementation();
     void DelayedRetestSupportedByWorld();
+    void AddToGrid();
 
     static bool ResolveLootQuota();
     static ptrdiff_t EditingPlayerOffset() { return Member_EditingPlayer.GetOffsetChecked(); }

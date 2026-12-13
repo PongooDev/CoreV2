@@ -540,6 +540,15 @@ void ABuildingSMActor::DelayedRetestSupportedByWorld()
     }
 }
 
+void ABuildingSMActor::AddToGrid()
+{
+    if (UFunction* const Function = FindStaticFunction_AddToGrid())
+    {
+        Reflection::FParams Params(Function, true);
+        Params.Call(this);
+    }
+}
+
 // ILevelSaveSpawnable's offset in every building (ABuildingActor declares it) and the overrides that lost their
 // Super::PostLevelSaveSpawnCleanup_Implementation call, by interface vtable: Core's hook bookkeeping, not Epic's data.
 static ptrdiff_t LevelSaveSpawnableOffset = -1;

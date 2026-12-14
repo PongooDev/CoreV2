@@ -151,26 +151,10 @@ public:
     static void Hook();
     static void HookCallSites();
 
-private:
-    static inline void (*OnWorldRecordQueryCompleteOG)(AFortWorldManager* This, bool bSuccess) = nullptr;
-    static void OnWorldRecordQueryCompleteHK(AFortWorldManager* This, bool bSuccess);
-    static inline void (*ServerTickLoadingOrCreatingWorldOG)(AFortWorldManager* This) = nullptr;
-    static void ServerTickLoadingOrCreatingWorldHK(AFortWorldManager* This);
-    static inline void (*SendNewPlayerEventOG)(AFortPlayerController* PlayerController) = nullptr;
-    static void SendNewPlayerEventHK(AFortPlayerController* PlayerController);
-    static bool UpdatePlayerQuickBarRecordsCall(AFortWorldManager* This, AFortPlayerController* PlayerController);
-    static void ConditionalFoundationQuotaCall(AFortWorldManager* This);
-    static void GetLootQuotasForCategoryCall(const FName* QuotaCategory, FFortTileLootData* OutLootData, int32_t WorldLevel);
-    static FFortTileLootData* GetTileRecordCall(AFortWorldManager* This, void* TileInfo, int32_t TileIndex, TArray<int32_t>& OutLevelIndices);
-    static void HookWorldLoot();
-    static AFortWorldManager* ConditionalFoundationContextCall(AFortWorldManager* This);
-    static bool SelectConditionalFoundationsCall(AFortWorldManager* This, const void* Query, TArray<AActor*>& OutSelected, void* OutUnselected, void* RandomStream, float MinDistance, bool bFlag);
-    static TArray<AActor*>* SpawnExplorationActorsCall(TArray<AActor*>* Result, UWorld* World, const FFortPlacementActorFinderInfo* FinderInfo, bool* bOutSucceeded, void* RandomStream);
-
-    bool SelectConditionalFoundations(const FScriptArray& Requests, TArray<AActor*>& OutSelected, void* RandomStream);
+    // The conditional foundation quota's tier (unreflected; Natives::AFortWorldManager_ConditionalFoundationTierIndex), -1 without one.
     int32_t GetConditionalFoundationTierIndex() const;
-    FFortBuildingRandomList* GetLootRandomList();
 
-    bool GetPlayerQuickBarRecords(AFortPlayerController* PlayerController, FQuickBar*& OutPrimary, FQuickBar*& OutSecondary);
-    bool CachePlayerQuickBarRecords(AFortPlayerController* PlayerController);
+private:
+    static void HookWorldLoot();
+    FFortBuildingRandomList* GetLootRandomList();
 };

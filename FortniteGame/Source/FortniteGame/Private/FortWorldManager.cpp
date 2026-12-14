@@ -54,6 +54,23 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 DEFINE_LOG_CATEGORY_STATIC(LogFortWorld, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogFortLootQuota, Log, All);
 
+// The detoured originals (AFortWorldManager::Hook).
+static void (*OnWorldRecordQueryCompleteOG)(AFortWorldManager* This, bool bSuccess) = nullptr;
+static void (*ServerTickLoadingOrCreatingWorldOG)(AFortWorldManager* This) = nullptr;
+static void (*SendNewPlayerEventOG)(AFortPlayerController* PlayerController) = nullptr;
+
+static void OnWorldRecordQueryCompleteHK(AFortWorldManager* This, bool bSuccess);
+static void ServerTickLoadingOrCreatingWorldHK(AFortWorldManager* This);
+static void SendNewPlayerEventHK(AFortPlayerController* PlayerController);
+static bool UpdatePlayerQuickBarRecordsCall(AFortWorldManager* This, AFortPlayerController* PlayerController);
+static void ConditionalFoundationQuotaCall(AFortWorldManager* This);
+static void GetLootQuotasForCategoryCall(const FName* QuotaCategory, FFortTileLootData* OutLootData, int32_t WorldLevel);
+static FFortTileLootData* GetTileRecordCall(AFortWorldManager* This, void* TileInfo, int32_t TileIndex, TArray<int32_t>& OutLevelIndices);
+static AFortWorldManager* ConditionalFoundationContextCall(AFortWorldManager* This);
+static bool SelectConditionalFoundationsCall(AFortWorldManager* This, const void* Query, TArray<AActor*>& OutSelected, void* OutUnselected, void* RandomStream, float MinDistance, bool bFlag);
+static TArray<AActor*>* SpawnExplorationActorsCall(TArray<AActor*>* Result, UWorld* World, const FFortPlacementActorFinderInfo* FinderInfo, bool* bOutSucceeded, void* RandomStream);
+static bool SelectConditionalFoundations(AFortWorldManager* WorldManager, const FScriptArray& Requests, TArray<AActor*>& OutSelected, void* RandomStream);
+
 static float RandomStreamFraction(void* RandomStream)
 {
     if (!RandomStream)
@@ -925,7 +942,7 @@ int32_t AFortWorldManager::GetOrAllocatePlayerID(const FString& UniqueId, const 
 #endif
 }
 
-bool AFortWorldManager::GetPlayerQuickBarRecords(AFortPlayerController* PlayerController, FQuickBar*& OutPrimary, FQuickBar*& OutSecondary)
+static bool GetPlayerQuickBarRecords(AFortWorldManager* WorldManager, AFortPlayerController* PlayerController, FQuickBar*& OutPrimary, FQuickBar*& OutSecondary)
 {
 #if WITH_SERVER_CODE
     UFortRegisteredPlayerInfo* PlayerInfo = PlayerController ? static_cast<UFortRegisteredPlayerInfo*>(PlayerController->MyPlayerInfo) : nullptr;
@@ -939,7 +956,7 @@ bool AFortWorldManager::GetPlayerQuickBarRecords(AFortPlayerController* PlayerCo
 
     // 7.40 (CL-5046157)'s player record has no quickbar records.
     AFortPlayerState* PlayerState = PlayerController && FFortPlayerRecord::HasQuickBarRecords() ? Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState))) : nullptr;
-    UFortWorldRecord* WorldRecord = CurrentWorldRecord;
+    UFortWorldRecord* WorldRecord = WorldManager->CurrentWorldRecord;
     const int32_t WorldPlayerId = PlayerState ? static_cast<int32_t>(PlayerState->WorldPlayerId) : -1;
     if (!WorldRecord || WorldPlayerId < 0)
     {
@@ -972,7 +989,7 @@ bool AFortWorldManager::UpdatePlayerQuickBarRecords(AFortPlayerController* Playe
     {
         FQuickBar* CachedPrimary = nullptr;
         FQuickBar* CachedSecondary = nullptr;
-        if (!PlayerController || !PlayerController->GetQuickBarRecordsCache(CachedPrimary, CachedSecondary) || !GetPlayerQuickBarRecords(PlayerController, PrimaryRecord, SecondaryRecord))
+        if (!PlayerController || !PlayerController->GetQuickBarRecordsCache(CachedPrimary, CachedSecondary) || !GetPlayerQuickBarRecords(this, PlayerController, PrimaryRecord, SecondaryRecord))
         {
             return false;
         }
@@ -982,7 +999,7 @@ bool AFortWorldManager::UpdatePlayerQuickBarRecords(AFortPlayerController* Playe
     }
 
     AFortQuickBars* QuickBars = PlayerController ? static_cast<AFortQuickBars*>(PlayerController->QuickBars) : nullptr;
-    if (!QuickBars || !GetPlayerQuickBarRecords(PlayerController, PrimaryRecord, SecondaryRecord))
+    if (!QuickBars || !GetPlayerQuickBarRecords(this, PlayerController, PrimaryRecord, SecondaryRecord))
     {
         return false;
     }
@@ -993,7 +1010,7 @@ bool AFortWorldManager::UpdatePlayerQuickBarRecords(AFortPlayerController* Playe
     return true;
 }
 
-bool AFortWorldManager::CachePlayerQuickBarRecords(AFortPlayerController* PlayerController)
+static bool CachePlayerQuickBarRecords(AFortWorldManager* WorldManager, AFortPlayerController* PlayerController)
 {
 #if WITH_SERVER_CODE
     // 7.40 (CL-5046157) builds the quickbars on the client (ClientQuickBars), and only once it has been handed the saved
@@ -1013,7 +1030,7 @@ bool AFortWorldManager::CachePlayerQuickBarRecords(AFortPlayerController* Player
     FQuickBar& CachedSecondary = *CachedSecondaryRecord;
     FQuickBar* PrimaryRecord = nullptr;
     FQuickBar* SecondaryRecord = nullptr;
-    const bool bSaved = GetPlayerQuickBarRecords(PlayerController, PrimaryRecord, SecondaryRecord);
+    const bool bSaved = GetPlayerQuickBarRecords(WorldManager, PlayerController, PrimaryRecord, SecondaryRecord);
     if (bSaved)
     {
         UScriptStruct* QuickBarStruct = FQuickBar::StaticStruct();
@@ -1033,13 +1050,13 @@ bool AFortWorldManager::RestorePlayerQuickBars(AFortPlayerController* PlayerCont
 #if WITH_SERVER_CODE
     if (!AFortPlayerController::HasQuickBars())
     {
-        return CachePlayerQuickBarRecords(PlayerController);
+        return CachePlayerQuickBarRecords(this, PlayerController);
     }
 
     AFortQuickBars* QuickBars = PlayerController ? static_cast<AFortQuickBars*>(PlayerController->QuickBars) : nullptr;
     AFortInventory* Inventory = PlayerController ? static_cast<AFortInventory*>(PlayerController->WorldInventory) : nullptr;
     FQuickBar* Records[2] = {};
-    if (!QuickBars || !Inventory || !GetPlayerQuickBarRecords(PlayerController, Records[0], Records[1]))
+    if (!QuickBars || !Inventory || !GetPlayerQuickBarRecords(this, PlayerController, Records[0], Records[1]))
     {
         return false;
     }
@@ -1274,12 +1291,12 @@ void AFortWorldManager::HookWorldLoot()
     }
 }
 
-void AFortWorldManager::GetLootQuotasForCategoryCall(const FName* QuotaCategory, FFortTileLootData* OutLootData, int32_t WorldLevel)
+static void GetLootQuotasForCategoryCall(const FName* QuotaCategory, FFortTileLootData* OutLootData, int32_t WorldLevel)
 {
     FFortLootQuotaData::GetLootQuotasForCategory(*QuotaCategory, *OutLootData, WorldLevel);
 }
 
-FFortTileLootData* AFortWorldManager::GetTileRecordCall(AFortWorldManager* This, void* TileInfo, int32_t TileIndex, TArray<int32_t>& OutLevelIndices)
+static FFortTileLootData* GetTileRecordCall(AFortWorldManager* This, void* TileInfo, int32_t TileIndex, TArray<int32_t>& OutLevelIndices)
 {
     FFortTileLootData* TileLootData = static_cast<FFortTileLootData*>(Natives::AFortWorldManager_GetTileRecord(This, TileInfo, TileIndex, &OutLevelIndices));
     if (TileLootData)
@@ -1289,17 +1306,17 @@ FFortTileLootData* AFortWorldManager::GetTileRecordCall(AFortWorldManager* This,
     return TileLootData;
 }
 
-void AFortWorldManager::OnWorldRecordQueryCompleteHK(AFortWorldManager* This, bool bSuccess)
+static void OnWorldRecordQueryCompleteHK(AFortWorldManager* This, bool bSuccess)
 {
     This->OnWorldRecordQueryComplete(bSuccess);
 }
 
-void AFortWorldManager::ServerTickLoadingOrCreatingWorldHK(AFortWorldManager* This)
+static void ServerTickLoadingOrCreatingWorldHK(AFortWorldManager* This)
 {
     This->ServerTickLoadingOrCreatingWorld();
 }
 
-void AFortWorldManager::SendNewPlayerEventHK(AFortPlayerController* PlayerController)
+static void SendNewPlayerEventHK(AFortPlayerController* PlayerController)
 {
 #if WITH_SERVER_CODE
     UWorld* World = PlayerController && PlayerController->Role == ROLE_Authority ? PlayerController->GetWorld() : nullptr;
@@ -1339,7 +1356,7 @@ void AFortWorldManager::SendNewPlayerEventHK(AFortPlayerController* PlayerContro
 #endif
 }
 
-bool AFortWorldManager::UpdatePlayerQuickBarRecordsCall(AFortWorldManager* This, AFortPlayerController* PlayerController)
+static bool UpdatePlayerQuickBarRecordsCall(AFortWorldManager* This, AFortPlayerController* PlayerController)
 {
     return This->UpdatePlayerQuickBarRecords(PlayerController);
 }
@@ -1350,7 +1367,7 @@ int32_t AFortWorldManager::GetConditionalFoundationTierIndex() const
     return Offset > 0 ? *reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(this) + Offset) : -1;
 }
 
-void AFortWorldManager::ConditionalFoundationQuotaCall(AFortWorldManager* This)
+static void ConditionalFoundationQuotaCall(AFortWorldManager* This)
 {
 #if WITH_SERVER_CODE
     static const AFortWorldManager* LastWorldManager = nullptr;
@@ -1380,7 +1397,7 @@ void AFortWorldManager::ConditionalFoundationQuotaCall(AFortWorldManager* This)
     Natives::AFortWorldManager_ConditionalFoundationQuota(This);
 }
 
-AFortWorldManager* AFortWorldManager::ConditionalFoundationContextCall(AFortWorldManager* This)
+static AFortWorldManager* ConditionalFoundationContextCall(AFortWorldManager* This)
 {
 #if WITH_SERVER_CODE
     UE_LOG(LogFortWorld, Log, TEXT("Conditional foundation quota: tier %d context"), This ? This->GetConditionalFoundationTierIndex() : -1);
@@ -1390,19 +1407,19 @@ AFortWorldManager* AFortWorldManager::ConditionalFoundationContextCall(AFortWorl
 #endif
 }
 
-bool AFortWorldManager::SelectConditionalFoundationsCall(AFortWorldManager* This, const void* Query, TArray<AActor*>& OutSelected, void*, void* RandomStream, float, bool)
+static bool SelectConditionalFoundationsCall(AFortWorldManager* This, const void* Query, TArray<AActor*>& OutSelected, void*, void* RandomStream, float, bool)
 {
     const ptrdiff_t RequestsOffset = Natives::AFortWorldManager_ConditionalFoundationRequestsArray;
-    return This && Query && RequestsOffset >= 0 && This->SelectConditionalFoundations(*reinterpret_cast<const FScriptArray*>(static_cast<const uint8_t*>(Query) + RequestsOffset), OutSelected, RandomStream);
+    return This && Query && RequestsOffset >= 0 && SelectConditionalFoundations(This, *reinterpret_cast<const FScriptArray*>(static_cast<const uint8_t*>(Query) + RequestsOffset), OutSelected, RandomStream);
 }
 
-bool AFortWorldManager::SelectConditionalFoundations(const FScriptArray& Requests, TArray<AActor*>& OutSelected, void* RandomStream)
+static bool SelectConditionalFoundations(AFortWorldManager* WorldManager, const FScriptArray& Requests, TArray<AActor*>& OutSelected, void* RandomStream)
 {
 #if WITH_SERVER_CODE
     const int32_t RequestSize = Natives::AFortWorldManager_ConditionalFoundationRequestSize;
     const ptrdiff_t ClassesOffset = Natives::AFortWorldManager_ConditionalFoundationRequestClasses;
-    UWorld* World = GetWorld();
-    UE_LOG(LogFortWorld, Log, TEXT("Conditional foundation quota: %d requests for tier %d"), Requests.Num(), GetConditionalFoundationTierIndex());
+    UWorld* World = WorldManager->GetWorld();
+    UE_LOG(LogFortWorld, Log, TEXT("Conditional foundation quota: %d requests for tier %d"), Requests.Num(), WorldManager->GetConditionalFoundationTierIndex());
     if (!World || RequestSize <= 0 || ClassesOffset < 0)
     {
         return false;
@@ -1444,7 +1461,7 @@ bool AFortWorldManager::SelectConditionalFoundations(const FScriptArray& Request
 // distance range, and keeps what comes back in SpawnedExplorationActors. The client build strips the finder to an empty array, so no fragment machine ever spawned.
 // The finder's rules are a guess: random matching placement actors not used yet, each new one within the distance range of
 // the nearest spot already chosen (the one farthest from the others when none is), spawned at the placement actor.
-TArray<AActor*>* AFortWorldManager::SpawnExplorationActorsCall(TArray<AActor*>* Result, UWorld* World, const FFortPlacementActorFinderInfo* FinderInfo, bool* bOutSucceeded, void* RandomStream)
+static TArray<AActor*>* SpawnExplorationActorsCall(TArray<AActor*>* Result, UWorld* World, const FFortPlacementActorFinderInfo* FinderInfo, bool* bOutSucceeded, void* RandomStream)
 {
     new (Result) TArray<AActor*>();
 #if WITH_SERVER_CODE

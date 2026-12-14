@@ -422,20 +422,22 @@ void AFortPlayerControllerAthena::ClientPublishMyCurrentCreativePlotComplete(con
     }
 }
 
-UFortLevelSaveComponent* AFortPlayerControllerAthena::GetOwnLoadedIsland(AFortAthenaCreativePortal* Portal, const wchar_t*& Why)
-{
-    return GetOwnLoadedIslandIn(Portal ? static_cast<AFortVolume*>(Portal->LinkedVolume) : GetCreativeVolume(), Why);
-}
-
-UFortLevelSaveComponent* AFortPlayerControllerAthena::GetOwnLoadedIslandIn(AFortVolume* Volume, const wchar_t*& Why)
+// The island in Volume, when it is the player's and loaded (its component), else null with Why set.
+static UFortLevelSaveComponent* GetOwnLoadedIslandIn(AFortPlayerControllerAthena* PlayerController, AFortVolume* Volume, const wchar_t*& Why)
 {
     UFortLevelSaveComponent* Component = UFortLevelSaveComponent::GetForVolume(reinterpret_cast<AActor*>(Volume));
-    const FUniqueNetIdRepl* UserId = UniqueIdOf(this);
+    const FUniqueNetIdRepl* UserId = UniqueIdOf(PlayerController);
     Why = !Component ? L"not on an island"
         : !UserId || !Component->IsOwnedBy(*UserId) ? L"the island isn't theirs"
         : !static_cast<UFortCreativeRealEstatePlotItem*>(Component->LoadedPlot) || !Component->bIsLoaded ? L"the island isn't loaded"
         : nullptr;
     return Why ? nullptr : Component;
+}
+
+// The same for the island the player is on (Portal's, else the one they stand in or their rift's).
+static UFortLevelSaveComponent* GetOwnLoadedIsland(AFortPlayerControllerAthena* PlayerController, AFortAthenaCreativePortal* Portal, const wchar_t*& Why)
+{
+    return GetOwnLoadedIslandIn(PlayerController, Portal ? static_cast<AFortVolume*>(Portal->LinkedVolume) : PlayerController->GetCreativeVolume(), Why);
 }
 
 void AFortPlayerControllerAthena::OnServerPublishCreativePlotComplete(const FString& PlotItemId, const FString& LinkCode, int32_t LinkVersion)
@@ -466,7 +468,7 @@ void AFortPlayerControllerAthena::PublishCreativePlot_Implementation(AFortVolume
     // 150, a locale up to 10). The island published is the one in the volume (7.10 to 7.30: the one the player is on),
     // theirs and loaded.
     const wchar_t* Why = nullptr;
-    UFortLevelSaveComponent* Component = GetOwnLoadedIslandIn(VolumeToPublish, Why);
+    UFortLevelSaveComponent* Component = GetOwnLoadedIslandIn(this, VolumeToPublish, Why);
     if (!Member_bIsAllowedToPublish.IsAvailable() || !bIsAllowedToPublish)
     {
         Why = L"they may not publish (no Support-A-Creator code)";
@@ -515,7 +517,7 @@ void AFortPlayerControllerAthena::UpdateCreativePlotData_Implementation(AFortVol
     // checked the lengths (a title of 3 to 40, an introduction up to 1024, a locale up to 10). The island is the
     // volume's, theirs and loaded; FCreativeIslandInfo has no tagline or video, so the plot keeps its own.
     const wchar_t* Why = nullptr;
-    UFortLevelSaveComponent* Component = GetOwnLoadedIslandIn(VolumeToPublish, Why);
+    UFortLevelSaveComponent* Component = GetOwnLoadedIslandIn(this, VolumeToPublish, Why);
     UMcpProfile* Profile = Component ? GetCreativeProfile() : nullptr;
     UFortMcpProfileCreative* CreativeProfile = Profile && UFortMcpProfileCreative::StaticClass() && reinterpret_cast<UObject*>(Profile)->IsA(UFortMcpProfileCreative::StaticClass())
         ? static_cast<UFortMcpProfileCreative*>(Profile) : nullptr;
@@ -587,7 +589,7 @@ void AFortPlayerControllerAthena::ServerSaveIslandCheckpoint_Implementation(AFor
 #if WITH_SERVER_CODE
     // The game's _Validate (7.10 0xC84DF0) has checked Portal is the player's own rift (OwnedPortal).
     const wchar_t* Why = nullptr;
-    UFortLevelSaveComponent* Component = GetOwnLoadedIsland(Portal, Why);
+    UFortLevelSaveComponent* Component = GetOwnLoadedIsland(this, Portal, Why);
     if (!Why && UFortLevelSaveComponent::HasBackupStates() && Component->BackupSaveState != EBackupSaveState::Ready)
     {
         Why = L"a backup is in progress";
@@ -623,7 +625,7 @@ void AFortPlayerControllerAthena::ServerLoadIslandCheckpoint_Implementation(AFor
 {
 #if WITH_SERVER_CODE
     const wchar_t* Why = nullptr;
-    UFortLevelSaveComponent* Component = GetOwnLoadedIsland(Portal, Why);
+    UFortLevelSaveComponent* Component = GetOwnLoadedIsland(this, Portal, Why);
     if (!Why && UFortLevelSaveComponent::HasBackupStates() && Component->RestoringState != EBackupSaveState::Ready)
     {
         Why = L"a restore is in progress";
@@ -859,7 +861,8 @@ void AFortPlayerControllerAthena::ServerLoadPlotForPortalFromMnemonic_Implementa
     This->ServerLoadPlotForPortalFromMnemonic_Implementation(Portal, Mnemonic);
 }
 
-void AFortPlayerControllerAthena::LoadCuratedLinkCodes()
+// The featured rifts' codes from Core-Backend into UFortRuntimeOptions' CuratedLinkCodes, before the hub begins play.
+static void LoadCuratedLinkCodes()
 {
 #if WITH_SERVER_CODE
     // Epic's servers had the hotfix's CuratedLinkCodes before the hub loaded. Core's 7.10 server asks for its hotfix only

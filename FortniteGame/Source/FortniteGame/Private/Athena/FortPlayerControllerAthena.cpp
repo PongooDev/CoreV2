@@ -50,6 +50,14 @@ bool AFortPlayerControllerAthena::PlaysBattleRoyaleHeroes()
     return HasDefaultHeroes() || HasCosmeticLoadout();
 }
 
+// 1.8: the hero of the loadout's character, once GetOrInitializeHero has made the loadout.
+static UFortHeroType* GetLoadoutHero(AFortPlayerControllerAthena* PlayerController)
+{
+    const FFortAthenaLoadout* Loadout = PlayerController->GetCosmeticLoadout();
+    UAthenaCharacterItemDefinition* Character = Loadout ? static_cast<UAthenaCharacterItemDefinition*>(Loadout->Character) : nullptr;
+    return Character ? static_cast<UFortHeroType*>(Character->HeroDefinition) : nullptr;
+}
+
 bool AFortPlayerControllerAthena::IsDefaultHero(UFortHero* Hero)
 {
     UFortHeroType* HeroType = Hero ? Hero->GetHeroTypeBP() : nullptr;
@@ -63,14 +71,7 @@ bool AFortPlayerControllerAthena::IsDefaultHero(UFortHero* Hero)
             }
         }
     }
-    return HeroType && HeroType == GetLoadoutHero();
-}
-
-UFortHeroType* AFortPlayerControllerAthena::GetLoadoutHero()
-{
-    const FFortAthenaLoadout* Loadout = GetCosmeticLoadout();
-    UAthenaCharacterItemDefinition* Character = Loadout ? static_cast<UAthenaCharacterItemDefinition*>(Loadout->Character) : nullptr;
-    return Character ? static_cast<UFortHeroType*>(Character->HeroDefinition) : nullptr;
+    return HeroType && HeroType == GetLoadoutHero(this);
 }
 
 UFortWorldItemDefinition* AFortPlayerControllerAthena::GetLoadoutPickaxe()
@@ -251,7 +252,7 @@ void AFortPlayerControllerAthena::SetupBackpackSize()
     {
         Heroes.Append(DefaultHeroes);
     }
-    if (UFortHeroType* LoadoutHero = GetLoadoutHero())
+    if (UFortHeroType* LoadoutHero = GetLoadoutHero(this))
     {
         Heroes.Add(LoadoutHero);
     }
@@ -568,7 +569,10 @@ void AFortPlayerControllerAthena::SendDeathView(TWeakObjectPtr<AFortPawn> DeadPa
 }
 #endif
 
-void AFortPlayerControllerAthena::PlaceAtDeathLocation(AFortPawn* DeadPawn)
+// Server: the controller of a player who just died stands over their body, and a couple of frames later, once the
+// game's own death handling is done, their client's does too (the minimap follows it, #139). The camera stays the
+// game's death camera (#125).
+static void PlaceAtDeathLocation(AFortPlayerControllerAthena* PlayerController, AFortPawn* DeadPawn)
 {
 #if WITH_SERVER_CODE
     // A dead player's controller goes where Fortnite puts a dead player's view, 160 over the body (ClientOnPawnDied's
@@ -595,22 +599,22 @@ void AFortPlayerControllerAthena::PlaceAtDeathLocation(AFortPawn* DeadPawn)
     // seconds after the death, SpectateOnDeath (1.8.2 0x4387F0, the Athena handler's timer) spectates a teammate, the
     // killer or anyone still alive, and the minimap then follows them.
     constexpr float DeathViewHeight = 160.0f;
-    UWorld* World = GetWorld();
-    if (!DeadPawn || Role != ROLE_Authority || !World)
+    UWorld* World = PlayerController->GetWorld();
+    if (!DeadPawn || PlayerController->Role != ROLE_Authority || !World)
     {
         return;
     }
 
     const FVector Body = DeadPawn->GetTransform().GetLocation();
     const FVector ViewLocation(Body.X, Body.Y, Body.Z + DeathViewHeight);
-    SetActorLocation(ViewLocation, false, true);
+    PlayerController->SetActorLocation(ViewLocation, false, true);
     // Bound to the controller, so the timer manager drops it with the controller (a player who leaves meanwhile).
     FTimerHandle DeathViewTimerHandle;
-    World->GetTimerManager().SetTimer(DeathViewTimerHandle, FTimerDelegate::CreateUObject(this, &AFortPlayerControllerAthena::SendDeathView, TWeakObjectPtr<AFortPawn>(DeadPawn), ViewLocation),
+    World->GetTimerManager().SetTimer(DeathViewTimerHandle, FTimerDelegate::CreateUObject(PlayerController, &AFortPlayerControllerAthena::SendDeathView, TWeakObjectPtr<AFortPawn>(DeadPawn), ViewLocation),
         DeathViewDelay, false);
     // The body's facing on the server is what the dying player's own client turns its pawn to once the pawn is let go
     // (#332: the death montage, PlayerDeath_Athena, plays at the pawn's own rotation; nothing in the death turns it).
-    UE_LOG(LogFort, Log, TEXT("PlaceAtDeathLocation: %s stands over its body at (%.0f, %.0f, %.0f), the body facing yaw %.0f"), *GetName(), ViewLocation.X, ViewLocation.Y, ViewLocation.Z,
+    UE_LOG(LogFort, Log, TEXT("PlaceAtDeathLocation: %s stands over its body at (%.0f, %.0f, %.0f), the body facing yaw %.0f"), *PlayerController->GetName(), ViewLocation.X, ViewLocation.Y, ViewLocation.Z,
         DeadPawn->GetActorRotation().Yaw);
 #endif
 }
@@ -754,7 +758,7 @@ void AFortPlayerControllerAthena::PawnDiedInventoryDropCall(AFortPlayerControlle
     if (AFortPlayerControllerAthena* AthenaController = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Controller)))
     {
         AthenaController->DropInventoryOnDeath(DeadPawn);
-        AthenaController->PlaceAtDeathLocation(DeadPawn);
+        PlaceAtDeathLocation(AthenaController, DeadPawn);
         // The pawn dies because its player leaves (PawnLeavingGame): a Creative match is over for them (#696).
         AFortGameModeAthena* GameMode = AthenaController->IsDisconnecting() ? AFortGameModeAthena::GetCurrent(AthenaController) : nullptr;
         if (GameMode)

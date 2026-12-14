@@ -237,8 +237,6 @@ public:
     static void SendEarnedEliminationEvent(AFortPlayerStateAthena* KillerPlayerState, AFortPawn* EliminatedPawn);
     // FortPlayerControllerAthenaDeath.cpp: the player's own Death stat event, from OnPawnDied.
     void SendDeathStatEvent(AFortPawn* DeadPawn, APawn* KillerPawn, const FGameplayTagContainer& DamageTags);
-    // FortPlayerControllerAthenaDeath.cpp: the death in the player's island game (Minigame.Stat.Deaths), from OnPawnDied.
-    void SendMinigameDeathStatEvent(APawn* KillerPawn, const FGameplayTagContainer& DamageTags);
     // AFortPlayerControllerZone's: the report of the player's last death, which ClientOnPawnDied sends.
     DefineUStructProperty(FFortPlayerDeathReport, PlayerDeathReport)
     // 1.10: the player's report of their match (AthenaPlayerMatchReport.h), made in BeginPlay on the server too.
@@ -293,8 +291,6 @@ public:
     bool HasDefaultHeroes() const { return Member_DefaultHeroes.IsAvailable() && DefaultHeroes.Num() > 0; }
     bool PlaysBattleRoyaleHeroes();
     bool IsDefaultHero(UFortHero* Hero);
-    // 1.8: the hero of the loadout's character, once GetOrInitializeHero has made the loadout.
-    UFortHeroType* GetLoadoutHero();
     // 1.8: the harvesting tool of the loadout's pickaxe, or of the class's default loadout's (DefaultPickaxe). 1.7.2
     // has none: its pickaxe is one of the game mode's StartingItems.
     UFortWorldItemDefinition* GetLoadoutPickaxe();
@@ -319,12 +315,9 @@ public:
     // The spots on the floor around DeathLocation that DropInventoryOnDeath tosses Count pickups to (DeadPawn is the
     // traces' world context and is ignored by them).
     static TArray<FVector> GetInventoryDropSpots(AActor* DeadPawn, const FVector& DeathLocation, int32_t Count);
-    // Server: the controller of a player who just died stands over their body, and a couple of frames later, once the
-    // game's own death handling is done, their client's does too (the minimap follows it, #139). The camera stays the
-    // game's death camera (#125).
-    void PlaceAtDeathLocation(AFortPawn* DeadPawn);
-    // PlaceAtDeathLocation's timer, a couple of frames after the death: tells the client its controller stands at
-    // ViewLocation (ClientSetSpectatorCamera) once the controller has let DeadPawn go and views itself.
+    // The timer of a death's PlaceAtDeathLocation (FortPlayerControllerAthena.cpp), a couple of frames after it: tells the
+    // client its controller stands at ViewLocation (ClientSetSpectatorCamera) once the controller has let DeadPawn go
+    // and views itself. A member: the timer is bound to the controller (CreateUObject).
     void SendDeathView(TWeakObjectPtr<AFortPawn> DeadPawn, FVector ViewLocation);
 
     // Squad Comms (from 3.3): the wheel sends ServerPlaySquadQuickChatMessage (its exec, 3.5.1 0x1192190, calls
@@ -362,6 +355,8 @@ public:
     // profile, the last one they used, their rift of the hub and the island space it is linked to.
     DefineUStructArrayProperty(FCreativeIslandData, CreativeIslands)
     DefineUProperty(FString, LastUsedCreativeIsland)
+    static bool HasCreativeIslands() { return Member_CreativeIslands.IsAvailable(); }
+    static bool HasLastUsedCreativeIsland() { return Member_LastUsedCreativeIsland.IsAvailable(); }
     // 10.10's (CL-7955722) Island Select: the island limit the client's IsAtPlotLimit (0x129FEB0) reads, replicated; on
     // the server GetMaxNumberOfPlots (0x1299D50, the game's) sets it from the profile's max_island_plots.
     DefineOptionalUProperty(int32_t, MaxPlotCount)
@@ -403,8 +398,8 @@ public:
     // refreshed after it, so their CurrentPopulation counts the player. Assigns the property where the setter wasn't found.
     // Does nothing when Volume is already the link: the setter would unbind the controller from that same island.
     void SetCreativePlotLinkedVolume(AFortVolume* Volume);
-    // The player's own island: their rift's (null without a rift).
-    AFortVolume* GetOwnedIsland() const;
+    // The player's island space: the one they stand in when it is theirs to edit, else their rift's.
+    AFortVolume* GetCreativeVolume();
     // Restored _Implementations (7.00's are the shared empty function: slots 0x419, 0x437, 0x439, 0x43D, 0x43F, 0x441).
     void ServerGiveCreativeItem_Implementation(const FFortItemEntry& CreativeItem);
     void ServerReloadCreativePlot_Implementation();
@@ -486,8 +481,6 @@ public:
     int32_t GetInventorySpace();
     DECLARE_FUNCTION(execReduceDroppableResources);
     DECLARE_FUNCTION(execGetInventorySpace);
-    // Core's: what ClearDroppableItems and RemoveDroppableItems share.
-    int32_t RemoveDroppableInventory(bool bKeepResources);
     DECLARE_FUNCTION(execClearDroppableItems);
     DECLARE_FUNCTION(execRemoveDroppableItems);
     static bool HasItemsCall(AFortPlayerControllerAthena* This, const TArray<EFortItemType>& ExcludedItemTypes);
@@ -498,11 +491,6 @@ public:
     // Modulator's GE_Toy_SpeedAdjust comes off the player state's ability system, and a flying player stops flying through
     // the game's own ServerCreativeStopFly and ClientCreativeStopFly (#512). Nothing where the build has neither.
     void ResetCreativeMovementState();
-    // Whether the pawn is in MOVE_Flying, as Creative flight (StartFly) puts it.
-    bool IsCreativeFlying();
-    // Core's: a flying player stops through the game's own ServerCreativeStopFly and ClientCreativeStopFly (#512). False
-    // where the pawn isn't flying or the build has neither.
-    bool StopCreativeFlight();
     // AFortPlayerControllerGameplay's (7.30+) check while flying, which StartFly binds into VerifyAllowedToFlyTimerHandle
     // (FortPlayerControllerAthenaCreative.cpp). Restored where StartFly's bind takes the stripped method (#889).
     DefineUFunction(OnVerifyAllowedToFly)
@@ -542,7 +530,7 @@ public:
     // 9.00+: what the quickbar's slots hold, made with it.
     DefineUProperty(UObject*, CreativeUserContentManager)
     void CreateCreativeQuickbarComponent();
-    UCreativeQuickbarComponent* GetCreativeQuickbarComponent() const;
+    static bool HasCreativeQuickbarComponent() { return Member_CreativeQuickbarComponent.IsAvailable(); }
     UCreativeUserContentManager* GetCreativeUserContentManager() const;
     // IsCreativeModeEnabled: the player may edit the island they are on.
     bool IsCreativeModeEnabledOnServer();
@@ -562,15 +550,11 @@ public:
     // OnClientExitVolume. Creative mode is on while the player is on an island that isn't read-only (no game running) and
     // whose UFortLevelSaveComponent lets them edit.
     void HandlePermissions(AFortVolume* Volume);
-    static bool NeedsNativeHandlePermissions();
+    static bool HasIsCreativeModeEnabled() { return Member_bIsCreativeModeEnabled.IsAvailable(); }
     DECLARE_FUNCTION(execHandleCreativePermissionsChanged);
     DECLARE_FUNCTION(execHandleClientVolumeChanged);
 
     void ClientCycleQuickBarToCreativeItem(const FGuid& CreativeItemGuid, UFortWorldItemDefinition* CreativeItemDef);
-    // The game's own ServerLoadPlotForPortal_Implementation (7.00 0xC65E80): finds PlotItemId in the player's creative
-    // profile, loads it into Portal's island (through the call Core restores) and makes it their last used plot. 7.20
-    // strips it, and this is Core's restored one.
-    void LoadPlotForPortal(AFortAthenaCreativePortal* Portal, const FString& PlotItemId);
     // Restored where the build strips both halves of the RPC (7.20: its exec, 0x175C530, calls the return-zero stub as
     // _Validate, slot 0x3FC, and the empty one as _Implementation, slot 0x3FD), as 7.10 has them (0xC84F20 and
     // 0xC84FC0, slots 0x3FF and 0x400).
@@ -680,8 +664,6 @@ public:
     // /core/api/creative/history), as they arrive on it. Nothing for an island without a code.
     void RecordCreativeIslandHistory(AFortVolume* Volume);
     static void HookCreativeIslandTools();
-    // The featured rifts' codes from Core-Backend into UFortRuntimeOptions' CuratedLinkCodes, before the hub begins play.
-    static void LoadCuratedLinkCodes();
 
 private:
     static void PublishMyCurrentCreativePlot_ImplementationHK(AFortPlayerControllerAthena* This, FCreativePublishOptions* MyPublishOptions);
@@ -696,10 +678,6 @@ private:
     static bool ServerIslandCheckpoint_ValidateHK(AFortPlayerControllerAthena* This, AFortAthenaCreativePortal* Portal);
     static bool ServerLoadPlotForPortalFromMnemonic_ValidateHK(AFortPlayerControllerAthena* This, AFortAthenaCreativePortal* Portal, const FString& Mnemonic);
     static void ServerLoadPlotForPortalFromMnemonic_ImplementationHK(AFortPlayerControllerAthena* This, AFortAthenaCreativePortal* Portal, const FString& Mnemonic);
-    // The island the player is on, when it is theirs and loaded (its component), else null with Why set.
-    class UFortLevelSaveComponent* GetOwnLoadedIsland(AFortAthenaCreativePortal* Portal, const wchar_t*& Why);
-    // The same for the island in Volume.
-    class UFortLevelSaveComponent* GetOwnLoadedIslandIn(AFortVolume* Volume, const wchar_t*& Why);
 
 public:
 
@@ -749,24 +727,16 @@ private:
     static void ServerCreativeSetFlightSprint_ImplementationHK(AFortPlayerControllerAthena* This, bool bSprint);
     static void SendPhysicsBallHitToServer_ImplementationHK(AFortPlayerControllerAthena* This, APhysicsObject* PhysicsObject, float ClientPing, APawn* HittingPawn,
         const FVector& VelocityOfHitter, const FVector& HitNormal, const FTimeStampedPhysicsPawnState& ClientBallState);
-    // Whether Core restored ServerLoadPlotForPortal_Implementation (7.20), which LoadPlotForPortal then calls.
-    static inline bool bServerLoadPlotForPortalRestored = false;
-    // The player's island space: the one they stand in when it is theirs to edit, else their rift's.
-    AFortVolume* GetCreativeVolume();
     // The creative profile's ItemsUpdatedDelegate (its query's answer, or a command that changed its plots): the islands
     // again, and the last used one into the player's rift if it has none yet.
     void OnCreativeProfileItemsUpdated(int64_t UpdateArgument);
-    // The player's last used island (else their first) into their rift, unless the rift's island space has one loaded.
-    void LoadLastUsedPlotIntoPortal();
     // The player's creative profile on the server (AFortPlayerController::CreativeModeProfile), null without one.
     UMcpProfile* GetCreativeProfile() const;
-    bool TeleportPawnTo(const FVector& Location, const FRotator& Rotation, const wchar_t* Where);
 
 
     // FortPlayerControllerAthenaDeath.cpp: 1.9's AFortPlayerControllerAthena::OnPawnDied (0x42DB20), which 1.9.1 strips.
     // DiedPawn: the pawn the handler is given from 9.00 (21.40's signature), null before.
     void OnPawnDied(AFortPlayerPawn* DiedPawn, float Damage, const FGameplayTagContainer& DamageTags, const FVector& Momentum, AController* Instigator, AActor* DamageCauser, AController* Downer);
-    bool IsTeamOut();
     static void OnPawnDiedHK(AFortPlayerControllerAthena* This, float Damage, const FGameplayTagContainer& DamageTags, const FVector& Momentum, AController* Instigator, AActor* DamageCauser, AController* Downer);
     static void OnPawnDiedWithPawnHK(AFortPlayerControllerAthena* This, AFortPlayerPawn* DiedPawn, float Damage, const FGameplayTagContainer& DamageTags, const FVector& Momentum, AController* Instigator, AActor* DamageCauser, AController* Downer);
     // FortPlayerControllerAthenaDeath.cpp: the override of AFortPlayerControllerZone::PrepareDeathReport, whose Athena

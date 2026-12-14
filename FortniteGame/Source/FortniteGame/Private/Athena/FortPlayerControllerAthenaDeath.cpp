@@ -353,7 +353,8 @@ void AFortPlayerControllerAthena::SendDeathStatEvent(AFortPawn* DeadPawn, APawn*
 // "Eliminated". No code left in 10.40 or 11.00 sends it: their global tag (10.40's +0x1978) is only ever initialised,
 // and no SendStatEventWithTags caller passes it. 🟡 Core's: the stripped handler is taken to be the sender, the one
 // stripped step of the pawn's death before both respawn checks, with the minigame manager's own source and context tags.
-void AFortPlayerControllerAthena::SendMinigameDeathStatEvent(APawn* KillerPawn, const FGameplayTagContainer& DamageTags)
+// The death in the player's island game (Minigame.Stat.Deaths), from OnPawnDied.
+static void SendMinigameDeathStatEvent(AFortPlayerControllerAthena* PlayerController, APawn* KillerPawn, const FGameplayTagContainer& DamageTags)
 {
 #if WITH_SERVER_CODE
     static const uint8_t MinigameDynamicEvent = EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"MinigameDynamicEvent");
@@ -362,7 +363,7 @@ void AFortPlayerControllerAthena::SendMinigameDeathStatEvent(APawn* KillerPawn, 
     {
         return;
     }
-    UFortMinigameManager* const MinigameManager = GetMinigameManager(ESubGame::GetAthena());
+    UFortMinigameManager* const MinigameManager = PlayerController->GetMinigameManager(ESubGame::GetAthena());
     if (!MinigameManager)
     {
         return;
@@ -631,14 +632,14 @@ float AFortPlayerPawnAthena::GetDeathInfoDistance(AFortPawn* Victim, APawn* Fini
     return Distance;
 }
 
-bool AFortPlayerControllerAthena::IsTeamOut()
+static bool IsTeamOut(AFortPlayerControllerAthena* PlayerController)
 {
     // 1.9 0x42A310: not before the aircraft has gone, then once none of TeamMembers has a pawn that is still in play (a
     // dead pawn is torn off before its controller hears of the death, 1.9.1 0x426B90). 1.11 moved only the HUD's list to
     // SquadMembers: TeamMembers is still the team the place and the wins are for (OnPawnDied fills it), and the team is
     // out as the game counts it, when no one on the team stands (2.1's count of the team's standing players, 0x43BC30,
     // reads TeamMembers; its DBNO handling, 0x48F2E0, looks for a teammate standing on the team, not the squad).
-    UWorld* World = GetWorld();
+    UWorld* World = PlayerController->GetWorld();
     AFortGameStateAthena* GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     if (GameState && GameState->GamePhase <= EAthenaGamePhase::GetAircraft())
     {
@@ -647,14 +648,14 @@ bool AFortPlayerControllerAthena::IsTeamOut()
     // Battle Royale's player bots in the team's empty places ("Fill players' teams with bots", CoreV2 #233) keep it in:
     // its place is the bots' manager's to give once the last of them is out (FCoreAthenaBotManager::RemoveFromAliveBots).
     const FCoreAthenaBotManager* BotManager = FCoreAthenaBotManager::Get();
-    const AFortPlayerStateAthena* AthenaState = AthenaStateOf(this);
+    const AFortPlayerStateAthena* AthenaState = AthenaStateOf(PlayerController);
     if (BotManager && AthenaState && BotManager->HasPlayersTeamBotsLeft(static_cast<uint8_t>(AthenaState->TeamIndex)))
     {
         return false;
     }
     // 7.40 (CL-5046157) drops the controller's TeamMembers: the team is then its player state's AFortTeamInfo, whose
     // TeamMembers are the team's controllers (AddToTeam adds each), read through their player states the same way.
-    if (!HasTeamMembers())
+    if (!AFortPlayerControllerAthena::HasTeamMembers())
     {
         AFortTeamInfo* Team = AthenaState && AFortTeamInfo::HasTeamMembers() ? static_cast<AFortTeamInfo*>(AthenaState->PlayerTeam) : nullptr;
         const TArray<AController*>* Controllers = Team ? &Team->GetMember_TeamMembers() : nullptr;
@@ -670,7 +671,7 @@ bool AFortPlayerControllerAthena::IsTeamOut()
         }
         return true;
     }
-    const TArray<AFortPlayerStateAthena*>& Members = TeamMembers;
+    const TArray<AFortPlayerStateAthena*>& Members = PlayerController->TeamMembers;
     for (int32_t MemberIndex = 0; MemberIndex < Members.Num(); ++MemberIndex)
     {
         AFortPlayerStateAthena* Member = Members[MemberIndex];
@@ -712,7 +713,7 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
     if (AFortPawn* const DyingPawn = MyFortPawn; !DyingPawn || !AFortPlayerStateAthena::HasToDeathCause()
         || !IsSwitchingToSpectate(AFortPlayerStateAthena::ToDeathCause(DyingPawn, DamageTags, DyingPawn->bIsDBNO)))
     {
-        SendMinigameDeathStatEvent(Instigator && Instigator != this ? Instigator->GetPawn() : nullptr, DamageTags);
+        SendMinigameDeathStatEvent(this, Instigator && Instigator != this ? Instigator->GetPawn() : nullptr, DamageTags);
     }
 #endif
     // 1.9 0x42DB20. Zone's handler first: the death report and ClientOnPawnDied, the inventory drop and where the
@@ -1006,7 +1007,7 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
     {
         CallVirtual<void>(this, Natives::AFortPlayerControllerAthena_UpdateTeamMembersIndex);
     }
-    const bool bTeamOut = IsTeamOut();
+    const bool bTeamOut = IsTeamOut(this);
     // 11.10's one team against the AI (the Storm King, Horde Rush): TeamsLeft is 1 as that team goes out, so a lost fight
     // was a win. Its place is the end's: 2 from the mutator's CheckWinConditionOnPlayerRemoval below (the game mode's end
     // without a winner, CL-9901083 0x13013F0), which only places a team that has none, or 1 with the boss dead (0x1301A30).

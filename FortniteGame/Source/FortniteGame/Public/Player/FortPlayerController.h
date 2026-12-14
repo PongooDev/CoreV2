@@ -31,6 +31,8 @@ class UFortMontageItemDefinitionBase;
 class UFortPersonalVehicleItem;
 class UFortQuestManager;
 class ESubGame;
+class EFortResourceType;
+class EStatMod;
 class UFortRegisteredPlayerInfo;
 class UFortSchematicItem;
 class UAthenaSprayItemDefinition;
@@ -274,7 +276,7 @@ public:
     // bActivateSlotAfterSettingFocused (3.5): the client sends ServerExecuteInventoryItem for the item it focused and
     // equipped. A server slot activation sets it (ServerActivateSlotInternal_Implementation 3.5.2 0xD08860 -> 0xD09920
     // -> AFortPlayerController::ExecuteInventoryItem 0xECE9F0).
-    void ClientExecuteInventoryItem(const FGuid& ItemGuid, float Delay, bool bForceExecute, bool bActivateSlotAfterSettingFocused = false);
+    void ClientExecuteInventoryItem(FGuid ItemGuid, float Delay, bool bForceExecute, bool bActivateSlotAfterSettingFocused = false);
     // The client focuses the item's slot on its own quickbar and equips it, or keeps the guid and does it on the next
     // inventory update when it doesn't have the item yet (AFortPlayerControllerAthena's, 7.40 0xD7FE90).
     void ClientEquipItem(const FGuid& ItemGuid, bool bForceExecution);
@@ -316,7 +318,7 @@ public:
     void TrySetHeroImplementation(UFortHero* NewHero, bool bSendToServer, bool bUnused);
     void ApplyHeroAbilityKitItems(UFortHero* Hero);
     void ApplyHarvestingTool();
-    void ServerExecuteInventoryItem_Implementation(const FGuid& ItemGuid);
+    void ServerExecuteInventoryItem_Implementation(FGuid ItemGuid);
     // bTrash: 11.10's ServerAttemptInventoryDrop (CL-9901083) can ask for the item to be destroyed instead.
     void ServerSpawnInventoryDrop_Implementation(const FGuid& ItemGuid, int32_t Count, bool bTrash = false);
     // The stripped drop's body, Core's split of it: DropInventoryItem takes Count of the item out of the inventory and
@@ -333,7 +335,7 @@ public:
     void ServerDropAllItems_Implementation(const UFortItemDefinition* IgnoreItemDef);
     void DropSpecificItem(const UFortItemDefinition* DropItemDef);
     void TossSpecificItem(const UFortItemDefinition* DropItemDef, const FFortPickupTossOverrideData& TossOverrideData);
-    void ServerCombineInventoryItems_Implementation(const FGuid& TargetItemGuid, const FGuid& SourceItemGuid);
+    void ServerCombineInventoryItems_Implementation(FGuid TargetItemGuid, FGuid SourceItemGuid);
     // The game's own virtual (from 6.01, CL-4424678 slot 0x31D; the mutators' side of it is 21.40's
     // FortGameStateAthena_ShouldDropItem): whether the player's death drops an item of this definition, bShouldDrop
     // being what it would do otherwise. AFortPlayerController's returns that; AFortPlayerControllerAthena's (0xC26970)
@@ -345,7 +347,7 @@ public:
     void ServerSpotActor_Implementation(AActor* NewlySpottedActor);
     void ServerDisassembleInventoryItem_Implementation(const FGuid& ItemGuid);
     void ServerDisassembleInventoryItems_Implementation(const TArray<FGuid>& ItemGuids, const TArray<int32_t>& ItemCounts);
-    void ServerRemoveInventoryStateValue_Implementation(const FGuid& ItemGuid, EFortItemEntryState StateType);
+    void ServerRemoveInventoryStateValue_Implementation(FGuid ItemGuid, EFortItemEntryState StateType);
     void Cheat(const FString& Msg);
     void ServerCheat(const FString& Msg);
     void ServerCheat_Implementation(const FString& Msg);
@@ -410,7 +412,7 @@ public:
     // 21.40's virtual (slot 978), absent or stripped in the client builds: Core's body, called by the drop above.
     bool ShouldAlwaysDropItemOnDeathOrLogout(const UFortWorldItem* Item, bool bDeath);
     bool ModDurability(const FGuid& ItemGuid, float DurabilityMod, bool bForceSet);
-    bool HandleItemZeroDurability(const FGuid& ItemGuid);
+    bool HandleItemZeroDurability(FGuid ItemGuid);
     bool DisassembleInventoryItem(const FGuid& ItemGuid, int32_t Count = 1);
     int32_t GetItemQuantity(const UFortItemDefinition* ItemDefinition);
     // The player's quest manager of a sub game, or with ESubGame::Invalid of the current one (Battle Royale's in Battle
@@ -428,7 +430,7 @@ public:
     void SendEndBattleRoyaleMatchForPlayer(const FString& RewardResultJson);
     // The build's own AFortPlayerController::ServerModifyStat_Implementation (1.11 0x8AF900, 2.1 0x8B4C00): the
     // StatManager's UStatManager::ModifyStat(StatName, Amount, ModType), then a save of the stats if bForceStatSave.
-    void ServerModifyStat_Implementation(FName StatName, int32_t Amount, uint8_t ModType, bool bForceStatSave);
+    void ServerModifyStat_Implementation(FName StatName, int32_t Amount, EStatMod ModType, bool bForceStatSave);
     // Server, before each frame's replication (UNetDriver::AddPreReplicationCallback): a joining player's
     // bHasServerFinishedLoading goes out only once their client has the game state, so that their match report exists
     // when their client is ready to start the match (#296).
@@ -486,13 +488,13 @@ private:
     static void PushToTalkReleasedHK(AFortPlayerController* This);
     static inline void (*TrySetHeroImplementationOG)(AFortPlayerController* This, UFortHero* NewHero, bool bSendToServer, bool bUnused) = nullptr;
     static void TrySetHeroImplementationHK(AFortPlayerController* This, UFortHero* NewHero, bool bSendToServer, bool bUnused);
-    static void ServerExecuteInventoryItem_ImplementationHK(AFortPlayerController* This, const FGuid& ItemGuid);
+    static void ServerExecuteInventoryItem_ImplementationHK(AFortPlayerController* This, FGuid ItemGuid);
     static void ServerSpawnInventoryDrop_ImplementationHK(AFortPlayerController* This, const FGuid& ItemGuid, int32_t Count);
     static void ServerAttemptInventoryDrop_ImplementationHK(AFortPlayerController* This, const FGuid& ItemGuid, int32_t Count, bool bTrash);
     static void ServerDropAllItems_ImplementationHK(AFortPlayerController* This, const UFortItemDefinition* IgnoreItemDef);
     // The FGuids by value: the caller's copies, passed by address.
-    static void ServerCombineInventoryItems_ImplementationHK(AFortPlayerController* This, const FGuid& TargetItemGuid, const FGuid& SourceItemGuid);
-    bool HasRequiredBuildingLevel(const FBuildingClassData& BuildingClassData);
+    static void ServerCombineInventoryItems_ImplementationHK(AFortPlayerController* This, FGuid TargetItemGuid, FGuid SourceItemGuid);
+    bool HasRequiredBuildingLevel(int32_t BuildingLevel, EFortResourceType ResourceType);
     static void ServerCreateBuildingActor_ImplementationHK(AFortPlayerController* This, const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored);
     static void ServerCreateBuildingActor_ImplementationHK(AFortPlayerController* This, const FCreateBuildingActorData& CreateBuildingData);
     static ABuildingSMActor* CreateBuildingActorHK(AFortPlayerController* This, const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored, float SyncKey,
@@ -510,8 +512,8 @@ private:
     static void TogglePersonalVehicle_ImplementationHK(AFortPlayerController* This, bool bOn);
     static void ServerSpotActor_ImplementationHK(AFortPlayerController* This, AActor* NewlySpottedActor);
     static void ServerCheat_ImplementationHK(AFortPlayerController* This, const FString& Msg);
-    static void ServerRemoveInventoryStateValue_ImplementationHK(AFortPlayerController* This, const FGuid& ItemGuid, EFortItemEntryState StateType);
-    static inline void (*ServerRemoveInventoryStateValue_ImplementationOG)(AFortPlayerController* This, const FGuid& ItemGuid, EFortItemEntryState StateType) = nullptr;
+    static void ServerRemoveInventoryStateValue_ImplementationHK(AFortPlayerController* This, FGuid ItemGuid, EFortItemEntryState StateType);
+    static inline void (*ServerRemoveInventoryStateValue_ImplementationOG)(AFortPlayerController* This, FGuid ItemGuid, EFortItemEntryState StateType) = nullptr;
     static bool RemoveInventoryItemHK(void* InventoryOwner, const FGuid& ItemGuid, int32_t Count, bool bForceRemoveFromQuickBars, bool bForceRemoval);
     static inline bool (*RemoveInventoryItemOG)(void* InventoryOwner, const FGuid& ItemGuid, int32_t Count, bool bForceRemoveFromQuickBars, bool bForceRemoval) = nullptr;
     static bool ModDurabilityHK(void* InventoryOwner, const FGuid& ItemGuid, float DurabilityMod, bool bForceSet);

@@ -277,23 +277,15 @@ static bool ValidateBuildingClassData(FBuildingClassData& BuildingClassData)
     return true;
 }
 
-bool AFortPlayerController::HasRequiredBuildingLevel(const FBuildingClassData& BuildingClassData)
+bool AFortPlayerController::HasRequiredBuildingLevel(int32_t BuildingLevel, EFortResourceType ResourceType)
 {
-    // 1.8's check (0x82FD70, gone from 1.8.1): HasRequiredBuildingLevel with the class's resource type, true below the
-    // player's MaxBuildLevel for it (1.9 0x843E00), which Save the World's research raises. A level the player's
-    // "cheat buildwith" chose is theirs to build too (#155).
-    UClass* BuildingClass = BuildingClassData.BuildingClass;
-    ABuildingSMActor* Default = BuildingClass && BuildingClass->IsChildOf(ABuildingSMActor::StaticClass()) ? Cast<ABuildingSMActor>(BuildingClass->GetDefaultObject()) : nullptr;
-    const uint8_t ResourceType = Default ? static_cast<uint8_t>(Default->ResourceType) : 0;
-    if (!Default)
-    {
-        return false;
-    }
-    if (CallVirtual<bool>(this, Natives::AFortPlayerController_HasRequiredBuildingLevelIndex, BuildingClassData.UpgradeLevel, ResourceType))
+    // The build's own (1.9 0x843E00): true below the player's MaxBuildLevel for ResourceType, which Save the World's
+    // research raises. A level the player's "cheat buildwith" chose is theirs to build too (#155).
+    if (CallVirtual<bool>(this, Natives::AFortPlayerController_HasRequiredBuildingLevelIndex, BuildingLevel, static_cast<uint8_t>(ResourceType)))
     {
         return true;
     }
-    return BuildingClassData.UpgradeLevel > 0 && BuildingClassData.UpgradeLevel <= UFortCheatManager::BuildWithLevel(this);
+    return BuildingLevel > 0 && BuildingLevel <= UFortCheatManager::BuildWithLevel(this);
 }
 
 void AFortPlayerController::ServerCreateBuildingActor_Implementation(const FBuildingClassData& InBuildingClassData, const FVector& InBuildLoc, const FRotator& InBuildRot, bool bMirrored)
@@ -357,7 +349,9 @@ ABuildingSMActor* AFortPlayerController::CreateBuildingActor(const FBuildingClas
     }
     FBuildingClassData AffordClassData = BuildingClassData;
     const bool bCanAfford = bIgnoreCost || CallVirtual<bool>(this, Natives::AFortPlayerController_CanAffordToPlaceBuildableClassIndex, &AffordClassData);
-    const bool bHasRequiredLevel = HasRequiredBuildingLevel(BuildingClassData);
+    // 1.8's check (0x82FD70, gone from 1.8.1): HasRequiredBuildingLevel with the class's resource type.
+    const ABuildingSMActor* BuildingDefault = Cast<ABuildingSMActor>(BuildingClass->GetDefaultObject());
+    const bool bHasRequiredLevel = BuildingDefault && HasRequiredBuildingLevel(BuildingClassData.UpgradeLevel, BuildingDefault->ResourceType);
     TArray<ABuildingActor*> ExistingBuildings;
     // 7.00 (CL-4629139) gives CanPlaceBuildableClassInStructuralGrid a sixth argument, the grid query's
     // MarkerOptionalAdjustment out parameter (the build preview query 0x12965B0 hands on its caller's, 0x140EE00 and

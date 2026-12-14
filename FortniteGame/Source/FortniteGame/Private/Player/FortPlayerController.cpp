@@ -2030,7 +2030,7 @@ static void AddHeroAbilityKitGadgetsToQuickBars(AFortPlayerController* PlayerCon
 #endif
 }
 
-void AFortPlayerController::ServerExecuteInventoryItem_Implementation(const FGuid& ItemGuid)
+void AFortPlayerController::ServerExecuteInventoryItem_Implementation(FGuid ItemGuid)
 {
 #if WITH_SERVER_CODE
     AFortInventory* Inventory = WorldInventory;
@@ -2335,7 +2335,7 @@ void AFortPlayerController::ServerDropAllItems_Implementation(const UFortItemDef
 // it) when both have the same item definition and the slot's stack is below the definition's MaxStackSize, instead of
 // moving the item into the slot. Its _Implementation is the shared empty function (7.30 slot 0x208, the same stub from
 // 6.31 to 7.40 and in 8.30's image), so nothing happened. No build on hand keeps the body.
-void AFortPlayerController::ServerCombineInventoryItems_Implementation(const FGuid& TargetItemGuid, const FGuid& SourceItemGuid)
+void AFortPlayerController::ServerCombineInventoryItems_Implementation(FGuid TargetItemGuid, FGuid SourceItemGuid)
 {
 #if WITH_SERVER_CODE
     AFortInventory* Inventory = WorldInventory;
@@ -2414,7 +2414,7 @@ void AFortPlayerController::ServerSpotActor_Implementation(AActor* NewlySpottedA
 #endif
 }
 
-void AFortPlayerController::ServerRemoveInventoryStateValue_Implementation(const FGuid& ItemGuid, EFortItemEntryState StateType)
+void AFortPlayerController::ServerRemoveInventoryStateValue_Implementation(FGuid ItemGuid, EFortItemEntryState StateType)
 {
     ServerRemoveInventoryStateValue_ImplementationOG(this, ItemGuid, StateType);
 
@@ -2707,7 +2707,7 @@ bool AFortPlayerController::ModDurability(const FGuid& ItemGuid, float Durabilit
     return ModDurabilityOG(InventoryOwner, ItemGuid, DurabilityMod, bForceSet);
 }
 
-bool AFortPlayerController::HandleItemZeroDurability(const FGuid& ItemGuid)
+bool AFortPlayerController::HandleItemZeroDurability(FGuid ItemGuid)
 {
 #if WITH_SERVER_CODE
     AFortPawn* Pawn = MyFortPawn;
@@ -3513,7 +3513,7 @@ void AFortPlayerController::ClientReportDamagedResourceBuilding(ABuildingSMActor
     Params.Call(this);
 }
 
-void AFortPlayerController::ClientExecuteInventoryItem(const FGuid& ItemGuid, float Delay, bool bForceExecute, bool bActivateSlotAfterSettingFocused)
+void AFortPlayerController::ClientExecuteInventoryItem(FGuid ItemGuid, float Delay, bool bForceExecute, bool bActivateSlotAfterSettingFocused)
 {
     Reflection::FParams Params(StaticFunction_ClientExecuteInventoryItem());
     Params.Set(L"ItemGuid", ItemGuid);
@@ -4028,7 +4028,7 @@ void AFortPlayerController::TrySetHeroImplementationHK(AFortPlayerController* Th
     This->TrySetHeroImplementation(NewHero, bSendToServer, bUnused);
 }
 
-void AFortPlayerController::ServerExecuteInventoryItem_ImplementationHK(AFortPlayerController* This, const FGuid& ItemGuid)
+void AFortPlayerController::ServerExecuteInventoryItem_ImplementationHK(AFortPlayerController* This, FGuid ItemGuid)
 {
     This->ServerExecuteInventoryItem_Implementation(ItemGuid);
 }
@@ -4043,7 +4043,7 @@ void AFortPlayerController::ServerDropAllItems_ImplementationHK(AFortPlayerContr
     This->ServerDropAllItems_Implementation(IgnoreItemDef);
 }
 
-void AFortPlayerController::ServerCombineInventoryItems_ImplementationHK(AFortPlayerController* This, const FGuid& TargetItemGuid, const FGuid& SourceItemGuid)
+void AFortPlayerController::ServerCombineInventoryItems_ImplementationHK(AFortPlayerController* This, FGuid TargetItemGuid, FGuid SourceItemGuid)
 {
     This->ServerCombineInventoryItems_Implementation(TargetItemGuid, SourceItemGuid);
 }
@@ -4053,7 +4053,7 @@ void AFortPlayerController::ServerCheat_ImplementationHK(AFortPlayerController* 
     This->ServerCheat_Implementation(Msg);
 }
 
-void AFortPlayerController::ServerRemoveInventoryStateValue_ImplementationHK(AFortPlayerController* This, const FGuid& ItemGuid, EFortItemEntryState StateType)
+void AFortPlayerController::ServerRemoveInventoryStateValue_ImplementationHK(AFortPlayerController* This, FGuid ItemGuid, EFortItemEntryState StateType)
 {
     This->ServerRemoveInventoryStateValue_Implementation(ItemGuid, StateType);
 }

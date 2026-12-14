@@ -510,7 +510,7 @@ void AFortPlayerController::SendEndBattleRoyaleMatchForPlayer(const FString& Rew
 #endif
 }
 
-void AFortPlayerController::ServerModifyStat_Implementation(FName StatName, int32_t Amount, uint8_t ModType, bool bForceStatSave)
+void AFortPlayerController::ServerModifyStat_Implementation(FName StatName, int32_t Amount, EStatMod ModType, bool bForceStatSave)
 {
 #if WITH_SERVER_CODE
     // The RPC's exec thunk ends in the implementation's slot (2.1 0x1C0, after ServerModifyStat_Validate's 0x1BF).
@@ -519,7 +519,7 @@ void AFortPlayerController::ServerModifyStat_Implementation(FName StatName, int3
     {
         return;
     }
-    CallVirtual<void>(this, Index, StatName, Amount, ModType, bForceStatSave);
+    CallVirtual<void>(this, Index, StatName, Amount, static_cast<uint8_t>(ModType), bForceStatSave);
 #endif
 }
 

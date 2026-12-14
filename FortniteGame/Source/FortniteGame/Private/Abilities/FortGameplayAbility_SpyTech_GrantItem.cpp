@@ -8,6 +8,7 @@
 #include "Items/FortInventory.h"
 #include "Items/FortItem.h"
 #include "Items/FortItemDefinition.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Natives.h"
 #include "Pawns/FortPawn.h"
 #include "Player/FortPlayerState.h"
@@ -20,6 +21,14 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFortSpyTech)
 // What Gunsmith's effect (STID_WeaponUpgrade's GE_SpyTech_UpgradedWeapons) grants; OnGiveAbility binds UpgradeTagApplied
 // to its count. Read by name: the build keeps it in a native static FGameplayTag Core can't reach.
 static const wchar_t* const UpgradeWeaponTagName = L"Granted.Spy.Tech.Passive.UpgradeWeapon";
+
+// 12.40 names the items by primary asset id; its ActivateAbility streams them in through the asset manager. The path the
+// asset manager has for the id, loaded.
+static UFortItemDefinition* LoadItemDefinition(const FPrimaryAssetId& AssetId)
+{
+    const FString Path = AssetId.IsValid() ? UKismetSystemLibrary::GetSoftObjectReferenceFromPrimaryAssetId(AssetId) : FString();
+    return Path.Len() > 0 ? Cast<UFortItemDefinition>(LoadObject<UObject>(nullptr, *Path)) : nullptr;
+}
 
 static int32_t CountHeld(AFortPlayerController* Controller, const UFortItemDefinition* Item)
 {
@@ -48,10 +57,14 @@ void UFortGameplayAbility_SpyTech_GrantItem::OnItemsLoaded()
         Controller = Pawn ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(Pawn->Controller))) : nullptr;
     }
     UFortItemDefinition* Base = ItemDefToGrant;
-    if (!Base)
+    if (!Base && Member_ItemToGrant.IsAvailable())
     {
-        const TAssetPtr<UFortItemDefinition>& BaseItem = ItemToGrant;
+        const TAssetPtr<UFortItemDefinition> BaseItem = ItemToGrant;
         Base = BaseItem.LoadSynchronous();
+    }
+    if (!Base && Member_ItemToGrantAssetID.IsAvailable())
+    {
+        Base = LoadItemDefinition(ItemToGrantAssetID);
     }
     if (!Controller || !Base)
     {
@@ -74,8 +87,16 @@ void UFortGameplayAbility_SpyTech_GrantItem::OnItemsLoaded()
             const FSpyTechUpgradeData& Entry = Entries[Index];
             const FScalableFloat& Enabled = Entry.IsUpgradeEnabled;
             const FGameplayTagContainer& UpgradeTags = Entry.UpgradeTags;
-            UFortItemDefinition* const UpgradedItem = Entry.UpgradedItem;
-            if (UpgradedItem && Enabled.GetValueAtLevel(0.0f) > 0.0f && Owned.HasAny(UpgradeTags))
+            if (Enabled.GetValueAtLevel(0.0f) <= 0.0f || !Owned.HasAny(UpgradeTags))
+            {
+                continue;
+            }
+            UFortItemDefinition* UpgradedItem = Entry.UpgradedItem;
+            if (!UpgradedItem)
+            {
+                UpgradedItem = LoadItemDefinition(Entry.UpgradedItemAssetID);
+            }
+            if (UpgradedItem)
             {
                 Item = UpgradedItem;
                 break;
@@ -124,8 +145,10 @@ void UFortGameplayAbility_SpyTech_GrantItem::ActivateAbilityHK(UFortGameplayAbil
 {
     ActivateAbilityNative(This, Handle, ActorInfo, ActivationInfo, TriggerEventData);
     // The build's body ends the ability when ItemDefToGrant is null; otherwise Epic's grant followed (compiled out with
-    // the stripped function it called).
-    if (This && This->ItemDefToGrant)
+    // the stripped function it called). 12.40 (slot 0x7C, 0x15B1060) instead streams ItemToGrantAssetID and the upgrades
+    // in and ends the ability without them ("No primary item"); its load callback (0x15C5150, "OnItemsLoaded() Items
+    // Loaded") lost the grant the same way.
+    if (This && (This->ItemDefToGrant || (Member_ItemToGrantAssetID.IsAvailable() && This->GetMember_ItemToGrantAssetID().IsValid())))
     {
         This->OnItemsLoaded();
     }
@@ -149,7 +172,7 @@ void UFortGameplayAbility_SpyTech_GrantItem::HookCallSites()
     }
     Hooks::RedirectAddress(L"UFortGameplayAbility_SpyTech_GrantItem::OnItemsLoaded", Natives::UFortGameplayAbility_SpyTech_GrantItem_ItemsLoadedLea,
         reinterpret_cast<void*>(&OnItemsLoadedThunk));
-    if (Natives::UFortGameplayAbility_SpyTech_GrantItem_ActivateAbilityIndex >= 0 && Member_ItemDefToGrant.IsAvailable())
+    if (Natives::UFortGameplayAbility_SpyTech_GrantItem_ActivateAbilityIndex >= 0 && (Member_ItemDefToGrant.IsAvailable() || Member_ItemToGrantAssetID.IsAvailable()))
     {
         Hooks::SwapVTable(L"UFortGameplayAbility_SpyTech_GrantItem::ActivateAbility", *reinterpret_cast<void** const*>(Default),
             Natives::UFortGameplayAbility_SpyTech_GrantItem_ActivateAbilityIndex, reinterpret_cast<void*>(&ActivateAbilityHK), reinterpret_cast<void**>(&ActivateAbilityNative));

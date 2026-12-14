@@ -5,6 +5,7 @@
 #include "GameplayEffect.h"
 #include "GameplayTagContainer.h"
 #include "StructArray.h"
+#include "UObject/PrimaryAssetId.h"
 #include "UObject/AssetPtr.h"
 
 class AFortPlayerControllerAthena;
@@ -21,14 +22,18 @@ public:
 };
 
 // 12.30's replacement for UpgradeTable, one entry of the ability's UpgradeData: while the owner has any of UpgradeTags
-// (Granted.Spy.Tech.Passive.UpgradeWeapon) and IsUpgradeEnabled is on, UpgradedItem is given instead.
+// (Granted.Spy.Tech.Passive.UpgradeWeapon) and IsUpgradeEnabled is on, UpgradedItem (12.40+: UpgradedItemAssetID's
+// asset) is given instead.
 struct FSpyTechUpgradeData
 {
     DefineUnrealStruct(FSpyTechUpgradeData, FortniteGame)
 
 public:
     DefineUProperty(FGameplayTagContainer, UpgradeTags)
-    DefineUProperty(UFortItemDefinition*, UpgradedItem)
+    // 12.30.
+    DefineOptionalUProperty(UFortItemDefinition*, UpgradedItem)
+    // 12.40+.
+    DefineOptionalUProperty(FPrimaryAssetId, UpgradedItemAssetID)
     DefineUStructProperty(FScalableFloat, IsUpgradeEnabled)
 };
 
@@ -39,7 +44,9 @@ class UFortGameplayAbility_SpyTech_GrantItem : public UFortGameplayAbility
     DefineUnrealClass(UFortGameplayAbility_SpyTech_GrantItem, FortniteGame)
 
 public:
-    DefineUProperty(TAssetPtr<UFortItemDefinition>, ItemToGrant)
+    // 12.00-12.30; 12.40 names the item by ItemToGrantAssetID.
+    DefineOptionalUProperty(TAssetPtr<UFortItemDefinition>, ItemToGrant)
+    DefineOptionalUProperty(FPrimaryAssetId, ItemToGrantAssetID)
     DefineUStructProperty(FScalableFloat, NumberOfItemToGrant)
     // 12.20-12.21.
     DefineOptionalUProperty(UDataTable*, UpgradeTable)
@@ -58,7 +65,7 @@ public:
 
 private:
     static void OnItemsLoadedThunk(UFortGameplayAbility_SpyTech_GrantItem* This);
-    // 12.30's ActivateAbility (slot Natives::UFortGameplayAbility_SpyTech_GrantItem_ActivateAbilityIndex): the build's
+    // 12.30+'s ActivateAbility (slot Natives::UFortGameplayAbility_SpyTech_GrantItem_ActivateAbilityIndex): the build's
     // body, then the grant it lost. ActivationInfo is passed by address, as MSVC passes the 0x20-byte struct.
     static void ActivateAbilityHK(UFortGameplayAbility_SpyTech_GrantItem* This, uint32_t Handle, const void* ActorInfo, const void* ActivationInfo, const void* TriggerEventData);
 };

@@ -158,9 +158,9 @@ public:
     // Its end (the next slot: 5.30 0x117ECE0, 5.40 0x118B9E0), when the interaction completes or is let go:
     // CancelAbilities with that tag, which stops the montage.
     void StopItemInteractionAbility();
-    // 1.8's revive (0x7FF160), restored where the build strips ServerReviveFromDBNO_Implementation (1.8.1). The vtable
-    // swap passes no effect; 11.00's ManualReviveFromDBNO passes its ReviveGameplayEffectsOverride.
-    void ServerReviveFromDBNO_Implementation(AController* EventInstigator, UClass* ReviveGameplayEffectOverride = nullptr);
+    // 1.8's revive (0x7FF160), restored where the build strips ServerReviveFromDBNO_Implementation (1.8.1). 21.40's
+    // signature; 11.00's ManualReviveFromDBNO with an effect override runs its two parts itself.
+    void ServerReviveFromDBNO_Implementation(AController* EventInstigator);
     // 9.10+ (21.40's signature): the weapon or gadget EquipLastWeapon goes back to. A definition's ServerExecute calls it
     // when one is equipped; 9.10 strips it.
     void SetLastEquippedWeaponOrGadget(const UFortItem* Item, const UFortWorldItemDefinition* ItemDefinition);
@@ -256,6 +256,7 @@ private:
     static inline void (*ForceOpenParachuteAndOverrideGliderOG)(AFortPlayerPawn* This, const UAthenaGliderItemDefinition* InGliderOverride, bool bInResetGliderOverrideOnLanding,
         bool bForceIntoGliderRedeploy) = nullptr;
 
+    // AFortPlayerPawn's part of the restored revive; ReviveGameplayEffectOverride is ManualReviveFromDBNO's (11.00+).
     void ReviveFromDBNO(AController* EventInstigator, UClass* ReviveGameplayEffectOverride);
 
     // Set once Core's ServerReviveFromDBNO_Implementation is in the build's vtables (HookVTables).

@@ -585,13 +585,12 @@ void AFortPlayerPawn::ReviveFromDBNO(AController* EventInstigator, UClass* Reviv
 #endif
 }
 
-void AFortPlayerPawn::ServerReviveFromDBNO_Implementation(AController* EventInstigator, UClass* ReviveGameplayEffectOverride)
+// AFortPlayerPawnAthena's part of the revive, after AFortPlayerPawn's: ServerReviveFromDBNO_Implementation's tail, and
+// ManualReviveFromDBNO's when its 11.00+ effect override takes the revive past the RPC's (21.40) parameters.
+static void EndAthenaReviveFromDBNO(AFortPlayerPawn* Pawn, AController* EventInstigator)
 {
-    UE_LOG(LogFort, Log, TEXT("ServerReviveFromDBNO: %s revives %s"), *GetNameSafe(EventInstigator), *GetNameSafe(this));
-    ReviveFromDBNO(EventInstigator, ReviveGameplayEffectOverride);
-
-    AFortPlayerPawnAthena* AthenaPawn = Cast<AFortPlayerPawnAthena>(this);
-    if (!AthenaPawn || bIsDBNO)
+    AFortPlayerPawnAthena* AthenaPawn = Cast<AFortPlayerPawnAthena>(Pawn);
+    if (!AthenaPawn || Pawn->bIsDBNO)
     {
         return;
     }
@@ -603,11 +602,11 @@ void AFortPlayerPawn::ServerReviveFromDBNO_Implementation(AController* EventInst
     // the player state's Reset clear the death info, and neither runs for a revive. Left as it was, a revived player
     // stood up while their squad's HUD kept showing them down (CoreV2 #425) until they died or came back. A death info
     // without bDBNO is a death's or none, and stays.
-    AFortPlayerStateAthena* AthenaState = AFortPlayerStateAthena::HasDeathInfoSquadStates() ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState))) : nullptr;
+    AFortPlayerStateAthena* AthenaState = AFortPlayerStateAthena::HasDeathInfoSquadStates() ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Pawn->PlayerState))) : nullptr;
     if (AthenaState && AthenaState->DeathInfo.bDBNO)
     {
         AthenaState->ClearDeathInfo();
-        UE_LOG(LogFort, Log, TEXT("ServerReviveFromDBNO: %s's death info cleared (bDBNO %s, bInitialized %s), the squad no longer sees them down"), *GetNameSafe(this),
+        UE_LOG(LogFort, Log, TEXT("ServerReviveFromDBNO: %s's death info cleared (bDBNO %s, bInitialized %s), the squad no longer sees them down"), *GetNameSafe(Pawn),
             AthenaState->DeathInfo.bDBNO ? TEXT("true") : TEXT("false"), AthenaState->DeathInfo.bInitialized ? TEXT("true") : TEXT("false"));
     }
 
@@ -622,7 +621,7 @@ void AFortPlayerPawn::ServerReviveFromDBNO_Implementation(AController* EventInst
     AFortPlayerControllerAthena* AthenaController = Cast<AFortPlayerControllerAthena>(EventInstigator);
     if (!AthenaController)
     {
-        AthenaController = Cast<AFortPlayerControllerAthena>(static_cast<AController*>(Controller));
+        AthenaController = Cast<AFortPlayerControllerAthena>(static_cast<AController*>(Pawn->Controller));
     }
     if (!AthenaController)
     {
@@ -630,6 +629,13 @@ void AFortPlayerPawn::ServerReviveFromDBNO_Implementation(AController* EventInst
     }
     AthenaPawn->DBNORevivalStacking = 1;
     CallVirtual<void>(AthenaController, Natives::AFortPlayerControllerAthena_ServerDBNOReviveInterruptedIndex, AthenaPawn);
+}
+
+void AFortPlayerPawn::ServerReviveFromDBNO_Implementation(AController* EventInstigator)
+{
+    UE_LOG(LogFort, Log, TEXT("ServerReviveFromDBNO: %s revives %s"), *GetNameSafe(EventInstigator), *GetNameSafe(this));
+    ReviveFromDBNO(EventInstigator, nullptr);
+    EndAthenaReviveFromDBNO(this, EventInstigator);
 }
 
 void AFortPlayerPawn::SetLastEquippedWeaponOrGadget(const UFortItem* Item, const UFortWorldItemDefinition* ItemDefinition)
@@ -1035,8 +1041,9 @@ void AFortPlayerPawn::ManualReviveFromDBNO(TSubclassOf<UGameplayEffect> ReviveGa
     // 🟡 The body is inferred, as AFortPlayerPawnAthena::ForceReviveFromDBNO's: a revive nobody performs is the build's
     // own revive with the pawn's own controller as the reviver (a self revive), through the ReviveFromDBNO UFunction
     // (ProcessEvent of ServerReviveFromDBNO, which on the server runs its _Implementation in place: Core's restored one
-    // where the build strips it, 9.00 among them). 11.00's effect override can't go through the RPC's parameters, so a
-    // revive with one calls Core's restored _Implementation itself (stripped in every build that has the override).
+    // where the build strips it, 9.00 among them). 11.00's effect override can't go through the RPC's parameters (21.40's
+    // ServerReviveFromDBNO_Implementation takes only the instigator), so a revive with one runs the restored revive's two
+    // parts itself with the effect (stripped in every build that has the override).
     if (Role != ROLE_Authority || !bIsDBNO)
     {
         return;
@@ -1045,7 +1052,8 @@ void AFortPlayerPawn::ManualReviveFromDBNO(TSubclassOf<UGameplayEffect> ReviveGa
     UClass* const ReviveEffectClass = ReviveGameplayEffectsOverride;
     if (ReviveEffectClass && PawnController && bServerReviveRestored)
     {
-        ServerReviveFromDBNO_Implementation(PawnController, ReviveEffectClass);
+        ReviveFromDBNO(PawnController, ReviveEffectClass);
+        EndAthenaReviveFromDBNO(this, PawnController);
         UE_LOG(LogFort, Log, TEXT("ManualReviveFromDBNO: %s %s (with %s)"), *GetName(), bIsDBNO ? TEXT("is still down (its controller's revive was refused)") : TEXT("is up"),
             *GetNameSafe(ReviveEffectClass));
         return;

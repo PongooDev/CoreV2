@@ -28,6 +28,12 @@
 DEFINE_LOG_CATEGORY_STATIC(LogFortCreative, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortCreative)
 
+// Core's HandleClientVolumeChanged, added to the class by HookNatives (null where the build has no OnClientExitVolume).
+static UFunction* HandleClientVolumeChangedFunction = nullptr;
+
+static void FinishTeleportPlayer(AFortAthenaCreativePortal* Portal, AFortPlayerPawn* PlayerPawn, const FVector& Location, const FRotator& Rotation);
+static void FinishTeleportToLinkedVolume(AFortAthenaCreativePortal* Portal, AFortPlayerPawn* PlayerPawn, AFortVolume* Volume, const FVector& Location, const FRotator& Rotation, bool bInAir, const wchar_t* What);
+
 // Over the middle of the island, to fall onto it as from a rift: the last of LinkedVolumeSpawn's places, and where a
 // rift sends a pawn its island start couldn't take (FinishTeleportToLinkedVolume).
 static bool LinkedVolumeAirSpawn(AFortVolume* Volume, FVector& OutLocation, FRotator& OutRotation, const wchar_t*& OutWhat, bool& bOutInAir)
@@ -88,9 +94,9 @@ static void TriggerRiftSkydive(AFortPlayerPawn* PlayerPawn)
     }
 }
 
-UFortLevelSaveComponent* AFortAthenaCreativePortal::GetLevelSaveComponent() const
+static UFortLevelSaveComponent* GetLevelSaveComponent(const AFortAthenaCreativePortal* Portal)
 {
-    AFortVolume* Volume = LinkedVolume;
+    AFortVolume* Volume = Portal->LinkedVolume;
     return UFortLevelSaveComponent::GetForVolume(reinterpret_cast<AActor*>(Volume));
 }
 
@@ -102,38 +108,38 @@ void AFortAthenaCreativePortal::RefreshPortal()
     }
 }
 
-void AFortAthenaCreativePortal::SetOwningPlayerState(AFortPlayerState* NewOwner)
+static void SetOwningPlayerState(AFortAthenaCreativePortal* Portal, AFortPlayerState* NewOwner)
 {
     // A replicated, RepNotify member (OnRep_OwningPlayerState: the rift's name plate and who may use it). The server
     // calls its own OnRep as Epic's server code does after setting one.
-    if (Member_OwningPlayerState.IsAvailable())
+    if (AFortAthenaCreativePortal::HasOwningPlayerState())
     {
-        OwningPlayerState = NewOwner;
-        if (UFunction* OnRep = FindStaticFunction_OnRep_OwningPlayerState())
+        Portal->OwningPlayerState = NewOwner;
+        if (UFunction* OnRep = AFortAthenaCreativePortal::FindStaticFunction_OnRep_OwningPlayerState())
         {
             Reflection::FParams Params(OnRep, true);
-            Params.Call(this);
+            Params.Call(Portal);
         }
     }
     // 7.10: the owner's id (OnRep_OwningPlayer), copied through the build's own struct. No owner leaves it as it is:
     // ReleasePortal clears it.
-    else if (Member_OwningPlayer.IsAvailable() && NewOwner)
+    else if (AFortAthenaCreativePortal::HasOwningPlayer() && NewOwner)
     {
         UScriptStruct* NetIdStruct = FUniqueNetIdRepl::StaticStruct();
         const FUniqueNetIdRepl& Id = reinterpret_cast<APlayerState*>(NewOwner)->UniqueId;
         if (!NetIdStruct || !Id.IsValid())
         {
-            UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s gets no owner: %s"), *GetName(), !NetIdStruct ? L"FUniqueNetIdRepl wasn't found" : L"the player has no id");
+            UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s gets no owner: %s"), *Portal->GetName(), !NetIdStruct ? L"FUniqueNetIdRepl wasn't found" : L"the player has no id");
             return;
         }
-        NetIdStruct->CopyScriptStruct(&static_cast<FUniqueNetIdRepl&>(OwningPlayer), &Id);
-        if (UFunction* OnRep = FindStaticFunction_OnRep_OwningPlayer())
+        NetIdStruct->CopyScriptStruct(&static_cast<FUniqueNetIdRepl&>(Portal->OwningPlayer), &Id);
+        if (UFunction* OnRep = AFortAthenaCreativePortal::FindStaticFunction_OnRep_OwningPlayer())
         {
             Reflection::FParams Params(OnRep, true);
-            Params.Call(this);
+            Params.Call(Portal);
         }
     }
-    ForceNetUpdate();
+    Portal->ForceNetUpdate();
 }
 
 void AFortAthenaCreativePortal::SetIsPublishedPortal(bool bInIsPublishedPortal)
@@ -242,25 +248,26 @@ void AFortAthenaCreativePortal::TeleportPlayer(AFortPlayerPawn* PlayerPawn, cons
                     AFortPlayerPawn* Pawn = WeakPawn.Get();
                     if (Portal && Pawn && reinterpret_cast<APawn*>(Pawn)->Controller == reinterpret_cast<AController*>(Ready))
                     {
-                        Portal->FinishTeleportPlayer(Pawn, ReadyLocation, ReadyRotation);
+                        FinishTeleportPlayer(Portal, Pawn, ReadyLocation, ReadyRotation);
                     }
                 });
             return;
         }
     }
-    FinishTeleportPlayer(PlayerPawn, Location, TeleportRotation);
+    FinishTeleportPlayer(this, PlayerPawn, Location, TeleportRotation);
 #endif
 }
 
-void AFortAthenaCreativePortal::FinishTeleportPlayer(AFortPlayerPawn* PlayerPawn, const FVector& Location, const FRotator& Rotation)
+// The end of TeleportPlayer, at once or once the travel screen is up: the move, then OnPlayerPawnTeleported.
+static void FinishTeleportPlayer(AFortAthenaCreativePortal* Portal, AFortPlayerPawn* PlayerPawn, const FVector& Location, const FRotator& Rotation)
 {
 #if WITH_SERVER_CODE
     AActor* PawnActor = reinterpret_cast<AActor*>(PlayerPawn);
     if (PawnActor->TeleportTo(Location, Rotation))
     {
-        OnPlayerPawnTeleported(PlayerPawn);
+        Portal->OnPlayerPawnTeleported(PlayerPawn);
     }
-    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s through %s to (%.0f, %.0f, %.0f)"), *PawnActor->GetName(), *GetName(), Location.X, Location.Y, Location.Z);
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s through %s to (%.0f, %.0f, %.0f)"), *PawnActor->GetName(), *Portal->GetName(), Location.X, Location.Y, Location.Z);
 #endif
 }
 
@@ -327,17 +334,19 @@ void AFortAthenaCreativePortal::TeleportPlayerToLinkedVolume(AFortPlayerPawn* Pl
                     AFortVolume* Island = WeakVolume.Get();
                     if (Portal && Pawn && Island && reinterpret_cast<APawn*>(Pawn)->Controller == reinterpret_cast<AController*>(Ready))
                     {
-                        Portal->FinishTeleportToLinkedVolume(Pawn, Island, ReadyLocation, ReadyRotation, bInAir, What);
+                        FinishTeleportToLinkedVolume(Portal, Pawn, Island, ReadyLocation, ReadyRotation, bInAir, What);
                     }
                 });
             return;
         }
     }
-    FinishTeleportToLinkedVolume(PlayerPawn, Volume, Location, Rotation, bInAir, What);
+    FinishTeleportToLinkedVolume(this, PlayerPawn, Volume, Location, Rotation, bInAir, What);
 #endif
 }
 
-void AFortAthenaCreativePortal::FinishTeleportToLinkedVolume(AFortPlayerPawn* PlayerPawn, AFortVolume* Volume, const FVector& Location, const FRotator& Rotation, bool bInAir, const wchar_t* What)
+// The end of TeleportPlayerToLinkedVolume, at once or once the travel screen is up: the pawn onto the island, its
+// link to it, the rift's skydive for an arrival in the air (bInAir) and OnPlayerPawnTeleported.
+static void FinishTeleportToLinkedVolume(AFortAthenaCreativePortal* Portal, AFortPlayerPawn* PlayerPawn, AFortVolume* Volume, const FVector& Location, const FRotator& Rotation, bool bInAir, const wchar_t* What)
 {
 #if WITH_SERVER_CODE
     AActor* PawnActor = reinterpret_cast<AActor*>(PlayerPawn);
@@ -374,18 +383,20 @@ void AFortAthenaCreativePortal::FinishTeleportToLinkedVolume(AFortPlayerPawn* Pl
         {
             TriggerRiftSkydive(PlayerPawn);
         }
-        OnPlayerPawnTeleported(PlayerPawn);
+        Portal->OnPlayerPawnTeleported(PlayerPawn);
     }
-    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s through %s onto the island %s at %s (%.0f, %.0f, %.0f)%s"), *PawnActor->GetName(), *GetName(), *Volume->GetName(),
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s through %s onto the island %s at %s (%.0f, %.0f, %.0f)%s"), *PawnActor->GetName(), *Portal->GetName(), *Volume->GetName(),
         What, Arrival.X, Arrival.Y, Arrival.Z, bTeleported ? L"" : L": the teleport failed, the pawn stays where it was");
 #endif
 }
 
-void AFortAthenaCreativePortal::ReturnIslandPlayersToHub(const AFortPlayerState* Except, const wchar_t* Why)
+// Core's: the players on the rift's island (the volume manager's, Except left out) go back to the hub through the
+// build's own ServerTeleportToPlaygroundLobbyIsland, before the island they stand on is cleared for another one.
+static void ReturnIslandPlayersToHub(AFortAthenaCreativePortal* Portal, const AFortPlayerState* Except, const wchar_t* Why)
 {
 #if WITH_SERVER_CODE
-    AFortVolume* Island = LinkedVolume;
-    AFortVolumeManager* VolumeManager = Island && Role == ROLE_Authority ? AFortVolumeManager::Get(this) : nullptr;
+    AFortVolume* Island = Portal->LinkedVolume;
+    AFortVolumeManager* VolumeManager = Island && Portal->Role == ROLE_Authority ? AFortVolumeManager::Get(Portal) : nullptr;
     const TArray<AController*> Players = VolumeManager ? VolumeManager->GetAllPlayersInVolume(Island) : TArray<AController*>();
     for (AController* Controller : Players)
     {
@@ -407,7 +418,7 @@ void AFortAthenaCreativePortal::LoadPlotForUser(const FUniqueNetIdRepl& UserId, 
     // ServerLoadPlotForPortal_Implementation checked the rift is the player's (or no one's), found PlotItem in their
     // creative profile and calls this with their id; after it, it saves the plot as their last used one
     // (SetLastUsedCreativePlot, McpDedicatedServerCommandUrl). The rift is theirs from now, and its island loads.
-    UFortLevelSaveComponent* SaveComponent = GetLevelSaveComponent();
+    UFortLevelSaveComponent* SaveComponent = GetLevelSaveComponent(this);
     if (!SaveComponent || Role != ROLE_Authority)
     {
         UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s can't load %s's island: %s"), *GetName(), *UserId.ToString(),
@@ -418,7 +429,7 @@ void AFortAthenaCreativePortal::LoadPlotForUser(const FUniqueNetIdRepl& UserId, 
     // goes back to the hub first (#955). The rift's server half is compiled out of every build (the stripped call in
     // ServerLoadPlotForPortal_Implementation); the rift keeps a TeleportingPlayersText status for it (11.10 +0x7F0).
     // Best guess at Epic's place: here, before the load starts.
-    ReturnIslandPlayersToHub(nullptr, L"its rift's owner picked another island");
+    ReturnIslandPlayersToHub(this, nullptr, L"its rift's owner picked another island");
     // A player's own island: no longer a published one.
     SetIsPublishedPortal(false);
     // Shut while the island loads: CloudLoadFinished opens it (the rift's FinishedReadingCloudFiles, 0xBAF020).
@@ -448,7 +459,7 @@ void AFortAthenaCreativePortal::LoadPlotFromMnemonicForUser(const FUniqueNetIdRe
     // rifts load theirs. The component's own load rejects what it can't take ("Rejecting plot load for mnemonic %s: %s":
     // not_authorized, invalid_mnemonic, queue_busy, cloudstorage_unavailable), and the links service's answer a code
     // that isn't published.
-    UFortLevelSaveComponent* SaveComponent = GetLevelSaveComponent();
+    UFortLevelSaveComponent* SaveComponent = GetLevelSaveComponent(this);
     if (!SaveComponent || Role != ROLE_Authority)
     {
         UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s can't load the island %s: %s"), *GetName(), *Mnemonic,
@@ -456,7 +467,7 @@ void AFortAthenaCreativePortal::LoadPlotFromMnemonicForUser(const FUniqueNetIdRe
         return;
     }
     // As for a player's island: the old island's players go back to the hub before its space is cleared (#955).
-    ReturnIslandPlayersToHub(nullptr, L"its rift's owner picked another island");
+    ReturnIslandPlayersToHub(this, nullptr, L"its rift's owner picked another island");
     // Shut while the island loads, as for a player's island: the load's end opens it.
     bPortalOpen = false;
     if (UFunction* OnRep = FindStaticFunction_OnRep_PortalOpen())
@@ -505,10 +516,12 @@ DEFINE_FUNCTION(AFortAthenaCreativePortal::execHandleClientVolumeChanged)
     P_NATIVE_END;
 }
 
-void AFortAthenaCreativePortal::BindClientVolumeEvents()
+// Core's: binds HandleClientVolumeChanged to the volume manager's OnClientEnterVolume/OnClientExitVolume. Bound as a
+// player takes the rift (ClaimPortal).
+static void BindClientVolumeEvents(AFortAthenaCreativePortal* Portal)
 {
 #if WITH_SERVER_CODE
-    AFortVolumeManager* Manager = HandleClientVolumeChangedFunction ? AFortVolumeManager::Get(this) : nullptr;
+    AFortVolumeManager* Manager = HandleClientVolumeChangedFunction ? AFortVolumeManager::Get(Portal) : nullptr;
     if (!Manager)
     {
         return;
@@ -516,8 +529,8 @@ void AFortAthenaCreativePortal::BindClientVolumeEvents()
     const FName Name = HandleClientVolumeChangedFunction->GetFName();
     FMulticastScriptDelegate& Entered = Manager->OnClientEnterVolume;
     FMulticastScriptDelegate& Exited = Manager->OnClientExitVolume;
-    Entered.AddUniqueDynamic(this, Name);
-    Exited.AddUniqueDynamic(this, Name);
+    Entered.AddUniqueDynamic(Portal, Name);
+    Exited.AddUniqueDynamic(Portal, Name);
 #endif
 }
 
@@ -641,7 +654,7 @@ void AFortCreativePortalManager::LogHub(const UObject* WorldContextObject)
                 InIslandList += Listed.Contains(Portal) ? 1 : 0;
             }
         }
-        UFortLevelSaveComponent* SaveComponent = Portal->GetLevelSaveComponent();
+        UFortLevelSaveComponent* SaveComponent = GetLevelSaveComponent(Portal);
         if (SaveComponent)
         {
             ++WithSave;
@@ -739,10 +752,10 @@ AFortAthenaCreativePortal* AFortCreativePortalManager::ClaimPortal(AFortPlayerCo
             static_cast<const TArray<AFortAthenaCreativePortal*>&>(AllPortals).Num());
         return nullptr;
     }
-    Portal->SetOwningPlayerState(reinterpret_cast<AFortPlayerState*>(PlayerState));
+    SetOwningPlayerState(Portal, reinterpret_cast<AFortPlayerState*>(PlayerState));
     MarkPortalUsed(Portal);
     PlayerController->SetOwnedPortal(Portal);
-    Portal->BindClientVolumeEvents();
+    BindClientVolumeEvents(Portal);
     UE_LOG(LogFortCreative, Log, TEXT("Creative: %s takes the hub's rift %s (index %d), linked to the island %s"), *PlayerState->GetPlayerName(), *Portal->GetName(),
         static_cast<int32_t>(Portal->PortalIndex), *static_cast<AFortVolume*>(Portal->LinkedVolume)->GetName());
     return Portal;
@@ -770,8 +783,8 @@ void AFortCreativePortalManager::ReleasePlayerPortal(AFortPlayerState* PlayerSta
         // compiled out: 8.20 (CL-5625478) has ServerReleasePortal / ServerTeleportToPlaygroundLobbyIsland as nullsubs
         // (slots 0x427 / 0x455), and nothing in the reset (ResetVolumeAndLevelRecord 0x102DB00) or the portal's
         // OnUnloadPlotComplete (0xE1F790) moves a pawn, so they were left standing in the emptied island.
-        Portal->ReturnIslandPlayersToHub(PlayerState, L"its owner gave up the rift (left the game or released it)");
-        if (UFortLevelSaveComponent* SaveComponent = Portal->GetLevelSaveComponent())
+        ReturnIslandPlayersToHub(Portal, PlayerState, L"its owner gave up the rift (left the game or released it)");
+        if (UFortLevelSaveComponent* SaveComponent = GetLevelSaveComponent(Portal))
         {
             SaveComponent->UnloadPlotForUser();
         }

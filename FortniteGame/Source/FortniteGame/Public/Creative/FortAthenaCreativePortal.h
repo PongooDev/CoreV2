@@ -47,9 +47,11 @@ public:
     DefineOptionalUProperty(bool, bIsPublishedPortal)
     DefineUProperty(AFortVolume*, LinkedVolume)
     DefineUProperty(AFortPlayerState*, OwningPlayerState)
+    static bool HasOwningPlayerState() { return Member_OwningPlayerState.IsAvailable(); }
     // 7.10 (CL-4667333) keeps the owner's id instead (replicated, OnRep_OwningPlayer), with the player state only as a
     // private cache the rift fills itself (CachedOwningPlayerState, GetPlayerState).
     DefineUStructProperty(FUniqueNetIdRepl, OwningPlayer)
+    static bool HasOwningPlayer() { return Member_OwningPlayer.IsAvailable(); }
     DefineUProperty(bool, bPortalOpen)
     DefineUProperty(FVector, TeleportLocation)
     // How far a pawn may be from where a rift sends it and still go at once (Config); further, the trip goes through the
@@ -77,11 +79,9 @@ public:
     void LoadPlotFromMnemonicForUser(const FUniqueNetIdRepl& UserId, const FString& Mnemonic);
     static void LoadPlotFromMnemonicForUserHK(AFortAthenaCreativePortal* This, const FUniqueNetIdRepl& UserId, const FString& Mnemonic);
 
-    UFortLevelSaveComponent* GetLevelSaveComponent() const;
     // The game's rift refresh (Natives::AFortAthenaCreativePortal_RefreshPortal): its island's name, open state and
     // CurrentPopulation counted again.
     void RefreshPortal();
-    void SetOwningPlayerState(AFortPlayerState* NewOwner);
     // 21.40's AFortAthenaCreativePortal::SetIsPublishedPortal. 12.21 has no native writer of bIsPublishedPortal
     // (+0xA00: only the constructor zeroes it), so the server code that set it is compiled out.
     void SetIsPublishedPortal(bool bInIsPublishedPortal);
@@ -99,7 +99,6 @@ public:
     // takes one off (OnClientEnterVolume, OnClientExitVolume). Bound as a player takes the rift (ClaimPortal).
     void HandleClientVolumeChanged(APlayerState* Client, AFortVolume* Volume);
     DECLARE_FUNCTION(execHandleClientVolumeChanged);
-    void BindClientVolumeEvents();
 
     // From 7.00: the two natives, where the build's execs call the stub, and the redirect of ServerLoadPlotForPortal's
     // stripped call. Nothing on older builds (no such class).
@@ -107,20 +106,9 @@ public:
     // Where Core's redirect of ServerLoadPlotForPortal's stripped call lands (the rift in rcx, as the call passes it).
     static void LoadPlotForUserHK(AFortAthenaCreativePortal* This, const FUniqueNetIdRepl& UserId, UFortCreativeRealEstatePlotItem* PlotItem);
 
-private:
-    static inline UFunction* HandleClientVolumeChangedFunction = nullptr;
-
-    void NotifyTeleportedPlayerPawn(AFortPlayerPawn* PlayerPawn);
-    // The end of TeleportPlayer, at once or once the travel screen is up: the move, then OnPlayerPawnTeleported.
-    void FinishTeleportPlayer(AFortPlayerPawn* PlayerPawn, const FVector& Location, const FRotator& Rotation);
     // The build's OnPlayerPawnTeleported where it has one (7.20+), else the Blueprint's NotifyTeleportedPlayerPawn.
     void OnPlayerPawnTeleported(AFortPlayerPawn* PlayerPawn);
-    // The end of TeleportPlayerToLinkedVolume, at once or once the travel screen is up: the pawn onto the island, its
-    // link to it, the rift's skydive for an arrival in the air (bInAir) and OnPlayerPawnTeleported.
-    void FinishTeleportToLinkedVolume(AFortPlayerPawn* PlayerPawn, AFortVolume* Volume, const FVector& Location, const FRotator& Rotation, bool bInAir, const wchar_t* What);
 
-public:
-    // Core's: the players on the rift's island (the volume manager's, Except left out) go back to the hub through the
-    // build's own ServerTeleportToPlaygroundLobbyIsland, before the island they stand on is cleared for another one.
-    void ReturnIslandPlayersToHub(const AFortPlayerState* Except, const wchar_t* Why);
+private:
+    void NotifyTeleportedPlayerPawn(AFortPlayerPawn* PlayerPawn);
 };

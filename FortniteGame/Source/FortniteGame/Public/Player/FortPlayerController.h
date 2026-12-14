@@ -376,7 +376,7 @@ public:
     // Emotes (FortPlayerControllerEmote.cpp): 1.9 strips the emote RPC's play body; Core's follows 1.8.2's.
     // EmoteRandomNumber: 11.10's (CL-9901083); the client's PlayEmoteItem (0x1B604A0) draws it, keeps it in its pawn's
     // EmoteRandomNum and sends it, for the emote ability's pick of a montage section (PickCosmeticDrivenSectionByName).
-    void ServerPlayEmoteItem_Implementation(UFortMontageItemDefinitionBase* EmoteAsset, float EmoteRandomNumber = 0.0f);
+    void ServerPlayEmoteItem_Implementation(const UFortMontageItemDefinitionBase* EmoteAsset, float EmoteRandomNumber = 0.0f);
     // Save the World's emotes (/dance, the emote wheel): 1.9 strips ServerEmote's load callback; Core's plays the emote.
     void ServerEmote_Implementation(const FName& AssetName);
     // Sprays (4.0): the emote wheel's sprays send ServerPlaySprayItem, whose body 4.0 strips; Core's plays the spray's
@@ -508,8 +508,8 @@ private:
     static void ServerRepairBuildingActor_ImplementationHK(AFortPlayerController* This, ABuildingSMActor* BuildingActorToRepair);
     static void ServerUpgradeBuildingActor_ImplementationHK(AFortPlayerController* This, ABuildingActor* BuildingActorToUpgrade, int32_t NewUpgradeLevel);
     // EmoteRandomNumber is only there on 11.10+: older builds pass nothing in its register.
-    static inline void (*ServerPlayEmoteItem_ImplementationOG)(AFortPlayerController* This, UFortMontageItemDefinitionBase* EmoteAsset, float EmoteRandomNumber) = nullptr;
-    static void ServerPlayEmoteItem_ImplementationHK(AFortPlayerController* This, UFortMontageItemDefinitionBase* EmoteAsset, float EmoteRandomNumber);
+    static inline void (*ServerPlayEmoteItem_ImplementationOG)(AFortPlayerController* This, const UFortMontageItemDefinitionBase* EmoteAsset, float EmoteRandomNumber) = nullptr;
+    static void ServerPlayEmoteItem_ImplementationHK(AFortPlayerController* This, const UFortMontageItemDefinitionBase* EmoteAsset, float EmoteRandomNumber);
     static void ServerEmote_ImplementationHK(AFortPlayerController* This, const FName& AssetName);
     static void ServerPlaySprayItem_ImplementationHK(AFortPlayerController* This, UAthenaSprayItemDefinition* SprayAsset);
     static void TogglePersonalVehicle_ImplementationHK(AFortPlayerController* This, bool bOn);

@@ -49,7 +49,7 @@ public:
 // player (AFortPawn::AddCosmeticGameplayTagsToAbilityComponent 0x1AD72E0, as AFortPlayerControllerZone::Possess gives
 // the pawn its loadout: the same in 9.00, 9.30 and 10.40) and a wrap's on its weapon's or vehicle's user, so the "while
 // wearing" challenges need nothing here. An emote isn't worn: its tags go with its event.
-static void SendCosmeticStatEvent(UFortQuestManager* QuestManager, EFortQuestObjectiveStatEvent Type, UFortItemDefinition* Cosmetic)
+static void SendCosmeticStatEvent(UFortQuestManager* QuestManager, EFortQuestObjectiveStatEvent Type, const UFortItemDefinition* Cosmetic)
 {
     FGameplayTagContainer QuestsMetaData;
     QuestsMetaData.AddTag(FGameplayTag{ FName(L"Cosmetics.QuestsMetaData") });
@@ -60,7 +60,7 @@ static void SendCosmeticStatEvent(UFortQuestManager* QuestManager, EFortQuestObj
     FGameplayTagContainer ContextTags;
     QuestManager->GetSourceAndContextTags(SourceTags, ContextTags);
     SourceTags.AppendTags(QuestTags);
-    QuestManager->SendStatEvent(Type, Cosmetic, CosmeticTags, SourceTags, ContextTags, 1, false);
+    QuestManager->SendStatEvent(Type, const_cast<UFortItemDefinition*>(Cosmetic), CosmeticTags, SourceTags, ContextTags, 1, false);
     for (const FGameplayTag& Tag : QuestTags.GameplayTags)
     {
         UE_LOG(LogFortPlayerController, Log, TEXT("Emote: %s's stat event has the source tag %s"), *Cosmetic->GetName(), *Tag.TagName.ToString());
@@ -79,10 +79,10 @@ static void SendCosmeticStatEvent(UFortQuestManager* QuestManager, EFortQuestObj
 // player's Athena profile through MCP, which 1.8.2 does only when the controller has one (0x41D780): consumable emotes
 // play without being spent. 1.1 to 1.8.2 keep their own body and are left alone.
 
-static void SendEmoteStatEvent(AFortPlayerController* PlayerController, UFortMontageItemDefinitionBase* EmoteAsset);
+static void SendEmoteStatEvent(AFortPlayerController* PlayerController, const UFortMontageItemDefinitionBase* EmoteAsset);
 static void SendSprayStatEvent(AFortPlayerController* PlayerController, UAthenaSprayItemDefinition* SprayAsset);
 
-void AFortPlayerController::ServerPlayEmoteItem_Implementation(UFortMontageItemDefinitionBase* EmoteAsset, float EmoteRandomNumber)
+void AFortPlayerController::ServerPlayEmoteItem_Implementation(const UFortMontageItemDefinitionBase* EmoteAsset, float EmoteRandomNumber)
 {
 #if WITH_SERVER_CODE
     // The part 1.9 and 1.9.1 keep: EmoteAsset->Animation.LoadSynchronous(). 1.10's slot is the shared empty function,
@@ -102,7 +102,7 @@ void AFortPlayerController::ServerPlayEmoteItem_Implementation(UFortMontageItemD
     UClass* SprayClass = UAthenaSprayItemDefinition::StaticClass();
     if (SprayClass && AFortSprayDecalInstance::StaticClass() && Member_ActiveSprayInstances.IsAvailable() && EmoteAsset->IsA(SprayClass))
     {
-        ServerPlaySprayItem_Implementation(static_cast<UAthenaSprayItemDefinition*>(EmoteAsset));
+        ServerPlaySprayItem_Implementation(const_cast<UAthenaSprayItemDefinition*>(static_cast<const UAthenaSprayItemDefinition*>(EmoteAsset)));
         return;
     }
 
@@ -144,9 +144,9 @@ void AFortPlayerController::ServerPlayEmoteItem_Implementation(UFortMontageItemD
     // Given EmoteGameplayAbility they played their intro alone and nobody could join. Every other emote plays
     // UFortGameData::EmoteGameplayAbility.
     UClass* ToyItemClass = UAthenaToyItemDefinition::StaticClass();
-    UAthenaToyItemDefinition* Toy = ToyItemClass && UAthenaToyItemDefinition::HasToySpawnAbility() && EmoteAsset->IsA(ToyItemClass) ? static_cast<UAthenaToyItemDefinition*>(EmoteAsset) : nullptr;
+    const UAthenaToyItemDefinition* Toy = ToyItemClass && UAthenaToyItemDefinition::HasToySpawnAbility() && EmoteAsset->IsA(ToyItemClass) ? static_cast<const UAthenaToyItemDefinition*>(EmoteAsset) : nullptr;
     UClass* DanceItemClass = Toy || !UAthenaDanceItemDefinition::HasCustomDanceAbility() ? nullptr : UAthenaDanceItemDefinition::StaticClass();
-    UClass* CustomDanceAbility = DanceItemClass && EmoteAsset->IsA(DanceItemClass) ? static_cast<UAthenaDanceItemDefinition*>(EmoteAsset)->CustomDanceAbility.LoadSynchronous() : nullptr;
+    UClass* CustomDanceAbility = DanceItemClass && EmoteAsset->IsA(DanceItemClass) ? static_cast<const UAthenaDanceItemDefinition*>(EmoteAsset)->CustomDanceAbility.LoadSynchronous() : nullptr;
     // 10.10 (CL-7955722) keeps it in UGameDataCosmetics.
     UFortAssetManager& AssetManager = UFortAssetManager::Get();
     UGameDataCosmetics* GameDataCosmetics = Toy || CustomDanceAbility ? nullptr : AssetManager.GetGameDataCosmetics();
@@ -172,7 +172,8 @@ void AFortPlayerController::ServerPlayEmoteItem_Implementation(UFortMontageItemD
     Spec.Ability = Ability;
     Spec.Level = 1;
     Spec.InputID = INDEX_NONE;
-    Spec.SourceObject = EmoteAsset;
+    // The build's spec holds a non-const UObject* (21.40's FGameplayAbilitySpec takes UObject* InSourceObject too).
+    Spec.SourceObject = const_cast<UFortMontageItemDefinitionBase*>(EmoteAsset);
     const FGameplayAbilitySpecHandle Handle = AbilitySystem->GiveAbilityAndActivateOnce(Spec);
     SpecStruct->DestroyStruct(SpecStorage.GetData());
 
@@ -184,7 +185,7 @@ void AFortPlayerController::ServerPlayEmoteItem_Implementation(UFortMontageItemD
         UClass* DanceClass = UAthenaDanceItemDefinition::StaticClass();
         if (DanceClass && AFortPawn::HasTraversalEmotes() && UAthenaDanceItemDefinition::HasMovingEmote() && EmoteAsset->IsA(DanceClass))
         {
-            const UAthenaDanceItemDefinition* Dance = static_cast<UAthenaDanceItemDefinition*>(EmoteAsset);
+            const UAthenaDanceItemDefinition* Dance = static_cast<const UAthenaDanceItemDefinition*>(EmoteAsset);
             Pawn->SetMovingEmote(Dance);
             if (Dance->bMovingEmote)
             {
@@ -212,7 +213,7 @@ void AFortPlayerController::ServerPlayEmoteItem_Implementation(UFortMontageItemD
 // in Battle Royale), the emote as the target with its tags, the player's source and context tags, once. 🟡 Best guess:
 // the emote's own quest tags are source tags too. Showtime's "dance with Keep It Mello" (7.30 on, dance_location_festivus_01
 // to _03) asks for the emote's Cosmetics.QuestsMetaData.Festivus.MellowMedly there, beside the place's tag.
-static void SendEmoteStatEvent(AFortPlayerController* PlayerController, UFortMontageItemDefinitionBase* EmoteAsset)
+static void SendEmoteStatEvent(AFortPlayerController* PlayerController, const UFortMontageItemDefinitionBase* EmoteAsset)
 {
 #if WITH_SERVER_CODE
     // Looked up by name: builds before 3.0 have no Emote event.
@@ -756,7 +757,7 @@ void AFortPlayerController::ServerEmote_ImplementationHK(AFortPlayerController* 
     This->ServerEmote_Implementation(AssetName);
 }
 
-void AFortPlayerController::ServerPlayEmoteItem_ImplementationHK(AFortPlayerController* This, UFortMontageItemDefinitionBase* EmoteAsset, float EmoteRandomNumber)
+void AFortPlayerController::ServerPlayEmoteItem_ImplementationHK(AFortPlayerController* This, const UFortMontageItemDefinitionBase* EmoteAsset, float EmoteRandomNumber)
 {
     This->ServerPlayEmoteItem_Implementation(EmoteAsset, AFortPlayerPawn::HasEmoteRandomNum() ? EmoteRandomNumber : 0.0f);
 }

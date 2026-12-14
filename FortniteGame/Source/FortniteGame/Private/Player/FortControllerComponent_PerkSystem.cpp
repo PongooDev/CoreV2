@@ -195,9 +195,11 @@ FGameplayTag UFortControllerComponent_PerkSystem::GetAndCacheFactionTag()
 }
 
 // The controller's athena profile; bOutReady when its whole answer is in (UMcpProfile::ProfileRevision from -1), what
-// 12.21's client half waits for before it reads the faction items. 12.00+ don't reflect the controller's AthenaProfile
-// (12.41 +0x1AC8): AFortPlayerController::ReinitializeAllMcpProfiles (12.41 0x7FF7BF873810) copies it from the player's
-// registration, UFortRegisteredPlayerInfo::AthenaProfile (+0x110, reflected), which is read there instead (#1138).
+// 12.21's client half waits for before it reads the faction items. AFortPlayerController::AthenaProfile is reflected on
+// 12.21-12.41 (12.40/12.41 +0x1AC8) and is what Epic reads (12.41 CacheRoundStartInfo 0x7FF7BF03A740, GetAndCacheFactionTag
+// 0x7FF7BF042CB0). AFortPlayerController::ReinitializeAllMcpProfiles (12.41 0x7FF7BF873810, virtual) sets
+// MyPlayerInfo and copies its UFortRegisteredPlayerInfo::AthenaProfile (+0x110) there, but returns before the copy when the
+// registration lacks its other profiles (+0xD8/+0xE0); the registration's is read then (#1138).
 static UMcpProfile* AthenaProfileOf(AFortPlayerControllerAthena* Controller, bool& bOutReady)
 {
     UObject* Object = Controller && AFortPlayerController::HasAthenaProfile() ? static_cast<UObject*>(Controller->AthenaProfile) : nullptr;
@@ -242,9 +244,12 @@ static void CacheRoundStartTech(UFortControllerComponent_PerkSystem* Component, 
     bool bProfileReady = false;
     UMcpProfile* const AthenaProfile = AthenaProfileOf(Controller, bProfileReady);
     UMcpProfile* const Profile = bProfileReady ? AthenaProfile : nullptr;
-    // Only a profile that is on its way is waited for (a controller with none takes the guess at once); a roll takes the
-    // guess too (RollPerks), which ends the wait.
-    if (AthenaProfile && !bProfileReady && bWaitForProfile)
+    // As 12.41's client half (0x7FF7BF03A740): no profile yet, or one not in yet, waits a tick ("not ready to cache round
+    // start data - waiting"). The mutator gives the component its data (SetMutatorData) before the player's InitializeMcpProfile
+    // makes their profiles (12.40 log, #1138: CacheRoundStartInfo 11 ms before it), so a missing profile is waited for on builds
+    // whose controller has one. A roll takes the guess (RollPerks), which ends the wait.
+    const bool bProfileComing = AthenaProfile || (Controller && AFortPlayerController::HasAthenaProfile());
+    if (bProfileComing && !bProfileReady && bWaitForProfile)
     {
         if (UWorld* const World = Controller->GetWorld())
         {

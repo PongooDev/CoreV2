@@ -298,6 +298,7 @@ public:
     bool OnAbilitySystemInterfaceReadyForPersistentGameplayEffects(IAbilitySystemInterface* AbilitySystemInterface);
 
     DefineUStructProperty(FActiveGameplayModifierArray, ActiveGameplayModifiers)
+    static ptrdiff_t ActiveGameplayModifiersOffset() { return Member_ActiveGameplayModifiers.GetOffsetChecked(); }
     DefineUProperty(AFortGlobalEnvironmentAbilityActor*, GlobalEnvironmentAbilityActor)
     DefineUFunction(RegisterGameplayModifier)
     DefineUFunction(UnregisterGameplayModifier)
@@ -335,31 +336,4 @@ public:
     // Whether this build has the votes and strips their server side.
     static bool AreGameplayVotesStripped();
 
-private:
-    static void ApplyTieredModifierSetCall(AFortGameStateZone* This, const TStructArray<FTieredModifierSetData>* ModifierSetData, int32_t Tier, int32_t WaveNum, bool bDeferTemporaryModifiers,
-        FFortBuildingRandomList* ModifiersRRV, TArray<FActiveGameplayModifierHandle>* OutAppliedModifiers);
-    // Gives the modifiers with these handles to the actors whose ability systems were ready before they were registered.
-    // How many actors were asked.
-    int32_t ApplyGameplayModifiersToReadyActors(const TArray<FActiveGameplayModifierHandle>& Handles);
-
-    FVoteData* FindGameplayVote(EFortVoteType VoteType);
-    // The new vote both Begins make, every player in the zone a voter who hasn't voted; null when a vote of that type is
-    // in progress or locked out.
-    FVoteData* AddGameplayVote(EFortVoteType VoteType, const FUniqueNetIdRepl& PlayerNetId);
-    // Once a vote's settings are in: starts its EndVoteTimerHandle timer (the world's FTimerManager), which ends it when
-    // VoteDuration runs out, and tells the delegates it began.
-    void StartGameplayVote(EFortVoteType VoteType);
-    // Once a vote has ended: the vote stays in the array while it is locked (IsGameplayVoteLocked, 6.02 0xE946B0, is
-    // "in the array with VoteStatus End or later"), a moment for a passed one so every client sees it end, its
-    // FailedVoteLockOutDuration for a failed one, and then goes (a failed one with NotifyEndFailedGameplayVoteLockout),
-    // so the next vote of its type can begin.
-    void ScheduleRemoveGameplayVote(EFortVoteType VoteType);
-    // The vote's result: the decision its arbitrator picks from the voters', -1 for none. The build's own (5.10
-    // 0xDFA840; 6.02 0xE7FA90, which takes the config's NumVoteOptions too; both called by OnRep_GameplayVotes) is: no
-    // voters, -1; AutomaticPass (5.10-5.21), 1; Majority, the one decision whose voters times NumVoteOptions outnumber
-    // the voters (with two options, more than half of them); Unanimous, the one decision every voter made.
-    static int32_t GetVoteResult(EFortVoteArbitratorType VoteArbitratorType, int32_t NumVoteOptions, const TStructArray<FVoter>& Voters);
-    // Runs OnRep_GameplayVotes on the server too, so the delegates bound on it (BindDelegateOnGameplayVoteUpdated: the
-    // mission's BP_ReadyUp_Interact takes or returns the BluGlo and acts on the result) hear each change.
-    void GameplayVotesChanged();
 };

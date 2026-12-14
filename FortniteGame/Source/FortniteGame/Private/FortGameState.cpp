@@ -30,6 +30,8 @@
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
+static void ScheduleRemoveGameplayVote(AFortGameStateZone* GameStateZone, EFortVoteType VoteType);
+
 void AFortGameState::SpawnMissionManager(const FFortMissionManagerRecord& MissionManagerRecord)
 {
     if (Natives::AFortGameState_SpawnMissionManager || Finder::ResolveMissionManagerLive(MissionManagerOffset()))
@@ -231,7 +233,9 @@ void AFortGameStateZone::UnregisterGameplayModifier(const FActiveGameplayModifie
     }
 }
 
-int32_t AFortGameStateZone::ApplyGameplayModifiersToReadyActors(const TArray<FActiveGameplayModifierHandle>& Handles)
+// Gives the modifiers with these handles to the actors whose ability systems were ready before they were registered.
+// How many actors were asked.
+static int32_t ApplyGameplayModifiersToReadyActors(AFortGameStateZone* GameStateZone, const TArray<FActiveGameplayModifierHandle>& Handles)
 {
 #if WITH_SERVER_CODE
     // As AFortGameStateAthena::UpdatePlaylistDependentData does after it registers a playlist's (11.10 0x135DD00): only the
@@ -239,9 +243,9 @@ int32_t AFortGameStateZone::ApplyGameplayModifiersToReadyActors(const TArray<FAc
     // enemies, buildings and the environment actor itself too (GM_HarvestingDisable); each modifier's delivery requirements
     // choose. An actor whose ability system isn't there yet gets them when it is ready.
     static UClass* const AbilitySystemInterfaceClass = FindObject<UClass>(nullptr, L"/Script/GameplayAbilities.AbilitySystemInterface");
-    UObject* const EnvironmentActor = reinterpret_cast<UObject*>(static_cast<AFortGlobalEnvironmentAbilityActor*>(GlobalEnvironmentAbilityActor));
+    UObject* const EnvironmentActor = reinterpret_cast<UObject*>(static_cast<AFortGlobalEnvironmentAbilityActor*>(GameStateZone->GlobalEnvironmentAbilityActor));
     if (Handles.Num() == 0 || !EnvironmentActor || !AbilitySystemInterfaceClass
-        || !Finder::ResolveApplyGameplayModifierLive(Member_ActiveGameplayModifiers.GetOffsetChecked() + FActiveGameplayModifierArray::ShutdownOffset()))
+        || !Finder::ResolveApplyGameplayModifierLive(AFortGameStateZone::ActiveGameplayModifiersOffset() + FActiveGameplayModifierArray::ShutdownOffset()))
     {
         return 0;
     }
@@ -253,7 +257,7 @@ int32_t AFortGameStateZone::ApplyGameplayModifiersToReadyActors(const TArray<FAc
 
     TArray<UObject*> Targets;
     Targets.Add(EnvironmentActor);
-    UWorld* const World = GetWorld();
+    UWorld* const World = GameStateZone->GetWorld();
     for (TObjectIterator<AFortPawn> It; It; ++It)
     {
         if (static_cast<UAbilitySystemComponent*>(It->AbilitySystemComponent) && It->GetWorld() == World && !It->IsPendingKill())
@@ -269,7 +273,7 @@ int32_t AFortGameStateZone::ApplyGameplayModifiersToReadyActors(const TArray<FAc
         }
     }
 
-    FActiveGameplayModifierArray& Active = ActiveGameplayModifiers;
+    FActiveGameplayModifierArray& Active = GameStateZone->ActiveGameplayModifiers;
     TStructArray<FActiveGameplayModifier>& Items = Active.Items;
     const bool bSupportShutdown = Active.bSupportRuntimeModifierShutdown;
     for (UObject* const Target : Targets)
@@ -443,7 +447,7 @@ void AFortGameStateZone::ApplyTieredModifierSet(const TStructArray<FTieredModifi
         LootDrops.Empty();
     }
 
-    const int32_t Targets = ApplyGameplayModifiersToReadyActors(Applied);
+    const int32_t Targets = ApplyGameplayModifiersToReadyActors(this, Applied);
     if (ModifiersApplied.Num() > 0)
     {
         // Each player's announcement of the new modifiers.
@@ -461,7 +465,7 @@ void AFortGameStateZone::ApplyTieredModifierSet(const TStructArray<FTieredModifi
 #endif
 }
 
-void AFortGameStateZone::ApplyTieredModifierSetCall(AFortGameStateZone* This, const TStructArray<FTieredModifierSetData>* ModifierSetData, int32_t Tier, int32_t WaveNum, bool bDeferTemporaryModifiers,
+static void ApplyTieredModifierSetCall(AFortGameStateZone* This, const TStructArray<FTieredModifierSetData>* ModifierSetData, int32_t Tier, int32_t WaveNum, bool bDeferTemporaryModifiers,
     FFortBuildingRandomList* ModifiersRRV, TArray<FActiveGameplayModifierHandle>* OutAppliedModifiers)
 {
     if (This && ModifierSetData && OutAppliedModifiers)
@@ -510,9 +514,9 @@ void AFortGameStateZone::HookApplyTieredModifierSet()
 // zone's DifficultyIncreaseRewardTier, and the next difficulty vote costs 2, then 3 BluGlo), and BeginLockout (returns
 // the BluGlo). OnRep_GameplayVotes (5.10 0xE142E0, 6.02 0xE97120, intact) is what tells the delegates: it compares each
 // vote's VoteStatus with its LastVoteStatus, and after a failed End with a lockout also sends BeginLockout.
-FVoteData* AFortGameStateZone::FindGameplayVote(EFortVoteType VoteType)
+static FVoteData* FindGameplayVote(AFortGameStateZone* GameStateZone, EFortVoteType VoteType)
 {
-    TStructArray<FVoteData>& Votes = GameplayVotesArray;
+    TStructArray<FVoteData>& Votes = GameStateZone->GameplayVotesArray;
     for (int32_t Index = 0; Index < Votes.Num(); ++Index)
     {
         if (static_cast<uint8_t>(Votes[Index].VoteType) == static_cast<uint8_t>(VoteType))
@@ -523,7 +527,11 @@ FVoteData* AFortGameStateZone::FindGameplayVote(EFortVoteType VoteType)
     return nullptr;
 }
 
-int32_t AFortGameStateZone::GetVoteResult(EFortVoteArbitratorType VoteArbitratorType, int32_t NumVoteOptions, const TStructArray<FVoter>& Voters)
+// The vote's result: the decision its arbitrator picks from the voters', -1 for none. The build's own (5.10
+// 0xDFA840; 6.02 0xE7FA90, which takes the config's NumVoteOptions too; both called by OnRep_GameplayVotes) is: no
+// voters, -1; AutomaticPass (5.10-5.21), 1; Majority, the one decision whose voters times NumVoteOptions outnumber
+// the voters (with two options, more than half of them); Unanimous, the one decision every voter made.
+static int32_t GetVoteResult(EFortVoteArbitratorType VoteArbitratorType, int32_t NumVoteOptions, const TStructArray<FVoter>& Voters)
 {
     if (Voters.Num() == 0)
     {
@@ -561,29 +569,33 @@ int32_t AFortGameStateZone::GetVoteResult(EFortVoteArbitratorType VoteArbitrator
     return -1;
 }
 
-void AFortGameStateZone::GameplayVotesChanged()
+// Runs OnRep_GameplayVotes on the server too, so the delegates bound on it (BindDelegateOnGameplayVoteUpdated: the
+// mission's BP_ReadyUp_Interact takes or returns the BluGlo and acts on the result) hear each change.
+static void GameplayVotesChanged(AFortGameStateZone* GameStateZone)
 {
-    if (UFunction* OnRep = FindStaticFunction_OnRep_GameplayVotes())
+    if (UFunction* OnRep = AFortGameStateZone::FindStaticFunction_OnRep_GameplayVotes())
     {
         Reflection::FParams Params(OnRep);
-        Params.Call(this);
+        Params.Call(GameStateZone);
     }
     if (Natives::AActor_ForceNetUpdateIndex >= 0)
     {
-        ForceNetUpdate();
+        GameStateZone->ForceNetUpdate();
     }
 }
 
-FVoteData* AFortGameStateZone::AddGameplayVote(EFortVoteType VoteType, const FUniqueNetIdRepl& PlayerNetId)
+// The new vote both Begins make, every player in the zone a voter who hasn't voted; null when a vote of that type is
+// in progress or locked out.
+static FVoteData* AddGameplayVote(AFortGameStateZone* GameStateZone, EFortVoteType VoteType, const FUniqueNetIdRepl& PlayerNetId)
 {
-    if (FindGameplayVote(VoteType))
+    if (FindGameplayVote(GameStateZone, VoteType))
     {
         UE_LOG(LogFort, Log, TEXT("Mission Control: a vote for %s is already in progress or has recently failed"), *VoteType.ToString());
         return nullptr;
     }
 
     UScriptStruct* const NetIdStruct = FUniqueNetIdRepl::StaticStruct();
-    FVoteData& NewVote = GameplayVotesArray.AddDefaulted();
+    FVoteData& NewVote = GameStateZone->GameplayVotesArray.AddDefaulted();
     NewVote.VoteType = VoteType;
     NetIdStruct->CopyScriptStruct(&NewVote.GetMember_VoteInstigatorNetId(), &PlayerNetId);
     NewVote.VoteStartTime = UKismetMathLibrary::UtcNow();
@@ -591,7 +603,7 @@ FVoteData* AFortGameStateZone::AddGameplayVote(EFortVoteType VoteType, const FUn
     NewVote.ResetLastVoteStatus();
 
     // Every player in the zone votes, none of them yet.
-    for (APlayerState* Player : PlayerArray)
+    for (APlayerState* Player : GameStateZone->PlayerArray)
     {
         if (!Player || Player->bIsABot || !Player->GetMember_UniqueId().IsValid())
         {
@@ -605,10 +617,12 @@ FVoteData* AFortGameStateZone::AddGameplayVote(EFortVoteType VoteType, const FUn
     return &NewVote;
 }
 
-void AFortGameStateZone::StartGameplayVote(EFortVoteType VoteType)
+// Once a vote's settings are in: starts its EndVoteTimerHandle timer (the world's FTimerManager), which ends it when
+// VoteDuration runs out, and tells the delegates it began.
+static void StartGameplayVote(AFortGameStateZone* GameStateZone, EFortVoteType VoteType)
 {
-    FVoteData* Vote = FindGameplayVote(VoteType);
-    UWorld* World = Vote ? GetWorld() : nullptr;
+    FVoteData* Vote = FindGameplayVote(GameStateZone, VoteType);
+    UWorld* World = Vote ? GameStateZone->GetWorld() : nullptr;
     if (!Vote)
     {
         return;
@@ -621,11 +635,11 @@ void AFortGameStateZone::StartGameplayVote(EFortVoteType VoteType)
     // When the time runs out the vote ends with what the voters have decided by then.
     if (World && Vote->GetVoteDuration() > 0.0f)
     {
-        const TWeakObjectPtr<AFortGameStateZone> WeakThis(this);
+        const TWeakObjectPtr<AFortGameStateZone> WeakThis(GameStateZone);
         World->GetTimerManager().SetTimer(Vote->GetMember_EndVoteTimerHandle(), FTimerDelegate::CreateLambda([WeakThis, VoteType]()
         {
             AFortGameStateZone* GameState = WeakThis.Get();
-            FVoteData* Running = GameState ? GameState->FindGameplayVote(VoteType) : nullptr;
+            FVoteData* Running = GameState ? FindGameplayVote(GameState, VoteType) : nullptr;
             if (!Running || Running->VoteStatus == EFortVoteStatus::GetEnd())
             {
                 return;
@@ -635,7 +649,7 @@ void AFortGameStateZone::StartGameplayVote(EFortVoteType VoteType)
             GameState->ServerEndGameplayVote(VoteType, Running->GetMember_VoteInstigatorNetId());
         }), Vote->GetVoteDuration(), false);
     }
-    GameplayVotesChanged();
+    GameplayVotesChanged(GameStateZone);
 }
 
 void AFortGameStateZone::ServerBeginGameplayVote(EFortVoteType VoteType, const FUniqueNetIdRepl& PlayerNetId, float VoteDuration, float FailedVoteLockOutDuration, EFortVoteArbitratorType VoteArbitratorType)
@@ -645,7 +659,7 @@ void AFortGameStateZone::ServerBeginGameplayVote(EFortVoteType VoteType, const F
     {
         return;
     }
-    FVoteData* NewVote = AddGameplayVote(VoteType, PlayerNetId);
+    FVoteData* NewVote = AddGameplayVote(this, VoteType, PlayerNetId);
     if (!NewVote)
     {
         return;
@@ -653,7 +667,7 @@ void AFortGameStateZone::ServerBeginGameplayVote(EFortVoteType VoteType, const F
     NewVote->VoteDuration = VoteDuration;
     NewVote->FailedVoteLockOutDuration = FailedVoteLockOutDuration;
     NewVote->VoteArbitratorType = VoteArbitratorType;
-    StartGameplayVote(VoteType);
+    StartGameplayVote(this, VoteType);
 #endif
 }
 
@@ -664,14 +678,14 @@ void AFortGameStateZone::ServerBeginGameplayVote(EFortVoteType VoteType, const F
     {
         return;
     }
-    FVoteData* NewVote = AddGameplayVote(VoteType, PlayerNetId);
+    FVoteData* NewVote = AddGameplayVote(this, VoteType, PlayerNetId);
     if (!NewVote)
     {
         return;
     }
     FFortVoteConfig::StaticStruct()->CopyScriptStruct(&NewVote->GetMember_VoteConfig(), &VoteConfig);
     NewVote->NumVotersWithMaxVotes = 0;
-    StartGameplayVote(VoteType);
+    StartGameplayVote(this, VoteType);
 #endif
 }
 
@@ -682,7 +696,7 @@ void AFortGameStateZone::ServerSubmitGameplayVote(EFortVoteType VoteType, int32_
     {
         return;
     }
-    FVoteData* Vote = FindGameplayVote(VoteType);
+    FVoteData* Vote = FindGameplayVote(this, VoteType);
     if (!Vote || Vote->VoteStatus == EFortVoteStatus::GetEnd())
     {
         UE_LOG(LogFort, Log, TEXT("Mission Control: a vote for %s is not in progress"), *VoteType.ToString());
@@ -742,12 +756,12 @@ void AFortGameStateZone::ServerSubmitGameplayVote(EFortVoteType VoteType, int32_
     const int32_t NumDone = bCountsVotes ? Vote->NumVotersWithMaxVotes : NumVoted;
     const int32_t NumVoters = Voters.Num();
     UE_LOG(LogFort, Log, TEXT("Mission Control: %s votes %d on %s (%d of %d voted)"), *PlayerId, VoteDecision, *VoteType.ToString(), NumVoted, NumVoters);
-    GameplayVotesChanged();
+    GameplayVotesChanged(this);
 
     // Once everyone has voted the vote is decided: it ends without waiting out its time.
     if (NumDone >= NumVoters)
     {
-        if (FVoteData* Decided = FindGameplayVote(VoteType))
+        if (FVoteData* Decided = FindGameplayVote(this, VoteType))
         {
             ServerEndGameplayVote(VoteType, Decided->GetMember_VoteInstigatorNetId());
         }
@@ -762,7 +776,7 @@ void AFortGameStateZone::ServerEndGameplayVote(EFortVoteType VoteType, const FUn
     {
         return;
     }
-    FVoteData* Vote = FindGameplayVote(VoteType);
+    FVoteData* Vote = FindGameplayVote(this, VoteType);
     if (!Vote || Vote->VoteStatus == EFortVoteStatus::GetEnd())
     {
         UE_LOG(LogFort, Log, TEXT("Mission Control: a vote for %s is not in progress or has already ended"), *VoteType.ToString());
@@ -786,17 +800,21 @@ void AFortGameStateZone::ServerEndGameplayVote(EFortVoteType VoteType, const FUn
     Vote->VoteStatus = EFortVoteStatus::GetEnd();
     const int32_t VoteResult = GetVoteResult(Vote->GetVoteArbitratorType(), Vote->GetNumVoteOptions(), Vote->GetMember_Voters());
     UE_LOG(LogFort, Log, TEXT("Mission Control: the %s vote ends with result %d (%s)"), *VoteType.ToString(), VoteResult, VoteResult == 1 ? L"passed" : L"failed");
-    GameplayVotesChanged();
-    ScheduleRemoveGameplayVote(VoteType);
+    GameplayVotesChanged(this);
+    ScheduleRemoveGameplayVote(this, VoteType);
 #endif
 }
 
-void AFortGameStateZone::ScheduleRemoveGameplayVote(EFortVoteType VoteType)
+// Once a vote has ended: the vote stays in the array while it is locked (IsGameplayVoteLocked, 6.02 0xE946B0, is
+// "in the array with VoteStatus End or later"), a moment for a passed one so every client sees it end, its
+// FailedVoteLockOutDuration for a failed one, and then goes (a failed one with NotifyEndFailedGameplayVoteLockout),
+// so the next vote of its type can begin.
+static void ScheduleRemoveGameplayVote(AFortGameStateZone* GameStateZone, EFortVoteType VoteType)
 {
 #if WITH_SERVER_CODE
     // The delegates OnRep_GameplayVotes told may have changed the array: find the vote again.
-    FVoteData* Vote = FindGameplayVote(VoteType);
-    UWorld* World = Vote && Vote->VoteStatus == EFortVoteStatus::GetEnd() ? GetWorld() : nullptr;
+    FVoteData* Vote = FindGameplayVote(GameStateZone, VoteType);
+    UWorld* World = Vote && Vote->VoteStatus == EFortVoteStatus::GetEnd() ? GameStateZone->GetWorld() : nullptr;
     if (!World)
     {
         return;
@@ -808,7 +826,7 @@ void AFortGameStateZone::ScheduleRemoveGameplayVote(EFortVoteType VoteType)
     const bool bLockout = bFailed && Vote->GetFailedVoteLockOutDuration() > 0.0f;
     const float Remain = bLockout ? FMath::Max(Vote->GetFailedVoteLockOutDuration(), EndedVoteSeconds) : EndedVoteSeconds;
 
-    const TWeakObjectPtr<AFortGameStateZone> WeakThis(this);
+    const TWeakObjectPtr<AFortGameStateZone> WeakThis(GameStateZone);
     World->GetTimerManager().SetTimer(Vote->GetMember_EndVoteTimerHandle(), FTimerDelegate::CreateLambda([WeakThis, VoteType, bLockout]()
     {
         AFortGameStateZone* GameState = WeakThis.Get();
@@ -824,13 +842,13 @@ void AFortGameStateZone::ScheduleRemoveGameplayVote(EFortVoteType VoteType)
                 Votes.RemoveAt(Index);
             }
         }
-        GameState->GameplayVotesChanged();
+        GameplayVotesChanged(GameState);
         if (!bLockout)
         {
             return;
         }
         UE_LOG(LogFort, Log, TEXT("Mission Control: the %s vote's lockout is over"), *VoteType.ToString());
-        if (UFunction* Notify = FindStaticFunction_NotifyEndFailedGameplayVoteLockout())
+        if (UFunction* Notify = AFortGameStateZone::FindStaticFunction_NotifyEndFailedGameplayVoteLockout())
         {
             Reflection::FParams Params(Notify);
             Params.Set(L"VoteType", VoteType);

@@ -31,6 +31,9 @@ DEFINE_LOG_CATEGORY_STATIC(LogAthenaMarker, Log, All);
 // UAthenaMarkerComponent slots 0x7C and 0x7E; 8.20 the same), and nothing else sends either client RPC. No build keeps
 // the server's body (8.00's ServerAddMapMarker took the whole FFortWorldMarkerData and only destroyed it): the request,
 // the data the client fills from it and the two client RPCs are the evidence.
+// 12.40 CL-12837456 drops ClientAddMarker and ClientCancelMarker; MarkerStream becomes a fast array the owning client
+// shows as entries arrive (FFortWorldMarkerContainer). Both server halves are still the shared empty function (slots
+// 0x7E and 0x7D, no _Validate any more). The request gains bIncludeSquad, copied into the marker.
 void UAthenaMarkerComponent::ServerAddMapMarker_Implementation(const FFortClientMarkerRequest& MarkerRequest)
 {
 #if WITH_SERVER_CODE
@@ -45,14 +48,30 @@ void UAthenaMarkerComponent::ServerAddMapMarker_Implementation(const FFortClient
     {
         return;
     }
-    const TArray<UAthenaMarkerComponent*> Squad = GetSquadMarkerComponents();
-    for (UAthenaMarkerComponent* Squadmate : Squad)
+    TArray<UAthenaMarkerComponent*> Squad = GetSquadMarkerComponents();
+    if (HasMarkerContainer())
     {
-        Squadmate->ClientAddMarker(MarkerRequest, MarkerOwner);
+        // The owner's own stream too: its client's local copy (ReplicationID -1) is swapped for the server's.
+        AddReplicatedMarker(MarkerRequest, MarkerOwner);
+        if (!MarkerRequest.bIncludeSquad)
+        {
+            Squad.Empty();
+        }
+        for (UAthenaMarkerComponent* Squadmate : Squad)
+        {
+            Squadmate->AddReplicatedMarker(MarkerRequest, MarkerOwner);
+        }
+    }
+    else
+    {
+        for (UAthenaMarkerComponent* Squadmate : Squad)
+        {
+            Squadmate->ClientAddMarker(MarkerRequest, MarkerOwner);
+        }
     }
     TellSquadBots(MarkerOwner, MarkerRequest);
     UE_LOG(LogAthenaMarker, Log, TEXT("ServerAddMapMarker: %s marks type %d at (%.0f, %.0f, %.0f) for %d squadmate(s)"), *Controller->GetName(),
-        static_cast<int32_t>(MarkerRequest.MarkerType), MarkerRequest.WorldPosition.X, MarkerRequest.WorldPosition.Y, MarkerRequest.WorldPosition.Z, Squad.Num());
+        static_cast<int32_t>(MarkerRequest.MarkerType), MarkerRequest.BasePosition.X, MarkerRequest.BasePosition.Y, MarkerRequest.BasePosition.Z, Squad.Num());
     SendMarkerStatEvent(Controller, MarkerRequest);
 #endif
 }
@@ -73,9 +92,70 @@ void UAthenaMarkerComponent::AddBotMarker(AFortAthenaAIBotController* Bot, const
         ++Logged;
         const AFortPlayerStateAthena* const AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(MarkerOwner));
         UE_LOG(LogAthenaMarker, Log, TEXT("ServerAddMapMarker: %s marks type %d at (%.0f, %.0f, %.0f) for its squad %d"), *Bot->GetName(), static_cast<int32_t>(MarkerRequest.MarkerType),
-            MarkerRequest.WorldPosition.X, MarkerRequest.WorldPosition.Y, MarkerRequest.WorldPosition.Z, AthenaState ? static_cast<int32_t>(static_cast<uint8_t>(AthenaState->SquadId)) : -1);
+            MarkerRequest.BasePosition.X, MarkerRequest.BasePosition.Y, MarkerRequest.BasePosition.Z, AthenaState ? static_cast<int32_t>(static_cast<uint8_t>(AthenaState->SquadId)) : -1);
     }
 #endif
+}
+
+// 12.40+: the marker as a squadmate's (or the owner's) client receives it.
+void UAthenaMarkerComponent::AddReplicatedMarker(const FFortClientMarkerRequest& MarkerRequest, AFortPlayerState* MarkerOwner)
+{
+    FFortWorldMarkerContainer& Container = MarkerStream;
+    const FMarkerID MarkerID{ reinterpret_cast<APlayerState*>(MarkerOwner)->PlayerId, MarkerRequest.InstanceID };
+    FFortWorldMarkerData& MarkerData = Container.AddOrGetMarker(MarkerID);
+    FillMarkerData(MarkerData, MarkerRequest, MarkerOwner);
+    Container.MarkItemDirty(MarkerData);
+}
+
+void UAthenaMarkerComponent::RemoveReplicatedMarker(FMarkerID MarkerID)
+{
+    FFortWorldMarkerContainer& Container = MarkerStream;
+    Container.RemoveMarker(MarkerID);
+}
+
+FFortWorldMarkerData& FFortWorldMarkerContainer::AddOrGetMarker(FMarkerID MarkerID)
+{
+    TStructArray<FFortWorldMarkerData>& Entries = Markers;
+    for (int32_t Index = 0; Index < Entries.Num(); ++Index)
+    {
+        FFortWorldMarkerData& Entry = Entries[Index];
+        if (static_cast<FMarkerID>(Entry.MarkerID) == MarkerID)
+        {
+            return Entry;
+        }
+    }
+    return Entries.AddDefaulted();
+}
+
+bool FFortWorldMarkerContainer::RemoveMarker(FMarkerID MarkerID)
+{
+    TStructArray<FFortWorldMarkerData>& Entries = Markers;
+    bool bRemoved = false;
+    for (int32_t Index = Entries.Num() - 1; Index >= 0; --Index)
+    {
+        if (static_cast<FMarkerID>(Entries[Index].MarkerID) == MarkerID)
+        {
+            Entries.RemoveAt(Index);
+            bRemoved = true;
+        }
+    }
+    if (bRemoved)
+    {
+        MarkArrayDirty();
+    }
+    return bRemoved;
+}
+
+void FFortWorldMarkerData::SetMarkedActor(AActor* Actor)
+{
+    if (Member_MarkedActor.IsAvailable())
+    {
+        GetMember_MarkedActor().SetPath(Actor ? Actor->GetPathName() : FString());
+    }
+    else if (Member_MarkedActorObject.IsAvailable())
+    {
+        MarkedActorObject = Actor;
+    }
 }
 
 // Only the Location marker, all that the squad's bots read (11.11 0x10B9190: its type and position), and one object for
@@ -86,15 +166,31 @@ void UAthenaMarkerComponent::AddBotMarker(AFortAthenaAIBotController* Bot, const
 void UAthenaMarkerComponent::SetBotLocationMarker(const FFortClientMarkerRequest& MarkerRequest)
 {
 #if WITH_SERVER_CODE
-    if (MarkerRequest.MarkerType != EFortWorldMarkerType::GetLocation() || !UFortWorldMarker::IsAvailable() || !Member_MarkerStream.IsAvailable())
+    if (MarkerRequest.MarkerType != EFortWorldMarkerType::GetLocation())
     {
         return;
     }
-    TArray<UFortWorldMarker*>& Stream = MarkerStream;
+    // 12.40: a fast-array entry (no object, so nothing for garbage collection to cancel). 🟡 The 12.40 bots' reader
+    // wasn't found; the build's own marker code skips entries without MarkerInstance (0x19F7090, 0x19F4D00).
+    if (HasMarkerContainer())
+    {
+        AFortAthenaAIBotController* const Bot = Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(GetOwner()));
+        AFortPlayerState* const MarkerOwner = Bot ? Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Bot->PlayerState))) : nullptr;
+        if (MarkerOwner)
+        {
+            AddReplicatedMarker(MarkerRequest, MarkerOwner);
+        }
+        return;
+    }
+    if (!UFortWorldMarker::IsAvailable() || !Member_MarkerObjects.IsAvailable())
+    {
+        return;
+    }
+    TArray<UFortWorldMarker*>& Stream = MarkerObjects;
     UFortWorldMarker* Marker = nullptr;
     for (UFortWorldMarker* const Existing : Stream)
     {
-        if (Existing && Existing->Data.MarkerType == MarkerRequest.MarkerType)
+        if (Existing && Existing->MarkerDataCache.MarkerType == MarkerRequest.MarkerType)
         {
             Marker = Existing;
             break;
@@ -108,12 +204,13 @@ void UAthenaMarkerComponent::SetBotLocationMarker(const FFortClientMarkerRequest
             return;
         }
         Marker->MarkerComponent = this;
-        Marker->Data.MarkerType = MarkerRequest.MarkerType;
+        Marker->MarkerDataCache.MarkerType = MarkerRequest.MarkerType;
         Stream.Add(Marker);
     }
-    Marker->Data.WorldPosition = MarkerRequest.WorldPosition;
-    Marker->Data.WorldPositionOffset = MarkerRequest.WorldPositionOffset;
-    Marker->Data.WorldNormal = MarkerRequest.WorldNormal;
+    FFortWorldMarkerData& MarkerData = Marker->MarkerDataCache;
+    MarkerData.BasePosition = MarkerRequest.BasePosition;
+    MarkerData.BasePositionOffset = MarkerRequest.BasePositionOffset;
+    MarkerData.WorldNormal = MarkerRequest.WorldNormal;
 #endif
 }
 
@@ -197,6 +294,15 @@ void UAthenaMarkerComponent::SendMarkerStatEvent(AFortPlayerControllerAthena* Co
 void UAthenaMarkerComponent::ServerRemoveMapMarker_Implementation(FMarkerID MarkerID, uint32_t CancelReason)
 {
 #if WITH_SERVER_CODE
+    if (HasMarkerContainer())
+    {
+        RemoveReplicatedMarker(MarkerID);
+        for (UAthenaMarkerComponent* Squadmate : GetSquadMarkerComponents())
+        {
+            Squadmate->RemoveReplicatedMarker(MarkerID);
+        }
+        return;
+    }
     for (UAthenaMarkerComponent* Squadmate : GetSquadMarkerComponents())
     {
         Squadmate->ClientCancelMarker(MarkerID);
@@ -241,12 +347,14 @@ void UAthenaMarkerComponent::FillMarkerData(FFortWorldMarkerData& MarkerData, co
     MarkerData.MarkerID = FMarkerID{ reinterpret_cast<APlayerState*>(MarkerOwner)->PlayerId, MarkerRequest.InstanceID };
     MarkerData.Owner = MarkerOwner;
     MarkerData.MarkerType = MarkerRequest.MarkerType;
-    MarkerData.WorldPosition = MarkerRequest.WorldPosition;
-    MarkerData.WorldPositionOffset = MarkerRequest.WorldPositionOffset;
+    MarkerData.BasePosition = MarkerRequest.BasePosition;
+    MarkerData.BasePositionOffset = MarkerRequest.BasePositionOffset;
     MarkerData.WorldNormal = MarkerRequest.WorldNormal;
+    MarkerData.bIncludeSquad = MarkerRequest.bIncludeSquad;
+    MarkerData.bUseHoveredMarkerDetail = MarkerRequest.bUseHoveredMarkerDetail;
     if (AActor* MarkedActor = MarkerRequest.MarkedActor)
     {
-        MarkerData.GetMember_MarkedActor().SetPath(MarkedActor->GetPathName());
+        MarkerData.SetMarkedActor(MarkedActor);
         MarkerData.GetMember_MarkedActorClass().SetPath(MarkedActor->GetClass()->GetPathName());
         if (AFortPickup* Pickup = Cast<AFortPickup>(reinterpret_cast<UObject*>(MarkedActor)))
         {
@@ -289,8 +397,10 @@ void UAthenaMarkerComponent::HookVTables()
 {
 #if WITH_SERVER_CODE
     // 8.20+ only: 8.00's ServerAddMapMarker takes the whole FFortWorldMarkerData and its ClientAddMarker an owner too.
+    // 12.40+ has no client RPCs but the replicated container.
+    const bool bClientRPCs = FindStaticFunction_ClientAddMarker() && FindStaticFunction_ClientCancelMarker();
     if (!StaticClass() || !FFortClientMarkerRequest::StaticStruct() || !FFortWorldMarkerData::StaticStruct() || !FindStaticFunction_ServerAddMapMarker()
-        || !FindStaticFunction_ServerRemoveMapMarker() || !FindStaticFunction_ClientAddMarker() || !FindStaticFunction_ClientCancelMarker())
+        || !FindStaticFunction_ServerRemoveMapMarker() || (!bClientRPCs && !HasMarkerContainer()))
     {
         return;
     }

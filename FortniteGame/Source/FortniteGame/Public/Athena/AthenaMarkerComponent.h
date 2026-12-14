@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Components/ActorComponent.h"
+#include "Engine/NetSerialization.h"
+#include "StructArray.h"
 #include "Math/Vector.h"
 #include "UObject/AssetPtr.h"
 
@@ -21,10 +23,13 @@ struct FMarkerID
 {
     int32_t PlayerID = -1;
     int32_t InstanceID = -1;
+
+    bool operator==(const FMarkerID& Other) const { return PlayerID == Other.PlayerID && InstanceID == Other.InstanceID; }
 };
 static_assert(sizeof(FMarkerID) == 8);
 
-// What a player's client asks the server to mark (8.20+; 0x38 bytes): the client keeps the rest of FFortWorldMarkerData.
+// What a player's client asks the server to mark (8.20+; 0x38 bytes, 12.40 0x40): the client keeps the rest of
+// FFortWorldMarkerData.
 struct FFortClientMarkerRequest
 {
     DefineUnrealStruct(FFortClientMarkerRequest, FortniteGame)
@@ -32,15 +37,20 @@ struct FFortClientMarkerRequest
 public:
     DefineUProperty(int32_t, InstanceID)
     DefineUProperty(uint8_t, MarkerType)
-    DefineUProperty(FVector, WorldPosition)
-    DefineUProperty(FVector, WorldPositionOffset)
+    // WorldPosition / WorldPositionOffset up to 12.30.
+    DefineRenamedUProperty(FVector, BasePosition, WorldPosition)
+    DefineRenamedUProperty(FVector, BasePositionOffset, WorldPositionOffset)
     DefineUProperty(FVector, WorldNormal)
     DefineUProperty(AActor*, MarkedActor)
+    // 12.40+: whether the squad sees it.
+    DefineOptionalUProperty(bool, bIncludeSquad)
+    DefineOptionalUProperty(bool, bUseHoveredMarkerDetail)
 };
 
-// A marker as every client of the squad shows it (8.20 to 9.10: 0x100 bytes, 9.20+: 0x108). Only the members the
-// server fills are declared; the rest stay as InitializeStruct leaves them.
-struct FFortWorldMarkerData
+// A marker as every client of the squad shows it (8.20 to 9.10: 0x100 bytes, 9.20+: 0x108; 12.40: 0x100, an item of
+// the component's FFortWorldMarkerContainer). Only the members the server fills are declared; the rest stay as
+// InitializeStruct leaves them. The FFastArraySerializerItem members are only there from 12.40.
+struct FFortWorldMarkerData : public FFastArraySerializerItem
 {
     DefineUnrealStruct(FFortWorldMarkerData, FortniteGame)
 
@@ -48,13 +58,37 @@ public:
     DefineUProperty(FMarkerID, MarkerID)
     DefineUProperty(AFortPlayerState*, Owner)
     DefineUProperty(uint8_t, MarkerType)
-    DefineUProperty(FVector, WorldPosition)
-    DefineUProperty(FVector, WorldPositionOffset)
+    // WorldPosition / WorldPositionOffset up to 12.30.
+    DefineRenamedUProperty(FVector, BasePosition, WorldPosition)
+    DefineRenamedUProperty(FVector, BasePositionOffset, WorldPositionOffset)
     DefineUProperty(FVector, WorldNormal)
     DefineUProperty(UFortItemDefinition*, ItemDefinition)
     DefineOptionalUProperty(int32_t, ItemCount) // 9.20+
     DefineUProperty(TAssetPtr<UClass>, MarkedActorClass)
+    // MarkedActor is a soft pointer up to 12.30 and an AActor* from 12.40: the second name reaches the 12.40 member
+    // (MarkedActorObject isn't reflected, so the lookup falls through to MarkedActor). Each is missing where the other is.
     DefineUProperty(TAssetPtr<AActor>, MarkedActor)
+    DefineRenamedUProperty(AActor*, MarkedActorObject, MarkedActor)
+    DefineOptionalUProperty(bool, bIncludeSquad) // 12.40+
+    DefineOptionalUProperty(bool, bUseHoveredMarkerDetail) // 12.40+
+
+    // The marked actor, by whichever member the build has.
+    void SetMarkedActor(AActor* Actor);
+};
+
+// 12.40+: the component's markers, replicated to its owning client as a fast array (MarkerStream). The client's
+// PostReplicatedAdd (12.40 0x1A0C040) shows each new one through the local add (0x1A072B0), which swaps out its own
+// local copy of the same owner and MarkerID.
+struct FFortWorldMarkerContainer : public FFastArraySerializer
+{
+    DefineUnrealStruct(FFortWorldMarkerContainer, FortniteGame)
+
+public:
+    DefineUStructArrayProperty(FFortWorldMarkerData, Markers)
+
+    // 21.40's names. The entry with MarkerID, else a new one (the caller fills it and marks it dirty).
+    FFortWorldMarkerData& AddOrGetMarker(FMarkerID MarkerID);
+    bool RemoveMarker(FMarkerID MarkerID);
 };
 
 class UAthenaMarkerComponent;
@@ -66,13 +100,15 @@ class UFortWorldMarker : public UObject
 
 public:
     DefineUProperty(UAthenaMarkerComponent*, MarkerComponent)
-    DefineUStructProperty(FFortWorldMarkerData, Data)
-    static bool IsAvailable() { return StaticClass() && Member_MarkerComponent.IsAvailable() && Member_Data.IsAvailable(); }
+    // Data up to 12.30.
+    DefineRenamedUStructProperty(FFortWorldMarkerData, MarkerDataCache, Data)
+    static bool IsAvailable() { return StaticClass() && Member_MarkerComponent.IsAvailable() && Member_MarkerDataCache.IsAvailable(); }
 };
 
 // Battle Royale's map and world markers (8.00+), a component of each AFortPlayerControllerAthena (MarkerComponent).
 // The owner's client places a marker itself and asks the server to show it to the squad: ServerAddMapMarker, then
-// ClientAddMarker on each squadmate's component; ServerRemoveMapMarker, then ClientCancelMarker.
+// ClientAddMarker on each squadmate's component; ServerRemoveMapMarker, then ClientCancelMarker. 12.40 drops both client
+// RPCs: the server adds the marker to each squadmate's MarkerStream instead and takes it out again.
 class UAthenaMarkerComponent : public UActorComponent
 {
     DefineUnrealClass(UAthenaMarkerComponent, FortniteGame)
@@ -89,7 +125,14 @@ public:
     static void HookVTables();
 
 private:
-    DefineUProperty(TArray<UFortWorldMarker*>, MarkerStream)
+    // Up to 12.30 MarkerStream is the array of marker objects (MarkerObjects isn't reflected: the lookup falls through to
+    // MarkerStream, which from 12.40 is the container and so missing here).
+    DefineRenamedUProperty(TArray<UFortWorldMarker*>, MarkerObjects, MarkerStream)
+    DefineUStructProperty(FFortWorldMarkerContainer, MarkerStream)
+    // 12.40+.
+    static bool HasMarkerContainer() { return FFortWorldMarkerContainer::StaticStruct() && Member_MarkerStream.IsAvailable(); }
+    void AddReplicatedMarker(const FFortClientMarkerRequest& MarkerRequest, AFortPlayerState* MarkerOwner);
+    void RemoveReplicatedMarker(FMarkerID MarkerID);
     // The squadmates' marker components: the other human players of the owner's team and squad.
     TArray<UAthenaMarkerComponent*> GetSquadMarkerComponents() const;
     // Epic's player bots (11.00+) lead their squads by map marker. The squad's leader (GetSquadLeader, 11.11 CL-10082788

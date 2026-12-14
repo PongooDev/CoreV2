@@ -24689,6 +24689,50 @@ int32_t Finder::StrippedAthenaPawnDiedIndex(ptrdiff_t MarkerComponentOffset, ptr
     return StrippedIndex;
 }
 
+// 12.40 (CL-12837456): the step of the client's local add (0x1A072B0, the function of the string below) that gives a
+// MarkerStream entry its UFortWorldMarker (0x19F7090, called right after the entry is copied in; `mov r13, rax; test rax,
+// rax` follows): NewObject, UFortWorldMarker::InitializeMarker (0x1A056A0), the marker's cancel bound to the component
+// (which takes an entry the server never sent, ReplicationID -1, out of the array: 0x1A07C70), entry.MarkerInstance set
+// (`mov [r13+0F8h], r12`), then the owner's older markers of the type past the type's limit cancelled. 21.40 has no name
+// of its own for it (likely inlined into TryToCreateWorldMarker). The entry copy before it stores MarkerInstance too, so
+// the call whose result is tested is the one. 0 before 12.40 (no MarkerInstance) or when not found.
+uintptr_t Finder::AthenaMarkerComponentCreateMarkerInstance(ptrdiff_t MarkerInstanceOffset)
+{
+    static const uintptr_t Function = [MarkerInstanceOffset]() -> uintptr_t
+    {
+        const uintptr_t LocalAdd = MarkerInstanceOffset > 0 ? FunctionOf(L"Marker: Received a marker for a player we don't know about yet, ignored.") : 0;
+        if (!LocalAdd)
+        {
+            return 0;
+        }
+        for (const auto& [Call, Target] : Finder::DecodedDirectCalls(LocalAdd))
+        {
+            // mov r64, rax (REX.W 8B /r, register form), then test rax, rax.
+            const bool bResultTested = (Byte(Call + 5) & 0xFB) == 0x48 && Byte(Call + 6) == 0x8B && (Byte(Call + 7) & 0xC7) == 0xC0
+                && FindInstruction(Call + 8, Call + 11, { 0x48, 0x85, 0xC0 }) == Call + 8;
+            const uintptr_t End = bResultTested ? Finder::FunctionEnd(Target) : 0;
+            if (!End || End <= Target || End - Target > 0x600)
+            {
+                continue;
+            }
+            for (uintptr_t Address = Target; Address + 7 <= End; ++Address)
+            {
+                // mov [reg+disp32], r64 (REX.W 89 /r, mod 10, no SIB) to MarkerInstance.
+                const uint8_t ModRm = Byte(Address + 2);
+                if ((Byte(Address) & 0xF8) == 0x48 && Byte(Address + 1) == 0x89 && (ModRm & 0xC0) == 0x80 && (ModRm & 0x07) != 0x04
+                    && *reinterpret_cast<const int32_t*>(Address + 3) == static_cast<int32_t>(MarkerInstanceOffset))
+                {
+                    Log::Info(L"Finder: UAthenaMarkerComponent's marker instance step 0x{:X} (called at 0x{:X})", Target - Finder::ImageBase(), Call - Finder::ImageBase());
+                    return Target;
+                }
+            }
+        }
+        Log::Warning(L"Finder: UAthenaMarkerComponent's marker instance step not found: bot squads won't read their leader's map marker");
+        return 0;
+    }();
+    return Function;
+}
+
 int32_t Finder::StrippedAthenaPrepareDeathReportIndex(ptrdiff_t KillerPlayerStateOffset)
 {
     static bool bSearched = false;

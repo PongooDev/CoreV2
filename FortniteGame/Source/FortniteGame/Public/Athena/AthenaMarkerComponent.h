@@ -10,6 +10,7 @@ class AFortAthenaAIBotController;
 class AFortPlayerControllerAthena;
 class AFortPlayerState;
 class UFortItemDefinition;
+class UFortWorldMarker;
 
 class EFortWorldMarkerType
 {
@@ -71,6 +72,9 @@ public:
     DefineRenamedUProperty(AActor*, MarkedActorObject, MarkedActor)
     DefineOptionalUProperty(bool, bIncludeSquad) // 12.40+
     DefineOptionalUProperty(bool, bUseHoveredMarkerDetail) // 12.40+
+    // 12.40+: the entry's marker object (Transient, RepSkip), which the build's own marker code reads.
+    DefineOptionalUProperty(UFortWorldMarker*, MarkerInstance)
+    static int32_t GetMarkerInstanceOffset() { return Member_MarkerInstance.IsAvailable() ? Member_MarkerInstance.GetOffsetChecked() : -1; }
 
     // The marked actor, by whichever member the build has.
     void SetMarkedActor(AActor* Actor);

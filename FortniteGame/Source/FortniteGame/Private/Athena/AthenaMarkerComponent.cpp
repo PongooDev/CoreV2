@@ -170,15 +170,35 @@ void UAthenaMarkerComponent::SetBotLocationMarker(const FFortClientMarkerRequest
     {
         return;
     }
-    // 12.40: a fast-array entry (no object, so nothing for garbage collection to cancel). 🟡 The 12.40 bots' reader
-    // wasn't found; the build's own marker code skips entries without MarkerInstance (0x19F7090, 0x19F4D00).
+    // 12.40: the squad reads the leader's marker object, not the entry. AFortAthenaAIBotController's reader (0x162F9C0,
+    // GetSquadLeader 0x162F800, bots only as on 12.30) takes UAthenaMarkerComponent::GetCurrentLocationMarker
+    // (0x19FC690): the first entry whose MarkerInstance has type Location and the component owner's player state as its
+    // Owner, and its position from MarkerInstance->MarkerDataCache (0x19FC7A0). So the entry gets its marker object the
+    // way the build's local add gives one (Finder::AthenaMarkerComponentCreateMarkerInstance), which also cancels the
+    // bot's older Location marker, and its cancel takes the entry out again. The entry stays unsent (ReplicationID -1:
+    // no MarkItemDirty, a bot's controller doesn't replicate), as the cancel only takes out such entries.
     if (HasMarkerContainer())
     {
         AFortAthenaAIBotController* const Bot = Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(GetOwner()));
         AFortPlayerState* const MarkerOwner = Bot ? Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Bot->PlayerState))) : nullptr;
-        if (MarkerOwner)
+        const int32_t MarkerInstanceOffset = FFortWorldMarkerData::GetMarkerInstanceOffset();
+        using FCreateMarkerInstance = UFortWorldMarker* (*)(UAthenaMarkerComponent* This, FFortWorldMarkerData* MarkerData);
+        const FCreateMarkerInstance CreateMarkerInstance = MarkerInstanceOffset > 0 ? reinterpret_cast<FCreateMarkerInstance>(Finder::AthenaMarkerComponentCreateMarkerInstance(MarkerInstanceOffset)) : nullptr;
+        if (!MarkerOwner || !CreateMarkerInstance)
         {
-            AddReplicatedMarker(MarkerRequest, MarkerOwner);
+            return;
+        }
+        FFortWorldMarkerContainer& Container = MarkerStream;
+        FFortWorldMarkerData& MarkerData = Container.AddOrGetMarker(FMarkerID{ reinterpret_cast<APlayerState*>(MarkerOwner)->PlayerId, MarkerRequest.InstanceID });
+        FillMarkerData(MarkerData, MarkerRequest, MarkerOwner);
+        if (UFortWorldMarker* const Existing = MarkerData.MarkerInstance)
+        {
+            FillMarkerData(Existing->MarkerDataCache, MarkerRequest, MarkerOwner);
+        }
+        else
+        {
+            MarkerData.ReplicationID = -1;
+            CreateMarkerInstance(this, &MarkerData);
         }
         return;
     }
@@ -294,6 +314,13 @@ void UAthenaMarkerComponent::SendMarkerStatEvent(AFortPlayerControllerAthena* Co
 void UAthenaMarkerComponent::ServerRemoveMapMarker_Implementation(FMarkerID MarkerID, uint32_t CancelReason)
 {
 #if WITH_SERVER_CODE
+    // A bot's marker stays, as on 12.30 (nothing to tell a squad of players). On 12.40 its entry holds the marker object:
+    // dropped uncancelled, the marker would cancel itself from its destructor (0x19F19D0) inside garbage collection.
+    // 12.40's senders of the request are the player's marker UI (0x19F9A40, 0x1A0D4C0), not the bots' tasks.
+    if (Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(GetOwner())))
+    {
+        return;
+    }
     if (HasMarkerContainer())
     {
         RemoveReplicatedMarker(MarkerID);
@@ -422,5 +449,10 @@ void UAthenaMarkerComponent::HookVTables()
     Hooks::SwapVTable(L"UAthenaMarkerComponent::ServerAddMapMarker_Implementation", VTable, AddIndex, reinterpret_cast<void*>(&ServerAddMapMarker_ImplementationHK));
     Hooks::SwapVTable(L"UAthenaMarkerComponent::ServerRemoveMapMarker_Implementation", VTable, RemoveIndex, reinterpret_cast<void*>(&ServerRemoveMapMarker_ImplementationHK));
     UE_LOG(LogFort, Log, TEXT("Finder: UAthenaMarkerComponent::ServerAddMapMarker (slot 0x%X) and ServerRemoveMapMarker (slot 0x%X) are stripped, restored: squad markers reach the squad"), AddIndex, RemoveIndex);
+    // Found now rather than at a bot's first marker: a string search in a match would stall the server.
+    if (HasMarkerContainer())
+    {
+        Finder::AthenaMarkerComponentCreateMarkerInstance(FFortWorldMarkerData::GetMarkerInstanceOffset());
+    }
 #endif
 }

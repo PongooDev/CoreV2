@@ -249,10 +249,11 @@ void UFortServerBotManagerAthena::RemovePlayerBotRestartLeft(const AFortAthenaAI
 #endif
 }
 
-void UFortServerBotManagerAthena::GetBotName(FString& OutName)
+void UFortServerBotManagerAthena::GetBotName(FString& OutName, FString& OutAccountId)
 {
 #if WITH_SERVER_CODE
     OutName.Reset();
+    OutAccountId.Reset();
     if (!FCoreAthenaBotManager::HasNativePlayerBots())
     {
         return;
@@ -279,25 +280,35 @@ void UFortServerBotManagerAthena::GetBotName(FString& OutName)
         NamesFor = TWeakObjectPtr<UFortServerBotManagerAthena>(this);
         UsedNames.Empty();
     }
-    TArray<const FString*> Free;
-    TArray<const FString*> All;
-    auto AddName = [&](const FString& Name)
+    // 12.21+ rows also carry the account id of the player the name was taken from (UniqueId, the shipped tables'
+    // UniqueID column). Read by reflection: older rows have no such member.
+    const UScriptStruct* const RowStruct = Table ? static_cast<UScriptStruct*>(Table->RowStruct) : nullptr;
+    const UProperty* const AccountIdProperty = RowStruct ? RowStruct->FindPropertyByName(FName(L"UniqueId", FNAME_Find)) : nullptr;
+    const int32_t AccountIdOffset = AccountIdProperty && AccountIdProperty->GetClass()->HasAnyCastFlag(CASTCLASS_UStrProperty) ? AccountIdProperty->GetOffset_ForInternal() : -1;
+    struct FNameEntry
+    {
+        const FString* Name;
+        const FString* AccountId;
+    };
+    TArray<FNameEntry> Free;
+    TArray<FNameEntry> All;
+    auto AddName = [&](const FString& Name, const FString* AccountId)
     {
         if (Name.Len() == 0)
         {
             return;
         }
-        All.Add(&Name);
+        All.Add({ &Name, AccountId });
         if (!UsedNames.Contains(Name))
         {
-            Free.Add(&Name);
+            Free.Add({ &Name, AccountId });
         }
     };
     if (Table)
     {
         for (auto& Pair : Table->GetRowMap())
         {
-            AddName(reinterpret_cast<const FBotNameRow*>(Pair.Value)->Name);
+            AddName(reinterpret_cast<const FBotNameRow*>(Pair.Value)->Name, AccountIdOffset > 0 ? reinterpret_cast<const FString*>(Pair.Value + AccountIdOffset) : nullptr);
         }
     }
     // The table is stripped from the PC paks (bStripFromClientBuilds); without Core's server-assets pak it doesn't load,
@@ -307,7 +318,7 @@ void UFortServerBotManagerAthena::GetBotName(FString& OutName)
     {
         for (const FString& Name : FortAthenaAIBotNameData::GetBakedDefaultNameDataTable())
         {
-            AddName(Name);
+            AddName(Name, nullptr);
         }
         static bool bLogged = false;
         if (!bLogged)
@@ -318,23 +329,36 @@ void UFortServerBotManagerAthena::GetBotName(FString& OutName)
                 All.Num());
         }
     }
-    const TArray<const FString*>& Pool = Free.Num() > 0 ? Free : All;
+    const bool bReused = Free.Num() == 0;
+    const TArray<FNameEntry>& Pool = bReused ? All : Free;
     if (Pool.Num() == 0)
     {
         return;
     }
-    OutName = *Pool[FMath::Rand() % Pool.Num()];
+    const FNameEntry& Picked = Pool[FMath::Rand() % Pool.Num()];
+    OutName = *Picked.Name;
+    // A row given twice (every name taken) keeps its account id to the first bot: the id is the bot's UniqueId, which
+    // the game state's team and squad maps key on.
+    if (Picked.AccountId && !bReused)
+    {
+        OutAccountId = *Picked.AccountId;
+    }
     UsedNames.Add(OutName);
     if (UsedNames.Num() <= 3)
     {
-        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s names a bot %s from %s (%d names, %d still free)"), *GetName(), *OutName,
-            bBaked ? L"Core's baked PhoebeNames_NA" : *Table->GetName(), All.Num(),
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s names a bot %s (account id %s) from %s (%d names, %d still free)"), *GetName(), *OutName,
+            OutAccountId.Len() > 0 ? *OutAccountId : L"none", bBaked ? L"Core's baked PhoebeNames_NA" : *Table->GetName(), All.Num(),
             Free.Num() - 1);
     }
 #endif
 }
 
-void UFortServerBotManagerAthena::AssignBotUniqueId(AFortAthenaAIBotController* Bot, const FString& Name)
+bool UFortServerBotManagerAthena::UsesValidAccountIdForBots() const
+{
+    return HasBotsUniqueIDUseValidAccountID() && GetMember_BotsUniqueIDUseValidAccountID().GetValueAtLevel(0.0f) > 0.0f;
+}
+
+void UFortServerBotManagerAthena::AssignBotUniqueId(AFortAthenaAIBotController* Bot, const FString& Name, const FString& AccountId)
 {
 #if WITH_SERVER_CODE
     AController* const Controller = Bot ? Cast<AController>(reinterpret_cast<UObject*>(Bot)) : nullptr;
@@ -343,9 +367,12 @@ void UFortServerBotManagerAthena::AssignBotUniqueId(AFortAthenaAIBotController* 
     {
         return;
     }
-    // Unique per match and never all hex (FortGameModeAthena.cpp's IsAccountId), so the match results pass bots by.
+    // The name row's account id when the name step uses it (GetBotName gives each row's once a match), else unique per
+    // match from the name. FortGameModeAthena.cpp tells bots from players by bIsABot, not by the id.
     static int32_t NextBotId = 0;
-    const FString Id = FString::Printf(L"PhoebeBot%d%s", ++NextBotId, *(Name.Len() > 0 ? Name : reinterpret_cast<UObject*>(Bot)->GetName()));
+    ++NextBotId;
+    const FString Id = AccountId.Len() > 0 && UsesValidAccountIdForBots() ? AccountId
+        : FString::Printf(L"PhoebeBot%d%s", NextBotId, *(Name.Len() > 0 ? Name : reinterpret_cast<UObject*>(Bot)->GetName()));
     const bool bAssigned = FCoreAthenaBotController::MakeUniqueId(State, Id);
     AFortPlayerStateAthena* const AthenaState = bAssigned && AFortPlayerStateAthena::HasBotUniqueId() ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(State)) : nullptr;
     if (AthenaState)
@@ -615,23 +642,28 @@ void UFortServerBotManagerAthena::OnBotConfigured(AFortAthenaAIBotController* Bo
 #endif
 }
 
-void UFortServerBotManagerAthena::GetBotNameCall(UFortServerBotManagerAthena* This, FString& OutName)
+static void NameBot(UFortServerBotManagerAthena* This, FString& OutName, FString& OutAccountId)
 {
-    This->GetBotName(OutName);
+    This->GetBotName(OutName, OutAccountId);
     // The name step passes the bot's own BotPlayerName (lea rdx, [controller+BotPlayerName]; Finder::BotPlayerNameCall).
     static UClass* const BotControllerClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotController");
     UObject* const Bot = BotControllerClass && AFortAthenaAIBotController::HasBotPlayerName()
         ? reinterpret_cast<UObject*>(reinterpret_cast<uint8_t*>(&OutName) - AFortAthenaAIBotController::BotPlayerNameOffset()) : nullptr;
     if (Bot && Bot->IsA(BotControllerClass))
     {
-        This->AssignBotUniqueId(reinterpret_cast<AFortAthenaAIBotController*>(Bot), OutName);
+        This->AssignBotUniqueId(reinterpret_cast<AFortAthenaAIBotController*>(Bot), OutName, OutAccountId);
     }
+}
+
+void UFortServerBotManagerAthena::GetBotNameCall(UFortServerBotManagerAthena* This, FString& OutName)
+{
+    FString AccountId;
+    NameBot(This, OutName, AccountId);
 }
 
 void UFortServerBotManagerAthena::GetBotNameAndAccountIdCall(UFortServerBotManagerAthena* This, FString& OutName, FString& OutAccountId)
 {
-    OutAccountId.Reset();
-    GetBotNameCall(This, OutName);
+    NameBot(This, OutName, OutAccountId);
 }
 
 void UFortServerBotManagerAthena::HookGetBotNameCall(uint8_t* Call, bool bTakesAccountId)

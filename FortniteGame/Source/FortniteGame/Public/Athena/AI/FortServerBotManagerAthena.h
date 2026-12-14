@@ -190,8 +190,10 @@ public:
     // marks a name taken). 11.00's (CL-9562734 0x13BEE60) only empties OutName, so the controller's name step
     // (0x1095850) fell back to the outfit's display name ("Turk vs Riptide", "Eternal Voyager"). Restored: a row of
     // BotNameDataAsset's default table no bot of this match has yet, drawn at random (any row once every name is
-    // taken). Left empty when the table doesn't load, which keeps the build's own fallback.
-    void GetBotName(FString& OutName);
+    // taken). Left empty when the table doesn't load, which keeps the build's own fallback. OutAccountId is the row's
+    // UniqueId (12.21+ tables) when the name wasn't given yet this match, else empty: 11.20+'s name step (12.30
+    // 0xFFFF80091FBC26C0) passes it in and makes it the bot's BotUniqueId when BotsUniqueIDUseValidAccountID is on.
+    void GetBotName(FString& OutName, FString& OutAccountId);
     // Redirects the controller's name step's call (Finder::BotPlayerNameCall) to GetBotName.
     static void HookGetBotNameCall(uint8_t* Call, bool bTakesAccountId);
 
@@ -207,7 +209,16 @@ public:
     // (0x14635D0) looks for a living teammate in the team's map (0x1406E30; 11.11's went through the world's player
     // states), so no bot was ever knocked down. The name step sets BotUniqueId from the name after this runs, so
     // AFortGameStateAthena::AddPlayerStateToGameMemberInfo gives it the UniqueId again.
-    void AssignBotUniqueId(AFortAthenaAIBotController* Bot, const FString& Name);
+    // With BotsUniqueIDUseValidAccountID on and an account id from the name's row, the id is that account id, as the
+    // name step makes the BotUniqueId (CoreV2 #1129).
+    void AssignBotUniqueId(AFortAthenaAIBotController* Bot, const FString& Name, const FString& AccountId);
+
+    // 11.20+ (12.30 +0x1070): whether the name step makes a bot's BotUniqueId from the account id GetBotName gives
+    // (12.30 check at 0xFFFF80091FBC2A43: > 0 and the id not empty), else from its name. The native constructor leaves
+    // it 0; 12.30's BP_PhoebeManager sets 1 x Phoebe_ManagerData's Phoebe.BotsUniqueIDUseValidAccountID (1), so it is on.
+    DefineUStructProperty(FScalableFloat, BotsUniqueIDUseValidAccountID)
+    static bool HasBotsUniqueIDUseValidAccountID() { return Member_BotsUniqueIDUseValidAccountID.IsAvailable(); }
+    bool UsesValidAccountIdForBots() const;
 
     // The end of a bot's configure step (Core's name, 21.40 names none; from
     // AFortAthenaAIBotController::SetStartupInventory, a respawned bot's too): the HUD's team counts, and with Core's

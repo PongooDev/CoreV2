@@ -454,8 +454,9 @@ public:
     // Destroys a bot's controller (AActor::Destroy; its K2_DestroyActor does nothing) and with it its player state.
     static void DestroyController(AAIController* AIController);
     // Gives a bot's player state a UniqueId made from Id the way a connection's is (the online interface's
-    // CreateUniquePlayerId), where it has none. Id is never an account id (not all hex), so match results and rewards pass
-    // the bot by. Also Epic's own bots' (11.00+): the game state's team and squad maps are keyed by it.
+    // CreateUniquePlayerId), where it has none. Core's own bots' Id is never an account id (not all hex); an Epic bot's
+    // (11.00+) is its name row's account id from 12.21 (UFortServerBotManagerAthena::AssignBotUniqueId), so match results
+    // and rewards pass bots by bIsABot too. The game state's team and squad maps are keyed by it.
     static bool MakeUniqueId(APlayerState* State, const FString& Id);
 
     void Tick(float Now, float DeltaSeconds);

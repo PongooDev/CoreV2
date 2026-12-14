@@ -1167,6 +1167,18 @@ static bool IsAccountId(const FString& Id)
     return !Id.IsEmpty() && Id.Len() <= 64;
 }
 
+// The player state's account id, or empty for a bot: from 12.21 a Phoebe bot's UniqueId is its name row's account id
+// (BotsUniqueIDUseValidAccountID, CoreV2 #1129), so bots are told apart by bIsABot.
+static FString AccountIdOf(const APlayerState* PlayerState)
+{
+    if (!PlayerState || PlayerState->bIsABot)
+    {
+        return FString();
+    }
+    const FString Id = PlayerState->UniqueId.ToString();
+    return IsAccountId(Id) ? Id : FString();
+}
+
 // The end-of-match rewards of the players just reported who are still here, from the backend's answer to the report
 // ({results: [{accountId, ...}]}, one object per player it gave something): each player's own object, or none.
 static void SendMatchRewards(AFortGameModeAthena* GameMode, const TArray<FString>& Reported, const FString& Answer)
@@ -1256,8 +1268,8 @@ static void NoteStayingDeath(FMatchPlayer& Player, AFortPlayerStateAthena* Athen
 // time alive, place and, where the server doesn't count kills, who eliminated them.
 static FMatchPlayer* UpdateMatchPlayer(FMatchResults& Results, AFortPlayerStateAthena* AthenaState)
 {
-    const FString AccountId = AthenaState ? AthenaState->UniqueId.ToString() : FString();
-    if (!IsAccountId(AccountId))
+    const FString AccountId = AccountIdOf(AthenaState);
+    if (AccountId.IsEmpty())
     {
         return nullptr;
     }
@@ -1280,8 +1292,8 @@ static FMatchPlayer* UpdateMatchPlayer(FMatchResults& Results, AFortPlayerStateA
     if (!AFortPlayerStateAthena::CountsKills() && Player.EliminatedBy.IsEmpty() && !IsStayingDeath(Player, AthenaState))
     {
         AFortPlayerStateAthena* Eliminator = AthenaState->GetEliminator();
-        const FString EliminatorId = Eliminator && Eliminator != AthenaState ? Eliminator->UniqueId.ToString() : FString();
-        if (IsAccountId(EliminatorId))
+        const FString EliminatorId = Eliminator && Eliminator != AthenaState ? AccountIdOf(Eliminator) : FString();
+        if (!EliminatorId.IsEmpty())
         {
             Player.EliminatedBy = EliminatorId;
         }
@@ -1414,8 +1426,8 @@ static void CheckMatchResults(AFortGameModeAthena* GameMode, FMatchResults& Resu
     for (APlayerState* PlayerState : PlayerArray)
     {
         AFortPlayerStateAthena* AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
-        const FString AccountId = AthenaState ? AthenaState->UniqueId.ToString() : FString();
-        FMatchPlayer* const Found = IsAccountId(AccountId) ? Results.Players.Find(AccountId) : nullptr;
+        const FString AccountId = AccountIdOf(AthenaState);
+        FMatchPlayer* const Found = !AccountId.IsEmpty() ? Results.Players.Find(AccountId) : nullptr;
         if (!Found || Found->bReported)
         {
             continue;
@@ -1482,8 +1494,8 @@ static void CheckMatchResults(AFortGameModeAthena* GameMode, FMatchResults& Resu
     for (APlayerState* PlayerState : PlayerArray)
     {
         AFortPlayerStateAthena* AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
-        const FString AccountId = AthenaState ? AthenaState->UniqueId.ToString() : FString();
-        const FMatchPlayer* const Found = IsAccountId(AccountId) ? Results.Players.Find(AccountId) : nullptr;
+        const FString AccountId = AccountIdOf(AthenaState);
+        const FMatchPlayer* const Found = !AccountId.IsEmpty() ? Results.Players.Find(AccountId) : nullptr;
         if (Found && Found->bReported)
         {
             if (AFortPlayerController* Controller = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(AthenaState->GetOwner())))
@@ -4672,8 +4684,8 @@ void AFortGameModeAthena::NoteWarmupDeath(AFortPlayerStateAthena* PlayerState)
     // comes back there and stays in the match, so the killer the death stored isn't their eliminator in the match's
     // results (EliminatedBy, which the kills are counted from where the server doesn't count them).
     FMatchResults* Results = PlayerState ? MatchResultsOf(this) : nullptr;
-    const FString AccountId = Results ? PlayerState->UniqueId.ToString() : FString();
-    if (!IsAccountId(AccountId))
+    const FString AccountId = Results ? AccountIdOf(PlayerState) : FString();
+    if (AccountId.IsEmpty())
     {
         return;
     }
@@ -4697,13 +4709,13 @@ void AFortGameModeAthena::NoteRespawnDeath(AFortPlayerStateAthena* PlayerState, 
     {
         return;
     }
-    const FString AccountId = PlayerState->UniqueId.ToString();
-    if (IsAccountId(AccountId))
+    const FString AccountId = AccountIdOf(PlayerState);
+    if (!AccountId.IsEmpty())
     {
         NoteStayingDeath(Results->Players.FindOrAdd(AccountId), PlayerState);
     }
-    const FString KillerId = KillerPlayerState ? KillerPlayerState->UniqueId.ToString() : FString();
-    if (IsAccountId(KillerId))
+    const FString KillerId = AccountIdOf(KillerPlayerState);
+    if (!KillerId.IsEmpty())
     {
         FMatchPlayer& Killer = Results->Players.FindOrAdd(KillerId);
         ++Killer.RespawnKills;

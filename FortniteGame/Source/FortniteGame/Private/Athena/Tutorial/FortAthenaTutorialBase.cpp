@@ -126,16 +126,16 @@ void AFortAthenaTutorialBase::HookVTables()
     int32_t Stops = 0;
     for (const wchar_t* Tutorial : Tutorials)
     {
-        const std::wstring Name = std::wstring(L"AFortAthenaTutorial_") + Tutorial;
-        void** const VTable = DefaultVTable((L"/Script/FortniteGame.FortAthenaTutorial_" + std::wstring(Tutorial)).c_str());
+        const FString Name = FString(TEXT("AFortAthenaTutorial_")) + Tutorial;
+        void** const VTable = DefaultVTable(*(FString(TEXT("/Script/FortniteGame.FortAthenaTutorial_")) + Tutorial));
         // The ones with a server start or stop of their own (Look, Harvest, Pickup and Ambush; Shoot, and Ambush from 11.10) keep it.
         if (VTable && IsStrippedServerOverride(reinterpret_cast<uintptr_t>(VTable[Index + ServerStartSlot])))
         {
-            Starts += Hooks::SwapVTable(Name + L" server start", VTable, Index + ServerStartSlot, reinterpret_cast<void*>(&OnStartTutorial_ServerHK)) ? 1 : 0;
+            Starts += Hooks::SwapVTable(*(Name + TEXT(" server start")), VTable, Index + ServerStartSlot, reinterpret_cast<void*>(&OnStartTutorial_ServerHK)) ? 1 : 0;
         }
         if (VTable && IsStrippedServerOverride(reinterpret_cast<uintptr_t>(VTable[Index + ServerStopSlot])))
         {
-            Stops += Hooks::SwapVTable(Name + L" server stop", VTable, Index + ServerStopSlot, reinterpret_cast<void*>(&OnStopTutorial_ServerHK)) ? 1 : 0;
+            Stops += Hooks::SwapVTable(*(Name + TEXT(" server stop")), VTable, Index + ServerStopSlot, reinterpret_cast<void*>(&OnStopTutorial_ServerHK)) ? 1 : 0;
         }
     }
     UE_LOG(LogFort, Log, TEXT("Finder: the tutorials' empty server start (slot 0x%X) and stop (0x%X) log %d starts and %d ends"), Index + ServerStartSlot, Index + ServerStopSlot, Starts, Stops);

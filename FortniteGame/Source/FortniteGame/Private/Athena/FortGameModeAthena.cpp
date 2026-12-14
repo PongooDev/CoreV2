@@ -1084,7 +1084,7 @@ static void GiveMutatorStartingItems(AFortGameModeAthena* GameMode, AController*
 #endif
 }
 
-void AFortGameModeAthena::ModifyDeathReport(AFortPlayerControllerAthena* Player, FFortPlayerDeathReport& DeathReport)
+void AFortGameModeAthena::ModifyDeathReport(APlayerController* Player, FFortPlayerDeathReport& DeathReport)
 {
 #if WITH_SERVER_CODE
     // 1.9.1 and 1.10 keep only the Cast<AFortGameModeAthena> of AFortPlayerControllerAthena::PrepareDeathReport's call
@@ -3720,7 +3720,7 @@ static void CheckTeamSwitches(AFortGameModeAthena* GameMode)
     }
 }
 
-bool AFortGameModeAthena::IsRespawningAllowed(AFortPlayerStateAthena* PlayerState)
+bool AFortGameModeAthena::IsRespawningAllowed(AFortPlayerState* PlayerState)
 {
     // From 6.01 the build's own, intact and virtual (HookVTables finds its slot), which is what the pawn's death handler
     // goes by when it has the player respawn (6.02 AFortPlayerPawnAthena 0xC486D0: "call [rax+9A8h]", then the respawn
@@ -3765,16 +3765,17 @@ bool AFortGameModeAthena::IsRespawningAllowed(AFortPlayerStateAthena* PlayerStat
     // always agree on who is outside isn't something the image shows (the damage isn't applied through 0xBD04A0, whose
     // other caller is a pickup's despawn, 0xFC30A0), and a player who died to the storm must be out or a Playground
     // match never ends. Where the two disagree the game still respawns a player Core has out.
-    return !PlayerState || !AFortPlayerStateAthena::HasEliminator() || Playlist->RespawnType != EAthenaRespawnType::GetInfiniteRespawnExceptStorm()
-        || PlayerState->DeathInfo.DeathCause != EDeathCause::GetOutsideSafeZone();
+    const AFortPlayerStateAthena* AthenaPlayerState = Cast<AFortPlayerStateAthena>(PlayerState);
+    return !AthenaPlayerState || !AFortPlayerStateAthena::HasEliminator() || Playlist->RespawnType != EAthenaRespawnType::GetInfiniteRespawnExceptStorm()
+        || AthenaPlayerState->DeathInfo.DeathCause != EDeathCause::GetOutsideSafeZone();
 }
 
-bool AFortGameModeAthena::GetDBNOEnabled(AFortPlayerStateAthena* PlayerState)
+bool AFortGameModeAthena::GetDBNOEnabled(AFortPlayerState* PlayerState)
 {
     AFortGameStateAthena* GameState = AthenaGameStateOf(this);
     if (Natives::AFortGameModeAthena_GetDBNOEnabled)
     {
-        return Natives::AFortGameModeAthena_GetDBNOEnabled(this, reinterpret_cast<AFortPlayerState*>(PlayerState), GameState);
+        return Natives::AFortGameModeAthena_GetDBNOEnabled(this, PlayerState, GameState);
     }
     // The same rule from the playlist (6.31 0xC9B300 without the game mode's mutators): a playlist without DBNO, or one
     // without it while the player respawns.

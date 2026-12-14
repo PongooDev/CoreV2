@@ -18,7 +18,9 @@ class AActor;
 class ABuildingSMActor;
 class AFortPlayerController;
 class AFortPlayerControllerAthena;
+class AFortPlayerState;
 class AFortPlayerStateAthena;
+class APlayerController;
 class AFortTeamInfo;
 class AFortAthenaMutator_Bots;
 class AFortPawn;
@@ -291,26 +293,27 @@ public:
     // team), then the game state's bAllowRespawning, then the playlist's RespawnType as before. The build's own storm
     // rule is the stored death's location against the safe zone, for a death stored as the game stores one
     // (DeathInfo.bInitialized, AFortPlayerStateAthena::SetDeathInfo); Core's reading of the death cause stays under it.
-    bool IsRespawningAllowed(AFortPlayerStateAthena* PlayerState);
+    bool IsRespawningAllowed(AFortPlayerState* PlayerState);
     // Whether PlayerState's pawn is knocked down before it is out, as the game mode decides it for a player's pawn
     // (21.40's GetDBNOEnabled is the mode's own answer; 6.31's, 0xC9B300, takes the player, which AFortPlayerPawnAthena's
     // knock asks). The build's own where Finder::ResolveDBNOEnabledLive found it. Elsewhere Core reads the playlist's
     // DBNOType the same way: Off is no, NotWhenRespawning is no while IsRespawningAllowed says yes. Core's player bots ask
     // it before they go down (6.31's Team Rumble: NotWhenRespawning, so nobody is knocked).
-    bool GetDBNOEnabled(AFortPlayerStateAthena* PlayerState);
+    bool GetDBNOEnabled(AFortPlayerState* PlayerState);
     // How far over DeathLocation, where they died, a respawning player (or player bot) starts skydiving: the match's
     // playlist's RespawnHeight where the playlist has one (from 5.41) and it comes to more than 1000, else
     // DefaultRespawnHeight. Before 5.41 the playlist has only RespawnLocation Air, and the player comes back as high as
     // the bus flies (the map info's GetAircraftFlightHeight), where that is more than 1000 over DeathLocation, else
-    // DefaultRespawnHeight. The 21.40 exports name a GetRespawnHeight beside IsRespawningAllowed; its class and
-    // signature aren't in them, and the builds' own reader went with the stripped server code.
+    // DefaultRespawnHeight. 21.40's is AFortGameMode's virtual GetRespawnHeight(AFortPlayerState*, const UFortPlaylist*);
+    // Core's takes DeathLocation instead, which the pre-5.41 rule needs, and the builds' own reader went with the
+    // stripped server code.
     float GetRespawnHeight(const FVector& DeathLocation);
     // TeleportToSkyDive's height above a spot (AFortPlayerPawnAthena 4.2 0xA98690: 10000 for any height up to 1000).
     static constexpr float DefaultRespawnHeight = 10000.0f;
 
     // Battle Royale's changes to a dead player's death report, after AFortPlayerControllerZone::PrepareDeathReport
     // filled it (AFortPlayerControllerAthena's override calls it; 1.9.1 and 1.10 strip it).
-    void ModifyDeathReport(AFortPlayerControllerAthena* Player, FFortPlayerDeathReport& DeathReport);
+    void ModifyDeathReport(APlayerController* Player, FFortPlayerDeathReport& DeathReport);
 
     // Every player still in the match outlived the one who is out (a player, or a player bot, CoreV2 #233): an
     // EFortQuestObjectiveStatEvent::AthenaOutlive event for each, as 1.8's game mode sends one per death (0x599DA0).

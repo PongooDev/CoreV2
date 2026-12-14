@@ -112,6 +112,68 @@ static int32_t FindPendingClassSlotChange(const AFortMinigame* Minigame, const A
     return INDEX_NONE;
 }
 
+// Core's hook bookkeeping and the unreflected offsets AFortMinigame can't hold in this layout: file scope.
+// JoinInProgressType's offset: inside an unreflected FCreativeIslandMatchmakingSettings (11.20 +0xA28, the type +0xA38;
+// 11.11 +0xA20), read from the two readers. -1 where the build has no such field.
+static int32_t JoinInProgressTypeOffset = -1;
+// 12.10+ (CL-11883027): JoinSpecificTeam's team, the byte AddMinigamePlayer reads with it (movzx esi, byte ptr
+// [rdi+0B0Ch] at 0x1ECC65A, a 0-based bucket): the struct's JoinInProgressTeam, reflected from 12.10. -1 before.
+static int32_t JoinInProgressTeamOffset = -1;
+static bool bTimeAliveRestored = false;
+static bool bVoiceRestored = false;
+static bool bClassSlotsRestored = false;
+static void (*SetupGameRules)(AFortMinigame* This, bool bPreview) = nullptr;
+
+static UFunction* ClearPlayerInventoriesFunction = nullptr;
+static UFunction* HandleStateChangedForWarmupFunction = nullptr;
+static UFunction* HandleVolumeStateChangedForResetFunction = nullptr;
+static UFunction* HandleStateChangedForTransitionFunction = nullptr;
+// The build's NotifyStatEvent body; its two callers (the exec and UFortMinigameManager::SendStatEventWithTags) call
+// NotifyStatEventCall instead.
+static void (*NotifyStatEventOG)(AFortMinigame* This, uint8_t Type, UObject* TargetObject, AFortPlayerController* PlayerController, const FGameplayTagContainer& TargetTags,
+    const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count) = nullptr;
+// The build's AssignPlayersToBuckets and FindOrAddBucket bodies, and the calls of SetMinigameState and
+// AddMinigamePlayer that come to Core's.
+static void (*AssignPlayersToBucketsOG)(AFortMinigame* This) = nullptr;
+static int32_t (*FindOrAddBucketOG)(AFortMinigame* This, AFortPlayerState* PlayerState) = nullptr;
+static int32_t UnmatchedKillsLogged = 0;
+// bPendingRestart, the unreflected flag after MinigameStarter (-1 without it). bAutoRestart and bIsRestarting follow
+// it (21.40's order; 8.20 +0x690..+0x692, 8.30 and 8.40 +0x730..+0x732).
+static ptrdiff_t PendingRestartOffset = -1;
+
+// Core's helpers below (statics, not AFortMinigame members: 21.40 names none of them).
+static bool ResetInventoryForNextRound(AFortMinigame* Minigame, AFortPlayerControllerAthena* PlayerController);
+static void ReloadAndRestockWeapons(AFortMinigame* Minigame, AFortPlayerControllerAthena* PlayerController);
+static void AddPlayerToBucket(AFortMinigame* Minigame, const AFortPlayerState* PlayerState, int32_t BucketIndex);
+static int32_t FindOrAddBucket(AFortMinigame* Minigame, AFortPlayerState* PlayerState);
+static void AssignPlayersToBucketsCall(AFortMinigame* This);
+static int32_t FindOrAddBucketCall(AFortMinigame* This, AFortPlayerState* PlayerState);
+static void NotifyStatEventCall(AFortMinigame* This, uint8_t Type, UObject* TargetObject, AFortPlayerController* PlayerController, const FGameplayTagContainer& TargetTags,
+    const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count);
+static void LogCountedStat(AFortMinigame* Minigame, AFortPlayerState* PlayerState, UClass* Filter, int32_t BucketIndex);
+static bool UsesClientAcknowledgedTeleport();
+static FMinigamePlayer* FindMinigamePlayer(AFortMinigame* Minigame, const AFortPlayerState* PlayerState);
+static bool StartTeleportForMinigameStart(AFortMinigame* Minigame, AController* Controller, APawn* Pawn, const FVector& Location, const FRotator& Rotation, bool bRespawningOnGround);
+static void ResumeSkydivingAfterWarmup(AFortMinigame* Minigame);
+static void FinishPostGameReset(AFortMinigame* Minigame);
+static bool IsRestartPending(AFortMinigame* Minigame);
+static bool IsRestarting(AFortMinigame* Minigame);
+static int32_t ReturnSpectatorsToGame(AFortMinigame* Minigame);
+static bool StateChangedPassesMinigame();
+static void TransitionPlayersToMinigameStart(AFortMinigame* Minigame);
+static void AdvanceTransitionNextTick(AFortMinigame* Minigame);
+static void AdvanceTransitionWhenArrived(AFortMinigame* Minigame, bool bForce);
+static bool ApplyClassSlotForPlayer(AFortMinigame* Minigame, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, bool bClearAllItems);
+static void SetDefaultClassSlotForPlayer(AFortMinigame* Minigame, AFortPlayerState* PlayerState, bool bResetCurrentVitals);
+static int32_t JoinImmediatelyValue();
+static void ApplyJoinInProgressSetting(AFortMinigame* Minigame);
+static void HandleStateChangedForClassSlots(AFortMinigame* Minigame, uint8_t NewState);
+static bool SetClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, float ClassSwitchDelay);
+static bool SetClassSlotForPlayerClearItemsCall(AFortMinigame* This, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, bool bClearAllItems, float ClassSwitchDelay);
+static void SetDefaultClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState);
+static void RecordTimeAliveOnDeath(AFortMinigame* Minigame, AFortPlayerState* PlayerState);
+static void BindGameEvents(AFortMinigame* Minigame);
+
 // The build's shared empty exec: the one exec many UFunctions have is the empty native the build gives the
 // server-only UFunctions it strips (7.00 0x1470620, 7.10 0x14BB380 for those without parameters and 0x14D99A0 for
 // those with one object, which only steps over it).
@@ -339,7 +401,7 @@ void AFortMinigame::ClearPlayerInventory(AFortPlayerControllerAthena* PlayerCont
         return;
     }
     // Between two rounds of one game the Round Settings device's options decide what stays (ResetInventoryForNextRound).
-    if (!ResetInventoryForNextRound(PlayerController))
+    if (!ResetInventoryForNextRound(this, PlayerController))
     {
         const int32_t Removed = PlayerController->ClearDroppableItems();
         if (Removed > 0)
@@ -370,7 +432,9 @@ void AFortMinigame::ClearPlayerInventory(AFortPlayerControllerAthena* PlayerCont
 #endif
 }
 
-bool AFortMinigame::ResetInventoryForNextRound(AFortPlayerControllerAthena* PlayerController)
+// The Round Settings device's carry-over for one player at PostGameReset (see IsBetweenRounds). False when the round
+// keeps nothing, and the full reset runs.
+static bool ResetInventoryForNextRound(AFortMinigame* Minigame, AFortPlayerControllerAthena* PlayerController)
 {
 #if WITH_SERVER_CODE
     // Best guess at Epic's stripped reset between rounds, from the device's option texts ("Allows players keep their items
@@ -378,29 +442,29 @@ bool AFortMinigame::ResetInventoryForNextRound(AFortPlayerControllerAthena* Play
     // and restocked each round") and the controller's own pair for it, RemoveDroppableItems (everything but the building
     // materials, 10.00+) and ReduceDroppableResources (the materials by a share). A round whose device keeps nothing
     // (the defaults: No, 0%) gets the game's full reset as before.
-    if (!IsBetweenRounds() || !Member_CurrentState.IsAvailable() || CurrentState != EFortMinigameState::GetPostGameReset())
+    if (!Minigame->IsBetweenRounds() || !AFortMinigame::HasCurrentState() || Minigame->CurrentState != EFortMinigameState::GetPostGameReset())
     {
         return false;
     }
-    const bool bKeepItems = bKeepItemsBetweenRounds;
-    const float ResourcesKept = FMath::Clamp(static_cast<float>(PercentageOfResourcesKeptBetweenRounds), 0.0f, 1.0f);
-    const bool bRestock = bReloadAndRestockWeaponsEachRound;
+    const bool bKeepItems = Minigame->bKeepItemsBetweenRounds;
+    const float ResourcesKept = FMath::Clamp(static_cast<float>(Minigame->PercentageOfResourcesKeptBetweenRounds), 0.0f, 1.0f);
+    const bool bRestock = Minigame->bReloadAndRestockWeaponsEachRound;
     if (!bKeepItems && ResourcesKept <= 0.0f)
     {
         if (bRestock)
         {
             // Nothing is kept to reload; the full reset runs.
-            UE_LOG(LogMinigame, Log, TEXT("Minigame: %s's round %d keeps no items, so %s has no weapons to restock"), *GetName(), static_cast<int32_t>(CurrentRound), *PlayerController->GetName());
+            UE_LOG(LogMinigame, Log, TEXT("Minigame: %s's round %d keeps no items, so %s has no weapons to restock"), *Minigame->GetName(), static_cast<int32_t>(Minigame->CurrentRound), *PlayerController->GetName());
         }
         return false;
     }
     const int32_t ItemsRemoved = bKeepItems ? 0 : PlayerController->RemoveDroppableItems();
     const int32_t ResourcesRemoved = ResourcesKept < 1.0f ? PlayerController->ReduceDroppableResources(1.0f - ResourcesKept) : 0;
     UE_LOG(LogMinigame, Log, TEXT("Minigame: %s goes into round %d of %s with %s (%d items removed), %.0f%% of their building materials (%d removed)"), *PlayerController->GetName(),
-        static_cast<int32_t>(CurrentRound), *GetName(), bKeepItems ? L"their items" : L"none of their items", ItemsRemoved, ResourcesKept * 100.0f, ResourcesRemoved);
+        static_cast<int32_t>(Minigame->CurrentRound), *Minigame->GetName(), bKeepItems ? L"their items" : L"none of their items", ItemsRemoved, ResourcesKept * 100.0f, ResourcesRemoved);
     if (bRestock && bKeepItems)
     {
-        ReloadAndRestockWeapons(PlayerController);
+        ReloadAndRestockWeapons(Minigame, PlayerController);
     }
     return true;
 #else
@@ -408,7 +472,8 @@ bool AFortMinigame::ResetInventoryForNextRound(AFortPlayerControllerAthena* Play
 #endif
 }
 
-void AFortMinigame::ReloadAndRestockWeapons(AFortPlayerControllerAthena* PlayerController)
+// bReloadAndRestockWeaponsEachRound: every weapon reloaded and its ammo restocked by RestockAmmoAmounts.
+static void ReloadAndRestockWeapons(AFortMinigame* Minigame, AFortPlayerControllerAthena* PlayerController)
 {
 #if WITH_SERVER_CODE
     // Best guess: each weapon's magazine is filled (FFortItemEntry::LoadFullClip, the held weapon's AmmoCount with it) and
@@ -421,9 +486,9 @@ void AFortMinigame::ReloadAndRestockWeapons(AFortPlayerControllerAthena* PlayerC
     }
     const AFortPawn* const Pawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(PlayerController->GetPawn()));
     AFortWeapon* const HeldWeapon = Pawn && AFortPawn::HasCurrentWeapon() ? static_cast<AFortWeapon*>(Pawn->CurrentWeapon) : nullptr;
-    const FScriptMap& Amounts = RestockAmmoAmounts;
+    const FScriptMap& Amounts = Minigame->RestockAmmoAmounts;
     const FScriptMapLayout AmountsLayout = FScriptMap::GetScriptLayout(sizeof(UFortWorldItemDefinition*), alignof(UFortWorldItemDefinition*), sizeof(int32_t), alignof(int32_t));
-    const int32_t DefaultAmount = DefaultRestockAmmoAmount;
+    const int32_t DefaultAmount = Minigame->DefaultRestockAmmoAmount;
     TArray<UFortWorldItemDefinition*> Restocked;
     int32_t Reloaded = 0;
     int32_t AmmoGiven = 0;
@@ -471,7 +536,7 @@ void AFortMinigame::ReloadAndRestockWeapons(AFortPlayerControllerAthena* PlayerC
             AmmoGiven += Amount;
         }
     }
-    UE_LOG(LogMinigame, Log, TEXT("Minigame: %s reloads %d of %s's weapons and restocks %d ammo of %d types for the next round"), *GetName(), Reloaded, *PlayerController->GetName(),
+    UE_LOG(LogMinigame, Log, TEXT("Minigame: %s reloads %d of %s's weapons and restocks %d ammo of %d types for the next round"), *Minigame->GetName(), Reloaded, *PlayerController->GetName(),
         AmmoGiven, Restocked.Num());
 #endif
 }
@@ -626,9 +691,9 @@ DEFINE_FUNCTION(AFortMinigame::execAddStatToPlayerBucket)
     P_NATIVE_END;
 }
 
-void AFortMinigame::AddPlayerToBucket(const AFortPlayerState* PlayerState, int32_t BucketIndex)
+static void AddPlayerToBucket(AFortMinigame* Minigame, const AFortPlayerState* PlayerState, int32_t BucketIndex)
 {
-    TStructArray<FMinigamePlayerBucket>& Buckets = PlayerBuckets;
+    TStructArray<FMinigamePlayerBucket>& Buckets = Minigame->PlayerBuckets;
     if (!PlayerState || BucketIndex < 0 || BucketIndex >= Buckets.Num() || !FUniqueNetIdRepl::StaticStruct())
     {
         return;
@@ -650,9 +715,9 @@ void AFortMinigame::AddPlayerToBucket(const AFortPlayerState* PlayerState, int32
     FUniqueNetIdRepl::StaticStruct()->CopyScriptStruct(&PlayerIds.AddDefaulted(), &PlayerId);
 }
 
-int32_t AFortMinigame::FindOrAddBucket(AFortPlayerState* PlayerState)
+static int32_t FindOrAddBucket(AFortMinigame* Minigame, AFortPlayerState* PlayerState)
 {
-    return FindOrAddBucketOG(this, PlayerState);
+    return FindOrAddBucketOG(Minigame, PlayerState);
 }
 
 void AFortMinigame::AssignPlayersToBuckets()
@@ -683,20 +748,20 @@ void AFortMinigame::AssignPlayersToBuckets()
     }
     for (AFortPlayerState* PlayerState : Players)
     {
-        AddPlayerToBucket(PlayerState, FindOrAddBucket(PlayerState));
+        AddPlayerToBucket(this, PlayerState, FindOrAddBucket(this, PlayerState));
     }
 #endif
 }
 
-void AFortMinigame::AssignPlayersToBucketsCall(AFortMinigame* This)
+static void AssignPlayersToBucketsCall(AFortMinigame* This)
 {
     This->AssignPlayersToBuckets();
 }
 
-int32_t AFortMinigame::FindOrAddBucketCall(AFortMinigame* This, AFortPlayerState* PlayerState)
+static int32_t FindOrAddBucketCall(AFortMinigame* This, AFortPlayerState* PlayerState)
 {
-    const int32_t BucketIndex = This->FindOrAddBucket(PlayerState);
-    This->AddPlayerToBucket(PlayerState, BucketIndex);
+    const int32_t BucketIndex = FindOrAddBucket(This, PlayerState);
+    AddPlayerToBucket(This, PlayerState, BucketIndex);
     return BucketIndex;
 }
 
@@ -753,10 +818,10 @@ void AFortMinigame::NotifyStatEvent(uint8_t Type, UObject* TargetObject, AFortPl
                     AddStatToPlayerBucket(BucketIndex, Filter, Count);
                 }
             }
-            LogCountedStat(PlayerState, Filter, BucketIndex);
+            LogCountedStat(this, PlayerState, Filter, BucketIndex);
             if (bTimeAliveRestored && PlayerState && Filter == static_cast<UClass*>(PlayerDeathsStatFilter))
             {
-                RecordTimeAliveOnDeath(PlayerState);
+                RecordTimeAliveOnDeath(this, PlayerState);
             }
         }
         // #879: the first kills that no tracked stat takes, with what the game tracks.
@@ -775,7 +840,7 @@ void AFortMinigame::NotifyStatEvent(uint8_t Type, UObject* TargetObject, AFortPl
     NotifyStatEventOG(this, Type, TargetObject, PlayerController, TargetTags, SourceTags, ContextTags, Count);
 }
 
-void AFortMinigame::NotifyStatEventCall(AFortMinigame* This, uint8_t Type, UObject* TargetObject, AFortPlayerController* PlayerController, const FGameplayTagContainer& TargetTags,
+static void NotifyStatEventCall(AFortMinigame* This, uint8_t Type, UObject* TargetObject, AFortPlayerController* PlayerController, const FGameplayTagContainer& TargetTags,
     const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count)
 {
     This->NotifyStatEvent(Type, TargetObject, PlayerController, TargetTags, SourceTags, ContextTags, Count);
@@ -812,11 +877,12 @@ void AFortMinigame::LogHUDSettingsFor(AActor* SettingsMachine)
     }
 }
 
-void AFortMinigame::LogCountedStat(AFortPlayerState* PlayerState, UClass* Filter, int32_t BucketIndex)
+// #879: each counted stat with the counts and the end condition the end-condition check compares them with.
+static void LogCountedStat(AFortMinigame* Minigame, AFortPlayerState* PlayerState, UClass* Filter, int32_t BucketIndex)
 {
-    UFunction* const PlayerStat = FindStaticFunction_GetStatForPlayer();
-    UFunction* const BucketStat = FindStaticFunction_GetStatForPlayerBucket();
-    UFunction* const EndValue = FindStaticFunction_GetEndConditionValueForStatIfAny();
+    UFunction* const PlayerStat = AFortMinigame::FindStaticFunction_GetStatForPlayer();
+    UFunction* const BucketStat = AFortMinigame::FindStaticFunction_GetStatForPlayerBucket();
+    UFunction* const EndValue = AFortMinigame::FindStaticFunction_GetEndConditionValueForStatIfAny();
     if (!PlayerStat || !BucketStat || !EndValue || !Filter)
     {
         return;
@@ -825,7 +891,7 @@ void AFortMinigame::LogCountedStat(AFortPlayerState* PlayerState, UClass* Filter
     if (PlayerState)
     {
         Reflection::FParams Params(PlayerStat, true);
-        if (Params.Set(L"InPlayer", reinterpret_cast<UObject*>(PlayerState)) && Params.Set(L"InFilter", Filter) && Params.Call(this))
+        if (Params.Set(L"InPlayer", reinterpret_cast<UObject*>(PlayerState)) && Params.Set(L"InFilter", Filter) && Params.Call(Minigame))
         {
             PlayerCount = Params.Take<int32_t>(L"ReturnValue");
         }
@@ -834,7 +900,7 @@ void AFortMinigame::LogCountedStat(AFortPlayerState* PlayerState, UClass* Filter
     if (BucketIndex != -1)
     {
         Reflection::FParams Params(BucketStat, true);
-        if (Params.Set(L"BucketIndex", BucketIndex) && Params.Set(L"InFilter", Filter) && Params.Call(this))
+        if (Params.Set(L"BucketIndex", BucketIndex) && Params.Set(L"InFilter", Filter) && Params.Call(Minigame))
         {
             BucketCount = Params.Take<int32_t>(L"ReturnValue");
         }
@@ -843,12 +909,12 @@ void AFortMinigame::LogCountedStat(AFortPlayerState* PlayerState, UClass* Filter
     const uint8_t Team = AthenaState ? static_cast<uint8_t>(AthenaState->TeamIndex) : 0;
     FString EndCondition = L"none";
     Reflection::FParams Params(EndValue, true);
-    if (Params.Set(L"TeamNumber", Team) && Params.Set(L"InStat", Filter) && Params.Call(this) && Params.Take<bool>(L"ReturnValue"))
+    if (Params.Set(L"TeamNumber", Team) && Params.Set(L"InStat", Filter) && Params.Call(Minigame) && Params.Take<bool>(L"ReturnValue"))
     {
         EndCondition = FString::FromInt(Params.Take<int32_t>(L"OutValue"));
     }
-    const int32_t NumBuckets = Member_PlayerBuckets.IsAvailable() ? static_cast<TStructArray<FMinigamePlayerBucket>&>(PlayerBuckets).Num() : -1;
-    UE_LOG(LogMinigame, Log, TEXT("Minigame: %s counts %s for %s: %d for the player, %d for bucket %d of %d; end condition for team %u: %s"), *GetName(), *Filter->GetName(),
+    const int32_t NumBuckets = AFortMinigame::HasPlayerBuckets() ? static_cast<TStructArray<FMinigamePlayerBucket>&>(Minigame->PlayerBuckets).Num() : -1;
+    UE_LOG(LogMinigame, Log, TEXT("Minigame: %s counts %s for %s: %d for the player, %d for bucket %d of %d; end condition for team %u: %s"), *Minigame->GetName(), *Filter->GetName(),
         *(PlayerState ? PlayerState->GetPlayerName() : FString(L"nobody")), PlayerCount, BucketCount, BucketIndex, NumBuckets, Team, *EndCondition);
 }
 
@@ -1004,7 +1070,7 @@ void AFortMinigame::RespawnMinigamePlayers()
             PlayersResetForStart.Add({ this, AthenaController });
         }
         // 7.40: held where they stand through the travel screen (a skydiver is held as it arrives, DelayedTeleportPlayer).
-        if (bClientAcknowledged && StartTeleportForMinigameStart(Controller, Pawn, Location, Rotation, !bSkydive))
+        if (bClientAcknowledged && StartTeleportForMinigameStart(this, Controller, Pawn, Location, Rotation, !bSkydive))
         {
             ++Travelling;
             Held += bHold && !bSkydive ? 1 : 0;
@@ -1054,12 +1120,16 @@ void AFortMinigame::RespawnMinigamePlayers()
 #endif
 }
 
-bool AFortMinigame::UsesClientAcknowledgedTeleport()
+// 7.40's (CL-5046157) start of a game: the game's player teleport waits for the client (AFortMinigame::
+// DelayedTeleportPlayer, 0x11D0790, on FMinigamePlayer's timer: bServerIsReady, then again until bClientIsReady)
+// after the respawn preparation with RespawnCameraData's MinigameStart row and ClientMinigameStartedText, and the
+// game's OnClientFinishTeleportingForMinigame or ClearTeleportForMinigame ends it.
+static bool UsesClientAcknowledgedTeleport()
 {
     // 7.40's shape: no RespawnMinigamePlayers (7.10 to 7.30 have it, a stripped UFunction, and keep the move at once), and
     // the two ends of the client-acknowledged teleport. Checked against 7.40 (CL-5046157) only: a later build's warmup has
     // to be read again at its bring-up.
-    return StaticClass() && !FindStaticFunction_RespawnMinigamePlayers() && FindStaticFunction_OnClientFinishTeleportingForMinigame() && FindStaticFunction_ClearTeleportForMinigame();
+    return AFortMinigame::StaticClass() && !AFortMinigame::FindStaticFunction_RespawnMinigamePlayers() && AFortMinigame::FindStaticFunction_OnClientFinishTeleportingForMinigame() && AFortMinigame::FindStaticFunction_ClearTeleportForMinigame();
 }
 
 AFortPlayerState* AFortMinigame::PlayerStateOf(const FMinigamePlayer& Entry) const
@@ -1087,17 +1157,18 @@ AFortPlayerState* AFortMinigame::PlayerStateOf(const FMinigamePlayer& Entry) con
     return nullptr;
 }
 
-FMinigamePlayer* AFortMinigame::FindMinigamePlayer(const AFortPlayerState* PlayerState)
+// The player's entry in PlayerArray (as 7.40's own lookups find it, 0x11CE480), or null.
+static FMinigamePlayer* FindMinigamePlayer(AFortMinigame* Minigame, const AFortPlayerState* PlayerState)
 {
-    if (!PlayerState || !Member_PlayerArray.IsAvailable() || !FMinigamePlayer::HasTeleportingOrRespawning() || !FMinigamePlayer::StaticStruct())
+    if (!PlayerState || !AFortMinigame::HasPlayerArray() || !FMinigamePlayer::HasTeleportingOrRespawning() || !FMinigamePlayer::StaticStruct())
     {
         return nullptr;
     }
-    FMinigamePlayers& Array = PlayerArray;
+    FMinigamePlayers& Array = Minigame->PlayerArray;
     TStructArray<FMinigamePlayer>& Entries = Array.Players;
     for (int32_t Index = 0; Index < Entries.Num(); ++Index)
     {
-        if (PlayerStateOf(Entries[Index]) == PlayerState)
+        if (Minigame->PlayerStateOf(Entries[Index]) == PlayerState)
         {
             return &Entries[Index];
         }
@@ -1129,7 +1200,9 @@ void AFortMinigame::ClearTeleportForMinigame(AFortPlayerPawn* InPawn)
     }
 }
 
-bool AFortMinigame::StartTeleportForMinigameStart(AController* Controller, APawn* Pawn, const FVector& Location, const FRotator& Rotation, bool bRespawningOnGround)
+// RespawnMinigamePlayers' move of one player on 7.40, through the travel screen. False where nothing was sent (the
+// build or the controller lacks the respawn preparation): the caller moves the pawn at once.
+static bool StartTeleportForMinigameStart(AFortMinigame* Minigame, AController* Controller, APawn* Pawn, const FVector& Location, const FRotator& Rotation, bool bRespawningOnGround)
 {
 #if WITH_SERVER_CODE
     // 7.40's warmup (0x11EE110) for a Respawn game keeps only `FName(L"MinigameStart")` of its per-player step
@@ -1151,18 +1224,18 @@ bool AFortMinigame::StartTeleportForMinigameStart(AController* Controller, APawn
     // A trip already under way (a rift's) is left to finish, as the trip back to the hub leaves one.
     if (AthenaController->IsDelayedTeleporting())
     {
-        UE_LOG(LogMinigame, Log, TEXT("Minigame: %s's player %s is travelling already; their trip is left to finish"), *GetName(),
+        UE_LOG(LogMinigame, Log, TEXT("Minigame: %s's player %s is travelling already; their trip is left to finish"), *Minigame->GetName(),
             *(PlayerState ? PlayerState->GetPlayerName() : FString(L"?")));
         return true;
     }
-    FMinigamePlayer* Entry = FindMinigamePlayer(reinterpret_cast<AFortPlayerState*>(PlayerState));
+    FMinigamePlayer* Entry = FindMinigamePlayer(Minigame, reinterpret_cast<AFortPlayerState*>(PlayerState));
     if (Entry)
     {
         Entry->bIsTeleportingOrRespawningForGameplay = true;
     }
-    const FText* Text = Member_ClientMinigameStartedText.IsAvailable() ? &GetMember_ClientMinigameStartedText() : nullptr;
+    const FText* Text = AFortMinigame::HasClientMinigameStartedText() ? &Minigame->GetMember_ClientMinigameStartedText() : nullptr;
     // 8.20 names the row in the game (MinigameStartCameraBehavior; WaitingForCameras waits on the same row's time).
-    const FName CameraName = Member_MinigameStartCameraBehavior.IsAvailable() ? static_cast<FName>(MinigameStartCameraBehavior) : FName();
+    const FName CameraName = AFortMinigame::HasMinigameStartCameraBehavior() ? static_cast<FName>(Minigame->MinigameStartCameraBehavior) : FName();
     const FString Camera = CameraName.IsNone() ? FString(L"MinigameStart") : CameraName.ToString();
     if (!AthenaController->StartDelayedTeleport(Location, Rotation, *Camera, Text))
     {
@@ -1172,7 +1245,7 @@ bool AFortMinigame::StartTeleportForMinigameStart(AController* Controller, APawn
         }
         return false;
     }
-    const TWeakObjectPtr<AFortMinigame> WeakThis(this);
+    const TWeakObjectPtr<AFortMinigame> WeakThis(Minigame);
     AthenaController->FinishDelayedTeleportWhenReady([WeakThis, bRespawningOnGround](AFortPlayerControllerAthena* ReadyController, const FVector& ReadyLocation, const FRotator& ReadyRotation)
     {
         if (AFortMinigame* Minigame = WeakThis.Get())
@@ -1199,13 +1272,13 @@ void AFortMinigame::DelayedTeleportPlayer(AFortPlayerControllerAthena* PlayerCon
     if (!PlayerPawn)
     {
         APlayerState* PlayerState = PlayerController ? static_cast<APlayerState*>(reinterpret_cast<AController*>(PlayerController)->PlayerState) : nullptr;
-        if (FMinigamePlayer* Entry = FindMinigamePlayer(reinterpret_cast<AFortPlayerState*>(PlayerState)))
+        if (FMinigamePlayer* Entry = FindMinigamePlayer(this, reinterpret_cast<AFortPlayerState*>(PlayerState)))
         {
             Entry->bIsTeleportingOrRespawningForGameplay = false;
         }
         if (EFortMinigameState::HasTransitioning())
         {
-            AdvanceTransitionNextTick();
+            AdvanceTransitionNextTick(this);
         }
         return;
     }
@@ -1237,7 +1310,7 @@ void AFortMinigame::DelayedTeleportPlayer(AFortPlayerControllerAthena* PlayerCon
         APlayerState* ArrivedState = static_cast<APlayerState*>(reinterpret_cast<AController*>(PlayerController)->PlayerState);
         UE_LOG(LogMinigame, Log, TEXT("Minigame: %s's player %s %s their start (%.0f, %.0f, %.0f)%s"), *GetName(), *(ArrivedState ? ArrivedState->GetPlayerName() : FString(L"?")),
             bMoved ? L"arrives at" : L"couldn't be moved to", Location.X, Location.Y, Location.Z, bSkydive ? L", in the air" : L"");
-        AdvanceTransitionNextTick();
+        AdvanceTransitionNextTick(this);
         return;
     }
     if (bSkydive)
@@ -1309,12 +1382,15 @@ void AFortMinigame::HandleStateChangedForWarmup(uint8_t NewState)
     // walking.
     else if (NewState == EFortMinigameState::GetInProgress())
     {
-        ResumeSkydivingAfterWarmup();
+        ResumeSkydivingAfterWarmup(this);
     }
 #endif
 }
 
-void AFortMinigame::ResumeSkydivingAfterWarmup()
+// Core's (#502): the players a Respawn warmup held in the sky skydive again once the warmup's end releases them
+// (its SetStasisMode(None) leaves them walking on air). Epic's place, the island Blueprint's
+// OnPlayerTeleportedForMinigameStart with bWantsToSkydive, went with the stripped RespawnMinigamePlayers' caller.
+static void ResumeSkydivingAfterWarmup(AFortMinigame* Minigame)
 {
 #if WITH_SERVER_CODE
     // The warmup's end (7.20 0x1181770) takes its pawns out of stasis (RemovePlayersFromStasis 0x11947E0:
@@ -1326,13 +1402,13 @@ void AFortMinigame::ResumeSkydivingAfterWarmup()
     // bTeleportedToSky), which FinishPlayerTeleportedForMinigameStart (7.20 0x1182B40) fires with the player's
     // FMinigamePlayer::bWantsToSkydive; its caller went with the stripped RespawnMinigamePlayers. So each such pawn starts
     // its skydive again here (BeginSkydiving: the custom Skydiving movement), and falls from where it was held.
-    if (Role != ROLE_Authority || !AFortPlayerPawnAthena::HasIsSkydiving() || !Finder::ResolveBotSkydiveLive(AFortPlayerPawnAthena::IsSkydivingOffset()))
+    if (Minigame->Role != ROLE_Authority || !AFortPlayerPawnAthena::HasIsSkydiving() || !Finder::ResolveBotSkydiveLive(AFortPlayerPawnAthena::IsSkydivingOffset()))
     {
         return;
     }
     constexpr uint8_t MOVE_Custom = 6;
     int32_t Resumed = 0;
-    const TArray<AFortPlayerState*> Players = GetParticipatingPlayers();
+    const TArray<AFortPlayerState*> Players = Minigame->GetParticipatingPlayers();
     for (AFortPlayerState* PlayerState : Players)
     {
         AActor* Owner = PlayerState ? reinterpret_cast<AActor*>(PlayerState)->GetOwner() : nullptr;
@@ -1348,7 +1424,7 @@ void AFortMinigame::ResumeSkydivingAfterWarmup()
     }
     if (Resumed > 0)
     {
-        UE_LOG(LogMinigame, Log, TEXT("Minigame: %s starts, and %d of its players held in the sky skydive from there"), *GetName(), Resumed);
+        UE_LOG(LogMinigame, Log, TEXT("Minigame: %s starts, and %d of its players held in the sky skydive from there"), *Minigame->GetName(), Resumed);
     }
 #endif
 }
@@ -1383,33 +1459,33 @@ void AFortMinigame::HandleVolumeStateChangedForReset(uint8_t NewState, AFortVolu
         AFortVolume* const ReadyVolume = WeakVolume.Get();
         if (Minigame && ReadyVolume && static_cast<AFortVolume*>(Minigame->Volume) == ReadyVolume && ReadyVolume->VolumeState == EVolumeState::Ready)
         {
-            Minigame->FinishPostGameReset();
+            FinishPostGameReset(Minigame);
         }
     }));
 #endif
 }
 
-void AFortMinigame::FinishPostGameReset()
+static void FinishPostGameReset(AFortMinigame* Minigame)
 {
 #if WITH_SERVER_CODE
-    const uint8_t State = CurrentState;
+    const uint8_t State = Minigame->CurrentState;
     // 8.20: the game's own AdvanceState takes PostGameReset to PreGame, whose SetMinigameState starts a pending or auto
     // restart itself (0x1341C80).
     if (EFortMinigameState::HasTransitioning())
     {
         if (State == EFortMinigameState::GetPostGameReset())
         {
-            UE_LOG(LogMinigame, Log, TEXT("Minigame: %s's island is reset after its game, and the game goes back to PreGame"), *GetName());
-            AdvanceState();
+            UE_LOG(LogMinigame, Log, TEXT("Minigame: %s's island is reset after its game, and the game goes back to PreGame"), *Minigame->GetName());
+            Minigame->AdvanceState();
         }
         return;
     }
     const bool bWasPostGame = State == EFortMinigameState::GetPostGameEnd() || State == EFortMinigameState::GetPostGameAbandon();
     if (bWasPostGame)
     {
-        CurrentState = EFortMinigameState::GetPreGame();
-        Reflection::FParams(FindStaticFunction_OnRep_CurrentState(), true).Call(this);
-        UE_LOG(LogMinigame, Log, TEXT("Minigame: %s's island is reset after its game, and the game is back in PreGame"), *GetName());
+        Minigame->CurrentState = EFortMinigameState::GetPreGame();
+        Reflection::FParams(AFortMinigame::FindStaticFunction_OnRep_CurrentState(), true).Call(Minigame);
+        UE_LOG(LogMinigame, Log, TEXT("Minigame: %s's island is reset after its game, and the game is back in PreGame"), *Minigame->GetName());
     }
     // The restart only goes with the PreGame step Core restores (8.00): 7.40's own PostGameReset sets PreGame and reads
     // neither flag, so a 7.40 game is left as Epic's 7.40 leaves it.
@@ -1417,23 +1493,23 @@ void AFortMinigame::FinishPostGameReset()
     {
         return;
     }
-    bool& bPendingRestart = *reinterpret_cast<bool*>(reinterpret_cast<uint8_t*>(this) + PendingRestartOffset);
-    const bool bAutoRestart = *(reinterpret_cast<const uint8_t*>(this) + PendingRestartOffset + 1) != 0;
+    bool& bPendingRestart = *reinterpret_cast<bool*>(reinterpret_cast<uint8_t*>(Minigame) + PendingRestartOffset);
+    const bool bAutoRestart = *(reinterpret_cast<const uint8_t*>(Minigame) + PendingRestartOffset + 1) != 0;
     const bool bRequested = bPendingRestart;
     if (!bRequested && !bAutoRestart)
     {
         return;
     }
     bPendingRestart = false;
-    AFortPlayerState* Starter = MinigameStarter;
+    AFortPlayerState* Starter = Minigame->MinigameStarter;
     AActor* Owner = Starter ? reinterpret_cast<AActor*>(Starter)->GetOwner() : nullptr;
     AFortPlayerControllerAthena* StarterController = Owner ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Owner)) : nullptr;
-    Reflection::FParams Params(FindStaticFunction_StartMinigame(), true);
+    Reflection::FParams Params(AFortMinigame::FindStaticFunction_StartMinigame(), true);
     if (!Params.Has(L"InstigatorPC") || Params.Set(L"InstigatorPC", reinterpret_cast<UObject*>(StarterController)))
     {
-        Params.Call(this);
+        Params.Call(Minigame);
     }
-    UE_LOG(LogMinigame, Log, TEXT("Minigame: %s starts again (%s), for %s"), *GetName(), bRequested ? L"its pending restart" : L"auto restart",
+    UE_LOG(LogMinigame, Log, TEXT("Minigame: %s starts again (%s), for %s"), *Minigame->GetName(), bRequested ? L"its pending restart" : L"auto restart",
         *(Starter ? reinterpret_cast<APlayerState*>(Starter)->GetPlayerName() : FString(L"nobody")));
 #endif
 }
@@ -1448,21 +1524,23 @@ DEFINE_FUNCTION(AFortMinigame::execHandleVolumeStateChangedForReset)
     P_NATIVE_END;
 }
 
-bool AFortMinigame::IsRestartPending() const
+// 8.20+: a restart (Restart Game, the scoreboard's Play Again, an auto restart, the next round) starts the game
+// again from PreGame, which sets bIsRestarting.
+static bool IsRestartPending(AFortMinigame* Minigame)
 {
     if (PendingRestartOffset < 0)
     {
         return false;
     }
-    const uint8_t* const Flags = reinterpret_cast<const uint8_t*>(this) + PendingRestartOffset;
+    const uint8_t* const Flags = reinterpret_cast<const uint8_t*>(Minigame) + PendingRestartOffset;
     return Flags[0] != 0 || Flags[1] != 0;
 }
 
-bool AFortMinigame::IsRestarting() const
+static bool IsRestarting(AFortMinigame* Minigame)
 {
     // Written by SetMinigameState: set on PreGame's restart, cleared on InProgress (8.20 0x1341CAC/0x1341FC5, 8.30 0x1401983, 8.40
     // 0x141F8E3/0x141FBD9). Setup reads it to go to Transitioning even when every player starts where they stand.
-    return PendingRestartOffset >= 0 && EFortMinigameState::HasTransitioning() && *(reinterpret_cast<const uint8_t*>(this) + PendingRestartOffset + 2) != 0;
+    return PendingRestartOffset >= 0 && EFortMinigameState::HasTransitioning() && *(reinterpret_cast<const uint8_t*>(Minigame) + PendingRestartOffset + 2) != 0;
 }
 
 bool AFortMinigame::IsCuratedHub() const
@@ -1515,13 +1593,15 @@ static void RestartPlayerInMatch(AFortGameModeAthena* GameMode, AFortPlayerContr
     }
 }
 
-int32_t AFortMinigame::ReturnSpectatorsToGame()
+// Each spectator back among the game's players (RemoveMinigamePlayer, then AddMinigamePlayer, which adds to
+// PlayerArray once the game is post-game) with a pawn again (the game mode's RestartPlayer). How many came back.
+static int32_t ReturnSpectatorsToGame(AFortMinigame* Minigame)
 {
 #if WITH_SERVER_CODE
-    UFunction* const AddFunction = FindStaticFunction_AddMinigamePlayer();
-    UFunction* const RemoveFunction = FindStaticFunction_RemoveMinigamePlayer();
-    AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(this);
-    if (!Member_SpectatingPlayerArray.IsAvailable() || !FMinigamePlayer::HasResetData() || !AddFunction || !RemoveFunction || !GameMode)
+    UFunction* const AddFunction = AFortMinigame::FindStaticFunction_AddMinigamePlayer();
+    UFunction* const RemoveFunction = AFortMinigame::FindStaticFunction_RemoveMinigamePlayer();
+    AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(Minigame);
+    if (!AFortMinigame::HasSpectatingPlayerArray() || !FMinigamePlayer::HasResetData() || !AddFunction || !RemoveFunction || !GameMode)
     {
         return 0;
     }
@@ -1530,17 +1610,17 @@ int32_t AFortMinigame::ReturnSpectatorsToGame()
     // (CurrentRound 1), and keeps them spectating through the rounds otherwise. Only a game that ends without a restart
     // is left to this.
     static const bool bGameReturnsSpectators = EJoinInProgress::HasJoinOnNextRound();
-    if (bGameReturnsSpectators && IsRestartPending())
+    if (bGameReturnsSpectators && IsRestartPending(Minigame))
     {
         return 0;
     }
     // Copied first: RemoveMinigamePlayer changes the list. From 8.30 an entry keeps the player's UniquePlayerId, not the
     // player state (PlayerStateOf), so 8.30 to 11.20 never found a spectator here and kept them spectating for good.
     TArray<AFortPlayerState*> Spectators;
-    TStructArray<FMinigamePlayer>& Entries = SpectatingPlayerArray.Players;
+    TStructArray<FMinigamePlayer>& Entries = Minigame->SpectatingPlayerArray.Players;
     for (int32_t Index = 0; Index < Entries.Num(); ++Index)
     {
-        if (AFortPlayerState* PlayerState = PlayerStateOf(Entries[Index]))
+        if (AFortPlayerState* PlayerState = Minigame->PlayerStateOf(Entries[Index]))
         {
             Spectators.Add(PlayerState);
         }
@@ -1550,8 +1630,8 @@ int32_t AFortMinigame::ReturnSpectatorsToGame()
     {
         Reflection::FParams Remove(RemoveFunction, true);
         Reflection::FParams Add(AddFunction, true);
-        if (!Remove.Set(L"PlayerState", reinterpret_cast<UObject*>(PlayerState)) || !Remove.Call(this) || !Add.Set(L"PlayerState", reinterpret_cast<UObject*>(PlayerState))
-            || !Add.Call(this))
+        if (!Remove.Set(L"PlayerState", reinterpret_cast<UObject*>(PlayerState)) || !Remove.Call(Minigame) || !Add.Set(L"PlayerState", reinterpret_cast<UObject*>(PlayerState))
+            || !Add.Call(Minigame))
         {
             continue;
         }
@@ -1586,11 +1666,12 @@ bool AFortMinigame::SetTeamForPlayer(AFortPlayerState* PlayerState, uint8_t NewT
     return ReturnValue && *ReturnValue;
 }
 
-bool AFortMinigame::StateChangedPassesMinigame()
+// 11.20 (CL-10297577): the state delegates, the minigame's and its devices', pass the minigame before the state.
+static bool StateChangedPassesMinigame()
 {
     static const bool bPasses = []()
     {
-        const UProperty* const Property = StaticClass()->FindPropertyByName(FName(L"StateChangedDelegate"));
+        const UProperty* const Property = AFortMinigame::StaticClass()->FindPropertyByName(FName(L"StateChangedDelegate"));
         const UStruct* const Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
             ? static_cast<const UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
         return Signature && Signature->FindPropertyByName(FName(L"Minigame", FNAME_Find));
@@ -1606,10 +1687,10 @@ void AFortMinigame::HandleStateChangedForTransition(uint8_t NewState)
     {
         return;
     }
-    HandleStateChangedForClassSlots(NewState);
+    HandleStateChangedForClassSlots(this, NewState);
     if (NewState == EFortMinigameState::GetSetup())
     {
-        ApplyJoinInProgressSetting();
+        ApplyJoinInProgressSetting(this);
         // Core's moment for ClearPlayerInventory at a game's start: Setup comes before anyone is sent to their start,
         // where the Game Starting Inventory gives its items (OnPawnTeleportedForMinigame). The stripped caller is gone.
         // A later round of the same game: PostGameReset already reset its players as the round's Round Settings say.
@@ -1632,7 +1713,7 @@ void AFortMinigame::HandleStateChangedForTransition(uint8_t NewState)
     }
     else if (NewState == EFortMinigameState::GetTransitioning())
     {
-        TransitionPlayersToMinigameStart();
+        TransitionPlayersToMinigameStart(this);
     }
     else if (NewState == EFortMinigameState::GetPostGameReset())
     {
@@ -1673,7 +1754,10 @@ DEFINE_FUNCTION(AFortMinigame::execHandleStateChangedForTransition)
     P_NATIVE_END;
 }
 
-void AFortMinigame::TransitionPlayersToMinigameStart()
+// Core's name (21.40 names none) for Transitioning's stripped case: each player not starting where they stand goes
+// to the start DetermineSpawnLocation picks, through the travel screen (MinigameStartCameraBehavior,
+// ClientMinigameStartedText); once none is still teleporting, AdvanceState (WaitingForCameras).
+static void TransitionPlayersToMinigameStart(AFortMinigame* Minigame)
 {
 #if WITH_SERVER_CODE
     // The players Setup sent here are those whose spawn setting isn't CurrentLocation (Setup's own test in SetMinigameState;
@@ -1687,60 +1771,60 @@ void AFortMinigame::TransitionPlayersToMinigameStart()
     // (PlayerStartComponents empty: "ChoosePlayerStart_Implementation - Failed to find valid player start"), so
     // DetermineSpawnLocation (0x18833A0) falls back to GetAirSpawnLocation (0x18869D0), 150 m over the hub. Its players
     // stand at the hub's own starts already (the game mode's spawn, the trip back to the hub), and they stay there.
-    if (IsCuratedHub())
+    if (Minigame->IsCuratedHub())
     {
-        UE_LOG(LogMinigame, Log, TEXT("Minigame: %s is the hub's own game, and its players start where they stand"), *GetName());
-        AdvanceTransitionNextTick();
+        UE_LOG(LogMinigame, Log, TEXT("Minigame: %s is the hub's own game, and its players start where they stand"), *Minigame->GetName());
+        AdvanceTransitionNextTick(Minigame);
         return;
     }
-    const bool bRestarting = IsRestarting();
+    const bool bRestarting = IsRestarting(Minigame);
     const uint8_t CurrentLocation = EFortMinigamePlayerSpawnLocationSetting::GetCurrentLocation();
     int32_t Travelling = 0;
     int32_t Moved = 0;
-    const TArray<AFortPlayerState*> Players = GetParticipatingPlayers();
+    const TArray<AFortPlayerState*> Players = Minigame->GetParticipatingPlayers();
     for (AFortPlayerState* PlayerState : Players)
     {
         AActor* Owner = PlayerState ? reinterpret_cast<AActor*>(PlayerState)->GetOwner() : nullptr;
         AFortPlayerControllerAthena* Controller = Owner ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Owner)) : nullptr;
         APawn* Pawn = Controller ? Controller->GetPawn() : nullptr;
-        if (!Pawn || (!bRestarting && GetSpawnLocationSetting(PlayerState) == CurrentLocation))
+        if (!Pawn || (!bRestarting && Minigame->GetSpawnLocationSetting(PlayerState) == CurrentLocation))
         {
             continue;
         }
         FVector Location;
         FRotator Rotation;
         bool bSkydive = false;
-        if (!DetermineSpawnLocation(reinterpret_cast<AController*>(Controller), Location, Rotation, bSkydive))
+        if (!Minigame->DetermineSpawnLocation(reinterpret_cast<AController*>(Controller), Location, Rotation, bSkydive))
         {
             continue;
         }
         if (Controller->IsDelayedTeleporting())
         {
-            UE_LOG(LogMinigame, Log, TEXT("Minigame: %s's player %s is travelling already and starts where they arrive"), *GetName(),
+            UE_LOG(LogMinigame, Log, TEXT("Minigame: %s's player %s is travelling already and starts where they arrive"), *Minigame->GetName(),
                 *reinterpret_cast<APlayerState*>(PlayerState)->GetPlayerName());
             continue;
         }
-        if (StartTeleportForMinigameStart(reinterpret_cast<AController*>(Controller), Pawn, Location, Rotation, !bSkydive))
+        if (StartTeleportForMinigameStart(Minigame, reinterpret_cast<AController*>(Controller), Pawn, Location, Rotation, !bSkydive))
         {
             ++Travelling;
             continue;
         }
-        DelayedTeleportPlayer(Controller, Location, Rotation, !bSkydive);
+        Minigame->DelayedTeleportPlayer(Controller, Location, Rotation, !bSkydive);
         ++Moved;
     }
-    UE_LOG(LogMinigame, Log, TEXT("Minigame: %s sends %d of its %d players to their start through the travel screen%s%s"), *GetName(), Travelling, Players.Num(),
+    UE_LOG(LogMinigame, Log, TEXT("Minigame: %s sends %d of its %d players to their start through the travel screen%s%s"), *Minigame->GetName(), Travelling, Players.Num(),
         *(Moved ? FString::Printf(L", %d moved at once", Moved) : FString()), bRestarting ? L" (a restart)" : L"");
-    UWorld* World = GetWorld();
+    UWorld* World = Minigame->GetWorld();
     if (!World)
     {
         return;
     }
     if (Travelling == 0)
     {
-        AdvanceTransitionNextTick();
+        AdvanceTransitionNextTick(Minigame);
         return;
     }
-    const TWeakObjectPtr<AFortMinigame> WeakThis(this);
+    const TWeakObjectPtr<AFortMinigame> WeakThis(Minigame);
     // Core's failsafe (21.40 keeps a WaitingForPlayersReadyFailsafeTimer): a player who leaves on the way never arrives.
     // FinishDelayedTeleportWhenReady moves a silent client after 10 s, so this only catches the ones who are gone.
     constexpr float FailsafeSeconds = 15.0f;
@@ -1749,59 +1833,60 @@ void AFortMinigame::TransitionPlayersToMinigameStart()
     {
         if (AFortMinigame* Minigame = WeakThis.Get())
         {
-            Minigame->AdvanceTransitionWhenArrived(true);
+            AdvanceTransitionWhenArrived(Minigame, true);
         }
     }), FailsafeSeconds, false);
     TransitionFailsafes.Add(FTransitionFailsafe{ WeakThis, Handle });
 #endif
 }
 
-void AFortMinigame::AdvanceTransitionNextTick()
+static void AdvanceTransitionNextTick(AFortMinigame* Minigame)
 {
 #if WITH_SERVER_CODE
     // Never from inside SetMinigameState (its Transitioning case runs after the broadcast that started the trips), nor
     // before every player of the game has been sent.
-    UWorld* World = GetWorld();
+    UWorld* World = Minigame->GetWorld();
     if (!World)
     {
         return;
     }
-    const TWeakObjectPtr<AFortMinigame> WeakThis(this);
+    const TWeakObjectPtr<AFortMinigame> WeakThis(Minigame);
     World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakThis]()
     {
         if (AFortMinigame* Minigame = WeakThis.Get())
         {
-            Minigame->AdvanceTransitionWhenArrived(false);
+            AdvanceTransitionWhenArrived(Minigame, false);
         }
     }));
 #endif
 }
 
-void AFortMinigame::AdvanceTransitionWhenArrived(bool bForce)
+// AdvanceState once Transitioning has no player still teleporting (or bForce, the failsafe's).
+static void AdvanceTransitionWhenArrived(AFortMinigame* Minigame, bool bForce)
 {
 #if WITH_SERVER_CODE
-    if (Role != ROLE_Authority || CurrentState != EFortMinigameState::GetTransitioning())
+    if (Minigame->Role != ROLE_Authority || Minigame->CurrentState != EFortMinigameState::GetTransitioning())
     {
         return;
     }
     int32_t Teleporting = 0;
-    if (Member_PlayerArray.IsAvailable() && FMinigamePlayer::HasTeleportingOrRespawning())
+    if (AFortMinigame::HasPlayerArray() && FMinigamePlayer::HasTeleportingOrRespawning())
     {
-        TStructArray<FMinigamePlayer>& Entries = PlayerArray.Players;
+        TStructArray<FMinigamePlayer>& Entries = Minigame->PlayerArray.Players;
         for (int32_t Index = 0; Index < Entries.Num(); ++Index)
         {
-            Teleporting += PlayerStateOf(Entries[Index]) && Entries[Index].bIsTeleportingOrRespawningForGameplay ? 1 : 0;
+            Teleporting += Minigame->PlayerStateOf(Entries[Index]) && Entries[Index].bIsTeleportingOrRespawningForGameplay ? 1 : 0;
         }
     }
     if (Teleporting > 0 && !bForce)
     {
         return;
     }
-    UWorld* World = GetWorld();
+    UWorld* World = Minigame->GetWorld();
     for (int32_t Index = TransitionFailsafes.Num() - 1; Index >= 0; --Index)
     {
         AFortMinigame* Owner = TransitionFailsafes[Index].Minigame.Get();
-        if (!Owner || Owner == this)
+        if (!Owner || Owner == Minigame)
         {
             if (Owner && World)
             {
@@ -1812,9 +1897,9 @@ void AFortMinigame::AdvanceTransitionWhenArrived(bool bForce)
     }
     if (Teleporting > 0)
     {
-        UE_LOG(LogMinigame, Warning, TEXT("Minigame: %s goes on without %d players who never reached their start"), *GetName(), Teleporting);
+        UE_LOG(LogMinigame, Warning, TEXT("Minigame: %s goes on without %d players who never reached their start"), *Minigame->GetName(), Teleporting);
     }
-    AdvanceState();
+    Minigame->AdvanceState();
 #endif
 }
 
@@ -1831,13 +1916,13 @@ void AFortMinigame::PostGameResetPlayers()
     }
     // Core's reconstruction too: nothing else in the build takes a spectator out of SpectatingPlayerArray, so one who
     // joined during a game stayed dead and spectating through the next (#583).
-    const int32_t Spectators = ReturnSpectatorsToGame();
+    const int32_t Spectators = ReturnSpectatorsToGame(this);
     // A restart is set before PostGameReset (RestartMinigame_Implementation, 8.40 0x141C140: bPendingRestart, then
     // PostGameReset 0x1413F00; the next round and bAutoRestart likewise), and PreGame starts the game at once. Sent back
     // now, a player was still on the travel screen at Transitioning, which can't send them to the start (#607): no
     // arrival, so no stasis for the countdown and no starting items. Core's trip back is skipped then; the restart's
     // Transitioning takes them from where they are.
-    const bool bRestartPending = IsRestartPending();
+    const bool bRestartPending = IsRestartPending(this);
     const bool bToPreGameLocation = Member_PostGameSpawnLocationSetting.IsAvailable() && PostGameSpawnLocationSetting == EFortMinigamePostGameSpawnLocationSetting::GetPreGameLocation();
     AFortVolume* GameVolume = Volume;
     AFortPlayerStartCreative* IslandStart = GameVolume ? GameVolume->FindIslandStart() : nullptr;
@@ -1931,7 +2016,7 @@ void AFortMinigame::PostGameResetPlayers()
 bool AFortMinigame::SetClassSlotForPlayer(AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, bool bClearAllItems, float ClassSwitchDelay)
 {
 #if WITH_SERVER_CODE
-    FMinigamePlayer* const Player = Role == ROLE_Authority ? FindMinigamePlayer(PlayerState) : nullptr;
+    FMinigamePlayer* const Player = Role == ROLE_Authority ? FindMinigamePlayer(this, PlayerState) : nullptr;
     if (!Player)
     {
         return false;
@@ -1948,7 +2033,7 @@ bool AFortMinigame::SetClassSlotForPlayer(AFortPlayerState* PlayerState, uint8_t
     UWorld* const World = GetWorld();
     if (ClassSwitchDelay <= 0.0f || !World)
     {
-        return ApplyClassSlotForPlayer(PlayerState, NewClassSlot, OnComplete, bRespawnPlayer, bResetCurrentVitals, bClearAllItems);
+        return ApplyClassSlotForPlayer(this, PlayerState, NewClassSlot, OnComplete, bRespawnPlayer, bResetCurrentVitals, bClearAllItems);
     }
     const TWeakObjectPtr<AFortMinigame> WeakThis(this);
     const TWeakObjectPtr<AFortPlayerState> WeakPlayerState(PlayerState);
@@ -1961,7 +2046,7 @@ bool AFortMinigame::SetClassSlotForPlayer(AFortPlayerState* PlayerState, uint8_t
         if (Index != INDEX_NONE)
         {
             PendingClassSlotChanges.RemoveAtSwap(Index);
-            Minigame->ApplyClassSlotForPlayer(Player, NewClassSlot, OnComplete, bRespawnPlayer, bResetCurrentVitals, bClearAllItems);
+            ApplyClassSlotForPlayer(Minigame, Player, NewClassSlot, OnComplete, bRespawnPlayer, bResetCurrentVitals, bClearAllItems);
         }
     }), ClassSwitchDelay, false);
     PendingClassSlotChanges.Add(FPendingClassSlotChange{ WeakThis, WeakPlayerState, NewClassSlot, Handle });
@@ -1972,10 +2057,11 @@ bool AFortMinigame::SetClassSlotForPlayer(AFortPlayerState* PlayerState, uint8_t
 #endif
 }
 
-bool AFortMinigame::ApplyClassSlotForPlayer(AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, bool bClearAllItems)
+// Core's name (21.40 names none) for SetClassSlotForPlayer's step once the delay is over.
+static bool ApplyClassSlotForPlayer(AFortMinigame* Minigame, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, bool bClearAllItems)
 {
 #if WITH_SERVER_CODE
-    FMinigamePlayer* Player = FindMinigamePlayer(PlayerState);
+    FMinigamePlayer* Player = FindMinigamePlayer(Minigame, PlayerState);
     const uint8_t OldClassSlot = Player ? static_cast<uint8_t>(Player->ClassSlotIndex) : NewClassSlot;
     if (OldClassSlot == NewClassSlot)
     {
@@ -1987,11 +2073,11 @@ bool AFortMinigame::ApplyClassSlotForPlayer(AFortPlayerState* PlayerState, uint8
         uint8_t ClassSlotIndex;
     };
     // The Class Designer takes its items back here (RemoveItemsFromPlayer), before a respawn could drop them.
-    if (OldClassSlot != ClassSlotNone)
+    if (OldClassSlot != AFortMinigame::ClassSlotNone)
     {
         FOnPlayerClassChangedParms Parms{ PlayerState, OldClassSlot };
-        static_cast<FMulticastScriptDelegate&>(OnPlayerClassRemoved).ProcessMulticastDelegate(&Parms);
-        Player = FindMinigamePlayer(PlayerState);
+        static_cast<FMulticastScriptDelegate&>(Minigame->OnPlayerClassRemoved).ProcessMulticastDelegate(&Parms);
+        Player = FindMinigamePlayer(Minigame, PlayerState);
         if (!Player)
         {
             return false;
@@ -2007,9 +2093,9 @@ bool AFortMinigame::ApplyClassSlotForPlayer(AFortPlayerState* PlayerState, uint8
         UE_LOG(LogFortMinigameClasses, Log, TEXT("SetClassSlotForPlayer: %s loses %d items with the class switch"), *PlayerState->GetPlayerName(), Removed);
     }
     Player->ClassSlotIndex = NewClassSlot;
-    Player->LastClassSwitchTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
-    PlayerArray.MarkItemDirty(*Player);
-    ForceNetUpdate();
+    Player->LastClassSwitchTime = Minigame->GetWorld() ? Minigame->GetWorld()->GetTimeSeconds() : 0.0f;
+    Minigame->PlayerArray.MarkItemDirty(*Player);
+    Minigame->ForceNetUpdate();
 
     // The respawn is the pawn's death as Gameplay.Damage.MinigameClassSlotSwitchSuicide, which the respawn's class reset
     // (11.01 0x188F600) and MinigameStat_PlayerDeaths leave out. It comes before OnPlayerClassApplied: the Class Designer's
@@ -2026,7 +2112,7 @@ bool AFortMinigame::ApplyClassSlotForPlayer(AFortPlayerState* PlayerState, uint8
         // The new class's health and shield; without bResetCurrentVitals only its maximums.
         const float Health = Pawn->GetHealth();
         const float Shield = Pawn->GetShield();
-        if (ApplyStartingHealthAndShield(this, Controller) && !bResetCurrentVitals)
+        if (ApplyStartingHealthAndShield(Minigame, Controller) && !bResetCurrentVitals)
         {
             Pawn->SetHealth(FMath::Min(Health, Pawn->GetMaxHealth()));
             Pawn->SetShield(FMath::Min(Shield, Pawn->GetMaxShield()));
@@ -2034,10 +2120,10 @@ bool AFortMinigame::ApplyClassSlotForPlayer(AFortPlayerState* PlayerState, uint8
     }
     UE_LOG(LogFortMinigameClasses, Log, TEXT("SetClassSlotForPlayer: %s goes from class %d to %d%s"), *PlayerState->GetPlayerName(), OldClassSlot, NewClassSlot, bRespawnPlayer ? TEXT(" and respawns") : TEXT(""));
 
-    if (NewClassSlot != ClassSlotNone)
+    if (NewClassSlot != AFortMinigame::ClassSlotNone)
     {
         FOnPlayerClassChangedParms Parms{ PlayerState, NewClassSlot };
-        static_cast<FMulticastScriptDelegate&>(OnPlayerClassApplied).ProcessMulticastDelegate(&Parms);
+        static_cast<FMulticastScriptDelegate&>(Minigame->OnPlayerClassApplied).ProcessMulticastDelegate(&Parms);
     }
     struct FOnClassSlotChangeCompleteParms
     {
@@ -2075,20 +2161,27 @@ uint8_t AFortMinigame::GetDefaultClassSlot(const AFortPlayerState* PlayerState)
     return Params.Set(L"PlayerState", reinterpret_cast<UObject*>(const_cast<AFortPlayerState*>(PlayerState))) && Params.Call(this) ? Params.Take<uint8_t>(L"ReturnValue") : ClassSlotNone;
 }
 
-void AFortMinigame::SetDefaultClassSlotForPlayer(AFortPlayerState* PlayerState, bool bResetCurrentVitals)
+// Core's name (21.40's GetDefaultClassSlot only returns the class) for 11.01 0x187E210, which asks the mutators for
+// the player's default class and, with its call of SetClassSlotForPlayer stripped, drops it. Its two callers are
+// intact: AddMinigamePlayer, for a player without a class who joins a game under way, and the respawn (0x188F600),
+// where the class resets on an elimination.
+static void SetDefaultClassSlotForPlayer(AFortMinigame* Minigame, AFortPlayerState* PlayerState, bool bResetCurrentVitals)
 {
-    SetClassSlotForPlayer(PlayerState, GetDefaultClassSlot(PlayerState), FScriptDelegate(), false, bResetCurrentVitals, false, 0.0f);
+    Minigame->SetClassSlotForPlayer(PlayerState, Minigame->GetDefaultClassSlot(PlayerState), FScriptDelegate(), false, bResetCurrentVitals, false, 0.0f);
 }
 
 // JoinImmediately is -1 through 11.50 and 2 from 12.00 (CL-11556442; AddMinigamePlayer 0x1E20550 tests
 // "cmp dword ptr [rdi+0B08h], 2"). FindValue gives -1 as 0xFF.
-int32_t AFortMinigame::JoinImmediatelyValue()
+static int32_t JoinImmediatelyValue()
 {
     const uint8_t Value = EJoinInProgress::StaticEnumInfo().FindValue(L"JoinImmediately");
     return Value == Reflection::InvalidEnumValue ? -1 : Value;
 }
 
-void AFortMinigame::ApplyJoinInProgressSetting()
+// 10.20+: the island's Join in Progress (GAME tab, GameSettingsOption_JoinInProgress: Spectate 0, Spawn -1, Spawn On
+// Next Round 1, EJoinInProgress's values) into the game's own JoinInProgressType, which AddMinigamePlayer (11.20
+// 0x195D296) and SetMinigameState's PreGame (0x1987181) read and nothing in the build writes but the constructor (-1).
+static void ApplyJoinInProgressSetting(AFortMinigame* Minigame)
 {
 #if WITH_SERVER_CODE
     // Best guess of Epic's source: the build fills JoinInProgressType nowhere (server code; 21.40's struct around it also
@@ -2098,7 +2191,7 @@ void AFortMinigame::ApplyJoinInProgressSetting()
     {
         return;
     }
-    AFortMinigameSettingsBuilding* const Machine = AFortMinigameSettingsBuilding::GetForVolume(static_cast<AFortVolume*>(Volume));
+    AFortMinigameSettingsBuilding* const Machine = AFortMinigameSettingsBuilding::GetForVolume(static_cast<AFortVolume*>(Minigame->Volume));
     if (!Machine)
     {
         return;
@@ -2109,16 +2202,16 @@ void AFortMinigame::ApplyJoinInProgressSetting()
     const uint8_t SpecificTeamValue = EJoinInProgress::StaticEnumInfo().FindValue(L"JoinSpecificTeam");
     if (JoinInProgressTeamOffset >= 0 && SpecificTeamValue != Reflection::InvalidEnumValue && Setting >= SpecificTeamValue)
     {
-        uint8_t& JoinInProgressTeam = *(reinterpret_cast<uint8_t*>(this) + JoinInProgressTeamOffset);
+        uint8_t& JoinInProgressTeam = *(reinterpret_cast<uint8_t*>(Minigame) + JoinInProgressTeamOffset);
         const uint8_t Team = static_cast<uint8_t>(Setting - SpecificTeamValue);
         if (JoinInProgressTeam != Team)
         {
-            UE_LOG(LogMinigame, Log, TEXT("Minigame: %s takes its island's Join in Progress team for this game: Spawn Team %d"), *GetName(), Team + 1);
+            UE_LOG(LogMinigame, Log, TEXT("Minigame: %s takes its island's Join in Progress team for this game: Spawn Team %d"), *Minigame->GetName(), Team + 1);
             JoinInProgressTeam = Team;
         }
         Setting = SpecificTeamValue;
     }
-    int32_t& JoinInProgressType = *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(this) + JoinInProgressTypeOffset);
+    int32_t& JoinInProgressType = *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(Minigame) + JoinInProgressTypeOffset);
     if (JoinInProgressType == Setting)
     {
         return;
@@ -2127,7 +2220,7 @@ void AFortMinigame::ApplyJoinInProgressSetting()
     const uint8_t NextRoundValue = EJoinInProgress::StaticEnumInfo().FindValue(L"JoinOnNextRound");
     const wchar_t* const Name = Setting == JoinImmediatelyValue() ? L"Spawn" : (Setting == SpectateValue ? L"Spectate" : (Setting == NextRoundValue ? L"Spawn On Next Round"
         : (Setting == SpecificTeamValue ? L"Spawn Team" : L"unknown")));
-    UE_LOG(LogMinigame, Log, TEXT("Minigame: %s takes its island's Join in Progress for this game: %s (%d, was %d)"), *GetName(), Name, Setting, JoinInProgressType);
+    UE_LOG(LogMinigame, Log, TEXT("Minigame: %s takes its island's Join in Progress for this game: %s (%d, was %d)"), *Minigame->GetName(), Name, Setting, JoinInProgressType);
     JoinInProgressType = Setting;
 #endif
 }
@@ -2211,7 +2304,9 @@ void AFortMinigame::ResolveJoinInProgressType()
 #endif
 }
 
-void AFortMinigame::HandleStateChangedForClassSlots(uint8_t NewState)
+// Core's: the game's start gives each player without a class their default one, and the end of a round or of the game
+// takes the classes as ClassResetType says. Nothing in the image reads ClassResetType but the respawn above.
+static void HandleStateChangedForClassSlots(AFortMinigame* Minigame, uint8_t NewState)
 {
 #if WITH_SERVER_CODE
     if (!bClassSlotsRestored)
@@ -2220,19 +2315,19 @@ void AFortMinigame::HandleStateChangedForClassSlots(uint8_t NewState)
     }
     // OnRep_CurrentState (11.01 0x1894F90) writes PreviousState after its broadcast. The state after Setup is the first with
     // the mutators on and the players on their teams, which a default class goes by, and nobody is sent to their start yet.
-    const uint8_t LastState = PreviousState;
+    const uint8_t LastState = Minigame->PreviousState;
     const bool bStarting = LastState == EFortMinigameState::GetSetup() && NewState != EFortMinigameState::GetSetup();
     const bool bEnding = NewState == EFortMinigameState::GetPostGameReset();
     const bool bRoundEnded = LastState == EFortMinigameState::GetPostRoundEnd();
-    const uint8_t ResetType = ClassResetType;
+    const uint8_t ResetType = Minigame->ClassResetType;
     const bool bRevert = bEnding && (ResetType == EFortMinigameClassResetType::GetRoundEnd() || (!bRoundEnded && ResetType == EFortMinigameClassResetType::GetGameEnd()));
     if (!bStarting && !bEnding)
     {
         return;
     }
-    for (AFortPlayerState* PlayerState : GetParticipatingPlayers())
+    for (AFortPlayerState* PlayerState : Minigame->GetParticipatingPlayers())
     {
-        const FMinigamePlayer* const Player = FindMinigamePlayer(PlayerState);
+        const FMinigamePlayer* const Player = FindMinigamePlayer(Minigame, PlayerState);
         if (!Player)
         {
             continue;
@@ -2240,21 +2335,21 @@ void AFortMinigame::HandleStateChangedForClassSlots(uint8_t NewState)
         if (bStarting)
         {
             // A class taken before the game (a Class Selector that is on then) stays.
-            if (Player->ClassSlotIndex == ClassSlotNone)
+            if (Player->ClassSlotIndex == AFortMinigame::ClassSlotNone)
             {
-                SetDefaultClassSlotForPlayer(PlayerState, true);
+                SetDefaultClassSlotForPlayer(Minigame, PlayerState, true);
             }
             continue;
         }
-        const int32_t Pending = FindPendingClassSlotChange(this, PlayerState);
+        const int32_t Pending = FindPendingClassSlotChange(Minigame, PlayerState);
         if (Pending != INDEX_NONE)
         {
-            CancelPendingClassSlotChange(PlayerState, PendingClassSlotChanges[Pending].ClassSlot);
+            Minigame->CancelPendingClassSlotChange(PlayerState, PendingClassSlotChanges[Pending].ClassSlot);
         }
         if (bRevert)
         {
             // No class until the next start gives the default one: the mutators it comes from go off with the game.
-            SetClassSlotForPlayer(PlayerState, ClassSlotNone, FScriptDelegate(), false, false, false, 0.0f);
+            Minigame->SetClassSlotForPlayer(PlayerState, AFortMinigame::ClassSlotNone, FScriptDelegate(), false, false, false, 0.0f);
         }
     }
 #endif
@@ -2278,20 +2373,21 @@ void AFortMinigame::RefreshGameRulesPreview()
 #endif
 }
 
-bool AFortMinigame::SetClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, float ClassSwitchDelay)
+static bool SetClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, float ClassSwitchDelay)
 {
     return This->SetClassSlotForPlayer(PlayerState, NewClassSlot, OnComplete, bRespawnPlayer, bResetCurrentVitals, false, ClassSwitchDelay);
 }
 
-bool AFortMinigame::SetClassSlotForPlayerClearItemsCall(AFortMinigame* This, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, bool bClearAllItems, float ClassSwitchDelay)
+// 11.10's arguments (call at 0x20729CB).
+static bool SetClassSlotForPlayerClearItemsCall(AFortMinigame* This, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, bool bClearAllItems, float ClassSwitchDelay)
 {
     return This->SetClassSlotForPlayer(PlayerState, NewClassSlot, OnComplete, bRespawnPlayer, bResetCurrentVitals, bClearAllItems, ClassSwitchDelay);
 }
 
-void AFortMinigame::SetDefaultClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState)
+static void SetDefaultClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState)
 {
     // The new pawn's health and shield follow on their own: the restart's last step, or the joining player's arrival.
-    This->SetDefaultClassSlotForPlayer(PlayerState, false);
+    SetDefaultClassSlotForPlayer(This, PlayerState, false);
 }
 
 DEFINE_FUNCTION(AFortMinigame::execCancelPendingClassSlotChange)
@@ -2458,19 +2554,20 @@ DEFINE_FUNCTION(AFortMinigame::execSetTimeAliveStat)
     P_NATIVE_END;
 }
 
-void AFortMinigame::RecordTimeAliveOnDeath(AFortPlayerState* PlayerState)
+// Core's moment for SetTimeAliveStat: the player's death as the game counts it (PlayerDeathsStatFilter in NotifyStatEvent).
+static void RecordTimeAliveOnDeath(AFortMinigame* Minigame, AFortPlayerState* PlayerState)
 {
 #if WITH_SERVER_CODE
     // Best guess for the stripped caller: the elimination as the game counts it (PlayerDeathsStatFilter), with the game's
     // own runtime (GetRuntime, intact), as 21.40's OnFortPlayerDied does. A player eliminated again keeps the later time.
     AActor* const Owner = reinterpret_cast<AActor*>(PlayerState)->GetOwner();
     AFortPlayerController* const Controller = Owner ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(Owner)) : nullptr;
-    Reflection::FParams Runtime(FindStaticFunction_GetRuntime(), true);
-    if (!Controller || !Runtime.Call(this))
+    Reflection::FParams Runtime(AFortMinigame::FindStaticFunction_GetRuntime(), true);
+    if (!Controller || !Runtime.Call(Minigame))
     {
         return;
     }
-    SetTimeAliveStat(Controller, Runtime.Take<float>(L"ReturnValue"));
+    Minigame->SetTimeAliveStat(Controller, Runtime.Take<float>(L"ReturnValue"));
 #endif
 }
 
@@ -2695,7 +2792,7 @@ DEFINE_FUNCTION(AFortMinigame::execHandleStateChangedForWarmup)
     P_NATIVE_END;
 }
 
-void AFortMinigame::BindGameEvents(AFortMinigame* Minigame)
+static void BindGameEvents(AFortMinigame* Minigame)
 {
     // The minigame's own broadcasts, once each (AddUniqueDynamic): its ClearPlayerInventories as the game goes in
     // progress and as it stops being in progress, and Core's warmup handler with each new state.

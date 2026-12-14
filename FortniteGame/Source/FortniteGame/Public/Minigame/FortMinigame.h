@@ -229,6 +229,13 @@ public:
     DefineUProperty(FMulticastScriptDelegate, MinigameStartedDelegate)
     DefineUProperty(FMulticastScriptDelegate, MinigameEndedDelegate)
     static bool HasStartedAndEndedDelegates() { return Member_MinigameStartedDelegate.IsAvailable() && Member_MinigameEndedDelegate.IsAvailable(); }
+    // Gates the statics in FortMinigame.cpp read (the Member_ infos are private).
+    static bool HasCurrentState() { return Member_CurrentState.IsAvailable(); }
+    static bool HasPlayerArray() { return Member_PlayerArray.IsAvailable(); }
+    static bool HasSpectatingPlayerArray() { return Member_SpectatingPlayerArray.IsAvailable(); }
+    static bool HasPlayerBuckets() { return Member_PlayerBuckets.IsAvailable(); }
+    static bool HasClientMinigameStartedText() { return Member_ClientMinigameStartedText.IsAvailable(); }
+    static bool HasMinigameStartCameraBehavior() { return Member_MinigameStartCameraBehavior.IsAvailable(); }
     // 7.40+: broadcast with the pawn by OnClientFinishTeleportingForMinigame (8.00 0x1228AD0, at 0x1228BFE) once a
     // player's teleport for the game ends. The Creative devices bind to it for a game's start: the Game Starting
     // Inventory's InitialInventorySetup (Trap_Floor_GameStartingInventory) gives its items there.
@@ -253,11 +260,6 @@ public:
     // FName "MinigameStart" of its stripped Respawn branch, and the move goes through the travel screen
     // (UsesClientAcknowledgedTeleport).
     void RespawnMinigamePlayers();
-    // 7.40's (CL-5046157) start of a game: the game's player teleport waits for the client (AFortMinigame::
-    // DelayedTeleportPlayer, 0x11D0790, on FMinigamePlayer's timer: bServerIsReady, then again until bClientIsReady)
-    // after the respawn preparation with RespawnCameraData's MinigameStart row and ClientMinigameStartedText, and the
-    // game's OnClientFinishTeleportingForMinigame or ClearTeleportForMinigame ends it.
-    static bool UsesClientAcknowledgedTeleport();
     // The end of 7.40's DelayedTeleportPlayer once both sides are ready (0x11D0790 returns there with nothing: its move is
     // stripped): the pawn goes to Location, and the game's own OnClientFinishTeleportingForMinigame (a skydiver: 0x11E1AF0
     // starts its skydive, clears the player's teleport, resets their DeathInfo, broadcasts OnPawnTeleportedForMinigame)
@@ -268,10 +270,6 @@ public:
     // InProgress after that warmup, ResumeSkydivingAfterWarmup for a game that spawns in the air. On 7.40 the warmup's
     // step runs on the next tick, after the island Blueprint's HandleMinigameWarmup has assigned the teams.
     void HandleStateChangedForWarmup(uint8_t NewState);
-    // Core's (#502): the players a Respawn warmup held in the sky skydive again once the warmup's end releases them
-    // (its SetStasisMode(None) leaves them walking on air). Epic's place, the island Blueprint's
-    // OnPlayerTeleportedForMinigameStart with bWantsToSkydive, went with the stripped RespawnMinigamePlayers' caller.
-    void ResumeSkydivingAfterWarmup();
     // Core's native for the volume manager's OnVolumeStateChanged (#543), as the game's island is Ready again after
     // AFortMinigame::PostGameReset's restore. 8.00's PostGameReset (0x122AAF0) lost 7.40's step that puts the game back
     // in PreGame (0x11E350F: CurrentState = PreGame, OnRep_CurrentState), so the game stayed post-game and couldn't
@@ -281,7 +279,6 @@ public:
     // left alone. The PreGame step runs a tick after the Ready (FinishPostGameReset), so the client has the volume's
     // Ready before PreGame (#1124).
     void HandleVolumeStateChangedForReset(uint8_t NewState, AFortVolume* ChangedVolume);
-    void FinishPostGameReset();
 
     // 8.20 (CL-5625478)'s state machine: SetMinigameState (0x13419C0) and AdvanceState (0x1319BC0, intact) run
     // PreGame -> Setup -> Transitioning -> WaitingForCameras -> Warmup -> InProgress, and EndMinigame (0x1323CE0) and
@@ -304,28 +301,12 @@ public:
     DefineUProperty(FText, ClientMinigameEndedText)
     DefineUProperty(EFortMinigamePostGameSpawnLocationSetting, PostGameSpawnLocationSetting)
     void AdvanceState();
-    // 11.20 (CL-10297577): the state delegates, the minigame's and its devices', pass the minigame before the state.
-    static bool StateChangedPassesMinigame();
     // Core's native for StateChangedDelegate on 8.20: Setup resets the players' inventories, Transitioning sends them to
     // their start (TransitionPlayersToMinigameStart), PostGameReset runs PostGameResetPlayers.
     void HandleStateChangedForTransition(uint8_t NewState);
-    // 10.20+: the island's Join in Progress (GAME tab, GameSettingsOption_JoinInProgress: Spectate 0, Spawn -1, Spawn On
-    // Next Round 1, EJoinInProgress's values) into the game's own JoinInProgressType, which AddMinigamePlayer (11.20
-    // 0x195D296) and SetMinigameState's PreGame (0x1987181) read and nothing in the build writes but the constructor (-1).
-    void ApplyJoinInProgressSetting();
-    static int32_t JoinImmediatelyValue();
+    // JoinInProgressType's offset (and 12.10+'s team), for ApplyJoinInProgressSetting in FortMinigame.cpp.
     static void ResolveJoinInProgressType();
-    // JoinInProgressType's offset: inside an unreflected FCreativeIslandMatchmakingSettings (11.20 +0xA28, the type +0xA38;
-    // 11.11 +0xA20), read from the two readers. -1 where the build has no such field.
-    static inline int32_t JoinInProgressTypeOffset = -1;
-    // 12.10+ (CL-11883027): JoinSpecificTeam's team, the byte AddMinigamePlayer reads with it (movzx esi, byte ptr
-    // [rdi+0B0Ch] at 0x1ECC65A, a 0-based bucket): the struct's JoinInProgressTeam, reflected from 12.10. -1 before.
-    static inline int32_t JoinInProgressTeamOffset = -1;
     DefineUProperty(bool, bAllowJoinInProgress)
-    // Core's name (21.40 names none) for Transitioning's stripped case: each player not starting where they stand goes
-    // to the start DetermineSpawnLocation picks, through the travel screen (MinigameStartCameraBehavior,
-    // ClientMinigameStartedText); once none is still teleporting, AdvanceState (WaitingForCameras).
-    void TransitionPlayersToMinigameStart();
     // Restored native (8.20 strips it): each player gets their team from before the game back, loses the game's items,
     // and goes back as PostGameSpawnLocationSetting says (PreGameLocation: where they were; IslandStart: the island's
     // start), through the travel screen (MinigameEndCameraBehavior, ClientMinigameEndedText). The game's spectators
@@ -384,8 +365,6 @@ public:
     DefineUProperty(bool, bTeamMinigame)
     DefineUStructArrayProperty(FMinigamePlayerBucket, PlayerBuckets)
     void AssignPlayersToBuckets();
-    int32_t FindOrAddBucket(AFortPlayerState* PlayerState);
-    void AddPlayerToBucket(const AFortPlayerState* PlayerState, int32_t BucketIndex);
     DECLARE_FUNCTION(execHandleStateChangedForTransition);
 
     // 11.00+ Creative classes (the Class Designer's settings and items, taken at a Class Selector). What reads a player's
@@ -490,50 +469,9 @@ public:
     static void BindWorld(UWorld* World);
 
 private:
-    static void BindGameEvents(AFortMinigame* Minigame);
-    // Core's name (21.40 names none) for SetClassSlotForPlayer's step once the delay is over.
-    bool ApplyClassSlotForPlayer(AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, bool bClearAllItems);
-    // Core's name (21.40's GetDefaultClassSlot only returns the class) for 11.01 0x187E210, which asks the mutators for
-    // the player's default class and, with its call of SetClassSlotForPlayer stripped, drops it. Its two callers are
-    // intact: AddMinigamePlayer, for a player without a class who joins a game under way, and the respawn (0x188F600),
-    // where the class resets on an elimination.
-    void SetDefaultClassSlotForPlayer(AFortPlayerState* PlayerState, bool bResetCurrentVitals);
-    // Core's: the game's start gives each player without a class their default one, and the end of a round or of the game
-    // takes the classes as ClassResetType says. Nothing in the image reads ClassResetType but the respawn above.
-    void HandleStateChangedForClassSlots(uint8_t NewState);
-    static bool SetClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, float ClassSwitchDelay);
-    // 11.10's arguments (call at 0x20729CB).
-    static bool SetClassSlotForPlayerClearItemsCall(AFortMinigame* This, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, bool bClearAllItems, float ClassSwitchDelay);
-    static void SetDefaultClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState);
     static void HookClassSlotNatives();
     static void HookLapTimeNative();
-    // Core's moment for SetTimeAliveStat: the player's death as the game counts it (PlayerDeathsStatFilter in NotifyStatEvent).
-    void RecordTimeAliveOnDeath(AFortPlayerState* PlayerState);
-    static inline bool bTimeAliveRestored = false;
-    // The Round Settings device's carry-over for one player at PostGameReset (see IsBetweenRounds). False when the round
-    // keeps nothing, and the full reset runs.
-    bool ResetInventoryForNextRound(AFortPlayerControllerAthena* PlayerController);
-    // bReloadAndRestockWeaponsEachRound: every weapon reloaded and its ammo restocked by RestockAmmoAmounts.
-    void ReloadAndRestockWeapons(AFortPlayerControllerAthena* PlayerController);
     static void HookVoiceNatives();
-    static inline bool bVoiceRestored = false;
-    static inline bool bClassSlotsRestored = false;
-    static inline void (*SetupGameRules)(AFortMinigame* This, bool bPreview) = nullptr;
-
-    static inline UFunction* ClearPlayerInventoriesFunction = nullptr;
-    static inline UFunction* HandleStateChangedForWarmupFunction = nullptr;
-    static inline UFunction* HandleVolumeStateChangedForResetFunction = nullptr;
-    static inline UFunction* HandleStateChangedForTransitionFunction = nullptr;
-    // The build's NotifyStatEvent body; its two callers (the exec and UFortMinigameManager::SendStatEventWithTags) call
-    // NotifyStatEventCall instead.
-    static inline void (*NotifyStatEventOG)(AFortMinigame* This, uint8_t Type, UObject* TargetObject, AFortPlayerController* PlayerController, const FGameplayTagContainer& TargetTags,
-        const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count) = nullptr;
-    // The build's AssignPlayersToBuckets and FindOrAddBucket bodies, and the calls of SetMinigameState and
-    // AddMinigamePlayer that come to Core's.
-    static inline void (*AssignPlayersToBucketsOG)(AFortMinigame* This) = nullptr;
-    static inline int32_t (*FindOrAddBucketOG)(AFortMinigame* This, AFortPlayerState* PlayerState) = nullptr;
-    static void AssignPlayersToBucketsCall(AFortMinigame* This);
-    static int32_t FindOrAddBucketCall(AFortMinigame* This, AFortPlayerState* PlayerState);
 public:
     // #879: the HUD options the settings machine's UpdateGameMode writes on its island's minigame (UIExtensionTags,
     // whose OnRep DoRep_UIExtensionTags 0x1727EC0 rebuilds UIExtensions on a client; ScoreboardStats; MinigameMapWidget),
@@ -543,27 +481,8 @@ public:
     DefineUProperty(uint8_t, MinigameMapWidget)
     static void LogHUDSettingsFor(AActor* SettingsMachine);
 
-private:
-    // #879: each counted stat with the counts and the end condition the end-condition check compares them with.
-    void LogCountedStat(AFortPlayerState* PlayerState, UClass* Filter, int32_t BucketIndex);
-    static inline int32_t UnmatchedKillsLogged = 0;
-    static void NotifyStatEventCall(AFortMinigame* This, uint8_t Type, UObject* TargetObject, AFortPlayerController* PlayerController, const FGameplayTagContainer& TargetTags,
-        const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count);
-    // AdvanceState once Transitioning has no player still teleporting (or bForce, the failsafe's).
-    void AdvanceTransitionWhenArrived(bool bForce);
-    void AdvanceTransitionNextTick();
     uint8_t GetSpawnLocationSetting(const AFortPlayerState* PlayerState);
     bool SetTeamForPlayer(AFortPlayerState* PlayerState, uint8_t NewTeam);
-    // Each spectator back among the game's players (RemoveMinigamePlayer, then AddMinigamePlayer, which adds to
-    // PlayerArray once the game is post-game) with a pawn again (the game mode's RestartPlayer). How many came back.
-    int32_t ReturnSpectatorsToGame();
-    // bPendingRestart, the unreflected flag after MinigameStarter (-1 without it). bAutoRestart and bIsRestarting follow
-    // it (21.40's order; 8.20 +0x690..+0x692, 8.30 and 8.40 +0x730..+0x732).
-    static inline ptrdiff_t PendingRestartOffset = -1;
-    // 8.20+: a restart (Restart Game, the scoreboard's Play Again, an auto restart, the next round) starts the game
-    // again from PreGame, which sets bIsRestarting.
-    bool IsRestartPending() const;
-    bool IsRestarting() const;
     // Epic's (11.00 0x188ECA0): the game's volume's UFortLevelSaveComponent::bCuratedHub, which 10.40 has too.
     bool IsCuratedHub() const;
 
@@ -576,11 +495,6 @@ private:
     void PutPlayerIntoStasis(APawn* PlayerPawn);
     void OnClientFinishTeleportingForMinigame(AFortPlayerPawn* InPawn);
     void ClearTeleportForMinigame(AFortPlayerPawn* InPawn);
-    // The player's entry in PlayerArray (as 7.40's own lookups find it, 0x11CE480), or null.
-    FMinigamePlayer* FindMinigamePlayer(const AFortPlayerState* PlayerState);
     // The entry's player state: its own member up to 8.20, from 8.30 the game state's player with its UniquePlayerId.
     AFortPlayerState* PlayerStateOf(const FMinigamePlayer& Entry) const;
-    // RespawnMinigamePlayers' move of one player on 7.40, through the travel screen. False where nothing was sent (the
-    // build or the controller lacks the respawn preparation): the caller moves the pawn at once.
-    bool StartTeleportForMinigameStart(AController* Controller, APawn* Pawn, const FVector& Location, const FRotator& Rotation, bool bRespawningOnGround);
 };

@@ -65,9 +65,9 @@ AFortPlayerControllerAthena* UFortControllerComponent_PerkSystem::GetOwningContr
     return Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(GetOwner()));
 }
 
-UAbilitySystemComponent* UFortControllerComponent_PerkSystem::GetPlayerAbilitySystem() const
+static UAbilitySystemComponent* GetPlayerAbilitySystem(const UFortControllerComponent_PerkSystem* PerkSystem)
 {
-    AFortPlayerControllerAthena* const Controller = GetOwningController();
+    AFortPlayerControllerAthena* const Controller = PerkSystem->GetOwningController();
     AFortPlayerState* const PlayerState = Controller ? Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
     return PlayerState ? static_cast<UAbilitySystemComponent*>(PlayerState->AbilitySystemComponent) : nullptr;
 }
@@ -433,7 +433,7 @@ void UFortControllerComponent_PerkSystem::SetServerTimeToRelease(float InServerT
 
 void UFortControllerComponent_PerkSystem::AddPerksToUnlock(int32_t Count, bool bShowSelectScreen)
 {
-    UAbilitySystemComponent* const AbilitySystem = GetPlayerAbilitySystem();
+    UAbilitySystemComponent* const AbilitySystem = GetPlayerAbilitySystem(this);
     const FPerkMutatorData& Data = MutatorData;
     UClass* const UnlockedEffect = Data.PerkUnlockedGameplayEffectClass;
     int32_t Applied = 0;
@@ -480,7 +480,7 @@ void UFortControllerComponent_PerkSystem::SelectPerk(int32_t ItemIndex)
 
 void UFortControllerComponent_PerkSystem::ConsumePerkUnlock()
 {
-    UAbilitySystemComponent* const AbilitySystem = GetPlayerAbilitySystem();
+    UAbilitySystemComponent* const AbilitySystem = GetPlayerAbilitySystem(this);
     const FPerkMutatorData& Data = MutatorData;
     if (AbilitySystem && Data.PerkUnlockedGameplayEffectClass)
     {
@@ -509,7 +509,7 @@ void UFortControllerComponent_PerkSystem::GrantAbilitiesFromSpyTech()
         Tech.AddUnique(Item);
     }
     // The passives' effects go on first: a weapon tech's grant reads Gunsmith's tag (GE_SpyTech_UpgradedWeapons) when it runs.
-    UAbilitySystemComponent* const AbilitySystem = GetPlayerAbilitySystem();
+    UAbilitySystemComponent* const AbilitySystem = GetPlayerAbilitySystem(this);
     for (UFortSpyTechItemDefinition* Item : Tech)
     {
         UClass* const PerkEffect = Item ? Item->LoadPerkGameplayEffect() : nullptr;
@@ -530,7 +530,7 @@ void UFortControllerComponent_PerkSystem::GrantAbilitiesFromSpyTech()
     UE_LOG(LogFortPerkSystem, Log, TEXT("GrantAbilitiesFromSpyTech: %s has %d tech ability sets"), *Controller->GetName(), Handles.Num());
 }
 
-void UFortControllerComponent_PerkSystem::SetMutatorDataHK(UFortControllerComponent_PerkSystem* This, const FPerkMutatorData* InMutatorData)
+static void SetMutatorDataHK(UFortControllerComponent_PerkSystem* This, const FPerkMutatorData* InMutatorData)
 {
     if (This && InMutatorData)
     {
@@ -538,7 +538,7 @@ void UFortControllerComponent_PerkSystem::SetMutatorDataHK(UFortControllerCompon
     }
 }
 
-void UFortControllerComponent_PerkSystem::RollPerksHK(UFortControllerComponent_PerkSystem* This, bool bReroll)
+static void RollPerksHK(UFortControllerComponent_PerkSystem* This, bool bReroll)
 {
     if (This)
     {
@@ -546,7 +546,7 @@ void UFortControllerComponent_PerkSystem::RollPerksHK(UFortControllerComponent_P
     }
 }
 
-void UFortControllerComponent_PerkSystem::AddRerollsForPerkUnlockHK(UFortControllerComponent_PerkSystem* This)
+static void AddRerollsForPerkUnlockHK(UFortControllerComponent_PerkSystem* This)
 {
     if (This)
     {
@@ -554,7 +554,7 @@ void UFortControllerComponent_PerkSystem::AddRerollsForPerkUnlockHK(UFortControl
     }
 }
 
-void UFortControllerComponent_PerkSystem::SetServerTimeToReleaseHK(UFortControllerComponent_PerkSystem* This, float InServerTimeToRelease)
+static void SetServerTimeToReleaseHK(UFortControllerComponent_PerkSystem* This, float InServerTimeToRelease)
 {
     if (This)
     {
@@ -562,7 +562,7 @@ void UFortControllerComponent_PerkSystem::SetServerTimeToReleaseHK(UFortControll
     }
 }
 
-void UFortControllerComponent_PerkSystem::AddPerksToUnlockHK(UFortControllerComponent_PerkSystem* This, int32_t Count, bool bShowSelectScreen)
+static void AddPerksToUnlockHK(UFortControllerComponent_PerkSystem* This, int32_t Count, bool bShowSelectScreen)
 {
     if (This)
     {
@@ -570,7 +570,7 @@ void UFortControllerComponent_PerkSystem::AddPerksToUnlockHK(UFortControllerComp
     }
 }
 
-void UFortControllerComponent_PerkSystem::SelectPerkHK(UFortControllerComponent_PerkSystem* This, int32_t ItemIndex)
+static void SelectPerkHK(UFortControllerComponent_PerkSystem* This, int32_t ItemIndex)
 {
     if (This)
     {
@@ -578,7 +578,7 @@ void UFortControllerComponent_PerkSystem::SelectPerkHK(UFortControllerComponent_
     }
 }
 
-void UFortControllerComponent_PerkSystem::ConsumePerkUnlockHK(UFortControllerComponent_PerkSystem* This)
+static void ConsumePerkUnlockHK(UFortControllerComponent_PerkSystem* This)
 {
     if (This)
     {
@@ -586,7 +586,7 @@ void UFortControllerComponent_PerkSystem::ConsumePerkUnlockHK(UFortControllerCom
     }
 }
 
-void UFortControllerComponent_PerkSystem::GrantAbilitiesFromSpyTechHK(UFortControllerComponent_PerkSystem* This)
+static void GrantAbilitiesFromSpyTechHK(UFortControllerComponent_PerkSystem* This)
 {
     if (This)
     {

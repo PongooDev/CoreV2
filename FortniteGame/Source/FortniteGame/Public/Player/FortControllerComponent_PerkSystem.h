@@ -141,19 +141,8 @@ public:
     // MutatorData.FactionItemMapping, also put on the player state's ability system as a loose tag. None without it.
     FGameplayTag GetAndCacheFactionTag();
 
-    UAbilitySystemComponent* GetPlayerAbilitySystem() const;
     AFortPlayerControllerAthena* GetOwningController() const;
 
     // The redirects, found from AFortAthenaMutator_PerkSystemMutator's own code (12.00+ only).
     static void HookCallSites();
-
-private:
-    static void SetMutatorDataHK(UFortControllerComponent_PerkSystem* This, const FPerkMutatorData* InMutatorData);
-    static void RollPerksHK(UFortControllerComponent_PerkSystem* This, bool bReroll);
-    static void AddRerollsForPerkUnlockHK(UFortControllerComponent_PerkSystem* This);
-    static void SetServerTimeToReleaseHK(UFortControllerComponent_PerkSystem* This, float InServerTimeToRelease);
-    static void AddPerksToUnlockHK(UFortControllerComponent_PerkSystem* This, int32_t Count, bool bShowSelectScreen);
-    static void SelectPerkHK(UFortControllerComponent_PerkSystem* This, int32_t ItemIndex);
-    static void ConsumePerkUnlockHK(UFortControllerComponent_PerkSystem* This);
-    static void GrantAbilitiesFromSpyTechHK(UFortControllerComponent_PerkSystem* This);
 };

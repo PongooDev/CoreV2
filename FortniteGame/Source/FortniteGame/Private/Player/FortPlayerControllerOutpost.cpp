@@ -6,6 +6,7 @@
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortGameModeOutpost.h"
+#include "FortOutpostFunctionLibrary.h"
 #include "Hooks.h"
 #include "Items/FortInventory.h"
 #include "Items/FortItemDefinition.h"
@@ -25,120 +26,6 @@ DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerController, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerController)
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
-
-namespace
-{
-    class EOutpostBuildings
-    {
-        DefineUnrealEnum(EOutpostBuildings, FortniteGame)
-        DefineUEnumValue(StormShield)
-        DefineUEnumValue(CraftingTable)
-        DefineUEnumValue(Fabricator)
-        DefineUEnumValue(HarvestingOptimizer)
-        DefineUEnumValue(StorageVault)
-        DefineUEnumValue(POST)
-    };
-
-    class UFortOutpostFunctionLibrary : public UObject
-    {
-        DefineUnrealClass(UFortOutpostFunctionLibrary, FortniteGame)
-        DefineUFunction(GetStorageVaultCapacity)
-        DefineUFunction(GetStorageVaultNumItems)
-        DefineUFunction(FabricatorCanDisintegrateItem)
-        DefineUFunction(GetGooRequiredToFabricateItem)
-        DefineUFunction(GetFabricatorStoredGooAmount)
-        DefineUFunction(GetFabricatorRecipes)
-        DefineUFunction(GetOutpostBuildingItemDefinition)
-
-    public:
-        // 2.4.2 dropped the storage vault's and the fabricator's Blueprint functions from this library (#223). The storage
-        // vault ones are restored as 2.4 has them: the capacity is the account's StorageInventorySizeBonus (0x7E7BD0), the
-        // item count the outpost inventory's (0x7E7D80).
-        static int32_t GetStorageVaultCapacity(AFortPlayerControllerOutpost* Player)
-        {
-            if (FindStaticFunction_GetStorageVaultCapacity())
-            {
-                Reflection::FParams Params(StaticFunction_GetStorageVaultCapacity());
-                Params.Set(L"Player", Player);
-                return Params.Call(StaticClass()->GetDefaultObject()) ? Params.Take<int32_t>(L"ReturnValue") : 0;
-            }
-
-            UFortRegisteredPlayerInfo* PlayerInfo = Player ? static_cast<UFortRegisteredPlayerInfo*>(Player->MyPlayerInfo) : nullptr;
-            UAbilitySystemComponent* AbilitySystemComponent = PlayerInfo ? PlayerInfo->GetAbilitySystemComponent() : nullptr;
-            UFortHomebaseSet* HomebaseSet = AbilitySystemComponent ? const_cast<UFortHomebaseSet*>(AbilitySystemComponent->GetSet<UFortHomebaseSet>()) : nullptr;
-            if (!HomebaseSet)
-            {
-                return 0;
-            }
-            FFortGameplayAttributeData& StorageInventorySizeBonus = HomebaseSet->StorageInventorySizeBonus;
-            return static_cast<int32_t>(StorageInventorySizeBonus.GetCurrentValue());
-        }
-
-        static int32_t GetStorageVaultNumItems(AFortPlayerControllerOutpost* Player)
-        {
-            if (FindStaticFunction_GetStorageVaultNumItems())
-            {
-                Reflection::FParams Params(StaticFunction_GetStorageVaultNumItems());
-                Params.Set(L"Player", Player);
-                return Params.Call(StaticClass()->GetDefaultObject()) ? Params.Take<int32_t>(L"ReturnValue") : -1;
-            }
-
-            AFortInventory* OutpostInventory = Player ? Player->OutpostInventory : nullptr;
-            if (!OutpostInventory)
-            {
-                return -1;
-            }
-            FFortItemList& ItemList = OutpostInventory->Inventory;
-            TArray<UFortWorldItem*>& ItemInstances = ItemList.ItemInstances;
-            return ItemInstances.Num();
-        }
-
-        // The fabricator left the game with them; its RPCs then do nothing.
-        static bool HasFabricator()
-        {
-            return FindStaticFunction_FabricatorCanDisintegrateItem() && FindStaticFunction_GetGooRequiredToFabricateItem() && FindStaticFunction_GetFabricatorStoredGooAmount() && FindStaticFunction_GetFabricatorRecipes();
-        }
-
-        static int32_t FabricatorCanDisintegrateItem(AFortPlayerControllerOutpost* FortPC, UFortWorldItem* Item, int32_t Count)
-        {
-            Reflection::FParams Params(StaticFunction_FabricatorCanDisintegrateItem());
-            Params.Set(L"FortPC", FortPC);
-            Params.Set(L"Item", Item);
-            Params.Set(L"Count", Count);
-            return Params.Call(StaticClass()->GetDefaultObject()) ? Params.Take<int32_t>(L"ReturnValue") : 0;
-        }
-
-        static int32_t GetGooRequiredToFabricateItem(const UFortWorldItem* Item)
-        {
-            Reflection::FParams Params(StaticFunction_GetGooRequiredToFabricateItem());
-            Params.Set(L"Item", Item);
-            return Params.Call(StaticClass()->GetDefaultObject()) ? Params.Take<int32_t>(L"ReturnValue") : 0;
-        }
-
-        static int32_t GetFabricatorStoredGooAmount(AFortPlayerControllerOutpost* FortPC)
-        {
-            Reflection::FParams Params(StaticFunction_GetFabricatorStoredGooAmount());
-            Params.Set(L"FortPC", FortPC);
-            return Params.Call(StaticClass()->GetDefaultObject()) ? Params.Take<int32_t>(L"ReturnValue") : 0;
-        }
-
-        static TArray<UFortItem*> GetFabricatorRecipes(AFortPlayerControllerOutpost* FortPC)
-        {
-            Reflection::FParams Params(StaticFunction_GetFabricatorRecipes(), true);
-            Params.Set(L"FortPC", FortPC);
-            Params.Set(L"InventoryFilter", EFortInventoryFilter::GetMax_None());
-            return Params.Call(StaticClass()->GetDefaultObject()) ? Params.Take<TArray<UFortItem*>>(L"ReturnValue") : TArray<UFortItem*>();
-        }
-
-        static UObject* GetOutpostBuildingItemDefinition(UObject* WorldContextObject, EOutpostBuildings Building)
-        {
-            Reflection::FParams Params(StaticFunction_GetOutpostBuildingItemDefinition());
-            Params.Set(L"WorldContextObject", WorldContextObject);
-            Params.Set(L"Building", Building);
-            return Params.Call(StaticClass()->GetDefaultObject()) ? Params.Take<UObject*>(L"ReturnValue") : nullptr;
-        }
-    };
-}
 
 static FString McpItemId(const FGuid& Guid)
 {

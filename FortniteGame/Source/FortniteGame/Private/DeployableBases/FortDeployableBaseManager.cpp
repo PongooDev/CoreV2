@@ -13,7 +13,7 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 
-// The byte patterns and Finder's results (std::vector) and the std::find/any_of scans over them are Finder code, kept by rule.
+// The byte patterns, Finder's results (std::vector) and the std::any_of scan over them are Finder code, kept by rule.
 #include <algorithm>
 #include <initializer_list>
 #include <vector>
@@ -278,24 +278,21 @@ static bool ResolveWorldInitializationNatives(void* GameModeFinish)
         Natives = {};
         return false;
     }
-    std::vector<uintptr_t> Targets;
+    TArray<uintptr_t> Targets;
     for (const auto& [Site, Target] : BroadcastSite ? Finder::DirectCalls(BroadcastSite, End) : std::vector<std::pair<uintptr_t, uintptr_t>>())
     {
-        if (std::find(Targets.begin(), Targets.end(), Target) == Targets.end())
-        {
-            Targets.push_back(Target);
-        }
+        Targets.AddUnique(Target);
     }
     // Targets[0] is the broadcast; the pending players' loop calls the other three in this order.
-    const uintptr_t Kick = Targets.size() >= 4 ? Targets[3] : 0;
+    const uintptr_t Kick = Targets.Num() >= 4 ? Targets[3] : 0;
     const uintptr_t KickEnd = Kick ? Finder::FunctionEnd(Kick) : 0;
     const std::vector<uintptr_t> KickNames = Kick ? Finder::StringRefs(L"KickPendingPlayerError") : std::vector<uintptr_t>();
     const bool bKickNamed = std::any_of(KickNames.begin(), KickNames.end(), [Kick, KickEnd](uintptr_t Reference) { return Reference >= Kick && Reference < KickEnd; });
     const UProperty* Delegate = FindProperty(AFortDeployableBaseManager::StaticClass()->GetDefaultObject(false), L"OnDeployableBasePlotsSpawned", CASTCLASS_UMulticastDelegateProperty);
     if (!Delegate || Natives.PlotsSpawnedOffset != static_cast<uint32_t>(Delegate->GetOffset_ForInternal()) || !bKickNamed)
     {
-        UE_LOG(LogDeployableBase, Error, TEXT("Finder: AFortDeployableBaseManager world initialization natives not decoded (+0x%llX, delegate +0x%X, %llu callee(s), kick named %s)"), Begin - Finder::ImageBase(),
-            Natives.PlotsSpawnedOffset, Targets.size(), bKickNamed ? TEXT("true") : TEXT("false"));
+        UE_LOG(LogDeployableBase, Error, TEXT("Finder: AFortDeployableBaseManager world initialization natives not decoded (+0x%llX, delegate +0x%X, %d callee(s), kick named %s)"), Begin - Finder::ImageBase(),
+            Natives.PlotsSpawnedOffset, Targets.Num(), bKickNamed ? TEXT("true") : TEXT("false"));
         Natives = {};
         return false;
     }

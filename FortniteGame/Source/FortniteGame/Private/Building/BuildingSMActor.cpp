@@ -35,7 +35,6 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
 
-#include <algorithm>
 #include <vector>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
@@ -469,7 +468,7 @@ void ABuildingSMActor::HookVTables()
     // 1.2: every building's PostUpdate is the logging stub, or an override that calls it (foundations).
     const int32_t Index = Natives::ABuildingSMActor_PostUpdateIndex;
     const uintptr_t Stripped = Natives::ABuildingSMActor_PostUpdate;
-    std::vector<uintptr_t> Overrides;
+    TArray<uintptr_t> Overrides;
     for (TObjectIterator<UClass> It; It; ++It)
     {
         UClass* Class = *It;
@@ -488,9 +487,9 @@ void ABuildingSMActor::HookVTables()
         {
             Hooks::SwapVTable(L"ABuildingSMActor::PostUpdate", VTable, Index, reinterpret_cast<void*>(&PostUpdateHK));
         }
-        else if (Entry != reinterpret_cast<uintptr_t>(&PostUpdateHK) && std::find(Overrides.begin(), Overrides.end(), Entry) == Overrides.end())
+        else if (Entry != reinterpret_cast<uintptr_t>(&PostUpdateHK))
         {
-            Overrides.push_back(Entry);
+            Overrides.AddUnique(Entry);
         }
     }
     for (const uintptr_t Override : Overrides)

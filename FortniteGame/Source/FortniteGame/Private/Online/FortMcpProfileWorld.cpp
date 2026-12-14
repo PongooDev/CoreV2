@@ -39,7 +39,7 @@ void* UFortMcpProfileWorld::BindToPlayerController(AFortPlayerController* Player
 
     FFortWorldPlayerLoadout& Loadout = CachedPlayerLoadout;
     const FString& Id = ProfileId;
-    if (Loadout.bPlayerIsNew && Id.ToStdString().rfind(L"theater", 0) == 0)
+    if (Loadout.bPlayerIsNew && Id.StartsWith(L"theater", ESearchCase::CaseSensitive))
     {
         UWorld* World = PlayerController ? PlayerController->GetWorld() : nullptr;
         AFortGameStateZone* GameState = World ? Cast<AFortGameStateZone>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;

@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "FortVisibilityComponent.h"
+#include "Containers/Set.h"
 #include "Finder.h"
 #include "FortVisibilityManager.h"
 #include "Hooks.h"
@@ -7,7 +8,6 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
 
-#include <set>
 #include <vector>
 #include "Logging/LogMacros.h"
 
@@ -64,7 +64,7 @@ void UFortVisibilityComponent::HookVTables()
     void** const ComponentVTable = ComponentDefault ? *reinterpret_cast<void***>(ComponentDefault) : nullptr;
     void** const VisibilityVTable = VisibilityDefault ? *reinterpret_cast<void***>(VisibilityDefault) : nullptr;
 
-    std::vector<int32_t> SuperOnlySlots;
+    TArray<int32_t> SuperOnlySlots;
     for (int32_t Index = 0; ComponentVTable && VisibilityVTable && Index < 0x400; ++Index)
     {
         const uintptr_t Entry = reinterpret_cast<uintptr_t>(VisibilityVTable[Index]);
@@ -75,13 +75,13 @@ void UFortVisibilityComponent::HookVTables()
         }
         if (Entry != Base && *reinterpret_cast<const uint8_t*>(Entry) == 0xE9 && Finder::RelativeTarget(Entry, 1, 5) == Base)
         {
-            SuperOnlySlots.push_back(Index);
+            SuperOnlySlots.Add(Index);
         }
     }
 
-    if (SuperOnlySlots.size() != 2)
+    if (SuperOnlySlots.Num() != 2)
     {
-        UE_LOG(LogFortPlayerVisibility, Error, TEXT("Finder: UFortVisibilityComponent BeginPlay/EndPlay slots not found (%llu candidates)"), SuperOnlySlots.size());
+        UE_LOG(LogFortPlayerVisibility, Error, TEXT("Finder: UFortVisibilityComponent BeginPlay/EndPlay slots not found (%d candidates)"), SuperOnlySlots.Num());
         return;
     }
 
@@ -101,7 +101,7 @@ void UFortVisibilityComponent::HookVTables()
         void* const Stripped = VisibilityVTable[Restore.Index];
         *Restore.Original = Stripped;
 
-        std::set<uintptr_t> Overrides;
+        TSet<uintptr_t> Overrides;
         for (TObjectIterator<UClass> It; It; ++It)
         {
             UClass* Class = *It;
@@ -117,7 +117,7 @@ void UFortVisibilityComponent::HookVTables()
             }
             else if (VTable[Restore.Index] != Restore.Implementation)
             {
-                Overrides.insert(reinterpret_cast<uintptr_t>(VTable[Restore.Index]));
+                Overrides.Add(reinterpret_cast<uintptr_t>(VTable[Restore.Index]));
             }
         }
 

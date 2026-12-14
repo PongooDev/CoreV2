@@ -388,7 +388,7 @@ void AFortAIPawn::GiveAmmo(int32_t AmmoQuantity)
     if (!bLogged)
     {
         bLogged = true;
-        UE_LOG(LogFortAI, Log, TEXT("AFortAIPawn::GiveAmmo: %s's %s loads %d of %d (magazine %d of %d; its item %s in %s)"), *GetName(), *WeaponDefinition->GetName(), std::max(Added, 0),
+        UE_LOG(LogFortAI, Log, TEXT("AFortAIPawn::GiveAmmo: %s's %s loads %d of %d (magazine %d of %d; its item %s in %s)"), *GetName(), *WeaponDefinition->GetName(), FMath::Max(Added, 0),
             AmmoQuantity, static_cast<int32_t>(Weapon->AmmoCount), BulletsPerClip, Inventory && Inventory->FindWorldItem(static_cast<FGuid>(Weapon->ItemEntryGuid)) ? L"is" : L"isn't",
             Inventory ? *Inventory->GetName() : TEXT("no inventory"));
     }

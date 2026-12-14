@@ -229,7 +229,7 @@ void FCoreGalileoMeshRoot::SetUp(AFortGameModeAthena* GameMode, const FGameplayT
     for (UField* Field = Script ? static_cast<UField*>(Script->GetClass()->Children) : nullptr; Field && !MeshReady; Field = Field->Next)
     {
         UFunction* Function = Field->GetClass()->HasAnyCastFlag(CASTCLASS_UFunction) ? reinterpret_cast<UFunction*>(Field) : nullptr;
-        if (Function && Field->GetName().ToStdString().starts_with(L"OnReady_") && Function->FindPropertyByName(FName(L"NodeType", FNAME_Find)))
+        if (Function && Field->GetName().StartsWith(L"OnReady_", ESearchCase::CaseSensitive) && Function->FindPropertyByName(FName(L"NodeType", FNAME_Find)))
         {
             MeshReady = Function;
         }

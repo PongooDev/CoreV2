@@ -2088,8 +2088,8 @@ void AFortPlayerControllerAthena::ServerCreativeSetFlightSprint_Implementation(b
 // normal). Only the sender's own pawn counts: each client also predicts hits by other players' pawns, whose own clients
 // send those. ClientPing and ClientBallState are not used: nothing in the build shows how the server rewound with them,
 // and SendClientPhysicsBallStateToServer (slot 0x41C, also empty) is left out for the same reason.
-void AFortPlayerControllerAthena::SendPhysicsBallHitToServer_Implementation(APhysicsObject* PhysicsObject, float ClientPing, APawn* HittingPawn, const FVector& VelocityOfHitter,
-    const FVector& HitNormal, const FTimeStampedPhysicsPawnState& ClientBallState)
+void AFortPlayerControllerAthena::SendPhysicsBallHitToServer_Implementation(APhysicsObject* PhysicsObject, const float ClientPing, APawn* HittingPawn, const FVector VelocityOfHitter,
+    const FVector HitNormal, const FTimeStampedPhysicsPawnState& ClientBallState)
 {
 #if WITH_SERVER_CODE
     if (PhysicsObject && PhysicsObject->IsA(APhysicsObject::StaticClass()) && !PhysicsObject->IsPendingKill() && HittingPawn && HittingPawn == GetPawn())

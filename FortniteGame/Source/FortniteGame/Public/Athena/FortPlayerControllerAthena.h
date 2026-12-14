@@ -615,7 +615,9 @@ public:
     // the hit here. The server's own hit handler (0x11D75D0) only queues a player-controlled pawn's hit for this RPC.
     // Its _Implementation is the shared empty function (9.21 slot 0x41E; _Validate 0x1138570 is the game's).
     DefineUFunction(SendPhysicsBallHitToServer)
-    void SendPhysicsBallHitToServer_Implementation(APhysicsObject* PhysicsObject, float ClientPing, APawn* HittingPawn, const FVector& VelocityOfHitter, const FVector& HitNormal,
+    // 21.40's signature but for the physics object (the builds' APhysicsObject, 21.40's AFortPhysicsPawnObject) and
+    // ClientBallState, which Core only forward-declares and so takes by reference.
+    void SendPhysicsBallHitToServer_Implementation(APhysicsObject* PhysicsObject, const float ClientPing, APawn* HittingPawn, const FVector VelocityOfHitter, const FVector HitNormal,
         const FTimeStampedPhysicsPawnState& ClientBallState);
 
     // 7.10's (CL-4667333) island tools (PongooDev/CoreV2#488; FortPlayerControllerAthenaCreativeIslands.cpp): Publish

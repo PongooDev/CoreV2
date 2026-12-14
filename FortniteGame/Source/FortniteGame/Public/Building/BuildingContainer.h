@@ -86,7 +86,9 @@ public:
     // 0xA3E4F0): unless it is already searched, its SpawnLoot (the game's, or Core's where the build strips it). For a
     // searcher without a player controller (Battle Royale's player bots, #233). True when loot came out.
     bool ServerOnAttemptInteract(AFortPawn* InteractingPawn);
-    bool IsAlreadySearched(AFortPawn* Looter);
+    // 21.40's signature (slot 504): no searcher. The builds' callers pass none either (3.5.1's interaction 0xA70F30 and
+    // OnDamageServer 0xA5DA10 leave rdx as it was; 12.21's body reads only the world and its own members).
+    bool IsAlreadySearched();
     // 21.40's ABuildingContainer::GetSearchTime (virtual; 11.30 0x1734600): SearchSpeed's row at 0, 0 without one.
     float GetSearchTime();
     static bool HasSearchSpeed() { return Member_SearchSpeed.IsAvailable(); }

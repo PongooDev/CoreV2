@@ -1241,8 +1241,10 @@ static void UnbindDisguise(FDisguise& Disguise)
     UnbindActorEnds(Disguise.CheatManager.Get(), DisguiseActorDestroyed, DisguisePawnDied, DisguiseWeaponEquipped, Disguise.BoundActors);
 }
 
-// The fallback, where the build's delegates (or Core's natives for them) aren't there: every frame, each disguise is
-// checked and followed.
+// The fallback, where CanBindDisguises fails: the game's notices for a disguise's end are AActor::OnDestroyed,
+// AFortPawn::OnDied and AFortPawn::OnWeaponEquippedDelegate, and a build without one of them (or where Core's natives
+// for them couldn't be added to the cheat manager) has nothing to call. Then every frame each disguise is checked and
+// followed.
 static void WatchDisguises()
 {
     for (int32_t Index = 0; Index < Disguises.Num();)
@@ -2802,8 +2804,10 @@ static void UnbindPossession(FPossession& Possession)
     UnbindActorEnds(Possession.CheatManager.Get(), PossessionActorDestroyed, PossessionPawnDied, nullptr, Possession.BoundActors);
 }
 
-// The fallback, where the build's delegates (or Core's natives for them) aren't there: every frame, each possession is
-// checked, and its owner's view every PossessionViewCheckMs.
+// The fallback, where CanBindPossessions fails: the game's notices for a possession's end are AActor::OnDestroyed and
+// AFortPawn::OnDied, and a build without one of them (or where Core's natives for them couldn't be added to the cheat
+// manager) has nothing to call. Then every frame each possession is checked, and its owner's view every
+// PossessionViewCheckMs.
 static void WatchPossessions()
 {
     const ULONGLONG Now = GetTickCount64();

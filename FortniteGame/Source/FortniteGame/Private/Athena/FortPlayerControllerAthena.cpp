@@ -8,6 +8,8 @@
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
+#include "Athena/FortPlayerControllerAthenaXPComponent.h"
+#include "Quests/FortQuestManager.h"
 #include "Athena/Tutorial/FortAthenaTutorialBase.h"
 #include "Containers/Map.h"
 #include "Engine/World.h"
@@ -712,6 +714,13 @@ void AFortPlayerControllerAthena::PawnPendingDestroyRemovalCall(AFortGameModeAth
     UE_LOG(LogFortPlayerController, Log, TEXT("PawnPendingDestroy: %s's pawn is destroyed without dying, the player is out of the match"), *PlayerController->GetName());
     // 9.00's own arguments (CL-6337466 0x1089E43): nobody's kill, FallDamage, and the win check runs.
     Natives::AFortGameModeAthena_RemoveFromAlivePlayers(GameMode, PlayerController, nullptr, nullptr, nullptr, EDeathCause::GetFallDamage(), false);
+    // The player is out of the match: the quest progress it held goes out (UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress).
+    if (UFortPlayerControllerAthenaXPComponent* MatchXPComponent = UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress()
+        ? static_cast<UFortPlayerControllerAthenaXPComponent*>(PlayerController->XPComponent) : nullptr)
+    {
+        UFortRegisteredPlayerInfo* PlayerInfo = static_cast<UFortRegisteredPlayerInfo*>(PlayerController->MyPlayerInfo);
+        MatchXPComponent->SendEndOfMatchQuests(PlayerInfo ? PlayerInfo->GetAthenaQuestManager() : nullptr);
+    }
 #endif
 }
 

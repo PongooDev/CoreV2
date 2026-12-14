@@ -26,6 +26,7 @@
 #include "Pawns/FortPawn.h"
 #include "Player/FortPlayerControllerZone.h"
 #include "Quests/FortQuestManager.h"
+#include "Athena/FortPlayerControllerAthenaXPComponent.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "TimerManager.h"
@@ -1067,6 +1068,13 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
         BotManager->OnPlayerRemoved(AthenaStateOf(Instigator), FinisherPawn, FinishingWeaponData, DeathCause);
     }
     UE_LOG(LogFortDeath, Log, TEXT("OnPawnDied: %s is out (place %d, %d players and %d teams left)"), *GetName(), static_cast<int32_t>(AthenaState->Place), static_cast<int32_t>(GameState->PlayersLeft), static_cast<int32_t>(GameState->TeamsLeft));
+    // The player is out of the match: the quest progress it held goes out (UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress).
+    if (UFortPlayerControllerAthenaXPComponent* MatchXPComponent = UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress()
+        ? static_cast<UFortPlayerControllerAthenaXPComponent*>(XPComponent) : nullptr)
+    {
+        UFortRegisteredPlayerInfo* PlayerInfo = static_cast<UFortRegisteredPlayerInfo*>(MyPlayerInfo);
+        MatchXPComponent->SendEndOfMatchQuests(PlayerInfo ? PlayerInfo->GetAthenaQuestManager() : nullptr);
+    }
     // The team is out: the game mode queues it for removal from the server (AFortGameModeAthena::QueueTeamForServerRemoval,
     // 6.10 on). No build shows its caller (the call went with the server-only function). Core's: the moment a team is out
     // in the game's code is RemoveFromAlivePlayers taking its last player off the team's alive count (7.20 0xD14D3A,

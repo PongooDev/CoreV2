@@ -1152,14 +1152,16 @@ namespace
     // The bAthenaUpdateObjectiveOncePerMatch quests (5.40) a quest manager moved in the current match, by definition
     // name, the match being its world's game mode (a server reloads its map for the next match, and a player who plays
     // it again may keep the quest manager). ObjectiveCompletions: every objective the match moved and by how much, for
-    // the end-of-match ClientQuestsUpdated (Core saves the progress during the match, so PendingChanges no longer holds
-    // the whole match at its end).
+    // the end-of-match ClientQuestsUpdated (PendingChanges leaves out what a build's client doesn't wait for, saved
+    // during the match, and the stats held back from it). bQuestsReported: that ClientQuestsUpdated went out, the
+    // progress is no longer held (UFortPlayerControllerAthenaXPComponent::SendEndOfMatchQuests).
     struct FQuestsUpdatedThisMatch
     {
         FWeakObjectPtr QuestManager;
         FWeakObjectPtr GameMode;
         TArray<FName> QuestNames;
         FStatCounts ObjectiveCompletions;
+        bool bQuestsReported = false;
     };
 }
 
@@ -1185,6 +1187,7 @@ static FQuestsUpdatedThisMatch& MatchQuestUpdatesOf(UFortQuestManager* QuestMana
                 Entry.GameMode = WeakGameMode;
                 Entry.QuestNames.Reset();
                 Entry.ObjectiveCompletions.Reset();
+                Entry.bQuestsReported = false;
             }
             return Entry;
         }
@@ -3246,12 +3249,40 @@ void UFortPlayerControllerAthenaXPComponent::SendEndOfMatchMedalsAndQuests(UFort
         Medals.Empty();
     }
 
-    UObject* GameMode = QuestManager && GetOuter() ? reinterpret_cast<UObject*>(AFortGameModeAthena::GetCurrent(GetOuter())) : nullptr;
-    if (GameMode && FindStaticFunction_ClientQuestsUpdated() && FFortQuestObjectiveCompletion::StaticStruct())
+    SendEndOfMatchQuests(QuestManager);
+#endif
+}
+
+// 12.30's end-of-match quest list (UEndOfMatchQuestUpdateWidget::QuestUpdated 0x...23039E90, for each quest
+// ClientQuestsUpdated put in QuestsUpdated) shows a quest only when its objectives' AchievedCount (+0x98) adds up to
+// more than their LastKnownMCPCount (+0xA4). In the match the client moves AchievedCount alone, from UpdatedObjectiveStats
+// (OnRep 0x...20882A80 -> 0x...2092EB60(qm, 0, 0)); every refresh of its athena profile sets both (0x...209328F0 ->
+// 0x...2092EB60(qm, 1, 1) -> 0x...20901100), and it refreshes whenever the server's copy changes in the match (the XP
+// component's InMatchProfileVer, OnRep 0x...1FF487A0 queries the profile). So the player's progress is held while
+// they're in the match, as Epic's server held it to the match's end: saved every few seconds, the list came up empty
+// (#1128). It goes out as the player's match ends, right after ClientQuestsUpdated: the client has the list before its
+// refresh, which waits for MCP's answer and InMatchProfileVer's replication and then its own query (the widget reads
+// QuestsUpdated as it's built and as the RPC broadcasts). Not delayed: the client of a player who is out may leave
+// within seconds, taking the quest manager with it (#274).
+bool UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress()
+{
+    return IsAvailable() && FindStaticFunction_ClientQuestsUpdated() && FFortQuestObjectiveCompletion::StaticStruct();
+}
+
+void UFortPlayerControllerAthenaXPComponent::SendEndOfMatchQuests(UFortQuestManager* QuestManager)
+{
+#if WITH_SERVER_CODE
+    AFortGameModeAthena* GameMode = QuestManager && GetOuter() ? AFortGameModeAthena::GetCurrent(GetOuter()) : nullptr;
+    if (!GameMode || !HoldsMatchQuestProgress())
     {
-        const FStatCounts& Completions = MatchQuestUpdatesOf(QuestManager, GameMode).ObjectiveCompletions;
+        return;
+    }
+    FQuestsUpdatedThisMatch& Match = MatchQuestUpdatesOf(QuestManager, reinterpret_cast<UObject*>(GameMode));
+    if (!Match.bQuestsReported)
+    {
+        Match.bQuestsReported = true;
         TStructArray<FFortQuestObjectiveCompletion> PendingQuestChanges;
-        for (const TPair<FString, int32_t>& Completion : Completions)
+        for (const TPair<FString, int32_t>& Completion : Match.ObjectiveCompletions)
         {
             FFortQuestObjectiveCompletion& Change = PendingQuestChanges.AddDefaulted();
             Change.StatName = Completion.Key;
@@ -3261,9 +3292,10 @@ void UFortPlayerControllerAthenaXPComponent::SendEndOfMatchMedalsAndQuests(UFort
         {
             ClientQuestsUpdated(PendingQuestChanges);
         }
-        UE_LOG(LogFortQuest, Log, TEXT("XP events: %s moved %d objective(s) this match (ClientQuestsUpdated)"), GetOuter() ? *GetOuter()->GetName() : L"", PendingQuestChanges.Num());
+        UE_LOG(LogFortQuest, Log, TEXT("XP events: %s moved %d objective(s) this match (ClientQuestsUpdated), its progress is saved"), GetOuter() ? *GetOuter()->GetName() : L"", PendingQuestChanges.Num());
         PendingQuestChanges.Empty();
     }
+    SaveProgress(QuestManager);
 #endif
 }
 
@@ -3867,6 +3899,18 @@ static void SendStatEventWithTagsHK(UFortQuestManager* This, const void* CustomS
     for (int32_t Index = 0; Index < Alive.Num() && !bInMatch; ++Index)
     {
         bInMatch = Alive[Index] == PlayerController;
+    }
+    // 11.00+: held while the player is in the match, then saved after the end-of-match ClientQuestsUpdated
+    // (UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress).
+    UFortPlayerControllerAthenaXPComponent* XPComponent = PlayerController && UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress()
+        ? static_cast<UFortPlayerControllerAthenaXPComponent*>(const_cast<AFortPlayerControllerAthena*>(PlayerController)->XPComponent) : nullptr;
+    if (XPComponent && !MatchQuestUpdatesOf(This, reinterpret_cast<UObject*>(GameMode)).bQuestsReported)
+    {
+        if (!bInMatch || bPawnDamageDone)
+        {
+            XPComponent->SendEndOfMatchQuests(This);
+        }
+        return;
     }
     if (bFlush || bLastEventFlushed || !bInMatch || bPawnDamageDone)
     {

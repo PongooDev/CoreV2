@@ -128,6 +128,11 @@ public:
 
     // Server, as the player's match ends: the match's medals and quest progress for the end-of-match screen.
     void SendEndOfMatchMedalsAndQuests(UFortQuestManager* QuestManager);
+    // Server, as the player's match ends (out of it, gone, or its report answered): ClientQuestsUpdated, once a match,
+    // then the progress held in the match is saved (FortQuestManager.cpp, #1128).
+    void SendEndOfMatchQuests(UFortQuestManager* QuestManager);
+    // The build's client shows the match's quest progress at its end, so a player's progress waits for it.
+    static bool HoldsMatchQuestProgress();
     void ClientMedalsRecived(const TStructArray<FAthenaAccolades>& Medals);
     void ClientQuestsUpdated(const TStructArray<FFortQuestObjectiveCompletion>& PendingQuestChanges);
 

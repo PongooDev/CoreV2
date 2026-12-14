@@ -83,6 +83,13 @@ static bool IsWarmup(AActor* Actor)
     const AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     return GameState && GameState->GamePhase <= EAthenaGamePhase::GetWarmup();
 }
+
+// A building piece (BuildingItemData_Wall and the rest): the bot holds it only for the build task's UseBuildingTool, so
+// it takes no weapon slot and stays through the warmup's reset, as a player's.
+static bool IsBuildingPiece(const UFortItemDefinition* Definition)
+{
+    return Definition && static_cast<uint8_t>(Definition->ItemType) == static_cast<uint8_t>(EFortItemType::GetBuildingPiece());
+}
 #endif
 
 void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryItems* InStartupInventory)
@@ -119,6 +126,26 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
             PickaxeWeapon = Cast<UFortWeaponItemDefinition>(static_cast<UFortItemDefinition*>(Item));
         }
         ItemsToGive.Add(Item);
+    }
+    // The building pieces (#1135): the build task's UseBuildingTool (12.30 CL-12624643 0x15FBEB0, after
+    // TryBuildConstruction) equips the first BuildingPiece item the bot holds (FindItemInstancesWithType) for the
+    // building skill set's ForceEquipBuildToolDuration, then ReleaseBuildTool gives the weapon back; with none it does
+    // nothing, so the bot built with its gun in hand. No bot data lists them (BP_PhoebePlayerController's
+    // StartupInventory is the pickaxe and three guns) and this body is stripped. Best guess at Epic's source: the game
+    // mode's StartingItems, a player's building pieces, given here with the rest.
+    UWorld* const InventoryWorld = GetWorld();
+    const AFortGameModeZone* const GameMode = InventoryWorld ? Cast<AFortGameModeZone>(reinterpret_cast<UObject*>(InventoryWorld->GetAuthGameMode())) : nullptr;
+    if (GameMode && AFortGameModeZone::StartingItemsOffset() >= 0)
+    {
+        const TStructArray<FItemAndCount>& StartingItems = GameMode->StartingItems;
+        for (int32_t Index = 0; Index < StartingItems.Num(); ++Index)
+        {
+            UFortWorldItemDefinition* const Item = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(StartingItems[Index].Item));
+            if (IsBuildingPiece(Item) && !ItemsToGive.Contains(Item))
+            {
+                ItemsToGive.Add(Item);
+            }
+        }
     }
 
     FGuid PickaxeGuid;
@@ -1108,11 +1135,11 @@ static uint8_t ItemTypeOf(const UFortItemDefinition* Definition)
 }
 
 // What goes in a slot: weapons, the consumables among them (11.00's are weapon definitions), the pickaxe and the
-// gadgets that equip a weapon.
+// gadgets that equip a weapon; not the building pieces, which are weapon definitions too.
 static bool TakesSlot(const UFortItemDefinition* Definition)
 {
     UClass* const WeaponClass = UFortWeaponItemDefinition::StaticClass();
-    return Definition && WeaponClass && (reinterpret_cast<const UObject*>(Definition)->IsA(WeaponClass) || GadgetWeaponOf(Definition));
+    return Definition && WeaponClass && !IsBuildingPiece(Definition) && (reinterpret_cast<const UObject*>(Definition)->IsA(WeaponClass) || GadgetWeaponOf(Definition));
 }
 
 static void TossAtFeet(AFortPawn* Pawn, const FFortItemEntry& Entry)
@@ -1303,7 +1330,7 @@ int32_t AFortAthenaAIBotController::ResetToStartingItems()
         {
             Pickaxe = Pickaxe ? Pickaxe : Item;
         }
-        else if (Item && !(StartupItems && static_cast<TArray<UFortItemDefinition*>&>(StartupItems->Items).Contains(Definition)))
+        else if (Item && !IsBuildingPiece(Definition) && !(StartupItems && static_cast<TArray<UFortItemDefinition*>&>(StartupItems->Items).Contains(Definition)))
         {
             WarmupItems.Add(Item);
         }

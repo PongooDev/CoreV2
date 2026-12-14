@@ -171,6 +171,27 @@ static void HonourTimerResolution()
     }
 }
 
+// The builds' OpenSSL 1.0.2 crashes on any CPU with SHA extensions (Intel Ice Lake/Alder Lake on, AMD Zen), the first
+// time it hashes: its Win64 sha1_block_data_order_shaext keeps the caller's rsp in rax (the dispatcher's mov rax, rsp)
+// and its loop overwrites rax with the next block's address (lea rax, [rsi+40h]), so the epilogue's
+// movaps xmm6, [rax-48h] faults. 3.5.1 (CL-4000805): dispatcher 0x13C40 takes the SHA path on
+// OPENSSL_ia32cap_P[2] & 0x20000000 (0x4CD51D8), the fault is at 0x14FA3, under md_rand.c's seeding as the engine
+// loads its SSL modules in PreInit (#1137). OPENSSL_cpuid_setup (0x2B35300) reads the OPENSSL_ia32cap environment
+// variable the first time OpenSSL initialises, well after Core's DllMain and before the exe's CRT builds its
+// environment, so setting it here keeps OpenSSL off that path (its ":~" form clears the leaf-7 word, SHA included).
+// Epic's later engines ship an OpenSSL without this bug. A value the user set is left alone.
+static void DisableOpenSslShaExtensions()
+{
+    if (GetEnvironmentVariableW(L"OPENSSL_ia32cap", nullptr, 0) != 0)
+    {
+        return;
+    }
+    if (SetEnvironmentVariableW(L"OPENSSL_ia32cap", L":~0x20000000"))
+    {
+        Log::Info(L"OpenSSL: OPENSSL_ia32cap set to :~0x20000000, so the build's OpenSSL keeps off its SHA extension code");
+    }
+}
+
 static void Start();
 static void InstallHooks();
 
@@ -236,6 +257,7 @@ void Boot::Initialize()
 #else
     Log::Info(L"Core V2 starting (a local build)");
 #endif
+    DisableOpenSslShaExtensions();
 
     // On a packed build the image is still ciphertext at this point and the stub would overwrite anything patched
     // into it, so hand the rest over to a watcher that runs once the stub has finished. The command line whitelist is in

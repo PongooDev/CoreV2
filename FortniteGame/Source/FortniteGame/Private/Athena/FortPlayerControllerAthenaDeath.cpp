@@ -595,14 +595,21 @@ void AFortPlayerControllerAthena::PrepareDeathReportHK(AFortPlayerControllerAthe
 
 void AFortPlayerControllerAthena::PrepareDeathReport(float LethalDamage, const FGameplayTagContainer& DamageTags, const FVector& Momentum, AController* KillerController, AActor* DamageCauser, bool bDroppedBackpack)
 {
-    // 1.10 0x449F80 (1.9 0x431D90 the same): AFortPlayerControllerZone's report, then the Athena game mode's changes to it
-    // (stripped). 1.7.2's (0x4473D0) is Zone's alone. 12.40's is intact and not swapped (0x1972F00): after Zone's, on the
-    // authority, a game state whose IsRespawningAllowed(PlayerState) says no clears the report's bNotifyUI; what the
-    // older game mode part did isn't known, so Core's keeps only its own killer fallback (#173).
+    // 1.10 0x449F80 (1.9 0x431D90 the same): AFortPlayerControllerZone's report, then the Athena game mode's part, of
+    // which only the Cast<AFortGameModeAthena> of the world's AuthorityGameMode is left (Core swaps 1.9 to 3.1). 1.7.2's
+    // (0x4473D0) is Zone's alone. The intact ones: 3.2 0x9F79C0 (Zone's 0xEB9FF0, the cast, then a no-argument game mode
+    // call, 0x23954C0, whose server body is stripped to "return false": "and dword ptr [rbx+2550h], 0FFFFFFFDh" when it
+    // says yes) and 12.30 0x1946FF0 (Zone's 0x22F73D0, the cast, then GameMode->IsRespawningAllowed(Cast<
+    // AFortPlayerStateAthena>(PlayerState)), slot 0x13C 0x18ABAA0, which forwards to the game state's: a yes clears the
+    // report's bNotifyUI, "and dword ptr [rdi+2800h], 0FFFFFFFDh"). A player the game brings back gets no death UI.
     Natives::AFortPlayerControllerZone_PrepareDeathReport(this, LethalDamage, DamageTags, Momentum, KillerController, DamageCauser, bDroppedBackpack);
 #if WITH_SERVER_CODE
     if (AFortGameModeAthena* GameMode = AFortGameModeAthena::GetCurrent(this))
     {
+        if (FFortPlayerDeathReport::HasNotifyUI() && GameMode->IsRespawningAllowed(Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)))))
+        {
+            PlayerDeathReport.bNotifyUI = false;
+        }
         GameMode->ModifyDeathReport(this, PlayerDeathReport);
     }
 #endif

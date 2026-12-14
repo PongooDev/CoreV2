@@ -366,6 +366,8 @@ public:
     // The bIgnore flags are a trap's (CreateBuildingActorHK), false for a piece the player builds.
     ABuildingSMActor* CreateBuildingActor(const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored, bool bIgnoreInteractBuildCheck = false,
         bool bIgnoreCost = false, bool bIgnoreBuildingValidity = false);
+    // 21.40 takes TSubclassOf<ABuildingSMActor> and uint8; kept UClass* and int32 (old builds' UFunction): the builds'
+    // exec (3.5.1 0x118A7A0) steps the class with no IsChildOf, so a TSubclassOf would add a filter they don't run.
     void ServerEditBuildingActor_Implementation(ABuildingSMActor* BuildingActorToEdit, UClass* NewBuildingClass, int32_t RotationIterations, bool bMirrored);
     void ServerBeginEditingBuildingActor_Implementation(ABuildingSMActor* BuildingActorToEdit);
     void ServerEndEditingBuildingActor_Implementation(ABuildingSMActor* BuildingActorToStopEditing);

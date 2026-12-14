@@ -182,9 +182,9 @@ public:
 
     // 7.40 on, server: InitQuests' InitObjectivesAndRegister step (21.40's stat name) puts each quest in the lists of
     // the stat events its current objectives listen to; the native senders' listener check sends nothing for a type
-    // whose list is empty. RegisterQuest adds one quest; RegisterCurrentQuests rebuilds the lists from CurrentQuests.
+    // whose list is empty. RegisterQuest adds one quest; Core's RegisterCurrentQuests (FortQuestManager.cpp) rebuilds the
+    // lists from CurrentQuests.
     void RegisterQuest(UFortQuestItem* Quest);
-    void RegisterCurrentQuests();
     // The player's quest manager (AFortPlayerController::Possess): its lists now, and again after each InitQuests.
     void BindQuestsUpdated();
     static void HookNatives();
@@ -209,6 +209,7 @@ public:
     // held back, which the caller puts back once the rest is sent.
     TArray<TPair<FString, int32_t>> UpdateStatsForSingleMatchQuests();
     static bool HasCurrentQuests() { return Member_CurrentQuests.IsAvailable() && Member_PendingChanges.IsAvailable(); }
+    static bool HasDoQuestStateLogging() { return Member_bDoQuestStateLogging.IsAvailable(); }
     static bool HasXPDelegates() { return Member_OnObjectiveStatXPGranted.IsAvailable() && Member_OnXpValueDeltasUpdate.IsAvailable(); }
     // Server ("cheat progressquest", #155): the objective of Quest moves Count on the way SendStatEventWithTags moves it
     // (1.9 0x8A5FB0): Count joins the manager's pending progress for the objective's BackendName, the flush sends it
@@ -226,8 +227,6 @@ public:
     // Damage a player did to an actor their pawn's OnDidDamage doesn't tell of, as HandlePawnDidDamage sends a pawn's (11.10's
     // Storm King weak points). Nothing where the build sends its Damage events itself, or for a dealer who is no player.
     static void SendDamageEventFor(AController* Dealer, AActor* DamagedActor, float Damage, AActor* DamageCauser);
-    // The places the player's pawn stands in (Athena.Location.*), as the game's senders give the source's.
-    void AppendLocationTags(FGameplayTagContainer& Tags) const;
     // 7.10 on (Final, BlueprintAuthorityOnly, Blueprint-callable; 7.10's SendComplexCustomStatEven): a ComplexCustom
     // stat event at TargetObject with TargetTags, from the player's own source tags and AdditionalSourceTags, in the player's context. 7.30 adds the
     // out parameters QuestActive and QuestCompleted. The build's native keeps only the tags' gathering (Core restores the
@@ -248,34 +247,13 @@ private:
     static void HookInitializeQuestAbilities();
     // EquippedQuestAbilities, or Core's own list for 10.20 to 10.40, whose quest manager reflects none.
     TStructArray<FFortAbilitySetHandle>& GetEquippedQuestAbilities();
-    // 10.30 on: no Damage stat event is left (none of the stripped wrapper's calls sends one). Core's handler of the pawn's
-    // OnDidDamage, bound as the pawn is possessed (InitializeQuestAbilities' trigger), sends it.
-    void BindPawnDidDamage(APawn* PlayerPawn);
     void HandlePawnDidDamage(AActor* DamagedActor, float Damage, AActor* DamageCauser);
-    // DamageTags: the damage's own tags (explosive, critical, from above), where the pawn recorded them.
-    void SendDamageEvent(AActor* DamagedActor, int32_t Count, AActor* DamageCauser, const FGameplayTagContainer& DamageTags = FGameplayTagContainer());
-    // Core's names (21.40 names none). The Damage events of what the player's pawn recorded: from 10.30 Core's flush,
-    // which leaves out the hits on pawns OnDidDamage tells of, as each effect of the player's ability system has been
-    // applied; before, the build's own (AFortPlayerController's), DamageEventFlushDelaySeconds after the first hit.
-    void FlushDamageDone(AFortPawn* Pawn);
-    static void FlushDamageDoneWhenDue(UFortQuestManager* QuestManager, AFortPlayerController* PlayerController, AFortPawn* Pawn);
     DECLARE_FUNCTION(execHandlePawnDidDamage);
-    static inline UFunction* HandlePawnDidDamageFunction = nullptr;
-    static inline UFunction* HandleQuestsUpdatedFunction = nullptr;
 
-    static void SendStatEventWithTagsHK(UFortQuestManager* This, const void* CustomStatName, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count, bool bFlush);
-    // Builds that strip the stat events: the calls the game makes in place of SendStatEventWithTags (the typed wrapper's
-    // arguments), and SendCustomStatEvent, which validates the stat and then sends nothing.
-    static void SendStatEventCall(UFortQuestManager* This, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count, bool bFlush);
+public:
     // 6.00's stripped static sender of a team event (TeamInteract): the event goes to the quest manager of each player on
     // the instigating controller's team.
     static void SendTeamStatEvent(uint8_t Type, AFortPlayerController* PlayerController, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count, bool bFlush);
-    static void SendCustomStatEventHK(UFortQuestManager* This, const void* ObjectiveStat, int32_t Count, bool bForceFlush);
-    // The native (the containers by value, which the callee destroys, as the build's native does):
-    // 7.10's and 7.20's five arguments, and 7.30's with the out parameters' addresses.
-    static void SendComplexCustomStatEventHK(UFortQuestManager* This, UObject* TargetObject, FGameplayTagContainer AdditionalSourceTags, FGameplayTagContainer TargetTags, int32_t Count);
-    static void SendComplexCustomStatEventWithResultsHK(UFortQuestManager* This, UObject* TargetObject, FGameplayTagContainer AdditionalSourceTags, FGameplayTagContainer TargetTags, bool* QuestActive, bool* QuestCompleted,
-        int32_t Count);
 };
 
 class UFortRegisteredPlayerInfo : public UObject

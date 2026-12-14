@@ -64,6 +64,24 @@
 DEFINE_LOG_CATEGORY_STATIC(LogFortQuest, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortQuest)
 
+// Core's natives added to the class (UFortQuestManager::HookInitializeQuestAbilities, HookNatives): the pawn's OnDidDamage
+// handler (10.30 on) and the OnQuestsUpdated handler that rebuilds the stat event lists.
+static UFunction* HandlePawnDidDamageFunction = nullptr;
+static UFunction* HandleQuestsUpdatedFunction = nullptr;
+
+static void RegisterCurrentQuests(UFortQuestManager* QuestManager);
+static void BindPawnDidDamage(UFortQuestManager* QuestManager, APawn* PlayerPawn);
+static void FlushDamageDoneWhenDue(UFortQuestManager* QuestManager, AFortPlayerController* PlayerController, AFortPawn* Pawn);
+static void FlushDamageDone(UFortQuestManager* QuestManager, AFortPawn* Pawn);
+static void SendDamageEvent(UFortQuestManager* QuestManager, AActor* DamagedActor, int32_t Count, AActor* DamageCauser, const FGameplayTagContainer& DamageTags = FGameplayTagContainer());
+static void AppendLocationTags(const UFortQuestManager* QuestManager, FGameplayTagContainer& Tags);
+static void SendStatEventWithTagsHK(UFortQuestManager* This, const void* CustomStatName, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count, bool bFlush);
+static void SendStatEventCall(UFortQuestManager* This, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count, bool bFlush);
+static void SendCustomStatEventHK(UFortQuestManager* This, const void* ObjectiveStat, int32_t Count, bool bForceFlush);
+static void SendComplexCustomStatEventHK(UFortQuestManager* This, UObject* TargetObject, FGameplayTagContainer AdditionalSourceTags, FGameplayTagContainer TargetTags, int32_t Count);
+static void SendComplexCustomStatEventWithResultsHK(UFortQuestManager* This, UObject* TargetObject, FGameplayTagContainer AdditionalSourceTags, FGameplayTagContainer TargetTags, bool* QuestActive,
+    bool* QuestCompleted, int32_t Count);
+
 static void (*SendStatEventWithTagsOG)(UFortQuestManager* This, const void* CustomStatName, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count, bool bFlush) = nullptr;
 
 // Battle Royale quest managers holding progress from events that asked for no flush. Each is saved by a one-off
@@ -2470,29 +2488,29 @@ void UFortQuestManager::RegisterQuest(UFortQuestItem* Quest)
 #endif
 }
 
-void UFortQuestManager::RegisterCurrentQuests()
+static void RegisterCurrentQuests(UFortQuestManager* QuestManager)
 {
 #if WITH_SERVER_CODE
     const ptrdiff_t ListsOffset = Natives::UFortQuestManager_StatEventQuestsOffset;
-    if (ListsOffset < 0 || !HasCurrentQuests())
+    if (ListsOffset < 0 || !UFortQuestManager::HasCurrentQuests())
     {
         return;
     }
-    TArray<UFortQuestItem*>* Lists = reinterpret_cast<TArray<UFortQuestItem*>*>(reinterpret_cast<uintptr_t>(this) + ListsOffset);
+    TArray<UFortQuestItem*>* Lists = reinterpret_cast<TArray<UFortQuestItem*>*>(reinterpret_cast<uintptr_t>(QuestManager) + ListsOffset);
     const uint8_t NumLists = EFortQuestObjectiveStatEvent::GetMax_None();
     for (uint8_t Type = 0; Type < NumLists; ++Type)
     {
         Lists[Type].Reset();
     }
-    const TArray<UFortQuestItem*>& Quests = CurrentQuests;
+    const TArray<UFortQuestItem*>& Quests = QuestManager->CurrentQuests;
     for (int32_t QuestIndex = 0; QuestIndex < Quests.Num(); ++QuestIndex)
     {
-        RegisterQuest(Quests[QuestIndex]);
+        QuestManager->RegisterQuest(Quests[QuestIndex]);
     }
     if (bTraceQuestDamage)
     {
         const uint8_t Damage = static_cast<uint8_t>(EFortQuestObjectiveStatEvent::GetDamage());
-        UE_LOG(LogFortQuest, Log, TEXT("Quest Damage: %s registered %d current quest(s), %d listening to Damage"), *GetName(), Quests.Num(), Damage < NumLists ? Lists[Damage].Num() : 0);
+        UE_LOG(LogFortQuest, Log, TEXT("Quest Damage: %s registered %d current quest(s), %d listening to Damage"), *QuestManager->GetName(), Quests.Num(), Damage < NumLists ? Lists[Damage].Num() : 0);
     }
 #endif
 }
@@ -2501,7 +2519,7 @@ DEFINE_FUNCTION(UFortQuestManager::execHandleQuestsUpdated)
 {
     P_FINISH;
     P_NATIVE_BEGIN;
-    static_cast<UFortQuestManager*>(Context)->RegisterCurrentQuests();
+    RegisterCurrentQuests(static_cast<UFortQuestManager*>(Context));
     P_NATIVE_END;
 }
 
@@ -2514,7 +2532,7 @@ void UFortQuestManager::BindQuestsUpdated()
     }
     FMulticastScriptDelegate& Delegate = OnQuestsUpdated;
     Delegate.AddUniqueDynamic(this, HandleQuestsUpdatedFunction->GetFName());
-    RegisterCurrentQuests();
+    RegisterCurrentQuests(this);
 #endif
 }
 
@@ -2611,21 +2629,23 @@ DEFINE_FUNCTION(UFortQuestManager::execInitializeQuestAbilities)
     P_NATIVE_BEGIN;
     UFortQuestManager* const QuestManager = static_cast<UFortQuestManager*>(Context);
     QuestManager->InitializeQuestAbilities(Z_Param_PlayerPawn);
-    QuestManager->BindPawnDidDamage(Z_Param_PlayerPawn);
+    BindPawnDidDamage(QuestManager, Z_Param_PlayerPawn);
     P_NATIVE_END;
 }
 
-void UFortQuestManager::BindPawnDidDamage(APawn* PlayerPawn)
+// 10.30 on: no Damage stat event is left (none of the stripped wrapper's calls sends one). Core's handler of the pawn's
+// OnDidDamage, bound as the pawn is possessed (InitializeQuestAbilities' trigger), sends it.
+static void BindPawnDidDamage(UFortQuestManager* QuestManager, APawn* PlayerPawn)
 {
 #if WITH_SERVER_CODE
     UObject* const Pawn = reinterpret_cast<UObject*>(PlayerPawn);
     const UProperty* Property = HandlePawnDidDamageFunction && Pawn ? Pawn->GetClass()->FindPropertyByName(FName(L"OnDidDamage", FNAME_Find)) : nullptr;
     if (Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty))
     {
-        Property->ContainerPtrToValuePtr<FMulticastScriptDelegate>(Pawn)->AddUniqueDynamic(this, HandlePawnDidDamageFunction->GetFName());
+        Property->ContainerPtrToValuePtr<FMulticastScriptDelegate>(Pawn)->AddUniqueDynamic(QuestManager, HandlePawnDidDamageFunction->GetFName());
         if (AFortPawn* const FortPawn = Cast<AFortPawn>(Pawn))
         {
-            BindDamageDone(FortPawn->AbilitySystemComponent);
+            QuestManager->BindDamageDone(FortPawn->AbilitySystemComponent);
         }
     }
 #endif
@@ -2670,7 +2690,7 @@ void UFortQuestManager::HandlePawnDidDamage(AActor* DamagedActor, float Damage, 
             Trackers.RemoveAt(Index);
         }
     }
-    SendDamageEvent(DamagedActor, Count, DamageCauser, DamageTags);
+    SendDamageEvent(this, DamagedActor, Count, DamageCauser, DamageTags);
 #endif
 }
 
@@ -2720,7 +2740,7 @@ void UFortQuestManager::BindDamageDone(UAbilitySystemComponent* AbilitySystem)
                 FlushDamageDoneWhenDue(QuestManager, PlayerController, Pawn);
                 return;
             }
-            QuestManager->FlushDamageDone(Pawn);
+            FlushDamageDone(QuestManager, Pawn);
         });
     if (Handle.IsValid())
     {
@@ -2729,7 +2749,10 @@ void UFortQuestManager::BindDamageDone(UAbilitySystemComponent* AbilitySystem)
 #endif
 }
 
-void UFortQuestManager::FlushDamageDoneWhenDue(UFortQuestManager* QuestManager, AFortPlayerController* PlayerController, AFortPawn* Pawn)
+// Core's names (21.40 names none). The Damage events of what the player's pawn recorded: from 10.30 Core's flush
+// (FlushDamageDone), which leaves out the hits on pawns OnDidDamage tells of, as each effect of the player's ability system
+// has been applied; before, the build's own (AFortPlayerController's), DamageEventFlushDelaySeconds after the first hit.
+static void FlushDamageDoneWhenDue(UFortQuestManager* QuestManager, AFortPlayerController* PlayerController, AFortPawn* Pawn)
 {
 #if WITH_SERVER_CODE
     static TArray<FWeakObjectPtr> DueFlushes;
@@ -2760,7 +2783,7 @@ void UFortQuestManager::FlushDamageDoneWhenDue(UFortQuestManager* QuestManager, 
 #endif
 }
 
-void UFortQuestManager::FlushDamageDone(AFortPawn* Pawn)
+static void FlushDamageDone(UFortQuestManager* QuestManager, AFortPawn* Pawn)
 {
 #if WITH_SERVER_CODE
     TArray<FDamageDoneTargetInfo>& Targets = Pawn->TargetDamageDoneTrackers;
@@ -2808,7 +2831,7 @@ void UFortQuestManager::FlushDamageDone(AFortPawn* Pawn)
         }
         FGameplayTagContainer SourceTags;
         FGameplayTagContainer ContextTags;
-        GetSourceAndContextTags(SourceTags, ContextTags);
+        QuestManager->GetSourceAndContextTags(SourceTags, ContextTags);
         if (Event.TargetTags.Num() == 0)
         {
             SourceTags = Event.SourceTags;
@@ -2816,15 +2839,15 @@ void UFortQuestManager::FlushDamageDone(AFortPawn* Pawn)
         else
         {
             SourceTags.AppendTags(Event.SourceTags);
-            AppendLocationTags(SourceTags);
+            AppendLocationTags(QuestManager, SourceTags);
         }
         static bool bLogged = false;
         if (!bLogged)
         {
             bLogged = true;
-            UE_LOG(LogFortQuest, Log, TEXT("Quests: the first recorded damage event for %s: %d against %s"), *GetName(), Event.Count, Event.TargetTags.Num() > 0 ? L"a vehicle" : *DescribeDamageTags(Event.SourceTags));
+            UE_LOG(LogFortQuest, Log, TEXT("Quests: the first recorded damage event for %s: %d against %s"), *QuestManager->GetName(), Event.Count, Event.TargetTags.Num() > 0 ? L"a vehicle" : *DescribeDamageTags(Event.SourceTags));
         }
-        SendStatEvent(EFortQuestObjectiveStatEvent::GetDamage(), nullptr, Event.TargetTags, SourceTags, ContextTags, Event.Count, false);
+        QuestManager->SendStatEvent(EFortQuestObjectiveStatEvent::GetDamage(), nullptr, Event.TargetTags, SourceTags, ContextTags, Event.Count, false);
     }
 #endif
 }
@@ -2837,19 +2860,20 @@ void UFortQuestManager::SendDamageEventFor(AController* Dealer, AActor* DamagedA
     UFortRegisteredPlayerInfo* const PlayerInfo = PlayerController ? static_cast<UFortRegisteredPlayerInfo*>(PlayerController->MyPlayerInfo) : nullptr;
     if (UFortQuestManager* const QuestManager = PlayerInfo ? PlayerInfo->GetAthenaQuestManager() : nullptr)
     {
-        QuestManager->SendDamageEvent(DamagedActor, Count, DamageCauser);
+        SendDamageEvent(QuestManager, DamagedActor, Count, DamageCauser);
     }
 #endif
 }
 
-void UFortQuestManager::SendDamageEvent(AActor* DamagedActor, int32_t Count, AActor* DamageCauser, const FGameplayTagContainer& DamageTags)
+// DamageTags: the damage's own tags (explosive, critical, from above), where the pawn recorded them.
+static void SendDamageEvent(UFortQuestManager* QuestManager, AActor* DamagedActor, int32_t Count, AActor* DamageCauser, const FGameplayTagContainer& DamageTags)
 {
 #if WITH_SERVER_CODE
     UObject* const Victim = reinterpret_cast<UObject*>(DamagedActor);
     APawn* const VictimPawn = Cast<APawn>(Victim);
     FGameplayTagContainer SourceTags;
     FGameplayTagContainer ContextTags;
-    GetSourceAndContextTags(SourceTags, ContextTags);
+    QuestManager->GetSourceAndContextTags(SourceTags, ContextTags);
     SourceTags.AppendTags(DamageTags);
     FGameplayTagContainer TargetTags;
     static UFunction* const OwnedTags = FindObject<UFunction>(nullptr, L"/Script/GameplayTags.GameplayTagAssetInterface:GetOwnedGameplayTags");
@@ -2870,7 +2894,7 @@ void UFortQuestManager::SendDamageEvent(AActor* DamagedActor, int32_t Count, AAc
         VictimQuests->GetSourceAndContextTags(VictimSource, VictimContext);
         TargetTags.AppendTags(VictimSource);
     }
-    UFortRegisteredPlayerInfo* const PlayerInfo = Cast<UFortRegisteredPlayerInfo>(GetOuter());
+    UFortRegisteredPlayerInfo* const PlayerInfo = Cast<UFortRegisteredPlayerInfo>(QuestManager->GetOuter());
     AFortPlayerController* const PlayerController = PlayerInfo ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(PlayerControllerOf(PlayerInfo))) : nullptr;
     // Core's bots: their outfit's hero class, as their kills read it.
     FCoreAthenaBotManager::AddKillEventTags(Victim, reinterpret_cast<AController*>(PlayerController), TargetTags, SourceTags);
@@ -2889,7 +2913,7 @@ void UFortQuestManager::SendDamageEvent(AActor* DamagedActor, int32_t Count, AAc
         SourceTags.AppendTags(DealerLocation);
         TargetTags.AppendTags(VictimLocation);
     }
-    SendStatEvent(EFortQuestObjectiveStatEvent::GetDamage(), Victim, TargetTags, SourceTags, ContextTags, Count, false);
+    QuestManager->SendStatEvent(EFortQuestObjectiveStatEvent::GetDamage(), Victim, TargetTags, SourceTags, ContextTags, Count, false);
 
     // 10.30 (CL-8569414, in Damage_OLD's place) on: "Deal combined damage with your squad or duo" (squaddamage_squad_duo) counts
     // everyone's hits for each of them. 🟡 No sender is left; it went with Damage's. To the team, as the build's other team
@@ -2897,7 +2921,7 @@ void UFortQuestManager::SendDamageEvent(AActor* DamagedActor, int32_t Count, AAc
     static const uint8_t SquadDamage = EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"SquadDamage");
     if (SquadDamage != Reflection::InvalidEnumValue && Cast<AFortPlayerPawn>(Victim))
     {
-        SendTeamStatEvent(SquadDamage, PlayerController, Victim, TargetTags, SourceTags, ContextTags, Count, false);
+        UFortQuestManager::SendTeamStatEvent(SquadDamage, PlayerController, Victim, TargetTags, SourceTags, ContextTags, Count, false);
     }
 #endif
 }
@@ -3378,10 +3402,11 @@ void UFortQuestManager::SendStatEvent(EFortQuestObjectiveStatEvent Type, UObject
     }
 }
 
-void UFortQuestManager::AppendLocationTags(FGameplayTagContainer& Tags) const
+// The places the player's pawn stands in (Athena.Location.*), as the game's senders give the source's.
+static void AppendLocationTags(const UFortQuestManager* QuestManager, FGameplayTagContainer& Tags)
 {
 #if WITH_SERVER_CODE
-    UFortRegisteredPlayerInfo* const PlayerInfo = Cast<UFortRegisteredPlayerInfo>(GetOuter());
+    UFortRegisteredPlayerInfo* const PlayerInfo = Cast<UFortRegisteredPlayerInfo>(QuestManager->GetOuter());
     AFortPlayerController* const PlayerController = PlayerInfo ? PlayerControllerOf(PlayerInfo) : nullptr;
     APawn* const Pawn = PlayerController ? PlayerController->GetPawn() : nullptr;
     UWorld* const World = Pawn ? PlayerController->GetWorld() : nullptr;
@@ -3413,7 +3438,7 @@ void UFortQuestManager::SendComplexCustomStatEvent(UObject* TargetObject, const 
     // places came with the stripped send. Older chapters' events are left as they were.
     if (Packed::Changelist() >= 9562734)
     {
-        AppendLocationTags(SourceTags);
+        AppendLocationTags(this, SourceTags);
     }
     bLastEventMatchedObjective = false;
     bLastEventCompletedObjective = false;
@@ -3432,14 +3457,16 @@ void UFortQuestManager::SendComplexCustomStatEvent(UObject* TargetObject, const 
 #endif
 }
 
-void UFortQuestManager::SendComplexCustomStatEventHK(UFortQuestManager* This, UObject* TargetObject, FGameplayTagContainer AdditionalSourceTags, FGameplayTagContainer TargetTags, int32_t Count)
+// The native (the containers by value, which the callee destroys, as the build's native does):
+// 7.10's and 7.20's five arguments, and 7.30's with the out parameters' addresses.
+static void SendComplexCustomStatEventHK(UFortQuestManager* This, UObject* TargetObject, FGameplayTagContainer AdditionalSourceTags, FGameplayTagContainer TargetTags, int32_t Count)
 {
     bool QuestActive = false;
     bool QuestCompleted = false;
     This->SendComplexCustomStatEvent(TargetObject, AdditionalSourceTags, TargetTags, QuestActive, QuestCompleted, Count);
 }
 
-void UFortQuestManager::SendComplexCustomStatEventWithResultsHK(UFortQuestManager* This, UObject* TargetObject, FGameplayTagContainer AdditionalSourceTags, FGameplayTagContainer TargetTags, bool* QuestActive,
+static void SendComplexCustomStatEventWithResultsHK(UFortQuestManager* This, UObject* TargetObject, FGameplayTagContainer AdditionalSourceTags, FGameplayTagContainer TargetTags, bool* QuestActive,
     bool* QuestCompleted, int32_t Count)
 {
     bool Active = false;
@@ -3647,7 +3674,9 @@ void UFortQuestManager::Hook()
 #endif
 }
 
-void UFortQuestManager::SendStatEventCall(UFortQuestManager* This, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count, bool bFlush)
+// Builds that strip the stat events: the calls the game makes in place of SendStatEventWithTags (the typed wrapper's
+// arguments), and SendCustomStatEvent, which validates the stat and then sends nothing.
+static void SendStatEventCall(UFortQuestManager* This, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count, bool bFlush)
 {
 #if WITH_SERVER_CODE
     // The typed wrapper (1.9.1 0x8CBE10): no custom stat.
@@ -3688,7 +3717,7 @@ void UFortQuestManager::SendTeamStatEvent(uint8_t Type, AFortPlayerController* P
 #endif
 }
 
-void UFortQuestManager::SendCustomStatEventHK(UFortQuestManager* This, const void* ObjectiveStat, int32_t Count, bool bForceFlush)
+static void SendCustomStatEventHK(UFortQuestManager* This, const void* ObjectiveStat, int32_t Count, bool bForceFlush)
 {
 #if WITH_SERVER_CODE
     // 1.9.1 0x8CA3E0: the stat must be a Custom row; it goes to SendStatEventWithTags without a target or tags.
@@ -3704,7 +3733,7 @@ void UFortQuestManager::SendCustomStatEventHK(UFortQuestManager* This, const voi
 #endif
 }
 
-void UFortQuestManager::SendStatEventWithTagsHK(UFortQuestManager* This, const void* CustomStatName, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count, bool bFlush)
+static void SendStatEventWithTagsHK(UFortQuestManager* This, const void* CustomStatName, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count, bool bFlush)
 {
 #if WITH_SERVER_CODE
     // Battle Royale's challenges (1.8), Core-Backend #92: a chest search (ServerAttemptInteract, 0x845020: an Interact
@@ -3724,9 +3753,9 @@ void UFortQuestManager::SendStatEventWithTagsHK(UFortQuestManager* This, const v
     }
     // Both issue captures deliver Collect here during warmup. Enable the native listener log before
     // filtering warmup events: a later Damage rejected by the native listener never reaches this sender.
-    if (bTraceQuestDamage && Member_bDoQuestStateLogging.IsAvailable() && !This->bDoQuestStateLogging)
+    if (bTraceQuestDamage && UFortQuestManager::HasDoQuestStateLogging() && !This->bDoQuestStateLogging)
     {
-        if (UFunction* Enable = FindStaticFunction_EnableQuestStateLogging())
+        if (UFunction* Enable = UFortQuestManager::FindStaticFunction_EnableQuestStateLogging())
         {
             This->ProcessEvent(Enable, nullptr);
             if (This->bDoQuestStateLogging)

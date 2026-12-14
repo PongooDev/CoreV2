@@ -5,11 +5,11 @@
 #include "Math/Vector.h"
 #include "Misc/NetworkGuid.h"
 #include "ObjectLayout.h"
+#include "Templates/Function.h"
 #include "Templates/SharedPointer.h"
 #include "UObject/Object.h"
 #include "UObject/WeakObjectPtr.h"
 
-#include <functional>
 
 enum class EChannelCloseReason : uint8_t;
 
@@ -124,7 +124,7 @@ public:
     // Core: Callback runs on the server each frame in TickFlush, after the world's actors have ticked and before they
     // replicate (UE 4.20's FWorldDelegates::OnWorldPostActorTick moment), for a value the game's own tick sets that
     // Core corrects for that frame's replication.
-    static void AddPreReplicationCallback(std::function<void()> Callback);
+    static void AddPreReplicationCallback(TFunction<void()> Callback);
 
     // Core: the rate a dedicated server sends each client at least, in bytes a second (CoreV2 #377). The game's ini, the
     // client's, caps it at 20000 (MaxClientRate, MaxInternetClientRate on 5.10), and each client asks for 30000

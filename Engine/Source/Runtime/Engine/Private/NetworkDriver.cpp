@@ -26,7 +26,6 @@
 #include "Templates/Sorting.h"
 #include "UObject/Class.h"
 
-#include <vector>
 
 static TAutoConsoleVariable<int32_t> CVarSetNetDormancyEnabled(
     TEXT("net.DormancyEnable"),
@@ -79,13 +78,12 @@ bool UNetDriver::IsAdaptiveNetUpdateFrequencyEnabled()
     return Natives::UNetDriver_IsAdaptiveNetUpdateFrequencyEnabled();
 }
 
-// std:: rather than TArray/TFunction: Server/Boot.cpp InstallHooks registers these before the engine has made GMalloc on
-// pre-entry boots (1.1-1.9), and TArray allocates through it.
-static std::vector<std::function<void()>> PreReplicationCallbacks;
+// Registered on the game thread only (Server/Boot.cpp's first-frame task and the bot manager), after GMalloc exists.
+static TArray<TFunction<void()>> PreReplicationCallbacks;
 
-void UNetDriver::AddPreReplicationCallback(std::function<void()> Callback)
+void UNetDriver::AddPreReplicationCallback(TFunction<void()> Callback)
 {
-    PreReplicationCallbacks.push_back(std::move(Callback));
+    PreReplicationCallbacks.Add(MoveTemp(Callback));
 }
 
 void UNetDriver::TickFlush(float DeltaSeconds)
@@ -94,7 +92,7 @@ void UNetDriver::TickFlush(float DeltaSeconds)
     {
 #if WITH_SERVER_CODE
         RaiseClientNetSpeeds();
-        for (const std::function<void()>& Callback : PreReplicationCallbacks)
+        for (const TFunction<void()>& Callback : PreReplicationCallbacks)
         {
             Callback();
         }

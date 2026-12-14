@@ -6,9 +6,6 @@
 #include "Log.h"
 #include "Natives.h"
 
-#include <cwchar>
-#include <string_view>
-
 namespace
 {
     using FGetSourceIniHierarchyFilenames = void (*)(const wchar_t*, const wchar_t*, const wchar_t*, const wchar_t*, FConfigFileHierarchy&, bool);
@@ -43,8 +40,8 @@ static bool GetBool(void* This, const wchar_t* Section, const wchar_t* Key, bool
     const bool bFound = GetBoolOG(This, Section, Key, Value, Filename);
     if (Section && Key)
     {
-        const bool bVoiceInterface = std::wcscmp(Section, L"OnlineSubsystem") == 0 && std::wcscmp(Key, L"bHasVoiceEnabled") == 0;
-        const bool bVoiceModule = bForceLocalVoice && std::wcscmp(Section, L"Voice") == 0 && std::wcscmp(Key, L"bEnabled") == 0;
+        const bool bVoiceInterface = FCString::Strcmp(Section, L"OnlineSubsystem") == 0 && FCString::Strcmp(Key, L"bHasVoiceEnabled") == 0;
+        const bool bVoiceModule = bForceLocalVoice && FCString::Strcmp(Section, L"Voice") == 0 && FCString::Strcmp(Key, L"bEnabled") == 0;
         if (bVoiceInterface || bVoiceModule)
         {
             Value = true;
@@ -62,21 +59,21 @@ bool FConfigCacheIni::CombineIntoEngineIni(const wchar_t* What, const wchar_t* T
         return false;
     }
 
-    const std::wstring_view EngineIni = **Natives::GEngineIni;
-    if (EngineIni.size() < 10 || _wcsicmp(EngineIni.substr(EngineIni.size() - 10).data(), L"Engine.ini") != 0)
+    const FString& EngineIni = *Natives::GEngineIni;
+    if (!EngineIni.EndsWith(L"Engine.ini"))
     {
-        Log::Error(L"{}: GEngineIni is \"{}\", not an Engine.ini", What, EngineIni);
+        Log::Error(L"{}: GEngineIni is \"{}\", not an Engine.ini", What, *EngineIni);
         return false;
     }
 
     void* File = Natives::FConfigCacheIni_Find(*Natives::GConfig, *Natives::GEngineIni, false);
     if (!File)
     {
-        Log::Error(L"{}: {} isn't loaded", What, EngineIni);
+        Log::Error(L"{}: {} isn't loaded", What, *EngineIni);
         return false;
     }
     Natives::FConfigFile_CombineFromBuffer(File, FString(Text));
-    Log::Info(L"{}: merged into {}", What, EngineIni);
+    Log::Info(L"{}: merged into {}", What, *EngineIni);
     return true;
 }
 

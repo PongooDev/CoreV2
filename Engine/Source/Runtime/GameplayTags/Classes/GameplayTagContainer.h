@@ -2,9 +2,8 @@
 
 #include "Containers/Array.h"
 #include "Containers/UnrealString.h"
+#include "Misc/CoreMiscDefines.h"
 #include "UObject/NameTypes.h"
-
-#include <string>
 
 struct FGameplayTag
 {
@@ -50,10 +49,12 @@ struct FGameplayTagContainer
             return;
         }
         GameplayTags.Add(TagToAdd);
-        const std::wstring Name = TagToAdd.TagName.ToStdString();
-        for (size_t Dot = Name.rfind(L'.'); Dot != std::wstring::npos && Dot > 0; Dot = Name.rfind(L'.', Dot - 1))
+        FString Name = TagToAdd.TagName.ToString();
+        int32_t Dot = INDEX_NONE;
+        while (Name.FindLastChar(TEXT('.'), Dot) && Dot > 0)
         {
-            const FGameplayTag Parent{ FName(Name.substr(0, Dot).c_str()) };
+            Name = Name.Left(Dot);
+            const FGameplayTag Parent{ FName(*Name) };
             if (!ParentTags.Contains(Parent))
             {
                 ParentTags.Add(Parent);

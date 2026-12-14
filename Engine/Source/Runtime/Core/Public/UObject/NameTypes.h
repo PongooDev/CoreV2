@@ -4,7 +4,6 @@
 #include "UObject/UnrealNames.h"
 #include "Natives.h"
 
-#include <functional>
 #include <string>
 
 #define INVALID_LONGPACKAGE_CHARACTERS TEXT("\\:*?\"<>|' ,.&!~\n\r\t@#")
@@ -39,6 +38,7 @@ struct alignas(8) FName
     static bool GetIsInitialized();
 
     FString ToString() const;
+    // For Core's Log and crash log (std::format), which also write before GMalloc exists; gameplay code uses ToString.
     std::wstring ToStdString() const;
 
     bool IsNone() const
@@ -87,12 +87,3 @@ inline uint32_t GetTypeHash(const FPackedName& Name)
     Unpacked.Number = Name.Number;
     return GetTypeHash(Unpacked);
 }
-
-template <>
-struct std::hash<FName>
-{
-    size_t operator()(const FName& Name) const noexcept
-    {
-        return (static_cast<size_t>(static_cast<uint32_t>(Name.ComparisonIndex)) << 32) | static_cast<uint32_t>(Name.Number);
-    }
-};

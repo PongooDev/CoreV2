@@ -3,9 +3,8 @@
 #include "Containers/EnumAsByte.h"
 #include "Misc/StringAssetReference.h"
 #include "Misc/StringClassReference.h"
+#include "Templates/Function.h"
 #include "UObject/Object.h"
-
-#include <functional>
 
 namespace ETwoPlayerSplitScreenType
 {
@@ -50,7 +49,8 @@ public:
     static void Hook();
 
     // The map URL a server of Core's -CoreMode starts on (its game's own data names it), set at boot; -CoreMap wins.
-    static inline std::function<FString()> ModeDefaultMap;
+    // Set in InstallHooks, before GMalloc on 1.1-1.9: TFunction keeps its callable on Core's CRT heap, not FMalloc.
+    static inline TFunction<FString()> ModeDefaultMap;
 
     DefineUProperty(FStringAssetReference, EditorStartupMap)
     DefineUProperty(FString, LocalMapOptions)

@@ -2,10 +2,11 @@
 #include "ShowFlags.h"
 #include "Internationalization/TextLocalizationManager.h"
 
-#include <string_view>
-#include <utility>
-
-static constexpr std::pair<std::wstring_view, std::wstring_view> DisplayNameKeys[] = {
+static constexpr struct
+{
+    const TCHAR* Name;
+    const TCHAR* NameKey;
+} DisplayNameKeys[] = {
     { L"ContactShadows", L"ContactShadows" },
     { L"ForceFeedbackRadius", L"ForceFeedbackSF" },
     { L"Collision", L"CollisionWireFrame" },
@@ -34,7 +35,7 @@ bool FEngineShowFlags::FindShowFlagDisplayName(const FString& InName, FString& O
     FString Key = InName + TEXT("SF");
     for (const auto& [Name, NameKey] : DisplayNameKeys)
     {
-        if (Name == std::wstring_view(*InName, InName.Len()))
+        if (FCString::Strcmp(*InName, Name) == 0)
         {
             Key = FString(NameKey);
             break;

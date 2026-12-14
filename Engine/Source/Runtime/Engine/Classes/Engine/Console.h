@@ -84,6 +84,7 @@ private:
     static void BuildRuntimeAutoCompleteListHK(UConsole* This, bool bForce);
     static void ConsoleCommandHK(UConsole* This, const FString& Command);
 
-    // Each console vtable's own ConsoleCommand, as it was before the swap.
+    // Each console vtable's own ConsoleCommand, as it was before the swap. std::vector: Hook() runs in Client/Boot.cpp's
+    // InstallHooks, before the engine has made GMalloc on 1.1-1.9 (TArray allocates through it).
     static inline std::vector<std::pair<void* const*, void*>> ConsoleCommandOriginals;
 };

@@ -535,16 +535,16 @@ void AFortPlayerStateAthena::SetDeathInfo(const FDeathInfo& InDeathInfo)
 #endif
 }
 
-void AFortPlayerStateAthena::ClientReportKill(AFortPlayerStateAthena* KilledPlayer)
+void AFortPlayerStateAthena::ClientReportKill(const AFortPlayerStateAthena* Player)
 {
     UFunction* Function = FindStaticFunction_ClientReportKill();
     Reflection::FParams Params(Function);
-    if (!Function || !KilledPlayer)
+    if (!Function || !Player)
     {
         return;
     }
     // 1.10 and 1.11 take the player state; 1.9.1 and earlier the name. Setting the wrong one sent nothing.
-    const bool bSet = Params.Has(L"Player") ? Params.Set(L"Player", KilledPlayer) : Params.Set(L"KilledPlayersName", KilledPlayer->GetPlayerName());
+    const bool bSet = Params.Has(L"Player") ? Params.Set(L"Player", Player) : Params.Set(L"KilledPlayersName", Player->GetPlayerName());
     if (bSet)
     {
         Params.Call(this);

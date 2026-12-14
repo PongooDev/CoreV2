@@ -234,7 +234,7 @@ public:
 
     // 21.40's: whether the pickup merges into one of the same stack near it when its toss completes. Core's tosses set
     // it (TossPickup). Before 4.0 the build has no such property and Core's binding of OnServerStopCallback stands for it.
-    void SetCombinePickupsWhenTossCompletes(bool bInCombinePickupsWhenTossCompletes);
+    void SetCombinePickupsWhenTossCompletes(const bool CombinePickupsWhenTossCompletes);
     // The server's end of a toss: the movement component's OnProjectileStop (StopSimulating) calls it. The build's own
     // part (4.0 on, 4.1 0xD87880 to 5.40 0xFA2520) sets bServerStoppedSimulation, so clients stop simulating the toss;
     // the server code the client build leaves out merges the pickup into one near it (CombinePickups).

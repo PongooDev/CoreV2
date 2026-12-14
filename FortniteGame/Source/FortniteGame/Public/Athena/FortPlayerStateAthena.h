@@ -313,7 +313,7 @@ public:
     // The kill feed line on the eliminator's client ("You eliminated <name>"): the killed player's name up to 1.9.1
     // (KilledPlayersName), their player state from 1.10 (Player; 1.11's client also counts the kill for the replay
     // highlights and broadcasts it to the HUD, 0x460180).
-    void ClientReportKill(AFortPlayerStateAthena* KilledPlayer);
+    void ClientReportKill(const AFortPlayerStateAthena* Player);
 
     // 6.10's in-game tournaments (CL-4480234; 6.20 the same), two client RPCs new in 6.10 whose server callers are
     // compiled out of the client builds (nothing refers to their FNames but the FName's own initializer: CL-4480234

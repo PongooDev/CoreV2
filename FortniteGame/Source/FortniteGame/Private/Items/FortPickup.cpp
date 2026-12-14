@@ -1043,11 +1043,11 @@ void AFortPickup::OnRep_PickupLocationData()
     Params.Call(this);
 }
 
-void AFortPickup::SetCombinePickupsWhenTossCompletes(bool bInCombinePickupsWhenTossCompletes)
+void AFortPickup::SetCombinePickupsWhenTossCompletes(const bool CombinePickupsWhenTossCompletes)
 {
     if (Member_bCombinePickupsWhenTossCompletes.IsAvailable())
     {
-        bCombinePickupsWhenTossCompletes = bInCombinePickupsWhenTossCompletes;
+        bCombinePickupsWhenTossCompletes = CombinePickupsWhenTossCompletes;
     }
 }
 

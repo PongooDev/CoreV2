@@ -148,6 +148,16 @@ static FString McpItemId(const FGuid& Guid)
 static TMap<const UObject*, TArray<TPair<FString, int32_t>>> PendingPOSTDeposits;
 static void (*OnAccountInventoryChangedOG)(UFortRegisteredPlayerInfo* This, const void* ChangedItemTypes) = nullptr;
 
+static void ServerLeaveOutpostAsParty_ImplementationHK(AFortPlayerControllerOutpost* This);
+static void ServerCleanUpOnExit_ImplementationHK(AFortPlayerControllerOutpost* This);
+static void ServeMoveItemToStorageVault_ImplementationHK(AFortPlayerControllerOutpost* This, const FFortItemEntry& NewlyStoredItem);
+static void ServeMoveItemFromStorageVault_ImplementationHK(AFortPlayerControllerOutpost* This, const FFortItemEntry& NewlyCollectedItem);
+static void ServerDisintegrateItem_ImplementationHK(AFortPlayerControllerOutpost* This, const FGuid& ItemGuid, int32_t Count);
+static void ServerFabricateItem_ImplementationHK(AFortPlayerControllerOutpost* This, const UFortWorldItemDefinition* ItemDef);
+static void ServerDepositPOSTResource_ImplementationHK(AFortPlayerControllerOutpost* This, const FGuid& ItemGuid, int32_t Count);
+static void ServerUpgradePOST_ImplementationHK(AFortPlayerControllerOutpost* This);
+static void OnAccountInventoryChangedHK(UFortRegisteredPlayerInfo* PlayerInfo, const void* ChangedItemTypes);
+
 static UFortMcpProfileWorld* WorldProfileOf(AFortPlayerController* PlayerController)
 {
     UFortRegisteredPlayerInfo* PlayerInfo = static_cast<UFortRegisteredPlayerInfo*>(PlayerController->MyPlayerInfo);
@@ -388,19 +398,19 @@ void AFortPlayerControllerOutpost::OnAccountInventoryChanged()
 #endif
 }
 
-void AFortPlayerControllerOutpost::UpdateFabricatorProgress()
+static void UpdateFabricatorProgress(AFortPlayerControllerOutpost* PlayerController)
 {
 #if WITH_SERVER_CODE
-    if (Role != ROLE_Authority || !Finder::ResolveOutpostMcpRequestLive() || !Natives::AFortPlayerControllerOutpost_GetFabricatorProgress)
+    if (PlayerController->Role != ROLE_Authority || !Finder::ResolveOutpostMcpRequestLive() || !Natives::AFortPlayerControllerOutpost_GetFabricatorProgress)
     {
         return;
     }
 
     int64_t StartTime = 0;
     Natives::FDateTime_UtcNow(&StartTime);
-    Natives::AFortPlayerControllerOutpost_GetFabricatorProgress(this, &StartTime, &GetMember_QuantumGooCompleted(), &GetMember_QuantumGooIncoming());
-    DisintegrationStartTime = StartTime;
-    ForceNetUpdate();
+    Natives::AFortPlayerControllerOutpost_GetFabricatorProgress(PlayerController, &StartTime, &PlayerController->GetMember_QuantumGooCompleted(), &PlayerController->GetMember_QuantumGooIncoming());
+    PlayerController->DisintegrationStartTime = StartTime;
+    PlayerController->ForceNetUpdate();
 #endif
 }
 
@@ -408,7 +418,7 @@ void AFortPlayerControllerOutpost::DisintegrateItems_Completed(UObject* Object, 
 {
     AFortPlayerControllerOutpost* This = static_cast<AFortPlayerControllerOutpost*>(Object);
     UE_LOG(LogFort, Log, TEXT("AFortPlayerControllerOutpost::DisintegrateItems_Completed: bSuccess %i"), *static_cast<const uint8_t*>(Result));
-    This->UpdateFabricatorProgress();
+    UpdateFabricatorProgress(This);
 }
 
 void AFortPlayerControllerOutpost::FabricateItem_Completed(UObject* Object, const void* Result)
@@ -416,7 +426,7 @@ void AFortPlayerControllerOutpost::FabricateItem_Completed(UObject* Object, cons
     AFortPlayerControllerOutpost* This = static_cast<AFortPlayerControllerOutpost*>(Object);
     const bool bSuccess = *static_cast<const uint8_t*>(Result) != 0;
     UE_LOG(LogFort, Log, TEXT("AFortPlayerControllerOutpost::FabricateItem_Completed: bSuccess %i"), bSuccess);
-    This->UpdateFabricatorProgress();
+    UpdateFabricatorProgress(This);
 
     UFortWorldItemDefinition* Fabricated = This->ItemPendingToFabricate;
     This->ItemPendingToFabricate = nullptr;
@@ -479,7 +489,7 @@ void AFortPlayerControllerOutpost::Hook()
     Hooks::Detour(L"UFortRegisteredPlayerInfo::OnAccountInventoryChanged", reinterpret_cast<void*>(Natives::UFortRegisteredPlayerInfo_OnAccountInventoryChanged), &OnAccountInventoryChangedHK, &OnAccountInventoryChangedOG);
 }
 
-void AFortPlayerControllerOutpost::OnAccountInventoryChangedHK(UFortRegisteredPlayerInfo* PlayerInfo, const void* ChangedItemTypes)
+static void OnAccountInventoryChangedHK(UFortRegisteredPlayerInfo* PlayerInfo, const void* ChangedItemTypes)
 {
     OnAccountInventoryChangedOG(PlayerInfo, ChangedItemTypes);
 
@@ -534,42 +544,42 @@ void AFortPlayerControllerOutpost::HookVTables()
     }
 }
 
-void AFortPlayerControllerOutpost::ServerLeaveOutpostAsParty_ImplementationHK(AFortPlayerControllerOutpost* This)
+static void ServerLeaveOutpostAsParty_ImplementationHK(AFortPlayerControllerOutpost* This)
 {
     This->ServerLeaveOutpostAsParty_Implementation();
 }
 
-void AFortPlayerControllerOutpost::ServerCleanUpOnExit_ImplementationHK(AFortPlayerControllerOutpost* This)
+static void ServerCleanUpOnExit_ImplementationHK(AFortPlayerControllerOutpost* This)
 {
     This->ServerCleanUpOnExit_Implementation();
 }
 
-void AFortPlayerControllerOutpost::ServeMoveItemToStorageVault_ImplementationHK(AFortPlayerControllerOutpost* This, const FFortItemEntry& NewlyStoredItem)
+static void ServeMoveItemToStorageVault_ImplementationHK(AFortPlayerControllerOutpost* This, const FFortItemEntry& NewlyStoredItem)
 {
     This->ServeMoveItemToStorageVault_Implementation(NewlyStoredItem);
 }
 
-void AFortPlayerControllerOutpost::ServeMoveItemFromStorageVault_ImplementationHK(AFortPlayerControllerOutpost* This, const FFortItemEntry& NewlyCollectedItem)
+static void ServeMoveItemFromStorageVault_ImplementationHK(AFortPlayerControllerOutpost* This, const FFortItemEntry& NewlyCollectedItem)
 {
     This->ServeMoveItemFromStorageVault_Implementation(NewlyCollectedItem);
 }
 
-void AFortPlayerControllerOutpost::ServerDisintegrateItem_ImplementationHK(AFortPlayerControllerOutpost* This, const FGuid& ItemGuid, int32_t Count)
+static void ServerDisintegrateItem_ImplementationHK(AFortPlayerControllerOutpost* This, const FGuid& ItemGuid, int32_t Count)
 {
     This->ServerDisintegrateItem_Implementation(ItemGuid, Count);
 }
 
-void AFortPlayerControllerOutpost::ServerFabricateItem_ImplementationHK(AFortPlayerControllerOutpost* This, const UFortWorldItemDefinition* ItemDef)
+static void ServerFabricateItem_ImplementationHK(AFortPlayerControllerOutpost* This, const UFortWorldItemDefinition* ItemDef)
 {
     This->ServerFabricateItem_Implementation(ItemDef);
 }
 
-void AFortPlayerControllerOutpost::ServerDepositPOSTResource_ImplementationHK(AFortPlayerControllerOutpost* This, const FGuid& ItemGuid, int32_t Count)
+static void ServerDepositPOSTResource_ImplementationHK(AFortPlayerControllerOutpost* This, const FGuid& ItemGuid, int32_t Count)
 {
     This->ServerDepositPOSTResource_Implementation(ItemGuid, Count);
 }
 
-void AFortPlayerControllerOutpost::ServerUpgradePOST_ImplementationHK(AFortPlayerControllerOutpost* This)
+static void ServerUpgradePOST_ImplementationHK(AFortPlayerControllerOutpost* This)
 {
     This->ServerUpgradePOST_Implementation();
 }

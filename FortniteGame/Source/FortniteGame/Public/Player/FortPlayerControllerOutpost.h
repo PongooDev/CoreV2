@@ -61,23 +61,12 @@ public:
     int32_t GetBuildingLevelFromDefinition(UObject* OutpostBuilding) const;
     void ClientOnBuildingLevelChanged(UObject* UpgradedBuilding, int32_t InLevelBeforeUpgrade);
     void OnAccountInventoryChanged();
-    void UpdateFabricatorProgress();
 
     static void Hook();
     static void HookVTables();
 
 private:
-    static void OnAccountInventoryChangedHK(UFortRegisteredPlayerInfo* PlayerInfo, const void* ChangedItemTypes);
     static void DisintegrateItems_Completed(UObject* Object, const void* Result);
     static void FabricateItem_Completed(UObject* Object, const void* Result);
     static void DepositPOSTResource_Completed(UObject* Object, const void* Result);
-
-    static void ServerLeaveOutpostAsParty_ImplementationHK(AFortPlayerControllerOutpost* This);
-    static void ServerCleanUpOnExit_ImplementationHK(AFortPlayerControllerOutpost* This);
-    static void ServeMoveItemToStorageVault_ImplementationHK(AFortPlayerControllerOutpost* This, const FFortItemEntry& NewlyStoredItem);
-    static void ServeMoveItemFromStorageVault_ImplementationHK(AFortPlayerControllerOutpost* This, const FFortItemEntry& NewlyCollectedItem);
-    static void ServerDisintegrateItem_ImplementationHK(AFortPlayerControllerOutpost* This, const FGuid& ItemGuid, int32_t Count);
-    static void ServerFabricateItem_ImplementationHK(AFortPlayerControllerOutpost* This, const UFortWorldItemDefinition* ItemDef);
-    static void ServerDepositPOSTResource_ImplementationHK(AFortPlayerControllerOutpost* This, const FGuid& ItemGuid, int32_t Count);
-    static void ServerUpgradePOST_ImplementationHK(AFortPlayerControllerOutpost* This);
 };

@@ -15,6 +15,9 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortLockDevice, Log, All);
 
+static void SetLockState(ABuildingProp_LockDevice* LockDevice, ELockState NewLockState);
+static void SetDoorOpen(ABuildingProp_LockDevice* LockDevice, bool bOpen, AController* ControllerInstigator);
+
 // 11.00 (CL-9603448) strips the server half: LockObject, UnlockObject, Open and Close (slots 0x1CB-0x1CE of
 // ABuildingProp_LockDevice_VFT 0x7FF6FD0CD6C8 in the 13338 IDB) are all the shared empty function, and the exec shared by
 // ToggleLockedState / ToggleOpenState / HandleLockableObjectDestruction (0x7FF6FA365FB0, one object parameter) calls it.
@@ -39,7 +42,7 @@ void ABuildingProp_LockDevice::LockObject(AController* ControllerInstigator)
     // Core's: ControllerInstigator isn't read. BP_KeyLockDevice passes the channel's instigator, or none from ResetDevice,
     // and checks who may use the device (its CanBeUsedBy / team options) before its channels get here.
     FindAndStoreAClosestLockableActor();
-    SetLockState(ELockState::LOCKED);
+    SetLockState(this, ELockState::LOCKED);
     UE_LOG(LogFortLockDevice, Log, TEXT("ABuildingProp_LockDevice::LockObject: %s locked %s"), *GetName(), LockableObject ? *LockableObject->GetName() : TEXT("no door"));
 #endif
 }
@@ -52,19 +55,19 @@ void ABuildingProp_LockDevice::UnlockObject(AController* ControllerInstigator)
         return;
     }
     FindAndStoreAClosestLockableActor();
-    SetLockState(ELockState::UNLOCKED);
+    SetLockState(this, ELockState::UNLOCKED);
     UE_LOG(LogFortLockDevice, Log, TEXT("ABuildingProp_LockDevice::UnlockObject: %s unlocked %s"), *GetName(), LockableObject ? *LockableObject->GetName() : TEXT("no door"));
 #endif
 }
 
 void ABuildingProp_LockDevice::Open(AController* ControllerInstigator)
 {
-    SetDoorOpen(true, ControllerInstigator);
+    SetDoorOpen(this, true, ControllerInstigator);
 }
 
 void ABuildingProp_LockDevice::Close(AController* ControllerInstigator)
 {
-    SetDoorOpen(false, ControllerInstigator);
+    SetDoorOpen(this, false, ControllerInstigator);
 }
 
 void ABuildingProp_LockDevice::ToggleLockedState(AController* ControllerInstigator)
@@ -118,7 +121,7 @@ void ABuildingProp_LockDevice::HandleLockableObjectDestruction(AActor* ActorDest
     // (21.40's flow for this isn't exported; it adds bLockableActorDeletedDuringWorldRollback, which 11.00 lacks).
     if (HasInteractionCollision() && CurrentLockState == ELockState::LOCKED)
     {
-        SetLockState(ELockState::UNLOCKED);
+        SetLockState(this, ELockState::UNLOCKED);
     }
     UE_LOG(LogFortLockDevice, Log, TEXT("ABuildingProp_LockDevice::HandleLockableObjectDestruction: %s lost its door"), *GetName());
 #endif
@@ -191,25 +194,25 @@ bool ABuildingProp_LockDevice::HasInteractionCollision() const
     return Member_InteractionCollisionComponents.IsAvailable();
 }
 
-void ABuildingProp_LockDevice::SetLockState(ELockState NewLockState)
+static void SetLockState(ABuildingProp_LockDevice* LockDevice, ELockState NewLockState)
 {
-    FlushNetDormancy();
-    CurrentLockState = NewLockState;
-    OnRep_CurrentLockState();
+    LockDevice->FlushNetDormancy();
+    LockDevice->CurrentLockState = NewLockState;
+    LockDevice->OnRep_CurrentLockState();
 }
 
 // Core's: the door's own open/close (the one its interaction calls) on the device's door, whether locked or not: the lock
 // only keeps players' interaction off the door, and ResetDevice opens or closes the door before it sets the lock. The
 // door swings away from the instigator's pawn, or to its default side without one.
-void ABuildingProp_LockDevice::SetDoorOpen(bool bOpen, AController* ControllerInstigator)
+static void SetDoorOpen(ABuildingProp_LockDevice* LockDevice, bool bOpen, AController* ControllerInstigator)
 {
 #if WITH_SERVER_CODE
-    if (Role != ROLE_Authority)
+    if (LockDevice->Role != ROLE_Authority)
     {
         return;
     }
-    FindAndStoreAClosestLockableActor();
-    ABuildingWall* Door = LockableObject ? Cast<ABuildingWall>(reinterpret_cast<UObject*>(LockableObject)) : nullptr;
+    LockDevice->FindAndStoreAClosestLockableActor();
+    ABuildingWall* Door = LockDevice->LockableObject ? Cast<ABuildingWall>(reinterpret_cast<UObject*>(LockDevice->LockableObject)) : nullptr;
     if (!Door || !Door->IsDoor() || Door->bDoorOpen == bOpen)
     {
         return;
@@ -217,27 +220,27 @@ void ABuildingProp_LockDevice::SetDoorOpen(bool bOpen, AController* ControllerIn
     AActor* DoorOpener = ControllerInstigator ? reinterpret_cast<AActor*>(ControllerInstigator->GetPawn()) : nullptr;
     if (Door->SetDoorOpen(bOpen, DoorOpener))
     {
-        UE_LOG(LogFortLockDevice, Log, TEXT("ABuildingProp_LockDevice::%s: %s %s %s"), bOpen ? TEXT("Open") : TEXT("Close"), *GetName(), bOpen ? TEXT("opened") : TEXT("closed"), *Door->GetName());
+        UE_LOG(LogFortLockDevice, Log, TEXT("ABuildingProp_LockDevice::%s: %s %s %s"), bOpen ? TEXT("Open") : TEXT("Close"), *LockDevice->GetName(), bOpen ? TEXT("opened") : TEXT("closed"), *Door->GetName());
     }
 #endif
 }
 
-void ABuildingProp_LockDevice::LockObjectHK(ABuildingProp_LockDevice* This, AController* ControllerInstigator)
+static void LockObjectHK(ABuildingProp_LockDevice* This, AController* ControllerInstigator)
 {
     This->LockObject(ControllerInstigator);
 }
 
-void ABuildingProp_LockDevice::UnlockObjectHK(ABuildingProp_LockDevice* This, AController* ControllerInstigator)
+static void UnlockObjectHK(ABuildingProp_LockDevice* This, AController* ControllerInstigator)
 {
     This->UnlockObject(ControllerInstigator);
 }
 
-void ABuildingProp_LockDevice::OpenHK(ABuildingProp_LockDevice* This, AController* ControllerInstigator)
+static void OpenHK(ABuildingProp_LockDevice* This, AController* ControllerInstigator)
 {
     This->Open(ControllerInstigator);
 }
 
-void ABuildingProp_LockDevice::CloseHK(ABuildingProp_LockDevice* This, AController* ControllerInstigator)
+static void CloseHK(ABuildingProp_LockDevice* This, AController* ControllerInstigator)
 {
     This->Close(ControllerInstigator);
 }

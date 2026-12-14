@@ -63,11 +63,4 @@ public:
 private:
     static bool HasInteractionCollisionMember() { return Member_InteractionCollisionComponent.IsAvailable() || Member_InteractionCollisionComponents.IsAvailable(); }
     bool HasInteractionCollision() const;
-    void SetLockState(ELockState NewLockState);
-    void SetDoorOpen(bool bOpen, AController* ControllerInstigator);
-
-    static void LockObjectHK(ABuildingProp_LockDevice* This, AController* ControllerInstigator);
-    static void UnlockObjectHK(ABuildingProp_LockDevice* This, AController* ControllerInstigator);
-    static void OpenHK(ABuildingProp_LockDevice* This, AController* ControllerInstigator);
-    static void CloseHK(ABuildingProp_LockDevice* This, AController* ControllerInstigator);
 };

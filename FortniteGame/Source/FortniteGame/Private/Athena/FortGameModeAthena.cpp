@@ -815,10 +815,10 @@ bool AFortGameModeAthena::ShouldSpawnVehicle(UClass* VehicleClass)
     return Params.Take<bool>(L"ReturnValue");
 }
 
-UClass* AFortGameModeAthena::GetVehicleClassOverride(UClass* DefaultVehicleClass)
+TSubclassOf<AActor> AFortGameModeAthena::GetVehicleClassOverride(TSubclassOf<AActor> DefaultVehicleClass) const
 {
     Reflection::FParams Params(FindStaticFunction_GetVehicleClassOverride(), true);
-    if (!Params.Set(L"DefaultVehicleClass", DefaultVehicleClass) || !Params.Call(this))
+    if (!Params.Set(L"DefaultVehicleClass", DefaultVehicleClass.Get()) || !Params.Call(const_cast<AFortGameModeAthena*>(this)))
     {
         return nullptr;
     }
@@ -5391,7 +5391,7 @@ UObject* AFortGameModeAthena::CreateServerBotManager(UClass* InServerBotManagerC
 #if WITH_SERVER_CODE
     // The manager goes in the game mode's level (its outer), where its constructor registers its tick functions. One per
     // match: a second bots mutator shares it.
-    UFortServerBotManagerAthena* Manager = static_cast<UFortServerBotManagerAthena*>(GetServerBotManager());
+    UFortServerBotManagerAthena* Manager = GetServerBotManager();
     if (!Manager)
     {
         // 11.31+ keeps the class on the game mode.

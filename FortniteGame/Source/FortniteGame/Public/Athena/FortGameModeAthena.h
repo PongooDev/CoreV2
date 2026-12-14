@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FortGameModeZone.h"
+#include "Athena/AI/FortServerBotManagerAthena.h"
 #include "GameplayEffect.h"
 #include "Containers/Map.h"
 #include "GameplayTagContainer.h"
@@ -249,7 +250,7 @@ public:
     // The player bot manager (8.20+, a UFortServerBotManagerAthena), which AFortAthenaMutator_Bots' BeginPlay has the game
     // mode make (CreateServerBotManager).
     DefineUProperty(UObject*, ServerBotManager)
-    UObject* GetServerBotManager() const { return Member_ServerBotManager.IsAvailable() ? static_cast<UObject*>(ServerBotManager) : nullptr; }
+    UFortServerBotManagerAthena* GetServerBotManager() const { return Member_ServerBotManager.IsAvailable() ? static_cast<UFortServerBotManagerAthena*>(static_cast<UObject*>(ServerBotManager)) : nullptr; }
     static bool HasServerBotManager() { return Member_ServerBotManager.IsAvailable(); }
     static int32_t ServerBotManagerOffset() { return Member_ServerBotManager.GetOffsetChecked(); }
     // 11.31+ (CL-10800459 +0x1018): the manager's class, which earlier builds kept on AFortAthenaMutator_Bots.
@@ -379,7 +380,7 @@ public:
     // The class a spawner of DefaultVehicleClass spawns in this match: the playlist's override (the vehicle swap
     // mutator's), or null for none. Intact; the spawners' Blueprint calls it.
     DefineUFunction(GetVehicleClassOverride)
-    UClass* GetVehicleClassOverride(UClass* DefaultVehicleClass);
+    TSubclassOf<AActor> GetVehicleClassOverride(TSubclassOf<AActor> DefaultVehicleClass) const;
     // What AFortGameStateAthena::InitializeMapInfo broadcasts at its end (8.51 0xFE3870 -> 0xF9E020, 9.40 0x1190DE0 ->
     // 0x1142050, which then sets bMapInfoInitialized); the placed vehicle spawners bind SpawnVehicle to it at BeginPlay.
     DefineUProperty(FMulticastScriptDelegate, OnMapInfoInitialized)

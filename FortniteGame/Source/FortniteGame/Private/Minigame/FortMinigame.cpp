@@ -1363,6 +1363,35 @@ void AFortMinigame::HandleVolumeStateChangedForReset(uint8_t NewState, AFortVolu
     {
         return;
     }
+    // The client's play mode (12.30 CL-12624643 RVA 0x1FBF730: a state outside MinigameEditModeStates, or the volume
+    // ReadOnly) is worked out only on OnRep_CurrentState, OnRep_Volume and a volume enter, never on the volume's own
+    // OnRep_VolumeState (RVA 0x1BC9750, which only broadcasts the volume's native state delegate). If
+    // PreGame reaches the client before the volume's Ready, the client stays in play mode and Creative_VisibleInGame
+    // devices stay hidden until a rejoin (#1124). So the volume's Ready goes out first and PreGame follows a tick
+    // later; 21.40's AFortMinigame::PostGameReset also finishes in a lambda (__l53), not inline.
+    reinterpret_cast<AActor*>(ChangedVolume)->ForceNetUpdate();
+    UWorld* const World = GetWorld();
+    if (!World)
+    {
+        return;
+    }
+    const TWeakObjectPtr<AFortMinigame> WeakThis(this);
+    const TWeakObjectPtr<AFortVolume> WeakVolume(ChangedVolume);
+    World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakThis, WeakVolume]()
+    {
+        AFortMinigame* const Minigame = WeakThis.Get();
+        AFortVolume* const ReadyVolume = WeakVolume.Get();
+        if (Minigame && ReadyVolume && static_cast<AFortVolume*>(Minigame->Volume) == ReadyVolume && ReadyVolume->VolumeState == EVolumeState::Ready)
+        {
+            Minigame->FinishPostGameReset();
+        }
+    }));
+#endif
+}
+
+void AFortMinigame::FinishPostGameReset()
+{
+#if WITH_SERVER_CODE
     const uint8_t State = CurrentState;
     // 8.20: the game's own AdvanceState takes PostGameReset to PreGame, whose SetMinigameState starts a pending or auto
     // restart itself (0x1341C80).

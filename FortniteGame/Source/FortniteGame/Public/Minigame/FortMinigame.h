@@ -278,8 +278,10 @@ public:
     // start (StartMinigame_Implementation needs PreGame or Warmup); a game still post-game here gets that step, and then
     // a restart RestartMinigame_Implementation left pending (bPendingRestart, or bAutoRestart) starts the game, as 8.20's
     // SetMinigameState does on PreGame (0x1341C80). Builds whose PostGameReset sets PreGame itself (7.40 and older) are
-    // left alone.
+    // left alone. The PreGame step runs a tick after the Ready (FinishPostGameReset), so the client has the volume's
+    // Ready before PreGame (#1124).
     void HandleVolumeStateChangedForReset(uint8_t NewState, AFortVolume* ChangedVolume);
+    void FinishPostGameReset();
 
     // 8.20 (CL-5625478)'s state machine: SetMinigameState (0x13419C0) and AdvanceState (0x1319BC0, intact) run
     // PreGame -> Setup -> Transitioning -> WaitingForCameras -> Warmup -> InProgress, and EndMinigame (0x1323CE0) and

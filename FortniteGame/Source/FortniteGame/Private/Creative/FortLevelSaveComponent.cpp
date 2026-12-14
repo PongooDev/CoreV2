@@ -59,6 +59,18 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFortLevelSaveComponent)
 // The DSS app the islands are kept in: the game's own (7.00's app_name global, 0x512EDE0, set to "creative").
 static constexpr const wchar_t* CreativeAppName = L"creative";
 
+// Core's helpers for the island load, defined below.
+static bool AppliesSaveAsQueueStep();
+static void BindRecordSpawned(UFortLevelSaveComponent* Component);
+static void CheckInLoadedPlot(UFortLevelSaveComponent* Component);
+static FString DescribeLoadedIsland(const UFortLevelSaveComponent* Component);
+static void FinishPlotLoad(UFortLevelSaveComponent* Component, bool bSucceeded, const FString& ErrorCode);
+static void LoadFeaturedIslandFallback(UFortLevelSaveComponent* Component);
+static void LoadRestrictedPlotFromDefault(UFortLevelSaveComponent* Component);
+static bool QueuePlayset(UFortLevelSaveComponent* Component, UAsyncTaskQueue* Queue, AFortVolume* Volume, const TAssetPtr<UObject>* Playset);
+static void ResetIslandSettings(UFortLevelSaveComponent* Component);
+static void SetLoadedLinkData(UFortLevelSaveComponent* Component, const FString& LinkJson);
+
 // Core's check for #866/#857 (11.00: a new island's settings machine and later prefabs' contents never spawned after a
 // default-record load): the island's record and the volume manager's spawn queue as the record is handed over, right
 // after, and on a 5 s FTimerManager timer. A record still first in the queue then never finished spawning.
@@ -73,7 +85,7 @@ static void LogIslandApply(UFortLevelSaveComponent* Component, const wchar_t* Mo
     }
     const UObject* Record = Component->LevelRecord;
     UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %s's island %s %s: record %s, volume %s (VolumeState %d); the volume manager's record queue: %s"),
-        *Component->AccountIdOfOwner.ToString(), *Component->DescribeLoadedIsland(), Moment,
+        *Component->AccountIdOfOwner.ToString(), *DescribeLoadedIsland(Component), Moment,
         Record ? *Record->GetName() : L"none", *Owner->GetName(), Volume ? static_cast<int32_t>(Volume->VolumeState) : -1,
         *Manager->DescribeLevelRecordQueue());
 }
@@ -428,12 +440,13 @@ bool UFortLevelSaveComponent::DoesPlayerHavePermissionToEdit(const FUniqueNetIdR
     return Result && *Result;
 }
 
-FString UFortLevelSaveComponent::DescribePlotPermissions() const
+// The island's owner and its PlotPermissions, with the players' names, for the permissions log line.
+static FString DescribePlotPermissions(const UFortLevelSaveComponent* Component)
 {
     // An account id as the player with it is named in the match ("Marvelco"), else the id itself.
-    const auto NameOf = [this](const FString& AccountId)
+    const auto NameOf = [Component](const FString& AccountId)
     {
-        UWorld* World = GetWorld();
+        UWorld* World = Component->GetWorld();
         AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
         if (GameState && !AccountId.IsEmpty())
         {
@@ -450,13 +463,13 @@ FString UFortLevelSaveComponent::DescribePlotPermissions() const
         }
         return AccountId;
     };
-    const FUniqueNetIdRepl& Owner = AccountIdOfOwner;
+    const FUniqueNetIdRepl& Owner = Component->AccountIdOfOwner;
     const FString OwnerName = Owner.IsValid() ? NameOf(Owner.ToString()) : FString(L"no one");
-    if (!HasPlotPermissions())
+    if (!UFortLevelSaveComponent::HasPlotPermissions())
     {
         return FString::Printf(TEXT("owner %s"), *OwnerName);
     }
-    const FFortCreativePlotPermissionData& Permissions = PlotPermissions;
+    const FFortCreativePlotPermissionData& Permissions = Component->PlotPermissions;
     FString WhiteList;
     const TArray<FString>& Ids = Permissions.WhiteList;
     for (int32_t Index = 0; Index < Ids.Num(); ++Index)
@@ -518,7 +531,7 @@ void UFortLevelSaveComponent::OnModifyCreativePlotPermissionsComplete(const FMcp
     }
     UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: the island %s's edit permissions %s: %s; %d player(s) on it told (OnCreativePermissionsChanged)%s%s"),
         Island ? *Island->GetName() : L"(none)", bSucceeded ? L"changed" : L"didn't change (the MCP refused ModifyCreativePlotPermissions)",
-        *DescribePlotPermissions(), Count, Told.IsEmpty() ? L"" : L": ", *Told);
+        *DescribePlotPermissions(this), Count, Told.IsEmpty() ? L"" : L": ", *Told);
 #endif
 }
 
@@ -679,7 +692,7 @@ void UFortLevelSaveComponent::LoadPlotFromMnemonic(const FUniqueNetIdRepl& UserI
     // The player's island the volume had is saved and checked in first.
     if (static_cast<UFortCreativeRealEstatePlotItem*>(LoadedPlot))
     {
-        CheckInLoadedPlot();
+        CheckInLoadedPlot(this);
     }
     StopPeriodicSaveTimer();
     bIsLoaded = false;
@@ -696,7 +709,7 @@ void UFortLevelSaveComponent::LoadPlotFromMnemonic(const FUniqueNetIdRepl& UserI
     Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &UFortLevelSaveComponent::SetAllowVolumeSavingAsync, false));
     LoadedPlot = nullptr;
     LoadedPlotInstanceId = FString();
-    SetLoadedLinkData(FString());
+    SetLoadedLinkData(this, FString());
     if (UScriptStruct* const NetIdStruct = FUniqueNetIdRepl::StaticStruct())
     {
         // A published island has no owner here: everyone may play it, and nobody's edits are saved.
@@ -764,11 +777,11 @@ void UFortLevelSaveComponent::QueryLinkByMnemonicComplete(const FString& Mnemoni
     {
         UE_LOG(LogFortLevelSaveComponent, Error, TEXT("Creative: QueryLinkByMnemonic failed %s (%s, HTTP %u, islandType \"%s\")"), Error, *Mnemonic, Status, *IslandType);
         // As 11.01: CloudLoadFinished empties the queue and ends the load, then the step itself ends.
-        FinishPlotLoad(false, Error);
+        FinishPlotLoad(this, false, Error);
         BroadcastResult(OnFinishedReadingMnemonicLink, false, Error);
         return;
     }
-    SetLoadedLinkData(LinkJson);
+    SetLoadedLinkData(this, LinkJson);
     reinterpret_cast<AActor*>(Volume)->ForceNetUpdate();
     UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: the island %s is %s on %s"), *Mnemonic, *FilePath, *IslandType);
     // 12.21's hub: the featured spaces with a code of their own (LinkCodeNumberToAutoLoad 0 and 1, BGA_Featured01/02's)
@@ -782,7 +795,7 @@ void UFortLevelSaveComponent::QueryLinkByMnemonicComplete(const FString& Mnemoni
     {
         SetLinkedRiftsPublished(this);
     }
-    if (!QueuePlayset(Queue, Volume, &static_cast<const TAssetPtr<UObject>&>(Definition->BasePlayset)))
+    if (!QueuePlayset(this, Queue, Volume, &static_cast<const TAssetPtr<UObject>&>(Definition->BasePlayset)))
     {
         UE_LOG(LogFortLevelSaveComponent, Warning, TEXT("Creative: %s streams no playset for the island %s"), *reinterpret_cast<AActor*>(Volume)->GetName(), *Mnemonic);
     }
@@ -799,7 +812,7 @@ FMulticastScriptDelegate* UFortLevelSaveComponent::LoadFromMnemonicLinkAsync(FSt
     // USidecarDss::DssDownload's request (11.01 0xC77C10; stripped with it in 11.10): the file as it is, without its lock.
     const FWeakObjectPtr WeakThis(this);
     const FString File = FilePath;
-    UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: Loading cloud save %s from %s"), *DescribeLoadedIsland(), *File);
+    UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: Loading cloud save %s from %s"), *DescribeLoadedIsland(this), *File);
     BackendRequest::GetContent(FString::Printf(TEXT("DSS download of %s"), *File), FString::Printf(TEXT("/api/dss/v1/%s/%s"), CreativeAppName, *File),
         FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret, [WeakThis, File](uint32_t Status, const TArray<uint8_t>& Body)
     {
@@ -813,7 +826,7 @@ FMulticastScriptDelegate* UFortLevelSaveComponent::LoadFromMnemonicLinkAsync(FSt
             if (Status != 200)
             {
                 UE_LOG(LogFortLevelSaveComponent, Error, TEXT("Creative: Failed to read user file %s with error HTTP %u!"), *File, Status);
-                This->FinishPlotLoad(false, L"download_failed");
+                FinishPlotLoad(This, false, L"download_failed");
                 return;
             }
             if (Body.Num() == 0)
@@ -830,12 +843,13 @@ FMulticastScriptDelegate* UFortLevelSaveComponent::LoadFromMnemonicLinkAsync(FSt
 #endif
 }
 
-void UFortLevelSaveComponent::SetLoadedLinkData(const FString& LinkJson)
+// The links service's link into LoadedLinkData (11.01 0x1757780), emptied for no link (0x175A520).
+static void SetLoadedLinkData(UFortLevelSaveComponent* Component, const FString& LinkJson)
 {
 #if WITH_SERVER_CODE
-    if (Member_LoadedLinkData.IsAvailable())
+    if (UFortLevelSaveComponent::HasLoadedLinkData())
     {
-        static_cast<FCreativeLoadedLinkData&>(LoadedLinkData).SetFromLink(LinkJson);
+        static_cast<FCreativeLoadedLinkData&>(Component->LoadedLinkData).SetFromLink(LinkJson);
     }
 #endif
 }
@@ -882,9 +896,10 @@ bool FCreativeLoadedLinkData::SetFromLink(const FString& LinkJson)
 #endif
 }
 
-FString UFortLevelSaveComponent::DescribeLoadedIsland() const
+// The loaded island for the log: its owner's file, or the published island's code.
+static FString DescribeLoadedIsland(const UFortLevelSaveComponent* Component)
 {
-    return static_cast<UFortCreativeRealEstatePlotItem*>(LoadedPlot) ? GetCloudSaveFileName() : GetLoadedMnemonic();
+    return static_cast<UFortCreativeRealEstatePlotItem*>(Component->LoadedPlot) ? Component->GetCloudSaveFileName() : Component->GetLoadedMnemonic();
 }
 
 void UFortLevelSaveComponent::LoadPlotFromMnemonicHK(UFortLevelSaveComponent* This, const FUniqueNetIdRepl& UserId, const FString& Mnemonic)
@@ -1079,7 +1094,9 @@ void UFortLevelSaveComponent::HookLoadPlotFromMnemonic()
 #endif
 }
 
-void UFortLevelSaveComponent::RefreshCheckpointDate()
+// Core's (PongooDev/CoreV2#488): the checkpoint's date from the DSS into LastCheckpointDateUtc, as the island loads,
+// so the island menu offers Restore for a backup made in an earlier match.
+static void RefreshCheckpointDate(UFortLevelSaveComponent* Component)
 {
 #if WITH_SERVER_CODE
     // Core-Backend's DSS answers ?info=true with the file's last write (updatedUnixMs), not its bytes; no checkpoint is
@@ -1088,16 +1105,16 @@ void UFortLevelSaveComponent::RefreshCheckpointDate()
     // has no "checkpoint-at" meta (0xF80920). The island menu (UFortCreativePublishOptions, 0x30A46E0) shows
     // "N Days ago" from UtcNow minus the date and hides the restore row when that is negative; an empty date (0 ticks,
     // 0001-01-01) read as 739,936 days ago.
-    if (!Member_LastCheckpointDateUtc.IsAvailable() || !Member_BackupSaveState.IsAvailable())
+    if (!UFortLevelSaveComponent::HasLastCheckpointDate() || !UFortLevelSaveComponent::HasBackupSaveState())
     {
         return;
     }
-    const FString File = GetCheckpointFileName();
+    const FString File = Component->GetCheckpointFileName();
     if (File.IsEmpty())
     {
         return;
     }
-    const FWeakObjectPtr WeakThis(this);
+    const FWeakObjectPtr WeakThis(Component);
     BackendRequest::GetJson(FString::Printf(TEXT("checkpoint date of %s"), *File), FString::Printf(TEXT("/api/dss/v1/creative/%s?info=true"), *File),
         FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret, [WeakThis](uint32_t Status, const FString& Body)
     {
@@ -1169,20 +1186,21 @@ void UFortLevelSaveComponent::UpdateLoadedLinkDataFromPlot()
 #endif
 }
 
-void UFortLevelSaveComponent::UpdatePlotPermissionsFromPlot()
+// Core's (the stripped load's): the loaded plot's PermissionData into PlotPermissions, as the island loads.
+static void UpdatePlotPermissionsFromPlot(UFortLevelSaveComponent* Component)
 {
 #if WITH_SERVER_CODE
     // 7.30 moved an island's permissions onto its plot item (PermissionData) and the component (PlotPermissions); the
     // game's own completion of a change (OnModifyCreativePlotPermissionsComplete) sets PlotPermissions, and nothing left
     // in the build sets it from the plot as the island loads (the load is stripped). Without it a reloaded island kept the
     // last island's permissions, or the default Private (PongooDev/CoreV2#874).
-    UFortCreativeRealEstatePlotItem* Plot = LoadedPlot;
+    UFortCreativeRealEstatePlotItem* Plot = Component->LoadedPlot;
     UScriptStruct* Struct = FFortCreativePlotPermissionData::StaticStruct();
-    if (!Plot || !Struct || !HasPlotPermissions() || !UFortCreativeRealEstatePlotItem::HasPermissionData())
+    if (!Plot || !Struct || !UFortLevelSaveComponent::HasPlotPermissions() || !UFortCreativeRealEstatePlotItem::HasPermissionData())
     {
         return;
     }
-    FFortCreativePlotPermissionData& IslandPermissions = PlotPermissions;
+    FFortCreativePlotPermissionData& IslandPermissions = Component->PlotPermissions;
     const FFortCreativePlotPermissionData& PlotPermissionData = Plot->PermissionData;
     Struct->CopyScriptStruct(&IslandPermissions, &PlotPermissionData);
 #endif
@@ -1232,7 +1250,7 @@ void UFortLevelSaveComponent::LoadPlotForUser(const FUniqueNetIdRepl& UserId, UF
     // The island the volume had is saved and checked in first; its actors go with the load's first step.
     if (UFortCreativeRealEstatePlotItem* Previous = LoadedPlot; Previous && Previous != PlotItem)
     {
-        CheckInLoadedPlot();
+        CheckInLoadedPlot(this);
     }
     StopPeriodicSaveTimer();
     if (UScriptStruct* NetIdStruct = FUniqueNetIdRepl::StaticStruct())
@@ -1242,7 +1260,7 @@ void UFortLevelSaveComponent::LoadPlotForUser(const FUniqueNetIdRepl& UserId, UF
     LoadedPlot = PlotItem;
     LoadedPlotInstanceId = PlotItem->GetItemId();
     UpdateLoadedLinkDataFromPlot();
-    UpdatePlotPermissionsFromPlot();
+    UpdatePlotPermissionsFromPlot(this);
     bIsLoaded = false;
     // A published island entered at this rift before left the volume unsavable (LoadPlotFromMnemonic, the build's own too).
     SetAllowVolumeSavingAsync(true);
@@ -1260,7 +1278,7 @@ void UFortLevelSaveComponent::LoadPlotForUser(const FUniqueNetIdRepl& UserId, UF
     // clear: the step the game's reset starts with (0xD83860, ServerClearVolume; OnFinishVolumeClear once the deferred
     // destroys are done).
     Queue->Add(reinterpret_cast<UObject*>(Volume), UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(Volume, &AFortVolume::ClearVolumeOnServer));
-    if (!QueuePlayset(Queue, Volume, PlotItem->GetBasePlayset()))
+    if (!QueuePlayset(this, Queue, Volume, PlotItem->GetBasePlayset()))
     {
         UE_LOG(LogFortLevelSaveComponent, Warning, TEXT("Creative: %s's island streams no playset: the volume %s has %s"), *User, *Volume->GetName(),
             !UPlaysetLevelStreamComponent::GetForActor(reinterpret_cast<AActor*>(Volume)) ? L"no UPlaysetLevelStreamComponent" : L"bLoadPlaysetFromPlot off");
@@ -1283,13 +1301,14 @@ void UFortLevelSaveComponent::LoadPlotForUser(const FUniqueNetIdRepl& UserId, UF
 #endif
 }
 
-bool UFortLevelSaveComponent::QueuePlayset(UAsyncTaskQueue* Queue, AFortVolume* Volume, const TAssetPtr<UObject>* Playset)
+// The volume's playset replaced by Playset, as steps on its queue. False when the volume streams none.
+static bool QueuePlayset(UFortLevelSaveComponent* Component, UAsyncTaskQueue* Queue, AFortVolume* Volume, const TAssetPtr<UObject>* Playset)
 {
     // The island's own level, as BeginRestrictedPlotLoad queues a featured island's (bLoadPlaysetFromPlot): a playset the
     // stream component already holds is set again (it is loaded), another one replaces the streamed one (the old level
     // out, the plot's playset loaded and the volume's, its level in).
     UPlaysetLevelStreamComponent* const Stream = UPlaysetLevelStreamComponent::GetForActor(reinterpret_cast<AActor*>(Volume));
-    if (!Stream || !LoadsPlaysetFromPlot())
+    if (!Stream || !Component->LoadsPlaysetFromPlot())
     {
         return false;
     }
@@ -1309,11 +1328,11 @@ bool UFortLevelSaveComponent::QueuePlayset(UAsyncTaskQueue* Queue, AFortVolume* 
     {
         // 7.10+: the plot's playset is the step's payload, as BeginRestrictedPlotLoad binds it (7.20 0x1068AF0).
         const FSoftObjectPtr PlaysetToLoad = Playset ? FSoftObjectPtr(*Playset) : FSoftObjectPtr();
-        Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &UFortLevelSaveComponent::LoadPlaysetAsync, PlaysetToLoad));
+        Queue->Add(Component, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(Component, &UFortLevelSaveComponent::LoadPlaysetAsync, PlaysetToLoad));
     }
     else
     {
-        Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &UFortLevelSaveComponent::LoadPlaysetAsync));
+        Queue->Add(Component, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(Component, &UFortLevelSaveComponent::LoadPlaysetAsync));
     }
     Queue->Add(reinterpret_cast<UObject*>(Stream),
         UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(Stream, &UPlaysetLevelStreamComponent::LoadPlaysetAsyncNoCallback));
@@ -1363,7 +1382,7 @@ FMulticastScriptDelegate* UFortLevelSaveComponent::LoadFromDssAsync()
             {
                 if (UFortLevelSaveComponent* This = static_cast<UFortLevelSaveComponent*>(WeakThis.Get()))
                 {
-                    This->FinishPlotLoad(false, L"no_sidecar");
+                    FinishPlotLoad(This, false, L"no_sidecar");
                 }
             }));
         }
@@ -1397,7 +1416,7 @@ FMulticastScriptDelegate* UFortLevelSaveComponent::LoadFromDssAsync()
         if (!bCheckedOut)
         {
             UE_LOG(LogFortLevelSaveComponent, Error, TEXT("Creative: Failed to read user file %s - %s with error HTTP %u!"), *File, *User, Status);
-            This->FinishPlotLoad(false, L"checkout_failed");
+            FinishPlotLoad(This, false, L"checkout_failed");
             return;
         }
         if (Contents.Num() == 0)
@@ -1511,7 +1530,7 @@ void UFortLevelSaveComponent::FinalizeDownload(const TArray<uint8_t>& Contents)
 {
 #if WITH_SERVER_CODE
     const FString User = AccountIdOfOwner.ToString();
-    const FString File = DescribeLoadedIsland();
+    const FString File = DescribeLoadedIsland(this);
     UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: Successfully downloaded %s - %s."), *File, *User);
     // A new record of the volume's for the island (the last one goes with its bindings), read from the file, then the
     // read's own end: the records tidied and OnFinishedRead, which the component answers (OnFinishedRecordRead:
@@ -1524,7 +1543,7 @@ void UFortLevelSaveComponent::FinalizeDownload(const TArray<uint8_t>& Contents)
         // No OnFinishedRead: the record stays invalid, so nothing overwrites the player's file.
         UE_LOG(LogFortLevelSaveComponent, Error, TEXT("Creative: %s's island %s (%d bytes) couldn't be read into the volume's record (%s)"), *User, *File, Contents.Num(),
             !Record ? L"no record" : Natives::ULevelSaveRecord_ReadFromBuffer ? L"its header doesn't read, or ULevelSaveRecord::ReadFromArchive failed" : L"ULevelSaveRecord::ReadFromBuffer not found");
-        FinishPlotLoad(false, L"read_failed");
+        FinishPlotLoad(this, false, L"read_failed");
         return;
     }
     int32_t NumCleared = 0;
@@ -1536,7 +1555,7 @@ void UFortLevelSaveComponent::FinalizeDownload(const TArray<uint8_t>& Contents)
     }
     if (static_cast<UFortCreativeRealEstatePlotItem*>(LoadedPlot))
     {
-        BindRecordSpawned();
+        BindRecordSpawned(this);
     }
     Record->NotifyFinishedRead(true);
     if (AppliesSaveAsQueueStep())
@@ -1552,7 +1571,7 @@ void UFortLevelSaveComponent::FinalizeDownload(const TArray<uint8_t>& Contents)
         LogIslandApply(this, L"was handed to the volume manager");
         LogIslandApplyLater(this);
     }
-    FinishPlotLoad(true, L"");
+    FinishPlotLoad(this, true, L"");
 #endif
 }
 
@@ -1564,7 +1583,7 @@ void UFortLevelSaveComponent::LoadFromDefault(uint32_t Status)
     UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: No cloud save found. Loading default record for user %s cloudsave=%s - %u."), *AccountIdOfOwner.ToString(),
         *GetCloudSaveFileName(), Status);
     ResetLevelRecord();
-    BindRecordSpawned();
+    BindRecordSpawned(this);
     if (AppliesSaveAsQueueStep())
     {
         // 10.40+ as the game's own (11.00 CL-9562734 0x174D590; 10.40 0x161DF50): the record's read ended, then the
@@ -1577,7 +1596,7 @@ void UFortLevelSaveComponent::LoadFromDefault(uint32_t Status)
         }
         LogIslandApply(this, L"is new, its playset's record goes to the world as the load's next step");
         LogIslandApplyLater(this);
-        FinishPlotLoad(true, L"");
+        FinishPlotLoad(this, true, L"");
         return;
     }
     // The island settings live on the volume (its mutator list's PropertyOverrideArray, which the island's settings
@@ -1585,19 +1604,20 @@ void UFortLevelSaveComponent::LoadFromDefault(uint32_t Status)
     // settings of its own kept the last island's (#794, 10.10; a 10.40 default load broadcast no OnSettingsChanged, so
     // the volume kept the last island's time of day override). Back to the defaults before the record is applied, by
     // the list's own writer.
-    ResetIslandSettings();
+    ResetIslandSettings(this);
     LogIslandApply(this, L"is new, its playset's record goes to the world");
     ApplySaveToWorld();
     PrioritizePlayersRecord();
     LogIslandApply(this, L"was handed to the volume manager");
     LogIslandApplyLater(this);
-    FinishPlotLoad(true, L"");
+    FinishPlotLoad(this, true, L"");
 #endif
 }
 
-void UFortLevelSaveComponent::ResetIslandSettings()
+// The island settings (the volume's mutator list) back to their defaults, by the list's own writer.
+static void ResetIslandSettings(UFortLevelSaveComponent* Component)
 {
-    AActor* const Volume = GetOwner();
+    AActor* const Volume = Component->GetOwner();
     const TArray<UActorComponent*> Lists = Volume && UFortMutatorListComponent::StaticClass() && UFortMutatorListComponent::FindStaticFunction_SetPropertyOverrides()
         ? Volume->GetComponentsByClass(UFortMutatorListComponent::StaticClass()) : TArray<UActorComponent*>();
     if (Lists.Num() > 0)
@@ -1617,12 +1637,14 @@ static DEFINE_FUNCTION(ExecHandleRecordSpawned)
     P_NATIVE_END;
 }
 
-void UFortLevelSaveComponent::BindRecordSpawned()
+// Core's (#910, 8.50+): a player's island whose record has no settings machine gets one. Bound to the record's
+// FinishSpawningDelegate before it is applied; see RestoreSettingsMachine.
+static void BindRecordSpawned(UFortLevelSaveComponent* Component)
 {
 #if WITH_SERVER_CODE
     // 8.50 and later; before it the record keeps the machine among its other actors (8.20), and Core leaves it alone.
     UClass* const RecordClass = ULevelSaveRecord::StaticClass();
-    ULevelSaveRecord* const Record = LevelRecord;
+    ULevelSaveRecord* const Record = Component->LevelRecord;
     if (!Record || !RecordClass || !ULevelSaveRecord::HasVolumeInfoActorRecords() || !AFortMinigameSettingsBuilding::StaticClass())
     {
         return;
@@ -1633,7 +1655,7 @@ void UFortLevelSaveComponent::BindRecordSpawned()
         const UFunction* Signature = Spawning && Spawning->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
             ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Spawning)->SignatureFunction) : nullptr;
         RecordSpawnedHandler = Signature && Finder::ResolveClassFunctionMap()
-            ? StaticClass()->AddNativeFunction(L"HandleRecordSpawned", &ExecHandleRecordSpawned, Signature) : nullptr;
+            ? UFortLevelSaveComponent::StaticClass()->AddNativeFunction(L"HandleRecordSpawned", &ExecHandleRecordSpawned, Signature) : nullptr;
         if (!RecordSpawnedHandler)
         {
             UE_LOG(LogFortLevelSaveComponent, Error, TEXT("Creative: an island saved without its settings machine stays without one (FinishSpawningDelegate's signature or UClass::FuncMap not found)"));
@@ -1641,7 +1663,7 @@ void UFortLevelSaveComponent::BindRecordSpawned()
         }
     }
     FMulticastScriptDelegate& Spawned = Record->FinishSpawningDelegate;
-    Spawned.AddUniqueDynamic(this, RecordSpawnedHandler->GetFName());
+    Spawned.AddUniqueDynamic(Component, RecordSpawnedHandler->GetFName());
 #endif
 }
 
@@ -1695,7 +1717,7 @@ void UFortLevelSaveComponent::RestoreSettingsMachine()
     const int32_t RecordsBefore = VolumeInfo.Num();
     const FString Island = GetCloudSaveFileName();
     // The settings live in the volume's mutator list, where the last island's are left when no machine brings its own.
-    ResetIslandSettings();
+    ResetIslandSettings(this);
     AFortMinigameSettingsBuilding* const Machine = AFortMinigameSettingsBuilding::SpawnForVolume(Volume);
     if (!Machine)
     {
@@ -1720,7 +1742,9 @@ void UFortLevelSaveComponent::RestoreSettingsMachine()
 #endif
 }
 
-bool UFortLevelSaveComponent::AppliesSaveAsQueueStep()
+// Whether the build ends an island's load as BeginRestrictedPlotLoad does (10.40+): the record applied by the queue's
+// ApplySaveToWorldAsync step after the cloud load, OnPlotLoadComplete as the queue's completion.
+static bool AppliesSaveAsQueueStep()
 {
     return UAsyncTaskQueue::CanStartWithCompletion() && Natives::ULevelSaveBaseComponent_ApplySaveToWorldAsync && Natives::UFortLevelSaveComponent_OnPlotLoadComplete;
 }
@@ -1787,22 +1811,24 @@ static const TArray<FString>* FeaturedCodes()
     return &Codes;
 }
 
-bool UFortLevelSaveComponent::UsesCuratedHubDefault() const
+// Whether this is a curated hub that loads its plot definition with no title file.
+static bool UsesCuratedHubDefault(const UFortLevelSaveComponent* Component)
 {
-    UObject* const Definition = RestrictedPlotDefinition;
+    UObject* const Definition = Component->RestrictedPlotDefinition;
     UClass* const DefinitionClass = UFortCreativeRealEstatePlotItemDefinition::StaticClass();
-    return bCuratedHub && bAutoLoadFromRestrictedPlotDefinition && Definition && DefinitionClass && Definition->IsA(DefinitionClass)
+    return Component->bCuratedHub && Component->bAutoLoadFromRestrictedPlotDefinition && Definition && DefinitionClass && Definition->IsA(DefinitionClass)
         && reinterpret_cast<UFortCreativeRealEstatePlotItemDefinition*>(Definition)->InitialSaveFileName.IsEmpty();
 }
 
-bool UFortLevelSaveComponent::LacksFeaturedCode() const
+// Whether this is a featured island space whose BeginPlay found no code for its index.
+static bool LacksFeaturedCode(const UFortLevelSaveComponent* Component)
 {
     const TArray<FString>* Codes = FeaturedCodes();
-    if (!Codes || !Member_LinkCodeNumberToAutoLoad.IsAvailable() || bCuratedHub)
+    if (!Codes || !UFortLevelSaveComponent::HasLinkCodeNumberToAutoLoad() || Component->bCuratedHub)
     {
         return false;
     }
-    const int32_t Index = LinkCodeNumberToAutoLoad;
+    const int32_t Index = Component->LinkCodeNumberToAutoLoad;
     return Index >= 0 && Index >= Codes->Num();
 }
 
@@ -1825,8 +1851,8 @@ void UFortLevelSaveComponent::BindRestrictedPlotDefaults(UObject* WorldContextOb
         {
             continue;
         }
-        const bool bHub = Component->UsesCuratedHubDefault();
-        const bool bFeatured = !bHub && Component->LacksFeaturedCode();
+        const bool bHub = UsesCuratedHubDefault(Component);
+        const bool bFeatured = !bHub && LacksFeaturedCode(Component);
         if (!bHub && !bFeatured)
         {
             continue;
@@ -1878,7 +1904,7 @@ void UFortLevelSaveComponent::BindRestrictedPlotDefaults(UObject* WorldContextOb
         {
             if (UFortLevelSaveComponent* This = static_cast<UFortLevelSaveComponent*>(WeakComponent.Get()))
             {
-                This->LoadFeaturedIslandFallback();
+                LoadFeaturedIslandFallback(This);
             }
         }));
     }
@@ -1913,119 +1939,123 @@ void UFortLevelSaveComponent::HandleRestrictedPlotLoaded(bool bSucceeded, const 
         }
         if (This->bCuratedHub)
         {
-            This->LoadRestrictedPlotFromDefault();
+            LoadRestrictedPlotFromDefault(This);
         }
         else
         {
-            This->LoadFeaturedIslandFallback();
+            LoadFeaturedIslandFallback(This);
         }
     }));
 #endif
 }
 
-void UFortLevelSaveComponent::LoadFeaturedIslandFallback()
+// A featured island space with no code of its own: a featured code by its index, else its plot's own record.
+static void LoadFeaturedIslandFallback(UFortLevelSaveComponent* Component)
 {
 #if WITH_SERVER_CODE
-    AActor* const Volume = GetOwner();
+    AActor* const Volume = Component->GetOwner();
     const FString VolumeName = Volume ? Volume->GetName() : FString(L"?");
     const TArray<FString>* Codes = FeaturedCodes();
-    if (bIsLoaded || !Codes || !Member_LinkCodeNumberToAutoLoad.IsAvailable())
+    if (Component->bIsLoaded || !Codes || !UFortLevelSaveComponent::HasLinkCodeNumberToAutoLoad())
     {
         return;
     }
     // A featured code again, by the space's index: what the component's BeginPlay does with its own (the mnemonic load
     // with the space's owner, none). A player can still put another island in through the rift's Enter Code.
-    const int32_t Index = LinkCodeNumberToAutoLoad;
+    const int32_t Index = Component->LinkCodeNumberToAutoLoad;
     if (Codes->Num() > 0 && Index >= 0 && Natives::UFortLevelSaveComponent_LoadPlotFromMnemonic)
     {
         const FString Code = (*Codes)[Index % Codes->Num()];
         UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: the featured island space %s (index %d) has no code of its own, so it loads the featured island %s (%d featured)"),
             *VolumeName, Index, *Code, Codes->Num());
-        LoadPlotFromMnemonic(AccountIdOfOwner, Code);
+        Component->LoadPlotFromMnemonic(Component->AccountIdOfOwner, Code);
         return;
     }
-    if (RestrictedPlotDefinition)
+    if (Component->RestrictedPlotDefinition)
     {
-        LoadRestrictedPlotFromDefault();
+        LoadRestrictedPlotFromDefault(Component);
         return;
     }
     UE_LOG(LogFortLevelSaveComponent, Warning, TEXT("Creative: the featured island space %s (index %d) has no code and no plot of its own, so its rift stays shut: publish an island for it"), *VolumeName, Index);
 #endif
 }
 
-void UFortLevelSaveComponent::LoadRestrictedPlotFromDefault()
+// ResetLevelRecord, the record's NotifyFinishedRead(true), then BeginRestrictedPlotLoad's last steps: the queue's
+// ApplySaveToWorldAsync(false) with OnPlotLoadComplete as completion. No save timer: the space has no owner.
+static void LoadRestrictedPlotFromDefault(UFortLevelSaveComponent* Component)
 {
 #if WITH_SERVER_CODE
-    AFortVolume* const Volume = GetVolume();
+    AFortVolume* const Volume = Component->GetVolume();
     UAsyncTaskQueue* const Queue = Volume && UAsyncTaskQueue::IsAvailable() ? Volume->GetTaskQueue() : nullptr;
-    if (!Queue || bIsLoaded)
+    if (!Queue || Component->bIsLoaded)
     {
         return;
     }
     const FString VolumeName = reinterpret_cast<AActor*>(Volume)->GetName();
-    ResetLevelRecord();
-    ULevelSaveRecord* const Record = LevelRecord;
+    Component->ResetLevelRecord();
+    ULevelSaveRecord* const Record = Component->LevelRecord;
     if (!Record)
     {
         UE_LOG(LogFortLevelSaveComponent, Error, TEXT("Creative: %s's playset gave no record, so it keeps only its level"), *VolumeName);
         return;
     }
     Record->NotifyFinishedRead(true);
-    LogIslandApply(this, bCuratedHub ? L"is the curated hub with no featured hub, its playset's record goes to the world"
+    LogIslandApply(Component, Component->bCuratedHub ? L"is the curated hub with no featured hub, its playset's record goes to the world"
         : L"is a featured island space with no featured island, its playset's record goes to the world");
-    LogIslandApplyLater(this);
-    Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &ULevelSaveBaseComponent::ApplySaveToWorldAsync, false));
-    Queue->Start(UAsyncTaskQueue::FOnQueueComplete::CreateUObject(this, &UFortLevelSaveComponent::OnPlotLoadComplete));
+    LogIslandApplyLater(Component);
+    Queue->Add(Component, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(Component, &ULevelSaveBaseComponent::ApplySaveToWorldAsync, false));
+    Queue->Start(UAsyncTaskQueue::FOnQueueComplete::CreateUObject(Component, &UFortLevelSaveComponent::OnPlotLoadComplete));
     UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %s has no title file for its plot, so it loads its playset's own record (%s)"), *VolumeName, *Record->GetName());
 #endif
 }
 
-void UFortLevelSaveComponent::FinishPlotLoad(bool bSucceeded, const FString& ErrorCode)
+static void FinishPlotLoad(UFortLevelSaveComponent* Component, bool bSucceeded, const FString& ErrorCode)
 {
 #if WITH_SERVER_CODE
     // The game's own end of a load: CloudLoadFinished(Result) broadcasts OnFinishedLoadingCloudFiles (the queue's step
     // ends) and, the queue empty, finishes it (bIsLoaded, the volume Ready, the rift told). The island is then saved on
     // the component's timer, by the game's own SaveOutLevelRecord (0xF5B8F0: the DSS upload).
-    UFortCreativeRealEstatePlotItem* const Plot = LoadedPlot;
+    UFortCreativeRealEstatePlotItem* const Plot = Component->LoadedPlot;
     // Named first: CloudLoadFinished empties the link of a load that failed.
-    const FString Island = DescribeLoadedIsland();
+    const FString Island = DescribeLoadedIsland(Component);
     FAsyncTaskResultStorage Result(bSucceeded, ErrorCode);
-    Reflection::FParams Params(FindStaticFunction_CloudLoadFinished(), true);
+    Reflection::FParams Params(UFortLevelSaveComponent::FindStaticFunction_CloudLoadFinished(), true);
     if (Result.IsValid() && Params.CopyStruct(L"Result", &Result.Get()))
     {
-        Params.Call(this);
+        Params.Call(Component);
     }
     // A published island isn't saved.
     if (bSucceeded && Plot)
     {
-        StartPeriodicSaveTimer();
+        Component->StartPeriodicSaveTimer();
         // 7.10's island menu offers Restore by the checkpoint's date (PongooDev/CoreV2#488).
-        RefreshCheckpointDate();
+        RefreshCheckpointDate(Component);
     }
-    UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %s's island %s %s"), *AccountIdOfOwner.ToString(), *Island,
-        bSucceeded ? (bIsLoaded && !Plot ? L"is loaded" : bIsLoaded ? L"is loaded; it saves to the DSS on the volume's timer and as the volume goes read-only for a game"
+    UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %s's island %s %s"), *Component->AccountIdOfOwner.ToString(), *Island,
+        bSucceeded ? (Component->bIsLoaded && !Plot ? L"is loaded" : Component->bIsLoaded ? L"is loaded; it saves to the DSS on the volume's timer and as the volume goes read-only for a game"
             : L"is read, but the volume's queue has steps left, so the load isn't finished") : *(FString(L"didn't load: ") + ErrorCode));
 #endif
 }
 
-void UFortLevelSaveComponent::CheckInLoadedPlot()
+// The loaded island's last save, with its checkin (the game's own cloud save, as the component's EndPlay calls it).
+static void CheckInLoadedPlot(UFortLevelSaveComponent* Component)
 {
 #if WITH_SERVER_CODE
-    UFortCreativeRealEstatePlotItem* Plot = LoadedPlot;
+    UFortCreativeRealEstatePlotItem* Plot = Component->LoadedPlot;
     if (!Plot)
     {
         return;
     }
-    const FUniqueNetIdRepl& Owner = AccountIdOfOwner;
-    const FString File = GetCloudSaveFileName();
-    StopPeriodicSaveTimer();
+    const FUniqueNetIdRepl& Owner = Component->AccountIdOfOwner;
+    const FString File = Component->GetCloudSaveFileName();
+    Component->StopPeriodicSaveTimer();
     // The last save, with the checkin: the game's own cloud save as its EndPlay calls it (7.00 0xF41600, bCheckin true;
     // 8.20 0x11D4F40: CheckIn alone while the volume is in a game, else SaveAndCheckIn).
-    AFortVolume* Volume = GetVolume();
+    AFortVolume* Volume = Component->GetVolume();
     const uint32_t Operation = Volume && Volume->VolumeState == EVolumeState::ReadOnly ? Natives::ESaveOperation::CheckIn : Natives::ESaveOperation::SaveAndCheckIn;
-    const bool bSaved = bIsLoaded && SaveToCloudStorage(Operation);
+    const bool bSaved = Component->bIsLoaded && Component->SaveToCloudStorage(Operation);
     UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %s's island %s unloads%s"), *Owner.ToString(), *File,
-        !bIsLoaded ? L" before it loaded: nothing to save" : !bSaved ? L" unsaved: the cloud save or the record's writer wasn't found, or the record isn't valid"
+        !Component->bIsLoaded ? L" before it loaded: nothing to save" : !bSaved ? L" unsaved: the cloud save or the record's writer wasn't found, or the record isn't valid"
         : Operation == Natives::ESaveOperation::CheckIn ? L": checked in unsaved (its volume is in a game)" : L": saved and checked in");
 #endif
 }
@@ -2091,7 +2121,7 @@ void UFortLevelSaveComponent::UnloadPlotForUser()
     {
         return;
     }
-    CheckInLoadedPlot();
+    CheckInLoadedPlot(this);
     // The volume back to its template for the next player: the game's own reset, on the volume's queue.
     if (AFortVolumeManager* Manager = AFortVolumeManager::Get(Volume))
     {

@@ -267,6 +267,7 @@ public:
     // 11.00's CP_Island_GroupMaster have six: FortVolumeActor17-20 (Featured_Temperate_Medium1-4, FeaturedIsland1-4.island)
     // and FortVolumeActor21-22 (a code only).
     DefineOptionalUProperty(int32_t, LinkCodeNumberToAutoLoad)
+    static bool HasLinkCodeNumberToAutoLoad() { return Member_LinkCodeNumberToAutoLoad.IsAvailable(); }
     static bool HasCuratedHub() { return Member_bCuratedHub.IsAvailable(); }
     // Broadcast by OnPlotLoadComplete (11.00 CL-9562734 0x1752430, +0x180) with the load's result.
     DefineUProperty(FMulticastScriptDelegate, OnFinishedReadingCloudFiles)
@@ -289,6 +290,7 @@ public:
     DefineUProperty(FMulticastScriptDelegate, OnFinishedWritingCloudFiles)
     static bool HasBackupStates() { return Member_BackupSaveState.IsAvailable() && Member_RestoringState.IsAvailable(); }
     static bool HasLastCheckpointDate() { return Member_LastCheckpointDateUtc.IsAvailable(); }
+    static bool HasBackupSaveState() { return Member_BackupSaveState.IsAvailable(); }
     static bool HasOnFinishedWritingCloudFiles() { return Member_OnFinishedWritingCloudFiles.IsAvailable(); }
     bool IsAutoSaving() const { return Member_bIsAutoSaving.IsAvailable() && bIsAutoSaving; }
     // The island tools' rate limits (config: 0 publish, 1 backup, 2 restore), or Fallback where the build has none.
@@ -302,14 +304,13 @@ public:
 
     // The code of the published island loaded here (LoadedLinkData), empty for a player's own island and before 7.10.
     DefineUStructProperty(FCreativeLoadedLinkData, LoadedLinkData)
+    static bool HasLoadedLinkData() { return Member_LoadedLinkData.IsAvailable(); }
     FString GetLoadedMnemonic() const { return Member_LoadedLinkData.IsAvailable() ? static_cast<FString>(LoadedLinkData.Mnemonic) : FString(); }
     // Core's (Epic's server half is stripped): the loaded plot's title, tagline, video and introduction into
     // LoadedLinkData, which the island menu's Description tab reads; run as a player's island loads and unloads (emptied
     // then) and after its description is saved (SetCreativePlotMetadata). A published island loaded by its code keeps
     // the link the game's mnemonic load gives it.
     void UpdateLoadedLinkDataFromPlot();
-    // Core's (the stripped load's): the loaded plot's PermissionData into PlotPermissions, as the island loads.
-    void UpdatePlotPermissionsFromPlot();
 
     static bool IsAvailable() { return StaticClass() && Member_LoadedPlot.IsAvailable() && Member_AccountIdOfOwner.IsAvailable(); }
     // Whether the island's playset comes with its plot (bLoadPlaysetFromPlot: the stream component streams the plot's).
@@ -350,13 +351,7 @@ public:
     // (11.00 CL-9562734 0x174D590): ResetLevelRecord, the record's NotifyFinishedRead(true), CloudLoadFinished; the
     // queue's ApplySaveToWorldAsync step applies it.
     void LoadFromDefault(uint32_t Status);
-    // Core's (#910, 8.50+): a player's island whose record has no settings machine gets one. Bound to the record's
-    // FinishSpawningDelegate before it is applied; see RestoreSettingsMachine.
-    void BindRecordSpawned();
     void HandleRecordSpawned();
-    // Whether the build ends an island's load as BeginRestrictedPlotLoad does (10.40+): the record applied by the queue's
-    // ApplySaveToWorldAsync step after the cloud load, OnPlotLoadComplete as the queue's completion.
-    static bool AppliesSaveAsQueueStep();
     // The game's own end of a load (Natives::UFortLevelSaveComponent_OnPlotLoadComplete), the queue's completion.
     void OnPlotLoadComplete(const FAsyncTaskResult& Result);
     // The game's own (Natives::UFortLevelSaveComponent_ResetLevelRecord): the record back to the volume's playset's.
@@ -379,15 +374,6 @@ public:
     static void BindRestrictedPlotDefaults(UObject* WorldContextObject);
     // The bound handler: on the restricted load's enumerate_title_file_not_found, the default on the next tick.
     void HandleRestrictedPlotLoaded(bool bSucceeded, const FString& ErrorCode);
-    // ResetLevelRecord, the record's NotifyFinishedRead(true), then BeginRestrictedPlotLoad's last steps: the queue's
-    // ApplySaveToWorldAsync(false) with OnPlotLoadComplete as completion. No save timer: the space has no owner.
-    void LoadRestrictedPlotFromDefault();
-    // A featured island space with no code of its own: a featured code by its index, else its plot's own record.
-    void LoadFeaturedIslandFallback();
-    // Whether this is a curated hub that loads its plot definition with no title file.
-    bool UsesCuratedHubDefault() const;
-    // Whether this is a featured island space whose BeginPlay found no code for its index.
-    bool LacksFeaturedCode() const;
     // The island's file, as the game names it (0xF476E0): islands/personal/<owner's account id>/<plot item id>.island.
     FString GetCloudSaveFileName() const;
     // Its checkpoint, the island menu's backup (7.10's "islands/personal/%s/%s.%s" with "checkpoint.island", 0xF76CE0).
@@ -407,11 +393,6 @@ public:
     FMulticastScriptDelegate* LoadFromMnemonicLinkAsync(FString FilePath);
     FMulticastScriptDelegate* ClearLevelRecordAsync();
     FMulticastScriptDelegate* SetAllowVolumeSavingAsync(bool bAllowSaving);
-    // The loaded island for the log: its owner's file, or the published island's code.
-    FString DescribeLoadedIsland() const;
-    // Core's (PongooDev/CoreV2#488): the checkpoint's date from the DSS into LastCheckpointDateUtc, as the island loads,
-    // so the island menu offers Restore for a backup made in an earlier match.
-    void RefreshCheckpointDate();
     // The game's own cloud save (Natives::UFortLevelSaveComponent_CloudSave) in the build's shape: Operation is an
     // ESaveOperation (Natives.h), which builds before 7.30 take as bCheckin. 7.40+ get the record written out first, as
     // their own callers do; false when there is no valid record to write (nothing is saved then).
@@ -444,21 +425,10 @@ public:
 
 private:
     static void OnModifyCreativePlotPermissionsCompleteHK(UFortLevelSaveComponent* This, const FMcpQueryResult* Result, void* NewPermissions);
-    // The island's owner and its PlotPermissions, with the players' names, for the permissions log line.
-    FString DescribePlotPermissions() const;
-    void FinishPlotLoad(bool bSucceeded, const FString& ErrorCode);
-    // The volume's playset replaced by Playset, as steps on its queue. False when the volume streams none.
-    bool QueuePlayset(UAsyncTaskQueue* Queue, AFortVolume* Volume, const TAssetPtr<UObject>* Playset);
     void QueryLinkByMnemonicComplete(const FString& Mnemonic, uint32_t Status, const FString& LinkJson);
-    // The links service's link into LoadedLinkData (11.01 0x1757780), emptied for no link (0x175A520).
-    void SetLoadedLinkData(const FString& LinkJson);
     static void LoadPlotFromMnemonicHK(UFortLevelSaveComponent* This, const FUniqueNetIdRepl& UserId, const FString& Mnemonic);
     // 12.10: the stripped load inlined into BeginPlay, at its OnStartPlotLoadForUser broadcast of "not_authorized".
     static void InlinedLoadPlotFromMnemonicHK(FMulticastScriptDelegate* OnStartPlotLoad, void* Result);
     static bool HookInlinedLoadPlotFromMnemonic(uintptr_t BeginPlay);
     void RestoreSettingsMachine();
-    // The island settings (the volume's mutator list) back to their defaults, by the list's own writer.
-    void ResetIslandSettings();
-    // The loaded island's last save, with its checkin (the game's own cloud save, as the component's EndPlay calls it).
-    void CheckInLoadedPlot();
 };

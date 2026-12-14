@@ -883,7 +883,7 @@ void AFortPickup::TossOntoFloor(const FVector& FloorLocation, AFortPawn* ItemOwn
     Movement->MaxSpeed = LaunchVelocity.Size();
 }
 
-void AFortPickup::SetPickupTarget(AFortPawn* PickupTarget, float InFlyTime, const FVector& InStartDirection, bool bPlayPickupSound)
+void AFortPickup::SetPickupTarget(AFortPawn* PickupTarget, float InFlyTime, const FVector InStartDirection, bool bPlayPickupSound)
 {
     if (!Natives::AFortPickup_SetPickupTarget && !Finder::ResolvePickupGiveLive())
     {

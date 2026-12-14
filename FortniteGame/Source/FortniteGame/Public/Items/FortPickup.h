@@ -217,7 +217,7 @@ public:
     // Tosses the pickup from where it is in a short arc that lands it on FloorLocation, a point on the floor. It rises 70
     // over its start (or the landing, if higher), or as far as LaunchUpSpeed takes it when one is given.
     void TossOntoFloor(const FVector& FloorLocation, AFortPawn* ItemOwner, float LaunchUpSpeed = 0.0f);
-    void SetPickupTarget(AFortPawn* PickupTarget, float InFlyTime = -1.0f, const FVector& InStartDirection = FVector(0.0f, 0.0f, 1.0f), bool bPlayPickupSound = true);
+    void SetPickupTarget(AFortPawn* PickupTarget, float InFlyTime = -1.0f, const FVector InStartDirection = FVector(0.0f, 0.0f, 1.0f), bool bPlayPickupSound = true);
     // The pickup's own IFortInteractInterface::CanInteract for a simple interaction (a press, or walking over it) by
     // RequestingPawn: false once it is picked up or flying into another pickup, and whatever its class adds.
     bool CanInteract(AFortPlayerPawn* RequestingPawn);

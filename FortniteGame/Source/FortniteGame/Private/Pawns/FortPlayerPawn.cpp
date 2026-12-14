@@ -163,7 +163,7 @@ static void SendRevivePlayerStatEvent(AFortPlayerControllerZone* Reviver, AFortP
 #endif
 }
 
-void AFortPlayerPawn::ResetGameplayAttributes(bool bIgnoreStatClamp)
+void AFortPlayerPawn::ResetGameplayAttributes(const bool bIgnoreStatClamp)
 {
     if (Finder::ResolveResetGameplayAttributesLive())
     {

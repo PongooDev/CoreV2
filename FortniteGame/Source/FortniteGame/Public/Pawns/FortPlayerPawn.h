@@ -137,7 +137,7 @@ public:
     static bool HasVortexParams() { return Member_VortexParams.IsAvailable(); }
 
     // bIgnoreStatClamp (reflected from 9.00): without it Save the World's stat clamp applies (CombatStatClampsPerTheater).
-    void ResetGameplayAttributes(bool bIgnoreStatClamp = false);
+    void ResetGameplayAttributes(const bool bIgnoreStatClamp = false);
     bool EquipLastWeapon();
     // 3.0 and later: whether the pawn rides its personal vehicle (movement style PersonalVehicle, which the pawn sets while
     // it has Gameplay.Action.Player.PersonalVehicle). False where the build has no such function.

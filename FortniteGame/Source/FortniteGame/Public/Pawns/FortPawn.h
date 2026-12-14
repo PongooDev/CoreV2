@@ -200,10 +200,10 @@ public:
     float GetMaxHealth() const;
     float GetShield() const;
     float GetMaxShield() const;
-    // Server: the health set's MaxHealth and Health base values, through the pawn's own setters (they replicate). False
-    // when this build has no setter.
-    bool SetHealth(float NewHealth);
-    bool SetMaxHealth(float NewMaxHealth);
+    // Server: the health set's MaxHealth and Health base values, through the pawn's own setters (they replicate). Nothing
+    // where the build has no setter (callers that report it check FindStaticFunction_SetHealth/SetMaxHealth).
+    void SetHealth(float NewHealthVal);
+    void SetMaxHealth(float NewHealthVal);
     // Server (#155): MaxHealth's current value made NewMaxHealth whatever its effects say (Battle Royale's
     // GE_Map_Athena_Vitality_Health overrides it to 100, which no base value gets past). The value is the property's
     // until the effects on MaxHealth or its base change again. Health's clamp follows it, so health can reach it, and a
@@ -211,15 +211,15 @@ public:
     bool ForceMaxHealth(float NewMaxHealth);
     // Server (6.01 on): the pawn's gravity and jump attributes, through AFortPawn::SetGravityJumpMultipliers (7.30
     // CL-4834550 native 0x139B190), as AFortGameModeAthena::FinishRestartPlayer (0xD1A0B0) gives a restarted player's
-    // pawn the game state's gravity mutator's values. False when this build has no such UFunction.
-    bool SetGravityJumpMultipliers(float NewGravityVal, float NewVehicleGravityVal, float NewJumpZ, float NewJumpHorizontalAcceleration, float NewJumpHorizontalVelocity);
+    // pawn the game state's gravity mutator's values. Nothing when this build has no such UFunction.
+    void SetGravityJumpMultipliers(float NewGravityVal, float NewVehicleGravityVal, float NewJumpZ, float NewJumpHorizontalAcceleration, float NewJumpHorizontalVelocity);
     // 6.01 on: Epic's AFortPawn::SetGravityMultiplier(NewGravityVal), the base of the pawn's FortMovementSet GravityZScale
     // on its +0xC70 ability system (9.00 CL-6337466 native 0x176D1C0). Nothing when this build has no such UFunction.
     void SetGravityMultiplier(float NewGravityVal);
     // Server (6.01 on): Epic's AFortPawn::SetMovementSpeedMultiplier(NewMovementSpeedVal), the pawn's movement speed
     // multiplier (9.00 CL-6337466 native 0xffff800825bc0490 execs it: its +0xC70 ability system takes the value).
-    // "cheat speed" (#677) uses it where it exists. False when this build has no such UFunction.
-    bool SetMovementSpeedMultiplier(float NewMovementSpeedVal);
+    // "cheat speed" (#677) uses it where it exists. Nothing when this build has no such UFunction.
+    void SetMovementSpeedMultiplier(float NewMovementSpeedVal);
     // Server (#155): the health set's maximum shield (Shield) made NewMaxShield whatever its effects say, the way
     // ForceMaxHealth does it (Battle Royale's GE_Map_Athena_Vitality_Health caps it at 100), and the shield's clamp with
     // it. False without a health set that has shields.

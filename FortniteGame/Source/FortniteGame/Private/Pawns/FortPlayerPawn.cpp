@@ -1027,7 +1027,7 @@ void AFortPlayerPawn::PopFootstepBankOverrideHK(AFortPlayerPawn* This, int32_t P
     This->PopFootstepBankOverride(Priority, InFootstepBankOverride);
 }
 
-void AFortPlayerPawn::ManualReviveFromDBNO(UClass* ReviveGameplayEffectsOverride)
+void AFortPlayerPawn::ManualReviveFromDBNO(TSubclassOf<UGameplayEffect> ReviveGameplayEffectsOverride)
 {
 #if WITH_SERVER_CODE
     // 🟡 The body is inferred, as AFortPlayerPawnAthena::ForceReviveFromDBNO's: a revive nobody performs is the build's
@@ -1040,11 +1040,12 @@ void AFortPlayerPawn::ManualReviveFromDBNO(UClass* ReviveGameplayEffectsOverride
         return;
     }
     AController* const PawnController = static_cast<AController*>(Controller);
-    if (ReviveGameplayEffectsOverride && PawnController && bServerReviveRestored)
+    UClass* const ReviveEffectClass = ReviveGameplayEffectsOverride;
+    if (ReviveEffectClass && PawnController && bServerReviveRestored)
     {
-        ServerReviveFromDBNO_Implementation(PawnController, ReviveGameplayEffectsOverride);
+        ServerReviveFromDBNO_Implementation(PawnController, ReviveEffectClass);
         UE_LOG(LogFort, Log, TEXT("ManualReviveFromDBNO: %s %s (with %s)"), *GetName(), bIsDBNO ? TEXT("is still down (its controller's revive was refused)") : TEXT("is up"),
-            *GetNameSafe(ReviveGameplayEffectsOverride));
+            *GetNameSafe(ReviveEffectClass));
         return;
     }
     static UFunction* const Revive = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerPawn:ReviveFromDBNO");

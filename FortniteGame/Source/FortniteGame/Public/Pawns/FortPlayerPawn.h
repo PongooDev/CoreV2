@@ -3,6 +3,7 @@
 #include "GameplayEffect.h"
 #include "GameplayTagContainer.h"
 #include "Pawns/FortPawn.h"
+#include "Templates/SubclassOf.h"
 #include "UObject/Stack.h"
 #include "UObject/WeakObjectPtr.h"
 
@@ -217,7 +218,7 @@ public:
     // 8.30+: the server gets a downed player up (GenMission_TieredWaves' DoTeamRespawn at a wave's end, which 9.00's
     // Wargames turn on). Stripped from the build's server code.
     // 11.00 (CL-9603448) adds the parameter: the effect the revive applies instead of the pawn's own.
-    void ManualReviveFromDBNO(UClass* ReviveGameplayEffectsOverride = nullptr);
+    void ManualReviveFromDBNO(TSubclassOf<UGameplayEffect> ReviveGameplayEffectsOverride = nullptr);
     DECLARE_FUNCTION(execManualReviveFromDBNO);
     static void HookManualReviveNative();
 

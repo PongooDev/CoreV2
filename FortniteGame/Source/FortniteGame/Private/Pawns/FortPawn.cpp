@@ -236,32 +236,38 @@ float AFortPawn::GetMaxShield() const
     return CallFloatGetter(this, StaticFunction_GetMaxShield());
 }
 
-static bool CallFloatSetter(AFortPawn* Pawn, UFunction* Function, float Value)
+static void CallFloatSetter(AFortPawn* Pawn, UFunction* Function, float Value)
 {
     Reflection::FParams Params(Function);
-    return Function && Params.Set(L"NewHealthVal", Value) && Params.Call(Pawn);
+    if (Function && Params.Set(L"NewHealthVal", Value))
+    {
+        Params.Call(Pawn);
+    }
 }
 
-bool AFortPawn::SetHealth(float NewHealth)
+void AFortPawn::SetHealth(float NewHealthVal)
 {
-    return CallFloatSetter(this, FindStaticFunction_SetHealth(), NewHealth);
+    CallFloatSetter(this, FindStaticFunction_SetHealth(), NewHealthVal);
 }
 
-bool AFortPawn::SetMaxHealth(float NewMaxHealth)
+void AFortPawn::SetMaxHealth(float NewHealthVal)
 {
-    return CallFloatSetter(this, FindStaticFunction_SetMaxHealth(), NewMaxHealth);
+    CallFloatSetter(this, FindStaticFunction_SetMaxHealth(), NewHealthVal);
 }
 
-bool AFortPawn::SetGravityJumpMultipliers(float NewGravityVal, float NewVehicleGravityVal, float NewJumpZ, float NewJumpHorizontalAcceleration, float NewJumpHorizontalVelocity)
+void AFortPawn::SetGravityJumpMultipliers(float NewGravityVal, float NewVehicleGravityVal, float NewJumpZ, float NewJumpHorizontalAcceleration, float NewJumpHorizontalVelocity)
 {
     UFunction* const Function = FindStaticFunction_SetGravityJumpMultipliers();
     if (!Function)
     {
-        return false;
+        return;
     }
     Reflection::FParams Params(Function);
-    return Params.Set(L"NewGravityVal", NewGravityVal) && Params.Set(L"NewVehicleGravityVal", NewVehicleGravityVal) && Params.Set(L"NewJumpZ", NewJumpZ)
-        && Params.Set(L"NewJumpHorizontalAcceleration", NewJumpHorizontalAcceleration) && Params.Set(L"NewJumpHorizontalVelocity", NewJumpHorizontalVelocity) && Params.Call(this);
+    if (Params.Set(L"NewGravityVal", NewGravityVal) && Params.Set(L"NewVehicleGravityVal", NewVehicleGravityVal) && Params.Set(L"NewJumpZ", NewJumpZ)
+        && Params.Set(L"NewJumpHorizontalAcceleration", NewJumpHorizontalAcceleration) && Params.Set(L"NewJumpHorizontalVelocity", NewJumpHorizontalVelocity))
+    {
+        Params.Call(this);
+    }
 }
 
 void AFortPawn::SetGravityMultiplier(float NewGravityVal)
@@ -278,15 +284,18 @@ void AFortPawn::SetGravityMultiplier(float NewGravityVal)
     }
 }
 
-bool AFortPawn::SetMovementSpeedMultiplier(float NewMovementSpeedVal)
+void AFortPawn::SetMovementSpeedMultiplier(float NewMovementSpeedVal)
 {
     UFunction* const Function = FindStaticFunction_SetMovementSpeedMultiplier();
     if (!Function)
     {
-        return false;
+        return;
     }
     Reflection::FParams Params(Function);
-    return Params.Set(L"NewMovementSpeedVal", NewMovementSpeedVal) && Params.Call(this);
+    if (Params.Set(L"NewMovementSpeedVal", NewMovementSpeedVal))
+    {
+        Params.Call(this);
+    }
 }
 
 bool AFortPawn::ForceMaxHealth(float NewMaxHealth)

@@ -2842,9 +2842,9 @@ void FCoreAthenaBotController::ApplyGameStateModifiers(AFortPlayerPawnAthena* Pa
     // (0x139B190). Passed as 0xD1A2B3..0xD1A2E4 pass it: the gravity, the vehicle gravity, the jump's Z, then the data's
     // JumpHorizontalVelocityOverride and JumpHorizontalAccelerationOverride, in that order.
     FGravityMovementData Gravity;
-    if (GameState && GameState->GetMutatorGravityData(Gravity)
-        && Pawn->SetGravityJumpMultipliers(Gravity.GravityZScale, Gravity.VehicleGravityZScale, Gravity.JumpZVelocityOverride, Gravity.JumpHorizontalVelocityOverride, Gravity.JumpHorizontalAccelerationOverride))
+    if (GameState && GameState->GetMutatorGravityData(Gravity) && AFortPawn::FindStaticFunction_SetGravityJumpMultipliers())
     {
+        Pawn->SetGravityJumpMultipliers(Gravity.GravityZScale, Gravity.VehicleGravityZScale, Gravity.JumpZVelocityOverride, Gravity.JumpHorizontalVelocityOverride, Gravity.JumpHorizontalAccelerationOverride);
         static int32_t LoggedGravity = 0;
         if (LoggedGravity < 2)
         {

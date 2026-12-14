@@ -4837,10 +4837,11 @@ static FMaxHealth* FindMaxHealth(const AFortPlayerController* PlayerController)
 // (KeepMaxHealth). The maximum it has afterwards, or nullopt.
 static TOptional<float> ApplyMaxHealth(AFortPawn* Pawn, float Wanted)
 {
-    if (!Pawn->SetMaxHealth(Wanted))
+    if (!AFortPawn::FindStaticFunction_SetMaxHealth())
     {
         return {};
     }
+    Pawn->SetMaxHealth(Wanted);
     float Got = Pawn->GetMaxHealth();
     if (FMath::Abs(Got - Wanted) > 0.5f)
     {
@@ -5624,11 +5625,12 @@ void UFortCheatManager::HealthPercent(const FString& Arguments)
     const float Fraction = Value > 1.0f ? Value / 100.0f : Value;
     const float Max = Pawn->GetMaxHealth();
     // At least 1: a pawn at 0 health that isn't dead is stuck between the two.
-    if (!Pawn->SetHealth(FMath::Max(1.0f, Max * Fraction)))
+    if (!AFortPawn::FindStaticFunction_SetHealth())
     {
         Reply(TEXT("HealthPercent needs FortPawn's SetHealth, which this build doesn't have"));
         return;
     }
+    Pawn->SetHealth(FMath::Max(1.0f, Max * Fraction));
     Reply(FString::Printf(TEXT("Health set to %.0f/%.0f (%.0f%%)"), Pawn->GetHealth(), Max, Fraction * 100.0f));
 #endif
 }
@@ -5998,11 +6000,12 @@ void UFortCheatManager::SetHealth(const FString& Arguments)
         return;
     }
     const float Max = Pawn->GetMaxHealth();
-    if (!Pawn->SetHealth(FMath::Min(Value, Max)))
+    if (!AFortPawn::FindStaticFunction_SetHealth())
     {
         Reply(TEXT("SetHealth needs FortPawn's SetHealth, which this build doesn't have"));
         return;
     }
+    Pawn->SetHealth(FMath::Min(Value, Max));
     Reply(FString::Printf(TEXT("Health set to %.0f/%.0f%s"), Pawn->GetHealth(), Max,
         Value > Max + 0.5f ? TEXT(" (your maximum; maxhealth raises it)") : TEXT("")));
 #endif
@@ -6360,8 +6363,9 @@ void UFortCheatManager::Speed(const FString& Arguments)
 
     // Epic's own way to change a pawn's speed (#677), on the builds that have it (6.01 on); the movement set's and the
     // stats row's scaling below stay for the older ones.
-    if (Pawn->SetMovementSpeedMultiplier(Multiplier.GetValue()))
+    if (AFortPawn::FindStaticFunction_SetMovementSpeedMultiplier())
     {
+        Pawn->SetMovementSpeedMultiplier(Multiplier.GetValue());
         FSpeedPlayer& Entry = SpeedPlayers[SpeedPlayers.Emplace()];
         Entry.Player = PlayerController;
         Entry.Pawn = Pawn;

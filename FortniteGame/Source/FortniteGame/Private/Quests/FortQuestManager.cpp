@@ -3901,12 +3901,16 @@ static void SendStatEventWithTagsHK(UFortQuestManager* This, const void* CustomS
         bInMatch = Alive[Index] == PlayerController;
     }
     // 11.00+: held while the player is in the match, then saved after the end-of-match ClientQuestsUpdated
-    // (UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress).
+    // (UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress). Only leaving AlivePlayers ends the hold here, not
+    // bPawnDamageDone: 11.00+ have no native flush of the pawn's recorded damage at its death (gone from 10.30), so a Damage
+    // event about the player's own pawn is Core's HandlePawnDidDamage for a hit on themselves, mid-match. One flushed a
+    // living winner's hold at 21:34:39 (#1128, 12.30: mid-match UpdateQuests resumed, the end-of-match list stayed empty).
+    // The death itself ends it from OnPawnDied.
     UFortPlayerControllerAthenaXPComponent* XPComponent = PlayerController && UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress()
         ? static_cast<UFortPlayerControllerAthenaXPComponent*>(const_cast<AFortPlayerControllerAthena*>(PlayerController)->XPComponent) : nullptr;
     if (XPComponent && !MatchQuestUpdatesOf(This, reinterpret_cast<UObject*>(GameMode)).bQuestsReported)
     {
-        if (!bInMatch || bPawnDamageDone)
+        if (!bInMatch)
         {
             XPComponent->SendEndOfMatchQuests(This);
         }

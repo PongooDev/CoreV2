@@ -222,12 +222,6 @@ private:
     void CalculateBounds(FTransform& OutSelectionToWorld, FBox& OutSelectionSpaceActorsBounds);
     AActor* SpawnActorWithTransform(AActor* ActorToSpawn, FTransform TargetTransform, bool bAllowGravity, bool bAllowOverlap, bool bIgnoreStructuralIssues,
         bool bForPreviewing);
-    static void ServerAddItemToMoveTool_ImplementationHK(AFortCreativeMoveTool* This, AFortPlayerControllerAthena* FortPC, UObject* PlaysetToSpawn);
-    // The own record of the menu's playset or prop as content; null without one.
-    TSharedPtr<FCreativeUserContent> ReadPlaysetContent(UObject* Item);
-    // The actor a level save record describes, with the record's properties (bForPreviewing: off the structural grid).
-    static AActor* SpawnActorFromTemplate(UWorld* World, const FActorTemplateRecord& Template, const FTransform& TargetTransform, ULevel* Level, AFortPlayerController* Controller,
-        AFortVolumeManager* VolumeManager, bool bForPreviewing);
     UObjectInteractionBehavior* DetermineActorMoveMode(const TArray<AActor*>& Actors);
     UObjectInteractionBehavior* GetInteractionBehaviorForActor(AActor* Actor);
     uint8_t GetSelectionPropertyForActors();
@@ -242,13 +236,4 @@ private:
     float& TargetTractorBeamOffset() const;
     float& TractorBeamOffset() const;
     uint8_t* CachedMoveToolSettings() const;
-
-    static void ServerStartInteracting_ImplementationHK(AFortCreativeMoveTool* This, const TArray<AActor*>& Actors, const FTransform& DragStart);
-    static void ServerDuplicateStartInteracting_ImplementationHK(AFortCreativeMoveTool* This, const TArray<AActor*>& Actors, const FTransform& DragStart);
-    static void ServerSpawnActorWithTransform_ImplementationHK(AFortCreativeMoveTool* This, AActor* ActorToSpawn, const FTransform& TargetTransform, bool bAllowOverlap,
-        bool bAllowGravity, bool bIgnoreStructuralIssues, bool bForPreviewing);
-    static void ServerSpawnSelectedActorsWithTransform_ImplementationHK(AFortCreativeMoveTool* This, bool bAllowOverlap, bool bAllowGravity, bool bIgnoreStructuralIssues,
-        bool bForPreviewing);
-    static void ServerAddToQuickBar_ImplementationHK(AFortCreativeMoveTool* This, const TArray<AActor*>& Actors, int32_t DesiredSlotIndex);
-    static void ServerClearQuickBarSlot_ImplementationHK(AFortCreativeMoveTool* This, int32_t DesiredSlotIndex);
 };

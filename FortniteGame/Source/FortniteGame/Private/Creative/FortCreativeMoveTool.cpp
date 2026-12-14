@@ -697,7 +697,8 @@ void AFortCreativeMoveTool::StartInteracting(const TArray<AActor*>& Actors)
     }
 }
 
-AActor* AFortCreativeMoveTool::SpawnActorFromTemplate(UWorld* World, const FActorTemplateRecord& Template, const FTransform& TargetTransform, ULevel* Level, AFortPlayerController* Controller,
+// The actor a level save record describes, with the record's properties (bForPreviewing: off the structural grid).
+static AActor* SpawnActorFromTemplate(UWorld* World, const FActorTemplateRecord& Template, const FTransform& TargetTransform, ULevel* Level, AFortPlayerController* Controller,
     AFortVolumeManager* VolumeManager, bool bForPreviewing)
 {
     UClass* const TemplateClass = Template.GetActorClass();
@@ -1285,7 +1286,8 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
     return true;
 }
 
-TSharedPtr<FCreativeUserContent> AFortCreativeMoveTool::ReadPlaysetContent(UObject* Item)
+// The own record of the menu's playset or prop as content; null without one.
+static TSharedPtr<FCreativeUserContent> ReadPlaysetContent(AFortCreativeMoveTool* MoveTool, UObject* Item)
 {
     // 11.00 to 11.11 send the playset itself. 11.20 (CL-10297577) sends the menu's UFortItemDefinition: a prefab's grenade
     // (PlaysetToSpawn) or a prop (UFortPlaysetPropItemDefinition, its one actor in ActorSaveRecord).
@@ -1388,7 +1390,7 @@ TSharedPtr<FCreativeUserContent> AFortCreativeMoveTool::ReadPlaysetContent(UObje
     Content->bRequiresGridPlacement = Playset != nullptr;
     if (NumLeftOut > 0)
     {
-        UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s goes without %d of %s's %d actors, no building actors"), *NameOf(this), NumLeftOut, *NameOf(Item), NumInstances);
+        UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s goes without %d of %s's %d actors, no building actors"), *NameOf(MoveTool), NumLeftOut, *NameOf(Item), NumInstances);
     }
     return Content->Actors.Num() > 0 ? Content : nullptr;
 }
@@ -1406,7 +1408,7 @@ void AFortCreativeMoveTool::ServerAddItemToMoveTool_Implementation(AFortPlayerCo
     }
     else
     {
-        const TSharedPtr<FCreativeUserContent> Content = ReadPlaysetContent(PlaysetToSpawn);
+        const TSharedPtr<FCreativeUserContent> Content = ReadPlaysetContent(this, PlaysetToSpawn);
         Refusal = !Content ? L"its record has nothing to spawn" : !AddContentToMoveTool(FortPC, *Content) ? L"the phone didn't take it" : nullptr;
     }
     const TStructArray<FCreativeSelectedActorInfo>& Held = SelectedActors;
@@ -1423,7 +1425,7 @@ void AFortCreativeMoveTool::ServerAddItemToMoveTool_Implementation(AFortPlayerCo
     }
 }
 
-void AFortCreativeMoveTool::ServerAddItemToMoveTool_ImplementationHK(AFortCreativeMoveTool* This, AFortPlayerControllerAthena* FortPC, UObject* PlaysetToSpawn)
+static void ServerAddItemToMoveTool_ImplementationHK(AFortCreativeMoveTool* This, AFortPlayerControllerAthena* FortPC, UObject* PlaysetToSpawn)
 {
     This->ServerAddItemToMoveTool_Implementation(FortPC, PlaysetToSpawn);
 }
@@ -1509,34 +1511,34 @@ void AFortCreativeMoveTool::ServerClearQuickBarSlot_Implementation(int32_t Desir
     }
 }
 
-void AFortCreativeMoveTool::ServerStartInteracting_ImplementationHK(AFortCreativeMoveTool* This, const TArray<AActor*>& Actors, const FTransform& DragStart)
+static void ServerStartInteracting_ImplementationHK(AFortCreativeMoveTool* This, const TArray<AActor*>& Actors, const FTransform& DragStart)
 {
     This->ServerStartInteracting_Implementation(Actors, DragStart);
 }
 
-void AFortCreativeMoveTool::ServerDuplicateStartInteracting_ImplementationHK(AFortCreativeMoveTool* This, const TArray<AActor*>& Actors, const FTransform& DragStart)
+static void ServerDuplicateStartInteracting_ImplementationHK(AFortCreativeMoveTool* This, const TArray<AActor*>& Actors, const FTransform& DragStart)
 {
     This->ServerDuplicateStartInteracting_Implementation(Actors, DragStart);
 }
 
-void AFortCreativeMoveTool::ServerSpawnActorWithTransform_ImplementationHK(AFortCreativeMoveTool* This, AActor* ActorToSpawn, const FTransform& TargetTransform, bool bAllowOverlap,
+static void ServerSpawnActorWithTransform_ImplementationHK(AFortCreativeMoveTool* This, AActor* ActorToSpawn, const FTransform& TargetTransform, bool bAllowOverlap,
     bool bAllowGravity, bool bIgnoreStructuralIssues, bool bForPreviewing)
 {
     This->ServerSpawnActorWithTransform_Implementation(ActorToSpawn, TargetTransform, bAllowOverlap, bAllowGravity, bIgnoreStructuralIssues, bForPreviewing);
 }
 
-void AFortCreativeMoveTool::ServerSpawnSelectedActorsWithTransform_ImplementationHK(AFortCreativeMoveTool* This, bool bAllowOverlap, bool bAllowGravity, bool bIgnoreStructuralIssues,
+static void ServerSpawnSelectedActorsWithTransform_ImplementationHK(AFortCreativeMoveTool* This, bool bAllowOverlap, bool bAllowGravity, bool bIgnoreStructuralIssues,
     bool bForPreviewing)
 {
     This->ServerSpawnSelectedActorsWithTransform_Implementation(bAllowOverlap, bAllowGravity, bIgnoreStructuralIssues, bForPreviewing);
 }
 
-void AFortCreativeMoveTool::ServerAddToQuickBar_ImplementationHK(AFortCreativeMoveTool* This, const TArray<AActor*>& Actors, int32_t DesiredSlotIndex)
+static void ServerAddToQuickBar_ImplementationHK(AFortCreativeMoveTool* This, const TArray<AActor*>& Actors, int32_t DesiredSlotIndex)
 {
     This->ServerAddToQuickBar_Implementation(Actors, DesiredSlotIndex);
 }
 
-void AFortCreativeMoveTool::ServerClearQuickBarSlot_ImplementationHK(AFortCreativeMoveTool* This, int32_t DesiredSlotIndex)
+static void ServerClearQuickBarSlot_ImplementationHK(AFortCreativeMoveTool* This, int32_t DesiredSlotIndex)
 {
     This->ServerClearQuickBarSlot_Implementation(DesiredSlotIndex);
 }

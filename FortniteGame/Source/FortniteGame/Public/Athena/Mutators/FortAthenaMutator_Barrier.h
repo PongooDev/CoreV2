@@ -9,7 +9,6 @@
 
 class AAthenaBarrierFlag;
 class AAthenaBigBaseWall;
-class AFortAthenaMutator_Fill;
 class AFortGameModeAthena;
 class UClass;
 class UCustomCharacterPart;
@@ -105,31 +104,11 @@ public:
     // The Barrier mutators among the game mode's GameplayMutators.
     static void ForEachBarrierMutator(AFortGameModeAthena* GameMode, void (*Visit)(AFortAthenaMutator_Barrier*, AFortGameModeAthena*, uint8_t), uint8_t GamePhaseStep);
 
-private:
-    // Half the width of a restaurant (TeamObjective_Food1_C's floor pieces reach 1024 from its middle).
-    static constexpr float RestaurantHalfExtent = 1024.0f;
-    // The player building grid: 512 uu cells, 384 uu a level.
-    static constexpr float BuildingCellSize = 512.0f;
-    static constexpr float BuildingLevelHeight = 384.0f;
+    static bool HasObjectiveMaxZDiff() { return Member_ObjectiveMaxZDiff.IsAvailable(); }
+    static bool HasObjectiveMaxSpawnHeight() { return Member_ObjectiveMaxSpawnHeight.IsAvailable(); }
+    static bool HasObjectivesSpawnSameHeight() { return Member_ObjectivesSpawnSameHeight.IsAvailable(); }
+    static bool HasLavaLevelRelativeToMascot() { return Member_LavaLevelRelativeToMascot.IsAvailable(); }
 
-    // The restaurants, once: from BusLocked on and once the storm's circles are picked.
-    void SpawnModeObjects(AFortGameModeAthena* GameMode);
-    // The wall along the game state's FlightPathMidLine (AAthenaBigBaseWall::CreateWall), its foot at the lowest ground
-    // along the line, and the mutator's side of its two delegates.
-    void SpawnBigBaseWall(AFortGameModeAthena* GameMode);
-    // Each team's restaurant (ObjectiveFlag) ObjectiveDistanceFromWall off the wall, either side of the point of its line
-    // nearest the play area's centre (storm circle SafeZoneIndex's), on the side its bus flies, the mascots facing each
-    // other; the mascot's destroyed delegate, the team's CheckHealthThreshold timer and the HUD's objective entry.
-    void SpawnObjectives(AFortGameModeAthena* GameMode, const FVector& SafeZoneCenter, int32_t SafeZoneIndex);
-    void SpawnObjective(FBarrierTeamState& TeamState, const FVector& Location, float HeadYaw, int32_t ObjectId);
-    // Core's names (21.40 names none), like the spawning functions'.
-    // Deep Fried (a Fill mutator in the playlist): the restaurants' floors ObjectiveZOffset building levels over the ground,
-    // under ObjectiveMaxSpawnHeight, at one height (ObjectivesSpawnSameHeight) or at most ObjectiveMaxZDiff apart.
-    void PlaceFloatingObjectives(float (&InOutLevelZ)[2]) const;
-    // Deep Fried: the lava's cap, LavaLevelRelativeToMascot over the lower mascot (ABuildingFillFloor::SetCapHeight).
-    void CapLavaAtMascots(AFortGameModeAthena* GameMode);
-    // The playlist's Fill mutator (Deep Fried's lava), null without one.
-    static AFortAthenaMutator_Fill* FindFillMutator(AFortGameModeAthena* GameMode);
     // The build's CheckHealthThreshold(TeamNum) (0xD30510): the mascot's damage state from its health against
     // ObjectiveHealthTiers, and the game message of a new one.
     void CheckHealthThreshold(uint8_t TeamNum);
@@ -141,7 +120,11 @@ private:
     void OnWallStartingToComeDown();
     // 21.40's OnWallIsDown: GameMsg_WallDown (EventId 2), and the mascots can be damaged from now on.
     void OnWallIsDown();
-    void SendMutatorEvent(int32_t EventId, int32_t EventParam1);
+
+private:
+    // The restaurants, once: from BusLocked on and once the storm's circles are picked. Core's name; 21.40's mutator
+    // keeps a bSpawnedModeObjects.
+    void SpawnModeObjects(AFortGameModeAthena* GameMode);
 
     // The unreflected WinningTeam (6.30 +0x384, 103 from the constructor until a team has won), from the reflected
     // ObjectiveFlag before it (+0x378). Null where the value there isn't the constructor's or a team's.

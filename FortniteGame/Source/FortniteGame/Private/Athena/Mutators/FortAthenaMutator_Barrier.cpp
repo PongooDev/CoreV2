@@ -36,6 +36,19 @@ static constexpr int32_t NoWinningTeam = 103;
 // How often a team's CheckHealthThreshold looks at its mascot. The build keeps the timer's handle in the team state
 // (CheckHealthThreshold clears it), not the rate it was set with; once a second is Core's.
 static constexpr float HealthCheckRate = 1.0f;
+// Half the width of a restaurant (TeamObjective_Food1_C's floor pieces reach 1024 from its middle).
+static constexpr float RestaurantHalfExtent = 1024.0f;
+// The player building grid: 512 uu cells, 384 uu a level.
+static constexpr float BuildingCellSize = 512.0f;
+static constexpr float BuildingLevelHeight = 384.0f;
+
+// Core's helpers for the mode objects (21.40 names none), defined below.
+static void SpawnBigBaseWall(AFortAthenaMutator_Barrier* Mutator, AFortGameModeAthena* GameMode);
+static void SpawnObjectives(AFortAthenaMutator_Barrier* Mutator, AFortGameModeAthena* GameMode, const FVector& SafeZoneCenter, int32_t SafeZoneIndex);
+static AFortAthenaMutator_Fill* FindFillMutator(AFortGameModeAthena* GameMode);
+static void PlaceFloatingObjectives(const AFortAthenaMutator_Barrier* Mutator, float (&InOutLevelZ)[2]);
+static void CapLavaAtMascots(AFortAthenaMutator_Barrier* Mutator, AFortGameModeAthena* GameMode);
+static void SpawnObjective(AFortAthenaMutator_Barrier* Mutator, FBarrierTeamState& TeamState, const FVector& Location, float HeadYaw, int32_t ObjectId);
 
 static AFortGameStateAthena* GameStateOf(AFortGameModeAthena* GameMode)
 {
@@ -195,7 +208,7 @@ void AFortAthenaMutator_Barrier::OnGamePhaseStepChanged(AFortGameModeAthena* Gam
     // starts. The restaurants come at BusLocked, once the storm has its circles.
     if (!BigBaseWall && GamePhaseStep >= EAthenaGamePhaseStep::GetWarmup())
     {
-        SpawnBigBaseWall(GameMode);
+        SpawnBigBaseWall(this, GameMode);
     }
     if (GamePhaseStep == EAthenaGamePhaseStep::GetBusLocked())
     {
@@ -232,18 +245,20 @@ void AFortAthenaMutator_Barrier::SpawnModeObjects(AFortGameModeAthena* GameMode)
     }
     if (!BigBaseWall)
     {
-        SpawnBigBaseWall(GameMode);
+        SpawnBigBaseWall(this, GameMode);
     }
-    SpawnObjectives(GameMode, SafeZoneCenter, SafeZoneIndex);
+    SpawnObjectives(this, GameMode, SafeZoneCenter, SafeZoneIndex);
 #endif
 }
 
-void AFortAthenaMutator_Barrier::SpawnBigBaseWall(AFortGameModeAthena* GameMode)
+// The wall along the game state's FlightPathMidLine (AAthenaBigBaseWall::CreateWall), its foot at the lowest ground
+// along the line, and the mutator's side of its two delegates.
+static void SpawnBigBaseWall(AFortAthenaMutator_Barrier* Mutator, AFortGameModeAthena* GameMode)
 {
 #if WITH_SERVER_CODE
     AFortGameStateAthena* GameState = GameStateOf(GameMode);
-    UWorld* World = GetWorld();
-    UClass* WallClass = BigBaseWallClass;
+    UWorld* World = Mutator->GetWorld();
+    UClass* WallClass = Mutator->BigBaseWallClass;
     if (!GameState || !World || !WallClass || !AFortGameStateAthena::HasTeamFlightPaths())
     {
         UE_LOG(LogFort, Warning, TEXT("Food Fight: no barrier (%s)"), !WallClass ? L"the mutator has no BigBaseWallClass" : L"no flight paths in this build");
@@ -267,7 +282,7 @@ void AFortAthenaMutator_Barrier::SpawnBigBaseWall(AFortGameModeAthena* GameMode)
     for (int32_t Sample = 0; Sample <= GroundSamples; ++Sample)
     {
         FVector Ground;
-        if (GroundUnder(this, Start + (End - Start) * (static_cast<float>(Sample) / GroundSamples), Ground) && (!bFoundGround || Ground.Z < ZLevel))
+        if (GroundUnder(Mutator, Start + (End - Start) * (static_cast<float>(Sample) / GroundSamples), Ground) && (!bFoundGround || Ground.Z < ZLevel))
         {
             ZLevel = Ground.Z;
             bFoundGround = true;
@@ -275,28 +290,31 @@ void AFortAthenaMutator_Barrier::SpawnBigBaseWall(AFortGameModeAthena* GameMode)
     }
     const FVector Ground(0.0f, 0.0f, ZLevel);
     AAthenaBigBaseWall* Wall = AAthenaBigBaseWall::CreateWall(World, WallClass, Start, End, ZLevel);
-    BigBaseWall = Wall;
+    Mutator->BigBaseWall = Wall;
     if (!Wall)
     {
         UE_LOG(LogFort, Error, TEXT("Food Fight: %s couldn't be spawned"), *WallClass->GetName());
         return;
     }
-    ForceNetUpdate();
+    Mutator->ForceNetUpdate();
     TMulticastDelegate<>* StartingToComeDown = Wall->GetOnWallStartingToComeDown();
     TMulticastDelegate<>* WallDown = Wall->GetOnWallDown();
-    const bool bComingDownBound = StartingToComeDown && StartingToComeDown->AddUObject(this, &AFortAthenaMutator_Barrier::OnWallStartingToComeDown).IsValid();
-    const bool bDownBound = WallDown && WallDown->AddUObject(this, &AFortAthenaMutator_Barrier::OnWallIsDown).IsValid();
+    const bool bComingDownBound = StartingToComeDown && StartingToComeDown->AddUObject(Mutator, &AFortAthenaMutator_Barrier::OnWallStartingToComeDown).IsValid();
+    const bool bDownBound = WallDown && WallDown->AddUObject(Mutator, &AFortAthenaMutator_Barrier::OnWallIsDown).IsValid();
     UE_LOG(LogFort, Log, TEXT("Food Fight: %s from (%.0f, %.0f) to (%.0f, %.0f) at Z %.0f (down under Z %.0f); its fall starts %.0f s into the storm circle before circle %.0f; the mutator hears it start to fall %s and come down %s"),
-        *Wall->GetName(), Start.X, Start.Y, End.X, End.Y, Ground.Z, static_cast<FScalableFloat&>(Wall->ZKillLevel).GetValueAtLevel(0.0f), static_cast<FScalableFloat&>(TimeToBringDownWall).GetValueAtLevel(0.0f),
-        static_cast<FScalableFloat&>(SafeZonePhaseWhenToBringDownWall).GetValueAtLevel(0.0f), bComingDownBound ? L"yes" : L"no", bDownBound ? L"yes" : L"no");
+        *Wall->GetName(), Start.X, Start.Y, End.X, End.Y, Ground.Z, static_cast<FScalableFloat&>(Wall->ZKillLevel).GetValueAtLevel(0.0f), static_cast<FScalableFloat&>(Mutator->TimeToBringDownWall).GetValueAtLevel(0.0f),
+        static_cast<FScalableFloat&>(Mutator->SafeZonePhaseWhenToBringDownWall).GetValueAtLevel(0.0f), bComingDownBound ? L"yes" : L"no", bDownBound ? L"yes" : L"no");
 #endif
 }
 
-void AFortAthenaMutator_Barrier::SpawnObjectives(AFortGameModeAthena* GameMode, const FVector& SafeZoneCenter, int32_t SafeZoneIndex)
+// Each team's restaurant (ObjectiveFlag) ObjectiveDistanceFromWall off the wall, either side of the point of its line
+// nearest the play area's centre (storm circle SafeZoneIndex's), on the side its bus flies, the mascots facing each
+// other; the mascot's destroyed delegate, the team's CheckHealthThreshold timer and the HUD's objective entry.
+static void SpawnObjectives(AFortAthenaMutator_Barrier* Mutator, AFortGameModeAthena* GameMode, const FVector& SafeZoneCenter, int32_t SafeZoneIndex)
 {
 #if WITH_SERVER_CODE
     AFortGameStateAthena* GameState = GameStateOf(GameMode);
-    AAthenaBigBaseWall* Wall = BigBaseWall;
+    AAthenaBigBaseWall* Wall = Mutator->BigBaseWall;
     if (!GameState || !Wall)
     {
         return;
@@ -313,8 +331,8 @@ void AFortAthenaMutator_Barrier::SpawnObjectives(AFortGameModeAthena* GameMode, 
     const float Yaw = static_cast<FRotator>(MidLine.FlightStartRotation).Yaw * DegreesToRadians;
     // The wall's right: the two sides of the map.
     const FVector Right(-FMath::Sin(Yaw), FMath::Cos(Yaw), 0.0f);
-    const float Distance = static_cast<FScalableFloat&>(ObjectiveDistanceFromWall).GetValueAtLevel(0.0f);
-    const float ZOffset = static_cast<FScalableFloat&>(ObjectiveZOffset).GetValueAtLevel(0.0f);
+    const float Distance = static_cast<FScalableFloat&>(Mutator->ObjectiveDistanceFromWall).GetValueAtLevel(0.0f);
+    const float ZOffset = static_cast<FScalableFloat&>(Mutator->ObjectiveZOffset).GetValueAtLevel(0.0f);
     // Deep Fried's restaurants float over the lava: its ObjectiveZOffset (Barrier.Lava.Objective.Zoffset, 15) is in
     // building levels, as its ObjectiveMaxZDiff (Barrier.Lava.Objective.MaxZdiff, 384) is one level. CoreV2 #614: taken
     // as units, they stood on the ground. Standard Food Fight (no Fill mutator) is placed as before.
@@ -328,7 +346,7 @@ void AFortAthenaMutator_Barrier::SpawnObjectives(AFortGameModeAthena* GameMode, 
         const FVector TeamMiddle = (FVector(TeamPaths[0].FlightStartLocation) + FlightEnd(TeamPaths[0])) * 0.5f;
         Team0Side = ((TeamMiddle - Center) | Right) >= 0.0f ? 1.0f : -1.0f;
     }
-    FBarrierTeamState* States[2] = { &static_cast<FBarrierTeamState&>(Team_0_State), &static_cast<FBarrierTeamState&>(Team_1_State) };
+    FBarrierTeamState* States[2] = { &static_cast<FBarrierTeamState&>(Mutator->Team_0_State), &static_cast<FBarrierTeamState&>(Mutator->Team_1_State) };
     UBuildingStructuralSupportSystem* SupportSystem = GameState->StructuralSupportSystem;
     FVector Spots[2];
     float LevelZs[2] = {};
@@ -357,7 +375,7 @@ void AFortAthenaMutator_Barrier::SpawnObjectives(AFortGameModeAthena* GameMode, 
                  FVector(-RestaurantHalfExtent, RestaurantHalfExtent, 0.0f), FVector(-RestaurantHalfExtent, -RestaurantHalfExtent, 0.0f) })
         {
             FVector Ground;
-            if (GroundUnder(this, Spot + Offset, Ground) && (!bFoundGround || Ground.Z > FloorZ))
+            if (GroundUnder(Mutator, Spot + Offset, Ground) && (!bFoundGround || Ground.Z > FloorZ))
             {
                 FloorZ = Ground.Z;
                 bFoundGround = true;
@@ -378,17 +396,17 @@ void AFortAthenaMutator_Barrier::SpawnObjectives(AFortGameModeAthena* GameMode, 
     }
     if (bFloating)
     {
-        PlaceFloatingObjectives(LevelZs);
+        PlaceFloatingObjectives(Mutator, LevelZs);
     }
     for (int32_t Index = 0; Index < 2; ++Index)
     {
-        SpawnObjective(*States[Index], FVector(Spots[Index].X, Spots[Index].Y, LevelZs[Index]), FacingYaws[Index], Index);
+        SpawnObjective(Mutator, *States[Index], FVector(Spots[Index].X, Spots[Index].Y, LevelZs[Index]), FacingYaws[Index], Index);
     }
     if (bFloating)
     {
-        CapLavaAtMascots(GameMode);
+        CapLavaAtMascots(Mutator, GameMode);
     }
-    ForceNetUpdate();
+    Mutator->ForceNetUpdate();
     FVector GridOrigin;
     int32_t GridSize[3] = {};
     const bool bHasGrid = SupportSystem && SupportSystem->GetGrid(GridOrigin, GridSize);
@@ -398,7 +416,8 @@ void AFortAthenaMutator_Barrier::SpawnObjectives(AFortGameModeAthena* GameMode, 
 #endif
 }
 
-AFortAthenaMutator_Fill* AFortAthenaMutator_Barrier::FindFillMutator(AFortGameModeAthena* GameMode)
+// The playlist's Fill mutator (Deep Fried's lava), null without one.
+static AFortAthenaMutator_Fill* FindFillMutator(AFortGameModeAthena* GameMode)
 {
     const TArray<UObject*>* MutatorList = GameMode && AFortAthenaMutator_Fill::StaticClass() ? GameMode->GetGameplayMutatorList() : nullptr;
     if (!MutatorList)
@@ -416,12 +435,14 @@ AFortAthenaMutator_Fill* AFortAthenaMutator_Barrier::FindFillMutator(AFortGameMo
     return nullptr;
 }
 
-void AFortAthenaMutator_Barrier::PlaceFloatingObjectives(float (&InOutLevelZ)[2]) const
+// Deep Fried (a Fill mutator in the playlist): the restaurants' floors ObjectiveZOffset building levels over the ground,
+// under ObjectiveMaxSpawnHeight, at one height (ObjectivesSpawnSameHeight) or at most ObjectiveMaxZDiff apart.
+static void PlaceFloatingObjectives(const AFortAthenaMutator_Barrier* Mutator, float (&InOutLevelZ)[2])
 {
     // The levels stay on the grid: whole levels are taken off or added.
-    const float MaxSpawnHeight = Member_ObjectiveMaxSpawnHeight.IsAvailable() ? static_cast<FScalableFloat&>(ObjectiveMaxSpawnHeight).GetValueAtLevel(0.0f) : 0.0f;
-    const float MaxZDiff = Member_ObjectiveMaxZDiff.IsAvailable() ? static_cast<FScalableFloat&>(ObjectiveMaxZDiff).GetValueAtLevel(0.0f) : 0.0f;
-    const bool bSameHeight = Member_ObjectivesSpawnSameHeight.IsAvailable() && static_cast<FScalableFloat&>(ObjectivesSpawnSameHeight).GetValueAtLevel(0.0f) > 0.0f;
+    const float MaxSpawnHeight = AFortAthenaMutator_Barrier::HasObjectiveMaxSpawnHeight() ? static_cast<FScalableFloat&>(Mutator->ObjectiveMaxSpawnHeight).GetValueAtLevel(0.0f) : 0.0f;
+    const float MaxZDiff = AFortAthenaMutator_Barrier::HasObjectiveMaxZDiff() ? static_cast<FScalableFloat&>(Mutator->ObjectiveMaxZDiff).GetValueAtLevel(0.0f) : 0.0f;
+    const bool bSameHeight = AFortAthenaMutator_Barrier::HasObjectivesSpawnSameHeight() && static_cast<FScalableFloat&>(Mutator->ObjectivesSpawnSameHeight).GetValueAtLevel(0.0f) > 0.0f;
     const int32_t High = InOutLevelZ[0] >= InOutLevelZ[1] ? 0 : 1;
     if (bSameHeight)
     {
@@ -439,10 +460,11 @@ void AFortAthenaMutator_Barrier::PlaceFloatingObjectives(float (&InOutLevelZ)[2]
         }
     }
     UE_LOG(LogFort, Log, TEXT("Food Fight: the restaurants float at Z %.0f and %.0f (ObjectiveZOffset %.0f levels, at most Z %.0f, %s)"), InOutLevelZ[0], InOutLevelZ[1],
-        static_cast<FScalableFloat&>(ObjectiveZOffset).GetValueAtLevel(0.0f), MaxSpawnHeight, *(bSameHeight ? FString(L"one height") : FString::Printf(L"at most %.0f apart", MaxZDiff)));
+        static_cast<FScalableFloat&>(Mutator->ObjectiveZOffset).GetValueAtLevel(0.0f), MaxSpawnHeight, *(bSameHeight ? FString(L"one height") : FString::Printf(L"at most %.0f apart", MaxZDiff)));
 }
 
-void AFortAthenaMutator_Barrier::CapLavaAtMascots(AFortGameModeAthena* GameMode)
+// Deep Fried: the lava's cap, LavaLevelRelativeToMascot over the lower mascot (ABuildingFillFloor::SetCapHeight).
+static void CapLavaAtMascots(AFortAthenaMutator_Barrier* Mutator, AFortGameModeAthena* GameMode)
 {
 #if WITH_SERVER_CODE
     // The lava stops LavaLevelRelativeToMascot (Mutator_Barrier_Lava_C: 100) over the lower mascot: the floor's tick
@@ -451,7 +473,7 @@ void AFortAthenaMutator_Barrier::CapLavaAtMascots(AFortGameModeAthena* GameMode)
     AAthenaFillFloor* Floor = Fill ? static_cast<AAthenaFillFloor*>(Fill->LavaFloor) : nullptr;
     float MascotZ = 0.0f;
     bool bFoundMascot = false;
-    for (const FBarrierTeamState* State : { &static_cast<FBarrierTeamState&>(Team_0_State), &static_cast<FBarrierTeamState&>(Team_1_State) })
+    for (const FBarrierTeamState* State : { &static_cast<FBarrierTeamState&>(Mutator->Team_0_State), &static_cast<FBarrierTeamState&>(Mutator->Team_1_State) })
     {
         AAthenaBarrierObjective* Objective = State->ObjectiveObject;
         USceneComponent* Root = Objective ? Objective->GetRootComponent() : nullptr;
@@ -461,28 +483,28 @@ void AFortAthenaMutator_Barrier::CapLavaAtMascots(AFortGameModeAthena* GameMode)
             bFoundMascot = true;
         }
     }
-    if (!Floor || !bFoundMascot || !Member_LavaLevelRelativeToMascot.IsAvailable())
+    if (!Floor || !bFoundMascot || !AFortAthenaMutator_Barrier::HasLavaLevelRelativeToMascot())
     {
         UE_LOG(LogFort, Warning, TEXT("Food Fight: the lava isn't capped (%s)"), !Floor ? L"the Fill mutator has no LavaFloor" : !bFoundMascot ? L"no mascot" : L"no LavaLevelRelativeToMascot in this build");
         return;
     }
-    const float CapHeight = MascotZ + static_cast<FScalableFloat&>(LavaLevelRelativeToMascot).GetValueAtLevel(0.0f);
+    const float CapHeight = MascotZ + static_cast<FScalableFloat&>(Mutator->LavaLevelRelativeToMascot).GetValueAtLevel(0.0f);
     const bool bCapped = Floor->SetCapHeight(CapHeight, true);
     UE_LOG(LogFort, Log, TEXT("Food Fight: the lava %s at Z %.0f (the lower mascot at Z %.0f, the floor at Z %.0f)"), bCapped ? L"stops" : L"can't be capped", CapHeight, MascotZ, static_cast<float>(Floor->FloorZ));
 #endif
 }
 
-void AFortAthenaMutator_Barrier::SpawnObjective(FBarrierTeamState& TeamState, const FVector& Location, float HeadYaw, int32_t ObjectId)
+static void SpawnObjective(AFortAthenaMutator_Barrier* Mutator, FBarrierTeamState& TeamState, const FVector& Location, float HeadYaw, int32_t ObjectId)
 {
 #if WITH_SERVER_CODE
-    UWorld* World = GetWorld();
-    UClass* FlagClass = ObjectiveFlag;
+    UWorld* World = Mutator->GetWorld();
+    UClass* FlagClass = Mutator->ObjectiveFlag;
     if (!World || !FlagClass)
     {
         return;
     }
     FActorSpawnParameters SpawnParameters;
-    SpawnParameters.Owner = this;
+    SpawnParameters.Owner = Mutator;
     SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
     // The restaurant itself isn't turned (the grid's axes); only its mascot's head is.
     FTransform SpawnTransform;
@@ -509,7 +531,7 @@ void AFortAthenaMutator_Barrier::SpawnObjective(FBarrierTeamState& TeamState, co
         Objective->SetAllowDamage(false);
         Objective->ForceNetUpdate();
         TMulticastDelegate<AAthenaBarrierObjective*>* Destroyed = Objective->GetOnObjectiveDestroyed();
-        if (!Destroyed || !Destroyed->AddUObject(this, &AFortAthenaMutator_Barrier::OnObjectiveDestroyed).IsValid())
+        if (!Destroyed || !Destroyed->AddUObject(Mutator, &AFortAthenaMutator_Barrier::OnObjectiveDestroyed).IsValid())
         {
             UE_LOG(LogFort, Error, TEXT("Food Fight: team %s's mascot can't tell the mutator it is destroyed"), *TeamState.TeamNum.ToString());
         }
@@ -521,7 +543,7 @@ void AFortAthenaMutator_Barrier::SpawnObjective(FBarrierTeamState& TeamState, co
     // restaurants from the game state's MutatorObjectDataArray: each AAthenaBarrierFlag there, the friendly or the enemy
     // one by its team, and its mascot's health. A mutator's objects go in as the build's own add does it (0xD45DD0:
     // AddDefaulted, ObjectId, then MarkItemDirty).
-    AFortGameStateAthena* GameState = GetWorld() ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GetWorld()->GetGameState())) : nullptr;
+    AFortGameStateAthena* GameState = Mutator->GetWorld() ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(Mutator->GetWorld()->GetGameState())) : nullptr;
     if (GameState && AFortGameStateAthena::HasMutatorObjectDataArray())
     {
         FGameplayMutatorObjectDataArray& Objects = GameState->MutatorObjectDataArray;
@@ -531,10 +553,10 @@ void AFortAthenaMutator_Barrier::SpawnObjective(FBarrierTeamState& TeamState, co
         Objects.MarkItemDirty(Data);
         GameState->ForceNetUpdate();
     }
-    if (UWorld* TimerWorld = GetWorld())
+    if (UWorld* TimerWorld = Mutator->GetWorld())
     {
         TimerWorld->GetTimerManager().SetTimer(TeamState.GetHealthCheckTimerHandle(),
-            FTimerDelegate::CreateUObject(this, &AFortAthenaMutator_Barrier::CheckHealthThreshold, static_cast<uint8_t>(TeamState.TeamNum)), HealthCheckRate, true);
+            FTimerDelegate::CreateUObject(Mutator, &AFortAthenaMutator_Barrier::CheckHealthThreshold, static_cast<uint8_t>(TeamState.TeamNum)), HealthCheckRate, true);
     }
     UE_LOG(LogFort, Log, TEXT("Food Fight: team %s's restaurant %s at (%.0f, %.0f, %.0f), facing %.0f; its mascot %s (%g of %g health); %d mutator objects for the HUD"), *TeamState.TeamNum.ToString(),
         *Flag->GetName(), Location.X, Location.Y, Location.Z, HeadYaw, *(Objective ? Objective->GetName() : FString(L"none")),
@@ -571,10 +593,10 @@ int32_t* AFortAthenaMutator_Barrier::GetWinningTeam() const
     return *WinningTeam == NoWinningTeam || (*WinningTeam >= 0 && *WinningTeam < TeamMax) ? WinningTeam : nullptr;
 }
 
-void AFortAthenaMutator_Barrier::SendMutatorEvent(int32_t EventId, int32_t EventParam1)
+static void SendMutatorEvent(AFortAthenaMutator_Barrier* Mutator, int32_t EventId, int32_t EventParam1)
 {
 #if WITH_SERVER_CODE
-    AFortGameStateAthena* GameState = GetWorld() ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GetWorld()->GetGameState())) : nullptr;
+    AFortGameStateAthena* GameState = Mutator->GetWorld() ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(Mutator->GetWorld()->GetGameState())) : nullptr;
     if (!GameState || !AFortGameStateAthena::HasMutatorEventData())
     {
         return;
@@ -620,7 +642,7 @@ void AFortAthenaMutator_Barrier::OnObjectiveDestroyed(AAthenaBarrierObjective* O
         *WinningTeam = static_cast<uint8_t>(Winner.TeamNum);
     }
     ForceNetUpdate();
-    SendMutatorEvent(3, static_cast<uint8_t>(Loser->TeamNum));
+    SendMutatorEvent(this, 3, static_cast<uint8_t>(Loser->TeamNum));
     UE_LOG(LogFort, Log, TEXT("Food Fight: team %s's mascot is destroyed, team %s wins%s"), *Loser->TeamNum.ToString(), *Winner.TeamNum.ToString(),
         WinningTeam ? L"" : L" (WinningTeam wasn't found: the match won't end)");
 #endif
@@ -629,7 +651,7 @@ void AFortAthenaMutator_Barrier::OnObjectiveDestroyed(AAthenaBarrierObjective* O
 void AFortAthenaMutator_Barrier::OnWallStartingToComeDown()
 {
 #if WITH_SERVER_CODE
-    SendMutatorEvent(1, 0);
+    SendMutatorEvent(this, 1, 0);
     UE_LOG(LogFort, Log, TEXT("Food Fight: the barrier starts to come down"));
 #endif
 }
@@ -637,7 +659,7 @@ void AFortAthenaMutator_Barrier::OnWallStartingToComeDown()
 void AFortAthenaMutator_Barrier::OnWallIsDown()
 {
 #if WITH_SERVER_CODE
-    SendMutatorEvent(2, 0);
+    SendMutatorEvent(this, 2, 0);
     for (FBarrierTeamState* State : { &static_cast<FBarrierTeamState&>(Team_0_State), &static_cast<FBarrierTeamState&>(Team_1_State) })
     {
         if (AAthenaBarrierObjective* Objective = State->ObjectiveObject)

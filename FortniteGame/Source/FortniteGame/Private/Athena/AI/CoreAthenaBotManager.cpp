@@ -3798,7 +3798,7 @@ void FCoreAthenaBotManager::NotifyTeamWon(uint8_t Team, AFortPlayerControllerAth
             AthenaState->SecondsAlive = AthenaState->GetSecondsAlive();
         }
         AthenaState->ForceNetUpdate();
-        Player->ClientNotifyTeamWon(FinisherPawn, FinishingWeapon, DeathCause);
+        Player->ClientNotifyTeamWon(FinisherPawn, FinishingWeapon, EDeathCause{ DeathCause });
         UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s wins with its team"), *Player->GetName());
     }
 #endif

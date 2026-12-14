@@ -33,6 +33,7 @@ class UFortControllerComponent_MapDiscoverability;
 class UAthenaPlayerMatchReport;
 class UFortPlayerControllerAthenaXPComponent;
 class UFortHero;
+class EDeathCause;
 class UFortHeroType;
 class UFortWeaponItemDefinition;
 struct FAthenaMatchStats;
@@ -284,7 +285,7 @@ public:
     void ClientSendEndBattleRoyaleMatchForPlayer(bool bSuccess, const FAthenaRewardResult* Result);
     // Whether the build's ClientNotifyTeamWon takes the finisher (4.4 on).
     static bool HasClientNotifyTeamWonFinisher();
-    void ClientNotifyTeamWon(APawn* FinisherPawn, const UFortWeaponItemDefinition* FinishingWeapon, uint8_t DeathCause);
+    void ClientNotifyTeamWon(APawn* FinisherPawn, const UFortWeaponItemDefinition* FinishingWeapon, EDeathCause DeathCause);
 
     // Whether the controller plays Battle Royale heroes only: 1.7.2's DefaultHeroes, or 1.8's loadout's.
     // Whether the build has DefaultHeroes and the controller holds any (1.7.2).
@@ -433,8 +434,9 @@ public:
     // The HUD's texts (from 7.10), null where the build has none.
     const FText* GetClientIslandTravelText() const { return Member_ClientIslandTravelText.IsAvailable() ? &GetMember_ClientIslandTravelText() : nullptr; }
     const FText* GetClientTravelToCreativeHubText() const { return Member_ClientTravelToCreativeHubText.IsAvailable() ? &GetMember_ClientTravelToCreativeHubText() : nullptr; }
-    // The client RPC (7.00 has no HUDReasonText: HUDReasonText is left out there).
-    void ClientStartRespawnPreparation(const FVector& RespawnLoc, const FRotator& RespawnRot, float RespawnCameraDist, FName InRespawnCameraBehavior, const FText* HUDReasonText);
+    // The client RPC (7.00 has no HUDReasonText: it is left out there). A text without data (Core's default FText, which
+    // the engine must not get) leaves the parameter's own initialized empty text.
+    void ClientStartRespawnPreparation(const FVector& RespawnLoc, const FRotator& RespawnRot, float RespawnCameraDist, FName InRespawnCameraBehavior, const FText& HUDReasonText);
     // The start of a delayed teleport to Location, as AFortAthenaCreativePortal::TeleportVehicle does it for a vehicle's
     // players (7.20 0xCB26E0): the destination into RespawnData, ClientStartRespawnPreparation, bDelayedTeleporting.
     // False where the build lacks any of it (nothing is sent then, and the caller teleports at once).
@@ -469,16 +471,16 @@ public:
     DefineUFunction(RemoveDroppableItems)
     int32_t RemoveDroppableItems();
     DefineUFunction(HasItems)
-    bool HasItems(const TArray<EFortItemType>& ExcludedItemTypes);
+    bool HasItems(const TArray<EFortItemType>& ExcludedItemTypes) const;
     // From 11.10, for Creative's Item Granter (BP_Creative_ItemGranter), every client build strips them: its On-Grant Action
     // "Clear Resources" is ReduceDroppableResources(1.0), its Grant Condition "Only If Space" wants GetInventorySpace above
     // 0, and with "All Items" it gives at most that many. Best guesses: the resources are the building materials that can
     // be dropped, each stack loses that part of its count, rounded up, the starting wood too; the space is the free item
     // slots of the player's inventory.
     DefineUFunction(ReduceDroppableResources)
-    int32_t ReduceDroppableResources(float ReductionPercentage);
+    int32_t ReduceDroppableResources(const float ReductionPercentage);
     DefineUFunction(GetInventorySpace)
-    int32_t GetInventorySpace();
+    int32_t GetInventorySpace() const;
     DECLARE_FUNCTION(execReduceDroppableResources);
     DECLARE_FUNCTION(execGetInventorySpace);
     DECLARE_FUNCTION(execClearDroppableItems);
@@ -554,7 +556,7 @@ public:
     DECLARE_FUNCTION(execHandleCreativePermissionsChanged);
     DECLARE_FUNCTION(execHandleClientVolumeChanged);
 
-    void ClientCycleQuickBarToCreativeItem(const FGuid& CreativeItemGuid, UFortWorldItemDefinition* CreativeItemDef);
+    void ClientCycleQuickBarToCreativeItem(const FGuid& CreativeItemGuid, const UFortWorldItemDefinition* CreativeItemDef);
     // Restored where the build strips both halves of the RPC (7.20: its exec, 0x175C530, calls the return-zero stub as
     // _Validate, slot 0x3FC, and the empty one as _Implementation, slot 0x3FD), as 7.10 has them (0xC84F20 and
     // 0xC84FC0, slots 0x3FF and 0x400).
@@ -592,7 +594,7 @@ public:
     // The game of the island they are on, when they may run it, toggles its auto restart (AFortMinigame::
     // ToggleAutoRestartMinigame, the game's own).
     void ServerToggleAutoRestartMinigame_Implementation();
-    class AFortMinigame* GetMinigame();
+    class AFortMinigame* GetMinigame() const;
 
     // 9.00's (CL-6337466) Creative flight speed and sprint, AFortPlayerControllerGameplay's (Core models the controller
     // without that class). No earlier build has them. Their _Implementations are the shared empty function (slots 0x3A9

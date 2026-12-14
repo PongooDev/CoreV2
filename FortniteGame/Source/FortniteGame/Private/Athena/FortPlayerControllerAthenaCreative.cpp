@@ -894,7 +894,7 @@ bool AFortPlayerControllerAthena::HasDelayedTeleport()
     return Member_bDelayedTeleporting.IsAvailable() && AFortPlayerStateAthena::HasRespawnData() && FindStaticFunction_ClientStartRespawnPreparation();
 }
 
-void AFortPlayerControllerAthena::ClientStartRespawnPreparation(const FVector& RespawnLoc, const FRotator& RespawnRot, float RespawnCameraDist, FName InRespawnCameraBehavior, const FText* HUDReasonText)
+void AFortPlayerControllerAthena::ClientStartRespawnPreparation(const FVector& RespawnLoc, const FRotator& RespawnRot, float RespawnCameraDist, FName InRespawnCameraBehavior, const FText& HUDReasonText)
 {
     Reflection::FParams Params(FindStaticFunction_ClientStartRespawnPreparation(), true);
     if (!Params.Set(L"RespawnLoc", RespawnLoc) || !Params.Set(L"RespawnRot", RespawnRot) || !Params.Set(L"RespawnCameraDist", RespawnCameraDist)
@@ -902,9 +902,9 @@ void AFortPlayerControllerAthena::ClientStartRespawnPreparation(const FVector& R
     {
         return;
     }
-    if (HUDReasonText && Params.Has(L"HUDReasonText"))
+    if (HUDReasonText.HasTextData() && Params.Has(L"HUDReasonText"))
     {
-        Params.Set(L"HUDReasonText", *HUDReasonText);
+        Params.Set(L"HUDReasonText", HUDReasonText);
     }
     Params.Call(this);
 }
@@ -939,7 +939,7 @@ bool AFortPlayerControllerAthena::StartDelayedTeleport(const FVector& Location, 
     // Without a camera behaviour the caller sends the preparation itself (PreLobbyIslandTeleport).
     if (CameraBehavior)
     {
-        ClientStartRespawnPreparation(Location, Rotation, 0.0f, FName(CameraBehavior), HUDReasonText);
+        ClientStartRespawnPreparation(Location, Rotation, 0.0f, FName(CameraBehavior), HUDReasonText ? *HUDReasonText : FText());
     }
     bDelayedTeleporting = true;
     UE_LOG(LogFortCreative, Log, TEXT("Creative: %s sees the travel screen (%s) for (%.0f, %.0f, %.0f)"), *PlayerNameOf(this), CameraBehavior ? CameraBehavior : L"TeleportToLobbyIsland", Location.X, Location.Y,
@@ -1027,7 +1027,8 @@ void AFortPlayerControllerAthena::PreLobbyIslandTeleport()
         return;
     }
     const FFortRespawnData& RespawnData = AthenaState->RespawnData;
-    ClientStartRespawnPreparation(RespawnData.RespawnLocation, RespawnData.RespawnRotation, 0.0f, FName(L"TeleportToLobbyIsland"), GetClientTravelToCreativeHubText());
+    const FText* HubText = GetClientTravelToCreativeHubText();
+    ClientStartRespawnPreparation(RespawnData.RespawnLocation, RespawnData.RespawnRotation, 0.0f, FName(L"TeleportToLobbyIsland"), HubText ? *HubText : FText());
     bDelayedTeleporting = true;
 #endif
 }
@@ -1159,7 +1160,7 @@ static int32_t RemoveDroppableInventory(AFortPlayerControllerAthena* PlayerContr
 #endif
 }
 
-bool AFortPlayerControllerAthena::HasItems(const TArray<EFortItemType>& ExcludedItemTypes)
+bool AFortPlayerControllerAthena::HasItems(const TArray<EFortItemType>& ExcludedItemTypes) const
 {
 #if WITH_SERVER_CODE
     AFortInventory* Inventory = WorldInventory;
@@ -1183,7 +1184,7 @@ bool AFortPlayerControllerAthena::HasItems(const TArray<EFortItemType>& Excluded
     return false;
 }
 
-int32_t AFortPlayerControllerAthena::ReduceDroppableResources(float ReductionPercentage)
+int32_t AFortPlayerControllerAthena::ReduceDroppableResources(const float ReductionPercentage)
 {
     int32_t Removed = 0;
 #if WITH_SERVER_CODE
@@ -1218,7 +1219,7 @@ int32_t AFortPlayerControllerAthena::ReduceDroppableResources(float ReductionPer
     return Removed;
 }
 
-int32_t AFortPlayerControllerAthena::GetInventorySpace()
+int32_t AFortPlayerControllerAthena::GetInventorySpace() const
 {
     AFortInventory* Inventory = WorldInventory;
     return Inventory ? FMath::Max(Inventory->GetBackpackSpace(), 0) : 0;
@@ -1806,7 +1807,7 @@ DEFINE_FUNCTION(AFortPlayerControllerAthena::execHandleClientVolumeChanged)
     P_NATIVE_END;
 }
 
-void AFortPlayerControllerAthena::ClientCycleQuickBarToCreativeItem(const FGuid& CreativeItemGuid, UFortWorldItemDefinition* CreativeItemDef)
+void AFortPlayerControllerAthena::ClientCycleQuickBarToCreativeItem(const FGuid& CreativeItemGuid, const UFortWorldItemDefinition* CreativeItemDef)
 {
     Reflection::FParams Params(FindStaticFunction_ClientCycleQuickBarToCreativeItem(), true);
     if (Params.Set(L"CreativeItemGuid", CreativeItemGuid) && Params.Set(L"CreativeItemDef", CreativeItemDef))
@@ -2024,10 +2025,10 @@ void AFortPlayerControllerAthena::ServerReleasePortal_Implementation()
 #endif
 }
 
-AFortMinigame* AFortPlayerControllerAthena::GetMinigame()
+AFortMinigame* AFortPlayerControllerAthena::GetMinigame() const
 {
     Reflection::FParams Params(FindStaticFunction_GetMinigame(), true);
-    if (!Params.Call(this))
+    if (!Params.Call(const_cast<AFortPlayerControllerAthena*>(this)))
     {
         return nullptr;
     }

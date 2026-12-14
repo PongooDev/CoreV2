@@ -405,7 +405,7 @@ void ABuildingSMActor::AttemptSpawnResources(AFortPawn* InstigatorPawn, float Da
         {
             PlayerState->ModifyStat(EFortReplicatedStat{ StatType }, ResourceCount, ResourceCount, GetCentroid());
         }
-        PlayerController->ClientReportDamagedResourceBuilding(this, Resource, ResourceCount, bDestroyed, bJustHitWeakspot);
+        PlayerController->ClientReportDamagedResourceBuilding(this, EFortResourceType{ Resource }, ResourceCount, bDestroyed, bJustHitWeakspot);
         SendHarvestStatEvent(PlayerController, ResourceItem, ResourceCount);
     }
     else if (ResourceCount > 0)
@@ -429,7 +429,7 @@ void ABuildingSMActor::AttemptSpawnResources(AFortPawn* InstigatorPawn, float Da
             }
             const FVector Direction = UKismetMathLibrary::RandomUnitVector();
             Pickup->SetPickupTarget(InstigatorPawn, AFortPickup::CalculateItemFlyTime(), Direction, true);
-            PlayerController->ClientReportDamagedResourceBuilding(this, Resource, ResourceCount, bDestroyed, bJustHitWeakspot);
+            PlayerController->ClientReportDamagedResourceBuilding(this, EFortResourceType{ Resource }, ResourceCount, bDestroyed, bJustHitWeakspot);
             SendHarvestStatEvent(PlayerController, ResourceItem, ResourceCount);
         }
         EntryStruct->DestroyStruct(Entry);

@@ -15,6 +15,7 @@
 #include "AttributeSet.h"
 #include "AbilitySystemInterface.h"
 #include "BackendRequest.h"
+#include "Building/BuildingSMActor.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Configuration.h"
 #include "Containers/Map.h"
@@ -522,10 +523,10 @@ void AFortPlayerController::SetRotatePawnToCamera(bool bNewRotatePawnToCamera)
     Params.Call(this);
 }
 
-bool AFortPlayerController::GetRotatePawnToCamera()
+bool AFortPlayerController::GetRotatePawnToCamera() const
 {
     Reflection::FParams Params(StaticFunction_GetRotatePawnToCamera());
-    return Params.Call(this) ? Params.Take<bool>(L"ReturnValue") : true;
+    return Params.Call(const_cast<AFortPlayerController*>(this)) ? Params.Take<bool>(L"ReturnValue") : true;
 }
 
 void AFortPlayerController::ServerSetPartyOwner(const FUniqueNetIdRepl& PartyOwnerUniqueId)
@@ -2267,7 +2268,7 @@ void AFortPlayerController::TossSpecificItem(const UFortItemDefinition* DropItem
 // and bIgnoreBuildingMaterials and tail-jumps to the empty function. GA_Blade_InitialEquip calls it as the Infinity
 // Blade is pulled from the stone, before it gives AGID_Sword, so the puller kept their inventory (#633).
 // bIgnoreBuildingMaterials keeps the wood, stone and metal (UFortResourceItemDefinition) as well.
-void AFortPlayerController::DropAllItems(const UFortItemDefinition* IgnoreItemDef, bool bIgnoreBuildingMaterials, const UFortItemDefinition* AdditionalIgnoreItemDef, bool bSpawnPickups)
+void AFortPlayerController::DropAllItems(const UFortItemDefinition* IgnoreItemDef, const UFortItemDefinition* AdditionalIgnoreItemDef, bool bIgnoreBuildingMaterials, bool bSpawnPickups)
 {
 #if WITH_SERVER_CODE
     AFortInventory* Inventory = Role == ROLE_Authority ? static_cast<AFortInventory*>(WorldInventory) : nullptr;
@@ -3501,12 +3502,12 @@ void AFortPlayerController::ClientConfirmTargetData(uint16_t UniqueId, bool bSuc
     Params.Call(this);
 }
 
-void AFortPlayerController::ClientReportDamagedResourceBuilding(ABuildingSMActor* BuildingSMActor, uint8_t PotentialResourceType, int32_t PotentialResourceCount, bool bDestroyed, bool bJustHitWeakspot)
+void AFortPlayerController::ClientReportDamagedResourceBuilding(ABuildingSMActor* BuildingSMActor, EFortResourceType PotentialResourceType, int32_t PotentialResourceCount, bool bDestroyed, bool bJustHitWeakspot)
 {
     // 1.2 has no thunk for this client RPC left; send it through ProcessEvent.
     Reflection::FParams Params(StaticFunction_ClientReportDamagedResourceBuilding());
     Params.Set(L"BuildingSMActor", BuildingSMActor);
-    Params.Set(L"PotentialResourceType", PotentialResourceType);
+    Params.Set(L"PotentialResourceType", static_cast<uint8_t>(PotentialResourceType));
     Params.Set(L"PotentialResourceCount", PotentialResourceCount);
     Params.Set(L"bDestroyed", bDestroyed);
     Params.Set(L"bJustHitWeakspot", bJustHitWeakspot);
@@ -3581,7 +3582,7 @@ DEFINE_FUNCTION(AFortPlayerController::execDropAllItems)
     }
     P_FINISH;
     P_NATIVE_BEGIN;
-    static_cast<AFortPlayerController*>(Context)->DropAllItems(Z_Param_IgnoreItemDef, Z_Param_bIgnoreBuildingMaterials, Z_Param_AdditionalIgnoreItemDef, Z_Param_bSpawnPickups);
+    static_cast<AFortPlayerController*>(Context)->DropAllItems(Z_Param_IgnoreItemDef, Z_Param_AdditionalIgnoreItemDef, Z_Param_bIgnoreBuildingMaterials, Z_Param_bSpawnPickups);
     P_NATIVE_END;
 }
 

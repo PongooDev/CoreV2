@@ -669,10 +669,10 @@ bool AFortPlayerControllerAthena::HasClientNotifyTeamWonFinisher()
     return Function && Reflection::FParams(Function).Has(L"FinisherPawn");
 }
 
-void AFortPlayerControllerAthena::ClientNotifyTeamWon(APawn* FinisherPawn, const UFortWeaponItemDefinition* FinishingWeapon, uint8_t DeathCause)
+void AFortPlayerControllerAthena::ClientNotifyTeamWon(APawn* FinisherPawn, const UFortWeaponItemDefinition* FinishingWeapon, EDeathCause DeathCause)
 {
     Reflection::FParams Params(FindStaticFunction_ClientNotifyTeamWon(), true);
-    if (Params.Set(L"FinisherPawn", FinisherPawn) && Params.Set(L"FinishingWeapon", FinishingWeapon) && Params.Set(L"DeathCause", DeathCause))
+    if (Params.Set(L"FinisherPawn", FinisherPawn) && Params.Set(L"FinishingWeapon", FinishingWeapon) && Params.Set(L"DeathCause", static_cast<uint8_t>(DeathCause)))
     {
         Params.Call(this);
     }

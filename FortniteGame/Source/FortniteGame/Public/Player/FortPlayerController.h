@@ -9,6 +9,7 @@
 #include "UObject/Stack.h"
 #include "Misc/Guid.h"
 #include "StructArray.h"
+#include "Templates/SubclassOf.h"
 #include "UObject/AssetPtr.h"
 
 struct FUniqueNetIdRepl;
@@ -272,7 +273,7 @@ public:
     void SwapQuickBarFocus(EFortQuickBars InQuickBar, int32_t SlotOverride = -1, bool bForceExecution = false);
     // The client shows the hit markers of its shot UniqueId, all but those at HitReplaces' indices.
     void ClientConfirmTargetData(uint16_t UniqueId, bool bSuccess, const TArray<uint8_t>& HitReplaces);
-    void ClientReportDamagedResourceBuilding(ABuildingSMActor* BuildingSMActor, uint8_t PotentialResourceType, int32_t PotentialResourceCount, bool bDestroyed, bool bJustHitWeakspot);
+    void ClientReportDamagedResourceBuilding(ABuildingSMActor* BuildingSMActor, EFortResourceType PotentialResourceType, int32_t PotentialResourceCount, bool bDestroyed, bool bJustHitWeakspot);
     // bActivateSlotAfterSettingFocused (3.5): the client sends ServerExecuteInventoryItem for the item it focused and
     // equipped. A server slot activation sets it (ServerActivateSlotInternal_Implementation 3.5.2 0xD08860 -> 0xD09920
     // -> AFortPlayerController::ExecuteInventoryItem 0xECE9F0).
@@ -281,7 +282,7 @@ public:
     // inventory update when it doesn't have the item yet (AFortPlayerControllerAthena's, 7.40 0xD7FE90).
     void ClientEquipItem(const FGuid& ItemGuid, bool bForceExecution);
     void SetRotatePawnToCamera(bool bNewRotatePawnToCamera);
-    bool GetRotatePawnToCamera();
+    bool GetRotatePawnToCamera() const;
     void ServerSetPartyOwner(const FUniqueNetIdRepl& PartyOwnerUniqueId);
     void Possess(APawn* InPawn);
     // Whether Possess and TrySetHeroImplementation can run here (the server found and hooked the natives).
@@ -331,7 +332,7 @@ public:
     // A gadget with bDropAllOnEquip (4.1's Infinity Gauntlet) makes its taker drop everything else (#297): the pickup's
     // LocalOnAttemptInteract sends ServerDropAllItems(the gadget) before ServerHandlePickup, and the gadget's
     // ApplyGadgetData calls DropAllItems on the server. 4.1 strips both bodies.
-    void DropAllItems(const UFortItemDefinition* IgnoreItemDef, bool bIgnoreBuildingMaterials = false, const UFortItemDefinition* AdditionalIgnoreItemDef = nullptr, bool bSpawnPickups = true);
+    void DropAllItems(const UFortItemDefinition* IgnoreItemDef, const UFortItemDefinition* AdditionalIgnoreItemDef = nullptr, bool bIgnoreBuildingMaterials = false, bool bSpawnPickups = true);
     void ServerDropAllItems_Implementation(const UFortItemDefinition* IgnoreItemDef);
     void DropSpecificItem(const UFortItemDefinition* DropItemDef);
     void TossSpecificItem(const UFortItemDefinition* DropItemDef, const FFortPickupTossOverrideData& TossOverrideData);
@@ -383,7 +384,7 @@ public:
     // Toys (5.0): the toy's ability (GAB_ToyThrow_Base) asks the controller for its toy actor through the native
     // SpawnToyInstance, whose body 5.0 strips. Core's spawns the toy, or moves the player's toy of that class, and fades
     // the oldest out past fort.NumToysAlivePerPlayer.
-    AActor* SpawnToyInstance(UClass* ToyClass, const FTransform& SpawnPosition);
+    AActor* SpawnToyInstance(TSubclassOf<AActor> ToyClass, const FTransform& SpawnPosition);
     // Creative teleports (12.21 GA_Creative_Teleport, GA_TeleportPlayerToActor) turn the player through this native after
     // TeleportPlayerPawn; 11.40 and 12.21 compile its body out.
     void SetClientPawnNewRotation(const FRotator& NewRotation);

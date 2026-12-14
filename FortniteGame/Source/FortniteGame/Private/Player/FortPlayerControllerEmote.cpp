@@ -526,16 +526,17 @@ static void LogToyAim(AFortPlayerController* Controller)
         *Text(bAim, Aim), *Text(bCamera, Camera), *Text(bControl, Control), *Text(bBody, Body));
 }
 
-AActor* AFortPlayerController::SpawnToyInstance(UClass* ToyClass, const FTransform& SpawnPosition)
+AActor* AFortPlayerController::SpawnToyInstance(TSubclassOf<AActor> ToyClass, const FTransform& SpawnPosition)
 {
 #if WITH_SERVER_CODE
+    UClass* const ToyActorClass = ToyClass;
     UWorld* World = GetWorld();
-    if (!ToyClass || !World || Role != ROLE_Authority || !ToyClass->IsChildOf(AActor::StaticClass()))
+    if (!ToyActorClass || !World || Role != ROLE_Authority)
     {
         return nullptr;
     }
 
-    int32_t& NumTimesSummoned = GetToySummonCounts().FindOrAdd(ToyClass);
+    int32_t& NumTimesSummoned = GetToySummonCounts().FindOrAdd(ToyActorClass);
     ++NumTimesSummoned;
 
     TArray<AActor*>& Active = ActiveToyInstances;
@@ -552,7 +553,7 @@ AActor* AFortPlayerController::SpawnToyInstance(UClass* ToyClass, const FTransfo
     for (int32_t Index = 0; Index < Active.Num(); ++Index)
     {
         AActor* Reused = Active[Index];
-        if (Reused->GetClass() != ToyClass)
+        if (Reused->GetClass() != ToyActorClass)
         {
             continue;
         }
@@ -581,10 +582,10 @@ AActor* AFortPlayerController::SpawnToyInstance(UClass* ToyClass, const FTransfo
     SpawnParameters.Owner = PlayerState ? static_cast<AActor*>(PlayerState) : static_cast<AActor*>(this);
     SpawnParameters.Instigator = MyFortPawn;
     SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-    AActor* NewToy = World->SpawnActor(ToyClass, &SpawnPosition, SpawnParameters);
+    AActor* NewToy = World->SpawnActor(ToyActorClass, &SpawnPosition, SpawnParameters);
     if (!NewToy)
     {
-        UE_LOG(LogFortPlayerController, Warning, TEXT("Toy: %s couldn't spawn %s"), *GetName(), *ToyClass->GetName());
+        UE_LOG(LogFortPlayerController, Warning, TEXT("Toy: %s couldn't spawn %s"), *GetName(), *ToyActorClass->GetName());
         return nullptr;
     }
 

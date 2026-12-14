@@ -214,10 +214,10 @@ bool AFortGameStateZone::OnAbilitySystemInterfaceReadyForPersistentGameplayEffec
     return true;
 }
 
-FActiveGameplayModifierHandle AFortGameStateZone::RegisterGameplayModifier(UFortGameplayModifierItemDefinition* InModifierToRegister, int32_t Expiration)
+FActiveGameplayModifierHandle AFortGameStateZone::RegisterGameplayModifier(const UFortGameplayModifierItemDefinition* InModifierToRegister, int32_t Expiration)
 {
     Reflection::FParams Params(FindStaticFunction_RegisterGameplayModifier());
-    if (!Params.Set(L"InModifierToRegister", InModifierToRegister) || !Params.Set(L"Expiration", Expiration) || !Params.Call(this))
+    if (!Params.Set(L"InModifierToRegister", const_cast<UFortGameplayModifierItemDefinition*>(InModifierToRegister)) || !Params.Set(L"Expiration", Expiration) || !Params.Call(this))
     {
         return {};
     }
@@ -322,7 +322,7 @@ bool AFortGameStateZone::ApplyModifierToActor(UFortGameplayModifierItemDefinitio
 #endif
 }
 
-void AFortGameStateZone::SetWorldLootLevel(int32_t NewLootLevel)
+void AFortGameStateZone::SetWorldLootLevel(const int32_t NewLootLevel)
 {
 #if WITH_SERVER_CODE
     if (Role == ROLE_Authority && WorldLevel != NewLootLevel)

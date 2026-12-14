@@ -307,7 +307,7 @@ public:
     DefineUFunction(SetWorldLootLevel)
     // The game's own, through their UFunctions. Registering spawns the modifier's mutators and shows it in the HUD, but
     // gives it to no actor that is already there.
-    FActiveGameplayModifierHandle RegisterGameplayModifier(UFortGameplayModifierItemDefinition* InModifierToRegister, int32_t Expiration);
+    FActiveGameplayModifierHandle RegisterGameplayModifier(const UFortGameplayModifierItemDefinition* InModifierToRegister, int32_t Expiration);
     void UnregisterGameplayModifier(const FActiveGameplayModifierHandle& InHandleToUnregister);
     // 5.0+: the wave's modifiers. AFortMission::ApplyTieredModifierSet (Frostnite, each wave, the first is 0) and
     // UFortDeployableBaseLibrary's (Challenge the Horde, the first is 1) call it, and both calls are stripped.
@@ -320,7 +320,7 @@ public:
 
     // The level the zone's loot is picked at, which UFortKismetLibrary::GetLootLevel reads (11.20 CL-10297577 +0x2C4). Its
     // exec (0x1F81FE0) calls the shared empty function. Mission_Starlight raises it by 1 in a dungeon's third and fourth area.
-    void SetWorldLootLevel(int32_t NewLootLevel);
+    void SetWorldLootLevel(const int32_t NewLootLevel);
     DECLARE_FUNCTION(execSetWorldLootLevel);
     static void HookNatives();
 

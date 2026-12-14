@@ -2987,6 +2987,32 @@ static void ResolveAutoCompleteSources()
             }
         }
     }
+    // 12.40 (CL-12837456) on: FGenericPlatformMisc::RootDir appends "../../" too (12.41 0x7FF7C007F090, after its
+    // "/../Binaries" search), so the references span two functions and the client stopped at start-up with no console
+    // (#1136). ProjectDir (12.41 0x7FF7C007CC00) is then the one of them that doesn't reference "/../Binaries".
+    if (!GameDir && !GameDirRefs.empty())
+    {
+        const std::vector<uintptr_t> RootDirRefs = Finder::StringRefs(L"/../Binaries");
+        const uintptr_t RootDir = RootDirRefs.size() == 1 ? Finder::FunctionStart(RootDirRefs.front()) : 0;
+        for (const uintptr_t Ref : RootDir ? GameDirRefs : std::vector<uintptr_t>{})
+        {
+            const uintptr_t Function = Finder::FunctionStart(Ref);
+            if (Function == RootDir)
+            {
+                continue;
+            }
+            if (!Function || (GameDir && Function != GameDir))
+            {
+                GameDir = 0;
+                break;
+            }
+            GameDir = Function;
+        }
+        if (GameDir)
+        {
+            Log::Info(L"Finder: FPlatformMisc::GameDir (ProjectDir) is +0x{:X}, the \"../../\" reference outside RootDir (+0x{:X})", GameDir - Finder::ImageBase(), RootDir - Finder::ImageBase());
+        }
+    }
     Require(L"FPlatformMisc::GameDir", Natives::FPlatformMisc_GameDir, GameDir);
 
     uintptr_t UserName = 0;

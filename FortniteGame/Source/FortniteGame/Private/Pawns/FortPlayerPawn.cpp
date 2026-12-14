@@ -882,14 +882,16 @@ static void RemoveEntry(FOverrideStack& Stack, int32_t Priority, UObject* Value)
 void AFortPlayerPawn::PushAnimBPOverride(int32_t Priority, UClass* InAnimBPOverride)
 {
 #if WITH_SERVER_CODE
-    // 6.00's (CL-4395664 on; 21.40 has neither, its gadgets use anim layers): the client builds keep the UFunctions
-    // and strip the bodies (6.21: Push's and Pop's exec 0x15EFA60 steps the two parameters and calls the shared empty
-    // function, and so do UFortGadgetItemDefinition::ApplyGadgetData's and RemoveGadgetData's calls). What is left shows
-    // what they did: AnimBPOverride is replicated, and its OnRep (6.21 0x12400B0) runs on the server too (it logs
+    // 6.20's (CL-4497486 on; 6.00 to 6.10 and 21.40 have neither, 21.40's gadgets use anim layers): the client builds keep
+    // the UFunctions and strip the bodies (6.21: Push's and Pop's exec 0x15EFA60 steps the two parameters and calls the
+    // shared empty function, and so do UFortGadgetItemDefinition::ApplyGadgetData's and RemoveGadgetData's calls). What is
+    // left shows what they did: AnimBPOverride is replicated, and its OnRep (6.21 0x12400B0) runs on the server too (it logs
     // "[SERVER] ... OnRep_AnimBPOverride - Saving Original Anim BP"): it keeps the mesh's anim class in OriginalAnimBP and
     // plays AnimBPOverride, or the original again once it is null. 🟡 So the body is inferred: the pawn's override is the
-    // top of a priority stack, and a change of the top sets it and runs the OnRep here. Without it 6.21's Butterfly ghost
-    // (AGID_Butterfly's Fortnite_Butterfly_Ghost_AnimBlueprint) hung in the In-Between in the default pose (CoreV2 #439).
+    // top of a priority stack, and a change of the top sets it and runs the OnRep here, as the intact predecessor did (6.10's
+    // AFortPlayerPawn::SetAnimBPOverride 0x11FD740, ApplyGadgetData 0xFB7E10's call: a different class is set and
+    // OnRep_AnimBPOverride runs). Without it 6.21's Butterfly ghost (AGID_Butterfly's Fortnite_Butterfly_Ghost_AnimBlueprint)
+    // hung in the In-Between in the default pose (CoreV2 #439).
     if (Role != ROLE_Authority || !InAnimBPOverride || !Member_AnimBPOverride.IsAvailable())
     {
         return;

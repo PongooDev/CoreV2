@@ -7,6 +7,7 @@
 #include "Items/FortItem.h"
 #include "Reflection.h"
 #include "StructArray.h"
+#include "UObject/AssetPtr.h"
 
 class AFortPlayerControllerAthena;
 class UAbilitySystemComponent;
@@ -19,14 +20,21 @@ class UFortSpyTechItemDefinition : public UObject
     DefineUnrealClass(UFortSpyTechItemDefinition, FortniteGame)
 
 public:
-    DefineUProperty(UFortAbilitySet*, AbilitySet)
+    // 12.00-12.30; 12.40 holds both as soft references (AbilitySetSoftRef, PerkGameplayEffectSoftRef).
+    DefineOptionalUProperty(UFortAbilitySet*, AbilitySet)
+    DefineOptionalUProperty(TAssetPtr<UFortAbilitySet>, AbilitySetSoftRef)
     DefineUProperty(FGameplayTag, ItemTag)
     DefineUProperty(FGameplayTagContainer, ExclusionTags)
     // Tech.Spy.FirstRoll on the weapons a first roll offers.
     DefineUProperty(FGameplayTagContainer, FilterTags)
     // A row of the playlist's OverrideGameData (Infiltration.STID_*): 0 turns the tech off.
     DefineUStructProperty(FScalableFloat, IsEnabledAsFloat)
-    DefineUProperty(UClass*, PerkGameplayEffect)
+    DefineOptionalUProperty(UClass*, PerkGameplayEffect)
+    DefineOptionalUProperty(TAssetSubclassOf<UObject>, PerkGameplayEffectSoftRef)
+
+    // The hard reference, else the soft one loaded (12.40+).
+    UFortAbilitySet* LoadAbilitySet() const;
+    UClass* LoadPerkGameplayEffect() const;
 };
 
 // One faction level's tech (12.21 0x10).

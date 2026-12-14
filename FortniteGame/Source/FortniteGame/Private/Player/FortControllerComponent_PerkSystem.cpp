@@ -100,6 +100,18 @@ static UClass* AbilitySystemInterfaceClass()
     return Class;
 }
 
+UFortAbilitySet* UFortSpyTechItemDefinition::LoadAbilitySet() const
+{
+    UFortAbilitySet* const Loaded = AbilitySet;
+    return Loaded ? Loaded : GetMember_AbilitySetSoftRef().LoadSynchronous();
+}
+
+UClass* UFortSpyTechItemDefinition::LoadPerkGameplayEffect() const
+{
+    UClass* const Loaded = PerkGameplayEffect;
+    return Loaded ? Loaded : GetMember_PerkGameplayEffectSoftRef().LoadSynchronous();
+}
+
 // UFortKismetLibrary::EquipFortAbilitySet on the player state, keeping the handle's bytes.
 static bool EquipAbilitySet(AFortPlayerState* PlayerState, UFortAbilitySet* AbilitySet, TArray<uint8_t>& OutHandle)
 {
@@ -500,7 +512,7 @@ void UFortControllerComponent_PerkSystem::GrantAbilitiesFromSpyTech()
     UAbilitySystemComponent* const AbilitySystem = GetPlayerAbilitySystem();
     for (UFortSpyTechItemDefinition* Item : Tech)
     {
-        UClass* const PerkEffect = Item ? static_cast<UClass*>(Item->PerkGameplayEffect) : nullptr;
+        UClass* const PerkEffect = Item ? Item->LoadPerkGameplayEffect() : nullptr;
         if (AbilitySystem && PerkEffect && AbilitySystem->GetGameplayEffectCount(PerkEffect, nullptr, true) == 0)
         {
             ApplyGameplayEffectToSelf(AbilitySystem, PerkEffect);
@@ -509,7 +521,8 @@ void UFortControllerComponent_PerkSystem::GrantAbilitiesFromSpyTech()
     for (UFortSpyTechItemDefinition* Item : Tech)
     {
         TArray<uint8_t> Handle;
-        if (Item && Item->AbilitySet && EquipAbilitySet(PlayerState, Item->AbilitySet, Handle))
+        UFortAbilitySet* const Set = Item ? Item->LoadAbilitySet() : nullptr;
+        if (Set && EquipAbilitySet(PlayerState, Set, Handle))
         {
             Handles.Add(Handle);
         }

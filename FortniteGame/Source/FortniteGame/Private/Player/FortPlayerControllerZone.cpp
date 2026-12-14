@@ -605,7 +605,11 @@ void AFortPlayerControllerZone::DestroyGadgetTrackedAttributeItem(const FGuid& I
             return;
         }
         AFortPlayerStateZone* FortPlayerState = Cast<AFortPlayerStateZone>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState)));
-        const bool bEffects = FortPlayerState && FortPlayerState->MulticastTriggerOnGadgetTrackedAttributeDestroyedFX(GadgetItemDefinition);
+        const bool bEffects = FortPlayerState && AFortPlayerStateZone::FindStaticFunction_MulticastTriggerOnGadgetTrackedAttributeDestroyedFX();
+        if (bEffects)
+        {
+            FortPlayerState->MulticastTriggerOnGadgetTrackedAttributeDestroyedFX(GadgetItemDefinition);
+        }
         UE_LOG(LogFortPlayerController, Log, TEXT("Gadget: %s's %s is used up and goes%s"), *Controller->GetName(), *GadgetItemDefinition->GetName(), bEffects ? L"" : L" (no destroy effects)");
     }));
 #endif

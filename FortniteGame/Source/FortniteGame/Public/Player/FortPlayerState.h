@@ -182,7 +182,7 @@ public:
     // OnRep_CharacterParts, or 10.00's OnRep_CharacterData, which takes its place.
     void OnRep_CharacterParts();
     // The player pawn whose player state this is (1.9: AFortPlayerState::GetCurrentPawn), or null.
-    AFortPlayerPawn* GetCurrentPawn();
+    AFortPlayerPawn* GetCurrentPawn() const;
     // The score the stat earned (its ScoreValue: 2.1 0x8E80E0 reads ReplicatedStats_Campaign or _Zone's).
     int32_t GetStat(EFortReplicatedStat StatType, bool bCampaign);
     // The stat's count (its StatValue), which AFortPlayerStateZone::ModifyStat adds StatDelta to (2.1 0x8ED110), 0 when
@@ -245,9 +245,9 @@ public:
     static bool HasEverSkydivedFromBusAndLanded() { return Member_bHasEverSkydivedFromBusAndLanded.IsAvailable(); }
 
     // 4.0+ (NetMulticast): every client plays the gadget's OnDestroyParticleSystem and OnDestroySound on the player's
-    // pawn, as its item goes for a tracked attribute used up. False where the build has no such function.
+    // pawn, as its item goes for a tracked attribute used up. Nothing where the build has no such function.
     DefineUFunction(MulticastTriggerOnGadgetTrackedAttributeDestroyedFX)
-    bool MulticastTriggerOnGadgetTrackedAttributeDestroyedFX(const UFortGadgetItemDefinition* GadgetItemDefinition);
+    void MulticastTriggerOnGadgetTrackedAttributeDestroyedFX(const UFortGadgetItemDefinition* GadgetItemDefinition);
 
     void AddAccumulatedItem(UFortItemDefinition* ItemDefinition, int32_t Delta);
     void ModifyStat(EFortReplicatedStat StatType, int32_t StatDelta, int32_t ScoreDelta, const FVector& Location);

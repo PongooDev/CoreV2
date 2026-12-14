@@ -251,11 +251,14 @@ void AFortPlayerStateZone::OnRep_AccumulatedItems()
     Params.Call(this);
 }
 
-bool AFortPlayerStateZone::MulticastTriggerOnGadgetTrackedAttributeDestroyedFX(const UFortGadgetItemDefinition* GadgetItemDefinition)
+void AFortPlayerStateZone::MulticastTriggerOnGadgetTrackedAttributeDestroyedFX(const UFortGadgetItemDefinition* GadgetItemDefinition)
 {
     UFunction* Function = FindStaticFunction_MulticastTriggerOnGadgetTrackedAttributeDestroyedFX();
     Reflection::FParams Params(Function);
-    return Function && Params.Set(L"GadgetItemDefinition", reinterpret_cast<UObject*>(const_cast<UFortGadgetItemDefinition*>(GadgetItemDefinition))) && Params.Call(this);
+    if (Function && Params.Set(L"GadgetItemDefinition", reinterpret_cast<UObject*>(const_cast<UFortGadgetItemDefinition*>(GadgetItemDefinition))))
+    {
+        Params.Call(this);
+    }
 }
 
 int32_t AFortPlayerState::GetStat(EFortReplicatedStat StatType, bool bCampaign)
@@ -344,11 +347,11 @@ void AFortPlayerState::SetHeroTypeHK(AFortPlayerState* This, UFortHero* Hero)
     This->SetHeroType(Hero);
 }
 
-AFortPlayerPawn* AFortPlayerState::GetCurrentPawn()
+AFortPlayerPawn* AFortPlayerState::GetCurrentPawn() const
 {
     UFunction* Function = FindStaticFunction_GetCurrentPawn();
     Reflection::FParams Params(Function);
-    return Function && Params.Call(this) ? Params.Take<AFortPlayerPawn*>(L"ReturnValue") : nullptr;
+    return Function && Params.Call(const_cast<AFortPlayerState*>(this)) ? Params.Take<AFortPlayerPawn*>(L"ReturnValue") : nullptr;
 }
 
 void AFortPlayerStateAthena::SetTeamMemberState(uint8_t NewState)

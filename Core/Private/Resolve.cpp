@@ -28420,6 +28420,73 @@ bool Finder::ResolveAutoPickupLive()
     return true;
 }
 
+ptrdiff_t Finder::PickupSpawnedTimeOffset(float& OutMinAge)
+{
+    static ptrdiff_t Offset = -2;
+    static float MinAge = 0.0f;
+    if (Offset != -2)
+    {
+        OutMinAge = MinAge;
+        return Offset;
+    }
+    Offset = -1;
+
+    // AFortPlayerPawn::TryToAutoPickupWeapon (its log line) refuses a pickup younger than a fixed age: 12.30 0x226C5E0
+    // "movss xmm0, [World+TimeSeconds]; subss xmm0, [r15+544h]; comiss xmm0, [0.3f]" (the SpawnedTime AFortPickup's
+    // CreateFromData, 0x1F6A5C0, sets to the world's time). Read here as "subss xmmN, [reg+disp32]" right before
+    // "comiss xmmN, [rip+rel32]", with the constant taken from the build.
+    const std::vector<uintptr_t> Refs = Finder::StringRefs(L"TryToAutoPickupWeapon: '%s'");
+    const uintptr_t Function = Refs.empty() ? 0 : Finder::FunctionStart(Refs.front());
+    const uintptr_t End = Function ? Finder::FunctionEnd(Function) : 0;
+    for (uintptr_t At = Function; At && At + 20 < End; ++At)
+    {
+        if (Byte(At) != 0xF3)
+        {
+            continue;
+        }
+        const uint8_t SubRex = (Byte(At + 1) & 0xF0) == 0x40 ? Byte(At + 1) : 0;
+        const uintptr_t Sub = At + 1 + (SubRex ? 1 : 0);
+        const uint8_t SubModRm = Byte(Sub + 2);
+        if (Byte(Sub) != 0x0F || Byte(Sub + 1) != 0x5C || (SubModRm & 0xC0) != 0x80 || (SubModRm & 0x07) == 0x04)
+        {
+            continue;
+        }
+        const int32_t Displacement = *reinterpret_cast<const int32_t*>(Sub + 3);
+        const uint8_t SubReg = ((SubModRm >> 3) & 7) | ((SubRex & 0x04) ? 8 : 0);
+        const uintptr_t Compare = Sub + 7;
+        const uint8_t CompareRex = (Byte(Compare) & 0xF0) == 0x40 ? Byte(Compare) : 0;
+        const uintptr_t CompareOp = Compare + (CompareRex ? 1 : 0);
+        const uint8_t CompareModRm = Byte(CompareOp + 2);
+        const uint8_t CompareReg = ((CompareModRm >> 3) & 7) | ((CompareRex & 0x04) ? 8 : 0);
+        if (Byte(CompareOp) != 0x0F || Byte(CompareOp + 1) != 0x2F || (CompareModRm & 0xC7) != 0x05 || CompareReg != SubReg)
+        {
+            continue;
+        }
+        const uintptr_t Constant = Finder::RelativeTarget(CompareOp + 3, 0, 4);
+        if (!Finder::IsReadable(reinterpret_cast<const void*>(Constant), sizeof(float)))
+        {
+            continue;
+        }
+        const float Value = *reinterpret_cast<const float*>(Constant);
+        if (Displacement > 0x218 && Displacement < 0x1000 && Value > 0.0f && Value < 5.0f)
+        {
+            Offset = Displacement;
+            MinAge = Value;
+            break;
+        }
+    }
+    if (Offset >= 0)
+    {
+        Log::Info(L"Finder: AFortPickup::SpawnedTime at +0x{:X}: AFortPlayerPawn::TryToAutoPickupWeapon (+0x{:X}) takes no pickup younger than {:.2f}s", Offset, Function - Finder::ImageBase(), MinAge);
+    }
+    else
+    {
+        Log::Info(L"Finder: AFortPickup::SpawnedTime none (no pickup age check in TryToAutoPickupWeapon{})", Function ? L"" : L", or no such function");
+    }
+    OutMinAge = MinAge;
+    return Offset;
+}
+
 bool Finder::ResolveSparseDelegateStorageLive(const wchar_t* DelegateName, int32_t DelegateOffset)
 {
     static bool bSearched = false;

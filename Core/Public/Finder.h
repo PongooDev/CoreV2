@@ -813,6 +813,9 @@ namespace Finder
     // controller lookup, from its log line, only where the pawn's tick also reaches it (7.40, 8.00) and it reads the
     // controller it looked up without checking it. None elsewhere.
     bool ResolveAutoPickupLive();
+    // AFortPickup's unreflected SpawnedTime (21.40's name) and the least age TryToAutoPickupWeapon wants of a pickup
+    // (OutMinAge), from that function's age check (12.30: +0x544, 0.3s). -1 where it has no such check.
+    ptrdiff_t PickupSpawnedTimeOffset(float& OutMinAge);
     // AFortMinigame's unreflected bAutoRestart, from ToggleAutoRestartMinigame's body (its exec, ToggleAutoRestartExec,
     // jumps there): cmp byte ptr [rcx+bAutoRestart], 0; setz al; mov [rcx+bAutoRestart], al (7.40 0x11EEAF0: +0x651, 8.00
     // 0x1238A80: +0x669). -1 where it isn't that shape.

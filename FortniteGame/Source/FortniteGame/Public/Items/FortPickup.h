@@ -154,6 +154,10 @@ public:
     // From 3.0: replicated, so clients show the pickup at a random rotation (K2_SpawnPickupInWorld's bRandomRotation).
     DefineUProperty(bool, bRandomRotation)
     static bool HasRandomRotation() { return Member_bRandomRotation.IsAvailable(); }
+    // When CreateFromData made the pickup (the world's time; 12.30's 0x1F6A5C0 sets it). Unreflected: read where
+    // Finder::PickupSpawnedTimeOffset found it (HasSpawnedTime).
+    DefineNativeMember(float, SpawnedTime, AFortPickup_SpawnedTime)
+    static bool HasSpawnedTime() { return Natives::AFortPickup_SpawnedTime >= 0; }
     // From 4.0: whether the pickup merges into one of the same stack near it when its toss completes (its movement's
     // OnProjectileStop, OnServerStopCallback). Server code alone reads it; 21.40 sets it with SetCombinePickupsWhenTossCompletes.
     DefineUProperty(bool, bCombinePickupsWhenTossCompletes)

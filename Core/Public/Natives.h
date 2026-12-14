@@ -626,6 +626,8 @@ namespace Natives
     // 4.1 (CL-4053532) on: CreatePickup takes its arguments as one FFortCreatePickupData (AFortPickup::CreateFromData).
     // AFortPickup_CreatePickup then holds the same function, for the finders that look for its calls.
     inline AFortPickup* (*AFortPickup_CreateFromData)(const FFortCreatePickupData& PickupData) = nullptr;
+    // AFortPickup::SpawnedTime (unreflected; 12.30 +0x544), where TryToAutoPickupWeapon checks it: Finder::PickupSpawnedTimeOffset.
+    inline ptrdiff_t AFortPickup_SpawnedTime = -1;
     // 12.00 (CL-11556442) on: the data holds the FFortItemEntry itself at +0x8, then the spawn location and rotation by
     // value, the controller, override class and spawn owner, and the byte flags (CreateFromData 0x1DFBA10).
     inline bool bCreatePickupDataHoldsItemEntry = false;

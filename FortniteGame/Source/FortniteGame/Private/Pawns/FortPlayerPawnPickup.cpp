@@ -14,6 +14,7 @@
 #include "Hooks.h"
 #include "Containers/Set.h"
 #include "Containers/UnrealString.h"
+#include "Engine/World.h"
 #include "Items/FortItemDefinition.h"
 #include "Items/FortPickup.h"
 #include "Log.h"
@@ -276,11 +277,16 @@ namespace
         NoItem,
         ItemType,
         CannotInteract,
+        TooYoung,
         Count,
     };
 }
 
 static constexpr int32_t MaxRefusalLines = 200;
+
+// The least age TryToAutoPickupWeapon wants of a pickup (12.30: 0.3s), read with AFortPickup::SpawnedTime's offset
+// (Finder::PickupSpawnedTimeOffset). A literal in Epic's function, so it has no member to live in.
+static float AutoPickupMinPickupAge = 0.0f;
 
 static void LogRefusal(EAutoPickupRefusal Refusal, AFortPlayerPawnAthena* Pawn, AActor* OtherActor, const FString& Why)
 {
@@ -432,6 +438,21 @@ void AFortPlayerPawnAthena::OnCapsuleBeginOverlap(UPrimitiveComponent* Overlappe
         return;
     }
 
+    // TryToAutoPickupWeapon's age check (12.30 0x226C5E0, the handling's last call): no pickup younger than
+    // AutoPickupMinPickupAge. Without it a player who dies moving takes back what ItemDropOnDeath drops at their feet as
+    // it spawns, before the dead pawn's capsule goes (CoreV2 #1126). Epic's also refuses a pickup whose SpawnedTime is
+    // 0; Core takes those, as before, since it isn't proven every pickup Core spawns gets stamped (0x1F6A5C0, a virtual).
+    if (AFortPickup::HasSpawnedTime())
+    {
+        const float SpawnedTime = Pickup->SpawnedTime;
+        const float Age = GetWorld()->GetTimeSeconds() - SpawnedTime;
+        if (SpawnedTime != 0.0f && Age < AutoPickupMinPickupAge)
+        {
+            LogRefusal(EAutoPickupRefusal::TooYoung, this, OtherActor, FString::Printf(L"the pickup is %.2fs old, younger than %.2fs", Age, AutoPickupMinPickupAge));
+            return;
+        }
+    }
+
     static bool bPickedUpOnce = false;
     if (!bPickedUpOnce)
     {
@@ -535,6 +556,7 @@ void AFortPlayerPawnAthena::HookPickupNatives()
         UE_LOG(LogFortPickup, Error, TEXT("Pickup: AFortPlayerPawnAthena::OnCapsuleBeginOverlap is stripped and the pickup's CanInteract wasn't found, nothing is picked up by walking over it"));
         return;
     }
+    Natives::AFortPickup_SpawnedTime = Finder::PickupSpawnedTimeOffset(AutoPickupMinPickupAge);
     OverlapFunction->SetNativeFunc(&execOnCapsuleBeginOverlap);
     UE_LOG(LogFortPickup, Log, TEXT("Hook AFortPlayerPawnAthena::OnCapsuleBeginOverlap: native (the build's exec +0x%llX called the stub +0x%llX)"), Exec - Finder::ImageBase(), Native - Finder::ImageBase());
     if (UFortRuntimeOptions::HasAutoPickupConsumables())

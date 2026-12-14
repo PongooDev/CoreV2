@@ -133,29 +133,12 @@ private:
     // MarkerStream, which from 12.40 is the container and so missing here).
     DefineRenamedUProperty(TArray<UFortWorldMarker*>, MarkerObjects, MarkerStream)
     DefineUStructProperty(FFortWorldMarkerContainer, MarkerStream)
+
+public:
     // 12.40+.
     static bool HasMarkerContainer() { return FFortWorldMarkerContainer::StaticStruct() && Member_MarkerStream.IsAvailable(); }
-    void AddReplicatedMarker(const FFortClientMarkerRequest& MarkerRequest, AFortPlayerState* MarkerOwner);
-    void RemoveReplicatedMarker(FMarkerID MarkerID);
-    // The squadmates' marker components: the other human players of the owner's team and squad.
-    TArray<UAthenaMarkerComponent*> GetSquadMarkerComponents() const;
-    // Epic's player bots (11.00+) lead their squads by map marker. The squad's leader (GetSquadLeader, 11.11 CL-10082788
-    // 0x10B8F00) marks where it jumps (0x12671D0) and each place it goes next (0x1267D70), and the others read the marker of
-    // type Location off its MarkerStream (0x10B9190) for their own jump, glide and next place. The local add that fills
-    // MarkerStream (0x1417C90) is for player controllers only, so a bot's marker got there through the stripped server half
-    // or not at all: every bot but the leader stayed on the bus until the drop's end and then went its own way (#921).
-    void AddBotMarker(AFortAthenaAIBotController* Bot, const FFortClientMarkerRequest& MarkerRequest);
-    void SetBotLocationMarker(const FFortClientMarkerRequest& MarkerRequest);
-    // The squad's bots hear of a marker (AFortAthenaAIBotController::OnServerMarkerAdded, 11.11 0x10C0940): an enemy that a
-    // squadmate, player or bot, marked is a threat to them. Its sender is this component's native event (+0xE0), which went
-    // with the server half too.
-    void TellSquadBots(AFortPlayerState* MarkerOwner, const FFortClientMarkerRequest& MarkerRequest) const;
-    static void FillMarkerData(FFortWorldMarkerData& MarkerData, const FFortClientMarkerRequest& MarkerRequest, AFortPlayerState* MarkerOwner);
+    static bool HasMarkerObjects() { return Member_MarkerObjects.IsAvailable(); }
+    // The RPCs to a squadmate's client (up to 12.30).
     void ClientAddMarker(const FFortClientMarkerRequest& MarkerRequest, AFortPlayerState* MarkerOwner);
     void ClientCancelMarker(FMarkerID MarkerID);
-    // The marking player's AthenaMarker stat event, for a marked pickup.
-    static void SendMarkerStatEvent(AFortPlayerControllerAthena* Controller, const FFortClientMarkerRequest& MarkerRequest);
-
-    static void ServerAddMapMarker_ImplementationHK(UAthenaMarkerComponent* This, const FFortClientMarkerRequest& MarkerRequest);
-    static void ServerRemoveMapMarker_ImplementationHK(UAthenaMarkerComponent* This, FMarkerID MarkerID, uint32_t CancelReason);
 };

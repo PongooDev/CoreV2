@@ -23,6 +23,15 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 DEFINE_LOG_CATEGORY_STATIC(LogAthenaMarker, Log, All);
 
+static void AddBotMarker(UAthenaMarkerComponent* MarkerComponent, AFortAthenaAIBotController* Bot, const FFortClientMarkerRequest& MarkerRequest);
+static void AddReplicatedMarker(UAthenaMarkerComponent* MarkerComponent, const FFortClientMarkerRequest& MarkerRequest, AFortPlayerState* MarkerOwner);
+static void RemoveReplicatedMarker(UAthenaMarkerComponent* MarkerComponent, FMarkerID MarkerID);
+static void SetBotLocationMarker(UAthenaMarkerComponent* MarkerComponent, const FFortClientMarkerRequest& MarkerRequest);
+static void TellSquadBots(AFortPlayerState* MarkerOwner, const FFortClientMarkerRequest& MarkerRequest);
+static void SendMarkerStatEvent(AFortPlayerControllerAthena* Controller, const FFortClientMarkerRequest& MarkerRequest);
+static TArray<UAthenaMarkerComponent*> GetSquadMarkerComponents(const UAthenaMarkerComponent* MarkerComponent);
+static void FillMarkerData(FFortWorldMarkerData& MarkerData, const FFortClientMarkerRequest& MarkerRequest, AFortPlayerState* MarkerOwner);
+
 // Squad markers never reached the squad (8.20 CL-5625478 to 10.10 CL-7955722). The owner's client builds the whole
 // FFortWorldMarkerData, shows it itself and sends only an FFortClientMarkerRequest (10.10 0x1313000: InstanceID, type,
 // the three vectors and MarkedActor); its squadmates' clients add a marker only from ClientAddMarker (10.10 0x12F4FB0,
@@ -39,7 +48,7 @@ void UAthenaMarkerComponent::ServerAddMapMarker_Implementation(const FFortClient
 #if WITH_SERVER_CODE
     if (AFortAthenaAIBotController* const Bot = Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(GetOwner())))
     {
-        AddBotMarker(Bot, MarkerRequest);
+        AddBotMarker(this, Bot, MarkerRequest);
         return;
     }
     AFortPlayerControllerAthena* Controller = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(GetOwner()));
@@ -48,18 +57,18 @@ void UAthenaMarkerComponent::ServerAddMapMarker_Implementation(const FFortClient
     {
         return;
     }
-    TArray<UAthenaMarkerComponent*> Squad = GetSquadMarkerComponents();
+    TArray<UAthenaMarkerComponent*> Squad = GetSquadMarkerComponents(this);
     if (HasMarkerContainer())
     {
         // The owner's own stream too: its client's local copy (ReplicationID -1) is swapped for the server's.
-        AddReplicatedMarker(MarkerRequest, MarkerOwner);
+        AddReplicatedMarker(this, MarkerRequest, MarkerOwner);
         if (!MarkerRequest.bIncludeSquad)
         {
             Squad.Empty();
         }
         for (UAthenaMarkerComponent* Squadmate : Squad)
         {
-            Squadmate->AddReplicatedMarker(MarkerRequest, MarkerOwner);
+            AddReplicatedMarker(Squadmate, MarkerRequest, MarkerOwner);
         }
     }
     else
@@ -76,7 +85,12 @@ void UAthenaMarkerComponent::ServerAddMapMarker_Implementation(const FFortClient
 #endif
 }
 
-void UAthenaMarkerComponent::AddBotMarker(AFortAthenaAIBotController* Bot, const FFortClientMarkerRequest& MarkerRequest)
+// Epic's player bots (11.00+) lead their squads by map marker. The squad's leader (GetSquadLeader, 11.11 CL-10082788
+// 0x10B8F00) marks where it jumps (0x12671D0) and each place it goes next (0x1267D70), and the others read the marker of
+// type Location off its MarkerStream (0x10B9190) for their own jump, glide and next place. The local add that fills
+// MarkerStream (0x1417C90) is for player controllers only, so a bot's marker got there through the stripped server half
+// or not at all: every bot but the leader stayed on the bus until the drop's end and then went its own way (#921).
+static void AddBotMarker(UAthenaMarkerComponent* MarkerComponent, AFortAthenaAIBotController* Bot, const FFortClientMarkerRequest& MarkerRequest)
 {
 #if WITH_SERVER_CODE
     AFortPlayerState* const MarkerOwner = Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Bot->PlayerState)));
@@ -84,7 +98,7 @@ void UAthenaMarkerComponent::AddBotMarker(AFortAthenaAIBotController* Bot, const
     {
         return;
     }
-    SetBotLocationMarker(MarkerRequest);
+    SetBotLocationMarker(MarkerComponent, MarkerRequest);
     TellSquadBots(MarkerOwner, MarkerRequest);
     static int32_t Logged = 0;
     if (Logged < 12)
@@ -98,18 +112,18 @@ void UAthenaMarkerComponent::AddBotMarker(AFortAthenaAIBotController* Bot, const
 }
 
 // 12.40+: the marker as a squadmate's (or the owner's) client receives it.
-void UAthenaMarkerComponent::AddReplicatedMarker(const FFortClientMarkerRequest& MarkerRequest, AFortPlayerState* MarkerOwner)
+static void AddReplicatedMarker(UAthenaMarkerComponent* MarkerComponent, const FFortClientMarkerRequest& MarkerRequest, AFortPlayerState* MarkerOwner)
 {
-    FFortWorldMarkerContainer& Container = MarkerStream;
+    FFortWorldMarkerContainer& Container = MarkerComponent->MarkerStream;
     const FMarkerID MarkerID{ reinterpret_cast<APlayerState*>(MarkerOwner)->PlayerId, MarkerRequest.InstanceID };
     FFortWorldMarkerData& MarkerData = Container.AddOrGetMarker(MarkerID);
     FillMarkerData(MarkerData, MarkerRequest, MarkerOwner);
     Container.MarkItemDirty(MarkerData);
 }
 
-void UAthenaMarkerComponent::RemoveReplicatedMarker(FMarkerID MarkerID)
+static void RemoveReplicatedMarker(UAthenaMarkerComponent* MarkerComponent, FMarkerID MarkerID)
 {
-    FFortWorldMarkerContainer& Container = MarkerStream;
+    FFortWorldMarkerContainer& Container = MarkerComponent->MarkerStream;
     Container.RemoveMarker(MarkerID);
 }
 
@@ -163,7 +177,7 @@ void FFortWorldMarkerData::SetMarkedActor(AActor* Actor)
 // (0x14025D0), inside garbage collection: there the lookup of Data.MarkedActor by its path is the engine's fatal error
 // "Illegal call to StaticFindObject() while collecting garbage!" (#922), and Data.Owner may be freed already. So neither is
 // set.
-void UAthenaMarkerComponent::SetBotLocationMarker(const FFortClientMarkerRequest& MarkerRequest)
+static void SetBotLocationMarker(UAthenaMarkerComponent* MarkerComponent, const FFortClientMarkerRequest& MarkerRequest)
 {
 #if WITH_SERVER_CODE
     if (MarkerRequest.MarkerType != EFortWorldMarkerType::GetLocation())
@@ -177,9 +191,9 @@ void UAthenaMarkerComponent::SetBotLocationMarker(const FFortClientMarkerRequest
     // way the build's local add gives one (Finder::AthenaMarkerComponentCreateMarkerInstance), which also cancels the
     // bot's older Location marker, and its cancel takes the entry out again. The entry stays unsent (ReplicationID -1:
     // no MarkItemDirty, a bot's controller doesn't replicate), as the cancel only takes out such entries.
-    if (HasMarkerContainer())
+    if (UAthenaMarkerComponent::HasMarkerContainer())
     {
-        AFortAthenaAIBotController* const Bot = Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(GetOwner()));
+        AFortAthenaAIBotController* const Bot = Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(MarkerComponent->GetOwner()));
         AFortPlayerState* const MarkerOwner = Bot ? Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Bot->PlayerState))) : nullptr;
         const int32_t MarkerInstanceOffset = FFortWorldMarkerData::GetMarkerInstanceOffset();
         using FCreateMarkerInstance = UFortWorldMarker* (*)(UAthenaMarkerComponent* This, FFortWorldMarkerData* MarkerData);
@@ -188,7 +202,7 @@ void UAthenaMarkerComponent::SetBotLocationMarker(const FFortClientMarkerRequest
         {
             return;
         }
-        FFortWorldMarkerContainer& Container = MarkerStream;
+        FFortWorldMarkerContainer& Container = MarkerComponent->MarkerStream;
         FFortWorldMarkerData& MarkerData = Container.AddOrGetMarker(FMarkerID{ reinterpret_cast<APlayerState*>(MarkerOwner)->PlayerId, MarkerRequest.InstanceID });
         FillMarkerData(MarkerData, MarkerRequest, MarkerOwner);
         if (UFortWorldMarker* const Existing = MarkerData.MarkerInstance)
@@ -198,15 +212,15 @@ void UAthenaMarkerComponent::SetBotLocationMarker(const FFortClientMarkerRequest
         else
         {
             MarkerData.ReplicationID = -1;
-            CreateMarkerInstance(this, &MarkerData);
+            CreateMarkerInstance(MarkerComponent, &MarkerData);
         }
         return;
     }
-    if (!UFortWorldMarker::IsAvailable() || !Member_MarkerObjects.IsAvailable())
+    if (!UFortWorldMarker::IsAvailable() || !UAthenaMarkerComponent::HasMarkerObjects())
     {
         return;
     }
-    TArray<UFortWorldMarker*>& Stream = MarkerObjects;
+    TArray<UFortWorldMarker*>& Stream = MarkerComponent->MarkerObjects;
     UFortWorldMarker* Marker = nullptr;
     for (UFortWorldMarker* const Existing : Stream)
     {
@@ -218,12 +232,12 @@ void UAthenaMarkerComponent::SetBotLocationMarker(const FFortClientMarkerRequest
     }
     if (!Marker)
     {
-        Marker = NewObject<UFortWorldMarker>(this, UFortWorldMarker::StaticClass());
+        Marker = NewObject<UFortWorldMarker>(MarkerComponent, UFortWorldMarker::StaticClass());
         if (!Marker)
         {
             return;
         }
-        Marker->MarkerComponent = this;
+        Marker->MarkerComponent = MarkerComponent;
         Marker->MarkerDataCache.MarkerType = MarkerRequest.MarkerType;
         Stream.Add(Marker);
     }
@@ -234,7 +248,10 @@ void UAthenaMarkerComponent::SetBotLocationMarker(const FFortClientMarkerRequest
 #endif
 }
 
-void UAthenaMarkerComponent::TellSquadBots(AFortPlayerState* MarkerOwner, const FFortClientMarkerRequest& MarkerRequest) const
+// The squad's bots hear of a marker (AFortAthenaAIBotController::OnServerMarkerAdded, 11.11 0x10C0940): an enemy that a
+// squadmate, player or bot, marked is a threat to them. Its sender is this component's native event (+0xE0), which went
+// with the server half too.
+static void TellSquadBots(AFortPlayerState* MarkerOwner, const FFortClientMarkerRequest& MarkerRequest)
 {
 #if WITH_SERVER_CODE
     static UClass* const BotClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotController");
@@ -282,7 +299,7 @@ void UAthenaMarkerComponent::TellSquadBots(AFortPlayerState* MarkerOwner, const 
 // DownOrElim, StormPhase, WaveComplete, DistanceTraveled, the vehicle ones and ComplexCustom). 🟡 Epic's went with the
 // stripped server half above: a marked pickup is the target, its item's tags (the rarity among them) the target tags; any
 // other marked actor is the target with its own tags (10.30's "Mark a chest": Building.Type.Container.TreasureChest).
-void UAthenaMarkerComponent::SendMarkerStatEvent(AFortPlayerControllerAthena* Controller, const FFortClientMarkerRequest& MarkerRequest)
+static void SendMarkerStatEvent(AFortPlayerControllerAthena* Controller, const FFortClientMarkerRequest& MarkerRequest)
 {
 #if WITH_SERVER_CODE
     static const EFortQuestObjectiveStatEvent AthenaMarker{ EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"AthenaMarker") };
@@ -323,24 +340,25 @@ void UAthenaMarkerComponent::ServerRemoveMapMarker_Implementation(FMarkerID Mark
     }
     if (HasMarkerContainer())
     {
-        RemoveReplicatedMarker(MarkerID);
-        for (UAthenaMarkerComponent* Squadmate : GetSquadMarkerComponents())
+        RemoveReplicatedMarker(this, MarkerID);
+        for (UAthenaMarkerComponent* Squadmate : GetSquadMarkerComponents(this))
         {
-            Squadmate->RemoveReplicatedMarker(MarkerID);
+            RemoveReplicatedMarker(Squadmate, MarkerID);
         }
         return;
     }
-    for (UAthenaMarkerComponent* Squadmate : GetSquadMarkerComponents())
+    for (UAthenaMarkerComponent* Squadmate : GetSquadMarkerComponents(this))
     {
         Squadmate->ClientCancelMarker(MarkerID);
     }
 #endif
 }
 
-TArray<UAthenaMarkerComponent*> UAthenaMarkerComponent::GetSquadMarkerComponents() const
+// The squadmates' marker components: the other human players of the owner's team and squad.
+static TArray<UAthenaMarkerComponent*> GetSquadMarkerComponents(const UAthenaMarkerComponent* MarkerComponent)
 {
     TArray<UAthenaMarkerComponent*> Components;
-    AFortPlayerControllerAthena* Controller = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(GetOwner()));
+    AFortPlayerControllerAthena* Controller = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(MarkerComponent->GetOwner()));
     AFortPlayerStateAthena* OwnerState = Controller ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
     UWorld* World = Controller ? Controller->GetWorld() : nullptr;
     AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
@@ -369,7 +387,7 @@ TArray<UAthenaMarkerComponent*> UAthenaMarkerComponent::GetSquadMarkerComponents
 
 // The squadmate's copy of the marker as the owner's client filled it: the owner and its id, the request's type and
 // vectors, the marked actor and its class, and the item when it is a pickup.
-void UAthenaMarkerComponent::FillMarkerData(FFortWorldMarkerData& MarkerData, const FFortClientMarkerRequest& MarkerRequest, AFortPlayerState* MarkerOwner)
+static void FillMarkerData(FFortWorldMarkerData& MarkerData, const FFortClientMarkerRequest& MarkerRequest, AFortPlayerState* MarkerOwner)
 {
     MarkerData.MarkerID = FMarkerID{ reinterpret_cast<APlayerState*>(MarkerOwner)->PlayerId, MarkerRequest.InstanceID };
     MarkerData.Owner = MarkerOwner;
@@ -410,12 +428,12 @@ void UAthenaMarkerComponent::ClientCancelMarker(FMarkerID MarkerID)
     }
 }
 
-void UAthenaMarkerComponent::ServerAddMapMarker_ImplementationHK(UAthenaMarkerComponent* This, const FFortClientMarkerRequest& MarkerRequest)
+static void ServerAddMapMarker_ImplementationHK(UAthenaMarkerComponent* This, const FFortClientMarkerRequest& MarkerRequest)
 {
     This->ServerAddMapMarker_Implementation(MarkerRequest);
 }
 
-void UAthenaMarkerComponent::ServerRemoveMapMarker_ImplementationHK(UAthenaMarkerComponent* This, FMarkerID MarkerID, uint32_t CancelReason)
+static void ServerRemoveMapMarker_ImplementationHK(UAthenaMarkerComponent* This, FMarkerID MarkerID, uint32_t CancelReason)
 {
     This->ServerRemoveMapMarker_Implementation(MarkerID, CancelReason);
 }

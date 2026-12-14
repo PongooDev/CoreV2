@@ -662,9 +662,22 @@ static const UFunction* DelegateSignature(UClass* Class, const wchar_t* Property
 // when the bus is under way (HandleGamePhaseChanged), the match's playlist final by then: their quantity rows are
 // AthenaGameData's, which a playlist's own game data replaces (as for the spawn percents), and the match's playlist
 // comes with its assignment.
+//
+// The Creative hub has none (#1140): its map info is DefaultMapInfo_C too and the Creative game data
+// (AthenaCompositeGD_Creative) answers Default.Llamas.QuantityMin/Max with 100, but no Creative playlist ever had Supply
+// Llamas, so Epic's stripped caller skipped Creative-mode playlists (bEnableCreativeMode, from 6.01). Best guess: the
+// caller is gone from every build (no "SPAWNLLAMA" or LlamaQuantity reader left in 12.41), and Creative's playlists also
+// skip the aircraft (bSkipAircraft), whose phase may be where Epic placed them. Battle Lab (bEnableCreativeMode,
+// Athena.BattleLab) keeps its llamas as before: it is a Battle Royale sandbox on its own island, not the hub.
 static void SpawnMapLlamas(AFortGameModeAthena* GameMode)
 {
     AFortGameStateAthena* GameState = AFortAthenaMapInfo::HasLlamas() ? AthenaGameStateOf(GameMode) : nullptr;
+    const UFortPlaylistAthena* const Playlist = GameState && AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;
+    if (Playlist && UFortPlaylistAthena::HasEnableCreativeMode() && Playlist->bEnableCreativeMode && !GameState->IsBattleLabModePlaylist())
+    {
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: no Supply Llamas, %s is a Creative-mode playlist"), *GetNameSafe(Playlist));
+        return;
+    }
     if (AFortAthenaMapInfo* MapInfo = GameState ? static_cast<AFortAthenaMapInfo*>(GameState->MapInfo) : nullptr)
     {
         MapInfo->SpawnLlamas();

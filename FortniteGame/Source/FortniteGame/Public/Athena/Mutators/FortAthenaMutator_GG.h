@@ -63,7 +63,7 @@ public:
     // The match's Gun Game mutator, among the game state's GameplayMutators; null outside Gun Game.
     static AFortAthenaMutator_GG* GetCurrent(UWorld* World);
 
-    // The mutator's answer to the game mode's GetStartingItems (AFortGameModeAthena::GiveMutatorStartingItems): the first
+    // The mutator's answer to the game mode's GetStartingItems (FortGameModeAthena.cpp's GiveMutatorStartingItems): the first
     // tier's weapons as the player leaves the bus (bInitialSpawn). The build's override (11.11 0x143C540) is emptied.
     void FortGameModeAthena_GetInventoryOverride(bool bInitialSpawn, AController* Controller);
 

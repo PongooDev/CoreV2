@@ -100,12 +100,16 @@ static int32_t FloorLootPickups = 0;
 static int32_t FloorLootLoadedWeapons = 0;
 // Of FloorLootPickups, the weapons' ammo (11.00+, UFortKismetLibrary::CreateTossAmmoPickupForWeaponItemDefinitionAtLocation).
 static int32_t FloorLootWeaponAmmo = 0;
-// Of FloorLootContainers, those that waited for their level to be shown (ABuildingContainer::WaitForLevelShown).
+// Of FloorLootContainers, those that waited for their level to be shown (WaitForLevelShown).
 static int32_t FloorLootWaitedContainers = 0;
-// The floor loot containers that wait for the match's playlist data (ABuildingContainer::WaitForPlaylistData), and
+// The floor loot containers that wait for the match's playlist data (WaitForPlaylistData), and
 // the world whose waiting floor loot has rolled: its later containers (streamed levels) roll as they come.
 static TArray<FWeakObjectPtr> PlaylistWaitingFloorLoot;
 static FWeakObjectPtr PlaylistFloorLootWorld;
+// Core's natives for ULevelStreaming::OnLevelShown (WaitForLevelShown) and OnLevelHidden, the latter bound with the class
+// default object (SpawnFloorLoot); added by ABuildingContainer::HookVTables. Core's hook data, not Epic's members.
+static UFunction* FloorLootLevelShownHandler = nullptr;
+static UFunction* FloorLootLevelHiddenHandler = nullptr;
 
 // Battle Royale's loot packages have some rows for one loot level only (from 1.8.2: the medium ammo of
 // WorldList.AthenaAmmoLarge and WorldList.AthenaLoot.Ammo(.Medium), MinWorldLevel = MaxWorldLevel = 1, 2 and 3). The
@@ -218,41 +222,41 @@ void ABuildingContainer::BounceContainer()
     Params.Call(this);
 }
 
-void ABuildingContainer::UpdateReplicatedLootTier()
+static void UpdateReplicatedLootTier(ABuildingContainer* Container)
 {
     // 1.2 replicates the tier instead of the key (GetLootTier returns ReplicatedLootTier); Cert has no such member.
     static const int32_t Offset = []
     {
-        const UProperty* Property = StaticClass() ? StaticClass()->FindPropertyByName(FName(L"ReplicatedLootTier", FNAME_Find)) : nullptr;
+        const UProperty* Property = ABuildingContainer::StaticClass() ? ABuildingContainer::StaticClass()->FindPropertyByName(FName(L"ReplicatedLootTier", FNAME_Find)) : nullptr;
         return Property ? Property->GetOffset_ForInternal() : -1;
     }();
     if (Offset >= 0)
     {
-        const FName LootTierKey = ContainerLootTierKey;
-        *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(this) + Offset) = LootTierKey.IsNone() ? -1 : UFortLootTier::FindLootTierFromKey(LootTierKey);
+        const FName LootTierKey = Container->ContainerLootTierKey;
+        *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(Container) + Offset) = LootTierKey.IsNone() ? -1 : UFortLootTier::FindLootTierFromKey(LootTierKey);
     }
 }
 
-FName ABuildingContainer::GetSearchLootTierGroup()
+static FName GetSearchLootTierGroup(ABuildingContainer* Container)
 {
-    const FName TierGroup = SearchLootTierGroup;
-    AFortGameModeAthena* AthenaGameMode = AFortGameModeAthena::GetCurrent(this);
+    const FName TierGroup = Container->SearchLootTierGroup;
+    AFortGameModeAthena* AthenaGameMode = AFortGameModeAthena::GetCurrent(Container);
     return AthenaGameMode ? AthenaGameMode->RedirectLootTierGroup(TierGroup) : TierGroup;
 }
 
-bool ABuildingContainer::HasPotentialRandomUpgrades()
+static bool CanRollRandomUpgrade(ABuildingContainer* Container)
 {
-    return Natives::ABuildingContainer_ApplyRandomUpgrade && Member_PotentialRandomUpgrades.IsAvailable() && FRandomUpgradeData::IsAvailable() && GetMember_PotentialRandomUpgrades().Num() > 0;
+    return Natives::ABuildingContainer_ApplyRandomUpgrade && ABuildingContainer::HasPotentialRandomUpgrades() && FRandomUpgradeData::IsAvailable() && Container->GetMember_PotentialRandomUpgrades().Num() > 0;
 }
 
-bool ABuildingContainer::IsRandomUpgradeApplied()
+static bool IsRandomUpgradeApplied(ABuildingContainer* Container)
 {
-    if (!HasPotentialRandomUpgrades())
+    if (!CanRollRandomUpgrade(Container))
     {
         return false;
     }
-    const FName TierGroup = SearchLootTierGroup;
-    TStructArray<FRandomUpgradeData>& Upgrades = PotentialRandomUpgrades;
+    const FName TierGroup = Container->SearchLootTierGroup;
+    TStructArray<FRandomUpgradeData>& Upgrades = Container->PotentialRandomUpgrades;
     for (int32_t Index = 0; Index < Upgrades.Num(); ++Index)
     {
         if (TierGroup == static_cast<FName>(Upgrades[Index].LootTierGroupIfApplied))
@@ -263,11 +267,12 @@ bool ABuildingContainer::IsRandomUpgradeApplied()
     return false;
 }
 
-float ABuildingContainer::GetRandomUpgradeChance()
+// 0 to 1, from the odds AthenaGameData has now.
+static float GetRandomUpgradeChance(ABuildingContainer* Container)
 {
     // As the game's roll (11.01 0x14C9680) reads them: each enabled upgrade in turn, a percent against a roll of 0 to 100.
     float NoneChance = 1.0f;
-    TStructArray<FRandomUpgradeData>& Upgrades = PotentialRandomUpgrades;
+    TStructArray<FRandomUpgradeData>& Upgrades = Container->PotentialRandomUpgrades;
     for (int32_t Index = 0; Index < Upgrades.Num(); ++Index)
     {
         FRandomUpgradeData& Upgrade = Upgrades[Index];
@@ -279,34 +284,34 @@ float ABuildingContainer::GetRandomUpgradeChance()
     return 1.0f - NoneChance;
 }
 
-void ABuildingContainer::ApplyRandomUpgrade()
+static void ApplyRandomUpgrade(ABuildingContainer* Container)
 {
-    if (!HasPotentialRandomUpgrades() || IsRandomUpgradeApplied())
+    if (!CanRollRandomUpgrade(Container) || IsRandomUpgradeApplied(Container))
     {
         return;
     }
-    const FName OwnGroup = SearchLootTierGroup;
-    RolledRandomUpgradeChances.FindOrAdd(OwnGroup) = GetRandomUpgradeChance();
-    Natives::ABuildingContainer_ApplyRandomUpgrade(this, true);
+    const FName OwnGroup = Container->SearchLootTierGroup;
+    RolledRandomUpgradeChances.FindOrAdd(OwnGroup) = GetRandomUpgradeChance(Container);
+    Natives::ABuildingContainer_ApplyRandomUpgrade(Container, true);
 }
 
-void ABuildingContainer::ApplyRandomUpgradeAgain(float RolledChance)
+static void ApplyRandomUpgradeAgain(ABuildingContainer* Container, float RolledChance)
 {
     // The playlist's odds can be others than the ones rolled with (11.00: 2% and 10%, Playground 40% and 40%, Solid Gold
     // 100%). A container that missed rolls again only as often as leaves the world at the playlist's odds; an upgraded one
     // keeps its upgrade, as SelectMeshSet has no way back from a mesh set (no playlist of 11.00 or 11.01 has lower odds).
-    const float Chance = GetRandomUpgradeChance();
-    if (Chance <= RolledChance || IsRandomUpgradeApplied())
+    const float Chance = GetRandomUpgradeChance(Container);
+    if (Chance <= RolledChance || IsRandomUpgradeApplied(Container))
     {
         return;
     }
     if (FMath::FRand() * (1.0f - RolledChance) * Chance <= Chance - RolledChance)
     {
-        Natives::ABuildingContainer_ApplyRandomUpgrade(this, true);
+        Natives::ABuildingContainer_ApplyRandomUpgrade(Container, true);
     }
 }
 
-void ABuildingContainer::LogRandomUpgrades(UWorld* World)
+static void LogRandomUpgrades(UWorld* World)
 {
     struct FGroupCount
     {
@@ -321,14 +326,14 @@ void ABuildingContainer::LogRandomUpgrades(UWorld* World)
     {
         ABuildingContainer* Container = *It;
         if (Container->GetWorld() != World || Container->HasAnyFlags(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)) || Container->bDestroyed
-            || !Container->HasPotentialRandomUpgrades())
+            || !CanRollRandomUpgrade(Container))
         {
             continue;
         }
         FGroupCount& Count = Classes.FindOrAdd(Container->GetClass());
-        Count.Chance = Container->GetRandomUpgradeChance();
+        Count.Chance = GetRandomUpgradeChance(Container);
         ++Count.Containers;
-        if (Container->IsRandomUpgradeApplied())
+        if (IsRandomUpgradeApplied(Container))
         {
             ++Count.Upgraded;
             Count.WithMesh += Container->AltMeshIdx != -1 ? 1 : 0;
@@ -344,16 +349,17 @@ void ABuildingContainer::LogRandomUpgrades(UWorld* World)
     }
 }
 
-bool ABuildingContainer::StartsAlreadySearched()
+static bool StartsAlreadySearched(ABuildingContainer* Container)
 {
     // Nothing in 1.7.2 reads bStartAlreadySearched_Athena (+0x1078 bit 6) any more; only the constructor (0x457940) sets
     // the toss defaults.
-    return Member_bStartAlreadySearched_Athena.IsAvailable() && bStartAlreadySearched_Athena && AFortGameModeAthena::GetCurrent(this);
+    return ABuildingContainer::HasStartAlreadySearchedAthena() && Container->bStartAlreadySearched_Athena && AFortGameModeAthena::GetCurrent(Container);
 }
 
-bool ABuildingContainer::StartsAlreadySearchedInZone()
+// Save the World's: the game mode has no loot in containers of this class (AFortGameModePvE).
+static bool StartsAlreadySearchedInZone(ABuildingContainer* Container)
 {
-    UWorld* const World = AFortGameModePvE::HasBuildingContainersStartAlreadySearched() ? GetWorld() : nullptr;
+    UWorld* const World = AFortGameModePvE::HasBuildingContainersStartAlreadySearched() ? Container->GetWorld() : nullptr;
     AFortGameModePvE* const GameMode = World ? Cast<AFortGameModePvE>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr;
     if (!GameMode || !GameMode->bBuildingContainersStartAlreadySearched)
     {
@@ -361,7 +367,7 @@ bool ABuildingContainer::StartsAlreadySearchedInZone()
     }
     for (const TSubclassOf<ABuildingContainer>& ContainerClass : GameMode->BuildingContainersThatRequireSearching)
     {
-        if (static_cast<UClass*>(ContainerClass) && IsA(ContainerClass))
+        if (static_cast<UClass*>(ContainerClass) && Container->IsA(ContainerClass))
         {
             return false;
         }
@@ -369,20 +375,20 @@ bool ABuildingContainer::StartsAlreadySearchedInZone()
     return true;
 }
 
-bool ABuildingContainer::TossesLoot()
+static bool TossesLoot(ABuildingContainer* Container)
 {
-    UWorld* const World = GetWorld();
+    UWorld* const World = Container->GetWorld();
     AFortGameMode* const GameMode = World && AFortGameMode::HasContainersForceTossLoot() ? Cast<AFortGameMode>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr;
-    return (Member_bForceTossLootOnSpawn.IsAvailable() && bForceTossLootOnSpawn) || (GameMode && GameMode->bContainersForceTossLoot);
+    return (ABuildingContainer::HasForceTossLootOnSpawn() && Container->bForceTossLootOnSpawn) || (GameMode && GameMode->bContainersForceTossLoot);
 }
 
-FVector ABuildingContainer::GetAthenaTossForward()
+static FVector GetAthenaTossForward(ABuildingContainer* Container)
 {
     // LootTossDirection_Athena's yaw on the ground, relative to the container (the constructor's 90: local +Y, the side
     // LootSpawnLocation is on).
     constexpr float DegreesToRadians = 3.1415926535897932f / 180.0f;
-    const float Yaw = static_cast<FRotator>(LootTossDirection_Athena).Yaw * DegreesToRadians;
-    FVector Forward = GetTransform().Rotation.RotateVector(FVector(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.0f));
+    const float Yaw = static_cast<FRotator>(Container->LootTossDirection_Athena).Yaw * DegreesToRadians;
+    FVector Forward = Container->GetTransform().Rotation.RotateVector(FVector(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.0f));
     Forward.Z = 0.0f;
     const float ForwardSize = FMath::Sqrt(Forward.X * Forward.X + Forward.Y * Forward.Y);
     return ForwardSize > 0.0f ? Forward * (1.0f / ForwardSize) : FVector(1.0f, 0.0f, 0.0f);
@@ -517,7 +523,7 @@ static void SpawnFloorLootAt(int32_t SpotIndex, UWorld* World, int32_t WorldLeve
     FloorLootSpots[SpotIndex].Pickups.Append(SpawnedPickups);
 }
 
-float ABuildingContainer::GetAthenaLootFront()
+static float GetAthenaLootFront(ABuildingContainer* Container)
 {
     // How far along GetAthenaTossForward the front of the container's collision is. The actor's bounds are a box on the
     // world's axes, and most containers are turned some way (386 of 553 on Athena_Terrain), so for a chest turned 45
@@ -526,11 +532,11 @@ float ABuildingContainer::GetAthenaLootFront()
     constexpr float DegreesToRadians = 3.1415926535897932f / 180.0f;
     FVector Origin;
     FVector Extent;
-    GetActorBounds(true, Origin, Extent);
-    const FVector Forward = GetAthenaTossForward();
+    Container->GetActorBounds(true, Origin, Extent);
+    const FVector Forward = GetAthenaTossForward(Container);
     FVector Min;
     FVector Max;
-    UStaticMeshComponent* Mesh = StaticMeshComponent;
+    UStaticMeshComponent* Mesh = Container->StaticMeshComponent;
     const bool bHasMeshBounds = Mesh && Mesh->GetLocalBounds(Min, Max);
     // A container opened by its death (10.10+, Finder::ContainerOpensOnDestruction) has no collision left:
     // ABuildingActor::HandleDestroyed (10.20 0x13CE9E0) turns the actor's off (SetActorEnableCollision) before the
@@ -539,19 +545,19 @@ float ABuildingContainer::GetAthenaLootFront()
     // The mesh, the container's root, is still where it stood.
     if (Extent.X == 0.0f && Extent.Y == 0.0f && Extent.Z == 0.0f)
     {
-        Origin = GetTransform().TransformPosition(bHasMeshBounds ? (Min + Max) * 0.5f : FVector(0.0f, 0.0f, 0.0f));
+        Origin = Container->GetTransform().TransformPosition(bHasMeshBounds ? (Min + Max) * 0.5f : FVector(0.0f, 0.0f, 0.0f));
     }
     if (!bHasMeshBounds)
     {
         return (Origin | Forward) + FMath::Abs(Forward.X) * Extent.X + FMath::Abs(Forward.Y) * Extent.Y;
     }
-    const float Yaw = static_cast<FRotator>(LootTossDirection_Athena).Yaw * DegreesToRadians;
-    const FVector Scale = GetTransform().Scale3D;
+    const float Yaw = static_cast<FRotator>(Container->LootTossDirection_Athena).Yaw * DegreesToRadians;
+    const FVector Scale = Container->GetTransform().Scale3D;
     const float Depth = FMath::Abs(FMath::Cos(Yaw) * Scale.X) * (Max.X - Min.X) + FMath::Abs(FMath::Sin(Yaw) * Scale.Y) * (Max.Y - Min.Y);
     return (Origin | Forward) + Depth * 0.5f;
 }
 
-FVector ABuildingContainer::GetAthenaLootSpawnLocation()
+static FVector GetAthenaLootSpawnLocation(ABuildingContainer* Container)
 {
     // Battle Royale's chests and ammo boxes pop their loot out from the edge of their collision (#90). LootSpawnLocation
     // is no longer the container's own point by then: SetMeshSet (1.7.2 0x45F840, called by SelectMeshSet 0x47E2A0)
@@ -567,18 +573,18 @@ FVector ABuildingContainer::GetAthenaLootSpawnLocation()
     // 60 on 12.30). Epic's search is compiled out; its pickups likely had the container as SpawnOwner, as the 12.30
     // Creative containers' do, and Core leaves SpawnOwner unset (it becomes the pickup's Owner too).
     const float PickupRadius = AFortPickup::GetCollisionRadius();
-    ABuildingContainer* Default = static_cast<ABuildingContainer*>(GetClass()->GetDefaultObject());
-    const FVector LocalLocation = Member_LootSpawnLocation_Athena.IsAvailable() ? static_cast<FVector>(LootSpawnLocation_Athena)
-        : Default && Default != this ? static_cast<FVector>(Default->LootSpawnLocation) : static_cast<FVector>(LootSpawnLocation);
-    const FTransform ContainerTransform = GetTransform();
+    ABuildingContainer* Default = static_cast<ABuildingContainer*>(Container->GetClass()->GetDefaultObject());
+    const FVector LocalLocation = ABuildingContainer::HasLootSpawnLocationAthena() ? static_cast<FVector>(Container->LootSpawnLocation_Athena)
+        : Default && Default != Container ? static_cast<FVector>(Default->LootSpawnLocation) : static_cast<FVector>(Container->LootSpawnLocation);
+    const FTransform ContainerTransform = Container->GetTransform();
     FVector Location = ContainerTransform.TransformPosition(LocalLocation);
-    const FVector Forward = GetAthenaTossForward();
-    Location = Location + Forward * FMath::Max(GetAthenaLootFront() + PickupRadius - (Location | Forward), 0.0f);
+    const FVector Forward = GetAthenaTossForward(Container);
+    Location = Location + Forward * FMath::Max(GetAthenaLootFront(Container) + PickupRadius - (Location | Forward), 0.0f);
     Location.Z = FMath::Max(Location.Z, ContainerTransform.GetLocation().Z + AFortPickup::GetCollisionHalfHeight());
     return Location;
 }
 
-FVector ABuildingContainer::GetAthenaLootTossVelocity()
+static FVector GetAthenaLootTossVelocity(ABuildingContainer* Container)
 {
     // The container's own toss, from the properties Battle Royale added for it (1.7.2 on; the constructor, 2.4 0x47B620,
     // sets LootTossDirection_Athena (pitch 65, yaw 90: up and out over local +Y, the side LootSpawnLocation is on),
@@ -587,25 +593,25 @@ FVector ABuildingContainer::GetAthenaLootTossVelocity()
     // direction within LootTossConeHalfAngle_Athena of LootTossDirection_Athena, turned with the container, and its
     // bounces decide where it lands (#203).
     constexpr float DegreesToRadians = 3.1415926535897932f / 180.0f;
-    const FRotator TossRotation = LootTossDirection_Athena;
+    const FRotator TossRotation = Container->LootTossDirection_Athena;
     const float Pitch = TossRotation.Pitch * DegreesToRadians;
     const float Yaw = TossRotation.Yaw * DegreesToRadians;
     const FVector LocalDirection(FMath::Cos(Pitch) * FMath::Cos(Yaw), FMath::Cos(Pitch) * FMath::Sin(Yaw), FMath::Sin(Pitch));
-    const FVector TossDirection = GetTransform().Rotation.RotateVector(LocalDirection);
-    const float ConeHalfAngle = FMath::Clamp(static_cast<float>(LootTossConeHalfAngle_Athena), 0.0f, 180.0f) * DegreesToRadians;
-    return UKismetMathLibrary::RandomUnitVectorInCone(TossDirection, ConeHalfAngle) * FMath::Max(static_cast<float>(LootTossSpeed_Athena), 0.0f);
+    const FVector TossDirection = Container->GetTransform().Rotation.RotateVector(LocalDirection);
+    const float ConeHalfAngle = FMath::Clamp(static_cast<float>(Container->LootTossConeHalfAngle_Athena), 0.0f, 180.0f) * DegreesToRadians;
+    return UKismetMathLibrary::RandomUnitVectorInCone(TossDirection, ConeHalfAngle) * FMath::Max(static_cast<float>(Container->LootTossSpeed_Athena), 0.0f);
 }
 
-FVector ABuildingContainer::GetAthenaLootFinalLocation()
+static FVector GetAthenaLootFinalLocation(ABuildingContainer* Container)
 {
     // Where the toss is headed, for the pickup's LootFinalPosition: the container's LootFinalLocation (the constructor's
     // (0, 100, 0): on its floor, 100 out over local +Y). The launch decides where the item really lands.
-    const FTransform ContainerTransform = GetTransform();
-    if (Member_LootFinalLocation.IsAvailable())
+    const FTransform ContainerTransform = Container->GetTransform();
+    if (ABuildingContainer::HasLootFinalLocation())
     {
-        return ContainerTransform.TransformPosition(static_cast<FVector>(LootFinalLocation));
+        return ContainerTransform.TransformPosition(static_cast<FVector>(Container->LootFinalLocation));
     }
-    return ContainerTransform.GetLocation() + GetAthenaTossForward() * 100.0f;
+    return ContainerTransform.GetLocation() + GetAthenaTossForward(Container) * 100.0f;
 }
 
 void ABuildingContainer::SpawnFloorLoot()
@@ -622,9 +628,9 @@ void ABuildingContainer::SpawnFloorLoot()
     Spot.World = World;
     Spot.Container = this;
     Spot.Base = ContainerTransform.GetLocation();
-    Spot.Forward = GetAthenaTossForward();
+    Spot.Forward = GetAthenaTossForward(this);
     Spot.Height = FMath::Max(ContainerTransform.TransformPosition(LootSpawnLocation).Z - Spot.Base.Z, 30.0f);
-    Spot.TierGroup = GetSearchLootTierGroup();
+    Spot.TierGroup = GetSearchLootTierGroup(this);
     Spot.Tags.AppendTags(StaticGameplayTags);
     Spot.DurabilityModifier = LootedWeaponsDurabilityModifier;
     // A calendar POI select (10.00's Tilted Town over Neo Tilted, 10.10's Retail Row Rift Zone over Mega Mall) or an island
@@ -642,7 +648,8 @@ void ABuildingContainer::SpawnFloorLoot()
     SpawnFloorLootAt(FloorLootSpots.Add(MoveTemp(Spot)), World, WorldLevel);
 }
 
-bool ABuildingContainer::WaitForLevelShown()
+// True when the floor loot waits for the container's level to be shown (OnFloorLootLevelShown).
+static bool WaitForLevelShown(ABuildingContainer* Container)
 {
     // 9.00's Athena_POI_Foundations makes Neo Tilted's and Mega Mall's plots dynamic (LF_Athena_POI_50x53: City_002;
     // LF_Athena_StreamingTest23: StripMall_003, which streams Mall_001; StartEnabled_Stationary, Static on 9.20). Their
@@ -651,14 +658,14 @@ bool ABuildingContainer::WaitForLevelShown()
     // (0, 0), Z -894 after 40 s; Diner_001's, on a Static plot, rested at pivot + 60) (#694). It waits for the level to be
     // shown (ULevelStreaming::OnLevelShown): the container is on its plot then, and the floor under it has collision.
     // On that 9.00 boot 331 of 2691 containers waited, and City_002's and Mall_001's pickups rested at pivot + 60.
-    ULevel* Level = GetLevel();
+    ULevel* Level = Container->GetLevel();
     if (!FloorLootLevelShownHandler || !Level || !ULevel::HasIsVisible() || Level->bIsVisible)
     {
         return false;
     }
-    if (ULevelStreaming* Streaming = FindLevelStreaming(GetWorld(), Level))
+    if (ULevelStreaming* Streaming = FindLevelStreaming(Container->GetWorld(), Level))
     {
-        Streaming->OnLevelShown.AddUniqueDynamic(this, FloorLootLevelShownHandler->GetFName());
+        Streaming->OnLevelShown.AddUniqueDynamic(Container, FloorLootLevelShownHandler->GetFName());
         ++FloorLootWaitedContainers;
         return true;
     }
@@ -692,7 +699,8 @@ DEFINE_FUNCTION(ABuildingContainer::execOnFloorLootLevelShown)
     P_NATIVE_END;
 }
 
-bool ABuildingContainer::WaitForPlaylistData()
+// True when the floor loot waits for the match's playlist data (InitializeWaitingFloorLoot).
+static bool WaitForPlaylistData(ABuildingContainer* Container)
 {
     // Epic's server rolled a Battle Royale container's playlist-dependent loot only once the match's playlist data was
     // loaded: 11.31's container PostUpdate (0x1745940) calls InitializeTierGroupData(State, false), then rolls the random
@@ -704,19 +712,19 @@ bool ABuildingContainer::WaitForPlaylistData()
     // The game mode lets it roll the tick after OnCurrentPlaylistLoaded, or as the bus leaves without a playlist
     // (AFortGameModeAthena's ApplyMatchPlaylist / HandleGamePhaseChanged). Before 4.2 (no bPlaylistDataIsLoaded), or
     // where the game mode doesn't apply the match's playlist, it rolls at once, as before.
-    UWorld* World = GetWorld();
+    UWorld* World = Container->GetWorld();
     if (!AFortGameStateAthena::HasPlaylistDataLoadState() || !World || PlaylistFloorLootWorld.Get() == World)
     {
         return false;
     }
-    AFortGameModeAthena* GameMode = AFortGameModeAthena::GetCurrent(this);
+    AFortGameModeAthena* GameMode = AFortGameModeAthena::GetCurrent(Container);
     AFortGameStateAthena* GameState = GameMode ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     if (!GameState || !GameMode->RollsFromPlaylistDataTables() || GameState->bPlaylistDataIsLoaded || GameState->GamePhase >= EAthenaGamePhase::GetAircraft())
     {
         return false;
     }
     // PostUpdate can initialize a container twice (a streamed level's, again as it is shown): it rolls once.
-    PlaylistWaitingFloorLoot.AddUnique(FWeakObjectPtr(this));
+    PlaylistWaitingFloorLoot.AddUnique(FWeakObjectPtr(Container));
     return true;
 }
 
@@ -830,14 +838,14 @@ void ABuildingContainer::RollAthenaLootAgain(UWorld* World)
         {
             continue;
         }
-        if (Container->HasPotentialRandomUpgrades())
+        if (CanRollRandomUpgrade(Container))
         {
             const float* RolledChance = RolledRandomUpgradeChances.Find(static_cast<FName>(Container->SearchLootTierGroup));
-            Container->ApplyRandomUpgradeAgain(RolledChance ? *RolledChance : 0.0f);
+            ApplyRandomUpgradeAgain(Container, RolledChance ? *RolledChance : 0.0f);
         }
         FName PickedKey;
         int32_t LootTier = -1;
-        UFortKismetLibrary::PickLootTierKeyAndLootTierFromTierGroup(PickedKey, LootTier, Container->GetSearchLootTierGroup(), WorldLevel, -1, Container->StaticGameplayTags);
+        UFortKismetLibrary::PickLootTierKeyAndLootTierFromTierGroup(PickedKey, LootTier, GetSearchLootTierGroup(Container), WorldLevel, -1, Container->StaticGameplayTags);
         Container->ContainerLootTierKey = PickedKey;
         if (!PickedKey.IsNone())
         {
@@ -861,7 +869,7 @@ void ABuildingContainer::RollAthenaLootAgain(UWorld* World)
             }
             ++Emptied;
         }
-        Container->UpdateReplicatedLootTier();
+        UpdateReplicatedLootTier(Container);
         ++Containers;
     }
 
@@ -913,15 +921,15 @@ void ABuildingContainer::PostLoad()
     {
         SelectMeshSet(LootTierKey);
     }
-    UpdateReplicatedLootTier();
+    UpdateReplicatedLootTier(this);
 #endif
 }
 
-float& ABuildingContainer::SavedReservedRandomValue()
+static float& SavedReservedRandomValue(ABuildingContainer* Container)
 {
     // Up to 3.1 the container has no SavedReservedRandomValueResult: Core keeps the value for the one call.
     static float Saved = 0.0f;
-    return Member_SavedReservedRandomValueResult.IsAvailable() ? GetMember_SavedReservedRandomValueResult() : Saved;
+    return ABuildingContainer::HasSavedReservedRandomValueResult() ? Container->GetMember_SavedReservedRandomValueResult() : Saved;
 }
 
 void ABuildingContainer::PostUpdate(EFortBuildingPersistentState State, FFortBuildingRandomList* RandomList)
@@ -929,7 +937,7 @@ void ABuildingContainer::PostUpdate(EFortBuildingPersistentState State, FFortBui
 #if WITH_SERVER_CODE
     // As 3.2 (0xA364A0) does it. Up to 3.1 the roll was in PostUpdate itself.
     ABuildingSMActor::PostUpdate(State, RandomList);
-    SavedReservedRandomValue() = (RandomList ? RandomList->Next() : 0.0f) * 1.0f + 0.00000001f;
+    SavedReservedRandomValue(this) = (RandomList ? RandomList->Next() : 0.0f) * 1.0f + 0.00000001f;
     InitializeTierGroupData(State, false);
 #endif
 }
@@ -943,9 +951,9 @@ void ABuildingContainer::InitializeTierGroupData(EFortBuildingPersistentState St
         AthenaGameMode->ApplyPlaylistDataTablesOnce();
     }
 
-    if (StartsAlreadySearched())
+    if (StartsAlreadySearched(this))
     {
-        if (State == EFortBuildingPersistentState::GetNew() && (WaitForLevelShown() || WaitForPlaylistData()))
+        if (State == EFortBuildingPersistentState::GetNew() && (WaitForLevelShown(this) || WaitForPlaylistData(this)))
         {
             return;
         }
@@ -971,12 +979,12 @@ void ABuildingContainer::InitializeTierGroupData(EFortBuildingPersistentState St
     // picks the mesh set; the clients get that from ReplicatedLootTier and AltMeshIdx (OnRep_LootTier, 11.01 0x14D89F0).
     if (State == EFortBuildingPersistentState::GetNew())
     {
-        ApplyRandomUpgrade();
+        ApplyRandomUpgrade(this);
     }
 
     // Battle Royale rolls its own groups (Loot_Treasure -> Loot_AthenaTreasure, Loot_Ammo -> Loot_AthenaAmmoLarge). With
     // Save the World's, the roll gave no loot tier in a Battle Royale match and every chest and ammo box started searched.
-    const FName TierGroup = GetSearchLootTierGroup();
+    const FName TierGroup = GetSearchLootTierGroup(this);
     const bool bAthena = AFortGameModeAthena::GetCurrent(this) != nullptr;
     if (State == EFortBuildingPersistentState::GetNew())
     {
@@ -1032,13 +1040,13 @@ void ABuildingContainer::InitializeTierGroupData(EFortBuildingPersistentState St
             }
         }
 
-        if (SavedReservedRandomValue() > ShowChance)
+        if (SavedReservedRandomValue(this) > ShowChance)
         {
             HideContainer();
             ContainerLootTierKey = FName();
         }
         // It has its mesh and stands where it would, with nothing in it.
-        else if (!bAthena && !static_cast<FName>(ContainerLootTierKey).IsNone() && StartsAlreadySearchedInZone())
+        else if (!bAthena && !static_cast<FName>(ContainerLootTierKey).IsNone() && StartsAlreadySearchedInZone(this))
         {
             ContainerLootTierKey = FName();
             SetSearched(nullptr);
@@ -1071,7 +1079,7 @@ void ABuildingContainer::InitializeTierGroupData(EFortBuildingPersistentState St
         }
         UE_LOG(LogFortBuilding, Verbose, TEXT("ABuildingContainer::PostUpdate() Container: %s, ContainerLootTierKey: %s, AltMeshIdx: %d"), *GetName(), *static_cast<FName>(ContainerLootTierKey).ToString(), static_cast<int32_t>(AltMeshIdx));
     }
-    UpdateReplicatedLootTier();
+    UpdateReplicatedLootTier(this);
 #endif
 }
 
@@ -1106,10 +1114,10 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
         {
             FName PickedKey;
             int32_t LootTier = -1;
-            UFortKismetLibrary::PickLootTierKeyAndLootTierFromTierGroup(PickedKey, LootTier, GetSearchLootTierGroup(), WorldManager ? GetWorldLevel() : -1, -1, StaticGameplayTags);
+            UFortKismetLibrary::PickLootTierKeyAndLootTierFromTierGroup(PickedKey, LootTier, GetSearchLootTierGroup(this), WorldManager ? GetWorldLevel() : -1, -1, StaticGameplayTags);
             ContainerLootTierKey = PickedKey;
         }
-        const FVector SpawnLocation = bAthena ? GetAthenaLootSpawnLocation() : ContainerTransform.TransformPosition(LootSpawnLocation);
+        const FVector SpawnLocation = bAthena ? GetAthenaLootSpawnLocation(this) : ContainerTransform.TransformPosition(LootSpawnLocation);
         const FRotator SpawnRotation(0.0f, 0.0f, 0.0f);
         UWorld* World = GetWorld();
         UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
@@ -1150,8 +1158,8 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
             AFortPlayerController* LooterController = Looter ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(Looter->Controller))) : nullptr;
             ModifyLootDrops(LootDrops, LooterController);
             AFortPickup::CombineItemEntries(LootDrops, LooterController ? static_cast<AFortInventory*>(LooterController->WorldInventory) : nullptr);
-            const bool bToss = bAthena || TossesLoot();
-            const FVector FinalLocation = bToss ? GetAthenaLootFinalLocation() : FVector(0.0f, 0.0f, 0.0f);
+            const bool bToss = bAthena || TossesLoot(this);
+            const FVector FinalLocation = bToss ? GetAthenaLootFinalLocation(this) : FVector(0.0f, 0.0f, 0.0f);
             HighestRarity = 0;
             for (int32_t Index = 0; Index < LootDrops.Num(); ++Index)
             {
@@ -1189,7 +1197,7 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
                     }
                     else if (bToss)
                     {
-                        Pickup->TossFromContainer(FinalLocation, GetAthenaLootTossVelocity());
+                        Pickup->TossFromContainer(FinalLocation, GetAthenaLootTossVelocity(this));
                     }
                     else if (Looter)
                     {

@@ -109,6 +109,10 @@
 #include "UObject/WeakObjectPtr.h"
 #include "Logging/LogMacros.h"
 
+// Core's helpers declared ahead of the members and file statics that call them.
+static void StartTimeElapsedStatEvents(AFortGameModeAthena* GameMode);
+static void ReportGamePhaseStep(AFortGameModeAthena* GameMode, const wchar_t* Event);
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortGameModeAthena, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortGameModeAthena)
 
@@ -693,7 +697,7 @@ void AFortGameModeAthena::ApplyContainerSpawnPercents()
 #endif
 }
 
-bool AFortGameModeAthena::ShouldSpawnVehicleFromItemDefinition(UClass* VehicleClass)
+static bool ShouldSpawnVehicleFromItemDefinition(UClass* VehicleClass)
 {
 #if WITH_SERVER_CODE
     // 12.10 (CL-11883027) drops VehicleClassDetails: each spawner's FortVehicleItemDef holds the Min/MaxSpawnPercent
@@ -1034,7 +1038,9 @@ APawn* AFortGameModeAthena::SpawnDefaultPawnFor_Implementation(AController* NewP
     return AFortGameModeZone::SpawnDefaultPawnFor_Implementation(NewPlayer, StartSpot);
 }
 
-void AFortGameModeAthena::GiveMutatorStartingItems(AController* NewPlayer, bool bInitialSpawn)
+// What GetStartingItems adds with each new pawn, in a match with an inventory override loadout (8.50+): Endgame's team
+// loadouts, Slide's, Blades' and Close Encounters' items.
+static void GiveMutatorStartingItems(AFortGameModeAthena* GameMode, AController* NewPlayer, bool bInitialSpawn)
 {
 #if WITH_SERVER_CODE
     // 8.50's Endgame: the team loadouts are AshtonInventoryMutator's answer to GetStartingItems (its
@@ -1056,7 +1062,7 @@ void AFortGameModeAthena::GiveMutatorStartingItems(AController* NewPlayer, bool 
     // mutator's PlayerData with LivesToStartPlayerWith lives and gives them TokensToStartWith tokens (4 in squads); it
     // adds no item. Without it a player had no lives (one death took them out) and no tokens to carry or win with.
     AFortPlayerController* PlayerController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(NewPlayer));
-    UWorld* World = GetWorld();
+    UWorld* World = GameMode->GetWorld();
     AFortGameStateAthena* GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     // 10.40's Arsenal answers it by giving the weapons itself.
     if (AFortAthenaMutator_GG* GunGame = PlayerController ? AFortAthenaMutator_GG::GetCurrent(World) : nullptr)
@@ -1070,7 +1076,7 @@ void AFortGameModeAthena::GiveMutatorStartingItems(AController* NewPlayer, bool 
     }
     TStructArray<FItemAndCount> Items;
     // Core's: bInitialSpawn true at the aircraft's exit, the match's first spawn after the warmup.
-    GetStartingItems(Items, bInitialSpawn, NewPlayer);
+    GameMode->GetStartingItems(Items, bInitialSpawn, NewPlayer);
     PlayerController->GiveStartingItems(Items);
     UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s takes the playlist's %s with its new pawn (%d starting items%s)"), *NewPlayer->GetName(), bWax ? L"tokens and lives" : L"loadout",
         Items.Num(), bInitialSpawn ? L", leaving the aircraft" : L"");
@@ -4143,7 +4149,7 @@ static void RunGamePhase(AFortGameModeAthena* Athena)
         }
         SpawnMapLlamas(Athena);
         LockTeamsForMatchAbandon(Athena);
-        Athena->StartTimeElapsedStatEvents();
+        StartTimeElapsedStatEvents(Athena);
         Athena->ReportTournamentPlacement();
         ReportIslandEvent(Athena, L"as the bus is under way");
         // 8.30: the Reboot Vans' places, before anyone can use one.
@@ -4252,20 +4258,20 @@ void AFortGameModeAthena::BindMatchEvents()
 #endif
 }
 
-void AFortGameModeAthena::StartTimeElapsedStatEvents()
+static void StartTimeElapsedStatEvents(AFortGameModeAthena* GameMode)
 {
 #if WITH_SERVER_CODE
     // 🟡 Core's: no build keeps a TimeElapsed sender (0x21 isn't among 11.00's stripped sender calls). The XP row
     // (TimeElapsed, "Survival Time", up to 30 a match) and AFortPlayerStateAthena::NumMinutesAlive (11.00) read as one
     // event a minute; no data of the build names the interval, so it is the minute those names say.
     constexpr float TimeElapsedInterval = 60.0f;
-    UWorld* World = GetWorld();
-    FMatchEvents& Events = MatchEventsOf(this);
+    UWorld* World = GameMode->GetWorld();
+    FMatchEvents& Events = MatchEventsOf(GameMode);
     if (!World || Events.TimeElapsedTimer.IsValid() || static_cast<uint8_t>(EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"TimeElapsed")) == Reflection::InvalidEnumValue)
     {
         return;
     }
-    const FWeakObjectPtr WeakGameMode(this);
+    const FWeakObjectPtr WeakGameMode(GameMode);
     World->GetTimerManager().SetTimer(Events.TimeElapsedTimer, FTimerDelegate::CreateLambda([WeakGameMode]()
     {
         if (AFortGameModeAthena* Athena = static_cast<AFortGameModeAthena*>(WeakGameMode.Get()))
@@ -4313,7 +4319,7 @@ void AFortGameModeAthena::HandleGamePhaseChanged()
 void AFortGameModeAthena::HandleGamePhaseStepChanged()
 {
 #if WITH_SERVER_CODE
-    ReportGamePhaseStep(L"the game state's step changed");
+    ReportGamePhaseStep(this, L"the game state's step changed");
     if (AFortGameStateAthena* WarmupGameState = AthenaGameStateOf(this); WarmupGameState && AFortGameStateAthena::HasGamePhaseStep())
     {
         WarmupStepChanged(this, static_cast<uint8_t>(WarmupGameState->GamePhaseStep));
@@ -4332,17 +4338,20 @@ void AFortGameModeAthena::HandleGamePhaseStepChanged()
 void AFortGameModeAthena::HandleSafeZoneUpdated()
 {
 #if WITH_SERVER_CODE
-    ReportGamePhaseStep(L"a new storm circle");
+    ReportGamePhaseStep(this, L"a new storm circle");
     // Food Fight (6.30): the storm has its circles now, which the restaurants stand around.
     AFortAthenaMutator_Barrier::ForEachBarrierMutator(this, [](AFortAthenaMutator_Barrier* Barrier, AFortGameModeAthena* GameMode, uint8_t) { Barrier->OnSafeZoneUpdated(GameMode); }, 0);
 #endif
 }
 
-void AFortGameModeAthena::ReportGamePhaseStep(const wchar_t* Event)
+// One log line: the step and the time left as the server's game state has them, and what every client's works its
+// own out from (the phase, the storm circle the game state replicates, its hold and shrink times, the bus's drop
+// times), with Event as what happened.
+static void ReportGamePhaseStep(AFortGameModeAthena* GameMode, const wchar_t* Event)
 {
 #if WITH_SERVER_CODE
-    AFortGameStateAthena* GameState = AthenaGameStateOf(this);
-    UWorld* World = GetWorld();
+    AFortGameStateAthena* GameState = AthenaGameStateOf(GameMode);
+    UWorld* World = GameMode->GetWorld();
     if (!GameState || !World || !AFortGameStateAthena::HasGamePhaseStep())
     {
         return;
@@ -4352,13 +4361,13 @@ void AFortGameModeAthena::ReportGamePhaseStep(const wchar_t* Event)
     const auto Against = [Now](float Time) { return Time >= Now ? FString::Printf(TEXT("%.0f s ahead"), Time - Now) : FString::Printf(TEXT("%.0f s ago"), Now - Time); };
 
     // The storm circle: the game mode's own, and the one the game state replicates, which the clients' timers read.
-    AFortSafeZoneIndicator* Indicator = static_cast<AFortSafeZoneIndicator*>(SafeZoneIndicator);
+    AFortSafeZoneIndicator* Indicator = static_cast<AFortSafeZoneIndicator*>(GameMode->SafeZoneIndicator);
     AFortSafeZoneIndicator* Replicated = AFortGameStateAthena::HasSafeZoneIndicator() ? static_cast<AFortSafeZoneIndicator*>(GameState->SafeZoneIndicator) : Indicator;
     FString Circle = TEXT("no storm circle yet");
     if (Indicator)
     {
         AFortAthenaMapInfo* MapInfo = AFortAthenaMapInfo::HasSafeZoneDefinitions() ? static_cast<AFortAthenaMapInfo*>(GameState->MapInfo) : nullptr;
-        Circle = FString::Printf(TEXT("storm circle %d%s"), static_cast<int32_t>(SafeZonePhase), MapInfo ? *FString::Printf(TEXT(" of %d"), MapInfo->SafeZoneDefinitions.Num()) : TEXT(""));
+        Circle = FString::Printf(TEXT("storm circle %d%s"), static_cast<int32_t>(GameMode->SafeZonePhase), MapInfo ? *FString::Printf(TEXT(" of %d"), MapInfo->SafeZoneDefinitions.Num()) : TEXT(""));
         if (AFortSafeZoneIndicator::HasShrinkTimes())
         {
             const float Start = Indicator->SafeZoneStartShrinkTime;
@@ -4373,7 +4382,7 @@ void AFortGameModeAthena::ReportGamePhaseStep(const wchar_t* Event)
         {
             Circle += L", only shown for now (bPausedForPreview)";
         }
-        if (HasSafeZoneActive() && bSafeZonePaused)
+        if (AFortGameModeAthena::HasSafeZoneActive() && GameMode->bSafeZonePaused)
         {
             Circle += L", its phases held (bSafeZonePaused)";
         }
@@ -4627,7 +4636,8 @@ void AFortGameModeAthena::HandlePawnDied()
 #endif
 }
 
-void AFortGameModeAthena::LogBotDeath(AActor* DamagedActor, float Damage, AController* InstigatedBy, AActor* DamageCauser, const FVector& HitLocation, FName BoneName)
+// A player bot's death, logged with its killer, place and whether its controller was still in the aircraft (Core's).
+static void LogBotDeath(AFortGameModeAthena* GameMode, AActor* DamagedActor, float Damage, AController* InstigatedBy, AActor* DamageCauser, const FVector& HitLocation, FName BoneName)
 {
 #if WITH_SERVER_CODE
     // Core's diagnostic for Epic's player bots (11.00+, Phoebe): the server logs no bot death of its own. Whether the bot's
@@ -4639,7 +4649,7 @@ void AFortGameModeAthena::LogBotDeath(AActor* DamagedActor, float Damage, AContr
     {
         return;
     }
-    const AFortGameStateAthena* GameState = AthenaGameStateOf(this);
+    const AFortGameStateAthena* GameState = AthenaGameStateOf(GameMode);
     UClass* AircraftClass = UFortControllerComponent_Aircraft::StaticClass();
     const TArray<UActorComponent*> Components = AircraftClass ? Controller->GetComponentsByClass(AircraftClass) : TArray<UActorComponent*>();
     const UFortControllerComponent_Aircraft* Aircraft = Components.Num() > 0 ? reinterpret_cast<const UFortControllerComponent_Aircraft*>(Components[0]) : nullptr;
@@ -4898,7 +4908,7 @@ void AFortGameModeAthena::OnPlayerPossessedPawn(AFortPlayerController* Player, A
     // The playlist's loadout on the pawn just possessed (8.50's Endgame teams, Slide, Blades, Close Encounters).
     if (Pawn && GameState && GameState->GamePhase >= EAthenaGamePhase::GetWarmup() && GameState->GamePhase < EAthenaGamePhase::GetEndGame())
     {
-        GiveMutatorStartingItems(reinterpret_cast<AController*>(Player), GameState->GamePhase == EAthenaGamePhase::GetAircraft());
+        GiveMutatorStartingItems(this, reinterpret_cast<AController*>(Player), GameState->GamePhase == EAthenaGamePhase::GetAircraft());
     }
 #endif
 }
@@ -4967,7 +4977,7 @@ DEFINE_FUNCTION(AFortGameModeAthena::execHandlePawnDied)
     P_FINISH;
     P_NATIVE_BEGIN;
     AFortGameModeAthena* GameMode = static_cast<AFortGameModeAthena*>(Context);
-    GameMode->LogBotDeath(reinterpret_cast<AActor*>(Object(L"DamagedActor")), Damage ? *static_cast<const float*>(Damage) : 0.0f, reinterpret_cast<AController*>(Object(L"InstigatedBy")),
+    LogBotDeath(GameMode, reinterpret_cast<AActor*>(Object(L"DamagedActor")), Damage ? *static_cast<const float*>(Damage) : 0.0f, reinterpret_cast<AController*>(Object(L"InstigatedBy")),
         reinterpret_cast<AActor*>(Object(L"DamageCauser")), HitLocation ? *static_cast<const FVector*>(HitLocation) : FVector(), BoneName ? *static_cast<const FName*>(BoneName) : FName());
     GameMode->HandlePawnDied();
     P_NATIVE_END;
@@ -5537,6 +5547,9 @@ void AFortGameModeAthena::AircraftPhasePlayerCleanupCall(AController* Controller
         Natives::AFortPlayerController_ActivateSlot(reinterpret_cast<AFortPlayerController*>(Controller), InQuickBar, Slot, ActivateDelay, bUpdatePreviousFocusedSlot, false);
     }
 }
+
+// The build's ScoreBuildingConstruction, which ScoreBuildingConstructionHK calls after Core's part (Core's hook data).
+static void (*ScoreBuildingConstructionOG)(AFortGameModeAthena* This, AController* Builder, ABuildingSMActor* Building) = nullptr;
 
 void AFortGameModeAthena::HookBuildingVTables()
 {

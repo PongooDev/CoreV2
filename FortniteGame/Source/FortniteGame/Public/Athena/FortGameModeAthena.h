@@ -310,9 +310,6 @@ public:
 
     // Battle Royale's changes to a dead player's death report, after AFortPlayerControllerZone::PrepareDeathReport
     // filled it (AFortPlayerControllerAthena's override calls it; 1.9.1 and 1.10 strip it).
-    // What GetStartingItems adds with each new pawn, in a match with an inventory override loadout (8.50+): Endgame's team
-    // loadouts, Slide's, Blades' and Close Encounters' items.
-    void GiveMutatorStartingItems(AController* NewPlayer, bool bInitialSpawn);
     void ModifyDeathReport(AFortPlayerControllerAthena* Player, FFortPlayerDeathReport& DeathReport);
 
     // Every player still in the match outlived the one who is out (a player, or a player bot, CoreV2 #233): an
@@ -332,7 +329,6 @@ public:
     // Core's: each minute of the match, every player still in it gets a TimeElapsed event (11.00's AccoladeId_054_Playtime,
     // "Survival Time"), from a looping world timer started as the bus leaves.
     void SendTimeElapsedStatEvents();
-    void StartTimeElapsedStatEvents();
     // A player's Creative match is over as they leave the server: their EFortQuestObjectiveStatEvent::AthenaRank event
     // (complete_athena_creative_mode, "Start or join a Creative server", CoreV2 #676, #696), sent as their pawn dies
     // leaving the game, while they are still registered.
@@ -377,7 +373,6 @@ public:
     DefineUFunction(ShouldSpawnVehicle)
     static bool HasShouldSpawnVehicle() { return FindStaticFunction_ShouldSpawnVehicle() != nullptr; }
     bool ShouldSpawnVehicle(UClass* VehicleClass);
-    static bool ShouldSpawnVehicleFromItemDefinition(UClass* VehicleClass);
     // The class a spawner of DefaultVehicleClass spawns in this match: the playlist's override (the vehicle swap
     // mutator's), or null for none. Intact; the spawners' Blueprint calls it.
     DefineUFunction(GetVehicleClassOverride)
@@ -416,10 +411,6 @@ public:
     // the server's log says what the timer under the minimap has to work from then (ReportGamePhaseStep; CoreV2 #412).
     void HandleGamePhaseStepChanged();
     void HandleSafeZoneUpdated();
-    // One log line: the step and the time left as the server's game state has them, and what every client's works its
-    // own out from (the phase, the storm circle the game state replicates, its hold and shrink times, the bus's drop
-    // times), with Event as what happened.
-    void ReportGamePhaseStep(const wchar_t* Event);
 
     // From 4.4: the game state's OnCurrentPlaylistLoaded, which AFortGameStateAthena::OnPlaylistDataLoadCompleted
     // (5.40 0xBF32A0, "Server AND Client") broadcasts after the game mode's OnPlaylistDataLoaded. Once the match's
@@ -437,8 +428,6 @@ public:
     // AFortTeamInfo::AddSpottedActor binds it too): its team may be out, and the game may have moved its player to
     // another team. Looked at the tick after, once the death handler has given the places.
     void HandlePawnDied();
-    // A player bot's death, logged with its killer, place and whether its controller was still in the aircraft (Core's).
-    void LogBotDeath(AActor* DamagedActor, float Damage, AController* InstigatedBy, AActor* DamageCauser, const FVector& HitLocation, FName BoneName);
 
     // A player's player state is going away (AActor::OnDestroyed: APlayerState::Destroyed, after the game mode's Logout
     // has taken the player out of the match): the player's place, kills and time alive as they leave.
@@ -502,6 +491,5 @@ private:
     static bool ReadyToStartMatch_ImplementationHK(AFortGameModeAthena* This);
     // The arguments are AFortPlayerController::ActivateSlot's; the 1.7.2 call it also takes passes only the controller.
     static void AircraftPhasePlayerCleanupCall(AController* Controller, uint8_t InQuickBar, int32_t Slot, float ActivateDelay, bool bUpdatePreviousFocusedSlot);
-    static inline void (*ScoreBuildingConstructionOG)(AFortGameModeAthena* This, AController* Builder, ABuildingSMActor* Building) = nullptr;
     static void ScoreBuildingConstructionHK(AFortGameModeAthena* This, AController* Builder, ABuildingSMActor* Building);
 };

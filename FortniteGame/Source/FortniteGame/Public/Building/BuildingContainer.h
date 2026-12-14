@@ -90,6 +90,12 @@ public:
     // 21.40's ABuildingContainer::GetSearchTime (virtual; 11.30 0x1734600): SearchSpeed's row at 0, 0 without one.
     float GetSearchTime();
     static bool HasSearchSpeed() { return Member_SearchSpeed.IsAvailable(); }
+    static bool HasPotentialRandomUpgrades() { return Member_PotentialRandomUpgrades.IsAvailable(); }
+    static bool HasStartAlreadySearchedAthena() { return Member_bStartAlreadySearched_Athena.IsAvailable(); }
+    static bool HasForceTossLootOnSpawn() { return Member_bForceTossLootOnSpawn.IsAvailable(); }
+    static bool HasLootSpawnLocationAthena() { return Member_LootSpawnLocation_Athena.IsAvailable(); }
+    static bool HasLootFinalLocation() { return Member_LootFinalLocation.IsAvailable(); }
+    static bool HasSavedReservedRandomValueResult() { return Member_SavedReservedRandomValueResult.IsAvailable(); }
 
     static void HookVTables();
     static void LogWorldContainers(UWorld* World);
@@ -98,48 +104,22 @@ public:
     // The floor loot that waited for the match's playlist data (WaitForPlaylistData) rolls now, from the tables as they are.
     static void InitializeWaitingFloorLoot(UWorld* World, const wchar_t* Why);
 
-private:
     void ModifyLootDrops(TStructArray<FFortItemEntry>& LootDrops, AFortPlayerController* Looter);
     void OnPickupSpawn(AFortPickup* Pickup, AFortPlayerController* Looter);
     void HideContainer();
     void SetSearched(AFortPawn* Searcher);
-    void UpdateReplicatedLootTier();
-    FName GetSearchLootTierGroup();
-    bool HasPotentialRandomUpgrades();
-    bool IsRandomUpgradeApplied();
-    // 0 to 1, from the odds AthenaGameData has now.
-    float GetRandomUpgradeChance();
-    void ApplyRandomUpgrade();
-    void ApplyRandomUpgradeAgain(float RolledChance);
-    static void LogRandomUpgrades(UWorld* World);
-    bool StartsAlreadySearched();
-    // Save the World's: the game mode has no loot in containers of this class (AFortGameModePvE).
-    bool StartsAlreadySearchedInZone();
-    bool TossesLoot();
-    float& SavedReservedRandomValue();
-    void SpawnFloorLoot();
-    // True when the floor loot waits for the container's level to be shown (OnFloorLootLevelShown).
-    bool WaitForLevelShown();
-    // True when the floor loot waits for the match's playlist data (InitializeWaitingFloorLoot).
-    bool WaitForPlaylistData();
     void OnFloorLootLevelShown();
     void OnFloorLootLevelHidden();
-    FVector GetAthenaTossForward();
-    float GetAthenaLootFront();
-    FVector GetAthenaLootSpawnLocation();
-    FVector GetAthenaLootTossVelocity();
-    FVector GetAthenaLootFinalLocation();
 
+private:
+    // Stays a member: it reads ABuildingSMActor's protected GetWorldManager/GetWorldLevel.
+    void SpawnFloorLoot();
     static void PostLoadHK(ABuildingContainer* This);
     static void PostUpdateHK(ABuildingContainer* This, uint8_t State, FFortBuildingRandomList* RandomList);
     static void PostUpdateSuperHK(ABuildingContainer* This, uint8_t State, FFortBuildingRandomList* RandomList);
     static void InitializeTierGroupDataHK(ABuildingContainer* This, uint8_t State, bool bInitializeAgain);
     static bool SpawnLootHK(ABuildingContainer* This, AFortPawn* Looter, uint8_t InPickupSourceTypeFlag, uint8_t InPickupSpawnSource);
     static inline void (*PostLoadOG)(ABuildingContainer* This) = nullptr;
-    // Core's native for ULevelStreaming::OnLevelShown (WaitForLevelShown).
-    static inline UFunction* FloorLootLevelShownHandler = nullptr;
     DECLARE_FUNCTION(execOnFloorLootLevelShown);
-    // Core's native for ULevelStreaming::OnLevelHidden, bound with the class default object (SpawnFloorLoot).
-    static inline UFunction* FloorLootLevelHiddenHandler = nullptr;
     DECLARE_FUNCTION(execOnFloorLootLevelHidden);
 };

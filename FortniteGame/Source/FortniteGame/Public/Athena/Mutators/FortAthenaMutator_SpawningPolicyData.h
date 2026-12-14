@@ -40,7 +40,9 @@ public:
     // 11.00+: the bots' cosmetics (Phoebe_CosmeticSettings, a UFortAthenaAIBotCosmeticData) and each library's weight
     // (phoebe_cosmetic_data's cosmeticlibrary.weight.default at the library's index).
     DefineUProperty(TAssetPtr<UObject>, CosmeticCustomizationData)
-    DefineUStructProperty(FScalableFloat, CosmeticLibraryWeight)
+    // CosmeticLibraryWeight up to 12.30. 12.40 also has CosmeticLibraryWeightRegionOverride, a per-region table that
+    // Core's servers (no matchmaking region) don't use.
+    DefineRenamedUStructProperty(FScalableFloat, DefaultCosmeticLibraryWeight, CosmeticLibraryWeight)
     // 11.00+: the bots' emotes (Pheobe_Cosmetic_Emotes, FFortBotCosmeticItemDataTableRow rows of AthenaDance assets). A
     // reference, not DefineOptionalUProperty's copy: the engine's soft pointer (0x28) is longer than Core's TAssetPtr, so a
     // copy cut its path off and no table loaded. Read it only where Member_EmotesDataTable.IsAvailable().
@@ -49,11 +51,11 @@ public:
     static bool HasCosmeticCustomization()
     {
         return IsAvailable() && Member_Skill.IsAvailable() && Member_StartupInventory.IsAvailable() && Member_CosmeticCustomizationData.IsAvailable()
-            && Member_CosmeticLibraryWeight.IsAvailable();
+            && Member_DefaultCosmeticLibraryWeight.IsAvailable();
     }
 
     // Core's: a random look from CosmeticCustomizationData into OutLoadout's character, backpack, glider, contrail and
-    // pickaxe: a library by CosmeticLibraryWeight, then one weighted row of each of its tables; and its emotes, up to the
+    // pickaxe: a library by DefaultCosmeticLibraryWeight, then one weighted row of each of its tables; and its emotes, up to the
     // item's emote skill set's EmotesMaxCount distinct weighted rows of EmotesDataTable, into Dances (what
     // UFortAthenaBTTask_PlayEmote picks from, CL-9562734 0x1261570: CosmeticLoadoutBC.Dances, failing with none). False
     // when the item has no cosmetic data or no character or pickaxe could be picked.

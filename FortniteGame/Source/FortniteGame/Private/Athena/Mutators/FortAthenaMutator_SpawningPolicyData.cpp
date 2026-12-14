@@ -305,14 +305,14 @@ bool UFortAthenaMutator_PlayerBotSpawningPolicyData::GetRandomCosmeticLoadout(FF
         return false;
     }
 
-    // The library: CosmeticLibraryWeight at each library's index (11.00's phoebe_cosmetic_data: Basic 95, Default 5,
+    // The library: DefaultCosmeticLibraryWeight at each library's index (11.00's phoebe_cosmetic_data: Basic 95, Default 5,
     // Promoted 0).
     const TArray<TAssetPtr<UObject>>& Libraries = CosmeticData->CosmeticLibraries;
     TArray<float> Weights;
     float TotalWeight = 0.0f;
     for (int32_t Index = 0; Index < Libraries.Num(); ++Index)
     {
-        const float Weight = FMath::Max(CosmeticLibraryWeight.GetValueAtLevel(static_cast<float>(Index)), 0.0f);
+        const float Weight = FMath::Max(DefaultCosmeticLibraryWeight.GetValueAtLevel(static_cast<float>(Index)), 0.0f);
         Weights.Add(Weight);
         TotalWeight += Weight;
     }

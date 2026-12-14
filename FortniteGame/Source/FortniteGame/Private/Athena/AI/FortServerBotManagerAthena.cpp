@@ -43,15 +43,25 @@
 DEFINE_LOG_CATEGORY_STATIC(LogAthenaBots, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogAthenaBots)
 
+static void CacheBusDropFoundations(UFortServerBotManagerAthena* Manager);
+static void CacheBusDropPOIs(UFortServerBotManagerAthena* Manager);
+static void CacheOnGroundPOIs(UFortServerBotManagerAthena* Manager);
+static void PopulateLootOctree(UFortServerBotManagerAthena* Manager);
+static void BindLootActorSpawned(UFortServerBotManagerAthena* Manager, UWorld* World);
+static void UpdateLastNewPickupLootTime(UFortServerBotManagerAthena* Manager);
+static void StartSupplyDropStatusUpdates(UFortServerBotManagerAthena* Manager);
+static void AddCachedSupplyDrop(UFortServerBotManagerAthena* Manager, AActor* SupplyDrop);
+static void RemoveCachedSupplyDrop(UFortServerBotManagerAthena* Manager, AActor* SupplyDrop);
+
 void UFortServerBotManagerAthena::SetBotMutator(AFortAthenaMutator_Bots* InBotMutator)
 {
 #if WITH_SERVER_CODE
     CachedBotMutator = InBotMutator;
     if (InBotMutator && HasBusDropCaches() && FCoreAthenaBotManager::HasNativePlayerBots())
     {
-        CacheBusDropFoundations();
-        CacheBusDropPOIs();
-        CacheOnGroundPOIs();
+        CacheBusDropFoundations(this);
+        CacheBusDropPOIs(this);
+        CacheOnGroundPOIs(this);
         // The build's own SetBotMutator (12.10 0x192B6D0, intact) refuses once CachedBotMutator is set, so its bus drop
         // setup runs here, on the cache it reads: the lists' POI weights and sums, which the drop pick's weighted branch
         // reads (12.10 0x1919B80: once no entry is left under CurrentHigherTeamOccupancyAmongAllPOI), and
@@ -82,8 +92,8 @@ void UFortServerBotManagerAthena::StartBotMutatorServices()
     if (CachedBotMutator && FCoreAthenaBotManager::HasNativePlayerBots())
     {
         BuildSupportedItemList();
-        PopulateLootOctree();
-        StartSupplyDropStatusUpdates();
+        PopulateLootOctree(this);
+        StartSupplyDropStatusUpdates(this);
         PickNextBotTeam();
     }
 #endif
@@ -353,11 +363,14 @@ void UFortServerBotManagerAthena::AssignBotUniqueId(AFortAthenaAIBotController* 
 #endif
 }
 
-bool UFortServerBotManagerAthena::FillsPlayersTeams() const
+// Whether Core's forced bots fill a match that has no more places than its teams (Team Rumble's 2 teams of 20 for 40
+// players, 50v50, Teams of 20), so the players' teams need bots too. Epic's playlists with bots (solo, duos, squads)
+// have 100 teams for 100 players.
+static bool FillsPlayersTeams(const UFortServerBotManagerAthena* Manager)
 {
 #if WITH_SERVER_CODE
-    const AFortAthenaMutator_Bots* const BotMutator = IsAvailable() ? static_cast<AFortAthenaMutator_Bots*>(CachedBotMutator) : nullptr;
-    AFortGameStateAthena* const GameState = BotMutator && BotMutator->IsForced() ? static_cast<AFortGameStateAthena*>(CachedGameState) : nullptr;
+    const AFortAthenaMutator_Bots* const BotMutator = UFortServerBotManagerAthena::IsAvailable() ? static_cast<AFortAthenaMutator_Bots*>(Manager->CachedBotMutator) : nullptr;
+    AFortGameStateAthena* const GameState = BotMutator && BotMutator->IsForced() ? static_cast<AFortGameStateAthena*>(Manager->CachedGameState) : nullptr;
     UFortPlaylistAthena* const Playlist = GameState && AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;
     return Playlist && UFortPlaylistAthena::HasTeamSizes() && AFortPlayerStateAthena::HasSquadId() && AFortTeamInfo::HasTeamMembers() && Playlist->MaxTeamCount > 1
         && Playlist->MaxTeamSize > Playlist->MaxSquadSize && Playlist->MaxTeamCount * Playlist->MaxTeamSize <= Playlist->MaxPlayers && Finder::ResolveBotTeamLive();
@@ -370,7 +383,7 @@ void UFortServerBotManagerAthena::PickNextBotTeam()
 {
 #if WITH_SERVER_CODE
     AFortGameModeAthena* const GameMode = IsAvailable() ? static_cast<AFortGameModeAthena*>(CachedGameMode) : nullptr;
-    if (!GameMode || !FillsPlayersTeams())
+    if (!GameMode || !FillsPlayersTeams(this))
     {
         return;
     }
@@ -542,7 +555,7 @@ void UFortServerBotManagerAthena::OnBotConfigured(AFortAthenaAIBotController* Bo
         return;
     }
     KeepTeamAfterRespawn(GameMode, static_cast<AFortGameStateAthena*>(CachedGameState), State);
-    if (!FillsPlayersTeams())
+    if (!FillsPlayersTeams(this))
     {
         // A bot spawned once the match is on (a Decoy Grenade's copy of its thrower, B_Athena_DangerGrape's BeginPlay:
         // SpawnBot; a Bot Grenade's; a respawn) never boards, so Core's PlaceBotsInAircraft never makes it a game member.
@@ -626,13 +639,15 @@ void UFortServerBotManagerAthena::HookGetBotNameCall(uint8_t* Call, bool bTakesA
     Hooks::RedirectCall(L"UFortServerBotManagerAthena::GetBotName", Call, bTakesAccountId ? reinterpret_cast<void*>(&GetBotNameAndAccountIdCall) : reinterpret_cast<void*>(&GetBotNameCall));
 }
 
-bool UFortServerBotManagerAthena::GetBusDropZone(FVector& OutCenter, float& OutRadius) const
+// The storm circle the drop keeps to on a playlist with bAircraftDropOnlyWithinSafeZone (Core's name); false on any
+// other, or before the circle is set. Both picks above keep to it when it has places inside.
+static bool GetBusDropZone(const UFortServerBotManagerAthena* Manager, FVector& OutCenter, float& OutRadius)
 {
 #if WITH_SERVER_CODE
     // The playlist's bAircraftDropOnlyWithinSafeZone (9.00 on; Arsenal's): its players' drop is inside the storm circle,
     // which these playlists show from the warmup or the bus. Core's backstop pick keeps to it the same way; 11.00's
     // evaluator pick without POI places (0x13C35A0) is a random foundation of the whole island.
-    AFortGameStateAthena* const GameState = Member_CachedGameState.IsAvailable() ? static_cast<AFortGameStateAthena*>(CachedGameState) : nullptr;
+    AFortGameStateAthena* const GameState = UFortServerBotManagerAthena::HasCachedGameState() ? static_cast<AFortGameStateAthena*>(Manager->CachedGameState) : nullptr;
     UFortPlaylistAthena* const Playlist = GameState ? GameState->GetCurrentPlaylist() : nullptr;
     AFortSafeZoneIndicator* const Zone = Playlist && Playlist->bAircraftDropOnlyWithinSafeZone && AFortGameStateAthena::HasSafeZoneIndicator()
         ? static_cast<AFortSafeZoneIndicator*>(GameState->SafeZoneIndicator) : nullptr;
@@ -648,17 +663,20 @@ bool UFortServerBotManagerAthena::GetBusDropZone(FVector& OutCenter, float& OutR
 #endif
 }
 
-bool UFortServerBotManagerAthena::PickBusDropFoundation(FVector& OutLocation)
+// The drop pick's branch without POI places (CL-9562734 0x13C35A0, Core's name; 21.40's
+// FindRandomClosestBuildingFoundation picks near a location instead): a random CachedBuildingFoundations entry's
+// location, the entry removed (RemoveAtSwap) so no two bots get the same one. False when none is left.
+static bool PickBusDropFoundation(UFortServerBotManagerAthena* Manager, FVector& OutLocation)
 {
 #if WITH_SERVER_CODE
-    if (!HasBusDropCaches())
+    if (!UFortServerBotManagerAthena::HasBusDropCaches())
     {
         return false;
     }
-    TArray<ABuildingFoundation*>& Foundations = CachedBuildingFoundations;
+    TArray<ABuildingFoundation*>& Foundations = Manager->CachedBuildingFoundations;
     FVector ZoneCenter;
     float ZoneRadius = 0.0f;
-    if (GetBusDropZone(ZoneCenter, ZoneRadius))
+    if (GetBusDropZone(Manager, ZoneCenter, ZoneRadius))
     {
         TArray<int32_t> Inside;
         for (int32_t Index = 0; Index < Foundations.Num(); ++Index)
@@ -695,7 +713,7 @@ bool UFortServerBotManagerAthena::PickBusDropFoundation(FVector& OutLocation)
     return false;
 }
 
-void UFortServerBotManagerAthena::CacheBusDropFoundations()
+static void CacheBusDropFoundations(UFortServerBotManagerAthena* Manager)
 {
 #if WITH_SERVER_CODE
     // 12.41's SetBotMutator (0x19E65F0) works out the bus drop POIs here: each BattleBusTagQueryPOIList entry's
@@ -705,8 +723,8 @@ void UFortServerBotManagerAthena::CacheBusDropFoundations()
     // (0x13C35A0 returned false every tick) and no bot left the bus. Epic's own pick without POI places is a random
     // foundation (0x13C35A0's else branch), so the caches get the world's static foundations here, where Epic set up the
     // drop places. CacheBusDropPOIs then gives the POI caches the places among them.
-    TArray<ABuildingFoundation*>& Foundations = GetMember_CachedBuildingFoundations();
-    AFortGameModeAthena* const GameMode = CachedGameMode;
+    TArray<ABuildingFoundation*>& Foundations = Manager->GetMember_CachedBuildingFoundations();
+    AFortGameModeAthena* const GameMode = Manager->CachedGameMode;
     UClass* const FoundationClass = ABuildingFoundation::StaticClass();
     if (Foundations.Num() > 0 || !GameMode || !FoundationClass)
     {
@@ -724,7 +742,7 @@ void UFortServerBotManagerAthena::CacheBusDropFoundations()
         }
         Foundations.Add(Foundation);
     }
-    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s drops its bots at %d of the world's foundations (%d dynamic or hidden left out)"), *GetName(), Foundations.Num(), Skipped);
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s drops its bots at %d of the world's foundations (%d dynamic or hidden left out)"), *Manager->GetName(), Foundations.Num(), Skipped);
 #endif
 }
 
@@ -760,10 +778,11 @@ static bool IsInsideBox(const FBox& Box, const FVector& Point)
 }
 #endif
 
-void UFortServerBotManagerAthena::GetShapedPOIVolumes(TArray<AFortPoiVolume*>& OutVolumes) const
+// The world's POI volumes Core could shape (AFortPoiVolume::GetFallbackBox).
+static void GetShapedPOIVolumes(const UFortServerBotManagerAthena* Manager, TArray<AFortPoiVolume*>& OutVolumes)
 {
 #if WITH_SERVER_CODE
-    AFortGameModeAthena* const GameMode = CachedGameMode;
+    AFortGameModeAthena* const GameMode = Manager->CachedGameMode;
     UClass* const VolumeClass = AFortPoiVolume::StaticClass();
     if (!GameMode || !VolumeClass)
     {
@@ -803,7 +822,10 @@ static bool CanSampleLocationsAroundPOI(FBattleBusPOI& Entry, AFortPoiVolume* Vo
 #endif
 }
 
-bool UFortServerBotManagerAthena::CachePOIVolumeLocations(AFortPoiVolume* Volume, bool bLeaveToQuery)
+// The places CacheBusDropPOIs gives a POI volume (its foundations, at least MinPlaces of them) as a
+// CachedValidPOIVolumeLocations entry. True when the volume has one, already or now. bLeaveToQuery adds the volume
+// without places, for the build's own FindLocationsAroundPOIQuery.
+static bool CachePOIVolumeLocations(UFortServerBotManagerAthena* Manager, AFortPoiVolume* Volume, bool bLeaveToQuery = false)
 {
 #if WITH_SERVER_CODE
     // Epic's places come from EQS_Phoebe_FindLocationInPOI (FindLocationsAroundPOIQuery), run when the lists are set up
@@ -815,7 +837,7 @@ bool UFortServerBotManagerAthena::CachePOIVolumeLocations(AFortPoiVolume* Volume
     // which is the world origin for a volume the client cook left without its root, so every volume keeps at least
     // MinPlaces places (its foundations again, a little apart).
     constexpr int32_t MinPlaces = 24;
-    TArray<FCachedPOIVolumeLocations>& Cached = GetMember_CachedValidPOIVolumeLocations();
+    TArray<FCachedPOIVolumeLocations>& Cached = Manager->GetMember_CachedValidPOIVolumeLocations();
     for (const FCachedPOIVolumeLocations& Existing : Cached)
     {
         if (Existing.POIVolume == Volume)
@@ -843,7 +865,7 @@ bool UFortServerBotManagerAthena::CachePOIVolumeLocations(AFortPoiVolume* Volume
         return true;
     }
     TArray<FVector> Inside;
-    for (ABuildingFoundation* Foundation : GetMember_CachedBuildingFoundations())
+    for (ABuildingFoundation* Foundation : Manager->GetMember_CachedBuildingFoundations())
     {
         const FVector Location = Foundation ? reinterpret_cast<AActor*>(Foundation)->GetTransform().GetLocation() : FVector(0.0f, 0.0f, 0.0f);
         if (Foundation && IsInsideBox(Box, Location))
@@ -881,19 +903,25 @@ bool UFortServerBotManagerAthena::CachePOIVolumeLocations(AFortPoiVolume* Volume
 #endif
 }
 
-void UFortServerBotManagerAthena::CacheBusDropPOIs()
+// 12.41's SetBotMutator (CL-12905909 0x19E65F0 -> 0x19C9080/0x19C9230) fills each BattleBusTagQueryPOIList /
+// SecondaryBattleBusTagQueryPOIList entry's ValidPOIVolumeList with the world's AFortPoiVolumes its POIFilterQuery
+// matches, and CachedValidPOIVolumeLocations with those volumes and the places its FindLocationsAroundPOIQuery EQS
+// finds in them. 11.00 lost the call with CreateServerBotManager. Without them the bot's own drop marker
+// (0x10A7F00, placed by the first pick) sends every later pick, and the free fall's, through the leader's marker
+// (0x109AD20 -> 0x13BEE80), which finds no cached volume and leaves the destination at FLT_MAX.
+static void CacheBusDropPOIs(UFortServerBotManagerAthena* Manager)
 {
 #if WITH_SERVER_CODE
-    TArray<FCachedPOIVolumeLocations>& Cached = GetMember_CachedValidPOIVolumeLocations();
-    if (!HasBusDropPOIs() || Cached.Num() > 0 || !CachedGameMode)
+    TArray<FCachedPOIVolumeLocations>& Cached = Manager->GetMember_CachedValidPOIVolumeLocations();
+    if (!UFortServerBotManagerAthena::HasBusDropPOIs() || Cached.Num() > 0 || !Manager->CachedGameMode)
     {
         return;
     }
     TArray<AFortPoiVolume*> Volumes;
-    GetShapedPOIVolumes(Volumes);
+    GetShapedPOIVolumes(Manager, Volumes);
     int32_t Entries = 0;
     int32_t EntriesWithVolumes = 0;
-    TStructArray<FBattleBusPOI>* const Lists[] = { &GetMember_BattleBusTagQueryPOIList(), &GetMember_SecondaryBattleBusTagQueryPOIList() };
+    TStructArray<FBattleBusPOI>* const Lists[] = { &Manager->GetMember_BattleBusTagQueryPOIList(), &Manager->GetMember_SecondaryBattleBusTagQueryPOIList() };
     for (TStructArray<FBattleBusPOI>* List : Lists)
     {
         for (int32_t EntryIndex = 0; EntryIndex < List->Num(); ++EntryIndex)
@@ -910,7 +938,7 @@ void UFortServerBotManagerAthena::CacheBusDropPOIs()
                     continue;
                 }
                 const bool bLeaveToQuery = CanSampleLocationsAroundPOI(Entry, Volume);
-                if (CachePOIVolumeLocations(Volume, bLeaveToQuery))
+                if (CachePOIVolumeLocations(Manager, Volume, bLeaveToQuery))
                 {
                     Valid.Add(Volume);
                 }
@@ -926,20 +954,27 @@ void UFortServerBotManagerAthena::CacheBusDropPOIs()
         Unplaced += Entry.Locations.Num() == 0 ? 1 : 0;
     }
     UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s drops its bots at %d of %d bus POI entries (%d POI volumes, %d places from their foundations, %d volumes left to the build's FindLocationsAroundPOIQuery)"),
-        *GetName(), EntriesWithVolumes, Entries, Cached.Num(), Places, Unplaced);
+        *Manager->GetName(), EntriesWithVolumes, Entries, Cached.Num(), Places, Unplaced);
 #endif
 }
 
-void UFortServerBotManagerAthena::CacheOnGroundPOIs()
+// OnGroundTagQueryPOIList's ValidPOIVolumeList (Core's name and best guess; 21.40's CacheValidPOIVolumes and
+// CacheMovingOnGroundPOILocations split the job differently. No 11.00 code fills it, and its setup most likely went
+// with CreateServerBotManager, as the bus lists' did, CacheBusDropPOIs). Each entry's empty list gets the shaped
+// volumes its POIFilterQuery matches, given their box as actor bounds (AFortPoiVolume::RestoreActorBounds, the
+// pick's distance) and cached places (the pick's destination, 0x13BF280). Run before any bot's SelectNextPOI
+// evaluator copies the list (SetBotMutator, RefillBusDropCaches). Without it the pick found no volume (0x1234840,
+// POINavigation Failed): bots never left their landing spot for another named location.
+static void CacheOnGroundPOIs(UFortServerBotManagerAthena* Manager)
 {
 #if WITH_SERVER_CODE
-    if (!HasOnGroundPOIs() || !CachedGameMode)
+    if (!UFortServerBotManagerAthena::HasOnGroundPOIs() || !Manager->CachedGameMode)
     {
         return;
     }
     // AFortAthenaMutator_Bots::EndPlay (0x13BB9A0) empties CachedValidPOIVolumeLocations but not this list, so a refill
     // gives the volumes already listed their places again.
-    TStructArray<FNavigationPOI>& List = GetMember_OnGroundTagQueryPOIList();
+    TStructArray<FNavigationPOI>& List = Manager->GetMember_OnGroundTagQueryPOIList();
     TArray<AFortPoiVolume*> Volumes;
     int32_t EntriesWithVolumes = 0;
     int32_t Filled = 0;
@@ -952,14 +987,14 @@ void UFortServerBotManagerAthena::CacheOnGroundPOIs()
         {
             for (AFortPoiVolume* Volume : Valid)
             {
-                CachePOIVolumeLocations(Volume);
+                CachePOIVolumeLocations(Manager, Volume);
             }
             ++EntriesWithVolumes;
             continue;
         }
         if (Volumes.Num() == 0)
         {
-            GetShapedPOIVolumes(Volumes);
+            GetShapedPOIVolumes(Manager, Volumes);
         }
         // The pick tests each entry's IsEnabled itself, so disabled entries are filled too. A volume whose actor bounds
         // stay at the origin is left out: every bot would pick the same one, whatever its distance.
@@ -970,7 +1005,7 @@ void UFortServerBotManagerAthena::CacheOnGroundPOIs()
             {
                 continue;
             }
-            if (Volume->RestoreActorBounds() && CachePOIVolumeLocations(Volume))
+            if (Volume->RestoreActorBounds() && CachePOIVolumeLocations(Manager, Volume))
             {
                 Valid.Add(Volume);
             }
@@ -985,7 +1020,7 @@ void UFortServerBotManagerAthena::CacheOnGroundPOIs()
     if (Filled > 0 || Unplaced > 0 || List.Num() == 0)
     {
         UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s: %d of %d on-ground POI entries have volumes (%d filled now; %d matching volumes left out without actor bounds or foundations; %d POI volumes cached)"),
-            *GetName(), EntriesWithVolumes, List.Num(), Filled, Unplaced, GetMember_CachedValidPOIVolumeLocations().Num());
+            *Manager->GetName(), EntriesWithVolumes, List.Num(), Filled, Unplaced, Manager->GetMember_CachedValidPOIVolumeLocations().Num());
     }
 #endif
 }
@@ -995,9 +1030,9 @@ void UFortServerBotManagerAthena::RefillBusDropCaches()
 #if WITH_SERVER_CODE
     if (HasBusDropCaches() && FCoreAthenaBotManager::HasNativePlayerBots())
     {
-        CacheBusDropFoundations();
-        CacheBusDropPOIs();
-        CacheOnGroundPOIs();
+        CacheBusDropFoundations(this);
+        CacheBusDropPOIs(this);
+        CacheOnGroundPOIs(this);
     }
 #endif
 }
@@ -1017,7 +1052,7 @@ void UFortServerBotManagerAthena::KeepBusDropCachesInSafeZone()
     // lists, and the places left are padded inside the circle so the volume's own location is never handed out.
     FVector ZoneCenter;
     float ZoneRadius = 0.0f;
-    if (!HasBusDropCaches() || !GetBusDropZone(ZoneCenter, ZoneRadius))
+    if (!HasBusDropCaches() || !GetBusDropZone(this, ZoneCenter, ZoneRadius))
     {
         return;
     }
@@ -1109,7 +1144,7 @@ bool UFortServerBotManagerAthena::PickBusDropSpot(FVector& OutLocation, FString&
     }
     FVector ZoneCenter;
     float ZoneRadius = 0.0f;
-    const bool bInZone = GetBusDropZone(ZoneCenter, ZoneRadius);
+    const bool bInZone = GetBusDropZone(this, ZoneCenter, ZoneRadius);
     if (Cached.Num() > 0 && bInZone)
     {
         // Only a place inside the circle; else the foundations' pick below, which keeps to it too.
@@ -1144,7 +1179,7 @@ bool UFortServerBotManagerAthena::PickBusDropSpot(FVector& OutLocation, FString&
             return true;
         }
     }
-    if (PickBusDropFoundation(OutLocation))
+    if (PickBusDropFoundation(this, OutLocation))
     {
         OutSource = bInZone ? L"a foundation (the playlist drops inside the safe zone)" : L"a foundation";
         return true;
@@ -1214,7 +1249,11 @@ bool UFortServerBotManagerAthena::RemoveLootActor(AActor* LootActor)
 #endif
 }
 
-void UFortServerBotManagerAthena::BindLootActorDestroyed(AActor* LootActor)
+// Core's OnLootActorDestroyed native (execOnLootActorDestroyed) once added to the manager's class: Core's hook data, not a
+// member of Epic's class.
+static UFunction* LootActorDestroyedFunction = nullptr;
+
+static void BindLootActorDestroyed(UFortServerBotManagerAthena* Manager, AActor* LootActor)
 {
 #if WITH_SERVER_CODE
     if (!Natives::FAILootOctree_RemoveLootActor || !AActor::HasOnDestroyed() || !LootActor)
@@ -1234,14 +1273,14 @@ void UFortServerBotManagerAthena::BindLootActorDestroyed(AActor* LootActor)
         const UProperty* Property = AActor::StaticClass()->FindPropertyByName(FName(L"OnDestroyed"));
         const UFunction* Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
             ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
-        LootActorDestroyedFunction = Signature ? StaticClass()->AddNativeFunction(L"OnLootActorDestroyed", &execOnLootActorDestroyed, Signature) : nullptr;
+        LootActorDestroyedFunction = Signature ? UFortServerBotManagerAthena::StaticClass()->AddNativeFunction(L"OnLootActorDestroyed", &UFortServerBotManagerAthena::execOnLootActorDestroyed, Signature) : nullptr;
         if (!LootActorDestroyedFunction)
         {
             UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: the loot octree can't hear its pickups' OnDestroyed, so taken pickups stay in it"));
             return;
         }
     }
-    LootActor->OnDestroyed.AddUniqueDynamic(reinterpret_cast<UObject*>(this), LootActorDestroyedFunction->GetFName());
+    LootActor->OnDestroyed.AddUniqueDynamic(reinterpret_cast<UObject*>(Manager), LootActorDestroyedFunction->GetFName());
 #endif
 }
 
@@ -1251,7 +1290,7 @@ DEFINE_FUNCTION(UFortServerBotManagerAthena::execOnLootActorDestroyed)
     P_FINISH;
     P_NATIVE_BEGIN;
     UFortServerBotManagerAthena* const Manager = static_cast<UFortServerBotManagerAthena*>(Context);
-    Manager->RemoveCachedSupplyDrop(DestroyedActor);
+    RemoveCachedSupplyDrop(Manager, DestroyedActor);
     Manager->RemoveLootActor(DestroyedActor);
     P_NATIVE_END;
 }
@@ -1279,10 +1318,17 @@ static bool IsSearchedForLoot(ABuildingContainer* Container)
 }
 #endif
 
-void UFortServerBotManagerAthena::PopulateLootOctree()
+// 11.00 adds only supply drops to the octree (UpdateSupplyDropStatus, CL-9562734 0x13D3E60, is AddLootActor's only
+// caller in 11.00 and 12.41), so UFortAthenaAIBotEvaluator_Loot's gather (0x123C800, the octree alone) found no chest,
+// ammo box or pickup and no bot ever looted. Epic's registration is compiled out (21.40 does it in
+// UAthenaAIServiceLoot, whose OnStart and MovingLoots track the world's loot). Core's name and best guess at Epic's
+// site: as the manager takes its bot mutator (SetBotMutator, where 12.41 sets up the bots' map data), the world's
+// searchable containers (a Treasure, Ammo or Llama SearchLootTierGroup, not floor loot) and pickups, and every pickup
+// spawned after (UWorld::OnActorSpawned: floor loot, chest loot, drops).
+static void PopulateLootOctree(UFortServerBotManagerAthena* Manager)
 {
 #if WITH_SERVER_CODE
-    AFortGameModeAthena* const GameMode = CachedGameMode;
+    AFortGameModeAthena* const GameMode = Manager->CachedGameMode;
     UWorld* const World = GameMode ? GameMode->GetWorld() : nullptr;
     if (!World || !Natives::FAILootOctree_AddLootActor || Natives::UFortServerBotManagerAthena_LootOctreeOffset <= 0)
     {
@@ -1292,32 +1338,33 @@ void UFortServerBotManagerAthena::PopulateLootOctree()
     int32_t Pickups = 0;
     for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(GameMode), ABuildingContainer::StaticClass()))
     {
-        if (IsSearchedForLoot(reinterpret_cast<ABuildingContainer*>(Actor)) && AddLootActor(Actor, LootElementChest))
+        if (IsSearchedForLoot(reinterpret_cast<ABuildingContainer*>(Actor)) && Manager->AddLootActor(Actor, LootElementChest))
         {
             ++Containers;
         }
     }
     for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(GameMode), AFortPickup::StaticClass()))
     {
-        if (Actor && !Actor->IsPendingKill() && AddLootActor(Actor, LootElementPickup))
+        if (Actor && !Actor->IsPendingKill() && Manager->AddLootActor(Actor, LootElementPickup))
         {
-            BindLootActorDestroyed(Actor);
+            BindLootActorDestroyed(Manager, Actor);
             ++Pickups;
         }
     }
-    BindLootActorSpawned(World);
-    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's loot octree has the world's %d chests, ammo boxes and llamas and %d pickups; new pickups join it as they spawn"), *GetName(), Containers, Pickups);
+    BindLootActorSpawned(Manager, World);
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's loot octree has the world's %d chests, ammo boxes and llamas and %d pickups; new pickups join it as they spawn"), *Manager->GetName(), Containers, Pickups);
 #endif
 }
 
-void UFortServerBotManagerAthena::BindLootActorSpawned(UWorld* World)
+// Binds OnLootActorSpawned to the world's actor spawns once per world, for this manager.
+static void BindLootActorSpawned(UFortServerBotManagerAthena* Manager, UWorld* World)
 {
 #if WITH_SERVER_CODE
-    LootOctreeManager = TWeakObjectPtr<UFortServerBotManagerAthena>(this);
+    LootOctreeManager = TWeakObjectPtr<UFortServerBotManagerAthena>(Manager);
     if (World && LootOctreeWorld.Get() != World)
     {
         LootOctreeWorld = TWeakObjectPtr<UWorld>(World);
-        World->AddOnActorSpawnedHandler(FOnActorSpawned::FDelegate::CreateLambda([](AActor* Actor) { OnLootActorSpawned(Actor); }));
+        World->AddOnActorSpawnedHandler(FOnActorSpawned::FDelegate::CreateLambda([](AActor* Actor) { UFortServerBotManagerAthena::OnLootActorSpawned(Actor); }));
     }
 #endif
 }
@@ -1335,28 +1382,34 @@ void UFortServerBotManagerAthena::OnLootActorSpawned(AActor* Actor)
     {
         if (Manager->AddLootActor(Actor, LootElementPickup))
         {
-            Manager->BindLootActorDestroyed(Actor);
-            Manager->UpdateLastNewPickupLootTime();
+            BindLootActorDestroyed(Manager, Actor);
+            UpdateLastNewPickupLootTime(Manager);
         }
     }
     else if (SupplyDropClass && reinterpret_cast<UObject*>(Actor)->IsA(SupplyDropClass))
     {
-        Manager->AddCachedSupplyDrop(Actor);
+        AddCachedSupplyDrop(Manager, Actor);
     }
 #endif
 }
 
-void UFortServerBotManagerAthena::UpdateLastNewPickupLootTime()
+// LastNewPickupLootTime (21.40's UAthenaAIServiceLoot member; 11.00 keeps it unreflected on the manager at
+// Natives::UFortServerBotManagerAthena_LastNewPickupLootTimeOffset, +0xD70) = the world's time. Nothing in 11.00
+// writes it: Epic's writer went with the pickups' octree registration. UFortAthenaAIBotEvaluator_Loot's
+// interaction-status observer (CL-9562734 0x1244460), on a searched chest or supply drop, keeps the value and waits
+// without picking a new target; its update (slot 73, 0x1248B60) rescans as soon as the value passes the kept one. With
+// it never written the bot left the chest's drops behind until its time or distance rescan, by then elsewhere.
+static void UpdateLastNewPickupLootTime(UFortServerBotManagerAthena* Manager)
 {
 #if WITH_SERVER_CODE
     const ptrdiff_t Offset = Natives::UFortServerBotManagerAthena_LastNewPickupLootTimeOffset;
-    AFortGameModeAthena* const GameMode = CachedGameMode;
+    AFortGameModeAthena* const GameMode = Manager->CachedGameMode;
     UWorld* const World = GameMode ? GameMode->GetWorld() : nullptr;
     if (Offset <= 0 || !World)
     {
         return;
     }
-    *reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(this) + Offset) = World->GetTimeSeconds();
+    *reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(Manager) + Offset) = World->GetTimeSeconds();
 #endif
 }
 
@@ -1372,7 +1425,7 @@ void UFortServerBotManagerAthena::OnPickupTossEnded(AActor* Pickup)
     Manager->RemoveLootActor(Pickup);
     if (Manager->AddLootActor(Pickup, LootElementPickup))
     {
-        Manager->UpdateLastNewPickupLootTime();
+        UpdateLastNewPickupLootTime(Manager);
         static int32_t Logged = 0;
         if (Logged < 3)
         {
@@ -1422,34 +1475,37 @@ static FTimerHandle SupplyDropStatusTimer;
 static TWeakObjectPtr<UFortServerBotManagerAthena> SupplyDropStatusManager;
 #endif
 
-void UFortServerBotManagerAthena::StartSupplyDropStatusUpdates()
+// Core's best guess at Epic's site for UpdateSupplyDropStatus's timer (SetBotMutator, where 12.41 sets up the bots'
+// map data): the world's supply drops join CachedSupplyDrops, later ones as they spawn (OnLootActorSpawned), and a
+// looping FTimerManager timer at SupplyDropStatusUpdateRate runs UpdateSupplyDropStatus.
+static void StartSupplyDropStatusUpdates(UFortServerBotManagerAthena* Manager)
 {
 #if WITH_SERVER_CODE
-    AFortGameModeAthena* const GameMode = CachedGameMode;
+    AFortGameModeAthena* const GameMode = Manager->CachedGameMode;
     UWorld* const World = GameMode ? GameMode->GetWorld() : nullptr;
     UClass* const SupplyDropClass = AFortAthenaSupplyDrop::StaticClass();
-    if (!World || !SupplyDropClass || !HasSupplyDropStatus())
+    if (!World || !SupplyDropClass || !UFortServerBotManagerAthena::HasSupplyDropStatus())
     {
         return;
     }
     for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(GameMode), SupplyDropClass))
     {
-        AddCachedSupplyDrop(Actor);
+        AddCachedSupplyDrop(Manager, Actor);
     }
-    BindLootActorSpawned(World);
-    if (SupplyDropStatusManager.Get() == this && SupplyDropStatusTimer.IsValid())
+    BindLootActorSpawned(Manager, World);
+    if (SupplyDropStatusManager.Get() == Manager && SupplyDropStatusTimer.IsValid())
     {
         return;
     }
-    const float Rate = GetMember_SupplyDropStatusUpdateRate().GetValueAtLevel(0.0f);
+    const float Rate = Manager->GetMember_SupplyDropStatusUpdateRate().GetValueAtLevel(0.0f);
     if (Rate <= 0.0f)
     {
-        UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: %s's SupplyDropStatusUpdateRate is %g, so supply drops never join its loot octree"), *GetName(), Rate);
+        UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: %s's SupplyDropStatusUpdateRate is %g, so supply drops never join its loot octree"), *Manager->GetName(), Rate);
         return;
     }
-    SupplyDropStatusManager = TWeakObjectPtr<UFortServerBotManagerAthena>(this);
-    World->GetTimerManager().SetTimer(SupplyDropStatusTimer, FTimerDelegate::CreateUObject(this, &UFortServerBotManagerAthena::UpdateSupplyDropStatus), Rate, true);
-    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s runs UpdateSupplyDropStatus every %g s (%d supply drops in the world)"), *GetName(), Rate, GetMember_CachedSupplyDrops().Num());
+    SupplyDropStatusManager = TWeakObjectPtr<UFortServerBotManagerAthena>(Manager);
+    World->GetTimerManager().SetTimer(SupplyDropStatusTimer, FTimerDelegate::CreateUObject(Manager, &UFortServerBotManagerAthena::UpdateSupplyDropStatus), Rate, true);
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s runs UpdateSupplyDropStatus every %g s (%d supply drops in the world)"), *Manager->GetName(), Rate, Manager->GetMember_CachedSupplyDrops().Num());
 #endif
 }
 
@@ -1481,14 +1537,17 @@ void UFortServerBotManagerAthena::UpdateSupplyDropStatus()
 #endif
 }
 
-void UFortServerBotManagerAthena::AddCachedSupplyDrop(AActor* SupplyDrop)
+// A CachedSupplyDrops entry {SupplyDrop, not in the octree, where it is now}, once per supply drop. A destroyed
+// (opened) one leaves the list and the octree through BindLootActorDestroyed (where the octree's remove was found;
+// otherwise GC clears the entry's pointer, which UpdateSupplyDropStatus skips).
+static void AddCachedSupplyDrop(UFortServerBotManagerAthena* Manager, AActor* SupplyDrop)
 {
 #if WITH_SERVER_CODE
-    if (!SupplyDrop || reinterpret_cast<UObject*>(SupplyDrop)->IsPendingKill() || !HasSupplyDropStatus())
+    if (!SupplyDrop || reinterpret_cast<UObject*>(SupplyDrop)->IsPendingKill() || !UFortServerBotManagerAthena::HasSupplyDropStatus())
     {
         return;
     }
-    TStructArray<FCachedSupplyDrop>& Drops = GetMember_CachedSupplyDrops();
+    TStructArray<FCachedSupplyDrop>& Drops = Manager->GetMember_CachedSupplyDrops();
     for (int32_t Index = 0; Index < Drops.Num(); ++Index)
     {
         if (reinterpret_cast<AActor*>(Drops[Index].GetMember_SupplyDrop()) == SupplyDrop)
@@ -1500,18 +1559,18 @@ void UFortServerBotManagerAthena::AddCachedSupplyDrop(AActor* SupplyDrop)
     Added.SetMember_SupplyDrop(reinterpret_cast<AFortAthenaSupplyDrop*>(SupplyDrop));
     Added.SetMember_bInOctree(false);
     Added.SetMember_LastLocation(SupplyDrop->GetTransform().GetLocation());
-    BindLootActorDestroyed(SupplyDrop);
+    BindLootActorDestroyed(Manager, SupplyDrop);
 #endif
 }
 
-void UFortServerBotManagerAthena::RemoveCachedSupplyDrop(AActor* SupplyDrop)
+static void RemoveCachedSupplyDrop(UFortServerBotManagerAthena* Manager, AActor* SupplyDrop)
 {
 #if WITH_SERVER_CODE
-    if (!SupplyDrop || !HasSupplyDropStatus())
+    if (!SupplyDrop || !UFortServerBotManagerAthena::HasSupplyDropStatus())
     {
         return;
     }
-    TStructArray<FCachedSupplyDrop>& Drops = GetMember_CachedSupplyDrops();
+    TStructArray<FCachedSupplyDrop>& Drops = Manager->GetMember_CachedSupplyDrops();
     for (int32_t Index = Drops.Num() - 1; Index >= 0; --Index)
     {
         if (reinterpret_cast<AActor*>(Drops[Index].GetMember_SupplyDrop()) == SupplyDrop)

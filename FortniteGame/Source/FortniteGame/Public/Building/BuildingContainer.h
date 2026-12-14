@@ -105,7 +105,7 @@ public:
     static void InitializeWaitingFloorLoot(UWorld* World, const wchar_t* Why);
 
     void ModifyLootDrops(TStructArray<FFortItemEntry>& LootDrops, AFortPlayerController* Looter);
-    void OnPickupSpawn(AFortPickup* Pickup, AFortPlayerController* Looter);
+    void OnPickupSpawn(AFortPickup* Pickup, const AFortPlayerController* Looter);
     void HideContainer();
     void SetSearched(AFortPawn* Searcher);
     void OnFloorLootLevelShown();

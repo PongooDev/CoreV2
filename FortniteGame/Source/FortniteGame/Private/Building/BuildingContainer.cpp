@@ -199,10 +199,10 @@ void ABuildingContainer::ModifyLootDrops(TStructArray<FFortItemEntry>& LootDrops
     ContainerSlot<void (*)(ABuildingContainer*, TStructArray<FFortItemEntry>&, AFortPlayerController*)>(this, Natives::ABuildingContainer_ModifyLootDropsIndex - Natives::ABuildingContainer_SpawnLootIndex)(this, LootDrops, Looter);
 }
 
-void ABuildingContainer::OnPickupSpawn(AFortPickup* Pickup, AFortPlayerController* Looter)
+void ABuildingContainer::OnPickupSpawn(AFortPickup* Pickup, const AFortPlayerController* Looter)
 {
     // The slot after ModifyLootDrops.
-    ContainerSlot<void (*)(ABuildingContainer*, AFortPickup*, AFortPlayerController*)>(this, Natives::ABuildingContainer_ModifyLootDropsIndex - Natives::ABuildingContainer_SpawnLootIndex + 1)(this, Pickup, Looter);
+    ContainerSlot<void (*)(ABuildingContainer*, AFortPickup*, const AFortPlayerController*)>(this, Natives::ABuildingContainer_ModifyLootDropsIndex - Natives::ABuildingContainer_SpawnLootIndex + 1)(this, Pickup, Looter);
 }
 
 void ABuildingContainer::HideContainer()

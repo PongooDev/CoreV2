@@ -77,7 +77,7 @@ public:
     // own spot. TrySpawnDefaultPawn: the player's pawn spawned there as AFortGameMode's spawn spawns one at a start spot.
     bool GetLocationAndRotationForSpawnPad(AController* Player, FVector& OutLocation, FRotator& OutRotation);
     APawn* TrySpawnDefaultPawn(AController* NewPlayer, AActor* StartSpot, const FVector& Location, const FRotator& Rotation);
-    UClass* DetermineAIDirectorClass() const;
+    TSubclassOf<AFortAIDirector> DetermineAIDirectorClass() const;
     void CreateAIDirector();
     void PostInitializeComponents();
     APlayerController* Login(UPlayer* NewPlayer, ENetRole InRemoteRole, const FString& Portal, const FString& Options, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage);

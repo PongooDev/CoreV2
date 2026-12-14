@@ -662,7 +662,7 @@ void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManage
 #endif
 }
 
-UClass* AFortGameModeZone::DetermineAIDirectorClass() const
+TSubclassOf<AFortAIDirector> AFortGameModeZone::DetermineAIDirectorClass() const
 {
     // 10.10 (CL-7955722) has one director per sub game, which the game mode's virtual (slot 0x187: AFortGameModeAthena's
     // 0x121CB90 UGameDataBR::AIDirectorBR, AFortGameModePvE's 0x1B16EB0 UGameDataSTW::AIDirectorSTW) gives.

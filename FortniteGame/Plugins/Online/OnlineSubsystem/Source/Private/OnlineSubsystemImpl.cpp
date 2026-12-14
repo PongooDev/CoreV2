@@ -27,10 +27,10 @@ void FOnlineSubsystemImpl::HookVTables()
 
 void FOnlineSubsystemImpl::Remember(const FOnlineSubsystemImpl* Subsystem)
 {
-    for (std::atomic<const FOnlineSubsystemImpl*>& Slot : Subsystems)
+    for (TAtomic<const FOnlineSubsystemImpl*>& Slot : Subsystems)
     {
         const FOnlineSubsystemImpl* Expected = nullptr;
-        if (Slot.load() == Subsystem || Slot.compare_exchange_strong(Expected, Subsystem) || Expected == Subsystem)
+        if (Slot.Load() == Subsystem || Slot.CompareExchange(Expected, Subsystem) || Expected == Subsystem)
         {
             return;
         }
@@ -39,7 +39,7 @@ void FOnlineSubsystemImpl::Remember(const FOnlineSubsystemImpl* Subsystem)
 
 bool FOnlineSubsystemImpl::IsDedicatedHK(const FOnlineSubsystemImpl* This)
 {
-    if (void (*Callback)() = BeforeFirstDedicatedCheck.exchange(nullptr))
+    if (void (*Callback)() = BeforeFirstDedicatedCheck.Exchange(nullptr))
     {
         Callback();
     }

@@ -193,9 +193,9 @@ void FFortMcpConfig::AddDedicatedServerPermissionsToLoadedServices()
     }
 
     int32_t Services = 0;
-    for (const std::atomic<const FOnlineSubsystemImpl*>& Slot : FOnlineSubsystemImpl::Subsystems)
+    for (const TAtomic<const FOnlineSubsystemImpl*>& Slot : FOnlineSubsystemImpl::Subsystems)
     {
-        if (const FOnlineSubsystemImpl* Subsystem = Slot.load())
+        if (const FOnlineSubsystemImpl* Subsystem = Slot.Load())
         {
             Services += AddDedicatedServerPermissionsToServices(static_cast<const FOnlineSubsystemMcp*>(Subsystem));
         }

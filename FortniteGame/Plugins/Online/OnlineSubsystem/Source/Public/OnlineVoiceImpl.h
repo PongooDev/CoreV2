@@ -1,6 +1,7 @@
 #pragma once
 
-#include <atomic>
+#include "Templates/Atomic.h"
+
 #include <cstdint>
 
 struct FUniqueNetIdRepl;
@@ -14,7 +15,7 @@ public:
     // Run once, on the engine's thread, as the online subsystem starts its voice interface (FOnlineVoiceImpl::Init),
     // before Init reads [OnlineSubsystem] bHasVoiceEnabled and the voice engine it makes loads the voice module, which
     // reads [Voice] bEnabled. Packed builds set it to merge those switches into the engine's config.
-    static inline std::atomic<void (*)()> BeforeInit = nullptr;
+    static inline TAtomic<void (*)()> BeforeInit = nullptr;
     // Client: registers the local player as a talker, which starting the microphone needs; once is enough.
     static void RegisterLocalTalker(uint32_t LocalUserNum);
 

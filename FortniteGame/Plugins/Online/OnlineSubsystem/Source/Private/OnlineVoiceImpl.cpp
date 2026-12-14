@@ -7,17 +7,15 @@
 #include "Natives.h"
 #include "ObjectLayout.h"
 #include "GameFramework/OnlineReplStructs.h"
-
-#include <atomic>
-#include <chrono>
+#include "HAL/PlatformTime.h"
 
 static bool (*InitOG)(FOnlineVoiceImpl* This) = nullptr;
 static void* (*SerializeRemotePacketOG)(FOnlineVoiceImpl* This, void* OutPacket, void* Ar) = nullptr;
 static void* (*GetLocalPacketOG)(FOnlineVoiceImpl* This, void* OutPacket, uint32_t LocalUserNum) = nullptr;
 static void (*TickOG)(FOnlineVoiceImpl* This, float DeltaTime) = nullptr;
-static std::atomic<int64_t> RemotePackets = 0;
-static std::atomic<int64_t> LocalPacketRequests = 0;
-static std::atomic<int64_t> LocalPackets = 0;
+static TAtomic<int64_t> RemotePackets = 0;
+static TAtomic<int64_t> LocalPacketRequests = 0;
+static TAtomic<int64_t> LocalPackets = 0;
 // The voice interface that started with a voice engine (the client's).
 static FOnlineVoiceImpl* LocalVoice = nullptr;
 // Whether Init ran through the hook. On a packed build it can run before the hook is in (TickHK).
@@ -44,7 +42,7 @@ static double LocalVoiceTime = -TalkingHoldSeconds;
 
 static double Now()
 {
-    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    return FPlatformTime::Seconds();
 }
 
 // FUniqueNetId's IsValid and ToString slots come from the Battle Royale lobby's finder (Finder::ResolveAthenaMenuHero).
@@ -85,7 +83,7 @@ bool FOnlineVoiceImpl::InitHK(FOnlineVoiceImpl* This)
 {
     // A server (dedicated: Core's IsDedicated) only forwards voice and succeeds without a voice engine; a client needs the
     // voice module's capture and Opus encoder ([Voice] bEnabled, a recording device).
-    if (void (*Callback)() = BeforeInit.exchange(nullptr))
+    if (void (*Callback)() = BeforeInit.Exchange(nullptr))
     {
         Callback();
     }

@@ -7638,7 +7638,7 @@ void UFortCheatManager::DBNO()
         Event.Call(UAbilitySystemBlueprintLibrary::StaticClass()->GetDefaultObject());
     }
 
-    const bool bHandled = Pawn->HandleDeath(0.0f, FGameplayTagContainer(), ContextHandle, reinterpret_cast<AController*>(PlayerController), reinterpret_cast<AActor*>(Pawn));
+    const bool bHandled = Pawn->HandleDeath(0.0f, FGameplayTagContainer(), *static_cast<const FGameplayEffectContextHandle*>(ContextHandle), reinterpret_cast<AController*>(PlayerController), reinterpret_cast<AActor*>(Pawn));
     UE_LOG(LogFortCheats, Log, TEXT("DBNO: %s's HandleDeath %s: DBNO %s, dying %s"), *GetNameSafe(Pawn), bHandled ? TEXT("ran") : TEXT("got no effect spec, nothing done"),
         Pawn->bIsDBNO ? TEXT("yes") : TEXT("no"), Pawn->bIsDying ? TEXT("yes") : TEXT("no"));
 

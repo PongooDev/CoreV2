@@ -78,7 +78,7 @@ bool AFortPawn::HasDie()
     return Finder::ForceKillDieIndex() >= 0;
 }
 
-void AFortPawn::Die(const FGameplayTag& DeathReason, AController* KillerController, AActor* KillerActor)
+void AFortPawn::Die(FGameplayTag DeathReason, AController* KillerController, AActor* KillerActor)
 {
     const int32_t Index = Finder::ForceKillDieIndex();
     if (Index < 0)
@@ -126,11 +126,11 @@ bool AFortPawn::HasHandleDeath()
     return HandleDeathIndex(bTakesSpec) >= 0;
 }
 
-bool AFortPawn::HandleDeath(float Damage, const FGameplayTagContainer& DamageTags, const void* EffectContext, AController* InstigatedBy, AActor* DamageCauser)
+bool AFortPawn::HandleDeath(float Damage, const FGameplayTagContainer& DamageTags, const FGameplayEffectContextHandle& EffectContext, AController* InstigatedBy, AActor* DamageCauser)
 {
     bool bTakesSpec = false;
     const int32_t Index = HandleDeathIndex(bTakesSpec);
-    if (Index < 0 || !EffectContext)
+    if (Index < 0)
     {
         return false;
     }
@@ -138,13 +138,13 @@ bool AFortPawn::HandleDeath(float Damage, const FGameplayTagContainer& DamageTag
     const FHandleDeath Function = reinterpret_cast<FHandleDeath>((*reinterpret_cast<void***>(this))[Index]);
     if (!bTakesSpec)
     {
-        Function(this, Damage, &DamageTags, EffectContext, InstigatedBy, DamageCauser);
+        Function(this, Damage, &DamageTags, &EffectContext, InstigatedBy, DamageCauser);
         return true;
     }
     // No effect killed the pawn: the spec is the base UGameplayEffect's (no modifiers, never applied) around the context, as
     // the game's own AFortPawn::Die makes it (6.20 0x12146F0, 11.01 0x1AA7690), at FGameplayEffectSpec's default level.
     Reflection::FParams Outgoing(FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemComponent:MakeOutgoingSpec"), true);
-    if (!Outgoing.Set(L"GameplayEffectClass", UGameplayEffect::StaticClass()) || !Outgoing.Set(L"Level", -1.0f) || !Outgoing.CopyStruct(L"Context", EffectContext)
+    if (!Outgoing.Set(L"GameplayEffectClass", UGameplayEffect::StaticClass()) || !Outgoing.Set(L"Level", -1.0f) || !Outgoing.CopyStruct(L"Context", &EffectContext)
         || !Outgoing.Call(reinterpret_cast<UObject*>(static_cast<UAbilitySystemComponent*>(AbilitySystemComponent))))
     {
         return false;
@@ -160,12 +160,12 @@ bool AFortPawn::HandleDeath(float Damage, const FGameplayTagContainer& DamageTag
     return true;
 }
 
-bool AFortPawn::LaunchCharacterJump(const FVector& LaunchVelocity, bool bXYOverride, bool bZOverride, bool bIgnoreFallDamage, bool bPlayFeedbackEvent)
+void AFortPawn::LaunchCharacterJump(FVector LaunchVelocity, bool bXYOverride, bool bZOverride, bool bIgnoreFallDamage, bool bPlayFeedbackEvent)
 {
     UFunction* Function = FindStaticFunction_LaunchCharacterJump();
     if (!Function)
     {
-        return false;
+        return;
     }
     Reflection::FParams Params(Function, true);
     Params.Set(L"LaunchVelocity", LaunchVelocity);
@@ -173,7 +173,7 @@ bool AFortPawn::LaunchCharacterJump(const FVector& LaunchVelocity, bool bXYOverr
     Params.Set(L"bZOverride", bZOverride);
     Params.Set(L"bIgnoreFallDamage", bIgnoreFallDamage);
     Params.Set(L"bPlayFeedbackEvent", bPlayFeedbackEvent);
-    return Params.Call(this);
+    Params.Call(this);
 }
 
 void AFortPawn::PawnStopFire(uint8_t FireModeNum)
@@ -264,15 +264,18 @@ bool AFortPawn::SetGravityJumpMultipliers(float NewGravityVal, float NewVehicleG
         && Params.Set(L"NewJumpHorizontalAcceleration", NewJumpHorizontalAcceleration) && Params.Set(L"NewJumpHorizontalVelocity", NewJumpHorizontalVelocity) && Params.Call(this);
 }
 
-bool AFortPawn::SetGravityMultiplier(float NewGravityVal)
+void AFortPawn::SetGravityMultiplier(float NewGravityVal)
 {
     UFunction* const Function = FindStaticFunction_SetGravityMultiplier();
     if (!Function)
     {
-        return false;
+        return;
     }
     Reflection::FParams Params(Function);
-    return Params.Set(L"NewGravityVal", NewGravityVal) && Params.Call(this);
+    if (Params.Set(L"NewGravityVal", NewGravityVal))
+    {
+        Params.Call(this);
+    }
 }
 
 bool AFortPawn::SetMovementSpeedMultiplier(float NewMovementSpeedVal)

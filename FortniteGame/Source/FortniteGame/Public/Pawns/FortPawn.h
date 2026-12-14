@@ -17,6 +17,7 @@ class UAnimSequenceBase;
 class UFortMontageItemDefinitionBase;
 class UFortWeaponItemDefinition;
 class UGameplayAbility;
+struct FGameplayEffectContextHandle;
 
 // A row of a pawn's stats table (AFortPawn::PawnStatHandle). Battle Royale's pawn moves at its speeds
 // (AFortPlayerPawnAthena::GetMovementSpeed, 1.7.2 0x41E9D0, 1.8 0x428410, 1.8.1 0x41EF10), flying included.
@@ -172,17 +173,17 @@ public:
     // DeathReason as its damage tag, which becomes its DeathTags (the death report's cause). Only where
     // Finder::ForceKillDieIndex found the slot, on a build whose ForceKill drops its DeathReason (1.10).
     static bool HasDie();
-    void Die(const FGameplayTag& DeathReason, AController* KillerController, AActor* KillerActor);
+    void Die(FGameplayTag DeathReason, AController* KillerController, AActor* KillerActor);
     // ForceKill's death with DeathReason kept: Die's ForceKill flow where HasDie, else the build's ForceKill.
     void ForceKillWithReason(const FGameplayTag& DeathReason, AController* KillerController, AActor* KillerActor);
     // AFortPawn::HandleDeath, what a pawn out of health runs: a player's goes down (StartDBNO) where the mode lets it, any
-    // other dies. EffectContext: a const FGameplayEffectContextHandle*. Only where Finder::HandleDeathIndex found the slot;
+    // other dies. Only where Finder::HandleDeathIndex found the slot;
     // false (logged) when the build's takes an effect spec and none could be made.
     static bool HasHandleDeath();
-    bool HandleDeath(float Damage, const FGameplayTagContainer& DamageTags, const void* EffectContext, AController* InstigatedBy, AActor* DamageCauser);
+    bool HandleDeath(float Damage, const FGameplayTagContainer& DamageTags, const FGameplayEffectContextHandle& EffectContext, AController* InstigatedBy, AActor* DamageCauser);
     // ACharacter::LaunchCharacter with the pawn's own handling of the jump (its fall damage and feedback event), by its
-    // UFunction (from 4.0); false where the build has none.
-    bool LaunchCharacterJump(const FVector& LaunchVelocity, bool bXYOverride, bool bZOverride, bool bIgnoreFallDamage, bool bPlayFeedbackEvent);
+    // UFunction (from 4.0); nothing where the build has none.
+    void LaunchCharacterJump(FVector LaunchVelocity, bool bXYOverride, bool bZOverride, bool bIgnoreFallDamage, bool bPlayFeedbackEvent);
     AFortWeapon* EquipWeaponDefinition(const UFortWeaponItemDefinition* WeaponData, const FGuid& ItemEntryGuid);
     bool EquipDefaultWeapon();
     // Server: takes an ability's weapon out of the pawn's hands and its weapon list, putting the last weapon (or the
@@ -213,8 +214,8 @@ public:
     // pawn the game state's gravity mutator's values. False when this build has no such UFunction.
     bool SetGravityJumpMultipliers(float NewGravityVal, float NewVehicleGravityVal, float NewJumpZ, float NewJumpHorizontalAcceleration, float NewJumpHorizontalVelocity);
     // 6.01 on: Epic's AFortPawn::SetGravityMultiplier(NewGravityVal), the base of the pawn's FortMovementSet GravityZScale
-    // on its +0xC70 ability system (9.00 CL-6337466 native 0x176D1C0). False when this build has no such UFunction.
-    bool SetGravityMultiplier(float NewGravityVal);
+    // on its +0xC70 ability system (9.00 CL-6337466 native 0x176D1C0). Nothing when this build has no such UFunction.
+    void SetGravityMultiplier(float NewGravityVal);
     // Server (6.01 on): Epic's AFortPawn::SetMovementSpeedMultiplier(NewMovementSpeedVal), the pawn's movement speed
     // multiplier (9.00 CL-6337466 native 0xffff800825bc0490 execs it: its +0xC70 ability system takes the value).
     // "cheat speed" (#677) uses it where it exists. False when this build has no such UFunction.

@@ -698,7 +698,7 @@ void AFortPlayerControllerAthena::ClaimCreativePortal()
     }
     else
     {
-        UE_LOG(LogFortCreative, Warning, TEXT("Creative: UMcpProfile's ItemsUpdatedDelegate wasn't found, so %s's islands are only read now, as they come in"), *PlayerNameOf(this));
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: UMcpProfile's changed items' delegate wasn't found, so %s's islands are only read now, as they come in"), *PlayerNameOf(this));
     }
     if (Profile->ProfileRevision < 0)
     {
@@ -2723,8 +2723,13 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
         // 12.00 (CL-11556442) moves both broadcasts out of HandleProfileUpdate (0xF88800) into a member it calls last
         // (0xF7A130): "mov rcx, [rsi+0E8h]; mov r8, r14; mov rdx, rbx; call 0xF7A260" (the holder's stats broadcast, which
         // ends "add rcx, 108h; ...; jmp"), then the changed items' broadcast inline: "add rsi, 0F8h; ...; inc dword ptr
-        // [rsi+14h]". Only where neither was found, so builds that have one keep what they had.
-        for (const auto& [HelperCall, Helper] : Natives::UMcpProfile_ItemsUpdatedDelegate <= 0 && Natives::UMcpProfile_ItemsChangedDelegate <= 0
+        // [rsi+14h]". Only where the changed items' delegate wasn't found, so builds that have it keep what they had; the
+        // stats' delegate is taken from it only where that one is missing too. 12.30 (CL-12624643) has the same member
+        // (0x104A550, called last by HandleProfileUpdate 0x1058F00: "add rsi, 0E8h" at 0x104A5EF, "inc dword ptr [rsi+14h]"
+        // at 0x104A60F), but the stats' delegate is found above (+0x110 of [profile+0xD8]), which skipped this, so the
+        // changed items' delegate stayed unfound and an island made with the Island Select never reached CreativeIslands
+        // (PongooDev/CoreV2#1131).
+        for (const auto& [HelperCall, Helper] : Natives::UMcpProfile_ItemsChangedDelegate <= 0
             ? Finder::DecodedDirectCalls(HandleProfileUpdate) : std::vector<std::pair<uintptr_t, uintptr_t>>())
         {
             const uintptr_t HelperEnd = Finder::FunctionStart(Helper) == Helper ? Finder::FunctionEnd(Helper) : 0;
@@ -2770,7 +2775,8 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
             for (uintptr_t At = Helper; Natives::UMcpProfile_ItemsChangedDelegate <= 0 && At + 7 + 0x20 <= HelperEnd; ++At)
             {
                 const uint8_t* Code = reinterpret_cast<const uint8_t*>(At);
-                // add r64 (not rsp), imm32; then inc dword ptr [same+14h] (the broadcast's lock) within 0x20 bytes.
+                // add r64 (not rsp), imm32; then inc dword ptr [same+14h] (the broadcast's lock) within 0x30 bytes (12.30: 0x20
+                // after the add).
                 const bool bAdd = (Code[0] == 0x48 || Code[0] == 0x49) && Code[1] == 0x81 && (Code[2] & 0xF8) == 0xC0 && (Code[2] & 7) != 4;
                 const ptrdiff_t Offset = bAdd ? *reinterpret_cast<const int32_t*>(Code + 3) : 0;
                 if (Offset < 0x28 || Offset + 0x10 > ProfileSize)
@@ -2778,7 +2784,7 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
                     continue;
                 }
                 const uint8_t IncRex = Code[0] == 0x49 ? 0x41 : 0;
-                for (const uint8_t* Next = Code + 7; Next < Code + 0x20; ++Next)
+                for (const uint8_t* Next = Code + 7; Next < Code + 0x30 && reinterpret_cast<uintptr_t>(Next) + 3 <= HelperEnd; ++Next)
                 {
                     const uint8_t* Inc = IncRex ? Next + 1 : Next;
                     if ((!IncRex || Next[0] == IncRex) && Inc[0] == 0xFF && Inc[1] == (0x40 | (Code[2] & 7)) && Inc[2] == 0x14)

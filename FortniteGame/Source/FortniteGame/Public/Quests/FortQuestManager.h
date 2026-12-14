@@ -268,6 +268,9 @@ public:
     DefineUProperty(UFortMcpProfileWorld*, WorldProfile)
     DefineUProperty(UFortQuestManager*, QuestManager)
     DefineUProperty(UFortHero*, AthenaMenuHeroDef)
+    // The player's athena profile (UFortMcpProfileAthena; 12.21/12.40 +0x110), which the controller copies.
+    DefineOptionalUProperty(UObject*, AthenaProfile)
+    static bool HasAthenaProfile() { return StaticClass() && Member_AthenaProfile.IsAvailable(); }
     DefineUFunction(GetAbilitySystemComponent)
 
     // The account's ability system, which holds its homebase stats (UFortHomebaseSet).

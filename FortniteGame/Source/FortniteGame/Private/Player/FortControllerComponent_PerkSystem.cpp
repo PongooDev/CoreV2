@@ -14,6 +14,7 @@
 #include "McpProfile.h"
 #include "Natives.h"
 #include "Player/FortPlayerState.h"
+#include "Quests/FortQuestManager.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "TimerManager.h"
@@ -100,16 +101,26 @@ static UClass* AbilitySystemInterfaceClass()
     return Class;
 }
 
+// The soft references are read in place: an optional member's getter returns a copy in Core's 4.16 layout, which drops
+// 4.19+'s FSoftObjectPath (its FName) and so loads nothing unless the asset was already resolved (#1138).
 UFortAbilitySet* UFortSpyTechItemDefinition::LoadAbilitySet() const
 {
     UFortAbilitySet* const Loaded = AbilitySet;
-    return Loaded ? Loaded : GetMember_AbilitySetSoftRef().LoadSynchronous();
+    if (Loaded || !Member_AbilitySetSoftRef.IsAvailable())
+    {
+        return Loaded;
+    }
+    return Reflection::AccessMember<TAssetPtr<UFortAbilitySet>>(this, Member_AbilitySetSoftRef).LoadSynchronous();
 }
 
 UClass* UFortSpyTechItemDefinition::LoadPerkGameplayEffect() const
 {
     UClass* const Loaded = PerkGameplayEffect;
-    return Loaded ? Loaded : GetMember_PerkGameplayEffectSoftRef().LoadSynchronous();
+    if (Loaded || !Member_PerkGameplayEffectSoftRef.IsAvailable())
+    {
+        return Loaded;
+    }
+    return Reflection::AccessMember<TAssetSubclassOf<UObject>>(this, Member_PerkGameplayEffectSoftRef).LoadSynchronous();
 }
 
 // UFortKismetLibrary::EquipFortAbilitySet on the player state, keeping the handle's bytes.
@@ -184,10 +195,18 @@ FGameplayTag UFortControllerComponent_PerkSystem::GetAndCacheFactionTag()
 }
 
 // The controller's athena profile; bOutReady when its whole answer is in (UMcpProfile::ProfileRevision from -1), what
-// 12.21's client half waits for before it reads the faction items.
+// 12.21's client half waits for before it reads the faction items. 12.00+ don't reflect the controller's AthenaProfile
+// (12.41 +0x1AC8): AFortPlayerController::ReinitializeAllMcpProfiles (12.41 0x7FF7BF873810) copies it from the player's
+// registration, UFortRegisteredPlayerInfo::AthenaProfile (+0x110, reflected), which is read there instead (#1138).
 static UMcpProfile* AthenaProfileOf(AFortPlayerControllerAthena* Controller, bool& bOutReady)
 {
-    UObject* const Object = Controller && AFortPlayerController::HasAthenaProfile() ? static_cast<UObject*>(Controller->AthenaProfile) : nullptr;
+    UObject* Object = Controller && AFortPlayerController::HasAthenaProfile() ? static_cast<UObject*>(Controller->AthenaProfile) : nullptr;
+    UFortRegisteredPlayerInfo* const PlayerInfo = !Object && Controller && UFortRegisteredPlayerInfo::HasAthenaProfile()
+        ? static_cast<UFortRegisteredPlayerInfo*>(reinterpret_cast<AFortPlayerController*>(Controller)->MyPlayerInfo) : nullptr;
+    if (PlayerInfo)
+    {
+        Object = PlayerInfo->AthenaProfile;
+    }
     UMcpProfile* const Profile = Object && UMcpProfile::StaticClass() && Object->IsA(UMcpProfile::StaticClass()) ? static_cast<UMcpProfile*>(Object) : nullptr;
     bOutReady = Profile && Profile->ProfileRevision >= 0;
     return Profile;

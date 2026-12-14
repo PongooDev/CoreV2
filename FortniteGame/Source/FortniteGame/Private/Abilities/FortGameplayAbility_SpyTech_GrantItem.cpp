@@ -59,8 +59,8 @@ void UFortGameplayAbility_SpyTech_GrantItem::OnItemsLoaded()
     UFortItemDefinition* Base = ItemDefToGrant;
     if (!Base && Member_ItemToGrant.IsAvailable())
     {
-        const TAssetPtr<UFortItemDefinition> BaseItem = ItemToGrant;
-        Base = BaseItem.LoadSynchronous();
+        // Read in place: the optional getter's copy drops 4.19+'s soft path (see UFortSpyTechItemDefinition::LoadAbilitySet).
+        Base = Reflection::AccessMember<TAssetPtr<UFortItemDefinition>>(this, Member_ItemToGrant).LoadSynchronous();
     }
     if (!Base && Member_ItemToGrantAssetID.IsAvailable())
     {

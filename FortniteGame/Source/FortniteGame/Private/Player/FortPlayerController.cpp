@@ -540,6 +540,11 @@ void AFortPlayerController::ServerSetPartyOwner(const FUniqueNetIdRepl& PartyOwn
     }
 }
 
+static void AddHeroAbilityKitGadgetsToQuickBars(AFortPlayerController* PlayerController);
+static void ApplyHomebaseGadgets(AFortPlayerController* PlayerController);
+static bool ApplyHeroLoadoutGadgetsAndItems(AFortPlayerController* PlayerController);
+static void EndWeaponAbilities(AFortPlayerController* PlayerController, AFortWeapon* Weapon);
+
 void AFortPlayerController::Possess(APawn* InPawn)
 {
     const bool bAthenaPossess = AthenaPossessOG && Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(this));
@@ -823,9 +828,9 @@ void AFortPlayerController::Possess(APawn* InPawn)
     // TryAddToQuickBar 0x1438C20 for each item not yet on its quickbars).
     if (Role == ROLE_Authority && (Bars || !HasQuickBars()) && MyFortPawn && !bDisguisePossess && !AFortGameModeAthena::GetCurrent(this))
     {
-        AddHeroAbilityKitGadgetsToQuickBars();
+        AddHeroAbilityKitGadgetsToQuickBars(this);
         ApplyHarvestingTool();
-        ApplyHomebaseGadgets();
+        ApplyHomebaseGadgets(this);
         LogHomebaseStats(this);
 
         // 7.40: the layout InitializeInventory cached at login (RestorePlayerQuickBars) goes to the client now. Sent from
@@ -1643,7 +1648,7 @@ void AFortPlayerController::ApplyHeroAbilityKitItems(UFortHero* Hero)
 
     if (QuickBars && GetPawn())
     {
-        AddHeroAbilityKitGadgetsToQuickBars();
+        AddHeroAbilityKitGadgetsToQuickBars(this);
     }
 #endif
 }
@@ -1759,24 +1764,24 @@ void AFortPlayerController::ApplyHarvestingTool()
 #endif
 }
 
-void AFortPlayerController::ApplyHomebaseGadgets()
+static void ApplyHomebaseGadgets(AFortPlayerController* PlayerController)
 {
 #if WITH_SERVER_CODE
-    if (ApplyHeroLoadoutGadgetsAndItems())
+    if (ApplyHeroLoadoutGadgetsAndItems(PlayerController))
     {
         return;
     }
 
-    AFortInventory* Inventory = WorldInventory;
-    AFortQuickBars* Bars = QuickBars;
-    UFortRegisteredPlayerInfo* PlayerInfo = MyPlayerInfo;
+    AFortInventory* Inventory = PlayerController->WorldInventory;
+    AFortQuickBars* Bars = PlayerController->QuickBars;
+    UFortRegisteredPlayerInfo* PlayerInfo = PlayerController->MyPlayerInfo;
     UFortMcpProfileCampaign* AccountProfile = PlayerInfo ? static_cast<UFortMcpProfileCampaign*>(PlayerInfo->AccountProfile) : nullptr;
     // 10.10 (CL-7955722) keeps the homebase manager in UGameDataSTW.
     UFortAssetManager& AssetManager = UFortAssetManager::Get();
     UGameDataSTW* GameDataSTW = AssetManager.GetGameDataSTW();
     UFortGameData* GameData = GameDataSTW ? nullptr : AssetManager.GetGameData();
     // 7.40 (CL-5046157) has no server quickbars: the gadgets only go into the world inventory, and the client slots them.
-    if (Role != ROLE_Authority || !Inventory || (!Bars && HasQuickBars()) || !AccountProfile || (!GameDataSTW && !GameData) || !Finder::ResolveHomebaseGadgetsLive())
+    if (PlayerController->Role != ROLE_Authority || !Inventory || (!Bars && AFortPlayerController::HasQuickBars()) || !AccountProfile || (!GameDataSTW && !GameData) || !Finder::ResolveHomebaseGadgetsLive())
     {
         return;
     }
@@ -1806,7 +1811,7 @@ void AFortPlayerController::ApplyHomebaseGadgets()
         }
     }
 
-    FHeroAbilityKitItems& Granted = GetHeroAbilityKitItems(this);
+    FHeroAbilityKitItems& Granted = GetHeroAbilityKitItems(PlayerController);
     for (int32_t Index = 0; Index < SelectedGadgets.Num(); ++Index)
     {
         const FString& Selected = SelectedGadgets[Index];
@@ -1827,12 +1832,12 @@ void AFortPlayerController::ApplyHomebaseGadgets()
         UFortWorldItemDefinition* Gadget = GadgetEntry ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(GadgetEntry->ItemDefinition)) : nullptr;
         if (!Gadget)
         {
-            UE_LOG(LogFort, Warning, TEXT("ApplyHomebaseGadgets: %s selected gadget '%s' is not unlocked"), *GetName(), *Selected);
+            UE_LOG(LogFort, Warning, TEXT("ApplyHomebaseGadgets: %s selected gadget '%s' is not unlocked"), *PlayerController->GetName(), *Selected);
             continue;
         }
 
         const bool bWasGranted = Granted.GrantedHomebaseGadgets.ContainsByPredicate([Gadget](const TWeakObjectPtr<UFortItemDefinition>& Definition) { return Definition.Get() == Gadget; });
-        if (bWasGranted || GetItemQuantity(Gadget) > 0)
+        if (bWasGranted || PlayerController->GetItemQuantity(Gadget) > 0)
         {
             continue;
         }
@@ -1840,7 +1845,7 @@ void AFortPlayerController::ApplyHomebaseGadgets()
 
         const int32_t Level = GadgetEntry->Level;
         const int32_t Slot = Bars && Index < GadgetSlots.Num() && Bars->GetSlot(EFortQuickBars::GetPrimary(), GadgetSlots[Index]).Items.Num() == 0 ? GadgetSlots[Index] : -1;
-        for (UFortWorldItem* GadgetItem : AddHeroAbilityKitItem(this, Inventory, Gadget, 1, Level))
+        for (UFortWorldItem* GadgetItem : AddHeroAbilityKitItem(PlayerController, Inventory, Gadget, 1, Level))
         {
             FFortItemEntry& ItemEntry = GadgetItem->ItemEntry;
             if (Bars)
@@ -1862,14 +1867,14 @@ void AFortPlayerController::ApplyHomebaseGadgets()
             {
                 const FAbilityKitItem& KitItem = Items[ItemIndex];
                 UFortWorldItemDefinition* ItemDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(KitItem.Item));
-                const int32_t Count = ItemDefinition && ItemDefinition->ItemType != EFortItemType::GetWeaponHarvest() ? AbilityKitItemCount(KitItem, GetItemQuantity(ItemDefinition)) : 0;
+                const int32_t Count = ItemDefinition && ItemDefinition->ItemType != EFortItemType::GetWeaponHarvest() ? AbilityKitItemCount(KitItem, PlayerController->GetItemQuantity(ItemDefinition)) : 0;
                 if (Count > 0)
                 {
-                    AddHeroAbilityKitItem(this, Inventory, ItemDefinition, Count, Level);
+                    AddHeroAbilityKitItem(PlayerController, Inventory, ItemDefinition, Count, Level);
                 }
             }
         }
-        UE_LOG(LogFort, Log, TEXT("ApplyHomebaseGadgets: %s gets '%s' at level %d, quickbar slot %d"), *GetName(), *Selected, Level, Slot);
+        UE_LOG(LogFort, Log, TEXT("ApplyHomebaseGadgets: %s gets '%s' at level %d, quickbar slot %d"), *PlayerController->GetName(), *Selected, Level, Slot);
     }
 
     for (int32_t Index = 0; Index < SelectableGadgets.Num(); ++Index)
@@ -1880,7 +1885,10 @@ void AFortPlayerController::ApplyHomebaseGadgets()
 #endif
 }
 
-bool AFortPlayerController::ApplyHeroLoadoutGadgetsAndItems()
+// 8.00+ (CL-5203069), the hero loadout system: the active hero loadout's gadgets and its commander's ability kit
+// gadgets and items go into the world inventory, where the client's quickbars find them. False where the build or
+// the account has no hero loadout, so the homebase gadgets apply instead.
+static bool ApplyHeroLoadoutGadgetsAndItems(AFortPlayerController* PlayerController)
 {
 #if WITH_SERVER_CODE
     // 8.00 (CL-5203069) replaced the homebase's gadgets with the hero loadout's: two slotted gadgets, and the commander's
@@ -1892,14 +1900,14 @@ bool AFortPlayerController::ApplyHeroLoadoutGadgetsAndItems()
     // once at possession, at the commander's level; ones from a previous loadout go.
     // 7.x has hero loadouts too, but there Core's TrySetHeroImplementation hook gives the hero's kits
     // (ApplyHeroAbilityKitItems) and the homebase gives the gadgets: only builds without that hook (8.00+) come here.
-    if (CanTrySetHero())
+    if (AFortPlayerController::CanTrySetHero())
     {
         return false;
     }
-    AFortInventory* Inventory = WorldInventory;
-    UFortRegisteredPlayerInfo* PlayerInfo = MyPlayerInfo;
+    AFortInventory* Inventory = PlayerController->WorldInventory;
+    UFortRegisteredPlayerInfo* PlayerInfo = PlayerController->MyPlayerInfo;
     UFortMcpProfileCampaign* AccountProfile = PlayerInfo ? static_cast<UFortMcpProfileCampaign*>(PlayerInfo->AccountProfile) : nullptr;
-    if (Role != ROLE_Authority || !Inventory || !AccountProfile || !UFortCampaignHeroLoadoutItem::IsAvailable() || !UFortHero::CanDetermineCommanderGadgetsAndItems())
+    if (PlayerController->Role != ROLE_Authority || !Inventory || !AccountProfile || !UFortCampaignHeroLoadoutItem::IsAvailable() || !UFortHero::CanDetermineCommanderGadgetsAndItems())
     {
         return false;
     }
@@ -1907,7 +1915,7 @@ bool AFortPlayerController::ApplyHeroLoadoutGadgetsAndItems()
     AccountProfile->GetCurrentHeroLoadoutItem(HeroLoadout);
     if (!HeroLoadout)
     {
-        UE_LOG(LogFort, Warning, TEXT("ApplyHeroLoadoutGadgetsAndItems: %s's account has no active hero loadout"), *GetName());
+        UE_LOG(LogFort, Warning, TEXT("ApplyHeroLoadoutGadgetsAndItems: %s's account has no active hero loadout"), *PlayerController->GetName());
         return true;
     }
 
@@ -1929,7 +1937,7 @@ bool AFortPlayerController::ApplyHeroLoadoutGadgetsAndItems()
         }
     }
 
-    FHeroAbilityKitItems& Granted = GetHeroAbilityKitItems(this);
+    FHeroAbilityKitItems& Granted = GetHeroAbilityKitItems(PlayerController);
     TArray<UFortItemDefinition*> PreviousDefinitions;
     for (const TWeakObjectPtr<UFortItemDefinition>& GrantedDefinition : Granted.GrantedDefinitions)
     {
@@ -1951,7 +1959,7 @@ bool AFortPlayerController::ApplyHeroLoadoutGadgetsAndItems()
     }
     for (const FGuid& ItemGuid : StaleItems)
     {
-        RemoveInventoryItem(ItemGuid, -1, true);
+        PlayerController->RemoveInventoryItem(ItemGuid, -1, true);
     }
 
     const UFortHero* Commander = HeroLoadout->GetCommanderHero();
@@ -1960,9 +1968,9 @@ bool AFortPlayerController::ApplyHeroLoadoutGadgetsAndItems()
     for (UFortGadgetItemDefinition* Gadget : Gadgets)
     {
         UFortWorldItemDefinition* GadgetDefinition = static_cast<UFortWorldItemDefinition*>(Gadget);
-        if (GadgetDefinition && !PreviousDefinitions.Contains(static_cast<UFortItemDefinition*>(Gadget)) && GetItemQuantity(GadgetDefinition) <= 0)
+        if (GadgetDefinition && !PreviousDefinitions.Contains(static_cast<UFortItemDefinition*>(Gadget)) && PlayerController->GetItemQuantity(GadgetDefinition) <= 0)
         {
-            GadgetsGiven += AddHeroAbilityKitItem(this, Inventory, GadgetDefinition, 1, Level).Num() == 0 ? 0 : 1;
+            GadgetsGiven += AddHeroAbilityKitItem(PlayerController, Inventory, GadgetDefinition, 1, Level).Num() == 0 ? 0 : 1;
         }
     }
     int32_t ItemsGiven = 0;
@@ -1974,10 +1982,10 @@ bool AFortPlayerController::ApplyHeroLoadoutGadgetsAndItems()
         {
             continue;
         }
-        const int32_t Count = AbilityKitItemCount(KitItem, GetItemQuantity(ItemDefinition));
+        const int32_t Count = AbilityKitItemCount(KitItem, PlayerController->GetItemQuantity(ItemDefinition));
         if (Count > 0)
         {
-            AddHeroAbilityKitItem(this, Inventory, ItemDefinition, Count, Level);
+            AddHeroAbilityKitItem(PlayerController, Inventory, ItemDefinition, Count, Level);
             ++ItemsGiven;
         }
     }
@@ -1988,7 +1996,7 @@ bool AFortPlayerController::ApplyHeroLoadoutGadgetsAndItems()
         Granted.GrantedDefinitions.Emplace(Definition);
     }
     UE_LOG(LogFort, Log, TEXT("ApplyHeroLoadoutGadgetsAndItems: %s's hero loadout %s (commander %s, level %d): %d gadgets and %d kit items determined, %d and %d given"),
-        *GetName(), *HeroLoadout->GetName(), *GetNameSafe(Commander), Level, Gadgets.Num(), KitItems.Num(), GadgetsGiven, ItemsGiven);
+        *PlayerController->GetName(), *HeroLoadout->GetName(), *GetNameSafe(Commander), Level, Gadgets.Num(), KitItems.Num(), GadgetsGiven, ItemsGiven);
     KitItems.Empty();
     return true;
 #else
@@ -1996,12 +2004,12 @@ bool AFortPlayerController::ApplyHeroLoadoutGadgetsAndItems()
 #endif
 }
 
-void AFortPlayerController::AddHeroAbilityKitGadgetsToQuickBars()
+static void AddHeroAbilityKitGadgetsToQuickBars(AFortPlayerController* PlayerController)
 {
 #if WITH_SERVER_CODE
-    AFortQuickBars* Bars = QuickBars;
-    AFortInventory* Inventory = WorldInventory;
-    FHeroAbilityKitItems& Granted = GetHeroAbilityKitItems(this);
+    AFortQuickBars* Bars = PlayerController->QuickBars;
+    AFortInventory* Inventory = PlayerController->WorldInventory;
+    FHeroAbilityKitItems& Granted = GetHeroAbilityKitItems(PlayerController);
     const TArray<FGuid> Pending = MoveTemp(Granted.PendingQuickBarItems);
     Granted.PendingQuickBarItems.Reset();
     for (const FGuid& ItemGuid : Pending)
@@ -2724,7 +2732,7 @@ bool AFortPlayerController::HandleItemZeroDurability(const FGuid& ItemGuid)
             AFortPawn* ControllerPawn = Controller ? static_cast<AFortPawn*>(Controller->MyFortPawn) : nullptr;
             if (Broken && ControllerPawn && static_cast<AFortWeapon*>(ControllerPawn->CurrentWeapon) == Broken)
             {
-                Controller->EndWeaponAbilities(Broken);
+                EndWeaponAbilities(Controller, Broken);
             }
         }));
     }
@@ -2852,10 +2860,10 @@ bool AFortPlayerController::DisassembleInventoryItem(const FGuid& ItemGuid, int3
     return true;
 }
 
-void AFortPlayerController::EndWeaponAbilities(AFortWeapon* Weapon)
+static void EndWeaponAbilities(AFortPlayerController* PlayerController, AFortWeapon* Weapon)
 {
 #if WITH_SERVER_CODE
-    AFortPlayerState* FortPlayerState = Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
+    AFortPlayerState* FortPlayerState = Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState)));
     UAbilitySystemComponent* AbilitySystemComponent = FortPlayerState ? static_cast<UAbilitySystemComponent*>(FortPlayerState->AbilitySystemComponent) : nullptr;
     if (!AbilitySystemComponent || !Weapon)
     {
@@ -3963,7 +3971,7 @@ DEFINE_FUNCTION(AFortPlayerController::execOnRep_CheatMovement)
     P_NATIVE_END;
 }
 
-AFortPlayerController* AFortPlayerController::FromInventoryOwner(IFortInventoryOwnerInterface* InventoryOwner)
+static AFortPlayerController* FromInventoryOwner(IFortInventoryOwnerInterface* InventoryOwner)
 {
     if (!InventoryOwner || Natives::AFortPlayerController_InventoryOwnerInterface < 0)
     {

@@ -260,7 +260,7 @@ int32_t FBuildingClassData::GetGameUpgradeLevel() const
     return bByteLevel ? static_cast<int32_t>(*reinterpret_cast<const uint8_t*>(&UpgradeLevel)) : UpgradeLevel;
 }
 
-bool AFortPlayerController::ValidateBuildingClassData(FBuildingClassData& BuildingClassData)
+static bool ValidateBuildingClassData(FBuildingClassData& BuildingClassData)
 {
     // 1.8's check (0x826370, gone from 1.8.1): a building actor class. A client places the class of its CurrentResourceLevel
     // (1.9 0x848740), which BuildWith sets ("buildwith metal 3", #155): Save the World has a class per level (PBWA_M1 to
@@ -522,17 +522,17 @@ void AFortPlayerController::ServerEditBuildingActor_Implementation(ABuildingSMAc
 #endif
 }
 
-void AFortPlayerController::ExecuteEditTool(ABuildingSMActor* EditActor)
+static void ExecuteEditTool(AFortPlayerController* PlayerController, ABuildingSMActor* EditActor)
 {
     // The edit tool comes out (UFortGameData::EditToolItem's world item) and edits EditActor. Held already (an edit
     // started from the edit tool), it isn't equipped again.
-    AFortPawn* Pawn = MyFortPawn;
+    AFortPawn* Pawn = PlayerController->MyFortPawn;
     if (!Pawn || !Cast<AFortWeap_EditingTool>(static_cast<AFortWeapon*>(Pawn->CurrentWeapon)))
     {
         UFortGameData* GameData = UFortAssetManager::Get().GetGameData();
         UFortWorldItemDefinition* EditTool = GameData ? GameData->EditToolItem.LoadSynchronous() : nullptr;
-        UFortWorldItem* Item = FindItemForDefinition(WorldInventory, EditTool);
-        if (!Item || !EditTool || !EditTool->ServerExecute(Item, this))
+        UFortWorldItem* Item = FindItemForDefinition(PlayerController->WorldInventory, EditTool);
+        if (!Item || !EditTool || !EditTool->ServerExecute(Item, PlayerController))
         {
             return;
         }
@@ -564,7 +564,7 @@ void AFortPlayerController::ServerBeginEditingBuildingActor_Implementation(ABuil
     }
 
     SetEditingPlayer(Building, Cast<AFortPlayerStateZone>(reinterpret_cast<UObject*>(State)));
-    ExecuteEditTool(Building);
+    ExecuteEditTool(this, Building);
 #endif
 }
 

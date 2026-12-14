@@ -79,6 +79,9 @@ static void SendCosmeticStatEvent(UFortQuestManager* QuestManager, EFortQuestObj
 // player's Athena profile through MCP, which 1.8.2 does only when the controller has one (0x41D780): consumable emotes
 // play without being spent. 1.1 to 1.8.2 keep their own body and are left alone.
 
+static void SendEmoteStatEvent(AFortPlayerController* PlayerController, UFortMontageItemDefinitionBase* EmoteAsset);
+static void SendSprayStatEvent(AFortPlayerController* PlayerController, UAthenaSprayItemDefinition* SprayAsset);
+
 void AFortPlayerController::ServerPlayEmoteItem_Implementation(UFortMontageItemDefinitionBase* EmoteAsset, float EmoteRandomNumber)
 {
 #if WITH_SERVER_CODE
@@ -190,7 +193,7 @@ void AFortPlayerController::ServerPlayEmoteItem_Implementation(UFortMontageItemD
             }
         }
         UE_LOG(LogFortPlayerController, Log, TEXT("Emote: %s plays %s"), *GetName(), *EmoteAsset->GetName());
-        SendEmoteStatEvent(EmoteAsset);
+        SendEmoteStatEvent(this, EmoteAsset);
     }
     else
     {
@@ -209,12 +212,12 @@ void AFortPlayerController::ServerPlayEmoteItem_Implementation(UFortMontageItemD
 // in Battle Royale), the emote as the target with its tags, the player's source and context tags, once. 🟡 Best guess:
 // the emote's own quest tags are source tags too. Showtime's "dance with Keep It Mello" (7.30 on, dance_location_festivus_01
 // to _03) asks for the emote's Cosmetics.QuestsMetaData.Festivus.MellowMedly there, beside the place's tag.
-void AFortPlayerController::SendEmoteStatEvent(UFortMontageItemDefinitionBase* EmoteAsset)
+static void SendEmoteStatEvent(AFortPlayerController* PlayerController, UFortMontageItemDefinitionBase* EmoteAsset)
 {
 #if WITH_SERVER_CODE
     // Looked up by name: builds before 3.0 have no Emote event.
     const EFortQuestObjectiveStatEvent Emote{ EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"Emote") };
-    UFortRegisteredPlayerInfo* PlayerInfo = MyPlayerInfo;
+    UFortRegisteredPlayerInfo* PlayerInfo = PlayerController->MyPlayerInfo;
     if (static_cast<uint8_t>(Emote) == Reflection::InvalidEnumValue || !PlayerInfo)
     {
         return;
@@ -300,10 +303,11 @@ static AFortPlayerController* GetSpawningPlayerController(AFortSprayDecalInstanc
     return Property ? *reinterpret_cast<AFortPlayerController**>(reinterpret_cast<uint8_t*>(Decal) + Property->GetOffset_ForInternal()) : nullptr;
 }
 
-void AFortPlayerController::UpdateActiveSprayInstances()
+// The sprays this player has placed that are neither gone nor fading, oldest first, in ActiveSprayInstances.
+static void UpdateActiveSprayInstances(AFortPlayerController* PlayerController)
 {
 #if WITH_SERVER_CODE
-    TArray<AFortSprayDecalInstance*>& Active = ActiveSprayInstances;
+    TArray<AFortSprayDecalInstance*>& Active = PlayerController->ActiveSprayInstances;
     for (int32_t Index = Active.Num() - 1; Index >= 0; --Index)
     {
         if (!IsSprayAlive(Active[Index]))
@@ -316,7 +320,7 @@ void AFortPlayerController::UpdateActiveSprayInstances()
     for (TObjectIterator<AFortSprayDecalInstance> It; It; ++It)
     {
         AFortSprayDecalInstance* Decal = *It;
-        if (IsSprayAlive(Decal) && GetSpawningPlayerController(Decal) == this && !Active.Contains(Decal))
+        if (IsSprayAlive(Decal) && GetSpawningPlayerController(Decal) == PlayerController && !Active.Contains(Decal))
         {
             Active.Add(Decal);
         }
@@ -385,7 +389,7 @@ void AFortPlayerController::ServerPlaySprayItem_Implementation(UAthenaSprayItemD
     }
 
     // A spray triggered with fort.NumSpraysAlivePerPlayer already on the map fades the oldest out.
-    UpdateActiveSprayInstances();
+    UpdateActiveSprayInstances(this);
     TArray<AFortSprayDecalInstance*>& Active = ActiveSprayInstances;
     const int32_t MaxSprays = FMath::Max(CVarNumSpraysAlivePerPlayer.GetValueOnGameThread(), 1);
     while (Active.Num() >= MaxSprays)
@@ -397,18 +401,18 @@ void AFortPlayerController::ServerPlaySprayItem_Implementation(UAthenaSprayItemD
     }
 
     UE_LOG(LogFortPlayerController, Log, TEXT("Spray: %s sprays %s"), *GetName(), *SprayAsset->GetName());
-    SendSprayStatEvent(SprayAsset);
+    SendSprayStatEvent(this, SprayAsset);
 #endif
 }
 
 // 4.0's EFortQuestObjectiveStatEvent::Spray, which went with the stripped body as the Emote event went with the emote's:
 // sent as the emote's is (SendEmoteStatEvent), the spray as the target, the player's source and context tags (their
 // location among them), once.
-void AFortPlayerController::SendSprayStatEvent(UAthenaSprayItemDefinition* SprayAsset)
+static void SendSprayStatEvent(AFortPlayerController* PlayerController, UAthenaSprayItemDefinition* SprayAsset)
 {
 #if WITH_SERVER_CODE
     const EFortQuestObjectiveStatEvent Spray{ EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"Spray") };
-    UFortRegisteredPlayerInfo* PlayerInfo = MyPlayerInfo;
+    UFortRegisteredPlayerInfo* PlayerInfo = PlayerController->MyPlayerInfo;
     if (static_cast<uint8_t>(Spray) == Reflection::InvalidEnumValue || !PlayerInfo)
     {
         return;

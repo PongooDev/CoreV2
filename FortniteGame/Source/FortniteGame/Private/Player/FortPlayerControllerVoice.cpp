@@ -31,6 +31,8 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerController)
 // (FOnlineVoiceImpl, UVoiceChannel, Opus) is intact and sends voice through the game server, which forwards it to the
 // other players: consoles used it. FConfigCacheIni::EnableVoice turns it on; here the key starts and stops it.
 
+static void TickVoice();
+
 void AFortPlayerController::HookVoice()
 {
     APlayerController::HookVoice();
@@ -186,7 +188,9 @@ void AFortPlayerController::PushToTalkReleasedHK(AFortPlayerController* This)
     This->ToggleSpeaking(false);
 }
 
-void AFortPlayerController::UpdateOpenMicrophone()
+// Client, every frame: the microphone is open while the server asks for it and the player's voice chat setting is
+// open microphone (3.0 on).
+static void UpdateOpenMicrophone()
 {
     // 3.0 and later have a Push To Talk switch in the audio settings. With it off (an open microphone, which Vivox's
     // TransmitToAllChannels honoured) the player never presses the key, and Core, which only talked on the key, never
@@ -225,13 +229,17 @@ void AFortPlayerController::UpdateOpenMicrophone()
     }
 }
 
-void AFortPlayerController::TickVoice()
+static void UpdateTeamTalking();
+
+// Client, every frame, from the voice interface's tick.
+static void TickVoice()
 {
     UpdateOpenMicrophone();
     UpdateTeamTalking();
 }
 
-void AFortPlayerController::UpdateTeamTalking()
+// Client, every frame: Battle Royale's team list shows who is talking in the engine's voice chat.
+static void UpdateTeamTalking()
 {
     // The team list's speaker icons (AthenaTeamMemberInfo's TalkingBrush) follow the team's player states' bIsTalking:
     // the controller's tick (1.7.2 0x417630) gathers it for TeamMembers and, when it changes, the HUD context

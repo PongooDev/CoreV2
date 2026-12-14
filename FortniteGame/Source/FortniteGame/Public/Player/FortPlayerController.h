@@ -315,13 +315,7 @@ public:
     void ServerAcknowledgeDelayedQuickBarAction_Implementation(const TArray<uint32_t>& ProcessedActionIds);
     void TrySetHeroImplementation(UFortHero* NewHero, bool bSendToServer, bool bUnused);
     void ApplyHeroAbilityKitItems(UFortHero* Hero);
-    void AddHeroAbilityKitGadgetsToQuickBars();
     void ApplyHarvestingTool();
-    void ApplyHomebaseGadgets();
-    // 8.00+ (CL-5203069), the hero loadout system: the active hero loadout's gadgets and its commander's ability kit
-    // gadgets and items go into the world inventory, where the client's quickbars find them. False where the build or
-    // the account has no hero loadout, so the homebase gadgets apply instead.
-    bool ApplyHeroLoadoutGadgetsAndItems();
     void ServerExecuteInventoryItem_Implementation(const FGuid& ItemGuid);
     // bTrash: 11.10's ServerAttemptInventoryDrop (CL-9901083) can ask for the item to be destroyed instead.
     void ServerSpawnInventoryDrop_Implementation(const FGuid& ItemGuid, int32_t Count, bool bTrash = false);
@@ -378,15 +372,12 @@ public:
     // EmoteRandomNumber: 11.10's (CL-9901083); the client's PlayEmoteItem (0x1B604A0) draws it, keeps it in its pawn's
     // EmoteRandomNum and sends it, for the emote ability's pick of a montage section (PickCosmeticDrivenSectionByName).
     void ServerPlayEmoteItem_Implementation(UFortMontageItemDefinitionBase* EmoteAsset, float EmoteRandomNumber = 0.0f);
-    // 3.0: the dance's EFortQuestObjectiveStatEvent::Emote, which the stripped play body sent.
-    void SendEmoteStatEvent(UFortMontageItemDefinitionBase* EmoteAsset);
     // Save the World's emotes (/dance, the emote wheel): 1.9 strips ServerEmote's load callback; Core's plays the emote.
     void ServerEmote_Implementation(const FName& AssetName);
     // Sprays (4.0): the emote wheel's sprays send ServerPlaySprayItem, whose body 4.0 strips; Core's plays the spray's
     // ability, fades the player's oldest spray out past fort.NumSpraysAlivePerPlayer and sends the Spray stat event.
     // 4.5 drops the RPC and sends sprays as ServerPlayEmoteItem, whose body calls this for them.
     void ServerPlaySprayItem_Implementation(UAthenaSprayItemDefinition* SprayAsset);
-    void SendSprayStatEvent(UAthenaSprayItemDefinition* SprayAsset);
     // Toys (5.0): the toy's ability (GAB_ToyThrow_Base) asks the controller for its toy actor through the native
     // SpawnToyInstance, whose body 5.0 strips. Core's spawns the toy, or moves the player's toy of that class, and fades
     // the oldest out past fort.NumToysAlivePerPlayer.
@@ -421,7 +412,6 @@ public:
     bool ModDurability(const FGuid& ItemGuid, float DurabilityMod, bool bForceSet);
     bool HandleItemZeroDurability(const FGuid& ItemGuid);
     bool DisassembleInventoryItem(const FGuid& ItemGuid, int32_t Count = 1);
-    void EndWeaponAbilities(AFortWeapon* Weapon);
     int32_t GetItemQuantity(const UFortItemDefinition* ItemDefinition);
     // The player's quest manager of a sub game, or with ESubGame::Invalid of the current one (Battle Royale's in Battle
     // Royale), as the game's own stat event senders ask for it.
@@ -444,7 +434,6 @@ public:
     // when their client is ready to start the match (#296).
     static void ReplicateServerFinishedLoadingAfterGameState();
 
-    static AFortPlayerController* FromInventoryOwner(IFortInventoryOwnerInterface* InventoryOwner);
     // The game's own removals from a player's inventory (IFortInventoryOwnerInterface::RemoveInventoryItem) reach Core.
     static bool HasInventoryRemovalHook() { return RemoveInventoryItemOG != nullptr; }
     static ptrdiff_t CriticalMatchBonusOffset();
@@ -495,13 +484,6 @@ private:
     static bool ForceEquipValidWeaponHK(AFortPlayerController* This);
     static void PushToTalkPressedHK(AFortPlayerController* This);
     static void PushToTalkReleasedHK(AFortPlayerController* This);
-    // Client, every frame, from the voice interface's tick.
-    static void TickVoice();
-    // Client, every frame: the microphone is open while the server asks for it and the player's voice chat setting is
-    // open microphone (3.0 on).
-    static void UpdateOpenMicrophone();
-    // Client, every frame: Battle Royale's team list shows who is talking in the engine's voice chat.
-    static void UpdateTeamTalking();
     static inline void (*TrySetHeroImplementationOG)(AFortPlayerController* This, UFortHero* NewHero, bool bSendToServer, bool bUnused) = nullptr;
     static void TrySetHeroImplementationHK(AFortPlayerController* This, UFortHero* NewHero, bool bSendToServer, bool bUnused);
     static void ServerExecuteInventoryItem_ImplementationHK(AFortPlayerController* This, const FGuid& ItemGuid);
@@ -510,9 +492,7 @@ private:
     static void ServerDropAllItems_ImplementationHK(AFortPlayerController* This, const UFortItemDefinition* IgnoreItemDef);
     // The FGuids by value: the caller's copies, passed by address.
     static void ServerCombineInventoryItems_ImplementationHK(AFortPlayerController* This, const FGuid& TargetItemGuid, const FGuid& SourceItemGuid);
-    bool ValidateBuildingClassData(FBuildingClassData& BuildingClassData);
     bool HasRequiredBuildingLevel(const FBuildingClassData& BuildingClassData);
-    void ExecuteEditTool(ABuildingSMActor* EditActor);
     static void ServerCreateBuildingActor_ImplementationHK(AFortPlayerController* This, const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored);
     static void ServerCreateBuildingActor_ImplementationHK(AFortPlayerController* This, const FCreateBuildingActorData& CreateBuildingData);
     static ABuildingSMActor* CreateBuildingActorHK(AFortPlayerController* This, const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored, float SyncKey,
@@ -527,8 +507,6 @@ private:
     static void ServerPlayEmoteItem_ImplementationHK(AFortPlayerController* This, UFortMontageItemDefinitionBase* EmoteAsset, float EmoteRandomNumber);
     static void ServerEmote_ImplementationHK(AFortPlayerController* This, const FName& AssetName);
     static void ServerPlaySprayItem_ImplementationHK(AFortPlayerController* This, UAthenaSprayItemDefinition* SprayAsset);
-    // The sprays this player has placed that are neither gone nor fading, oldest first, in ActiveSprayInstances.
-    void UpdateActiveSprayInstances();
     static void TogglePersonalVehicle_ImplementationHK(AFortPlayerController* This, bool bOn);
     static void ServerSpotActor_ImplementationHK(AFortPlayerController* This, AActor* NewlySpottedActor);
     static void ServerCheat_ImplementationHK(AFortPlayerController* This, const FString& Msg);

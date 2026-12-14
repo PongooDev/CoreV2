@@ -291,7 +291,7 @@ public:
     // Whether the build has DefaultHeroes and the controller holds any (1.7.2).
     bool HasDefaultHeroes() const { return Member_DefaultHeroes.IsAvailable() && DefaultHeroes.Num() > 0; }
     bool PlaysBattleRoyaleHeroes();
-    bool IsDefaultHero(UFortHero* Hero);
+    bool IsDefaultHero(const UFortHero* Hero);
     // 1.8: the harvesting tool of the loadout's pickaxe, or of the class's default loadout's (DefaultPickaxe). 1.7.2
     // has none: its pickaxe is one of the game mode's StartingItems.
     UFortWorldItemDefinition* GetLoadoutPickaxe();
@@ -299,8 +299,8 @@ public:
     void FillEmptyLoadout(AFortPlayerPawnAthena* Pawn);
     // Core's: the emotes the controller's and the pawn's loadouts hold (#547).
     void LogLoadoutEmotes(AFortPlayerPawnAthena* Pawn);
-    UFortHero* GetOrInitializeHero();
-    UFortHero* SetupHero();
+    const UFortHero* GetOrInitializeHero();
+    const UFortHero* SetupHero();
     void SetupBackpackSize();
     void GiveLoadoutPickaxe();
     // The guided tutorial's pickaxe (10.20 to 11.11), given at login, ahead of the StartingItems. Core's name (21.40

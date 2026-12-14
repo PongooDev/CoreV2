@@ -58,7 +58,7 @@ static UFortHeroType* GetLoadoutHero(AFortPlayerControllerAthena* PlayerControll
     return Character ? static_cast<UFortHeroType*>(Character->HeroDefinition) : nullptr;
 }
 
-bool AFortPlayerControllerAthena::IsDefaultHero(UFortHero* Hero)
+bool AFortPlayerControllerAthena::IsDefaultHero(const UFortHero* Hero)
 {
     UFortHeroType* HeroType = Hero ? Hero->GetHeroTypeBP() : nullptr;
     if (HasDefaultHeroes())
@@ -181,7 +181,7 @@ void AFortPlayerControllerAthena::LogLoadoutEmotes(AFortPlayerPawnAthena* Pawn)
     UE_LOG(LogFort, Log, TEXT("Possess: %s's loadout emotes: controller [%s], pawn [%s]"), *GetName(), *DescribeDances(*GetCosmeticLoadout()), *PawnDances);
 }
 
-UFortHero* AFortPlayerControllerAthena::GetOrInitializeHero()
+const UFortHero* AFortPlayerControllerAthena::GetOrInitializeHero()
 {
     // The override (1.7.2 0x42E5E0) keeps the controller's hero, or makes a hero of the next of its DefaultHeroes (a
     // counter over every controller, divided by their number) and sets it through TrySetHeroImplementation. 1.8's
@@ -191,10 +191,10 @@ UFortHero* AFortPlayerControllerAthena::GetOrInitializeHero()
     {
         return nullptr;
     }
-    return CallVirtual<UFortHero*>(this, Natives::AFortPlayerController_GetOrInitializeHeroIndex);
+    return CallVirtual<const UFortHero*>(this, Natives::AFortPlayerController_GetOrInitializeHeroIndex);
 }
 
-UFortHero* AFortPlayerControllerAthena::SetupHero()
+const UFortHero* AFortPlayerControllerAthena::SetupHero()
 {
     // Battle Royale played a level 1 Save the World soldier's stats (#73: Soldier_Balanced_UC_T1 in AttributesHeroScaling,
     // 440 health and 172 shield) instead of its hero's (GE_Map_Athena_Vitality_Health: 100 health and a 100 shield cap,
@@ -204,7 +204,7 @@ UFortHero* AFortPlayerControllerAthena::SetupHero()
     // afterwards doesn't initialize them again; ResetGameplayAttributes does, with AFortPlayerController::GetHero (0x808A80),
     // which only returns the hero whose id the player state holds. So with the pawn possessed the hero is set once more,
     // which puts its id back on the player state, before Possess resets the attributes with it.
-    UFortHero* Hero = GetOrInitializeHero();
+    const UFortHero* Hero = GetOrInitializeHero();
     if (Hero)
     {
         TrySetHeroImplementation(Hero, false, false);

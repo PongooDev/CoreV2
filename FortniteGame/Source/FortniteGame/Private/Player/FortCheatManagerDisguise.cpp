@@ -1763,18 +1763,19 @@ void UFortCheatManager::Skin(const FString& Arguments)
             RestoreLoadoutCosmetics(AthenaController, *Chosen);
         }
         Skins.RemoveAll([PlayerController](const FSkin& Skin) { return Skin.Controller.Get() == PlayerController; });
-        UFortHero* Hero = nullptr;
+        const UFortHero* Hero = nullptr;
         if (AthenaController && AthenaController->PlaysBattleRoyaleHeroes())
         {
             Hero = AthenaController->SetupHero();
         }
         else if (AFortPlayerPawn* PlayerPawn = Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(PlayerController->GetPawn())))
         {
-            Hero = PlayerPawn->GetHero();
-            if (Hero)
+            UFortHero* PawnHero = PlayerPawn->GetHero();
+            if (PawnHero)
             {
-                PlayerState->SetHeroType(Hero);
+                PlayerState->SetHeroType(PawnHero);
             }
+            Hero = PawnHero;
         }
         PlayerState->ForceNetUpdate();
         Reply(Hero ? FString::Printf(TEXT("You wear %s again"), *GetNameSafe(Hero->GetHeroTypeBP())) : FString(TEXT("Your own look comes back when you respawn")));

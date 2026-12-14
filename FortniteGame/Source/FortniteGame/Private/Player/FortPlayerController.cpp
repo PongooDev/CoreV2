@@ -745,7 +745,7 @@ void AFortPlayerController::Possess(APawn* InPawn)
     }
 
     AFortPlayerControllerAthena* AthenaController = !bDisguisePossess && Role == ROLE_Authority && MyFortPawn && AFortGameModeAthena::GetCurrent(this) ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(this)) : nullptr;
-    UFortHero* AthenaHero = AthenaController ? AthenaController->SetupHero() : nullptr;
+    const UFortHero* AthenaHero = AthenaController ? AthenaController->SetupHero() : nullptr;
 
     // 1.8: no player's pawn reaches the clients with an empty glider (#80). Its loadout was copied from the controller's
     // by the Possess above, and replicates once this returns.
@@ -1446,7 +1446,7 @@ void AFortPlayerController::HookQuickBarRecordVTables()
     }
 }
 
-void AFortPlayerController::TrySetHeroImplementation(UFortHero* NewHero, bool bSendToServer, bool bUnused)
+void AFortPlayerController::TrySetHeroImplementation(const UFortHero* NewHero, bool bSendToServer, bool bUnused)
 {
 #if WITH_SERVER_CODE
     // Battle Royale plays one of the controller's DefaultHeroes (HID_Commando_Athena_*), which its GetOrInitializeHero
@@ -1507,7 +1507,7 @@ void AFortPlayerController::TrySetHeroImplementation(UFortHero* NewHero, bool bS
 #endif
 }
 
-void AFortPlayerController::ApplyHeroAbilityKitItems(UFortHero* Hero)
+void AFortPlayerController::ApplyHeroAbilityKitItems(const UFortHero* Hero)
 {
 #if WITH_SERVER_CODE
     AFortInventory* Inventory = WorldInventory;
@@ -4024,7 +4024,7 @@ void AFortPlayerController::PossessHK(AFortPlayerController* This, APawn* InPawn
     This->Possess(InPawn);
 }
 
-void AFortPlayerController::TrySetHeroImplementationHK(AFortPlayerController* This, UFortHero* NewHero, bool bSendToServer, bool bUnused)
+void AFortPlayerController::TrySetHeroImplementationHK(AFortPlayerController* This, const UFortHero* NewHero, bool bSendToServer, bool bUnused)
 {
     This->TrySetHeroImplementation(NewHero, bSendToServer, bUnused);
 }

@@ -109,23 +109,15 @@ public:
     void RemoveGroupFromStenciledList(const FString& GroupIdentifier, bool bIncludeSquad);
 
     static void HookNatives();
-
-private:
-    static void HookStenciledNatives();
     // Not reflected: a second FIndicatedActorInfoArray right after IndicatedActorList (12.00 +0x1C8; the tick reads its
     // Entries at +0x2D0). Null where the class has no room for it.
     FIndicatedActorInfoArray* GetDeferredIndicatedActorList() const;
-    // The squadmates' components (the owning player's GetSquadMemberPlayerStates, without the player).
-    TArray<UFortControllerComponent_IndicatedActorManagement*> GetSquadComponents() const;
-    void AddIndicatedActors(const TArray<AActor*>& SortedActors, const FIndicatedActorData& IndicatedActorData, float Now);
-    template <class PredicateType>
-    void RemoveIndicatedActors(const PredicateType& Predicate);
     // Not reflected: DeferredStenciledActorList, right after StenciledActorList (12.21 +0x410; the tick reads its Entries
     // at +0x518).
     FStenciledActorInfoArray* GetDeferredStenciledActorList() const;
-    void AddStenciledActors(const TArray<AActor*>& SortedActors, const FStenciledActorData& Data, float Now);
-    template <class PredicateType>
-    void RemoveStenciledActors(const PredicateType& Predicate);
+
+private:
+    static void HookStenciledNatives();
 
     DECLARE_FUNCTION(execAddActorsToIndicatedList);
     DECLARE_FUNCTION(execRemoveActorFromIndicatedList);

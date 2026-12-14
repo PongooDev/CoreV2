@@ -40,10 +40,11 @@ FIndicatedActorInfoArray* UFortControllerComponent_IndicatedActorManagement::Get
     return reinterpret_cast<FIndicatedActorInfoArray*>(reinterpret_cast<uint8_t*>(&List) + ListSize);
 }
 
-TArray<UFortControllerComponent_IndicatedActorManagement*> UFortControllerComponent_IndicatedActorManagement::GetSquadComponents() const
+// The squadmates' components (the owning player's GetSquadMemberPlayerStates, without the player).
+static TArray<UFortControllerComponent_IndicatedActorManagement*> GetSquadComponents(const UFortControllerComponent_IndicatedActorManagement* ManagementComponent)
 {
     TArray<UFortControllerComponent_IndicatedActorManagement*> Components;
-    AFortPlayerControllerAthena* PlayerController = Cast<AFortPlayerControllerAthena>(GetOwner());
+    AFortPlayerControllerAthena* PlayerController = Cast<AFortPlayerControllerAthena>(ManagementComponent->GetOwner());
     UFunction* Function = AFortPlayerControllerAthena::FindStaticFunction_GetSquadMemberPlayerStates();
     Reflection::FParams Params(Function, true);
     if (!PlayerController || !Function || !Params.Set(L"bIncludeSelf", false) || !Params.Call(PlayerController))
@@ -64,9 +65,9 @@ TArray<UFortControllerComponent_IndicatedActorManagement*> UFortControllerCompon
 }
 
 template <class PredicateType>
-void UFortControllerComponent_IndicatedActorManagement::RemoveIndicatedActors(const PredicateType& Predicate)
+static void RemoveIndicatedActors(UFortControllerComponent_IndicatedActorManagement* ManagementComponent, const PredicateType& Predicate)
 {
-    FIndicatedActorInfoArray* Lists[] = { &GetMember_IndicatedActorList(), GetDeferredIndicatedActorList() };
+    FIndicatedActorInfoArray* Lists[] = { &ManagementComponent->GetMember_IndicatedActorList(), ManagementComponent->GetDeferredIndicatedActorList() };
     for (FIndicatedActorInfoArray* List : Lists)
     {
         if (!List)
@@ -90,10 +91,10 @@ void UFortControllerComponent_IndicatedActorManagement::RemoveIndicatedActors(co
     }
 }
 
-void UFortControllerComponent_IndicatedActorManagement::AddIndicatedActors(const TArray<AActor*>& SortedActors, const FIndicatedActorData& IndicatedActorData, float Now)
+static void AddIndicatedActors(UFortControllerComponent_IndicatedActorManagement* ManagementComponent, const TArray<AActor*>& SortedActors, const FIndicatedActorData& IndicatedActorData, float Now)
 {
     UScriptStruct* DataStruct = FIndicatedActorData::StaticStruct();
-    FIndicatedActorInfoArray* DeferredList = GetDeferredIndicatedActorList();
+    FIndicatedActorInfoArray* DeferredList = ManagementComponent->GetDeferredIndicatedActorList();
     const float StepTime = IndicatedActorData.StepTime;
     const float Duration = IndicatedActorData.Duration;
     const uint8_t IndicatedType = IndicatedActorData.IndicatedType;
@@ -105,7 +106,7 @@ void UFortControllerComponent_IndicatedActorManagement::AddIndicatedActors(const
             continue;
         }
         // An actor already shown the same way is shown again from now on.
-        RemoveIndicatedActors([Actor, IndicatedType](FIndicatedActorInfoEntry& Entry)
+        RemoveIndicatedActors(ManagementComponent, [Actor, IndicatedType](FIndicatedActorInfoEntry& Entry)
         {
             FIndicatedActorData& Data = Entry.Data;
             return Entry.Actor == Actor && Data.IndicatedType == IndicatedType;
@@ -113,7 +114,7 @@ void UFortControllerComponent_IndicatedActorManagement::AddIndicatedActors(const
         // The tick moves a deferred entry once its StartTime (> 0) has passed, so StepTime spreads the reveal out from
         // the nearest actor.
         const bool bDeferred = StepTime > 0.0f && DeferredList;
-        FIndicatedActorInfoArray& List = bDeferred ? *DeferredList : GetMember_IndicatedActorList();
+        FIndicatedActorInfoArray& List = bDeferred ? *DeferredList : ManagementComponent->GetMember_IndicatedActorList();
         TStructArray<FIndicatedActorInfoEntry>& Entries = List.Entries;
         FIndicatedActorInfoEntry& Entry = Entries.AddDefaulted();
         Entry.Actor = Actor;
@@ -154,7 +155,7 @@ void UFortControllerComponent_IndicatedActorManagement::AddActorsToIndicatedList
         });
     }
     const float Now = World->GetTimeSeconds();
-    AddIndicatedActors(IndicatedActors, IndicatedActorData, Now);
+    AddIndicatedActors(this, IndicatedActors, IndicatedActorData, Now);
     // The tick's bIncludeSquad branch (stripped) would have copied deferred entries to the squad as they start; the
     // squad gets its copies here instead, at the same times. 12.21's ShareActorWith (SquadOnTeam or AllTeam) shares
     // with the squad too: best guess for AllTeam, as a Battle Royale team is the squad.
@@ -165,9 +166,9 @@ void UFortControllerComponent_IndicatedActorManagement::AddActorsToIndicatedList
         FIndicatedActorData::StaticStruct()->CopyScriptStruct(&Data, &IndicatedActorData);
         Data.bIncludeSquad = false;
         Data.ShareActorWith = 0;
-        for (UFortControllerComponent_IndicatedActorManagement* Component : GetSquadComponents())
+        for (UFortControllerComponent_IndicatedActorManagement* Component : GetSquadComponents(this))
         {
-            Component->AddIndicatedActors(IndicatedActors, Data, Now);
+            AddIndicatedActors(Component, IndicatedActors, Data, Now);
         }
     }
 #endif
@@ -176,14 +177,14 @@ void UFortControllerComponent_IndicatedActorManagement::AddActorsToIndicatedList
 void UFortControllerComponent_IndicatedActorManagement::RemoveActorFromIndicatedList(AActor* IndicatedActor, uint8_t IndicatedType, bool bIncludeSquad)
 {
 #if WITH_SERVER_CODE
-    RemoveIndicatedActors([IndicatedActor, IndicatedType](FIndicatedActorInfoEntry& Entry)
+    RemoveIndicatedActors(this, [IndicatedActor, IndicatedType](FIndicatedActorInfoEntry& Entry)
     {
         FIndicatedActorData& Data = Entry.Data;
         return Entry.Actor == IndicatedActor && Data.IndicatedType == IndicatedType;
     });
     if (bIncludeSquad)
     {
-        for (UFortControllerComponent_IndicatedActorManagement* Component : GetSquadComponents())
+        for (UFortControllerComponent_IndicatedActorManagement* Component : GetSquadComponents(this))
         {
             Component->RemoveActorFromIndicatedList(IndicatedActor, IndicatedType, false);
         }
@@ -194,14 +195,14 @@ void UFortControllerComponent_IndicatedActorManagement::RemoveActorFromIndicated
 void UFortControllerComponent_IndicatedActorManagement::RemoveGroupFromIndicatedList(const FString& GroupIdentifier, uint8_t IndicatedType, bool bIncludeSquad)
 {
 #if WITH_SERVER_CODE
-    RemoveIndicatedActors([&GroupIdentifier, IndicatedType](FIndicatedActorInfoEntry& Entry)
+    RemoveIndicatedActors(this, [&GroupIdentifier, IndicatedType](FIndicatedActorInfoEntry& Entry)
     {
         FIndicatedActorData& Data = Entry.Data;
         return Data.IndicatedType == IndicatedType && Data.GroupIdentifier == GroupIdentifier;
     });
     if (bIncludeSquad)
     {
-        for (UFortControllerComponent_IndicatedActorManagement* Component : GetSquadComponents())
+        for (UFortControllerComponent_IndicatedActorManagement* Component : GetSquadComponents(this))
         {
             Component->RemoveGroupFromIndicatedList(GroupIdentifier, IndicatedType, false);
         }
@@ -224,9 +225,9 @@ FStenciledActorInfoArray* UFortControllerComponent_IndicatedActorManagement::Get
 }
 
 template <class PredicateType>
-void UFortControllerComponent_IndicatedActorManagement::RemoveStenciledActors(const PredicateType& Predicate)
+static void RemoveStenciledActors(UFortControllerComponent_IndicatedActorManagement* ManagementComponent, const PredicateType& Predicate)
 {
-    FStenciledActorInfoArray* Lists[] = { &GetMember_StenciledActorList(), GetDeferredStenciledActorList() };
+    FStenciledActorInfoArray* Lists[] = { &ManagementComponent->GetMember_StenciledActorList(), ManagementComponent->GetDeferredStenciledActorList() };
     for (FStenciledActorInfoArray* List : Lists)
     {
         if (!List)
@@ -250,10 +251,10 @@ void UFortControllerComponent_IndicatedActorManagement::RemoveStenciledActors(co
     }
 }
 
-void UFortControllerComponent_IndicatedActorManagement::AddStenciledActors(const TArray<AActor*>& SortedActors, const FStenciledActorData& Data, float Now)
+static void AddStenciledActors(UFortControllerComponent_IndicatedActorManagement* ManagementComponent, const TArray<AActor*>& SortedActors, const FStenciledActorData& Data, float Now)
 {
     UScriptStruct* DataStruct = FStenciledActorData::StaticStruct();
-    FStenciledActorInfoArray* DeferredList = GetDeferredStenciledActorList();
+    FStenciledActorInfoArray* DeferredList = ManagementComponent->GetDeferredStenciledActorList();
     const float StepTime = Data.StepTime;
     const float Duration = Data.Duration;
     for (int32_t Index = 0; Index < SortedActors.Num(); ++Index)
@@ -264,12 +265,12 @@ void UFortControllerComponent_IndicatedActorManagement::AddStenciledActors(const
             continue;
         }
         // An actor already outlined is outlined again from now on (21.40 checks with IsActorInStenciledList).
-        RemoveStenciledActors([Actor](FStenciledActorInfoEntry& Entry)
+        RemoveStenciledActors(ManagementComponent, [Actor](FStenciledActorInfoEntry& Entry)
         {
             return Entry.Actor == Actor;
         });
         const bool bDeferred = StepTime > 0.0f && DeferredList;
-        FStenciledActorInfoArray& List = bDeferred ? *DeferredList : GetMember_StenciledActorList();
+        FStenciledActorInfoArray& List = bDeferred ? *DeferredList : ManagementComponent->GetMember_StenciledActorList();
         TStructArray<FStenciledActorInfoEntry>& Entries = List.Entries;
         FStenciledActorInfoEntry& Entry = Entries.AddDefaulted();
         Entry.Actor = Actor;
@@ -328,15 +329,15 @@ void UFortControllerComponent_IndicatedActorManagement::AddActorsToStenciledList
     Resolved.FriendlyStencilIndex = StencilIndexOf(Collection, Resolved.FriendlyStencilName);
     Resolved.EnemyStencilIndex = StencilIndexOf(Collection, Resolved.EnemyStencilName);
     const float Now = World->GetTimeSeconds();
-    AddStenciledActors(StenciledActors, Resolved, Now);
+    AddStenciledActors(this, StenciledActors, Resolved, Now);
     // The tick's ShareActorWith branch is stripped to a GroupIdentifier copy; the squad gets its copies here, at the same
     // times (AllTeam as the squad, as for the indicated actors).
     if (Resolved.ShareActorWith != 0)
     {
         Resolved.ShareActorWith = 0;
-        for (UFortControllerComponent_IndicatedActorManagement* Component : GetSquadComponents())
+        for (UFortControllerComponent_IndicatedActorManagement* Component : GetSquadComponents(this))
         {
-            Component->AddStenciledActors(StenciledActors, Resolved, Now);
+            AddStenciledActors(Component, StenciledActors, Resolved, Now);
         }
     }
     UE_LOG(LogFort, Log, TEXT("IndicatedActorManagement: %s outlines %d actor(s) for %.1f s (group '%s', stencils %u/%u)"), *GetOwner()->GetName(), StenciledActors.Num(),
@@ -347,13 +348,13 @@ void UFortControllerComponent_IndicatedActorManagement::AddActorsToStenciledList
 void UFortControllerComponent_IndicatedActorManagement::RemoveActorFromStenciledList(AActor* StenciledActor, bool bIncludeSquad)
 {
 #if WITH_SERVER_CODE
-    RemoveStenciledActors([StenciledActor](FStenciledActorInfoEntry& Entry)
+    RemoveStenciledActors(this, [StenciledActor](FStenciledActorInfoEntry& Entry)
     {
         return Entry.Actor == StenciledActor;
     });
     if (bIncludeSquad)
     {
-        for (UFortControllerComponent_IndicatedActorManagement* Component : GetSquadComponents())
+        for (UFortControllerComponent_IndicatedActorManagement* Component : GetSquadComponents(this))
         {
             Component->RemoveActorFromStenciledList(StenciledActor, false);
         }
@@ -364,14 +365,14 @@ void UFortControllerComponent_IndicatedActorManagement::RemoveActorFromStenciled
 void UFortControllerComponent_IndicatedActorManagement::RemoveGroupFromStenciledList(const FString& GroupIdentifier, bool bIncludeSquad)
 {
 #if WITH_SERVER_CODE
-    RemoveStenciledActors([&GroupIdentifier](FStenciledActorInfoEntry& Entry)
+    RemoveStenciledActors(this, [&GroupIdentifier](FStenciledActorInfoEntry& Entry)
     {
         FStenciledActorData& Data = Entry.Data;
         return Data.GroupIdentifier == GroupIdentifier;
     });
     if (bIncludeSquad)
     {
-        for (UFortControllerComponent_IndicatedActorManagement* Component : GetSquadComponents())
+        for (UFortControllerComponent_IndicatedActorManagement* Component : GetSquadComponents(this))
         {
             Component->RemoveGroupFromStenciledList(GroupIdentifier, false);
         }

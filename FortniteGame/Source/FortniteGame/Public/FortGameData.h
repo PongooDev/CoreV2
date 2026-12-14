@@ -130,7 +130,7 @@ public:
     UFortWorldItemDefinition* GetPermaniteItemDefinition() const { return GetItemDefinitionMember(Member_PermaniteItemDefinitionPath, Member_PermaniteItemDefinition); }
     UFortWorldItemDefinition* GetGoldCurrencyItemDefinition() const { return GetItemDefinitionMember(Member_GoldCurrencyItemDefinitionPath, Member_GoldCurrencyItemDefinition); }
     UFortWorldItemDefinition* GetBluGloItemDefinition() const { return GetItemDefinitionMember(Member_BluGloItemDefinitionPath, Member_BluGloItemDefinition); }
-    // The curve a tossed pickup flies along (AFortPickup::GetRandomFlyTime), loaded from its path on 6.30+.
+    // The curve a tossed pickup flies along (AFortPickup::CalculateItemFlyTime), loaded from its path on 6.30+.
     UCurveVector* GetPickupSplineCurve() const;
     // LootQuotaData as the game data holds it (loaded from its path on 6.30+), without GetLootQuotaData's fallbacks.
     UDataTable* GetLootQuotaDataMember() const;

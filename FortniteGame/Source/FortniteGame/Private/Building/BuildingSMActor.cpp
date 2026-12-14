@@ -383,7 +383,7 @@ void ABuildingSMActor::AttemptSpawnResources(AFortPawn* InstigatorPawn, float Da
                 {
                     const FVector Direction = UKismetMathLibrary::RandomUnitVectorInCone(FVector(0.0f, 0.0f, 1.0f), 0.2617994f);
                     // Staggered by 0.3 s per drop from the first, computed in double as the native does.
-                    const float FlyTime = static_cast<float>(static_cast<double>(AFortPickup::GetRandomFlyTime()) + static_cast<double>(Index + 1) * 0.3);
+                    const float FlyTime = static_cast<float>(static_cast<double>(AFortPickup::CalculateItemFlyTime()) + static_cast<double>(Index + 1) * 0.3);
                     Pickup->SetPickupTarget(InstigatorPawn, FlyTime, Direction, true);
                 }
                 EntryStruct->DestroyStruct(Entry);
@@ -428,7 +428,7 @@ void ABuildingSMActor::AttemptSpawnResources(AFortPawn* InstigatorPawn, float Da
                 }
             }
             const FVector Direction = UKismetMathLibrary::RandomUnitVector();
-            Pickup->SetPickupTarget(InstigatorPawn, AFortPickup::GetRandomFlyTime(), Direction, true);
+            Pickup->SetPickupTarget(InstigatorPawn, AFortPickup::CalculateItemFlyTime(), Direction, true);
             PlayerController->ClientReportDamagedResourceBuilding(this, Resource, ResourceCount, bDestroyed, bJustHitWeakspot);
             SendHarvestStatEvent(PlayerController, ResourceItem, ResourceCount);
         }

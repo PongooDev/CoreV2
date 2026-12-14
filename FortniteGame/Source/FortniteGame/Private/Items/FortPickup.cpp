@@ -468,7 +468,7 @@ namespace
 {
 
     // A combine in flight: the pickup flying into its target, the count it brings, and the timer that ends it when
-    // CombineFlyTime is up (AFortPickup::EndCombine), with the serial its timer calls back with.
+    // CombineFlyTime is up (EndCombine), with the serial its timer calls back with.
     struct FPickupCombine
     {
         TWeakObjectPtr<AFortPickup> Pickup;
@@ -503,9 +503,47 @@ static constexpr size_t HitResultStorageSize = 0x200;
 // there; those gone, picked up, full or flying into another drop out as their cells are looked at.
 static TMap<uint64_t, TArray<TWeakObjectPtr<AFortPickup>>> RestingPickupCells;
 
-// The fallback's tossed pickups (AFortPickup::WatchTossedPickups).
+// The fallback's tossed pickups (WatchTossedPickups).
 static TArray<TWeakObjectPtr<AFortPickup>> TossedPickups;
 static bool bWatchTossedPickupsQueued = false;
+
+// Core's hook bookkeeping (AFortPickup::HookNatives), not data Epic keeps on the class: the UFunction OnProjectileStop
+// calls (the build's from 4.0, Core's before) and the build's OnServerStopCallback slot; before 4.0 Core binds its
+// OnServerStopCallback to its tosses' OnProjectileStop (bBindServerStopCallback).
+static UFunction* OnServerStopCallbackFunction = nullptr;
+static int32_t OnServerStopCallbackIndex = -1;
+static bool bBindServerStopCallback = false;
+static UFunction* OnServerBounceCallbackFunction = nullptr;
+static UFunction* HandleCombineTargetPickupAttemptedFunction = nullptr;
+
+// Core's helpers for AFortPickup's server code, none of them a member Epic has (21.40 names none of them).
+// Asks the pickup's IFortInteractInterface CanInteract with a simple interaction built for the pawn or controller.
+static bool AskCanInteract(AFortPickup* Pickup, AFortPlayerPawn* RequestingPawn, AFortPlayerController* RequestingController, AFortPlayerPawn* InteractingPawn);
+// Binds what the server's toss calls on Core's tosses: OnServerStopCallback before 4.0 (4.0 on, the build's
+// PostInitializeComponents binds it) and OnServerBounceCallback.
+static void BindServerMovementCallbacks(AFortPickup* Pickup);
+// Merges the pickup, its toss complete, into the nearest pickup of the same stack with room for it
+// (FindExistingPickupNear): it flies in over CombineFlyTime (StartCombine), then the target takes what fits.
+static void CombinePickups(AFortPickup* Pickup, const AFortPickup* Except = nullptr);
+static void StartCombine(AFortPickup* Pickup, AFortPickup* Target);
+// Takes the pickup's combine off the combines in flight: Serial's (the timer's own call) or, with 0, whichever it has,
+// clearing its timer. It no longer hears its target's OnPickupAttempted. Returns the target (null when it is gone)
+// and in bOutFound whether there was one.
+static AFortPickup* TakeCombine(AFortPickup* Pickup, bool& bOutFound, uint64_t Serial);
+// CombineFlyTime is up (the timer StartCombine sets, Serial): the target takes what fits, or the pickup goes back.
+static void EndCombine(AFortPickup* Pickup, uint64_t Serial);
+static void FinishCombine(AFortPickup* Pickup, AFortPickup* Target);
+// Ends a combine that didn't take the whole pickup: it goes back to where it lay when the combine started, at rest,
+// and tries again (CombinePickups), leaving Except out.
+static void CancelCombine(AFortPickup* Pickup, const AFortPickup* Except = nullptr);
+// Where Core can't hear a toss end (no OnServerStopCallback of the build's or its own), the tossed pickups it watches.
+static void WatchTossedPickups();
+// OnPickup's broadcast, as SetPickupTarget broadcasts OnPickupAttempted: the pickup, the pawn it flew to, its item and
+// where it was going (PickupLocationData's PickupTarget and LootFinalPosition).
+static void BroadcastOnPickup(AFortPickup* Pickup);
+// To one of Epic's player bots (11.00+), through its controller's Inventory and SlotItems.
+static void GivePickupToBot(AFortPickup* Pickup, AFortAthenaAIBotController* Bot);
+static void GivePickupToAI(AFortPickup* Pickup, AFortAIPawn* AIPawn, IFortInventoryOwnerInterface* InventoryOwner);
 
 // Where a native Core added for a delegate (or the build's own OnServerStopCallback) finds its parameters: the
 // broadcast (ProcessMulticastDelegate) calls it through ProcessEvent, which copies the signature's parameter struct
@@ -779,7 +817,7 @@ void AFortPickup::TossPickup(const FVector& FinalLocation, AFortPawn* ItemOwner,
     if (Role == ROLE_Authority)
     {
         SetCombinePickupsWhenTossCompletes(bToss);
-        BindServerMovementCallbacks();
+        BindServerMovementCallbacks(this);
     }
 #endif
 }
@@ -856,7 +894,7 @@ void AFortPickup::SetPickupTarget(AFortPawn* PickupTarget, float InFlyTime, cons
 
 bool AFortPickup::CanInteract(AFortPlayerPawn* RequestingPawn)
 {
-    return RequestingPawn && AskCanInteract(RequestingPawn, nullptr, RequestingPawn);
+    return RequestingPawn && AskCanInteract(this, RequestingPawn, nullptr, RequestingPawn);
 }
 
 bool AFortPickup::CanInteractFromVehicle(AFortPlayerPawn* Vehicle, AFortPlayerController* Driver)
@@ -870,7 +908,7 @@ bool AFortPickup::CanInteractFromVehicle(AFortPlayerPawn* Vehicle, AFortPlayerCo
     // (0x17490F0) and the owner's id (0x1863370) come from it, and what it asks the pawn is behind a null check.
     if (FInteractionType::HasRequestingPlayerController() && Finder::PickupCanInteractAllowsNoPawn())
     {
-        return AskCanInteract(nullptr, Driver, Vehicle);
+        return AskCanInteract(this, nullptr, Driver, Vehicle);
     }
     // Core's, where that null check wasn't found (11.10's 0x187D910 is compiled differently, 10.x's wasn't read): the same
     // questions asked here, without the team and cost AFortPickupCreative's own override asks about.
@@ -881,14 +919,14 @@ bool AFortPickup::CanInteractFromVehicle(AFortPlayerPawn* Vehicle, AFortPlayerCo
     return !bPickedUp && bDriversToTake && Inventory && Inventory->GetOverflowAmount(Entry, false) < Entry.Count;
 }
 
-bool AFortPickup::AskCanInteract(AFortPlayerPawn* RequestingPawn, AFortPlayerController* RequestingController, AFortPlayerPawn* InteractingPawn)
+static bool AskCanInteract(AFortPickup* Pickup, AFortPlayerPawn* RequestingPawn, AFortPlayerController* RequestingController, AFortPlayerPawn* InteractingPawn)
 {
     static UClass* InteractInterface = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortInteractInterface");
-    if (!InteractInterface || !Finder::ResolvePickupCanInteractLive(PickedUpOffset()))
+    if (!InteractInterface || !Finder::ResolvePickupCanInteractLive(AFortPickup::PickedUpOffset()))
     {
         return false;
     }
-    void* Interface = Natives::UObject_GetInterfaceAddress(this, InteractInterface);
+    void* Interface = Natives::UObject_GetInterfaceAddress(Pickup, InteractInterface);
     UScriptStruct* InteractionStruct = FInteractionType::StaticStruct();
     const uint8_t Simple = TInteractionType::GetIT_Simple();
     if (!Interface || !InteractionStruct || Simple == Reflection::InvalidEnumValue)
@@ -897,7 +935,7 @@ bool AFortPickup::AskCanInteract(AFortPlayerPawn* RequestingPawn, AFortPlayerCon
         if (!bReported)
         {
             bReported = true;
-            UE_LOG(LogFortPickup, Error, TEXT("Pickup: can't ask %s whether it can be picked up (interface %s, FInteractionType %s, IT_Simple %u)"), *GetName(), (Interface != nullptr) ? TEXT("true") : TEXT("false"), (InteractionStruct != nullptr) ? TEXT("true") : TEXT("false"), Simple);
+            UE_LOG(LogFortPickup, Error, TEXT("Pickup: can't ask %s whether it can be picked up (interface %s, FInteractionType %s, IT_Simple %u)"), *Pickup->GetName(), (Interface != nullptr) ? TEXT("true") : TEXT("false"), (InteractionStruct != nullptr) ? TEXT("true") : TEXT("false"), Simple);
         }
         return false;
     }
@@ -1013,34 +1051,34 @@ void AFortPickup::SetCombinePickupsWhenTossCompletes(bool bInCombinePickupsWhenT
     }
 }
 
-void AFortPickup::BindServerMovementCallbacks()
+static void BindServerMovementCallbacks(AFortPickup* Pickup)
 {
 #if WITH_SERVER_CODE
-    if (Role != ROLE_Authority)
+    if (Pickup->Role != ROLE_Authority)
     {
         return;
     }
     // 4.0's PostInitializeComponents binds the server's stop callback as the pickup spawns; that function is intact and
     // Core doesn't hook it, so Core binds the callbacks the build doesn't as it tosses the pickup, before the toss can end.
-    UProjectileMovementComponent* Movement = MovementComponent;
+    UProjectileMovementComponent* Movement = Pickup->MovementComponent;
     if (bBindServerStopCallback && Movement)
     {
         FMulticastScriptDelegate& StopDelegate = Movement->OnProjectileStop;
-        StopDelegate.AddUniqueDynamic(this, OnServerStopCallbackFunction->GetFName());
+        StopDelegate.AddUniqueDynamic(Pickup, OnServerStopCallbackFunction->GetFName());
     }
     else if (!OnServerStopCallbackFunction)
     {
         // Nothing can tell Core the toss ended (WatchTossedPickups says why).
-        TossedPickups.Add(TWeakObjectPtr<AFortPickup>(this));
+        TossedPickups.Add(TWeakObjectPtr<AFortPickup>(Pickup));
         if (!bWatchTossedPickupsQueued)
         {
-            bWatchTossedPickupsQueued = GameThread::Enqueue(&AFortPickup::WatchTossedPickups);
+            bWatchTossedPickupsQueued = GameThread::Enqueue(&WatchTossedPickups);
         }
     }
     if (OnServerBounceCallbackFunction && Movement)
     {
         FMulticastScriptDelegate& BounceDelegate = Movement->OnProjectileBounce;
-        BounceDelegate.AddUniqueDynamic(this, OnServerBounceCallbackFunction->GetFName());
+        BounceDelegate.AddUniqueDynamic(Pickup, OnServerBounceCallbackFunction->GetFName());
     }
 #endif
 }
@@ -1058,7 +1096,7 @@ void AFortPickup::OnServerStopCallback(const FHitResult& Hit)
     // Before 4.0 Core binds this to its own tosses alone, and each of those combines.
     if (Role == ROLE_Authority && (!Member_bCombinePickupsWhenTossCompletes.IsAvailable() || bCombinePickupsWhenTossCompletes))
     {
-        CombinePickups();
+        CombinePickups(this);
     }
     if (Role == ROLE_Authority && Natives::UFortServerBotManagerAthena_LastNewPickupLootTimeOffset > 0)
     {
@@ -1086,7 +1124,7 @@ void AFortPickup::OnServerBounceCallback(const FHitResult& Hit, const FVector& I
 #endif
 }
 
-void AFortPickup::CombinePickups(const AFortPickup* Except)
+static void CombinePickups(AFortPickup* Pickup, const AFortPickup* Except)
 {
 #if WITH_SERVER_CODE
     // Pickups of the same item that come to rest near each other merge into one (pickup combining did nothing). The client
@@ -1102,7 +1140,7 @@ void AFortPickup::CombinePickups(const AFortPickup* Except)
     // wherever the earlier one landed.
     static const bool bCombineAvailable = []()
     {
-        const bool bAvailable = Member_PickupLocationData.IsAvailable() && Member_bPickedUp.IsAvailable() && StaticFunction_OnRep_PickupLocationData()
+        const bool bAvailable = AFortPickup::HasPickupLocationData() && AFortPickup::HasPickedUp() && AFortPickup::StaticFunction_OnRep_PickupLocationData()
             && FFortPickupLocationData::IsCombineAvailable() && EFortPickupTossState::GetInProgress() != Reflection::InvalidEnumValue;
         if (!bAvailable)
         {
@@ -1110,23 +1148,23 @@ void AFortPickup::CombinePickups(const AFortPickup* Except)
         }
         return bAvailable;
     }();
-    if (!bCombineAvailable || !CanCombine(this))
+    if (!bCombineAvailable || !CanCombine(Pickup))
     {
         return;
     }
 
     // One of the resting pickups from now on, in the cell it lies in.
-    const UFortItemDefinition* Definition = static_cast<FFortItemEntry&>(PrimaryPickupItemEntry).ItemDefinition;
-    RestingPickupCells.FindOrAdd(CombineCell(Definition, GetPickupLocation(this), 0, 0)).AddUnique(TWeakObjectPtr<AFortPickup>(this));
+    const UFortItemDefinition* Definition = static_cast<FFortItemEntry&>(Pickup->PrimaryPickupItemEntry).ItemDefinition;
+    RestingPickupCells.FindOrAdd(CombineCell(Definition, GetPickupLocation(Pickup), 0, 0)).AddUnique(TWeakObjectPtr<AFortPickup>(Pickup));
 
     // A pickup that others fly into stays.
-    if (GetIncomingCount(this) > 0)
+    if (GetIncomingCount(Pickup) > 0)
     {
         return;
     }
-    if (AFortPickup* Target = FindExistingPickupNear(Except))
+    if (AFortPickup* Target = Pickup->FindExistingPickupNear(Except))
     {
-        StartCombine(Target);
+        StartCombine(Pickup, Target);
     }
 #endif
 }
@@ -1198,31 +1236,31 @@ AFortPickup* AFortPickup::FindExistingPickupNear(const AFortPickup* Except)
     return Nearest;
 }
 
-void AFortPickup::StartCombine(AFortPickup* Target)
+static void StartCombine(AFortPickup* Pickup, AFortPickup* Target)
 {
-    UWorld* World = GetWorld();
+    UWorld* World = Pickup->GetWorld();
     if (!World)
     {
         return;
     }
-    FFortPickupLocationData& LocationData = PickupLocationData;
+    FFortPickupLocationData& LocationData = Pickup->PickupLocationData;
     LocationData.CombineTarget = Target;
-    LocationData.LootInitialPosition = GetTransform().GetLocation();
+    LocationData.LootInitialPosition = Pickup->GetTransform().GetLocation();
     LocationData.FlyTime = CombineFlyTime;
-    OnRep_PickupLocationData();
-    ForceNetUpdate();
+    Pickup->OnRep_PickupLocationData();
+    Pickup->ForceNetUpdate();
 
     // The combine branch's timer for FlyTime runs here too, but it is bound to server code a client build doesn't have
     // (the shared empty function): Core's ends the combine (EndCombine). The serial tells a combine from a later one of
     // the same pickup.
     static uint64_t LastSerial = 0;
     const uint64_t Serial = ++LastSerial;
-    FPickupCombine Combine{ this, Target, static_cast<FFortItemEntry&>(PrimaryPickupItemEntry).Count, {}, Serial };
-    World->GetTimerManager().SetTimer(Combine.TimerHandle, FTimerDelegate::CreateLambda([WeakPickup = TWeakObjectPtr<AFortPickup>(this), Serial]()
+    FPickupCombine Combine{ Pickup, Target, static_cast<FFortItemEntry&>(Pickup->PrimaryPickupItemEntry).Count, {}, Serial };
+    World->GetTimerManager().SetTimer(Combine.TimerHandle, FTimerDelegate::CreateLambda([WeakPickup = TWeakObjectPtr<AFortPickup>(Pickup), Serial]()
     {
-        if (AFortPickup* Pickup = WeakPickup.Get())
+        if (AFortPickup* Combining = WeakPickup.Get())
         {
-            Pickup->EndCombine(Serial);
+            EndCombine(Combining, Serial);
         }
         else
         {
@@ -1239,16 +1277,16 @@ void AFortPickup::StartCombine(AFortPickup* Target)
     if (HandleCombineTargetPickupAttemptedFunction)
     {
         FMulticastScriptDelegate& TargetPickupAttempted = Target->OnPickupAttempted;
-        TargetPickupAttempted.AddUniqueDynamic(this, HandleCombineTargetPickupAttemptedFunction->GetFName());
+        TargetPickupAttempted.AddUniqueDynamic(Pickup, HandleCombineTargetPickupAttemptedFunction->GetFName());
     }
 }
 
-AFortPickup* AFortPickup::TakeCombine(bool& bOutFound, uint64_t Serial)
+static AFortPickup* TakeCombine(AFortPickup* Pickup, bool& bOutFound, uint64_t Serial)
 {
     bOutFound = false;
-    const int32_t FoundIndex = PickupCombines.IndexOfByPredicate([this, Serial](const FPickupCombine& Combine)
+    const int32_t FoundIndex = PickupCombines.IndexOfByPredicate([Pickup, Serial](const FPickupCombine& Combine)
     {
-        return Combine.Pickup.Get(true) == this && (Serial == 0 || Combine.Serial == Serial);
+        return Combine.Pickup.Get(true) == Pickup && (Serial == 0 || Combine.Serial == Serial);
     });
     if (FoundIndex < 0)
     {
@@ -1260,7 +1298,7 @@ AFortPickup* AFortPickup::TakeCombine(bool& bOutFound, uint64_t Serial)
     FTimerHandle TimerHandle = Found->TimerHandle;
     PickupCombines.RemoveAt(FoundIndex);
     // The timer's own call (Serial) has nothing left to clear; an early end clears it (InRate 0).
-    UWorld* World = Serial == 0 && TimerHandle.IsValid() ? GetWorld() : nullptr;
+    UWorld* World = Serial == 0 && TimerHandle.IsValid() ? Pickup->GetWorld() : nullptr;
     if (World)
     {
         World->GetTimerManager().SetTimer(TimerHandle, FTimerDelegate(), 0.0f, false);
@@ -1268,15 +1306,15 @@ AFortPickup* AFortPickup::TakeCombine(bool& bOutFound, uint64_t Serial)
     if (Target && HandleCombineTargetPickupAttemptedFunction)
     {
         FMulticastScriptDelegate& TargetPickupAttempted = Target->OnPickupAttempted;
-        TargetPickupAttempted.RemoveDynamic(this, HandleCombineTargetPickupAttemptedFunction->GetFName());
+        TargetPickupAttempted.RemoveDynamic(Pickup, HandleCombineTargetPickupAttemptedFunction->GetFName());
     }
     return Target;
 }
 
-void AFortPickup::EndCombine(uint64_t Serial)
+static void EndCombine(AFortPickup* Pickup, uint64_t Serial)
 {
     bool bFound = false;
-    AFortPickup* Target = TakeCombine(bFound, Serial);
+    AFortPickup* Target = TakeCombine(Pickup, bFound, Serial);
     if (!bFound)
     {
         return;
@@ -1284,23 +1322,23 @@ void AFortPickup::EndCombine(uint64_t Serial)
     // A target picked up where its OnPickupAttempted couldn't send this one back, or one that is gone.
     if (!Target || Target->bPickedUp)
     {
-        const FFortItemEntry& Entry = PrimaryPickupItemEntry;
+        const FFortItemEntry& Entry = Pickup->PrimaryPickupItemEntry;
         const UFortItemDefinition* Definition = Entry.ItemDefinition;
         UE_LOG(LogFortPickup, Log, TEXT("Pickup: %d %s was flying into %s, which %s, so it goes back"), static_cast<int32_t>(Entry.Count), Definition ? *Definition->GetName() : TEXT("None"),
             Target ? *Target->GetName() : TEXT("a pickup"), Target ? L"was picked up" : L"is gone");
-        CancelCombine();
+        CancelCombine(Pickup);
         return;
     }
-    FinishCombine(Target);
+    FinishCombine(Pickup, Target);
 }
 
-void AFortPickup::FinishCombine(AFortPickup* Target)
+static void FinishCombine(AFortPickup* Pickup, AFortPickup* Target)
 {
-    FFortItemEntry& Entry = PrimaryPickupItemEntry;
+    FFortItemEntry& Entry = Pickup->PrimaryPickupItemEntry;
     const UFortItemDefinition* Definition = Entry.ItemDefinition;
     const int32_t Count = Entry.Count;
     int32_t Moved = 0;
-    if (Target && Target->Role == ROLE_Authority && !Target->bPickedUp && !static_cast<FFortPickupLocationData&>(Target->PickupLocationData).CombineTarget && IsSameStack(this, Target))
+    if (Target && Target->Role == ROLE_Authority && !Target->bPickedUp && !static_cast<FFortPickupLocationData&>(Target->PickupLocationData).CombineTarget && IsSameStack(Pickup, Target))
     {
         FFortItemEntry& TargetEntry = Target->PrimaryPickupItemEntry;
         Moved = FMath::Clamp(GetPickupMaxStackSize(TargetEntry) - static_cast<int32_t>(TargetEntry.Count), 0, Count);
@@ -1313,20 +1351,20 @@ void AFortPickup::FinishCombine(AFortPickup* Target)
     if (Moved >= Count)
     {
         UE_LOG(LogFortPickup, Log, TEXT("Pickup: %d %s combined into %s (%d now)"), Count, Definition ? *Definition->GetName() : TEXT("None"), *Target->GetName(), static_cast<int32_t>(static_cast<FFortItemEntry&>(Target->PrimaryPickupItemEntry).Count));
-        K2_DestroyActor();
+        Pickup->K2_DestroyActor();
         return;
     }
 
     Entry.Count = Count - Moved;
     UE_LOG(LogFortPickup, Log, TEXT("Pickup: %d of %d %s combined into %s, the rest goes back"), Moved, Count, Definition ? *Definition->GetName() : TEXT("None"), Target ? *Target->GetName() : TEXT("a pickup that is gone"));
-    CancelCombine();
+    CancelCombine(Pickup);
 }
 
-void AFortPickup::CancelCombine(const AFortPickup* Except)
+static void CancelCombine(AFortPickup* Pickup, const AFortPickup* Except)
 {
     // Off the combines in flight, if it still is: its timer cleared, its target's OnPickupAttempted no longer bound.
     bool bFound = false;
-    TakeCombine(bFound, 0);
+    TakeCombine(Pickup, bFound, 0);
 
     // With no target, OnRep_PickupLocationData takes the toss branch (AFortPickup::SetupForMovementCompToss, 4.5 0xDC75B0,
     // 5.0 0xF533F0). A toss still InProgress there is launched again, from where the pickup is, at a velocity solved from
@@ -1335,7 +1373,7 @@ void AFortPickup::CancelCombine(const AFortPickup* Except)
     // each client. Core's combine starts once the pickup lies still (its movement's OnProjectileStop), well before the 5s
     // after which its tick sets AtRest, so it was still InProgress. The pickup now goes back AtRest to where it lay when the
     // combine started (StartCombine's LootInitialPosition).
-    FFortPickupLocationData& LocationData = PickupLocationData;
+    FFortPickupLocationData& LocationData = Pickup->PickupLocationData;
     const FVector RestLocation = LocationData.LootInitialPosition;
     LocationData.CombineTarget = nullptr;
     const bool bReturnAtRest = FFortPickupLocationData::CanRestAt();
@@ -1344,14 +1382,14 @@ void AFortPickup::CancelCombine(const AFortPickup* Except)
         LocationData.TossState = EFortPickupTossState::GetAtRest();
         LocationData.FinalTossRestLocation = RestLocation;
     }
-    OnRep_PickupLocationData();
+    Pickup->OnRep_PickupLocationData();
     if (!bReturnAtRest)
     {
-        SetActorLocation(RestLocation, false, true);
+        Pickup->SetActorLocation(RestLocation, false, true);
     }
-    ForceNetUpdate();
+    Pickup->ForceNetUpdate();
     // At rest again where it lay: it may merge into another.
-    CombinePickups(Except);
+    CombinePickups(Pickup, Except);
 }
 
 void AFortPickup::HandleCombineTargetPickupAttempted(AFortPickup* AttemptedPickup)
@@ -1372,11 +1410,11 @@ void AFortPickup::HandleCombineTargetPickupAttempted(AFortPickup* AttemptedPicku
     const UFortItemDefinition* Definition = Entry.ItemDefinition;
     UE_LOG(LogFortPickup, Log, TEXT("Pickup: %d %s was flying into %s, which is being picked up, so it goes back"), static_cast<int32_t>(Entry.Count), Definition ? *Definition->GetName() : TEXT("None"),
         *AttemptedPickup->GetName());
-    CancelCombine(AttemptedPickup);
+    CancelCombine(this, AttemptedPickup);
 #endif
 }
 
-void AFortPickup::WatchTossedPickups()
+static void WatchTossedPickups()
 {
 #if WITH_SERVER_CODE
     // The fallback where nothing tells Core a toss ended: before 4.0 the build has no OnServerStopCallback (4.0's
@@ -1402,11 +1440,11 @@ void AFortPickup::WatchTossedPickups()
     });
     for (AFortPickup* Pickup : Landed)
     {
-        Pickup->CombinePickups();
+        CombinePickups(Pickup);
     }
     if (TossedPickups.Num() > 0 && !bWatchTossedPickupsQueued)
     {
-        bWatchTossedPickupsQueued = GameThread::Enqueue(&AFortPickup::WatchTossedPickups);
+        bWatchTossedPickupsQueued = GameThread::Enqueue(&WatchTossedPickups);
     }
 #endif
 }
@@ -1446,7 +1484,7 @@ void AFortPickup::GivePickupTo(IFortInventoryOwnerInterface* InventoryOwner, boo
     }
     if (AFortAIPawn* AIPawn = Cast<AFortAIPawn>(OwnerObject))
     {
-        GivePickupToAI(AIPawn, InventoryOwner);
+        GivePickupToAI(this, AIPawn, InventoryOwner);
     }
     else if (AFortPlayerController* PlayerController = Cast<AFortPlayerController>(OwnerObject))
     {
@@ -1454,14 +1492,14 @@ void AFortPickup::GivePickupTo(IFortInventoryOwnerInterface* InventoryOwner, boo
     }
     else if (AFortAthenaAIBotController* Bot = FCoreAthenaBotManager::HasNativePlayerBots() ? Cast<AFortAthenaAIBotController>(OwnerObject) : nullptr)
     {
-        GivePickupToBot(Bot);
+        GivePickupToBot(this, Bot);
     }
     OnPickupGivenTo(InventoryOwner);
     if (bTellOwner)
     {
         InventoryOwner->OnPickupPostGiven(this);
     }
-    BroadcastOnPickup();
+    BroadcastOnPickup(this);
 
     // Each picked-up item flew in further round to the side than the last (#99). A pickup flying to a pawn adds an entry
     // to the pawn's PickupDirectionData when its path is built (0x681660 -> 0x779E30), at the last entry's angle plus 40,
@@ -1643,15 +1681,15 @@ void AFortPickup::OnPickupGivenTo(IFortInventoryOwnerInterface* InventoryOwner)
 #endif
 }
 
-void AFortPickup::BroadcastOnPickup()
+static void BroadcastOnPickup(AFortPickup* Pickup)
 {
 #if WITH_SERVER_CODE
-    if (!Member_OnPickup.IsAvailable() || !FFortPickupLocationData::HasPickupTarget())
+    if (!AFortPickup::HasOnPickup() || !FFortPickupLocationData::HasPickupTarget())
     {
         return;
     }
-    const FMulticastScriptDelegate& Delegate = OnPickup;
-    static const UFunction* const Signature = GetDelegateSignature(StaticClass(), L"OnPickup");
+    const FMulticastScriptDelegate& Delegate = Pickup->OnPickup;
+    static const UFunction* const Signature = GetDelegateSignature(AFortPickup::StaticClass(), L"OnPickup");
     if (!Delegate.IsBound() || !Signature)
     {
         return;
@@ -1674,13 +1712,13 @@ void AFortPickup::BroadcastOnPickup()
     {
         return;
     }
-    const FFortPickupLocationData& LocationData = PickupLocationData;
-    UFortWorldItemDefinition* ItemDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(static_cast<FFortItemEntry&>(PrimaryPickupItemEntry).ItemDefinition));
+    const FFortPickupLocationData& LocationData = Pickup->PickupLocationData;
+    UFortWorldItemDefinition* ItemDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(static_cast<FFortItemEntry&>(Pickup->PrimaryPickupItemEntry).ItemDefinition));
     const FVector Location = LocationData.LootFinalPosition;
     TArray<uint64_t> Storage;
     Storage.AddZeroed(static_cast<int32_t>((FMath::Max<size_t>(Signature->ParmsSize, static_cast<size_t>(Signature->GetStructureSize())) + 7) / 8));
     uint8_t* Parms = reinterpret_cast<uint8_t*>(Storage.GetData());
-    *reinterpret_cast<AFortPickup**>(Parms + Parameters[0]->GetOffset_ForInternal()) = this;
+    *reinterpret_cast<AFortPickup**>(Parms + Parameters[0]->GetOffset_ForInternal()) = Pickup;
     *reinterpret_cast<AFortPawn**>(Parms + Parameters[1]->GetOffset_ForInternal()) = static_cast<AFortPawn*>(LocationData.PickupTarget);
     *reinterpret_cast<UFortWorldItemDefinition**>(Parms + Parameters[2]->GetOffset_ForInternal()) = ItemDefinition;
     *reinterpret_cast<FVector*>(Parms + Parameters[3]->GetOffset_ForInternal()) = Location;
@@ -1688,7 +1726,7 @@ void AFortPickup::BroadcastOnPickup()
 #endif
 }
 
-void AFortPickup::GivePickupToBot(AFortAthenaAIBotController* Bot)
+static void GivePickupToBot(AFortPickup* Pickup, AFortAthenaAIBotController* Bot)
 {
 #if WITH_SERVER_CODE
     // Epic's player bot (11.00+) keeps its items in its controller's Inventory (its IFortInventoryOwnerInterface's
@@ -1708,7 +1746,7 @@ void AFortPickup::GivePickupToBot(AFortAthenaAIBotController* Bot)
     UFortWeaponItemDefinition* NewWeapon = nullptr;
     UFortWorldItem* NewWeaponItem = nullptr;
     FString Described;
-    for (FFortItemEntry* Entry : GetPickupEntries(this))
+    for (FFortItemEntry* Entry : GetPickupEntries(Pickup))
     {
         TArray<UFortWorldItem*> NewItems;
         const int32_t Given = Inventory->AddWorldItemCopy(nullptr, *Entry, Entry->Count, -1, &NewItems);
@@ -1717,9 +1755,9 @@ void AFortPickup::GivePickupToBot(AFortAthenaAIBotController* Bot)
             EntryStruct->InitializeStruct(DropEntry);
             EntryStruct->CopyScriptStruct(DropEntry, Entry);
             DropEntry->Count = Entry->Count - Given;
-            if (AFortPickup* Pickup = CreatePickup(GetWorld(), *DropEntry, &Location))
+            if (AFortPickup* Dropped = AFortPickup::CreatePickup(Pickup->GetWorld(), *DropEntry, &Location))
             {
-                Pickup->TossPickup(Location, BotPawn, 0);
+                Dropped->TossPickup(Location, BotPawn, 0);
             }
             EntryStruct->DestroyStruct(DropEntry);
         }
@@ -1750,13 +1788,13 @@ void AFortPickup::GivePickupToBot(AFortAthenaAIBotController* Bot)
     if (Logged < 8)
     {
         ++Logged;
-        UE_LOG(LogFortPickup, Log, TEXT("Phoebe: %s picks up %s (%s)%s"), *Bot->GetName(), *Described, *GetName(),
+        UE_LOG(LogFortPickup, Log, TEXT("Phoebe: %s picks up %s (%s)%s"), *Bot->GetName(), *Described, *Pickup->GetName(),
             Equipped ? *FString::Printf(TEXT(", and takes %s in hand"), *reinterpret_cast<UObject*>(NewWeapon)->GetName()) : TEXT(""));
     }
 #endif
 }
 
-void AFortPickup::GivePickupToAI(AFortAIPawn* AIPawn, IFortInventoryOwnerInterface* InventoryOwner)
+static void GivePickupToAI(AFortPickup* Pickup, AFortAIPawn* AIPawn, IFortInventoryOwnerInterface* InventoryOwner)
 {
 #if WITH_SERVER_CODE
     AFortInventory* Inventory = Natives::IFortInventoryOwnerInterface_GetWorldInventoryIndex >= 0 ? InventoryOwner->GetWorldInventory() : nullptr;
@@ -1776,17 +1814,17 @@ void AFortPickup::GivePickupToAI(AFortAIPawn* AIPawn, IFortInventoryOwnerInterfa
         EntryStruct->InitializeStruct(DropEntry);
         EntryStruct->CopyScriptStruct(DropEntry, &Entry);
         DropEntry->Count = Count;
-        if (AFortPickup* Pickup = CreatePickup(GetWorld(), *DropEntry, &Location))
+        if (AFortPickup* Dropped = AFortPickup::CreatePickup(Pickup->GetWorld(), *DropEntry, &Location))
         {
-            Pickup->SetOptionalMissionGuid(OptionalMissionGuid);
-            Pickup->TossPickup(Location, AIPawn, 0);
+            Dropped->SetOptionalMissionGuid(Pickup->OptionalMissionGuid);
+            Dropped->TossPickup(Location, AIPawn, 0);
         }
         EntryStruct->DestroyStruct(DropEntry);
     };
 
     UFortWeaponItemDefinition* WeaponDefinition = nullptr;
     UFortWorldItem* WeaponItem = nullptr;
-    for (FFortItemEntry* Entry : GetPickupEntries(this))
+    for (FFortItemEntry* Entry : GetPickupEntries(Pickup))
     {
         TArray<UFortWorldItem*> NewItems;
         const int32_t Given = Inventory->AddWorldItemCopy(nullptr, *Entry, Entry->Count, -1, &NewItems);
@@ -1871,7 +1909,7 @@ float AFortPickup::GetCollisionRadius()
     return Radius;
 }
 
-float AFortPickup::GetRandomFlyTime()
+float AFortPickup::CalculateItemFlyTime()
 {
     UFortGameData* GameData = UFortAssetManager::Get().GetGameData();
     UCurveVector* SplineCurve = GameData ? GameData->GetPickupSplineCurve() : nullptr;

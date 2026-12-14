@@ -58,7 +58,7 @@ void AFortCharacterVehicle_Ostrich::OnPickupCapsuleBeginOverlap(UPrimitiveCompon
     }
     UE_LOG(LogFortVehicle, Log, TEXT("OnPickupCapsuleBeginOverlap: %s picks up %d %s for its driver %s"), *GetName(), static_cast<int32_t>(Entry.Count), *ItemDefinition->GetName(),
         *Driver->GetName());
-    Pickup->SetPickupTarget(this, AFortPickup::GetRandomFlyTime(), FVector(0.0f, 0.0f, 1.0f), true);
+    Pickup->SetPickupTarget(this, AFortPickup::CalculateItemFlyTime(), FVector(0.0f, 0.0f, 1.0f), true);
 #endif
 }
 

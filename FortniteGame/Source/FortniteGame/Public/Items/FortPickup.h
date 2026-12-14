@@ -144,11 +144,13 @@ public:
     DefineUStructProperty(FFortItemEntry, PrimaryPickupItemEntry)
     DefineUStructArrayProperty(FFortItemEntry, MultiItemPickupEntries)
     DefineUStructProperty(FFortPickupLocationData, PickupLocationData)
+    static bool HasPickupLocationData() { return Member_PickupLocationData.IsAvailable(); }
     DefineUProperty(FGuid, OptionalMissionGuid)
     DefineUProperty(int32_t, OptionalOwnerID)
     DefineUProperty(AFortPawn*, PawnWhoDroppedPickup)
     DefineUProperty(UProjectileMovementComponent*, MovementComponent)
     DefineBitfieldUProperty(bPickedUp)
+    static bool HasPickedUp() { return Member_bPickedUp.IsAvailable(); }
     // From 1.7.2 (Battle Royale): replicated so clients play the toss from a container.
     DefineUProperty(bool, bTossedFromContainer)
     // From 3.0: replicated, so clients show the pickup at a random rotation (K2_SpawnPickupInWorld's bRandomRotation).
@@ -180,6 +182,7 @@ public:
     // (Minigame_Spawner_Component) binds it to each pickup it spawns: the ammo for a weapon (GiveAdditionalAmmo) and
     // the room to spawn the next item (SpawnedPickups) come from it.
     DefineUProperty(FMulticastScriptDelegate, OnPickup)
+    static bool HasOnPickup() { return Member_OnPickup.IsAvailable(); }
     // From 4.1: EFortPickupSourceTypeFlag bits, where the pickup came from (CreateFromData ors its data's in). A uint32
     // up to 9.41; 10.00 makes it the enum's byte (PickupSourceTypeFlagsByte below).
     DefineUProperty(uint32_t, PickupSourceTypeFlags)
@@ -240,7 +243,8 @@ public:
     // sound for bumps ServerImpactSoundFlash.
     void OnServerBounceCallback(const FHitResult& Hit, const FVector& ImpactVelocity);
 
-    static float GetRandomFlyTime();
+    // 21.40's name (its signature isn't in the exports): a pickup's fly time to a pawn, from the game data's PickupSplineCurve.
+    static float CalculateItemFlyTime();
     // Core's: the half height of a spawned pickup's collision (its root capsule), where it rests over a floor.
     static float GetCollisionHalfHeight();
     // Core's: the radius of a spawned pickup's collision (its root capsule), how far its middle stays from a wall.
@@ -253,55 +257,22 @@ public:
     // Finder::ResolveClassFunctionMap.
     static void HookNatives();
 
+    // 21.40's name: the resting pickup of the same stack within reach with room for this one, or null. Except is left
+    // out (a pickup that is being picked up).
+    AFortPickup* FindExistingPickupNear(const AFortPickup* Except);
+
 private:
     void GivePickupToPlayer(AFortPlayerController* PlayerController);
-    bool AskCanInteract(AFortPlayerPawn* RequestingPawn, AFortPlayerController* RequestingController, AFortPlayerPawn* InteractingPawn);
-    void GivePickupToAI(AFortAIPawn* AIPawn, IFortInventoryOwnerInterface* InventoryOwner);
-    // To one of Epic's player bots (11.00+), through its controller's Inventory and SlotItems.
-    void GivePickupToBot(AFortAthenaAIBotController* Bot);
     // The give's call of the pickup's virtual once its items went to InventoryOwner. AFortPickup's is empty; 9.00+
     // AFortGameModePickup_Wax adds its AmountOfTokens to the owner's tokens there, AFortPickupBackpack shows "Backpack
     // Retrieved!". Nothing where Finder::ResolvePickupGiveLive didn't prove the slot.
     void OnPickupGivenTo(IFortInventoryOwnerInterface* InventoryOwner);
-    // OnPickup's broadcast, as SetPickupTarget broadcasts OnPickupAttempted: this pickup, the pawn it flew to, its item
-    // and where it was going (PickupLocationData's PickupTarget and LootFinalPosition).
-    void BroadcastOnPickup();
-    // Binds what the server's toss calls on Core's tosses: OnServerStopCallback before 4.0 (4.0 on, the build's
-    // PostInitializeComponents binds it) and OnServerBounceCallback.
-    void BindServerMovementCallbacks();
-    // Merges the pickup, its toss complete, into the nearest pickup of the same stack with room for it
-    // (FindExistingPickupNear): it flies in over CombineFlyTime (StartCombine), then the target takes what fits.
-    void CombinePickups(const AFortPickup* Except = nullptr);
-    // 21.40's name: the resting pickup of the same stack within reach with room for this one, or null. Except is left
-    // out (a pickup that is being picked up).
-    AFortPickup* FindExistingPickupNear(const AFortPickup* Except);
-    void StartCombine(AFortPickup* Target);
-    // Takes the pickup's combine off the combines in flight: Serial's (the timer's own call) or, with 0, whichever it has,
-    // clearing its timer. It no longer hears its target's OnPickupAttempted. Returns the target (null when it is gone)
-    // and in bOutFound whether there was one.
-    AFortPickup* TakeCombine(bool& bOutFound, uint64_t Serial);
-    // CombineFlyTime is up (the timer StartCombine sets, Serial): the target takes what fits, or the pickup goes back.
-    void EndCombine(uint64_t Serial);
-    void FinishCombine(AFortPickup* Target);
-    // Ends a combine that didn't take the whole pickup: it goes back to where it lay when the combine started, at rest,
-    // and tries again (CombinePickups), leaving Except out.
-    void CancelCombine(const AFortPickup* Except = nullptr);
     // The combine target's OnPickupAttempted: a pawn picks the target up, so this pickup goes back at once.
     void HandleCombineTargetPickupAttempted(AFortPickup* AttemptedPickup);
-    // Where Core can't hear a toss end (no OnServerStopCallback of the build's or its own), the tossed pickups it watches.
-    static void WatchTossedPickups();
 
     DECLARE_FUNCTION(execOnServerStopCallback);
     DECLARE_FUNCTION(execOnServerBounceCallback);
     DECLARE_FUNCTION(execHandleCombineTargetPickupAttempted);
-
-    // The UFunction OnProjectileStop calls (the build's from 4.0, Core's before), and the build's OnServerStopCallback slot.
-    static inline UFunction* OnServerStopCallbackFunction = nullptr;
-    static inline int32_t OnServerStopCallbackIndex = -1;
-    // Before 4.0: Core binds its OnServerStopCallback to its tosses' OnProjectileStop.
-    static inline bool bBindServerStopCallback = false;
-    static inline UFunction* OnServerBounceCallbackFunction = nullptr;
-    static inline UFunction* HandleCombineTargetPickupAttemptedFunction = nullptr;
 
     static void GivePickupToHK(AFortPickup* This, IFortInventoryOwnerInterface* InventoryOwner, bool bDestroyPickup);
 };

@@ -86,6 +86,13 @@ static AController* ControllerOf(AFortPlayerStateAthena* PlayerState)
     return PlayerState ? Cast<AController>(reinterpret_cast<UObject*>(reinterpret_cast<AActor*>(PlayerState)->GetOwner())) : nullptr;
 }
 
+// The base's OnGamePhaseChanged (AFortAthenaMutator_GameModeBase's slot), which the restored override calls first.
+static void (*OnGamePhaseChangedSuper)(AFortAthenaMutator_Cobalt* This, uint8_t NewPhase) = nullptr;
+
+static void EliminateLosers(AFortAthenaMutator_Cobalt* Mutator, const TArray<uint8_t>& Losers);
+static void FinishCobalt(AFortAthenaMutator_Cobalt* Mutator, uint8_t WinningTeam);
+static void DestroyStormShields(AFortAthenaMutator_Cobalt* Mutator);
+
 bool AAthenaCobaltStormShield::IsAvailable()
 {
     // CachedShrinkLocation is the 0x10 between CachedMutator and ShrinkTimerHandle (12.21 +0x4C8, +0x4E0).
@@ -160,12 +167,13 @@ TArray<AFortPlayerStateAthena*> AFortAthenaMutator_Cobalt::GetPlayerStatesForTea
     return States;
 }
 
-TArray<uint8_t> AFortAthenaMutator_Cobalt::GetAdvancingTeams() const
+// Core's: the teams still in the bracket that have a player state, in team order.
+static TArray<uint8_t> GetAdvancingTeams(const AFortAthenaMutator_Cobalt* Mutator)
 {
     TArray<uint8_t> Teams;
-    AGameStateBase* GameState = GetWorld() ? GetWorld()->GetGameState() : nullptr;
+    AGameStateBase* GameState = Mutator->GetWorld() ? Mutator->GetWorld()->GetGameState() : nullptr;
     const uint8_t FirstTeam = EFortTeam::GetHumanPvP_Team1();
-    const TArray<uint8_t>& Losers = TeamLosers;
+    const TArray<uint8_t>& Losers = Mutator->TeamLosers;
     for (APlayerState* State : GameState ? static_cast<TArray<APlayerState*>&>(GameState->PlayerArray) : TArray<APlayerState*>())
     {
         AFortPlayerStateAthena* AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(State));
@@ -188,7 +196,7 @@ void AFortAthenaMutator_Cobalt::OnGamePhaseChanged(uint8_t NewPhase)
     {
         return;
     }
-    TArray<uint8_t> Teams = GetAdvancingTeams();
+    TArray<uint8_t> Teams = GetAdvancingTeams(this);
     if (Teams.Num() == 0)
     {
         UE_LOG(LogFortCobalt, Warning, TEXT("Knockout: no team has a player as the safe zones begin, the bracket doesn't start"));
@@ -257,7 +265,7 @@ void AFortAthenaMutator_Cobalt::OnGamePhaseChanged(uint8_t NewPhase)
         {
             if (AFortAthenaMutator_Cobalt* Mutator = reinterpret_cast<AFortAthenaMutator_Cobalt*>(WeakThis.Get()))
             {
-                Mutator->EliminateLosers(LeftOut);
+                EliminateLosers(Mutator, LeftOut);
             }
         }));
     }
@@ -273,7 +281,7 @@ void AFortAthenaMutator_Cobalt::SetupStormShieldsForNextRound_Bracket()
     {
         return;
     }
-    TArray<uint8_t> Teams = GetAdvancingTeams();
+    TArray<uint8_t> Teams = GetAdvancingTeams(this);
     // Core's: the pairs are drawn at random (21.40's bUseStrictBracketStructure keeps the bracket's tree, which 12.21 has no
     // trace of).
     for (int32_t Index = Teams.Num() - 1; Index > 0; --Index)
@@ -455,7 +463,7 @@ void AFortAthenaMutator_Cobalt::SetupStormShieldsForNextRound_Bracket()
         {
             if (!bFirstRound)
             {
-                Mutator->DestroyStormShields();
+                DestroyStormShields(Mutator);
                 Mutator->TeleportPlayersToStormShields();
             }
             Mutator->bTeleportComplete = true;
@@ -573,7 +581,8 @@ void AFortAthenaMutator_Cobalt::BeginRoundTimer()
 #endif
 }
 
-uint8_t AFortAthenaMutator_Cobalt::DecideFightWinner(const FCobaltCombatStormShieldDataEntry& Entry) const
+// Core's: the round's winner of a fight (TeamScores, then TieBreakerTeam, then TotalDamageDealt).
+static uint8_t DecideFightWinner(const AFortAthenaMutator_Cobalt* Mutator, const FCobaltCombatStormShieldDataEntry& Entry)
 {
     const TArray<uint8_t>& Teams = Entry.Teams;
     if (Teams.Num() == 1)
@@ -581,8 +590,8 @@ uint8_t AFortAthenaMutator_Cobalt::DecideFightWinner(const FCobaltCombatStormShi
         return Teams[0];
     }
     // A team with nobody left in the match loses its fight.
-    const bool bFirstPresent = GetPlayerStatesForTeam(Teams[0]).Num() > 0;
-    const bool bSecondPresent = GetPlayerStatesForTeam(Teams[1]).Num() > 0;
+    const bool bFirstPresent = Mutator->GetPlayerStatesForTeam(Teams[0]).Num() > 0;
+    const bool bSecondPresent = Mutator->GetPlayerStatesForTeam(Teams[1]).Num() > 0;
     if (bFirstPresent != bSecondPresent)
     {
         return bFirstPresent ? Teams[0] : Teams[1];
@@ -627,7 +636,7 @@ void AFortAthenaMutator_Cobalt::OnRoundTimerComplete()
         {
             continue;
         }
-        const uint8_t Winner = DecideFightWinner(Entry);
+        const uint8_t Winner = DecideFightWinner(this, Entry);
         Winners.AddUnique(Winner);
         for (uint8_t Team : static_cast<TArray<uint8_t>&>(Entry.Teams))
         {
@@ -661,11 +670,11 @@ void AFortAthenaMutator_Cobalt::OnRoundTimerComplete()
         {
             return;
         }
-        Mutator->EliminateLosers(Losers);
+        EliminateLosers(Mutator, Losers);
         const TArray<uint8_t>& RoundWinners = Mutator->TeamWinners;
         if (Mutator->bIsCobaltFinished)
         {
-            Mutator->FinishCobalt(RoundWinners.Num() > 0 ? RoundWinners[0] : 0);
+            FinishCobalt(Mutator, RoundWinners.Num() > 0 ? RoundWinners[0] : 0);
             return;
         }
         UWorld* MutatorWorld = Mutator->GetWorld();
@@ -680,12 +689,12 @@ void AFortAthenaMutator_Cobalt::OnRoundTimerComplete()
                     return;
                 }
                 // A team that left during the round can leave one team: it has won the bracket.
-                const TArray<uint8_t> Left = Next->GetAdvancingTeams();
+                const TArray<uint8_t> Left = GetAdvancingTeams(Next);
                 if (Left.Num() <= 1)
                 {
                     Next->bIsCobaltFinished = true;
                     Next->ForceNetUpdate();
-                    Next->FinishCobalt(Left.Num() == 1 ? Left[0] : 0);
+                    FinishCobalt(Next, Left.Num() == 1 ? Left[0] : 0);
                     return;
                 }
                 Next->IncrementActiveRound();
@@ -696,7 +705,8 @@ void AFortAthenaMutator_Cobalt::OnRoundTimerComplete()
 #endif
 }
 
-void AFortAthenaMutator_Cobalt::EliminateLosers(const TArray<uint8_t>& Losers)
+// Core's: the losers are out (their pawns die, the intact respawn answer refuses them), then the next round or the end.
+static void EliminateLosers(AFortAthenaMutator_Cobalt* Mutator, const TArray<uint8_t>& Losers)
 {
 #if WITH_SERVER_CODE
     // Core's: a losing team's players die; the mutator's intact respawn answer (slot 0x108) refuses a team in TeamLosers,
@@ -704,7 +714,7 @@ void AFortAthenaMutator_Cobalt::EliminateLosers(const TArray<uint8_t>& Losers)
     int32_t Eliminated = 0;
     for (uint8_t Team : Losers)
     {
-        for (AFortPlayerStateAthena* State : GetPlayerStatesForTeam(Team))
+        for (AFortPlayerStateAthena* State : Mutator->GetPlayerStatesForTeam(Team))
         {
             AController* Controller = ControllerOf(State);
             AFortPawn* Pawn = Controller ? Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Controller->Pawn))) : nullptr;
@@ -719,10 +729,10 @@ void AFortAthenaMutator_Cobalt::EliminateLosers(const TArray<uint8_t>& Losers)
 #endif
 }
 
-void AFortAthenaMutator_Cobalt::FinishCobalt(uint8_t WinningTeam)
+static void FinishCobalt(AFortAthenaMutator_Cobalt* Mutator, uint8_t WinningTeam)
 {
 #if WITH_SERVER_CODE
-    AFortGameModeAthena* GameMode = AFortGameModeAthena::GetCurrent(this);
+    AFortGameModeAthena* GameMode = AFortGameModeAthena::GetCurrent(Mutator);
     if (!GameMode || !Natives::AFortGameModeAthena_StartEndGamePhase)
     {
         UE_LOG(LogFortCobalt, Warning, TEXT("Knockout: team %d wins the bracket, but StartEndGamePhase isn't found: the match doesn't end"), static_cast<int32_t>(WinningTeam));
@@ -731,7 +741,7 @@ void AFortAthenaMutator_Cobalt::FinishCobalt(uint8_t WinningTeam)
     // The winning team takes place 1; the first of its players is the game's winner, the others hear of the team's win.
     AFortPlayerControllerAthena* Winner = nullptr;
     TArray<AFortPlayerControllerAthena*> Teammates;
-    for (AFortPlayerStateAthena* State : GetPlayerStatesForTeam(WinningTeam))
+    for (AFortPlayerStateAthena* State : Mutator->GetPlayerStatesForTeam(WinningTeam))
     {
         State->Place = 1;
         reinterpret_cast<AActor*>(State)->ForceNetUpdate();
@@ -754,15 +764,16 @@ void AFortAthenaMutator_Cobalt::FinishCobalt(uint8_t WinningTeam)
 #endif
 }
 
-void AFortAthenaMutator_Cobalt::DestroyStormShields()
+// Core's: removes the earlier rounds' shields (not ActiveRound's), as the next round's teleport starts.
+static void DestroyStormShields(AFortAthenaMutator_Cobalt* Mutator)
 {
 #if WITH_SERVER_CODE
-    TStructArray<FCobaltCombatStormShieldDataEntry>& Entries = static_cast<FCobaltCombatStormShieldArray&>(CombatStormShieldArray).Entries;
+    TStructArray<FCobaltCombatStormShieldDataEntry>& Entries = static_cast<FCobaltCombatStormShieldArray&>(Mutator->CombatStormShieldArray).Entries;
     for (int32_t Index = 0; Index < Entries.Num(); ++Index)
     {
         FCobaltCombatStormShieldDataEntry& Entry = Entries[Index];
         AActor* Shield = Entry.StormShieldActor;
-        if (Shield && !Shield->IsPendingKill() && static_cast<int8_t>(Entry.RoundIndex) != ActiveRound)
+        if (Shield && !Shield->IsPendingKill() && static_cast<int8_t>(Entry.RoundIndex) != Mutator->ActiveRound)
         {
             reinterpret_cast<AAthenaCobaltStormShield*>(Shield)->SetCobaltStormShieldActive(false);
             Reflection::FParams Params(AFortMissionStormShield::StaticFunction_DestroyStormShield(), true);
@@ -776,12 +787,12 @@ void AFortAthenaMutator_Cobalt::IncrementActiveRound()
 {
     // Core's: a team that left skips the bracket ahead, so the round of the last two teams stays GetFinalRoundIndex().
     // OnGamePhaseChanged caps the bracket's teams, so this never goes below 0 (the clients read the round unsigned).
-    const int32_t Aligned = GetFinalRoundIndex() - RoundsToDecide(GetAdvancingTeams().Num()) + 1;
+    const int32_t Aligned = GetFinalRoundIndex() - RoundsToDecide(GetAdvancingTeams(this).Num()) + 1;
     ActiveRound = static_cast<int8_t>(FMath::Max(ActiveRound + 1, Aligned));
     ForceNetUpdate();
 }
 
-void AFortAthenaMutator_Cobalt::OnGamePhaseChangedHK(AFortAthenaMutator_Cobalt* This, uint8_t NewPhase)
+static void OnGamePhaseChangedHK(AFortAthenaMutator_Cobalt* This, uint8_t NewPhase)
 {
     if (OnGamePhaseChangedSuper)
     {

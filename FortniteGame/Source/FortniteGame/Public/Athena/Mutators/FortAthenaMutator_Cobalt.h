@@ -130,18 +130,4 @@ public:
     TArray<AFortPlayerStateAthena*> GetPlayerStatesForTeam(uint8_t Team) const;
 
     static void HookVTables();
-
-private:
-    // Core's: the teams still in the bracket that have a player state, in team order.
-    TArray<uint8_t> GetAdvancingTeams() const;
-    // Core's: the round's winner of a fight (TeamScores, then TieBreakerTeam, then TotalDamageDealt).
-    uint8_t DecideFightWinner(const FCobaltCombatStormShieldDataEntry& Entry) const;
-    // Core's: the losers are out (their pawns die, the intact respawn answer refuses them), then the next round or the end.
-    void EliminateLosers(const TArray<uint8_t>& Losers);
-    void FinishCobalt(uint8_t WinningTeam);
-    // Core's: removes the earlier rounds' shields (not ActiveRound's), as the next round's teleport starts.
-    void DestroyStormShields();
-
-    static void OnGamePhaseChangedHK(AFortAthenaMutator_Cobalt* This, uint8_t NewPhase);
-    static inline void (*OnGamePhaseChangedSuper)(AFortAthenaMutator_Cobalt* This, uint8_t NewPhase) = nullptr;
 };

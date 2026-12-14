@@ -29,6 +29,13 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFortBuilding)
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortCaptureArea, Log, All);
 
+// Core's helpers for the device, defined below.
+static int32_t CaptureTrackedItemsFromPlayer(UFortPickupInstigatorRegistryComponent* Registry, const UFortWorldItemDefinition* ItemDefinition, AFortPlayerController* PlayerController, int32_t MaxItems);
+static void ForgetDestroyedControllers(ABuildingProp_CaptureArea* CaptureArea);
+static bool RemovePlayerInsideArea(ABuildingProp_CaptureArea* CaptureArea, AFortPlayerController* PlayerController);
+static void NotifyTeamsInfoChanged(ABuildingProp_CaptureArea* CaptureArea);
+static void BindRegisteredPawnDied(ABuildingProp_CaptureArea* CaptureArea, AFortPlayerController* PlayerController, bool bBind);
+
 // 11.00 (CL-9603448) strips the item half of the device. The execs are intact and read the parameters (the item list by
 // reference, AddedScore through the frame's MostRecentPropertyAddress), then call bodies the build folded to nothing:
 // execCaptureItemsFromPickup 0x7FF6FA36DDE0 calls 0x7FF6F9A0F960 ("mov dword ptr [r9], 0; xor eax, eax; ret"),
@@ -106,8 +113,9 @@ int32_t ABuildingProp_CaptureArea::CaptureItemsFromPlayer(bool bRemoveOnFound, c
 #endif
 }
 
-// Core's: what CaptureItemsFromPickup does for a pickup, for the player's items of one definition.
-int32_t ABuildingProp_CaptureArea::CaptureTrackedItemsFromPlayer(UFortPickupInstigatorRegistryComponent* Registry, const UFortWorldItemDefinition* ItemDefinition, AFortPlayerController* PlayerController, int32_t MaxItems)
+// Core's: what CaptureItemsFromPickup does for a pickup, for the player's items of one definition. The score the devices
+// of the player's tracked items add.
+static int32_t CaptureTrackedItemsFromPlayer(UFortPickupInstigatorRegistryComponent* Registry, const UFortWorldItemDefinition* ItemDefinition, AFortPlayerController* PlayerController, int32_t MaxItems)
 {
     int32_t AddedScore = 0;
 #if WITH_SERVER_CODE
@@ -169,7 +177,7 @@ void ABuildingProp_CaptureArea::RemoveItemsFromPlayer(const TArray<UFortWorldIte
 void ABuildingProp_CaptureArea::BindToControllerInventoryChangedEvent(AFortPlayerController* PlayerController)
 {
 #if WITH_SERVER_CODE
-    ForgetDestroyedControllers();
+    ForgetDestroyedControllers(this);
     FInventoryChangedHandlesMap& Handles = GetInventoryChangedHandlesMap();
     AFortPlayerController::FInventoryChangedEvent* const InventoryChangedEvent = PlayerController ? PlayerController->GetWorldInventoryChangedEvent() : nullptr;
     if (!InventoryChangedEvent || Handles.Contains(PlayerController))
@@ -228,9 +236,9 @@ void ABuildingProp_CaptureArea::OnOverlappedPlayerInventoryValidated(AFortPlayer
 
 // A controller destroyed inside the area (a player who leaves the game) takes its delegate with it, but the Blueprint
 // doesn't unbind it: the pawn has no controller any more when its overlap ends.
-void ABuildingProp_CaptureArea::ForgetDestroyedControllers()
+static void ForgetDestroyedControllers(ABuildingProp_CaptureArea* CaptureArea)
 {
-    FInventoryChangedHandlesMap& Handles = GetInventoryChangedHandlesMap();
+    ABuildingProp_CaptureArea::FInventoryChangedHandlesMap& Handles = CaptureArea->GetInventoryChangedHandlesMap();
     TArray<TPair<AFortPlayerController*, FCaptureHandle>> Live;
     for (const TPair<AFortPlayerController*, FCaptureHandle>& Pair : Handles)
     {
@@ -328,22 +336,22 @@ DEFINE_FUNCTION(ABuildingProp_CaptureArea::execUnbindAllControllersToInventoryCh
     P_NATIVE_END;
 }
 
-int32_t ABuildingProp_CaptureArea::CaptureItemsFromPickupCall(ABuildingProp_CaptureArea* This, const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPickup* Pickup, int32_t& AddedScore)
+static int32_t CaptureItemsFromPickupCall(ABuildingProp_CaptureArea* This, const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPickup* Pickup, int32_t& AddedScore)
 {
     return This->CaptureItemsFromPickup(ItemsToCapture, Pickup, AddedScore);
 }
 
-int32_t ABuildingProp_CaptureArea::CaptureItemsFromPlayerCall(ABuildingProp_CaptureArea* This, bool bRemoveOnFound, const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPlayerController* PlayerController, int32_t& AddedScore)
+static int32_t CaptureItemsFromPlayerCall(ABuildingProp_CaptureArea* This, bool bRemoveOnFound, const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPlayerController* PlayerController, int32_t& AddedScore)
 {
     return This->CaptureItemsFromPlayer(bRemoveOnFound, ItemsToCapture, PlayerController, -1, AddedScore);
 }
 
-int32_t ABuildingProp_CaptureArea::CaptureItemsFromPlayerAmountCall(ABuildingProp_CaptureArea* This, bool bRemoveOnFound, const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPlayerController* PlayerController, int32_t AmountToRemove, int32_t& AddedScore)
+static int32_t CaptureItemsFromPlayerAmountCall(ABuildingProp_CaptureArea* This, bool bRemoveOnFound, const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPlayerController* PlayerController, int32_t AmountToRemove, int32_t& AddedScore)
 {
     return This->CaptureItemsFromPlayer(bRemoveOnFound, ItemsToCapture, PlayerController, AmountToRemove, AddedScore);
 }
 
-void ABuildingProp_CaptureArea::RemoveItemsFromPlayerCall(ABuildingProp_CaptureArea* This, const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPlayerController* PlayerController)
+static void RemoveItemsFromPlayerCall(ABuildingProp_CaptureArea* This, const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPlayerController* PlayerController)
 {
     This->RemoveItemsFromPlayer(ItemsToCapture, PlayerController);
 }
@@ -372,18 +380,18 @@ static void RedirectStrippedBody(UFunction* Function, bool (*Stripped)(uintptr_t
 }
 #endif
 
-void ABuildingProp_CaptureArea::HookInventoryChangedNatives()
+static void HookInventoryChangedNatives()
 {
 #if WITH_SERVER_CODE
-    UFunction* const Bind = FindStaticFunction_BindToControllerInventoryChangedEvent();
-    UFunction* const Unbind = FindStaticFunction_UnbindToControllerInventoryChangedEvent();
-    UFunction* const UnbindAll = FindStaticFunction_UnbindAllControllersToInventoryChangedEvent();
+    UFunction* const Bind = ABuildingProp_CaptureArea::FindStaticFunction_BindToControllerInventoryChangedEvent();
+    UFunction* const Unbind = ABuildingProp_CaptureArea::FindStaticFunction_UnbindToControllerInventoryChangedEvent();
+    UFunction* const UnbindAll = ABuildingProp_CaptureArea::FindStaticFunction_UnbindAllControllersToInventoryChangedEvent();
     // Not in 10.31 (the event is newer than the device's item capture).
     if (!Bind)
     {
         return;
     }
-    if (!Unbind || !UnbindAll || !FindStaticFunction_OnOverlappedPlayerInventoryValidated() || !Member_InventoryChangedHandlesMap.IsAvailable() || !UFortMinigameItemListComponent::StaticClass())
+    if (!Unbind || !UnbindAll || !ABuildingProp_CaptureArea::FindStaticFunction_OnOverlappedPlayerInventoryValidated() || !ABuildingProp_CaptureArea::HasInventoryChangedHandlesMap() || !UFortMinigameItemListComponent::StaticClass())
     {
         UE_LOG(LogFortBuilding, Error, TEXT("Finder: ABuildingProp_CaptureArea's inventory changed event isn't reflected as expected, not restored"));
         return;
@@ -398,17 +406,18 @@ void ABuildingProp_CaptureArea::HookInventoryChangedNatives()
     {
         return;
     }
-    Bind->SetNativeFunc(&execBindToControllerInventoryChangedEvent);
-    Unbind->SetNativeFunc(&execUnbindToControllerInventoryChangedEvent);
-    UnbindAll->SetNativeFunc(&execUnbindAllControllersToInventoryChangedEvent);
+    Bind->SetNativeFunc(&ABuildingProp_CaptureArea::execBindToControllerInventoryChangedEvent);
+    Unbind->SetNativeFunc(&ABuildingProp_CaptureArea::execUnbindToControllerInventoryChangedEvent);
+    UnbindAll->SetNativeFunc(&ABuildingProp_CaptureArea::execUnbindAllControllersToInventoryChangedEvent);
     UE_LOG(LogFortBuilding, Log, TEXT("Hook ABuildingProp_CaptureArea::BindToControllerInventoryChangedEvent, UnbindToControllerInventoryChangedEvent and UnbindAllControllersToInventoryChangedEvent: native"));
 #endif
 }
 
-bool ABuildingProp_CaptureArea::RemovePlayerInsideArea(AFortPlayerController* PlayerController)
+// Takes the player, and whoever is gone, out of their team's list; true when one was in it.
+static bool RemovePlayerInsideArea(ABuildingProp_CaptureArea* CaptureArea, AFortPlayerController* PlayerController)
 {
     bool bRemoved = false;
-    TArray<FCaptureAreaTeamInfo>& TeamsInfo = CaptureAreaTeamsInfo;
+    TArray<FCaptureAreaTeamInfo>& TeamsInfo = CaptureArea->CaptureAreaTeamsInfo;
     for (int32_t TeamIndex = TeamsInfo.Num() - 1; TeamIndex >= 0; --TeamIndex)
     {
         TArray<AFortPlayerController*>& Players = TeamsInfo[TeamIndex].Players;
@@ -429,9 +438,9 @@ bool ABuildingProp_CaptureArea::RemovePlayerInsideArea(AFortPlayerController* Pl
     return bRemoved;
 }
 
-void ABuildingProp_CaptureArea::NotifyTeamsInfoChanged()
+static void NotifyTeamsInfoChanged(ABuildingProp_CaptureArea* CaptureArea)
 {
-    UObject* const Object = reinterpret_cast<UObject*>(this);
+    UObject* const Object = reinterpret_cast<UObject*>(CaptureArea);
     if (UFunction* const Function = Object->FindFunction(FName(L"OnTeamsInfoChanged", FNAME_Find)))
     {
         Object->ProcessEvent(Function, nullptr);
@@ -446,7 +455,7 @@ void ABuildingProp_CaptureArea::RegisterPlayerInsideArea(AFortPlayerController* 
         return;
     }
     // Once, and under the team they have now.
-    RemovePlayerInsideArea(PlayerInside);
+    RemovePlayerInsideArea(this, PlayerInside);
     // The team the Blueprint compares with (GetActorTeam).
     const uint8_t Team = UFortKismetLibrary::GetActorTeam(PlayerInside);
     TArray<FCaptureAreaTeamInfo>& TeamsInfo = CaptureAreaTeamsInfo;
@@ -461,9 +470,9 @@ void ABuildingProp_CaptureArea::RegisterPlayerInsideArea(AFortPlayerController* 
         TeamsInfo[TeamIndex].InsideTeamIndex = Team;
     }
     TeamsInfo[TeamIndex].Players.Add(PlayerInside);
-    BindRegisteredPawnDied(PlayerInside, true);
+    BindRegisteredPawnDied(this, PlayerInside, true);
     UE_LOG(LogFortBuilding, Log, TEXT("Capture area %s: %s of team %u is in it, %d team(s)"), *GetName(), *PlayerInside->GetName(), Team, TeamsInfo.Num());
-    NotifyTeamsInfoChanged();
+    NotifyTeamsInfoChanged(this);
 #endif
 }
 
@@ -474,17 +483,18 @@ void ABuildingProp_CaptureArea::UnregisterPlayerInsideArea(AFortPlayerController
     {
         return;
     }
-    BindRegisteredPawnDied(OldPlayerInside, false);
-    if (RemovePlayerInsideArea(OldPlayerInside))
+    BindRegisteredPawnDied(this, OldPlayerInside, false);
+    if (RemovePlayerInsideArea(this, OldPlayerInside))
     {
-        NotifyTeamsInfoChanged();
+        NotifyTeamsInfoChanged(this);
     }
 #endif
 }
 
 static UFunction* RegisteredPawnDiedHandler = nullptr;
 
-void ABuildingProp_CaptureArea::BindRegisteredPawnDied(AFortPlayerController* PlayerController, bool bBind)
+// Binds or unbinds the player's pawn's OnDied to OnFortPawnRegisteredInsideAreaDied, on builds that have it.
+static void BindRegisteredPawnDied(ABuildingProp_CaptureArea* CaptureArea, AFortPlayerController* PlayerController, bool bBind)
 {
 #if WITH_SERVER_CODE
     AFortPawn* const Pawn = RegisteredPawnDiedHandler && PlayerController ? Cast<AFortPawn>(reinterpret_cast<UObject*>(PlayerController->GetPawn())) : nullptr;
@@ -494,11 +504,11 @@ void ABuildingProp_CaptureArea::BindRegisteredPawnDied(AFortPlayerController* Pl
     }
     if (bBind)
     {
-        Pawn->OnDied.AddUniqueDynamic(this, RegisteredPawnDiedHandler->GetFName());
+        Pawn->OnDied.AddUniqueDynamic(CaptureArea, RegisteredPawnDiedHandler->GetFName());
     }
     else
     {
-        Pawn->OnDied.RemoveDynamic(this, RegisteredPawnDiedHandler->GetFName());
+        Pawn->OnDied.RemoveDynamic(CaptureArea, RegisteredPawnDiedHandler->GetFName());
     }
 #endif
 }
@@ -517,13 +527,13 @@ void ABuildingProp_CaptureArea::UnregisterAllRegisteredPlayerInsideArea()
         {
             if (Player && !reinterpret_cast<UObject*>(Player)->IsPendingKill())
             {
-                BindRegisteredPawnDied(Player, false);
+                BindRegisteredPawnDied(this, Player, false);
             }
         }
     }
     TeamsInfo.Empty();
     UE_LOG(LogFortBuilding, Log, TEXT("Capture area %s: everyone in it let go"), *GetName());
-    NotifyTeamsInfoChanged();
+    NotifyTeamsInfoChanged(this);
 #endif
 }
 
@@ -591,35 +601,35 @@ DEFINE_FUNCTION(ABuildingProp_CaptureArea::execUnregisterPlayerInsideArea)
     P_NATIVE_END;
 }
 
-void ABuildingProp_CaptureArea::HookTeamsInfoNatives()
+static void HookTeamsInfoNatives()
 {
 #if WITH_SERVER_CODE
-    UFunction* const Register = FindStaticFunction_RegisterPlayerInsideArea();
-    UFunction* const Unregister = Register ? FindStaticFunction_UnregisterPlayerInsideArea() : nullptr;
+    UFunction* const Register = ABuildingProp_CaptureArea::FindStaticFunction_RegisterPlayerInsideArea();
+    UFunction* const Unregister = Register ? ABuildingProp_CaptureArea::FindStaticFunction_UnregisterPlayerInsideArea() : nullptr;
     if (!Unregister || !Finder::ExecRunsStub(Register) || !Finder::ExecRunsStub(Unregister))
     {
         return;
     }
     UScriptStruct* const TeamInfoStruct = FCaptureAreaTeamInfo::StaticStruct();
-    if (!Member_CaptureAreaTeamsInfo.IsAvailable() || !TeamInfoStruct || TeamInfoStruct->GetStructureSize() != sizeof(FCaptureAreaTeamInfo) || (!Natives::FFrame_Step && !Finder::ResolveScriptFrame()))
+    if (!ABuildingProp_CaptureArea::HasCaptureAreaTeamsInfo() || !TeamInfoStruct || TeamInfoStruct->GetStructureSize() != sizeof(FCaptureAreaTeamInfo) || (!Natives::FFrame_Step && !Finder::ResolveScriptFrame()))
     {
         UE_LOG(LogFortBuilding, Error, TEXT("Finder: ABuildingProp_CaptureArea's CaptureAreaTeamsInfo isn't reflected as expected, no Capture Area can be taken"));
         return;
     }
-    Register->SetNativeFunc(&execRegisterPlayerInsideArea);
-    Unregister->SetNativeFunc(&execUnregisterPlayerInsideArea);
+    Register->SetNativeFunc(&ABuildingProp_CaptureArea::execRegisterPlayerInsideArea);
+    Unregister->SetNativeFunc(&ABuildingProp_CaptureArea::execUnregisterPlayerInsideArea);
     UE_LOG(LogFortBuilding, Log, TEXT("Hook ABuildingProp_CaptureArea::RegisterPlayerInsideArea and UnregisterPlayerInsideArea: native"));
     // 12.30 on (above): only where the build has them, Register and Unregister being Core's.
-    UFunction* const UnregisterAll = FindStaticFunction_UnregisterAllRegisteredPlayerInsideArea();
+    UFunction* const UnregisterAll = ABuildingProp_CaptureArea::FindStaticFunction_UnregisterAllRegisteredPlayerInsideArea();
     if (UnregisterAll && Finder::ExecRunsStub(UnregisterAll))
     {
-        UnregisterAll->SetNativeFunc(&execUnregisterAllRegisteredPlayerInsideArea);
+        UnregisterAll->SetNativeFunc(&ABuildingProp_CaptureArea::execUnregisterAllRegisteredPlayerInsideArea);
         UE_LOG(LogFortBuilding, Log, TEXT("Hook ABuildingProp_CaptureArea::UnregisterAllRegisteredPlayerInsideArea: native"));
     }
-    UFunction* const PawnDied = FindStaticFunction_OnFortPawnRegisteredInsideAreaDied();
+    UFunction* const PawnDied = ABuildingProp_CaptureArea::FindStaticFunction_OnFortPawnRegisteredInsideAreaDied();
     if (PawnDied && PawnDied->NumParms == 8)
     {
-        PawnDied->SetNativeFunc(&execOnFortPawnRegisteredInsideAreaDied);
+        PawnDied->SetNativeFunc(&ABuildingProp_CaptureArea::execOnFortPawnRegisteredInsideAreaDied);
         RegisteredPawnDiedHandler = PawnDied;
         UE_LOG(LogFortBuilding, Log, TEXT("Hook ABuildingProp_CaptureArea::OnFortPawnRegisteredInsideAreaDied: native, bound to a registered player's pawn's OnDied"));
     }

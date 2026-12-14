@@ -10,7 +10,6 @@
 class AFortPickup;
 class AFortPlayerController;
 class UFortItem;
-class UFortPickupInstigatorRegistryComponent;
 class UFortWorldItemDefinition;
 
 struct FCaptureHandle
@@ -89,28 +88,20 @@ public:
 
     static void HookCallSites();
 
-private:
+    static bool HasCaptureAreaTeamsInfo() { return Member_CaptureAreaTeamsInfo.IsAvailable(); }
+
     // A TMap can't be copied, so it has no DefineUProperty accessors.
     using FInventoryChangedHandlesMap = TMap<AFortPlayerController*, FCaptureHandle>;
-    static inline Reflection::FMemberInfo Member_InventoryChangedHandlesMap{ &StaticReflectionOwner, TEXT("InventoryChangedHandlesMap"), sizeof(FInventoryChangedHandlesMap), Reflection::EMemberKind::Value };
-    FInventoryChangedHandlesMap& GetInventoryChangedHandlesMap() const { return Reflection::AccessMember<FInventoryChangedHandlesMap>(this, Member_InventoryChangedHandlesMap); }
 
-    // The score the devices of the player's tracked items add.
-    int32_t CaptureTrackedItemsFromPlayer(UFortPickupInstigatorRegistryComponent* Registry, const UFortWorldItemDefinition* ItemDefinition, AFortPlayerController* PlayerController, int32_t MaxItems);
+private:
+    static inline Reflection::FMemberInfo Member_InventoryChangedHandlesMap{ &StaticReflectionOwner, TEXT("InventoryChangedHandlesMap"), sizeof(FInventoryChangedHandlesMap), Reflection::EMemberKind::Value };
+
+public:
+    FInventoryChangedHandlesMap& GetInventoryChangedHandlesMap() const { return Reflection::AccessMember<FInventoryChangedHandlesMap>(this, Member_InventoryChangedHandlesMap); }
+    static bool HasInventoryChangedHandlesMap() { return Member_InventoryChangedHandlesMap.IsAvailable(); }
+
+private:
     // Core's names: no build has Epic's handler.
     void OnControllerInventoryChanged(const TArray<const UFortItem*>& AddedItems, const TArray<const UFortItem*>& RemovedItems, const TArray<const UFortItem*>& ChangedItems, AFortPlayerController* PlayerController);
     void ValidateOverlappedPlayerInventory(TWeakObjectPtr<AFortPlayerController> WeakPlayerController);
-    void ForgetDestroyedControllers();
-    static void HookInventoryChangedNatives();
-    // Takes the player, and whoever is gone, out of their team's list; true when one was in it.
-    bool RemovePlayerInsideArea(AFortPlayerController* PlayerController);
-    void NotifyTeamsInfoChanged();
-    // Binds or unbinds the player's pawn's OnDied to OnFortPawnRegisteredInsideAreaDied, on builds that have it.
-    void BindRegisteredPawnDied(AFortPlayerController* PlayerController, bool bBind);
-    static void HookTeamsInfoNatives();
-
-    static int32_t CaptureItemsFromPickupCall(ABuildingProp_CaptureArea* This, const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPickup* Pickup, int32_t& AddedScore);
-    static int32_t CaptureItemsFromPlayerCall(ABuildingProp_CaptureArea* This, bool bRemoveOnFound, const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPlayerController* PlayerController, int32_t& AddedScore);
-    static int32_t CaptureItemsFromPlayerAmountCall(ABuildingProp_CaptureArea* This, bool bRemoveOnFound, const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPlayerController* PlayerController, int32_t AmountToRemove, int32_t& AddedScore);
-    static void RemoveItemsFromPlayerCall(ABuildingProp_CaptureArea* This, const TArray<UFortWorldItemDefinition*>& ItemsToCapture, AFortPlayerController* PlayerController);
 };

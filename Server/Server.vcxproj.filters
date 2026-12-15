@@ -613,6 +613,7 @@
       <Filter>FortniteGame\Source\FortniteGame\Public\Online</Filter>
     </ClInclude>
     <ClInclude Include="Boot.h" />
+    <ClInclude Include="Diag1157.h" />
     <ClInclude Include="..\Core\Public\BackendRequest.h">
       <Filter>Core\Public</Filter>
     </ClInclude>
@@ -2263,6 +2264,7 @@
       <Filter>FortniteGame\Source\FortniteGame\Private\Online</Filter>
     </ClCompile>
     <ClCompile Include="Boot.cpp" />
+    <ClCompile Include="Diag1157.cpp" />
     <ClCompile Include="dllmain.cpp" />
     <ClCompile Include="..\Core\Private\BackendRequest.cpp">
       <Filter>Core\Private</Filter>

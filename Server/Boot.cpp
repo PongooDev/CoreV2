@@ -3,6 +3,7 @@
 #include "Configuration.h"
 #include "CrashLog.h"
 #include "Diagnostics.h"
+#include "Diag1157.h"
 #include "Finder.h"
 #include "HAL/ThreadHeartBeat.h"
 #include "GameMapsSettings.h"
@@ -758,6 +759,8 @@ static void InstallHooks()
             UFortControllerComponent_Aircraft::HookVTables();
             AFortPlayerPawnAthena::HookNatives();
             AFortPlayerPawnAthena::HookVTables();
+            // Temporary diagnostic for #1157, remove once the cause is found (owner OK 2026-12-15).
+            Diag1157::Install();
             AFortAthenaExitCraftSpawner::HookNatives();
             ABuildingFoundation::HookNatives();
             ABGAConsumableSpawner::HookNatives();

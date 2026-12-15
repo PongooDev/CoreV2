@@ -19933,7 +19933,7 @@ int32_t Finder::VehicleHandleSeatChangeSlot(void** InterfaceVTable, int32_t Exit
             }
         }
     }
-    int32_t Found = -1;
+    TArray<int32_t> Candidates;
     for (int32_t Index = ExitSlot + 1; Index < ExitSlot + 0x40; ++Index)
     {
         const uintptr_t Entry = VTableEntry(InterfaceVTable, Index);
@@ -19946,17 +19946,32 @@ int32_t Finder::VehicleHandleSeatChangeSlot(void** InterfaceVTable, int32_t Exit
         {
             bCallsHelper = bCallsHelper || Helpers.Contains(Target);
         }
-        if (!bCallsHelper)
+        if (bCallsHelper)
         {
-            continue;
+            Candidates.Add(Index);
         }
-        if (Found >= 0)
+    }
+    // 12.50 (CL-13137020) AFortAthenaVehicle's slot 59 (0x18EBE20, a seat's transform) shares a helper too; HandleSeatChange
+    // (slot 53, 0x1F58CA0) is the one starting with its pawn's null check (test rdx, rdx).
+    if (Candidates.Num() > 1)
+    {
+        TArray<int32_t> TestsPawn;
+        for (const int32_t Index : Candidates)
         {
-            Log::Error(L"Finder: IFortVehicleInterface::HandleSeatChange is ambiguous ({} and {})", Found, Index);
+            const uint8_t* const Entry = reinterpret_cast<const uint8_t*>(VTableEntry(InterfaceVTable, Index));
+            if (Entry[0] == 0x48 && Entry[1] == 0x85 && Entry[2] == 0xD2)
+            {
+                TestsPawn.Add(Index);
+            }
+        }
+        if (TestsPawn.Num() != 1)
+        {
+            Log::Error(L"Finder: IFortVehicleInterface::HandleSeatChange is ambiguous ({} and {})", Candidates[0], Candidates[1]);
             return -1;
         }
-        Found = Index;
+        Candidates = TestsPawn;
     }
+    const int32_t Found = Candidates.Num() == 1 ? Candidates[0] : -1;
     if (Found >= 0)
     {
         Log::Info(L"Finder: IFortVehicleInterface::HandleSeatChange is slot {}", Found);

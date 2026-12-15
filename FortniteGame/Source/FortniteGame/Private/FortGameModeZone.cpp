@@ -8,6 +8,7 @@
 #include "Athena/CoreGalileoMeshRoot.h"
 #include "Athena/CoreSnowMeshRoot.h"
 #include "Athena/FortGameModeAthena.h"
+#include "Athena/Mutators/FortAthenaMutator_ExternalEmote.h"
 #include "Athena/Mutators/FortAthenaMutator_PerkSystemMutator.h"
 #include "Athena/FortPoiManager.h"
 #include "Athena/FortPoiVolume.h"
@@ -804,10 +805,12 @@ APlayerController* AFortGameModeZone::Login(UPlayer* NewPlayer, ENetRole InRemot
         Athena->NotifyMatchEntered(FortPlayerController, UniqueId.ToString());
     }
     // AFortGameModeAthena::InitNewPlayer's mutator loop (ShouldInitNewPlayer, HandleInitNewPlayer) isn't in the client
-    // build; Spy Games' perk mutator makes the joined player's perk component there (12.00+).
+    // build; Spy Games' perk mutator makes the joined player's perk component there (12.00+), and an event's emote mutator
+    // its emote component (12.41).
     if (FortPlayerController && Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(this)))
     {
         AFortAthenaMutator_PerkSystemMutator::HandleInitNewPlayerForAll(FortPlayerController);
+        AFortAthenaMutator_ExternalEmote::HandleInitNewPlayerForAll(FortPlayerController);
     }
 
     AFortPlayerStateOutpost* OutpostPlayerState = Cast<AFortPlayerStateOutpost>(reinterpret_cast<UObject*>(PlayerState));

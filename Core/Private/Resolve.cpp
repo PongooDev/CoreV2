@@ -15548,9 +15548,13 @@ bool Finder::ResolveOnPostEarnedKillLive(ptrdiff_t MutatorGenericInt0Offset, ptr
         const uintptr_t VTable = *reinterpret_cast<const uintptr_t*>(Default + InterfaceOffset);
         return VTable % 8 == 0 && VTable >= ImageBase && VTable + 0x30 <= ImageEnd && IsInText(*reinterpret_cast<const uintptr_t*>(VTable + 0x28));
     };
-    const bool bTakesController = InterfaceOffset > 0 && InterfaceOffset == static_cast<int32_t>(PlayerControllerSize);
-    const bool bPawn = !bTakesController && HasInterfaceThere(L"/Script/FortniteGame.FortPlayerPawnAthena");
-    const bool bPlayerState = !bTakesController && HasInterfaceThere(L"/Script/FortniteGame.FortPlayerStateAthena");
+    const bool bAtControllerSize = InterfaceOffset > 0 && InterfaceOffset == static_cast<int32_t>(PlayerControllerSize);
+    const bool bPawn = !bAtControllerSize && HasInterfaceThere(L"/Script/FortniteGame.FortPlayerPawnAthena");
+    const bool bPlayerState = !bAtControllerSize && HasInterfaceThere(L"/Script/FortniteGame.FortPlayerStateAthena");
+    // 12.50 (CL-13137020 0x1AF78D0, "lea rcx, [rsi+580h]") still takes the controller, but AFortPlayerController's team
+    // interface is 0x18 past APlayerController's members (0x568) there.
+    const bool bTakesController = bAtControllerSize || (!bPawn && !bPlayerState && InterfaceOffset > static_cast<int32_t>(PlayerControllerSize)
+        && HasInterfaceThere(L"/Script/FortniteGame.FortPlayerControllerAthena"));
     // The team's CurrentTeamScore: the override's one inc dword ptr [reg+disp32] (FF /0, mod 10, no SIB), or (12.21)
     // UpdateTeamScore's one add dword ptr [reg+disp32], r32 (01 /r, mod 10, no SIB) of the score it is given.
     int32_t ScoreOffset = -1;

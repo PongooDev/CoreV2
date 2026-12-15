@@ -47,6 +47,7 @@
 #include "GameFramework/Character.h"
 #include "Log.h"
 #include "Misc/Char.h"
+#include "Misc/CString.h"
 #include "Logging/LogMacros.h"
 #include "Natives.h"
 #include "Online/FortMcpProfileCampaign.h"
@@ -3918,6 +3919,24 @@ void AFortPlayerController::RunServerCheat(const FString& Msg)
     if (UFortCheatManager* RunnerCheatManager = Cast<UFortCheatManager>(static_cast<UObject*>(Runner->CheatManager)))
     {
         RunnerCheatManager->CreateChildCheatManagers();
+    }
+    // "giveathenaxp <XpAmount>" (#1155): 12.21+ has the exec on the player's Athena quest manager, not on the controller,
+    // its cheat manager or its pawn (21.40 moved it to UFortCheatManager::Quests_GiveAthenaXp). Best guess at Epic's 12.x
+    // route: the controller passes the command to its quest manager; Core does it here, where the build's own forwarding
+    // (if it has any) isn't known.
+    if (Name.Equals(TEXT("giveathenaxp"), ESearchCase::IgnoreCase) && UFortQuestManager::HasGiveAthenaXp())
+    {
+        UFortRegisteredPlayerInfo* const RunnerInfo = Runner->MyPlayerInfo;
+        if (UFortQuestManager* const QuestManager = RunnerInfo ? RunnerInfo->GetAthenaQuestManager() : nullptr)
+        {
+            QuestManager->GiveAthenaXp(NameEnd == INDEX_NONE ? 0.0f : FCString::Atof(*Line.Mid(NameEnd)));
+        }
+        else
+        {
+            ClientMessage(FString(L"giveathenaxp needs the player's Battle Royale quest manager"));
+        }
+        UFortCheatManager::ReplyTo = PreviousReplyTo;
+        return;
     }
     UFortCheatManager::CheatMoveSpeed = MoveSpeed;
     FString Result = Runner->ConsoleCommand(Command, false);

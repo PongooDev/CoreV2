@@ -124,6 +124,7 @@
 #include "Items/FortSchematicItem.h"
 #include "Items/FortQuickBars.h"
 #include "Pawns/FortAIPawn.h"
+#include "Pawns/FortMovementComp_GroundSpline.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "Quests/FortQuestManager.h"
 #include "Player/FortControllerComponent_Ghost.h"
@@ -695,6 +696,8 @@ static void InstallHooks()
         AFortPlayerPawn::HookGroupEmoteNative();
         AFortPlayerPawn::HookForceOpenParachuteNative();
         AFortPawn::HookEmoteNatives();
+        // 12.40: Ride the Lightning's escort and spotter vehicles' stripped speed setter.
+        UFortMovementComp_GroundSpline::HookNatives();
         UNetDriver::AddPreReplicationCallback(&AFortPawn::RemoveDestroyedWeaponsFromLists);
         ACharacter::HookCheatMovement();
         ACharacter::OnCheatMovement = &UFortCheatManager::OnCheatMovement;

@@ -11469,12 +11469,24 @@ bool Finder::ResolveCheckWinConditionOnPlayerRemovalLive()
     Search(Remove, End);
     // 11.00 (CL-9603448) moves the loop into RemoveFromAlivePlayers' last call (0x12D3D70: "call qword ptr [rax+700h];
     // lea rcx, [...]; cmp al, 2", then CheckWinConditionLastManStanding).
-    const std::vector<std::pair<uintptr_t, uintptr_t>> RemoveCalls = Matches == 0 ? Finder::DirectCalls(Remove, End) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    // 12.50 (CL-13137020) asks the mutators another question in RemoveFromAlivePlayers itself (slot 0x106, [rax+830h] at
+    // 0x1931D47) while the win check stays in its last call (0x190B780, [rax+750h], slot 0xEA, right before DadBro's
+    // ShouldDefer override at 0xEB), so a single answer there wins over the one in RemoveFromAlivePlayers.
+    const std::vector<std::pair<uintptr_t, uintptr_t>> RemoveCalls = Matches <= 1 ? Finder::DirectCalls(Remove, End) : std::vector<std::pair<uintptr_t, uintptr_t>>();
     const uintptr_t WinCheck = RemoveCalls.empty() ? 0 : RemoveCalls.back().second;
     const uintptr_t WinCheckEnd = WinCheck && Finder::FunctionStart(WinCheck) == WinCheck ? Finder::FunctionEnd(WinCheck) : 0;
     if (WinCheckEnd > WinCheck && WinCheckEnd - WinCheck <= 0x200)
     {
+        const int32_t RemoveFound = Found;
+        const int32_t RemoveMatches = Matches;
+        Found = -1;
+        Matches = 0;
         Search(WinCheck, WinCheckEnd);
+        if (RemoveMatches == 1 && Matches != 1)
+        {
+            Found = RemoveFound;
+            Matches = RemoveMatches;
+        }
     }
     if (Matches != 1)
     {

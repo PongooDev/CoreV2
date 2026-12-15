@@ -13,8 +13,13 @@ class UMcpProfile : public UObject
     DefineUnrealClass(UMcpProfile, McpProfileSys)
 
 public:
-    // The revision of the profile the client holds: -1 until a query's answer has filled it.
+    // The revision of the profile the client holds: -1 until a query's answer has filled it (a server's starts at 0).
     DefineUProperty(int64_t, ProfileRevision)
+
+    // Full queries still in flight: QueryProfile counts one up, OnQueryProfileComplete (12.41 0x7FF7BE5F5290) down. A
+    // server's fresh profile already has ProfileRevision 0 before its first answer, so readers wait while this is above 0
+    // (12.41 CacheRoundStartInfo 0x7FF7BF03A740). Reflected on 12.41; reads 0 where a build doesn't reflect it.
+    DefineOptionalUProperty(int32_t, FullProfileQueryQueued)
 
     // The delegate HandleProfileUpdate (7.00 0x955BE0) broadcasts once an update (a query's whole profile or a command's
     // changes) has changed the profile's items: 21.40's ItemsUpdatedDelegate. 7.00's takes one 8-byte argument (the

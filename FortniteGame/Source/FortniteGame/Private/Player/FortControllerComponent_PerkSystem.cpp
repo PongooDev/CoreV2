@@ -194,7 +194,7 @@ FGameplayTag UFortControllerComponent_PerkSystem::GetAndCacheFactionTag()
     return Tag;
 }
 
-// The controller's athena profile; bOutReady when its whole answer is in (UMcpProfile::ProfileRevision from -1), what
+// The controller's athena profile; bOutReady when its whole answer is in (no full query in flight), what
 // 12.21's client half waits for before it reads the faction items. AFortPlayerController::AthenaProfile is reflected on
 // 12.21-12.41 (12.40/12.41 +0x1AC8) and is what Epic reads (12.41 CacheRoundStartInfo 0x7FF7BF03A740, GetAndCacheFactionTag
 // 0x7FF7BF042CB0). AFortPlayerController::ReinitializeAllMcpProfiles (12.41 0x7FF7BF873810, virtual) sets
@@ -210,7 +210,9 @@ static UMcpProfile* AthenaProfileOf(AFortPlayerControllerAthena* Controller, boo
         Object = PlayerInfo->AthenaProfile;
     }
     UMcpProfile* const Profile = Object && UMcpProfile::StaticClass() && Object->IsA(UMcpProfile::StaticClass()) ? static_cast<UMcpProfile*>(Object) : nullptr;
-    bOutReady = Profile && Profile->ProfileRevision >= 0;
+    // As 12.41's 0x7FF7BF03A740: no full query still in flight (#1145: the round started 0.6 s before the answer came, at
+    // ProfileRevision 0, so the faction items weren't there yet).
+    bOutReady = Profile && Profile->ProfileRevision >= 0 && Profile->FullProfileQueryQueued <= 0;
     return Profile;
 }
 

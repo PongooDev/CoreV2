@@ -71,10 +71,17 @@ namespace
 // FortPlayerStartCreative_01 at 6276, 2466), which on Apollo_Terrain is the middle of the island. Battle Royale servers
 // keep taking Creative parties, as they did before Creative servers ran here (Core-Backend sends a playlist's tickets
 // to a server serving it first); a server started on that map takes only Creative.
+// Party Royale (12.50 CL-13137020): Playlist_Papaya (and its 32/64-player variants) names no map, only
+// PlayspacePluginsToLoad PapayaHub, whose playspace and logic expect the Papaya island; on Apollo_Terrain it would be a
+// Battle Royale match. Started on Apollo_Papaya the build picks its own Playspace_GameMode_C and streams the
+// PapayaGameplay overlays, so other servers exclude it.
 static constexpr FPlaylistMap PlaylistMaps[] =
 {
     { L"Playlist_Crucible_Solo", L"/Game/Athena/Maps/Crucible/Athena_Crucible", true },
     { L"Playlist_PlaygroundV2", L"/Game/Creative/Maps/Creative_NoApollo_Terrain", false },
+    { L"Playlist_Papaya", L"/Game/Athena/Apollo/Maps/Special/Papaya/Apollo_Papaya", true },
+    { L"Playlist_PapayaSmall", L"/Game/Athena/Apollo/Maps/Special/Papaya/Apollo_Papaya", true },
+    { L"Playlist_PapayaBig", L"/Game/Athena/Apollo/Maps/Special/Papaya/Apollo_Papaya", true },
 };
 
 void AFortGameMode::SetPlaylistsToServe()
@@ -93,6 +100,9 @@ void AFortGameMode::SetPlaylistsToServe()
         {
             return;
         }
+        // FParse::Value reads the first switch of a name only, so each list goes in one switch.
+        FString Serves;
+        FString Excludes;
         for (const FPlaylistMap& Entry : PlaylistMaps)
         {
             const bool bOnItsMap = MapPackage.Len() > 0 && _wcsicmp(*MapPackage, Entry.MapPackage) == 0;
@@ -100,8 +110,20 @@ void AFortGameMode::SetPlaylistsToServe()
             {
                 continue;
             }
-            const FString Switch = FString::Printf(L"%s=%s", bOnItsMap ? L"ServesPlaylists" : L"ExcludesPlaylists", Entry.PlaylistName);
-            FCommandLine::AddSwitch(*Switch);
+            FString& List = bOnItsMap ? Serves : Excludes;
+            if (List.Len() > 0)
+            {
+                List += L",";
+            }
+            List += Entry.PlaylistName;
+        }
+        if (Serves.Len() > 0)
+        {
+            FCommandLine::AddSwitch(*FString::Printf(L"ServesPlaylists=%s", *Serves));
+        }
+        if (Excludes.Len() > 0)
+        {
+            FCommandLine::AddSwitch(*FString::Printf(L"ExcludesPlaylists=%s", *Excludes));
         }
         return;
     }

@@ -13174,7 +13174,13 @@ bool Finder::ResolveReplicatedTargetDataLive()
                 && !(Byte(Site) == 0x48 && (ModRm & 0x07) == 5);
             if (bMemberLea)
             {
-                const uintptr_t Num = OutNumOffset ? FindInstruction(Site + 7, std::min(Site + 0x60, End), { 0x83, 0x78, -1, 0x00 }) : 0;
+                // cmp dword ptr [reg+disp8], 0 (83 /7, mod 01): rax before; 12.50 (CL-13137020 0x7267E3) keeps the cache in rdi,
+                // "mov rdi, [rsp+40h]; cmp dword ptr [rdi+28h], 0".
+                uintptr_t Num = OutNumOffset ? FindInstruction(Site + 7, std::min(Site + 0x60, End), { 0x83, 0x78, -1, 0x00 }) : 0;
+                for (uintptr_t At = Site + 7; OutNumOffset && !Num && At + 4 <= std::min(Site + 0x60, End); ++At)
+                {
+                    Num = Byte(At) == 0x83 && (Byte(At + 1) & 0xF8) == 0x78 && (Byte(At + 1) & 0x07) != 4 && Byte(At + 3) == 0x00 ? At : 0;
+                }
                 if (Num)
                 {
                     *OutNumOffset = Byte(Num + 2);

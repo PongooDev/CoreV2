@@ -59,13 +59,17 @@ public:
     DefineUProperty(bool, bWasDormant)
 };
 
+// 0x10 up to 12.30; 12.40 (CL-12837456) appends bSpawnedActorIsForPreview (0x18), so NewlyPlacedActors is walked with the
+// build's size (#1150: a 0x10 stride gave the replicated array's second pair from past its allocation).
 struct FOriginalAndSpawnedPair
 {
-    AActor* OriginalActor = nullptr;
-    AActor* SpawnedActor = nullptr;
-};
+    DefineUnrealStruct(FOriginalAndSpawnedPair, FortniteGame)
 
-static_assert(sizeof(FOriginalAndSpawnedPair) == 0x10);
+public:
+    DefineUProperty(AActor*, OriginalActor)
+    DefineUProperty(AActor*, SpawnedActor)
+    DefineOptionalUProperty(bool, bSpawnedActorIsForPreview)
+};
 
 struct FFlashCountedActorInfo
 {
@@ -187,7 +191,7 @@ public:
     DefineUProperty(bool, bIsScalingInsteadOfRotating)
     DefineUProperty(FQuat, TargetRotationOffset)
     DefineUProperty(FQuat, RotationOffset)
-    DefineUProperty(TArray<FOriginalAndSpawnedPair>, NewlyPlacedActors)
+    DefineUStructArrayProperty(FOriginalAndSpawnedPair, NewlyPlacedActors)
     DefineUStructProperty(FFlashCountedActorInfo, CutActors)
     DefineUProperty(bool, bShouldDestroyPropsWhenPlacing)
     DefineUProperty(bool, bAllowGravityOnPlace)

@@ -51,6 +51,29 @@ public:
     DefineUProperty(FString, TextLiteral)
 };
 
+// A link's matchmaking (12.50 CL-13137020 FCreativeLoadedLinkData +0xE0, size 0x30): what the client's Matchmaking Portal
+// checks before it queues (UFortControllerComponent_Portal::CanInitiatePortalMatchmkaing, 0x1CCA0B0 -> 0x1F00820: the
+// party no bigger than PlayerCount, or PlayersPerTeam for MmsType respect_parties). The links service sends it as the
+// link's metadata.matchmaking (the client's link reader, 0x1EBA390, converts that object into this struct).
+struct FCreativeIslandMatchmakingSettings
+{
+    DefineUnrealStruct(FCreativeIslandMatchmakingSettings, FortniteGame)
+
+public:
+    DefineUProperty(int32_t, MinimumNumberOfPlayers)
+    DefineUProperty(int32_t, MaximumNumberOfPlayers)
+    DefineUProperty(FString, MmsType)
+    DefineUProperty(int32_t, PlayerCount)
+    DefineUProperty(int32_t, NumberOfTeams)
+    DefineUProperty(int32_t, PlayersPerTeam)
+    DefineUProperty(bool, bAllowJoinInProgress)
+    static bool IsAvailable()
+    {
+        return StaticStruct() && Member_MinimumNumberOfPlayers.IsAvailable() && Member_MaximumNumberOfPlayers.IsAvailable() && Member_MmsType.IsAvailable()
+            && Member_PlayerCount.IsAvailable() && Member_NumberOfTeams.IsAvailable() && Member_PlayersPerTeam.IsAvailable() && Member_bAllowJoinInProgress.IsAvailable();
+    }
+};
+
 // The published island a volume holds (from 7.10; 21.40's FCreativeLoadedLinkData): its code (Mnemonic) and, from
 // 8.00, the rest of its link. The game's mnemonic load fills it from the links service's answer and empties it for an
 // island with no link (8.20 0x11EF4D0, LoadedLinkData at +0x280).
@@ -78,6 +101,8 @@ public:
     DefineUProperty(FString, IslandType)
     DefineUProperty(FString, QuestContextTag)
     DefineUProperty(FString, AccountId)
+    // 12.10+ (the Matchmaking Portal's).
+    DefineUStructProperty(FCreativeIslandMatchmakingSettings, MatchmakingSettings)
     // The rest of the link as 11.01's SetLoadedLinkData fills it.
     static bool HasCreator()
     {

@@ -528,6 +528,8 @@ static void InstallHooks()
     // thread's first frame (below) it came after the first map's, which kept Athena_Terrain's meshes irrelevant.
     // 10.40+'s The Combine (#883): the course's item spawners spawn their pickups from their BeginPlay.
     // 11.40+'s quest pickups (the XP coins) bind their server half in their BeginPlay (Quests/QuestInteractableComponent.h).
+    // 12.10+ map-placed portals (12.50's Party Royale bus, BP_Papaya_MatchmakingBus, CoreV2 #1161) ask for their link
+    // (ServerSetLinkCode) as they begin play.
     if (Configuration::Get().IsBattleRoyale())
     {
         UWorld::OnBeforeBeginPlay = [](UWorld*)
@@ -536,6 +538,12 @@ static void InstallHooks()
             UFortKismetLibrary::HookSpawnPickupNatives();
             AFortAthenaVehicleSpawner::HookVTables();
             UQuestInteractableComponent::HookVTables();
+            // 12.10+ Creative: the Matchmaking Portal's island code (ServerSetLinkCode, its _Complete and the player's
+            // ServerSetPortalLinkCode, stripped), and its "On With Timeout" lock at the game's start (OnMinigameStarted,
+            // and the BeginPlay and EndPlay that bind it, stripped).
+            UFortPortalComponent::HookNatives();
+            UFortPortalComponent::HookVTables();
+            UFortControllerComponent_Portal::HookVTables();
             AFortGameModeZone::HookCreateAIDirector();
             if (Packed::Changelist() >= 5793395)
             {
@@ -860,12 +868,6 @@ static void InstallHooks()
             ABuildingWall::HookVTables();
             // 10.20+ Creative: the Conditional Button's lock (Unlock, stripped).
             UFortCreativeKeyLockComponent::HookNatives();
-            // 12.10+ Creative: the Matchmaking Portal's island code (ServerSetLinkCode, its _Complete and the player's
-            // ServerSetPortalLinkCode, stripped), and its "On With Timeout" lock at the game's start (OnMinigameStarted, and
-            // the BeginPlay and EndPlay that bind it, stripped).
-            UFortPortalComponent::HookNatives();
-            UFortPortalComponent::HookVTables();
-            UFortControllerComponent_Portal::HookVTables();
             // 10.20+ Creative: the Capture Area's item capture (CaptureItemsFromPickup / FromPlayer, RemoveItemsFromPlayer, stripped) and its
             // watch on the inventories of the players inside (BindToControllerInventoryChangedEvent, stripped).
             ABuildingProp_CaptureArea::HookCallSites();

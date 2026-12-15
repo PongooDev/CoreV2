@@ -890,6 +890,25 @@ bool FCreativeLoadedLinkData::SetFromLink(const FString& LinkJson)
     Link.IslandType = BackendRequest::JsonText(LinkJson, L"islandType");
     Link.QuestContextTag = BackendRequest::JsonText(LinkJson, L"questContextTag");
     Link.AccountId = OriginalAuthor.IsEmpty() ? BackendRequest::JsonText(LinkJson, L"accountId") : OriginalAuthor;
+    // 12.10+: the link's metadata.matchmaking (a published island's has none, which leaves the settings empty). Its
+    // JoinInProgressType and JoinInProgressTeam aren't read: nothing in the portal's checks reads them.
+    if (Member_MatchmakingSettings.IsAvailable() && FCreativeIslandMatchmakingSettings::IsAvailable())
+    {
+        const int32_t MatchmakingKey = LinkJson.Find(L"\"matchmaking\"", ESearchCase::CaseSensitive);
+        const FString Matchmaking = MatchmakingKey >= 0 ? LinkJson.Mid(MatchmakingKey) : FString();
+        const auto Number = [&Matchmaking](const wchar_t* Name)
+        {
+            return Matchmaking.IsEmpty() ? 0 : FCString::Atoi(*BackendRequest::JsonField(Matchmaking, Name));
+        };
+        FCreativeIslandMatchmakingSettings& Settings = Link.MatchmakingSettings;
+        Settings.MinimumNumberOfPlayers = Number(L"minimumNumberOfPlayers");
+        Settings.MaximumNumberOfPlayers = Number(L"maximumNumberOfPlayers");
+        Settings.MmsType = Matchmaking.IsEmpty() ? FString() : BackendRequest::JsonText(Matchmaking, L"mmsType");
+        Settings.PlayerCount = Number(L"playerCount");
+        Settings.NumberOfTeams = Number(L"numberOfTeams");
+        Settings.PlayersPerTeam = Number(L"playersPerTeam");
+        Settings.bAllowJoinInProgress = !Matchmaking.IsEmpty() && BackendRequest::JsonField(Matchmaking, L"bAllowJoinInProgress") == L"true";
+    }
     return true;
 #else
     return false;

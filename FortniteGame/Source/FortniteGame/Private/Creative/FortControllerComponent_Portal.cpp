@@ -40,6 +40,12 @@ void UFortControllerComponent_Portal::ServerSetPortalLinkCode_ImplementationHK(U
 void UFortControllerComponent_Portal::HookVTables()
 {
 #if WITH_SERVER_CODE
+    static bool bHooked = false;
+    if (bHooked)
+    {
+        return;
+    }
+    bHooked = true;
     // 12.21 (CL-12353830): execServerSetPortalLinkCode 0x27391C0 calls _Validate (slot 0x87, returns true) and
     // _Implementation (slot 0x88, the shared empty function) of UFortControllerComponent_Portal's vtable 0x5D10708;
     // 12.10 the same at 0x84/0x85. Only where UFortPortalComponent::HookNatives restored the link lookup it calls.

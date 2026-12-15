@@ -174,22 +174,125 @@ static void HonourTimerResolution()
 // The builds' OpenSSL 1.0.2 crashes on any CPU with SHA extensions (Intel Ice Lake/Alder Lake on, AMD Zen), the first
 // time it hashes: its Win64 sha1_block_data_order_shaext keeps the caller's rsp in rax (the dispatcher's mov rax, rsp)
 // and its loop overwrites rax with the next block's address (lea rax, [rsi+40h]), so the epilogue's
-// movaps xmm6, [rax-48h] faults. 3.5.1 (CL-4000805): dispatcher 0x13C40 takes the SHA path on
-// OPENSSL_ia32cap_P[2] & 0x20000000 (0x4CD51D8), the fault is at 0x14FA3, under md_rand.c's seeding as the engine
-// loads its SSL modules in PreInit (#1137). OPENSSL_cpuid_setup (0x2B35300) reads the OPENSSL_ia32cap environment
-// variable the first time OpenSSL initialises, well after Core's DllMain and before the exe's CRT builds its
-// environment, so setting it here keeps OpenSSL off that path (its ":~" form clears the leaf-7 word, SHA included).
-// Epic's later engines ship an OpenSSL without this bug. A value the user set is left alone.
+// movaps xmm6, [rax-48h] faults whenever that address isn't 16-byte aligned. 3.5.1 (CL-4000805): dispatcher 0x13C40
+// takes the SHA path on OPENSSL_ia32cap_P[2] & 0x20000000 (0x4CD51D8), the fault is at 0x14FA3, under md_rand.c's
+// seeding as the engine loads its SSL modules in PreInit (#1137, #1141). Epic's later engines ship an OpenSSL without
+// this bug, and 12.x's reads no OPENSSL_ia32cap at all.
+//
+// OPENSSL_cpuid_setup (3.5.1 0x2B35300) is a C++ initializer of the exe's CRT (.CRT$XCU, 0x307F740): it reads the
+// variable with the CRT's getenv, which the exe imports from ucrtbase.dll (api-ms-win-crt-environment), and ucrtbase
+// answers from its own copy of the environment. That copy is already built when Core's DllMain runs (3.5.2: ucrtbase's
+// __p__environ was set there), so SetEnvironmentVariableW alone never reached OpenSSL (#1141: the reporter's server
+// logged it set and still crashed). ucrtbase's _putenv_s changes its copy and the process's environment both: with it,
+// a marker value showed up in OPENSSL_ia32cap_P[2] on 3.5.2 (packed) and 1.7.2 (unpacked).
+// ":~0x20000000" leaves the CPUID words as they are and clears the SHA bit of word [2]. A value the user set is kept.
+static constexpr char OpenSslCapabilityVariable[] = "OPENSSL_ia32cap";
+static constexpr char OpenSslWithoutShaExtensions[] = ":~0x20000000";
+static constexpr uint32_t OpenSslShaExtensionsBit = 0x20000000;
+
 static void DisableOpenSslShaExtensions()
 {
-    if (GetEnvironmentVariableW(L"OPENSSL_ia32cap", nullptr, 0) != 0)
+    wchar_t Existing[128] = {};
+    const DWORD ExistingLength = GetEnvironmentVariableW(L"OPENSSL_ia32cap", Existing, 128);
+    if (ExistingLength != 0)
     {
+        Log::Info(L"OpenSSL: OPENSSL_ia32cap is already {} in the environment, left as it is", ExistingLength < 128 ? Existing : L"set");
         return;
     }
-    if (SetEnvironmentVariableW(L"OPENSSL_ia32cap", L":~0x20000000"))
+
+    using FPutEnvS = errno_t (__cdecl*)(const char*, const char*);
+    const HMODULE Ucrt = GetModuleHandleW(L"ucrtbase.dll");
+    const FPutEnvS PutEnvS = Ucrt ? reinterpret_cast<FPutEnvS>(GetProcAddress(Ucrt, "_putenv_s")) : nullptr;
+    if (PutEnvS && PutEnvS(OpenSslCapabilityVariable, OpenSslWithoutShaExtensions) == 0)
     {
-        Log::Info(L"OpenSSL: OPENSSL_ia32cap set to :~0x20000000, so the build's OpenSSL keeps off its SHA extension code");
+        Log::Info(L"OpenSSL: OPENSSL_ia32cap set to :~0x20000000 in ucrtbase's environment, so the build's OpenSSL keeps off its SHA extension code");
     }
+    else if (SetEnvironmentVariableW(L"OPENSSL_ia32cap", L":~0x20000000"))
+    {
+        Log::Info(L"OpenSSL: OPENSSL_ia32cap set to :~0x20000000 in the process environment ({})", Ucrt ? L"ucrtbase's _putenv_s failed" : L"ucrtbase isn't loaded yet");
+    }
+}
+
+// &OPENSSL_ia32cap_P[0] (unsigned int[4]), or null where the build's OpenSSL reads no OPENSSL_ia32cap (12.x). The name is
+// a string in .data on 3.5.1 (0x4987D50), not .rdata, so it is looked up in every data section. OPENSSL_cpuid_setup, the
+// only reader, passes the vector to OPENSSL_ia32_cpuid (lea rcx, OPENSSL_ia32cap_P; 0x2B3539B, 0x7C bytes after its lea
+// of the name) and writes word [2] itself (0x2B353CF, 0x2B35402, 0x2B3540F): the lea target whose +8 it also references
+// is the vector.
+static uint32_t* FindOpenSslCapabilityVector()
+{
+    const uintptr_t Base = Finder::ImageBase();
+    const IMAGE_NT_HEADERS* const Headers = reinterpret_cast<const IMAGE_NT_HEADERS*>(Base + reinterpret_cast<const IMAGE_DOS_HEADER*>(Base)->e_lfanew);
+    const IMAGE_SECTION_HEADER* const Sections = IMAGE_FIRST_SECTION(Headers);
+    for (WORD SectionIndex = 0; SectionIndex < Headers->FileHeader.NumberOfSections; ++SectionIndex)
+    {
+        const IMAGE_SECTION_HEADER& Section = Sections[SectionIndex];
+        if ((Section.Characteristics & IMAGE_SCN_MEM_EXECUTE) || !(Section.Characteristics & IMAGE_SCN_MEM_READ))
+        {
+            continue;
+        }
+        const uint8_t* const Begin = reinterpret_cast<const uint8_t*>(Base + Section.VirtualAddress);
+        const uint8_t* const End = Begin + Section.Misc.VirtualSize;
+        const uint8_t* const Name = reinterpret_cast<const uint8_t*>(OpenSslCapabilityVariable);
+        const uint8_t* const Found = std::search(Begin, End, Name, Name + sizeof(OpenSslCapabilityVariable));
+        if (Found == End)
+        {
+            continue;
+        }
+
+        for (const uintptr_t NameLea : Finder::RipReferencesTo(reinterpret_cast<uintptr_t>(Found)))
+        {
+            constexpr uintptr_t Window = 0x200;
+            const uint8_t* const Code = reinterpret_cast<const uint8_t*>(NameLea);
+            for (uintptr_t Offset = 0; Offset + 7 <= Window; ++Offset)
+            {
+                // lea rcx, [rip+disp32]
+                if (Code[Offset] != 0x48 || Code[Offset + 1] != 0x8D || Code[Offset + 2] != 0x0D)
+                {
+                    continue;
+                }
+                const uintptr_t Vector = NameLea + Offset + 7 + *reinterpret_cast<const int32_t*>(Code + Offset + 3);
+                for (uintptr_t Operand = 1; Operand + 4 <= Window; ++Operand)
+                {
+                    if ((Code[Operand - 1] & 0xC7) == 0x05
+                        && NameLea + Operand + 4 + *reinterpret_cast<const int32_t*>(Code + Operand) == Vector + 8
+                        && Finder::IsReadable(reinterpret_cast<const void*>(Vector), 16))
+                    {
+                        return reinterpret_cast<uint32_t*>(Vector);
+                    }
+                }
+            }
+        }
+    }
+    return nullptr;
+}
+
+// Packed builds (1.9.1 on) only, from Start, as the packer's stub hands over: the exe's CRT initializers, and
+// OPENSSL_cpuid_setup with them, run on the main thread from then on, so OpenSSL may have filled its vector before Core
+// gets here. Where it has, and still has the SHA bit (a user's OPENSSL_ia32cap that leaves it, or an environment Core
+// couldn't change), the bit is cleared in the vector itself: the dispatchers read it on every call. Called again once
+// PreInit is over, to log the value OpenSSL ended with.
+static void ClearOpenSslShaCapability(const wchar_t* When)
+{
+    // Found once: each lookup reads the whole of .text.
+    static uint32_t* const Capabilities = FindOpenSslCapabilityVector();
+    if (!Capabilities)
+    {
+        Log::Info(L"OpenSSL {}: no OPENSSL_ia32cap_P in this build (its OpenSSL reads no OPENSSL_ia32cap)", When);
+        return;
+    }
+    const uintptr_t Offset = reinterpret_cast<uintptr_t>(Capabilities) - Finder::ImageBase();
+    // OPENSSL_cpuid_setup ends by setting bit 10 of word [0] (bts ecx, 0Ah; 3.5.1 0x2B35434), whatever the CPU.
+    if (!(Capabilities[0] & 0x400))
+    {
+        Log::Info(L"OpenSSL {}: OPENSSL_ia32cap_P (+0x{:X}) not filled yet, OpenSSL will read OPENSSL_ia32cap", When, Offset);
+        return;
+    }
+    const uint32_t Before = Capabilities[2];
+    if (Before & OpenSslShaExtensionsBit)
+    {
+        InterlockedAnd(reinterpret_cast<volatile LONG*>(&Capabilities[2]), ~static_cast<LONG>(OpenSslShaExtensionsBit));
+    }
+    Log::Info(L"OpenSSL {}: OPENSSL_ia32cap_P (+0x{:X}) word [2] {:08X} -> {:08X}, SHA extensions off", When, Offset, Before, Capabilities[2]);
 }
 
 static void Start();
@@ -278,6 +381,10 @@ void Boot::Initialize()
 static void Start()
 {
     CrashLog::Install();
+    if (Packed::IsPacked())
+    {
+        ClearOpenSslShaCapability(L"at the stub's handover");
+    }
     FCommandLine::ApproveServerSwitches();
     HonourTimerResolution();
 
@@ -349,6 +456,10 @@ static void InstallHooks()
     // On a packed build this runs once PreInit is over. FApp::ShouldUseThreadingForPerformance only matters to PreInit,
     // and its GIsServer/GIsClient stores have run, so HookAfterPreInit sets the globals themselves.
     const bool bAfterPreInit = Packed::IsPacked();
+    if (bAfterPreInit)
+    {
+        ClearOpenSslShaCapability(L"after PreInit");
+    }
     // The string references were first read as the packer's stub handed over, while its worker threads were still
     // decrypting part of the code; the finders from here on (UFortGameInstance::Init's on 5.40, #385) read them anew.
     if (bAfterPreInit)

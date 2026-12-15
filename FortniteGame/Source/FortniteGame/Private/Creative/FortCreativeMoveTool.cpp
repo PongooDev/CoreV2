@@ -1270,14 +1270,28 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
     StartInteracting(Copies);
     if (!static_cast<UObjectInteractionBehavior*>(ActiveMovementMode))
     {
-        UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s spawned %d actor(s) from the quickbar, but no interaction behaviour takes them"), *NameOf(this), Copies.Num());
-        Placed.Empty();
-        bClientNeedsToWaitForReplication() = false;
+        // No build has Epic's server half of this (12.41's Finished_DuplicateStartInteractingOnServer 0x25BDF30 keeps the
+        // flags and the spawn helper's list, the StartInteracting call after it is compiled out). Best guess at Epic's
+        // flow: the record spawner places the actors in front of the player first and StartInteracting (8.51 0x1873610)
+        // then just returns when DetermineActorMoveMode finds no behaviour, so they stay where they were spawned, saved on
+        // the island (#1152: a propane tank the phone can't hold). Only a building spawned as a preview copy (off the
+        // structural grid) goes, as it isn't a placed piece.
+        int32_t Kept = 0;
         for (AActor* Copy : Copies)
         {
-            Copy->Destroy(true, true);
+            ABuildingSMActor* const Building = Cast<ABuildingSMActor>(static_cast<UObject*>(Copy));
+            if (Building && Building->bIsForPreviewing)
+            {
+                Copy->Destroy(true, true);
+                continue;
+            }
+            ++Kept;
         }
-        return false;
+        UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s spawned %d actor(s) from the quickbar, but no interaction behaviour takes them: %d stay where they were spawned"),
+            *NameOf(this), Copies.Num(), Kept);
+        Placed.Empty();
+        bClientNeedsToWaitForReplication() = false;
+        return Kept > 0;
     }
     const FVector Stands = static_cast<FTransform&>(SelectionToWorld).Translation;
     const FBox& StandsBox = SelectionSpaceActorsBounds;

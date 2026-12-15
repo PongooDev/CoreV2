@@ -97,6 +97,10 @@ static bool bLastEventFlushed = false;
 // brought one to its count (SendComplexCustomStatEvent's QuestActive and QuestCompleted, 7.30 on).
 static bool bLastEventMatchedObjective = false;
 static bool bLastEventCompletedObjective = false;
+// Set while UFortQuestManager::SendComplexCustomStatEvent sends its event, which a Blueprint (or C++) called to name its
+// challenge: the warmup gate in SendStatEventWithTagsHK lets it through as it does Custom events (#1127). The build's own
+// typed ComplexCustom sends (the stripped wrapper's calls) don't set it.
+static bool bSendingComplexCustomStatEvent = false;
 // Set while a timer's flush of the pawn's recorded damage runs (UFortQuestManager::BindDamageDone): the pawn plays on, so
 // its events are saved as the others are.
 static bool bInTimedDamageFlush = false;
@@ -3474,7 +3478,9 @@ void UFortQuestManager::SendComplexCustomStatEvent(UObject* TargetObject, const 
     }
     bLastEventMatchedObjective = false;
     bLastEventCompletedObjective = false;
+    bSendingComplexCustomStatEvent = true;
     SendStatEvent(EFortQuestObjectiveStatEvent::GetComplexCustom(), TargetObject, TargetTags, SourceTags, ContextTags, Count, false);
+    bSendingComplexCustomStatEvent = false;
     // Core's: 7.30's QuestActive and QuestCompleted (the build's native never writes them) are whether the event matched
     // an objective of one of the player's active quests, and whether it brought one to its count.
     QuestActive = bLastEventMatchedObjective;
@@ -3844,7 +3850,13 @@ static void SendStatEventWithTagsHK(UFortQuestManager* This, const void* CustomS
     // and Creative (Athena_CheckCreativeMode) but no game phase, sends hit_player_with_snowball through
     // AthenaQuestFunctionLibrary's Athena_GiveQuestUpdateToPlayers and plays its quest success sound and glow; the
     // 14 Days of Fortnite snowball hit counted on the spawn island in the live game.
-    if (Type != EFortQuestObjectiveStatEvent::GetCustom() && !This->CanMakeQuestProgression())
+    // So are SendComplexCustomStatEvent's (#1127): 9.30's B_Toy_WaterBalloon, on a server hit, checks Creative and
+    // Quest_BR_FDS_HitPlayer_Waterballoon (fds_hitplayer_athena_waterballoon) but no game phase and sends Athena.Quests.FDS.
+    // WaterBalloonHit through it; a 9.30 stream on Epic's servers shows the toy's hit moving that challenge to 1/3 during
+    // "Waiting for players".
+    const bool bBlueprintStatEvent = Type == EFortQuestObjectiveStatEvent::GetCustom()
+        || (bSendingComplexCustomStatEvent && Type == EFortQuestObjectiveStatEvent::GetComplexCustom());
+    if (!bBlueprintStatEvent && !This->CanMakeQuestProgression())
     {
         TraceQuestDamage(This, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count, L"ignored during warmup");
         static FWeakObjectPtr LoggedFor;

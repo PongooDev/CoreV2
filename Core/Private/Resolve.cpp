@@ -4205,42 +4205,54 @@ static void ResolveReplication()
     {
         PausedTest = FindInstruction(ReplicateActor + 0x180, ReplicateActor + 0x300, { 0x0F, 0xBA, -1, 0x08 });
     }
-    for (uintptr_t Compare = PausedTest && (Byte(PausedTest + 2) & 0x38) == 0x20 ? FindInstruction(PausedTest + 4, PausedTest + 0x14, { 0x83, -1, -1, 0x00 }) : 0; Compare && !NumOutRec; Compare = FindInstruction(Compare + 1, PausedTest + 0x14, { 0x83, -1, -1, 0x00 }))
+    const auto NumOutRecAfter = [](const uintptr_t PausedTest) -> ptrdiff_t
     {
-        if ((Byte(Compare + 1) & 0xF8) == 0x78 && (Byte(Compare + 1) & 0x07) != 0x04)
+        ptrdiff_t NumOutRec = 0;
+        for (uintptr_t Compare = PausedTest && (Byte(PausedTest + 2) & 0x38) == 0x20 ? FindInstruction(PausedTest + 4, PausedTest + 0x14, { 0x83, -1, -1, 0x00 }) : 0; Compare && !NumOutRec; Compare = FindInstruction(Compare + 1, PausedTest + 0x14, { 0x83, -1, -1, 0x00 }))
         {
-            NumOutRec = Byte(Compare + 2);
+            if ((Byte(Compare + 1) & 0xF8) == 0x78 && (Byte(Compare + 1) & 0x07) != 0x04)
+            {
+                NumOutRec = Byte(Compare + 2);
+            }
         }
-    }
-    // 5.0 (UE 4.21) compares with a zeroed register, the channel in r12: cmp [r12+4Ch], r15d (45 39 7C 24 4C;
-    // CL-4214610 0x2350970).
-    for (uintptr_t Compare = PausedTest && !NumOutRec && (Byte(PausedTest + 2) & 0x38) == 0x20 ? PausedTest + 4 : 0; Compare && Compare < PausedTest + 0x14 && !NumOutRec; ++Compare)
+        // 5.0 (UE 4.21) compares with a zeroed register, the channel in r12: cmp [r12+4Ch], r15d (45 39 7C 24 4C;
+        // CL-4214610 0x2350970).
+        for (uintptr_t Compare = PausedTest && !NumOutRec && (Byte(PausedTest + 2) & 0x38) == 0x20 ? PausedTest + 4 : 0; Compare && Compare < PausedTest + 0x14 && !NumOutRec; ++Compare)
+        {
+            const uint8_t ModRm = Byte(Compare + 1);
+            if (Byte(Compare) != 0x39 || (Byte(Compare - 1) & 0xF0) != 0x40 || (ModRm & 0xC0) != 0x40)
+            {
+                continue;
+            }
+            const bool bSib = (ModRm & 0x07) == 0x04;
+            if (!bSib || Byte(Compare + 2) == 0x24)
+            {
+                NumOutRec = Byte(Compare + (bSib ? 3 : 2));
+            }
+        }
+        // 6.30 compares the channel in r12 with an immediate 0: cmp dword ptr [r12+54h], 0 (41 83 7C 24 54 00;
+        // CL-4573096 0x262C040).
+        for (uintptr_t Compare = PausedTest && !NumOutRec && (Byte(PausedTest + 2) & 0x38) == 0x20 ? FindInstruction(PausedTest + 4, PausedTest + 0x14, { 0x41, 0x83, 0x7C, 0x24, -1, 0x00 }) : 0; Compare && !NumOutRec; Compare = FindInstruction(Compare + 1, PausedTest + 0x14, { 0x41, 0x83, 0x7C, 0x24, -1, 0x00 }))
+        {
+            NumOutRec = Byte(Compare + 4);
+        }
+        // 7.20 compares with a zeroed register and no REX, right after the test's jump: bt eax, 8; jnb; cmp [rsi+50h], edi
+        // (73 7F 39 7E 50, 0x27D918A).
+        for (uintptr_t Compare = PausedTest && !NumOutRec && (Byte(PausedTest + 2) & 0x38) == 0x20 && Byte(PausedTest + 4) == 0x73 ? PausedTest + 6 : 0; Compare && !NumOutRec; Compare = 0)
+        {
+            if (Byte(Compare) == 0x39 && (Byte(Compare + 1) & 0xC0) == 0x40 && (Byte(Compare + 1) & 0x07) != 0x04)
+            {
+                NumOutRec = Byte(Compare + 2);
+            }
+        }
+        return NumOutRec;
+    };
+    NumOutRec = NumOutRecAfter(PausedTest);
+    // 12.50 (UE 4.25's bIsInDormancyHysteresis takes bit 8) moves bPausedUntilReliableACK to bit 9: bt r10d, 9; jnb;
+    // cmp [rdi+50h], r14d (41 0F BA E2 09 73 71 44 39 77 50, 0x412C2A4). Its bit-8 test there is the hysteresis flag.
+    for (uintptr_t Test = ReplicateActor && !NumOutRec ? FindInstruction(ReplicateActor, ReplicateActor + 0x400, { 0x0F, 0xBA, -1, 0x09 }) : 0; Test && !NumOutRec; Test = FindInstruction(Test + 1, ReplicateActor + 0x400, { 0x0F, 0xBA, -1, 0x09 }))
     {
-        const uint8_t ModRm = Byte(Compare + 1);
-        if (Byte(Compare) != 0x39 || (Byte(Compare - 1) & 0xF0) != 0x40 || (ModRm & 0xC0) != 0x40)
-        {
-            continue;
-        }
-        const bool bSib = (ModRm & 0x07) == 0x04;
-        if (!bSib || Byte(Compare + 2) == 0x24)
-        {
-            NumOutRec = Byte(Compare + (bSib ? 3 : 2));
-        }
-    }
-    // 6.30 compares the channel in r12 with an immediate 0: cmp dword ptr [r12+54h], 0 (41 83 7C 24 54 00;
-    // CL-4573096 0x262C040).
-    for (uintptr_t Compare = PausedTest && !NumOutRec && (Byte(PausedTest + 2) & 0x38) == 0x20 ? FindInstruction(PausedTest + 4, PausedTest + 0x14, { 0x41, 0x83, 0x7C, 0x24, -1, 0x00 }) : 0; Compare && !NumOutRec; Compare = FindInstruction(Compare + 1, PausedTest + 0x14, { 0x41, 0x83, 0x7C, 0x24, -1, 0x00 }))
-    {
-        NumOutRec = Byte(Compare + 4);
-    }
-    // 7.20 compares with a zeroed register and no REX, right after the test's jump: bt eax, 8; jnb; cmp [rsi+50h], edi
-    // (73 7F 39 7E 50, 0x27D918A).
-    for (uintptr_t Compare = PausedTest && !NumOutRec && (Byte(PausedTest + 2) & 0x38) == 0x20 && Byte(PausedTest + 4) == 0x73 ? PausedTest + 6 : 0; Compare && !NumOutRec; Compare = 0)
-    {
-        if (Byte(Compare) == 0x39 && (Byte(Compare + 1) & 0xC0) == 0x40 && (Byte(Compare + 1) & 0x07) != 0x04)
-        {
-            NumOutRec = Byte(Compare + 2);
-        }
+        NumOutRec = NumOutRecAfter(Test);
     }
     RequireOffset(L"UChannel::NumOutRec", Natives::UChannel_NumOutRec, NumOutRec);
 

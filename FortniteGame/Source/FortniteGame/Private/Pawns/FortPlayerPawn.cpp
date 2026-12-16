@@ -336,6 +336,16 @@ bool AFortPlayerPawn::EquipLastWeapon()
     return CallVirtual<bool>(this, Natives::AFortPlayerPawn_EquipLastWeaponIndex, false);
 }
 
+bool AFortPlayerPawn::SetStasisMode(uint8_t NewStasisMode)
+{
+    if (!Natives::AFortPlayerPawn_SetStasisMode)
+    {
+        return false;
+    }
+    Natives::AFortPlayerPawn_SetStasisMode(this, NewStasisMode);
+    return true;
+}
+
 // 7.10 renamed LastEquippedWeaponGUID to LastEquippedWeaponOrGadgetGUID (EquipLastWeapon still reads it).
 ptrdiff_t AFortPlayerPawn::LastEquippedWeaponGUIDOffset()
 {

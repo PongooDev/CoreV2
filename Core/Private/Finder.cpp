@@ -199,6 +199,17 @@ uintptr_t Finder::Unthunk(uintptr_t Address)
     return Address;
 }
 
+uintptr_t Finder::ParameterlessExecTarget(uintptr_t Exec)
+{
+    // mov rax, [rdx+20h]; xor r8d, r8d; test rax, rax; setnz r8b; add r8, rax; mov [rdx+20h], r8; jmp rel32
+    if (!Exec || !BodyIs(Exec, { 0x48, 0x8B, 0x42, 0x20, 0x45, 0x33, 0xC0, 0x48, 0x85, 0xC0, 0x41, 0x0F, 0x95, 0xC0, 0x4C, 0x03, 0xC0, 0x4C, 0x89, 0x42, 0x20, 0xE9 }))
+    {
+        return 0;
+    }
+    const uintptr_t Jump = Exec + 21;
+    return Unthunk(Jump + 5 + *reinterpret_cast<const int32_t*>(Jump + 1));
+}
+
 bool Finder::BodyIs(uintptr_t Function, std::initializer_list<uint8_t> Bytes)
 {
     const bool bInText = Function >= TextBegin() && Function + Bytes.size() <= TextEnd();

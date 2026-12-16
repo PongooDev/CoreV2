@@ -554,6 +554,7 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Pawns\FortPawn.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Pawns\FortPlayerPawn.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Pawns\FortPlayerPetRepState.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Pawns\FortMovementComp_GroundSpline.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortCheatManager.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\ChildCheatManager.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortCheatManagerMissions.h" />
@@ -684,6 +685,7 @@
     <ClCompile Include="..\Engine\Source\Runtime\Engine\Private\Pawn.cpp" />
     <ClCompile Include="..\Engine\Source\Runtime\Engine\Private\PlayerController.cpp" />
     <ClCompile Include="..\Engine\Source\Runtime\Engine\Private\PlayerState.cpp" />
+    <ClCompile Include="..\Engine\Source\Runtime\Engine\Private\GameStateBase.cpp" />
     <ClCompile Include="..\Engine\Source\Runtime\Engine\Private\PrimitiveComponent.cpp" />
     <ClCompile Include="..\Engine\Source\Runtime\Engine\Private\ReplicationDriver.cpp" />
     <ClCompile Include="..\Engine\Source\Runtime\Engine\Private\ShowFlags.cpp" />
@@ -857,6 +859,7 @@
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Pawns\FortPlayerPawn.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Pawns\FortPlayerPawnPickup.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Pawns\FortPlayerPetRepState.cpp" />
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Pawns\FortMovementComp_GroundSpline.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortCheatManager.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortControllerComponent_Aircraft.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortCheatManagerDisguise.cpp" />

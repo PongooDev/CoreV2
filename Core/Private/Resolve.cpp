@@ -4205,42 +4205,54 @@ static void ResolveReplication()
     {
         PausedTest = FindInstruction(ReplicateActor + 0x180, ReplicateActor + 0x300, { 0x0F, 0xBA, -1, 0x08 });
     }
-    for (uintptr_t Compare = PausedTest && (Byte(PausedTest + 2) & 0x38) == 0x20 ? FindInstruction(PausedTest + 4, PausedTest + 0x14, { 0x83, -1, -1, 0x00 }) : 0; Compare && !NumOutRec; Compare = FindInstruction(Compare + 1, PausedTest + 0x14, { 0x83, -1, -1, 0x00 }))
+    const auto NumOutRecAfter = [](const uintptr_t PausedTest) -> ptrdiff_t
     {
-        if ((Byte(Compare + 1) & 0xF8) == 0x78 && (Byte(Compare + 1) & 0x07) != 0x04)
+        ptrdiff_t NumOutRec = 0;
+        for (uintptr_t Compare = PausedTest && (Byte(PausedTest + 2) & 0x38) == 0x20 ? FindInstruction(PausedTest + 4, PausedTest + 0x14, { 0x83, -1, -1, 0x00 }) : 0; Compare && !NumOutRec; Compare = FindInstruction(Compare + 1, PausedTest + 0x14, { 0x83, -1, -1, 0x00 }))
         {
-            NumOutRec = Byte(Compare + 2);
+            if ((Byte(Compare + 1) & 0xF8) == 0x78 && (Byte(Compare + 1) & 0x07) != 0x04)
+            {
+                NumOutRec = Byte(Compare + 2);
+            }
         }
-    }
-    // 5.0 (UE 4.21) compares with a zeroed register, the channel in r12: cmp [r12+4Ch], r15d (45 39 7C 24 4C;
-    // CL-4214610 0x2350970).
-    for (uintptr_t Compare = PausedTest && !NumOutRec && (Byte(PausedTest + 2) & 0x38) == 0x20 ? PausedTest + 4 : 0; Compare && Compare < PausedTest + 0x14 && !NumOutRec; ++Compare)
+        // 5.0 (UE 4.21) compares with a zeroed register, the channel in r12: cmp [r12+4Ch], r15d (45 39 7C 24 4C;
+        // CL-4214610 0x2350970).
+        for (uintptr_t Compare = PausedTest && !NumOutRec && (Byte(PausedTest + 2) & 0x38) == 0x20 ? PausedTest + 4 : 0; Compare && Compare < PausedTest + 0x14 && !NumOutRec; ++Compare)
+        {
+            const uint8_t ModRm = Byte(Compare + 1);
+            if (Byte(Compare) != 0x39 || (Byte(Compare - 1) & 0xF0) != 0x40 || (ModRm & 0xC0) != 0x40)
+            {
+                continue;
+            }
+            const bool bSib = (ModRm & 0x07) == 0x04;
+            if (!bSib || Byte(Compare + 2) == 0x24)
+            {
+                NumOutRec = Byte(Compare + (bSib ? 3 : 2));
+            }
+        }
+        // 6.30 compares the channel in r12 with an immediate 0: cmp dword ptr [r12+54h], 0 (41 83 7C 24 54 00;
+        // CL-4573096 0x262C040).
+        for (uintptr_t Compare = PausedTest && !NumOutRec && (Byte(PausedTest + 2) & 0x38) == 0x20 ? FindInstruction(PausedTest + 4, PausedTest + 0x14, { 0x41, 0x83, 0x7C, 0x24, -1, 0x00 }) : 0; Compare && !NumOutRec; Compare = FindInstruction(Compare + 1, PausedTest + 0x14, { 0x41, 0x83, 0x7C, 0x24, -1, 0x00 }))
+        {
+            NumOutRec = Byte(Compare + 4);
+        }
+        // 7.20 compares with a zeroed register and no REX, right after the test's jump: bt eax, 8; jnb; cmp [rsi+50h], edi
+        // (73 7F 39 7E 50, 0x27D918A).
+        for (uintptr_t Compare = PausedTest && !NumOutRec && (Byte(PausedTest + 2) & 0x38) == 0x20 && Byte(PausedTest + 4) == 0x73 ? PausedTest + 6 : 0; Compare && !NumOutRec; Compare = 0)
+        {
+            if (Byte(Compare) == 0x39 && (Byte(Compare + 1) & 0xC0) == 0x40 && (Byte(Compare + 1) & 0x07) != 0x04)
+            {
+                NumOutRec = Byte(Compare + 2);
+            }
+        }
+        return NumOutRec;
+    };
+    NumOutRec = NumOutRecAfter(PausedTest);
+    // 12.50 (UE 4.25's bIsInDormancyHysteresis takes bit 8) moves bPausedUntilReliableACK to bit 9: bt r10d, 9; jnb;
+    // cmp [rdi+50h], r14d (41 0F BA E2 09 73 71 44 39 77 50, 0x412C2A4). Its bit-8 test there is the hysteresis flag.
+    for (uintptr_t Test = ReplicateActor && !NumOutRec ? FindInstruction(ReplicateActor, ReplicateActor + 0x400, { 0x0F, 0xBA, -1, 0x09 }) : 0; Test && !NumOutRec; Test = FindInstruction(Test + 1, ReplicateActor + 0x400, { 0x0F, 0xBA, -1, 0x09 }))
     {
-        const uint8_t ModRm = Byte(Compare + 1);
-        if (Byte(Compare) != 0x39 || (Byte(Compare - 1) & 0xF0) != 0x40 || (ModRm & 0xC0) != 0x40)
-        {
-            continue;
-        }
-        const bool bSib = (ModRm & 0x07) == 0x04;
-        if (!bSib || Byte(Compare + 2) == 0x24)
-        {
-            NumOutRec = Byte(Compare + (bSib ? 3 : 2));
-        }
-    }
-    // 6.30 compares the channel in r12 with an immediate 0: cmp dword ptr [r12+54h], 0 (41 83 7C 24 54 00;
-    // CL-4573096 0x262C040).
-    for (uintptr_t Compare = PausedTest && !NumOutRec && (Byte(PausedTest + 2) & 0x38) == 0x20 ? FindInstruction(PausedTest + 4, PausedTest + 0x14, { 0x41, 0x83, 0x7C, 0x24, -1, 0x00 }) : 0; Compare && !NumOutRec; Compare = FindInstruction(Compare + 1, PausedTest + 0x14, { 0x41, 0x83, 0x7C, 0x24, -1, 0x00 }))
-    {
-        NumOutRec = Byte(Compare + 4);
-    }
-    // 7.20 compares with a zeroed register and no REX, right after the test's jump: bt eax, 8; jnb; cmp [rsi+50h], edi
-    // (73 7F 39 7E 50, 0x27D918A).
-    for (uintptr_t Compare = PausedTest && !NumOutRec && (Byte(PausedTest + 2) & 0x38) == 0x20 && Byte(PausedTest + 4) == 0x73 ? PausedTest + 6 : 0; Compare && !NumOutRec; Compare = 0)
-    {
-        if (Byte(Compare) == 0x39 && (Byte(Compare + 1) & 0xC0) == 0x40 && (Byte(Compare + 1) & 0x07) != 0x04)
-        {
-            NumOutRec = Byte(Compare + 2);
-        }
+        NumOutRec = NumOutRecAfter(Test);
     }
     RequireOffset(L"UChannel::NumOutRec", Natives::UChannel_NumOutRec, NumOutRec);
 
@@ -11457,12 +11469,24 @@ bool Finder::ResolveCheckWinConditionOnPlayerRemovalLive()
     Search(Remove, End);
     // 11.00 (CL-9603448) moves the loop into RemoveFromAlivePlayers' last call (0x12D3D70: "call qword ptr [rax+700h];
     // lea rcx, [...]; cmp al, 2", then CheckWinConditionLastManStanding).
-    const std::vector<std::pair<uintptr_t, uintptr_t>> RemoveCalls = Matches == 0 ? Finder::DirectCalls(Remove, End) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    // 12.50 (CL-13137020) asks the mutators another question in RemoveFromAlivePlayers itself (slot 0x106, [rax+830h] at
+    // 0x1931D47) while the win check stays in its last call (0x190B780, [rax+750h], slot 0xEA, right before DadBro's
+    // ShouldDefer override at 0xEB), so a single answer there wins over the one in RemoveFromAlivePlayers.
+    const std::vector<std::pair<uintptr_t, uintptr_t>> RemoveCalls = Matches <= 1 ? Finder::DirectCalls(Remove, End) : std::vector<std::pair<uintptr_t, uintptr_t>>();
     const uintptr_t WinCheck = RemoveCalls.empty() ? 0 : RemoveCalls.back().second;
     const uintptr_t WinCheckEnd = WinCheck && Finder::FunctionStart(WinCheck) == WinCheck ? Finder::FunctionEnd(WinCheck) : 0;
     if (WinCheckEnd > WinCheck && WinCheckEnd - WinCheck <= 0x200)
     {
+        const int32_t RemoveFound = Found;
+        const int32_t RemoveMatches = Matches;
+        Found = -1;
+        Matches = 0;
         Search(WinCheck, WinCheckEnd);
+        if (RemoveMatches == 1 && Matches != 1)
+        {
+            Found = RemoveFound;
+            Matches = RemoveMatches;
+        }
     }
     if (Matches != 1)
     {
@@ -13150,7 +13174,13 @@ bool Finder::ResolveReplicatedTargetDataLive()
                 && !(Byte(Site) == 0x48 && (ModRm & 0x07) == 5);
             if (bMemberLea)
             {
-                const uintptr_t Num = OutNumOffset ? FindInstruction(Site + 7, std::min(Site + 0x60, End), { 0x83, 0x78, -1, 0x00 }) : 0;
+                // cmp dword ptr [reg+disp8], 0 (83 /7, mod 01): rax before; 12.50 (CL-13137020 0x7267E3) keeps the cache in rdi,
+                // "mov rdi, [rsp+40h]; cmp dword ptr [rdi+28h], 0".
+                uintptr_t Num = OutNumOffset ? FindInstruction(Site + 7, std::min(Site + 0x60, End), { 0x83, 0x78, -1, 0x00 }) : 0;
+                for (uintptr_t At = Site + 7; OutNumOffset && !Num && At + 4 <= std::min(Site + 0x60, End); ++At)
+                {
+                    Num = Byte(At) == 0x83 && (Byte(At + 1) & 0xF8) == 0x78 && (Byte(At + 1) & 0x07) != 4 && Byte(At + 3) == 0x00 ? At : 0;
+                }
                 if (Num)
                 {
                     *OutNumOffset = Byte(Num + 2);
@@ -15518,9 +15548,13 @@ bool Finder::ResolveOnPostEarnedKillLive(ptrdiff_t MutatorGenericInt0Offset, ptr
         const uintptr_t VTable = *reinterpret_cast<const uintptr_t*>(Default + InterfaceOffset);
         return VTable % 8 == 0 && VTable >= ImageBase && VTable + 0x30 <= ImageEnd && IsInText(*reinterpret_cast<const uintptr_t*>(VTable + 0x28));
     };
-    const bool bTakesController = InterfaceOffset > 0 && InterfaceOffset == static_cast<int32_t>(PlayerControllerSize);
-    const bool bPawn = !bTakesController && HasInterfaceThere(L"/Script/FortniteGame.FortPlayerPawnAthena");
-    const bool bPlayerState = !bTakesController && HasInterfaceThere(L"/Script/FortniteGame.FortPlayerStateAthena");
+    const bool bAtControllerSize = InterfaceOffset > 0 && InterfaceOffset == static_cast<int32_t>(PlayerControllerSize);
+    const bool bPawn = !bAtControllerSize && HasInterfaceThere(L"/Script/FortniteGame.FortPlayerPawnAthena");
+    const bool bPlayerState = !bAtControllerSize && HasInterfaceThere(L"/Script/FortniteGame.FortPlayerStateAthena");
+    // 12.50 (CL-13137020 0x1AF78D0, "lea rcx, [rsi+580h]") still takes the controller, but AFortPlayerController's team
+    // interface is 0x18 past APlayerController's members (0x568) there.
+    const bool bTakesController = bAtControllerSize || (!bPawn && !bPlayerState && InterfaceOffset > static_cast<int32_t>(PlayerControllerSize)
+        && HasInterfaceThere(L"/Script/FortniteGame.FortPlayerControllerAthena"));
     // The team's CurrentTeamScore: the override's one inc dword ptr [reg+disp32] (FF /0, mod 10, no SIB), or (12.21)
     // UpdateTeamScore's one add dword ptr [reg+disp32], r32 (01 /r, mod 10, no SIB) of the score it is given.
     int32_t ScoreOffset = -1;
@@ -17336,6 +17370,31 @@ bool Finder::ResolveAthenaHeroLive()
     return true;
 }
 
+bool Finder::ResolveAthenaLoadoutWithOverridesLive()
+{
+    static bool bSearched = false;
+    if (Natives::AFortPlayerController_GetAthenaLoadoutWithOverridesInternal || bSearched)
+    {
+        return Natives::AFortPlayerController_GetAthenaLoadoutWithOverridesInternal != nullptr;
+    }
+    bSearched = true;
+
+    // AFortPlayerController::GetAthenaLoadoutWithOverridesInternal (12.50 0x233B4A0) logs both strings, and nothing else
+    // does: one function for the two is the check.
+    const uintptr_t Function = FunctionOf(L"AFortPlayerController::GetAthenaLoadoutWithOverridesInternal(): MCP is enabled but we were unable to load AthenaProfile for [%s] (possibly not downloaded yet).");
+    const uintptr_t Second = FunctionOf(L"AFortPlayerController::GetAthenaLoadoutWithOverridesInternal: Found 'Valid' Profile (Name:%s, ID:%s) with invalid loadout (nullptr Pickaxe) on %s, PlayerController (%s)");
+    if (!Function || Function != Second)
+    {
+        Log::Error(L"Finder: AFortPlayerController::GetAthenaLoadoutWithOverridesInternal not found (0x{:X}, 0x{:X})", Function ? Function - Finder::ImageBase() : 0,
+            Second ? Second - Finder::ImageBase() : 0);
+        return false;
+    }
+
+    Natives::AFortPlayerController_GetAthenaLoadoutWithOverridesInternal = reinterpret_cast<decltype(Natives::AFortPlayerController_GetAthenaLoadoutWithOverridesInternal)>(Function);
+    Log::Info(L"Finder: AFortPlayerController::GetAthenaLoadoutWithOverridesInternal at 0x{:X}", Function - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveAthenaMenuHero()
 {
     // UFortUITeamInfo::GetTeamMemberInfo (1.7.2 0x795300) fills a lobby pad's FFortTeamMemberInfo from a registered player.
@@ -17457,6 +17516,30 @@ bool Finder::ResolveMcpProfileQuery()
         if (bCallsQuery && std::find(Candidates.begin(), Candidates.end(), Function) == Candidates.end())
         {
             Candidates.push_back(Function);
+        }
+    }
+    // 12.50 (CL-13137020): the URL contexts have their own constructors (FPublicUrlContext 0x10A84E0 names
+    // McpPublicCommandUrl), and QueryProfile (0x10B6860, STAT_UMcpProfile_ForceQueryProfile) calls one of them, then
+    // QueryProfile(FBaseUrlContext&) through its slot (call [rax+260h]), then the context's delegate's destructor: the
+    // query's call isn't its last virtual one. The only caller of a public context's constructor that calls the slot.
+    for (const uintptr_t Ref : Candidates.empty() && !QueryDisplacements.empty() ? Finder::StringRefs(L"McpPublicCommandUrl") : std::vector<uintptr_t>{})
+    {
+        const uintptr_t Constructor = Finder::FunctionStart(Ref);
+        for (const uintptr_t Call : Constructor ? Finder::CallsTo(Constructor, false) : std::vector<uintptr_t>{})
+        {
+            const uintptr_t Function = Finder::FunctionStart(Call);
+            const uintptr_t End = Function ? Finder::FunctionEnd(Function) : 0;
+            bool bCallsQuery = false;
+            for (uintptr_t Address = Function; End && !bCallsQuery && Address + 6 <= End; ++Address)
+            {
+                const uint8_t ModRm = Byte(Address + 1);
+                bCallsQuery = Byte(Address) == 0xFF && (ModRm & 0xF8) == 0x90 && (ModRm & 0x07) != 0x04
+                    && std::find(QueryDisplacements.begin(), QueryDisplacements.end(), *reinterpret_cast<const int32_t*>(Address + 2)) != QueryDisplacements.end();
+            }
+            if (bCallsQuery && std::find(Candidates.begin(), Candidates.end(), Function) == Candidates.end())
+            {
+                Candidates.push_back(Function);
+            }
         }
     }
     if (Candidates.size() != 1)
@@ -19899,7 +19982,7 @@ int32_t Finder::VehicleHandleSeatChangeSlot(void** InterfaceVTable, int32_t Exit
             }
         }
     }
-    int32_t Found = -1;
+    TArray<int32_t> Candidates;
     for (int32_t Index = ExitSlot + 1; Index < ExitSlot + 0x40; ++Index)
     {
         const uintptr_t Entry = VTableEntry(InterfaceVTable, Index);
@@ -19912,17 +19995,32 @@ int32_t Finder::VehicleHandleSeatChangeSlot(void** InterfaceVTable, int32_t Exit
         {
             bCallsHelper = bCallsHelper || Helpers.Contains(Target);
         }
-        if (!bCallsHelper)
+        if (bCallsHelper)
         {
-            continue;
+            Candidates.Add(Index);
         }
-        if (Found >= 0)
+    }
+    // 12.50 (CL-13137020) AFortAthenaVehicle's slot 59 (0x18EBE20, a seat's transform) shares a helper too; HandleSeatChange
+    // (slot 53, 0x1F58CA0) is the one starting with its pawn's null check (test rdx, rdx).
+    if (Candidates.Num() > 1)
+    {
+        TArray<int32_t> TestsPawn;
+        for (const int32_t Index : Candidates)
         {
-            Log::Error(L"Finder: IFortVehicleInterface::HandleSeatChange is ambiguous ({} and {})", Found, Index);
+            const uint8_t* const Entry = reinterpret_cast<const uint8_t*>(VTableEntry(InterfaceVTable, Index));
+            if (Entry[0] == 0x48 && Entry[1] == 0x85 && Entry[2] == 0xD2)
+            {
+                TestsPawn.Add(Index);
+            }
+        }
+        if (TestsPawn.Num() != 1)
+        {
+            Log::Error(L"Finder: IFortVehicleInterface::HandleSeatChange is ambiguous ({} and {})", Candidates[0], Candidates[1]);
             return -1;
         }
-        Found = Index;
+        Candidates = TestsPawn;
     }
+    const int32_t Found = Candidates.Num() == 1 ? Candidates[0] : -1;
     if (Found >= 0)
     {
         Log::Info(L"Finder: IFortVehicleInterface::HandleSeatChange is slot {}", Found);

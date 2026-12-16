@@ -8,6 +8,9 @@
 #include "Templates/SharedPointer.h"
 #include "UObject/Object.h"
 
+// The MCP's answer to a profile query or command: FOnlineError first (bSucceeded, then ErrorRaw +0x08, ErrorCode +0x18).
+struct FMcpQueryResult;
+
 class UMcpProfile : public UObject
 {
     DefineUnrealClass(UMcpProfile, McpProfileSys)
@@ -77,6 +80,18 @@ public:
         // bytes in 1.8.1 (inline storage, its heap pointer, then the size, which is 0 while unbound).
         alignas(16) uint8_t OnComplete[0x80] = {};
         Natives::UMcpProfile_QueryProfile(this, OnComplete, false);
+        return true;
+    }
+
+    // QueryProfile with a completion (FMcpQueryComplete, TDelegate<void(const FMcpQueryResult&)>), which the query's
+    // context copies and runs with the answer.
+    bool QueryProfile(const TBaseDelegate<void, const FMcpQueryResult&>& OnComplete)
+    {
+        if (!Natives::UMcpProfile_QueryProfile)
+        {
+            return false;
+        }
+        Natives::UMcpProfile_QueryProfile(this, &OnComplete, false);
         return true;
     }
 

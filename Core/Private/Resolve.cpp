@@ -17370,6 +17370,31 @@ bool Finder::ResolveAthenaHeroLive()
     return true;
 }
 
+bool Finder::ResolveAthenaLoadoutWithOverridesLive()
+{
+    static bool bSearched = false;
+    if (Natives::AFortPlayerController_GetAthenaLoadoutWithOverridesInternal || bSearched)
+    {
+        return Natives::AFortPlayerController_GetAthenaLoadoutWithOverridesInternal != nullptr;
+    }
+    bSearched = true;
+
+    // AFortPlayerController::GetAthenaLoadoutWithOverridesInternal (12.50 0x233B4A0) logs both strings, and nothing else
+    // does: one function for the two is the check.
+    const uintptr_t Function = FunctionOf(L"AFortPlayerController::GetAthenaLoadoutWithOverridesInternal(): MCP is enabled but we were unable to load AthenaProfile for [%s] (possibly not downloaded yet).");
+    const uintptr_t Second = FunctionOf(L"AFortPlayerController::GetAthenaLoadoutWithOverridesInternal: Found 'Valid' Profile (Name:%s, ID:%s) with invalid loadout (nullptr Pickaxe) on %s, PlayerController (%s)");
+    if (!Function || Function != Second)
+    {
+        Log::Error(L"Finder: AFortPlayerController::GetAthenaLoadoutWithOverridesInternal not found (0x{:X}, 0x{:X})", Function ? Function - Finder::ImageBase() : 0,
+            Second ? Second - Finder::ImageBase() : 0);
+        return false;
+    }
+
+    Natives::AFortPlayerController_GetAthenaLoadoutWithOverridesInternal = reinterpret_cast<decltype(Natives::AFortPlayerController_GetAthenaLoadoutWithOverridesInternal)>(Function);
+    Log::Info(L"Finder: AFortPlayerController::GetAthenaLoadoutWithOverridesInternal at 0x{:X}", Function - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveAthenaMenuHero()
 {
     // UFortUITeamInfo::GetTeamMemberInfo (1.7.2 0x795300) fills a lobby pad's FFortTeamMemberInfo from a registered player.
@@ -17491,6 +17516,30 @@ bool Finder::ResolveMcpProfileQuery()
         if (bCallsQuery && std::find(Candidates.begin(), Candidates.end(), Function) == Candidates.end())
         {
             Candidates.push_back(Function);
+        }
+    }
+    // 12.50 (CL-13137020): the URL contexts have their own constructors (FPublicUrlContext 0x10A84E0 names
+    // McpPublicCommandUrl), and QueryProfile (0x10B6860, STAT_UMcpProfile_ForceQueryProfile) calls one of them, then
+    // QueryProfile(FBaseUrlContext&) through its slot (call [rax+260h]), then the context's delegate's destructor: the
+    // query's call isn't its last virtual one. The only caller of a public context's constructor that calls the slot.
+    for (const uintptr_t Ref : Candidates.empty() && !QueryDisplacements.empty() ? Finder::StringRefs(L"McpPublicCommandUrl") : std::vector<uintptr_t>{})
+    {
+        const uintptr_t Constructor = Finder::FunctionStart(Ref);
+        for (const uintptr_t Call : Constructor ? Finder::CallsTo(Constructor, false) : std::vector<uintptr_t>{})
+        {
+            const uintptr_t Function = Finder::FunctionStart(Call);
+            const uintptr_t End = Function ? Finder::FunctionEnd(Function) : 0;
+            bool bCallsQuery = false;
+            for (uintptr_t Address = Function; End && !bCallsQuery && Address + 6 <= End; ++Address)
+            {
+                const uint8_t ModRm = Byte(Address + 1);
+                bCallsQuery = Byte(Address) == 0xFF && (ModRm & 0xF8) == 0x90 && (ModRm & 0x07) != 0x04
+                    && std::find(QueryDisplacements.begin(), QueryDisplacements.end(), *reinterpret_cast<const int32_t*>(Address + 2)) != QueryDisplacements.end();
+            }
+            if (bCallsQuery && std::find(Candidates.begin(), Candidates.end(), Function) == Candidates.end())
+            {
+                Candidates.push_back(Function);
+            }
         }
     }
     if (Candidates.size() != 1)

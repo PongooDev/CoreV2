@@ -3,10 +3,12 @@
 #include "Containers/ScriptMap.h"
 #include "FortGameState.h"
 #include "Player/FortPlayerController.h"
+#include "UObject/Stack.h"
 #include "UObject/WeakObjectPtr.h"
 
 class AFortPlayerState;
 class UFortGadgetItemDefinition;
+struct FMcpQueryResult;
 struct FGameplayAttribute;
 
 // What a player's client is told of their death (ClientOnPawnDied), which the controller keeps as PlayerDeathReport.
@@ -50,6 +52,10 @@ class AFortPlayerControllerZone : public AFortPlayerController
     DefineUFunction(ServerBeginGameplayVote)
     DefineUFunction(ServerSubmitGameplayVote)
     DefineUFunction(ServerEndGameplayVote)
+    // 12.50+ (Party Royale's changing booths): the booth lets the player's locker change their outfit in the match.
+    DefineUFunction(AllowLoadoutRefresh)
+    // 12.21+ (replicated): the client asks for its loadout again once its locker closes.
+    DefineUFunction(ServerRequestLoadoutRefresh)
     // 3.5-6.10 (Transient): the applied gadget's item, where 6.20+ keep a container of them.
     DefineUProperty(FGuid, GadgetTrackedAttributeItemInstanceId)
     static bool HasGadgetTrackedAttributeItemInstanceId() { return Member_GadgetTrackedAttributeItemInstanceId.IsAvailable(); }
@@ -73,6 +79,16 @@ public:
     void ServerAcknowledgePossession_Implementation(APawn* P);
 
     static void HookVTables();
+
+    // Party Royale's changing booths (12.50, #1160). The booth (B_HidingProp_Papaya_Booth's PrepareForLoadoutRefresh, on
+    // the server) calls AllowLoadoutRefresh; GA_Athena_PapayaBooth opens the client's locker, whose close
+    // (UFortStandaloneFrontend 0x4D67170) sends ServerRequestLoadoutRefresh and waits for the pawn's
+    // OnFinishedCharacterCustomization before the ability ends. 12.50 strips both: AllowLoadoutRefresh's exec is the
+    // shared empty exec (0x752DE0) and the _Implementation (slot 0x427) the shared empty function (0x6879A0).
+    void AllowLoadoutRefresh();
+    void ServerRequestLoadoutRefresh_Implementation();
+    // Core's name: the athena profile's query from ServerRequestLoadoutRefresh_Implementation is in.
+    void OnLoadoutRefreshQueryComplete(const FMcpQueryResult& Result);
 
     // 4.0+ gadgets with tracked attributes (7.20's Glider item: its charges). ApplyGadgetItemAttributeSet binds this
     // to each tracked attribute's change delegate (the ability system's RegisterGameplayAttributeEvent): the item keeps
@@ -110,6 +126,9 @@ private:
     void DestroyGadgetTrackedAttributeItem(const FGuid& ItemGuid, const UFortGadgetItemDefinition* GadgetItemDefinition);
 
     static void ServerTriggerSetupTeleportCameraEvent_ImplementationHK(AFortPlayerControllerZone* This);
+    static void HookLoadoutRefresh();
+    DECLARE_FUNCTION(execAllowLoadoutRefresh);
+    static void ServerRequestLoadoutRefresh_ImplementationHK(AFortPlayerControllerZone* This);
     // Where the game state's vote functions are stripped (AFortGameStateZone::AreGameplayVotesStripped), the three
     // _Implementations, which only pass the player's net id to them, call Core's.
     static void HookGameplayVoteVTables();

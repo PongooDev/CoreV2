@@ -590,6 +590,8 @@ namespace Finder
     // Natives::AOnlineBeacon_PauseBeaconRequests.
     bool ResolveBeaconPauseLive();
     bool ResolveAthenaHeroLive();
+    // Natives::AFortPlayerController_GetAthenaLoadoutWithOverridesInternal, once (logged).
+    bool ResolveAthenaLoadoutWithOverridesLive();
     uint8_t* AircraftPhasePlayerCleanupCall(ptrdiff_t QuickBarsOffset);
     // AFortAthenaMutator_Bots::BeginPlay's stripped call that has the game mode make its server bot manager (8.20+).
     uint8_t* BotMutatorCreateServerBotManagerCall(int32_t ServerBotManagerClassOffset, int32_t ServerBotManagerOffset, bool* bOutReturnsManager = nullptr);

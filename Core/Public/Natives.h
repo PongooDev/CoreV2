@@ -23,6 +23,7 @@ class UAthenaAIPerceptionManager;
 class UAthenaMarkerComponent;
 class AAthenaAIController;
 struct FActiveGameplayModifier;
+struct FFortAthenaLoadout;
 struct FGameplayAbilityActivationInfo;
 struct FGameplayAbilityRepSharedAnim;
 struct FWeakObjectPtr;
@@ -1090,6 +1091,11 @@ namespace Natives
     // UnregisterGameplayModifier takes it back.
     inline void (*FActiveGameplayModifier_ApplyModifierToAbilitySystemInterface)(FActiveGameplayModifier* This, IAbilitySystemInterface* Source, IAbilitySystemInterface* Target, bool bSupportRuntimeModifierShutdown) = nullptr;
     inline int32_t AFortPlayerController_GetOrInitializeHeroIndex = -1;
+    // Finder::ResolveAthenaLoadoutWithOverridesLive. AFortPlayerController::GetAthenaLoadoutWithOverridesInternal (12.50
+    // 0x233B4A0, 21.40's name): the player's loadout from their athena profile with the game's overrides, which
+    // GetOrInitializeHero (0x2341040) sets as the controller's cosmetic loadout. bForceRefresh has the profile rebuild its
+    // loadout from the locker first; bOutValid is false while the profile isn't there.
+    inline FFortAthenaLoadout* (*AFortPlayerController_GetAthenaLoadoutWithOverridesInternal)(AFortPlayerController* This, FFortAthenaLoadout* OutLoadout, bool bForceRefresh, bool* bOutValid) = nullptr;
     inline int32_t AFortPlayerController_DecoSpawnedIndex = -1;
     // From 7.40 (Finder::ResolveCreateBuildingAndSpawnDecoLive): the call in AFortDecoTool::ServerCreateBuildingAndSpawnDeco_
     // Implementation (7.40 0x15C20D0, 8.00 0x15F9AE5) that should create the floor or wall a trap is placed on, a call into

@@ -83,6 +83,8 @@ class AFortPlayerPawn : public AFortPawn
     DefineUFunction(PlayGroupEmote)
     // 10.30 on.
     DefineUFunction(ForceOpenParachuteAndOverrideGlider)
+    DefineUFunction(ServerThrowCarriedPlayer)
+    DefineUFunction(LocalThrowCarriedPlayer)
 
 public:
     DefineUProperty(FGuid, LastEquippedWeaponGUID)
@@ -126,6 +128,7 @@ public:
     // the landing pops the top one (10.31 0x198C3B0 does it and clears the flag).
     DefineUProperty(TArray<UAthenaGliderItemDefinition*>, GliderOverrideStack)
     DefineUProperty(bool, bResetGliderOverrideOnLanding)
+    DefineOptionalUProperty(AFortPlayerPawn*, DBNOHoistee)
 
     // From 6.00: the equipped pet's server side (null without a pet).
     DefineUProperty(AFortPlayerPetRepState*, PetState)
@@ -231,6 +234,8 @@ public:
     void UpdateGameStateModifiedGravity(float GravityMultiplier);
     DECLARE_FUNCTION(execUpdateGameStateModifiedGravity);
     static void HookGameStateModifiedGravityNative();
+    static void HookServerThrowCarriedPlayerNative();
+    DECLARE_FUNCTION(execServerThrowCarriedPlayer);
 
     // 11.00+: a synced emote's partner has joined. GAB_GroupEmoteRequest (the dance's CustomDanceAbility, waiting on the
     // pawn's OnEmoteInteracted) calls it on the leader and on the partner with the dance's GroupEmoteToStart* emote.

@@ -126,6 +126,8 @@
 #include "Items/FortQuickBars.h"
 #include "Pawns/FortAIPawn.h"
 #include "Pawns/FortMovementComp_GroundSpline.h"
+#include "Athena/Mutators/FortAthenaMutator_Uranium.h"
+#include "Athena/Mutators/RegisterWithMutatorComponent.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "Quests/FortQuestManager.h"
 #include "Player/FortControllerComponent_Ghost.h"
@@ -547,6 +549,9 @@ static void InstallHooks()
             UFortPortalComponent::HookNatives();
             UFortPortalComponent::HookVTables();
             UFortControllerComponent_Portal::HookVTables();
+            // 12.50's Operation: Payload: the route splines and cameras register with the mutator, and its cart (stripped).
+            URegisterWithMutatorComponent::HookVTables();
+            AFortAthenaMutator_Uranium::HookVTables();
             AFortGameModeZone::HookCreateAIDirector();
             if (Packed::Changelist() >= 5793395)
             {

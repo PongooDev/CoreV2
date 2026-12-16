@@ -385,6 +385,14 @@ static void SwapStubInSubclasses(UFunction* Function, void* Replacement, const w
     }
 }
 
+static void AddNewlyPlacedActor(TStructArray<FOriginalAndSpawnedPair>& Placed, AActor* OriginalActor, AActor* SpawnedActor, bool bSpawnedActorIsForPreview)
+{
+    FOriginalAndSpawnedPair& Pair = Placed.AddDefaulted();
+    Pair.OriginalActor = OriginalActor;
+    Pair.SpawnedActor = SpawnedActor;
+    Pair.bSpawnedActorIsForPreview = bSpawnedActorIsForPreview;
+}
+
 // #685: the restored code's refusals, for reports of copies that fail.
 static FString NameOf(const UObject* Object)
 {
@@ -762,7 +770,7 @@ AActor* AFortCreativeMoveTool::SpawnActorWithTransform(AActor* ActorToSpawn, FTr
 {
     // 8.51 0x1871CB0.
     AActor* Spawned = nullptr;
-    const auto Finish = [this, &Spawned, ActorToSpawn]()
+    const auto Finish = [this, &Spawned, ActorToSpawn, bForPreviewing]()
     {
         if (Spawned)
         {
@@ -770,8 +778,9 @@ AActor* AFortCreativeMoveTool::SpawnActorWithTransform(AActor* ActorToSpawn, FTr
             {
                 CallVirtual<void>(Spawned, Natives::ABuildingActor_ResolveCollisionTouchesIndex);
             }
-            TArray<FOriginalAndSpawnedPair>& Placed = NewlyPlacedActors;
-            Placed.Add(FOriginalAndSpawnedPair{ ActorToSpawn, Spawned });
+            // 12.40+: the client's OnRep_NewlyPlacedActors (12.41 0x25D1490) only shows a preview pair again, where a
+            // placed one goes to the active behaviour.
+            AddNewlyPlacedActor(NewlyPlacedActors, ActorToSpawn, Spawned, bForPreviewing);
             bClientNeedsToProcessNewlyPlacedActors = true;
         }
         if (!Spawned && GetNetMode() == NM_DedicatedServer)
@@ -1008,14 +1017,14 @@ void AFortCreativeMoveTool::ServerDuplicateStartInteracting_Implementation(const
     {
         return;
     }
-    TArray<FOriginalAndSpawnedPair>& Placed = NewlyPlacedActors;
+    TStructArray<FOriginalAndSpawnedPair>& Placed = NewlyPlacedActors;
     if (bClientNeedsToWaitForReplication() || Placed.Num() > 0)
     {
         const TStructArray<FCreativeSelectedActorInfo>& Held = SelectedActors;
         UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s copies %d actor(s) while the last copy waits: %d of %d selected actor(s) reported by the client (waiting %s), %d placed pair(s) unreported"),
             *NameOf(this), Actors.Num(), NumberOfReplicatedSelectedActors(), Held.Num(), bClientNeedsToWaitForReplication() ? TEXT("true") : TEXT("false"), Placed.Num());
     }
-    Placed.Reset();
+    Placed.Empty();
     UObjectInteractionBehavior* MoveMode = DetermineActorMoveMode(Actors);
     if (!MoveMode)
     {
@@ -1195,8 +1204,8 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
     UPlaysetLevelStreamComponent* const LevelStream = UPlaysetLevelStreamComponent::GetForActor(reinterpret_cast<AActor*>(Volume));
     ULevelStreaming* const Streamed = LevelStream ? static_cast<ULevelStreaming*>(static_cast<UObject*>(LevelStream->StreamedLevel)) : nullptr;
     ULevel* const Level = Streamed ? static_cast<ULevel*>(Streamed->LoadedLevel) : nullptr;
-    TArray<FOriginalAndSpawnedPair>& Placed = NewlyPlacedActors;
-    Placed.Reset();
+    TStructArray<FOriginalAndSpawnedPair>& Placed = NewlyPlacedActors;
+    Placed.Empty();
     TArray<AActor*> Copies;
     for (const FCreativeUserContent::FSavedActor& Saved : Content.Actors)
     {
@@ -1246,8 +1255,9 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
             VolumeManager->ResaveActor(Copy);
         }
         CallVirtual<void>(Copy, Natives::ABuildingActor_ResolveCollisionTouchesIndex);
-        // The pair the client reports once the copy has replicated; nothing on the island is its original.
-        Placed.Add(FOriginalAndSpawnedPair{ Copy, Copy });
+        // The pair the client reports once the copy has replicated; nothing on the island is its original. Held, not
+        // placed, as a copy ServerDuplicateStartInteracting spawns for previewing.
+        AddNewlyPlacedActor(Placed, Copy, Copy, true);
     }
     NumberOfReplicatedSelectedActors() = 0;
     bClientNeedsToWaitForReplication() = true;
@@ -1260,14 +1270,28 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
     StartInteracting(Copies);
     if (!static_cast<UObjectInteractionBehavior*>(ActiveMovementMode))
     {
-        UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s spawned %d actor(s) from the quickbar, but no interaction behaviour takes them"), *NameOf(this), Copies.Num());
-        Placed.Reset();
-        bClientNeedsToWaitForReplication() = false;
+        // No build has Epic's server half of this (12.41's Finished_DuplicateStartInteractingOnServer 0x25BDF30 keeps the
+        // flags and the spawn helper's list, the StartInteracting call after it is compiled out). Best guess at Epic's
+        // flow: the record spawner places the actors in front of the player first and StartInteracting (8.51 0x1873610)
+        // then just returns when DetermineActorMoveMode finds no behaviour, so they stay where they were spawned, saved on
+        // the island (#1152: a propane tank the phone can't hold). Only a building spawned as a preview copy (off the
+        // structural grid) goes, as it isn't a placed piece.
+        int32_t Kept = 0;
         for (AActor* Copy : Copies)
         {
-            Copy->Destroy(true, true);
+            ABuildingSMActor* const Building = Cast<ABuildingSMActor>(static_cast<UObject*>(Copy));
+            if (Building && Building->bIsForPreviewing)
+            {
+                Copy->Destroy(true, true);
+                continue;
+            }
+            ++Kept;
         }
-        return false;
+        UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s spawned %d actor(s) from the quickbar, but no interaction behaviour takes them: %d stay where they were spawned"),
+            *NameOf(this), Copies.Num(), Kept);
+        Placed.Empty();
+        bClientNeedsToWaitForReplication() = false;
+        return Kept > 0;
     }
     const FVector Stands = static_cast<FTransform&>(SelectionToWorld).Translation;
     const FBox& StandsBox = SelectionSpaceActorsBounds;
@@ -1466,7 +1490,7 @@ void AFortCreativeMoveTool::ServerSpawnSelectedActorsWithTransform_Implementatio
         }
     }
     StableSort(Actors.GetData(), Actors.Num(), [](AActor& A, AActor& B) { return A.GetTransform().Translation.Z < B.GetTransform().Translation.Z; });
-    const TArray<FOriginalAndSpawnedPair>& Placed = NewlyPlacedActors;
+    const TStructArray<FOriginalAndSpawnedPair>& Placed = NewlyPlacedActors;
     for (AActor* Actor : Actors)
     {
         const int32_t PlacedBefore = Placed.Num();

@@ -5,6 +5,7 @@
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "Athena/FortGameModeAthena.h"
+#include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
 #include "Finder.h"
 #include "FortAssetManager.h"
@@ -14,6 +15,7 @@
 #include "GameFramework/PlayerState.h"
 #include "Hooks.h"
 #include "Log.h"
+#include "MeshNetworkSubsystem.h"
 #include "Misc/CommandLine.h"
 #include "Missions/FortSharedMissionLists.h"
 #include "Natives.h"
@@ -58,6 +60,8 @@ namespace
         const wchar_t* MapPackage;
         // Whether servers on other maps exclude the playlist, as Epic's other pools did.
         bool bExcludedElsewhere;
+        // The pool's MeshNode= ("edge"), or null for a pool outside the mesh network.
+        const wchar_t* MeshNode;
     };
 }
 
@@ -71,10 +75,19 @@ namespace
 // FortPlayerStartCreative_01 at 6276, 2466), which on Apollo_Terrain is the middle of the island. Battle Royale servers
 // keep taking Creative parties, as they did before Creative servers ran here (Core-Backend sends a playlist's tickets
 // to a server serving it first); a server started on that map takes only Creative.
+// Party Royale (12.50 CL-13137020): Playlist_Papaya (and its 32/64-player variants) names no map, only
+// PlayspacePluginsToLoad PapayaHub, whose playspace and logic expect the Papaya island; on Apollo_Terrain it would be a
+// Battle Royale match. Started on Apollo_Papaya the build picks its own Playspace_GameMode_C and streams the
+// PapayaGameplay overlays, so other servers exclude it. Its pool was a mesh network Edge (CoreV2 #1159): 12.50's session
+// handles the Papaya shows' mesh event "PapayaShowOpen" (0x23E0480), and the stage screen (BP_VideoMeshTrigger "Papaya2")
+// plays only on a mesh node.
 static constexpr FPlaylistMap PlaylistMaps[] =
 {
-    { L"Playlist_Crucible_Solo", L"/Game/Athena/Maps/Crucible/Athena_Crucible", true },
-    { L"Playlist_PlaygroundV2", L"/Game/Creative/Maps/Creative_NoApollo_Terrain", false },
+    { L"Playlist_Crucible_Solo", L"/Game/Athena/Maps/Crucible/Athena_Crucible", true, nullptr },
+    { L"Playlist_PlaygroundV2", L"/Game/Creative/Maps/Creative_NoApollo_Terrain", false, nullptr },
+    { L"Playlist_Papaya", L"/Game/Athena/Apollo/Maps/Special/Papaya/Apollo_Papaya", true, L"edge" },
+    { L"Playlist_PapayaSmall", L"/Game/Athena/Apollo/Maps/Special/Papaya/Apollo_Papaya", true, L"edge" },
+    { L"Playlist_PapayaBig", L"/Game/Athena/Apollo/Maps/Special/Papaya/Apollo_Papaya", true, L"edge" },
 };
 
 void AFortGameMode::SetPlaylistsToServe()
@@ -93,6 +106,9 @@ void AFortGameMode::SetPlaylistsToServe()
         {
             return;
         }
+        // FParse::Value reads the first switch of a name only, so each list goes in one switch.
+        FString Serves;
+        FString Excludes;
         for (const FPlaylistMap& Entry : PlaylistMaps)
         {
             const bool bOnItsMap = MapPackage.Len() > 0 && _wcsicmp(*MapPackage, Entry.MapPackage) == 0;
@@ -100,8 +116,20 @@ void AFortGameMode::SetPlaylistsToServe()
             {
                 continue;
             }
-            const FString Switch = FString::Printf(L"%s=%s", bOnItsMap ? L"ServesPlaylists" : L"ExcludesPlaylists", Entry.PlaylistName);
-            FCommandLine::AddSwitch(*Switch);
+            FString& List = bOnItsMap ? Serves : Excludes;
+            if (List.Len() > 0)
+            {
+                List += L",";
+            }
+            List += Entry.PlaylistName;
+        }
+        if (Serves.Len() > 0)
+        {
+            FCommandLine::AddSwitch(*FString::Printf(L"ServesPlaylists=%s", *Serves));
+        }
+        if (Excludes.Len() > 0)
+        {
+            FCommandLine::AddSwitch(*FString::Printf(L"ExcludesPlaylists=%s", *Excludes));
         }
         return;
     }
@@ -132,6 +160,52 @@ void AFortGameMode::SetPlaylistsToServe()
         UE_LOG(LogFort, Log, TEXT("Matchmaking: %s %s (%s), on %s"), bOnItsMap ? L"this server serves only" : L"this server excludes", Entry.PlaylistName, Entry.MapPackage,
             MapPackage.Len() > 0 ? *MapPackage : L"no map");
     }
+}
+
+void AFortGameMode::SetServerMeshNode(UWorld* World)
+{
+#if WITH_SERVER_CODE
+    // Epic's fleet started the pool with MeshNode=, which AFortGameSessionDedicated::RegisterServer (12.50 vtable slot 256,
+    // 0x210F520: FParse::Value(FCommandLine, "MeshNode=")) passes to SetMeshNodeType (slot 254, 0x2136B50). That one
+    // needs -EnableMeshNetwork and a parent to connect its edge's beacon to, which a Core server hasn't, so Core sets the
+    // game instance's node type itself, before the map's actors begin play (UWorld::OnBeforeBeginPlay: LoadMap's Listen,
+    // before the game mode and game state exist), and stands connected to a root.
+    const FString MapPackage = World ? World->GetOutermost()->GetName() : FString();
+    const wchar_t* MeshNode = nullptr;
+    for (const FPlaylistMap& Entry : PlaylistMaps)
+    {
+        if (Entry.MeshNode && MapPackage.Len() > 0 && _wcsicmp(*MapPackage, Entry.MapPackage) == 0)
+        {
+            MeshNode = Entry.MeshNode;
+            break;
+        }
+    }
+    UMeshNetworkSubsystem* Mesh = MeshNode && UMeshNetworkSubsystem::HasNodeType() ? UMeshNetworkSubsystem::Get(World) : nullptr;
+    if (!Mesh || _wcsicmp(MeshNode, L"edge") != 0)
+    {
+        return;
+    }
+    if (Mesh->GetMeshNetworkNodeType() == EMeshNetworkNodeType::Unknown)
+    {
+        Mesh->SetMeshNetworkNodeType(EMeshNetworkNodeType::Edge);
+        Mesh->SetConnectedToRoot(true);
+        UE_LOG(LogFort, Log, TEXT("Mesh network: this server is its pool's Edge node (MeshNode=%s), before the map begins play"), MeshNode);
+    }
+    if (Mesh->GetMeshNetworkNodeType() != EMeshNetworkNodeType::Edge)
+    {
+        return;
+    }
+    // Called again once the world is ready (AFortGameModeZone::FinishWorldInitialization): each world's game state gets
+    // what the clients learn of their server's node (OnRep_MeshNetworkStatus); the node type outlives the world.
+    AFortGameStateAthena* GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState()));
+    if (GameState && AFortGameStateAthena::HasMeshNetworkStatus())
+    {
+        FMeshNetworkStatus& Status = GameState->MeshNetworkStatus;
+        Status.bEnabled = true;
+        Status.bConnectedToRoot = Mesh->bConnectedToRoot;
+        Status.GameServerNodeType = static_cast<uint8_t>(EMeshNetworkNodeType::Edge);
+    }
+#endif
 }
 
 TSubclassOf<AGameSession> AFortGameMode::GetGameSessionClass() const

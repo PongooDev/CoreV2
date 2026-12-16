@@ -40,6 +40,25 @@ void AFortGameState::SpawnMissionManager(const FFortMissionManagerRecord& Missio
     }
 }
 
+// The unreflected TMulticastDelegate at Offset, only while it looks like one: its invocation list (a TArray, a handful of
+// bindings at most), then CompactionThreshold and the lock count, not held by a broadcast.
+static TMulticastDelegate<>* NativeMulticastDelegateAt(AFortGameState* GameState, ptrdiff_t Offset)
+{
+    if (Offset <= 0)
+    {
+        return nullptr;
+    }
+    uint8_t* const Delegate = reinterpret_cast<uint8_t*>(GameState) + Offset;
+    const int32_t ArrayNum = *reinterpret_cast<const int32_t*>(Delegate + 8);
+    const int32_t ArrayMax = *reinterpret_cast<const int32_t*>(Delegate + 12);
+    const int32_t LockCount = *reinterpret_cast<const int32_t*>(Delegate + 20);
+    if (ArrayNum < 0 || ArrayNum > 16 || ArrayMax < ArrayNum || ArrayMax > 64 || LockCount != 0)
+    {
+        return nullptr;
+    }
+    return reinterpret_cast<TMulticastDelegate<>*>(Delegate);
+}
+
 TMulticastDelegate<>* AFortGameState::GetOnMissionManagerCreatedEvent()
 {
     if (Natives::AFortGameState_OnMissionManagerCreatedEvent < 0)
@@ -63,22 +82,33 @@ TMulticastDelegate<>* AFortGameState::GetOnMissionManagerCreatedEvent()
             UE_LOG(LogFort, Log, TEXT("Finder: AFortGameState::OnMissionManagerCreatedEvent not found (SpawnMissionManager %s, last broadcast offset %lld), unused on this build"), Spawn ? L"found" : L"missing", Offset);
         }
     }
-    const ptrdiff_t Offset = Natives::AFortGameState_OnMissionManagerCreatedEvent;
-    if (Offset <= 0)
+    return NativeMulticastDelegateAt(this, Natives::AFortGameState_OnMissionManagerCreatedEvent);
+}
+
+bool AFortGameState::ResolveOnAllAdditionalPlaylistLevelsVisibleDelegate()
+{
+    if (Natives::AFortGameState_OnAllAdditionalPlaylistLevelsVisibleDelegate < 0 && Natives::AFortGameState_AdditonalPlaylistLevelsOffset >= 0)
     {
-        return nullptr;
+        // OnFinishedShowingAdditionalPlaylistLevel's body (12.50 exec 0x28C7870 jumps to 0x1E69F90): once every
+        // AdditonalPlaylistLevels entry's level is visible, lea rcx, [rsi+608h]; call, the delegate's Broadcast. Taken only
+        // as AFortGameState's own member, after AdditonalPlaylistLevels and inside the class (12.50: +0x608, the array +0x348).
+        UFunction* const Function = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortGameState:OnFinishedShowingAdditionalPlaylistLevel");
+        const uintptr_t Body = Function ? Finder::ParameterlessExecTarget(reinterpret_cast<uintptr_t>(Function->GetNativeFunc())) : 0;
+        const ptrdiff_t Offset = Body ? Finder::LastBroadcastDelegateOffset(Body) : -1;
+        UClass* const Class = StaticClass();
+        const ptrdiff_t Size = Class ? Class->GetPropertiesSize() : 0;
+        const ptrdiff_t Levels = Natives::AFortGameState_AdditonalPlaylistLevelsOffset;
+        const bool bValid = Levels > 0 && Offset > Levels && Offset + 0x18 <= Size;
+        Natives::AFortGameState_OnAllAdditionalPlaylistLevelsVisibleDelegate = bValid ? Offset : 0;
+        UE_LOG(LogFort, Log, TEXT("Finder: AFortGameState::OnAllAdditionalPlaylistLevelsVisibleDelegate %s (offset %lld, AdditonalPlaylistLevels %lld)"),
+            bValid ? TEXT("found") : TEXT("not found, unused on this build"), Offset, Levels);
     }
-    // Only while it looks like a TMulticastDelegate: its invocation list (a TArray, a handful of bindings at most), then
-    // CompactionThreshold and the lock count, not held by a broadcast.
-    uint8_t* const Delegate = reinterpret_cast<uint8_t*>(this) + Offset;
-    const int32_t ArrayNum = *reinterpret_cast<const int32_t*>(Delegate + 8);
-    const int32_t ArrayMax = *reinterpret_cast<const int32_t*>(Delegate + 12);
-    const int32_t LockCount = *reinterpret_cast<const int32_t*>(Delegate + 20);
-    if (ArrayNum < 0 || ArrayNum > 16 || ArrayMax < ArrayNum || ArrayMax > 64 || LockCount != 0)
-    {
-        return nullptr;
-    }
-    return reinterpret_cast<TMulticastDelegate<>*>(Delegate);
+    return Natives::AFortGameState_OnAllAdditionalPlaylistLevelsVisibleDelegate > 0;
+}
+
+TMulticastDelegate<>* AFortGameState::GetOnAllAdditionalPlaylistLevelsVisibleDelegate()
+{
+    return ResolveOnAllAdditionalPlaylistLevelsVisibleDelegate() ? NativeMulticastDelegateAt(this, Natives::AFortGameState_OnAllAdditionalPlaylistLevelsVisibleDelegate) : nullptr;
 }
 
 bool AFortGameState::Client_RefreshEventCalendar()

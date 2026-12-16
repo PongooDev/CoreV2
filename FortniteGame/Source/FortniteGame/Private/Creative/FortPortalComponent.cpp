@@ -302,6 +302,15 @@ DEFINE_FUNCTION(UFortPortalComponent::execServerSetLinkCode_Complete)
 void UFortPortalComponent::HookNatives()
 {
 #if WITH_SERVER_CODE
+    // Once, before the first map's actors begin play (UWorld::OnBeforeBeginPlay, LoadMap's Listen): a map-placed portal
+    // asks for its link from its owner's BeginPlay (12.50's Party Royale bus, BP_Papaya_MatchmakingBus's Initialize Code
+    // And Portal, CoreV2 #1161), which reached the stub when this ran from the boot's later queue.
+    static bool bHooked = false;
+    if (bHooked)
+    {
+        return;
+    }
+    bHooked = true;
     // 12.10 (CL-11883027) and 12.21 (CL-12353830): both execs step their parameters and call the shared empty function
     // (12.21 0x2700DF0, folded with APlayerController::execServerExec, and 0x292C550), so each gets its own native.
     // Builds without the component, or with the bodies, are left alone.
@@ -328,6 +337,13 @@ void UFortPortalComponent::HookNatives()
 void UFortPortalComponent::HookVTables()
 {
 #if WITH_SERVER_CODE
+    // Once (with HookNatives): a second pass would take the swapped BeginPlay for the build's thunk.
+    static bool bHooked = false;
+    if (bHooked)
+    {
+        return;
+    }
+    bHooked = true;
     // 12.21 (CL-12353830): execOnMinigameStarted (0x61C300) is the shared empty exec of 380 UFunctions, so it gets its
     // own native; OnLinkCodeLockExpired's (0x292C3F0) still reaches the game's body. The class's BeginPlay and EndPlay
     // (vtable 0x5DA7240, slots 0x64 and 0x65) are `jmp` thunks to UActorComponent's: the overrides' bodies compiled

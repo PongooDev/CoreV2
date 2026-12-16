@@ -3,6 +3,7 @@
 #include "Configuration.h"
 #include "CrashLog.h"
 #include "Diagnostics.h"
+#include "Diag1157.h"
 #include "Finder.h"
 #include "HAL/ThreadHeartBeat.h"
 #include "GameMapsSettings.h"
@@ -124,6 +125,9 @@
 #include "Items/FortSchematicItem.h"
 #include "Items/FortQuickBars.h"
 #include "Pawns/FortAIPawn.h"
+#include "Pawns/FortMovementComp_GroundSpline.h"
+#include "Athena/Mutators/FortAthenaMutator_Uranium.h"
+#include "Athena/Mutators/RegisterWithMutatorComponent.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "Quests/FortQuestManager.h"
 #include "Player/FortControllerComponent_Ghost.h"
@@ -526,14 +530,28 @@ static void InstallHooks()
     // thread's first frame (below) it came after the first map's, which kept Athena_Terrain's meshes irrelevant.
     // 10.40+'s The Combine (#883): the course's item spawners spawn their pickups from their BeginPlay.
     // 11.40+'s quest pickups (the XP coins) bind their server half in their BeginPlay (Quests/QuestInteractableComponent.h).
+    // 12.10+ map-placed portals (12.50's Party Royale bus, BP_Papaya_MatchmakingBus, CoreV2 #1161) ask for their link
+    // (ServerSetLinkCode) as they begin play.
+    // 12.50's Party Royale stage screen (BP_VideoMeshTrigger, CoreV2 #1159) reads its server's mesh node type as it begins
+    // play; Epic's session set it as it registered (RegisterServer's MeshNode=).
     if (Configuration::Get().IsBattleRoyale())
     {
-        UWorld::OnBeforeBeginPlay = [](UWorld*)
+        UWorld::OnBeforeBeginPlay = [](UWorld* World)
         {
+            AFortGameMode::SetServerMeshNode(World);
             ABuildingFoundation::HookNatives();
             UFortKismetLibrary::HookSpawnPickupNatives();
             AFortAthenaVehicleSpawner::HookVTables();
             UQuestInteractableComponent::HookVTables();
+            // 12.10+ Creative: the Matchmaking Portal's island code (ServerSetLinkCode, its _Complete and the player's
+            // ServerSetPortalLinkCode, stripped), and its "On With Timeout" lock at the game's start (OnMinigameStarted,
+            // and the BeginPlay and EndPlay that bind it, stripped).
+            UFortPortalComponent::HookNatives();
+            UFortPortalComponent::HookVTables();
+            UFortControllerComponent_Portal::HookVTables();
+            // 12.50's Operation: Payload: the route splines and cameras register with the mutator, and its cart (stripped).
+            URegisterWithMutatorComponent::HookVTables();
+            AFortAthenaMutator_Uranium::HookVTables();
             AFortGameModeZone::HookCreateAIDirector();
             if (Packed::Changelist() >= 5793395)
             {
@@ -695,6 +713,8 @@ static void InstallHooks()
         AFortPlayerPawn::HookGroupEmoteNative();
         AFortPlayerPawn::HookForceOpenParachuteNative();
         AFortPawn::HookEmoteNatives();
+        // 12.40: Ride the Lightning's escort and spotter vehicles' stripped speed setter.
+        UFortMovementComp_GroundSpline::HookNatives();
         UNetDriver::AddPreReplicationCallback(&AFortPawn::RemoveDestroyedWeaponsFromLists);
         ACharacter::HookCheatMovement();
         ACharacter::OnCheatMovement = &UFortCheatManager::OnCheatMovement;
@@ -755,6 +775,8 @@ static void InstallHooks()
             UFortControllerComponent_Aircraft::HookVTables();
             AFortPlayerPawnAthena::HookNatives();
             AFortPlayerPawnAthena::HookVTables();
+            // Temporary diagnostic for #1157, remove once the cause is found (owner OK 2026-12-15).
+            Diag1157::Install();
             AFortAthenaExitCraftSpawner::HookNatives();
             ABuildingFoundation::HookNatives();
             ABGAConsumableSpawner::HookNatives();
@@ -854,12 +876,6 @@ static void InstallHooks()
             ABuildingWall::HookVTables();
             // 10.20+ Creative: the Conditional Button's lock (Unlock, stripped).
             UFortCreativeKeyLockComponent::HookNatives();
-            // 12.10+ Creative: the Matchmaking Portal's island code (ServerSetLinkCode, its _Complete and the player's
-            // ServerSetPortalLinkCode, stripped), and its "On With Timeout" lock at the game's start (OnMinigameStarted, and
-            // the BeginPlay and EndPlay that bind it, stripped).
-            UFortPortalComponent::HookNatives();
-            UFortPortalComponent::HookVTables();
-            UFortControllerComponent_Portal::HookVTables();
             // 10.20+ Creative: the Capture Area's item capture (CaptureItemsFromPickup / FromPlayer, RemoveItemsFromPlayer, stripped) and its
             // watch on the inventories of the players inside (BindToControllerInventoryChangedEvent, stripped).
             ABuildingProp_CaptureArea::HookCallSites();

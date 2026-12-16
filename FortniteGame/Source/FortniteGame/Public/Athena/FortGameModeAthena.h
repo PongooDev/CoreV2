@@ -97,6 +97,22 @@ public:
     // times and next place set for the new SafeZonePhase.
     DefineUProperty(FMulticastScriptDelegate, OnSafeZoneUpdated)
     static bool HasSafeZoneUpdated() { return Member_OnSafeZoneUpdated.IsAvailable(); }
+    // Set as the game mode's last mutator registers (12.50 0x1927140), right before it broadcasts OnAllGameplayModifiersRegistered.
+    DefineUProperty(bool, bAllGameplayModifiersRegistered)
+    static bool HasAllGameplayModifiersRegistered() { return Member_bAllGameplayModifiersRegistered.IsAvailable(); }
+    // OnAllGameplayModifiersRegistered (21.40's FNotifyGameplayModifiersRegistered, no parameters) isn't reflected. 12.50 keeps it
+    // in the 0x10 between OnSafeZoneUpdated (+0xAA0) and bAllGameplayModifiersRegistered (+0xAC0); null where that gap isn't there.
+    FMulticastScriptDelegate* GetOnAllGameplayModifiersRegistered() const
+    {
+        if (!HasSafeZoneUpdated() || !HasAllGameplayModifiersRegistered())
+        {
+            return nullptr;
+        }
+        const int32_t Delegate = Member_OnSafeZoneUpdated.GetOffsetChecked() + static_cast<int32_t>(sizeof(FMulticastScriptDelegate));
+        return Member_bAllGameplayModifiersRegistered.GetOffsetChecked() - Delegate == static_cast<int32_t>(sizeof(FMulticastScriptDelegate))
+            ? reinterpret_cast<FMulticastScriptDelegate*>(reinterpret_cast<uint8_t*>(const_cast<AFortGameModeAthena*>(this)) + Delegate)
+            : nullptr;
+    }
     // Up to 4.2; 4.4 reads its playlist's MaxTeamSize instead.
     DefineUProperty(bool, bSquadPlay)
     static bool HasSquadPlay() { return Member_bSquadPlay.IsAvailable(); }

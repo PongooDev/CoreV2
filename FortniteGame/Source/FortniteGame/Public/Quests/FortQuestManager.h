@@ -161,6 +161,8 @@ class UFortQuestManager : public UObject
     // 11.00: InitQuests binds it to the player controller's OnPlayerPawnPossessed (CL-9562734 +0x1BC5A90); its exec
     // (CL-9603448 +0x1E45FB0) reads the pawn and calls the shared empty function, so Core's native runs instead.
     DefineUFunction(InitializeQuestAbilities)
+    // 12.21+ (Exec, Final, Private; 21.40's UFortCheatManager::Quests_GiveAthenaXp).
+    DefineUFunction(GiveAthenaXp)
 
 public:
     // The quests the manager's profile holds, as quest items (the server's copy for a player).
@@ -198,6 +200,11 @@ public:
     // quest on PlayerPawn's ability system: the alter ego styles' outfit challenges, "crouch near an enemy", "deal damage
     // after hiding", the Unfused carry/throw/destroy ones and the feats that need to know a recent bus jump or revive.
     void InitializeQuestAbilities(APawn* PlayerPawn);
+    // Server, the "giveathenaxp <XpAmount>" cheat (12.21+): XpAmount of match XP for the quest manager's player, as an XP
+    // event's goes to the registered XP component (OnXpValueDeltasUpdate), so the match report sends it to the backend.
+    void GiveAthenaXp(float XpAmount);
+    // Whether Core's GiveAthenaXp runs in this build (its exec is compiled out; HookNatives gives the UFunction Core's).
+    static bool HasGiveAthenaXp() { return bGiveAthenaXpRestored; }
 
     void GetSourceAndContextTags(FGameplayTagContainer& OutSourceTags, FGameplayTagContainer& OutContextTags);
     UFortQuestItem* GetQuestWithDefinition(UFortQuestItemDefinition* Definition);
@@ -245,6 +252,9 @@ private:
     DECLARE_FUNCTION(execHandleQuestsUpdated);
     DECLARE_FUNCTION(execInitializeQuestAbilities);
     static void HookInitializeQuestAbilities();
+    DECLARE_FUNCTION(execGiveAthenaXp);
+    static void HookGiveAthenaXp();
+    static inline bool bGiveAthenaXpRestored = false;
     // EquippedQuestAbilities, or Core's own list for 10.20 to 10.40, whose quest manager reflects none.
     TStructArray<FFortAbilitySetHandle>& GetEquippedQuestAbilities();
     void HandlePawnDidDamage(AActor* DamagedActor, float Damage, AActor* DamageCauser);

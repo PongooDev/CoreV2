@@ -144,10 +144,29 @@ static void SetURL(IHttpRequest* Request, const FString& URL)
     (*Original)(Request, FString(Target));
 }
 
-static bool HookRequest(const wchar_t* Name, const wchar_t* ProcessRequestText, FSetURL* Original, FSetURL Replacement)
+// 12.50 (CL-13137020, UE 4.25) moved the libcurl text out of FCurlHttpRequest::ProcessRequest into
+// FCurlHttpThread::StartThreadedRequest (0x38821D0), and SetURL (0x3880370, slot 10 of 0x66D9F60) now warns when the
+// request is in flight, so the request's vtable slot is taken from SetURL's own warning.
+static void** SetURLSlotByText(const wchar_t* SetURLText)
 {
-    void** VTable = RequestVTable(ProcessRequestText);
-    return Hooks::SwapVTable(Name, VTable, SetURLSlot, reinterpret_cast<void*>(Replacement), reinterpret_cast<void**>(Original));
+    const std::vector<uintptr_t> Refs = SetURLText ? Finder::StringRefs(SetURLText) : std::vector<uintptr_t>{};
+    const uintptr_t SetURL = Refs.size() == 1 ? Finder::FunctionStart(Refs.front()) : 0;
+    const std::vector<void**> Slots = SetURL ? Finder::ReadOnlySlotsHolding(SetURL) : std::vector<void**>{};
+    return Slots.size() == 1 ? Slots.front() : nullptr;
+}
+
+static bool HookRequest(const wchar_t* Name, const wchar_t* ProcessRequestText, FSetURL* Original, FSetURL Replacement, const wchar_t* SetURLText = nullptr)
+{
+    if (void** VTable = RequestVTable(ProcessRequestText))
+    {
+        return Hooks::SwapVTable(Name, VTable, SetURLSlot, reinterpret_cast<void*>(Replacement), reinterpret_cast<void**>(Original));
+    }
+    if (void** Slot = SetURLSlotByText(SetURLText))
+    {
+        Log::Info(L"Redirect: {} found by its in-flight warning (slot at 0x{:X})", Name, reinterpret_cast<uintptr_t>(Slot) - Finder::ImageBase());
+        return Hooks::SwapVTable(Name, Slot, 0, reinterpret_cast<void*>(Replacement), reinterpret_cast<void**>(Original));
+    }
+    return Hooks::SwapVTable(Name, nullptr, SetURLSlot, reinterpret_cast<void*>(Replacement), reinterpret_cast<void**>(Original));
 }
 namespace
 {
@@ -183,14 +202,22 @@ static void* CreateWebSocketHK(void* Module, void* OutWebSocket, const FString& 
 
 // A CreateWebSocket body: mov rcx, [reg+8] (the module's WebSocketsManager), then call [reg+10h] (its
 // CreateWebSocket), within the first 0x80 bytes.
-static bool ForwardsToManager(uintptr_t Function)
+// 12.50 (CL-13137020, UE 4.25) keeps the manager at +20h and first copies the protocols and tracks the new socket:
+// FWebSocketsModule::CreateWebSocket (slot 9, 0x4815180) reads mov rcx, [r12+20h] and calls [r10+10h] at 0x4815336, and
+// slot 8 (0x4815460) reaches it through the vtable ([r10+48h]). bWide takes any small member and the whole body.
+static bool ForwardsToManager(uintptr_t Function, bool bWide = false)
 {
     const uintptr_t End = Function ? Finder::FunctionEnd(Function) : 0;
     bool bManager = false;
-    for (uintptr_t Site = Function; End && Site + 4 <= End && Site < Function + 0x80; ++Site)
+    for (uintptr_t Site = Function; End && Site + 4 <= End && Site < Function + (bWide ? 0x400 : 0x80); ++Site)
     {
         const auto* Code = reinterpret_cast<const uint8_t*>(Site);
         bManager |= Code[0] == 0x48 && Code[1] == 0x8B && (Code[2] & 0xF8) == 0x48 && (Code[2] & 0x07) != 0x04 && Code[3] == 0x08;
+        if (bWide && Site + 5 <= End && (Code[0] & 0xFE) == 0x48 && Code[1] == 0x8B && (Code[2] & 0xF8) == 0x48)
+        {
+            const uint8_t Member = (Code[2] & 0x07) != 0x04 ? Code[3] : (Code[0] == 0x49 && Code[3] == 0x24 ? Code[4] : 0);
+            bManager |= Member >= 0x08 && Member < 0x80 && (Member & 0x07) == 0;
+        }
         if (bManager && Code[0] == 0xFF && (Code[1] & 0xF8) == 0x50 && (Code[1] & 0x07) != 0x04 && Code[2] == 0x10)
         {
             return true;
@@ -227,6 +254,18 @@ static std::vector<uintptr_t> FindCreateWebSockets()
                     break;
                 }
                 if (ForwardsToManager(Entry))
+                {
+                    Add(Entry);
+                }
+            }
+            for (int32_t Slot = 8; Found.empty() && Slot < 12; ++Slot)
+            {
+                const uintptr_t Entry = reinterpret_cast<uintptr_t>(Module[Slot]);
+                if (Entry < Finder::TextBegin() || Entry >= Finder::TextEnd())
+                {
+                    break;
+                }
+                if (ForwardsToManager(Entry, true))
                 {
                     Add(Entry);
                 }
@@ -350,7 +389,7 @@ bool HttpRedirect::Hook()
 
     const bool bCurl = HookRequest(L"FCurlHttpRequest::SetURL",
         L"Could not set libcurl options for easy handle, processing HTTP request failed. Increase verbosity for additional information.",
-        &CurlSetURLOG, &SetURL<&CurlSetURLOG>);
+        &CurlSetURLOG, &SetURL<&CurlSetURLOG>, L"FCurlHttpRequest::SetURL() - attempted to set url on a request that is inflight");
     // 5.41 (CL-4363240) has no WinInet requests: FHttpModule::StartupModule only warns that "-HTTP=WinInet is no longer
     // valid" (0x1EBB2F9) and makes every request libcurl's, so there is no FHttpRequestWinInet vtable to hook.
     static constexpr wchar_t WinInetRemoved[] = L"-HTTP=WinInet is no longer valid";

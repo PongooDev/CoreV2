@@ -90,6 +90,9 @@ public:
     // Creative: Creative_NoApollo_Terrain): a server on such a map serves only its playlists, any other server excludes
     // The Combine.
     void SetPlaylistsToServe();
+    // The mesh network node of the server pool that runs this map's playlists (12.50's Party Royale: Edge), set before
+    // the map's actors begin play (UWorld::OnBeforeBeginPlay), and the world's game state's MeshNetworkStatus once it has one.
+    static void SetServerMeshNode(UWorld* World);
 
     TSubclassOf<AGameSession> GetGameSessionClass() const;
     APawn* SpawnDefaultPawnFor_Implementation(AController* NewPlayer, AActor* StartSpot);

@@ -225,6 +225,12 @@ public:
     // 21.40's OnMissionManagerCreatedEvent: SpawnMissionManager broadcasts it once the mission manager it spawned has
     // loaded its record's missions. Null where the build has none Core can read (Natives::AFortGameState_OnMissionManagerCreatedEvent).
     TMulticastDelegate<>* GetOnMissionManagerCreatedEvent();
+    // 21.40's OnAllAdditionalPlaylistLevelsVisibleDelegate: OnFinishedShowingAdditionalPlaylistLevel broadcasts it once every
+    // additional playlist level is visible. Null where the build has none Core can read
+    // (Natives::AFortGameState_OnAllAdditionalPlaylistLevelsVisibleDelegate).
+    TMulticastDelegate<>* GetOnAllAdditionalPlaylistLevelsVisibleDelegate();
+    // Reads its offset once AdditonalPlaylistLevels' is known (Natives::AFortGameState_AdditonalPlaylistLevelsOffset).
+    static bool ResolveOnAllAdditionalPlaylistLevelsVisibleDelegate();
     // The game's own multicast (Net, NetReliable, NetMulticast): the server and every client fetch the event calendar
     // again at once, not at its cacheExpire (4.5's _Implementation, 0xC77C70, has the seasonal event manager's calendar
     // download it, 0xF20400). False where the build has no such function.

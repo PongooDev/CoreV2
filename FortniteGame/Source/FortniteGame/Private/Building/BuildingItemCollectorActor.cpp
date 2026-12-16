@@ -2,6 +2,7 @@
 #include "Building/BuildingItemCollectorActor.h"
 #include "Building/BuildingItemWeaponUpgradeActor.h"
 #include "Athena/FortAthenaMapInfo.h"
+#include "Athena/FortAthenaVehicle.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Containers/Map.h"
 #include "Containers/UnrealString.h"
@@ -53,6 +54,18 @@ static UFortWorldItemDefinition* LoadPrimaryAssetItem(const FItemCollectorPrimar
         }
     }
     return nullptr;
+}
+
+const FTransform* ABuildingItemCollectorActor::GetLootSpawnWorldTransformOverride() const
+{
+    if (!FindStaticFunction_SetLootSpawnWorldTransformOverride() || !Member_LootSpawnLocation.IsAvailable())
+    {
+        return nullptr;
+    }
+    const uintptr_t Offset = (static_cast<uintptr_t>(Member_LootSpawnLocation.GetOffsetChecked()) + sizeof(FVector) + 0xF) & ~static_cast<uintptr_t>(0xF);
+    const uint8_t* Base = reinterpret_cast<const uint8_t*>(this);
+    const bool bUseLootSpawnWorldTransformOverride = *(Base + Offset + sizeof(FTransform)) != 0;
+    return bUseLootSpawnWorldTransformOverride ? reinterpret_cast<const FTransform*>(Base + Offset) : nullptr;
 }
 
 const FItemCollectorRow* ABuildingItemCollectorActor::GetItemCollectorRow() const
@@ -243,6 +256,41 @@ void ABuildingItemCollectorActor::FinishItemSelectionSetup()
 #endif
 }
 
+bool ABuildingItemCollectorActor::SpawnVehicleOutput(UFortVehicleItemDefinition* VehicleItem, const FTransform& SpawnTransform)
+{
+#if WITH_SERVER_CODE
+    UWorld* World = GetWorld();
+    TAssetSubclassOf<UClass>& VehicleActorClass = VehicleItem->VehicleActorClass;
+    UClass* VehicleClass = VehicleActorClass.LoadSynchronous();
+    if (!World || !VehicleClass)
+    {
+        UE_LOG(LogFortBuilding, Warning, TEXT("Vending machine: %s has no vehicle class for %s"), *GetName(), *VehicleItem->GetName());
+        return false;
+    }
+    // The spot can hold a vehicle already (the machine's Blueprint disables itself while one overlaps its spawn box).
+    FActorSpawnParameters SpawnParameters;
+    SpawnParameters.Owner = this;
+    SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+    AFortAthenaVehicle* Vehicle = Cast<AFortAthenaVehicle>(World->SpawnActor(VehicleClass, &SpawnTransform, SpawnParameters));
+    if (!Vehicle)
+    {
+        UE_LOG(LogFortBuilding, Warning, TEXT("Vending machine: %s couldn't spawn %s"), *GetName(), *VehicleClass->GetName());
+        return false;
+    }
+    struct
+    {
+        AFortAthenaVehicle* Vehicle;
+    } Params{ Vehicle };
+    const FMulticastScriptDelegate& VehicleSpawnedDelegate = VehicleSpawned;
+    VehicleSpawnedDelegate.ProcessMulticastDelegate(&Params);
+    const FVector Location = SpawnTransform.GetLocation();
+    UE_LOG(LogFortBuilding, Log, TEXT("Vending machine: %s spawned %s (%s) at (%.0f, %.0f, %.0f)"), *GetName(), *Vehicle->GetName(), *VehicleItem->GetName(), Location.X, Location.Y, Location.Z);
+    return true;
+#else
+    return false;
+#endif
+}
+
 void ABuildingItemCollectorActor::GrantOutput(AFortPlayerController* PlayerController, UFortWorldItemDefinition* InputItem)
 {
 #if WITH_SERVER_CODE
@@ -277,6 +325,13 @@ void ABuildingItemCollectorActor::GrantOutput(AFortPlayerController* PlayerContr
     {
         const float Length = FMath::Sqrt(LocalSpawn.X * LocalSpawn.X + LocalSpawn.Y * LocalSpawn.Y);
         LocalDirection = FVector(LocalSpawn.X / Length, LocalSpawn.Y / Length, 0.0f);
+    }
+    // 12.50+: a collector's Blueprint may place its output itself (SetLootSpawnWorldTransformOverride: Party Royale's
+    // machines, their LootSpawnTransform on the root's world transform, a vehicle machine's well beside it).
+    const FTransform* SpawnOverride = GetLootSpawnWorldTransformOverride();
+    if (SpawnOverride)
+    {
+        SpawnLocation = SpawnOverride->GetLocation();
     }
     const float ConeHalfAngle = FMath::Clamp(static_cast<float>(LootTossConeHalfAngle), 0.0f, 90.0f) * DegreesToRadians;
     AFortPawn* Pawn = PlayerController->MyFortPawn;
@@ -328,6 +383,20 @@ void ABuildingItemCollectorActor::GrantOutput(AFortPlayerController* PlayerContr
     const FRotator SpawnRotation(0.0f, 0.0f, 0.0f);
     for (FFortItemEntry* Entry : Entries)
     {
+        // 12.50+ (VehicleSpawned): a vehicle item (Party Royale's quad and boat machines: VID_AntelopeVehicle,
+        // VID_MeatballVehicle_L) is given as its vehicle, spawned at the collector's loot spawn transform and broadcast
+        // with VehicleSpawned, not tossed as a pickup nobody can hold. The server code is not in the client build; best
+        // guess at Epic's GrantOutput from the members it added for it.
+        UFortVehicleItemDefinition* VehicleItem = Member_VehicleSpawned.IsAvailable() && UFortVehicleItemDefinition::StaticClass()
+            ? Cast<UFortVehicleItemDefinition>(reinterpret_cast<UObject*>(static_cast<UFortItemDefinition*>(Entry->ItemDefinition))) : nullptr;
+        if (VehicleItem)
+        {
+            FTransform VehicleTransform = Transform;
+            VehicleTransform.SetLocation(SpawnLocation);
+            VehicleTransform.Scale3D = FVector(1.0f, 1.0f, 1.0f);
+            Spawned += SpawnVehicleOutput(VehicleItem, SpawnOverride ? *SpawnOverride : VehicleTransform) ? 1 : 0;
+            continue;
+        }
         // The machine is the pickup's spawn owner, as in 12.30's Battle Lab vending spawn (0xFFFF8009200EB690).
         AFortPickup* Pickup = AFortPickup::CreatePickup(World, *Entry, &SpawnLocation, &SpawnRotation, nullptr, nullptr, -1, 0, false, this);
         if (!Pickup)

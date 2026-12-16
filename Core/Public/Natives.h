@@ -755,6 +755,14 @@ namespace Natives
     // lea rcx, [rbx+678h]; call). Read from SpawnMissionManager on first use (AFortGameState::GetOnMissionManagerCreatedEvent):
     // -1 not read yet, 0 not there.
     inline ptrdiff_t AFortGameState_OnMissionManagerCreatedEvent = -1;
+    // AFortGameState::OnAllAdditionalPlaylistLevelsVisibleDelegate (21.40's name; an unreflected TMulticastDelegate<void()>),
+    // which OnFinishedShowingAdditionalPlaylistLevel broadcasts once every additional playlist level is visible (12.50
+    // 0x1E69F90: lea rcx, [rsi+608h]; call). Read on first use (AFortGameState::GetOnAllAdditionalPlaylistLevelsVisibleDelegate):
+    // -1 not read yet, 0 not there.
+    inline ptrdiff_t AFortGameState_OnAllAdditionalPlaylistLevelsVisibleDelegate = -1;
+    // AFortPlayerPawn::SetStasisMode(EFortPawnStasisMode), read from AFortAthenaMutator_Uranium::StartEndOfRoundStasis's
+    // body (12.50 0x1B07BA0 -> 0x230D500). Null where not read.
+    inline void (*AFortPlayerPawn_SetStasisMode)(void* This, uint8_t NewStasisMode) = nullptr;
     inline void* (*UFortMissionInfo_GenerateMissionDifficultyOptions)(UFortMissionInfo* This, void* Result, void* RandomStream, const void* GenerationParams) = nullptr;
     inline ptrdiff_t AFortWorldManager_MissionGenerationRandomStream = -1;
     inline int32_t AFortWorldManager_ConditionalFoundationRequestSize = 0;

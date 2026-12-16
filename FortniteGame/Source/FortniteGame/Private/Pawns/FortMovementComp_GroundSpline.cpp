@@ -5,6 +5,7 @@
 #include "GameFramework/GameStateBase.h"
 #include "Log.h"
 #include "Natives.h"
+#include "ReflectionParams.h"
 #include "UObject/Class.h"
 #include "UObject/StructOnScope.h"
 #include "Logging/LogMacros.h"
@@ -31,6 +32,19 @@ void UFortMovementComp_GroundSpline::SetTargetSpeeds(const FGroundSplineSpeedDat
     FGroundSplineSpeedData::StaticStruct()->CopyScriptStruct(&Speeds, &NewTargetSpeeds);
     Speeds.Timestamp = GameState->GetServerWorldTimeSeconds();
 #endif
+}
+
+void UFortMovementComp_GroundSpline::SetSpline(UObject* NewTravelSpline, float NewDistanceOnSpline)
+{
+    UFunction* const Function = FindStaticFunction_SetSpline();
+    if (!Function)
+    {
+        return;
+    }
+    Reflection::FParams Params(Function);
+    Params.Set(L"NewTravelSpline", NewTravelSpline);
+    Params.Set(L"NewDistanceOnSpline", NewDistanceOnSpline);
+    Params.Call(this);
 }
 
 DEFINE_FUNCTION(UFortMovementComp_GroundSpline::execSetTargetSpeeds)

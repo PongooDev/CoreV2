@@ -2,6 +2,7 @@
 
 #include "GameFramework/MovementComponent.h"
 #include "Reflection.h"
+#include "UObject/ScriptDelegates.h"
 #include "UObject/Stack.h"
 
 // The speeds a ground spline mover is asked to reach; the server stamps Timestamp with its world time when it sets them.
@@ -19,12 +20,17 @@ class UFortMovementComp_GroundSpline : public UMovementComponent
 {
     DefineUnrealClass(UFortMovementComp_GroundSpline, FortniteGame)
     DefineUFunction(SetTargetSpeeds)
+    DefineUFunction(SetSpline)
 
 public:
     // Replicated (OnRep_TargetSpeeds); the component's tick moves towards it.
     DefineUStructProperty(FGroundSplineSpeedData, TargetSpeeds)
+    // (int32 SplinePointIndex, bool bWasMovingForward): the component's tick crossed one of its spline's points.
+    DefineUProperty(FMulticastScriptDelegate, OnCrossedSplinePoint)
 
     void SetTargetSpeeds(const FGroundSplineSpeedData& NewTargetSpeeds);
+    // The game's own (BlueprintAuthorityOnly, 12.50 exec 0x29B1BB0): travel along NewTravelSpline from NewDistanceOnSpline.
+    void SetSpline(UObject* NewTravelSpline, float NewDistanceOnSpline);
 
     static void HookNatives();
 

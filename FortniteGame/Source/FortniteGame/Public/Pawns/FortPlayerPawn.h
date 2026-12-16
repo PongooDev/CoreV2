@@ -184,6 +184,9 @@ public:
 
     static ptrdiff_t LastEquippedWeaponGUIDOffset();
     static ptrdiff_t StasisModeOffset() { return Member_StasisMode.GetOffsetChecked(); }
+    // The game's own (Natives::AFortPlayerPawn_SetStasisMode, where read): StasisMode and the pawn's reaction to it
+    // (EFortPawnStasisMode; 2 holds the pawn where it is). False where the build's isn't read.
+    bool SetStasisMode(uint8_t NewStasisMode);
     // From 6.00 (the gadgets' anim and footstep overrides: Shadow Stones, 6.21's Butterfly ghost): the pawn's priority
     // stacks of overrides, the highest on top (FortPlayerPawn.cpp). UFortGadgetItemDefinition::ApplyGadgetData pushes a
     // held gadget's, RemoveGadgetData pops them. The client builds strip all four.

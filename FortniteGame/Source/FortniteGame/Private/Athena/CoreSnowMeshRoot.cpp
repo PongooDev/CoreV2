@@ -5,11 +5,13 @@
 #include "Athena/FortPlayerControllerAthena.h"
 #include "BackendRequest.h"
 #include "Containers/Array.h"
+#include "Engine/EngineTypes.h"
 #include "Engine/LevelStreaming.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "GameThread.h"
 #include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Log.h"
 #include "MeshNetworkSubsystem.h"
 #include "Online/NotForLicensees/FortMcpConfig.h"
@@ -43,6 +45,7 @@ static TWeakObjectPtr<UObject> SnowScripting;
 // that loads the map again for its next match is still an Edge there, and that world's Blueprints still wait for
 // the root's state.
 static bool bCoreMadeEdge = false;
+static bool bLoggedHeldHits = false;
 
 // A Blueprint member of Object by name, when the build's class has it with this size.
 template <typename T>
@@ -54,6 +57,22 @@ static T* BlueprintMember(UObject* Object, const wchar_t* Name)
         return nullptr;
     }
     return reinterpret_cast<T*>(reinterpret_cast<uint8_t*>(Object) + Property->GetOffset_ForInternal());
+}
+
+// BP_SnowScripting's TeleportStragglersTimer (SnowStart: TeleportToPillarsTime, 60 s, from GWS0's start) still running.
+// UKismetSystemLibrary::K2_IsTimerActiveHandle, as the Blueprint's PillarsConcluded asks it.
+static bool IsTeleportStragglersTimerActive(UObject* Snow)
+{
+    const FTimerHandle* Timer = BlueprintMember<FTimerHandle>(Snow, L"TeleportStragglersTimer");
+    UClass* Library = Timer ? UKismetSystemLibrary::StaticClass() : nullptr;
+    UFunction* IsTimerActive = Library ? Library->FindFunctionByName(FName(L"K2_IsTimerActiveHandle", FNAME_Find)) : nullptr;
+    if (!IsTimerActive || !Timer->IsValid())
+    {
+        return false;
+    }
+    Reflection::FParams Params(IsTimerActive, true);
+    return Params.Set(L"WorldContextObject", Snow) && Params.Set(L"Handle", *Timer) && Params.Call(Library->GetDefaultObject())
+        && Params.Take<bool>(L"ReturnValue");
 }
 
 static bool CallBlueprintFunction(UObject* Object, const wchar_t* Name)
@@ -121,6 +140,7 @@ void FCoreSnowMeshRoot::SetUp(AFortGameModeAthena* GameMode)
         return;
     }
     SnowScripting = Snow;
+    bLoggedHeldHits = false;
 
     // What the root had replicated by the time a match joined, before the edge's Blueprint looks (its node type, below,
     // starts BindCalendarEvents): the five challenges complete, and the pillars not voted yet (ResetUTCTime, the
@@ -252,6 +272,22 @@ void FCoreSnowMeshRoot::HandlePillarDamage(UObject* Pillars, int32_t Damage, UOb
     }
     if (Index < 0)
     {
+        return;
+    }
+    // A vote that ends while BP_SnowScripting still waits to teleport the stragglers (its first 60 s) is taken as one
+    // that ended before this server joined: PillarsConcluded -> PillarsAlreadyConcluded -> LateJoinersDontTeleport, so
+    // StartOutroPrep skips the float and WhiteoutAndTeleport and everyone already in the vault stays there (#1166).
+    // Epic's root summed every edge's hits against its hotfixed health and never concluded that early; this root counts
+    // one server's hits against the Blueprint's 1000, so it counts them from the stragglers' teleport on. Best guess:
+    // the root's own gate isn't in the client paks.
+    UObject* Snow = SnowScripting.Get();
+    if (Snow && IsTeleportStragglersTimerActive(Snow))
+    {
+        if (!bLoggedHeldHits)
+        {
+            bLoggedHeldHits = true;
+            UE_LOG(LogFort, Log, TEXT("Unvaulting: %s's hits count once the stragglers are teleported (TeleportStragglersTimer still running)"), *Pillars->GetName());
+        }
         return;
     }
     const float* Multiplier = BlueprintMember<float>(Pillars, L"DamageMultiplier");

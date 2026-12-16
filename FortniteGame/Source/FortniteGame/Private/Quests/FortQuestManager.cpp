@@ -45,6 +45,7 @@
 #include "Pawns/FortPlayerPetRepState.h"
 #include "Packed.h"
 #include "Weapons/FortWeapon.h"
+#include "Player/FortCheatManager.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerState.h"
 #include "RemoteControlledPawn/FortRemoteControlledPawnAthena.h"
@@ -1982,6 +1983,39 @@ static void GrantXPEvent(UFortQuestManager* QuestManager, UFortPlayerControllerA
     }
 }
 
+// 12.21 to 12.41 keep the exec but not the body: 12.41's UFunction runs the float exec it shares with
+// UCaptureComponent::SetProgressDecaySpeed (RVA 0x26B6760), which steps XpAmount and calls the shared empty function.
+// Epic's body isn't in any build on hand; best guess at what it did: the amount as one XP event's worth of match XP
+// (OnXpValueDeltasUpdate's MatchXp), which the registered XP component's intact OnXpUpdated adds to TotalXpEarned, the
+// XP the match report sends (AFortGameModeAthena's recordresults). No Supercharged XP and no popup: it names no accolade.
+void UFortQuestManager::GiveAthenaXp(float XpAmount)
+{
+    UFortRegisteredPlayerInfo* const PlayerInfo = Cast<UFortRegisteredPlayerInfo>(GetOuter());
+    AFortPlayerController* const PlayerController = PlayerInfo ? PlayerControllerOf(PlayerInfo) : nullptr;
+    AFortPlayerControllerAthena* const AthenaController = UFortPlayerControllerAthenaXPComponent::IsAvailable() && HasXPDelegates()
+        ? Cast<AFortPlayerControllerAthena>(PlayerController) : nullptr;
+    UFortPlayerControllerAthenaXPComponent* const XPComponent = AthenaController ? static_cast<UFortPlayerControllerAthenaXPComponent*>(AthenaController->XPComponent) : nullptr;
+    AFortPlayerController* const ReplyTo = UFortCheatManager::ReplyTo ? UFortCheatManager::ReplyTo : PlayerController;
+    const int32_t Xp = FMath::TruncToInt(XpAmount);
+    if (!XPComponent || Xp <= 0)
+    {
+        if (ReplyTo)
+        {
+            ReplyTo->ClientMessage(XPComponent ? FString(L"giveathenaxp needs an amount above 0") : FString(L"giveathenaxp needs a Battle Royale match with match XP"));
+        }
+        return;
+    }
+    // Possession registers it (AFortPlayerController::Possess); registering again changes nothing.
+    XPComponent->RegisterWithQuestManager(this);
+    BroadcastXpValueDeltasUpdate(this, 0, 0, 0, 0, Xp, Xp);
+    const int32_t TotalXp = XPComponent->TotalXpEarned;
+    UE_LOG(LogFortQuest, Log, TEXT("XP events: %s was given %d XP (giveathenaxp), %d XP in the match"), *GetNameSafe(PlayerController), Xp, TotalXp);
+    if (ReplyTo)
+    {
+        ReplyTo->ClientMessage(FString::Printf(TEXT("Gave %d XP: %d XP in the match, sent to your account when the match ends"), Xp, TotalXp));
+    }
+}
+
 // 11.00 (CL-9603448): Chapter 2's XP events (the medals, the accolades and their popups) come from the stat events,
 // through the XP table's rows (21.40's UFortQuestManagerComponent_Athena::CheckForXPTriggerOnStatEvent, from
 // HandleSendStatEvent). 11.00's quest manager holds their delegates (OnObjectiveStatXPGranted, OnXpValueDeltasUpdate),
@@ -2640,6 +2674,49 @@ DEFINE_FUNCTION(UFortQuestManager::execInitializeQuestAbilities)
     P_NATIVE_END;
 }
 
+DEFINE_FUNCTION(UFortQuestManager::execGiveAthenaXp)
+{
+    P_GET_PROPERTY(UFloatProperty, Z_Param_XpAmount);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+#if WITH_SERVER_CODE
+    static_cast<UFortQuestManager*>(Context)->GiveAthenaXp(Z_Param_XpAmount);
+#else
+    (void)Z_Param_XpAmount;
+#endif
+    P_NATIVE_END;
+}
+
+void UFortQuestManager::HookGiveAthenaXp()
+{
+#if WITH_SERVER_CODE
+    // The exec is shared (12.41's with UCaptureComponent::SetProgressDecaySpeed), so only this UFunction gets Core's native.
+    // Builds without the UFunction (before 12.21; 7.10, 9.00 and 9.30 have no such name), or whose exec reaches a body, keep theirs.
+    UFunction* const Function = FindStaticFunction_GiveAthenaXp();
+    const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
+    if (!Exec)
+    {
+        return;
+    }
+    // Finder's result (std::vector), kept by rule.
+    const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = Finder::DecodedDirectCalls(Exec);
+    const uintptr_t Native = Calls.empty() ? 0 : Calls.back().second;
+    if (!Native || !Finder::IsStubFunction(Native))
+    {
+        UE_LOG(LogFortQuest, Log, TEXT("Finder: UFortQuestManager::GiveAthenaXp is native in this build (exec +0x%llX)"), Exec - Finder::ImageBase());
+        return;
+    }
+    if (!UFortPlayerControllerAthenaXPComponent::IsAvailable() || !HasXPDelegates())
+    {
+        UE_LOG(LogFortQuest, Log, TEXT("Finder: UFortQuestManager::GiveAthenaXp is stripped (exec +0x%llX) and not restored here: no match XP component"), Exec - Finder::ImageBase());
+        return;
+    }
+    Function->SetNativeFunc(&execGiveAthenaXp);
+    bGiveAthenaXpRestored = true;
+    UE_LOG(LogFortQuest, Log, TEXT("Hook UFortQuestManager::GiveAthenaXp: native (exec +0x%llX was compiled out)"), Exec - Finder::ImageBase());
+#endif
+}
+
 // 10.30 on: no Damage stat event is left (none of the stripped wrapper's calls sends one). Core's handler of the pawn's
 // OnDidDamage, bound as the pawn is possessed (InitializeQuestAbilities' trigger), sends it.
 static void BindPawnDidDamage(UFortQuestManager* QuestManager, APawn* PlayerPawn)
@@ -3094,6 +3171,7 @@ void UFortQuestManager::HookNatives()
 {
 #if WITH_SERVER_CODE
     HookInitializeQuestAbilities();
+    HookGiveAthenaXp();
     // Looked up here, so the boot log says it (BindDamageDone uses it from the first player on).
     if (Member_DamageEventFlushDelaySeconds.IsAvailable())
     {

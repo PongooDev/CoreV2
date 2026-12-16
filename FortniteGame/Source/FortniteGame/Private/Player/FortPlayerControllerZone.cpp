@@ -2,6 +2,8 @@
 #include "Player/FortPlayerControllerZone.h"
 #include "AbilitySystemBlueprintLibrary.h"
 #include "AbilitySystemComponent.h"
+#include "Athena/FortPlayerControllerAthena.h"
+#include "Athena/FortPlayerPawnAthena.h"
 #include "AttributeSet.h"
 #include "Abilities/FortAbilitySet.h"
 #include "Athena/Mutators/FortAthenaMutator_GiveItemsAtGamePhaseStep.h"
@@ -26,6 +28,10 @@
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
 #include "Logging/LogMacros.h"
+#include "McpProfile.h"
+#include "Pawns/FortPlayerPawn.h"
+#include "ReflectionParams.h"
+#include "UObject/StructOnScope.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerController, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerController)
@@ -638,11 +644,180 @@ void AFortPlayerControllerZone::HookGadgetTrackedAttributeDelegate()
         Bind.bAttributePayload ? reinterpret_cast<void*>(&OnGadgetTrackedAttributeChangedPayloadHK) : reinterpret_cast<void*>(&OnGadgetTrackedAttributeChangedHK));
 }
 
+// AFortPlayerControllerZone's allow flag for ServerRequestLoadoutRefresh, which AllowLoadoutRefresh sets. 12.50's layout
+// has no member for it (the class's reflected members end before its stripped server state, and 21.40's layout names
+// none), so the controllers allowed are kept here.
+static TArray<FWeakObjectPtr> LoadoutRefreshAllowedControllers;
+
+void AFortPlayerControllerZone::AllowLoadoutRefresh()
+{
+#if WITH_SERVER_CODE
+    LoadoutRefreshAllowedControllers.RemoveAll([](const FWeakObjectPtr& Controller) { return !Controller.IsValid(); });
+    const FWeakObjectPtr Self(reinterpret_cast<UObject*>(this));
+    if (!LoadoutRefreshAllowedControllers.ContainsByPredicate([&Self](const FWeakObjectPtr& Controller) { return Controller == Self; }))
+    {
+        LoadoutRefreshAllowedControllers.Add(Self);
+    }
+    UE_LOG(LogFortPlayerController, Log, TEXT("AllowLoadoutRefresh: %s may refresh their loadout"), *GetNameSafe(this));
+#endif
+}
+
+DEFINE_FUNCTION(AFortPlayerControllerZone::execAllowLoadoutRefresh)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    reinterpret_cast<AFortPlayerControllerZone*>(Context)->AllowLoadoutRefresh();
+    P_NATIVE_END;
+}
+
+void AFortPlayerControllerZone::ServerRequestLoadoutRefresh_ImplementationHK(AFortPlayerControllerZone* This)
+{
+    This->ServerRequestLoadoutRefresh_Implementation();
+}
+
+void AFortPlayerControllerZone::ServerRequestLoadoutRefresh_Implementation()
+{
+#if WITH_SERVER_CODE
+    // Only after the booth allowed it, once: the locker's changes (SetCosmeticLockerSlot) went to the backend from the
+    // client, so the server's copy of the athena profile is queried again before the loadout is built from it.
+    const FWeakObjectPtr Self(reinterpret_cast<UObject*>(this));
+    const int32_t Allowed = LoadoutRefreshAllowedControllers.IndexOfByPredicate([&Self](const FWeakObjectPtr& Controller) { return Controller == Self; });
+    if (Allowed == INDEX_NONE)
+    {
+        UE_LOG(LogFortPlayerController, Warning, TEXT("ServerRequestLoadoutRefresh: %s asked without AllowLoadoutRefresh; ignored"), *GetNameSafe(this));
+        return;
+    }
+    LoadoutRefreshAllowedControllers.RemoveAtSwap(Allowed);
+
+    UObject* const ProfileObject = AFortPlayerController::HasAthenaProfile() ? static_cast<UObject*>(AthenaProfile) : nullptr;
+    UMcpProfile* const Profile = ProfileObject && UMcpProfile::StaticClass() && ProfileObject->IsA(UMcpProfile::StaticClass()) ? static_cast<UMcpProfile*>(ProfileObject) : nullptr;
+    using FOnQueryComplete = TBaseDelegate<void, const FMcpQueryResult&>;
+    const FOnQueryComplete OnComplete = FOnQueryComplete::CreateUObject(this, &AFortPlayerControllerZone::OnLoadoutRefreshQueryComplete);
+    if (!Profile || !Profile->QueryProfile(OnComplete))
+    {
+        UE_LOG(LogFortPlayerController, Warning, TEXT("ServerRequestLoadoutRefresh: %s's athena profile can't be queried (%s); their loadout is built from the profile as it is"),
+            *GetNameSafe(this), Profile ? L"UMcpProfile::QueryProfile not found" : L"no profile");
+        // The profile as the server has it: a succeeded answer.
+        alignas(16) uint8_t Result[0x40] = {};
+        Result[0] = 1;
+        OnLoadoutRefreshQueryComplete(*reinterpret_cast<const FMcpQueryResult*>(Result));
+        return;
+    }
+    UE_LOG(LogFortPlayerController, Log, TEXT("ServerRequestLoadoutRefresh: %s's athena profile is queried again"), *GetNameSafe(this));
+#endif
+}
+
+void AFortPlayerControllerZone::OnLoadoutRefreshQueryComplete(const FMcpQueryResult& Result)
+{
+#if WITH_SERVER_CODE
+    // FMcpQueryResult begins with FOnlineError: bSucceeded, then ErrorCode at +0x18. A failed query still rebuilds the
+    // loadout from the profile as the server has it, so the client's booth ability (waiting for the pawn's
+    // OnFinishedCharacterCustomization) can end.
+    const bool bSucceeded = *reinterpret_cast<const bool*>(&Result);
+    if (!bSucceeded)
+    {
+        UE_LOG(LogFortPlayerController, Warning, TEXT("ServerRequestLoadoutRefresh: %s's athena profile query failed (%s)"), *GetNameSafe(this),
+            **reinterpret_cast<const FString*>(reinterpret_cast<const uint8_t*>(&Result) + 0x18));
+    }
+
+    // As AFortPlayerController::GetOrInitializeHero (12.50 0x2341040) sets it at spawn, with bForceRefresh so the profile
+    // builds its loadout from the locker again.
+    AFortPlayerControllerAthena* const Controller = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(this));
+    UScriptStruct* const LoadoutStruct = Controller && AFortPlayerControllerAthena::HasCosmeticLoadout() ? FFortAthenaLoadout::StaticStruct() : nullptr;
+    if (!LoadoutStruct || !Finder::ResolveAthenaLoadoutWithOverridesLive())
+    {
+        return;
+    }
+    FStructOnScope Loadout(LoadoutStruct);
+    bool bValid = false;
+    Natives::AFortPlayerController_GetAthenaLoadoutWithOverridesInternal(this, reinterpret_cast<FFortAthenaLoadout*>(Loadout.GetStructMemory()), true, &bValid);
+    if (!bValid)
+    {
+        UE_LOG(LogFortPlayerController, Warning, TEXT("ServerRequestLoadoutRefresh: %s has no valid athena loadout; it stays as it was"), *GetNameSafe(this));
+        return;
+    }
+    LoadoutStruct->CopyScriptStruct(Controller->GetCosmeticLoadout(), Loadout.GetStructMemory());
+    Controller->ForceNetUpdate();
+
+    AFortPlayerPawnAthena* const Pawn = Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(Controller->GetPawn()));
+    if (Pawn && Pawn->HasCustomizationLoadout())
+    {
+        LoadoutStruct->CopyScriptStruct(Pawn->GetCosmeticLoadout(), Loadout.GetStructMemory());
+        if (UFunction* OnRepLoadout = AFortPlayerPawnAthena::FindCosmeticLoadoutOnRep())
+        {
+            Reflection::FParams Params(OnRepLoadout);
+            Params.Call(Pawn);
+        }
+        Pawn->ForceNetUpdate();
+    }
+
+    // The outfit's and back bling's parts, as Possess has them dressed (ApplyCharacterCustomization reads the
+    // controller's cosmetic loadout).
+    AFortPlayerState* const PartsState = Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
+    if (PartsState && Pawn && AFortPlayerState::CanApplyCharacterCustomization())
+    {
+        PartsState->ApplyCharacterCustomization(Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Pawn)));
+        PartsState->OnRep_CharacterParts();
+        PartsState->ForceNetUpdate();
+    }
+
+    // A new pickaxe takes the inventory's harvesting tool's place.
+    const FFortItemEntry* const OldPickaxe = Controller->FindPickaxeEntry(nullptr);
+    const UFortWorldItemDefinition* const NewPickaxe = OldPickaxe ? Controller->GetLoadoutPickaxe() : nullptr;
+    if (NewPickaxe && static_cast<UFortItemDefinition*>(OldPickaxe->ItemDefinition) != NewPickaxe)
+    {
+        const FGuid OldGuid = OldPickaxe->ItemGuid;
+        Controller->RemoveInventoryItem(OldGuid, 1, true, true);
+        Controller->GiveLoadoutPickaxe();
+    }
+    UE_LOG(LogFortPlayerController, Log, TEXT("ServerRequestLoadoutRefresh: %s's loadout refreshed (outfit %s)"), *GetNameSafe(this),
+        *GetNameSafe(reinterpret_cast<UObject*>(static_cast<UAthenaCharacterItemDefinition*>(Controller->GetCosmeticLoadout()->Character))));
+#endif
+}
+
+void AFortPlayerControllerZone::HookLoadoutRefresh()
+{
+#if WITH_SERVER_CODE
+    // 12.50 on: the booths' AllowLoadoutRefresh. 12.21-12.41 have ServerRequestLoadoutRefresh without it (and no booth);
+    // they keep it as the build has it.
+    UFunction* const AllowFunction = FindStaticFunction_AllowLoadoutRefresh();
+    UFunction* const RequestFunction = AllowFunction ? FindStaticFunction_ServerRequestLoadoutRefresh() : nullptr;
+    if (!RequestFunction || !(Natives::FFrame_Step || Finder::ResolveScriptFrame()))
+    {
+        return;
+    }
+    // Its exec is shared with other empty natives: the UFunction gets its own.
+    AllowFunction->SetNativeFunc(&execAllowLoadoutRefresh);
+    UE_LOG(LogFortPlayerController, Log, TEXT("Hook AFortPlayerControllerZone::AllowLoadoutRefresh: native"));
+
+    // The RPC's exec (12.50 0x2A2A0D0) calls the _Implementation through the vtable.
+    const int32_t Index = Finder::ImplementationIndex(RequestFunction);
+    if (Index < 0)
+    {
+        UE_LOG(LogFortPlayerController, Error, TEXT("Finder: AFortPlayerControllerZone::ServerRequestLoadoutRefresh_Implementation slot not found"));
+        return;
+    }
+    Finder::ResolveMcpProfileQuery();
+    Finder::ResolveAthenaLoadoutWithOverridesLive();
+    for (TObjectIterator<UClass> It; It; ++It)
+    {
+        UClass* Class = *It;
+        UObject* ClassDefault = Class->IsChildOf(StaticClass()) ? Class->GetDefaultObject(false) : nullptr;
+        void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+        if (VTable && Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Index])))
+        {
+            Hooks::SwapVTable(L"AFortPlayerControllerZone::ServerRequestLoadoutRefresh_Implementation", VTable, Index, reinterpret_cast<void*>(&ServerRequestLoadoutRefresh_ImplementationHK));
+        }
+    }
+#endif
+}
+
 void AFortPlayerControllerZone::HookVTables()
 {
     HookPossessionVTables();
     HookGameplayVoteVTables();
     HookGadgetTrackedAttributeDelegate();
+    HookLoadoutRefresh();
 
     // 8.00 (CL-5203069) moves the RPC to AFortPlayerControllerPvE, which restores it there.
     UFunction* TeleportCameraFunction = FindStaticFunction_ServerTriggerSetupTeleportCameraEvent();

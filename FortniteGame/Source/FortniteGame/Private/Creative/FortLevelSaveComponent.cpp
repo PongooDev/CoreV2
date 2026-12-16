@@ -890,12 +890,8 @@ bool FCreativeLoadedLinkData::SetFromLink(const FString& LinkJson)
     Link.IslandType = BackendRequest::JsonText(LinkJson, L"islandType");
     Link.QuestContextTag = BackendRequest::JsonText(LinkJson, L"questContextTag");
     Link.AccountId = OriginalAuthor.IsEmpty() ? BackendRequest::JsonText(LinkJson, L"accountId") : OriginalAuthor;
-    // 12.10+: the link's metadata.matchmaking. Its JoinInProgressType and JoinInProgressTeam aren't read: nothing in
-    // the portal's checks reads them. A published island's link carries no matchmaking (Core-Backend's linkJson has
-    // none), and the portal's party-size check reads a maximum of 0 as room for nobody, refusing even a solo party
-    // as too large for the island, so a link without limits gets Creative's usual island limits (1 to 16 players,
-    // the Max Players island setting's default from 14.40) instead of the zero-initialised struct's. An empty
-    // answer (no link) keeps 0.
+    // 12.10+: the link's metadata.matchmaking (a published island's has none, which leaves the settings empty). Its
+    // JoinInProgressType and JoinInProgressTeam aren't read: nothing in the portal's checks reads them.
     if (Member_MatchmakingSettings.IsAvailable() && FCreativeIslandMatchmakingSettings::IsAvailable())
     {
         const int32_t MatchmakingKey = LinkJson.Find(L"\"matchmaking\"", ESearchCase::CaseSensitive);
@@ -912,14 +908,6 @@ bool FCreativeLoadedLinkData::SetFromLink(const FString& LinkJson)
         Settings.NumberOfTeams = Number(L"numberOfTeams");
         Settings.PlayersPerTeam = Number(L"playersPerTeam");
         Settings.bAllowJoinInProgress = !Matchmaking.IsEmpty() && BackendRequest::JsonField(Matchmaking, L"bAllowJoinInProgress") == L"true";
-        if (!LinkJson.IsEmpty() && Settings.MaximumNumberOfPlayers <= 0 && Settings.PlayerCount <= 0)
-        {
-            Settings.MinimumNumberOfPlayers = Settings.MinimumNumberOfPlayers > 0 ? Settings.MinimumNumberOfPlayers : 1;
-            Settings.MaximumNumberOfPlayers = 16;
-            Settings.PlayerCount = 16;
-            Settings.NumberOfTeams = Settings.NumberOfTeams > 0 ? Settings.NumberOfTeams : 1;
-            Settings.PlayersPerTeam = Settings.PlayersPerTeam > 0 ? Settings.PlayersPerTeam : 16;
-        }
     }
     return true;
 #else

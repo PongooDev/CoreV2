@@ -710,6 +710,7 @@ static void InstallHooks()
         AFortPlayerPawn::HookNatives();
         AFortPlayerPawn::HookManualReviveNative();
         AFortPlayerPawn::HookGameStateModifiedGravityNative();
+        AFortPlayerPawn::HookServerThrowCarriedPlayerNative();
         AFortPlayerPawn::HookGroupEmoteNative();
         AFortPlayerPawn::HookForceOpenParachuteNative();
         AFortPawn::HookEmoteNatives();

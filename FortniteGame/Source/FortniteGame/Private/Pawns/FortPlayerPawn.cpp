@@ -1144,6 +1144,33 @@ void AFortPlayerPawn::HookManualReviveNative()
         bManualReviveTakesEffect ? L", with its revive effect override" : L"");
 }
 
+static FNativeFuncPtr ServerThrowCarriedPlayerOG = nullptr;
+
+DEFINE_FUNCTION(AFortPlayerPawn::execServerThrowCarriedPlayer)
+{
+    AFortPlayerPawn* const Hoister = static_cast<AFortPlayerPawn*>(Context);
+    ServerThrowCarriedPlayerOG(Context, TheStack, Z_Param__Result);
+#if WITH_SERVER_CODE
+    if (Hoister->DBNOHoistee)
+    {
+        Reflection::FParams Params(StaticFunction_LocalThrowCarriedPlayer());
+        Params.Call(Hoister);
+    }
+#endif
+}
+
+void AFortPlayerPawn::HookServerThrowCarriedPlayerNative()
+{
+    UFunction* const Function = FindStaticFunction_ServerThrowCarriedPlayer();
+    if (!Function || !FindStaticFunction_LocalThrowCarriedPlayer() || (!Natives::FFrame_Step && !Finder::ResolveScriptFrame()))
+    {
+        return;
+    }
+    ServerThrowCarriedPlayerOG = Function->GetNativeFunc();
+    Function->SetNativeFunc(&execServerThrowCarriedPlayer);
+    UE_LOG(LogFortPlayerPawn, Log, TEXT("Hook AFortPlayerPawn::ServerThrowCarriedPlayer: native, the carried player is thrown at once"));
+}
+
 void AFortPlayerPawn::UpdateGameStateModifiedGravity(float GravityMultiplier)
 {
 #if WITH_SERVER_CODE

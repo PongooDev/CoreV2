@@ -5,6 +5,7 @@
 #include "Containers/Map.h"
 #include "GameplayEffect.h"
 #include "GameplayTagContainer.h"
+#include "Math/Vector.h"
 #include "Reflection.h"
 #include "TimerManager.h"
 #include "UObject/Stack.h"
@@ -87,8 +88,9 @@ static_assert(sizeof(FUraniumRoundData) == 0x18);
 // empty function), the round machine (HandleRoundPhase: exec 0x279C9C0, shared, calls the empty 0x6879A0),
 // OnAllAdditionalPlaylistLevelsVisible (exec the shared stub 0x752DE0), OnPushCartReachedCheckPoint's server half (0x1B000B0
 // only shows the client's UI) and OnGamePhaseChanged's (slot 0x196, 0x1AFE8F0: a log line, then the base's).
-// Not restored yet: the push area (the cart's AddPlayerToPushArea/RemovePlayerFromPushArea/SetNearCheckpoint), each round's
-// teleport (TeleportMutator) and the moving respawns, overtime.
+// TickUraniumEvents and OnPushCartPushersOrDefendersChanged share the stub exec 0x752DE0.
+// Not restored yet: each round's teleport (TeleportMutator, AFortAthenaMutator_SynchronizedTeleport, itself stripped), the
+// moving respawns (RespawnLocationOffset_*, StartMovingRespawnCheckPointPct_*), overtime, TickUraniumEvents' game messages.
 class AFortAthenaMutator_Uranium : public AFortAthenaMutator
 {
     DefineUnrealClass(AFortAthenaMutator_Uranium, FortniteGame)
@@ -99,6 +101,7 @@ class AFortAthenaMutator_Uranium : public AFortAthenaMutator
     DefineUFunction(OnPushCartReachedCheckPoint)
     DefineUFunction(StartEndOfRoundStasis)
     DefineUFunction(MulticastSetWinningTeams)
+    DefineUFunction(TickUraniumEvents)
 
 public:
     DefineUProperty(UClass*, PushCartClass)
@@ -120,6 +123,12 @@ public:
     DefineUProperty(bool, bPushCartIsPushableAtStart)
     DefineUProperty(float, PushersAbandonedCartDuration)
     DefineUStructProperty(FScalableFloat, DestroyActorsOnNewRound)
+    // Where each team respawns: the intact CalculateRespawnData (12.50 0x1AEF750) picks by the cart's PusherTeam and
+    // scatters within RespawnRadius.
+    DefineUProperty(FVector, RespawnLocation_PusherTeam)
+    DefineUProperty(FVector, RespawnLocation_DefenderTeam)
+    DefineUStructProperty(FScalableFloat, EventTracking_TimeBetweenTicks)
+    DefineUStructProperty(FScalableFloat, EventTracking_CheckPointIsNearDistance)
 
     static bool IsAvailable() { return StaticClass() && Member_PushCartClass.IsAvailable() && Member_PushCart.IsAvailable(); }
     // What the round machine needs: its members and UFunctions, and room for the unreflected RegisteredPOIs and UnusedPOIs.
@@ -133,6 +142,9 @@ public:
     void OnPushCartReachedCheckPoint(int32_t CheckPointIndex);
     void StartEndOfRoundStasis();
     void MulticastSetWinningTeams(const TArray<uint8_t>& InWinningTeams);
+    // 21.40's: every EventTracking_TimeBetweenTicks of a round (TickUraniumEventsTimerHandle). Core restores the cart's
+    // near-checkpoint state (EventTracking_CheckPointIsNearDistance); the game messages aren't.
+    void TickUraniumEvents();
     // 21.40's AFortAthenaMutator_GameModeBase::OnGamePhaseChanged(EAthenaGamePhase), Uranium's override.
     void OnGamePhaseChanged(uint8_t NewPhase);
 
@@ -147,6 +159,7 @@ private:
     DECLARE_FUNCTION(execHandleRoundPhase);
     DECLARE_FUNCTION(execOnAllAdditionalPlaylistLevelsVisible);
     DECLARE_FUNCTION(execOnPushCartReachedCheckPoint);
+    DECLARE_FUNCTION(execTickUraniumEvents);
     static void BeginPlayHK(AFortAthenaMutator_Uranium* This);
     static void OnGamePhaseChangedHK(AFortAthenaMutator_Uranium* This, uint8_t NewPhase);
     static void HookRoundMachine(void** VTable);
@@ -158,6 +171,8 @@ private:
     void EndRound(uint8_t WinningTeam);
     void EndMatch();
     void SetRoundPhaseTimer(EUraniumRoundPhase NextRoundPhase, float Delay);
+    // Core's name: RespawnLocation_PusherTeam/DefenderTeam from the cart's checkpoints.
+    void UpdateRespawnLocations();
     // 21.40's unreflected members, in 12.50's padding: RoundPhaseTimerHandle, RoundStasisTimerHandle and bRoundTimerStarted
     // after CurrentRoundPhase (+0x778, +0x780, +0x788), HighestGamePhaseProcessed after OvertimeStartTime (+0x830).
     FTimerHandle& GetRoundPhaseTimerHandle() const;

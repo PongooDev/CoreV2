@@ -336,7 +336,6 @@ bool AFortPlayerPawn::EquipLastWeapon()
     return CallVirtual<bool>(this, Natives::AFortPlayerPawn_EquipLastWeaponIndex, false);
 }
 
-// 7.10 renamed LastEquippedWeaponGUID to LastEquippedWeaponOrGadgetGUID (EquipLastWeapon still reads it).
 bool AFortPlayerPawn::SetStasisMode(uint8_t NewStasisMode)
 {
     if (!Natives::AFortPlayerPawn_SetStasisMode)
@@ -347,6 +346,7 @@ bool AFortPlayerPawn::SetStasisMode(uint8_t NewStasisMode)
     return true;
 }
 
+// 7.10 renamed LastEquippedWeaponGUID to LastEquippedWeaponOrGadgetGUID (EquipLastWeapon still reads it).
 ptrdiff_t AFortPlayerPawn::LastEquippedWeaponGUIDOffset()
 {
     if (Member_LastEquippedWeaponGUID.IsAvailable())

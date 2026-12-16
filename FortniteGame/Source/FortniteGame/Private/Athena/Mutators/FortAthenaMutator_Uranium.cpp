@@ -36,6 +36,8 @@ struct FUraniumRoundClock
 {
     FWeakObjectPtr Mutator;
     FTimerHandle RoundTimerHandle;
+    // 21.40's unreflected TickUraniumEventsTimerHandle; 12.50's padding has no slot for it that the build proves.
+    FTimerHandle TickUraniumEventsTimerHandle;
     float RoundEndTime = 0.0f;
     TArray<uint8_t> RoundWinners;
 };
@@ -285,8 +287,9 @@ void AFortAthenaMutator_Uranium::SetupForNextRound()
     {
         Cart->SetSpline(SplineActor, CheckPoint);
     }
-    Cart->bIsPushable = false;
+    Cart->SetIsPlayerPushable(false);
     Data.CurrentRoundCheckPoint = static_cast<int8_t>(Cart->CurrentCheckPoint);
+    UpdateRespawnLocations();
     ForceNetUpdate();
     UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: round %d of %d on %s, the cart at checkpoint %d"), Data.CurrentRoundNumber + 1, static_cast<int32_t>(NumberOfRounds),
         *reinterpret_cast<UObject*>(SplineActor)->GetName(), static_cast<int32_t>(Data.CurrentRoundCheckPoint));
@@ -415,6 +418,12 @@ void AFortAthenaMutator_Uranium::HandleRoundPhase(EUraniumRoundPhase NewRoundPha
         Clock.RoundEndTime = WorldTimeOf(this) + Duration;
         GetbRoundTimerStarted() = true;
         GetWorld()->GetTimerManager().SetTimer(Clock.RoundTimerHandle, FTimerDelegate::CreateUObject(this, &AFortAthenaMutator_Uranium::OnRoundTimeExpired), Duration, false);
+        const bool bTracksEvents = Member_EventTracking_TimeBetweenTicks.IsAvailable() && Member_EventTracking_CheckPointIsNearDistance.IsAvailable() && AFortPlayerPushableCart::HasPushArea();
+        const float TickInterval = bTracksEvents ? EventTracking_TimeBetweenTicks.GetValueAtLevel(0.0f) : 0.0f;
+        if (TickInterval > 0.0f)
+        {
+            GetWorld()->GetTimerManager().SetTimer(Clock.TickUraniumEventsTimerHandle, FTimerDelegate::CreateUObject(this, &AFortAthenaMutator_Uranium::TickUraniumEvents), TickInterval, true);
+        }
         UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: round %d is on, %.0f s"), RoundData.CurrentRoundNumber + 1, Duration);
         return;
     }
@@ -440,7 +449,8 @@ void AFortAthenaMutator_Uranium::ReleasePlayersIntoGameplay()
 #if WITH_SERVER_CODE
     // Core's best guess: what StartEndOfRoundStasis held is let go (EFortPawnStasisMode::None), and the cart can be pushed
     // as the playlist starts it (bPushCartIsPushableAtStart). Epic likely also teleported the teams to the new route
-    // (TeleportMutator) and reset their abilities here (bOnRoundSetUpResetPlayerAbilities): not restored yet.
+    // (TeleportMutator, whose AFortAthenaMutator_SynchronizedTeleport is itself stripped in 12.50) and reset their
+    // abilities here (bOnRoundSetUpResetPlayerAbilities): not restored yet.
     AGameStateBase* const GameState = GetWorld() ? GetWorld()->GetGameState() : nullptr;
     int32_t Released = 0;
     for (APlayerState* const State : GameState ? static_cast<TArray<APlayerState*>&>(GameState->PlayerArray) : TArray<APlayerState*>())
@@ -454,10 +464,49 @@ void AFortAthenaMutator_Uranium::ReleasePlayersIntoGameplay()
     }
     if (AFortPlayerPushableCart* const Cart = CartOf(this))
     {
-        Cart->bIsPushable = static_cast<bool>(bPushCartIsPushableAtStart);
-        Cart->ForceNetUpdate();
+        Cart->SetIsPlayerPushable(static_cast<bool>(bPushCartIsPushableAtStart));
     }
     UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: %d players released into round %d"), Released, RoundData.CurrentRoundNumber + 1);
+#endif
+}
+
+void AFortAthenaMutator_Uranium::TickUraniumEvents()
+{
+#if WITH_SERVER_CODE
+    // 21.40's name; 12.50's exec is the shared stub. The cart is near its checkpoint within
+    // EventTracking_CheckPointIsNearDistance of it along the route (GetDistanceToNextCheckPoint, intact).
+    AFortPlayerPushableCart* const Cart = CartOf(this);
+    if (!Cart || CurrentRoundPhase != EUraniumRoundPhase::RoundActive || !AFortPlayerPushableCart::HasPushArea() || !Member_EventTracking_CheckPointIsNearDistance.IsAvailable())
+    {
+        return;
+    }
+    const float Distance = Cart->GetDistanceToNextCheckPoint();
+    Cart->SetNearCheckpoint(Distance >= 0.0f && Distance <= EventTracking_CheckPointIsNearDistance.GetValueAtLevel(0.0f));
+#endif
+}
+
+void AFortAthenaMutator_Uranium::UpdateRespawnLocations()
+{
+#if WITH_SERVER_CODE
+    // Core's best guess: the pushers respawn at the checkpoint the cart last reached and the defenders at the one it heads
+    // for. Epic moved them with the cart (RespawnLocationOffset_*, StartMovingRespawnCheckPointPct_*,
+    // MovingRespawnOffset_*), which isn't restored.
+    AFortPlayerPushableCart* const Cart = CartOf(this);
+    if (!Cart || !Member_RespawnLocation_PusherTeam.IsAvailable() || !Member_RespawnLocation_DefenderTeam.IsAvailable())
+    {
+        return;
+    }
+    const int32_t Reached = Cart->CurrentCheckPoint;
+    const int32_t Last = Cart->SplineCheckPointIndices.Num() - 1;
+    FTransform PusherSpawn;
+    FTransform DefenderSpawn;
+    if (!Cart->GetTransformAtCheckPoint(PusherSpawn, FMath::Min(Reached, Last)) || !Cart->GetTransformAtCheckPoint(DefenderSpawn, FMath::Min(Reached + 1, Last)))
+    {
+        return;
+    }
+    RespawnLocation_PusherTeam = PusherSpawn.GetLocation();
+    RespawnLocation_DefenderTeam = DefenderSpawn.GetLocation();
+    ForceNetUpdate();
 #endif
 }
 
@@ -485,6 +534,7 @@ void AFortAthenaMutator_Uranium::OnPushCartReachedCheckPoint(int32_t CheckPointI
     }
     RoundData.CurrentRoundCheckPoint = static_cast<int8_t>(CheckPointIndex);
     ForceNetUpdate();
+    UpdateRespawnLocations();
     const TArray<int32_t>& Indices = Cart->SplineCheckPointIndices;
     const bool bLast = CheckPointIndex + 1 >= Indices.Num();
     UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: the cart reached checkpoint %d of %d"), CheckPointIndex, Indices.Num() - 1);
@@ -511,6 +561,7 @@ void AFortAthenaMutator_Uranium::EndRound(uint8_t WinningTeam)
     if (GetWorld())
     {
         GetWorld()->GetTimerManager().ClearTimer(Clock.RoundTimerHandle);
+        GetWorld()->GetTimerManager().ClearTimer(Clock.TickUraniumEventsTimerHandle);
     }
     GetbRoundTimerStarted() = false;
     FUraniumRoundData& Data = RoundData;
@@ -521,8 +572,11 @@ void AFortAthenaMutator_Uranium::EndRound(uint8_t WinningTeam)
     Clock.RoundWinners.Add(WinningTeam);
     if (AFortPlayerPushableCart* const Cart = CartOf(this))
     {
-        Cart->bIsPushable = false;
-        Cart->ForceNetUpdate();
+        Cart->SetIsPlayerPushable(false);
+        if (AFortPlayerPushableCart::HasPushArea())
+        {
+            Cart->SetNearCheckpoint(false);
+        }
     }
     ForceNetUpdate();
     UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: team %d wins round %d"), static_cast<int32_t>(WinningTeam), Data.CurrentRoundNumber + 1);
@@ -679,6 +733,14 @@ DEFINE_FUNCTION(AFortAthenaMutator_Uranium::execOnAllAdditionalPlaylistLevelsVis
     P_NATIVE_END;
 }
 
+DEFINE_FUNCTION(AFortAthenaMutator_Uranium::execTickUraniumEvents)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortAthenaMutator_Uranium*>(Context)->TickUraniumEvents();
+    P_NATIVE_END;
+}
+
 DEFINE_FUNCTION(AFortAthenaMutator_Uranium::execOnPushCartReachedCheckPoint)
 {
     P_GET_PROPERTY(UIntProperty, Z_Param_CheckPointIndex);
@@ -815,6 +877,12 @@ void AFortAthenaMutator_Uranium::HookRoundMachine(void** VTable)
     HandleRoundPhaseFunction->SetNativeFunc(&execHandleRoundPhase);
     LevelsVisibleFunction->SetNativeFunc(&execOnAllAdditionalPlaylistLevelsVisible);
     FindStaticFunction_OnPushCartReachedCheckPoint()->SetNativeFunc(&execOnPushCartReachedCheckPoint);
+    // TickUraniumEvents' exec is the shared stub 0x752DE0 too; the round's timer calls the member itself.
+    if (UFunction* const TickFunction = FindStaticFunction_TickUraniumEvents(); TickFunction && IsStrippedExec(TickFunction))
+    {
+        TickFunction->SetNativeFunc(&execTickUraniumEvents);
+    }
+    AFortPlayerPushableCart::HookNatives();
     AFortGameState::ResolveOnAllAdditionalPlaylistLevelsVisibleDelegate();
     UE_LOG(LogFortUranium, Log, TEXT("Finder: AFortAthenaMutator_Uranium's round machine is stripped, restored (OnGamePhaseChanged slot 0x%X, SetStasisMode %s)"), Index,
         Natives::AFortPlayerPawn_SetStasisMode ? TEXT("found") : TEXT("not found, players stay held after a round"));

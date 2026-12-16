@@ -11,11 +11,17 @@ struct FGroundSplineSpeedData
 {
     DefineUnrealStruct(FGroundSplineSpeedData, FortniteGame)
     DefineUProperty(float, Speed)
+    DefineUProperty(float, Acceleration)
+    DefineUProperty(float, YawSpeed)
+    DefineUProperty(float, YawAcceleration)
     DefineUProperty(float, Timestamp)
+
+public:
+    static bool HasSpeeds() { return StaticStruct() && Member_Speed.IsAvailable() && Member_Acceleration.IsAvailable() && Member_Timestamp.IsAvailable(); }
 };
 
 // Moves its actor along a spline on the ground: Save the World's Ride the Lightning (Mayday) escort and spotter vehicles,
-// whose Blueprints call SetTargetSpeeds.
+// whose Blueprints call SetTargetSpeeds, and 12.50's Operation: Payload cart (AFortPlayerPushableCart).
 class UFortMovementComp_GroundSpline : public UMovementComponent
 {
     DefineUnrealClass(UFortMovementComp_GroundSpline, FortniteGame)

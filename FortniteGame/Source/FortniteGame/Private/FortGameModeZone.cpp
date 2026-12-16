@@ -337,6 +337,8 @@ void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManage
         // 8.51's Unvaulting: its Blueprint waits for a mesh network node and the root's state (Athena/CoreSnowMeshRoot.h).
         // Epic's session joined the mesh once the world was ready (AFortGameSession::SetMeshNodeType).
         FCoreSnowMeshRoot::SetUp(Athena);
+        // 12.50's Party Royale pool is a mesh Edge from before begin play (CoreV2 #1159); its game state exists now.
+        AFortGameMode::SetServerMeshNode(GetWorld());
         // Season X's map (10.00+): Athena_POI_Foundations' BP_CalendarDynamicPOISelect actors (Dusty Depot's lab, 10.00's
         // Tilted Town, 10.10's Retail Row) watch the calendar only once UFortAsyncAction_MeshNetworkReady (10.10
         // 0x116FA80) answers, which waits while the node type is Unknown, and their OnReady goes on only for Root or

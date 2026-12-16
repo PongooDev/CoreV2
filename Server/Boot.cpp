@@ -530,10 +530,13 @@ static void InstallHooks()
     // 11.40+'s quest pickups (the XP coins) bind their server half in their BeginPlay (Quests/QuestInteractableComponent.h).
     // 12.10+ map-placed portals (12.50's Party Royale bus, BP_Papaya_MatchmakingBus, CoreV2 #1161) ask for their link
     // (ServerSetLinkCode) as they begin play.
+    // 12.50's Party Royale stage screen (BP_VideoMeshTrigger, CoreV2 #1159) reads its server's mesh node type as it begins
+    // play; Epic's session set it as it registered (RegisterServer's MeshNode=).
     if (Configuration::Get().IsBattleRoyale())
     {
-        UWorld::OnBeforeBeginPlay = [](UWorld*)
+        UWorld::OnBeforeBeginPlay = [](UWorld* World)
         {
+            AFortGameMode::SetServerMeshNode(World);
             ABuildingFoundation::HookNatives();
             UFortKismetLibrary::HookSpawnPickupNatives();
             AFortAthenaVehicleSpawner::HookVTables();

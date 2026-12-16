@@ -125,6 +125,10 @@ namespace Finder
     uintptr_t Unthunk(uintptr_t Address);
     // Whether Function's code is Bytes (ending in ret or ret 0), including moved code's rewritten copy of it.
     bool BodyIs(uintptr_t Function, std::initializer_list<uint8_t> Bytes);
+    // Where a parameterless UFunction's exec jumps: P_FINISH (Stack.Code += !!Stack.Code), then a tail jmp to the body
+    // (12.50 AFortGameState::OnFinishedShowingAdditionalPlaylistLevel 0x28C7870). Such an exec is a leaf with no unwind
+    // entry, so FunctionEnd and the decoders don't cover it. 0 for any other exec.
+    uintptr_t ParameterlessExecTarget(uintptr_t Exec);
     // Whether Function only makes one call and returns zero (sub rsp, 28h; call; xor eax, eax; add rsp, 28h; ret), as a
     // stripped body that keeps a call does: 8.20's AFortAthenaSupplyDrop::SpawnPickup (0xE4C0F0) is
     // `AFortPickupAthena::StaticClass(); return nullptr;`.
@@ -590,6 +594,8 @@ namespace Finder
     // Natives::AOnlineBeacon_PauseBeaconRequests.
     bool ResolveBeaconPauseLive();
     bool ResolveAthenaHeroLive();
+    // Natives::AFortPlayerController_GetAthenaLoadoutWithOverridesInternal, once (logged).
+    bool ResolveAthenaLoadoutWithOverridesLive();
     uint8_t* AircraftPhasePlayerCleanupCall(ptrdiff_t QuickBarsOffset);
     // AFortAthenaMutator_Bots::BeginPlay's stripped call that has the game mode make its server bot manager (8.20+).
     uint8_t* BotMutatorCreateServerBotManagerCall(int32_t ServerBotManagerClassOffset, int32_t ServerBotManagerOffset, bool* bOutReturnsManager = nullptr);

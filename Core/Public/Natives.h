@@ -23,6 +23,7 @@ class UAthenaAIPerceptionManager;
 class UAthenaMarkerComponent;
 class AAthenaAIController;
 struct FActiveGameplayModifier;
+struct FFortAthenaLoadout;
 struct FGameplayAbilityActivationInfo;
 struct FGameplayAbilityRepSharedAnim;
 struct FWeakObjectPtr;
@@ -754,6 +755,14 @@ namespace Natives
     // lea rcx, [rbx+678h]; call). Read from SpawnMissionManager on first use (AFortGameState::GetOnMissionManagerCreatedEvent):
     // -1 not read yet, 0 not there.
     inline ptrdiff_t AFortGameState_OnMissionManagerCreatedEvent = -1;
+    // AFortGameState::OnAllAdditionalPlaylistLevelsVisibleDelegate (21.40's name; an unreflected TMulticastDelegate<void()>),
+    // which OnFinishedShowingAdditionalPlaylistLevel broadcasts once every additional playlist level is visible (12.50
+    // 0x1E69F90: lea rcx, [rsi+608h]; call). Read on first use (AFortGameState::GetOnAllAdditionalPlaylistLevelsVisibleDelegate):
+    // -1 not read yet, 0 not there.
+    inline ptrdiff_t AFortGameState_OnAllAdditionalPlaylistLevelsVisibleDelegate = -1;
+    // AFortPlayerPawn::SetStasisMode(EFortPawnStasisMode), read from AFortAthenaMutator_Uranium::StartEndOfRoundStasis's
+    // body (12.50 0x1B07BA0 -> 0x230D500). Null where not read.
+    inline void (*AFortPlayerPawn_SetStasisMode)(void* This, uint8_t NewStasisMode) = nullptr;
     inline void* (*UFortMissionInfo_GenerateMissionDifficultyOptions)(UFortMissionInfo* This, void* Result, void* RandomStream, const void* GenerationParams) = nullptr;
     inline ptrdiff_t AFortWorldManager_MissionGenerationRandomStream = -1;
     inline int32_t AFortWorldManager_ConditionalFoundationRequestSize = 0;
@@ -1090,6 +1099,11 @@ namespace Natives
     // UnregisterGameplayModifier takes it back.
     inline void (*FActiveGameplayModifier_ApplyModifierToAbilitySystemInterface)(FActiveGameplayModifier* This, IAbilitySystemInterface* Source, IAbilitySystemInterface* Target, bool bSupportRuntimeModifierShutdown) = nullptr;
     inline int32_t AFortPlayerController_GetOrInitializeHeroIndex = -1;
+    // Finder::ResolveAthenaLoadoutWithOverridesLive. AFortPlayerController::GetAthenaLoadoutWithOverridesInternal (12.50
+    // 0x233B4A0, 21.40's name): the player's loadout from their athena profile with the game's overrides, which
+    // GetOrInitializeHero (0x2341040) sets as the controller's cosmetic loadout. bForceRefresh has the profile rebuild its
+    // loadout from the locker first; bOutValid is false while the profile isn't there.
+    inline FFortAthenaLoadout* (*AFortPlayerController_GetAthenaLoadoutWithOverridesInternal)(AFortPlayerController* This, FFortAthenaLoadout* OutLoadout, bool bForceRefresh, bool* bOutValid) = nullptr;
     inline int32_t AFortPlayerController_DecoSpawnedIndex = -1;
     // From 7.40 (Finder::ResolveCreateBuildingAndSpawnDecoLive): the call in AFortDecoTool::ServerCreateBuildingAndSpawnDeco_
     // Implementation (7.40 0x15C20D0, 8.00 0x15F9AE5) that should create the floor or wall a trap is placed on, a call into

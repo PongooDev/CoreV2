@@ -53,6 +53,7 @@ public:
     DefineNativeBitfield(Closing, UChannel_Bits, 1u << 1)
     DefineNativeBitfield(Dormant, UChannel_Bits, 1u << 2)
     DefineNativeBitfield(bPendingDormancy, UChannel_Bits, 1u << 7)
+    // Bit 9 from 12.50 (UE 4.25 puts bIsInDormancyHysteresis at bit 8); nothing reads this one yet.
     DefineNativeBitfield(bPausedUntilReliableACK, UChannel_Bits, 1u << 8)
     DefineNativeMember(int32_t, ChIndex, UChannel_ChIndex)
     DefineNativeMember(int32_t, NumOutRec, UChannel_NumOutRec)

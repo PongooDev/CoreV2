@@ -95,7 +95,8 @@ public:
     bool TryActivateAbilitiesByTag(const FGameplayTagContainer& GameplayTagContainer, bool bAllowRemoteActivation = true);
     // Cancels every active ability whose AbilityTags have all of WithTags and none of WithoutTags, Ignore aside. The build's
     // own where Core found it (Finder::ResolveDBNOReviveLive); otherwise the engine's CancelAbilitySpec per spec: each
-    // instance's CancelAbility on its current activation (K2_CancelAbility), replicated to the owner's client.
+    // instance's CancelAbility on its current activation (K2_CancelAbility; K2_EndAbility where the build doesn't reflect it),
+    // replicated to the owner's client.
     void CancelAbilities(const FGameplayTagContainer* WithTags = nullptr, const FGameplayTagContainer* WithoutTags = nullptr, UGameplayAbility* Ignore = nullptr);
     // Removes StacksToRemove stacks (-1: all) of every active effect of the class, from any instigator. Server only; false
     // when the build reflects no such function.

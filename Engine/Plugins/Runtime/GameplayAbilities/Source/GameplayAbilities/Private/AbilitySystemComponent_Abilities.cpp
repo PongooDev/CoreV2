@@ -297,9 +297,24 @@ void UAbilitySystemComponent::CancelAbilities(const FGameplayTagContainer* WithT
         }
     }
 
+    // 1.7.2 (CL-3700114, UE 4.16) doesn't reflect K2_CancelAbility, and its CancelAbilities isn't looked for (its DBNO
+    // revive is native, so Finder::ResolveDBNOReviveLive doesn't run). There the instance ends through K2_EndAbility,
+    // the engine's EndAbility on the current activation, replicated, with bWasCancelled false.
+    const bool bCanCancel = UGameplayAbility::FindStaticFunction_K2_CancelAbility() != nullptr;
+    if (!bCanCancel && !UGameplayAbility::FindStaticFunction_K2_EndAbility())
+    {
+        return;
+    }
     for (UGameplayAbility* InstanceAbility : AbilitiesToCancel)
     {
-        InstanceAbility->K2_CancelAbility();
+        if (bCanCancel)
+        {
+            InstanceAbility->K2_CancelAbility();
+        }
+        else
+        {
+            InstanceAbility->K2_EndAbility();
+        }
     }
 }
 

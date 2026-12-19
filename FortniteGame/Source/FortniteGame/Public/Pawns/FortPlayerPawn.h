@@ -83,6 +83,9 @@ class AFortPlayerPawn : public AFortPawn
     DefineUFunction(PlayGroupEmote)
     // 10.30 on.
     DefineUFunction(ForceOpenParachuteAndOverrideGlider)
+    // 12.00 on: carrying a downed player.
+    DefineUFunction(ServerThrowCarriedPlayer)
+    DefineUFunction(LocalThrowCarriedPlayer)
 
 public:
     DefineUProperty(FGuid, LastEquippedWeaponGUID)
@@ -126,6 +129,8 @@ public:
     // the landing pops the top one (10.31 0x198C3B0 does it and clears the flag).
     DefineUProperty(TArray<UAthenaGliderItemDefinition*>, GliderOverrideStack)
     DefineUProperty(bool, bResetGliderOverrideOnLanding)
+    // 12.00 on: the downed player this pawn carries (null on builds without carrying).
+    DefineOptionalUProperty(AFortPlayerPawn*, DBNOHoistee)
 
     // From 6.00: the equipped pet's server side (null without a pet).
     DefineUProperty(AFortPlayerPetRepState*, PetState)
@@ -231,6 +236,12 @@ public:
     void UpdateGameStateModifiedGravity(float GravityMultiplier);
     DECLARE_FUNCTION(execUpdateGameStateModifiedGravity);
     static void HookGameStateModifiedGravityNative();
+
+    // 12.00 on: the client's request to throw the downed player it carries. The build's implementation is whole (it
+    // starts GAB_ThrowPlayer); the native runs it and then makes the throw the ability's task waits on the client for
+    // (see the .cpp). Core's stand-in for a trigger that doesn't arrive, not a restored function.
+    DECLARE_FUNCTION(execServerThrowCarriedPlayer);
+    static void HookServerThrowCarriedPlayerNative();
 
     // 11.00+: a synced emote's partner has joined. GAB_GroupEmoteRequest (the dance's CustomDanceAbility, waiting on the
     // pawn's OnEmoteInteracted) calls it on the leader and on the partner with the dance's GroupEmoteToStart* emote.

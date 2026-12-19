@@ -126,10 +126,36 @@ UStruct* FGameplayAttribute::GetAttributeSetClass() const
     return HasFieldPath() ? FieldPathAttributeOwner : reinterpret_cast<UStruct*>(OwnerOrResolvedOwner);
 }
 
+int32_t FGameplayAttribute::GetBuildStructureSize()
+{
+    // The build's own struct: 0x18 on UE 4.16 (1.7.2: AttributeName and Attribute only), 0x20 once AttributeOwner
+    // follows them, 0x38 with 12.10's field path.
+    const UScriptStruct* const Struct = StaticStruct();
+    const int32_t Size = Struct ? Struct->GetStructureSize() : 0;
+    if (Size > 0 && Size <= static_cast<int32_t>(sizeof(FGameplayAttribute)))
+    {
+        return Size;
+    }
+    return HasFieldPath() ? static_cast<int32_t>(sizeof(FGameplayAttribute)) : 0x20;
+}
+
 const FGameplayAttribute& FGameplayAttribute::At(const TArray<FGameplayAttribute>& Array, int32_t Index)
 {
-    const int32_t Stride = HasFieldPath() ? static_cast<int32_t>(sizeof(FGameplayAttribute)) : 0x20;
+    const int32_t Stride = GetBuildStructureSize();
     return *reinterpret_cast<const FGameplayAttribute*>(reinterpret_cast<const uint8_t*>(Array.GetData()) + static_cast<size_t>(Index) * Stride);
+}
+
+// The Attribute parameter is the build's FGameplayAttribute, shorter than Core's before 12.10: there it is filled with
+// the struct's own copy (UScriptStruct::CopyScriptStruct), which reads only the build's members, the head of Core's.
+// A sized Set matched only 12.10's 0x38 bytes, so earlier builds evaluated an empty attribute (bSuccess false).
+static void SetAttributeParam(Reflection::FParams& Params, const FGameplayAttribute& Attribute)
+{
+    if (FGameplayAttribute::GetBuildStructureSize() == static_cast<int32_t>(sizeof(FGameplayAttribute)))
+    {
+        Params.Set(L"Attribute", Attribute);
+        return;
+    }
+    Params.CopyStruct(L"Attribute", &Attribute);
 }
 
 UAbilitySystemComponent* UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(AActor* Actor)
@@ -143,7 +169,7 @@ float UAbilitySystemBlueprintLibrary::EvaluateAttributeValueWithTags(UAbilitySys
 {
     Reflection::FParams Params(StaticFunction_EvaluateAttributeValueWithTags(), true);
     Params.Set(L"AbilitySystem", AbilitySystem);
-    Params.Set(L"Attribute", Attribute);
+    SetAttributeParam(Params, Attribute);
     Params.Set(L"SourceTags", SourceTags);
     Params.Set(L"TargetTags", TargetTags);
     bSuccess = false;
@@ -159,7 +185,7 @@ float UAbilitySystemBlueprintLibrary::EvaluateAttributeValueWithTagsAndBase(UAbi
 {
     Reflection::FParams Params(StaticFunction_EvaluateAttributeValueWithTagsAndBase(), true);
     Params.Set(L"AbilitySystem", AbilitySystem);
-    Params.Set(L"Attribute", Attribute);
+    SetAttributeParam(Params, Attribute);
     Params.Set(L"SourceTags", SourceTags);
     Params.Set(L"TargetTags", TargetTags);
     Params.Set(L"BaseValue", BaseValue);

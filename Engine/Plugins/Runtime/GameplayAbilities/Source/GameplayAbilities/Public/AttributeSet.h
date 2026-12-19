@@ -22,7 +22,8 @@ class UAttributeSet : public UObject
 class UProperty;
 class UStruct;
 
-// Up to 12.00: FString AttributeName, UProperty* Attribute (+0x10), UStruct* AttributeOwner (+0x18), 0x20 bytes. 12.10
+// UE 4.16 (1.7.2, from the engine source, not read from the build): FString AttributeName, UProperty* Attribute
+// (+0x10), 0x18 bytes. Later, up to 12.00: UStruct* AttributeOwner follows (+0x18), 0x20 bytes. 12.10
 // (UE 4.25) makes Attribute a TFieldPath<FProperty>: ResolvedField +0x10 (where the property was), TWeakObjectPtr<UStruct>
 // ResolvedOwner +0x18, TArray<FName> Path +0x20, then AttributeOwner +0x30: 0x38 bytes. A game-owned one is only as long
 // as the build's, so its tail is touched only on 12.10, and a game TArray of them is walked with At (the build's stride).
@@ -45,6 +46,8 @@ public:
     UStruct* GetAttributeSetClass() const;
 
     static const FGameplayAttribute& At(const TArray<FGameplayAttribute>& Array, int32_t Index);
+    // The size of the build's FGameplayAttribute, from its reflected struct: a game array's stride, a parameter's size.
+    static int32_t GetBuildStructureSize();
 
     FString AttributeName;
 

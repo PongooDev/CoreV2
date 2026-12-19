@@ -63,8 +63,6 @@ static bool bReady = false;
 static bool bTried = false;
 // The bots path on a navmesh the match's levels brought built (6.20's Deimos playlists), not on Core's own.
 static bool bLevelNavData = false;
-// The bots build on the agent's registered navmesh, which its level brought (10.10 to 10.40), not on Core's own.
-static bool bAdoptedNavData = false;
 static FWeakObjectPtr NavDataPtr;
 // The navmesh whose default query extent was last logged (once per navmesh).
 static FWeakObjectPtr QueryExtentLoggedFor;
@@ -791,18 +789,18 @@ static int32_t CountBuiltTiles(const uint8_t* NavMesh)
 
 // A registered recast navmesh of Agent's that came built over the island with its level (its tiles are there before
 // any generation ran), and how many tiles it has; null when the world has none. OutAgentNavData is the agent's
-// registered recast navmesh that isn't built over the island (10.10 to 10.40's Athena_Nav_Mall AthenaNavMesh-Deimos:
-// 2.3 MB of tiles in 10.40's server-assets pak, against 81.6 MB for 6.20's island-wide Deimos_Gameplay).
+// registered recast navmesh that isn't built over the island (10.10 to 10.40's Athena_Nav_Mall AthenaNavMesh-Deimos,
+// the Retail Row Fiends': 2.3 MB in 10.40's server-assets pak, against 81.6 MB for 6.20's island-wide Deimos_Gameplay),
+// with OutTiles its tiles, or -1 where they can't be counted.
 static ANavigationData* FindBuiltNavData(UNavigationSystem* NavSys, FNavDataConfig& Agent, const FBox& IslandBounds, int32_t& OutTiles, ANavigationData*& OutAgentNavData)
 {
     static UClass* RecastClass = ARecastNavMesh::StaticClass();
     OutTiles = 0;
     OutAgentNavData = nullptr;
-    // The navmesh's Detour mesh (GetRecastMesh) is read through offsets this finds once.
-    if (!Finder::ResolveRecastNavMeshLive())
-    {
-        return nullptr;
-    }
+    // The navmesh's Detour mesh (GetRecastMesh) is read through offsets this finds once. 10.40 (CL-9380822) doesn't
+    // resolve it (its FRecastNavMeshGenerator::AddGeneratedTiles, 0x37250C0, reads no ActiveTiles): the agent's
+    // registered navmesh is still found, its tiles uncounted.
+    const bool bDetourRead = Finder::ResolveRecastNavMeshLive();
     for (ANavigationData* NavData : static_cast<TArray<ANavigationData*>&>(NavSys->NavDataSet))
     {
         if (!NavData || !RecastClass || !reinterpret_cast<UObject*>(NavData)->IsA(RecastClass))
@@ -812,8 +810,8 @@ static ANavigationData* FindBuiltNavData(UNavigationSystem* NavSys, FNavDataConf
         FNavDataConfig& Config = NavData->NavDataConfig;
         const bool bSameAgent = static_cast<FName>(Config.Name) == static_cast<FName>(Agent.Name)
             || (FMath::Abs(Config.AgentRadius - Agent.AgentRadius) < 1.0f && FMath::Abs(Config.AgentHeight - Agent.AgentHeight) < 1.0f);
-        const uint8_t* DetourNavMesh = static_cast<const uint8_t*>(reinterpret_cast<ARecastNavMesh*>(NavData)->GetRecastMesh());
-        const int32_t Tiles = bSameAgent ? CountBuiltTiles(DetourNavMesh) : 0;
+        const uint8_t* DetourNavMesh = bDetourRead ? static_cast<const uint8_t*>(reinterpret_cast<ARecastNavMesh*>(NavData)->GetRecastMesh()) : nullptr;
+        const int32_t Tiles = !bSameAgent ? 0 : bDetourRead ? CountBuiltTiles(DetourNavMesh) : -1;
         // Built over the island: a tenth of the island's tile columns at least (Core's bound; an island-wide
         // navmesh has one or more layers in most of them, a point of interest's a few hundred).
         const float TileSize = ARecastNavMesh::HasTileSettings() ? static_cast<float>(reinterpret_cast<ARecastNavMesh*>(NavData)->TileSizeUU) : 0.0f;
@@ -821,14 +819,16 @@ static ANavigationData* FindBuiltNavData(UNavigationSystem* NavSys, FNavDataConf
         const int32_t MinTiles = TileSize > 1.0f ? FMath::Max(1, static_cast<int32_t>(FMath::CeilToFloat(IslandSize.X / TileSize) * FMath::CeilToFloat(IslandSize.Y / TileSize) / 10.0f)) : 1;
         UE_LOG(LogAthenaNavMesh, Log, TEXT("Battle Royale navigation: the world has %s for agent %s (radius %.0f, height %.0f)%s"), *NameOf(reinterpret_cast<UObject*>(NavData)),
             *static_cast<FName>(Config.Name).ToString(), static_cast<float>(Config.AgentRadius), static_cast<float>(Config.AgentHeight),
-            !bSameAgent ? L", not the bots'" : DetourNavMesh ? *FString::Printf(L", %lld tiles built (%d cover the island)", static_cast<int64_t>(Tiles), MinTiles) : L", no Detour navmesh yet");
+            !bSameAgent ? L", not the bots'" : !bDetourRead ? L", its tiles not counted" : DetourNavMesh ? *FString::Printf(L", %lld tiles built (%d cover the island)", static_cast<int64_t>(Tiles), MinTiles) : L", no Detour navmesh yet");
         if (Tiles >= MinTiles)
         {
             OutTiles = Tiles;
+            OutAgentNavData = nullptr;
             return NavData;
         }
         if (bSameAgent && !OutAgentNavData)
         {
+            OutTiles = Tiles;
             OutAgentNavData = NavData;
         }
     }
@@ -1521,7 +1521,6 @@ void UAthenaNavSystem::ResetForNewMatch()
     bReady = false;
     bTried = false;
     bLevelNavData = false;
-    bAdoptedNavData = false;
     NavDataPtr = FWeakObjectPtr();
     ResetTileCacheForNewMatch();
 }
@@ -1596,6 +1595,31 @@ bool UAthenaNavSystem::InitializeForBots(UWorld* World, const FBox& BotGoalBound
         return true;
     }
 
+    // 10.10 to 10.40: Athena_Nav_Mall's AthenaNavMesh-Deimos is registered for the agent already (one of the player's
+    // size, radius 34 height 110). It is the game's own, made for the Retail Row rift zone's Fiends inside the level's
+    // bounds volume and octree inclusion bounds (UAthenaNavSystem::OnMatchStateSet, 10.40 0x1037B90, readies its
+    // generator as the match goes InProgress), and a navmesh of Core's for the same agent is refused
+    // (UNavigationSystemV1::RegisterNavData: RegistrationFailed_AgentAlreadySupported). Core's set-up below takes
+    // that navmesh from under the Fiends: for the bounds volume over the island, FRecastNavMeshGenerator::
+    // OnNavigationBoundsChanged (10.40 0x3741040, the generator's slot 5) drops a dynamic navmesh's dtNavMesh when the
+    // bounds need another tile count (SetRecastMesh(nullptr), unless bFixedTilePoolSize) and marks every bound dirty,
+    // the whole island then; a RebuildAll does the same. On a 10.40 server whose log has that set-up 0.2 s before the
+    // encounter's first Fiend, the Fiends fought but never walked (PongooDev/CoreV2#1181). So the navigation stays as
+    // the game set it up, as with a level's island navmesh above: the bots path on that navmesh where it is built and
+    // steer without one elsewhere. Epic's 10.x server bots aren't Core's.
+    if (AgentNavData)
+    {
+        NavDataPtr = FWeakObjectPtr(reinterpret_cast<UObject*>(AgentNavData));
+        bLevelNavData = true;
+        bInitialized = true;
+        bReady = true;
+        TileCache.bDisabled = true;
+        UE_LOG(LogAthenaNavMesh, Log, TEXT("Battle Royale navigation: %s is agent %d's registered navmesh, the game's own (%s, runtime generation %d): left as it is, the bots path on it where it is built"),
+            *NameOf(reinterpret_cast<UObject*>(AgentNavData)), AgentIndex, LevelTiles >= 0 ? *FString::Printf(L"%d tiles", LevelTiles) : L"tiles not counted",
+            ANavigationData::HasRuntimeGeneration() ? static_cast<int32_t>(AgentNavData->RuntimeGeneration) : -1);
+        return true;
+    }
+
     // 8.30's UAthenaNavSystemConfig: bUseNavigationInvokers and bLazyOctree. Set before any navmesh makes its generator
     // (FRecastNavMeshGenerator reads the invoker flag when it is made), and no other agent's data is spawned by itself.
     NavSys->bGenerateNavigationOnlyAroundNavigationInvokers = true;
@@ -1618,29 +1642,6 @@ bool UAthenaNavSystem::InitializeForBots(UWorld* World, const FBox& BotGoalBound
     {
         UE_LOG(LogAthenaNavMesh, Warning, TEXT("Battle Royale navigation: the island's bounds volume has no size, the bots steer without a navmesh"));
         return false;
-    }
-
-    // 10.10 to 10.40: Athena_Nav_Mall's AthenaNavMesh-Deimos is registered for the agent already (one of the player's
-    // size, radius 34 height 110), built around the Mall only, so a navmesh of Core's for the same agent would be refused
-    // (UNavigationSystemV1::RegisterNavData: RegistrationFailed_AgentAlreadySupported) and the bots had no navigation.
-    // The bots build on that navmesh instead, around their invokers: made dynamic here, and its generator is made again
-    // with the invoker flag set by the navigation system's RebuildAll (ANavigationData::RebuildAll's
-    // ConditionalConstructGenerator) as the lock is released in Tick. Epic's 10.40 Battle Royale server bots aren't Core's,
-    // so this is Core's best match of 8.30's invoker navigation on the build's own navmesh.
-    if (AgentNavData)
-    {
-        if (ANavigationData::HasRuntimeGeneration())
-        {
-            UE_LOG(LogAthenaNavMesh, Log, TEXT("Battle Royale navigation: %s runtime generation %d -> dynamic"), *NameOf(AgentNavData), static_cast<int32_t>(AgentNavData->RuntimeGeneration));
-            AgentNavData->RuntimeGeneration = RuntimeDynamic;
-        }
-        UseTileGenerationSettings(AgentNavData);
-        NavDataPtr = FWeakObjectPtr(reinterpret_cast<UObject*>(AgentNavData));
-        bAdoptedNavData = true;
-        bInitialized = true;
-        UE_LOG(LogAthenaNavMesh, Log, TEXT("Battle Royale navigation: %s is agent %d's registered navmesh, not built over the island: the bots build its tiles around them (%.0f ms)"), *NameOf(AgentNavData),
-            AgentIndex, NowMs() - Started);
-        return true;
     }
 
     // The navmesh, as AFortNavigationGraph::FindOrSpawn spawns the Zone's graph: the agent's class and config, made
@@ -1711,8 +1712,7 @@ void UAthenaNavSystem::Tick(UWorld* World)
     // left out runs here, the navigation system's own.
     const bool bWasLocked = NavSys->IsNavigationBuildingLocked();
     NavSys->ReleaseInitialBuildingLock();
-    // An adopted navmesh is always rebuilt: that remakes its generator with the invoker flag (see InitializeForBots).
-    const bool bRebuildLeftOut = bAdoptedNavData || (!bWasLocked && ARecastNavMesh::HasNavMeshOriginOffset());
+    const bool bRebuildLeftOut = !bWasLocked && ARecastNavMesh::HasNavMeshOriginOffset();
     if (bRebuildLeftOut)
     {
         NavSys->RebuildAll();

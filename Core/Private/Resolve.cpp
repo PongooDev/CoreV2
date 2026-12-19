@@ -17395,6 +17395,60 @@ bool Finder::ResolveAthenaLoadoutWithOverridesLive()
     return true;
 }
 
+static bool IsDisp32AccessAnyBase(uintptr_t Site, uint8_t Opcode, int32_t Reg, ptrdiff_t Displacement);
+
+ptrdiff_t Finder::AthenaControllerHeroOffset()
+{
+    static bool bSearched = false;
+    static ptrdiff_t Offset = -1;
+    if (bSearched || !ResolveAthenaHeroLive())
+    {
+        return Offset;
+    }
+    bSearched = true;
+
+    // AFortPlayerControllerAthena::GetOrInitializeHero (12.50 0x19A8670) begins by returning the controller's hero while
+    // its weak pointer holds one: lea rcx, [r12+1A24h]; call FWeakObjectPtr::IsValid; test al, al; jz; lea rcx,
+    // [r12+1A24h]; ...; jmp FWeakObjectPtr::Get. The displacement both leas share is the member.
+    void** VTable = CdoVTable(L"/Script/FortniteGame.FortPlayerControllerAthena");
+    const uintptr_t Function = VTable ? reinterpret_cast<uintptr_t>(VTable[Natives::AFortPlayerController_GetOrInitializeHeroIndex]) : 0;
+    const uintptr_t FunctionEnd = Function && IsInText(Function) && Finder::FunctionStart(Function) == Function ? Finder::FunctionEnd(Function) : 0;
+    const uintptr_t End = FunctionEnd > Function ? std::min(FunctionEnd, Function + 0x100) : 0;
+    const auto HeroLea = [End](uintptr_t Site, int32_t& OutDisplacement, uintptr_t& OutNext)
+    {
+        // "REX.W 8D ModRM [SIB] disp32": lea rcx, [base + disp32].
+        if (Site + 8 > End || (Byte(Site) & 0xFE) != 0x48 || !IsDisp32AccessAnyBase(Site + 1, 0x8D, 1, -1))
+        {
+            return false;
+        }
+        const uintptr_t Displacement = Site + ((Byte(Site + 2) & 0x07) == 0x04 ? 4 : 3);
+        OutDisplacement = *reinterpret_cast<const int32_t*>(Displacement);
+        OutNext = Displacement + 4;
+        return true;
+    };
+    for (uintptr_t Site = Function; End && Site + 0x20 < End; ++Site)
+    {
+        int32_t Displacement = 0;
+        int32_t Second = 0;
+        uintptr_t Next = 0;
+        uintptr_t SecondNext = 0;
+        // call rel32; test al, al; jz rel8, then the same lea again.
+        if (HeroLea(Site, Displacement, Next) && Displacement > 0 && Byte(Next) == 0xE8 && Byte(Next + 5) == 0x84 && Byte(Next + 6) == 0xC0 && Byte(Next + 7) == 0x74
+            && HeroLea(Next + 9, Second, SecondNext) && Second == Displacement)
+        {
+            Offset = Displacement;
+            break;
+        }
+    }
+    if (Offset < 0)
+    {
+        Log::Error(L"Finder: AFortPlayerControllerAthena::GetOrInitializeHero's hero pointer not found (function 0x{:X})", Function ? Function - Finder::ImageBase() : 0);
+        return Offset;
+    }
+    Log::Info(L"Finder: AFortPlayerControllerAthena's hero pointer is +0x{:X} (GetOrInitializeHero 0x{:X} returns it while it holds a hero)", Offset, Function - Finder::ImageBase());
+    return Offset;
+}
+
 bool Finder::ResolveAthenaMenuHero()
 {
     // UFortUITeamInfo::GetTeamMemberInfo (1.7.2 0x795300) fills a lobby pad's FFortTeamMemberInfo from a registered player.

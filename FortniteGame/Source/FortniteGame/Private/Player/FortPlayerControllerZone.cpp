@@ -737,6 +737,24 @@ void AFortPlayerControllerZone::OnLoadoutRefreshQueryComplete(const FMcpQueryRes
         return;
     }
     LoadoutStruct->CopyScriptStruct(Controller->GetCosmeticLoadout(), Loadout.GetStructMemory());
+
+    // The new outfit's hero (#1160: the outfit only changed after the match). The player state's parts are the hero's:
+    // ApplyCharacterCustomizationToPlayerOnAuthority (12.50 0x23C6700) dresses it from GetOrInitializeHero's hero and
+    // takes only the variants from the loadout, and AFortPlayerControllerAthena::GetOrInitializeHero (0x19A8670)
+    // returns the controller's hero for as long as its weak pointer holds one, so the spawn's hero kept dressing the
+    // player. With the pointer empty it does what it did at spawn: the loadout from the profile, a hero of the
+    // loadout's Character (HeroDefinition), and TrySetHero (the player state's hero and the controller's pointer).
+    // Core's: what Epic's stripped refresh did to the hero isn't in any build Core has.
+    const ptrdiff_t HeroOffset = Finder::AthenaControllerHeroOffset();
+    if (HeroOffset > 0)
+    {
+        reinterpret_cast<FWeakObjectPtr*>(reinterpret_cast<uint8_t*>(this) + HeroOffset)->Reset();
+        Controller->GetOrInitializeHero();
+    }
+    else
+    {
+        UE_LOG(LogFortPlayerController, Warning, TEXT("ServerRequestLoadoutRefresh: %s keeps their hero (the controller's hero pointer wasn't found); the new outfit's parts won't show"), *GetNameSafe(this));
+    }
     Controller->ForceNetUpdate();
 
     AFortPlayerPawnAthena* const Pawn = Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(Controller->GetPawn()));
@@ -752,7 +770,7 @@ void AFortPlayerControllerZone::OnLoadoutRefreshQueryComplete(const FMcpQueryRes
     }
 
     // The outfit's and back bling's parts, as Possess has them dressed (ApplyCharacterCustomization reads the
-    // controller's cosmetic loadout).
+    // controller's hero and cosmetic loadout).
     AFortPlayerState* const PartsState = Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
     if (PartsState && Pawn && AFortPlayerState::CanApplyCharacterCustomization())
     {
@@ -799,6 +817,7 @@ void AFortPlayerControllerZone::HookLoadoutRefresh()
     }
     Finder::ResolveMcpProfileQuery();
     Finder::ResolveAthenaLoadoutWithOverridesLive();
+    Finder::AthenaControllerHeroOffset();
     for (TObjectIterator<UClass> It; It; ++It)
     {
         UClass* Class = *It;

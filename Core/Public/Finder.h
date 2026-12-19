@@ -596,6 +596,9 @@ namespace Finder
     bool ResolveAthenaHeroLive();
     // Natives::AFortPlayerController_GetAthenaLoadoutWithOverridesInternal, once (logged).
     bool ResolveAthenaLoadoutWithOverridesLive();
+    // The offset of the hero weak pointer AFortPlayerControllerAthena::GetOrInitializeHero returns while it holds a hero
+    // (12.50 +0x1A24; no reflected member), or -1. Logged once.
+    ptrdiff_t AthenaControllerHeroOffset();
     uint8_t* AircraftPhasePlayerCleanupCall(ptrdiff_t QuickBarsOffset);
     // AFortAthenaMutator_Bots::BeginPlay's stripped call that has the game mode make its server bot manager (8.20+).
     uint8_t* BotMutatorCreateServerBotManagerCall(int32_t ServerBotManagerClassOffset, int32_t ServerBotManagerOffset, bool* bOutReturnsManager = nullptr);

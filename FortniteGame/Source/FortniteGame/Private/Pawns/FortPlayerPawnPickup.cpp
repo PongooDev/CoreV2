@@ -459,7 +459,7 @@ void AFortPlayerPawnAthena::OnCapsuleBeginOverlap(UPrimitiveComponent* Overlappe
         bPickedUpOnce = true;
         UE_LOG(LogFortPickup, Log, TEXT("Pickup: auto pickup: the first one, %s walks over %d %s"), *GetName(), static_cast<int32_t>(Entry.Count), *ItemDefinition->GetName());
     }
-    ServerHandlePickup(Pickup, AFortPickup::CalculateItemFlyTime(), FVector(0.0f, 0.0f, 1.0f), true);
+    ServerHandlePickup(Pickup, Pickup->GetFlyTime(), FVector(0.0f, 0.0f, 1.0f), true);
 #endif
 }
 

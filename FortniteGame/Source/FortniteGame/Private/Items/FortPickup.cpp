@@ -1916,13 +1916,15 @@ float AFortPickup::GetCollisionRadius()
     return Radius;
 }
 
-float AFortPickup::CalculateItemFlyTime()
+float AFortPickup::GetFlyTime() const
 {
-    UFortGameData* GameData = UFortAssetManager::Get().GetGameData();
+    // Builds without the two members (7.40 and older at least) keep the 1.5 s Core gave a missing curve.
+    const bool bHasDefaultFlyTime = Member_bForceDefaultFlyTime.IsAvailable() && Member_DefaultFlyTime.IsAvailable();
+    UFortGameData* GameData = bHasDefaultFlyTime && bForceDefaultFlyTime ? nullptr : UFortAssetManager::Get().GetGameData();
     UCurveVector* SplineCurve = GameData ? GameData->GetPickupSplineCurve() : nullptr;
     if (!SplineCurve)
     {
-        return 1.5f;
+        return bHasDefaultFlyTime ? DefaultFlyTime : 1.5f;
     }
     float MinTime = 0.0f;
     float MaxTime = 0.0f;

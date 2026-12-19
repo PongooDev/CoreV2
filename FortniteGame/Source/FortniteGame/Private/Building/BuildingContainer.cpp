@@ -1202,7 +1202,7 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
                     else if (Looter)
                     {
                         const FVector Direction = UKismetMathLibrary::RandomUnitVectorInCone(FVector(0.0f, 0.0f, 1.0f), 0.2617994f);
-                        const float FlyTime = AFortPickup::CalculateItemFlyTime() + static_cast<float>(Index) * 0.3f;
+                        const float FlyTime = Pickup->GetFlyTime() + static_cast<float>(Index) * 0.3f;
                         Pickup->SetPickupTarget(Looter, FlyTime, Direction, true);
                     }
                     OnPickupSpawn(Pickup, LooterController);

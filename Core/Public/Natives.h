@@ -724,6 +724,9 @@ namespace Natives
     // stripped drop is a virtual call (2.5+); -1 before, where the drop's slot isn't named by its call.
     inline int32_t AFortPlayerController_ShouldDropItemsBasedOnTagsIndex = -1;
     inline void (*AFortPickup_SetPickupTarget)(AFortPickup* Pickup, AFortPawn* PickupTarget, float InFlyTime, const FVector& InStartDirection, bool bPlayPickupSound) = nullptr;
+    // AFortPickup::SetPickupTarget's slot from 10.00, where it is virtual (21.40 slot 219; 10.40 0xC0, 12.50 0xC8) and
+    // AFortPickupCreative overrides it; -1 on older builds, whose callers call it directly.
+    inline int32_t AFortPickup_SetPickupTargetIndex = -1;
     // The pickup's IFortInteractInterface::CanInteract(const FInteractionType&) slot, in the interface's own vtable.
     inline int32_t IFortInteractInterface_CanInteractIndex = -1;
     // bool AFortPickup::IsAllowedToAutoPickUpItemOnServer(const AFortPlayerController*), where the build has it whole (11.10+).

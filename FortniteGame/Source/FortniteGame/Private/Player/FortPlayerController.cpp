@@ -2622,6 +2622,22 @@ void AFortPlayerController::HookDropItemsOnPawnDestruction()
     }
 }
 
+int32_t AFortPlayerController::RemoveFortItemFromPlayer(const UFortItem* Item, int32_t AmountToRemove, bool bForceRemoval)
+{
+#if WITH_SERVER_CODE
+    // No build read has the body (10.40, 12.40, 12.50, 21.40); Core's takes the item's own stack by its guid.
+    UFortWorldItem* WorldItem = Cast<UFortWorldItem>(const_cast<UFortItem*>(Item));
+    return WorldItem ? UFortKismetLibrary::K2_RemoveItemFromPlayerByGuid(this, static_cast<FFortItemEntry&>(WorldItem->ItemEntry).ItemGuid, AmountToRemove, bForceRemoval) : 0;
+#else
+    return 0;
+#endif
+}
+
+int32_t AFortPlayerController::RemoveFortItemFromPlayerHK(AFortPlayerController* This, const UFortItem* Item, int32_t AmountToRemove, bool bForceRemoval)
+{
+    return This->RemoveFortItemFromPlayer(Item, AmountToRemove, bForceRemoval);
+}
+
 bool AFortPlayerController::RemoveInventoryItem(const FGuid& ItemGuid, int32_t Count, bool bForceRemoveFromQuickBars, bool bForceRemoval)
 {
     void* InventoryOwner = reinterpret_cast<uint8_t*>(this) + Natives::AFortPlayerController_InventoryOwnerInterface;
@@ -3136,6 +3152,29 @@ void AFortPlayerController::HookVTables()
                 Hooks::SwapVTable(L"AFortPlayerController::RemoveInventoryItem", InterfaceVTable, RemoveIndex, reinterpret_cast<void*>(&RemoveInventoryItemHK));
             }
         }
+
+#if WITH_SERVER_CODE
+        // UFortCreativeCostComponent::TakeWorldResourcesFromPlayer (10.40 0x14CD0E0, 12.50 0x1D5A420, 21.40 0x149A47430) takes
+        // its cost from each of the player's resource stacks with RemoveFortItemFromPlayer(Item, Cost, true), a call of
+        // the return-0 stub (12.50 0x1D5A615 -> 0x6879D0: "mov r9b, 1; mov rdx, rsi; mov rcx, r15; call"), so what
+        // AFortPickupCreative::SetPickupTarget charges for a pickup was never taken. Only that one call, proven by its
+        // bForceRemoval; a build without the UFunction or with another shape keeps its own.
+        UFunction* const TakeWorldResourcesFromPlayer = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortCreativeCostComponent:TakeWorldResourcesFromPlayer");
+        uint8_t* const TakeCall = TakeWorldResourcesFromPlayer ? Finder::ImplementationCall(TakeWorldResourcesFromPlayer) : nullptr;
+        const uintptr_t Take = TakeCall ? Finder::RelativeTarget(reinterpret_cast<uintptr_t>(TakeCall), 1, 5) : 0;
+        uint8_t* const RemoveCall = Take && !Finder::IsStubFunction(Take) && Finder::FunctionEnd(Take) ? Finder::StrippedCallIn(Take, &Finder::IsStubFunction) : nullptr;
+        static constexpr uint8_t ForceRemoval[] = { 0x41, 0xB1, 0x01 };
+        if (RemoveCall && std::search(RemoveCall - 16, RemoveCall, std::begin(ForceRemoval), std::end(ForceRemoval)) != RemoveCall)
+        {
+            Hooks::RedirectCall(L"UFortCreativeCostComponent::TakeWorldResourcesFromPlayer -> AFortPlayerController::RemoveFortItemFromPlayer", RemoveCall, reinterpret_cast<void*>(&RemoveFortItemFromPlayerHK));
+            UE_LOG(LogFortPlayerController, Log, TEXT("Finder: UFortCreativeCostComponent::TakeWorldResourcesFromPlayer (0x%llX) charges with the stripped AFortPlayerController::RemoveFortItemFromPlayer at 0x%llX, restored"),
+                Take - Finder::ImageBase(), reinterpret_cast<uintptr_t>(RemoveCall) - Finder::ImageBase());
+        }
+        else if (TakeWorldResourcesFromPlayer)
+        {
+            UE_LOG(LogFortPlayerController, Log, TEXT("Finder: UFortCreativeCostComponent::TakeWorldResourcesFromPlayer (0x%llX) has no stripped RemoveFortItemFromPlayer call, it keeps its own"), Take ? Take - Finder::ImageBase() : 0);
+        }
+#endif
 
         if (ResolveDurability())
         {

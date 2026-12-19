@@ -402,6 +402,10 @@ public:
     // bForceRemoval (3.2 added it to IFortInventoryOwnerInterface::RemoveInventoryItem) takes an item whose definition
     // persists it at 0 (UFortWorldItemDefinition::ShouldPersistInInventoryWhenFinalStackEmpty) out of the inventory too.
     bool RemoveInventoryItem(const FGuid& ItemGuid, int32_t Count, bool bForceRemoveFromQuickBars, bool bForceRemoval = false);
+    // 21.40's (0x14AB8A5B0, a return-0 stub there as in 10.40 to 12.50): takes AmountToRemove of the item's stack, all of
+    // it for a negative amount, and returns what it took. UFortKismetLibrary::K2_RemoveFortItemFromPlayer and
+    // UFortCreativeCostComponent::TakeWorldResourcesFromPlayer call it.
+    int32_t RemoveFortItemFromPlayer(const UFortItem* Item, int32_t AmountToRemove, bool bForceRemoval);
     AFortPickup* SpawnDropPickup(const FFortItemEntry& ItemEntry, const FVector* SpawnLocation, const FRotator* SpawnRotation);
     // 21.40's AFortPlayerController::EPawnDestructionReason.
     enum class EPawnDestructionReason : uint8_t
@@ -520,6 +524,7 @@ private:
     static void ServerRemoveInventoryStateValue_ImplementationHK(AFortPlayerController* This, FGuid ItemGuid, EFortItemEntryState StateType);
     static inline void (*ServerRemoveInventoryStateValue_ImplementationOG)(AFortPlayerController* This, FGuid ItemGuid, EFortItemEntryState StateType) = nullptr;
     static bool RemoveInventoryItemHK(void* InventoryOwner, const FGuid& ItemGuid, int32_t Count, bool bForceRemoveFromQuickBars, bool bForceRemoval);
+    static int32_t RemoveFortItemFromPlayerHK(AFortPlayerController* This, const UFortItem* Item, int32_t AmountToRemove, bool bForceRemoval);
     static inline bool (*RemoveInventoryItemOG)(void* InventoryOwner, const FGuid& ItemGuid, int32_t Count, bool bForceRemoveFromQuickBars, bool bForceRemoval) = nullptr;
     static bool ModDurabilityHK(void* InventoryOwner, const FGuid& ItemGuid, float DurabilityMod, bool bForceSet);
     static void ServerDisassembleInventoryItem_ImplementationHK(AFortPlayerController* This, const FGuid& ItemGuid);

@@ -8484,6 +8484,7 @@ bool Finder::ResolvePickupGiveLive()
     void** PickupVTable = CdoVTable(L"/Script/FortniteGame.FortPickup");
     uintptr_t SetPickupTarget = SpawnMissionItemPickup ? LastCall(SpawnMissionItemPickup) : 0;
     uintptr_t VirtualSetPickupTarget = 0;
+    int32_t VirtualSetPickupTargetIndex = -1;
     // 10.00 makes SetPickupTarget virtual (21.40 has it in AFortPickup's vtable): CL-7704164's SpawnMissionItemPickup
     // (0x17ABAD0) ends with call [rax+600h] on the new pickup, after its last direct call (FortPlayerPawn::StaticClass
     // for the IsA). Slot 0xC0 is 0x17496C0, 9.41's direct target 0x16B5F00 in shape.
@@ -8504,6 +8505,7 @@ bool Finder::ResolvePickupGiveLive()
             if (const uintptr_t Virtual = VTableEntry(PickupVTable, VirtualSlot(LastVirtualCall)); Virtual && IsInText(Virtual))
             {
                 VirtualSetPickupTarget = Virtual;
+                VirtualSetPickupTargetIndex = VirtualSlot(LastVirtualCall);
             }
         }
     }
@@ -8589,8 +8591,12 @@ bool Finder::ResolvePickupGiveLive()
     }
     Natives::AFortPickup_GivePickupToIndex = GiveIndex;
     Natives::AFortPickup_SetPickupTarget = reinterpret_cast<decltype(Natives::AFortPickup_SetPickupTarget)>(SetPickupTarget);
-    Log::Info(L"Finder: AFortPickup::GivePickupTo is slot 0x{:X}{}, SetPickupTarget +0x{:X}", GiveIndex,
-        Natives::AFortPickup_GivePickupToTakesDestroyPickup ? L" (takes bDestroyPickup)" : L"", SetPickupTarget - Finder::ImageBase());
+    // Only where the virtual call named the function the give was found through; a build whose SpawnMissionItemPickup
+    // calls SetPickupTarget directly (before 10.00) has no slot.
+    Natives::AFortPickup_SetPickupTargetIndex = VirtualSetPickupTarget && SetPickupTarget == VirtualSetPickupTarget ? VirtualSetPickupTargetIndex : -1;
+    Log::Info(L"Finder: AFortPickup::GivePickupTo is slot 0x{:X}{}, SetPickupTarget +0x{:X}{}", GiveIndex,
+        Natives::AFortPickup_GivePickupToTakesDestroyPickup ? L" (takes bDestroyPickup)" : L"", SetPickupTarget - Finder::ImageBase(),
+        Natives::AFortPickup_SetPickupTargetIndex >= 0 ? std::format(L" (virtual, slot 0x{:X})", Natives::AFortPickup_SetPickupTargetIndex) : std::wstring());
 
     // AFortPickup::OnPickupGivenTo(InventoryOwner), the slot after GivePickupTo (21.40's order), is empty in AFortPickup and
     // the stripped give no longer calls it. Wick's Bounty's coin overrides it (AFortGameModePickup_Wax, 9.01 CL-6428087

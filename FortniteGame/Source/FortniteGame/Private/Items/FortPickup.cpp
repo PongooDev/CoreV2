@@ -891,7 +891,12 @@ void AFortPickup::SetPickupTarget(AFortPawn* PickupTarget, float InFlyTime, cons
     {
         return;
     }
-    Natives::AFortPickup_SetPickupTarget(this, PickupTarget, InFlyTime, InStartDirection, bPlayPickupSound);
+    // Virtual from 10.00, as every caller in 21.40 calls it: AFortPickupCreative's override (10.40 0x12552F0, 12.50
+    // 0x19C74C0, 21.40 0x149125B40; intact) asks its cost component whether the pawn can pay before Super and charges
+    // the pawn once the pickup is on its way.
+    const int32_t Index = Natives::AFortPickup_SetPickupTargetIndex;
+    const auto Function = Index >= 0 ? reinterpret_cast<decltype(Natives::AFortPickup_SetPickupTarget)>((*reinterpret_cast<void***>(this))[Index]) : Natives::AFortPickup_SetPickupTarget;
+    Function(this, PickupTarget, InFlyTime, InStartDirection, bPlayPickupSound);
 }
 
 bool AFortPickup::CanInteract(AFortPlayerPawn* RequestingPawn)

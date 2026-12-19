@@ -341,8 +341,8 @@ int32_t UFortKismetLibrary::K2_RemoveFortItemFromPlayer(AFortPlayerController* P
     // shared return-0 stub. The Sneaky Snowman's weapon (B_SneakySnowman_Athena's K2_OnUnEquip) takes each of its items
     // that is at 0 with it (-1, true): its definition keeps the last one at 0 (bPersistInInventoryWhenFinalStackEmpty)
     // once worn, and it stayed in the inventory at 0 (#587).
-    UFortWorldItem* WorldItem = Cast<UFortWorldItem>(Item);
-    return WorldItem ? K2_RemoveItemFromPlayerByGuid(PlayerController, static_cast<FFortItemEntry&>(WorldItem->ItemEntry).ItemGuid, AmountToRemove, bForceRemoval) : 0;
+    // 21.40's (0x149EF2050) is this check and the controller's RemoveFortItemFromPlayer, stripped as well; Core's body is there.
+    return PlayerController && Item ? PlayerController->RemoveFortItemFromPlayer(Item, AmountToRemove, bForceRemoval) : 0;
 #else
     return 0;
 #endif

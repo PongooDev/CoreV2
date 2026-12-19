@@ -730,6 +730,10 @@ namespace Natives
     inline int32_t AFortPickup_IsAllowedToAutoPickUpItemOnServerIndex = -1;
     // IFortInteractInterface::ServerOnAttemptInteract(const FInteractionType&)'s slot in the interface's own vtable.
     inline int32_t IFortInteractInterface_ServerOnAttemptInteractIndex = -1;
+    // 12.50 (Finder::ResolveServerNotifyLongUseLive): IFortInteractInterface::ServerNotifyStartLongUse(AFortPlayerPawn*)
+    // and ServerNotifyEndLongUse(AFortPlayerPawn*)'s slots in the interface's own vtable (21.40's names).
+    inline int32_t IFortInteractInterface_ServerNotifyStartLongUseIndex = -1;
+    inline int32_t IFortInteractInterface_ServerNotifyEndLongUseIndex = -1;
     // From 3.5 (Finder::ResolveItemCollectorGrantOutputLive): the vtable of the timer delegate instance that
     // ABuildingItemCollectorActor::CheckDepositGoalReached (3.5.1 0xA866C0) sets to grant a collector's output
     // (0x32CDEB8), and its Execute and ExecuteIfSafe slots (7 and 8).

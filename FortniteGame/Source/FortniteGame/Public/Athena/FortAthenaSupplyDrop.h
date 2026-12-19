@@ -19,6 +19,13 @@ class AFortAthenaSupplyDrop : public ABuildingActor
     DefineUFunction(SpawnGameModePickup)
 
 public:
+    // 12.50 (12.40's class ends where it sits, 0x898): how many players are opening it (replicated;
+    // OnRep_NumPlayersInteracting plays the searching sound for the others). The drop's
+    // IFortInteractInterface::ServerNotifyStartLongUse and ServerNotifyEndLongUse count it.
+    DefineUProperty(int32_t, NumPlayersInteracting)
+    static bool HasNumPlayersInteracting() { return Member_NumPlayersInteracting.IsAvailable(); }
+    static ptrdiff_t NumPlayersInteractingOffset() { return Member_NumPlayersInteracting.GetOffsetChecked(); }
+
     AFortPickup* SpawnPickup(UFortWorldItemDefinition* ItemDefinition, int32_t NumberToSpawn, AFortPawn* TriggeringPawn, const FVector& Position, const FVector& Direction);
     // 7.x: the pickup of a rolled item entry (its level and state kept), NumberToSpawn of it. Save the World's Frostnite
     // supply drops (EndlessModeSupplyDrop_C's SpawnLoot) spawn each item PickLootDropsWithNamedWeights rolls with it.

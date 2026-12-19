@@ -130,6 +130,7 @@
 #include "Pawns/FortPlayerPawn.h"
 #include "Quests/FortQuestManager.h"
 #include "Player/FortControllerComponent_Ghost.h"
+#include "Player/FortControllerComponent_Interaction.h"
 #include "STW/FortGameStateBoss.h"
 #include "Player/FortCheatManager.h"
 #include "Player/FortControllerComponent_Aircraft.h"
@@ -773,6 +774,8 @@ static void InstallHooks()
             AFortPlayerControllerAthena::HookCallSites();
             AFortPlayerControllerAthena::HookVTables();
             UFortControllerComponent_Aircraft::HookVTables();
+            // 12.40's long-use notifies (the Spy Games' intel drop's searching sound for the other players).
+            UFortControllerComponent_Interaction::HookVTables();
             AFortPlayerPawnAthena::HookNatives();
             AFortPlayerPawnAthena::HookVTables();
             AFortAthenaExitCraftSpawner::HookNatives();

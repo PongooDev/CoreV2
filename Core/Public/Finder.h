@@ -996,6 +996,9 @@ namespace Finder
     bool PickupCanInteractAllowsNoPawn();
     // IFortInteractInterface::ServerOnAttemptInteract's interface slot and UObject::GetInterfaceAddress.
     bool ResolveServerOnAttemptInteractLive();
+    // IFortInteractInterface::ServerNotifyStartLongUse and ServerNotifyEndLongUse's interface slots, by
+    // AFortAthenaSupplyDrop's overrides: the two authority-only ones that count NumPlayersInteracting up and down.
+    bool ResolveServerNotifyLongUseLive(UObject* SupplyDrop, ptrdiff_t RoleOffset, ptrdiff_t NumPlayersInteractingOffset);
     // From 11.00: ABuildingWall's door open/close (Natives::ABuildingWall_SetDoorOpen), the direct call in Wall's
     // IFortInteractInterface::ServerOnAttemptInteract whose opening checks DoorComponent (DoorComponentOffset).
     bool ResolveSetDoorOpenLive(UObject* Wall, ptrdiff_t DoorComponentOffset);

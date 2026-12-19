@@ -23571,6 +23571,93 @@ bool Finder::ResolveServerOnAttemptInteractLive()
     return true;
 }
 
+bool Finder::ResolveServerNotifyLongUseLive(UObject* SupplyDrop, ptrdiff_t RoleOffset, ptrdiff_t NumPlayersInteractingOffset)
+{
+    if (Natives::IFortInteractInterface_ServerNotifyStartLongUseIndex >= 0 && Natives::IFortInteractInterface_ServerNotifyEndLongUseIndex >= 0)
+    {
+        return true;
+    }
+    static bool bTried = false;
+    if (bTried)
+    {
+        return false;
+    }
+    bTried = true;
+
+    if (!Natives::UObject_GetInterfaceAddress)
+    {
+        ResolveSpottingLive(FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortSpottableActorInterface"));
+    }
+    UClass* InteractInterface = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortInteractInterface");
+    uint8_t* Interface = SupplyDrop && InteractInterface && Natives::UObject_GetInterfaceAddress
+        ? static_cast<uint8_t*>(Natives::UObject_GetInterfaceAddress(SupplyDrop, InteractInterface)) : nullptr;
+    if (!Interface || RoleOffset <= 0 || NumPlayersInteractingOffset <= 0)
+    {
+        Log::Info(L"Finder: IFortInteractInterface's long-use notifies not looked for (supply drop interface {}, Role +0x{:X}, NumPlayersInteracting +0x{:X})", Interface != nullptr,
+            RoleOffset, NumPlayersInteractingOffset);
+        return false;
+    }
+    // The interface has no exec for them, and every other class's slots hold the shared empty function. The supply drop's
+    // (12.50 CL-13137020, interface vtable 0x5D76680) are leaves on the interface pointer:
+    //   slot 10, 0x18F3A70: cmp byte ptr [rcx+Role], 3; jnz; cmp byte ptr [rcx+bReplicateLongUseNotifies], 0; jz;
+    //                       inc dword ptr [rcx+NumPlayersInteracting]; ret
+    //   slot 9, 0x18F3A40:  the same checks; mov edx, [rcx+Num]; mov eax, 0; sub edx, 1; cmovns eax, edx; mov [rcx+Num], eax; ret
+    // LocalBeginLongUse and LocalOnEndLongUse (slots 7 and 8) count too, but off the authority (jz) and through rbx or a dec.
+    const int32_t Role = static_cast<int32_t>(RoleOffset - (Interface - reinterpret_cast<uint8_t*>(SupplyDrop)));
+    const int32_t Count = static_cast<int32_t>(NumPlayersInteractingOffset - (Interface - reinterpret_cast<uint8_t*>(SupplyDrop)));
+    void** InterfaceVTable = *reinterpret_cast<void***>(Interface);
+    int32_t Start = -1;
+    int32_t End = -1;
+    int32_t Starts = 0;
+    int32_t Ends = 0;
+    for (int32_t Slot = 2; Slot < 0x40; ++Slot)
+    {
+        const uintptr_t Entry = reinterpret_cast<uintptr_t>(InterfaceVTable[Slot]);
+        if (!IsInText(Entry))
+        {
+            if (IsCoreFunction(Entry))
+            {
+                continue;
+            }
+            break;
+        }
+        if (Byte(Entry) != 0x80 || Byte(Entry + 1) != 0xB9 || *reinterpret_cast<const int32_t*>(Entry + 2) != Role || Byte(Entry + 6) != 0x03 || Byte(Entry + 7) != 0x75)
+        {
+            continue;
+        }
+        for (uintptr_t Site = Entry + 9; Site < Entry + 0x40 && !(Byte(Site) == 0xC3 && Byte(Site + 1) == 0xCC); ++Site)
+        {
+            if (Byte(Site + 1) != 0x81 || *reinterpret_cast<const int32_t*>(Site + 2) != Count)
+            {
+                continue;
+            }
+            if (Byte(Site) == 0xFF)
+            {
+                Start = Slot;
+                ++Starts;
+                break;
+            }
+            if (Byte(Site) == 0x89)
+            {
+                End = Slot;
+                ++Ends;
+                break;
+            }
+        }
+    }
+    if (Starts != 1 || Ends != 1)
+    {
+        // The RPCs are 12.40's, whose supply drop has neither the counter nor an override: nothing to forward to there.
+        Log::Info(L"Finder: IFortInteractInterface::ServerNotifyStartLongUse / ServerNotifyEndLongUse not found in AFortAthenaSupplyDrop's interface ({} / {} candidates)", Starts, Ends);
+        return false;
+    }
+    Natives::IFortInteractInterface_ServerNotifyStartLongUseIndex = Start;
+    Natives::IFortInteractInterface_ServerNotifyEndLongUseIndex = End;
+    Log::Info(L"Finder: IFortInteractInterface::ServerNotifyStartLongUse is slot {} (0x{:X}), ServerNotifyEndLongUse slot {} (0x{:X})", Start,
+        VTableEntry(InterfaceVTable, Start) - Finder::ImageBase(), End, VTableEntry(InterfaceVTable, End) - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveSetDoorOpenLive(UObject* Wall, ptrdiff_t DoorComponentOffset)
 {
     if (Natives::ABuildingWall_SetDoorOpen)

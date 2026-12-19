@@ -1144,31 +1144,90 @@ void AFortPlayerPawn::HookManualReviveNative()
         bManualReviveTakesEffect ? L", with its revive effect override" : L"");
 }
 
-static FNativeFuncPtr ServerThrowCarriedPlayerOG = nullptr;
+// The build's exec of ServerThrowCarriedPlayer (12.40 0x...253300: P_FINISH, then the pawn's slot 0x1D4).
+static FNativeFuncPtr ServerThrowCarriedPlayerNative = nullptr;
+
+#if WITH_SERVER_CODE
+// The handles of the ability system's specs with no active instance.
+static TArray<int32_t> InactiveAbilityHandles(UAbilitySystemComponent* AbilitySystem)
+{
+    TArray<int32_t> Handles;
+    TStructArray<FGameplayAbilitySpec>& Specs = AbilitySystem->ActivatableAbilities.Items;
+    for (int32_t Index = 0; Index < Specs.Num(); ++Index)
+    {
+        FGameplayAbilitySpec& Spec = Specs[Index];
+        const uint8_t ActiveCount = Spec.ActiveCount;
+        if (ActiveCount == 0)
+        {
+            const FGameplayAbilitySpecHandle Handle = Spec.Handle;
+            Handles.Add(Handle.Handle);
+        }
+    }
+    return Handles;
+}
+#endif
 
 DEFINE_FUNCTION(AFortPlayerPawn::execServerThrowCarriedPlayer)
 {
     AFortPlayerPawn* const Hoister = static_cast<AFortPlayerPawn*>(Context);
-    ServerThrowCarriedPlayerOG(Context, TheStack, Z_Param__Result);
 #if WITH_SERVER_CODE
-    if (Hoister->DBNOHoistee)
+    UAbilitySystemComponent* const AbilitySystem = Hoister->DBNOHoistee ? static_cast<UAbilitySystemComponent*>(Hoister->AbilitySystemComponent) : nullptr;
+    const TArray<int32_t> InactiveBefore = AbilitySystem ? InactiveAbilityHandles(AbilitySystem) : TArray<int32_t>();
+#endif
+    // The build's own: ServerThrowCarriedPlayer_Implementation, which only starts the throw ability
+    // (TryActivateAbilitiesByTag with UFortGlobals' ThrowingPlayer tag; the exec has no parameter to step).
+    ServerThrowCarriedPlayerNative(Context, TheStack, Z_Param__Result);
+#if WITH_SERVER_CODE
+    if (!AbilitySystem || !Hoister->DBNOHoistee)
     {
-        Reflection::FParams Params(StaticFunction_LocalThrowCarriedPlayer());
-        Params.Call(Hoister);
+        return;
+    }
+    // Only when the build's implementation started the throw ability: one it refused (a blocking tag) throws nobody.
+    bool bThrowStarted = false;
+    TStructArray<FGameplayAbilitySpec>& Specs = AbilitySystem->ActivatableAbilities.Items;
+    for (int32_t Index = 0; Index < Specs.Num() && !bThrowStarted; ++Index)
+    {
+        FGameplayAbilitySpec& Spec = Specs[Index];
+        const uint8_t ActiveCount = Spec.ActiveCount;
+        const FGameplayAbilitySpecHandle Handle = Spec.Handle;
+        bThrowStarted = ActiveCount > 0 && InactiveBefore.Contains(Handle.Handle);
+    }
+    if (!bThrowStarted)
+    {
+        return;
+    }
+    // Core's: the throw itself, which Epic's server got from the thrower's client. GAB_ThrowPlayer (ServerInitiated) plays
+    // FiremansCarry_Throw_CMM_M through UFortAbilityTask_PlayMontageWaitTarget, and calls LocalThrowCarriedPlayer from the
+    // task's Triggered. The montage's UFortAnimNotify_TriggerGameplayAbility is a branching point at its very start, and
+    // AFortPawn::TriggerAbilityFromAnimation only acts for a locally controlled pawn (21.40 0x14A998DA0), so the server's
+    // task waits for the client's ServerSetReplicatedTargetData. On Core that never arrives for this ability (#1157's log:
+    // no target data in the 10 s after the request; why isn't found), and the ability throws only as its montage ends,
+    // about a second late, after the client had shown the throw. So the throw is made here, when Epic's server made it
+    // but for the client's round trip. The ability's later LocalThrowCarriedPlayer finds no carried player and does
+    // nothing (12.40 0x...B64FF0), as would a trigger that does arrive.
+    Reflection::FParams Params(StaticFunction_LocalThrowCarriedPlayer());
+    Params.Call(Hoister);
+    static bool bLogged = false;
+    if (!bLogged)
+    {
+        bLogged = true;
+        UE_LOG(LogFortPlayerPawn, Log, TEXT("Carry: %s throws its carried player as its throw ability starts (ServerThrowCarriedPlayer)"), *Hoister->GetName());
     }
 #endif
 }
 
 void AFortPlayerPawn::HookServerThrowCarriedPlayerNative()
 {
+    // 12.00 on (carrying a downed player). Nothing on builds without it. The UFunction gets its own native: the build's
+    // exec is folded with another class's (12.40: with ClientUpdatePlayerList's, both jump to their slot 0x1D4).
     UFunction* const Function = FindStaticFunction_ServerThrowCarriedPlayer();
-    if (!Function || !FindStaticFunction_LocalThrowCarriedPlayer() || (!Natives::FFrame_Step && !Finder::ResolveScriptFrame()))
+    if (!Function || !FindStaticFunction_LocalThrowCarriedPlayer() || !Member_DBNOHoistee.IsAvailable() || !Function->GetNativeFunc() || Function->NumParms != 0)
     {
         return;
     }
-    ServerThrowCarriedPlayerOG = Function->GetNativeFunc();
+    ServerThrowCarriedPlayerNative = Function->GetNativeFunc();
     Function->SetNativeFunc(&execServerThrowCarriedPlayer);
-    UE_LOG(LogFortPlayerPawn, Log, TEXT("Hook AFortPlayerPawn::ServerThrowCarriedPlayer: native, the carried player is thrown at once"));
+    UE_LOG(LogFortPlayerPawn, Log, TEXT("Hook AFortPlayerPawn::ServerThrowCarriedPlayer: native, the carried player is thrown as the throw ability starts"));
 }
 
 void AFortPlayerPawn::UpdateGameStateModifiedGravity(float GravityMultiplier)

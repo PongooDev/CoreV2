@@ -12,4 +12,8 @@ class UFortPlaysetWorldItem : public UFortWorldItem
 
 public:
     DefineUProperty(UFortItemDefinition*, PlaysetToSpawn)
+    // 12.50: the slot's prefab is placed as its playset's volume (the phone's playset preview), not as copied actors. The
+    // client's own item takes it from ClientAddToQuickBarComplete and sends it as ServerAddItemToMoveTool's bUseVolume.
+    DefineUProperty(bool, bUseVolumeToSpawn)
+    static bool HasUseVolumeToSpawn() { return Member_bUseVolumeToSpawn.IsAvailable(); }
 };

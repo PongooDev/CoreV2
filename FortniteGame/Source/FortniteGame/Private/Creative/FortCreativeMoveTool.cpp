@@ -1310,24 +1310,25 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
     return true;
 }
 
+// A grenade's PlaysetToSpawn is a TSoftObjectPtr<UFortPlaysetItemDefinition> (12.21 +0xA90), loaded as Epic's server would
+// (LoadSynchronous); read as a pointer, its weak part (INDEX_NONE while unresolved) crashed the server on 12.10 when the
+// phone placed a quick bar slot's device (#1041: reading 0x10000000F).
+static UObject* ObjectMember(UObject* Object, const wchar_t* Name)
+{
+    UProperty* const Member = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+    uint8_t* const Value = Member ? reinterpret_cast<uint8_t*>(Object) + Member->GetOffset_ForInternal() : nullptr;
+    if (Cast<UObjectProperty>(Member))
+    {
+        return *reinterpret_cast<UObject**>(Value);
+    }
+    return Member && Member->GetClass()->HasAnyCastFlag(CASTCLASS_UAssetObjectProperty) ? reinterpret_cast<TAssetPtr<UObject>*>(Value)->LoadSynchronous() : nullptr;
+}
+
 // The own record of the menu's playset or prop as content; null without one.
 static TSharedPtr<FCreativeUserContent> ReadPlaysetContent(AFortCreativeMoveTool* MoveTool, UObject* Item)
 {
     // 11.00 to 11.11 send the playset itself. 11.20 (CL-10297577) sends the menu's UFortItemDefinition: a prefab's grenade
     // (PlaysetToSpawn) or a prop (UFortPlaysetPropItemDefinition, its one actor in ActorSaveRecord).
-    // A grenade's PlaysetToSpawn is a TSoftObjectPtr<UFortPlaysetItemDefinition> (12.21 +0xA90), loaded as Epic's server
-    // would (LoadSynchronous); read as a pointer, its weak part (INDEX_NONE while unresolved) crashed the server on 12.10
-    // when the phone placed a quick bar slot's device (#1041: reading 0x10000000F).
-    const auto ObjectMember = [](UObject* Object, const wchar_t* Name) -> UObject*
-    {
-        UProperty* const Member = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
-        uint8_t* const Value = Member ? reinterpret_cast<uint8_t*>(Object) + Member->GetOffset_ForInternal() : nullptr;
-        if (Cast<UObjectProperty>(Member))
-        {
-            return *reinterpret_cast<UObject**>(Value);
-        }
-        return Member && Member->GetClass()->HasAnyCastFlag(CASTCLASS_UAssetObjectProperty) ? reinterpret_cast<TAssetPtr<UObject>*>(Value)->LoadSynchronous() : nullptr;
-    };
     UObject* const PlaysetObject = !Item || Item->IsA(UFortPlaysetItemDefinition::StaticClass()) ? Item : ObjectMember(Item, L"PlaysetToSpawn");
     UFortPlaysetItemDefinition* const Playset = PlaysetObject && PlaysetObject->IsA(UFortPlaysetItemDefinition::StaticClass()) ? static_cast<UFortPlaysetItemDefinition*>(PlaysetObject) : nullptr;
     // The records to read, each with its place in the content. A prop playset (bUsePlaysetProps, e.g. 12.10's
@@ -1419,7 +1420,16 @@ static TSharedPtr<FCreativeUserContent> ReadPlaysetContent(AFortCreativeMoveTool
     return Content->Actors.Num() > 0 ? Content : nullptr;
 }
 
-void AFortCreativeMoveTool::ServerAddItemToMoveTool_Implementation(AFortPlayerControllerAthena* FortPC, UObject* PlaysetToSpawn)
+void AFortCreativeMoveTool::OnPlaysetSelected(UFortPlaysetItemDefinition* SelectedPlayset)
+{
+    Reflection::FParams Params(FindStaticFunction_OnPlaysetSelected(), true);
+    if (Params.Has(L"SelectedPlayset") && Params.Set(L"SelectedPlayset", SelectedPlayset))
+    {
+        Params.Call(this);
+    }
+}
+
+void AFortCreativeMoveTool::ServerAddItemToMoveTool_Implementation(AFortPlayerControllerAthena* FortPC, UObject* PlaysetToSpawn, bool bUseVolume)
 {
     const wchar_t* Refusal = nullptr;
     if (!FortPC || !FortPC->GetPawn() || !PlaysetToSpawn)
@@ -1430,7 +1440,42 @@ void AFortCreativeMoveTool::ServerAddItemToMoveTool_Implementation(AFortPlayerCo
     {
         Refusal = L"no edit rights here";
     }
-    else
+    else if (bUseVolume)
+    {
+        // 12.50's own body (slot 0x179, 0x...255CDD10) keeps Epic's frame: the mode is cleared, and with bUseVolume a
+        // UFortPlaysetGrenadeItemDefinition's GetPlaysetToSpawn (0x...24F854A0) is read and dropped, the stripped call
+        // that took it; then ClientAddItemToMoveToolComplete. Best guess at that call: OnPlaysetSelected, the intact
+        // UFunction that makes the playset preview (UPlaysetPreview: the prefab's box, S_Deaddrop_VoidArea1024 in the
+        // tower grenade's holo) the movement mode. The client's Paste then asks SpawnPlaysetVolumeOnServer (intact,
+        // slot 0x15F), whose Blueprint SpawnPlaysetVolume spawns the prefab's volume (AFortVolumeManager::SpawnVolume).
+        static UClass* const GrenadeClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortPlaysetGrenadeItemDefinition");
+        UObject* const PlaysetObject = GrenadeClass && PlaysetToSpawn->IsA(GrenadeClass) ? ObjectMember(PlaysetToSpawn, L"PlaysetToSpawn") : nullptr;
+        UFortPlaysetItemDefinition* const Playset = PlaysetObject && PlaysetObject->IsA(UFortPlaysetItemDefinition::StaticClass()) ? static_cast<UFortPlaysetItemDefinition*>(PlaysetObject) : nullptr;
+        UObjectInteractionBehavior* const Preview = Member_PlaysetPreviewInteractionBehavior.IsAvailable() ? static_cast<UObjectInteractionBehavior*>(PlaysetPreviewInteractionBehavior) : nullptr;
+        if (Playset && Preview && FindStaticFunction_OnPlaysetSelected())
+        {
+            if (static_cast<UObjectInteractionBehavior*>(ActiveMovementMode))
+            {
+                Reflection::FParams Clear(FindStaticFunction_ServerClearMovementMode(), true);
+                Clear.Set(L"bExited", true);
+                Clear.Call(this);
+            }
+            OnPlaysetSelected(Playset);
+        }
+        if (Playset && Preview && static_cast<UObjectInteractionBehavior*>(ActiveMovementMode) == Preview)
+        {
+            UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s takes the prefab %s from the menu as its volume's preview (%s)"), *GetNameSafe(reinterpret_cast<UObject*>(FortPC)),
+                *NameOf(PlaysetToSpawn), *NameOf(Playset));
+            Reflection::FParams Params(FindStaticFunction_ClientAddItemToMoveToolComplete(), true);
+            if (Params.Set(L"FortPC", FortPC))
+            {
+                Params.Call(this);
+            }
+            return;
+        }
+        // Without the preview (no grenade, no PlaysetPreview behaviour) the record's actors are held as below.
+    }
+    if (!Refusal)
     {
         const TSharedPtr<FCreativeUserContent> Content = ReadPlaysetContent(this, PlaysetToSpawn);
         Refusal = !Content ? L"its record has nothing to spawn" : !AddContentToMoveTool(FortPC, *Content) ? L"the phone didn't take it" : nullptr;
@@ -1449,9 +1494,11 @@ void AFortCreativeMoveTool::ServerAddItemToMoveTool_Implementation(AFortPlayerCo
     }
 }
 
-static void ServerAddItemToMoveTool_ImplementationHK(AFortCreativeMoveTool* This, AFortPlayerControllerAthena* FortPC, UObject* PlaysetToSpawn)
+static void ServerAddItemToMoveTool_ImplementationHK(AFortCreativeMoveTool* This, AFortPlayerControllerAthena* FortPC, UObject* PlaysetToSpawn, bool bUseVolume)
 {
-    This->ServerAddItemToMoveTool_Implementation(FortPC, PlaysetToSpawn);
+    // The UFunction's third parameter where it has one (12.50); before, the register holds nothing of it.
+    static const bool bTakesUseVolume = This->FindFunction(FName(L"ServerAddItemToMoveTool", FNAME_Find))->FindPropertyByName(FName(L"bUseVolume", FNAME_Find)) != nullptr;
+    This->ServerAddItemToMoveTool_Implementation(FortPC, PlaysetToSpawn, bTakesUseVolume && bUseVolume);
 }
 
 void AFortCreativeMoveTool::ServerSpawnActorWithTransform_Implementation(AActor* ActorToSpawn, const FTransform& TargetTransform, bool bAllowOverlap, bool bAllowGravity,

@@ -66,7 +66,7 @@ bool UCreativeQuickbarComponent::GiveSlotItem(AFortPlayerControllerAthena* FortP
     return false;
 }
 
-void UCreativeQuickbarComponent::ClientAddToQuickBarComplete(int32_t SlotPutIn, const FGuid& ItemGuid, const UFortItemDefinition* Playset)
+void UCreativeQuickbarComponent::ClientAddToQuickBarComplete(int32_t SlotPutIn, const FGuid& ItemGuid, const UFortItemDefinition* Playset, bool bUseVolumeToSpawn)
 {
     Reflection::FParams Params(FindStaticFunction_ClientAddToQuickBarComplete(), true);
     if (!Params.Set(L"SlotPutIn", SlotPutIn))
@@ -80,11 +80,16 @@ void UCreativeQuickbarComponent::ClientAddToQuickBarComplete(int32_t SlotPutIn, 
         Params.Set(L"ItemGuid", ItemGuid);
         Params.Set(L"Playset", Playset);
         Params.Set(L"UseDelayedAddToQuickbar", true);
+        // 12.50: its item's bUseVolumeToSpawn (0x...24CEBE10 writes it), which the slot's use sends to the phone (#1174).
+        if (Params.Has(L"bUseVolumeToSpawn"))
+        {
+            Params.Set(L"bUseVolumeToSpawn", bUseVolumeToSpawn);
+        }
     }
     Params.Call(this);
 }
 
-const wchar_t* UCreativeQuickbarComponent::GivePlaysetItem(const UFortItemDefinition* ItemDefinition, int32_t SlotIndex, FGuid& OutItemGuid)
+const wchar_t* UCreativeQuickbarComponent::GivePlaysetItem(const UFortItemDefinition* ItemDefinition, int32_t SlotIndex, bool bUseVolumeToSpawn, FGuid& OutItemGuid)
 {
 #if WITH_SERVER_CODE
     AFortPlayerControllerAthena* const FortPC = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(GetOwner()));
@@ -139,6 +144,10 @@ const wchar_t* UCreativeQuickbarComponent::GivePlaysetItem(const UFortItemDefini
         EntryStruct->CopyScriptStruct(&static_cast<FFortItemEntry&>(PlaysetItem->ItemEntry), Entry);
         EntryStruct->DestroyStruct(Entry);
         PlaysetItem->PlaysetToSpawn = const_cast<UFortItemDefinition*>(ItemDefinition);
+        if (UFortPlaysetWorldItem::HasUseVolumeToSpawn())
+        {
+            PlaysetItem->bUseVolumeToSpawn = bUseVolumeToSpawn;
+        }
         WorldItem = PlaysetItem;
     }
     else
@@ -163,20 +172,26 @@ const wchar_t* UCreativeQuickbarComponent::GivePlaysetItem(const UFortItemDefini
 #endif
 }
 
-void UCreativeQuickbarComponent::ServerAddItemToQuickBar_Implementation(const UFortItemDefinition* ItemDefinition, int32_t DesiredSlotIndex, const FGuid& PreviousItemGuid)
+void UCreativeQuickbarComponent::ServerAddItemToQuickBar_Implementation(const UFortItemDefinition* ItemDefinition, int32_t DesiredSlotIndex, const FGuid& PreviousItemGuid,
+    bool bUseVolumeToSpawn)
 {
     // Core's (no build has the body): the Creative menu's prefab or prop for a quickbar slot. PreviousItemGuid, the slot's item
-    // now, is the client's to give back once the new one is in (ServerRemoveInventoryItem).
+    // now, is the client's to give back once the new one is in (ServerRemoveInventoryItem). bUseVolumeToSpawn goes with the
+    // item, as the client sends it (#1174: without it the slot's prefab came as copied actors, not its volume).
     FGuid ItemGuid;
-    const wchar_t* const Refusal = GivePlaysetItem(ItemDefinition, DesiredSlotIndex, ItemGuid);
-    UE_LOG(LogCreativeQuickbarComponent, Log, TEXT("Creative quickbar: %s puts %s from the menu in slot %d%s%s"), *GetNameSafe(reinterpret_cast<UObject*>(GetOwner())),
-        *GetNameSafe(reinterpret_cast<const UObject*>(ItemDefinition)), DesiredSlotIndex, Refusal ? L": refused, " : L"", Refusal ? Refusal : L"");
-    ClientAddToQuickBarComplete(Refusal ? -1 : DesiredSlotIndex, ItemGuid, Refusal ? nullptr : ItemDefinition);
+    const wchar_t* const Refusal = GivePlaysetItem(ItemDefinition, DesiredSlotIndex, bUseVolumeToSpawn, ItemGuid);
+    UE_LOG(LogCreativeQuickbarComponent, Log, TEXT("Creative quickbar: %s puts %s from the menu in slot %d%s%s%s"), *GetNameSafe(reinterpret_cast<UObject*>(GetOwner())),
+        *GetNameSafe(reinterpret_cast<const UObject*>(ItemDefinition)), DesiredSlotIndex, bUseVolumeToSpawn ? L" (spawned with a volume)" : L"", Refusal ? L": refused, " : L"",
+        Refusal ? Refusal : L"");
+    ClientAddToQuickBarComplete(Refusal ? -1 : DesiredSlotIndex, ItemGuid, Refusal ? nullptr : ItemDefinition, !Refusal && bUseVolumeToSpawn);
 }
 
-void UCreativeQuickbarComponent::ServerAddItemToQuickBar_ImplementationHK(UCreativeQuickbarComponent* This, const UFortItemDefinition* ItemDefinition, int32_t DesiredSlotIndex, const FGuid& PreviousItemGuid)
+void UCreativeQuickbarComponent::ServerAddItemToQuickBar_ImplementationHK(UCreativeQuickbarComponent* This, const UFortItemDefinition* ItemDefinition, int32_t DesiredSlotIndex, const FGuid& PreviousItemGuid,
+    bool bUseVolumeToSpawn)
 {
-    This->ServerAddItemToQuickBar_Implementation(ItemDefinition, DesiredSlotIndex, PreviousItemGuid);
+    // The UFunction's fourth parameter where it has one (12.50); before, the stack slot holds nothing of it.
+    static const bool bTakesUseVolumeToSpawn = FindStaticFunction_ServerAddItemToQuickBar()->FindPropertyByName(FName(L"bUseVolumeToSpawn", FNAME_Find)) != nullptr;
+    This->ServerAddItemToQuickBar_Implementation(ItemDefinition, DesiredSlotIndex, PreviousItemGuid, bTakesUseVolumeToSpawn && bUseVolumeToSpawn);
 }
 
 void UCreativeQuickbarComponent::UpdateSlotItems(bool bGive)

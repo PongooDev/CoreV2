@@ -18,6 +18,7 @@ class AFortVolume;
 class AFortVolumeManager;
 class AFortPlayerControllerAthena;
 class UFortCreativeUserPrefabItemDefinition;
+class UFortPlaysetItemDefinition;
 class ULevel;
 struct FCreativeUserContent;
 
@@ -171,10 +172,13 @@ class AFortCreativeMoveTool : public AFortWeapon
     DefineUFunction(HandleCopyPickupPressed)
     DefineUFunction(ClientAddItemToMoveToolComplete)
     DefineUFunction(ServerAddItemToMoveTool)
+    DefineUFunction(OnPlaysetSelected)
 
 public:
     DefineUFunction(MulticastForceMoveActor)
     DefineUProperty(UObjectInteractionBehavior*, ActiveMovementMode)
+    // UPlaysetPreview (12.50 +0xC80): the box a prefab placed with a volume is held as.
+    DefineUProperty(UObjectInteractionBehavior*, PlaysetPreviewInteractionBehavior)
     DefineUProperty(bool, bIsPreviewingMove)
     DefineUProperty(TArray<UObjectInteractionBehavior*>, InteractionBehaviors)
     DefineUStructArrayProperty(FCreativeSelectedActorInfo, SelectedActors)
@@ -213,8 +217,12 @@ public:
     // Restored with the server's use of the slots: the content's actors spawned before the player and taken as a copied
     // selection is (ServerDuplicateStartInteracting), then ClientAddItemToMoveToolComplete (11.00+).
     bool AddContentToMoveTool(AFortPlayerControllerAthena* FortPC, const FCreativeUserContent& Content);
-    // 11.00+: a prefab from the Creative menu, spawned and taken the same way.
-    void ServerAddItemToMoveTool_Implementation(AFortPlayerControllerAthena* FortPC, UObject* PlaysetToSpawn);
+    // 11.00+: a prefab from the Creative menu, spawned and taken the same way; one sent with bUseVolume (the slot item's
+    // bUseVolumeToSpawn, 12.50) is held as its playset's preview box instead (OnPlaysetSelected).
+    void ServerAddItemToMoveTool_Implementation(AFortPlayerControllerAthena* FortPC, UObject* PlaysetToSpawn, bool bUseVolume);
+    // The game's own (intact, 12.50 exec 0x...2580D8E0): the playset preview becomes the movement mode with SelectedPlayset
+    // to place, and the client starts it. Nothing happens on builds without it.
+    void OnPlaysetSelected(UFortPlaysetItemDefinition* SelectedPlayset);
     // 9.10+.
     void ServerClearQuickBarSlot_Implementation(int32_t DesiredSlotIndex);
 

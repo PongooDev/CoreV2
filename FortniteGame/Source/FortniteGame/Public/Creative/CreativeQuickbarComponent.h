@@ -31,8 +31,8 @@ public:
     // The selection saved as the slot's content, and the slot's item given with its CreativeUserPrefabHasContent state: the
     // client puts an item of that type in its PreferredQuickbarSlot itself (AFortQuickBars::AddItemInternal).
     void ServerAddToQuickBar_Implementation(const TArray<AActor*>& Actors, int32_t DesiredSlotIndex);
-    // 11.20+.
-    void ServerAddItemToQuickBar_Implementation(const UFortItemDefinition* ItemDefinition, int32_t DesiredSlotIndex, const FGuid& PreviousItemGuid);
+    // 11.20+; bUseVolumeToSpawn from 12.50 (the menu's prefab tab), false before.
+    void ServerAddItemToQuickBar_Implementation(const UFortItemDefinition* ItemDefinition, int32_t DesiredSlotIndex, const FGuid& PreviousItemGuid, bool bUseVolumeToSpawn);
 
     // 9.40+: swaps the stub for the restored body. Nothing happens on builds without the component.
     static void RestoreStrippedServerFunctions();
@@ -46,10 +46,11 @@ public:
 private:
     // Why the slot can't take Actors, or null once it has them.
     const wchar_t* AddToSlot(const TArray<AActor*>& Actors, int32_t SlotIndex, FGuid& OutItemGuid);
-    const wchar_t* GivePlaysetItem(const UFortItemDefinition* ItemDefinition, int32_t SlotIndex, FGuid& OutItemGuid);
+    const wchar_t* GivePlaysetItem(const UFortItemDefinition* ItemDefinition, int32_t SlotIndex, bool bUseVolumeToSpawn, FGuid& OutItemGuid);
     static bool GiveSlotItem(AFortPlayerControllerAthena* FortPC, UFortCreativeUserPrefabItemDefinition* Definition, FGuid& OutItemGuid);
-    void ClientAddToQuickBarComplete(int32_t SlotPutIn, const FGuid& ItemGuid, const UFortItemDefinition* Playset);
-    static void ServerAddItemToQuickBar_ImplementationHK(UCreativeQuickbarComponent* This, const UFortItemDefinition* ItemDefinition, int32_t DesiredSlotIndex, const FGuid& PreviousItemGuid);
+    void ClientAddToQuickBarComplete(int32_t SlotPutIn, const FGuid& ItemGuid, const UFortItemDefinition* Playset, bool bUseVolumeToSpawn = false);
+    static void ServerAddItemToQuickBar_ImplementationHK(UCreativeQuickbarComponent* This, const UFortItemDefinition* ItemDefinition, int32_t DesiredSlotIndex, const FGuid& PreviousItemGuid,
+        bool bUseVolumeToSpawn);
     // UActorComponent::RegisterComponentWithWorld (11.10 CL-9901083 0x31A7FA0): the world, and from 4.24 a register context
     // that may be null.
     static inline void (*RegisterComponentWithWorld)(UActorComponent* This, UWorld* World, void* Context) = nullptr;

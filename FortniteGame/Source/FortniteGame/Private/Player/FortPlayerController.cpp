@@ -835,6 +835,22 @@ void AFortPlayerController::Possess(APawn* InPawn)
         ApplyHomebaseGadgets(this);
         LogHomebaseStats(this);
 
+        // 7.40: the two flags the client's quickbar setup waits on (0x1409670) are set again here. InitializeInventory
+        // sets them during Login, and PostLogin clears them: AFortGameMode::GenericPlayerInitialization (0x100D770) calls
+        // the controller's slot 0x293 (0x1416A20) and, on the client, the ClientOnGenericPlayerInitialization RPC
+        // (0x13F30E0) that runs the same slot; it calls slot 0x297 (0x14259E0), which zeroes both (mov word [+0x170C], 0).
+        // Nothing set them after that, so they never reached the client as true and it built no quickbars: no harvesting
+        // tool or weapon slot in any 7.40 Save the World mission (#1177, #533). Epic's server set them once the
+        // inventories were made, which there came after the player's initialization (stripped; its function wasn't
+        // found). They replicate with UpdateQuickBars as their RepNotify.
+        if (!HasQuickBars() && HasInitializedInventoryFlags() && WorldInventory && (!bHasInitializedWorldInventory || !bHasInitializedHeroInventory))
+        {
+            bHasInitializedWorldInventory = true;
+            bHasInitializedHeroInventory = true;
+            ForceNetUpdate();
+            UE_LOG(LogFort, Log, TEXT("Possess: %s's world and hero inventories are ready for its quickbars again (the player's initialization cleared both flags)"), *GetNameSafe(this));
+        }
+
         // 7.40: the layout InitializeInventory cached at login (RestorePlayerQuickBars) goes to the client now. Sent from
         // Login it was lost, as the controller had no connection yet (#533: the client never built its quickbars).
         // The client takes only the first (ClientUpdateQuickBarRecordsCache_Implementation 0x13F4D20 checks
@@ -1012,7 +1028,8 @@ void AFortPlayerController::InitializeInventory(const TStructArray<FItemDefiniti
     // caches it and Possess hands it over) and both of these are set (AFortPlayerController's 0x1409670, which its quickbar setup 0x1431460
     // asks; they replicate with UpdateQuickBars as their RepNotify). Nothing in the exe sets them: the server's code is
     // stripped. Core's: both here, once the world inventory has its items; later items (the hero's kit) reach the client's
-    // quickbars as any item it gains.
+    // quickbars as any item it gains. During Login this doesn't last: PostLogin's player initialization clears both, and Possess
+    // sets them again (#1177).
     if (!HasQuickBars() && HasInitializedInventoryFlags())
     {
         bHasInitializedWorldInventory = true;

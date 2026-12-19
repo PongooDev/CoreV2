@@ -51,6 +51,40 @@ static float GetDistanceAlongSplineAtSplinePoint(UObject* Spline, int32_t PointI
     return ReturnValue ? *ReturnValue : 0.0f;
 }
 
+// USplineComponent's own getters, in world space (ESplineCoordinateSpace::World is 1).
+static bool GetSplineLocationAndRotationAtDistance(UObject* Spline, float Distance, FVector& OutLocation, FRotator& OutRotation)
+{
+    UFunction* const LocationFunction = SplineComponentFunction(L"/Script/Engine.SplineComponent:GetLocationAtDistanceAlongSpline");
+    UFunction* const RotationFunction = SplineComponentFunction(L"/Script/Engine.SplineComponent:GetRotationAtDistanceAlongSpline");
+    UFunction* const LengthFunction = SplineComponentFunction(L"/Script/Engine.SplineComponent:GetSplineLength");
+    if (!LocationFunction || !RotationFunction || !LengthFunction)
+    {
+        return false;
+    }
+    Reflection::FParams LengthParams(LengthFunction);
+    LengthParams.Call(Spline);
+    const float* const Length = LengthParams.Get<float>(L"ReturnValue");
+    const float Clamped = FMath::Clamp(Distance, 0.0f, Length ? *Length : 0.0f);
+    const uint8_t World = 1;
+    Reflection::FParams LocationParams(LocationFunction);
+    LocationParams.Set(L"Distance", Clamped);
+    LocationParams.Set(L"CoordinateSpace", World);
+    LocationParams.Call(Spline);
+    Reflection::FParams RotationParams(RotationFunction);
+    RotationParams.Set(L"Distance", Clamped);
+    RotationParams.Set(L"CoordinateSpace", World);
+    RotationParams.Call(Spline);
+    const FVector* const Location = LocationParams.Get<FVector>(L"ReturnValue");
+    const FRotator* const Rotation = RotationParams.Get<FRotator>(L"ReturnValue");
+    if (!Location || !Rotation)
+    {
+        return false;
+    }
+    OutLocation = *Location;
+    OutRotation = *Rotation;
+    return true;
+}
+
 bool AFortPlayerPushableCart::HasRoute()
 {
     return IsAvailable() && Member_MovementComponent.IsAvailable() && Member_SplineComponent.IsAvailable() && Member_SplineCheckPointIndices.IsAvailable()
@@ -278,6 +312,39 @@ float AFortPlayerPushableCart::GetDistanceToNextCheckPoint() const
     Params.Call(const_cast<AFortPlayerPushableCart*>(this));
     const float* const ReturnValue = Params.Get<float>(L"ReturnValue");
     return ReturnValue ? *ReturnValue : -1.0f;
+}
+
+float AFortPlayerPushableCart::GetCartDistanceAlongSpline() const
+{
+    UFunction* const Function = FindStaticFunction_GetCartDistanceAlongSpline();
+    if (!Function)
+    {
+        return -1.0f;
+    }
+    Reflection::FParams Params(Function);
+    Params.Call(const_cast<AFortPlayerPushableCart*>(this));
+    const float* const ReturnValue = Params.Get<float>(L"ReturnValue");
+    return ReturnValue ? *ReturnValue : -1.0f;
+}
+
+float AFortPlayerPushableCart::GetSplineDistanceAtCheckPoint(int32_t CheckPointIndex) const
+{
+    UFunction* const Function = FindStaticFunction_GetSplineDistanceAtCheckPoint();
+    if (!Function)
+    {
+        return -1.0f;
+    }
+    Reflection::FParams Params(Function);
+    Params.Set(L"CheckPointIndex", CheckPointIndex);
+    Params.Call(const_cast<AFortPlayerPushableCart*>(this));
+    const float* const ReturnValue = Params.Get<float>(L"ReturnValue");
+    return ReturnValue ? *ReturnValue : -1.0f;
+}
+
+bool AFortPlayerPushableCart::GetRouteLocationAtDistance(float DistanceAlongSpline, FVector& OutLocation, FRotator& OutRotation) const
+{
+    UObject* const Spline = SplineComponent.Get();
+    return Spline && GetSplineLocationAndRotationAtDistance(Spline, DistanceAlongSpline, OutLocation, OutRotation);
 }
 
 bool AFortPlayerPushableCart::GetTransformAtCheckPoint(FTransform& OutTransform, int32_t CheckPointIndex) const

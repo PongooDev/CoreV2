@@ -259,6 +259,11 @@ public:
     DefineBitfieldUProperty(bUsingAnonymousMode)
     static bool HasUsingAnonymousMode() { return Member_bUsingAnonymousMode.IsAvailable(); }
 
+    // Anonymous Character Mode (10.40 on hand): replicated to everyone, the next bit of the same byte (10.40 +0xF28 mask
+    // 0x8; bUsingAnonymousMode 0x4). Only AFortPlayerControllerAthena::ServerEnableAnonymousCharacterMode sets it.
+    DefineBitfieldUProperty(bUsingAnonymousCharacterMode)
+    static bool HasUsingAnonymousCharacterMode() { return Member_bUsingAnonymousCharacterMode.IsAvailable(); }
+
     // Streamer Mode (6.x to 7.20, before Anonymous Mode): replicated to everyone (7.10 +0xED8 mask 0x4). Only
     // AFortPlayerControllerAthena::ServerEnableStreamerMode sets it. Each client's player name (7.10 0xC8FB70) shows a
     // player of another team who has it as "Streamer" (Athena.StreamerMode_Streamer) with their PlayerId

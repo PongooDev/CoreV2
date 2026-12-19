@@ -919,6 +919,32 @@ void AFortPlayerControllerAthena::ServerEnableAnonymousMode_ImplementationHK(AFo
     This->ServerEnableAnonymousMode_Implementation();
 }
 
+// Anonymous Character Mode (10.40 on hand; UFortClientSettingsRecord's own setting beside Anonymous Mode): the same
+// OnReadyToStartMatch (10.40 0x1249A60) sends ServerEnableAnonymousCharacterMode when the local setting is on
+// (IsUsingAnonymousCharacterMode, 0x19F0A90). Its _Implementation is the shared empty function (10.40 slot 0x45F, two
+// before ServerEnableAnonymousMode's 0x461), and nothing else sets the player state's replicated
+// bUsingAnonymousCharacterMode. No build on hand keeps the body; the RPC (no parameters) and the replicated member are
+// the evidence. Only the flag is restored: what read it on the server (the "safety character" other teams got, per
+// bAnonymousCharacterModeSafetyCharacterReplication and UGameDataCosmetics' Valid*SkinsForAnonymousMode) is stripped
+// too and no 10.40 client code reads the bit.
+void AFortPlayerControllerAthena::ServerEnableAnonymousCharacterMode_Implementation()
+{
+#if WITH_SERVER_CODE
+    AFortPlayerStateAthena* AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
+    if (!AthenaState || AthenaState->bUsingAnonymousCharacterMode)
+    {
+        return;
+    }
+    AthenaState->bUsingAnonymousCharacterMode = true;
+    UE_LOG(LogFort, Log, TEXT("ServerEnableAnonymousCharacterMode: %s plays in Anonymous Character Mode"), *GetName());
+#endif
+}
+
+void AFortPlayerControllerAthena::ServerEnableAnonymousCharacterMode_ImplementationHK(AFortPlayerControllerAthena* This)
+{
+    This->ServerEnableAnonymousCharacterMode_Implementation();
+}
+
 // Streamer Mode (6.x to 7.20, the setting Anonymous Mode replaced): the client's OnReadyToStartMatch (7.10 0xC7DEC0) sends
 // ServerEnableStreamerMode when the local setting is on (0x1318110). Its _Implementation is the shared empty function
 // (7.10 slot 0x413, after _Validate's return true; 6.21 0x3F6 too), and nothing else sets the player state's replicated
@@ -984,6 +1010,7 @@ void AFortPlayerControllerAthena::HookPlayerStateRpcVTables()
     const TTuple<UFunction*, bool, void*, const wchar_t*> Restorations[] = {
         MakeTuple(FindStaticFunction_ServerSendSquadFriend(), AFortPlayerStateAthena::HasFriendsInSquad(), reinterpret_cast<void*>(&ServerSendSquadFriend_ImplementationHK), L"AFortPlayerControllerAthena::ServerSendSquadFriend_Implementation"),
         MakeTuple(FindStaticFunction_ServerEnableAnonymousMode(), AFortPlayerStateAthena::HasUsingAnonymousMode(), reinterpret_cast<void*>(&ServerEnableAnonymousMode_ImplementationHK), L"AFortPlayerControllerAthena::ServerEnableAnonymousMode_Implementation"),
+        MakeTuple(FindStaticFunction_ServerEnableAnonymousCharacterMode(), AFortPlayerStateAthena::HasUsingAnonymousCharacterMode(), reinterpret_cast<void*>(&ServerEnableAnonymousCharacterMode_ImplementationHK), L"AFortPlayerControllerAthena::ServerEnableAnonymousCharacterMode_Implementation"),
         MakeTuple(FindStaticFunction_ServerEnableStreamerMode(), AFortPlayerStateAthena::HasUsingStreamerMode(), reinterpret_cast<void*>(&ServerEnableStreamerMode_ImplementationHK), L"AFortPlayerControllerAthena::ServerEnableStreamerMode_Implementation"),
         MakeTuple(FindStaticFunction_ServerRespondToAbandonMatch(), AFortPlayerStateAthena::HasMatchAbandonState(), reinterpret_cast<void*>(&ServerRespondToAbandonMatch_ImplementationHK), L"AFortPlayerControllerAthena::ServerRespondToAbandonMatch_Implementation"),
         MakeTuple(FindStaticFunction_ServerSelectMutatorItem(), AFortAthenaMutator::OnMutatorItemSelectedIndex() >= 0, reinterpret_cast<void*>(&ServerSelectMutatorItem_ImplementationHK), L"AFortPlayerControllerAthena::ServerSelectMutatorItem_Implementation"),

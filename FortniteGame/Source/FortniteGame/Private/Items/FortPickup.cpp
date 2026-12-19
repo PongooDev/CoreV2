@@ -257,7 +257,9 @@ static void BroadcastItemDroppedDueToOverflow(AFortPlayerController* PlayerContr
 // PickupLocationData.PickupGuid), or else the held one (GivePickupToPlayer). It is dropped as a focused slot's item is where the server has quickbars, under
 // the same rules: Battle Royale, an item with no room at all, one that can be dropped. True when it was dropped.
 // bHoldSwap: the player held interact (7.40's hold to swap, AFortPlayerControllerAthena::bTryPickupSwap), so the
-// held item goes even when the backpack has room; a pickup of the held item's own definition stacks instead.
+// held item goes even when the backpack has room; a pickup of the held item's own definition stacks instead, where
+// the item stacks. One that doesn't (a weapon: one per stack) is swapped like any other: the second weapon of the
+// same definition took a new slot, or with a full backpack went back down (#1171).
 static bool DropRequestedItemForSwap(AFortPlayerController* PlayerController, const FFortItemEntry& ItemEntry, const FGuid& SwapGuid, const UFortItemDefinition*& OutDroppedDefinition, bool bHoldSwap = false)
 {
     const UFortItemDefinition* ItemDefinition = ItemEntry.ItemDefinition;
@@ -274,7 +276,7 @@ static bool DropRequestedItemForSwap(AFortPlayerController* PlayerController, co
     UFortWorldItem* SwapItem = Inventory->FindWorldItem(SwapGuid);
     FFortItemEntry* SwapEntry = SwapItem ? &static_cast<FFortItemEntry&>(SwapItem->ItemEntry) : nullptr;
     UFortWorldItemDefinition* SwapDefinition = SwapEntry ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(SwapEntry->ItemDefinition)) : nullptr;
-    if (bHoldSwap && SwapDefinition == ItemDefinition)
+    if (bHoldSwap && SwapDefinition == ItemDefinition && Inventory->GetMaxStackSize(ItemDefinition) > 1)
     {
         return false;
     }

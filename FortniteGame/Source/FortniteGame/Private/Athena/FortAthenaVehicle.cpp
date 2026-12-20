@@ -119,18 +119,48 @@ static constexpr float SentRotationYScale = 0.3f;
 static constexpr float SentRotationZOffset = -2.0f;
 static constexpr float SentRotationWScale = -1.2f;
 
-// The driver's body rotation from the one it sent. An encoded rotation's X is at least 1.5 and its Z at most -1, so
-// its size is never near 1; a rotation that is already a unit quaternion (a build that sends it as it is) is kept.
+// Later builds' sender sends X + 0.3, Y * -0.75, Z - 0.15 and W * 1.1 instead: 12.60 CL-13315662 0x944BD71 / 0x944BD63 /
+// 0x944BD79 / 0x944BD8D (in the sender chunked from 0x2110978), as 21.40's AFortPhysicsPawn::SendPhysicsUpdateToServer
+// (0x88EA920). A CL-12837456 server's log still shows the first set (its HoagieVehicle_C drivers' states upright).
+// Decoded with the first set, a 12.60 driver's state tilted the vehicle by about 38 degrees: a Mounted Turret, which
+// only sends a state when someone gets in, tipped over a step further on each entry (up 1.00 -> 0.78 -> 0.22 for a
+// turret facing yaw 180), and HoagieVehicle_C, MeatballVehicle_L_C and AntelopeVehicle_C got up ~0.78 from every update.
+static constexpr float SentRotationXOffsetLater = 0.3f;
+static constexpr float SentRotationYScaleLater = -0.75f;
+static constexpr float SentRotationZOffsetLater = -0.15f;
+static constexpr float SentRotationWScaleLater = 1.1f;
+
+static float SizeSquared(const FQuat& Q)
+{
+    return Q.X * Q.X + Q.Y * Q.Y + Q.Z * Q.Z + Q.W * Q.W;
+}
+
+// The driver's body rotation from the one it sent. Epic's server inverts its own build's encoding; the build doesn't
+// say which one its client uses, so it is told from the values. A rotation in the first encoding has X at least 1.5, so
+// its size squared is over 2; one in the later encoding is at most about 1.78. Below 2 it is either the later
+// encoding or a unit quaternion sent as it is (a build that doesn't encode it): the sent rotation was normalized, so the
+// right reading is the one that gives back a unit quaternion.
 static FQuat ReceivedRotation(const FQuat& Sent)
 {
-    const float SentSizeSquared = Sent.X * Sent.X + Sent.Y * Sent.Y + Sent.Z * Sent.Z + Sent.W * Sent.W;
     FQuat Rotation = Sent;
-    if (SentSizeSquared > 2.0f)
+    if (SizeSquared(Sent) > 2.0f)
     {
         Rotation.X = Sent.X - SentRotationXOffset;
         Rotation.Y = Sent.Y / SentRotationYScale;
         Rotation.Z = Sent.Z - SentRotationZOffset;
         Rotation.W = Sent.W / SentRotationWScale;
+    }
+    else
+    {
+        FQuat Later;
+        Later.X = Sent.X - SentRotationXOffsetLater;
+        Later.Y = Sent.Y / SentRotationYScaleLater;
+        Later.Z = Sent.Z - SentRotationZOffsetLater;
+        Later.W = Sent.W / SentRotationWScaleLater;
+        if (FMath::Abs(SizeSquared(Later) - 1.0f) < FMath::Abs(SizeSquared(Sent) - 1.0f))
+        {
+            Rotation = Later;
+        }
     }
 
     Rotation.Normalize();

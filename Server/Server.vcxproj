@@ -160,6 +160,7 @@
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\Platform.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\PlatformMisc.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\ThreadHeartBeat.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\GenericPlatform\GenericPlatformFile.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\PlatformFilemanager.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\PlatformProcess.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\PlatformProperties.h" />

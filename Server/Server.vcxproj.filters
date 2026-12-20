@@ -148,6 +148,9 @@
     <Filter Include="Engine\Source\Runtime\Core\Public\Features">
       <UniqueIdentifier>{dc9afcf2-29cc-4e65-8456-de9184e3f7e0}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Engine\Source\Runtime\Core\Public\GenericPlatform">
+      <UniqueIdentifier>{3b6f1d52-8a4e-4c0b-9e57-2d1f6a7c9e14}</UniqueIdentifier>
+    </Filter>
     <Filter Include="Engine\Source\Runtime\Core\Public\HAL">
       <UniqueIdentifier>{57807022-0f52-4fb0-a34d-99078159a421}</UniqueIdentifier>
     </Filter>
@@ -780,6 +783,9 @@
     </ClInclude>
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\ThreadHeartBeat.h">
       <Filter>Engine\Source\Runtime\Core\Public\HAL</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\GenericPlatform\GenericPlatformFile.h">
+      <Filter>Engine\Source\Runtime\Core\Public\GenericPlatform</Filter>
     </ClInclude>
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\PlatformFilemanager.h">
       <Filter>Engine\Source\Runtime\Core\Public\HAL</Filter>

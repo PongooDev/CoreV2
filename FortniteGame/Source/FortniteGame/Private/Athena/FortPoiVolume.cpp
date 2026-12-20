@@ -23,8 +23,12 @@
 #include "FortGameModeZone.h"
 #include "FortWorldSettings.h"
 #include "Finder.h"
+#include "GenericPlatform/GenericPlatformFile.h"
+#include "HAL/PlatformFilemanager.h"
+#include "IPlatformFilePak.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "Kismet/KismetTextLibrary.h"
 #include "Log.h"
 #include "Math/Quat.h"
 #include "Misc/CString.h"
@@ -40,6 +44,7 @@
 #include "UObject/WeakObjectPtr.h"
 
 #include <cmath>
+#include <cstring>
 #include "Logging/LogMacros.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
@@ -99,6 +104,14 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 // - The landmarks no plot is tagged for are found in the running world (FindSeason11Landmark): the full map's discovery
 //   mask region of the volume's DiscoverMinimapBitId, or the landmark's own actors on the island's terrain tiles. Each is
 //   sized from its own CurrentFortPoiVolumeSize and stands over the landmark as its brush does over its origin.
+// - The rest, on a map whose plots carry no tags (12.50, 12.60 and on: BuildingFoundationStreamingData has none), are
+//   found by name (ResolveByName), each source kept to the volume's region of the discovery mask when it has one: plots
+//   whose level holds the subject's words; plots or actor classes named for the discoverable component's
+//   PlayerFacingName (Grumpy Greens for BushFace, The Orchard for AngryApples); actor classes named for the subject
+//   (Apollo_Roadsign_Bus_Stop_C for the five BusStop volumes, Agency_Hatch_Base_C for the five Hatch ones); then the
+//   subject's first or last word. A numbered set takes a source only when it gives as many places as the set has
+//   volumes, so no number is guessed from a list of a different length. A map POI nothing names stands in the middle of
+//   its region of the mask.
 // The size is the volume's brush (its UModel bounds, at scale 1: the scale is lost with the component), or what it
 // covers when that is larger. From 10.0 the volume has its own size saved (CurrentFortPoiVolumeSize), which gives the
 // scale back, and with it the spot where it holds its own plots and no other (FitToPlots).
@@ -135,6 +148,8 @@ namespace
         FName PlotTag;
         // A Season 11 landmark: Places holds the one point it stands on.
         bool bFromLandmark = false;
+        // Which kind of source gave it, for the summary line.
+        const wchar_t* Kind = L"";
     };
 }
 
@@ -214,6 +229,8 @@ namespace
     {
         FString Name;
         int32_t Number = 0;
+        // A numbered subject's set: its tag without the number (Athena.Quests.Location.BusStop for ...BusStop.03).
+        FString Family;
     };
 }
 
@@ -252,6 +269,8 @@ static FSubject SubjectOf(const AFortPoiVolume* Volume, bool bMapPoiData)
         if (Segments.Num() > 0 && !Segments[Segments.Num() - 1].IsEmpty())
         {
             Subject.Name = Segments[Segments.Num() - 1];
+            int32_t Dot = -1;
+            Subject.Family = Subject.Number > 0 && TagName.FindLastChar(L'.', Dot) ? TagName.Left(Dot) : FString();
             return Subject;
         }
     }
@@ -327,6 +346,8 @@ namespace
     struct FDiscoveryMask
     {
         const uint8_t* Pixels = nullptr;
+        // The pixels read back from the texture's package when the texture holds none (ReadInlineTopMip).
+        TArray<uint8_t> PackageBytes;
         int32_t SizeX = 0;
         int32_t SizeY = 0;
         // The world width the map covers: MapWorldScale * MapLayerSize (AFortInGameMapManager).
@@ -376,6 +397,21 @@ namespace
         TArray<FString> Words;
     };
 
+    // Season 11 on: an actor class of the running world, its name's words, and where its actors stand.
+    struct FActorClass
+    {
+        FString Name;
+        TArray<FString> Words;
+        TArray<FVector> Locations;
+    };
+
+    // A numbered set of volumes (one tag family): its numbers and the widest of its volumes' own half sizes.
+    struct FFamily
+    {
+        TArray<int32_t> Numbers;
+        float Margin = 0.0f;
+    };
+
     // What the world holds that can name a volume's place.
     struct FWorldData
     {
@@ -396,6 +432,13 @@ namespace
         // Season 11: the actors of the island's terrain tiles, and the full map's discovery mask.
         TArray<FTerrainActor> Terrain;
         FDiscoveryMask Mask;
+        // Season 11 on: every actor class in the world, and the numbered sets by family.
+        TArray<FActorClass> ActorClasses;
+        TMap<FString, FFamily> Families;
+        // By plot (Plots' order): the volumes' subjects of several words that name it in full (lower case). Another volume's
+        // single word doesn't take such a plot (12.60's LazyLakeIsland not Apollo_POI_Lazy_Lake, PipePlayground not
+        // Apollo_PipePerson).
+        TArray<TArray<FString>> PlotNamedBy;
     };
 }
 
@@ -613,6 +656,102 @@ static void GatherTerrain(UWorld* World, FWorldData& Data)
     }
 }
 
+// Every actor class of the running world with where its actors stand (a root without a parent: its relative location),
+// for the volumes named for a prop rather than a plot (ResolveByName).
+static void GatherActorClasses(UWorld* World, FWorldData& Data)
+{
+    TMap<UClass*, int32_t> Indices;
+    UClass* VolumeClass = AFortPoiVolume::StaticClass();
+    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(World, AActor::StaticClass()))
+    {
+        USceneComponent* Root = Actor ? static_cast<USceneComponent*>(Actor->RootComponent) : nullptr;
+        UClass* Class = Root && !Root->AttachParent ? Actor->GetClass() : nullptr;
+        if (!Class || Class == VolumeClass)
+        {
+            continue;
+        }
+        const int32_t* Found = Indices.Find(Class);
+        const int32_t Index = Found ? *Found : Data.ActorClasses.Num();
+        if (!Found)
+        {
+            Indices.Add(Class, Index);
+            const FString Name = Class->GetName();
+            Data.ActorClasses.Add({ Name, Words(Name) });
+        }
+        Data.ActorClasses[Index].Locations.Add(Root->RelativeLocation);
+    }
+}
+
+// A texture's top mip as its cooked package holds it inline (BULKDATA_ForceInlinePayload), read through the pak
+// platform file. FUntypedBulkData's header (UE 4.24, without BULKDATA_Size64Bit) is the flags, the element count and
+// the size on disk (int32 each), then the offset in the file (int64), counted from the start of the .uasset with the
+// .uexp after it; the payload follows. The header is found by those values themselves, not by the export's layout: an
+// int32 pair equal to the pixel count, then the offset of the bytes right after it (12.60's mask: flags 0x48, 1048576
+// twice, 0x506 = its .uasset's 966 bytes + 320 in the .uexp). /Game/ is the project's content folder
+// (../../../FortniteGame/Content/, as FPackageName maps it for every build).
+static bool ReadInlineTopMip(const FString& PackageName, int32_t Count, TArray<uint8_t>& OutPixels, FString& OutWhy)
+{
+    constexpr uint32_t BULKDATA_ForceInlinePayload = 0x40;
+    constexpr int64_t HeaderSize = 4 + 4 + 4 + 8;
+    IPlatformFile* PakFile = Count > 0 && Finder::ResolvePakPlatformFileMount() ? FPlatformFileManager::Get().FindPlatformFile(FPakPlatformFile::GetTypeName()) : nullptr;
+    if (!PakFile || !PackageName.StartsWith(L"/Game/", ESearchCase::CaseSensitive))
+    {
+        OutWhy = L"and no pak platform file to read its package";
+        return false;
+    }
+    const FString File = L"../../../FortniteGame/Content/" + PackageName.Mid(6);
+    const auto ReadAll = [PakFile](const FString& Filename, int64_t& OutSize, TArray<uint8_t>* OutBytes)
+    {
+        IFileHandle* Handle = PakFile->OpenRead(*Filename);
+        if (!Handle)
+        {
+            return false;
+        }
+        OutSize = Handle->Size();
+        bool bRead = OutSize >= 0;
+        if (bRead && OutBytes)
+        {
+            bRead = OutSize <= 64 * 1024 * 1024 && Handle->Seek(0);
+            if (bRead)
+            {
+                OutBytes->Empty();
+                OutBytes->AddUninitialized(static_cast<int32_t>(OutSize));
+                bRead = Handle->Read(OutBytes->GetData(), OutSize);
+            }
+        }
+        Handle->Release();
+        return bRead;
+    };
+    int64_t SummarySize = 0;
+    int64_t ExportsSize = 0;
+    TArray<uint8_t> Exports;
+    if (!ReadAll(File + L".uasset", SummarySize, nullptr) || !ReadAll(File + L".uexp", ExportsSize, &Exports))
+    {
+        OutWhy = FString::Printf(L"and its package %s.uasset/.uexp can't be read through the pak platform file", *File);
+        return false;
+    }
+    for (int64_t At = 0; At + HeaderSize + Count <= ExportsSize; ++At)
+    {
+        int32_t Header[3];
+        int64_t Offset = 0;
+        std::memcpy(Header, Exports.GetData() + At, sizeof(Header));
+        if (Header[1] != Count || Header[2] != Count || !(static_cast<uint32_t>(Header[0]) & BULKDATA_ForceInlinePayload))
+        {
+            continue;
+        }
+        std::memcpy(&Offset, Exports.GetData() + At + sizeof(Header), sizeof(Offset));
+        if (Offset == SummarySize + At + HeaderSize)
+        {
+            OutPixels.Empty();
+            OutPixels.AddUninitialized(Count);
+            std::memcpy(OutPixels.GetData(), Exports.GetData() + At + HeaderSize, static_cast<size_t>(Count));
+            return true;
+        }
+    }
+    OutWhy = FString::Printf(L"and its package's %lld-byte .uexp has no inline payload of %d bytes", ExportsSize, Count);
+    return false;
+}
+
 // Season 11's discovery mask: <persistent map>_Minimap_Discoverabilty in the map's UI folder (11.00's
 // /Game/Athena/Apollo/Maps/UI/Apollo_Terrain_Minimap_Discoverabilty, the texture MF_DiscoverabilityPOIUnpack samples),
 // read on the CPU, with the in-game map's width as AFortInGameMapManager has it.
@@ -626,9 +765,29 @@ static void GatherDiscoveryMask(UWorld* World, FWorldData& Data)
     const FString Path = WorldPackage.Left(Slash < 0 ? INT_MAX : Slash) + L"/UI/" + Name + L"." + Name;
     UTexture2D* Texture = UTexture2D::StaticClass() ? LoadObject<UTexture2D>(nullptr, *Path, nullptr, static_cast<uint32_t>(LOAD_NoWarn | LOAD_Quiet)) : nullptr;
     Mask.Pixels = Texture ? Texture->GetTopMipBytes(Mask.SizeX, Mask.SizeY) : nullptr;
+    FString PackageSource;
+    if (!Mask.Pixels && Texture)
+    {
+        // 12.60: the mip's TexelData is gone by now (the mask's bulk data is BULKDATA_SingleUse | ForceInlinePayload, 0x48,
+        // given up once read), so its pixels are read again from the texture's own package, as the loader read them.
+        const FTexturePlatformData* Platform = Texture->GetPlatformData();
+        FString Why;
+        if (Platform && Platform->PixelFormat == PF_G8 && ReadInlineTopMip(WorldPackage.Left(Slash < 0 ? INT_MAX : Slash) + L"/UI/" + Name, Platform->SizeX * Platform->SizeY, Mask.PackageBytes, Why))
+        {
+            Mask.SizeX = Platform->SizeX;
+            Mask.SizeY = Platform->SizeY;
+            Mask.Pixels = Mask.PackageBytes.GetData();
+            PackageSource = L" from its package (no top mip in memory)";
+        }
+        else
+        {
+            Mask.Missing = FString::Printf(L"%s has no one-byte top mip in memory, %s", *Name, Platform && Platform->PixelFormat == PF_G8 ? *Why : L"nor one-byte platform data");
+            return;
+        }
+    }
     if (!Mask.Pixels)
     {
-        Mask.Missing = Texture ? FString::Printf(L"%s has no one-byte top mip in memory", *Name) : FString::Printf(L"no %s", *Path);
+        Mask.Missing = FString::Printf(L"no %s", *Path);
         return;
     }
 
@@ -663,8 +822,8 @@ static void GatherDiscoveryMask(UWorld* World, FWorldData& Data)
         Mask.Missing = FString::Printf(L"no map width (MapWorldScale %g, MapLayerSize %d)", MapWorldScale, MapLayerSize);
         return;
     }
-    UE_LOG(LogFort, Log, TEXT("POI: %s (%d x %d) read; the map is %.0f wide (MapWorldScale %g x MapLayerSize %d), flipped: %s"), *Name, Mask.SizeX, Mask.SizeY, Mask.MapWidth,
-        MapWorldScale, MapLayerSize, Mask.bFlipYInput ? TEXT("true") : TEXT("false"));
+    UE_LOG(LogFort, Log, TEXT("POI: %s (%d x %d) read%s; the map is %.0f wide (MapWorldScale %g x MapLayerSize %d), flipped: %s"), *Name, Mask.SizeX, Mask.SizeY, *PackageSource,
+        Mask.MapWidth, MapWorldScale, MapLayerSize, Mask.bFlipYInput ? TEXT("true") : TEXT("false"));
 }
 
 // The terrain actors of a class (by its name), on one tile when Tile is given.
@@ -1034,8 +1193,8 @@ static bool NamesSubject(const TArray<FString>& NameWords, const TArray<FString>
     return false;
 }
 
-// How many separate groups the places make: places whose boxes come within Margin of each other are one group.
-static int32_t CountPlaceGroups(const TArray<FPlace>& Places, float Margin)
+// Each place's group: the lowest index of the places joined to it.
+static TArray<int32_t> GroupOfPlaces(const TArray<FPlace>& Places, float Margin)
 {
     TArray<int32_t> Group;
     for (int32_t Index = 0; Index < Places.Num(); ++Index)
@@ -1066,10 +1225,37 @@ static int32_t CountPlaceGroups(const TArray<FPlace>& Places, float Margin)
             }
         }
     }
+    return Group;
+}
+
+// How many separate groups the places make: places whose boxes come within Margin of each other are one group.
+static int32_t CountPlaceGroups(const TArray<FPlace>& Places, float Margin)
+{
+    const TArray<int32_t> Group = GroupOfPlaces(Places, Margin);
     int32_t Groups = 0;
     for (int32_t Index = 0; Index < Places.Num(); ++Index)
     {
         Groups += Group[Index] == Index ? 1 : 0;
+    }
+    return Groups;
+}
+
+// The groups themselves, each in the order of its first place.
+static TArray<TArray<FPlace>> GroupPlaces(const TArray<FPlace>& Places, float Margin)
+{
+    const TArray<int32_t> Group = GroupOfPlaces(Places, Margin);
+    TArray<TArray<FPlace>> Groups;
+    TMap<int32_t, int32_t> Slots;
+    for (int32_t Index = 0; Index < Places.Num(); ++Index)
+    {
+        const int32_t* Slot = Slots.Find(Group[Index]);
+        const int32_t At = Slot ? *Slot : Groups.Num();
+        if (!Slot)
+        {
+            Slots.Add(Group[Index], At);
+            Groups.AddDefaulted();
+        }
+        Groups[At].Add(Places[Index]);
     }
     return Groups;
 }
@@ -1105,6 +1291,7 @@ static void AddTaggedPlots(const AFortPoiVolume* Volume, const FWorldData& Data,
         }
     }
     Resolved.bFromMapData = Resolved.Places.Num() > 0;
+    Resolved.Kind = Resolved.bFromMapData ? L"plot tags" : Resolved.Kind;
 }
 
 // The spread of the arena cameras named for a volume, without the odd one out. Returns the first one's name.
@@ -1133,8 +1320,301 @@ static FString FindCameras(const AFortPoiVolume* Volume, const TArray<FString>& 
     return Cluster[0].Name;
 }
 
-// Finds where the data puts a volume, or says why it can't (Reason).
-static FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, const FWorldData& Data, FString& Reason)
+// The name the map shows for the volume (its UFortPoi_DiscoverableComponent's PlayerFacingName), empty without one.
+static FString PlayerFacingNameOf(const AFortPoiVolume* Volume)
+{
+    if (!UFortPoi_DiscoverableComponent::IsAvailable() || !UFortPoi_DiscoverableComponent::HasPlayerFacingName())
+    {
+        return FString();
+    }
+    for (UActorComponent* Component : Volume->GetComponentsByClass(UFortPoi_DiscoverableComponent::StaticClass()))
+    {
+        const FText Name = Component ? static_cast<UFortPoi_DiscoverableComponent*>(Component)->PlayerFacingName : FText();
+        return Name.HasTextData() ? UKismetTextLibrary::Conv_TextToString(Name) : FString();
+    }
+    return FString();
+}
+
+// The middle of a region of the discovery mask, on the median height of the terrain actors in it. False when the region
+// is empty or there is no mask.
+static bool FindRegionMiddle(const FWorldData& Data, int32_t BitId, FVector& OutLocation, int64_t& OutPixels)
+{
+    const FDiscoveryMask& Mask = Data.Mask;
+    double SumX = 0.0;
+    double SumY = 0.0;
+    OutPixels = 0;
+    for (int32_t Y = 0; Mask.Pixels && BitId > 0 && Y < Mask.SizeY; ++Y)
+    {
+        for (int32_t X = 0; X < Mask.SizeX; ++X)
+        {
+            if (Mask.Pixels[Y * Mask.SizeX + X] == BitId)
+            {
+                SumX += X + 0.5;
+                SumY += Y + 0.5;
+                ++OutPixels;
+            }
+        }
+    }
+    if (OutPixels == 0)
+    {
+        return false;
+    }
+    OutLocation = Mask.PixelToWorld(static_cast<float>(SumX / OutPixels), static_cast<float>(SumY / OutPixels));
+    TArray<const FTerrainActor*> Inside;
+    for (const FTerrainActor& Terrain : Data.Terrain)
+    {
+        if (Mask.IsInRegion(Terrain.Location, BitId))
+        {
+            Inside.Add(&Terrain);
+        }
+    }
+    OutLocation.Z = MedianZ(Inside);
+    return true;
+}
+
+// A source's name words ("the" dropped: The Agency, The Orchard), and whether they say enough to name a place by: two
+// words, or one of four letters or more.
+static TArray<FString> NameWords(const FString& Name)
+{
+    TArray<FString> Result = Words(Name);
+    Result.RemoveAll([](const FString& Word) { return Word == L"the"; });
+    return Result;
+}
+
+static bool SaysEnough(const TArray<FString>& NameWords)
+{
+    return NameWords.Num() > 1 || (NameWords.Num() == 1 && NameWords[0].Len() >= 4 && !IsNumber(NameWords[0]));
+}
+
+static FVector CentreOf(const TArray<FPlace>& Places)
+{
+    FBox Box;
+    for (const FPlace& Place : Places)
+    {
+        Box += Place.Box;
+    }
+    return Box.GetCenter();
+}
+
+// Season 11 on, for a volume no plot tag, landmark or camera places: the sources that name it, in order (see the top of
+// this file). Each source's places are kept to the volume's region of the discovery mask when it has one and the mask
+// is read, plots are reduced to the innermost, and the places are grouped (within the volume's brush for plots, its own
+// size for actors). An unnumbered volume takes the first source that gives one group; a numbered one the first that
+// gives as many groups as its set has volumes (or one class of actors that does), the n-th of them by position.
+static bool ResolveByName(const AFortPoiVolume* Volume, const FSubject& Subject, const TArray<FString>& SubjectWords, const FWorldData& Data, float PlotMargin, float OwnMargin,
+    FResolved& Resolved, FString& Reason)
+{
+    // A source gives no more places than this (a word on hundreds of props names none of them).
+    constexpr int32_t MaxPlaces = 512;
+    const bool bBiome = HasTagUnder(Volume, L"Athena.Location.Biome.");
+    const int32_t BitId = DiscoverMinimapBitIdOf(Volume);
+    const bool bRegion = BitId > 0 && Data.Mask.Pixels;
+    const FString FacingName = PlayerFacingNameOf(Volume);
+    const TArray<FString> FacingWords = NameWords(FacingName);
+    const FFamily* Family = Subject.Number > 0 ? Data.Families.Find(Subject.Family) : nullptr;
+    const int32_t SetSize = Family ? Family->Numbers.Num() : 0;
+    const int32_t Rank = Family ? Family->Numbers.Find(Subject.Number) : -1;
+    const float Margin = Family ? FMath::Max(Family->Margin, OwnMargin) : OwnMargin;
+    const FString Key = Subject.Name.ToLower();
+
+    const auto Pattern = [](const TArray<FString>& Words)
+    {
+        FString Result;
+        for (const FString& Word : Words)
+        {
+            Result += (Result.IsEmpty() ? L"" : L"*") + Word;
+        }
+        return Result;
+    };
+    // Plots named by the words: all of them in order, or the one word.
+    const auto Plots = [&Data, &Key](const TArray<FString>& Words, bool bFree)
+    {
+        TArray<FPlace> Found;
+        for (int32_t Index = 0; Index < Data.Plots.Num(); ++Index)
+        {
+            const FPlot& Plot = Data.Plots[Index];
+            const bool bNamed = Words.Num() > 1 ? NamesSubject(Plot.Words, Words) : Plot.Words.Contains(Words[0]);
+            const bool bTaken = bFree && Index < Data.PlotNamedBy.Num()
+                && Data.PlotNamedBy[Index].ContainsByPredicate([&Key](const FString& Other) { return Other != Key; });
+            if (bNamed && !bTaken && !IsTerrainTile(Data, Plot.Place))
+            {
+                Found.Add(Plot.Place);
+            }
+        }
+        return Found;
+    };
+    // The actors of the classes whose names hold the words (each starting a word of the name), or the one word exactly.
+    const auto Actors = [&Data](const TArray<FString>& Words, bool bExact)
+    {
+        TArray<FPlace> Found;
+        for (const FActorClass& Class : Data.ActorClasses)
+        {
+            if (bExact ? Class.Words.Contains(Words[0]) : NamesSubject(Class.Words, Words))
+            {
+                for (const FVector& Location : Class.Locations)
+                {
+                    FPlace Place{ Class.Name, FBox(Location, Location), Location };
+                    Found.Add(Place);
+                }
+            }
+        }
+        return Found;
+    };
+
+    struct FSource
+    {
+        FString Name;
+        TArray<FPlace> Places;
+        bool bActors = false;
+    };
+    TArray<FSource> Sources;
+    const auto Add = [&Sources](FString Name, TArray<FPlace> Places, bool bActors)
+    {
+        if (Places.Num() > 0)
+        {
+            Sources.Add({ MoveTemp(Name), MoveTemp(Places), bActors });
+        }
+    };
+    const bool bSeveral = SubjectWords.Num() > 1;
+    if (bSeveral)
+    {
+        Add(FString::Printf(L"plots of levels named *%s*", *Pattern(SubjectWords)), Plots(SubjectWords, false), false);
+    }
+    if (SaysEnough(FacingWords))
+    {
+        Add(FString::Printf(L"plots of levels named for its name \"%s\"", *FacingName), Plots(FacingWords, false), false);
+    }
+    if (!bBiome && SaysEnough(SubjectWords))
+    {
+        Add(FString::Printf(L"actors of classes named *%s*", *Pattern(SubjectWords)), Actors(SubjectWords, false), true);
+    }
+    if (!bBiome && SaysEnough(FacingWords))
+    {
+        Add(FString::Printf(L"actors of classes named for its name \"%s\"", *FacingName), Actors(FacingWords, false), true);
+    }
+    // A first word of one or two letters isn't a name (NoSweat's "no" for NoFishing and NoSwimming).
+    if (!bSeveral || SubjectWords[0].Len() >= 3)
+    {
+        Add(FString::Printf(L"plots of levels named *%s*", *SubjectWords[0]), Plots({ SubjectWords[0] }, true), false);
+    }
+    // Its last word only within its region (Camp Cod's Apollo_*_Camp_*, Hilltop House's *House*).
+    const FString& Last = SubjectWords[SubjectWords.Num() - 1];
+    if (bSeveral && bRegion && Last.Len() >= 4)
+    {
+        Add(FString::Printf(L"plots of levels named *%s*", *Last), Plots({ Last }, true), false);
+        if (!bBiome)
+        {
+            Add(FString::Printf(L"actors of classes named *%s*", *Last), Actors({ Last }, true), true);
+        }
+    }
+
+    FString Tried;
+    for (FSource& Source : Sources)
+    {
+        TArray<FPlace> Places = MoveTemp(Source.Places);
+        if (bRegion)
+        {
+            const int32_t Before = Places.Num();
+            Places.RemoveAll([&Data, BitId](const FPlace& Place) { return !Data.Mask.IsInRegion(Place.Origin, BitId); });
+            if (Places.Num() == 0)
+            {
+                Tried += FString::Printf(L"; %s: none in its discovery region %d", *Source.Name, BitId);
+                continue;
+            }
+            Source.Name += Places.Num() < Before ? FString::Printf(L" in its discovery region %d", BitId) : FString();
+        }
+        if (Places.Num() > MaxPlaces)
+        {
+            Tried += FString::Printf(L"; %s: %d places", *Source.Name, Places.Num());
+            continue;
+        }
+        if (!Source.bActors)
+        {
+            Places = Innermost(Places);
+        }
+        TArray<TArray<FPlace>> Groups = GroupPlaces(Places, Source.bActors ? Margin : PlotMargin);
+        if (Family && Groups.Num() != SetSize && Source.bActors)
+        {
+            // Of several classes, one may have one actor at each (Agency_Hatch_Base_C beside the hatch doors).
+            TMap<FString, TArray<FPlace>> ByClass;
+            for (const FPlace& Place : Places)
+            {
+                ByClass.FindOrAdd(Place.Name).Add(Place);
+            }
+            for (const TPair<FString, TArray<FPlace>>& Class : ByClass)
+            {
+                TArray<TArray<FPlace>> ClassGroups = GroupPlaces(Class.Value, Margin);
+                if (ClassGroups.Num() == SetSize)
+                {
+                    Groups = MoveTemp(ClassGroups);
+                    Source.Name += FString::Printf(L" (%s)", *Class.Key);
+                    break;
+                }
+            }
+        }
+        if (Family ? Groups.Num() != SetSize || Rank < 0 : Groups.Num() != 1)
+        {
+            Tried += Family ? FString::Printf(L"; %s: %d places for the %d of its set", *Source.Name, Groups.Num(), SetSize)
+                            : FString::Printf(L"; %s: %d places apart", *Source.Name, Groups.Num());
+            continue;
+        }
+        if (Family)
+        {
+            StableSort(Groups.GetData(), Groups.Num(), [](const TArray<FPlace>& A, const TArray<FPlace>& B)
+            {
+                const FVector CA = CentreOf(A);
+                const FVector CB = CentreOf(B);
+                return CA.X != CB.X ? CA.X < CB.X : CA.Y < CB.Y;
+            });
+            Source.Name += FString::Printf(L", no. %d of %d by position", Rank + 1, SetSize);
+        }
+        const TArray<FPlace>& Chosen = Groups[Family ? Rank : 0];
+        Resolved.Source = Source.Name;
+        if (!Source.bActors)
+        {
+            Resolved.Places = Chosen;
+            Resolved.Kind = Source.Name.Contains(L"its name \"", ESearchCase::CaseSensitive) ? L"its map name" : L"level names";
+            return true;
+        }
+        // Actors are points: the volume stands over their middle (medians), on the lowest, as over a landmark.
+        TArray<float> Xs;
+        TArray<float> Ys;
+        float Lowest = Chosen[0].Origin.Z;
+        for (const FPlace& Place : Chosen)
+        {
+            Xs.Add(Place.Origin.X);
+            Ys.Add(Place.Origin.Y);
+            Lowest = FMath::Min(Lowest, Place.Origin.Z);
+        }
+        Sort(Xs.GetData(), Xs.Num(), [](float A, float B) { return A < B; });
+        Sort(Ys.GetData(), Ys.Num(), [](float A, float B) { return A < B; });
+        const FVector Middle(Xs[Xs.Num() / 2], Ys[Ys.Num() / 2], Lowest);
+        Resolved.Places.Add({ Chosen[0].Name, FBox(Middle, Middle), Middle });
+        Resolved.Source = FString::Printf(L"%s (%d of %s) at %s", *Source.Name, Chosen.Num(), *Chosen[0].Name, *Describe(Middle));
+        Resolved.bFromLandmark = true;
+        Resolved.Kind = L"actor classes";
+        return true;
+    }
+
+    // A map POI nothing names: the middle of its region, the area the map reveals for it, which holds the volume.
+    FVector Middle;
+    int64_t Pixels = 0;
+    if (!Family && bRegion && FindRegionMiddle(Data, BitId, Middle, Pixels))
+    {
+        Resolved.Places.Add({ L"discovery region", FBox(Middle, Middle), Middle });
+        Resolved.Source = FString::Printf(L"the middle of its discovery region %d (%lld pixels) at %s%s", BitId, Pixels, *Describe(Middle), *Tried);
+        Resolved.bFromLandmark = true;
+        Resolved.Kind = L"discovery mask";
+        return true;
+    }
+    Reason = FString::Printf(L"no plot, actor class or %s names %s%s%s", BitId > 0 ? L"discovery region" : L"map name", *Subject.Name,
+        BitId > 0 && !Data.Mask.Pixels ? *FString::Printf(L" (region %d, but the discovery mask is missing: %s)", BitId, *Data.Mask.Missing) : L"", Tried.IsEmpty() ? L"" : *Tried);
+    return false;
+}
+
+// Finds where the data puts a volume, or says why it can't (Reason). PlotMargin and OwnMargin are the widest half of its
+// brush and of its own size (ResolveByName's groups).
+static FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, const FWorldData& Data, float PlotMargin, float OwnMargin, FString& Reason)
 {
     FResolved Resolved;
     const FString Key = Subject.Name.ToLower();
@@ -1171,6 +1651,7 @@ static FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, 
     if (Resolved.Places.Num() > 0)
     {
         Resolved.bFromMapData = true;
+        Resolved.Kind = L"plot tags";
         FString CameraSource;
         FindCameras(Volume, SubjectWords, Data, Resolved.Cameras, CameraSource);
         return Resolved;
@@ -1186,13 +1667,18 @@ static FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, 
         Resolved.Places.Add({ L"Season 11 landmark", FBox(Landmark, Landmark) });
         Resolved.Source = FString::Printf(L"%s at %s", *LandmarkSource, *Describe(Landmark));
         Resolved.bFromLandmark = true;
+        Resolved.Kind = L"landmarks";
         return Resolved;
     }
 
-    if (const TArray<FPlace>* Tagged = Data.TaggedActors.Find(Key); Tagged && Tagged->Num() > 0)
+    // Not for a Season 11 map POI: a colour or a word names props all over the island (12.60's BigBridge.Yellow took the
+    // yellow mushrooms tagged *.Yellow).
+    const TArray<FPlace>* Tagged = Data.bMapPoiData && IsMapPoi(Volume) ? nullptr : Data.TaggedActors.Find(Key);
+    if (Tagged && Tagged->Num() > 0)
     {
         Resolved.Source = FString::Printf(L"actors tagged *.%s", *Subject.Name);
         Resolved.Places = *Tagged;
+        Resolved.Kind = L"gameplay tags";
     }
 
     if (Resolved.Places.Num() == 0)
@@ -1221,7 +1707,14 @@ static FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, 
             Resolved.Source = CameraSource;
             Resolved.Places.Add({ First, Place });
             Resolved.bFromCameras = true;
+            Resolved.Kind = L"arena cameras";
         }
+    }
+
+    if (Resolved.Places.Num() == 0 && Data.bMapPoiData && SubjectWords.Num() > 0)
+    {
+        ResolveByName(Volume, Subject, SubjectWords, Data, PlotMargin, OwnMargin, Resolved, Reason);
+        return Resolved;
     }
 
     if (Resolved.Places.Num() == 0 && SubjectWords.Num() > 0)
@@ -1251,6 +1744,7 @@ static FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, 
                 Pattern += L"*" + SubjectWords[Index];
             }
             Resolved.Source = FString::Printf(L"plots of levels named *%s*", *Pattern);
+            Resolved.Kind = L"level names";
         }
     }
 
@@ -1267,6 +1761,7 @@ static FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, 
         }
         Resolved.Places = Innermost(Resolved.Places);
         Resolved.Source = FString::Printf(L"plots of levels named *POI*%s*", *SubjectWords[SubjectWords.Num() - 1]);
+        Resolved.Kind = L"level names";
     }
 
     if (Resolved.Places.Num() == 0 && bNameFirst)
@@ -1310,6 +1805,28 @@ static float BrushScaleOf(const AFortPoiVolume* Volume, const FVector& BrushExte
     const float Size = Volume->CurrentFortPoiVolumeSize;
     const float BrushSize = 4.0f * BrushExtent.SizeSquared();
     return Size > 0.0f && BrushSize > 0.0f ? FMath::Sqrt(Size / BrushSize) : 1.0f;
+}
+
+// The brush's bounds (its UModel's, in the volume's space at scale 1): the extent, and the origin in OutOrigin. Zero
+// where the bounds can't be read.
+static FVector BrushExtentOf(const AFortPoiVolume* Volume, ptrdiff_t BoundsOffset, FVector& OutOrigin)
+{
+    OutOrigin = FVector();
+    const UObject* Model = reinterpret_cast<const UObject*>(static_cast<UModel*>(Volume->Brush));
+    if (BoundsOffset < 0 || !Model)
+    {
+        return FVector();
+    }
+    const float* Bounds = reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(Model) + BoundsOffset);
+    OutOrigin = FVector(Bounds[0], Bounds[1], Bounds[2]);
+    return FVector(Bounds[3], Bounds[4], Bounds[5]);
+}
+
+// The volume's own half size: its brush at the scale its saved size gives back (BrushScaleOf).
+static FVector OwnExtentOf(const AFortPoiVolume* Volume, ptrdiff_t BoundsOffset, FVector& OutOrigin)
+{
+    const FVector Extent = BrushExtentOf(Volume, BoundsOffset, OutOrigin);
+    return Extent * BrushScaleOf(Volume, Extent);
 }
 
 // Where a volume of this half size stands so that it holds the plots the world settings tag with Tag and no other. The
@@ -1779,7 +2296,36 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
     {
         GatherTerrain(World, Data);
         GatherDiscoveryMask(World, Data);
-        UE_LOG(LogFort, Log, TEXT("POI: %d actors on the terrain tiles; discovery mask %s"), Data.Terrain.Num(), *(Data.Mask.Pixels ? FString(L"read") : L"missing: " + Data.Mask.Missing));
+        GatherActorClasses(World, Data);
+        UE_LOG(LogFort, Log, TEXT("POI: %d actors on the terrain tiles, %d actor classes in the world; discovery mask %s"), Data.Terrain.Num(), Data.ActorClasses.Num(),
+            *(Data.Mask.Pixels ? FString(L"read") : L"missing: " + Data.Mask.Missing));
+
+        // The numbered sets, and the plots a subject of several words names in full (ResolveByName).
+        Data.PlotNamedBy.AddDefaulted(Data.Plots.Num());
+        for (AFortPoiVolume* Volume : Shapeless)
+        {
+            const FSubject Subject = SubjectOf(Volume, bMapPoiData);
+            if (Subject.Number > 0 && !Subject.Family.IsEmpty())
+            {
+                FFamily& Family = Data.Families.FindOrAdd(Subject.Family);
+                Family.Numbers.Add(Subject.Number);
+                FVector Origin;
+                const FVector OwnExtent = OwnExtentOf(Volume, BoundsOffset, Origin);
+                Family.Margin = FMath::Max(Family.Margin, FMath::Max(OwnExtent.X, OwnExtent.Y));
+            }
+            TArray<FString> SubjectWords = NameWords(Subject.Name);
+            for (int32_t Index = 0; SubjectWords.Num() > 1 && Index < Data.Plots.Num(); ++Index)
+            {
+                if (NamesSubject(Data.Plots[Index].Words, SubjectWords))
+                {
+                    Data.PlotNamedBy[Index].AddUnique(Subject.Name.ToLower());
+                }
+            }
+        }
+        for (TPair<FString, FFamily>& Family : Data.Families)
+        {
+            Sort(Family.Value.Numbers.GetData(), Family.Value.Numbers.Num(), [](int32_t A, int32_t B) { return A < B; });
+        }
     }
     UE_LOG(LogFort, Log, TEXT("POI: %d volumes without a brush; the world has %d streamed plots (%d location tags on them from the world settings), %d arena cameras (%s), and %d actors tagged with a volume's subject"),
         Shapeless.Num(), Data.Plots.Num(), Data.TaggedPlots.Num(), Data.Cameras.Num(), Data.CameraSource.IsEmpty() ? L"none found" : *Data.CameraSource,
@@ -1794,12 +2340,17 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
     int32_t Shaped = 0;
     int32_t Unplaced = 0;
     int32_t Overlapping = 0;
+    TMap<FString, int32_t> ShapedByKind;
     for (AFortPoiVolume* Volume : Shapeless)
     {
         const FString Name = Volume->GetName();
         const FSubject Subject = SubjectOf(Volume, bMapPoiData);
         FString Reason = L"its location tags name nothing";
-        const FResolved Resolved = Subject.Name.IsEmpty() ? FResolved() : Resolve(Volume, Subject, Data, Reason);
+        FVector UnusedOrigin;
+        const FVector ResolveExtent = OwnExtentOf(Volume, BoundsOffset, UnusedOrigin);
+        const FVector UnscaledExtent = BrushExtentOf(Volume, BoundsOffset, UnusedOrigin);
+        const FResolved Resolved = Subject.Name.IsEmpty() ? FResolved()
+            : Resolve(Volume, Subject, Data, FMath::Max(UnscaledExtent.X, UnscaledExtent.Y), FMath::Max(ResolveExtent.X, ResolveExtent.Y), Reason);
         if (Resolved.Places.Num() == 0)
         {
             ++Unplaced;
@@ -1810,14 +2361,7 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
 
         // The brush's size (UModel bounds, at scale 1), or what the volume covers where that is larger.
         FVector BrushOrigin;
-        FVector BrushExtent;
-        const UObject* Model = reinterpret_cast<const UObject*>(static_cast<UModel*>(Volume->Brush));
-        if (BoundsOffset >= 0 && Model)
-        {
-            const float* Bounds = reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(Model) + BoundsOffset);
-            BrushOrigin = FVector(Bounds[0], Bounds[1], Bounds[2]);
-            BrushExtent = FVector(Bounds[3], Bounds[4], Bounds[5]);
-        }
+        const FVector BrushExtent = BrushExtentOf(Volume, BoundsOffset, BrushOrigin);
         // The world settings also tag the terrain tile (32768 x 32768) a place's ground is on: 11.00's BeachsideMansion (A4)
         // and HollyHedges (B5), from 11.10 SaltySprings (D4) and MountainMeadow (E7) too; 9.00's pirate camps. Beside its own
         // plots the tile only says where the place is, unless the volume is larger than two of them (Season 11's biomes). A
@@ -1928,6 +2472,7 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         }
         FallbackBoxes().FindOrAdd(Volume) = Box;
         ++Shaped;
+        ++ShapedByKind.FindOrAdd(*Resolved.Kind ? FString(Resolved.Kind) : FString(L"other"));
 
         // What the manager's overlap test now says: inside at the box's centre, outside well above it (beside a column).
         const bool bInside = OverlapsPoint(Volume, Box.GetCenter());
@@ -1945,7 +2490,13 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
             *PlaceNames, *(BoundsOffset >= 0 ? Describe(BrushExtent) : FString(L"unknown")), ContainersInside, bShouldTickUpdate ? L", Visit" : L"",
             bColumn ? L", any height" : L"", bInside && !bAbove ? L"" : L", OVERLAP TEST FAILED");
     }
-    UE_LOG(LogFort, Log, TEXT("POI: %d volumes placed from the world's data (%d of %d pass the overlap test), %d with Epic's brush, %d not placed"), Shaped, Overlapping, Shaped, Epics, Unplaced);
+    FString ByKind;
+    for (const TPair<FString, int32_t>& Kind : ShapedByKind)
+    {
+        ByKind += FString::Printf(L"%s%d by %s", ByKind.IsEmpty() ? L"" : L", ", Kind.Value, *Kind.Key);
+    }
+    UE_LOG(LogFort, Log, TEXT("POI: %d volumes placed from the world's data (%s; %d of %d pass the overlap test), %d with Epic's brush, %d not placed"), Shaped,
+        ByKind.IsEmpty() ? L"none" : *ByKind, Overlapping, Shaped, Epics, Unplaced);
     return Shaped;
 #else
     return 0;

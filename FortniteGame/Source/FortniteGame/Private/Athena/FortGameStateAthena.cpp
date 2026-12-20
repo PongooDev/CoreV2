@@ -882,6 +882,59 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
 #endif
 }
 
+// AFortGameStateAthena::StartPlaylistTimer: the function with its log line, taken only where it writes PlaylistEndTime
+// at the reflected offset (12.50 0x1984230: movss [rbx+11C0h], xmm0). Builds without the line or the member have none.
+static void (*ResolveStartPlaylistTimer(uint32_t PlaylistEndTimeOffset))(AFortGameStateAthena*, float, bool)
+{
+    static void (*const Function)(AFortGameStateAthena*, float, bool) = [PlaylistEndTimeOffset]() -> void (*)(AFortGameStateAthena*, float, bool)
+    {
+        const uint32_t Offset = PlaylistEndTimeOffset;
+        uintptr_t Found = 0;
+        for (const uintptr_t Ref : Finder::StringRefs(L"AFortGameStateAthena::StartPlaylistTimer(%f) Set PlaylistSecondsRemainingCount to: %d"))
+        {
+            for (const uintptr_t Owner : Finder::OwningFunctions(Ref))
+            {
+                const uintptr_t End = Finder::FunctionEnd(Owner);
+                for (uintptr_t At = Owner; End && At + sizeof(uint32_t) <= End && !Found; ++At)
+                {
+                    Found = *reinterpret_cast<const uint32_t*>(At) == Offset ? Owner : 0;
+                }
+            }
+        }
+        UE_LOG(LogFortGameStateAthena, Log, TEXT("Finder: AFortGameStateAthena::StartPlaylistTimer %s"),
+            Found ? *FString::Printf(TEXT("at +0x%llX (PlaylistEndTime +0x%X)"), static_cast<unsigned long long>(Found - Finder::ImageBase()), Offset) : TEXT("not found"));
+        return reinterpret_cast<void (*)(AFortGameStateAthena*, float, bool)>(Found);
+    }();
+    return Function;
+}
+
+bool AFortGameStateAthena::HasPlaylistTimer()
+{
+    return Member_PlaylistEndTime.IsAvailable() && ResolveStartPlaylistTimer(static_cast<uint32_t>(Member_PlaylistEndTime.GetOffsetChecked())) != nullptr;
+}
+
+void AFortGameStateAthena::StartPlaylistTimer(float AmountOfTime, bool bUseExistingTimer)
+{
+    if (void (*const Function)(AFortGameStateAthena*, float, bool) = HasPlaylistTimer() ? ResolveStartPlaylistTimer(static_cast<uint32_t>(Member_PlaylistEndTime.GetOffsetChecked())) : nullptr)
+    {
+        Function(this, AmountOfTime, bUseExistingTimer);
+        ForceNetUpdate();
+    }
+}
+
+void AFortGameStateAthena::StopPlaylistTimer()
+{
+    // Epic's body on the authority: PlaylistEndTime -1 (the clients' OnRep ends their countdowns) and its
+    // TimerHandle_PlaylistTimer cleared. The handle isn't reflected; its timer only calls the build's stripped server
+    // callback (12.50 StartPlaylistTimer binds an empty function), and the next StartPlaylistTimer sets it again.
+    if (Role != ROLE_Authority || !Member_PlaylistEndTime.IsAvailable())
+    {
+        return;
+    }
+    PlaylistEndTime = -1.0f;
+    ForceNetUpdate();
+}
+
 int32_t AFortGameStateAthena::AddBotsToSquads(const TArray<AActor*>& Bots)
 {
     int32_t Members = 0;

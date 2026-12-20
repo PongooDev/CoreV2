@@ -108,6 +108,28 @@ static float WorldTimeOf(const AFortAthenaMutator_Uranium* Mutator)
     return World ? World->GetTimeSeconds() : 0.0f;
 }
 
+// The round's clock on the clients' HUD: the game state's playlist timer (Core's best guess at where Epic's stripped round
+// code put it: 12.50's AFortAthenaMutator_SpecialEvent::SetMatchTime (0x1B05410) gives a mutator's match time to the HUD
+// this way, and Playlist_Uranium_P's TimedWinConditionTime is the escort time row, Uranium.Escort.Time). Seconds left in
+// the round, or none (StopPlaylistTimer) when it is less than 0.
+static void SetRoundClock(const AFortAthenaMutator_Uranium* Mutator, float SecondsLeft)
+{
+    UWorld* const World = Mutator->GetWorld();
+    AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    if (!GameState || !AFortGameStateAthena::HasPlaylistTimer())
+    {
+        return;
+    }
+    if (SecondsLeft < 0.0f)
+    {
+        GameState->StopPlaylistTimer();
+    }
+    else
+    {
+        GameState->StartPlaylistTimer(FMath::Max(SecondsLeft, 1.0f), false);
+    }
+}
+
 void AFortAthenaMutator_Uranium::BeginPlay()
 {
     UraniumBeginPlay(this);
@@ -553,6 +575,7 @@ void AFortAthenaMutator_Uranium::HandleRoundPhase(EUraniumRoundPhase NewRoundPha
         const float Duration = FMath::Max(MatchTimeAtStart.GetValueAtLevel(0.0f), 1.0f);
         Clock.RoundEndTime = WorldTimeOf(this) + Duration;
         GetbRoundTimerStarted() = true;
+        SetRoundClock(this, Duration);
         GetWorld()->GetTimerManager().SetTimer(Clock.RoundTimerHandle, FTimerDelegate::CreateUObject(this, &AFortAthenaMutator_Uranium::OnRoundTimeExpired), Duration, false);
         const bool bTracksEvents = Member_EventTracking_TimeBetweenTicks.IsAvailable() && Member_EventTracking_CheckPointIsNearDistance.IsAvailable() && AFortPlayerPushableCart::HasPushArea();
         const float TickInterval = bTracksEvents ? EventTracking_TimeBetweenTicks.GetValueAtLevel(0.0f) : 0.0f;
@@ -973,6 +996,7 @@ void AFortAthenaMutator_Uranium::OnPushCartReachedCheckPoint(int32_t CheckPointI
         Clock.RoundEndTime += Added;
         GetWorld()->GetTimerManager().SetTimer(Clock.RoundTimerHandle, FTimerDelegate::CreateUObject(this, &AFortAthenaMutator_Uranium::OnRoundTimeExpired),
             FMath::Max(Clock.RoundEndTime - WorldTimeOf(this), 0.1f), false);
+        SetRoundClock(this, Clock.RoundEndTime - WorldTimeOf(this));
     }
 #endif
 }
@@ -987,6 +1011,7 @@ void AFortAthenaMutator_Uranium::EndRound(uint8_t WinningTeam)
         GetWorld()->GetTimerManager().ClearTimer(Clock.TickUraniumEventsTimerHandle);
     }
     GetbRoundTimerStarted() = false;
+    SetRoundClock(this, -1.0f);
     SetInOvertime(false);
     if (HasRoundTeleport())
     {

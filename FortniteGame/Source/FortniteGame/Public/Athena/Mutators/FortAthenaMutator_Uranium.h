@@ -93,8 +93,10 @@ static_assert(sizeof(FUraniumRoundData) == 0x18);
 // TeleportPlayerLoadComplete's is the stepping stub 0x69D880. Nothing sets TeleportMutator, bInOvertime or
 // CheckpointTeleportComplete; OnRep_bInOvertime (exec 0x27E2C70) and OnRep_TeleportComplete (0x1B00F00: with
 // CheckpointTeleportComplete's bit 0 it broadcasts OnTeleportOutComplete) are intact.
-// Not restored yet: the round's clock on the HUD (UraniumRoundCountdown is a ULTMCountdownWidgetBase, which binds the game
-// state's FinalCountdownTick/Started/Finished, 12.50 +0x1038/+0x1048/+0x1058), TickUraniumEvents' game messages
+// The round's clock on the HUD is the game state's playlist timer (UraniumRoundCountdown is a ULTMCountdownWidgetBase, which
+// binds the game state's FinalCountdownTick/Started/Finished, 12.50 +0x1038/+0x1048/+0x1058, broadcast by each client's
+// countdown from PlaylistEndTime): Core starts it with the round (AFortGameStateAthena::StartPlaylistTimer).
+// Not restored yet: TickUraniumEvents' game messages
 // (GameMessages_Pushers/Defenders), the perk unlocks (bPerkModeOn), bOnRoundSetUpResetPlayerAbilities, the respawn waves'
 // OnWaveLaunched (RespawnWaveMutator) and TeleportPlayerLoadComplete (Core's teleport has no client load to wait for).
 class AFortAthenaMutator_Uranium : public AFortAthenaMutator

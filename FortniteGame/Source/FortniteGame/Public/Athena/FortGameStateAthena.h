@@ -468,6 +468,20 @@ public:
     // its team's squad and the squad's map. How many are in the map.
     int32_t AddBotsToSquads(const TArray<AActor*>& Bots);
 
+    // The playlist's timer (replicated): the server world time it runs out, -1 while none runs. Each client's
+    // OnRep_PlaylistEndTime (12.50 0x1979F20, nothing on the authority) runs its own one-second countdown from it and
+    // broadcasts FinalCountdownStarted/Tick/Finished over the last TotalFinalCountdownTime seconds, which the LTM
+    // countdown widgets (ULTMCountdownWidgetBase, Operation: Payload's UraniumRoundCountdown) show.
+    DefineUProperty(float, PlaylistEndTime)
+    // AFortGameStateAthena::StartPlaylistTimer(float AmountOfTime, bool bUseExistingTimer), intact on the server where
+    // the build has it (12.50 0x1984230, found by its log line): PlaylistSecondsRemainingCount and PlaylistEndTime from
+    // AmountOfTime (the playlist's TimedWinConditionTime when it is 0 or less). 12.50's callers: the game mode's timed
+    // win condition (0x1984180) and AFortAthenaMutator_SpecialEvent::SetMatchTime (0x1B05410).
+    static bool HasPlaylistTimer();
+    void StartPlaylistTimer(float AmountOfTime, bool bUseExistingTimer);
+    // 21.40's AFortGameStateAthena::StopPlaylistTimer (0x14903F0B0); 12.50 inlines it into EndPlay (0x1961E79).
+    void StopPlaylistTimer();
+
     // From 6.20: AddManagedCharacterMovementComponent and RemoveManagedCharacterMovementComponent hand a character's
     // movement to the active AI mutator before AFortGameState's own list; the mutator's two are stripped, and their
     // calls go to Core's (AFortAthenaMutator_AI). Left alone on builds without them or that keep the mutator's.

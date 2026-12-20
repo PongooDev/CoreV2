@@ -23490,7 +23490,15 @@ bool Finder::ResolveBuildingRestorationLive(ptrdiff_t EditingPlayerOffset)
     const uintptr_t ReplaceEnd = ReplaceEntry && Finder::FunctionStart(ReplaceEntry) == ReplaceEntry ? Finder::FunctionEnd(ReplaceEntry) : 0;
     const bool bReplaceSpawns = ReplaceEnd > ReplaceEntry && CallsSpawnActor(ReplaceEntry, ReplaceEnd) != 0;
     const uintptr_t SetEditingEntry = VTableEntry(BuildingVTable, SetEditing);
-    const bool bSetEditingStores = SetEditingEntry && FindInstruction(SetEditingEntry, SetEditingEntry + 0x60, { 0x48, 0x89, -1, O0, O1, O2, O3 });
+    bool bSetEditingStores = SetEditingEntry && FindInstruction(SetEditingEntry, SetEditingEntry + 0x60, { 0x48, 0x89, -1, O0, O1, O2, O3 });
+    // 12.60 (CL-13315662, 0x1C1B840; 12.41 CL-12905909 stores within 0x60, 12.50 unchecked) first updates the editing
+    // player's weak pointer at +0xA18, so the store
+    // (mov [rbx+0A10h], rdi) comes at +0x6C: where the first 0x60 bytes don't store, the rest of the function counts.
+    const uintptr_t SetEditingEnd = !bSetEditingStores && SetEditingEntry && Finder::FunctionStart(SetEditingEntry) == SetEditingEntry ? Finder::FunctionEnd(SetEditingEntry) : 0;
+    if (SetEditingEnd > SetEditingEntry + 0x60)
+    {
+        bSetEditingStores = FindInstruction(SetEditingEntry, std::min(SetEditingEnd, SetEditingEntry + 0x100), { 0x48, 0x89, -1, O0, O1, O2, O3 }) != 0;
+    }
     const bool bUpgradeReplaces = Has(Slots(VTableEntry(BuildingVTable, Upgrade)), Replace);
 
     // AFortAIController::CreateBuildingActor (1.8.1 0x2C1470, 1.8 0x2C1120) spawns its piece and makes three virtual calls

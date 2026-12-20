@@ -795,6 +795,7 @@ void AFortWorldManager::SpawnTileLoot(FFortTileLootData* TileLootData, const TAr
     TArray<TArray<FQuotaBuilding>> Buildings;
     Buildings.AddDefaulted(NumQuotaLevels);
     TStructArray<FFortLevelStreamingInfo>& Levels = StreamedLevels;
+    int32_t NumLoadedLevels = 0;
     for (const int32_t LevelIndex : LevelIndices)
     {
         if (LevelIndex < 0 || LevelIndex >= Levels.Num())
@@ -807,6 +808,7 @@ void AFortWorldManager::SpawnTileLoot(FFortTileLootData* TileLootData, const TAr
         {
             continue;
         }
+        ++NumLoadedLevels;
         for (AActor* Actor : Level->GetActors())
         {
             ABuildingSMActor* Building = Actor ? Cast<ABuildingSMActor>(reinterpret_cast<UObject*>(Actor)) : nullptr;
@@ -830,10 +832,19 @@ void AFortWorldManager::SpawnTileLoot(FFortTileLootData* TileLootData, const TAr
         NumQuotaBuildings += LevelBuildings.Num();
     }
     int32_t NumChosen = 0;
+    int32_t NumHidden = 0;
+    int32_t NumKept = 0;
     for (int32_t QuotaLevel = NumQuotaLevels - 1; QuotaLevel >= 1; --QuotaLevel)
     {
         TArray<FQuotaBuilding>& Candidates = Buildings[QuotaLevel];
         int32_t& LootDrops = TileLootData->GetLootDrops(static_cast<uint8_t>(QuotaLevel));
+        // Core's: counts for the per-level line below.
+        const int32_t LevelDrops = LootDrops;
+        const int32_t LevelCandidates = Candidates.Num();
+        int32_t LevelChosen = 0;
+        int32_t LevelMoved = 0;
+        int32_t LevelHidden = 0;
+        int32_t LevelKept = 0;
         while (LootDrops > 0 && Candidates.Num() > 0)
         {
             const float Roll = RandomList ? RandomList->Next() : 0.0f;
@@ -850,12 +861,13 @@ void AFortWorldManager::SpawnTileLoot(FFortTileLootData* TileLootData, const TAr
             int32_t LootTier = 0;
             if (Candidate.LootTierRows.Num() == 0)
             {
+                ++LevelHidden;
                 Building->OnQuotaNotChosen();
             }
             else if (UFortLootTier::PickLootTierForQuotaLevel(LootTierKey, LootTier, Candidate.LootTierRows, static_cast<uint8_t>(QuotaLevel), nullptr))
             {
                 --LootDrops;
-                ++NumChosen;
+                ++LevelChosen;
                 Building->SetChosenQuotaInfo(LootTierKey, LootTier);
             }
             else if (Building->CanSpawnAtLowerQuotaLevels())
@@ -871,11 +883,17 @@ void AFortWorldManager::SpawnTileLoot(FFortTileLootData* TileLootData, const TAr
                 }
                 if (LowerQuotaLevel)
                 {
+                    ++LevelMoved;
                     Buildings[LowerQuotaLevel].Add({ Building, Candidate.LootTierRows });
+                }
+                else
+                {
+                    ++LevelKept;
                 }
             }
             else
             {
+                ++LevelHidden;
                 Building->OnQuotaNotChosen();
             }
 
@@ -890,16 +908,39 @@ void AFortWorldManager::SpawnTileLoot(FFortTileLootData* TileLootData, const TAr
         {
             if (!Remaining.Building->CanSpawnAtLowerQuotaLevels())
             {
+                ++LevelHidden;
                 Remaining.Building->OnQuotaNotChosen();
             }
             else if (QuotaLevel - 1 > 0)
             {
+                ++LevelMoved;
                 Buildings[QuotaLevel - 1].Add(Remaining);
             }
+            else
+            {
+                ++LevelKept;
+            }
         }
+
+        // Core's: one line per quota level that had drops or candidates. A candidate counts at every level it reaches
+        // (its own bound, then each level it is moved down to); "kept" ones are left as placed (no quota tier set,
+        // not hidden), only "hidden" ones go through OnQuotaNotChosen (12.60 containers: HideContainer). On a zone built
+        // without tiles (bConstructTileWorld clear) the drops are the zone's: Epic's HandleWorldQueryComplete scales each
+        // level's quota by NumNonAutoconstructedTiles (12.60 0x7FF61792E0F0: clamp(N * Quota, N * Min, N * Max), the
+        // fraction rolled; N is the class default 4, ctor 0x7FF61791C920, on Zone_Temperate_Suburban).
+        if (LevelDrops > 0 || LevelCandidates > 0)
+        {
+            UE_LOG(LogFortLootQuota, Log, TEXT("Tile loot quota Level%d: %d drops, %d candidates; %d chosen, %d moved to a lower level, %d hidden, %d kept as placed, %d drops unfilled"),
+                QuotaLevel, LevelDrops, LevelCandidates, LevelChosen, LevelMoved, LevelHidden, LevelKept, LootDrops);
+        }
+        NumChosen += LevelChosen;
+        NumHidden += LevelHidden;
+        NumKept += LevelKept;
     }
-    // Core's: a line per tile, so a server log shows the quota pieces (chests, ore, BluGlo) each tile got.
-    UE_LOG(LogFortLootQuota, Log, TEXT("Tile loot: %d of %d quota-bound buildings chosen (world level %d)"), NumChosen, NumQuotaBuildings, WorldLevel);
+    // Core's: a line per tile (one for the whole zone on a zone built without tiles: Epic's GetTileRecord then hands
+    // tile 0 the zone's LootData with every streamed level), so a server log shows what the quota pass did.
+    UE_LOG(LogFortLootQuota, Log, TEXT("Tile loot: %d of %d quota-bound buildings chosen, %d hidden, %d kept as placed (world level %d, %d of %d levels loaded)"),
+        NumChosen, NumQuotaBuildings, NumHidden, NumKept, WorldLevel, NumLoadedLevels, LevelIndices.Num());
 #endif
 }
 

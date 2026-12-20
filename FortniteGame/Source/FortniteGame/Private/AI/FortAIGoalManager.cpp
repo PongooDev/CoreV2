@@ -293,6 +293,7 @@ static FString DescribeHuntingPath(AFortAIController* AI, APawn* Pawn, AActor* G
 
     FString SearchText = L"not run";
     bool bFound = false;
+    bool bFoundPartial = false;
     UObject* Path = nullptr;
     if (MainNavData && CallReflected(UNavigationSystem::StaticClass()->GetDefaultObject(), L"FindPathToLocationSynchronously", Path, [&](Reflection::FParams& Params) {
             Params.Set(Params.Has(L"WorldContextObject") ? L"WorldContextObject" : L"WorldContext", reinterpret_cast<UObject*>(Pawn));
@@ -308,13 +309,17 @@ static FString DescribeHuntingPath(AFortAIController* AI, APawn* Pawn, AActor* G
         CallReflected(Path, L"IsPartial", bPartial);
         CallReflected(Path, L"GetPathLength", Length);
         bFound = Path && bValid;
+        bFoundPartial = bFound && bPartial;
         SearchText = !Path ? FString(L"no path object") : !bValid ? FString(L"no path") : FString::Printf(L"%s %.0f", bPartial ? L"partial" : L"complete", Length);
     }
 
+    // A partial path ends short of the goal (12.60 STW: a husk at the end of one stood at speed 0 under a player's
+    // skybase, the goal's graph cell without ground links), so it is no way to the goal either.
     const wchar_t* Failure = !bStartProjected ? L"projecting the start"
         : !bGoalProjected ? L"projecting the goal"
         : !MainNavData ? L"the search (not run: the system has no main navigation data)"
         : !bFound ? L"the search"
+        : bFoundPartial ? L"the search (only a partial path, which ends short of the goal)"
         : L"nothing (a path exists)";
     return FString::Printf(L"fails at %s; %s%s, start projected %s, goal projected %s, search %s; %s", Failure, *DataText, *NavMeshText, bStartProjected ? L"yes" : L"no", bGoalProjected ? L"yes" : L"no", *SearchText, *GraphText);
 }
@@ -632,6 +637,11 @@ bool AFortAIGoalManager::SetFrustrationDiscouragement(AFortAIController* AI, flo
 void AFortAIGoalManager::SetCurrentGoalDiscouragement(UObject* WorldContext, AFortAIController* AI)
 {
 #if WITH_SERVER_CODE
+    // What the build keeps of Epic's body (12.60 CL-13315662: exec 0x7FF61813D3F0 -> 0x7FF61704C190 -> 0x7FF6170A2E20) is
+    // only AI->FindComponentByClass<UAIGoalComponent>() (the goal user SetFrustrationDiscouragement takes from 10.20 on);
+    // the rest was folded away past the stripped GetCurrent (21.40's body, 0x15338E850, is empty). So: GetCurrent, then
+    // SetFrustrationDiscouragement on the AI. No build shows Epic's duration; Core's is UFortBTTask_SetFrustrationDiscouragement's
+    // native default (BT_HuskBase's own task asks 10 s).
     constexpr float DefaultDiscouragementDuration = 60.f;
     if (AFortAIGoalManager* GoalManager = GetCurrent(WorldContext))
     {

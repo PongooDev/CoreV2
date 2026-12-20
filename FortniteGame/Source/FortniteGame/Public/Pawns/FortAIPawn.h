@@ -87,8 +87,8 @@ public:
 private:
     // The pawn's death handler (4.0 0xEEBAC0, AFortAIPawn's slot 0x123): after a death that isn't a knock-down, the pawn
     // drops its loot.
-    static void HandleDeathHK(AFortAIPawn* This, float Damage, const FGameplayTagContainer& DamageTags, const FVector& Momentum, const void* HitInfo, void* Arg5);
-    static inline void (*HandleDeathOG)(AFortAIPawn* This, float Damage, const FGameplayTagContainer& DamageTags, const FVector& Momentum, const void* HitInfo, void* Arg5) = nullptr;
+    static void HandleDeathHK(AFortAIPawn* This, float Damage, const FGameplayTagContainer& DamageTags, const FVector& Momentum, const void* HitInfo, void* Arg5, void* Arg6);
+    static inline void (*HandleDeathOG)(AFortAIPawn* This, float Damage, const FGameplayTagContainer& DamageTags, const FVector& Momentum, const void* HitInfo, void* Arg5, void* Arg6) = nullptr;
     static void HookDeathVTables();
 
     // At the empty function's calls in the execs, which other classes' natives may share.

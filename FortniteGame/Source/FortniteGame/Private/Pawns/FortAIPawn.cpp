@@ -487,8 +487,11 @@ void AFortAIPawn::HookNatives()
 #endif
 }
 
-void AFortAIPawn::HandleDeathHK(AFortAIPawn* This, float Damage, const FGameplayTagContainer& DamageTags, const FVector& Momentum, const void* HitInfo, void* Arg5)
+void AFortAIPawn::HandleDeathHK(AFortAIPawn* This, float Damage, const FGameplayTagContainer& DamageTags, const FVector& Momentum, const void* HitInfo, void* Arg5, void* Arg6)
 {
+    // The slot is AFortPawn::HandleDeath's (Finder::HandleDeathIndex). 12.60 (CL-13315662; not 12.41, 12.50 unchecked) takes
+    // one argument more, the context handle after the spec, so the causer is the seventh: Arg6 passes it on; handlers with
+    // fewer arguments don't read it.
     // The handler's own tests (4.0 0xEEBAC0): nothing for a pawn already down or dying, and a pawn that uses DBNO is
     // knocked down instead. The loot drop data is worked out first: the encounter's death handling, which the handler
     // runs, can let the pawn's spawn group go.
@@ -504,7 +507,7 @@ void AFortAIPawn::HandleDeathHK(AFortAIPawn* This, float Damage, const FGameplay
             LootDropData.WorldItemTierGroup = TierGroup;
         }
     }
-    HandleDeathOG(This, Damage, DamageTags, Momentum, HitInfo, Arg5);
+    HandleDeathOG(This, Damage, DamageTags, Momentum, HitInfo, Arg5, Arg6);
     if (Encounter)
     {
         This->DropLoot(LootDropData, DamageTags);

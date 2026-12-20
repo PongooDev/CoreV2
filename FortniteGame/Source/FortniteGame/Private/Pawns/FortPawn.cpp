@@ -114,22 +114,24 @@ void AFortPawn::ForceKillWithReason(const FGameplayTag& DeathReason, AController
 }
 
 // Finder::HandleDeathIndex with this build's offsets.
-static int32_t HandleDeathIndex(bool& bOutTakesSpec)
+static int32_t HandleDeathIndex(bool& bOutTakesSpec, bool& bOutTakesSpecAndHandle)
 {
     static UProperty* ContextProperty = FGameplayEffectSpec::StaticStruct() ? FGameplayEffectSpec::StaticStruct()->FindPropertyByName(FName(L"EffectContext", FNAME_Find)) : nullptr;
-    return Finder::HandleDeathIndex(AFortPawn::IsDBNOOffset(), ContextProperty ? ContextProperty->GetOffset_ForInternal() : -1, bOutTakesSpec);
+    return Finder::HandleDeathIndex(AFortPawn::IsDBNOOffset(), ContextProperty ? ContextProperty->GetOffset_ForInternal() : -1, bOutTakesSpec, bOutTakesSpecAndHandle);
 }
 
 bool AFortPawn::HasHandleDeath()
 {
     bool bTakesSpec = false;
-    return HandleDeathIndex(bTakesSpec) >= 0;
+    bool bTakesSpecAndHandle = false;
+    return HandleDeathIndex(bTakesSpec, bTakesSpecAndHandle) >= 0;
 }
 
 bool AFortPawn::HandleDeath(float Damage, const FGameplayTagContainer& DamageTags, const FGameplayEffectContextHandle& EffectContext, AController* InstigatedBy, AActor* DamageCauser)
 {
     bool bTakesSpec = false;
-    const int32_t Index = HandleDeathIndex(bTakesSpec);
+    bool bTakesSpecAndHandle = false;
+    const int32_t Index = HandleDeathIndex(bTakesSpec, bTakesSpecAndHandle);
     if (Index < 0)
     {
         return false;
@@ -155,6 +157,13 @@ bool AFortPawn::HandleDeath(float Damage, const FGameplayTagContainer& DamageTag
     if (!Spec)
     {
         return false;
+    }
+    if (bTakesSpecAndHandle)
+    {
+        // 12.60's: the handle on its own after the spec (Finder::HandleDeathIndex).
+        using FHandleDeathWithHandle = void (*)(AFortPawn*, float, const FGameplayTagContainer*, const void*, const FGameplayEffectContextHandle*, AController*, AActor*);
+        reinterpret_cast<FHandleDeathWithHandle>(Function)(this, Damage, &DamageTags, Spec, &EffectContext, InstigatedBy, DamageCauser);
+        return true;
     }
     Function(this, Damage, &DamageTags, Spec, InstigatedBy, DamageCauser);
     return true;

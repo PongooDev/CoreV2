@@ -18117,18 +18117,21 @@ int32_t Finder::StartDBNOIndex(ptrdiff_t IsDBNOOffset)
     return Index;
 }
 
-int32_t Finder::HandleDeathIndex(ptrdiff_t IsDBNOOffset, ptrdiff_t SpecContextOffset, bool& bOutTakesSpec)
+int32_t Finder::HandleDeathIndex(ptrdiff_t IsDBNOOffset, ptrdiff_t SpecContextOffset, bool& bOutTakesSpec, bool& bOutTakesSpecAndHandle)
 {
     static bool bSearched = false;
     static int32_t FoundIndex = -1;
     static bool bTakesSpec = false;
+    static bool bTakesSpecAndHandle = false;
     if (bSearched)
     {
         bOutTakesSpec = bTakesSpec;
+        bOutTakesSpecAndHandle = bTakesSpecAndHandle;
         return FoundIndex;
     }
     bSearched = true;
     bOutTakesSpec = false;
+    bOutTakesSpecAndHandle = false;
 
     // 21.40's AFortPawn::HandleDeath by its arguments and its place by the DBNO virtuals (the name is a best guess). 4.1's
     // UFortCheatManager::DBNO calls it ("call [rax+930h]"). AFortPlayerPawn's is the only function of its vtable that calls
@@ -18191,16 +18194,92 @@ int32_t Finder::HandleDeathIndex(ptrdiff_t IsDBNOOffset, ptrdiff_t SpecContextOf
         return (Loads(9, Offset + 8) && Loads(9, Offset + 0x10)) || (Saved >= 0 && Loads(Saved, Offset + 8) && Loads(Saved, Offset + 0x10));
     };
     const bool bSpec = CopiesHandleAt(static_cast<int32_t>(SpecContextOffset));
-    if (bSpec == CopiesHandleAt(0))
+    const bool bHandle = CopiesHandleAt(0);
+    // 12.60 (CL-13315662, 0x232B9D0; 12.41 CL-12905909 still takes the spec alone, 12.50 unchecked) passes the context
+    // handle on its own after the spec, so the controller and the causer
+    // move one along: (Damage, Tags, Spec, ContextHandle, InstigatedBy, DamageCauser). It keeps the spec (r9) in r15 and
+    // copies the handle from the first stack argument: "mov r12, [rbp+1B0h]; ...; mov rax, [r12+8]; ...; mov rax, [r12+10h]"
+    // (0x232BA0E, 0x232BB14, 0x232BB24); its caller 0x2310EB1 stores the handle at [rsp+20h]. Taken only where neither
+    // shape above is.
+    bool bSpecAndHandle = false;
+    if (!bSpec && !bHandle && Saved >= 0)
+    {
+        // The frame: pushes, then lea rbp, [rsp+X] and sub rsp, Y in either order. The first stack argument is at
+        // [entry rsp+28h].
+        int32_t Pushed = 0;
+        int32_t RbpFromRsp = 0;
+        bool bHasRbp = false;
+        int32_t Allocated = 0;
+        uintptr_t Site = Function;
+        for (bool bPrologue = true; bPrologue && Site + 8 <= CopyEnd;)
+        {
+            if (Byte(Site) >= 0x50 && Byte(Site) <= 0x57)
+            {
+                Pushed += 8;
+                Site += 1;
+            }
+            else if ((Byte(Site) == 0x40 || Byte(Site) == 0x41) && Byte(Site + 1) >= 0x50 && Byte(Site + 1) <= 0x57)
+            {
+                Pushed += 8;
+                Site += 2;
+            }
+            else if (Byte(Site) == 0x48 && Byte(Site + 1) == 0x8D && Byte(Site + 2) == 0x6C && Byte(Site + 3) == 0x24)
+            {
+                RbpFromRsp = static_cast<int8_t>(Byte(Site + 4)) - Allocated;
+                bHasRbp = true;
+                Site += 5;
+            }
+            else if (Byte(Site) == 0x48 && Byte(Site + 1) == 0x8D && Byte(Site + 2) == 0xAC && Byte(Site + 3) == 0x24)
+            {
+                RbpFromRsp = *reinterpret_cast<const int32_t*>(Site + 4) - Allocated;
+                bHasRbp = true;
+                Site += 8;
+            }
+            else if (Byte(Site) == 0x48 && Byte(Site + 1) == 0x83 && Byte(Site + 2) == 0xEC)
+            {
+                Allocated += Byte(Site + 3);
+                Site += 4;
+            }
+            else if (Byte(Site) == 0x48 && Byte(Site + 1) == 0x81 && Byte(Site + 2) == 0xEC)
+            {
+                Allocated += *reinterpret_cast<const int32_t*>(Site + 3);
+                Site += 7;
+            }
+            else
+            {
+                bPrologue = false;
+            }
+        }
+        // RbpFromRsp is rbp's distance from rsp right after the pushes.
+        const int32_t FromRbp = Pushed + 0x28 - RbpFromRsp;
+        const int32_t FromRsp = Pushed + Allocated + 0x28;
+        for (uintptr_t Load = Site; !bSpecAndHandle && Load + 8 <= std::min(CopyEnd, Function + 0x80); ++Load)
+        {
+            // mov r64, [rbp+disp32] (modrm 10 reg 101) or mov r64, [rsp+disp32] (modrm 10 reg 100, SIB 24).
+            if ((Byte(Load) & 0xFB) != 0x48 || Byte(Load + 1) != 0x8B)
+            {
+                continue;
+            }
+            const uint8_t ModRm = Byte(Load + 2);
+            const int32_t Register = ((Byte(Load) & 4) << 1) | ((ModRm >> 3) & 7);
+            const bool bFromRbp = bHasRbp && (ModRm & 0xC7) == 0x85 && *reinterpret_cast<const int32_t*>(Load + 3) == FromRbp;
+            const bool bFromRsp = (ModRm & 0xC7) == 0x84 && Byte(Load + 3) == 0x24 && *reinterpret_cast<const int32_t*>(Load + 4) == FromRsp;
+            bSpecAndHandle = (bFromRbp || bFromRsp) && Register != Saved && Loads(Register, 8) && Loads(Register, 0x10);
+        }
+    }
+    if (bSpec == bHandle && !bSpecAndHandle)
     {
         Log::Error(L"Finder: AFortPawn::HandleDeath (slot 0x{:X}, 0x{:X}) takes neither an effect context handle nor an effect spec Core knows", Index, Function - Finder::ImageBase());
         return -1;
     }
     FoundIndex = Index;
-    bTakesSpec = bSpec;
-    bOutTakesSpec = bSpec;
+    bTakesSpec = bSpec || bSpecAndHandle;
+    bTakesSpecAndHandle = bSpecAndHandle;
+    bOutTakesSpec = bTakesSpec;
+    bOutTakesSpecAndHandle = bTakesSpecAndHandle;
     Log::Info(L"Finder: AFortPawn::HandleDeath is slot 0x{:X} (AFortPlayerPawn's 0x{:X}), its effect is {}", Index, Function - Finder::ImageBase(),
-        bSpec ? L"the FGameplayEffectSpec" : L"the FGameplayEffectContextHandle");
+        bSpecAndHandle ? L"the FGameplayEffectSpec, then its FGameplayEffectContextHandle on its own (the controller and the causer one argument later)"
+            : bSpec ? L"the FGameplayEffectSpec" : L"the FGameplayEffectContextHandle");
     return Index;
 }
 

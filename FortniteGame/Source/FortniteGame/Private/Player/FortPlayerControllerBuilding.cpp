@@ -19,7 +19,7 @@
 #include "Items/FortItemDefinition.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
-#include "Missions/FortMissionStormSafeZone.h"
+#include "Missions/FortStormShieldComponent.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
 #include "Pawns/FortPawn.h"
@@ -429,7 +429,13 @@ ABuildingSMActor* AFortPlayerController::CreateBuildingActor(const FBuildingClas
         CallVirtual<void>(Placed, Natives::ABuildingActor_PostInitializeSpawnedBuildingActorIndex, EFortBuildingInitializationReason::Spawned);
         LogPlacedPieceBuildUp(Placed, FortPlayerState);
         UAthenaNavSystem::AddDirtyArea(Placed);
-        AFortMissionStormSafeZone::NotifyPlayerPlacedBuildingActor(Placed, Cast<AFortPlayerPawn>(static_cast<AFortPawn*>(MyFortPawn)));
+        // Epic's server building step (stripped with ServerCreateBuildingActor_Implementation) tells the builder's storm
+        // shield component, which fires a storm safe zone's OnPlayerPlacedBuildingActorInRadius (best guess of the call site).
+        AFortPawn* BuilderPawn = static_cast<AFortPawn*>(MyFortPawn);
+        if (BuilderPawn && AFortPawn::HasStormShieldComponent() && BuilderPawn->StormShieldComponent)
+        {
+            BuilderPawn->StormShieldComponent->CheckIfPlayerPlacedBuildingInSafeArea(Placed);
+        }
         return Placed;
     };
     // The game mode scores a piece with its builder; Battle Royale's gives it the builder's team there (#120).

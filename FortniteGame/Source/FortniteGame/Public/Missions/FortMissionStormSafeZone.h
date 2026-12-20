@@ -22,10 +22,9 @@ public:
 
     void SetSafeZoneRadius(const float InRadius);
     void OnRep_ZoneRadius();
-    // 8.20+ Blueprint event (11.10+ DUDEBRO_StormShield_SafeZone: pieces built in a Storm King pylon's bubble are shielded).
+    // 8.20+ Blueprint event (11.10+ DUDEBRO_StormShield_SafeZone: pieces built in a Storm King pylon's bubble are shielded);
+    // fired by UFortStormShieldComponent::CheckIfPlayerPlacedBuildingInSafeArea.
     void OnPlayerPlacedBuildingActorInRadius(const ABuildingActor* BuildingPlaced, const AFortPlayerPawn* ByPlayer);
-    // Tells every safe zone whose radius holds the player's newly placed piece (see the .cpp for why it's here).
-    static void NotifyPlayerPlacedBuildingActor(ABuildingActor* BuildingPlaced, AFortPlayerPawn* ByPlayer);
     DECLARE_FUNCTION(execSetSafeZoneRadius);
 
     static void HookNatives();

@@ -15,6 +15,7 @@ class AFortWeapon;
 class UAbilitySystemComponent;
 class UAnimSequenceBase;
 class UFortMontageItemDefinitionBase;
+class UFortStormShieldComponent;
 class UFortWeaponItemDefinition;
 class UGameplayAbility;
 struct FGameplayEffectContextHandle;
@@ -135,6 +136,9 @@ public:
     DefineUStructProperty(FDataTableRowHandle, PawnStatHandle)
     // Its player state's movement attributes, for a player (replicated with the player state).
     DefineUProperty(UFortMovementSet*, MovementSet)
+    // Created by PostInitializeComponents on the authority outside Athena (see FortStormShieldComponent.h); null elsewhere.
+    DefineUProperty(UFortStormShieldComponent*, StormShieldComponent)
+    static bool HasStormShieldComponent() { return Member_StormShieldComponent.IsAvailable(); }
     // The god cheat's flag (UFortCheatManager::God, 3.3 0xE58C40, toggles it on the possessed pawn): the pawn's damage
     // check (3.3 0xE6AB30) makes every hit 0 while it, or bCanBeDamaged off, says so.
     DefineBitfieldUProperty(bIsInvulnerable)

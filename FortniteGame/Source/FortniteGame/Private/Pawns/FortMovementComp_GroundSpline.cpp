@@ -1,17 +1,21 @@
 #include "pch.h"
 #include "Pawns/FortMovementComp_GroundSpline.h"
+#include "Athena/FortPlayerPushableCart.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "GameFramework/GameStateBase.h"
 #include "Log.h"
 #include "Natives.h"
 #include "ReflectionParams.h"
+#include "TimerManager.h"
 #include "UObject/Class.h"
 #include "UObject/StructOnScope.h"
 #include "Logging/LogMacros.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortGroundSpline, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortGroundSpline)
+
+static void StartReplicatedSplineMovementUpdates(UFortMovementComp_GroundSpline* Component);
 
 void UFortMovementComp_GroundSpline::SetTargetSpeeds(const FGroundSplineSpeedData& NewTargetSpeeds)
 {
@@ -31,6 +35,10 @@ void UFortMovementComp_GroundSpline::SetTargetSpeeds(const FGroundSplineSpeedDat
     FGroundSplineSpeedData& Speeds = TargetSpeeds;
     FGroundSplineSpeedData::StaticStruct()->CopyScriptStruct(&Speeds, &NewTargetSpeeds);
     Speeds.Timestamp = GameState->GetServerWorldTimeSeconds();
+    if (Speeds.Speed > 0.0f)
+    {
+        StartReplicatedSplineMovementUpdates(this);
+    }
 #endif
 }
 
@@ -52,6 +60,104 @@ static void SetReplicatedSplineMovement(UFortMovementComp_GroundSpline* Componen
     Movement.DistanceAlongSpline = FMath::Max(NewDistanceOnSpline, 0.f);
     Movement.SplineComponent = NewTravelSpline;
     Movement.Timestamp = GameState ? GameState->GetServerWorldTimeSeconds() : -1.f;
+    UE_LOG(LogFortGroundSpline, Log, TEXT("Ground spline: %s replicates %.0f along %s, timestamp %.2f (placed)"), *Owner->GetName(),
+        static_cast<float>(Movement.DistanceAlongSpline), *NewTravelSpline->GetName(), static_cast<float>(Movement.Timestamp));
+#endif
+}
+
+// The component's DistanceAlongSpline (12.50 +0x1C8) isn't reflected; the cart's GetCartDistanceAlongSpline (12.50 body
+// 0x1A140B0) returns it as it is. -1 for any other owner.
+static float GetDistanceAlongSpline(const UFortMovementComp_GroundSpline* Component)
+{
+    AFortPlayerPushableCart* const Cart = Cast<AFortPlayerPushableCart>(Component->GetOwner());
+    return Cart ? Cart->GetCartDistanceAlongSpline() : -1.0f;
+}
+
+// Seconds between the server's ReplicatedSplineMovement writes while the mover moves. A client snaps back to the
+// replicated distance once it is 3 s of travel and 500 uu past it (the constructor's +0x154 and +0x158, read by the tick at
+// 0x20C2369), and otherwise eases out the error each OnRep_SplineMovement works out from the timestamp. A quarter second
+// keeps the replicated distance well inside that at the cart's top speed (378 uu/s with four pushers).
+static constexpr float ReplicatedSplineMovementInterval = 0.25f;
+
+// The looping timer of each mover whose replicated movement is being kept up, and the distance it last wrote. Epic's
+// tick needed neither; the build's layout has no room for them.
+struct FReplicatedSplineMovementTimer
+{
+    FTimerHandle Handle;
+    float LastDistance = -1.0f;
+};
+static TMap<const UFortMovementComp_GroundSpline*, FReplicatedSplineMovementTimer> ReplicatedSplineMovementTimers;
+
+// Core's best guess at the server code the 12.50 tick (0x20C1FD0) lost: on authority it moves DistanceAlongSpline and
+// broadcasts OnCrossedSplinePoint, but nothing in the build writes ReplicatedSplineMovement after placement, so every
+// client snapped its cart back to the distance it was placed at (ClientOnlySnapToServerLocationAndSpeed, then
+// MulticastTeleportToDistanceOnSpline to ReplicatedSplineMovement's distance) while the server's cart, which players
+// collide with, went on. Epic likely wrote it from the authority branch of that tick; with no call there to restore (the
+// component overrides no PreReplication either), the engine's timer writes it while the mover moves, started by
+// SetTargetSpeeds and stopped once the mover has come to rest.
+static void UpdateReplicatedSplineMovement(UFortMovementComp_GroundSpline* Component, const TCHAR* Reason)
+{
+#if WITH_SERVER_CODE
+    AActor* const Owner = Component->GetOwner();
+    UWorld* const World = Component->GetWorld();
+    AGameStateBase* const GameState = World ? World->GetGameState() : nullptr;
+    const float Distance = GetDistanceAlongSpline(Component);
+    if (!Owner || !GameState || Distance < 0.0f)
+    {
+        return;
+    }
+    FGroundSplineMovement& Movement = Component->ReplicatedSplineMovement;
+    Movement.DistanceAlongSpline = Distance;
+    Movement.Timestamp = GameState->GetServerWorldTimeSeconds();
+    UE_LOG(LogFortGroundSpline, Log, TEXT("Ground spline: %s replicates %.0f along %s, timestamp %.2f (%s)"), *Owner->GetName(), Distance,
+        static_cast<UObject*>(Movement.SplineComponent) ? *static_cast<UObject*>(Movement.SplineComponent)->GetName() : TEXT("no spline"), static_cast<float>(Movement.Timestamp), Reason);
+#endif
+}
+
+static void StartReplicatedSplineMovementUpdates(UFortMovementComp_GroundSpline* Component)
+{
+#if WITH_SERVER_CODE
+    UWorld* const World = Component->GetWorld();
+    if (!World || !UFortMovementComp_GroundSpline::HasReplicatedSplineMovement() || !static_cast<UObject*>(Component->ReplicatedSplineMovement.SplineComponent))
+    {
+        return;
+    }
+    UpdateReplicatedSplineMovement(Component, TEXT("starting"));
+    FReplicatedSplineMovementTimer& Timer = ReplicatedSplineMovementTimers.FindOrAdd(Component);
+    if (Timer.Handle.IsValid())
+    {
+        return;
+    }
+    Timer.LastDistance = -1.0f;
+    const TWeakObjectPtr<UFortMovementComp_GroundSpline> WeakComponent(Component);
+    const UFortMovementComp_GroundSpline* const Key = Component;
+    World->GetTimerManager().SetTimer(Timer.Handle, FTimerDelegate::CreateLambda([WeakComponent, Key]()
+    {
+        FReplicatedSplineMovementTimer* const Timer = ReplicatedSplineMovementTimers.Find(Key);
+        UFortMovementComp_GroundSpline* const Component = WeakComponent.Get();
+        UWorld* const World = Component ? Component->GetWorld() : nullptr;
+        const float Distance = Component ? GetDistanceAlongSpline(Component) : -1.0f;
+        // At rest: asked to stop, and no further along than at the last write.
+        if (!Timer || !Component || Distance < 0.0f || (Component->TargetSpeeds.Speed <= 0.0f && Distance == Timer->LastDistance))
+        {
+            if (Timer)
+            {
+                FTimerHandle Handle = Timer->Handle;
+                ReplicatedSplineMovementTimers.Remove(Key);
+                if (World)
+                {
+                    World->GetTimerManager().ClearTimer(Handle);
+                }
+            }
+            if (Component && Distance >= 0.0f)
+            {
+                UpdateReplicatedSplineMovement(Component, TEXT("at rest"));
+            }
+            return;
+        }
+        Timer->LastDistance = Distance;
+        UpdateReplicatedSplineMovement(Component, TEXT("moving"));
+    }), ReplicatedSplineMovementInterval, true);
 #endif
 }
 

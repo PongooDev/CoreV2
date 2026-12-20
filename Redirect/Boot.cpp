@@ -88,6 +88,13 @@ static void Start()
     // Packed builds only: the packer checks its decrypted code as the initial load ends, and patches
     // present at that moment hang the game, so the detours go in once the engine is up.
     Packed::WaitForCodeCheck(true);
+    if (Packed::IsPacked())
+    {
+        // The string references were first read during ResolveRuntime, while the packer's worker threads were still
+        // decrypting part of the code. 12.60 (CL-13315662): the UnsafeEnvironment_Title lea is in one of those
+        // regions, so the table read at the stub's handover misses it. Read them again now that the code is up.
+        Finder::RescanStringRefs();
+    }
     Hooks::EnableAll();
     UnsafeEnvironment::Null();
 

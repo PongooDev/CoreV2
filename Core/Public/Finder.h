@@ -983,6 +983,9 @@ namespace Finder
     // 12.40+: the step that gives a MarkerStream entry its UFortWorldMarker (UAthenaMarkerComponent* this, FFortWorldMarkerData*
     // entry, returns the marker); 0 when the build has none.
     uintptr_t AthenaMarkerComponentCreateMarkerInstance(ptrdiff_t MarkerInstanceOffset);
+    // 12.40+: IFortMarkableActorInterface::SetupMarkerFor's slot (Natives::IFortMarkableActorInterface_SetupMarkerForIndex),
+    // also UObject::GetInterfaceAddress when no other finder set it; -1 when not found.
+    int32_t FortMarkableActorInterfaceSetupMarkerForIndex(UClass* MarkableActorInterface, ptrdiff_t MarkerTypeOffset);
     // True from 10.10, whose ABuildingContainer::OnDeathServer calls SpawnLoot once a container is destroyed (the
     // Athena.ForceOpenChestOnDestruction console variable registers with it).
     bool ContainerOpensOnDestruction();

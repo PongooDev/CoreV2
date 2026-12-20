@@ -7,6 +7,7 @@
 #include "Configuration.h"
 #include "Engine/World.h"
 #include "Finder.h"
+#include "FortMarkableActorInterface.h"
 #include "FortRuntimeOptions.h"
 #include "GameFramework/GameStateBase.h"
 #include "Hooks.h"
@@ -25,7 +26,7 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 DEFINE_LOG_CATEGORY_STATIC(LogAthenaMarker, Log, All);
 
 static void AddBotMarker(UAthenaMarkerComponent* MarkerComponent, AFortAthenaAIBotController* Bot, const FFortClientMarkerRequest& MarkerRequest);
-static void AddReplicatedMarker(UAthenaMarkerComponent* MarkerComponent, const FFortClientMarkerRequest& MarkerRequest, AFortPlayerState* MarkerOwner);
+static void AddReplicatedMarker(UAthenaMarkerComponent* MarkerComponent, const FFortClientMarkerRequest& MarkerRequest, AFortPlayerState* MarkerOwner, AFortPlayerControllerAthena* Marker);
 static void RemoveReplicatedMarker(UAthenaMarkerComponent* MarkerComponent, FMarkerID MarkerID);
 static int32_t GetMaxMarkers(uint8_t MarkerType);
 static void RemoveMarkersOverMax(FFortWorldMarkerContainer& Container, uint8_t MarkerType, const AFortPlayerState* MarkerOwner);
@@ -34,6 +35,7 @@ static void TellSquadBots(AFortPlayerState* MarkerOwner, const FFortClientMarker
 static void SendMarkerStatEvent(AFortPlayerControllerAthena* Controller, const FFortClientMarkerRequest& MarkerRequest);
 static TArray<UAthenaMarkerComponent*> GetSquadMarkerComponents(const UAthenaMarkerComponent* MarkerComponent);
 static void FillMarkerData(FFortWorldMarkerData& MarkerData, const FFortClientMarkerRequest& MarkerRequest, AFortPlayerState* MarkerOwner);
+static void SetupMarkerForMarkedActor(FFortWorldMarkerData& MarkerData, const FFortClientMarkerRequest& MarkerRequest, AFortPlayerControllerAthena* Marker);
 
 // Squad markers never reached the squad (8.20 CL-5625478 to 10.10 CL-7955722). The owner's client builds the whole
 // FFortWorldMarkerData, shows it itself and sends only an FFortClientMarkerRequest (10.10 0x1313000: InstanceID, type,
@@ -45,7 +47,9 @@ static void FillMarkerData(FFortWorldMarkerData& MarkerData, const FFortClientMa
 // the data the client fills from it and the two client RPCs are the evidence.
 // 12.40 CL-12837456 drops ClientAddMarker and ClientCancelMarker; MarkerStream becomes a fast array the owning client
 // shows as entries arrive (FFortWorldMarkerContainer). Both server halves are still the shared empty function (slots
-// 0x7E and 0x7D, no _Validate any more). The request gains bIncludeSquad, copied into the marker.
+// 0x7E and 0x7D, no _Validate any more). The request gains bIncludeSquad, copied into the marker. The marked actor's own
+// part of the marker (a building prop's name and icon) isn't in the request: the server asks the actor for it again
+// (SetupMarkerForMarkedActor), or squadmates see only the type's name, "Item" (#1193).
 void UAthenaMarkerComponent::ServerAddMapMarker_Implementation(const FFortClientMarkerRequest& MarkerRequest)
 {
 #if WITH_SERVER_CODE
@@ -64,14 +68,14 @@ void UAthenaMarkerComponent::ServerAddMapMarker_Implementation(const FFortClient
     if (HasMarkerContainer())
     {
         // The owner's own stream too: its client's local copy (ReplicationID -1) is swapped for the server's.
-        AddReplicatedMarker(this, MarkerRequest, MarkerOwner);
+        AddReplicatedMarker(this, MarkerRequest, MarkerOwner, Controller);
         if (!MarkerRequest.bIncludeSquad)
         {
             Squad.Empty();
         }
         for (UAthenaMarkerComponent* Squadmate : Squad)
         {
-            AddReplicatedMarker(Squadmate, MarkerRequest, MarkerOwner);
+            AddReplicatedMarker(Squadmate, MarkerRequest, MarkerOwner, Controller);
         }
     }
     else
@@ -115,12 +119,13 @@ static void AddBotMarker(UAthenaMarkerComponent* MarkerComponent, AFortAthenaAIB
 }
 
 // 12.40+: the marker as a squadmate's (or the owner's) client receives it.
-static void AddReplicatedMarker(UAthenaMarkerComponent* MarkerComponent, const FFortClientMarkerRequest& MarkerRequest, AFortPlayerState* MarkerOwner)
+static void AddReplicatedMarker(UAthenaMarkerComponent* MarkerComponent, const FFortClientMarkerRequest& MarkerRequest, AFortPlayerState* MarkerOwner, AFortPlayerControllerAthena* Marker)
 {
     FFortWorldMarkerContainer& Container = MarkerComponent->MarkerStream;
     const FMarkerID MarkerID{ reinterpret_cast<APlayerState*>(MarkerOwner)->PlayerId, MarkerRequest.InstanceID };
     FFortWorldMarkerData& MarkerData = Container.AddOrGetMarker(MarkerID);
     FillMarkerData(MarkerData, MarkerRequest, MarkerOwner);
+    SetupMarkerForMarkedActor(MarkerData, MarkerRequest, Marker);
     Container.MarkItemDirty(MarkerData);
     RemoveMarkersOverMax(Container, MarkerRequest.MarkerType, MarkerOwner);
 }
@@ -490,6 +495,29 @@ static void FillMarkerData(FFortWorldMarkerData& MarkerData, const FFortClientMa
     }
 }
 
+// 12.40+: the marked actor's own part of the marker, as the owner's client added it before sending the request
+// (UAthenaMarkerComponent::BuildMarkerDataForActor, 12.50 CL-13137020 0x1A42630, ends with the actor's
+// IFortMarkableActorInterface::SetupMarkerFor): ABuildingProp's (0x1B910C0) sets its BasePositionOffset and its display
+// info (FFortWorldMarkerData::SetCustomDisplayInfo 0x1A5D7C0: bHasCustomDisplayInfo, CustomDisplayInfo), ABuildingContainer's
+// (0x19F79C0) its display info, AFortPickup's (21.40 0x14A2AFDB0) its item and count. A squadmate's client names the marker
+// from them (UFortMarkerDetailsTable::GetDisplayInfoForMarkerData, 0x1A4B1F0): without them a phone booth is the type's
+// default, "Item" (#1193). 🟡 Epic's server half is stripped in every build (21.40's request carries ItemDefinition but no
+// display info, so its server too must have asked the actor): most likely it called SetupMarkerFor as the client does.
+static void SetupMarkerForMarkedActor(FFortWorldMarkerData& MarkerData, const FFortClientMarkerRequest& MarkerRequest, AFortPlayerControllerAthena* Marker)
+{
+    AActor* const MarkedActor = MarkerRequest.MarkedActor;
+    UClass* const MarkableActorInterface = MarkedActor && Marker && Natives::IFortMarkableActorInterface_SetupMarkerForIndex >= 0 && Natives::UObject_GetInterfaceAddress
+        ? UFortMarkableActorInterface::StaticClass() : nullptr;
+    if (!MarkableActorInterface || reinterpret_cast<UObject*>(MarkedActor)->IsPendingKill())
+    {
+        return;
+    }
+    if (IFortMarkableActorInterface* const Markable = static_cast<IFortMarkableActorInterface*>(Natives::UObject_GetInterfaceAddress(reinterpret_cast<UObject*>(MarkedActor), MarkableActorInterface)))
+    {
+        Markable->SetupMarkerFor(Marker, MarkerData);
+    }
+}
+
 void UAthenaMarkerComponent::ClientAddMarker(const FFortClientMarkerRequest& MarkerRequest, AFortPlayerState* MarkerOwner)
 {
     Reflection::FParams Params(StaticFunction_ClientAddMarker(), true);
@@ -552,6 +580,7 @@ void UAthenaMarkerComponent::HookVTables()
     if (HasMarkerContainer())
     {
         Finder::AthenaMarkerComponentCreateMarkerInstance(FFortWorldMarkerData::GetMarkerInstanceOffset());
+        Finder::FortMarkableActorInterfaceSetupMarkerForIndex(UFortMarkableActorInterface::StaticClass(), FFortWorldMarkerData::GetMarkerTypeOffset());
     }
 #endif
 }

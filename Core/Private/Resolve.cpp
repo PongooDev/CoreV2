@@ -25057,6 +25057,91 @@ uintptr_t Finder::AthenaMarkerComponentCreateMarkerInstance(ptrdiff_t MarkerInst
     return Function;
 }
 
+// 12.50 (CL-13137020): UAthenaMarkerComponent::BuildMarkerDataForActor (0x1A42630; 21.40 0x14921D5F0), the owner's client's
+// marker data for an actor: the actor's IFortMarkableActorInterface (UObject::GetInterfaceAddress 0x2E82030), its
+// CanBeMarkedBy ([vtable+0x10], 0x1A4271E), MarkerType Item (`mov byte ptr [r15+20h], 3`), position, MarkedActor and its
+// class, then its SetupMarkerFor (`call [rax+18h]`, 0x1A42806; 21.40 +0x20, after SetCanBeMarked_Implementation), the
+// interface's last call. Reached from its caller UAthenaMarkerComponent::PerformWorldTrace (0x1A5A2D0), the function of the
+// FName "MarkItemTrace" (11.21 has the string too); MarkActorOnClient, its other caller, is only a UFunction from 12.x.
+int32_t Finder::FortMarkableActorInterfaceSetupMarkerForIndex(UClass* MarkableActorInterface, ptrdiff_t MarkerTypeOffset)
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::IFortMarkableActorInterface_SetupMarkerForIndex;
+    }
+    bSearched = true;
+
+    const uintptr_t PerformWorldTrace = MarkableActorInterface && MarkerTypeOffset > 0 ? Finder::FunctionStart(First(Finder::StringRefs("MarkItemTrace"))) : 0;
+    std::vector<uintptr_t> Checked;
+    for (const auto& [TraceCall, Build] : PerformWorldTrace ? Finder::DecodedDirectCalls(PerformWorldTrace) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        if (std::find(Checked.begin(), Checked.end(), Build) != Checked.end())
+        {
+            continue;
+        }
+        Checked.push_back(Build);
+        const uintptr_t End = Finder::FunctionEnd(Build);
+        if (!End || End <= Build || End - Build > 0x400)
+        {
+            continue;
+        }
+        // mov byte ptr [reg+MarkerType], 3 (C6 /0, disp8 or disp32, no SIB).
+        bool bSetsItemType = false;
+        for (uintptr_t Address = Build; Address + 7 <= End && !bSetsItemType; ++Address)
+        {
+            const uint8_t ModRm = Byte(Address + 1);
+            const bool bDisp8 = MarkerTypeOffset < 0x80 && (ModRm & 0xF8) == 0x40 && ModRm != 0x44 && Byte(Address + 2) == MarkerTypeOffset && Byte(Address + 3) == 3;
+            const bool bDisp32 = (ModRm & 0xF8) == 0x80 && ModRm != 0x84 && *reinterpret_cast<const int32_t*>(Address + 2) == MarkerTypeOffset && Byte(Address + 6) == 3;
+            bSetsItemType = Byte(Address) == 0xC6 && (bDisp8 || bDisp32);
+        }
+        if (!bSetsItemType)
+        {
+            continue;
+        }
+        // call <the interface's StaticClass>; mov rdx, rax; mov rcx, r64; call GetInterfaceAddress.
+        uintptr_t GetInterfaceAddress = 0;
+        uintptr_t Lookup = 0;
+        for (const auto& [Site, Getter] : Finder::DecodedDirectCalls(Build))
+        {
+            const bool bLookupShape = Byte(Site + 5) == 0x48 && Byte(Site + 6) == 0x8B && Byte(Site + 7) == 0xD0 && (Byte(Site + 8) & 0xFE) == 0x48 && Byte(Site + 9) == 0x8B
+                && (Byte(Site + 10) & 0xF8) == 0xC8 && Byte(Site + 11) == 0xE8 && IsInText(Getter);
+            if (bLookupShape && reinterpret_cast<UClass* (*)()>(Getter)() == MarkableActorInterface)
+            {
+                Lookup = Site + 11;
+                GetInterfaceAddress = Finder::RelativeTarget(Lookup, 1, 5);
+                break;
+            }
+        }
+        // The interface's calls after it: call [reg+disp8] (FF /2, mod 01, no SIB), CanBeMarkedBy first, SetupMarkerFor last.
+        int32_t FirstIndex = -1;
+        int32_t LastIndex = -1;
+        for (uintptr_t Address = Lookup ? Lookup + 5 : End; Address + 3 <= End; ++Address)
+        {
+            const uint8_t ModRm = Byte(Address + 1);
+            if (Byte(Address) == 0xFF && (ModRm & 0xF8) == 0x50 && ModRm != 0x54 && Byte(Address + 2) % 8 == 0)
+            {
+                LastIndex = Byte(Address + 2) / 8;
+                FirstIndex = FirstIndex < 0 ? LastIndex : FirstIndex;
+            }
+        }
+        if (!IsInText(GetInterfaceAddress) || FirstIndex < 0 || LastIndex <= FirstIndex)
+        {
+            continue;
+        }
+        if (!Natives::UObject_GetInterfaceAddress)
+        {
+            Natives::UObject_GetInterfaceAddress = reinterpret_cast<decltype(Natives::UObject_GetInterfaceAddress)>(GetInterfaceAddress);
+        }
+        Natives::IFortMarkableActorInterface_SetupMarkerForIndex = LastIndex;
+        Log::Info(L"Finder: IFortMarkableActorInterface::SetupMarkerFor is slot {} (UAthenaMarkerComponent::BuildMarkerDataForActor 0x{:X}, CanBeMarkedBy slot {})", LastIndex,
+            Build - Finder::ImageBase(), FirstIndex);
+        return LastIndex;
+    }
+    Log::Warning(L"Finder: IFortMarkableActorInterface::SetupMarkerFor not found (PerformWorldTrace {}): squadmates see a marked prop or container by its type's name only", PerformWorldTrace != 0);
+    return -1;
+}
+
 int32_t Finder::StrippedAthenaPrepareDeathReportIndex(ptrdiff_t KillerPlayerStateOffset)
 {
     static bool bSearched = false;

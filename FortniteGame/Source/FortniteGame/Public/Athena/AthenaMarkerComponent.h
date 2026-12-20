@@ -50,7 +50,9 @@ public:
 
 // A marker as every client of the squad shows it (8.20 to 9.10: 0x100 bytes, 9.20+: 0x108; 12.40: 0x100, an item of
 // the component's FFortWorldMarkerContainer). Only the members the server fills are declared; the rest stay as
-// InitializeStruct leaves them. The FFastArraySerializerItem members are only there from 12.40.
+// InitializeStruct leaves them, or as the marked actor's IFortMarkableActorInterface::SetupMarkerFor fills them (12.40+:
+// CustomDisplayInfo and bHasCustomDisplayInfo, 12.50 +0x90 and +0x89). The FFastArraySerializerItem members are only
+// there from 12.40.
 struct FFortWorldMarkerData : public FFastArraySerializerItem
 {
     DefineUnrealStruct(FFortWorldMarkerData, FortniteGame)
@@ -59,6 +61,7 @@ public:
     DefineUProperty(FMarkerID, MarkerID)
     DefineUProperty(AFortPlayerState*, Owner)
     DefineUProperty(uint8_t, MarkerType)
+    static int32_t GetMarkerTypeOffset() { return Member_MarkerType.IsAvailable() ? Member_MarkerType.GetOffsetChecked() : -1; }
     // WorldPosition / WorldPositionOffset up to 12.30.
     DefineRenamedUProperty(FVector, BasePosition, WorldPosition)
     DefineRenamedUProperty(FVector, BasePositionOffset, WorldPositionOffset)

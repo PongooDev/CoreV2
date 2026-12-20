@@ -27,6 +27,11 @@ static constexpr int32_t ServerStartSlot = 2;
 static constexpr int32_t ServerStepSlot = 3;
 static constexpr int32_t ServerStopSlot = 4;
 
+// Later builds (12.40 and 12.50 read, 21.40's PDB the same) put HandleOnPreviousScreenShown, empty in the base, right after
+// OnClientStepCompleted_Server_Implementation, so GetStepsCount, OnStartTutorial, ExecuteTutorialStep and OnStopTutorial are one
+// slot further (12.50: 0xC8, then 0xCA to 0xCD). 1 there, 0 on the layout above. Core's: the build's own vtable decides it.
+static int32_t TutorialSlotShift = 0;
+
 // A tutorial's own server start or stop whose body is gone. 11.40 (CL-11039906) gives every tutorial an override
 // that calls the base's (the shared empty function) first, so a stripped one is "jmp" that function (the thunk 0xA2BCD0,
 // shared by Pickup's start and most stops) or, for Build's start (0x17428D0), the Super call and a tail
@@ -97,7 +102,9 @@ void AFortAthenaTutorialBase::OnStartTutorial_ServerHK(AFortAthenaTutorialBase* 
     {
         Build->OnStartTutorial();
     }
-    else if (AFortAthenaTutorial_Pickup* const Pickup = Cast<AFortAthenaTutorial_Pickup>(This))
+    // 21.40's Pickup has no OnStartTutorial of its own (the base's), unlike Build's stripped one (0x14947BD50), so on the later
+    // layout the infinite ammo of 11.21's intact body isn't given.
+    else if (AFortAthenaTutorial_Pickup* const Pickup = TutorialSlotShift == 0 ? Cast<AFortAthenaTutorial_Pickup>(This) : nullptr)
     {
         Pickup->OnStartTutorial();
     }
@@ -115,12 +122,27 @@ void AFortAthenaTutorialBase::HookVTables()
     const int32_t Index = StepCompleted ? Finder::ImplementationIndex(StepCompleted) : -1;
     void** const BaseVTable = Index >= 0 ? DefaultVTable(L"/Script/FortniteGame.FortAthenaTutorialBase") : nullptr;
     const auto IsStub = [Index](void** VTable, int32_t Slot) { return Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Index + Slot])); };
+    // The base's start and stop are empty and its step isn't.
+    const auto IsLayout = [&](int32_t Shift) { return IsStub(BaseVTable, ServerStartSlot + Shift) && !IsStub(BaseVTable, ServerStepSlot + Shift) && IsStub(BaseVTable, ServerStopSlot + Shift); };
     // 9.10 to 9.30 have the class with other virtuals and no finished tutorial: Completed came with 9.40.
-    if (!BaseVTable || !FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaTutorial_Completed")
-        || !IsStub(BaseVTable, ServerStartSlot) || IsStub(BaseVTable, ServerStepSlot) || !IsStub(BaseVTable, ServerStopSlot))
+    if (!BaseVTable || !FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaTutorial_Completed"))
     {
         return;
     }
+    if (IsLayout(0))
+    {
+        TutorialSlotShift = 0;
+    }
+    else if (IsStub(BaseVTable, 1) && IsLayout(1))
+    {
+        TutorialSlotShift = 1;
+    }
+    else
+    {
+        return;
+    }
+    const int32_t StartSlot = Index + ServerStartSlot + TutorialSlotShift;
+    const int32_t StopSlot = Index + ServerStopSlot + TutorialSlotShift;
     static constexpr const wchar_t* Tutorials[] = { L"Look", L"Move", L"Harvest", L"Pickup", L"Shoot", L"Ambush", L"Heal", L"Build", L"Chest", L"Scoping", L"Completed" };
     int32_t Starts = 0;
     int32_t Stops = 0;
@@ -129,16 +151,16 @@ void AFortAthenaTutorialBase::HookVTables()
         const FString Name = FString(TEXT("AFortAthenaTutorial_")) + Tutorial;
         void** const VTable = DefaultVTable(*(FString(TEXT("/Script/FortniteGame.FortAthenaTutorial_")) + Tutorial));
         // The ones with a server start or stop of their own (Look, Harvest, Pickup and Ambush; Shoot, and Ambush from 11.10) keep it.
-        if (VTable && IsStrippedServerOverride(reinterpret_cast<uintptr_t>(VTable[Index + ServerStartSlot])))
+        if (VTable && IsStrippedServerOverride(reinterpret_cast<uintptr_t>(VTable[StartSlot])))
         {
-            Starts += Hooks::SwapVTable(*(Name + TEXT(" server start")), VTable, Index + ServerStartSlot, reinterpret_cast<void*>(&OnStartTutorial_ServerHK)) ? 1 : 0;
+            Starts += Hooks::SwapVTable(*(Name + TEXT(" server start")), VTable, StartSlot, reinterpret_cast<void*>(&OnStartTutorial_ServerHK)) ? 1 : 0;
         }
-        if (VTable && IsStrippedServerOverride(reinterpret_cast<uintptr_t>(VTable[Index + ServerStopSlot])))
+        if (VTable && IsStrippedServerOverride(reinterpret_cast<uintptr_t>(VTable[StopSlot])))
         {
-            Stops += Hooks::SwapVTable(*(Name + TEXT(" server stop")), VTable, Index + ServerStopSlot, reinterpret_cast<void*>(&OnStopTutorial_ServerHK)) ? 1 : 0;
+            Stops += Hooks::SwapVTable(*(Name + TEXT(" server stop")), VTable, StopSlot, reinterpret_cast<void*>(&OnStopTutorial_ServerHK)) ? 1 : 0;
         }
     }
-    UE_LOG(LogFort, Log, TEXT("Finder: the tutorials' empty server start (slot 0x%X) and stop (0x%X) log %d starts and %d ends"), Index + ServerStartSlot, Index + ServerStopSlot, Starts, Stops);
+    UE_LOG(LogFort, Log, TEXT("Finder: the tutorials' empty server start (slot 0x%X) and stop (0x%X) log %d starts and %d ends"), StartSlot, StopSlot, Starts, Stops);
 #endif
 }
 

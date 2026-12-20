@@ -1045,7 +1045,8 @@ void AFortAthenaMutator_Uranium::OnPushCartReachedCheckPoint(int32_t CheckPointI
     UpdateRespawnLocations();
     const TArray<int32_t>& Indices = Cart->SplineCheckPointIndices;
     const bool bLast = CheckPointIndex + 1 >= Indices.Num();
-    UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: the cart reached checkpoint %d of %d"), CheckPointIndex, Indices.Num() - 1);
+    UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: the cart reached checkpoint %d of %d, %.0f along the route of %.0f"), CheckPointIndex, Indices.Num() - 1,
+        Cart->GetCartDistanceAlongSpline(), Cart->GetRouteLength());
     if (bLast || RoundEndCondition == EUraniumRoundEndCondition::RanOutOfTime_Or_CheckpointReached)
     {
         EndRound(Cart->TeamRoles.PusherTeam);

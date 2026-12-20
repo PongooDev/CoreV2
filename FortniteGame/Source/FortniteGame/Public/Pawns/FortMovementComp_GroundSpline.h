@@ -49,6 +49,9 @@ public:
     DefineUStructProperty(FGroundSplineMovement, ReplicatedSplineMovement)
     // (int32 SplinePointIndex, bool bWasMovingForward): the component's tick crossed one of its spline's points.
     DefineUProperty(FMulticastScriptDelegate, OnCrossedSplinePoint)
+    // Replicated, off by default (the constructor, 12.50 0x20BAD80, leaves it clear): the tick (0x20C1FD0) moves nothing on
+    // the server or a client without it. Only its owner sets it (BP_MaydayEscortVehicle's overheat clears and sets it).
+    DefineBitfieldUProperty(bTickGroundSplineMovement)
 
     void SetTargetSpeeds(const FGroundSplineSpeedData& NewTargetSpeeds);
     // The game's own (BlueprintAuthorityOnly, 12.50 exec 0x29B1BB0): travel along NewTravelSpline from NewDistanceOnSpline.
@@ -57,6 +60,7 @@ public:
     // The game's own NetMulticast (12.50 exec 0x29B1A80, _Implementation 0x20BEC30, intact): on authority SetSpline and a
     // teleport of the updated component to Distance; on a client, ReplicatedSplineMovement and OnRep_SplineMovement.
     void MulticastTeleportToDistanceOnSpline(UObject* NewTravelSpline, float Distance);
+    static bool HasTickGroundSplineMovement() { return Member_bTickGroundSplineMovement.IsAvailable(); }
     static bool HasReplicatedSplineMovement() { return FGroundSplineMovement::HasMovement() && Member_ReplicatedSplineMovement.IsAvailable(); }
 
     static void HookNatives();

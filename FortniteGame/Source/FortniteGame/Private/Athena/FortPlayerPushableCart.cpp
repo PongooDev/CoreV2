@@ -134,6 +134,14 @@ bool AFortPlayerPushableCart::SetSpline(AFortCheckPointSplineActor* SplineActor,
     // once it has speed, so the cart stayed where it was spawned. The movement's intact multicast teleports it to the
     // checkpoint on the server and on the clients connected now; clients joining later take it from ReplicatedSplineMovement.
     Movement->MulticastTeleportToDistanceOnSpline(Spline, Distance);
+    // Core's best guess at the stripped server code that let the cart's movement tick: bTickGroundSplineMovement is clear
+    // by default, the cart Blueprint never sets it and 12.50 has no code that does (only its reflected SetBit 0x29B09B0),
+    // so the tick returned at once and the target speeds SetTargetSpeeds gave moved nothing. The cart travels its route
+    // from now on, at the speed its push area asks for.
+    if (UFortMovementComp_GroundSpline::HasTickGroundSplineMovement() && !Movement->bTickGroundSplineMovement)
+    {
+        Movement->bTickGroundSplineMovement = true;
+    }
     OnSplineSet();
     ForceNetUpdate();
     USceneComponent* const Root = GetRootComponent();
@@ -419,7 +427,9 @@ void AFortPlayerPushableCart::UpdateSpeedData()
     Movement->SetTargetSpeeds(Speeds);
     if (NewSpeed != OldSpeed)
     {
-        UE_LOG(LogFortPushableCart, Log, TEXT("Operation: Payload: %s's target speed %.0f -> %.0f (acceleration %.0f)"), *GetName(), OldSpeed, NewSpeed, Speeds.Acceleration);
+        UE_LOG(LogFortPushableCart, Log, TEXT("Operation: Payload: %s's target speed %.0f -> %.0f (acceleration %.0f), %s at %.0f along the route of %.0f"), *GetName(),
+            OldSpeed, NewSpeed, Speeds.Acceleration, OldSpeed <= 0.0f ? TEXT("starting") : NewSpeed <= 0.0f ? TEXT("stopping") : TEXT("moving"),
+            GetCartDistanceAlongSpline(), GetRouteLength());
     }
 }
 

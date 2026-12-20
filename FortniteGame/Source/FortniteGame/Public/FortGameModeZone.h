@@ -62,6 +62,23 @@ public:
     static bool HasGetStartingItems() { return Natives::AFortGameModeZone_GetStartingItemsIndex >= 0; }
     void GetStartingItems(TStructArray<FItemAndCount>& OutItems, bool bInitialSpawn, AController* Controller);
 
+    // From 8.x (8.51 has it; 7.40 and earlier don't): whether a dead player spectates (21.40: a BlueprintNativeEvent,
+    // IsSpectatingAllowedAfterDeathInternal: bAllowSpectateAfterDeath, Athena's asking its mutators first). The zone's
+    // own OnPawnDied asks it and starts the spectate timer itself (Core's StartsSpectateAfterDeathTimer).
+    DefineUFunction(IsSpectatingAllowedAfterDeath)
+    // The spectate timer's first delay and rate (StartSpectateAfterDeathTimer's GetSpectateAfterDeath_DelayFirst and
+    // _DelayRepeating).
+    DefineUProperty(float, SpectateAfterDeath_DelayFirst)
+    DefineUProperty(float, SpectateAfterDeath_DelayRepeating)
+    static bool HasSpectateAfterDeathDelays() { return Member_SpectateAfterDeath_DelayFirst.IsAvailable() && Member_SpectateAfterDeath_DelayRepeating.IsAvailable(); }
+    // Whether the build's zone OnPawnDied starts the controller's spectate-after-death timer on its own handle. 21.40
+    // calls it AFortPlayerControllerZone::StartSpectateAfterDeathTimer (0x14AC1DCB0, handle SpectateOnDeathHandle, not
+    // reflected); 8.51 has it inline in the zone's OnPawnDied (handle +0x20B8), 9.41, 11.21 and 12.50 (0x23B0DE0, handle
+    // +0x26D8) as its own function, called from that handler and the pawn's death handler (12.50 0x22E7580). Each asks
+    // IsSpectatingAllowedAfterDeath, so a build with the event has the start; none before it was checked to (4.1, 6.00
+    // and 7.40 have neither the event nor the start in the zone's handler).
+    static bool StartsSpectateAfterDeathTimer() { return StaticClass() && FindStaticFunction_IsSpectatingAllowedAfterDeath() != nullptr; }
+
     // 9.00+, a Blueprint event (BP_GameModeOutpost): the effect a teammate's revive uses instead of the pawn's, or null.
     UClass* GetTeammateReviveGameplayEffectOverride();
 

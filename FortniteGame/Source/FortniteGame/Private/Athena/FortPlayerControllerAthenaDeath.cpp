@@ -912,17 +912,32 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
     // 0xAA8410 calls slot 0x7E0, APlayerController's 0x23A7400) restart a controller SpectateOnDeath has put in the
     // Spectating state; without it that restart only takes an Inactive one. So the first spectate comes five seconds
     // after the death, before a 10 s countdown (5.0's Anthem_DeathPenalty, AthenaRespawnDelayOverTime) is over, and not
-    // at all where the countdown is shorter (6.01 and later, 3 s): the respawn stops it (StopSpectatingOnDeath).
+    // at all where the countdown is shorter (6.01 and later, 3 s): the respawn stops it (StopSpectatingOnDeath). From 8.x
+    // the zone's own OnPawnDied starts the game's timer instead (AFortGameModeZone::StartsSpectateAfterDeathTimer).
     if (GameMode && GameMode->bAllowSpectateAfterDeath)
     {
         if (Instigator)
         {
             PlayerToSpectateOnDeath = KillerPawn;
         }
-        // 1.9: GetWorldTimerManager().SetTimer(Handle, this, &AFortPlayerControllerAthena::SpectateOnDeath, 2, true, 5).
-        // Bound to the controller, so the timer manager drops it with the controller.
-        World->GetTimerManager().SetTimer(SpectateOnDeathTimerHandleOf(this), FTimerDelegate::CreateUObject(this, &AFortPlayerControllerAthena::SpectateOnDeath),
-            SpectateRate, true, SpectateFirstDelay);
+        if (AFortGameModeZone::StartsSpectateAfterDeathTimer())
+        {
+            // The zone's OnPawnDied above started the game's own timer (or left it off: IsSpectatingAllowedAfterDeath said
+            // no, or a respawning player comes back within 5 s of the first spectate, 12.50 0x23B0DE0's "respawn time -
+            // DelayFirst >= 5"). A second timer here asked SpectateOnDeath (and SpectateBeforeRespawn's hide, 12.50
+            // 0x1AF2980) every 2 s after the game's own clear of its handle (0x1B028A0), and spectated players Epic
+            // doesn't.
+            UE_LOG(LogFortDeath, Log, TEXT("OnPawnDied: %s spectates on the game's own timer (first after %.1f s, then every %.1f s)"), *GetName(),
+                AFortGameModeZone::HasSpectateAfterDeathDelays() ? static_cast<float>(GameMode->SpectateAfterDeath_DelayFirst) : -1.0f,
+                AFortGameModeZone::HasSpectateAfterDeathDelays() ? static_cast<float>(GameMode->SpectateAfterDeath_DelayRepeating) : -1.0f);
+        }
+        else
+        {
+            // 1.9: GetWorldTimerManager().SetTimer(Handle, this, &AFortPlayerControllerAthena::SpectateOnDeath, 2, true, 5).
+            // Bound to the controller, so the timer manager drops it with the controller.
+            World->GetTimerManager().SetTimer(SpectateOnDeathTimerHandleOf(this), FTimerDelegate::CreateUObject(this, &AFortPlayerControllerAthena::SpectateOnDeath),
+                SpectateRate, true, SpectateFirstDelay);
+        }
     }
     if (AFortPlayerPawnAthena* AthenaPawn = Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(DeadPawn)); AthenaPawn && Instigator)
     {

@@ -17,6 +17,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Math/Rotator.h"
 #include "Math/UnrealMathUtility.h"
+#include "Missions/FortMissionStormShield.h"
 #include "Natives.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "ReflectionParams.h"
@@ -421,6 +422,7 @@ void AFortAthenaMutator_Uranium::SetupForNextRound()
     Cart->SetIsPlayerPushable(false);
     Data.CurrentRoundCheckPoint = static_cast<int8_t>(Cart->CurrentCheckPoint);
     UpdateRespawnLocations();
+    SpawnStormShield();
     ForceNetUpdate();
     UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: round %d of %d on %s, the cart at checkpoint %d"), Data.CurrentRoundNumber + 1, static_cast<int32_t>(NumberOfRounds),
         *reinterpret_cast<UObject*>(SplineActor)->GetName(), static_cast<int32_t>(Data.CurrentRoundCheckPoint));
@@ -1139,6 +1141,127 @@ void AFortAthenaMutator_Uranium::EndMatch()
     {
         Teammate->ClientNotifyTeamWon(nullptr, nullptr, EDeathCause::GetUnspecified());
     }
+#endif
+}
+
+bool AFortAthenaMutator_Uranium::HasStormShield()
+{
+    return Member_StormShield.IsAvailable() && Member_StormShieldClass.IsAvailable() && Member_SafeZoneRadius.IsAvailable() && Member_RespawnRadius.IsAvailable()
+        && AFortMissionStormShield::StaticClass() && AFortMissionStormShield::HasCurrentLocalRadius() && AFortMissionStormShield::FindStaticFunction_InitializeRadiusValue()
+        && AFortMissionStormShield::FindStaticFunction_DestroyStormShield();
+}
+
+void AFortAthenaMutator_Uranium::SpawnStormShield()
+{
+#if WITH_SERVER_CODE
+    // Core's best guess at the stripped server code that filled StormShield (12.50 +0x4E0, replicated; written by nothing
+    // the build keeps). The safe-zone override (0x1A928F0) asks it in RoundActive only and otherwise answers "inside";
+    // without it the game mode's own zone decides, which Payload's rows make map-wide (Default.SafeZone.Radius 250000), so
+    // nobody is ever outside. The shield (BP_UraniumStormShield_C, an AFortMissionStormShield) counts a location inside
+    // within CurrentLocalRadius of its root in 2D (0x20A7B20), and CurrentLocalRadius is -1, everyone outside, until
+    // InitializeRadiusValue (0x20A6ED0, intact) sets it. Its radius is the mutator's SafeZoneRadius (Uranium.SafeZoneRadius,
+    // 50000 in Athena_CompositeGD_Uranium_P); where Epic centred it isn't in the build, so Core centres it on the round's
+    // route and keeps it only if the whole route, which carries both teams' respawn spots, lies inside it with
+    // RespawnRadius to spare. Anything short of that spawns nothing and leaves the map-wide zone.
+    if (!HasStormShield())
+    {
+        return;
+    }
+    // Each round's route is a new POI: the last round's shield goes first (DestroyStormShield, intact, as Knockout's).
+    if (AActor* const OldShield = StormShield)
+    {
+        StormShield = nullptr;
+        Reflection::FParams DestroyParams(AFortMissionStormShield::StaticFunction_DestroyStormShield(), true);
+        DestroyParams.Call(OldShield);
+    }
+    UWorld* const World = GetWorld();
+    UClass* const ShieldClass = StormShieldClass;
+    AFortPlayerPushableCart* const Cart = CartOf(this);
+    const float Radius = SafeZoneRadius.GetValueAtLevel(0.0f);
+    const float Margin = FMath::Max(static_cast<float>(RespawnRadius), 0.0f);
+    const float Length = Cart ? Cart->GetRouteLength() : -1.0f;
+    const TCHAR* Problem = nullptr;
+    if (!World || !ShieldClass || !ShieldClass->IsChildOf(AFortMissionStormShield::StaticClass()))
+    {
+        Problem = TEXT("StormShieldClass isn't a loaded storm shield");
+    }
+    else if (!(Radius > Margin))
+    {
+        Problem = TEXT("SafeZoneRadius isn't larger than RespawnRadius");
+    }
+    else if (!(Length > 0.0f))
+    {
+        Problem = TEXT("the round has no route");
+    }
+    if (Problem)
+    {
+        UE_LOG(LogFortUranium, Warning, TEXT("Operation: Payload: no storm shield this round (%s), the game mode's own zone stays"), Problem);
+        return;
+    }
+    // The route's points, every 1/RouteSamples of its length, and its 2D bounds' middle.
+    constexpr int32_t RouteSamples = 64;
+    TArray<FVector> Points;
+    float MinX = 0.0f, MaxX = 0.0f, MinY = 0.0f, MaxY = 0.0f, MinZ = 0.0f;
+    for (int32_t Index = 0; Index <= RouteSamples; ++Index)
+    {
+        FVector Location;
+        FRotator Unused;
+        if (!Cart->GetRouteLocationAtDistance(Length * Index / RouteSamples, Location, Unused))
+        {
+            UE_LOG(LogFortUranium, Warning, TEXT("Operation: Payload: no storm shield this round (the route can't be read), the game mode's own zone stays"));
+            return;
+        }
+        MinX = Points.Num() ? FMath::Min(MinX, Location.X) : Location.X;
+        MaxX = Points.Num() ? FMath::Max(MaxX, Location.X) : Location.X;
+        MinY = Points.Num() ? FMath::Min(MinY, Location.Y) : Location.Y;
+        MaxY = Points.Num() ? FMath::Max(MaxY, Location.Y) : Location.Y;
+        MinZ = Points.Num() ? FMath::Min(MinZ, Location.Z) : Location.Z;
+        Points.Add(Location);
+    }
+    Points.Add(RespawnLocation_PusherTeam);
+    Points.Add(RespawnLocation_DefenderTeam);
+    const FVector Centre((MinX + MaxX) * 0.5f, (MinY + MaxY) * 0.5f, MinZ);
+    float Farthest = 0.0f;
+    for (const FVector& Point : Points)
+    {
+        const float DX = Point.X - Centre.X;
+        const float DY = Point.Y - Centre.Y;
+        Farthest = FMath::Max(Farthest, FMath::Sqrt(DX * DX + DY * DY));
+    }
+    if (Farthest + Margin > Radius)
+    {
+        UE_LOG(LogFortUranium, Warning, TEXT("Operation: Payload: no storm shield this round (the route reaches %.0f from its middle, radius %.0f less %.0f), the game mode's own zone stays"),
+            Farthest, Radius, Margin);
+        return;
+    }
+    FActorSpawnParameters SpawnParameters;
+    SpawnParameters.Owner = this;
+    SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+    FTransform SpawnTransform;
+    SpawnTransform.SetLocation(Centre);
+    AFortMissionStormShield* const Shield = Cast<AFortMissionStormShield>(World->SpawnActor(ShieldClass, &SpawnTransform, SpawnParameters));
+    if (!Shield)
+    {
+        UE_LOG(LogFortUranium, Warning, TEXT("Operation: Payload: %s couldn't be spawned, the game mode's own zone stays"), *ShieldClass->GetName());
+        return;
+    }
+    Reflection::FParams RadiusParams(AFortMissionStormShield::StaticFunction_InitializeRadiusValue(), true);
+    RadiusParams.Set(L"InRadius", Radius);
+    RadiusParams.Call(Shield);
+    // InitializeRadiusValue does nothing off authority or with the shield's byte +0x28C set: a shield whose radius didn't
+    // take would hold everyone outside, so it goes.
+    const float Taken = Shield->CurrentLocalRadius;
+    if (!(Taken >= Radius - 1.0f))
+    {
+        Reflection::FParams DestroyParams(AFortMissionStormShield::StaticFunction_DestroyStormShield(), true);
+        DestroyParams.Call(Shield);
+        UE_LOG(LogFortUranium, Warning, TEXT("Operation: Payload: %s didn't take radius %.0f (%.0f), no storm shield this round"), *ShieldClass->GetName(), Radius, Taken);
+        return;
+    }
+    StormShield = reinterpret_cast<AActor*>(Shield);
+    ForceNetUpdate();
+    UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: round %d's storm shield %s at (%.0f, %.0f, %.0f), radius %.0f (the route reaches %.0f from it)"), RoundData.CurrentRoundNumber + 1,
+        *Shield->GetName(), Centre.X, Centre.Y, Centre.Z, Radius, Farthest);
 #endif
 }
 

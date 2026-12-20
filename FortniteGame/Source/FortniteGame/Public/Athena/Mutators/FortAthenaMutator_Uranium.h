@@ -119,6 +119,9 @@ public:
     DefineUProperty(UClass*, PushCartClass)
     DefineUProperty(TWeakObjectPtr<AFortPlayerPushableCart>, PushCart)
     DefineUProperty(UClass*, StormShieldClass)
+    // Replicated. The safe-zone override (12.50 0x1A928F0) asks it whether a location is inside, in RoundActive only.
+    DefineUProperty(AActor*, StormShield)
+    DefineUStructProperty(FScalableFloat, SafeZoneRadius)
     DefineUStructProperty(FScalableFloat, bPerkSelectBeforePOICamera)
     DefineUProperty(FUraniumPOIData, CurrentPOI)
     DefineUProperty(int32_t, NumberOfRounds)
@@ -228,6 +231,9 @@ private:
     static void OnGamePhaseChangedHK(AFortAthenaMutator_Uranium* This, uint8_t NewPhase);
     static void HookRoundMachine(void** VTable);
     void SpawnPushCart();
+    // Core's name: the round's storm shield (StormShieldClass), around its route.
+    void SpawnStormShield();
+    static bool HasStormShield();
     // Core's names for the round machine's steps (12.50 has no body to name them from).
     void SetupForNextRound();
     void ReleasePlayersIntoGameplay();

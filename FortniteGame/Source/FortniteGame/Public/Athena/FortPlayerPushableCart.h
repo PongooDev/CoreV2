@@ -111,6 +111,8 @@ public:
     float GetSplineDistanceAtCheckPoint(int32_t CheckPointIndex) const;
     // Core's: the route's place and heading DistanceAlongSpline along it (clamped to the route); false without a route.
     bool GetRouteLocationAtDistance(float DistanceAlongSpline, FVector& OutLocation, FRotator& OutRotation) const;
+    // Core's: the route spline's length (USplineComponent::GetSplineLength); -1 without a route.
+    float GetRouteLength() const;
 
     static void HookNatives();
 

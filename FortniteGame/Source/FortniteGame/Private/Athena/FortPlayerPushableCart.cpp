@@ -355,6 +355,20 @@ float AFortPlayerPushableCart::GetSplineDistanceAtCheckPoint(int32_t CheckPointI
     return ReturnValue ? *ReturnValue : -1.0f;
 }
 
+float AFortPlayerPushableCart::GetRouteLength() const
+{
+    UObject* const Spline = SplineComponent.Get();
+    UFunction* const Function = Spline ? SplineComponentFunction(L"/Script/Engine.SplineComponent:GetSplineLength") : nullptr;
+    if (!Function)
+    {
+        return -1.0f;
+    }
+    Reflection::FParams Params(Function);
+    Params.Call(Spline);
+    const float* const Length = Params.Get<float>(L"ReturnValue");
+    return Length ? *Length : -1.0f;
+}
+
 bool AFortPlayerPushableCart::GetRouteLocationAtDistance(float DistanceAlongSpline, FVector& OutLocation, FRotator& OutRotation) const
 {
     UObject* const Spline = SplineComponent.Get();

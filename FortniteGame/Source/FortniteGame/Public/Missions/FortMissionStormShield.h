@@ -21,6 +21,10 @@ class AFortMissionStormShield : public AActor
 public:
     DefineUProperty(UClass*, SafeAreaTemplate)
     DefineUProperty(TArray<AFortMissionStormSafeZone*>, SafeAreas)
+    // The radius the shield's inside test uses (12.50 +0x2F0, read through its safe-zone interface, 0x189B220): a 2D
+    // distance from the shield's root. -1 until InitializeRadiusValue (0x20A6ED0) sets it with ReplicatedRadius.
+    DefineUProperty(float, CurrentLocalRadius)
+    static bool HasCurrentLocalRadius() { return Member_CurrentLocalRadius.IsAvailable(); }
 
     AFortMissionStormSafeZone* SpawnSafeAreaAtLocation(const FVector& InLocation, const float InRadius);
     bool RemoveAndDestroySafeArea(AFortMissionStormSafeZone* AreaToRemove);

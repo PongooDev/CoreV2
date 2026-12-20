@@ -34,6 +34,27 @@ void UFortMovementComp_GroundSpline::SetTargetSpeeds(const FGroundSplineSpeedDat
 #endif
 }
 
+// Core's best guess at SetSpline's stripped server part. Nothing in 12.50 writes ReplicatedSplineMovement on the server, yet
+// OnRep_SplineMovement is how a client that joins later gets the spline, and the client half of
+// MulticastTeleportToDistanceOnSpline (0x20BEC30) fills it the same way: the distance, the spline and the server's world time
+// (Timestamp, which the OnRep extrapolates from).
+static void SetReplicatedSplineMovement(UFortMovementComp_GroundSpline* Component, UObject* NewTravelSpline, float NewDistanceOnSpline)
+{
+#if WITH_SERVER_CODE
+    AActor* const Owner = Component->GetOwner();
+    if (!NewTravelSpline || !Owner || static_cast<ENetRole>(Owner->Role) != ROLE_Authority || !UFortMovementComp_GroundSpline::HasReplicatedSplineMovement())
+    {
+        return;
+    }
+    UWorld* const World = Component->GetWorld();
+    AGameStateBase* const GameState = World ? World->GetGameState() : nullptr;
+    FGroundSplineMovement& Movement = Component->ReplicatedSplineMovement;
+    Movement.DistanceAlongSpline = FMath::Max(NewDistanceOnSpline, 0.f);
+    Movement.SplineComponent = NewTravelSpline;
+    Movement.Timestamp = GameState ? GameState->GetServerWorldTimeSeconds() : -1.f;
+#endif
+}
+
 void UFortMovementComp_GroundSpline::SetSpline(UObject* NewTravelSpline, float NewDistanceOnSpline)
 {
     UFunction* const Function = FindStaticFunction_SetSpline();
@@ -45,6 +66,23 @@ void UFortMovementComp_GroundSpline::SetSpline(UObject* NewTravelSpline, float N
     Params.Set(L"NewTravelSpline", NewTravelSpline);
     Params.Set(L"NewDistanceOnSpline", NewDistanceOnSpline);
     Params.Call(this);
+    SetReplicatedSplineMovement(this, NewTravelSpline, NewDistanceOnSpline);
+}
+
+void UFortMovementComp_GroundSpline::MulticastTeleportToDistanceOnSpline(UObject* NewTravelSpline, float Distance)
+{
+    UFunction* const Function = FindStaticFunction_MulticastTeleportToDistanceOnSpline();
+    if (!Function)
+    {
+        SetSpline(NewTravelSpline, Distance);
+        return;
+    }
+    Reflection::FParams Params(Function);
+    Params.Set(L"NewTravelSpline", NewTravelSpline);
+    Params.Set(L"Distance", Distance);
+    Params.Call(this);
+    // The authority half inlines SetSpline, so SetSpline's server part goes with it.
+    SetReplicatedSplineMovement(this, NewTravelSpline, Distance);
 }
 
 DEFINE_FUNCTION(UFortMovementComp_GroundSpline::execSetTargetSpeeds)

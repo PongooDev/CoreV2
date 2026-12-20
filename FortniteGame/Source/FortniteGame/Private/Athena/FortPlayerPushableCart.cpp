@@ -2,6 +2,7 @@
 #include "Athena/FortPlayerPushableCart.h"
 #include "Athena/FortCheckPointSplineActor.h"
 #include "Athena/FortPlayerStateAthena.h"
+#include "Components/SceneComponent.h"
 #include "Finder.h"
 #include "HAL/UnrealMemory.h"
 #include "Natives.h"
@@ -129,11 +130,16 @@ bool AFortPlayerPushableCart::SetSpline(AFortCheckPointSplineActor* SplineActor,
         OnCrossed.AddUniqueDynamic(this, Reached->GetFName());
     }
     const float Distance = GetDistanceAlongSplineAtSplinePoint(Spline, Indices[CurrentCheckPoint]);
-    Movement->SetSpline(Spline, Distance);
+    // Core's: the movement's SetSpline only sets the spline and distance (12.50 0x20C04A0) and its tick moves the cart only
+    // once it has speed, so the cart stayed where it was spawned. The movement's intact multicast teleports it to the
+    // checkpoint on the server and on the clients connected now; clients joining later take it from ReplicatedSplineMovement.
+    Movement->MulticastTeleportToDistanceOnSpline(Spline, Distance);
     OnSplineSet();
     ForceNetUpdate();
-    UE_LOG(LogFortPushableCart, Log, TEXT("Operation: Payload: %s on %s at checkpoint %d of %d (%.0f along it)"), *GetName(), *reinterpret_cast<UObject*>(SplineActor)->GetName(),
-        static_cast<int32_t>(CurrentCheckPoint), Indices.Num(), Distance);
+    USceneComponent* const Root = GetRootComponent();
+    const FVector Location = Root ? Root->GetComponentLocation() : FVector(0.f, 0.f, 0.f);
+    UE_LOG(LogFortPushableCart, Log, TEXT("Operation: Payload: %s on %s at checkpoint %d of %d (%.0f along it), now at (%.0f, %.0f, %.0f)"), *GetName(),
+        *reinterpret_cast<UObject*>(SplineActor)->GetName(), static_cast<int32_t>(CurrentCheckPoint), Indices.Num(), Distance, Location.X, Location.Y, Location.Z);
     return true;
 #else
     return false;

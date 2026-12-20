@@ -20,6 +20,18 @@ public:
     static bool HasSpeeds() { return StaticStruct() && Member_Speed.IsAvailable() && Member_Acceleration.IsAvailable() && Member_Timestamp.IsAvailable(); }
 };
 
+// Where the server put the mover on its spline, and the server's world time then (12.50: 0x18 at the component's +0x180).
+struct FGroundSplineMovement
+{
+    DefineUnrealStruct(FGroundSplineMovement, FortniteGame)
+    DefineUProperty(float, DistanceAlongSpline)
+    DefineUProperty(UObject*, SplineComponent)
+    DefineUProperty(float, Timestamp)
+
+public:
+    static bool HasMovement() { return StaticStruct() && Member_DistanceAlongSpline.IsAvailable() && Member_SplineComponent.IsAvailable() && Member_Timestamp.IsAvailable(); }
+};
+
 // Moves its actor along a spline on the ground: Save the World's Ride the Lightning (Mayday) escort and spotter vehicles,
 // whose Blueprints call SetTargetSpeeds, and 12.50's Operation: Payload cart (AFortPlayerPushableCart).
 class UFortMovementComp_GroundSpline : public UMovementComponent
@@ -27,16 +39,25 @@ class UFortMovementComp_GroundSpline : public UMovementComponent
     DefineUnrealClass(UFortMovementComp_GroundSpline, FortniteGame)
     DefineUFunction(SetTargetSpeeds)
     DefineUFunction(SetSpline)
+    DefineUFunction(MulticastTeleportToDistanceOnSpline)
 
 public:
     // Replicated (OnRep_TargetSpeeds); the component's tick moves towards it.
     DefineUStructProperty(FGroundSplineSpeedData, TargetSpeeds)
+    // Replicated (OnRep_SplineMovement, 12.50 0x20BF4A0): a client without a spline takes this one and teleports to the
+    // distance; one with a spline corrects towards it.
+    DefineUStructProperty(FGroundSplineMovement, ReplicatedSplineMovement)
     // (int32 SplinePointIndex, bool bWasMovingForward): the component's tick crossed one of its spline's points.
     DefineUProperty(FMulticastScriptDelegate, OnCrossedSplinePoint)
 
     void SetTargetSpeeds(const FGroundSplineSpeedData& NewTargetSpeeds);
     // The game's own (BlueprintAuthorityOnly, 12.50 exec 0x29B1BB0): travel along NewTravelSpline from NewDistanceOnSpline.
+    // Its intact part (0x20C04A0) sets the spline and distance; the stripped server part is restored after it.
     void SetSpline(UObject* NewTravelSpline, float NewDistanceOnSpline);
+    // The game's own NetMulticast (12.50 exec 0x29B1A80, _Implementation 0x20BEC30, intact): on authority SetSpline and a
+    // teleport of the updated component to Distance; on a client, ReplicatedSplineMovement and OnRep_SplineMovement.
+    void MulticastTeleportToDistanceOnSpline(UObject* NewTravelSpline, float Distance);
+    static bool HasReplicatedSplineMovement() { return FGroundSplineMovement::HasMovement() && Member_ReplicatedSplineMovement.IsAvailable(); }
 
     static void HookNatives();
 

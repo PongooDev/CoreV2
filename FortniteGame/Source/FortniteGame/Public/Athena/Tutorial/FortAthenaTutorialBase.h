@@ -70,6 +70,7 @@ public:
 
     // Stripped (the build binds them to the player's OnDamaged and the enemy's OnDied). Best guesses from what is left: nothing else
     // ends steps 1 and 3 or reads the two damages, and the build resumes the enemy at step 3 (0x14A8CC0) without ever pausing it.
+    // 21.40 has them as empty functions too (0x14946B960, 0x14946AC00).
     void HandleOnPlayerDamaged(AActor* DamagedActor, float Damage, AController* InstigatedBy);
     void HandleOnAIDummyDied(AActor* DamagedActor);
     DECLARE_FUNCTION(execHandleOnPlayerDamaged);
@@ -78,7 +79,8 @@ public:
     static void HookNatives();
 
 private:
-    void SetAIPaused(bool bPaused);
+    // 21.40's (0x14948BAA0). The build's own where it has one (11.21+), which pauses a bot enemy's tree; else the Blueprint's event (the turret's).
+    void SetAIPaused(bool bPaused, float Delay);
 
     // 21.40's private member of the class, unreflected (11.10 +0x33C, 100 in the constructor). A server plays one tutorial at a time.
     static inline float RealPlayerHealth = 100.0f;

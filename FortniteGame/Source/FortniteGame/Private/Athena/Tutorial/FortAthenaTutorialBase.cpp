@@ -147,10 +147,49 @@ bool AFortAthenaTutorialManager::IsInWorld(const UObject* WorldContextObject)
     return StaticClass() && WorldContextObject && UGameplayStatics::GetAllActorsOfClass(WorldContextObject, StaticClass()).Num() > 0;
 }
 
-void AFortAthenaTutorial_Ambush::SetAIPaused(bool bPaused)
+// The build's AFortAthenaTutorial_Ambush::SetAIPaused(bool bPaused, float Delay), intact where it was read (11.21 0x...96C5FD0, 12.40
+// 0x...4B3DE680, 12.50 0x1B623D0), whose only caller left is step 3's resume: the one function that holds both reasons it gives the
+// tree's PauseLogic and ResumeLogic and, for a Delay, binds itself to a timer. 0 on 10.40, which has neither string (no bot enemy).
+static uintptr_t BuildSetAIPaused()
 {
-    // The turret's: the Blueprint passes it on to the pawn (FortAthenaTutorial_9_Ambush_C, Tutorial_AITurretPawn_C's IsPaused). The Phoebe
-    // enemy (from 11.10, UFortRuntimeOptions' bEnableBotsInTutorial, off in the build) isn't paused here.
+    static const uintptr_t Function = []() -> uintptr_t
+    {
+        const std::vector<uintptr_t> PauseRefs = Finder::StringRefs(L"Pause behavior during ambush tutorial");
+        const std::vector<uintptr_t> ResumeRefs = Finder::StringRefs(L"Resume behavior during ambush tutorial");
+        if (PauseRefs.empty() && ResumeRefs.empty())
+        {
+            return 0;
+        }
+        const uintptr_t Start = PauseRefs.size() == 1 && ResumeRefs.size() == 1 ? Finder::FunctionStart(PauseRefs[0]) : 0;
+        const uintptr_t End = Start && Finder::FunctionStart(ResumeRefs[0]) == Start ? Finder::FunctionEnd(Start) : 0;
+        bool bBindsItself = false;
+        for (uintptr_t At = Start; End && At + 7 <= End && !bBindsItself; ++At)
+        {
+            // lea r64, [rip+X]
+            const uint8_t* const Code = reinterpret_cast<const uint8_t*>(At);
+            bBindsItself = (Code[0] == 0x48 || Code[0] == 0x4C) && Code[1] == 0x8D && (Code[2] & 0xC7) == 0x05 && At + 7 + *reinterpret_cast<const int32_t*>(Code + 3) == Start;
+        }
+        if (!bBindsItself)
+        {
+            UE_LOG(LogFort, Log, TEXT("Finder: AFortAthenaTutorial_Ambush::SetAIPaused not found (%llu and %llu string refs), the lesson's enemy is paused by the Blueprint's event only"), PauseRefs.size(), ResumeRefs.size());
+            return 0;
+        }
+        UE_LOG(LogFort, Log, TEXT("Finder: AFortAthenaTutorial_Ambush::SetAIPaused at 0x%llX"), Start - Finder::ImageBase());
+        return Start;
+    }();
+    return Function;
+}
+
+void AFortAthenaTutorial_Ambush::SetAIPaused(bool bPaused, float Delay)
+{
+    // The build's own where it has one: it stops the bot enemy's fire and pauses its tree (12.50 has no other enemy:
+    // BD_CrucibleAmbushTutorial), and passes the turret's on to the Blueprint as below (11.21, with its bot flag at +0x338 off).
+    if (const uintptr_t Function = BuildSetAIPaused())
+    {
+        reinterpret_cast<void (*)(AFortAthenaTutorial_Ambush*, bool, float)>(Function)(this, bPaused, Delay);
+        return;
+    }
+    // The turret's: the Blueprint passes it on to the pawn (FortAthenaTutorial_9_Ambush_C, Tutorial_AITurretPawn_C's IsPaused).
     UFunction* const Function = GetClass()->FindFunctionByName(FName(L"OnSetAIPaused", FNAME_Find));
     if (Function)
     {
@@ -185,7 +224,7 @@ void AFortAthenaTutorial_Ambush::HandleOnPlayerDamaged(AActor* DamagedActor, flo
     UE_LOG(LogFort, Log, TEXT("Tutorial: the ambush's enemy hit the player for %.0f, health %.0f (step %d)"), Damage, Player ? Player->GetHealth() : 0.0f, Step);
     if (Step == 1)
     {
-        SetAIPaused(true);
+        SetAIPaused(true, 0.0f);
         CompleteCurrentStep();
     }
 #endif
@@ -299,5 +338,6 @@ void AFortAthenaTutorial_Ambush::HookNatives()
     PlayerDamaged->SetNativeFunc(&execHandleOnPlayerDamaged);
     DummyDied->SetNativeFunc(&execHandleOnAIDummyDied);
     UE_LOG(LogFort, Log, TEXT("Finder: AFortAthenaTutorial_Ambush::HandleOnPlayerDamaged and HandleOnAIDummyDied are stripped, restored"));
+    BuildSetAIPaused();
 #endif
 }

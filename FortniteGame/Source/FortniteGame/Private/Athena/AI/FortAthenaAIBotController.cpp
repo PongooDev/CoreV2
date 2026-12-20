@@ -149,6 +149,8 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
     }
 
     FGuid PickaxeGuid;
+    UFortWeaponItemDefinition* FirstRangedWeapon = nullptr;
+    FGuid FirstRangedWeaponGuid;
     for (int32_t Index = 0; BotInventory && Index < ItemsToGive.Num(); ++Index)
     {
         UFortWorldItemDefinition* ItemDefinition = ItemsToGive[Index];
@@ -164,12 +166,27 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
         {
             PickaxeGuid = Entry.ItemGuid;
         }
+        else if (!FirstRangedWeapon && static_cast<uint8_t>(ItemDefinition->ItemType) == static_cast<uint8_t>(EFortItemType::GetWeaponRanged()))
+        {
+            FirstRangedWeapon = Cast<UFortWeaponItemDefinition>(static_cast<UFortItemDefinition*>(ItemDefinition));
+            FirstRangedWeaponGuid = Entry.ItemGuid;
+        }
     }
 
     // A player's pawn starts with the pickaxe in hand; the bot's too, so it isn't empty-handed until its tree first
     // picks a weapon.
     AFortPawn* BotPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Pawn)));
-    AFortWeapon* Equipped = BotPawn && PickaxeWeapon ? BotPawn->EquipWeaponDefinition(PickaxeWeapon, PickaxeGuid.IsValid() ? PickaxeGuid : FGuid::NewGuid()) : nullptr;
+    AFortWeapon* const Equipped = BotPawn && PickaxeWeapon ? BotPawn->EquipWeaponDefinition(PickaxeWeapon, PickaxeGuid.IsValid() ? PickaxeGuid : FGuid::NewGuid()) : nullptr;
+    // A bot with no pickaxe takes its first gun (#1186: 12.50's tutorial enemy, BD_CrucibleAmbushTutorial, has a rifle and
+    // its ammo). Epic's inventory initialisation ends by equipping the bot's best weapon (21.40 InitializeInventory
+    // 0x1533C7550: EquipWeapon(GetBestWeaponForTargetInfo(TargetInfo, false, false))); the grant before it is stripped from
+    // every client build, so this is the best guess. A tree without a weapon service never equips one:
+    // UFortAthenaBTTask_BotAmbushPlayer::TickTask (12.50 0x18574F0) fails while the pawn has no CurrentWeapon.
+    UFortWeaponItemDefinition* InHand = Equipped ? PickaxeWeapon : nullptr;
+    if (BotPawn && !PickaxeWeapon && FirstRangedWeapon && BotPawn->EquipWeaponDefinition(FirstRangedWeapon, FirstRangedWeaponGuid))
+    {
+        InHand = FirstRangedWeapon;
+    }
     // The body cleared SlotItems; what it gave goes back in them (the pickaxe in the first).
     UpdateSlotItems();
 
@@ -225,8 +242,8 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
     if (Logged < 3)
     {
         ++Logged;
-        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s starts with %d item(s)%s, pickaxe %s %s"), *GetName(), BotInventory ? ItemsToGive.Num() : 0, BotInventory ? L"" : L" (it has no inventory)",
-            PickaxeWeapon ? *reinterpret_cast<UObject*>(PickaxeWeapon)->GetName() : L"none", Equipped ? L"in hand" : L"not equipped");
+        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s starts with %d item(s)%s, pickaxe %s, %s in hand"), *GetName(), BotInventory ? ItemsToGive.Num() : 0, BotInventory ? L"" : L" (it has no inventory)",
+            PickaxeWeapon ? *reinterpret_cast<UObject*>(PickaxeWeapon)->GetName() : L"none", InHand ? *reinterpret_cast<UObject*>(InHand)->GetName() : L"nothing");
     }
 
     UObject* const Manager = Member_CachedBotManager.IsAvailable() ? static_cast<UObject*>(CachedBotManager) : nullptr;
@@ -253,7 +270,7 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
         {
             UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s respawned%s as %s, configured again (%d item(s), %s in hand, %d emote(s))"), *GetName(), bWarmup ? L" in the warmup" : L"",
                 BotPawn ? *BotPawn->GetName() : L"no pawn", BotInventory ? ItemsToGive.Num() : 0,
-                PickaxeWeapon && Equipped ? *reinterpret_cast<UObject*>(PickaxeWeapon)->GetName() : L"nothing",
+                InHand ? *reinterpret_cast<UObject*>(InHand)->GetName() : L"nothing",
                 FFortAthenaLoadout::HasDances() ? CosmeticLoadoutBC.Dances.Num() : -1);
         }
     }

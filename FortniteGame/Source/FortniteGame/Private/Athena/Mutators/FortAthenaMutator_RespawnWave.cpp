@@ -2,6 +2,7 @@
 #include "Athena/Mutators/FortAthenaMutator_RespawnWave.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
+#include "Containers/UnrealString.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "GameFramework/Controller.h"
@@ -26,17 +27,74 @@ static constexpr float MinRespawnTime = 1e-8f;
 // time count the same seconds in floats, so a wave launches at its own timer even when the two differ in the last bits.
 static constexpr float WaveLaunchTolerance = 0.01f;
 
-bool FFortAthenaMutator_RespawnWaveTeamData::HasUnreflectedLayout()
+// A message that outlives the call, for the install's one warning.
+static const wchar_t* Mismatch(const wchar_t* What, int32_t Expected, int32_t Found)
 {
-    // 12.50's: Team at +0, TimeStamp at +4, then ReplicatedTimeStamp (+8) and PlayerStates (+0x10), 0x20 bytes.
-    return StaticStruct() && Member_ReplicatedTimeStamp.IsAvailable() && Member_PlayerStates.IsAvailable() && Member_ReplicatedTimeStamp.GetOffsetChecked() == 8
-        && Member_PlayerStates.GetOffsetChecked() == 0x10 && StaticStruct()->GetStructureSize() == 0x20;
+    static FString Message;
+    Message = FString::Printf(TEXT("%s is 0x%X, expected 0x%X"), What, Found, Expected);
+    return *Message;
 }
 
-bool AFortAthenaMutator_RespawnWave::IsAvailable()
+const wchar_t* FFortAthenaMutator_RespawnWaveTeamData::FindLayoutMismatch()
 {
-    return StaticClass() && Member_DefaultWaveTime.IsAvailable() && Member_WaveDataArray.IsAvailable() && Member_NextWaveTimerHandle.IsAvailable()
-        && FFortAthenaMutator_RespawnWaveTeamData::HasUnreflectedLayout() && FindStaticFunction_GetWaveTime();
+    // 12.50's (params 0x7907E88..0x7907F40): Team at +0 and TimeStamp at +4, unreflected, then ReplicatedTimeStamp (+8)
+    // and PlayerStates (+0x10), 0x20 bytes.
+    if (!StaticStruct())
+    {
+        return TEXT("struct FortAthenaMutator_RespawnWaveTeamData not found");
+    }
+    if (!Member_ReplicatedTimeStamp.IsAvailable())
+    {
+        return TEXT("FortAthenaMutator_RespawnWaveTeamData.ReplicatedTimeStamp not reflected");
+    }
+    if (!Member_PlayerStates.IsAvailable())
+    {
+        return TEXT("FortAthenaMutator_RespawnWaveTeamData.PlayerStates not reflected");
+    }
+    if (Member_ReplicatedTimeStamp.GetOffsetChecked() != 8)
+    {
+        return Mismatch(TEXT("FortAthenaMutator_RespawnWaveTeamData.ReplicatedTimeStamp's offset"), 8, Member_ReplicatedTimeStamp.GetOffsetChecked());
+    }
+    if (Member_PlayerStates.GetOffsetChecked() != 0x10)
+    {
+        return Mismatch(TEXT("FortAthenaMutator_RespawnWaveTeamData.PlayerStates's offset"), 0x10, Member_PlayerStates.GetOffsetChecked());
+    }
+    if (StaticStruct()->GetStructureSize() != 0x20)
+    {
+        return Mismatch(TEXT("FortAthenaMutator_RespawnWaveTeamData's size"), 0x20, StaticStruct()->GetStructureSize());
+    }
+    return nullptr;
+}
+
+const wchar_t* AFortAthenaMutator_RespawnWave::FindMissingRequirement()
+{
+    if (!StaticClass())
+    {
+        return TEXT("class FortAthenaMutator_RespawnWave not found");
+    }
+    if (!Member_DefaultWaveTime.IsAvailable())
+    {
+        return TEXT("DefaultWaveTime not reflected");
+    }
+    if (!Member_WaveDataArray.IsAvailable())
+    {
+        return TEXT("WaveDataArray not reflected");
+    }
+    if (!FindStaticFunction_GetWaveTime())
+    {
+        return TEXT("GetWaveTime not found");
+    }
+    const int32_t HandleEnd = Member_WaveDataArray.GetOffsetChecked() + static_cast<int32_t>(sizeof(FScriptArray) + sizeof(FTimerHandle));
+    if (StaticClass()->GetStructureSize() != HandleEnd)
+    {
+        return Mismatch(TEXT("the class's size (NextWaveTimerHandle's place after WaveDataArray)"), HandleEnd, StaticClass()->GetStructureSize());
+    }
+    return FFortAthenaMutator_RespawnWaveTeamData::FindLayoutMismatch();
+}
+
+FTimerHandle& AFortAthenaMutator_RespawnWave::NextWaveTimerHandle() const
+{
+    return *reinterpret_cast<FTimerHandle*>(reinterpret_cast<uintptr_t>(this) + Member_WaveDataArray.GetOffsetChecked() + sizeof(FScriptArray));
 }
 
 float AFortAthenaMutator_RespawnWave::GetWaveTime(uint8_t Team)
@@ -177,11 +235,11 @@ void AFortAthenaMutator_RespawnWave::SetNextWaveTimer(float Now)
     }
     if (NextLaunch < 0.0f)
     {
-        World->GetTimerManager().ClearTimer(GetMember_NextWaveTimerHandle());
+        World->GetTimerManager().ClearTimer(NextWaveTimerHandle());
         return;
     }
     // Bound to the mutator, so the timer manager drops it with the mutator.
-    World->GetTimerManager().SetTimer(GetMember_NextWaveTimerHandle(), FTimerDelegate::CreateUObject(this, &AFortAthenaMutator_RespawnWave::OnWaveLaunched),
+    World->GetTimerManager().SetTimer(NextWaveTimerHandle(), FTimerDelegate::CreateUObject(this, &AFortAthenaMutator_RespawnWave::OnWaveLaunched),
         FMath::Max(NextLaunch - Now, WaveLaunchTolerance), false);
 }
 
@@ -214,9 +272,9 @@ void AFortAthenaMutator_RespawnWave::HookVTables()
     {
         return;
     }
-    if (!IsAvailable())
+    if (const wchar_t* const Missing = FindMissingRequirement())
     {
-        UE_LOG(LogFortRespawnWave, Warning, TEXT("Finder: AFortAthenaMutator_RespawnWave's members or wave layout not found, respawn waves aren't restored"));
+        UE_LOG(LogFortRespawnWave, Warning, TEXT("Finder: AFortAthenaMutator_RespawnWave can't be restored (%s), respawn waves aren't restored"), Missing);
         return;
     }
     if (!Finder::ResolveGetRespawnTimeOverrideLive())

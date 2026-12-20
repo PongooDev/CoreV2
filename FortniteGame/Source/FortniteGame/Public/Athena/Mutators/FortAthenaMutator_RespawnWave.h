@@ -24,7 +24,8 @@ struct FFortAthenaMutator_RespawnWaveTeamData
 
 public:
     // The unreflected members ahead of ReplicatedTimeStamp, where 12.50 has them (Team, then TimeStamp just before it).
-    static bool HasUnreflectedLayout();
+    // Null when they are, else what differs (expected and found), for the install's warning.
+    static const wchar_t* FindLayoutMismatch();
     uint8_t& Team() const { return *reinterpret_cast<uint8_t*>(const_cast<FFortAthenaMutator_RespawnWaveTeamData*>(this)); }
     float& TimeStamp() const { return *(&GetMember_ReplicatedTimeStamp() - 1); }
 };
@@ -43,11 +44,17 @@ class AFortAthenaMutator_RespawnWave : public AFortAthenaMutator
 public:
     DefineUStructProperty(FScalableFloat, DefaultWaveTime)
     DefineUStructArrayProperty(FFortAthenaMutator_RespawnWaveTeamData, WaveDataArray)
-    DefineUProperty(FTimerHandle, NextWaveTimerHandle)
     DefineUFunction(GetWaveTime)
     DefineUFunction(OnWaveLaunched)
 
-    static bool IsAvailable();
+    // Null when everything the restore needs is there, else what is missing (expected and found), for the install's warning.
+    static const wchar_t* FindMissingRequirement();
+
+    // 21.40's NextWaveTimerHandle (after WaveDataArray: 0x410, 0x420), which 12.50 doesn't reflect: its class
+    // (Z_Construct params 0x7908298..0x7908398) registers DefaultWaveTime 0x268, WaveTeamImbalanceTimeMultiplier 0x288,
+    // OnWaveDataChanged 0x2A8 and WaveDataArray 0x2B8 in 0x2D0 bytes, so the handle is the last 8, at WaveDataArray + 0x10.
+    // Only read where the class ends there (FindMissingRequirement).
+    FTimerHandle& NextWaveTimerHandle() const;
 
     // 21.40's (private there): AFortGameStateAthena's respawn time (12.50 0x196A3C0, which the death report, the pawn's
     // death handler and the controller's respawn timer all read) asks each mutator in turn; 2 ends the loop with

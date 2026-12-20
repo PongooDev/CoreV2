@@ -97,7 +97,7 @@ static_assert(sizeof(FUraniumRoundData) == 0x18);
 // binds the game state's FinalCountdownTick/Started/Finished, 12.50 +0x1038/+0x1048/+0x1058, broadcast by each client's
 // countdown from PlaylistEndTime): Core starts it with the round (AFortGameStateAthena::StartPlaylistTimer).
 // Not restored yet: TickUraniumEvents' game messages
-// (GameMessages_Pushers/Defenders), the perk unlocks (bPerkModeOn), bOnRoundSetUpResetPlayerAbilities, the respawn waves'
+// (GameMessages_Pushers/Defenders), bOnRoundSetUpResetPlayerAbilities, the respawn waves'
 // OnWaveLaunched (RespawnWaveMutator) and TeleportPlayerLoadComplete (Core's teleport has no client load to wait for).
 class AFortAthenaMutator_Uranium : public AFortAthenaMutator
 {
@@ -123,6 +123,8 @@ public:
     DefineUProperty(AActor*, StormShield)
     DefineUStructProperty(FScalableFloat, SafeZoneRadius)
     DefineUStructProperty(FScalableFloat, bPerkSelectBeforePOICamera)
+    // Each round unlocks a perk for every player (Mutator_Uranium_P_C: on; 12.50 +0x848 bit 1).
+    DefineBitfieldUProperty(bPerkModeOn)
     DefineUProperty(FUraniumPOIData, CurrentPOI)
     DefineUProperty(int32_t, NumberOfRounds)
     DefineUProperty(EUraniumRoundEndCondition, RoundEndCondition)
@@ -236,6 +238,9 @@ private:
     static bool HasStormShield();
     // Core's names for the round machine's steps (12.50 has no body to name them from).
     void SetupForNextRound();
+    // Core's name: with bPerkModeOn, the playlist's perk mutator unlocks a perk for every player as the round's PerkSelect
+    // phase begins.
+    void UnlockPerksForRound();
     void ReleasePlayersIntoGameplay();
     void OnRoundTimeExpired();
     void EndRound(uint8_t WinningTeam);

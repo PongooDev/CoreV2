@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Athena/Mutators/FortAthenaMutator_Uranium.h"
+#include "Athena/Mutators/FortAthenaMutator_PerkSystemMutator.h"
 #include "Athena/Mutators/FortAthenaMutator_SynchronizedTeleport.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
@@ -588,6 +589,7 @@ void AFortAthenaMutator_Uranium::HandleRoundPhase(EUraniumRoundPhase NewRoundPha
         break;
     }
     case EUraniumRoundPhase::PerkSelect:
+        UnlockPerksForRound();
         Next = bPerkSelectFirst ? EUraniumRoundPhase::ShowPOICamera : EUraniumRoundPhase::FadeBeforeReleasePlayerIntoGameplay;
         break;
     case EUraniumRoundPhase::FadeBeforeReleasePlayerIntoGameplay:
@@ -632,6 +634,28 @@ void AFortAthenaMutator_Uranium::HandleRoundPhase(EUraniumRoundPhase NewRoundPha
     }
     const float* const Durations = &GetMember_RoundPhaseDurations();
     SetRoundPhaseTimer(Next, Durations[static_cast<uint8_t>(NewRoundPhase)]);
+#endif
+}
+
+void AFortAthenaMutator_Uranium::UnlockPerksForRound()
+{
+#if WITH_SERVER_CODE
+    // Core's best guess at Epic's stripped call: 12.50 keeps the perk mutator's UnlockPerk (0x1AE12A0), which
+    // AFortAthenaMutator_Infiltration::UnlockPerk (0x1AE11D0) and AFortAthenaMutator_SpyRumble::UnlockPerk (0x1B09250, the
+    // first unlock rolling the perks) call, but nothing in Uranium does. With its select screen the players' tech selection
+    // shows (the client's UInfiltrationPerkSelectContainerWidget reads Athena.LTM.Infiltration.ShowTechSelectScreen).
+    UClass* const PerkMutatorClass = AFortAthenaMutator_PerkSystemMutator::StaticClass();
+    if (!Member_bPerkModeOn.IsAvailable() || !bPerkModeOn || !PerkMutatorClass)
+    {
+        return;
+    }
+    const bool bFirstRound = RoundData.CurrentRoundNumber <= 0;
+    int32_t Unlocked = 0;
+    for (AActor* const PerkMutator : UGameplayStatics::GetAllActorsOfClass(this, PerkMutatorClass))
+    {
+        Unlocked += static_cast<AFortAthenaMutator_PerkSystemMutator*>(reinterpret_cast<UObject*>(PerkMutator))->UnlockPerk(1, true, bFirstRound) ? 1 : 0;
+    }
+    UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: round %d unlocks a perk for every player (%d perk mutators)"), RoundData.CurrentRoundNumber + 1, Unlocked);
 #endif
 }
 

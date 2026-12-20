@@ -767,6 +767,12 @@ static bool ShouldSpawnVehicleFromItemDefinition(UClass* VehicleClass)
 #endif
 }
 
+void AFortGameModeAthena::JumpToSafeZonePhase()
+{
+    Reflection::FParams Params(FindStaticFunction_JumpToSafeZonePhase(), true);
+    Params.Call(this);
+}
+
 bool AFortGameModeAthena::ShouldSpawnVehicle(UClass* VehicleClass)
 {
 #if WITH_SERVER_CODE

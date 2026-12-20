@@ -365,6 +365,31 @@ void AFortAthenaMutator_Uranium::OnGamePhaseChanged(uint8_t NewPhase)
     const uint8_t EndGame = static_cast<uint8_t>(EAthenaGamePhase::GetEndGame());
     const bool bStartRounds = NewPhase >= SafeZones && Highest < SafeZones && NewPhase < EndGame;
     Highest = NewPhase;
+    if (NewPhase == static_cast<uint8_t>(EAthenaGamePhase::GetAircraft()))
+    {
+        // Payload has no bus (the playlist's AirCraftBehavior NoAircraft, without bSkipAircraft): StartAircraftPhase
+        // (12.50 0x193EC70) spawns no aircraft but still destroys the warmup pawns and sets this phase, and only an
+        // aircraft leaving its drop zone ends it (OnAircraftExitedDropZone 0x19257B0), so the players stayed without a
+        // pawn and the rounds never began (CoreV2 #1183). Core's best guess at Uranium's stripped half, from the build's
+        // own AFortAthenaMutator_Infiltration::OnGamePhaseChanged (0x1AD6300, intact): at Aircraft it calls the game
+        // mode's JumpToSafeZonePhase, which starts the safe zones (this function again, the rounds) and restarts every
+        // player without a pawn. Highest is already Aircraft for that nested call.
+        AFortGameModeAthena* const GameMode = Role == ROLE_Authority && AFortGameModeAthena::HasJumpToSafeZonePhase() ? AFortGameModeAthena::GetCurrent(this) : nullptr;
+        AFortGameStateAthena* const GameState = GameMode && GetWorld() ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GetWorld()->GetGameState())) : nullptr;
+        const UFortPlaylistAthena* const Playlist = GameState && AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;
+        const uint8_t NoAircraft = EAirCraftBehavior::StaticEnum() ? static_cast<uint8_t>(EAirCraftBehavior::GetNoAircraft()) : Reflection::InvalidEnumValue;
+        if (Playlist && NoAircraft != Reflection::InvalidEnumValue && Playlist->AirCraftBehavior == NoAircraft)
+        {
+            UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: %s has no aircraft, the game mode jumps to the safe zones and restarts its players"), *Playlist->PlaylistNameText());
+            GameMode->JumpToSafeZonePhase();
+            if (static_cast<uint8_t>(GameState->GamePhase) < SafeZones)
+            {
+                // StartSafeZones (0x19250D0) refused: no map info, fewer than two safe zone definitions or bSkipSafeZones.
+                UE_LOG(LogFortUranium, Warning, TEXT("Operation: Payload: the game mode didn't start the safe zones, the rounds don't begin"));
+            }
+        }
+        return;
+    }
     if (!bStartRounds)
     {
         return;

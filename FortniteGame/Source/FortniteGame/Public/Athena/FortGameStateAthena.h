@@ -36,6 +36,9 @@ class EAirCraftBehavior
 {
     DefineUnrealEnum(EAirCraftBehavior, FortniteGame)
     DefineUEnumValue(FlyTowardFirstCircleCenter)
+    // No bus: StartAircraftPhase spawns none (12.50 0x193EC70 reads the playlist's), but still takes the warmup pawns and
+    // sets the Aircraft phase.
+    DefineUEnumValue(NoAircraft)
 };
 
 class EAthenaGamePhaseStep

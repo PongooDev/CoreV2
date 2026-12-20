@@ -393,6 +393,13 @@ public:
     DefineUFunction(ShouldSpawnVehicle)
     static bool HasShouldSpawnVehicle() { return FindStaticFunction_ShouldSpawnVehicle() != nullptr; }
     bool ShouldSpawnVehicle(UClass* VehicleClass);
+    // The build's own, intact (12.50 exec 0x28AA400, body 0x1923770): from the warmup it starts the aircraft phase
+    // without an aircraft, from the aircraft phase it destroys the aircrafts; then the safe zones start
+    // (StartSafeZonesPhase 0x1925240) and every controller without a pawn is restarted (RestartPlayer). The mutators of
+    // the modes without a bus call it (AFortAthenaMutator_Infiltration::OnGamePhaseChanged 0x1AD6300, at Aircraft).
+    DefineUFunction(JumpToSafeZonePhase)
+    static bool HasJumpToSafeZonePhase() { return FindStaticFunction_JumpToSafeZonePhase() != nullptr; }
+    void JumpToSafeZonePhase();
     // The class a spawner of DefaultVehicleClass spawns in this match: the playlist's override (the vehicle swap
     // mutator's), or null for none. Intact; the spawners' Blueprint calls it.
     DefineUFunction(GetVehicleClassOverride)

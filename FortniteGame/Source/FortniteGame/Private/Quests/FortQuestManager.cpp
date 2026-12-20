@@ -233,6 +233,26 @@ namespace
         static bool HasTagContainers() { return Member_TargetTagContainer.IsAvailable(); }
     };
 
+    // A stat written into the objective itself (FFortMcpQuestObjectiveInfo::InlineObjectiveStats) instead of a row of the
+    // stat table, with the row's fields: 12.50 (CL-13137020) and 12.60 have it, 12.00 doesn't. Their layout is the tags
+    // as plain tag arrays; 21.40's (0x48) replaced them with TagConditions (FInlineObjectiveStatTagCheckEntry: Tag, Type,
+    // Require) and a compiled condition, which no build Core supports has (HasTagArrays false: such a stat matches nothing).
+    struct FFortQuestObjectiveStat
+    {
+        DefineUnrealStruct(FFortQuestObjectiveStat, FortniteGame)
+        DefineUProperty(uint8_t, Type)
+        DefineUProperty(TArray<FGameplayTag>, TargetTags)
+        DefineUProperty(TArray<FGameplayTag>, SourceTags)
+        DefineUProperty(TArray<FGameplayTag>, ContextTags)
+        DefineUProperty(FString, Condition)
+        DefineUProperty(TArray<FString>, TemplateIds)
+        static bool HasTagArrays()
+        {
+            return Member_Type.IsAvailable() && Member_TargetTags.IsAvailable() && Member_SourceTags.IsAvailable() && Member_ContextTags.IsAvailable() && Member_Condition.IsAvailable()
+                && Member_TemplateIds.IsAvailable();
+        }
+    };
+
     // One objective of a quest definition.
     struct FFortMcpQuestObjectiveInfo
     {
@@ -240,6 +260,8 @@ namespace
         DefineUProperty(FName, BackendName)
         DefineUStructProperty(FDataTableRowHandle, ObjectiveStatHandle)
         DefineUStructArrayProperty(FDataTableRowHandle, AlternativeStatHandles)
+        DefineUStructArrayProperty(FFortQuestObjectiveStat, InlineObjectiveStats)
+        static bool HasInlineObjectiveStats() { return Member_InlineObjectiveStats.IsAvailable() && FFortQuestObjectiveStat::HasTagArrays(); }
         DefineUProperty(uint8_t, ItemEvent)
         DefineUProperty(TAssetPtr<UFortItemDefinition>, ItemReference)
         // The count that completes the objective.
@@ -1108,6 +1130,74 @@ static bool RowMatches(const FFortQuestObjectiveStatTableRow* Row, uint8_t Type,
     }
     const FRowTags& Tags = RowTagsOf(Row);
     return HasAllTags(Tags.Target, TargetTags) && HasAllTags(Tags.Source, SourceTags) && HasAllTags(Tags.Context, ContextTags);
+}
+
+// The event has every tag of the stat's list (a parent of the event's tag counts, as UE's HasTag).
+static bool HasAllTags(const TArray<FGameplayTag>& Wanted, const FGameplayTagContainer& Tags)
+{
+    return !Wanted.ContainsByPredicate([&Tags](const FGameplayTag& Tag) { return !Tag.IsValid() || !Tags.HasTag(Tag); });
+}
+
+// An inline stat's TemplateIds ("AthenaGadget:Item_Name") name the items the event's target has to be; empty is any target.
+// No 12.50 or 12.60 quest has one (12.60 FModel sweep of every quest definition), so this is Core's best reading of the
+// name: the item definition whose asset name is the id's part after the type.
+static bool MatchesTemplateIds(const TArray<FString>& TemplateIds, UObject* TargetObject)
+{
+    if (TemplateIds.Num() == 0)
+    {
+        return true;
+    }
+    UFortItemDefinition* const Item = Cast<UFortItemDefinition>(TargetObject);
+    const FString ItemName = Item ? Item->GetName() : FString();
+    return Item && TemplateIds.ContainsByPredicate([&ItemName](const FString& TemplateId)
+    {
+        int32_t Colon = INDEX_NONE;
+        return TemplateId.FindChar(L':', Colon) && TemplateId.Mid(Colon + 1).Equals(ItemName, ESearchCase::IgnoreCase);
+    });
+}
+
+// An inline stat takes the event as a stat row does (RowMatches): the event's type and every tag the stat names, plus its
+// TemplateIds. Epic's own test is in the stripped SendStatEventWithTags (12.60's is Core's), so the rows' rule is kept.
+static bool InlineStatMatches(const FFortQuestObjectiveStat& Stat, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& SourceTags,
+    const FGameplayTagContainer& ContextTags)
+{
+    return static_cast<uint8_t>(Stat.Type) == Type && HasAllTags(Stat.TargetTags, TargetTags) && HasAllTags(Stat.SourceTags, SourceTags) && HasAllTags(Stat.ContextTags, ContextTags)
+        && MatchesTemplateIds(Stat.TemplateIds, TargetObject);
+}
+
+// The first of the objective's inline stats that takes the event, if the build has them. Its condition is the caller's
+// to evaluate, as the row's is.
+static const FFortQuestObjectiveStat* MatchingInlineStat(FFortMcpQuestObjectiveInfo& Objective, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags,
+    const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags)
+{
+    if (!FFortMcpQuestObjectiveInfo::HasInlineObjectiveStats())
+    {
+        return nullptr;
+    }
+    TStructArray<FFortQuestObjectiveStat>& Stats = Objective.InlineObjectiveStats;
+    for (int32_t Index = 0; Index < Stats.Num(); ++Index)
+    {
+        if (InlineStatMatches(Stats[Index], Type, TargetObject, TargetTags, SourceTags, ContextTags))
+        {
+            return &Stats[Index];
+        }
+    }
+    return nullptr;
+}
+
+// Calls Listen with the event type of each of the objective's inline stats (RegisterQuest, HasQuestsListeningTo).
+template <typename FunctorType>
+static void ForEachInlineStatType(FFortMcpQuestObjectiveInfo& Objective, FunctorType&& Listen)
+{
+    if (!FFortMcpQuestObjectiveInfo::HasInlineObjectiveStats())
+    {
+        return;
+    }
+    TStructArray<FFortQuestObjectiveStat>& Stats = Objective.InlineObjectiveStats;
+    for (int32_t Index = 0; Index < Stats.Num(); ++Index)
+    {
+        Listen(static_cast<uint8_t>(Stats[Index].Type));
+    }
 }
 
 // The objective's row or one of its alternatives takes the event (1.9.1 0x87C750).
@@ -2398,6 +2488,8 @@ static void SendStatEventToQuests(UFortQuestManager* This, const void* CustomSta
             const FName BackendName = Objective.BackendName;
             const bool bProcessed = Processed.Contains(BackendName);
             const FFortQuestObjectiveStatTableRow* Row = StatRowOf(Objective.ObjectiveStatHandle, *DefinitionName);
+            // 12.50 on: the inline stat that took the event when no row did (its condition is then the one evaluated).
+            const FFortQuestObjectiveStat* InlineStat = nullptr;
             if (!bProcessed)
             {
                 bool bMatches = false;
@@ -2413,6 +2505,13 @@ static void SendStatEventToQuests(UFortQuestManager* This, const void* CustomSta
                 else if (static_cast<uint8_t>(Objective.ItemEvent) == NoItemEvent)
                 {
                     bMatches = ObjectiveMatches(Objective, Type, TargetTags, SourceTags, ContextTags, *DefinitionName);
+                    // 12.50 on, an objective can hold its stats itself (Storm the Agency's "Land at The Agency" has no row).
+                    // One with both moves once: the inline stats are only asked when no row took the event.
+                    if (!bMatches)
+                    {
+                        InlineStat = MatchingInlineStat(Objective, Type, TargetObject, TargetTags, SourceTags, ContextTags);
+                        bMatches = InlineStat != nullptr;
+                    }
                 }
                 else if (ItemEvent != NoItemEvent && static_cast<uint8_t>(Objective.ItemEvent) == ItemEvent && TargetItem)
                 {
@@ -2431,8 +2530,8 @@ static void SendStatEventToQuests(UFortQuestManager* This, const void* CustomSta
                 // a target-less event skipped its condition. 11.00 CL-9562734's UFortQuestManager::
                 // CanProgressQuestInCurrentZone (0x1BB5170) builds the condition context (0x1B7B4B0) with no target
                 // object and evaluates the rows' conditions, as the XP events' do here.
-                const FString& Condition = Row ? static_cast<FString&>(Row->Condition) : FString();
-                if (bMatches && Row && Condition.Len() > 0)
+                const FString Condition = InlineStat ? static_cast<FString&>(InlineStat->Condition) : Row ? static_cast<FString&>(Row->Condition) : FString();
+                if (bMatches && (Row || InlineStat) && Condition.Len() > 0)
                 {
                     if (!bConditionsMade)
                     {
@@ -2592,6 +2691,8 @@ void UFortQuestManager::RegisterQuest(UFortQuestItem* Quest)
                 Listen(static_cast<uint8_t>(Row->Type));
             }
         }
+        // 12.50 on: an objective's inline stats, or the native senders' check skips their events (12.60's Land).
+        ForEachInlineStatType(Objective, Listen);
     }
 #endif
 }
@@ -3366,6 +3467,7 @@ bool UFortQuestManager::HasQuestsListeningTo(uint8_t Type) const
                         Found |= uint64_t{ 1 } << (static_cast<uint8_t>(Row->Type) & 63);
                     }
                 }
+                ForEachInlineStatType(Objectives[Index], [&Found](uint8_t StatType) { Found |= uint64_t{ 1 } << (StatType & 63); });
             }
             Types = &ListensTo.Add(Definition->GetFName(), Found);
         }

@@ -29,10 +29,10 @@ public:
     // SpecialEventModifier). Null without one or before the class exists (7.20).
     static AFortAthenaMutator_SpecialEvent* GetCurrent(UWorld* World);
 
-    // The bus PlacePlayersInAircraft (12.61 0x1B184A0) spawns at the event's end and boards everyone onto (replicated,
-    // OnRep_Aircraft has the clients place themselves). Null until then.
-    DefineUProperty(AActor*, Aircraft)
-    static bool HasAircraft() { return StaticClass() && Member_Aircraft.IsAvailable(); }
+    // The bus PlacePlayersInAircraft (12.61 0x1B184A0) spawns at the event's end and boards everyone onto (12.61 +0x380,
+    // 21.40 PDB +0x548; replicated, its OnRep_Aircraft has the clients place themselves). Null until then.
+    DefineUProperty(AActor*, EventAircraft)
+    static bool HasEventAircraft() { return StaticClass() && Member_EventAircraft.IsAvailable(); }
 
     static bool HasContainerLootRollWeight() { return StaticClass() && Member_NamedWeightForContainerLootRoll.IsAvailable() && Member_WeightForContainerLootRoll.IsAvailable(); }
 

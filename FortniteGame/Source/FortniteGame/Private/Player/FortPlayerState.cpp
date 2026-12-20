@@ -288,13 +288,21 @@ static void RemoveSpecialEventBoardingPawn(AFortPlayerStateZone* PlayerState)
 {
     AFortPlayerControllerAthena* const Controller = PlayerState ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(PlayerState->GetOwner())) : nullptr;
     APawn* const Pawn = Controller ? Controller->GetPawn() : nullptr;
-    UWorld* const World = Pawn && AFortAthenaMutator_SpecialEvent::HasAircraft() ? PlayerState->GetWorld() : nullptr;
-    AFortAthenaMutator_SpecialEvent* const SpecialEvent = AFortAthenaMutator_SpecialEvent::GetCurrent(World);
-    AActor* const EventAircraft = SpecialEvent ? static_cast<AActor*>(SpecialEvent->Aircraft) : nullptr;
-    AFortGameStateAthena* const GameState = EventAircraft ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
-    // The normal bus boards during the Aircraft phase, when StartAircraftPhase has already taken the warmup pawn.
-    if (!GameState || GameState->GamePhase <= EAthenaGamePhase::GetAircraft())
+    // The normal bus boards with no pawn: StartAircraftPhase has already taken the warmup pawn.
+    if (!Pawn)
     {
+        return;
+    }
+    UWorld* const World = PlayerState->GetWorld();
+    AFortAthenaMutator_SpecialEvent* const SpecialEvent = AFortAthenaMutator_SpecialEvent::GetCurrent(World);
+    AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    // EventAircraft is the 21.40 PDB's name for the member (+0x548; 12.61 +0x380). Only its OnRep is called OnRep_Aircraft.
+    AActor* const EventAircraft = SpecialEvent && AFortAthenaMutator_SpecialEvent::HasEventAircraft() ? static_cast<AActor*>(SpecialEvent->EventAircraft) : nullptr;
+    if (!EventAircraft || !GameState || GameState->GamePhase <= EAthenaGamePhase::GetAircraft())
+    {
+        UE_LOG(LogFortPlayerController, Log, TEXT("Special event bus: %s boards an aircraft with its pawn %s, which is left: special event mutator %s, its EventAircraft %s (member %s), game phase %d"),
+            *Controller->GetName(), *Pawn->GetName(), *NameOrNone(SpecialEvent), *NameOrNone(EventAircraft),
+            AFortAthenaMutator_SpecialEvent::HasEventAircraft() ? L"reflected" : L"not reflected", GameState ? static_cast<int32_t>(GameState->GamePhase) : -1);
         return;
     }
     UClass* const AircraftClass = UFortControllerComponent_Aircraft::StaticClass();

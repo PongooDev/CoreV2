@@ -25139,6 +25139,44 @@ int32_t Finder::StrippedAthenaAddDelayedQuickBarActionIndex(ptrdiff_t DelayedQui
     return StrippedIndex;
 }
 
+bool Finder::ResolveAddDelayedQuickBarActionLive(ptrdiff_t DelayedQuickBarActionsOffset)
+{
+    static bool bSearched = false;
+    if (bSearched || DelayedQuickBarActionsOffset <= 0)
+    {
+        return Natives::AFortPlayerController_AddDelayedQuickBarAction != nullptr;
+    }
+    bSearched = true;
+
+    // AFortPlayerController::AddItemToQuickBars(ItemDefinition, QuickBar, Slot) (7.40 CL-5046157 0x13EB9F0, the exec's
+    // implementation) finds the item through the inventory owner interface and calls the item overload of
+    // AddDelayedQuickBarAction directly (0x13EB8B0; not virtual yet in 7.40), which is the call whose target loads the
+    // queue's address (lea rcx, [rdi+1448h]) for the add. Its other call is the "could not find specified item" log.
+    const uintptr_t AddItemToQuickBars = ExecImplementation(L"/Script/FortniteGame.FortPlayerController:AddItemToQuickBars");
+    const uintptr_t AddItemToQuickBarsEnd = AddItemToQuickBars && Finder::FunctionStart(AddItemToQuickBars) == AddItemToQuickBars ? Finder::FunctionEnd(AddItemToQuickBars) : 0;
+    uintptr_t Found = 0;
+    for (uintptr_t Call = AddItemToQuickBarsEnd ? FindRawCall(AddItemToQuickBars, AddItemToQuickBarsEnd) : 0; Call && !Found; Call = FindRawCall(Call + 1, AddItemToQuickBarsEnd))
+    {
+        const uintptr_t Target = Finder::RelativeTarget(Call, 1, 5);
+        const uintptr_t TargetEnd = IsInText(Target) && Finder::FunctionStart(Target) == Target ? Finder::FunctionEnd(Target) : 0;
+        for (uintptr_t Site = Target; TargetEnd > Target && TargetEnd - Target <= 0x200 && Site + 7 <= TargetEnd && !Found; ++Site)
+        {
+            if ((Byte(Site) == 0x48 || Byte(Site) == 0x49) && IsDisp32Access(Site + 1, 0x8D, -1, DelayedQuickBarActionsOffset))
+            {
+                Found = Target;
+            }
+        }
+    }
+    if (!Found)
+    {
+        Log::Info(L"Finder: AFortPlayerController::AddItemToQuickBars has no direct call to AddDelayedQuickBarAction in this build");
+        return false;
+    }
+    Natives::AFortPlayerController_AddDelayedQuickBarAction = reinterpret_cast<decltype(Natives::AFortPlayerController_AddDelayedQuickBarAction)>(Found);
+    Log::Info(L"Finder: AFortPlayerController::AddDelayedQuickBarAction (item overload) at 0x{:X}, called by AddItemToQuickBars 0x{:X}", Found - Finder::ImageBase(), AddItemToQuickBars - Finder::ImageBase());
+    return true;
+}
+
 int32_t Finder::StrippedAthenaReadyToStartMatchIndex(int32_t ImplementationIndex, ptrdiff_t WorldIsReadyOffset, ptrdiff_t MatchStateOffset)
 {
     static bool bSearched = false;

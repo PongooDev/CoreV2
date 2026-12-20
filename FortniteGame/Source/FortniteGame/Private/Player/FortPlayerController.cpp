@@ -1178,9 +1178,18 @@ void AFortPlayerController::GiveStartingItems(const TStructArray<FItemAndCount>&
 void AFortPlayerController::TryAddToQuickBar(UFortWorldItem* Item)
 {
 #if WITH_SERVER_CODE
-    // 7.40 has no server quickbars: the client slots what its replicated inventory gains (ClientQuickBars).
+    // 7.40 has no server quickbars: the client slots what its replicated inventory gains (ClientQuickBars). Only
+    // AFortPlayerControllerAthena's (and Spectating's) HandleInventoryLocalUpdate does that by itself (0xD959F0, 0x14072F0
+    // call the client's TryAddToQuickBar 0x1438C20); Zone's, PvE's and Outpost's use AFortPlayerController's (0x1407690),
+    // which adds nothing, so there a new item reaches the quickbars only as an Add the server queued
+    // (ProcessDelayedQuickBarActions 0x141FF90: Max_None runs TryAddToQuickBar once the item has replicated). The
+    // server code that queued it is stripped; Core's queues it here, where the server's quickbars took the item (#1182).
     if (!HasQuickBars())
     {
+        if (Item && HasDelayedQuickBarActions() && !HasDelayedQuickBarActionContainer() && !Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(this)))
+        {
+            AddDelayedQuickBarAction(EFortDelayedQuickBarAction::GetAdd(), Item, EFortQuickBars::GetMax_None(), -1);
+        }
         return;
     }
     if (!QuickBars || !Item)
@@ -1218,6 +1227,16 @@ void AFortPlayerController::TryAddToQuickBar(UFortWorldItem* Item)
                 return;
             }
         }
+    }
+#endif
+}
+
+void AFortPlayerController::AddDelayedQuickBarAction(EFortDelayedQuickBarAction Action, const UFortItem* Item, EFortQuickBars QuickBar, int32_t Slot)
+{
+#if WITH_SERVER_CODE
+    if (Role == ROLE_Authority && Item && Finder::ResolveAddDelayedQuickBarActionLive(DelayedQuickBarActionsOffset()))
+    {
+        Natives::AFortPlayerController_AddDelayedQuickBarAction(this, Action, Item, QuickBar, Slot);
     }
 #endif
 }

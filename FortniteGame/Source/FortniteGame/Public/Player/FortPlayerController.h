@@ -91,6 +91,12 @@ public:
     uint32_t GetActionId() const;
 };
 
+class EFortDelayedQuickBarAction
+{
+    DefineUnrealEnum(EFortDelayedQuickBarAction, FortniteGame)
+    DefineUEnumValue(Add)
+};
+
 // 8.00 (CL-5203069) on: the fast array DelayedQuickBarActions became (Items holds the queue).
 struct FDelayedQuickBarActionContainer : public FFastArraySerializer
 {
@@ -303,6 +309,9 @@ public:
     void ReconnectOutpostInventory(AFortInventory* InOutpostInventory);
     void GiveStartingItems(const TStructArray<FItemAndCount>& Items);
     void TryAddToQuickBar(UFortWorldItem* Item);
+    // 7.40: queues a change for the client's quickbars in DelayedQuickBarActions (the game's own, 0x13EB8B0). QuickBar
+    // Max_None lets the client pick the bar and slot (its TryAddToQuickBar).
+    void AddDelayedQuickBarAction(EFortDelayedQuickBarAction Action, const UFortItem* Item, EFortQuickBars QuickBar, int32_t Slot);
     // 7.40 (CL-5046157), Save the World's quickbar layout with client-side quickbars: the client sends its layout when it
     // changes (HandleQuickBarChanged, 0x14082A0), and the server keeps it here and in the player's saved layout
     // (AFortWorldManager::UpdatePlayerQuickBarRecords). The _Implementation is stripped (slot 0x20F).

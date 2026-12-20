@@ -650,6 +650,9 @@ namespace Finder
     // AFortPlayerControllerAthena overrides both overloads with the empty function (9.20 to 9.30), else -1; the item
     // overload is the next slot. DelayedQuickBarActionsOffset: AFortPlayerController's DelayedQuickBarActions.
     int32_t StrippedAthenaAddDelayedQuickBarActionIndex(ptrdiff_t DelayedQuickBarActionsOffset);
+    // Natives::AFortPlayerController_AddDelayedQuickBarAction, once (game thread; logged): the item overload, from the
+    // direct call in AFortPlayerController::AddItemToQuickBars (7.40). False where that call is virtual or missing.
+    bool ResolveAddDelayedQuickBarActionLive(ptrdiff_t DelayedQuickBarActionsOffset);
     // The slot of AFortGameModeAthena::ReadyToStartMatch_Implementation when 11.00's remnant holds it (it tests
     // bWorldIsReady and MatchState, counts the ready players and returns false), else -1. Resolves the count, the game
     // state's AreAllAdditionalPlaylistLevelsVisible and the AdditonalPlaylistLevels offset (Natives); -1 when any is missing.

@@ -47,6 +47,7 @@ class AFortGameMode;
 class AFortInventory;
 class AFortWeapon;
 class UFortWorldItem;
+class UFortItem;
 class UFortWorldItemDefinition;
 struct FGuid;
 struct FFortCreatePickupData;
@@ -696,6 +697,9 @@ namespace Natives
     inline void (*AFortInventory_InitializeExistingItem)(AFortInventory* This, UFortWorldItem* Item) = nullptr;
     // 1.11+: the native bool InitializeExistingItem checks before it adds an item it doesn't have (-1 before 1.11).
     inline ptrdiff_t AFortInventory_bAllowMcpItemCreation = -1;
+    // 7.40: AFortPlayerController::AddDelayedQuickBarAction(EFortDelayedQuickBarAction, const UFortItem*, EFortQuickBars,
+    // int32), where AddItemToQuickBars calls it directly (Finder::ResolveAddDelayedQuickBarActionLive).
+    inline void (*AFortPlayerController_AddDelayedQuickBarAction)(AFortPlayerController* This, uint8_t Action, const UFortItem* Item, uint8_t QuickBar, int32_t Slot) = nullptr;
     inline int32_t (*AFortInventory_GetOverflowAmount)(AFortInventory* This, const FFortItemEntry& ItemEntry) = nullptr;
     inline int32_t (*AFortInventory_GetMaxStackSize)(AFortInventory* This, const UFortItemDefinition* ItemDefinition) = nullptr;
     inline bool (*AFortInventory_CanStackWith)(AFortInventory* This, UFortWorldItem* Item, const FFortItemEntry& ItemEntry, float MaxDurability) = nullptr;

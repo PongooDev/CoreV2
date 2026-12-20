@@ -777,6 +777,8 @@ static void InstallHooks()
             AFortPlayerControllerAthena::HookCallSites();
             AFortPlayerControllerAthena::HookVTables();
             UFortControllerComponent_Aircraft::HookVTables();
+            // A special event's bus (12.61's Device): the boarding player's pawn goes.
+            AFortPlayerStateZone::HookVTables();
             // 12.40's long-use notifies (the Spy Games' intel drop's searching sound for the other players).
             UFortControllerComponent_Interaction::HookVTables();
             AFortPlayerPawnAthena::HookNatives();

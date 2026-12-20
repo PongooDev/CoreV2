@@ -251,7 +251,18 @@ public:
     DefineUFunction(MulticastTriggerOnGadgetTrackedAttributeDestroyedFX)
     void MulticastTriggerOnGadgetTrackedAttributeDestroyedFX(const UFortGadgetItemDefinition* GadgetItemDefinition);
 
+    // Server RPC (12.61 and 21.40 on AFortPlayerStateZone, 10.40 on AFortPlayerStateAthena). The aircraft component's
+    // EnterAircraft (12.61 0x1CBFC70) calls it with true for each boarding player: on the server (where it runs at
+    // once) and again from the client's own EnterAircraft. Its _Implementation is a stub in the client exe (10.40's slot
+    // 259, 21.40's PDB); HookVTables restores it where the build's slot is one.
+    DefineUFunction(ServerSetInAircraft)
+    void ServerSetInAircraft_Implementation(bool bNewInAircraft);
+    static void HookVTables();
+
     void AddAccumulatedItem(UFortItemDefinition* ItemDefinition, int32_t Delta);
     void ModifyStat(EFortReplicatedStat StatType, int32_t StatDelta, int32_t ScoreDelta, const FVector& Location);
     void OnRep_AccumulatedItems();
+
+private:
+    static void ServerSetInAircraft_ImplementationHK(AFortPlayerStateZone* This, bool bNewInAircraft);
 };

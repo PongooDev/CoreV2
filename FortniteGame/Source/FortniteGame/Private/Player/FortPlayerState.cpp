@@ -6,23 +6,28 @@
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/Mutators/FortAthenaMutator_GG.h"
+#include "Athena/Mutators/FortAthenaMutator_SpecialEvent.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
 #include "Heroes/FortHero.h"
 #include "Finder.h"
+#include "GameFramework/Pawn.h"
 #include "FortAssetManager.h"
 #include "FortGameData.h"
 #include "Cosmetics/GameDataCosmetics.h"
+#include "Configuration.h"
 #include "Hooks.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
+#include "Player/FortControllerComponent_Aircraft.h"
 #include "Player/FortPlayerController.h"
 #include "ReflectionParams.h"
 #include "StatManager.h"
 #include "Templates/Casts.h"
 #include "TimerManager.h"
+#include "UObject/UObjectIterator.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerController, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerController)
@@ -261,6 +266,105 @@ void AFortPlayerStateZone::MulticastTriggerOnGadgetTrackedAttributeDestroyedFX(c
     {
         Params.Call(this);
     }
+}
+
+#if WITH_SERVER_CODE
+static FString NameOrNone(const UObject* Object)
+{
+    return Object ? Object->GetName() : FString(TEXT("None"));
+}
+
+// Called when a player boards a special event's bus with the pawn they had during the show. Removes the pawn the way
+// AFortGameModeAthena::StartAircraftPhase removes a boarding player's warmup pawn: destroys it, then UnPossess.
+// 12.61's Device (Playlist_Fritter_40) ends with AFortAthenaMutator_SpecialEvent::PlacePlayersInAircraft
+// (0x1B184A0; 21.40 0x145f692d0). It boards everyone onto its own bus during SafeZones and doesn't touch the pawns.
+// The controller kept its living pawn for the whole ride. Its client showed and drove that pawn through the aircraft's
+// camera mode (AthenaAircraft_CameraMode_C, about 20 m out) until the jump: Core's Net line had the server's view target
+// on the bus and the client's camera 22-24 m from its own pawn (owner's runs, Server_log_18656 and 19884).
+// Epic's normal bus never has a pawn aboard, and the jump's ServerRestartPlayer gives the player a new one.
+// Best guess: no Epic code found for this. Epic's server likely removes the pawn in server-only code that the client
+// exe left out.
+static void RemoveSpecialEventBoardingPawn(AFortPlayerStateZone* PlayerState)
+{
+    AFortPlayerControllerAthena* const Controller = PlayerState ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(PlayerState->GetOwner())) : nullptr;
+    APawn* const Pawn = Controller ? Controller->GetPawn() : nullptr;
+    UWorld* const World = Pawn && AFortAthenaMutator_SpecialEvent::HasAircraft() ? PlayerState->GetWorld() : nullptr;
+    AFortAthenaMutator_SpecialEvent* const SpecialEvent = AFortAthenaMutator_SpecialEvent::GetCurrent(World);
+    AActor* const EventAircraft = SpecialEvent ? static_cast<AActor*>(SpecialEvent->Aircraft) : nullptr;
+    AFortGameStateAthena* const GameState = EventAircraft ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    // The normal bus boards during the Aircraft phase, when StartAircraftPhase has already taken the warmup pawn.
+    if (!GameState || GameState->GamePhase <= EAthenaGamePhase::GetAircraft())
+    {
+        return;
+    }
+    UClass* const AircraftClass = UFortControllerComponent_Aircraft::StaticClass();
+    const TArray<UActorComponent*> Components = AircraftClass ? Controller->GetComponentsByClass(AircraftClass) : TArray<UActorComponent*>();
+    const UFortControllerComponent_Aircraft* const Component = Components.Num() > 0 ? reinterpret_cast<const UFortControllerComponent_Aircraft*>(Components[0]) : nullptr;
+    const AActor* const ViewTarget = Natives::AController_GetViewTargetIndex >= 0 ? Controller->GetViewTarget() : nullptr;
+    UE_LOG(LogFortPlayerController, Log, TEXT("Special event bus: %s boards %s with its pawn %s (view target %s, in aircraft %s): the pawn is destroyed, as the normal bus's StartAircraftPhase destroys a warmup pawn"),
+        *Controller->GetName(), *EventAircraft->GetName(), *Pawn->GetName(), *NameOrNone(ViewTarget), Component ? (Component->IsInAircraft() ? L"yes" : L"no") : L"no component");
+    Pawn->K2_DestroyActor();
+    if (Controller->GetPawn())
+    {
+        Controller->UnPossess();
+    }
+}
+#endif
+
+void AFortPlayerStateZone::ServerSetInAircraft_Implementation(bool bNewInAircraft)
+{
+#if WITH_SERVER_CODE
+    // On the server, EnterAircraft and ExitAircraft set the player state's bit themselves, just before they call this
+    // (12.61 0x2418CC0), so Core sets nothing here.
+    if (bNewInAircraft)
+    {
+        RemoveSpecialEventBoardingPawn(this);
+    }
+#endif
+}
+
+void AFortPlayerStateZone::ServerSetInAircraft_ImplementationHK(AFortPlayerStateZone* This, bool bNewInAircraft)
+{
+    This->ServerSetInAircraft_Implementation(bNewInAircraft);
+}
+
+void AFortPlayerStateZone::HookVTables()
+{
+#if WITH_SERVER_CODE
+    // 10.40 declares the RPC on AFortPlayerStateAthena; 12.61 moved it to AFortPlayerStateZone. The slot is read from the
+    // exec (12.61 0x2A84C90: the _Validate at +0x7F0, the _Implementation at +0x7F8). 10.40's slot (259) holds the shared
+    // empty function, as 21.40's client body is a stub; each build's slot is checked here before it is swapped.
+    UClass* const AthenaClass = Configuration::Get().IsBattleRoyale() ? AFortPlayerStateAthena::StaticClass() : nullptr;
+    UFunction* Function = AthenaClass ? FindStaticFunction_ServerSetInAircraft() : nullptr;
+    if (AthenaClass && !Function)
+    {
+        Function = AthenaClass->FindFunctionByName(FName(TEXT("ServerSetInAircraft"), FNAME_Find));
+    }
+    UObject* const AthenaDefault = Function ? AthenaClass->GetDefaultObject(false) : nullptr;
+    const int32_t Index = AthenaDefault ? Finder::ImplementationIndex(Function) : -1;
+    void* const Stripped = Index >= 0 ? (*reinterpret_cast<void***>(AthenaDefault))[Index] : nullptr;
+    if (!Stripped)
+    {
+        return;
+    }
+    if (!Finder::IsStubFunction(reinterpret_cast<uintptr_t>(Stripped)))
+    {
+        UE_LOG(LogFortPlayerController, Log, TEXT("Finder: AFortPlayerStateZone::ServerSetInAircraft_Implementation (slot 0x%X) has the build's own body"), Index);
+        return;
+    }
+    int32_t Restored = 0;
+    for (TObjectIterator<UClass> It; It; ++It)
+    {
+        UClass* const Class = *It;
+        UObject* const ClassDefault = Class->IsChildOf(AthenaClass) ? Class->GetDefaultObject(false) : nullptr;
+        void** const VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+        if (VTable && VTable[Index] == Stripped)
+        {
+            Restored += Hooks::SwapVTable(L"AFortPlayerStateZone::ServerSetInAircraft_Implementation", VTable, Index, reinterpret_cast<void*>(&ServerSetInAircraft_ImplementationHK)) ? 1 : 0;
+        }
+    }
+    UE_LOG(LogFortPlayerController, Log, TEXT("Finder: AFortPlayerStateZone::ServerSetInAircraft_Implementation (slot 0x%X) is stripped, restored in %d classes"), Index, Restored);
+#endif
 }
 
 int32_t AFortPlayerState::GetStat(EFortReplicatedStat StatType, bool bCampaign)

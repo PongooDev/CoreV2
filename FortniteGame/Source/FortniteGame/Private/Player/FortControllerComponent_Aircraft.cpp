@@ -4,6 +4,7 @@
 #include "Athena/AI/FortAthenaBTService_ManageWeapon.h"
 #include "Configuration.h"
 #include "Finder.h"
+#include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "Hooks.h"
 #include "Log.h"
@@ -55,7 +56,14 @@ void UFortControllerComponent_Aircraft::ServerAttemptAircraftJump_Implementation
     {
         *Jumped = 1;
     }
-    if (IsInAircraft())
+    const bool bInAircraft = IsInAircraft();
+    {
+        const AActor* const ViewTarget = Natives::AController_GetViewTargetIndex >= 0 ? Controller->GetViewTarget() : nullptr;
+        const APawn* const OldPawn = Controller->GetPawn();
+        UE_LOG(LogFortPlayerController, Log, TEXT("Aircraft: %s jumps (in aircraft %s, pawn %s, view target %s)"), *Controller->GetName(), bInAircraft ? L"yes" : L"no",
+            OldPawn ? *OldPawn->GetName() : L"None", ViewTarget ? *ViewTarget->GetName() : L"None");
+    }
+    if (bInAircraft)
     {
         if (Natives::AFortPlayerController_AircraftJumpRotationOffset > 0)
         {

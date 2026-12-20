@@ -489,6 +489,12 @@ int32_t AFortPlayerControllerZone::ApplyInventoryGadgetData()
     // FortGliderPackSet stays on that ability system and the item stays in the set of applied items, so nothing applies
     // it again. An applied item whose gadget has an ability set that isn't in the map gets RemoveGadgetData and then
     // ApplyGadgetData, the same pair a drop and pick-up runs; the charges come back from the entry's GenericAttributeValues.
+    // A kept gadget without tracked attributes loses its ability set the same way (#1192, 8.51 Endgame: the hero packs
+    // AGID_AshtonPack_Indigo/Turbo/Chicago/Hippo kept their weapon but lost hover, the jump attack, the block and the
+    // grapple until a drop and pick-up). It is never in the set of applied items, which only ApplyGadgetItemAttributeSet
+    // fills for tracked attributes, so the map alone says whether its ability set is still applied. 🟡 Epic's server
+    // re-applied kept gadgets somewhere the build strips (ApplyGadgetItemAbilitySet's only caller is ApplyGadgetData,
+    // whose is OnItemInstanceAdded); best guess, the new pawn's possession, where Core runs this.
     const ptrdiff_t ItemInstanceIdsOffset = Natives::AFortPlayerControllerZone_GadgetTrackedAttributeItemInstanceIds;
     AFortPawn* const Pawn = MyFortPawn;
     AFortInventory* Inventory = Role == ROLE_Authority && Pawn ? static_cast<AFortInventory*>(WorldInventory) : nullptr;
@@ -531,17 +537,16 @@ int32_t AFortPlayerControllerZone::ApplyInventoryGadgetData()
         UFortWorldItem* Item = Instances[Index];
         FFortItemEntry* Entry = Item ? &static_cast<FFortItemEntry&>(Item->ItemEntry) : nullptr;
         UFortGadgetItemDefinition* Gadget = Entry ? Cast<UFortGadgetItemDefinition>(static_cast<UFortItemDefinition*>(Entry->ItemDefinition)) : nullptr;
-        if (!Gadget || Gadget->TrackedAttributes.Num() <= 0)
+        if (!Gadget)
         {
             continue;
         }
-        if (!IsApplied(static_cast<FGuid>(Entry->ItemGuid)))
+        if (Gadget->TrackedAttributes.Num() > 0 && !IsApplied(static_cast<FGuid>(Entry->ItemGuid)))
         {
             Pending.Add({ Item, false });
             continue;
         }
-        const TAssetPtr<UFortAbilitySet>& AbilitySet = Gadget->AbilitySet;
-        if (bCanReapply && AbilitySet.ToStringReference().IsValid() && !HasItemInAppliedInGameModifierAbilitySetHandles(static_cast<FGuid>(Entry->ItemGuid)))
+        if (bCanReapply && Gadget->AbilitySet.ToStringReference().IsValid() && !HasItemInAppliedInGameModifierAbilitySetHandles(static_cast<FGuid>(Entry->ItemGuid)))
         {
             Pending.Add({ Item, true });
         }
@@ -557,7 +562,7 @@ int32_t AFortPlayerControllerZone::ApplyInventoryGadgetData()
         Natives::UFortGadgetItemDefinition_ApplyGadgetData(Gadget, InventoryOwner, Item, false);
         ++Applied;
         UE_LOG(LogFortPlayerController, Log, TEXT("Gadget: %s's %s %s; its gadget data goes on %s now"), *GetName(), *Gadget->GetName(),
-            Pending[Index].bAppliedToOldPawn ? L"was applied to the pawn before" : L"was given without a pawn", *reinterpret_cast<UObject*>(Pawn)->GetName());
+            Pending[Index].bAppliedToOldPawn ? L"has lost its applied ability set" : L"was given without a pawn", *reinterpret_cast<UObject*>(Pawn)->GetName());
     }
 #endif
     return Applied;

@@ -2926,7 +2926,7 @@ void UFortCheatManager::SpawnBot(const FString& Arguments)
         {
             BotData->PawnClass = Item->PlayerBotPawn;
             BotData->bOverrideSkillLevel = true;
-            BotData->SkillLevel = Item->Skill;
+            BotData->SkillLevel = Item->GetSkill();
             BotData->bOverrideSkillSets = true;
             if (UFortAthenaAIBotCustomizationData::HasSkillSetOverrideClasses())
             {

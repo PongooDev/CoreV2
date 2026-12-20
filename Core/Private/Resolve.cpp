@@ -16601,14 +16601,39 @@ uint8_t* Finder::BotMutatorCreateServerBotManagerCall(int32_t ServerBotManagerCl
 
 // 11.20 (CL-10297577 0x151CD90): the item's PostActorSpawn is only movss xmm2, [rcx+Skill]; jmp to the body it shares with
 // UBotELOSpawningInfo's (0x151CBF0, which starts with test rdx, rdx). Returns that body, 0 for any other function.
+// 12.60 (CL-13315662 0x1B0A600), where Skill is an FScalableFloat: mov rbx, rdx; mov rdi, rcx; add rcx, Skill; xor edx,
+// edx; call FScalableFloat::GetValueAtLevel; movaps xmm2, xmm0; ...; jmp the shared body (0x1B0A3C0).
+// A negative SkillOffset takes any.
 static uintptr_t PlayerBotPostActorSpawnBody(uintptr_t Function, int32_t SkillOffset)
 {
-    if (!Finder::BodyIs(Function, { 0xF3, 0x0F, 0x10, 0x91 }) || *reinterpret_cast<const int32_t*>(Function + 4) != SkillOffset || Byte(Function + 8) != 0xE9)
+    const auto IsBody = [](uintptr_t Body) { return IsInText(Body) && Finder::BodyIs(Body, { 0x48, 0x85, 0xD2 }); };
+    if (Finder::BodyIs(Function, { 0xF3, 0x0F, 0x10, 0x91 }) && (SkillOffset < 0 || *reinterpret_cast<const int32_t*>(Function + 4) == SkillOffset) && Byte(Function + 8) == 0xE9)
     {
-        return 0;
+        const uintptr_t Body = Finder::RelativeTarget(Function + 8, 1, 5);
+        return IsBody(Body) ? Body : 0;
     }
-    const uintptr_t Body = Finder::RelativeTarget(Function + 8, 1, 5);
-    return IsInText(Body) && Finder::BodyIs(Body, { 0x48, 0x85, 0xD2 }) ? Body : 0;
+    uintptr_t SkillAt = 0;
+    for (uintptr_t At = Function; IsInText(At) && At < Function + 0x20 && !SkillAt; ++At)
+    {
+        if (Byte(At) == 0x48 && Byte(At + 1) == 0x81 && Byte(At + 2) == 0xC1 && (SkillOffset < 0 || *reinterpret_cast<const int32_t*>(At + 3) == SkillOffset)
+            && Byte(At + 7) == 0x33 && Byte(At + 8) == 0xD2 && Byte(At + 9) == 0xE8 && Byte(At + 14) == 0x0F && Byte(At + 15) == 0x28 && Byte(At + 16) == 0xD0)
+        {
+            SkillAt = At + 17;
+        }
+    }
+    for (uintptr_t At = SkillAt; SkillAt && At < SkillAt + 0x20; ++At)
+    {
+        if (Byte(At) == 0xC3)
+        {
+            return 0;
+        }
+        if (Byte(At) == 0xE9)
+        {
+            const uintptr_t Body = Finder::RelativeTarget(At, 1, 5);
+            return IsBody(Body) ? Body : 0;
+        }
+    }
+    return 0;
 }
 
 int32_t Finder::PlayerBotPostActorSpawnIndex(int32_t SkillOffset, int32_t StartupInventoryOffset)
@@ -16653,9 +16678,9 @@ uint8_t* Finder::BotControllerSetStartupInventoryCall(uintptr_t PostActorSpawn, 
     // PostActorSpawn calls the bot manager's configure step (11.00 CL-9562734 0x13C6EC0), which calls
     // AFortAthenaAIBotController::SetStartupInventory (0x109D700, call 0x13C7036): push rdi; sub rsp, 30h; mov rdi, rcx;
     // test rdx, rdx; jz +7; mov [rcx+498h], rdx (StartupInventory).
-    if (PostActorSpawn && Finder::BodyIs(PostActorSpawn, { 0xF3, 0x0F, 0x10, 0x91 }))
+    if (const uintptr_t Body = PostActorSpawn ? PlayerBotPostActorSpawnBody(PostActorSpawn, -1) : 0)
     {
-        PostActorSpawn = PlayerBotPostActorSpawnBody(PostActorSpawn, *reinterpret_cast<const int32_t*>(PostActorSpawn + 4));
+        PostActorSpawn = Body;
     }
     uintptr_t Found = 0;
     int32_t Matches = 0;

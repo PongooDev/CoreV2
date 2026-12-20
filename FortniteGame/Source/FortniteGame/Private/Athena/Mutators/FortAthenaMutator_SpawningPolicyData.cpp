@@ -165,7 +165,7 @@ int32_t UFortAthenaMutator_PlayerBotSpawningPolicyData::GetEmotesMaxCount() cons
         if (SkillSet && MaxCountProperty && SkillSet->IsA(EmoteSkillSetClass))
         {
             const FScalableFloat* MaxCount = MaxCountProperty->ContainerPtrToValuePtr<FScalableFloat>(SkillSet);
-            return FMath::Max(static_cast<int32_t>(MaxCount->GetValueAtLevel(Member_Skill.IsAvailable() ? Skill : 0.0f)), 0);
+            return FMath::Max(static_cast<int32_t>(MaxCount->GetValueAtLevel(HasSkill() ? GetSkill() : 0.0f)), 0);
         }
     }
     return -1;
@@ -415,7 +415,7 @@ void UFortAthenaMutator_PlayerBotSpawningPolicyData::HookVTables()
     }
     UObject* Default = StaticClass()->GetDefaultObject(false);
     void** VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
-    const int32_t Index = VTable ? Finder::PlayerBotPostActorSpawnIndex(Member_Skill.GetOffsetChecked(), Member_StartupInventory.GetOffsetChecked()) : -1;
+    const int32_t Index = VTable ? Finder::PlayerBotPostActorSpawnIndex(SkillOffset(), Member_StartupInventory.GetOffsetChecked()) : -1;
     if (Index < 0)
     {
         return;

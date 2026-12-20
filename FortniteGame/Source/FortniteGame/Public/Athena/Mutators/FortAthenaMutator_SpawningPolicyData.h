@@ -33,6 +33,18 @@ public:
     DefineUProperty(UClass*, PlayerBotPawn)
     // 11.00+: what the item's bots are configured with (its spawned-actor override, CL-9562734 0x14571E0).
     DefineOptionalUProperty(float, Skill)
+private:
+    // 12.60 (CL-13315662) on, Skill is an FScalableFloat at the same place (+0xB8): the item's PostActorSpawn (0x1B0A600)
+    // hands its GetValueAtLevel(0) to the body it shares with UBotELOSpawningInfo's (0x1B0A3C0).
+    static inline Reflection::FMemberInfo Member_SkillScalable{ &StaticReflectionOwner, TEXT("Skill"), 0, Reflection::EMemberKind::Struct, &FScalableFloat::StaticReflectionOwner };
+public:
+    static bool HasSkill() { return Member_Skill.IsAvailable() || Member_SkillScalable.IsAvailable(); }
+    static int32_t SkillOffset() { return Member_Skill.IsAvailable() ? Member_Skill.GetOffsetChecked() : Member_SkillScalable.GetOffsetChecked(); }
+    // Core's: the skill PostActorSpawn configures the bot with, the float or the scalable float at level 0 as 12.60 reads it.
+    float GetSkill() const
+    {
+        return Member_SkillScalable.IsAvailable() ? Reflection::AccessMember<FScalableFloat>(this, Member_SkillScalable).GetValueAtLevel(0.0f) : Skill;
+    }
     DefineOptionalUProperty(TArray<UObject*>, SkillSets)
     // 11.30 (CL-10708866) on: skill set classes instead of instances (TArray<TSubclassOf<UFortAthenaAIBotSkillSet>>).
     DefineOptionalUProperty(TArray<UClass*>, SkillSetOverrideClasses)
@@ -50,7 +62,7 @@ public:
     static bool IsAvailable() { return UFortAthenaMutator_SpawningPolicyData::IsAvailable() && StaticClass() && Member_PlayerBotPawn.IsAvailable(); }
     static bool HasCosmeticCustomization()
     {
-        return IsAvailable() && Member_Skill.IsAvailable() && Member_StartupInventory.IsAvailable() && Member_CosmeticCustomizationData.IsAvailable()
+        return IsAvailable() && HasSkill() && Member_StartupInventory.IsAvailable() && Member_CosmeticCustomizationData.IsAvailable()
             && Member_DefaultCosmeticLibraryWeight.IsAvailable();
     }
 

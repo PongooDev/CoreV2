@@ -7,6 +7,7 @@
 #include "Configuration.h"
 #include "Engine/World.h"
 #include "Finder.h"
+#include "FortRuntimeOptions.h"
 #include "GameFramework/GameStateBase.h"
 #include "Hooks.h"
 #include "Items/FortItem.h"
@@ -26,6 +27,8 @@ DEFINE_LOG_CATEGORY_STATIC(LogAthenaMarker, Log, All);
 static void AddBotMarker(UAthenaMarkerComponent* MarkerComponent, AFortAthenaAIBotController* Bot, const FFortClientMarkerRequest& MarkerRequest);
 static void AddReplicatedMarker(UAthenaMarkerComponent* MarkerComponent, const FFortClientMarkerRequest& MarkerRequest, AFortPlayerState* MarkerOwner);
 static void RemoveReplicatedMarker(UAthenaMarkerComponent* MarkerComponent, FMarkerID MarkerID);
+static int32_t GetMaxMarkers(uint8_t MarkerType);
+static void RemoveMarkersOverMax(FFortWorldMarkerContainer& Container, uint8_t MarkerType, const AFortPlayerState* MarkerOwner);
 static void SetBotLocationMarker(UAthenaMarkerComponent* MarkerComponent, const FFortClientMarkerRequest& MarkerRequest);
 static void TellSquadBots(AFortPlayerState* MarkerOwner, const FFortClientMarkerRequest& MarkerRequest);
 static void SendMarkerStatEvent(AFortPlayerControllerAthena* Controller, const FFortClientMarkerRequest& MarkerRequest);
@@ -119,6 +122,84 @@ static void AddReplicatedMarker(UAthenaMarkerComponent* MarkerComponent, const F
     FFortWorldMarkerData& MarkerData = Container.AddOrGetMarker(MarkerID);
     FillMarkerData(MarkerData, MarkerRequest, MarkerOwner);
     Container.MarkItemDirty(MarkerData);
+    RemoveMarkersOverMax(Container, MarkerRequest.MarkerType, MarkerOwner);
+}
+
+// How many markers of a type one player has at once, as UAthenaMarkerComponent::CreateMarkerInstance counts them (12.50
+// CL-13137020 0x1A46580; 21.40 0x149223020): UFortRuntimeOptions' PlayerMarkerConfig for Enemy, Item, Elimination,
+// SpecialLocal and SpecialServer, one for any other type (Location).
+static int32_t GetMaxMarkers(uint8_t MarkerType)
+{
+    const UFortRuntimeOptions* const Options = UFortRuntimeOptions::HasPlayerMarkerConfig() ? UFortRuntimeOptions::Get() : nullptr;
+    if (!Options || MarkerType == Reflection::InvalidEnumValue)
+    {
+        return 1;
+    }
+    Reflection::FEnumInfo& Types = EFortWorldMarkerType::StaticEnumInfo();
+    static const uint8_t Enemy = Types.FindValue(L"Enemy");
+    static const uint8_t Item = Types.FindValue(L"Item");
+    static const uint8_t Elimination = Types.FindValue(L"Elimination");
+    static const uint8_t SpecialLocal = Types.FindValue(L"SpecialLocal");
+    static const uint8_t SpecialServer = Types.FindValue(L"SpecialServer");
+    const FPlayerMarkerConfig& Config = Options->PlayerMarkerConfig;
+    if (MarkerType == Enemy)
+    {
+        return Config.MaxEnemyMarkers;
+    }
+    if (MarkerType == Item)
+    {
+        return Config.MaxItemMarkers;
+    }
+    if (MarkerType == Elimination)
+    {
+        return Config.MaxEliminationMarkers;
+    }
+    if (MarkerType == SpecialLocal)
+    {
+        return Config.MaxSpecialLocalMarkers;
+    }
+    if (MarkerType == SpecialServer)
+    {
+        return Config.MaxSpecialServerMarkers;
+    }
+    return 1;
+}
+
+// A new marker takes the owner's older ones of its type out of the stream, down to the type's count (#1184). The client
+// does this where it makes a marker's object (CreateMarkerInstance's loop, newest first, same type and Owner: the ones
+// past the count get UFortWorldMarker::NotifyRemove, 12.50 0x1A56F30), and never asks the server to remove them
+// (ServerRemoveMapMarker's only senders are the player's own removals, 0x1A5C190). Its handler,
+// UAthenaMarkerComponent::LocalRemoveMapMarker(UFortWorldMarker*) (0x1A56830; 21.40 0x14923D1E0), takes the entry out
+// only while it is the client's own (ReplicationID -1), so an entry the server sent stays in the client's stream, on its
+// map, until the server takes it out: the squadmates' always, the owner's own when the server's copy arrives after the
+// next marker was placed (the client drops the server's copy only while it still has its own, 0x1A5ACC0).
+// 🟡 Epic's server half is stripped in every build (21.40's is the 3-byte stub 0x149248B00): it most likely ran the
+// same count, since nothing else could clear a squadmate's stream.
+static void RemoveMarkersOverMax(FFortWorldMarkerContainer& Container, uint8_t MarkerType, const AFortPlayerState* MarkerOwner)
+{
+    TStructArray<FFortWorldMarkerData>& Entries = Container.Markers;
+    const int32_t MaxMarkers = GetMaxMarkers(MarkerType);
+    int32_t NumMarkers = 0;
+    bool bRemoved = false;
+    for (int32_t Index = Entries.Num() - 1; Index >= 0; --Index)
+    {
+        const FFortWorldMarkerData& Entry = Entries[Index];
+        if (Entry.MarkerType != MarkerType || Entry.Owner != MarkerOwner)
+        {
+            continue;
+        }
+        if (NumMarkers < MaxMarkers)
+        {
+            ++NumMarkers;
+            continue;
+        }
+        Entries.RemoveAt(Index);
+        bRemoved = true;
+    }
+    if (bRemoved)
+    {
+        Container.MarkArrayDirty();
+    }
 }
 
 static void RemoveReplicatedMarker(UAthenaMarkerComponent* MarkerComponent, FMarkerID MarkerID)

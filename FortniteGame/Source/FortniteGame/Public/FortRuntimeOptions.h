@@ -5,6 +5,25 @@
 #include "UObject/Class.h"
 #include "UObject/Object.h"
 
+// UFortRuntimeOptions::PlayerMarkerConfig: how many markers of a type one player may have at once (12.50 CL-13137020
+// +0x40 to +0x50, in the options at +0x94C; config). A type without a count here (Location) has one.
+struct FPlayerMarkerConfig
+{
+    DefineUnrealStruct(FPlayerMarkerConfig, FortniteGame)
+
+public:
+    DefineUProperty(int32_t, MaxItemMarkers)
+    DefineUProperty(int32_t, MaxEnemyMarkers)
+    DefineUProperty(int32_t, MaxEliminationMarkers)
+    DefineUProperty(int32_t, MaxSpecialLocalMarkers)
+    DefineUProperty(int32_t, MaxSpecialServerMarkers)
+    static bool IsAvailable()
+    {
+        return StaticStruct() && Member_MaxItemMarkers.IsAvailable() && Member_MaxEnemyMarkers.IsAvailable() && Member_MaxEliminationMarkers.IsAvailable()
+            && Member_MaxSpecialLocalMarkers.IsAvailable() && Member_MaxSpecialServerMarkers.IsAvailable();
+    }
+};
+
 // The game's runtime switches (DefaultRuntimeOptions.ini, which hotfixes override). The game reads its class defaults
 // (4.0 0x10C7C40 returns the class's ClassDefaultObject).
 class UFortRuntimeOptions : public UObject
@@ -73,6 +92,10 @@ public:
         const UFortRuntimeOptions* Options = Member_bEnableAthenaOutfitsInSTW.IsAvailable() && Member_bEnableAthenaBackpackInSTW.IsAvailable() ? Get() : nullptr;
         return Options && (Options->bEnableAthenaOutfitsInSTW || Options->bEnableAthenaBackpackInSTW);
     }
+
+    // The marker counts UAthenaMarkerComponent::CreateMarkerInstance reads (12.50 0x1A46580).
+    DefineUStructProperty(FPlayerMarkerConfig, PlayerMarkerConfig)
+    static bool HasPlayerMarkerConfig() { return FPlayerMarkerConfig::IsAvailable() && Member_PlayerMarkerConfig.IsAvailable(); }
 
     static UFortRuntimeOptions* GetMutable()
     {

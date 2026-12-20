@@ -22212,6 +22212,170 @@ bool Finder::ResolvePushToTalk()
     return true;
 }
 
+// UOnlineHotfixManager::HotfixIniFile (1.9.1 0x3C68890, which logs how long the update took): GetConfigFile, then
+// ConfigFile->CombineFromBuffer(IniData) (0x1310D80) as its third call. CombineFromBuffer reads the buffer a line at a
+// time, skipping CR and LF first. 4.2 asks FileName.Find(TEXT("Engine.ini")) first (0x626650), which makes
+// CombineFromBuffer (0x130B040) the fourth call there; so does 12.60 (CL-13315662, HotfixIniFile 0x7FF61697B230,
+// CombineFromBuffer 0x7FF618609A00). OutCombine is the last candidate looked at; true when it reads lines.
+static bool FindConfigFileCombineFromBuffer(uintptr_t& OutCombine)
+{
+    const auto ReadsLines = [](uintptr_t Function)
+    {
+        return Function
+            && Finder::TraceFind(Function, 48, [](uintptr_t Instruction) { return Byte(Instruction) == 0x66 && Byte(Instruction + 1) == 0x83 && Byte(Instruction + 3) == 0x0D; })
+            && Finder::TraceFind(Function, 48, [](uintptr_t Instruction) { return Byte(Instruction) == 0x66 && Byte(Instruction + 1) == 0x83 && Byte(Instruction + 3) == 0x0A; });
+    };
+    uintptr_t Combine = 0;
+    int32_t Calls = 0;
+    Finder::TraceFind(FunctionOf(L"Updating config from %s took %f seconds and reloaded %d objects"), 64, [&](uintptr_t Instruction)
+    {
+        if (Byte(Instruction) != 0xE8 || ++Calls < 3)
+        {
+            return false;
+        }
+        Combine = Finder::RelativeTarget(Instruction, 1, 5);
+        return ReadsLines(Combine) || Calls >= 4;
+    });
+    OutCombine = Combine;
+    return ReadsLines(Combine);
+}
+
+// FConfigCacheIni::Find(Filename, false): GetString's first call after an xor r8d, r8d (1.9.1 GetString 0x131D1A0 ->
+// Find 0x1316B30; 12.60 0x7FF618613C20 -> 0x7FF61860DD10, after a config-read tracker call).
+static uintptr_t FindConfigCacheFindFromGetString(uintptr_t GetString)
+{
+    bool bNoCreate = false;
+    uintptr_t Find = 0;
+    Finder::TraceFind(GetString, 48, [&](uintptr_t Instruction)
+    {
+        if (Byte(Instruction) == 0x45 && Byte(Instruction + 1) == 0x33 && Byte(Instruction + 2) == 0xC0)
+        {
+            bNoCreate = true;
+            return false;
+        }
+        Find = bNoCreate && Byte(Instruction) == 0xE8 ? Finder::RelativeTarget(Instruction, 1, 5) : 0;
+        return Find != 0;
+    });
+    return Find;
+}
+
+// A global the code writes: an FString like GGameIni lives in .data, the string literals beside it in .rdata. Read from
+// the image's section headers, not the pages' protection, which a packer may have widened.
+static bool IsWritableData(uintptr_t Address)
+{
+    const uintptr_t Base = Finder::ImageBase();
+    const auto* DosHeader = reinterpret_cast<const IMAGE_DOS_HEADER*>(Base);
+    const auto* NtHeaders = reinterpret_cast<const IMAGE_NT_HEADERS64*>(Base + DosHeader->e_lfanew);
+    const IMAGE_SECTION_HEADER* Section = IMAGE_FIRST_SECTION(NtHeaders);
+    for (WORD Index = 0; Address >= Base && Index < NtHeaders->FileHeader.NumberOfSections; ++Index, ++Section)
+    {
+        const uintptr_t Begin = Base + Section->VirtualAddress;
+        if (Address >= Begin && Address < Begin + Section->Misc.VirtualSize)
+        {
+            return (Section->Characteristics & IMAGE_SCN_MEM_WRITE) && !(Section->Characteristics & IMAGE_SCN_MEM_EXECUTE);
+        }
+    }
+    return false;
+}
+
+static bool IsWideString(uintptr_t Address, const wchar_t* Text)
+{
+    const size_t Size = (wcslen(Text) + 1) * sizeof(wchar_t);
+    return Address && Finder::IsReadable(reinterpret_cast<const void*>(Address), Size) && memcmp(reinterpret_cast<const void*>(Address), Text, Size) == 0;
+}
+
+// The global FConfigCacheIni::InitializeConfigSystem passes as LoadGlobalIniFile's FinalIniFilename for BaseIniName:
+// lea rdx, [L"Engine"]; ...; lea rcx, [GEngineIni]; ...; call (12.60 0x7FF618615E00 / 0x7FF618615E0C, GEngineIni
+// 0x7FF61DBE7648; L"Game" 0x7FF61861627C / 0x7FF618616288, GGameIni 0x7FF61DBE76F8). 0 when not in that shape.
+static uintptr_t GlobalIniFilenameFor(const std::vector<std::pair<uintptr_t, uintptr_t>>& AddressesTaken, const wchar_t* BaseIniName)
+{
+    for (size_t Index = 0; Index + 1 < AddressesTaken.size(); ++Index)
+    {
+        if (IsWideString(AddressesTaken[Index].second, BaseIniName))
+        {
+            const std::pair<uintptr_t, uintptr_t>& Next = AddressesTaken[Index + 1];
+            return Next.first - AddressesTaken[Index].first <= 0x20 && IsWritableData(Next.second) ? Next.second : 0;
+        }
+    }
+    return 0;
+}
+
+bool Finder::ResolvePurchaseFlowConfig()
+{
+    if (Natives::FConfigCacheIni_GetString && Natives::FConfigFile_CombineFromBuffer && Natives::GEngineIni)
+    {
+        return true;
+    }
+
+    // The purchase flow's registration (12.60 0x7FF617B914F0, behind the RegisterForEpicPurchasingDisplay exec
+    // 0x7FF6183371A0) reads GConfig->GetStr(TEXT("EpicPurchaseFlow"), Key, GGameIni): mov rcx, [GConfig]; lea rdi,
+    // [GGameIni]; mov [rsp+20h], rdi; lea r8, [L"EpicPurchaseFlow"]; call GetStr (0x7FF618613BE0), which only calls
+    // GetString (0x7FF618613C20). The "%sAltDomains" key it formats next names the function.
+    const uintptr_t Registration = FunctionOf(L"%sAltDomains");
+    uintptr_t Config = 0;
+    uintptr_t GameIni = 0;
+    uintptr_t SectionLea = 0;
+    for (const std::pair<uintptr_t, uintptr_t>& Reference : Registration ? Finder::DecodedRipReferences(Registration) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        const uint8_t Rex = Byte(Reference.first);
+        if ((Rex == 0x48 || Rex == 0x4C) && Byte(Reference.first + 1) == 0x8B && Byte(Reference.first + 2) == 0x0D)
+        {
+            Config = Reference.second;  // mov rcx, [rip+X]
+            GameIni = 0;
+        }
+        else if (Config && (Rex == 0x48 || Rex == 0x4C) && Byte(Reference.first + 1) == 0x8D && IsWritableData(Reference.second) && Reference.second != Config)
+        {
+            GameIni = GameIni ? GameIni : Reference.second;
+        }
+        else if (Config && IsWideString(Reference.second, L"EpicPurchaseFlow"))
+        {
+            SectionLea = Reference.first;
+            break;
+        }
+    }
+    uintptr_t GetStr = 0;
+    for (const std::pair<uintptr_t, uintptr_t>& Call : SectionLea ? Finder::DecodedDirectCalls(Registration) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        if (Call.first > SectionLea)
+        {
+            GetStr = Call.first - SectionLea <= 0x20 ? Call.second : 0;
+            break;
+        }
+    }
+    const uintptr_t GetString = Finder::TraceFind(GetStr, 24, [](uintptr_t Instruction) { return Byte(Instruction) == 0xE8; });
+    const uintptr_t GetStringTarget = GetString ? Finder::RelativeTarget(GetString, 1, 5) : 0;
+    const uintptr_t Find = FindConfigCacheFindFromGetString(GetStringTarget);
+
+    const uintptr_t InitializeConfigSystem = FunctionOf(L"IniBootstrap=");
+    const std::vector<std::pair<uintptr_t, uintptr_t>> InitTaken = InitializeConfigSystem ? Finder::DecodedAddressesTaken(InitializeConfigSystem) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    const uintptr_t EngineIni = GlobalIniFilenameFor(InitTaken, L"Engine");
+    const uintptr_t InitGameIni = GlobalIniFilenameFor(InitTaken, L"Game");
+
+    uintptr_t Combine = 0;
+    const bool bCombineReadsLines = FindConfigFileCombineFromBuffer(Combine);
+
+    const auto Rva = [](uintptr_t Address) { return Address ? Address - Finder::ImageBase() : 0; };
+    if (!Config || !GameIni || !GetStringTarget || !Find || !EngineIni || InitGameIni != GameIni || !bCombineReadsLines
+        || (Natives::GConfig && reinterpret_cast<uintptr_t>(Natives::GConfig) != Config)
+        || (Natives::GGameIni && reinterpret_cast<uintptr_t>(Natives::GGameIni) != GameIni)
+        || (Natives::GEngineIni && reinterpret_cast<uintptr_t>(Natives::GEngineIni) != EngineIni))
+    {
+        Log::Info(L"Finder: purchase flow config not found (registration +0x{:X}, GConfig +0x{:X}, GGameIni +0x{:X}/+0x{:X}, GetString +0x{:X}, Find +0x{:X}, GEngineIni +0x{:X}, CombineFromBuffer +0x{:X})",
+            Rva(Registration), Rva(Config), Rva(GameIni), Rva(InitGameIni), Rva(GetStringTarget), Rva(Find), Rva(EngineIni), bCombineReadsLines ? Rva(Combine) : 0);
+        return false;
+    }
+
+    Natives::GConfig = reinterpret_cast<void**>(Config);
+    Natives::GGameIni = reinterpret_cast<const FString*>(GameIni);
+    Natives::GEngineIni = reinterpret_cast<const FString*>(EngineIni);
+    Natives::FConfigCacheIni_Find = reinterpret_cast<decltype(Natives::FConfigCacheIni_Find)>(Find);
+    Natives::FConfigFile_CombineFromBuffer = reinterpret_cast<decltype(Natives::FConfigFile_CombineFromBuffer)>(Combine);
+    Natives::FConfigCacheIni_GetString = reinterpret_cast<decltype(Natives::FConfigCacheIni_GetString)>(GetStringTarget);
+    Log::Info(L"Finder: purchase flow config: GConfig +0x{:X}, GGameIni +0x{:X}, GEngineIni +0x{:X}, FConfigCacheIni::GetString +0x{:X}, Find +0x{:X}, FConfigFile::CombineFromBuffer +0x{:X}",
+        Rva(Config), Rva(GameIni), Rva(EngineIni), Rva(GetStringTarget), Rva(Find), Rva(Combine));
+    return true;
+}
+
 bool Finder::ResolveConfigCombine()
 {
     if (Natives::FConfigFile_CombineFromBuffer)
@@ -22239,18 +22403,7 @@ bool Finder::ResolveConfigCombine()
         GetString = Byte(Instruction) == 0xE8 ? Finder::RelativeTarget(Instruction, 1, 5) : 0;
         return GetString != 0;
     });
-    bool bNoCreate = false;
-    uintptr_t Find = 0;
-    Finder::TraceFind(GetString, 48, [&](uintptr_t Instruction)
-    {
-        if (Byte(Instruction) == 0x45 && Byte(Instruction + 1) == 0x33 && Byte(Instruction + 2) == 0xC0)
-        {
-            bNoCreate = true;
-            return false;
-        }
-        Find = bNoCreate && Byte(Instruction) == 0xE8 ? Finder::RelativeTarget(Instruction, 1, 5) : 0;
-        return Find != 0;
-    });
+    const uintptr_t Find = FindConfigCacheFindFromGetString(GetString);
 
     // FOnlineVoiceImpl::Init (1.9.1 0x3A5BAE0) opens with GConfig->GetInt(L"OnlineSubsystem", L"MaxLocalTalkers", ...,
     // GEngineIni): mov rcx, [GConfig]; lea rsi, [GEngineIni]; ...; mov [rsp+20h], rsi; call.
@@ -22278,28 +22431,8 @@ bool Finder::ResolveConfigCombine()
         return Byte(Instruction) == 0xE8;
     });
 
-    // UOnlineHotfixManager::HotfixIniFile (1.9.1 0x3C68890, which logs how long the update took): GetConfigFile,
-    // then ConfigFile->CombineFromBuffer(IniData) (0x1310D80) as its third call. CombineFromBuffer reads the buffer a
-    // line at a time, skipping CR and LF first. 4.2 asks FileName.Find(TEXT("Engine.ini")) first (0x626650), which makes
-    // CombineFromBuffer (0x130B040) the fourth call there.
-    const auto ReadsLines = [](uintptr_t Function)
-    {
-        return Function
-            && Finder::TraceFind(Function, 48, [](uintptr_t Instruction) { return Byte(Instruction) == 0x66 && Byte(Instruction + 1) == 0x83 && Byte(Instruction + 3) == 0x0D; })
-            && Finder::TraceFind(Function, 48, [](uintptr_t Instruction) { return Byte(Instruction) == 0x66 && Byte(Instruction + 1) == 0x83 && Byte(Instruction + 3) == 0x0A; });
-    };
     uintptr_t Combine = 0;
-    int32_t Calls = 0;
-    Finder::TraceFind(FunctionOf(L"Updating config from %s took %f seconds and reloaded %d objects"), 64, [&](uintptr_t Instruction)
-    {
-        if (Byte(Instruction) != 0xE8 || ++Calls < 3)
-        {
-            return false;
-        }
-        Combine = Finder::RelativeTarget(Instruction, 1, 5);
-        return ReadsLines(Combine) || Calls >= 4;
-    });
-    const bool bCombineReadsLines = ReadsLines(Combine);
+    const bool bCombineReadsLines = FindConfigFileCombineFromBuffer(Combine);
 
     if (!Find || !Config || !EngineIni || !bCombineReadsLines)
     {

@@ -272,6 +272,10 @@ namespace Finder
     bool ResolveMalloc();
     // GConfig, GEngineIni, FConfigCacheIni::Find and FConfigFile::CombineFromBuffer (the online hotfix's ini merge).
     bool ResolveConfigCombine();
+    // GConfig, GGameIni, FConfigCacheIni::GetString and Find, from the purchase flow's read of [EpicPurchaseFlow]; GEngineIni
+    // from FConfigCacheIni::InitializeConfigSystem; FConfigFile::CombineFromBuffer as ResolveConfigCombine finds it. Needs
+    // no voice or online finders, so CoreRedirect can use it at its pak-signing takeover. False where any is missing.
+    bool ResolvePurchaseFlowConfig();
     // 5.21+: UFortHotfixManager's after-hotfix handler's FConfigCacheIni::GetArray, GConfig and GGameIni, and its call
     // that hashes the keychain it built from [HotfixedEncryptionKeys] (Sites::FortHotfixManagerKeyChainHashCall).
     bool ResolveHotfixedEncryptionKeys();

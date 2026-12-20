@@ -258,10 +258,171 @@ static void ClearPakPrecacherSigningKey()
     }
 }
 
+// 12.60 (CL-13315662) is the first build whose GConfig is shown without the launcher's config pak although the takeover
+// mounted it (owner's client, 2026-12-20: "LogPurchaseFlow: CreateFinalURL: https://launcher-website-prod07..." with
+// "NoRedist/DefaultGame.ini is readable through the pak file" in the same run). Its FPakPlatformFile::Initialize mounts
+// only *pakChunkEarly-*.pak at start-up (wildcard at 0x7FF615ECC310), so the takeover's first OpenRead races AppInit's
+// FConfigCacheIni::InitializeConfigSystem (0x7FF618615B20) on the engine thread. Earlier builds keep their path.
+static constexpr uint32_t FirstLateConfigPakChangelist = 13315662;
+
+// The launcher's config pak (Core-Launcher ConfigPak, mount point ../../../), in the order the config hierarchy reads
+// them ({PROJECT}{ED}Default{TYPE}.ini, then {PROJECT}{ED}{PLATFORM}/{PLATFORM}{TYPE}.ini, {ED} = NoRedist/), and the
+// loaded ini each one is a layer of.
+namespace
+{
+    struct FConfigPakIni
+    {
+        const wchar_t* Path;
+        bool bEngineIni;
+    };
+}
+static constexpr FConfigPakIni ConfigPakInis[] = {
+    { L"../../../FortniteGame/Config/NoRedist/DefaultEngine.ini", true },
+    { L"../../../FortniteGame/Config/NoRedist/DefaultGame.ini", false },
+    { L"../../../FortniteGame/Config/NoRedist/Windows/WindowsGame.ini", false },
+};
+
+// The file's text read through the pak platform file, as FFileHelper::LoadFileToString would give it (UTF-8, BOM
+// dropped). IFileHandle's slots: 0 the deleting destructor, 1 Tell, 2 Seek, 3 SeekFromEnd, 4 Read (21.40
+// FPakFileHandle<FPakReaderPolicy<FPakNoEncryption>> vtable 0x1594741E8; the same order since UE 4.0).
+static bool ReadPakFileText(FPakPlatformFile* This, const wchar_t* Path, FString& OutText)
+{
+    uint8_t* const Handle = static_cast<uint8_t*>(OriginalOpenRead(This, Path, false));
+    if (!Handle)
+    {
+        return false;
+    }
+    void** const VTable = *reinterpret_cast<void***>(Handle);
+    using FDeletingDestructor = void (*)(void*, uint32_t);
+    using FTell = int64_t (*)(void*);
+    using FSeek = bool (*)(void*, int64_t);
+    using FRead = bool (*)(void*, uint8_t*, int64_t);
+
+    TArray<uint8_t> Bytes;
+    bool bRead = false;
+    if (reinterpret_cast<FSeek>(VTable[3])(Handle, 0))
+    {
+        const int64_t Size = reinterpret_cast<FTell>(VTable[1])(Handle);
+        if (Size >= 0 && Size <= 1024 * 1024 && reinterpret_cast<FSeek>(VTable[2])(Handle, 0))
+        {
+            Bytes.AddUninitialized(static_cast<int32_t>(Size));
+            bRead = Size == 0 || reinterpret_cast<FRead>(VTable[4])(Handle, Bytes.GetData(), Size);
+        }
+    }
+    reinterpret_cast<FDeletingDestructor>(VTable[0])(Handle, 1);
+    if (!bRead)
+    {
+        return false;
+    }
+
+    const char* Text = reinterpret_cast<const char*>(Bytes.GetData());
+    int32_t Length = Bytes.Num();
+    if (Length >= 3 && Bytes.GetData()[0] == 0xEF && Bytes.GetData()[1] == 0xBB && Bytes.GetData()[2] == 0xBF)
+    {
+        Text += 3;
+        Length -= 3;
+    }
+    const int32_t WideLength = Length ? MultiByteToWideChar(CP_UTF8, 0, Text, Length, nullptr, 0) : 0;
+    TArray<wchar_t> Wide;
+    Wide.AddUninitialized(WideLength);
+    if (WideLength)
+    {
+        MultiByteToWideChar(CP_UTF8, 0, Text, Length, Wide.GetData(), WideLength);
+    }
+    OutText = FString(std::wstring_view(Wide.GetData(), static_cast<size_t>(WideLength)));
+    return true;
+}
+
+// [EpicPurchaseFlow] Prod as GConfig has it in the game ini: what RegisterForEpicPurchasingDisplay (12.60 0x7FF617B914F0)
+// reads once, when the frontend registers, before the backend's hotfix arrives.
+static FString PurchaseFlowProd()
+{
+    FString Prod;
+    if (!Natives::FConfigCacheIni_GetString(*Natives::GConfig, L"EpicPurchaseFlow", L"Prod", Prod, *Natives::GGameIni))
+    {
+        return FString(L"(not set)");
+    }
+    return Prod;
+}
+
+// Diagnostic: whether the config hierarchy had already been built when the takeover mounted the config pak. GGameIni
+// is set as its LoadGlobalIniFile starts (12.60 0x7FF618617790 writes FinalIniFilename first).
+static void LogConfigStateAtTakeover()
+{
+    if (!Natives::GConfig || !Natives::GGameIni || !Natives::GEngineIni)
+    {
+        Log::Info(L"Purchase config: GConfig not found, so whether the config pak mounted before the config system can't be told");
+        return;
+    }
+    if (!*Natives::GConfig)
+    {
+        Log::Info(L"Purchase config: the config pak mounted before GConfig was made, so the config hierarchy reads it");
+        return;
+    }
+    Log::Info(L"Purchase config: GConfig was already made when the config pak mounted (GEngineIni \"{}\", GGameIni \"{}\"; an empty one isn't loaded yet)",
+        **Natives::GEngineIni, **Natives::GGameIni);
+}
+
+// 12.60+: the config system has been built (AppInit ran just before), and nothing has read [EpicPurchaseFlow] yet, so the
+// config pak's NoRedist inis are combined into the loaded Engine and Game inis, as the hierarchy would have layered them,
+// with FConfigFile::CombineFromBuffer, the merge the online hotfix makes. Combining a layer the hierarchy already has
+// changes nothing. Epic's own late config (a plugin mounted after start-up, the hotfix) is merged into the loaded file
+// the same way; Epic has no step that re-reads a pak mounted after InitializeConfigSystem, so this is the best guess.
+static void CombineConfigPakIntoLoadedConfig(FPakPlatformFile* This)
+{
+    if (Packed::Changelist() < FirstLateConfigPakChangelist)
+    {
+        return;  // 8.40-12.50 keep the hierarchy as it was built
+    }
+    if (!Finder::ResolvePurchaseFlowConfig())
+    {
+        // The registration's code may still have been ciphertext when the stub handed over (as 12.60's
+        // UnsafeEnvironment_Title lea was, e45a1563); the engine is past AppInit now.
+        Finder::RescanStringRefs();
+        if (!Finder::ResolvePurchaseFlowConfig())
+        {
+            Log::Error(L"Purchase config: GConfig's purchase flow reads not found, so the config pak's inis aren't combined into it");
+            return;
+        }
+    }
+    if (!*Natives::GConfig)
+    {
+        Log::Error(L"Purchase config: no GConfig after AppInit, so nothing is combined");
+        return;
+    }
+
+    Log::Info(L"Purchase config: GConfig has [EpicPurchaseFlow] Prod={} after the config system started", *PurchaseFlowProd());
+
+    int32_t Combined = 0;
+    for (const FConfigPakIni& Ini : ConfigPakInis)
+    {
+        FString Text;
+        if (!ReadPakFileText(This, Ini.Path, Text))
+        {
+            continue;  // not in this launcher's pak
+        }
+        const FString& IniFilename = Ini.bEngineIni ? *Natives::GEngineIni : *Natives::GGameIni;
+        void* const File = IniFilename.Len() ? Natives::FConfigCacheIni_Find(*Natives::GConfig, IniFilename, false) : nullptr;
+        if (!File)
+        {
+            Log::Error(L"Purchase config: \"{}\" isn't loaded, so {} isn't combined into it", *IniFilename, Ini.Path);
+            continue;
+        }
+        Natives::FConfigFile_CombineFromBuffer(File, Text);
+        ++Combined;
+        Log::Info(L"Purchase config: combined {} into {}", Ini.Path, *IniFilename);
+    }
+    if (Combined)
+    {
+        Log::Info(L"Purchase config: GConfig has [EpicPurchaseFlow] Prod={} after the config pak", *PurchaseFlowProd());
+    }
+}
+
 static void InitializeNewAsyncIOThunk(FPakPlatformFile* This)
 {
     OriginalInitializeNewAsyncIO(This);
     ClearPakPrecacherSigningKey();
+    CombineConfigPakIntoLoadedConfig(This);
     if (Natives::FPakPlatformFile_VTable && OriginalInitializeNewAsyncIO)
     {
         Hooks::SwapVTable(L"FPakPlatformFile::InitializeNewAsyncIO (restore)", Natives::FPakPlatformFile_VTable,
@@ -305,6 +466,10 @@ static void* OpenReadThunk(FPakPlatformFile* This, const wchar_t* Filename, bool
         bPakSigningTurnedOff = true;  // set first: TurnOffSigningAndRemount's own file reads re-enter this thunk
         FPakPlatformFile::TurnOffSigningAndRemount(This);
         LogConfigPakIni(This);
+        if (Packed::Changelist() >= FirstLateConfigPakChangelist)
+        {
+            LogConfigStateAtTakeover();
+        }
 
         // Put the engine's own pointer back so the vtable is pristine for the packer's later code check and every
         // further OpenRead runs the engine's method directly.
@@ -398,6 +563,12 @@ bool FPakPlatformFile::TakeOverPakSigning()
     {
         Log::Error(L"Pak signing: FPakPlatformFile vtable not found, so signing stays on (unsigned paks won't load)");
         return true;
+    }
+    if (Packed::Changelist() >= FirstLateConfigPakChangelist)
+    {
+        // Before the swap, so the takeover on the engine thread can say what state GConfig was in. The InitializeNewAsyncIO
+        // thunk asks again (after a rescan) if the code wasn't readable yet.
+        Finder::ResolvePurchaseFlowConfig();
     }
 
     // Owner-approved exception (2026-11-24): a .rdata vtable swap so the engine treats paks as unsigned on 8.40+. Runs at

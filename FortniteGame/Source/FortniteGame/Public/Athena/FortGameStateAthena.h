@@ -143,6 +143,15 @@ struct FPlayersLeft
     int32_t Total = 0;
 };
 
+// 21.40's FTotalPlayers (AFortGameStateAthena::GetTotalPlayers): the most players and the most bots the match had, and
+// both together. 12.60 reflects it with the same layout (Humans +0, Bots +4, Total +8).
+struct FTotalPlayers
+{
+    int32_t Humans = 0;
+    int32_t Bots = 0;
+    int32_t Total = 0;
+};
+
 class AFortGameStateAthena : public AFortGameStateZone
 {
     DefineUnrealClass(AFortGameStateAthena, FortniteGame)
@@ -217,6 +226,20 @@ public:
     // The most players the match had: AddToAlivePlayers (1.10 0x42A4A0) raises it to the alive players' count.
     DefineUProperty(int32_t, TotalPlayers)
     static bool HasTotalPlayers() { return Member_TotalPlayers.IsAvailable(); }
+    // The same for Epic's bots (12.00, 12.60 and 12.61 reflect it): AFortGameModeAthena::AddToAliveBots raises it to the
+    // alive bots' count (12.60 CL-13315662 +0x1933B20 writes +0x1EC8; 21.40 0x148FA5DA0), as AddToAlivePlayers
+    // (+0x1933CB0) raises TotalPlayers to the alive players' only. 0 where the build has none.
+    DefineOptionalUProperty(int32_t, TotalPlayersBots)
+    // 21.40's 0x14901A5A0, 12.60's +0x19997B0 (the reflected GetTotalPlayers' native): TotalPlayers, TotalPlayersBots
+    // and their sum. Before Epic's bots Core's own are counted into TotalPlayers itself (FCoreAthenaBotManager::UpdateCounts).
+    FTotalPlayers GetTotalPlayers() const
+    {
+        FTotalPlayers Total;
+        Total.Humans = HasTotalPlayers() ? static_cast<int32_t>(TotalPlayers) : 0;
+        Total.Bots = TotalPlayersBots;
+        Total.Total = Total.Humans + Total.Bots;
+        return Total;
+    }
     DefineUProperty(int32_t, TeamsLeft)
     // A large team game's players left on each team (index: the team less HumanPvP_Team1), which the HUD's
     // "<Team>{YourTeamAlive}</> : <EnemyTeam>{EnemyTeamAlive}</>" (3.2 0x2746410, redrawn when PlayersLeft changes) and

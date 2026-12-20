@@ -393,7 +393,9 @@ void AFortPlayerController::SendMatchStatsForPlayer()
     UWorld* World = GetWorld();
     AFortGameStateAthena* GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     const int32_t Place = FMath::Max<int32_t>(AthenaState->Place, 0);
-    const int32_t TotalPlayers = FMath::Max(GameState && AFortGameStateAthena::HasTotalPlayers() ? static_cast<int32_t>(GameState->TotalPlayers) : 0, Place);
+    // The players and Epic's bots the match had (GetTotalPlayers' Total): TotalPlayers alone is the players only, so a solo
+    // match with 99 of Epic's bots read "place 1 of 1" (12.60 CL-13315662), and a player out 52nd "52 of 52" (12.50).
+    const int32_t TotalPlayers = FMath::Max(GameState ? GameState->GetTotalPlayers().Total : 0, Place);
 
     // From 1.11 the team's place goes on its own, once there is one; 1.10's stats hold it and wait for it.
     const bool bTeamStatsApart = UAthenaPlayerMatchReport::HasTeamStats() && AFortPlayerControllerAthena::FindStaticFunction_ClientSendTeamStatsForPlayer();

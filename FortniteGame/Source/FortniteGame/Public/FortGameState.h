@@ -14,6 +14,7 @@
 
 class AFortMissionManager;
 class AFortPlayerState;
+class AFortPoiManager;
 class AFortTimeOfDayManager;
 class AFortVisibilityManager;
 class IAbilitySystemInterface;
@@ -214,6 +215,11 @@ public:
     DefineUProperty(AFortVisibilityManager*, VisibilityManager)
     // AFortGameStateBase's: the world's time of day.
     DefineOptionalUProperty(AFortTimeOfDayManager*, FortTimeOfDayManager)
+    // The match's POI manager (reflected with OnRep_PoiManager in 12.00 and 12.60, +0x308 in 12.60):
+    // AFortGameModeAthena::InitGameState spawns it here (21.40 0x148FC94D0) and OnPlaylistDataLoaded initializes this
+    // one (0x148FD22D3).
+    DefineOptionalUProperty(AFortPoiManager*, PoiManager)
+    static bool HasPoiManager() { return Member_PoiManager.IsAvailable(); }
     DefineUProperty(EFortGameplayState, GameplayState)
     DefineUFunction(Client_RefreshEventCalendar)
     // The playlist's AdditionalLevels that have streamed in, by package name: OnFinishedStreamingAdditionalPlaylistLevel

@@ -2566,9 +2566,21 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
 #endif
 }
 
-AFortPoiManager* AFortPoiManager::Get(UWorld* World)
+// The match's manager: the game state's PoiManager, which AFortGameModeAthena::InitGameState spawned (21.40 0x148FC94D0)
+// and OnPlaylistDataLoaded's InitializePoiManager filled (0x148FD22D3). Chapter 2's Battle Royale map also has a manager
+// placed in it (FortPoiManager_0 in 12.00 to 12.60 logs) that nothing initializes, so the first actor of the class is
+// only the fallback for builds without the property (3.0's game mode keeps its manager unreflected at +0xBE8).
+static AFortPoiManager* GetMatchPoiManager(UWorld* World)
 {
-    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(World, StaticClass()))
+    if (AFortGameState::HasPoiManager())
+    {
+        AFortGameState* GameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+        if (AFortPoiManager* PoiManager = GameState ? static_cast<AFortPoiManager*>(GameState->PoiManager) : nullptr)
+        {
+            return PoiManager;
+        }
+    }
+    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(World, AFortPoiManager::StaticClass()))
     {
         return static_cast<AFortPoiManager*>(Actor);
     }
@@ -2653,7 +2665,7 @@ void AFortPoiManager::HandleMatchHasStarted()
 void AFortPoiManager::WatchInitialization(UWorld* World)
 {
 #if WITH_SERVER_CODE
-    AFortPoiManager* Manager = World && FallbackBoxes().Num() > 0 ? Get(World) : nullptr;
+    AFortPoiManager* Manager = World && FallbackBoxes().Num() > 0 ? GetMatchPoiManager(World) : nullptr;
     if (!Manager)
     {
         return;

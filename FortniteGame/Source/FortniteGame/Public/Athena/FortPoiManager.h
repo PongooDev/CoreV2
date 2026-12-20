@@ -31,8 +31,6 @@ public:
     // The manager has the list of large volumes (5.0+); 11.00's tests them on its grid, not in its tick.
     static bool HasPoiGrid() { return StaticClass() && Member_LargePoiVolumes.IsAvailable(); }
 
-    static AFortPoiManager* Get(UWorld* World);
-
     // Once the match has started and InitalizePoiManger has listed the volumes, puts the volumes Core shaped in
     // SmallTickUpdatedPoi by ShouldTickUpdate's own test on their shape, as long as World's manager is there: from the
     // game mode's OnHandleMatchHasStarted (HandleMatchHasStarted), bound here.

@@ -40,7 +40,8 @@ private:
 public:
     static bool HasSkill() { return Member_Skill.IsAvailable() || Member_SkillScalable.IsAvailable(); }
     static int32_t SkillOffset() { return Member_Skill.IsAvailable() ? Member_Skill.GetOffsetChecked() : Member_SkillScalable.GetOffsetChecked(); }
-    // Core's: the skill PostActorSpawn configures the bot with, the float or the scalable float at level 0 as 12.60 reads it.
+    // The skill PostActorSpawn configures the bot with: the float, or the scalable float at level 0 (12.60's thunk calls
+    // FScalableFloat::GetValue 0x70FDF0: mov r8, rdx; xorps xmm1, xmm1; jmp GetValueAtLevel 0x70FE00).
     float GetSkill() const
     {
         return Member_SkillScalable.IsAvailable() ? Reflection::AccessMember<FScalableFloat>(this, Member_SkillScalable).GetValueAtLevel(0.0f) : Skill;

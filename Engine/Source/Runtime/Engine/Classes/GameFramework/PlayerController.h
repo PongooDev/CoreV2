@@ -22,6 +22,7 @@ public:
     DefineUFunction(ClientMessage)
     DefineUFunction(ServerAcknowledgePossession)
     DefineUFunction(ClientSetViewTarget)
+    DefineUFunction(SetViewTargetWithBlend)
     DefineUFunction(ServerRestartPlayer)
     DefineUFunction(ClientSetLocation)
     // The engine's "waiting to respawn": ServerRestartPlayer restarts a Spectating controller only with it.
@@ -40,6 +41,9 @@ public:
     // The server's camera manager sends it only when its own view target changes, so a view the client set on its own
     // (a camera actor) is only left through this. False where the build has no such function.
     bool ClientSetViewTarget(AActor* A);
+    // The engine's own (BlueprintCallable, intact): the server's camera manager views NewViewTarget, blending over BlendTime
+    // (linear), and a remote client is sent ClientSetViewTarget. False where the build has no such UFunction.
+    bool SetViewTargetWithBlend(AActor* NewViewTarget, float BlendTime = 0.0f);
     // Server: the engine's ClientSetLocation RPC (reliable): the client's pawn is put at NewLocation at once, without
     // waiting for the movement's correction of its next move. False where the build has no such UFunction.
     bool ClientSetLocation(const FVector& NewLocation, const FRotator& NewRotation);

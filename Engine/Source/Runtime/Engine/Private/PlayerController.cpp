@@ -89,6 +89,12 @@ bool APlayerController::ClientSetViewTarget(AActor* A)
     return A && Params.Set(L"A", A) && Params.Call(this);
 }
 
+bool APlayerController::SetViewTargetWithBlend(AActor* NewViewTarget, float BlendTime)
+{
+    Reflection::FParams Params(FindStaticFunction_SetViewTargetWithBlend(), true);
+    return Params.Set(L"NewViewTarget", NewViewTarget) && Params.Set(L"BlendTime", BlendTime) && Params.Call(this);
+}
+
 bool APlayerController::ClientSetLocation(const FVector& NewLocation, const FRotator& NewRotation)
 {
     Reflection::FParams Params(FindStaticFunction_ClientSetLocation(), true);

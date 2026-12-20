@@ -96,6 +96,26 @@ static int32_t RestartPlayersWithoutPawn(AGameStateBase* GameState, int32_t& Out
     return Restarted;
 }
 
+// Core's best guess at the round's POI camera, whose server code 12.50 strips: on the client ShowPOICamera only broadcasts
+// the HUD's delegate (OnRep_CurrentRoundPhase 0x1B00320) and OnRep_CurrentPOI (0x1B0AD40) only colours the route, so
+// nothing there views CurrentPOI's camera (the level's UraniumPOICamera, an ACobaltPOICameraActor registered by tag). Each
+// player's camera views ViewTarget, or its own pawn when null, through the engine's SetViewTargetWithBlend, which sends
+// the client ClientSetViewTarget. How many player controllers were set.
+static int32_t SetPlayersViewTarget(AGameStateBase* GameState, AActor* ViewTarget)
+{
+    int32_t Set = 0;
+    for (APlayerState* const State : GameState ? static_cast<TArray<APlayerState*>&>(GameState->PlayerArray) : TArray<APlayerState*>())
+    {
+        APlayerController* const Controller = Cast<APlayerController>(reinterpret_cast<UObject*>(ControllerOf(State)));
+        AActor* const Target = ViewTarget ? ViewTarget : (Controller ? reinterpret_cast<AActor*>(Controller->GetPawn()) : nullptr);
+        if (Controller && Target && Controller->SetViewTargetWithBlend(Target))
+        {
+            ++Set;
+        }
+    }
+    return Set;
+}
+
 static AFortPlayerPushableCart* CartOf(const AFortAthenaMutator_Uranium* Mutator)
 {
     const TWeakObjectPtr<AFortPlayerPushableCart>& Cart = Mutator->PushCart;
@@ -555,8 +575,16 @@ void AFortAthenaMutator_Uranium::HandleRoundPhase(EUraniumRoundPhase NewRoundPha
         Next = bPerkSelectFirst ? EUraniumRoundPhase::PerkSelect : EUraniumRoundPhase::ShowPOICamera;
         break;
     case EUraniumRoundPhase::ShowPOICamera:
+    {
+        // The players are held TeleportHeight over the route (BeginRoundTeleport) until ReleasePlayersIntoGameplay; the
+        // POI camera shows the route meanwhile.
+        AActor* const Camera = Cast<AActor>(CurrentPOI.CameraActor.Get());
+        const int32_t Viewing = Camera ? SetPlayersViewTarget(GetWorld()->GetGameState(), Camera) : 0;
+        UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: round %d's POI camera %s, %d players view it"), RoundData.CurrentRoundNumber + 1,
+            Camera ? *reinterpret_cast<UObject*>(Camera)->GetName() : TEXT("isn't registered"), Viewing);
         Next = bPerkSelectFirst ? EUraniumRoundPhase::FadeBeforeReleasePlayerIntoGameplay : EUraniumRoundPhase::PerkSelect;
         break;
+    }
     case EUraniumRoundPhase::PerkSelect:
         Next = bPerkSelectFirst ? EUraniumRoundPhase::ShowPOICamera : EUraniumRoundPhase::FadeBeforeReleasePlayerIntoGameplay;
         break;
@@ -626,6 +654,11 @@ void AFortAthenaMutator_Uranium::ReleasePlayersIntoGameplay()
         {
             ++Released;
         }
+    }
+    // Back from the POI camera (ShowPOICamera) to their own pawns, under FadeBeforeReleasePlayerIntoGameplay's fade.
+    if (CurrentPOI.CameraActor.Get())
+    {
+        SetPlayersViewTarget(GameState, nullptr);
     }
     if (AFortPlayerPushableCart* const Cart = CartOf(this))
     {

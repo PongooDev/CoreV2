@@ -89,6 +89,8 @@ public:
     // Core's (see the class comment): the cart travels SplineActor's route from its checkpoint CheckPointIndex.
     bool SetSpline(AFortCheckPointSplineActor* SplineActor, int32_t CheckPointIndex);
     void OnRep_CurrentCheckpoint();
+    // A BlueprintImplementableEvent (21.40 thunk 0x1485122E0): the cart Blueprint's override, if it has one.
+    void OnSplineSet();
 
     // What the push area needs: its members and UFunctions, and the movement's restored SetTargetSpeeds.
     static bool HasPushArea();

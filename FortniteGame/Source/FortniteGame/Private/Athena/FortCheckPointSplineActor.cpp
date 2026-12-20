@@ -2,9 +2,14 @@
 #include "Athena/FortCheckPointSplineActor.h"
 #include "ReflectionParams.h"
 
+// Both getters are BlueprintImplementableEvents: Epic's thunk (21.40 GetSplineComponent 0x147E59450) calls
+// ProcessEvent(FindFunctionChecked(NAME_...)), which finds the route Blueprint's override (BP_UraniumPayloadSplineActor_C
+// returns its Spline component and its CheckPointArray's locations). AFortCheckPointSplineActor's own UFunction has no
+// script, so calling it ran nothing: no route, and the cart stayed at the world origin (CoreV2 #1191).
 UObject* AFortCheckPointSplineActor::GetSplineComponent() const
 {
-    UFunction* const Function = FindStaticFunction_GetSplineComponent();
+    UFunction* const Event = FindStaticFunction_GetSplineComponent();
+    UFunction* const Function = Event ? FindFunction(Event->GetFName()) : nullptr;
     if (!Function)
     {
         return nullptr;
@@ -17,7 +22,8 @@ UObject* AFortCheckPointSplineActor::GetSplineComponent() const
 
 TArray<FVector> AFortCheckPointSplineActor::GetCheckPointLocations() const
 {
-    UFunction* const Function = FindStaticFunction_GetCheckPointLocations();
+    UFunction* const Event = FindStaticFunction_GetCheckPointLocations();
+    UFunction* const Function = Event ? FindFunction(Event->GetFName()) : nullptr;
     if (!Function)
     {
         return TArray<FVector>();

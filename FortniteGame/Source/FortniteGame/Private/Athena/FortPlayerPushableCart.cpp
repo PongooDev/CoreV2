@@ -130,10 +130,7 @@ bool AFortPlayerPushableCart::SetSpline(AFortCheckPointSplineActor* SplineActor,
     }
     const float Distance = GetDistanceAlongSplineAtSplinePoint(Spline, Indices[CurrentCheckPoint]);
     Movement->SetSpline(Spline, Distance);
-    if (UFunction* const SplineSet = FindStaticFunction_OnSplineSet())
-    {
-        ProcessEvent(SplineSet, nullptr);
-    }
+    OnSplineSet();
     ForceNetUpdate();
     UE_LOG(LogFortPushableCart, Log, TEXT("Operation: Payload: %s on %s at checkpoint %d of %d (%.0f along it)"), *GetName(), *reinterpret_cast<UObject*>(SplineActor)->GetName(),
         static_cast<int32_t>(CurrentCheckPoint), Indices.Num(), Distance);
@@ -146,6 +143,17 @@ bool AFortPlayerPushableCart::SetSpline(AFortCheckPointSplineActor* SplineActor,
 void AFortPlayerPushableCart::OnRep_CurrentCheckpoint()
 {
     if (UFunction* const Function = FindStaticFunction_OnRep_CurrentCheckpoint())
+    {
+        ProcessEvent(Function, nullptr);
+    }
+}
+
+void AFortPlayerPushableCart::OnSplineSet()
+{
+    // As Epic's thunk: ProcessEvent(FindFunctionChecked(NAME_...)), so a Blueprint override runs; the class's own
+    // UFunction has no script.
+    UFunction* const Event = FindStaticFunction_OnSplineSet();
+    if (UFunction* const Function = Event ? FindFunction(Event->GetFName()) : nullptr)
     {
         ProcessEvent(Function, nullptr);
     }

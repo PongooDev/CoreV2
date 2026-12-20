@@ -592,8 +592,12 @@ void UFortServerBotManagerAthena::OnBotConfigured(AFortAthenaAIBotController* Bo
         // whose +0x1668 broadcast the HUD's player indicator layer binds at 0x49F99D0 to rebuild its teammates'
         // markers), so a decoy PlaceBotOnTeam (0x18305C0) put on its thrower's team had no marker above its head
         // (CoreV2 #1063). Best guess at Epic's site: the bot's placement, as Core's players get theirs when placed.
+        // AI that isn't one of the match's players (bIsAnAthenaGameParticipant false in its controller's defaults:
+        // BP_PhoebeController_NonParticipant, 12.x's henchmen and bosses; 11.30's stormtroopers) isn't a member: it
+        // doesn't board (AFortGameStateAthena::PlaceBotsInAircraft), and its death leaves the members alone
+        // (AFortAthenaAIBotController::OnPossesedPawnDied).
         AFortGameStateAthena* const GameState = static_cast<AFortGameStateAthena*>(CachedGameState);
-        if (!GameState || GameState->GamePhase <= EAthenaGamePhase::GetWarmup())
+        if (!GameState || GameState->GamePhase <= EAthenaGamePhase::GetWarmup() || !Bot->IsAnAthenaGameParticipant())
         {
             return;
         }

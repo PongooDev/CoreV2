@@ -2107,8 +2107,11 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
     {
         // Every player still in the match outlived the bot ("Outlive opponents", AthenaOutlive), as they outlive a player
         // who is out (AFortPlayerControllerAthena::OnPawnDied) and Core's bots (FCoreAthenaBotManager::RemoveFromAliveBots).
-        // 11.00+ has no sender of the event left; Epic's bot was one of the match's players (Core-Backend #522).
-        if (GameMode)
+        // 11.00+ has no sender of the event left; Epic's bot was one of the match's players (Core-Backend #522). AI that
+        // isn't one (bIsAnAthenaGameParticipant false: 11.30's stormtroopers, 12.00+'s henchmen and bosses, which
+        // BP_PhoebeController_NonParticipant turns off) is nobody's opponent: 12.60's henchmen alone despawn some 60 times
+        // a match as the storm reaches them (GAB_StormDespawn_MANG's ForceKill), each an outlived opponent for every player.
+        if (GameMode && IsAnAthenaGameParticipant())
         {
             GameMode->SendOutliveStatEvents(DeadPawn);
         }

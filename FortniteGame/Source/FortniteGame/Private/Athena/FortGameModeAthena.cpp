@@ -4686,13 +4686,32 @@ static void LogBotDeath(AFortGameModeAthena* GameMode, AActor* DamagedActor, flo
     const TArray<UActorComponent*> Components = AircraftClass ? Controller->GetComponentsByClass(AircraftClass) : TArray<UActorComponent*>();
     const UFortControllerComponent_Aircraft* Aircraft = Components.Num() > 0 ? reinterpret_cast<const UFortControllerComponent_Aircraft*>(Components[0]) : nullptr;
     const AFortPlayerStateAthena* State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState)));
+    // The cause by its name and the death's tags: a death with no damage and no killer is a ForceKill, whose reason is
+    // the tag. 12.00-12.61's henchmen and bosses (BP_MangPlayerPawn_Parent) answer storm damage (OnDamageServer, a
+    // Gameplay.Damage.OutsideSafeZone tag) with NPC.Ability.NonAttack.TeleportOut, which GAS_MANG's GAB_StormDespawn_MANG
+    // turns into ForceKill(Gameplay.Effect.InstantDeath.Silent) 0-3 s later: the build's own despawn, which ToDeathCause
+    // (12.60 0x1A5F1C0) maps to no cause (Unspecified, 50).
+    FString Cause = TEXT("not stored yet");
+    if (State && AFortPlayerStateAthena::HasSetDeathInfo() && FDeathInfo::HasInitialized() && State->DeathInfo.bInitialized)
+    {
+        const uint8_t Value = static_cast<uint8_t>(State->DeathInfo.DeathCause);
+        const FString Name = EDeathCause::StaticEnumInfo().GetValueName(Value);
+        Cause = FString::FromInt(Value) + (Name.IsEmpty() ? FString() : L" (" + Name + L")");
+    }
+    if (AFortPawn* const FortPawn = AFortPawn::HasDeathTags() ? Cast<AFortPawn>(reinterpret_cast<UObject*>(Pawn)) : nullptr)
+    {
+        const TArray<FGameplayTag>& Tags = static_cast<const FGameplayTagContainer&>(FortPawn->DeathTags).GameplayTags;
+        Cause += Tags.Num() > 0 ? L", death tags " : L", no death tags";
+        for (int32_t Index = 0; Index < Tags.Num(); ++Index)
+        {
+            Cause += (Index > 0 ? L", " : L"") + Tags[Index].TagName.ToString();
+        }
+    }
     UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale bots: %s (%s) died: %.0f damage by %s with %s, at (%.0f, %.0f, %.0f) bone %s, %s; phase %s, death cause %s"), *Pawn->GetName(),
         *Controller->GetName(), Damage, InstigatedBy ? *InstigatedBy->GetName() : L"nobody",
         DamageCauser ? *DamageCauser->GetName() : L"nothing", HitLocation.X, HitLocation.Y, HitLocation.Z, *BoneName.ToString(),
         !Aircraft ? L"no aircraft component" : (Aircraft->IsInAircraft() ? L"still in the aircraft" : L"not in the aircraft"),
-        GameState ? *GameState->GamePhase.ToString() : L"unknown",
-        State && AFortPlayerStateAthena::HasSetDeathInfo() && FDeathInfo::HasInitialized() && State->DeathInfo.bInitialized
-            ? *FString::FromInt(static_cast<int32_t>(State->DeathInfo.DeathCause)) : TEXT("not stored yet"));
+        GameState ? *GameState->GamePhase.ToString() : L"unknown", *Cause);
 #endif
 }
 

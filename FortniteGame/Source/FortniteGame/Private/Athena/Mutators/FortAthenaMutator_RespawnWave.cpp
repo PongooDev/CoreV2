@@ -10,6 +10,7 @@
 #include "Hooks.h"
 #include "Math/UnrealMathUtility.h"
 #include "Natives.h"
+#include "Pawns/FortPawn.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "TimerManager.h"
@@ -26,6 +27,37 @@ static constexpr float MinRespawnTime = 1e-8f;
 // How far a wave's launch may be ahead of the world time when its timer runs: the timer manager and the server's world
 // time count the same seconds in floats, so a wave launches at its own timer even when the two differ in the last bits.
 static constexpr float WaveLaunchTolerance = 0.01f;
+
+// Core's: the death each wave player is waiting on, so the respawn time is answered once per death. 12.50 asks again
+// after the wave has launched (a live 12.50 Payload server: death 02:52:33.289, launch 43.290, asked again at 44.292, 11 s
+// after the death, from the controller's own timer that AFortPlayerControllerZone 0x23B0DE0 sets at the death), and a new
+// wave then re-armed the client's respawn countdown after its respawn (RespawnLoading and the respawn camera again at
+// 52.3, its view left away from its new pawn). A query for the same death (the pawn the player died with, or none once
+// it is gone) after its wave launched is told the respawn is now; only a death with another pawn is a new one.
+// 21.40's unreflected members have nothing like it (its MinRespawnWindowTimeReamining isn't in 12.50).
+struct FRespawnWaveDeath
+{
+    TWeakObjectPtr<AFortPlayerStateAthena> PlayerState;
+    // The pawn the controller had at the death's first query; a destroyed one compares equal to none.
+    FWeakObjectPtr DeadPawn;
+    bool bLaunched = false;
+};
+struct FRespawnWaveDeaths
+{
+    FWeakObjectPtr Mutator;
+    TArray<FRespawnWaveDeath> Deaths;
+};
+static FRespawnWaveDeaths RespawnWaveDeaths;
+
+static TArray<FRespawnWaveDeath>& DeathsOf(const AFortAthenaMutator_RespawnWave* Mutator)
+{
+    if (RespawnWaveDeaths.Mutator.Get() != reinterpret_cast<const UObject*>(Mutator))
+    {
+        RespawnWaveDeaths = FRespawnWaveDeaths();
+        RespawnWaveDeaths.Mutator = reinterpret_cast<const UObject*>(Mutator);
+    }
+    return RespawnWaveDeaths.Deaths;
+}
 
 // A message that outlives the call, for the install's one warning.
 static const wchar_t* Mismatch(const wchar_t* What, int32_t Expected, int32_t Found)
@@ -134,6 +166,26 @@ uint8_t AFortAthenaMutator_RespawnWave::FortGameStateAthena_GetRespawnTimeOverri
     const float Now = GameState->GetServerWorldTimeSeconds();
     const uint8_t Team = static_cast<uint8_t>(PlayerState->TeamIndex);
     const TWeakObjectPtr<AFortPlayerStateAthena> WeakPlayerState(PlayerState);
+    TArray<FRespawnWaveDeath>& Deaths = DeathsOf(this);
+    APawn* const Pawn = PlayerController->GetPawn();
+    const FWeakObjectPtr CurrentPawn(reinterpret_cast<const UObject*>(Pawn));
+    int32_t DeathIndex = Deaths.IndexOfByPredicate([&WeakPlayerState](const FRespawnWaveDeath& Death) { return Death.PlayerState == WeakPlayerState; });
+    const bool bSameDeath = DeathIndex >= 0 && Deaths[DeathIndex].DeadPawn == CurrentPawn;
+    if (DeathIndex >= 0 && !bSameDeath)
+    {
+        // Back with a living pawn: asked about no new death, so nothing is armed (a 0 here would re-arm the playlist's
+        // countdown on a player who is already back).
+        AFortPawn* const FortPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(Pawn));
+        if (FortPawn && !FortPawn->IsDead())
+        {
+            OutRespawnTime = MinRespawnTime;
+            UE_LOG(LogFortRespawnWave, Log, TEXT("Respawn waves: %s is asked with a living pawn after its death, nothing to wait for"), *PlayerController->GetName());
+            return 2;
+        }
+        // A new death.
+        Deaths.RemoveAt(DeathIndex);
+        DeathIndex = -1;
+    }
     TStructArray<FFortAthenaMutator_RespawnWaveTeamData>& Waves = GetMember_WaveDataArray();
     int32_t OpenWave = -1;
     for (int32_t Index = 0; Index < Waves.Num(); ++Index)
@@ -141,7 +193,7 @@ uint8_t AFortAthenaMutator_RespawnWave::FortGameStateAthena_GetRespawnTimeOverri
         FFortAthenaMutator_RespawnWaveTeamData& Wave = Waves[Index];
         const bool bOpen = Wave.TimeStamp() > Now && Wave.Team() == Team;
         const int32_t PlayerIndex = Wave.PlayerStates.Find(WeakPlayerState);
-        if (PlayerIndex >= 0 && bOpen)
+        if (PlayerIndex >= 0 && bOpen && bSameDeath)
         {
             OutRespawnTime = FMath::Max(Wave.TimeStamp() - Now, MinRespawnTime);
             return 2;
@@ -155,6 +207,14 @@ uint8_t AFortAthenaMutator_RespawnWave::FortGameStateAthena_GetRespawnTimeOverri
         {
             OpenWave = Index;
         }
+    }
+    if (bSameDeath)
+    {
+        // Its wave has launched: the game's respawn is under way, so nothing new is armed.
+        Deaths[DeathIndex].bLaunched = true;
+        OutRespawnTime = MinRespawnTime;
+        UE_LOG(LogFortRespawnWave, Log, TEXT("Respawn waves: %s is asked again after its wave launched, it respawns now"), *PlayerController->GetName());
+        return 2;
     }
     if (OpenWave < 0)
     {
@@ -171,6 +231,9 @@ uint8_t AFortAthenaMutator_RespawnWave::FortGameStateAthena_GetRespawnTimeOverri
         OpenWave = Waves.Num() - 1;
         SetNextWaveTimer(Now);
     }
+    FRespawnWaveDeath& Death = Deaths[Deaths.AddDefaulted()];
+    Death.PlayerState = WeakPlayerState;
+    Death.DeadPawn = CurrentPawn;
     FFortAthenaMutator_RespawnWaveTeamData& Wave = Waves[OpenWave];
     Wave.PlayerStates.Add(WeakPlayerState);
     // The HUD's "With {num} teammates" (Uranium_WaveRespawn) reads the replicated waves.
@@ -202,9 +265,22 @@ void AFortAthenaMutator_RespawnWave::OnWaveLaunched()
             continue;
         }
         int32_t Players = 0;
+        TArray<FRespawnWaveDeath>& Deaths = DeathsOf(this);
         for (const TWeakObjectPtr<AFortPlayerStateAthena>& PlayerState : static_cast<TArray<TWeakObjectPtr<AFortPlayerStateAthena>>&>(Wave.PlayerStates))
         {
             Players += PlayerState.IsValid() ? 1 : 0;
+            if (FRespawnWaveDeath* const Death = Deaths.FindByPredicate([&PlayerState](const FRespawnWaveDeath& Entry) { return Entry.PlayerState == PlayerState; }))
+            {
+                Death->bLaunched = true;
+            }
+        }
+        // Players who left are gone from the deaths too.
+        for (int32_t DeathIndex = Deaths.Num() - 1; DeathIndex >= 0; --DeathIndex)
+        {
+            if (!Deaths[DeathIndex].PlayerState.IsValid())
+            {
+                Deaths.RemoveAt(DeathIndex);
+            }
         }
         UE_LOG(LogFortRespawnWave, Log, TEXT("Respawn waves: team %d's wave launches with %d players"), Wave.Team(), Players);
         Waves.RemoveAt(Index);

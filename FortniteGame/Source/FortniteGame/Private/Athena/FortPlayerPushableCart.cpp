@@ -147,7 +147,7 @@ bool AFortPlayerPushableCart::SetSpline(AFortCheckPointSplineActor* SplineActor,
     USceneComponent* const Root = GetRootComponent();
     const FVector Location = Root ? Root->GetComponentLocation() : FVector(0.f, 0.f, 0.f);
     UE_LOG(LogFortPushableCart, Log, TEXT("Operation: Payload: %s on %s at checkpoint %d of %d (%.0f along it), now at (%.0f, %.0f, %.0f)"), *GetName(),
-        *reinterpret_cast<UObject*>(SplineActor)->GetName(), static_cast<int32_t>(CurrentCheckPoint), Indices.Num(), Distance, Location.X, Location.Y, Location.Z);
+        *reinterpret_cast<UObject*>(SplineActor)->GetName(), static_cast<int32_t>(CurrentCheckPoint), Indices.Num() - 1, Distance, Location.X, Location.Y, Location.Z);
     return true;
 #else
     return false;

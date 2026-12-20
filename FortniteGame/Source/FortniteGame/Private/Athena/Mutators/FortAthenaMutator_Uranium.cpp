@@ -343,8 +343,7 @@ void AFortAthenaMutator_Uranium::SetupForNextRound()
     const bool bFirstRound = !CurrentPOI.SplineActor.Get();
     if (!bFirstRound)
     {
-        ++Data.CurrentRoundNumber;
-        // Each round's roles swap when the playlist says so; OnRep_TeamRoles (0x1A25980) broadcasts
+        // The round number moved on as the last round ended (EndRound). Each round's roles swap when the playlist says so; OnRep_TeamRoles (0x1A25980) broadcasts
         // PlayerPushableCartOnTeamsRolesChanged to the mutator's intact OnPushCartTeamsRolesChanged.
         if (bOnRoundEndSwitchTeamRoles.GetValueAtLevel(0.0f) > 0.0f)
         {
@@ -555,7 +554,8 @@ void AFortAthenaMutator_Uranium::HandleRoundPhase(EUraniumRoundPhase NewRoundPha
         Next = EUraniumRoundPhase::HideRoundEnd;
         break;
     case EUraniumRoundPhase::HideRoundEnd:
-        Next = RoundData.CurrentRoundNumber + 1 < NumberOfRounds ? EUraniumRoundPhase::FadeOut : EUraniumRoundPhase::EndGame;
+        // CurrentRoundNumber already counts the round that just ended (EndRound).
+        Next = RoundData.CurrentRoundNumber < NumberOfRounds ? EUraniumRoundPhase::FadeOut : EUraniumRoundPhase::EndGame;
         break;
     case EUraniumRoundPhase::FadeOut:
         Next = EUraniumRoundPhase::SetupForNextRound;
@@ -1104,6 +1104,14 @@ void AFortAthenaMutator_Uranium::EndRound(uint8_t WinningTeam)
     }
     ForceNetUpdate();
     UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: team %d wins round %d"), static_cast<int32_t>(WinningTeam), Data.CurrentRoundNumber + 1);
+    // Core's best guess at where Epic moved the round number on: as the winner is recorded, so the round end's screen
+    // finds it. The client's round results (UUraniumRoundEndWidgetBase's PerkIntroScreenWidget, created at 0x4B9AFC0)
+    // read GetWinningTeamForRound(GetCurrentRound() - 1) (0x1AFB5F0, GetCurrentRound 0x1AF83D0) both at the round's end
+    // and at the next round's intro; with the number moved on only at the next round's setup, round 1's end read
+    // RoundTeamWinners[-1] and showed "THE DEFENDERS STOPPED THE PAYLOAD" to pushers who had delivered it, and every
+    // later round end showed the round before's result. During play it stays the round's 0-based index.
+    ++Data.CurrentRoundNumber;
+    ForceNetUpdate();
     HandleRoundPhase(EUraniumRoundPhase::EndOfRoundStart);
 #endif
 }

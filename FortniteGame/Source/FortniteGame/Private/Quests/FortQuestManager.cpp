@@ -7,6 +7,7 @@
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerControllerAthenaXPComponent.h"
+#include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/GameDataBR.h"
@@ -2311,8 +2312,16 @@ static void SendStatEventToQuests(UFortQuestManager* This, const void* CustomSta
     const FDataTableRowHandle* CustomStat = static_cast<const FDataTableRowHandle*>(CustomStatName);
     UFortQuestItem* const DirectQuest = Type == EFortQuestObjectiveStatEvent::GetCustom() ? DirectStatQuest : nullptr;
     const bool bCustom = DirectQuest || (CustomStat && (static_cast<UDataTable*>(CustomStat->DataTable) || !static_cast<FName>(CustomStat->RowName).IsNone()));
-    // The killer's elimination streak counts this one before the XP table's rows ask for it (Athena.KillStreak).
-    if (PlayerController && !AssistedQuest && !bCustom && Type == EFortQuestObjectiveStatEvent::GetKill() && Natives::AFortPlayerStateAthena_KillStreak > 0 && Cast<AFortPlayerPawn>(TargetObject))
+    // The killer's elimination streak counts this one before the XP table's rows ask for it (Athena.KillStreak). Not a
+    // pawn whose death gives no elimination credit (12.00 on: the henchmen's and bosses' bShouldPawnAwardPoints false,
+    // as AFortAthenaAIBotController's death handling takes it): 12.60's Splash_UltraElimination and
+    // Splash_MonsterElimination rows ("Athena.KillStreak == 5", "== 6") name no target tags, unlike the rows for 2 to 4
+    // (Homebase.Class), so five henchmen in a row gave AccoladeId_005_PentaKill. Best guess, as the streak itself is:
+    // Epic counts it with the eliminations.
+    AFortPlayerPawnAthena* const KilledAthenaPawn = Cast<AFortPlayerPawnAthena>(TargetObject);
+    const bool bAwardsPoints = !KilledAthenaPawn || !AFortPlayerPawnAthena::HasShouldPawnAwardPoints() || KilledAthenaPawn->bShouldPawnAwardPoints;
+    if (PlayerController && !AssistedQuest && !bCustom && Type == EFortQuestObjectiveStatEvent::GetKill() && Natives::AFortPlayerStateAthena_KillStreak > 0 && Cast<AFortPlayerPawn>(TargetObject)
+        && bAwardsPoints)
     {
         AFortPlayerStateAthena* KillerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState)));
         if (AFortGameModeAthena* GameMode = KillerState ? AFortGameModeAthena::GetCurrent(PlayerController) : nullptr)

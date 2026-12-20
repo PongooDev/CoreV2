@@ -450,6 +450,14 @@ public:
     // (the Unreal way to run a RepNotify on the server).
     void SetKillScore(int32_t NewKillScore);
 
+    // 21.40's AFortPlayerStateAthena::IncrementKillStreak (?IncrementKillStreak@AFortPlayerStateAthena@@QEAAXXZ
+    // 0x149191760, its server body stripped to `ret 0`): one more elimination in the player's run (KillStreak, which the
+    // quest condition context reads as Athena.KillStreak), which KillStreakHandle ends the game mode's KillStreakTime
+    // later. Only where the build has both (11.00 on; Natives::AFortPlayerStateAthena_KillStreak).
+    void IncrementKillStreak();
+    // 21.40's ResetKillStreak (0x1491A79A0, client-kept: mov dword [this+10ACh], 0; ret), KillStreakHandle's timer.
+    void ResetKillStreak();
+
     // Whether the match's playlist scores its players' events: Score Royale's FirstToGoalScore (IsScoringPlaylist).
     bool IsScoringMatch();
     // Score Royale's scoring of an event with these tags (5.30 0xC4B5A0, 5.40 0xC5A4F0; the 21.40 exports don't name it,

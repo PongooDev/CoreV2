@@ -2,6 +2,7 @@
 #include "Player/FortPlayerState.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
+#include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/Mutators/FortAthenaMutator_GG.h"
@@ -21,6 +22,7 @@
 #include "ReflectionParams.h"
 #include "StatManager.h"
 #include "Templates/Casts.h"
+#include "TimerManager.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerController, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerController)
@@ -704,6 +706,45 @@ void AFortPlayerStateAthena::SetKillScore(int32_t NewKillScore)
     if (ReportedPlayers > 0)
     {
         UE_LOG(LogFortPlayerController, Log, TEXT("Tournament: team %d has %d eliminations, sent to its %d players (ClientReportTeamKill)"), static_cast<int32_t>(Team), TeamKills, ReportedPlayers);
+    }
+}
+
+void AFortPlayerStateAthena::IncrementKillStreak()
+{
+#if WITH_SERVER_CODE
+    // 11.00 has the run (KillStreak, KillStreakHandle) and its window (AFortGameModeAthena::KillStreakTime, the
+    // constructor's 4.5 s, CL-9562734 0x12C97EA), and the XP table's elimination rows read it ("Athena.KillStreak == 2"
+    // for AccoladeId_002_DoubleKill, up to 6). The body is server code no build has (21.40's is `ret 0`, the client's only
+    // writer is the constructor, CL-9562734 0x1383430) and nothing in 21.40 calls it, so Epic's caller is unknown.
+    // Core's: one more and (re)start KillStreakHandle, which runs ResetKillStreak KillStreakTime later. The handle is the
+    // next 8-aligned member after KillStreak (21.40: +0x10AC, +0x10B0; 12.60: +0xE8C, +0xE90).
+    const ptrdiff_t Offset = Natives::AFortPlayerStateAthena_KillStreak;
+    AFortGameModeAthena* const GameMode = Offset > 0 && AFortGameModeAthena::HasKillStreakTime() ? AFortGameModeAthena::GetCurrent(this) : nullptr;
+    UWorld* const World = GameMode ? GetWorld() : nullptr;
+    if (!World)
+    {
+        return;
+    }
+    uint8_t* const State = reinterpret_cast<uint8_t*>(this);
+    int32_t& KillStreak = *reinterpret_cast<int32_t*>(State + Offset);
+    FTimerHandle& KillStreakHandle = *reinterpret_cast<FTimerHandle*>(State + ((Offset + static_cast<ptrdiff_t>(sizeof(int32_t)) + 7) & ~static_cast<ptrdiff_t>(7)));
+    ++KillStreak;
+    const FScalableFloat& Window = GameMode->KillStreakTime;
+    const float Seconds = Window.GetValueAtLevel(0.0f);
+    World->GetTimerManager().SetTimer(KillStreakHandle, FTimerDelegate::CreateUObject(this, &AFortPlayerStateAthena::ResetKillStreak), Seconds, false);
+    if (KillStreak >= 2)
+    {
+        UE_LOG(LogFortPlayerController, Log, TEXT("Kill streak: %s has %d eliminations in a row (each within %g s)"), *GetPlayerName(), KillStreak, Seconds);
+    }
+#endif
+}
+
+void AFortPlayerStateAthena::ResetKillStreak()
+{
+    const ptrdiff_t Offset = Natives::AFortPlayerStateAthena_KillStreak;
+    if (Offset > 0)
+    {
+        *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(this) + Offset) = 0;
     }
 }
 

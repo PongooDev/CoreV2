@@ -914,7 +914,7 @@ static void MakeConditionContext(FConditionContext& Context, UObject* TargetObje
             Context.Numbers.FindOrAdd(L"athena.weakspotcount") = *reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(PlayerState) + Natives::AFortPlayerStateAthena_WeakSpotCount);
         }
         // The elimination medals: Athena.KillStreak (2 to 6: AccoladeId_002_DoubleKill to _006_MonsterKill;
-        // AFortGameModeAthena::AddKillStreak) and Athena.KillDistance (100 to 250+ metres, and quests'
+        // AFortPlayerStateAthena::IncrementKillStreak) and Athena.KillDistance (100 to 250+ metres, and quests'
         // "Athena.KillDistance>=50"): LastKillDistance, which the dead pawn's death handling sets on the killer's.
         if (Natives::AFortPlayerStateAthena_KillStreak > 0)
         {
@@ -2402,21 +2402,21 @@ static void SendStatEventToQuests(UFortQuestManager* This, const void* CustomSta
     const FDataTableRowHandle* CustomStat = static_cast<const FDataTableRowHandle*>(CustomStatName);
     UFortQuestItem* const DirectQuest = Type == EFortQuestObjectiveStatEvent::GetCustom() ? DirectStatQuest : nullptr;
     const bool bCustom = DirectQuest || (CustomStat && (static_cast<UDataTable*>(CustomStat->DataTable) || !static_cast<FName>(CustomStat->RowName).IsNone()));
-    // The killer's elimination streak counts this one before the XP table's rows ask for it (Athena.KillStreak). Not a
-    // pawn whose death gives no elimination credit (12.00 on: the henchmen's and bosses' bShouldPawnAwardPoints false,
-    // as AFortAthenaAIBotController's death handling takes it): 12.60's Splash_UltraElimination and
-    // Splash_MonsterElimination rows ("Athena.KillStreak == 5", "== 6") name no target tags, unlike the rows for 2 to 4
-    // (Homebase.Class), so five henchmen in a row gave AccoladeId_005_PentaKill. Best guess, as the streak itself is:
-    // Epic counts it with the eliminations.
+    // The killer's elimination streak counts this one (AFortPlayerStateAthena::IncrementKillStreak) before the XP table's
+    // rows ask for it (Athena.KillStreak). Not a pawn whose death gives no elimination credit (12.00 on: the henchmen's
+    // and bosses' bShouldPawnAwardPoints false, as AFortAthenaAIBotController's death handling takes it): 12.60's
+    // Splash_UltraElimination and Splash_MonsterElimination rows ("Athena.KillStreak == 5", "== 6") name no target tags,
+    // unlike the rows for 2 to 4 (Homebase.Class), so five henchmen in a row gave AccoladeId_005_PentaKill. Best guess
+    // at the caller: nothing in 21.40 calls IncrementKillStreak (server code), so Epic's call site is unknown; it is
+    // likely with the eliminations, which this filter follows.
     AFortPlayerPawnAthena* const KilledAthenaPawn = Cast<AFortPlayerPawnAthena>(TargetObject);
     const bool bAwardsPoints = !KilledAthenaPawn || !AFortPlayerPawnAthena::HasShouldPawnAwardPoints() || KilledAthenaPawn->bShouldPawnAwardPoints;
     if (PlayerController && !AssistedQuest && !bCustom && Type == EFortQuestObjectiveStatEvent::GetKill() && Natives::AFortPlayerStateAthena_KillStreak > 0 && Cast<AFortPlayerPawn>(TargetObject)
         && bAwardsPoints)
     {
-        AFortPlayerStateAthena* KillerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState)));
-        if (AFortGameModeAthena* GameMode = KillerState ? AFortGameModeAthena::GetCurrent(PlayerController) : nullptr)
+        if (AFortPlayerStateAthena* KillerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState))))
         {
-            GameMode->AddKillStreak(KillerState);
+            KillerState->IncrementKillStreak();
         }
     }
     if (PlayerController && !AssistedQuest && !bCustom)

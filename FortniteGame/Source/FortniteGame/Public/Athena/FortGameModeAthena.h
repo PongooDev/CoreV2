@@ -368,9 +368,6 @@ public:
     // CL-9562734 0x12C97EA, no curve: Athena_GameMode doesn't set it).
     DefineUStructProperty(FScalableFloat, KillStreakTime)
     static bool HasKillStreakTime() { return Member_KillStreakTime.IsAvailable(); }
-    // Core's reconstruction: one more elimination in KillerPlayerState's run (AFortPlayerStateAthena::KillStreak), which
-    // KillStreakHandle ends KillStreakTime later. Only where the build has both.
-    void AddKillStreak(AFortPlayerStateAthena* KillerPlayerState);
 
     // Removes the placed chests and ammo boxes this match doesn't keep, from the map info's spawn percents (#205): once the
     // bus is under way on builds whose playlists bring their own game data (from 1.11, #238), at once before them. From

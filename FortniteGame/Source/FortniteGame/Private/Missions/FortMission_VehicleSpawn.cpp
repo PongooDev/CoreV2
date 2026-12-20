@@ -14,6 +14,8 @@
 #include "Logging/LogMacros.h"
 #include "Math/Transform.h"
 #include "Math/UnrealMathUtility.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "ReflectionParams.h"
 #include "UObject/Class.h"
 #include "UObject/WeakObjectPtr.h"
@@ -290,6 +292,16 @@ void AFortMission_VehicleSpawn::HookVTables()
     // Save the World only: the class (7.40+) is placed by the zones' mission generation.
     if (BeginPlayOG || !StaticClass() || !Member_SpawnSets.IsAvailable() || !Member_SpawnLocationQuery.IsAvailable() || !AActor::HasOnDestroyed())
     {
+        return;
+    }
+    // Left as the build has it (no board placed) unless the server is started with -StwDriftboards. Epic shipped the
+    // placed Driftboards with 7.40's content update (2019-02-19, "can be found in most zones") and switched them off in
+    // Save the World on 2019-02-24 (turrets not targeting, Storm Chests out of reach); nothing says they came back. The
+    // switch was Epic's server's: the client's SharedMissionLists still lists VehiclePlacement enabled (seen on 11.x
+    // and 12.60), so the data can't tell. The mission itself still loads and runs its blank objective, as it does stripped.
+    if (!FParse::Param(FCommandLine::Get(), L"StwDriftboards"))
+    {
+        UE_LOG(LogFortMission, Log, TEXT("AFortMission_VehicleSpawn::BeginPlay is not restored: Epic had Save the World's placed Driftboards switched off from 2019-02-24 (-StwDriftboards places them)"));
         return;
     }
     UFunction* Destroyed = FindStaticFunction_VehicleDestroyed();

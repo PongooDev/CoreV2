@@ -2102,16 +2102,20 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
     }
     // The players left went down (the game's own bot bookkeeping, bound to the same death, takes the bot off the count):
     // the players still in the match hear it the tick after, once the count is final (AFortGameModeAthena::
-    // SendPlacementUpdateStatEvents).
-    if (bInMatch)
+    // SendPlacementUpdateStatEvents). AI that isn't one of the match's players (bIsAnAthenaGameParticipant false: 11.30's
+    // stormtroopers, 12.00+'s henchmen and bosses, which BP_PhoebeController_NonParticipant turns off) was never counted:
+    // only UAthenaAIServicePlayerBots::AssignTeamAndSquad and PostTeamChange add a bot to the alive bots (21.40
+    // AFortGameModeAthena::AddToAliveBots 0x148FA5DA0, which takes only the playlist's own teams), 12.61's bot registration
+    // (+0x1A3B410) files a bot with the bit (+0x350) off in a second list, apart from the player bots, and PlaceBotsInAircraft
+    // never made it a game member. Its death leaves every count as it was, so it is nobody's opponent and sends no
+    // PlacementUpdate: 12.60's henchmen alone despawn some 60 times a match as the storm reaches them
+    // (GAB_StormDespawn_MANG's ForceKill), each an outlived opponent and a PlacementUpdate for every player.
+    if (bInMatch && IsAnAthenaGameParticipant())
     {
         // Every player still in the match outlived the bot ("Outlive opponents", AthenaOutlive), as they outlive a player
         // who is out (AFortPlayerControllerAthena::OnPawnDied) and Core's bots (FCoreAthenaBotManager::RemoveFromAliveBots).
-        // 11.00+ has no sender of the event left; Epic's bot was one of the match's players (Core-Backend #522). AI that
-        // isn't one (bIsAnAthenaGameParticipant false: 11.30's stormtroopers, 12.00+'s henchmen and bosses, which
-        // BP_PhoebeController_NonParticipant turns off) is nobody's opponent: 12.60's henchmen alone despawn some 60 times
-        // a match as the storm reaches them (GAB_StormDespawn_MANG's ForceKill), each an outlived opponent for every player.
-        if (GameMode && IsAnAthenaGameParticipant())
+        // 11.00+ has no sender of the event left; Epic's bot was one of the match's players (Core-Backend #522).
+        if (GameMode)
         {
             GameMode->SendOutliveStatEvents(DeadPawn);
         }

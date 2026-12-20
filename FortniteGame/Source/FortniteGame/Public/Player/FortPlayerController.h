@@ -189,7 +189,8 @@ public:
     DefineUProperty(TAssetPtr<UObject>, StartRepairSound)
     // The building material (EFortResourceType) and level (EFortResourceLevel, 0-based) this machine's build tool places,
     // and the class it places. Transient and not replicated: the client picks the class it sends in
-    // ServerCreateBuildingActor, so the game's BuildWith only changes the pieces of the machine it runs on.
+    // ServerCreateBuildingActor, so the game's BuildWith only changes the pieces of the machine it runs on. A build with
+    // ServerOnMaterialSelection (10.40 has it, 7.40 doesn't) sends the server the material and level as the player changes them.
     DefineUProperty(uint8_t, CurrentResourceType)
     DefineUProperty(uint8_t, CurrentResourceLevel)
     DefineUProperty(UClass*, CurrentBuildableClass)
@@ -260,6 +261,7 @@ public:
     DefineUFunction(ServerEndEditingBuildingActor)
     DefineUFunction(ServerRepairBuildingActor)
     DefineUFunction(ServerUpgradeBuildingActor)
+    DefineUFunction(ServerOnMaterialSelection)
     DefineUFunction(FortClientPlaySoundAtLocation)
     DefineUFunction(ClientFailedToBeginEditingBuildingActor)
     DefineUFunction(ServerPlayEmoteItem)
@@ -382,6 +384,8 @@ public:
     void ServerEndEditingBuildingActor_Implementation(ABuildingSMActor* BuildingActorToStopEditing);
     void ServerRepairBuildingActor_Implementation(ABuildingSMActor* BuildingActorToRepair);
     void ServerUpgradeBuildingActor_Implementation(ABuildingActor* BuildingActorToUpgrade, int32_t NewUpgradeLevel);
+    // 10.40 has it, 7.40 doesn't. NewResourceLevel is 21.40's EFortResourceLevel::Type, a byte like CurrentResourceLevel.
+    void ServerOnMaterialSelection_Implementation(EFortResourceType NewResourceType, uint8_t NewResourceLevel);
     void FortClientPlaySoundAtLocation(UObject* Sound, const FVector& Location, float VolumeMultiplier, float PitchMultiplier);
     void ClientFailedToBeginEditingBuildingActor(ABuildingSMActor* BuildingActorToStopEditing);
     // Emotes (FortPlayerControllerEmote.cpp): 1.9 strips the emote RPC's play body; Core's follows 1.8.2's.
@@ -522,6 +526,7 @@ private:
     static void ServerEndEditingBuildingActor_ImplementationHK(AFortPlayerController* This, ABuildingSMActor* BuildingActorToStopEditing);
     static void ServerRepairBuildingActor_ImplementationHK(AFortPlayerController* This, ABuildingSMActor* BuildingActorToRepair);
     static void ServerUpgradeBuildingActor_ImplementationHK(AFortPlayerController* This, ABuildingActor* BuildingActorToUpgrade, int32_t NewUpgradeLevel);
+    static void ServerOnMaterialSelection_ImplementationHK(AFortPlayerController* This, uint8_t NewResourceType, uint8_t NewResourceLevel);
     // EmoteRandomNumber is only there on 11.10+: older builds pass nothing in its register.
     static inline void (*ServerPlayEmoteItem_ImplementationOG)(AFortPlayerController* This, const UFortMontageItemDefinitionBase* EmoteAsset, float EmoteRandomNumber) = nullptr;
     static void ServerPlayEmoteItem_ImplementationHK(AFortPlayerController* This, const UFortMontageItemDefinitionBase* EmoteAsset, float EmoteRandomNumber);

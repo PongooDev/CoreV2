@@ -175,6 +175,27 @@ void AFortPlayerController::HookBuildingVTables()
 {
     UObject* PlayerControllerDefault = StaticClass()->GetDefaultObject(false);
     void** PlayerControllerVTable = PlayerControllerDefault ? *reinterpret_cast<void***>(PlayerControllerDefault) : nullptr;
+
+    // ServerOnMaterialSelection_Implementation (10.40 has the RPC, 7.40 doesn't) is stripped the same way: 12.50
+    // (CL-13137020) has the shared empty function 0x6879A0 in slot 0x226 of the controller vtables 0x5DA2848, 0x60A7A38
+    // and 0x60BEA88 (its exec 0x2A05820 calls _Validate at +0x1128, then it at +0x1130). It needs none of the building
+    // helpers found below, so it is restored before they are looked for.
+    UFunction* MaterialSelection = HasBuildResourceSelection() ? FindStaticFunction_ServerOnMaterialSelection() : nullptr;
+    const int32_t MaterialSelectionIndex = MaterialSelection ? Finder::ImplementationIndex(MaterialSelection) : -1;
+    if (PlayerControllerVTable && MaterialSelectionIndex >= 0 && PlayerControllerVTable[MaterialSelectionIndex] == Natives::SharedEmptyFunction)
+    {
+        for (TObjectIterator<UClass> It; It; ++It)
+        {
+            UClass* Class = *It;
+            UObject* ClassDefault = Class->IsChildOf(StaticClass()) ? Class->GetDefaultObject(false) : nullptr;
+            void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+            if (VTable && VTable[MaterialSelectionIndex] == Natives::SharedEmptyFunction)
+            {
+                Hooks::SwapVTable(L"AFortPlayerController::ServerOnMaterialSelection_Implementation", VTable, MaterialSelectionIndex, reinterpret_cast<void*>(&ServerOnMaterialSelection_ImplementationHK));
+            }
+        }
+    }
+
     const TTuple<UFunction*, void*, const wchar_t*> Restorations[] = {
         MakeTuple(StaticFunction_ServerCreateBuildingActor(), FCreateBuildingActorData::StaticStruct()
             ? reinterpret_cast<void*>(static_cast<void (*)(AFortPlayerController*, const FCreateBuildingActorData&)>(&ServerCreateBuildingActor_ImplementationHK))
@@ -672,6 +693,24 @@ void AFortPlayerController::ServerUpgradeBuildingActor_Implementation(ABuildingA
         CallVirtual<void>(BuildingActorToUpgrade, Natives::ABuildingSMActor_OnServerAttemptBuildingUpgradeIndex, this, NewUpgradeLevel);
     }
 #endif
+}
+
+void AFortPlayerController::ServerOnMaterialSelection_Implementation(EFortResourceType NewResourceType, uint8_t NewResourceLevel)
+{
+#if WITH_SERVER_CODE
+    // The client's LocalOnMaterialSelection (21.40 0x14AB68EA0, 12.50 0x2351340) sets these two on its own controller and
+    // sends them here whenever the player changes material. The server reads them where it picks a piece itself: for a
+    // trap with nothing under it, FindAvailableBuildingClassForBuildingTypeAndEditModePattern (12.50 0x2338780, 10.40
+    // 0x199BDD0) takes the affordable class of CurrentResourceType, and with this left at wood the piece was wood whatever
+    // the player had selected (#1187). Best guess: no build keeps the body (21.40's 0x14AB92580 is stripped too).
+    CurrentResourceType = NewResourceType;
+    CurrentResourceLevel = NewResourceLevel;
+#endif
+}
+
+void AFortPlayerController::ServerOnMaterialSelection_ImplementationHK(AFortPlayerController* This, uint8_t NewResourceType, uint8_t NewResourceLevel)
+{
+    This->ServerOnMaterialSelection_Implementation(EFortResourceType{ NewResourceType }, NewResourceLevel);
 }
 
 void AFortPlayerController::ServerCreateBuildingActor_ImplementationHK(AFortPlayerController* This, const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored)

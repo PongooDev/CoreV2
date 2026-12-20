@@ -1246,7 +1246,11 @@ void AFortGameStateAthena::OnPostEarnedKill(AFortPlayerStateAthena* KillerPlayer
     UE_LOG(LogFortGameStateAthena, Log, TEXT("OnPostEarnedKill: %s (team %d) earned a kill; the mutators' team scores are %d and %d of %d"), *KillerPlayerState->GetPlayerName(),
         static_cast<int32_t>(static_cast<uint8_t>(KillerPlayerState->TeamIndex)), static_cast<int32_t>(MutatorGenericInt_0), static_cast<int32_t>(MutatorGenericInt_1),
         static_cast<int32_t>(MutatorGenericInt_2));
-    // And the game mode's own ranking of that score, once its Tick has run (the best team's score and team).
+    // And the game mode's own ranking of that score, once its Tick has run (the best team's score and team). Only
+    // AFortGameModeAthena::CheckWinConditionScoringBased writes them (12.61 0x19274E0, from the Tick's UpdateScoringLogic
+    // 0x1967800), and it returns before that while IsEndGamePhaseAllowed (0x193DAD0) is false: before the safe zones'
+    // phases, or while a special event's AFortAthenaMutator_SpecialEvent holds the end game back (bPreventEndGame,
+    // PauseWinCondition; The Device on Playlist_Fritter_40). Team 0 is never a match team, so team 0 means not ranked yet.
     UWorld* World = HasCurrentHighScore() ? GetWorld() : nullptr;
     if (World)
     {
@@ -1255,7 +1259,14 @@ void AFortGameStateAthena::OnPostEarnedKill(AFortPlayerStateAthena* KillerPlayer
         {
             if (AFortGameStateAthena* GameState = WeakThis.Get())
             {
-                UE_LOG(LogFortGameStateAthena, Log, TEXT("OnPostEarnedKill: the game mode's Tick has team %d best, with %d"), static_cast<int32_t>(GameState->CurrentHighScoreTeam), static_cast<int32_t>(GameState->CurrentHighScore));
+                if (GameState->CurrentHighScoreTeam == 0)
+                {
+                    UE_LOG(LogFortGameStateAthena, Log, TEXT("OnPostEarnedKill: the game mode's Tick hasn't ranked the teams (it waits until the end game is allowed, which a special event's mutator can hold back)"));
+                }
+                else
+                {
+                    UE_LOG(LogFortGameStateAthena, Log, TEXT("OnPostEarnedKill: the game mode's Tick has team %d best, with %d"), static_cast<int32_t>(GameState->CurrentHighScoreTeam), static_cast<int32_t>(GameState->CurrentHighScore));
+                }
             }
         }));
     }

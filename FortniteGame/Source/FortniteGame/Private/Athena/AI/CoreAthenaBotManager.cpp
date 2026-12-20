@@ -1165,14 +1165,10 @@ FCoreAIBotSkills FCoreAthenaBotManager::SkillsForLevel(int32_t Level)
     FCoreAIBotSkills Skills;
     Skills.SkillLevel = FMath::Lerp(0.0f, 3000.0f, T);
     // Building (Chapter 2's bots, 21.40's building skill set and bunker perk, scaled by level as their FScalableFloats
-    // are): a better bot builds more often, faster, and boxes up more. Kept occasional: these bots fill matches.
+    // are): a better bot builds faster and boxes up more. The defensive builds' delay and templates are Phoebe's own
+    // rows, read in InitializeSkills.
     FCoreAthenaBotBuildingSkills& Building = Skills.Building;
-    Building.DefensiveBuildingDelayBetweenBuilds = FMath::Lerp(25.0f, 10.0f, T);
-    Building.DefensiveBuildingDelayDeviationBetweenBuilds = FMath::Lerp(6.0f, 3.0f, T);
     Building.DelayBetweenBuildPieces = FMath::Lerp(0.6f, 0.2f, T);
-    Building.DefensiveBuildingOdds = FMath::Lerp(0.2f, 0.45f, T);
-    Building.WallListWeight = FMath::Lerp(0.85f, 0.5f, T);
-    Building.WallAndRampListWeight = FMath::Lerp(0.15f, 0.5f, T);
     Building.BunkerOddsToActivate = FMath::Lerp(0.2f, 0.6f, T);
     Building.BunkerCooldownDuration = FMath::Lerp(60.0f, 30.0f, T);
     Building.OddsToBeUsedAgainstUnknownThreat = FMath::Lerp(0.1f, 0.35f, T);

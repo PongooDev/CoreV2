@@ -2376,6 +2376,16 @@ void FCoreAthenaBotController::InitializeSkills(int32_t Level)
     {
         AIBotSkills.ShieldItemsUseThresholds[Entry] = PhoebeSkillSetValue(PhoebeShieldItems[Entry].ThresholdRow, AIBotSkills.SkillLevel, PhoebeShieldItems[Entry].Threshold1140);
     }
+    // AI_skill_phoebe_bot_building's defensive terms. Fallback keys are 12.60's rows (CL-13315662; 11.40's dump isn't on
+    // hand): DelayBetweenBuilds 15 up to x 1400, 10 at 1800, 8 at 2200-2400, 5 at 3000; deviation 3, 1 at 3000; template
+    // weights flat 75 / 24 / 1.
+    FCoreAthenaBotBuildingSkills& Building = AIBotSkills.Building;
+    Building.DefensiveBuildingDelayBetweenBuilds = PhoebeSkillSetValue(L"Phoebe.Skill.Building.Defensive.DelayBetweenBuilds", AIBotSkills.SkillLevel, { 15.0f, 15.0f, 15.0f, 15.0f, 15.0f, 10.0f, 8.0f, 8.0f, 5.0f });
+    Building.DefensiveBuildingDelayDeviationBetweenBuilds =
+        PhoebeSkillSetValue(L"Phoebe.Skill.Building.Defensive.DelayDeviationBetweenBuilds", AIBotSkills.SkillLevel, { 3.0f, 3.0f, 3.0f, 3.0f, 3.0f, 3.0f, 3.0f, 3.0f, 1.0f });
+    Building.SingleWallWeight = PhoebeSkillSetValue(L"Phoebe.Skill.Building.Defensive.SingleWallWeight", AIBotSkills.SkillLevel, { 75.0f, 75.0f, 75.0f, 75.0f, 75.0f, 75.0f, 75.0f, 75.0f, 75.0f });
+    Building.SingleRampWeight = PhoebeSkillSetValue(L"Phoebe.Skill.Building.Defensive.SingleRampWeight", AIBotSkills.SkillLevel, { 24.0f, 24.0f, 24.0f, 24.0f, 24.0f, 24.0f, 24.0f, 24.0f, 24.0f });
+    Building.SingleRoofWeight = PhoebeSkillSetValue(L"Phoebe.Skill.Building.Defensive.SingleRoofWeight", AIBotSkills.SkillLevel, { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f });
     // max(DefaultWeaponSelectionDistance + U(-Deviation, Deviation), 0), as 11.31 0x7FF6B9D67346 rolls it.
     AIBotSkills.DefaultWeaponSelectionDistance = RollWithDeviation(
         PhoebeSkillSetValue(L"Phoebe.Skill.Inventory.DefaultWeaponSelectionDistance", AIBotSkills.SkillLevel, { 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f }),
@@ -3678,10 +3688,10 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
             {
                 LastAttacker = Attacker;
                 LastAttackerTime = Now;
-                // Shot in the open: sometimes a wall (and a ramp) goes up towards the shooter (DefensiveBuilding); shot by
-                // an enemy it hadn't seen, sometimes a box (Bunker's unknown threat).
+                // Shot by an enemy in sight: a piece goes up towards the shooter once the last defensive build is old
+                // enough (DefensiveBuilding); shot by an enemy it hadn't seen, sometimes a box (Bunker's unknown threat).
                 AFortPawn* AttackerPawn = reinterpret_cast<AFortPawn*>(Attacker->GetCurrentPawn());
-                if (!bOutside && !Pawn->bIsDBNO && !DefensiveBuilding(Now, AttackerPawn) && AttackerPawn && AttackerPawn != CurrentTarget.Get() && AttackerPawn != LastSeenTarget.Get())
+                if (!bOutside && !Pawn->bIsDBNO && !DefensiveBuilding(Now, AttackerPawn, L"is shot by") && AttackerPawn && AttackerPawn != CurrentTarget.Get() && AttackerPawn != LastSeenTarget.Get())
                 {
                     Bunker(Now, AttackerPawn, true);
                 }
@@ -3875,6 +3885,18 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         else
         {
             Intent = ChooseGoal(Now);
+        }
+        // Phoebe's tree (12.60 BT_Phoebe_Gameplay) runs the DefensiveBuilding evaluator as a service of its Storm and Loot
+        // tasks while a threat is perceived: a bot running from the storm or looting (unarmed, out of ammo) with an enemy
+        // in sight puts a piece up towards it now and then. DefensiveBuilding returns at once until its delay is over.
+        AFortPawn* const Threat = CurrentTarget.Get();
+        if (Threat && bHasVisualLineOfSightOnTarget && Now >= NextDefensiveBuildTime && !Threat->bIsDying)
+        {
+            const bool bStorm = FCString::Strcmp(Intent, L"storm") == 0;
+            if (bStorm || FCString::Strcmp(Intent, L"loot") == 0 || FCString::Strcmp(Intent, L"loot healing") == 0 || FCString::Strcmp(Intent, L"search") == 0)
+            {
+                DefensiveBuilding(Now, Threat, bStorm ? L"runs from the storm with" : L"loots with");
+            }
         }
         // A break-through Loot or SearchContainer started just now (BreakDownFromRoof: the bot is on a roof over its
         // loot) is kept for the next frame's Harvest. Stopped here, it was started again the next frame, every frame:
@@ -9230,55 +9252,67 @@ bool FCoreAthenaBotController::BreakUpThroughCeiling(float Now, const FVector& L
 #endif
 }
 
-bool FCoreAthenaBotController::DefensiveBuilding(float Now, AFortPawn* Attacker)
+bool FCoreAthenaBotController::DefensiveBuilding(float Now, AFortPawn* Threat, const wchar_t* Why)
 {
 #if WITH_SERVER_CODE
-    // 21.40's UFortAthenaAIBotEvaluator_DefensiveBuilding (CanBuildNextTimeDelay, the building skill set's
-    // DefensiveBuildingDelayBetweenBuilds and WeightedBuildingLists): shot out in the open by an enemy it sees, the bot
-    // now and then builds towards them, on the edge of its own grid cell that faces them: a wall, or (a better bot more
-    // often) the wall with a ramp up to it behind, as Chapter 2's bots do. Not on the warmup island (nobody can be hurt
-    // there), nor where the place isn't clear (a house's wall, anyone's piece).
+    // 21.40's UFortAthenaAIBotEvaluator_DefensiveBuilding: Evaluate (0x1535a3550) goes on once the last build is
+    // CanBuildNextTimeDelay old, a delay OnEnter (0x1535bdff0) rolls as max(DefensiveBuildingDelayBetweenBuilds +
+    // U(-Deviation, Deviation), 0); EvaluateDefensiveBuilding (0x1535a8d10) then needs a threat the bot has line of sight
+    // on, more than a building cell away across the ground (2D distance squared > 512 squared), and builds one template
+    // of GetRandomDefensiveBuildingList (0x153564d50: weighted by DefensiveBuildingTemplateWeights, 12.60's single wall,
+    // single ramp and single roof) towards it, on the edge of the bot's own cell that faces it. Epic rolls nothing else:
+    // Core's old extra 20-45% chance per hit is gone. Not on the warmup island (nobody can be hurt there), nor where the
+    // place isn't clear (a house's wall, anyone's piece).
     AFortPlayerPawnAthena* Pawn = GetPawn();
-    if (!Pawn || !Attacker || Now < NextDefensiveBuildTime || BuildQueue.Descriptors.Num() > 0 || State != ECoreAthenaBotState::Landed || !Pawn->bCanBeDamaged || Pawn->bIsDBNO
+    if (!Pawn || !Threat || Now < NextDefensiveBuildTime || BuildQueue.Descriptors.Num() > 0 || State != ECoreAthenaBotState::Landed || !Pawn->bCanBeDamaged || Pawn->bIsDBNO
         || Natives::ABuildingActor_InitializeBuildingActorIndex < 0 || Natives::ABuildingActor_PostInitializeSpawnedBuildingActorIndex < 0)
     {
         return false;
     }
     const FCoreAthenaBotBuildingSkills& Skills = AIBotSkills.Building;
-    // Occasionally: a share of the hits that find it in the open, then the skill set's delay before the next build.
-    NextDefensiveBuildTime = Now + 1.0f;
+    // A threat out of sight or too close is looked at again in half a second (Tick asks every frame while the bot loots;
+    // the line of sight below is a trace).
+    NextDefensiveBuildTime = Now + 0.5f;
     UCharacterMovementComponent* Movement = static_cast<ACharacter*>(reinterpret_cast<APawn*>(Pawn))->CharacterMovement;
-    if (!Movement || Movement->MovementMode != MoveWalking || FMath::FRand() > Skills.DefensiveBuildingOdds)
+    if (!Movement || Movement->MovementMode != MoveWalking)
     {
         return false;
     }
     const FVector Location = LocationOf(Pawn);
-    const FVector Shooter = LocationOf(Attacker);
-    const float Distance = Dist2D(Location, Shooter);
-    // Out in the open: nothing between the bot's eyes and the shooter's.
+    const FVector ThreatLocation = LocationOf(Threat);
+    const float Distance = Dist2D(Location, ThreatLocation);
+    // Line of sight: nothing between the bot's eyes and the threat's.
     const FVector Eye(Location.X, Location.Y, Location.Z + 60.0f);
-    if (Distance < 700.0f || Distance > 8000.0f || IsBlocked(Pawn, Eye, FVector(Shooter.X, Shooter.Y, Shooter.Z + 60.0f)))
+    if (Distance <= BuildingCellSize || IsBlocked(Pawn, Eye, FVector(ThreatLocation.X, ThreatLocation.Y, ThreatLocation.Z + 60.0f)))
     {
         return false;
     }
-    // One of the weighted lists.
-    TArray<FCoreAthenaBotBuildDescriptor> Descriptors;
-    Descriptors.Add({ { 0, 0, 0 }, ECoreOrientedConstructionBuildingType::WallForward });
-    const float TotalWeight = Skills.WallListWeight + Skills.WallAndRampListWeight;
-    const bool bWallAndRamp = TotalWeight > 0.0f && FMath::FRand() * TotalWeight >= Skills.WallListWeight;
-    if (bWallAndRamp)
+    // One template by its weight. The roof is a cone on the bot's own cell, standing on the ground it stands on (a level
+    // up, as Bunker's, it would have no walls to rest on).
+    const float TotalWeight = Skills.SingleWallWeight + Skills.SingleRampWeight + Skills.SingleRoofWeight;
+    const float Roll = FMath::FRand() * TotalWeight;
+    FCoreAthenaBotBuildDescriptor Template = { { 0, 0, 0 }, ECoreOrientedConstructionBuildingType::WallForward };
+    const wchar_t* Kind = L"a wall";
+    if (TotalWeight > 0.0f && Roll >= Skills.SingleWallWeight + Skills.SingleRampWeight)
     {
-        Descriptors.Add({ { 0, 0, 0 }, ECoreOrientedConstructionBuildingType::RampForward });
+        Template = { { 0, 0, 0 }, ECoreOrientedConstructionBuildingType::Roof };
+        Kind = L"a cone";
     }
-    if (!StartBuildingQueue(Now, Shooter, Descriptors, 0.0f, Skills.DelayBetweenBuildPieces, 0.0f, Skills.DelayBetweenBuildPieces, 0.0f, bWallAndRamp ? L"a wall and a ramp" : L"a wall"))
+    else if (TotalWeight > 0.0f && Roll >= Skills.SingleWallWeight)
+    {
+        Template.BuildingType = ECoreOrientedConstructionBuildingType::RampForward;
+        Kind = L"a ramp";
+    }
+    if (!StartBuildingQueue(Now, ThreatLocation, { Template }, 0.0f, Skills.DelayBetweenBuildPieces, 0.0f, Skills.DelayBetweenBuildPieces, 0.0f, Kind))
     {
         return false;
     }
-    NextDefensiveBuildTime = Now + Skills.DefensiveBuildingDelayBetweenBuilds + RandomRange(-1.0f, 1.0f) * Skills.DefensiveBuildingDelayDeviationBetweenBuilds;
+    NextDefensiveBuildTime = Now + FMath::Max(Skills.DefensiveBuildingDelayBetweenBuilds + RandomRange(-1.0f, 1.0f) * Skills.DefensiveBuildingDelayDeviationBetweenBuilds, 0.0f);
     static int32_t Logged = 0;
-    if (Logged++ < 12)
+    if (Logged++ < 40)
     {
-        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is shot by %s %.0f m away in the open and builds %s"), *BotName, *NameOf(reinterpret_cast<UObject*>(Attacker)), Distance / 100.0f, BuildQueue.Reason);
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s %s %s %.0f m away in sight and builds %s towards it (next defensive build in %.0f s at the earliest)"), *BotName, Why,
+            *NameOf(reinterpret_cast<UObject*>(Threat)), Distance / 100.0f, BuildQueue.Reason, NextDefensiveBuildTime - Now);
     }
     return true;
 #else

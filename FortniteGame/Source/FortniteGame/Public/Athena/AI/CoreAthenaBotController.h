@@ -72,21 +72,22 @@ struct FCoreAthenaBotLoadout
 // native system instead (the game's own bot manager, controller and behaviour trees, which ship in the PC paks).
 
 // How a bot builds (Chapter 2's player bots), by skill level: 21.40's UFortAthenaAIBotBuildingDigestedSkillSet (the
-// defensive builds' timing and WeightedBuildingLists) and its UFortAthenaAIPerk_Bunker (FFortAIRuntimePerkInfo_Bunker: the
-// 1x1 box while healing or under fire from an unseen enemy). Epic's are FScalableFloats over the skill level (Digest);
-// their values ship only in later builds' bot data, so these are Core's 🟡, filled by FCoreAthenaBotManager::SkillsForLevel.
+// defensive builds' timing and templates) and its UFortAthenaAIPerk_Bunker (FFortAIRuntimePerkInfo_Bunker: the 1x1 box
+// while healing or under fire from an unseen enemy). Epic's are FScalableFloats over the skill level (Digest). The
+// defensive terms are read from Phoebe_SkillSets in InitializeSkills; the bunker's and the piece delays ship in no build's
+// bot data on hand, so those are Core's 🟡, filled by FCoreAthenaBotManager::SkillsForLevel.
 struct FCoreAthenaBotBuildingSkills
 {
-    // UFortAthenaAIBotBuildingDigestedSkillSet.
+    // UFortAthenaAIBotBuildingDigestedSkillSet. InitializeSkills reads the defensive building terms from Phoebe_SkillSets'
+    // Phoebe.Skill.Building.Defensive rows at the bot's skill; the defaults are 12.60's rows at skill 1333 (level 5).
     float DefensiveBuildingDelayBetweenBuilds = 15.0f;
-    float DefensiveBuildingDelayDeviationBetweenBuilds = 5.0f;
+    float DefensiveBuildingDelayDeviationBetweenBuilds = 3.0f;
     float DelayBetweenBuildPieces = 0.35f;
-    // Core's: the share of hits in the open that the bot answers with a build (Epic's evaluator only has its cooldown).
-    float DefensiveBuildingOdds = 0.33f;
-    // FAthenaFortAIBotWeightedBuildingList::Weight of the two lists Core's bots build from when shot: a wall towards the
-    // shooter, and that wall with a ramp up to it behind (the bunker's forward ramp).
-    float WallListWeight = 0.7f;
-    float WallAndRampListWeight = 0.3f;
+    // DefensiveBuildingTemplateWeights (12.60's AI_skill_phoebe_bot_building): the weights of its three one-piece
+    // templates, a wall, a ramp and a roof towards the threat.
+    float SingleWallWeight = 75.0f;
+    float SingleRampWeight = 24.0f;
+    float SingleRoofWeight = 1.0f;
     // UFortAthenaAIPerk_Bunker (FFortAIRuntimePerkInfo's OddsToActivate and CooldownDuration for the box while healing).
     float BunkerOddsToActivate = 0.4f;
     float BunkerCooldownDuration = 45.0f;
@@ -812,10 +813,11 @@ private:
     bool BreakDownFromRoof(float Now, const FVector& Below);
     // Chapter 2's bot building (21.40), for builds before 8.30. Nothing is built on the warmup island, by a bot that is
     // down or not on its feet, or on 1.1-1.8 (their own building RPC bodies leave the initialize indices unresolved).
-    // UFortAthenaAIBotEvaluator_DefensiveBuilding: hit by an enemy it can see, out in the open, now and then one of the
-    // skill set's WeightedBuildingLists towards it (a wall, or a wall with a ramp up to it), then
-    // DefensiveBuildingDelayBetweenBuilds before the next.
-    bool DefensiveBuilding(float Now, AFortPawn* Attacker);
+    // UFortAthenaAIBotEvaluator_DefensiveBuilding: with a threat it has line of sight on, more than a cell away, one of the
+    // skill set's one-piece templates towards it (a wall, a ramp or a roof), then DefensiveBuildingDelayBetweenBuilds
+    // before the next. Tick asks it when an enemy hurts the bot and, as Phoebe's tree does, while the bot loots with an
+    // enemy in sight.
+    bool DefensiveBuilding(float Now, AFortPawn* Threat, const wchar_t* Why);
     // UFortAthenaAIBotEvaluator_Bunker (UFortAthenaAIPerk_Bunker): a 1x1 box of walls around the bot as it heals, or when
     // an enemy it hadn't seen shoots it (OddsToBeUsedAgainstUnknownThreat), with a cone roof (OddsToUseRoofBuilding) and a
     // ramp inside towards the threat (OddsToBuildForwardRamp). Threat may be null (the way the bot faces then).

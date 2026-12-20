@@ -112,20 +112,23 @@ static void LogHomebaseStats(AFortPlayerController* PlayerController)
 
     // What the stats effect's stat step reads (AFortGameState::ApplyPersonalHomebaseData, 7.00 0xEC3E60, through
     // 0xF34270; 6.31 0xF97D60): the account profile's quantity of each Stat: item, asked with the profile's own
-    // virtual that step calls (`call [rax+248h]` on 6.31 and 7.00, its slot read from the call after the
-    // "Stat:fortitude" reference). Against the stats above it tells whether the profile or the effect loses them.
+    // virtual that step calls, its slot read from the first `call [rax+disp32]` after the "Stat:fortitude" reference:
+    // 0x248 on 6.31, 7.00 and 9.41 (within 0x40 bytes; 9.41 +0x29); 0x270 on 12.00 (CL-11556442, the step at image
+    // +0x227D9F0, ref +0x227DBD2 -> call +0x2A) and 12.60 (CL-13315662, ApplyPersonalHomebaseData +0x1E8F630 -> the
+    // step at image +0x2504100, ref +0x25042B6 -> call +0x97, after the string's FString is built inline). Against the
+    // stats above it tells whether the profile or the effect loses them.
     static const int32_t QuantitySlot = []
     {
         for (const uintptr_t Ref : Finder::StringRefs("Stat:fortitude"))
         {
             const uint8_t* Code = reinterpret_cast<const uint8_t*>(Ref);
-            for (int32_t Offset = 0; Offset < 0x40; ++Offset)
+            for (int32_t Offset = 0; Offset < 0xA0; ++Offset)
             {
                 if (Code[Offset] == 0xFF && Code[Offset + 1] == 0x90)
                 {
                     const int32_t Displacement = *reinterpret_cast<const int32_t*>(Code + Offset + 2);
-                    // Only the slot checked on 6.31 and 7.00: another build's call there is unchecked.
-                    return Displacement == 0x248 ? Displacement / 8 : -1;
+                    // Only the slots checked on those builds: another build's call there is unchecked.
+                    return (Displacement == 0x248 && Offset < 0x40) || Displacement == 0x270 ? Displacement / 8 : -1;
                 }
             }
         }
@@ -135,7 +138,7 @@ static void LogHomebaseStats(AFortPlayerController* PlayerController)
     UFortMcpProfileCampaign* AccountProfile = PlayerInfo ? static_cast<UFortMcpProfileCampaign*>(PlayerInfo->AccountProfile) : nullptr;
     if (QuantitySlot < 0 || !AccountProfile)
     {
-        UE_LOG(LogFort, Log, TEXT("Possess: %s's profile Stat items: %s"), *PlayerController->GetName(), QuantitySlot < 0 ? TEXT("the quantity getter wasn't found (checked on 6.31 and 7.00 only)") : TEXT("no account profile"));
+        UE_LOG(LogFort, Log, TEXT("Possess: %s's profile Stat items: %s"), *PlayerController->GetName(), QuantitySlot < 0 ? TEXT("the quantity getter wasn't found (checked on 6.31, 7.00, 9.41, 12.00 and 12.60 only)") : TEXT("no account profile"));
         return;
     }
     FString Items;

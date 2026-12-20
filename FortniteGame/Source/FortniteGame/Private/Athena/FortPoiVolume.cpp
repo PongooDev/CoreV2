@@ -34,6 +34,8 @@
 #include "Misc/CString.h"
 #include "Misc/Char.h"
 #include "Math/Transform.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Natives.h"
 #include "TimerManager.h"
 #include "Templates/Casts.h"
@@ -2246,8 +2248,14 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
     }
     ForgetPoiVolumesOf(World);
 
+    // Dev only, -PoiFallbackCheck: a dry run of Core's own placement for the volumes that have Epic's brush, to see what a
+    // build whose server assets lack the location volumes level would get. Nothing of theirs is changed: each one's box is
+    // worked out as a brushless volume's is and logged against Epic's bounds ("POI check: ..."). The volumes that really
+    // lack a brush are then placed as if every volume lacked one (the numbered sets count them all).
+    static const bool bFallbackCheck = FParse::Param(FCommandLine::Get(), L"PoiFallbackCheck");
     int32_t Epics = 0;
     TArray<AFortPoiVolume*> Shapeless;
+    TArray<AFortPoiVolume*> Compared;
     for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(World, VolumeClass))
     {
         AFortPoiVolume* Volume = static_cast<AFortPoiVolume*>(Actor);
@@ -2259,11 +2267,15 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         {
             ++Epics;
             UE_LOG(LogFort, Log, TEXT("POI: %s (%s) has its brush (server assets): Epic's own shape, no fallback"), *Volume->GetName(), *Volume->DescribeLocationTags());
+            if (bFallbackCheck)
+            {
+                Compared.Add(Volume);
+            }
             continue;
         }
         Shapeless.Add(Volume);
     }
-    if (Shapeless.Num() == 0)
+    if (Shapeless.Num() == 0 && Compared.Num() == 0)
     {
         UE_LOG(LogFort, Log, TEXT("POI: no volume lacks its brush (%d with Epic's)"), Epics);
         return 0;
@@ -2273,7 +2285,9 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
     TArray<const UObject*> Models;
     // Lower case, so FString's case-insensitive set holds what a case-sensitive one would.
     TSet<FString> Subjects;
-    for (AFortPoiVolume* Volume : Shapeless)
+    TArray<AFortPoiVolume*> Resolving = Shapeless;
+    Resolving.Append(Compared);
+    for (AFortPoiVolume* Volume : Resolving)
     {
         if (const UObject* Model = reinterpret_cast<const UObject*>(static_cast<UModel*>(Volume->Brush)))
         {
@@ -2302,7 +2316,7 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
 
         // The numbered sets, and the plots a subject of several words names in full (ResolveByName).
         Data.PlotNamedBy.AddDefaulted(Data.Plots.Num());
-        for (AFortPoiVolume* Volume : Shapeless)
+        for (AFortPoiVolume* Volume : Resolving)
         {
             const FSubject Subject = SubjectOf(Volume, bMapPoiData);
             if (Subject.Number > 0 && !Subject.Family.IsEmpty())
@@ -2341,8 +2355,13 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
     int32_t Unplaced = 0;
     int32_t Overlapping = 0;
     TMap<FString, int32_t> ShapedByKind;
-    for (AFortPoiVolume* Volume : Shapeless)
+    int32_t ComparedPlaced = 0;
+    int32_t ComparedAtEpics = 0;
+    float ComparedShare = 0.0f;
+    TMap<FString, int32_t> ComparedByKind;
+    for (AFortPoiVolume* Volume : Resolving)
     {
+        const bool bCompare = Compared.Contains(Volume);
         const FString Name = Volume->GetName();
         const FSubject Subject = SubjectOf(Volume, bMapPoiData);
         FString Reason = L"its location tags name nothing";
@@ -2351,6 +2370,11 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         const FVector UnscaledExtent = BrushExtentOf(Volume, BoundsOffset, UnusedOrigin);
         const FResolved Resolved = Subject.Name.IsEmpty() ? FResolved()
             : Resolve(Volume, Subject, Data, FMath::Max(UnscaledExtent.X, UnscaledExtent.Y), FMath::Max(ResolveExtent.X, ResolveExtent.Y), Reason);
+        if (Resolved.Places.Num() == 0 && bCompare)
+        {
+            UE_LOG(LogFort, Log, TEXT("POI check: %s (%s) would not be placed: %s"), *Name, *Volume->DescribeLocationTags(), *Reason);
+            continue;
+        }
         if (Resolved.Places.Num() == 0)
         {
             ++Unplaced;
@@ -2394,6 +2418,12 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         const bool bBrushKnown = BrushExtent.X > 0.0f && BrushExtent.Y > 0.0f;
         const bool bBeyondBrush = !bBrushKnown || Reach.X > BrushExtent.X * 2.0f || Reach.Y > BrushExtent.Y * 2.0f;
         const int32_t Groups = Resolved.Places.Num() > 1 && bBeyondBrush && !Resolved.bFromMapData ? CountPlaceGroups(Resolved.Places, bBrushKnown ? FMath::Max(BrushExtent.X, BrushExtent.Y) : 0.0f) : 1;
+        if (Groups > 1 && bCompare)
+        {
+            UE_LOG(LogFort, Log, TEXT("POI check: %s (%s) would not be placed: the %s give %d places in %d groups over %.0f x %.0f, beyond its brush %s"), *Name, *Volume->DescribeLocationTags(),
+                *Resolved.Source, Resolved.Places.Num(), Groups, Reach.X * 2.0f, Reach.Y * 2.0f, *(bBrushKnown ? Describe(BrushExtent) : FString(L"(unknown)")));
+            continue;
+        }
         if (Groups > 1)
         {
             ++Unplaced;
@@ -2463,6 +2493,28 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
             Shape.Min.Z = -HALF_WORLD_MAX;
             Shape.Max.Z = HALF_WORLD_MAX;
         }
+        if (bCompare)
+        {
+            // Against Epic's bounds, seen from above: "at Epic's place" when the middle of Core's box is inside Epic's; the
+            // share is the boxes' common area over the area either covers.
+            const FBoxSphereBounds& Bounds = Volume->GetBrushComponent()->GetBounds();
+            const FBox Epic(Bounds.Origin - Bounds.BoxExtent, Bounds.Origin + Bounds.BoxExtent);
+            const FVector Middle = Box.GetCenter();
+            const bool bAtEpics = Middle.X >= Epic.Min.X && Middle.X <= Epic.Max.X && Middle.Y >= Epic.Min.Y && Middle.Y <= Epic.Max.Y;
+            const float CommonX = FMath::Max(0.0f, FMath::Min(Box.Max.X, Epic.Max.X) - FMath::Max(Box.Min.X, Epic.Min.X));
+            const float CommonY = FMath::Max(0.0f, FMath::Min(Box.Max.Y, Epic.Max.Y) - FMath::Max(Box.Min.Y, Epic.Min.Y));
+            const float Common = CommonX * CommonY;
+            const float Either = (Box.Max.X - Box.Min.X) * (Box.Max.Y - Box.Min.Y) + (Epic.Max.X - Epic.Min.X) * (Epic.Max.Y - Epic.Min.Y) - Common;
+            const float Share = Either > 0.0f ? Common / Either : 0.0f;
+            ++ComparedPlaced;
+            ComparedAtEpics += bAtEpics ? 1 : 0;
+            ComparedShare += Share;
+            ++ComparedByKind.FindOrAdd(*Resolved.Kind ? FString(Resolved.Kind) : FString(L"other"));
+            UE_LOG(LogFort, Log, TEXT("POI check: %s (%s) would be at %s - %s from %s: %s; Epic's is %s - %s: %s, %.0f from its middle, %.0f%% shared"), *Name, *Volume->DescribeLocationTags(),
+                *Describe(Box.Min), *Describe(Box.Max), *Resolved.Source, *PlaceNames, *Describe(Epic.Min), *Describe(Epic.Max), bAtEpics ? L"at Epic's place" : L"NOT at Epic's place",
+                FMath::Sqrt((Middle.X - Bounds.Origin.X) * (Middle.X - Bounds.Origin.X) + (Middle.Y - Bounds.Origin.Y) * (Middle.Y - Bounds.Origin.Y)), Share * 100.0f);
+            continue;
+        }
         if (!InitPoiBody(Volume, Shape))
         {
             ++Unplaced;
@@ -2497,6 +2549,17 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
     }
     UE_LOG(LogFort, Log, TEXT("POI: %d volumes placed from the world's data (%s; %d of %d pass the overlap test), %d with Epic's brush, %d not placed"), Shaped,
         ByKind.IsEmpty() ? L"none" : *ByKind, Overlapping, Shaped, Epics, Unplaced);
+    if (bFallbackCheck)
+    {
+        FString ComparedKinds;
+        for (const TPair<FString, int32_t>& Kind : ComparedByKind)
+        {
+            ComparedKinds += FString::Printf(L"%s%d by %s", ComparedKinds.IsEmpty() ? L"" : L", ", Kind.Value, *Kind.Key);
+        }
+        UE_LOG(LogFort, Log, TEXT("POI check (-PoiFallbackCheck): of %d volumes with Epic's brush, Core's own placement would place %d (%s): %d at Epic's place, %d not; %d not placed; %.0f%% shared on average"),
+            Compared.Num(), ComparedPlaced, ComparedKinds.IsEmpty() ? L"none" : *ComparedKinds, ComparedAtEpics, ComparedPlaced - ComparedAtEpics, Compared.Num() - ComparedPlaced,
+            ComparedPlaced > 0 ? ComparedShare * 100.0f / ComparedPlaced : 0.0f);
+    }
     return Shaped;
 #else
     return 0;

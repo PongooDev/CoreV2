@@ -164,7 +164,7 @@ static void PickLootDropRounds(UWorld* World, TStructArray<FFortItemEntry>& Loot
 bool ABuildingContainer::ServerOnAttemptInteract(AFortPawn* InteractingPawn)
 {
 #if WITH_SERVER_CODE
-    if (!InteractingPawn || bDestroyed || (Natives::ABuildingContainer_SpawnLootIndex < 0 && !Finder::ResolveBuildingLootLive()) || IsAlreadySearched())
+    if (!InteractingPawn || bDestroyed || (Natives::ABuildingContainer_SpawnLootIndex < 0 && !Finder::ResolveBuildingLootLive()) || IsAlreadySearched(InteractingPawn))
     {
         return false;
     }
@@ -176,10 +176,10 @@ bool ABuildingContainer::ServerOnAttemptInteract(AFortPawn* InteractingPawn)
 #endif
 }
 
-bool ABuildingContainer::IsAlreadySearched()
+bool ABuildingContainer::IsAlreadySearched(AFortPawn* Searcher)
 {
     // Three slots before SpawnLoot up to 3.3, four from 3.5 (Finder::ResolveBuildingLootLive).
-    return ContainerSlot<bool (*)(ABuildingContainer*)>(this, Natives::ABuildingContainer_IsAlreadySearchedIndex - Natives::ABuildingContainer_SpawnLootIndex)(this);
+    return ContainerSlot<bool (*)(ABuildingContainer*, AFortPawn*)>(this, Natives::ABuildingContainer_IsAlreadySearchedIndex - Natives::ABuildingContainer_SpawnLootIndex)(this, Searcher);
 }
 
 float ABuildingContainer::GetSearchTime()
@@ -1105,7 +1105,7 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
     ForceNetUpdate();
     const FTransform ContainerTransform = GetTransform();
     const bool bAthena = AFortGameModeAthena::GetCurrent(this) != nullptr;
-    if (!IsAlreadySearched())
+    if (!IsAlreadySearched(Looter))
     {
         AFortWorldManager* WorldManager = GetWorldManager();
         // A Battle Royale container whose tier was never rolled (no PostUpdate) rolls its redirected group now; a destroyed

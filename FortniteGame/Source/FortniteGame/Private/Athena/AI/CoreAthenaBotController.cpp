@@ -8251,7 +8251,7 @@ bool FCoreAthenaBotController::SearchContainer(float Now, float MaxDistance)
     }
     const bool bWantsChest = bWantsAmmo || bWantsBetter || Consumables.Num() == 0;
     ABuildingContainer* Target = ContainerTarget.Get();
-    if (Target && (Target->IsPendingKill() || Target->bDestroyed || Target->IsAlreadySearched()))
+    if (Target && (Target->IsPendingKill() || Target->bDestroyed || Target->IsAlreadySearched(reinterpret_cast<AFortPawn*>(Pawn))))
     {
         Manager->OnContainerSearched(Target);
         Target = nullptr;

@@ -84,6 +84,7 @@ struct FFortQuestEarnedBadgeData
 class AActor;
 class AFortPawn;
 class AFortPlayerController;
+class AFortPlayerState;
 class APawn;
 class UAbilitySystemComponent;
 class UFortHero;
@@ -99,6 +100,28 @@ struct FFortQuestObjectiveCompletion
     DefineUnrealStruct(FFortQuestObjectiveCompletion, FortniteGame)
     DefineUProperty(FString, StatName)
     DefineUProperty(int32_t, Count)
+};
+
+// 8.00's Party Assist: one objective of the quest a squad member pinned (FPartyAssistQuestData::Objectives), with its
+// count so far.
+struct FPartyAssistObjectiveData
+{
+    DefineUnrealStruct(FPartyAssistObjectiveData, FortniteGame)
+    DefineUProperty(FName, BackEndName)
+    DefineUProperty(int32_t, Count)
+    DefineUProperty(bool, bCompleted)
+};
+
+// The quest a squad member pinned for Party Assist, as each of the others' controllers holds it
+// (AFortPlayerControllerAthena::PartyAssistedMemberData): AssistedPlayer is the member whose quest it is.
+struct FPartyAssistQuestData
+{
+    DefineUnrealStruct(FPartyAssistQuestData, FortniteGame)
+    DefineUProperty(UFortItemDefinition*, AssistedQuestDef)
+    DefineUProperty(AFortPlayerState*, AssistedPlayer)
+    DefineUProperty(int32_t, CurrentQuestStage)
+    DefineUProperty(bool, QuestCompleted)
+    DefineUStructArrayProperty(FPartyAssistObjectiveData, Objectives)
 };
 
 // One of a quest's objectives, as the quest item has it from its profile (the counts are the profile's).
@@ -163,6 +186,10 @@ class UFortQuestManager : public UObject
     DefineUFunction(InitializeQuestAbilities)
     // 12.21+ (Exec, Final, Private; 21.40's UFortCheatManager::Quests_GiveAthenaXp).
     DefineUFunction(GiveAthenaXp)
+    // 8.00's Party Assist (intact, 12.50 native +0x23F9F70): QuestOwner's pinned quest moved through AssistingPlayer. It
+    // writes the new count into the entry of this manager's controller's PartyAssistedMemberData and sends
+    // Client_DisplayQuestUpdate_Assist to the assister and the owner. The server's caller is compiled out.
+    DefineUFunction(AssistedPlayerUpdatedQuest)
 
 public:
     // The quests the manager's profile holds, as quest items (the server's copy for a player).
@@ -196,6 +223,15 @@ public:
     void BindAbilityCommitted(UAbilitySystemComponent* AbilitySystem);
     // Whether one of the player's current quests has an objective for this event (the lists RegisterCurrentQuests fills).
     bool HasQuestsListeningTo(uint8_t Type) const;
+    static bool HasPartyAssist();
+    // Server, Party Assist: the quest the manager's player pinned (the athena profile's PartyAssistedQuest), when it is
+    // one of the current quests, still active, and its definition allows it (UFortQuestItemDefinition::CanPartyAssist).
+    UFortQuestItem* GetPartyAssistedQuest() const;
+    // Server, Party Assist (Core's name: Epic's went with the server code): the pinned quest of the manager's player goes
+    // into the PartyAssistedMemberData of each other member of their squad, and theirs into the player's own.
+    void UpdatePartyAssistedMemberData();
+    void AssistedPlayerUpdatedQuest(const AFortPlayerController* QuestOwner, const UFortItemDefinition* QuestDef, FName BackendName, int32_t CompletionCount, int32_t DeltaChange,
+        const AFortPlayerState* AssistingPlayer, bool ObjectiveCompleted, bool QuestCompleted);
     // Server (10.20 on): takes the equipped quest ability sets off and equips the QuestAbilitySet of each active current
     // quest on PlayerPawn's ability system: the alter ego styles' outfit challenges, "crouch near an enemy", "deal damage
     // after hiding", the Unfused carry/throw/destroy ones and the feats that need to know a recent bus jump or revive.

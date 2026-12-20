@@ -9,6 +9,7 @@
 #include "Math/Vector.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerControllerZone.h"
+#include "Quests/FortQuestManager.h"
 #include "Templates/Function.h"
 #include "UObject/WeakObjectPtr.h"
 
@@ -244,6 +245,12 @@ public:
     DefineUProperty(UAthenaPlayerMatchReport*, MatchReport)
     // 11.00: the player's XP and accolades in the match (FortPlayerControllerAthenaXPComponent.h).
     DefineOptionalUProperty(UFortPlayerControllerAthenaXPComponent*, XPComponent)
+    // 8.00's Party Assist (replicated to the owner, OnRep_PartyAssistedMemberData; 12.50 +0x30E8): the quests the other
+    // members of the player's squad pinned. The client's challenge list shows them, UFortQuestManager::
+    // IsQuestObjectivePartyAssisted reads them (a helper sees the quest's pickups, UQuestInteractableComponent), and the
+    // assist toast looks its entry up. The server's fill is compiled out (UFortQuestManager::UpdatePartyAssistedMemberData).
+    DefineUStructArrayProperty(FPartyAssistQuestData, PartyAssistedMemberData)
+    static bool HasPartyAssistedMemberData() { return FPartyAssistQuestData::StaticStruct() && FPartyAssistObjectiveData::StaticStruct() && Member_PartyAssistedMemberData.IsAvailable(); }
     // The end-of-match screen's stats (FAthenaMatchStats) and its rewards, which end its "Team Still Alive" wait.
     DefineUFunction(ClientSendMatchStatsForPlayer)
     // 1.11: the screen's place and total players, out of FAthenaMatchStats.

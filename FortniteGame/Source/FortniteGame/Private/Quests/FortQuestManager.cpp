@@ -71,6 +71,10 @@ static UFunction* HandlePawnDidDamageFunction = nullptr;
 static UFunction* HandleQuestsUpdatedFunction = nullptr;
 
 static void RegisterCurrentQuests(UFortQuestManager* QuestManager);
+static TArray<AFortPlayerControllerAthena*> PartyAssistMembersOf(AFortPlayerController* PlayerController);
+static UFortQuestManager* AthenaQuestManagerOf(AFortPlayerController* PlayerController);
+static void UpdatePartyAssistObjective(AFortPlayerController* QuestOwner, const UFortItemDefinition* QuestDef, FName BackendName, int32_t Count, bool bCompleted);
+static TArray<TPair<UFortQuestManager*, UFortQuestItem*>> PartyAssistedQuestsOf(UFortQuestManager* QuestManager);
 static void BindPawnDidDamage(UFortQuestManager* QuestManager, APawn* PlayerPawn);
 static void FlushDamageDoneWhenDue(UFortQuestManager* QuestManager, AFortPlayerController* PlayerController, AFortPawn* Pawn);
 static void FlushDamageDone(UFortQuestManager* QuestManager, AFortPawn* Pawn);
@@ -258,6 +262,14 @@ namespace
         // The abilities a quest gives its owner's pawn while it is active (UFortQuestManager::InitializeQuestAbilities).
         DefineUProperty(TAssetPtr<UFortAbilitySet>, QuestAbilitySet)
         static bool HasQuestAbilitySet() { return Member_QuestAbilitySet.IsAvailable(); }
+        // 8.00's Party Assist (intact, 12.50 exec +0x2A70F40): whether a party may help with the quest.
+        DefineUFunction(CanPartyAssist)
+        bool CanPartyAssist()
+        {
+            UFunction* const Function = FindStaticFunction_CanPartyAssist();
+            Reflection::FParams Params(Function);
+            return Function && Params.Call(this) && Params.Take<bool>(L"ReturnValue");
+        }
     };
 
     // An objective's new count for the player's client (AFortPlayerController::UpdatedObjectiveStats, replicated: its
@@ -376,7 +388,11 @@ static void BroadcastQuestObjectiveStateChanged(AFortPlayerController* PlayerCon
 // when the count rose and the objective isn't bHidden, and the quest manager's SelfCompletedUpdatedQuest (0x14E8FF0)
 // sends Client_DisplayQuestUpdate_Self, whose client side (0xDA08E0) shows the toast. The server code binding that
 // delegate is compiled out of the build, so Core calls the bound UFunction where the setter broadcasts.
-static void ShowObjectiveCount(UFortQuestManager* QuestManager, AFortPlayerController* PlayerController, UFortQuestItem* Quest, FName BackendName, int32_t Count)
+// Party Assist: 12.50's setter (0x237E050) takes the squad member whose event moved the count (AssistingPlayer) and then
+// broadcasts the controller's assist delegate (+0x7F8) instead of the self one (+0x7E0), with the same arguments and the
+// assister. UFortQuestManager::AssistedPlayerUpdatedQuest is what listens (its arguments are the delegate's), on the other
+// squad members' quest managers: nothing in the build binds it either.
+static void ShowObjectiveCount(UFortQuestManager* QuestManager, AFortPlayerController* PlayerController, UFortQuestItem* Quest, FName BackendName, int32_t Count, AFortPlayerState* AssistingPlayer = nullptr)
 {
     if (!PlayerController || !Quest || !AFortPlayerControllerQuests::HasUpdatedObjectiveStats())
     {
@@ -420,7 +436,17 @@ static void ShowObjectiveCount(UFortQuestManager* QuestManager, AFortPlayerContr
     const bool bObjectiveCompleted = static_cast<int32_t>(Objective->Count) <= Count;
     const uint8_t State = static_cast<uint8_t>(Quest->quest_state);
     const bool bQuestStateCompleted = State == static_cast<uint8_t>(EFortQuestState::GetCompleted()) || State == static_cast<uint8_t>(EFortQuestState::GetClaimed());
-    if (UFunction* SelfCompletedUpdatedQuest = UFortQuestManager::FindStaticFunction_SelfCompletedUpdatedQuest())
+    if (AssistingPlayer)
+    {
+        for (AFortPlayerControllerAthena* Member : PartyAssistMembersOf(PlayerController))
+        {
+            if (UFortQuestManager* MemberManager = AthenaQuestManagerOf(Member))
+            {
+                MemberManager->AssistedPlayerUpdatedQuest(PlayerController, QuestDefinition, BackendName, Count, DeltaChange, AssistingPlayer, bObjectiveCompleted, bQuestStateCompleted);
+            }
+        }
+    }
+    else if (UFunction* SelfCompletedUpdatedQuest = UFortQuestManager::FindStaticFunction_SelfCompletedUpdatedQuest())
     {
         Reflection::FParams Params(SelfCompletedUpdatedQuest, true);
         Params.Set(L"QuestOwner", PlayerController);
@@ -431,6 +457,10 @@ static void ShowObjectiveCount(UFortQuestManager* QuestManager, AFortPlayerContr
         Params.Set(L"ObjectiveCompleted", bObjectiveCompleted);
         Params.Set(L"QuestCompleted", bQuestStateCompleted);
         Params.Call(QuestManager);
+    }
+    if (!AssistingPlayer)
+    {
+        UpdatePartyAssistObjective(PlayerController, QuestDefinition, BackendName, Count, bObjectiveCompleted);
     }
     BroadcastQuestObjectiveStateChanged(PlayerController, Quest, Definition, BackendName, Count, Count - DeltaChange, bObjectiveCompleted, bQuestStateCompleted);
 }
@@ -2262,14 +2292,22 @@ static void TriggerPetResponses(AFortPlayerController* PlayerController, uint8_t
 // add the event's count to the quest manager's pending progress for their BackendName, once per name; the player's
 // client is shown each objective's new count. An event that asked for a flush, or completed an objective, saves the
 // progress, except for Battle Royale's controllers (UFortQuestManager::SendStatEventWithTagsHK saves theirs).
-static void SendStatEventWithTagsCore(UFortQuestManager* This, const void* CustomStatName, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count, bool bFlush)
+// Party Assist (SendStatEventToPartyAssistedQuests): the event is AssistingController's, a member of the squad of This's
+// player, and only AssistedQuest, the quest This's player pinned, listens to it. The event's XP is its sender's alone.
+static void SendStatEventToQuests(UFortQuestManager* This, const void* CustomStatName, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count, bool bFlush,
+    UFortQuestItem* AssistedQuest, AFortPlayerController* AssistingController)
 {
     UFortRegisteredPlayerInfo* PlayerInfo = This ? Cast<UFortRegisteredPlayerInfo>(This->GetOuter()) : nullptr;
     AFortPlayerController* PlayerController = PlayerInfo ? PlayerControllerOf(PlayerInfo) : nullptr;
+    AFortPlayerState* const AssistingPlayer = AssistedQuest && AssistingController ? Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(AssistingController->PlayerState))) : nullptr;
+    if (AssistedQuest && !AssistingPlayer)
+    {
+        return;
+    }
     const FDataTableRowHandle* CustomStat = static_cast<const FDataTableRowHandle*>(CustomStatName);
     const bool bCustom = CustomStat && (static_cast<UDataTable*>(CustomStat->DataTable) || !static_cast<FName>(CustomStat->RowName).IsNone());
     // The killer's elimination streak counts this one before the XP table's rows ask for it (Athena.KillStreak).
-    if (PlayerController && !bCustom && Type == EFortQuestObjectiveStatEvent::GetKill() && Natives::AFortPlayerStateAthena_KillStreak > 0 && Cast<AFortPlayerPawn>(TargetObject))
+    if (PlayerController && !AssistedQuest && !bCustom && Type == EFortQuestObjectiveStatEvent::GetKill() && Natives::AFortPlayerStateAthena_KillStreak > 0 && Cast<AFortPlayerPawn>(TargetObject))
     {
         AFortPlayerStateAthena* KillerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState)));
         if (AFortGameModeAthena* GameMode = KillerState ? AFortGameModeAthena::GetCurrent(PlayerController) : nullptr)
@@ -2277,7 +2315,7 @@ static void SendStatEventWithTagsCore(UFortQuestManager* This, const void* Custo
             GameMode->AddKillStreak(KillerState);
         }
     }
-    if (PlayerController && !bCustom)
+    if (PlayerController && !AssistedQuest && !bCustom)
     {
         CheckForXPTriggerOnStatEvent(This, PlayerController, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count);
         CheckForTakedownXPEvents(This, PlayerController, Type, TargetObject, TargetTags, SourceTags, ContextTags);
@@ -2311,6 +2349,10 @@ static void SendStatEventWithTagsCore(UFortQuestManager* This, const void* Custo
     for (int32_t QuestIndex = 0; QuestIndex < Quests.Num(); ++QuestIndex)
     {
         UFortQuestItem* Quest = Quests[QuestIndex];
+        if (AssistedQuest && Quest != AssistedQuest)
+        {
+            continue;
+        }
         const uint8_t State = Quest ? static_cast<uint8_t>(Quest->quest_state) : static_cast<uint8_t>(EFortQuestState::GetCompleted());
         UFortQuestItemDefinitionObjectives* Definition = State == static_cast<uint8_t>(EFortQuestState::GetCompleted()) || State == static_cast<uint8_t>(EFortQuestState::GetClaimed()) ? nullptr
             : Cast<UFortQuestItemDefinitionObjectives>(Quest->GetQuestDefinition());
@@ -2377,7 +2419,8 @@ static void SendStatEventWithTagsCore(UFortQuestManager* This, const void* Custo
                     if (!bConditionsMade)
                     {
                         // 11.10's Creative event (CL-9901083, eliminate_fiends_hyena_z): "Context.Tags HasTag Creative.LTM.Hyena_Z || ...".
-                        MakeConditionContext(Conditions, TargetObject, PlayerController, SourceTags, TargetTags, &ContextTags);
+                        // An assisted event's player is the one who did it.
+                        MakeConditionContext(Conditions, TargetObject, AssistedQuest ? AssistingController : PlayerController, SourceTags, TargetTags, &ContextTags);
                         bConditionsMade = true;
                     }
                     FConditionEvaluator Evaluator(Condition, Conditions);
@@ -2455,21 +2498,27 @@ static void SendStatEventWithTagsCore(UFortQuestManager* This, const void* Custo
                 NewCount = Required;
                 bLastEventCompletedObjective = true;
             }
-            ShowObjectiveCount(This, PlayerController, Quest, BackendName, NewCount);
+            ShowObjectiveCount(This, PlayerController, Quest, BackendName, NewCount, AssistingPlayer);
         }
     }
 
     TraceQuestDamage(This, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count, bMatchedObjective ? L"matched" : L"no matching objective");
     if (Processed.Num() > 0)
     {
-        UE_LOG(LogFortQuest, Log, TEXT("SendStatEvent for %s: %d objective(s) listening to event %s%s"), *This->GetName(), Processed.Num(),
-            bCustom ? *static_cast<FName>(CustomStat->RowName).ToString() : *EFortQuestObjectiveStatEvent{ Type }.ToString(), bFlush ? L" (flushed)" : L"");
+        UE_LOG(LogFortQuest, Log, TEXT("SendStatEvent for %s: %d objective(s) listening to event %s%s%s%s"), *This->GetName(), Processed.Num(),
+            bCustom ? *static_cast<FName>(CustomStat->RowName).ToString() : *EFortQuestObjectiveStatEvent{ Type }.ToString(), bFlush ? L" (flushed)" : L"",
+            AssistedQuest ? L", Party Assist from " : L"", AssistedQuest ? *AssistingController->GetName() : L"");
     }
     bLastEventFlushed = bFlush && Processed.Num() > 0;
     if (bLastEventFlushed && !Cast<AFortPlayerControllerAthena>(PlayerController))
     {
         SaveStatEvents(This);
     }
+}
+
+static void SendStatEventWithTagsCore(UFortQuestManager* This, const void* CustomStatName, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count, bool bFlush)
+{
+    SendStatEventToQuests(This, CustomStatName, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count, bFlush, nullptr, nullptr);
 }
 #endif
 
@@ -2548,6 +2597,13 @@ static void RegisterCurrentQuests(UFortQuestManager* QuestManager)
     {
         QuestManager->RegisterQuest(Quests[QuestIndex]);
     }
+    // Party Assist: the quests the squad's other members pinned listen to this player's events too
+    // (SendStatEventToPartyAssistedQuests), so the native senders' check has to let their event types through. The lists
+    // aren't the quests' owner: only their Num is read (Finder::ResolveQuestStatEventListenersLive), no item of theirs.
+    for (const TPair<UFortQuestManager*, UFortQuestItem*>& Assisted : PartyAssistedQuestsOf(QuestManager))
+    {
+        QuestManager->RegisterQuest(Assisted.Value);
+    }
     if (bTraceQuestDamage)
     {
         const uint8_t Damage = static_cast<uint8_t>(EFortQuestObjectiveStatEvent::GetDamage());
@@ -2556,11 +2612,250 @@ static void RegisterCurrentQuests(UFortQuestManager* QuestManager)
 #endif
 }
 
+static UFortQuestManager* AthenaQuestManagerOf(AFortPlayerController* PlayerController)
+{
+    UFortRegisteredPlayerInfo* const PlayerInfo = PlayerController ? static_cast<UFortRegisteredPlayerInfo*>(PlayerController->MyPlayerInfo) : nullptr;
+    return PlayerInfo ? PlayerInfo->GetAthenaQuestManager() : nullptr;
+}
+
+// Party Assist: the other players of PlayerController's party.
+// Core's: Epic's test went with the server code, and the server keeps no party. The player's squad (their team's members
+// with their SquadId) is the nearest it has: a party is matched into one squad, and in the large team modes it bounds
+// the help to the four the HUD's squad list shows instead of the whole team.
+static TArray<AFortPlayerControllerAthena*> PartyAssistMembersOf(AFortPlayerController* PlayerController)
+{
+    TArray<AFortPlayerControllerAthena*> Members;
+#if WITH_SERVER_CODE
+    AFortPlayerStateAthena* const PlayerState = PlayerController && UFortQuestManager::HasPartyAssist()
+        ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState))) : nullptr;
+    AFortTeamInfo* const Team = PlayerState ? static_cast<AFortTeamInfo*>(PlayerState->PlayerTeam) : nullptr;
+    if (!Team)
+    {
+        return Members;
+    }
+    const bool bSquads = AFortPlayerStateAthena::HasSquadId();
+    const TArray<AController*>& TeamMembers = Team->TeamMembers;
+    for (int32_t Index = 0; Index < TeamMembers.Num(); ++Index)
+    {
+        AFortPlayerControllerAthena* const Member = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(TeamMembers[Index]));
+        AFortPlayerStateAthena* const MemberState = Member && static_cast<AFortPlayerController*>(Member) != PlayerController
+            ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Member->PlayerState))) : nullptr;
+        if (MemberState && (!bSquads || static_cast<uint8_t>(MemberState->SquadId) == static_cast<uint8_t>(PlayerState->SquadId)))
+        {
+            Members.Add(Member);
+        }
+    }
+#endif
+    return Members;
+}
+
+// Party Assist: the pinned quests QuestManager's player helps with, each with its owner's quest manager, as the
+// player's PartyAssistedMemberData lists them.
+static TArray<TPair<UFortQuestManager*, UFortQuestItem*>> PartyAssistedQuestsOf(UFortQuestManager* QuestManager)
+{
+    TArray<TPair<UFortQuestManager*, UFortQuestItem*>> Assisted;
+#if WITH_SERVER_CODE
+    UFortRegisteredPlayerInfo* const PlayerInfo = QuestManager && UFortQuestManager::HasPartyAssist() ? Cast<UFortRegisteredPlayerInfo>(QuestManager->GetOuter()) : nullptr;
+    AFortPlayerControllerAthena* const PlayerController = PlayerInfo && PlayerInfo->GetAthenaQuestManager() == QuestManager
+        ? Cast<AFortPlayerControllerAthena>(PlayerControllerOf(PlayerInfo)) : nullptr;
+    if (!PlayerController)
+    {
+        return Assisted;
+    }
+    TStructArray<FPartyAssistQuestData>& MemberData = PlayerController->PartyAssistedMemberData;
+    for (int32_t Index = 0; Index < MemberData.Num(); ++Index)
+    {
+        AFortPlayerState* const AssistedPlayer = MemberData[Index].AssistedPlayer;
+        UFortQuestManager* const AssistedManager = AssistedPlayer ? AthenaQuestManagerOf(Cast<AFortPlayerController>(reinterpret_cast<UObject*>(AssistedPlayer->GetOwner()))) : nullptr;
+        UFortQuestItem* const AssistedQuest = AssistedManager && AssistedManager != QuestManager ? AssistedManager->GetPartyAssistedQuest() : nullptr;
+        if (AssistedQuest && AssistedQuest->GetQuestDefinition() == static_cast<UFortItemDefinition*>(MemberData[Index].AssistedQuestDef))
+        {
+            Assisted.Emplace(AssistedManager, AssistedQuest);
+        }
+    }
+#endif
+    return Assisted;
+}
+
+// Party Assist: Quest, which QuestManager's player (AssistedPlayer) pinned, as an entry of a squad member's
+// PartyAssistedMemberData: the objectives of the quest's stage with their counts so far (the profile's, the saves not
+// yet answered and the progress pending).
+static void WritePartyAssistQuestData(FPartyAssistQuestData& Data, UFortQuestManager* QuestManager, UFortQuestItem* Quest, AFortPlayerState* AssistedPlayer)
+{
+#if WITH_SERVER_CODE
+    UFortQuestItemDefinitionObjectives* const Definition = Cast<UFortQuestItemDefinitionObjectives>(Quest->GetQuestDefinition());
+    const int32_t CurrentStage = Quest->CurrentStage;
+    Data.AssistedQuestDef = Definition;
+    Data.AssistedPlayer = AssistedPlayer;
+    Data.CurrentQuestStage = CurrentStage;
+    Data.QuestCompleted = false;
+    TStructArray<FPartyAssistObjectiveData>& Written = Data.Objectives;
+    TStructArray<FFortMcpQuestObjectiveInfo>& Objectives = Definition->Objectives;
+    for (int32_t Index = 0; Index < Objectives.Num(); ++Index)
+    {
+        FFortMcpQuestObjectiveInfo& Objective = Objectives[Index];
+        const int32_t Stage = Objective.Stage;
+        if (Stage != -1 && Stage != CurrentStage)
+        {
+            continue;
+        }
+        const FName BackendName = Objective.BackendName;
+        const FString StatName = BackendName.ToString();
+        const FFortQuestObjectiveCompletion* const Pending = FindPending(QuestManager, StatName);
+        const int32_t Required = Objective.Count;
+        const int32_t Count = FMath::Min(Required, Quest->GetCompletionCount(BackendName) + CountInFlight(QuestManager, StatName) + (Pending ? static_cast<int32_t>(Pending->Count) : 0));
+        FPartyAssistObjectiveData& ObjectiveData = Written.AddDefaulted();
+        ObjectiveData.BackEndName = BackendName;
+        ObjectiveData.Count = Count;
+        ObjectiveData.bCompleted = Count >= Required;
+    }
+#endif
+}
+
+// Party Assist. Core's: the count QuestOwner's own event gave an objective of the quest they pinned goes into the squad's
+// entries of it, so a helper's challenge list and IsQuestObjectivePartyAssisted follow the owner's progress too. The
+// build writes an entry only from AssistedPlayerUpdatedQuest, which the assist delegate alone reaches (a helper's event).
+static void UpdatePartyAssistObjective(AFortPlayerController* QuestOwner, const UFortItemDefinition* QuestDef, FName BackendName, int32_t Count, bool bCompleted)
+{
+#if WITH_SERVER_CODE
+    if (!AFortPlayerControllerAthena::HasPartyAssistedMemberData() || !QuestOwner || !QuestDef)
+    {
+        return;
+    }
+    const APlayerState* const OwnerState = QuestOwner->PlayerState;
+    for (AFortPlayerControllerAthena* Member : PartyAssistMembersOf(QuestOwner))
+    {
+        TStructArray<FPartyAssistQuestData>& MemberData = Member->PartyAssistedMemberData;
+        for (int32_t Index = 0; Index < MemberData.Num(); ++Index)
+        {
+            FPartyAssistQuestData& Data = MemberData[Index];
+            if (static_cast<UFortItemDefinition*>(Data.AssistedQuestDef) != QuestDef || reinterpret_cast<const APlayerState*>(static_cast<AFortPlayerState*>(Data.AssistedPlayer)) != OwnerState)
+            {
+                continue;
+            }
+            TStructArray<FPartyAssistObjectiveData>& Objectives = Data.Objectives;
+            for (int32_t ObjectiveIndex = 0; ObjectiveIndex < Objectives.Num(); ++ObjectiveIndex)
+            {
+                if (static_cast<FName>(Objectives[ObjectiveIndex].BackEndName) == BackendName)
+                {
+                    Objectives[ObjectiveIndex].Count = Count;
+                    Objectives[ObjectiveIndex].bCompleted = bCompleted;
+                    Member->ForceNetUpdate();
+                }
+            }
+        }
+    }
+#endif
+}
+
+bool UFortQuestManager::HasPartyAssist()
+{
+#if WITH_SERVER_CODE
+    return HasCurrentQuests() && AFortPlayerControllerAthena::HasPartyAssistedMemberData() && UFortMcpProfileAthena::StaticClass() && UFortMcpProfileAthena::HasPartyAssistedQuest()
+        && AFortPlayerState::HasPlayerTeam() && AFortTeamInfo::HasTeamMembers() && FindStaticFunction_AssistedPlayerUpdatedQuest() && UFortQuestItemDefinitionObjectives::FindStaticFunction_CanPartyAssist();
+#else
+    return false;
+#endif
+}
+
+UFortQuestItem* UFortQuestManager::GetPartyAssistedQuest() const
+{
+#if WITH_SERVER_CODE
+    UFortMcpProfileAthena* const Profile = HasPartyAssist() ? Cast<UFortMcpProfileAthena>(static_cast<FWeakObjectPtr&>(BoundProfile).Get()) : nullptr;
+    UFortQuestItem* const Quest = Profile ? static_cast<UFortQuestItem*>(Profile->PartyAssistedQuest) : nullptr;
+    const TArray<UFortQuestItem*>& Quests = CurrentQuests;
+    if (!Quest || !Quests.Contains(Quest) || !(Quest->quest_state == EFortQuestState::GetActive()))
+    {
+        return nullptr;
+    }
+    UFortQuestItemDefinitionObjectives* const Definition = Cast<UFortQuestItemDefinitionObjectives>(Quest->GetQuestDefinition());
+    return Definition && Definition->CanPartyAssist() ? Quest : nullptr;
+#else
+    return nullptr;
+#endif
+}
+
+void UFortQuestManager::UpdatePartyAssistedMemberData()
+{
+#if WITH_SERVER_CODE
+    UFortRegisteredPlayerInfo* const PlayerInfo = HasPartyAssist() ? Cast<UFortRegisteredPlayerInfo>(GetOuter()) : nullptr;
+    AFortPlayerControllerAthena* const PlayerController = PlayerInfo && PlayerInfo->GetAthenaQuestManager() == this ? Cast<AFortPlayerControllerAthena>(PlayerControllerOf(PlayerInfo)) : nullptr;
+    AFortPlayerState* const PlayerState = PlayerController ? Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState))) : nullptr;
+    if (!PlayerState)
+    {
+        return;
+    }
+    UFortQuestItem* const Pinned = GetPartyAssistedQuest();
+    TStructArray<FPartyAssistQuestData>& Own = PlayerController->PartyAssistedMemberData;
+    const bool bHadOwn = Own.Num() > 0;
+    Own.Empty();
+    int32_t Helpers = 0;
+    for (AFortPlayerControllerAthena* Member : PartyAssistMembersOf(PlayerController))
+    {
+        UFortQuestManager* const MemberManager = AthenaQuestManagerOf(Member);
+        AFortPlayerState* const MemberState = MemberManager ? Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Member->PlayerState))) : nullptr;
+        if (!MemberState)
+        {
+            continue;
+        }
+        if (UFortQuestItem* const MemberPinned = MemberManager->GetPartyAssistedQuest())
+        {
+            WritePartyAssistQuestData(Own.AddDefaulted(), MemberManager, MemberPinned, MemberState);
+        }
+        TStructArray<FPartyAssistQuestData>& Theirs = Member->PartyAssistedMemberData;
+        bool bHadTheirs = false;
+        for (int32_t Index = Theirs.Num() - 1; Index >= 0; --Index)
+        {
+            // An entry whose player has gone (the reference is cleared with the player state) goes too.
+            AFortPlayerState* const AssistedPlayer = Theirs[Index].AssistedPlayer;
+            if (!AssistedPlayer || AssistedPlayer == PlayerState)
+            {
+                bHadTheirs |= AssistedPlayer == PlayerState;
+                Theirs.RemoveAt(Index);
+            }
+        }
+        if (Pinned)
+        {
+            WritePartyAssistQuestData(Theirs.AddDefaulted(), this, Pinned, PlayerState);
+            Helpers += bHadTheirs ? 0 : 1;
+        }
+        if (Pinned || bHadTheirs)
+        {
+            Member->ForceNetUpdate();
+            RegisterCurrentQuests(MemberManager);
+        }
+    }
+    if (bHadOwn || Own.Num() > 0)
+    {
+        PlayerController->ForceNetUpdate();
+    }
+    if (Helpers > 0)
+    {
+        UE_LOG(LogFortQuest, Log, TEXT("Party Assist: %s's %s is with %d more squad member(s) (PartyAssistedMemberData), their events move it too"), *PlayerController->GetName(),
+            *Pinned->GetQuestDefinition()->GetName(), Helpers);
+    }
+#endif
+}
+
+void UFortQuestManager::AssistedPlayerUpdatedQuest(const AFortPlayerController* QuestOwner, const UFortItemDefinition* QuestDef, FName BackendName, int32_t CompletionCount, int32_t DeltaChange,
+    const AFortPlayerState* AssistingPlayer, bool ObjectiveCompleted, bool QuestCompleted)
+{
+    Reflection::FParams Params(FindStaticFunction_AssistedPlayerUpdatedQuest(), true);
+    if (Params.Set(L"QuestOwner", QuestOwner) && Params.Set(L"QuestDef", QuestDef) && Params.Set(L"BackendName", BackendName) && Params.Set(L"CompletionCount", CompletionCount)
+        && Params.Set(L"DeltaChange", DeltaChange) && Params.Set(L"AssistingPlayer", AssistingPlayer) && Params.Set(L"ObjectiveCompleted", ObjectiveCompleted) && Params.Set(L"QuestCompleted", QuestCompleted))
+    {
+        Params.Call(this);
+    }
+}
+
 DEFINE_FUNCTION(UFortQuestManager::execHandleQuestsUpdated)
 {
     P_FINISH;
     P_NATIVE_BEGIN;
-    RegisterCurrentQuests(static_cast<UFortQuestManager*>(Context));
+    UFortQuestManager* const QuestManager = static_cast<UFortQuestManager*>(Context);
+    // Before the lists, which take the squad's pinned quests from the data this fills.
+    QuestManager->UpdatePartyAssistedMemberData();
+    RegisterCurrentQuests(QuestManager);
     P_NATIVE_END;
 }
 
@@ -2573,6 +2868,7 @@ void UFortQuestManager::BindQuestsUpdated()
     }
     FMulticastScriptDelegate& Delegate = OnQuestsUpdated;
     Delegate.AddUniqueDynamic(this, HandleQuestsUpdatedFunction->GetFName());
+    UpdatePartyAssistedMemberData();
     RegisterCurrentQuests(this);
 #endif
 }
@@ -3849,6 +4145,78 @@ static void SendCustomStatEventHK(UFortQuestManager* This, const void* Objective
 #endif
 }
 
+#if WITH_SERVER_CODE
+// Battle Royale: what an event's progress does next for its quest manager (SendStatEventWithTagsHK says why): held for the
+// end of the match, saved at once, or saved within SaveDelay.
+static void SaveProgressAfterStatEvent(UFortQuestManager* This, AFortGameModeAthena* GameMode, uint8_t Type, UObject* TargetObject, bool bFlush)
+{
+    const AFortPlayerControllerAthena* PlayerController = reinterpret_cast<AFortPlayerControllerAthena*>(PlayerControllerOf(Cast<UFortRegisteredPlayerInfo>(This->GetOuter())));
+    const bool bPawnDamageDone = !bInTimedDamageFlush && Type == EFortQuestObjectiveStatEvent::GetDamage() && TargetObject && PlayerController
+        && TargetObject == reinterpret_cast<UObject*>(PlayerController->GetPawn());
+    const TArray<AFortPlayerControllerAthena*>& Alive = GameMode->AlivePlayers;
+    bool bInMatch = false;
+    for (int32_t Index = 0; Index < Alive.Num() && !bInMatch; ++Index)
+    {
+        bInMatch = Alive[Index] == PlayerController;
+    }
+    // 11.00+: held while the player is in the match, then saved after the end-of-match ClientQuestsUpdated
+    // (UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress). Only leaving AlivePlayers ends the hold here, not
+    // bPawnDamageDone: 11.00+ have no native flush of the pawn's recorded damage at its death (gone from 10.30), so a Damage
+    // event about the player's own pawn is Core's HandlePawnDidDamage for a hit on themselves, mid-match. One flushed a
+    // living winner's hold at 21:34:39 (#1128, 12.30: mid-match UpdateQuests resumed, the end-of-match list stayed empty).
+    // The death itself ends it from OnPawnDied.
+    UFortPlayerControllerAthenaXPComponent* XPComponent = PlayerController && UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress()
+        ? static_cast<UFortPlayerControllerAthenaXPComponent*>(const_cast<AFortPlayerControllerAthena*>(PlayerController)->XPComponent) : nullptr;
+    if (XPComponent && !MatchQuestUpdatesOf(This, reinterpret_cast<UObject*>(GameMode)).bQuestsReported)
+    {
+        if (!bInMatch)
+        {
+            XPComponent->SendEndOfMatchQuests(This);
+        }
+        return;
+    }
+    if (bFlush || bLastEventFlushed || !bInMatch || bPawnDamageDone)
+    {
+        SaveProgress(This);
+        return;
+    }
+    SaveWhenDue(GameMode->GetWorld(), This);
+}
+
+// 8.00's Party Assist: a squad member's event also goes to the quest each other member pinned, as their own event would,
+// for that member's quest manager and profile. Epic's sender went with SendStatEventWithTags (stripped since 1.10), so
+// which squad members it asked isn't in any build: Core asks the ones the sender's own PartyAssistedMemberData lists,
+// the data the sender's client is shown and IsQuestObjectivePartyAssisted answers from.
+static void SendStatEventToPartyAssistedQuests(UFortQuestManager* This, AFortGameModeAthena* GameMode, const void* CustomStatName, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags,
+    const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count, bool bFlush)
+{
+    // Core's: the events every squad member gets for themselves stay their own, or a pinned quest would count one
+    // elimination, placement or minute once per member: the team senders' (SendTeamStatEvent and the game mode's), and
+    // the match's (each player's own rank, win, outlived players, storm phase and time).
+    static const TArray<uint8_t> OwnEvents = []
+    {
+        TArray<uint8_t> Types;
+        for (const wchar_t* Name : { L"TeamKill", L"SquadDamage", L"TeamInteract", L"Win", L"AthenaRank", L"AthenaOutlive", L"PlacementUpdate", L"StormPhase", L"TimeElapsed" })
+        {
+            Types.Add(EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(Name));
+        }
+        return Types;
+    }();
+    if (OwnEvents.Contains(Type))
+    {
+        return;
+    }
+    AFortPlayerController* const PlayerController = PlayerControllerOf(Cast<UFortRegisteredPlayerInfo>(This->GetOuter()));
+    // The quests are taken first: an assisted quest's update writes PartyAssistedMemberData entries.
+    for (const TPair<UFortQuestManager*, UFortQuestItem*>& Pair : PartyAssistedQuestsOf(This))
+    {
+        bLastEventFlushed = false;
+        SendStatEventToQuests(Pair.Key, CustomStatName, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count, bFlush, Pair.Value, PlayerController);
+        SaveProgressAfterStatEvent(Pair.Key, GameMode, Type, TargetObject, bFlush);
+    }
+}
+#endif
+
 static void SendStatEventWithTagsHK(UFortQuestManager* This, const void* CustomStatName, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count, bool bFlush)
 {
 #if WITH_SERVER_CODE
@@ -3981,37 +4349,8 @@ static void SendStatEventWithTagsHK(UFortQuestManager* This, const void* CustomS
     // building (0xD1D4B6), which a Cube Fragment (BP_DeimosRift) isn't. Epic's 6.21 (CL-4526925) records a building
     // with the native tag Deimos.Spawner too (0xD27D74), lets Deimos.Spawner through DamageDoneTargetQuest_AllowedTags,
     // and asks for Deimos.Spawner and Gameplay.Damage in the row.
-    const AFortPlayerControllerAthena* PlayerController = reinterpret_cast<AFortPlayerControllerAthena*>(PlayerControllerOf(PlayerInfo));
-    const bool bPawnDamageDone = !bInTimedDamageFlush && Type == EFortQuestObjectiveStatEvent::GetDamage() && TargetObject && PlayerController
-        && TargetObject == reinterpret_cast<UObject*>(PlayerController->GetPawn());
-    const TArray<AFortPlayerControllerAthena*>& Alive = GameMode->AlivePlayers;
-    bool bInMatch = false;
-    for (int32_t Index = 0; Index < Alive.Num() && !bInMatch; ++Index)
-    {
-        bInMatch = Alive[Index] == PlayerController;
-    }
-    // 11.00+: held while the player is in the match, then saved after the end-of-match ClientQuestsUpdated
-    // (UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress). Only leaving AlivePlayers ends the hold here, not
-    // bPawnDamageDone: 11.00+ have no native flush of the pawn's recorded damage at its death (gone from 10.30), so a Damage
-    // event about the player's own pawn is Core's HandlePawnDidDamage for a hit on themselves, mid-match. One flushed a
-    // living winner's hold at 21:34:39 (#1128, 12.30: mid-match UpdateQuests resumed, the end-of-match list stayed empty).
-    // The death itself ends it from OnPawnDied.
-    UFortPlayerControllerAthenaXPComponent* XPComponent = PlayerController && UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress()
-        ? static_cast<UFortPlayerControllerAthenaXPComponent*>(const_cast<AFortPlayerControllerAthena*>(PlayerController)->XPComponent) : nullptr;
-    if (XPComponent && !MatchQuestUpdatesOf(This, reinterpret_cast<UObject*>(GameMode)).bQuestsReported)
-    {
-        if (!bInMatch)
-        {
-            XPComponent->SendEndOfMatchQuests(This);
-        }
-        return;
-    }
-    if (bFlush || bLastEventFlushed || !bInMatch || bPawnDamageDone)
-    {
-        SaveProgress(This);
-        return;
-    }
-    SaveWhenDue(GameMode->GetWorld(), This);
+    SaveProgressAfterStatEvent(This, GameMode, Type, TargetObject, bFlush);
+    SendStatEventToPartyAssistedQuests(This, GameMode, CustomStatName, Type, TargetObject, EventTargetTags, EventSourceTags, EventContextTags, Count, bFlush);
 #else
     SendStatEventWithTagsOG(This, CustomStatName, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count, bFlush);
 #endif

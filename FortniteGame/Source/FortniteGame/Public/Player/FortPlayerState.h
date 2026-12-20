@@ -133,7 +133,9 @@ public:
     DefineUProperty(UAbilitySystemComponent*, AbilitySystemComponent)
     DefineUProperty(uint8_t, CharacterGender)
     DefineUProperty(UCustomCharacterPart*, CharacterParts)
-    DefineUProperty(int32_t, WorldPlayerId)
+    // An int32 before (12.00 +0x360), an int16 in 12.60 (CL-13315662 FPropertyParams 0x7FF61D50CDD8, +0x336; 21.40
+    // the same, +0x41E): the int32 read of 12.60's was the fatal "not available" as a Party Royale player logged in.
+    DefineNarrowedUProperty(int32_t, int16_t, WorldPlayerId)
     // The player's platform code (WIN, PSN, XBL, SWT, AND, IOS, ...), from 3.3.
     DefineOptionalUProperty(FString, Platform)
     DefineUProperty(bool, bIsFinalizingExperience)

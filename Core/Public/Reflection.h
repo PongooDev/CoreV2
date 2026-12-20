@@ -239,6 +239,19 @@ public: \
     void SetMember_##Name(Type const& Value) { GetMember_##Name() = Value; } \
     __declspec(property(get = GetMember_##Name, put = SetMember_##Name)) Type Name;
 
+// A member Epic narrowed (AFortPlayerState::WorldPlayerId, an int32 in 12.00 and an int16 in 12.60 and 21.40): Type is
+// the width older builds reflect, NarrowedType the later one. Reads widen and writes narrow; a build with neither
+// width fails as DefineUProperty does.
+#define DefineNarrowedUProperty(Type, NarrowedType, Name) \
+private: \
+    static inline Reflection::FMemberInfo Member_##Name{ &StaticReflectionOwner, TEXT(#Name), sizeof(Type), Reflection::EMemberKind::Value }; \
+    static inline Reflection::FMemberInfo Member_##Name##Narrowed{ &StaticReflectionOwner, TEXT(#Name), sizeof(NarrowedType), Reflection::EMemberKind::Value }; \
+    static bool IsNarrowed_##Name() { return !Member_##Name.IsAvailable() && Member_##Name##Narrowed.IsAvailable(); } \
+public: \
+    Type GetMember_##Name() const { return IsNarrowed_##Name() ? static_cast<Type>(Reflection::AccessMember<NarrowedType>(this, Member_##Name##Narrowed)) : Reflection::AccessMember<Type>(this, Member_##Name); } \
+    void SetMember_##Name(Type const& Value) { if (IsNarrowed_##Name()) { Reflection::AccessMember<NarrowedType>(this, Member_##Name##Narrowed) = static_cast<NarrowedType>(Value); } else { Reflection::AccessMember<Type>(this, Member_##Name) = Value; } } \
+    __declspec(property(get = GetMember_##Name, put = SetMember_##Name)) Type Name;
+
 // A member only some builds reflect (AFortPlayerController::QuickBars, which 7.40 drops): where the build has none it
 // reads as Type{} and a write to it is dropped, so code that already handles the empty value needs no gate of its own.
 #define DefineOptionalUProperty(Type, Name) \

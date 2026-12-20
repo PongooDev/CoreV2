@@ -50,7 +50,8 @@ class ABuildingActor : public AActor
     DefineUFunction(SetTeam)
 
 public:
-    DefineUProperty(int32_t, OwnerPersistentID)
+    // The builder's WorldPlayerId, narrowed with it: an int16 in 12.60 (CL-13315662 FPropertyParams 0x7FF61D29DCF8, +0x350).
+    DefineNarrowedUProperty(int32_t, int16_t, OwnerPersistentID)
     // Spectator (the constructor's, 1.7.2 0x40B548) until the building gets one. A piece's team decides who may edit it:
     // ABuildingSMActor's CanBePlayerEdited (1.7.2 0x461EF0, 1.8 0x4646F0) lets only the editor's own team edit it, anyone
     // when it is Spectator. A trap's targets are filtered by it: a pawn on its team is friendly (AFortGameState 0x583360),

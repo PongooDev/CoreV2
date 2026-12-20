@@ -146,7 +146,8 @@ public:
     DefineUStructProperty(FFortPickupLocationData, PickupLocationData)
     static bool HasPickupLocationData() { return Member_PickupLocationData.IsAvailable(); }
     DefineUProperty(FGuid, OptionalMissionGuid)
-    DefineUProperty(int32_t, OptionalOwnerID)
+    // A WorldPlayerId, narrowed with it: an int16 in 12.60 (CL-13315662 FPropertyParams 0x7FF61D4C2500, +0x452).
+    DefineNarrowedUProperty(int32_t, int16_t, OptionalOwnerID)
     DefineUProperty(AFortPawn*, PawnWhoDroppedPickup)
     DefineUProperty(UProjectileMovementComponent*, MovementComponent)
     DefineBitfieldUProperty(bPickedUp)

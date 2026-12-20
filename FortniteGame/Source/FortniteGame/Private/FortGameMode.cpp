@@ -106,7 +106,10 @@ void AFortGameMode::SetPlaylistsToServe()
         {
             return;
         }
-        // FParse::Value reads the first switch of a name only, so each list goes in one switch.
+        // FParse::Value reads the first switch of a name only, so each list goes in one switch, quoted: the session
+        // reads it with bShouldStopOnSeparator (12.60 0x7FF617AF9D10 -> FParse::Value 0x7FF61864A880), which ends an
+        // unquoted value at its first ',' and a quoted one at the closing quote, then splits it on ','. Unquoted, a
+        // Battle Royale server excluded Playlist_Crucible_Solo alone and took Party Royale's tickets.
         FString Serves;
         FString Excludes;
         for (const FPlaylistMap& Entry : PlaylistMaps)
@@ -125,11 +128,11 @@ void AFortGameMode::SetPlaylistsToServe()
         }
         if (Serves.Len() > 0)
         {
-            FCommandLine::AddSwitch(*FString::Printf(L"ServesPlaylists=%s", *Serves));
+            FCommandLine::AddSwitch(*FString::Printf(L"ServesPlaylists=\"%s\"", *Serves));
         }
         if (Excludes.Len() > 0)
         {
-            FCommandLine::AddSwitch(*FString::Printf(L"ExcludesPlaylists=%s", *Excludes));
+            FCommandLine::AddSwitch(*FString::Printf(L"ExcludesPlaylists=\"%s\"", *Excludes));
         }
         return;
     }

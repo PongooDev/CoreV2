@@ -72,6 +72,28 @@ static EWhitelistSwap SwapWhitelist()
     return EWhitelistSwap::Swapped;
 }
 
+// Whether an argument CommandLineToArgvW split out is the switch: case-insensitive, the switch's quotes left out, as
+// CommandLineToArgvW takes them out of the argument (-ExcludesPlaylists="A,B" is the argument -ExcludesPlaylists=A,B).
+static bool IsSameSwitch(const wchar_t* Argument, const wchar_t* Switch)
+{
+    for (;; ++Switch)
+    {
+        if (*Switch == L'"')
+        {
+            continue;
+        }
+        if (towlower(*Argument) != towlower(*Switch))
+        {
+            return false;
+        }
+        if (!*Switch)
+        {
+            return true;
+        }
+        ++Argument;
+    }
+}
+
 static bool HasSwitch(const wchar_t* CommandLine, const wchar_t* Switch)
 {
     int32_t Count = 0;
@@ -80,7 +102,7 @@ static bool HasSwitch(const wchar_t* CommandLine, const wchar_t* Switch)
     for (int32_t Index = 0; Arguments && Index < Count && !bFound; ++Index)
     {
         const wchar_t* Argument = Arguments[Index];
-        bFound = (Argument[0] == L'-' || Argument[0] == L'/') && _wcsicmp(Argument + 1, Switch) == 0;
+        bFound = (Argument[0] == L'-' || Argument[0] == L'/') && IsSameSwitch(Argument + 1, Switch);
     }
     LocalFree(Arguments);
     return bFound;

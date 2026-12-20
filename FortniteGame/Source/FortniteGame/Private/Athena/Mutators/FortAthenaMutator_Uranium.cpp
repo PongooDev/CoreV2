@@ -62,6 +62,40 @@ static AController* ControllerOf(APlayerState* PlayerState)
     return PlayerState ? Cast<AController>(reinterpret_cast<UObject*>(reinterpret_cast<AActor*>(PlayerState)->GetOwner())) : nullptr;
 }
 
+// Each player controller without a pawn asks for its restart (ServerRestartPlayer's implementation: Spectating with
+// bPlayerIsWaiting, the game mode's PlayerCanRestart, RestartPlayer), as the engine's UnFreeze does for a controller whose
+// pawn was destroyed. How many got a pawn; OutWithoutPawn is how many had none.
+static int32_t RestartPlayersWithoutPawn(AGameStateBase* GameState, int32_t& OutWithoutPawn)
+{
+    UFunction* const RestartFunction = APlayerController::FindStaticFunction_ServerRestartPlayer();
+    const int32_t RestartIndex = RestartFunction ? Finder::ImplementationIndex(RestartFunction) : -1;
+    int32_t Restarted = 0;
+    OutWithoutPawn = 0;
+    for (APlayerState* const State : static_cast<TArray<APlayerState*>&>(GameState->PlayerArray))
+    {
+        AFortPlayerControllerAthena* const Controller = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(ControllerOf(State)));
+        if (!Controller || Controller->GetPawn())
+        {
+            continue;
+        }
+        ++OutWithoutPawn;
+        if (RestartIndex >= 0)
+        {
+            reinterpret_cast<void (*)(AFortPlayerControllerAthena*)>((*reinterpret_cast<void***>(Controller))[RestartIndex])(Controller);
+        }
+        if (Controller->GetPawn())
+        {
+            ++Restarted;
+        }
+        else
+        {
+            UE_LOG(LogFortUranium, Warning, TEXT("Operation: Payload: %s wasn't restarted (state %s, bPlayerIsWaiting %d)"), *Controller->GetName(), *Controller->StateName.ToString(),
+                APlayerController::HasPlayerIsWaiting() ? (Controller->bPlayerIsWaiting ? 1 : 0) : -1);
+        }
+    }
+    return Restarted;
+}
+
 static AFortPlayerPushableCart* CartOf(const AFortAthenaMutator_Uranium* Mutator)
 {
     const TWeakObjectPtr<AFortPlayerPushableCart>& Cart = Mutator->PushCart;
@@ -372,15 +406,26 @@ void AFortAthenaMutator_Uranium::OnGamePhaseChanged(uint8_t NewPhase)
         // aircraft leaving its drop zone ends it (OnAircraftExitedDropZone 0x19257B0), so the players stayed without a
         // pawn and the rounds never began (CoreV2 #1183). Core's best guess at Uranium's stripped half, from the build's
         // own AFortAthenaMutator_Infiltration::OnGamePhaseChanged (0x1AD6300, intact): at Aircraft it calls the game
-        // mode's JumpToSafeZonePhase, which starts the safe zones (this function again, the rounds) and restarts every
-        // player without a pawn. Highest is already Aircraft for that nested call.
+        // mode's JumpToSafeZonePhase, which starts the safe zones (this function again, the rounds). Highest is already
+        // Aircraft for that nested call.
+        // The jump restarts nobody in Payload: it asks PlayerCanRestart (slot 0xC9, 0x192C5C0) once the safe zones have
+        // begun, where the respawn check (0x193A410) asks this mutator's own FortGameStateAthena_IsRespawningAllowed
+        // (slot 0x10D, 0x1AF4C00, intact), which says no outside RoundActive: the players kept StartAircraftPhase's
+        // APlayerController::Reset (their own view target on the warmup island, Spectating, bPlayerIsWaiting) and round
+        // 1 teleported nobody. In the Aircraft phase PlayerCanRestart says yes for a NoAircraft playlist, so they are
+        // restarted here, before the jump. Epic's restart was likely the engine's: BeginInactiveState (0x44278C0) arms
+        // TimerHandle_UnFreeze as the warmup pawn goes, and UnFreeze (slot 0x145) calls ServerRestartPlayer; that slot is
+        // the shared empty function in every controller class of this build.
         AFortGameModeAthena* const GameMode = Role == ROLE_Authority && AFortGameModeAthena::HasJumpToSafeZonePhase() ? AFortGameModeAthena::GetCurrent(this) : nullptr;
         AFortGameStateAthena* const GameState = GameMode && GetWorld() ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GetWorld()->GetGameState())) : nullptr;
         const UFortPlaylistAthena* const Playlist = GameState && AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;
         const uint8_t NoAircraft = EAirCraftBehavior::StaticEnum() ? static_cast<uint8_t>(EAirCraftBehavior::GetNoAircraft()) : Reflection::InvalidEnumValue;
         if (Playlist && NoAircraft != Reflection::InvalidEnumValue && Playlist->AirCraftBehavior == NoAircraft)
         {
-            UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: %s has no aircraft, the game mode jumps to the safe zones and restarts its players"), *Playlist->PlaylistNameText());
+            int32_t WithoutPawn = 0;
+            const int32_t Restarted = RestartPlayersWithoutPawn(GameState, WithoutPawn);
+            UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: %s has no aircraft, %d of %d players without a pawn restarted, the game mode jumps to the safe zones"),
+                *Playlist->PlaylistNameText(), Restarted, WithoutPawn);
             GameMode->JumpToSafeZonePhase();
             if (static_cast<uint8_t>(GameState->GamePhase) < SafeZones)
             {

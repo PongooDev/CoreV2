@@ -23,6 +23,8 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFortRespawnWave)
 
 // The shortest respawn time the override answers, as CreativeRespawnWave's clamps it (12.50 0x1AA4100: maxss with 1e-8):
 // the controller's respawn timer would take 0 for no timer at all.
+// The install's switch (HookVTables).
+static constexpr bool bRespawnWavesEnabled = false;
 static constexpr float MinRespawnTime = 1e-8f;
 // How far a wave's launch may be ahead of the world time when its timer runs: the timer manager and the server's world
 // time count the same seconds in floats, so a wave launches at its own timer even when the two differ in the last bits.
@@ -346,6 +348,13 @@ void AFortAthenaMutator_RespawnWave::HookVTables()
     UObject* const Default = StaticClass() ? StaticClass()->GetDefaultObject(false) : nullptr;
     if (!Default)
     {
+        return;
+    }
+    // Off until a live match proves the restore: on a live 12.50 server (build-1767) no wave player was ever respawned
+    // after the wave launched. Players respawn on the playlist's own time, as before 07f15c5e.
+    if (!bRespawnWavesEnabled)
+    {
+        UE_LOG(LogFortRespawnWave, Log, TEXT("Finder: AFortAthenaMutator_RespawnWave's respawn waves are off pending a live-proven fix, players respawn on the playlist's own time"));
         return;
     }
     if (const wchar_t* const Missing = FindMissingRequirement())

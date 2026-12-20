@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Athena/Mutators/FortAthenaMutator_RespawnWave.h"
+#include "Athena/FortGameModeAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Containers/UnrealString.h"
@@ -23,25 +24,37 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFortRespawnWave)
 
 // The shortest respawn time the override answers, as CreativeRespawnWave's clamps it (12.50 0x1AA4100: maxss with 1e-8):
 // the controller's respawn timer would take 0 for no timer at all.
-// The install's switch (HookVTables).
+// The install's switch (HookVTables). Off: a live 12.50 Payload match (retest 6, ef401424) left every wave player on a black
+// screen. Before switching it on, a live match must show, for a squad whose players die within one wave's time: one
+// "joins" line per death (no second join for the same death), one "launches" line, every player of the wave restarted
+// within ~2 s of the launch with the client out of RespawnLoading, no RespawnLoading on the client after its pawn is back,
+// and a player who is out of the match (no respawn) joining no wave.
 static constexpr bool bRespawnWavesEnabled = false;
 static constexpr float MinRespawnTime = 1e-8f;
 // How far a wave's launch may be ahead of the world time when its timer runs: the timer manager and the server's world
 // time count the same seconds in floats, so a wave launches at its own timer even when the two differ in the last bits.
 static constexpr float WaveLaunchTolerance = 0.01f;
 
-// Core's: the death each wave player is waiting on, so the respawn time is answered once per death. 12.50 asks again
-// after the wave has launched (a live 12.50 Payload server: death 02:52:33.289, launch 43.290, asked again at 44.292, 11 s
-// after the death, from the controller's own timer that AFortPlayerControllerZone 0x23B0DE0 sets at the death), and a new
-// wave then re-armed the client's respawn countdown after its respawn (RespawnLoading and the respawn camera again at
-// 52.3, its view left away from its new pawn). A query for the same death (the pawn the player died with, or none once
-// it is gone) after its wave launched is told the respawn is now; only a death with another pawn is a new one.
-// 21.40's unreflected members have nothing like it (its MinRespawnWindowTimeReamining isn't in 12.50).
+// Core's: the death each wave player is waiting on, so the respawn time is answered once per death. Who asks (12.50):
+// - AFortPlayerControllerZone::PrepareDeathReport (0x23A0880), the death report's countdown;
+// - the pawn's death handler (0x19E8D50), once: its answer is the one respawn timer, RespawnPlayerAfterDeath (0x19C1160)
+//   on the controller's +0x2C50 via 0x19C7700. When it runs it waits (every 0.1 s, +0x2E98) for the player state's
+//   RespawnData (+0xD38 available, +0xD39 client ready, +0xD3A server ready), then restarts the player (slot 0x105);
+// - AFortAthenaMutator_SpectateBeforeRespawn's slot 0x105 (0x1AF2980), on each SpectateOnDeath tick (Athena's 0x19CD8F0
+//   asks the game mode, 0x192A6D0): while the controller's +0x2EC8 timer isn't running it re-asks and arms +0x2EC8 for
+//   (answer - its ScalableFloat at +0x268) to 0x1B028A0, which clears the spectate timer at +0x26D8 and sends
+//   ClientHideScreenWhileRespawning (0x2A0C3F0, the client's RespawnLoading). Core's spectate timer is its own handle,
+//   not +0x26D8, so its ticks (5 s, then every 2 s) go on after the hide and re-ask every 2 s (retest 6's "asked again"
+//   lines: death 04:20:22.502, then 29.504, 31.515, ...).
+// So only the death's first answers set the respawn; a later one only arms the hide. Retest 3b answered a later query
+// with a new wave (a hide 10 s on, after the respawn: RespawnLoading again over the new pawn); retest 6 answered 1e-8 (a
+// hide on every tick: the client never got out of RespawnLoading, never reported ready, and the restart waited on it).
+// After its wave launched the same death is left to the game (not handled: the playlist's own time, as without waves).
+// The death ends only once the player is seen with a living pawn (retest 6: at 04:20:24.011 the dead pawn was gone, and
+// comparing pawns made the same death a new one). 21.40's unreflected members have nothing like it.
 struct FRespawnWaveDeath
 {
     TWeakObjectPtr<AFortPlayerStateAthena> PlayerState;
-    // The pawn the controller had at the death's first query; a destroyed one compares equal to none.
-    FWeakObjectPtr DeadPawn;
     bool bLaunched = false;
 };
 struct FRespawnWaveDeaths
@@ -165,29 +178,29 @@ uint8_t AFortAthenaMutator_RespawnWave::FortGameStateAthena_GetRespawnTimeOverri
         UE_LOG(LogFortRespawnWave, Warning, TEXT("Respawn waves: %s has no player state or game state, respawns on the game's own time"), *PlayerController->GetName());
         return 0;
     }
+    // A player who won't respawn joins no wave (retest 6, 04:08:52.442: the last player out joined one).
+    AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(this);
+    if (!GameMode || !GameMode->IsRespawningAllowed(PlayerState))
+    {
+        return 0;
+    }
     const float Now = GameState->GetServerWorldTimeSeconds();
     const uint8_t Team = static_cast<uint8_t>(PlayerState->TeamIndex);
     const TWeakObjectPtr<AFortPlayerStateAthena> WeakPlayerState(PlayerState);
     TArray<FRespawnWaveDeath>& Deaths = DeathsOf(this);
-    APawn* const Pawn = PlayerController->GetPawn();
-    const FWeakObjectPtr CurrentPawn(reinterpret_cast<const UObject*>(Pawn));
+    AFortPawn* const FortPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(PlayerController->GetPawn()));
+    const bool bAlive = FortPawn && !FortPawn->IsDead();
     int32_t DeathIndex = Deaths.IndexOfByPredicate([&WeakPlayerState](const FRespawnWaveDeath& Death) { return Death.PlayerState == WeakPlayerState; });
-    const bool bSameDeath = DeathIndex >= 0 && Deaths[DeathIndex].DeadPawn == CurrentPawn;
-    if (DeathIndex >= 0 && !bSameDeath)
+    if (bAlive)
     {
-        // Back with a living pawn: asked about no new death, so nothing is armed (a 0 here would re-arm the playlist's
-        // countdown on a player who is already back).
-        AFortPawn* const FortPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(Pawn));
-        if (FortPawn && !FortPawn->IsDead())
+        // Back: the death is over, and nothing is asked about a living player.
+        if (DeathIndex >= 0)
         {
-            OutRespawnTime = MinRespawnTime;
-            UE_LOG(LogFortRespawnWave, Log, TEXT("Respawn waves: %s is asked with a living pawn after its death, nothing to wait for"), *PlayerController->GetName());
-            return 2;
+            Deaths.RemoveAt(DeathIndex);
         }
-        // A new death.
-        Deaths.RemoveAt(DeathIndex);
-        DeathIndex = -1;
+        return 0;
     }
+    const bool bSameDeath = DeathIndex >= 0;
     TStructArray<FFortAthenaMutator_RespawnWaveTeamData>& Waves = GetMember_WaveDataArray();
     int32_t OpenWave = -1;
     for (int32_t Index = 0; Index < Waves.Num(); ++Index)
@@ -212,11 +225,14 @@ uint8_t AFortAthenaMutator_RespawnWave::FortGameStateAthena_GetRespawnTimeOverri
     }
     if (bSameDeath)
     {
-        // Its wave has launched: the game's respawn is under way, so nothing new is armed.
-        Deaths[DeathIndex].bLaunched = true;
-        OutRespawnTime = MinRespawnTime;
-        UE_LOG(LogFortRespawnWave, Log, TEXT("Respawn waves: %s is asked again after its wave launched, it respawns now"), *PlayerController->GetName());
-        return 2;
+        // Its wave has launched: the respawn timer armed at the death has run, and this answer only times the hide
+        // (see FRespawnWaveDeath), so the game's own time is left to it.
+        if (!Deaths[DeathIndex].bLaunched)
+        {
+            Deaths[DeathIndex].bLaunched = true;
+            UE_LOG(LogFortRespawnWave, Log, TEXT("Respawn waves: %s is asked again after its wave launched, left to the game's own time"), *PlayerController->GetName());
+        }
+        return 0;
     }
     if (OpenWave < 0)
     {
@@ -235,7 +251,6 @@ uint8_t AFortAthenaMutator_RespawnWave::FortGameStateAthena_GetRespawnTimeOverri
     }
     FRespawnWaveDeath& Death = Deaths[Deaths.AddDefaulted()];
     Death.PlayerState = WeakPlayerState;
-    Death.DeadPawn = CurrentPawn;
     FFortAthenaMutator_RespawnWaveTeamData& Wave = Waves[OpenWave];
     Wave.PlayerStates.Add(WeakPlayerState);
     // The HUD's "With {num} teammates" (Uranium_WaveRespawn) reads the replicated waves.

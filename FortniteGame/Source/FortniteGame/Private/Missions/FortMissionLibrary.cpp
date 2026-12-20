@@ -4,6 +4,8 @@
 #include "AI/FortAIGoalManager.h"
 #include "Engine/World.h"
 #include "Finder.h"
+#include "FortAssetManager.h"
+#include "FortGameData.h"
 #include "FortGameState.h"
 #include "FortKismetLibrary.h"
 #include "FortWorldManager.h"
@@ -18,6 +20,7 @@
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerState.h"
 #include "ReflectionParams.h"
+#include "STW/GameDataSTW.h"
 #include "StructArray.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
@@ -42,6 +45,23 @@ static int32_t GetRewardWorldLevel(UWorld* World)
     AFortGameState* GameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     AFortWorldManager* WorldManager = GameState ? static_cast<AFortWorldManager*>(GameState->WorldManager) : nullptr;
     return WorldManager ? WorldManager->GetWorldLevel() : -1;
+}
+
+// The gift a mission's rewards come in: UGameDataSTW::MissionRewardPackItemDefinition (12.60 DefaultGameDataSTW:
+// SecondaryMissionRewardItemDefinition, S_LootGift, "Collect Reward"), the single game data's before 10.10. Null on a
+// build without it, whose rewards stay loose pickups.
+static UFortWorldItemDefinition* GetMissionRewardPackItemDefinition()
+{
+    UFortAssetManager& AssetManager = UFortAssetManager::Get();
+    if (UGameDataSTW* GameDataSTW = AssetManager.GetGameDataSTW())
+    {
+        if (UFortWorldItemDefinition* RewardPack = GameDataSTW->MissionRewardPackItemDefinition.LoadSynchronous())
+        {
+            return RewardPack;
+        }
+    }
+    UFortGameData* GameData = AssetManager.GetGameData();
+    return GameData ? GameData->GetMissionRewardPackItemDefinition() : nullptr;
 }
 
 void UFortMissionLibrary::ExecuteMissionEvent(UObject* WorldContextObject, FName EventType, UObject* Params)
@@ -246,6 +266,40 @@ void UFortMissionLibrary::GiveMissionRewardsToPlayerAsPickups(UObject* WorldCont
         AFortPickup::CombineItemEntries(*LootToDrop, PlayerController->WorldInventory);
     }
     const FRotator SpawnRotation(0.0f, 0.0f, 0.0f);
+
+    // Core's best guess of Epic's: the body is cut from every build on this PC (21.40's is empty, 0x14A410240, as is
+    // AFortPickup::GivePickupTo 0x14A29CA80). The data names a gift for it, and AFortPickup carries other items in
+    // MultiItemPickupEntries, as the death backpack does: the player's drops go into one gift of their own (their
+    // OptionalOwnerID, so only they take it), tossed within Radius as each loose drop was. AFortPickup::GivePickupToPlayer
+    // gives its contents and not the gift.
+    UFortWorldItemDefinition* RewardPack = LootToDrop && LootToDrop->Num() > 0 ? GetMissionRewardPackItemDefinition() : nullptr;
+    if (RewardPack)
+    {
+        UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
+        TArray<uint8_t> EntryStorage;
+        EntryStorage.AddZeroed(static_cast<int32_t>(EntryStruct->GetStructureSize()));
+        FFortItemEntry* PackEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
+        FFortItemEntry::Construct(PackEntry, RewardPack, 1, 0);
+        AFortPickup* Pickup = AFortPickup::CreatePickup(World, *PackEntry, &StartPosition, &SpawnRotation, PlayerController);
+        EntryStruct->DestroyStruct(PackEntry);
+        if (Pickup)
+        {
+            TStructArray<FFortItemEntry>& Contents = Pickup->MultiItemPickupEntries;
+            for (int32_t Index = 0; Index < LootToDrop->Num(); ++Index)
+            {
+                EntryStruct->CopyScriptStruct(&Contents.AddDefaulted(), &(*LootToDrop)[Index]);
+            }
+            const float Angle = Natives::FMath_SRand() * 6.2831853f;
+            const float Distance = Natives::FMath_SRand() * Radius;
+            const FVector FinalLocation(StartPosition.X + FMath::Cos(Angle) * Distance, StartPosition.Y + FMath::Sin(Angle) * Distance, StartPosition.Z);
+            Pickup->SetOptionalMissionGuid(MissionGUID);
+            Pickup->TossPickup(FinalLocation, TargetPawn, 0);
+            UE_LOG(LogFortMission, Log, TEXT("GiveMissionRewardsToPlayerAsPickups: %s's %d drops from %s go into %s (%s)"), *PlayerController->GetName(), Contents.Num(), *LootTierGroup.ToString(), *RewardPack->GetName(), *Pickup->GetName());
+            return;
+        }
+        UE_LOG(LogFortMission, Warning, TEXT("GiveMissionRewardsToPlayerAsPickups: no %s pickup for %s, the drops go down loose"), *RewardPack->GetName(), *PlayerController->GetName());
+    }
+
     for (int32_t Index = 0; LootToDrop && Index < LootToDrop->Num(); ++Index)
     {
         const float Angle = Natives::FMath_SRand() * 6.2831853f;

@@ -22,6 +22,8 @@ public:
     DefineUProperty(TArray<TAssetPtr<UDataTable>>, LootTierDataTablesSTW)
     DefineUProperty(TArray<TAssetPtr<UDataTable>>, LootPackageDataTablesSTW)
     DefineUProperty(TAssetSubclassOf<AFortAIDirector>, AIDirectorSTW)
+    // The gift a mission's rewards come in (12.60: SecondaryMissionRewardItemDefinition, a UFortBackpackItemDefinition).
+    DefineOptionalUProperty(TAssetPtr<UFortWorldItemDefinition>, MissionRewardPackItemDefinition)
 
     static bool HasConditionalFoundationQuota() { return Member_ConditionalFoundationQuota.IsAvailable(); }
     static ptrdiff_t ConditionalFoundationQuotaOffset() { return Member_ConditionalFoundationQuota.GetOffsetChecked(); }

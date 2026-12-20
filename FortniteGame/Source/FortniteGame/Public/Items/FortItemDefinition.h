@@ -334,6 +334,14 @@ class UFortItemCacheItemDefinition : public UFortWorldItemDefinition
     DefineUnrealClass(UFortItemCacheItemDefinition, FortniteGame)
 };
 
+// A Save the World pack that carries other items in its pickup's MultiItemPickupEntries: the mission reward gift
+// (UGameDataSTW::MissionRewardPackItemDefinition) and the death backpack (BackpackItemDefinition). StaticClass is null
+// on a build without the class.
+class UFortBackpackItemDefinition : public UFortWorldItemDefinition
+{
+    DefineUnrealClass(UFortBackpackItemDefinition, FortniteGame)
+};
+
 // An emote or a dance (an account item): the montage it plays (TSoftObjectPtr<UAnimMontage>).
 class UFortMontageItemDefinitionBase : public UFortItemDefinition
 {

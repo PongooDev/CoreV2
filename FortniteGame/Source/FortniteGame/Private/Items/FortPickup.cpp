@@ -1570,8 +1570,22 @@ void AFortPickup::GivePickupToPlayer(AFortPlayerController* PlayerController)
     UWorld* World = GetWorld();
     AFortGameState* GameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     AFortWorldManager* WorldManager = GameState && AFortWorldManager::HasEarnedItemCaches() ? static_cast<AFortWorldManager*>(GameState->WorldManager) : nullptr;
+    // A pack (UFortBackpackItemDefinition: the mission reward gift UFortMissionLibrary::GiveMissionRewardsToPlayerAsPickups
+    // fills) is only what its MultiItemPickupEntries come in: they are given, the pack is not an item the player keeps.
+    // Core's guess, as Epic's give (AFortPickup::GivePickupTo, 21.40 0x14A29CA80) is cut from every build.
+    const FFortItemEntry& PrimaryEntry = PrimaryPickupItemEntry;
+    const bool bPack = MultiItemPickupEntries.Num() > 0 && Cast<UFortBackpackItemDefinition>(static_cast<UFortItemDefinition*>(PrimaryEntry.ItemDefinition));
+    if (bPack)
+    {
+        const UFortItemDefinition* PackDefinition = PrimaryEntry.ItemDefinition;
+        UE_LOG(LogFortPickup, Log, TEXT("Pickup: %s opens %s, its %d items are given"), *PlayerController->GetName(), *PackDefinition->GetName(), static_cast<int32_t>(MultiItemPickupEntries.Num()));
+    }
     for (FFortItemEntry* Entry : Entries)
     {
+        if (bPack && Entry == &PrimaryEntry)
+        {
+            continue;
+        }
         if (UFortItemCacheItemDefinition* ItemCache = WorldManager ? Cast<UFortItemCacheItemDefinition>(static_cast<UFortItemDefinition*>(Entry->ItemDefinition)) : nullptr)
         {
             int32_t Earned = 0;

@@ -119,6 +119,10 @@ private:
     static inline Reflection::FMemberInfo Member_PermaniteItemDefinitionPath{ &StaticReflectionOwner, TEXT("PermaniteItemDefinition"), sizeof(TAssetPtr<UFortWorldItemDefinition>), Reflection::EMemberKind::Value, nullptr, Reflection::SoftPathGrowth<TAssetPtr<UFortWorldItemDefinition>> };
     static inline Reflection::FMemberInfo Member_GoldCurrencyItemDefinitionPath{ &StaticReflectionOwner, TEXT("GoldCurrencyItemDefinition"), sizeof(TAssetPtr<UFortWorldItemDefinition>), Reflection::EMemberKind::Value, nullptr, Reflection::SoftPathGrowth<TAssetPtr<UFortWorldItemDefinition>> };
     static inline Reflection::FMemberInfo Member_BluGloItemDefinitionPath{ &StaticReflectionOwner, TEXT("BluGloItemDefinition"), sizeof(TAssetPtr<UFortWorldItemDefinition>), Reflection::EMemberKind::Value, nullptr, Reflection::SoftPathGrowth<TAssetPtr<UFortWorldItemDefinition>> };
+    // Before 10.10 the mission reward gift is the single game data's, in whichever form the build keeps (UGameDataSTW's
+    // after the split); neither member on a build without it.
+    static inline Reflection::FMemberInfo Member_MissionRewardPackItemDefinitionPath{ &StaticReflectionOwner, TEXT("MissionRewardPackItemDefinition"), sizeof(TAssetPtr<UFortWorldItemDefinition>), Reflection::EMemberKind::Value, nullptr, Reflection::SoftPathGrowth<TAssetPtr<UFortWorldItemDefinition>> };
+    static inline Reflection::FMemberInfo Member_MissionRewardPackItemDefinition{ &StaticReflectionOwner, TEXT("MissionRewardPackItemDefinition"), sizeof(UFortWorldItemDefinition*), Reflection::EMemberKind::Value };
 
     UFortWorldItemDefinition* GetItemDefinitionMember(Reflection::FMemberInfo& SoftMember, Reflection::FMemberInfo& ObjectMember) const;
 
@@ -130,6 +134,7 @@ public:
     UFortWorldItemDefinition* GetPermaniteItemDefinition() const { return GetItemDefinitionMember(Member_PermaniteItemDefinitionPath, Member_PermaniteItemDefinition); }
     UFortWorldItemDefinition* GetGoldCurrencyItemDefinition() const { return GetItemDefinitionMember(Member_GoldCurrencyItemDefinitionPath, Member_GoldCurrencyItemDefinition); }
     UFortWorldItemDefinition* GetBluGloItemDefinition() const { return GetItemDefinitionMember(Member_BluGloItemDefinitionPath, Member_BluGloItemDefinition); }
+    UFortWorldItemDefinition* GetMissionRewardPackItemDefinition() const { return GetItemDefinitionMember(Member_MissionRewardPackItemDefinitionPath, Member_MissionRewardPackItemDefinition); }
     // The curve a tossed pickup flies along (AFortPickup::GetFlyTime), loaded from its path on 6.30+.
     UCurveVector* GetPickupSplineCurve() const;
     // LootQuotaData as the game data holds it (loaded from its path on 6.30+), without GetLootQuotaData's fallbacks.

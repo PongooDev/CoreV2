@@ -95,6 +95,7 @@ static TMap<const UFortMovementComp_GroundSpline*, FReplicatedSplineMovementTime
 // collide with, went on. Epic likely wrote it from the authority branch of that tick; with no call there to restore (the
 // component overrides no PreReplication either), the engine's timer writes it while the mover moves, started by
 // SetTargetSpeeds and stopped once the mover has come to rest.
+// Reason is logged; null for the writes while moving (four a second), which aren't.
 static void UpdateReplicatedSplineMovement(UFortMovementComp_GroundSpline* Component, const TCHAR* Reason)
 {
 #if WITH_SERVER_CODE
@@ -109,8 +110,11 @@ static void UpdateReplicatedSplineMovement(UFortMovementComp_GroundSpline* Compo
     FGroundSplineMovement& Movement = Component->ReplicatedSplineMovement;
     Movement.DistanceAlongSpline = Distance;
     Movement.Timestamp = GameState->GetServerWorldTimeSeconds();
-    UE_LOG(LogFortGroundSpline, Log, TEXT("Ground spline: %s replicates %.0f along %s, timestamp %.2f (%s)"), *Owner->GetName(), Distance,
-        static_cast<UObject*>(Movement.SplineComponent) ? *static_cast<UObject*>(Movement.SplineComponent)->GetName() : TEXT("no spline"), static_cast<float>(Movement.Timestamp), Reason);
+    if (Reason)
+    {
+        UE_LOG(LogFortGroundSpline, Log, TEXT("Ground spline: %s replicates %.0f along %s, timestamp %.2f (%s)"), *Owner->GetName(), Distance,
+            static_cast<UObject*>(Movement.SplineComponent) ? *static_cast<UObject*>(Movement.SplineComponent)->GetName() : TEXT("no spline"), static_cast<float>(Movement.Timestamp), Reason);
+    }
 #endif
 }
 
@@ -156,7 +160,7 @@ static void StartReplicatedSplineMovementUpdates(UFortMovementComp_GroundSpline*
             return;
         }
         Timer->LastDistance = Distance;
-        UpdateReplicatedSplineMovement(Component, TEXT("moving"));
+        UpdateReplicatedSplineMovement(Component, nullptr);
     }), ReplicatedSplineMovementInterval, true);
 #endif
 }

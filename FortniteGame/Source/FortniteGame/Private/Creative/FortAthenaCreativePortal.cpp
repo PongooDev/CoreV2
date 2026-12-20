@@ -30,6 +30,8 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFortCreative)
 
 // Core's HandleClientVolumeChanged, added to the class by HookNatives (null where the build has no OnClientExitVolume).
 static UFunction* HandleClientVolumeChangedFunction = nullptr;
+// Whether AFortCreativePortalManager::ReleasePortal's stripped call of the rift's own ReleasePortal is Core's (HookNatives).
+static bool bReleasePortalCallRestored = false;
 
 static void FinishTeleportPlayer(AFortAthenaCreativePortal* Portal, AFortPlayerPawn* PlayerPawn, const FVector& Location, const FRotator& Rotation);
 static void FinishTeleportToLinkedVolume(AFortAthenaCreativePortal* Portal, AFortPlayerPawn* PlayerPawn, AFortVolume* Volume, const FVector& Location, const FRotator& Rotation, bool bInAir, const wchar_t* What);
@@ -390,9 +392,10 @@ static void FinishTeleportToLinkedVolume(AFortAthenaCreativePortal* Portal, AFor
 #endif
 }
 
-// Core's: the players on the rift's island (the volume manager's, Except left out) go back to the hub through the
-// build's own ServerTeleportToPlaygroundLobbyIsland, before the island they stand on is cleared for another one.
-static void ReturnIslandPlayersToHub(AFortAthenaCreativePortal* Portal, const AFortPlayerState* Except, const wchar_t* Why)
+// Core's: the players on the rift's island (the volume manager's; the rift's owner left out with bOwnerStays) go back
+// to the hub through the build's own ServerTeleportToPlaygroundLobbyIsland, before the island they stand on is cleared
+// for another one.
+static void ReturnIslandPlayersToHub(AFortAthenaCreativePortal* Portal, bool bOwnerStays, const wchar_t* Why)
 {
 #if WITH_SERVER_CODE
     AFortVolume* Island = Portal->LinkedVolume;
@@ -402,7 +405,7 @@ static void ReturnIslandPlayersToHub(AFortAthenaCreativePortal* Portal, const AF
     {
         AFortPlayerControllerAthena* Player = Controller && !Controller->IsPendingKill() ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Controller)) : nullptr;
         APlayerState* State = Player ? static_cast<APlayerState*>(Controller->PlayerState) : nullptr;
-        if (!State || State == reinterpret_cast<const APlayerState*>(Except) || State->IsPendingKill())
+        if (!State || State->IsPendingKill() || (bOwnerStays && Portal->IsOwnedBy(reinterpret_cast<const AFortPlayerState*>(State))))
         {
             continue;
         }
@@ -429,7 +432,7 @@ void AFortAthenaCreativePortal::LoadPlotForUser(const FUniqueNetIdRepl& UserId, 
     // goes back to the hub first (#955). The rift's server half is compiled out of every build (the stripped call in
     // ServerLoadPlotForPortal_Implementation); the rift keeps a TeleportingPlayersText status for it (11.10 +0x7F0).
     // Best guess at Epic's place: here, before the load starts.
-    ReturnIslandPlayersToHub(this, nullptr, L"its rift's owner picked another island");
+    ReturnIslandPlayersToHub(this, false, L"its rift's owner picked another island");
     // A player's own island: no longer a published one.
     SetIsPublishedPortal(false);
     // Shut while the island loads: CloudLoadFinished opens it (the rift's FinishedReadingCloudFiles, 0xBAF020).
@@ -467,7 +470,7 @@ void AFortAthenaCreativePortal::LoadPlotFromMnemonicForUser(const FUniqueNetIdRe
         return;
     }
     // As for a player's island: the old island's players go back to the hub before its space is cleared (#955).
-    ReturnIslandPlayersToHub(this, nullptr, L"its rift's owner picked another island");
+    ReturnIslandPlayersToHub(this, false, L"its rift's owner picked another island");
     // Shut while the island loads, as for a player's island: the load's end opens it.
     bPortalOpen = false;
     if (UFunction* OnRep = FindStaticFunction_OnRep_PortalOpen())
@@ -485,6 +488,54 @@ void AFortAthenaCreativePortal::LoadPlotFromMnemonicForUserHK(AFortAthenaCreativ
     if (This)
     {
         This->LoadPlotFromMnemonicForUser(UserId, Mnemonic);
+    }
+}
+
+void AFortAthenaCreativePortal::ReleasePortal()
+{
+#if WITH_SERVER_CODE
+    // The rift's half of AFortCreativePortalManager::ReleasePortal (11.21 CL-10481509 0x13B2E00: for a rift of
+    // UsedPortals, this call, then the rift goes back to AvailablePortals and the reservations are looked at). 7.00 has
+    // a body here that clears the owner (0xBBE570); from 7.40 the call is to the shared empty function (7.40
+    // 0xFFFF8009E1132859, 10.40 0xFFFF800893B992C9, 11.21 0x13B2F09, 12.40, 12.50), and 21.40's PDB has the name with a
+    // stub for a body. Best guess, from what those builds keep around it: the island's players out and its plot
+    // unloaded, UFortLevelSaveComponent::EjectPlayersAndUnload (21.40's name; 11.21 0x18344E0, a jump to UnloadPlot
+    // 0x1855020 with its eject half compiled out, which the game's own OnDestroyCreativePlotComplete calls for a deleted
+    // island). The unload's end broadcasts OnPlotUnloaded, where the rift's OnUnloadPlotComplete clears the owner.
+    // Core's: a rift nobody owns has nothing to give back. The game's own caller, the player controller's EndPlay
+    // (11.21 0x1419030, ReleasePortal(OwnedPortal) on a dedicated server), comes after Core's release of a leaving
+    // player's rift (ReleasePlayerPortal), and 12.21's ReleasePortal has no UsedPortals to stop the second one.
+    if (Role != ROLE_Authority || !HasOwner())
+    {
+        return;
+    }
+    // The island's other players go back to the hub before it unloads (#664). The server half that did it is compiled
+    // out: 8.20 (CL-5625478) has ServerReleasePortal / ServerTeleportToPlaygroundLobbyIsland as nullsubs (slots 0x427 /
+    // 0x455), and nothing in the reset (ResetVolumeAndLevelRecord 0x102DB00) or the portal's OnUnloadPlotComplete
+    // (0xE1F790) moves a pawn, so they were left standing in the emptied island.
+    ReturnIslandPlayersToHub(this, true, L"its owner gave up the rift (left the game or released it)");
+    if (UFortLevelSaveComponent* SaveComponent = GetLevelSaveComponent(this))
+    {
+        SaveComponent->UnloadPlotForUser();
+    }
+    // Core's: a rift that didn't hear the unload (no island space, or a build whose component has no OnPlotUnloaded)
+    // ends it itself, so it never stays its last owner's.
+    UFunction* UnloadComplete = HasOwner() ? FindStaticFunction_OnUnloadPlotComplete() : nullptr;
+    if (UnloadComplete)
+    {
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: the rift %s didn't hear its island unload (OnPlotUnloaded); OnUnloadPlotComplete is called for it"), *GetName());
+        Reflection::FParams Params(UnloadComplete, true);
+        Params.Call(this);
+    }
+#endif
+}
+
+void AFortAthenaCreativePortal::ReleasePortalHK(AFortAthenaCreativePortal* This)
+{
+    // The call passes the rift alone (11.21 0x13B2F04: mov rcx, rbx). Checked, as the site is found by its target only.
+    if (AFortAthenaCreativePortal* Portal = Cast<AFortAthenaCreativePortal>(reinterpret_cast<UObject*>(This)))
+    {
+        Portal->ReleasePortal();
     }
 }
 
@@ -596,6 +647,22 @@ void AFortAthenaCreativePortal::HookNatives()
     HandleClientVolumeChangedFunction = ExitSignature ? StaticClass()->AddNativeFunction(L"HandleClientVolumeChanged", &execHandleClientVolumeChanged, ExitSignature) : nullptr;
     UE_LOG(LogFortCreative, Log, TEXT("Finder: AFortAthenaCreativePortal's recount on the volume manager's player events %s"), HandleClientVolumeChangedFunction ? L"added"
         : AFortVolumeManager::HasClientVolumeEvents() ? L"not added (no signature or AddNativeFunction failed)" : L"not needed (no OnClientExitVolume)");
+
+    // AFortCreativePortalManager::ReleasePortal's call of the rift's own ReleasePortal: the native's one call of the
+    // shared empty function, with the rift in rcx (7.40 to 12.50; 11.21 0x13B2F09 in 0x13B2E00, the exec 0x209EC20).
+    // 7.00's native calls a real body there, so nothing is redirected and ReleasePlayerPortal calls Core's first.
+    UFunction* const ManagerRelease = AFortCreativePortalManager::StaticClass() ? AFortCreativePortalManager::FindStaticFunction_ReleasePortal() : nullptr;
+    const uint8_t* const NativeCall = ManagerRelease ? Finder::ImplementationCall(ManagerRelease) : nullptr;
+    const uintptr_t ManagerNative = NativeCall && NativeCall[0] == 0xE8 ? Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5) : 0;
+    uint8_t* const ReleaseCall = ManagerNative && Natives::SharedEmptyFunction && !Finder::IsStubFunction(ManagerNative)
+        ? Finder::StrippedCallIn(ManagerNative, [](uintptr_t Target) { return reinterpret_cast<void*>(Target) == Natives::SharedEmptyFunction; }) : nullptr;
+    bReleasePortalCallRestored = ReleaseCall
+        && Hooks::RedirectCall(L"AFortCreativePortalManager::ReleasePortal -> AFortAthenaCreativePortal::ReleasePortal", ReleaseCall, reinterpret_cast<void*>(&AFortAthenaCreativePortal::ReleasePortalHK));
+    UE_LOG(LogFortCreative, Log, TEXT("Finder: AFortCreativePortalManager::ReleasePortal at 0x%llX, its call of the rift's ReleasePortal %s; UFortLevelSaveComponent::OnPlotUnloaded %s, the rift's OnUnloadPlotComplete %s"),
+        ManagerNative ? ManagerNative - Finder::ImageBase() : 0,
+        bReleasePortalCallRestored ? *FString::Printf(L"restored at 0x%llX", reinterpret_cast<uintptr_t>(ReleaseCall) - Finder::ImageBase())
+            : ReleaseCall ? L"not redirected" : L"is no single call of the shared empty function (ReleasePlayerPortal calls Core's before the game's)",
+        UFortLevelSaveComponent::HasOnPlotUnloaded() ? L"found" : L"missing", FindStaticFunction_OnUnloadPlotComplete() ? L"found" : L"missing");
 #endif
 }
 
@@ -779,18 +846,14 @@ void AFortCreativePortalManager::ReleasePlayerPortal(AFortPlayerState* PlayerSta
         {
             continue;
         }
-        // The island's other players go back to the hub before it unloads (#664). The server half that did it is
-        // compiled out: 8.20 (CL-5625478) has ServerReleasePortal / ServerTeleportToPlaygroundLobbyIsland as nullsubs
-        // (slots 0x427 / 0x455), and nothing in the reset (ResetVolumeAndLevelRecord 0x102DB00) or the portal's
-        // OnUnloadPlotComplete (0xE1F790) moves a pawn, so they were left standing in the emptied island.
-        ReturnIslandPlayersToHub(Portal, PlayerState, L"its owner gave up the rift (left the game or released it)");
-        if (UFortLevelSaveComponent* SaveComponent = GetLevelSaveComponent(Portal))
+        // The game's ReleasePortal calls the rift's own first (AFortAthenaCreativePortal::ReleasePortal: the island
+        // emptied and unloaded, the owner cleared as the unload ends), then gives the rift back to AvailablePortals; on
+        // 12.21 (0x18754E0) it only queues ProcessReservations after it. 7.00's (0xC1F3B0) has its own body there, which
+        // only clears the owner (0xBBE570), so Core's runs before it.
+        if (!bReleasePortalCallRestored)
         {
-            SaveComponent->UnloadPlotForUser();
+            Portal->ReleasePortal();
         }
-        // ReleasePortal (0xC1F3B0) clears the rift's owner (0xBBE570) and gives it back to AvailablePortals. On 12.21
-        // (0x18754E0) the owner clear is a nullsub: the rift clears its owner as its plot unload completes
-        // (OnUnloadPlotComplete -> 0x17E94D0), and ReleasePortal only queues ProcessReservations.
         ReleasePortal(Portal);
         Portal->ForceNetUpdate();
         UE_LOG(LogFortCreative, Log, TEXT("Creative: the rift %s is free again"), *Portal->GetName());

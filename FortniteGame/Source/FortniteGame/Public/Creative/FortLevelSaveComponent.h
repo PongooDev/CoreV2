@@ -297,6 +297,10 @@ public:
     // Broadcast by OnPlotLoadComplete (11.00 CL-9562734 0x1752430, +0x180) with the load's result.
     DefineUProperty(FMulticastScriptDelegate, OnFinishedReadingCloudFiles)
     static bool HasOnFinishedReadingCloudFiles() { return Member_OnFinishedReadingCloudFiles.IsAvailable(); }
+    // Broadcast with the unload's result by the completion of the game's own unload (11.21 CL-10481509: UnloadPlot
+    // 0x1855020 ends in 0x184B240, +0x1D0). The island's rift frees itself on it (OnUnloadPlotComplete).
+    DefineUProperty(FMulticastScriptDelegate, OnPlotUnloaded)
+    static bool HasOnPlotUnloaded() { return Member_OnPlotUnloaded.IsAvailable(); }
     DefineUStructProperty(FUniqueNetIdRepl, AccountIdOfOwner)
     DefineUProperty(UFortCreativeRealEstatePlotItem*, LoadedPlot)
     DefineUProperty(FString, LoadedPlotInstanceId)
@@ -353,7 +357,8 @@ public:
     // queued before (a player leaving) run first.
     void LoadPlotForUser(const FUniqueNetIdRepl& UserId, UFortCreativeRealEstatePlotItem* PlotItem);
     // Core's: the island's last save and checkin, then the volume back to its template for the next player (the
-    // component's own EndPlay does the first half, 0xF41600, but only as the volume goes).
+    // component's own EndPlay does the first half, 0xF41600, but only as the volume goes). It ends as the game's own
+    // unload does, with OnPlotUnloaded, also when no island was loaded.
     void UnloadPlotForUser();
     // ServerReloadCreativePlot's: the island as it was last saved.
     void ReloadPlot();

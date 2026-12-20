@@ -2136,21 +2136,34 @@ void UFortLevelSaveComponent::UnloadPlotForUser()
 #if WITH_SERVER_CODE
     UFortCreativeRealEstatePlotItem* Plot = LoadedPlot;
     AFortVolume* Volume = GetVolume();
-    if (!Plot || !Volume)
+    if (!Volume)
     {
         return;
     }
-    CheckInLoadedPlot(this);
-    // The volume back to its template for the next player: the game's own reset, on the volume's queue.
-    if (AFortVolumeManager* Manager = AFortVolumeManager::Get(Volume))
+    if (Plot)
     {
-        Manager->ResetVolumeAndLevelRecord(Volume);
+        CheckInLoadedPlot(this);
+        // The volume back to its template for the next player: the game's own reset, on the volume's queue.
+        if (AFortVolumeManager* Manager = AFortVolumeManager::Get(Volume))
+        {
+            Manager->ResetVolumeAndLevelRecord(Volume);
+        }
+        LoadedPlot = nullptr;
+        LoadedPlotInstanceId = FString();
+        UpdateLoadedLinkDataFromPlot();
+        bIsLoaded = false;
+        reinterpret_cast<AActor*>(Volume)->ForceNetUpdate();
     }
-    LoadedPlot = nullptr;
-    LoadedPlotInstanceId = FString();
-    UpdateLoadedLinkDataFromPlot();
-    bIsLoaded = false;
-    reinterpret_cast<AActor*>(Volume)->ForceNetUpdate();
+    // The unload's end, as the game's own has it: UnloadPlot (11.21 CL-10481509 0x1855020, intact; its one caller left
+    // is OnDestroyCreativePlotComplete) queues the save, the volume's and the record's clear and the playset's unload,
+    // with or without a plot, and its completion (0x184B240) broadcasts OnPlotUnloaded with the queue's result. From
+    // 7.40 that is the only thing that clears the rift's owner (AFortAthenaCreativePortal::OnUnloadPlotComplete,
+    // 0x1347C50), and Core's unload never broadcast it, so a rift a player gave back stayed theirs. The game's completion
+    // also clears AccountIdOfOwner; Core leaves it, the save started above still runs.
+    if (HasOnPlotUnloaded())
+    {
+        BroadcastResult(OnPlotUnloaded, true, FString());
+    }
 #endif
 }
 

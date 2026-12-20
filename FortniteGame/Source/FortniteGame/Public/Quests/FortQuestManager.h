@@ -186,6 +186,9 @@ class UFortQuestManager : public UObject
     DefineUFunction(InitializeQuestAbilities)
     // 12.21+ (Exec, Final, Private; 21.40's UFortCheatManager::Quests_GiveAthenaXp).
     DefineUFunction(GiveAthenaXp)
+    // 12.60 (CL-13315662; not in 12.50 CL-13137020): BlueprintAuthorityOnly. Its native (+0x244F9C0) only builds the
+    // one-quest array for the stripped SendStatEventWithTags and frees it, so Core's native runs instead (Hook).
+    DefineUFunction(SendCustomStatEventDirect)
     // 8.00's Party Assist (intact, 12.50 native +0x23F9F70): QuestOwner's pinned quest moved through AssistingPlayer. It
     // writes the new count into the entry of this manager's controller's PartyAssistedMemberData and sends
     // Client_DisplayQuestUpdate_Assist to the assister and the owner. The server's caller is compiled out.
@@ -275,6 +278,10 @@ public:
     // out parameters QuestActive and QuestCompleted. The build's native keeps only the tags' gathering (Core restores the
     // send, Hook).
     void SendComplexCustomStatEvent(UObject* TargetObject, const FGameplayTagContainer& AdditionalSourceTags, const FGameplayTagContainer& TargetTags, bool& QuestActive, bool& QuestCompleted, int32_t Count);
+    // 12.60: a Custom stat event for QuestItem's objective ObjectiveBackendName alone, by name rather than by stat row
+    // (AthenaQuestFunctionLibrary's Athena_GiveQuestUpdateToPlayers when its ObjectiveStatEvent has no DataTable, and
+    // Creative_Prop_Touch_FlamingHoops_Parent).
+    void SendCustomStatEventDirect(FName ObjectiveBackendName, UFortQuestItem* QuestItem, int32_t Count, bool bForceFlush);
     void SendEndPrimaryMission(const FString& MatchmakingSessionId, const FString& MissionName, const FString& MissionStatus, TStructArray<FFortQuestEarnedBadgeData>& EarnedBadges, const TArray<FString>& EarnedItemCaches, int32_t DifficultyIncreaseTier, int32_t NumMissionPoints, bool bCriticalMatchBonus);
     // 5.21's EndMatch, which replaced EndPrimaryMission: the player's FAccountIdAndMatchEndData (EndPrimaryMission's data
     // and the score EarnScore sent) through the bound account profile.
@@ -291,6 +298,7 @@ private:
     DECLARE_FUNCTION(execGiveAthenaXp);
     static void HookGiveAthenaXp();
     static inline bool bGiveAthenaXpRestored = false;
+    DECLARE_FUNCTION(execSendCustomStatEventDirect);
     // EquippedQuestAbilities, or Core's own list for 10.20 to 10.40, whose quest manager reflects none.
     TStructArray<FFortAbilitySetHandle>& GetEquippedQuestAbilities();
     void HandlePawnDidDamage(AActor* DamagedActor, float Damage, AActor* DamageCauser);

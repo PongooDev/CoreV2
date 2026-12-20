@@ -106,6 +106,10 @@ static bool bLastEventCompletedObjective = false;
 // challenge: the warmup gate in SendStatEventWithTagsHK lets it through as it does Custom events (#1127). The build's own
 // typed ComplexCustom sends (the stripped wrapper's calls) don't set it.
 static bool bSendingComplexCustomStatEvent = false;
+// Set while UFortQuestManager::SendCustomStatEventDirect sends its Custom event: only DirectStatQuest's objective
+// DirectStatObjective listens to it (the one-quest array the 12.60 native still builds for SendStatEventWithTags).
+static UFortQuestItem* DirectStatQuest = nullptr;
+static FName DirectStatObjective;
 // Set while a timer's flush of the pawn's recorded damage runs (UFortQuestManager::BindDamageDone): the pawn plays on, so
 // its events are saved as the others are.
 static bool bInTimedDamageFlush = false;
@@ -2305,7 +2309,8 @@ static void SendStatEventToQuests(UFortQuestManager* This, const void* CustomSta
         return;
     }
     const FDataTableRowHandle* CustomStat = static_cast<const FDataTableRowHandle*>(CustomStatName);
-    const bool bCustom = CustomStat && (static_cast<UDataTable*>(CustomStat->DataTable) || !static_cast<FName>(CustomStat->RowName).IsNone());
+    UFortQuestItem* const DirectQuest = Type == EFortQuestObjectiveStatEvent::GetCustom() ? DirectStatQuest : nullptr;
+    const bool bCustom = DirectQuest || (CustomStat && (static_cast<UDataTable*>(CustomStat->DataTable) || !static_cast<FName>(CustomStat->RowName).IsNone()));
     // The killer's elimination streak counts this one before the XP table's rows ask for it (Athena.KillStreak).
     if (PlayerController && !AssistedQuest && !bCustom && Type == EFortQuestObjectiveStatEvent::GetKill() && Natives::AFortPlayerStateAthena_KillStreak > 0 && Cast<AFortPlayerPawn>(TargetObject))
     {
@@ -2349,7 +2354,7 @@ static void SendStatEventToQuests(UFortQuestManager* This, const void* CustomSta
     for (int32_t QuestIndex = 0; QuestIndex < Quests.Num(); ++QuestIndex)
     {
         UFortQuestItem* Quest = Quests[QuestIndex];
-        if (AssistedQuest && Quest != AssistedQuest)
+        if ((AssistedQuest && Quest != AssistedQuest) || (DirectQuest && Quest != DirectQuest))
         {
             continue;
         }
@@ -2387,7 +2392,11 @@ static void SendStatEventToQuests(UFortQuestManager* This, const void* CustomSta
             if (!bProcessed)
             {
                 bool bMatches = false;
-                if (bCustom)
+                if (DirectQuest)
+                {
+                    bMatches = BackendName == DirectStatObjective;
+                }
+                else if (bCustom)
                 {
                     FDataTableRowHandle& Handle = Objective.ObjectiveStatHandle;
                     bMatches = static_cast<UDataTable*>(Handle.DataTable) == static_cast<UDataTable*>(CustomStat->DataTable) && static_cast<FName>(Handle.RowName) == static_cast<FName>(CustomStat->RowName);
@@ -2506,7 +2515,7 @@ static void SendStatEventToQuests(UFortQuestManager* This, const void* CustomSta
     if (Processed.Num() > 0)
     {
         UE_LOG(LogFortQuest, Log, TEXT("SendStatEvent for %s: %d objective(s) listening to event %s%s%s%s"), *This->GetName(), Processed.Num(),
-            bCustom ? *static_cast<FName>(CustomStat->RowName).ToString() : *EFortQuestObjectiveStatEvent{ Type }.ToString(), bFlush ? L" (flushed)" : L"",
+            DirectQuest ? *DirectStatObjective.ToString() : bCustom ? *static_cast<FName>(CustomStat->RowName).ToString() : *EFortQuestObjectiveStatEvent{ Type }.ToString(), bFlush ? L" (flushed)" : L"",
             AssistedQuest ? L", Party Assist from " : L"", AssistedQuest ? *AssistingController->GetName() : L"");
     }
     bLastEventFlushed = bFlush && Processed.Num() > 0;
@@ -4057,6 +4066,13 @@ void UFortQuestManager::Hook()
         Hooks::RedirectCall(L"UFortQuestManager::SendTeamStatEvent (stripped)", Call, reinterpret_cast<void*>(&SendTeamStatEvent));
     }
     Hooks::Detour(L"UFortQuestManager::SendCustomStatEvent (stripped)", reinterpret_cast<void*>(Natives::UFortQuestManager_SendCustomStatEvent), &SendCustomStatEventHK, nullptr);
+    // 12.60 on: SendCustomStatEventDirect can send only through the SendStatEventWithTags stripped here, so its UFunction
+    // gets Core's native (its exec reads all four parameters and calls the gutted body, no other function shares it).
+    if (UFunction* Direct = FindStaticFunction_SendCustomStatEventDirect())
+    {
+        Direct->SetNativeFunc(&execSendCustomStatEventDirect);
+        Log::Info(L"Hook UFortQuestManager::SendCustomStatEventDirect: native (the build's sends nothing)");
+    }
 
     // 7.10 on: SendComplexCustomStatEvent's native gathers the event's tags and sends nothing (its send went with
     // SendStatEventWithTags). The native is Core's, with 7.30's QuestActive and QuestCompleted where the UFunction has
@@ -4143,6 +4159,39 @@ static void SendCustomStatEventHK(UFortQuestManager* This, const void* Objective
     const FGameplayTagContainer NoTags;
     SendStatEventWithTagsHK(This, Handle, EFortQuestObjectiveStatEvent::GetCustom(), nullptr, NoTags, NoTags, NoTags, Count, bForceFlush);
 #endif
+}
+
+// 12.60 +0x244F9C0 (exec +0x2ABA7B0): puts QuestItem in a one-element array, the quests SendStatEventWithTags updates, and
+// frees it; the send went with SendStatEventWithTags. 21.40's PDB has no such name, so Core's follows SendCustomStatEvent:
+// a Custom event without a target or tags, which only QuestItem's objective ObjectiveBackendName listens to.
+void UFortQuestManager::SendCustomStatEventDirect(FName ObjectiveBackendName, UFortQuestItem* QuestItem, int32_t Count, bool bForceFlush)
+{
+#if WITH_SERVER_CODE
+    if (!QuestItem || ObjectiveBackendName.IsNone())
+    {
+        return;
+    }
+    const FGameplayTagContainer NoTags;
+    DirectStatQuest = QuestItem;
+    DirectStatObjective = ObjectiveBackendName;
+    SendStatEventWithTagsHK(this, nullptr, EFortQuestObjectiveStatEvent::GetCustom(), nullptr, NoTags, NoTags, NoTags, Count, bForceFlush);
+    DirectStatQuest = nullptr;
+    DirectStatObjective = FName();
+#else
+    (void)ObjectiveBackendName; (void)QuestItem; (void)Count; (void)bForceFlush;
+#endif
+}
+
+DEFINE_FUNCTION(UFortQuestManager::execSendCustomStatEventDirect)
+{
+    P_GET_PROPERTY(UNameProperty, Z_Param_ObjectiveBackendName);
+    P_GET_OBJECT(UFortQuestItem, Z_Param_QuestItem);
+    P_GET_PROPERTY(UIntProperty, Z_Param_Count);
+    P_GET_UBOOL(Z_Param_bForceFlush);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortQuestManager*>(Context)->SendCustomStatEventDirect(Z_Param_ObjectiveBackendName, Z_Param_QuestItem, Z_Param_Count, Z_Param_bForceFlush);
+    P_NATIVE_END;
 }
 
 #if WITH_SERVER_CODE

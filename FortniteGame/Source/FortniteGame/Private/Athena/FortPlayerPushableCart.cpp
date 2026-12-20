@@ -294,6 +294,11 @@ void AFortPlayerPushableCart::UpdatePushers()
     const bool bDefendersChanged = Defenders != TotalActiveDefenders;
     TotalActivePushers = Pushers;
     TotalActiveDefenders = Defenders;
+    if (bPushersChanged || bDefendersChanged)
+    {
+        UE_LOG(LogFortPushableCart, Log, TEXT("Operation: Payload: %s has %d pushers and %d defenders (pushable: %s)"), *GetName(), static_cast<int32_t>(Pushers),
+            static_cast<int32_t>(Defenders), static_cast<bool>(bIsPushable) ? TEXT("yes") : TEXT("no"));
+    }
     // The server runs the OnReps itself; each broadcasts OnPushersOrDefendersChanged (12.50 0x1A26490).
     if (bPushersChanged)
     {
@@ -407,10 +412,15 @@ void AFortPlayerPushableCart::UpdateSpeedData()
     }
     FGroundSplineSpeedData& Speeds = GetSpeedData();
     const float NewSpeed = GetDesiredSpeed();
-    const FScalableFloat& Rate = NewSpeed >= Speeds.Speed ? Acceleration : Deceleration;
+    const float OldSpeed = Speeds.Speed;
+    const FScalableFloat& Rate = NewSpeed >= OldSpeed ? Acceleration : Deceleration;
     Speeds.Speed = NewSpeed;
     Speeds.Acceleration = Rate.GetValueAtLevel(0.0f);
     Movement->SetTargetSpeeds(Speeds);
+    if (NewSpeed != OldSpeed)
+    {
+        UE_LOG(LogFortPushableCart, Log, TEXT("Operation: Payload: %s's target speed %.0f -> %.0f (acceleration %.0f)"), *GetName(), OldSpeed, NewSpeed, Speeds.Acceleration);
+    }
 }
 
 void AFortPlayerPushableCart::SetIsPlayerPushable(bool bNewPlayerPushable)

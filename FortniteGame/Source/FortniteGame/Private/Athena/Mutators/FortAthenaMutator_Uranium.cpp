@@ -607,6 +607,14 @@ void AFortAthenaMutator_Uranium::HandleRoundPhase(EUraniumRoundPhase NewRoundPha
         GetbRoundTimerStarted() = true;
         SetRoundClock(this, Duration);
         GetWorld()->GetTimerManager().SetTimer(Clock.RoundTimerHandle, FTimerDelegate::CreateUObject(this, &AFortAthenaMutator_Uranium::OnRoundTimeExpired), Duration, false);
+        // Core's best guess at where Epic made the cart pushable when bPushCartIsPushableAtStart is off (its ctor default,
+        // 12.50 0x1AE55F0, which Mutator_Uranium_P_C keeps): as the round's clock starts. 12.50 has no server writer of the
+        // cart's bIsPushable left, and EUraniumEventId has CartBecomesPushable apart from RoundStart. Without it
+        // GetDesiredSpeed (0x1A14E50) stays 0 and the cart never moves.
+        if (AFortPlayerPushableCart* const Cart = CartOf(this))
+        {
+            Cart->SetIsPlayerPushable(true);
+        }
         const bool bTracksEvents = Member_EventTracking_TimeBetweenTicks.IsAvailable() && Member_EventTracking_CheckPointIsNearDistance.IsAvailable() && AFortPlayerPushableCart::HasPushArea();
         const float TickInterval = bTracksEvents ? EventTracking_TimeBetweenTicks.GetValueAtLevel(0.0f) : 0.0f;
         if (TickInterval > 0.0f)
@@ -637,9 +645,9 @@ void AFortAthenaMutator_Uranium::ReleasePlayersIntoGameplay()
 {
 #if WITH_SERVER_CODE
     // Core's best guess: what the round's teleport held over the route skydives in, what StartEndOfRoundStasis held
-    // without being teleported (no teleport mutator) is let go (EFortPawnStasisMode::None), and the cart can be pushed as
-    // the playlist starts it (bPushCartIsPushableAtStart). Epic likely also reset the players' abilities for the round
-    // (bOnRoundSetUpResetPlayerAbilities, unset in Mutator_Uranium_P_C): not restored.
+    // without being teleported (no teleport mutator) is let go (EFortPawnStasisMode::None), and the cart can be pushed from
+    // here if bPushCartIsPushableAtStart is set (otherwise from RoundActive). Epic likely also reset the players' abilities
+    // for the round (bOnRoundSetUpResetPlayerAbilities, unset in Mutator_Uranium_P_C): not restored.
     AGameStateBase* const GameState = GetWorld() ? GetWorld()->GetGameState() : nullptr;
     AFortAthenaMutator_SynchronizedTeleport* const Teleport = HasRoundTeleport() ? GetTeleportMutator() : nullptr;
     int32_t Released = Teleport ? Teleport->ReleasePlayersInStasis() : 0;
@@ -662,9 +670,10 @@ void AFortAthenaMutator_Uranium::ReleasePlayersIntoGameplay()
     {
         SetPlayersViewTarget(GameState, nullptr);
     }
-    if (AFortPlayerPushableCart* const Cart = CartOf(this))
+    AFortPlayerPushableCart* const Cart = CartOf(this);
+    if (Cart && static_cast<bool>(bPushCartIsPushableAtStart))
     {
-        Cart->SetIsPlayerPushable(static_cast<bool>(bPushCartIsPushableAtStart));
+        Cart->SetIsPlayerPushable(true);
     }
     UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: %d players released into round %d"), Released, RoundData.CurrentRoundNumber + 1);
 #endif

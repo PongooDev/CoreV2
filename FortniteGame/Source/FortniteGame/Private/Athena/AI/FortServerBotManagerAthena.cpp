@@ -48,6 +48,7 @@ static void CacheBusDropPOIs(UFortServerBotManagerAthena* Manager);
 static void CacheOnGroundPOIs(UFortServerBotManagerAthena* Manager);
 static void PopulateLootOctree(UFortServerBotManagerAthena* Manager);
 static void BindLootActorSpawned(UFortServerBotManagerAthena* Manager, UWorld* World);
+static void BindGamePhaseStepChanged(UFortServerBotManagerAthena* Manager);
 static void UpdateLastNewPickupLootTime(UFortServerBotManagerAthena* Manager);
 static void StartSupplyDropStatusUpdates(UFortServerBotManagerAthena* Manager);
 static void AddCachedSupplyDrop(UFortServerBotManagerAthena* Manager, AActor* SupplyDrop);
@@ -93,6 +94,7 @@ void UFortServerBotManagerAthena::StartBotMutatorServices()
     {
         BuildSupportedItemList();
         PopulateLootOctree(this);
+        BindGamePhaseStepChanged(this);
         StartSupplyDropStatusUpdates(this);
         PickNextBotTeam();
     }
@@ -1398,6 +1400,25 @@ static void BindLootActorSpawned(UFortServerBotManagerAthena* Manager, UWorld* W
         LootOctreeWorld = TWeakObjectPtr<UWorld>(World);
         World->AddOnActorSpawnedHandler(FOnActorSpawned::FDelegate::CreateLambda([](AActor* Actor) { UFortServerBotManagerAthena::OnLootActorSpawned(Actor); }));
     }
+#endif
+}
+
+// The manager's own OnGamePhaseStepChanged on the game state's GamePhaseStepChanged, as 21.40's
+// UAthenaAIServiceLoot::OnPlaylistLoaded binds it (inline there, after LookForExistingLootActors). AddUnique: the
+// services start again for a manager whose mutator is set twice. The handler only keeps a time (11.21 0x148EA20 and
+// 12.40 alike; 10.40's manager has none), so a build whose own bind came back would at worst keep it twice.
+static void BindGamePhaseStepChanged(UFortServerBotManagerAthena* Manager)
+{
+#if WITH_SERVER_CODE
+    UFunction* const OnGamePhaseStepChanged = UFortServerBotManagerAthena::FindStaticFunction_OnGamePhaseStepChanged();
+    AFortGameStateAthena* const GameState = UFortServerBotManagerAthena::HasCachedGameState() ? static_cast<AFortGameStateAthena*>(Manager->CachedGameState) : nullptr;
+    if (!OnGamePhaseStepChanged || !GameState || !AFortGameStateAthena::HasGamePhaseStep())
+    {
+        return;
+    }
+    FMulticastScriptDelegate& GamePhaseStepChanged = GameState->GamePhaseStepChanged;
+    GamePhaseStepChanged.AddUniqueDynamic(Manager, OnGamePhaseStepChanged->GetFName());
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s hears the game state's GamePhaseStepChanged (the build's own OnGamePhaseStepChanged keeps the bus's launch time)"), *Manager->GetName());
 #endif
 }
 

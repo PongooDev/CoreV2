@@ -155,6 +155,16 @@ public:
     // registration of the world's supply drops are compiled out.
     void UpdateSupplyDropStatus();
 
+    // The build's OnGamePhaseStepChanged (11.21 CL-10481509 0x148EA20): at EAthenaGamePhaseStep::BusFlying (5) it keeps
+    // the world's time in an unreflected float (manager +0xE10 there). Its only reference is its exec: the AddDynamic to
+    // the game state's GamePhaseStepChanged is compiled out (10.40, 11.21 and 12.40 have the bot controller's
+    // "&AFortAthenaAIBotController::OnGamePhaseStepChanged" and no such string for the manager). 21.40's
+    // UAthenaAIServiceLoot::OnPlaylistLoaded (0x1536B65A0) binds it right after LookForExistingLootActors, which is where
+    // StartBotMutatorServices binds it. 21.40 reads the time in UnregisterPickupLoot (0x1536CAA80: with the time above
+    // the pickup's float at +0x67C the taken pickup stays in the octree with state 1, otherwise it leaves it); 11.21 has
+    // no reader left in its bot code, so the octree's removals stay Core's (RemoveLootActor).
+    DefineUFunction(OnGamePhaseStepChanged)
+
     // The bots mutator the manager serves, and the places its bots drop at (12.41 CL-12905909 0x1999D5F0 from
     // AFortAthenaMutator_Bots::BeginPlay; in 11.00 the stripped CreateServerBotManager call took its place).
     void SetBotMutator(AFortAthenaMutator_Bots* InBotMutator);

@@ -562,9 +562,20 @@ static void KeepTeamAfterRespawn(AFortGameModeAthena* GameMode, AFortGameStateAt
         static int32_t Logged = 0;
         if (Logged++ < 8)
         {
+            // A fresh team from the game mode's picker can be past EFortTeam's named values (12.61 Playlist_Fritter_40 and
+            // 12.21 Playlist_Rumble_Op logged an empty name), so the team's number goes with its name.
+            const auto TeamText = [](const AFortTeamInfo* Team)
+            {
+                if (!Team)
+                {
+                    return FString(TEXT("no team"));
+                }
+                const uint8_t TeamValue = static_cast<uint8_t>(Team->Team);
+                const FString Name = EFortTeam{ TeamValue }.ToString();
+                return Name.IsEmpty() ? FString::Printf(TEXT("team %d"), static_cast<int32_t>(TeamValue)) : FString::Printf(TEXT("%s (team %d)"), *Name, static_cast<int32_t>(TeamValue));
+            };
             UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s respawned and stays on %s, squad %d (the respawn's team step gave it %s)"), *DeferredState->GetPlayerName(),
-                *EFortTeam{ static_cast<uint8_t>(OldTeam->Team) }.ToString(), static_cast<int32_t>(SquadId),
-                NewTeam ? *EFortTeam{ static_cast<uint8_t>(NewTeam->Team) }.ToString() : TEXT("no team"));
+                *TeamText(OldTeam), static_cast<int32_t>(SquadId), *TeamText(NewTeam));
         }
     }));
 }

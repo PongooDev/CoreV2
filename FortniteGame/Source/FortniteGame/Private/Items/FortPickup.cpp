@@ -1572,7 +1572,9 @@ void AFortPickup::GivePickupToPlayer(AFortPlayerController* PlayerController)
     AFortWorldManager* WorldManager = GameState && AFortWorldManager::HasEarnedItemCaches() ? static_cast<AFortWorldManager*>(GameState->WorldManager) : nullptr;
     // A pack (UFortBackpackItemDefinition: the mission reward gift UFortMissionLibrary::GiveMissionRewardsToPlayerAsPickups
     // fills) is only what its MultiItemPickupEntries come in: they are given, the pack is not an item the player keeps.
-    // Core's guess, as Epic's give (AFortPickup::GivePickupTo, 21.40 0x14A29CA80) is cut from every build.
+    // Core's guess, as Epic's give (AFortPickup::GivePickupTo, 21.40 0x14A29CA80) is cut from every build. The client lets
+    // the owner take such a pack whatever their inventory holds (12.60 AFortPickup::CanInteract 0x7FF6179C7EC0: an owned
+    // BackpackPickup is always interactable), so what doesn't fit goes back down below.
     const FFortItemEntry& PrimaryEntry = PrimaryPickupItemEntry;
     const bool bPack = MultiItemPickupEntries.Num() > 0 && Cast<UFortBackpackItemDefinition>(static_cast<UFortItemDefinition*>(PrimaryEntry.ItemDefinition));
     if (bPack)

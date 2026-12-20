@@ -272,6 +272,12 @@ void UFortMissionLibrary::GiveMissionRewardsToPlayerAsPickups(UObject* WorldCont
     // MultiItemPickupEntries, as the death backpack does: the player's drops go into one gift of their own (their
     // OptionalOwnerID, so only they take it), tossed within Radius as each loose drop was. AFortPickup::GivePickupToPlayer
     // gives its contents and not the gift.
+    // The client confirms the owner-only gift: 12.60's AFortPickup::CanInteract (0x7FF6179C7EC0, the interact interface
+    // thunk; 21.40 0x14A284380) lets only the controller whose player state's WorldPlayerId is the pickup's OptionalOwnerID
+    // interact, and always when the primary item is EFortItemType::BackpackPickup (3, what UFortBackpackItemDefinition's
+    // constructor sets and SecondaryMissionRewardItemDefinition keeps; its OwnerPickupText is "Reward"). CreateFromData
+    // (12.60 0x7FF6179C9890) sets OptionalOwnerID from the PlayerController passed here. MultiItemPickupEntries is
+    // replicated (CPF_Net); the client only checks it on pickups without an owner.
     UFortWorldItemDefinition* RewardPack = LootToDrop && LootToDrop->Num() > 0 ? GetMissionRewardPackItemDefinition() : nullptr;
     if (RewardPack)
     {

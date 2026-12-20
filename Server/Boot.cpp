@@ -126,6 +126,7 @@
 #include "Pawns/FortAIPawn.h"
 #include "Pawns/FortMovementComp_GroundSpline.h"
 #include "Athena/Mutators/FortAthenaMutator_Uranium.h"
+#include "Athena/Mutators/FortAthenaMutator_RespawnWave.h"
 #include "Athena/Mutators/RegisterWithMutatorComponent.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "Quests/FortQuestManager.h"
@@ -552,6 +553,8 @@ static void InstallHooks()
             // 12.50's Operation: Payload: the route splines and cameras register with the mutator, and its cart (stripped).
             URegisterWithMutatorComponent::HookVTables();
             AFortAthenaMutator_Uranium::HookVTables();
+            // Its respawn waves (12.40+'s AFortAthenaMutator_RespawnWave, stripped): a team's dead come back together.
+            AFortAthenaMutator_RespawnWave::HookVTables();
             AFortGameModeZone::HookCreateAIDirector();
             if (Packed::Changelist() >= 5793395)
             {

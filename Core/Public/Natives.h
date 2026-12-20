@@ -892,6 +892,9 @@ namespace Natives
     // APawn*, float&), in 9.00 char (Mutator, float&); 2 answers. -1 where not found.
     inline int32_t AFortAthenaMutator_AdjustResourcesEarnedIndex = -1;
     inline bool AFortAthenaMutator_AdjustResourcesEarnedTakesPawn = false;
+    // AFortAthenaMutator's FortGameStateAthena_GetRespawnTimeOverride (21.40's name, slot 0x1DA; 12.40 0x169, 12.50 0x16C):
+    // char (Mutator, const AController&, float& OutRespawnTime); 2 answers. -1 where not found.
+    inline int32_t AFortAthenaMutator_GetRespawnTimeOverrideIndex = -1;
     inline int32_t IFortAIEncounterInfoOwnerInterface_GetEncounterInfoIndex = -1;
     inline void (*UFortQueryItemType_Goal_SetContextHelper)(void* ContextData, const FScriptArray& Goals) = nullptr;
     inline ptrdiff_t UNavigationSystem_NavBuildingLockFlags = -1;

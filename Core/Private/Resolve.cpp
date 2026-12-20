@@ -11624,6 +11624,59 @@ bool Finder::ResolveAdjustResourcesEarnedLive(ptrdiff_t ResourcesEarnedMultiplie
     return false;
 }
 
+bool Finder::ResolveGetRespawnTimeOverrideLive()
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::AFortAthenaMutator_GetRespawnTimeOverrideIndex >= 0;
+    }
+    bSearched = true;
+    void** const MutatorVTable = CdoVTable(L"/Script/FortniteGame.FortAthenaMutator");
+    void** const CreativeVTable = MutatorVTable ? CdoVTable(L"/Script/FortniteGame.FortAthenaMutator_CreativeRespawnWave") : nullptr;
+    if (!CreativeVTable)
+    {
+        return false;
+    }
+    // AFortAthenaMutator_CreativeRespawnWave's override (12.40 slot 0x169 0x1A52D70, 12.50 slot 0x16C 0x1AA4100) asks the
+    // other mutators for the time through the same slot (call qword ptr [rax+0B60h] in 12.50) when its team's timer isn't
+    // running: its one override that calls its own slot.
+    int32_t Found = -1;
+    for (int32_t Slot = 1; Slot < 0x200; ++Slot)
+    {
+        const uintptr_t Own = VTableEntry(CreativeVTable, Slot);
+        const uintptr_t Base = VTableEntry(MutatorVTable, Slot);
+        if (!Own || !Base)
+        {
+            break;
+        }
+        if (Own == Base || !Finder::FunctionEnd(Own))
+        {
+            continue;
+        }
+        const std::vector<int32_t> Calls = Finder::DecodedVirtualCallDisplacements(Own);
+        if (std::find(Calls.begin(), Calls.end(), Slot * 8) == Calls.end())
+        {
+            continue;
+        }
+        if (Found >= 0)
+        {
+            Log::Error(L"Finder: AFortAthenaMutator's FortGameStateAthena_GetRespawnTimeOverride is ambiguous (slots 0x{:X} and 0x{:X}), left unresolved", Found, Slot);
+            return false;
+        }
+        Found = Slot;
+    }
+    if (Found < 0)
+    {
+        Log::Error(L"Finder: AFortAthenaMutator's FortGameStateAthena_GetRespawnTimeOverride not found");
+        return false;
+    }
+    Natives::AFortAthenaMutator_GetRespawnTimeOverrideIndex = Found;
+    Log::Info(L"Finder: AFortAthenaMutator's FortGameStateAthena_GetRespawnTimeOverride is slot 0x{:X} (AFortAthenaMutator_CreativeRespawnWave's 0x{:X})", Found,
+        VTableEntry(CreativeVTable, Found) - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveStormMutatorLive(ptrdiff_t SafeZoneLocationsInitializedOffset)
 {
     static bool bSearched = false;

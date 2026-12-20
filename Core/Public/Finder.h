@@ -942,6 +942,9 @@ namespace Finder
     // AFortAthenaMutator's FortGameStateAthena_AdjustResourcesEarned slot, and whether it takes the pawn, off
     // AFortAthenaMutator_ResourcesEarned's override.
     bool ResolveAdjustResourcesEarnedLive(ptrdiff_t ResourcesEarnedMultiplierOffset);
+    // AFortAthenaMutator's FortGameStateAthena_GetRespawnTimeOverride slot (Natives::AFortAthenaMutator_GetRespawnTimeOverrideIndex),
+    // off AFortAthenaMutator_CreativeRespawnWave's override (12.40+). False on builds without that class.
+    bool ResolveGetRespawnTimeOverrideLive();
     // Natives::AFortAthenaMapInfo_InitializeFlightPathWithCenter, off the game mode's OnPlaylistDataLoaded (11.00+).
     bool ResolveFlightPathWithCenterLive(ptrdiff_t FlightPathInitializedOffset);
     bool ResolvePickupGivenLive();

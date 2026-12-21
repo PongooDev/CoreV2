@@ -842,10 +842,10 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
         UObject* const Blackboard = BlackboardOf(Actor);
         if (Boarded == 1 && Blackboard)
         {
-            UE_LOG(LogFortGameStateAthena, Log, TEXT("Battle Royale bots: %s's blackboard as it boards: game phase %d, step %d, jump status %d; team %d, squad %d, unique id %s; PlayersLeft %d, TeamsLeft %d"),
+            UE_LOG(LogFortGameStateAthena, Log, TEXT("Battle Royale bots: %s's blackboard as it boards: game phase %d, step %d, jump status %d; team %d, squad %d, unique id %s; PlayersLeft %d, PlayerBotsLeft %d (the HUD counts both), TeamsLeft %d"),
                 *Actor->GetName(), GetBlackboardEnum(Blackboard, GamePhaseKey), GetBlackboardEnum(Blackboard, GamePhaseStepKey), GetBlackboardEnum(Blackboard, JumpStatusKey),
                 static_cast<int32_t>(static_cast<uint8_t>(State->TeamIndex)), AFortPlayerStateAthena::HasSquadId() ? static_cast<int32_t>(static_cast<uint8_t>(State->SquadId)) : -1,
-                State->UniqueId.IsValid() ? L"valid" : L"none", static_cast<int32_t>(PlayersLeft), static_cast<int32_t>(TeamsLeft));
+                State->UniqueId.IsValid() ? L"valid" : L"none", GetPlayersLeft().Humans, GetPlayersLeft().Bots, static_cast<int32_t>(TeamsLeft));
         }
         const bool bInBus = GetBlackboardBool(Blackboard, IsInBusKey);
         InBus += bInBus ? 1 : 0;

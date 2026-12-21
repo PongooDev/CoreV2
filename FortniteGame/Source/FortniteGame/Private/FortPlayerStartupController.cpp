@@ -216,8 +216,17 @@ void AFortPlayerStartupController::OnPlayerLoadedIn(AFortPlayerController* NewPl
 {
 #if WITH_SERVER_CODE
     // Epic's caller, AFortGameModeZone::AddKnownPlayer (21.40 0x149E0AEA0), set NumPlayersReady just before; the body
-    // after 21.40's authority check is stripped. The holding area has bound StartCommencing by then (its InitMission runs
-    // on NewPlayerHasBegunPlay, which AddKnownPlayer sends first).
+    // after 21.40's authority check is stripped (0x149FDD4D0). The holding area has bound StartCommencing by then (its
+    // InitMission runs on NewPlayerHasBegunPlay, which AddKnownPlayer sends first).
+    // Epic's own all-in trigger is not this count but AFortGameModeZone::Tick (21.40 0x149E47060, 12.61 0xFFFF80099AED3400,
+    // intact) -> CheckForAllPlayersIn (0x149E11650; 12.61 0xFFFF80099AEB23B0) -> OnAllPlayersLoadedIn, run only while
+    // bWaitForAllPlayers is set, and that and the PlayerStartupController weak pointer are set only by
+    // AFortGameModeZone::SetPlayerStartupController (21.40 0x149E40D00), whose caller is compiled out of every client
+    // (21.40 has no code reference; 7.40 keeps only its log string; 12.00/12.61 not even that). Restoring it is not done:
+    // CheckForAllPlayersIn waits for KnownPlayerUniqueNetIds.Num() == GetNumParticipatingPlayers (0x149E24270: the
+    // reservation beacon's consumed reservations), which Core's clients never make (they join without a reservation), so
+    // the dome would never drop, or could drop at 0 known players where a session's settings let it. Core's count
+    // against max(reserved, logged in) stays the all-in decision.
     const int32_t* NumPlayersReady = NumPlayersReadyPtr();
     if (!NumPlayersReady || !NewPlayerPC || Role != ROLE_Authority)
     {

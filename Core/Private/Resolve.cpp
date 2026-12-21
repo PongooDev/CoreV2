@@ -16576,6 +16576,60 @@ bool Finder::ResolveLootDataTablesLive(ptrdiff_t GameDataLootTierDataTablesOffse
     return true;
 }
 
+// AFortGameStateZone::OnAbilitySystemInterfaceReadyForPersistentGameplayEffects where the build has no stat names (1.7.2
+// CL-3700114 0x5BE6E0, the one AFortAIPawn and the building actors call): on the authority it spawns
+// GlobalEnvironmentAbilityActor if it has none ("cmp qword ptr [rcx+0D00h], 0"), then calls
+// FActiveGameplayModifier::ApplyModifierToAbilitySystemInterface for each of ActiveGameplayModifiers' Items with
+// "movzx r9d, byte ptr [rsi+0DDCh]" (ActiveGameplayModifiers +0xD18, bSupportRuntimeModifierShutdown +0xC4) just before
+// the call, the only such load in 1.7.2's .text. The one function with that load and a GlobalEnvironmentAbilityActor
+// read, or 0 (none, several, or the members aren't reflected).
+static uintptr_t PersistentGameplayEffectsByShape()
+{
+    UClass* const GameStateZone = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortGameStateZone");
+    const UScriptStruct* const ModifierArray = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.ActiveGameplayModifierArray");
+    const UProperty* const Active = GameStateZone ? GameStateZone->FindPropertyByName(FName(L"ActiveGameplayModifiers", FNAME_Find)) : nullptr;
+    const UProperty* const Environment = GameStateZone ? GameStateZone->FindPropertyByName(FName(L"GlobalEnvironmentAbilityActor", FNAME_Find)) : nullptr;
+    const UProperty* const Shutdown = ModifierArray ? ModifierArray->FindPropertyByName(FName(L"bSupportRuntimeModifierShutdown", FNAME_Find)) : nullptr;
+    if (!Active || !Environment || !Shutdown)
+    {
+        return 0;
+    }
+    const int32_t ShutdownOffset = Active->GetOffset_ForInternal() + Shutdown->GetOffset_ForInternal();
+    const int32_t EnvironmentOffset = Environment->GetOffset_ForInternal();
+    const auto Bytes = [](int32_t Value, int32_t Index) { return (Value >> (8 * Index)) & 0xFF; };
+    const std::initializer_list<int32_t> Load = { 0x44, 0x0F, 0xB6, -1, Bytes(ShutdownOffset, 0), Bytes(ShutdownOffset, 1), Bytes(ShutdownOffset, 2), Bytes(ShutdownOffset, 3) };
+    const std::initializer_list<int32_t> EnvironmentDisplacement = { -1, Bytes(EnvironmentOffset, 0), Bytes(EnvironmentOffset, 1), Bytes(EnvironmentOffset, 2), Bytes(EnvironmentOffset, 3) };
+    const uintptr_t TextEnd = Finder::TextEnd();
+    uintptr_t Found = 0;
+    for (uintptr_t Site = FindInstruction(Finder::TextBegin(), TextEnd, Load); Site; Site = FindInstruction(Site + 1, TextEnd, Load))
+    {
+        // movzx r9d, byte ptr [reg+disp32] (mod 2, reg r9, no SIB), then the call.
+        const uint8_t ModRm = Byte(Site + 3);
+        if ((ModRm & 0xC0) != 0x80 || (ModRm & 0x38) != 0x08 || (ModRm & 0x07) == 0x04 || !FindRawCall(Site + 8, Site + 0x18))
+        {
+            continue;
+        }
+        const uintptr_t Function = Finder::FunctionStart(Site);
+        const uintptr_t FunctionEnd = Function ? Finder::FunctionEnd(Function) : 0;
+        bool bReadsEnvironment = false;
+        for (uintptr_t At = FunctionEnd > Function ? FindInstruction(Function, FunctionEnd, EnvironmentDisplacement) : 0; At && !bReadsEnvironment; At = FindInstruction(At + 1, FunctionEnd, EnvironmentDisplacement))
+        {
+            bReadsEnvironment = (Byte(At) & 0xC0) == 0x80 && (Byte(At) & 0x07) != 0x04;
+        }
+        if (!bReadsEnvironment)
+        {
+            continue;
+        }
+        if (Found && Found != Function)
+        {
+            Log::Error(L"Finder: AFortGameStateZone::OnAbilitySystemInterfaceReadyForPersistentGameplayEffects is ambiguous by its modifier loop (0x{:X}, 0x{:X})", Found - Finder::ImageBase(), Function - Finder::ImageBase());
+            return 0;
+        }
+        Found = Function;
+    }
+    return Found;
+}
+
 bool Finder::ResolvePersistentGameplayEffectsLive()
 {
     static bool bSearched = false;
@@ -16590,9 +16644,18 @@ bool Finder::ResolvePersistentGameplayEffectsLive()
     // STAT_Fort_GameStateZoneApplyingPersistentEffects scope: on the authority it spawns the game state's
     // GlobalEnvironmentAbilityActor if it has none, then has each of ActiveGameplayModifiers apply its modifier's
     // persistent effects and ability sets to the actor (FActiveGameplayModifier::ApplyModifierToAbilitySystemInterface,
-    // 5.41 0xE6AC60). 1.x builds compile their stats out, so they have no name to find it by.
+    // 5.41 0xE6AC60). 1.x builds compile their stats out, so they have no name to find it by: there it is found by its
+    // shape (PersistentGameplayEffectsByShape).
     const std::vector<uintptr_t> Refs = Finder::StringRefs(L"STAT_Fort_GameStateZoneApplyingPersistentEffects");
-    const uintptr_t Ready = Finder::FunctionStart(First(Refs));
+    uintptr_t Ready = Finder::FunctionStart(First(Refs));
+    if (Refs.empty())
+    {
+        Ready = PersistentGameplayEffectsByShape();
+        if (IsInText(Ready))
+        {
+            Log::Info(L"Finder: AFortGameStateZone::OnAbilitySystemInterfaceReadyForPersistentGameplayEffects found by its modifier loop (no stat names in this build)");
+        }
+    }
     if (!IsInText(Ready))
     {
         Log::Info(L"Finder: AFortGameStateZone::OnAbilitySystemInterfaceReadyForPersistentGameplayEffects not found ({} references to its stat), so no actor gets the gameplay modifiers' persistent effects from Core", Refs.size());

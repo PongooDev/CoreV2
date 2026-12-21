@@ -921,6 +921,8 @@ namespace Natives
     // (AFortGameState::ManagedCharMovementComponents, or the AI mutator's DeimosMoveComponents), off the clear in
     // AFortGameState::RemoveManagedCharacterMovementComponent (Finder::ResolveManagedCharacterMovementLive).
     inline ptrdiff_t UFortMovementComp_Character_ManagedTickIndex = -1;
+    // Where Build calls RebuildAll raw (6.00 0x2BC9AEE; 9.41 right after UpdateInvokers). Null where it is virtual
+    // (UNavigationSystemV1_RebuildAllIndex below).
     inline void (*UNavigationSystem_RebuildAll)(UNavigationSystem* This, bool bIsLoadTime) = nullptr;
     inline void (*UNavigationSystem_ConditionalPopulateNavOctree)(UNavigationSystem* This) = nullptr;
     inline ptrdiff_t UNavigationSystem_bNavOctreeLock = -1;
@@ -932,8 +934,8 @@ namespace Natives
     inline int32_t UNavigationSystem_ProcessRegistrationCandidatesIndex = -1;
     inline void (*UNavigationSystem_ProcessRegistrationCandidates)(UNavigationSystem* This) = nullptr;
     // Where Build calls UpdateInvokers directly and RebuildAll virtually (13.00 0x4E6969A "call 0x4E8CF80", 0x4E696A7 "call
-    // [rax+3C0h]"; 12.61 too), UNavigationSystem_RebuildAll above is UpdateInvokers. This is UNavigationSystemV1::RebuildAll's
-    // slot, void (This, bool bIsLoadTime), checked by the name it logs. -1 where not found.
+    // [rax+3C0h]"; 10.40 to 12.61 too), UNavigationSystemV1::RebuildAll's slot, void (This, bool bIsLoadTime), from Build's
+    // shape or the name it logs. Before 9169b357 and this, Core's RebuildAll called UpdateInvokers there. -1 where not found.
     inline int32_t UNavigationSystemV1_RebuildAllIndex = -1;
     // The navigation data slots those two call: ANavigationData::RebuildAll (13.00 0xD3), ARecastNavMesh::UpdateActiveTiles
     // (0xF4), and the one UpdateActiveTiles hands the tiles that left the invokers to (0xF5). -1 where not found.

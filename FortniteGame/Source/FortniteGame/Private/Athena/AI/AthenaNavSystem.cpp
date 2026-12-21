@@ -2007,8 +2007,7 @@ static void RebuildPlayerBotNavigationData(UNavigationSystem* NavSys, const wcha
     {
         NavSys->ConditionalPopulateNavOctree();
     }
-    // UNavigationSystem::RebuildAll's native is UpdateInvokers on this build (Natives.h).
-    CallVirtual<void>(NavSys, Natives::UNavigationSystemV1_RebuildAllIndex, false);
+    NavSys->RebuildAll();
     UE_LOG(LogAthenaNavMesh, Log, TEXT("Battle Royale navigation: %s rebuilt %s with the build lock open (%.0f ms): its tiles are generated around the bots"), *NameOf(NavData), When, NowMs() - Started);
 }
 

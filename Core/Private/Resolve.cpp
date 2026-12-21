@@ -13612,8 +13612,21 @@ bool Finder::ResolveNavigationSystemLive()
     const uintptr_t VirtualCandidates = SpawnMissing ? FindVirtualCall(SpawnMissing + 6, SpawnMissing + 0x18) : 0;
     const int32_t ProcessCandidatesSlot = VirtualCandidates && !FindRawCall(SpawnMissing + 6, VirtualCandidates) ? VirtualSlot(VirtualCandidates) : -1;
     const uintptr_t ProcessCandidates = ProcessCandidatesSlot < 0 && SpawnMissing ? FindRawCall(SpawnMissing, BuildEnd) : 0;
-    const uintptr_t RebuildAllCall = ProcessCandidatesSlot >= 0 ? FindRawCall(VirtualCandidates + 6, BuildEnd) : ProcessCandidates ? FindRawCall(ProcessCandidates + 5, BuildEnd) : 0;
-    const uintptr_t RebuildAll = RebuildAllCall ? Finder::RelativeTarget(RebuildAllCall, 1, 5) : 0;
+    const uintptr_t BuildRawCall = ProcessCandidatesSlot >= 0 ? FindRawCall(VirtualCandidates + 6, BuildEnd) : ProcessCandidates ? FindRawCall(ProcessCandidates + 5, BuildEnd) : 0;
+    const uintptr_t BuildRawTarget = BuildRawCall ? Finder::RelativeTarget(BuildRawCall, 1, 5) : 0;
+    // Later Builds update the invokers first when only their tiles are generated (if (bGenerateNavigationOnlyAroundNavigationInvokers)
+    // UpdateInvokers(); RebuildAll();): the raw call is then UpdateInvokers, skipped by its own "jz short +8" over
+    // "mov rcx, this; call", and RebuildAll(false) comes right after, "xor edx, edx". RebuildAll is raw on 9.41 (0xFFFF8009885D4DA2
+    // UpdateInvokers, 0x...4DAC RebuildAll) and virtual from 10.40 (0xFFFF8008960BE0AF [rax+380h]; 11.31 [rax+3A8h]; 12.00,
+    // 12.61 and 13.00 [rax+3C0h], 13.00 0x4E6969A / 0x4E696A7). 6.00 (0x2BC9AEE) calls RebuildAll alone: the raw call is it.
+    const bool bUpdatesInvokersFirst = BuildRawCall && Byte(BuildRawCall - 5) == 0x74 && Byte(BuildRawCall - 4) == 0x08 && Byte(BuildRawCall - 3) == 0x48 && Byte(BuildRawCall - 2) == 0x8B;
+    const uintptr_t AfterInvokers = bUpdatesInvokersFirst ? BuildRawCall + 5 : 0;
+    const uintptr_t RawRebuildCall = AfterInvokers && AfterInvokers + 10 <= BuildEnd && Byte(AfterInvokers) == 0x33 && Byte(AfterInvokers + 1) == 0xD2 && Byte(AfterInvokers + 2) == 0x48 && Byte(AfterInvokers + 3) == 0x8B
+        && Byte(AfterInvokers + 5) == 0xE8 && IsInText(Finder::RelativeTarget(AfterInvokers + 5, 1, 5)) ? AfterInvokers + 5 : 0;
+    const uintptr_t InvokersVirtualRebuildCall = AfterInvokers && AfterInvokers + 14 <= BuildEnd && Byte(AfterInvokers) == 0x48 && Byte(AfterInvokers + 1) == 0x8B && Byte(AfterInvokers + 3) == 0x33 && Byte(AfterInvokers + 4) == 0xD2
+        && Byte(AfterInvokers + 5) == 0x48 && Byte(AfterInvokers + 6) == 0x8B && Byte(AfterInvokers + 8) == 0xFF && Byte(AfterInvokers + 9) == 0x90 ? AfterInvokers + 8 : 0;
+    const uintptr_t UpdateInvokers = bUpdatesInvokersFirst ? BuildRawTarget : 0;
+    const uintptr_t RebuildAll = !bUpdatesInvokersFirst ? BuildRawTarget : RawRebuildCall ? Finder::RelativeTarget(RawRebuildCall, 1, 5) : 0;
 
     const int32_t SpawnMissingSlot = VirtualSlot(SpawnMissing);
     const uintptr_t ProcessCandidatesTarget = ProcessCandidates ? Finder::RelativeTarget(ProcessCandidates, 1, 5) : 0;
@@ -13633,7 +13646,7 @@ bool Finder::ResolveNavigationSystemLive()
         }
         const uintptr_t Next = FindRawCall(Candidates + 6, Candidates + 18);
         const uintptr_t Target = Next ? Finder::RelativeTarget(Next, 1, 5) : 0;
-        if (Target && Target != RebuildAll && Target != PopulateNavOctree)
+        if (Target && Target != BuildRawTarget && Target != RebuildAll && Target != PopulateNavOctree)
         {
             PopulateNavOctree = Target;
             ++PopulateCandidates;
@@ -13647,7 +13660,7 @@ bool Finder::ResolveNavigationSystemLive()
         }
         const uintptr_t Next = FindRawCall(Call + 5, Call + 17);
         const uintptr_t Target = Next ? Finder::RelativeTarget(Next, 1, 5) : 0;
-        if (Target && Target != RebuildAll && Target != PopulateNavOctree)
+        if (Target && Target != BuildRawTarget && Target != RebuildAll && Target != PopulateNavOctree)
         {
             PopulateNavOctree = Target;
             ++PopulateCandidates;
@@ -13714,13 +13727,12 @@ bool Finder::ResolveNavigationSystemLive()
         }
     }
 
-    if (LockFlagsOffset <= 0 || !IsInText(RebuildAll) || OctreeLockOffset <= 0)
+    if (LockFlagsOffset <= 0 || !IsInText(BuildRawTarget) || OctreeLockOffset <= 0)
     {
-        Log::Error(L"Finder: UNavigationSystem not resolved (cheat slot {}, build slot {}, lock flags {}, rebuild all {}, populate candidates {}, octree lock {})", CheatSlot, BuildSlot, LockFlagsOffset, RebuildAll != 0, PopulateCandidates, OctreeLockOffset);
+        Log::Error(L"Finder: UNavigationSystem not resolved (cheat slot {}, build slot {}, lock flags {}, rebuild all {}, populate candidates {}, octree lock {})", CheatSlot, BuildSlot, LockFlagsOffset, BuildRawTarget != 0, PopulateCandidates, OctreeLockOffset);
         return false;
     }
     Natives::UNavigationSystem_NavBuildingLockFlags = LockFlagsOffset;
-    Natives::UNavigationSystem_RebuildAll = reinterpret_cast<decltype(Natives::UNavigationSystem_RebuildAll)>(RebuildAll);
     Natives::UNavigationSystem_ConditionalPopulateNavOctree = reinterpret_cast<decltype(Natives::UNavigationSystem_ConditionalPopulateNavOctree)>(PopulateNavOctree);
     Natives::UNavigationSystem_bNavOctreeLock = OctreeLockOffset;
     // Build spawns the agents' missing navigation data and registers the queue before it rebuilds: the virtual call after
@@ -13730,14 +13742,27 @@ bool Finder::ResolveNavigationSystemLive()
     Natives::UNavigationSystem_ProcessRegistrationCandidates = ProcessCandidatesSlot < 0 && IsInText(ProcessCandidatesTarget)
         ? reinterpret_cast<decltype(Natives::UNavigationSystem_ProcessRegistrationCandidates)>(ProcessCandidatesTarget) : nullptr;
 
-    // Where the raw call is UpdateInvokers, RebuildAll is the virtual call right after it (Natives.h has 13.00's).
-    const uintptr_t VirtualRebuildCall = ProcessCandidatesSlot >= 0 && RebuildAllCall ? FindVirtualCall(RebuildAllCall + 5, std::min(RebuildAllCall + 0x18, BuildEnd)) : 0;
+    // Where the raw call is UpdateInvokers, RebuildAll is the virtual call right after it (Natives.h has 13.00's): the
+    // shape above, else (9169b357's first check, kept) the virtual call after the raw one that logs RebuildAll's name.
+    const uintptr_t VirtualRebuildCall = InvokersVirtualRebuildCall ? InvokersVirtualRebuildCall
+        : ProcessCandidatesSlot >= 0 && BuildRawCall && !RawRebuildCall ? FindVirtualCall(BuildRawCall + 5, std::min(BuildRawCall + 0x18, BuildEnd)) : 0;
     const uintptr_t VirtualRebuild = VTableEntry(NavigationSystemVTable, VirtualSlot(VirtualRebuildCall));
     const uintptr_t VirtualRebuildEnd = VirtualRebuild && Finder::FunctionStart(VirtualRebuild) == VirtualRebuild ? Finder::FunctionEnd(VirtualRebuild) : 0;
     bool bLogsRebuildAll = false;
     for (const uintptr_t Ref : VirtualRebuildEnd ? Finder::StringRefs(L"UNavigationSystemV1::RebuildAll") : std::vector<uintptr_t>())
     {
         bLogsRebuildAll = bLogsRebuildAll || (Ref >= VirtualRebuild && Ref < VirtualRebuildEnd);
+    }
+    // 12.00 and 11.31 keep no log in it (12.00's RebuildAll, 0xFFFF80089304DD00, slot 0x78, has only "   Building NavData:  %s.";
+    // 11.31's, 0xFFFF800893E8E670, slot 0x75, not even that): the shape alone tells it there.
+    if (VirtualRebuildEnd && (InvokersVirtualRebuildCall || bLogsRebuildAll))
+    {
+        Natives::UNavigationSystemV1_RebuildAllIndex = VirtualSlot(VirtualRebuildCall);
+    }
+    // Where it is virtual, Natives::UNavigationSystem_RebuildAll stays null: UNavigationSystem::RebuildAll calls the slot.
+    if (Natives::UNavigationSystemV1_RebuildAllIndex < 0 && IsInText(RebuildAll))
+    {
+        Natives::UNavigationSystem_RebuildAll = reinterpret_cast<decltype(Natives::UNavigationSystem_RebuildAll)>(RebuildAll);
     }
     if (bLogsRebuildAll)
     {
@@ -13750,16 +13775,21 @@ bool Finder::ResolveNavigationSystemLive()
             }
             return Slot;
         };
-        Natives::UNavigationSystemV1_RebuildAllIndex = VirtualSlot(VirtualRebuildCall);
         Natives::ANavigationData_RebuildAllIndex = LastVirtualSlot(VirtualRebuild, VirtualRebuildEnd);
-        Natives::ARecastNavMesh_UpdateActiveTilesIndex = LastVirtualSlot(RebuildAll, Finder::FunctionEnd(RebuildAll));
+        Natives::ARecastNavMesh_UpdateActiveTilesIndex = LastVirtualSlot(BuildRawTarget, Finder::FunctionEnd(BuildRawTarget));
         const uintptr_t UpdateActiveTiles = VTableEntry(CdoVTable(L"/Script/NavigationSystem.RecastNavMesh"), Natives::ARecastNavMesh_UpdateActiveTilesIndex);
         Natives::ARecastNavMesh_RemoveTilesIndex = UpdateActiveTiles ? LastVirtualSlot(UpdateActiveTiles, Finder::FunctionEnd(UpdateActiveTiles)) : -1;
-        Log::Info(L"Finder: UNavigationSystemV1::RebuildAll is virtual, slot 0x{:X} (the RebuildAll below is UpdateInvokers); ANavigationData::RebuildAll slot 0x{:X}, ARecastNavMesh::UpdateActiveTiles slot 0x{:X}, RemoveTiles slot 0x{:X}",
-            Natives::UNavigationSystemV1_RebuildAllIndex, Natives::ANavigationData_RebuildAllIndex, Natives::ARecastNavMesh_UpdateActiveTilesIndex, Natives::ARecastNavMesh_RemoveTilesIndex);
+        Log::Info(L"Finder: ANavigationData::RebuildAll slot 0x{:X}, ARecastNavMesh::UpdateActiveTiles slot 0x{:X}, RemoveTiles slot 0x{:X}",
+            Natives::ANavigationData_RebuildAllIndex, Natives::ARecastNavMesh_UpdateActiveTilesIndex, Natives::ARecastNavMesh_RemoveTilesIndex);
     }
-    Log::Info(L"Finder: UNavigationSystem::Build is slot 0x{:X}, NavBuildingLockFlags +0x{:X}, RebuildAll +0x{:X}, ConditionalPopulateNavOctree +0x{:X}, bNavOctreeLock +0x{:X}, SpawnMissingNavigationData slot 0x{:X}, ProcessRegistrationCandidates {}",
-        BuildSlot, LockFlagsOffset, RebuildAll - Finder::ImageBase(), PopulateNavOctree - Finder::ImageBase(), OctreeLockOffset, SpawnMissingSlot,
+    if (UpdateInvokers && !Natives::UNavigationSystem_RebuildAll && Natives::UNavigationSystemV1_RebuildAllIndex < 0)
+    {
+        Log::Error(L"Finder: UNavigationSystem::Build updates the invokers first (UpdateInvokers +0x{:X}) and RebuildAll wasn't found after it: navigation build lock releases won't rebuild", UpdateInvokers - Finder::ImageBase());
+    }
+    Log::Info(L"Finder: UNavigationSystem::Build is slot 0x{:X}, NavBuildingLockFlags +0x{:X}, RebuildAll {}{}, ConditionalPopulateNavOctree +0x{:X}, bNavOctreeLock +0x{:X}, SpawnMissingNavigationData slot 0x{:X}, ProcessRegistrationCandidates {}",
+        BuildSlot, LockFlagsOffset,
+        Natives::UNavigationSystemV1_RebuildAllIndex >= 0 ? std::format(L"slot 0x{:X}", Natives::UNavigationSystemV1_RebuildAllIndex) : Natives::UNavigationSystem_RebuildAll ? std::format(L"+0x{:X}", RebuildAll - Finder::ImageBase()) : std::wstring(L"not found"),
+        UpdateInvokers ? std::format(L" (UpdateInvokers +0x{:X} before it)", UpdateInvokers - Finder::ImageBase()) : std::wstring(), PopulateNavOctree - Finder::ImageBase(), OctreeLockOffset, SpawnMissingSlot,
         ProcessCandidatesSlot >= 0 ? std::format(L"slot 0x{:X}", ProcessCandidatesSlot) : Natives::UNavigationSystem_ProcessRegistrationCandidates ? std::format(L"+0x{:X}", ProcessCandidatesTarget - Finder::ImageBase()) : std::wstring(L"not found"));
     return true;
 }

@@ -46,6 +46,7 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogAthenaBots)
 
 static void CacheBusDropFoundations(UFortServerBotManagerAthena* Manager);
 static void MakePOIListsFromManagerData(UFortServerBotManagerAthena* Manager);
+static void MakeClassDefaultsFromManagerData(UFortServerBotManagerAthena* Manager);
 static void CacheBusDropPOIs(UFortServerBotManagerAthena* Manager);
 static void CacheOnGroundPOIs(UFortServerBotManagerAthena* Manager);
 static void PopulateLootOctree(UFortServerBotManagerAthena* Manager);
@@ -60,6 +61,10 @@ void UFortServerBotManagerAthena::SetBotMutator(AFortAthenaMutator_Bots* InBotMu
 {
 #if WITH_SERVER_CODE
     CachedBotMutator = InBotMutator;
+    if (InBotMutator && FCoreAthenaBotManager::HasNativePlayerBots())
+    {
+        MakeClassDefaultsFromManagerData(this);
+    }
     if (InBotMutator && HasBusDropCaches() && FCoreAthenaBotManager::HasNativePlayerBots())
     {
         CacheBusDropFoundations(this);
@@ -95,6 +100,8 @@ void UFortServerBotManagerAthena::StartBotMutatorServices()
 #if WITH_SERVER_CODE
     if (CachedBotMutator && FCoreAthenaBotManager::HasNativePlayerBots())
     {
+        // Where the build's own SetBotMutator ran instead of Core's (StartBotMutatorServicesNextTick); else a no-op.
+        MakeClassDefaultsFromManagerData(this);
         BuildSupportedItemList();
         PopulateLootOctree(this);
         BindGamePhaseStepChanged(this);
@@ -1057,6 +1064,119 @@ static void MakePOIListsFromManagerData(UFortServerBotManagerAthena* Manager)
 #endif
 }
 
+// The rest of BP_PhoebeManager's class defaults (12.61 export) that 13.00's native manager lacks and whose data the
+// build still ships: the Phoebe_ManagerData rows (Value as the Blueprint set it: 1 where it overrode the native
+// default, else the native Value), PhoebeNameDataAsset and Parent_Tree_C (the Blueprint's own references). Same gate as
+// MakePOIListsFromManagerData: only the native class (10.40-12.61 make BP_PhoebeManager_C) and only empty members.
+// Left out: rows whose native default already gives the Blueprint's value (SupplyDropStatusUpdateRate 5,
+// RemoveInvalidChestFromOctreeProbability 0, MovingLoot* 1/1/150, UseRegionalNameList 1, 13.00 ctor 0x1E27720);
+// BotItemDataTable (PhoebeItemData isn't in 13.00's paks), and with it UseCustomSupportedItemList, which on without a
+// table would make every item unsupported; ConstructionBuildingInfo (13.00 moved it to BP_AISpawnerComp_Construction_Phoebe,
+// whose OnSpawned 0x1C969F0 hands it to the bot); the special actor icons (the manager isn't replicated).
+static void MakeClassDefaultsFromManagerData(UFortServerBotManagerAthena* Manager)
+{
+#if WITH_SERVER_CODE
+    UObject* const Object = reinterpret_cast<UObject*>(Manager);
+    if (!Manager || Object->GetClass() != UFortServerBotManagerAthena::StaticClass())
+    {
+        return;
+    }
+    static TWeakObjectPtr<UFortServerBotManagerAthena> FilledFor;
+    if (FilledFor.Get() == Manager)
+    {
+        return;
+    }
+    FilledFor = TWeakObjectPtr<UFortServerBotManagerAthena>(Manager);
+
+    struct FManagerDataRow
+    {
+        FScalableFloat* Member;
+        const wchar_t* MemberName;
+        const wchar_t* RowName;
+        bool bValueOne;
+    };
+    TArray<FManagerDataRow> Rows;
+    if (UFortServerBotManagerAthena::HasThankBusDriverRows())
+    {
+        Rows.Add({ &Manager->GetMember_ThankBusDriverProbability(), L"ThankBusDriverProbability", L"Phoebe.ThankBusDriverProbability", false });
+        Rows.Add({ &Manager->GetMember_ThankBusDriverMinTime(), L"ThankBusDriverMinTime", L"Phoebe.ThankBusDriverMinTime", false });
+        Rows.Add({ &Manager->GetMember_ThankBusDriverMaxTime(), L"ThankBusDriverMaxTime", L"Phoebe.ThankBusDriverMaxTime", false });
+    }
+    if (UFortServerBotManagerAthena::HasMaxNumberOfBotsToSpawnAroundPlayer())
+    {
+        Rows.Add({ &Manager->GetMember_MaxNumberOfBotsToSpawnAroundPlayer(), L"MaxNumberOfBotsToSpawnAroundPlayer", L"Phoebe.MaxBotsSpawnAroundPlayer", true });
+    }
+    if (UFortServerBotManagerAthena::HasBotsUniqueIDUseValidAccountID())
+    {
+        Rows.Add({ &Manager->GetMember_BotsUniqueIDUseValidAccountID(), L"BotsUniqueIDUseValidAccountID", L"Phoebe.BotsUniqueIDUseValidAccountID", true });
+    }
+    UCurveTable* const ManagerData = Rows.Num() > 0 ? LoadObject<UCurveTable>(nullptr, L"/Game/Athena/AI/Phoebe/ManagerData/Phoebe_ManagerData.Phoebe_ManagerData") : nullptr;
+    for (const FManagerDataRow& Row : Rows)
+    {
+        FScalableFloat& Member = *Row.Member;
+        if (static_cast<UCurveTable*>(Member.GetMember_Curve().CurveTable))
+        {
+            continue;
+        }
+        // Only a row the loaded table registered has its name in the name table.
+        const FName RowName = ManagerData ? FName(Row.RowName, FNAME_Find) : FName();
+        const float NativeValue = Member.Value;
+        float RowValue = 0.0f;
+        if (!RowName.IsNone())
+        {
+            Member.GetMember_Curve().CurveTable = ManagerData;
+            Member.GetMember_Curve().RowName = RowName;
+        }
+        if (RowName.IsNone() || !Member.GetMember_Curve().Eval(0.0f, &RowValue, L"MakeClassDefaultsFromManagerData"))
+        {
+            Member.GetMember_Curve().CurveTable = nullptr;
+            Member.GetMember_Curve().RowName = FName();
+            UE_LOG(LogAthenaBots, Error, TEXT("Battle Royale bots: %s's class ships no %s (the build cooks BP_PhoebeManager server-only) and %s has no row %s, so it stays %g"),
+                *Manager->GetName(), Row.MemberName, ManagerData ? *ManagerData->GetName() : L"no Phoebe_ManagerData", Row.RowName, NativeValue);
+            continue;
+        }
+        if (Row.bValueOne)
+        {
+            Member.Value = 1.0f;
+        }
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's class ships no %s (the build cooks BP_PhoebeManager server-only), so it is %g x %s's row %s = %g (native %g)"),
+            *Manager->GetName(), Row.MemberName, Member.Value, *ManagerData->GetName(), Row.RowName, Member.GetValueAtLevel(0.0f), NativeValue);
+    }
+
+    if (UFortServerBotManagerAthena::HasBotNameDataAsset() && Manager->BotNameDataAsset.ToStringReference().IsNull())
+    {
+        static UClass* const NameDataClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotNameDataAsset");
+        UObject* const NameData = LoadObject<UObject>(nullptr, L"/Game/Athena/AI/Phoebe/Names/PhoebeNameDataAsset.PhoebeNameDataAsset");
+        if (NameData && NameDataClass && NameData->IsA(NameDataClass))
+        {
+            Manager->BotNameDataAsset.SetPath(NameData->GetPathName());
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's class ships no BotNameDataAsset (the build cooks BP_PhoebeManager server-only), so it is %s (1 asset, the Blueprint's reference)"),
+                *Manager->GetName(), *NameData->GetPathName());
+        }
+        else
+        {
+            UE_LOG(LogAthenaBots, Error, TEXT("Battle Royale bots: %s's class ships no BotNameDataAsset and the build has no PhoebeNameDataAsset to give it, so its bots take Core's baked names"),
+                *Manager->GetName());
+        }
+    }
+
+    if (UFortServerBotManagerAthena::HasHarvestableActorClassList() && Manager->GetMember_HarvestableActorClassList().Num() == 0)
+    {
+        UClass* const Tree = LoadObject<UClass>(nullptr, L"/Game/Building/ActorBlueprints/Prop/Parent_Tree.Parent_Tree_C");
+        if (Tree)
+        {
+            Manager->GetMember_HarvestableActorClassList().Add(Tree);
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's class ships no HarvestableActorClassList (the build cooks BP_PhoebeManager server-only), so it is the Blueprint's %s (%d class)"),
+                *Manager->GetName(), *Tree->GetName(), Manager->GetMember_HarvestableActorClassList().Num());
+        }
+        else
+        {
+            UE_LOG(LogAthenaBots, Error, TEXT("Battle Royale bots: %s's class ships no HarvestableActorClassList and the build has no Parent_Tree_C to give it"), *Manager->GetName());
+        }
+    }
+#endif
+}
+
 // 12.41's SetBotMutator (CL-12905909 0x19E65F0 -> 0x19C9080/0x19C9230) fills each BattleBusTagQueryPOIList /
 // SecondaryBattleBusTagQueryPOIList entry's ValidPOIVolumeList with the world's AFortPoiVolumes its POIFilterQuery
 // matches, and CachedValidPOIVolumeLocations with those volumes and the places its FindLocationsAroundPOIQuery EQS
@@ -1636,8 +1756,11 @@ void UFortServerBotManagerAthena::BuildSupportedItemList()
     }
     if (Before == 0)
     {
-        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s supports %d item tags from %s (%d rows; UseCustomSupportedItemList %g)"), *GetName(), Supported.Num(),
-            Table ? *Table->GetName() : L"no BotItemDataTable", Rows, GetMember_UseCustomSupportedItemList().GetValueAtLevel(0.0f));
+        // 13.00's native manager (MakeClassDefaultsFromManagerData): BP_PhoebeManager's PhoebeItemData isn't in the paks.
+        const bool bNativeClass = GetClass() == StaticClass();
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s supports %d item tags from %s (%d rows; UseCustomSupportedItemList %g)%s"), *GetName(), Supported.Num(),
+            Table ? *Table->GetName() : L"no BotItemDataTable", Rows, GetMember_UseCustomSupportedItemList().GetValueAtLevel(0.0f),
+            !Table && bNativeClass ? L": the build ships no PhoebeItemData (BP_PhoebeManager is cooked server-only), so both stay empty and the bots may take any item" : L"");
     }
 #endif
 }

@@ -212,6 +212,15 @@ public:
     // 11.00+: the bot names (PhoebeNameDataAsset: a default table, a China one, and one per matchmaking region; rows
     // FFortAthenaAIBotNameDataTableRow::Name) and whether the region's list is used.
     DefineUProperty(TAssetPtr<UObject>, BotNameDataAsset)
+    static bool HasBotNameDataAsset() { return Member_BotNameDataAsset.IsAvailable(); }
+    // The building actors the bots may harvest (BP_PhoebeManager: Parent_Tree_C, 12.61). TArray<TSubclassOf<AActor>>.
+    DefineUProperty(TArray<UClass*>, HarvestableActorClassList)
+    static bool HasHarvestableActorClassList() { return Member_HarvestableActorClassList.IsAvailable(); }
+    // 11.00+: how many of PlayerBotsRestartLeft a SpawnInAir restart puts around each player
+    // (Natives::UFortServerBotManagerAthena_PlayerBotsRestartLeftOffset). Native default 0 (13.00 ctor
+    // 0x1E27720 leaves +0x448 at 0); BP_PhoebeManager: 1 x Phoebe_ManagerData's Phoebe.MaxBotsSpawnAroundPlayer (8).
+    DefineUStructProperty(FScalableFloat, MaxNumberOfBotsToSpawnAroundPlayer)
+    static bool HasMaxNumberOfBotsToSpawnAroundPlayer() { return Member_MaxNumberOfBotsToSpawnAroundPlayer.IsAvailable(); }
     // The bot's name from the manager's name lists (Core's name: 21.40's isn't exported; its ReservePlayerName only
     // marks a name taken). 11.00's (CL-9562734 0x13BEE60) only empties OutName, so the controller's name step
     // (0x1095850) fell back to the outfit's display name ("Turk vs Riptide", "Eternal Voyager"). Restored: a row of
@@ -254,6 +263,9 @@ public:
     // 11.10+ (Phoebe_ManagerData's Phoebe.ThankBusDriver* rows): some of the bots thank the bus driver while on the bus.
     // Nothing in the client image reads the three values or calls AFortAthenaAIBotController::ThankBusDriver, which
     // isn't stripped; 21.40's reader is the bot's own AFortAthenaAIBotController::EnterAircraft (0x1533B4E10).
+    // The native constructor gives all three Value 1 and no curve (13.00 0x1E27720: +0x3E8/+0x408/+0x428), so without
+    // BP_PhoebeManager every bot boarding through EnterAircraft thanks the driver 1 s in; the Blueprint keeps Value and adds the rows
+    // (13.00: 0.15, 1, 10).
     DefineUStructProperty(FScalableFloat, ThankBusDriverProbability)
     DefineUStructProperty(FScalableFloat, ThankBusDriverMinTime)
     DefineUStructProperty(FScalableFloat, ThankBusDriverMaxTime)

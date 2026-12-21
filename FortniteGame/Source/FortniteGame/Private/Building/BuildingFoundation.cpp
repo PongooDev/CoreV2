@@ -55,6 +55,16 @@ void ABuildingFoundation::SetDynamicFoundationTransform(const FTransform& NewTra
 #endif
 }
 
+void FDynamicBuildingFoundationRepData::SetRotation(const FQuat& NewRotation)
+{
+    if (Member_RotationRotator.IsAvailable())
+    {
+        Reflection::AccessMember<FRotator>(this, Member_RotationRotator) = NewRotation.Rotator();
+        return;
+    }
+    Reflection::AccessMember<FQuat>(this, Member_Rotation) = NewRotation;
+}
+
 void ABuildingFoundation::OnRep_DynamicFoundationTransform()
 {
     // 9.30 replicates the transform in DynamicFoundationRepData, whose OnRep moves the plot.
@@ -63,7 +73,7 @@ void ABuildingFoundation::OnRep_DynamicFoundationTransform()
         FDynamicBuildingFoundationRepData& RepData = DynamicFoundationRepData;
         const FTransform& Transform = DynamicFoundationTransform;
         RepData.Translation = Transform.Translation;
-        RepData.Rotation = Transform.Rotation;
+        RepData.SetRotation(Transform.Rotation);
         OnRep_DynamicFoundationRepData();
         return;
     }

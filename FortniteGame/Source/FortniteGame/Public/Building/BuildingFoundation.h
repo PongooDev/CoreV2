@@ -33,9 +33,18 @@ class EDynamicFoundationEnabledState
 // FoundationEnabledState, which are no longer replicated themselves.
 struct FDynamicBuildingFoundationRepData
 {
-    FVector Translation;
-    FQuat Rotation;
-    uint8_t EnabledState;
+    DefineUnrealStruct(FDynamicBuildingFoundationRepData, FortniteGame)
+
+public:
+    DefineUProperty(FVector, Translation)
+    DefineUProperty(uint8_t, EnabledState)
+
+    void SetRotation(const FQuat& NewRotation);
+
+private:
+    // Rotation: an FQuat until 13.20 (CL-13777676) makes it an FRotator (0x30 -> 0x1C bytes, Rotation first).
+    static inline Reflection::FMemberInfo Member_Rotation{ &StaticReflectionOwner, TEXT("Rotation"), sizeof(FQuat), Reflection::EMemberKind::Value };
+    static inline Reflection::FMemberInfo Member_RotationRotator{ &StaticReflectionOwner, TEXT("Rotation"), sizeof(FRotator), Reflection::EMemberKind::Value };
 };
 
 // A building's or a POI's plot: its static mesh is the plot, and the level it streams in (a building or POI sublevel,
@@ -73,7 +82,7 @@ public:
     DefineUProperty(EDynamicFoundationEnabledState, FoundationEnabledState)
     // 9.30: what replicates the transform and the state, with OnRep_DynamicFoundationRepData (0x1B6EED0 -> 0x12B16E0),
     // which takes the place of both OnReps.
-    DefineUProperty(FDynamicBuildingFoundationRepData, DynamicFoundationRepData)
+    DefineUStructProperty(FDynamicBuildingFoundationRepData, DynamicFoundationRepData)
     static bool HasDynamicFoundationRepData() { return Member_DynamicFoundationRepData.IsAvailable() && FindStaticFunction_OnRep_DynamicFoundationRepData(); }
     static bool HasFoundationEnabledState()
     {

@@ -11,6 +11,7 @@
 #include "Finder.h"
 #include "GameFramework/WorldSettings.h"
 #include "GameFramework/Volume.h"
+#include "Hooks.h"
 #include "Log.h"
 #include "Natives.h"
 #include "Packed.h"
@@ -1905,6 +1906,247 @@ void UAthenaNavSystem::SpawnMissingInvokerNavigationData(UWorld* World)
 #endif
 }
 
+// 13.00 (CL-13649278) ships no navigation data for the island. 11.00's Apollo_Nav_Gameplay placed AthenaNavMesh-Phoebe (still
+// registered in CL-12905909's matches, runtime generation 2); 13.00's places only the NavMeshBoundsVolume and an
+// AthenaNavSystemConfigOverride (Append) whose UAthenaNavSystemConfig has DefaultAgentName Phoebe, bAutoSpawnMissingNavData off,
+// bSpawnNavDataInNavBoundsLevel and bUseNavDataSetVariants, NavDataSetVariants naming Apollo_Nav_Gameplay_WaterLevel_0..7 by
+// OceanFloodLevel. All eight are in the client paks with nothing but foliage: each flood level's navmesh was most likely in
+// Epic's server cook, and no code that streams a variant was found in the client (Configure, 0x1B163D0, copies NavDataSetVariants
+// to +0x1818). Best guess for the absent data: the engine's own UNavigationSystemV1::SpawnMissingNavigationData for the system's
+// supported agents (Phoebe, the AthenaNavMesh class and the agent's settings from DefaultEngine.ini, RuntimeGeneration Dynamic,
+// spawned in the bounds volume's level). It becomes the system's MainNavData, which is what the bots' evaluators get whatever
+// their pawn's agent (FortAthenaAIBotEvaluator.cpp:290's GetNavDataForProps, 0x4E784F0, falls back to it; null logged a failed
+// condition each time).
+//
+// Not Epic's: the tiles are generated around navigation invokers only, where the config has none. Epic's server had the island
+// built; building the bounds (330000 x 320000 uu, about 100,000 tiles of 1024) in the match would stall the server (#16 / #29).
+// So each of Epic's bots (player bots and henchmen) is an invoker from its configure step (RegisterPlayerBotNavigationInvoker)
+// with the radii Core's own bots use, and a move or query further than those finds no navmesh. The tile jobs gather on the game
+// thread as UseTileGenerationSettings explains.
+//
+// The client's AAthenaNavMesh has empty bodies where 21.40's PDB has its RebuildAll and UpdateActiveTiles overrides (3 bytes there
+// too: server code), and in the slot UpdateActiveTiles hands removed tiles to (13.00 slots 0xD3, 0xF4, 0xF5, all 0x902840). With
+// them empty the generator never gets its dtNavMesh nor any tile. Epic's bodies aren't known; its parent's (ARecastNavMesh, the
+// ones AFortNavMesh keeps) go back in, only once the navigation data above has to be generated.
+static bool RestoreAthenaNavMeshGeneration()
+{
+    static bool bTried = false;
+    static bool bRestored = false;
+    if (bTried)
+    {
+        return bRestored;
+    }
+    bTried = true;
+    UClass* const AthenaNavMeshClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.AthenaNavMesh");
+    UClass* const RecastClass = ARecastNavMesh::StaticClass();
+    if (!AthenaNavMeshClass || !RecastClass || !AthenaNavMeshClass->IsChildOf(RecastClass))
+    {
+        return false;
+    }
+    void** const AthenaVTable = *reinterpret_cast<void***>(AthenaNavMeshClass->GetDefaultObject());
+    void** const RecastVTable = *reinterpret_cast<void***>(RecastClass->GetDefaultObject());
+    const TPair<const wchar_t*, int32_t> Stripped[] = {
+        { L"AAthenaNavMesh::RebuildAll", Natives::ANavigationData_RebuildAllIndex },
+        { L"AAthenaNavMesh::UpdateActiveTiles", Natives::ARecastNavMesh_UpdateActiveTilesIndex },
+        { L"AAthenaNavMesh::RemoveTiles", Natives::ARecastNavMesh_RemoveTilesIndex },
+    };
+    for (const TPair<const wchar_t*, int32_t>& Function : Stripped)
+    {
+        if (Function.Value < 0 || Finder::IsStubFunction(reinterpret_cast<uintptr_t>(RecastVTable[Function.Value])))
+        {
+            return false;
+        }
+    }
+    bRestored = true;
+    for (const TPair<const wchar_t*, int32_t>& Function : Stripped)
+    {
+        // A build that has Epic's body keeps it.
+        if (Finder::IsStubFunction(reinterpret_cast<uintptr_t>(AthenaVTable[Function.Value])))
+        {
+            bRestored = Hooks::SwapVTable(Function.Key, AthenaVTable, Function.Value, RecastVTable[Function.Value]) && bRestored;
+        }
+    }
+    return bRestored;
+}
+
+static FWeakObjectPtr PlayerBotNavDataPtr;
+// The spawned data RebuildAll has run for once the build lock was open (the generator's origin and active tiles).
+static FWeakObjectPtr PlayerBotNavDataRebuilt;
+// The world whose bot manager asked for navigation data (13.00's shape), for the match's start to report it.
+static FWeakObjectPtr PlayerBotNavDataWorld;
+// Spawned, not registered yet.
+static bool bPlayerBotNavDataQueued = false;
+
+// The spawned data once it is registered. ProcessRegistrationCandidates (13.00 0x4E82FC0) leaves data whose level isn't visible
+// yet in the queue, and the navigation system's Tick registers it later: it is the system's main data then.
+static ANavigationData* PlayerBotNavData(UNavigationSystem* NavSys)
+{
+    if (bPlayerBotNavDataQueued && NavSys && NavSys->GetDefaultNavDataInstance())
+    {
+        bPlayerBotNavDataQueued = false;
+        PlayerBotNavDataPtr = FWeakObjectPtr(reinterpret_cast<UObject*>(NavSys->GetDefaultNavDataInstance()));
+    }
+    ANavigationData* const NavData = static_cast<ANavigationData*>(PlayerBotNavDataPtr.Get());
+    return NavData && NavSys && static_cast<TArray<ANavigationData*>&>(NavSys->NavDataSet).Contains(NavData) ? NavData : nullptr;
+}
+
+static void RebuildPlayerBotNavigationData(UNavigationSystem* NavSys, const wchar_t* When)
+{
+    ANavigationData* const NavData = PlayerBotNavData(NavSys);
+    if (!NavData || PlayerBotNavDataRebuilt.Get() == reinterpret_cast<UObject*>(NavData) || NavSys->IsNavigationBuildingLocked())
+    {
+        return;
+    }
+    // The game's release of the initial lock (UFortNavSystem::ReleaseInitialBuildingLock) rebuilds only with
+    // bRebuildOnInitialUnlock, and the generator's RebuildAll is what gives it its origin (see Tick). Invoker-only, it marks
+    // the invokers' tiles alone.
+    PlayerBotNavDataRebuilt = FWeakObjectPtr(reinterpret_cast<UObject*>(NavData));
+    const double Started = NowMs();
+    // The octree the tiles gather from: nothing to do where the game's unlock populated it.
+    if (!NavSys->IsNavigationOctreeLocked())
+    {
+        NavSys->ConditionalPopulateNavOctree();
+    }
+    // UNavigationSystem::RebuildAll's native is UpdateInvokers on this build (Natives.h).
+    CallVirtual<void>(NavSys, Natives::UNavigationSystemV1_RebuildAllIndex, false);
+    UE_LOG(LogAthenaNavMesh, Log, TEXT("Battle Royale navigation: %s rebuilt %s with the build lock open (%.0f ms): its tiles are generated around the bots"), *NameOf(NavData), When, NowMs() - Started);
+}
+
+bool UAthenaNavSystem::SpawnMissingPlayerBotNavigationData(UWorld* World)
+{
+#if WITH_SERVER_CODE
+    static UClass* const AthenaNavSystemClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.AthenaNavSystem");
+    static const bool bVariantShape = AthenaNavSystemClass && AthenaNavSystemClass->FindPropertyByName(FName(L"NavDataSetVariants", FNAME_Find));
+    UNavigationSystem* const NavSys = World ? World->GetNavigationSystem() : nullptr;
+    if (!bVariantShape || !NavSys || !reinterpret_cast<UObject*>(NavSys)->IsA(AthenaNavSystemClass))
+    {
+        return false;
+    }
+    PlayerBotNavDataWorld = FWeakObjectPtr(reinterpret_cast<UObject*>(World));
+    PlayerBotNavDataPtr = FWeakObjectPtr();
+    bPlayerBotNavDataQueued = false;
+    TArray<ANavigationData*>& NavDataSet = NavSys->NavDataSet;
+    // A level's navigation data (the server cook's flood-level variant, or a later build's) stays the bots'.
+    if (NavDataSet.Num() > 0 || NavSys->GetDefaultNavDataInstance())
+    {
+        return false;
+    }
+    if (!UNavigationSystem::CanSpawnMissingNavigationData())
+    {
+        UE_LOG(LogAthenaNavMesh, Error, TEXT("Battle Royale navigation: %s has no navigation data and SpawnMissingNavigationData wasn't found: the bots and henchmen won't move"), *NameOf(reinterpret_cast<UObject*>(NavSys)));
+        return false;
+    }
+    if (Natives::UNavigationSystemV1_RebuildAllIndex < 0 || !RestoreAthenaNavMeshGeneration())
+    {
+        UE_LOG(LogAthenaNavMesh, Error, TEXT("Battle Royale navigation: %s has no navigation data and AAthenaNavMesh's stripped generation wasn't restored (slots 0x%X, 0x%X, 0x%X, 0x%X): the bots and henchmen won't move"),
+            *NameOf(reinterpret_cast<UObject*>(NavSys)), Natives::UNavigationSystemV1_RebuildAllIndex, Natives::ANavigationData_RebuildAllIndex, Natives::ARecastNavMesh_UpdateActiveTilesIndex, Natives::ARecastNavMesh_RemoveTilesIndex);
+        return false;
+    }
+    // SpawnMissingNavigationData spawns only the agents in SupportedAgentsMask (the config's: Phoebe). Should the mask have
+    // lost the default agent's bit (11.00's UpdateNavigationLocks cleared it without a bot manager), it is set again as
+    // RestoreNavigation does.
+    static const UProperty* const MaskProperty = UNavigationSystem::StaticClass()->FindPropertyByName(FName(L"SupportedAgentsMask", FNAME_Find));
+    static const UProperty* const DefaultAgentProperty = UNavigationSystem::StaticClass()->FindPropertyByName(FName(L"DefaultAgentName", FNAME_Find));
+    uint32_t* const Mask = MaskProperty ? MaskProperty->ContainerPtrToValuePtr<uint32_t>(NavSys) : nullptr;
+    const FName DefaultAgent = DefaultAgentProperty && DefaultAgentProperty->ElementSize == sizeof(FName) ? *DefaultAgentProperty->ContainerPtrToValuePtr<FName>(NavSys) : FName();
+    TStructArray<FNavDataConfig>& Agents = NavSys->SupportedAgents;
+    const uint32_t OldMask = Mask ? *Mask : 0xFFFFFFFFu;
+    for (int32_t Index = 0; Mask && Index < Agents.Num() && Index < 16; ++Index)
+    {
+        if (!DefaultAgent.IsNone() && static_cast<FName>(Agents[Index].Name) == DefaultAgent && !(*Mask & (1u << Index)) && Natives::UNavigationSystem_SetSupportedAgentsMask)
+        {
+            const uint32_t NewMask = (*Mask | (1u << Index)) & 0x7FFFFFFFu;
+            Natives::UNavigationSystem_SetSupportedAgentsMask(NavSys, &NewMask);
+        }
+    }
+
+    // Before any navmesh makes its generator: invoker-only (FRecastNavMeshGenerator reads it when made), and the classes'
+    // tile job settings, through their class defaults so the spawned data is born with them (put back afterwards).
+    NavSys->bGenerateNavigationOnlyAroundNavigationInvokers = true;
+    TArray<ARecastNavMesh*> Defaults;
+    TArray<TPair<bool, int32_t>> WasSettings;
+    static UClass* const RecastClass = ARecastNavMesh::StaticClass();
+    for (int32_t Index = 0; Index < Agents.Num() && Index < 16; ++Index)
+    {
+        UClass* const DataClass = Agents[Index].GetNavDataClass();
+        ARecastNavMesh* const Default = (!Mask || (*Mask & (1u << Index))) && DataClass && RecastClass && DataClass->IsChildOf(RecastClass) && ARecastNavMesh::HasTileGenerationSettings()
+            ? reinterpret_cast<ARecastNavMesh*>(DataClass->GetDefaultObject()) : nullptr;
+        if (Default && !Defaults.Contains(Default))
+        {
+            Defaults.Add(Default);
+            WasSettings.Emplace(static_cast<bool>(Default->bDoFullyAsyncNavDataGathering), static_cast<int32_t>(Default->MaxSimultaneousTileGenerationJobsCount));
+            UseTileGenerationSettings(reinterpret_cast<ANavigationData*>(Default));
+        }
+    }
+    const double Started = NowMs();
+    NavSys->SpawnMissingNavigationData();
+    NavSys->ProcessRegistrationCandidates();
+    const double SpawnMs = NowMs() - Started;
+    for (int32_t Index = 0; Index < Defaults.Num(); ++Index)
+    {
+        Defaults[Index]->bDoFullyAsyncNavDataGathering = WasSettings[Index].Key;
+        Defaults[Index]->MaxSimultaneousTileGenerationJobsCount = WasSettings[Index].Value;
+    }
+
+    ANavigationData* const NavData = NavSys->GetDefaultNavDataInstance() ? NavSys->GetDefaultNavDataInstance() : (NavDataSet.Num() > 0 ? NavDataSet[0] : nullptr);
+    static const UProperty* const QueueProperty = UNavigationSystem::StaticClass()->FindPropertyByName(FName(L"NavDataRegistrationQueue", FNAME_Find));
+    const int32_t Queued = QueueProperty ? QueueProperty->ContainerPtrToValuePtr<TArray<UObject*>>(NavSys)->Num() : 0;
+    if (!NavData && Queued > 0)
+    {
+        bPlayerBotNavDataQueued = true;
+        UE_LOG(LogAthenaNavMesh, Warning, TEXT("Battle Royale navigation: SpawnMissingNavigationData made %d navigation data for %s, not registered yet (their level isn't visible): the navigation system's Tick registers them, until then the bots have none"),
+            Queued, *NameOf(reinterpret_cast<UObject*>(NavSys)));
+        return true;
+    }
+    if (!NavData)
+    {
+        UE_LOG(LogAthenaNavMesh, Error, TEXT("Battle Royale navigation: %s has no navigation data and SpawnMissingNavigationData made none (SupportedAgentsMask 0x%X -> 0x%X, default agent %s, %d agents): the bots and henchmen won't move"),
+            *NameOf(reinterpret_cast<UObject*>(NavSys)), OldMask, Mask ? *Mask : 0xFFFFFFFFu, *DefaultAgent.ToString(), Agents.Num());
+        return false;
+    }
+    PlayerBotNavDataPtr = FWeakObjectPtr(reinterpret_cast<UObject*>(NavData));
+    // The geometry the tiles are gathered from; under the octree lock the game's own unlock at the match's start populates it.
+    double OctreeMs = -1.0;
+    if (!NavSys->IsNavigationOctreeLocked())
+    {
+        const double OctreeStarted = NowMs();
+        NavSys->ConditionalPopulateNavOctree();
+        OctreeMs = NowMs() - OctreeStarted;
+    }
+    FNavDataConfig& Config = NavData->NavDataConfig;
+    UE_LOG(LogAthenaNavMesh, Log, TEXT("Battle Royale navigation: %s had no navigation data (none in the build's levels); the engine's SpawnMissingNavigationData made %s for agent %s (radius %.0f, height %.0f) in %s, runtime generation %d, ")
+        TEXT("generated around the bots (invokers only), %d in all, SupportedAgentsMask 0x%X -> 0x%X, %.0f ms; build lock 0x%X, octree %s"),
+        *NameOf(reinterpret_cast<UObject*>(NavSys)), *NameOf(reinterpret_cast<UObject*>(NavData)), *static_cast<FName>(Config.Name).ToString(), static_cast<float>(Config.AgentRadius), static_cast<float>(Config.AgentHeight),
+        *NameOf(reinterpret_cast<UObject*>(reinterpret_cast<UObject*>(NavData)->GetOuter())), ANavigationData::HasRuntimeGeneration() ? static_cast<int32_t>(NavData->RuntimeGeneration) : -1, NavDataSet.Num(),
+        OldMask, Mask ? *Mask : 0xFFFFFFFFu, SpawnMs, static_cast<int32_t>(NavSys->NavBuildingLockFlags),
+        *(OctreeMs < 0.0 ? FString(L"locked (the match's start populates it)") : FString::Printf(L"populated in %.0f ms", OctreeMs)));
+    RebuildPlayerBotNavigationData(NavSys, L"as it was spawned");
+    return true;
+#else
+    return false;
+#endif
+}
+
+void UAthenaNavSystem::RegisterPlayerBotNavigationInvoker(AActor* Pawn)
+{
+#if WITH_SERVER_CODE
+    UWorld* const World = Pawn ? Pawn->GetWorld() : nullptr;
+    UNavigationSystem* const NavSys = World ? World->GetNavigationSystem() : nullptr;
+    if (!PlayerBotNavData(NavSys) && !(bPlayerBotNavDataQueued && PlayerBotNavDataWorld.Get() == reinterpret_cast<UObject*>(World)))
+    {
+        return;
+    }
+    NavSys->RegisterNavigationInvoker(Pawn, InvokerGenerationRadius, InvokerRemovalRadius);
+    static int32_t Logged = 0;
+    if (Logged < 3)
+    {
+        ++Logged;
+        UE_LOG(LogAthenaNavMesh, Log, TEXT("Battle Royale navigation: %s generates %s's tiles around it (invoker, %.0f / %.0f)"), *NameOf(reinterpret_cast<UObject*>(Pawn)),
+            bPlayerBotNavDataQueued ? L"the queued navigation data" : *NameOf(reinterpret_cast<UObject*>(PlayerBotNavDataPtr.Get())), InvokerGenerationRadius, InvokerRemovalRadius);
+    }
+#endif
+}
+
 void UAthenaNavSystem::RemoveNavigationLocks(UWorld* World, bool bMatchStarted, const wchar_t* When)
 {
 #if WITH_SERVER_CODE
@@ -1991,6 +2233,22 @@ void UAthenaNavSystem::RemoveNavigationLocks(UWorld* World, bool bMatchStarted, 
         *NameOf(reinterpret_cast<UObject*>(NavSys)), When, OldBuildLock, OldOctreeLock, WasActive, Spawners, SpawnersClosed, SpawnedBots, Retried,
         bRelease ? Released : (OldBuildLock & ENavigationBuildLock::InitialLock) ? (bMatchStarted ? L"; RemoveNavigationLocks not found" : L"; left to the match's start") : L"",
         bRelease ? *FString::Printf(L" (build lock now 0x%X, IsInitialNavigationLockActive %d)", static_cast<int32_t>(NavSys->NavBuildingLockFlags), IsLockActive()) : L"");
+    // 13.00+: the navigation data the engine spawned for the bots, rebuilt once the game has released the lock.
+    RebuildPlayerBotNavigationData(NavSys, When);
+    if (bMatchStarted && PlayerBotNavDataWorld.Get() == reinterpret_cast<UObject*>(World))
+    {
+        if (static_cast<TArray<ANavigationData*>&>(NavSys->NavDataSet).Num() == 0)
+        {
+            UE_LOG(LogAthenaNavMesh, Error, TEXT("Battle Royale navigation: %s the match has a bot manager and no navigation data: the bots and henchmen won't move (%s)"), When, *DescribeNavigationData(World));
+        }
+        else if (ANavigationData* const NavData = PlayerBotNavData(NavSys))
+        {
+            const bool bDetourRead = Finder::ResolveRecastNavMeshLive();
+            const uint8_t* const DetourNavMesh = bDetourRead ? static_cast<const uint8_t*>(reinterpret_cast<ARecastNavMesh*>(NavData)->GetRecastMesh()) : nullptr;
+            UE_LOG(LogAthenaNavMesh, Log, TEXT("Battle Royale navigation: %s %s has %s"), When, *NameOf(reinterpret_cast<UObject*>(NavData)),
+                !bDetourRead ? L"tiles Core can't count on this build" : DetourNavMesh ? *FString::Printf(L"%d tiles built", CountBuiltTiles(DetourNavMesh)) : L"no Detour navmesh yet");
+        }
+    }
 #endif
 }
 

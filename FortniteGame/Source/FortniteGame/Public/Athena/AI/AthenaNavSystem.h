@@ -64,6 +64,15 @@ public:
     // navigation data when it has none, for its invokers to build tiles on. See the definition.
     static void SpawnMissingInvokerNavigationData(UWorld* World);
 
+    // 13.00+: the client paks hold no navigation data for the island (most likely server-cooked), so a world whose
+    // UAthenaNavSystem has none when the bot manager comes gets the engine's SpawnMissingNavigationData for its agents,
+    // generated around Epic's bots (RegisterPlayerBotNavigationInvoker). False when nothing was spawned (data already
+    // there, an older build, or a failure, which logs an error). See the definition.
+    static bool SpawnMissingPlayerBotNavigationData(UWorld* World);
+    // One of Epic's bots (player bot or henchman), configured with its pawn: the spawned navigation data's tiles are
+    // generated around Pawn while it lives. Nothing where SpawnMissingPlayerBotNavigationData spawned nothing.
+    static void RegisterPlayerBotNavigationInvoker(AActor* Pawn);
+
     // 12.00+: the initial navigation lock UAthenaNavSystem releases at the match's start, released with the build's own
     // RemoveNavigationLocks if it is still on once bMatchStarted; the lock state is logged with When. See the definition.
     static void RemoveNavigationLocks(UWorld* World, bool bMatchStarted, const wchar_t* When);

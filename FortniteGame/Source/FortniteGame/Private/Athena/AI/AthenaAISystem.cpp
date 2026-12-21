@@ -237,6 +237,8 @@ void UAthenaAISystem::SetPlayerBotManager(UFortServerBotManagerAthena* Manager)
         Bound += Configured->AddUObject(this, &UAthenaAISystem::OnPlayerBotConfigured).IsValid() ? 1 : 0;
     }
     UpdateNavigationLocks();
+    // 13.00+: no navigation data shipped for the island (see the definition).
+    UAthenaNavSystem::SpawnMissingPlayerBotNavigationData(World);
     UE_LOG(LogAthenaAISystem, Log, TEXT("Battle Royale bots: %s takes %s as its PlayerBotManager (%d of its 2 delegates call UpdateNavigationLocks); %s"), *GetName(),
         *reinterpret_cast<UObject*>(Manager)->GetName(), Bound, *UAthenaNavSystem::DescribeNavigationData(World));
 #endif

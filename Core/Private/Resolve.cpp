@@ -13675,6 +13675,35 @@ bool Finder::ResolveNavigationSystemLive()
     Natives::UNavigationSystem_ProcessRegistrationCandidatesIndex = ProcessCandidatesSlot;
     Natives::UNavigationSystem_ProcessRegistrationCandidates = ProcessCandidatesSlot < 0 && IsInText(ProcessCandidatesTarget)
         ? reinterpret_cast<decltype(Natives::UNavigationSystem_ProcessRegistrationCandidates)>(ProcessCandidatesTarget) : nullptr;
+
+    // Where the raw call is UpdateInvokers, RebuildAll is the virtual call right after it (Natives.h has 13.00's).
+    const uintptr_t VirtualRebuildCall = ProcessCandidatesSlot >= 0 && RebuildAllCall ? FindVirtualCall(RebuildAllCall + 5, std::min(RebuildAllCall + 0x18, BuildEnd)) : 0;
+    const uintptr_t VirtualRebuild = VTableEntry(NavigationSystemVTable, VirtualSlot(VirtualRebuildCall));
+    const uintptr_t VirtualRebuildEnd = VirtualRebuild && Finder::FunctionStart(VirtualRebuild) == VirtualRebuild ? Finder::FunctionEnd(VirtualRebuild) : 0;
+    bool bLogsRebuildAll = false;
+    for (const uintptr_t Ref : VirtualRebuildEnd ? Finder::StringRefs(L"UNavigationSystemV1::RebuildAll") : std::vector<uintptr_t>())
+    {
+        bLogsRebuildAll = bLogsRebuildAll || (Ref >= VirtualRebuild && Ref < VirtualRebuildEnd);
+    }
+    if (bLogsRebuildAll)
+    {
+        const auto LastVirtualSlot = [](uintptr_t Begin, uintptr_t End)
+        {
+            int32_t Slot = -1;
+            for (uintptr_t Site = FindVirtualCall(Begin, End); Site; Site = FindVirtualCall(Site + 1, End))
+            {
+                Slot = VirtualSlot(Site) >= 0 ? VirtualSlot(Site) : Slot;
+            }
+            return Slot;
+        };
+        Natives::UNavigationSystemV1_RebuildAllIndex = VirtualSlot(VirtualRebuildCall);
+        Natives::ANavigationData_RebuildAllIndex = LastVirtualSlot(VirtualRebuild, VirtualRebuildEnd);
+        Natives::ARecastNavMesh_UpdateActiveTilesIndex = LastVirtualSlot(RebuildAll, Finder::FunctionEnd(RebuildAll));
+        const uintptr_t UpdateActiveTiles = VTableEntry(CdoVTable(L"/Script/NavigationSystem.RecastNavMesh"), Natives::ARecastNavMesh_UpdateActiveTilesIndex);
+        Natives::ARecastNavMesh_RemoveTilesIndex = UpdateActiveTiles ? LastVirtualSlot(UpdateActiveTiles, Finder::FunctionEnd(UpdateActiveTiles)) : -1;
+        Log::Info(L"Finder: UNavigationSystemV1::RebuildAll is virtual, slot 0x{:X} (the RebuildAll below is UpdateInvokers); ANavigationData::RebuildAll slot 0x{:X}, ARecastNavMesh::UpdateActiveTiles slot 0x{:X}, RemoveTiles slot 0x{:X}",
+            Natives::UNavigationSystemV1_RebuildAllIndex, Natives::ANavigationData_RebuildAllIndex, Natives::ARecastNavMesh_UpdateActiveTilesIndex, Natives::ARecastNavMesh_RemoveTilesIndex);
+    }
     Log::Info(L"Finder: UNavigationSystem::Build is slot 0x{:X}, NavBuildingLockFlags +0x{:X}, RebuildAll +0x{:X}, ConditionalPopulateNavOctree +0x{:X}, bNavOctreeLock +0x{:X}, SpawnMissingNavigationData slot 0x{:X}, ProcessRegistrationCandidates {}",
         BuildSlot, LockFlagsOffset, RebuildAll - Finder::ImageBase(), PopulateNavOctree - Finder::ImageBase(), OctreeLockOffset, SpawnMissingSlot,
         ProcessCandidatesSlot >= 0 ? std::format(L"slot 0x{:X}", ProcessCandidatesSlot) : Natives::UNavigationSystem_ProcessRegistrationCandidates ? std::format(L"+0x{:X}", ProcessCandidatesTarget - Finder::ImageBase()) : std::wstring(L"not found"));

@@ -55,6 +55,7 @@
 #include "Pawns/FortPawn.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "Player/FortCheatManager.h"
+#include "Player/FortPlayerControllerOutpost.h"
 #include "Player/FortPlayerControllerPvE.h"
 #include "Player/FortPlayerControllerZone.h"
 #include "Player/FortPlayerState.h"
@@ -656,6 +657,11 @@ void AFortPlayerController::Possess(APawn* InPawn)
     {
         AFortPawn::RestoreCheatMoveSpeedsOfDeadPawns();
         UFortCheatManager::ReapplyBoosts(this);
+        // An outpost's owner hears of their account inventory's changes (a storm shield upgrade's new level).
+        if (AFortPlayerControllerOutpost* OutpostController = Cast<AFortPlayerControllerOutpost>(reinterpret_cast<UObject*>(this)))
+        {
+            OutpostController->BindToAccountInventoryChanged();
+        }
         // 7.40 on: the quest manager the native senders ask (the damage flush's GetQuestManager(Invalid)) lists which
         // quests listen to each stat event (#738, #740).
         if (UFortQuestManager* QuestManager = GetQuestManager(ESubGame::GetInvalid()))

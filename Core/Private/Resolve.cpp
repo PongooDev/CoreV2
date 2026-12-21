@@ -21303,6 +21303,59 @@ static bool DecodeMcpCommandRequest(uintptr_t Abort, uintptr_t AbortEnd, bool bF
     return true;
 }
 
+bool Finder::ResolveAccountInventoryChangedLive()
+{
+    if (Natives::UFortRegisteredPlayerInfo_AccountInventoryChangedDelegate > 0)
+    {
+        return true;
+    }
+    // The player info binds the handler as it creates the account profile (12.61 0xFFFF80099AF892E0, 12.00
+    // 0xFFFF8008908C07C0): mov rbx, [rdi+0E8h] (the profile); add rbx, 0E8h (12.00 0F8h: the delegate); the 0x30-byte
+    // instance's allocation; then lea rax, OnAccountInventoryChanged; mov [instance+10h], rax. The add is the last
+    // add r64, imm32 before that lea, and the load of the same register just before it is the player info's member.
+    const uintptr_t Handler = reinterpret_cast<uintptr_t>(Natives::UFortRegisteredPlayerInfo_OnAccountInventoryChanged);
+    ptrdiff_t ProfileMember = -1;
+    for (const uintptr_t Lea : Handler ? Finder::AddressRefs(Handler) : std::vector<uintptr_t>())
+    {
+        for (uintptr_t Add = Lea - 7; Add + 0x60 >= Lea && IsInText(Add) && Natives::UFortRegisteredPlayerInfo_AccountInventoryChangedDelegate < 0; --Add)
+        {
+            const uint8_t AddRex = Byte(Add);
+            const uint8_t AddModRM = Byte(Add + 2);
+            if ((AddRex != 0x48 && AddRex != 0x49) || Byte(Add + 1) != 0x81 || (AddModRM & 0xF8) != 0xC0 || (AddModRM & 7) == 4)
+            {
+                continue;
+            }
+            const int32_t Delegate = *reinterpret_cast<const int32_t*>(Add + 3);
+            const uint8_t Register = static_cast<uint8_t>(((AddRex & 1) << 3) | (AddModRM & 7));
+            for (uintptr_t Load = Add - 7; Load + 0x20 >= Add && IsInText(Load); --Load)
+            {
+                const uint8_t LoadRex = Byte(Load);
+                const uint8_t LoadModRM = Byte(Load + 2);
+                const bool bLoad = (LoadRex & 0xFA) == 0x48 && Byte(Load + 1) == 0x8B && (LoadModRM & 0xC0) == 0x80 && (LoadModRM & 7) != 4;
+                if (bLoad && static_cast<uint8_t>((((LoadRex >> 2) & 1) << 3) | ((LoadModRM >> 3) & 7)) == Register)
+                {
+                    ProfileMember = *reinterpret_cast<const int32_t*>(Load + 3);
+                    break;
+                }
+            }
+            if (Delegate >= 0x28 && Delegate < 0x1000 && ProfileMember >= 0x28 && ProfileMember < 0x1000)
+            {
+                Natives::UFortRegisteredPlayerInfo_AccountInventoryChangedProfile = ProfileMember;
+                Natives::UFortRegisteredPlayerInfo_AccountInventoryChangedDelegate = Delegate;
+            }
+            break;
+        }
+        if (Natives::UFortRegisteredPlayerInfo_AccountInventoryChangedDelegate > 0)
+        {
+            Log::Info(L"Finder: UFortRegisteredPlayerInfo binds OnAccountInventoryChanged to +0x{:X} of its +0x{:X} (the account profile) at +0x{:X}",
+                Natives::UFortRegisteredPlayerInfo_AccountInventoryChangedDelegate, ProfileMember, Lea - Finder::ImageBase());
+            return true;
+        }
+    }
+    Log::Info(L"Finder: UFortRegisteredPlayerInfo's binding of OnAccountInventoryChanged not decoded (handler +0x{:X}), its detour is used", Handler ? Handler - Finder::ImageBase() : 0);
+    return false;
+}
+
 bool Finder::ResolveOutpostMcpRequestLive()
 {
     // Set together on success (4.2 leaves FDelegateBase_Allocate null, see below).

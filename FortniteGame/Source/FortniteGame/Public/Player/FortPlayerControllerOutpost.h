@@ -1,7 +1,9 @@
 #pragma once
 
 #include "Containers/Array.h"
+#include "Containers/Set.h"
 #include "Containers/UnrealString.h"
+#include "Delegates/Delegate.h"
 #include "Player/FortPlayerControllerZone.h"
 
 class UFortRegisteredPlayerInfo;
@@ -60,9 +62,11 @@ public:
     void UpgradeBuildingByDefinition(UObject* OutpostBuilding);
     int32_t GetBuildingLevelFromDefinition(UObject* OutpostBuilding) const;
     void ClientOnBuildingLevelChanged(UObject* UpgradedBuilding, int32_t InLevelBeforeUpgrade);
-    void OnAccountInventoryChanged();
+    // The account profile's changed items (the delegate UFortRegisteredPlayerInfo::OnAccountInventoryChanged is bound to).
+    using FOnAccountInventoryChanged = TMulticastDelegate<const TSet<FString>&>;
+    void BindToAccountInventoryChanged();
+    void OnAccountInventoryChanged(const TSet<FString>& ItemChangeFlags);
 
-    static void Hook();
     static void HookVTables();
 
 private:

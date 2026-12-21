@@ -1009,7 +1009,15 @@ namespace Natives
     inline bool FBaseUrlContext_bHeapDelegate = false;
     inline void* (*FDateTime_UtcNow)(int64_t* Result) = nullptr;
     inline bool (*AFortPlayerControllerOutpost_GetFabricatorProgress)(AFortPlayerController* This, int64_t* DisintegrationStartTime, int32_t* QuantumGooCompleted, int32_t* QuantumGooIncoming) = nullptr;
-    inline void (*UFortRegisteredPlayerInfo_OnAccountInventoryChanged)(UFortRegisteredPlayerInfo* This, const void* ChangedItemTypes) = nullptr;
+    // Intact game code (12.61 0xFFFF80099AF839E0, 12.00 0xFFFF8008908BACF0, 21.40 0x14A024C00: expeditions, then the hero
+    // reload for some item types; 21.40 adds the profile revision). Called only through the delegate below.
+    inline void (*UFortRegisteredPlayerInfo_OnAccountInventoryChanged)(UFortRegisteredPlayerInfo* This, const void* ItemChangeFlags, int64_t ProfileRevision) = nullptr;
+    // The account profile's native multicast delegate the player info binds OnAccountInventoryChanged to as it creates the
+    // profile (Finder::ResolveAccountInventoryChangedLive): 12.61 +0xE8 (binder 0xFFFF80099AF892E0), 12.00 +0xF8 (binder
+    // 0xFFFF8008908C07C0), UMcpProfile's changed items' delegate there. -1 where the binding wasn't decoded.
+    inline ptrdiff_t UFortRegisteredPlayerInfo_AccountInventoryChangedDelegate = -1;
+    // The player info's member that binding loads the profile from (12.61 and 12.00 +0xE8, AccountProfile).
+    inline ptrdiff_t UFortRegisteredPlayerInfo_AccountInventoryChangedProfile = -1;
     inline int32_t AFortPlayerPawn_ResetGameplayAttributesIndex = -1;
     inline int32_t AFortGameMode_RedirectLootTierGroupIndex = -1;
     // From 1.11 (Finder::ResolvePlaylistDataTablesLive).

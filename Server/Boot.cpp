@@ -579,7 +579,6 @@ static void InstallHooks()
     AFortPlayerStartupController::Hook();
     AFortPlayerController::Hook();
     AFortPlayerState::Hook();
-    AFortPlayerControllerOutpost::Hook();
     UFortGlobals::Hook();
     UEngine::Hook();
     UGameEngine::Hook();

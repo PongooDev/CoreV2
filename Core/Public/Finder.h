@@ -499,6 +499,9 @@ namespace Finder
     bool ResolveMatchEndScoresLive(FEarnScoreCallSites& OutSites, int32_t TotalScoreStat = 0x1B);
     bool ResolveLeaveOutpostLive();
     bool ResolveOutpostMcpRequestLive();
+    // Natives::UFortRegisteredPlayerInfo_AccountInventoryChangedDelegate, from the player info's binding of
+    // OnAccountInventoryChanged.
+    bool ResolveAccountInventoryChangedLive();
     bool ResolveResetGameplayAttributesLive();
     bool ResolveLootTierRedirectLive();
     bool ResolvePlaylistDataTablesLive();

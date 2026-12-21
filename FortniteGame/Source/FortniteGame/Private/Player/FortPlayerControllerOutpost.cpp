@@ -33,7 +33,7 @@ static FString McpItemId(const FGuid& Guid)
 }
 
 static TMap<const UObject*, TArray<TPair<FString, int32_t>>> PendingPOSTDeposits;
-static void (*OnAccountInventoryChangedOG)(UFortRegisteredPlayerInfo* This, const void* ChangedItemTypes) = nullptr;
+static void (*OnAccountInventoryChangedOG)(UFortRegisteredPlayerInfo* This, const void* ItemChangeFlags, int64_t ProfileRevision) = nullptr;
 
 static void ServerLeaveOutpostAsParty_ImplementationHK(AFortPlayerControllerOutpost* This);
 static void ServerCleanUpOnExit_ImplementationHK(AFortPlayerControllerOutpost* This);
@@ -43,7 +43,7 @@ static void ServerDisintegrateItem_ImplementationHK(AFortPlayerControllerOutpost
 static void ServerFabricateItem_ImplementationHK(AFortPlayerControllerOutpost* This, const UFortWorldItemDefinition* ItemDef);
 static void ServerDepositPOSTResource_ImplementationHK(AFortPlayerControllerOutpost* This, const FGuid& ItemGuid, int32_t Count);
 static void ServerUpgradePOST_ImplementationHK(AFortPlayerControllerOutpost* This);
-static void OnAccountInventoryChangedHK(UFortRegisteredPlayerInfo* PlayerInfo, const void* ChangedItemTypes);
+static void OnAccountInventoryChangedHK(UFortRegisteredPlayerInfo* PlayerInfo, const void* ItemChangeFlags, int64_t ProfileRevision);
 
 static UFortMcpProfileWorld* WorldProfileOf(AFortPlayerController* PlayerController)
 {
@@ -269,7 +269,34 @@ void AFortPlayerControllerOutpost::ClientOnBuildingLevelChanged(UObject* Upgrade
     Params.Call(this);
 }
 
-void AFortPlayerControllerOutpost::OnAccountInventoryChanged()
+void AFortPlayerControllerOutpost::BindToAccountInventoryChanged()
+{
+#if WITH_SERVER_CODE
+    // Bound on the account profile's own delegate, where the player info binds its OnAccountInventoryChanged, so the
+    // game's broadcast of a changed account inventory reaches the controller directly. Epic's server half that sends
+    // ClientOnBuildingLevelChanged is stripped (21.40 has no code caller of it; ServerUpgradeBuilding_Implementation
+    // 0x14AF51FA0 is a stub), so the moment the level shows in the profile is a best guess.
+    const ptrdiff_t ProfileMember = Natives::UFortRegisteredPlayerInfo_AccountInventoryChangedProfile;
+    const ptrdiff_t DelegateOffset = Natives::UFortRegisteredPlayerInfo_AccountInventoryChangedDelegate;
+    UFortRegisteredPlayerInfo* PlayerInfo = static_cast<UFortRegisteredPlayerInfo*>(MyPlayerInfo);
+    if (Role != ROLE_Authority || OnAccountInventoryChangedOG || DelegateOffset <= 0 || ProfileMember <= 0 || !PlayerInfo)
+    {
+        return;
+    }
+    UObject* AccountProfile = *reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(PlayerInfo) + ProfileMember);
+    FOnAccountInventoryChanged* AccountInventoryChanged = AccountProfile ? reinterpret_cast<FOnAccountInventoryChanged*>(reinterpret_cast<uint8_t*>(AccountProfile) + DelegateOffset) : nullptr;
+    if (!AccountInventoryChanged || AccountInventoryChanged->IsBoundToObject(this))
+    {
+        return;
+    }
+    if (!AccountInventoryChanged->AddUObject(this, &AFortPlayerControllerOutpost::OnAccountInventoryChanged).IsValid())
+    {
+        UE_LOG(LogFortPlayerController, Warning, TEXT("AFortPlayerControllerOutpost::BindToAccountInventoryChanged: %s isn't told of account inventory changes"), *GetName());
+    }
+#endif
+}
+
+void AFortPlayerControllerOutpost::OnAccountInventoryChanged(const TSet<FString>& ItemChangeFlags)
 {
 #if WITH_SERVER_CODE
     UObject* UpgradedBuilding = BuildingBeingUpgraded;
@@ -371,21 +398,19 @@ void AFortPlayerControllerOutpost::DepositPOSTResource_Completed(UObject* Object
     This->ForceNetUpdate();
 }
 
-void AFortPlayerControllerOutpost::Hook()
+// Fallback where the player info's binding wasn't decoded (or the build's delegate instance layout wasn't read): the
+// detour on the intact handler Core used before. The controller is searched for: 21.40 keeps it on the player info as an
+// unreflected TWeakObjectPtr<AFortPlayerController> PlayerController (+0x1BC), whose offset in older builds isn't known.
+static void OnAccountInventoryChangedHK(UFortRegisteredPlayerInfo* PlayerInfo, const void* ItemChangeFlags, int64_t ProfileRevision)
 {
-    Hooks::Detour(L"UFortRegisteredPlayerInfo::OnAccountInventoryChanged", reinterpret_cast<void*>(Natives::UFortRegisteredPlayerInfo_OnAccountInventoryChanged), &OnAccountInventoryChangedHK, &OnAccountInventoryChangedOG);
-}
-
-static void OnAccountInventoryChangedHK(UFortRegisteredPlayerInfo* PlayerInfo, const void* ChangedItemTypes)
-{
-    OnAccountInventoryChangedOG(PlayerInfo, ChangedItemTypes);
+    OnAccountInventoryChangedOG(PlayerInfo, ItemChangeFlags, ProfileRevision);
 
 #if WITH_SERVER_CODE
     for (TObjectIterator<AFortPlayerControllerOutpost> It; It; ++It)
     {
         if (static_cast<UFortRegisteredPlayerInfo*>(It->MyPlayerInfo) == PlayerInfo)
         {
-            It->OnAccountInventoryChanged();
+            It->OnAccountInventoryChanged(*static_cast<const TSet<FString>*>(ItemChangeFlags));
         }
     }
 #endif
@@ -393,6 +418,11 @@ static void OnAccountInventoryChangedHK(UFortRegisteredPlayerInfo* PlayerInfo, c
 
 void AFortPlayerControllerOutpost::HookVTables()
 {
+    if (Natives::UFortRegisteredPlayerInfo_OnAccountInventoryChanged && (!Finder::ResolveAccountInventoryChangedLive() || !DelegateInstance::IsLayoutResolved()))
+    {
+        Hooks::Detour(L"UFortRegisteredPlayerInfo::OnAccountInventoryChanged", reinterpret_cast<void*>(Natives::UFortRegisteredPlayerInfo_OnAccountInventoryChanged), &OnAccountInventoryChangedHK, &OnAccountInventoryChangedOG);
+    }
+
     for (const auto& [Function, Implementation, Name] : {
              MakeTuple(StaticFunction_ServerLeaveOutpostAsParty(), reinterpret_cast<void*>(&ServerLeaveOutpostAsParty_ImplementationHK), L"AFortPlayerControllerOutpost::ServerLeaveOutpostAsParty_Implementation"),
              MakeTuple(FindStaticFunction_ServerCleanUpOnExit() && FindStaticFunction_OnCleanUpOnExit() ? StaticFunction_ServerCleanUpOnExit() : nullptr, reinterpret_cast<void*>(&ServerCleanUpOnExit_ImplementationHK), L"AFortPlayerControllerOutpost::ServerCleanUpOnExit_Implementation"),

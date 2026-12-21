@@ -2645,7 +2645,8 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
     // without them clients drew the bots without their outfit.
     if (AFortPlayerStateAthena* State = GetPlayerState(); State && !Pawn->HasCustomizationLoadout() && HeroParts.Num() > 0)
     {
-        // 1.7.2 has no ApplyCharacterCustomization: a player's parts are SetHeroType's alone, set in Possess with the
+        // Core has no ApplyCharacterCustomization on 1.7.2 (the build's own, +0x844F60, logs no string to find it by):
+        // a player's parts are Core's SetHeroType fill alone, set in Possess with the
         // pawn there (AFortPlayerControllerAthena::SetupHero). The bot's were set before its possession; the possessed
         // pawn takes them now.
         State->OnRep_CharacterParts();

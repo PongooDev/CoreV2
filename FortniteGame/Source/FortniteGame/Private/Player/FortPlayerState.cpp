@@ -121,8 +121,9 @@ void AFortPlayerState::SetHeroType(UFortHero* Hero)
     // A picked-up item flew down through the player's head (#96). Clients fly it to the backpack part's loot socket
     // (the pawn's 0x7CC3B0 -> 0x504CC0: the part's UCustomCharacterBackpackData::LootSocketName), coming in along the
     // socket's direction; with no backpack part it goes to the actor's location instead, along the pawn's down vector,
-    // through a point PickupSplineOffsetRange[1] (175) above it (0x681660). The native fill from the hero (1.7.2
-    // 0x5014B0) gives a hero with no backpack, as every Battle Royale hero is, UFortGameData::DefaultBackpackCharacterPart
+    // through a point PickupSplineOffsetRange[1] (175) above it (0x681660). Epic's parts chooser (1.7.2 0x5014B0,
+    // UCustomPlayerComponent's ChoosePartsForHero, which the player state's ApplyCharacterCustomization calls, not
+    // SetHeroType) gives a hero with no backpack, as every Battle Royale hero is, UFortGameData::DefaultBackpackCharacterPart
     // (NoBackpack: no mesh, the skeleton's LootEntryPosition socket on spine_04, behind the shoulders) when it permits
     // the hero's gender; Core's fill above had left the slot empty.
     const EFortCustomPartType BackpackType = EFortCustomPartType::GetBackpack();
@@ -453,6 +454,19 @@ void AFortPlayerState::SetHomeActor(AActor* NewHomeActor)
 
 void AFortPlayerState::Hook()
 {
+    // SetHeroType is intact (21.40 names it SetHeroTypeAndGender) and has never set parts: on authority it sets only
+    // HeroType and CharacterGender (1.7.2 +0x873D40, 7.40 +0x14A9850, 12.61 +0x24189A0). Its one caller is the
+    // player state's SetHero (12.61 +0x24185E0, slot 0x760; 21.40 0x14AC66270), which then sets HeroId and calls
+    // OnRep_HeroType. Epic's parts come from AFortPlayerState::ApplyCharacterCustomization (1.7.2 +0x844F60 without its
+    // log strings, 12.61 +0x23F6CA0), reached on authority through the player state's no-argument virtual (12.61 slot
+    // 0x728, +0x23F7A00: the owner's pawn, then ApplyCharacterCustomization; 1.7.2 +0x8454B0; AFortPlayerStateAthena
+    // has an empty function there). The server code that calls that virtual once the hero is set is compiled out
+    // whole on every build checked (1.7.2, 7.40, 12.00, 12.61; 21.40's client PDB too): no code in the exe calls it
+    // for a hero (12.61: only the homebase UI's backpack toggles), no stub is left to restore, and SetHero's only
+    // broadcast, OnRep_HeroType's native OnHeroTypeReplicated (12.61 +0x410), is per player state and passes only
+    // the unique id. So the parts fill stays on SetHeroType's exit, the point right after the hero type and gender
+    // are set, as Core's stand-in for that stripped call; Battle Royale then runs Epic's ApplyCharacterCustomization
+    // from TrySetHeroImplementation (1.9 on), which replaces these parts.
     Hooks::Detour(L"AFortPlayerState::SetHeroType", reinterpret_cast<void*>(Natives::AFortPlayerState_SetHeroType), &SetHeroTypeHK, &SetHeroTypeOG);
 }
 

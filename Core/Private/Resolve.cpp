@@ -5883,7 +5883,8 @@ static void ResolveZone()
 
     Require(L"AFortPlayerState::SetHeroType", Natives::AFortPlayerState_SetHeroType, FunctionOf(L"Hero gender does not match gender of HeroType %s!  Hero Gender is %d instead."));
     // Dresses the player state from its controller's hero, and from 2.4.2 the athena profile's favorite back bling
-    // (1.9 0x87A800 to 3.0 0xE75BB0). It logs this string when the parts chooser fails; 1.1 to 1.8.2 don't have it.
+    // (1.9 0x87A800 to 3.0 0xE75BB0). It logs this string when the parts chooser fails. 1.1 to 1.8.2 log no strings
+    // there (1.7.2 has the function, +0x844F60, unnamed), so they keep Core's own fill (AFortPlayerState::Hook).
     Natives::AFortPlayerState_ApplyCharacterCustomization = reinterpret_cast<decltype(Natives::AFortPlayerState_ApplyCharacterCustomization)>(
         FunctionOf(L"AFortPlayerState::ApplyCharacterCustomization - Failed initialization, using default parts. Player Controller: %s PlayerState: %s, HeroId: %s"));
     if (Natives::AFortPlayerState_ApplyCharacterCustomization)
@@ -5892,7 +5893,7 @@ static void ResolveZone()
     }
     else
     {
-        Log::Info(L"Finder: AFortPlayerState::ApplyCharacterCustomization isn't in this build (before 1.9); Core dresses the player state itself");
+        Log::Info(L"Finder: AFortPlayerState::ApplyCharacterCustomization not found (before 1.9 it logs no string); Core dresses the player state itself");
     }
     Require(L"UFortGlobals::ApplyHeroEffectsAndAbilities", Natives::UFortGlobals_ApplyHeroEffectsAndAbilities, FunctionOf(L"ApplyHeroEffectsAndAbilities succeeded"));
     // Which argument is the ability system: the function first tests it for null and calls its GetAbilitySystemComponent.

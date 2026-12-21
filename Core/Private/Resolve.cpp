@@ -26885,6 +26885,46 @@ bool Finder::ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable
                 }
             }
         }
+        // 13.00 (CL-13649278) passes a fourth argument, a bool it writes (0x1C875DC in 0x1C871C0 -> 0x1AA4730): mov rcx,
+        // [rbx+50h]; lea r9, [rbp+38h]; lea r8, [rbp+30h]; mov byte ptr [rbp+38h], 0; mov rdx, rax; call; test al, al.
+        const auto FrameLea = [](uintptr_t At, uint8_t Rex, uint8_t Reg) -> uintptr_t
+        {
+            // lea Reg, [rbp+disp8] or [rsp+disp8]: the address right after it, 0 if it isn't one.
+            if (Byte(At) != Rex || Byte(At + 1) != 0x8D)
+            {
+                return 0;
+            }
+            return Byte(At + 2) == (0x45 | (Reg << 3)) ? At + 4 : (Byte(At + 2) == (0x44 | (Reg << 3)) && Byte(At + 3) == 0x24 ? At + 5 : 0);
+        };
+        for (const uintptr_t Owner : Matches == 0 ? Owners : std::vector<uintptr_t>{})
+        {
+            const uintptr_t End = Finder::FunctionEnd(Owner);
+            for (uintptr_t At = Owner; At + 0x20 <= End; ++At)
+            {
+                // mov rcx, [reg+disp8] (not rsp).
+                if (Byte(At) != 0x48 || Byte(At + 1) != 0x8B || (Byte(At + 2) & 0xF8) != 0x48 || Byte(At + 2) == 0x4C)
+                {
+                    continue;
+                }
+                const uintptr_t AfterFlag = FrameLea(At + 4, 0x4C, 1);
+                uintptr_t Next = AfterFlag ? FrameLea(AfterFlag, 0x4C, 0) : 0;
+                // mov byte ptr [rbp+disp8], 0 or [rsp+disp8], 0 (the bool cleared) may come before the mov rdx, rax.
+                if (Next && Byte(Next) == 0xC6 && Byte(Next + 1) == 0x45 && Byte(Next + 3) == 0x00)
+                {
+                    Next += 4;
+                }
+                else if (Next && Byte(Next) == 0xC6 && Byte(Next + 1) == 0x44 && Byte(Next + 2) == 0x24 && Byte(Next + 4) == 0x00)
+                {
+                    Next += 5;
+                }
+                if (Next && Next + 10 <= End && Byte(Next) == 0x48 && Byte(Next + 1) == 0x8B && Byte(Next + 2) == 0xD0 && Byte(Next + 3) == 0xE8
+                    && Byte(Next + 8) == 0x84 && Byte(Next + 9) == 0xC0)
+                {
+                    ++Matches;
+                    Found = Finder::RelativeTarget(Next + 3, 1, 5);
+                }
+            }
+        }
         if (Matches == 1 && IsInText(Found))
         {
             Natives::AFortAthenaAIBotController_ShouldPickupItem = reinterpret_cast<decltype(Natives::AFortAthenaAIBotController_ShouldPickupItem)>(Found);

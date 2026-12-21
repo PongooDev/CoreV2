@@ -1186,7 +1186,8 @@ int32_t AFortAthenaAIBotController::FindSlotFor(UFortWorldItem* Item, bool bAsLo
     if (bAsLootEvaluator && Natives::AFortAthenaAIBotController_ShouldPickupItem && !IsHarvestingTool(Definition))
     {
         int32_t Slot = -1;
-        if (!Natives::AFortAthenaAIBotController_ShouldPickupItem(const_cast<AFortAthenaAIBotController*>(this), Item, &Slot))
+        bool bFlag = false;
+        if (!Natives::AFortAthenaAIBotController_ShouldPickupItem(const_cast<AFortAthenaAIBotController*>(this), Item, &Slot, &bFlag))
         {
             return -1;
         }

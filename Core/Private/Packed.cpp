@@ -51,13 +51,10 @@ static constexpr uint32_t FirstRecheckChangelist = 4000805;
 // not in the ticks held before UEngine::Start, nor after it, with or without Core's patches. The other three keys
 // are set by then (one by the stub, two by checks before Start). 9.41 has four such guards and boots without this.
 //
-// 13.00 (CL-13649278, CoreV2 #1199) dies even with the keys set: one frame into the held UEngine::Start ticks,
-// GMalloc has had 0x0E added to its low dword (the three threads all crash reading +0x9039B5's mov rax,[rcx] with
-// rcx = GMalloc = 0x...xx5EE/0x...xx7EE) before any Core patch lands, with every found key already at its
-// reference. So the packer's first-tick recheck restores the key to a disarmed value after ArmGuardKeys ran, and
-// the add fires at least once with that value. Setting the key is no longer enough; the three-instruction guard's
-// only side effect is the `add [rip+glob], r32` at Site+12, so Core replaces those six bytes with NOPs. The mov
-// and xor still run and only touch the temporary register, and the jmp after the add still returns to the game.
+// 13.00 (CL-13649278, #1199) has that guard in the game's own section: exe+0x16A132C adds key +0x429CE7A xor reference
+// +0x391260A (0x129610A6, 0x5277C978) to GMalloc +0x8971CB0, 1.2 s into the held ticks; the other three are in the
+// packer's. Only the keys may be set: the packer hashes the guards' own code, and with an add changed to NOPs a
+// function it calls from the broadcast of the delegate at +0x836E638 jumps to a wrong address (exe+0x4165A240).
 static constexpr uint32_t FirstUnsetGuardKeyChangelist = 7658179;
 
 // Set from FCoreDelegates::OnFEngineLoopInitComplete's broadcast, on the game thread (WaitForCodeCheck).
@@ -537,73 +534,65 @@ int32_t Packed::ArmGuardKeys()
         return 0;
     }
 
-    // The game's code is the first executable section and the packer's the second (.text and .text#2).
+    // The game's code is the first executable section and the packer's the second (.text and .text#2). The keys and
+    // references are in the game's; a guard can be in either.
     const auto [GameBegin, GameEnd] = Sections.front();
-    const auto [PackerBegin, PackerEnd] = Sections[1];
     const auto GuardByte = [](uintptr_t Address) { return *reinterpret_cast<const uint8_t*>(Address); };
     const auto RipTarget = [](uintptr_t Instruction, size_t Length) { return Instruction + Length + *reinterpret_cast<const int32_t*>(Instruction + 2); };
     int32_t Guards = 0;
     int32_t Armed = 0;
-    int32_t Nopped = 0;
-    for (uintptr_t Site = PackerBegin; Site + 18 <= PackerEnd; ++Site)
+    for (const auto& [SectionBegin, SectionEnd] : { Sections[0], Sections[1] })
     {
-        // The packer may leave pages of its section unreadable.
-        if ((Site & 0xFFF) == 0 && !Finder::IsReadable(reinterpret_cast<const void*>(Site), 0x1000 + 18))
+        uintptr_t ReadableEnd = SectionBegin;
+        for (uintptr_t Site = SectionBegin; Site + 18 <= SectionEnd; ++Site)
         {
-            Site += 0xFFF;
-            continue;
-        }
-        // mov r32, [rip+key]; xor r32, [rip+reference]; add [rip+global], r32, one register throughout.
-        const uint8_t ModRm = GuardByte(Site + 1);
-        if (GuardByte(Site) != 0x8B || (ModRm & 0xC7) != 0x05 || GuardByte(Site + 6) != 0x33 || GuardByte(Site + 7) != ModRm || GuardByte(Site + 12) != 0x01 || GuardByte(Site + 13) != ModRm)
-        {
-            continue;
-        }
-        const uintptr_t Key = RipTarget(Site, 6);
-        const uintptr_t Reference = RipTarget(Site + 6, 6);
-        const uintptr_t Global = RipTarget(Site + 12, 6);
-        if (Key < GameBegin || Key + 4 > GameEnd || Reference < GameBegin || Reference + 4 > GameEnd)
-        {
-            continue;
-        }
-        ++Guards;
-        const uint32_t Expected = *reinterpret_cast<const uint32_t*>(Reference);
-
-        // NOP the `add [rip+glob], r32` itself (Site+12, six bytes). The mov and xor only touch the temporary
-        // register, so the trampoline still runs and still jumps back to the game; the add is the only side
-        // effect, and NOPping it beats arming the key on builds whose first-tick recheck disarms the key again
-        // (13.00 CoreV2 #1199). On builds whose recheck doesn't run, the NOP is redundant with the armed key.
-        const uintptr_t AddInstruction = Site + 12;
-        constexpr uint8_t AddSize = 6;
-        constexpr uint8_t Nops[AddSize] = { 0x90, 0x90, 0x90, 0x90, 0x90, 0x90 };
-        DWORD AddProtection = 0;
-        if (memcmp(reinterpret_cast<const void*>(AddInstruction), Nops, AddSize) != 0
-            && VirtualProtect(reinterpret_cast<void*>(AddInstruction), AddSize, PAGE_EXECUTE_READWRITE, &AddProtection))
-        {
-            memcpy(reinterpret_cast<void*>(AddInstruction), Nops, AddSize);
-            VirtualProtect(reinterpret_cast<void*>(AddInstruction), AddSize, AddProtection, &AddProtection);
-            FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void*>(AddInstruction), AddSize);
-            ++Nopped;
-            Log::Info(L"Packed exe: guard at +0x{:X} adds to +0x{:X}; add at +0x{:X} replaced with NOPs", Site - Finder::ImageBase(), Global - Finder::ImageBase(), AddInstruction - Finder::ImageBase());
-        }
-
-        if (*reinterpret_cast<const uint32_t*>(Key) == Expected)
-        {
-            continue;
-        }
-        const uint32_t Unset = *reinterpret_cast<const uint32_t*>(Key);
-        DWORD Protection = 0;
-        if (VirtualProtect(reinterpret_cast<void*>(Key), sizeof(uint32_t), PAGE_EXECUTE_READWRITE, &Protection))
-        {
-            *reinterpret_cast<uint32_t*>(Key) = Expected;
-            VirtualProtect(reinterpret_cast<void*>(Key), sizeof(uint32_t), Protection, &Protection);
-            FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void*>(Key), sizeof(uint32_t));
-            ++Armed;
-            Log::Info(L"Packed exe: guard at +0x{:X} had its key +0x{:X} unset (0x{:08X} against +0x{:X}'s 0x{:08X}); set", Site - Finder::ImageBase(), Key - Finder::ImageBase(),
-                Unset, Reference - Finder::ImageBase(), Expected);
+            // The packer may leave pages unreadable. Asked once per region: a query walks its region to the end, so one
+            // per page took 18 s over 13.00's .text.
+            if (Site + 18 > ReadableEnd)
+            {
+                MEMORY_BASIC_INFORMATION Region = {};
+                if (!VirtualQuery(reinterpret_cast<const void*>(ReadableEnd), &Region, sizeof(Region)))
+                {
+                    break;
+                }
+                const bool bReadable = Region.State == MEM_COMMIT && !(Region.Protect & (PAGE_NOACCESS | PAGE_GUARD | PAGE_EXECUTE));
+                ReadableEnd = reinterpret_cast<uintptr_t>(Region.BaseAddress) + Region.RegionSize;
+                // Back to the same site: the next region may be needed too, or this one was skipped.
+                Site = (bReadable ? Site : ReadableEnd) - 1;
+                continue;
+            }
+            // mov r32, [rip+key]; xor r32, [rip+reference]; add [rip+global], r32, one register throughout.
+            const uint8_t ModRm = GuardByte(Site + 1);
+            if (GuardByte(Site) != 0x8B || (ModRm & 0xC7) != 0x05 || GuardByte(Site + 6) != 0x33 || GuardByte(Site + 7) != ModRm || GuardByte(Site + 12) != 0x01 || GuardByte(Site + 13) != ModRm)
+            {
+                continue;
+            }
+            const uintptr_t Key = RipTarget(Site, 6);
+            const uintptr_t Reference = RipTarget(Site + 6, 6);
+            if (Key < GameBegin || Key + 4 > GameEnd || Reference < GameBegin || Reference + 4 > GameEnd)
+            {
+                continue;
+            }
+            ++Guards;
+            const uint32_t Expected = *reinterpret_cast<const uint32_t*>(Reference);
+            if (*reinterpret_cast<const uint32_t*>(Key) == Expected)
+            {
+                continue;
+            }
+            const uint32_t Unset = *reinterpret_cast<const uint32_t*>(Key);
+            DWORD Protection = 0;
+            if (VirtualProtect(reinterpret_cast<void*>(Key), sizeof(uint32_t), PAGE_EXECUTE_READWRITE, &Protection))
+            {
+                *reinterpret_cast<uint32_t*>(Key) = Expected;
+                VirtualProtect(reinterpret_cast<void*>(Key), sizeof(uint32_t), Protection, &Protection);
+                FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void*>(Key), sizeof(uint32_t));
+                ++Armed;
+                Log::Info(L"Packed exe: guard at +0x{:X} had its key +0x{:X} unset (0x{:08X} against +0x{:X}'s 0x{:08X}); set", Site - Finder::ImageBase(), Key - Finder::ImageBase(),
+                    Unset, Reference - Finder::ImageBase(), Expected);
+            }
         }
     }
-    Log::Info(L"Packed exe: {} of the packer's {} guards had their add NOPped, {} had their key set from unset", Nopped, Guards, Armed);
+    Log::Info(L"Packed exe: {} of the packer's {} guard keys were unset and are set now", Armed, Guards);
     return Armed;
 }
 

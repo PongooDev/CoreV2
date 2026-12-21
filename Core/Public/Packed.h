@@ -74,8 +74,9 @@ namespace Packed
 
     /// <summary>
     /// 10.00 (CL-7658179) on, on the server: puts each of the packer's guard keys that its check hasn't set yet in its
-    /// passing state. Each guard ("mov r32, [key]; xor r32, [reference]; add [global], r32" in the packer's code) adds
-    /// the difference of a key in the game code's padding and its reference dword to a global (GMalloc, GUObjectArray).
+    /// passing state. Each guard ("mov r32, [key]; xor r32, [reference]; add [global], r32", in the packer's section or
+    /// the game's) adds the difference of a key in the game code's padding and its reference dword to a global (GMalloc,
+    /// GUObjectArray).
     /// The packer's checks copy the reference into the key; one of them never runs in a -nullrhi server, so its guard
     /// on the first ticks turned GMalloc into a stray pointer. Returns how many keys it set.
     /// </summary>

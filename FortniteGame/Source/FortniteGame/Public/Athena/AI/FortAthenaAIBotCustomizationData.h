@@ -128,7 +128,8 @@ public:
     // (11.31 0x162C838, 11.50 0x16EB4F4; Finder::SpawnBotCosmeticLoadoutCall) that fills the bot's loadout from this
     // BotData when bOverrideCharacterCustomization is set, before the configure step gets it.
     // 12.00+ passes SpawnBot's InRuntimeBotData: in library mode its PredefinedCosmeticSetTag picks the library's
-    // predefined set (the henchmen's faction outfit). Null before 12.00.
+    // predefined set (the henchmen's faction outfit). Null before 12.00. UFortServerBotManagerAthena::SpawnAI (12.61; Finder::
+    // SpawnAICosmeticLoadoutCall) makes the same call for an AISpawnerData's BotData.
     void GetOverrideCosmeticLoadout(APawn* BotPawn, FFortAthenaLoadout& OutLoadout, const FFortAthenaAIBotRunTimeCustomizationData* RuntimeBotData) const;
     static void HookSpawnBotCall();
 
@@ -136,6 +137,8 @@ private:
     // The 4th argument: SpawnBot's InRuntimeBotData from 12.00 (its r9 = the exec's local struct); 11.31-11.50 pass a
     // leftover register there, so it is read only where the build reflects FFortAthenaAIBotRunTimeCustomizationData.
     static void GetOverrideCosmeticLoadoutCall(const UFortAthenaAIBotCustomizationData* This, APawn* BotPawn, FFortAthenaLoadout* OutLoadout, const void* RuntimeBotData);
+    // SpawnAI's 4th argument is FGameplayTag::EmptyTag (12.61 0xFFFF8009A1343D30), not a runtime data struct: no set tag.
+    static void GetOverrideCosmeticLoadoutSpawnAICall(const UFortAthenaAIBotCustomizationData* This, APawn* BotPawn, FFortAthenaLoadout* OutLoadout, const void* EmptyTag);
 
 public:
     static bool IsAvailable()

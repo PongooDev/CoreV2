@@ -86,6 +86,14 @@ void UFortAthenaAIBotCustomizationData::GetOverrideCosmeticLoadoutCall(const UFo
     }
 }
 
+void UFortAthenaAIBotCustomizationData::GetOverrideCosmeticLoadoutSpawnAICall(const UFortAthenaAIBotCustomizationData* This, APawn* BotPawn, FFortAthenaLoadout* OutLoadout, const void*)
+{
+    if (This && OutLoadout && reinterpret_cast<const UObject*>(This)->IsA(StaticClass()))
+    {
+        This->GetOverrideCosmeticLoadout(BotPawn, *OutLoadout, nullptr);
+    }
+}
+
 void UFortAthenaAIBotCustomizationData::HookSpawnBotCall()
 {
 #if WITH_SERVER_CODE
@@ -98,6 +106,10 @@ void UFortAthenaAIBotCustomizationData::HookSpawnBotCall()
     if (uint8_t* const Call = Finder::SpawnBotCosmeticLoadoutCall(Member_bOverrideCharacterCustomization.GetFieldMask()))
     {
         Hooks::RedirectCall(L"UFortAthenaAIBotCustomizationData::GetOverrideCosmeticLoadout", Call, reinterpret_cast<void*>(&GetOverrideCosmeticLoadoutCall));
+    }
+    if (uint8_t* const Call = Finder::SpawnAICosmeticLoadoutCall(Member_bOverrideCharacterCustomization.GetFieldMask()))
+    {
+        Hooks::RedirectCall(L"UFortServerBotManagerAthena::SpawnAI -> UFortAthenaAIBotCustomizationData::GetOverrideCosmeticLoadout", Call, reinterpret_cast<void*>(&GetOverrideCosmeticLoadoutSpawnAICall));
     }
 #endif
 }

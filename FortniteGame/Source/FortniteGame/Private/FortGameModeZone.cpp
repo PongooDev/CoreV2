@@ -838,11 +838,71 @@ APlayerController* AFortGameModeZone::Login(UPlayer* NewPlayer, ENetRole InRemot
 }
 
 #if WITH_SERVER_CODE
-// 21.40's AFortGameModeZone::KnownPlayerUniqueNetIds, kept here: the builds don't reflect it (12.61 +0x668, read only by
-// the intact RemoveKnownPlayer and CheckForAllPlayersIn), so Core keeps the ids, as strings, for the game mode it filled
-// them for.
+// AFortGameModeZone::KnownPlayerUniqueNetIds (21.40 TArray<FUniqueNetIdRepl>), which the builds don't reflect: its
+// offset, -1 until looked for, 0 where not found. The build's intact RemoveKnownPlayer (12.61 0xFFFF80099AEC9070, from
+// ProcessPlayerAbandon, which ServerReturnToMainMenu_Implementation calls) forgets an abandoning player there, so
+// AddKnownPlayer fills the same array. The intact CheckForAllPlayersIn (12.61 0xFFFF80099AEB23B0) reads it only while
+// the PlayerStartupController weak pointer (array + 0x10) is set, which only the stripped registration did: it returns
+// true at once, so Core's controller counting (OnPlayerLoadedIn below) stays the only all-in flow.
+static int32_t KnownPlayerUniqueNetIdsOffset = -1;
+// Where the offset isn't found (or for an invalid id), the ids are kept here, as strings, for the game mode they were
+// filled for; nothing clears them on an abandon.
 static TWeakObjectPtr<AFortGameModeZone> KnownPlayersGameMode;
 static TArray<FString> KnownPlayerUniqueNetIds;
+
+// RemoveKnownPlayer's "(INVALID!)" log is followed by lea rcx, [this+X] for the array's Contains and the same lea for its
+// RemoveAll (11.31, 12.00, 12.61 +0x668; 7.40 +0x708). Elements are the build's FUniqueNetIdRepl (40 bytes from 1.11,
+// compared by FUniqueNetId::operator==: 12.61 Contains 0xFFFF80099ABEC510).
+static int32_t FindKnownPlayerUniqueNetIdsOffset(int32_t ClassSize)
+{
+    for (const uintptr_t Ref : Finder::StringRefs(L"AFortGameModeZone::RemoveKnownPlayer() called (INVALID!)..."))
+    {
+        int32_t Offset = 0;
+        int32_t Leas = 0;
+        Finder::TraceFind(Ref, 24, [&](uintptr_t Instruction)
+        {
+            const uint8_t* Code = reinterpret_cast<const uint8_t*>(Instruction);
+            const bool bLeaRcx = (Code[0] == 0x48 || Code[0] == 0x49) && Code[1] == 0x8D && (Code[2] & 0xF8) == 0x88 && Code[2] != 0x8C;
+            if (!bLeaRcx)
+            {
+                return false;
+            }
+            const int32_t Displacement = *reinterpret_cast<const int32_t*>(Code + 3);
+            if (Leas++ == 0)
+            {
+                Offset = Displacement;
+                return false;
+            }
+            Leas = Displacement == Offset ? 2 : 0;
+            return true;
+        });
+        if (Leas == 2 && Offset > 0 && (Offset & 7) == 0 && Offset + static_cast<int32_t>(sizeof(FScriptArray)) <= ClassSize)
+        {
+            return Offset;
+        }
+    }
+    return 0;
+}
+
+static TStructArray<FUniqueNetIdRepl>* KnownPlayerUniqueNetIdsOf(AFortGameModeZone* GameMode)
+{
+    if (KnownPlayerUniqueNetIdsOffset < 0)
+    {
+        UClass* Class = AFortGameModeZone::StaticClass();
+        UScriptStruct* NetIdStruct = FUniqueNetIdRepl::StaticStruct();
+        const bool bCanCopy = (Natives::UScriptStruct_CopyScriptStruct && Natives::UStruct_InitializeStructIndex >= 0) || Finder::ResolveScriptStructCopy();
+        KnownPlayerUniqueNetIdsOffset = Class && NetIdStruct && bCanCopy ? FindKnownPlayerUniqueNetIdsOffset(Class->GetStructureSize()) : 0;
+        if (KnownPlayerUniqueNetIdsOffset > 0)
+        {
+            UE_LOG(LogGameMode, Log, TEXT("Finder: AFortGameModeZone::KnownPlayerUniqueNetIds +0x%X (%i-byte ids)"), KnownPlayerUniqueNetIdsOffset, NetIdStruct->GetStructureSize());
+        }
+        else
+        {
+            UE_LOG(LogGameMode, Log, TEXT("Finder: AFortGameModeZone::KnownPlayerUniqueNetIds not found: known players kept by Core, not cleared on an abandon"));
+        }
+    }
+    return KnownPlayerUniqueNetIdsOffset > 0 ? reinterpret_cast<TStructArray<FUniqueNetIdRepl>*>(reinterpret_cast<uintptr_t>(GameMode) + KnownPlayerUniqueNetIdsOffset) : nullptr;
+}
 #endif
 
 void AFortGameModeZone::AddKnownPlayer(const FUniqueNetIdRepl& NetId, APlayerController* NewPlayer)
@@ -852,24 +912,47 @@ void AFortGameModeZone::AddKnownPlayer(const FUniqueNetIdRepl& NetId, APlayerCon
     {
         return;
     }
-    if (KnownPlayersGameMode.Get() != this)
-    {
-        KnownPlayersGameMode = this;
-        KnownPlayerUniqueNetIds.Empty();
-    }
-
     // Epic's returns at once for an invalid id ("called, but with an invalid or fake player!"). Core's players have one by
     // now; one without counts as a new player by its controller, as every player did before this was restored.
-    const FString Id = NetId.IsValid() ? NetId.ToString() : NewPlayer->GetName();
+    const bool bValidId = NetId.IsValid();
+    const FString Id = bValidId ? NetId.ToString() : NewPlayer->GetName();
     AFortPlayerControllerZone* NewPlayerPC = Cast<AFortPlayerControllerZone>(reinterpret_cast<UObject*>(NewPlayer));
-    if (KnownPlayerUniqueNetIds.Contains(Id))
+    TStructArray<FUniqueNetIdRepl>* KnownIds = bValidId ? KnownPlayerUniqueNetIdsOf(this) : nullptr;
+    bool bKnown = false;
+    if (KnownIds)
+    {
+        for (int32_t Index = 0; Index < KnownIds->Num() && !bKnown; ++Index)
+        {
+            const FUniqueNetIdRepl& KnownId = (*KnownIds)[Index];
+            bKnown = KnownId.IsValid() && KnownId.ToString() == Id;
+        }
+    }
+    else
+    {
+        if (KnownPlayersGameMode.Get() != this)
+        {
+            KnownPlayersGameMode = this;
+            KnownPlayerUniqueNetIds.Empty();
+        }
+        bKnown = KnownPlayerUniqueNetIds.Contains(Id);
+    }
+    if (bKnown)
     {
         UE_LOG(LogGameMode, Log, TEXT("AFortGameModeZone::AddKnownPlayer() %s (%s) is already known: PlayerReconnected"), *Id, *NewPlayer->GetName());
         UFortPlayerReconnectedParams::SendPlayerReconnected(NewPlayerPC);
         return;
     }
-    KnownPlayerUniqueNetIds.Add(Id);
-    const int32_t NumKnownPlayerUniqueNetIds = KnownPlayerUniqueNetIds.Num();
+    int32_t NumKnownPlayerUniqueNetIds = 0;
+    if (KnownIds)
+    {
+        FUniqueNetIdRepl::StaticStruct()->CopyScriptStruct(&KnownIds->AddDefaulted(), &NetId);
+        NumKnownPlayerUniqueNetIds = KnownIds->Num();
+    }
+    else
+    {
+        KnownPlayerUniqueNetIds.Add(Id);
+        NumKnownPlayerUniqueNetIds = KnownPlayerUniqueNetIds.Num();
+    }
 
     // Its handlers: 11.20's Mission_PlayerHoldingArea (starts the dungeons' "Waiting for players" timer, whose end sends
     // ActivatePrimary, #935), Mission_Starlight and Frostnite's Mission_Endless (starting inventory, #516),

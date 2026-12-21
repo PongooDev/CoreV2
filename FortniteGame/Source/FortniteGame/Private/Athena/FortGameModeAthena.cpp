@@ -4669,6 +4669,45 @@ void AFortGameModeAthena::CleanupLatePlayerRespawnAttemptCall(AFortGameModeAthen
     }
 }
 
+#if WITH_SERVER_CODE
+// 11.31 (CL-10800459) moved ServerBotManagerClass to the game mode and cut the manager's making out entirely: the bots
+// mutator's BeginPlay (11.31 0x16414A0, 13.00 0x1E97790) only reads the game mode's ServerBotManager (+0x12E8; 13.00
+// +0x1340) and, when there is one, calls SetBotMutator; nothing but the constructors writes it and no stub of the call is
+// left. 🟡 Best guess: Epic's game mode makes it from its own class before the match starts; Core makes it once the
+// playlist's bots mutator is in, and hands it the mutator itself (Core's SetBotMutator, which also starts the services
+// 11.30 needed). Not copied: the mutator's bBotHostileToHumanPlayersOnly into the manager (+0x1D8, unreflected), which
+// BeginPlay does only when the manager already exists. bPlaylistMutatorOnly: only for a bots mutator the playlist's
+// modifiers have already spawned, none without one (that waits for ForceNativeBots, from ReadyToStartMatch).
+static void MakeServerBotManager(AFortGameModeAthena* GameMode, AFortGameStateAthena* GameState, bool bPlaylistMutatorOnly)
+{
+    if (!AFortGameModeAthena::HasServerBotManagerClass() || AFortAthenaMutator_Bots::HasServerBotManagerClass() || GameMode->GetServerBotManager() || !FCoreAthenaBotManager::HasNativePlayerBots()
+        || !UFortServerBotManagerAthena::IsAvailable() || !AFortAthenaMutator_Bots::IsAvailable())
+    {
+        return;
+    }
+    const auto BotMutators = UGameplayStatics::GetAllActorsOfClass(GameMode, AFortAthenaMutator_Bots::StaticClass());
+    if (BotMutators.Num() > 0)
+    {
+        GameMode->CreateServerBotManager(nullptr, reinterpret_cast<AFortAthenaMutator_Bots*>(BotMutators[0]));
+    }
+    // A playlist with no bots mutator still spawns AI through the game mode's manager: 12.00's Battle Lab Bot Grenades
+    // (B_Athena_FrenchYedoc_*'s BeginPlay: GetServerBotManager, IsValid, SpawnBot with its BotData; SpawnBot 0x18B2D00
+    // and its configure step 0x18A4650 need only the manager's world and CachedGameMode), and Season 12's henchmen and
+    // bosses (BP_MANG_Spawner's SpawnAndConfigureAI spawns through GetServerBotManager) on every playlist whose
+    // AdditionalLevelsServerOnly bring the spy bases' *_MANG levels, Arena's Playlist_ShowdownAlt_* among them (12.21:
+    // ten MANG levels, its OverrideGameData keeps Default.Mang.Spawner.ShouldSpawn and the Boss rows at 1, and no
+    // Phoebe modifier), where none spawned (CoreV2 #1088). 🟡 Best guess, as above: Epic's game mode made the manager
+    // whatever the playlist. Core makes the mutator-less one only once no forced Phoebe can come (a sandbox playlist
+    // never gets one; elsewhere ForceNativeBots has settled or Force player AIs is off), so a forced mutator still
+    // finds none and gets its own.
+    else if (!bPlaylistMutatorOnly && (FCoreAthenaBotManager::SandboxPlaylistKind(GameState->GetCurrentPlaylist())
+        || (FCoreAthenaBotManager::Get() && !FCoreAthenaBotManager::Get()->IsNativeBotsForcePending())))
+    {
+        GameMode->CreateServerBotManager(nullptr, nullptr);
+    }
+}
+#endif
+
 void AFortGameModeAthena::HandleCurrentPlaylistLoaded(const FGameplayTagContainer* PlaylistContextTags)
 {
 #if WITH_SERVER_CODE
@@ -4680,6 +4719,21 @@ void AFortGameModeAthena::HandleCurrentPlaylistLoaded(const FGameplayTagContaine
     }
     // The game state broadcasts it right after the playlist's modifiers registered (OnPlaylistDataLoadCompleted, 6.01
     // 0xC1C6A0, after UpdatePlaylistDependentData), so their mutators have taken the match's property overrides.
+    // The mutators that read the manager as they start must find it: 13.00's Marauders (AFortAthenaMutator_Gibson,
+    // GameplayMod_Gibson on the default playlists) bind InitMutator (0xACCA60, from 0xACD270) to the game state's
+    // OnAllAdditionalPlaylistLevelsVisible in BeginPlay (0xACAB30), and InitMutator copies the game mode's ServerBotManager
+    // into its CachedBotManager (+0x3F8) once, giving up for the match without it ("CachedBotManager is invalid": no
+    // patrol paths, no pods, no squads). ReadyToStartMatch waits for bPlaylistDataIsLoaded, which comes only once every
+    // modifier's assets are in (GameplayMod_DeimosAI's, three frames after the levels showed in the owner's 13.00 match),
+    // so the manager came after that broadcast. The playlist's own bots mutator spawned with its modifier
+    // (UpdatePlaylistDependentData) and has begun play, so it is made here, as ReadyToStartMatch would, before the
+    // levels' broadcast. Core's: Epic's server makes it before the modifiers spawn at all (the bots mutator's BeginPlay
+    // hands itself to an existing one); Core keeps making it after that BeginPlay so Core's SetBotMutator, which restores
+    // what the build's lost, still runs.
+    if (AFortGameStateAthena* const ManagerGameState = AthenaGameStateOf(this))
+    {
+        MakeServerBotManager(this, ManagerGameState, true);
+    }
     RequestNativeBotSettings(this);
     if (AFortGameStateAthena* GameState = AthenaGameStateOf(this))
     {
@@ -5310,37 +5364,9 @@ bool AFortGameModeAthena::ReadyToStartMatch_Implementation()
     {
         return false;
     }
-    // 11.31 (CL-10800459) moved ServerBotManagerClass to the game mode and cut the manager's making out entirely: the bots
-    // mutator's BeginPlay (0x16414A0) only reads the game mode's ServerBotManager (+0x12E8) and, when there is one, calls
-    // SetBotMutator; nothing but the constructors writes +0x12E8 and no stub of the call is left. 🟡 Best guess: Epic's
-    // game mode makes it from its own class before the match starts; Core makes it once the playlist (and its bots
-    // mutator) is in, and hands it the mutator itself (Core's SetBotMutator, which also starts the services 11.30 needed).
-    // Not copied: the mutator's bBotHostileToHumanPlayersOnly into the manager (+0x1D8, unreflected), which BeginPlay
-    // does only when the manager already exists.
-    if (HasServerBotManagerClass() && !AFortAthenaMutator_Bots::HasServerBotManagerClass() && !GetServerBotManager() && FCoreAthenaBotManager::HasNativePlayerBots()
-        && UFortServerBotManagerAthena::IsAvailable() && AFortAthenaMutator_Bots::IsAvailable())
-    {
-        const auto BotMutators = UGameplayStatics::GetAllActorsOfClass(this, AFortAthenaMutator_Bots::StaticClass());
-        if (BotMutators.Num() > 0)
-        {
-            CreateServerBotManager(nullptr, reinterpret_cast<AFortAthenaMutator_Bots*>(BotMutators[0]));
-        }
-        // A playlist with no bots mutator still spawns AI through the game mode's manager: 12.00's Battle Lab Bot Grenades
-        // (B_Athena_FrenchYedoc_*'s BeginPlay: GetServerBotManager, IsValid, SpawnBot with its BotData; SpawnBot 0x18B2D00
-        // and its configure step 0x18A4650 need only the manager's world and CachedGameMode), and Season 12's henchmen and
-        // bosses (BP_MANG_Spawner's SpawnAndConfigureAI spawns through GetServerBotManager) on every playlist whose
-        // AdditionalLevelsServerOnly bring the spy bases' *_MANG levels, Arena's Playlist_ShowdownAlt_* among them (12.21:
-        // ten MANG levels, its OverrideGameData keeps Default.Mang.Spawner.ShouldSpawn and the Boss rows at 1, and no
-        // Phoebe modifier), where none spawned (CoreV2 #1088). 🟡 Best guess, as above: Epic's game mode made the manager
-        // whatever the playlist. Core makes the mutator-less one only once no forced Phoebe can come (a sandbox playlist
-        // never gets one; elsewhere ForceNativeBots has settled or Force player AIs is off), so a forced mutator still
-        // finds none and gets its own.
-        else if (FCoreAthenaBotManager::SandboxPlaylistKind(GameState->GetCurrentPlaylist())
-            || (FCoreAthenaBotManager::Get() && !FCoreAthenaBotManager::Get()->IsNativeBotsForcePending()))
-        {
-            CreateServerBotManager(nullptr, nullptr);
-        }
-    }
+    // The playlist's bots mutator's manager is made at OnCurrentPlaylistLoaded (HandleCurrentPlaylistLoaded) where the
+    // mutator was in by then; this makes it for one spawned later, and the mutator-less one.
+    MakeServerBotManager(this, GameState, false);
     // The bots mutator's BeginPlay waits for the match assignment's broadcast to build its spawning infos and bot count
     // (InitializeMMRInfos), and spawns nothing while the assignment has no players. With no assignment the mutator is
     // given the one player a match needs (the bots fill the rest of the playlist's MaxPlayers) and run here once the

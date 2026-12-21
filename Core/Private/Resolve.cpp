@@ -24653,7 +24653,9 @@ bool Finder::ResolvePickupCanInteractLive(ptrdiff_t PickedUpOffset)
     int32_t CanInteractIndex = -1;
     // 12.21 (CL-12353830, slot 4 0x1EF9500) starts with a stat scope and a cache refresh, so its checks are 0x73 and
     // 0x82 bytes in: the wider window is tried only where the first finds nothing.
-    for (const uintptr_t Window : { uintptr_t(0x60), uintptr_t(0xA0) })
+    // 13.20 (CL-13777676, slot 4 0x2522620) keeps rdx in rbp, whose compare takes a displacement and no REX (0x2522699:
+    // 80 7D 00 01): only tried where neither window finds the slot, as [rbp] is a frame's elsewhere.
+    for (const auto& [Window, bFromRbp] : { std::pair{ uintptr_t(0x60), false }, std::pair{ uintptr_t(0xA0), false }, std::pair{ uintptr_t(0xA0), true } })
     for (int32_t Index = 2; InterfaceVTable && PickedUpDisplacement > 0 && Index < 0x10 && CanInteractIndex < 0; ++Index)
     {
         const uintptr_t Entry = VTableEntry(InterfaceVTable, Index);
@@ -24675,6 +24677,7 @@ bool Finder::ResolvePickupCanInteractLive(ptrdiff_t PickedUpOffset)
             bChecksType |= Opcode == 0x80 && ModRm == 0x7D && Byte(Site - 1) == 0x41 && Byte(Site + 2) == 0x00 && Byte(Site + 3) == 0x01;
             // from r12 it takes a SIB byte (12.00 CL-11556442 slot 4, 0x1DF8509: 41 80 3C 24 01)
             bChecksType |= Opcode == 0x80 && ModRm == 0x3C && Byte(Site - 1) == 0x41 && Byte(Site + 2) == 0x24 && Byte(Site + 3) == 0x01;
+            bChecksType |= bFromRbp && Opcode == 0x80 && ModRm == 0x7D && Byte(Site + 2) == 0x00 && Byte(Site + 3) == 0x01;
             // cmp [reg + disp32], reg8 (or an imm8)
             bChecksPickedUp |= (Opcode == 0x38 || Opcode == 0x80) && (ModRm & 0xC0) == 0x80 && Base != 0x04 && *reinterpret_cast<const int32_t*>(Site + 2) == static_cast<int32_t>(PickedUpDisplacement);
         }

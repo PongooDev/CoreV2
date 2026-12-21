@@ -2386,6 +2386,21 @@ void FCoreAthenaBotController::InitializeSkills(int32_t Level)
     Building.SingleWallWeight = PhoebeSkillSetValue(L"Phoebe.Skill.Building.Defensive.SingleWallWeight", AIBotSkills.SkillLevel, { 75.0f, 75.0f, 75.0f, 75.0f, 75.0f, 75.0f, 75.0f, 75.0f, 75.0f });
     Building.SingleRampWeight = PhoebeSkillSetValue(L"Phoebe.Skill.Building.Defensive.SingleRampWeight", AIBotSkills.SkillLevel, { 24.0f, 24.0f, 24.0f, 24.0f, 24.0f, 24.0f, 24.0f, 24.0f, 24.0f });
     Building.SingleRoofWeight = PhoebeSkillSetValue(L"Phoebe.Skill.Building.Defensive.SingleRoofWeight", AIBotSkills.SkillLevel, { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f });
+    // AI_skill_phoebe_bot_evasiveManeuvers' overlay terms. Fallback keys are 12.60's rows (CL-13315662).
+    FCoreAthenaBotEvasiveManeuversSkills& Evasive = AIBotSkills.EvasiveManeuvers;
+    Evasive.CrouchOverlayWeight = PhoebeSkillSetValue(L"Phoebe.Skill.EvasiveManeuvers.CrouchOverlayWeight", AIBotSkills.SkillLevel, { 0.1f, 0.1f, 0.1f, 0.1f, 0.15f, 0.15f, 0.2f, 0.2f, 0.3f });
+    Evasive.JumpOverlayWeight = PhoebeSkillSetValue(L"Phoebe.Skill.EvasiveManeuvers.JumpOverlayWeight", AIBotSkills.SkillLevel, { 0.0f, 0.0f, 0.01f, 0.02f, 0.1f, 0.4f, 0.6f, 0.7f, 0.7f });
+    Evasive.NoOverlayWeight = PhoebeSkillSetValue(L"Phoebe.Skill.EvasiveManeuvers.NoOverlayWeight", AIBotSkills.SkillLevel, { 0.1f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f });
+    Evasive.JumpDelay = PhoebeSkillSetValue(L"Phoebe.Skill.EvasiveManeuvers.JumpDelay", AIBotSkills.SkillLevel, { 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f });
+    Evasive.JumpRandomDeviationDelay = PhoebeSkillSetValue(L"Phoebe.Skill.EvasiveManeuvers.JumpRandomDeviationDelay", AIBotSkills.SkillLevel, { 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f });
+    Evasive.CrouchDelay = PhoebeSkillSetValue(L"Phoebe.Skill.EvasiveManeuvers.CrouchDelay", AIBotSkills.SkillLevel, { 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f });
+    Evasive.CrouchRandomDeviationDelay = PhoebeSkillSetValue(L"Phoebe.Skill.EvasiveManeuvers.CrouchRandomDeviationDelay", AIBotSkills.SkillLevel, { 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f });
+    Evasive.CrouchTimeMin = PhoebeSkillSetValue(L"Phoebe.Skill.EvasiveManeuvers.CrouchTimeMin", AIBotSkills.SkillLevel, { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.4f, 0.4f, 0.1f });
+    Evasive.CrouchTimeMax = PhoebeSkillSetValue(L"Phoebe.Skill.EvasiveManeuvers.CrouchTimeMax", AIBotSkills.SkillLevel, { 4.0f, 4.0f, 4.0f, 4.0f, 4.0f, 4.0f, 4.0f, 4.0f, 2.0f });
+    Evasive.CrouchMaxDistance = PhoebeSkillSetValue(L"Phoebe.Skill.EvasiveManeuvers.CrouchMaxDistance", AIBotSkills.SkillLevel,
+        { 15000.0f, 15000.0f, 15000.0f, 15000.0f, 15000.0f, 15000.0f, 15000.0f, 15000.0f, 20000.0f });
+    Evasive.JumpMaxDistance = PhoebeSkillSetValue(L"Phoebe.Skill.EvasiveManeuvers.JumpMaxDistance", AIBotSkills.SkillLevel,
+        { 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2400.0f, 3000.0f, 4000.0f, 5000.0f, 6000.0f });
     // max(DefaultWeaponSelectionDistance + U(-Deviation, Deviation), 0), as 11.31 0x7FF6B9D67346 rolls it.
     AIBotSkills.DefaultWeaponSelectionDistance = RollWithDeviation(
         PhoebeSkillSetValue(L"Phoebe.Skill.Inventory.DefaultWeaponSelectionDistance", AIBotSkills.SkillLevel, { 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f }),
@@ -3623,6 +3638,12 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
     {
         RemoveWeaponFireCue();
     }
+    // An evasive crouch whose time ran out, or whose fight is over (EvasiveManeuvers didn't run last frame: no target in
+    // sight, the storm, a build, down, dead), ends: Epic's evaluator ends it on its timer and in OnExit.
+    if (bEvasiveCrouching && (Now >= EvasiveCrouchEndTime || Now - LastEvasiveManeuverTime > 0.25f))
+    {
+        StopCrouch(Now);
+    }
     switch (State)
     {
     case ECoreAthenaBotState::Dead:
@@ -3939,11 +3960,11 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         AFortPawn* Target = CurrentTarget.Get();
         UCharacterMovementComponent* Movement = static_cast<ACharacter*>(reinterpret_cast<APawn*>(Pawn))->CharacterMovement;
         const FVector Velocity = Movement ? static_cast<FVector>(Movement->Velocity) : FVector();
-        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s at (%.0f, %.0f, %.0f) %ss, speed %.0f (max %.0f), mode %d, style %d, %s: %.0f health, %.0f shield, %d weapons, holding %s (%d loaded), target %s%s, %d shots (%d the game's), %d searched, %d jumps, %d doors, %d reloads, %d weapon changes, %d heals (%d healing items), %d swings, %d/%d/%d materials, %d shots stopped by walls, %d goal changes, %d POIs reached, %d hunts, %d bots let be"), *BotName,
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s at (%.0f, %.0f, %.0f) %ss, speed %.0f (max %.0f), mode %d, style %d, %s: %.0f health, %.0f shield, %d weapons, holding %s (%d loaded), target %s%s, %d shots (%d the game's), %d searched, %d jumps, %d doors, %d reloads, %d weapon changes, %d heals (%d healing items), %d swings, %d/%d/%d materials, %d shots stopped by walls, %d goal changes, %d POIs reached, %d hunts, %d bots let be, %d evasive crouches, %d evasive jumps"), *BotName,
             LastKnownPosition.X, LastKnownPosition.Y, LastKnownPosition.Z, Intent, Velocity.Size(), MaxSpeedOf(Movement), Movement ? static_cast<int32_t>(Movement->MovementMode) : -1, static_cast<int32_t>(Pawn->CurrentMovementStyle),
             *(bPathFollowing ? FString::Printf(L"on a path (%d paths, %d failed)", PathRequests, PathFailures) : FString::Printf(L"steering (%d paths, %d failed, %s)", PathRequests, PathFailures, SteerReason)), Pawn->GetHealth(), Pawn->GetShield(),
             WeaponList.Num(), EquippedWeapon.Get() ? *NameOf(static_cast<UFortWeaponItemDefinition*>(EquippedWeapon.Get()->WeaponData)) : L"nothing",
-            EquippedWeapon.Get() ? static_cast<int32_t>(EquippedWeapon.Get()->AmmoCount) : 0, Target ? *NameOf(Target) : L"none", bHasVisualLineOfSightOnTarget ? L" (in sight)" : L"", ShotsFired, NativeShots, ContainersSearched, Jumps, DoorsOpened, Reloads, WeaponSwitches, Heals, Consumables.Num(), Swings, Materials[0], Materials[1], Materials[2], BlockedShots, GoalChanges, POIsVisited, Hunts, BotsIgnored);
+            EquippedWeapon.Get() ? static_cast<int32_t>(EquippedWeapon.Get()->AmmoCount) : 0, Target ? *NameOf(Target) : L"none", bHasVisualLineOfSightOnTarget ? L" (in sight)" : L"", ShotsFired, NativeShots, ContainersSearched, Jumps, DoorsOpened, Reloads, WeaponSwitches, Heals, Consumables.Num(), Swings, Materials[0], Materials[1], Materials[2], BlockedShots, GoalChanges, POIsVisited, Hunts, BotsIgnored, EvasiveCrouches, EvasiveJumps);
     }
 #endif
 }
@@ -6222,6 +6243,13 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
             Pawn->AddMovementInput(FVector(-Toward.Y * StrafeAmount, Toward.X * StrafeAmount, 0.0f), 0.8f, false);
         }
     }
+    // 12.60's BT_Phoebe_Gameplay runs the evasive maneuvers evaluator (Phoebe_EvasiveManauvers) as a service of Move To
+    // Range and of LookAtThreat: while the bot closes in on, or holds its range against, a threat in sight with a gun, it
+    // crouches or jumps now and then. Not on the way in from the storm (BT_Phoebe_Storm runs the escape variant).
+    if (bArmed && !bPickaxeEquipped && !bRunningIn && bCanFire && bHasVisualLineOfSightOnTarget)
+    {
+        EvasiveManeuvers(Now, Target, Distance);
+    }
 
     if (bFiring && Now >= FireUntil)
     {
@@ -6299,6 +6327,143 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
 #else
     return false;
 #endif
+}
+
+void FCoreAthenaBotController::EvasiveManeuvers(float Now, AFortPawn* Threat, float Distance)
+{
+#if WITH_SERVER_CODE
+    // 21.40's UFortAthenaAIBotEvaluator_EvasiveManeuvers, its crouch and jump overlays (Evaluate 0x1535a3720, OnEnter
+    // 0x1535be150, OnOverlayEvasiveManeuversExecutionStatusChanged 0x1535c4f10): an overlay is chosen
+    // (ComputeRandomEvasiveManeuverOverlayType); a crouch is held for GetRandomCrouchTime (CrouchTimeMin-Max) and ended by
+    // StopCrouch on the world's timer, a jump lasts until the pawn lands; once either is over, the next one waits
+    // GetRandomCrouchDelay / GetRandomJumpDelay. Core's bot runs it from RangeAttack each frame of the fight instead of a
+    // behaviour tree service, and ends the crouch here or in Tick. The evaluator's dodge (TryTriggerDodge, a sidestep
+    // across the line of fire) is left to Core's strafing in RangeAttack.
+    AFortPlayerPawnAthena* Pawn = GetPawn();
+    ACharacter* const Character = Pawn ? static_cast<ACharacter*>(reinterpret_cast<APawn*>(Pawn)) : nullptr;
+    UCharacterMovementComponent* const Movement = Character ? static_cast<UCharacterMovementComponent*>(Character->CharacterMovement) : nullptr;
+    if (!Character || !Movement)
+    {
+        return;
+    }
+    LastEvasiveManeuverTime = Now;
+    const FCoreAthenaBotEvasiveManeuversSkills& Skills = AIBotSkills.EvasiveManeuvers;
+    if (bEvasiveCrouching)
+    {
+        if (Now >= EvasiveCrouchEndTime)
+        {
+            StopCrouch(Now);
+        }
+        return;
+    }
+    if (bEvasiveJumping)
+    {
+        // The jump starts on the pawn's next movement update: it is over once the pawn is back on the ground.
+        if (Now - EvasiveJumpTime < 0.2f || Movement->MovementMode != MoveWalking)
+        {
+            return;
+        }
+        bEvasiveJumping = false;
+        NextEvasiveOverlayTime = Now + RollWithDeviation(Skills.JumpDelay, Skills.JumpRandomDeviationDelay);
+        return;
+    }
+    if (Now < NextEvasiveOverlayTime)
+    {
+        return;
+    }
+    switch (ComputeRandomEvasiveManeuverOverlayType(Threat, Distance))
+    {
+    case ECoreAthenaBotEvasiveManeuverType::Crouch:
+        if (Character->Crouch())
+        {
+            bEvasiveCrouching = true;
+            EvasiveCrouchEndTime = Now + RandomRange(Skills.CrouchTimeMin, FMath::Max(Skills.CrouchTimeMax, Skills.CrouchTimeMin));
+            ++EvasiveCrouches;
+            static int32_t LoggedCrouches = 0;
+            if (LoggedCrouches++ < 20)
+            {
+                UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s crouches for %.1f s fighting %s %.0f m away (evasive maneuvers)"), *BotName, EvasiveCrouchEndTime - Now, *NameOf(Threat), Distance / 100.0f);
+            }
+            return;
+        }
+        break;
+    case ECoreAthenaBotEvasiveManeuverType::Jump:
+    {
+        Character->Jump();
+        bEvasiveJumping = true;
+        EvasiveJumpTime = Now;
+        ++EvasiveJumps;
+        static int32_t LoggedJumps = 0;
+        if (LoggedJumps++ < 20)
+        {
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s jumps fighting %s %.0f m away (evasive maneuvers)"), *BotName, *NameOf(Threat), Distance / 100.0f);
+        }
+        return;
+    }
+    default:
+        break;
+    }
+    // Neither: Epic's evaluator moves no overlay's status then, so the next evaluation chooses again; Core waits a crouch's
+    // delay before it does (a service's interval, Core's best guess).
+    NextEvasiveOverlayTime = Now + RollWithDeviation(Skills.CrouchDelay, Skills.CrouchRandomDeviationDelay);
+#endif
+}
+
+ECoreAthenaBotEvasiveManeuverType FCoreAthenaBotController::ComputeRandomEvasiveManeuverOverlayType(AFortPawn* Threat, float Distance) const
+{
+    // 21.40 0x15359fea0: only with a threat whose sight cone holds the bot (FAISystem::CheckIsTargetInSightCone from the
+    // threat's location along its view: half angle 45 degrees (cos 0.7071), the cone's apex 400 back, from 50 cm out),
+    // then crouch (within CrouchMaxDistance), jump (ComputeCanJump: on the ground, within JumpMaxDistance) and nothing,
+    // drawn by CrouchOverlayWeight, JumpOverlayWeight and NoOverlayWeight. Epic also takes a threat whose perception state
+    // byte (FFortBotTargetInfo +0x78) is 1 or 2 without the cone; what that state is wasn't settled, so Core asks the cone
+    // of every threat. The threat's view is its actor's rotation here (a player pawn turns with its aim).
+    AFortPlayerPawnAthena* Pawn = GetPawn();
+    ACharacter* const Character = Pawn ? static_cast<ACharacter*>(reinterpret_cast<APawn*>(Pawn)) : nullptr;
+    UCharacterMovementComponent* const Movement = Character ? static_cast<UCharacterMovementComponent*>(Character->CharacterMovement) : nullptr;
+    if (!Movement || !Threat || Pawn->bIsDBNO)
+    {
+        return ECoreAthenaBotEvasiveManeuverType::None;
+    }
+    const FVector ConeDirection = reinterpret_cast<AActor*>(Threat)->GetActorRotation().Vector();
+    const FVector ConeApex = LocationOf(Threat) - ConeDirection * 400.0f;
+    const FVector ToBot = LocationOf(Pawn) - ConeApex;
+    const float DistanceSquared = ToBot.SizeSquared();
+    if (DistanceSquared < 2500.0f || DistanceSquared > 1e12f || ((ToBot * FMath::InvSqrt(DistanceSquared)) | ConeDirection) <= 0.70710677f)
+    {
+        return ECoreAthenaBotEvasiveManeuverType::None;
+    }
+    const FCoreAthenaBotEvasiveManeuversSkills& Skills = AIBotSkills.EvasiveManeuvers;
+    const float CrouchWeight = Distance < Skills.CrouchMaxDistance ? FMath::Max(Skills.CrouchOverlayWeight, 0.0f) : 0.0f;
+    const bool bCanJump = Movement->MovementMode == MoveWalking && Distance < Skills.JumpMaxDistance;
+    const float JumpWeight = bCanJump ? FMath::Max(Skills.JumpOverlayWeight, 0.0f) : 0.0f;
+    const float Total = CrouchWeight + JumpWeight + FMath::Max(Skills.NoOverlayWeight, 0.0f);
+    if (Total <= 0.0f)
+    {
+        return ECoreAthenaBotEvasiveManeuverType::None;
+    }
+    float Roll = FMath::FRand() * Total;
+    if (Roll < JumpWeight)
+    {
+        return ECoreAthenaBotEvasiveManeuverType::Jump;
+    }
+    Roll -= JumpWeight;
+    return Roll < CrouchWeight ? ECoreAthenaBotEvasiveManeuverType::Crouch : ECoreAthenaBotEvasiveManeuverType::None;
+}
+
+void FCoreAthenaBotController::StopCrouch(float Now)
+{
+    // 21.40's UFortAthenaAIBotEvaluator_EvasiveManeuvers::StopCrouch (its CrouchTimerHandle's): the pawn stands, and the
+    // next overlay waits GetRandomCrouchDelay.
+    if (!bEvasiveCrouching)
+    {
+        return;
+    }
+    bEvasiveCrouching = false;
+    NextEvasiveOverlayTime = Now + RollWithDeviation(AIBotSkills.EvasiveManeuvers.CrouchDelay, AIBotSkills.EvasiveManeuvers.CrouchRandomDeviationDelay);
+    if (AFortPlayerPawnAthena* Pawn = GetPawn(); Pawn && !Pawn->IsPendingKill())
+    {
+        static_cast<ACharacter*>(reinterpret_cast<APawn*>(Pawn))->UnCrouch();
+    }
 }
 
 bool FCoreAthenaBotController::IsTargetBoxedIn(AFortPawn* Target) const

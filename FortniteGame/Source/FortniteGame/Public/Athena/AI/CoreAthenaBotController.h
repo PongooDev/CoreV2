@@ -157,6 +157,28 @@ struct FCoreAthenaBotAimingSkills
     int32_t TrackingOffsetModifiers[3][10] = {};
 };
 
+// 21.40's FDigestedEvasiveManeuverSkillSettings: the evasive maneuvers skill set's overlay terms (AI_skill_phoebe_bot_
+// evasiveManeuvers, FScalableFloats on Phoebe_SkillSets' Phoebe.Skill.EvasiveManeuvers rows), read once per bot in
+// InitializeSkills. The defaults are 12.60's rows at skill 1333 (level 5).
+struct FCoreAthenaBotEvasiveManeuversSkills
+{
+    // The weights of crouching, jumping and doing neither when an overlay is chosen (ComputeRandomEvasiveManeuverOverlayType).
+    float CrouchOverlayWeight = 0.13f;
+    float JumpOverlayWeight = 0.06f;
+    float NoOverlayWeight = 0.0f;
+    // The wait after a crouch or a jump before the next overlay (GetRandomCrouchDelay / GetRandomJumpDelay: delay +- deviation).
+    float JumpDelay = 0.2f;
+    float JumpRandomDeviationDelay = 0.1f;
+    float CrouchDelay = 0.2f;
+    float CrouchRandomDeviationDelay = 0.1f;
+    // How long a crouch is held (GetRandomCrouchTime: between the two).
+    float CrouchTimeMin = 0.5f;
+    float CrouchTimeMax = 4.0f;
+    // The farthest the threat may be for a crouch or a jump.
+    float CrouchMaxDistance = 15000.0f;
+    float JumpMaxDistance = 2220.0f;
+};
+
 // 11.40's FDigestedRangedWeaponSkill: one weapon category's FRangedWeaponSkill of AI_skill_phoebe_bot_rangeAttack
 // (FScalableFloats on Phoebe_SkillSets' Phoebe.Skill.RangeAttack rows), at the bot's skill. The defaults are the Default
 // category's rows at skill 1333 (level 5).
@@ -200,6 +222,7 @@ struct FCoreAIBotSkills
     // 11.40's UFortAthenaAIBotRangeAttackDigestedSkillSet::RangedWeaponCategorySkills, by ECoreAthenaBotRangedWeaponCategory.
     FCoreAthenaBotRangedWeaponSkill RangedWeaponSkills[static_cast<int32_t>(ECoreAthenaBotRangedWeaponCategory::Count)];
     FCoreAthenaBotBuildingSkills Building;
+    FCoreAthenaBotEvasiveManeuversSkills EvasiveManeuvers;
     // AI_skill_phoebe_bot_healing (UFortAthenaAIBotHealingSkillSet): each HealthItems / ShieldItems entry's
     // UseItemResourceThreshold, under which the items its ItemTags list are used (FCoreAthenaBotConsumable's
     // HealthItemsEntries / ShieldItemsEntries say which entries list an item). Entry 0 is the lowest, under which every
@@ -274,6 +297,15 @@ enum class ECoreAlertLevel : uint8_t
     Suspicious,
     Alerted,
     Threatened,
+};
+
+// 21.40's EEvasiveManeuverType as ComputeRandomEvasiveManeuverOverlayType returns it (0 crouch, 1 jump, 4 none; the
+// jetpack strafe and the dodge, Epic's other values, aren't overlays Core's bots choose).
+enum class ECoreAthenaBotEvasiveManeuverType : uint8_t
+{
+    Crouch,
+    Jump,
+    None,
 };
 
 // Where a bot is in the match (Core's: 8.30's bots only ever spawned on the ground).
@@ -657,6 +689,12 @@ private:
     void ClearNextDestination();
     // 8.30's _RangeAttack and _ManageWeapon, 21.40's _MeleeAttack.
     bool RangeAttack(float Now);
+    // 21.40's UFortAthenaAIBotEvaluator_EvasiveManeuvers' overlays, run by RangeAttack while the bot fights a threat in
+    // sight with a gun: a crouch held a while or a jump, chosen by ComputeRandomEvasiveManeuverOverlayType, then a short
+    // wait (OnOverlayEvasiveManeuversExecutionStatusChanged) before the next. StopCrouch ends a crouch.
+    void EvasiveManeuvers(float Now, AFortPawn* Threat, float Distance);
+    ECoreAthenaBotEvasiveManeuverType ComputeRandomEvasiveManeuverOverlayType(AFortPawn* Threat, float Distance) const;
+    void StopCrouch(float Now);
     void ManageWeapon(float Now);
     // 21.40's _Loot (GatherNearestLoot): the nearest weapon or ammo on the floor, and taking it.
     bool Loot(float Now, float MaxDistance);
@@ -987,6 +1025,17 @@ private:
     int32_t Emotes = 0;
     float StrafeSign = 1.0f;
     float NextStrafeChange = 0.0f;
+    // EvasiveManeuvers: a crouch held until EvasiveCrouchEndTime, a jump not yet landed (made at EvasiveJumpTime), the
+    // earliest next overlay (Epic's evaluator keeps it at +0x8C), and the last frame the evaluator ran (a crouch outlasting
+    // the fight is ended by Tick).
+    bool bEvasiveCrouching = false;
+    float EvasiveCrouchEndTime = 0.0f;
+    bool bEvasiveJumping = false;
+    float EvasiveJumpTime = 0.0f;
+    float NextEvasiveOverlayTime = 0.0f;
+    float LastEvasiveManeuverTime = -100.0f;
+    int32_t EvasiveCrouches = 0;
+    int32_t EvasiveJumps = 0;
     // Harvesting: the building being hit, and the materials carried (wood, stone, metal).
     TWeakObjectPtr<ABuildingSMActor> HarvestTarget;
     float HarvestTargetTime = 0.0f;

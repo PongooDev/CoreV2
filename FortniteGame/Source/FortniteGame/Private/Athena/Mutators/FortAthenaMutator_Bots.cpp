@@ -22,6 +22,7 @@
 #include "Math/UnrealMathUtility.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
+#include "TimerManager.h"
 #include "UObject/AssetPtr.h"
 #include "UObject/Class.h"
 #include "UObject/ScriptInterface.h"
@@ -526,6 +527,31 @@ void AFortAthenaMutator_Bots::OnAllBotsSpawnedHK(AFortAthenaMutator_Bots* This)
         GameMode->UnpauseWarmup();
         CheckForBotBrainActivation(GameMode);
     }
+#endif
+}
+
+void AFortAthenaMutator_Bots::OnBotSpawnedBySpawnAI()
+{
+#if WITH_SERVER_CODE
+    // OnAllBotsSpawned compares the bots wanted with the manager's own (registered in the controller's BeginPlay) itself.
+    const auto AllBotsSpawned = [](const AFortAthenaMutator_Bots* Mutator)
+    {
+        return *(reinterpret_cast<const uint8_t*>(Mutator) + Natives::AFortAthenaMutator_Bots_AllBotsSpawnedOffset) != 0;
+    };
+    UWorld* const World = OnAllBotsSpawnedOG && Natives::AFortAthenaMutator_Bots_AllBotsSpawnedOffset > 0 && !AllBotsSpawned(this) ? GetWorld() : nullptr;
+    if (!World)
+    {
+        return;
+    }
+    const TWeakObjectPtr<AFortAthenaMutator_Bots> WeakThis(this);
+    World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakThis, AllBotsSpawned]()
+    {
+        AFortAthenaMutator_Bots* const Mutator = WeakThis.Get();
+        if (Mutator && !AllBotsSpawned(Mutator))
+        {
+            OnAllBotsSpawnedHK(Mutator);
+        }
+    }));
 #endif
 }
 

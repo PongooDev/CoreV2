@@ -1893,3 +1893,20 @@ void UFortServerBotManagerAthena::HookEvaluatorCall(const wchar_t* Name, uint8_t
 {
     Hooks::RedirectCall(Name, Call, reinterpret_cast<void*>(&GetServerBotManager));
 }
+
+UFortServerBotManagerAthena* UFortServerBotManagerAthena::GetServerBotManagerForAffiliation(const UObject* WorldContextObject)
+{
+    UFortServerBotManagerAthena* const Manager = GetServerBotManager(WorldContextObject);
+#if WITH_SERVER_CODE
+    if (AFortAthenaMutator_Bots* const BotMutator = Manager && IsAvailable() ? static_cast<AFortAthenaMutator_Bots*>(Manager->CachedBotMutator) : nullptr)
+    {
+        BotMutator->OnBotSpawnedBySpawnAI();
+    }
+#endif
+    return Manager;
+}
+
+void UFortServerBotManagerAthena::HookAffiliationCall(const wchar_t* Name, uint8_t* Call)
+{
+    Hooks::RedirectCall(Name, Call, reinterpret_cast<void*>(&GetServerBotManagerForAffiliation));
+}

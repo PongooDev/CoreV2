@@ -323,6 +323,10 @@ public:
     // soon as a henchman (BP_FrenchYedocPlayerController_C) ran the evaluator.
     // Redirects an evaluator's call to GetServerBotManager.
     static void HookEvaluatorCall(const wchar_t* Name, uint8_t* Call);
+    // The same getter as 13.00's UFortAthenaAISpawnerDataComponent_AIBotAffiliation::OnSpawned asks it, once for each bot
+    // SpawnAI makes: the manager, whose bots mutator hears of the bot (AFortAthenaMutator_Bots::OnBotSpawnedBySpawnAI).
+    static UFortServerBotManagerAthena* GetServerBotManagerForAffiliation(const UObject* WorldContextObject);
+    static void HookAffiliationCall(const wchar_t* Name, uint8_t* Call);
     // The world's actor spawns, for the manager PopulateLootOctree / StartSupplyDropStatusUpdates bound them to.
     static void OnLootActorSpawned(AActor* Actor);
     // Core's native on the manager's class, bound to each pickup's AActor::OnDestroyed as it joins the octree.

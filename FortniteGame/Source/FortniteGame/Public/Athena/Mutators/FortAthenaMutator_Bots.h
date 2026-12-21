@@ -88,6 +88,13 @@ public:
     // UnpauseWarmupFailSafe, the FTimerManager callback the spawning update arms in the warmup
     // (Phoebe.UnpauseWarmupFailSafeTime, 60 s). Both restored: the build's body, then the game mode's warmup goes on.
     static void HookWarmupUnpause();
+    // 13.00 (CL-13649278): the spawning policy's own spawn (0x1F26AB0) calls OnAllBotsSpawned's slot after each actor, but
+    // this class's spawn override (slot 0x1A2, 0x1EB5FB0) spawns a FortAthenaAISpawnerData's bots with
+    // UFortServerBotManagerAthena::SpawnAI and returns without it, so only the fail safe ended the warmup's wait and the
+    // bots stood still for its 60 s. Epic's server most likely makes the same call after SpawnAI there; the override is
+    // intact, so Core makes it for each such bot from the stripped getter its affiliation component asks
+    // (UFortServerBotManagerAthena::GetServerBotManagerForAffiliation), the tick after, once SpawnAI is through.
+    void OnBotSpawnedBySpawnAI();
 
 private:
     static inline TWeakObjectPtr<AFortAthenaMutator_Bots> ForcedMutator;

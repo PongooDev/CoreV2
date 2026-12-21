@@ -1881,7 +1881,7 @@ void AFortAthenaAIBotController::HookCallSites()
     // 13.00's SpawnAI (CL-13649278 0x1E55B20) runs each spawner data component's OnSpawned (0x1C95A30), and the team step
     // (UAthenaAIServicePlayerBots::AssignTeamAndSquad in 21.40; 0x1E302B0: PlaceBotOnTeam, then AddToAliveBots) is run by
     // the affiliation component's, which first asks the stripped getter for the manager: with none it logged "Fail to set
-    // Affiliation" and the playlist's Phoebe bots had no team, no squad and no place in AliveBots, so PlayersLeft was 1
+    // Affiliation" and the playlist's Phoebe bots had no team, no squad and no place in AliveBots, so PlayerBotsLeft was 0
     // and the first bot out ended the match. 12.61 and older have no such component (their ConfigureBot runs the step).
     UClass* const AffiliationClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAISpawnerDataComponent_AIBotAffiliation");
     UObject* const AffiliationDefault = AffiliationClass ? AffiliationClass->GetDefaultObject(false) : nullptr;
@@ -1890,7 +1890,7 @@ void AFortAthenaAIBotController::HookCallSites()
     if (uint8_t* const Call = AffiliationDefault ? Finder::SpawnerComponentServerBotManagerCall(L"UFortAthenaAISpawnerDataComponent_AIBotAffiliation::OnSpawned",
             *reinterpret_cast<void***>(AffiliationDefault), AffiliationSuperDefault ? *reinterpret_cast<void***>(AffiliationSuperDefault) : nullptr, 0x50) : nullptr)
     {
-        UFortServerBotManagerAthena::HookEvaluatorCall(L"UFortAthenaAISpawnerDataComponent_AIBotAffiliation::OnSpawned GetServerBotManager", Call);
+        UFortServerBotManagerAthena::HookAffiliationCall(L"UFortAthenaAISpawnerDataComponent_AIBotAffiliation::OnSpawned GetServerBotManager", Call);
     }
     if (!Member_CachedBotManager.IsAvailable() || !Member_BotPlayerName.IsAvailable())
     {

@@ -2394,6 +2394,10 @@ void FCoreAthenaBotController::InitializeSkills(int32_t Level)
     AIBotSkills.LootPickupInteractionTime = PhoebeSkillSetValue(L"Phoebe.Skill.LootSelection.LootPickupInteractionTime", AIBotSkills.SkillLevel, { 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f });
     AIBotSkills.LootPickupInteractionTimeDeviation =
         PhoebeSkillSetValue(L"Phoebe.Skill.LootSelection.LootPickupInteractionTimeDeviation", AIBotSkills.SkillLevel, { 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f });
+    // AI_skill_phoebe_bot_movement's storm pace estimates (ShouldHeadForSafeZone); fallback keys are 12.60's rows, flat.
+    AIBotSkills.TraversalSpeedEstimation = PhoebeSkillSetValue(L"Phoebe.Skill.Movement.TraversalSpeedEstimation", AIBotSkills.SkillLevel, { 300.0f, 300.0f, 300.0f, 300.0f, 300.0f, 300.0f, 300.0f, 300.0f, 300.0f });
+    AIBotSkills.TraversalSpeedEstimationWithThreat =
+        PhoebeSkillSetValue(L"Phoebe.Skill.Movement.TraversalSpeedEstimationWithThreat", AIBotSkills.SkillLevel, { 200.0f, 200.0f, 200.0f, 200.0f, 200.0f, 200.0f, 200.0f, 200.0f, 200.0f });
 
     // Epic's InitializeSkills (10.10 0xffff8008b2f52580, IDB base 0xffff8008b1f40000) caches each digested skill set the
     // bot's BotSkillSets give it, or that digested class's default object when they give none. Core's bot on Epic's
@@ -7154,16 +7158,19 @@ bool FCoreAthenaBotController::ShouldHeadForSafeZone(float Now) const
     }
     // The storm's edge closes in from where it is to the next circle by SafeZoneFinishShrinkTime (it waits, then
     // shrinks at a steady pace): a bot inside the circle now that heads straight in, getting there by then, stays ahead
-    // of it all the way. So it sets off once the time left is what the run takes: at a pace below a sprint's (paths
-    // aren't straight: 3-3.5 m/s over whole runs to the circle in CoreV2 #968's 5.40 log, sprinting at 4.1 with stops at
-    // walls; at 4 m/s, 50v50's 600 s shrink, its edge at 3.8 m/s, caught them from behind) 🟡, with 15 s to spare 🟡.
+    // of it all the way. So it sets off once the time left is what the run takes, with 15 s to spare 🟡. The pace is
+    // Phoebe's estimate (21.40 AFortAthenaAIBotController::PrepareSafeLocationBatchCheck 0x1533d4670, which
+    // UFortAthenaAIBotEvaluator_Storm::ShouldEscapeStorm reaches through IsOkToReachLocation): the movement skill set's
+    // TraversalSpeedEstimation while the bot is unaware, TraversalSpeedEstimationWithThreat at any higher alert level
+    // (12.60 rows 300 and 200 cm/s at every skill; 300 without the skill set). A bot in a fight runs slower and stops on
+    // the way, so it sets off sooner. 300 matched the whole runs to the circle in CoreV2 #968's 5.40 log (3-3.5 m/s).
     // A circle that finished closing has its next one set at the next phase.
     const float Finish = Manager->GetSafeZoneFinishShrinkTime();
     if (Finish <= Now || Finish - Now > 1800.0f)
     {
         return false;
     }
-    constexpr float RunSpeed = 300.0f;
+    const float RunSpeed = FMath::Max(CurrentAlertLevel != ECoreAlertLevel::Unaware ? AIBotSkills.TraversalSpeedEstimationWithThreat : AIBotSkills.TraversalSpeedEstimation, 50.0f);
     constexpr float Spare = 15.0f;
     return Now + Remaining / RunSpeed + Spare >= Finish;
 }

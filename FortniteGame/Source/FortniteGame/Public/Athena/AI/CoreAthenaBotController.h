@@ -213,6 +213,10 @@ struct FCoreAIBotSkills
     // interaction before the item is its own (Phoebe.Skill.LootSelection rows; 12.60's 0.3 +- 0.1 s at every skill).
     float LootPickupInteractionTime = 0.3f;
     float LootPickupInteractionTimeDeviation = 0.1f;
+    // AI_skill_phoebe_bot_movement's TraversalSpeedEstimation and TraversalSpeedEstimationWithThreat: the pace (cm/s) the
+    // storm check expects of a bot that is unaware, and of one at any higher alert level (12.60: 300 and 200).
+    float TraversalSpeedEstimation = 300.0f;
+    float TraversalSpeedEstimationWithThreat = 200.0f;
 };
 
 // 21.40's EOrientedConstructionBuildingType (its values aren't in the PDB; Epic's has walls along X and Y, floors and

@@ -16,6 +16,7 @@ class UGameplayStatics : public UObject
     DefineUFunction(FlushLevelStreaming)
     DefineUFunction(GetAllActorsOfClass)
     DefineUFunction(GetPlayerController)
+    DefineUFunction(SetGlobalTimeDilation)
 
 public:
     static AActor* BeginDeferredActorSpawnFromClass(const UObject* WorldContextObject, UClass* ActorClass, const FTransform& SpawnTransform, ESpawnActorCollisionHandlingMethod CollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::Undefined, AActor* Owner = nullptr);
@@ -26,4 +27,8 @@ public:
     static TArray<AActor*> GetAllActorsOfClass(const UObject* WorldContextObject, UClass* ActorClass);
     // The world's PlayerIndex-th player controller (its PlayerControllerList order); null when the build has no GetPlayerController.
     static APlayerController* GetPlayerController(const UObject* WorldContextObject, int32_t PlayerIndex);
+    // The world's time dilation (AWorldSettings::TimeDilation, replicated to clients when the server sets it;
+    // a client's own call slows only its own world, as the native victory timeline's does). False when the
+    // build has no SetGlobalTimeDilation.
+    static bool SetGlobalTimeDilation(const UObject* WorldContextObject, float TimeDilation);
 };

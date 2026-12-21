@@ -319,6 +319,19 @@ public:
     // Client (#149): every frame, while the server has bInfiniteAmmo on for this player, the equipped weapon's magazine as
     // this client counts it stays full, so its own shots never empty it and start a reload. Nothing is hooked.
     static void StartInfiniteMagazineView();
+    // Client: binds this client's Creative minigames (AFortMinigame::BindClientWorld, once per world as the
+    // local controller arrives there, and each minigame as it spawns) so the moment a round's or game's
+    // winner is determined plays Athena_GameState_C's CurveFloat_0 slow motion for every participant, in a
+    // hub game as in a direct island match. The minigames' own delegates are the only triggers and a tick
+    // runs only while a sequence is pending or playing; nothing polls while idle.
+    static void StartRoundEndSlowMoView();
+    // Client, from AFortMinigame's round/game end handlers as a winner is determined (or, as the
+    // fallback, as the Post state replicates): schedules the slow motion for when it is due (a game's
+    // early signal waits a moment, a round's end and the Post state play at once), so a direct island
+    // match whose native winner notice is ending the match (GamePhase EndGame by then) is left to that
+    // notice instead of getting a second slow motion on top of it. Only for a participant of the game;
+    // spectators and hub bystanders get nothing.
+    static void OnMinigameRoundOrGameEnded(class AFortMinigame* Minigame, bool bGameEnd, const wchar_t* Signal, float DelaySeconds);
 
     // Core's own command, "cheat skin <HID or CID | reset>" ("cheat hero" too; #134, #136): the player wears that hero's
     // look (a Save the World HID_*, a Battle Royale HID_*_Athena_*, or a CID_* outfit's hero), replicated to everyone.

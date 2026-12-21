@@ -69,6 +69,10 @@ void APlayerController::EnsureLocalCheatManager(UGameInstance* GameInstance)
         return;
     }
     Checked = PlayerController;
+    if (OnLocalControllerChanged)
+    {
+        OnLocalControllerChanged(PlayerController);
+    }
     if (!PlayerController->CheatManager)
     {
         PlayerController->AddCheats(true);

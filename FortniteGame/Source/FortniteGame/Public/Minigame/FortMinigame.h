@@ -44,6 +44,7 @@ class EFortMinigameState
     // 11.00 (CL-9603448): a round's end with more rounds to play; the game's end is PostGameEnd or PostGameAbandon.
     DefineUEnumValue(PostRoundEnd)
     static bool HasTransitioning() { return StaticEnumInfo().FindValue(L"Transitioning") != Reflection::InvalidEnumValue; }
+    static bool HasPostRoundEnd() { return StaticEnumInfo().FindValue(L"PostRoundEnd") != Reflection::InvalidEnumValue; }
 };
 
 // My Island's "Join in Progress" (10.20+: Spectate, JoinImmediately "Spawn", JoinOnNextRound "Spawn On Next Round").
@@ -304,6 +305,21 @@ public:
     // Core's native for StateChangedDelegate on 8.20: Setup resets the players' inventories, Transitioning sends them to
     // their start (TransitionPlayersToMinigameStart), PostGameReset runs PostGameResetPlayers.
     void HandleStateChangedForTransition(uint8_t NewState);
+    // Core's natives for the round/game end slow motion, on the client: StateChangedDelegate (a round's end,
+    // PostRoundEnd from 11.00, and the game's end, PostGameEnd), and the early end signals
+    // MinigameHideHUDDelegate and MinigameEndGameDelegate where the build broadcasts them here. They play
+    // Athena_GameState_C's CurveFloat_0 slow motion on this client
+    // (UFortCheatManager::OnMinigameRoundOrGameEnded), the sequence a direct island match's winner notice
+    // plays at its end and a hub game's end otherwise lacks: in a hub the island is a plot inside the hub's
+    // match, which goes on, so no winner is announced for the match and neither the notice nor its timeline
+    // ever comes. CurrentState replicates, so OnRep_CurrentState broadcasts each new state here as
+    // SetMinigameState does on the server. A cycle is armed once, by the transition into InProgress (or by
+    // first being bound mid-game), and consumed by the first end signal, so a final round that reports both
+    // ends, a repeated end state, and a game bound after it ended play it once or not at all.
+    // PostGameAbandon plays nothing, and the hub's own game is left alone.
+    void HandleStateChangedForRoundEndSlowMo(uint8_t NewState);
+    void HandleHideHUDForRoundEndSlowMo(bool bHideHUD);
+    void HandleEndGameForRoundEndSlowMo(uint8_t NextState);
     // JoinInProgressType's offset (and 12.10+'s team), for ApplyJoinInProgressSetting in FortMinigame.cpp.
     static void ResolveJoinInProgressType();
     DefineUProperty(bool, bAllowJoinInProgress)
@@ -366,6 +382,9 @@ public:
     DefineUStructArrayProperty(FMinigamePlayerBucket, PlayerBuckets)
     void AssignPlayersToBuckets();
     DECLARE_FUNCTION(execHandleStateChangedForTransition);
+    DECLARE_FUNCTION(execHandleStateChangedForRoundEndSlowMo);
+    DECLARE_FUNCTION(execHandleHideHUDForRoundEndSlowMo);
+    DECLARE_FUNCTION(execHandleEndGameForRoundEndSlowMo);
 
     // 11.00+ Creative classes (the Class Designer's settings and items, taken at a Class Selector). What reads a player's
     // class is intact; what changes it is stripped (12.41 too), so these bodies are Core's best guess. 11.01 CL-9728272:
@@ -467,6 +486,20 @@ public:
     // From 7.10, where ClearPlayerInventories was restored: the minigames of the world (each island volume's
     // UFortMinigameVolumeComponent spawns its own) call it from their MinigameStartedDelegate and MinigameEndedDelegate.
     static void BindWorld(UWorld* World);
+    // Client: adds the round/game end slow motion's natives to the class (the delegates' signatures), so
+    // BindClientWorld can bind them to each minigame. True once the StateChangedDelegate handler is in;
+    // false where the build has no StateChangedDelegate, no PostGameEnd, no CurrentState or no
+    // GetParticipatingPlayers to tell a participant from a bystander. PostRoundEnd (11.00+) and the early
+    // signals are optional: older builds get the game's end only, at its Post state.
+    static bool HookClientNatives();
+    // Client: the world's minigames (each island volume's UFortMinigameVolumeComponent spawns its own, in a
+    // hub as on a direct island, and it replicates to this client) hear their own delegates for the
+    // round/game end slow motion: the ones already up, and the ones spawned meanwhile
+    // (UWorld::OnActorSpawned). Called once per world, when the local player controller arrives there;
+    // only where the spawn broadcast cannot be found does a 1s timer scan bind them as they arrive (see
+    // BindClientWorld). A minigame already in progress is armed, so one bound mid-game still catches its
+    // end. False until HookClientNatives has the handler in.
+    static bool BindClientWorld(UWorld* World);
 
 private:
     static void HookClassSlotNatives();

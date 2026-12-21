@@ -23132,6 +23132,40 @@ bool Finder::ResolvePakPlatformFileMount()
             SignedOffset = static_cast<int8_t>(Byte(Instruction + (bSib ? 5 : 4)));
             return true;
         });
+        // 13.00 (CL-13649278, UE 4.26) opens Mount (0x44A1710) with a stack cookie and more saved registers, so its
+        // movzx r9d, byte ptr [r13+30h] (0x44A17DA) is the 50th instruction, past the trace above. Only when that finds
+        // nothing, a longer trace takes the movzx that FPakFile's construction follows with mov rdx, [same base+8]
+        // (LowerLevel, 0x44A17E2), the same call as 8.40's.
+        if (bMountLogsFailure && SignedOffset <= 0)
+        {
+            Finder::TraceFind(Mount, 96, [&](uintptr_t Instruction)
+            {
+                const uint8_t Rex = Byte(Instruction);
+                const uint8_t ModRM = Byte(Instruction + 3);
+                if ((Rex != 0x44 && Rex != 0x45) || Byte(Instruction + 1) != 0x0F || Byte(Instruction + 2) != 0xB6 || (ModRM & 0xF8) != 0x48)
+                {
+                    return false;
+                }
+                const bool bSib = (ModRM & 7) == 4;
+                const uint8_t Base = static_cast<uint8_t>((bSib ? Byte(Instruction + 4) : ModRM) & 7);
+                if (bSib && (Byte(Instruction + 4) & 0xF8) != 0x20)
+                {
+                    return false;  // [base+index*scale+disp8]: not a member read
+                }
+                const uint8_t LoadRex = Rex == 0x45 ? 0x49 : 0x48;
+                const bool bLoadsLowerLevel = Finder::TraceFind(Instruction + (bSib ? 6 : 5), 4, [&](uintptr_t Next)
+                {
+                    return Byte(Next) == LoadRex && Byte(Next + 1) == 0x8B && Byte(Next + 2) == (0x50 | Base)
+                        && (Base == 4 ? Byte(Next + 3) == 0x24 && Byte(Next + 4) == 0x08 : Byte(Next + 3) == 0x08);
+                }) != 0;
+                if (!bLoadsLowerLevel)
+                {
+                    return false;
+                }
+                SignedOffset = static_cast<int8_t>(Byte(Instruction + (bSib ? 5 : 4)));
+                return true;
+            });
+        }
 
         if (!Get || !FindPlatformFile || Disagreeing > Most || !bMountLogsFailure || SignedOffset <= 0)
         {

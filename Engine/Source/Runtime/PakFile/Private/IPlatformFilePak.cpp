@@ -10,6 +10,7 @@
 #include "Natives.h"
 #include "Packed.h"
 
+#include <atomic>
 #include <cwchar>
 
 // Only MountServerAssets, which the server runs after PreInit. The signing takeover and its thunks run in CoreRedirect
@@ -418,16 +419,47 @@ static void CombineConfigPakIntoLoadedConfig(FPakPlatformFile* This)
     }
 }
 
-static void InitializeNewAsyncIOThunk(FPakPlatformFile* This)
+static std::atomic<bool> bInitializeNewAsyncIOTakenOver = false;
+static std::atomic<FPakPlatformFile*> TurnedOffPakPlatformFile = nullptr;  // set by the OpenRead takeover
+
+static void RestoreInitializeNewAsyncIO()
 {
-    OriginalInitializeNewAsyncIO(This);
-    ClearPakPrecacherSigningKey();
-    CombineConfigPakIntoLoadedConfig(This);
     if (Natives::FPakPlatformFile_VTable && OriginalInitializeNewAsyncIO)
     {
         Hooks::SwapVTable(L"FPakPlatformFile::InitializeNewAsyncIO (restore)", Natives::FPakPlatformFile_VTable,
             InitializeNewAsyncIOSlot, reinterpret_cast<void*>(OriginalInitializeNewAsyncIO), nullptr);
     }
+}
+
+static void InitializeNewAsyncIOThunk(FPakPlatformFile* This)
+{
+    bInitializeNewAsyncIOTakenOver = true;
+    OriginalInitializeNewAsyncIO(This);
+    ClearPakPrecacherSigningKey();
+    CombineConfigPakIntoLoadedConfig(This);
+    RestoreInitializeNewAsyncIO();
+}
+
+// 13.00 (CL-13649278): CoreRedirect's finders run beside the engine after the stub hands over, and its test boots
+// (2026-12-21) showed the engine calling InitializeNewAsyncIO before the swap went in, with the OpenRead takeover
+// before or after the precacher finder. That thunk then never runs, so once signing is off and the precacher exists,
+// its work is done here: the precacher's signature checks off, the config pak combined into the config already built,
+// and the slot put back. Called from the OpenRead takeover and at the end of TakeOverPakSigning, whichever comes last;
+// 8.40-12.61 have neither happened by then and keep the thunk.
+static void CatchUpMissedInitializeNewAsyncIO()
+{
+    uint8_t* const* const Precacher = Natives::FPakPrecacher_PakPrecacherSingleton;
+    FPakPlatformFile* const This = TurnedOffPakPlatformFile;
+    if (!This || !Precacher || !*Precacher || bInitializeNewAsyncIOTakenOver.exchange(true))
+    {
+        return;
+    }
+    ClearPakPrecacherSigningKey();
+    if (Natives::GConfig && *Natives::GConfig)
+    {
+        CombineConfigPakIntoLoadedConfig(This);
+    }
+    RestoreInitializeNewAsyncIO();
 }
 
 // Whether the launcher's config pak (Core-Launcher ConfigPak: FortniteGame/Config/NoRedist/DefaultGame.ini, mount point
@@ -471,6 +503,9 @@ static void* OpenReadThunk(FPakPlatformFile* This, const wchar_t* Filename, bool
             LogConfigStateAtTakeover();
         }
 
+        TurnedOffPakPlatformFile = This;
+        CatchUpMissedInitializeNewAsyncIO();
+
         // Put the engine's own pointer back so the vtable is pristine for the packer's later code check and every
         // further OpenRead runs the engine's method directly.
         if (Natives::FPakPlatformFile_VTable && OriginalOpenRead)
@@ -511,6 +546,18 @@ void FPakPlatformFile::TurnOffSigningAndRemount(FPakPlatformFile* This)
     TArray<FString> DiskPaks;
     FindPaksRecursively(ProjectPaksDir(), DiskPaks);
 
+    // 13.00 (CL-13649278) reaches its first OpenRead with only Initialize's *pakChunkEarly-*.pak mounted: the game's paks
+    // are mounted later by FortInstallBundleManager ("Mounting Paks for Request Startup"/"FortniteBR"), every pak in
+    // Content/Paks, and unsigned now that bSigned is off. Mounting them here as well put each one in PakFiles twice (and
+    // the encrypted ones in PendingEncryptedPakFiles twice), so then only Core-Launcher's own paks are mounted now, the
+    // config pak among them, which the config hierarchy has to find before GConfig is built. 12.61 and older have their
+    // paks mounted by this point and keep remounting every rejected one.
+    bool bStartupPaksMounted = false;
+    for (const FString& Name : Mounted)
+    {
+        bStartupPaksMounted |= !Name.StartsWith(L"pakchunkearly-", ESearchCase::CaseSensitive);
+    }
+
     int32_t Remounted = 0;
     for (const FString& PakPath : DiskPaks)
     {
@@ -518,6 +565,10 @@ void FPakPlatformFile::TurnOffSigningAndRemount(FPakPlatformFile* This)
         if (ContainsName(Mounted, BaseName) || ContainsName(Pending, BaseName))
         {
             continue;
+        }
+        if (!bStartupPaksMounted && !BaseName.StartsWith(L"pakchunkcore", ESearchCase::CaseSensitive))
+        {
+            continue;  // Core-Launcher installs its paks as pakchunkCore*-WindowsClient_P.pak (ServerAssetsPakName, the config pak)
         }
         if (This->Mount(*PakPath, ProjectContentPakOrder))  // Mount adds the _P.pak bonus the engine would have given it
         {
@@ -532,6 +583,10 @@ void FPakPlatformFile::TurnOffSigningAndRemount(FPakPlatformFile* This)
     }
     Log::Info(L"Pak signing: turned off on the pak platform file; {} mounted, {} pending a key, remounted {} rejected pak(s)",
         Mounted.Num() - Remounted, Pending.Num(), Remounted);
+    if (!bStartupPaksMounted)
+    {
+        Log::Info(L"Pak signing: only the early paks were mounted yet, so the game's own paks are left to the engine's later (now unsigned) mounts");
+    }
 }
 
 bool FPakPlatformFile::TakeOverPakSigning()
@@ -586,6 +641,7 @@ bool FPakPlatformFile::TakeOverPakSigning()
     {
         Hooks::SwapVTable(L"FPakPlatformFile::InitializeNewAsyncIO", Natives::FPakPlatformFile_VTable, InitializeNewAsyncIOSlot,
             reinterpret_cast<void*>(&InitializeNewAsyncIOThunk), reinterpret_cast<void**>(&OriginalInitializeNewAsyncIO));
+        CatchUpMissedInitializeNewAsyncIO();
     }
     return true;
 }

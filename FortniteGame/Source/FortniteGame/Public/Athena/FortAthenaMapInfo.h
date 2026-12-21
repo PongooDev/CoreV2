@@ -149,7 +149,14 @@ public:
     // the loot tier of the three items it sells (from 3.5; the server step is stripped, Core supplies it). Epic's name and
     // signature (21.40 0x148F47430, a 3-byte stub in the client): AFortGameModeAthena::UpdateLootForBuildingContainers
     // calls it once the playlist's tables are applied. Each machine's own part is the virtual
-    // ABuildingItemCollectorActor::AthenaPostApplyPlaylistDataTables (21.40 0x1495640E0, also a stub).
+    // ABuildingItemCollectorActor::AthenaPostApplyPlaylistDataTables (21.40 0x1495640E0, also a stub), which the
+    // collector's BeginPlay also calls when the Athena game state's tables flag is set (21.40 +0x11C0), just before
+    // FinishItemSelectionSetup (slot 0xB88, two before FinishItemSelectionSetup's 0xB98; 12.61 0xA70, 12.00 0xA58, both
+    // nullsub). Core keeps the roll here and the late machines' in SetUpLateVendingMachine, without swapping that slot:
+    // it can't be found before 11.x (7.40's BeginPlay, 0xFFFF8009E1241A40, has no game state check or call; 10.40's,
+    // 0xFFFF800893D53E80, casts the game state and the call is compiled out), and BeginPlay's gate is the game state's
+    // flag (not written by 12.61's surviving ApplyPlaylistDataTables, 0xFFFF80099A953D60), not the match's playlist the
+    // machines wait for (#291).
     void UpdateVendingMachines() const;
     // A vending machine that begins play after the world's machines were set up (a Playground playset's, streamed in with
     // its level): its rarity rolled from the same weights (never none: it stays) and what it sells. Nothing before then.

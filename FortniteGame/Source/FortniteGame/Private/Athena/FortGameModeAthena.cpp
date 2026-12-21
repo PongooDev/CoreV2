@@ -695,7 +695,8 @@ void AFortGameModeAthena::ApplyContainerSpawnPercents()
     // read them is server-only and no client build has it (Core-Docs Athena-Gameplay-1.7.2.md §2.4), so every placed chest
     // spawned: on Epic's servers 50 to 70% of them did (#205). Still none in 12.00, 12.61 or 21.40 (the percents' names
     // are only reflection strings). Best guess at Epic's moment: each container's ABuildingContainer::WorldReady (21.40
-    // 0x149553B60, 12.61 0xFFFF80099AC13270, 12.00 0xFFFF80089058C640), whose 21.40 Athena-game-mode block casts the game
+    // 0x149553B60, 12.61 0xFFFF80099AC13270, 12.00 0xFFFF80089058C640, 10.40 0xFFFF800893D6D7C0, 7.40 0xFFFF8009E1262A30:
+    // the older two only set flag bits on authority, no roll), whose 21.40 Athena-game-mode block casts the game
     // state and then calls nothing (compiled out); the world manager calls it on every placed actor just before the game
     // mode's FinishWorldInitialization, so the roll here, one world-wide pass right after, is the same moment. Core's
     // name: Epic's function is not in any client.

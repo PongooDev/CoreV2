@@ -18,10 +18,11 @@ class UWorld;
 // scored). Its native code is all server side and stripped from the client: 4.0's vtable (0x3394348) overrides only the
 // destructor of ABuildingActor's, so nothing ever spawns. 21.40's class has the same members plus the query's result,
 // the consumable classes' streamable handle, bAthenaPostApplyPlaylistDataTables and bSpawnedAnything: the roll waits for
-// the playlist's loot tables. Its WorldReady (IFortInitializationInterface; 21.40 0x14950D540, 12.00 0xFFFF80089058C510,
-// 12.61 0xFFFF80099ABEC030, which the world manager calls on every placed actor before the game mode's
-// FinishWorldInitialization) keeps ABuildingActor's part and, on authority in an Athena game mode with a game state, has
-// the rest compiled out on all three, as does AthenaPostApplyPlaylistDataTables'.
+// the playlist's loot tables. Its WorldReady (IFortInitializationInterface slot 3; 21.40 0x14950D540, 12.00
+// 0xFFFF80089058C510, 12.61 0xFFFF80099ABEC030, 10.40 0xFFFF800893D48F90, 7.40 0xFFFF8009E12336C0, which the world
+// manager calls on every placed actor before the game mode's FinishWorldInitialization) keeps ABuildingActor's part and,
+// on authority in an Athena game mode (with a game state from 10.40), has the rest compiled out on all five, as does
+// AthenaPostApplyPlaylistDataTables'. No build rolls the spawners itself, so Core's roll runs ungated.
 class ABGAConsumableSpawner : public ABuildingActor
 {
     DefineUnrealClass(ABGAConsumableSpawner, FortniteGame)

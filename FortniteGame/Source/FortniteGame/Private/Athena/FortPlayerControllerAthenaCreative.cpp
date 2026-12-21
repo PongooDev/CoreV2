@@ -2765,6 +2765,26 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
                         }
                     }
                 }
+                // 13.20 (CL-13777676, 0x14751B0, called at 0x14750B5) keeps the holder in r14: "lea rcx, [r14+110h]; ...; jmp"
+                // (0x1475459).
+                for (uintptr_t At = Target; End && At + 12 <= End && Inner < 0; ++At)
+                {
+                    const uint8_t* Code = reinterpret_cast<const uint8_t*>(At);
+                    if ((Code[0] == 0x48 || Code[0] == 0x49) && Code[1] == 0x8D && (Code[2] & 0xF8) == 0x88 && (Code[2] & 7) != 4)
+                    {
+                        for (const uint8_t* Next = Code + 7; Next < Code + 0x30 && reinterpret_cast<uintptr_t>(Next) + 5 <= End; ++Next)
+                        {
+                            // The tail jump leaves the function.
+                            const uintptr_t Jump = reinterpret_cast<uintptr_t>(Next);
+                            const uintptr_t To = *Next == 0xE9 ? Finder::RelativeTarget(Jump, 1, 5) : 0;
+                            if (To && Finder::FunctionStart(To) == To && To != Target)
+                            {
+                                Inner = *reinterpret_cast<const int32_t*>(Code + 3);
+                                break;
+                            }
+                        }
+                    }
+                }
                 if (Holder >= 0x28 && Holder + 8 <= ProfileSize && Inner > 0 && Inner < 0x1000)
                 {
                     Natives::UMcpProfile_ItemsUpdatedDelegateHolder = Holder;

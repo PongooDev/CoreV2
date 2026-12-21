@@ -6446,6 +6446,46 @@ static void ResolveMcpProfile()
             }
         }
     }
+    if (!bService)
+    {
+        // 13.20 (CL-13777676 0x1490CEC) asks the subsystem for the service again, now through a lea: mov rdi, [rdi+0D0h]
+        // (Mcp); ...; mov rcx, [rdi] (OnlineSubMcp); lea rdx, [rbp+x]; call 0x10A3E30 (12.10's getter: mov rdx,
+        // [rcx+308h] ... mov rax, [rcx+310h]).
+        const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = SendRequestNowEnd ? Finder::DecodedDirectCalls(SendRequestNow) : std::vector<std::pair<uintptr_t, uintptr_t>>{};
+        for (const auto& [Call, Getter] : Calls)
+        {
+            if (bService || Call < SendRequestNow + 0x20 || Byte(Call - 7) != 0x48 || Byte(Call - 6) != 0x8B || Byte(Call - 4) != 0x48 || Byte(Call - 3) != 0x8D || Byte(Call - 2) != 0x55)
+            {
+                continue;
+            }
+            const uint8_t AccessRegister = Byte(Call - 5) & 0x07;
+            if ((Byte(Call - 5) & 0xF8) != 0x08 || AccessRegister == 0x04 || AccessRegister == 0x05)
+            {
+                continue;
+            }
+            const int32_t AccessModRm = 0x80 | (AccessRegister << 3) | AccessRegister;
+            uintptr_t AccessLoad = 0;
+            for (uintptr_t Load = FindInstruction(Call - 0x20, Call - 7, { 0x48, 0x8B, AccessModRm }); Load; Load = FindInstruction(Load + 1, Call - 7, { 0x48, 0x8B, AccessModRm }))
+            {
+                AccessLoad = Load;
+            }
+            uintptr_t Read = 0;
+            for (uintptr_t Load = AccessLoad ? FindInstruction(Getter, Getter + 0x20, { 0x48, 0x8B }) : 0; Load && !Read; Load = FindInstruction(Load + 1, Getter + 0x20, { 0x48, 0x8B }))
+            {
+                Read = (Byte(Load + 2) & 0xC7) == 0x81 ? Load : 0;
+            }
+            const int32_t Object = Read ? *reinterpret_cast<const int32_t*>(Read + 3) : 0;
+            for (uintptr_t Candidate = Read ? FindInstruction(Read + 7, Read + 0x40, { 0x48, 0x8B }) : 0; Candidate && !bService; Candidate = FindInstruction(Candidate + 1, Read + 0x40, { 0x48, 0x8B }))
+            {
+                if ((Byte(Candidate + 2) & 0xC7) == 0x81 && *reinterpret_cast<const int32_t*>(Candidate + 3) == Object + 8)
+                {
+                    ServiceObject = Object;
+                    McpAccess = *reinterpret_cast<const int32_t*>(AccessLoad + 3);
+                    bService = true;
+                }
+            }
+        }
+    }
     Natives::UMcpProfileGroup_Mcp = McpAccess > 0 ? McpAccess : -1;
     if (McpAccess > 0)
     {

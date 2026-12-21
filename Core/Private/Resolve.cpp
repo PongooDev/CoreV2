@@ -6742,11 +6742,33 @@ static void ResolveSpawnContext()
     }
 }
 
+// UAbilitySystemComponent::GiveAbilityAndActivateOnce, the function that logs this. UE 4.26 adds
+// UAbilitySystemComponent::DecrementAbilityListLock, which gives the abilities added during the lock and inlines a copy
+// of it for the ones to activate once (13.00 CL-13649278 0x986310, ahead of the real one 0x9932C0 in .text). Right after
+// its frame it counts the lock down (sub dword ptr [rcx+AbilityScopeLockCount], 1 at 0x986334; or dec dword ptr
+// [rcx+...]), which GiveAbilityAndActivateOnce never does: with more than one function logging it, that one is passed over.
+static uintptr_t GiveAbilityAndActivateOnceFunction()
+{
+    uintptr_t First = 0;
+    for (const uintptr_t Reference : Finder::StringRefs(L"GiveAbilityAndActivateOnce called on ability %s on the client, not allowed!"))
+    {
+        const uintptr_t Function = Finder::FunctionStart(Reference);
+        First = First ? First : Function;
+        const bool bDecrementsLock = Function && (FindInstruction(Function, Function + 0x40, { 0x83, 0xA9, -1, -1, -1, -1, 0x01 })
+            || FindInstruction(Function, Function + 0x40, { 0xFF, 0x89, -1, -1, -1, -1 }));
+        if (Function && !bDecrementsLock)
+        {
+            return Function;
+        }
+    }
+    return First;
+}
+
 static void ResolveAbilitySystem()
 {
     Require(L"UAbilitySystemComponent::InternalTryActivateAbility", Natives::UAbilitySystemComponent_InternalTryActivateAbility, FunctionOf(L"InternalTryActivateAbility called with invalid Handle! ASC: %s. AvatarActor: %s"));
 
-    const uintptr_t ActivateOnce = FunctionOf(L"GiveAbilityAndActivateOnce called on ability %s on the client, not allowed!");
+    const uintptr_t ActivateOnce = GiveAbilityAndActivateOnceFunction();
     const uintptr_t ActivateOnceEnd = ActivateOnce ? Finder::FunctionEnd(ActivateOnce) : 0;
     uintptr_t GiveAbility = 0;
     int32_t LockCount = 0;
@@ -23828,7 +23850,7 @@ bool Finder::ResolveAbilitySpecLive()
 
     // The emote play body (1.8.2's) gives the pawn's ability system the emote ability with GiveAbilityAndActivateOnce
     // (1.8.1 0x3E4FC90, 1.8.2 0x3E58D50, 1.9 0x3E882C0, 1.9.1 0x3EA93F0), which the engine keeps.
-    Require(L"UAbilitySystemComponent::GiveAbilityAndActivateOnce", Natives::UAbilitySystemComponent_GiveAbilityAndActivateOnce, FunctionOf(L"GiveAbilityAndActivateOnce called on ability %s on the client, not allowed!"));
+    Require(L"UAbilitySystemComponent::GiveAbilityAndActivateOnce", Natives::UAbilitySystemComponent_GiveAbilityAndActivateOnce, GiveAbilityAndActivateOnceFunction());
 
     // The spec it builds takes a new handle inline (FGameplayAbilitySpecHandle::GenerateNewHandle: Handle = GHandleID++).
     // The constructor from a spec def does the same: mov eax, [GHandleID] ... inc [GHandleID] (1.8.1 0x3D814D6 and

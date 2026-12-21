@@ -10976,7 +10976,7 @@ bool Finder::ResolveMissionBadgeLive(ptrdiff_t EarnedBadgesArrayOffset)
 
     void** MissionVTable = CdoVTable(L"/Script/FortniteGame.FortMission");
     void** ActorVTable = CdoVTable(L"/Script/Engine.Actor");
-    const auto CollectPassing = [&](bool bChunks)
+    const auto CollectPassing = [&](bool bChunks, bool bFirstSlotOnly)
     {
         std::vector<std::pair<int32_t, uintptr_t>> Passing;
         // The scan runs on past AFortMission's own slots into the next vtable in .rdata (10.00: a subclass's, whose slot
@@ -10993,7 +10993,7 @@ bool Finder::ResolveMissionBadgeLive(ptrdiff_t EarnedBadgesArrayOffset)
             {
                 continue;
             }
-            if (bChunks)
+            if (bFirstSlotOnly)
             {
                 if (std::find(Visited.begin(), Visited.end(), Entry) != Visited.end())
                 {
@@ -11031,13 +11031,20 @@ bool Finder::ResolveMissionBadgeLive(ptrdiff_t EarnedBadgesArrayOffset)
     };
 
     int32_t BadgeIndex = -1;
-    int32_t Matches = CountMatches(CollectPassing(false), BadgeIndex);
+    int32_t Matches = CountMatches(CollectPassing(false, false), BadgeIndex);
     bool bChunks = false;
+    if (Matches == 0)
+    {
+        // 13.20 (CL-13777676): a subclass's vtable holds the same 0x25BF660 0x1D0 slots after AFortMission's slot 0xDB, inside
+        // the scan. Tried before the pieces, whose search of every callee takes 40 seconds there.
+        BadgeIndex = -1;
+        Matches = CountMatches(CollectPassing(false, true), BadgeIndex);
+    }
     if (Matches == 0)
     {
         BadgeIndex = -1;
         bChunks = true;
-        Matches = CountMatches(CollectPassing(true), BadgeIndex);
+        Matches = CountMatches(CollectPassing(true, true), BadgeIndex);
     }
 
     if (Matches != 1)

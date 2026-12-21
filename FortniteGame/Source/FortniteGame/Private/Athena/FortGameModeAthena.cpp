@@ -970,11 +970,12 @@ APawn* AFortGameModeAthena::SpawnDefaultPawnFor_Implementation(AController* NewP
         UWorld* SpotWorld = GetWorld();
         AFortGameStateAthena* GameState = SpotWorld ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(SpotWorld->GetGameState())) : nullptr;
         AFortPlayerStateAthena* AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(NewPlayer->PlayerState)));
-        // From 6.01 the death is stored as the game stores one (AFortPlayerControllerAthena::OnPawnDied), and the game's
-        // own FinishRestartPlayer (6.02 0xBC7430, 6.01 0xBC5DB0) then moves the pawn spawned here: TeleportTo the respawn
-        // place the death handler worked out (6.02's RespawnData; 6.01 works it out there), a mutator's (Disco
-        // Domination's, by the team's side of the current circle) or else the death's location, raised by the
-        // playlist's RespawnHeight where the playlist has bRespawnInAir, up to 55000. That place comes from the stored
+        // From 6.00 the death is stored as the game stores one (AFortPlayerControllerAthena::OnPawnDied), and the game's
+        // own FinishRestartPlayer (6.02 0xBC7430, 6.01 0xBC5DB0, 6.00 0xFFFF80091AE2C080) then moves the pawn spawned here:
+        // TeleportTo the respawn place the death handler worked out (6.02's RespawnData; 6.01 and 6.00 work it out there,
+        // 6.00 0xFFFF80091AE25130 always in the air), a mutator's (Disco Domination's, by the team's side of the current
+        // circle) or else the death's location, raised by the playlist's RespawnHeight (6.00: 50000 without a playlist)
+        // where the playlist has bRespawnInAir, up to 55000. That place comes from the stored
         // DeathLocation, not from where this pawn is, so the height isn't added twice: Playground's ends where it is
         // spawned here, Disco Domination's at the mutator's place. The spawn in the air stays, as where the pawn is
         // left should that move fail (TeleportTo checks the place), and it is given whenever the game will make the

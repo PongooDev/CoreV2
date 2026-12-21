@@ -4,6 +4,7 @@
 #include "Engine/World.h"
 #include "Finder.h"
 #include "Hooks.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
 #include "Math/UnrealMathUtility.h"
@@ -212,6 +213,25 @@ void AFortAthenaVehicle::ServerUpdateInputParams_Implementation(const FReplicate
 #endif
 }
 
+// 13.20 (CL-13777676) empties slot 0x104 (exec 0x2D27350); this is 13.00's body (CL-13649278 0x1D12320 -> 0x2F93520,
+// IVehicleTeleportPortal::Execute_NotifyTeleportedVehicle).
+void AFortAthenaVehicle::ServerUsingRiftPortal_Implementation(AActor* RiftPortal)
+{
+#if WITH_SERVER_CODE
+    static UClass* const PortalInterface = FindObject<UClass>(nullptr, L"/Script/FortniteGame.VehicleTeleportPortal");
+    if (!RiftPortal || !PortalInterface || !UKismetSystemLibrary::DoesImplementInterface(RiftPortal, PortalInterface))
+    {
+        return;
+    }
+    if (UFunction* const NotifyTeleportedVehicle = RiftPortal->GetClass()->FindFunctionByName(FName(L"NotifyTeleportedVehicle", FNAME_Find)))
+    {
+        Reflection::FParams Params(NotifyTeleportedVehicle);
+        Params.Set<AActor*>(L"VehicleActor", this);
+        Params.Call(RiftPortal);
+    }
+#endif
+}
+
 // Swaps Implementation into every vehicle class whose slot for Function's _Implementation is the shared empty
 // function (the stripped server side). Builds before 4.x have no vehicles; builds that keep the body are left alone.
 static void RestoreStrippedImplementation(const wchar_t* Name, UFunction* Function, void* Implementation)
@@ -254,6 +274,7 @@ void AFortAthenaVehicle::HookVTables()
 {
     RestoreStrippedImplementation(L"AFortAthenaVehicle::ServerUpdatePhysicsParams_Implementation", FindStaticFunction_ServerUpdatePhysicsParams(), reinterpret_cast<void*>(&ServerUpdatePhysicsParams_ImplementationHK));
     RestoreStrippedImplementation(L"AFortPhysicsPawn::ServerMove_Implementation", FindStaticFunction_ServerMove(), reinterpret_cast<void*>(&ServerMove_ImplementationHK));
+    RestoreStrippedImplementation(L"AFortAthenaVehicle::ServerUsingRiftPortal_Implementation", FindStaticFunction_ServerUsingRiftPortal(), reinterpret_cast<void*>(&ServerUsingRiftPortal_ImplementationHK));
 
     // ReplicatedInputParams is a reflected struct: without it (or its struct) there is nothing to restore into.
     if (FindStaticFunction_ServerUpdateInputParams())
@@ -287,6 +308,11 @@ void AFortAthenaVehicle::ServerMove_ImplementationHK(AFortAthenaVehicle* This, c
 void AFortAthenaVehicle::ServerUpdateInputParams_ImplementationHK(AFortAthenaVehicle* This, const FReplicatedAthenaVehicleInputState& InState)
 {
     This->ServerUpdateInputParams_Implementation(InState);
+}
+
+void AFortAthenaVehicle::ServerUsingRiftPortal_ImplementationHK(AFortAthenaVehicle* This, AActor* RiftPortal)
+{
+    This->ServerUsingRiftPortal_Implementation(RiftPortal);
 }
 
 // 9.10's body (CL-6573057 interface slot 12, 0x105A970; 9.20 CL-6822798 slot 14, 0x109F620 -> 0x153EAF0) plays the

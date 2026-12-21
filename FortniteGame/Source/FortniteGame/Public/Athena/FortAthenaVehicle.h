@@ -45,6 +45,7 @@ class AFortAthenaVehicle : public APawn
     // same slot as 9.10's (0xEB, the shared empty function; exec 0x1CD4CA0).
     DefineUFunction(ServerMove)
     DefineUFunction(ServerUpdateInputParams)
+    DefineUFunction(ServerUsingRiftPortal)
     DefineUStructProperty(FReplicatedAthenaVehicleInputState, ReplicatedInputParams)
     DefineUFunction(IsAsleep)
     DefineUFunction(GetSeatWeaponComponent)
@@ -62,6 +63,8 @@ public:
     void ServerUpdatePhysicsParams_Implementation(const FReplicatedAthenaVehiclePhysicsState& InState);
     void ServerMove_Implementation(const FReplicatedAthenaVehiclePhysicsState& InState);
     void ServerUpdateInputParams_Implementation(const FReplicatedAthenaVehicleInputState& InState);
+    // The driver's client took the vehicle through a rift: tells the rift (IVehicleTeleportPortal::NotifyTeleportedVehicle).
+    void ServerUsingRiftPortal_Implementation(AActor* RiftPortal);
 
     // IFortVehicleInterface::OnExitVehicle (21.40's name and signature), restored where its seat weapon step is stripped
     // (9.10+): the seat's weapon component takes back the weapon its seat gave.
@@ -97,4 +100,5 @@ private:
     static void ServerUpdatePhysicsParams_ImplementationHK(AFortAthenaVehicle* This, const FReplicatedAthenaVehiclePhysicsState& InState);
     static void ServerMove_ImplementationHK(AFortAthenaVehicle* This, const FReplicatedAthenaVehiclePhysicsState& InState);
     static void ServerUpdateInputParams_ImplementationHK(AFortAthenaVehicle* This, const FReplicatedAthenaVehicleInputState& InState);
+    static void ServerUsingRiftPortal_ImplementationHK(AFortAthenaVehicle* This, AActor* RiftPortal);
 };

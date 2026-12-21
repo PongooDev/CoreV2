@@ -696,6 +696,7 @@ static void InstallHooks()
         UFortAIEncounterInfo::HookCallSites();
         UFortBTTask_SetFrustrationDiscouragement::HookVTables();
         UFortQueryGenerator_Enemies::HookVTables();
+        UFortQueryGenerator_LootGoalsAthena::HookCallSites();
         UFortQueryContext_EncounterPrimaryAssignmentGoals::HookVTables();
         // After the two above, which find the EQS slots and the goal checks these need.
         UFortQueryGenerator_AssignmentGoal::HookVTables();

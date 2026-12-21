@@ -26461,6 +26461,64 @@ uint8_t* Finder::SpawnerComponentServerBotManagerCall(const wchar_t* ComponentNa
     return reinterpret_cast<uint8_t*>(Found);
 }
 
+uint8_t* Finder::LootGoalsServerBotManagerCall(uintptr_t GenerateItems, int32_t QueryOwnerOffset)
+{
+    // 13.00 CL-13649278 UFortQueryGenerator_LootGoalsAthena::GenerateItems 0x1AB7BC0 (slot 0x4F):
+    //   lea rcx, [rdx+34h]; call FWeakObjectPtr::Get (the query owner); mov rcx, rax; mov rsi, rax;
+    //   call 0x902850 (`xor eax, eax; ret`) = UFortServerBotManagerAthena::GetServerBotManager(owner), whose loot octree
+    //   (+0x610) it queries; mov rcx, rsi; mov r13, rax; call 0x902850 = AFortAIGoalManager::GetCurrent(owner).
+    // 21.40 asks UAthenaAIServiceManager::GetCurrent(GetWorld()) first instead: the virtual GetWorld call between the owner
+    // and the stub keeps that shape out (only register moves may sit between them).
+    if (!GenerateItems || QueryOwnerOffset < 0 || QueryOwnerOffset > 0x7F)
+    {
+        return nullptr;
+    }
+    uintptr_t OwnerLea = 0;
+    for (uintptr_t Site = GenerateItems; Site + 4 <= GenerateItems + 0x40 && !OwnerLea; ++Site)
+    {
+        if (Byte(Site) == 0x48 && Byte(Site + 1) == 0x8D && Byte(Site + 2) == 0x4A && Byte(Site + 3) == QueryOwnerOffset)
+        {
+            OwnerLea = Site;
+        }
+    }
+    uintptr_t OwnerGet = 0;
+    uintptr_t Found = 0;
+    for (const auto& [Call, Target] : Finder::DecodedDirectCalls(GenerateItems))
+    {
+        if (!OwnerLea || Call < OwnerLea)
+        {
+            continue;
+        }
+        if (!OwnerGet)
+        {
+            OwnerGet = Call;
+            continue;
+        }
+        // mov rcx, rax (48 8B C8 / 48 89 C1) and other 3-byte register moves only, between the owner's Get and the stub.
+        bool bOwnerInRcx = false;
+        bool bMovesOnly = Call - (OwnerGet + 5) <= 9 && (Call - (OwnerGet + 5)) % 3 == 0;
+        for (uintptr_t At = OwnerGet + 5; bMovesOnly && At < Call; At += 3)
+        {
+            bMovesOnly = (Byte(At) & 0xF8) == 0x48 && (Byte(At + 1) == 0x8B || Byte(At + 1) == 0x89) && (Byte(At + 2) & 0xC0) == 0xC0;
+            bOwnerInRcx |= Byte(At) == 0x48 && ((Byte(At + 1) == 0x8B && Byte(At + 2) == 0xC8) || (Byte(At + 1) == 0x89 && Byte(At + 2) == 0xC1));
+        }
+        if (bMovesOnly && bOwnerInRcx && IsInText(Target) && Byte(Target) == 0x33 && Byte(Target + 1) == 0xC0 && Byte(Target + 2) == 0xC3)
+        {
+            Found = Call;
+        }
+        break;
+    }
+    if (!Found)
+    {
+        Log::Info(L"Finder: UFortQueryGenerator_LootGoalsAthena::GenerateItems (0x{:X}) has no stripped server bot manager call on its query owner",
+            GenerateItems - Finder::ImageBase());
+        return nullptr;
+    }
+    Log::Info(L"Finder: UFortQueryGenerator_LootGoalsAthena::GenerateItems (0x{:X}) asks the stripped server bot manager getter at 0x{:X}",
+        GenerateItems - Finder::ImageBase(), Found - Finder::ImageBase());
+    return reinterpret_cast<uint8_t*>(Found);
+}
+
 bool Finder::ResolveLootEvaluatorControllerDelegatesLive(void** LootVTable, void** ParentVTable, int32_t Slots, int32_t CachedBotControllerOffset, int32_t LootSize, int32_t ControllerSize)
 {
     static bool bSearched = false;

@@ -34,6 +34,16 @@ private:
     static void GenerateItemsHK(UFortQueryGenerator_SpecificAssignmentGoals* This, void* QueryInstance);
 };
 
+class UFortQueryGenerator_LootGoalsAthena : public UObject
+{
+    DefineUnrealClass(UFortQueryGenerator_LootGoalsAthena, FortniteGame)
+
+public:
+    // 13.00+: Epic's GenerateItems (the wildlife's "Nearby Loot" goals) is intact but for its stripped
+    // UFortServerBotManagerAthena::GetServerBotManager call, the owner of the AI loot octree it searches; Core redirects it.
+    static void HookCallSites();
+};
+
 class UFortQueryGenerator_AssignmentGoal : public UObject
 {
     DefineUnrealClass(UFortQueryGenerator_AssignmentGoal, FortniteGame)

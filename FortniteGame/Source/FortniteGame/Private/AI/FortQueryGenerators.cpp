@@ -1,5 +1,8 @@
 #include "pch.h"
 #include "AI/FortQueryGenerators.h"
+#if WITH_SERVER_CODE
+#include "Athena/AI/FortServerBotManagerAthena.h"
+#endif
 #include "Containers/Set.h"
 #include "Containers/UnrealString.h"
 #include "Engine/World.h"
@@ -327,4 +330,25 @@ void UFortQueryGenerator_Enemies::GenerateItemsHK(UFortQueryGenerator_Enemies* T
 void UFortQueryGenerator_SpecificAssignmentGoals::GenerateItemsHK(UFortQueryGenerator_SpecificAssignmentGoals* This, void* QueryInstance)
 {
     This->GenerateItems(QueryInstance);
+}
+
+void UFortQueryGenerator_LootGoalsAthena::HookCallSites()
+{
+#if WITH_SERVER_CODE
+    // After UFortQueryGenerator_Enemies::HookVTables, which finds the GenerateItems slot and the query owner offset.
+    // 13.00 (CL-13649278) GenerateItems 0x1AB7BC0 needs both the server bot manager (its loot octree, +0x610) and the
+    // goal manager of its query owner; AFortAIGoalManager::HookCallSites redirects the second (0x1AB7BF6).
+    UClass* const Class = StaticClass();
+    UObject* const Default = Class ? Class->GetDefaultObject(false) : nullptr;
+    void** const VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
+    const int32_t Index = Natives::UEnvQueryGenerator_GenerateItemsIndex;
+    if (!VTable || Index < 0 || Natives::FEnvQueryInstance_Owner < 0 || !UFortServerBotManagerAthena::StaticClass())
+    {
+        return;
+    }
+    if (uint8_t* const Call = Finder::LootGoalsServerBotManagerCall(reinterpret_cast<uintptr_t>(VTable[Index]), static_cast<int32_t>(Natives::FEnvQueryInstance_Owner)))
+    {
+        Hooks::RedirectCall(L"UFortQueryGenerator_LootGoalsAthena::GenerateItems GetServerBotManager", Call, reinterpret_cast<void*>(&UFortServerBotManagerAthena::GetServerBotManager));
+    }
+#endif
 }

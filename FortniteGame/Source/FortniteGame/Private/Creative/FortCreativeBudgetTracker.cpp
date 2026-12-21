@@ -5,12 +5,22 @@
 #include "HAL/IConsoleManager.h"
 #include "UObject/UnrealType.h"
 
+static const UProperty* ArrayInner(const UStruct* Struct, const wchar_t* Name)
+{
+    const UProperty* Property = Struct ? Struct->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+    return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UArrayProperty) ? static_cast<const UArrayProperty*>(Property)->Inner : nullptr;
+}
+
 bool FFortCreativeBudgetTracker::HasSoftAssetInstances()
 {
-    const UStruct* Struct = StaticReflectionOwner();
-    const UProperty* Property = Struct ? Struct->FindPropertyByName(FName(L"AssetInstances", FNAME_Find)) : nullptr;
-    const UProperty* Inner = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UArrayProperty) ? static_cast<const UArrayProperty*>(Property)->Inner : nullptr;
+    const UProperty* Inner = ArrayInner(StaticReflectionOwner(), L"AssetInstances");
     return Inner && (Inner->GetClass()->HasAnyCastFlag(CASTCLASS_UAssetObjectProperty) || Inner->GetClass()->HasAnyCastFlag(CASTCLASS_UAssetClassProperty));
+}
+
+bool FFortCreativeBudgetTracker::HasHashedAssetInstances()
+{
+    const UProperty* Inner = ArrayInner(StaticReflectionOwner(), L"AssetInstances");
+    return Inner && Inner->GetClass()->HasAnyCastFlag(CASTCLASS_UUInt32Property);
 }
 
 bool FFortCreativeBudgetTracker::CanAddActor(AActor* NewActor) const
@@ -102,6 +112,19 @@ static FSoftObjectPtr ActorAsset(const AActor* Actor)
     return Asset;
 }
 
+// 13.00's AssetInstances element: GetTypeHash(FSoftObjectPath::ToString()) (0x336AC80 writes "Path:SubPath", or the path
+// alone; the hash is FCrc::Strihash_DEPRECATED, 0x9050F0), what CostUsedByAssets compares with bOnlyNewAssets.
+static uint32_t AssetInstanceHash(const FSoftObjectPtr& Asset)
+{
+    FString Path = Asset.ObjectID.AssetPathName.ToString();
+    if (!Asset.ObjectID.SubPathString.IsEmpty())
+    {
+        Path += L':';
+        Path += Asset.ObjectID.SubPathString;
+    }
+    return GetTypeHash(Path);
+}
+
 // Creative.Budget.Enabled (default 1; CanAddActors reads it first).
 static int32_t CreativeBudgetEnabled()
 {
@@ -144,7 +167,15 @@ bool FFortCreativeBudgetTracker::AddActorInternal(AActor* Actor)
     else
     {
         AddAssetCount(AssetToInstances(), Asset, 1);
-        GetMember_AssetInstances().Add(Asset);
+        static const bool bHashedInstances = HasHashedAssetInstances();
+        if (bHashedInstances)
+        {
+            AssetInstanceHashes().Add(AssetInstanceHash(Asset));
+        }
+        else
+        {
+            GetMember_AssetInstances().Add(Asset);
+        }
     }
     Instances.Add(Actor);
     // 11.50 also counts the actor into its uniform grid (tracker +0x80) and logs the budget stats; neither feeds the bar.
@@ -168,12 +199,28 @@ void FFortCreativeBudgetTracker::RemoveActorInternal(AActor* Actor)
         if (*Count <= 1)
         {
             reinterpret_cast<FFortCreativeAssetCountMap::ElementSetType&>(AssetToInstances()).Remove(FSetElementId(FindAssetId(AssetToInstances(), Asset)));
-            TArray<FSoftObjectPtr>& Instanced = GetMember_AssetInstances();
-            for (int32_t Index = Instanced.Num() - 1; Index >= 0; --Index)
+            static const bool bHashedInstances = HasHashedAssetInstances();
+            if (bHashedInstances)
             {
-                if (IsSameAsset(Instanced[Index], Asset))
+                TArray<uint32_t>& Hashes = AssetInstanceHashes();
+                const uint32_t Hash = AssetInstanceHash(Asset);
+                for (int32_t Index = Hashes.Num() - 1; Index >= 0; --Index)
                 {
-                    Instanced.RemoveAt(Index);
+                    if (Hashes[Index] == Hash)
+                    {
+                        Hashes.RemoveAt(Index);
+                    }
+                }
+            }
+            else
+            {
+                TArray<FSoftObjectPtr>& Instanced = GetMember_AssetInstances();
+                for (int32_t Index = Instanced.Num() - 1; Index >= 0; --Index)
+                {
+                    if (IsSameAsset(Instanced[Index], Asset))
+                    {
+                        Instanced.RemoveAt(Index);
+                    }
                 }
             }
         }

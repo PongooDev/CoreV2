@@ -2100,8 +2100,16 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
         GameState->OnPostEarnedKill(KillerState);
         AFortPlayerControllerAthena::SendEarnedEliminationEvent(KillerState, DeadPawn);
     }
-    // The players left went down (the game's own bot bookkeeping, bound to the same death, takes the bot off the count):
-    // the players still in the match hear it the tick after, once the count is final (AFortGameModeAthena::
+    // A bot the playlist brings back isn't out. The pawn's death handler (12.61 AFortPlayerPawnAthena 0x1A05D60 = 21.40
+    // AFortPlayerPawnAthena::HandleDeath 0x14914E6C0; 11.31 0x...16DDA80 has the same bot branch) asks the game mode's
+    // IsRespawningAllowed before OnDied and, on a yes, starts the controller's RespawnAfterDeathTimerHandle
+    // (SetRespawnAfterDeathTimer, 12.61 0x169D000, 21.40 0x1533DB3A0). With it set, OnAgentDied (12.61 0x1692470, 21.40
+    // 0x1533CAE20) skips OnAgentGameOver (12.61 0x1A3B4A0) and with it AFortGameModeAthena::RemoveFromAliveBots (12.61
+    // 0x194D860): the bot keeps its place in AliveBots and its team's count, and nobody outlived it. Asked as a player's
+    // death asks it (AFortPlayerControllerAthena::OnPawnDied, which leaves a respawning player in the match too).
+    const bool bRespawning = bInMatch && GameMode && GameMode->IsRespawningAllowed(PlayerState);
+    // Otherwise the players left went down (the game's own bot bookkeeping, OnAgentGameOver above, takes the bot off the
+    // count): the players still in the match hear it the tick after, once the count is final (AFortGameModeAthena::
     // SendPlacementUpdateStatEvents). AI that isn't one of the match's players (bIsAnAthenaGameParticipant false: 11.30's
     // stormtroopers, 12.00+'s henchmen and bosses, which BP_PhoebeController_NonParticipant turns off) was never counted:
     // only UAthenaAIServicePlayerBots::AssignTeamAndSquad and PostTeamChange add a bot to the alive bots (21.40
@@ -2110,7 +2118,7 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
     // never made it a game member. Its death leaves every count as it was, so it is nobody's opponent and sends no
     // PlacementUpdate: 12.60's henchmen alone despawn some 60 times a match as the storm reaches them
     // (GAB_StormDespawn_MANG's ForceKill), each an outlived opponent and a PlacementUpdate for every player.
-    if (bInMatch && IsAnAthenaGameParticipant())
+    if (bInMatch && IsAnAthenaGameParticipant() && !bRespawning)
     {
         // Every player still in the match outlived the bot ("Outlive opponents", AthenaOutlive), as they outlive a player
         // who is out (AFortPlayerControllerAthena::OnPawnDied) and Core's bots (FCoreAthenaBotManager::RemoveFromAliveBots).
@@ -2134,9 +2142,9 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
             }
         }));
     }
-    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's death is stored (cause %d, %s%s%s)"), *PlayerState->GetPlayerName(), static_cast<int32_t>(DeathInfo.DeathCause),
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's death is stored (cause %d, %s%s%s%s)"), *PlayerState->GetPlayerName(), static_cast<int32_t>(DeathInfo.DeathCause),
         *(KillerState && KillerState != PlayerState ? L"eliminated by " + KillerState->GetPlayerName() : (Eliminator ? L"eliminated by " + Eliminator->GetName() : FString(L"nobody's elimination"))),
-        bDisplayOnKillFeed ? L"" : L", no kill feed line", bAwardsPoints ? L"" : L", no elimination credit");
+        bDisplayOnKillFeed ? L"" : L", no kill feed line", bAwardsPoints ? L"" : L", no elimination credit", bRespawning ? L", respawns: still in the match" : L"");
 #endif
 }
 

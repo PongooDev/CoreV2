@@ -532,6 +532,12 @@ void UFortServerBotManagerAthena::PickNextBotTeam()
 // at Epic's behaviour: a respawned bot keeps its team and squad, as a
 // player does. The team step runs after this call returns, so its placement is undone on the next tick through the
 // build's own PlaceBotOnTeam.
+// The counts follow both moves: a bot the playlist brings back never left AliveBots or its team's count (its death's
+// OnAgentDied skips OnAgentGameOver while RespawnAfterDeathTimerHandle runs, see AFortAthenaAIBotController::
+// OnPossesedPawnDied), and 12.61's PlaceBotOnTeam goes through AFortGameModeZone::ChangeTeam (+0x1E6F680), whose
+// PreTeamChange (+0x1949820: RemoveFromAliveBots(.., bIsTeamSwitching true), +0x194D860) and PostTeamChange (+0x19491D0:
+// AddToAliveBots, +0x1922F70) move the bot's count between the teams. So the build's step to a fresh team counts that
+// team in TeamsLeft for the tick it holds the bot, and the move back here takes it off again: no team is left over.
 static void KeepTeamAfterRespawn(AFortGameModeAthena* GameMode, AFortGameStateAthena* GameState, AFortPlayerStateAthena* State)
 {
     AFortTeamInfo* const Team = State->PlayerTeam;
@@ -650,7 +656,7 @@ void UFortServerBotManagerAthena::OnBotConfigured(AFortAthenaAIBotController* Bo
     {
         TeamPrivate->AddPlayerState(State);
     }
-    // The clients' squad list, in the warmup already and again after a respawn (a death takes the bot out of it).
+    // The clients' squad list, in the warmup already (a respawn's death leaves the bot in it, so the add finds it there).
     static_cast<AFortGameStateAthena*>(CachedGameState)->AddPlayerStateToGameMemberInfo(State);
     static int32_t Logged = 0;
     if (Logged < 4 || !Team)

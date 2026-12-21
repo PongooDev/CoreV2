@@ -364,12 +364,15 @@ static void LogConfigStateAtTakeover()
         **Natives::GEngineIni, **Natives::GGameIni);
 }
 
+static std::atomic<FPakPlatformFile*> TurnedOffPakPlatformFile = nullptr;  // set by the OpenRead takeover once the config pak is mounted
+static std::atomic<bool> bConfigPakCombined = false;
+
 // 12.60+: the config system has been built (AppInit ran just before), and nothing has read [EpicPurchaseFlow] yet, so the
 // config pak's NoRedist inis are combined into the loaded Engine and Game inis, as the hierarchy would have layered them,
 // with FConfigFile::CombineFromBuffer, the merge the online hotfix makes. Combining a layer the hierarchy already has
 // changes nothing. Epic's own late config (a plugin mounted after start-up, the hotfix) is merged into the loaded file
 // the same way; Epic has no step that re-reads a pak mounted after InitializeConfigSystem, so this is the best guess.
-static void CombineConfigPakIntoLoadedConfig(FPakPlatformFile* This)
+static void CombineConfigPakIntoLoadedConfig()
 {
     if (Packed::Changelist() < FirstLateConfigPakChangelist)
     {
@@ -386,10 +389,23 @@ static void CombineConfigPakIntoLoadedConfig(FPakPlatformFile* This)
             return;
         }
     }
+    // 13.00 (CL-13649278) can call InitializeNewAsyncIO before AppInit has built GConfig, and before the OpenRead
+    // takeover has mounted the config pak; 12.60/12.61 reach it after both. Neither is a loss: the hierarchy reads a pak
+    // mounted before GConfig is built, and the takeover combines it itself when it mounts it into a built GConfig.
+    FPakPlatformFile* const This = TurnedOffPakPlatformFile;
     if (!*Natives::GConfig)
     {
-        Log::Error(L"Purchase config: no GConfig after AppInit, so nothing is combined");
+        Log::Info(L"Purchase config: GConfig isn't built yet, so the config hierarchy reads the config pak when it is built (the pak-signing takeover mounts it first, or combines it if GConfig comes first)");
         return;
+    }
+    if (!This)
+    {
+        Log::Info(L"Purchase config: the config pak isn't mounted yet, so the pak-signing takeover combines it when it mounts it");
+        return;
+    }
+    if (bConfigPakCombined.exchange(true))
+    {
+        return;  // the InitializeNewAsyncIO thunk and its catch-up can both get here
     }
 
     Log::Info(L"Purchase config: GConfig has [EpicPurchaseFlow] Prod={} after the config system started", *PurchaseFlowProd());
@@ -419,12 +435,21 @@ static void CombineConfigPakIntoLoadedConfig(FPakPlatformFile* This)
     }
 }
 
-static std::atomic<bool> bInitializeNewAsyncIOTakenOver = false;
-static std::atomic<FPakPlatformFile*> TurnedOffPakPlatformFile = nullptr;  // set by the OpenRead takeover
+// The InitializeNewAsyncIO thunk and CatchUpMissedInitializeNewAsyncIO can run at once on 13.00 (engine thread and
+// CoreRedirect's), so each of their steps is taken once.
+static void ClearPakPrecacherSigningKeyOnce()
+{
+    static std::atomic<bool> bCleared = false;
+    if (!bCleared.exchange(true))
+    {
+        ClearPakPrecacherSigningKey();
+    }
+}
 
 static void RestoreInitializeNewAsyncIO()
 {
-    if (Natives::FPakPlatformFile_VTable && OriginalInitializeNewAsyncIO)
+    static std::atomic<bool> bRestored = false;
+    if (Natives::FPakPlatformFile_VTable && OriginalInitializeNewAsyncIO && !bRestored.exchange(true))
     {
         Hooks::SwapVTable(L"FPakPlatformFile::InitializeNewAsyncIO (restore)", Natives::FPakPlatformFile_VTable,
             InitializeNewAsyncIOSlot, reinterpret_cast<void*>(OriginalInitializeNewAsyncIO), nullptr);
@@ -433,31 +458,30 @@ static void RestoreInitializeNewAsyncIO()
 
 static void InitializeNewAsyncIOThunk(FPakPlatformFile* This)
 {
-    bInitializeNewAsyncIOTakenOver = true;
     OriginalInitializeNewAsyncIO(This);
-    ClearPakPrecacherSigningKey();
-    CombineConfigPakIntoLoadedConfig(This);
+    ClearPakPrecacherSigningKeyOnce();
+    CombineConfigPakIntoLoadedConfig();
     RestoreInitializeNewAsyncIO();
 }
 
 // 13.00 (CL-13649278): CoreRedirect's finders run beside the engine after the stub hands over, and its test boots
 // (2026-12-21) showed the engine calling InitializeNewAsyncIO before the swap went in, with the OpenRead takeover
-// before or after the precacher finder. That thunk then never runs, so once signing is off and the precacher exists,
-// its work is done here: the precacher's signature checks off, the config pak combined into the config already built,
-// and the slot put back. Called from the OpenRead takeover and at the end of TakeOverPakSigning, whichever comes last;
-// 8.40-12.61 have neither happened by then and keep the thunk.
+// before or after the precacher finder; another ran the thunk before GConfig was built and the takeover after. So once
+// signing is off and the precacher exists, what the thunk did not do is done here: the precacher's signature checks
+// off, the config pak combined into a GConfig already built, and the slot put back. Called from the OpenRead takeover
+// and at the end of TakeOverPakSigning, whichever comes last; 8.40-12.61 have neither happened by then and keep the
+// thunk.
 static void CatchUpMissedInitializeNewAsyncIO()
 {
     uint8_t* const* const Precacher = Natives::FPakPrecacher_PakPrecacherSingleton;
-    FPakPlatformFile* const This = TurnedOffPakPlatformFile;
-    if (!This || !Precacher || !*Precacher || bInitializeNewAsyncIOTakenOver.exchange(true))
+    if (!TurnedOffPakPlatformFile || !Precacher || !*Precacher)
     {
         return;
     }
-    ClearPakPrecacherSigningKey();
-    if (Natives::GConfig && *Natives::GConfig)
+    ClearPakPrecacherSigningKeyOnce();
+    if (!Natives::GConfig || *Natives::GConfig)
     {
-        CombineConfigPakIntoLoadedConfig(This);
+        CombineConfigPakIntoLoadedConfig();  // a GConfig not built yet reads the mounted pak itself
     }
     RestoreInitializeNewAsyncIO();
 }
@@ -651,6 +675,13 @@ void FPakPlatformFile::MountServerAssets()
     if (Packed::Changelist() < FirstRejectingMasterSignatureChangelist)
     {
         return;
+    }
+
+    // 12.60+: what the config hierarchy ended up with, whichever order CoreRedirect's takeover met (13.00 can mount the
+    // config pak before GConfig is built, and then nothing else logs it).
+    if (Packed::Changelist() >= FirstLateConfigPakChangelist && Finder::ResolvePurchaseFlowConfig() && *Natives::GConfig)
+    {
+        UE_LOG(LogPakFile, Log, TEXT("Purchase config: GConfig has [EpicPurchaseFlow] Prod=%s on the server"), *PurchaseFlowProd());
     }
 
     const FString PakFilename = ProjectPaksDir() + ServerAssetsPakName;

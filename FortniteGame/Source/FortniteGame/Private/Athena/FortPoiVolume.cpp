@@ -37,11 +37,13 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Natives.h"
+#include "Quests/FortQuestIndicatorData.h"
 #include "TimerManager.h"
 #include "Templates/Casts.h"
 #include "Templates/Sorting.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
+#include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
 
@@ -103,6 +105,10 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 //   name ends with and the plots tagged with it. So does one whose own tag no plot carries: 11.01 renamed the tag of
 //   FortPoiVolume_UnNamed_SnowConeTruck to Athena.Location.UnnamedPOI.SnowCone, but its plot still has 11.00's
 //   Athena.Location.UnnamedPOI.SnowConeTruck.
+// - A volume no plot is tagged for takes the place the challenge map marks for its tag, from the build's quest
+//   indicator data (GatherQuestIndicatorData: ChallengeMapPoiData, matched on 13.00 by the calendar events it holds
+//   during, then QuestTagToLocationDataTable). On 12.50 and later, whose plots carry no tags, this places most of them
+//   (13.00: 91 of 130, with no server assets for it); the sources below are for the rest.
 // - The landmarks no plot is tagged for are found in the running world (FindSeason11Landmark): the full map's discovery
 //   mask region of the volume's DiscoverMinimapBitId, or the landmark's own actors on the island's terrain tiles. Each is
 //   sized from its own CurrentFortPoiVolumeSize and stands over the landmark as its brush does over its origin.
@@ -407,6 +413,17 @@ namespace
         TArray<FVector> Locations;
     };
 
+    // Season 11 on: a place the quest indicator data marks for a tag (UFortQuestIndicatorData): a ChallengeMapPoiData entry
+    // (bMapEntry, with its name and, from 13.00, the calendar events it holds during) or a QuestTagToLocationDataTable row.
+    struct FQuestLocation
+    {
+        FName Tag;
+        FVector Location;
+        FString Text;
+        TArray<FString> Events;
+        bool bMapEntry = false;
+    };
+
     // A numbered set of volumes (one tag family): its numbers and the widest of its volumes' own half sizes.
     struct FFamily
     {
@@ -441,6 +458,9 @@ namespace
         // single word doesn't take such a plot (12.60's LazyLakeIsland not Apollo_POI_Lazy_Lake, PipePlayground not
         // Apollo_PipePerson).
         TArray<TArray<FString>> PlotNamedBy;
+        // Season 11 on: the places the quest indicator data marks (GatherQuestIndicatorData), and where they came from.
+        TArray<FQuestLocation> QuestLocations;
+        FString QuestSource;
     };
 }
 
@@ -1337,6 +1357,129 @@ static FString PlayerFacingNameOf(const AFortPoiVolume* Volume)
     return FString();
 }
 
+// Season 11 on: the places the challenge map marks for location tags, from the build's quest indicator data (the
+// UFortQuestIndicatorData the game data holds: /Game/Quests/QuestIndicatorData on 12.61 and 13.00). Epic's quest markers
+// read them (UFortQuestIndicatorData::GetLocationsForQuest, 13.00 0x...CAEBC6E0); here they say where a shapeless volume
+// with that tag stands. Against 12.61's server-asset volumes, 97 of the 99 table rows whose tag has a volume lie inside
+// it (44 at its very middle) and all 19 ChallengeMapPoiData entries do; 13.00's give 91 of its 130 volumes a place.
+static void GatherQuestIndicatorData(FWorldData& Data)
+{
+    if (!UFortQuestIndicatorData::IsAvailable())
+    {
+        Data.QuestSource = L"no UFortQuestIndicatorData in this build";
+        return;
+    }
+    for (TObjectIterator<UFortQuestIndicatorData> It; It; ++It)
+    {
+        UFortQuestIndicatorData* Indicators = *It;
+        const int32_t Before = Data.QuestLocations.Num();
+        TStructArray<FFortChallengeMapPoiData>& MapPois = Indicators->ChallengeMapPoiData;
+        for (int32_t Index = 0; Index < MapPois.Num(); ++Index)
+        {
+            const FFortChallengeMapPoiData& Entry = MapPois[Index];
+            const FName Tag = static_cast<FGameplayTag>(Entry.LocationTag).TagName;
+            if (Tag.IsNone())
+            {
+                continue;
+            }
+            const FText Text = Entry.Text;
+            Data.QuestLocations.Add({ Tag, Entry.WorldLocation, Text.HasTextData() ? UKismetTextLibrary::Conv_TextToString(Text) : FString(), Entry.CalendarEventsRequired, true });
+        }
+        const int32_t MapEntries = Data.QuestLocations.Num() - Before;
+        UDataTable* Table = UFortQuestIndicatorData::HasQuestTagToLocationDataTable() ? static_cast<UDataTable*>(Indicators->QuestTagToLocationDataTable) : nullptr;
+        if (Table && static_cast<UScriptStruct*>(Table->RowStruct) == FFortQuestTagToLocationDataRow::StaticStruct())
+        {
+            for (const TPair<FName, uint8_t*>& Row : Table->GetRowMap())
+            {
+                if (Row.Value)
+                {
+                    Data.QuestLocations.Add({ Row.Key, reinterpret_cast<const FFortQuestTagToLocationDataRow*>(Row.Value)->WorldLocation });
+                }
+            }
+        }
+        Data.QuestSource += FString::Printf(L"%s%s: %d challenge map entries, %d table rows", Data.QuestSource.IsEmpty() ? L"" : L"; ", *Indicators->GetName(), MapEntries,
+            Data.QuestLocations.Num() - Before - MapEntries);
+    }
+    if (Data.QuestSource.IsEmpty())
+    {
+        Data.QuestSource = L"no quest indicator data loaded";
+    }
+}
+
+static bool SameEvents(const TArray<FString>& A, const TArray<FString>& B)
+{
+    return A.Num() == B.Num() && !A.ContainsByPredicate([&B](const FString& Event) { return !B.Contains(Event); });
+}
+
+// Where the quest indicator data marks the volume's place (GatherQuestIndicatorData), in this order:
+// 1. a challenge map entry for one of its tags that holds during the same calendar events (13.00's Fortilla and Rickety
+//    Rig volumes, one per range of water levels, each find their own; before 13.00 neither side has events);
+// 2. the table's row for one of its tags;
+// 3. a challenge map entry for one of its tags, the first that shares an event with it;
+// 4. a challenge map entry named as the volume's map name (13.00's Flooded* volumes: UnNamedPOI.FloodedDirtyDocks is
+//    "Dirty Docks", whose entry is POI.DirtyDocks), one that shares an event with it first, then one that always holds.
+static bool FindQuestIndicatorLocation(const AFortPoiVolume* Volume, const FWorldData& Data, FVector& OutLocation, FString& OutSource)
+{
+    if (Data.QuestLocations.Num() == 0)
+    {
+        return false;
+    }
+    const TArray<FString> Events = Volume->EventsEnabledDuring;
+    const auto Shares = [&Events](const FQuestLocation& Place)
+    {
+        return Place.Events.ContainsByPredicate([&Events](const FString& Event) { return Events.Contains(Event); });
+    };
+    const auto Pick = [&Data](const auto& Matches) -> const FQuestLocation*
+    {
+        for (const FQuestLocation& Place : Data.QuestLocations)
+        {
+            if (Matches(Place))
+            {
+                return &Place;
+            }
+        }
+        return nullptr;
+    };
+    const FQuestLocation* Found = nullptr;
+    const wchar_t* How = L"";
+    for (int32_t Step = 0; Step < 3 && !Found; ++Step)
+    {
+        for (const FGameplayTag& Tag : Volume->LocationTags.GameplayTags)
+        {
+            const FName TagName = Tag.TagName;
+            Found = Step == 0 ? Pick([&](const FQuestLocation& Place) { return Place.bMapEntry && Place.Tag == TagName && SameEvents(Place.Events, Events); })
+                  : Step == 1 ? Pick([&](const FQuestLocation& Place) { return !Place.bMapEntry && Place.Tag == TagName; })
+                              : Pick([&](const FQuestLocation& Place) { return Place.bMapEntry && Place.Tag == TagName && (Shares(Place) || Place.Events.Num() == 0 || Events.Num() == 0); });
+            if (Found)
+            {
+                How = Step == 1 ? L"its tag's row of the quest location table" : L"the challenge map's entry for its tag";
+                break;
+            }
+        }
+    }
+    const FString FacingName = Found ? FString() : PlayerFacingNameOf(Volume);
+    if (!FacingName.IsEmpty())
+    {
+        const auto Named = [&FacingName](const FQuestLocation& Place) { return Place.bMapEntry && Place.Text.Equals(FacingName, ESearchCase::IgnoreCase); };
+        Found = Pick([&](const FQuestLocation& Place) { return Named(Place) && Shares(Place); });
+        Found = Found ? Found : Pick([&](const FQuestLocation& Place) { return Named(Place) && Place.Events.Num() == 0; });
+        Found = Found ? Found : Pick(Named);
+        How = L"the challenge map's entry for its map name";
+    }
+    if (!Found)
+    {
+        return false;
+    }
+    OutLocation = Found->Location;
+    FString EventList;
+    for (const FString& Event : Found->Events)
+    {
+        EventList += (EventList.IsEmpty() ? L" during " : L", ") + Event;
+    }
+    OutSource = FString::Printf(L"%s (%s%s%s)", How, *Found->Tag.ToString(), Found->Text.IsEmpty() ? L"" : *(L" \"" + Found->Text + L"\""), *EventList);
+    return true;
+}
+
 // The middle of a region of the discovery mask, on the median height of the terrain actors in it. False when the region
 // is empty or there is no mask.
 static bool FindRegionMiddle(const FWorldData& Data, int32_t BitId, FVector& OutLocation, int64_t& OutPixels)
@@ -1656,6 +1799,19 @@ static FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, 
         Resolved.Kind = L"plot tags";
         FString CameraSource;
         FindCameras(Volume, SubjectWords, Data, Resolved.Cameras, CameraSource);
+        return Resolved;
+    }
+
+    // Season 11 on, where no plot is tagged for it (12.50 on: none is): the place the challenge map marks for its tag,
+    // the build's own location for it, standing over it as over a landmark (its own size).
+    FVector Marked;
+    FString MarkedSource;
+    if (Data.bMapPoiData && FindQuestIndicatorLocation(Volume, Data, Marked, MarkedSource))
+    {
+        Resolved.Places.Add({ L"quest indicator data", FBox(Marked, Marked), Marked });
+        Resolved.Source = FString::Printf(L"%s at %s", *MarkedSource, *Describe(Marked));
+        Resolved.bFromLandmark = true;
+        Resolved.Kind = L"quest indicator data";
         return Resolved;
     }
 
@@ -2311,8 +2467,9 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         GatherTerrain(World, Data);
         GatherDiscoveryMask(World, Data);
         GatherActorClasses(World, Data);
-        UE_LOG(LogFort, Log, TEXT("POI: %d actors on the terrain tiles, %d actor classes in the world; discovery mask %s"), Data.Terrain.Num(), Data.ActorClasses.Num(),
-            *(Data.Mask.Pixels ? FString(L"read") : L"missing: " + Data.Mask.Missing));
+        GatherQuestIndicatorData(Data);
+        UE_LOG(LogFort, Log, TEXT("POI: %d actors on the terrain tiles, %d actor classes in the world; discovery mask %s; quest indicator data: %s"), Data.Terrain.Num(), Data.ActorClasses.Num(),
+            *(Data.Mask.Pixels ? FString(L"read") : L"missing: " + Data.Mask.Missing), *Data.QuestSource);
 
         // The numbered sets, and the plots a subject of several words names in full (ResolveByName).
         Data.PlotNamedBy.AddDefaulted(Data.Plots.Num());

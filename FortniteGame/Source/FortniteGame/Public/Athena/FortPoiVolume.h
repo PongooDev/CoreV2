@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Components/PrimitiveComponent.h"
+#include "Containers/Array.h"
 #include "Containers/UnrealString.h"
 #include "GameFramework/Volume.h"
 #include "GameplayTagContainer.h"
@@ -39,6 +40,9 @@ public:
     DefineOptionalUProperty(float, CurrentFortPoiVolumeSize)
     DefineUProperty(FGameplayTagContainer, LocationTags)
     DefineUProperty(UFortPoiCollisionComponent*, PoiCollisionComp)
+    // 13.00 on: the calendar events the volume holds during (Season 13's water levels, "WL0" to "WL7"); none for one that
+    // always does. 13.00's Fortilla is four volumes with one tag, one per range of levels, each at its own place.
+    DefineOptionalUProperty(TArray<FString>, EventsEnabledDuring)
 
     // Gives every POI volume of World that has no brush component a box where the world's own data puts it (actor tags,
     // arena cameras, streamed level names; see FortPoiVolume.cpp), so the manager's overlap tests work. Volumes that have

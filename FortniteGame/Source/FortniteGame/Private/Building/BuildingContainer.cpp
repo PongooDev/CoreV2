@@ -216,6 +216,27 @@ void ABuildingContainer::SetSearched(AFortPawn* Searcher)
     ContainerSlot<void (*)(ABuildingContainer*, AFortPawn*)>(this, Natives::ABuildingContainer_HideContainerIndex - Natives::ABuildingContainer_SpawnLootIndex + 1)(this, Searcher);
 }
 
+// Whether HookVTables restored OnCeaseRelevant; SpawnLoot leaves the octree removal to it then. Core's hook data.
+static bool bOnCeaseRelevantRestored = false;
+
+void ABuildingContainer::OnCeaseRelevant()
+{
+#if WITH_SERVER_CODE
+    // Epic's body is compiled out; best guess UAthenaAIServiceLoot::UnregisterChestLoot(*this) (see the header). Core's
+    // bots' loot octree is the 11.00+ server bot manager's: Epic's player bots stop looking for a container searched,
+    // killed or gone.
+    if (UFortServerBotManagerAthena* const BotManager = UFortServerBotManagerAthena::GetServerBotManager(this))
+    {
+        BotManager->RemoveLootActor(this);
+    }
+#endif
+}
+
+void ABuildingContainer::OnCeaseRelevantHK(ABuildingContainer* This)
+{
+    This->OnCeaseRelevant();
+}
+
 void ABuildingContainer::BounceContainer()
 {
     Reflection::FParams Params(StaticFunction_BounceContainer());
@@ -1241,8 +1262,9 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
                 HideContainer();
             }
         }
-        // Epic's player bots (11.00+) stop looking for it (UFortServerBotManagerAthena::RemoveLootActor).
-        if (UFortServerBotManagerAthena* const BotManager = bAthena ? UFortServerBotManagerAthena::GetServerBotManager(this) : nullptr)
+        // Epic's player bots (11.00+) stop looking for it (UFortServerBotManagerAthena::RemoveLootActor). Where OnCeaseRelevant
+        // is restored, SetSearched's SetContainerSearched ends on it (a destroyed one had it from HandleDestroyed).
+        if (UFortServerBotManagerAthena* const BotManager = bAthena && !bOnCeaseRelevantRestored ? UFortServerBotManagerAthena::GetServerBotManager(this) : nullptr)
         {
             BotManager->RemoveLootActor(this);
         }
@@ -1357,6 +1379,13 @@ void ABuildingContainer::HookVTables()
         {
             PostLoadOG = reinterpret_cast<decltype(PostLoadOG)>(StrippedPostLoad);
             Hooks::SwapVTable(L"ABuildingContainer::PostLoad", VTable, PostLoadIndex, reinterpret_cast<void*>(&PostLoadHK));
+        }
+
+        // The slot is shared with every other stub (nullsub), so each container vtable that still has it is swapped.
+        const int32_t OnCeaseRelevantIndex = Natives::ABuildingContainer_OnCeaseRelevantIndex;
+        if (OnCeaseRelevantIndex >= 0 && Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[OnCeaseRelevantIndex])))
+        {
+            bOnCeaseRelevantRestored |= Hooks::SwapVTable(L"ABuildingContainer::OnCeaseRelevant", VTable, OnCeaseRelevantIndex, reinterpret_cast<void*>(&OnCeaseRelevantHK));
         }
     }
 }

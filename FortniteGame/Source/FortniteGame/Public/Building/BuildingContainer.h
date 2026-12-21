@@ -113,6 +113,19 @@ public:
     void OnPickupSpawn(AFortPickup* Pickup, const AFortPlayerController* Looter);
     void HideContainer();
     void SetSearched(AFortPawn* Searcher);
+    // 21.40's protected virtuals after GetSearchTime (slots 521/522; 12.61 487/488, 12.00 484/485, 11.31 478/479), stubs in
+    // every client. Their callers are intact: BeginPlay's Athena branch calls OnBecomeRelevant (11.31 on), and 21.40's
+    // WorldReady and AthenaPostApplyPlaylistDataTables end on it unless the container is destroyed (+0x4F2 & 8, the bit
+    // K2_DestroyActor tests); OnCeaseRelevant ends SetContainerSearched and starts HandleDestroyed (21.40 Die 0x1494C5080
+    // -> HandleOutOfHealth -> HandleDestroyed) and EndPlay. Not a loot or existence roll: 21.40's
+    // UAthenaAIServiceLoot::UnregisterChestLoot (0x1536CA8D0, drops the container from the bots' loot octree or marks it
+    // searched) has no caller left in the client, and RegisterChestLoot only LookForExistingLootActors', so these most
+    // likely were the per-container register and unregister. OnBecomeRelevant stays a stub: Core's PopulateLootOctree
+    // (the bots mutator's start, Epic's LookForExistingLootActors moment) adds the world's containers, and the virtual
+    // runs before any bot manager exists. OnCeaseRelevant is restored (HookVTables, Natives::
+    // ABuildingContainer_OnCeaseRelevantIndex): the bus-time spawn-percent roll kills containers after the octree is
+    // filled, and a killed one reaches HandleDestroyed.
+    void OnCeaseRelevant();
     void OnFloorLootLevelShown();
     void OnFloorLootLevelHidden();
 
@@ -124,6 +137,7 @@ private:
     static void PostUpdateSuperHK(ABuildingContainer* This, uint8_t State, FFortBuildingRandomList* RandomList);
     static void InitializeTierGroupDataHK(ABuildingContainer* This, uint8_t State, bool bInitializeAgain);
     static bool SpawnLootHK(ABuildingContainer* This, AFortPawn* Looter, uint8_t InPickupSourceTypeFlag, uint8_t InPickupSpawnSource);
+    static void OnCeaseRelevantHK(ABuildingContainer* This);
     static inline void (*PostLoadOG)(ABuildingContainer* This) = nullptr;
     DECLARE_FUNCTION(execOnFloorLootLevelShown);
     DECLARE_FUNCTION(execOnFloorLootLevelHidden);

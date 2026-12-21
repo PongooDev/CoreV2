@@ -1692,6 +1692,9 @@ namespace Natives
     // (AllowsContainerItemCacheLootDrops comes between).
     inline int32_t ABuildingContainer_ModifyLootDropsIndex = -1;
     inline int32_t ABuildingContainer_HideContainerIndex = -1;
+    // ABuildingContainer::OnCeaseRelevant, the stub SetContainerSearched ends on (HideContainer's index + 5); -1 where
+    // the build has no such call.
+    inline int32_t ABuildingContainer_OnCeaseRelevantIndex = -1;
     inline int32_t ABuildingContainer_InitializeTierGroupDataIndex = -1;
     // From 11.00: rolls PotentialRandomUpgrades and puts the one that hits in SearchLootTierGroup (bRoll false: marks the
     // container rolled without one).

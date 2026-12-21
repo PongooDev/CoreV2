@@ -270,7 +270,8 @@ public:
     // supply drop that moves again; whatever removed taken pickups and opened chests is compiled out (21.40 tracks them
     // in UAthenaAIServiceLoot, with RemoveInvalidChestFromOctreeProbability, a property 11.00's manager has and nothing
     // reads). Core's best guess at Epic's moments: a pickup as it is destroyed (PopulateLootOctree binds AActor::
-    // OnDestroyed as it adds one) and a container once searched (ABuildingContainer::SpawnLoot). Without it each bot
+    // OnDestroyed as it adds one) and a container once searched, killed or gone (ABuildingContainer::OnCeaseRelevant
+    // where the build has the slot, likely Epic's UnregisterChestLoot caller; else ABuildingContainer::SpawnLoot). Without it each bot
     // walked to every taken pickup and opened chest once before its evaluator's own blacklist dropped it.
     // Checked on 11.20 (CL-10297577): Add (0x1302060) and Remove (0x131B320) are still only called by
     // UpdateSupplyDropStatus (0x1491DE0). The evaluator's gather (0x12DF080) takes every element in range, filtered only

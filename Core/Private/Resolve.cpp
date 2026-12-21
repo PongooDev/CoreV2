@@ -21969,6 +21969,18 @@ bool Finder::ResolveBuildingLootLive()
     }
     const int32_t ModifyLootDropsIndex = SpawnLootIndex >= 0 ? SpawnLootIndex + (bItemCacheSlot ? 2 : 1) : -1;
 
+    // ABuildingContainer::OnCeaseRelevant (21.40 slot 522, 0x1495352A0, a stub): SetContainerSearched, the slot after
+    // HideContainer, ends on it, five slots after HideContainer (21.40 0x149541930 [rax+1050h], 12.61 0xFFFF80099AC09FD0
+    // jmp [rax+0F40h], 12.00 0xFFFF8008905844D0 [rax+0F28h], 11.31 0xFFFF800891838930 [rax+0EF8h]). Only that slot, and
+    // only while it's a stub: builds without the virtual make no such call.
+    int32_t OnCeaseRelevantIndex = -1;
+    const uintptr_t SetContainerSearched = SearchedState ? VTableEntry(ContainerVTable, HideContainerIndex + 1) : 0;
+    const uintptr_t SetContainerSearchedEnd = SetContainerSearched ? Finder::FunctionEnd(SetContainerSearched) : 0;
+    for (uintptr_t Site = SetContainerSearchedEnd ? FindVirtualCall(SetContainerSearched, SetContainerSearchedEnd) : 0; Site && OnCeaseRelevantIndex < 0; Site = FindVirtualCall(Site + 1, SetContainerSearchedEnd))
+    {
+        OnCeaseRelevantIndex = VirtualSlot(Site) == HideContainerIndex + 5 && Finder::IsStubFunction(VTableEntry(ContainerVTable, HideContainerIndex + 5)) ? HideContainerIndex + 5 : -1;
+    }
+
     uintptr_t UpdateActorRecord = 0;
     for (uintptr_t Site = SearchedState ? SearchedState + 4 : 0; Site && !UpdateActorRecord && Site < SearchedState + 0x10 && Site + 5 <= HideContainerEnd; ++Site)
     {
@@ -22058,6 +22070,7 @@ bool Finder::ResolveBuildingLootLive()
     Natives::AFortWorldManager_UpdateActorRecord = reinterpret_cast<decltype(Natives::AFortWorldManager_UpdateActorRecord)>(UpdateActorRecord);
     Natives::AFortPlayerStateZone_ModifyStatIndex = ModifyStatIndex;
     Natives::ABuildingContainer_HideContainerIndex = HideContainerIndex;
+    Natives::ABuildingContainer_OnCeaseRelevantIndex = OnCeaseRelevantIndex;
     Natives::ABuildingContainer_InitializeTierGroupDataIndex = InitializeTierGroupDataIndex;
     Natives::ABuildingContainer_IsAlreadySearchedIndex = IsAlreadySearchedIndex;
     Natives::ABuildingContainer_SpawnLootIndex = SpawnLootIndex;

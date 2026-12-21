@@ -1271,7 +1271,7 @@ bool UFortServerBotManagerAthena::RemoveLootActor(AActor* LootActor)
     {
         ++Logged;
         UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s leaves %s's loot octree (%s)"), *reinterpret_cast<UObject*>(LootActor)->GetName(), *GetName(),
-            reinterpret_cast<UObject*>(LootActor)->IsA(ABuildingContainer::StaticClass()) ? L"searched" : L"destroyed or moved");
+            reinterpret_cast<UObject*>(LootActor)->IsA(ABuildingContainer::StaticClass()) ? L"searched, killed or gone" : L"destroyed or moved");
     }
     return true;
 #else

@@ -697,7 +697,8 @@ void AFortGameModeAthena::ApplyContainerSpawnPercents()
     // are only reflection strings). Best guess at Epic's moment: each container's ABuildingContainer::WorldReady (21.40
     // 0x149553B60, 12.61 0xFFFF80099AC13270, 12.00 0xFFFF80089058C640, 10.40 0xFFFF800893D6D7C0, 7.40 0xFFFF8009E1262A30:
     // the older two only set flag bits on authority, no roll), whose 21.40 Athena-game-mode block casts the game
-    // state and then calls nothing (compiled out); the world manager calls it on every placed actor just before the game
+    // state, sets its flags and ends on OnBecomeRelevant (the bots' loot octree, not a roll: BuildingContainer.h); the
+    // world manager calls it on every placed actor just before the game
     // mode's FinishWorldInitialization, so the roll here, one world-wide pass right after, is the same moment. Core's
     // name: Epic's function is not in any client.
     if (FParse::Param(FCommandLine::Get(), L"SpawnAllLoot"))

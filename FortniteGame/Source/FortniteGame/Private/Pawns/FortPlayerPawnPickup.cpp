@@ -168,6 +168,28 @@ void AFortPlayerPawn::ServerHandlePickupWithRequestedSwap_Implementation(AFortPi
 #endif
 }
 
+void AFortPlayerPawn::ServerHandlePickupInfo_Implementation(AFortPickup* Pickup, const FFortPickupRequestInfo& Params)
+{
+#if WITH_SERVER_CODE
+    // 13.20's three senders fill Params from the same places 13.00 sent its three RPCs from: a plain interact (0x2526550)
+    // names no item, a held one (0x2526600) sets bUseRequestedSwap and names the held weapon, and an auto pickup that
+    // upgrades a weapon (TryToAutoPickupWeapon, 0x282A260) names the item it replaces. All set bTrySwapWithWeapon.
+    const FGuid SwapWithItem = Params.SwapWithItem;
+    if (Params.bUseRequestedSwap)
+    {
+        ServerHandlePickupWithRequestedSwap_Implementation(Pickup, SwapWithItem, Params.FlyTime, Params.Direction, Params.bPlayPickupSound);
+    }
+    else if (SwapWithItem.IsValid())
+    {
+        ServerHandlePickupWithSwap_Implementation(Pickup, SwapWithItem, Params.FlyTime, Params.Direction, Params.bPlayPickupSound);
+    }
+    else
+    {
+        ServerHandlePickup_Implementation(Pickup, Params.FlyTime, Params.Direction, Params.bPlayPickupSound);
+    }
+#endif
+}
+
 bool AFortPlayerPawn::ConsumeRequestedSwap(const AFortPickup* Pickup)
 {
     bool bRequested = false;
@@ -185,22 +207,27 @@ bool AFortPlayerPawn::ConsumeRequestedSwap(const AFortPickup* Pickup)
 
 void AFortPlayerPawn::HookPickupVTables()
 {
-    const int32_t Index = Finder::ImplementationIndex(StaticFunction_ServerHandlePickup());
+    // 13.20 (CL-13777676): ServerHandlePickup is no RPC any more, it packs its parameters (0x281C670) and sends
+    // ServerHandlePickupInfo, whose _Implementation is the one that is stripped.
+    UFunction* PickupInfo = FindStaticFunction_ServerHandlePickupInfo();
+    const int32_t Index = Finder::ImplementationIndex(PickupInfo ? PickupInfo : StaticFunction_ServerHandlePickup());
+    const TCHAR* ImplementationName = PickupInfo ? TEXT("AFortPlayerPawn::ServerHandlePickupInfo_Implementation") : TEXT("AFortPlayerPawn::ServerHandlePickup_Implementation");
+    void* Replacement = PickupInfo ? reinterpret_cast<void*>(&ServerHandlePickupInfo_ImplementationHK) : reinterpret_cast<void*>(&ServerHandlePickup_ImplementationHK);
     UObject* PawnDefault = StaticClass() ? StaticClass()->GetDefaultObject(false) : nullptr;
     void** PawnVTable = PawnDefault ? *reinterpret_cast<void***>(PawnDefault) : nullptr;
     if (Index < 0 || !PawnVTable)
     {
-        UE_LOG(LogFortPickup, Error, TEXT("Finder: AFortPlayerPawn::ServerHandlePickup_Implementation slot not found"));
+        UE_LOG(LogFortPickup, Error, TEXT("Finder: %s slot not found"), ImplementationName);
         return;
     }
     if (!Finder::IsStubFunction(reinterpret_cast<uintptr_t>(PawnVTable[Index])))
     {
-        UE_LOG(LogFortPickup, Log, TEXT("Finder: AFortPlayerPawn::ServerHandlePickup_Implementation (slot 0x%X) is native in this build"), Index);
+        UE_LOG(LogFortPickup, Log, TEXT("Finder: %s (slot 0x%X) is native in this build"), ImplementationName, Index);
         return;
     }
     if (!Natives::AFortPickup_SetPickupTarget && !Finder::ResolvePickupGiveLive())
     {
-        UE_LOG(LogFortPickup, Error, TEXT("Pickup: ServerHandlePickup_Implementation is stripped and AFortPickup::SetPickupTarget wasn't found, nobody can pick anything up"));
+        UE_LOG(LogFortPickup, Error, TEXT("Pickup: %s is stripped and AFortPickup::SetPickupTarget wasn't found, nobody can pick anything up"), ImplementationName);
         return;
     }
 
@@ -211,7 +238,7 @@ void AFortPlayerPawn::HookPickupVTables()
         void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
         if (VTable && Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Index])))
         {
-            Hooks::SwapVTable(L"AFortPlayerPawn::ServerHandlePickup_Implementation", VTable, Index, reinterpret_cast<void*>(&ServerHandlePickup_ImplementationHK));
+            Hooks::SwapVTable(ImplementationName, VTable, Index, Replacement);
         }
     }
 
@@ -248,6 +275,11 @@ void AFortPlayerPawn::HookPickupVTables()
 void AFortPlayerPawn::ServerHandlePickup_ImplementationHK(AFortPlayerPawn* This, AFortPickup* Pickup, float InFlyTime, const FVector& InStartDirection, bool bPlayPickupSound)
 {
     This->ServerHandlePickup_Implementation(Pickup, InFlyTime, InStartDirection, bPlayPickupSound);
+}
+
+void AFortPlayerPawn::ServerHandlePickupInfo_ImplementationHK(AFortPlayerPawn* This, AFortPickup* Pickup, const FFortPickupRequestInfo* Params)
+{
+    This->ServerHandlePickupInfo_Implementation(Pickup, *Params);
 }
 
 void AFortPlayerPawn::ServerHandlePickupWithSwap_ImplementationHK(AFortPlayerPawn* This, AFortPickup* Pickup, const FGuid& Swap, float InFlyTime, const FVector& InStartDirection, bool bPlayPickupSound)

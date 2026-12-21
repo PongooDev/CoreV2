@@ -57,6 +57,20 @@ public:
     static bool HasVehicle() { return Member_Vehicle.IsAvailable(); }
 };
 
+// 13.20 (CL-13777676): what the client asks for with a pickup, the one parameter struct that took the place of
+// ServerHandlePickup's, ServerHandlePickupWithSwap's and ServerHandlePickupWithRequestedSwap's own parameters (0x24 bytes).
+struct FFortPickupRequestInfo
+{
+    DefineUnrealStruct(FFortPickupRequestInfo, FortniteGame)
+
+public:
+    DefineUProperty(FGuid, SwapWithItem)
+    DefineUProperty(float, FlyTime)
+    DefineUProperty(FVector, Direction)
+    DefineBitfieldUProperty(bPlayPickupSound)
+    DefineBitfieldUProperty(bUseRequestedSwap)
+};
+
 class AFortPlayerPawn : public AFortPawn
 {
     DefineUnrealClass(AFortPlayerPawn, FortniteGame)
@@ -68,6 +82,8 @@ class AFortPlayerPawn : public AFortPawn
     DefineUFunction(ServerHandlePickupWithSwap)
     // 8.50 (CL-6058028).
     DefineUFunction(ServerHandlePickupWithRequestedSwap)
+    // 13.20 (CL-13777676): the only pickup RPC. ServerHandlePickup stays as a plain native that sends it.
+    DefineUFunction(ServerHandlePickupInfo)
     DefineUFunction(IsUsingPersonalVehicle)
     // 9.10 on.
     DefineUFunction(GetVehicleActor)
@@ -183,6 +199,8 @@ public:
     // in place of ServerHandlePickup while the controller's bTryPickupSwap is set (interact held), Swap being the held
     // weapon's ItemEntryGuid: the held item goes even when the backpack has room.
     void ServerHandlePickupWithRequestedSwap_Implementation(AFortPickup* Pickup, const FGuid& Swap, float InFlyTime, const FVector& InStartDirection, bool bPlayPickupSound);
+    // 13.20's pickup RPC (CL-13777676: the shared empty function, slot 0x1ED), which carries what the three above did.
+    void ServerHandlePickupInfo_Implementation(AFortPickup* Pickup, const FFortPickupRequestInfo& Params);
     // Whether Pickup was taken with ServerHandlePickupWithRequestedSwap; asked once, when it arrives
     // (AFortPickup::GivePickupToPlayer).
     static bool ConsumeRequestedSwap(const AFortPickup* Pickup);
@@ -290,6 +308,8 @@ private:
     static void PushFootstepBankOverrideHK(AFortPlayerPawn* This, int32_t Priority, UObject* InFootstepBankOverride);
     static void PopFootstepBankOverrideHK(AFortPlayerPawn* This, int32_t Priority, UObject* InFootstepBankOverride);
     static void ServerHandlePickup_ImplementationHK(AFortPlayerPawn* This, AFortPickup* Pickup, float InFlyTime, const FVector& InStartDirection, bool bPlayPickupSound);
+    // Params is by value in the build (21.40's signature): 0x24 bytes, so the caller passes its copy's address.
+    static void ServerHandlePickupInfo_ImplementationHK(AFortPlayerPawn* This, AFortPickup* Pickup, const FFortPickupRequestInfo* Params);
     static void ServerHandlePickupWithSwap_ImplementationHK(AFortPlayerPawn* This, AFortPickup* Pickup, const FGuid& Swap, float InFlyTime, const FVector& InStartDirection, bool bPlayPickupSound);
     static void ServerHandlePickupWithRequestedSwap_ImplementationHK(AFortPlayerPawn* This, AFortPickup* Pickup, const FGuid& Swap, float InFlyTime, const FVector& InStartDirection, bool bPlayPickupSound);
 };

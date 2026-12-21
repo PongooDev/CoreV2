@@ -2680,6 +2680,27 @@ static bool HasUnsettledLatePlayers(const FWarmupWatch& Watch)
 
 static void UpdateLatePlayers(AFortGameModeAthena* GameMode);
 
+// Whether a late player who still has to be settled has joined the game (their connection has a player controller):
+// they wait on their team or squad, which PostLogin gives them.
+static bool HasJoinedUnsettledLatePlayers(AFortGameModeAthena* GameMode, const FWarmupWatch& Watch)
+{
+    UWorld* const World = GameMode->GetWorld();
+    UNetDriver* const Driver = World && UNetConnection::HasPlayerID() ? World->GetNetDriver() : nullptr;
+    if (!Driver)
+    {
+        return false;
+    }
+    for (UNetConnection* Connection : static_cast<TArray<UNetConnection*>&>(Driver->ClientConnections))
+    {
+        const FString Id = Connection && Connection->PlayerID.IsValid() ? Connection->PlayerID.ToString() : FString();
+        if (!Id.IsEmpty() && Watch.LateIds.Contains(Id) && !Watch.Settled.Contains(Id) && static_cast<APlayerController*>(Connection->PlayerController))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 // What the server keeps up from the backend's answer and the game phase: the game session's room, the warmup's
 // length, the match opened to late players and their reservations. Each answer, phase change and late player's look
 // runs it.
@@ -2709,16 +2730,16 @@ static void UpdateWarmup(AFortGameModeAthena* GameMode, FWarmupWatch& Watch)
     }
     ReserveLatePlayers(GameMode, Watch, bWarmup);
     // A late player is reserved a place as soon as a report sees their connection, and has to keep it until PickTeam
-    // has given them its team: their Login, after they have loaded the map. No event Core can bind comes in between
-    // on every build (AGameModeBase's PreLogin and PostLogin events, FGameModeEvents, are static native delegates), so
-    // while one is between the two the reservations are looked at every LatePlayerInterval (ReserveLatePlayers), up
-    // to the storm: everyone who came during the warmup is in the game by then.
-    if (HasUnsettledLatePlayers(Watch) && Phase <= EAthenaGamePhase::GetAircraft())
+    // has given them its team: their Login, after they have loaded the map. Where the game mode's Login runs Core's
+    // (AFortGameModeZone::LoginReachesCore), that Login looks at them (UpdateLatePlayersOnLogin), and only a player
+    // who has joined but whose team or squad isn't there yet is looked at again here. Elsewhere (1.7.2's Athena Login
+    // never calls the zone's, and AGameModeBase's PreLogin and PostLogin events, FGameModeEvents, are static native
+    // delegates Core can't bind) the reservations are looked at every LatePlayerInterval from the report that saw
+    // them, up to the storm: everyone who came during the warmup is in the game by then.
+    if (HasUnsettledLatePlayers(Watch) && Phase <= EAthenaGamePhase::GetAircraft() && !Watch.LatePlayersTimer.IsValid()
+        && (!AFortGameModeZone::LoginReachesCore(GameMode) || HasJoinedUnsettledLatePlayers(GameMode, Watch)))
     {
-        if (!Watch.LatePlayersTimer.IsValid())
-        {
-            SetGameModeTimer(GameMode, Watch.LatePlayersTimer, LatePlayerInterval, &UpdateLatePlayers);
-        }
+        SetGameModeTimer(GameMode, Watch.LatePlayersTimer, LatePlayerInterval, &UpdateLatePlayers);
     }
 }
 
@@ -2729,6 +2750,27 @@ static void UpdateLatePlayers(AFortGameModeAthena* GameMode)
         Watch->LatePlayersTimer.Invalidate();
         UpdateWarmup(GameMode, *Watch);
     }
+}
+
+void AFortGameModeAthena::UpdateLatePlayersOnLogin()
+{
+#if WITH_SERVER_CODE
+    // A player joins in one UWorld::SpawnPlayActor call: the game mode's Login (PickTeam reads the beacon's
+    // reservations), the controller's SetPlayer (the connection's PlayerController), then PostLogin, where
+    // AFortGameMode::PostLogin places the player on their team (21.40 0x149E31A00, PlacePlayerOnTeam at 0x149E31B2A).
+    // SpawnPlayActor: 12.61 0xFFFF80099D307DE0, 12.00 0xFFFF800892A7C9D0 (slots 0xE8, 0x182, 0xE9), 10.40
+    // 0xFFFF800895B1BFA0 (0xE3, 0x17D, 0xE4). So a reservation the beacon dropped while the player loaded is made again
+    // here, before PickTeam, and the player is settled on the tick after, with their controller and team.
+    TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe> Watch = WarmupOf(this);
+    AFortGameStateAthena* const GameState = Watch && Watch->bOpened ? AthenaGameStateOf(this) : nullptr;
+    const uint8_t Phase = GameState ? static_cast<uint8_t>(GameState->GamePhase) : 0xFF;
+    if (!GameState || Phase > EAthenaGamePhase::GetAircraft())
+    {
+        return;
+    }
+    ReserveLatePlayers(this, *Watch, Phase == EAthenaGamePhase::GetWarmup());
+    SetGameModeTimer(this, Watch->LatePlayersTimer, NextTickDelay, &UpdateLatePlayers);
+#endif
 }
 
 // Every 30 seconds before the warmup (the settings), every second during it (the match's players and time left),

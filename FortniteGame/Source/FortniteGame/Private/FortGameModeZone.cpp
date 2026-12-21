@@ -766,6 +766,13 @@ void AFortGameModeZone::PostInitializeComponents()
 
 APlayerController* AFortGameModeZone::Login(UPlayer* NewPlayer, ENetRole InRemoteRole, const FString& Portal, const FString& Options, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage)
 {
+#if WITH_SERVER_CODE
+    // Battle Royale's late joiners: their reservation before PickTeam, and a look the tick after PostLogin.
+    if (AFortGameModeAthena* Athena = Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(this)))
+    {
+        Athena->UpdateLatePlayersOnLogin();
+    }
+#endif
     APlayerController* NewPlayerController = LoginOG(this, NewPlayer, InRemoteRole, Portal, Options, UniqueId, ErrorMessage);
 
 #if WITH_SERVER_CODE
@@ -1327,6 +1334,8 @@ namespace
 }
 
 static TMap<void**, FFinishWorldInitialization> SubclassFinishWorldInitialization;
+// The subclasses' own Login bodies whose Super::Login call reaches LoginHK (LoginReachesCore).
+static TArray<uintptr_t> RedirectedSubclassLogins;
 
 void AFortGameModeZone::HookVTables()
 {
@@ -1407,9 +1416,10 @@ void AFortGameModeZone::HookVTables()
             }
             for (const auto& [Call, Target] : Finder::DecodedDirectCalls(SubclassLogin))
             {
-                if (Target == reinterpret_cast<uintptr_t>(ZoneLogin))
+                if (Target == reinterpret_cast<uintptr_t>(ZoneLogin)
+                    && Hooks::RedirectCall(L"AFortGameModeZone subclass Login -> Super::Login", reinterpret_cast<uint8_t*>(Call), reinterpret_cast<void*>(&LoginHK)))
                 {
-                    Hooks::RedirectCall(L"AFortGameModeZone subclass Login -> Super::Login", reinterpret_cast<uint8_t*>(Call), reinterpret_cast<void*>(&LoginHK));
+                    RedirectedSubclassLogins.AddUnique(SubclassLogin);
                 }
             }
         }
@@ -1510,6 +1520,17 @@ void AFortGameModeZone::PostInitializeComponentsHK(AFortGameModeZone* This)
 APlayerController* AFortGameModeZone::LoginHK(AFortGameModeZone* This, UPlayer* NewPlayer, ENetRole InRemoteRole, const FString& Portal, const FString& Options, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage)
 {
     return This->Login(NewPlayer, InRemoteRole, Portal, Options, UniqueId, ErrorMessage);
+}
+
+bool AFortGameModeZone::LoginReachesCore(const AFortGameModeZone* GameMode)
+{
+    const int32_t LoginIndex = Natives::AGameModeBase_LoginIndex;
+    if (!GameMode || !LoginOG || LoginIndex < 0)
+    {
+        return false;
+    }
+    void* const Login = (*reinterpret_cast<void* const* const*>(GameMode))[LoginIndex];
+    return Login == reinterpret_cast<void*>(&LoginHK) || RedirectedSubclassLogins.Contains(reinterpret_cast<uintptr_t>(Login));
 }
 
 APawn* AFortGameModeZone::SpawnDefaultPawnFor_ImplementationHK(AFortGameModeZone* This, AController* NewPlayer, AActor* StartSpot)

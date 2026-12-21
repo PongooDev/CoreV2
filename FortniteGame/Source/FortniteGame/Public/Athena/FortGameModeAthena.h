@@ -347,6 +347,9 @@ public:
     // A tournament's match (9.20 on): asks Core-Backend for the event window the player who logs in plays for, and tells
     // their client (AFortPlayerStateAthena::ClientNotifyMatchEntered).
     void NotifyMatchEntered(AFortPlayerController* Player, const FString& AccountId);
+    // Core's late joining, from Core's AFortGameModeZone::Login before the game's: a joining late player's reservation
+    // is made again if the beacon dropped it, and the late players are looked at on the next tick, after PostLogin.
+    void UpdateLatePlayersOnLogin();
     // Tells each tournament player the placement tiers their team has reached since the last call (10.30 on).
     void ReportTournamentPlacement();
     // Core's: a player's match is over (their team has a place): their AthenaRank event (11.00's Medal_FirstMatchOfTheDay),

@@ -743,10 +743,15 @@ void AFortPlayerController::Possess(APawn* InPawn)
         }
     }
 
-    // 8.00 (CL-5203069) on, AFortGameState::ApplyHomebaseEffectsOnPlayerSetup applies the hero's effects and abilities in
-    // Save the World only, where Core equips the generic player ability set (UFortGlobals::ApplyHeroEffectsAndAbilities).
-    // A Battle Royale player gets the set here, on the player state's ability system the pawn has just taken.
-    if (PossessedPlayerPawn && !bDisguisePossess && Natives::UFortGlobals_ApplyHeroEffectsAndAbilitiesCampaignOnly && AFortGameModeAthena::GetCurrent(this))
+    // 8.00 (CL-5203069) on, a player's generic ability set (jump, sprint, crouch, interact, DBNO, ...; GAS_AthenaPlayer in
+    // the Athena sub game) comes from UFortGlobals::InitializePlayerGameplayAbilities, on the player state's ability system
+    // the pawn has just taken, in every sub game. Epic's player call is server code, compiled out of every client exe
+    // (21.40 too). Where it ran: 21.40's UFortGlobals::EquipGameFeaturePlayerAbilitySetForAllInitializedPlayers
+    // (0x149E7C330) gives a feature's set to each controller whose pawn is an AFortPlayerPawn with
+    // ShouldInitializeGameplayAbilitiesForPlayer() (false for AFortRemoteControlledPawnAthena and AFortCharacterVehicle,
+    // returned above), so the grant runs when a controller possesses a player pawn. Best guess: the server half of
+    // AFortPlayerPawn::PossessedBy, which this Possess wraps. Before 8.00 the set comes from UFortGlobals::Hook's fallback.
+    if (PossessedPlayerPawn && !bDisguisePossess && Natives::UFortGlobals_ApplyHeroEffectsAndAbilitiesCampaignOnly)
     {
         static UClass* const PlayerStateInterfaceClass = FindObject<UClass>(nullptr, L"/Script/GameplayAbilities.AbilitySystemInterface");
         UObject* const PlayerStateObject = reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState));

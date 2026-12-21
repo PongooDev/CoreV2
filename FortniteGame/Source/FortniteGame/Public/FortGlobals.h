@@ -26,14 +26,16 @@ public:
     // interact, DBNO, death and the rest; 8.40 on, in the Athena sub game, AthenaPlayerAbilitySet, GAS_AthenaPlayer) on
     // their player state's ability system, as UFortGlobals::InitializePlayerGameplayAbilities does for a
     // PlayerStateOrProxy. Equipped once: nothing happens when the ability system already has every ability of the set.
-    // Only on builds whose ApplyHeroEffectsAndAbilities runs in Save the World only (8.00 on); older builds get the set
-    // from that function (EquipGenericPlayerAbilitySet).
+    // Every sub game: the Athena sub game's set (above), else GenericPlayerAbilitySet. Only on builds whose
+    // ApplyHeroEffectsAndAbilities runs in Save the World only (8.00 on); older builds get the set after that function
+    // (EquipGenericPlayerAbilitySet).
     static void InitializePlayerGameplayAbilities(IAbilitySystemInterface* PlayerStateOrProxy, AActor* OwnerFallback = nullptr);
 
     static void Hook();
 
 private:
-    // Core's step after the game's: the generic player ability set for a server-side ability system (both signatures).
+    // Before 8.00, Core's step after the game's: the generic player ability set for a server-side ability system (both
+    // signatures).
     static void EquipGenericPlayerAbilitySet(IAbilitySystemInterface* AbilitySystem, FScriptArray& OutAbilitySetHandles);
 
     static inline void (*ApplyHeroEffectsAndAbilitiesOG)(UFortHero* Hero, IAbilitySystemInterface* AbilitySystem, TArray<FActiveGameplayEffectHandle>& OutEffectHandles, FScriptArray& OutAbilitySetHandles) = nullptr;

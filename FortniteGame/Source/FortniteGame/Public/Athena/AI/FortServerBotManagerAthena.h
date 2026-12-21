@@ -45,12 +45,19 @@ struct FBattleBusPOI
     DefineUnrealStruct(FBattleBusPOI, FortniteGame)
 
 public:
+    // BP_PhoebeManager: Value 1 x Phoebe_ManagerData's Phoebe.POI.<Name>.IsEnabled row. The pick skips a disabled entry
+    // (13.00 0x...CA476AD0's weighting tests it, FScalableFloat::AsBool).
+    DefineUStructProperty(FScalableFloat, IsEnabled)
     DefineUProperty(FGameplayTagQuery, POIFilterQuery)
+    // A UCurveFloat (Phoebe_SelectPOIToJumpChanceByDistance on BP_PhoebeManager): the entry's weight by its distance to
+    // the flight path. Optional: 13.00's setup weighs 1 - the normalised distance without one.
+    DefineUProperty(UObject*, TagQueryWeightChance)
     DefineUProperty(TArray<AFortPoiVolume*>, ValidPOIVolumeList)
     // EQS_Phoebe_FindLocationInPOI on every BP_PhoebeManager entry (12.00). A soft pointer: the build's setup only Gets it.
     DefineUProperty(TAssetPtr<UObject>, FindLocationsAroundPOIQuery)
 
     static bool HasFindLocationsAroundPOIQuery() { return Member_FindLocationsAroundPOIQuery.IsAvailable(); }
+    static bool HasIsEnabled() { return Member_IsEnabled.IsAvailable() && Member_TagQueryWeightChance.IsAvailable(); }
 };
 
 // 11.00's FNavigationPOI (0x78): a place a landed bot may travel to next. UFortAthenaAIBotEvaluator_SelectNextPOI's
@@ -62,8 +69,11 @@ struct FNavigationPOI
     DefineUnrealStruct(FNavigationPOI, FortniteGame)
 
 public:
+    DefineUStructProperty(FScalableFloat, IsEnabled)
     DefineUProperty(FGameplayTagQuery, POIFilterQuery)
     DefineUProperty(TArray<AFortPoiVolume*>, ValidPOIVolumeList)
+
+    static bool HasIsEnabled() { return Member_IsEnabled.IsAvailable(); }
 };
 
 // 11.00's FFortBotItemDataTableRow (FTableRowBase, 0x18): an item tag the bots may use. BP_PhoebeManager's
@@ -126,6 +136,10 @@ public:
     {
         return HasBusDropCaches() && FBattleBusPOI::StaticStruct() && Member_BattleBusTagQueryPOIList.IsAvailable() && Member_SecondaryBattleBusTagQueryPOIList.IsAvailable();
     }
+    // The share of squads that may also drop at the secondary list (BP_PhoebeManager: 1 x Phoebe_ManagerData row
+    // Phoebe.UseAllBattleBusPOIsSquadRatio); 13.00's setup (0x1E36E60) makes RemainingSquadsToUseAllPOIs from it.
+    DefineUStructProperty(FScalableFloat, UseAllBattleBusPOIsSquadRatio)
+    static bool HasUseAllBattleBusPOIsSquadRatio() { return Member_UseAllBattleBusPOIsSquadRatio.IsAvailable(); }
     DefineUStructArrayProperty(FNavigationPOI, OnGroundTagQueryPOIList)
     static bool HasOnGroundPOIs() { return HasBusDropCaches() && FNavigationPOI::StaticStruct() && Member_OnGroundTagQueryPOIList.IsAvailable(); }
 

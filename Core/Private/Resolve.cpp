@@ -17155,11 +17155,39 @@ bool Finder::ResolveBusDropPOILocationsLive()
                 break;
             }
         }
+        // 13.00 (CL-13649278): SetBotMutator (0x1E52DC0) calls UFortServerBotManagerAthena::CachePointsOnNavMesh
+        // (21.40's name, from its log; 0x1E33910), which caches the foundations and then calls the bus setup (0x1E33610)
+        // and the on-ground one (0x1E337C0), so the bus setup is the first of them one call deeper.
+        for (const std::pair<uintptr_t, uintptr_t>& Call : BusSetup ? std::vector<std::pair<uintptr_t, uintptr_t>>() : Finder::DecodedDirectCalls(SetBotMutator))
+        {
+            for (const std::pair<uintptr_t, uintptr_t>& Inner : Finder::DecodedDirectCalls(Call.second))
+            {
+                if (Inner.second == Setups[0] || Inner.second == Setups[1])
+                {
+                    BusSetup = Inner.second;
+                    break;
+                }
+            }
+            if (BusSetup)
+            {
+                break;
+            }
+        }
     }
     if (!BusSetup)
     {
-        Log::Info(L"Finder: UFortServerBotManagerAthena's bus drop POI setup not found ({} function(s) log its missing game state, SetBotMutator {})", Setups.size(),
+        // 11.00-11.50 keep no two such functions (the setup went with CreateServerBotManager, or is inlined); a build
+        // with both has the setup and should have been found.
+        const std::wstring Message = std::format(L"Finder: UFortServerBotManagerAthena's bus drop POI setup not found ({} function(s) log its missing game state, SetBotMutator {})", Setups.size(),
             SetBotMutator ? std::format(L"0x{:X}", SetBotMutator - Finder::ImageBase()) : std::wstring(L"not found"));
+        if (Setups.size() != 2)
+        {
+            Log::Info(L"{}", Message);
+        }
+        else
+        {
+            Log::Error(L"{}, so the bus POI entries keep no flight path weights", Message);
+        }
         return false;
     }
     Natives::UFortServerBotManagerAthena_CacheBusDropPOILocations = reinterpret_cast<decltype(Natives::UFortServerBotManagerAthena_CacheBusDropPOILocations)>(BusSetup);

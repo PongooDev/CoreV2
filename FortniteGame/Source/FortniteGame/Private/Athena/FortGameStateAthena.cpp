@@ -498,18 +498,54 @@ static int32_t GetBlackboardEnum(UObject* Blackboard, const FName& KeyName)
 
 // Log only: where a bot's bus jump stands (BT_Phoebe's keys, its UFortAthenaAIBotEvaluator_JumpOffBus) and the
 // manager's drop caches.
+// The bot's JumpOffBus destination on its blackboard (AIEvaluator_JumpOffBus_Destination); zero without one.
+static FVector GetBotDropDestination(UObject* Blackboard)
+{
+    static const FName DestinationKey(L"AIEvaluator_JumpOffBus_Destination");
+    UFunction* const GetValueAsVector = Blackboard ? Blackboard->FindFunction(FName(L"GetValueAsVector")) : nullptr;
+    Reflection::FParams VectorParams(GetValueAsVector, true);
+    return GetValueAsVector && VectorParams.Set(L"KeyName", DestinationKey) && VectorParams.Call(Blackboard) ? VectorParams.Take<FVector>(L"ReturnValue") : FVector(0.0f, 0.0f, 0.0f);
+}
+
+static bool IsBotDropDestinationUnset(const FVector& Destination)
+{
+    return FMath::Abs(Destination.X) > 1.0e30f || (Destination.X == 0.0f && Destination.Y == 0.0f);
+}
+
+// How many different spots (within 10 m) the bots' JumpOffBus evaluators picked, of OutWithSpot bots that have one.
+static int32_t CountBotDropSpots(const TArray<TWeakObjectPtr<AActor>>& Bots, int32_t& OutWithSpot)
+{
+    TArray<FVector> Spots;
+    OutWithSpot = 0;
+    for (const TWeakObjectPtr<AActor>& Weak : Bots)
+    {
+        const FVector Destination = GetBotDropDestination(BlackboardOf(Weak.Get()));
+        if (IsBotDropDestinationUnset(Destination))
+        {
+            continue;
+        }
+        ++OutWithSpot;
+        bool bKnown = false;
+        for (const FVector& Spot : Spots)
+        {
+            bKnown = bKnown || (FMath::Abs(Spot.X - Destination.X) < 1000.0f && FMath::Abs(Spot.Y - Destination.Y) < 1000.0f);
+        }
+        if (!bKnown)
+        {
+            Spots.Add(Destination);
+        }
+    }
+    return Spots.Num();
+}
+
 static FString DescribeBotDrop(AActor* Controller)
 {
     static const FName StepKey(L"AIEvaluator_Global_GamePhaseStep");
     static const FName IsInBusKey(L"AIEvaluator_Global_IsInBus");
     static const FName JumpStatusKey(L"AIEvaluator_JumpOffBus_ExecutionStatus");
-    static const FName DestinationKey(L"AIEvaluator_JumpOffBus_Destination");
     UObject* const Blackboard = BlackboardOf(Controller);
-    UFunction* const GetValueAsVector = Blackboard ? Blackboard->FindFunction(FName(L"GetValueAsVector")) : nullptr;
     UFunction* const GetValueAsBool = Blackboard ? Blackboard->FindFunction(FName(L"GetValueAsBool")) : nullptr;
-    Reflection::FParams VectorParams(GetValueAsVector, true);
-    const FVector Destination = GetValueAsVector && VectorParams.Set(L"KeyName", DestinationKey) && VectorParams.Call(Blackboard) ? VectorParams.Take<FVector>(L"ReturnValue")
-                                                                                                                                   : FVector(0.0f, 0.0f, 0.0f);
+    const FVector Destination = GetBotDropDestination(Blackboard);
     Reflection::FParams BoolParams(GetValueAsBool, true);
     const bool bInBus = GetValueAsBool && BoolParams.Set(L"KeyName", IsInBusKey) && BoolParams.Call(Blackboard) && BoolParams.Take<bool>(L"ReturnValue");
     // The evaluator the service made for the bot (AFortAthenaAIBotController::AIEvaluators) and its BusDroppingVolume.
@@ -527,7 +563,7 @@ static FString DescribeBotDrop(AActor* Controller)
         UObject* const Volume = VolumeProperty ? *reinterpret_cast<UObject* const*>(reinterpret_cast<const uint8_t*>(Candidate) + VolumeProperty->GetOffset_ForInternal()) : nullptr;
         Evaluator = L"its JumpOffBus evaluator's volume " + (Volume ? Volume->GetName() : FString(L"none"));
     }
-    const bool bUnset = FMath::Abs(Destination.X) > 1.0e30f || (Destination.X == 0.0f && Destination.Y == 0.0f);
+    const bool bUnset = IsBotDropDestinationUnset(Destination);
     return FString::Printf(L"step %d, on the bus %s, jump status %d, spot %s, %s", GetBlackboardEnum(Blackboard, StepKey), bInBus ? L"yes" : L"no",
         GetBlackboardEnum(Blackboard, JumpStatusKey), *(bUnset ? FString(L"unset") : FString::Printf(L"(%.0f, %.0f, %.0f)", Destination.X, Destination.Y, Destination.Z)), *Evaluator);
 }
@@ -706,8 +742,10 @@ static void ForceBotsOffAircraft(const wchar_t* When)
         Left += ExitBotFromAircraft(Controller) ? 1 : 0;
     }
     BotsAboard.LeftOnTheirOwn = BotsAboard.Bots.Num() - Aboard - BotsAboard.LeftByFallback;
-    UE_LOG(LogFortGameStateAthena, Log, TEXT("Battle Royale bots: %s: %d left the bus through their own jump service, %d through Core's fallback (%d refused); %d still aboard%s, %d of them forced out now"),
-        When, BotsAboard.LeftOnTheirOwn, BotsAboard.LeftByFallback, BotsAboard.FallbackFailed, Aboard, *FirstAboard, Left);
+    int32_t WithSpot = 0;
+    const int32_t Spots = CountBotDropSpots(BotsAboard.Bots, WithSpot);
+    UE_LOG(LogFortGameStateAthena, Log, TEXT("Battle Royale bots: %s: %d left the bus through their own jump service, %d through Core's fallback (%d refused); %d still aboard%s, %d of them forced out now; %d different drop spots among %d bots with one"),
+        When, BotsAboard.LeftOnTheirOwn, BotsAboard.LeftByFallback, BotsAboard.FallbackFailed, Aboard, *FirstAboard, Left, Spots, WithSpot);
 }
 #endif
 
@@ -864,8 +902,10 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
             const int32_t Aboard = CountBotsAboard();
             AActor* const FirstBot = BotsAboard.Bots.Num() > 0 ? BotsAboard.Bots[0].Get() : nullptr;
             UObject* const DropManager = WeakManager.Get();
-            UE_LOG(LogFortGameStateAthena, Log, TEXT("Battle Royale bots: a third into the drop %d of %d bots are aboard; %s: %s; %s"), Aboard, BotsAboard.Bots.Num(), FirstBot ? *FirstBot->GetName() : L"no bot",
-                *(FirstBot ? DescribeBotDrop(FirstBot) : FString()), DropManager && UFortServerBotManagerAthena::StaticClass() && DropManager->IsA(UFortServerBotManagerAthena::StaticClass())
+            int32_t WithSpot = 0;
+            const int32_t Spots = CountBotDropSpots(BotsAboard.Bots, WithSpot);
+            UE_LOG(LogFortGameStateAthena, Log, TEXT("Battle Royale bots: a third into the drop %d of %d bots are aboard, %d with a drop spot, at %d different spots; %s: %s; %s"), Aboard, BotsAboard.Bots.Num(),
+                WithSpot, Spots, FirstBot ? *FirstBot->GetName() : L"no bot", *(FirstBot ? DescribeBotDrop(FirstBot) : FString()), DropManager && UFortServerBotManagerAthena::StaticClass() && DropManager->IsA(UFortServerBotManagerAthena::StaticClass())
                     ? *reinterpret_cast<UFortServerBotManagerAthena*>(DropManager)->DescribeBusDropCaches() : L"no bot manager");
             if (Aboard < BotsAboard.Bots.Num() - BotsAboard.LeftByFallback || Aboard == 0)
             {

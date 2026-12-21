@@ -22,6 +22,7 @@
 #include "Engine/World.h"
 #include "Containers/Map.h"
 #include "Containers/Set.h"
+#include "Engine/CurveTable.h"
 #include "Engine/DataTable.h"
 #include "GameFramework/PlayerState.h"
 #include "GameFramework/Actor.h"
@@ -44,6 +45,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogAthenaBots, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogAthenaBots)
 
 static void CacheBusDropFoundations(UFortServerBotManagerAthena* Manager);
+static void MakePOIListsFromManagerData(UFortServerBotManagerAthena* Manager);
 static void CacheBusDropPOIs(UFortServerBotManagerAthena* Manager);
 static void CacheOnGroundPOIs(UFortServerBotManagerAthena* Manager);
 static void PopulateLootOctree(UFortServerBotManagerAthena* Manager);
@@ -61,6 +63,7 @@ void UFortServerBotManagerAthena::SetBotMutator(AFortAthenaMutator_Bots* InBotMu
     if (InBotMutator && HasBusDropCaches() && FCoreAthenaBotManager::HasNativePlayerBots())
     {
         CacheBusDropFoundations(this);
+        MakePOIListsFromManagerData(this);
         CacheBusDropPOIs(this);
         CacheOnGroundPOIs(this);
         // The build's own SetBotMutator (12.10 0x192B6D0, intact) refuses once CachedBotMutator is set, so its bus drop
@@ -933,6 +936,127 @@ static bool CachePOIVolumeLocations(UFortServerBotManagerAthena* Manager, AFortP
 #endif
 }
 
+// Core's own, for a manager without Epic's POI lists. 10.40-12.61 cook BP_PhoebeManager into the client paks and
+// ServerBotManagerClass names it; 13.00 (CL-13649278) cooks it server-only: no package in the client paks, and
+// Athena_GameMode's ServerBotManagerClass is cooked as null, so the manager is the native class with empty
+// BattleBusTagQueryPOIList / SecondaryBattleBusTagQueryPOIList / OnGroundTagQueryPOIList, every bot's evaluator falls
+// back to a random foundation and, through the squad's drop marker, every bot of a squad to the first bot's (live 13.00
+// Solo 2026-12-21: all 99 at one foundation). Epic's lists aren't in the build, but their data is: each 12.61 entry is
+// IsEnabled = 1 x Phoebe_ManagerData row Phoebe.POI.<Name>.IsEnabled with POIFilterQuery ANY(the POI's location tag)
+// (Athena.Location.POI.<Name> in the primary list, Athena.Location.UnnamedPOI.<Name> in the secondary one, the on-ground
+// list as the primary one), and 13.00 still ships that curve table with its own rows (more POIs, the flooded ones 0).
+// So the lists are made from the world's POI volumes whose location tag has a row there, enabled now; a tag whose name
+// differs from its row (12.61's HayHillibilly row for HayHillbilly) gets no entry. The asset paths are BP_PhoebeManager's
+// own references (12.61), the only place they were kept.
+static void MakePOIListsFromManagerData(UFortServerBotManagerAthena* Manager)
+{
+#if WITH_SERVER_CODE
+    if (!UFortServerBotManagerAthena::HasBusDropPOIs() || !UFortServerBotManagerAthena::HasOnGroundPOIs() || !FBattleBusPOI::HasIsEnabled() || !FNavigationPOI::HasIsEnabled()
+        || reinterpret_cast<UObject*>(Manager)->GetClass() != UFortServerBotManagerAthena::StaticClass() || !Manager->CachedGameMode)
+    {
+        return;
+    }
+    TStructArray<FBattleBusPOI>& Primary = Manager->GetMember_BattleBusTagQueryPOIList();
+    TStructArray<FBattleBusPOI>& Secondary = Manager->GetMember_SecondaryBattleBusTagQueryPOIList();
+    TStructArray<FNavigationPOI>& OnGround = Manager->GetMember_OnGroundTagQueryPOIList();
+    if (Primary.Num() > 0 || Secondary.Num() > 0 || OnGround.Num() > 0)
+    {
+        return;
+    }
+    UCurveTable* const ManagerData = LoadObject<UCurveTable>(nullptr, L"/Game/Athena/AI/Phoebe/ManagerData/Phoebe_ManagerData.Phoebe_ManagerData");
+    if (!ManagerData)
+    {
+        UE_LOG(LogAthenaBots, Error, TEXT("Battle Royale bots: %s has no POI lists (its class ships none) and no Phoebe_ManagerData to make them from, so its bots drop at random foundations"), *Manager->GetName());
+        return;
+    }
+    if (UFortServerBotManagerAthena::HasUseAllBattleBusPOIsSquadRatio() && !static_cast<UCurveTable*>(Manager->GetMember_UseAllBattleBusPOIsSquadRatio().GetMember_Curve().CurveTable))
+    {
+        FScalableFloat& Ratio = Manager->GetMember_UseAllBattleBusPOIsSquadRatio();
+        const FName RatioRow(L"Phoebe.UseAllBattleBusPOIsSquadRatio", FNAME_Find);
+        if (!RatioRow.IsNone())
+        {
+            Ratio.Value = 1.0f;
+            Ratio.GetMember_Curve().CurveTable = ManagerData;
+            Ratio.GetMember_Curve().RowName = RatioRow;
+        }
+    }
+    UObject* const WeightChance = LoadObject<UObject>(nullptr, L"/Game/Athena/AI/Phoebe/FloatTables/Phoebe_SelectPOIToJumpChanceByDistance.Phoebe_SelectPOIToJumpChanceByDistance");
+    const FString PrimaryPrefix(L"Athena.Location.POI.");
+    const FString SecondaryPrefix(L"Athena.Location.UnnamedPOI.");
+    TArray<AFortPoiVolume*> Volumes;
+    GetShapedPOIVolumes(Manager, Volumes);
+    TArray<FGameplayTag> Seen;
+    int32_t WithoutRow = 0;
+    int32_t Disabled = 0;
+    for (AFortPoiVolume* Volume : Volumes)
+    {
+        for (const FGameplayTag& Tag : Volume->GetMember_LocationTags().GameplayTags)
+        {
+            if (Seen.Contains(Tag))
+            {
+                continue;
+            }
+            Seen.Add(Tag);
+            const FString TagName = Tag.TagName.ToString();
+            const bool bPrimary = TagName.Find(*PrimaryPrefix) == 0;
+            if (!bPrimary && TagName.Find(*SecondaryPrefix) != 0)
+            {
+                continue;
+            }
+            // Athena.Location.POI.SpyBase.HQ -> Phoebe.POI.SpyBaseHQ.IsEnabled (12.61's row for that tag).
+            const FString Leaf = TagName.RightChop((bPrimary ? PrimaryPrefix : SecondaryPrefix).Len());
+            FString Row(L"Phoebe.POI.");
+            for (int32_t Index = 0; Index < Leaf.Len(); ++Index)
+            {
+                if ((*Leaf)[Index] != L'.')
+                {
+                    Row.AppendChar((*Leaf)[Index]);
+                }
+            }
+            Row += L".IsEnabled";
+            // Only a row the loaded table registered has its name in the name table.
+            const FName RowName(*Row, FNAME_Find);
+            if (RowName.IsNone())
+            {
+                ++WithoutRow;
+                continue;
+            }
+            TStructArray<FBattleBusPOI>& List = bPrimary ? Primary : Secondary;
+            FBattleBusPOI& Entry = List.AddDefaulted();
+            FScalableFloat& IsEnabled = Entry.GetMember_IsEnabled();
+            IsEnabled.Value = 1.0f;
+            IsEnabled.GetMember_Curve().CurveTable = ManagerData;
+            IsEnabled.GetMember_Curve().RowName = RowName;
+            float Enabled = 0.0f;
+            const bool bHasRow = IsEnabled.GetMember_Curve().Eval(0.0f, &Enabled, L"MakePOIListsFromManagerData");
+            if (!bHasRow || Enabled <= 0.0f)
+            {
+                // A disabled entry is skipped by the build's pick but not by Core's caches (CacheBusDropPOIs), so it is
+                // left out.
+                List.RemoveAt(List.Num() - 1);
+                WithoutRow += bHasRow ? 0 : 1;
+                Disabled += bHasRow ? 1 : 0;
+                continue;
+            }
+            FGameplayTagContainer Tags{};
+            Tags.GameplayTags.Add(Tag);
+            Entry.GetMember_POIFilterQuery() = FGameplayTagQuery::MakeQuery_MatchAnyTags(Tags);
+            Entry.TagQueryWeightChance = WeightChance;
+            if (bPrimary)
+            {
+                FNavigationPOI& Place = OnGround.AddDefaulted();
+                Place.GetMember_IsEnabled().Value = 1.0f;
+                Place.GetMember_IsEnabled().GetMember_Curve().CurveTable = ManagerData;
+                Place.GetMember_IsEnabled().GetMember_Curve().RowName = RowName;
+                Place.GetMember_POIFilterQuery() = FGameplayTagQuery::MakeQuery_MatchAnyTags(Tags);
+            }
+        }
+    }
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's class ships no POI lists (the build cooks BP_PhoebeManager server-only), so they are made from Phoebe_ManagerData's Phoebe.POI rows and the world's POI volumes: %d bus POI entries, %d secondary, %d on-ground (%d POI tags disabled now, %d without a row; jump chance curve %s)"),
+        *Manager->GetName(), Primary.Num(), Secondary.Num(), OnGround.Num(), Disabled, WithoutRow, WeightChance ? L"loaded" : L"missing");
+#endif
+}
+
 // 12.41's SetBotMutator (CL-12905909 0x19E65F0 -> 0x19C9080/0x19C9230) fills each BattleBusTagQueryPOIList /
 // SecondaryBattleBusTagQueryPOIList entry's ValidPOIVolumeList with the world's AFortPoiVolumes its POIFilterQuery
 // matches, and CachedValidPOIVolumeLocations with those volumes and the places its FindLocationsAroundPOIQuery EQS
@@ -1061,6 +1185,7 @@ void UFortServerBotManagerAthena::RefillBusDropCaches()
     if (HasBusDropCaches() && FCoreAthenaBotManager::HasNativePlayerBots())
     {
         CacheBusDropFoundations(this);
+        MakePOIListsFromManagerData(this);
         CacheBusDropPOIs(this);
         CacheOnGroundPOIs(this);
     }

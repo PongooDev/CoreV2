@@ -138,6 +138,14 @@ struct FGameplayTagQuery
         return Query;
     }
 
+    // ANY( InTags ): as MakeQuery_MatchAllTags, with EGameplayTagQueryExprType::AnyTagsMatch (1).
+    static FGameplayTagQuery MakeQuery_MatchAnyTags(const FGameplayTagContainer& InTags)
+    {
+        FGameplayTagQuery Query = MakeQuery_MatchAllTags(InTags);
+        Query.QueryTokenStream[2] = 1;
+        return Query;
+    }
+
     int32_t TokenStreamVersion;
     TArray<FGameplayTag> TagDictionary;
     TArray<uint8_t> QueryTokenStream;

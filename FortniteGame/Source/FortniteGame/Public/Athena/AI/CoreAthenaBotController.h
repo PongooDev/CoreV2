@@ -209,6 +209,10 @@ struct FCoreAIBotSkills
     // 11.40's UFortAthenaAIBotInventoryDigestedSkillSet::DefaultWeaponSelectionDistance +- its deviation, rolled once (as
     // the controller keeps it, 11.31 0x7FF6B9D67346): the distance the weapon is chosen for with no threat.
     float DefaultWeaponSelectionDistance = 3000.0f;
+    // AI_skill_phoebe_bot_lootSelection's LootPickupInteractionTime +- its deviation: how long the bot holds a pickup's
+    // interaction before the item is its own (Phoebe.Skill.LootSelection rows; 12.60's 0.3 +- 0.1 s at every skill).
+    float LootPickupInteractionTime = 0.3f;
+    float LootPickupInteractionTimeDeviation = 0.1f;
 };
 
 // 21.40's EOrientedConstructionBuildingType (its values aren't in the PDB; Epic's has walls along X and Y, floors and
@@ -1162,6 +1166,10 @@ private:
     FVector MoveGoal;
     bool bHasMoveGoal = false;
     TWeakObjectPtr<AFortPickup> LootTarget;
+    // The pickup whose interaction the bot holds (Loot), when it is done, and the last frame it held it.
+    TWeakObjectPtr<AFortPickup> LootInteractionTarget;
+    float LootInteractionEndTime = 0.0f;
+    float LastLootInteractionTime = -100.0f;
     // GoForObjectivePickup's pickup, and the nearest the bot has got to it and when (no closer in 30 s: given up).
     TWeakObjectPtr<AFortPickup> ObjectiveTarget;
     float ObjectiveClosest = 0.0f;

@@ -2390,6 +2390,10 @@ void FCoreAthenaBotController::InitializeSkills(int32_t Level)
     AIBotSkills.DefaultWeaponSelectionDistance = RollWithDeviation(
         PhoebeSkillSetValue(L"Phoebe.Skill.Inventory.DefaultWeaponSelectionDistance", AIBotSkills.SkillLevel, { 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f }),
         PhoebeSkillSetValue(L"Phoebe.Skill.Inventory.DefaultWeaponSelectionDistanceDeviation", AIBotSkills.SkillLevel, { 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f }));
+    // AI_skill_phoebe_bot_lootSelection's pickup interaction; fallback keys are 12.60's rows (CL-13315662), flat at every skill.
+    AIBotSkills.LootPickupInteractionTime = PhoebeSkillSetValue(L"Phoebe.Skill.LootSelection.LootPickupInteractionTime", AIBotSkills.SkillLevel, { 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f });
+    AIBotSkills.LootPickupInteractionTimeDeviation =
+        PhoebeSkillSetValue(L"Phoebe.Skill.LootSelection.LootPickupInteractionTimeDeviation", AIBotSkills.SkillLevel, { 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f });
 
     // Epic's InitializeSkills (10.10 0xffff8008b2f52580, IDB base 0xffff8008b1f40000) caches each digested skill set the
     // bot's BotSkillSets give it, or that digested class's default object when they give none. Core's bot on Epic's
@@ -6465,6 +6469,24 @@ bool FCoreAthenaBotController::Loot(float Now, float MaxDistance)
     }
     if (Dist2D(PickupLocation, Location) < 200.0f && FMath::Abs(PickupLocation.Z - Location.Z) < 250.0f)
     {
+        // BT_Phoebe_Loot's "Loot Interaction" (FortAthenaBTTask_Interact; 21.40 ExecuteTask 0x15366a1b0 starts the
+        // interaction for the context info's duration, focused on the pickup): the bot stops at the pickup and holds the
+        // interaction for the loot selection skill set's LootPickupInteractionTime +- its deviation before the item is its
+        // own, as a player holds the key. Core took it the frame it came within reach, mid-run. An interaction broken off
+        // (a fight, the storm) starts again when the bot is back.
+        if (LootInteractionTarget.Get() != Target || Now - LastLootInteractionTime > 0.5f)
+        {
+            LootInteractionTarget = Target;
+            LootInteractionEndTime = Now + RollWithDeviation(AIBotSkills.LootPickupInteractionTime, AIBotSkills.LootPickupInteractionTimeDeviation);
+        }
+        LastLootInteractionTime = Now;
+        if (Now < LootInteractionEndTime)
+        {
+            StopMoving();
+            FaceTowards(PickupLocation, Now, 0.5f);
+            return true;
+        }
+        LootInteractionTarget = nullptr;
         TakePickup(Target);
         LootTarget = nullptr;
         NextLootSearch = 0.0f;

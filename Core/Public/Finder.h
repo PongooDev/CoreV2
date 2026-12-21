@@ -259,6 +259,9 @@ namespace Finder
     bool ResolveTextLocalizationManager();
     bool ResolvePlayerControllerConsole();
     bool ResolvePlayerControllerCheats();
+    // Natives::UCheatManager_InitCheatManagerIndex: the last call through a register's memory in APlayerController::AddCheats,
+    // the new cheat manager's InitCheatManager. Game thread; false (logged) where it isn't found.
+    bool ResolveInitCheatManager();
     bool ResolveVoiceConfig();
     // IModularFeatures::Get (Natives::IModularFeatures_Get), from AFortGameModeZone's own lookups of its "VoiceChatToken"
     // feature: the call right before both GetModularFeatureImplementationCount (slot 1) and GetModularFeatureImplementation

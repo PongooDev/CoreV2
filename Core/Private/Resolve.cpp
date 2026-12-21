@@ -8079,6 +8079,34 @@ bool Finder::ResolvePlayerControllerCheats()
     return true;
 }
 
+bool Finder::ResolveInitCheatManager()
+{
+    if (Natives::UCheatManager_InitCheatManagerIndex >= 0)
+    {
+        return true;
+    }
+    if (!ResolvePlayerControllerCheats() || !Natives::APlayerController_AddCheats)
+    {
+        return false;
+    }
+    // APlayerController::AddCheats ends with CheatManager->InitCheatManager() on the object it made, after the world's and
+    // the game mode's AllowCheats virtuals: 10.40 0xFFFF800895C9B240 call [rdx+3C8h], 12.00 0xFFFF800892C07507 and 12.61
+    // 0xFFFF80099D4930D7 call [rdx+3F0h], 21.40 0x151CFBA52 call [rax+440h]. UCheatManager's own entry there is its
+    // InitCheatManager (12.61 0xFFFF80099D0A06D0, a jump to the ReceiveInitCheatManager thunk), never a stub.
+    const std::vector<int32_t> Displacements = Finder::DecodedVirtualCallDisplacements(reinterpret_cast<uintptr_t>(Natives::APlayerController_AddCheats));
+    const int32_t Index = Displacements.size() >= 3 && Displacements.back() > 0 && Displacements.back() % static_cast<int32_t>(sizeof(void*)) == 0
+        ? Displacements.back() / static_cast<int32_t>(sizeof(void*)) : -1;
+    const uintptr_t Own = Index >= 0 ? VTableEntry(CdoVTable(L"/Script/Engine.CheatManager"), Index) : 0;
+    if (!IsInText(Own) || Finder::IsStubFunction(Own))
+    {
+        Log::Error(L"Finder: UCheatManager::InitCheatManager not found (slot {}, {} virtual calls in AddCheats)", Index, Displacements.size());
+        return false;
+    }
+    Natives::UCheatManager_InitCheatManagerIndex = Index;
+    Log::Info(L"Finder: UCheatManager::InitCheatManager is slot 0x{:X} (0x{:X})", Index, Own - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolvePlayerControllerConsoleCommand(uintptr_t ServerCheatImplementation)
 {
     if (Natives::APlayerController_ConsoleCommandIndex >= 0)

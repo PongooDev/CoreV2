@@ -82,18 +82,25 @@ public:
     DefineBitfieldUProperty(bInfiniteStamina)
     static bool HasInfiniteStaminaFlag() { return Member_bInfiniteStamina.IsAvailable(); }
     // The child cheat managers (UChildCheatManager, 12.21 +0xC8) ProcessConsoleExec forwards commands to; builds before
-    // the split have none.
+    // the split (10.40 has it) have none.
     DefineUProperty(TArray<UObject*>, ChildCheatManagers)
     static bool HasChildCheatManagers() { return Member_ChildCheatManagers.IsAvailable(); }
-    // One of each UChildCheatManager class, within this cheat manager. Epic creates them in
-    // UFortCheatManager::InitCheatManager: 21.40's (0x14AAB2190; there they are UCheatManagerExtensions given to
-    // AddCheatManagerExtension) runs Super, the -BuildFree toggle and OnInitializedDelegate, then makes
-    // UFortCheatManagerSTW (unless UFortGlobals::IsBROnly), ...Athena, ...Missions, ...Curie (if Curie is on),
-    // ..._Affiliation and ..._Quests. The shipping build compiled that out: no code in 12.21 references any child class
-    // (UFortCheatManagerSTW's StaticClass has only its registration's xrefs), so ChildCheatManagers stayed empty and Save
-    // the World's cheats (givebluglo, #1091) were "Command not recognized". Core has no finder for InitCheatManager's
-    // slot, so it runs this before a cheat command reaches the console (AFortPlayerController::RunServerCheat), the only
-    // reader of the children. Does nothing once they exist.
+    // UCheatManager::InitCheatManager's override, which APlayerController::AddCheats calls on the cheat manager it made.
+    // 21.40's (0x14AAB2190; its children are UCheatManagerExtensions given to AddCheatManagerExtension) runs Super, the
+    // -BuildFree toggle and broadcasts OnInitializedDelegate, then makes UFortCheatManagerSTW (unless
+    // UFortGlobals::IsBROnly), ...Athena, ...Missions, ...Curie (if Curie is on), ..._Affiliation and ..._Quests. The
+    // shipping builds compile it out whole, Super call included: UFortCheatManager's slot is the shared "retn 0" on 10.40
+    // (slot 0x79, 0xFFFF800892D42DA0), 12.00 (0x7E, 0xFFFF80088F1A5E20) and 12.61 (0x7E, 0xFFFF8009996AFDF0), and no code
+    // references a child class but its registration. So ChildCheatManagers stayed empty and Save the World's cheats
+    // (givebluglo, #1091) were "Command not recognized". Restored (HookVTables) where the build has ChildCheatManagers,
+    // with 21.40's order over the child classes the build has (12.61: STW, Athena, Missions; 12.00: STW, Missions).
+    void InitCheatManager();
+    // Core's fallback, before a cheat command reaches the console (AFortPlayerController::RunServerCheat, the only reader
+    // of the children): one of each UChildCheatManager class this cheat manager has none of yet. Where InitCheatManager is
+    // restored, that is the classes Epic doesn't make there: the UFortCheatManager_Coupled ones (21.40 makes each for its
+    // owner, UFortCheatManager_Coupled::CreateForObject 0x14920CB00, which no 12.x code calls) and
+    // UFortPlayerSurveyCheatManager (21.40: UFortPlayerSurveyCheatManager::HandleCheatManagerInitialized on
+    // OnInitializedDelegate, absent in 12.x); kept so their cheats stay reachable. Everything where it isn't restored.
     void CreateChildCheatManagers();
 
     AFortPlayerController* GetPlayerController() const;
@@ -388,6 +395,9 @@ public:
 
     // Server: the stripped cheats run Core's bodies.
     static void HookNatives();
+    // Server, before any player has a cheat manager: InitCheatManager restored in UFortCheatManager's vtable where the
+    // build has child cheat managers and the override is a stub.
+    static void HookVTables();
 
     DECLARE_FUNCTION(execGiveWeapon);
     DECLARE_FUNCTION(execGiveAmmo);
@@ -437,6 +447,9 @@ public:
     DECLARE_FUNCTION(execMissionForcePrimarySuccess);
 
 private:
+    static void InitCheatManagerHK(UFortCheatManager* This);
+    // UCheatManager::InitCheatManager, UCheatManager's own slot (12.x: its ReceiveInitCheatManager event).
+    static inline void (*InitCheatManagerSuper)(UCheatManager* This) = nullptr;
     static void FlyHK(UFortCheatManager* This);
     static void GodHK(UFortCheatManager* This);
     static void TeleportHK(UFortCheatManager* This);

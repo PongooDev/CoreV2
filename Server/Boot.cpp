@@ -720,6 +720,7 @@ static void InstallHooks()
         ACharacter::HookCheatMovement();
         ACharacter::OnCheatMovement = &UFortCheatManager::OnCheatMovement;
         UFortCheatManager::HookNatives();
+        UFortCheatManager::HookVTables();
         Finder::ResolveNavigationSystemLive();
         // Save the World (#469): the zones' static meshes get the navigation collision a server's have, which the husks'
         // navmeshes are built on. Battle Royale from 8.30 gets it before the map's components register (OnBeforeBeginPlay

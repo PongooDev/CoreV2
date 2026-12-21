@@ -4012,7 +4012,9 @@ void AFortPlayerController::RunServerCheat(const FString& Msg)
     {
         UFortCheatManager::ReplyTo = this;
     }
-    // 12.21's Save the World cheats (givebluglo, #1091) are on child cheat managers the build never creates.
+    // Save the World's cheats (givebluglo, #1091) are on child cheat managers, which the build's stripped
+    // UFortCheatManager::InitCheatManager never makes. Core's restored one makes Epic's; this makes the rest (the
+    // coupled and survey ones) and, where it isn't restored, all of them.
     if (UFortCheatManager* RunnerCheatManager = Cast<UFortCheatManager>(static_cast<UObject*>(Runner->CheatManager)))
     {
         RunnerCheatManager->CreateChildCheatManagers();

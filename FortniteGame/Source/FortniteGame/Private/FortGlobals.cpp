@@ -16,9 +16,18 @@
 #include "Log.h"
 #include "Logging/LogMacros.h"
 #include "Natives.h"
+#include "ReflectionParams.h"
 #include "UObject/Class.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+
+bool UFortGlobals::IsBROnly()
+{
+    UFunction* const Function = FindStaticFunction_IsBROnly();
+    UObject* const Default = Function && StaticClass() ? StaticClass()->GetDefaultObject(false) : nullptr;
+    Reflection::FParams Params(Function);
+    return Default && Params.Call(Default) && Params.Take<bool>(L"ReturnValue");
+}
 
 void UFortGlobals::ApplyHeroEffectsAndAbilities(UFortHero* Hero, IAbilitySystemInterface* AbilitySystem, TArray<FActiveGameplayEffectHandle>& OutEffectHandles, FScriptArray& OutAbilitySetHandles)
 {

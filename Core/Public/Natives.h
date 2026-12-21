@@ -1588,6 +1588,9 @@ namespace Natives
     // APlayerController::AddCheats itself (the engine's, from PlayerController's own vtable), for the Super::AddCheats call
     // of AFortPlayerController::AddCheats, which 4.2 compiles out (Finder::ResolvePlayerControllerCheats).
     inline void (*APlayerController_AddCheats)(APlayerController* This, bool bForce) = nullptr;
+    // UCheatManager::InitCheatManager's slot: the virtual APlayerController::AddCheats calls on the cheat manager it made
+    // (10.40 0x79, 12.00 and 12.61 0x7E, 21.40 0x88; Finder::ResolveInitCheatManager).
+    inline int32_t UCheatManager_InitCheatManagerIndex = -1;
     inline int32_t UAssetManager_GetPrimaryAssetDataListIndex = -1;
     inline int32_t AFortPlayerController_PushToTalkPressedIndex = -1;
     inline int32_t AFortPlayerController_PushToTalkReleasedIndex = -1;

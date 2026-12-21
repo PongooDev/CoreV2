@@ -46,6 +46,7 @@
 #include "Logging/LogMacros.h"
 #include "Natives.h"
 #include "Finder.h"
+#include "FortGlobals.h"
 #include "Hooks.h"
 #include "ObjectLayout.h"
 #include "GameThread.h"
@@ -53,8 +54,10 @@
 #include "HAL/UnrealMemory.h"
 #include "Math/UnrealMathUtility.h"
 #include "Misc/Char.h"
+#include "Misc/CommandLine.h"
 #include "Misc/CString.h"
 #include "Misc/Optional.h"
+#include "Misc/Parse.h"
 #include "Missions/FortMission.h"
 #include "Missions/FortMissionForceSuccessParams.h"
 #include "Missions/FortMissionInfo.h"
@@ -977,21 +980,85 @@ static bool HasCheatFunction(const UClass* Class, FName FunctionName)
     });
 }
 
-void UFortCheatManager::CreateChildCheatManagers()
+void UFortCheatManager::InitCheatManager()
 {
 #if WITH_SERVER_CODE
-    if (!HasChildCheatManagers() || ChildCheatManagers.Num() > 0)
+    InitCheatManagerSuper(this);
+    if (FParse::Param(FCommandLine::Get(), TEXT("BuildFree")))
     {
-        return;
+        BuildFree();
     }
-    for (UClass* ChildClass : ChildCheatManagerClasses())
+    // 21.40 broadcasts the static UFortCheatManager::OnInitializedDelegate here; 12.x has nothing bound to it that Core
+    // can reach (no handler references UFortPlayerSurveyCheatManager), so it isn't resolved.
+    // 21.40 makes UFortCheatManagerCurie only when UCurieGlobals::IsCurieEnabled; no build Core supports has that class.
+    const bool bBROnly = UFortGlobals::IsBROnly();
+    for (const auto& [ChildClassPath, bWanted] : {
+             MakeTuple(L"/Script/FortniteGame.FortCheatManagerSTW", !bBROnly),
+             MakeTuple(L"/Script/FortniteGame.FortCheatManagerAthena", true),
+             MakeTuple(L"/Script/FortniteGame.FortCheatManagerMissions", true),
+             MakeTuple(L"/Script/FortniteGame.FortCheatManager_Affiliation", true),
+             MakeTuple(L"/Script/FortniteGame.FortCheatManager_Quests", true),
+         })
     {
-        if (UObject* Child = NewObject<UObject>(this, ChildClass))
+        UClass* const ChildClass = bWanted ? FindObject<UClass>(nullptr, ChildClassPath) : nullptr;
+        if (UObject* const Child = ChildClass && ChildCheatManagerClasses().Contains(ChildClass) ? NewObject<UObject>(this, ChildClass) : nullptr)
         {
             ChildCheatManagers.Add(Child);
         }
     }
-    UE_LOG(LogFortCheat, Log, TEXT("CreateChildCheatManagers: %s has %d child cheat managers"), *GetName(), ChildCheatManagers.Num());
+    UE_LOG(LogFortCheat, Log, TEXT("InitCheatManager: %s has %d child cheat managers%s"), *GetName(), ChildCheatManagers.Num(), bBROnly ? TEXT(" (Battle Royale only install)") : TEXT(""));
+#endif
+}
+
+void UFortCheatManager::InitCheatManagerHK(UFortCheatManager* This)
+{
+    This->InitCheatManager();
+}
+
+void UFortCheatManager::HookVTables()
+{
+#if WITH_SERVER_CODE
+    UObject* const Default = StaticClass() && HasChildCheatManagers() ? StaticClass()->GetDefaultObject(false) : nullptr;
+    UObject* const CheatManagerDefault = Default ? UCheatManager::StaticClass()->GetDefaultObject(false) : nullptr;
+    if (!CheatManagerDefault || ChildCheatManagerClasses().Num() == 0 || !Finder::ResolveInitCheatManager())
+    {
+        return;
+    }
+    void** const VTable = *reinterpret_cast<void***>(Default);
+    void** const CheatManagerVTable = *reinterpret_cast<void***>(CheatManagerDefault);
+    const int32_t Index = Natives::UCheatManager_InitCheatManagerIndex;
+    if (!Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Index])))
+    {
+        UE_LOG(LogFortCheat, Log, TEXT("Finder: UFortCheatManager::InitCheatManager (slot 0x%X) is native in this build"), Index);
+        return;
+    }
+    InitCheatManagerSuper = reinterpret_cast<decltype(InitCheatManagerSuper)>(CheatManagerVTable[Index]);
+    Hooks::SwapVTable(L"UFortCheatManager::InitCheatManager", VTable, Index, reinterpret_cast<void*>(&InitCheatManagerHK));
+    UE_LOG(LogFortCheat, Log, TEXT("Finder: UFortCheatManager::InitCheatManager (slot 0x%X) is stripped, restored: each cheat manager makes its child cheat managers"), Index);
+#endif
+}
+
+void UFortCheatManager::CreateChildCheatManagers()
+{
+#if WITH_SERVER_CODE
+    if (!HasChildCheatManagers())
+    {
+        return;
+    }
+    int32_t Created = 0;
+    for (UClass* ChildClass : ChildCheatManagerClasses())
+    {
+        const bool bHasOne = ChildCheatManagers.ContainsByPredicate([ChildClass](const UObject* Child) { return Child && Child->GetClass() == ChildClass; });
+        if (UObject* const Child = bHasOne ? nullptr : NewObject<UObject>(this, ChildClass))
+        {
+            ChildCheatManagers.Add(Child);
+            ++Created;
+        }
+    }
+    if (Created > 0)
+    {
+        UE_LOG(LogFortCheat, Log, TEXT("CreateChildCheatManagers: %s has %d child cheat managers (%d made here)"), *GetName(), ChildCheatManagers.Num(), Created);
+    }
 #endif
 }
 
@@ -7999,10 +8066,10 @@ static bool IsCompiledOutCheat(UClass* Class, UFunction* Function)
     return VTable && Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Index]));
 }
 
-// 12.21 as shipped never creates its child cheat managers (UFortCheatManager::CreateChildCheatManagers), so every command
-// on them was "Command not recognized". Core creates them for the cheats it gives a body; their other compiled-out exec
-// functions stop being exec functions, so UObject::ProcessConsoleExec doesn't take the command and do nothing: it goes on
-// to the next child, UFortCheatManager's own and the rest, and still says "Command not recognized" when none has it.
+// 12.21 as shipped never creates its child cheat managers (UFortCheatManager::InitCheatManager is stripped), so every
+// command on them was "Command not recognized". Core creates them (InitCheatManager, CreateChildCheatManagers) for the
+// cheats it gives a body; their other compiled-out exec functions stop being exec functions, so
+// UObject::ProcessConsoleExec doesn't take the command and do nothing: it goes on to the next child, UFortCheatManager's own and the rest, and still says "Command not recognized" when none has it.
 // Intact ones (UFortCheatManagerMissions::DumpAllDisplayedMissions) and Core's natives stay.
 static void HideCompiledOutChildCheats()
 {

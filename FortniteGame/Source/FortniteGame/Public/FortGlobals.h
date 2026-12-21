@@ -15,8 +15,12 @@ class UFortGlobals : public UObject
     DefineUnrealClass(UFortGlobals, FortniteGame)
     // From 7.30: how long Creative flight goes between checks (AFortPlayerControllerGameplay::OnVerifyAllowedToFly).
     DefineOptionalUProperty(float, FlyVerificationInterval)
+    DefineUFunction(IsBROnly)
 
 public:
+    // The install is Battle Royale only (no Save the World content). The game's own static UFunction (12.61 native
+    // 0xFFFF80099AEF7A20); false where the build has none.
+    static bool IsBROnly();
     static void ApplyHeroEffectsAndAbilities(UFortHero* Hero, IAbilitySystemInterface* AbilitySystem, TArray<FActiveGameplayEffectHandle>& OutEffectHandles, FScriptArray& OutAbilitySetHandles);
     // 7.00 (CL-4629139) on: the account's hero loadout comes first (null when the player has none).
     static void ApplyHeroEffectsAndAbilities(UFortCampaignHeroLoadoutItem* HeroLoadout, UFortHero* Hero, IAbilitySystemInterface* AbilitySystem, TArray<FActiveGameplayEffectHandle>& OutEffectHandles,

@@ -194,6 +194,12 @@ DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execAddActorsToIndicatedLi
     {
         P_GET_UBOOL(Z_Param_bAddAsUnique);
     }
+    // 13.20 (CL-13777676) adds bool bAllowOwningPlayer, as for the component's.
+    static const bool bTakesAllowOwningPlayer = FindStaticFunction_AddActorsToIndicatedList()->FindPropertyByName(FName(L"bAllowOwningPlayer", FNAME_Find)) != nullptr;
+    if (bTakesAllowOwningPlayer)
+    {
+        P_GET_UBOOL(Z_Param_bAllowOwningPlayer);
+    }
     P_FINISH;
     P_NATIVE_BEGIN;
     AddActorsToIndicatedList(Z_Param_InstigatingController, Z_Param_IndicatedActors, *reinterpret_cast<const FIndicatedActorData*>(Z_Param_IndicatedActorData.GetStructMemory()));

@@ -2225,6 +2225,34 @@ static void ApplyJoinInProgressSetting(AFortMinigame* Minigame)
 #endif
 }
 
+// mov r32, [base+disp32] (8B, mod 10, no SIB or rip, no REX) then lea r32, [that register-JoinImmediately] (8D, mod 01),
+// or with bSubtract also sub that register, JoinImmediately (83 /5): each load's disp32.
+static TArray<int32_t> LoadMinusJoinImmediatelyDisplacements(uintptr_t Function, bool bSubtract)
+{
+    TArray<int32_t> Displacements;
+    const int8_t Value = static_cast<int8_t>(JoinImmediatelyValue());
+    for (const auto& [Begin, End] : Finder::FunctionChunks(Function))
+    {
+        for (uintptr_t At = Begin; At + 10 <= End; ++At)
+        {
+            const uint8_t* Code = reinterpret_cast<const uint8_t*>(At);
+            const uint8_t Load = Code[1];
+            const uint8_t Register = (Load >> 3) & 0x07;
+            if (Code[0] != 0x8B || (Load & 0xC0) != 0x80 || (Load & 0x07) == 0x04 || (Load & 0x07) == 0x05 || (At != Begin && (Code[-1] & 0xF0) == 0x40))
+            {
+                continue;
+            }
+            const bool bLea = Code[6] == 0x8D && (Code[7] & 0xC0) == 0x40 && (Code[7] & 0x07) == Register && static_cast<int8_t>(Code[8]) == -Value;
+            const bool bSub = bSubtract && Code[6] == 0x83 && Code[7] == (0xE8 | Register) && static_cast<int8_t>(Code[8]) == Value;
+            if (bLea || bSub)
+            {
+                Displacements.Add(*reinterpret_cast<const int32_t*>(Code + 2));
+            }
+        }
+    }
+    return Displacements;
+}
+
 void AFortMinigame::ResolveJoinInProgressType()
 {
 #if WITH_SERVER_CODE
@@ -2256,21 +2284,9 @@ void AFortMinigame::ResolveJoinInProgressType()
         // joiner for either, mov edx, [rdi+0B08h]; lea eax, [rdx-2]; cmp eax, 1; jbe (0x1ECC634).
         if (SpawnTests.empty() && JoinImmediatelyValue() > 0)
         {
-            const int8_t Minus = static_cast<int8_t>(-JoinImmediatelyValue());
-            for (const auto& [Begin, End] : Finder::FunctionChunks(AddBody))
+            for (const int32_t Displacement : LoadMinusJoinImmediatelyDisplacements(AddBody, false))
             {
-                for (uintptr_t At = Begin; At + 10 <= End; ++At)
-                {
-                    const uint8_t* Code = reinterpret_cast<const uint8_t*>(At);
-                    // mov r32, [base+disp32] (8B, mod 10, no SIB) then lea r32, [that register-JoinImmediately] (8D, mod 01).
-                    const uint8_t Load = Code[1];
-                    const uint8_t Lea = Code[7];
-                    if (Code[0] == 0x8B && (Load & 0xC0) == 0x80 && (Load & 0x07) != 0x04 && (Load & 0x07) != 0x05 && Code[6] == 0x8D && (Lea & 0xC0) == 0x40
-                        && (Lea & 0x07) == ((Load >> 3) & 0x07) && static_cast<int8_t>(Code[8]) == Minus && (At == Begin || (Code[-1] & 0xF0) != 0x40))
-                    {
-                        SpawnTests.push_back(*reinterpret_cast<const int32_t*>(Code + 2));
-                    }
-                }
+                SpawnTests.push_back(Displacement);
             }
         }
         for (const int32_t Displacement : SpawnTests)
@@ -2278,6 +2294,21 @@ void AFortMinigame::ResolveJoinInProgressType()
             if (Displacement > Low && Displacement <= High && Algo::Find(NextRoundTests, Displacement))
             {
                 Candidates.AddUnique(Displacement);
+            }
+        }
+        // 13.00 (CL-13649278) tests the type in a register in both: AddMinigamePlayer (0x24F28C0) mov eax, [rdi+9E0h];
+        // sub eax, 2; cmp eax, 1; ja (0x24F29BC), and SetMinigameState's PreGame (0x2515160) re-adds spectators for
+        // JoinOnNextRound and for both spawns, mov ecx, [rbx+9E0h]; lea eax, [rcx-2]; cmp eax, 1; setbe al; cmp ecx, 1
+        // (0x25152EB), so no member compare is left in either.
+        if (Candidates.Num() == 0 && JoinImmediatelyValue() > 0)
+        {
+            const TArray<int32_t> StateTests = LoadMinusJoinImmediatelyDisplacements(SetState, true);
+            for (const int32_t Displacement : LoadMinusJoinImmediatelyDisplacements(AddBody, true))
+            {
+                if (Displacement > Low && Displacement <= High && StateTests.Contains(Displacement))
+                {
+                    Candidates.AddUnique(Displacement);
+                }
             }
         }
     }

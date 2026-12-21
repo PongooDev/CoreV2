@@ -119,7 +119,10 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 //   (Apollo_Roadsign_Bus_Stop_C for the five BusStop volumes, Agency_Hatch_Base_C for the five Hatch ones); then the
 //   subject's first or last word. A numbered set takes a source only when it gives as many places as the set has
 //   volumes, so no number is guessed from a list of a different length. A map POI nothing names stands in the middle of
-//   its region of the mask.
+//   its region of the mask. A quest volume nothing names may be a thing in a place another volume has
+//   (FindKindInPlace: Athena.Quests.Vault.CattyCorner is the actors and plot named *vault* in Catty Corner's box).
+// - What the first run (when the world is initialized) can't place is tried again when the match starts: the levels the
+//   calendar picks (13.00's water levels) have streamed in by then, with the signs the BusStop and NoFishing sets stand by.
 // The size is the volume's brush (its UModel bounds, at scale 1: the scale is lost with the component), or what it
 // covers when that is larger. From 10.0 the volume has its own size saved (CurrentFortPoiVolumeSize), which gives the
 // scale back, and with it the spot where it holds its own plots and no other (FitToPlots).
@@ -156,6 +159,9 @@ namespace
         FName PlotTag;
         // A Season 11 landmark: Places holds the one point it stands on.
         bool bFromLandmark = false;
+        // A quest volume for a thing in a placed volume (FindKindInPlace): Places are that thing's actors and plots, and
+        // the volume covers them with its own size around each.
+        bool bInPlace = false;
         // Which kind of source gave it, for the summary line.
         const wchar_t* Kind = L"";
     };
@@ -237,7 +243,8 @@ namespace
     {
         FString Name;
         int32_t Number = 0;
-        // A numbered subject's set: its tag without the number (Athena.Quests.Location.BusStop for ...BusStop.03).
+        // A numbered subject's set: its tag without the number (Athena.Quests.Location.BusStop for ...BusStop.03). Empty for
+        // a subject that isn't in one.
         FString Family;
     };
 }
@@ -264,21 +271,27 @@ static FSubject SubjectOf(const AFortPoiVolume* Volume, bool bMapPoiData)
             Start = Dot + 1;
         }
         FSubject Subject;
+        bool bNumbered = false;
         if (Segments.Num() > 0 && IsNumber(Segments[Segments.Num() - 1]))
         {
             Subject.Number = FCString::Atoi(*Segments[Segments.Num() - 1]);
             Segments.RemoveAt(Segments.Num() - 1);
+            bNumbered = true;
         }
         else if (bMapPoiData && Segments.Num() > 1 && Segments[Segments.Num() - 1].Len() == 1 && FChar::IsAlpha(Segments[Segments.Num() - 1][0]))
         {
             Subject.Number = static_cast<int32_t>(FChar::ToUpper(Segments[Segments.Num() - 1][0]) - L'A') + 1;
             Segments.RemoveAt(Segments.Num() - 1);
+            bNumbered = true;
         }
         if (Segments.Num() > 0 && !Segments[Segments.Num() - 1].IsEmpty())
         {
             Subject.Name = Segments[Segments.Num() - 1];
             int32_t Dot = -1;
-            Subject.Family = Subject.Number > 0 && TagName.FindLastChar(L'.', Dot) ? TagName.Left(Dot) : FString();
+            // From Season 11 a set can start at 0 (13.00's Athena.Quests.Location.NoFishing.00 to .05, six volumes by six
+            // No Fishing signs): its 0 is one of the set. Before, a 0 isn't a number of a set.
+            const bool bInSet = Subject.Number > 0 || (bMapPoiData && bNumbered);
+            Subject.Family = bInSet && TagName.FindLastChar(L'.', Dot) ? TagName.Left(Dot) : FString();
             return Subject;
         }
     }
@@ -461,6 +474,9 @@ namespace
         // Season 11 on: the places the quest indicator data marks (GatherQuestIndicatorData), and where they came from.
         TArray<FQuestLocation> QuestLocations;
         FString QuestSource;
+        // The boxes of the volumes already placed (Epic's brush or Core's), by the place their Athena.Location tags name
+        // (PlaceKeyOf: Athena.Location.UnnamedPOI.BigBridge.Blue -> bigbridgeblue), for FindKindInPlace.
+        TMap<FString, TArray<FBox>> PlacedPlaces;
     };
 }
 
@@ -1556,7 +1572,7 @@ static bool ResolveByName(const AFortPoiVolume* Volume, const FSubject& Subject,
     const bool bRegion = BitId > 0 && Data.Mask.Pixels;
     const FString FacingName = PlayerFacingNameOf(Volume);
     const TArray<FString> FacingWords = NameWords(FacingName);
-    const FFamily* Family = Subject.Number > 0 ? Data.Families.Find(Subject.Family) : nullptr;
+    const FFamily* Family = !Subject.Family.IsEmpty() ? Data.Families.Find(Subject.Family) : nullptr;
     const int32_t SetSize = Family ? Family->Numbers.Num() : 0;
     const int32_t Rank = Family ? Family->Numbers.Find(Subject.Number) : -1;
     const float Margin = Family ? FMath::Max(Family->Margin, OwnMargin) : OwnMargin;
@@ -1757,6 +1773,134 @@ static bool ResolveByName(const AFortPoiVolume* Volume, const FSubject& Subject,
     return false;
 }
 
+static TArray<FString> TagSegments(const FString& TagName)
+{
+    TArray<FString> Segments;
+    for (int32_t Start = 0; Start < TagName.Len();)
+    {
+        const int32_t Found = TagName.Find(L".", ESearchCase::CaseSensitive, ESearchDir::FromStart, Start);
+        const int32_t Dot = Found < 0 ? TagName.Len() : Found;
+        Segments.Add(TagName.Mid(Start, Dot - Start));
+        Start = Dot + 1;
+    }
+    return Segments;
+}
+
+// The place an Athena.Location tag names, its segments after the kind run together in lower case
+// (Athena.Location.POI.CattyCorner -> cattycorner, Athena.Location.UnnamedPOI.BigBridge.Blue -> bigbridgeblue), as the
+// quest tags name it (Athena.Quests.Vault.CattyCorner, Athena.Quests.Location.Under.BigBridgeBlue). Empty for other tags.
+static FString PlaceKeyOf(const FString& TagName)
+{
+    const TArray<FString> Segments = TagSegments(TagName);
+    if (Segments.Num() < 4 || Segments[0] != L"Athena" || Segments[1] != L"Location")
+    {
+        return FString();
+    }
+    FString Key;
+    for (int32_t Index = 3; Index < Segments.Num(); ++Index)
+    {
+        Key += Segments[Index].ToLower();
+    }
+    return Key;
+}
+
+// Season 11 on: a quest volume for a thing in a place, Athena.Quests.<thing>.<place> (13.00's
+// Athena.Quests.Vault.CattyCorner, whose name holds no word a level or class has: Catty Corner's vault is the plot
+// Apollo_3x3_CC_Vault with Vault_Door_C and the Apollo_Vault_* floors and walls). The place is a volume already placed
+// (Data.PlacedPlaces); the thing is the actors of the classes and the plots of the levels named for it inside that
+// volume's box. Epic's own volume is a brush placed over the thing in the server's map (cooked out of the client paks),
+// so this is a best guess from the same map's contents. Numbered volumes are left to ResolveByName's sets.
+static bool FindKindInPlace(const AFortPoiVolume* Volume, const FWorldData& Data, FResolved& Resolved, FString& OutTried)
+{
+    for (const FGameplayTag& Tag : Volume->LocationTags.GameplayTags)
+    {
+        TArray<FString> Segments = TagSegments(Tag.TagName.ToString());
+        if (Segments.Num() < 4 || Segments[0] != L"Athena" || Segments[1] != L"Quests")
+        {
+            continue;
+        }
+        Segments.RemoveAt(0, 2);
+        Segments.RemoveAll([](const FString& Segment) { return Segment == L"Location"; });
+        // The place is the longest run of last segments that names one (BigBridgeBlue, or Big + Bridge + Blue).
+        for (int32_t First = 1; First < Segments.Num(); ++First)
+        {
+            FString Key;
+            FString PlaceName;
+            for (int32_t Index = First; Index < Segments.Num(); ++Index)
+            {
+                Key += Segments[Index].ToLower();
+                PlaceName += Segments[Index];
+            }
+            const TArray<FBox>* Boxes = Data.PlacedPlaces.Find(Key);
+            if (!Boxes)
+            {
+                continue;
+            }
+            FString Thing;
+            for (int32_t Index = 0; Index < First; ++Index)
+            {
+                Thing += (Thing.IsEmpty() ? L"" : L"_") + Segments[Index];
+            }
+            const TArray<FString> ThingWords = NameWords(Thing);
+            if (ThingWords.Num() == 0)
+            {
+                continue;
+            }
+            for (const FBox& PlaceBox : *Boxes)
+            {
+                const auto InPlace = [&PlaceBox](const FVector& Location)
+                {
+                    return Location.X >= PlaceBox.Min.X && Location.X <= PlaceBox.Max.X && Location.Y >= PlaceBox.Min.Y && Location.Y <= PlaceBox.Max.Y;
+                };
+                TArray<FPlace> Places;
+                int32_t ActorCount = 0;
+                FString Classes;
+                for (const FActorClass& Class : Data.ActorClasses)
+                {
+                    if (!ContainsSequence(Class.Words, ThingWords))
+                    {
+                        continue;
+                    }
+                    const int32_t Before = Places.Num();
+                    for (const FVector& Location : Class.Locations)
+                    {
+                        if (InPlace(Location))
+                        {
+                            Places.Add({ Class.Name, FBox(Location, Location), Location });
+                        }
+                    }
+                    if (Places.Num() > Before)
+                    {
+                        ActorCount += Places.Num() - Before;
+                        Classes += (Classes.IsEmpty() ? L"" : L", ") + Class.Name;
+                    }
+                }
+                FString Plots;
+                for (const FPlot& Plot : Data.Plots)
+                {
+                    if (ContainsSequence(Plot.Words, ThingWords) && !IsTerrainTile(Data, Plot.Place) && InPlace(Plot.Place.Origin))
+                    {
+                        Places.Add(Plot.Place);
+                        Plots += (Plots.IsEmpty() ? L"" : L", ") + Plot.Place.Name;
+                    }
+                }
+                if (Places.Num() == 0)
+                {
+                    continue;
+                }
+                Resolved.Places = MoveTemp(Places);
+                Resolved.Source = FString::Printf(L"the %s in %s's box: %d actors%s%s%s%s", *Thing, *PlaceName, ActorCount, Classes.IsEmpty() ? L"" : L" (", *Classes,
+                    Classes.IsEmpty() ? L"" : L")", Plots.IsEmpty() ? L"" : *(L", plots " + Plots));
+                Resolved.bInPlace = true;
+                Resolved.Kind = L"things in a placed volume";
+                return true;
+            }
+            OutTried += FString::Printf(L"; no actor class or level named *%s* in %s's box", *Thing, *PlaceName);
+        }
+    }
+    return false;
+}
+
 // Finds where the data puts a volume, or says why it can't (Reason). PlotMargin and OwnMargin are the widest half of its
 // brush and of its own size (ResolveByName's groups).
 static FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, const FWorldData& Data, float PlotMargin, float OwnMargin, FString& Reason)
@@ -1871,7 +2015,13 @@ static FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, 
 
     if (Resolved.Places.Num() == 0 && Data.bMapPoiData && SubjectWords.Num() > 0)
     {
-        ResolveByName(Volume, Subject, SubjectWords, Data, PlotMargin, OwnMargin, Resolved, Reason);
+        // What nothing names may be a thing in a place another volume has (Athena.Quests.Vault.CattyCorner).
+        FString InPlaceTried;
+        if (!ResolveByName(Volume, Subject, SubjectWords, Data, PlotMargin, OwnMargin, Resolved, Reason) && Subject.Family.IsEmpty()
+            && !FindKindInPlace(Volume, Data, Resolved, InPlaceTried))
+        {
+            Reason += InPlaceTried;
+        }
         return Resolved;
     }
 
@@ -2117,6 +2267,39 @@ static TMap<const AFortPoiVolume*, FBox>& FallbackBoxes()
     return Boxes;
 }
 
+// The volumes RestorePoiVolumes couldn't place (they have GiveUnplacedBrushComponent's empty component), for its next run.
+static TSet<const AFortPoiVolume*>& UnplacedVolumes()
+{
+    static TSet<const AFortPoiVolume*> Volumes;
+    return Volumes;
+}
+
+static void LogUnplaced(const AFortPoiVolume* Volume, const FString& Reason, bool bRetryLater)
+{
+    if (bRetryLater)
+    {
+        UE_LOG(LogFort, Log, TEXT("POI: %s (%s) not placed yet (tried again when the match starts): %s"), *Volume->GetName(), *Volume->DescribeLocationTags(), *Reason);
+        return;
+    }
+    UE_LOG(LogFort, Warning, TEXT("POI: %s (%s) not placed: %s"), *Volume->GetName(), *Volume->DescribeLocationTags(), *Reason);
+}
+
+// A placed volume's box under each place its Athena.Location tags name (FindKindInPlace).
+static void AddPlacedPlace(const AFortPoiVolume* Volume, const FBox& Box, FWorldData& Data)
+{
+    if (!Box.IsValid)
+    {
+        return;
+    }
+    for (const FGameplayTag& Tag : Volume->LocationTags.GameplayTags)
+    {
+        if (const FString Key = PlaceKeyOf(Tag.TagName.ToString()); !Key.IsEmpty())
+        {
+            Data.PlacedPlaces.FindOrAdd(Key).Add(Box);
+        }
+    }
+}
+
 // The body setups Core gave the volumes, and the world they were made for.
 static TArray<UBodySetup*>& PoiBodySetups()
 {
@@ -2148,6 +2331,7 @@ static void ForgetPoiVolumesOf(UWorld* World)
     }
     PoiBodySetups().Empty();
     FallbackBoxes().Empty();
+    UnplacedVolumes().Empty();
     PoiWorld() = FWeakObjectPtr(reinterpret_cast<UObject*>(World));
 }
 
@@ -2158,7 +2342,12 @@ static void ForgetPoiVolumesOf(UWorld* World)
 // render state, as the shape is PoiCollisionComp's), with BodySetup and Bounds for its shape. 3.0 to 3.3 never read it.
 static void GiveBrushComponent(AFortPoiVolume* Volume, UBodySetup* BodySetup, const FBoxSphereBounds& Bounds)
 {
-    if (UBrushComponent* BrushComponent = NewObject<UBrushComponent>(reinterpret_cast<UObject*>(Volume), UBrushComponent::StaticClass(), FName(L"BrushComponent0")))
+    // A volume placed on a later run (UnplacedVolumes) keeps the component its first run gave it: a second object of the
+    // same name and outer would replace the first in place.
+    UBrushComponent* BrushComponent = UnplacedVolumes().Contains(Volume) ? static_cast<UBrushComponent*>(Volume->GetBrushComponent()) : nullptr;
+    BrushComponent = BrushComponent ? BrushComponent
+                                    : NewObject<UBrushComponent>(reinterpret_cast<UObject*>(Volume), UBrushComponent::StaticClass(), FName(L"BrushComponent0"));
+    if (BrushComponent)
     {
         BrushComponent->BrushBodySetup = BodySetup;
         BrushComponent->GetBounds() = Bounds;
@@ -2174,6 +2363,7 @@ static void GiveUnplacedBrushComponent(AFortPoiVolume* Volume)
     FBoxSphereBounds Nowhere;
     Nowhere.Origin = FVector(0.0f, 0.0f, -1000000.0f);
     GiveBrushComponent(Volume, nullptr, Nowhere);
+    UnplacedVolumes().Add(Volume);
 }
 
 // Does what AFortPoiVolume::PostInitializeComponents does with a brush component, with Box for its shape.
@@ -2409,18 +2599,35 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
     // worked out as a brushless volume's is and logged against Epic's bounds ("POI check: ..."). The volumes that really
     // lack a brush are then placed as if every volume lacked one (the numbered sets count them all).
     static const bool bFallbackCheck = FParse::Param(FCommandLine::Get(), L"PoiFallbackCheck");
+    const bool bRetry = UnplacedVolumes().Num() > 0;
     int32_t Epics = 0;
     TArray<AFortPoiVolume*> Shapeless;
     TArray<AFortPoiVolume*> Compared;
+    // The volumes placed already: Core's from an earlier run (the sets count them), and every placed one's box by its
+    // place (FindKindInPlace).
+    TArray<AFortPoiVolume*> PlacedBefore;
+    TArray<AFortPoiVolume*> WithShape;
     for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(World, VolumeClass))
     {
         AFortPoiVolume* Volume = static_cast<AFortPoiVolume*>(Actor);
-        if (!Volume || FallbackBoxes().Contains(Volume))
+        if (!Volume)
         {
             continue;
         }
-        if (Volume->GetBrushComponent())
+        if (FallbackBoxes().Contains(Volume))
         {
+            PlacedBefore.Add(Volume);
+            WithShape.Add(Volume);
+            continue;
+        }
+        // One an earlier run couldn't place has the empty brush component GiveUnplacedBrushComponent gave it.
+        if (Volume->GetBrushComponent() && !UnplacedVolumes().Contains(Volume))
+        {
+            WithShape.Add(Volume);
+            if (bRetry)
+            {
+                continue;
+            }
             ++Epics;
             UE_LOG(LogFort, Log, TEXT("POI: %s (%s) has its brush (server assets): Epic's own shape, no fallback"), *Volume->GetName(), *Volume->DescribeLocationTags());
             if (bFallbackCheck)
@@ -2443,7 +2650,14 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
     TSet<FString> Subjects;
     TArray<AFortPoiVolume*> Resolving = Shapeless;
     Resolving.Append(Compared);
-    for (AFortPoiVolume* Volume : Resolving)
+    // The quest volumes last: one may be a thing in a place the others give (FindKindInPlace).
+    StableSort(Resolving.GetData(), Resolving.Num(), [](const AFortPoiVolume& A, const AFortPoiVolume& B)
+    {
+        return !HasTagUnder(&A, L"Athena.Quests.") && HasTagUnder(&B, L"Athena.Quests.");
+    });
+    TArray<AFortPoiVolume*> SetMembers = Resolving;
+    SetMembers.Append(PlacedBefore);
+    for (AFortPoiVolume* Volume : SetMembers)
     {
         if (const UObject* Model = reinterpret_cast<const UObject*>(static_cast<UModel*>(Volume->Brush)))
         {
@@ -2459,6 +2673,10 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
     FWorldData Data;
     Data.World = World;
     Data.bMapPoiData = bMapPoiData;
+    // Season 11 on, the ones this run can't place are tried again when the match starts (AFortPoiManager::
+    // HandleMatchHasStarted): the levels the calendar picks (13.00's water levels: Apollo_POI_SlurpySwamp_002b with a bus
+    // stop and three No Fishing signs) stream in after the world is initialized, when this first run is.
+    const bool bRetryLater = bMapPoiData && !bRetry && !bFallbackCheck;
     GatherPlots(World, Data);
     GatherCameras(World, Data);
     GatherTaggedActors(World, Subjects, Data);
@@ -2468,15 +2686,19 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         GatherDiscoveryMask(World, Data);
         GatherActorClasses(World, Data);
         GatherQuestIndicatorData(Data);
+        for (AFortPoiVolume* Volume : WithShape)
+        {
+            AddPlacedPlace(Volume, Volume->GetShapeBox(), Data);
+        }
         UE_LOG(LogFort, Log, TEXT("POI: %d actors on the terrain tiles, %d actor classes in the world; discovery mask %s; quest indicator data: %s"), Data.Terrain.Num(), Data.ActorClasses.Num(),
             *(Data.Mask.Pixels ? FString(L"read") : L"missing: " + Data.Mask.Missing), *Data.QuestSource);
 
         // The numbered sets, and the plots a subject of several words names in full (ResolveByName).
         Data.PlotNamedBy.AddDefaulted(Data.Plots.Num());
-        for (AFortPoiVolume* Volume : Resolving)
+        for (AFortPoiVolume* Volume : SetMembers)
         {
             const FSubject Subject = SubjectOf(Volume, bMapPoiData);
-            if (Subject.Number > 0 && !Subject.Family.IsEmpty())
+            if (!Subject.Family.IsEmpty())
             {
                 FFamily& Family = Data.Families.FindOrAdd(Subject.Family);
                 Family.Numbers.Add(Subject.Number);
@@ -2536,7 +2758,7 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         {
             ++Unplaced;
             GiveUnplacedBrushComponent(Volume);
-            UE_LOG(LogFort, Warning, TEXT("POI: %s (%s) not placed: %s"), *Name, *Volume->DescribeLocationTags(), *Reason);
+            LogUnplaced(Volume, Reason, bRetryLater);
             continue;
         }
 
@@ -2574,7 +2796,7 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         // those locations, completed their Quest_S11_W01a discovery objectives and revealed them on the map.
         const bool bBrushKnown = BrushExtent.X > 0.0f && BrushExtent.Y > 0.0f;
         const bool bBeyondBrush = !bBrushKnown || Reach.X > BrushExtent.X * 2.0f || Reach.Y > BrushExtent.Y * 2.0f;
-        const int32_t Groups = Resolved.Places.Num() > 1 && bBeyondBrush && !Resolved.bFromMapData ? CountPlaceGroups(Resolved.Places, bBrushKnown ? FMath::Max(BrushExtent.X, BrushExtent.Y) : 0.0f) : 1;
+        const int32_t Groups = Resolved.Places.Num() > 1 && bBeyondBrush && !Resolved.bFromMapData && !Resolved.bInPlace ? CountPlaceGroups(Resolved.Places, bBrushKnown ? FMath::Max(BrushExtent.X, BrushExtent.Y) : 0.0f) : 1;
         if (Groups > 1 && bCompare)
         {
             UE_LOG(LogFort, Log, TEXT("POI check: %s (%s) would not be placed: the %s give %d places in %d groups over %.0f x %.0f, beyond its brush %s"), *Name, *Volume->DescribeLocationTags(),
@@ -2585,8 +2807,8 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         {
             ++Unplaced;
             GiveUnplacedBrushComponent(Volume);
-            UE_LOG(LogFort, Warning, TEXT("POI: %s (%s) not placed: the %s give %d places in %d groups over %.0f x %.0f, beyond its brush %s"), *Name, *Volume->DescribeLocationTags(), *Resolved.Source,
-                Resolved.Places.Num(), Groups, Reach.X * 2.0f, Reach.Y * 2.0f, *(bBrushKnown ? Describe(BrushExtent) : FString(L"(unknown)")));
+            LogUnplaced(Volume, FString::Printf(L"the %s give %d places in %d groups over %.0f x %.0f, beyond its brush %s", *Resolved.Source, Resolved.Places.Num(), Groups, Reach.X * 2.0f,
+                Reach.Y * 2.0f, *(bBrushKnown ? Describe(BrushExtent) : FString(L"(unknown)"))), bRetryLater);
             continue;
         }
         FVector Extent(FMath::Max(BrushExtent.X, Reach.X), FMath::Max(BrushExtent.Y, Reach.Y), BrushExtent.Z > 0.0f ? BrushExtent.Z : FMath::Max(Reach.Z, 1000.0f));
@@ -2623,6 +2845,14 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
             const FVector Landmark = Resolved.Places[0].Box.Min;
             const float MidZ = Landmark.Z + BrushOrigin.Z * BrushScale;
             Box = FBox(FVector(Landmark.X - Half.X, Landmark.Y - Half.Y, MidZ - Half.Z), FVector(Landmark.X + Half.X, Landmark.Y + Half.Y, MidZ + Half.Z));
+        }
+        if (Resolved.bInPlace)
+        {
+            // Over the thing's actors and plots, with its own size around them (Catty Corner's vault: the vault room's door,
+            // floors and walls, and the vault's plot). Without the brush's bounds: the cube of that size.
+            const float CubeHalf = FMath::Sqrt(FMath::Max(static_cast<float>(Volume->CurrentFortPoiVolumeSize), 0.0f) / 12.0f);
+            const FVector Half = bBrushKnown ? OwnExtent : FVector(CubeHalf, CubeHalf, CubeHalf);
+            Box = FBox(Covered.Min - Half, Covered.Max + Half);
         }
         const float LargeGameVolume = Volume->LargeGameVolume;
         const bool bShouldTickUpdate = LargeGameVolume * LargeGameVolume > (Box.Max - Box.Min).SizeSquared();
@@ -2680,6 +2910,8 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
             continue;
         }
         FallbackBoxes().FindOrAdd(Volume) = Box;
+        UnplacedVolumes().Remove(Volume);
+        AddPlacedPlace(Volume, Box, Data);
         ++Shaped;
         ++ShapedByKind.FindOrAdd(*Resolved.Kind ? FString(Resolved.Kind) : FString(L"other"));
 
@@ -2704,8 +2936,8 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
     {
         ByKind += FString::Printf(L"%s%d by %s", ByKind.IsEmpty() ? L"" : L", ", Kind.Value, *Kind.Key);
     }
-    UE_LOG(LogFort, Log, TEXT("POI: %d volumes placed from the world's data (%s; %d of %d pass the overlap test), %d with Epic's brush, %d not placed"), Shaped,
-        ByKind.IsEmpty() ? L"none" : *ByKind, Overlapping, Shaped, Epics, Unplaced);
+    UE_LOG(LogFort, Log, TEXT("POI: %d volumes placed from the world's data (%s; %d of %d pass the overlap test), %d with Epic's brush, %d not placed%s"), Shaped,
+        ByKind.IsEmpty() ? L"none" : *ByKind, Overlapping, Shaped, Epics, Unplaced, bRetry ? L" (tried again when the match started)" : bRetryLater && Unplaced > 0 ? L" yet (tried again when the match starts)" : L"");
     if (bFallbackCheck)
     {
         FString ComparedKinds;
@@ -2774,6 +3006,15 @@ static AFortGameModeZone* GameModeOf(UWorld* World)
 void AFortPoiManager::HandleMatchHasStarted()
 {
 #if WITH_SERVER_CODE
+    // Season 11 on: the volumes the world's data didn't place when the world was initialized, tried again now that the
+    // calendar's levels have streamed in (RestorePoiVolumes). InitializePoiManager (21.40 0x1491926E0) lists every
+    // volume whose EventsEnabledDuring holds, shaped or not, so these are in AllPoiVolumes, and the loop below gives
+    // them to the tick.
+    if (UsesMapPoiData() && UnplacedVolumes().Num() > 0)
+    {
+        UE_LOG(LogFort, Log, TEXT("POI: the match starts; trying again the %d volumes not placed when the world was initialized"), UnplacedVolumes().Num());
+        AFortPoiVolume::RestorePoiVolumes(GetWorld());
+    }
     // InitalizePoiManger has run (HandleMatchHasStarted). It put a volume in SmallTickUpdatedPoi when ShouldTickUpdate
     // held: LargeGameVolume squared above the squared diagonal of the volume's actor bounds. The volumes Core shaped have
     // no registered component for those bounds, so their test is done again on their box.

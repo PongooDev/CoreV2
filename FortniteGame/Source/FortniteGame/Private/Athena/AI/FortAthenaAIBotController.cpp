@@ -365,6 +365,10 @@ void AFortAthenaAIBotController::InitializeInventory(const TArray<UFortItemDefin
     {
         BotState->ApplyCharacterCustomization(BotPawn);
     }
+    // 13.00+: the spawner's bots (Phoebe) are configured here, not through SetStartupInventory, so they became navigation
+    // invokers nowhere and the navmesh Core generates around the bots never covered them (only the henchmen): no path from
+    // where they stood. Epic's server had the island's navmesh prebuilt; registered as SetStartupInventoryCall does.
+    UAthenaNavSystem::RegisterPlayerBotNavigationInvoker(reinterpret_cast<AActor*>(static_cast<APawn*>(Pawn)));
 
     static int32_t Logged = 0;
     if (Logged < 3)

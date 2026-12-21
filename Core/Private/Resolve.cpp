@@ -5838,7 +5838,13 @@ static void ResolveZone()
     const uintptr_t WorldIsReady = UniqueFunction({ 0x83, 0x8F, -1, -1, 0x00, 0x00, 0x01, 0xFF, 0x90, -1, -1, 0x00, 0x00, 0x48, 0x8B, 0xC8 });
     Require(L"AFortGameMode::FinishWorldInitialization", Natives::AFortGameMode_FinishWorldInitialization, WorldIsReady ? Finder::FunctionStart(WorldIsReady) : 0);
 
-    Require(L"AFortWorldManager::ServerTickLoadingOrCreatingWorld", Natives::AFortWorldManager_ServerTickLoadingOrCreatingWorld, FunctionOf(L"Skipping loading of level %s, LevelStreaming does not exist"));
+    uintptr_t ServerTickLoading = FunctionOf(L"Skipping loading of level %s, LevelStreaming does not exist");
+    if (!ServerTickLoading)
+    {
+        // 13.20 (CL-13777676, 0x2487730) has a longer line.
+        ServerTickLoading = FunctionOf(L"Skipping loading of level %s, LevelStreaming does not exist or failed to load");
+    }
+    Require(L"AFortWorldManager::ServerTickLoadingOrCreatingWorld", Natives::AFortWorldManager_ServerTickLoadingOrCreatingWorld, ServerTickLoading);
 
     Sites::AIDirectorGetCurrentCalls.clear();
     size_t ExpectedDirectorCalls = 0;

@@ -12624,6 +12624,60 @@ bool Finder::ResolveSharedAnimLive(ptrdiff_t RepSharedAnimInfoOffset)
     return true;
 }
 
+bool Finder::ResolveFortCurieSpatialManagerLive(FFortCurieSpatialManagerCalls& OutCalls)
+{
+    if (!CdoVTable(L"/Script/FortniteGame.FortCurieFirePropagationManager"))
+    {
+        return false;
+    }
+    // 13.00: NotifyElementAttached 0x21BB3A0 and Tick 0x21C3750, by their stat names. NotifyElementAttached takes the
+    // burning actor's bounds from a helper (0x21AF8C0: GetActorBounds, 0x21AF92E, then its expansion), asks for the actors
+    // in them (0x21BB735) and tests each (0x21BBDFF); Tick (0x21C41B7) asks again around what the fire has spread to.
+    const uintptr_t Attached = FunctionOf(L"STAT_FortCurieFirePropagationManager_NotifyElementAttached");
+    const uintptr_t Tick = FunctionOf(L"STAT_FortCurieFirePropagationManager_Tick");
+    const auto IsReturnFalse = [](uintptr_t Target)
+    {
+        return BodyIs(Target, { 0x32, 0xC0, 0xC3 });
+    };
+    const auto StubCalls = [&IsReturnFalse](uintptr_t Function)
+    {
+        std::vector<uintptr_t> Sites;
+        for (const auto& [Site, Target] : Function ? DecodedDirectCalls(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            if (IsReturnFalse(Target))
+            {
+                Sites.push_back(Site);
+            }
+        }
+        return Sites;
+    };
+    const std::vector<uintptr_t> AttachedSites = StubCalls(Attached);
+    const std::vector<uintptr_t> TickSites = StubCalls(Tick);
+    uintptr_t BoundsHelper = 0;
+    if (AttachedSites.size() == 2)
+    {
+        for (const auto& [Site, Target] : DecodedDirectCalls(Attached))
+        {
+            BoundsHelper = Site < AttachedSites[0] ? Target : BoundsHelper;
+        }
+    }
+    const std::vector<uintptr_t> BoundsSites = StubCalls(BoundsHelper);
+    if (AttachedSites.size() != 2 || TickSites.size() != 1 || BoundsSites.size() != 1)
+    {
+        Log::Error(L"Finder: UFortCurieFirePropagationManager::NotifyElementAttached 0x{:X} has {} stripped calls (2 expected), its bounds helper {} (1), Tick 0x{:X} {} (1): fire doesn't spread",
+            Attached ? Attached - ImageBase() : 0, AttachedSites.size(), BoundsSites.size(), Tick ? Tick - ImageBase() : 0, TickSites.size());
+        return false;
+    }
+    OutCalls.GetActorBounds = reinterpret_cast<uint8_t*>(BoundsSites[0]);
+    OutCalls.GetActorsInBoundsAttached = reinterpret_cast<uint8_t*>(AttachedSites[0]);
+    OutCalls.CanPropagateBetweenActors = reinterpret_cast<uint8_t*>(AttachedSites[1]);
+    OutCalls.GetActorsInBoundsTick = reinterpret_cast<uint8_t*>(TickSites[0]);
+    Log::Info(L"Finder: UFortCurieSpatialManager's members are stripped: GetActorBounds called at 0x{:X}, GetActorsInBounds at 0x{:X} and 0x{:X}, CanPropagateBetweenActors at 0x{:X} "
+        L"(UFortCurieFirePropagationManager::NotifyElementAttached 0x{:X}, Tick 0x{:X})", BoundsSites[0] - ImageBase(), AttachedSites[0] - ImageBase(), TickSites[0] - ImageBase(),
+        AttachedSites[1] - ImageBase(), Attached - ImageBase(), Tick - ImageBase());
+    return true;
+}
+
 bool Finder::ResolveAthenaAIPerceptionLive()
 {
     // 6.x's UAthenaAISystem::StartPlay (6.20 CL-4497486 0xAABEA0) runs UAISystem's, then, when the world's game mode is

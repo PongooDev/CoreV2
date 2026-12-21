@@ -469,6 +469,9 @@
     <Filter Include="FortniteGame\Source\FortniteGame\Private\Player">
       <UniqueIdentifier>{c8297d4c-1edb-4f27-92ac-7c434c82af28}</UniqueIdentifier>
     </Filter>
+    <Filter Include="FortniteGame\Source\FortniteGame\Private\Curie">
+      <UniqueIdentifier>{4a861a82-d274-4a39-8293-aab5055cf455}</UniqueIdentifier>
+    </Filter>
     <Filter Include="FortniteGame\Source\FortniteGame\Private\Quests">
       <UniqueIdentifier>{013b0129-e423-4678-9cb6-839e99e99474}</UniqueIdentifier>
     </Filter>
@@ -543,6 +546,9 @@
     </Filter>
     <Filter Include="FortniteGame\Source\FortniteGame\Public\Player">
       <UniqueIdentifier>{46747759-3cae-47c9-9682-75d6cf0902b5}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Source\FortniteGame\Public\Curie">
+      <UniqueIdentifier>{17b4428a-03dd-468a-8c57-3a226b78baba}</UniqueIdentifier>
     </Filter>
     <Filter Include="FortniteGame\Source\FortniteGame\Public\Quests">
       <UniqueIdentifier>{cd0f054d-ed56-4d8b-a605-49a501508d59}</UniqueIdentifier>
@@ -2026,6 +2032,9 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Quests\FortQuestManager.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Quests</Filter>
     </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Curie\FortCurieSpatialManager.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\Curie</Filter>
+    </ClInclude>
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Quests\QuestInteractableComponent.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Quests</Filter>
     </ClInclude>
@@ -2956,6 +2965,9 @@
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Quests\FortQuestManager.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Quests</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Curie\FortCurieSpatialManager.cpp">
+      <Filter>FortniteGame\Source\FortniteGame\Private\Curie</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Quests\QuestInteractableComponent.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Quests</Filter>

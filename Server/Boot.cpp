@@ -89,6 +89,7 @@
 #include "Creative/FortLevelSaveComponent.h"
 #include "Creative/FortMinigameSettingsBuilding.h"
 #include "Creative/FortVolumeTimeOfDayComponent.h"
+#include "Curie/FortCurieSpatialManager.h"
 #include "Minigame/FortMinigame.h"
 #include "Items/FortPickupInstigatorRegistryComponent.h"
 #include "Minigame/FortMinigameItemListComponent.h"
@@ -544,6 +545,8 @@ static void InstallHooks()
             UFortKismetLibrary::HookSpawnPickupNatives();
             AFortAthenaVehicleSpawner::HookVTables();
             UQuestInteractableComponent::HookVTables();
+            // 13.00+'s fire: a burning building's look-up of the buildings around it (stripped).
+            UFortCurieSpatialManager::HookCalls();
             // 12.10+ Creative: the Matchmaking Portal's island code (ServerSetLinkCode, its _Complete and the player's
             // ServerSetPortalLinkCode, stripped), and its "On With Timeout" lock at the game's start (OnMinigameStarted,
             // and the BeginPlay and EndPlay that bind it, stripped).

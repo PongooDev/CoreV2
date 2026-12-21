@@ -396,6 +396,17 @@ namespace Finder
     // From 6.x: UAthenaAIPerceptionManager::OnAISettingsUpdated, the call UAthenaAISystem::StartPlay makes with the game
     // mode's AISettings (Natives::UAthenaAIPerceptionManager_OnAISettingsUpdated). False (quietly) without UAthenaAISystem.
     bool ResolveAthenaAIPerceptionLive();
+    // 13.00+ (the fire system): the fire propagation manager's calls of UFortCurieSpatialManager's members the build
+    // compiles out, all to the shared "return false" stub. False (quietly) on builds without the class, and with an error
+    // when a call isn't where 13.00 (CL-13649278) has it.
+    struct FFortCurieSpatialManagerCalls
+    {
+        uint8_t* GetActorBounds = nullptr;
+        uint8_t* GetActorsInBoundsAttached = nullptr;
+        uint8_t* GetActorsInBoundsTick = nullptr;
+        uint8_t* CanPropagateBetweenActors = nullptr;
+    };
+    bool ResolveFortCurieSpatialManagerLive(FFortCurieSpatialManagerCalls& OutCalls);
     // From 5.40: UAthenaAISense_Hearing::Update's AFortAIDirector::GetCurrent call (its one call of the shared return-0
     // stub right after a GetWorld call, in a slot it overrides from UAISense_Hearing). Null (quietly) without the class.
     uint8_t* AthenaHearingDirectorGetCurrentCall();

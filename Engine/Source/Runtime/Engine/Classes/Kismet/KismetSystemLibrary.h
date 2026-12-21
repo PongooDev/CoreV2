@@ -33,6 +33,7 @@ class UKismetSystemLibrary : public UObject
     DefineUFunction(LoadAsset)
     DefineUFunction(CapsuleOverlapActors)
     DefineUFunction(SphereOverlapActors)
+    DefineUFunction(BoxOverlapActors)
     DefineUFunction(GetSoftObjectReferenceFromPrimaryAssetId)
     DefineUFunction(GetPrimaryAssetIdFromObject)
 
@@ -44,6 +45,8 @@ public:
     static TArray<AActor*> CapsuleOverlapActors(UObject* WorldContextObject, const FVector& CapsulePos, float Radius, float HalfHeight, const TArray<uint8_t>& ObjectTypes, UClass* ActorClassFilter, const TArray<AActor*>& ActorsToIgnore);
     // The same in a sphere.
     static TArray<AActor*> SphereOverlapActors(UObject* WorldContextObject, const FVector& SpherePos, float SphereRadius, const TArray<uint8_t>& ObjectTypes, UClass* ActorClassFilter, const TArray<AActor*>& ActorsToIgnore);
+    // The same in an axis aligned box (BoxExtent: half its size).
+    static TArray<AActor*> BoxOverlapActors(UObject* WorldContextObject, const FVector& BoxPos, const FVector& BoxExtent, const TArray<uint8_t>& ObjectTypes, UClass* ActorClassFilter, const TArray<AActor*>& ActorsToIgnore);
     // The Blueprint "Async Load Asset" (UKismetSystemLibrary::LoadAsset, 3.0's to 6.21's): AssetPath ("/Game/Package.Asset")
     // loads on the asset manager's FStreamableManager (RequestAsyncLoad, off the game thread, its objects' post-load spread
     // over frames), and once it has (or failed to), the world's latent action manager resumes LatentInfo. False where the

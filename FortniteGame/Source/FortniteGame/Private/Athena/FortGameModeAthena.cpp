@@ -1043,7 +1043,9 @@ APawn* AFortGameModeAthena::SpawnDefaultPawnFor_Implementation(AController* NewP
             // ServerThankBusDriverCheck: its server-side caller is stripped. Both ways off the bus come here, the jump
             // (ServerAttemptAircraftJump -> ServerRestartPlayer) and OnAircraftExitedDropZone's forced drop (0x17B7460:
             // RestartPlayer for each player still aboard); ExitAircraft (0x1AE77B0, intact) doesn't call it. Best guess at
-            // Epic's place.
+            // Epic's place. No client calls it either: 21.40's RPC (0x1484A57B0) has no native caller (ServerThankBusDriver
+            // has one, OnEmotePicker), and 13.00's Athena_PlayerController, AthenaAircraft, AthenaHUD and AthenaHUDMenu
+            // Blueprints don't name it, so the stat isn't sent twice.
             if (AFortPlayerControllerAthena* Leaving = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(NewPlayer)))
             {
                 Leaving->ServerThankBusDriverCheck();

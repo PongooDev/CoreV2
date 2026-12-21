@@ -480,8 +480,10 @@ public:
     // AFortGameStateAthena::GetAircraft (0x1323700): Aircrafts[AircraftIndex], null outside it.
     AFortAthenaAircraft* GetAircraft(int32_t AircraftIndex) const;
     // Epic's player bots (11.00+, Phoebe) aboard their team's aircraft, as PlacePlayersInAircraft boards the players
-    // (Core's name for the bots' half of it; 21.40's is UAthenaAIServicePlayerBots::PlacePlayerBotsInAircraft, kept
-    // here as it walks the game state's aircraft and member maps). Nothing where the build has no native bots.
+    // (Core's name for the bots' half of it; 21.40's is UAthenaAIServicePlayerBots::PlacePlayerBotsInAircraft(const
+    // TArray<AFortAthenaAircraft*>&), 0x1536BAA40, whose caller is compiled out of the client). 11.x-13.00 have no
+    // UAthenaAIServicePlayerBots (their bot manager is UFortServerBotManagerAthena, whose PlayerBots only a finder
+    // locates), so it stays here, walking the bot controllers. Nothing where the build has no native bots.
     void PlaceBotsInAircraft();
     // As the drop ends, Epic's player bots still aboard leave through their own UFortAthenaBTService_JumpOffBus, as
     // OnAircraftExitedDropZone forces the players out (Core's name; 21.40's is UAthenaAIServicePlayerBots::

@@ -722,9 +722,13 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
     // direction and the bus-to-destination vector reaches the bot's JumpOffBusAngle, a random pick between its movement
     // skill set's JumpOffMinAngle and JumpOffMaxAngle, pi/2 for deterministic bots; no distance) needs the component's
     // bInAircraft, so without this the bots stay on the warmup island. These builds keep no boarding of bots; 21.40's is
-    // UAthenaAIServicePlayerBots::PlacePlayerBotsInAircraft (0x1536BAA40; its caller is stripped there too): for each
-    // PlayerBots entry, AFortAthenaAIBotController::EnterAircraft (0x1533B4E10) with the aircraft of its player state's
-    // GetAircraftIndex. Core does the same for each bot with a pawn (Core's restored EnterAircraft), from here.
+    // UAthenaAIServicePlayerBots::PlacePlayerBotsInAircraft (0x1536BAA40; only its .pdata entry refers to it, so its
+    // caller is compiled out there too): for each PlayerBots entry, AFortAthenaAIBotController::EnterAircraft
+    // (0x1533B4E10) with the aircraft of its player state's GetAircraftIndex, then RemainingSquadsToUseAllPOIs. The
+    // service's OnGamePhaseChanged (0x1536B5A30) only resumes its spawning flow. The players' half, PlacePlayersInAircraft
+    // (0x149031AB0), runs from HandleGamePhaseChanged (OnRep_GamePhase's body) as the phase becomes Aircraft, so Epic's
+    // bots most likely board at that phase change too; Core's GamePhaseChanged handler calls this the tick after. Core does the
+    // same for each bot with a pawn (Core's restored EnterAircraft).
     // The component's EnterAircraft (0x15B2010) itself clears the player state's bHasEverSkydivedFromBus and
     // bHasEverSkydivedFromBusAndLanded, sets bInAircraft, and calls ClientEnterAircraft when the controller has
     // authority. The warmup pawn stays: the exit teleports it to the bus.

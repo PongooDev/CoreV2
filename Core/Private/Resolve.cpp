@@ -30135,9 +30135,25 @@ bool Finder::ResolveAttemptChangeTeamLive(UFunction* ServerSetTeam)
     {
         return false;
     }
-    const int32_t Slot = Natives::AFortGameMode_AttemptChangeTeamInfoForControllerIndex - 4;
+    int32_t Slot = Natives::AFortGameMode_AttemptChangeTeamInfoForControllerIndex - 4;
     const uintptr_t Implementation = VTableEntry(ControllerVTable, ExecCalls.back() / 8);
     const std::vector<int32_t> Calls = Implementation ? Finder::DecodedVirtualCallDisplacements(Implementation) : std::vector<int32_t>();
+    if (std::find(Calls.begin(), Calls.end(), Slot * 8) == Calls.end())
+    {
+        // 13.20 (CL-13777676) declares one more virtual between the two (slot 0x166, a stub): AttemptChangeTeam stays slot
+        // 0x164 (called at 0x1E65FCD) and AttemptChangeTeamInfoForController is 0x169. It is the only slot the
+        // implementation calls that close before AttemptChangeTeamInfoForController's.
+        std::vector<int32_t> Near;
+        for (const int32_t Displacement : Calls)
+        {
+            const int32_t Called = Displacement / 8;
+            if (Called < Slot && Called >= Slot - 4 && std::find(Near.begin(), Near.end(), Called) == Near.end())
+            {
+                Near.push_back(Called);
+            }
+        }
+        Slot = Near.size() == 1 ? Near[0] : Slot;
+    }
     if (std::find(Calls.begin(), Calls.end(), Slot * 8) == Calls.end())
     {
         Log::Error(L"Finder: AFortGameMode::AttemptChangeTeam not found (ServerSetTeam_Implementation 0x{:X} has no call of slot 0x{:X}), no mutator or Blueprint can move a player to another team",

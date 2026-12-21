@@ -2659,9 +2659,13 @@ void AFortMinigame::HookVoiceNatives()
         UE_LOG(LogMinigame, Log, TEXT("Finder: AFortMinigame::RefreshVoiceForPlayer isn't stripped in this build, left alone"));
         return;
     }
-    if (!FindStaticFunction_GetParticipatingPlayers() || !Finder::ResolveVoiceChatChannelLive(AFortPlayerControllerZone::VoiceChatChannelOffset()))
+    const bool bParticipants = FindStaticFunction_GetParticipatingPlayers() != nullptr;
+    const bool bChannelUpdate = Finder::ResolveVoiceChatChannelLive(AFortPlayerControllerZone::VoiceChatChannelOffset());
+    if (!bParticipants || !bChannelUpdate)
     {
-        UE_LOG(LogMinigame, Error, TEXT("Hook AFortMinigame::RefreshVoiceForPlayer: not restored (GetParticipatingPlayers or the game mode's channel update not found), so a Creative game's voice chat only follows team changes"));
+        UE_LOG(LogMinigame, Error, TEXT("Hook AFortMinigame::RefreshVoiceForPlayer: not restored (%s not found), so a Creative game's voice chat only follows team changes"),
+            !bParticipants && !bChannelUpdate ? L"GetParticipatingPlayers and AFortGameModeZone::UpdateVoiceChatChannel"
+            : (!bParticipants ? L"GetParticipatingPlayers" : L"AFortGameModeZone::UpdateVoiceChatChannel"));
         return;
     }
     ForPlayer->SetNativeFunc(&execRefreshVoiceForPlayer);

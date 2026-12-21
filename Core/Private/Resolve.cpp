@@ -12438,10 +12438,32 @@ bool Finder::ResolveVoiceChatChannelLive(ptrdiff_t VoiceChatChannelOffset)
     }
     void** ZoneVTable = VoiceChatChannelOffset > 0 ? CdoVTable(L"/Script/FortniteGame.FortGameModeZone") : nullptr;
     const int32_t Offset = static_cast<int32_t>(VoiceChatChannelOffset);
-    const int32_t Found = FirstVTableIndexWhere(ZoneVTable, [Offset](uintptr_t Function)
+    int32_t Found = FirstVTableIndexWhere(ZoneVTable, [Offset](uintptr_t Function)
     {
         return Finder::TakesMemberAddressAt(Function, Offset);
     });
+    // 13.00 (CL-13649278, slot 0x188, 0x22FB210) hands the generated channel (slot 0x187) to a channel manager at the
+    // game mode's +0x6D0 (0x22FB9F0), which sets VoiceChatChannel: the slot whose one virtual call is the slot before
+    // it, and one of whose direct calls takes VoiceChatChannel's address.
+    if (Found < 0 && ZoneVTable)
+    {
+        Found = FirstVTableIndexWhere(ZoneVTable, [ZoneVTable, Offset](uintptr_t Function)
+        {
+            const std::vector<int32_t> VirtualCalls = Finder::DecodedVirtualCallDisplacements(Function);
+            if (VirtualCalls.size() != 1 || VirtualCalls[0] <= 0 || VirtualCalls[0] % 8 != 0 || VTableEntry(ZoneVTable, VirtualCalls[0] / 8 + 1) != Function)
+            {
+                return false;
+            }
+            for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Function))
+            {
+                if (IsInText(Target) && Finder::TakesMemberAddressAt(Target, Offset))
+                {
+                    return true;
+                }
+            }
+            return false;
+        });
+    }
     const uintptr_t Update = VTableEntry(ZoneVTable, Found);
     const std::vector<int32_t> Calls = Update ? Finder::DecodedVirtualCallDisplacements(Update) : std::vector<int32_t>();
     if (Calls.size() != 1 || Calls[0] != (Found - 1) * static_cast<int32_t>(sizeof(void*)))

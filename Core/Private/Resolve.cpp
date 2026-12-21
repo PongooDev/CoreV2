@@ -25824,9 +25824,17 @@ int32_t Finder::StrippedAthenaReadyToStartMatchIndex(int32_t ImplementationIndex
     const auto Disp = [](uintptr_t Address) { return static_cast<ptrdiff_t>(*reinterpret_cast<const int32_t*>(Address)); };
     const uintptr_t End = Finder::FunctionEnd(Athena);
     const uintptr_t Tail = End > Athena && End - Athena <= 0x48 ? FindInstruction(Athena, End, { 0xE8, -1, -1, -1, -1, 0x32, 0xC0, 0x48, 0x83, 0xC4, 0x28, 0xC3 }) : 0;
-    const bool bRemnant = FindInstruction(Athena, Athena + 13, { 0x48, 0x83, 0xEC, 0x28, 0xF6, 0x81, -1, -1, -1, -1, 0x01, 0x74, -1 }) == Athena
-        && Disp(Athena + 6) == WorldIsReadyOffset && FindInstruction(Athena + 13, Athena + 20, { 0x4C, 0x8B, 0x81, -1, -1, -1, -1 }) == Athena + 13
+    const bool bHead = FindInstruction(Athena, Athena + 13, { 0x48, 0x83, 0xEC, 0x28, 0xF6, 0x81, -1, -1, -1, -1, 0x01, 0x74, -1 }) == Athena
+        && Disp(Athena + 6) == WorldIsReadyOffset;
+    bool bRemnant = bHead && FindInstruction(Athena + 13, Athena + 20, { 0x4C, 0x8B, 0x81, -1, -1, -1, -1 }) == Athena + 13
         && Disp(Athena + 16) == MatchStateOffset && Tail;
+    // UE 4.26 compares the FName as one qword (13.00 CL-13649278 0x1D53950): mov rax, [NAME_WaitingToStart];
+    // cmp [rcx+MatchState], rax; jnz; then the same ready count call and tail.
+    if (!bRemnant && bHead && Tail)
+    {
+        bRemnant = FindInstruction(Athena + 13, Athena + 27, { 0x48, 0x8B, 0x05, -1, -1, -1, -1, 0x48, 0x39, 0x81, -1, -1, -1, -1 }) == Athena + 13
+            && Disp(Athena + 23) == MatchStateOffset;
+    }
     if (!bRemnant)
     {
         Log::Info(L"Finder: AFortGameModeAthena::ReadyToStartMatch_Implementation (slot 0x{:X}, 0x{:X}) has the build's own body", ImplementationIndex, Athena - Finder::ImageBase());

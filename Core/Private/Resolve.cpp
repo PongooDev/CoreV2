@@ -23151,7 +23151,9 @@ bool Finder::ResolvePushToTalk()
 // ConfigFile->CombineFromBuffer(IniData) (0x1310D80) as its third call. CombineFromBuffer reads the buffer a line at a
 // time, skipping CR and LF first. 4.2 asks FileName.Find(TEXT("Engine.ini")) first (0x626650), which makes
 // CombineFromBuffer (0x130B040) the fourth call there; so does 12.60 (CL-13315662, HotfixIniFile 0x7FF61697B230,
-// CombineFromBuffer 0x7FF618609A00). OutCombine is the last candidate looked at; true when it reads lines.
+// CombineFromBuffer 0x7FF618609A00). 13.20 (CL-13777676, 0x135ECD0) looks the file up in the manager's own array first,
+// so it is further on (0x318D240, called at 0x135EE94): the first later call whose target reads lines.
+// OutCombine is the last candidate looked at; true when it reads lines.
 static bool FindConfigFileCombineFromBuffer(uintptr_t& OutCombine)
 {
     const auto ReadsLines = [](uintptr_t Function)
@@ -23162,7 +23164,8 @@ static bool FindConfigFileCombineFromBuffer(uintptr_t& OutCombine)
     };
     uintptr_t Combine = 0;
     int32_t Calls = 0;
-    Finder::TraceFind(FunctionOf(L"Updating config from %s took %f seconds and reloaded %d objects"), 64, [&](uintptr_t Instruction)
+    const uintptr_t HotfixIniFile = FunctionOf(L"Updating config from %s took %f seconds and reloaded %d objects");
+    Finder::TraceFind(HotfixIniFile, 64, [&](uintptr_t Instruction)
     {
         if (Byte(Instruction) != 0xE8 || ++Calls < 3)
         {
@@ -23171,6 +23174,17 @@ static bool FindConfigFileCombineFromBuffer(uintptr_t& OutCombine)
         Combine = Finder::RelativeTarget(Instruction, 1, 5);
         return ReadsLines(Combine) || Calls >= 4;
     });
+    if (HotfixIniFile && !ReadsLines(Combine))
+    {
+        for (const auto& [Call, Target] : Finder::DecodedDirectCalls(HotfixIniFile))
+        {
+            if (Call < HotfixIniFile + 0x400 && ReadsLines(Target))
+            {
+                Combine = Target;
+                break;
+            }
+        }
+    }
     OutCombine = Combine;
     return ReadsLines(Combine);
 }

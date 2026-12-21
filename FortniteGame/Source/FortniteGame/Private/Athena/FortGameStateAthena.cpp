@@ -718,12 +718,15 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
     // Aircraft) walks the world's controllers but boards only AFortPlayerControllerAthena, and no other server code calls
     // UFortControllerComponent_Aircraft::EnterAircraft for an AFortAthenaAIBotController (12.41's the same). The bot's
     // exit (0x10945E0, which UFortAthenaBTService_JumpOffBus calls once UFortAthenaAIBotEvaluator_JumpOffBus, 0x1247F80,
-    // sees the bus past the bot's destination) needs the component's bInAircraft, so without this the bots stay on the
-    // warmup island. Epic's own boarding of bots wasn't found in these builds; later builds board every game member here
-    // (26.20 needs bots in GameMemberInfoArray to jump). Core does what PlacePlayersInAircraft does for a player, for
-    // each bot with a pawn: EnterAircraft with its team's aircraft. EnterAircraft (0x15B2010) itself clears the player
-    // state's bHasEverSkydivedFromBus and bHasEverSkydivedFromBusAndLanded, sets bInAircraft, and calls
-    // ClientEnterAircraft when the controller has authority. The warmup pawn stays: the exit teleports it to the bus.
+    // reports the jump: its Evaluate, 12.61 +0x185B520 / 21.40 0x1535A5CB0, once the angle between the bus's flight
+    // direction and the bus-to-destination vector reaches the bot's JumpOffBusAngle, a random pick between its movement
+    // skill set's JumpOffMinAngle and JumpOffMaxAngle, pi/2 for deterministic bots; no distance) needs the component's
+    // bInAircraft, so without this the bots stay on the warmup island. Epic's own boarding of bots wasn't found in these
+    // builds; later builds board every game member here (26.20 needs bots in GameMemberInfoArray to jump). Core does
+    // what PlacePlayersInAircraft does for a player, for each bot with a pawn: EnterAircraft with its team's aircraft.
+    // EnterAircraft (0x15B2010) itself clears the player state's bHasEverSkydivedFromBus and
+    // bHasEverSkydivedFromBusAndLanded, sets bInAircraft, and calls ClientEnterAircraft when the controller has
+    // authority. The warmup pawn stays: the exit teleports it to the bus.
     static UClass* const BotControllerClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotController");
     UClass* const AircraftClass = UFortControllerComponent_Aircraft::StaticClass();
     if (Role != ROLE_Authority || !BotControllerClass || !AircraftClass || !Natives::UFortControllerComponent_Aircraft_EnterAircraft || !HasAircrafts()

@@ -525,7 +525,11 @@ void UFortServerBotManagerAthena::PickNextBotTeam()
 // (0x...F08FF40) again, and its team step (0x...F07D0E0) takes the manager's last bot team or, when that team is full,
 // a new one from the game mode (picker 0x...F089010, 0x...EF9F1B0). The dead bot still counts in its own team, so its
 // respawn moved it to a fresh team (Knockout: squads 4 to 19 spread over teams 20 to 36, outside every fight and not
-// among the losers, CoreV2 #1075, #1081). Best guess at Epic's behaviour: a respawned bot keeps its team and squad, as a
+// among the losers, CoreV2 #1075, #1081). 12.61's team step (UAthenaAIServicePlayerBots::AssignTeamAndSquad in 21.40,
+// +0x1A28320, picker +0x1A348A0) takes, with the last bot team full, the first team of the game mode's list under
+// MaxTeamSize: any team when the playlist has bAllowBotsInHumanTeams and bIsLargeTeamGame, else through PickTeam
+// (+0x19474D0) the first one without a human (12.61 Fritter: team 5, past the playlist's MaxTeamCount 2). Best guess
+// at Epic's behaviour: a respawned bot keeps its team and squad, as a
 // player does. The team step runs after this call returns, so its placement is undone on the next tick through the
 // build's own PlaceBotOnTeam.
 static void KeepTeamAfterRespawn(AFortGameModeAthena* GameMode, AFortGameStateAthena* GameState, AFortPlayerStateAthena* State)

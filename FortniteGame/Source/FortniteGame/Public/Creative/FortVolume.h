@@ -93,8 +93,12 @@ public:
     static bool HasBudgets()
     {
         return Member_Budgets.IsAvailable() && Member_AssetInstances.IsAvailable() && Member_UsedAssetDependencies.IsAvailable()
-            && Member_Budgets.GetOffsetChecked() == 0x10 && Member_AssetInstances.GetOffsetChecked() == Member_Budgets.GetOffsetChecked() + 0x60;
+            && Member_Budgets.GetOffsetChecked() == 0x10 && Member_AssetInstances.GetOffsetChecked() == Member_Budgets.GetOffsetChecked() + 0x60
+            && HasSoftAssetInstances();
     }
+    // 13.00 (CL-13649278) made AssetInstances (and AssetLastInstances) a TArray<uint32>, so the soft paths Core adds would
+    // overrun it: Core's budget tracking takes only the soft-class layout (11.30 to 12.61).
+    static bool HasSoftAssetInstances();
     TArray<AActor*>& InstanceActors() const { return *reinterpret_cast<TArray<AActor*>*>(reinterpret_cast<uintptr_t>(&GetMember_Budgets()) - 0x10); }
     FFortCreativeAssetCountMap& AssetToInstances() const { return *reinterpret_cast<FFortCreativeAssetCountMap*>(reinterpret_cast<uintptr_t>(&GetMember_Budgets()) + 0x10); }
 

@@ -3,6 +3,15 @@
 #include "Natives.h"
 #include "GameFramework/Actor.h"
 #include "HAL/IConsoleManager.h"
+#include "UObject/UnrealType.h"
+
+bool FFortCreativeBudgetTracker::HasSoftAssetInstances()
+{
+    const UStruct* Struct = StaticReflectionOwner();
+    const UProperty* Property = Struct ? Struct->FindPropertyByName(FName(L"AssetInstances", FNAME_Find)) : nullptr;
+    const UProperty* Inner = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UArrayProperty) ? static_cast<const UArrayProperty*>(Property)->Inner : nullptr;
+    return Inner && (Inner->GetClass()->HasAnyCastFlag(CASTCLASS_UAssetObjectProperty) || Inner->GetClass()->HasAnyCastFlag(CASTCLASS_UAssetClassProperty));
+}
 
 bool FFortCreativeBudgetTracker::CanAddActor(AActor* NewActor) const
 {

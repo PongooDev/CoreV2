@@ -102,9 +102,7 @@ static UObject* PickWeightedCosmetic(const TAssetPtr<UObject>& TableAsset)
     return Picked ? LoadPrimaryAsset(Picked->PrimaryAssetId) : nullptr;
 }
 
-// Up to Count distinct rows of a cosmetic table, each drawn by its Weight from the rows not yet drawn, loaded.
-// OutWeightedRows: the table's rows with weight, -1 when the table didn't load.
-static TArray<UObject*> PickWeightedCosmetics(const TAssetPtr<UObject>& TableAsset, int32_t Count, int32_t& OutWeightedRows)
+TArray<UObject*> PickWeightedCosmetics(const TAssetPtr<UObject>& TableAsset, int32_t Count, int32_t& OutWeightedRows)
 {
     TArray<UObject*> Picked;
     OutWeightedRows = -1;
@@ -146,6 +144,33 @@ static TArray<UObject*> PickWeightedCosmetics(const TAssetPtr<UObject>& TableAss
         }
     }
     return Picked;
+}
+
+UFortAthenaAIBotCosmeticLibraryData* PickWeightedCosmeticLibrary(const TArray<TAssetPtr<UObject>>& Libraries, const FScalableFloat& LibraryWeight)
+{
+    // LibraryWeight at each library's index (11.00's phoebe_cosmetic_data: Basic 95, Default 5, Promoted 0).
+    TArray<float> Weights;
+    float TotalWeight = 0.0f;
+    for (int32_t Index = 0; Index < Libraries.Num(); ++Index)
+    {
+        const float Weight = FMath::Max(LibraryWeight.GetValueAtLevel(static_cast<float>(Index)), 0.0f);
+        Weights.Add(Weight);
+        TotalWeight += Weight;
+    }
+    int32_t LibraryIndex = -1;
+    float Draw = FMath::FRand() * TotalWeight;
+    for (int32_t Index = 0; TotalWeight > 0.0f && Index < Weights.Num(); ++Index)
+    {
+        if (Weights[Index] > 0.0f)
+        {
+            LibraryIndex = Index;
+            if ((Draw -= Weights[Index]) < 0.0f)
+            {
+                break;
+            }
+        }
+    }
+    return LibraryIndex >= 0 ? Cast<UFortAthenaAIBotCosmeticLibraryData>(SoftElementAt(Libraries, LibraryIndex).LoadSynchronous()) : nullptr;
 }
 
 int32_t UFortAthenaMutator_PlayerBotSpawningPolicyData::GetEmotesMaxCount() const
@@ -305,31 +330,7 @@ bool UFortAthenaMutator_PlayerBotSpawningPolicyData::GetRandomCosmeticLoadout(FF
         return false;
     }
 
-    // The library: DefaultCosmeticLibraryWeight at each library's index (11.00's phoebe_cosmetic_data: Basic 95, Default 5,
-    // Promoted 0).
-    const TArray<TAssetPtr<UObject>>& Libraries = CosmeticData->CosmeticLibraries;
-    TArray<float> Weights;
-    float TotalWeight = 0.0f;
-    for (int32_t Index = 0; Index < Libraries.Num(); ++Index)
-    {
-        const float Weight = FMath::Max(DefaultCosmeticLibraryWeight.GetValueAtLevel(static_cast<float>(Index)), 0.0f);
-        Weights.Add(Weight);
-        TotalWeight += Weight;
-    }
-    int32_t LibraryIndex = -1;
-    float Draw = FMath::FRand() * TotalWeight;
-    for (int32_t Index = 0; TotalWeight > 0.0f && Index < Weights.Num(); ++Index)
-    {
-        if (Weights[Index] > 0.0f)
-        {
-            LibraryIndex = Index;
-            if ((Draw -= Weights[Index]) < 0.0f)
-            {
-                break;
-            }
-        }
-    }
-    UFortAthenaAIBotCosmeticLibraryData* Library = LibraryIndex >= 0 ? Cast<UFortAthenaAIBotCosmeticLibraryData>(SoftElementAt(Libraries, LibraryIndex).LoadSynchronous()) : nullptr;
+    UFortAthenaAIBotCosmeticLibraryData* Library = PickWeightedCosmeticLibrary(CosmeticData->CosmeticLibraries, DefaultCosmeticLibraryWeight);
     if (!Library)
     {
         return false;

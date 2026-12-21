@@ -10,6 +10,7 @@
 
 class APawn;
 class UFortItemDefinition;
+struct FScalableFloat;
 
 // The items a player bot starts with (11.00+; BP_PhoebeSpawningItemData's: WID_Harvest_Pickaxe_Athena_C_T01).
 class UFortAthenaAIBotInventoryItems : public UObject
@@ -83,6 +84,13 @@ public:
     // didn't load.
     bool PickPredefinedCosmeticSet(const FGameplayTag& SetTag, FFortAthenaLoadout& OutLoadout) const;
 };
+
+// Core's, shared by the Phoebe cosmetic picks (defined in FortAthenaMutator_SpawningPolicyData.cpp): a library of
+// Libraries drawn by LibraryWeight at its index, loaded (null when none has weight or it doesn't load); and up to Count
+// distinct rows of a FFortBotCosmeticItemDataTableRow table, each drawn by its Weight from the rows not yet drawn, loaded
+// (OutWeightedRows: the table's rows with weight, -1 when the table didn't load).
+UFortAthenaAIBotCosmeticLibraryData* PickWeightedCosmeticLibrary(const TArray<TAssetPtr<UObject>>& Libraries, const FScalableFloat& LibraryWeight);
+TArray<UObject*> PickWeightedCosmetics(const TAssetPtr<UObject>& TableAsset, int32_t Count, int32_t& OutWeightedRows);
 
 // The cosmetic libraries a bot policy item picks from (Phoebe_CosmeticSettings), weighted by the item's
 // CosmeticLibraryWeight at each library's index.

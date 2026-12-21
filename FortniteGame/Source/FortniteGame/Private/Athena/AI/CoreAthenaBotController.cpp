@@ -3061,12 +3061,12 @@ AFortInventory* FCoreAthenaBotController::SpectatorInventory()
                 AFortAthenaAIBotController* const EpicBot = reinterpret_cast<AFortAthenaAIBotController*>(BotController);
                 if (!EpicBot->Inventory)
                 {
-                    EpicBot->InitializeInventory();
+                    EpicBot->CreateInventory();
                 }
                 SpectatorInventoryPtr = EpicBot->Inventory;
             }
             // Latched only once there is one: the first sync can come before the controller has its world or its
-            // authority, where InitializeInventory makes nothing, and the next one has to try again.
+            // authority, where CreateInventory makes nothing, and the next one has to try again.
             bSpectatorInventoryLooked = SpectatorInventoryPtr.Get() != nullptr;
         }
     }

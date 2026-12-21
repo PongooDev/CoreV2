@@ -6,6 +6,7 @@
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/AI/FortAthenaAIBotCustomizationData.h"
 #include "Athena/AI/FortAthenaAIBotEvaluator_Loot.h"
+#include "Athena/AI/FortAthenaAISpawnerDataComponent_CosmeticLibrary.h"
 #include "Athena/AI/FortAthenaBTService_PickUpLoot.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/FortGameModeAthena.h"
@@ -90,20 +91,20 @@ static bool IsBuildingPiece(const UFortItemDefinition* Definition)
 {
     return Definition && static_cast<uint8_t>(Definition->ItemType) == static_cast<uint8_t>(EFortItemType::GetBuildingPiece());
 }
-#endif
-
-void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryItems* InStartupInventory)
+// What the bot was given: how many items, its pickaxe's weapon and what is in its hand.
+struct FBotItemGrant
 {
-#if WITH_SERVER_CODE
-    // The build's body ensures Inventory before it clears it; the bot's first configure is where it is first needed.
-    if (!Inventory)
-    {
-        InitializeInventory();
-    }
-    SetStartupInventoryOG(this, InStartupInventory);
-    AFortInventory* BotInventory = Inventory;
-    UFortAthenaAIBotInventoryItems* Items = Cast<UFortAthenaAIBotInventoryItems>(StartupInventory);
-    UAthenaPickaxeItemDefinition* Pickaxe = CosmeticLoadoutBC.Pickaxe;
+    int32_t Given = 0;
+    UFortWeaponItemDefinition* Pickaxe = nullptr;
+    UFortWeaponItemDefinition* InHand = nullptr;
+};
+
+// The grant both stripped bodies lost (SetStartupInventory's and IFortInventoryOwnerInterface::InitializeInventory's): ItemList
+// into the bot's Inventory, its loadout pickaxe in hand.
+static FBotItemGrant GiveBotItems(AFortAthenaAIBotController* Bot, const TArray<UFortItemDefinition*>& ItemList)
+{
+    AFortInventory* BotInventory = Bot->Inventory;
+    UAthenaPickaxeItemDefinition* Pickaxe = Bot->CosmeticLoadoutBC.Pickaxe;
     UFortWeaponItemDefinition* PickaxeWeapon = Pickaxe ? Pickaxe->WeaponDefinition : nullptr;
 
     // The body's list: the loadout pickaxe's weapon; then the startup inventory, whose harvesting tool (the default
@@ -114,9 +115,9 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
         ItemsToGive.Add(PickaxeWeapon);
     }
     static UClass* const MeleeClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortWeaponMeleeItemDefinition");
-    for (int32_t Index = 0; Items && Index < Items->Items.Num(); ++Index)
+    for (int32_t Index = 0; Index < ItemList.Num(); ++Index)
     {
-        UFortWorldItemDefinition* Item = Cast<UFortWorldItemDefinition>(Items->Items[Index]);
+        UFortWorldItemDefinition* Item = Cast<UFortWorldItemDefinition>(ItemList[Index]);
         if (!Item || (PickaxeWeapon && MeleeClass && reinterpret_cast<UObject*>(Item)->IsA(MeleeClass)))
         {
             continue;
@@ -133,7 +134,7 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
     // nothing, so the bot built with its gun in hand. No bot data lists them (BP_PhoebePlayerController's
     // StartupInventory is the pickaxe and three guns) and this body is stripped. Best guess at Epic's source: the game
     // mode's StartingItems, a player's building pieces, given here with the rest.
-    UWorld* const InventoryWorld = GetWorld();
+    UWorld* const InventoryWorld = Bot->GetWorld();
     const AFortGameModeZone* const GameMode = InventoryWorld ? Cast<AFortGameModeZone>(reinterpret_cast<UObject*>(InventoryWorld->GetAuthGameMode())) : nullptr;
     if (GameMode && AFortGameModeZone::StartingItemsOffset() >= 0)
     {
@@ -175,7 +176,7 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
 
     // A player's pawn starts with the pickaxe in hand; the bot's too, so it isn't empty-handed until its tree first
     // picks a weapon.
-    AFortPawn* BotPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Pawn)));
+    AFortPawn* BotPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Bot->Pawn)));
     AFortWeapon* const Equipped = BotPawn && PickaxeWeapon ? BotPawn->EquipWeaponDefinition(PickaxeWeapon, PickaxeGuid.IsValid() ? PickaxeGuid : FGuid::NewGuid()) : nullptr;
     // A bot with no pickaxe takes its first gun (#1186: 12.50's tutorial enemy, BD_CrucibleAmbushTutorial, has a rifle and
     // its ammo). Epic's inventory initialisation ends by equipping the bot's best weapon (21.40 InitializeInventory
@@ -188,7 +189,27 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
         InHand = FirstRangedWeapon;
     }
     // The body cleared SlotItems; what it gave goes back in them (the pickaxe in the first).
-    UpdateSlotItems();
+    Bot->UpdateSlotItems();
+    return { BotInventory ? ItemsToGive.Num() : 0, PickaxeWeapon, InHand };
+}
+#endif
+
+void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryItems* InStartupInventory)
+{
+#if WITH_SERVER_CODE
+    // The build's body ensures Inventory before it clears it; the bot's first configure is where it is first needed.
+    if (!Inventory)
+    {
+        CreateInventory();
+    }
+    SetStartupInventoryOG(this, InStartupInventory);
+    AFortInventory* BotInventory = Inventory;
+    UFortAthenaAIBotInventoryItems* Items = Cast<UFortAthenaAIBotInventoryItems>(StartupInventory);
+    static const TArray<UFortItemDefinition*> NoItems;
+    const FBotItemGrant Grant = GiveBotItems(this, Items ? Items->Items : NoItems);
+    UFortWeaponItemDefinition* const PickaxeWeapon = Grant.Pickaxe;
+    UFortWeaponItemDefinition* const InHand = Grant.InHand;
+    AFortPawn* BotPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Pawn)));
 
     // A player's gets GAS_AthenaPlayer as its pawn is possessed (AFortPlayerController::Possess, Core's
     // InitializePlayerGameplayAbilities, where 8.00+ compiled the Battle Royale grant out); nothing gives a bot's player
@@ -245,7 +266,7 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
     if (Logged < 3)
     {
         ++Logged;
-        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s starts with %d item(s)%s, pickaxe %s, %s in hand"), *GetName(), BotInventory ? ItemsToGive.Num() : 0, BotInventory ? L"" : L" (it has no inventory)",
+        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s starts with %d item(s)%s, pickaxe %s, %s in hand"), *GetName(), BotInventory ? Grant.Given : 0, BotInventory ? L"" : L" (it has no inventory)",
             PickaxeWeapon ? *reinterpret_cast<UObject*>(PickaxeWeapon)->GetName() : L"none", InHand ? *reinterpret_cast<UObject*>(InHand)->GetName() : L"nothing");
     }
 
@@ -272,7 +293,7 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
         if (Stats.Respawns <= 3)
         {
             UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s respawned%s as %s, configured again (%d item(s), %s in hand, %d emote(s))"), *GetName(), bWarmup ? L" in the warmup" : L"",
-                BotPawn ? *BotPawn->GetName() : L"no pawn", BotInventory ? ItemsToGive.Num() : 0,
+                BotPawn ? *BotPawn->GetName() : L"no pawn", BotInventory ? Grant.Given : 0,
                 InHand ? *reinterpret_cast<UObject*>(InHand)->GetName() : L"nothing",
                 FFortAthenaLoadout::HasDances() ? CosmeticLoadoutBC.Dances.Num() : -1);
         }
@@ -280,13 +301,17 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
 #endif
 }
 
-void AFortAthenaAIBotController::InitializeInventory()
+bool AFortAthenaAIBotController::CreateInventory()
 {
 #if WITH_SERVER_CODE
     UWorld* World = GetWorld();
-    if (!World || Role != ROLE_Authority || Inventory || !AFortInventory::StaticClass())
+    if (Inventory)
     {
-        return;
+        return true;
+    }
+    if (!World || Role != ROLE_Authority || !AFortInventory::StaticClass())
+    {
+        return false;
     }
     FActorSpawnParameters SpawnInfo;
     SpawnInfo.Owner = this;
@@ -295,11 +320,68 @@ void AFortAthenaAIBotController::InitializeInventory()
     if (!NewInventory)
     {
         UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s couldn't spawn its inventory"), *GetName());
-        return;
+        return false;
     }
     NewInventory->InventoryType = 0;
     Inventory = NewInventory;
+    return true;
+#else
+    return false;
 #endif
+}
+
+void AFortAthenaAIBotController::InitializeInventory(const TArray<UFortItemDefinition*>& ItemList)
+{
+#if WITH_SERVER_CODE
+    if (!Inventory)
+    {
+        static int32_t LoggedNoInventory = 0;
+        if (LoggedNoInventory++ < 3)
+        {
+            UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s gets no items from its spawner (%d listed): it has no inventory"), *GetName(), ItemList.Num());
+        }
+        return;
+    }
+    const FBotItemGrant Grant = GiveBotItems(this, ItemList);
+
+    // The look: 21.40 puts the loadout's parts on the player state as the spawner's cosmetic component's OnSpawned ends
+    // (UFortAthenaAISpawnerDataComponent_AIBotCosmeticBase::OnSpawned 0x153640AA0, AFortPlayerState::
+    // ApplyCharacterCustomization at 0x153640E02); 13.00's (UFortAthenaAISpawnerDataComponent_CosmeticBase::OnSpawned
+    // 0x1C96BA0) only hands the controller the loadout (0x1A79510: CosmeticLoadoutBC, hero, pawn loadout), so the bot
+    // kept the default body. The inventory component runs right after the cosmetic one (the spawner data's
+    // PrioritizedComponentsList, 0x1C7F320: CosmeticComponent +0x78 before InventoryComponent +0x90), the nearest step the
+    // build still calls, so the dressing goes here, as SetStartupInventory's does for the bot manager's bots.
+    AFortPlayerState* const BotState = Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
+    AFortPlayerPawn* const BotPawn = Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Pawn)));
+    const bool bDressed = BotState && BotPawn && CosmeticLoadoutBC.Character && AFortPlayerState::CanApplyCharacterCustomization();
+    if (bDressed)
+    {
+        BotState->ApplyCharacterCustomization(BotPawn);
+    }
+
+    static int32_t Logged = 0;
+    if (Logged < 3)
+    {
+        ++Logged;
+        UObject* const Character = reinterpret_cast<UObject*>(static_cast<UAthenaCharacterItemDefinition*>(CosmeticLoadoutBC.Character));
+        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s starts with %d item(s) from its spawner, pickaxe %s, %s in hand; %s"), *GetName(), Grant.Given,
+            Grant.Pickaxe ? *reinterpret_cast<UObject*>(Grant.Pickaxe)->GetName() : L"none", Grant.InHand ? *reinterpret_cast<UObject*>(Grant.InHand)->GetName() : L"nothing",
+            bDressed ? *FString::Printf(TEXT("dressed as %s"), *Character->GetName()) : Character ? L"not dressed (no player state or pawn)" : L"not dressed (its loadout has no character)");
+    }
+#endif
+}
+
+bool AFortAthenaAIBotController::CreateInventoryHK(void* InventoryOwner)
+{
+    return reinterpret_cast<AFortAthenaAIBotController*>(static_cast<uint8_t*>(InventoryOwner) - InventoryOwnerInterfaceOffset)->CreateInventory();
+}
+
+void AFortAthenaAIBotController::InitializeInventoryHK(void* InventoryOwner, const TArray<UFortItemDefinition*>& ItemList)
+{
+    // The build's body first: it keeps ItemList in StartupInventory, ensures Inventory (CreateInventory, slot 3) and clears
+    // SlotItems.
+    InitializeInventoryOG(InventoryOwner, ItemList);
+    reinterpret_cast<AFortAthenaAIBotController*>(static_cast<uint8_t*>(InventoryOwner) - InventoryOwnerInterfaceOffset)->InitializeInventory(ItemList);
 }
 
 #if WITH_SERVER_CODE
@@ -1560,6 +1642,77 @@ void AFortAthenaAIBotController::HookInventoryOwner()
 #endif
 }
 
+void AFortAthenaAIBotController::HookSpawnerInventory()
+{
+#if WITH_SERVER_CODE
+    // 13.00+: UFortAthenaAISpawnerDataComponent_InventoryBase::OnSpawned (0x1C973C0) gives a spawned bot its items
+    // through the controller's IFortInventoryOwnerInterface: IsInventoryInitialized (+0x10), else CreateInventory (+0x18),
+    // then InitializeInventory (+0x20) with GetInventoryItems. 21.40's interface vtable has the same slots 2-4.
+    static UClass* const InventoryComponentClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAISpawnerDataComponent_InventoryBase");
+    UObject* const BotDefault = InventoryComponentClass && StaticClass() && Member_Inventory.IsAvailable() ? StaticClass()->GetDefaultObject(false) : nullptr;
+    void* const InventoryOwner = BotDefault && Natives::UObject_GetInterfaceAddress && UFortInventoryOwnerInterface::StaticClass()
+        ? Natives::UObject_GetInterfaceAddress(BotDefault, UFortInventoryOwnerInterface::StaticClass()) : nullptr;
+    if (!InventoryOwner)
+    {
+        if (InventoryComponentClass)
+        {
+            UE_LOG(LogAthenaBots, Log, TEXT("Finder: AFortAthenaAIBotController's IFortInventoryOwnerInterface not found, spawner bots get no items"));
+        }
+        return;
+    }
+    const ptrdiff_t InterfaceOffset = reinterpret_cast<uint8_t*>(InventoryOwner) - reinterpret_cast<uint8_t*>(BotDefault);
+    if (InventoryOwnerInterfaceOffset >= 0 && InventoryOwnerInterfaceOffset != InterfaceOffset)
+    {
+        return;
+    }
+    InventoryOwnerInterfaceOffset = InterfaceOffset;
+    void** const VTable = *reinterpret_cast<void***>(InventoryOwner);
+    constexpr int32_t IsInitializedIndex = 2;
+    constexpr int32_t CreateIndex = 3;
+    constexpr int32_t InitializeIndex = 4;
+    // The slots are checked by their bodies: IsInventoryInitialized reads Inventory through the interface (13.00
+    // 0x1A8E080: mov rax, [rcx+218h]), CreateInventory is `xor al, al; ret`, and InitializeInventory (0x1A8CE10) calls
+    // CreateInventory through [rax+18h] when there is no Inventory.
+    const uintptr_t IsInitialized = reinterpret_cast<uintptr_t>(VTable[IsInitializedIndex]);
+    const int32_t InventoryDisplacement = static_cast<int32_t>(Member_Inventory.GetOffsetChecked() - InterfaceOffset);
+    const bool bIsInitializedFound = Finder::BodyIs(IsInitialized, { 0x48, 0x8B, 0x81 }) && *reinterpret_cast<const int32_t*>(IsInitialized + 3) == InventoryDisplacement;
+    const bool bCreateStripped = Finder::BodyIs(reinterpret_cast<uintptr_t>(VTable[CreateIndex]), { 0x32, 0xC0, 0xC3 });
+    const uintptr_t Initialize = reinterpret_cast<uintptr_t>(VTable[InitializeIndex]);
+    bool bInitializeFound = false;
+    if (Initialize && !Finder::IsStubFunction(Initialize))
+    {
+        for (const int32_t Displacement : Finder::DecodedVirtualCallDisplacements(Initialize))
+        {
+            bInitializeFound |= Displacement == CreateIndex * 8;
+        }
+    }
+    UE_LOG(LogAthenaBots, Log, TEXT("Finder: AFortAthenaAIBotController's IFortInventoryOwnerInterface (+0x%llX): IsInventoryInitialized %s, CreateInventory %s, InitializeInventory %s"),
+        InterfaceOffset, bIsInitializedFound ? L"found" : L"not found", bCreateStripped ? L"stripped" : L"not the stub", bInitializeFound ? L"found" : L"not found");
+    if (!bIsInitializedFound || !bCreateStripped || !bInitializeFound)
+    {
+        UE_LOG(LogAthenaBots, Log, TEXT("Finder: spawner bots' CreateInventory and InitializeInventory left as they are: spawner bots may get no items"));
+        return;
+    }
+    void* const StrippedCreate = VTable[CreateIndex];
+    void* const BuildInitialize = VTable[InitializeIndex];
+    InitializeInventoryOG = reinterpret_cast<decltype(InitializeInventoryOG)>(BuildInitialize);
+    for (TObjectIterator<UClass> It; It; ++It)
+    {
+        UClass* const Class = *It;
+        UObject* const ClassDefault = Class->IsChildOf(StaticClass()) ? Class->GetDefaultObject(false) : nullptr;
+        void** const InterfaceVTable = ClassDefault ? *reinterpret_cast<void***>(reinterpret_cast<uint8_t*>(ClassDefault) + InterfaceOffset) : nullptr;
+        if (InterfaceVTable && InterfaceVTable[CreateIndex] == StrippedCreate)
+        {
+            Hooks::SwapVTable(L"AFortAthenaAIBotController::CreateInventory", InterfaceVTable, CreateIndex, reinterpret_cast<void*>(&CreateInventoryHK));
+        }
+        if (InterfaceVTable && InterfaceVTable[InitializeIndex] == BuildInitialize)
+        {
+            Hooks::SwapVTable(L"AFortAthenaAIBotController::InitializeInventory", InterfaceVTable, InitializeIndex, reinterpret_cast<void*>(&InitializeInventoryHK));
+        }
+    }
+#endif
+}
+
 void AFortAthenaAIBotController::DropItemsOnDeathCall(const TArray<UFortWorldItem*>* Items, AFortPawn* DeadPawn, AFortInventory* InInventory, int32_t Unused)
 {
     if (Items)
@@ -1665,6 +1818,7 @@ void AFortAthenaAIBotController::HookCallSites()
     }
     UAthenaAISystem::HookStartPlay();
     UFortAthenaAIBotCustomizationData::HookSpawnBotCall();
+    UFortAthenaAISpawnerDataComponent_CosmeticLibrary::HookVTables();
     // Looting's compiled-out pieces. What they run checks for Epic's own bots, so a build on Core's backport (whose bots
     // are this class too) is left as it was.
     UClass* const PickUpLootClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaBTService_PickUpLoot");
@@ -1686,6 +1840,7 @@ void AFortAthenaAIBotController::HookCallSites()
         }
         HookInventoryOwner();
     }
+    HookSpawnerInventory();
     // The evaluators whose initialisation caches the server bot manager from the stripped getter: Loot (11.00+) and
     // ReachBeacon (11.40+; both derive from Movement).
     UClass* const MovementEvaluatorClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotEvaluator_Movement");

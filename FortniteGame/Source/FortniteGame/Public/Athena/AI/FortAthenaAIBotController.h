@@ -13,6 +13,7 @@ class AFortInventory;
 class AFortPawn;
 class AFortPlayerPawnAthena;
 class UFortAthenaAIBotInventoryItems;
+class UFortItemDefinition;
 class UFortWeaponItemDefinition;
 class UFortWorldItem;
 class UFunction;
@@ -47,11 +48,20 @@ public:
     // inventory's own harvesting tool without one) and the rest of StartupInventory go into Inventory, and the pawn
     // takes the pickaxe in hand.
     void SetStartupInventory(UFortAthenaAIBotInventoryItems* InStartupInventory);
-    // 21.40's name; compiled out in 11.00 and 12.41: nothing spawns the bot's AFortInventory, though SetStartupInventory
-    // (11.00 0x109D700, 12.41 0x1637F50) ensures Inventory and clears it, the death drop (11.00 0x109F430) and the
-    // pickup path read it. Spawned the way a player controller's world inventory is (11.00 CL-9562734 0x1B2BE80:
-    // SpawnActor<AFortInventory> owned by the controller, InventoryType World).
-    void InitializeInventory();
+    // IFortInventoryOwnerInterface::CreateInventory (21.40 0x1533B1370, 13.00 interface +0x338 slot 3): `xor al, al; ret`
+    // in every client build, and nothing else spawns the bot's AFortInventory, though SetStartupInventory (11.00
+    // 0x109D700, 12.41 0x1637F50) ensures Inventory and clears it, the death drop (11.00 0x109F430) and the pickup path
+    // read it. Spawned the way a player controller's world inventory is (11.00 CL-9562734 0x1B2BE80:
+    // SpawnActor<AFortInventory> owned by the controller, InventoryType World). Whether the bot has its inventory.
+    bool CreateInventory();
+    // IFortInventoryOwnerInterface::InitializeInventory (21.40 0x1533C7550, which takes FItemAndCounts there; 13.00
+    // 0x1A8CE10, interface slot 4), what UFortAthenaAISpawnerDataComponent_InventoryBase::OnSpawned (13.00 0x1C973C0)
+    // gives a spawner's bot its GetInventoryItems with (13.00's Phoebe: BP_AISpawnerComp_Inventory_Phoebe, the pickaxe).
+    // 13.00's body keeps ItemList in StartupInventory's Items, ensures Inventory (CreateInventory), clears SlotItems and
+    // frees a local list of CosmeticLoadoutBC's pickaxe weapon: the grant is compiled out as in SetStartupInventory's.
+    // Restored after the build's body (on 13.00+ builds with the spawner inventory component, where the slot is that
+    // body): ItemList goes into Inventory as SetStartupInventory's restored half gives its items.
+    void InitializeInventory(const TArray<UFortItemDefinition*>& ItemList);
     // Redirects the configure step's call (Finder::BotControllerSetStartupInventoryCall) to SetStartupInventory.
     static void HookCallSite(uint8_t* Call);
     // 10.40 (no CosmeticLoadoutBC): SetStartupInventory (0xFA9010) only keeps its argument, and the configure step is also
@@ -94,6 +104,10 @@ public:
     bool RemoveInventoryItem(const FGuid& ItemGuid, int32_t Count, bool bForceRemoveFromQuickBars, bool bForceRemoval);
     // Swaps the interface slot in the bot controller classes' vtables where it is the stub.
     static void HookInventoryOwner();
+    // CreateInventory and InitializeInventory in the bot controller classes' interface vtables, where the build has
+    // UFortAthenaAISpawnerDataComponent_InventoryBase (13.00+; 12.61 and older have none) and the slots are the stub and
+    // the grant-less body (InitializeInventory's own CreateInventory call through slot 3, its StartupInventory store).
+    static void HookSpawnerInventory();
 
     // Has the bot's controller hear its pawn's death through OnPossesedPawnDied (AFortPawn::OnDied), where the build has
     // Epic's own bots (beside the build's own function of that name from 11.20). Bound once per pawn (AddUniqueDynamic).
@@ -237,6 +251,9 @@ private:
     static void DropItemsOnDeathCall(const TArray<UFortWorldItem*>* Items, AFortPawn* DeadPawn, AFortInventory* InInventory, int32_t Unused);
     static bool RemoveInventoryItemHK(void* InventoryOwner, const FGuid& ItemGuid, int32_t Count, bool bForceRemoveFromQuickBars, bool bForceRemoval);
     static inline ptrdiff_t InventoryOwnerInterfaceOffset = -1;
+    static bool CreateInventoryHK(void* InventoryOwner);
+    static void InitializeInventoryHK(void* InventoryOwner, const TArray<UFortItemDefinition*>& ItemList);
+    static inline void (*InitializeInventoryOG)(void* InventoryOwner, const TArray<UFortItemDefinition*>& ItemList) = nullptr;
     static void SetStartupInventoryCall(AFortAthenaAIBotController* This, UFortAthenaAIBotInventoryItems* InStartupInventory);
     static inline void (*SetStartupInventoryOG)(AFortAthenaAIBotController* This, UFortAthenaAIBotInventoryItems* InStartupInventory) = nullptr;
 };

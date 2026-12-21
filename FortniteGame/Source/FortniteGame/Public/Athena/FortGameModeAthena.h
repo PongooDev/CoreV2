@@ -309,7 +309,8 @@ public:
     // is no further than its last respawn circle, AFortAthenaMutator_Disco 0xC78130; AFortAthenaMutator_Barrier's by
     // team), then the game state's bAllowRespawning, then the playlist's RespawnType as before. The build's own storm
     // rule is the stored death's location against the safe zone, for a death stored as the game stores one
-    // (DeathInfo.bInitialized, AFortPlayerStateAthena::SetDeathInfo); Core's reading of the death cause stays under it.
+    // (DeathInfo.bInitialized, AFortPlayerStateAthena::SetDeathInfo), and a death stored so goes by it alone; Core's
+    // reading of the death cause stands in only before 6.01 and for a death not stored that way.
     bool IsRespawningAllowed(AFortPlayerState* PlayerState);
     // Whether PlayerState's pawn is knocked down before it is out, as the game mode decides it for a player's pawn
     // (21.40's GetDBNOEnabled is the mode's own answer; 6.31's, 0xC9B300, takes the player, which AFortPlayerPawnAthena's

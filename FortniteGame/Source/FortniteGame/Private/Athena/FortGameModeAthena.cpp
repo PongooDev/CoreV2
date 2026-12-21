@@ -3785,18 +3785,23 @@ bool AFortGameModeAthena::IsRespawningAllowed(AFortPlayerState* PlayerState)
         // From 6.01 the build's own yes stands: a mutator's (Playlist_Disco has no RespawnType).
         return bOwnAnswer;
     }
-    // The storm rule: Core's reading of the death cause, from 6.01 on top of the build's own (the end of 6.02 0xBD08A0),
-    // which is the death's location against the safe zone as it is now (0xBD04A0: the game mode's SafeZoneIndicator, its
-    // place and Radius), in the safe zones phase, and only for a death the game stored: DeathInfo.bInitialized. Core's
-    // OnPawnDied stores a player's death that way from 6.01 (the player state's own store, 0xC4A090), so the build's
-    // own no was asked above, and it is the answer the pawn's death handler goes by too (0xC486D0 calls the build's
-    // function, not this one): a player the storm killed outside the circle isn't respawned by the game any more while
-    // Core has them out. The cause's rule stays under it for a death that isn't stored (a build before 6.01, a store
-    // that wasn't found) and for a storm death the build's own would let back: that the storm's damage and 0xBD04A0
-    // always agree on who is outside isn't something the image shows (the damage isn't applied through 0xBD04A0, whose
-    // other caller is a pickup's despawn, 0xFC30A0), and a player who died to the storm must be out or a Playground
-    // match never ends. Where the two disagree the game still respawns a player Core has out.
+    // The storm rule. From 6.01 the build's own answer above has it for a stored death (DeathInfo.bInitialized): the
+    // death's location against the current circle (6.02 0xBD08A0 -> 0xBD04A0; 7.40 0x...E1179290, 10.40 game state slot
+    // 0x960 0x...93BD45C0, 11.31 slot 0x998 0x...91671BB0, 12.61 slot 0x9D8 0x198DEA0 -> 0x1A3A010: SafeZoneIndicator's
+    // Radius against the 2D distance from its location to DeathLocation; no indicator or no stored death is a yes), and
+    // the pawn's death handler respawns by that answer, not by this function (6.02 0xC486D0; 10.40 OnDeathServer
+    // 0x...93C31C70 asks game mode slot 0x9B8): a no from Core's death cause where the build said yes counted out a
+    // player the game brought back (a mutator's definite yes, a storm tick as the player got back inside). So a death
+    // Core stores the game's way (OnPawnDied's SetDeathInfo) goes by the build's answer alone.
     const AFortPlayerStateAthena* AthenaPlayerState = Cast<AFortPlayerStateAthena>(PlayerState);
+    if (bOwnAnswer && AthenaPlayerState && AFortPlayerStateAthena::HasSetDeathInfo() && FDeathInfo::HasInitialized() && AthenaPlayerState->DeathInfo.bInitialized)
+    {
+        return true;
+    }
+    // Core's reading of the death cause stands in for the location rule where the build couldn't apply it: before 6.01
+    // (4.2 0xA19780's own isn't called; its rule wasn't read) and for a death not stored
+    // the game's way (the build's own says yes to it, and a player who died to the storm must be out or a Playground
+    // match never ends).
     return !AthenaPlayerState || !AFortPlayerStateAthena::HasEliminator() || Playlist->RespawnType != EAthenaRespawnType::GetInfiniteRespawnExceptStorm()
         || AthenaPlayerState->DeathInfo.DeathCause != EDeathCause::GetOutsideSafeZone();
 }

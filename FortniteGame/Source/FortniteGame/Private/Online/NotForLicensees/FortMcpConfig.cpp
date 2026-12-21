@@ -208,5 +208,7 @@ void FFortMcpConfig::AddDedicatedServerPermissionsToLoadedServices()
 
 void FFortMcpConfig::Hook()
 {
+    // A detour on an intact function (Area FQ): the dedicated server's permission add is most likely server-only code compiled out
+    // of the function itself, not a call Core could redirect, and nothing is broadcast once the permissions are set.
     Hooks::Detour(L"FortMcpConfig service permissions", reinterpret_cast<void*>(Natives::FortMcpConfig_UpdateServicePermissions), &UpdateServicePermissions, &UpdateServicePermissionsOG);
 }

@@ -2,7 +2,6 @@
 #include "Boot.h"
 #include "Configuration.h"
 #include "CrashLog.h"
-#include "Diagnostics.h"
 #include "Finder.h"
 #include "HAL/ThreadHeartBeat.h"
 #include "GameMapsSettings.h"
@@ -583,7 +582,6 @@ static void InstallHooks()
     UEngine::Hook();
     UGameEngine::Hook();
     UBuildingStructuralSupportSystem::Hook();
-    Diagnostics::HookLobbyServer();
     if (Configuration::Get().IsBattleRoyale())
     {
         UGameMapsSettings::ModeDefaultMap = &AFortGameModeAthena::DefaultMatchURL;

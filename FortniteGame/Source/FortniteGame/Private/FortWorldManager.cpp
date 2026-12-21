@@ -1230,6 +1230,15 @@ void AFortWorldManager::TakeEarnedItemCaches(AFortPlayerController* PlayerContro
 
 void AFortWorldManager::Hook()
 {
+    // Detours on intact functions, each kept for want of a trigger of the game's own (Area FQ, 12.61 CL-13498980 RVAs):
+    // - OnWorldRecordQueryComplete (+0x1F88920): its success broadcast InitializedWorldRecordComplete (+0x848) is a
+    //   single-cast delegate the game state binds to the game mode's OnInitWorldRecordComplete (21.40
+    //   AFortGameState::SetWorldManager 0x149E41B90, BindUObject), so Core can't add a binding; Epic's
+    //   SetWorldRecordLoaded sender is stripped and wasn't found.
+    // - ServerTickLoadingOrCreatingWorld (+0x1F86DC0): the mission-record block Epic has inline under
+    //   !bHasCreatedMissions is compiled out, leaving only the flag set; Core's pre-call puts that block back.
+    // - The NewPlayer event sender (+0x2389B50): the stripped NewPlayerHasBegunPlay / OnPlayerLoadedIn senders run
+    //   from the moment the game sends NewPlayer; their own call sites weren't found.
     Hooks::Detour(L"AFortWorldManager::OnWorldRecordQueryComplete", reinterpret_cast<void*>(Natives::AFortWorldManager_OnWorldRecordQueryComplete), &OnWorldRecordQueryCompleteHK, &OnWorldRecordQueryCompleteOG);
     Hooks::Detour(L"AFortWorldManager::ServerTickLoadingOrCreatingWorld", reinterpret_cast<void*>(Natives::AFortWorldManager_ServerTickLoadingOrCreatingWorld), &ServerTickLoadingOrCreatingWorldHK, &ServerTickLoadingOrCreatingWorldOG);
 

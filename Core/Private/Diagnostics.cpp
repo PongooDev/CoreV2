@@ -75,14 +75,6 @@ static std::wstring DescribeLobbyPlayer(UObject* PlayerState)
     return FortPlayerState->GetName().ToStdString() + L" HeroId '" + HeroId.ToStdString() + L"' HeroType " + NameOf(FortPlayerState->HeroType) + L" CharacterGender " + std::to_wstring(static_cast<uint8_t>(FortPlayerState->CharacterGender));
 }
 
-static void (*ServerSetHeroTypeOG)(ALobbyBeaconClient* This, const void* InUniqueId, UObject* InHeroType) = nullptr;
-static void ServerSetHeroTypeHK(ALobbyBeaconClient* This, const void* InUniqueId, UObject* InHeroType)
-{
-    Log::Info(L"Diagnostics: server received ServerSetHeroType {}", NameOf(InHeroType));
-    ServerSetHeroTypeOG(This, InUniqueId, InHeroType);
-    Log::Info(L"Diagnostics: server lobby player {}", DescribeLobbyPlayer(This ? static_cast<UObject*>(This->PlayerState) : nullptr));
-}
-
 static void (*SetHeroTypeOG)(ALobbyBeaconClient* This, const void* InUniqueId, UObject* InHeroType) = nullptr;
 static void SetHeroTypeHK(ALobbyBeaconClient* This, const void* InUniqueId, UObject* InHeroType)
 {
@@ -156,16 +148,6 @@ void Diagnostics::HookQuestTiles()
     if (Validity)
     {
         Hooks::Detour(L"Diagnostics AFortTheaterMapViewer::GetMissionQuestValidity", reinterpret_cast<void*>(Validity), &MissionQuestValidityHK, &MissionQuestValidityOG);
-    }
-}
-
-void Diagnostics::HookLobbyServer()
-{
-    const auto Refs = Finder::StringRefs(L"ServerSetHeroType %s");
-    const uintptr_t ServerSetHeroType = Refs.empty() ? 0 : Finder::FunctionStart(Refs.front());
-    if (ServerSetHeroType)
-    {
-        Hooks::Detour(L"Diagnostics AFortLobbyBeaconClient::ServerSetHeroType_Implementation", reinterpret_cast<void*>(ServerSetHeroType), &ServerSetHeroTypeHK, &ServerSetHeroTypeOG);
     }
 }
 

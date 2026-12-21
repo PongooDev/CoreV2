@@ -88,9 +88,13 @@ public:
 // Core's, shared by the Phoebe cosmetic picks (defined in FortAthenaMutator_SpawningPolicyData.cpp): a library of
 // Libraries drawn by LibraryWeight at its index, loaded (null when none has weight or it doesn't load); and up to Count
 // distinct rows of a FFortBotCosmeticItemDataTableRow table, each drawn by its Weight from the rows not yet drawn, loaded
-// (OutWeightedRows: the table's rows with weight, -1 when the table didn't load).
+// (OutWeightedRows: the table's rows with weight, -1 when the table didn't load). A table the build doesn't ship is read
+// from Core's baked copy (FortAthenaAIBotCosmeticTableData), skipping rows whose item doesn't load.
 UFortAthenaAIBotCosmeticLibraryData* PickWeightedCosmeticLibrary(const TArray<TAssetPtr<UObject>>& Libraries, const FScalableFloat& LibraryWeight);
 TArray<UObject*> PickWeightedCosmetics(const TAssetPtr<UObject>& TableAsset, int32_t Count, int32_t& OutWeightedRows);
+// For the log: the table's path and where its rows come from (the build's table with its row count, Core's baked copy,
+// or neither).
+FString DescribeCosmeticTable(const TAssetPtr<UObject>& TableAsset);
 
 // The cosmetic libraries a bot policy item picks from (Phoebe_CosmeticSettings), weighted by the item's
 // CosmeticLibraryWeight at each library's index.

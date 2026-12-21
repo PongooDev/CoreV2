@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Athena/Mutators/FortAthenaMutator_SpawningPolicyData.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
+#include "Athena/AI/FortAthenaAIBotCosmeticTableData.h"
 #include "Athena/AI/FortAthenaAIBotCustomizationData.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Engine/AssetManager.h"
@@ -65,61 +66,129 @@ static UObject* LoadPrimaryAsset(const FPrimaryAssetId& AssetId)
     return Path ? LoadObject<UObject>(nullptr, *Path->ToString()) : nullptr;
 }
 
+// The rows of a cosmetic table (FFortBotCosmeticItemDataTableRow): the build's table, or Core's baked copy when the
+// table doesn't load (13.00 ships no Phoebe cosmetic table: FortAthenaAIBotCosmeticTableData.cpp). OutBakedRows: how
+// many rows the baked copy has, -1 when the build's own table was read. False when neither exists.
+static bool GetCosmeticTableRows(const TAssetPtr<UObject>& TableAsset, TArray<FBotCosmeticItemRow>& OutRows, int32_t& OutBakedRows)
+{
+    OutRows.Reset();
+    OutBakedRows = -1;
+#if WITH_SERVER_CODE
+    // A table already found missing isn't loaded again for every bot.
+    static TMap<FString, const TArray<FBotCosmeticItemRow>*> BakedInUse;
+    const FString TablePath = TableAsset.ToStringReference().ToString();
+    if (const TArray<FBotCosmeticItemRow>* const* Baked = BakedInUse.Find(TablePath))
+    {
+        OutRows = **Baked;
+        OutBakedRows = OutRows.Num();
+        return true;
+    }
+#endif
+    UDataTable* Table = Cast<UDataTable>(TableAsset.LoadSynchronous());
+    if (Table)
+    {
+        for (auto& Pair : Table->GetRowMap())
+        {
+            const FFortBotCosmeticItemDataTableRow* Row = reinterpret_cast<const FFortBotCosmeticItemDataTableRow*>(Pair.Value);
+            FBotCosmeticItemRow Copy;
+            Copy.PrimaryAssetId = Row->PrimaryAssetId;
+            Copy.Weight = Row->Weight;
+            OutRows.Add(Copy);
+        }
+        return true;
+    }
+#if WITH_SERVER_CODE
+    const TArray<FBotCosmeticItemRow>* const Baked = TablePath.Len() > 0 ? FortAthenaAIBotCosmeticTableData::FindBakedTable(TablePath) : nullptr;
+    if (Baked)
+    {
+        BakedInUse.Add(TablePath, Baked);
+        UE_LOG(LogFort, Log, TEXT("Phoebe: %s didn't load (the build ships no copy of it), so the bots' picks from it use Core's baked 12.61 copy (%d rows)"),
+            *TablePath, Baked->Num());
+        OutRows = *Baked;
+        OutBakedRows = OutRows.Num();
+        return true;
+    }
+#endif
+    return false;
+}
+
+FString DescribeCosmeticTable(const TAssetPtr<UObject>& TableAsset)
+{
+    const FString TablePath = TableAsset.ToStringReference().ToString();
+    TArray<FBotCosmeticItemRow> Rows;
+    int32_t BakedRows = -1;
+    if (!GetCosmeticTableRows(TableAsset, Rows, BakedRows))
+    {
+        return FString::Printf(TEXT("%s (didn't load, and Core has no baked copy of it)"), TablePath.Len() > 0 ? *TablePath : L"no table");
+    }
+    return BakedRows >= 0 ? FString::Printf(TEXT("%s (not in the build: Core's baked 12.61 copy, %d rows)"), *TablePath, BakedRows)
+                          : FString::Printf(TEXT("%s (%d rows)"), *TablePath, Rows.Num());
+}
+
 // One row of a cosmetic table (FFortBotCosmeticItemDataTableRow), drawn by its Weight, loaded; null when the table
-// has no row with weight or its asset doesn't load.
+// has no row with weight or its asset doesn't load. A baked row whose item doesn't load in the running build is dropped
+// and the draw repeated, so the copy never hands out an item the build lacks.
 static UObject* PickWeightedCosmetic(const TAssetPtr<UObject>& TableAsset)
 {
-    UDataTable* Table = Cast<UDataTable>(TableAsset.LoadSynchronous());
-    if (!Table)
+    TArray<FBotCosmeticItemRow> Rows;
+    int32_t BakedRows = -1;
+    if (!GetCosmeticTableRows(TableAsset, Rows, BakedRows))
     {
         return nullptr;
     }
-    float TotalWeight = 0.0f;
-    for (auto& Pair : Table->GetRowMap())
+    for (;;)
     {
-        TotalWeight += FMath::Max(reinterpret_cast<const FFortBotCosmeticItemDataTableRow*>(Pair.Value)->Weight, 0.0f);
-    }
-    if (TotalWeight <= 0.0f)
-    {
-        return nullptr;
-    }
-    float Draw = FMath::FRand() * TotalWeight;
-    const FFortBotCosmeticItemDataTableRow* Picked = nullptr;
-    for (auto& Pair : Table->GetRowMap())
-    {
-        const FFortBotCosmeticItemDataTableRow* Row = reinterpret_cast<const FFortBotCosmeticItemDataTableRow*>(Pair.Value);
-        const float Weight = FMath::Max(Row->Weight, 0.0f);
-        if (Weight <= 0.0f)
+        float TotalWeight = 0.0f;
+        for (const FBotCosmeticItemRow& Row : Rows)
         {
-            continue;
+            TotalWeight += FMath::Max(Row.Weight, 0.0f);
         }
-        Picked = Row;
-        if ((Draw -= Weight) < 0.0f)
+        if (TotalWeight <= 0.0f)
         {
-            break;
+            return nullptr;
         }
+        float Draw = FMath::FRand() * TotalWeight;
+        int32_t Picked = -1;
+        for (int32_t Index = 0; Index < Rows.Num(); ++Index)
+        {
+            const float Weight = FMath::Max(Rows[Index].Weight, 0.0f);
+            if (Weight <= 0.0f)
+            {
+                continue;
+            }
+            Picked = Index;
+            if ((Draw -= Weight) < 0.0f)
+            {
+                break;
+            }
+        }
+        UObject* const Asset = LoadPrimaryAsset(Rows[Picked].PrimaryAssetId);
+        if (Asset || BakedRows < 0)
+        {
+            return Asset;
+        }
+        Rows.RemoveAt(Picked);
     }
-    return Picked ? LoadPrimaryAsset(Picked->PrimaryAssetId) : nullptr;
 }
 
 TArray<UObject*> PickWeightedCosmetics(const TAssetPtr<UObject>& TableAsset, int32_t Count, int32_t& OutWeightedRows)
 {
     TArray<UObject*> Picked;
     OutWeightedRows = -1;
-    UDataTable* Table = Count > 0 ? Cast<UDataTable>(TableAsset.LoadSynchronous()) : nullptr;
-    if (!Table)
+    TArray<FBotCosmeticItemRow> TableRows;
+    int32_t BakedRows = -1;
+    if (Count <= 0 || !GetCosmeticTableRows(TableAsset, TableRows, BakedRows))
     {
         return Picked;
     }
-    TArray<const FFortBotCosmeticItemDataTableRow*> Rows;
+    TArray<const FBotCosmeticItemRow*> Rows;
     float TotalWeight = 0.0f;
-    for (auto& Pair : Table->GetRowMap())
+    for (const FBotCosmeticItemRow& Row : TableRows)
     {
-        const FFortBotCosmeticItemDataTableRow* Row = reinterpret_cast<const FFortBotCosmeticItemDataTableRow*>(Pair.Value);
-        if (Row->Weight > 0.0f)
+        if (Row.Weight > 0.0f)
         {
-            Rows.Add(Row);
-            TotalWeight += Row->Weight;
+            Rows.Add(&Row);
+            TotalWeight += Row.Weight;
         }
     }
     OutWeightedRows = Rows.Num();
@@ -135,7 +204,7 @@ TArray<UObject*> PickWeightedCosmetics(const TAssetPtr<UObject>& TableAsset, int
                 break;
             }
         }
-        const FFortBotCosmeticItemDataTableRow* Row = Rows[Index];
+        const FBotCosmeticItemRow* Row = Rows[Index];
         TotalWeight -= Row->Weight;
         Rows.RemoveAt(Index);
         if (UObject* Asset = LoadPrimaryAsset(Row->PrimaryAssetId))

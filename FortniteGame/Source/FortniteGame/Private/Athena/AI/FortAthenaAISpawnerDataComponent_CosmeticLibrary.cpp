@@ -18,19 +18,24 @@ void UFortAthenaAISpawnerDataComponent_CosmeticLibrary::GetLoadout_Implementatio
     UFortAthenaAIBotCosmeticLibraryData* const Library = UFortAthenaAIBotCosmeticLibraryData::StaticClass() && FFortBotCosmeticItemDataTableRow::StaticStruct()
         ? PickWeightedCosmeticLibrary(CosmeticLibraries, DefaultCosmeticLibraryWeight) : nullptr;
     const bool bPicked = Library && Library->PickRandomCosmeticLoadout(OutCosmeticLoadout);
+    UObject* const Character = reinterpret_cast<UObject*>(OutCosmeticLoadout.Character);
+    UObject* const Pickaxe = reinterpret_cast<UObject*>(OutCosmeticLoadout.Pickaxe);
     static int32_t Logged = 0;
     static int32_t LoggedNoCharacter = 0;
-    // OnSpawned gives the controller no loadout without a character: say why a bot kept the default body.
-    if (Logged < 3 || (!OutCosmeticLoadout.Character && LoggedNoCharacter < 10))
+    if (Character && Logged < 3)
     {
         ++Logged;
-        LoggedNoCharacter += OutCosmeticLoadout.Character ? 0 : 1;
-        UObject* const Character = reinterpret_cast<UObject*>(OutCosmeticLoadout.Character);
-        UObject* const Pickaxe = reinterpret_cast<UObject*>(OutCosmeticLoadout.Pickaxe);
-        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s gives a spawned bot its look from %s: %s, %s%s"), *GetName(),
+        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s gives a spawned bot its look from %s: %s, %s (characters from %s)"), *GetName(),
+            *reinterpret_cast<UObject*>(Library)->GetName(), *Character->GetName(), Pickaxe ? *Pickaxe->GetName() : L"no pickaxe",
+            *DescribeCosmeticTable(Library->CharactersDataTable));
+    }
+    // OnSpawned gives the controller no loadout without a character: the bot keeps the default body.
+    else if (!Character && LoggedNoCharacter < 5)
+    {
+        ++LoggedNoCharacter;
+        UE_LOG(LogAthenaBots, Error, TEXT("Phoebe: %s gives a spawned bot no character from %s (%s; characters from %s): the bot keeps the default body"), *GetName(),
             Library ? *reinterpret_cast<UObject*>(Library)->GetName() : L"no library (none of its CosmeticLibraries has weight or loaded)",
-            Character ? *Character->GetName() : L"no character", Pickaxe ? *Pickaxe->GetName() : L"no pickaxe",
-            Character ? L"" : bPicked ? L" (the library's character table picked nothing)" : L" (no look: the bot keeps the default body)");
+            bPicked ? L"only its pickaxe was picked" : L"nothing was picked", Library ? *DescribeCosmeticTable(Library->CharactersDataTable) : L"no table");
     }
 #endif
 }
@@ -61,7 +66,7 @@ void UFortAthenaAISpawnerDataComponent_CosmeticLibrary::GetDances_Implementation
         bLogged = true;
         const TAssetPtr<UObject>& Table = EmotesDataTable;
         UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s's emotes from %s: %d row(s) with weight, %d drawn, %d of them dances (EmotesMaxCount %d)"), *GetName(),
-            *Table.ToStringReference().ToString(), WeightedRows, Emotes.Num(), Added, MaxCount);
+            *DescribeCosmeticTable(Table), WeightedRows, Emotes.Num(), Added, MaxCount);
     }
 #endif
 }

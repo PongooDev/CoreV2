@@ -528,6 +528,10 @@ namespace Natives
     // FBaseServiceMcp::GetBasicAuth: a service's client credentials, from its config's ServicePermissions. Packed builds
     // only (Finder::ResolveMcpBasicAuth), where it tells Core which objects are MCP services.
     inline void* FBaseServiceMcp_GetBasicAuth = nullptr;
+    // Online::GetSubsystem(const UWorld* World, const FName& SubsystemName) (OnlineSubsystemUtils): IOnlineSubsystem::Get,
+    // the OnlineSubsystem module's subsystem of that name (World is read in editor builds only). Returns IOnlineSubsystem*,
+    // FOnlineSubsystemImpl's first base (Finder::ResolveOnlineGetSubsystem).
+    inline FOnlineSubsystemImpl* (*Online_GetSubsystem)(const UWorld* World, const FName& SubsystemName) = nullptr;
     inline void (*UMcpProfileGroup_SendRequestNow)(UMcpProfileGroup* This, FProfileHttpRequest& Request) = nullptr;
     // 7.40 (CL-5046157 0xA7D080): SendRequestNow takes the HTTP request and its context credentials instead of an
     // FProfileHttpRequest, its caller having prepared the request (0xA7C970 -> 0xA69280, the profile's PrepareRequest).

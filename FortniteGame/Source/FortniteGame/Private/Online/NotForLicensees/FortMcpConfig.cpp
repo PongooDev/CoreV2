@@ -10,6 +10,7 @@
 #include "Natives.h"
 #include "OnlineSubsystemImpl.h"
 #include "OnlineSubsystemMcp.h"
+#include "UObject/NameTypes.h"
 
 #include <atomic>
 #include "Logging/LogMacros.h"
@@ -203,6 +204,18 @@ void FFortMcpConfig::AddDedicatedServerPermissionsToLoadedServices()
         if (const FOnlineSubsystemImpl* Subsystem = Slot.Load())
         {
             Services += AddDedicatedServerPermissionsToServices(static_cast<const FOnlineSubsystemMcp*>(Subsystem));
+        }
+    }
+    // 13.00's online subsystem starts 0.3 s after the packer's stub hands over; should it ask IsDedicated before either
+    // thread swapped the slots (FOnlineSubsystemImpl::HookVTablesOnce), none was recorded. This runs on the engine's thread, held at UEngine::Init, so the subsystem is
+    // asked for the way the game does: its matchmaking service's ObtainTicket reads the "DedicatedServer" permission from
+    // the game service's config and, without it, unregisters and restarts the server (AFortGameSessionDedicated::Restart).
+    if (!Services && Finder::ResolveOnlineGetSubsystem())
+    {
+        const FName McpName(L"MCP", FNAME_Find);
+        if (const FOnlineSubsystemImpl* Subsystem = Natives::Online_GetSubsystem(nullptr, McpName))
+        {
+            Services = AddDedicatedServerPermissionsToServices(static_cast<const FOnlineSubsystemMcp*>(Subsystem));
         }
     }
     if (!Services)

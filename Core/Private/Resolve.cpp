@@ -23389,6 +23389,36 @@ bool Finder::ResolveMcpBasicAuth()
     return true;
 }
 
+bool Finder::ResolveOnlineGetSubsystem()
+{
+    if (Natives::Online_GetSubsystem)
+    {
+        return true;
+    }
+
+    // The matchmaking service plugin's ObtainTicket (12.61 +0x105EF60, 13.00 +0x13DCFC0) opens with its world, then
+    // lea rdx, L"MCP"; ...; call FName::FName; mov rdx, rax; mov rcx, rbx; call Online::GetSubsystem (12.61 +0xF67870,
+    // 13.00 +0x12D4B90). Builds before the plugin have no such function.
+    const uintptr_t ObtainTicket = FunctionOf(L"ObtainTicket - ServicePerms == NULL");
+    const uintptr_t End = ObtainTicket ? ObtainTicket + 0x80 : 0;
+    for (uintptr_t Lea = FindInstruction(ObtainTicket, End, { 0x48, 0x8D, 0x15 }); Lea; Lea = FindInstruction(Lea + 1, End, { 0x48, 0x8D, 0x15 }))
+    {
+        if (memcmp(reinterpret_cast<const void*>(Finder::RelativeTarget(Lea, 3, 7)), L"MCP", sizeof(L"MCP")) != 0)
+        {
+            continue;
+        }
+        const uintptr_t NameCall = FindRawCall(Lea + 7, Lea + 0x20);
+        const uintptr_t Call = NameCall && FindInstruction(NameCall + 5, NameCall + 12, { 0x48, 0x8B, 0xD0, 0x48, 0x8B, -1, 0xE8 }) == NameCall + 5 ? NameCall + 11 : 0;
+        if (Call)
+        {
+            Natives::Online_GetSubsystem = reinterpret_cast<decltype(Natives::Online_GetSubsystem)>(Finder::RelativeTarget(Call, 1, 5));
+            Log::Info(L"Finder: Online::GetSubsystem +0x{:X} (the matchmaking service's ObtainTicket +0x{:X})", Finder::RelativeTarget(Call, 1, 5) - Finder::ImageBase(), ObtainTicket - Finder::ImageBase());
+            return true;
+        }
+    }
+    return false;
+}
+
 bool Finder::ResolveOnlineVoice()
 {
     if (Natives::FOnlineVoiceImpl_VTable)

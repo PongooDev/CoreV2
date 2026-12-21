@@ -303,6 +303,8 @@ namespace Finder
     bool ResolveEngineInit();
     // FBaseServiceMcp::GetBasicAuth, which every MCP service's vtable holds (packed builds, FFortMcpConfig).
     bool ResolveMcpBasicAuth();
+    // Online::GetSubsystem, from the matchmaking service plugin's ObtainTicket (12.41+ packed builds, FFortMcpConfig).
+    bool ResolveOnlineGetSubsystem();
     bool ResolveVoiceHandshake();
     // 8.30+: UFortAssetManager's StartInitialLoading slot and its game feature state setter.
     bool ResolveFortAssetManagerGameFeatures();

@@ -321,8 +321,15 @@ void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManage
 {
 #if WITH_SERVER_CODE
     // Battle Royale has no spawn pad, missions or husks: only AFortGameMode's part (bWorldIsReady, which 1.7.2's
-    // AFortGameSessionDedicated waits for before it creates an Athena session, 0x6C65E5). Its own override (MapInfo, the
-    // warmup starts) runs after this one (SubclassFinishWorldInitializationHK).
+    // AFortGameSessionDedicated waits for before it creates an Athena session, 0x6C65E5). AFortGameModeAthena's own
+    // override is intact (21.40 0x148FBDA80, 12.61 0xFFFF80099A962F50, 12.00 0xFFFF8008903478A0, 10.40
+    // 0xFFFF800893B82570, 7.40 0xFFFF8009E1121A40) and runs right after this (SubclassFinishWorldInitializationHK). Its
+    // Super:: call is this function, stripped (21.40 a 3-byte stub, 10.40 to 12.61 nullsub_2, 7.40 a residue,
+    // 0xFFFF8009E186D000, that never reaches AFortGameMode's), so this is that part's only run. The rest of the
+    // override is the game's: it clears RestartTimerHandle, destroys placed AFortMissions and sets MapInfo
+    // (SetUpGameStateMapInfoIfNeeded; none: no warmup or aircraft, 7.40 to 12.61 no warmup without a
+    // FortPlayerStartWarmup). Don't repeat any of it here. Only 7.40 to 12.61's pre-Super block (a startup analytics
+    // event and the WaitAndFork step, which does nothing without that switch) now runs after this instead of before.
     if (AFortGameModeAthena* Athena = Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(this)))
     {
         // Before bWorldIsReady, which the session waits for, then builds its matchmaking buckets from them (CoreV2 #809).
@@ -1511,6 +1518,10 @@ void AFortGameModeZone::FinishWorldInitializationHK(AFortGameModeZone* This, AFo
     This->FinishWorldInitialization(WorldManager);
 }
 
+// A subclass's own FinishWorldInitialization calls AFortGameModeZone's (stripped) first, as Super::: Core's restored part
+// runs, then the subclass's own once (the outpost's goes first, below). A redirect of that Super:: call would be Epic's
+// exact place, but it is a call to the shared nullsub (10.40 to 12.61) or a stub (21.40), and only the 7.40 to 12.61
+// Athena pre-Super block (no gameplay effect) would move.
 void AFortGameModeZone::SubclassFinishWorldInitializationHK(AFortGameModeZone* This, AFortWorldManager* WorldManager)
 {
     const FFinishWorldInitialization Original = SubclassFinishWorldInitialization.FindRef(*reinterpret_cast<void***>(This));

@@ -424,6 +424,9 @@
     <Filter Include="FortniteGame\Source\FortniteGame\Private\Athena\AI">
       <UniqueIdentifier>{d24cef24-ff02-4c1f-8e3b-d56681e9a27c}</UniqueIdentifier>
     </Filter>
+    <Filter Include="FortniteGame\Source\FortniteGame\Private\Athena\LivingWorld">
+      <UniqueIdentifier>{5c5199d4-bfd6-475c-ac2b-9ce1393f97d3}</UniqueIdentifier>
+    </Filter>
     <Filter Include="FortniteGame\Source\FortniteGame\Private\Athena\Mutators">
       <UniqueIdentifier>{91b5cebf-1085-4482-be81-a4d16450fb02}</UniqueIdentifier>
     </Filter>
@@ -513,6 +516,9 @@
     </Filter>
     <Filter Include="FortniteGame\Source\FortniteGame\Public\Athena\AI">
       <UniqueIdentifier>{97052229-5cad-4279-9230-3ba019a91744}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Source\FortniteGame\Public\Athena\LivingWorld">
+      <UniqueIdentifier>{2a9258a8-50a4-47c3-bbbc-3d59d30c5842}</UniqueIdentifier>
     </Filter>
     <Filter Include="FortniteGame\Source\FortniteGame\Public\Athena\Mutators">
       <UniqueIdentifier>{a7643fe8-5f33-4942-8b5a-8c2815168704}</UniqueIdentifier>
@@ -1861,6 +1867,15 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\FortPlayerPushableCart.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Athena</Filter>
     </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\AI\FortAthenaAISpawnerData.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\Athena\AI</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\LivingWorld\FortAthenaLivingWorldManager.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\Athena\LivingWorld</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\LivingWorld\FortAthenaLivingWorldVolume.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\Athena\LivingWorld</Filter>
+    </ClInclude>
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\Mutators\RegisterWithMutatorComponent.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Athena\Mutators</Filter>
     </ClInclude>
@@ -3019,6 +3034,15 @@
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\Mutators\FortAthenaMutator_Cobalt.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Athena\Mutators</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\AI\FortAthenaAISpawnerData.cpp">
+      <Filter>FortniteGame\Source\FortniteGame\Private\Athena\AI</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\LivingWorld\FortAthenaLivingWorldManager.cpp">
+      <Filter>FortniteGame\Source\FortniteGame\Private\Athena\LivingWorld</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\LivingWorld\FortAthenaLivingWorldVolume.cpp">
+      <Filter>FortniteGame\Source\FortniteGame\Private\Athena\LivingWorld</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\Mutators\RegisterWithMutatorComponent.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Athena\Mutators</Filter>

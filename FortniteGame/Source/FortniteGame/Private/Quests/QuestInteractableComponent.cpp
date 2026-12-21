@@ -6,6 +6,7 @@
 #include "GameFramework/Actor.h"
 #include "Hooks.h"
 #include "Log.h"
+#include "Natives.h"
 #include "ReflectionParams.h"
 #include "UObject/Class.h"
 #include "UObject/UnrealType.h"
@@ -286,6 +287,7 @@ void UQuestInteractableComponent::HookVTables()
             BeginPlayIndex, PlaylistDataReadyOffset, CalendarEventActiveOffset);
         return;
     }
+    Natives::UActorComponent_BeginPlayIndex = BeginPlayIndex;
     OnPlaylistDataReadyOG = PlaylistReady->GetNativeFunc();
     OnCalendarUpdatedOG = CalendarUpdated->GetNativeFunc();
     PlaylistReady->SetNativeFunc(&execOnPlaylistDataReady);

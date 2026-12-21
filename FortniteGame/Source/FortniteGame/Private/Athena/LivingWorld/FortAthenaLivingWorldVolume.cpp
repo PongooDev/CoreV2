@@ -1,0 +1,340 @@
+#include "pch.h"
+#include "Athena/LivingWorld/FortAthenaLivingWorldVolume.h"
+#include "Athena/FortPoiVolume.h"
+#include "Athena/LivingWorld/FortAthenaLivingWorldManager.h"
+#include "Components/BrushComponent.h"
+#include "Engine/World.h"
+#include "Finder.h"
+#include "Hooks.h"
+#include "Kismet/KismetSystemLibrary.h"
+#include "Math/BoxSphereBounds.h"
+#include "PhysicsEngine/BodySetup.h"
+#include "UObject/Class.h"
+#include "UObject/UnrealType.h"
+#include "UObject/UObjectGlobals.h"
+
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogLivingWorld, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogLivingWorld)
+
+// The build's OnEnvQueryFinished: keeps the points and lets the result go.
+static void (*OnEnvQueryFinishedOG)(AFortAthenaLivingWorldVolume* This, void* Result) = nullptr;
+
+// How deep the water must be for a shark: over the 200 its pawn sinks to at most (NPC_Pawn_SpicySake_Parent_C's
+// SurfaceSwimmingWaterControlParams, target 160), with its body below that. Lakes are 384 deep in the middle.
+static constexpr float MinWaterDepth = 300.0f;
+// The query's own grid (Default.Lager.EQS.PointInVolume.GenerateToVolumeBounds.Water.Generator.SpaceBetween).
+static constexpr float WaterPointSpacing = 2500.0f;
+
+TArray<FVector>& AFortAthenaLivingWorldVolume::GetValidPoints() const
+{
+    const int32_t Offset = Member_WaterLevelIndexMax.GetOffsetChecked() + FScalableFloat::StaticStruct()->GetPropertiesSize();
+    return *reinterpret_cast<TArray<FVector>*>(reinterpret_cast<uint8_t*>(const_cast<AFortAthenaLivingWorldVolume*>(this)) + Offset);
+}
+
+// Whether a POI volume is there during one of the levels from Min to Max (-1: no limit). One without events always is.
+static bool IsPlacedDuring(const AFortPoiVolume* PoiVolume, int32_t Min, int32_t Max)
+{
+    const TArray<FString> Events = PoiVolume->EventsEnabledDuring;
+    if (Events.Num() == 0)
+    {
+        return true;
+    }
+    return Events.ContainsByPredicate([Min, Max](const FString& Event)
+    {
+        if (Event.Len() != 3 || !Event.Contains(L"WL"))
+        {
+            return false;
+        }
+        const int32_t Level = (*Event)[2] - L'0';
+        return (Min < 0 || Level >= Min) && (Max < 0 || Level <= Max);
+    });
+}
+
+// Whether the POI volume is of the place Tags name: the tag itself, or its last part, since a place's volumes don't all
+// say whether it is a named one (13.00: the living world's POI.RiskyReels, the POI volume's UnnamedPOI.RiskyReels).
+static bool IsOfPlace(const AFortPoiVolume* PoiVolume, const FGameplayTagContainer& Tags)
+{
+    const auto LastPart = [](const FGameplayTag& Tag)
+    {
+        const FString Name = Tag.TagName.ToString();
+        int32_t Dot = INDEX_NONE;
+        return Name.FindLastChar(TEXT('.'), Dot) ? FString(*Name + Dot) : Name;
+    };
+    const FGameplayTagContainer& Locations = PoiVolume->LocationTags;
+    return Locations.HasAny(Tags) || Locations.GameplayTags.ContainsByPredicate([&Tags, &LastPart](const FGameplayTag& Location)
+    {
+        const FString Name = Location.TagName.ToString();
+        return Name.Contains(L"POI.") && Tags.GameplayTags.ContainsByPredicate([&](const FGameplayTag& Tag) { return LastPart(Tag).Equals(LastPart(Location), ESearchCase::IgnoreCase); });
+    });
+}
+
+FBox AFortAthenaLivingWorldVolume::GetPlaceBox(const TArray<AFortPoiVolume*>& PoiVolumes) const
+{
+    const int32_t Min = static_cast<int32_t>(WaterLevelIndexMin.GetValueAtLevel(0.0f));
+    const int32_t Max = static_cast<int32_t>(WaterLevelIndexMax.GetValueAtLevel(0.0f));
+    FBox Place;
+    for (AFortPoiVolume* const PoiVolume : PoiVolumes)
+    {
+        if (!IsOfPlace(PoiVolume, FiltersTags) || !IsPlacedDuring(PoiVolume, Min, Max))
+        {
+            continue;
+        }
+        const FBox Box = PoiVolume->GetShapeBox();
+        if (Box.IsValid)
+        {
+            Place = Place.IsValid ? FBox(FVector(FMath::Min(Place.Min.X, Box.Min.X), FMath::Min(Place.Min.Y, Box.Min.Y), FMath::Min(Place.Min.Z, Box.Min.Z)),
+                                        FVector(FMath::Max(Place.Max.X, Box.Max.X), FMath::Max(Place.Max.Y, Box.Max.Y), FMath::Max(Place.Max.Z, Box.Max.Z)))
+                                  : Box;
+        }
+    }
+    if (!Place.IsValid)
+    {
+        return Place;
+    }
+    // A place with several volumes names each for its side (ShadowAgency_N_7-0, _E_, _S_, _W_; LazyLakeIsland_E_7-0, _W_): that half
+    // of the place, and the water beyond it (north is +X, east +Y).
+    const FString Name = GetName();
+    const FVector Middle = Place.GetCenter();
+    const FVector Beyond(WaterPointSpacing, WaterPointSpacing, 0.0f);
+    const FBox Grown(Place.Min - Beyond, Place.Max + Beyond);
+    if (Name.Contains(L"_N_"))
+    {
+        return FBox(FVector(Middle.X, Place.Min.Y, Place.Min.Z), Grown.Max);
+    }
+    if (Name.Contains(L"_S_"))
+    {
+        return FBox(Grown.Min, FVector(Middle.X, Place.Max.Y, Place.Max.Z));
+    }
+    if (Name.Contains(L"_E_"))
+    {
+        return FBox(FVector(Place.Min.X, Middle.Y, Place.Min.Z), Grown.Max);
+    }
+    if (Name.Contains(L"_W_"))
+    {
+        return FBox(Grown.Min, FVector(Place.Max.X, Middle.Y, Place.Max.Z));
+    }
+    return Place;
+}
+
+bool AFortAthenaLivingWorldVolume::RestoreBrush(const TArray<AFortPoiVolume*>& PoiVolumes)
+{
+#if WITH_SERVER_CODE
+    if (BrushComponent)
+    {
+        return true;
+    }
+    const FBox Box = GetPlaceBox(PoiVolumes);
+    UBrushComponent* const Component = Box.IsValid
+        ? NewObject<UBrushComponent>(reinterpret_cast<UObject*>(this), UBrushComponent::StaticClass(), FName(L"BrushComponent0")) : nullptr;
+    UBodySetup* const BodySetup = Component ? NewObject<UBodySetup>(Component, UBodySetup::StaticClass()) : nullptr;
+    if (!BodySetup)
+    {
+        return false;
+    }
+    // AVolume::GetBounds, whose size the query's grid takes, asks the component's CalcBounds, which measures the body
+    // setup's shapes where they lie (as for the POI volumes, FortPoiVolume.cpp's InitPoiBody). Unregistered: no physics.
+    const FVector Size = Box.Max - Box.Min;
+    FKBoxElem& Elem = BodySetup->AggGeom.BoxElems.AddDefaulted();
+    Elem.Center = Box.GetCenter();
+    Elem.X = Size.X;
+    Elem.Y = Size.Y;
+    Elem.Z = Size.Z;
+    Component->BrushBodySetup = BodySetup;
+    Component->GetBounds() = FBoxSphereBounds(Box);
+    BrushComponent = Component;
+    return true;
+#else
+    return false;
+#endif
+}
+
+// The trace type (ETraceTypeQuery) of the channel water bodies block, UWaterRuntimeSettings' CollisionChannelForWaterTraces
+// (13.00 ECC_GameTraceChannel15, FCC_Trace_WaterVolume). The engine maps trace types to channels in channel order,
+// Visibility and Camera first (UCollisionProfile::LoadProfileConfig). 0xFF where the build has none.
+static uint8_t WaterTraceType()
+{
+    const auto Property = [](const UStruct* Owner, const wchar_t* Name) { return Owner ? Owner->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr; };
+    UClass* const SettingsClass = FindObject<UClass>(nullptr, L"/Script/Water.WaterRuntimeSettings");
+    UClass* const ProfileClass = FindObject<UClass>(nullptr, L"/Script/Engine.CollisionProfile");
+    UScriptStruct* const SetupStruct = FindObject<UScriptStruct>(nullptr, L"/Script/Engine.CustomChannelSetup");
+    const UProperty* const WaterChannel = Property(SettingsClass, L"CollisionChannelForWaterTraces");
+    const UProperty* const Responses = Property(ProfileClass, L"DefaultChannelResponses");
+    const UProperty* const Channel = Property(SetupStruct, L"Channel");
+    const UBoolProperty* const TraceType = static_cast<const UBoolProperty*>(Property(SetupStruct, L"bTraceType"));
+    if (!WaterChannel || !Responses || !Channel || !TraceType)
+    {
+        return 0xFF;
+    }
+    const uint8_t Wanted = *(reinterpret_cast<const uint8_t*>(SettingsClass->GetDefaultObject()) + WaterChannel->GetOffset_ForInternal());
+    // The array's bytes: its elements are SetupStruct's, which Core doesn't declare.
+    const TArray<uint8_t>& Setups = *reinterpret_cast<const TArray<uint8_t>*>(reinterpret_cast<const uint8_t*>(ProfileClass->GetDefaultObject()) + Responses->GetOffset_ForInternal());
+    int32_t Before = 0;
+    bool bFound = false;
+    for (int32_t Index = 0; Index < Setups.Num(); ++Index)
+    {
+        const uint8_t* const Setup = Setups.GetData() + static_cast<ptrdiff_t>(Index) * SetupStruct->GetStructureSize();
+        const uint8_t Value = *(Setup + Channel->GetOffset_ForInternal());
+        if (TraceType->GetPropertyValue_InContainer(Setup))
+        {
+            Before += Value < Wanted ? 1 : 0;
+            bFound |= Value == Wanted;
+        }
+    }
+    return bFound ? static_cast<uint8_t>(2 + Before) : 0xFF;
+}
+
+void AFortAthenaLivingWorldVolume::FindWaterPoints(TArray<FVector>& OutPoints) const
+{
+#if WITH_SERVER_CODE
+    static const uint8_t WaterType = WaterTraceType();
+    UPrimitiveComponent* const Component = GetBrushComponent();
+    if (!Component || WaterType == 0xFF)
+    {
+        return;
+    }
+    const FBoxSphereBounds& Bounds = Component->GetBounds();
+    UObject* const Context = reinterpret_cast<UObject*>(const_cast<AFortAthenaLivingWorldVolume*>(this));
+    constexpr float Above = 50000.0f;
+    // The volume's own water first; a POI box is drawn around its buildings, so then the water beside it, more finely.
+    for (const TPair<float, float>& Pass : { TPair<float, float>{ 0.0f, WaterPointSpacing }, TPair<float, float>{ WaterPointSpacing, WaterPointSpacing * 0.5f },
+             TPair<float, float>{ WaterPointSpacing * 3.0f, WaterPointSpacing * 0.5f } })
+    {
+        const float Spacing = Pass.Value;
+        const float ExtentX = Bounds.BoxExtent.X + Pass.Key;
+        const float ExtentY = Bounds.BoxExtent.Y + Pass.Key;
+        for (float X = -ExtentX + Spacing * 0.5f; X < ExtentX; X += Spacing)
+        {
+            for (float Y = -ExtentY + Spacing * 0.5f; Y < ExtentY; Y += Spacing)
+            {
+                const FVector Top(Bounds.Origin.X + X, Bounds.Origin.Y + Y, Bounds.Origin.Z + Above);
+                const FVector Bottom(Top.X, Top.Y, Bounds.Origin.Z - Above);
+                FVector Surface;
+                FVector Ground;
+                // Open water: nothing over it (the first thing seen from above is the bed), and deep enough.
+                if (UKismetSystemLibrary::LineTraceSingle(Context, Top, Bottom, WaterType, false, false, Surface)
+                    && (!UKismetSystemLibrary::LineTraceSingle(Context, Top, Bottom, 0, false, false, Ground) || Surface.Z - Ground.Z >= MinWaterDepth))
+                {
+                    OutPoints.Add(Surface);
+                }
+            }
+        }
+        if (OutPoints.Num() > 0)
+        {
+            // One body of water: the surface most points share. A stray one far below it (13.00's Authority at WL7: -2352
+            // under a sea at -1213) is the bottom of a hole in the sea's collision.
+            float Shared = 0.0f;
+            int32_t Most = 0;
+            for (const FVector& Point : OutPoints)
+            {
+                int32_t Same = 0;
+                for (const FVector& Other : OutPoints)
+                {
+                    Same += FMath::Abs(Other.Z - Point.Z) < 100.0f ? 1 : 0;
+                }
+                if (Same > Most)
+                {
+                    Most = Same;
+                    Shared = Point.Z;
+                }
+            }
+            for (int32_t Index = OutPoints.Num() - 1; Index >= 0; --Index)
+            {
+                if (FMath::Abs(OutPoints[Index].Z - Shared) >= 100.0f)
+                {
+                    OutPoints.RemoveAt(Index);
+                }
+            }
+            return;
+        }
+    }
+#endif
+}
+
+void AFortAthenaLivingWorldVolume::OnEnvQueryFinished(void* Result)
+{
+#if WITH_SERVER_CODE
+    // The query's points need a water navmesh, which the build's world may not have.
+    TArray<FVector>& Points = GetValidPoints();
+    Points.Empty();
+    OnEnvQueryFinishedOG(this, Result);
+    const bool bFromQuery = Points.Num() > 0;
+    if (!bFromQuery)
+    {
+        FindWaterPoints(Points);
+    }
+    const FBoxSphereBounds Bounds = BrushComponent ? BrushComponent->GetBounds() : FBoxSphereBounds();
+    UE_LOG(LogLivingWorld, Log, TEXT("Living world: %s at (%.0f, %.0f, %.0f), %.0f x %.0f: %d water points %s"), *GetName(), Bounds.Origin.X, Bounds.Origin.Y, Bounds.Origin.Z,
+        Bounds.BoxExtent.X * 2.0f, Bounds.BoxExtent.Y * 2.0f, Points.Num(), bFromQuery ? L"from its query" : L"from the water itself (its query found none)");
+    // The stripped call: 13.00's ends in the GetWorld() that led to the game state's manager.
+    if (UFortAthenaLivingWorldManager* const Manager = Points.Num() > 0 ? UFortAthenaLivingWorldManager::Get(this) : nullptr)
+    {
+        Manager->LivingWorldManagerRegisterPointProvider(reinterpret_cast<UObject*>(this));
+    }
+#endif
+}
+
+void AFortAthenaLivingWorldVolume::OnEnvQueryFinishedHK(AFortAthenaLivingWorldVolume* This, void* Result)
+{
+    This->OnEnvQueryFinished(Result);
+}
+
+bool AFortAthenaLivingWorldVolume::HookNatives()
+{
+#if WITH_SERVER_CODE
+    if (OnEnvQueryFinishedOG)
+    {
+        return true;
+    }
+    UFunction* const PlaylistLoaded = StaticClass() ? FindStaticFunction_OnCurrentPlaylistLoaded() : nullptr;
+    if (!PlaylistLoaded || !Member_FiltersTags.IsAvailable() || !Member_WaterLevelIndexMin.IsAvailable() || !Member_WaterLevelIndexMax.IsAvailable() || !FScalableFloat::StaticStruct())
+    {
+        return false;
+    }
+    const int32_t Points = Member_WaterLevelIndexMax.GetOffsetChecked() + FScalableFloat::StaticStruct()->GetPropertiesSize();
+    if (Points + static_cast<int32_t>(sizeof(TArray<FVector>)) > StaticClass()->GetPropertiesSize())
+    {
+        return false;
+    }
+    // OnCurrentPlaylistLoaded's body (13.00 0xFFFF8008C9385290) binds OnEnvQueryFinished into the query's delegate with a
+    // lea: the one function it takes the address of that starts on the points (13.00: lea rbx, [rcx+2C8h] at +0x2A).
+    uint8_t* Lea = nullptr;
+    uintptr_t Bound = 0;
+    int32_t Matches = 0;
+    for (const auto& [Call, Body] : Finder::DecodedDirectCalls(reinterpret_cast<uintptr_t>(PlaylistLoaded->GetNativeFunc())))
+    {
+        for (const auto& [Site, Target] : Finder::DecodedAddressesTaken(Body))
+        {
+            if (Target < Finder::TextBegin() || Target >= Finder::TextEnd() || Finder::FunctionStart(Target) != Target)
+            {
+                continue;
+            }
+            for (uintptr_t Code = Target; Code < Target + 0x40; ++Code)
+            {
+                const uint8_t* const Bytes = reinterpret_cast<const uint8_t*>(Code);
+                if (Bytes[0] == 0x48 && Bytes[1] == 0x8D && (Bytes[2] & 0xC7) == 0x81 && *reinterpret_cast<const int32_t*>(Bytes + 3) == Points)
+                {
+                    Lea = reinterpret_cast<uint8_t*>(Site);
+                    Bound = Target;
+                    ++Matches;
+                    break;
+                }
+            }
+        }
+    }
+    if (Matches != 1)
+    {
+        UE_LOG(LogLivingWorld, Error, TEXT("Finder: AFortAthenaLivingWorldVolume::OnEnvQueryFinished not found (%d matches, points +0x%X), so the living world has no places"), Matches, Points);
+        return false;
+    }
+    if (!Hooks::RedirectAddress(L"AFortAthenaLivingWorldVolume::OnEnvQueryFinished", Lea, reinterpret_cast<void*>(&OnEnvQueryFinishedHK)))
+    {
+        return false;
+    }
+    OnEnvQueryFinishedOG = reinterpret_cast<decltype(OnEnvQueryFinishedOG)>(Bound);
+    return true;
+#else
+    return false;
+#endif
+}

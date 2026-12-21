@@ -1889,6 +1889,14 @@ UFortServerBotManagerAthena* UFortServerBotManagerAthena::GetServerBotManager(co
 #endif
 }
 
+APawn* UFortServerBotManagerAthena::SpawnAI(const FVector& InSpawnLocation, const FRotator& InSpawnRotation, UObject* AISpawnerComponentList)
+{
+    UFunction* const Function = FindStaticFunction_SpawnAI();
+    Reflection::FParams Params(Function);
+    return Function && Params.Set(L"InSpawnLocation", InSpawnLocation) && Params.Set(L"InSpawnRotation", InSpawnRotation)
+        && Params.Set(L"AISpawnerComponentList", AISpawnerComponentList) && Params.Call(reinterpret_cast<UObject*>(this)) ? Params.Take<APawn*>(L"ReturnValue") : nullptr;
+}
+
 void UFortServerBotManagerAthena::HookEvaluatorCall(const wchar_t* Name, uint8_t* Call)
 {
     Hooks::RedirectCall(Name, Call, reinterpret_cast<void*>(&GetServerBotManager));

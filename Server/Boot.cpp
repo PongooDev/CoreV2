@@ -62,6 +62,7 @@
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPoiManager.h"
+#include "Athena/LivingWorld/FortAthenaLivingWorldManager.h"
 #include "Misc/CommandLine.h"
 #include "FortVisibilityComponent.h"
 #include "FortPlayerStartupController.h"
@@ -545,6 +546,9 @@ static void InstallHooks()
             UFortKismetLibrary::HookSpawnPickupNatives();
             AFortAthenaVehicleSpawner::HookVTables();
             UQuestInteractableComponent::HookVTables();
+            // 13.00+'s living world, the Loot Sharks: its manager's start, places and spawns (stripped). After the quest
+            // component, which finds the components' BeginPlay slot.
+            UFortAthenaLivingWorldManager::HookVTables();
             // 13.00+'s fire: a burning building's look-up of the buildings around it (stripped).
             UFortCurieSpatialManager::HookCalls();
             // 12.10+ Creative: the Matchmaking Portal's island code (ServerSetLinkCode, its _Complete and the player's

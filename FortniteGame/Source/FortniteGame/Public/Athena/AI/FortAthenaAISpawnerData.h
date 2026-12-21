@@ -1,0 +1,20 @@
+#pragma once
+
+#include "GameplayTagContainer.h"
+#include "Reflection.h"
+#include "UObject/Object.h"
+
+// What a bot is spawned from (12.60 on): the classes of the components SpawnAI runs. DescriptorTag names it to the
+// asset manager's "AISpawnerData" (13.00's Loot Shark: AISpawnerData.Category.Water).
+class UFortAthenaAISpawnerData : public UObject
+{
+    DefineUnrealClass(UFortAthenaAISpawnerData, FortniteGame)
+    DefineUFunction(CreateComponentListFromClass)
+
+public:
+    DefineUProperty(FGameplayTagContainer, DescriptorTag)
+    static bool HasDescriptorTag() { return StaticClass() && Member_DescriptorTag.IsAvailable(); }
+
+    // The component list SpawnAI takes, made from the class's components.
+    static UObject* CreateComponentListFromClass(UClass* AISpawnerDataClass, UObject* OuterObject);
+};

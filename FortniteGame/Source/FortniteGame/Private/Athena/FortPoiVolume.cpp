@@ -8,6 +8,7 @@
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/FortPoi_DiscoverableComponent.h"
 #include "Athena/FortPoiManager.h"
+#include "Athena/LivingWorld/FortAthenaLivingWorldManager.h"
 #include "Building/BuildingContainer.h"
 #include "Building/BuildingFoundation.h"
 #include "Building/BuildingSMActor.h"
@@ -3014,6 +3015,11 @@ void AFortPoiManager::HandleMatchHasStarted()
     {
         UE_LOG(LogFort, Log, TEXT("POI: the match starts; trying again the %d volumes not placed when the world was initialized"), UnplacedVolumes().Num());
         AFortPoiVolume::RestorePoiVolumes(GetWorld());
+        // The living world's areas at those places (13.00+: The Ark's, the Pirate Radio boat's).
+        if (UFortAthenaLivingWorldManager* const LivingWorld = UFortAthenaLivingWorldManager::Get(this))
+        {
+            LivingWorld->PlaceVolumes(true);
+        }
     }
     // InitalizePoiManger has run (HandleMatchHasStarted). It put a volume in SmallTickUpdatedPoi when ShouldTickUpdate
     // held: LargeGameVolume squared above the squared diagonal of the volume's actor bounds. The volumes Core shaped have

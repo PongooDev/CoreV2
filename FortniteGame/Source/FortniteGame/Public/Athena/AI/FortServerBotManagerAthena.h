@@ -180,6 +180,7 @@ public:
     // the pickup's float at +0x67C the taken pickup stays in the octree with state 1, otherwise it leaves it); 11.21 has
     // no reader left in its bot code, so the octree's removals stay Core's (RemoveLootActor).
     DefineUFunction(OnGamePhaseStepChanged)
+    DefineUFunction(SpawnAI)
 
     // The bots mutator the manager serves, and the places its bots drop at (12.41 CL-12905909 0x1999D5F0 from
     // AFortAthenaMutator_Bots::BeginPlay; in 11.00 the stripped CreateServerBotManager call took its place).
@@ -318,6 +319,9 @@ public:
     // (Natives::UFortAthenaAIBotEvaluator_Loot_ServerBotManagerCall), so it stayed null and the evaluator's gather
     // (CL-9562734 0x123C800, which needs it for the loot octree) returned at once: no bot ever picked loot.
     static UFortServerBotManagerAthena* GetServerBotManager(const UObject* WorldContextObject);
+    // Spawns the pawn a spawner data's component list describes (12.60+). Turns down a zero location and an unset rotation.
+    APawn* SpawnAI(const FVector& InSpawnLocation, const FRotator& InSpawnRotation, UObject* AISpawnerComponentList);
+    static bool HasSpawnAI() { return StaticClass() && FindStaticFunction_SpawnAI(); }
     // The same stripped getter gives UFortAthenaAIBotEvaluator_ReachBeacon (11.40+) its CachedServerManager; its tick's
     // closest-beacon search (12.00 0x189A670) reads the manager's beacons unchecked, so a null one crashed the server as
     // soon as a henchman (BP_FrenchYedocPlayerController_C) ran the evaluator.

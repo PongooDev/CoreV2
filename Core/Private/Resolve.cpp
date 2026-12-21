@@ -25172,6 +25172,49 @@ bool Finder::ResolveMatchStatsLive()
         }
         Natives::UStatManager_GetStatValue = reinterpret_cast<decltype(Natives::UStatManager_GetStatValue)>(Start);
     }
+    // 13.00 (UE 4.26, CL-13649278) moves the lookup out of line (UStatManager::FindStat 0x...CAF294F0, the setter's first
+    // call) but GetStatValue (0x...CAF295A0) inlines it, so it calls no lookup, and the restore of a saved register sits
+    // between its read of the period's value and the rounding: movsd xmm1, [rax+rsi*8]; mov rsi, [rsp+40h]; cvtpd2ps;
+    // addss; subss; cvtss2si eax; sar eax, 1; neg eax. The other copies of that rounding read a fixed period ([rax+18h])
+    // or switch on it; GetStatValue is the one function whose read is indexed by the period (SIB scale 8), as on 12.00
+    // and 12.61, where it is the function the setter's lookup finds.
+    if (!Natives::UStatManager_GetStatValue)
+    {
+        const std::initializer_list<int32_t> Rounding = { 0x66, 0x0F, 0x5A, -1, 0xF3, 0x0F, 0x58, -1, 0xF3, 0x0F, 0x5C, -1, 0xF3, 0x0F, 0x2D, -1, 0xD1, 0xF8, 0xF7, 0xD8 };
+        const auto ReadsIndexedPeriod = [](uintptr_t Site)
+        {
+            for (uintptr_t Back = 5; Back <= 0x10; ++Back)
+            {
+                uintptr_t Op = Site - Back;
+                if (Byte(Op) != 0xF2)
+                {
+                    continue;
+                }
+                Op += (Byte(Op + 1) & 0xF0) == 0x40 ? 2 : 1;
+                // movsd xmm, [base + index*8]: ModRM mod 00 rm 100 (SIB), SIB scale 11.
+                if (Op + 4 <= Site && Byte(Op) == 0x0F && Byte(Op + 1) == 0x10 && (Byte(Op + 2) & 0xC7) == 0x04 && (Byte(Op + 3) & 0xC0) == 0xC0)
+                {
+                    return true;
+                }
+            }
+            return false;
+        };
+        uintptr_t GetStatValue = 0;
+        bool bAmbiguous = false;
+        for (uintptr_t Site = FindInstruction(Finder::TextBegin(), Finder::TextEnd(), Rounding); Site; Site = FindInstruction(Site + 1, Finder::TextEnd(), Rounding))
+        {
+            const uintptr_t Function = ReadsIndexedPeriod(Site) ? Finder::FunctionStart(Site) : 0;
+            if (Function)
+            {
+                bAmbiguous = bAmbiguous || (GetStatValue && GetStatValue != Function);
+                GetStatValue = Function;
+            }
+        }
+        if (GetStatValue && !bAmbiguous)
+        {
+            Natives::UStatManager_GetStatValue = reinterpret_cast<decltype(Natives::UStatManager_GetStatValue)>(GetStatValue);
+        }
+    }
     if (!Natives::UStatManager_GetStatValue)
     {
         Log::Error(L"Finder: UStatManager::GetStatValue not found, the end-of-match screen gets no stats from the StatManager");

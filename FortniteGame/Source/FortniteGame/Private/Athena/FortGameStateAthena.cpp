@@ -482,11 +482,11 @@ static UObject* BlackboardOf(AActor* Controller)
     return GetBlackboard && Controller && Params.Set(L"Target", Controller) && Params.Call(AIHelper) ? Params.Take<UObject*>(L"ReturnValue") : nullptr;
 }
 
-static bool SetBlackboardBool(UObject* Blackboard, const FName& KeyName, bool bValue)
+static bool GetBlackboardBool(UObject* Blackboard, const FName& KeyName)
 {
-    UFunction* const SetValueAsBool = Blackboard ? Blackboard->FindFunction(FName(L"SetValueAsBool")) : nullptr;
-    Reflection::FParams Params(SetValueAsBool, true);
-    return SetValueAsBool && Params.Set(L"KeyName", KeyName) && Params.Set(L"BoolValue", bValue) && Params.Call(Blackboard);
+    UFunction* const GetValueAsBool = Blackboard ? Blackboard->FindFunction(FName(L"GetValueAsBool")) : nullptr;
+    Reflection::FParams Params(GetValueAsBool, true);
+    return GetValueAsBool && Params.Set(L"KeyName", KeyName) && Params.Call(Blackboard) && Params.Take<bool>(L"ReturnValue");
 }
 
 static int32_t GetBlackboardEnum(UObject* Blackboard, const FName& KeyName)
@@ -721,10 +721,11 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
     // reports the jump: its Evaluate, 12.61 +0x185B520 / 21.40 0x1535A5CB0, once the angle between the bus's flight
     // direction and the bus-to-destination vector reaches the bot's JumpOffBusAngle, a random pick between its movement
     // skill set's JumpOffMinAngle and JumpOffMaxAngle, pi/2 for deterministic bots; no distance) needs the component's
-    // bInAircraft, so without this the bots stay on the warmup island. Epic's own boarding of bots wasn't found in these
-    // builds; later builds board every game member here (26.20 needs bots in GameMemberInfoArray to jump). Core does
-    // what PlacePlayersInAircraft does for a player, for each bot with a pawn: EnterAircraft with its team's aircraft.
-    // EnterAircraft (0x15B2010) itself clears the player state's bHasEverSkydivedFromBus and
+    // bInAircraft, so without this the bots stay on the warmup island. These builds keep no boarding of bots; 21.40's is
+    // UAthenaAIServicePlayerBots::PlacePlayerBotsInAircraft (0x1536BAA40; its caller is stripped there too): for each
+    // PlayerBots entry, AFortAthenaAIBotController::EnterAircraft (0x1533B4E10) with the aircraft of its player state's
+    // GetAircraftIndex. Core does the same for each bot with a pawn (Core's restored EnterAircraft), from here.
+    // The component's EnterAircraft (0x15B2010) itself clears the player state's bHasEverSkydivedFromBus and
     // bHasEverSkydivedFromBusAndLanded, sets bInAircraft, and calls ClientEnterAircraft when the controller has
     // authority. The warmup pawn stays: the exit teleports it to the bus.
     static UClass* const BotControllerClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotController");
@@ -750,8 +751,6 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
     }
     AFortAthenaAIBotController::LogWarmupSummary(GetWorld());
     static const FName IsInBusKey(L"AIEvaluator_Global_IsInBus");
-    static const FName HasEverJumpedKey(L"AIEvaluator_Global_HasEverJumpedFromBusKey");
-    static const FName HasEverJumpedAndLandedKey(L"AIEvaluator_Global_HasEverJumpedFromBusAndLandedKey");
     static const FName GamePhaseKey(L"AIEvaluator_Global_GamePhase");
     static const FName GamePhaseStepKey(L"AIEvaluator_Global_GamePhaseStep");
     static const FName JumpStatusKey(L"AIEvaluator_JumpOffBus_ExecutionStatus");
@@ -760,7 +759,6 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
     int32_t Bots = 0;
     int32_t InBus = 0;
     int32_t Restarted = 0;
-    int32_t Thankful = 0;
     FBotSquads Squads;
     for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(this, BotControllerClass))
     {
@@ -779,7 +777,7 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
         {
             continue;
         }
-        Component->EnterAircraft(Aircraft);
+        reinterpret_cast<AFortAthenaAIBotController*>(Actor)->EnterAircraft(Aircraft);
         if (!Component->IsInAircraft())
         {
             continue;
@@ -795,12 +793,10 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
         {
             WarmupPawn->bCanBeDamaged = false;
         }
-        Thankful += BotManager && BotManager->ScheduleThankBusDriver(Actor) ? 1 : 0;
         BotsAboard.Bots.Add(TWeakObjectPtr<AActor>(Actor));
         BotsAboard.SquadMembers += Squads.Add(this, State) ? 1 : 0;
-        // AIEvaluator_Global_IsInBus: the exit (CL-9562734 0x10945E0) and the forced exit (0x10A6400) clear it and
-        // GetSquadLeader (0x109AA90) reads it, but nothing in 11.00 sets it (the boarding of bots is gone with it). The two
-        // HasEverJumped keys start clear with it, as on MarvelcoCode's working server.
+        // AIEvaluator_Global_IsInBus, which the bot's EnterAircraft set: the exit (CL-9562734 0x10945E0) and the forced exit
+        // (0x10A6400) clear it and GetSquadLeader (0x109AA90) reads it, but nothing in 11.00 sets it.
         UObject* const Blackboard = BlackboardOf(Actor);
         if (Boarded == 1 && Blackboard)
         {
@@ -809,9 +805,7 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
                 static_cast<int32_t>(static_cast<uint8_t>(State->TeamIndex)), AFortPlayerStateAthena::HasSquadId() ? static_cast<int32_t>(static_cast<uint8_t>(State->SquadId)) : -1,
                 State->UniqueId.IsValid() ? L"valid" : L"none");
         }
-        const bool bInBus = SetBlackboardBool(Blackboard, IsInBusKey, true);
-        SetBlackboardBool(Blackboard, HasEverJumpedKey, false);
-        SetBlackboardBool(Blackboard, HasEverJumpedAndLandedKey, false);
+        const bool bInBus = GetBlackboardBool(Blackboard, IsInBusKey);
         InBus += bInBus ? 1 : 0;
         // BT_Phoebe's root selector tries Warmup, then the bus branch (Selector_7: the Wait tasks for Bus Locked and Bus
         // Flying, the latter with the JumpOffBus evaluator and service), then "In Gameplay?" (GamePhase >= Aircraft). The
@@ -820,8 +814,8 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
         // from its root so it picks the bus branch.
         Restarted += bInBus && RestartBrainOf(Actor) ? 1 : 0;
     }
-    UE_LOG(LogFortGameStateAthena, Log, TEXT("Battle Royale bots: %d of %d player bots boarded the aircraft, %d with AIEvaluator_Global_IsInBus set, %d behavior trees restarted on the bus branch, %d in their squad's map, %d will thank the bus driver"),
-        Boarded, Bots, InBus, Restarted, BotsAboard.SquadMembers, Thankful);
+    UE_LOG(LogFortGameStateAthena, Log, TEXT("Battle Royale bots: %d of %d player bots boarded the aircraft, %d with AIEvaluator_Global_IsInBus set, %d behavior trees restarted on the bus branch, %d in their squad's map"),
+        Boarded, Bots, InBus, Restarted, BotsAboard.SquadMembers);
 
     // At the drop's end any bot still aboard is forced out, as OnAircraftExitedDropZone (CL-9562734 0x12EB080) does for the
     // players only. Fallback (owner-approved) when a bot isn't in its squad's map (no unique id, or no FGameMemberInfo add

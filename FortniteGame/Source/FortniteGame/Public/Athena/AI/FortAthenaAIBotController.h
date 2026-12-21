@@ -7,6 +7,7 @@
 
 class AActor;
 class AController;
+class AFortAthenaAircraft;
 class AFortGameModeAthena;
 class AFortInventory;
 class AFortPawn;
@@ -135,6 +136,16 @@ public:
     static bool HasBotPlayerName() { return StaticClass() && Member_BotPlayerName.IsAvailable(); }
     static int32_t BotPlayerNameOffset() { return Member_BotPlayerName.GetOffsetChecked(); }
 
+    // 21.40's AFortAthenaAIBotController::EnterAircraft (0x1533B4E10), which UAthenaAIServicePlayerBots::
+    // PlacePlayerBotsInAircraft (0x1536BAA40) calls for each player bot with its team's aircraft (GetAircraftIndex of its
+    // player state): the controller's UFortControllerComponent_Aircraft boards InAircraft unless it is aboard (21.40: no
+    // CurrentAircraft and not bHasExitedAircraft); with the bots' ThankBusDriverProbability (21.40 reads the three rows from
+    // CachedAIServicePlayerBots, 11.10+ from the server bot manager), ThankBusDriver on a timer of a random time between
+    // ThankBusDriverMinTime and ThankBusDriverMaxTime, if above 0 (21.40 keeps the handle in ThankBusDriverTimerHandle);
+    // the blackboard's AIEvaluator_Global_IsInBus set, HasEverJumpedFromBus and HasEverJumpedFromBusAndLanded cleared, and
+    // the player state's bHasEverSkydivedFromBusAndLanded cleared. No client build has a body or a caller (11.00 to 12.61
+    // board no bot); Core's AFortGameStateAthena::PlaceBotsInAircraft calls it.
+    void EnterAircraft(AFortAthenaAircraft* InAircraft);
     // 11.00: the bot's exit from the bus (Natives::AFortAthenaAIBotController_ExitAircraft; Core's name: 21.40 exits in
     // UFortAthenaAIBotEvaluator_JumpOffBus::ExitAircraft, a class 11.00's exit isn't on), then what the client build
     // leaves out after it. The exit restarts the bot at the aircraft (the game mode's RestartPlayerAtPlayerStart ->
@@ -207,8 +218,6 @@ private:
     // the key the evaluator writes and UFortAthenaBTService_AIEvaluator's FreeFalling evaluator reads, so BT_Phoebe's Dive
     // and Glide tasks have a destination. Returns the spot the bot leaves with (zero without one).
     FVector EnsureBusDropDestination();
-    // Log only: the first bot off the bus, once a second on an FTimerManager timer until it walks.
-    void TrackFreeFall();
 
     // Bound to PlayerBotPawn's AFortPawn::OnPawnLanded as the bot leaves the bus (Core's UFUNCTION, added to the class
     // like OnPossesedPawnDied). Best guess at what BT_Phoebe's Glide task (CL-9562734 0x126FF80) and the pawn's

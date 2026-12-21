@@ -91,7 +91,9 @@ public:
 };
 
 // An entry of the manager's PlayerBots and PlayerBotsRestartLeft: 0x10 in 11.00 and 11.01 (the controller, then 21.40's
-// SelectedPoiVolume, unreflected there), 0x18 from 11.10 (CL-9901083), most likely 21.40's DeathTimeStamp.
+// SelectedPoiVolume, unreflected there), 0x18 from 11.10 (CL-9901083). 21.40's PDB type is 0x18: BotController +0x0,
+// SelectedPoiVolume +0x8, float DeathTimeStamp +0x10 (only the first two reflected), so 11.10's added field is most likely
+// DeathTimeStamp; Core copies whole entries by the struct's size and reads only BotController.
 struct FFortServerBotInfo
 {
     DefineUnrealStruct(FFortServerBotInfo, FortniteGame)
@@ -237,11 +239,14 @@ public:
 
     // 11.10+ (Phoebe_ManagerData's Phoebe.ThankBusDriver* rows): some of the bots thank the bus driver while on the bus.
     // Nothing in the client image reads the three values or calls AFortAthenaAIBotController::ThankBusDriver, which
-    // isn't stripped; Core's name (21.40 names none) for what Epic's boarding of the bots most likely did.
+    // isn't stripped; 21.40's reader is the bot's own AFortAthenaAIBotController::EnterAircraft (0x1533B4E10).
     DefineUStructProperty(FScalableFloat, ThankBusDriverProbability)
     DefineUStructProperty(FScalableFloat, ThankBusDriverMinTime)
     DefineUStructProperty(FScalableFloat, ThankBusDriverMaxTime)
-    bool ScheduleThankBusDriver(AActor* Bot);
+    static bool HasThankBusDriverRows()
+    {
+        return Member_ThankBusDriverProbability.IsAvailable() && Member_ThankBusDriverMinTime.IsAvailable() && Member_ThankBusDriverMaxTime.IsAvailable();
+    }
 
     // AFortAthenaMutator_Bots::EndPlay (CL-9562734 0x13E8EA0) empties the game mode's server bot manager's drop caches
     // (0x13BB9A0: CachedValidPOIVolumeLocations, CachedBuildingFoundations), whichever bots mutator ends; the manager

@@ -85,11 +85,15 @@ public:
     // the split have none.
     DefineUProperty(TArray<UObject*>, ChildCheatManagers)
     static bool HasChildCheatManagers() { return Member_ChildCheatManagers.IsAvailable(); }
-    // One of each UChildCheatManager class, within this cheat manager. Epic most likely creates them in
-    // UFortCheatManager::InitCheatManager, which the shipping build compiled that out of: no code in 12.21 references
-    // any child class (UFortCheatManagerSTW's StaticClass has only its registration's xrefs), so ChildCheatManagers stayed
-    // empty and Save the World's cheats (givebluglo, #1091) were "Command not recognized". Core runs it before a cheat
-    // command reaches the console (AFortPlayerController::RunServerCheat). Does nothing once they exist.
+    // One of each UChildCheatManager class, within this cheat manager. Epic creates them in
+    // UFortCheatManager::InitCheatManager: 21.40's (0x14AAB2190; there they are UCheatManagerExtensions given to
+    // AddCheatManagerExtension) runs Super, the -BuildFree toggle and OnInitializedDelegate, then makes
+    // UFortCheatManagerSTW (unless UFortGlobals::IsBROnly), ...Athena, ...Missions, ...Curie (if Curie is on),
+    // ..._Affiliation and ..._Quests. The shipping build compiled that out: no code in 12.21 references any child class
+    // (UFortCheatManagerSTW's StaticClass has only its registration's xrefs), so ChildCheatManagers stayed empty and Save
+    // the World's cheats (givebluglo, #1091) were "Command not recognized". Core has no finder for InitCheatManager's
+    // slot, so it runs this before a cheat command reaches the console (AFortPlayerController::RunServerCheat), the only
+    // reader of the children. Does nothing once they exist.
     void CreateChildCheatManagers();
 
     AFortPlayerController* GetPlayerController() const;

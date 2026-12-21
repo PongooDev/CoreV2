@@ -63,6 +63,21 @@ private:
     FVivoxVoiceChatToken Signer;
 };
 
+// 13.00 on: the same tokens for IVoiceChatTokenFeatureWithClientIP, whose slot 2 takes the client's address too. Vivox's
+// tokens carry no address, so it goes unused.
+class FVivoxVoiceChatClientIPToken final : public IVoiceChatTokenFeatureWithClientIP
+{
+public:
+    FVivoxVoiceChatClientIPToken(const FString& InIssuer, const FString& InDomain, const FString& InKey, int32_t InTokenLifetimeSeconds);
+
+    virtual FString GenerateClientLoginToken(const FString& PlayerName) override;
+    virtual void GenerateClientJoinToken(const FString& PlayerName, const FString& ClientIP, const FString& ChannelName, EVoiceChatChannelType ChannelType, FOnVoiceChatTokenComplete OnComplete) override;
+    virtual FString GenerateClientJoinToken(const FString& PlayerName, const FString& ChannelName, EVoiceChatChannelType ChannelType, const TOptional<FVoiceChatChannel3dProperties>& Channel3dProperties) override;
+
+private:
+    FVivoxVoiceChatChannelToken Channel;
+};
+
 // The module: at server start, where the build's game mode asks for the feature and its clients can reach Core's Vivox
 // emulator, it asks the backend for its Vivox signing (with the DedicatedServer client) and registers the feature with
 // the engine (IModularFeatures::RegisterModularFeature) when the backend's Vivox switch is on.

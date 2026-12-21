@@ -97,8 +97,8 @@ static bool HmacSha256(const FString& Key, const FString& Text, uint8_t (&OutDig
 // with its process, so it stays registered (and allocated) until then.
 static IModularFeature* RegisteredFeature = nullptr;
 
-// FeatureType is FVivoxVoiceChatToken (5.10 to 8.00's FVivox) or FVivoxVoiceChatChannelToken (8.20 to 8.40's UE 4.23
-// VivoxVoiceChat), whichever interface the build's game mode calls.
+// FeatureType is FVivoxVoiceChatToken (5.10 to 8.00's FVivox), FVivoxVoiceChatChannelToken (8.20 to 12.61, UE 4.23's
+// VivoxVoiceChat's interface) or FVivoxVoiceChatClientIPToken (13.00 on), whichever interface the build's game mode calls.
 template <typename FeatureType>
 static void RegisterFeature(const FString& Issuer, const FString& Domain, const FString& Key, int32_t TokenLifetimeSeconds)
 {
@@ -132,7 +132,7 @@ static void RegisterFeature(const FString& Issuer, const FString& Domain, const 
         return;
     }
     UE_LOG(LogOnlineVoice, Log, TEXT("VoiceChatToken: registered Core's Vivox token feature for %s (issuer %s, domain %s, tokens live %d s); the engine lists %d implementation(s), Core's first"),
-        (std::is_same_v<FeatureType, FVivoxVoiceChatChannelToken> ? TEXT("UE 4.23's VivoxVoiceChat") : TEXT("FVivox")), *Issuer, *Domain, TokenLifetimeSeconds, Count);
+        (std::is_same_v<FeatureType, FVivoxVoiceChatClientIPToken> ? TEXT("13.00's join with the client's address") : std::is_same_v<FeatureType, FVivoxVoiceChatChannelToken> ? TEXT("UE 4.23's VivoxVoiceChat") : TEXT("FVivox")), *Issuer, *Domain, TokenLifetimeSeconds, Count);
 }
 
 FVivoxVoiceChatToken::FVivoxVoiceChatToken(const FString& InIssuer, const FString& InDomain, const FString& InKey, int32_t InTokenLifetimeSeconds)
@@ -231,6 +231,26 @@ void FVivoxVoiceChatChannelToken::GenerateClientJoinToken(const FString& PlayerN
     OnComplete.ExecuteIfBound(Token, Token.IsEmpty() ? FString(TEXT("Token signing failed")) : FString());
 }
 
+FVivoxVoiceChatClientIPToken::FVivoxVoiceChatClientIPToken(const FString& InIssuer, const FString& InDomain, const FString& InKey, int32_t InTokenLifetimeSeconds)
+    : Channel(InIssuer, InDomain, InKey, InTokenLifetimeSeconds)
+{
+}
+
+FString FVivoxVoiceChatClientIPToken::GenerateClientLoginToken(const FString& PlayerName)
+{
+    return Channel.GenerateClientLoginToken(PlayerName);
+}
+
+void FVivoxVoiceChatClientIPToken::GenerateClientJoinToken(const FString& PlayerName, const FString& /*ClientIP*/, const FString& ChannelName, EVoiceChatChannelType ChannelType, FOnVoiceChatTokenComplete OnComplete)
+{
+    Channel.GenerateClientJoinToken(PlayerName, ChannelName, ChannelType, MoveTemp(OnComplete));
+}
+
+FString FVivoxVoiceChatClientIPToken::GenerateClientJoinToken(const FString& PlayerName, const FString& ChannelName, EVoiceChatChannelType ChannelType, const TOptional<FVoiceChatChannel3dProperties>& Channel3dProperties)
+{
+    return Channel.GenerateClientJoinToken(PlayerName, ChannelName, ChannelType, Channel3dProperties);
+}
+
 void FVivoxVoiceChatTokenModule::StartupModule()
 {
 #if WITH_SERVER_CODE
@@ -279,7 +299,11 @@ void FVivoxVoiceChatTokenModule::StartupModule()
         }
         GameThread::Enqueue([bVivoxVoiceChat, Issuer, Domain, Key, TokenLifetimeSeconds]()
         {
-            if (bVivoxVoiceChat)
+            if (bVivoxVoiceChat && Natives::bVoiceChatTokenJoinTakesClientIP)
+            {
+                RegisterFeature<FVivoxVoiceChatClientIPToken>(Issuer, Domain, Key, TokenLifetimeSeconds);
+            }
+            else if (bVivoxVoiceChat)
             {
                 RegisterFeature<FVivoxVoiceChatChannelToken>(Issuer, Domain, Key, TokenLifetimeSeconds);
             }

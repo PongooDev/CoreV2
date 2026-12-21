@@ -97,3 +97,23 @@ public:
     virtual void GenerateClientJoinToken(const FString& PlayerName, const FString& ChannelName, EVoiceChatChannelType ChannelType, FOnVoiceChatTokenComplete OnComplete) = 0;
     virtual FString GenerateClientJoinToken(const FString& PlayerName, const FString& ChannelName, EVoiceChatChannelType ChannelType, const TOptional<FVoiceChatChannel3dProperties>& Channel3dProperties) = 0;
 };
+
+// 13.00 on, as 21.40's IVoiceChatTokenFeature has it: slot 2's join also takes the client's address. The join's answer
+// (13.00 0x22FB360; 21.40 FFortGameModeVoiceChatHelper::SendVoiceChatToken 0x149E3F910) calls it as (account id,
+// ClientIP = PC->GetNetConnection()->LowLevelGetRemoteAddress(false), "s-" + channel, NonPositional, OnComplete), the
+// delegate handed over by value as on 12.x. The class name is Core's (Core's IVoiceChatTokenFeature is 1.7.2 to 7.10's
+// form). Only slot 2 is called (the feature's only lookup), so slots 0 and 1 keep 12.x's forms.
+// Finder::ResolveModularFeaturesLive tells the two calls apart (Natives::bVoiceChatTokenJoinTakesClientIP).
+class IVoiceChatTokenFeatureWithClientIP : public IModularFeature
+{
+public:
+    static FName GetModularFeatureName()
+    {
+        return IVoiceChatTokenFeatureWithChannelType::GetModularFeatureName();
+    }
+
+    virtual FString GenerateClientLoginToken(const FString& PlayerName) = 0;
+    // Declared before the 3D overload, so MSVC puts it at slot 2 (see above).
+    virtual void GenerateClientJoinToken(const FString& PlayerName, const FString& ClientIP, const FString& ChannelName, EVoiceChatChannelType ChannelType, FOnVoiceChatTokenComplete OnComplete) = 0;
+    virtual FString GenerateClientJoinToken(const FString& PlayerName, const FString& ChannelName, EVoiceChatChannelType ChannelType, const TOptional<FVoiceChatChannel3dProperties>& Channel3dProperties) = 0;
+};

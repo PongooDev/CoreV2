@@ -194,6 +194,9 @@ namespace Natives
     // 10.00+: the game mode asks for the feature as "VivoxVoiceChatToken" (or "GVoiceVoiceChatToken", by [VoiceChatManager]
     // VoiceChatImplementation; 11.01 CL-9728272 0x16EAB90). The interface is 8.20's. Finder::ResolveModularFeaturesLive.
     inline bool bVivoxVoiceChatTokenFeature = false;
+    // 13.00 on: the join's slot 2 takes the client's address after the account id (IVoiceChatTokenFeatureWithClientIP).
+    // Finder::ResolveModularFeaturesLive, from the call's six arguments.
+    inline bool bVoiceChatTokenJoinTakesClientIP = false;
     // FThreadHeartBeat::GetNoInit, SuspendHeartBeat and ResumeHeartBeat (Finder::ResolveThreadHeartBeat). 9.10 CL-6573057
     // 0x1D7DF90, 0x1D8B200, 0x1D88E00; 9.01 0x1CE1F90, 0x1CEEFD0, 0x1CECBC0; 3.3 0x11FBA90, 0x120B100, 0x1207340.
     inline FThreadHeartBeat* (*FThreadHeartBeat_GetNoInit)() = nullptr;

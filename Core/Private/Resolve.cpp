@@ -30777,6 +30777,38 @@ bool Finder::ResolveModularFeaturesLive()
             continue;
         }
         ++Functions;
+        // 13.00 on (21.40 FFortGameModeVoiceChatHelper::SendVoiceChatToken, 0x149E3F910) the join's slot 2 also takes the
+        // client's address, GetNetConnection()->LowLevelGetRemoteAddress(false), before the channel: six arguments, the
+        // delegate's address the sixth, stored at [rsp+28h] right before "call [reg+10h]" (13.00 0x22FB647:
+        // mov [rsp+28h], rax; ...; mov [rsp+20h], edi; call [rbx+10h]). 12.10 to 12.61 pass five (12.61 0x1E9D41A:
+        // mov [rsp+20h], rax; call [rbx+10h]); the registry's own [reg+10h] call stores nothing on the stack.
+        if (Natives::bVivoxVoiceChatTokenFeature && !Natives::bVoiceChatTokenJoinTakesClientIP)
+        {
+            std::vector<std::pair<uintptr_t, uintptr_t>> Pieces = Finder::FunctionChunks(Function);
+            if (Pieces.empty())
+            {
+                Pieces.emplace_back(Function, Finder::FunctionEnd(Function));
+            }
+            for (const auto& [Begin, End] : Pieces)
+            {
+                for (uintptr_t Call = Begin + 24; Begin && End && Call + 3 <= End; ++Call)
+                {
+                    if (Byte(Call) != 0xFF || (Byte(Call + 1) & 0xF8) != 0x50 || (Byte(Call + 1) & 0x07) == 0x04 || Byte(Call + 2) != 0x10)
+                    {
+                        continue;
+                    }
+                    for (uintptr_t Store = Call - 24; Store + 5 <= Call; ++Store)
+                    {
+                        // mov [rsp+28h], r64 (REX.W 89 /r, mod 01 rm 100, SIB 24, disp8 28)
+                        if ((Byte(Store) & 0xFB) == 0x48 && Byte(Store + 1) == 0x89 && (Byte(Store + 2) & 0xC7) == 0x44 && Byte(Store + 3) == 0x24 && Byte(Store + 4) == 0x28)
+                        {
+                            Natives::bVoiceChatTokenJoinTakesClientIP = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
         for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Function))
         {
             const uintptr_t Next = Finder::TraceFind(Site + 5, 6, IsCall);
@@ -30822,6 +30854,10 @@ bool Finder::ResolveModularFeaturesLive()
     Natives::IModularFeatures_Get = reinterpret_cast<decltype(Natives::IModularFeatures_Get)>(Get);
     Log::Info(L"Finder: IModularFeatures::Get at 0x{:X} (from {} \"VoiceChatToken\" lookups), RegisterModularFeature 0x{:X}", Get - Finder::ImageBase(), Functions,
         reinterpret_cast<uintptr_t>(VTable[3]) - Finder::ImageBase());
+    if (Natives::bVoiceChatTokenJoinTakesClientIP)
+    {
+        Log::Info(L"Finder: the voice join passes the feature's slot 2 the client's address before the channel (13.00 on)");
+    }
     return true;
 }
 

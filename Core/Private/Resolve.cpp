@@ -25216,9 +25216,19 @@ bool Finder::ResolveMatchStatsLive()
     // between its read of the period's value and the rounding: movsd xmm1, [rax+rsi*8]; mov rsi, [rsp+40h]; cvtpd2ps;
     // addss; subss; cvtss2si eax; sar eax, 1; neg eax. The other copies of that rounding read a fixed period ([rax+18h])
     // or switch on it; GetStatValue is the one function whose read is indexed by the period (SIB scale 8), as on 12.00
-    // and 12.61, where it is the function the setter's lookup finds.
-    if (!Natives::UStatManager_GetStatValue)
+    // and 12.61, where it is the function the setter's lookup finds. The search only runs where the setter exists and
+    // only looks within 0x2000 bytes of its lookup (13.00: FindStat and GetStatValue are 0xB0 apart, both in
+    // UStatManager's code), so a build without this StatManager (Season 1) or one the forms above miss for another
+    // reason can't pick up an unrelated function with the same rounding elsewhere in .text.
+    const uintptr_t ModifyStat = Natives::UStatManager_GetStatValue ? 0 : FunctionOf(L"Attempt to modify stat '%s' failed as it cannot be found!");
+    const uintptr_t ModifyStatEnd = ModifyStat ? Finder::FunctionEnd(ModifyStat) : 0;
+    const std::vector<std::pair<uintptr_t, uintptr_t>> ModifyCalls = ModifyStatEnd ? Finder::DirectCalls(ModifyStat, ModifyStatEnd) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    const uintptr_t FindStat = ModifyCalls.empty() || Finder::IsStubFunction(ModifyCalls.front().second) ? 0 : ModifyCalls.front().second;
+    if (!Natives::UStatManager_GetStatValue && FindStat)
     {
+        constexpr uintptr_t Neighbourhood = 0x2000;
+        const uintptr_t Begin = FindStat - Neighbourhood > Finder::TextBegin() ? FindStat - Neighbourhood : Finder::TextBegin();
+        const uintptr_t End = FindStat + Neighbourhood < Finder::TextEnd() ? FindStat + Neighbourhood : Finder::TextEnd();
         const std::initializer_list<int32_t> Rounding = { 0x66, 0x0F, 0x5A, -1, 0xF3, 0x0F, 0x58, -1, 0xF3, 0x0F, 0x5C, -1, 0xF3, 0x0F, 0x2D, -1, 0xD1, 0xF8, 0xF7, 0xD8 };
         const auto ReadsIndexedPeriod = [](uintptr_t Site)
         {
@@ -25240,10 +25250,10 @@ bool Finder::ResolveMatchStatsLive()
         };
         uintptr_t GetStatValue = 0;
         bool bAmbiguous = false;
-        for (uintptr_t Site = FindInstruction(Finder::TextBegin(), Finder::TextEnd(), Rounding); Site; Site = FindInstruction(Site + 1, Finder::TextEnd(), Rounding))
+        for (uintptr_t Site = FindInstruction(Begin, End, Rounding); Site; Site = FindInstruction(Site + 1, End, Rounding))
         {
             const uintptr_t Function = ReadsIndexedPeriod(Site) ? Finder::FunctionStart(Site) : 0;
-            if (Function)
+            if (Function && Function != ModifyStat)
             {
                 bAmbiguous = bAmbiguous || (GetStatValue && GetStatValue != Function);
                 GetStatValue = Function;

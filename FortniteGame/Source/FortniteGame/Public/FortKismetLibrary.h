@@ -45,6 +45,7 @@ class UFortKismetLibrary : public UObject
     DefineUFunction(K2_RemoveItemsFromPlayerByIntStateValue)
     DefineUFunction(K2_SpawnPickupInWorld)
     DefineUFunction(K2_SpawnPickupInWorldWithClass)
+    DefineUFunction(SpawnItemVariantPickupInWorld)
     DefineUFunction(GetSafeZoneLocation)
     DefineUFunction(PickLootDrops)
     DefineUFunction(PickLootDropsWithNamedWeights)
@@ -115,6 +116,11 @@ public:
     // Creative Item Spawner (Minigame_Spawner_Component's Spawn) spawns its items through it as FortPickupCreative.
     static AFortPickup* K2_SpawnPickupInWorldWithClass(UObject* WorldContextObject, UFortWorldItemDefinition* ItemDefinition, UClass* PickupClass, int32_t NumberToSpawn, const FVector& Position, const FVector& Direction, int32_t OverrideMaxStackCount, bool bToss = true, bool bRandomRotation = false, bool bBlockedFromAutoPickup = false, int32_t PickupInstigatorHandle = -1,
         int32_t SourceType = -1, uint8_t Source = 0, AFortPlayerController* OptionalOwnerPC = nullptr, bool bPickupOnlyRelevantToOwner = false);
+    // New on 13.00 (CL-13649278), with K2_SpawnPickupInWorld's fourteen parameters (ItemDefinition named
+    // WorldItemDefinition); 21.40 takes them as one FSpawnItemVariantParams. 13.00's fishing spots
+    // (BGA_Athena_FlopperSpawn_Parent) spawn their catch with it. Its exec ends in the shared return-0 stub.
+    static AFortPickup* SpawnItemVariantPickupInWorld(UObject* WorldContextObject, UFortWorldItemDefinition* WorldItemDefinition, int32_t NumberToSpawn, const FVector& Position, const FVector& Direction, int32_t OverrideMaxStackCount, bool bToss,
+        bool bRandomRotation, bool bBlockedFromAutoPickup, int32_t PickupInstigatorHandle, uint8_t SourceType, uint8_t Source, AFortPlayerController* OptionalOwnerPC, bool bPickupOnlyRelevantToOwner);
     // From 11.00 (Chapter 2): the ammo pickup that comes with a looted weapon, tossed from Location. The build's own
     // (11.00 CL-9603448 exec 0x1FEE480, body 0x173B870 -> 0x17D91B0): the weapon's AmmoData when it is a
     // UFortAmmoItemDefinition, as many as UGameDataBR's FortWeaponPickupSpawnAmmoData gives for the ammo's tag, the
@@ -183,6 +189,7 @@ public:
     DECLARE_FUNCTION(execK2_RemoveItemFromAllPlayers);
     DECLARE_FUNCTION(execK2_SpawnPickupInWorld);
     DECLARE_FUNCTION(execK2_SpawnPickupInWorldWithClass);
+    DECLARE_FUNCTION(execSpawnItemVariantPickupInWorld);
     DECLARE_FUNCTION(execK2_GiveBuildingResource);
     DECLARE_FUNCTION(execDropInstancedLoot);
     DECLARE_FUNCTION(execDropInstancedLootAtLocation);

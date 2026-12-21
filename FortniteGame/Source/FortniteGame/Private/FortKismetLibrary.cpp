@@ -675,6 +675,16 @@ AFortPickup* UFortKismetLibrary::K2_SpawnPickupInWorldWithClass(UObject* WorldCo
 #endif
 }
 
+AFortPickup* UFortKismetLibrary::SpawnItemVariantPickupInWorld(UObject* WorldContextObject, UFortWorldItemDefinition* WorldItemDefinition, int32_t NumberToSpawn, const FVector& Position, const FVector& Direction, int32_t OverrideMaxStackCount,
+    bool bToss, bool bRandomRotation, bool bBlockedFromAutoPickup, int32_t PickupInstigatorHandle, uint8_t SourceType, uint8_t Source, AFortPlayerController* OptionalOwnerPC, bool bPickupOnlyRelevantToOwner)
+{
+    // Best guess: no build on hand has the body (13.00's native and 21.40's, 0x149f007a0, are client stubs). 13.00's
+    // parameters carry no variant of their own, so it spawns as K2_SpawnPickupInWorld does with the same values. The
+    // fishing spot attaches the pickup to its hook itself (K2_AttachToComponent) after this returns.
+    return K2_SpawnPickupInWorld(WorldContextObject, WorldItemDefinition, NumberToSpawn, Position, Direction, OverrideMaxStackCount, bToss, bRandomRotation, bBlockedFromAutoPickup, PickupInstigatorHandle,
+        static_cast<int32_t>(SourceType), Source, OptionalOwnerPC, bPickupOnlyRelevantToOwner);
+}
+
 bool UFortKismetLibrary::PickLootTierKeyAndLootTierFromTierGroup(FName& OutLootTierKey, int32_t& OutLootTier, FName TierGroupName, int32_t WorldLevel, int32_t ForcedLootTier, const FGameplayTagContainer& ContextTags)
 {
     TArray<FFortLootTierRow> Rows;
@@ -1248,6 +1258,30 @@ DEFINE_FUNCTION(UFortKismetLibrary::execK2_SpawnPickupInWorldWithClass)
     P_NATIVE_END;
 }
 
+DEFINE_FUNCTION(UFortKismetLibrary::execSpawnItemVariantPickupInWorld)
+{
+    // 13.00's exec (0xffff8008cb414f00, RVA 0x2DD4F00) steps these fourteen and calls the return-0 stub at +0x3B2.
+    P_GET_OBJECT(UObject, Z_Param_WorldContextObject);
+    P_GET_OBJECT(UFortWorldItemDefinition, Z_Param_WorldItemDefinition);
+    P_GET_PROPERTY(UIntProperty, Z_Param_NumberToSpawn);
+    P_GET_STRUCT(FVector, Z_Param_Position);
+    P_GET_STRUCT(FVector, Z_Param_Direction);
+    P_GET_PROPERTY(UIntProperty, Z_Param_OverrideMaxStackCount);
+    P_GET_UBOOL(Z_Param_bToss);
+    P_GET_UBOOL(Z_Param_bRandomRotation);
+    P_GET_UBOOL(Z_Param_bBlockedFromAutoPickup);
+    P_GET_PROPERTY(UIntProperty, Z_Param_PickupInstigatorHandle);
+    P_GET_PROPERTY(UByteProperty, Z_Param_SourceType);
+    P_GET_PROPERTY(UByteProperty, Z_Param_Source);
+    P_GET_OBJECT(AFortPlayerController, Z_Param_OptionalOwnerPC);
+    P_GET_UBOOL(Z_Param_bPickupOnlyRelevantToOwner);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    *static_cast<AFortPickup**>(RESULT_PARAM) = SpawnItemVariantPickupInWorld(Z_Param_WorldContextObject, Z_Param_WorldItemDefinition, Z_Param_NumberToSpawn, Z_Param_Position, Z_Param_Direction, Z_Param_OverrideMaxStackCount, Z_Param_bToss,
+        Z_Param_bRandomRotation, Z_Param_bBlockedFromAutoPickup, Z_Param_PickupInstigatorHandle, Z_Param_SourceType, Z_Param_Source, Z_Param_OptionalOwnerPC, Z_Param_bPickupOnlyRelevantToOwner);
+    P_NATIVE_END;
+}
+
 DEFINE_FUNCTION(UFortKismetLibrary::execK2_GiveBuildingResource)
 {
     // 6.21's exec (0x1553060): the controller, the EFortResourceType byte and the amount.
@@ -1587,6 +1621,28 @@ void UFortKismetLibrary::HookSpawnPickupNatives()
         else
         {
             UE_LOG(LogFort, Log, TEXT("Finder: UFortKismetLibrary::K2_SpawnPickupInWorldWithClass is native in this build"));
+        }
+    }
+
+    // 13.00 on, where the exec calls a stub and the UFunction has the fourteen flat parameters (21.40's one struct
+    // parameter would need its own exec).
+    if (UFunction* SpawnItemVariant = FindStaticFunction_SpawnItemVariantPickupInWorld())
+    {
+        uint8_t* NativeCall = Finder::ImplementationCall(SpawnItemVariant);
+        const bool bFlatParameters = SpawnItemVariant->FindPropertyByName(FName(L"WorldItemDefinition", FNAME_Find)) != nullptr
+            && SpawnItemVariant->FindPropertyByName(FName(L"bPickupOnlyRelevantToOwner", FNAME_Find)) != nullptr;
+        if (!bFlatParameters)
+        {
+            UE_LOG(LogFort, Warning, TEXT("Finder: UFortKismetLibrary::SpawnItemVariantPickupInWorld has parameters Core doesn't step, left as the build has it"));
+        }
+        else if (NativeCall && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
+        {
+            SpawnItemVariant->SetNativeFunc(&execSpawnItemVariantPickupInWorld);
+            UE_LOG(LogFort, Log, TEXT("Hook UFortKismetLibrary::SpawnItemVariantPickupInWorld: native"));
+        }
+        else
+        {
+            UE_LOG(LogFort, Log, TEXT("Finder: UFortKismetLibrary::SpawnItemVariantPickupInWorld is native in this build"));
         }
     }
 #endif

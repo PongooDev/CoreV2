@@ -18071,7 +18071,14 @@ bool Finder::ResolveDBNOReviveLive(ptrdiff_t IsDBNOOffset, ptrdiff_t QuickBarsOf
     // CancelAbilities: StopNativeAction's first virtual call is ApplyAbilityBlockAndCancelTags (slot 0xAD), and
     // UAbilitySystemComponent's (1.8 0x3E21000) ends with CancelAbilities(&CancelTags, nullptr, RequestingAbility).
     const uintptr_t StopEnd = AbilitySystemStop ? Finder::FunctionEnd(AbilitySystemStop) : 0;
-    const uintptr_t BlockAndCancel = StopEnd ? VTableEntry(AbilitySystemVTable, VirtualSlot(FindVirtualCall(AbilitySystemStop, StopEnd))) : 0;
+    // 13.00 (CL-13649278 0x19DA800) has a call's rel32 that reads as jmp [rdi+disp32] first (E8 0D FF A7 02 at
+    // 0x19DAA3E): a hit with no slot is passed over, so the real call [rax+660h] (0x19DAA6A) is taken.
+    uintptr_t BlockAndCancelCall = StopEnd ? FindVirtualCall(AbilitySystemStop, StopEnd) : 0;
+    while (BlockAndCancelCall && VirtualSlot(BlockAndCancelCall) < 0)
+    {
+        BlockAndCancelCall = FindVirtualCall(BlockAndCancelCall + 1, StopEnd);
+    }
+    const uintptr_t BlockAndCancel = BlockAndCancelCall ? VTableEntry(AbilitySystemVTable, VirtualSlot(BlockAndCancelCall)) : 0;
     const uintptr_t BlockAndCancelEnd = BlockAndCancel ? Finder::FunctionEnd(BlockAndCancel) : 0;
     const std::vector<std::pair<uintptr_t, uintptr_t>> BlockAndCancelCalls = BlockAndCancelEnd ? Finder::DirectCalls(BlockAndCancel, BlockAndCancelEnd) : std::vector<std::pair<uintptr_t, uintptr_t>>();
     uintptr_t CancelAbilities = BlockAndCancelCalls.empty() ? 0 : BlockAndCancelCalls.back().second;
@@ -18085,6 +18092,68 @@ bool Finder::ResolveDBNOReviveLive(ptrdiff_t IsDBNOOffset, ptrdiff_t QuickBarsOf
             CancelAbilities = Target;
             break;
         }
+    }
+    // 13.00 (UE 4.26, CL-13649278) inlines CancelAbilities into ApplyAbilityBlockAndCancelTags (0x9790A0), whose last call
+    // is then UAbilitySystemComponent::DecrementAbilityListLock (0x986310: sub dword ptr [rcx+560h], 1 right after its
+    // frame). The real CancelAbilities (0x980F70) counts the same AbilityScopeLockCount up near its top (inc dword ptr
+    // [rcx+560h]), cancels through the CancelAbilitySpec slot the inlined copy calls (call [rax+7B8h], after its own
+    // inc dword ptr [r15+560h]) and keeps Ignore (mov r13, r9), which CancelAbility (0x981140) and CancelAbilityHandle
+    // (0x9811C0) don't: the only such function in .text is taken.
+    const uintptr_t LockDecrement = CancelAbilities ? FindInstruction(CancelAbilities, CancelAbilities + 0x40, { 0x83, 0xA9, -1, -1, -1, -1, 0x01 }) : 0;
+    if (LockDecrement)
+    {
+        const int32_t LockOffset = *reinterpret_cast<const int32_t*>(LockDecrement + 2);
+        int32_t SpecDisplacement = 0;
+        for (uintptr_t Site = BlockAndCancel; Site + 6 <= BlockAndCancelEnd && !SpecDisplacement; ++Site)
+        {
+            // inc dword ptr [r64+LockOffset]: FF /0, mod 10, no SIB (a REX before it is skipped over).
+            if (Byte(Site) == 0xFF && (Byte(Site + 1) & 0xF8) == 0x80 && (Byte(Site + 1) & 0x07) != 0x04 && *reinterpret_cast<const int32_t*>(Site + 2) == LockOffset)
+            {
+                const uintptr_t Spec = FindVirtualCall(Site + 6, BlockAndCancelEnd);
+                SpecDisplacement = VirtualSlot(Spec) >= 0 ? *reinterpret_cast<const int32_t*>(Spec + 2) : 0;
+            }
+        }
+        const auto CallsSpec = [SpecDisplacement](uintptr_t Begin, uintptr_t End)
+        {
+            for (uintptr_t Call = FindVirtualCall(Begin, End); Call; Call = FindVirtualCall(Call + 1, End))
+            {
+                if (*reinterpret_cast<const int32_t*>(Call + 2) == SpecDisplacement)
+                {
+                    return true;
+                }
+            }
+            return false;
+        };
+        const auto KeepsFourthArgument = [](uintptr_t Function)
+        {
+            for (uintptr_t Move = Function; Move + 3 <= Function + 0x40; ++Move)
+            {
+                // mov r64, r9: REX.W+B 8B /r with rm 1, or REX.W+R 89 /r with reg 1.
+                if (((Byte(Move) & 0xFB) == 0x49 && Byte(Move + 1) == 0x8B && (Byte(Move + 2) & 0xC7) == 0xC1)
+                    || ((Byte(Move) & 0xFE) == 0x4C && Byte(Move + 1) == 0x89 && (Byte(Move + 2) & 0xF8) == 0xC8))
+                {
+                    return true;
+                }
+            }
+            return false;
+        };
+        const int32_t L0 = LockOffset & 0xFF, L1 = (LockOffset >> 8) & 0xFF, L2 = (LockOffset >> 16) & 0xFF, L3 = (LockOffset >> 24) & 0xFF;
+        uintptr_t Standalone = 0;
+        int32_t StandaloneCount = 0;
+        for (uintptr_t Site = SpecDisplacement ? FindInstruction(Finder::TextBegin(), Finder::TextEnd(), { 0xFF, 0x81, L0, L1, L2, L3 }) : 0; Site;
+            Site = FindInstruction(Site + 1, Finder::TextEnd(), { 0xFF, 0x81, L0, L1, L2, L3 }))
+        {
+            const uintptr_t Function = Finder::FunctionStart(Site);
+            const uintptr_t End = Function && Site < Function + 0x20 ? Finder::FunctionEnd(Function) : 0;
+            if (End && CallsSpec(Function, End) && KeepsFourthArgument(Function) && Function != Standalone)
+            {
+                Standalone = Function;
+                ++StandaloneCount;
+            }
+        }
+        Log::Info(L"Finder: ApplyAbilityBlockAndCancelTags (0x{:X}) inlines CancelAbilities and ends in DecrementAbilityListLock (0x{:X}); {} standalone CancelAbilities found",
+            BlockAndCancel - Finder::ImageBase(), CancelAbilities - Finder::ImageBase(), StandaloneCount);
+        CancelAbilities = StandaloneCount == 1 ? Standalone : 0;
     }
 
     // UpdateDBNOInteractCollision (1.8 0x80CC80): the only reader of "DBNOInteractCollision", the box teammates revive

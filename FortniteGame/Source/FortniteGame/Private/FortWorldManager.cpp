@@ -17,7 +17,6 @@
 #include "FortTheaterInfo.h"
 #include "FortZoneTheme.h"
 #include "Finder.h"
-#include "FortPlayerStartupController.h"
 #include "FortWorldRecord.h"
 #include "Kismet/GameplayStatics.h"
 #include "Log.h"
@@ -30,17 +29,14 @@
 #include "Items/FortQuickBars.h"
 #include "Missions/FortMission.h"
 #include "Missions/FortMissionLibrary.h"
-#include "Missions/FortNewPlayerHasBegunPlayParams.h"
 #include "Missions/FortSharedMissionLists.h"
 #include "Natives.h"
 #include "Online/FortGameSession.h"
 #include "Online/FortLobbyBeaconHost.h"
 #include "Online/FortMcpProfileWorld.h"
 #include "Player/FortPlayerController.h"
-#include "Player/FortPlayerControllerZone.h"
 #include "Player/FortPlayerState.h"
 #include "Quests/FortQuestManager.h"
-#include "STW/FortGameModeEndless.h"
 #include "Containers/Map.h"
 #include "Containers/UnrealString.h"
 #include "Templates/Casts.h"
@@ -97,8 +93,9 @@ static bool MatchesQuery(const FGameplayTagContainer& Tags, const FGameplayTagQu
     return Query.IsEmpty() || UBlueprintGameplayTagLibrary::DoesContainerMatchTagQuery(Tags, Query);
 }
 
-// The AFortPlayerController virtual that sends the NewPlayer mission event once client and server have finished loading
-// (called from SetHasClientFinishedLoading); the other function with its error string only checks the player state and logs.
+// AFortPlayerController::OnHasFinishedLoading (21.40 0x14AB75520), the virtual that sends the NewPlayer mission event
+// once client and server have finished loading (from ServerSetClientHasFinishedLoading_Implementation); the other
+// function with its error string only checks the player state and logs.
 static uintptr_t FindNewPlayerEventSender()
 {
     uintptr_t Sender = 0;
@@ -1237,8 +1234,15 @@ void AFortWorldManager::Hook()
     //   SetWorldRecordLoaded sender is stripped and wasn't found.
     // - ServerTickLoadingOrCreatingWorld (+0x1F86DC0): the mission-record block Epic has inline under
     //   !bHasCreatedMissions is compiled out, leaving only the flag set; Core's pre-call puts that block back.
-    // - The NewPlayer event sender (+0x2389B50): the stripped NewPlayerHasBegunPlay / OnPlayerLoadedIn senders run
-    //   from the moment the game sends NewPlayer; their own call sites weren't found.
+    // - AFortPlayerController::OnHasFinishedLoading, the NewPlayer event sender (+0x2389B50; Area FT): 21.40 sends
+    //   NewPlayerHasBegunPlay / PlayerReconnected and counts the player in only from AFortGameModeZone::AddKnownPlayer
+    //   (0x149E0AEA0), stripped whole from the client builds, and its caller is compiled out even of 21.40's exe (no
+    //   code reference); the player state's SetHasFinishedLoading only sets a bit, with no delegate to bind. So Core's
+    //   AddKnownPlayer runs from here, the moment client and server have both loaded. The quest-driven missions'
+    //   loader (Core's LoadQuestDrivenMissionsForPlayer) has no symbol in 21.40 under the world manager, mission
+    //   manager, game mode, controller or quest manager; the only player-quest mission check left
+    //   (UFortSharedMissionLists::DoesMissionMatchPlayerCriteria) is the frontend's (AFortTheaterMapViewer
+    //   GetMissionQuestValidity), so it runs before NewPlayer, where its missions see the player.
     Hooks::Detour(L"AFortWorldManager::OnWorldRecordQueryComplete", reinterpret_cast<void*>(Natives::AFortWorldManager_OnWorldRecordQueryComplete), &OnWorldRecordQueryCompleteHK, &OnWorldRecordQueryCompleteOG);
     Hooks::Detour(L"AFortWorldManager::ServerTickLoadingOrCreatingWorld", reinterpret_cast<void*>(Natives::AFortWorldManager_ServerTickLoadingOrCreatingWorld), &ServerTickLoadingOrCreatingWorldHK, &ServerTickLoadingOrCreatingWorldOG);
 
@@ -1379,29 +1383,16 @@ static void SendNewPlayerEventHK(AFortPlayerController* PlayerController)
     SendNewPlayerEventOG(PlayerController);
 
 #if WITH_SERVER_CODE
-    // Save the World's NewPlayerHasBegunPlay, whose sender the client builds lack (see SendNewPlayerHasBegunPlay). Its
-    // handlers: 11.20's Mission_PlayerHoldingArea (starts the dungeons' "Waiting for players" timer, whose end sends
-    // ActivatePrimary, #935), Mission_Starlight and Frostnite's Mission_Endless (starting inventory), Mission_Outpost and
-    // IronCityMission_Tiki. Battle Royale and Creative have no such mission.
+    // Save the World's AddKnownPlayer (NewPlayerHasBegunPlay, or PlayerReconnected for a player the zone already knows,
+    // and the PlayerStartupController's count), stripped whole with its caller. Battle Royale and Creative have no
+    // NewPlayerHasBegunPlay mission. The OG sends nothing for a player state that isn't a FortPlayerState.
     AGameModeBase* GameMode = World ? World->GetAuthGameMode() : nullptr;
-    if (GameMode && Cast<AFortGameModeZone>(reinterpret_cast<UObject*>(GameMode)) && !Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(GameMode)))
+    AFortGameModeZone* ZoneGameMode = GameMode ? Cast<AFortGameModeZone>(reinterpret_cast<UObject*>(GameMode)) : nullptr;
+    APlayerState* PlayerState = ZoneGameMode && !Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(GameMode)) ? static_cast<APlayerState*>(PlayerController->PlayerState) : nullptr;
+    if (PlayerState && Cast<AFortPlayerState>(reinterpret_cast<UObject*>(PlayerState)))
     {
-        UFortNewPlayerHasBegunPlayParams::SendNewPlayerHasBegunPlay(PlayerController);
-
-        // The zone's holding dome counts the player in (11.20's dungeons): once everyone is, the holding area's
-        // countdown drops to AllInCountdownTime instead of waiting out DelayAfterFirstInTime (#935).
-        AFortPlayerControllerZone* ZonePlayerController = Cast<AFortPlayerControllerZone>(reinterpret_cast<UObject*>(PlayerController));
-        AFortPlayerStartupController* StartupController = ZonePlayerController && AFortPlayerStartupController::IsRestored() ? AFortPlayerStartupController::Find(World) : nullptr;
-        if (StartupController)
-        {
-            StartupController->OnPlayerLoadedIn(ZonePlayerController);
-        }
-    }
-
-    // Frostnite (7.10's AFortGameModeEndless) starts its primary mission once a player has begun play.
-    if (AFortGameModeEndless* EndlessGameMode = World ? Cast<AFortGameModeEndless>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr)
-    {
-        EndlessGameMode->HandleNewPlayerHasBegunPlay(PlayerController);
+        const FUniqueNetIdRepl& UniqueId = PlayerState->UniqueId;
+        ZoneGameMode->AddKnownPlayer(UniqueId, PlayerController);
     }
 #endif
 }

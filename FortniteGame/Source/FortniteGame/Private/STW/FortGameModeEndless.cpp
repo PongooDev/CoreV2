@@ -36,7 +36,7 @@ void AFortGameModeEndless::HandleNewPlayerHasBegunPlay(AFortPlayerController* Pl
         return;
     }
     // The mission's own NewPlayerHasBegunPlay (its starting inventory, #516) went out just before, from
-    // AFortWorldManager::SendNewPlayerEventHK.
+    // AFortGameModeZone::AddKnownPlayer.
     PlayerBegunPlayIn = this;
     StartPrimaryMission();
 #endif

@@ -4,7 +4,7 @@
 #include "UObject/ScriptDelegates.h"
 #include "UObject/Stack.h"
 
-class AFortPlayerControllerZone;
+class AFortPlayerController;
 class UWorld;
 
 // The holding dome a Save the World zone keeps its players in until all of them are in (11.20's dungeons:
@@ -39,8 +39,10 @@ public:
     // stripped registration set).
     static AFortPlayerStartupController* Find(UWorld* World);
 
-    // A player has loaded in and begun play.
-    void OnPlayerLoadedIn(AFortPlayerControllerZone* NewPlayerPC);
+    // 21.40's (0x149FE77A0, empty in the client exe): AFortGameModeZone::AddKnownPlayer hands it the known players' count.
+    void SetNumPlayersReady(int32_t NumPlayers);
+    // A player has loaded in and begun play (AFortGameModeZone::AddKnownPlayer, after SetNumPlayersReady).
+    void OnPlayerLoadedIn(AFortPlayerController* NewPlayerPC);
     void OnAllPlayersLoadedIn();
     void DropContainmentTimeToAllInCountdownTime();
 

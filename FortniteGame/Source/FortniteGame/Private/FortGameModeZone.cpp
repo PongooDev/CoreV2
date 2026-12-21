@@ -38,7 +38,11 @@
 #include "Online/FortGameSession.h"
 #include "Online/FortLobbyBeaconHost.h"
 #include "Player/FortPlayerController.h"
+#include "Player/FortPlayerControllerZone.h"
 #include "Player/FortPlayerState.h"
+#include "FortPlayerStartupController.h"
+#include "Missions/FortNewPlayerHasBegunPlayParams.h"
+#include "Missions/FortPlayerReconnectedParams.h"
 #include "STW/FortGameModeEndless.h"
 #include "FortWorldManager.h"
 #include "GameThread.h"
@@ -831,6 +835,72 @@ APlayerController* AFortGameModeZone::Login(UPlayer* NewPlayer, ENetRole InRemot
     }
 #endif
     return NewPlayerController;
+}
+
+#if WITH_SERVER_CODE
+// 21.40's AFortGameModeZone::KnownPlayerUniqueNetIds, kept here: the builds don't reflect it (12.61 +0x668, read only by
+// the intact RemoveKnownPlayer and CheckForAllPlayersIn), so Core keeps the ids, as strings, for the game mode it filled
+// them for.
+static TWeakObjectPtr<AFortGameModeZone> KnownPlayersGameMode;
+static TArray<FString> KnownPlayerUniqueNetIds;
+#endif
+
+void AFortGameModeZone::AddKnownPlayer(const FUniqueNetIdRepl& NetId, APlayerController* NewPlayer)
+{
+#if WITH_SERVER_CODE
+    if (!NewPlayer || Role != ROLE_Authority)
+    {
+        return;
+    }
+    if (KnownPlayersGameMode.Get() != this)
+    {
+        KnownPlayersGameMode = this;
+        KnownPlayerUniqueNetIds.Empty();
+    }
+
+    // Epic's returns at once for an invalid id ("called, but with an invalid or fake player!"). Core's players have one by
+    // now; one without counts as a new player by its controller, as every player did before this was restored.
+    const FString Id = NetId.IsValid() ? NetId.ToString() : NewPlayer->GetName();
+    AFortPlayerControllerZone* NewPlayerPC = Cast<AFortPlayerControllerZone>(reinterpret_cast<UObject*>(NewPlayer));
+    if (KnownPlayerUniqueNetIds.Contains(Id))
+    {
+        UE_LOG(LogGameMode, Log, TEXT("AFortGameModeZone::AddKnownPlayer() %s (%s) is already known: PlayerReconnected"), *Id, *NewPlayer->GetName());
+        UFortPlayerReconnectedParams::SendPlayerReconnected(NewPlayerPC);
+        return;
+    }
+    KnownPlayerUniqueNetIds.Add(Id);
+    const int32_t NumKnownPlayerUniqueNetIds = KnownPlayerUniqueNetIds.Num();
+
+    // Its handlers: 11.20's Mission_PlayerHoldingArea (starts the dungeons' "Waiting for players" timer, whose end sends
+    // ActivatePrimary, #935), Mission_Starlight and Frostnite's Mission_Endless (starting inventory, #516),
+    // Mission_Outpost and IronCityMission_Tiki.
+    UFortNewPlayerHasBegunPlayParams::SendNewPlayerHasBegunPlay(NewPlayerPC);
+    // Frostnite (7.10's AFortGameModeEndless) starts its primary mission once a player has begun play (Core's).
+    if (AFortGameModeEndless* EndlessGameMode = Cast<AFortGameModeEndless>(reinterpret_cast<UObject*>(this)))
+    {
+        EndlessGameMode->HandleNewPlayerHasBegunPlay(NewPlayerPC);
+    }
+
+    // The holding dome counts the player in (11.20's dungeons): once everyone is, its countdown drops to
+    // AllInCountdownTime instead of waiting out DelayAfterFirstInTime (#935). Epic reads the controller from its
+    // PlayerStartupController weak pointer, set by the stripped registration; Core finds the placed actor.
+    UWorld* World = GetWorld();
+    AFortPlayerStartupController* StartupController = NewPlayerPC && AFortPlayerStartupController::IsRestored() ? AFortPlayerStartupController::Find(World) : nullptr;
+    if (!StartupController)
+    {
+        return;
+    }
+    // Epic skips the controller when more players are known than GetNumParticipatingPlayers (the reservations). Core's
+    // count is the logged-in connections, which drops when someone leaves, so that skip would leave a later joiner out:
+    // only its warning is kept.
+    const int32_t NumParticipatingPlayers = StartupController->GetNumPlayersExpected();
+    if (NumKnownPlayerUniqueNetIds > NumParticipatingPlayers)
+    {
+        UE_LOG(LogGameMode, Warning, TEXT("AFortGameModeZone::AddKnownPlayer() Added a known player (%s, %s) - but KnownPlayerUniqueNetIds now contains %i entries (and NumParticipatingPlayers = %i)!"), *Id, *NewPlayer->GetName(), NumKnownPlayerUniqueNetIds, NumParticipatingPlayers);
+    }
+    StartupController->SetNumPlayersReady(NumKnownPlayerUniqueNetIds);
+    StartupController->OnPlayerLoadedIn(NewPlayerPC);
+#endif
 }
 
 FFortPlayerSpawnPadPlacementData* AFortGameModeZone::GetPlayerSpawnPadPlacementData()

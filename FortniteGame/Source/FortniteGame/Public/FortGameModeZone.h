@@ -98,6 +98,11 @@ public:
     void CreateAIDirector();
     void PostInitializeComponents();
     APlayerController* Login(UPlayer* NewPlayer, ENetRole InRemoteRole, const FString& Portal, const FString& Options, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage);
+    // 21.40's AddKnownPlayer (0x149E0AEA0; NetId by value there, Core never copies an id): a player has loaded in. A
+    // player the zone doesn't know yet sends NewPlayerHasBegunPlay and is counted in by the PlayerStartupController; one
+    // it knows (a rejoin) sends PlayerReconnected. Stripped whole from the client builds (12.00, 12.61 keep only
+    // RemoveKnownPlayer and CheckForAllPlayersIn), and its caller is compiled out even of 21.40's exe.
+    void AddKnownPlayer(const FUniqueNetIdRepl& NetId, APlayerController* NewPlayer);
     void FinishWorldInitialization(AFortWorldManager* WorldManager);
     FFortPlayerSpawnPadPlacementData* GetPlayerSpawnPadPlacementData();
     void PlacePlayerSpawnPad(AFortWorldManager* WorldManager);

@@ -202,19 +202,27 @@ int32_t AFortPlayerStartupController::GetNumPlayersStillWaitingFor() const
     return FMath::Max(GetNumPlayersExpected() - GetNumPlayersCurrentlyReady(), 0);
 }
 
-void AFortPlayerStartupController::OnPlayerLoadedIn(AFortPlayerControllerZone* NewPlayerPC)
+void AFortPlayerStartupController::SetNumPlayersReady(int32_t NumPlayers)
 {
 #if WITH_SERVER_CODE
-    // Core's call site: AFortWorldManager::SendNewPlayerEventHK, the moment the game sends the player's NewPlayer and
-    // NewPlayerHasBegunPlay mission events (client and server have both finished loading). Epic's caller was stripped
-    // with the rest of the class's server code; the holding area has bound StartCommencing by then (its InitMission
-    // runs on NewPlayerHasBegunPlay).
-    int32_t* NumPlayersReady = NumPlayersReadyPtr();
+    if (int32_t* NumPlayersReady = Role == ROLE_Authority ? NumPlayersReadyPtr() : nullptr)
+    {
+        *NumPlayersReady = NumPlayers;
+    }
+#endif
+}
+
+void AFortPlayerStartupController::OnPlayerLoadedIn(AFortPlayerController* NewPlayerPC)
+{
+#if WITH_SERVER_CODE
+    // Epic's caller, AFortGameModeZone::AddKnownPlayer (21.40 0x149E0AEA0), set NumPlayersReady just before; the body
+    // after 21.40's authority check is stripped. The holding area has bound StartCommencing by then (its InitMission runs
+    // on NewPlayerHasBegunPlay, which AddKnownPlayer sends first).
+    const int32_t* NumPlayersReady = NumPlayersReadyPtr();
     if (!NumPlayersReady || !NewPlayerPC || Role != ROLE_Authority)
     {
         return;
     }
-    ++*NumPlayersReady;
     if (UFunction* Function = FindStaticFunction_OnPlayerLoadedIn_BP())
     {
         Reflection::FParams Params(Function, true);

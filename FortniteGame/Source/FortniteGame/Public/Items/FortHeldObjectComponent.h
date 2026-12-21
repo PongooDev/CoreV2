@@ -71,7 +71,8 @@ public:
     DefineUProperty(FMulticastScriptDelegate, OnHeldObjectDropped)
     DefineUProperty(FMulticastScriptDelegate, OnHeldObjectThrown)
     DefineUProperty(FMulticastScriptDelegate, OnHeldObjectDestroy)
-    DefineUProperty(uint32_t, ReplicateAttachToOwningPawn)
+    // Gone from 13.20 (CL-13777676): the attachment replicates by itself.
+    DefineOptionalUProperty(uint32_t, ReplicateAttachToOwningPawn)
     DefineBitfieldUProperty(bDroppedFromWeaponSwap)
     DefineUProperty(EHeldObjectState, HeldObjectState)
     DefineUProperty(TWeakObjectPtr<AFortPlayerPawn>, OwningPawn)

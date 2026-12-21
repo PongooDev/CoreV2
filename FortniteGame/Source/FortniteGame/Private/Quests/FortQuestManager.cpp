@@ -233,10 +233,20 @@ namespace
         static bool HasTagContainers() { return Member_TargetTagContainer.IsAvailable(); }
     };
 
+    // One tag test of an inline stat (13.00 on): Type says which of the event's containers (Target, Source, Context) it
+    // looks in, Require whether the tag has to be there or must not be.
+    struct FInlineObjectiveStatTagCheckEntry
+    {
+        DefineUnrealStruct(FInlineObjectiveStatTagCheckEntry, FortniteGame)
+        DefineUProperty(FGameplayTag, Tag)
+        DefineUProperty(uint8_t, Type)
+        DefineBitfieldUProperty(Require)
+    };
+
     // A stat written into the objective itself (FFortMcpQuestObjectiveInfo::InlineObjectiveStats) instead of a row of the
     // stat table, with the row's fields: 12.50 (CL-13137020) and 12.60 have it, 12.00 doesn't. Their layout is the tags
-    // as plain tag arrays; 21.40's (0x48) replaced them with TagConditions (FInlineObjectiveStatTagCheckEntry: Tag, Type,
-    // Require) and a compiled condition, which no build Core supports has (HasTagArrays false: such a stat matches nothing).
+    // as plain tag arrays; 13.00 (CL-13649278, 0x48, as 21.40) replaced them with TagConditions
+    // (FInlineObjectiveStatTagCheckEntry: Tag, Type, Require) and the bHasInclusive*Tags caches (HasTagConditions).
     struct FFortQuestObjectiveStat
     {
         DefineUnrealStruct(FFortQuestObjectiveStat, FortniteGame)
@@ -244,12 +254,18 @@ namespace
         DefineUProperty(TArray<FGameplayTag>, TargetTags)
         DefineUProperty(TArray<FGameplayTag>, SourceTags)
         DefineUProperty(TArray<FGameplayTag>, ContextTags)
+        DefineUStructArrayProperty(FInlineObjectiveStatTagCheckEntry, TagConditions)
         DefineUProperty(FString, Condition)
         DefineUProperty(TArray<FString>, TemplateIds)
         static bool HasTagArrays()
         {
             return Member_Type.IsAvailable() && Member_TargetTags.IsAvailable() && Member_SourceTags.IsAvailable() && Member_ContextTags.IsAvailable() && Member_Condition.IsAvailable()
                 && Member_TemplateIds.IsAvailable();
+        }
+        static bool HasTagConditions()
+        {
+            return Member_Type.IsAvailable() && Member_TagConditions.IsAvailable() && Member_Condition.IsAvailable() && Member_TemplateIds.IsAvailable()
+                && FInlineObjectiveStatTagCheckEntry::StaticStruct();
         }
     };
 
@@ -261,7 +277,7 @@ namespace
         DefineUStructProperty(FDataTableRowHandle, ObjectiveStatHandle)
         DefineUStructArrayProperty(FDataTableRowHandle, AlternativeStatHandles)
         DefineUStructArrayProperty(FFortQuestObjectiveStat, InlineObjectiveStats)
-        static bool HasInlineObjectiveStats() { return Member_InlineObjectiveStats.IsAvailable() && FFortQuestObjectiveStat::HasTagArrays(); }
+        static bool HasInlineObjectiveStats() { return Member_InlineObjectiveStats.IsAvailable() && (FFortQuestObjectiveStat::HasTagArrays() || FFortQuestObjectiveStat::HasTagConditions()); }
         DefineUProperty(uint8_t, ItemEvent)
         DefineUProperty(TAssetPtr<UFortItemDefinition>, ItemReference)
         // The count that completes the objective.
@@ -1161,8 +1177,29 @@ static bool MatchesTemplateIds(const TArray<FString>& TemplateIds, UObject* Targ
 static bool InlineStatMatches(const FFortQuestObjectiveStat& Stat, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& SourceTags,
     const FGameplayTagContainer& ContextTags)
 {
-    return static_cast<uint8_t>(Stat.Type) == Type && HasAllTags(Stat.TargetTags, TargetTags) && HasAllTags(Stat.SourceTags, SourceTags) && HasAllTags(Stat.ContextTags, ContextTags)
-        && MatchesTemplateIds(Stat.TemplateIds, TargetObject);
+    if (static_cast<uint8_t>(Stat.Type) != Type || !MatchesTemplateIds(Stat.TemplateIds, TargetObject))
+    {
+        return false;
+    }
+    if (FFortQuestObjectiveStat::HasTagArrays())
+    {
+        return HasAllTags(Stat.TargetTags, TargetTags) && HasAllTags(Stat.SourceTags, SourceTags) && HasAllTags(Stat.ContextTags, ContextTags);
+    }
+    // 13.00's TagConditions (its test is in the stripped SendStatEventWithTags too; Core's reading of the entry's fields):
+    // every entry's tag is in the container its Type names when Require is set, and isn't when it's clear.
+    TStructArray<FInlineObjectiveStatTagCheckEntry>& Conditions = Stat.TagConditions;
+    for (int32_t Index = 0; Index < Conditions.Num(); ++Index)
+    {
+        FInlineObjectiveStatTagCheckEntry& Entry = Conditions[Index];
+        const FGameplayTag Tag = Entry.Tag;
+        const uint8_t Container = static_cast<uint8_t>(Entry.Type);
+        const FGameplayTagContainer& Tags = Container == 0 ? TargetTags : Container == 1 ? SourceTags : ContextTags;
+        if (Tag.IsValid() && Tags.HasTag(Tag) != static_cast<bool>(Entry.Require))
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 // The first of the objective's inline stats that takes the event, if the build has them. Its condition is the caller's

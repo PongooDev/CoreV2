@@ -1649,6 +1649,23 @@ static void ResolveEngineNet()
             }
         }
     }
+    // 13.00 (CL-13649278, UE 4.26) keeps the world in r14: lea rax, [r14+28h] (49 8D 46 28), then mov [rsi+208h], rax
+    // (SetWorld, 0x49481B9). Tried when no lea through rax..rdi is found.
+    for (uintptr_t Lea = !Notify && SetWorld && SetWorldEnd ? FindInstruction(SetWorld, SetWorldEnd, { 0x49, 0x8D }) : 0; Lea && !Notify; Lea = FindInstruction(Lea + 1, SetWorldEnd, { 0x49, 0x8D }))
+    {
+        if ((Byte(Lea + 2) & 0xF8) != 0x40 || Byte(Lea + 2) == 0x44)
+        {
+            continue;
+        }
+        for (uintptr_t Store = FindInstruction(Lea + 4, Lea + 0x20, { 0x48, 0x89 }); Store; Store = FindInstruction(Store + 1, Lea + 0x20, { 0x48, 0x89 }))
+        {
+            if ((Byte(Store + 2) & 0xF8) == 0x80 && Byte(Store + 2) != 0x84 && Byte(Store + 5) == 0x00 && Byte(Store + 6) == 0x00)
+            {
+                Notify = Byte(Lea + 3);
+                break;
+            }
+        }
+    }
     const uintptr_t NotifyBase = 0x10000;
     const uintptr_t CoreNotify = reinterpret_cast<uintptr_t>(static_cast<FNetworkNotify*>(reinterpret_cast<UWorld*>(NotifyBase))) - NotifyBase;
     if (!Notify || Notify != CoreNotify)
@@ -2348,6 +2365,23 @@ static void ResolveCoreUtilities()
             if (Finder::RelativeTarget(Site, 2, 10) == Finder::RelativeTarget(Site + 15, 2, 6) && (Start == Site || (!Start && !Finder::CallsTo(Site, false).empty())))
             {
                 SRand = Site;
+                ++Matches;
+            }
+        }
+    }
+    if (!Matches)
+    {
+        // 13.00 (UE 4.26, CL-13649278) gives it a frame, as Fractional now calls truncf, and saves xmm6 between the
+        // multiply and the add: sub rsp, 38h; imul eax, [GSRandSeed], 0BB38435h; movaps [rsp+20h], xmm6; add eax,
+        // 3619636Bh; mov [GSRandSeed], eax (0x3040170, GSRandSeed 0x896228C, 31 callers). The function starts just
+        // before the multiply; the inlined copies don't.
+        for (uintptr_t Site = FindInstruction(Finder::TextBegin(), Finder::TextEnd(), { 0x69, 0x05, -1, -1, -1, -1, 0x35, 0x84, 0xB3, 0x0B }); Site; Site = FindInstruction(Site + 1, Finder::TextEnd(), { 0x69, 0x05, -1, -1, -1, -1, 0x35, 0x84, 0xB3, 0x0B }))
+        {
+            const uintptr_t Start = Finder::FunctionStart(Site);
+            const uintptr_t Store = Start && Start < Site && Site - Start <= 8 ? FindInstruction(Site + 10, Site + 0x20, { 0x05, 0x6B, 0x63, 0x19, 0x36, 0x89, 0x05 }) : 0;
+            if (Store && Finder::RelativeTarget(Site, 2, 10) == Finder::RelativeTarget(Store + 5, 2, 6))
+            {
+                SRand = Start;
                 ++Matches;
             }
         }
@@ -3687,7 +3721,12 @@ static void ResolveReplication()
     const uintptr_t FindOrAddEnd = FindOrAdd ? Finder::FunctionEnd(FindOrAdd) : 0;
     const uintptr_t Allocate = FindOrAddEnd ? FindInstruction(FindOrAdd, FindOrAddEnd, { 0xB9, -1, 0x00, 0x00, 0x00, 0xE8 }) : 0;
     const int32_t InfoSize = Allocate ? *reinterpret_cast<const int32_t*>(Allocate + 1) : 0;
-    if (InfoSize == 0xD0)
+    // 13.00 (CL-13649278, UE 4.26) is 0xD8: a double LastNetUpdateTimestamp at +0x28 after 0xD0's members up to
+    // LastNetUpdateTime (+0x24), so the sets move to +0x30 and +0x80, the bits to +0xD0, and ForceRelevantFrame
+    // follows at +0xD4 (FindOrAdd's constructor 0x4930B5F: mov dword ptr [rbx+60h], -1; [rbx+0B0h], -1; and byte ptr
+    // [rbx+0D0h], 0F0h). Those three are read from the constructor below, as for 0xD0's later layout.
+    const bool bTimestampInfo = InfoSize == 0xD8;
+    if (InfoSize == 0xD0 || bTimestampInfo)
     {
         for (ptrdiff_t* Offset : { &Natives::FNetworkObjectInfo_NextUpdateTime, &Natives::FNetworkObjectInfo_LastNetReplicateTime, &Natives::FNetworkObjectInfo_OptimalNetUpdateDelta,
                                    &Natives::FNetworkObjectInfo_LastNetUpdateTime, &Natives::FNetworkObjectInfo_Flags, &Natives::FNetworkObjectInfo_DormantConnections,
@@ -3712,7 +3751,7 @@ static void ResolveReplication()
     // and (6.31 0x27FD931: mov dword ptr [rbx+58h], -1; 0x27FD95B: mov dword ptr [rbx+0A8h], -1; 0x27FD978: and
     // byte ptr [rbx+0C8h], 0F8h). Only a constructor that clears the bits after both sets moves the offsets, so
     // builds with the bits first (and those whose constructor isn't inlined, as 1.8's) keep the size's layout.
-    if (InfoSize == 0xD0)
+    if (InfoSize == 0xD0 || bTimestampInfo)
     {
         constexpr ptrdiff_t FirstFreeIndexInSet = 0x30;
         ptrdiff_t FirstFreeStores[2] = { 0, 0 };
@@ -3750,6 +3789,11 @@ static void ResolveReplication()
             Natives::FNetworkObjectInfo_DormantConnections = Dormant;
             Natives::FNetworkObjectInfo_RecentlyDormantConnections = RecentlyDormant;
             Natives::FNetworkObjectInfo_Flags = BitsCleared;
+        }
+        else if (bTimestampInfo)
+        {
+            Log::Error(L"Finder: FNetworkObjectInfo is 0xD8 bytes but its constructor's sets and bits were not found");
+            ++MissingCount;
         }
     }
     Log::Info(L"Finder: FNetworkObjectInfo is 0x{:X} bytes, DormantConnections +0x{:X}, RecentlyDormantConnections +0x{:X}, bPendingNetUpdate +0x{:X}", InfoSize,
@@ -3828,6 +3872,39 @@ static void ResolveReplication()
             {
                 ConnectionDestroyedActors = *reinterpret_cast<const int32_t*>(Lea + 10);
                 DestructionInfoNetGUID = Byte(Lea + 3);
+                ++DestroyedActorAdds;
+            }
+        }
+        // 13.00 (CL-13649278, UE 4.26) moves the connection's Add into UNetConnection::AddDestructionInfo (0x4929220,
+        // called at 0x493BC62), still with CreateDestructionInfo inlined twice: mov rbx, rdx; mov rcx, [rcx+13D8h]
+        // (ReplicationConnectionDriver); test rcx, rcx; jz; ...; lea rdi, [rax+13E0h] (the set); ...; mov eax,
+        // [rbx+1Ch] (the info's NetGUID). Tried when no Add is in NotifyActorDestroyed itself.
+        std::vector<uintptr_t> AddTargets;
+        for (const auto& [Site, Target] : DestroyedActorAdds == 0 ? NotifyCalls : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            const uintptr_t TargetEnd = Finder::FunctionEnd(Target);
+            if (!TargetEnd || TargetEnd - Target > 0x100 || std::find(AddTargets.begin(), AddTargets.end(), Target) != AddTargets.end())
+            {
+                continue;
+            }
+            const uintptr_t Info = FindInstruction(Target, Target + 0x10, { 0x48, 0x8B, 0xDA });
+            const uintptr_t Driver = Info ? FindInstruction(Info + 3, Target + 0x18, { 0x48, 0x8B, 0x89, -1, -1, 0x00, 0x00, 0x48, 0x85, 0xC9, 0x74 }) : 0;
+            const ptrdiff_t DriverOffset = Driver ? *reinterpret_cast<const int32_t*>(Driver + 3) : 0;
+            uintptr_t SetLea = 0;
+            for (uintptr_t Lea = Driver ? FindInstruction(Driver + 11, TargetEnd, { 0x48, 0x8D }) : 0; Lea && !SetLea; Lea = FindInstruction(Lea + 1, TargetEnd, { 0x48, 0x8D }))
+            {
+                SetLea = (Byte(Lea + 2) & 0xC0) == 0x80 && (Byte(Lea + 2) & 0x07) != 0x04 && *reinterpret_cast<const int32_t*>(Lea + 3) > DriverOffset ? Lea : 0;
+            }
+            uintptr_t GuidLoad = 0;
+            for (uintptr_t Load = SetLea ? FindInstruction(SetLea + 7, TargetEnd, { 0x8B, -1, -1 }) : 0; Load && !GuidLoad; Load = FindInstruction(Load + 1, TargetEnd, { 0x8B, -1, -1 }))
+            {
+                GuidLoad = (Byte(Load + 1) & 0xC7) == 0x43 ? Load : 0;
+            }
+            if (GuidLoad)
+            {
+                AddTargets.push_back(Target);
+                ConnectionDestroyedActors = *reinterpret_cast<const int32_t*>(SetLea + 3);
+                DestructionInfoNetGUID = Byte(GuidLoad + 2);
                 ++DestroyedActorAdds;
             }
         }
@@ -4312,6 +4389,24 @@ static void ResolveReplication()
         if ((ModRm & 0xC0) == 0x80 && (ModRm & 0x07) != 0x04 && (ModRm & 0x07) != 0x05)
         {
             LastUpdateTime = *reinterpret_cast<const int32_t*>(Store + 7);
+            ++LastUpdateStores;
+        }
+    }
+    // 13.00 (CL-13649278, UE 4.26) stores Connection->Driver->GetElapsedTime(), a double, so nothing is converted:
+    // mov rax, [rdi+28h]; mov rcx, [rax+58h]; mov rax, [rcx+218h]; mov [rdi+88h], rax (0x473EAD7). The channel is the
+    // base of the first load and of the store. Only when no store above was found.
+    for (uintptr_t Load = LastUpdateStores == 0 && LastUpdateTimesStores == 0 && ReplicateActorEnd ? FindInstruction(ReplicateActor, ReplicateActorEnd, { -1, 0x8B, -1, -1, 0x48, 0x8B, -1, -1, 0x48, 0x8B, -1, -1, -1, 0x00, 0x00, -1, 0x89, -1, -1, -1, 0x00, 0x00 }) : 0; Load;
+         Load = FindInstruction(Load + 1, ReplicateActorEnd, { -1, 0x8B, -1, -1, 0x48, 0x8B, -1, -1, 0x48, 0x8B, -1, -1, -1, 0x00, 0x00, -1, 0x89, -1, -1, -1, 0x00, 0x00 }))
+    {
+        const uint8_t ChannelModRm = Byte(Load + 2);
+        const uint8_t StoreModRm = Byte(Load + 17);
+        const bool bChannelLoad = (Byte(Load) & 0xFE) == 0x48 && (ChannelModRm & 0xC0) == 0x40 && (ChannelModRm & 0x07) != 0x04;
+        const bool bDriverLoads = (Byte(Load + 6) & 0xC0) == 0x40 && (Byte(Load + 6) & 0x07) == ((ChannelModRm >> 3) & 0x07) && (Byte(Load + 10) & 0xC0) == 0x80 && (Byte(Load + 10) & 0x07) == ((Byte(Load + 6) >> 3) & 0x07);
+        const bool bStore = (Byte(Load + 15) & 0xFE) == 0x48 && (Byte(Load + 15) & 0x01) == (Byte(Load) & 0x01) && (StoreModRm & 0xC0) == 0x80 && (StoreModRm & 0x07) == (ChannelModRm & 0x07)
+            && ((StoreModRm >> 3) & 0x07) == ((Byte(Load + 10) >> 3) & 0x07);
+        if (bChannelLoad && bDriverLoads && bStore)
+        {
+            LastUpdateTime = *reinterpret_cast<const int32_t*>(Load + 18);
             ++LastUpdateStores;
         }
     }
@@ -5184,6 +5279,40 @@ static void ResolveReplication()
                 AssociatingLevelMask = Key.second;
                 AssociatingLevelTests = Votes;
                 Log::Info(L"Finder: ULevel::bIsAssociatingLevel +0x{:X} & 0x{:X} from {} of {} actor iterator tests", AssociatingLevel, AssociatingLevelMask, Votes, Total);
+            }
+        }
+    }
+    // 13.00 (CL-13649278, UE 4.26) has the iterator take a visible level only when it isn't being removed, so a third
+    // bit sits between the two and the associating test reads the byte: test byte ptr [rbx+1F4h], 20h (bIsVisible);
+    // jz; test byte ptr [rbx+1F6h], 8; jz; movzx eax, byte ptr [rbx+1F5h]; test al, 40h (bIsAssociatingLevel); jnz
+    // (0x5482701, 231 copies). The same vote as above picks the test nearly all copies make. The older pattern still
+    // matches a few unrelated pairs there ([reg+3F5h], 20h then [reg+3F6h], 40h), so this runs whenever no vote won.
+    if (AssociatingLevelTests < 1)
+    {
+        const std::initializer_list<int32_t> VisibleThenAssociating = { 0xF6, -1, -1, -1, 0x00, 0x00, -1, 0x74, -1, 0xF6, -1, -1, -1, 0x00, 0x00, -1, 0x74, -1, 0x0F, 0xB6, -1, -1, -1, 0x00, 0x00, 0xA8, -1, 0x75 };
+        AssociatingLevelVotes.clear();
+        int32_t Total = 0;
+        for (uintptr_t Test = FindInstruction(Finder::TextBegin(), TextEnd, VisibleThenAssociating); Test; Test = FindInstruction(Test + 1, TextEnd, VisibleThenAssociating))
+        {
+            const uint8_t Base = Byte(Test + 1) & 0x07;
+            const uint8_t Mask = Byte(Test + 26);
+            const bool bSameLevel = (Byte(Test + 1) & 0xF8) == 0x80 && Base != 0x04 && (Byte(Test + 10) & 0xF8) == 0x80 && (Byte(Test + 10) & 0x07) == Base && (Byte(Test + 20) & 0xC7) == (0x80 | Base);
+            const ptrdiff_t Visible = *reinterpret_cast<const int32_t*>(Test + 2);
+            const ptrdiff_t Offset = *reinterpret_cast<const int32_t*>(Test + 21);
+            if (bSameLevel && Offset == Visible + 1 && Mask && !(Mask & (Mask - 1)))
+            {
+                ++AssociatingLevelVotes[{ Offset, Mask }];
+                ++Total;
+            }
+        }
+        for (const auto& [Key, Votes] : AssociatingLevelVotes)
+        {
+            if (Votes >= 10 && Votes * 10 >= Total * 9)
+            {
+                AssociatingLevel = Key.first;
+                AssociatingLevelMask = Key.second;
+                AssociatingLevelTests = Votes;
+                Log::Info(L"Finder: ULevel::bIsAssociatingLevel +0x{:X} & 0x{:X} from {} of {} actor iterator tests (bIsVisible, then a third bit, then the byte)", AssociatingLevel, AssociatingLevelMask, Votes, Total);
             }
         }
     }
@@ -6759,14 +6888,18 @@ static void ResolveEngineLoopTicks()
                 {
                     continue;
                 }
-                // cmp dword ptr [rax], reg (39 30 / 44 39 30 ...), then jz short.
+                // cmp dword ptr [rax], reg (39 30 / 44 39 30 ...), then jz short. 13.00 (CL-13649278, UE 4.26)
+                // compares with zero: mov rax, [CVar]; xor r13b, r13b; cmp dword ptr [rax], 0 (83 38 00); jz short
+                // (FEngineLoop::Tick 0x903C67, the static stored at 0x9049DE).
                 for (uintptr_t Compare = Load + 7; Compare < Load + 0x18; ++Compare)
                 {
-                    if (Byte(Compare) != 0x39 || (Byte(Compare + 1) & 0xC7) != 0x00 || Byte(Compare + 2) != 0x74)
+                    const bool bRegisterCompare = Byte(Compare) == 0x39 && (Byte(Compare + 1) & 0xC7) == 0x00 && Byte(Compare + 2) == 0x74;
+                    const bool bZeroCompare = !bRegisterCompare && Byte(Compare) == 0x83 && Byte(Compare + 1) == 0x38 && Byte(Compare + 2) == 0x00 && Byte(Compare + 3) == 0x74;
+                    if (!bRegisterCompare && !bZeroCompare)
                     {
                         continue;
                     }
-                    const uintptr_t Branch = Compare + 2;
+                    const uintptr_t Branch = Compare + (bZeroCompare ? 3 : 2);
                     const uintptr_t NotIdle = Branch + 2 + static_cast<int8_t>(Byte(Branch + 1));
                     const uintptr_t FocusTest = Branch + 2;
                     const bool bFocus = Byte(FocusTest) == 0xE8 && Byte(FocusTest + 5) == 0x84 && Byte(FocusTest + 6) == 0xC0 && Byte(FocusTest + 7) == 0x75 && FocusTest + 9 + static_cast<int8_t>(Byte(FocusTest + 8)) == NotIdle;

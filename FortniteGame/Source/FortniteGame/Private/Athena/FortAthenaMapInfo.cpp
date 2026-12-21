@@ -22,7 +22,7 @@
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
-// The world whose placed vending machines SpawnVendingMachines set up: the machines it brings in later get theirs as
+// The world whose placed vending machines UpdateVendingMachines set up: the machines it brings in later get theirs as
 // they begin play (SetUpLateVendingMachine).
 static TWeakObjectPtr<UWorld> VendingWorld;
 
@@ -216,7 +216,7 @@ void AFortAthenaMapInfo::SpawnLlamas()
 #endif
 }
 
-void AFortAthenaMapInfo::SpawnVendingMachines()
+void AFortAthenaMapInfo::UpdateVendingMachines() const
 {
 #if WITH_SERVER_CODE
     // The vending machines are placed in the map (B_Athena_VendingMachine_C). Their BeginPlay (3.5.1 0xA84B40) starts the
@@ -265,7 +265,7 @@ void AFortAthenaMapInfo::SpawnVendingMachines()
 #endif
 }
 
-int32_t AFortAthenaMapInfo::RollVendingMachineLevel(bool bMayBeNone)
+int32_t AFortAthenaMapInfo::RollVendingMachineLevel(bool bMayBeNone) const
 {
     // The row's levels are the weights: level 0 no machine, level N rarity N - 1 (the inputs' cost rows have 5 levels).
     constexpr int32_t RarityCount = 5;
@@ -298,7 +298,7 @@ int32_t AFortAthenaMapInfo::RollVendingMachineLevel(bool bMayBeNone)
     return RarityCount;
 }
 
-bool AFortAthenaMapInfo::HasVendingMachineRarity()
+bool AFortAthenaMapInfo::HasVendingMachineRarity() const
 {
     const FScalableFloat& RarityWeights = VendingMachineRarityCount;
     for (int32_t Level = 1; Level <= 5; ++Level)
@@ -314,7 +314,7 @@ bool AFortAthenaMapInfo::HasVendingMachineRarity()
 void AFortAthenaMapInfo::SetUpLateVendingMachine(ABuildingItemCollectorActor* Machine)
 {
 #if WITH_SERVER_CODE
-    // Only once the world's machines are set up: before that SpawnVendingMachines does this machine too.
+    // Only once the world's machines are set up: before that UpdateVendingMachines does this machine too.
     UWorld* World = Machine ? Machine->GetWorld() : nullptr;
     if (!World || VendingWorld.Get() != World || Machine->Role != ROLE_Authority || Machine->bDestroyed || !ABuildingItemCollectorActor::HasOutputItems())
     {
@@ -332,7 +332,7 @@ void AFortAthenaMapInfo::SetUpLateVendingMachine(ABuildingItemCollectorActor* Ma
     }
     // 11.00 (CL-9603448): Chapter 2 has no vending machines; the placed ones all roll none (playlist 1083: "0 of 29
     // vending machines spawn, 29 destroyed"), and those in Apollo's streamed levels began play later and stood, never set
-    // up (#840). A machine whose row gives its rarity stands, as in SpawnVendingMachines.
+    // up (#840). A machine whose row gives its rarity stands, as in UpdateVendingMachines.
     const FItemCollectorRow* Row = Machine->GetItemCollectorRow();
     if ((!Row || !Row->bUseOverrideRarity) && !MapInfo->HasVendingMachineRarity())
     {

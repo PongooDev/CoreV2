@@ -167,8 +167,6 @@ void ABGAConsumableSpawner::SpawnWorldConsumables(UWorld* World)
     Tally.ByClass.Empty();
     Tally.Pending = 1;
 
-    AFortGameState* GameState = Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState()));
-    const int32_t WorldLevel = GameState && GameState->WorldManager ? static_cast<int32_t>(GameState->WorldLevel) : -1;
     for (TObjectIterator<ABGAConsumableSpawner> It; It; ++It)
     {
         ABGAConsumableSpawner* Spawner = *It;
@@ -178,7 +176,7 @@ void ABGAConsumableSpawner::SpawnWorldConsumables(UWorld* World)
             continue;
         }
         ++Tally.Spawners;
-        Spawner->SpawnConsumables(WorldLevel);
+        Spawner->AthenaPostApplyPlaylistDataTables();
     }
     if (Removed > 0)
     {
@@ -188,9 +186,12 @@ void ABGAConsumableSpawner::SpawnWorldConsumables(UWorld* World)
 #endif
 }
 
-void ABGAConsumableSpawner::SpawnConsumables(int32_t WorldLevel)
+void ABGAConsumableSpawner::AthenaPostApplyPlaylistDataTables()
 {
 #if WITH_SERVER_CODE
+    UWorld* World = GetWorld();
+    AFortGameState* GameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    const int32_t WorldLevel = GameState && GameState->WorldManager ? static_cast<int32_t>(GameState->WorldLevel) : -1;
     // The roll: the tier group (through the game mode's Athena redirects, as the containers' groups go) gives wrapper items
     // whose Count is how many of its class to place. The Athena redirect (5.10 0xBD4DA0) keeps only the containers', drops'
     // and vending groups, Loot_ForagedItem_GravityRocks and Loot_AthenaMeteorDrop, and turns every other group into None:

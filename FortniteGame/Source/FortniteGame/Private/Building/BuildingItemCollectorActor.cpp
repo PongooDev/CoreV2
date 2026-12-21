@@ -523,9 +523,9 @@ void ABuildingItemCollectorActor::HookVTables()
 
     // From 6.20 (ItemCollectorHandle; the Playground's playsets bring vending machines with their streamed levels, the
     // Spiky Stadium's among them): the machines that begin play after the match's machines were set up
-    // (AFortAthenaMapInfo::SpawnVendingMachines, at the match's playlist) were never set up, so they sold nothing
+    // (AFortAthenaMapInfo::UpdateVendingMachines, at the match's playlist) were never set up, so they sold nothing
     // (CoreV2 #440). The game's own moment is FinishItemSelectionSetup, which BeginPlay calls at once when the playlist's
-    // tables are applied (else binds it to their delegate, the machines SpawnVendingMachines then does): the builds keep
+    // tables are applied (else binds it to their delegate, the machines UpdateVendingMachines then does): the builds keep
     // its client half (the first active input) and strip the server's selection of what each input sells.
     if (!Member_ItemCollectorHandle.IsAvailable() || !Member_ItemCollectorBehavior.IsAvailable())
     {

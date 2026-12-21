@@ -338,8 +338,10 @@ void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManage
         SetPlaylistsToServe();
         AFortGameMode::FinishWorldInitialization(WorldManager);
         Athena->ApplyContainerSpawnPercents();
-        Athena->SpawnVendingMachines();
-        Athena->SpawnBGAConsumables();
+        // Epic applies the playlist's tables, then updates the BGA spawners and vending machines from them
+        // (AFortGameModeAthena::UpdateLootForBuildingContainers, 21.40 0x148FEA890).
+        Athena->ApplyPlaylistDataTablesOnce();
+        Athena->UpdateLootForBuildingContainers();
         // 3.0's POI volumes: their brush is stripped from the client paks (FortPoiVolume.cpp).
         AFortPoiVolume::RestorePoiVolumes(GetWorld());
         AFortPoiManager::WatchInitialization(GetWorld());

@@ -408,14 +408,14 @@ public:
     DefineUProperty(bool, bMapInfoInitialized)
     static bool HasMapInfoInitialized() { return Member_OnMapInfoInitialized.IsAvailable(); }
 
-    // Has the map info roll the placed vending machines' rarities and what they sell (AFortAthenaMapInfo::
-    // SpawnVendingMachines, from 3.5, #257) with the match's playlist's tables: at once where they are already in place,
-    // else once the game state has that playlist (HandleCurrentPlaylistLoaded, #291) or the bus is under way.
-    void SpawnVendingMachines();
-
-    // Has the world's BGA consumable spawners (ABGAConsumableSpawner, from 4.0's Hop Rocks, #278) roll and place their
-    // building gameplay actors, with the world's loot tables. Builds without them do nothing.
-    void SpawnBGAConsumables();
+    // Epic's (21.40 0x148FEA890, protected there; stripped from 12.x, whose ApplyPlaylistDataTables has no caller and
+    // no loot update after it): once the playlist's tables are applied, each of the world's BGA consumable spawners
+    // (ABGAConsumableSpawner, from 4.0's Hop Rocks, #278) rolls and places its building gameplay actors
+    // (AthenaPostApplyPlaylistDataTables), then the map info rolls the placed vending machines' rarities and what they
+    // sell (AFortAthenaMapInfo::UpdateVendingMachines, from 3.5, #257). The machines want the match's playlist's tables:
+    // where the world still has the map URL's, they wait for the game state's playlist (HandleCurrentPlaylistLoaded,
+    // #291) or the bus. Builds without spawners or machines skip that part.
+    void UpdateLootForBuildingContainers();
 
     // Binds the match's events Core works from (FinishWorldInitialization, once the game state is there): the game
     // state's GamePhaseChanged (HandleGamePhaseChanged) and, from 4.4, its OnCurrentPlaylistLoaded

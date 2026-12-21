@@ -689,7 +689,12 @@ void AFortGameModeAthena::ApplyContainerSpawnPercents()
 #if WITH_SERVER_CODE
     // AFortAthenaMapInfo's TreasureChestClass and AmmoBoxClass with their Min/MaxSpawnPercent (from 1.7.2). The code that
     // read them is server-only and no client build has it (Core-Docs Athena-Gameplay-1.7.2.md §2.4), so every placed chest
-    // spawned: on Epic's servers 50 to 70% of them did (#205).
+    // spawned: on Epic's servers 50 to 70% of them did (#205). Still none in 12.00, 12.61 or 21.40 (the percents' names
+    // are only reflection strings). Best guess at Epic's moment: each container's ABuildingContainer::WorldReady (21.40
+    // 0x149553B60, 12.61 0xFFFF80099AC13270, 12.00 0xFFFF80089058C640), whose 21.40 Athena-game-mode block casts the game
+    // state and then calls nothing (compiled out); the world manager calls it on every placed actor just before the game
+    // mode's FinishWorldInitialization, so the roll here, one world-wide pass right after, is the same moment. Core's
+    // name: Epic's function is not in any client.
     if (FParse::Param(FCommandLine::Get(), L"SpawnAllLoot"))
     {
         return;
@@ -852,15 +857,6 @@ bool AFortGameModeAthena::ShouldSpawnVehiclePostPlaylistLoad(UClass* VehicleClas
         return true;
     }
     return Params.Take<bool>(L"ReturnValue");
-}
-
-void AFortGameModeAthena::SpawnBGAConsumables()
-{
-#if WITH_SERVER_CODE
-    // The spawners roll from the playlist's tables (21.40's spawner waits for them: bAthenaPostApplyPlaylistDataTables).
-    ApplyPlaylistDataTablesOnce();
-    ABGAConsumableSpawner::SpawnWorldConsumables(GetWorld());
-#endif
 }
 
 static FName RedirectFactionTreasureGroup(const AFortGameModeAthena* GameMode, FName TierGroup);
@@ -3161,7 +3157,7 @@ static FWeakObjectPtr TablesGameMode;
 static int32_t TablesPlaylistId = -1;
 // The loot tables that playlist copied over the default ones.
 static TPair<UDataTable*, UDataTable*> TablesLoot;
-// The game mode whose vending machines wait for the match's playlist (SpawnVendingMachines).
+// The game mode whose vending machines wait for the match's playlist (UpdateLootForBuildingContainers).
 static FWeakObjectPtr VendingGameMode;
 
 static void SpawnMapVendingMachines(AFortGameModeAthena* GameMode)
@@ -3169,7 +3165,7 @@ static void SpawnMapVendingMachines(AFortGameModeAthena* GameMode)
     AFortAthenaMapInfo* MapInfo = AFortAthenaMapInfo::StaticClass() && AFortAthenaMapInfo::HasVendingMachines() ? FindMapInfo(GameMode->GetWorld()) : nullptr;
     if (MapInfo)
     {
-        MapInfo->SpawnVendingMachines();
+        MapInfo->UpdateVendingMachines();
     }
 }
 
@@ -3488,6 +3484,8 @@ static void ApplyMatchPlaylist(AFortGameModeAthena* Athena)
     {
         UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: playlist %d's loot drops %d rounds a search and floor loot spot"), PlaylistId, static_cast<int32_t>(Playlist->LootDropRounds));
     }
+    // Epic's UpdateLootForBuildingContainers runs after each ApplyPlaylistDataTables; Core's second run is split: the
+    // spawners roll again only for other loot tables, and the machines only if they waited for this playlist.
     const bool bOtherTables = Tables != TablesLoot;
     TablesLoot = Tables;
     if (bOtherTables)
@@ -3912,9 +3910,12 @@ bool AFortGameModeAthena::RollsFromPlaylistDataTables() const
     return TablesGameMode.Get() == this;
 }
 
-void AFortGameModeAthena::SpawnVendingMachines()
+void AFortGameModeAthena::UpdateLootForBuildingContainers()
 {
 #if WITH_SERVER_CODE
+    // The spawners roll from the playlist's tables (21.40's spawner waits for them: bAthenaPostApplyPlaylistDataTables).
+    ABGAConsumableSpawner::SpawnWorldConsumables(GetWorld());
+
     // Whether a machine stands, its rarity, cost and what it sells are the match's playlist's: the rarity weights and
     // costs are AthenaGameData's Default.VendingMachine rows and the items its Loot_AthenaVending rows, which
     // ApplyPlaylistDataTables (3.5.1 0x9DC890) replaces with the playlist's own (Snipers, High Explosives and Sky Supply
@@ -3923,7 +3924,6 @@ void AFortGameModeAthena::SpawnVendingMachines()
     // on, so the machines rolled at the world's creation took the default tables in every LTM (#291). They wait for it
     // (HandleCurrentPlaylistLoaded), or for the bus if it never comes.
     // A playlist without vending loot of its own (Blitz) gets the default rows back (MergeDefaultLootRows).
-    ApplyPlaylistDataTablesOnce();
     if (TablesGameMode.Get() == this && TablesPlaylistId < 0 && AFortAthenaMapInfo::StaticClass() && AFortAthenaMapInfo::HasVendingMachines())
     {
         VendingGameMode = this;

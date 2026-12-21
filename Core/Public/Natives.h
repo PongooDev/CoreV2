@@ -1099,6 +1099,9 @@ namespace Natives
     // (6.01 0xBCF370, 6.02 0xBD08A0, both slot 0x135), which the pawn's death asks before it has the player respawn.
     // -1 where it isn't found: the builds before 6.01, whose game state doesn't reflect bAllowRespawning.
     inline int32_t AFortGameModeAthena_IsRespawningAllowedIndex = -1;
+    // AFortAthenaAIBotController::RespawnAfterDeathTimerHandle (21.40's name; unreflected, 11.31 +0x778, 12.00 +0x818,
+    // 12.61 +0x860): Finder::ResolveBotRespawnAfterDeathTimerLive. Set while the build brings the dead bot back.
+    inline ptrdiff_t AFortAthenaAIBotController_RespawnAfterDeathTimerHandle = -1;
     // Where Finder::ResolveDBNOEnabledLive finds it (6.31 0xC9B300): the game mode's DBNO check for a player, which the
     // player pawn's knock asks (AFortPlayerPawnAthena 0xD1C4A0) before it downs one. The game mode's mutators first, then
     // the playlist's DBNOType: no knock for NotWhenRespawning while the player would respawn (the game mode's

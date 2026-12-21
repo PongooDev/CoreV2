@@ -2105,9 +2105,19 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
     // IsRespawningAllowed before OnDied and, on a yes, starts the controller's RespawnAfterDeathTimerHandle
     // (SetRespawnAfterDeathTimer, 12.61 0x169D000, 21.40 0x1533DB3A0). With it set, OnAgentDied (12.61 0x1692470, 21.40
     // 0x1533CAE20) skips OnAgentGameOver (12.61 0x1A3B4A0) and with it AFortGameModeAthena::RemoveFromAliveBots (12.61
-    // 0x194D860): the bot keeps its place in AliveBots and its team's count, and nobody outlived it. Asked as a player's
-    // death asks it (AFortPlayerControllerAthena::OnPawnDied, which leaves a respawning player in the match too).
-    const bool bRespawning = bInMatch && GameMode && GameMode->IsRespawningAllowed(PlayerState);
+    // 0x194D860): the bot keeps its place in AliveBots and its team's count, and nobody outlived it. The handle is what
+    // OnAgentDied reads, and it is set by now (the handler runs before OnDied, whose broadcast brought us here). Core's
+    // own IsRespawningAllowed isn't the build's answer for a bot: the build asks before Core has stored the bot's death
+    // (so an InfiniteRespawnExceptStorm storm death respawns: 12.61 AFortGameStateAthena 0x198DEA0 lets a death without
+    // DeathInfo back), Core's storm rule adds the death cause, and the handler also needs the controller's
+    // bCanRespawnOnDeath bit (12.61 SetRespawnAfterDeathTimer: test byte ptr [rcx+79Ch], 2). It stays the answer where
+    // the handle isn't found (11.00-11.21 unread), as a player's death asks it (AFortPlayerControllerAthena::OnPawnDied).
+    UClass* const BotClass = StaticClass();
+    UClass* const BotSuperClass = BotClass ? BotClass->GetSuperClass() : nullptr;
+    const ptrdiff_t RespawnTimerHandle = BotSuperClass && Finder::ResolveBotRespawnAfterDeathTimerLive(BotSuperClass->GetPropertiesSize(), BotClass->GetPropertiesSize())
+        ? Natives::AFortAthenaAIBotController_RespawnAfterDeathTimerHandle : -1;
+    const bool bRespawning = bInMatch && (RespawnTimerHandle > 0 ? *reinterpret_cast<const uint64_t*>(reinterpret_cast<const uint8_t*>(this) + RespawnTimerHandle) != 0
+        : GameMode && GameMode->IsRespawningAllowed(PlayerState));
     // Otherwise the players left went down (the game's own bot bookkeeping, OnAgentGameOver above, takes the bot off the
     // count): the players still in the match hear it the tick after, once the count is final (AFortGameModeAthena::
     // SendPlacementUpdateStatEvents). AI that isn't one of the match's players (bIsAnAthenaGameParticipant false: 11.30's

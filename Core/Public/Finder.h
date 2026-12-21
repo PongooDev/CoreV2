@@ -540,6 +540,10 @@ namespace Finder
     // AFortGameModeAthena's GameplayMutators; AllowRespawningOffset and AllowRespawningMask: the byte and the bit of
     // AFortGameStateAthena's bAllowRespawning. False where there is none, or more than one.
     bool ResolveIsRespawningAllowedLive(ptrdiff_t GameplayMutatorsOffset, ptrdiff_t AllowRespawningOffset, uint8_t AllowRespawningMask);
+    // From 11.31 (11.00-11.21 not read): AFortAthenaAIBotController's unreflected
+    // RespawnAfterDeathTimerHandle (Natives), the handle SetRespawnAfterDeathTimer ("Waiting to respawn..") sets.
+    // SuperSize and ClassSize: the controller's parent's and its own properties size. False where it isn't found.
+    bool ResolveBotRespawnAfterDeathTimerLive(int32_t SuperSize, int32_t ClassSize);
     // The game mode's DBNO check for a player (Natives::AFortGameModeAthena_GetDBNOEnabled): the one function that compares
     // the playlist's DBNOType (at PlaylistDBNOTypeOffset) with NotWhenRespawning (2) and Off (1) and reads the game mode's
     // GameplayMutators (at GameplayMutatorsOffset). False where there is none, or more than one.

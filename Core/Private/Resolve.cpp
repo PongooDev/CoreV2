@@ -15914,6 +15914,54 @@ bool Finder::ResolveIsRespawningAllowedLive(ptrdiff_t GameplayMutatorsOffset, pt
     return true;
 }
 
+bool Finder::ResolveBotRespawnAfterDeathTimerLive(int32_t SuperSize, int32_t ClassSize)
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::AFortAthenaAIBotController_RespawnAfterDeathTimerHandle > 0;
+    }
+    bSearched = true;
+
+    // AFortAthenaAIBotController::SetRespawnAfterDeathTimer (21.40 0x1533DB3A0; 12.61 CL-13498980 0x169D000, 12.00
+    // CL-11556442 0x...0CF230, 11.31 0x...13A3330) is the one function that logs "Waiting to respawn.." and hands its
+    // RespawnAfterDeathTimerHandle to FTimerManager::SetTimer: its only lea rdx, [reg+disp32] (12.61 lea rdx, [rdi+860h],
+    // 12.00 [rdi+818h], 11.31 [rdi+778h]). OnAgentDied tests that handle (12.61 0x1692470 cmp qword ptr [rbx+860h], 0;
+    // 12.00 [rbx+818h]; 11.31 cmp [r14+778h], r13) before it broadcasts OnAgentGameOver. The handle is the controller's
+    // own member: past its parent's bytes and within its own.
+    uintptr_t Function = 0;
+    bool bOneFunction = true;
+    for (const uintptr_t Ref : Finder::StringRefs("Waiting to respawn.."))
+    {
+        const uintptr_t Owner = Finder::FunctionStart(Ref);
+        bOneFunction = bOneFunction && (!Function || !Owner || Owner == Function);
+        Function = Owner ? Owner : Function;
+    }
+    const uintptr_t End = Function && bOneFunction ? Finder::FunctionEnd(Function) : 0;
+    int32_t Offset = -1;
+    int32_t Count = 0;
+    for (uintptr_t Address = Function; End && Address + 7 <= End; ++Address)
+    {
+        // lea rdx, [reg+disp32]: 48/49 8D, mod 10, reg rdx, no SIB and not rbp.
+        const uint8_t ModRm = Byte(Address + 2);
+        if ((Byte(Address) == 0x48 || Byte(Address) == 0x49) && Byte(Address + 1) == 0x8D && (ModRm & 0xF8) == 0x90 && (ModRm & 0x07) != 0x04
+            && (Byte(Address) == 0x49 || (ModRm & 0x07) != 0x05))
+        {
+            Offset = *reinterpret_cast<const int32_t*>(Address + 3);
+            ++Count;
+        }
+    }
+    if (Count != 1 || Offset < SuperSize || Offset + 8 > ClassSize || (Offset & 0x07) != 0)
+    {
+        Log::Error(L"Finder: AFortAthenaAIBotController's RespawnAfterDeathTimerHandle not found (SetRespawnAfterDeathTimer 0x{:X}, {} handles, +0x{:X} of 0x{:X}-0x{:X}), a bot's death asks IsRespawningAllowed instead",
+            Function ? Function - Finder::ImageBase() : 0, Count, Offset > 0 ? Offset : 0, SuperSize, ClassSize);
+        return false;
+    }
+    Natives::AFortAthenaAIBotController_RespawnAfterDeathTimerHandle = Offset;
+    Log::Info(L"Finder: AFortAthenaAIBotController's RespawnAfterDeathTimerHandle is +0x{:X} (SetRespawnAfterDeathTimer 0x{:X})", Offset, Function - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveZiplineStateLive()
 {
     static bool bSearched = false;

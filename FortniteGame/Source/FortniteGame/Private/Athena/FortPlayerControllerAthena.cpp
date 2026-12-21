@@ -704,43 +704,12 @@ void AFortPlayerControllerAthena::ClientReportTournamentPlacementPointsScored(in
     }
 }
 
-void AFortPlayerControllerAthena::PawnPendingDestroyRemovalCall(AFortGameModeAthena* GameMode, AFortPlayerControllerAthena* PlayerController)
-{
-#if WITH_SERVER_CODE
-    if (!GameMode || !PlayerController || !Natives::AFortGameModeAthena_RemoveFromAlivePlayers)
-    {
-        return;
-    }
-    // A player a mode's mutator keeps among the alive players (12.50+, AFortGameModeAthena::ShouldRemoveFromAlivePlayers)
-    // stays bMarkedAlive after a death that doesn't respawn, so this call comes for them too as their dead pawn goes (12.61
-    // 0xFFFF80099AA0A35A: bMarkedAlive, no respawn invalidation timer, IsRespawningAllowed says no). The game's
-    // RemoveFromAlivePlayers keeps them again and runs its win check; their match isn't over, so its quest progress is
-    // still held (sending it now emptied their end-of-match list).
-    if (!GameMode->ShouldRemoveFromAlivePlayers(EDeathCause::GetFallDamage()))
-    {
-        Natives::AFortGameModeAthena_RemoveFromAlivePlayers(GameMode, PlayerController, nullptr, nullptr, nullptr, EDeathCause::GetFallDamage(), false);
-        UE_LOG(LogFortPlayerController, Log, TEXT("PawnPendingDestroy: %s's pawn is destroyed, the match's mutators keep them among the alive players: still in the match"), *PlayerController->GetName());
-        return;
-    }
-    UE_LOG(LogFortPlayerController, Log, TEXT("PawnPendingDestroy: %s's pawn is destroyed without dying, the player is out of the match"), *PlayerController->GetName());
-    // 9.00's own arguments (CL-6337466 0x1089E43): nobody's kill, FallDamage, and the win check runs.
-    Natives::AFortGameModeAthena_RemoveFromAlivePlayers(GameMode, PlayerController, nullptr, nullptr, nullptr, EDeathCause::GetFallDamage(), false);
-    // The player is out of the match: the quest progress it held goes out (UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress).
-    if (UFortPlayerControllerAthenaXPComponent* MatchXPComponent = UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress()
-        ? static_cast<UFortPlayerControllerAthenaXPComponent*>(PlayerController->XPComponent) : nullptr)
-    {
-        UFortRegisteredPlayerInfo* PlayerInfo = static_cast<UFortRegisteredPlayerInfo*>(PlayerController->MyPlayerInfo);
-        MatchXPComponent->SendEndOfMatchQuests(PlayerInfo ? PlayerInfo->GetAthenaQuestManager() : nullptr);
-    }
-#endif
-}
-
 void AFortPlayerControllerAthena::HookCallSites()
 {
 #if WITH_SERVER_CODE
     if (uint8_t* const Call = Finder::PawnPendingDestroyRemovalCall())
     {
-        Hooks::RedirectCall(L"AFortPlayerControllerAthena::PawnPendingDestroy RemoveFromAlivePlayers", Call, reinterpret_cast<void*>(&PawnPendingDestroyRemovalCall));
+        Hooks::RedirectCall(L"AFortPlayerControllerAthena::PawnPendingDestroy -> AFortGameModeAthena::CleanupLatePlayerRespawnAttempt", Call, reinterpret_cast<void*>(&AFortGameModeAthena::CleanupLatePlayerRespawnAttemptCall));
     }
     // The end-of-match screen's stats (AFortPlayerController::SendMatchStatsForPlayer) are read with the StatManager's
     // getter: found now, on a build whose screen takes them, so the log tells at the start.

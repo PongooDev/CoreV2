@@ -758,7 +758,8 @@ namespace Finder
     uint8_t* GameFeaturePluginManagerLoadFeatureSite(uint8_t Frontend, uint8_t Loaded);
     uint8_t* GameFeaturePluginManagerStateChangedFeatureSite(uint8_t Frontend, uint8_t Loaded);
     // AFortPlayerControllerAthena::PawnPendingDestroy's call that takes a player whose pawn is destroyed without dying out of the
-    // match, where it is stripped (10.40, 11.11). Null on a build that keeps it (9.00).
+    // match (AFortGameModeAthena::CleanupLatePlayerRespawnAttempt), where it is stripped (9.41 to 12.61). Null on a build that
+    // keeps it (9.00).
     uint8_t* PawnPendingDestroyRemovalCall();
     // The calls to the stripped AFortGameModeAthena::ClearArea: where AFortAthenaMutator_Disco puts a dance floor down, in
     // AAthenaCapturePoint's Tick and where AFortAthenaMutator_DeimosSurvival puts its objective down. Empty on a build that

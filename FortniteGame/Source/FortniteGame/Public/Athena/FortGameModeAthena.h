@@ -267,6 +267,14 @@ public:
     // the first 2 answer (AFortAthenaMutator::FortGameModeAthena_ShouldRemoveFromAlivePlayers); true by default and on
     // builds without the question. The name is Core's: Epic's is inline.
     bool ShouldRemoveFromAlivePlayers(uint8_t DeathCause) const;
+    // The game mode's call from AFortPlayerControllerAthena::PawnPendingDestroy (21.40 0x149114940 -> 0x148FAFFA0; 12.61
+    // 0xFFFF80099AA0A35A), for a player still marked alive whose pawn goes in the safe zones phase without a respawn: they
+    // leave the alive players. Stripped by 9.41 (the shared empty function); 9.00 makes the call inside it itself, so
+    // there the finder finds nothing. Its other caller, FixupInvalidRespawnStats (21.40 0x1490F39C0, 12.61
+    // 0xFFFF80099A9FC2BC), isn't redirected: what Epic's body does past the removal is unknown, and that path runs for a
+    // player waiting on a respawn as the game ends.
+    void CleanupLatePlayerRespawnAttempt(AFortPlayerControllerAthena* PC);
+    static void CleanupLatePlayerRespawnAttemptCall(AFortGameModeAthena* GameMode, AFortPlayerControllerAthena* PC);
 
     // The player bot manager (8.20+, a UFortServerBotManagerAthena), which AFortAthenaMutator_Bots' BeginPlay has the game
     // mode make (CreateServerBotManager).

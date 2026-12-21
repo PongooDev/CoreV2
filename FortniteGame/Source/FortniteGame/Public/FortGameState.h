@@ -13,6 +13,7 @@
 #include "UObject/Stack.h"
 
 class AFortMissionManager;
+class AFortMissionStormShield;
 class AFortPlayerState;
 class AFortPoiManager;
 class AFortTimeOfDayManager;
@@ -215,6 +216,12 @@ public:
     DefineUProperty(AFortVisibilityManager*, VisibilityManager)
     // AFortGameStateBase's: the world's time of day.
     DefineOptionalUProperty(AFortTimeOfDayManager*, FortTimeOfDayManager)
+    // AFortGameStateBase's (12.61 +0x2D8, OnRep_StormShield): the mission storm shield, set by AFortGameStateBase::
+    // SetStormShield (12.61 0xFFFF80099AECF700: authority only, ForceNetUpdate, broadcasts OnStormShieldCreated +0x2A8),
+    // which AFortMissionStormShield::BeginPlay (12.61 0xFFFF80099B0F80D0, intact) calls when bRegisterWithGameState
+    // (+0x458, true from the constructor). 21.40 keeps it on UFortMissionStormShieldManager (0x14A197650).
+    DefineOptionalUProperty(AFortMissionStormShield*, StormShield)
+    static bool HasStormShield() { return Member_StormShield.IsAvailable(); }
     // The match's POI manager (reflected with OnRep_PoiManager in 12.00 and 12.60, +0x308 in 12.60):
     // AFortGameModeAthena::InitGameState spawns it here (21.40 0x148FC94D0) and OnPlaylistDataLoaded initializes this
     // one (0x148FD22D3).

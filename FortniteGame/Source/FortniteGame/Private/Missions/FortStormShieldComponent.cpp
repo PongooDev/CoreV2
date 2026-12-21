@@ -1,6 +1,8 @@
 #include "pch.h"
 #include "Missions/FortStormShieldComponent.h"
 #include "Building/BuildingActor.h"
+#include "Engine/World.h"
+#include "FortGameState.h"
 #include "Kismet/GameplayStatics.h"
 #include "Logging/LogMacros.h"
 #include "Missions/FortMissionStormSafeZone.h"
@@ -10,24 +12,35 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortStormShield, Log, All);
 
+AFortMissionStormShield* UFortStormShieldComponent::GetStormShield() const
+{
+    if (!AFortGameState::HasStormShield())
+    {
+        return nullptr;
+    }
+    const AActor* Owner = GetOwner();
+    UWorld* World = Owner ? Owner->GetWorld() : nullptr;
+    AFortGameState* GameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    return GameState ? static_cast<AFortMissionStormShield*>(GameState->StormShield) : nullptr;
+}
+
 bool UFortStormShieldComponent::IsInSafeZone(AFortMissionStormSafeZone*& OutSafeZone)
 {
 #if WITH_SERVER_CODE
-    // Epic's: the game's one mission storm shield (UFortMissionStormShieldManager::GetMissionStormShield 0x14A17DC10),
-    // none when IsAntiStormShield; the first of its SafeAreas whose SafeZoneRadius holds the owner (3D, from the root
-    // components). 12.x has no UFortMissionStormShieldManager, so every non-anti storm shield's SafeAreas are searched.
+    // Epic's (21.40 0x14AEA7720, 12.61 0xFFFF80099B50AE20): the game's one mission storm shield (GetStormShield), none
+    // when IsAntiStormShield; the first of its SafeAreas whose SafeZoneRadius holds the owner (3D, from the root
+    // components). Only the shield that registered with the game state counts, not every shield in the world.
     AActor* Owner = GetOwner();
     if (!Owner || !Owner->GetRootComponent() || !AFortMissionStormShield::HasSafeAreas() || !AFortMissionStormSafeZone::HasSafeZoneRadius())
     {
         return OutSafeZone != nullptr;
     }
     const FVector OwnerLocation = Owner->GetTransform().GetLocation();
-    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(Owner, AFortMissionStormShield::StaticClass()))
+    const auto FindSafeArea = [&OwnerLocation, &OutSafeZone](AFortMissionStormShield* StormShield)
     {
-        AFortMissionStormShield* StormShield = static_cast<AFortMissionStormShield*>(Actor);
-        if (!StormShield || StormShield->Role != ROLE_Authority || StormShield->IsAntiStormShield())
+        if (!StormShield || StormShield->IsAntiStormShield())
         {
-            continue;
+            return false;
         }
         for (AFortMissionStormSafeZone* Zone : StormShield->SafeAreas)
         {
@@ -36,6 +49,21 @@ bool UFortStormShieldComponent::IsInSafeZone(AFortMissionStormSafeZone*& OutSafe
                 OutSafeZone = Zone;
                 return true;
             }
+        }
+        return false;
+    };
+    if (AFortGameState::HasStormShield())
+    {
+        FindSafeArea(GetStormShield());
+        return OutSafeZone != nullptr;
+    }
+    // Fallback for a build whose game state doesn't reflect StormShield: every authority storm shield's SafeAreas.
+    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(Owner, AFortMissionStormShield::StaticClass()))
+    {
+        AFortMissionStormShield* StormShield = static_cast<AFortMissionStormShield*>(Actor);
+        if (StormShield && StormShield->Role == ROLE_Authority && FindSafeArea(StormShield))
+        {
+            return true;
         }
     }
 #endif

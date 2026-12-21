@@ -481,7 +481,7 @@ namespace Natives
     inline void (*AFortWorldManager_OnWorldRecordQueryComplete)(AFortWorldManager* This, bool bSuccess) = nullptr;
     inline void (*AFortLobbyBeaconHost_SetWorldRecordLoaded)(AFortLobbyBeaconHost* This, bool bInWorldRecordLoaded) = nullptr;
     inline bool (*AFortPlayerController_InitializeMcpProfile)(AFortPlayerController* This, const void* OnComplete) = nullptr;
-    inline void (*AFortPlayerController_TrySetHeroImplementation)(AFortPlayerController* This, const UFortHero* NewHero, bool bSendToServer, bool bUnused) = nullptr;
+    inline bool (*AFortPlayerController_TrySetHeroImplementation)(AFortPlayerController* This, const UFortHero* NewHero, bool bUserRequested, bool bForceRespawn) = nullptr;
     inline void (*AFortPlayerState_SetHeroType)(AFortPlayerState* This, UFortHero* Hero) = nullptr;
     // From 1.9 (1.9 0x87A800, 2.5 0xE4FAE0, 3.0 0xE75BB0); null on 1.1 to 1.8.2, which don't have it.
     inline void (*AFortPlayerState_ApplyCharacterCustomization)(AFortPlayerState* This, AFortPlayerPawn* Pawn) = nullptr;

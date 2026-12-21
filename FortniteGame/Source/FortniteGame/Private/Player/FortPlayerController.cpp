@@ -1506,7 +1506,7 @@ void AFortPlayerController::HookQuickBarRecordVTables()
     }
 }
 
-void AFortPlayerController::TrySetHeroImplementation(const UFortHero* NewHero, bool bSendToServer, bool bUnused)
+bool AFortPlayerController::TrySetHeroImplementation(const UFortHero* NewHero, bool bUserRequested, bool bForceRespawn)
 {
 #if WITH_SERVER_CODE
     // Battle Royale plays one of the controller's DefaultHeroes (HID_Commando_Athena_*), which its GetOrInitializeHero
@@ -1524,21 +1524,19 @@ void AFortPlayerController::TrySetHeroImplementation(const UFortHero* NewHero, b
     if (AthenaController && AthenaController->PlaysBattleRoyaleHeroes() && !AthenaController->IsDefaultHero(NewHero))
     {
         UE_LOG(LogFort, Log, TEXT("TrySetHeroImplementation: %s plays a Battle Royale hero, not %s"), *GetName(), *NewHero->GetName());
-        if (AthenaController->HasDefaultHeroes())
-        {
-            AthenaController->GetOrInitializeHero();
-        }
-        return;
+        // Whether the controller now has a hero, as the original answers whether it set one.
+        return AthenaController->HasDefaultHeroes() && AthenaController->GetOrInitializeHero() != nullptr;
     }
 #endif
 
-    // 8.00 (CL-5203069) has no TrySetHeroImplementation to hook: Resolve.cpp leaves its native null and turns Core's
-    // hero hook off, because the game's hero loadout system sets the hero. SetupHero still reaches this when a player
+    // From 8.00 (CL-5203069) Resolve.cpp leaves the native null and Core's hero hook off, because the game's hero
+    // loadout system sets the hero (the function itself is still there, 12.61 +0x23ACE00). SetupHero still reaches this when a player
     // possesses, so without this guard the call ran a null pointer (0xC0000005 at 0x0, Core.dll+0x329343, from
     // AFortPlayerControllerAthena::SetupHero). Leave the hero to 8.00's loadout system there.
+    bool bHeroSet = false;
     if (CanTrySetHero())
     {
-        TrySetHeroImplementationOG(this, NewHero, bSendToServer, bUnused);
+        bHeroSet = TrySetHeroImplementationOG(this, NewHero, bUserRequested, bForceRespawn);
     }
 
 #if WITH_SERVER_CODE
@@ -1565,6 +1563,7 @@ void AFortPlayerController::TrySetHeroImplementation(const UFortHero* NewHero, b
         ApplyHeroAbilityKitItems(NewHero);
     }
 #endif
+    return bHeroSet;
 }
 
 void AFortPlayerController::ApplyHeroAbilityKitItems(const UFortHero* Hero)
@@ -4141,9 +4140,9 @@ void AFortPlayerController::PossessHK(AFortPlayerController* This, APawn* InPawn
     This->Possess(InPawn);
 }
 
-void AFortPlayerController::TrySetHeroImplementationHK(AFortPlayerController* This, const UFortHero* NewHero, bool bSendToServer, bool bUnused)
+bool AFortPlayerController::TrySetHeroImplementationHK(AFortPlayerController* This, const UFortHero* NewHero, bool bUserRequested, bool bForceRespawn)
 {
-    This->TrySetHeroImplementation(NewHero, bSendToServer, bUnused);
+    return This->TrySetHeroImplementation(NewHero, bUserRequested, bForceRespawn);
 }
 
 void AFortPlayerController::ServerExecuteInventoryItem_ImplementationHK(AFortPlayerController* This, FGuid ItemGuid)
@@ -4205,7 +4204,18 @@ void AFortPlayerController::Hook()
     // A post-call detour on intact code, kept because Epic's inventory and quickbar grant has no surviving call site,
     // stub or delegate (AFortPlayerController::InitializeMcpProfile's comment).
     Hooks::Detour(L"AFortPlayerController::InitializeMcpProfile", reinterpret_cast<void*>(Natives::AFortPlayerController_InitializeMcpProfile), &InitializeMcpProfileHK, &InitializeMcpProfileOG);
-    // 8.00 has no TrySetHeroImplementation (its hero loadout system sets heroes): CanTrySetHero stays false there.
+    // A detour on intact code (1.x-7.40; 7.40 +0x1439170 has 21.40's 0x14ABB9AF0 flow: the player state's SetHero,
+    // MyHero, the registered player info (21.40: lobby beacon), the client's ServerSetHero, one more virtual).
+    // It stays because none of its three additions has a trigger of Epic's to move to:
+    // - refusing a Save the World hero in Battle Royale has to stop the call itself (the MCP profile and ServerSetHero
+    //   set the account's hero through it);
+    // - Epic's server call of the player state's ApplyCustomizationToCharacter virtual after SetHero is compiled out on
+    //   every build checked, with no stub or delegate (AFortPlayerState::Hook's comment);
+    // - the hero kit items' grant to the world inventory has no surviving caller: 21.40's TrySetHeroImplementation ends
+    //   in ApplyHeroAccountItems (0x14AB19360, Zone override 0x14ABD1A00), which only adds the kits' schematics to the
+    //   account items, the PvE override's gadget refresh (0x14AF575F0) is client-only, and 8.00 replaced hero kits
+    //   with the hero loadout.
+    // From 8.00 the native is null (Resolve.cpp): CanTrySetHero stays false there.
     if (Natives::AFortPlayerController_TrySetHeroImplementation)
     {
         Hooks::Detour(L"AFortPlayerController::TrySetHeroImplementation", reinterpret_cast<void*>(Natives::AFortPlayerController_TrySetHeroImplementation), &TrySetHeroImplementationHK, &TrySetHeroImplementationOG);

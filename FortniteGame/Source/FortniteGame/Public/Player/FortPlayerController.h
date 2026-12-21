@@ -327,9 +327,10 @@ public:
     void ServerAcknowledgeDelayedQuickBarAction_Implementation(const TArray<uint16_t>& ProcessedActionIds);
     // 8.00 (CL-5203069) on: the ids are uint32 and the queue is the fast array container.
     void ServerAcknowledgeDelayedQuickBarAction_Implementation(const TArray<uint32_t>& ProcessedActionIds);
-    // 21.40 (slot 914) returns bool; the builds Core detours it on return void (1.7.2's AFortPlayerController 0x829740;
-    // its Athena override 0x44A7F0 calls it and returns nothing meaningful), so Core keeps their void.
-    void TrySetHeroImplementation(const UFortHero* NewHero, bool bSendToServer, bool bUnused);
+    // 21.40's signature (slot 914, 0x14ABB9AF0). 1.7.2's body (0x829740) returns void, but by 7.40 (+0x1439170) it
+    // returns whether the hero was set and AFortPlayerControllerAthena's override (+0xDB2BB0) reads that to set
+    // StrongMyHero, so the detour must hand the original's result back. On a void build the callers ignore it.
+    bool TrySetHeroImplementation(const UFortHero* NewHero, bool bUserRequested, bool bForceRespawn);
     void ApplyHeroAbilityKitItems(const UFortHero* Hero);
     void ApplyHarvestingTool();
     void ServerExecuteInventoryItem_Implementation(FGuid ItemGuid);
@@ -508,8 +509,8 @@ private:
     static bool ForceEquipValidWeaponHK(AFortPlayerController* This);
     static void PushToTalkPressedHK(AFortPlayerController* This);
     static void PushToTalkReleasedHK(AFortPlayerController* This);
-    static inline void (*TrySetHeroImplementationOG)(AFortPlayerController* This, const UFortHero* NewHero, bool bSendToServer, bool bUnused) = nullptr;
-    static void TrySetHeroImplementationHK(AFortPlayerController* This, const UFortHero* NewHero, bool bSendToServer, bool bUnused);
+    static inline bool (*TrySetHeroImplementationOG)(AFortPlayerController* This, const UFortHero* NewHero, bool bUserRequested, bool bForceRespawn) = nullptr;
+    static bool TrySetHeroImplementationHK(AFortPlayerController* This, const UFortHero* NewHero, bool bUserRequested, bool bForceRespawn);
     static void ServerExecuteInventoryItem_ImplementationHK(AFortPlayerController* This, FGuid ItemGuid);
     static void ServerSpawnInventoryDrop_ImplementationHK(AFortPlayerController* This, const FGuid& ItemGuid, int32_t Count);
     static void ServerAttemptInventoryDrop_ImplementationHK(AFortPlayerController* This, const FGuid& ItemGuid, int32_t Count, bool bTrash);

@@ -5975,15 +5975,16 @@ static void ResolveZone()
         TrySetHero = OnlyCaller(SetHero);
     }
     // 8.00 (CL-5203069) replaced setting a hero with the campaign hero loadout system (UFortCampaignHeroLoadoutItem,
-    // UFortHeroGameplayDefinition): the exe has no TrySetHeroImplementation to detour (its hero setter's only direct
-    // caller is the Battle Royale player state's virtual override) and its UFortHeroType has no AbilityKits, so Core's
-    // hero hook and the hero kit path are off there. The game's own loadout code applies the hero: its
+    // UFortHeroGameplayDefinition): its UFortHeroType has no AbilityKits and the hero setter's only direct caller is the
+    // Battle Royale player state's virtual override, so the search above can't reach TrySetHeroImplementation (which
+    // calls the setter through the vtable; still intact on 12.00 +0x21435A0 and 12.61 +0x23ACE00) and Core's hero hook
+    // and the hero kit path are off there. The game's own loadout code applies the hero: its
     // UFortGlobals::ApplyHeroEffectsAndAbilities (still the 7.00 shape, loadout first) is called from three functions.
     const bool HeroLoadoutBuild = Packed::Changelist() >= 5203069;
     if (HeroLoadoutBuild)
     {
         Natives::AFortPlayerController_TrySetHeroImplementation = nullptr;
-        Log::Info(L"Finder: AFortPlayerController::TrySetHeroImplementation isn't in this build (8.00's hero loadout system sets heroes); Core's hero hook is off");
+        Log::Info(L"Finder: AFortPlayerController::TrySetHeroImplementation is left unhooked from 8.00 (its hero loadout system sets heroes); Core's hero hook is off");
         Natives::UFortGlobals_ApplyHeroEffectsAndAbilitiesCampaignOnly = true;
         Log::Info(L"Finder: AFortGameState::ApplyHomebaseEffectsOnPlayerSetup applies the hero's effects and abilities in Save the World only; Battle Royale's players get the generic ability set on possession");
     }

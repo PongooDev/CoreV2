@@ -6,6 +6,8 @@
 #include "Log.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
+#include "OnlineSubsystemImpl.h"
+#include "Packed.h"
 #include "GameFramework/OnlineReplStructs.h"
 #include "HAL/PlatformTime.h"
 
@@ -87,6 +89,14 @@ bool FOnlineVoiceImpl::InitHK(FOnlineVoiceImpl* This)
     {
         Callback();
     }
+#if UE_SERVER
+    // Before Init asks the subsystem whether it is dedicated (13.00 gets here before Core's thread swapped IsDedicated,
+    // Server Boot.cpp).
+    if (Packed::IsPacked() && FOnlineSubsystemImpl::HookVTablesOnce())
+    {
+        Log::Info(L"Voice chat: the online subsystem started its voice interface before Core had swapped IsDedicated, swapped now");
+    }
+#endif
     const bool bReady = InitOG(This);
     bInitSeen = true;
     if (bReady)

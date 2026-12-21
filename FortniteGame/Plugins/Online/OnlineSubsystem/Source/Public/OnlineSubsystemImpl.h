@@ -21,6 +21,11 @@ public:
     // hands over. The online subsystem starts during PreInit and makes its voice interface there, as a server's (which
     // forwards voice and needs no voice engine) only if it already answers that it is dedicated.
     static void HookVTables();
+    // HookVTables after resolving IsDedicated, once, on whichever thread comes first: Core's as the stub hands over, or
+    // the engine's as the subsystem starts its voice interface (FOnlineVoiceImpl::InitHK), which on 13.00 (UE 4.26)
+    // is 0.3 s after the handover, before Core's thread got there. The other thread waits until the slots are swapped.
+    // True if this call swapped them.
+    static bool HookVTablesOnce();
 
     // Run once, on the thread that first asks whether the subsystem is dedicated (the engine's, as the online subsystem
     // starts during PreInit), before it gets the answer.

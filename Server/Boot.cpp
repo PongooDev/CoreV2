@@ -410,11 +410,13 @@ static void Start()
         {
             FOnlineSubsystemImpl::BeforeFirstDedicatedCheck = &CombineServerConfig;
         }
+        // 13.00 reached FOnlineVoiceImpl::Init (+0x1116900), whose IsDedicated call (the subsystem's vtable +0x118, after
+        // it reads bHasVoiceEnabled) came 0.12 s before this thread had swapped IsDedicated: the subsystem went
+        // unrecorded, the config merge fell to InstallHooks and the MCP services never got the server's permission. The
+        // swap now also goes in from the voice Init hook (FOnlineVoiceImpl::InitHK), which is in by then; the voice Init's
+        // own IsDedicated call then runs the merge and records the subsystem, as on 12.61.
         FOnlineVoiceImpl::Hook();
-        if (Finder::ResolveOnlineSubsystemIsDedicated())
-        {
-            FOnlineSubsystemImpl::HookVTables();
-        }
+        FOnlineSubsystemImpl::HookVTablesOnce();
     }
 
     if (!Finder::ResolveRuntime())

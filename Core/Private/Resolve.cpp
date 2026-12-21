@@ -12624,6 +12624,83 @@ bool Finder::ResolveSharedAnimLive(ptrdiff_t RepSharedAnimInfoOffset)
     return true;
 }
 
+// 13.20 (CL-13777676): UFortCurieFirePropagationManager::NotifyElementAttached 0x225C310 and Tick 0x22670B0 with
+// UFortCurieSpatialManager's stubs inlined (see FFortCurieSpatialManagerCalls).
+static bool ResolveInlinedFortCurieSpatialManager(uintptr_t Attached, uintptr_t Tick, Finder::FFortCurieSpatialManagerCalls& OutCalls)
+{
+    UClass* const BuildingClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.BuildingSMActor");
+    const UProperty* const AttachedActors = BuildingClass ? BuildingClass->FindPropertyByName(FName(L"AttachedBuildingActors", FNAME_Find)) : nullptr;
+    const int32_t Offset = AttachedActors ? AttachedActors->GetOffset_ForInternal() : 0;
+    const auto SmallFunctionEnd = [](uintptr_t Target)
+    {
+        const uintptr_t End = IsInText(Target) && Finder::FunctionStart(Target) == Target ? Finder::FunctionEnd(Target) : 0;
+        return End && End - Target < 0x100 ? End : 0;
+    };
+    // StaticClass() starts by loading its class pointer (mov rax, [rip+disp32]) within its first instructions.
+    const auto IsBuildingStaticClass = [BuildingClass](uintptr_t Target)
+    {
+        const uintptr_t Load = IsInText(Target) ? FindInstruction(Target, Target + 0x18, { 0x48, 0x8B, 0x05 }) : 0;
+        return Load && BuildingClass && *reinterpret_cast<UClass* const*>(Finder::RelativeTarget(Load, 3, 7)) == BuildingClass;
+    };
+
+    // The player-built test (0x22507F0, called at 0x225C7F5): the only function NotifyElementAttached calls that itself
+    // asks for ABuildingSMActor::StaticClass().
+    std::vector<uintptr_t> Tests;
+    for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Attached))
+    {
+        const auto Inner = SmallFunctionEnd(Target) ? Finder::DecodedDirectCalls(Target) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+        if (std::any_of(Inner.begin(), Inner.end(), [&IsBuildingStaticClass](const auto& Call) { return IsBuildingStaticClass(Call.second); }))
+        {
+            Tests.push_back(Site);
+        }
+    }
+
+    // The entry's array = MoveTemp(neighbours), then its Shrink (0x225D044): lea rdx, [rsp+30h]; lea rcx, [rdi+120h];
+    // call; mov edx, [rdi+128h]; cmp [rdi+12Ch], edx.
+    std::vector<uintptr_t> Moves;
+    const uintptr_t AttachedEnd = Finder::FunctionEnd(Attached);
+    for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Attached))
+    {
+        const uintptr_t Begin = Site - 12;
+        if (Begin <= Attached || Site + 17 > AttachedEnd || FindInstruction(Begin, Site + 1, { 0x48, 0x8D, 0x54, 0x24, -1, 0x48, 0x8D, -1, -1, -1, -1, -1, 0xE8 }) != Begin)
+        {
+            continue;
+        }
+        const int32_t Array = *reinterpret_cast<const int32_t*>(Site - 4);
+        if (Byte(Site + 5) == 0x8B && Byte(Site + 11) == 0x39 && *reinterpret_cast<const int32_t*>(Site + 7) == Array + 8 && *reinterpret_cast<const int32_t*>(Site + 13) == Array + 12)
+        {
+            Moves.push_back(Site);
+        }
+    }
+
+    // The copy of ABuildingSMActor::AttachedBuildingActors (0x2254DC0, called at 0x2267C09): reads the array and its count.
+    std::vector<uintptr_t> Copies;
+    for (const auto& [Site, Target] : Offset > 0 ? Finder::DecodedDirectCalls(Tick) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        const uintptr_t End = SmallFunctionEnd(Target);
+        const auto Reads = [Target, End](int32_t Value)
+        {
+            return FindInstruction(Target, End, { Value & 0xFF, (Value >> 8) & 0xFF, (Value >> 16) & 0xFF, (Value >> 24) & 0xFF }) != 0;
+        };
+        if (End && Reads(Offset) && Reads(Offset + 8))
+        {
+            Copies.push_back(Site);
+        }
+    }
+    if (Tests.size() != 1 || Moves.size() != 1 || Copies.size() != 1)
+    {
+        Log::Error(L"Finder: UFortCurieFirePropagationManager::NotifyElementAttached 0x{:X} (stubs inlined) has {} player-built tests and {} moves of its neighbours, Tick 0x{:X} {} copies of a "
+            L"building's attached actors (1 of each expected): fire doesn't spread", Attached - Finder::ImageBase(), Tests.size(), Moves.size(), Tick - Finder::ImageBase(), Copies.size());
+        return false;
+    }
+    OutCalls.IsPlayerBuiltAttached = reinterpret_cast<uint8_t*>(Tests[0]);
+    OutCalls.MoveNeighborsAttached = reinterpret_cast<uint8_t*>(Moves[0]);
+    OutCalls.GetAttachedActorsTick = reinterpret_cast<uint8_t*>(Copies[0]);
+    Log::Info(L"Finder: UFortCurieSpatialManager's members are stripped and inlined: UFortCurieFirePropagationManager::NotifyElementAttached 0x{:X} looks for neighbours at 0x{:X} and keeps them at "
+        L"0x{:X}, Tick 0x{:X} at 0x{:X}", Attached - Finder::ImageBase(), Tests[0] - Finder::ImageBase(), Moves[0] - Finder::ImageBase(), Tick - Finder::ImageBase(), Copies[0] - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveFortCurieSpatialManagerLive(FFortCurieSpatialManagerCalls& OutCalls)
 {
     if (!CdoVTable(L"/Script/FortniteGame.FortCurieFirePropagationManager"))
@@ -12653,6 +12730,10 @@ bool Finder::ResolveFortCurieSpatialManagerLive(FFortCurieSpatialManagerCalls& O
     };
     const std::vector<uintptr_t> AttachedSites = StubCalls(Attached);
     const std::vector<uintptr_t> TickSites = StubCalls(Tick);
+    if (Attached && Tick && AttachedSites.empty() && TickSites.empty())
+    {
+        return ResolveInlinedFortCurieSpatialManager(Attached, Tick, OutCalls);
+    }
     uintptr_t BoundsHelper = 0;
     if (AttachedSites.size() == 2)
     {

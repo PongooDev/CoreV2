@@ -13,6 +13,7 @@ struct FGameplayTag;
 // "return false" stub (0x904B70), so a burning actor finds no neighbour and rejects any it is given.
 // The Flare Gun's fire mesh (BGA_GenericCurieFuel_Parent) ignites only itself on impact: without these not even the
 // building it lands on burns.
+// 13.20 (CL-13777676) inlines the stubs; HookCalls then works at the places in the fire manager they left.
 // 🟡 Core's names and bodies: the build keeps only the calls and their arguments.
 class UFortCurieSpatialManager : public UObject
 {

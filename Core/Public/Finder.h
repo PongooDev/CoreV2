@@ -405,6 +405,13 @@ namespace Finder
         uint8_t* GetActorsInBoundsAttached = nullptr;
         uint8_t* GetActorsInBoundsTick = nullptr;
         uint8_t* CanPropagateBetweenActors = nullptr;
+        // 13.20 (CL-13777676) inlines the stubs away, so none of the four above is left. What still marks their place in
+        // NotifyElementAttached: the player-built test whose answer nothing reads (the neighbour look-up it chose is gone)
+        // and the move of the neighbours it found into the new fire's entry; in Tick: the copy of a newly burning
+        // building's attached actors.
+        uint8_t* IsPlayerBuiltAttached = nullptr;
+        uint8_t* MoveNeighborsAttached = nullptr;
+        uint8_t* GetAttachedActorsTick = nullptr;
     };
     bool ResolveFortCurieSpatialManagerLive(FFortCurieSpatialManagerCalls& OutCalls);
     // From 5.40: UAthenaAISense_Hearing::Update's AFortAIDirector::GetCurrent call (its one call of the shared return-0

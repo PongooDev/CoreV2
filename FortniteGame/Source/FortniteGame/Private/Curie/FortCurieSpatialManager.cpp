@@ -1,6 +1,6 @@
 #include "pch.h"
 #include "Curie/FortCurieSpatialManager.h"
-#include "Building/BuildingActor.h"
+#include "Building/BuildingSMActor.h"
 #include "Finder.h"
 #include "GameFramework/Actor.h"
 #include "Hooks.h"
@@ -57,44 +57,36 @@ bool UFortCurieSpatialManager::GetActorBounds(const AActor* Actor, const UObject
 #endif
 }
 
-bool UFortCurieSpatialManager::GetActorsInBounds(const FBox* Bounds, TArray<AActor*>* OutActors) const
-{
 #if WITH_SERVER_CODE
-    if (!Bounds || !Bounds->IsValid || !OutActors)
-    {
-        return false;
-    }
+static bool GetBuildingsInBounds(const UObject* WorldContextObject, const FBox& Bounds, TArray<AActor*>& OutActors)
+{
     TArray<uint8_t> ObjectTypes;
     for (uint8_t ObjectType = 0; ObjectType < 32; ++ObjectType)
     {
         ObjectTypes.Add(ObjectType);
     }
-    const TArray<AActor*> Found = UKismetSystemLibrary::BoxOverlapActors(const_cast<UFortCurieSpatialManager*>(this), Bounds->GetCenter(), Bounds->GetExtent(), ObjectTypes,
+    const TArray<AActor*> Found = UKismetSystemLibrary::BoxOverlapActors(const_cast<UObject*>(WorldContextObject), Bounds.GetCenter(), Bounds.GetExtent(), ObjectTypes,
         ABuildingActor::StaticClass(), TArray<AActor*>());
     for (AActor* const Actor : Found)
     {
         const ABuildingActor* const Building = Cast<ABuildingActor>(reinterpret_cast<UObject*>(Actor));
         if (Building && !Building->bDestroyed)
         {
-            OutActors->AddUnique(Actor);
+            OutActors.AddUnique(Actor);
         }
     }
     static int32_t Logged = 0;
     if (Logged < LoggedFires)
     {
         ++Logged;
-        const FVector Center = Bounds->GetCenter();
-        UE_LOG(LogFortCurie, Log, TEXT("Fire: a burning actor at (%.0f, %.0f, %.0f) has %d buildings around it"), Center.X, Center.Y, Center.Z, OutActors->Num());
+        const FVector Center = Bounds.GetCenter();
+        UE_LOG(LogFortCurie, Log, TEXT("Fire: a burning actor at (%.0f, %.0f, %.0f) has %d buildings around it"), Center.X, Center.Y, Center.Z, OutActors.Num());
     }
-    return OutActors->Num() > 0;
-#else
-    return false;
-#endif
+    return OutActors.Num() > 0;
 }
 
-bool UFortCurieSpatialManager::CanPropagateBetweenActors(const AActor* Actor, const AActor* OtherActor) const
+static bool CanFireReach(const AActor* Actor, const AActor* OtherActor)
 {
-#if WITH_SERVER_CODE
     FBox Bounds;
     FBox OtherBounds;
     if (Actor == OtherActor || !GetCollidingBounds(Actor, Bounds) || !GetCollidingBounds(OtherActor, OtherBounds))
@@ -113,10 +105,100 @@ bool UFortCurieSpatialManager::CanPropagateBetweenActors(const AActor* Actor, co
         UE_LOG(LogFortCurie, Log, TEXT("Fire: %s burns and can spread to %s"), *Actor->GetName(), *OtherActor->GetName());
     }
     return bReaches;
+}
+
+// Everything a fire on Actor can spread to, as 13.00's NotifyElementAttached puts it together from the three members.
+static void GetFireNeighbors(const AActor* Actor, TArray<AActor*>& OutActors)
+{
+    FBox Bounds;
+    if (!GetCollidingBounds(Actor, Bounds))
+    {
+        return;
+    }
+    const FVector Expansion = DefaultFireBoundsExpansion();
+    TArray<AActor*> Buildings;
+    GetBuildingsInBounds(reinterpret_cast<const UObject*>(Actor), FBox(Bounds.Min - Expansion, Bounds.Max + Expansion), Buildings);
+    for (AActor* const Building : Buildings)
+    {
+        if (CanFireReach(Actor, Building))
+        {
+            OutActors.AddUnique(Building);
+        }
+    }
+}
+
+// 13.20: the neighbours of the actor NotifyElementAttached is handling, from the place that looked for them until the
+// place that keeps them. Both run once per call, in that order, on the game thread.
+static TArray<AActor*> AttachedNeighbors;
+#endif
+
+bool UFortCurieSpatialManager::GetActorsInBounds(const FBox* Bounds, TArray<AActor*>* OutActors) const
+{
+#if WITH_SERVER_CODE
+    return Bounds && Bounds->IsValid && OutActors && GetBuildingsInBounds(this, *Bounds, *OutActors);
 #else
     return false;
 #endif
 }
+
+bool UFortCurieSpatialManager::CanPropagateBetweenActors(const AActor* Actor, const AActor* OtherActor) const
+{
+#if WITH_SERVER_CODE
+    return CanFireReach(Actor, OtherActor);
+#else
+    return false;
+#endif
+}
+
+#if WITH_SERVER_CODE
+// 13.20 (CL-13777676) inlines the three stubs, so NotifyElementAttached rejects every neighbour and there is no call of
+// theirs to redirect. Epic's calls ran at the first of these places; the other two are where the result is used:
+//  - NotifyElementAttached's player-built test (0x225C7F5), which chose how to look for neighbours. Its answer is unread;
+//  - the move of the neighbours left (always none) into the new fire's entry (0x225D050);
+//  - Tick (0x2267C09), where a building that caught fire brings only the actors attached to it.
+// Tick checks every one again before it lights it (Curie container, not burning yet, fuel).
+static void HookInlinedCalls(const Finder::FFortCurieSpatialManagerCalls& Calls)
+{
+    const auto IsPlayerBuiltCall = +[](const UObject* FirePropagationManager, const AActor* Actor)
+    {
+        AttachedNeighbors.Reset();
+        GetFireNeighbors(Actor, AttachedNeighbors);
+        return false;
+    };
+    const auto MoveNeighborsCall = +[](TArray<AActor*>* Neighbors, TArray<AActor*>* Found)
+    {
+        *Neighbors = MoveTemp(*Found);
+        for (AActor* const Actor : AttachedNeighbors)
+        {
+            Neighbors->AddUnique(Actor);
+        }
+        AttachedNeighbors.Reset();
+        return Neighbors;
+    };
+    // Returns by value: the caller hands over uninitialized memory for the array and frees it.
+    const auto GetAttachedActorsCall = +[](const ABuildingSMActor* Building, void* Result)
+    {
+        TArray<AActor*>* const Actors = new (Result) TArray<AActor*>();
+        for (ABuildingActor* const Attached : Building->GetAttachedBuildingActors())
+        {
+            Actors->Add(reinterpret_cast<AActor*>(Attached));
+        }
+        GetFireNeighbors(reinterpret_cast<const AActor*>(Building), *Actors);
+        return Actors;
+    };
+    const bool bFind = Hooks::RedirectCall(L"UFortCurieSpatialManager::GetActorsInBounds (fire's NotifyElementAttached, inlined)", Calls.IsPlayerBuiltAttached, reinterpret_cast<void*>(IsPlayerBuiltCall));
+    const bool bKeep = Hooks::RedirectCall(L"UFortCurieFirePropagationManager::NotifyElementAttached's neighbours", Calls.MoveNeighborsAttached, reinterpret_cast<void*>(MoveNeighborsCall));
+    const bool bTick = Hooks::RedirectCall(L"UFortCurieSpatialManager::GetActorsInBounds (fire's Tick, inlined)", Calls.GetAttachedActorsTick, reinterpret_cast<void*>(GetAttachedActorsCall));
+    if (bFind && bKeep && bTick)
+    {
+        Log::Info(L"Fire: a burning building finds the buildings around it again (UFortCurieSpatialManager's stripped members, inlined on this build)");
+    }
+    else
+    {
+        Log::Error(L"Fire: UFortCurieSpatialManager's inlined members are not all restored (find {}, keep {}, tick {}), fire doesn't spread as it should", bFind, bKeep, bTick);
+    }
+}
+#endif
 
 void UFortCurieSpatialManager::HookCalls()
 {
@@ -130,6 +212,11 @@ void UFortCurieSpatialManager::HookCalls()
     Finder::FFortCurieSpatialManagerCalls Calls;
     if (!Finder::ResolveFortCurieSpatialManagerLive(Calls))
     {
+        return;
+    }
+    if (Calls.IsPlayerBuiltAttached)
+    {
+        HookInlinedCalls(Calls);
         return;
     }
     const auto GetActorBoundsCall = +[](const UFortCurieSpatialManager* This, const AActor* Actor, const UObject* CurieComponent, const FGameplayTag* ElementIdentifier, FBox* OutBounds)

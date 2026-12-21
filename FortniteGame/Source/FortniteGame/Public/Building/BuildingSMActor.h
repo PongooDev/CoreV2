@@ -83,6 +83,9 @@ public:
     DefineBitfieldUProperty(bRegisterWithStructuralGrid)
     DefineBitfieldUProperty(bIsForPreviewing)
     DefineUProperty(uint8_t, SavedDirectlySupportedStatus)
+    // The actors attached to this piece (not reflected in every build).
+    DefineOptionalUProperty(TArray<ABuildingActor*>, AttachedBuildingActors)
+    TArray<ABuildingActor*> GetAttachedBuildingActors() const { return Member_AttachedBuildingActors.IsAvailable() ? AttachedBuildingActors : TArray<ABuildingActor*>(); }
     // 12.21+ reflect it (12.30 execAddToGrid 0x2660A50 -> 0x1B31020); older builds may not.
     DefineUFunction(AddToGrid)
     DefineUProperty(uint8_t, BuildingAnimation)

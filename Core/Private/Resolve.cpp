@@ -25402,30 +25402,38 @@ uintptr_t Finder::AthenaMarkerComponentCreateMarkerInstance(ptrdiff_t MarkerInst
 {
     static const uintptr_t Function = [MarkerInstanceOffset]() -> uintptr_t
     {
-        const uintptr_t LocalAdd = MarkerInstanceOffset > 0 ? FunctionOf(L"Marker: Received a marker for a player we don't know about yet, ignored.") : 0;
+        uintptr_t LocalAdd = MarkerInstanceOffset > 0 ? FunctionOf(L"Marker: Received a marker for a player we don't know about yet, ignored.") : 0;
+        // 13.00 (CL-13649278) drops the "Marker: " prefix (0x1E7B83F in the local add 0x1E7B7D0).
+        LocalAdd = LocalAdd || MarkerInstanceOffset <= 0 ? LocalAdd : FunctionOf(L"Received a marker for a player we don't know about yet, ignored.");
         if (!LocalAdd)
         {
             return 0;
         }
-        for (const auto& [Call, Target] : Finder::DecodedDirectCalls(LocalAdd))
+        const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = Finder::DecodedDirectCalls(LocalAdd);
+        // 13.00 keeps the result without testing it: call 0x1E6CEC0; mov r13, rax; call (0x1E7B918). So a call whose
+        // result is only moved is taken when no tested one stores MarkerInstance.
+        for (const bool bRequireTest : { true, false })
         {
-            // mov r64, rax (REX.W 8B /r, register form), then test rax, rax.
-            const bool bResultTested = (Byte(Call + 5) & 0xFB) == 0x48 && Byte(Call + 6) == 0x8B && (Byte(Call + 7) & 0xC7) == 0xC0
-                && FindInstruction(Call + 8, Call + 11, { 0x48, 0x85, 0xC0 }) == Call + 8;
-            const uintptr_t End = bResultTested ? Finder::FunctionEnd(Target) : 0;
-            if (!End || End <= Target || End - Target > 0x600)
+            for (const auto& [Call, Target] : Calls)
             {
-                continue;
-            }
-            for (uintptr_t Address = Target; Address + 7 <= End; ++Address)
-            {
-                // mov [reg+disp32], r64 (REX.W 89 /r, mod 10, no SIB) to MarkerInstance.
-                const uint8_t ModRm = Byte(Address + 2);
-                if ((Byte(Address) & 0xF8) == 0x48 && Byte(Address + 1) == 0x89 && (ModRm & 0xC0) == 0x80 && (ModRm & 0x07) != 0x04
-                    && *reinterpret_cast<const int32_t*>(Address + 3) == static_cast<int32_t>(MarkerInstanceOffset))
+                // mov r64, rax (REX.W 8B /r, register form), then test rax, rax.
+                const bool bResultMoved = (Byte(Call + 5) & 0xFB) == 0x48 && Byte(Call + 6) == 0x8B && (Byte(Call + 7) & 0xC7) == 0xC0;
+                const bool bResultTested = bResultMoved && FindInstruction(Call + 8, Call + 11, { 0x48, 0x85, 0xC0 }) == Call + 8;
+                const uintptr_t End = (bRequireTest ? bResultTested : bResultMoved) ? Finder::FunctionEnd(Target) : 0;
+                if (!End || End <= Target || End - Target > 0x600)
                 {
-                    Log::Info(L"Finder: UAthenaMarkerComponent's marker instance step 0x{:X} (called at 0x{:X})", Target - Finder::ImageBase(), Call - Finder::ImageBase());
-                    return Target;
+                    continue;
+                }
+                for (uintptr_t Address = Target; Address + 7 <= End; ++Address)
+                {
+                    // mov [reg+disp32], r64 (REX.W 89 /r, mod 10, no SIB) to MarkerInstance.
+                    const uint8_t ModRm = Byte(Address + 2);
+                    if ((Byte(Address) & 0xF8) == 0x48 && Byte(Address + 1) == 0x89 && (ModRm & 0xC0) == 0x80 && (ModRm & 0x07) != 0x04
+                        && *reinterpret_cast<const int32_t*>(Address + 3) == static_cast<int32_t>(MarkerInstanceOffset))
+                    {
+                        Log::Info(L"Finder: UAthenaMarkerComponent's marker instance step 0x{:X} (called at 0x{:X})", Target - Finder::ImageBase(), Call - Finder::ImageBase());
+                        return Target;
+                    }
                 }
             }
         }

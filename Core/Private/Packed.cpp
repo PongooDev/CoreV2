@@ -50,6 +50,14 @@ static constexpr uint32_t FirstRecheckChangelist = 4000805;
 // that copies the reference in (exe+0x6FA2FF0, after its hash compare at +0x6C7BE40) never ran in a -nullrhi server:
 // not in the ticks held before UEngine::Start, nor after it, with or without Core's patches. The other three keys
 // are set by then (one by the stub, two by checks before Start). 9.41 has four such guards and boots without this.
+//
+// 13.00 (CL-13649278, CoreV2 #1199) dies even with the keys set: one frame into the held UEngine::Start ticks,
+// GMalloc has had 0x0E added to its low dword (the three threads all crash reading +0x9039B5's mov rax,[rcx] with
+// rcx = GMalloc = 0x...xx5EE/0x...xx7EE) before any Core patch lands, with every found key already at its
+// reference. So the packer's first-tick recheck restores the key to a disarmed value after ArmGuardKeys ran, and
+// the add fires at least once with that value. Setting the key is no longer enough; the three-instruction guard's
+// only side effect is the `add [rip+glob], r32` at Site+12, so Core replaces those six bytes with NOPs. The mov
+// and xor still run and only touch the temporary register, and the jmp after the add still returns to the game.
 static constexpr uint32_t FirstUnsetGuardKeyChangelist = 7658179;
 
 // Set from FCoreDelegates::OnFEngineLoopInitComplete's broadcast, on the game thread (WaitForCodeCheck).
@@ -536,6 +544,7 @@ int32_t Packed::ArmGuardKeys()
     const auto RipTarget = [](uintptr_t Instruction, size_t Length) { return Instruction + Length + *reinterpret_cast<const int32_t*>(Instruction + 2); };
     int32_t Guards = 0;
     int32_t Armed = 0;
+    int32_t Nopped = 0;
     for (uintptr_t Site = PackerBegin; Site + 18 <= PackerEnd; ++Site)
     {
         // The packer may leave pages of its section unreadable.
@@ -552,12 +561,32 @@ int32_t Packed::ArmGuardKeys()
         }
         const uintptr_t Key = RipTarget(Site, 6);
         const uintptr_t Reference = RipTarget(Site + 6, 6);
+        const uintptr_t Global = RipTarget(Site + 12, 6);
         if (Key < GameBegin || Key + 4 > GameEnd || Reference < GameBegin || Reference + 4 > GameEnd)
         {
             continue;
         }
         ++Guards;
         const uint32_t Expected = *reinterpret_cast<const uint32_t*>(Reference);
+
+        // NOP the `add [rip+glob], r32` itself (Site+12, six bytes). The mov and xor only touch the temporary
+        // register, so the trampoline still runs and still jumps back to the game; the add is the only side
+        // effect, and NOPping it beats arming the key on builds whose first-tick recheck disarms the key again
+        // (13.00 CoreV2 #1199). On builds whose recheck doesn't run, the NOP is redundant with the armed key.
+        const uintptr_t AddInstruction = Site + 12;
+        constexpr uint8_t AddSize = 6;
+        constexpr uint8_t Nops[AddSize] = { 0x90, 0x90, 0x90, 0x90, 0x90, 0x90 };
+        DWORD AddProtection = 0;
+        if (memcmp(reinterpret_cast<const void*>(AddInstruction), Nops, AddSize) != 0
+            && VirtualProtect(reinterpret_cast<void*>(AddInstruction), AddSize, PAGE_EXECUTE_READWRITE, &AddProtection))
+        {
+            memcpy(reinterpret_cast<void*>(AddInstruction), Nops, AddSize);
+            VirtualProtect(reinterpret_cast<void*>(AddInstruction), AddSize, AddProtection, &AddProtection);
+            FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void*>(AddInstruction), AddSize);
+            ++Nopped;
+            Log::Info(L"Packed exe: guard at +0x{:X} adds to +0x{:X}; add at +0x{:X} replaced with NOPs", Site - Finder::ImageBase(), Global - Finder::ImageBase(), AddInstruction - Finder::ImageBase());
+        }
+
         if (*reinterpret_cast<const uint32_t*>(Key) == Expected)
         {
             continue;
@@ -574,7 +603,7 @@ int32_t Packed::ArmGuardKeys()
                 Unset, Reference - Finder::ImageBase(), Expected);
         }
     }
-    Log::Info(L"Packed exe: {} of the packer's {} guard keys were unset and are set now", Armed, Guards);
+    Log::Info(L"Packed exe: {} of the packer's {} guards had their add NOPped, {} had their key set from unset", Nopped, Guards, Armed);
     return Armed;
 }
 

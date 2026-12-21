@@ -48,6 +48,10 @@ public:
     // Client: every local player controller gets its cheat manager as soon as it exists (#75), the way the controller's
     // CheatClass would on a listen server, so the game's own cheats work from the console after every travel.
     static void EnsureLocalCheatManager(class UGameInstance* GameInstance);
+    // Client: called from EnsureLocalCheatManager the first time it sees a local player controller (a travel
+    // makes a new one), so client views can bind to the new world once, from the game's own moment, instead
+    // of watching for the travel every frame. Set by UFortCheatManager::StartRoundEndSlowMoView.
+    static inline void (*OnLocalControllerChanged)(APlayerController* PlayerController) = nullptr;
     // Voice is push to talk on desktop: the server's ClientEnableNetworkVoice(true) (open microphone, from its
     // bRequiresPushToTalk=false, which Epic set for consoles) no longer turns the microphone on by itself. It is kept
     // here instead, and the game opens the microphone when the player's own voice chat setting is open microphone.

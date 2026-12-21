@@ -115,6 +115,7 @@ static void Start()
         UFortCheatManager::StartDisguiseView();
         UFortCheatManager::StartInfiniteMagazineView();
         UFortCheatManager::StartSpeedView();
+        UFortCheatManager::StartRoundEndSlowMoView();
         ABuildingSMActor::HookClientVTables();
     });
 

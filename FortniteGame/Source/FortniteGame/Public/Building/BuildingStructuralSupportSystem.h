@@ -56,6 +56,9 @@ class UBuildingStructuralSupportSystem : public UObject
 public:
     DefineUProperty(AFortNavigationGraph*, NavGraph)
 
+    // The world's zone game state's StructuralSupportSystem (21.40 0x1496DD190); null outside a zone game state.
+    static UBuildingStructuralSupportSystem* GetCurrent(const UObject* WorldContextObject);
+
     void InitializeGrid(const FVector* GridCenter, int32_t TileCells, int32_t TilesX, int32_t TilesY, int32_t CellsZ, int32_t MinCellZ);
     bool GetGrid(FVector& OutOrigin, int32_t OutSize[3]) const;
     // GridBounds (21.40's name, an FBox right after GridOrigin): the box InitializeGrid lays the grid out in, half a cell

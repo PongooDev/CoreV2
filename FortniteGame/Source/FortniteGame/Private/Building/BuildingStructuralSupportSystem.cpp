@@ -5,6 +5,7 @@
 #include "Containers/Array.h"
 #include "Engine/World.h"
 #include "Finder.h"
+#include "FortGameState.h"
 #include "Hooks.h"
 #include "Log.h"
 #include "Math/Box.h"
@@ -13,6 +14,7 @@
 #include "Math/Vector.h"
 #include "Natives.h"
 #include "ReflectionParams.h"
+#include "Templates/Casts.h"
 #include "Templates/UnrealTemplate.h"
 #include "Logging/LogMacros.h"
 
@@ -169,6 +171,14 @@ bool UBuildingStructuralSupportSystem::K2_GetWorldLocFromGridIndices(const FBuil
     }
     OutWorldLoc = *Location;
     return true;
+}
+
+UBuildingStructuralSupportSystem* UBuildingStructuralSupportSystem::GetCurrent(const UObject* WorldContextObject)
+{
+    UObject* const Context = const_cast<UObject*>(WorldContextObject);
+    UWorld* const World = !Context ? nullptr : Cast<UWorld>(Context) ? Cast<UWorld>(Context) : Context->GetWorld();
+    AFortGameStateZone* const GameState = World ? Cast<AFortGameStateZone>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    return GameState ? static_cast<UBuildingStructuralSupportSystem*>(GameState->StructuralSupportSystem) : nullptr;
 }
 
 bool UBuildingStructuralSupportSystem::GetGrid(FVector& OutOrigin, int32_t OutSize[3]) const

@@ -391,31 +391,28 @@ void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManage
     }
     UBuildingStructuralSupportSystem* SupportSystem = GameState ? static_cast<UBuildingStructuralSupportSystem*>(GameState->StructuralSupportSystem) : nullptr;
 
-    // Epic's world-ready step gives the building grid's bounds to UFortNavSystem::PrepareBoundsAndUnlock (6.31 0xB433E0,
-    // a virtual whose caller is stripped): the grid's GridBounds, for every agent, in the persistent level, which its
-    // GatherNavigationBounds override (6.31 0xB36A20) adds to the system's bounds when that level is valid. It then does
-    // what the steps below restored one by one (the missing navigation data, the octree, the initial building lock, whose
-    // release rebuilds the navmeshes inside those bounds) and gives the main navmesh the AI system's hot spot manager,
-    // which they didn't. Bounds and unlock are its own, so they are used wherever it is there intact. (#469's husks that
-    // never projected onto FortNavMesh-Husk, on 6.31 and 7.00 either way, had a navmesh with no geometry to build on:
-    // the static meshes' missing navigation collision, UNavCollision::CreateOnServer.) 21.40 has
-    // GridNavBounds and ShouldAddGridNavBound; which UniqueID Epic gives the grid's bounds isn't known: the support
-    // system's (one no volume has). It also runs the graph's OnWorldInitialized (12.10 0x15F1BA0), which lays the
-    // graph out itself wherever the build keeps its body: Core then leaves the cells to it (AFortNavigationGraph::
-    // IsOnWorldInitializedIntact), and Core's own copy runs only where it is stripped.
+    // Epic's world-ready step unlocks navigation with UFortNavSystem::ConfigureAndUnlockBuilding (21.40 0x153439C70,
+    // static; its caller is server code no client keeps, this function's 21.40 body is a 3-byte stub): the grid's
+    // GridBounds, for every agent, in the persistent level, UniqueID 42, to the virtual PrepareBoundsAndUnlock (6.31
+    // 0xB433E0, 7.40 slot 0x66, 12.00/12.61 slot 0x7E, 21.40 slot 0x8F), whose GatherNavigationBounds override (6.31
+    // 0xB36A20) adds them to the system's bounds when that level is valid. It then does what the steps below restored
+    // one by one (the missing navigation data, the octree, the initial building lock, whose release rebuilds the
+    // navmeshes inside those bounds) and gives the main navmesh the AI system's hot spot manager, which they didn't.
+    // (#469's husks that never projected onto FortNavMesh-Husk, on 6.31 and 7.00 either way, had a navmesh with no
+    // geometry to build on: the static meshes' missing navigation collision, UNavCollision::CreateOnServer.) It also runs
+    // the graph's OnWorldInitialized (12.10 0x15F1BA0), which lays the graph out itself wherever the build keeps its
+    // body: Core then leaves the cells to it (AFortNavigationGraph::IsOnWorldInitializedIntact), and Core's own copy runs
+    // only where it is stripped. Battle Royale doesn't come here: 21.40's intact AFortGameModeAthena::
+    // FinishWorldInitialization (0x148FBDA80) doesn't call it.
     bool bPreparedBounds = false;
     UFortNavSystem* const FortNavSys = NavSys ? Cast<UFortNavSystem>(reinterpret_cast<UObject*>(NavSys)) : nullptr;
     FBox GridBounds;
     if (FortNavSys && SupportSystem && SupportSystem->GetGridBounds(GridBounds))
     {
-        FNavigationBounds Bounds;
-        Bounds.UniqueID = SupportSystem->GetUniqueID();
-        Bounds.AreaBox = GridBounds;
-        Bounds.Level = FWeakObjectPtr(reinterpret_cast<UObject*>(static_cast<ULevel*>(World->PersistentLevel)));
         const TArray<ANavigationData*>& NavDataSet = NavSys->NavDataSet;
         const int32_t NumNavData = NavDataSet.Num();
         const double Started = NowMs();
-        bPreparedBounds = FortNavSys->PrepareBoundsAndUnlock(Bounds);
+        bPreparedBounds = UFortNavSystem::ConfigureAndUnlockBuilding(*World, false);
         if (bPreparedBounds)
         {
             const double Elapsed = NowMs() - Started;

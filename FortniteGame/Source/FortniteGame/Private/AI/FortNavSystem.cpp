@@ -1,10 +1,14 @@
 #include "pch.h"
 #include "AI/FortNavSystem.h"
+#include "Building/BuildingStructuralSupportSystem.h"
+#include "Engine/Level.h"
+#include "Engine/World.h"
 #include "Finder.h"
 #include "Log.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
 #include "ReflectionParams.h"
+#include "Templates/Casts.h"
 
 // Finder's results (std::vector of addresses and call pairs), kept by rule.
 #include <vector>
@@ -66,4 +70,24 @@ bool UFortNavSystem::PrepareBoundsAndUnlock(const FNavigationBounds& Bounds)
     }
     CallVirtual<void>(this, Index, &Bounds);
     return true;
+}
+
+bool UFortNavSystem::ConfigureAndUnlockBuilding(UWorld& World, bool bWaitForBuild)
+{
+    UBuildingStructuralSupportSystem* const SupportSystem = UBuildingStructuralSupportSystem::GetCurrent(reinterpret_cast<UObject*>(&World));
+    UNavigationSystem* const NavSys = World.GetNavigationSystem();
+    UFortNavSystem* const FortNavSys = NavSys ? Cast<UFortNavSystem>(reinterpret_cast<UObject*>(NavSys)) : nullptr;
+    FNavigationBounds Bounds;
+    // Epic copies GridBounds straight from the support system; Core reads it where its offset is found (GetGridBounds).
+    if (!SupportSystem || !FortNavSys || !SupportSystem->GetGridBounds(Bounds.AreaBox))
+    {
+        return false;
+    }
+    Bounds.UniqueID = 42;
+    Bounds.Level = FWeakObjectPtr(reinterpret_cast<UObject*>(static_cast<ULevel*>(World.PersistentLevel)));
+    if (bWaitForBuild)
+    {
+        UE_LOG(LogFortNavigation, Warning, TEXT("UFortNavSystem::ConfigureAndUnlockBuilding: bWaitForBuild is not done (EnsureBuildCompletion isn't resolved)"));
+    }
+    return FortNavSys->PrepareBoundsAndUnlock(Bounds);
 }

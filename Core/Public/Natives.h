@@ -1104,9 +1104,10 @@ namespace Natives
     inline ptrdiff_t AFortTeamInfoAthena_CurrentTeamScore = -1;
     // AFortTeamInfoAthena::bTeamIsDead (21.40's name; unreflected, 12.00 CL-11556442 +0x37C): Finder::ResolveTeamIsDeadLive.
     inline ptrdiff_t AFortTeamInfoAthena_bTeamIsDead = -1;
-    // From 6.01 (Finder::ResolveIsRespawningAllowedLive): the slot of AFortGameModeAthena's own IsRespawningAllowed
+    // From 6.00 (Finder::ResolveIsRespawningAllowedLive): the slot of AFortGameModeAthena's own IsRespawningAllowed
     // (6.01 0xBCF370, 6.02 0xBD08A0, both slot 0x135), which the pawn's death asks before it has the player respawn.
-    // -1 where it isn't found: the builds before 6.01, whose game state doesn't reflect bAllowRespawning.
+    // 6.00 has it in the same slot (0xFFFF80091AE35CC0), found by its storm rule's reads. -1 where it isn't found: the
+    // builds before 6.00, and 6.30 on (the game state's own UFunction).
     inline int32_t AFortGameModeAthena_IsRespawningAllowedIndex = -1;
     // AFortAthenaAIBotController::RespawnAfterDeathTimerHandle (21.40's name; unreflected, 11.31 +0x778, 12.00 +0x818,
     // 12.61 +0x860): Finder::ResolveBotRespawnAfterDeathTimerLive. Set while the build brings the dead bot back.
@@ -1373,11 +1374,12 @@ namespace Natives
     // From 3.5 it is 21.40's static AFortPlayerStateAthena::ToDeathCause (3.5.1 0xA754E0, 3.6 0xA835B0, 4.0 0xAA41A0,
     // 4.1 0xAB04B0): the damage tags and whether the pawn was DBNO, no pawn. Only one of the two is set.
     inline uint8_t (*AFortPlayerStateAthena_ToDeathCause)(const FGameplayTagContainer& InTags, bool bWasDBNO) = nullptr;
-    // From 6.01 (Finder::ResolveSetDeathInfoLive): the player state's own store of a death (6.02 CL-4461277 0xC4A090,
-    // 6.01 CL-4424678 0xC478B0; the 21.40 exports don't name it, the name is Core's). It copies the FDeathInfo it is
-    // given over the player state's DeathInfo, sets bInitialized, writes the kill feed line of a recorded replay and of
-    // the spectator broadcast when one is on, and nothing else. The pawn's DBNO handling is its one caller left (6.02
-    // 0xC5BF7C); the controller's pawn-death handler, which was the other, is stripped. Null where it isn't found.
+    // From 6.00 (Finder::ResolveSetDeathInfoLive): the player state's own store of a death (6.02 CL-4461277 0xC4A090,
+    // 6.01 CL-4424678 0xC478B0, 6.00 0xFFFF80091AE9A900; the 21.40 exports don't name it, the name is Core's). It copies
+    // the FDeathInfo it is given over the player state's DeathInfo, sets bInitialized, writes the kill feed line of a
+    // recorded replay and of the spectator broadcast when one is on, and nothing else. The pawn's DBNO handling is its
+    // one caller left (6.02 0xC5BF7C); the controller's pawn-death handler, which was the other, is stripped. Null where
+    // it isn't found.
     inline void (*AFortPlayerStateAthena_SetDeathInfo)(AFortPlayerStateAthena* This, const FDeathInfo& InDeathInfo) = nullptr;
     // 10.00 (CL-7704164) inlines the store into the DBNO handling (0x12614D0): set where Finder::ResolveSetDeathInfoLive
     // found that copy instead (its bInitialized store at 0x1261D60, then ForceNetUpdate's slot), with the two calls it

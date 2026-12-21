@@ -309,13 +309,14 @@ public:
     // AFortPlayerPawnAthena 0xA81B50, after its controller's) then has the controller's RespawnPlayerAfterDeath run once
     // the death penalty's respawn countdown is over, and ChoosePlayerStart (0xA0AE70) and PlayerCanRestart (0xA1E6F0)
     // let it restart in the safe zones phase. False before 3.5.
-    // From 6.01 it is the build's own virtual (6.02 0xBD08A0, slot 0x135), the one the pawn's death handler asks
-    // (6.02 AFortPlayerPawnAthena 0xC486D0): the game mode's mutators answer first (Disco Domination's while the storm
-    // is no further than its last respawn circle, AFortAthenaMutator_Disco 0xC78130; AFortAthenaMutator_Barrier's by
-    // team), then the game state's bAllowRespawning, then the playlist's RespawnType as before. The build's own storm
-    // rule is the stored death's location against the safe zone, for a death stored as the game stores one
-    // (DeathInfo.bInitialized, AFortPlayerStateAthena::SetDeathInfo), and a death stored so goes by it alone; Core's
-    // reading of the death cause stands in only before 6.01 and for a death not stored that way.
+    // From 6.00 it is the build's own virtual (6.02 0xBD08A0, 6.00 0xFFFF80091AE35CC0, slot 0x135), the one the pawn's
+    // death handler asks (6.02 AFortPlayerPawnAthena 0xC486D0): the game mode's mutators answer first (Disco
+    // Domination's while the storm is no further than its last respawn circle, AFortAthenaMutator_Disco 0xC78130;
+    // AFortAthenaMutator_Barrier's by team), then the game state's bAllowRespawning (6.00: the game mode's own flag,
+    // unreflected), then the playlist's RespawnType as before. The build's own storm rule is the stored death's location
+    // against the safe zone, for a death stored as the game stores one (DeathInfo.bInitialized,
+    // AFortPlayerStateAthena::SetDeathInfo), and a death stored so goes by it alone; Core's reading of the death cause
+    // stands in only before 6.00 and for a death not stored that way.
     bool IsRespawningAllowed(AFortPlayerState* PlayerState);
     // Whether PlayerState's pawn is knocked down before it is out, as the game mode decides it for a player's pawn
     // (21.40's GetDBNOEnabled is the mode's own answer; 6.31's, 0xC9B300, takes the player, which AFortPlayerPawnAthena's

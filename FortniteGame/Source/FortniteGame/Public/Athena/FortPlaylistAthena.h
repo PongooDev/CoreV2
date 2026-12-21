@@ -206,6 +206,7 @@ public:
     // isn't None; IsRespawningAllowed (0xA19780) reads it again for InfiniteRespawnExceptStorm.
     DefineUProperty(EAthenaRespawnType, RespawnType)
     static bool HasRespawnType() { return Member_RespawnType.IsAvailable(); }
+    static ptrdiff_t RespawnTypeOffset() { return HasRespawnType() ? Member_RespawnType.GetOffsetChecked() : -1; }
     // How far over the death a respawning player comes back (from 5.41, and still the playlist's own on 6.01 and 6.02).
     // 6.00's Playlist_Playground has its game data's row Playground.RespawnHeight, 15000. Only the server read it: the
     // client builds keep no reader (6.00's AFortGameModeAthena::SpawnDefaultPawnFor_Implementation, 0xC35C70, is the

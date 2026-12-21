@@ -116,6 +116,10 @@ static void ReportGamePhaseStep(AFortGameModeAthena* GameMode, const wchar_t* Ev
 DEFINE_LOG_CATEGORY_STATIC(LogFortGameModeAthena, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortGameModeAthena)
 
+// 6.00 (CL-4395664): the first build whose own IsRespawningAllowed Core asks without a reflected bAllowRespawning.
+// 5.x's game mode wasn't read, so its builds keep the playlist rule (AFortGameModeAthena::IsRespawningAllowed).
+static constexpr uint32_t FirstOwnRespawnRuleChangelist = 4395664;
+
 FString AFortGameModeAthena::DefaultMatchURL()
 {
     // BP_ZT_Athena: the zone theme of Battle Royale's map (ZoneToUse /Game/Athena/Maps/Athena_Terrain, ZoneGameMode
@@ -3793,7 +3797,7 @@ static void CheckTeamSwitches(AFortGameModeAthena* GameMode)
 
 bool AFortGameModeAthena::IsRespawningAllowed(AFortPlayerState* PlayerState)
 {
-    // From 6.01 the build's own, intact and virtual (HookVTables finds its slot), which is what the pawn's death handler
+    // From 6.00 the build's own, intact and virtual (HookVTables finds its slot), which is what the pawn's death handler
     // goes by when it has the player respawn (6.02 AFortPlayerPawnAthena 0xC486D0: "call [rax+9A8h]", then the respawn
     // time and RespawnPlayerAfterDeath's timer). Core's reading of the playlist below said no for a playlist whose
     // mutator brings the players back (Playlist_Disco has no RespawnType), so each death in Disco Domination was also
@@ -3822,10 +3826,10 @@ bool AFortGameModeAthena::IsRespawningAllowed(AFortPlayerState* PlayerState)
     UFortPlaylistAthena* Playlist = GameState ? GameState->GetCurrentPlaylist() : nullptr;
     if (!Playlist || Playlist->RespawnType == EAthenaRespawnType::GetNone())
     {
-        // From 6.01 the build's own yes stands: a mutator's (Playlist_Disco has no RespawnType).
+        // From 6.00 the build's own yes stands: a mutator's (Playlist_Disco has no RespawnType).
         return bOwnAnswer;
     }
-    // The storm rule. From 6.01 the build's own answer above has it for a stored death (DeathInfo.bInitialized): the
+    // The storm rule. From 6.00 the build's own answer above has it for a stored death (DeathInfo.bInitialized): the
     // death's location against the current circle (6.02 0xBD08A0 -> 0xBD04A0; 7.40 0x...E1179290, 10.40 game state slot
     // 0x960 0x...93BD45C0, 11.31 slot 0x998 0x...91671BB0, 12.61 slot 0x9D8 0x198DEA0 -> 0x1A3A010: SafeZoneIndicator's
     // Radius against the 2D distance from its location to DeathLocation; no indicator or no stored death is a yes), and
@@ -3838,17 +3842,15 @@ bool AFortGameModeAthena::IsRespawningAllowed(AFortPlayerState* PlayerState)
     {
         return true;
     }
-    // Core's reading of the death cause stands in for the location rule where the build couldn't apply it: before 6.01
-    // (4.2 0xA19780's own isn't called; its rule wasn't read) and for a death not stored
-    // the game's way (the build's own says yes to it, and a player who died to the storm must be out or a Playground
-    // match never ends). 6.00 already has 6.01's rule in the game mode's slot 0x135 (0xFFFF80091AE35CC0:
-    // GameplayMutators +0xED8, their slot 0xC0; then its own unreflected flag +0x8D0 bit 1, not the game state's; then
-    // yes unless GamePhase >= SafeZones, RespawnType InfiniteRespawnExceptStorm, DeathInfo.bInitialized and the
-    // death's 2D distance to the SafeZoneIndicator over its radius), and the pawn's death handler (slot 0x135,
-    // 0xFFFF80091AE994C0) respawns by it. The finder above doesn't find it there (no reflected bAllowRespawning) and
-    // Core doesn't store a 6.00 death with bInitialized, so the build's storm test is skipped: a 6.00 storm death on an
-    // InfiniteRespawnExceptStorm playlist is respawned by the game while this says no. Not changed (static only; needs
-    // a 6.00 finder for the slot and bInitialized there, and a boot).
+    // 6.00 already has 6.01's rule in the game mode's slot 0x135 (0xFFFF80091AE35CC0: GameplayMutators +0xED8, their
+    // slot 0xC0; then its own unreflected flag +0x8D0 bit 1, not the game state's; then yes unless GamePhase >=
+    // SafeZones, RespawnType InfiniteRespawnExceptStorm, DeathInfo.bInitialized and the death's 2D distance to the
+    // SafeZoneIndicator over its radius), and the pawn's death handler (slot 0x135, 0xFFFF80091AE994C0) respawns by it,
+    // after the controller's OnPawnDied (0xFFFF80091AE98E10) has stored the death: HookVTables finds the slot there by
+    // that rule's reads, and OnPawnDied stores the death the game's way, so a 6.00 death takes the path above too.
+    // Core's reading of the death cause stands in for the location rule where the build couldn't apply it: before 6.00
+    // (4.2 0xA19780's own isn't called; its rule wasn't read) and for a death not stored the game's way (the build's own
+    // says yes to it, and a player who died to the storm must be out or a Playground match never ends).
     return !AthenaPlayerState || !AFortPlayerStateAthena::HasEliminator() || Playlist->RespawnType != EAthenaRespawnType::GetInfiniteRespawnExceptStorm()
         || AthenaPlayerState->DeathInfo.DeathCause != EDeathCause::GetOutsideSafeZone();
 }
@@ -5140,6 +5142,15 @@ void AFortGameModeAthena::HookVTables()
     if (Configuration::Get().IsBattleRoyale() && StaticClass() && AFortGameStateAthena::HasAllowRespawning())
     {
         Finder::ResolveIsRespawningAllowedLive(GameplayMutatorsOffset(), AFortGameStateAthena::AllowRespawningOffset(), AFortGameStateAthena::AllowRespawningMask());
+    }
+    // 6.00 has the same function in the same slot (0xFFFF80091AE35CC0), with the flag on the game mode, unreflected, so
+    // it is found by its storm rule's reads. Gated to 6.00: neither bAllowRespawning (6.01-6.22) nor the game state's
+    // IsRespawningAllowed UFunction (6.30 on), and not before 6.00's changelist: 5.x's own rule wasn't read.
+    else if (Configuration::Get().IsBattleRoyale() && Packed::Changelist() >= FirstOwnRespawnRuleChangelist && StaticClass() && !AFortGameStateZone::HasIsRespawningAllowed()
+        && GameplayMutatorsOffset() >= 0 && UFortPlaylistAthena::HasRespawnType() && AFortPlayerStateAthena::HasEliminator() && FDeathInfo::HasInitialized())
+    {
+        Finder::ResolveIsRespawningAllowedLive(GameplayMutatorsOffset(), -1, 0, UFortPlaylistAthena::RespawnTypeOffset(),
+            AFortPlayerStateAthena::DeathInfoOffset() + FDeathInfo::InitializedOffset());
     }
     // The game mode's DBNO check for a player (6.31), which Core's player bots ask before they go down.
     // 7.20 (CL-4727874) keeps the game mode's mutators in its mutator list component, which the check walks through a

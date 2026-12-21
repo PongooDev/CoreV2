@@ -510,15 +510,20 @@ void AFortPlayerControllerAthena::HookVTables()
     SwapStripped(L"AFortPlayerControllerAthena::OnPawnDied", Index, Natives::AFortPlayerControllerZone_OnPawnDiedWithPawn ? reinterpret_cast<void*>(&OnPawnDiedWithPawnHK) : reinterpret_cast<void*>(&OnPawnDiedHK));
     AFortPlayerStateAthena::HookSecondsAliveCalls();
     // The player state's own store of a death, which the restored handler hands its FDeathInfo to (OnPawnDied). From
-    // 6.01 only: every reader of a stored death was read in 6.01's and 6.02's images, no older build's, and bInitialized
-    // (from 4.4) changes what each of them does. Older builds keep the report written field by field. 6.01 to 6.22 are
+    // 6.00 only: every reader of a stored death was read in 6.01's and 6.02's images (in 6.00's the store, the respawn
+    // rule, its clear and the squad bar's), no older build's, and bInitialized (from 4.4) changes what each of them
+    // does. Older builds keep the report written field by field. 6.01 to 6.22 are
     // the builds whose game state reflects bAllowRespawning; 6.30 (CL-4573096) drops it and reflects the game state's
     // IsRespawningAllowed instead (AFortGameModeAthena::IsRespawningAllowed), and keeps every reader. Gated on the
     // first alone, 6.30 to 7.20 stored no death the game's way, so the volume manager's respawn place for a player
     // (7.10 0xDBAD80: the minigame of the volume the death is in, AFortMinigame::OverridePlayerSpawnLocation, whose
     // ChoosePlayerStart takes the player's latest Creative checkpoint, a spawn pad or the air) was never asked, and the
     // game mode's FinishRestartPlayer (7.10 0xC2AB10) never moved the respawned pawn (PongooDev/CoreV2#492).
-    if ((AFortGameStateAthena::HasAllowRespawning() || AFortGameStateZone::HasIsRespawningAllowed()) && FDeathInfo::HasInitialized() && Natives::AFortPlayerStateAthena_ToDeathCause)
+    // 6.00 reflects neither, but has the same store (0xFFFF80091AE9A900, the knock's at 0xFFFF80091AEAC7C7), the same
+    // IsRespawningAllowed (AFortGameModeAthena::HookVTables found its slot) and the same clear in RespawnPlayerAfterDeath
+    // (0xFFFF80091AE77460); the pawn's death handler asks the rule right after this handler (0xFFFF80091AE98E10).
+    if ((AFortGameStateAthena::HasAllowRespawning() || AFortGameStateZone::HasIsRespawningAllowed() || Natives::AFortGameModeAthena_IsRespawningAllowedIndex >= 0)
+        && FDeathInfo::HasInitialized() && Natives::AFortPlayerStateAthena_ToDeathCause)
     {
         const ptrdiff_t DeathInfoOffset = AFortPlayerStateAthena::DeathInfoOffset();
         const ptrdiff_t DeathCircumstanceOffset = FDeathInfo::DeathCircumstanceOffset();
@@ -768,7 +773,7 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
     {
         // The death report the death screen shows (OnRep_DeathInfo): how the player died, and who downed them, else who
         // eliminated them, else themselves. The eliminator's client gets its kill feed line.
-        // From 6.01 it is stored as the game stores one (HasSetDeathInfo): built apart, as the pawn's DBNO handling
+        // From 6.00 it is stored as the game stores one (HasSetDeathInfo): built apart, as the pawn's DBNO handling
         // builds a knock's on its stack (6.02 0xC5BE12), and handed whole to the player state's own store (0xC4A090),
         // which sets bInitialized. The stripped handler was that store's other caller: its kill feed line prints bDBNO
         // as true or false, and the knock, the one caller left, only ever stores true. Without bInitialized the death is

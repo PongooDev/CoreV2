@@ -74,7 +74,6 @@ public:
     static ptrdiff_t ActiveObjectivesOffset();
     void ObjectiveStatusUpdated(AFortObjectiveBase* Objective, EFortObjectiveStatus NewStatus);
 
-    AFortMissionManager* GetMissionManager() const;
     TArray<UFortWorldItemDefinition*> GetRewardItemsByTag(const FGameplayTag& RewardTag);
     void GrantRewardsByTag(FGameplayTag RewardTag, EFortRewardType RewardType);
     void GrantBadge(UFortBadgeItemDefinition* Badge, EFortRewardType RewardType);

@@ -212,19 +212,6 @@ void AFortMission::ObjectiveStatusUpdated(AFortObjectiveBase* Objective, EFortOb
     CallVirtual<void>(this, Natives::AFortMission_ObjectiveStatusUpdatedIndex, Objective, NewStatus);
 }
 
-AFortMissionManager* AFortMission::GetMissionManager() const
-{
-    UWorld* World = GetWorld();
-    for (TObjectIterator<AFortMissionManager> It; It; ++It)
-    {
-        if (It->GetWorld() == World && !It->IsPendingKill())
-        {
-            return *It;
-        }
-    }
-    return nullptr;
-}
-
 TArray<UFortWorldItemDefinition*> AFortMission::GetRewardItemsByTag(const FGameplayTag& RewardTag)
 {
     Reflection::FParams Params(StaticFunction_GetRewardItemsByTag(), true);
@@ -260,7 +247,7 @@ void AFortMission::GrantRewardsByTag(FGameplayTag RewardTag, EFortRewardType Rew
 void AFortMission::GrantBadge(UFortBadgeItemDefinition* Badge, EFortRewardType RewardType)
 {
 #if WITH_SERVER_CODE
-    AFortMissionManager* MissionManager = Role == ROLE_Authority && Badge ? GetMissionManager() : nullptr;
+    AFortMissionManager* MissionManager = Role == ROLE_Authority && Badge ? AFortMissionManager::GetCurrent(GetWorld()) : nullptr;
     if (!MissionManager)
     {
         return;

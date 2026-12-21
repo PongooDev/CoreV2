@@ -9,6 +9,7 @@
 #include "StructArray.h"
 
 class UFortMissionGenerator;
+class UWorld;
 struct FFortQuestEarnedBadgeData;
 class EFortMissionStatus;
 
@@ -102,6 +103,10 @@ public:
     int32_t GetMissionPointsForPlayer(AFortPlayerController* PlayerController, int32_t MaxMissionPoints);
     void CollectEarnedBadgeData(AFortPlayerController* PlayerController, TStructArray<FFortQuestEarnedBadgeData>& OutBadges);
     static ptrdiff_t EarnedBadgesArrayOffset();
+
+    // 21.40 0x14A408060 (12.61 0xFFFF80099B0D6E50, intact): the world's AFortGameState's MissionManager, which
+    // AFortGameState::SpawnMissionManager sets. AFortMission's members reach their manager through it.
+    static AFortMissionManager* GetCurrent(const UWorld* World);
 
     static void HookVTables();
 

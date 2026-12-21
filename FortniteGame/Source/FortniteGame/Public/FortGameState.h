@@ -210,6 +210,7 @@ class AFortGameState : public AGameState
 
 public:
     DefineUProperty(AFortMissionManager*, MissionManager)
+    static bool HasMissionManager() { return Member_MissionManager.IsAvailable(); }
     DefineUProperty(AFortWorldManager*, WorldManager)
     DefineUProperty(int32_t, WorldLevel)
     DefineOptionalUProperty(AFortLobbyBeaconState*, LobbyGameState)

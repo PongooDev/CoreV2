@@ -508,6 +508,16 @@ void AFortPlayerControllerAthena::HookVTables()
         return;
     }
     SwapStripped(L"AFortPlayerControllerAthena::OnPawnDied", Index, Natives::AFortPlayerControllerZone_OnPawnDiedWithPawn ? reinterpret_cast<void*>(&OnPawnDiedWithPawnHK) : reinterpret_cast<void*>(&OnPawnDiedHK));
+    // The respawn invalidation watcher the restored handler starts (8.40+) ends in FixupInvalidRespawnStats once a waiting
+    // player's respawn is no longer allowed (died in the storm on InfiniteRespawnExceptStorm, a mutator's no): it clears
+    // the respawn's timers and has the game mode take the player out, the same stripped call as PawnPendingDestroy's
+    // (21.40 FixupInvalidRespawnStats 0x1490F39C0 -> CleanupLatePlayerRespawnAttempt 0x148FAFFA0). Its other callers,
+    // HandleGamePhaseChanged at EndGame and ClientNotifyAbortRespawn, reach the same call.
+    if (uint8_t* const FixupCall = Finder::FixupInvalidRespawnStatsRemovalCall())
+    {
+        Hooks::RedirectCall(L"AFortPlayerControllerAthena::FixupInvalidRespawnStats -> AFortGameModeAthena::CleanupLatePlayerRespawnAttempt", FixupCall,
+            reinterpret_cast<void*>(&AFortGameModeAthena::CleanupLatePlayerRespawnAttemptCall));
+    }
     AFortPlayerStateAthena::HookSecondsAliveCalls();
     // The player state's own store of a death, which the restored handler hands its FDeathInfo to (OnPawnDied). From
     // 6.00 only: every reader of a stored death was read in 6.01's and 6.02's images (in 6.00's the store, the respawn

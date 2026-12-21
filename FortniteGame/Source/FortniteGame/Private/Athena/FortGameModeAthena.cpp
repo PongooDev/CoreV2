@@ -4639,15 +4639,16 @@ void AFortGameModeAthena::CleanupLatePlayerRespawnAttempt(AFortPlayerControllerA
     }
     // A player a mode's mutator keeps among the alive players (12.50+, ShouldRemoveFromAlivePlayers) stays bMarkedAlive after
     // a death that doesn't respawn, so PawnPendingDestroy calls this for them too as their dead pawn goes (12.61
-    // 0xFFFF80099AA0A35A). RemoveFromAlivePlayers keeps them again and runs its win check; their match isn't over, so its
-    // quest progress is still held (sending it now emptied their end-of-match list).
+    // 0xFFFF80099AA0A35A), and FixupInvalidRespawnStats as their respawn is invalidated. RemoveFromAlivePlayers keeps them
+    // again and runs its win check; their match isn't over, so its quest progress is still held (sending it now emptied
+    // their end-of-match list).
     if (!ShouldRemoveFromAlivePlayers(EDeathCause::GetFallDamage()))
     {
         Natives::AFortGameModeAthena_RemoveFromAlivePlayers(this, PC, nullptr, nullptr, nullptr, EDeathCause::GetFallDamage(), false);
-        UE_LOG(LogFortGameModeAthena, Log, TEXT("PawnPendingDestroy: %s's pawn is destroyed, the match's mutators keep them among the alive players: still in the match"), *PC->GetName());
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("CleanupLatePlayerRespawnAttempt: %s has no pawn and no respawn, the match's mutators keep them among the alive players: still in the match"), *PC->GetName());
         return;
     }
-    UE_LOG(LogFortGameModeAthena, Log, TEXT("PawnPendingDestroy: %s's pawn is destroyed without dying, the player is out of the match"), *PC->GetName());
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("CleanupLatePlayerRespawnAttempt: %s has no pawn and no respawn (pawn destroyed without dying, or respawn no longer allowed), the player is out of the match"), *PC->GetName());
     Natives::AFortGameModeAthena_RemoveFromAlivePlayers(this, PC, nullptr, nullptr, nullptr, EDeathCause::GetFallDamage(), false);
     // Core's: the player is out of the match, so the quest progress it held goes out, as at the end of Core's OnPawnDied
     // (UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress; where Epic's server sent it isn't in any image).

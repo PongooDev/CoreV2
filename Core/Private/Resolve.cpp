@@ -19313,6 +19313,39 @@ uint8_t* Finder::PawnPendingDestroyRemovalCall()
     return nullptr;
 }
 
+uint8_t* Finder::FixupInvalidRespawnStatsRemovalCall()
+{
+    // StartRespawnInvalidationWatcher (12.61 0xFFFF80099AA1B780, 12.00 0xFFFF8008903F8C40, 11.31 0xFFFF8008916C21B0, 10.40
+    // CL-9380822 0x125AB50, 9.41 0xFFFF8009861FBBE0) begins "lea rax, RespawnInvalidationWatcher" for the timer's delegate;
+    // the watcher (12.61 0xFFFF80099AA0DD60) ends on FixupInvalidRespawnStats (0xFFFF80099A9FC210) when the game state's
+    // IsRespawningAllowed says no. Its one stub call is "mov rdx, rbx; mov rcx, rdi; call" (12.61 0xFFFF80099A9FC2BC, 12.00
+    // 0xFFFF8008903DBCEC, 11.31 0xFFFF8008916A6B13, 10.40 0xFFFF800893C030A3, 9.41 0xFFFF8009861E8053). 9.41 has no
+    // FixupInvalidRespawnVisuals log line to find it by, so it is read from the start Core already calls.
+    const uintptr_t Start = reinterpret_cast<uintptr_t>(Natives::AFortPlayerControllerAthena_StartRespawnInvalidationTimer);
+    const std::vector<std::pair<uintptr_t, uintptr_t>> Taken = Start ? Finder::DecodedAddressesTaken(Start) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    const uintptr_t Watcher = !Taken.empty() && IsInText(Taken[0].second) && Finder::FunctionStart(Taken[0].second) == Taken[0].second ? Taken[0].second : 0;
+    const std::vector<std::pair<uintptr_t, uintptr_t>> Branches = Watcher ? Finder::DecodedDirectBranches(Watcher) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    const uintptr_t Fixup = !Branches.empty() && Branches.back().second != Watcher && IsInText(Branches.back().second)
+        && Finder::FunctionStart(Branches.back().second) == Branches.back().second ? Branches.back().second : 0;
+    uintptr_t Found = 0;
+    int32_t StubCalls = 0;
+    for (const auto& [Site, Target] : Fixup ? Finder::DecodedDirectCalls(Fixup) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        if (!Finder::IsStubFunction(Target))
+        {
+            continue;
+        }
+        ++StubCalls;
+        // mov rdx, r64; mov rcx, r64 (REX.W 8B, mod 11, reg rdx then rcx): the game mode and the controller.
+        if ((Byte(Site - 6) & 0xFE) == 0x48 && Byte(Site - 5) == 0x8B && (Byte(Site - 4) & 0xF8) == 0xD0
+            && (Byte(Site - 3) & 0xFE) == 0x48 && Byte(Site - 2) == 0x8B && (Byte(Site - 1) & 0xF8) == 0xC8)
+        {
+            Found = Site;
+        }
+    }
+    return StubCalls == 1 && Found ? reinterpret_cast<uint8_t*>(Found) : nullptr;
+}
+
 std::vector<uint8_t*> Finder::ClearAreaCalls()
 {
     // 9.00 (CL-6337466 0x100EEF0) keeps the function and its three callers; 10.40 (CL-9380822 0x12E5DCE, 0x1155230, 0x12E4EDE)

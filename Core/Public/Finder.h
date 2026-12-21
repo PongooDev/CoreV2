@@ -764,6 +764,11 @@ namespace Finder
     // match (AFortGameModeAthena::CleanupLatePlayerRespawnAttempt), where it is stripped (9.41 to 12.61). Null on a build that
     // keeps it (9.00).
     uint8_t* PawnPendingDestroyRemovalCall();
+    // The same stripped call in AFortPlayerControllerAthena::FixupInvalidRespawnStats, which the respawn invalidation
+    // watcher reaches once a waiting player's respawn is no longer allowed: read through the watcher's start that
+    // StrippedAthenaPawnDiedIndex resolved (its first lea is the watcher, whose last branch is FixupInvalidRespawnStats).
+    // Null where that start wasn't found or the call isn't a stub (before 9.41).
+    uint8_t* FixupInvalidRespawnStatsRemovalCall();
     // The calls to the stripped AFortGameModeAthena::ClearArea: where AFortAthenaMutator_Disco puts a dance floor down, in
     // AAthenaCapturePoint's Tick and where AFortAthenaMutator_DeimosSurvival puts its objective down. Empty on a build that
     // keeps the function (9.00) or has no dance floors.

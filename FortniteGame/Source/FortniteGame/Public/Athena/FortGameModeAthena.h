@@ -270,9 +270,10 @@ public:
     // The game mode's call from AFortPlayerControllerAthena::PawnPendingDestroy (21.40 0x149114940 -> 0x148FAFFA0; 12.61
     // 0xFFFF80099AA0A35A), for a player still marked alive whose pawn goes in the safe zones phase without a respawn: they
     // leave the alive players. Stripped by 9.41 (the shared empty function); 9.00 makes the call inside it itself, so
-    // there the finder finds nothing. Its other caller, FixupInvalidRespawnStats (21.40 0x1490F39C0, 12.61
-    // 0xFFFF80099A9FC2BC), isn't redirected: what Epic's body does past the removal is unknown, and that path runs for a
-    // player waiting on a respawn as the game ends.
+    // there the finder finds nothing. Its other caller, AFortPlayerControllerAthena::FixupInvalidRespawnStats (21.40
+    // 0x1490F39C0, 12.61 0xFFFF80099A9FC2BC; 9.41 to 12.61), is redirected here too (AFortPlayerControllerAthena::
+    // HookVTables): a player without a pawn whose respawn the invalidation watcher finds no longer allowed, or who still
+    // waits on one at EndGame (HandleGamePhaseChanged).
     void CleanupLatePlayerRespawnAttempt(AFortPlayerControllerAthena* PC);
     static void CleanupLatePlayerRespawnAttemptCall(AFortGameModeAthena* GameMode, AFortPlayerControllerAthena* PC);
 

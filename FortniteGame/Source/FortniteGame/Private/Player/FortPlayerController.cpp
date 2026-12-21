@@ -474,6 +474,15 @@ static void AskCheatPermission(const FString& Key, const FString& AccountId, con
     });
 }
 
+// Epic's InitializeMcpProfile (21.40 0x14AB5AC30, 12.61 0xFFFF80099B3AB4A0, 1.7.2 0x7FF74EEC0CF0) is intact in every
+// build and called by Epic's own AFortGameMode::Login (21.40 0x149E2A103, 12.61 0xFFFF80099AE8D560, 1.7.2 0x7FF74EC2ED50),
+// ReceivedPlayer and SeamlessTravelFrom. It only sets up the profiles: ReinitializeAllMcpProfiles (21.40 0x14AB87840,
+// 12.61 slot 899) spawns the WorldInventory and OutpostInventory actors, then PostCreateMcpProfile and the profile
+// delegates; it gives no item. Epic's grant is compiled out of every exe with nothing left to restore or bind: 21.40's
+// AFortGameModeAthena::GetStartingItems (0x148FC33A0, StartingItems plus the mutators' overrides) has no caller,
+// AFortPlayerController has no InitializeInventory override (only IFortInventoryOwnerInterface's stub 0x14500BB30),
+// SpawnQuickBars is client-only from 7.40 (21.40 Athena's spawns ClientQuickBars), and no profile delegate fires for it.
+// So Core's setup runs right after Epic's call returns, the first moment the world inventory exists.
 bool AFortPlayerController::InitializeMcpProfile(const void* OnComplete)
 {
     const bool bInitialized = InitializeMcpProfileOG(this, OnComplete);
@@ -4193,6 +4202,8 @@ void AFortPlayerController::HookClientNatives()
 
 void AFortPlayerController::Hook()
 {
+    // A post-call detour on intact code, kept because Epic's inventory and quickbar grant has no surviving call site,
+    // stub or delegate (AFortPlayerController::InitializeMcpProfile's comment).
     Hooks::Detour(L"AFortPlayerController::InitializeMcpProfile", reinterpret_cast<void*>(Natives::AFortPlayerController_InitializeMcpProfile), &InitializeMcpProfileHK, &InitializeMcpProfileOG);
     // 8.00 has no TrySetHeroImplementation (its hero loadout system sets heroes): CanTrySetHero stays false there.
     if (Natives::AFortPlayerController_TrySetHeroImplementation)

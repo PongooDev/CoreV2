@@ -94,6 +94,9 @@ public:
     DefineUStructArrayProperty(FTaggedPOI, POIList)
     DefineUStructProperty(FScalableFloat, MinimumDistanceBetweenPOIs)
     DefineUStructProperty(FScalableFloat, StormShieldRadius)
+    // 13.00 (CL-13649278) replaced StormShieldRadius with these two (13.00's curve rows: 4375 per player, 0.175).
+    DefineUStructProperty(FScalableFloat, StormShieldRadiusMultiplierPerPlayer)
+    DefineUStructProperty(FScalableFloat, StormShieldMinRadiusMultiplier)
     DefineUStructProperty(FScalableFloat, DelayBeforeStormShrink)
     DefineUStructProperty(FScalableFloat, StormShieldShrinkLocationMinOffset)
     DefineUStructProperty(FScalableFloat, StormShieldShrinkLocationMaxOffset)
@@ -128,6 +131,9 @@ public:
     void IncrementActiveRound();
     int32_t GetFinalRoundIndex() const;
     TArray<AFortPlayerStateAthena*> GetPlayerStatesForTeam(uint8_t Team) const;
+    // The radius of a fight's storm shield for the teams in it: StormShieldRadius up to 12.61, from the per-player
+    // multipliers on 13.00.
+    float GetStormShieldRadiusForTeams(const TArray<uint8_t>& FightTeams) const;
 
     static void HookVTables();
 };

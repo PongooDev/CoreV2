@@ -128,7 +128,8 @@ bool AFortAthenaMutator_Cobalt::IsAvailable()
             && Member_FirstRound.IsAvailable() && Member_TeamWinners.IsAvailable() && Member_TeamLosers.IsAvailable() && Member_StormShieldClass.IsAvailable()
             && Member_RoundDuration.IsAvailable() && Member_bIsCobaltFinished.IsAvailable() && Member_bTeleportComplete.IsAvailable()
             && Member_HeightOfSpawnIntoNewStormShield.IsAvailable() && AFortMissionStormShield::FindStaticFunction_InitializeRadiusValue()
-            && AFortMissionStormShield::FindStaticFunction_DestroyStormShield();
+            && AFortMissionStormShield::FindStaticFunction_DestroyStormShield()
+            && (Member_StormShieldRadius.IsAvailable() || (Member_StormShieldRadiusMultiplierPerPlayer.IsAvailable() && Member_StormShieldMinRadiusMultiplier.IsAvailable()));
     }();
     return bAvailable;
 }
@@ -165,6 +166,27 @@ TArray<AFortPlayerStateAthena*> AFortAthenaMutator_Cobalt::GetPlayerStatesForTea
         }
     }
     return States;
+}
+
+float AFortAthenaMutator_Cobalt::GetStormShieldRadiusForTeams(const TArray<uint8_t>& FightTeams) const
+{
+    if (Member_StormShieldRadius.IsAvailable())
+    {
+        return static_cast<const FScalableFloat&>(StormShieldRadius).GetValueAtLevel(0.0f);
+    }
+    // 13.00's setup is stripped like 12.21's, so its use of the two is a best guess: the per-player radius for every
+    // player of the fight's teams, and never under StormShieldMinRadiusMultiplier of a full fight's (two full teams).
+    const float PerPlayer = static_cast<const FScalableFloat&>(StormShieldRadiusMultiplierPerPlayer).GetValueAtLevel(0.0f);
+    const float MinMultiplier = static_cast<const FScalableFloat&>(StormShieldMinRadiusMultiplier).GetValueAtLevel(0.0f);
+    int32_t NumPlayers = 0;
+    for (uint8_t Team : FightTeams)
+    {
+        NumPlayers += GetPlayerStatesForTeam(Team).Num();
+    }
+    AFortGameStateAthena* GameState = GetWorld() ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GetWorld()->GetGameState())) : nullptr;
+    UFortPlaylistAthena* Playlist = GameState && UFortPlaylistAthena::HasTeamSizes() ? GameState->GetCurrentPlaylist() : nullptr;
+    const int32_t FullFight = 2 * FMath::Max(Playlist ? static_cast<int32_t>(Playlist->MaxTeamSize) : 1, 1);
+    return FMath::Max(PerPlayer * NumPlayers, MinMultiplier * PerPlayer * FullFight);
 }
 
 // Core's: the teams still in the bracket that have a player state, in team order.
@@ -334,7 +356,6 @@ void AFortAthenaMutator_Cobalt::SetupStormShieldsForNextRound_Bracket()
         return;
     }
 
-    const float Radius = static_cast<const FScalableFloat&>(StormShieldRadius).GetValueAtLevel(0.0f);
     const float RespawnRatio = static_cast<const FScalableFloat&>(RadiusRatioForRespawn).GetValueAtLevel(0.0f);
     const float MinOffset = static_cast<const FScalableFloat&>(StormShieldShrinkLocationMinOffset).GetValueAtLevel(0.0f);
     const float MaxOffset = static_cast<const FScalableFloat&>(StormShieldShrinkLocationMaxOffset).GetValueAtLevel(0.0f);
@@ -344,6 +365,12 @@ void AFortAthenaMutator_Cobalt::SetupStormShieldsForNextRound_Bracket()
     {
         const FTaggedPOI& POI = POIs[Candidates[Chosen[Fight]]];
         const FVector Location = CandidateLocations[Chosen[Fight]];
+        TArray<uint8_t> FightTeams;
+        for (int32_t Slot = Fight * 2; Slot < FMath::Min(Fight * 2 + 2, Teams.Num()); ++Slot)
+        {
+            FightTeams.Add(Teams[Slot]);
+        }
+        const float Radius = GetStormShieldRadiusForTeams(FightTeams);
 
         FActorSpawnParameters SpawnParameters;
         SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;

@@ -90,11 +90,22 @@ bool FOnlineVoiceImpl::InitHK(FOnlineVoiceImpl* This)
         Callback();
     }
 #if UE_SERVER
-    // Before Init asks the subsystem whether it is dedicated (13.00 gets here before Core's thread swapped IsDedicated,
-    // Server Boot.cpp).
-    if (Packed::IsPacked() && FOnlineSubsystemImpl::HookVTablesOnce())
+    // Packed builds: the subsystem asks IsDedicated in its own Init before it makes this interface, which runs the server
+    // config merge (FOnlineSubsystemImpl::BeforeFirstDedicatedCheck). 13.00 can ask before either thread swapped the
+    // slots; Init (+0x1116900) then reads [OnlineSubsystem] bHasVoiceEnabled live from GConfig, false without the merge,
+    // and returns before its own IsDedicated call (the subsystem's vtable +0x118). So the slots go in now, and a merge no
+    // ask has run yet goes in before Init reads the switch: Init's IsDedicated call, through the swapped slot, then
+    // records the subsystem (FFortMcpConfig). Where Core won the race (12.61 and before) the merge has already run.
+    if (Packed::IsPacked())
     {
-        Log::Info(L"Voice chat: the online subsystem started its voice interface before Core had swapped IsDedicated, swapped now");
+        if (FOnlineSubsystemImpl::HookVTablesOnce())
+        {
+            Log::Info(L"Voice chat: the online subsystem started its voice interface before Core had swapped IsDedicated, swapped now");
+        }
+        if (FOnlineSubsystemImpl::RunBeforeFirstDedicatedCheck())
+        {
+            Log::Info(L"Server config: the online subsystem asked whether it is dedicated before Core's hook, merged as it starts its voice interface");
+        }
     }
 #endif
     const bool bReady = InitOG(This);

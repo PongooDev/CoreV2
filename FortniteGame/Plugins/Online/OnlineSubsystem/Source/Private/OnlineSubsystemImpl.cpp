@@ -45,6 +45,16 @@ bool FOnlineSubsystemImpl::HookVTablesOnce()
     return true;
 }
 
+bool FOnlineSubsystemImpl::RunBeforeFirstDedicatedCheck()
+{
+    if (void (*Callback)() = BeforeFirstDedicatedCheck.Exchange(nullptr))
+    {
+        Callback();
+        return true;
+    }
+    return false;
+}
+
 void FOnlineSubsystemImpl::Remember(const FOnlineSubsystemImpl* Subsystem)
 {
     for (TAtomic<const FOnlineSubsystemImpl*>& Slot : Subsystems)

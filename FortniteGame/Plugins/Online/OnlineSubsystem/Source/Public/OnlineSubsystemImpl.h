@@ -30,6 +30,9 @@ public:
     // Run once, on the thread that first asks whether the subsystem is dedicated (the engine's, as the online subsystem
     // starts during PreInit), before it gets the answer.
     static inline TAtomic<void (*)()> BeforeFirstDedicatedCheck = nullptr;
+    // Runs BeforeFirstDedicatedCheck now if no ask has run it yet (FOnlineVoiceImpl::InitHK, for an ask made before the
+    // slots were swapped). True if it ran.
+    static bool RunBeforeFirstDedicatedCheck();
 
     // Packed builds only (set by HookVTables): the subsystems that have asked whether they are dedicated, the first
     // MaxSubsystems of them, empty slots null. It's how Core finds the MCP subsystem once its hooks are in, whose

@@ -28823,9 +28823,28 @@ bool Finder::ResolveAlwaysRelevantPastActorsLive()
         }
         return false;
     };
+    // lea r64, [r64+r64*2] (REX.W 8D, mod 00 rm 100, SIB scale 2 with the same index and base): the count times 3.
+    const auto FindTimesThree = [](uintptr_t Begin, uintptr_t End)
+    {
+        for (uintptr_t Address = Begin; Address + 4 <= End; ++Address)
+        {
+            const uint8_t Rex = Byte(Address);
+            const uint8_t Sib = Byte(Address + 3);
+            if ((Rex & 0xF8) == 0x48 && Byte(Address + 1) == 0x8D && (Byte(Address + 2) & 0xC7) == 0x04 && (Sib & 0xC0) == 0x40
+                && ((Sib >> 3) & 7) == (Sib & 7) && ((Rex >> 1) & 1) == (Rex & 1) && (Sib & 7) != 5)
+            {
+                return true;
+            }
+        }
+        return false;
+    };
     ptrdiff_t Offset = -1;
     bool bInline = false;
-    for (int32_t Pass = 0; Pass < 2 && Offset < 0; ++Pass)
+    int32_t Stride = 0x10;
+    // Passes 2 and 3 only where 0x10 byte entries aren't found: 13.00 (CL-13649278 0x26B35D1) walks a plain TArray of
+    // 0x18 byte entries, 21.40's FFortAlwaysRelevantActorInfo with LastTetherPawn after LastPawn: lea rbx, [r12+278h];
+    // mov r12, [rbx]; movsxd rdx, dword ptr [rbx+8]; lea rdi, [rdx+rdx*2]; lea rax, [r12+rdi*8]; ...; add r12, 18h.
+    for (int32_t Pass = 0; Pass < 4 && Offset < 0; ++Pass)
     for (const auto& [Begin, End] : Chunks)
     {
         for (uintptr_t Address = Begin; Offset < 0 && Address + 8 <= End; ++Address)
@@ -28833,11 +28852,20 @@ bool Finder::ResolveAlwaysRelevantPastActorsLive()
             uint8_t Dest = 0;
             int32_t Disp = 0;
             uintptr_t Next = 0;
-            if (!(Pass == 0 ? LeaDisp32(Address, Dest, Disp, Next) : AddImm32(Address, Dest, Disp, Next)) || Disp < 0x50 || Disp > 0x800)
+            if (!(Pass % 2 == 0 ? LeaDisp32(Address, Dest, Disp, Next) : AddImm32(Address, Dest, Disp, Next)) || Disp < 0x50 || Disp > 0x800)
             {
                 continue;
             }
             const uintptr_t Window = std::min<uintptr_t>(Next + 0x30, End);
+            if (Pass >= 2)
+            {
+                if (FindTimesThree(Next, Window) && LoadFromBase(Next, Window, Dest, 0x8B) && LoadFrom(Next, Window, Dest, 0x63, 0x08))
+                {
+                    Offset = Disp;
+                    Stride = 0x18;
+                }
+                continue;
+            }
             // shl r64, 4: REX.W C1 /4 ib.
             if (!FindInstruction(Next, Window, { -1, 0xC1, -1, 0x04 }))
             {
@@ -28878,8 +28906,9 @@ bool Finder::ResolveAlwaysRelevantPastActorsLive()
     }
     Natives::UFortReplicationGraphNode_AlwaysRelevant_ForConnection_PastRelevantActorsOffset = Offset;
     Natives::UFortReplicationGraphNode_AlwaysRelevant_ForConnection_bPastRelevantActorsInline = bInline;
-    Log::Info(L"Finder: UFortReplicationGraphNode_AlwaysRelevant_ForConnection's PastRelevantActors +0x{:X} ({}, GatherActorListsForConnection slot 0x{:X}, 0x{:X}): a destroyed pawn stops being an entry's LastPawn (#671)",
-        Offset, bInline ? L"inline allocator" : L"TArray", Index * 8, Gather - Finder::ImageBase());
+    Natives::UFortReplicationGraphNode_AlwaysRelevant_ForConnection_PastRelevantActorStride = Stride;
+    Log::Info(L"Finder: UFortReplicationGraphNode_AlwaysRelevant_ForConnection's PastRelevantActors +0x{:X} ({}{}, GatherActorListsForConnection slot 0x{:X}, 0x{:X}): a destroyed pawn stops being an entry's LastPawn (#671)",
+        Offset, bInline ? L"inline allocator" : L"TArray", Stride == 0x18 ? L" of 0x18 byte entries with LastTetherPawn" : L"", Index * 8, Gather - Finder::ImageBase());
     return true;
 }
 

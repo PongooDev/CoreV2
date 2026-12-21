@@ -47,26 +47,35 @@ int32_t UFortReplicationGraphNode_AlwaysRelevant_ForConnection::ForgetDestroyedP
                 continue;
             }
             uint8_t* const PastRelevantActorsAddress = reinterpret_cast<uint8_t*>(Node) + Natives::UFortReplicationGraphNode_AlwaysRelevant_ForConnection_PastRelevantActorsOffset;
-            FFortAlwaysRelevantActorInfo* Infos = nullptr;
+            const int32_t Stride = Natives::UFortReplicationGraphNode_AlwaysRelevant_ForConnection_PastRelevantActorStride;
+            uint8_t* Infos = nullptr;
             int32_t Num = 0;
             if (Natives::UFortReplicationGraphNode_AlwaysRelevant_ForConnection_bPastRelevantActorsInline)
             {
                 FPastRelevantActorsView& PastRelevantActors = *reinterpret_cast<FPastRelevantActorsView*>(PastRelevantActorsAddress);
-                Infos = PastRelevantActors.GetData();
+                Infos = reinterpret_cast<uint8_t*>(PastRelevantActors.GetData());
                 Num = PastRelevantActors.ArrayNum;
             }
             else
             {
+                // A plain TArray: the data pointer, then ArrayNum, whatever the entry's size.
                 TArray<FFortAlwaysRelevantActorInfo>& PastRelevantActors = *reinterpret_cast<TArray<FFortAlwaysRelevantActorInfo>*>(PastRelevantActorsAddress);
-                Infos = PastRelevantActors.GetData();
+                Infos = reinterpret_cast<uint8_t*>(PastRelevantActors.GetData());
                 Num = PastRelevantActors.Num();
             }
             for (int32_t Index = 0; Infos && Index < Num; ++Index)
             {
-                if (Infos[Index].LastPawn == Pawn)
+                FFortAlwaysRelevantActorInfo& Info = *reinterpret_cast<FFortAlwaysRelevantActorInfo*>(Infos + static_cast<size_t>(Index) * Stride);
+                if (Info.LastPawn == Pawn)
                 {
-                    Infos[Index].LastPawn = nullptr;
+                    Info.LastPawn = nullptr;
                     ++Forgotten;
+                }
+                // 21.40's LastTetherPawn (13.00 on) is reported to the garbage collector as well.
+                if (Stride >= static_cast<int32_t>(sizeof(FFortAlwaysRelevantActorInfo) + sizeof(AActor*)))
+                {
+                    AActor*& LastTetherPawn = *reinterpret_cast<AActor**>(Infos + static_cast<size_t>(Index) * Stride + sizeof(FFortAlwaysRelevantActorInfo));
+                    LastTetherPawn = LastTetherPawn == Pawn ? nullptr : LastTetherPawn;
                 }
             }
         }

@@ -681,6 +681,8 @@ namespace Natives
     // as 21.40's.
     inline ptrdiff_t UFortReplicationGraphNode_AlwaysRelevant_ForConnection_PastRelevantActorsOffset = -1;
     inline bool UFortReplicationGraphNode_AlwaysRelevant_ForConnection_bPastRelevantActorsInline = false;
+    // The size of one entry: 0x10 ({Connection, LastPawn}), 0x18 where LastTetherPawn follows (13.00, as 21.40).
+    inline int32_t UFortReplicationGraphNode_AlwaysRelevant_ForConnection_PastRelevantActorStride = 0x10;
     inline int32_t UConsole_BuildRuntimeAutoCompleteListIndex = -1;
     // 8 up to UE 4.19 (2.4.2); UE 4.20 (2.5) drops five delegate instance virtuals and has GetHandle at 4.
     inline int32_t IDelegateInstance_GetHandleIndex = 8;

@@ -104,9 +104,11 @@ APawn* AFortGameModeZone::SpawnDefaultPawnFor_Implementation(AController* NewPla
     }
 
     // The client builds strip the zone's override down to its first checks (6.02 0xE5D050: the start spot, the player,
-    // GetDefaultPawnClassForController, the AFortPlayerController cast, GetWorld, then return null). 21.40 names what
-    // it had for the spawn pad, GetLocationAndRotationForSpawnPad and TrySpawnDefaultPawn, but no build keeps their
-    // bodies. Core's reading, for the spawn pad only: the pad's own spot while no other player stands on it, as
+    // GetDefaultPawnClassForController, the AFortPlayerController cast, GetWorld, then return null; the same stub in 7.40
+    // 0xFFFF8009E1440390, 10.40 0xFFFF800893F8F1A0, 11.31 0xFFFF800891AA0780, 12.00 0xFFFF80089082F570, 12.61
+    // 0xFFFF80099AED1F10 and 21.40 itself, 0x149E43DD0), so Core's detour replaces it whole, with no original. 21.40
+    // names what it had for the spawn pad, GetLocationAndRotationForSpawnPad and TrySpawnDefaultPawn, but no build keeps
+    // their bodies. Core's reading, for the spawn pad only: the pad's own spot while no other player stands on it, as
     // AFortGameMode's spawn gives; with someone on it, a free player socket of the same pad, before AFortGameMode's spawn
     // turns the pad down and ChoosePlayerStart falls back to the backup spots (on the Canny Valley outpost those are the
     // husk spawners in the canyon, outside the storm shield: #423).

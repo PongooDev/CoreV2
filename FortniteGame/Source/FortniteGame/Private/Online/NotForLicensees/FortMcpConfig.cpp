@@ -17,19 +17,24 @@
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
-namespace
-{
-    using FUpdateServicePermissions = void (*)(void*, void*, FMcpServiceConfig*, void*);
-}
+static decltype(Natives::FortMcpServiceConfig_ConfigureServicePermissions) ConfigureServicePermissionsOG = nullptr;
 
-static FUpdateServicePermissions UpdateServicePermissionsOG = nullptr;
-
-static void UpdateServicePermissions(void* Environment, void* Context, FMcpServiceConfig* ServiceConfig, void* Extra)
+void FFortMcpConfig::ConfigureServicePermissions(const FString& EpicBackendEnvironment, const FString& FortniteAppBackend, const FName& InstanceName, FMcpServiceConfig& OutConfigMcp)
 {
-    UpdateServicePermissionsOG(Environment, Context, ServiceConfig, Extra);
+    ConfigureServicePermissionsOG(EpicBackendEnvironment, FortniteAppBackend, const_cast<FName*>(&InstanceName), &OutConfigMcp);
 
 #if WITH_SERVER_CODE
-    FFortMcpConfig::AddDedicatedServerPermissions(*ServiceConfig);
+    AddDedicatedServerPermissions(OutConfigMcp);
+#endif
+}
+
+// 7.40 and before: the same function without InstanceName, so the config is the third argument.
+static void ConfigureServicePermissionsWithoutInstanceName(const FString& EpicBackendEnvironment, const FString& FortniteAppBackend, FMcpServiceConfig* OutConfigMcp)
+{
+    ConfigureServicePermissionsOG(EpicBackendEnvironment, FortniteAppBackend, OutConfigMcp, nullptr);
+
+#if WITH_SERVER_CODE
+    FFortMcpConfig::AddDedicatedServerPermissions(*OutConfigMcp);
 #endif
 }
 
@@ -208,7 +213,20 @@ void FFortMcpConfig::AddDedicatedServerPermissionsToLoadedServices()
 
 void FFortMcpConfig::Hook()
 {
-    // A detour on an intact function (Area FQ): the dedicated server's permission add is most likely server-only code compiled out
-    // of the function itself, not a call Core could redirect, and nothing is broadcast once the permissions are set.
-    Hooks::Detour(L"FortMcpConfig service permissions", reinterpret_cast<void*>(Natives::FortMcpConfig_UpdateServicePermissions), &UpdateServicePermissions, &UpdateServicePermissionsOG);
+    // A detour on an intact function, proven the closest place (Area GA). 21.40: the FortMcpServiceConfig constructor
+    // (0x14A6F5010) BindStatic's the single-cast FServiceConfigMcp::GetMcpConfigurationDelegate() to UpdateMcpConfig
+    // (0x14A743F00), whose permission work is its call of this function: Core can't add a binding without replacing Epic's.
+    // ConfigureServicePermissions takes AuthClient=/AuthSecret= from the command line, else ConfigurePlatformServicePermissions
+    // (0x1488C30A0: the Windows client's own credentials only, no dedicated-server check). FServicePermissionsMcp::DefaultServer
+    // ("DedicatedServer", 0x156DC2E30) is only read in the client exe (UMcpProfileGroup::SendRequestNow 0x1430E7360): the
+    // server target's per-platform add is compiled out wholesale, with no stripped call or stub left to restore (12.00 and
+    // 12.61 inline the platform part, same shape).
+    if (Natives::FortMcpServiceConfig_ConfigureServicePermissions_TakesInstanceName)
+    {
+        Hooks::Detour(L"FortMcpServiceConfig::ConfigureServicePermissions", reinterpret_cast<void*>(Natives::FortMcpServiceConfig_ConfigureServicePermissions), reinterpret_cast<void*>(&ConfigureServicePermissions), reinterpret_cast<void**>(&ConfigureServicePermissionsOG));
+    }
+    else
+    {
+        Hooks::Detour(L"FortMcpServiceConfig::ConfigureServicePermissions", reinterpret_cast<void*>(Natives::FortMcpServiceConfig_ConfigureServicePermissions), reinterpret_cast<void*>(&ConfigureServicePermissionsWithoutInstanceName), reinterpret_cast<void**>(&ConfigureServicePermissionsOG));
+    }
 }

@@ -6175,7 +6175,18 @@ static void ResolveZone()
             ++PermissionAdds;
         }
     }
-    Require(L"FortMcpConfig service permissions", Natives::FortMcpConfig_UpdateServicePermissions, PermissionAdds >= 2 ? Permissions : 0);
+    Require(L"FortMcpServiceConfig::ConfigureServicePermissions", Natives::FortMcpServiceConfig_ConfigureServicePermissions, PermissionAdds >= 2 ? Permissions : 0);
+    // The InstanceName argument (third; the config moves to fourth) exists only for its "MCP:EMBEDDED" check, so the
+    // string's reference inside the function tells the two forms apart (7.40 0xFFFF8009E1765F40: no such string, config
+    // third; 9.41, 10.40, 11.31, 12.00, 12.61, 21.40: referenced there, config fourth).
+    for (const uintptr_t Ref : PermissionAdds >= 2 ? Finder::StringRefs(L"MCP:EMBEDDED") : std::vector<uintptr_t>())
+    {
+        Natives::FortMcpServiceConfig_ConfigureServicePermissions_TakesInstanceName |= Ref >= Permissions && Ref < PermissionsEnd;
+    }
+    if (PermissionAdds >= 2)
+    {
+        Log::Info(L"Finder: FortMcpServiceConfig::ConfigureServicePermissions takes the config as its {} argument", Natives::FortMcpServiceConfig_ConfigureServicePermissions_TakesInstanceName ? L"fourth" : L"third");
+    }
     RequireOffset(L"FMcpServiceConfig::ServicePermissions", Natives::FMcpServiceConfig_ServicePermissions, PermissionAdds >= 2 ? PermissionsArray : 0);
 }
 

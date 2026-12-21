@@ -523,7 +523,11 @@ namespace Natives
     // vehicle, else its first EFortItemType::PersonalVehicle item (Finder::ResolvePersonalVehicleLive).
     inline UFortPersonalVehicleItem* (*AFortPlayerController_GetCurrentlySelectedPersonalVehicle)(const AFortPlayerController* This) = nullptr;
     inline void* SharedEmptyFunction = nullptr;
-    inline void (*FortMcpConfig_UpdateServicePermissions)(void* Environment, void* Context, FMcpServiceConfig* ServiceConfig, void* Extra) = nullptr;
+    // FortMcpServiceConfig::ConfigureServicePermissions (21.40 0x14A705470). 9.41 on: (const FString& EpicBackendEnvironment,
+    // const FString& FortniteAppBackend, const FName& InstanceName, FServiceConfigMcp& OutConfigMcp); 7.40 and before
+    // have no InstanceName, so the config is the third argument (..._TakesInstanceName false).
+    inline void (*FortMcpServiceConfig_ConfigureServicePermissions)(const FString& EpicBackendEnvironment, const FString& FortniteAppBackend, void* InstanceNameOrConfig, FMcpServiceConfig* OutConfigMcp) = nullptr;
+    inline bool FortMcpServiceConfig_ConfigureServicePermissions_TakesInstanceName = false;
     // FBaseServiceMcp::GetBasicAuth: a service's client credentials, from its config's ServicePermissions. Packed builds
     // only (Finder::ResolveMcpBasicAuth), where it tells Core which objects are MCP services.
     inline void* FBaseServiceMcp_GetBasicAuth = nullptr;

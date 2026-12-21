@@ -1,7 +1,11 @@
 #pragma once
 
 class FOnlineSubsystemMcp;
+class FString;
+struct FName;
+struct FMcpServiceConfig;
 
+// Core's home for 21.40's FortMcpServiceConfig work on the server.
 class FFortMcpConfig
 {
 public:
@@ -21,4 +25,9 @@ public:
     static int32_t AddDedicatedServerPermissionsToServices(const FOnlineSubsystemMcp* Subsystem);
     // The same for the subsystems the engine has asked whether they are dedicated (FOnlineSubsystemImpl::Subsystems).
     static void AddDedicatedServerPermissionsToLoadedServices();
+
+private:
+    // 21.40's static FortMcpServiceConfig::ConfigureServicePermissions (0x14A705470), detoured: the build's own
+    // permissions, then the server's above (9.41 on; 7.40 and before have no InstanceName, see Hook()).
+    static void ConfigureServicePermissions(const FString& EpicBackendEnvironment, const FString& FortniteAppBackend, const FName& InstanceName, FMcpServiceConfig& OutConfigMcp);
 };

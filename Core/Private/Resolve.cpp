@@ -11624,6 +11624,14 @@ bool Finder::ResolveCheckWinConditionOnPlayerRemovalLive()
             Found = RemoveFound;
             Matches = RemoveMatches;
         }
+        else if (RemoveMatches == 1 && Matches == 1 && RemoveFound != Found)
+        {
+            // That other question is 21.40's FortGameModeAthena_ShouldRemoveFromAlivePlayers(bool&) (21.40 0x148FD7980,
+            // [rax+938h]): a 2 answer of false keeps the player among the alive players. 12.61 0xFFFF80099A97DB77
+            // ([rax+838h], slot 0x107; win check slot 0xEB in 0xFFFF80099A9573E0); 12.00 has none (0x...90363750).
+            Natives::AFortAthenaMutator_ShouldRemoveFromAlivePlayersIndex = RemoveFound;
+            Log::Info(L"Finder: AFortAthenaMutator's FortGameModeAthena_ShouldRemoveFromAlivePlayers is slot 0x{:X} (RemoveFromAlivePlayers 0x{:X})", RemoveFound, Remove - Finder::ImageBase());
+        }
     }
     if (Matches != 1)
     {

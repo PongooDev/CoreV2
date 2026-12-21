@@ -879,6 +879,10 @@ namespace Natives
     // Endgame's 0x105CBE0 on 8.51): char (Mutator, AFortPlayerControllerAthena*, APlayerState* Killer, int32 PlayersLeft
     // before the removal, APawn* Finisher, const UFortWeaponItemDefinition*, uint8 DeathCause); 2 answers. -1 where not found.
     inline int32_t AFortAthenaMutator_CheckWinConditionOnPlayerRemovalIndex = -1;
+    // AFortAthenaMutator's FortGameModeAthena_ShouldRemoveFromAlivePlayers (21.40's name; asked by RemoveFromAlivePlayers
+    // itself from 12.50 on, 12.61 slot 0x107): char (Mutator, bool& bShouldRemove); 2 answers. From the same finder;
+    // -1 where RemoveFromAlivePlayers asks no such question (12.00 and older).
+    inline int32_t AFortAthenaMutator_ShouldRemoveFromAlivePlayersIndex = -1;
     // AFortAthenaMutator's FortGameModeAthena_ShouldDeferPlayerTeamPlacementOnPawnDied (21.40's name; from 11.10, CL-9901083
     // slot 0xE1): char (Mutator, bool& bOutShouldDefer, AController*); 2 answers. -1 where not found.
     inline int32_t AFortAthenaMutator_ShouldDeferPlayerTeamPlacementOnPawnDiedIndex = -1;

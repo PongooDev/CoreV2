@@ -3799,7 +3799,14 @@ bool AFortGameModeAthena::IsRespawningAllowed(AFortPlayerState* PlayerState)
     // Core's reading of the death cause stands in for the location rule where the build couldn't apply it: before 6.01
     // (4.2 0xA19780's own isn't called; its rule wasn't read) and for a death not stored
     // the game's way (the build's own says yes to it, and a player who died to the storm must be out or a Playground
-    // match never ends).
+    // match never ends). 6.00 already has 6.01's rule in the game mode's slot 0x135 (0xFFFF80091AE35CC0:
+    // GameplayMutators +0xED8, their slot 0xC0; then its own unreflected flag +0x8D0 bit 1, not the game state's; then
+    // yes unless GamePhase >= SafeZones, RespawnType InfiniteRespawnExceptStorm, DeathInfo.bInitialized and the
+    // death's 2D distance to the SafeZoneIndicator over its radius), and the pawn's death handler (slot 0x135,
+    // 0xFFFF80091AE994C0) respawns by it. The finder above doesn't find it there (no reflected bAllowRespawning) and
+    // Core doesn't store a 6.00 death with bInitialized, so the build's storm test is skipped: a 6.00 storm death on an
+    // InfiniteRespawnExceptStorm playlist is respawned by the game while this says no. Not changed (static only; needs
+    // a 6.00 finder for the slot and bInitialized there, and a boot).
     return !AthenaPlayerState || !AFortPlayerStateAthena::HasEliminator() || Playlist->RespawnType != EAthenaRespawnType::GetInfiniteRespawnExceptStorm()
         || AthenaPlayerState->DeathInfo.DeathCause != EDeathCause::GetOutsideSafeZone();
 }
@@ -4540,6 +4547,34 @@ bool AFortGameModeAthena::ShouldDeferPlayerTeamPlacementOnPawnDied(AController* 
     }
 #endif
     return false;
+}
+
+bool AFortGameModeAthena::ShouldRemoveFromAlivePlayers(uint8_t DeathCause) const
+{
+#if WITH_SERVER_CODE
+    if (!Finder::ResolveCheckWinConditionOnPlayerRemovalLive() || Natives::AFortAthenaMutator_ShouldRemoveFromAlivePlayersIndex < 0)
+    {
+        return true;
+    }
+    // 12.61 0xFFFF80099A97DB3F: "cmp al, 12h; jb ...; cmp al, 13h; jbe skip; sub al, 2Fh; cmp al, 2; jbe skip".
+    if (DeathCause == EDeathCause::GetBanhammer() || DeathCause == EDeathCause::GetRemovedFromGame() || DeathCause == EDeathCause::GetLoggedOut()
+        || DeathCause == EDeathCause::GetTeamSwitchSuicide() || DeathCause == EDeathCause::GetWonMatch())
+    {
+        return true;
+    }
+    // FMutatorContextIterator(nullptr, this, false): every mutator of the game mode.
+    const TArray<UObject*>* const Mutators = GetGameplayMutatorList();
+    for (int32_t Index = 0; Mutators && Index < Mutators->Num(); ++Index)
+    {
+        AFortAthenaMutator* const Mutator = Cast<AFortAthenaMutator>((*Mutators)[Index]);
+        bool bShouldRemove = true;
+        if (Mutator && Mutator->FortGameModeAthena_ShouldRemoveFromAlivePlayers(bShouldRemove) == 2)
+        {
+            return bShouldRemove;
+        }
+    }
+#endif
+    return true;
 }
 
 void AFortGameModeAthena::HandleCurrentPlaylistLoaded(const FGameplayTagContainer* PlaylistContextTags)

@@ -1015,6 +1015,24 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
         UE_LOG(LogFortDeath, Log, TEXT("OnPawnDied: %s is out of %s's spawns and spectates its game, still in the match"), *GetName(), *Minigame->GetName());
         return;
     }
+    // From 4.4 the finisher's pawn, weapon and the death cause go on to the win (ClientNotifyWon's parameters).
+    APawn* FinisherPawn = Instigator && Instigator != this ? KillerPawn : nullptr;
+    AFortPawn* FinisherFortPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(FinisherPawn));
+    AFortWeapon* FinishingWeapon = FinisherFortPawn ? static_cast<AFortWeapon*>(FinisherFortPawn->CurrentWeapon) : nullptr;
+    UFortWeaponItemDefinition* FinishingWeaponData = FinishingWeapon ? static_cast<UFortWeaponItemDefinition*>(FinishingWeapon->WeaponData) : nullptr;
+    // A mode's mutator that keeps the player among the alive players though they don't respawn (12.50+: 12.61's
+    // Operation: Payload, AFortAthenaMutator_Uranium, outside a round; Spy Games, AFortAthenaMutator_Infiltration, before
+    // the end game): RemoveFromAlivePlayers asks it first and then leaves the player in, with no team out and no place
+    // (21.40 0x148FD7980, 12.61 0xFFFF80099A97DB77). No elimination: Core's place, stats and end-of-match screen
+    // followed for a player the mode brings back itself. The game's own call still runs, for its win check.
+    if (!GameMode->ShouldRemoveFromAlivePlayers(DeathCause))
+    {
+        Natives::AFortGameModeAthena_RemoveFromAlivePlayers(GameMode, this, Instigator ? static_cast<APlayerState*>(Instigator->PlayerState) : nullptr, FinisherPawn,
+            FinishingWeaponData, DeathCause, false);
+        UE_LOG(LogFortDeath, Log, TEXT("OnPawnDied: %s doesn't respawn, but the match's mutators keep them among the alive players (ShouldRemoveFromAlivePlayers): still in the match"),
+            *GetName());
+        return;
+    }
     AthenaState->SecondsAlive = AthenaState->GetSecondsAlive();
     if (Natives::AFortPlayerControllerAthena_CountTeammatesOut)
     {
@@ -1074,11 +1092,6 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
             GameState->TeamsLeft = FMath::Max(static_cast<int32_t>(GameState->TeamsLeft), 1) + 2;
         }
     }
-    // From 4.4 the finisher's pawn, weapon and the death cause go on to the win (ClientNotifyWon's parameters).
-    APawn* FinisherPawn = Instigator && Instigator != this ? KillerPawn : nullptr;
-    AFortPawn* FinisherFortPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(FinisherPawn));
-    AFortWeapon* FinishingWeapon = FinisherFortPawn ? static_cast<AFortWeapon*>(FinisherFortPawn->CurrentWeapon) : nullptr;
-    UFortWeaponItemDefinition* FinishingWeaponData = FinishingWeapon ? static_cast<UFortWeaponItemDefinition*>(FinishingWeapon->WeaponData) : nullptr;
     {
         // Endgame's win, which RemoveFromAlivePlayers asks the mutator for, counts the bots on each side (CoreV2 #653).
         const FCoreAthenaBotManager::FScopedTeamAliveBots TeamAliveBots(BotManager && BotManager->IsMutatorControlledMatch() ? BotManager : nullptr);

@@ -32,6 +32,12 @@ class EDeathCause
     // A DBNO player who bled out, or whom the storm or a fall finished while down (ToDeathCause with bWasDBNO).
     DefineUEnumValue(DBNOTimeout)
     DefineUEnumValue(Unspecified)
+    // Removals that aren't deaths; RemoveFromAlivePlayers asks no mutator about them (12.50+).
+    DefineUEnumValue(Banhammer)
+    DefineUEnumValue(RemovedFromGame)
+    DefineUEnumValue(LoggedOut)
+    DefineUEnumValue(TeamSwitchSuicide)
+    DefineUEnumValue(WonMatch)
 };
 
 // 9.20 on: where a player's team is in the match abandon process (AFortGameModeAthena::StartMatchAbandonProcess).

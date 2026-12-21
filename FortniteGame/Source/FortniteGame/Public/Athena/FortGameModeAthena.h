@@ -262,6 +262,11 @@ public:
     // Whether a mutator of the game mode has the place of a team that just went out wait for the match's end
     // (AFortAthenaMutator::FortGameModeAthena_ShouldDeferPlayerTeamPlacementOnPawnDied). The name is Core's.
     bool ShouldDeferPlayerTeamPlacementOnPawnDied(AController* Controller) const;
+    // RemoveFromAlivePlayers' own first question (12.50+; 21.40 0x148FD7850, 12.61 0xFFFF80099A97DA70): unless the cause
+    // is Banhammer, RemovedFromGame, LoggedOut, TeamSwitchSuicide or WonMatch, the game mode's mutators, active or not,
+    // the first 2 answer (AFortAthenaMutator::FortGameModeAthena_ShouldRemoveFromAlivePlayers); true by default and on
+    // builds without the question. The name is Core's: Epic's is inline.
+    bool ShouldRemoveFromAlivePlayers(uint8_t DeathCause) const;
 
     // The player bot manager (8.20+, a UFortServerBotManagerAthena), which AFortAthenaMutator_Bots' BeginPlay has the game
     // mode make (CreateServerBotManager).

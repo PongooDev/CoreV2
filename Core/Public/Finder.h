@@ -939,7 +939,8 @@ namespace Finder
     bool ResolveAshtonTeamTagLive(ptrdiff_t VillainTeamTagOffset, ptrdiff_t HeroTeamTagOffset);
     // The game mode's mutators' FortGameModeAthena_CheckWinConditionOnPlayerRemoval: the vtable slot
     // (Natives::AFortAthenaMutator_CheckWinConditionOnPlayerRemovalIndex), off RemoveFromAlivePlayers' call to it. Needs
-    // the pawn-death handler's finder first; false where it isn't found.
+    // the pawn-death handler's finder first; false where it isn't found. Where RemoveFromAlivePlayers asks the mutators
+    // another question itself (12.50+), also Natives::AFortAthenaMutator_ShouldRemoveFromAlivePlayersIndex.
     bool ResolveCheckWinConditionOnPlayerRemovalLive();
     // The slot right after it (21.40 has the two next to each other), FortGameModeAthena_ShouldDeferPlayerTeamPlacementOnPawnDied
     // (Natives::AFortAthenaMutator_ShouldDeferPlayerTeamPlacementOnPawnDiedIndex), where the Storm King's mutator

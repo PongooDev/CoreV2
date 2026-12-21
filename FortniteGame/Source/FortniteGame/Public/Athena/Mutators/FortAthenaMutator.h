@@ -64,6 +64,12 @@ public:
     uint8_t FortGameModeAthena_CheckWinConditionOnPlayerRemoval(AFortPlayerControllerAthena* Player, APlayerState* KillerPlayerState, int32_t PlayersLeft, APawn* FinisherPawn,
         const UFortWeaponItemDefinition* FinishingWeapon, uint8_t DeathCause);
 
+    // 21.40's FortGameModeAthena_ShouldRemoveFromAlivePlayers(bool&) (from 12.50, 12.61 slot 0x107): whether a player who
+    // leaves AlivePlayers is let go; RemoveFromAlivePlayers asks it first (2 ends its loop). 12.61's overrides: Uranium's
+    // (Operation: Payload) always false, Infiltration's false before the end game. Returns the slot's answer, 0 where the
+    // build has no slot.
+    uint8_t FortGameModeAthena_ShouldRemoveFromAlivePlayers(bool& bShouldRemove);
+
     // 21.40's FortGameModeAthena_ShouldDeferPlayerTeamPlacementOnPawnDied (from 11.10, CL-9901083 slot 0xE1): whether a team
     // whose last player died waits for the match's end for its place. Returns the slot's answer, 0 where the build has no slot.
     uint8_t FortGameModeAthena_ShouldDeferPlayerTeamPlacementOnPawnDied(bool& bOutShouldDefer, AController* Controller);

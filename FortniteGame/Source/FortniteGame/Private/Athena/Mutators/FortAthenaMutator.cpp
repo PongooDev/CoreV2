@@ -132,6 +132,17 @@ uint8_t AFortAthenaMutator::FortGameModeAthena_CheckWinConditionOnPlayerRemoval(
     return 0;
 }
 
+uint8_t AFortAthenaMutator::FortGameModeAthena_ShouldRemoveFromAlivePlayers(bool& bShouldRemove)
+{
+#if WITH_SERVER_CODE
+    if (Finder::ResolveCheckWinConditionOnPlayerRemovalLive() && Natives::AFortAthenaMutator_ShouldRemoveFromAlivePlayersIndex >= 0)
+    {
+        return CallVirtual<uint8_t>(this, Natives::AFortAthenaMutator_ShouldRemoveFromAlivePlayersIndex, &bShouldRemove);
+    }
+#endif
+    return 0;
+}
+
 uint8_t AFortAthenaMutator::FortGameModeAthena_ShouldDeferPlayerTeamPlacementOnPawnDied(bool& bOutShouldDefer, AController* Controller)
 {
 #if WITH_SERVER_CODE

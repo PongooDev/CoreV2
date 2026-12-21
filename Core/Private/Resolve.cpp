@@ -1601,9 +1601,29 @@ static void ResolveEngineNet()
                     }
                 }
             }
+            // 13.20 (CL-13777676) hands the driver the caller's analytics provider first (UNetDriver::SetAnalyticsProvider,
+            // call [rax+260h]), then loads it from the world again: mov [rdi+0F0h], rbx (0x48B97E4); ...; mov rcx,
+            // [rdi+0F0h]; mov rdx, rdi; call SetWorld (0x48B982A).
+            uintptr_t SetCall = 0;
+            for (uintptr_t Store = FindNamed && !DemoStore ? FindInstruction(FindCall, FindCall + 0x60, { 0x48, 0x89 }) : 0; Store && !DemoStore; Store = FindInstruction(Store + 1, FindCall + 0x60, { 0x48, 0x89 }))
+            {
+                const int32_t Offset = *reinterpret_cast<const int32_t*>(Store + 3);
+                const uint8_t World = Byte(Store + 2) & 0x07;
+                if ((Byte(Store + 2) & 0xC0) != 0x80 || World == 0x04 || Offset <= WorldNetDriver || Offset >= 0x200)
+                {
+                    continue;
+                }
+                const uintptr_t Reload = FindInstruction(Store + 7, Store + 0x60, { 0x48, 0x8B, 0x88 | World, Offset & 0xFF, (Offset >> 8) & 0xFF, 0x00, 0x00, 0x48, 0x8B, 0xD0 | World, 0xE8 });
+                if (Reload)
+                {
+                    DemoStore = Store;
+                    WorldDemoNetDriver = Offset;
+                    SetCall = Reload + 10;
+                }
+            }
             if (DemoStore)
             {
-                const uintptr_t SetCall = FindRawCall(DemoStore + 7, DemoStore + 0x20);
+                SetCall = SetCall ? SetCall : FindRawCall(DemoStore + 7, DemoStore + 0x20);
                 SetWorld = SetCall ? Finder::RelativeTarget(SetCall, 1, 5) : 0;
 
                 for (uintptr_t Call = SetCall ? FindRawCall(SetCall + 5, SetCall + 0x30) : 0; Call; Call = FindRawCall(Call + 1, SetCall + 0x30))

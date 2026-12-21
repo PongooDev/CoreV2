@@ -1459,6 +1459,10 @@ namespace Natives
     // hearing settings from a UAthenaAISettings, which UAthenaAISystem::StartPlay (0xAABEA0) hands it:
     // Finder::ResolveAthenaAIPerceptionLive.
     inline void (*UAthenaAIPerceptionManager_OnAISettingsUpdated)(UAthenaAIPerceptionManager* This, const UObject* Settings) = nullptr;
+    // 13.00 (CL-13649278 0x1A2FFD0), where OnAISettingsUpdated is inlined: the piece of UAthenaAISystem::StartPlay it
+    // tail-jumps to with its PerceptionManager, which takes the world's AFortGameModeAthena's AISettings and clamps them
+    // into the manager. Set only when UAthenaAIPerceptionManager_OnAISettingsUpdated isn't found.
+    inline void (*UAthenaAISystem_StartPlayPerceptionSettings)(UAthenaAIPerceptionManager* PerceptionManager) = nullptr;
     // From 6.x: UAthenaAISystem::UnregisterManagedController (21.40's name), as AAthenaAIController's UnPossess calls it
     // (6.21 CL-4526925 0xAA6D80, 6.20 CL-4497486 0xAADC60, 6.22 0xAA8920): the controller only, whose world's AI system
     // it takes the controller (and its behavior tree and path following components) out of, each where its index isn't

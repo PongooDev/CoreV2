@@ -12631,9 +12631,9 @@ bool Finder::ResolveAthenaAIPerceptionLive()
     // OnAISettingsUpdated (21.40's name; 0xA9DEA0), which clamps the four footstep settings into the manager
     // (`maxss` three times, `minss` once) and calls nothing directly.
     static bool bTried = false;
-    if (Natives::UAthenaAIPerceptionManager_OnAISettingsUpdated || bTried)
+    if (Natives::UAthenaAIPerceptionManager_OnAISettingsUpdated || Natives::UAthenaAISystem_StartPlayPerceptionSettings || bTried)
     {
-        return Natives::UAthenaAIPerceptionManager_OnAISettingsUpdated != nullptr;
+        return Natives::UAthenaAIPerceptionManager_OnAISettingsUpdated || Natives::UAthenaAISystem_StartPlayPerceptionSettings;
     }
     bTried = true;
     void** SystemVTable = CdoVTable(L"/Script/FortniteGame.AthenaAISystem");
@@ -12643,22 +12643,26 @@ bool Finder::ResolveAthenaAIPerceptionLive()
         return false;
     }
 
-    const auto IsSettingsUpdate = [](uintptr_t Target)
+    // bInlined: 13.00's form (below), where the clamp follows the game mode lookup, whose direct calls are allowed (at
+    // least one required).
+    const auto IsSettingsUpdate = [](uintptr_t Target, bool bInlined)
     {
         int32_t Maxss = 0;
         int32_t Minss = 0;
+        int32_t Calls = 0;
         for (uintptr_t Address = Target; IsInText(Address) && Address < Target + 0x100;)
         {
             const uint8_t* Code = reinterpret_cast<const uint8_t*>(Address);
             hde64s Instruction{};
             const uint32_t Length = hde64_disasm(Code, &Instruction);
-            if (!Length || (Instruction.flags & F_ERROR) || Code[0] == 0xE8 || Code[0] == 0xCC)
+            if (!Length || (Instruction.flags & F_ERROR) || (Code[0] == 0xE8 && !bInlined) || Code[0] == 0xCC)
             {
                 return false;
             }
+            Calls += Code[0] == 0xE8 ? 1 : 0;
             if (Code[0] == 0xC3)
             {
-                return Maxss >= 3 && Minss >= 1;
+                return Maxss >= 3 && Minss >= 1 && (!bInlined || Calls >= 1);
             }
             Maxss += Code[0] == 0xF3 && Code[1] == 0x0F && Code[2] == 0x5F ? 1 : 0;
             Minss += Code[0] == 0xF3 && Code[1] == 0x0F && Code[2] == 0x5D ? 1 : 0;
@@ -12673,16 +12677,48 @@ bool Finder::ResolveAthenaAIPerceptionLive()
         const uintptr_t Base = VTableEntry(BaseVTable, Index);
         for (const auto& [Site, Target] : Own && Own != Base ? Finder::DecodedDirectCalls(Own) : decltype(Finder::DecodedDirectCalls(0)){})
         {
-            if (std::find(Updates.begin(), Updates.end(), Target) == Updates.end() && IsSettingsUpdate(Target))
+            if (std::find(Updates.begin(), Updates.end(), Target) == Updates.end() && IsSettingsUpdate(Target, false))
             {
                 Updates.push_back(Target);
             }
         }
     }
+    // 13.00 (CL-13649278, UE 4.26) inlines OnAISettingsUpdated, so no override calls it. StartPlay (0x1A62360) runs
+    // UAISystem's, then tail-jumps (E9) with its PerceptionManager in rcx to the rest of its body (0x1A2FFD0): GetWorld()'s
+    // AuthorityGameMode, Cast<AFortGameModeAthena> (a direct call of its StaticClass), its AISettings, then the clamp of
+    // the four footstep settings into the manager. The build keeps no other copy of the clamp, so that piece is what is
+    // called, with the manager only: it reads the game mode's AISettings itself, as StartPlay does. Only tried when the
+    // old form finds nothing (12.61 and older call OnAISettingsUpdated, whose body makes no direct call), and only at a
+    // function start, so a jump inside a function isn't taken.
+    std::vector<uintptr_t> SettingsSteps;
+    if (Updates.empty())
+    {
+        for (int32_t Index = 0; Index < 0x60; ++Index)
+        {
+            const uintptr_t Own = VTableEntry(SystemVTable, Index);
+            const uintptr_t Base = VTableEntry(BaseVTable, Index);
+            for (const auto& [Site, Target] : Own && Own != Base ? Finder::DecodedDirectBranches(Own) : decltype(Finder::DecodedDirectBranches(0)){})
+            {
+                if (std::find(SettingsSteps.begin(), SettingsSteps.end(), Target) == SettingsSteps.end() && IsInText(Target)
+                    && Finder::FunctionStart(Target) == Target && IsSettingsUpdate(Target, true))
+                {
+                    SettingsSteps.push_back(Target);
+                }
+            }
+        }
+        if (SettingsSteps.size() == 1)
+        {
+            Natives::UAthenaAISystem_StartPlayPerceptionSettings = reinterpret_cast<decltype(Natives::UAthenaAISystem_StartPlayPerceptionSettings)>(SettingsSteps[0]);
+            Log::Info(L"Finder: UAthenaAIPerceptionManager::OnAISettingsUpdated is inlined into UAthenaAISystem::StartPlay's game mode settings step at 0x{:X} "
+                L"(the manager only; it reads the game mode's AISettings itself)", SettingsSteps[0] - Finder::ImageBase());
+            return true;
+        }
+    }
     if (Updates.size() != 1)
     {
-        Log::Error(L"Finder: UAthenaAISystem's overrides call {} functions shaped like UAthenaAIPerceptionManager::OnAISettingsUpdated, not one, so the Battle Royale AI "
-            L"hears no player's footsteps once its settings come after the world began play", Updates.size());
+        Log::Error(L"Finder: UAthenaAISystem's overrides call {} functions shaped like UAthenaAIPerceptionManager::OnAISettingsUpdated, not one, and branch to {} "
+            L"StartPlay settings steps with it inlined, so the Battle Royale AI hears no player's footsteps once its settings come after the world began play",
+            Updates.size(), SettingsSteps.size());
         return false;
     }
     Natives::UAthenaAIPerceptionManager_OnAISettingsUpdated = reinterpret_cast<decltype(Natives::UAthenaAIPerceptionManager_OnAISettingsUpdated)>(Updates[0]);

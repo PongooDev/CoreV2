@@ -192,6 +192,11 @@ static FBotItemGrant GiveBotItems(AFortAthenaAIBotController* Bot, const TArray<
     Bot->UpdateSlotItems();
     return { BotInventory ? ItemsToGive.Num() : 0, PickaxeWeapon, InHand };
 }
+
+// Set while the build's SetStartupInventory body runs. 13.00's body (0x1A8CDE0) keeps the items and tail-jumps to the
+// bot's own IFortInventoryOwnerInterface::InitializeInventory (+0x338, slot +0x20) with their list, which Core also
+// restores: without this the bot manager's bots (henchmen) were given their items twice and dropped two of each gun.
+static bool bInSetStartupInventory = false;
 #endif
 
 void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryItems* InStartupInventory)
@@ -202,7 +207,9 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
     {
         CreateInventory();
     }
+    bInSetStartupInventory = true;
     SetStartupInventoryOG(this, InStartupInventory);
+    bInSetStartupInventory = false;
     AFortInventory* BotInventory = Inventory;
     UFortAthenaAIBotInventoryItems* Items = Cast<UFortAthenaAIBotInventoryItems>(StartupInventory);
     static const TArray<UFortItemDefinition*> NoItems;
@@ -381,6 +388,13 @@ void AFortAthenaAIBotController::InitializeInventoryHK(void* InventoryOwner, con
     // The build's body first: it keeps ItemList in StartupInventory, ensures Inventory (CreateInventory, slot 3) and clears
     // SlotItems.
     InitializeInventoryOG(InventoryOwner, ItemList);
+#if WITH_SERVER_CODE
+    // Inside SetStartupInventory the grant and the dressing are SetStartupInventory's, after the body returns.
+    if (bInSetStartupInventory)
+    {
+        return;
+    }
+#endif
     reinterpret_cast<AFortAthenaAIBotController*>(static_cast<uint8_t*>(InventoryOwner) - InventoryOwnerInterfaceOffset)->InitializeInventory(ItemList);
 }
 

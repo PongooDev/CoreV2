@@ -392,7 +392,7 @@ void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManage
     if (GameState && AFortLobbyBeaconState::HasWorldRecordLoaded())
     {
         // 12.x: the client's JoinFromLobby waits for this flag, which OnInitWorldRecordComplete sets on the lobby state the
-        // game state has by then (see AFortWorldManager::OnWorldRecordQueryComplete's line).
+        // game state has by then (a lobby state made after the world record never gets it).
         AFortLobbyBeaconState* LobbyGameState = GameState->LobbyGameState;
         UE_LOG(LogGameMode, Log, TEXT("FinishWorldInitialization: LobbyGameState:%s MissionGeneratorDetailsRequirement:%d bWorldRecordLoaded:%d"),
             LobbyGameState ? *LobbyGameState->GetName() : TEXT("none"), LobbyGameState ? static_cast<int32_t>(LobbyGameState->MissionGeneratorDetailsRequirement) : -1,

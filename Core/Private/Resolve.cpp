@@ -5818,7 +5818,6 @@ static void ResolveZone()
     const uintptr_t WorldIsReady = UniqueFunction({ 0x83, 0x8F, -1, -1, 0x00, 0x00, 0x01, 0xFF, 0x90, -1, -1, 0x00, 0x00, 0x48, 0x8B, 0xC8 });
     Require(L"AFortGameMode::FinishWorldInitialization", Natives::AFortGameMode_FinishWorldInitialization, WorldIsReady ? Finder::FunctionStart(WorldIsReady) : 0);
 
-    Require(L"AFortWorldManager::OnWorldRecordQueryComplete", Natives::AFortWorldManager_OnWorldRecordQueryComplete, FunctionOf(L"Invalid world record when transition to world query complete state!"));
     Require(L"AFortWorldManager::ServerTickLoadingOrCreatingWorld", Natives::AFortWorldManager_ServerTickLoadingOrCreatingWorld, FunctionOf(L"Skipping loading of level %s, LevelStreaming does not exist"));
 
     Sites::AIDirectorGetCurrentCalls.clear();
@@ -5986,7 +5985,7 @@ static void ResolveZone()
         Natives::AFortPlayerController_TrySetHeroImplementation = nullptr;
         Log::Info(L"Finder: AFortPlayerController::TrySetHeroImplementation is left unhooked from 8.00 (its hero loadout system sets heroes); Core's hero hook is off");
         Natives::UFortGlobals_ApplyHeroEffectsAndAbilitiesCampaignOnly = true;
-        Log::Info(L"Finder: AFortGameState::ApplyHomebaseEffectsOnPlayerSetup applies the hero's effects and abilities in Save the World only; Battle Royale's players get the generic ability set on possession");
+        Log::Info(L"Finder: AFortGameState::ApplyHomebaseEffectsOnPlayerSetup applies the hero's effects and abilities in Save the World only; every player gets the generic ability set on possession (InitializePlayerGameplayAbilities)");
     }
     else
     {
@@ -6081,42 +6080,6 @@ static void ResolveZone()
         Log::Error(L"Finder: AFortGameModeZone::ChoosePlayerStart has {} AFortAIGoalManager::GetCurrent calls, expected 3 or 4", GoalManagerCalls.size());
         ++MissingCount;
     }
-
-    uintptr_t RecordLoaded = UniqueFunction({ 0x83, 0xA1, 0xE0, 0x03, 0x00, 0x00, 0xFD, 0x0F, 0xB6, 0xC2, 0x83, 0xE0, 0x01, 0x03, 0xC0, 0x09, 0x81, 0xE0, 0x03, 0x00, 0x00 });
-    if (!RecordLoaded)
-    {
-        // 1.10's beacon host keeps the bitfield at +0x3C8 (0x75C160). Other setters of bit 1 share the shape, but only
-        // this one goes on to test the same bitfield.
-        int32_t Matches = 0;
-        const std::initializer_list<int32_t> SetBit = { 0x83, 0xA1, -1, -1, 0x00, 0x00, 0xFD, 0x0F, 0xB6, 0xC2, 0x83, 0xE0, 0x01, 0x03, 0xC0, 0x09, 0x81, -1, -1, 0x00, 0x00, 0xF6, 0x81 };
-        for (uintptr_t Site = FindInstruction(Finder::TextBegin(), Finder::TextEnd(), SetBit); Site; Site = FindInstruction(Site + 1, Finder::TextEnd(), SetBit))
-        {
-            const int32_t Bitfield = *reinterpret_cast<const int32_t*>(Site + 2);
-            if (*reinterpret_cast<const int32_t*>(Site + 17) == Bitfield && *reinterpret_cast<const int32_t*>(Site + 23) == Bitfield)
-            {
-                RecordLoaded = Site;
-                ++Matches;
-            }
-        }
-        RecordLoaded = Matches == 1 ? RecordLoaded : 0;
-    }
-    if (!RecordLoaded)
-    {
-        // 5.0 (UE 4.21) works on a copy in r8d (CL-4214610 0xFE02E0, no .pdata entry): mov eax, [rcx+388h]; and eax,
-        // 0FFFFFFFDh; movzx r8d, dl; add r8d, r8d; or r8d, eax; mov [rcx+388h], r8d; test r8b, 2.
-        int32_t Matches = 0;
-        const std::initializer_list<int32_t> SetBit = { 0x8B, 0x81, -1, -1, 0x00, 0x00, 0x83, 0xE0, 0xFD, 0x44, 0x0F, 0xB6, 0xC2, 0x45, 0x03, 0xC0, 0x44, 0x0B, 0xC0, 0x44, 0x89, 0x81, -1, -1, 0x00, 0x00, 0x41, 0xF6, 0xC0, 0x02 };
-        for (uintptr_t Site = FindInstruction(Finder::TextBegin(), Finder::TextEnd(), SetBit); Site; Site = FindInstruction(Site + 1, Finder::TextEnd(), SetBit))
-        {
-            if (*reinterpret_cast<const int32_t*>(Site + 2) == *reinterpret_cast<const int32_t*>(Site + 22))
-            {
-                RecordLoaded = Site;
-                ++Matches;
-            }
-        }
-        RecordLoaded = Matches == 1 ? RecordLoaded : 0;
-    }
-    Require(L"AFortLobbyBeaconHost::SetWorldRecordLoaded", Natives::AFortLobbyBeaconHost_SetWorldRecordLoaded, IsFunctionEntry(RecordLoaded) ? RecordLoaded : 0);
 
     const uintptr_t FlushDormancy = reinterpret_cast<uintptr_t>(Natives::AActor_FlushNetDormancy);
     uintptr_t SharedEmpty = 0;

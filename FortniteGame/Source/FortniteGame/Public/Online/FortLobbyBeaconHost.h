@@ -3,18 +3,19 @@
 #include "GameFramework/Actor.h"
 #include "GameFramework/OnlineReplStructs.h"
 
+// The lobby beacon's host. Its OnWorldRecordLoadedChanged (21.40 0x14A63E070, 12.61 +0x219EAA0, 1.7.2 0x6DD650; host
+// bit, then EvaluatePermissionToProceedToLobby) has no direct caller: SetupLobbyState binds it to the lobby state's
+// WorldRecordLoadedChanged in every build from 1.7.2 to 21.40, so the game lets reserved clients proceed by itself.
 class AFortLobbyBeaconHost : public AActor
 {
     DefineUnrealClass(AFortLobbyBeaconHost, FortniteGame)
-
-public:
-    void SetWorldRecordLoaded(bool bInWorldRecordLoaded);
 };
 
 // The lobby beacon's replicated state (AFortLobbyBeaconState). From 12.x the client's lobby only travels once
 // bWorldRecordLoaded is set (12.21 0x2033740), which the client derives from MissionGeneratorDetailsRequirement and
-// MissionGeneratorClassPath; the server fills those in AFortLobbyBeaconState's mission generator setter (12.21
-// 0x208ADD0), called only from AFortGameMode::OnInitWorldRecordComplete on GameState->LobbyGameState.
+// MissionGeneratorClassPath; the server fills those in AFortLobbyBeaconState::SetZoneInstanceDetails (12.21 0x208ADD0,
+// 21.40 0x14A6525A0), called only from AFortGameMode::OnInitWorldRecordComplete on GameState->LobbyGameState; the
+// setter also broadcasts WorldRecordLoadedChanged to the host.
 class AFortLobbyBeaconState : public AActor
 {
     DefineUnrealClass(AFortLobbyBeaconState, FortniteGame)

@@ -123,7 +123,6 @@ public:
     static ptrdiff_t ZoneFinishedOffset();
     static ptrdiff_t ZoneCompletedOffset();
 
-    void OnWorldRecordQueryComplete(bool bSuccess);
     void ServerTickLoadingOrCreatingWorld();
     void AddSharedMissionsToMissionManagerRecord();
     void LoadQuestDrivenMissionsForPlayer(AFortPlayerController* PlayerController);

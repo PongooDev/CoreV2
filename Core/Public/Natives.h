@@ -56,7 +56,6 @@ class AFortGameStateZone;
 class UFortMissionInfo;
 struct FFortMissionManagerRecord;
 class AFortGameModeZone;
-class AFortLobbyBeaconHost;
 class AOnlineBeaconHost;
 class AFortPlayerController;
 class UFortPickupInstigatorRegistryComponent;
@@ -478,8 +477,6 @@ namespace Natives
     inline AActor* (*AFortGameMode_PickPlayerSpawnActor)(AFortGameMode* This, AController* Player, UClass* PawnClass, TArray<AActor*>* Candidates, float DangerExclusionRadius, float ObjectiveExclusionRadius) = nullptr;
     inline int32_t AFortGameMode_GetFriendlyPlayerPawnsIndex = -1;
     inline void (*AFortGameMode_FinishWorldInitialization)(AFortGameMode* This, AFortWorldManager* WorldManager) = nullptr;
-    inline void (*AFortWorldManager_OnWorldRecordQueryComplete)(AFortWorldManager* This, bool bSuccess) = nullptr;
-    inline void (*AFortLobbyBeaconHost_SetWorldRecordLoaded)(AFortLobbyBeaconHost* This, bool bInWorldRecordLoaded) = nullptr;
     inline bool (*AFortPlayerController_InitializeMcpProfile)(AFortPlayerController* This, const void* OnComplete) = nullptr;
     inline bool (*AFortPlayerController_TrySetHeroImplementation)(AFortPlayerController* This, const UFortHero* NewHero, bool bUserRequested, bool bForceRespawn) = nullptr;
     inline void (*AFortPlayerState_SetHeroType)(AFortPlayerState* This, UFortHero* Hero) = nullptr;

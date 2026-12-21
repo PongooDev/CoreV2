@@ -31,8 +31,6 @@
 #include "Missions/FortMissionLibrary.h"
 #include "Missions/FortSharedMissionLists.h"
 #include "Natives.h"
-#include "Online/FortGameSession.h"
-#include "Online/FortLobbyBeaconHost.h"
 #include "Online/FortMcpProfileWorld.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerState.h"
@@ -51,11 +49,9 @@ DEFINE_LOG_CATEGORY_STATIC(LogFortWorld, Log, All);
 DEFINE_LOG_CATEGORY_STATIC(LogFortLootQuota, Log, All);
 
 // The detoured originals (AFortWorldManager::Hook).
-static void (*OnWorldRecordQueryCompleteOG)(AFortWorldManager* This, bool bSuccess) = nullptr;
 static void (*ServerTickLoadingOrCreatingWorldOG)(AFortWorldManager* This) = nullptr;
 static void (*SendNewPlayerEventOG)(AFortPlayerController* PlayerController) = nullptr;
 
-static void OnWorldRecordQueryCompleteHK(AFortWorldManager* This, bool bSuccess);
 static void ServerTickLoadingOrCreatingWorldHK(AFortWorldManager* This);
 static void SendNewPlayerEventHK(AFortPlayerController* PlayerController);
 static bool UpdatePlayerQuickBarRecordsCall(AFortWorldManager* This, AFortPlayerController* PlayerController);
@@ -377,41 +373,6 @@ AActor* AFortWorldManager::SpawnPlayerSpawnPad(const FFortPlayerSpawnPadPlacemen
     return SpawnPad;
 #else
     return nullptr;
-#endif
-}
-
-// bSuccess: 12.21 0x1E6B8F0 tests it in dl (false drops the record and fails the world); builds without it ignore rdx.
-void AFortWorldManager::OnWorldRecordQueryComplete(bool bSuccess)
-{
-    OnWorldRecordQueryCompleteOG(this, bSuccess);
-
-#if WITH_SERVER_CODE
-    UWorld* World = GetWorld();
-    AFortGameMode* GameMode = World ? Cast<AFortGameMode>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr;
-    AFortGameSession* GameSession = GameMode ? GameMode->FortGameSession : nullptr;
-    AFortLobbyBeaconHost* LobbyBeaconHost = GameSession ? GameSession->LobbyBeaconHost : nullptr;
-
-    if (AFortLobbyBeaconState::HasWorldRecordLoaded())
-    {
-        // The world-record delegate (world manager +0x848 on 12.21) runs AFortGameMode::OnInitWorldRecordComplete, which
-        // fills GameState->LobbyGameState for the client's JoinFromLobby; a lobby state made after this point never gets it.
-        AFortGameState* GameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
-        AFortLobbyBeaconState* LobbyGameState = GameState ? GameState->LobbyGameState : nullptr;
-        UE_LOG(LogFortWorld, Log, TEXT("OnWorldRecordQueryComplete: Success:%d State:%d LobbyBeaconHost:%s LobbyGameState:%s MissionGeneratorDetailsRequirement:%d bWorldRecordLoaded:%d"),
-            bSuccess ? 1 : 0, static_cast<int32_t>(static_cast<uint8_t>(WorldManagerState)), LobbyBeaconHost ? *LobbyBeaconHost->GetName() : TEXT("none"),
-            LobbyGameState ? *LobbyGameState->GetName() : TEXT("none"), LobbyGameState ? static_cast<int32_t>(LobbyGameState->MissionGeneratorDetailsRequirement) : -1,
-            LobbyGameState && LobbyGameState->bWorldRecordLoaded ? 1 : 0);
-    }
-
-    if (WorldManagerState != EFortWorldManagerState::GetWMS_WorldQueryComplete())
-    {
-        return;
-    }
-
-    if (LobbyBeaconHost)
-    {
-        LobbyBeaconHost->SetWorldRecordLoaded(true);
-    }
 #endif
 }
 
@@ -1227,11 +1188,13 @@ void AFortWorldManager::TakeEarnedItemCaches(AFortPlayerController* PlayerContro
 
 void AFortWorldManager::Hook()
 {
+    // OnWorldRecordQueryComplete (12.61 +0x1F88920) isn't detoured: the lobby release runs from the game's own delegates
+    // on every build (1.7.2, 7.40, 10.40, 11.31, 12.00, 12.61, 21.40). Its success broadcast reaches
+    // AFortGameMode::OnInitWorldRecordComplete (21.40 0x149E2E230), which hands the zone details to GameState->
+    // LobbyGameState (AFortLobbyBeaconState::SetZoneInstanceDetails 0x14A6525A0); that sets bWorldRecordLoaded and
+    // broadcasts WorldRecordLoadedChanged, which AFortLobbyBeaconHost::SetupLobbyState (0x14A6533D0) binds to the host's
+    // OnWorldRecordLoadedChanged (0x14A63E070: host bit, then EvaluatePermissionToProceedToLobby).
     // Detours on intact functions, each kept for want of a trigger of the game's own (Area FQ, 12.61 CL-13498980 RVAs):
-    // - OnWorldRecordQueryComplete (+0x1F88920): its success broadcast InitializedWorldRecordComplete (+0x848) is a
-    //   single-cast delegate the game state binds to the game mode's OnInitWorldRecordComplete (21.40
-    //   AFortGameState::SetWorldManager 0x149E41B90, BindUObject), so Core can't add a binding; Epic's
-    //   SetWorldRecordLoaded sender is stripped and wasn't found.
     // - ServerTickLoadingOrCreatingWorld (+0x1F86DC0): the mission-record block Epic has inline under
     //   !bHasCreatedMissions is compiled out, leaving only the flag set; Core's pre-call puts that block back.
     // - AFortPlayerController::OnHasFinishedLoading, the NewPlayer event sender (+0x2389B50; Area FT): 21.40 sends
@@ -1243,7 +1206,6 @@ void AFortWorldManager::Hook()
     //   manager, game mode, controller or quest manager; the only player-quest mission check left
     //   (UFortSharedMissionLists::DoesMissionMatchPlayerCriteria) is the frontend's (AFortTheaterMapViewer
     //   GetMissionQuestValidity), so it runs before NewPlayer, where its missions see the player.
-    Hooks::Detour(L"AFortWorldManager::OnWorldRecordQueryComplete", reinterpret_cast<void*>(Natives::AFortWorldManager_OnWorldRecordQueryComplete), &OnWorldRecordQueryCompleteHK, &OnWorldRecordQueryCompleteOG);
     Hooks::Detour(L"AFortWorldManager::ServerTickLoadingOrCreatingWorld", reinterpret_cast<void*>(Natives::AFortWorldManager_ServerTickLoadingOrCreatingWorld), &ServerTickLoadingOrCreatingWorldHK, &ServerTickLoadingOrCreatingWorldOG);
 
     if (const uintptr_t NewPlayerEventSender = FindNewPlayerEventSender())
@@ -1358,11 +1320,6 @@ static FFortTileLootData* GetTileRecordCall(AFortWorldManager* This, void* TileI
         This->SpawnTileLoot(TileLootData, OutLevelIndices);
     }
     return TileLootData;
-}
-
-static void OnWorldRecordQueryCompleteHK(AFortWorldManager* This, bool bSuccess)
-{
-    This->OnWorldRecordQueryComplete(bSuccess);
 }
 
 static void ServerTickLoadingOrCreatingWorldHK(AFortWorldManager* This)

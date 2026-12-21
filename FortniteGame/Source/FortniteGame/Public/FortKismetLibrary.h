@@ -2,6 +2,8 @@
 
 #include "Containers/Map.h"
 #include "GameplayTagContainer.h"
+#include "Math/Vector.h"
+#include "Reflection.h"
 #include "StructArray.h"
 #include "UObject/Object.h"
 #include "UObject/ScriptInterface.h"
@@ -26,6 +28,27 @@ class UFortWorldItemDefinition;
 class UFortAbilitySet;
 struct FFortAbilitySetHandle;
 struct FFortItemEntry;
+
+// 13.20's (CL-13777676) single parameter of SpawnItemVariantPickupInWorld: 13.00's fourteen, and RequiredTags.
+struct FSpawnItemVariantParams
+{
+    DefineUnrealStruct(FSpawnItemVariantParams, FortniteGame)
+
+public:
+    DefineUProperty(UFortWorldItemDefinition*, WorldItemDefinition)
+    DefineUProperty(int32_t, NumberToSpawn)
+    DefineUProperty(FVector, Position)
+    DefineUProperty(FVector, Direction)
+    DefineUProperty(int32_t, OverrideMaxStackCount)
+    DefineBitfieldUProperty(bToss)
+    DefineBitfieldUProperty(bRandomRotation)
+    DefineBitfieldUProperty(bBlockedFromAutoPickup)
+    DefineUProperty(int32_t, PickupInstigatorHandle)
+    DefineUProperty(uint8_t, SourceType)
+    DefineUProperty(uint8_t, Source)
+    DefineUProperty(AFortPlayerController*, OptionalOwnerPC)
+    DefineBitfieldUProperty(bPickupOnlyRelevantToOwner)
+};
 
 class UFortKismetLibrary : public UObject
 {
@@ -117,7 +140,7 @@ public:
     static AFortPickup* K2_SpawnPickupInWorldWithClass(UObject* WorldContextObject, UFortWorldItemDefinition* ItemDefinition, UClass* PickupClass, int32_t NumberToSpawn, const FVector& Position, const FVector& Direction, int32_t OverrideMaxStackCount, bool bToss = true, bool bRandomRotation = false, bool bBlockedFromAutoPickup = false, int32_t PickupInstigatorHandle = -1,
         int32_t SourceType = -1, uint8_t Source = 0, AFortPlayerController* OptionalOwnerPC = nullptr, bool bPickupOnlyRelevantToOwner = false);
     // New on 13.00 (CL-13649278), with K2_SpawnPickupInWorld's fourteen parameters (ItemDefinition named
-    // WorldItemDefinition); 21.40 takes them as one FSpawnItemVariantParams. 13.00's fishing spots
+    // WorldItemDefinition); 13.20 on takes them as one FSpawnItemVariantParams. 13.00's fishing spots
     // (BGA_Athena_FlopperSpawn_Parent) spawn their catch with it. Its exec ends in the shared return-0 stub.
     static AFortPickup* SpawnItemVariantPickupInWorld(UObject* WorldContextObject, UFortWorldItemDefinition* WorldItemDefinition, int32_t NumberToSpawn, const FVector& Position, const FVector& Direction, int32_t OverrideMaxStackCount, bool bToss,
         bool bRandomRotation, bool bBlockedFromAutoPickup, int32_t PickupInstigatorHandle, uint8_t SourceType, uint8_t Source, AFortPlayerController* OptionalOwnerPC, bool bPickupOnlyRelevantToOwner);

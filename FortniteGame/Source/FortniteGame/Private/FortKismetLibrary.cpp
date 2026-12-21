@@ -43,6 +43,7 @@
 #include <vector>
 #include "ReflectionParams.h"
 #include "UObject/Class.h"
+#include "UObject/StructOnScope.h"
 #include "Templates/Tuple.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
@@ -1260,8 +1261,22 @@ DEFINE_FUNCTION(UFortKismetLibrary::execK2_SpawnPickupInWorldWithClass)
 
 DEFINE_FUNCTION(UFortKismetLibrary::execSpawnItemVariantPickupInWorld)
 {
-    // 13.00's exec (0xffff8008cb414f00, RVA 0x2DD4F00) steps these fourteen and calls the return-0 stub at +0x3B2.
     P_GET_OBJECT(UObject, Z_Param_WorldContextObject);
+    static const bool bTakesParams = FindStaticFunction_SpawnItemVariantPickupInWorld()->FindPropertyByName(FName(L"Params", FNAME_Find)) != nullptr;
+    if (bTakesParams)
+    {
+        FStructOnScope Z_Param_Params(FSpawnItemVariantParams::StaticStruct());
+        P_STACK.StepCompiledIn<UStructProperty>(Z_Param_Params.GetStructMemory());
+        P_FINISH;
+        P_NATIVE_BEGIN;
+        // RequiredTags is left out: what the stripped body matched them against isn't known.
+        const FSpawnItemVariantParams& Params = *reinterpret_cast<const FSpawnItemVariantParams*>(Z_Param_Params.GetStructMemory());
+        *static_cast<AFortPickup**>(RESULT_PARAM) = SpawnItemVariantPickupInWorld(Z_Param_WorldContextObject, Params.WorldItemDefinition, Params.NumberToSpawn, Params.Position, Params.Direction, Params.OverrideMaxStackCount,
+            Params.bToss, Params.bRandomRotation, Params.bBlockedFromAutoPickup, Params.PickupInstigatorHandle, Params.SourceType, Params.Source, Params.OptionalOwnerPC, Params.bPickupOnlyRelevantToOwner);
+        P_NATIVE_END;
+        return;
+    }
+    // 13.00's exec (0xffff8008cb414f00, RVA 0x2DD4F00) steps these fourteen and calls the return-0 stub at +0x3B2.
     P_GET_OBJECT(UFortWorldItemDefinition, Z_Param_WorldItemDefinition);
     P_GET_PROPERTY(UIntProperty, Z_Param_NumberToSpawn);
     P_GET_STRUCT(FVector, Z_Param_Position);
@@ -1624,14 +1639,14 @@ void UFortKismetLibrary::HookSpawnPickupNatives()
         }
     }
 
-    // 13.00 on, where the exec calls a stub and the UFunction has the fourteen flat parameters (21.40's one struct
-    // parameter would need its own exec).
+    // 13.00 on, where the exec calls a stub: 13.00's fourteen flat parameters or 13.20's one FSpawnItemVariantParams.
     if (UFunction* SpawnItemVariant = FindStaticFunction_SpawnItemVariantPickupInWorld())
     {
         uint8_t* NativeCall = Finder::ImplementationCall(SpawnItemVariant);
         const bool bFlatParameters = SpawnItemVariant->FindPropertyByName(FName(L"WorldItemDefinition", FNAME_Find)) != nullptr
             && SpawnItemVariant->FindPropertyByName(FName(L"bPickupOnlyRelevantToOwner", FNAME_Find)) != nullptr;
-        if (!bFlatParameters)
+        const bool bParamsStruct = SpawnItemVariant->FindPropertyByName(FName(L"Params", FNAME_Find)) != nullptr && FSpawnItemVariantParams::StaticStruct();
+        if (!bFlatParameters && !bParamsStruct)
         {
             UE_LOG(LogFort, Warning, TEXT("Finder: UFortKismetLibrary::SpawnItemVariantPickupInWorld has parameters Core doesn't step, left as the build has it"));
         }

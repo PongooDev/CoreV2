@@ -26419,6 +26419,48 @@ uint8_t* Finder::EvaluatorServerBotManagerCall(const wchar_t* EvaluatorName, voi
     return reinterpret_cast<uint8_t*>(Found);
 }
 
+uint8_t* Finder::SpawnerComponentServerBotManagerCall(const wchar_t* ComponentName, void** ComponentVTable, void** ParentVTable, int32_t Slots)
+{
+    // AIBotAffiliation::OnSpawned, CL-13649278 0x1C95AB0 (slot 0x4C): mov rcx, r15 (the pawn's world); call 0x902850
+    // (`xor eax, eax; ret`); mov r12, rax; test rax, rax; jz (the "no UFortServerBotManagerAthena found!" log).
+    uintptr_t Found = 0;
+    int32_t Matches = 0;
+    for (int32_t Slot = 0; ComponentVTable && Slot < Slots; ++Slot)
+    {
+        const uintptr_t Function = reinterpret_cast<uintptr_t>(ComponentVTable[Slot]);
+        if (!IsInText(Function) || (ParentVTable && reinterpret_cast<uintptr_t>(ParentVTable[Slot]) == Function) || Finder::FunctionStart(Function) != Function)
+        {
+            continue;
+        }
+        for (const auto& [Call, Target] : Finder::DecodedDirectCalls(Function))
+        {
+            if (!IsInText(Target) || Byte(Target) != 0x33 || Byte(Target + 1) != 0xC0 || Byte(Target + 2) != 0xC3)
+            {
+                continue;
+            }
+            // test rax, rax within the next instructions.
+            bool bTests = false;
+            for (uintptr_t At = Call + 5; At + 3 <= Call + 5 + 0x8 && !bTests; ++At)
+            {
+                bTests = Byte(At) == 0x48 && Byte(At + 1) == 0x85 && Byte(At + 2) == 0xC0;
+            }
+            if (bTests)
+            {
+                ++Matches;
+                Found = Call;
+            }
+        }
+    }
+    if (Matches != 1)
+    {
+        Log::Info(L"Finder: {}'s server bot manager call not found ({} candidates)", ComponentName, Matches);
+        return nullptr;
+    }
+    Log::Info(L"Finder: {} (0x{:X}) asks the stripped server bot manager getter at 0x{:X}", ComponentName, Finder::FunctionStart(Found) - Finder::ImageBase(),
+        Found - Finder::ImageBase());
+    return reinterpret_cast<uint8_t*>(Found);
+}
+
 bool Finder::ResolveLootEvaluatorControllerDelegatesLive(void** LootVTable, void** ParentVTable, int32_t Slots, int32_t CachedBotControllerOffset, int32_t LootSize, int32_t ControllerSize)
 {
     static bool bSearched = false;

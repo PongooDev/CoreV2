@@ -2089,18 +2089,18 @@ void AFortPlayerControllerAthena::ServerCreativeSetFlightSprint_Implementation(b
 // normal). Only the sender's own pawn counts: each client also predicts hits by other players' pawns, whose own clients
 // send those. ClientPing and ClientBallState are not used: nothing in the build shows how the server rewound with them,
 // and SendClientPhysicsBallStateToServer (slot 0x41C, also empty) is left out for the same reason.
-void AFortPlayerControllerAthena::SendPhysicsBallHitToServer_Implementation(APhysicsObject* PhysicsObject, const float ClientPing, APawn* HittingPawn, const FVector VelocityOfHitter,
+void AFortPlayerControllerAthena::SendPhysicsBallHitToServer_Implementation(AFortPhysicsPawnObject* PhysicsObject, const float ClientPing, APawn* HittingPawn, const FVector VelocityOfHitter,
     const FVector HitNormal, const FTimeStampedPhysicsPawnState& ClientBallState)
 {
 #if WITH_SERVER_CODE
-    if (PhysicsObject && PhysicsObject->IsA(APhysicsObject::StaticClass()) && !PhysicsObject->IsPendingKill() && HittingPawn && HittingPawn == GetPawn())
+    if (PhysicsObject && PhysicsObject->IsA(AFortPhysicsPawnObject::StaticClass()) && !PhysicsObject->IsPendingKill() && HittingPawn && HittingPawn == GetPawn())
     {
         PhysicsObject->ApplyImpulseFromPawnHit(VelocityOfHitter, HitNormal, HittingPawn);
     }
 #endif
 }
 
-void AFortPlayerControllerAthena::SendPhysicsBallHitToServer_ImplementationHK(AFortPlayerControllerAthena* This, APhysicsObject* PhysicsObject, float ClientPing, APawn* HittingPawn,
+void AFortPlayerControllerAthena::SendPhysicsBallHitToServer_ImplementationHK(AFortPlayerControllerAthena* This, AFortPhysicsPawnObject* PhysicsObject, float ClientPing, APawn* HittingPawn,
     const FVector& VelocityOfHitter, const FVector& HitNormal, const FTimeStampedPhysicsPawnState& ClientBallState)
 {
     This->SendPhysicsBallHitToServer_Implementation(PhysicsObject, ClientPing, HittingPawn, VelocityOfHitter, HitNormal, ClientBallState);
@@ -2251,7 +2251,7 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
     // 9.00: the physics ball's hit (#715). Earlier builds have neither the RPC nor APhysicsObject.
     if (FindStaticFunction_SendPhysicsBallHitToServer())
     {
-        if (APhysicsObject::StaticClass() && APhysicsObject::FindStaticFunction_ApplyImpulseFromPawnHit())
+        if (AFortPhysicsPawnObject::StaticClass() && AFortPhysicsPawnObject::FindStaticFunction_ApplyImpulseFromPawnHit())
         {
             RestoreImplementation(FindStaticFunction_SendPhysicsBallHitToServer(), reinterpret_cast<void*>(&SendPhysicsBallHitToServer_ImplementationHK), L"SendPhysicsBallHitToServer");
         }
@@ -2259,13 +2259,13 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
         // 9.00's hit handler (0x11333A0) only fires OnCollisionHitClient/Server, queues a player pawn's FHitData (+0x7B0)
         // on the server and sends this RPC from the client, and its tick (0x115B330) has no impulse queue. What the
         // stripped _Implementation did with the queued hit and ClientBallState isn't left anywhere in the build.
-        else if (APhysicsObject::StaticClass() && !APhysicsObject::StaticClass()->FindFunctionByName(FName(L"ApplyPredictedImpulseFromPawnHitClient", FNAME_Find)))
+        else if (AFortPhysicsPawnObject::StaticClass() && !AFortPhysicsPawnObject::StaticClass()->FindFunctionByName(FName(L"ApplyPredictedImpulseFromPawnHitClient", FNAME_Find)))
         {
             UE_LOG(LogFortCreative, Log, TEXT("Finder: SendPhysicsBallHitToServer_Implementation not restored: this build's physics objects have no ApplyImpulseFromPawnHit (9.20+), and the stripped body isn't recoverable"));
         }
         else
         {
-            UE_LOG(LogFortCreative, Error, TEXT("Finder: APhysicsObject::ApplyImpulseFromPawnHit wasn't found, so pushed Creative balls stay still on the server"));
+            UE_LOG(LogFortCreative, Error, TEXT("Finder: AFortPhysicsPawnObject::ApplyImpulseFromPawnHit wasn't found, so pushed Creative balls stay still on the server"));
         }
     }
 

@@ -15,9 +15,10 @@ static_assert(sizeof(FTimeStampedPhysicsPawnState) == 0x50);
 // Creative's rigid bodies (9.00+; the ball device's CreativeBall_C : ARigidBall : APhysicsObject : AFortPhysicsPawn).
 // The server simulates the body and its tick writes CurrentServerPhysicsState (9.21 0x11F48A0), which clients correct
 // towards (OnRep_CurrentServerPhysicsState, 0x11D1C70).
-class APhysicsObject : public APawn
+// 13.20 (CL-13777676) renames APhysicsObject AFortPhysicsPawnObject, as 21.40 has it.
+class AFortPhysicsPawnObject : public APawn
 {
-    DefineUnrealClass(APhysicsObject, FortniteGame)
+    DefineRenamedUnrealClass(AFortPhysicsPawnObject, APhysicsObject, FortniteGame)
     DefineUFunction(ApplyImpulseFromPawnHit)
 
 public:

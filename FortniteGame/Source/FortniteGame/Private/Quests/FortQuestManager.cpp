@@ -489,17 +489,25 @@ static void ShowObjectiveCount(UFortQuestManager* QuestManager, AFortPlayerContr
             }
         }
     }
-    else if (UFunction* SelfCompletedUpdatedQuest = UFortQuestManager::FindStaticFunction_SelfCompletedUpdatedQuest())
+    // 13.00 has HandleQuestUpdated in its place (FortQuestManager.h); its AssistingPlayer stays null for the owner's own
+    // event. Before Core called it, a 13.00 player got no toast for a quest moved in the match (a Legacy completed at the
+    // landing showed nothing, 2026-12-21).
+    else if (UFunction* QuestUpdated = UFortQuestManager::FindStaticFunction_SelfCompletedUpdatedQuest()
+        ? UFortQuestManager::FindStaticFunction_SelfCompletedUpdatedQuest() : UFortQuestManager::FindStaticFunction_HandleQuestUpdated())
     {
-        Reflection::FParams Params(SelfCompletedUpdatedQuest, true);
-        Params.Set(L"QuestOwner", PlayerController);
-        Params.Set(L"QuestDef", static_cast<const UFortItemDefinition*>(QuestDefinition));
-        Params.Set(L"BackendName", BackendName);
-        Params.Set(L"CompletionCount", Count);
-        Params.Set(L"DeltaChange", DeltaChange);
-        Params.Set(L"ObjectiveCompleted", bObjectiveCompleted);
-        Params.Set(L"QuestCompleted", bQuestStateCompleted);
-        Params.Call(QuestManager);
+        Reflection::FParams Params(QuestUpdated, true);
+        // HandleQuestUpdated only in 13.00's shape (QuestOwner ... AssistingPlayer): no 12.x build has one, older ones aren't checked.
+        if (QuestUpdated == UFortQuestManager::FindStaticFunction_SelfCompletedUpdatedQuest() || (Params.GetAddress(L"QuestOwner") && Params.GetAddress(L"AssistingPlayer")))
+        {
+            Params.Set(L"QuestOwner", PlayerController);
+            Params.Set(L"QuestDef", static_cast<const UFortItemDefinition*>(QuestDefinition));
+            Params.Set(L"BackendName", BackendName);
+            Params.Set(L"CompletionCount", Count);
+            Params.Set(L"DeltaChange", DeltaChange);
+            Params.Set(L"ObjectiveCompleted", bObjectiveCompleted);
+            Params.Set(L"QuestCompleted", bQuestStateCompleted);
+            Params.Call(QuestManager);
+        }
     }
     if (!AssistingPlayer)
     {

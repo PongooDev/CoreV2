@@ -4,10 +4,12 @@
 #include "Engine/NetSerialization.h"
 #include "StructArray.h"
 #include "Math/Vector.h"
+#include "UObject/Stack.h"
 #include "UObject/AssetPtr.h"
 
 class AFortAthenaAIBotController;
 class AFortPlayerControllerAthena;
+class AFortPickup;
 class AFortPlayerState;
 class UFortItemDefinition;
 class UFortWorldMarker;
@@ -81,6 +83,8 @@ public:
 
     // The marked actor, by whichever member the build has.
     void SetMarkedActor(AActor* Actor);
+    // 12.40+ (up to 12.30 the member is a path, which isn't looked up here).
+    bool IsMarkedActor(const AActor* Actor);
 };
 
 // 12.40+: the component's markers, replicated to its owning client as a fast array (MarkerStream). The client's
@@ -127,6 +131,12 @@ class UAthenaMarkerComponent : public UActorComponent
 public:
     void ServerAddMapMarker_Implementation(const FFortClientMarkerRequest& MarkerRequest);
     void ServerRemoveMapMarker_Implementation(FMarkerID MarkerID, uint32_t CancelReason);
+
+    // The server's half of a marked actor going away: the marker goes from this component's player (see the .cpp).
+    void PickedUp(AFortPickup* Pickup, AActor* InteractingPawn);
+    void ActorDestroyed(AActor* DestroyedActor);
+    DECLARE_FUNCTION(execPickedUp);
+    DECLARE_FUNCTION(execActorDestroyed);
 
     // Where the build strips them (8.20+): their _Implementation slots hold the shared empty function.
     static void HookVTables();

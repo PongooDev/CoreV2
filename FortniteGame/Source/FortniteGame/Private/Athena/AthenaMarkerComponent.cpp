@@ -36,6 +36,24 @@ static void SendMarkerStatEvent(AFortPlayerControllerAthena* Controller, const F
 static TArray<UAthenaMarkerComponent*> GetSquadMarkerComponents(const UAthenaMarkerComponent* MarkerComponent);
 static void FillMarkerData(FFortWorldMarkerData& MarkerData, const FFortClientMarkerRequest& MarkerRequest, AFortPlayerState* MarkerOwner);
 static void SetupMarkerForMarkedActor(FFortWorldMarkerData& MarkerData, const FFortClientMarkerRequest& MarkerRequest, AFortPlayerControllerAthena* Marker);
+static bool IsBeingPickedUpOrGone(const FFortClientMarkerRequest& MarkerRequest);
+static void BindMarkedActor(UAthenaMarkerComponent* MarkerComponent, AActor* MarkedActor);
+static int32_t RemoveMarkersOfActor(UAthenaMarkerComponent* MarkerComponent, const AActor* MarkedActor);
+
+// Core's natives on UAthenaMarkerComponent for a marked actor's delegates (BindMarkedActor), added at boot. Hook data, not
+// members of Epic's class.
+static UFunction* PickedUpFunction = nullptr;
+static UFunction* ActorDestroyedFunction = nullptr;
+
+// 8.20 to 12.30: the markers of actors sent to a squadmate's client (ClientAddMarker). The server's component keeps none
+// itself there, and ClientCancelMarker needs the id.
+struct FSentActorMarker
+{
+    TWeakObjectPtr<UAthenaMarkerComponent> MarkerComponent;
+    TWeakObjectPtr<AActor> MarkedActor;
+    FMarkerID MarkerID;
+};
+static TArray<FSentActorMarker> SentActorMarkers;
 
 // Squad markers never reached the squad (8.20 CL-5625478 to 10.10 CL-7955722). The owner's client builds the whole
 // FFortWorldMarkerData, shows it itself and sends only an FFortClientMarkerRequest (10.10 0x1313000: InstanceID, type,
@@ -65,10 +83,22 @@ void UAthenaMarkerComponent::ServerAddMapMarker_Implementation(const FFortClient
         return;
     }
     TArray<UAthenaMarkerComponent*> Squad = GetSquadMarkerComponents(this);
-    if (HasMarkerContainer())
+    AActor* const MarkedActor = MarkerRequest.MarkedActor;
+    if (IsBeingPickedUpOrGone(MarkerRequest))
     {
-        // The owner's own stream too: its client's local copy (ReplicationID -1) is swapped for the server's.
-        AddReplicatedMarker(this, MarkerRequest, MarkerOwner, Controller);
+        // Its events have passed, so nothing would take the marker out again.
+        Squad.Empty();
+    }
+    else if (HasMarkerContainer())
+    {
+        // The owner's own stream too: its client's local copy (ReplicationID -1) is swapped for the server's. Not an item
+        // marker whose actor is unknown here (a pickup destroyed before the request came): the owner's client keeps its
+        // own copy, and nothing would take the server's out again.
+        static const uint8_t Item = EFortWorldMarkerType::StaticEnumInfo().FindValue(L"Item");
+        if (MarkedActor || MarkerRequest.MarkerType != Item)
+        {
+            AddReplicatedMarker(this, MarkerRequest, MarkerOwner, Controller);
+        }
         if (!MarkerRequest.bIncludeSquad)
         {
             Squad.Empty();
@@ -83,11 +113,17 @@ void UAthenaMarkerComponent::ServerAddMapMarker_Implementation(const FFortClient
         for (UAthenaMarkerComponent* Squadmate : Squad)
         {
             Squadmate->ClientAddMarker(MarkerRequest, MarkerOwner);
+            if (MarkedActor)
+            {
+                SentActorMarkers.RemoveAll([](const FSentActorMarker& Sent) { return !Sent.MarkerComponent.Get() || !Sent.MarkedActor.Get(); });
+                SentActorMarkers.Add(FSentActorMarker{ Squadmate, MarkedActor, FMarkerID{ reinterpret_cast<APlayerState*>(MarkerOwner)->PlayerId, MarkerRequest.InstanceID } });
+                BindMarkedActor(Squadmate, MarkedActor);
+            }
         }
     }
     TellSquadBots(MarkerOwner, MarkerRequest);
-    UE_LOG(LogAthenaMarker, Log, TEXT("ServerAddMapMarker: %s marks type %d at (%.0f, %.0f, %.0f) for %d squadmate(s)"), *Controller->GetName(),
-        static_cast<int32_t>(MarkerRequest.MarkerType), MarkerRequest.BasePosition.X, MarkerRequest.BasePosition.Y, MarkerRequest.BasePosition.Z, Squad.Num());
+    UE_LOG(LogAthenaMarker, Log, TEXT("ServerAddMapMarker: %s marks type %d (%s) at (%.0f, %.0f, %.0f) for %d squadmate(s)"), *Controller->GetName(),
+        static_cast<int32_t>(MarkerRequest.MarkerType), MarkedActor ? *reinterpret_cast<UObject*>(MarkedActor)->GetName() : TEXT("no actor"), MarkerRequest.BasePosition.X, MarkerRequest.BasePosition.Y, MarkerRequest.BasePosition.Z, Squad.Num());
     SendMarkerStatEvent(Controller, MarkerRequest);
 #endif
 }
@@ -128,6 +164,165 @@ static void AddReplicatedMarker(UAthenaMarkerComponent* MarkerComponent, const F
     SetupMarkerForMarkedActor(MarkerData, MarkerRequest, Marker);
     Container.MarkItemDirty(MarkerData);
     RemoveMarkersOverMax(Container, MarkerRequest.MarkerType, MarkerOwner);
+    BindMarkedActor(MarkerComponent, MarkerRequest.MarkedActor);
+}
+
+// A marker goes with its actor. Epic's UFortWorldMarker::InitializeMarker (21.40 0x149239DC0; 13.00 CL-13649278 0x1E79BF0)
+// binds the marker object to the marked pickup's OnPickup and OnPickupAttempted (PickedUp) and to the actor's OnDestroyed
+// (ActorDestroyed). Both run NotifyRemove (13.00 0x1E7C880), whose OnMarkerIrrelevantEvent is
+// UAthenaMarkerComponent::LocalRemoveMapMarker (13.00 0x1E7C190; 21.40 0x14923D1E0). On a client that drops only the
+// client's own entry (ReplicationID -1), never one the server sent; 21.40's also drops an entry whose Owner's controller is
+// there, which on the server is every player's. When the server drops it, the clients' PreReplicatedRemove (13.00
+// 0x1E80FA0) hides the marker. Up to 12.30 a squadmate's client looks the marked actor up by the server's path (12.00
+// 0x18E00E0's soft pointer), which a spawned pickup needn't have there: it gets ClientCancelMarker.
+// 🟡 Core's entries have no marker object on the server (13.00's LocalRemoveMapMarker would keep a sent entry anyway, and an
+// object let go uncancelled is a fatal error in GC, #922), so the component itself hears the same delegates.
+static void BindMarkedActor(UAthenaMarkerComponent* MarkerComponent, AActor* MarkedActor)
+{
+#if WITH_SERVER_CODE
+    if (!MarkedActor)
+    {
+        return;
+    }
+    UObject* const Listener = reinterpret_cast<UObject*>(MarkerComponent);
+    if (AFortPickup* const Pickup = PickedUpFunction ? Cast<AFortPickup>(reinterpret_cast<UObject*>(MarkedActor)) : nullptr)
+    {
+        FMulticastScriptDelegate& OnPickup = Pickup->OnPickup;
+        OnPickup.AddUniqueDynamic(Listener, PickedUpFunction->GetFName());
+        FMulticastScriptDelegate& OnPickupAttempted = Pickup->OnPickupAttempted;
+        OnPickupAttempted.AddUniqueDynamic(Listener, PickedUpFunction->GetFName());
+    }
+    if (ActorDestroyedFunction)
+    {
+        MarkedActor->OnDestroyed.AddUniqueDynamic(Listener, ActorDestroyedFunction->GetFName());
+    }
+#endif
+}
+
+// A pickup on its way to a pawn (SetPickupTarget has broadcast OnPickupAttempted), or an actor being destroyed.
+static bool IsBeingPickedUpOrGone(const FFortClientMarkerRequest& MarkerRequest)
+{
+    AActor* const MarkedActor = MarkerRequest.MarkedActor;
+    if (!MarkedActor)
+    {
+        return false;
+    }
+    const AFortPickup* const Pickup = AFortPickup::HasPickedUp() ? Cast<AFortPickup>(reinterpret_cast<UObject*>(MarkedActor)) : nullptr;
+    return reinterpret_cast<UObject*>(MarkedActor)->IsPendingKill() || (Pickup && Pickup->bPickedUp);
+}
+
+// The markers of an actor that this component's player was sent. How many went.
+static int32_t RemoveMarkersOfActor(UAthenaMarkerComponent* MarkerComponent, const AActor* MarkedActor)
+{
+    int32_t NumRemoved = 0;
+    if (!MarkedActor)
+    {
+        return NumRemoved;
+    }
+    if (!UAthenaMarkerComponent::HasMarkerContainer())
+    {
+        for (int32_t Index = SentActorMarkers.Num() - 1; Index >= 0; --Index)
+        {
+            const FSentActorMarker Sent = SentActorMarkers[Index];
+            if (Sent.MarkerComponent.Get() == MarkerComponent && Sent.MarkedActor.Get(true) == MarkedActor)
+            {
+                SentActorMarkers.RemoveAt(Index);
+                MarkerComponent->ClientCancelMarker(Sent.MarkerID);
+                ++NumRemoved;
+            }
+        }
+        return NumRemoved;
+    }
+    FFortWorldMarkerContainer& Container = MarkerComponent->MarkerStream;
+    TStructArray<FFortWorldMarkerData>& Entries = Container.Markers;
+    for (int32_t Index = Entries.Num() - 1; Index >= 0; --Index)
+    {
+        if (Entries[Index].IsMarkedActor(MarkedActor))
+        {
+            Entries.RemoveAt(Index);
+            ++NumRemoved;
+        }
+    }
+    if (NumRemoved > 0)
+    {
+        Container.MarkArrayDirty();
+    }
+    return NumRemoved;
+}
+
+void UAthenaMarkerComponent::PickedUp(AFortPickup* Pickup, AActor* InteractingPawn)
+{
+#if WITH_SERVER_CODE
+    static int32_t Logged = 0;
+    if (RemoveMarkersOfActor(this, reinterpret_cast<AActor*>(Pickup)) > 0 && Logged < 12)
+    {
+        ++Logged;
+        AActor* const Owner = GetOwner();
+        UE_LOG(LogAthenaMarker, Log, TEXT("%s's item marker removed: %s was picked up by %s"), Owner ? *reinterpret_cast<UObject*>(Owner)->GetName() : TEXT("None"),
+            *reinterpret_cast<UObject*>(Pickup)->GetName(), InteractingPawn ? *reinterpret_cast<UObject*>(InteractingPawn)->GetName() : TEXT("None"));
+    }
+#endif
+}
+
+void UAthenaMarkerComponent::ActorDestroyed(AActor* DestroyedActor)
+{
+#if WITH_SERVER_CODE
+    static int32_t Logged = 0;
+    if (RemoveMarkersOfActor(this, DestroyedActor) > 0 && Logged < 12)
+    {
+        ++Logged;
+        AActor* const Owner = GetOwner();
+        UE_LOG(LogAthenaMarker, Log, TEXT("%s's marker removed: %s was destroyed"), Owner ? *reinterpret_cast<UObject*>(Owner)->GetName() : TEXT("None"),
+            *reinterpret_cast<UObject*>(DestroyedActor)->GetName());
+    }
+#endif
+}
+
+DEFINE_FUNCTION(UAthenaMarkerComponent::execPickedUp)
+{
+    // FPickupOnPickup: the pickup and the pawn; the item and where it goes aren't read (called by the broadcast only).
+    P_GET_OBJECT(AFortPickup, Z_Param_Pickup);
+    P_GET_OBJECT(AActor, Z_Param_InteractingPawn);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UAthenaMarkerComponent*>(Context)->PickedUp(Z_Param_Pickup, Z_Param_InteractingPawn);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UAthenaMarkerComponent::execActorDestroyed)
+{
+    P_GET_OBJECT(AActor, Z_Param_DestroyedActor);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UAthenaMarkerComponent*>(Context)->ActorDestroyed(Z_Param_DestroyedActor);
+    P_NATIVE_END;
+}
+
+static const UFunction* GetDelegateSignature(const UClass* Class, const wchar_t* PropertyName)
+{
+    const UProperty* const Property = Class ? Class->FindPropertyByName(FName(PropertyName, FNAME_Find)) : nullptr;
+    return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
+        ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+}
+
+static void AddMarkedActorNatives()
+{
+#if WITH_SERVER_CODE
+    UClass* const Class = UAthenaMarkerComponent::StaticClass();
+    // Both delegates have the one signature (FPickupOnPickup).
+    const UFunction* const PickupSignature = AFortPickup::HasOnPickup() ? GetDelegateSignature(AFortPickup::StaticClass(), L"OnPickup") : nullptr;
+    if (PickupSignature && PickupSignature->NumParms >= 2 && GetDelegateSignature(AFortPickup::StaticClass(), L"OnPickupAttempted"))
+    {
+        PickedUpFunction = Class->AddNativeFunction(L"PickedUp", &UAthenaMarkerComponent::execPickedUp, PickupSignature);
+    }
+    if (const UFunction* const DestroyedSignature = AActor::HasOnDestroyed() ? GetDelegateSignature(AActor::StaticClass(), L"OnDestroyed") : nullptr)
+    {
+        ActorDestroyedFunction = Class->AddNativeFunction(L"ActorDestroyed", &UAthenaMarkerComponent::execActorDestroyed, DestroyedSignature);
+    }
+    UE_LOG(LogAthenaMarker, Log, TEXT("A marker goes with its actor (%s): the pickup's OnPickup and OnPickupAttempted %s, the actor's OnDestroyed %s"),
+        UAthenaMarkerComponent::HasMarkerContainer() ? TEXT("out of MarkerStream") : TEXT("ClientCancelMarker to the squadmates"), PickedUpFunction ? TEXT("heard") : TEXT("not found"),
+        ActorDestroyedFunction ? TEXT("heard") : TEXT("not found"));
+#endif
 }
 
 // How many markers of a type one player has at once, as UAthenaMarkerComponent::CreateMarkerInstance counts them (12.50
@@ -256,6 +451,16 @@ void FFortWorldMarkerData::SetMarkedActor(AActor* Actor)
     {
         MarkedActorObject = Actor;
     }
+}
+
+bool FFortWorldMarkerData::IsMarkedActor(const AActor* Actor)
+{
+    if (Member_MarkedActor.IsAvailable() || !Member_MarkedActorObject.IsAvailable())
+    {
+        return false;
+    }
+    const AActor* const Marked = MarkedActorObject;
+    return Marked && Marked == Actor;
 }
 
 // Only the Location marker, all that the squad's bots read (11.11 0x10B9190: its type and position), and one object for
@@ -576,6 +781,7 @@ void UAthenaMarkerComponent::HookVTables()
     Hooks::SwapVTable(L"UAthenaMarkerComponent::ServerAddMapMarker_Implementation", VTable, AddIndex, reinterpret_cast<void*>(&ServerAddMapMarker_ImplementationHK));
     Hooks::SwapVTable(L"UAthenaMarkerComponent::ServerRemoveMapMarker_Implementation", VTable, RemoveIndex, reinterpret_cast<void*>(&ServerRemoveMapMarker_ImplementationHK));
     UE_LOG(LogFort, Log, TEXT("Finder: UAthenaMarkerComponent::ServerAddMapMarker (slot 0x%X) and ServerRemoveMapMarker (slot 0x%X) are stripped, restored: squad markers reach the squad"), AddIndex, RemoveIndex);
+    AddMarkedActorNatives();
     // Found now rather than at a bot's first marker: a string search in a match would stall the server.
     if (HasMarkerContainer())
     {

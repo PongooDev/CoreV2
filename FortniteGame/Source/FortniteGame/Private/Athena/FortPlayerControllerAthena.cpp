@@ -969,19 +969,21 @@ void AFortPlayerControllerAthena::ServerRespondToAbandonMatch_ImplementationHK(A
 }
 
 // 21.40's flow is the mutator's own handler; the panel only offers what the mutator replicated, so it checks nothing else.
-void AFortPlayerControllerAthena::ServerSelectMutatorItem_Implementation(AFortAthenaMutator* Mutator, int32_t ItemIndex)
+void AFortPlayerControllerAthena::ServerSelectMutatorItem_Implementation(AFortAthenaMutator* Mutator, int32_t ItemIndex, int32_t PayloadData)
 {
 #if WITH_SERVER_CODE
     if (Mutator)
     {
-        Mutator->OnMutatorItemSelected(this, ItemIndex);
+        Mutator->OnMutatorItemSelected(this, ItemIndex, PayloadData);
     }
 #endif
 }
 
-void AFortPlayerControllerAthena::ServerSelectMutatorItem_ImplementationHK(AFortPlayerControllerAthena* This, AFortAthenaMutator* Mutator, int32_t ItemIndex)
+void AFortPlayerControllerAthena::ServerSelectMutatorItem_ImplementationHK(AFortPlayerControllerAthena* This, AFortAthenaMutator* Mutator, int32_t ItemIndex, int32_t PayloadData)
 {
-    This->ServerSelectMutatorItem_Implementation(Mutator, ItemIndex);
+    // 13.20 (CL-13777676) adds PayloadData; older thunks leave the register as it was.
+    static const bool bTakesPayloadData = FindStaticFunction_ServerSelectMutatorItem()->FindPropertyByName(FName(L"PayloadData", FNAME_Find)) != nullptr;
+    This->ServerSelectMutatorItem_Implementation(Mutator, ItemIndex, bTakesPayloadData ? PayloadData : 0);
 }
 
 void AFortPlayerControllerAthena::HookPlayerStateRpcVTables()

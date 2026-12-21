@@ -55,7 +55,7 @@ public:
     // function; AFortAthenaMutator_PerkSystemMutator's 0xFFFF80095F1430B0 grants Spy Games' perk. The slot is read from
     // that override (its log line names it); -1 on builds without it.
     static int32_t OnMutatorItemSelectedIndex();
-    void OnMutatorItemSelected(AFortPlayerControllerAthena* Controller, int32_t ItemIndex);
+    void OnMutatorItemSelected(AFortPlayerControllerAthena* Controller, int32_t ItemIndex, int32_t PayloadData);
 
     // 21.40's FortGameModeAthena_CheckWinConditionOnPlayerRemoval (8.50/8.51 slot 0xD2): the mutator's say on the win as
     // someone leaves the match, which AFortGameModeAthena::RemoveFromAlivePlayers asks (2 ends its loop and its own

@@ -27,7 +27,7 @@ class AFortPawn;
 class AFortPlayerPawn;
 class AFortPlayerPawnAthena;
 class AFortPlayerStateAthena;
-class APhysicsObject;
+class AFortPhysicsPawnObject;
 class UAthenaMarkerComponent;
 class UFortControllerComponent_IndicatedActorManagement;
 class UFortControllerComponent_MapDiscoverability;
@@ -360,7 +360,7 @@ public:
     // The player's pick among a mutator's offered items (12.21 Spy Games' perk panel, UInfiltrationPerkSelectionPanel::
     // OnSelectionMade). 12.21 (CL-12353830): exec 0xFFFF800960015BB0, _Implementation slot 0x493 the shared empty function.
     DefineUFunction(ServerSelectMutatorItem)
-    void ServerSelectMutatorItem_Implementation(AFortAthenaMutator* Mutator, int32_t ItemIndex);
+    void ServerSelectMutatorItem_Implementation(AFortAthenaMutator* Mutator, int32_t ItemIndex, int32_t PayloadData);
 
     // Creative (from 7.00; FortPlayerControllerAthenaCreative.cpp). The player's islands, replicated from their creative
     // profile, the last one they used, their rift of the hub and the island space it is linked to.
@@ -627,9 +627,9 @@ public:
     // the hit here. The server's own hit handler (0x11D75D0) only queues a player-controlled pawn's hit for this RPC.
     // Its _Implementation is the shared empty function (9.21 slot 0x41E; _Validate 0x1138570 is the game's).
     DefineUFunction(SendPhysicsBallHitToServer)
-    // 21.40's signature but for the physics object (the builds' APhysicsObject, 21.40's AFortPhysicsPawnObject) and
+    // 21.40's signature but for the physics object (APhysicsObject until 13.20) and
     // ClientBallState, which Core only forward-declares and so takes by reference.
-    void SendPhysicsBallHitToServer_Implementation(APhysicsObject* PhysicsObject, const float ClientPing, APawn* HittingPawn, const FVector VelocityOfHitter, const FVector HitNormal,
+    void SendPhysicsBallHitToServer_Implementation(AFortPhysicsPawnObject* PhysicsObject, const float ClientPing, APawn* HittingPawn, const FVector VelocityOfHitter, const FVector HitNormal,
         const FTimeStampedPhysicsPawnState& ClientBallState);
 
     // 7.10's (CL-4667333) island tools (PongooDev/CoreV2#488; FortPlayerControllerAthenaCreativeIslands.cpp): Publish
@@ -721,7 +721,7 @@ private:
     static void ServerEnableAnonymousCharacterMode_ImplementationHK(AFortPlayerControllerAthena* This);
     static void ServerEnableStreamerMode_ImplementationHK(AFortPlayerControllerAthena* This);
     static void ServerRespondToAbandonMatch_ImplementationHK(AFortPlayerControllerAthena* This, bool bAbandon);
-    static void ServerSelectMutatorItem_ImplementationHK(AFortPlayerControllerAthena* This, AFortAthenaMutator* Mutator, int32_t ItemIndex);
+    static void ServerSelectMutatorItem_ImplementationHK(AFortPlayerControllerAthena* This, AFortAthenaMutator* Mutator, int32_t ItemIndex, int32_t PayloadData);
 
     static void ServerGiveCreativeItem_ImplementationHK(AFortPlayerControllerAthena* This, const FFortItemEntry& CreativeItem);
     static void ServerReloadCreativePlot_ImplementationHK(AFortPlayerControllerAthena* This);
@@ -736,7 +736,7 @@ private:
     static void ServerToggleAutoRestartMinigame_ImplementationHK(AFortPlayerControllerAthena* This);
     static void ServerCreativeSetFlightSpeedIndex_ImplementationHK(AFortPlayerControllerAthena* This, int32_t Index);
     static void ServerCreativeSetFlightSprint_ImplementationHK(AFortPlayerControllerAthena* This, bool bSprint);
-    static void SendPhysicsBallHitToServer_ImplementationHK(AFortPlayerControllerAthena* This, APhysicsObject* PhysicsObject, float ClientPing, APawn* HittingPawn,
+    static void SendPhysicsBallHitToServer_ImplementationHK(AFortPlayerControllerAthena* This, AFortPhysicsPawnObject* PhysicsObject, float ClientPing, APawn* HittingPawn,
         const FVector& VelocityOfHitter, const FVector& HitNormal, const FTimeStampedPhysicsPawnState& ClientBallState);
     // The creative profile's ItemsUpdatedDelegate (its query's answer, or a command that changed its plots): the islands
     // again, and the last used one into the player's rift if it has none yet.

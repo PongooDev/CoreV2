@@ -28285,17 +28285,21 @@ bool Finder::ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable
                 }
                 bool bInventory = false;
                 bool bPawnFromFrame = false;
-                for (uintptr_t At = Call - 0x20; At + 7 <= Call; ++At)
+                // 13.30 (CL-13884634 0x1B34320, call 0x1B3451A) passes two more ints, both -1, on the stack: mov dword ptr
+                // [rsp+28h], -1; xor r9d, r9d; mov dword ptr [rsp+20h], -1; call. The rest comes before them.
+                const uintptr_t StackInts = FindInstruction(Call - 0x13, Call, { 0xC7, 0x44, 0x24, 0x28, 0xFF, 0xFF, 0xFF, 0xFF, 0x45, 0x33, 0xC9, 0xC7, 0x44, 0x24, 0x20, 0xFF, 0xFF, 0xFF, 0xFF });
+                const uintptr_t Arguments = StackInts ? StackInts : Call;
+                for (uintptr_t At = Arguments - 0x20; At + 7 <= Arguments; ++At)
                 {
                     bInventory = bInventory || ((Byte(At) & 0xFE) == 0x4C && Byte(At + 1) == 0x8B && (Byte(At + 2) & 0xF8) == 0x80 && Disp32(At + 3) == InventoryOffset);
                 }
-                for (uintptr_t At = Call - 0x14; At + 4 <= Call; ++At)
+                for (uintptr_t At = Arguments - 0x14; At + 4 <= Arguments; ++At)
                 {
                     // mov rdx, [rbp+disp8] / mov rdx, [rsp+disp8].
                     bPawnFromFrame = bPawnFromFrame || (Byte(At) == 0x48 && Byte(At + 1) == 0x8B && Byte(At + 2) == 0x55)
                         || (Byte(At) == 0x48 && Byte(At + 1) == 0x8B && Byte(At + 2) == 0x54 && Byte(At + 3) == 0x24);
                 }
-                if (bInventory && bPawnFromFrame && FindInstruction(Call - 0x8, Call, { 0x45, 0x33, 0xC9 }))
+                if (bInventory && bPawnFromFrame && (StackInts || FindInstruction(Call - 0x8, Call, { 0x45, 0x33, 0xC9 })))
                 {
                     ++Matches;
                     Found = Call;

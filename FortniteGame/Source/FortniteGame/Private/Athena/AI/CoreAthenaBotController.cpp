@@ -10544,6 +10544,18 @@ bool FCoreAthenaBotController::BuildPiece(const FCoreAthenaBotBuildDescriptor& D
 #endif
 }
 
+// How much farther a harvest target of this material seems than one of the material the bot lacks most (Core's): wood
+// first, for the pieces that go up quickest, and from 100 wood on whichever of stone and metal it has less of.
+static float HarvestDistanceFactor(const int32_t (&Materials)[3], int32_t Kind)
+{
+    if (Materials[0] < 100)
+    {
+        return Kind == 0 ? 1.0f : 1.6f;
+    }
+    const int32_t Lacked = Materials[2] < Materials[1] ? 2 : 1;
+    return Kind == Lacked ? 1.0f : Kind == 0 ? 2.0f : 1.3f;
+}
+
 bool FCoreAthenaBotController::Harvest(float Now)
 {
 #if WITH_SERVER_CODE
@@ -10601,9 +10613,10 @@ bool FCoreAthenaBotController::Harvest(float Now)
                 continue;
             }
             ABuildingSMActor* Building = HitActor ? Cast<ABuildingSMActor>(HitActor) : nullptr;
-            const float Distance = Dist2D(Hit, Location) * ((Direction | Ahead) < 0.0f ? 1.6f : 1.0f);
             const uint8_t Resource = Building ? static_cast<uint8_t>(Building->ResourceType) : 0;
-            const bool bHarvestable = Building && (Resource == EFortResourceType::GetWood() || Resource == EFortResourceType::GetStone() || Resource == EFortResourceType::GetMetal());
+            const int32_t Kind = !Building ? -1 : Resource == EFortResourceType::GetWood() ? 0 : Resource == EFortResourceType::GetStone() ? 1 : Resource == EFortResourceType::GetMetal() ? 2 : -1;
+            const bool bHarvestable = Kind >= 0;
+            const float Distance = bHarvestable ? Dist2D(Hit, Location) * ((Direction | Ahead) < 0.0f ? 1.6f : 1.0f) * HarvestDistanceFactor(Materials, Kind) : 0.0f;
             // Not a chest or an ammo box: the bot searches those.
             if (bHarvestable && !Cast<ABuildingContainer>(HitActor) && !Building->bPlayerPlaced && !Building->bDestroyed && Building->GetHealth() > 0.0f && !IsUnreachable(Building) && Distance < Best)
             {

@@ -304,6 +304,21 @@ void AFortGameMode::SetBadgeScores()
     }
 }
 
+// What 13.20's AFortGameMode::GetPlayersAndScores (0x2368930) takes by reference: what each score category is multiplied by
+// (stats 29, 31 and 32) and the most each may be before the player's entry is marked (its byte +0x19, set at 0x2368D54).
+// SendEarnScore (0x23733A0) passes these values. The struct isn't reflected, so its name is Core's.
+struct FPlayerScoreSettings
+{
+    float CombatScoreMultiplier = 1.0f;
+    float BuildingScoreMultiplier = 1.0f;
+    float UtilityScoreMultiplier = 1.0f;
+    uint8_t Unread[0x18] = {};
+    int32_t CombatScoreLimit = INT32_MAX;
+    int32_t BuildingScoreLimit = INT32_MAX;
+    int32_t UtilityScoreLimit = INT32_MAX;
+};
+static_assert(sizeof(FPlayerScoreSettings) == 0x30 && offsetof(FPlayerScoreSettings, CombatScoreLimit) == 0x24);
+
 void AFortGameMode::SendEarnScore(TStructArray<FAccountIdAndScore>* OutPlayersAndScores)
 {
     const bool bScoresForEndMatch = Natives::AFortGameMode_GetPlayersAndScores && Natives::AFortGameMode_GrantScoreRewardIndex >= 0;
@@ -342,7 +357,16 @@ void AFortGameMode::SendEarnScore(TStructArray<FAccountIdAndScore>* OutPlayersAn
         // the ExperienceDelta placeholders the earnScore notifications fill), and sends nothing: each player's score
         // goes in their EndMatch entry (AFortMissionManager::OnZoneEnd).
         TStructArray<FAccountIdAndScore> PlayersAndScores;
-        Natives::AFortGameMode_GetPlayersAndScores(this, &PlayersAndScores, 1.0f, 1.0f, 1.0f);
+        if (Natives::AFortGameMode_bGetPlayersAndScoresTakesSettings)
+        {
+            const FPlayerScoreSettings Settings;
+            using FGetPlayersAndScores = void (*)(AFortGameMode* This, FScriptArray* OutPlayersAndScores, const FPlayerScoreSettings& Settings);
+            reinterpret_cast<FGetPlayersAndScores>(Natives::AFortGameMode_GetPlayersAndScores)(this, &PlayersAndScores, Settings);
+        }
+        else
+        {
+            Natives::AFortGameMode_GetPlayersAndScores(this, &PlayersAndScores, 1.0f, 1.0f, 1.0f);
+        }
         CallVirtual<void>(this, Natives::AFortGameMode_GrantScoreRewardIndex, static_cast<const TStructArray<FAccountIdAndScore>*>(&PlayersAndScores), true);
         for (int32_t Index = 0; Index < PlayersAndScores.Num(); ++Index)
         {

@@ -14452,6 +14452,7 @@ bool Finder::ResolveMatchEndScoresLive(FEarnScoreCallSites& OutSites, int32_t To
     uintptr_t Scores = 0;
     uintptr_t ScoresEnd = 0;
     int32_t GrantIndex = -1;
+    bool bTakesSettings = false;
     const int32_t Index = FirstVTableIndexWhere(GameModeVTable, [&](uintptr_t Entry)
     {
         const uintptr_t EntryEnd = Finder::FunctionStart(Entry) == Entry ? Finder::FunctionEnd(Entry) : 0;
@@ -14479,6 +14480,9 @@ bool Finder::ResolveMatchEndScoresLive(FEarnScoreCallSites& OutSites, int32_t To
                 Scores = Target;
                 ScoresEnd = TargetEnd;
                 GrantIndex = Grant;
+                // 13.20 (CL-13777676): lea r8, [rsp+30h] (0x23733A9), the settings it has just filled in on its stack. Before
+                // it the multipliers are floats and nothing is put in r8.
+                bTakesSettings = FindInstruction(Entry, Call, { 0x4C, 0x8D, 0x44, 0x24, -1 }) != 0;
                 return true;
             }
         }
@@ -14503,9 +14507,11 @@ bool Finder::ResolveMatchEndScoresLive(FEarnScoreCallSites& OutSites, int32_t To
     OutSites.GateCall = reinterpret_cast<uint8_t*>(GateCall);
     OutSites.ScoreCall = reinterpret_cast<uint8_t*>(ScoreCall);
     Natives::AFortGameMode_GetPlayersAndScores = reinterpret_cast<decltype(Natives::AFortGameMode_GetPlayersAndScores)>(Scores);
+    Natives::AFortGameMode_bGetPlayersAndScoresTakesSettings = bTakesSettings;
     Natives::AFortGameMode_GrantScoreRewardIndex = GrantIndex;
     Natives::AFortPlayerState_GetStatIndex = GetStatIndex;
-    Log::Info(L"Finder: AFortGameMode::SendEarnScore is slot 0x{:X}: scores 0x{:X}, grant slot 0x{:X}, AFortPlayerState::GetStat slot 0x{:X}", Index, Scores - Finder::ImageBase(), GrantIndex, GetStatIndex);
+    Log::Info(L"Finder: AFortGameMode::SendEarnScore is slot 0x{:X}: scores 0x{:X}{}, grant slot 0x{:X}, AFortPlayerState::GetStat slot 0x{:X}", Index, Scores - Finder::ImageBase(),
+        bTakesSettings ? L" (takes its settings in a struct)" : L"", GrantIndex, GetStatIndex);
     return true;
 }
 

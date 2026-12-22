@@ -1043,6 +1043,8 @@ namespace Natives
     // 11.10 (CL-9901083 0x1708880) also takes what each score category is multiplied by (stats 29, 31 and 30, by the leecher
     // multipliers of AFortMission that go with them); SendEarnScore (0x1712B30) passes 1 for each. Older builds read only two.
     inline void (*AFortGameMode_GetPlayersAndScores)(AFortGameMode* This, FScriptArray* OutPlayersAndScores, float CombatScoreMultiplier, float BuildingScoreMultiplier, float UtilityScoreMultiplier) = nullptr;
+    // 13.20 (0x2368930) takes them in a struct by reference (r8) instead: FPlayerScoreSettings in FortGameMode.cpp.
+    inline bool AFortGameMode_bGetPlayersAndScoresTakesSettings = false;
     inline int32_t AFortGameMode_GrantScoreRewardIndex = -1;
     inline void* (*AFortGameMode_MakeEarnScoreContext)(void* Result, void* Players) = nullptr;
     inline void (*TArray_FAccountIdAndScore_ResizeGrow)(FScriptArray* Array, int32_t OldNum) = nullptr;

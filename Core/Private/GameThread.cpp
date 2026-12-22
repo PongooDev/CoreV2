@@ -49,6 +49,12 @@ static void LogReady()
         static_cast<int32_t>(World->InternalGetNetMode()),
         NetDriver ? NetDriver->GetFullName().ToStdString() : L"none",
         World->AuthorityGameMode ? reinterpret_cast<UObject*>(World->AuthorityGameMode)->GetFullName().ToStdString() : L"none");
+
+    if (GetConsoleWindow())
+    {
+        SetConsoleTitleW(L"Core V2 server | discord.gg/coreuni");
+    }
+    Log::Info(L"\u0421\u043Er\u0435 V2 is up. Players and help: .gg/coreuni");
 }
 #endif
 

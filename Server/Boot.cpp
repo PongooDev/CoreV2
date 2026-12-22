@@ -371,6 +371,7 @@ void Boot::Initialize()
 #else
     Log::Info(L"Core V2 starting (a local build)");
 #endif
+    Log::Info(L"Made by Core, https://discord.gg/coreuni");
     DisableOpenSslShaExtensions();
 
     // On a packed build the image is still ciphertext at this point and the stub would overwrite anything patched

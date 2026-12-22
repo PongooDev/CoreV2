@@ -134,7 +134,8 @@ static FBox FindOwnPlot(const FString& VolumeName, const FBox& Place, const TArr
 
 // A place without any POI volume in the build: the plot whose level has the tag's last part for a name (13.20's
 // UnNamedPOI.SirenIsland, Apollo_POI_SirenIsland), else the ground round the tag's row of the quest location table
-// (UnnamedPOI.PipePerson on 13.00 and 13.20, whose POI volume 12.61 still had). FindWaterPoints takes the water beside it.
+// or, where that is wrong, where 12.61's POI volume stood (UnnamedPOI.PipePerson on 13.00 to 13.30). FindWaterPoints takes
+// the water beside it.
 static FBox FindPlaceWithoutPoiVolume(const FGameplayTagContainer& Tags, const TArray<ABuildingFoundation*>& Foundations)
 {
     for (const FGameplayTag& Tag : Tags.GameplayTags)
@@ -164,7 +165,10 @@ static FBox FindPlaceWithoutPoiVolume(const FGameplayTagContainer& Tags, const T
         {
             if (Row.Value && Tags.GameplayTags.ContainsByPredicate([&Row](const FGameplayTag& Tag) { return Tag.TagName == Row.Key; }))
             {
-                const FVector Location = reinterpret_cast<const FFortQuestTagToLocationDataRow*>(Row.Value)->WorldLocation;
+                FVector Location = reinterpret_cast<const FFortQuestTagToLocationDataRow*>(Row.Value)->WorldLocation;
+                // PipePerson's row is on a mountain, 60,000 from where the pipe man stood, by a river. Its areas are for every
+                // water level by their names (..._PipePerson_7-0); at the row there is no water, and 13.00's shark came up 9,400 away.
+                AFortPoiVolume::FindSeason12Location(Tags, Location, Location);
                 const FVector Around(WaterPointSpacing, WaterPointSpacing, WaterPointSpacing);
                 return FBox(Location - Around, Location + Around);
             }

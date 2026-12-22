@@ -2900,6 +2900,20 @@ static const FSeason12Transform* FindSeason12Transform(const AFortPoiVolume* Vol
     return nullptr;
 }
 
+bool AFortPoiVolume::FindSeason12Location(const FGameplayTagContainer& Tags, const FVector& Marked, FVector& OutLocation)
+{
+    for (const FSeason12Transform& Transform : Season12Transforms)
+    {
+        const float WidestHalf = FMath::Max(Transform.BrushExtent.X * Transform.Scale.X, Transform.BrushExtent.Y * Transform.Scale.Y);
+        if (Transform.bLocation && Tags.GameplayTags.Contains(FGameplayTag(FName(Transform.Tag))) && IsQuestLocationAstray(Marked, Transform.Location, WidestHalf))
+        {
+            OutLocation = Transform.Location;
+            return true;
+        }
+    }
+    return false;
+}
+
 // How much a volume's saved size (CurrentFortPoiVolumeSize) is larger than its brush: the brush component's scale, which
 // the cook took with the component. 1 without a saved size (before 10.0) or a brush. The size is one number, so a scale
 // that isn't the same on every axis comes out as their mean, unless

@@ -67,6 +67,9 @@ public:
     // The middle of the place Tag names: its volume's box (Epic's brush or the one RestorePoiVolumes gave it; the largest
     // volume with the tag), else the plots the world settings tag with it (9.00+). False when the map has neither.
     static bool FindTaggedLocation(UWorld* World, const FGameplayTag& Tag, FVector& OutLocation);
+    // Core's: where 12.61's own volume with one of these tags stood, if that is so far from Marked, the tag's row of the quest
+    // location table, that the row is wrong. For a tag that has a row but no volume in the build any more.
+    static bool FindSeason12Location(const FGameplayTagContainer& Tags, const FVector& Marked, FVector& OutLocation);
 
     FString DescribeLocationTags() const;
 };

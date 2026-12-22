@@ -1358,23 +1358,96 @@ static UObject* ObjectMember(UObject* Object, const wchar_t* Name)
     return Member && Member->GetClass()->HasAnyCastFlag(CASTCLASS_UAssetObjectProperty) ? reinterpret_cast<TAssetPtr<UObject>*>(Value)->LoadSynchronous() : nullptr;
 }
 
-// Whether ActorClass is the one the prop was saved from: PPID_<class>, with eight hex digits more where several props share
-// a class, and its CP_ copy for some. 12.61's records: 17030 of 17090 by the name itself.
-static bool IsClassOfPlaysetProp(const UClass* ActorClass, const FString& PropName)
+// Whether the prop's name ends in the eight hex digits it has where several props share a class.
+static bool IsPlaysetPropVariant(const FString& PropName)
 {
-    FString Name = PropName.Mid(5).ToLower();
-    const int32_t Suffix = Name.Len() - 9;
-    bool bHasHash = Suffix > 0 && Name[Suffix] == L'_';
-    for (int32_t Index = Suffix + 1; bHasHash && Index < Name.Len(); ++Index)
+    const int32_t Suffix = PropName.Len() - 9;
+    bool bHasHash = Suffix > 5 && PropName[Suffix] == L'_';
+    for (int32_t Index = Suffix + 1; bHasHash && Index < PropName.Len(); ++Index)
     {
-        bHasHash = FChar::IsDigit(Name[Index]) || (Name[Index] >= L'a' && Name[Index] <= L'f');
+        const wchar_t Digit = FChar::ToLower(PropName[Index]);
+        bHasHash = FChar::IsDigit(Digit) || (Digit >= L'a' && Digit <= L'f');
     }
-    if (bHasHash)
-    {
-        Name = Name.Left(Suffix);
-    }
-    const FString Class = ActorClass->GetName().ToLower();
+    return bHasHash;
+}
+
+// Whether the class is the one the prop was saved from: PPID_<class>, with a variant's digits, and its CP_ copy for some.
+// 12.61's records: 17030 of 17090 by the name itself.
+static bool IsClassOfPlaysetProp(const FString& ActorClassName, const FString& PropName)
+{
+    const FString Name = (IsPlaysetPropVariant(PropName) ? PropName.Mid(5, PropName.Len() - 14) : PropName.Mid(5)).ToLower();
+    const FString Class = ActorClassName.ToLower();
     return Class == Name + L"_c" || Class == FString(L"cp_") + Name + L"_c";
+}
+
+// The record of a prop no level has (13.30's Primitive Shapes gallery: 178 classes, its level isn't in the paks), from its
+// class alone. None of 12.61's 4438 props without the digits has data in its record (110 list components, all without data
+// too), so that places the same; nearly every variant has its own (its texture, mirrored, which note it plays), which only
+// the level has, so it gets none. The class is one the prop's playsets count in
+// ActorClassCount. Null where the prop is a variant or no class fits.
+static TSharedPtr<const FActorTemplateRecord> MakePlaysetPropTemplate(UFortPlaysetPropItemDefinition* Prop)
+{
+    const FString PropName = Prop->GetName();
+    if (IsPlaysetPropVariant(PropName) || !UFortPlaysetItemDefinition::HasActorClassCount())
+    {
+        return nullptr;
+    }
+    const FString CopyPrefix = L"cp_";
+    FName ClassPath;
+    bool bIsCopy = false;
+    const FScriptMapLayout Layout = FScriptMap::GetScriptLayout(sizeof(FSoftObjectPtr), alignof(FSoftObjectPtr), sizeof(int32_t), alignof(int32_t));
+    const TArray<TAssetPtr<UObject>>& Playsets = Prop->AssociatedPlaysets;
+    for (int32_t PlaysetIndex = 0; PlaysetIndex < Playsets.Num(); ++PlaysetIndex)
+    {
+        UObject* const Owner = SoftElementAt(Playsets, PlaysetIndex).LoadSynchronous();
+        if (!Owner || !Owner->IsA(UFortPlaysetItemDefinition::StaticClass()))
+        {
+            continue;
+        }
+        const FScriptMap& Counts = static_cast<UFortPlaysetItemDefinition*>(Owner)->ActorClassCount;
+        for (int32_t Index = 0; Index < Counts.GetMaxIndex(); ++Index)
+        {
+            if (!Counts.IsValidIndex(Index))
+            {
+                continue;
+            }
+            const FName Path = reinterpret_cast<const FSoftObjectPtr*>(Counts.GetData(Index, Layout))->ObjectID.AssetPathName;
+            const FString PathString = Path.ToString();
+            const FString ClassName = PathString.Mid(PathString.Find(L".", ESearchCase::CaseSensitive, ESearchDir::FromEnd) + 1);
+            if (!IsClassOfPlaysetProp(ClassName, PropName))
+            {
+                continue;
+            }
+            // The class of the prop's own name before its CP_ copy.
+            const bool bCopy = ClassName.ToLower() == CopyPrefix + PropName.Mid(5).ToLower() + L"_c";
+            if (ClassPath.IsNone() || (bIsCopy && !bCopy))
+            {
+                ClassPath = Path;
+                bIsCopy = bCopy;
+            }
+        }
+    }
+    if (ClassPath.IsNone())
+    {
+        return nullptr;
+    }
+    TSharedPtr<FActorTemplateRecord> Template = MakeShared<FActorTemplateRecord>();
+    Template->ActorClassPath = ClassPath;
+    // An actor's tagged properties end with the name None (its length, its letters, its number); without it the build's
+    // ApplyTemplate would read past the end.
+    const uint8_t NoProperties[] = { 5, 0, 0, 0, 'N', 'o', 'n', 'e', 0, 0, 0, 0, 0 };
+    for (const uint8_t Byte : NoProperties)
+    {
+        Template->ActorData.Add(Byte);
+    }
+    const UClass* const ActorClass = Template->GetActorClass();
+    // The phone moves building actors only.
+    if (!ActorClass || !ActorClass->IsChildOf(ABuildingActor::StaticClass()))
+    {
+        return nullptr;
+    }
+    UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: no level has %s, so its record is its class alone (%s)"), *PropName, *ClassPath.ToString());
+    return Template;
 }
 
 // The own record of the menu's playset or prop as content; null without one.
@@ -1447,7 +1520,7 @@ static TSharedPtr<FCreativeUserContent> ReadPlaysetContent(AFortCreativeMoveTool
     const UScriptStruct* const InstanceStruct = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.ActorInstanceRecord");
     const UScriptStruct* const TemplateStruct = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.ActorTemplateRecord");
     const int32_t InstanceSize = InstanceStruct ? InstanceStruct->GetStructureSize() : 0;
-    if (Records.Num() <= 0 || !ULevelSaveRecord::HasActorInstanceRecords() || (InstanceSize != sizeof(FActorInstanceRecord) && InstanceSize != sizeof(FActorInstanceRecordGuid))
+    if ((Records.Num() <= 0 && PropName.IsEmpty()) || !ULevelSaveRecord::HasActorInstanceRecords() || (InstanceSize != sizeof(FActorInstanceRecord) && InstanceSize != sizeof(FActorInstanceRecordGuid))
         || !TemplateStruct || TemplateStruct->GetStructureSize() != sizeof(FActorTemplateRecord))
     {
         return nullptr;
@@ -1469,7 +1542,7 @@ static TSharedPtr<FCreativeUserContent> ReadPlaysetContent(AFortCreativeMoveTool
             const bool bIsProp = PropName.Len() > 0;
             if (bIsProp)
             {
-                if ((PropRecord && PropRecord != Record) || !Template || !Template->GetActorClass() || !IsClassOfPlaysetProp(Template->GetActorClass(), PropName))
+                if ((PropRecord && PropRecord != Record) || !Template || !Template->GetActorClass() || !IsClassOfPlaysetProp(Template->GetActorClass()->GetName(), PropName))
                 {
                     return;
                 }
@@ -1516,6 +1589,14 @@ static TSharedPtr<FCreativeUserContent> ReadPlaysetContent(AFortCreativeMoveTool
     {
         UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s could be any of %d variants of %s in %s's record: the first (template %d) is taken"), *PropName, PropVariants.Num(), *PropClass,
             *NameOf(reinterpret_cast<const UObject*>(PropRecord)->GetOuter()), PropVariants[0]);
+    }
+    if (PropName.Len() > 0 && Content->Actors.Num() == 0)
+    {
+        if (TSharedPtr<const FActorTemplateRecord> Template = MakePlaysetPropTemplate(static_cast<UFortPlaysetPropItemDefinition*>(Item)))
+        {
+            Content->Actors.Add(FCreativeUserContent::FSavedActor{ MoveTemp(Template), FTransform() });
+            Content->Bounds += FBox(FVector(-256.0f, -256.0f, 0.0f), FVector(256.0f, 256.0f, 384.0f));
+        }
     }
     // A playset's level is made on the building grid, from its origin.
     Content->bRequiresGridPlacement = Playset != nullptr;

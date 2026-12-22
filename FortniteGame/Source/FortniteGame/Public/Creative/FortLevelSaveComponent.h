@@ -218,6 +218,7 @@ public:
     DefineUProperty(FSoftObjectPtr, PlaysetToSpawn)
     // TMap<TSoftClassPtr<AActor>, int32>: how many actors of each class the playset's record has.
     DefineUProperty(FScriptMap, ActorClassCount)
+    static bool HasActorClassCount() { return Member_ActorClassCount.IsAvailable(); }
     ULevelSaveRecord* GetLevelSaveRecord() const { return Member_LevelSaveRecord.IsAvailable() ? LevelSaveRecord : nullptr; }
 
     // Loads the props in AssociatedPlaysetProps (21.40 PDB name), so their records can be found by path.

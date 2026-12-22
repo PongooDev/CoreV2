@@ -121,7 +121,7 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 //   subject's first or last word. A numbered set takes a source only when it gives as many places as the set has
 //   volumes, so no number is guessed from a list of a different length. A map POI nothing names stands in the middle of
 //   its region of the mask. A quest volume nothing names may be a thing in a place another volume has
-//   (FindKindInPlace: Athena.Quests.Vault.CattyCorner is the actors and plot named *vault* in Catty Corner's box).
+//   (FindKindInPlace: Athena.Quests.Vault.CattyCorner is inside the actors named *vault* in Catty Corner's box).
 // - What the first run (when the world is initialized) can't place is tried again when the match starts: the levels the
 //   calendar picks (13.00's water levels) have streamed in by then, with the signs the BusStop and NoFishing sets stand by.
 // - From 13.00 (Season 13) every volume has a place. A landmark's or quest's row, and 13.00's challenge map entries, are the
@@ -2070,8 +2070,9 @@ static FString PlaceKeyOf(const FString& TagName)
 // Athena.Quests.Vault.CattyCorner, whose name holds no word a level or class has: Catty Corner's vault is the plot
 // Apollo_3x3_CC_Vault with Vault_Door_C and the Apollo_Vault_* floors and walls). The place is a volume already placed
 // (Data.PlacedPlaces); the thing is the actors of the classes and the plots of the levels named for it inside that
-// volume's box. Epic's own volume is a brush placed over the thing in the server's map (cooked out of the client paks),
-// so this is a best guess from the same map's contents. Numbered volumes are left to ResolveByName's sets.
+// volume's box, or the space inside those actors when they are a room's walls. Epic's own volume is a brush placed over
+// the thing in the server's map (cooked out of the client paks), so this is a best guess from the same map's contents.
+// Numbered volumes are left to ResolveByName's sets.
 static bool FindKindInPlace(const AFortPoiVolume* Volume, const FWorldData& Data, FResolved& Resolved, FString& OutTried)
 {
     for (const FGameplayTag& Tag : Volume->LocationTags.GameplayTags)
@@ -2162,6 +2163,27 @@ static bool FindKindInPlace(const AFortPoiVolume* Volume, const FWorldData& Data
                         ActorCount += Places.Num() - Before;
                         Classes += (Classes.IsEmpty() ? L"" : L", ") + Class.Name;
                     }
+                }
+                // A room: actors that stand round a space the volume was saved to fit in (13.00: the vault's walls, door, floor
+                // and ceiling stand on the edges of 1,026 x 512 x 384, 1,209 corner to corner; the volume is 1,040). The volume
+                // is inside them, the room's shape at its own size: a player at the closed door, on the roof or in the yard
+                // round it (the plot's box) isn't in it.
+                FBox Room;
+                for (const FPlace& Place : Places)
+                {
+                    Room += Place.Origin;
+                }
+                const FVector RoomSize = Room.IsValid ? Room.Max - Room.Min : FVector();
+                const float OwnSize = Volume->CurrentFortPoiVolumeSize;
+                if (OwnSize > 0.0f && RoomSize.X > 0.0f && RoomSize.Y > 0.0f && RoomSize.Z > 0.0f && RoomSize.SizeSquared() >= OwnSize && RoomSize.SizeSquared() <= OwnSize * 4.0f)
+                {
+                    const FVector Middle = Room.GetCenter();
+                    const FVector Half = Room.GetExtent() * FMath::Sqrt(OwnSize / RoomSize.SizeSquared());
+                    Resolved.Places.Add({ PlaceName, FBox(Middle - Half, Middle + Half), Middle });
+                    Resolved.Source = FString::Printf(L"inside the %s in %s's box: %d actors (%s) round %s - %s", *Thing, *PlaceName, ActorCount, *Classes, *Describe(Room.Min), *Describe(Room.Max));
+                    Resolved.bExact = true;
+                    Resolved.Kind = L"things in a placed volume";
+                    return true;
                 }
                 FString Plots;
                 for (const FPlot& Plot : Data.Plots)
@@ -3783,8 +3805,7 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         }
         if (Resolved.bInPlace)
         {
-            // Over the thing's actors and plots, with its own size around them (Catty Corner's vault: the vault room's door,
-            // floors and walls, and the vault's plot). Without the brush's bounds: the cube of that size.
+            // Over the thing's actors and plots, with its own size around them. Without the brush's bounds: the cube of that size.
             const float CubeHalf = FMath::Sqrt(FMath::Max(static_cast<float>(Volume->CurrentFortPoiVolumeSize), 0.0f) / 12.0f);
             const FVector Half = bBrushKnown ? OwnExtent : FVector(CubeHalf, CubeHalf, CubeHalf);
             Box = FBox(Covered.Min - Half, Covered.Max + Half);

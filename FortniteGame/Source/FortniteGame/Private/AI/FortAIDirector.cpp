@@ -8,9 +8,11 @@
 #include "FortGameModeZone.h"
 #include "Logging/LogMacros.h"
 #include "Math/NumericLimits.h"
+#include "Misc/CString.h"
 #include "Misc/Optional.h"
 #include "Natives.h"
 #include "ReflectionParams.h"
+#include "STW/GameDataSTW.h"
 #include "Templates/Casts.h"
 #include "UObject/UObjectGlobals.h"
 
@@ -89,6 +91,31 @@ namespace
         const wchar_t* EncounterTypeTag;
         TArray<const wchar_t*> MaxSpawnPointsPerPlayerCountRows;
         TArray<const wchar_t*> MinSpawnPointsPerPlayerCountRows;
+    };
+
+    // An FGameplayTagQuery as cooked: its tag dictionary and its token stream.
+    struct FTagQueryDefaults
+    {
+        TArray<const wchar_t*> TagDictionary;
+        TArray<uint8_t> QueryTokenStream;
+    };
+
+    // The classes are /Game/AIDirector/<Folder>/SpawnGroupUpgrades/, .../SpawnUpgradeProbabilities/ and .../SpawnGroupCaps/.
+    struct FSpawnGroupUpgradeDefaults
+    {
+        const wchar_t* Folder;
+        const wchar_t* SpawnGroupUpgrade;
+        const wchar_t* UpgradeProbabilities;
+        const wchar_t* SpawnGroupCapsCategories;
+        FTagQueryDefaults EncounterTagRequirementsQuery;
+    };
+
+    // The rows are LootDropsModifiers'.
+    struct FLootDropModifiersDefaults
+    {
+        const wchar_t* AssociatedMissionType;
+        FTagQueryDefaults TagQuery;
+        TArray<const wchar_t*> LootDropModifierRows;
     };
 }
 
@@ -405,6 +432,154 @@ static const TArray<FSpawnPointsProfileDefaults>& SpawnPointsDefaults()
     return Defaults;
 }
 
+// What 12.61's (CL-13498980) AIDirector_Fortnite sets and 1.9.1's didn't: the last one Epic's paks had, in Core's server
+// assets. 13.00, 13.20 and 13.30 ship none, but their BaseLootDrops and LootDropsModifiers are 12.61's row for row, and
+// they have every row and class named here. All of 1.9.1's profiles are in 12.61's lists unchanged, ahead of these.
+static const TArray<FSpawnGroupCapsProfileDefaults>& SpawnGroupCapsDefaults1261()
+{
+    static const TArray<FSpawnGroupCapsProfileDefaults> Defaults =
+    {
+        { L"Encounter.Type.PvE.Primary.Endless.T04",
+          {
+            { L"Basic", L"PvE_Endless_T01_Basic_AllPlayers_RespawnTime", { { L"PvE_Endless_T01_Basic_AllPlayers_Min", L"PvE_Endless_T01_Basic_AllPlayers_Max" } } },
+            { L"Common", L"PvE_Endless_T01_Common_AllPlayers_RespawnTime", { { L"PvE_Endless_T01_Common_AllPlayers_Min", L"PvE_Endless_T01_Common_AllPlayers_Max" } } },
+            { L"Uncommon", L"PvE_Endless_T01_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Endless_T01_Uncommon_AllPlayers_Min", L"PvE_Endless_T01_Uncommon_AllPlayers_Max" } } },
+            { L"Rare", L"PvE_Endless_T01_Rare_AllPlayers_RespawnTime", { { L"PvE_Endless_T01_Rare_AllPlayers_Min", L"PvE_Endless_T01_Rare_AllPlayers_Max" } } },
+          } },
+        { L"Encounter.Type.PvE.Primary.Endless",
+          {
+            { L"Basic", L"PvE_Endless_Basic_AllPlayers_RespawnTime", { { L"PvE_Endless_Basic_AllPlayers_Min", L"PvE_Endless_Basic_AllPlayers_Max" } } },
+            { L"Common", L"PvE_Endless_Common_AllPlayers_RespawnTime", { { L"PvE_Endless_Common_AllPlayers_Min", L"PvE_Endless_Common_AllPlayers_Max" } } },
+            { L"Uncommon", L"PvE_Endless_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Endless_Uncommon_AllPlayers_Min", L"PvE_Endless_Uncommon_AllPlayers_Max" } } },
+            { L"Rare", L"PvE_Endless_Rare_AllPlayers_RespawnTime", { { L"PvE_Endless_Rare_AllPlayers_Min", L"PvE_Endless_Rare_AllPlayers_Max" } } },
+          } },
+        { L"Encounter.Type.PvE.Primary.IronCity",
+          {
+            { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_1_Min", L"PvE_Primary_Standard_Basic_1_Max" }, { L"PvE_Primary_Standard_Basic_2_Min", L"PvE_Primary_Standard_Basic_2_Max" }, { L"PvE_Primary_Standard_Basic_3_Min", L"PvE_Primary_Standard_Basic_3_Max" }, { L"PvE_Primary_Standard_Basic_4_Min", L"PvE_Primary_Standard_Basic_4_Max" } } },
+            { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_1_Min", L"PvE_Primary_Standard_Common_1_Max" }, { L"PvE_Primary_Standard_Common_2_Min", L"PvE_Primary_Standard_Common_2_Max" }, { L"PvE_Primary_Standard_Common_3_Min", L"PvE_Primary_Standard_Common_3_Max" }, { L"PvE_Primary_Standard_Common_4_Min", L"PvE_Primary_Standard_Common_4_Max" } } },
+            { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_1_Min", L"PvE_Primary_Standard_Uncommon_1_Max" }, { L"PvE_Primary_Standard_Uncommon_2_Min", L"PvE_Primary_Standard_Uncommon_2_Max" }, { L"PvE_Primary_Standard_Uncommon_3_Min", L"PvE_Primary_Standard_Uncommon_3_Max" }, { L"PvE_Primary_Standard_Uncommon_4_Min", L"PvE_Primary_Standard_Uncommon_4_Max" } } },
+            { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_1_Min", L"PvE_Primary_Standard_Rare_1_Max" }, { L"PvE_Primary_Standard_Rare_2_Min", L"PvE_Primary_Standard_Rare_2_Max" }, { L"PvE_Primary_Standard_Rare_3_Min", L"PvE_Primary_Standard_Rare_3_Max" }, { L"PvE_Primary_Standard_Rare_4_Min", L"PvE_Primary_Standard_Rare_4_Max" } } },
+          } },
+        { L"Encounter.Type.PvE.Primary.OutpostT01.Endless",
+          {
+            { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_1_Min", L"PvE_Primary_Standard_Basic_1_Max" }, { L"PvE_Primary_Standard_Basic_2_Min", L"PvE_Primary_Standard_Basic_2_Max" }, { L"PvE_Primary_Standard_Basic_3_Min", L"PvE_Primary_Standard_Basic_3_Max" }, { L"PvE_Primary_Standard_Basic_4_Min", L"PvE_Primary_Standard_Basic_4_Max" } } },
+            { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_1_Min", L"PvE_Primary_Standard_Common_1_Max" }, { L"PvE_Primary_Standard_Common_2_Min", L"PvE_Primary_Standard_Common_2_Max" }, { L"PvE_Primary_Standard_Common_3_Min", L"PvE_Primary_Standard_Common_3_Max" }, { L"PvE_Primary_Standard_Common_4_Min", L"PvE_Primary_Standard_Common_4_Max" } } },
+            { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_1_Min", L"PvE_Primary_Standard_Uncommon_1_Max" }, { L"PvE_Primary_Standard_Uncommon_2_Min", L"PvE_Primary_Standard_Uncommon_2_Max" }, { L"PvE_Primary_Standard_Uncommon_3_Min", L"PvE_Primary_Standard_Uncommon_3_Max" }, { L"PvE_Primary_Standard_Uncommon_4_Min", L"PvE_Primary_Standard_Uncommon_4_Max" } } },
+            { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_1_Min", L"PvE_Primary_Standard_Rare_1_Max" }, { L"PvE_Primary_Standard_Rare_2_Min", L"PvE_Primary_Standard_Rare_2_Max" }, { L"PvE_Primary_Standard_Rare_3_Min", L"PvE_Primary_Standard_Rare_3_Max" }, { L"PvE_Primary_Standard_Rare_4_Min", L"PvE_Primary_Standard_Rare_4_Max" } } },
+          } },
+        { L"Encounter.Type.PvE.Primary.OutpostT02.Endless",
+          {
+            { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_1_Min", L"PvE_Primary_Standard_Basic_1_Max" }, { L"PvE_Primary_Standard_Basic_2_Min", L"PvE_Primary_Standard_Basic_2_Max" }, { L"PvE_Primary_Standard_Basic_3_Min", L"PvE_Primary_Standard_Basic_3_Max" }, { L"PvE_Primary_Standard_Basic_4_Min", L"PvE_Primary_Standard_Basic_4_Max" } } },
+            { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_1_Min", L"PvE_Primary_Standard_Common_1_Max" }, { L"PvE_Primary_Standard_Common_2_Min", L"PvE_Primary_Standard_Common_2_Max" }, { L"PvE_Primary_Standard_Common_3_Min", L"PvE_Primary_Standard_Common_3_Max" }, { L"PvE_Primary_Standard_Common_4_Min", L"PvE_Primary_Standard_Common_4_Max" } } },
+            { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_1_Min", L"PvE_Primary_Standard_Uncommon_1_Max" }, { L"PvE_Primary_Standard_Uncommon_2_Min", L"PvE_Primary_Standard_Uncommon_2_Max" }, { L"PvE_Primary_Standard_Uncommon_3_Min", L"PvE_Primary_Standard_Uncommon_3_Max" }, { L"PvE_Primary_Standard_Uncommon_4_Min", L"PvE_Primary_Standard_Uncommon_4_Max" } } },
+            { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_1_Min", L"PvE_Primary_Standard_Rare_1_Max" }, { L"PvE_Primary_Standard_Rare_2_Min", L"PvE_Primary_Standard_Rare_2_Max" }, { L"PvE_Primary_Standard_Rare_3_Min", L"PvE_Primary_Standard_Rare_3_Max" }, { L"PvE_Primary_Standard_Rare_4_Min", L"PvE_Primary_Standard_Rare_4_Max" } } },
+          } },
+        { L"Encounter.Type.PvE.Primary.OutpostT03.Endless",
+          {
+            { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_1_Min", L"PvE_Primary_Standard_Basic_1_Max" }, { L"PvE_Primary_Standard_Basic_2_Min", L"PvE_Primary_Standard_Basic_2_Max" }, { L"PvE_Primary_Standard_Basic_3_Min", L"PvE_Primary_Standard_Basic_3_Max" }, { L"PvE_Primary_Standard_Basic_4_Min", L"PvE_Primary_Standard_Basic_4_Max" } } },
+            { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_1_Min", L"PvE_Primary_Standard_Common_1_Max" }, { L"PvE_Primary_Standard_Common_2_Min", L"PvE_Primary_Standard_Common_2_Max" }, { L"PvE_Primary_Standard_Common_3_Min", L"PvE_Primary_Standard_Common_3_Max" }, { L"PvE_Primary_Standard_Common_4_Min", L"PvE_Primary_Standard_Common_4_Max" } } },
+            { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_1_Min", L"PvE_Primary_Standard_Uncommon_1_Max" }, { L"PvE_Primary_Standard_Uncommon_2_Min", L"PvE_Primary_Standard_Uncommon_2_Max" }, { L"PvE_Primary_Standard_Uncommon_3_Min", L"PvE_Primary_Standard_Uncommon_3_Max" }, { L"PvE_Primary_Standard_Uncommon_4_Min", L"PvE_Primary_Standard_Uncommon_4_Max" } } },
+            { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_1_Min", L"PvE_Primary_Standard_Rare_1_Max" }, { L"PvE_Primary_Standard_Rare_2_Min", L"PvE_Primary_Standard_Rare_2_Max" }, { L"PvE_Primary_Standard_Rare_3_Min", L"PvE_Primary_Standard_Rare_3_Max" }, { L"PvE_Primary_Standard_Rare_4_Min", L"PvE_Primary_Standard_Rare_4_Max" } } },
+          } },
+        { L"Encounter.Type.PvE.Primary.OutpostT04.Endless",
+          {
+            { L"Basic", L"PvE_Primary_Standard_Basic_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Basic_1_Min", L"PvE_Primary_Standard_Basic_1_Max" }, { L"PvE_Primary_Standard_Basic_2_Min", L"PvE_Primary_Standard_Basic_2_Max" }, { L"PvE_Primary_Standard_Basic_3_Min", L"PvE_Primary_Standard_Basic_3_Max" }, { L"PvE_Primary_Standard_Basic_4_Min", L"PvE_Primary_Standard_Basic_4_Max" } } },
+            { L"Common", L"PvE_Primary_Standard_Common_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Common_1_Min", L"PvE_Primary_Standard_Common_1_Max" }, { L"PvE_Primary_Standard_Common_2_Min", L"PvE_Primary_Standard_Common_2_Max" }, { L"PvE_Primary_Standard_Common_3_Min", L"PvE_Primary_Standard_Common_3_Max" }, { L"PvE_Primary_Standard_Common_4_Min", L"PvE_Primary_Standard_Common_4_Max" } } },
+            { L"Uncommon", L"PvE_Primary_Standard_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Uncommon_1_Min", L"PvE_Primary_Standard_Uncommon_1_Max" }, { L"PvE_Primary_Standard_Uncommon_2_Min", L"PvE_Primary_Standard_Uncommon_2_Max" }, { L"PvE_Primary_Standard_Uncommon_3_Min", L"PvE_Primary_Standard_Uncommon_3_Max" }, { L"PvE_Primary_Standard_Uncommon_4_Min", L"PvE_Primary_Standard_Uncommon_4_Max" } } },
+            { L"Rare", L"PvE_Primary_Standard_Rare_AllPlayers_RespawnTime", { { L"PvE_Primary_Standard_Rare_1_Min", L"PvE_Primary_Standard_Rare_1_Max" }, { L"PvE_Primary_Standard_Rare_2_Min", L"PvE_Primary_Standard_Rare_2_Max" }, { L"PvE_Primary_Standard_Rare_3_Min", L"PvE_Primary_Standard_Rare_3_Max" }, { L"PvE_Primary_Standard_Rare_4_Min", L"PvE_Primary_Standard_Rare_4_Max" } } },
+          } },
+        { L"Encounter.Type.PvE.Primary.Mayday.Defense.Casual",
+          {
+            { L"Basic", L"PvE_Mayday_Casual_Basic_AllPlayers_RespawnTime", { { L"PvE_Mayday_Casual_Basic_AllPlayers_Min", L"PvE_Mayday_Casual_Basic_AllPlayers_Max" } } },
+            { L"Common", L"PvE_Mayday_Casual_Common_AllPlayers_RespawnTime", { { L"PvE_Mayday_Casual_Common_AllPlayers_Min", L"PvE_Mayday_Casual_Common_AllPlayers_Max" } } },
+            { L"Uncommon", L"PvE_Mayday_Casual_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Mayday_Casual_Uncommon_AllPlayers_Min", L"PvE_Mayday_Casual_Uncommon_AllPlayers_Max" } } },
+            { L"Rare", L"PvE_Mayday_Casual_Rare_AllPlayers_RespawnTime", { { L"PvE_Mayday_Casual_Rare_AllPlayers_Min", L"PvE_Mayday_Casual_Rare_AllPlayers_Max" } } },
+          } },
+        { L"Encounter.Type.PvE.Primary.Mayday.Defense.Generic",
+          {
+            { L"Basic", L"PvE_Mayday_Generic_Basic_AllPlayers_RespawnTime", { { L"PvE_Mayday_Generic_Basic_AllPlayers_Min", L"PvE_Mayday_Generic_Basic_AllPlayers_Max" } } },
+            { L"Common", L"PvE_Mayday_Generic_Common_AllPlayers_RespawnTime", { { L"PvE_Mayday_Generic_Common_AllPlayers_Min", L"PvE_Mayday_Generic_Common_AllPlayers_Max" } } },
+            { L"Uncommon", L"PvE_Mayday_Generic_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Mayday_Generic_Uncommon_AllPlayers_Min", L"PvE_Mayday_Generic_Uncommon_AllPlayers_Max" } } },
+            { L"Rare", L"PvE_Mayday_Generic_Rare_AllPlayers_RespawnTime", { { L"PvE_Mayday_Generic_Rare_AllPlayers_Min", L"PvE_Mayday_Generic_Rare_AllPlayers_Max" } } },
+          } },
+        { L"Encounter.Type.PvE.Primary.Mayday.Defense.Final",
+          {
+            { L"Basic", L"PvE_Mayday_Final_Basic_AllPlayers_RespawnTime", { { L"PvE_Mayday_Final_Basic_AllPlayers_Min", L"PvE_Mayday_Final_Basic_AllPlayers_Max" } } },
+            { L"Common", L"PvE_Mayday_Final_Common_AllPlayers_RespawnTime", { { L"PvE_Mayday_Final_Common_AllPlayers_Min", L"PvE_Mayday_Final_Common_AllPlayers_Max" } } },
+            { L"Uncommon", L"PvE_Mayday_Final_Uncommon_AllPlayers_RespawnTime", { { L"PvE_Mayday_Final_Uncommon_AllPlayers_Min", L"PvE_Mayday_Final_Uncommon_AllPlayers_Max" } } },
+            { L"Rare", L"PvE_Mayday_Final_Rare_AllPlayers_RespawnTime", { { L"PvE_Mayday_Final_Rare_AllPlayers_Min", L"PvE_Mayday_Final_Rare_AllPlayers_Max" } } },
+          } },
+    };
+    return Defaults;
+}
+
+static const TArray<FSpawnPointsProfileDefaults>& SpawnPointsDefaults1261()
+{
+    static const TArray<FSpawnPointsProfileDefaults> Defaults =
+    {
+        { L"Encounter.Type.PvE.Primary.Endless", { L"PvE_Endless_4_MaxSpawnPoints" }, { L"PvE_Endless_4_MinSpawnPoints" } },
+        { L"Encounter.Type.PvE.Primary.IronCity", { L"PvE_IronCity_1_MaxSpawnPoints", L"PvE_IronCity_2_MaxSpawnPoints", L"PvE_IronCity_3_MaxSpawnPoints", L"PvE_IronCity_4_MaxSpawnPoints" }, { L"PvE_IronCity_1_MinSpawnPoints", L"PvE_IronCity_2_MinSpawnPoints", L"PvE_IronCity_3_MinSpawnPoints", L"PvE_IronCity_4_MinSpawnPoints" } },
+        { L"Encounter.Type.PvE.Primary.OutpostT01.Endless", { L"PvE_Primary_Outpost_T01_1_MaxSpawnPoints", L"PvE_Primary_Outpost_T01_2_MaxSpawnPoints", L"PvE_Primary_Outpost_T01_3_MaxSpawnPoints", L"PvE_Primary_Outpost_T01_4_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T01_1_MinSpawnPoints", L"PvE_Primary_Outpost_T01_2_MinSpawnPoints", L"PvE_Primary_Outpost_T01_3_MinSpawnPoints", L"PvE_Primary_Outpost_T01_4_MinSpawnPoints" } },
+        { L"Encounter.Type.PvE.Primary.OutpostT02.Endless", { L"PvE_Primary_Outpost_T02_1_MaxSpawnPoints", L"PvE_Primary_Outpost_T02_2_MaxSpawnPoints", L"PvE_Primary_Outpost_T02_3_MaxSpawnPoints", L"PvE_Primary_Outpost_T02_4_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T02_1_MinSpawnPoints", L"PvE_Primary_Outpost_T02_2_MinSpawnPoints", L"PvE_Primary_Outpost_T02_3_MinSpawnPoints", L"PvE_Primary_Outpost_T02_4_MinSpawnPoints" } },
+        { L"Encounter.Type.PvE.Primary.OutpostT03.Endless", { L"PvE_Primary_Outpost_T03_1_MaxSpawnPoints", L"PvE_Primary_Outpost_T03_2_MaxSpawnPoints", L"PvE_Primary_Outpost_T03_3_MaxSpawnPoints", L"PvE_Primary_Outpost_T03_4_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T03_1_MinSpawnPoints", L"PvE_Primary_Outpost_T03_2_MinSpawnPoints", L"PvE_Primary_Outpost_T03_3_MinSpawnPoints", L"PvE_Primary_Outpost_T03_4_MinSpawnPoints" } },
+        { L"Encounter.Type.PvE.Primary.OutpostT04.Endless", { L"PvE_Primary_Outpost_T04_1_MaxSpawnPoints", L"PvE_Primary_Outpost_T04_2_MaxSpawnPoints", L"PvE_Primary_Outpost_T04_3_MaxSpawnPoints", L"PvE_Primary_Outpost_T04_4_MaxSpawnPoints" }, { L"PvE_Primary_Outpost_T04_1_MinSpawnPoints", L"PvE_Primary_Outpost_T04_2_MinSpawnPoints", L"PvE_Primary_Outpost_T04_3_MinSpawnPoints", L"PvE_Primary_Outpost_T04_4_MinSpawnPoints" } },
+        { L"Encounter.Type.PvE.Primary.Mayday.Defense.Casual", { L"PvE_Mayday_Casual_2_MaxSpawnPoints" }, { L"PvE_Mayday_Casual_2_MinSpawnPoints" } },
+        { L"Encounter.Type.PvE.Primary.Mayday.Defense.Generic", { L"PvE_Mayday_Generic_4_MaxSpawnPoints" }, { L"PvE_Mayday_Generic_4_MinSpawnPoints" } },
+        { L"Encounter.Type.PvE.Primary.Mayday.Defense.Final", { L"PvE_Mayday_Final_4_MaxSpawnPoints" }, { L"PvE_Mayday_Final_4_MinSpawnPoints" } },
+    };
+    return Defaults;
+}
+
+static const TArray<FSpawnGroupUpgradeDefaults>& SpawnGroupUpgradesDefaults1261()
+{
+    static const TArray<FSpawnGroupUpgradeDefaults> Defaults =
+    {
+        { L"QuestSpawn", L"SGU_QuestSpawn", L"SUP_QuestSpawn", L"SGC_QuestSpawn", { { L"Encounter.Type.ScriptedSpawn", L"Encounter.Enable.QuestSpawn" }, { 0, 1, 5, 1, 2, 2, 0, 1 } } },
+        { L"MiniBoss", L"SGU_MiniBoss_1P_Modifiers_Easy", L"SUP_MiniBoss_1P", L"SGC_MiniBoss_1P", { { L"Encounter.Enable.Miniboss.Modifiers.Easy", L"Encounter.Disable.MiniBoss" }, { 0, 1, 5, 2, 2, 1, 0, 3, 1, 1 } } },
+        { L"MiniBoss", L"SGU_MiniBoss_1P_MeleeFriendly", L"SUP_MiniBoss_1P", L"SGC_MiniBoss_1P", { { L"Encounter.Enable.MiniBoss.MeleeFriendly", L"Encounter.Disable.MiniBoss" }, { 0, 1, 5, 2, 2, 1, 0, 3, 1, 1 } } },
+        { L"MiniBoss", L"SGU_MiniBoss_1P", L"SUP_MiniBoss_1P", L"SGC_MiniBoss_1P", { { L"Encounter.Enable.MiniBoss", L"Encounter.Disable.MiniBoss", L"Encounter.Type.PvE.Primary.Group.4Player", L"Encounter.Type.ScriptedSpawn" }, { 0, 1, 5, 2, 2, 1, 0, 3, 3, 1, 2, 3 } } },
+        { L"MiniBoss", L"SGU_MiniBoss_1P_SpringQuest_2018_HuntMiniBoss", L"SUP_MiniBoss_1P", L"SGC_MiniBoss_1P", { { L"SpecialEvent.SpringQuest.2018.HuntMiniBoss", L"Encounter.Type.ScriptedSpawn", L"Encounter.Disable.MiniBoss" }, { 0, 1, 5, 2, 2, 2, 0, 1, 3, 1, 2 } } },
+        { L"MiniBoss", L"SGU_MiniBoss_Twine_DUDEBRO", L"SUP_MiniBoss_1P", L"SGC_MiniBoss_1P", { { L"Encounter.Enable.MiniBoss", L"Encounter.Type.ScriptedSpawn", L"Stat.Mission.Primary.Landmark.BossFight", L"Encounter.Disable.MiniBoss", L"Stat.Theater.PvE04.Difficulty01", L"Stat.Theater.PvE04.Difficulty02", L"Stat.Theater.PvE04.Difficulty03", L"Stat.Theater.PvE04.Difficulty04", L"Stat.Theater.PvE04.Difficulty05", L"Stat.Theater.PvE04.Difficulty06", L"Stat.Theater.PvE04.Difficulty07", L"Stat.Theater.PvE04.Difficulty08", L"Stat.Theater.PvE04.Difficulty09", L"Stat.Theater.PvE04.Difficulty10" }, { 0, 1, 5, 3, 2, 3, 0, 1, 2, 3, 1, 3, 1, 10, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 } } },
+        { L"MiniBoss", L"SGU_MiniBoss_1P", L"SUP_MiniBoss_1P", L"SGC_MiniBoss_1P", { { L"Encounter.Enable.MiniBoss", L"Encounter.Type.ScriptedSpawn", L"Encounter.Disable.MiniBoss" }, { 0, 1, 5, 2, 2, 2, 0, 1, 3, 1, 2 } } },
+        { L"MiniBoss", L"SGU_MiniBoss_4P", L"SUP_MiniBoss_1P", L"SGC_MiniBoss_1P", { { L"Encounter.Enable.MiniBoss", L"Encounter.Type.PvE.Primary.Group.4Player", L"Encounter.Disable.MiniBoss" }, { 0, 1, 5, 2, 2, 2, 0, 1, 3, 1, 2 } } },
+        { L"MiniBoss", L"SGU_MiniBoss_1P", L"SUP_MiniBoss_1P", L"SGC_MiniBoss_Horde_3", { { L"Encounter.Enable.Horde.MiniBosses3", L"Encounter.Disable.MiniBoss" }, { 0, 1, 5, 2, 2, 1, 0, 3, 1, 1 } } },
+        { L"MiniBoss", L"SGU_MiniBoss_1P", L"SUP_MiniBoss_1P", L"SGC_MiniBoss_Horde_2", { { L"Encounter.Enable.Horde.MiniBosses2", L"Encounter.Disable.MiniBoss" }, { 0, 1, 5, 2, 2, 1, 0, 3, 1, 1 } } },
+        { L"MiniBoss", L"SGU_MiniBoss_1P", L"SUP_MiniBoss_1P", L"SGC_MiniBoss_Horde_4", { { L"Encounter.Enable.Horde.MiniBosses4", L"Encounter.Disable.MiniBoss" }, { 0, 1, 5, 2, 2, 1, 0, 3, 1, 1 } } },
+        { L"MiniBoss", L"SGU_MiniBoss_1P", L"SUP_MiniBoss_1P", L"SGC_MiniBoss_Horde_5", { { L"Encounter.Enable.Horde.MiniBosses5", L"Encounter.Disable.MiniBoss" }, { 0, 1, 5, 2, 2, 1, 0, 3, 1, 1 } } },
+        { L"MiniBoss", L"SGU_MiniBoss_1P", L"SUP_MiniBoss_1P", L"SGC_MiniBoss_Horde_6", { { L"Encounter.Enable.Horde.MiniBosses6", L"Encounter.Disable.MiniBoss" }, { 0, 1, 5, 2, 2, 1, 0, 3, 1, 1 } } },
+        { L"Elemental", L"SGU_Elemental_Fire", L"SUP_Elemental", L"SGC_Elemental", { { L"NPC.Elemental.Fire" }, { 0, 1, 5, 1, 2, 1, 0 } } },
+        { L"Elemental", L"SGU_Elemental_Ice", L"SUP_Elemental", L"SGC_Elemental", { { L"NPC.Elemental.Ice" }, { 0, 1, 5, 1, 2, 1, 0 } } },
+        { L"Elemental", L"SGU_Elemental_Lightning", L"SUP_Elemental", L"SGC_Elemental", { { L"NPC.Elemental.Lightning" }, { 0, 1, 5, 1, 2, 1, 0 } } },
+        { L"MiniBoss", L"SGU_MiniBoss_4P_EndlessMode", L"SUP_MiniBoss_1P_EndlessMode", L"SGC_MiniBoss_1P", { { L"Encounter.Enable.Endless.MiniBosses1", L"Encounter.Disable.MiniBoss" }, { 0, 1, 5, 2, 2, 1, 0, 3, 1, 1 } } },
+        { L"MiniBoss", L"SGU_MiniBoss_4P_EndlessMode_MeleeFriendly", L"SUP_MiniBoss_1P_EndlessMode", L"SGC_MiniBoss_1P", { { L"Encounter.Enable.Endless.MeleeFriendlyMinibosses1", L"Encounter.Disable.MiniBoss" }, { 0, 1, 5, 2, 2, 1, 0, 3, 1, 1 } } },
+        { L"MiniBoss", L"SGU_MiniBoss_4P_EndlessMode", L"SUP_MiniBoss_1P_EndlessMode", L"SGC_MiniBoss_Horde_2", { { L"Encounter.Enable.Endless.Minibosses2", L"Encounter.Disable.MiniBoss" }, { 0, 1, 5, 2, 2, 1, 0, 3, 1, 1 } } },
+        { L"MiniBoss", L"SGU_MiniBoss_4P_EndlessMode_MeleeFriendly", L"SUP_MiniBoss_1P_EndlessMode", L"SGC_MiniBoss_Horde_2", { { L"Encounter.Enable.Endless.MeleeFriendlyMinibosses2", L"Encounter.Disable.MiniBoss" }, { 0, 1, 5, 2, 2, 1, 0, 3, 1, 1 } } },
+        { L"MiniBoss", L"SGU_MiniBoss_4P_EndlessMode", L"SUP_MiniBoss_1P_EndlessMode", L"SGC_MiniBoss_Horde_3", { { L"Encounter.Enable.Endless.Minibosses3", L"Encounter.Disable.MiniBoss" }, { 0, 1, 5, 2, 2, 1, 0, 3, 1, 1 } } },
+        { L"MiniBoss", L"SGU_MiniBoss_4P_EndlessMode_MeleeFriendly", L"SUP_MiniBoss_1P_EndlessMode", L"SGC_MiniBoss_Horde_3", { { L"Encounter.Enable.Endless.MeleeFriendlyMinibosses3", L"Encounter.Disable.MiniBoss" }, { 0, 1, 5, 2, 2, 1, 0, 3, 1, 1 } } },
+        { L"MiniBoss", L"SGU_MiniBoss_4P_RiotCity", L"SUP_MiniBoss_1P_EndlessMode", L"SGC_MiniBoss_1P", { { L"Encounter.Enable.RiotCity.MiniBosses2", L"Encounter.Disable.MiniBoss" }, { 0, 1, 5, 2, 2, 1, 0, 3, 1, 1 } } },
+        { L"MiniBoss", L"SGU_MiniBoss_1P", L"SUP_MiniBoss_1P_Rare", L"SGC_MiniBoss_1P", { { L"Encounter.Disable.MiniBoss", L"Encounter.Type.PvE.Primary.Mayday.Defense.Casual", L"Encounter.Type.PvE.Primary.Mayday.Defense.Generic", L"Encounter.PopulationCategory.Enable.MiniBoss" }, { 0, 1, 5, 3, 3, 1, 0, 1, 2, 1, 2, 2, 1, 3 } } },
+    };
+    return Defaults;
+}
+
+static const TArray<FLootDropModifiersDefaults>& LootDropModifiersDefaults1261()
+{
+    static const TArray<FLootDropModifiersDefaults> Defaults =
+    {
+        { L"Max_None", { { L"Encounter.Type.PvE.Primary" }, { 0, 1, 2, 1, 0 } }, { L"PrimaryBasic", L"PrimaryCommon", L"PrimaryUncommon", L"PrimaryRare" } },
+        { L"Max_None", { { L"Encounter.Type.PvE.Secondary" }, { 0, 1, 2, 1, 0 } }, { L"SecondaryBasic", L"SecondaryCommon", L"SecondaryUncommon", L"SecondaryRare" } },
+        { L"Max_None", { {}, {} }, { L"MiniBoss" } },
+        { L"Primary", { { L"Encounter.Type.PvE.Primary.Endless.T01" }, { 0, 1, 2, 1, 0 } }, { L"EndlessLowBasic", L"EndlessLowCommon", L"EndlessLowUncommon", L"EndlessLowRare", L"EndlessLowMiniBoss" } },
+        { L"Primary", { { L"Encounter.Type.PvE.Primary.Endless.T02" }, { 0, 1, 2, 1, 0 } }, { L"EndlessHighBasic", L"EndlessHighCommon", L"EndlessHighUncommon", L"EndlessHighRare", L"EndlessHighMiniBoss" } },
+        { L"Primary", { { L"Encounter.Type.PvE.Primary.Endless.T03", L"Encounter.Type.PvE.Primary.Endless.T04", L"Encounter.Type.PvE.Primary.Endless.T05", L"Encounter.Type.PvE.Primary.Endless.T06" }, { 0, 1, 1, 4, 0, 1, 2, 3 } }, { L"EndlessVeryHighBasic", L"EndlessVeryHighCommon", L"EndlessVeryHighUncommon", L"EndlessVeryHighRare", L"EndlessVeryHighMiniBoss" } },
+        { L"Max_None", { {}, {} }, { L"StormKing_Canny_Core" } },
+        { L"Primary", { { L"Encounter.Type.PvE.Primary.OutpostT01.Endless", L"Encounter.Type.PvE.Primary.OutpostT02.Endless", L"Encounter.Type.PvE.Primary.OutpostT03.Endless", L"Encounter.Type.PvE.Primary.OutpostT04.Endless" }, { 0, 1, 1, 4, 0, 1, 2, 3 } }, { L"EnduraceBasic", L"EnduraceCommon", L"EnduranceUncommon", L"EnduranceRare" } },
+        { L"Max_None", { { L"Encounter.Type.PvE.Primary.OutpostT04.4Player", L"Encounter.Type.PvE.Primary.OutpostT04.3Player", L"Encounter.Type.PvE.Primary.OutpostT04.2Player", L"Encounter.Type.PvE.Primary.OutpostT04.1Player", L"Encounter.Type.PvE.Primary.OutpostT03.4Player", L"Encounter.Type.PvE.Primary.OutpostT03.3Player", L"Encounter.Type.PvE.Primary.OutpostT03.2Player", L"Encounter.Type.PvE.Primary.OutpostT03.1Player", L"Encounter.Type.PvE.Primary.OutpostT02.4Player", L"Encounter.Type.PvE.Primary.OutpostT02.3Player", L"Encounter.Type.PvE.Primary.OutpostT02.2Player", L"Encounter.Type.PvE.Primary.OutpostT02.1Player", L"Encounter.Type.PvE.Primary.OutpostT01.4Player", L"Encounter.Type.PvE.Primary.OutpostT01.3Player", L"Encounter.Type.PvE.Primary.OutpostT01.2Player", L"Encounter.Type.PvE.Primary.OutpostT01.1Player" }, { 0, 1, 1, 16, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 } }, { L"OutpostBasic", L"OutpostCommon", L"OutpostUncommon", L"OutpostRare" } },
+        { L"Max_None", { { L"Stat.Theater.Starlight" }, { 0, 1, 2, 1, 0 } }, { L"StarlightBasic", L"StarlightCommon", L"StarlightUncommon", L"StarlightRare", L"StarlightMiniboss" } },
+    };
+    return Defaults;
+}
+
 template <typename EnumType>
 static EnumType EnumValue(const wchar_t* EnumeratorName)
 {
@@ -459,6 +634,17 @@ static FGameplayTagQuery MakeMatchAllTagsQuery(const wchar_t* TagName, const wch
     FGameplayTagQuery Query = FGameplayTagQuery::MakeQuery_MatchAllTags(MakeGameplayTagContainer({ TagName }));
     Query.UserDescription = FString(UserDescription);
     Query.AutoDescription = FString(L" ALL( ") + TagName + L" )";
+    return Query;
+}
+
+static FGameplayTagQuery MakeTagQuery(const FTagQueryDefaults& Defaults)
+{
+    FGameplayTagQuery Query{};
+    for (const wchar_t* TagName : Defaults.TagDictionary)
+    {
+        Query.TagDictionary.Add(FGameplayTag{ FName(TagName) });
+    }
+    Query.QueryTokenStream = Defaults.QueryTokenStream;
     return Query;
 }
 
@@ -566,6 +752,80 @@ FUtilityData& AFortAIDirector::UtilityContributionDataAt(int32_t Index) const
     return *reinterpret_cast<FUtilityData*>(First + static_cast<size_t>(Index) * FUtilityData::StaticStruct()->GetStructureSize());
 }
 
+void AFortAIDirector::ApplySpawnGroupUpgradeDefaults1261()
+{
+#if WITH_SERVER_CODE
+    // The refresh of an encounter's tags (13.20 0x1AB3160) offers it every upgrade here whose query they match: the
+    // elemental husks of the elemental storms (ElementalZoneFireEnableMutator's NPC.Elemental.Fire) and of the encounters
+    // with an EDO_Elemental_ option, and the Mini-Bosses of each kind of mission.
+    TStructArray<FFortAISpawnGroupUpgradeData>& Upgrades = SpawnGroupUpgrades;
+    Upgrades.Empty();
+    for (const FSpawnGroupUpgradeDefaults& Defaults : SpawnGroupUpgradesDefaults1261())
+    {
+        const auto LoadUpgradeClass = [&Defaults](const wchar_t* Kind, const wchar_t* Name)
+        {
+            return LoadDefault<UClass>(*FString::Printf(L"/Game/AIDirector/%s/%s/%s.%s_C", Defaults.Folder, Kind, Name, Name));
+        };
+        UClass* const SpawnGroupUpgrade = LoadUpgradeClass(L"SpawnGroupUpgrades", Defaults.SpawnGroupUpgrade);
+        UClass* const Probabilities = LoadUpgradeClass(L"SpawnUpgradeProbabilities", Defaults.UpgradeProbabilities);
+        UClass* const CapsCategories = LoadUpgradeClass(L"SpawnGroupCaps", Defaults.SpawnGroupCapsCategories);
+        if (!SpawnGroupUpgrade || !Probabilities || !CapsCategories)
+        {
+            continue;
+        }
+        FFortAISpawnGroupUpgradeData& Upgrade = Upgrades.AddDefaulted();
+        Upgrade.SpawnGroupUpgrade = SpawnGroupUpgrade;
+        Upgrade.UpgradeProbabilities = Probabilities;
+        Upgrade.SpawnGroupCapsCategories = CapsCategories;
+        Upgrade.EncounterTagRequirementsQuery = MakeTagQuery(Defaults.EncounterTagRequirementsQuery);
+    }
+#endif
+}
+
+void AFortAIDirector::ApplyLootDropDefaults1261()
+{
+#if WITH_SERVER_CODE
+    // The game's own GetBaseLootDropData (13.20 0x1AAAAA0) and GetLootDropModifierData (0x1AAD760) copy these rows into an
+    // encounter; without them no enemy drops anything. Their tier groups are in FortLootTables1261Data.inl.
+    if (!Member_BaseLootDropData.IsAvailable() || !Member_LootDropModifiers.IsAvailable() || !Member_LootDropDenialQuery.IsAvailable())
+    {
+        return;
+    }
+    UDataTable* const BaseLootDrops = LoadDefault<UDataTable>(L"/Game/AIDirector/BaseLootDrops.BaseLootDrops");
+    UDataTable* const LootDropsModifiers = LoadDefault<UDataTable>(L"/Game/AIDirector/LootDropsModifiers.LootDropsModifiers");
+    if (!BaseLootDrops || !LootDropsModifiers)
+    {
+        return;
+    }
+    TStructArray<FDataTableRowHandle>& BaseRows = BaseLootDropData;
+    BaseRows.Empty();
+    for (const wchar_t* RowName : { L"Basic", L"Common", L"Uncommon", L"Rare", L"MiniBoss", L"HusklingOR", L"StormKing_Core" })
+    {
+        FDataTableRowHandle& Row = BaseRows.AddDefaulted();
+        Row.DataTable = BaseLootDrops;
+        Row.RowName = FName(RowName);
+    }
+    TStructArray<FFortAILootDropModifiers>& Modifiers = LootDropModifiers;
+    Modifiers.Empty();
+    for (const FLootDropModifiersDefaults& Defaults : LootDropModifiersDefaults1261())
+    {
+        FFortAILootDropModifiers& Modifier = Modifiers.AddDefaulted();
+        FFortAIEncounterRequirements& Requirements = Modifier.Requirements;
+        Requirements.AssociatedMissionType = EnumValue<EFortMissionType>(Defaults.AssociatedMissionType);
+        Requirements.TagQuery = MakeTagQuery(Defaults.TagQuery);
+        TStructArray<FDataTableRowHandle>& ModifierRows = Modifier.LootDropModifierRows;
+        for (const wchar_t* RowName : Defaults.LootDropModifierRows)
+        {
+            FDataTableRowHandle& Row = ModifierRows.AddDefaulted();
+            Row.DataTable = LootDropsModifiers;
+            Row.RowName = FName(RowName);
+        }
+    }
+    LootDropDenialQuery = MakeTagQuery({ { L"Gameplay.Effect.InstantDeath" }, { 0, 1, 5, 1, 1, 1, 0 } });
+    UE_LOG(LogFortAIDirector, Log, TEXT("AIDirector: enemy loot drops from 12.61's settings (%d base rows, %d modifiers)"), BaseRows.Num(), Modifiers.Num());
+#endif
+}
+
 void AFortAIDirector::ApplyAIDirectorFortniteDefaults()
 {
 #if WITH_SERVER_CODE
@@ -574,6 +834,8 @@ void AFortAIDirector::ApplyAIDirectorFortniteDefaults()
     // the bare AFortAIDirector. That one has no BaseEncounterClass, which StartEncounter (1.10 0x2FA580) returns early
     // without (1.9.1 starts every mission encounter as BaseGateEncounter_C), no spawn location queries, spawn point
     // budgets or spawn group caps, and no alive curves: no husk spawned anywhere (#168).
+    // From 13.00 (the tag restricted loot tables came with it) the list goes on with what 12.61's adds.
+    const bool bApply1261 = UGameDataSTW::HasTagRestrictedLootTables();
     UCurveTable* const AliveCurves = LoadDefault<UCurveTable>(AIDirectorAliveCurvesPath);
     SetCurveTableRow(MaxAliveCurve, AliveCurves, L"MaxAlive");
     SetCurveTableRow(MinAliveCurve, AliveCurves, L"MinAlive");
@@ -645,7 +907,12 @@ void AFortAIDirector::ApplyAIDirectorFortniteDefaults()
     UCurveTable* const PopulationCategoryCaps = LoadDefault<UCurveTable>(AIDirectorPopulationCategoryCapsPath);
     TStructArray<FFortAIEncounterSpawnGroupCapsProfile>& SpawnGroupCapSettings = EncounterSpawnGroupCapSettings;
     SpawnGroupCapSettings.Empty();
-    for (const FSpawnGroupCapsProfileDefaults& ProfileDefaults : SpawnGroupCapsDefaults())
+    TArray<FSpawnGroupCapsProfileDefaults> SpawnGroupCapsProfiles = SpawnGroupCapsDefaults();
+    if (bApply1261)
+    {
+        SpawnGroupCapsProfiles.Append(SpawnGroupCapsDefaults1261());
+    }
+    for (const FSpawnGroupCapsProfileDefaults& ProfileDefaults : SpawnGroupCapsProfiles)
     {
         FFortAIEncounterSpawnGroupCapsProfile& Profile = SpawnGroupCapSettings.AddDefaulted();
         Profile.EncounterTypeTags = MakeGameplayTagContainer({ ProfileDefaults.EncounterTypeTag });
@@ -674,7 +941,12 @@ void AFortAIDirector::ApplyAIDirectorFortniteDefaults()
     UCurveTable* const SpawnBudgetCurves = LoadDefault<UCurveTable>(AIDirectorSpawnBudgetCurvesPath);
     TStructArray<FFortAIEncounterSpawnPointsProfile>& SpawnPointsSettings = EncounterSpawnPointsSettings;
     SpawnPointsSettings.Empty();
-    for (const FSpawnPointsProfileDefaults& ProfileDefaults : SpawnPointsDefaults())
+    TArray<FSpawnPointsProfileDefaults> SpawnPointsProfiles = SpawnPointsDefaults();
+    if (bApply1261)
+    {
+        SpawnPointsProfiles.Append(SpawnPointsDefaults1261());
+    }
+    for (const FSpawnPointsProfileDefaults& ProfileDefaults : SpawnPointsProfiles)
     {
         FFortAIEncounterSpawnPointsProfile& Profile = SpawnPointsSettings.AddDefaulted();
         Profile.EncounterTypeTags = MakeGameplayTagContainer({ ProfileDefaults.EncounterTypeTag });
@@ -701,10 +973,12 @@ void AFortAIDirector::ApplyAIDirectorFortniteDefaults()
     // Encounter.EnemyDifficulty.2Player / .3Player, and 3.0's GroupEnemyOffsets has EnemyOffset_2Player / _3Player for
     // them, but 1.9.1's AIDirector_Fortnite (all these settings) only had the 4Player modifier and the later builds' didn't
     // ship. Without these the first two boosts left the enemies' level as it was. Only where the rows exist.
-    const TPair<const wchar_t*, const wchar_t*> BoostModifiers[] = { { L"Encounter.EnemyDifficulty.3Player", L"EnemyOffset_3Player" }, { L"Encounter.EnemyDifficulty.2Player", L"EnemyOffset_2Player" } };
+    // 12.61's has all three, and the Twine Storm King's.
+    const TPair<const wchar_t*, const wchar_t*> BoostModifiers[] = { { L"Encounter.EnemyDifficulty.3Player", L"EnemyOffset_3Player" }, { L"Encounter.EnemyDifficulty.2Player", L"EnemyOffset_2Player" },
+        { L"Encounter.EnemyDifficulty.DUDEBRO.Twine", L"EnemyOffset_4Player_DudeBro" } };
     for (const auto& [TagName, RowName] : BoostModifiers)
     {
-        if (!CurveTableHasRow(GroupEnemyOffsets, RowName))
+        if (!CurveTableHasRow(GroupEnemyOffsets, RowName) || (!bApply1261 && FCString::Strcmp(RowName, L"EnemyOffset_4Player_DudeBro") == 0))
         {
             continue;
         }
@@ -733,6 +1007,12 @@ void AFortAIDirector::ApplyAIDirectorFortniteDefaults()
         MiniBoss.UpgradeProbabilities = LoadDefault<UClass>(L"/Game/AIDirector/MiniBoss/SpawnUpgradeProbabilities/SUP_MiniBoss_1P.SUP_MiniBoss_1P_C");
         MiniBoss.SpawnGroupCapsCategories = LoadDefault<UClass>(L"/Game/AIDirector/MiniBoss/SpawnGroupCaps/SGC_MiniBoss_1P.SGC_MiniBoss_1P_C");
         MiniBoss.EncounterTagRequirementsQuery = MakeMatchAllTagsQuery(L"Encounter.Enable.MiniBoss", L"");
+    }
+
+    if (bApply1261)
+    {
+        ApplySpawnGroupUpgradeDefaults1261();
+        ApplyLootDropDefaults1261();
     }
 
     float* const DesireMappings = &GetMember_DiscreteEncounterUtilityDesireMappings();

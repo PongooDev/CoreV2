@@ -67,6 +67,7 @@ namespace
 }
 
 #include "FortLootTablesCertData.inl"
+#include "FortLootTables1261Data.inl"
 #include "Logging/LogMacros.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortLoot, Log, All);
@@ -185,6 +186,15 @@ static UDataTable* CreateTierTable(const wchar_t* ObjectPath)
     {
         AddTierRow(Table, Source);
     }
+    // 13.00 on: the enemies ask for these (AFortAIDirector::ApplyLootDropDefaults1261), and so do the dungeons, Hit the
+    // Road and Frostnite. Ventures' tables take them too.
+    if (UGameDataSTW::HasTagRestrictedLootTables())
+    {
+        for (const FCertLootTierRow& Source : LaterThanCertLootTierRows)
+        {
+            AddTierRow(Table, Source);
+        }
+    }
     return Table;
 }
 
@@ -214,6 +224,13 @@ static UDataTable* CreatePackageTable(const wchar_t* ObjectPath)
     for (const FCertLootPackageRow& Source : CertLootPackageRows)
     {
         AddPackageRow(Table, Source);
+    }
+    if (UGameDataSTW::HasTagRestrictedLootTables())
+    {
+        for (const FCertLootPackageRow& Source : LaterThanCertLootPackageRows)
+        {
+            AddPackageRow(Table, Source);
+        }
     }
     return Table;
 }
@@ -272,8 +289,8 @@ static bool IsMissing(TStructArray<FTagRestrictedTable>& Tables, const wchar_t* 
 }
 
 // Whether neither of Save the World's two tables loads. From 10.10 UGameDataSTW names them; 13.00's (CL-13649278) paks
-// ship neither, and its containers still ask for tier groups Cert has. Its enemies' EnemyDrop_ groups are newer: they
-// drop nothing until a server-assets pak brings the build's own tables, which then load here and are used instead.
+// ship neither, and its containers still ask for tier groups Cert has. Its enemies' EnemyDrop_ groups are newer: those
+// are 12.61's (FortLootTables1261Data.inl). A server-assets pak's own tables load here and are used instead.
 static bool AreDefaultTablesMissing(UFortGameData* GameData)
 {
     if (UFortGameData::HasLootTierDataTablesMember())

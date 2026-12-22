@@ -3,10 +3,12 @@
 #include "Containers/Array.h"
 #include "Containers/UnrealString.h"
 #include "Engine/CurveTable.h"
+#include "Engine/DataTable.h"
 #include "EnvironmentQuery/EnvQueryTypes.h"
 #include "GameFramework/Actor.h"
 #include "GameplayTagContainer.h"
 #include "Math/Color.h"
+#include "Missions/FortMissionInfo.h"
 #include "Missions/FortObjectiveBase.h"
 #include "StructArray.h"
 #include "Templates/SubclassOf.h"
@@ -202,6 +204,25 @@ public:
     DefineUProperty(bool, bApplyPawnNumberCaps)
 };
 
+struct FFortAIEncounterRequirements
+{
+    DefineUnrealStruct(FFortAIEncounterRequirements, FortniteGame)
+
+public:
+    // Max_None: any.
+    DefineUProperty(EFortMissionType, AssociatedMissionType)
+    DefineUProperty(FGameplayTagQuery, TagQuery)
+};
+
+struct FFortAILootDropModifiers
+{
+    DefineUnrealStruct(FFortAILootDropModifiers, FortniteGame)
+
+public:
+    DefineUStructProperty(FFortAIEncounterRequirements, Requirements)
+    DefineUStructArrayProperty(FDataTableRowHandle, LootDropModifierRows)
+};
+
 class AFortAIDirector : public AActor
 {
     DefineUnrealClass(AFortAIDirector, FortniteGame)
@@ -234,6 +255,9 @@ protected:
     DefineUProperty(FGameplayTagContainer, AmbientThreatRequiredPlacementActorTags)
     // 4.0: no loot drops from a pawn whose death's damage tags match it (AIDirector_Fortnite's: Gameplay.Effect.InstantDeath).
     DefineUProperty(FGameplayTagQuery, LootDropDenialQuery)
+    // 4.0: the rows an encounter's enemies roll their drops from, and the chances' multipliers by kind of encounter.
+    DefineUStructArrayProperty(FDataTableRowHandle, BaseLootDropData)
+    DefineUStructArrayProperty(FFortAILootDropModifiers, LootDropModifiers)
 
 public:
     DefineUProperty(float, EncounterPawnSpawnInterval)
@@ -264,4 +288,7 @@ public:
 
 private:
     FUtilityData& UtilityContributionDataAt(int32_t Index) const;
+    // 12.61's part of the above, for the builds after it.
+    void ApplySpawnGroupUpgradeDefaults1261();
+    void ApplyLootDropDefaults1261();
 };

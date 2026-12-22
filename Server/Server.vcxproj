@@ -377,6 +377,7 @@
     <ClInclude Include="..\FortniteGame\Plugins\OnlineGameplayFramework\Source\SidecarSys\Public\SidecarSys.h" />
     <ClInclude Include="..\FortniteGame\Plugins\Vivox\Source\VivoxVoiceChatToken\Public\VivoxVoiceChatToken.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Private\Items\FortLootTablesCertData.inl" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Private\Items\FortLootTables1261Data.inl" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\AthenaPlayerMatchReport.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\AsyncTaskQueue.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\PlaysetLevelStreamComponent.h" />

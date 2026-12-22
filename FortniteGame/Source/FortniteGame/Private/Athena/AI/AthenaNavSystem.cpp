@@ -2007,7 +2007,7 @@ static ANavigationData* PlayerBotNavData(UNavigationSystem* NavSys)
 //
 // Core asks for the tiles a few at a time, the ones around each bot first, then the rest from the island's centre outwards.
 // All at once doesn't work: MarkDirtyTiles (13.00 0x4EAAB20) goes through every waiting tile each time a tile is marked, and
-// sorts them by their distance to the players (see SortWaitingIslandTiles), not to the bots. Nor do navigation invokers: their
+// leaves them in no order that knows the bots (see SortWaitingIslandTiles). Nor do navigation invokers: their
 // tiles go again behind a bot that walks on, and UpdateActiveTiles compares each with every other.
 namespace
 {
@@ -2073,12 +2073,14 @@ static constexpr int32_t MaxWaitingIslandTiles = 4 * PlayerBotMaxTileGenerationJ
 // whole island before the bots' next tiles: with more than this waiting, Core takes them back into its order.
 static constexpr int32_t MaxPendingTiles = 8 * MaxWaitingIslandTiles;
 
-// The engine sorts the waiting tiles by their distance to the nearest player, or to the middle of the navigation bounds without
-// one, each time a tile is marked (FRecastNavMeshGenerator::SortPendingBuildTiles, 13.00 0x4EB83E0), and
+// The engine's own sort of the waiting tiles (FRecastNavMeshGenerator::SortPendingBuildTiles, 13.00 0x4EB83E0: by their distance
+// to the nearest player) is off here: it needs the generator's +0x28C bit 4 (tested at 13.00 0x4EB83E9, 13.20 0x4F88919, 13.30
+// 0x4FFEE79), which Athena's generator clears as it is made unless the navigation system's bPrioritizeNavigationAroundSpawners
+// (21.40's name; nothing found that sets it) is on. They stay as MarkDirtyTiles leaves them, and
 // ProcessTileTasksAsync takes the last one first (the same on 12.00, 12.61, 13.00 and 13.20). Core asks for more of the island in
 // every pass, so a bot's tiles far from there waited behind it for minutes: six of The Fortilla's henchmen never walked. So the
 // tiles Core asked for in their turn come after all others (the bots', the creatures', and those the engine marked: a wall built),
-// which keep the engine's order.
+// which keep the order the engine left them in.
 static void SortWaitingIslandTiles(FIslandTiles& Island, TArray<FPendingTileElement>& PendingDirtyTiles)
 {
     const auto IndexOf = [&Island](const FPendingTileElement& Tile)

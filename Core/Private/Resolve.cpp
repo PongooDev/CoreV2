@@ -26693,6 +26693,24 @@ int32_t Finder::StrippedAthenaPawnDiedIndex(ptrdiff_t MarkerComponentOffset, ptr
                 Calls.pop_back();
             }
         }
+        // 13.30 (CL-13884634, 0x1EBFAC0, 0x154 bytes) is 13.20's body (0x1E54820, 0x136 bytes) with one more step after the
+        // marker's removal, still on the authority: "mov rcx, [rsi + MarkerComponent] (0x3700); call 0x1F535E0 (the
+        // player's own marker, null without one); test rax, rax; lea rcx, [rsi + 3340h]; setnz dl; call 0x922050", a
+        // broadcast of whether the player still has a marker. Every use of the delegate seen in the build is a broadcast
+        // for the player's own map (0x1EAE630, 0x1EAEA20, 0x1EAECC0, 0x1EAEDF0), so Core's handler leaves it out. Read
+        // without it.
+        ptrdiff_t MarkerBroadcastSize = 0;
+        for (size_t Marker = 1; Marker + 1 < Calls.size() && !MarkerBroadcastSize; ++Marker)
+        {
+            const uintptr_t Site = Calls[Marker].first;
+            const uintptr_t Load = FindInstruction(Site - 7, Site + 19, { 0x48, 0x8B, -1, -1, -1, -1, -1, 0xE8, -1, -1, -1, -1, 0x48, 0x85, 0xC0, 0x48, 0x8D, -1, -1, -1, -1, -1, 0x0F, 0x95, 0xC2, 0xE8 });
+            if (Load == Site - 7 && (Byte(Load + 2) & 0xF8) == 0x88 && (Byte(Load + 2) & 0x07) != 0x04 && *reinterpret_cast<const int32_t*>(Load + 3) == static_cast<int32_t>(MarkerComponentOffset)
+                && Calls[Marker + 1].first == Site + 18)
+            {
+                MarkerBroadcastSize = 7 + 18 + 5;
+                Calls.erase(Calls.begin() + Marker, Calls.begin() + Marker + 2);
+            }
+        }
         if (!Calls.empty() && Calls[0].second == Zone)
         {
             const uintptr_t WorldCall = FindInstruction(Athena, Calls[0].first, { 0xFF, 0x90 });
@@ -26750,7 +26768,7 @@ int32_t Finder::StrippedAthenaPawnDiedIndex(ptrdiff_t MarkerComponentOffset, ptr
         }
         // 9.20 (CL-6822798, slot 0x3C5, 0x113FD00, 0x12D bytes) drops 9.00's pawn timer and 9.10's stand-in tail again:
         // the 8.40 body, longer only by its prologue and the four stack arguments it passes on to Zone's handler.
-        if (PawnTimerHandleOffset < 0 && AthenaEnd - Athena > 0x140)
+        if (PawnTimerHandleOffset < 0 && AthenaEnd - Athena - MarkerBroadcastSize > 0x140)
         {
             Calls.clear();
         }

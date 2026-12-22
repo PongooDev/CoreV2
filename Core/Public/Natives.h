@@ -886,7 +886,9 @@ namespace Natives
     // UAbilitySystemComponent::UpdateTagMap's parts (inline in the engine), from Finder::ResolveAshtonTeamTagLive (8.50
     // 0x8E5330, +0x1080, slot 0xFC): bool UpdateTagCount(FGameplayTagCountContainer*, const FGameplayTag&, int32 CountDelta),
     // true when the tag came or went; then the component's virtual OnTagUpdated(const FGameplayTag&, bool TagExists).
-    inline bool (*FGameplayTagCountContainer_UpdateTagCount)(void* This, const void* Tag, int32_t CountDelta) = nullptr;
+    // 12.61 (0x744960) has UpdateTagCount inlined, so this is UpdateTagCount_Internal: it reads bDeferParentTagsOnRemove from r9 (its
+    // callers pass false). 13.00 (0x9C9910) has no such parameter and clears r9 first, so passing it does nothing there.
+    inline bool (*FGameplayTagCountContainer_UpdateTagCount)(void* This, const void* Tag, int32_t CountDelta, bool bDeferParentTagsOnRemove) = nullptr;
     inline ptrdiff_t UAbilitySystemComponent_GameplayTagCountContainer = -1;
     inline int32_t UAbilitySystemComponent_OnTagUpdatedIndex = -1;
     // AFortAthenaMutator's FortGameModeAthena_CheckWinConditionOnPlayerRemoval (21.40's name; 8.50/8.51 slot 0xD2,

@@ -28,7 +28,7 @@ void UAbilitySystemComponent::AddLooseGameplayTag(const FGameplayTag& GameplayTa
         return;
     }
     void* const TagCountContainer = reinterpret_cast<uint8_t*>(this) + Natives::UAbilitySystemComponent_GameplayTagCountContainer;
-    if (Natives::FGameplayTagCountContainer_UpdateTagCount(TagCountContainer, &GameplayTag, Count))
+    if (Natives::FGameplayTagCountContainer_UpdateTagCount(TagCountContainer, &GameplayTag, Count, false))
     {
         CallVirtual<void>(this, Natives::UAbilitySystemComponent_OnTagUpdatedIndex, &GameplayTag, Count > 0);
     }

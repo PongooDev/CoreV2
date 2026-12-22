@@ -3855,6 +3855,13 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         }
         FallbackBoxes().FindOrAdd(Volume) = Box;
         UnplacedVolumes().Remove(Volume);
+        if (UsesMapPoiData() && AFortPoiManager::HasPoiGrid())
+        {
+            // InitializePoiManager (13.00 0x1E42830) sorts by the actor bounds (ShouldTickUpdate, 0x1E55360), which reach
+            // from the volume to PoiCollisionComp's point at the world origin until they are put right. So every small
+            // volume (Catty Corner's vault, 2136 wide) went on the grid, whose cells test at Z 0: nothing visited it.
+            Volume->RestoreActorBounds();
+        }
         AddPlacedPlace(Volume, Box, Data);
         for (int32_t Index = 0; Resolved.bPivot && Index < Volume->LocationTags.Num(); ++Index)
         {
@@ -3969,6 +3976,11 @@ void AFortPoiManager::HandleMatchHasStarted()
     // calendar's levels have streamed in, and those in such levels themselves (RestorePoiVolumes: 13.00's barges).
     // InitializePoiManager (21.40 0x1491926E0) lists every volume whose EventsEnabledDuring holds, shaped or not, so these
     // are in AllPoiVolumes, and the loop below gives them to the tick.
+    TArray<const AFortPoiVolume*> ShapelessOnGrid;
+    for (const AFortPoiVolume* Volume : UnplacedVolumes())
+    {
+        ShapelessOnGrid.Add(Volume);
+    }
     if (UsesMapPoiData() && (UnplacedVolumes().Num() > 0 || (AFortPoiVolume::HasEventsEnabledDuring() && FallbackBoxes().Num() > 0)))
     {
         UE_LOG(LogFort, Log, TEXT("POI: the match starts; trying again the %d volumes not placed when the world was initialized, and any that streamed in since"), UnplacedVolumes().Num());
@@ -3986,7 +3998,8 @@ void AFortPoiManager::HandleMatchHasStarted()
     TArray<AFortPoiVolume*>& SmallVolumes = SmallTickUpdatedPoi;
     // Season 11 only (UsesMapPoiData): 5.0 to 10.40's managers have LargePoiVolumes too, and keep Core's sort below.
     const bool bGrid = UsesMapPoiData() && HasPoiGrid();
-    const TArray<AFortPoiVolume*> LargeVolumes = bGrid ? LargePoiVolumes : TArray<AFortPoiVolume*>();
+    TArray<AFortPoiVolume*> LargeVolumes = bGrid ? LargePoiVolumes : TArray<AFortPoiVolume*>();
+    int32_t Moved = 0;
     for (AFortPoiVolume* Volume : Volumes)
     {
         const FBox Box = Volume ? Volume->GetFallbackBox() : FBox();
@@ -3997,8 +4010,21 @@ void AFortPoiManager::HandleMatchHasStarted()
         if (bGrid)
         {
             // 11.00 visits a large volume only through its grid cells, which BuildPOIGrid made from InitializePoiManager's
-            // own sort (by actor bounds, which Core's unregistered shapes may not give). A volume it didn't put on the
-            // grid has to stay in the tick's list, whatever its size, or nothing visits it.
+            // own sort. A volume it didn't put on the grid has to stay in the tick's list, whatever its size, or nothing
+            // visits it. A small one placed only now (13.00's SlurpVat) was sorted by its stand-in's bounds: it goes to
+            // the tick's list, as ShouldTickUpdate says of its box. Only one no cell holds may go: in both, the tick's 3D
+            // test takes back the tags the cell gave. It had no shape when the cells were made, or its box misses their
+            // height (BuildPOIGrid tests 50 either side of Z 0, 13.00 0x1E32300). A later rebuild reads LargePoiVolumes.
+            const float LargeGameVolume = Volume->LargeGameVolume;
+            const bool bSmall = LargeGameVolume * LargeGameVolume > (Box.Max - Box.Min).SizeSquared();
+            const bool bInNoCell = ShapelessOnGrid.Contains(Volume) || Box.Min.Z > 50.0f || Box.Max.Z < -50.0f;
+            if (bSmall && bInNoCell && LargeVolumes.Contains(Volume))
+            {
+                TArray<AFortPoiVolume*>& GridVolumes = Reflection::AccessMember<TArray<AFortPoiVolume*>>(this, Member_LargePoiVolumes);
+                GridVolumes.RemoveSingle(Volume);
+                LargeVolumes.RemoveSingle(Volume);
+                ++Moved;
+            }
             if (!LargeVolumes.Contains(Volume))
             {
                 SmallVolumes.AddUnique(Volume);
@@ -4020,7 +4046,7 @@ void AFortPoiManager::HandleMatchHasStarted()
         }
     }
     UE_LOG(LogFort, Log, TEXT("POI: the match's POI manager has %d volumes, %d tested for Visit each tick%s (%d players a frame)"), Volumes.Num(), SmallVolumes.Num(),
-        *(bGrid ? FString::Printf(L", %d on its grid", LargeVolumes.Num()) : FString()), static_cast<int32_t>(MaxNumTestsPerFrame));
+        *(bGrid ? FString::Printf(L", %d on its grid, %d moved off it", LargeVolumes.Num(), Moved) : FString()), static_cast<int32_t>(MaxNumTestsPerFrame));
 #endif
 }
 

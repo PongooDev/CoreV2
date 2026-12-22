@@ -346,17 +346,24 @@ void AFortAthenaVehicle::AbsorbDamageIntoDamagablePart(const FHitResult& Hit)
     {
         return;
     }
-    // Replicated with the shooter's hit (FHitResult::NetSerialize, 13.00 0x464A630); 0xFF when the hit has none.
+    // ElementIndex is replicated with the shooter's hit (FHitResult::NetSerialize, 13.00 0x464A630); 0xFF when the hit has
+    // none. It numbers a shape of the hit's own Component, so a hit on another one (the ground or the building the vehicle
+    // flew into) and the empty hit HandleDamaged starts from (all 0, no Component) name none of the vehicle's parts.
     static UScriptStruct* const HitStruct = FindObject<UScriptStruct>(nullptr, L"/Script/Engine.HitResult");
     static const UProperty* const ElementIndexProperty = HitStruct ? HitStruct->FindPropertyByName(FName(L"ElementIndex", FNAME_Find)) : nullptr;
-    if (!ElementIndexProperty || ElementIndexProperty->ElementSize != sizeof(uint8_t))
+    static const UProperty* const ComponentProperty = HitStruct ? HitStruct->FindPropertyByName(FName(L"Component", FNAME_Find)) : nullptr;
+    if (!ElementIndexProperty || ElementIndexProperty->ElementSize != sizeof(uint8_t) || !ComponentProperty || ComponentProperty->ElementSize != sizeof(FWeakObjectPtr))
     {
         return;
     }
+    FWeakObjectPtr HitComponent;
+    FMemory::Memcpy(&HitComponent, reinterpret_cast<const uint8_t*>(&Hit) + ComponentProperty->GetOffset_ForInternal(), sizeof(HitComponent));
     const int32_t ElementIndex = *(reinterpret_cast<const uint8_t*>(&Hit) + ElementIndexProperty->GetOffset_ForInternal());
 
     int32_t HitPart = INDEX_NONE;
-    for (int32_t Index = 0; Index < DamageableParts.Num() && HitPart == INDEX_NONE; ++Index)
+    const UObject* const Component = HitComponent.Get();
+    const bool bStruck = Component && Component == GetBulletCollisionComponent();
+    for (int32_t Index = 0; bStruck && Index < DamageableParts.Num() && HitPart == INDEX_NONE; ++Index)
     {
         HitPart = DamageableParts[Index].ShapeIndex == ElementIndex ? Index : HitPart;
     }
@@ -366,7 +373,7 @@ void AFortAthenaVehicle::AbsorbDamageIntoDamagablePart(const FHitResult& Hit)
         if (Logged < 20)
         {
             ++Logged;
-            UE_LOG(LogFortVehicle, Log, TEXT("Vehicle parts: %s was hit on shape %d, not a part (parts are shapes %d to %d)"), *GetName(), ElementIndex,
+            UE_LOG(LogFortVehicle, Log, TEXT("Vehicle parts: %s was hit on shape %d of %s, not a part (parts are shapes %d to %d)"), *GetName(), ElementIndex, Component ? *Component->GetName() : TEXT("nothing"),
                 DamageableParts[0].ShapeIndex, DamageableParts[DamageableParts.Num() - 1].ShapeIndex);
         }
         return;

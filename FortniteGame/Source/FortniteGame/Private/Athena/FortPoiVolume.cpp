@@ -124,6 +124,11 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 //   (FindKindInPlace: Athena.Quests.Vault.CattyCorner is the actors and plot named *vault* in Catty Corner's box).
 // - What the first run (when the world is initialized) can't place is tried again when the match starts: the levels the
 //   calendar picks (13.00's water levels) have streamed in by then, with the signs the BusStop and NoFishing sets stand by.
+// - From 13.00 (Season 13) every volume but Biome.Coastal has a place. A landmark's or quest's row, and 13.00's challenge map
+//   entries, are the volume actor's own location, so the brush stands round it by its own origin, in its own outline
+//   (FootprintBoxes) and turned where the data shows it is (TurnOf). Volumes in a plot's own level stand on that plot
+//   (FindInOwnLevel). Biome.Coastal, a ring round the island scaled differently on each axis, has only its size saved, which
+//   doesn't give its scale back; no Season 13 quest uses it.
 // The size is the volume's brush (its UModel bounds, at scale 1: the scale is lost with the component), or what it
 // covers when that is larger. From 10.0 the volume has its own size saved (CurrentFortPoiVolumeSize), which gives the
 // scale back, and with it the spot where it holds its own plots and no other (FitToPlots).
@@ -143,6 +148,10 @@ namespace
         FVector Origin;
         bool bTagged = false;
         bool bFoundation = false;
+        // The way the foundation or actor faces.
+        float Yaw = 0.0f;
+        // The level an actor is in (its package).
+        FName Level;
     };
 
     // How a volume's place was found.
@@ -163,6 +172,12 @@ namespace
         // A quest volume for a thing in a placed volume (FindKindInPlace): Places are that thing's actors and plots, and
         // the volume covers them with its own size around each.
         bool bInPlace = false;
+        // Places holds one box, the volume's own.
+        bool bExact = false;
+        // Places holds the one point the volume's own actor stands on (its Origin): the brush lies round it as it was drawn,
+        // turned by Yaw, not centred on it.
+        bool bPivot = false;
+        float Yaw = 0.0f;
         // Which kind of source gave it, for the summary line.
         const wchar_t* Kind = L"";
     };
@@ -304,6 +319,15 @@ static FSubject SubjectOf(const AFortPoiVolume* Volume, bool bMapPoiData)
     return {};
 }
 
+// An offset turned by a yaw, in degrees.
+static FVector TurnedBy(const FVector& Offset, float Yaw)
+{
+    const float Radians = Yaw * 3.14159265f / 180.0f;
+    const float Cos = std::cos(Radians);
+    const float Sin = std::sin(Radians);
+    return FVector(Offset.X * Cos - Offset.Y * Sin, Offset.X * Sin + Offset.Y * Cos, Offset.Z);
+}
+
 static FBox ActorBox(AActor* Actor)
 {
     FVector Origin;
@@ -417,6 +441,8 @@ namespace
     {
         FPlace Place;
         TArray<FString> Words;
+        // The level instance it streams.
+        FName Level;
     };
 
     // Season 11 on: an actor class of the running world, its name's words, and where its actors stand.
@@ -425,6 +451,8 @@ namespace
         FString Name;
         TArray<FString> Words;
         TArray<FVector> Locations;
+        TArray<float> Yaws;
+        TArray<FName> Levels;
     };
 
     // Season 11 on: a place the quest indicator data marks for a tag (UFortQuestIndicatorData): a ChallengeMapPoiData entry
@@ -436,6 +464,8 @@ namespace
         FString Text;
         TArray<FString> Events;
         bool bMapEntry = false;
+        // The point is where the volume's actor stands, not a marker near its middle (GatherQuestIndicatorData).
+        bool bPivot = false;
     };
 
     // A numbered set of volumes (one tag family): its numbers and the widest of its volumes' own half sizes.
@@ -443,6 +473,8 @@ namespace
     {
         TArray<int32_t> Numbers;
         float Margin = 0.0f;
+        // The places (PlaceKeyOf) that hold members told apart by height (FindEndOfPlace), which aren't in Numbers.
+        TArray<FString> EndPlaces;
     };
 
     // What the world holds that can name a volume's place.
@@ -478,6 +510,10 @@ namespace
         // The boxes of the volumes already placed (Epic's brush or Core's), by the place their Athena.Location tags name
         // (PlaceKeyOf: Athena.Location.UnnamedPOI.BigBridge.Blue -> bigbridgeblue), for FindKindInPlace.
         TMap<FString, TArray<FBox>> PlacedPlaces;
+        // Where the actors of those volumes stand, for the ones whose own location is known (FResolved::bPivot).
+        TMap<FString, FVector> PlacedPivots;
+        // Season 11 on: the volumes by their first tag, in order of name (13.00's two SlurpVat volumes).
+        TMap<FName, TArray<const AFortPoiVolume*>> SameTag;
     };
 }
 
@@ -491,13 +527,14 @@ static bool UsesMapPoiData()
 static constexpr float HALF_WORLD_MAX = 1048576.0f;
 
 // A POI of Season 11's map: the volumes UFortControllerComponent_MapDiscoverability's init (0x...96B2D90, IDA
-// 13337) lists, those with a location tag under Athena.Location.POI or Athena.Location.UnnamedPOI.
+// 13337) lists, those with a location tag under Athena.Location.POI or Athena.Location.UnnamedPOI (Season 13 spells half
+// of its new ones UnNamedPOI, the same FName to the game's own test).
 static bool IsMapPoi(const AFortPoiVolume* Volume)
 {
     return Volume->LocationTags.GameplayTags.ContainsByPredicate([](const FGameplayTag& Tag)
     {
         const FString Name = Tag.TagName.ToString();
-        return Name.StartsWith(L"Athena.Location.POI.", ESearchCase::CaseSensitive) || Name.StartsWith(L"Athena.Location.UnnamedPOI.", ESearchCase::CaseSensitive);
+        return Name.StartsWith(L"Athena.Location.POI.", ESearchCase::CaseSensitive) || Name.StartsWith(L"Athena.Location.UnnamedPOI.", ESearchCase::IgnoreCase);
     });
 }
 
@@ -534,6 +571,7 @@ static void GatherPlots(UWorld* World, FWorldData& Data)
         const FVector Location = Foundation->GetTransform().Translation;
         FPlace Plot{ Name, PlotBox(Foundation, Foundation->GetTransform()), Location };
         Plot.bFoundation = true;
+        Plot.Yaw = Foundation->GetTransform().Rotation.Rotator().Yaw;
         const FGameplayTagContainer* Tags = nullptr;
         const TArray<int32_t>* Entries = PlotTags.Find(Foundation->GetFName());
         for (int32_t Index = 0; Entries && Index < Entries->Num() && !Tags; ++Index)
@@ -550,7 +588,7 @@ static void GatherPlots(UWorld* World, FWorldData& Data)
         {
             Data.TaggedPlots.FindOrAdd(Tags->GameplayTags[Index].TagName).Add(Plot);
         }
-        Data.Plots.Add({ Plot, Words(Name) });
+        Data.Plots.Add({ Plot, Words(Name), LevelToStream });
     }
     // A tagged plot that streams no level now (9.00's The Block, whose level changes): its foundation's location.
     for (const int32_t Index : Untaken)
@@ -718,6 +756,8 @@ static void GatherActorClasses(UWorld* World, FWorldData& Data)
             Data.ActorClasses.Add({ Name, Words(Name) });
         }
         Data.ActorClasses[Index].Locations.Add(Root->RelativeLocation);
+        Data.ActorClasses[Index].Yaws.Add(Actor->GetTransform().Rotation.Rotator().Yaw);
+        Data.ActorClasses[Index].Levels.Add(Actor->GetOutermost()->GetFName());
     }
 }
 
@@ -1038,6 +1078,8 @@ static bool FindMaskRegionLandmark(const AFortPoiVolume* Volume, const FString& 
     return true;
 }
 
+static bool IsTerrainTile(const FWorldData& Data, const FPlace& Place);
+
 // A Season 11 landmark no plot is tagged for (11.00's eight UnnamedPOI volumes), found in the running world: where
 // it stands (X, Y and the ground or summit Z) and what that came from. The volumes' own shapes and places are cooked
 // out, so each source is the landmark itself.
@@ -1129,7 +1171,7 @@ static bool FindSeason11Landmark(const AFortPoiVolume* Volume, const FSubject& S
     if (Key.Equals(L"boatlaunch"))
     {
         TArray<const FPlace*> Docks;
-        for (const auto& [Plot, PlotWords] : Data.Plots)
+        for (const auto& [Plot, PlotWords, Level] : Data.Plots)
         {
             if (!Plot.bTagged && Plot.Name.Contains(L"BoatDock", ESearchCase::CaseSensitive))
             {
@@ -1139,6 +1181,65 @@ static bool FindSeason11Landmark(const AFortPoiVolume* Volume, const FSubject& S
         OutLocation = Docks.Num() > 0 ? Docks[0]->Origin : FVector();
         OutSource = Docks.Num() > 0 ? FString::Printf(L"the boat dock plot without location tags (%s, %d of them)", *Docks[0]->Name, Docks.Num()) : FString();
         return Docks.Num() > 0;
+    }
+    // 13.00's High Hoops: the court with the extra tall basketball hoop, the only one of its class.
+    if (Key.Equals(L"highhoop"))
+    {
+        for (const FActorClass& Class : Data.ActorClasses)
+        {
+            if (!Class.Name.Equals(L"B_BasketballHoopWithMinigame_TALL_C") || Class.Locations.Num() != 1)
+            {
+                continue;
+            }
+            const FVector& Hoop = Class.Locations[0];
+            const FPlace* Court = nullptr;
+            for (const auto& [Plot, PlotWords, Level] : Data.Plots)
+            {
+                const bool bHolds = Hoop.X > Plot.Box.Min.X && Hoop.X < Plot.Box.Max.X && Hoop.Y > Plot.Box.Min.Y && Hoop.Y < Plot.Box.Max.Y;
+                if (bHolds && !IsTerrainTile(Data, Plot) && (!Court || Plot.Box.GetExtent().X * Plot.Box.GetExtent().Y < Court->Box.GetExtent().X * Court->Box.GetExtent().Y))
+                {
+                    Court = &Plot;
+                }
+            }
+            OutLocation = Court ? Court->Origin : Hoop;
+            OutSource = FString::Printf(L"the court of the tall basketball hoop (%s)", Court ? *Court->Name : L"no plot");
+            return true;
+        }
+        return false;
+    }
+    // 13.00's Toilet Titan ("No. 2" on the map): the figure put together from bathroom fittings on the terrain, so of the
+    // toilets there the one with the most kinds of them round it (tanks, urinals, sinks, a bathtub and a stall; the other
+    // toilets are a lorry's load, all of one kind, and a single one).
+    if (Key.Equals(L"toilettitan"))
+    {
+        constexpr float FigureReach = 1500.0f;
+        int32_t MostKinds = 1;
+        TArray<const FTerrainActor*> Fittings;
+        for (const FTerrainActor& Toilet : Data.Terrain)
+        {
+            if (!Toilet.ClassName.Contains(L"Toilet", ESearchCase::CaseSensitive))
+            {
+                continue;
+            }
+            TArray<const FTerrainActor*> Near;
+            TSet<FString> Kinds;
+            for (const FTerrainActor& Other : Data.Terrain)
+            {
+                if (Other.ClassName.Contains(L"Bathroom", ESearchCase::CaseSensitive) && std::hypot(Other.Location.X - Toilet.Location.X, Other.Location.Y - Toilet.Location.Y) < FigureReach)
+                {
+                    Near.Add(&Other);
+                    Kinds.Add(Other.ClassName);
+                }
+            }
+            if (Kinds.Num() > MostKinds)
+            {
+                MostKinds = Kinds.Num();
+                Fittings = MoveTemp(Near);
+            }
+        }
+        OutLocation = MiddleOnLowest(Fittings);
+        OutSource = Fittings.Num() > 0 ? FString::Printf(L"the middle of %d bathroom fittings of %d kinds (tile %s)", Fittings.Num(), MostKinds, *Fittings[0]->Tile) : FString();
+        return Fittings.Num() > 0;
     }
     return false;
 }
@@ -1378,7 +1479,12 @@ static FString PlayerFacingNameOf(const AFortPoiVolume* Volume)
 // UFortQuestIndicatorData the game data holds: /Game/Quests/QuestIndicatorData on 12.61 and 13.00). Epic's quest markers
 // read them (UFortQuestIndicatorData::GetLocationsForQuest, 13.00 0x...CAEBC6E0); here they say where a shapeless volume
 // with that tag stands. Against 12.61's server-asset volumes, 97 of the 99 table rows whose tag has a volume lie inside
-// it (44 at its very middle) and all 19 ChallengeMapPoiData entries do; 13.00's give 91 of its 130 volumes a place.
+// it and all 19 ChallengeMapPoiData entries do; 13.00's give 91 of its 130 volumes a place.
+// Two kinds of point, by the same comparison: the rows of landmarks and quest volumes are the volume actor's own location
+// (some 70 checked, all but one exactly), so the brush lies round it by its own origin (up to 48 m from its middle: Canoe Rentals). The named
+// places' rows (Athena.Location.POI.*) and 12.x's map entries are markers near the volume's middle. From 13.00, where the
+// map entries have calendar events, those too are the actors' locations (the ten named places 13.00 didn't touch have
+// 12.61's exactly).
 static void GatherQuestIndicatorData(FWorldData& Data)
 {
     if (!UFortQuestIndicatorData::IsAvailable())
@@ -1400,7 +1506,8 @@ static void GatherQuestIndicatorData(FWorldData& Data)
                 continue;
             }
             const FText Text = Entry.Text;
-            Data.QuestLocations.Add({ Tag, Entry.WorldLocation, Text.HasTextData() ? UKismetTextLibrary::Conv_TextToString(Text) : FString(), Entry.CalendarEventsRequired, true });
+            Data.QuestLocations.Add({ Tag, Entry.WorldLocation, Text.HasTextData() ? UKismetTextLibrary::Conv_TextToString(Text) : FString(), Entry.CalendarEventsRequired, true,
+                FFortChallengeMapPoiData::HasCalendarEventsRequired() });
         }
         const int32_t MapEntries = Data.QuestLocations.Num() - Before;
         UDataTable* Table = UFortQuestIndicatorData::HasQuestTagToLocationDataTable() ? static_cast<UDataTable*>(Indicators->QuestTagToLocationDataTable) : nullptr;
@@ -1410,7 +1517,8 @@ static void GatherQuestIndicatorData(FWorldData& Data)
             {
                 if (Row.Value)
                 {
-                    Data.QuestLocations.Add({ Row.Key, reinterpret_cast<const FFortQuestTagToLocationDataRow*>(Row.Value)->WorldLocation });
+                    const bool bPivot = !Row.Key.ToString().StartsWith(L"Athena.Location.POI.", ESearchCase::IgnoreCase);
+                    Data.QuestLocations.Add({ Row.Key, reinterpret_cast<const FFortQuestTagToLocationDataRow*>(Row.Value)->WorldLocation, FString(), {}, false, bPivot });
                 }
             }
         }
@@ -1435,7 +1543,7 @@ static bool SameEvents(const TArray<FString>& A, const TArray<FString>& B)
 // 3. a challenge map entry for one of its tags, the first that shares an event with it;
 // 4. a challenge map entry named as the volume's map name (13.00's Flooded* volumes: UnNamedPOI.FloodedDirtyDocks is
 //    "Dirty Docks", whose entry is POI.DirtyDocks), one that shares an event with it first, then one that always holds.
-static bool FindQuestIndicatorLocation(const AFortPoiVolume* Volume, const FWorldData& Data, FVector& OutLocation, FString& OutSource)
+static bool FindQuestIndicatorLocation(const AFortPoiVolume* Volume, const FWorldData& Data, FVector& OutLocation, bool& bOutPivot, FString& OutSource)
 {
     if (Data.QuestLocations.Num() == 0)
     {
@@ -1488,6 +1596,7 @@ static bool FindQuestIndicatorLocation(const AFortPoiVolume* Volume, const FWorl
         return false;
     }
     OutLocation = Found->Location;
+    bOutPivot = Found->bPivot;
     FString EventList;
     for (const FString& Event : Found->Events)
     {
@@ -1578,6 +1687,7 @@ static bool ResolveByName(const AFortPoiVolume* Volume, const FSubject& Subject,
     const int32_t Rank = Family ? Family->Numbers.Find(Subject.Number) : -1;
     const float Margin = Family ? FMath::Max(Family->Margin, OwnMargin) : OwnMargin;
     const FString Key = Subject.Name.ToLower();
+    const bool bNoSwimming = Key.Equals(L"noswimming");
 
     const auto Pattern = [](const TArray<FString>& Words)
     {
@@ -1613,9 +1723,11 @@ static bool ResolveByName(const AFortPoiVolume* Volume, const FSubject& Subject,
         {
             if (bExact ? Class.Words.Contains(Words[0]) : NamesSubject(Class.Words, Words))
             {
-                for (const FVector& Location : Class.Locations)
+                for (int32_t Index = 0; Index < Class.Locations.Num(); ++Index)
                 {
-                    FPlace Place{ Class.Name, FBox(Location, Location), Location };
+                    FPlace Place{ Class.Name, FBox(Class.Locations[Index], Class.Locations[Index]), Class.Locations[Index] };
+                    Place.Yaw = Class.Yaws[Index];
+                    Place.Level = Class.Levels[Index];
                     Found.Add(Place);
                 }
             }
@@ -1695,6 +1807,26 @@ static bool ResolveByName(const AFortPoiVolume* Volume, const FSubject& Subject,
             Places = Innermost(Places);
         }
         TArray<TArray<FPlace>> Groups = GroupPlaces(Places, Source.bActors ? Margin : PlotMargin);
+        // The signs members told apart by height have (FindEndOfPlace) are taken.
+        for (int32_t End = 0; Family && End < Family->EndPlaces.Num(); ++End)
+        {
+            const TArray<FBox>* Boxes = Data.PlacedPlaces.Find(Family->EndPlaces[End]);
+            Groups.RemoveAll([Boxes](const TArray<FPlace>& Group)
+            {
+                const FVector Middle = CentreOf(Group);
+                return Boxes && Boxes->ContainsByPredicate([&Middle](const FBox& Box) { return Middle.X > Box.Min.X && Middle.X < Box.Max.X && Middle.Y > Box.Min.Y && Middle.Y < Box.Max.Y; });
+            });
+        }
+        if (bNoSwimming && Source.bActors && Groups.Num() > SetSize)
+        {
+            // Eleven signs for Epic's nine volumes (12.61 to 13.20). The two without one stand in Season 12's hideouts, on The
+            // Yacht and in the teddy bears' base under Weeping Woods, where nobody swims.
+            Groups.RemoveAll([](const TArray<FPlace>& Group)
+            {
+                const TArray<FString> LevelWords = Words(Group[0].Level.ToString());
+                return LevelWords.Contains(FString(L"yacht")) || (LevelWords.Contains(FString(L"teddy")) && LevelWords.Contains(FString(L"base")));
+            });
+        }
         if (Family && Groups.Num() != SetSize && Source.bActors)
         {
             // Of several classes, one may have one actor at each (Agency_Hatch_Base_C beside the hatch doors).
@@ -1730,7 +1862,27 @@ static bool ResolveByName(const AFortPoiVolume* Volume, const FSubject& Subject,
             });
             Source.Name += FString::Printf(L", no. %d of %d by position", Rank + 1, SetSize);
         }
-        const TArray<FPlace>& Chosen = Groups[Family ? Rank : 0];
+        int32_t Picked = Family ? Rank : 0;
+        if (Family && !Source.bActors)
+        {
+            // Plots numbered as the set is (13.20's SandRocks.01 to .03: Apollo_1x1_SandCastle_Island_01 to _03).
+            TArray<int32_t> Numbered;
+            for (int32_t Index = 0; Index < Groups.Num(); ++Index)
+            {
+                const TArray<FString> LevelWords = Words(Groups[Index][0].Name);
+                const bool bNumber = LevelWords.ContainsByPredicate([&Subject](const FString& Word) { return Word.Len() > 1 && IsNumber(Word) && FCString::Atoi(*Word) == Subject.Number; });
+                if (bNumber)
+                {
+                    Numbered.Add(Index);
+                }
+            }
+            if (Numbered.Num() == 1)
+            {
+                Picked = Numbered[0];
+                Source.Name += FString::Printf(L" (its level's own number %d)", Subject.Number);
+            }
+        }
+        const TArray<FPlace>& Chosen = Groups[Picked];
         Resolved.Source = Source.Name;
         if (!Source.bActors)
         {
@@ -1750,12 +1902,118 @@ static bool ResolveByName(const AFortPoiVolume* Volume, const FSubject& Subject,
         }
         Sort(Xs.GetData(), Xs.Num(), [](float A, float B) { return A < B; });
         Sort(Ys.GetData(), Ys.Num(), [](float A, float B) { return A < B; });
-        const FVector Middle(Xs[Xs.Num() / 2], Ys[Ys.Num() / 2], Lowest);
+        FVector Middle(Xs[Xs.Num() / 2], Ys[Ys.Num() / 2], Lowest);
+        if (bNoSwimming)
+        {
+            // Over the water the sign warns of, on its right (-Y) for seven of the nine: 12.61's own volumes lie 170 to 2,580 that
+            // way. Half the volume's own half size keeps the sign inside.
+            Middle = Middle + TurnedBy(FVector(0.0f, -OwnMargin * 0.5f, 0.0f), Chosen[0].Yaw);
+        }
         Resolved.Places.Add({ Chosen[0].Name, FBox(Middle, Middle), Middle });
         Resolved.Source = FString::Printf(L"%s (%d of %s) at %s", *Source.Name, Chosen.Num(), *Chosen[0].Name, *Describe(Middle));
         Resolved.bFromLandmark = true;
         Resolved.Kind = L"actor classes";
         return true;
+    }
+
+    if (!Family && bRegion && !bBiome)
+    {
+        // Plots in its region that name it between them (13.00's RestaurantGas: Apollo_5x5_Restaurant_a and
+        // Apollo_3x3_GasStation_c side by side).
+        TArray<FPlace> Between;
+        int32_t Named = 0;
+        for (const FString& Word : SubjectWords)
+        {
+            const int32_t Before = Between.Num();
+            for (const FPlace& Place : Word.Len() >= 3 ? Plots({ Word }, true) : TArray<FPlace>())
+            {
+                if (Data.Mask.IsInRegion(Place.Origin, BitId))
+                {
+                    Between.Add(Place);
+                }
+            }
+            Named += Between.Num() > Before ? 1 : 0;
+        }
+        if (bSeveral && Named == SubjectWords.Num() && Between.Num() == Named && CountPlaceGroups(Between, PlotMargin) == 1)
+        {
+            const FVector Side = CentreOf(Between);
+            const FVector Stand(Side.X, Side.Y, Between[0].Origin.Z);
+            Resolved.Places.Add({ Between[0].Name + L" + " + Between[Between.Num() - 1].Name, FBox(Stand, Stand), Stand });
+            Resolved.Source = FString::Printf(L"the middle of the %d plots in its discovery region %d that name it at %s", Between.Num(), BitId, *Describe(Stand));
+            Resolved.bFromLandmark = true;
+            Resolved.Kind = L"level names";
+            return true;
+        }
+        // The one place built in its region: the only plot there of a level named *POI* (13.00's Sharky Shell on
+        // Apollo_POI_SJI_001_c, Brutus' Basin on Apollo_POI_MountainHead_002, the Drop Shop on Apollo_POI_Bridge_006_c). Its
+        // volume's actor stands about where the plot does, as the other landmarks' do.
+        const FPlace* Only = nullptr;
+        int32_t PoiPlots = 0;
+        for (const FPlot& Plot : Data.Plots)
+        {
+            if (Plot.Words.Contains(FString(L"poi")) && !IsTerrainTile(Data, Plot.Place) && Data.Mask.IsInRegion(Plot.Place.Origin, BitId))
+            {
+                Only = &Plot.Place;
+                ++PoiPlots;
+            }
+        }
+        if (PoiPlots == 1)
+        {
+            Resolved.Places.Add({ Only->Name, FBox(Only->Origin, Only->Origin), Only->Origin });
+            Resolved.Source = FString::Printf(L"the only POI plot in its discovery region %d at %s", BitId, *Describe(Only->Origin));
+            Resolved.bFromLandmark = true;
+            Resolved.bPivot = true;
+            Resolved.Kind = L"level names";
+            return true;
+        }
+    }
+    if (bBiome && Key.Equals(L"starterisland"))
+    {
+        // Where the warmup's player starts are (12.61's own is 1,700 from their middle, 42,000 across).
+        FBox Starts;
+        for (const FActorClass& Class : Data.ActorClasses)
+        {
+            for (int32_t Index = 0; Class.Name.Equals(L"FortPlayerStartWarmup") && Index < Class.Locations.Num(); ++Index)
+            {
+                Starts += Class.Locations[Index];
+            }
+        }
+        if (Starts.IsValid)
+        {
+            const FVector Stand(Starts.GetCenter().X, Starts.GetCenter().Y, Starts.Min.Z);
+            Resolved.Places.Add({ L"FortPlayerStartWarmup", FBox(Stand, Stand), Stand });
+            Resolved.Source = FString::Printf(L"the middle of the warmup's player starts at %s", *Describe(Stand));
+            Resolved.bFromLandmark = true;
+            Resolved.Kind = L"actor classes";
+            return true;
+        }
+    }
+    if (bBiome && Key.Len() >= 8 && Key.EndsWith(L"land", ESearchCase::CaseSensitive))
+    {
+        // Farmland, round the farm: the largest placed location whose name ends in its first word (Frenzy Farm, not 13.00's
+        // Fish Farm barge; 12.61's own volume's actor stands 5,600 from Frenzy Farm's).
+        const FString First = Key.Left(Key.Len() - 4);
+        FBox Around;
+        FString AroundName;
+        for (const TPair<FString, TArray<FBox>>& Place : Data.PlacedPlaces)
+        {
+            const FVector Extent = Place.Value[0].GetExtent();
+            if (Place.Key.EndsWith(*First, ESearchCase::IgnoreCase) && Extent.X * Extent.Y > Around.GetExtent().X * Around.GetExtent().Y)
+            {
+                Around = Place.Value[0];
+                AroundName = Place.Key;
+            }
+        }
+        if (Around.IsValid)
+        {
+            const FVector Stand = Around.GetCenter();
+            Resolved.Places.Add({ AroundName, FBox(Stand, Stand), Stand });
+            Resolved.Source = FString::Printf(L"round %s at %s", *AroundName, *Describe(Stand));
+            Resolved.bFromLandmark = true;
+            Resolved.bPivot = true;
+            Resolved.Kind = L"things in a placed volume";
+            return true;
+        }
     }
 
     // A map POI nothing names: the middle of its region, the area the map reveals for it, which holds the volume.
@@ -1847,6 +2105,32 @@ static bool FindKindInPlace(const AFortPoiVolume* Volume, const FWorldData& Data
             {
                 continue;
             }
+            // Under a bridge (Athena.Quests.Location.Under.BigBridgeBlue): the bridge volume's own outline, shrunk to the size
+            // this one was saved with, from the foot of that volume to a wall and a half below the deck, where that
+            // volume's actor stands. 12.61's own three lie so: within 8 m of the bridge volume's middle, tops 450 to 1,500 below.
+            if (ThingWords.Num() == 1 && ThingWords[0] == L"under" && Volume->CurrentFortPoiVolumeSize > 0.0f)
+            {
+                const FBox& Bridge = (*Boxes)[0];
+                const FVector Middle = Bridge.GetCenter();
+                const FVector* Deck = Data.PlacedPivots.Find(Key);
+                constexpr float BelowDeck = 576.0f;
+                const float Top = (Deck ? Deck->Z : Middle.Z) - BelowDeck;
+                const float Height = Top - Bridge.Min.Z;
+                const FVector Size = Bridge.Max - Bridge.Min;
+                const float Flat = Volume->CurrentFortPoiVolumeSize - Height * Height;
+                if (Height <= 0.0f || Flat <= 0.0f || Size.X <= 0.0f || Size.Y <= 0.0f)
+                {
+                    continue;
+                }
+                const float Shrink = FMath::Min(1.0f, FMath::Sqrt(Flat / (Size.X * Size.X + Size.Y * Size.Y)));
+                const FVector Half(Size.X * Shrink * 0.5f, Size.Y * Shrink * 0.5f, 0.0f);
+                const FBox Under(FVector(Middle.X - Half.X, Middle.Y - Half.Y, Bridge.Min.Z), FVector(Middle.X + Half.X, Middle.Y + Half.Y, Top));
+                Resolved.Places.Add({ PlaceName, Under, Under.GetCenter() });
+                Resolved.Source = FString::Printf(L"below %s's deck", *PlaceName);
+                Resolved.bExact = true;
+                Resolved.Kind = L"things in a placed volume";
+                return true;
+            }
             for (const FBox& PlaceBox : *Boxes)
             {
                 const auto InPlace = [&PlaceBox](const FVector& Location)
@@ -1902,6 +2186,163 @@ static bool FindKindInPlace(const AFortPoiVolume* Volume, const FWorldData& Data
     return false;
 }
 
+// Season 13 on: a volume in a plot's own level (Motorboat Mayhem's in Apollo_POI_BoatRace_001, the barges', the Big Rig's),
+// not in the map's location volumes level. Its place in that level is cooked out, but its brush is drawn round the level's
+// origin at about the plot's size, so it stands where the plot's foundation does, turned as it is. A quest volume for a
+// thing in the level (13.20's Athena.Quests.DanceLocation.Crane, 12 m across, in Rickety Rig's Apollo_POI_Oilrig_07) stands
+// on that thing: over the middle of the level's actors of the classes named for it, at the highest.
+static bool FindInOwnLevel(const AFortPoiVolume* Volume, const FSubject& Subject, const FWorldData& Data, FResolved& Resolved)
+{
+    const UObject* Package = Volume->GetOutermost();
+    const FString PackageName = Package ? Package->GetName() : FString();
+    const FPlot* Own = PackageName.IsEmpty() ? nullptr : Data.Plots.FindByPredicate([&PackageName](const FPlot& Plot) { return Plot.Level.ToString().Equals(PackageName, ESearchCase::IgnoreCase); });
+    if (!Own)
+    {
+        return false;
+    }
+    const FPlace& Plot = Own->Place;
+    Resolved.Kind = L"its own level's plot";
+    const TArray<FString> ThingWords = NameWords(Subject.Name);
+    if (HasTagUnder(Volume, L"Athena.Quests.") && SaysEnough(ThingWords))
+    {
+        FBox Things;
+        int32_t Count = 0;
+        for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(Data.World, ABuildingActor::StaticClass()))
+        {
+            if (Actor && Actor->GetOutermost() == Package && ContainsSequence(Words(Actor->GetClass()->GetName()), ThingWords))
+            {
+                Things += Actor->GetTransform().Translation;
+                ++Count;
+            }
+        }
+        if (Count > 0)
+        {
+            const FVector Top(Things.GetCenter().X, Things.GetCenter().Y, Things.Max.Z);
+            Resolved.Places.Add({ Plot.Name, FBox(Top, Top), Top });
+            Resolved.Source = FString::Printf(L"the top of the %d *%s* actors of its own level at %s", Count, *Subject.Name, *Describe(Top));
+            Resolved.bFromLandmark = true;
+            return true;
+        }
+    }
+    Resolved.Places.Add({ Plot.Name, FBox(Plot.Origin, Plot.Origin), Plot.Origin });
+    Resolved.Source = FString::Printf(L"the plot its own level streams in at %s", *Describe(Plot.Origin));
+    Resolved.bFromLandmark = true;
+    Resolved.bPivot = true;
+    Resolved.Yaw = Plot.Yaw;
+    return true;
+}
+
+// The place an end is meant of by a tag Athena.Quests.Location.<place>.Top or .Bottom (PlaceKeyOf), empty for other volumes.
+static FString EndPlaceOf(const AFortPoiVolume* Volume, bool& bOutTop)
+{
+    for (const FGameplayTag& Tag : Volume->LocationTags.GameplayTags)
+    {
+        const TArray<FString> Segments = TagSegments(Tag.TagName.ToString());
+        if (Segments.Num() == 5 && Segments[0] == L"Athena" && Segments[1] == L"Quests" && (Segments[4] == L"Top" || Segments[4] == L"Bottom"))
+        {
+            bOutTop = Segments[4] == L"Top";
+            return Segments[3].ToLower();
+        }
+    }
+    return FString();
+}
+
+// 13.20's NoSwimming.07 and .08 are also WaterfallGorge.Bottom and .Top (the sandcastle quest's swim up the falls): of the
+// No Swimming signs in the gorge's volume, the lowest and the highest. 12.61's own volumes 07 and 08 are those two signs'.
+static bool FindEndOfPlace(const AFortPoiVolume* Volume, const TArray<FString>& SubjectWords, const FWorldData& Data, FResolved& Resolved)
+{
+    bool bTop = false;
+    const FString Key = EndPlaceOf(Volume, bTop);
+    const TArray<FBox>* Boxes = Key.IsEmpty() || SubjectWords.Num() < 2 ? nullptr : Data.PlacedPlaces.Find(Key);
+    if (!Boxes)
+    {
+        return false;
+    }
+    const FActorClass* FoundClass = nullptr;
+    FVector End;
+    for (const FActorClass& Class : Data.ActorClasses)
+    {
+        if (!NamesSubject(Class.Words, SubjectWords))
+        {
+            continue;
+        }
+        for (const FVector& Location : Class.Locations)
+        {
+            const bool bInPlace = Boxes->ContainsByPredicate([&Location](const FBox& Box)
+            {
+                return Location.X > Box.Min.X && Location.X < Box.Max.X && Location.Y > Box.Min.Y && Location.Y < Box.Max.Y;
+            });
+            if (bInPlace && (!FoundClass || (bTop ? Location.Z > End.Z : Location.Z < End.Z)))
+            {
+                FoundClass = &Class;
+                End = Location;
+            }
+        }
+    }
+    if (!FoundClass)
+    {
+        return false;
+    }
+    Resolved.Places.Add({ FoundClass->Name, FBox(End, End), End });
+    Resolved.Source = FString::Printf(L"the %s of the %s actors in %s's box at %s", bTop ? L"highest" : L"lowest", *FoundClass->Name, *Key, *Describe(End));
+    Resolved.bFromLandmark = true;
+    Resolved.Kind = L"things in a placed volume";
+    return true;
+}
+
+// Season 11 on: volumes that share one quest tag, each over one of a few like things:
+// - Athena.Quests.Location.SlurpVat (two): the building actors named *Vat* (Slurpy Swamp's Apollo_Fac_Vat_01_2 and
+//   Apollo_Fac_Vat_2, whose class has another name; 12.61's own volumes are centred on those two).
+// - 13.20's Athena.Location.Quest.SmokeStack.Bottom (two, 44 m across; Season 13's quest for landing a Choppa at Steamy
+//   Stacks): the updraft actors in its two cooling towers. Nothing names a smoke stack there, so this rests on the quest's
+//   place and on there being two of them.
+static bool FindSameTagActors(const AFortPoiVolume* Volume, const FWorldData& Data, FResolved& Resolved)
+{
+    if (Volume->LocationTags.Num() == 0)
+    {
+        return false;
+    }
+    const FName TagName = Volume->LocationTags.GameplayTags[0].TagName;
+    const TArray<const AFortPoiVolume*>* Same = Data.SameTag.Find(TagName);
+    const bool bVat = TagName == FName(L"Athena.Quests.Location.SlurpVat");
+    const bool bStack = TagName == FName(L"Athena.Location.Quest.SmokeStack.Bottom");
+    if (!Same || (!bVat && !bStack))
+    {
+        return false;
+    }
+    TArray<FPlace> Places;
+    if (bVat)
+    {
+        for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(Data.World, ABuildingActor::StaticClass()))
+        {
+            const FString Name = Actor ? Actor->GetName() : FString();
+            if (Name.Contains(L"Vat", ESearchCase::CaseSensitive) && Words(Name).Contains(FString(L"vat")))
+            {
+                const FVector Location = Actor->GetTransform().Translation;
+                Places.Add({ Name, FBox(Location, Location), Location });
+            }
+        }
+    }
+    for (const FActorClass& Class : Data.ActorClasses)
+    {
+        for (int32_t Index = 0; bStack && Class.Name.Equals(L"BGA_Vortex_Area_Effect_CoolingTower_C") && Index < Class.Locations.Num(); ++Index)
+        {
+            Places.Add({ Class.Name, FBox(Class.Locations[Index], Class.Locations[Index]), Class.Locations[Index] });
+        }
+    }
+    const int32_t Rank = Same->Find(Volume);
+    if (Places.Num() != Same->Num() || Rank < 0)
+    {
+        return false;
+    }
+    SortByPosition(Places);
+    Resolved.Places.Add(Places[Rank]);
+    Resolved.Source = FString::Printf(L"%s, no. %d of %d by position, at %s", *Places[Rank].Name, Rank + 1, Places.Num(), *Describe(Places[Rank].Origin));
+    Resolved.bFromLandmark = true;
+    Resolved.Kind = L"actor names";
+    return true;
+}
+
 // Finds where the data puts a volume, or says why it can't (Reason). PlotMargin and OwnMargin are the widest half of its
 // brush and of its own size (ResolveByName's groups).
 static FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, const FWorldData& Data, float PlotMargin, float OwnMargin, FString& Reason)
@@ -1951,7 +2392,7 @@ static FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, 
     // the build's own location for it, standing over it as over a landmark (its own size).
     FVector Marked;
     FString MarkedSource;
-    if (Data.bMapPoiData && FindQuestIndicatorLocation(Volume, Data, Marked, MarkedSource))
+    if (Data.bMapPoiData && FindQuestIndicatorLocation(Volume, Data, Marked, Resolved.bPivot, MarkedSource))
     {
         Resolved.Places.Add({ L"quest indicator data", FBox(Marked, Marked), Marked });
         Resolved.Source = FString::Printf(L"%s at %s", *MarkedSource, *Describe(Marked));
@@ -1959,10 +2400,14 @@ static FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, 
         Resolved.Kind = L"quest indicator data";
         return Resolved;
     }
+    if (Data.bMapPoiData && (FindInOwnLevel(Volume, Subject, Data, Resolved) || FindEndOfPlace(Volume, SubjectWords, Data, Resolved) || FindSameTagActors(Volume, Data, Resolved)))
+    {
+        return Resolved;
+    }
 
     // Season 11's landmarks are its UnnamedPOI volumes (Athena.Location.UnnamedPOI.MountF8).
     const bool bLandmark = Data.bMapPoiData && Volume->LocationTags.GameplayTags.ContainsByPredicate(
-        [](const FGameplayTag& Tag) { return Tag.TagName.ToString().StartsWith(L"Athena.Location.UnnamedPOI.", ESearchCase::CaseSensitive); });
+        [](const FGameplayTag& Tag) { return Tag.TagName.ToString().StartsWith(L"Athena.Location.UnnamedPOI.", ESearchCase::IgnoreCase); });
     FVector Landmark;
     FString LandmarkSource;
     if (bLandmark && FindSeason11Landmark(Volume, Subject, Data, Landmark, LandmarkSource))
@@ -1995,7 +2440,7 @@ static FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, 
             FBox Place = Resolved.Cameras;
             const FVector Middle = Place.GetCenter();
             FBox Held;
-            for (const auto& [Plot, PlotWords] : Data.Plots)
+            for (const auto& [Plot, PlotWords, Level] : Data.Plots)
             {
                 if (!IsTerrainTile(Data, Plot) && Middle.X > Plot.Box.Min.X && Middle.X < Plot.Box.Max.X && Middle.Y > Plot.Box.Min.Y && Middle.Y < Plot.Box.Max.Y)
                 {
@@ -2032,7 +2477,7 @@ static FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, 
         // 11.00's *power* plots are power towers across the map as well as Steamy Stacks' Apollo_POI_Power_Plant.
         TArray<FPlace> Plots;
         TArray<FPlace> FullyNamed;
-        for (const auto& [Plot, PlotWords] : Data.Plots)
+        for (const auto& [Plot, PlotWords, Level] : Data.Plots)
         {
             if (PlotWords.Contains(SubjectWords[0]))
             {
@@ -2061,7 +2506,7 @@ static FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, 
     // Athena_POI_ToiletFactory_001, the Tomato Temple's Athena_POI_Temple_001.
     if (Resolved.Places.Num() == 0 && Subject.Number == 0 && SubjectWords.Num() > 1 && HasTagUnder(Volume, L"Athena.Location.POI."))
     {
-        for (const auto& [Plot, PlotWords] : Data.Plots)
+        for (const auto& [Plot, PlotWords, Level] : Data.Plots)
         {
             if (PlotWords.Contains(FString(L"poi")) && PlotWords.Contains(SubjectWords[SubjectWords.Num() - 1]))
             {
@@ -2261,6 +2706,301 @@ static ptrdiff_t ModelBoundsOffset(const TArray<const UObject*>& Models)
     return Offset;
 }
 
+namespace
+{
+    // Where a UModel has the arrays a brush's faces are in (4.24, 13.00: TTransArrays before Bounds; ModelGeometry).
+    struct FModelGeometry
+    {
+        ptrdiff_t Nodes = -1;
+        ptrdiff_t Verts = -1;
+        ptrdiff_t Points = -1;
+    };
+
+    // An FBspNode (64 bytes): its plane, its first vertex in UModel::Verts and their number.
+    struct FModelNode
+    {
+        FVector Normal;
+        float W;
+        int32_t iVertPool;
+        uint8_t Unused[34];
+        uint8_t NumVertices;
+        uint8_t NodeFlags;
+        int32_t iLeaf[2];
+    };
+    static_assert(sizeof(FModelNode) == 64 && offsetof(FModelNode, NumVertices) == 54);
+
+    // An FVert (24 bytes): its point in UModel::Points.
+    struct FModelVert
+    {
+        int32_t pVertex;
+        int32_t Unused[5];
+    };
+
+    struct FModelArray
+    {
+        const void* Data;
+        int32_t Num;
+        int32_t Max;
+    };
+}
+
+static const FModelArray* ModelArrayAt(const UObject* Model, ptrdiff_t At, size_t ElementSize)
+{
+    const FModelArray* Array = reinterpret_cast<const FModelArray*>(reinterpret_cast<const uint8_t*>(Model) + At);
+    const bool bArray = Finder::IsReadable(Array, sizeof(FModelArray)) && Array->Data && Array->Num > 0 && Array->Num <= Array->Max && Array->Max < 0x100000
+        && Finder::IsReadable(Array->Data, ElementSize * Array->Num);
+    return bArray ? Array : nullptr;
+}
+
+// The brush seen from above: the polygons of its upward faces, in the volume's space at scale 1. The client cook keeps the
+// brush's BSP though it strips the brush component. Empty unless their bounds are the model's own.
+static TArray<TArray<FVector>> FootprintOf(const UObject* Model, const FModelGeometry& Geometry, ptrdiff_t BoundsOffset)
+{
+    TArray<TArray<FVector>> Faces;
+    const FModelArray* Nodes = Model && Geometry.Nodes >= 0 ? ModelArrayAt(Model, Geometry.Nodes, sizeof(FModelNode)) : nullptr;
+    const FModelArray* Verts = Nodes ? ModelArrayAt(Model, Geometry.Verts, sizeof(FModelVert)) : nullptr;
+    const FModelArray* Points = Verts ? ModelArrayAt(Model, Geometry.Points, sizeof(FVector)) : nullptr;
+    if (!Points)
+    {
+        return Faces;
+    }
+    FBox Outline;
+    for (int32_t Index = 0; Index < Nodes->Num; ++Index)
+    {
+        const FModelNode& Node = static_cast<const FModelNode*>(Nodes->Data)[Index];
+        const bool bNode = FMath::Abs(Node.Normal.SizeSquared() - 1.0f) < 0.01f && Node.iVertPool >= 0 && Node.iVertPool + Node.NumVertices <= Verts->Num;
+        if (!bNode)
+        {
+            return {};
+        }
+        if (Node.Normal.Z <= 0.5f || Node.NumVertices < 3)
+        {
+            continue;
+        }
+        TArray<FVector> Face;
+        for (int32_t Vertex = 0; Vertex < Node.NumVertices; ++Vertex)
+        {
+            const int32_t Point = static_cast<const FModelVert*>(Verts->Data)[Node.iVertPool + Vertex].pVertex;
+            if (Point < 0 || Point >= Points->Num)
+            {
+                return {};
+            }
+            Face.Add(static_cast<const FVector*>(Points->Data)[Point]);
+            Outline += Face[Vertex];
+        }
+        Faces.Add(MoveTemp(Face));
+    }
+    const float* Bounds = reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(Model) + BoundsOffset);
+    const FVector Middle = Outline.GetCenter();
+    const FVector Extent = Outline.GetExtent();
+    const bool bBounds = Outline.IsValid && FMath::Abs(Middle.X - Bounds[0]) < 2.0f && FMath::Abs(Middle.Y - Bounds[1]) < 2.0f && FMath::Abs(Extent.X - Bounds[3]) < 2.0f
+        && FMath::Abs(Extent.Y - Bounds[4]) < 2.0f;
+    return bBounds ? Faces : TArray<TArray<FVector>>();
+}
+
+// UModel's Nodes, Verts and Points, found once from the brushes themselves as Bounds is: the three arrays from which nine in
+// ten brushes' upward faces give back their own bounds. All -1 where there are none (the volumes keep plain boxes).
+static const FModelGeometry& ModelGeometry(const TArray<const UObject*>& Models, ptrdiff_t BoundsOffset)
+{
+    static FModelGeometry Found;
+    static bool bLooked = false;
+    if (bLooked || BoundsOffset < 0 || Models.Num() == 0)
+    {
+        return Found;
+    }
+    bLooked = true;
+    TArray<ptrdiff_t> Arrays;
+    for (ptrdiff_t At = sizeof(void*) * 5; At < BoundsOffset + 0x100; At += sizeof(void*))
+    {
+        if (ModelArrayAt(Models[0], At, sizeof(FVector)))
+        {
+            Arrays.Add(At);
+        }
+    }
+    for (const ptrdiff_t Nodes : Arrays)
+    {
+        for (const ptrdiff_t Verts : Arrays)
+        {
+            for (const ptrdiff_t Points : Arrays)
+            {
+                const FModelGeometry Geometry{ Nodes, Verts, Points };
+                if (Nodes == Verts || Verts == Points || Nodes == Points || FootprintOf(Models[0], Geometry, BoundsOffset).Num() == 0)
+                {
+                    continue;
+                }
+                int32_t Fitting = 0;
+                for (const UObject* Model : Models)
+                {
+                    Fitting += FootprintOf(Model, Geometry, BoundsOffset).Num() > 0 ? 1 : 0;
+                }
+                if (Fitting * 10 >= Models.Num() * 9)
+                {
+                    Found = Geometry;
+                    UE_LOG(LogFort, Log, TEXT("POI: UModel's Nodes at +0x%llX, Verts at +0x%llX, Points at +0x%llX (they give %d of %d brushes' bounds)"), Nodes, Verts, Points, Fitting, Models.Num());
+                    return Found;
+                }
+            }
+        }
+    }
+    UE_LOG(LogFort, Log, TEXT("POI: UModel's faces weren't found (%d arrays); the volumes are plain boxes"), Arrays.Num());
+    return Found;
+}
+
+// A brush's outline standing on the map (its actor at Pivot, at Scale, turned by Yaw) as boxes side by side, between Low and
+// High: strips along X, each as wide in Y as the outline is at its middle. Epic's shapes are eight-sided for the most part
+// (a box round one is a fifth too large) and the biomes hollow ones; the strips give them to about one part in 24.
+static TArray<FBox> FootprintBoxes(const TArray<TArray<FVector>>& Faces, const FVector& Pivot, float Scale, float Yaw, float Low, float High)
+{
+    TArray<TArray<FVector>> Placed;
+    TArray<float> Cuts;
+    FBox Outline;
+    for (const TArray<FVector>& Face : Faces)
+    {
+        TArray<FVector> Corners;
+        for (const FVector& Point : Face)
+        {
+            const FVector Corner = Pivot + TurnedBy(Point * Scale, Yaw);
+            Corners.Add(Corner);
+            Cuts.Add(Corner.X);
+            Outline += Corner;
+        }
+        Placed.Add(MoveTemp(Corners));
+    }
+    TArray<FBox> Boxes;
+    if (!Outline.IsValid)
+    {
+        return Boxes;
+    }
+    const float Step = (Outline.Max.X - Outline.Min.X) / 24.0f;
+    Sort(Cuts.GetData(), Cuts.Num(), [](float A, float B) { return A < B; });
+    // The strips of the last X still open to being continued, as indices into Boxes.
+    TArray<int32_t> Open;
+    for (int32_t Cut = 0; Cut + 1 < Cuts.Num(); ++Cut)
+    {
+        const float Width = Cuts[Cut + 1] - Cuts[Cut];
+        const int32_t Parts = FMath::Max(1, FMath::FloorToInt(Width / FMath::Max(Step, 1.0f) + 0.5f));
+        for (int32_t Part = 0; Width > 1.0f && Part < Parts; ++Part)
+        {
+            const float From = Cuts[Cut] + Width * Part / Parts;
+            const float To = Cuts[Cut] + Width * (Part + 1) / Parts;
+            const float Middle = (From + To) * 0.5f;
+            TArray<FVector> Spans;
+            for (const TArray<FVector>& Corners : Placed)
+            {
+                FBox Span;
+                for (int32_t Index = 0; Index < Corners.Num(); ++Index)
+                {
+                    const FVector& A = Corners[Index];
+                    const FVector& B = Corners[(Index + 1) % Corners.Num()];
+                    if ((A.X > Middle) != (B.X > Middle))
+                    {
+                        Span += FVector(0.0f, A.Y + (B.Y - A.Y) * (Middle - A.X) / (B.X - A.X), 0.0f);
+                    }
+                }
+                if (Span.IsValid && Span.Max.Y - Span.Min.Y > 1.0f)
+                {
+                    Spans.Add(FVector(Span.Min.Y, Span.Max.Y, 0.0f));
+                }
+            }
+            Sort(Spans.GetData(), Spans.Num(), [](const FVector& A, const FVector& B) { return A.X < B.X; });
+            TArray<FVector> Joined;
+            for (const FVector& Span : Spans)
+            {
+                if (Joined.Num() > 0 && Span.X <= Joined[Joined.Num() - 1].Y + 1.0f)
+                {
+                    Joined[Joined.Num() - 1].Y = FMath::Max(Joined[Joined.Num() - 1].Y, Span.Y);
+                }
+                else
+                {
+                    Joined.Add(Span);
+                }
+            }
+            TArray<int32_t> Next;
+            for (const FVector& Span : Joined)
+            {
+                const int32_t* Same = Open.FindByPredicate([&](int32_t Index) { return FMath::Abs(Boxes[Index].Min.Y - Span.X) < 1.0f && FMath::Abs(Boxes[Index].Max.Y - Span.Y) < 1.0f; });
+                if (Same)
+                {
+                    Boxes[*Same].Max.X = To;
+                    Next.Add(*Same);
+                }
+                else
+                {
+                    Next.Add(Boxes.Num());
+                    Boxes.Add(FBox(FVector(From, Span.X, Low), FVector(To, Span.Y, High)));
+                }
+            }
+            Open = MoveTemp(Next);
+        }
+    }
+    return Boxes;
+}
+
+// How a volume's brush is turned where its actor stands. The rotation is cooked out with the component, and nearly all of
+// Epic's stand unturned (12.61). Two signs of one that doesn't:
+// - a long brush across the long plot it stands on lies along it, a quarter turned: 12.61's Purple and Yellow bridges and
+//   the volume under Purple, and none of the long volumes that stand unturned;
+// - a volume with a region of the discovery mask that would lie off it and, turned, lies on it: 13.00's Rickety Rig for WL4
+//   to WL2, which is 28,000 from the rig unless it is turned half round (13.20 saved that volume again, unturned, there).
+static float TurnOf(const AFortPoiVolume* Volume, const FWorldData& Data, const FVector& Pivot, const FVector& Extent, const FVector& Origin)
+{
+    constexpr float Long = 1.5f;
+    const auto IsLong = [](float A, float B) { return FMath::Max(A, B) >= FMath::Min(A, B) * Long; };
+    if (IsLong(Extent.X, Extent.Y))
+    {
+        const FPlot* Nearest = nullptr;
+        float NearestDistance = 4000.0f;
+        for (const FPlot& Plot : Data.Plots)
+        {
+            const float Distance = std::hypot(Plot.Place.Origin.X - Pivot.X, Plot.Place.Origin.Y - Pivot.Y);
+            if (Distance < NearestDistance && Plot.Words.Contains(FString(L"poi")) && !IsTerrainTile(Data, Plot.Place))
+            {
+                Nearest = &Plot;
+                NearestDistance = Distance;
+            }
+        }
+        const FVector PlotExtent = Nearest ? Nearest->Place.Box.GetExtent() : FVector();
+        if (Nearest && IsLong(PlotExtent.X, PlotExtent.Y) && (PlotExtent.X > PlotExtent.Y) != (Extent.X > Extent.Y))
+        {
+            return 90.0f;
+        }
+    }
+    const int32_t BitId = DiscoverMinimapBitIdOf(Volume);
+    if (BitId <= 0 || !Data.Mask.Pixels)
+    {
+        return 0.0f;
+    }
+    const auto Share = [&](float Yaw)
+    {
+        constexpr int32_t Samples = 24;
+        int32_t Inside = 0;
+        for (int32_t X = 0; X < Samples; ++X)
+        {
+            for (int32_t Y = 0; Y < Samples; ++Y)
+            {
+                const FVector Point = Origin + FVector(Extent.X * ((X + 0.5f) * 2.0f / Samples - 1.0f), Extent.Y * ((Y + 0.5f) * 2.0f / Samples - 1.0f), 0.0f);
+                Inside += Data.Mask.IsInRegion(Pivot + TurnedBy(Point, Yaw), BitId) ? 1 : 0;
+            }
+        }
+        return static_cast<float>(Inside) / (Samples * Samples);
+    };
+    float Best = 0.0f;
+    if (Share(0.0f) < 0.2f)
+    {
+        float BestShare = 0.5f;
+        for (const float Yaw : { 180.0f, 90.0f, 270.0f })
+        {
+            const float Turned = Share(Yaw);
+            if (Turned > BestShare)
+            {
+                BestShare = Turned;
+                Best = Yaw;
+            }
+        }
+    }
+    return Best;
+}
+
 // The boxes Core gave its volumes, for the manager's tick list and the log.
 static TMap<const AFortPoiVolume*, FBox>& FallbackBoxes()
 {
@@ -2367,8 +3107,23 @@ static void GiveUnplacedBrushComponent(AFortPoiVolume* Volume)
     UnplacedVolumes().Add(Volume);
 }
 
-// Does what AFortPoiVolume::PostInitializeComponents does with a brush component, with Box for its shape.
-static bool InitPoiBody(AFortPoiVolume* Volume, const FBox& Box)
+// The shape's boxes, round Origin.
+static void AddBoxElems(UBodySetup* BodySetup, const TArray<FBox>& Boxes, const FVector& Origin)
+{
+    for (const FBox& Box : Boxes)
+    {
+        FKBoxElem& Elem = BodySetup->AggGeom.BoxElems.AddDefaulted();
+        const FVector Size = Box.Max - Box.Min;
+        Elem.Center = Box.GetCenter() - Origin;
+        Elem.X = Size.X;
+        Elem.Y = Size.Y;
+        Elem.Z = Size.Z;
+    }
+}
+
+// Does what AFortPoiVolume::PostInitializeComponents does with a brush component, with Boxes, whose bounds are Box, for its
+// shape.
+static bool InitPoiBody(AFortPoiVolume* Volume, const FBox& Box, const TArray<FBox>& Boxes)
 {
     UFortPoiCollisionComponent* PoiCollisionComp = Volume->PoiCollisionComp;
     // The body keeps only a weak pointer to its setup, as it does to the brush component's, so Core keeps the setup
@@ -2384,11 +3139,7 @@ static bool InitPoiBody(AFortPoiVolume* Volume, const FBox& Box)
     }
     BodySetup->AddToRoot();
     PoiBodySetups().Add(BodySetup);
-    FKBoxElem& Elem = BodySetup->AggGeom.BoxElems.AddDefaulted();
-    const FVector Size = Box.Max - Box.Min;
-    Elem.X = Size.X;
-    Elem.Y = Size.Y;
-    Elem.Z = Size.Z;
+    AddBoxElems(BodySetup, Boxes, Box.GetCenter());
 
     FTransform Transform;
     Transform.Translation = Box.GetCenter();
@@ -2398,7 +3149,7 @@ static bool InitPoiBody(AFortPoiVolume* Volume, const FBox& Box)
     // the brush body setup's shapes where they lie and ignores the component's transform. With the body's own setup
     // (box at the origin) every volume's bounds sat at the world origin, so the Phoebe bus drop's volume lookup by a
     // squad leader's marker (UFortServerBotManagerAthena, 0x13BEE80) never found the volume. The brush component gets
-    // its own setup with the box where the volume is. Only on builds running Epic's bots, the ones that read it.
+    // its own setup with the shape where the volume is. Only on builds running Epic's bots, the ones that read it.
     UBodySetup* BrushBodySetup = BodySetup;
     if (FCoreAthenaBotManager::HasNativePlayerBots())
     {
@@ -2406,11 +3157,7 @@ static bool InitPoiBody(AFortPoiVolume* Volume, const FBox& Box)
         {
             Placed->AddToRoot();
             PoiBodySetups().Add(Placed);
-            FKBoxElem& PlacedElem = Placed->AggGeom.BoxElems.AddDefaulted();
-            PlacedElem.Center = Box.GetCenter();
-            PlacedElem.X = Size.X;
-            PlacedElem.Y = Size.Y;
-            PlacedElem.Z = Size.Z;
+            AddBoxElems(Placed, Boxes, FVector());
             BrushBodySetup = Placed;
         }
     }
@@ -2529,6 +3276,8 @@ bool AFortPoiVolume::RestoreActorBounds()
     return Box.IsInside(Origin);
 }
 
+static AFortPoiManager* GetMatchPoiManager(UWorld* World);
+
 bool AFortPoiVolume::FindTaggedLocation(UWorld* World, const FGameplayTag& Tag, FVector& OutLocation)
 {
 #if WITH_SERVER_CODE
@@ -2536,11 +3285,16 @@ bool AFortPoiVolume::FindTaggedLocation(UWorld* World, const FGameplayTag& Tag, 
     {
         return false;
     }
+    // The match's manager lists only the volumes whose calendar events hold (InitializePoiManager), so 13.00's Fortilla is
+    // the one of its four for the water level now. Before it is filled, and where it has none for the tag, any volume.
+    const AFortPoiManager* const Manager = Member_EventsEnabledDuring.IsAvailable() ? GetMatchPoiManager(World) : nullptr;
+    const TArray<AFortPoiVolume*> Active = Manager ? static_cast<const TArray<AFortPoiVolume*>&>(Manager->AllPoiVolumes) : TArray<AFortPoiVolume*>();
+    const bool bActiveOnly = Active.ContainsByPredicate([&Tag](const AFortPoiVolume* Volume) { return Volume && Volume->LocationTags.GameplayTags.Contains(Tag) && Volume->GetShapeBox().IsValid; });
     float LargestArea = -1.0f;
     for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(World, StaticClass()))
     {
         AFortPoiVolume* const Volume = static_cast<AFortPoiVolume*>(Actor);
-        if (!Volume || !Volume->LocationTags.GameplayTags.Contains(Tag))
+        if (!Volume || !Volume->LocationTags.GameplayTags.Contains(Tag) || (bActiveOnly && !Active.Contains(Volume)))
         {
             continue;
         }
@@ -2600,7 +3354,7 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
     // worked out as a brushless volume's is and logged against Epic's bounds ("POI check: ..."). The volumes that really
     // lack a brush are then placed as if every volume lacked one (the numbered sets count them all).
     static const bool bFallbackCheck = FParse::Param(FCommandLine::Get(), L"PoiFallbackCheck");
-    const bool bRetry = UnplacedVolumes().Num() > 0;
+    const bool bRetry = UnplacedVolumes().Num() > 0 || FallbackBoxes().Num() > 0;
     int32_t Epics = 0;
     TArray<AFortPoiVolume*> Shapeless;
     TArray<AFortPoiVolume*> Compared;
@@ -2651,11 +3405,10 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
     TSet<FString> Subjects;
     TArray<AFortPoiVolume*> Resolving = Shapeless;
     Resolving.Append(Compared);
-    // The quest volumes last: one may be a thing in a place the others give (FindKindInPlace).
-    StableSort(Resolving.GetData(), Resolving.Num(), [](const AFortPoiVolume& A, const AFortPoiVolume& B)
-    {
-        return !HasTagUnder(&A, L"Athena.Quests.") && HasTagUnder(&B, L"Athena.Quests.");
-    });
+    // The quest volumes last: one may be a thing in a place the others give (FindKindInPlace). The biomes before them, after
+    // the places (Farmland is round Frenzy Farm).
+    const auto Turn = [](const AFortPoiVolume& Volume) { return HasTagUnder(&Volume, L"Athena.Quests.") ? 2 : HasTagUnder(&Volume, L"Athena.Location.Biome.") ? 1 : 0; };
+    StableSort(Resolving.GetData(), Resolving.Num(), [&Turn](const AFortPoiVolume& A, const AFortPoiVolume& B) { return Turn(A) < Turn(B); });
     TArray<AFortPoiVolume*> SetMembers = Resolving;
     SetMembers.Append(PlacedBefore);
     for (AFortPoiVolume* Volume : SetMembers)
@@ -2670,6 +3423,8 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         }
     }
     const ptrdiff_t BoundsOffset = ModelBoundsOffset(Models);
+    // Before Season 11 no volume's own location is known, so none is given its brush's outline.
+    const FModelGeometry Geometry = bMapPoiData ? ModelGeometry(Models, BoundsOffset) : FModelGeometry();
 
     FWorldData Data;
     Data.World = World;
@@ -2699,10 +3454,22 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         for (AFortPoiVolume* Volume : SetMembers)
         {
             const FSubject Subject = SubjectOf(Volume, bMapPoiData);
+            if (Volume->LocationTags.Num() > 0)
+            {
+                Data.SameTag.FindOrAdd(Volume->LocationTags.GameplayTags[0].TagName).Add(Volume);
+            }
             if (!Subject.Family.IsEmpty())
             {
                 FFamily& Family = Data.Families.FindOrAdd(Subject.Family);
-                Family.Numbers.Add(Subject.Number);
+                bool bTop = false;
+                if (const FString EndPlace = EndPlaceOf(Volume, bTop); EndPlace.IsEmpty())
+                {
+                    Family.Numbers.Add(Subject.Number);
+                }
+                else
+                {
+                    Family.EndPlaces.AddUnique(EndPlace);
+                }
                 FVector Origin;
                 const FVector OwnExtent = OwnExtentOf(Volume, BoundsOffset, Origin);
                 Family.Margin = FMath::Max(Family.Margin, FMath::Max(OwnExtent.X, OwnExtent.Y));
@@ -2719,6 +3486,10 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         for (TPair<FString, FFamily>& Family : Data.Families)
         {
             Sort(Family.Value.Numbers.GetData(), Family.Value.Numbers.Num(), [](int32_t A, int32_t B) { return A < B; });
+        }
+        for (TPair<FName, TArray<const AFortPoiVolume*>>& Same : Data.SameTag)
+        {
+            Sort(Same.Value.GetData(), Same.Value.Num(), [](const AFortPoiVolume& A, const AFortPoiVolume& B) { return FCString::Strcmp(*A.GetName(), *B.GetName()) < 0; });
         }
     }
     UE_LOG(LogFort, Log, TEXT("POI: %d volumes without a brush; the world has %d streamed plots (%d location tags on them from the world settings), %d arena cameras (%s), and %d actors tagged with a volume's subject"),
@@ -2837,15 +3608,27 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
             const float Lowest = Resolved.Cameras.Min.Z;
             Box += FBox(FVector(Middle.X - Half.X, Middle.Y - Half.Y, Lowest - Half.Z), FVector(Middle.X + Half.X, Middle.Y + Half.Y, Lowest + Half.Z * 1.5f));
         }
+        float Yaw = 0.0f;
         if (Resolved.bFromLandmark)
         {
             // At its own size, standing over the landmark as the brush stands over the volume's origin (the mountains' brushes
             // reach 20,376 below and 4,940 above it). Without the brush's bounds: the cube of that size.
             const float CubeHalf = FMath::Sqrt(FMath::Max(static_cast<float>(Volume->CurrentFortPoiVolumeSize), 0.0f) / 12.0f);
-            const FVector Half = bBrushKnown ? OwnExtent : FVector(CubeHalf, CubeHalf, CubeHalf);
+            const FVector Own = bBrushKnown ? OwnExtent : FVector(CubeHalf, CubeHalf, CubeHalf);
             const FVector Landmark = Resolved.Places[0].Box.Min;
             const float MidZ = Landmark.Z + BrushOrigin.Z * BrushScale;
-            Box = FBox(FVector(Landmark.X - Half.X, Landmark.Y - Half.Y, MidZ - Half.Z), FVector(Landmark.X + Half.X, Landmark.Y + Half.Y, MidZ + Half.Z));
+            // Where the actor's own location is known, round it as the brush was drawn; otherwise centred on the landmark.
+            const FVector Offset = Resolved.bPivot && bBrushKnown ? FVector(BrushOrigin.X * BrushScale, BrushOrigin.Y * BrushScale, 0.0f) : FVector();
+            Yaw = !bBrushKnown ? 0.0f : Resolved.Yaw != 0.0f ? Resolved.Yaw : TurnOf(Volume, Data, Landmark, Own, Offset);
+            const FVector AlongX = TurnedBy(FVector(Own.X, 0.0f, 0.0f), Yaw);
+            const FVector AlongY = TurnedBy(FVector(0.0f, Own.Y, 0.0f), Yaw);
+            const FVector Half(FMath::Abs(AlongX.X) + FMath::Abs(AlongY.X), FMath::Abs(AlongX.Y) + FMath::Abs(AlongY.Y), Own.Z);
+            const FVector Middle = Landmark + TurnedBy(Offset, Yaw);
+            Box = FBox(FVector(Middle.X - Half.X, Middle.Y - Half.Y, MidZ - Half.Z), FVector(Middle.X + Half.X, Middle.Y + Half.Y, MidZ + Half.Z));
+        }
+        if (Resolved.bExact)
+        {
+            Box = Resolved.Places[0].Box;
         }
         if (Resolved.bInPlace)
         {
@@ -2903,7 +3686,16 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
                 FMath::Sqrt((Middle.X - Bounds.Origin.X) * (Middle.X - Bounds.Origin.X) + (Middle.Y - Bounds.Origin.Y) * (Middle.Y - Bounds.Origin.Y)), Share * 100.0f);
             continue;
         }
-        if (!InitPoiBody(Volume, Shape))
+        // Its brush's own outline where its actor's location is known. Elsewhere the box, which forgives a place that is a little
+        // off.
+        TArray<FBox> Boxes = Resolved.bPivot && bBrushKnown
+            ? FootprintBoxes(FootprintOf(reinterpret_cast<const UObject*>(static_cast<UModel*>(Volume->Brush)), Geometry, BoundsOffset), Resolved.Places[0].Box.Min, BrushScale, Yaw, Shape.Min.Z, Shape.Max.Z)
+            : TArray<FBox>();
+        if (Boxes.Num() == 0)
+        {
+            Boxes.Add(Shape);
+        }
+        if (!InitPoiBody(Volume, Shape, Boxes))
         {
             ++Unplaced;
             GiveUnplacedBrushComponent(Volume);
@@ -2913,11 +3705,25 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         FallbackBoxes().FindOrAdd(Volume) = Box;
         UnplacedVolumes().Remove(Volume);
         AddPlacedPlace(Volume, Box, Data);
+        for (int32_t Index = 0; Resolved.bPivot && Index < Volume->LocationTags.Num(); ++Index)
+        {
+            if (const FString Key = PlaceKeyOf(Volume->LocationTags.GameplayTags[Index].TagName.ToString()); !Key.IsEmpty())
+            {
+                Data.PlacedPivots.FindOrAdd(Key) = Resolved.Places[0].Box.Min;
+            }
+        }
         ++Shaped;
         ++ShapedByKind.FindOrAdd(*Resolved.Kind ? FString(Resolved.Kind) : FString(L"other"));
 
-        // What the manager's overlap test now says: inside at the box's centre, outside well above it (beside a column).
-        const bool bInside = OverlapsPoint(Volume, Box.GetCenter());
+        // What the manager's overlap test now says: inside at the middle of its largest box, outside well above it (beside a
+        // column).
+        const FBox* Largest = &Boxes[0];
+        for (const FBox& Part : Boxes)
+        {
+            const FVector PartSize = Part.GetExtent();
+            Largest = PartSize.X * PartSize.Y > Largest->GetExtent().X * Largest->GetExtent().Y ? &Part : Largest;
+        }
+        const bool bInside = OverlapsPoint(Volume, FVector(Largest->GetCenter().X, Largest->GetCenter().Y, Box.GetCenter().Z));
         const FVector Outside = bColumn ? FVector(Shape.Max.X + 10000.0f, Box.GetCenter().Y, Box.GetCenter().Z)
                                         : Box.GetCenter() + FVector(0, 0, (Box.Max.Z - Box.Min.Z) + 10000.0f);
         const bool bAbove = OverlapsPoint(Volume, Outside);
@@ -2928,8 +3734,9 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         {
             ContainersInside += Box.IsInside(Location) ? 1 : 0;
         }
-        UE_LOG(LogFort, Log, TEXT("POI: %s at %s - %s from %s: %s (brush %s; %d containers inside%s%s%s)"), *Volume->DescribeLocationTags(), *Describe(Box.Min), *Describe(Box.Max), *Resolved.Source,
-            *PlaceNames, *(BoundsOffset >= 0 ? Describe(BrushExtent) : FString(L"unknown")), ContainersInside, bShouldTickUpdate ? L", Visit" : L"",
+        UE_LOG(LogFort, Log, TEXT("POI: %s at %s - %s from %s: %s (brush %s%s%s; %d containers inside%s%s%s)"), *Volume->DescribeLocationTags(), *Describe(Box.Min), *Describe(Box.Max), *Resolved.Source,
+            *PlaceNames, *(BoundsOffset >= 0 ? Describe(BrushExtent) : FString(L"unknown")), Yaw != 0.0f ? *FString::Printf(L", turned %.0f", Yaw) : L"",
+            Boxes.Num() > 1 ? *FString::Printf(L", its outline in %d strips", Boxes.Num()) : L"", ContainersInside, bShouldTickUpdate ? L", Visit" : L"",
             bColumn ? L", any height" : L"", bInside && !bAbove ? L"" : L", OVERLAP TEST FAILED");
     }
     FString ByKind;
@@ -3008,12 +3815,12 @@ void AFortPoiManager::HandleMatchHasStarted()
 {
 #if WITH_SERVER_CODE
     // Season 11 on: the volumes the world's data didn't place when the world was initialized, tried again now that the
-    // calendar's levels have streamed in (RestorePoiVolumes). InitializePoiManager (21.40 0x1491926E0) lists every
-    // volume whose EventsEnabledDuring holds, shaped or not, so these are in AllPoiVolumes, and the loop below gives
-    // them to the tick.
-    if (UsesMapPoiData() && UnplacedVolumes().Num() > 0)
+    // calendar's levels have streamed in, and those in such levels themselves (RestorePoiVolumes: 13.00's barges).
+    // InitializePoiManager (21.40 0x1491926E0) lists every volume whose EventsEnabledDuring holds, shaped or not, so these
+    // are in AllPoiVolumes, and the loop below gives them to the tick.
+    if (UsesMapPoiData() && (UnplacedVolumes().Num() > 0 || FallbackBoxes().Num() > 0))
     {
-        UE_LOG(LogFort, Log, TEXT("POI: the match starts; trying again the %d volumes not placed when the world was initialized"), UnplacedVolumes().Num());
+        UE_LOG(LogFort, Log, TEXT("POI: the match starts; trying again the %d volumes not placed when the world was initialized, and any that streamed in since"), UnplacedVolumes().Num());
         AFortPoiVolume::RestorePoiVolumes(GetWorld());
         // The living world's areas at those places (13.00+: The Ark's, the Pirate Radio boat's).
         if (UFortAthenaLivingWorldManager* const LivingWorld = UFortAthenaLivingWorldManager::Get(this))

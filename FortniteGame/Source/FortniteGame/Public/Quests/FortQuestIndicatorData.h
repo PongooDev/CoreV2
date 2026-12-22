@@ -34,6 +34,7 @@ struct FFortChallengeMapPoiData
 
 public:
     static bool IsAvailable() { return StaticStruct() && Member_WorldLocation.IsAvailable() && Member_LocationTag.IsAvailable(); }
+    static bool HasCalendarEventsRequired() { return Member_CalendarEventsRequired.IsAvailable(); }
 };
 
 // UFortGameData::QuestIndicatorData (13.00 +0x388, a hard reference, loaded with the game data): where and with which

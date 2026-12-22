@@ -301,6 +301,7 @@
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Engine\Player.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Engine\ReplicationDriver.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Engine\StaticMesh.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Engine\CollisionProfile.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Engine\StaticMeshActor.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Engine\BlueprintGeneratedClass.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\Engine\InheritableComponentHandler.h" />
@@ -699,6 +700,7 @@
     <ClCompile Include="..\Engine\Source\Runtime\Engine\Private\TimerManager.cpp" />
     <ClCompile Include="..\Engine\Source\Runtime\Engine\Private\UnrealEngine.cpp" />
     <ClCompile Include="..\Engine\Source\Runtime\Engine\Private\World.cpp" />
+    <ClCompile Include="..\Engine\Source\Runtime\Engine\Private\Collision\CollisionProfile.cpp" />
     <ClCompile Include="..\Engine\Source\Runtime\Engine\Private\AI\Navigation\NavCollision.cpp" />
     <ClCompile Include="..\Engine\Source\Runtime\Engine\Private\AI\Navigation\NavigationData.cpp" />
     <ClCompile Include="..\Engine\Source\Runtime\Engine\Private\AI\Navigation\NavigationSystem.cpp" />

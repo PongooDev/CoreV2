@@ -3,6 +3,7 @@
 #include "Athena/FortAthenaSupplyDrop.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Building/BuildingItemCollectorActor.h"
+#include "Engine/CollisionProfile.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "GameFramework/Volume.h"
@@ -14,6 +15,7 @@
 #include "Natives.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
+#include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
 
 #include <cmath>
@@ -111,16 +113,36 @@ static TArray<FBox> FindWaterBounds(UWorld* World)
     return Water;
 }
 
+// The trace type Apollo's water bodies (AWaterBody: the sea, lakes and rivers) block: UWaterRuntimeSettings'
+// CollisionChannelForWaterTraces (13.00 ECC_GameTraceChannel15, FCC_Trace_WaterVolume). TraceTypeQuery_MAX on a build
+// without the Water plugin.
+static uint8_t GetWaterTraceType()
+{
+    const UClass* const SettingsClass = FindObject<UClass>(nullptr, L"/Script/Water.WaterRuntimeSettings");
+    const UProperty* const Channel = SettingsClass ? SettingsClass->FindPropertyByName(FName(L"CollisionChannelForWaterTraces", FNAME_Find)) : nullptr;
+    const UCollisionProfile* const Profile = Channel ? UCollisionProfile::Get() : nullptr;
+    return Profile ? Profile->ConvertToTraceType(*(reinterpret_cast<const uint8_t*>(SettingsClass->GetDefaultObject()) + Channel->GetOffset_ForInternal()))
+        : UCollisionProfile::TraceTypeQuery_MAX;
+}
+
 // Whether the first thing a trace down from Location hits is the island's landscape, above the water: what the drop's
 // ground trace would put the llama on. Not a tree top, a roof, Loot Lake's surface (BP_Athena_Water_C blocks) or a
 // river's bed.
-static bool IsOpenGround(UObject* WorldContextObject, const FVector& Location, UClass* LandscapeClass, const TArray<FBox>& Water)
+static bool IsOpenGround(UObject* WorldContextObject, const FVector& Location, UClass* LandscapeClass, const TArray<FBox>& Water, uint8_t WaterTraceType)
 {
     FVector Ground;
     UObject* GroundActor = nullptr;
     UObject* GroundComponent = nullptr;
     if (!UKismetSystemLibrary::LineTraceSingle(WorldContextObject, Location, FVector(Location.X, Location.Y, Location.Z - 200000.0f), 0, false, false, Ground, GroundActor, GroundComponent)
         || !GroundActor || !GroundActor->IsA(LandscapeClass))
+    {
+        return false;
+    }
+    // A water body doesn't block the trace above, which goes on to its bed: 13.20 put half of its llamas on the sea's.
+    FVector Surface;
+    if (WaterTraceType != UCollisionProfile::TraceTypeQuery_MAX
+        && UKismetSystemLibrary::LineTraceSingle(WorldContextObject, Location, FVector(Location.X, Location.Y, Location.Z - 200000.0f), WaterTraceType, false, false, Surface)
+        && Surface.Z > Ground.Z + 1.0f)
     {
         return false;
     }
@@ -181,6 +203,7 @@ void AFortAthenaMapInfo::SpawnLlamas()
     // again (up to 50 times; about half of the island's points are open ground).
     UClass* LandscapeClass = FindObject<UClass>(nullptr, L"/Script/Landscape.LandscapeProxy");
     const TArray<FBox> Water = FindWaterBounds(GetWorld());
+    const uint8_t WaterTraceType = GetWaterTraceType();
 
     // From 3.6 "SPAWNLLAMA" passes the trace heights too: SupplyDropMaxPlacementHeight and SupplyDropMinPlacementHeight at
     // level 0 (4.2 0xA10BE8). Without them the trace ran between whatever was in xmm3 and on the stack, hit nothing and
@@ -197,7 +220,7 @@ void AFortAthenaMapInfo::SpawnLlamas()
     for (int32_t Index = 0; Index < Quantity; ++Index)
     {
         FVector Location = PickSupplyDropLocation(Center, Radius);
-        for (int32_t Try = 0; LandscapeClass && Try < 50 && !IsOpenGround(this, Location, LandscapeClass, Water); ++Try, ++Repicked)
+        for (int32_t Try = 0; LandscapeClass && Try < 50 && !IsOpenGround(this, Location, LandscapeClass, Water, WaterTraceType); ++Try, ++Repicked)
         {
             Location = PickSupplyDropLocation(Center, Radius);
         }
@@ -211,8 +234,9 @@ void AFortAthenaMapInfo::SpawnLlamas()
         const FVector Placed = SupplyDrop->GetTransform().GetLocation();
         UE_LOG(LogFort, Log, TEXT("Battle Royale: Supply Llama %s at (%.0f, %.0f, %.0f)"), *GetNameSafe(SupplyDrop), Placed.X, Placed.Y, Placed.Z);
     }
-    UE_LOG(LogFort, Log, TEXT("Battle Royale: %d of %d Supply Llamas spawned (quantity %d-%d), %d points off open ground picked again%s"), Spawned, Quantity, QuantityMin, QuantityMax, Repicked,
-        *(Natives::AFortAthenaMapInfo_SpawnSupplyDropAtLocationTakesHeights ? FString::Printf(L", traced from Z %.0f to %.0f", TraceStartZ, TraceEndZ) : FString()));
+    UE_LOG(LogFort, Log, TEXT("Battle Royale: %d of %d Supply Llamas spawned (quantity %d-%d), %d points off open ground picked again%s%s"), Spawned, Quantity, QuantityMin, QuantityMax, Repicked,
+        *(Natives::AFortAthenaMapInfo_SpawnSupplyDropAtLocationTakesHeights ? FString::Printf(L", traced from Z %.0f to %.0f", TraceStartZ, TraceEndZ) : FString()),
+        WaterTraceType != UCollisionProfile::TraceTypeQuery_MAX ? L", kept out of the water bodies" : L"");
 #endif
 }
 

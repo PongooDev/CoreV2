@@ -1,8 +1,41 @@
 #pragma once
 
+#include "Containers/Array.h"
+#include "Reflection.h"
 #include "UObject/Object.h"
 
 class UEnvQuery : public UObject
 {
     DefineUnrealClass(UEnvQuery, AIModule)
+
+public:
+    // UEnvQueryOption objects.
+    DefineOptionalUProperty(TArray<UObject*>, Options)
+};
+
+class UEnvQueryOption : public UObject
+{
+    DefineUnrealClass(UEnvQueryOption, AIModule)
+
+public:
+    DefineOptionalUProperty(UObject*, Generator)
+};
+
+struct FAIDataProviderFloatValue
+{
+    DefineUnrealStruct(FAIDataProviderFloatValue, AIModule)
+
+public:
+    DefineOptionalUProperty(float, DefaultValue)
+};
+
+class UEnvQueryGenerator_SimpleGrid : public UObject
+{
+    DefineUnrealClass(UEnvQueryGenerator_SimpleGrid, AIModule)
+
+public:
+    // The distance from the centre to the grid's edge (UE 4.26's GenerateItems doubles it) and between its points.
+    DefineUStructProperty(FAIDataProviderFloatValue, GridSize)
+    DefineUStructProperty(FAIDataProviderFloatValue, SpaceBetween)
+    static bool IsAvailable() { return StaticClass() && Member_GridSize.IsAvailable() && Member_SpaceBetween.IsAvailable(); }
 };

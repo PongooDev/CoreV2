@@ -8,6 +8,7 @@
 #include "Athena/AI/FortAthenaAIBotNameData.h"
 #include "Athena/AI/AthenaNavSystem.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
+#include "Athena/FortAthenaMapInfo.h"
 #include "Athena/FortAthenaSupplyDrop.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
@@ -24,14 +25,17 @@
 #include "Engine/World.h"
 #include "Containers/Map.h"
 #include "Containers/Set.h"
+#include "Engine/CollisionProfile.h"
 #include "Engine/CurveTable.h"
 #include "Engine/DataTable.h"
+#include "EnvironmentQuery/EnvQuery.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerState.h"
 #include "GameFramework/Actor.h"
 #include "Finder.h"
 #include "Hooks.h"
 #include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Log.h"
 #include "Math/UnrealMathUtility.h"
 #include "Natives.h"
@@ -965,7 +969,73 @@ static bool CanSampleLocationsAroundPOI(FBattleBusPOI& Entry, AFortPoiVolume* Vo
 #endif
 }
 
-// The places CacheBusDropPOIs gives a POI volume (its foundations, at least MinPlaces of them) as a
+// The top of what stands at X, Y in Box, where a bot gliding there lands. False with nothing there, or under water: a water
+// body doesn't block the trace, which goes on to its bed.
+static bool FindDropGround(UFortServerBotManagerAthena* Manager, const FBox& Box, float X, float Y, uint8_t WaterTraceType, FVector& OutGround)
+{
+#if WITH_SERVER_CODE
+    UObject* const World = reinterpret_cast<UObject*>(static_cast<AFortGameModeAthena*>(Manager->CachedGameMode));
+    const FVector Top(X, Y, Box.Max.Z);
+    const FVector Bottom(X, Y, Box.Min.Z);
+    FVector Ground;
+    FVector Surface;
+    if (!UKismetSystemLibrary::LineTraceSingle(World, Top, Bottom, 0, false, false, Ground)
+        || (WaterTraceType != UCollisionProfile::TraceTypeQuery_MAX && UKismetSystemLibrary::LineTraceSingle(World, Top, Bottom, WaterTraceType, false, false, Surface)
+            && Surface.Z > Ground.Z + 1.0f))
+    {
+        return false;
+    }
+    // Not the hit's own X and Y: its rounding puts a point on Box's edge outside it.
+    OutGround = FVector(X, Y, Ground.Z);
+    return true;
+#else
+    return false;
+#endif
+}
+
+// The places EQS_Phoebe_FindLocationInPOI (every BP_PhoebeManager bus entry's FindLocationsAroundPOIQuery) looks at in
+// Box: its SimpleGrid around the volume, kept inside it by its volume test. 13.00+ only, whose manager is the native class
+// with the lists Core makes. The query itself can't run there: Epic's server has the island's navmesh as the lists are set
+// up (13.00 CachePointsOnNavMesh 0x1E33910 waits for it), Core's isn't there yet, not even a saved one, so the ground under
+// each point comes from a trace instead of the query's navmesh projection. All of it takes 70 to 90 ms, once, as the bots
+// mutator begins play (13.00, 26 POIs): before the first bot spawns.
+static void AddPOIQueryGridLocations(UFortServerBotManagerAthena* Manager, const FBox& Box, uint8_t WaterTraceType, TArray<FVector>& OutLocations)
+{
+#if WITH_SERVER_CODE
+    if (reinterpret_cast<UObject*>(Manager)->GetClass() != UFortServerBotManagerAthena::StaticClass() || !UEnvQueryGenerator_SimpleGrid::IsAvailable())
+    {
+        return;
+    }
+    UEnvQuery* const Query = LoadObject<UEnvQuery>(nullptr, L"/Game/Athena/AI/Phoebe/EQS/EQS_Phoebe_FindLocationInPOI.EQS_Phoebe_FindLocationInPOI", nullptr, LOAD_NoWarn | LOAD_Quiet);
+    const TArray<UObject*> Options = Query ? Query->Options : TArray<UObject*>();
+    UEnvQueryOption* const Option = Options.Num() > 0 ? Cast<UEnvQueryOption>(Options[0]) : nullptr;
+    UEnvQueryGenerator_SimpleGrid* const Grid = Option ? Cast<UEnvQueryGenerator_SimpleGrid>(static_cast<UObject*>(Option->Generator)) : nullptr;
+    const float GridSize = Grid ? static_cast<float>(Grid->GridSize.DefaultValue) : 0.0f;
+    const float SpaceBetween = Grid ? static_cast<float>(Grid->SpaceBetween.DefaultValue) : 0.0f;
+    if (GridSize <= 0.0f || SpaceBetween <= 0.0f)
+    {
+        return;
+    }
+    // UEnvQueryGenerator_SimpleGrid::GenerateItems (UE 4.26).
+    const int32_t ItemCount = static_cast<int32_t>(GridSize * 2.0f / SpaceBetween) + 1;
+    const FVector Center((Box.Min.X + Box.Max.X) * 0.5f, (Box.Min.Y + Box.Max.Y) * 0.5f, 0.0f);
+    for (int32_t X = 0; X < ItemCount; ++X)
+    {
+        for (int32_t Y = 0; Y < ItemCount; ++Y)
+        {
+            const FVector Point(Center.X - SpaceBetween * (X - ItemCount / 2), Center.Y - SpaceBetween * (Y - ItemCount / 2), 0.0f);
+            FVector Ground;
+            if (Point.X > Box.Min.X && Point.X < Box.Max.X && Point.Y > Box.Min.Y && Point.Y < Box.Max.Y
+                && FindDropGround(Manager, Box, Point.X, Point.Y, WaterTraceType, Ground))
+            {
+                OutLocations.Add(Ground);
+            }
+        }
+    }
+#endif
+}
+
+// The places CacheBusDropPOIs gives a POI volume (its query's grid on 13.00+, else its foundations; at least MinPlaces) as a
 // CachedValidPOIVolumeLocations entry. True when the volume has one, already or now. bLeaveToQuery adds the volume
 // without places, for the build's own FindLocationsAroundPOIQuery.
 static bool CachePOIVolumeLocations(UFortServerBotManagerAthena* Manager, AFortPoiVolume* Volume, bool bLeaveToQuery = false)
@@ -1008,12 +1078,17 @@ static bool CachePOIVolumeLocations(UFortServerBotManagerAthena* Manager, AFortP
         return true;
     }
     TArray<FVector> Inside;
-    for (ABuildingFoundation* Foundation : Manager->GetMember_CachedBuildingFoundations())
+    const bool bNativeManager = reinterpret_cast<UObject*>(Manager)->GetClass() == UFortServerBotManagerAthena::StaticClass();
+    const uint8_t WaterTraceType = bNativeManager ? AFortAthenaMapInfo::GetWaterTraceType() : UCollisionProfile::TraceTypeQuery_MAX;
+    AddPOIQueryGridLocations(Manager, Box, WaterTraceType, Inside);
+    const int32_t FromGrid = Inside.Num();
+    for (ABuildingFoundation* Foundation : FromGrid >= MinPlaces ? TArray<ABuildingFoundation*>() : Manager->GetMember_CachedBuildingFoundations())
     {
         const FVector Location = Foundation ? reinterpret_cast<AActor*>(Foundation)->GetTransform().GetLocation() : FVector(0.0f, 0.0f, 0.0f);
-        if (Foundation && IsInsideBox(Box, Location))
+        FVector Place = Location;
+        if (Foundation && IsInsideBox(Box, Location) && (FromGrid == 0 || FindDropGround(Manager, Box, Location.X, Location.Y, WaterTraceType, Place)))
         {
-            Inside.Add(Location);
+            Inside.Add(Place);
         }
     }
     if (Inside.Num() == 0)
@@ -1025,8 +1100,19 @@ static bool CachePOIVolumeLocations(UFortServerBotManagerAthena* Manager, AFortP
     {
         // Kept inside the box: a squad's followers find their leader's volume by the place (0x13BEE80).
         const FVector From = Inside[Index % Own];
-        Inside.Add(FVector(FMath::Clamp(From.X + (FMath::FRand() - 0.5f) * 3000.0f, Box.Min.X, Box.Max.X),
-            FMath::Clamp(From.Y + (FMath::FRand() - 0.5f) * 3000.0f, Box.Min.Y, Box.Max.Y), From.Z));
+        FVector Near(FMath::Clamp(From.X + (FMath::FRand() - 0.5f) * 3000.0f, Box.Min.X, Box.Max.X),
+            FMath::Clamp(From.Y + (FMath::FRand() - 0.5f) * 3000.0f, Box.Min.Y, Box.Max.Y), From.Z);
+        FVector Ground;
+        if (bNativeManager)
+        {
+            const bool bGround = FindDropGround(Manager, Box, Near.X, Near.Y, WaterTraceType, Ground);
+            if (!bGround && Index < MinPlaces * 8)
+            {
+                continue;
+            }
+            Near = bGround ? Ground : From;
+        }
+        Inside.Add(Near);
     }
     // Shuffled: the pick hands out a volume's places in order, and the EQS's came in no particular one.
     for (int32_t Index = Inside.Num() - 1; Index > 0; --Index)
@@ -1362,7 +1448,7 @@ static void CacheBusDropPOIs(UFortServerBotManagerAthena* Manager)
         Places += Entry.Locations.Num();
         Unplaced += Entry.Locations.Num() == 0 ? 1 : 0;
     }
-    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s drops its bots at %d of %d bus POI entries (%d POI volumes, %d places from their foundations, %d volumes left to the build's FindLocationsAroundPOIQuery)"),
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s drops its bots at %d of %d bus POI entries (%d POI volumes, %d places from their query grid or foundations, %d volumes left to the build's FindLocationsAroundPOIQuery)"),
         *Manager->GetName(), EntriesWithVolumes, Entries, Cached.Num(), Places, Unplaced);
 #endif
 }

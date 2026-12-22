@@ -131,6 +131,10 @@ public:
     static bool HasAmmoBoxSpawnPercent() { return Member_AmmoBoxClass.IsAvailable() && Member_AmmoBoxMinSpawnPercent.IsAvailable() && Member_AmmoBoxMaxSpawnPercent.IsAvailable(); }
     // Whether the build has Supply Llamas (3.3 on) and the native code that places them (Finder::ResolveSupplyDropSpawnLive).
     static bool HasLlamas();
+    // Core's name. The trace type Apollo's water bodies (AWaterBody: the sea, lakes and rivers) block:
+    // UWaterRuntimeSettings' CollisionChannelForWaterTraces (13.00 ECC_GameTraceChannel15, FCC_Trace_WaterVolume).
+    // TraceTypeQuery_MAX on a build without the Water plugin.
+    static uint8_t GetWaterTraceType();
 
     // The height the bus flies at in the world: AFortAthenaMapInfo::InitializeFlightPath (4.5 0xA3F020) starts every
     // aircraft path at the map info's own location's Z plus AircraftHeight at level 0. The game works it out inline; the

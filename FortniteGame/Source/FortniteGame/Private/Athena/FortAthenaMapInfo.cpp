@@ -113,10 +113,7 @@ static TArray<FBox> FindWaterBounds(UWorld* World)
     return Water;
 }
 
-// The trace type Apollo's water bodies (AWaterBody: the sea, lakes and rivers) block: UWaterRuntimeSettings'
-// CollisionChannelForWaterTraces (13.00 ECC_GameTraceChannel15, FCC_Trace_WaterVolume). TraceTypeQuery_MAX on a build
-// without the Water plugin.
-static uint8_t GetWaterTraceType()
+uint8_t AFortAthenaMapInfo::GetWaterTraceType()
 {
     const UClass* const SettingsClass = FindObject<UClass>(nullptr, L"/Script/Water.WaterRuntimeSettings");
     const UProperty* const Channel = SettingsClass ? SettingsClass->FindPropertyByName(FName(L"CollisionChannelForWaterTraces", FNAME_Find)) : nullptr;

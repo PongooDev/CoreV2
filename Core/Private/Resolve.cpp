@@ -22364,11 +22364,62 @@ bool Finder::ResolveTryReloadAmmo(UFunction* Reload, ptrdiff_t AmmoCountOffset)
     return false;
 }
 
-bool Finder::ResolveDurabilityLive(UFunction* ServerModDurability, UObject* PlayerControllerDefault, ptrdiff_t EntryDurabilityOffset, ptrdiff_t PendingDestroyDueToDurabilityOffset, uint8_t PendingDestroyDueToDurabilityMask)
+// AFortWeapon::UseWeaponDurability (10.40 0x1C66F30, 12.61 0x26AA6A0, 13.00 0x2AF7BE3, 13.20 0x2B92053) ends with the owner's
+// ModDurability(ItemEntryGuid, wear, false): movups xmm, [weapon+ItemEntryGuid]; xor r9d, r9d; movaps xmm2, xmm; call
+// [rax+disp8]. The only such call in 5.41 to 13.20: slot 0xC up to 7.40, 0xD from 8.51, 0xF on 13.00 and 13.20.
+static int32_t FindModDurabilityIndex(ptrdiff_t WeaponItemEntryGuidOffset)
 {
-    if (Natives::IFortInventoryOwnerInterface_ModDurabilityIndex >= 0 && Natives::UFortWorldItem_SetDurabilityIndex >= 0 && Natives::AFortWeapon_DestroyedDueToDurabilityIndex >= 0)
+    int32_t ModIndex = -1;
+    for (const auto& [Begin, End] : Finder::ExecutableSections())
+    {
+        for (uintptr_t Site = FindInstruction(Begin + 0x20, End, { 0x45, 0x33, 0xC9 }); Site && Site + 0x28 <= End; Site = FindInstruction(Site + 1, End, { 0x45, 0x33, 0xC9 }))
+        {
+            bool bLoadsGuid = false;
+            for (uintptr_t At = Site - 0x20; At + 7 <= Site && !bLoadsGuid; ++At)
+            {
+                bLoadsGuid = Byte(At) == 0x0F && Byte(At + 1) == 0x10 && (Byte(At + 2) & 0xC0) == 0x80 && (Byte(At + 2) & 0x07) != 0x04 && *reinterpret_cast<const int32_t*>(At + 3) == WeaponItemEntryGuidOffset;
+            }
+            bool bPassesWear = false;
+            for (uintptr_t At = Site - 0x20; At < Site + 0x20 && bLoadsGuid && !bPassesWear; ++At)
+            {
+                bPassesWear = Byte(At) == 0x0F && Byte(At + 1) == 0x28 && (Byte(At + 2) & 0xF8) == 0xD0;
+            }
+            for (uintptr_t At = Site + 3; At < Site + 0x20 && bPassesWear; ++At)
+            {
+                const uint8_t ModRm = Byte(At + 1);
+                if (Byte(At) == 0xFF && (ModRm & 0xF8) == 0x50 && (ModRm & 0x07) != 0x04 && Byte(At + 2) % 8 == 0)
+                {
+                    const int32_t Index = Byte(At + 2) / 8;
+                    if (ModIndex >= 0 && ModIndex != Index)
+                    {
+                        return -1;
+                    }
+                    ModIndex = Index;
+                    break;
+                }
+            }
+        }
+    }
+    return ModIndex;
+}
+
+bool Finder::ResolveDurabilityLive(UFunction* ServerModDurability, UObject* PlayerControllerDefault, ptrdiff_t EntryDurabilityOffset, ptrdiff_t PendingDestroyDueToDurabilityOffset, uint8_t PendingDestroyDueToDurabilityMask,
+    ptrdiff_t WeaponItemEntryGuidOffset)
+{
+    if (Natives::IFortInventoryOwnerInterface_ModDurabilityIndex >= 0 && (!ServerModDurability || (Natives::UFortWorldItem_SetDurabilityIndex >= 0 && Natives::AFortWeapon_DestroyedDueToDurabilityIndex >= 0)))
     {
         return true;
+    }
+    // 8.00 drops the ServerModDurability RPC, not the wear: the slot is found by its caller, and only a stub is replaced
+    // (xor al, al; ret on 10.40, 12.61 and 13.00). New items get their durability from the build itself there (10.40 0x1726830).
+    if (!ServerModDurability)
+    {
+        static bool bSearched = false;
+        if (bSearched)
+        {
+            return false;
+        }
+        bSearched = true;
     }
 
     void** PlayerControllerVTable = PlayerControllerDefault ? *reinterpret_cast<void***>(PlayerControllerDefault) : nullptr;
@@ -22384,6 +22435,17 @@ bool Finder::ResolveDurabilityLive(UFunction* ServerModDurability, UObject* Play
         else
         {
             ModIndex = VirtualSlot(FindVirtualCall(InterfaceAdjust, InterfaceAdjust + 0x20));
+        }
+    }
+
+    if (!ServerModDurability)
+    {
+        ModIndex = PlayerControllerDefault && Natives::AFortPlayerController_InventoryOwnerInterface > 0 && WeaponItemEntryGuidOffset > 0 ? FindModDurabilityIndex(WeaponItemEntryGuidOffset) : -1;
+        const uintptr_t ModDurability = ModIndex >= 0 ? VTableEntry(*reinterpret_cast<void***>(reinterpret_cast<uint8_t*>(PlayerControllerDefault) + Natives::AFortPlayerController_InventoryOwnerInterface), ModIndex) : 0;
+        if (!Finder::BodyIs(ModDurability, { 0x32, 0xC0, 0xC3 }) && !Finder::BodyIs(ModDurability, { 0x33, 0xC0, 0xC3 }))
+        {
+            Log::Info(L"Finder: IFortInventoryOwnerInterface::ModDurability (slot {}) not found or not stripped, left alone", ModIndex);
+            return false;
         }
     }
 
@@ -22509,6 +22571,15 @@ bool Finder::ResolveDurabilityLive(UFunction* ServerModDurability, UObject* Play
                 break;
             }
         }
+    }
+
+    if (!ServerModDurability)
+    {
+        // Without DestroyedDueToDurability the worn item still leaves the inventory, and with it the hands.
+        Natives::IFortInventoryOwnerInterface_ModDurabilityIndex = ModIndex;
+        Natives::AFortWeapon_DestroyedDueToDurabilityIndex = bDestroyedAmbiguous ? -1 : DestroyedIndex;
+        Log::Info(L"Finder: IFortInventoryOwnerInterface::ModDurability slot 0x{:X} (stripped), AFortWeapon::DestroyedDueToDurability slot {}", ModIndex, Natives::AFortWeapon_DestroyedDueToDurabilityIndex);
+        return true;
     }
 
     if (ModIndex < 0 || SetDurabilityIndex < 0 || bSetDurabilityAmbiguous || !bSetDurabilityStripped || DestroyedIndex < 0 || bDestroyedAmbiguous)

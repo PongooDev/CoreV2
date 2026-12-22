@@ -56,6 +56,7 @@ public:
     bool HandlePendingDestroy();
 
     static ptrdiff_t PendingDestroyDueToDurabilityOffset();
+    static ptrdiff_t ItemEntryGuidOffset();
     static uint8_t PendingDestroyDueToDurabilityMask();
 
 private:

@@ -75,6 +75,7 @@
 #include "Vehicles/FortVehicleSeatWeaponComponent.h"
 #include "Weapons/FortWeapon.h"
 
+#include <cfloat>
 #include <vector>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerController, Log, All);
@@ -2776,6 +2777,19 @@ bool AFortPlayerController::RemoveInventoryItem(const FGuid& ItemGuid, int32_t C
 #endif
 }
 
+// The building pieces and the gadget placers (Decoy, B.A.S.E., Air Strike...) have a maximum of 1: a single wear would
+// take a tool the player can't craft again. 13.20's 40 have no durability at all, but 8.00 to 12.61's data couldn't be
+// read, so Core leaves both classes alone. Traps are placers by class (FortTrapItemDefinition derives
+// FortDecoItemDefinition) but can be crafted, and wear as the game has them.
+static bool IsPlacerOrBuildingPiece(const UFortWorldItemDefinition* ItemDefinition)
+{
+    static UClass* const BuildingClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortBuildingItemDefinition");
+    static UClass* const DecoClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortDecoItemDefinition");
+    static UClass* const TrapClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortTrapItemDefinition");
+    return (BuildingClass && ItemDefinition->IsA(BuildingClass))
+        || (DecoClass && ItemDefinition->IsA(DecoClass) && !(TrapClass && ItemDefinition->IsA(TrapClass)));
+}
+
 bool AFortPlayerController::ModDurability(const FGuid& ItemGuid, float DurabilityMod, bool bForceSet)
 {
 #if WITH_SERVER_CODE
@@ -2789,10 +2803,27 @@ bool AFortPlayerController::ModDurability(const FGuid& ItemGuid, float Durabilit
             return false;
         }
 
+        if (!bForceSet && DurabilityMod < 0.0f && !HasServerModDurability() && IsPlacerOrBuildingPiece(ItemDefinition))
+        {
+            return false;
+        }
+
+        // An item the profile was sent in the middle of the mission, after the bind that filled in the others.
+        if (!bForceSet && !HasServerModDurability())
+        {
+            Inventory->InitializeLoadedDurability(WorldItem);
+        }
+
         FFortItemEntry& ItemEntry = WorldItem->ItemEntry;
         const float MaxDurability = ItemDefinition->GetMaxDurability(WorldItem->GetLevel());
-        const float NewDurability = FMath::Clamp(bForceSet ? DurabilityMod : ItemEntry.Durability + DurabilityMod, 0.0f, FMath::Max(MaxDurability, 0.0f));
-        WorldItem->SetDurability(NewDurability);
+        float NewDurability = FMath::Clamp(bForceSet ? DurabilityMod : ItemEntry.Durability + DurabilityMod, 0.0f, FMath::Max(MaxDurability, 0.0f));
+        // A saved 1.0 reads as never tracked (AFortInventory::InitializeLoadedDurability): the save drops the entry's
+        // stateValues (10.40 0x1725D60). A launcher with one use left is kept a step below it, which its next use still ends.
+        if (!HasServerModDurability() && NewDurability == 1.0f && MaxDurability > 1.0f)
+        {
+            NewDurability = 1.0f - FLT_EPSILON;
+        }
+        Inventory->UpdateWorldItemDurability(WorldItem, NewDurability);
         if (NewDurability <= 0.0f)
         {
             HandleItemZeroDurability(ItemGuid);
@@ -3478,16 +3509,17 @@ ptrdiff_t AFortPlayerController::QuickBarsOffset()
     return Member_QuickBars.IsAvailable() ? Member_QuickBars.GetOffsetChecked() : -1;
 }
 
+bool AFortPlayerController::HasServerModDurability()
+{
+    static const bool bHasServerModDurability = FindStaticFunction_ServerModDurability() != nullptr;
+    return bHasServerModDurability;
+}
+
 bool AFortPlayerController::ResolveDurability()
 {
-    // 8.00 drops the ServerModDurability RPC (its item entries carry the durability themselves): nothing to resolve.
-    UFunction* Function = FindStaticFunction_ServerModDurability();
-    if (!Function)
-    {
-        return false;
-    }
-    return Finder::ResolveDurabilityLive(Function, StaticClass()->GetDefaultObject(false), FFortItemEntry::DurabilityOffset(),
-        AFortWeapon::PendingDestroyDueToDurabilityOffset(), AFortWeapon::PendingDestroyDueToDurabilityMask());
+    // Null from 8.00 on, which drops the RPC; the weapon's wear still goes through the interface.
+    return Finder::ResolveDurabilityLive(FindStaticFunction_ServerModDurability(), StaticClass()->GetDefaultObject(false), FFortItemEntry::DurabilityOffset(),
+        AFortWeapon::PendingDestroyDueToDurabilityOffset(), AFortWeapon::PendingDestroyDueToDurabilityMask(), AFortWeapon::ItemEntryGuidOffset());
 }
 
 // The game's own: its exec (6.00 0x1524540) calls the virtual (vtable +0x1948) that the native stat event senders call
@@ -4162,6 +4194,12 @@ bool AFortPlayerController::RemoveInventoryItemHK(void* InventoryOwner, const FG
 bool AFortPlayerController::ModDurabilityHK(void* InventoryOwner, const FGuid& ItemGuid, float DurabilityMod, bool bForceSet)
 {
     AFortPlayerController* PlayerController = FromInventoryOwner(static_cast<IFortInventoryOwnerInterface*>(InventoryOwner));
+    // 8.00 on it is restored for Save the World only: Battle Royale and Creative keep what those builds do now (nothing
+    // wears). Their items' durability data wasn't checked against limited uses that are counted another way.
+    if (!HasServerModDurability() && AFortGameModeAthena::GetCurrent(PlayerController))
+    {
+        return ModDurabilityOG(InventoryOwner, ItemGuid, DurabilityMod, bForceSet);
+    }
     return PlayerController->ModDurability(ItemGuid, DurabilityMod, bForceSet);
 }
 

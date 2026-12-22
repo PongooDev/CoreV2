@@ -161,6 +161,66 @@ void AFortInventory::UpdateWorldItemPhantomReserveAmmo(UFortWorldItem* WorldItem
 #endif
 }
 
+void AFortInventory::UpdateWorldItemDurability(UFortWorldItem* WorldItem, float NewDurability)
+{
+#if WITH_SERVER_CODE
+    if (!WorldItem)
+    {
+        return;
+    }
+
+    WorldItem->SetDurability(NewDurability);
+    FFortItemEntry& ItemEntry = WorldItem->ItemEntry;
+    FFortItemList& ItemList = Inventory;
+    FFortItemEntry* const ReplicatedEntry = ItemList.FindReplicatedEntry(ItemEntry.ItemGuid);
+    if (ReplicatedEntry && ReplicatedEntry != &ItemEntry && ReplicatedEntry->Durability != NewDurability)
+    {
+        ReplicatedEntry->Durability = NewDurability;
+        ItemList.MarkItemDirty(*ReplicatedEntry);
+    }
+#endif
+}
+
+bool AFortInventory::InitializeLoadedDurability(UFortWorldItem* WorldItem)
+{
+#if WITH_SERVER_CODE
+    // UFortWorldItem::PopulateFromMcpItem (10.40 0x173A4C0) reads the entry from the profile item's attributes and leaves
+    // what they don't name at the entry's default (Durability 1.0, 10.40 0x16EE450), so a weapon saved while nothing wore
+    // would break within its first shots. The build's own CreateItem (10.40 0x1726830) fills in the maximum the same way
+    // when DurabilityInitialized isn't set, but the save drops that state (0x1725D60), so here the value decides: an item
+    // worn down to 0 was removed, and AFortPlayerController::ModDurability never leaves one at the default.
+    UFortWorldItemDefinition* const ItemDefinition = WorldItem && WorldItem->HasDurability() ? Cast<UFortWorldItemDefinition>(WorldItem->GetItemDefinitionBP()) : nullptr;
+    UFortWorldItem* const WorldItemDefault = static_cast<UFortWorldItem*>(UFortWorldItem::StaticClass()->GetDefaultObject(false));
+    if (!ItemDefinition || !WorldItemDefault)
+    {
+        return false;
+    }
+
+    FFortItemEntry& ItemEntry = WorldItem->ItemEntry;
+    FFortItemEntry& DefaultEntry = WorldItemDefault->ItemEntry;
+    const float Durability = ItemEntry.Durability;
+    if (ItemEntry.GetIntValue(EFortItemEntryState::GetDurabilityInitialized()) != 0)
+    {
+        return false;
+    }
+    if (Durability > 0.0f && Durability != DefaultEntry.Durability)
+    {
+        // Its own: marked, so a copy keeps the wear (AddWorldItemCopy, once it is dropped and picked up again).
+        WorldItem->SetDurability(Durability);
+        return false;
+    }
+    const float MaxDurability = ItemDefinition->GetMaxDurability(WorldItem->GetLevel());
+    if (MaxDurability <= 0.0f)
+    {
+        return false;
+    }
+    UpdateWorldItemDurability(WorldItem, MaxDurability);
+    return true;
+#else
+    return false;
+#endif
+}
+
 void AFortInventory::RemoveWorldItem(UFortWorldItem* WorldItem)
 {
 #if WITH_SERVER_CODE

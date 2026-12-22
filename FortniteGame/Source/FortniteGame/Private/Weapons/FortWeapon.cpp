@@ -129,16 +129,21 @@ bool AFortWeapon::HandlePendingDestroy()
     return Natives::AFortWeapon_HandlePendingDestroy && Natives::AFortWeapon_HandlePendingDestroy(this);
 }
 
+ptrdiff_t AFortWeapon::ItemEntryGuidOffset()
+{
+    return Member_ItemEntryGuid.GetOffsetChecked();
+}
+
 ptrdiff_t AFortWeapon::PendingDestroyDueToDurabilityOffset()
 {
-    return PendingDestroyDueToDurabilityMember().GetOffsetChecked();
+    Reflection::FMemberInfo& Member = PendingDestroyDueToDurabilityMember();
+    return Member.IsAvailable() ? Member.GetOffsetChecked() : -1;
 }
 
 uint8_t AFortWeapon::PendingDestroyDueToDurabilityMask()
 {
     Reflection::FMemberInfo& Member = PendingDestroyDueToDurabilityMember();
-    Member.GetOffsetChecked();
-    return Member.GetFieldMask();
+    return Member.IsAvailable() ? Member.GetFieldMask() : 0;
 }
 
 void AFortWeap_EditingTool::SetEditActor(ABuildingSMActor* NewEditActor)

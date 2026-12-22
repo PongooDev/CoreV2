@@ -619,7 +619,8 @@ void UFortWorldItem::HookVTables()
         }
     }
 
-    if (!AFortPlayerController::ResolveDurability())
+    // 8.00 on, the item's creation doesn't use it (10.40 0x1726830 fills the entry itself), so it isn't looked for.
+    if (!AFortPlayerController::ResolveDurability() || Natives::UFortWorldItem_SetDurabilityIndex < 0)
     {
         return;
     }

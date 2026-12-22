@@ -470,6 +470,8 @@ public:
     static ptrdiff_t QuickBarsOffset();
     static ptrdiff_t MyFortPawnOffset() { return Member_MyFortPawn.GetOffsetChecked(); }
     static bool ResolveDurability();
+    // The RPC 8.00 dropped; from there on Core restores the wear itself, for Save the World.
+    static bool HasServerModDurability();
 
     static void Hook();
     static void HookVTables();

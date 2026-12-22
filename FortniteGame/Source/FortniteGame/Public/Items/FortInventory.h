@@ -40,6 +40,9 @@ public:
     void UpdateWorldItemCount(UFortWorldItem* WorldItem, int32_t NewCount, bool bResetRegenCooldown = true);
     void UpdateWorldItemLoadedAmmo(UFortWorldItem* WorldItem, int32_t NewLoadedAmmo);
     void UpdateWorldItemPhantomReserveAmmo(UFortWorldItem* WorldItem, int32_t InCount);
+    void UpdateWorldItemDurability(UFortWorldItem* WorldItem, float NewDurability);
+    // Full durability for an item loaded without one (8.00+). False when the item has one of its own.
+    bool InitializeLoadedDurability(UFortWorldItem* WorldItem);
     void RemoveWorldItem(UFortWorldItem* WorldItem);
     void RemoveWorldItemCount(UFortWorldItem* WorldItem, int32_t Count);
     int32_t AddWorldItemCopy(AFortPlayerController* Owner, const FFortItemEntry& Source, int32_t Count, int32_t MaxNewItems, TArray<UFortWorldItem*>* OutNewItems = nullptr);

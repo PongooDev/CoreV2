@@ -4,16 +4,22 @@
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortGameState.h"
+#include "Items/FortInventory.h"
 #include "Player/FortPlayerController.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "Hooks.h"
+#include "Log.h"
+#include "Logging/LogMacros.h"
 #include "Natives.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
 
 #include <cstring>
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 void* UFortMcpProfileWorld::BindToPlayerController(AFortPlayerController* PlayerController, bool bUseOutpostInventory)
 {
@@ -34,6 +40,22 @@ void* UFortMcpProfileWorld::BindToPlayerController(AFortPlayerController* Player
         else
         {
             bIsInventoryInitialized = true;
+        }
+    }
+
+    // Every world profile binds here: the theaters' backpacks (theater0, the event and Ventures ones) and the outpost.
+    AFortInventory* const BoundInventory = *reinterpret_cast<AFortInventory**>(Profile + Natives::UFortMcpProfileWorld_Inventory);
+    if (BoundInventory && !AFortPlayerController::HasServerModDurability())
+    {
+        int32_t Initialized = 0;
+        TArray<UFortWorldItem*>& Items = static_cast<FFortItemList&>(BoundInventory->Inventory).ItemInstances;
+        for (int32_t Index = 0; Index < Items.Num(); ++Index)
+        {
+            Initialized += BoundInventory->InitializeLoadedDurability(Items[Index]) ? 1 : 0;
+        }
+        if (Initialized > 0)
+        {
+            UE_LOG(LogFort, Log, TEXT("%s: %d of %d items came without a durability and start at full"), *static_cast<const FString&>(ProfileId), Initialized, Items.Num());
         }
     }
 

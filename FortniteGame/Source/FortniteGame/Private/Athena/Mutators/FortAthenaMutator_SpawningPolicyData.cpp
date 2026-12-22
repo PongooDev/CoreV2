@@ -509,6 +509,15 @@ void UBotELOSpawningInfo::PostActorSpawn(AActor* SpawnedActor, AFortAthenaMutato
 #endif
 }
 
+TOptional<float> UBotELOSpawningInfo::GetSkill() const
+{
+    if (!PostActorSpawnOG)
+    {
+        return TOptional<float>();
+    }
+    return *reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(this) + BotSpawningDataInfoOffset() + 8);
+}
+
 void UBotELOSpawningInfo::PostActorSpawnHK(UBotELOSpawningInfo* This, AActor* SpawnedActor, AFortAthenaMutator_SpawningPolicyBase* SpawningPolicy)
 {
     This->PostActorSpawn(SpawnedActor, SpawningPolicy);

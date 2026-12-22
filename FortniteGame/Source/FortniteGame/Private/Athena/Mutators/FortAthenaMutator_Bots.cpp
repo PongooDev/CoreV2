@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Athena/Mutators/FortAthenaMutator_Bots.h"
+#include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
@@ -530,7 +531,31 @@ void AFortAthenaMutator_Bots::OnAllBotsSpawnedHK(AFortAthenaMutator_Bots* This)
 #endif
 }
 
-void AFortAthenaMutator_Bots::OnBotSpawnedBySpawnAI()
+UBotELOSpawningInfo* AFortAthenaMutator_Bots::GetSpawningInfoBeingSpawned() const
+{
+    if (!Member_NextSpawnTime.IsAvailable() || !Member_CachedMMRSpawningInfo.IsAvailable() || !FMMRSpawningBotsRuntimeInfo::HasELOSpawningInfos() || !UBotELOSpawningInfo::IsAvailable())
+    {
+        return nullptr;
+    }
+    // The infos share one item, so one spawn delay: the latest time is this update's. An info it tried first and had nothing
+    // queued for has the same time, so of equal ones the last in the update's order.
+    const FNextSpawnTimeMap& NextSpawnTime = Reflection::AccessMember<FNextSpawnTimeMap>(this, Member_NextSpawnTime);
+    UBotELOSpawningInfo* Info = nullptr;
+    float LatestTime = 0.0f;
+    for (UObject* const Object : CachedMMRSpawningInfo.ELOSpawningInfos)
+    {
+        UBotELOSpawningInfo* const Candidate = Cast<UBotELOSpawningInfo>(Object);
+        const float* const Time = Candidate ? NextSpawnTime.Find(Candidate) : nullptr;
+        if (Time && (!Info || *Time >= LatestTime))
+        {
+            Info = Candidate;
+            LatestTime = *Time;
+        }
+    }
+    return Info;
+}
+
+void AFortAthenaMutator_Bots::OnBotSpawnedBySpawnAI(AFortAthenaAIBotController* LastPlayerBot)
 {
 #if WITH_SERVER_CODE
     // OnAllBotsSpawned compares the bots wanted with the manager's own (registered in the controller's BeginPlay) itself.
@@ -543,9 +568,30 @@ void AFortAthenaMutator_Bots::OnBotSpawnedBySpawnAI()
     {
         return;
     }
+    // Read now, inside the spawning update; set once SpawnAI's own skill set component has run.
+    const UBotELOSpawningInfo* const Info = GetSpawningInfoBeingSpawned();
+    const TOptional<float> Skill = Info ? Info->GetSkill() : TOptional<float>();
+    // A henchman's spawn finds the last player bot unchanged: that one has its skill already.
+    static TWeakObjectPtr<AFortAthenaAIBotController> LastSkilledBot;
+    const TWeakObjectPtr<AFortAthenaAIBotController> WeakBot(LastPlayerBot && LastSkilledBot.Get() != LastPlayerBot ? LastPlayerBot : nullptr);
+    LastSkilledBot = LastPlayerBot;
     const TWeakObjectPtr<AFortAthenaMutator_Bots> WeakThis(this);
-    World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakThis, AllBotsSpawned]()
+    World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakThis, WeakBot, Skill, AllBotsSpawned]()
     {
+        AFortAthenaAIBotController* const Controller = WeakBot.Get();
+        if (Controller && Controller->IsAnAthenaGameParticipant() && Skill.IsSet() && Skill.GetValue() > 0.0f)
+        {
+            Controller->OverrideSkill(Skill.GetValue());
+        }
+        else if (Controller)
+        {
+            static int32_t Logged = 0;
+            if (Logged < 5)
+            {
+                ++Logged;
+                UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s keeps its spawner data's skill (MMR bracket's %.0f)"), *reinterpret_cast<UObject*>(Controller)->GetName(), Skill.IsSet() ? Skill.GetValue() : -1.0f);
+            }
+        }
         AFortAthenaMutator_Bots* const Mutator = WeakThis.Get();
         if (Mutator && !AllBotsSpawned(Mutator))
         {

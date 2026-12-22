@@ -2,6 +2,7 @@
 
 #include "Containers/Array.h"
 #include "GameplayEffect.h"
+#include "Misc/Optional.h"
 #include "Reflection.h"
 #include "UObject/AssetPtr.h"
 #include "UObject/Object.h"
@@ -104,6 +105,9 @@ public:
     DefineOptionalUProperty(UFortAthenaMutator_PlayerBotSpawningPolicyData*, BotSpawningDataInfo)
     static bool IsAvailable() { return StaticClass() && Member_BotSpawningDataInfo.IsAvailable(); }
     static int32_t BotSpawningDataInfoOffset() { return Member_BotSpawningDataInfo.GetOffsetChecked(); }
+    // The skill of the MMR table's row this info was made from (+0xB0, unreflected; HookVTable checks PostActorSpawn reads
+    // it). Unset where that check failed.
+    TOptional<float> GetSkill() const;
 
     // 11.00 (CL-9562734 UBotELOSpawningInfo_VFT slot 0x55, 0x13FD660): the policy hands each bot here, not to the player
     // bot item's own PostActorSpawn. It runs the item's configure helper (0x14570A0: the same body as the item's

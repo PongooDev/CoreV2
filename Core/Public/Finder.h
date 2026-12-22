@@ -674,6 +674,8 @@ namespace Finder
     // 11.00+: AFortAthenaMutator_Bots::InitializeMMRInfos (Natives::AFortAthenaMutator_Bots_InitializeMMRInfos), for the
     // bots-only test match (-CoreBotMatch). False on a build without it.
     bool ResolvePhoebeInitializeMMRInfosLive();
+    // 13.00+: Natives::AFortAthenaAIBotController_OverrideSkill, which stores the controller's Skill at SkillOffset.
+    bool ResolveBotOverrideSkillLive(int32_t SkillOffset);
     // 11.50+: Natives::UFortServerBotManagerAthena_CacheBusDropPOILocations. False on a build without it.
     bool ResolveBusDropPOILocationsLive();
     // 12.00+: Natives::UFortServerBotManagerAthena_InitRemainingSquadsToUseAllPOIs and the member's offset, from that setup.

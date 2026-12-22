@@ -2011,7 +2011,12 @@ UFortServerBotManagerAthena* UFortServerBotManagerAthena::GetServerBotManagerFor
 #if WITH_SERVER_CODE
     if (AFortAthenaMutator_Bots* const BotMutator = Manager && IsAvailable() ? static_cast<AFortAthenaMutator_Bots*>(Manager->CachedBotMutator) : nullptr)
     {
-        BotMutator->OnBotSpawnedBySpawnAI();
+        // The component asks with the pawn's world (13.00 0x1C95AB0: GetWorld, vtable +0x150), not the pawn. Its controller,
+        // which exists by then, has put itself last in PlayerBots from its BeginPlay (henchmen have MangBotControllers).
+        const ptrdiff_t PlayerBotsOffset = Natives::UFortServerBotManagerAthena_PlayerBotsOffset;
+        const TStructArray<FFortServerBotInfo>* const PlayerBots = PlayerBotsOffset > 0 && FFortServerBotInfo::StaticStruct()
+            ? reinterpret_cast<const TStructArray<FFortServerBotInfo>*>(reinterpret_cast<const uint8_t*>(Manager) + PlayerBotsOffset) : nullptr;
+        BotMutator->OnBotSpawnedBySpawnAI(PlayerBots && PlayerBots->Num() > 0 ? static_cast<AFortAthenaAIBotController*>((*PlayerBots)[PlayerBots->Num() - 1].BotController) : nullptr);
     }
 #endif
     return Manager;

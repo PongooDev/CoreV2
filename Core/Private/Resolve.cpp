@@ -28332,6 +28332,30 @@ bool Finder::ResolvePlaceBotOnTeamLive()
     return true;
 }
 
+bool Finder::ResolveBotOverrideSkillLive(int32_t SkillOffset)
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::AFortAthenaAIBotController_OverrideSkill != nullptr;
+    }
+    bSearched = true;
+
+    // 13.00 CL-13649278 0x1A93CC0, 13.20 CL-13777676 0x1AF5190: push...; movss [rcx+568h], xmm1 (Skill); mov rdi, rcx;
+    // mov dword ptr [rcx+...], 0. The one function in .text that opens so.
+    const std::initializer_list<int32_t> Opening = { 0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x48, 0x83, 0xEC, 0x20,
+        0xF3, 0x0F, 0x11, 0x89, SkillOffset & 0xFF, (SkillOffset >> 8) & 0xFF, (SkillOffset >> 16) & 0xFF, 0x00, 0x48, 0x8B, 0xF9, 0xC7, 0x81 };
+    const uintptr_t Found = SkillOffset > 0 ? FindInstruction(Finder::TextBegin(), Finder::TextEnd(), Opening) : 0;
+    if (!Found || FindInstruction(Found + 1, Finder::TextEnd(), Opening))
+    {
+        Log::Info(L"Finder: AFortAthenaAIBotController::OverrideSkill {}", Found ? L"has several candidates" : L"not found");
+        return false;
+    }
+    Natives::AFortAthenaAIBotController_OverrideSkill = reinterpret_cast<decltype(Natives::AFortAthenaAIBotController_OverrideSkill)>(Found);
+    Log::Info(L"Finder: AFortAthenaAIBotController::OverrideSkill at 0x{:X}", Found - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveBotBrainActivationLive(int32_t BehaviorTreeOffset)
 {
     static bool bSearched = false;

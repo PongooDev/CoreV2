@@ -396,6 +396,10 @@ namespace Natives
     // Finder::ResolveBotBrainActivationLive.
     inline bool (*AFortAthenaAIBotController_StartBehaviorTree)(AActor* This, UObject* InBehaviorTree) = nullptr;
     inline ptrdiff_t UFortServerBotManagerAthena_CanActivateBotsBrainOffset = -1;
+    // 13.00+ (CL-13649278 0x1A93CC0, 13.20 0x1AF5190; intact), Finder::ResolveBotOverrideSkillLive: stores the skill and
+    // digests the bot's skill sets again at it. Its own caller (0x1EB14B0, from the storm circles) gives the living bots
+    // the skills PhoebeMMRSpawning's bracket has for circles 3, 4 and 5.
+    inline void (*AFortAthenaAIBotController_OverrideSkill)(AActor* This, float NewSkill) = nullptr;
     // 11.00+: the bot manager's team and squad of the last bot it placed (AFortTeamInfoAthena*, uint8; Core's names; CL-9603448
     // and CL-9728272 +0xEB8, +0xEC0): the next bot joins them while the team has room. Finder::ResolveBotTeamLive.
     inline ptrdiff_t UFortServerBotManagerAthena_LastBotTeamOffset = -1;

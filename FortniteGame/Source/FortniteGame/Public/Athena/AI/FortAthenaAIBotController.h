@@ -138,6 +138,9 @@ public:
     DefineUProperty(UObject*, CachedBotManager)
     // The tree the configure step gave the bot (UBehaviorTree*), which RunBehaviorTree keeps.
     DefineOptionalUProperty(UObject*, BehaviorTree)
+    DefineOptionalUProperty(float, Skill)
+    // The build's own (Natives::AFortAthenaAIBotController_OverrideSkill); nothing where it isn't found (before 13.00).
+    void OverrideSkill(float NewSkill);
     // 21.40's AFortAthenaAIBotController::RunBehaviorTree override (vtable +0x850; Natives::
     // AFortAthenaAIBotController_StartBehaviorTree): keeps a non-null BTAsset in BehaviorTree, then runs the tree
     // (AAIController::RunBehaviorTree) only while CachedBotManager is null or has bCanActivateBotsBrain. 11.00 to 12.21

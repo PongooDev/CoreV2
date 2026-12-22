@@ -630,6 +630,24 @@ static FString DescribePath(AActor* Controller, const FVector& Start, const FVec
 }
 #endif
 
+void AFortAthenaAIBotController::OverrideSkill(float NewSkill)
+{
+#if WITH_SERVER_CODE
+    if (!Member_Skill.IsAvailable() || !Finder::ResolveBotOverrideSkillLive(Member_Skill.GetOffsetChecked()))
+    {
+        return;
+    }
+    const float FormerSkill = Skill;
+    Natives::AFortAthenaAIBotController_OverrideSkill(this, NewSkill);
+    static int32_t Logged = 0;
+    if (Logged < 10)
+    {
+        ++Logged;
+        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s plays at skill %.0f, its MMR bracket's (its spawner data's was %.0f)"), *reinterpret_cast<UObject*>(this)->GetName(), Skill, FormerSkill);
+    }
+#endif
+}
+
 bool AFortAthenaAIBotController::RunBehaviorTree(UObject* BTAsset)
 {
     if (!Natives::AFortAthenaAIBotController_StartBehaviorTree)

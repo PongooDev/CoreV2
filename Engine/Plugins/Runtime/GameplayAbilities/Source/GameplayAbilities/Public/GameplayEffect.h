@@ -153,12 +153,25 @@ struct FActiveGameplayEffectHandle
 
 static_assert(sizeof(FActiveGameplayEffectHandle) == 8);
 
+// Epic's FGameplayEffectModifiedAttribute: an attribute an executed effect changed, and by how much in all.
+struct FGameplayEffectModifiedAttribute
+{
+    DefineUnrealStruct(FGameplayEffectModifiedAttribute, GameplayAbilities)
+    DefineUStructProperty(FGameplayAttribute, Attribute)
+    DefineUProperty(float, TotalMagnitude)
+};
+
 // Epic's FGameplayEffectSpec: an effect to apply or applied, its definition (Def, the effect class's default object) with
 // the level, context and magnitudes it was made with.
 struct FGameplayEffectSpec
 {
     DefineUnrealStruct(FGameplayEffectSpec, GameplayAbilities)
     DefineUProperty(UGameplayEffect*, Def)
+    DefineUStructArrayProperty(FGameplayEffectModifiedAttribute, ModifiedAttributes)
+    static bool HasModifiedAttributes()
+    {
+        return Member_ModifiedAttributes.IsAvailable() && FGameplayEffectModifiedAttribute::StaticStruct();
+    }
 };
 
 // DECLARE_MULTICAST_DELEGATE_TwoParams(FOnGameplayAttributeChange, float, const FGameplayEffectModCallbackData*): an

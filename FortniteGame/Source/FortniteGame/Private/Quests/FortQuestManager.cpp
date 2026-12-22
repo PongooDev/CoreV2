@@ -80,6 +80,7 @@ static TArray<TPair<UFortQuestManager*, UFortQuestItem*>> PartyAssistedQuestsOf(
 static void BindPawnDidDamage(UFortQuestManager* QuestManager, APawn* PlayerPawn);
 static void FlushDamageDoneWhenDue(UFortQuestManager* QuestManager, AFortPlayerController* PlayerController, AFortPawn* Pawn);
 static void FlushDamageDone(UFortQuestManager* QuestManager, AFortPawn* Pawn);
+static void SendBuildingDamageEvent(UFortQuestManager* QuestManager, UAbilitySystemComponent* Target, const FGameplayEffectSpec& Spec);
 static void SendDamageEvent(UFortQuestManager* QuestManager, AActor* DamagedActor, int32_t Count, AActor* DamageCauser, const FGameplayTagContainer& DamageTags = FGameplayTagContainer());
 static void AppendLocationTags(const UFortQuestManager* QuestManager, FGameplayTagContainer& Tags);
 static void SendStatEventWithTagsHK(UFortQuestManager* This, const void* CustomStatName, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count, bool bFlush);
@@ -115,6 +116,8 @@ static FName DirectStatObjective;
 // Set while a timer's flush of the pawn's recorded damage runs (UFortQuestManager::BindDamageDone): the pawn plays on, so
 // its events are saved as the others are.
 static bool bInTimedDamageFlush = false;
+// Set while SendBuildingDamageEvent sends its event: only an objective that names a Building.Type takes it.
+static bool bSendingBuildingDamage = false;
 
 // Whether the match's playlist keeps its players' quests where they are (Playground's bIgnoreDefaultQuests, CoreV2
 // #344). False before 3.5, whose playlists aren't data assets.
@@ -1211,6 +1214,28 @@ static bool InlineStatMatches(const FFortQuestObjectiveStat& Stat, uint8_t Type,
     return true;
 }
 
+// Whether the inline stat asks for a target of some Building.Type (13.00's feat_damage_dumpster_fire,
+// Building.Type.Prop.Hiding.Dumpster, and feat_damage_structure_burning_flaregun, Building.Type.Player).
+static bool AsksForBuildingType(const FFortQuestObjectiveStat& Stat)
+{
+    const FGameplayTag BuildingType{ FName(L"Building.Type", FNAME_Find) };
+    if (!BuildingType.IsValid() || !FFortQuestObjectiveStat::HasTagConditions())
+    {
+        return false;
+    }
+    FGameplayTagContainer Asked;
+    TStructArray<FInlineObjectiveStatTagCheckEntry>& Conditions = Stat.TagConditions;
+    for (int32_t Index = 0; Index < Conditions.Num(); ++Index)
+    {
+        FInlineObjectiveStatTagCheckEntry& Entry = Conditions[Index];
+        if (static_cast<uint8_t>(Entry.Type) == 0 && static_cast<bool>(Entry.Require))
+        {
+            Asked.AddTag(Entry.Tag);
+        }
+    }
+    return Asked.HasTag(BuildingType);
+}
+
 // The first of the objective's inline stats that takes the event, if the build has them. Its condition is the caller's
 // to evaluate, as the row's is.
 static const FFortQuestObjectiveStat* MatchingInlineStat(FFortMcpQuestObjectiveInfo& Objective, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags,
@@ -1223,6 +1248,10 @@ static const FFortQuestObjectiveStat* MatchingInlineStat(FFortMcpQuestObjectiveI
     TStructArray<FFortQuestObjectiveStat>& Stats = Objective.InlineObjectiveStats;
     for (int32_t Index = 0; Index < Stats.Num(); ++Index)
     {
+        if (bSendingBuildingDamage && !AsksForBuildingType(Stats[Index]))
+        {
+            continue;
+        }
         if (InlineStatMatches(Stats[Index], Type, TargetObject, TargetTags, SourceTags, ContextTags))
         {
             return &Stats[Index];
@@ -2508,7 +2537,7 @@ static void SendStatEventToQuests(UFortQuestManager* This, const void* CustomSta
             KillerState->IncrementKillStreak();
         }
     }
-    if (PlayerController && !AssistedQuest && !bCustom)
+    if (PlayerController && !AssistedQuest && !bCustom && !bSendingBuildingDamage)
     {
         CheckForXPTriggerOnStatEvent(This, PlayerController, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count);
         CheckForTakedownXPEvents(This, PlayerController, Type, TargetObject, TargetTags, SourceTags, ContextTags);
@@ -2593,7 +2622,7 @@ static void SendStatEventToQuests(UFortQuestManager* This, const void* CustomSta
                 }
                 else if (static_cast<uint8_t>(Objective.ItemEvent) == NoItemEvent)
                 {
-                    bMatches = ObjectiveMatches(Objective, Type, TargetTags, SourceTags, ContextTags, *DefinitionName);
+                    bMatches = !bSendingBuildingDamage && ObjectiveMatches(Objective, Type, TargetTags, SourceTags, ContextTags, *DefinitionName);
                     // 12.50 on, an objective can hold its stats itself (Storm the Agency's "Land at The Agency" has no row).
                     // One with both moves once: the inline stats are only asked when no row took the event.
                     if (!bMatches)
@@ -3313,7 +3342,7 @@ void UFortQuestManager::BindDamageDone(UAbilitySystemComponent* AbilitySystem)
         }
     }
     const FDelegateHandle Handle = AbilitySystem->OnGameplayEffectAppliedDelegateToTarget.AddLambda(
-        [WeakThis = TWeakObjectPtr<UFortQuestManager>(this), bNativeFlush](UAbilitySystemComponent*, const FGameplayEffectSpec&, FActiveGameplayEffectHandle)
+        [WeakThis = TWeakObjectPtr<UFortQuestManager>(this), bNativeFlush](UAbilitySystemComponent* Target, const FGameplayEffectSpec& Spec, FActiveGameplayEffectHandle)
         {
             UFortQuestManager* const QuestManager = WeakThis.Get();
             UFortRegisteredPlayerInfo* const PlayerInfo = QuestManager ? Cast<UFortRegisteredPlayerInfo>(QuestManager->GetOuter()) : nullptr;
@@ -3328,6 +3357,7 @@ void UFortQuestManager::BindDamageDone(UAbilitySystemComponent* AbilitySystem)
                 FlushDamageDoneWhenDue(QuestManager, PlayerController, Pawn);
                 return;
             }
+            SendBuildingDamageEvent(QuestManager, Target, Spec);
             FlushDamageDone(QuestManager, Pawn);
         });
     if (Handle.IsValid())
@@ -3437,6 +3467,99 @@ static void FlushDamageDone(UFortQuestManager* QuestManager, AFortPawn* Pawn)
         }
         QuestManager->SendStatEvent(EFortQuestObjectiveStatEvent::GetDamage(), nullptr, Event.TargetTags, SourceTags, ContextTags, Event.Count, false);
     }
+#endif
+}
+
+#if WITH_SERVER_CODE
+// Whether an open challenge asks for damage to some Building.Type: only then is a hit on a building worth an event (a
+// player hits walls all match long). Each definition's answer is kept.
+static bool HasQuestsAskingForBuildingDamage(UFortQuestManager* QuestManager)
+{
+    const uint8_t DamageType = static_cast<uint8_t>(EFortQuestObjectiveStatEvent::GetDamage());
+    const ptrdiff_t ListsOffset = Natives::UFortQuestManager_StatEventQuestsOffset;
+    if (ListsOffset < 0 || DamageType >= EFortQuestObjectiveStatEvent::GetMax_None() || !FFortMcpQuestObjectiveInfo::HasInlineObjectiveStats())
+    {
+        return false;
+    }
+    static TMap<FName, bool> Asks;
+    for (UFortQuestItem* const Quest : reinterpret_cast<const TArray<UFortQuestItem*>*>(reinterpret_cast<uintptr_t>(QuestManager) + ListsOffset)[DamageType])
+    {
+        UFortQuestItemDefinitionObjectives* const Definition = Quest ? Cast<UFortQuestItemDefinitionObjectives>(Quest->GetQuestDefinition()) : nullptr;
+        if (!Definition)
+        {
+            continue;
+        }
+        const bool* Known = Asks.Find(Definition->GetFName());
+        if (!Known)
+        {
+            bool bAsks = false;
+            TStructArray<FFortMcpQuestObjectiveInfo>& Objectives = Definition->Objectives;
+            for (int32_t Index = 0; Index < Objectives.Num() && !bAsks; ++Index)
+            {
+                TStructArray<FFortQuestObjectiveStat>& Stats = Objectives[Index].InlineObjectiveStats;
+                for (int32_t Stat = 0; Stat < Stats.Num() && !bAsks; ++Stat)
+                {
+                    bAsks = static_cast<uint8_t>(Stats[Stat].Type) == DamageType && AsksForBuildingType(Stats[Stat]);
+                }
+            }
+            Known = &Asks.Add(Definition->GetFName(), bAsks);
+        }
+        if (*Known)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
+
+// 13.00+: the Damage event of a hit on a building, with the building's own tags. The pawn's record can't give it:
+// 13.00's 0x2783A60 keeps only the target tags UFortGameData's DamageDoneTargetQuest_AllowedTags has (no Building.Type or
+// Curie one), and OnDidDamage tells of pawns alone. Epic's quest manager has a sender of its own, batched by
+// BuildingEventFlushDelaySeconds (10.30 on, 21.40 too), which went with the server code. Best guess: sent as each effect
+// of the player's has been applied to the building, the count the damage it did (UFortHealthSet's Damage). A fire's later
+// ticks aren't applied anew, so only its first hit counts.
+static void SendBuildingDamageEvent(UFortQuestManager* QuestManager, UAbilitySystemComponent* Target, const FGameplayEffectSpec& Spec)
+{
+#if WITH_SERVER_CODE
+    ABuildingActor* const Building = Target ? Cast<ABuildingActor>(Target->GetOuter()) : nullptr;
+    if (!Building || !FFortQuestObjectiveStat::HasTagConditions() || !FGameplayEffectSpec::HasModifiedAttributes()
+        || !HasQuestsAskingForBuildingDamage(QuestManager))
+    {
+        return;
+    }
+    const FName DamageName(L"Damage", FNAME_Find);
+    float Damage = 0.0f;
+    TStructArray<FGameplayEffectModifiedAttribute>& Modified = Spec.ModifiedAttributes;
+    for (int32_t Index = 0; Index < Modified.Num(); ++Index)
+    {
+        const FGameplayAttribute& Attribute = Modified[Index].Attribute;
+        const UProperty* const Property = Attribute.GetUProperty();
+        if (Property && Property->GetFName() == DamageName)
+        {
+            Damage += Modified[Index].TotalMagnitude;
+        }
+    }
+    const int32_t Count = FMath::RoundToInt(Damage);
+    if (Count <= 0)
+    {
+        return;
+    }
+    FGameplayTagContainer TargetTags;
+    UFortQuestManager::AppendOwnedGameplayTags(reinterpret_cast<UObject*>(Building), TargetTags);
+    FGameplayTagContainer SourceTags;
+    FGameplayTagContainer ContextTags;
+    QuestManager->GetSourceAndContextTags(SourceTags, ContextTags);
+    AppendLocationTags(QuestManager, SourceTags);
+    static bool bLogged = false;
+    if (!bLogged)
+    {
+        bLogged = true;
+        UE_LOG(LogFortQuest, Log, TEXT("Quests: the first building damage event for %s: %d against %s (%s)"), *QuestManager->GetName(), Count, *Building->GetName(), *DescribeDamageTags(TargetTags));
+    }
+    bSendingBuildingDamage = true;
+    QuestManager->SendStatEvent(EFortQuestObjectiveStatEvent::GetDamage(), reinterpret_cast<UObject*>(Building), TargetTags, SourceTags, ContextTags, Count, false);
+    bSendingBuildingDamage = false;
 #endif
 }
 

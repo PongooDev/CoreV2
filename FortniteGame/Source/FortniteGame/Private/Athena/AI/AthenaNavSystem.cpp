@@ -2413,7 +2413,7 @@ bool UAthenaNavSystem::SpawnMissingPlayerBotNavigationData(UWorld* World)
     }
     FNavDataConfig& Config = NavData->NavDataConfig;
     UE_LOG(LogAthenaNavMesh, Log, TEXT("Battle Royale navigation: %s had no navigation data (none in the build's levels); the engine's SpawnMissingNavigationData made %s for agent %s (radius %.0f, height %.0f) in %s, runtime generation %d, ")
-        TEXT("generated around the bots (invokers only), %d in all, SupportedAgentsMask 0x%X -> 0x%X, %.0f ms; build lock 0x%X, octree %s"),
+        TEXT("its tiles made in the match, %d in all, SupportedAgentsMask 0x%X -> 0x%X, %.0f ms; build lock 0x%X, octree %s"),
         *NameOf(reinterpret_cast<UObject*>(NavSys)), *NameOf(reinterpret_cast<UObject*>(NavData)), *static_cast<FName>(Config.Name).ToString(), static_cast<float>(Config.AgentRadius), static_cast<float>(Config.AgentHeight),
         *NameOf(reinterpret_cast<UObject*>(reinterpret_cast<UObject*>(NavData)->GetOuter())), ANavigationData::HasRuntimeGeneration() ? static_cast<int32_t>(NavData->RuntimeGeneration) : -1, NavDataSet.Num(),
         OldMask, Mask ? *Mask : 0xFFFFFFFFu, SpawnMs, static_cast<int32_t>(NavSys->NavBuildingLockFlags),

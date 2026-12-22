@@ -2367,6 +2367,9 @@ bool UFortPlaysetItemDefinition::RebuildLevelSaveRecord()
     const FString IslandWords = Key + L"_" + GroundKey;
     const TArray<FPlaysetLevel>& Levels = GetPlaysetLevels();
     const int32_t NumTried = !bIsland ? 6 : NumWanted > 1 ? 4 : 0;
+    // Each one tried is a level loaded in this frame. No playset's level is further from its name on 13.00 or 13.20
+    // (Military_S_Gallery_SkyBlue_a: 12); 112 of 13.20's 237 playsets without a level have none this near.
+    constexpr int32_t MaxDistance = 12;
     TArray<int32_t> Nearest;
     TArray<int32_t> Distances;
     for (int32_t Index = 0; NumWanted > 0 && Index < Levels.Num(); ++Index)
@@ -2377,6 +2380,10 @@ bool UFortPlaysetItemDefinition::RebuildLevelSaveRecord()
         }
         const int32_t Distance = bIsland ? NameDistance(GroundKey, Levels[Index].Key) - 1000 * NumSharedWords(IslandWords, Levels[Index].Key)
             : NameDistance(Key, Levels[Index].Key);
+        if (!bIsland && Distance > MaxDistance)
+        {
+            continue;
+        }
         int32_t At = Nearest.Num();
         while (At > 0 && Distances[At - 1] > Distance)
         {
@@ -2409,6 +2416,7 @@ bool UFortPlaysetItemDefinition::RebuildLevelSaveRecord()
         TMap<FName, int32_t> Found;
         int32_t NumFound = 0;
         int32_t NumOthers = 0;
+        bool bOnlyWanted = true;
         for (AActor* const Actor : Level->GetActors())
         {
             if (!Actor)
@@ -2416,13 +2424,15 @@ bool UFortPlaysetItemDefinition::RebuildLevelSaveRecord()
                 continue;
             }
             const FName ClassName = Actor->GetClass()->GetFName();
-            if (++Found.FindOrAdd(ClassName) <= Wanted.FindRef(ClassName))
+            const int32_t NumWantedOfClass = Wanted.FindRef(ClassName);
+            if (++Found.FindOrAdd(ClassName) <= NumWantedOfClass)
             {
                 ++NumFound;
             }
             else
             {
                 ++NumOthers;
+                bOnlyWanted &= NumWantedOfClass == 0;
             }
         }
         // A level of the playset's own name may have changed a little since the record was saved.
@@ -2436,7 +2446,10 @@ bool UFortPlaysetItemDefinition::RebuildLevelSaveRecord()
             BestFound = NumFound;
             BestOthers = NumOthers;
         }
-        if ((bIsland || Distances[Try] == 0) && Source == Level)
+        // Every actor there and none of them too often (the rest is the level's own: its settings, brush and lights): it is
+        // the one, without loading the others.
+        const bool bExact = NumFound == NumWanted && bOnlyWanted;
+        if ((bIsland || Distances[Try] == 0 || bExact) && Source == Level)
         {
             break;
         }

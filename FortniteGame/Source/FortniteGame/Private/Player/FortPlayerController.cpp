@@ -2286,7 +2286,8 @@ void AFortPlayerController::DropSpecificItem(const UFortItemDefinition* DropItem
     for (int32_t Index = 0; Index < Instances.Num(); ++Index)
     {
         FFortItemEntry* ItemEntry = Instances[Index] ? &static_cast<FFortItemEntry&>(Instances[Index]->ItemEntry) : nullptr;
-        if (ItemEntry && static_cast<UFortItemDefinition*>(ItemEntry->ItemDefinition) == DropItemDef && ItemEntry->Count > 0)
+        const UFortWorldItemDefinition* const ItemDefinition = ItemEntry ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry->ItemDefinition)) : nullptr;
+        if (ItemDefinition && ItemDefinition == DropItemDef && ItemDefinition->CanBePickupWithCount(ItemEntry->Count))
         {
             const FGuid ItemGuid = ItemEntry->ItemGuid;
             ServerSpawnInventoryDrop_Implementation(ItemGuid, static_cast<int32_t>(ItemEntry->Count));
@@ -2313,7 +2314,8 @@ void AFortPlayerController::TossSpecificItem(const UFortItemDefinition* DropItem
     for (int32_t Index = 0; Index < Instances.Num(); ++Index)
     {
         FFortItemEntry* ItemEntry = Instances[Index] ? &static_cast<FFortItemEntry&>(Instances[Index]->ItemEntry) : nullptr;
-        if (ItemEntry && static_cast<UFortItemDefinition*>(ItemEntry->ItemDefinition) == DropItemDef && ItemEntry->Count > 0)
+        const UFortWorldItemDefinition* const ItemDefinition = ItemEntry ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry->ItemDefinition)) : nullptr;
+        if (ItemDefinition && ItemDefinition == DropItemDef && ItemDefinition->CanBePickupWithCount(ItemEntry->Count))
         {
             const FGuid ItemGuid = ItemEntry->ItemGuid;
             DropInventoryItem(ItemGuid, static_cast<int32_t>(ItemEntry->Count), false, &TossOverrideData);

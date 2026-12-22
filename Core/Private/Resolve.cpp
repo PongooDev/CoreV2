@@ -10728,6 +10728,37 @@ bool Finder::ResolveCraftingLive()
     Natives::UFortSchematicItem_ServerCraftSchematicIndex = CraftIndex;
     Natives::UFortSchematicItem_CanCraftSchematic = reinterpret_cast<decltype(Natives::UFortSchematicItem_CanCraftSchematic)>(CanCraft);
     Natives::AFortPlayerController_GetSchematicForItem = reinterpret_cast<decltype(Natives::AFortPlayerController_GetSchematicForItem)>(GetSchematicForItem);
+
+    // GetSchematicDefinitionAtTier (7.10+): the only function both CanCraftSchematic (for the recipe) and
+    // ServerCraftSchematic_Implementation (for the ItemCrafted event) call that makes virtual calls of its own, the
+    // schematic's definition first (7.40 0x11DC0E0, 8.51 0x14914A0, 10.40 0x1B10750, 11.31 0x1FA5280, 12.00 0x2291D30,
+    // 12.61 0x2538220, 13.00 0x29873E0, 13.20 0x2A1B050).
+    UFunction* const ServerCraftRpc = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerController:ServerCraftSchematic");
+    if (ServerCraftRpc && ServerCraftRpc->FindPropertyByName(FName(L"RequestedTier", FNAME_Find)))
+    {
+        uintptr_t AtTier = 0;
+        bool bOnlyOne = true;
+        const std::vector<std::pair<uintptr_t, uintptr_t>> CanCraftCalls = Finder::DirectCalls(CanCraft, CanCraftEnd);
+        for (const auto& [Site, Target] : Finder::DirectCalls(ServerCraft, ServerCraftEnd))
+        {
+            const uintptr_t Called = Target;
+            const uintptr_t CalledEnd = Called != AtTier && std::any_of(CanCraftCalls.begin(), CanCraftCalls.end(), [Called](const auto& Call) { return Call.second == Called; }) ? Finder::FunctionEnd(Called) : 0;
+            if (CalledEnd && VirtualSlot(FindVirtualCall(Called, CalledEnd)) >= 0)
+            {
+                bOnlyOne = bOnlyOne && !AtTier;
+                AtTier = Called;
+            }
+        }
+        if (AtTier && bOnlyOne)
+        {
+            Natives::UFortSchematicItem_GetSchematicDefinitionAtTier = reinterpret_cast<decltype(Natives::UFortSchematicItem_GetSchematicDefinitionAtTier)>(AtTier);
+            Log::Info(L"Finder: UFortSchematicItem::GetSchematicDefinitionAtTier at +0x{:X}", AtTier - Finder::ImageBase());
+        }
+        else
+        {
+            Log::Warning(L"Finder: UFortSchematicItem::GetSchematicDefinitionAtTier not found, no crafting below a schematic's own tier");
+        }
+    }
     Log::Info(L"Finder: UFortSchematicItem::ServerCraftSchematic is slot 0x{:X} (CanCraftSchematic 0x{:X}, AFortPlayerController::GetSchematicForItem 0x{:X})",
         CraftIndex, CanCraft - Finder::ImageBase(), GetSchematicForItem - Finder::ImageBase());
     return true;

@@ -5,12 +5,16 @@
 #include "Hooks.h"
 #include "Items/FortInventory.h"
 #include "Items/FortItemDefinition.h"
+#include "Items/FortPickup.h"
 #include "Items/FortQuickBars.h"
 #include "Items/FortSchematicItemDefinition.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
+#include "Math/NumericLimits.h"
+#include "Missions/FortItemCollectedParams.h"
 #include "Natives.h"
+#include "Pawns/FortPawn.h"
 #include "Player/FortPlayerController.h"
 #include "Quests/FortQuestManager.h"
 #include "ReflectionParams.h"
@@ -50,7 +54,7 @@ UFortItemDefinition* FFortItemQuantityPair::LoadItemDefinition() const
     return Cast<UFortItemDefinition>(Loaded);
 }
 
-bool UFortAlterableItem::GetActiveAlterationTemplateIds(TArray<FString>& OutTemplateIds, TArray<UObject*>& OutDefinitions) const
+bool UFortAlterableItem::GetActiveAlterationTemplateIds(TArray<FString>& OutTemplateIds, TArray<UObject*>& OutDefinitions, int32_t PretendLevel) const
 {
     if (!Member_Alterations.IsAvailable() || !Member_AlterationInstances.IsAvailable() || !FFortItemEntry::HasAlterations())
     {
@@ -59,7 +63,7 @@ bool UFortAlterableItem::GetActiveAlterationTemplateIds(TArray<FString>& OutTemp
 
     const TArray<FString>& TemplateIds = Alterations;
     const TArray<UObject*>& Instances = AlterationInstances;
-    const TArray<UObject*> Active = GetActiveAlterations();
+    const TArray<UObject*> Active = GetActiveAlterations(PretendLevel);
     for (UObject* Definition : Active)
     {
         for (int32_t Index = 0; Definition && Index < Instances.Num() && Index < TemplateIds.Num(); ++Index)
@@ -105,6 +109,31 @@ bool UFortSchematicItem::TakesRequestedTier()
     return bTakesTier;
 }
 
+bool UFortSchematicItem::TakesCraftAmount()
+{
+    static const bool bTakesAmount = []
+    {
+        UFunction* Rpc = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerController:ServerCraftSchematic");
+        return Rpc && Rpc->FindPropertyByName(FName(L"CraftAmount", FNAME_Find)) != nullptr;
+    }();
+    return bTakesAmount;
+}
+
+UFortSchematicItemDefinition* UFortSchematicItem::GetSchematicDefinitionAtTier(uint8_t RequestedTier) const
+{
+    UFortSchematicItemDefinition* const OwnDefinition = Cast<UFortSchematicItemDefinition>(reinterpret_cast<UObject*>(GetItemDefinitionBP()));
+    if (RequestedTier == 0 || !OwnDefinition)
+    {
+        return OwnDefinition;
+    }
+    // Core reads the lower definition's recipe and quantity by its UFunctions.
+    if (Natives::UFortSchematicItem_GetSchematicDefinitionAtTier && UFortSchematicItemDefinition::FindStaticFunction_GetRecipe() && UFortSchematicItemDefinition::FindStaticFunction_GetQuantityProduced())
+    {
+        return Natives::UFortSchematicItem_GetSchematicDefinitionAtTier(this, RequestedTier);
+    }
+    return UFortItemDefinition::HasTier() && RequestedTier < static_cast<uint8_t>(OwnDefinition->Tier) ? nullptr : OwnDefinition;
+}
+
 bool UFortSchematicItem::CanCraftSchematic(AFortPlayerController* PlayerController, uint8_t& OutFailCause, bool bConsiderReservedItems, int32_t Count, uint8_t RequestedTier)
 {
     if (!Natives::UFortSchematicItem_CanCraftSchematic && !Finder::ResolveCraftingLive())
@@ -127,18 +156,24 @@ bool UFortSchematicItem::CanCraftSchematic(AFortPlayerController* PlayerControll
 int32_t UFortSchematicItem::ServerCraftSchematic(AFortPlayerController* PlayerController, int32_t PostCraftSlot, int32_t CraftAmount, uint8_t RequestedTier)
 {
 #if WITH_SERVER_CODE
-    // The RPC (ItemId, PostCraftSlot, bIsQuickCrafted in every build Core supports, and RequestedTier from 7.10) crafts
-    // once. The slot it passes on is where the item goes, never an amount: read as one, a quick bar slot above 0 crafted
-    // and charged that many times.
+    // The slot the RPC passes on is where the item goes, never an amount: read as one, a quick bar slot above 0 crafted and
+    // charged that many times.
     uint8_t FailCause = 0;
     const int32_t Count = CraftAmount > 0 ? CraftAmount : 1;
-    // 7.10's Down-Tier Crafting: a tier below the schematic's own crafts the lower tier's item from its own recipe. Core
-    // only crafts the schematic's own tier, so a lower one is refused rather than charged and given as the higher.
-    const UFortItemDefinition* OwnDefinition = GetItemDefinitionBP();
-    if (RequestedTier != 0 && OwnDefinition && UFortItemDefinition::HasTier() && RequestedTier < static_cast<uint8_t>(OwnDefinition->Tier))
+    // The amount is the client's, and CanCraftSchematic multiplies each cost by it as an int32 (13.20 0x2A09900): a huge one
+    // wraps to a free craft of as many items. No backpack holds the ingredients of this many.
+    if (Count > MAX_uint16)
     {
-        UE_LOG(LogFort, Warning, TEXT("ServerCraftSchematic: %s at tier %d, below its own %d: down-tier crafting isn't restored yet"), *GetName(), static_cast<int32_t>(RequestedTier),
-            static_cast<int32_t>(static_cast<uint8_t>(OwnDefinition->Tier)));
+        UE_LOG(LogFort, Warning, TEXT("ServerCraftSchematic: %s refused, an amount of %d"), *GetName(), Count);
+        return 0;
+    }
+    // 7.10's Down-Tier Crafting: a tier below the schematic's own crafts the lower tier's item from its own recipe. Without
+    // that definition it's refused rather than charged and given as the higher (CanCraftSchematic doesn't test it for null).
+    UFortSchematicItemDefinition* const Definition = GetSchematicDefinitionAtTier(RequestedTier);
+    const bool bLowerTier = static_cast<const UFortItemDefinition*>(Definition) != GetItemDefinitionBP();
+    if (!Definition)
+    {
+        UE_LOG(LogFort, Warning, TEXT("ServerCraftSchematic: %s has no definition at tier %d"), *GetName(), static_cast<int32_t>(RequestedTier));
         return 0;
     }
     if (!PlayerController || !CanCraftSchematic(PlayerController, FailCause, false, Count, RequestedTier))
@@ -147,9 +182,8 @@ int32_t UFortSchematicItem::ServerCraftSchematic(AFortPlayerController* PlayerCo
         return 0;
     }
 
-    UFortSchematicItemDefinition* Definition = Cast<UFortSchematicItemDefinition>(reinterpret_cast<UObject*>(GetItemDefinitionBP()));
-    UFortWorldItemDefinition* ResultDefinition = Definition ? Definition->GetResultWorldItemDefinition() : nullptr;
-    const int32_t QuantityProduced = GetSchematicQuantityProduced() * Count;
+    UFortWorldItemDefinition* ResultDefinition = Definition->GetResultWorldItemDefinition();
+    const int32_t QuantityProduced = (bLowerTier ? Definition->GetQuantityProduced() : GetSchematicQuantityProduced()) * Count;
     if (!ResultDefinition || QuantityProduced <= 0)
     {
         UE_LOG(LogFort, Warning, TEXT("ServerCraftSchematic: %s has no result item (definition %s, quantity %d)"), *GetName(), *GetNameSafe(Definition), QuantityProduced);
@@ -158,32 +192,22 @@ int32_t UFortSchematicItem::ServerCraftSchematic(AFortPlayerController* PlayerCo
 
     if (!PlayerController->bCraftFree)
     {
-        // Crafts what's missing of an ingredient from its own schematic, then takes the ingredient if it's consumed.
-        const auto SpendIngredient = [PlayerController, Count](UFortWorldItemDefinition* IngredientDefinition, int32_t PerCraft, bool bIsConsumed)
+        struct FIngredient
         {
-            const int32_t Needed = PerCraft * Count;
-            if (!IngredientDefinition || Needed <= 0)
+            UFortWorldItemDefinition* Definition;
+            int32_t Needed;
+            bool bIsConsumed;
+        };
+        TArray<FIngredient> Ingredients;
+        const auto AddIngredient = [&Ingredients, Count](UFortWorldItemDefinition* IngredientDefinition, int32_t PerCraft, bool bIsConsumed)
+        {
+            if (IngredientDefinition && PerCraft > 0)
             {
-                return;
-            }
-
-            const int32_t Owned = PlayerController->GetItemQuantity(IngredientDefinition);
-            if (Owned < Needed)
-            {
-                if (UFortSchematicItem* IngredientSchematic = PlayerController->GetSchematicForItem(IngredientDefinition))
-                {
-                    const int32_t IngredientProduced = FMath::Max(IngredientSchematic->GetSchematicQuantityProduced(), 1);
-                    IngredientSchematic->ServerCraftSchematic(PlayerController, -1, (Needed - Owned + IngredientProduced - 1) / IngredientProduced);
-                }
-            }
-
-            if (bIsConsumed)
-            {
-                UFortKismetLibrary::K2_RemoveItemFromPlayer(PlayerController, IngredientDefinition, Needed);
+                Ingredients.Add(FIngredient{ IngredientDefinition, PerCraft * Count, bIsConsumed });
             }
         };
 
-        if (UFunction* GetRecipe = FindStaticFunction_GetSchematicRecipe())
+        if (UFunction* GetRecipe = bLowerTier ? UFortSchematicItemDefinition::FindStaticFunction_GetRecipe() : FindStaticFunction_GetSchematicRecipe())
         {
             // 1.11 has no GetSchematicRequirements: its recipe's costs, read as 1.11's CanCraftSchematic (0x6CEC30) reads
             // them, each cost's item loaded from its soft pointer. Every cost is taken: CanCraftSchematic and the reserved
@@ -191,12 +215,12 @@ int32_t UFortSchematicItem::ServerCraftSchematic(AFortPlayerController* PlayerCo
             // ammo rows of CraftingRecipes_New leave false. Reading it made crafting free: the client's reservation ended with the
             // craft and the ingredients were back (#193).
             Reflection::FParams RecipeFrame(GetRecipe, true);
-            const FRecipe* Recipe = GetSchematicRecipe(RecipeFrame);
+            const FRecipe* Recipe = bLowerTier ? Definition->GetRecipe(RecipeFrame) : GetSchematicRecipe(RecipeFrame);
             TStructArray<FFortItemQuantityPair>* Costs = Recipe ? &Recipe->RecipeCosts : nullptr;
             for (int32_t Index = 0; Costs && Index < Costs->Num(); ++Index)
             {
                 FFortItemQuantityPair& Cost = (*Costs)[Index];
-                SpendIngredient(Cast<UFortWorldItemDefinition>(reinterpret_cast<UObject*>(Cost.LoadItemDefinition())), Cost.Quantity, true);
+                AddIngredient(Cast<UFortWorldItemDefinition>(reinterpret_cast<UObject*>(Cost.LoadItemDefinition())), Cost.Quantity, true);
             }
         }
         else
@@ -206,16 +230,115 @@ int32_t UFortSchematicItem::ServerCraftSchematic(AFortPlayerController* PlayerCo
             for (int32_t Index = 0; Index < Requirements.Num(); ++Index)
             {
                 FSchematicRequirement& Requirement = Requirements[Index];
-                SpendIngredient(Cast<UFortWorldItemDefinition>(reinterpret_cast<UObject*>(static_cast<UFortItemDefinition*>(Requirement.ItemDefinition))), Requirement.Count, Requirement.bIsConsumed);
+                AddIngredient(Cast<UFortWorldItemDefinition>(reinterpret_cast<UObject*>(static_cast<UFortItemDefinition*>(Requirement.ItemDefinition))), Requirement.Count, Requirement.bIsConsumed);
             }
             FMemory::Free(Requirements.GetData());
+        }
+
+        // What's missing of an ingredient is crafted from its own schematic, at the same tier as CanCraftSchematic checks it
+        // (13.20 0x2A09900 passes its tier on). All of it has to be there before anything is taken.
+        for (const FIngredient& Ingredient : Ingredients)
+        {
+            const int32_t Owned = PlayerController->GetItemQuantity(Ingredient.Definition);
+            UFortSchematicItem* const IngredientSchematic = Owned < Ingredient.Needed ? PlayerController->GetSchematicForItem(Ingredient.Definition) : nullptr;
+            if (IngredientSchematic)
+            {
+                const int32_t IngredientProduced = FMath::Max(IngredientSchematic->GetSchematicQuantityProduced(), 1);
+                IngredientSchematic->ServerCraftSchematic(PlayerController, -1, (Ingredient.Needed - Owned + IngredientProduced - 1) / IngredientProduced, RequestedTier);
+            }
+        }
+        for (const FIngredient& Ingredient : Ingredients)
+        {
+            const int32_t Owned = PlayerController->GetItemQuantity(Ingredient.Definition);
+            if (Owned < Ingredient.Needed)
+            {
+                UE_LOG(LogFort, Warning, TEXT("ServerCraftSchematic: %s x%d stopped, %d of %d %s"), *GetName(), Count, Owned, Ingredient.Needed, *Ingredient.Definition->GetName());
+                return 0;
+            }
+        }
+        for (const FIngredient& Ingredient : Ingredients)
+        {
+            if (Ingredient.bIsConsumed)
+            {
+                UFortKismetLibrary::K2_RemoveItemFromPlayer(PlayerController, Ingredient.Definition, Ingredient.Needed);
+            }
         }
     }
 
     UFortQuestManager* QuestManager = PlayerController->GetQuestManager(ESubGame::GetCampaign());
+    // The schematic's level, held to a lower tier's top (best guess: the update's "lower level", Epic's body is in no build).
+    int32_t Level = GetLevel();
+    if (bLowerTier && UFortSchematicItemDefinition::HasMaxLevel() && Definition->MaxLevel > 0)
+    {
+        Level = FMath::Min(Level, static_cast<int32_t>(Definition->MaxLevel));
+    }
+    // From 4.2 every weapon and trap schematic carries one perk per alteration slot (Core-Backend #270). The item crafted
+    // from it carries the perks its level and rarity unlock, as the backend's CraftWorldItem gives them: the weapon then
+    // applies them when it's equipped and a placed trap gets them, both from the item's GetActiveAlterations.
+    TArray<FString> AlterationTemplateIds;
+    TArray<UObject*> Alterations;
+    GetActiveAlterationTemplateIds(AlterationTemplateIds, Alterations, bLowerTier ? Level : -1);
     if (ResultDefinition->GetMaxStackSize() > 1)
     {
-        UFortKismetLibrary::K2_GiveItemToPlayer(PlayerController, ResultDefinition, QuantityProduced, true);
+        // Traps stack too. CanCraftSchematic measures the room for an entry of the schematic's level and perks (13.20
+        // 0x251DEE0's arguments), so that's what is given; ammo's and ingredients' schematics are level 1 without perks.
+        // It measures one craft's items whatever the count, so what doesn't fit is handled as GiveItemToInventoryOwner does:
+        // a trap past the backpack's size is kept as overflow, anything else drops at the pawn.
+        AFortInventory* const StackInventory = PlayerController->WorldInventory;
+        if (Alterations.Num() == 0 || !StackInventory)
+        {
+            UFortKismetLibrary::K2_GiveItemToPlayer(PlayerController, ResultDefinition, QuantityProduced, true, FMath::Max(Level, 1));
+        }
+        else
+        {
+            UScriptStruct* const EntryStruct = FFortItemEntry::StaticStruct();
+            TArray<uint8_t> EntryStorage;
+            EntryStorage.AddZeroed(static_cast<int32_t>(EntryStruct->GetStructureSize()));
+            FFortItemEntry* const CraftedEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
+            FFortItemEntry::Construct(CraftedEntry, ResultDefinition, QuantityProduced, FMath::Max(Level, 1));
+            CraftedEntry->SetAlterations(AlterationTemplateIds, Alterations);
+            const int32_t Given = StackInventory->AddItemStacks(*CraftedEntry, QuantityProduced - StackInventory->GetOverflowAmount(*CraftedEntry, false), -1, true, true,
+                [StackInventory](UFortWorldItem* Existing, int32_t Added)
+                {
+                    FFortItemEntry& ExistingEntry = Existing->ItemEntry;
+                    StackInventory->UpdateWorldItemCount(Existing, ExistingEntry.Count + Added);
+                    ExistingEntry.AddNewItemCount(Added, true);
+                },
+                [&](int32_t StackCount, bool bOverflow) -> UFortWorldItem*
+                {
+                    UFortWorldItem* const WorldItem = Cast<UFortWorldItem>(ResultDefinition->CreateTemporaryItemInstanceBP(StackCount, FMath::Max(Level, 1)));
+                    if (!WorldItem)
+                    {
+                        return nullptr;
+                    }
+                    FFortItemEntry& NewEntry = WorldItem->ItemEntry;
+                    NewEntry.inventory_overflow_date = bOverflow;
+                    NewEntry.SetAlterations(AlterationTemplateIds, Alterations);
+                    WorldItem->SetOwningControllerForTemporaryItem(PlayerController);
+                    StackInventory->AddWorldItem(WorldItem);
+                    NewEntry.SetNewItemCount(StackCount, true);
+                    if (!bOverflow)
+                    {
+                        PlayerController->TryAddToQuickBar(WorldItem);
+                    }
+                    return WorldItem;
+                });
+            AFortPawn* const Pawn = PlayerController->MyFortPawn;
+            if (Given < QuantityProduced && Pawn)
+            {
+                CraftedEntry->Count = QuantityProduced - Given;
+                const FVector Location = Pawn->GetTransform().GetLocation();
+                if (AFortPickup* const Pickup = AFortPickup::CreatePickup(PlayerController->GetWorld(), *CraftedEntry, &Location))
+                {
+                    Pickup->TossPickup(Location, Pawn, 0);
+                }
+            }
+            EntryStruct->DestroyStruct(CraftedEntry);
+            if (Given > 0)
+            {
+                UFortItemCollectedParams::SendItemCollected(PlayerController, ResultDefinition, Given);
+            }
+        }
         if (QuestManager)
         {
             QuestManager->SendItemStatEvent(EFortQuestObjectiveStatEvent::GetCraft(), ResultDefinition, QuantityProduced);
@@ -225,13 +348,6 @@ int32_t UFortSchematicItem::ServerCraftSchematic(AFortPlayerController* PlayerCo
 
     AFortInventory* Inventory = PlayerController->WorldInventory;
     AFortQuickBars* Bars = PlayerController->QuickBars;
-    const int32_t Level = GetLevel();
-    // From 4.2 every weapon and trap schematic carries one perk per alteration slot (Core-Backend #270). The item crafted
-    // from it carries the perks its level and rarity unlock, as the backend's CraftWorldItem gives them: the weapon then
-    // applies them when it's equipped and a placed trap gets them, both from the item's GetActiveAlterations.
-    TArray<FString> AlterationTemplateIds;
-    TArray<UObject*> Alterations;
-    GetActiveAlterationTemplateIds(AlterationTemplateIds, Alterations);
     for (int32_t Crafted = 0; Crafted < QuantityProduced; ++Crafted)
     {
         UFortWorldItem* WorldItem = Cast<UFortWorldItem>(ResultDefinition->CreateTemporaryItemInstanceBP(1, Level));
@@ -303,9 +419,16 @@ void UFortSchematicItem::HookVTables()
     }
 }
 
-int32_t UFortSchematicItem::ServerCraftSchematicHK(UFortSchematicItem* This, AFortPlayerController* PlayerController, int32_t PostCraftSlot, uint8_t RequestedTier)
+int32_t UFortSchematicItem::ServerCraftSchematicHK(UFortSchematicItem* This, AFortPlayerController* PlayerController, int32_t PostCraftSlot, int32_t CraftAmountOrTier, uint8_t RequestedTier)
 {
-    // RequestedTier is only there from 7.10 (the game's own call, 0x12ECD30: Schematic, PlayerController, PostCraftSlot,
-    // RequestedTier); before it r9 holds nothing of the call's.
-    return This->ServerCraftSchematic(PlayerController, PostCraftSlot, 1, TakesRequestedTier() ? RequestedTier : 0);
+    // Before 7.10 r9 holds nothing of the call's. 7.10 passes RequestedTier in it (the game's own call, 0x12ECD30:
+    // Schematic, PlayerController, PostCraftSlot, RequestedTier). With a CraftAmount in the RPC, r9d is the amount and the
+    // tier is the fifth argument: 7.40 0x1427E0D, 8.51 0x17046F0, 9.41 0x196E340, 10.40 0x19C6920, 11.31 0x1E3CB28, 12.00
+    // 0x21307B0, 12.21 0x225BE00, 12.61 0x2399A70, 13.20 0x287E190. Read as a tier, an amount of 1 refused every schematic
+    // above tier I.
+    if (TakesCraftAmount())
+    {
+        return This->ServerCraftSchematic(PlayerController, PostCraftSlot, CraftAmountOrTier, TakesRequestedTier() ? RequestedTier : 0);
+    }
+    return This->ServerCraftSchematic(PlayerController, PostCraftSlot, 1, TakesRequestedTier() ? static_cast<uint8_t>(CraftAmountOrTier) : 0);
 }

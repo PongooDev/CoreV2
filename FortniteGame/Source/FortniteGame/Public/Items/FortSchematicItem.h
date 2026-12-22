@@ -7,6 +7,7 @@
 
 class AFortPlayerController;
 class UFortItemDefinition;
+class UFortSchematicItemDefinition;
 
 namespace Reflection
 {
@@ -59,7 +60,8 @@ class UFortAlterableItem : public UFortItem
 public:
     // The template ids of the perks GetActiveAlterations returns, in its order: what a crafted item's
     // AlterationDefinitions carries. False when the build has no perks on schematics.
-    bool GetActiveAlterationTemplateIds(TArray<FString>& OutTemplateIds, TArray<UObject*>& OutDefinitions) const;
+    // PretendLevel: the perks of the schematic at that level (-1: its own).
+    bool GetActiveAlterationTemplateIds(TArray<FString>& OutTemplateIds, TArray<UObject*>& OutDefinitions, int32_t PretendLevel = -1) const;
 
 private:
     DefineUProperty(TArray<FString>, Alterations)
@@ -84,16 +86,21 @@ public:
     bool CanCraftSchematic(AFortPlayerController* PlayerController, uint8_t& OutFailCause, bool bConsiderReservedItems, int32_t Count, uint8_t RequestedTier = 0);
     // The game calls it with the RPC's PostCraftSlot, the primary quick bar slot the crafted item goes to (-1: the first
     // free one), as 2.2's AFortPlayerController::ServerCraftSchematic_Implementation (0x897AD0) does; 7.10's (0x12ECCA0)
-    // passes the RPC's RequestedTier after it; 21.40's has CraftAmount and RequestedTier. Core crafts an ingredient's
-    // shortfall with a CraftAmount of its own.
+    // passes the RPC's RequestedTier after it, and once the RPC has a CraftAmount (seen from 7.40 to 13.20, and 21.40)
+    // that comes before the tier. Core crafts an ingredient's shortfall with a CraftAmount of its own.
     int32_t ServerCraftSchematic(AFortPlayerController* PlayerController, int32_t PostCraftSlot, int32_t CraftAmount = 1, uint8_t RequestedTier = 0);
 
     // From 7.10 (CL-4667333, Down-Tier Crafting) crafting takes a tier: AFortPlayerController::ServerCraftSchematic has
     // RequestedTier.
     static bool TakesRequestedTier();
+    // The RPC has a CraftAmount (bulk crafting).
+    static bool TakesCraftAmount();
+    // The schematic's own definition for 0 or a tier at or above its own, else the lower tier's that it evolved from.
+    // Null when the build's can't be found or the schematic has no such tier.
+    UFortSchematicItemDefinition* GetSchematicDefinitionAtTier(uint8_t RequestedTier) const;
 
     static void HookVTables();
 
 private:
-    static int32_t ServerCraftSchematicHK(UFortSchematicItem* This, AFortPlayerController* PlayerController, int32_t PostCraftSlot, uint8_t RequestedTier);
+    static int32_t ServerCraftSchematicHK(UFortSchematicItem* This, AFortPlayerController* PlayerController, int32_t PostCraftSlot, int32_t CraftAmountOrTier, uint8_t RequestedTier);
 };

@@ -80,6 +80,7 @@ class AFortPlayerPawn;
 class UFortItemDefinition;
 class UFortWeaponItemDefinition;
 class UFortSchematicItem;
+class UFortSchematicItemDefinition;
 class UFortQuestManager;
 class UFortRegisteredPlayerInfo;
 class UGameInstance;
@@ -828,6 +829,8 @@ namespace Natives
     inline bool (*UFortSchematicItem_CanCraftSchematic)(UFortSchematicItem* This, AFortPlayerController* PlayerController, uint8_t* OutFailCause, bool bConsiderReservedItems, int32_t Count) = nullptr;
     inline UFortSchematicItem* (*AFortPlayerController_GetSchematicForItem)(AFortPlayerController* This, const UFortItemDefinition* ItemDefinition) = nullptr;
     inline int32_t UFortSchematicItem_ServerCraftSchematicIndex = -1;
+    // From 7.10. Null where it isn't found: a craft below the schematic's own tier is refused.
+    inline UFortSchematicItemDefinition* (*UFortSchematicItem_GetSchematicDefinitionAtTier)(const UFortSchematicItem* This, uint8_t RequestedTier) = nullptr;
     inline bool (*AFortPlayerController_DisassembleInventoryItem)(AFortPlayerController* This, const FGuid& ItemGuid) = nullptr;
     // 1.10's batch check, over { FGuid ItemGuid; int32_t Count; } pairs (20 bytes each).
     inline bool (*AFortPlayerController_DisassembleInventoryItems)(AFortPlayerController* This, const FScriptArray& GuidsAndCounts) = nullptr;

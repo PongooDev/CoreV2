@@ -417,6 +417,8 @@ namespace Finder
     // From 5.40: UAthenaAISense_Hearing::Update's AFortAIDirector::GetCurrent call (its one call of the shared return-0
     // stub right after a GetWorld call, in a slot it overrides from UAISense_Hearing). Null (quietly) without the class.
     uint8_t* AthenaHearingDirectorGetCurrentCall();
+    // The stripped AI manager GetCurrent a UFortQueryTest's RunTest starts with, or null.
+    uint8_t* FortQueryTestGetCurrentCall(const wchar_t* QueryTestClassPath);
     // UAthenaAISystem::UnregisterManagedController (Natives), from AAthenaAIController's UnPossess slot: its one direct
     // call that reads the system's AIControllers array and count (AIControllersOffset and +8); else the one call of
     // AAthenaAIController's own overrides (the slots that differ from ParentVTable's) that reads all three of the system's

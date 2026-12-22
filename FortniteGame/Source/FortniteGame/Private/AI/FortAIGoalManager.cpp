@@ -742,6 +742,22 @@ void AFortAIGoalManager::HookCallSites()
         Hooks::RedirectCall(L"AFortAIDirector::GetCurrent", Call, reinterpret_cast<void*>(&AFortAIDirector::GetCurrent));
     }
 
+    // Query tests that skip every item without their manager (21.40 UFortQueryTest_GoalMarkedByPlayer::RunTest
+    // 0x153458180, UFortQueryTest_GoalWithinTetheredBounds::RunTest 0x15345A7B0, UFortQueryTest_HasNearbyEncounterGoals::
+    // RunTest 0x15345B060): Defenders ignored the target their player marked and the reach of their post, and patrols
+    // started and ended beside encounter goals.
+    for (const wchar_t* TestPath : { L"/Script/FortniteGame.FortQueryTest_GoalMarkedByPlayer", L"/Script/FortniteGame.FortQueryTest_GoalWithinTetheredBounds" })
+    {
+        if (uint8_t* Call = Finder::FortQueryTestGetCurrentCall(TestPath))
+        {
+            Hooks::RedirectCall(L"UFortQueryTest::RunTest AFortAIGoalManager::GetCurrent", Call, reinterpret_cast<void*>(&AFortAIGoalManager::GetCurrent));
+        }
+    }
+    if (uint8_t* Call = Finder::FortQueryTestGetCurrentCall(L"/Script/FortniteGame.FortQueryTest_HasNearbyEncounterGoals"))
+    {
+        Hooks::RedirectCall(L"UFortQueryTest_HasNearbyEncounterGoals::RunTest AFortAIDirector::GetCurrent", Call, reinterpret_cast<void*>(&AFortAIDirector::GetCurrent));
+    }
+
     for (const wchar_t* FunctionPath : {
              L"/Script/FortniteGame.FortMission:AddGoalToEncounterAssignment",
              L"/Script/FortniteGame.FortMission:AddGoalsToEncounterAssignment",

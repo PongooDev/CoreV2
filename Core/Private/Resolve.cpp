@@ -12997,6 +12997,46 @@ uint8_t* Finder::AthenaHearingDirectorGetCurrentCall()
     return reinterpret_cast<uint8_t*>(Sites[0]);
 }
 
+uint8_t* Finder::FortQueryTestGetCurrentCall(const wchar_t* QueryTestClassPath)
+{
+    // A query test whose RunTest (slot 0x4F on 13.00, 13.20) does nothing without the AI manager it asks for first and only
+    // null-checks it: `if (GetCurrent(World))`. GoalManagerGetCurrentCalls' vote has nothing to go by there. The one call of
+    // the return-0 stub in the class's own overrides is it.
+    void** OwnVTable = CdoVTable(QueryTestClassPath);
+    void** BaseVTable = OwnVTable ? CdoVTable(L"/Script/AIModule.EnvQueryTest") : nullptr;
+    TArray<uintptr_t> Sites;
+    for (int32_t Index = 1; BaseVTable && Index < 0x61; ++Index)
+    {
+        const uintptr_t Own = VTableEntry(OwnVTable, Index);
+        if (!Own)
+        {
+            // The table's end: what follows is another class's.
+            break;
+        }
+        if (Own == VTableEntry(BaseVTable, Index))
+        {
+            continue;
+        }
+        for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Own))
+        {
+            if (Finder::BodyIs(Target, { 0x33, 0xC0, 0xC3 }) && !Sites.Contains(Site))
+            {
+                Sites.Add(Site);
+            }
+        }
+    }
+    if (Sites.Num() != 1)
+    {
+        if (BaseVTable)
+        {
+            Log::Info(L"Finder: {}::RunTest has {} stripped GetCurrent calls, not one; left as the build has it", QueryTestClassPath, Sites.Num());
+        }
+        return nullptr;
+    }
+    Log::Info(L"Finder: {}::RunTest's GetCurrent call is at 0x{:X}", QueryTestClassPath, Sites[0] - Finder::ImageBase());
+    return reinterpret_cast<uint8_t*>(Sites[0]);
+}
+
 bool Finder::ResolveSpyTechGrantItemLive(void** GrantItemVTable, void** ParentVTable)
 {
     if (Natives::UFortGameplayAbility_SpyTech_GrantItem_ItemsLoadedLea)

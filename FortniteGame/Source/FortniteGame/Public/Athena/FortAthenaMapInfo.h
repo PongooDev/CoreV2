@@ -35,9 +35,14 @@ struct FVehicleClassDetails
 {
     DefineUnrealStruct(FVehicleClassDetails, FortniteGame)
     DefineUProperty(TAssetSubclassOf<UClass>, VehicleClass)
+private:
+    // The class itself where the build holds no soft pointer yet (8 bytes on 5.41, 6.00 and 7.40).
+    static inline Reflection::FMemberInfo Member_VehicleClassHard{ &StaticReflectionOwner, TEXT("VehicleClass"), sizeof(UClass*), Reflection::EMemberKind::Value };
+public:
+    UClass* GetVehicleClass() const { return Member_VehicleClassHard.IsAvailable() ? Reflection::AccessMember<UClass*>(this, Member_VehicleClassHard) : VehicleClass.Get(); }
     DefineUStructProperty(FScalableFloat, VehicleMinSpawnPercent)
     DefineUStructProperty(FScalableFloat, VehicleMaxSpawnPercent)
-    static bool IsAvailable() { return StaticStruct() && Member_VehicleClass.IsAvailable() && Member_VehicleMinSpawnPercent.IsAvailable() && Member_VehicleMaxSpawnPercent.IsAvailable(); }
+    static bool IsAvailable() { return StaticStruct() && (Member_VehicleClassHard.IsAvailable() || Member_VehicleClass.IsAvailable()) && Member_VehicleMinSpawnPercent.IsAvailable() && Member_VehicleMaxSpawnPercent.IsAvailable(); }
 };
 
 // One kind of placed chest and how many of it a match keeps (AFortAthenaMapInfo::TreasureChestSpawnInfos, which replaces

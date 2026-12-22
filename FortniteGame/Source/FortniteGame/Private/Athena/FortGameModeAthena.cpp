@@ -301,6 +301,91 @@ static void ApplySpawnPercent(UWorld* World, UClass* ContainerClass, const FScal
     UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %d of %d %s spawn (%.0f%%, spawn percents %.0f-%.0f%%), %d destroyed"), Placed - Destroyed, Placed, What, SpawnFraction * 100.0f, MinFraction * 100.0f, MaxFraction * 100.0f, Destroyed);
 }
 
+// The entry of Details for VehicleClass: its own, else the first of a parent class, else null.
+static const FVehicleClassDetails* FindVehicleClassDetails(const TStructArray<FVehicleClassDetails>& Details, UClass* VehicleClass)
+{
+    const FVehicleClassDetails* Found = nullptr;
+    for (int32_t Index = 0; VehicleClass && Index < Details.Num(); ++Index)
+    {
+        UClass* DetailClass = Details[Index].GetVehicleClass();
+        if (DetailClass == VehicleClass)
+        {
+            return &Details[Index];
+        }
+        if (!Found && DetailClass && VehicleClass->IsChildOf(DetailClass))
+        {
+            Found = &Details[Index];
+        }
+    }
+    return Found;
+}
+
+// 5.0 to 7.10: the vehicles the map info's VehicleClassDetails doesn't keep in this match. These builds have the list and
+// its percents, and no code that reads it (5.41 +0x3D8, 6.00 +0x3B8: no function walks it; the same search finds 7.40's
+// ShouldSpawnVehicle, 0xD582E0), so the roll went with the server code and every placed vehicle stayed. Best guess at
+// Epic's: 7.20's ShouldSpawnVehiclePostPlaylistLoad, the oldest body a client has (0xD19C10), at the moment Core gives
+// that one. Two differences, as 5.x and 6.x paks weren't at hand: the world's vehicles are taken rather than the
+// spawner Blueprint's, and a vehicle that isn't listed stays (7.20: goes). An entry whose maximum reads 0, or whose row
+// is missing (Value alone, 1), keeps its vehicles too: up to 1 is read as a fraction, as for the ammo boxes. The log line
+// gives each class's percents: once a host's log shows a build's rows, the guard for 0 can go.
+static void RollListedVehicles(AFortGameModeAthena* GameMode)
+{
+    UWorld* World = GameMode->GetWorld();
+    UClass* VehicleBaseClass = AFortAthenaVehicle::StaticClass();
+    AFortAthenaMapInfo* MapInfo = World && VehicleBaseClass ? FindMapInfo(World) : nullptr;
+    if (!MapInfo || MapInfo->VehicleClassDetails.Num() == 0)
+    {
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the map info lists no vehicles, every placed one stays"));
+        return;
+    }
+    TArray<AActor*> Vehicles;
+    for (TObjectIterator<AActor> It; It; ++It)
+    {
+        AActor* Vehicle = *It;
+        if (Vehicle->GetWorld() == World && !Vehicle->HasAnyFlags(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)) && Vehicle->IsA(VehicleBaseClass) && !Vehicle->IsPendingKill())
+        {
+            Vehicles.Add(Vehicle);
+        }
+    }
+    // Per vehicle class: how many were placed, and how many of them stay.
+    TMap<FName, TPair<int32_t, int32_t>> Classes;
+    // Per listed vehicle class: its minimum and maximum as the build's data gives them.
+    TMap<FName, TPair<float, float>> Percents;
+    int32_t Destroyed = 0;
+    for (AActor* Vehicle : Vehicles)
+    {
+        TPair<int32_t, int32_t>& Counts = Classes.FindOrAdd(Vehicle->GetClass()->GetFName());
+        ++Counts.Key;
+        if (const FVehicleClassDetails* Details = FindVehicleClassDetails(MapInfo->VehicleClassDetails, Vehicle->GetClass()))
+        {
+            const FScalableFloat& Min = Details->VehicleMinSpawnPercent;
+            const FScalableFloat& Max = Details->VehicleMaxSpawnPercent;
+            const float MinValue = Min.GetValueAtLevel(0.0f);
+            const float MaxValue = Max.GetValueAtLevel(0.0f);
+            Percents.FindOrAdd(Vehicle->GetClass()->GetFName()) = TPair<float, float>(MinValue, MaxValue);
+            const float Scale = MaxValue > 1.0f ? 0.01f : 1.0f;
+            const float MinPercent = FMath::Clamp(MinValue * Scale, 0.0f, 1.0f);
+            const float MaxPercent = FMath::Clamp(MaxValue * Scale, 0.0f, 1.0f);
+            const float SpawnPercent = FMath::FRand() * (MaxPercent - MinPercent) + MinPercent;
+            if (MaxValue > 0.0f && SpawnPercent < FMath::FRand() && Vehicle->Destroy())
+            {
+                ++Destroyed;
+                continue;
+            }
+        }
+        ++Counts.Value;
+    }
+    FString ClassesText;
+    for (const TPair<FName, TPair<int32_t, int32_t>>& Pair : Classes)
+    {
+        ClassesText += FString::Printf(L"%s%s %d of %d", ClassesText.IsEmpty() ? L"" : L", ", *Pair.Key.ToString(), Pair.Value.Value, Pair.Value.Key);
+        const TPair<float, float>* ClassPercents = Percents.Find(Pair.Key);
+        ClassesText += ClassPercents ? FString::Printf(L" (percents %g to %g)", ClassPercents->Key, ClassPercents->Value) : FString(L" (not listed)");
+    }
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %d of %d placed vehicles spawn (the map info's %d vehicle spawn percents), %d destroyed%s%s"), Vehicles.Num() - Destroyed, Vehicles.Num(),
+        MapInfo->VehicleClassDetails.Num(), Destroyed, ClassesText.IsEmpty() ? L"" : L": ", *ClassesText);
+}
+
 // The map's placed vehicles this match doesn't keep (#498). 7.20's placed vehicle spawners (Athena_VehicleSpawner_C,
 // Athena_JackalSpawner_C among them: 30 of the map's levels place Driftboard spawners, a month before 7.40 brought
 // the Driftboard) spawn their VehicleClass once the game mode's map info is initialized, with no check of their own;
@@ -310,12 +395,20 @@ static void ApplySpawnPercent(UWorld* World, UClass* ContainerClass, const FScal
 // shopping cart and golf cart (20%), the Quadcrasher (100%), the Stormwing (80%) and, as the native
 // FortAthenaJackalVehicle that no spawner spawns, the Driftboard (0%): no Driftboard stays. Not in Creative, whose
 // islands' vehicles are the players' own.
-// From 7.30 the spawners roll the playlist's percents themselves (ShouldSpawnVehicle, RollGatedPlacedVehicles), and
-// builds with neither function (1.1 to 7.10) have nothing to roll.
+// From 7.30 the spawners roll the playlist's percents themselves (ShouldSpawnVehicle, RollGatedPlacedVehicles). 5.0 to
+// 7.10 have the map info's list but neither function (RollListedVehicles), and 1.1 to 4.5 have no list to roll.
 static void ApplyVehicleSpawnPercents(AFortGameModeAthena* GameMode)
 {
-    if (!AFortGameModeAthena::HasShouldSpawnVehiclePostPlaylistLoad() || AFortPlayerControllerAthena::IsCreativeMatch(GameMode))
+    if (AFortPlayerControllerAthena::IsCreativeMatch(GameMode))
     {
+        return;
+    }
+    if (!AFortGameModeAthena::HasShouldSpawnVehiclePostPlaylistLoad())
+    {
+        if (!AFortGameModeAthena::HasShouldSpawnVehicle() && !AFortAthenaVehicleSpawner::HasNativeSpawnVehicle() && AFortAthenaMapInfo::HasVehicleClassDetails())
+        {
+            RollListedVehicles(GameMode);
+        }
         return;
     }
     UClass* SpawnerClass = FindObject<UClass>(nullptr, L"/Game/Athena/DrivableVehicles/Athena_VehicleSpawner.Athena_VehicleSpawner_C");
@@ -815,21 +908,7 @@ bool AFortGameModeAthena::ShouldSpawnVehicle(UClass* VehicleClass)
         {
             return false;
         }
-        const TStructArray<FVehicleClassDetails>& Details = MapInfo->VehicleClassDetails;
-        const FVehicleClassDetails* Found = nullptr;
-        for (int32_t Index = 0; Index < Details.Num(); ++Index)
-        {
-            UClass* DetailClass = Details[Index].VehicleClass.Get();
-            if (DetailClass == VehicleClass)
-            {
-                Found = &Details[Index];
-                break;
-            }
-            if (!Found && DetailClass && VehicleClass->IsChildOf(DetailClass))
-            {
-                Found = &Details[Index];
-            }
-        }
+        const FVehicleClassDetails* Found = FindVehicleClassDetails(MapInfo->VehicleClassDetails, VehicleClass);
         if (!Found)
         {
             return false;

@@ -100,9 +100,60 @@ struct FBotItemGrant
     UFortWeaponItemDefinition* InHand = nullptr;
 };
 
+struct FBotStartupItem
+{
+    UFortItemDefinition* Item = nullptr;
+    int32_t Count = 1;
+};
+
+// A bot's item list, as ListProperty says the build has it: item definitions up to 13.00 (one of each), FItemAndCounts
+// from 13.20 (CL-13777676: UFortAthenaAISpawnerDataComponent_InventoryBase::GetInventoryItems, IFortInventoryOwnerInterface::
+// InitializeInventory).
+static TArray<FBotStartupItem> StartupItemsOf(const FScriptArray& List, UProperty* ListProperty)
+{
+    TArray<FBotStartupItem> StartupItems;
+    const UProperty* const Element = ListProperty && ListProperty->GetClass()->HasAnyCastFlag(CASTCLASS_UArrayProperty) ? static_cast<UArrayProperty*>(ListProperty)->Inner : nullptr;
+    const UStructProperty* const StructProperty = Element && Element->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty) ? static_cast<const UStructProperty*>(Element) : nullptr;
+    if (!StructProperty)
+    {
+        for (UFortItemDefinition* const Item : reinterpret_cast<const TArray<UFortItemDefinition*>&>(List))
+        {
+            StartupItems.Add({ Item, 1 });
+        }
+        return StartupItems;
+    }
+    if (!FItemAndCount::StaticStruct() || StructProperty->Struct != FItemAndCount::StaticStruct())
+    {
+        static bool bLogged = false;
+        if (!bLogged)
+        {
+            bLogged = true;
+            UE_LOG(LogAthenaBots, Error, TEXT("Phoebe: the bots' item list holds neither item definitions nor FItemAndCounts in this build, so they get no items"));
+        }
+        return StartupItems;
+    }
+    const TStructArray<FItemAndCount>& ItemsAndCounts = static_cast<const TStructArray<FItemAndCount>&>(List);
+    for (int32_t Index = 0; Index < ItemsAndCounts.Num(); ++Index)
+    {
+        StartupItems.Add({ ItemsAndCounts[Index].Item, FMath::Max(static_cast<int32_t>(ItemsAndCounts[Index].Count), 1) });
+    }
+    return StartupItems;
+}
+
+static TArray<FBotStartupItem> StartupItemsOf(UObject* StartupInventory)
+{
+    UFortAthenaAIBotInventoryItems* const Items = Cast<UFortAthenaAIBotInventoryItems>(StartupInventory);
+    if (!Items)
+    {
+        return TArray<FBotStartupItem>();
+    }
+    static UProperty* const ItemsProperty = UFortAthenaAIBotInventoryItems::StaticClass()->FindPropertyByName(FName(L"Items", FNAME_Find));
+    return StartupItemsOf(Items->Items, ItemsProperty);
+}
+
 // The grant both stripped bodies lost (SetStartupInventory's and IFortInventoryOwnerInterface::InitializeInventory's): ItemList
 // into the bot's Inventory, its loadout pickaxe in hand.
-static FBotItemGrant GiveBotItems(AFortAthenaAIBotController* Bot, const TArray<UFortItemDefinition*>& ItemList)
+static FBotItemGrant GiveBotItems(AFortAthenaAIBotController* Bot, const TArray<FBotStartupItem>& ItemList)
 {
     AFortInventory* BotInventory = Bot->Inventory;
     UAthenaPickaxeItemDefinition* Pickaxe = Bot->CosmeticLoadoutBC.Pickaxe;
@@ -110,15 +161,15 @@ static FBotItemGrant GiveBotItems(AFortAthenaAIBotController* Bot, const TArray<
 
     // The body's list: the loadout pickaxe's weapon; then the startup inventory, whose harvesting tool (the default
     // pickaxe) a loadout pickaxe replaces.
-    TArray<UFortWorldItemDefinition*> ItemsToGive;
+    TArray<FBotStartupItem> ItemsToGive;
     if (PickaxeWeapon)
     {
-        ItemsToGive.Add(PickaxeWeapon);
+        ItemsToGive.Add({ PickaxeWeapon, 1 });
     }
     static UClass* const MeleeClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortWeaponMeleeItemDefinition");
     for (int32_t Index = 0; Index < ItemList.Num(); ++Index)
     {
-        UFortWorldItemDefinition* Item = Cast<UFortWorldItemDefinition>(ItemList[Index]);
+        UFortWorldItemDefinition* Item = Cast<UFortWorldItemDefinition>(ItemList[Index].Item);
         if (!Item || (PickaxeWeapon && MeleeClass && reinterpret_cast<UObject*>(Item)->IsA(MeleeClass)))
         {
             continue;
@@ -127,7 +178,7 @@ static FBotItemGrant GiveBotItems(AFortAthenaAIBotController* Bot, const TArray<
         {
             PickaxeWeapon = Cast<UFortWeaponItemDefinition>(static_cast<UFortItemDefinition*>(Item));
         }
-        ItemsToGive.Add(Item);
+        ItemsToGive.Add({ Item, ItemList[Index].Count });
     }
     // The building pieces (#1135): the build task's UseBuildingTool (12.30 CL-12624643 0x15FBEB0, after
     // TryBuildConstruction) equips the first BuildingPiece item the bot holds (FindItemInstancesWithType) for the
@@ -143,9 +194,9 @@ static FBotItemGrant GiveBotItems(AFortAthenaAIBotController* Bot, const TArray<
         for (int32_t Index = 0; Index < StartingItems.Num(); ++Index)
         {
             UFortWorldItemDefinition* const Item = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(StartingItems[Index].Item));
-            if (IsBuildingPiece(Item) && !ItemsToGive.Contains(Item))
+            if (IsBuildingPiece(Item) && !ItemsToGive.ContainsByPredicate([Item](const FBotStartupItem& Given) { return Given.Item == Item; }))
             {
-                ItemsToGive.Add(Item);
+                ItemsToGive.Add({ Item, 1 });
             }
         }
     }
@@ -155,8 +206,8 @@ static FBotItemGrant GiveBotItems(AFortAthenaAIBotController* Bot, const TArray<
     FGuid FirstRangedWeaponGuid;
     for (int32_t Index = 0; BotInventory && Index < ItemsToGive.Num(); ++Index)
     {
-        UFortWorldItemDefinition* ItemDefinition = ItemsToGive[Index];
-        UFortWorldItem* WorldItem = Cast<UFortWorldItem>(ItemDefinition->CreateTemporaryItemInstanceBP(1, -1)); // -1: the definition's own minimum level (11.00 has no reflected MinLevel)
+        UFortWorldItemDefinition* ItemDefinition = static_cast<UFortWorldItemDefinition*>(ItemsToGive[Index].Item);
+        UFortWorldItem* WorldItem = Cast<UFortWorldItem>(ItemDefinition->CreateTemporaryItemInstanceBP(ItemsToGive[Index].Count, -1)); // -1: the definition's own minimum level (11.00 has no reflected MinLevel)
         if (!WorldItem)
         {
             continue;
@@ -212,9 +263,7 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
     SetStartupInventoryOG(this, InStartupInventory);
     bInSetStartupInventory = false;
     AFortInventory* BotInventory = Inventory;
-    UFortAthenaAIBotInventoryItems* Items = Cast<UFortAthenaAIBotInventoryItems>(StartupInventory);
-    static const TArray<UFortItemDefinition*> NoItems;
-    const FBotItemGrant Grant = GiveBotItems(this, Items ? Items->Items : NoItems);
+    const FBotItemGrant Grant = GiveBotItems(this, StartupItemsOf(StartupInventory));
     UFortWeaponItemDefinition* const PickaxeWeapon = Grant.Pickaxe;
     UFortWeaponItemDefinition* const InHand = Grant.InHand;
     AFortPawn* BotPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Pawn)));
@@ -371,7 +420,7 @@ static void AddGibsonBotToSquad(AFortAthenaAIBotController* Bot, UObject* InBotM
 }
 #endif
 
-void AFortAthenaAIBotController::InitializeInventory(const TArray<UFortItemDefinition*>& ItemList)
+void AFortAthenaAIBotController::InitializeInventory(const FScriptArray& ItemList)
 {
 #if WITH_SERVER_CODE
     if (!Inventory)
@@ -383,7 +432,10 @@ void AFortAthenaAIBotController::InitializeInventory(const TArray<UFortItemDefin
         }
         return;
     }
-    const FBotItemGrant Grant = GiveBotItems(this, ItemList);
+    static UClass* const InventoryComponentClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAISpawnerDataComponent_InventoryBase");
+    static UFunction* const GetInventoryItems = InventoryComponentClass ? InventoryComponentClass->FindFunctionByName(FName(L"GetInventoryItems", FNAME_Find)) : nullptr;
+    static UProperty* const ListProperty = GetInventoryItems ? GetInventoryItems->FindPropertyByName(FName(L"OutList", FNAME_Find)) : nullptr;
+    const FBotItemGrant Grant = GiveBotItems(this, StartupItemsOf(ItemList, ListProperty));
 
     // The look: 21.40 puts the loadout's parts on the player state as the spawner's cosmetic component's OnSpawned ends
     // (UFortAthenaAISpawnerDataComponent_AIBotCosmeticBase::OnSpawned 0x153640AA0, AFortPlayerState::
@@ -422,7 +474,7 @@ bool AFortAthenaAIBotController::CreateInventoryHK(void* InventoryOwner)
     return reinterpret_cast<AFortAthenaAIBotController*>(static_cast<uint8_t*>(InventoryOwner) - InventoryOwnerInterfaceOffset)->CreateInventory();
 }
 
-void AFortAthenaAIBotController::InitializeInventoryHK(void* InventoryOwner, const TArray<UFortItemDefinition*>& ItemList)
+void AFortAthenaAIBotController::InitializeInventoryHK(void* InventoryOwner, const FScriptArray& ItemList)
 {
     // The build's body first: it keeps ItemList in StartupInventory, ensures Inventory (CreateInventory, slot 3) and clears
     // SlotItems.
@@ -1493,7 +1545,7 @@ int32_t AFortAthenaAIBotController::ResetToStartingItems()
     {
         return 0;
     }
-    UFortAthenaAIBotInventoryItems* const StartupItems = Cast<UFortAthenaAIBotInventoryItems>(StartupInventory);
+    const TArray<FBotStartupItem> StartupItems = StartupItemsOf(StartupInventory);
     UFortWorldItem* Pickaxe = nullptr;
     TArray<UFortWorldItem*> WarmupItems;
     for (UFortWorldItem* Item : static_cast<FFortItemList&>(BotInventory->Inventory).ItemInstances)
@@ -1503,7 +1555,7 @@ int32_t AFortAthenaAIBotController::ResetToStartingItems()
         {
             Pickaxe = Pickaxe ? Pickaxe : Item;
         }
-        else if (Item && !IsBuildingPiece(Definition) && !(StartupItems && static_cast<TArray<UFortItemDefinition*>&>(StartupItems->Items).Contains(Definition)))
+        else if (Item && !IsBuildingPiece(Definition) && !StartupItems.ContainsByPredicate([Definition](const FBotStartupItem& Startup) { return Startup.Item == Definition; }))
         {
             WarmupItems.Add(Item);
         }

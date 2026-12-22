@@ -18,7 +18,8 @@ class UFortAthenaAIBotInventoryItems : public UObject
     DefineUnrealClass(UFortAthenaAIBotInventoryItems, FortniteGame)
 
 public:
-    DefineUProperty(TArray<UFortItemDefinition*>, Items)
+    // UFortItemDefinition* up to 13.00; the build's reflection says what the elements are.
+    DefineUProperty(FScriptArray, Items)
 };
 
 // A player bot's look (11.00+): the loadout the bot manager's configure step copies into the bot controller's

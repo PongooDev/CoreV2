@@ -61,7 +61,8 @@ public:
     // frees a local list of CosmeticLoadoutBC's pickaxe weapon: the grant is compiled out as in SetStartupInventory's.
     // Restored after the build's body (on 13.00+ builds with the spawner inventory component, where the slot is that
     // body): ItemList goes into Inventory as SetStartupInventory's restored half gives its items.
-    void InitializeInventory(const TArray<UFortItemDefinition*>& ItemList);
+    // ItemList's elements are the build's: UFortItemDefinition* up to 13.00, FItemAndCount from 13.20 (as in 21.40).
+    void InitializeInventory(const FScriptArray& ItemList);
     // Redirects the configure step's call (Finder::BotControllerSetStartupInventoryCall) to SetStartupInventory.
     static void HookCallSite(uint8_t* Call);
     // 10.40 (no CosmeticLoadoutBC): SetStartupInventory (0xFA9010) only keeps its argument, and the configure step is also
@@ -258,8 +259,8 @@ private:
     static bool RemoveInventoryItemHK(void* InventoryOwner, const FGuid& ItemGuid, int32_t Count, bool bForceRemoveFromQuickBars, bool bForceRemoval);
     static inline ptrdiff_t InventoryOwnerInterfaceOffset = -1;
     static bool CreateInventoryHK(void* InventoryOwner);
-    static void InitializeInventoryHK(void* InventoryOwner, const TArray<UFortItemDefinition*>& ItemList);
-    static inline void (*InitializeInventoryOG)(void* InventoryOwner, const TArray<UFortItemDefinition*>& ItemList) = nullptr;
+    static void InitializeInventoryHK(void* InventoryOwner, const FScriptArray& ItemList);
+    static inline void (*InitializeInventoryOG)(void* InventoryOwner, const FScriptArray& ItemList) = nullptr;
     static void SetStartupInventoryCall(AFortAthenaAIBotController* This, UFortAthenaAIBotInventoryItems* InStartupInventory);
     static inline void (*SetStartupInventoryOG)(AFortAthenaAIBotController* This, UFortAthenaAIBotInventoryItems* InStartupInventory) = nullptr;
 };

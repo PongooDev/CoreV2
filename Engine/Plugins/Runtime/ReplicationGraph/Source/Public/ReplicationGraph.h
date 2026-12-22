@@ -82,7 +82,8 @@ public:
     // Epic's servers never met either: AFortGameModeAthena's config bDisableGCOnServerDuringMatch is true (read on
     // 6.02), so they collected no garbage during a match and no actor's address was used twice in one. What reads it
     // went with the stripped server code (the build only sets and restores it: the playlist's GCSettingsOverrideList,
-    // 6.00 0xC28790 and 0xC14800), and a Core server collects every gc.TimeBetweenPurgingPendingKillObjects (61 s).
+    // 6.00 0xC28790 and 0xC14800), and a Core server collected every gc.TimeBetweenPurgingPendingKillObjects (61 s)
+    // until SetMatchGarbageCollection; a playlist with an interval of its own and a long match still collect.
     //
     // 4.1 and 4.2 (UE 4.20, CoreV2 #477) are the same, with one more kind of leftover: the graph makes an info for every
     // actor it gathers for a connection, the actor's class's CullDistanceSquared in it, before it culls it by distance

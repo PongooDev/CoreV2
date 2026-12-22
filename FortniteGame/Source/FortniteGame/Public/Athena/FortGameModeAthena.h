@@ -197,6 +197,9 @@ public:
     // the match starts with no players and it is above 0; the check then ends the match ("Server detected to have been
     // orphaned").
     DefineUProperty(float, OrphanedServerCheckTime)
+    // Config (true in 13.00's DefaultGame.ini; 13.20 +0xB78): a server collects no garbage during a match.
+    // GCSettingsOverrideList turns it round per playlist when the playlist loads (13.20 0x1DC96B4), EndPlay turns it back.
+    DefineOptionalUProperty(bool, bDisableGCOnServerDuringMatch)
     DefineUProperty(UObject*, AISettings)
     static bool HasAISettings() { return Member_AISettings.IsAvailable(); }
     static ptrdiff_t AISettingsOffset() { return HasAISettings() ? Member_AISettings.GetOffsetChecked() : -1; }

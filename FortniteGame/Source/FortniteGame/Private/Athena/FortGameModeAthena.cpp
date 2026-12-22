@@ -4238,6 +4238,46 @@ static void LockTeamsForMatchAbandon(AFortGameModeAthena* Athena)
     }
 }
 
+// bDisableGCOnServerDuringMatch: a collection marks some 700,000 objects in one frame, 70 to 105 ms every 61 s of a 13.00 or
+// 13.20 match. What read the flag is stripped (the build only sets it and turns it back), so Core's stand-in is the engine's
+// own interval, as the game mode sets it for a playlist with a GarbageCollectionFrequency (13.20 0x1DC9933); such a playlist
+// keeps its own. Not switched off for good: 1800 s is past the end of a Battle Royale match, and one that goes on longer
+// still lets go of its garbage (9,000 to 15,000 objects a minute) well before the engine's limit of 2,162,688 objects.
+static void SetMatchGarbageCollection(AFortGameModeAthena* GameMode, bool bDuringMatch)
+{
+#if WITH_SERVER_CODE
+    constexpr float MatchInterval = 1800.0f;
+    // The interval to put back; it outlives the game mode, as the console variable does.
+    static float DefaultInterval = -1.0f;
+    if (bDuringMatch == (DefaultInterval >= 0.0f) || (bDuringMatch && !GameMode->bDisableGCOnServerDuringMatch))
+    {
+        return;
+    }
+    IConsoleVariable* const Interval = IConsoleManager::Get().FindConsoleVariable(L"gc.TimeBetweenPurgingPendingKillObjects");
+    if (!Interval)
+    {
+        return;
+    }
+    if (!bDuringMatch)
+    {
+        Interval->Set(DefaultInterval);
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: garbage is collected every %.1f s again"), DefaultInterval);
+        DefaultInterval = -1.0f;
+        return;
+    }
+    AFortGameStateAthena* const GameState = AFortGameStateAthena::HasCurrentPlaylist() ? AthenaGameStateOf(GameMode) : nullptr;
+    const UFortPlaylistAthena* const Playlist = GameState ? GameState->GetCurrentPlaylist() : nullptr;
+    const float Current = Interval->GetFloat();
+    if ((Playlist && Playlist->GarbageCollectionFrequency > 0.0f) || Current >= MatchInterval)
+    {
+        return;
+    }
+    DefaultInterval = Current;
+    Interval->Set(MatchInterval);
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: no garbage collection during the match (bDisableGCOnServerDuringMatch): every %.0f s instead of %.1f s"), MatchInterval, Current);
+#endif
+}
+
 // The game phase the game state is in, when it isn't the one handled last: the bus under way (the chests' and ammo
 // boxes' spawn percents, the Supply Llamas, the vending machines still waiting for the match's playlist), the
 // match's playlist by the warmup, the warmup's report, room and length, and the match's results.
@@ -4307,6 +4347,7 @@ static void RunGamePhase(AFortGameModeAthena* Athena)
         ApplyMatchPlaylist(Athena);
     }
 
+    SetMatchGarbageCollection(Athena, Phase >= EAthenaGamePhase::GetWarmup() && Phase < EAthenaGamePhase::GetEndGame());
     WarmupPhaseChanged(Athena);
     if (FMatchResults* Results = MatchResultsOf(Athena))
     {
@@ -4349,6 +4390,8 @@ void AFortGameModeAthena::BindMatchEvents()
     AFortGameStateAthena* GameState = AthenaGameStateOf(this);
     Events.HandledPhase = GameState ? static_cast<uint8_t>(GameState->GamePhase) : 0xFF;
     Events.bPawnsBound = PawnDiedHandler != nullptr;
+    // The last world's match may have gone without its EndGame.
+    SetMatchGarbageCollection(this, false);
 
     if (GameState && GamePhaseChangedHandler && AFortGameStateAthena::HasGamePhaseChanged())
     {

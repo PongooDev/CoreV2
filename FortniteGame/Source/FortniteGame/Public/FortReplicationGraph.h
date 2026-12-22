@@ -23,7 +23,7 @@ class UFortReplicationGraphNode_AlwaysRelevant_ForConnection : public UReplicati
 public:
     // CoreV2 #671. 9.00's LastPawn is a raw pointer nothing clears, so it outlives the pawn: the warmup pawn
     // StartAircraftPhase destroys stays the entry's LastPawn through the flight, and a pawn spawned at its address is
-    // taken for it. Core's server collects garbage during a match (Epic's had bDisableGCOnServerDuringMatch, see
+    // taken for it. Core's server can collect garbage during a match (Epic's had bDisableGCOnServerDuringMatch, see
     // UReplicationGraph::HandleActorSpawned), so the pawn a player leaves the bus with at the end of the drop zone
     // (OnAircraftExitedDropZone's RestartPlayer) is often spawned in the warmup pawn's memory. Its cull distance stays
     // the class's, the server's view point for that player is still the warmup island's (the client's last camera

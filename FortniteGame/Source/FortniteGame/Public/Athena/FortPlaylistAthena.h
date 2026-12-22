@@ -73,6 +73,9 @@ public:
     // (Apollo_POI_Agency_MANG, the spy bases' and small POIs' *_MANG levels: BP_MANG_Spawner, the patrol paths).
     DefineUProperty(TArray<TAssetPtr<UWorld>>, AdditionalLevelsServerOnly)
     static bool HasAdditionalLevelsServerOnly() { return Member_AdditionalLevelsServerOnly.IsAvailable(); }
+    // Above 0, the seconds between garbage collections with this playlist, which the game mode sets as it loads (13.20
+    // +0x3B0, 0x1DC9933). 13.00: Creative's and the Playground's 900, Party Royale's 300; Battle Royale's have none.
+    DefineOptionalUProperty(float, GarbageCollectionFrequency)
     // 8.51+ (+0x170): the asset lists the playlist brings under the runtime options' PlaylistConditionalFlags.
     // Playlist_PlaygroundV2's Conditional_BR_Portal_Group: BR_Portals_Enabled streams the hub's Battle Royale rifts
     // (PG_Island_GroupMaster_BR_Portals), BR_Portals_Disabled their closed copy.

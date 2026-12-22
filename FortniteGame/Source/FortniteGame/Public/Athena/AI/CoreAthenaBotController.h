@@ -245,6 +245,8 @@ struct FCoreAIBotSkills
     // UFortAthenaAIBotHarvestDigestedSkillSet's time between two harvests.
     float DelayBetweenHarvest = 10.0f;
     float DeviationTimeBetweenHarvest = 10.0f;
+    // Its WeakSpotHitProbability: how often a harvest swing hits the building's weak spot.
+    float WeakSpotHitProbability = 0.0f;
     // AI_skill_phoebe_bot_movement's TraversalSpeedEstimation and TraversalSpeedEstimationWithThreat: the pace (cm/s) the
     // storm check expects of a bot that is unaware, and of one at any higher alert level (12.60: 300 and 200).
     float TraversalSpeedEstimation = 300.0f;
@@ -831,17 +833,19 @@ private:
     // armed bot short of materials breaks a tree, rock or wall by its way, then goes on for DelayBetweenHarvest.
     bool HarvestOnTheWay(float Now);
     void StopHarvesting();
-    bool SwingAtBuilding(ABuildingSMActor* Building, float& OutDamage);
+    bool SwingAtBuilding(ABuildingSMActor* Building, float& OutDamage, bool bWeakSpot = false);
     // A building piece hit by the bot's weapon (a pickaxe swing, or a shot a wall stopped): the weapon's damage effect
     // with the weapon as its damage source, so the building takes what the weapon's stats give it.
-    bool DamageBuilding(ABuildingSMActor* Building, AFortWeapon* Weapon, float& OutDamage);
+    // bWeakSpot: the hit is on the building's weak spot, at HarvestPoint.
+    bool DamageBuilding(ABuildingSMActor* Building, AFortWeapon* Weapon, float& OutDamage, bool bWeakSpot = false);
     // A pawn hit by the bot's weapon, the game's way (its damage effect, Hits times for a shotgun's pellets).
     bool DamagePawn(AFortPawn* Victim, AFortWeapon* Weapon, int32_t Hits, float& OutDamage);
     // The weapon's damage effect (GE_Ranged_GenericDamage, or the pickaxe's GE_Melee_GenericDamage) with the weapon as the
     // context's damage source, from the bot's ability system to the target's.
     // HitFrom: where the shot came from. The context then carries the hit as the weapon's ability adds it (its hit result,
     // from the shooter to the target, and its origin), which the victim's damage cue shows as the hit's direction.
-    bool ApplyWeaponDamageEffect(UObject* TargetActor, AFortWeapon* Weapon, bool bMelee, const FVector* HitFrom = nullptr);
+    // WeakSpotPoint: the hit is on a building's weak spot there.
+    bool ApplyWeaponDamageEffect(UObject* TargetActor, AFortWeapon* Weapon, bool bMelee, const FVector* HitFrom = nullptr, const FVector* WeakSpotPoint = nullptr);
     // The weapon of the bot's pickaxe: its loadout's, the default one's, or the starting items' where the build has no
     // pickaxe cosmetics (1.7.2).
     UFortWeaponItemDefinition* GetPickaxeWeapon() const;
@@ -1092,6 +1096,8 @@ private:
     int32_t EvasiveJumps = 0;
     // Harvesting: the building being hit, and the materials carried (wood, stone, metal).
     TWeakObjectPtr<ABuildingSMActor> HarvestTarget;
+    // The building the bot's last harvest swing damaged: a player's first hit makes its weak spot show.
+    TWeakObjectPtr<ABuildingSMActor> WeakSpotBuilding;
     float HarvestTargetTime = 0.0f;
     float NextHarvestSwing = 0.0f;
     float NextHarvestSearch = 0.0f;

@@ -72,6 +72,9 @@ public:
     DefineUProperty(FName, DestructionLootTierKey)
     DefineUProperty(int32_t, MaxResourcesToSpawn)
     DefineBitfieldUProperty(bAllowResourceDrop)
+    DefineBitfieldUProperty(bAllowWeakSpots)
+    // What a pickaxe hit can make a weak spot on (ShouldGenerateWeakSpots); false where the build lacks the flag.
+    bool AllowsWeakSpots() const { return Member_bAllowWeakSpots.IsAvailable() && bAllowWeakSpots; }
     DefineBitfieldUProperty(bClearMIDWhenReturningToUndamagedState)
     // Set while a newly placed piece builds up (InitializeBuildingActor sets it when the piece has a BuildTime and animating
     // materials, 4.1 0xAFE680; Tick clears it at full health, 0xB11BF0).

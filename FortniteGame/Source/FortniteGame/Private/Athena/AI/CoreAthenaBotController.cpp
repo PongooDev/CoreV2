@@ -2089,7 +2089,7 @@ static void GivePlayerAbilities(UAbilitySystemComponent* AbilitySystem)
 
 // A shot's FHitResult from From to To (the hit's point; HitActor and HitComponent what it hit, or none for a shot
 // that hit nothing, whose hit isn't blocking), written by the struct's own member names.
-static void FillShotHit(UScriptStruct* HitStruct, uint8_t* Data, const FVector& From, const FVector& To, UObject* HitActor, UObject* HitComponent, bool bBlocking)
+static void FillShotHit(UScriptStruct* HitStruct, uint8_t* Data, const FVector& From, const FVector& To, UObject* HitActor, UObject* HitComponent, bool bBlocking, const FName& BoneName = FName())
 {
     FVector Normal = From - To;
     const float Length = Normal.Size();
@@ -2124,13 +2124,17 @@ static void FillShotHit(UScriptStruct* HitStruct, uint8_t* Data, const FVector& 
     {
         *reinterpret_cast<FWeakObjectPtr*>(Data + Component->GetOffset_ForInternal()) = HitComponent;
     }
+    if (UProperty* Bone = Member(L"BoneName"); Bone && !BoneName.IsNone())
+    {
+        *reinterpret_cast<FName*>(Data + Bone->GetOffset_ForInternal()) = BoneName;
+    }
 }
 
 // The hit in a damage effect's context, as a weapon ability's targeting adds it: a blocking FHitResult from the
 // shooter to the target (UAbilitySystemBlueprintLibrary::EffectContextAddHitResult) and the context's origin
 // (EffectContextSetOrigin). The victim's damage cue (AFortPawn::GameplayCue_Damage) gets its instigator and hit from
 // the context; without them a player hit by a bot saw no hit direction (#233).
-static bool AddShotHitToContext(void* ContextHandle, const FVector& From, const FVector& To, UObject* HitActor, bool bBlocking)
+static bool AddShotHitToContext(void* ContextHandle, const FVector& From, const FVector& To, UObject* HitActor, bool bBlocking, UObject* HitComponent = nullptr, const FName& BoneName = FName())
 {
     static UFunction* AddHitResult = FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary:EffectContextAddHitResult");
     static UFunction* SetOrigin = FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary:EffectContextSetOrigin");
@@ -2145,7 +2149,7 @@ static bool AddShotHitToContext(void* ContextHandle, const FVector& From, const 
     bool bAdded = false;
     if (Hit.CopyStruct(L"EffectContext", ContextHandle))
     {
-        FillShotHit(static_cast<UStructProperty*>(HitProperty)->Struct, static_cast<uint8_t*>(Hit.GetAddress(L"HitResult")), From, To, HitActor, nullptr, bBlocking);
+        FillShotHit(static_cast<UStructProperty*>(HitProperty)->Struct, static_cast<uint8_t*>(Hit.GetAddress(L"HitResult")), From, To, HitActor, HitComponent, bBlocking, BoneName);
         Hit.Set(L"bReset", true);
         bAdded = Hit.Call(LibraryDefault);
     }
@@ -2409,10 +2413,11 @@ void FCoreAthenaBotController::InitializeSkills(int32_t Level)
     AIBotSkills.LootPickupInteractionTime = PhoebeSkillSetValue(L"Phoebe.Skill.LootSelection.LootPickupInteractionTime", AIBotSkills.SkillLevel, { 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f });
     AIBotSkills.LootPickupInteractionTimeDeviation =
         PhoebeSkillSetValue(L"Phoebe.Skill.LootSelection.LootPickupInteractionTimeDeviation", AIBotSkills.SkillLevel, { 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f });
-    // AI_skill_phoebe_bot_harvest; fallback keys are 12.60's rows, flat.
+    // AI_skill_phoebe_bot_harvest; fallback keys are 12.60's rows, the delays flat.
     AIBotSkills.DelayBetweenHarvest = PhoebeSkillSetValue(L"Phoebe.Skill.Harvest.DelayBetweenHarvest", AIBotSkills.SkillLevel, { 10.0f, 10.0f, 10.0f, 10.0f, 10.0f, 10.0f, 10.0f, 10.0f, 10.0f });
     AIBotSkills.DeviationTimeBetweenHarvest =
         PhoebeSkillSetValue(L"Phoebe.Skill.Harvest.DeviationTimeBetweenHarvest", AIBotSkills.SkillLevel, { 10.0f, 10.0f, 10.0f, 10.0f, 10.0f, 10.0f, 10.0f, 10.0f, 10.0f });
+    AIBotSkills.WeakSpotHitProbability = PhoebeSkillSetValue(L"Phoebe.Skill.Harvest.WeakSpotHitProbability", AIBotSkills.SkillLevel, { 0.0f, 0.1f, 0.2f, 0.3f, 0.5f, 0.8f, 0.95f, 0.95f, 1.0f });
     // AI_skill_phoebe_bot_movement's storm pace estimates (ShouldHeadForSafeZone); fallback keys are 12.60's rows, flat.
     AIBotSkills.TraversalSpeedEstimation = PhoebeSkillSetValue(L"Phoebe.Skill.Movement.TraversalSpeedEstimation", AIBotSkills.SkillLevel, { 300.0f, 300.0f, 300.0f, 300.0f, 300.0f, 300.0f, 300.0f, 300.0f, 300.0f });
     AIBotSkills.TraversalSpeedEstimationWithThreat =
@@ -8759,7 +8764,7 @@ void FCoreAthenaBotController::EquipPickaxe()
 #endif
 }
 
-bool FCoreAthenaBotController::SwingAtBuilding(ABuildingSMActor* Building, float& OutDamage)
+bool FCoreAthenaBotController::SwingAtBuilding(ABuildingSMActor* Building, float& OutDamage, bool bWeakSpot)
 {
     OutDamage = 0.0f;
     AFortWeapon* Pickaxe = bPickaxeEquipped ? EquippedWeapon.Get() : nullptr;
@@ -8767,7 +8772,7 @@ bool FCoreAthenaBotController::SwingAtBuilding(ABuildingSMActor* Building, float
     {
         PlayFireMontage();
     }
-    if (!Pickaxe || !DamageBuilding(Building, Pickaxe, OutDamage))
+    if (!Pickaxe || !DamageBuilding(Building, Pickaxe, OutDamage, bWeakSpot))
     {
         return false;
     }
@@ -8924,7 +8929,7 @@ void FCoreAthenaBotController::EndMontageAfterSection(UObject* Montage)
 #endif
 }
 
-bool FCoreAthenaBotController::ApplyWeaponDamageEffect(UObject* TargetActor, AFortWeapon* Weapon, bool bMelee, const FVector* HitFrom)
+bool FCoreAthenaBotController::ApplyWeaponDamageEffect(UObject* TargetActor, AFortWeapon* Weapon, bool bMelee, const FVector* HitFrom, const FVector* WeakSpotPoint)
 {
 #if WITH_SERVER_CODE
     // The game's handling of the hit runs in it: a piece's harvest and its destruction, a pawn's damage and elimination.
@@ -8975,6 +8980,18 @@ bool FCoreAthenaBotController::ApplyWeaponDamageEffect(UObject* TargetActor, AFo
     {
         AddHitToContext(ContextHandle, TargetActor, *HitFrom);
     }
+    if (WeakSpotPoint)
+    {
+        // A weak spot hit is told by its bone name, ABuildingWeakSpot::HitBoneName ("WeakSpot", 6.00 0xD6640), which a
+        // player's melee targeting writes in place of the weak spot actor it hit (21.40's
+        // FFortAbilityTargetSelection::AddDamageZoneBoneNameToHitIfNecessary). From it the damage execution makes the
+        // hit's surface the material's weak spot one (UFortGlobals::DetermineImpactSurfaceType, 6.00 0xEB4820), for which
+        // the weapon's stats give more damage, and the piece's resources follow the damage. The spot itself is the
+        // player's own (its controller's weak spot data), so OnDamageServer (6.00 0xD02630) keeps no count for a bot.
+        static const FName HitBoneName(L"WeakSpot");
+        AActor* const Building = reinterpret_cast<AActor*>(TargetActor);
+        AddShotHitToContext(ContextHandle, LocationOf(Pawn) + FVector(0.0f, 0.0f, 60.0f), *WeakSpotPoint, TargetActor, true, reinterpret_cast<UObject*>(static_cast<USceneComponent*>(Building->RootComponent)), HitBoneName);
+    }
     Reflection::FParams Spec(MakeSpec, true);
     if (!Spec.Set(L"GameplayEffectClass", DamageEffect) || !Spec.Set(L"Level", 1.0f) || !Spec.CopyStruct(L"Context", ContextHandle) || !Spec.Call(reinterpret_cast<UObject*>(Source)))
     {
@@ -8992,20 +9009,21 @@ bool FCoreAthenaBotController::ApplyWeaponDamageEffect(UObject* TargetActor, AFo
 #endif
 }
 
-bool FCoreAthenaBotController::DamageBuilding(ABuildingSMActor* Building, AFortWeapon* Weapon, float& OutDamage)
+bool FCoreAthenaBotController::DamageBuilding(ABuildingSMActor* Building, AFortWeapon* Weapon, float& OutDamage, bool bWeakSpot)
 {
 #if WITH_SERVER_CODE
     OutDamage = 0.0f;
     const float Before = Building->GetHealth();
-    if (!ApplyWeaponDamageEffect(reinterpret_cast<UObject*>(Building), Weapon, Weapon == EquippedWeapon.Get() && bPickaxeEquipped))
+    if (!ApplyWeaponDamageEffect(reinterpret_cast<UObject*>(Building), Weapon, Weapon == EquippedWeapon.Get() && bPickaxeEquipped, nullptr, bWeakSpot ? &HarvestPoint : nullptr))
     {
         return false;
     }
     OutDamage = Before - Building->GetHealth();
     static int32_t Logged = 0;
-    if (Logged++ < 6)
+    static int32_t LoggedWeakSpots = 0;
+    if ((bWeakSpot ? LoggedWeakSpots : Logged)++ < 6)
     {
-        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s hits %s with %s: health %.0f -> %.0f"), *BotName, *NameOf(reinterpret_cast<UObject*>(Building)), *NameOf(static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData)), Before, Building->GetHealth());
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s hits %s%s with %s: health %.0f -> %.0f"), *BotName, bWeakSpot ? L"the weak spot of " : L"", *NameOf(reinterpret_cast<UObject*>(Building)), *NameOf(static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData)), Before, Building->GetHealth());
     }
     return true;
 #else
@@ -10659,7 +10677,8 @@ bool FCoreAthenaBotController::Harvest(float Now)
     // plays cancelled out for the other players (PlayFireMontage).
     float Damage = 0.0f;
     bHarvestCredited = false;
-    const bool bApplied = SwingAtBuilding(Target, Damage);
+    const bool bWeakSpot = Target->AllowsWeakSpots() && WeakSpotBuilding.Get() == Target && FMath::FRand() < AIBotSkills.WeakSpotHitProbability;
+    const bool bApplied = SwingAtBuilding(Target, Damage, bWeakSpot);
     if (!bApplied || Damage <= 0.0f)
     {
         MarkUnreachable(Target);
@@ -10673,11 +10692,12 @@ bool FCoreAthenaBotController::Harvest(float Now)
         return false;
     }
     ++Hits;
+    WeakSpotBuilding = Target;
     // The materials: the building's own resource spawn (Core's ABuildingSMActor::AttemptSpawnResources, which credits
     // a bot instigator). The game's damage response calls it for a player's hit; when it didn't for the bot's, Core does.
     if (!bHarvestCredited)
     {
-        Target->AttemptSpawnResources(Pawn, Damage, false);
+        Target->AttemptSpawnResources(Pawn, Damage, bWeakSpot);
     }
     if (!bLoggedPath)
     {

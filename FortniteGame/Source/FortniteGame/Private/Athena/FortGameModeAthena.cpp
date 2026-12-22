@@ -64,6 +64,7 @@
 #include "CoreGlobals.h"
 #include "Engine/DataTable.h"
 #include "Engine/EngineTypes.h"
+#include "Engine/LevelStreaming.h"
 #include "Engine/NetConnection.h"
 #include "Engine/NetDriver.h"
 #include "Engine/ReplicationDriver.h"
@@ -5337,6 +5338,101 @@ APawn* AFortGameModeAthena::SpawnDefaultPawnFor_ImplementationHK(AFortGameModeAt
     return This->SpawnDefaultPawnFor_Implementation(NewPlayer, StartSpot);
 }
 
+#if WITH_SERVER_CODE
+// Core's: the plots in the playlist's additional levels have their own levels too. Those stream in only after the level with
+// the plot is visible, which is all AreAllAdditionalPlaylistLevelsVisible waits for. 13.00's and 13.20's
+// Apollo_POI_Fortilla_MANG_Foundation is only a plot (StartDisabled), and The Fortilla's BP_MANG_Spawner is in the plot's
+// level; its level script moves the plot and turns it on from its own playlist-ready callback (Apollo_WaterSetup_Foundations). The match's
+// start opens the navigation's initial lock; a spawner that begins play after that skips its Delay(3), so its playlist-ready
+// callback and its faction component's are two next-tick timers of the same expiry (UFortAsyncAction_CurrentPlaylistReady,
+// 13.20 Activate 0x1CC8160 -> 0x1CD7590), which the timer heap runs in either order. Run first, the spawner takes the
+// component's class default (Athena.Faction.Default.POI.Box): Box Factory's henchmen at The Fortilla. No such wait is
+// known of Epic's (best guess: their servers had the playlist long before the players).
+static bool AreAdditionalPlaylistLevelsFoundationsVisible(AFortGameStateAthena* GameState)
+{
+    // A plot whose level never comes in must not keep the match from starting.
+    constexpr float MaxWait = 30.0f;
+    // A plot without a level is either about to be turned on by its level script (the next tick or two) or stays off.
+    constexpr float MaxWaitForPlots = 1.0f;
+    constexpr int32_t MinChecksForPlots = 5;
+    static FWeakObjectPtr WaitingFor;
+    static float WaitStart = 0.0f;
+    static int32_t Checks = 0;
+    static FString WaitingForPlot;
+    UWorld* const World = GameState->GetWorld();
+    if (!World || !Natives::ULevelStreaming_IsLevelVisible || Natives::AFortGameState_AdditonalPlaylistLevelsOffset <= 0
+        || !ABuildingFoundation::HasLevelStreamInfo() || !ULevelStreaming::HasLoadedLevel() || !ULevelStreaming::HasShouldBeVisible())
+    {
+        return true;
+    }
+    TArray<ULevel*> PlaylistLevels;
+    const FScriptArray& Entries = *reinterpret_cast<const FScriptArray*>(reinterpret_cast<const uint8_t*>(GameState) + Natives::AFortGameState_AdditonalPlaylistLevelsOffset);
+    const uint8_t* Entry = static_cast<const uint8_t*>(Entries.GetData());
+    for (int32_t Index = 0; Entry && Index < Entries.Num(); ++Index, Entry += 24)
+    {
+        ULevelStreaming* const Streaming = *reinterpret_cast<ULevelStreaming* const*>(Entry);
+        if (Streaming && Streaming->LoadedLevel)
+        {
+            PlaylistLevels.Add(Streaming->LoadedLevel);
+        }
+    }
+    if (PlaylistLevels.Num() == 0)
+    {
+        return true;
+    }
+    const ABuildingFoundation* Pending = nullptr;
+    bool bStreaming = false;
+    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(GameState, ABuildingFoundation::StaticClass()))
+    {
+        const ABuildingFoundation* const Foundation = static_cast<ABuildingFoundation*>(Actor);
+        if (!PlaylistLevels.Contains(Foundation->GetLevel()))
+        {
+            continue;
+        }
+        ULevelStreaming* const Streaming = Foundation->LevelStreamInfo;
+        if (Streaming ? Streaming->bShouldBeVisible && !Natives::ULevelStreaming_IsLevelVisible(Streaming)
+            : ABuildingFoundation::HasFoundationEnabledState() && Foundation->FoundationEnabledState != EDynamicFoundationEnabledState::GetDisabled())
+        {
+            Pending = Foundation;
+            bStreaming = Streaming != nullptr;
+            if (bStreaming)
+            {
+                break;
+            }
+        }
+    }
+    const float Now = World->GetTimeSeconds();
+    // Once: the wait is over, so a live log shows how.
+    const auto StopWaiting = [&](const wchar_t* Why) -> bool
+    {
+        if (WaitingFor.Get() == GameState && WaitingForPlot.Len() > 0)
+        {
+            UE_LOG(LogFortGameModeAthena, Log, TEXT("PLAYLIST: the match waited %.1f s for %s's own level: %s"), Now - WaitStart, *WaitingForPlot, Why);
+            WaitingForPlot = FString();
+        }
+        return true;
+    };
+    if (!Pending)
+    {
+        return StopWaiting(L"it is in");
+    }
+    if (WaitingFor.Get() != GameState)
+    {
+        WaitingFor = FWeakObjectPtr(GameState);
+        WaitStart = Now;
+        Checks = 0;
+        WaitingForPlot = Pending->GetName();
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("PLAYLIST: the match waits for %s's own level (a plot in the playlist's additional levels)"), *Pending->GetName());
+    }
+    ++Checks;
+    if (bStreaming)
+    {
+        return Now - WaitStart >= MaxWait && StopWaiting(L"the time ran out with it still streaming in");
+    }
+    return Now - WaitStart >= MaxWaitForPlots && Checks >= MinChecksForPlots && StopWaiting(L"the plot was never turned on");
+}
+#endif
+
 // 10.40 CL-9380822 0x11D8640, 11.00's offsets (Finder::StrippedAthenaReadyToStartMatchIndex).
 bool AFortGameModeAthena::ReadyToStartMatch_Implementation()
 {
@@ -5396,6 +5492,10 @@ bool AFortGameModeAthena::ReadyToStartMatch_Implementation()
     }
     if (bBotMatch)
     {
+        if (!AreAdditionalPlaylistLevelsFoundationsVisible(GameState))
+        {
+            return false;
+        }
         // A match that starts with no players is an orphaned server to HandleMatchHasStarted, whose check then ends it
         // OrphanedServerCheckTime later (10 minutes into a headless 11.00 match), mid-match; at 0 it isn't armed.
         if (Member_OrphanedServerCheckTime.IsAvailable())
@@ -5413,7 +5513,8 @@ bool AFortGameModeAthena::ReadyToStartMatch_Implementation()
         }
         return true;
     }
-    return Natives::AFortGameModeAthena_NumReadyPlayers && Natives::AFortGameModeAthena_NumReadyPlayers(this) >= WarmupRequiredPlayerCount;
+    return Natives::AFortGameModeAthena_NumReadyPlayers && Natives::AFortGameModeAthena_NumReadyPlayers(this) >= WarmupRequiredPlayerCount
+        && AreAdditionalPlaylistLevelsFoundationsVisible(GameState);
 #else
     return false;
 #endif

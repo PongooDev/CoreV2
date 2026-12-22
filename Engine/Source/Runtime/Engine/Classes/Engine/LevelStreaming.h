@@ -16,6 +16,15 @@ public:
     DefineUProperty(TAssetPtr<UWorld>, WorldAsset)
     DefineUProperty(FTransform, LevelTransform)
     DefineUProperty(ULevel*, LoadedLevel)
+    static bool HasLoadedLevel()
+    {
+        return Member_LoadedLevel.IsAvailable();
+    }
+    DefineBitfieldUProperty(bShouldBeVisible)
+    static bool HasShouldBeVisible()
+    {
+        return Member_bShouldBeVisible.IsAvailable();
+    }
     // Broadcast once the level is made visible (its actors have begun play).
     DefineUProperty(FMulticastScriptDelegate, OnLevelShown)
     // Broadcast once the level is hidden (removed from the world, its actors' EndPlay run).

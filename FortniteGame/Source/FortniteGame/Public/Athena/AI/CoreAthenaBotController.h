@@ -74,8 +74,8 @@ struct FCoreAthenaBotLoadout
 // How a bot builds (Chapter 2's player bots), by skill level: 21.40's UFortAthenaAIBotBuildingDigestedSkillSet (the
 // defensive builds' timing and templates) and its UFortAthenaAIPerk_Bunker (FFortAIRuntimePerkInfo_Bunker: the 1x1 box
 // while healing or under fire from an unseen enemy). Epic's are FScalableFloats over the skill level (Digest). The
-// defensive terms are read from Phoebe_SkillSets in InitializeSkills; the bunker's and the piece delays ship in no build's
-// bot data on hand, so those are Core's 🟡, filled by FCoreAthenaBotManager::SkillsForLevel.
+// defensive terms are read from Phoebe_SkillSets in InitializeSkills; the bunker's ship in no build's bot data on hand, so
+// FCoreAthenaBotManager::SkillsForLevel scales them up to 21.40's class defaults.
 struct FCoreAthenaBotBuildingSkills
 {
     // UFortAthenaAIBotBuildingDigestedSkillSet. InitializeSkills reads the defensive building terms from Phoebe_SkillSets'
@@ -99,6 +99,12 @@ struct FCoreAthenaBotBuildingSkills
     float SamePieceBuildDelayRandomDeviation = 0.1f;
     float DifferentPieceBuildDelay = 0.45f;
     float DifferentPieceBuildDelayRandomDeviation = 0.15f;
+    // Core's 🟡: the share of builds under fire that are more than one piece (a wall with a ramp behind it, three walls when
+    // low) and the time between two of them; the odds of ramping up at an enemy above or behind a build, and its cooldown.
+    float CoverOdds = 0.55f;
+    float UnderFireDelayBetweenBuilds = 6.0f;
+    float OffensiveOdds = 0.4f;
+    float OffensiveDelayBetweenBuilds = 20.0f;
 };
 
 // 21.40's UFortAthenaAIBotPerceptionSkillSet sight and threat-memory terms (FScalableFloats on Phoebe_SkillSets rows,
@@ -293,6 +299,9 @@ struct FCoreAthenaBotBuildingQueue
     bool bToUnstick = false;
     // A defensive piece put up on the way in from the storm (DefensiveBuilding): the run doesn't end it.
     bool bOnTheRun = false;
+    // The bot goes up this build's ramps once they stand (ClimbRamp): it steps back to the first one's low edge for it, and
+    // a piece a level up needs no ground under it (the ramp below holds it).
+    bool bClimb = false;
 };
 
 // 8.30's EAlertLevel (the controller's CurrentAlertLevel, OnPerceptionSensed's state machine).
@@ -871,15 +880,24 @@ private:
     // skill set's one-piece templates towards it (a wall, a ramp or a roof), then DefensiveBuildingDelayBetweenBuilds
     // before the next. Tick asks it when an enemy hurts the bot and, as Phoebe's tree does, while the bot loots with an
     // enemy in sight.
-    bool DefensiveBuilding(float Now, AFortPawn* Threat, const wchar_t* Why);
+    // bUnderFire (an enemy's hit): Core's cover on top of Epic's templates, sooner than Epic's delay and often more than one
+    // piece, and the bot stays behind it for a moment (HoldCover).
+    bool DefensiveBuilding(float Now, AFortPawn* Threat, const wchar_t* Why, bool bUnderFire = false);
+    // Behind the cover it just built, the enemy out of sight: it reloads, goes up its ramp to look over the wall, or, when
+    // low, is let go to heal. False when there is no cover to hold.
+    bool HoldCover(float Now);
+    // An enemy a level above it, or behind a build: two ramps towards it with a wall under and in front of them (Core's), and
+    // the way up them.
+    bool OffensiveBuilding(float Now, AFortPawn* Target);
+    bool ClimbRamp(float Now);
     // UFortAthenaAIBotEvaluator_Bunker (UFortAthenaAIPerk_Bunker): a 1x1 box of walls around the bot as it heals, or when
     // an enemy it hadn't seen shoots it (OddsToBeUsedAgainstUnknownThreat), with a cone roof (OddsToUseRoofBuilding) and a
     // ramp inside towards the threat (OddsToBuildForwardRamp). Threat may be null (the way the bot faces then).
-    bool Bunker(float Now, AFortPawn* Threat, bool bUnknownThreat);
+    bool Bunker(float Now, AFortPawn* Threat, bool bUnknownThreat, const wchar_t* Reason = nullptr);
     // Starts a build: the origin cell is the bot's, forward the grid axis nearest the way to Towards. Pieces the bot can't
     // afford or whose place isn't clear are left out; false when none is left.
     bool StartBuildingQueue(float Now, const FVector& Towards, const TArray<FCoreAthenaBotBuildDescriptor>& Descriptors, float InitialDelay, float SameDelay, float SameDeviation,
-        float DifferentDelay, float DifferentDeviation, const wchar_t* Reason, bool bToUnstick = false);
+        float DifferentDelay, float DifferentDeviation, const wchar_t* Reason, bool bToUnstick = false, bool bClimb = false);
     // UFortAthenaAIBotBuildingComponent's tick: the next piece once its delay is up. True while a build is under way (the
     // bot stands and holds fire: UFortAthenaBTTask_Build's BlockWeaponActions).
     bool TickBuildingQueue(float Now);
@@ -1076,6 +1094,17 @@ private:
     // DefensiveBuilding's CanBuildNextTimeDelay and the bunker perk's cooldown: no build of that kind before these times.
     float NextDefensiveBuildTime = 0.0f;
     float NextBunkerTime = 0.0f;
+    float NextUnderFireBuildTime = 0.0f;
+    float NextOffensiveBuildTime = 0.0f;
+    // HoldCover's end, and the ramps the bot goes up (ClimbRamp): their first cell's lower corner, axis and count.
+    float CoverEndTime = 0.0f;
+    float ClimbEndTime = 0.0f;
+    float ClimbCellMinX = 0.0f;
+    float ClimbCellMinY = 0.0f;
+    int32_t ClimbForward = 0;
+    int32_t ClimbCells = 0;
+    // The downed teammate a box was already tried for (ReviveTeammate).
+    TWeakObjectPtr<AFortPlayerPawnAthena> ReviveBoxPawn;
     // UFortAthenaAIBotBuildingComponent: the build under way (BuildQueue), the next piece's index, when the last piece went
     // up (LastBuildTime) and the wait before the next (DelayBeforeNextBuildPiece).
     FCoreAthenaBotBuildingQueue BuildQueue;

@@ -1169,16 +1169,23 @@ FCoreAIBotSkills FCoreAthenaBotManager::SkillsForLevel(int32_t Level)
     // rows, read in InitializeSkills.
     FCoreAthenaBotBuildingSkills& Building = Skills.Building;
     Building.DelayBetweenBuildPieces = FMath::Lerp(0.6f, 0.2f, T);
-    Building.BunkerOddsToActivate = FMath::Lerp(0.2f, 0.6f, T);
-    Building.BunkerCooldownDuration = FMath::Lerp(60.0f, 30.0f, T);
-    Building.OddsToBeUsedAgainstUnknownThreat = FMath::Lerp(0.1f, 0.35f, T);
-    Building.OddsToUseRoofBuilding = FMath::Lerp(0.3f, 0.7f, T);
-    Building.OddsToBuildForwardRamp = FMath::Lerp(0.2f, 0.5f, T);
+    // The best bot has 21.40's class defaults (UFortAthenaAIPerk_Bunker's constructor 0x15322e6a0; UFortAIPerkBase's
+    // 0x1531c6cd0: OddsToActivate 1, no cooldown); how far a weaker one falls short of them, and the cooldown, are Core's.
+    Building.BunkerOddsToActivate = FMath::Lerp(0.35f, 1.0f, T);
+    Building.BunkerCooldownDuration = FMath::Lerp(45.0f, 15.0f, T);
+    Building.OddsToBeUsedAgainstUnknownThreat = FMath::Lerp(0.2f, 0.8f, T);
+    Building.OddsToUseRoofBuilding = 0.25f;
+    Building.OddsToBuildForwardRamp = 0.25f;
     Building.InitialBuildDelay = FMath::Lerp(0.7f, 0.2f, T);
-    Building.SamePieceBuildDelay = FMath::Lerp(0.5f, 0.15f, T);
-    Building.SamePieceBuildDelayRandomDeviation = FMath::Lerp(0.15f, 0.05f, T);
-    Building.DifferentPieceBuildDelay = FMath::Lerp(0.7f, 0.25f, T);
-    Building.DifferentPieceBuildDelayRandomDeviation = FMath::Lerp(0.2f, 0.08f, T);
+    Building.SamePieceBuildDelay = FMath::Lerp(0.5f, 0.2f, T);
+    Building.SamePieceBuildDelayRandomDeviation = 0.1f;
+    Building.DifferentPieceBuildDelay = FMath::Lerp(0.7f, 0.4f, T);
+    Building.DifferentPieceBuildDelayRandomDeviation = 0.1f;
+    // Core's: cover when shot at, and the ramp towards an enemy above.
+    Building.CoverOdds = FMath::Lerp(0.3f, 0.9f, T);
+    Building.UnderFireDelayBetweenBuilds = FMath::Lerp(9.0f, 3.5f, T);
+    Building.OffensiveOdds = FMath::Lerp(0.15f, 0.75f, T);
+    Building.OffensiveDelayBetweenBuilds = FMath::Lerp(30.0f, 12.0f, T);
     return Skills;
 }
 

@@ -2547,6 +2547,13 @@ static bool FindBiomePlotTags(const FPlaceQuery& Query, FResolved& Resolved, FSt
     return Resolved.Places.Num() > 0;
 }
 
+// Whether the quest data's place for a volume whose brush still is 12.61's is wrong: so far from where 12.61's own server
+// level has the volume that the two boxes don't touch. The volume is what the server tested; the row only marks the map.
+static bool IsQuestLocationAstray(const FVector& Marked, const FVector& Season12Location, float WidestHalf)
+{
+    return FMath::Max(FMath::Abs(Marked.X - Season12Location.X), FMath::Abs(Marked.Y - Season12Location.Y)) > WidestHalf * 2.0f;
+}
+
 // Season 11 on, where no plot is tagged for it (12.50 on: none is): the place the challenge map marks for its tag, the
 // build's own location for it, standing over it as over a landmark (its own size).
 static bool FindQuestIndicatorPlace(const FPlaceQuery& Query, FResolved& Resolved, FString& Reason)
@@ -2554,6 +2561,10 @@ static bool FindQuestIndicatorPlace(const FPlaceQuery& Query, FResolved& Resolve
     FVector Marked;
     FString MarkedSource;
     if (!Query.Data.bMapPoiData || !FindQuestIndicatorLocation(Query.Volume, Query.Data, Marked, Resolved.bPivot, MarkedSource))
+    {
+        return false;
+    }
+    if (Query.OwnLocation && IsQuestLocationAstray(Marked, *Query.OwnLocation, Query.OwnMargin))
     {
         return false;
     }
@@ -2805,7 +2816,8 @@ namespace
         // proportions).
         FVector BrushExtent;
         float SavedSize;
-        // Whether Location is used. The build's own data has the other volumes' (the quest location table).
+        // Whether Location is used. The build's own data has the other volumes' (the quest location table), and where both
+        // have one, IsQuestLocationAstray says which.
         bool bLocation;
         FVector Location;
         float Yaw;
@@ -2830,6 +2842,9 @@ static const FSeason12Transform Season12Transforms[] =
     { L"Athena.Location.POI.SlurpySwamp", FVector(13104.0f, 9808.0f, 10000.0f), 1471647700.0f, false, FVector(0.0f, 0.0f, 0.0f), 90.0f, FVector(1.0f, 1.0f, 1.0f) },
     { L"Athena.Location.UnnamedPOI.SwampVille", FVector(6260.001f, 4500.0024f, 5000.0f), 337751360.0f, false, FVector(0.0f, 0.0f, 0.0f), -180.0f, FVector(1.0f, 1.0f, 1.0f) },
     { L"Athena.Location.UnnamedPOI.SpyObstacleCourse", FVector(100.0f, 100.0f, 100.0f), 0.0f, false, FVector(0.0f, 0.0f, 0.0f), 0.0f, FVector(21.1875f, 18.1875f, 85.3125f) },
+    // 12.61's row for it is 60,000 from the pipe man, among a few trees; its volume stands on him.
+    { L"Athena.Location.UnnamedPOI.PipePerson", FVector(2500.0f, 2500.0f, 5000.0f), 150000000.0f, true, FVector(-108032.0f, -23552.0f, 1024.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.UnnamedPOI.UndergroundRadioStation", FVector(4000.0f, 4000.0f, 6950.0f), 12688682.0f, false, FVector(0.0f, 0.0f, 0.0f), 0.0f, FVector(0.3125f, 0.3125f, 0.03125f) },
     { L"Athena.Quests.Location.Under.BigBridgeBlue", FVector(100.0f, 100.0f, 100.0f), 75560000.0f, true, FVector(67320.0f, 16228.0f, -3320.0f), 0.0f, FVector(8.0f, 40.0f, 15.0f) },
     { L"Athena.Quests.Location.Under.BigBridgePurple", FVector(2400.0f, 850.0f, 700.0f), 27890000.0f, true, FVector(-48380.0f, -40796.0f, -3476.0f), 90.0f, FVector(1.0f, 1.0f, 1.0f) },
     { L"Athena.Quests.Location.Under.BigBridgeRed", FVector(100.0f, 100.0f, 100.0f), 74440000.0f, true, FVector(35075.4f, -24850.875f, -3229.5425f), -90.0f, FVector(6.0f, 40.0f, 15.0f) },
@@ -2975,16 +2990,19 @@ static bool FindKnownMiddle(const AFortPoiVolume* Volume, const FWorldData& Data
     const FSeason12Transform* const Transform = FindSeason12Transform(Volume, Extent);
     FString Source;
     bool bPivot = false;
-    if (!FindQuestIndicatorLocation(Volume, Data, OutMiddle, bPivot, Source))
+    const FVector Scale = BrushScaleOf(Volume, Extent);
+    const FVector* const Season12Location = Transform && Transform->bLocation ? &Transform->Location : nullptr;
+    if (!FindQuestIndicatorLocation(Volume, Data, OutMiddle, bPivot, Source)
+        || (Season12Location && IsQuestLocationAstray(OutMiddle, *Season12Location, FMath::Max(Extent.X * Scale.X, Extent.Y * Scale.Y))))
     {
-        if (!Transform || !Transform->bLocation)
+        if (!Season12Location)
         {
             return false;
         }
         OutMiddle = Transform->Location;
         bPivot = true;
     }
-    OutMiddle = bPivot ? OutMiddle + TurnedBy(ScaledBy(Origin, BrushScaleOf(Volume, Extent)), Transform ? Transform->Yaw : 0.0f) : OutMiddle;
+    OutMiddle = bPivot ? OutMiddle + TurnedBy(ScaledBy(Origin, Scale), Transform ? Transform->Yaw : 0.0f) : OutMiddle;
     return true;
 }
 

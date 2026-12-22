@@ -93,8 +93,9 @@ public:
     {
         return (Member_bFoundationEnabled.IsAvailable() && FindStaticFunction_OnRep_FoundationEnabled()) || HasFoundationEnabledState();
     }
-    // The level streaming object for the plot's level, once StreamInMyBuilding has made it.
+    // The level streaming object for the plot's level, once StreamInMyBuilding has made it. 1.7.2 and 1.8 don't have it.
     DefineUProperty(ULevelStreaming*, LevelStreamInfo)
+    static bool HasLevelStreamInfo() { return Member_LevelStreamInfo.IsAvailable(); }
     // Unreflected (21.40's names; Finder::ResolveBuildingFoundationLive): the transform has been set, and the plot's
     // PostUpdate has run.
     DefineNativeBitfield(bTransformSet, ABuildingFoundation_bTransformSet, Natives::ABuildingFoundation_bTransformSetMask)

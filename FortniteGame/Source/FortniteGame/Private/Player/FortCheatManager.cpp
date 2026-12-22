@@ -2266,9 +2266,10 @@ void UFortCheatManager::SpawnActor(const FString& Arguments)
 
     // A plot (an LF_ Blueprint, #677) streams its level in on its own when the world manager updates the world's building
     // actors (the plot's PostUpdate); one placed now has missed that, so it picks and streams its level here, where it
-    // finally stands (the clients stream the same level themselves from LevelToStream).
+    // finally stands (the clients stream the same level themselves from LevelToStream). 1.7.2 and 1.8 have no
+    // LevelStreamInfo, and reading it would end the server; there the plot stays without its level.
     FString StreamedLevel;
-    if (ABuildingFoundation::StaticClass() && Actor->IsA(ABuildingFoundation::StaticClass()))
+    if (ABuildingFoundation::HasLevelStreamInfo() && Actor->IsA(ABuildingFoundation::StaticClass()))
     {
         ABuildingFoundation* Foundation = static_cast<ABuildingFoundation*>(Actor);
         if (!Foundation->bConditionalFoundation && !Foundation->LevelStreamInfo)

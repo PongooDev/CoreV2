@@ -2080,7 +2080,11 @@ void AFortPickup::HookNatives()
     {
         if (const UFunction* BounceSignature = GetDelegateSignature(MovementClass, L"OnProjectileBounce"))
         {
-            OnServerBounceCallbackFunction = PickupClass->AddNativeFunction(L"OnServerBounceCallback", &execOnServerBounceCallback, BounceSignature);
+            // 13.30 (CL-13884634) has an OnServerBounceCallback (slot 0xD3, 0x259E5D0), bound by PostInitializeComponents
+            // (0x258E6F0). It only slows a pickup whose hit started in penetration and doesn't touch the flash, so it stays
+            // as it is and Core's is a second binding of the delegate, under a name of its own.
+            const wchar_t* const Name = FindStaticFunction_OnServerBounceCallback() ? L"OnServerBounceImpactSound" : L"OnServerBounceCallback";
+            OnServerBounceCallbackFunction = PickupClass->AddNativeFunction(Name, &execOnServerBounceCallback, BounceSignature);
         }
         if (!OnServerBounceCallbackFunction)
         {

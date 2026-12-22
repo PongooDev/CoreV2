@@ -139,6 +139,7 @@ class AFortPickup : public AActor
     DefineUFunction(OnRep_PickupLocationData)
     // From 4.0: what the movement component's OnProjectileStop calls on the server (PostInitializeComponents binds it).
     DefineUFunction(OnServerStopCallback)
+    DefineUFunction(OnServerBounceCallback)
 
 public:
     DefineUStructProperty(FFortItemEntry, PrimaryPickupItemEntry)

@@ -34,6 +34,7 @@
 #include "Athena/FortAthenaExitCraftSpawner.h"
 #include "Athena/Mutators/FortAthenaMutator_Ashton.h"
 #include "Athena/Mutators/FortAthenaMutator_DeployToVehicle.h"
+#include "Athena/FortSafeZoneIndicator.h"
 #include "Athena/Mutators/FortAthenaMutator_CenterSafezonesOnPOIs.h"
 #include "Athena/Mutators/FortAthenaMutator_Cobalt.h"
 #include "Athena/Mutators/FortAthenaMutator_DadBro.h"
@@ -928,6 +929,7 @@ static void InstallHooks()
             AFortGameModeAthena::HookBuildingVTables();
             AFortGameModeAthena::HookCallSites();
             AFortGameStateAthena::HookCallSites();
+            AFortSafeZoneIndicator::HookCallSites();
             // 8.20+: the server's team and squad maps from the game members Core adds (CoreV2 #586), found now for the log.
             if (AFortGameStateAthena::HasGameMemberInfoArray())
             {

@@ -20,6 +20,18 @@ public:
     DefineUProperty(float, SafeZoneStartShrinkTime)
     DefineUProperty(float, SafeZoneFinishShrinkTime)
     static bool HasShrinkTimes() { return Member_SafeZoneStartShrinkTime.IsAvailable() && Member_SafeZoneFinishShrinkTime.IsAvailable(); }
+    // From 13.20 (CL-13777676), replicated: SafeZoneFinishShrinkTime less the server's time when the storm's timer was
+    // paused, -1 while it runs. GetSafeZoneStartShrinkTime (0x1EBD030) and GetSafeZoneFinishShrinkTime work the times out
+    // from it while paused.
+    DefineUProperty(float, TimeRemainingWhenPhasePaused)
+    // 13.20's setters of the times, all three stripped (13.00 wrote the times inline at each place). The next shrink starts
+    // ServerTimeOffset seconds from now and takes as long as it did.
+    void OffsetShrinkTimesFromServerTime(float ServerTimeOffset);
+    // The shrink takes ShrinkDuration seconds from its start.
+    void SetShrinkDuration(float ShrinkDuration);
+    // The game state's SafeZonePauseTime was set (bPaused) or cleared.
+    void OnSafeZoneTimerPauseChanged(bool bPaused);
+    static void HookCallSites();
     // From 3.2, replicated: the circle only shows itself, on a playlist whose storm comes with the warmup or the bus
     // (ESafeZoneStartUp). The game mode's safe zone update sets it in those phases and clears it in the safe zones
     // phase (6.00 0xC3DDD0), and the indicator's Tick moves nothing while it is set (0xC9E450).

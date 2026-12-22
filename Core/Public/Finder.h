@@ -414,6 +414,16 @@ namespace Finder
         uint8_t* GetAttachedActorsTick = nullptr;
     };
     bool ResolveFortCurieSpatialManagerLive(FFortCurieSpatialManagerCalls& OutCalls);
+    // From 13.20: every call the build left of AFortSafeZoneIndicator's three stripped members, all of the shared empty
+    // function (13.20: 16 sites in 6 functions). Both offsets are the members holding the indicator (the game mode's and
+    // the game state's SafeZoneIndicator). False, with an error, when either of the two setters has no call.
+    struct FFortSafeZoneIndicatorCalls
+    {
+        std::vector<uint8_t*> OffsetShrinkTimesFromServerTime;
+        std::vector<uint8_t*> SetShrinkDuration;
+        std::vector<uint8_t*> OnSafeZoneTimerPauseChanged;
+    };
+    bool ResolveFortSafeZoneIndicatorLive(ptrdiff_t GameModeIndicatorOffset, ptrdiff_t GameStateIndicatorOffset, FFortSafeZoneIndicatorCalls& OutCalls);
     // From 5.40: UAthenaAISense_Hearing::Update's AFortAIDirector::GetCurrent call (its one call of the shared return-0
     // stub right after a GetWorld call, in a slot it overrides from UAISense_Hearing). Null (quietly) without the class.
     uint8_t* AthenaHearingDirectorGetCurrentCall();

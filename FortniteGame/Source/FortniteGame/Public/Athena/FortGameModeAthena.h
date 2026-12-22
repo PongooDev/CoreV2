@@ -78,6 +78,7 @@ class AFortGameModeAthena : public AFortGameModeZone
 public:
     DefineUProperty(int32_t, SafeZonePhase)
     DefineUProperty(AFortSafeZoneIndicator*, SafeZoneIndicator)
+    static ptrdiff_t SafeZoneIndicatorOffset() { return Member_SafeZoneIndicator.IsAvailable() ? Member_SafeZoneIndicator.GetOffsetChecked() : -1; }
     // Each safe zone's center, picked when the storm starts (index: the phase).
     DefineUProperty(TArray<FVector>, SafeZoneLocations)
     // Whether they are made (the mutators are asked for them first, FortGameModeAthena_InitializeSafeZoneLocations).

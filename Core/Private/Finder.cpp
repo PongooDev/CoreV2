@@ -1189,6 +1189,94 @@ bool Finder::TakesMemberAddressAt(uintptr_t Function, int32_t Displacement)
     return bTakes;
 }
 
+bool Finder::ResolveFortSafeZoneIndicatorLive(ptrdiff_t GameModeIndicatorOffset, ptrdiff_t GameStateIndicatorOffset, FFortSafeZoneIndicatorCalls& OutCalls)
+{
+    // 13.20 (CL-13777676). Offset then duration: the phase's times 0x1DD6C70 (0x1DD71A8, 0x1DD7620), the shrink-now test
+    // 0x1DBDA00, the console commands 0x1DB0C70 (two pairs, then STARTSHRINKSAFEZONE's offset alone), the SpecialEvent
+    // mutator's ShrinkSafeZone 0x1FA51D0. Pause: AFortGameStateAthena's 0x1E18000, 0x1DFD58E and 0x1E19FA7. A function
+    // that loads the indicator and calls the empty function with xmm1 set calls a setter (a float), with dl set the
+    // pause change (a bool); every function that sets both times sets the offset first.
+    const uintptr_t SharedEmpty = reinterpret_cast<uintptr_t>(Natives::SharedEmptyFunction);
+    std::vector<uintptr_t> Functions;
+    for (const uintptr_t Site : SharedEmpty ? CallsTo(SharedEmpty, true) : std::vector<uintptr_t>())
+    {
+        if (const uintptr_t Function = FunctionStart(Site))
+        {
+            Functions.push_back(Function);
+        }
+    }
+    std::sort(Functions.begin(), Functions.end());
+    Functions.erase(std::unique(Functions.begin(), Functions.end()), Functions.end());
+
+    for (const uintptr_t Function : Functions)
+    {
+        // mov r64, [base+offset], any base: the phase's times keep the game mode in rbp.
+        bool bLoadsIndicator = false;
+        ForEachInstruction(Function, [&](uintptr_t, const hde64s& Instruction)
+        {
+            const int32_t Displacement = static_cast<int32_t>(Instruction.disp.disp32);
+            bLoadsIndicator = bLoadsIndicator || (Instruction.opcode == 0x8B && Instruction.rex_w && Instruction.modrm_mod == 2
+                && (Displacement == GameModeIndicatorOffset || Displacement == GameStateIndicatorOffset));
+        });
+        if (!bLoadsIndicator)
+        {
+            continue;
+        }
+        enum class EArgument { None, Float, Bool };
+        EArgument Argument = EArgument::None;
+        bool bOffsetSet = false;
+        ForEachInstruction(Function, [&](uintptr_t Address, const hde64s& Instruction)
+        {
+            const bool bRel32 = Instruction.opcode == 0xE8 || Instruction.opcode == 0xE9;
+            if (bRel32 && RelativeTarget(Address, 1, 5) == SharedEmpty && Argument != EArgument::None)
+            {
+                std::vector<uint8_t*>& Calls = Argument == EArgument::Bool ? OutCalls.OnSafeZoneTimerPauseChanged : bOffsetSet ? OutCalls.SetShrinkDuration : OutCalls.OffsetShrinkTimesFromServerTime;
+                Calls.push_back(reinterpret_cast<uint8_t*>(Address));
+                bOffsetSet = Argument == EArgument::Float ? !bOffsetSet : bOffsetSet;
+            }
+            const bool bIndirectCall = Instruction.opcode == 0xFF && Instruction.modrm_reg == 2;
+            if (bRel32 || bIndirectCall)
+            {
+                Argument = EArgument::None;
+                return;
+            }
+            const uint8_t Second = Instruction.opcode2;
+            const bool bModRm = (Instruction.flags & F_MODRM) != 0;
+            // movss/movaps/xorps/movd/cvtdq2ps xmm1, ...
+            if (Instruction.opcode == 0x0F && bModRm && Instruction.modrm_reg == 1 && !Instruction.rex_r
+                && (Second == 0x10 || Second == 0x28 || Second == 0x57 || Second == 0x5B || Second == 0x6E))
+            {
+                Argument = EArgument::Float;
+            }
+            // mov dl, imm8; xor edx, edx; setcc dl
+            if ((Instruction.opcode == 0xB2 && !Instruction.rex_b) || (Instruction.opcode == 0x33 && Instruction.modrm == 0xD2 && !Instruction.rex_r && !Instruction.rex_b)
+                || (Instruction.opcode == 0x0F && (Second & 0xF0) == 0x90 && Instruction.modrm == 0xC2 && !Instruction.rex_b))
+            {
+                Argument = EArgument::Bool;
+            }
+        });
+    }
+
+    const auto List = [](const std::vector<uint8_t*>& Calls)
+    {
+        std::wstring Text;
+        for (const uint8_t* const Call : Calls)
+        {
+            Text += std::format(L" 0x{:X}", reinterpret_cast<uintptr_t>(Call) - ImageBase());
+        }
+        return Text;
+    };
+    if (OutCalls.OffsetShrinkTimesFromServerTime.empty() || OutCalls.SetShrinkDuration.empty())
+    {
+        Log::Error(L"Finder: AFortSafeZoneIndicator's stripped setters have {} and {} calls (at least 1 of each expected): the storm has no times", OutCalls.OffsetShrinkTimesFromServerTime.size(),
+            OutCalls.SetShrinkDuration.size());
+        return false;
+    }
+    Log::Info(L"Finder: AFortSafeZoneIndicator's members are stripped: OffsetShrinkTimesFromServerTime called at{}, SetShrinkDuration at{}, OnSafeZoneTimerPauseChanged at{}",
+        List(OutCalls.OffsetShrinkTimesFromServerTime), List(OutCalls.SetShrinkDuration), List(OutCalls.OnSafeZoneTimerPauseChanged));
+    return true;
+}
+
 std::vector<std::pair<uintptr_t, uintptr_t>> Finder::DirectCalls(uintptr_t Begin, uintptr_t End)
 {
     return Memcury::Scanner::FindDirectCalls(Begin, End);

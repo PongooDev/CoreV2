@@ -1,5 +1,10 @@
 #include "pch.h"
 #include "Athena/FortSafeZoneIndicator.h"
+#include "Athena/FortGameModeAthena.h"
+#include "Athena/FortGameStateAthena.h"
+#include "Engine/World.h"
+#include "Finder.h"
+#include "Hooks.h"
 #include "ReflectionParams.h"
 
 FVector AFortSafeZoneIndicator::GetSafeZoneCenter() const
@@ -13,4 +18,95 @@ FVector AFortSafeZoneIndicator::GetSafeZoneCenter() const
     // moves the actor to the circle's centre as it sets Radius: LastCenter before the shrink, the lerp to NextCenter
     // during it, NextCenter after. 7.30's GetSafeZoneCenter (0xDD4EC0) likewise returns its mesh's location.
     return GetTransform().GetLocation();
+}
+
+static float GetServerWorldTimeSeconds(const AFortSafeZoneIndicator* Indicator)
+{
+    UWorld* const World = Indicator->GetWorld();
+    AGameStateBase* const GameState = World ? static_cast<AGameStateBase*>(World->GameState) : nullptr;
+    return GameState ? GameState->GetServerWorldTimeSeconds() : 0.0f;
+}
+
+void AFortSafeZoneIndicator::OffsetShrinkTimesFromServerTime(float ServerTimeOffset)
+{
+    // 13.00's STARTSHRINKSAFEZONE (0x1D342E6) keeps the length; its phase times (0x1D68AF7) set the length right after.
+    const float ShrinkDuration = FMath::Max(SafeZoneFinishShrinkTime - SafeZoneStartShrinkTime, 0.0f);
+    SafeZoneStartShrinkTime = GetServerWorldTimeSeconds(this) + ServerTimeOffset;
+    SafeZoneFinishShrinkTime = SafeZoneStartShrinkTime + ShrinkDuration;
+    if (TimeRemainingWhenPhasePaused >= 0.0f)
+    {
+        TimeRemainingWhenPhasePaused = FMath::Max(ServerTimeOffset + ShrinkDuration, 0.0f);
+    }
+}
+
+void AFortSafeZoneIndicator::SetShrinkDuration(float ShrinkDuration)
+{
+    if (TimeRemainingWhenPhasePaused >= 0.0f)
+    {
+        const float OldDuration = FMath::Max(SafeZoneFinishShrinkTime - SafeZoneStartShrinkTime, 0.0f);
+        TimeRemainingWhenPhasePaused = FMath::Max(TimeRemainingWhenPhasePaused - OldDuration + ShrinkDuration, 0.0f);
+    }
+    SafeZoneFinishShrinkTime = SafeZoneStartShrinkTime + ShrinkDuration;
+}
+
+void AFortSafeZoneIndicator::OnSafeZoneTimerPauseChanged(bool bPaused)
+{
+    // 13.00's game state moved both times on by each frame's length while paused (0x1DA1466).
+    if (bPaused == (TimeRemainingWhenPhasePaused >= 0.0f))
+    {
+        return;
+    }
+    const float Now = GetServerWorldTimeSeconds(this);
+    if (bPaused)
+    {
+        TimeRemainingWhenPhasePaused = FMath::Max(SafeZoneFinishShrinkTime - Now, 0.0f);
+        return;
+    }
+    const float ShrinkDuration = FMath::Max(SafeZoneFinishShrinkTime - SafeZoneStartShrinkTime, 0.0f);
+    SafeZoneFinishShrinkTime = Now + TimeRemainingWhenPhasePaused;
+    SafeZoneStartShrinkTime = SafeZoneFinishShrinkTime - ShrinkDuration;
+    TimeRemainingWhenPhasePaused = -1.0f;
+}
+
+static void OffsetShrinkTimesFromServerTimeCall(AFortSafeZoneIndicator* Indicator, float ServerTimeOffset)
+{
+    Indicator->OffsetShrinkTimesFromServerTime(ServerTimeOffset);
+}
+
+static void SetShrinkDurationCall(AFortSafeZoneIndicator* Indicator, float ShrinkDuration)
+{
+    Indicator->SetShrinkDuration(ShrinkDuration);
+}
+
+static void OnSafeZoneTimerPauseChangedCall(AFortSafeZoneIndicator* Indicator, bool bPaused)
+{
+    Indicator->OnSafeZoneTimerPauseChanged(bPaused);
+}
+
+void AFortSafeZoneIndicator::HookCallSites()
+{
+#if WITH_SERVER_CODE
+    // Only builds with 13.20's pause member have the setters; the ones before write the times themselves.
+    if (!StaticClass() || !Member_TimeRemainingWhenPhasePaused.IsAvailable() || !HasShrinkTimes())
+    {
+        return;
+    }
+    Finder::FFortSafeZoneIndicatorCalls Calls;
+    if (!Finder::ResolveFortSafeZoneIndicatorLive(AFortGameModeAthena::SafeZoneIndicatorOffset(), AFortGameStateAthena::SafeZoneIndicatorOffset(), Calls))
+    {
+        return;
+    }
+    for (uint8_t* const Call : Calls.OffsetShrinkTimesFromServerTime)
+    {
+        Hooks::RedirectCall(L"AFortSafeZoneIndicator::OffsetShrinkTimesFromServerTime", Call, reinterpret_cast<void*>(&OffsetShrinkTimesFromServerTimeCall));
+    }
+    for (uint8_t* const Call : Calls.SetShrinkDuration)
+    {
+        Hooks::RedirectCall(L"AFortSafeZoneIndicator::SetShrinkDuration", Call, reinterpret_cast<void*>(&SetShrinkDurationCall));
+    }
+    for (uint8_t* const Call : Calls.OnSafeZoneTimerPauseChanged)
+    {
+        Hooks::RedirectCall(L"AFortSafeZoneIndicator::OnSafeZoneTimerPauseChanged", Call, reinterpret_cast<void*>(&OnSafeZoneTimerPauseChangedCall));
+    }
+#endif
 }

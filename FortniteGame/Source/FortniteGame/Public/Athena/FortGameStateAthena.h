@@ -194,6 +194,7 @@ public:
     // The storm circle, replicated: the game mode's own, which it gives the game state as it spawns it (6.00 0xC364A0).
     DefineUProperty(AFortSafeZoneIndicator*, SafeZoneIndicator)
     static bool HasSafeZoneIndicator() { return Member_SafeZoneIndicator.IsAvailable(); }
+    static ptrdiff_t SafeZoneIndicatorOffset() { return Member_SafeZoneIndicator.IsAvailable() ? Member_SafeZoneIndicator.GetOffsetChecked() : -1; }
     // The world time the bus set off (StartAircraftPhase, 11.10 0x131F065).
     DefineUProperty(float, AircraftStartTime)
     static bool HasAircraftStartTime() { return Member_AircraftStartTime.IsAvailable(); }

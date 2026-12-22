@@ -657,6 +657,9 @@ namespace Finder
     bool ResolvePhoebeInitializeMMRInfosLive();
     // 11.50+: Natives::UFortServerBotManagerAthena_CacheBusDropPOILocations. False on a build without it.
     bool ResolveBusDropPOILocationsLive();
+    // 13.00+: Natives::UFortServerBotManagerAthena_CachePointsOnNavMeshTimerOffset, off the function's own log line. False
+    // where it isn't found.
+    bool ResolveCachePointsOnNavMeshTimerLive();
     bool ResolveAthenaMenuHero();
     bool ResolveAthenaHUDPawnBinding();
     bool ResolveMcpProfileQuery();

@@ -17561,6 +17561,32 @@ bool Finder::ResolveBusDropPOILocationsLive()
     return true;
 }
 
+bool Finder::ResolveCachePointsOnNavMeshTimerLive()
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::UFortServerBotManagerAthena_CachePointsOnNavMeshTimerOffset > 0;
+    }
+    bSearched = true;
+    // 13.00 (CL-13649278 0x1E33910): the log line, then lea rdx, [r14+838h] (0x1E33BE7) and FTimerManager::InternalSetTimer
+    // (0x1E33C14).
+    const auto SetTimer = reinterpret_cast<uintptr_t>(Natives::FTimerManager_InternalSetTimer);
+    const std::vector<uintptr_t> Refs = Finder::StringRefs(L"UFortServerBotManagerAthena::CachePointsOnNavMesh - Trying to cache navmesh points on the island but navmesh is null or not ready, retrying in 1 second.");
+    for (uintptr_t Site = SetTimer && Refs.size() == 1 ? Refs[0] : 0; Site && Site < Refs[0] + 0x200; ++Site)
+    {
+        // 48/49 8D, ModRM mod 2 reg 2 (rdx), base not rsp/r12 (SIB)
+        if ((Byte(Site) == 0x48 || Byte(Site) == 0x49) && Byte(Site + 1) == 0x8D && (Byte(Site + 2) & 0xF8) == 0x90 && (Byte(Site + 2) & 7) != 4 && CallWithin(Site + 7, 0x40, SetTimer))
+        {
+            Natives::UFortServerBotManagerAthena_CachePointsOnNavMeshTimerOffset = *reinterpret_cast<const int32_t*>(Site + 3);
+            break;
+        }
+    }
+    Log::Info(L"Finder: UFortServerBotManagerAthena::CachePointsOnNavMesh's timer handle at +0x{:X} ({} reference(s) to its log line)",
+        Natives::UFortServerBotManagerAthena_CachePointsOnNavMeshTimerOffset, Refs.size());
+    return Natives::UFortServerBotManagerAthena_CachePointsOnNavMeshTimerOffset > 0;
+}
+
 static std::vector<uint8_t*> StrippedStatEventCalls;
 static std::vector<uint8_t*> StrippedTeamStatEventCalls;
 // Of the first, those whose empty target tags are a local at [rsp+40h]: the flush of a pawn's recorded damage (IsStatEventCall).

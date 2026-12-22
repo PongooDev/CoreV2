@@ -26,6 +26,7 @@
 #include "Athena/Mutators/FortAthenaMutator_DadBro.h"
 #include "Athena/Mutators/FortAthenaMutator_Encounter.h"
 #include "Athena/Mutators/FortAthenaMutator_GG.h"
+#include "Athena/Mutators/FortAthenaMutator_Gibson.h"
 #include "Athena/Mutators/FortAthenaMutator_SpawningPolicyData.h"
 #include "Athena/FortAthenaSpawningPolicyManager.h"
 #include "Athena/Mutators/FortAthenaMutator_Wax.h"
@@ -4674,13 +4675,14 @@ void AFortGameModeAthena::CleanupLatePlayerRespawnAttemptCall(AFortGameModeAthen
 // mutator's BeginPlay (11.31 0x16414A0, 13.00 0x1E97790) only reads the game mode's ServerBotManager (+0x12E8; 13.00
 // +0x1340) and, when there is one, calls SetBotMutator; nothing but the constructors writes it and no stub of the call is
 // left. 🟡 Best guess: Epic's game mode makes it from its own class before the match starts; Core makes it once the
-// playlist's bots mutator is in, and hands it the mutator itself (Core's SetBotMutator, which also starts the services
-// 11.30 needed). Not copied: the mutator's bBotHostileToHumanPlayersOnly into the manager (+0x1D8, unreflected), which
-// BeginPlay does only when the manager already exists. bPlaylistMutatorOnly: only for a bots mutator the playlist's
-// modifiers have already spawned, none without one (that waits for ForceNativeBots, from ReadyToStartMatch).
+// playlist's bots mutator is in (13.00+: starts the one CreateServerBotManagerForPlaylist made), and hands it the
+// mutator itself (Core's SetBotMutator, which also starts the services 11.30 needed). Not copied before 13.00: the
+// mutator's bBotHostileToHumanPlayersOnly into the manager (+0x1D8, unreflected), which BeginPlay does only when the
+// manager already exists. bPlaylistMutatorOnly: only for a bots mutator the playlist's modifiers have already spawned,
+// none without one (that waits for ForceNativeBots, from ReadyToStartMatch).
 static void MakeServerBotManager(AFortGameModeAthena* GameMode, AFortGameStateAthena* GameState, bool bPlaylistMutatorOnly)
 {
-    if (!AFortGameModeAthena::HasServerBotManagerClass() || AFortAthenaMutator_Bots::HasServerBotManagerClass() || GameMode->GetServerBotManager() || !FCoreAthenaBotManager::HasNativePlayerBots()
+    if (!AFortGameModeAthena::HasServerBotManagerClass() || AFortAthenaMutator_Bots::HasServerBotManagerClass() || (GameMode->GetServerBotManager() && !GameMode->IsServerBotManagerWaitingForPlaylist()) || !FCoreAthenaBotManager::HasNativePlayerBots()
         || !UFortServerBotManagerAthena::IsAvailable() || !AFortAthenaMutator_Bots::IsAvailable())
     {
         return;
@@ -4719,20 +4721,19 @@ void AFortGameModeAthena::HandleCurrentPlaylistLoaded(const FGameplayTagContaine
     }
     // The game state broadcasts it right after the playlist's modifiers registered (OnPlaylistDataLoadCompleted, 6.01
     // 0xC1C6A0, after UpdatePlaylistDependentData), so their mutators have taken the match's property overrides.
-    // The mutators that read the manager as they start must find it: 13.00's Marauders (AFortAthenaMutator_Gibson,
-    // GameplayMod_Gibson on the default playlists) bind InitMutator (0xACCA60, from 0xACD270) to the game state's
-    // OnAllAdditionalPlaylistLevelsVisible in BeginPlay (0xACAB30), and InitMutator copies the game mode's ServerBotManager
-    // into its CachedBotManager (+0x3F8) once, giving up for the match without it ("CachedBotManager is invalid": no
-    // patrol paths, no pods, no squads). ReadyToStartMatch waits for bPlaylistDataIsLoaded, which comes only once every
-    // modifier's assets are in (GameplayMod_DeimosAI's, three frames after the levels showed in the owner's 13.00 match),
-    // so the manager came after that broadcast. The playlist's own bots mutator spawned with its modifier
-    // (UpdatePlaylistDependentData) and has begun play, so it is made here, as ReadyToStartMatch would, before the
-    // levels' broadcast. Core's: Epic's server makes it before the modifiers spawn at all (the bots mutator's BeginPlay
-    // hands itself to an existing one); Core keeps making it after that BeginPlay so Core's SetBotMutator, which restores
-    // what the build's lost, still runs.
+    // The playlist's own bots mutator is in, so its manager starts here where ReadyToStartMatch hasn't yet. Too late on
+    // 13.00 for what reads the manager as it starts (CreateServerBotManagerForPlaylist): the broadcast waits for the loot's
+    // item definitions there (0x1D90BD0, an async load after UpdatePlaylistDependentData), one frame after the levels show.
     if (AFortGameStateAthena* const ManagerGameState = AthenaGameStateOf(this))
     {
         MakeServerBotManager(this, ManagerGameState, true);
+    }
+    if (AFortAthenaMutator_Gibson::StaticClass())
+    {
+        for (AActor* const Mutator : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(this), AFortAthenaMutator_Gibson::StaticClass()))
+        {
+            reinterpret_cast<AFortAthenaMutator_Gibson*>(Mutator)->MakeSquadCompositionLibrary();
+        }
     }
     RequestNativeBotSettings(this);
     if (AFortGameStateAthena* GameState = AthenaGameStateOf(this))
@@ -5357,6 +5358,7 @@ bool AFortGameModeAthena::ReadyToStartMatch_Implementation()
             PlaylistSetFor = FWeakObjectPtr(GameState);
             UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale bots: -CoreBotMatch: a match of Epic's bots only, on the world's playlist %d"), static_cast<int32_t>(CurrentPlaylistId));
             AFortAthenaMutator_Bots::ApplyMatchAverageMMR(nullptr);
+            CreateServerBotManagerForPlaylist();
             GameState->SetCurrentPlaylistId(static_cast<int32_t>(CurrentPlaylistId));
         }
     }
@@ -5571,28 +5573,80 @@ void AFortGameModeAthena::HookCallSites()
     }
 }
 
+// The manager CreateServerBotManagerForPlaylist made, until CreateServerBotManager starts it. Core's, not a member of Epic's.
+static FWeakObjectPtr ServerBotManagerWaitingForPlaylist;
+
+bool AFortGameModeAthena::IsServerBotManagerWaitingForPlaylist() const
+{
+    UObject* const Waiting = ServerBotManagerWaitingForPlaylist.Get();
+    return Waiting && Waiting == reinterpret_cast<UObject*>(GetServerBotManager());
+}
+
+UFortServerBotManagerAthena* AFortGameModeAthena::NewServerBotManager(UClass* InServerBotManagerClass)
+{
+#if WITH_SERVER_CODE
+    // 11.31+ keeps the class on the game mode.
+    UClass* const RequestedClass = InServerBotManagerClass ? InServerBotManagerClass : static_cast<UClass*>(ServerBotManagerClass);
+    UClass* const ManagerClass = RequestedClass && RequestedClass->IsChildOf(UFortServerBotManagerAthena::StaticClass())
+        ? RequestedClass : UFortServerBotManagerAthena::StaticClass();
+    UFortServerBotManagerAthena* const Manager = NewObject<UFortServerBotManagerAthena>(reinterpret_cast<UObject*>(this), ManagerClass);
+    if (!Manager)
+    {
+        UE_LOG(LogFortGameModeAthena, Error, TEXT("Battle Royale bots: the game mode couldn't make its server bot manager (%s)"), *ManagerClass->GetName());
+        return nullptr;
+    }
+    ServerBotManager = reinterpret_cast<UObject*>(Manager);
+    Manager->CachedGameMode = this;
+    Manager->CachedGameState = AthenaGameStateOf(this);
+    return Manager;
+#else
+    return nullptr;
+#endif
+}
+
+void AFortGameModeAthena::CreateServerBotManagerForPlaylist()
+{
+#if WITH_SERVER_CODE
+    // 13.00's Marauders (AFortAthenaMutator_Gibson, GameplayMod_Gibson on the default playlists) copy the game mode's
+    // ServerBotManager into their CachedBotManager (+0x3F8) once, in InitMutator (CL-13649278 0xACCA60): in BeginPlay
+    // (0xACAB30) where the playlist's levels show already, else as the game state broadcasts that they do. Without one they
+    // give up for the match ("CachedBotManager is invalid": no patrol paths, no pods, no squads). Epic's server had it
+    // before the world began play: UAthenaAISystem::StartPlay takes it from the game mode (its stripped GetServerBotManager
+    // call), and the bots mutator's BeginPlay (0x1E97790) hands itself to it. Core's: made as the match's playlist is
+    // about to load, before any of its modifiers spawns, and started (CreateServerBotManager: Core's SetBotMutator, the AI
+    // system's link, the spawning policies) when it was before, once the playlist's bots mutator is in or none can come.
+    // Builds without the Marauders have no mutator that needs it earlier and keep making it then.
+    if (!AFortAthenaMutator_Gibson::StaticClass() || !HasServerBotManagerClass() || AFortAthenaMutator_Bots::HasServerBotManagerClass() || GetServerBotManager() || !FCoreAthenaBotManager::HasNativePlayerBots()
+        || !UFortServerBotManagerAthena::IsAvailable() || !AFortAthenaMutator_Bots::IsAvailable() || !Finder::ResolveCachePointsOnNavMeshTimerLive())
+    {
+        return;
+    }
+    if (UFortServerBotManagerAthena* const Manager = NewServerBotManager(nullptr))
+    {
+        ServerBotManagerWaitingForPlaylist = FWeakObjectPtr(reinterpret_cast<UObject*>(Manager));
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale bots: the game mode made its server bot manager %s before the match's playlist loads"), *reinterpret_cast<UObject*>(Manager)->GetName());
+    }
+#endif
+}
+
 UObject* AFortGameModeAthena::CreateServerBotManager(UClass* InServerBotManagerClass, AFortAthenaMutator_Bots* InBotMutator)
 {
 #if WITH_SERVER_CODE
     // The manager goes in the game mode's level (its outer), where its constructor registers its tick functions. One per
     // match: a second bots mutator shares it.
-    UFortServerBotManagerAthena* Manager = GetServerBotManager();
+    UFortServerBotManagerAthena* const ExistingManager = GetServerBotManager();
+    UFortServerBotManagerAthena* const Manager = ExistingManager ? ExistingManager : NewServerBotManager(InServerBotManagerClass);
     if (!Manager)
     {
-        // 11.31+ keeps the class on the game mode.
-        UClass* const RequestedClass = InServerBotManagerClass ? InServerBotManagerClass : static_cast<UClass*>(ServerBotManagerClass);
-        UClass* ManagerClass = RequestedClass && RequestedClass->IsChildOf(UFortServerBotManagerAthena::StaticClass())
-            ? RequestedClass : UFortServerBotManagerAthena::StaticClass();
-        Manager = NewObject<UFortServerBotManagerAthena>(reinterpret_cast<UObject*>(this), ManagerClass);
-        if (!Manager)
-        {
-            UE_LOG(LogFortGameModeAthena, Error, TEXT("Battle Royale bots: the game mode couldn't make its server bot manager (%s)"), *ManagerClass->GetName());
-            return nullptr;
-        }
-        ServerBotManager = reinterpret_cast<UObject*>(Manager);
+        return nullptr;
     }
     Manager->CachedGameMode = this;
     Manager->CachedGameState = AthenaGameStateOf(this);
+    if (IsServerBotManagerWaitingForPlaylist())
+    {
+        ServerBotManagerWaitingForPlaylist = FWeakObjectPtr();
+        Manager->ResetPointsOnNavMesh();
+    }
     if (InBotMutator)
     {
         Manager->SetBotMutator(InBotMutator);
@@ -5899,6 +5953,8 @@ void AFortGameModeAthena::OnGivenMatchAssignment(bool bSuccess, const void* Matc
     // TSharedPtr<FJsonObject> (12.10 0x...F506130 calls TryGetStringField on it; the parser 0x...E602990 keeps it at +0x48);
     // ApplyMatchAverageMMR reads it only where the Phoebe cvars exist (11.00 on).
     AFortAthenaMutator_Bots::ApplyMatchAverageMMR(MatchOptions ? static_cast<const TSharedPtr<FJsonObject, ESPMode::Fast>*>(MatchOptions)->Get() : nullptr);
+
+    CreateServerBotManagerForPlaylist();
 
     // The game state's playlist (5.21's AFortGameStateAthena::SetCurrentPlaylistId, inlined there): the playlist of that
     // name, else of the game mode's id, unless the game state has it already, loaded or loading.

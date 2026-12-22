@@ -350,6 +350,9 @@ namespace Natives
     // (12.10 0x19115C0: the mutator's OverridePOISpreadingSquadCount, else AlreadyUsedBotsSquadId.Num() *
     // UseAllBattleBusPOIsSquadRatio). A cached volume without places gets FindLocationsAroundPOIQuery run on it.
     inline void (*UFortServerBotManagerAthena_CacheBusDropPOILocations)(void* This) = nullptr;
+    // 13.00+ (CL-13649278 +0x838), Finder::ResolveCachePointsOnNavMeshTimerLive: the manager's unreflected handle of the
+    // timer UFortServerBotManagerAthena::CachePointsOnNavMesh (0x1E33910) tries again on each second with no navmesh yet.
+    inline ptrdiff_t UFortServerBotManagerAthena_CachePointsOnNavMeshTimerOffset = -1;
     // 11.00 (CL-9603448), where UFortControllerComponent_Aircraft::ServerAttemptAircraftJump_Implementation is stripped:
     // what AFortGameModeAthena::FinishRestartPlayer (0x12DD630) reads for a player who jumped, the component's jump flag
     // (+0xF2; 10.40's AFortPlayerController +0x616) and the controller's jump rotation (+0x608, 12 bytes; the same

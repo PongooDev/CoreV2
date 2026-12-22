@@ -95,6 +95,23 @@ void UFortServerBotManagerAthena::SetBotMutator(AFortAthenaMutator_Bots* InBotMu
 #endif
 }
 
+void UFortServerBotManagerAthena::ResetPointsOnNavMesh()
+{
+#if WITH_SERVER_CODE
+    AFortGameModeAthena* const GameMode = CachedGameMode;
+    UWorld* const World = GameMode ? GameMode->GetWorld() : nullptr;
+    if (World && Natives::UFortServerBotManagerAthena_CachePointsOnNavMeshTimerOffset > 0)
+    {
+        World->GetTimerManager().ClearTimer(*reinterpret_cast<FTimerHandle*>(reinterpret_cast<uint8_t*>(this) + Natives::UFortServerBotManagerAthena_CachePointsOnNavMeshTimerOffset));
+    }
+    if (HasBusDropCaches())
+    {
+        GetMember_CachedValidPOIVolumeLocations().Reset();
+        GetMember_CachedBuildingFoundations().Reset();
+    }
+#endif
+}
+
 void UFortServerBotManagerAthena::StartBotMutatorServices()
 {
 #if WITH_SERVER_CODE

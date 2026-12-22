@@ -292,6 +292,13 @@ public:
     // 11.30 (CL-10708866): BeginPlay calls it with the class only and takes the manager back, its body cut to "return
     // ServerBotManager"; BeginPlay then hands itself to the manager (SetBotMutator, intact there), so InBotMutator is null.
     UObject* CreateServerBotManager(UClass* InServerBotManagerClass, AFortAthenaMutator_Bots* InBotMutator);
+    // The manager itself, into ServerBotManager, with nothing started (Core's name). Null where it can't be made.
+    UFortServerBotManagerAthena* NewServerBotManager(UClass* InServerBotManagerClass);
+    // Builds with the Marauders (13.00+), as the match's playlist is about to load: the manager exists before the
+    // playlist's modifiers spawn, and CreateServerBotManager starts it once the playlist's bots mutator is known. Waiting
+    // until then.
+    void CreateServerBotManagerForPlaylist();
+    bool IsServerBotManagerWaitingForPlaylist() const;
     // 11.00 (CL-9603448): the actor that ticks the spawning policies (Phoebe's spawning). Epic's server spawns it into
     // SpawningPolicyManager; 11.00's client build has no writer of the member but the constructor, so nothing spawns it
     // and no bot ever spawns. Core spawns it with the server bot manager (SpawnSpawningPolicyManager, Core's name;

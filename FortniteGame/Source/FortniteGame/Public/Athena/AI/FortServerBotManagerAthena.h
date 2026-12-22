@@ -185,6 +185,10 @@ public:
     // The bots mutator the manager serves, and the places its bots drop at (12.41 CL-12905909 0x1999D5F0 from
     // AFortAthenaMutator_Bots::BeginPlay; in 11.00 the stripped CreateServerBotManager call took its place).
     void SetBotMutator(AFortAthenaMutator_Bots* InBotMutator);
+    // 13.00+: takes back what the build's own SetBotMutator (0x1E52DC0) did for a bots mutator that found the manager
+    // already there: CachePointsOnNavMesh's caches and its 1 s timer, which would empty the places Core's SetBotMutator
+    // fills in after it.
+    void ResetPointsOnNavMesh();
     // The stripped parts SetBotMutator's moment runs on Core: SupportedItemTags, the world's loot in the loot octree, the
     // supply drop status timer and the next bot's team. 11.30 (CL-10708866 0x1622860) compiles SetBotMutator back in
     // with the bus drop spots only, so Core runs these the tick after its BeginPlay call (StartBotMutatorServicesNextTick).

@@ -957,7 +957,7 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
             // 0x1AF2980) every 2 s after the game's own clear of its handle (0x1B028A0), and spectated players Epic
             // doesn't.
             UE_LOG(LogFortDeath, Log, TEXT("OnPawnDied: %s spectates on the game's own timer (first after %.1f s, then every %.1f s)"), *GetName(),
-                AFortGameModeZone::HasSpectateAfterDeathDelays() ? static_cast<float>(GameMode->SpectateAfterDeath_DelayFirst) : -1.0f,
+                AFortGameModeZone::HasSpectateAfterDeathDelays() ? GameMode->GetSpectateAfterDeath_DelayFirst() : -1.0f,
                 AFortGameModeZone::HasSpectateAfterDeathDelays() ? static_cast<float>(GameMode->SpectateAfterDeath_DelayRepeating) : -1.0f);
         }
         else

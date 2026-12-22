@@ -3,6 +3,7 @@
 #include "Containers/Map.h"
 #include "Containers/ScriptMap.h"
 #include "FortGameMode.h"
+#include "GameplayEffect.h"
 #include "UObject/ScriptDelegates.h"
 #include "UObject/Stack.h"
 
@@ -70,7 +71,19 @@ public:
     // _DelayRepeating).
     DefineUProperty(float, SpectateAfterDeath_DelayFirst)
     DefineUProperty(float, SpectateAfterDeath_DelayRepeating)
-    static bool HasSpectateAfterDeathDelays() { return Member_SpectateAfterDeath_DelayFirst.IsAvailable() && Member_SpectateAfterDeath_DelayRepeating.IsAvailable(); }
+private:
+    // 13.30 (CL-13884634) on, the first delay is an FScalableFloat.
+    static inline Reflection::FMemberInfo Member_SpectateAfterDeath_DelayFirstScalable{ &StaticReflectionOwner, TEXT("SpectateAfterDeath_DelayFirst"), 0, Reflection::EMemberKind::Struct, &FScalableFloat::StaticReflectionOwner };
+public:
+    static bool HasSpectateAfterDeathDelays()
+    {
+        return (Member_SpectateAfterDeath_DelayFirst.IsAvailable() || Member_SpectateAfterDeath_DelayFirstScalable.IsAvailable()) && Member_SpectateAfterDeath_DelayRepeating.IsAvailable();
+    }
+    float GetSpectateAfterDeath_DelayFirst() const
+    {
+        return Member_SpectateAfterDeath_DelayFirstScalable.IsAvailable()
+            ? Reflection::AccessMember<FScalableFloat>(this, Member_SpectateAfterDeath_DelayFirstScalable).GetValueAtLevel(0.0f) : SpectateAfterDeath_DelayFirst;
+    }
     // Whether the build's zone OnPawnDied starts the controller's spectate-after-death timer on its own handle. 21.40
     // calls it AFortPlayerControllerZone::StartSpectateAfterDeathTimer (0x14AC1DCB0, handle SpectateOnDeathHandle, not
     // reflected); 8.51 has it inline in the zone's OnPawnDied (handle +0x20B8), 9.41, 11.21 and 12.50 (0x23B0DE0, handle

@@ -467,6 +467,12 @@ bool AFortPlayerControllerZone::KeepGadgetTrackedAttributes(UFortWorldItem* Item
 #endif
 }
 
+bool AFortPlayerControllerZone::CanApplyInventoryGadgetData()
+{
+    return Natives::UFortGadgetItemDefinition_ApplyGadgetData && Natives::AFortPlayerControllerZone_GadgetTrackedAttributeItemInstanceIds >= 0
+        && Natives::AFortPlayerControllerZone_bGadgetTrackedAttributeItemGuidSet;
+}
+
 int32_t AFortPlayerControllerZone::ApplyInventoryGadgetData()
 {
     int32_t Applied = 0;
@@ -480,7 +486,7 @@ int32_t AFortPlayerControllerZone::ApplyInventoryGadgetData()
     // ability: on its death the server logged "RemoveGadgetItemAbilitySet - Gadget Item [Athena_Glider_Item_BigTeamMode]
     // has an ability set, but applied ability set handle was invalid!". 🟡 Where Epic's server applied it once the pawn
     // came isn't in the build; Core applies it as the pawn is possessed. Only where Core restores the give-items
-    // mutators (8.30 to 9.00), the only way the server gives a gadget to a player without a pawn.
+    // mutators, the only way the server gives a gadget to a player without a pawn.
     //
     // A kept gadget after a respawn (#689, Playground without "Drop items when eliminated"): the player pawn's death
     // (9.00 0x1752130, 8.51 0x16A04C0, 9.10 CL-6573057 0x17D2E10) empties AppliedInGameModifierAbilitySetHandles, and
@@ -499,13 +505,15 @@ int32_t AFortPlayerControllerZone::ApplyInventoryGadgetData()
     AFortPawn* const Pawn = MyFortPawn;
     AFortInventory* Inventory = Role == ROLE_Authority && Pawn ? static_cast<AFortInventory*>(WorldInventory) : nullptr;
     static UClass* const InventoryOwnerInterfaceClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortInventoryOwnerInterface");
-    if (!Inventory || !Natives::UFortGadgetItemDefinition_ApplyGadgetData || ItemInstanceIdsOffset < 0 || !Natives::AFortPlayerControllerZone_bGadgetTrackedAttributeItemGuidSet
-        || !InventoryOwnerInterfaceClass || !Natives::UObject_GetInterfaceAddress || !AFortAthenaMutator_GiveItemsAtGamePhaseStep::AreNativesRestored())
+    if (!Inventory || !CanApplyInventoryGadgetData() || !InventoryOwnerInterfaceClass || !Natives::UObject_GetInterfaceAddress
+        || !AFortAthenaMutator_GiveItemsAtGamePhaseStep::AreNativesRestored())
     {
         return 0;
     }
     void* const InventoryOwner = Natives::UObject_GetInterfaceAddress(this, InventoryOwnerInterfaceClass);
-    const bool bCanReapply = Natives::UFortGadgetItemDefinition_RemoveGadgetData && UFortGadgetItemDefinition::HasAbilitySet() && HasAppliedInGameModifierAbilitySetHandles();
+    // The kept gadgets of the builds above only: the later ones' deaths aren't read.
+    const bool bCanReapply = AFortAthenaMutator_GiveItemsAtGamePhaseStep::HasSharedExec() && Natives::UFortGadgetItemDefinition_RemoveGadgetData
+        && UFortGadgetItemDefinition::HasAbilitySet() && HasAppliedInGameModifierAbilitySetHandles();
     if (!InventoryOwner)
     {
         return 0;

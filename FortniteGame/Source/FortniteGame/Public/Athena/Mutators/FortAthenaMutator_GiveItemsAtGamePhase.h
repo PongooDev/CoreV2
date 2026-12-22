@@ -29,6 +29,8 @@ public:
     DefineUStructArrayProperty(FItemsToGiveAtPhase, ItemsToGive)
     static bool HasItemsToGive() { return Member_PhaseToGiveItems.IsAvailable() && Member_ItemsToGive.IsAvailable() && FItemsToGiveAtPhase::StaticStruct(); }
 
+    static ptrdiff_t PhaseToGiveItemsOffset() { return Member_PhaseToGiveItems.GetOffsetChecked(); }
+
     void OnGamePhaseChanged(uint8_t GamePhase);
 
     DECLARE_FUNCTION(execOnGamePhaseChanged);

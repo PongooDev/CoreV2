@@ -111,6 +111,8 @@ public:
     // gadget data of each kept gadget, with or without tracked attributes, whose ability set the death took
     // (RemoveGadgetData first). Returns how many.
     int32_t ApplyInventoryGadgetData();
+    // Whether the build's functions and set of applied items that takes are found.
+    static bool CanApplyInventoryGadgetData();
 
     // Epic's name (21.40's IFortInventoryOwnerInterface virtual): whether the item's ability set is applied.
     bool HasItemInAppliedInGameModifierAbilitySetHandles(const FGuid& ItemGuid) const;

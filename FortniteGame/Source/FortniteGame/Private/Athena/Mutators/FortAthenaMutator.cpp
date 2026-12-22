@@ -217,11 +217,16 @@ int32_t AFortAthenaMutator::GiveItemToAllPlayers(UFortWorldItemDefinition* ItemD
         return 0;
     }
     int32_t Given = 0;
+    // The big team glider: ApplyGadgetData gives a gadget nothing (no charges, no ability) without a pawn, so it isn't
+    // given to a player on the bus where ApplyInventoryGadgetData can't do it with the next pawn (13.20 CL-13777676,
+    // whose tracked attributes' handler is native).
+    const UFortGadgetItemDefinition* const Gadget = Cast<UFortGadgetItemDefinition>(ItemDefinition);
+    const bool bNeedsPawn = Gadget && UFortGadgetItemDefinition::HasTrackedAttributes() && Gadget->TrackedAttributes.Num() > 0 && !AFortPlayerControllerZone::CanApplyInventoryGadgetData();
     const TArray<AFortPlayerControllerAthena*>& Alive = GameMode->AlivePlayers;
     for (int32_t Index = 0; Index < Alive.Num(); ++Index)
     {
         AFortPlayerControllerAthena* PlayerController = Alive[Index];
-        if (!PlayerController || PlayerController->IsPendingKill())
+        if (!PlayerController || PlayerController->IsPendingKill() || (bNeedsPawn && !PlayerController->MyFortPawn))
         {
             continue;
         }

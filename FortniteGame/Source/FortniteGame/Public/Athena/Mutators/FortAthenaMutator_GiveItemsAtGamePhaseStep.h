@@ -5,6 +5,7 @@
 #include "Reflection.h"
 #include "UObject/Stack.h"
 
+class IFortSafeZoneInterface;
 class UFortWorldItemDefinition;
 
 // One item a give-items mutator hands each player: NumberToGive of ItemToDrop.
@@ -24,7 +25,10 @@ struct FItemsToGive
 // BeginPlay is intact (8.51 0x1056350, slot 0x60): on the authority, while the game state's step is below
 // PhaseToGiveItems, it binds OnGamePhaseStepChanged to the game state's GamePhaseStepChanged. The UFunction's native is
 // stripped: its exec (8.51 0x19650E0, 8.40 0x18B34D0, 8.30 0x1892510) is the one AFortAthenaMutator_GiveItemsAtGamePhase's
-// OnGamePhaseChanged has too, and steps over the step to tail-call an empty function. So no item was ever given.
+// OnGamePhaseChanged has too, and steps over the step to tail-call an empty function. So no item was ever given. Later
+// builds pass the safe zone interface before the step (10.40 to 13.20: 24 bytes of parameters) to a body stripped down to
+// that interface's conversion; 13.20's users: Team Rumble's RespawnMatGrantMutator_C (MatGrant.*, 150 of each material)
+// and High Explosives' Mutator_GrantInitialWeapon_HE_C (6 crash pads).
 class AFortAthenaMutator_GiveItemsAtGamePhaseStep : public AFortAthenaMutator
 {
     DefineUnrealClass(AFortAthenaMutator_GiveItemsAtGamePhaseStep, FortniteGame)
@@ -41,9 +45,13 @@ public:
 
     // Restores both give-items mutators' natives where the build stripped them.
     static void HookNatives();
-    // Whether HookNatives restored them (8.30 to 9.00).
+    // Whether HookNatives restored OnGamePhaseStepChanged.
     static bool AreNativesRestored() { return bNativesRestored; }
+    // Whether the build gave both mutators' natives one exec (8.30 to 9.00).
+    static bool HasSharedExec() { return bSharedExec; }
 
 private:
     static inline bool bNativesRestored = false;
+    static inline bool bSharedExec = false;
+    static inline bool bHasSafeZoneInterfaceParam = false;
 };

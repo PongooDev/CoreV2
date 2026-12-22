@@ -281,7 +281,13 @@ void ABGAConsumableSpawner::OnQueryFinished(UEnvQueryInstanceBlueprintWrapper* Q
         {
             continue;
         }
-        for (int32_t Count = 0; Count < static_cast<int32_t>(Entry.Count); ++Count)
+        // The spawner's call of GetNumberOfConsumablesToSpawn is compiled out of 21.40 too: one number for each item the
+        // roll gave, in place of its Count (1 in all of 13.x's Loot_ForagedItem rows), is the best guess. Where the item has
+        // no number (its maximum reads below 1), the Count stays.
+        const bool bHasNumber = UBGAConsumableWrapperItemDefinition::HasNumberConsumablesToSpawn()
+            && static_cast<FScalableFloat&>(Wrapper->MaxNumberConsumablesToSpawn).GetValueAtLevel(0.0f) >= 1.0f;
+        const int32_t NumberToSpawn = bHasNumber ? Wrapper->GetNumberOfConsumablesToSpawn() : static_cast<int32_t>(Entry.Count);
+        for (int32_t Count = 0; Count < NumberToSpawn; ++Count)
         {
             if (NextLocation >= Locations.Num() && Locations.Num() > 0)
             {

@@ -13,6 +13,7 @@
 #include "STW/GameDataSTW.h"
 #include "FortGameInstance.h"
 #include "GameFramework/PlayerState.h"
+#include "Kismet/GameplayStatics.h"
 #include "Hooks.h"
 #include "Log.h"
 #include "MeshNetworkSubsystem.h"
@@ -25,6 +26,7 @@
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerState.h"
 #include "Quests/FortQuestManager.h"
+#include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "Templates/SharedPointer.h"
 #include "UObject/CoreOnline.h"
@@ -165,6 +167,53 @@ void AFortGameMode::SetPlaylistsToServe()
     }
 }
 
+#if WITH_SERVER_CODE
+// 13.00 (CL-13649278, CoreV2 #1203): Party Royale's two placed BP_VideoMeshTriggers have an empty ScreenName, and a
+// client's screen (Athena_Prop_Video_Stream_Trigger1, SetupMeshTrigger) binds only to the trigger that has its own name,
+// "Papaya1" (the theatre, BP_Papaya_Screen_01) or "Papaya2" (the main stage, BP_Papaya_Screen_02): the calendar's plays
+// reached the client and no screen heard them. In that build ScreenName is replicated and the mesh root's events set it
+// (RootPlayVideo's ScreenName); 12.50's and 13.20's maps name the triggers and are left alone. Core has no root, so its
+// Edge names them through the Blueprint's own RootDisableLoopVideo: it sets ScreenName, marks it dirty and leaves LoopVideo
+// at its default, and unlike RootPlayVideo starts nothing (the calendar's GalPromo does).
+// The names are literals in the screens' bytecode, which only clients run, so there is no property to read them from.
+// Either trigger may have either name: both are always relevant, they differ only in location, and no screen reads that.
+static void NameVideoMeshTriggers(UWorld* World)
+{
+    UClass* TriggerClass = FindObject<UClass>(nullptr, L"/Game/Movies/Season5/Blueprints/BP_VideoMeshTrigger.BP_VideoMeshTrigger_C");
+    UProperty* ScreenName = TriggerClass ? TriggerClass->FindPropertyByName(FName(L"ScreenName", FNAME_Find)) : nullptr;
+    if (!ScreenName || static_cast<size_t>(ScreenName->ElementSize) != sizeof(FString))
+    {
+        return;
+    }
+    TArray<FString> Names;
+    Names.Add(FString(L"Papaya1"));
+    Names.Add(FString(L"Papaya2"));
+    TArray<AActor*> Unnamed;
+    for (AActor* Trigger : UGameplayStatics::GetAllActorsOfClass(World, TriggerClass))
+    {
+        const FString& Name = *reinterpret_cast<const FString*>(reinterpret_cast<const uint8_t*>(Trigger) + ScreenName->GetOffset_ForInternal());
+        if (Name.IsEmpty())
+        {
+            Unnamed.Add(Trigger);
+        }
+        else
+        {
+            Names.RemoveSingle(Name);
+        }
+    }
+    for (int32_t Index = 0; Index < Unnamed.Num() && Index < Names.Num(); ++Index)
+    {
+        AActor* Trigger = Unnamed[Index];
+        Reflection::FParams Params(Trigger->FindFunction(FName(L"RootDisableLoopVideo", FNAME_Find)), true);
+        if (Params.Set(L"ScreenName", Names[Index]) && Params.Call(Trigger))
+        {
+            const FString& Name = *reinterpret_cast<const FString*>(reinterpret_cast<const uint8_t*>(Trigger) + ScreenName->GetOffset_ForInternal());
+            UE_LOG(LogFort, Log, TEXT("Mesh network: %s had no screen, it plays on \"%s\" now"), *Trigger->GetName(), *Name);
+        }
+    }
+}
+#endif
+
 void AFortGameMode::SetServerMeshNode(UWorld* World)
 {
 #if WITH_SERVER_CODE
@@ -207,6 +256,7 @@ void AFortGameMode::SetServerMeshNode(UWorld* World)
         Status.bEnabled = true;
         Status.bConnectedToRoot = Mesh->bConnectedToRoot;
         Status.GameServerNodeType = static_cast<uint8_t>(EMeshNetworkNodeType::Edge);
+        NameVideoMeshTriggers(World);
     }
 #endif
 }

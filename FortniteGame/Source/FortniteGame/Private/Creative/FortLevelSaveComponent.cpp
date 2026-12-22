@@ -45,6 +45,7 @@
 #include "UObject/Stack.h"
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectGlobals.h"
+#include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
 
 #include <cstdlib>
@@ -1384,55 +1385,66 @@ FMulticastScriptDelegate* UFortLevelSaveComponent::LoadPlaysetAsync(FSoftObjectP
     return static_cast<FMulticastScriptDelegate*>(Natives::UFortLevelSaveComponent_LoadPlaysetAsync(this, Argument));
 }
 
-FMulticastScriptDelegate* UFortLevelSaveComponent::LoadFromDssAsync()
-{
 #if WITH_SERVER_CODE
-    const FString User = AccountIdOfOwner.ToString();
-    const FString FileName = GetCloudSaveFileName();
-    AActor* Volume = GetOwner();
-    UWorld* World = Volume ? Volume->GetWorld() : nullptr;
-    UFortGameInstance* GameInstance = World && UFortGameInstance::HasSidecarSys() ? Cast<UFortGameInstance>(reinterpret_cast<UObject*>(static_cast<UGameInstance*>(World->OwningGameInstance))) : nullptr;
-    USidecarSys* Sidecar = GameInstance ? static_cast<USidecarSys*>(GameInstance->SidecarSys) : nullptr;
-    if (!Sidecar)
+namespace
+{
+    // An island's load that waits for a save of the same file (WaitForCloudSave).
+    struct FLoadWaitingForSave
     {
-        // The step ends on the next tick, once the queue waits for it.
-        UE_LOG(LogFortLevelSaveComponent, Error, TEXT("Creative: Unable to get sidecar when loading cloud save %s for user %s"), *FileName, *User);
-        if (World)
-        {
-            const FWeakObjectPtr WeakThis(this);
-            World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakThis]()
-            {
-                if (UFortLevelSaveComponent* This = static_cast<UFortLevelSaveComponent*>(WeakThis.Get()))
-                {
-                    FinishPlotLoad(This, false, L"no_sidecar");
-                }
-            }));
-        }
-        return &static_cast<FMulticastScriptDelegate&>(OnFinishedLoadingCloudFiles);
-    }
+        FWeakObjectPtr Component;
+        FWeakObjectPtr Plot;
+        FString User;
+        FString FileName;
+        int32_t Id = 0;
+    };
+}
 
-    const FWeakObjectPtr WeakThis(this);
-    const FWeakObjectPtr WeakPlot(reinterpret_cast<UObject*>(static_cast<UFortCreativeRealEstatePlotItem*>(LoadedPlot)));
+static TArray<FLoadWaitingForSave> LoadsWaitingForSave;
+
+static USidecarSys* GetSidecarFor(const UFortLevelSaveComponent* Component)
+{
+    AActor* const Volume = Component->GetOwner();
+    UWorld* const World = Volume ? Volume->GetWorld() : nullptr;
+    UFortGameInstance* const GameInstance = World && UFortGameInstance::HasSidecarSys() ? Cast<UFortGameInstance>(reinterpret_cast<UObject*>(static_cast<UGameInstance*>(World->OwningGameInstance))) : nullptr;
+    return GameInstance ? static_cast<USidecarSys*>(GameInstance->SidecarSys) : nullptr;
+}
+
+static bool IsCloudSavePending(const USidecarSys* Sidecar, const FString& FileName)
+{
+    const FSidecarFileInfo* const Info = Sidecar->FindFileInfo(FString(CreativeAppName), FileName);
+    return Info && Info->bOperationPending;
+}
+
+// Ends the load's step when its plot left the volume since the step began: another island took the volume meanwhile (its
+// steps wait behind this one) or the player left. The volume isn't touched, and the queue goes on.
+static bool EndIfUnloaded(UFortLevelSaveComponent* Component, const FWeakObjectPtr& WeakPlot, const FString& User, const FString& FileName)
+{
+    UObject* const Plot = WeakPlot.Get();
+    if (Plot && reinterpret_cast<UObject*>(static_cast<UFortCreativeRealEstatePlotItem*>(Component->LoadedPlot)) == Plot)
+    {
+        return false;
+    }
+    UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %s's island %s was unloaded while it loaded; its file isn't read"), *User, *FileName);
+    FAsyncTaskResultStorage Ended(false, L"plot_unloaded");
+    if (Ended.IsValid())
+    {
+        const FMulticastScriptDelegate& OnLoaded = Component->OnFinishedLoadingCloudFiles;
+        OnLoaded.ProcessMulticastDelegate(&Ended.Get());
+    }
+    return true;
+}
+
+// Checks the island out and reads it. LoadFromDssAsync calls it before the queue listens to the step's delegate, so the
+// step ends only from the answer.
+static void CheckOutPlotFile(UFortLevelSaveComponent* Component, USidecarSys* Sidecar, const FWeakObjectPtr& WeakPlot, const FString& User, const FString& FileName)
+{
+    const FWeakObjectPtr WeakThis(Component);
     Sidecar->Checkout(FString(CreativeAppName), FileName, USidecarSys::GetCheckoutPid(), true,
         [WeakThis, WeakPlot, User, File = FileName](bool bCheckedOut, uint32_t Status, const TArray<uint8_t>& Contents)
     {
         UFortLevelSaveComponent* This = static_cast<UFortLevelSaveComponent*>(WeakThis.Get());
-        if (!This)
+        if (!This || EndIfUnloaded(This, WeakPlot, User, File))
         {
-            return;
-        }
-        UObject* Plot = WeakPlot.Get();
-        if (!Plot || reinterpret_cast<UObject*>(static_cast<UFortCreativeRealEstatePlotItem*>(This->LoadedPlot)) != Plot)
-        {
-            // Another island took the volume meanwhile (its steps wait behind this one) or the player left: the step
-            // ends without touching the volume, and the queue goes on.
-            UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %s's island %s was unloaded while it loaded; its file isn't read"), *User, *File);
-            FAsyncTaskResultStorage Ended(false, L"plot_unloaded");
-            if (Ended.IsValid())
-            {
-                const FMulticastScriptDelegate& OnLoaded = This->OnFinishedLoadingCloudFiles;
-                OnLoaded.ProcessMulticastDelegate(&Ended.Get());
-            }
             return;
         }
         if (!bCheckedOut)
@@ -1448,6 +1460,122 @@ FMulticastScriptDelegate* UFortLevelSaveComponent::LoadFromDssAsync()
         }
         This->FinalizeDownload(Contents);
     });
+}
+
+// OnFinishedWritingCloudFiles' handler while a load waits (Core's native): the loads whose file has no save left go on.
+static DEFINE_FUNCTION(ExecHandleCloudFilesWritten)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    const TArray<FLoadWaitingForSave> Waiting = MoveTemp(LoadsWaitingForSave);
+    LoadsWaitingForSave.Empty();
+    for (const FLoadWaitingForSave& Load : Waiting)
+    {
+        UFortLevelSaveComponent* const Component = static_cast<UFortLevelSaveComponent*>(Load.Component.Get());
+        USidecarSys* const Sidecar = Component ? GetSidecarFor(Component) : nullptr;
+        if (Sidecar && IsCloudSavePending(Sidecar, Load.FileName))
+        {
+            LoadsWaitingForSave.Add(Load);
+        }
+        else if (Sidecar && !EndIfUnloaded(Component, Load.Plot, Load.User, Load.FileName))
+        {
+            CheckOutPlotFile(Component, Sidecar, Load.Plot, Load.User, Load.FileName);
+        }
+    }
+    P_NATIVE_END;
+}
+
+// How long a load waits for a save whose end nothing broadcasts (its component is gone).
+static constexpr float CloudSaveWaitSeconds = 30.0f;
+
+// A checkout sent while the file's last save or checkin has no answer yet loses work: the DSS may take it first, so the
+// player gets the island without what the save held; and the checkin's answer (13.00 0x14B4A60, 7.00 0x2DF3320), which
+// finds the file by its name alone, clears the new checkout's bIsCheckedOut when it comes last, so every later save of the
+// island is refused. Epic's unload has its save as a step of the volume's queue (11.21 UnloadPlot 0x1855020); Core's
+// starts it at once, and the island may load again in another volume, so the load waits for the file. The answer clears
+// bOperationPending and then broadcasts OnFinishedWritingCloudFiles on the component that saved (13.00 0x2359240), which
+// isn't known here. True when the load waits.
+static bool WaitForCloudSave(UFortLevelSaveComponent* Component, USidecarSys* Sidecar, const FWeakObjectPtr& WeakPlot, const FString& FileName)
+{
+    UWorld* const World = Component->GetOwner()->GetWorld();
+    if (!IsCloudSavePending(Sidecar, FileName) || !World)
+    {
+        return false;
+    }
+    static UFunction* Handler = nullptr;
+    static bool bLooked = false;
+    if (!bLooked)
+    {
+        bLooked = true;
+        UClass* const Class = UFortLevelSaveComponent::StaticClass();
+        const UProperty* const Written = Class->FindPropertyByName(FName(L"OnFinishedWritingCloudFiles"));
+        const UFunction* const Signature = Written && Written->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
+            ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Written)->SignatureFunction) : nullptr;
+        Handler = Signature && Finder::ResolveClassFunctionMap() ? Class->AddNativeFunction(L"HandleCloudFilesWritten", &ExecHandleCloudFilesWritten, Signature) : nullptr;
+    }
+    for (TObjectIterator<UFortLevelSaveComponent> It(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)); Handler && UFortLevelSaveComponent::HasOnFinishedWritingCloudFiles() && It; ++It)
+    {
+        FMulticastScriptDelegate& Written = It->OnFinishedWritingCloudFiles;
+        Written.AddUniqueDynamic(reinterpret_cast<UObject*>(*It), Handler->GetFName());
+    }
+    static int32_t LastId = 0;
+    const int32_t Id = ++LastId;
+    const FString User = Component->AccountIdOfOwner.ToString();
+    LoadsWaitingForSave.Add({ FWeakObjectPtr(Component), WeakPlot, User, FileName, Id });
+    UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %s's island %s waits for its last save to be answered before it loads"), *User, *FileName);
+    FTimerHandle Handle;
+    World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([Id]()
+    {
+        const int32_t Index = LoadsWaitingForSave.IndexOfByPredicate([Id](const FLoadWaitingForSave& Load) { return Load.Id == Id; });
+        if (Index < 0)
+        {
+            return;
+        }
+        const FLoadWaitingForSave Load = LoadsWaitingForSave[Index];
+        LoadsWaitingForSave.RemoveAt(Index);
+        UFortLevelSaveComponent* const Waiting = static_cast<UFortLevelSaveComponent*>(Load.Component.Get());
+        if (USidecarSys* const WaitingSidecar = Waiting ? GetSidecarFor(Waiting) : nullptr)
+        {
+            UE_LOG(LogFortLevelSaveComponent, Warning, TEXT("Creative: the last save of %s has had no answer for %.0f seconds; the island loads without it"), *Load.FileName, CloudSaveWaitSeconds);
+            if (!EndIfUnloaded(Waiting, Load.Plot, Load.User, Load.FileName))
+            {
+                CheckOutPlotFile(Waiting, WaitingSidecar, Load.Plot, Load.User, Load.FileName);
+            }
+        }
+    }), CloudSaveWaitSeconds, false);
+    return true;
+}
+#endif
+
+FMulticastScriptDelegate* UFortLevelSaveComponent::LoadFromDssAsync()
+{
+#if WITH_SERVER_CODE
+    const FString FileName = GetCloudSaveFileName();
+    USidecarSys* Sidecar = GetSidecarFor(this);
+    if (!Sidecar)
+    {
+        // The step ends on the next tick, once the queue waits for it.
+        UE_LOG(LogFortLevelSaveComponent, Error, TEXT("Creative: Unable to get sidecar when loading cloud save %s for user %s"), *FileName, *AccountIdOfOwner.ToString());
+        AActor* Volume = GetOwner();
+        if (UWorld* World = Volume ? Volume->GetWorld() : nullptr)
+        {
+            const FWeakObjectPtr WeakThis(this);
+            World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakThis]()
+            {
+                if (UFortLevelSaveComponent* This = static_cast<UFortLevelSaveComponent*>(WeakThis.Get()))
+                {
+                    FinishPlotLoad(This, false, L"no_sidecar");
+                }
+            }));
+        }
+        return &static_cast<FMulticastScriptDelegate&>(OnFinishedLoadingCloudFiles);
+    }
+
+    const FWeakObjectPtr WeakPlot(reinterpret_cast<UObject*>(static_cast<UFortCreativeRealEstatePlotItem*>(LoadedPlot)));
+    if (!WaitForCloudSave(this, Sidecar, WeakPlot, FileName))
+    {
+        CheckOutPlotFile(this, Sidecar, WeakPlot, AccountIdOfOwner.ToString(), FileName);
+    }
     return &static_cast<FMulticastScriptDelegate&>(OnFinishedLoadingCloudFiles);
 #else
     return nullptr;

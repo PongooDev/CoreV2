@@ -14,6 +14,7 @@ struct FUniqueNetIdRepl;
 class AFortAIGoalManager;
 class AFortPlayerControllerZone;
 class AFortVisibilityManager;
+class UFortTaggedActorsManager;
 class UEnvQueryInstanceBlueprintWrapper;
 struct FFortPlayerSpawnPadPlacementData;
 class UFortItemDefinition;
@@ -43,6 +44,8 @@ public:
     bool AllowsEnemyAIItemCacheLootDrops() const { return !Member_bAllowEnemyAIItemCacheLootDrops.IsAvailable() || bAllowEnemyAIItemCacheLootDrops; }
     DefineUProperty(AFortAIDirector*, AIDirector)
     DefineUProperty(AFortAIGoalManager*, AIGoalManager)
+    DefineUProperty(UFortTaggedActorsManager*, TaggedActorsManager)
+    static bool HasTaggedActorsManager() { return StaticClass() && Member_TaggedActorsManager.IsAvailable(); }
     DefineUProperty(AActor*, ActiveSpawnPad)
     DefineUProperty(int32_t, EndOfZoneRemainTime)
     DefineUProperty(int32_t, OverrideAIDirectorIndex)

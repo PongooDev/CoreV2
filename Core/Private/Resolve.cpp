@@ -21572,6 +21572,73 @@ uint8_t* Finder::QuickBarChangedWorldManagerCall()
     return reinterpret_cast<uint8_t*>(Found);
 }
 
+// AFortAIDirector::BuildInfluenceMap has no strings either. It calls UFortTaggedActorsManager::FindPlacementActors twice in a
+// row with bRemoveOccupied set (mov r9b, 1), for the preferred and then the required tags. That function is stripped down to
+// the removal: it opens with test r9b, r9b / jz to its ret (an intact one doesn't, and is left alone). The manager comes from
+// the one call before them that returns null (xor eax, eax / ret). Found once each in 1.7.2, 5.41, 6.00, 7.40, 8.51, 9.41, 10.40,
+// 11.21, 11.31, 12.00, 12.21, 12.50, 12.61, 13.00 (0x1A423DC, 0x1A42690, 0x1A426CA), 13.20 (0x1AA1D9C, 0x1AA2050, 0x1AA208A)
+// and 13.30 (0x1AF52AC, 0x1AF5560, 0x1AF559A). 4.1's null return is behind a jump and isn't found.
+bool Finder::ResolveInfluenceMapPlacementLive(FInfluenceMapPlacementSites& OutSites)
+{
+    OutSites = {};
+    static const uint8_t RemoveOccupied[] = { 0x41, 0xB1, 0x01 };
+    static const uint8_t OnlyRemoval[] = { 0x45, 0x84, 0xC9, 0x0F, 0x84 };
+    const uint8_t* const TextFirst = reinterpret_cast<const uint8_t*>(Finder::TextBegin());
+    const uint8_t* const TextLast = reinterpret_cast<const uint8_t*>(Finder::TextEnd());
+    uintptr_t PreviousCall = 0;
+    uintptr_t PreviousTarget = 0;
+    uintptr_t First = 0;
+    uintptr_t Second = 0;
+    uintptr_t Find = 0;
+    int32_t Pairs = 0;
+    for (const uint8_t* At = std::search(TextFirst, TextLast, std::begin(RemoveOccupied), std::end(RemoveOccupied)); At != TextLast; At = std::search(At + 1, TextLast, std::begin(RemoveOccupied), std::end(RemoveOccupied)))
+    {
+        const uintptr_t Site = reinterpret_cast<uintptr_t>(At) + sizeof(RemoveOccupied);
+        for (const auto& [Call, Target] : Finder::DirectCalls(Site, FMath::Min(Site + 0x24, Finder::TextEnd())))
+        {
+            if (Target + sizeof(OnlyRemoval) > Finder::TextEnd() || std::memcmp(reinterpret_cast<const void*>(Target), OnlyRemoval, sizeof(OnlyRemoval)) != 0 || Call == PreviousCall)
+            {
+                continue;
+            }
+            if (Target == PreviousTarget && Call - PreviousCall < 0x90)
+            {
+                First = PreviousCall;
+                Second = Call;
+                Find = Target;
+                ++Pairs;
+            }
+            PreviousCall = Call;
+            PreviousTarget = Target;
+        }
+    }
+
+    uintptr_t GetCurrent = 0;
+    int32_t NullCalls = 0;
+    for (const auto& [Call, Target] : Pairs == 1 ? Finder::DirectCalls(First - 0x700, First) : decltype(Finder::DirectCalls(0, 0)){})
+    {
+        // The result is kept: mov r64, rax or mov [rbp+x], rax.
+        const uint8_t* const Next = reinterpret_cast<const uint8_t*>(Call + 5);
+        if ((Next[0] & 0xF8) == 0x48 && (Next[1] == 0x8B || Next[1] == 0x89) && (Finder::BodyIs(Target, { 0x33, 0xC0, 0xC3 }) || Finder::BodyIs(Target, { 0xC2, 0x00, 0x00 })))
+        {
+            GetCurrent = Call;
+            ++NullCalls;
+        }
+    }
+    if (NullCalls != 1)
+    {
+        Log::Info(L"Finder: AFortAIDirector::BuildInfluenceMap's stripped UFortTaggedActorsManager calls not found ({} pairs, {} null calls): the influence map stays empty", Pairs, NullCalls);
+        return false;
+    }
+
+    OutSites.GetCurrentCall = reinterpret_cast<uint8_t*>(GetCurrent);
+    OutSites.FindPlacementActorsCalls[0] = reinterpret_cast<uint8_t*>(First);
+    OutSites.FindPlacementActorsCalls[1] = reinterpret_cast<uint8_t*>(Second);
+    OutSites.FindPlacementActors = reinterpret_cast<void*>(Find);
+    Log::Info(L"Finder: AFortAIDirector::BuildInfluenceMap asks UFortTaggedActorsManager::GetCurrent at 0x{:X} and FindPlacementActors (0x{:X}) at 0x{:X} and 0x{:X}, both stripped, restored", GetCurrent - Finder::ImageBase(),
+        Find - Finder::ImageBase(), First - Finder::ImageBase(), Second - Finder::ImageBase());
+    return true;
+}
+
 // AFortWorldManager::SpawnExplorationActors has no strings. It opens by copying ExplorationActorDistanceRangeMin and Max into
 // its FFortPlacementActorFinderInfo: movss xmm0, [rcx+Min] then movss xmm1, [rcx+Max] (1.2 has an xor between them; 1.2
 // 0x140594F90, 1.7.2 0x61910F, 1.8 0x64AC9F). The placement finder it calls with that info is stripped to the empty-TArray

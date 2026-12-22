@@ -69,6 +69,7 @@
 #include "Misc/CommandLine.h"
 #include "FortVisibilityComponent.h"
 #include "FortPlayerStartupController.h"
+#include "FortTaggedActorsManager.h"
 #include "FortWorldManager.h"
 #include "GameThread.h"
 #include "McpProfileGroup.h"
@@ -596,6 +597,7 @@ static void InstallHooks()
     AFortGameMode::Hook();
     AFortGameModeZone::Hook();
     AFortWorldManager::Hook();
+    UFortTaggedActorsManager::Hook();
     AFortPlayerStartupController::Hook();
     AFortPlayerController::Hook();
     AFortPlayerState::Hook();

@@ -4,6 +4,7 @@
 #include "Math/UnrealMathUtility.h"
 #include "Misc/Optional.h"
 #include "Templates/Sorting.h"
+#include "Athena/AI/AthenaAIDirector.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/CoreGalileoMeshRoot.h"
 #include "Athena/CoreSnowMeshRoot.h"
@@ -714,7 +715,7 @@ void AFortGameModeZone::CreateAIDirector()
 
     // Every build's DefaultGameData names /Game/AIDirector/AIDirector_Fortnite, so the native class means it didn't load:
     // 1.10's paks don't ship it. The native director then takes the Blueprint's settings before it finishes spawning.
-    UClass* const AIDirectorClass = DetermineAIDirectorClass();
+    UClass* AIDirectorClass = DetermineAIDirectorClass();
     if (AIDirectorClass == AFortAIDirector::StaticClass())
     {
         // Battle Royale's, for a playlist's AI (6.20: AFortGameModeAthena's constructor sets OverrideAIDirectorIndex 2,
@@ -732,6 +733,18 @@ void AFortGameModeZone::CreateAIDirector()
                 : AIDirectors && Index >= 0 && Index < AIDirectors->Num() ? SoftElementAt(*AIDirectors, Index).ToStringReference().ToString() : FString(L"none");
             UE_LOG(LogFort, Warning, TEXT("AIDirector: Battle Royale's AI director %s (AIDirectors[%d]) didn't load, so Core's stand-in with Save the World's settings is used (the build's server assets pak has the real one)"),
                 *Wanted, Index);
+
+            // Epic's Blueprint is an AAthenaAIDirector. From 13.20 a registered pawn waits on a list that AFortAIDirector's own
+            // UpdateAliveAIs (13.30 0x1B1C150) only empties once another pawn is listed, so none ever is and a hooked Loot
+            // Shark stays at the lowest detail level. The Athena class's time sliced update always empties it. 13.00 and older
+            // list a pawn as it registers and keep the class they have. So does a build whose view cones aren't found: no pawn
+            // registers there (UFortAthenaAILODComponent::HookCallSites).
+            const bool bListsPawns = AFortAIDirector::HasPendingAlivePawns() && AFortAIDirector::CanInitPlayerLODViewConeSettings();
+            UClass* const AthenaClass = bListsPawns ? AAthenaAIDirector::StaticClass() : nullptr;
+            if (AthenaClass)
+            {
+                AIDirectorClass = AthenaClass;
+            }
         }
         const FTransform SpawnTransform;
         AFortAIDirector* NewAIDirector = Cast<AFortAIDirector>(UGameplayStatics::BeginDeferredActorSpawnFromClass(this, AIDirectorClass, SpawnTransform));

@@ -271,6 +271,8 @@ public:
     DefineUProperty(float, EncounterRelevantDistanceToPlayer)
     // EDespawnAIType: Relevancy 0, Distance 1 (the native default), MAX 2.
     DefineOptionalUProperty(uint8_t, DespawnAIType)
+    // From 13.20, with the list pawns wait on until UpdateAliveAIs lists them.
+    DefineOptionalUProperty(bool, bUseLODSettings)
 
     static AFortAIDirector* GetCurrent(const UObject* WorldContextObject);
     // 4.0: LootDropDenialQuery, null on builds without it.
@@ -280,6 +282,7 @@ public:
     // which Epic's own (server only) director brings.
     void InitPlayerLODViewConeSettings();
     static bool CanInitPlayerLODViewConeSettings();
+    static bool HasPendingAlivePawns() { return Member_bUseLODSettings.IsAvailable(); }
 
     void StopEncounter(UFortAIEncounterInfo* EncounterToStop, EFortObjectiveStatus EncounterStopReason, bool bForceKillAI = false, bool bBroadcastStop = true);
 

@@ -50,6 +50,82 @@ for X must keep 1.1 onwards working.
      and end.
 6. Commit each fix on its own, with the build's addresses (`7.20 0x...`) and what was verified live or statically.
 
+### Map locations (12.50 and later)
+
+The client build has the location volumes without their shape or place, so Core works both out from the build's other data
+(`FortPoiVolume.cpp`; `PlaceSources` is the order, most exact first). Find what a new build lacks before a player does:
+
+1. **Check the paks**, before the first boot and not while a server runs:
+   `python tools/maplocs.py <build> "<build folder>"`. It needs three pak readers that are **not in this repository** (see
+   "The pak readers" below). Read `report.md` in its output folder: each location is right, guessed or missing, with its source, the
+   challenges that need it, and what changed since the build before.
+2. **Read Core's line** in the first Battle Royale boot, `POI: this build's locations ...`. It is printed before the match
+   starts and again when it does (some levels only stream in by then), with the tags a rule placed and the tags without a
+   place.
+3. **Compare the two:** the same command with `--log <server log>` instead of the build folder. Where they differ, the
+   tool or Core is wrong; the tool is a copy of Core's rules, so change both together.
+
+What a gap means:
+
+| The report or the line says | Usually | Do |
+| --- | --- | --- |
+| Missing, "nothing names it" | A new place no data marks yet, or one that streams in at the match start | Look for its actors or level in `world.tsv`, and add a rule that finds them. No coordinates |
+| Guessed, by level names, actor names or landmarks | Found by its name only | Compare the box with what stands there. If it is right, leave it |
+| "Its row ... is outside", "the only plot named for it ... is away" | Two of the build's own sources disagree | See what stands at each. The place with the actors is right |
+| A challenge needs a tag with no volume | The build's own gap, or the tag of another water level | Leave it as Epic shipped it, and note it |
+| The name is `<SOMETHING>` | The backend sends the real name | Add the text in Core-Backend |
+| A bot drop row that is on, without a place | The row's name isn't the tag's | See `MakePOIListsFromManagerData` |
+| Fewer "where 12.61 had them" than the build before | Epic saved those volumes again, so 12.61's place no longer counts | Check where the rules put them now |
+
+`Season12Transforms` holds what only 12.61's server assets tell (biomes, the undersides of bridges, numbered signs, a few
+scales). An entry is used only while the volume's brush and saved size still are 12.61's, and the build's own quest data
+comes first unless the two boxes would not even touch. Add to it only from a build's own server assets, never by eye.
+
+#### The pak readers
+
+`maplocs.py` can't open paks. **The three programs that can are not in this repository**; on a PC without them it only
+checks builds whose data folder is already filled. `<data folder>/settings.json` names them as `worlddump`, `pakjson` and
+`paklist`. To replace one, write a small CUE4Parse program that takes the arguments listed at the top of `maplocs.py`, gets
+the build's keys from the PC's own FModel settings, never prints them, and writes the files below (UTF-8). The rows are
+made up.
+
+`worlddump <paks> <map.umap> <out.tsv>`: a tab-separated file with a header line and 13 columns. One row for each actor of
+the map, of its streaming levels and of the levels its building foundations stream, in world units (`<TAB>` is one tab):
+
+```
+depth<TAB>level<TAB>actor<TAB>class<TAB>x<TAB>y<TAB>z<TAB>yaw<TAB>sx<TAB>sy<TAB>sz<TAB>tags<TAB>extra
+1<TAB>Example_Foundations<TAB>Example_Foundation_2<TAB>LF_5x5_Example_C<TAB>1000<TAB>2000<TAB>-300<TAB>90.0<TAB>1.00<TAB>1.00<TAB>1.00<TAB>Athena.Location.POI.Example,#EditorTag<TAB>sbb=-1280,-1280,0,1280,1280,900;worlds=/Game/Example/Maps/Example_5x5.Example_5x5
+2<TAB>Example_5x5<TAB>Example_Chest_7<TAB>Tiered_Chest_Example_C<TAB>1200<TAB>2100<TAB>-250<TAB>0.0<TAB>1.00<TAB>1.00<TAB>1.00<TAB><TAB>
+2<TAB>Example_5x5<TAB>FortPoiVolume_Example<TAB>@VOLUME<TAB>1000<TAB>2000<TAB>-300<TAB>90.0<TAB>1<TAB>1<TAB>1<TAB><TAB>pkg=ExampleGame/Content/Example/Maps/Example_5x5.umap
+```
+
+- `depth`: 0 the map, 1 its streaming levels, 2 and more the levels foundations stream. `level` is the level's file name.
+- The place is the root component's in the world: its own transform, its parents' and its level's. `yaw` in degrees.
+- `tags`: `StaticGameplayTags`, comma-separated; plain actor `Tags` get a `#` in front.
+- `extra`: `key=value` joined by `;`. A foundation needs `sbb` (its `StreamingBoundingBox`: min x, y, z, max x, y, z) and
+  `worlds` (`AdditionalWorlds` and `LevelToStream`, joined by `|`).
+- A location volume gets a row with the class `@VOLUME` at its **level's** place: its own is what the cook took away.
+
+`worlddump <paks> scan:/Maps/ <out>`: the path of every `.umap` whose name table has `FortPoiVolume`, one a line. One it
+can't read is a line that starts with `fail`:
+
+```
+ExampleGame/Content/Example/Maps/Example_LocationVolumes.umap
+```
+
+`pakjson <paks> 26 <out folder> <files...>`: `<file name>.json` for each file, all its exports as FModel's "Save Properties"
+writes them. `raw:<file>` is copied as it is (`.uasset`, `.uexp`):
+
+```
+[ { "Type": "FortPoiVolume", "Name": "FortPoiVolume_Example", "Properties": { "LocationTags": [ "Athena.Location.POI.Example" ], "CurrentFortPoiVolumeSize": 1000000.0 } } ]
+```
+
+`paklist <paks> <pak folder> --sizes <out>`: every file in the paks, its path, a tab, its size in bytes:
+
+```
+ExampleGame/Content/Example/Quests/Quest_Example.uasset<TAB>1234
+```
+
 ## 4. Backend data (Core-Backend)
 
 The build's game data (`gamedata/<CL>`), version name, events and patch-note changes: see Core-Backend's

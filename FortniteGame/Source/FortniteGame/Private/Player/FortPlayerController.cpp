@@ -2447,13 +2447,13 @@ void AFortPlayerController::ServerCombineInventoryItems_Implementation(FGuid Tar
 #endif
 }
 
-bool AFortPlayerController::ShouldDropItem(const UFortWorldItemDefinition* ItemDefinition, bool bShouldDrop)
+bool AFortPlayerController::ShouldDropItem(const UFortWorldItemDefinition* ItemDefinition, bool bShouldDrop, bool& bOutShouldDestroy)
 {
+    bOutShouldDestroy = false;
     const int32_t Index = Natives::AFortPlayerController_ShouldDropItemIndex;
     if (Index >= 0 && ItemDefinition && Natives::AFortPlayerController_ShouldDropItemHasOutParams)
     {
-        bool bShouldDestroy = false;
-        CallVirtual<void>(this, Index, ItemDefinition, &bShouldDrop, &bShouldDestroy);
+        CallVirtual<void>(this, Index, ItemDefinition, &bShouldDrop, &bOutShouldDestroy);
         return bShouldDrop;
     }
     return Index >= 0 && ItemDefinition ? CallVirtual<bool>(this, Index, ItemDefinition, bShouldDrop) : bShouldDrop;

@@ -357,8 +357,9 @@ public:
     // asks the game state's active mutators, the first to override deciding (AFortAthenaMutator_ItemDropOverride,
     // 0xC78A90: its DropAllItemsOverride, else the one of the item's type, ForceDrop or ForceKeep, for ammo,
     // consumables, ingredients, Battle Royale gadgets, traps, weapons and resources). The death's item drop that called
-    // it is stripped, so Core's asks. bShouldDrop where the build has no such virtual.
-    bool ShouldDropItem(const UFortWorldItemDefinition* ItemDefinition, bool bShouldDrop);
+    // it is stripped, so Core's asks. bShouldDrop where the build has no such virtual. From 9.30 it also answers whether
+    // the item is destroyed (EAthenaLootDropOverride::ForceDestroy, ForceDestroyUnlessRespawning), which isn't a drop.
+    bool ShouldDropItem(const UFortWorldItemDefinition* ItemDefinition, bool bShouldDrop, bool& bOutShouldDestroy);
     void ServerSpotActor_Implementation(AActor* NewlySpottedActor);
     void ServerDisassembleInventoryItem_Implementation(const FGuid& ItemGuid);
     void ServerDisassembleInventoryItems_Implementation(const TArray<FGuid>& ItemGuids, const TArray<int32_t>& ItemCounts);

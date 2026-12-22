@@ -414,7 +414,16 @@ void AFortPlayerControllerAthena::DropInventoryOnDeath(AFortPawn* DeadPawn)
     // What can't be dropped at all still isn't. The definition's bIgnoreRespawningForDroppingAsPickup (the Creative flag,
     // the Infinity Blade) is the mutator's to read: 11.20's ItemDropOverride answer (0x9F4FE60, IDB) drops such an item
     // even at ForceKeep.
+    //
+    // From 9.30 a mutator can also have the item destroyed (13.00 CL-13649278: AFortAthenaMutator_InventoryOverride
+    // 0x1EF9A10, AFortAthenaMutator_OverrideInventoryOnce 0x1EF9B80, AFortAthenaMutator_PlayerSettingsBase 0x1EF9C30, at
+    // ForceDestroy; the first two also at ForceDestroyUnlessRespawning for a player who doesn't come back). 13.00's
+    // content has it as the Creative team settings' "Eliminated Player's Items" at Delete, and as MaterialDropOverride in
+    // Cobalt_InventoryOverride and Infiltration_InventoryOverride. It answers "no drop" then, so without the second answer
+    // the player respawned with it. Its answer doesn't look at bCanBeDropped; Core asks only about what can be dropped, so
+    // the pickaxe and the building pieces stay with a respawning player.
     TArray<UFortWorldItem*> Drops;
+    TArray<FGuid> DestroyedItems;
     int32_t Kept = 0;
     FFortItemList& ItemList = Inventory->Inventory;
     TArray<UFortWorldItem*>& Instances = ItemList.ItemInstances;
@@ -425,7 +434,13 @@ void AFortPlayerControllerAthena::DropInventoryOnDeath(AFortPawn* DeadPawn)
         UFortWorldItemDefinition* ItemDefinition = ItemEntry ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry->ItemDefinition)) : nullptr;
         if (ItemDefinition && ItemDefinition->bCanBeDropped && ItemDefinition->CanBePickupWithCount(ItemEntry->Count))
         {
-            if (ShouldDropItem(ItemDefinition, true))
+            bool bShouldDestroy = false;
+            const bool bShouldDrop = ShouldDropItem(ItemDefinition, true, bShouldDestroy);
+            if (bShouldDestroy)
+            {
+                DestroyedItems.Add(ItemEntry->ItemGuid);
+            }
+            else if (bShouldDrop)
             {
                 Drops.Add(WorldItem);
             }
@@ -438,6 +453,14 @@ void AFortPlayerControllerAthena::DropInventoryOnDeath(AFortPawn* DeadPawn)
     if (Kept > 0)
     {
         UE_LOG(LogFort, Log, TEXT("DropInventoryOnDeath: %s keeps %d items, the game state's mutators say so"), *GetName(), Kept);
+    }
+    for (const FGuid& ItemGuid : DestroyedItems)
+    {
+        RemoveInventoryItem(ItemGuid, -1, false, true);
+    }
+    if (DestroyedItems.Num() > 0)
+    {
+        UE_LOG(LogFort, Log, TEXT("DropInventoryOnDeath: %s loses %d items without a pickup, the game state's mutators say so"), *GetName(), DestroyedItems.Num());
     }
 
     const FVector DeathLocation = DeadPawn->GetTransform().GetLocation();

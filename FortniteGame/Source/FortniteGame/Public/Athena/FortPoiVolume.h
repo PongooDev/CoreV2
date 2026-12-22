@@ -43,6 +43,7 @@ public:
     // 13.00 on: the calendar events the volume holds during (Season 13's water levels, "WL0" to "WL7"); none for one that
     // always does. 13.00's Fortilla is four volumes with one tag, one per range of levels, each at its own place.
     DefineOptionalUProperty(TArray<FString>, EventsEnabledDuring)
+    static bool HasEventsEnabledDuring() { return Member_EventsEnabledDuring.IsAvailable(); }
 
     // Gives every POI volume of World that has no brush component a box where the world's own data puts it (actor tags,
     // arena cameras, streamed level names; see FortPoiVolume.cpp), so the manager's overlap tests work. Volumes that have

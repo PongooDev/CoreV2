@@ -514,6 +514,10 @@ namespace
         TMap<FString, FVector> PlacedPivots;
         // Season 11 on: the volumes by their first tag, in order of name (13.00's two SlurpVat volumes).
         TMap<FName, TArray<const AFortPoiVolume*>> SameTag;
+
+        // Whether the build marks locations for tags. Season 13's rules rest on it: they were checked against 12.61's own
+        // volumes, and the builds without it (all of Season 11, 12.00) keep the places Season 11's plot tags and landmarks give.
+        bool HasQuestLocations() const { return QuestLocations.Num() > 0; }
     };
 }
 
@@ -1687,7 +1691,7 @@ static bool ResolveByName(const AFortPoiVolume* Volume, const FSubject& Subject,
     const int32_t Rank = Family ? Family->Numbers.Find(Subject.Number) : -1;
     const float Margin = Family ? FMath::Max(Family->Margin, OwnMargin) : OwnMargin;
     const FString Key = Subject.Name.ToLower();
-    const bool bNoSwimming = Key.Equals(L"noswimming");
+    const bool bNoSwimming = Data.HasQuestLocations() && Key.Equals(L"noswimming");
 
     const auto Pattern = [](const TArray<FString>& Words)
     {
@@ -1863,7 +1867,7 @@ static bool ResolveByName(const AFortPoiVolume* Volume, const FSubject& Subject,
             Source.Name += FString::Printf(L", no. %d of %d by position", Rank + 1, SetSize);
         }
         int32_t Picked = Family ? Rank : 0;
-        if (Family && !Source.bActors)
+        if (Family && !Source.bActors && Data.HasQuestLocations())
         {
             // Plots numbered as the set is (13.20's SandRocks.01 to .03: Apollo_1x1_SandCastle_Island_01 to _03).
             TArray<int32_t> Numbered;
@@ -1916,7 +1920,7 @@ static bool ResolveByName(const AFortPoiVolume* Volume, const FSubject& Subject,
         return true;
     }
 
-    if (!Family && bRegion && !bBiome)
+    if (!Family && bRegion && !bBiome && Data.HasQuestLocations())
     {
         // Plots in its region that name it between them (13.00's RestaurantGas: Apollo_5x5_Restaurant_a and
         // Apollo_3x3_GasStation_c side by side).
@@ -1967,7 +1971,7 @@ static bool ResolveByName(const AFortPoiVolume* Volume, const FSubject& Subject,
             return true;
         }
     }
-    if (bBiome && Key.Equals(L"starterisland"))
+    if (bBiome && Data.HasQuestLocations() && Key.Equals(L"starterisland"))
     {
         // Where the warmup's player starts are (12.61's own is 1,700 from their middle, 42,000 across).
         FBox Starts;
@@ -1988,7 +1992,7 @@ static bool ResolveByName(const AFortPoiVolume* Volume, const FSubject& Subject,
             return true;
         }
     }
-    if (bBiome && Key.Len() >= 8 && Key.EndsWith(L"land", ESearchCase::CaseSensitive))
+    if (bBiome && Data.HasQuestLocations() && Key.Len() >= 8 && Key.EndsWith(L"land", ESearchCase::CaseSensitive))
     {
         // Farmland, round the farm: the largest placed location whose name ends in its first word (Frenzy Farm, not 13.00's
         // Fish Farm barge; 12.61's own volume's actor stands 5,600 from Frenzy Farm's).
@@ -2108,7 +2112,7 @@ static bool FindKindInPlace(const AFortPoiVolume* Volume, const FWorldData& Data
             // Under a bridge (Athena.Quests.Location.Under.BigBridgeBlue): the bridge volume's own outline, shrunk to the size
             // this one was saved with, from the foot of that volume to a wall and a half below the deck, where that
             // volume's actor stands. 12.61's own three lie so: within 8 m of the bridge volume's middle, tops 450 to 1,500 below.
-            if (ThingWords.Num() == 1 && ThingWords[0] == L"under" && Volume->CurrentFortPoiVolumeSize > 0.0f)
+            if (Data.HasQuestLocations() && ThingWords.Num() == 1 && ThingWords[0] == L"under" && Volume->CurrentFortPoiVolumeSize > 0.0f)
             {
                 const FBox& Bridge = (*Boxes)[0];
                 const FVector Middle = Bridge.GetCenter();
@@ -2400,7 +2404,7 @@ static FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, 
         Resolved.Kind = L"quest indicator data";
         return Resolved;
     }
-    if (Data.bMapPoiData && (FindInOwnLevel(Volume, Subject, Data, Resolved) || FindEndOfPlace(Volume, SubjectWords, Data, Resolved) || FindSameTagActors(Volume, Data, Resolved)))
+    if (Data.HasQuestLocations() && (FindInOwnLevel(Volume, Subject, Data, Resolved) || FindEndOfPlace(Volume, SubjectWords, Data, Resolved) || FindSameTagActors(Volume, Data, Resolved)))
     {
         return Resolved;
     }
@@ -3423,8 +3427,8 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         }
     }
     const ptrdiff_t BoundsOffset = ModelBoundsOffset(Models);
-    // Before Season 11 no volume's own location is known, so none is given its brush's outline.
-    const FModelGeometry Geometry = bMapPoiData ? ModelGeometry(Models, BoundsOffset) : FModelGeometry();
+    // Without the quest indicator data no volume's own location is known, so none is given its brush's outline.
+    const FModelGeometry Geometry = bMapPoiData && UFortQuestIndicatorData::IsAvailable() ? ModelGeometry(Models, BoundsOffset) : FModelGeometry();
 
     FWorldData Data;
     Data.World = World;
@@ -3619,7 +3623,7 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
             const float MidZ = Landmark.Z + BrushOrigin.Z * BrushScale;
             // Where the actor's own location is known, round it as the brush was drawn; otherwise centred on the landmark.
             const FVector Offset = Resolved.bPivot && bBrushKnown ? FVector(BrushOrigin.X * BrushScale, BrushOrigin.Y * BrushScale, 0.0f) : FVector();
-            Yaw = !bBrushKnown ? 0.0f : Resolved.Yaw != 0.0f ? Resolved.Yaw : TurnOf(Volume, Data, Landmark, Own, Offset);
+            Yaw = !bBrushKnown ? 0.0f : Resolved.Yaw != 0.0f ? Resolved.Yaw : !Resolved.bPivot ? 0.0f : TurnOf(Volume, Data, Landmark, Own, Offset);
             const FVector AlongX = TurnedBy(FVector(Own.X, 0.0f, 0.0f), Yaw);
             const FVector AlongY = TurnedBy(FVector(0.0f, Own.Y, 0.0f), Yaw);
             const FVector Half(FMath::Abs(AlongX.X) + FMath::Abs(AlongY.X), FMath::Abs(AlongX.Y) + FMath::Abs(AlongY.Y), Own.Z);
@@ -3818,7 +3822,7 @@ void AFortPoiManager::HandleMatchHasStarted()
     // calendar's levels have streamed in, and those in such levels themselves (RestorePoiVolumes: 13.00's barges).
     // InitializePoiManager (21.40 0x1491926E0) lists every volume whose EventsEnabledDuring holds, shaped or not, so these
     // are in AllPoiVolumes, and the loop below gives them to the tick.
-    if (UsesMapPoiData() && (UnplacedVolumes().Num() > 0 || FallbackBoxes().Num() > 0))
+    if (UsesMapPoiData() && (UnplacedVolumes().Num() > 0 || (AFortPoiVolume::HasEventsEnabledDuring() && FallbackBoxes().Num() > 0)))
     {
         UE_LOG(LogFort, Log, TEXT("POI: the match starts; trying again the %d volumes not placed when the world was initialized, and any that streamed in since"), UnplacedVolumes().Num());
         AFortPoiVolume::RestorePoiVolumes(GetWorld());

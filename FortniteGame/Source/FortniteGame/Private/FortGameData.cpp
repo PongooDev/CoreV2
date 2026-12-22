@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "FortGameData.h"
 #include "Athena/GameDataBR.h"
+#include "BlueprintGameplayTagLibrary.h"
 #include "Configuration.h"
 #include "FortAssetManager.h"
 #include "STW/GameDataSTW.h"
@@ -18,22 +19,44 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortLoot, Log, All);
 
+static void AddLoadedTable(TArray<UDataTable*>& Loaded, TAssetPtr<UDataTable>& Table)
+{
+    if (UDataTable* DataTable = Table.LoadSynchronous())
+    {
+        // The game data names its tables by soft references only, so nothing kept a loaded table: the next
+        // garbage collection purged it and the next roll loaded it again from the pak. The rows a playlist's
+        // tables put in AthenaLootTierData_Client and AthenaLootPackages_Client (AFortGameModeAthena::
+        // ApplyPlaylistDataTables) went with it, and an LTM's chests gave the default loot from then on (#218).
+        if (!DataTable->IsRooted())
+        {
+            DataTable->AddToRoot();
+        }
+        Loaded.Add(DataTable);
+    }
+}
+
 static TArray<UDataTable*> LoadTables(TArray<TAssetPtr<UDataTable>>& Tables)
 {
     TArray<UDataTable*> Loaded;
     for (int32_t Index = 0; Index < Tables.Num(); ++Index)
     {
-        if (UDataTable* DataTable = SoftElementAt(Tables, Index).LoadSynchronous())
+        AddLoadedTable(Loaded, SoftElementAt(Tables, Index));
+    }
+    return Loaded;
+}
+
+// 13.00's tables, each for the game modes whose tags match its query (0x291B390, which the PvE game mode's getters
+// 0x2922170 and 0x2921F50 call with the game mode's own tags). Reached with no game mode to ask, so with no tags: the
+// tables of every theater but the Phoenix ones, whose own query asks for a Stat.Theater.Phoenix tag.
+static TArray<UDataTable*> LoadTables(TStructArray<FTagRestrictedTable>& Tables)
+{
+    TArray<UDataTable*> Loaded;
+    for (int32_t Index = 0; Index < Tables.Num(); ++Index)
+    {
+        const FGameplayTagQuery& TagQuery = Tables[Index].TagQuery;
+        if (TagQuery.IsEmpty() || UBlueprintGameplayTagLibrary::DoesContainerMatchTagQuery(FGameplayTagContainer(), TagQuery))
         {
-            // The game data names its tables by soft references only, so nothing kept a loaded table: the next
-            // garbage collection purged it and the next roll loaded it again from the pak. The rows a playlist's
-            // tables put in AthenaLootTierData_Client and AthenaLootPackages_Client (AFortGameModeAthena::
-            // ApplyPlaylistDataTables) went with it, and an LTM's chests gave the default loot from then on (#218).
-            if (!DataTable->IsRooted())
-            {
-                DataTable->AddToRoot();
-            }
-            Loaded.Add(DataTable);
+            AddLoadedTable(Loaded, Tables[Index].SoftTablePtr);
         }
     }
     return Loaded;
@@ -56,17 +79,32 @@ static AFortGameMode* LootTablesGameMode()
 }
 
 // 10.10 (CL-7955722) moves the default tables to UGameDataBR (LootTierDataTablesBR, LootPackageDataTablesBR) and
-// UGameDataSTW (...STW); a server hosts one sub game. Null before 10.10.
-static TArray<TAssetPtr<UDataTable>>* SplitDefaultTables(bool bPackages)
+// UGameDataSTW (...STW); a server hosts one sub game. False before 10.10.
+static bool LoadSplitDefaultTables(TArray<UDataTable*>& OutTables, bool bPackages)
 {
     UFortAssetManager& AssetManager = UFortAssetManager::Get();
     if (Configuration::Get().IsBattleRoyale())
     {
         UGameDataBR* GameDataBR = AssetManager.GetGameDataBR();
-        return !GameDataBR ? nullptr : bPackages ? &GameDataBR->GetMember_LootPackageDataTablesBR() : &GameDataBR->GetMember_LootTierDataTablesBR();
+        if (!GameDataBR)
+        {
+            return false;
+        }
+        OutTables = LoadTables(bPackages ? GameDataBR->GetMember_LootPackageDataTablesBR() : GameDataBR->GetMember_LootTierDataTablesBR());
+        return true;
     }
     UGameDataSTW* GameDataSTW = AssetManager.GetGameDataSTW();
-    return !GameDataSTW ? nullptr : bPackages ? &GameDataSTW->GetMember_LootPackageDataTablesSTW() : &GameDataSTW->GetMember_LootTierDataTablesSTW();
+    if (!GameDataSTW)
+    {
+        return false;
+    }
+    if (UGameDataSTW::HasTagRestrictedLootTables())
+    {
+        OutTables = LoadTables(bPackages ? GameDataSTW->GetTagRestrictedLootPackageDataTables() : GameDataSTW->GetTagRestrictedLootTierDataTables());
+        return true;
+    }
+    OutTables = LoadTables(bPackages ? GameDataSTW->GetMember_LootPackageDataTablesSTW() : GameDataSTW->GetMember_LootTierDataTablesSTW());
+    return true;
 }
 
 // The tables the game mode gave, kept loaded as LoadTables keeps the game data's (a playlist's are soft references too).
@@ -99,9 +137,9 @@ TArray<UDataTable*> UFortGameData::GetLootTierDataTables()
             return KeepLoaded(Tables);
         }
     }
-    if (TArray<TAssetPtr<UDataTable>>* Tables = SplitDefaultTables(false))
+    if (TArray<UDataTable*> Tables; LoadSplitDefaultTables(Tables, false))
     {
-        return LoadTables(*Tables);
+        return Tables;
     }
     return LoadTables(LootTierDataTables);
 }
@@ -118,9 +156,9 @@ TArray<UDataTable*> UFortGameData::GetLootPackageDataTables()
             return KeepLoaded(Tables);
         }
     }
-    if (TArray<TAssetPtr<UDataTable>>* Tables = SplitDefaultTables(true))
+    if (TArray<UDataTable*> Tables; LoadSplitDefaultTables(Tables, true))
     {
-        return LoadTables(*Tables);
+        return Tables;
     }
     return LoadTables(LootPackageDataTables);
 }

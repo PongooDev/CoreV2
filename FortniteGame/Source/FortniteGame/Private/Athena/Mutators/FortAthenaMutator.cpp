@@ -281,6 +281,8 @@ void AFortAthenaMutator_TDM::ScoreBotKill(AFortGameStateAthena* GameState, AFort
 
 bool AFortAthenaMutator_TDM::HasUpdateTeamScore()
 {
+    // The search for the OnPostEarnedKill override finds this slot too, on its first call.
+    HasOnPostEarnedKill();
     return Natives::AFortAthenaMutator_TDM_UpdateTeamScoreIndex >= 0;
 }
 

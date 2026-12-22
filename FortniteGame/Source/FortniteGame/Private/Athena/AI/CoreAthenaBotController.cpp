@@ -4661,6 +4661,33 @@ int32_t FCoreAthenaBotController::WeaponIndexForRange(float Distance) const
     return Best;
 }
 
+int32_t FCoreAthenaBotController::LoadedWeaponIndexFor(int32_t Best, float Distance) const
+{
+    // A one-round gun (a bolt sniper, a launcher) is reloaded after each shot anyway: no swap for it.
+    if (Best < 0 || WeaponList[Best].LoadedAmmo > 0 || WeaponList[Best].ClipSize <= 1)
+    {
+        return Best;
+    }
+    int32_t Loaded = -1;
+    float LoadedScore = GetWeaponEffectiveness(WeaponList[Best], Distance) * 0.5f;
+    for (int32_t Index = 0; Index < WeaponList.Num(); ++Index)
+    {
+        const FCoreAthenaBotWeapon& Weapon = WeaponList[Index];
+        // A launcher isn't fired at a target close by (RangeAttack).
+        if (Weapon.LoadedAmmo <= 0 || (Weapon.Type == ECoreAthenaBotWeaponType::Launcher && Distance < 800.0f))
+        {
+            continue;
+        }
+        const float Score = GetWeaponEffectiveness(Weapon, Distance);
+        if (Score >= LoadedScore)
+        {
+            LoadedScore = Score;
+            Loaded = Index;
+        }
+    }
+    return Loaded >= 0 ? Loaded : Best;
+}
+
 bool FCoreAthenaBotController::WantsTargeting(float Now, float Distance)
 {
     if (Now < NextTargetingUpdateTime)
@@ -5018,11 +5045,12 @@ void FCoreAthenaBotController::ManageWeapon(float Now)
 
     // The weapon for the range, while fighting a target in sight (a change takes a moment before the first shot).
     AFortPawn* Target = CurrentTarget.Get();
-    if (Target && bHasVisualLineOfSightOnTarget && Now >= NextWeaponSwitch)
+    if (Target && bHasVisualLineOfSightOnTarget && (Now >= NextWeaponSwitch || Entry.LoadedAmmo <= 0))
     {
         const float Distance = (LocationOf(Target) - LastKnownPosition).Size();
-        const int32_t ForRange = WeaponIndexForRange(Distance);
-        if (ForRange >= 0 && ForRange != EquippedIndex)
+        const int32_t ForRange = LoadedWeaponIndexFor(WeaponIndexForRange(Distance), Distance);
+        // Before the swap's 3 s are up, only from an empty gun to a loaded one.
+        if (ForRange >= 0 && ForRange != EquippedIndex && (Now >= NextWeaponSwitch || WeaponList[ForRange].LoadedAmmo > 0))
         {
             const FCoreAthenaBotWeapon& Next = WeaponList[ForRange];
             // A loaded weapon as effective stays out (Core's: Epic's EquipBestWeapon would take the later of the two), and

@@ -777,6 +777,10 @@ private:
     // (11.31 0x7FF6B9D5FA90: GetWeaponEffectiveness of every weapon with ammo, a later one winning a tie), so a shotgun,
     // SMG or pistol inside 28 m, an assault rifle or launcher at 32-48 m, a sniper past 52 m.
     int32_t WeaponIndexForRange(float Distance) const;
+    // In a fight with that weapon's magazine empty: the most effective one with rounds loaded, if it is at least half as
+    // effective at that range, as a player swaps to the second gun instead of reloading in front of the enemy (Core's; Epic's
+    // EquipBestWeapon counts a reserve as ammo). Else the weapon itself.
+    int32_t LoadedWeaponIndexFor(int32_t Best, float Distance) const;
     // 11.40's UFortAthenaAIBotInventoryDigestedSkillSet::GetWeaponEffectiveness (11.31 0x7FF6B9F56D80): the weapon's
     // EquipWeaponInfo curve at the distance (0 for a weapon no entry matches).
     static float GetWeaponEffectiveness(const FCoreAthenaBotWeapon& Weapon, float Distance);

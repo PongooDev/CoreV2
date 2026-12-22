@@ -1,0 +1,189 @@
+#include "pch.h"
+#include "Player/FortControllerComponent_RechargeWeapons.h"
+#include "Engine/World.h"
+#include "Finder.h"
+#include "GameFramework/GameStateBase.h"
+#include "Hooks.h"
+#include "Items/FortInventory.h"
+#include "Items/FortItem.h"
+#include "Items/FortItemDefinition.h"
+#include "Log.h"
+#include "Logging/LogMacros.h"
+#include "Math/UnrealMathUtility.h"
+#include "Player/FortPlayerController.h"
+#include "Templates/Casts.h"
+#include "UObject/Class.h"
+#include "UObject/UObjectGlobals.h"
+#include "UObject/UObjectIterator.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerController, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerController)
+
+UFortControllerComponent_RechargeWeapons* UFortControllerComponent_RechargeWeapons::Get(const AFortPlayerController* Controller)
+{
+    if (!Controller || !TickComponentOG)
+    {
+        return nullptr;
+    }
+    const TArray<UActorComponent*> Components = Controller->GetComponentsByClass(StaticClass());
+    return Components.Num() > 0 ? reinterpret_cast<UFortControllerComponent_RechargeWeapons*>(Components[0]) : nullptr;
+}
+
+void UFortControllerComponent_RechargeWeapons::OnWeaponConsumedAmmo(const FGuid& ItemGuid)
+{
+    OnWeaponConsumedAmmoNative(this, ItemGuid);
+    ResumeRecharge(ItemGuid);
+}
+
+void UFortControllerComponent_RechargeWeapons::ResumeRecharge(const FGuid& ItemGuid)
+{
+    if (!GetRechargeData().Contains(ItemGuid))
+    {
+        return;
+    }
+    int32_t MaxStackSize = 0;
+    int32_t Count = 0;
+    GetAmmoStackInfo(this, ItemGuid, MaxStackSize, Count);
+    if (Count < MaxStackSize)
+    {
+        // The component's tick starts disabled (13.00 constructor 0x2100740), as RefreshDataForItem (0x211A1D0) turns it on.
+        SetComponentTickEnabled(true);
+    }
+}
+
+void UFortControllerComponent_RechargeWeapons::TickComponent()
+{
+#if WITH_SERVER_CODE
+    AFortPlayerController* const Controller = Cast<AFortPlayerController>(GetOwner());
+    UWorld* const World = Controller ? Controller->GetWorld() : nullptr;
+    const AGameStateBase* const GameState = World ? World->GetGameState() : nullptr;
+    if (!GameState || Controller->Role != ROLE_Authority)
+    {
+        return;
+    }
+
+    // A recharge updates the inventory, which may change the map.
+    TArray<FGuid> ItemGuids;
+    for (const TPair<FGuid, FCachedRechargeAmmoData>& Pair : GetRechargeData())
+    {
+        ItemGuids.Add(Pair.Key);
+    }
+
+    const float Now = GameState->GetServerWorldTimeSeconds();
+    bool bRecharging = false;
+    for (const FGuid& ItemGuid : ItemGuids)
+    {
+        const FCachedRechargeAmmoData* const Data = GetRechargeData().Find(ItemGuid);
+        const bool bCharged = Data && Data->ServerStartTime >= 0.0f && Now - Data->ServerStartTime >= Data->ChargeRate;
+        if (bCharged)
+        {
+            HandleRechargeAmmo(ItemGuid);
+        }
+        bRecharging |= StartRecharge(this, ItemGuid, bCharged);
+    }
+    if (!bRecharging)
+    {
+        SetComponentTickEnabled(false);
+    }
+#endif
+}
+
+void UFortControllerComponent_RechargeWeapons::HandleRechargeAmmo(const FGuid& ItemGuid)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerController* const Controller = Cast<AFortPlayerController>(GetOwner());
+    AFortInventory* const Inventory = Controller ? static_cast<AFortInventory*>(Controller->WorldInventory) : nullptr;
+    UFortWorldItem* const WorldItem = Inventory ? Inventory->FindWorldItem(ItemGuid) : nullptr;
+    const FCachedRechargeAmmoData* const Data = GetRechargeData().Find(ItemGuid);
+    if (!WorldItem || !Data)
+    {
+        return;
+    }
+    int32_t MaxStackSize = 0;
+    int32_t Count = 0;
+    GetAmmoStackInfo(this, ItemGuid, MaxStackSize, Count);
+    const int32_t NewCount = FMath::Min(Count + Data->AmountToRecharge, MaxStackSize);
+    if (NewCount <= Count)
+    {
+        return;
+    }
+    Inventory->UpdateWorldItemCount(WorldItem, NewCount);
+    const UFortItemDefinition* const ItemDefinition = static_cast<FFortItemEntry&>(WorldItem->ItemEntry).ItemDefinition;
+    UE_LOG(LogFortPlayerController, Log, TEXT("HandleRechargeAmmo: %s's %s is back at %d of %d"), *Controller->GetName(), ItemDefinition ? *ItemDefinition->GetName() : TEXT("None"), NewCount, MaxStackSize);
+#endif
+}
+
+void UFortControllerComponent_RechargeWeapons::TickComponentHK(UFortControllerComponent_RechargeWeapons* This, float DeltaTime, int32_t TickType, void* ThisTickFunction)
+{
+    TickComponentOG(This, DeltaTime, TickType, ThisTickFunction);
+    This->TickComponent();
+}
+
+void UFortControllerComponent_RechargeWeapons::HookVTables()
+{
+#if WITH_SERVER_CODE
+    UObject* const Default = StaticClass() ? StaticClass()->GetDefaultObject(false) : nullptr;
+    UObject* const ComponentDefault = UActorComponent::StaticClass() ? UActorComponent::StaticClass()->GetDefaultObject(false) : nullptr;
+    if (!Default || !ComponentDefault)
+    {
+        return;
+    }
+    void** const VTable = *reinterpret_cast<void***>(Default);
+    void** const ComponentVTable = *reinterpret_cast<void***>(ComponentDefault);
+
+    // OnWeaponConsumedAmmo is the virtual before ClientItemStartedRecharging_Implementation (slots 133 and 134 on 12.61, 13.00
+    // and 13.20). Its three calls: GetOwnerRole, GetAmmoStackInfo and, with bForce (mov r8b, 1), the start of the recharge.
+    UFunction* const ClientStarted = FindStaticFunction_ClientItemStartedRecharging();
+    const int32_t ConsumedIndex = ClientStarted ? Finder::ImplementationIndex(ClientStarted) - 1 : -1;
+    const uintptr_t Consumed = ConsumedIndex > 0 ? reinterpret_cast<uintptr_t>(VTable[ConsumedIndex]) : 0;
+    const bool bInText = Consumed >= Finder::TextBegin() && Consumed < Finder::TextEnd();
+    const auto Calls = bInText ? Finder::DecodedDirectCalls(Consumed) : decltype(Finder::DecodedDirectCalls(Consumed)){};
+    const uint8_t* const Start = Calls.size() == 3 ? reinterpret_cast<const uint8_t*>(Calls[2].first) : nullptr;
+    const bool bStartForced = Start && Start[-9] == 0x41 && Start[-8] == 0xB0 && Start[-7] == 0x01;
+    const UScriptStruct* const DataStruct = FCachedRechargeAmmoData::StaticStruct();
+    if (!bStartForced || !DataStruct || DataStruct->GetStructureSize() != sizeof(FCachedRechargeAmmoData) || !Member_WeaponToRechargeDataMap.IsAvailable()
+        || !FindStaticFunction_SetComponentTickEnabled())
+    {
+        UE_LOG(LogFortPlayerController, Error, TEXT("Finder: UFortControllerComponent_RechargeWeapons::OnWeaponConsumedAmmo (slot 0x%X) isn't as expected, no item recharges"), ConsumedIndex);
+        return;
+    }
+
+    // TickComponent: the only override that is just a jump to UActorComponent's own (13.00 slot 103 0x211EAA0).
+    int32_t TickIndex = -1;
+    int32_t Matches = 0;
+    for (int32_t Index = 0x40; Index < ConsumedIndex; ++Index)
+    {
+        const uintptr_t Function = reinterpret_cast<uintptr_t>(VTable[Index]);
+        if (VTable[Index] != ComponentVTable[Index] && Function >= Finder::TextBegin() && Function < Finder::TextEnd() && *reinterpret_cast<const uint8_t*>(Function) == 0xE9
+            && Finder::RelativeTarget(Function, 1, 5) == reinterpret_cast<uintptr_t>(ComponentVTable[Index]))
+        {
+            TickIndex = Index;
+            ++Matches;
+        }
+    }
+    if (Matches != 1)
+    {
+        UE_LOG(LogFortPlayerController, Error, TEXT("Finder: UFortControllerComponent_RechargeWeapons::TickComponent not found as a stripped override (%d candidates), no item recharges"), Matches);
+        return;
+    }
+
+    OnWeaponConsumedAmmoNative = reinterpret_cast<decltype(OnWeaponConsumedAmmoNative)>(Consumed);
+    GetAmmoStackInfo = reinterpret_cast<decltype(GetAmmoStackInfo)>(Calls[1].second);
+    StartRecharge = reinterpret_cast<decltype(StartRecharge)>(Calls[2].second);
+    void* const Stripped = VTable[TickIndex];
+    TickComponentOG = reinterpret_cast<decltype(TickComponentOG)>(Stripped);
+    int32_t Classes = 0;
+    for (TObjectIterator<UClass> It; It; ++It)
+    {
+        UClass* const Class = *It;
+        UObject* const ClassDefault = Class->IsChildOf(StaticClass()) ? Class->GetDefaultObject(false) : nullptr;
+        void** const ClassVTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+        if (ClassVTable && ClassVTable[TickIndex] == Stripped)
+        {
+            Hooks::SwapVTable(L"UFortControllerComponent_RechargeWeapons::TickComponent", ClassVTable, TickIndex, reinterpret_cast<void*>(&TickComponentHK));
+            ++Classes;
+        }
+    }
+    UE_LOG(LogFortPlayerController, Log, TEXT("Finder: UFortControllerComponent_RechargeWeapons::TickComponent (slot 0x%X) is stripped, restored in %d classes; OnWeaponConsumedAmmo is slot 0x%X"), TickIndex, Classes, ConsumedIndex);
+#endif
+}

@@ -55,6 +55,7 @@
 #include "Pawns/FortPawn.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "Player/FortCheatManager.h"
+#include "Player/FortControllerComponent_RechargeWeapons.h"
 #include "Player/FortPlayerControllerOutpost.h"
 #include "Player/FortPlayerControllerPvE.h"
 #include "Player/FortPlayerControllerZone.h"
@@ -2155,14 +2156,14 @@ bool AFortPlayerController::DropInventoryItem(const FGuid& ItemGuid, int32_t Cou
     AFortInventory* Inventory = WorldInventory;
     UFortWorldItem* WorldItem = Inventory ? Inventory->FindWorldItem(ItemGuid) : nullptr;
     AFortPawn* Pawn = MyFortPawn;
-    if (!WorldItem || !Pawn || Count <= 0)
+    if (!WorldItem || !Pawn)
     {
         return false;
     }
 
     FFortItemEntry& ItemEntry = WorldItem->ItemEntry;
     UFortWorldItemDefinition* ItemDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry.ItemDefinition));
-    if (!ItemDefinition || (!bIgnoreCanBeDropped && !ItemDefinition->bCanBeDropped))
+    if (!ItemDefinition || (Count <= 0 && (ItemEntry.Count > 0 || !ItemDefinition->CanBePickupWithCount(Count))) || (!bIgnoreCanBeDropped && !ItemDefinition->bCanBeDropped))
     {
         return false;
     }
@@ -2344,7 +2345,7 @@ void AFortPlayerController::DropAllItems(const UFortItemDefinition* IgnoreItemDe
     {
         FFortItemEntry* ItemEntry = Instances[Index] ? &static_cast<FFortItemEntry&>(Instances[Index]->ItemEntry) : nullptr;
         const UFortWorldItemDefinition* ItemDefinition = ItemEntry ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry->ItemDefinition)) : nullptr;
-        if (ItemDefinition && ItemDefinition != IgnoreItemDef && ItemDefinition != AdditionalIgnoreItemDef && ItemDefinition->bCanBeDropped && ItemEntry->Count > 0
+        if (ItemDefinition && ItemDefinition != IgnoreItemDef && ItemDefinition != AdditionalIgnoreItemDef && ItemDefinition->bCanBeDropped && ItemDefinition->CanBePickupWithCount(ItemEntry->Count)
             && !(bIgnoreBuildingMaterials && ResourceClass && ItemDefinition->IsA(ResourceClass)))
         {
             Drops.Add(ItemEntry->ItemGuid);
@@ -2562,7 +2563,8 @@ void AFortPlayerController::DropItemsOnPawnDestruction(EPawnDestructionReason Re
     {
         const UFortWorldItem* WorldItem = Instances[Index];
         const FFortItemEntry* ItemEntry = WorldItem ? &static_cast<const FFortItemEntry&>(WorldItem->ItemEntry) : nullptr;
-        if (ItemEntry && ItemEntry->Count > 0 && ShouldAlwaysDropItemOnDeathOrLogout(WorldItem, bDeath))
+        const UFortWorldItemDefinition* const ItemDefinition = ItemEntry ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry->ItemDefinition)) : nullptr;
+        if (ItemDefinition && ItemDefinition->CanBePickupWithCount(ItemEntry->Count) && ShouldAlwaysDropItemOnDeathOrLogout(WorldItem, bDeath))
         {
             Drops.Add(ItemEntry->ItemGuid);
         }
@@ -2679,10 +2681,10 @@ int32_t AFortPlayerController::RemoveFortItemFromPlayerHK(AFortPlayerController*
     return This->RemoveFortItemFromPlayer(Item, AmountToRemove, bForceRemoval);
 }
 
-bool AFortPlayerController::RemoveInventoryItem(const FGuid& ItemGuid, int32_t Count, bool bForceRemoveFromQuickBars, bool bForceRemoval)
+bool AFortPlayerController::RemoveInventoryItem(const FGuid& ItemGuid, int32_t Count, bool bForceRemoveFromQuickBars, bool bForceRemoval, bool bForcePersistWhenEmpty)
 {
     void* InventoryOwner = reinterpret_cast<uint8_t*>(this) + Natives::AFortPlayerController_InventoryOwnerInterface;
-    const bool bRemoved = RemoveInventoryItemOG(InventoryOwner, ItemGuid, Count, bForceRemoveFromQuickBars, bForceRemoval);
+    const bool bRemoved = RemoveInventoryItemOG(InventoryOwner, ItemGuid, Count, bForceRemoveFromQuickBars, bForceRemoval, bForcePersistWhenEmpty);
 
 #if WITH_SERVER_CODE
     if (Role != ROLE_Authority)
@@ -2720,6 +2722,10 @@ bool AFortPlayerController::RemoveInventoryItem(const FGuid& ItemGuid, int32_t C
         return true;
     };
     if (Count >= 0 && Remaining <= 0 && AmmoDefinition && AmmoDefinition->GetRegenCooldown() > 0.0f)
+    {
+        Inventory->UpdateWorldItemCount(WorldItem, 0);
+    }
+    else if (Count >= 0 && Remaining <= 0 && !bForceRemoval && bForcePersistWhenEmpty)
     {
         Inventory->UpdateWorldItemCount(WorldItem, 0);
     }
@@ -4099,12 +4105,16 @@ static AFortPlayerController* FromInventoryOwner(IFortInventoryOwnerInterface* I
     return reinterpret_cast<AFortPlayerController*>(reinterpret_cast<uint8_t*>(InventoryOwner) - Natives::AFortPlayerController_InventoryOwnerInterface);
 }
 
-bool AFortPlayerController::RemoveInventoryItemHK(void* InventoryOwner, const FGuid& ItemGuid, int32_t Count, bool bForceRemoveFromQuickBars, bool bForceRemoval)
+bool AFortPlayerController::RemoveInventoryItemHK(void* InventoryOwner, const FGuid& ItemGuid, int32_t Count, bool bForceRemoveFromQuickBars, bool bForceRemoval, bool bForcePersistWhenEmpty)
 {
     // 3.2 added bForceRemoval (ServerRemoveInventoryItem's fourth parameter, which its _Implementation passes on);
     // before it the callers leave the register unset.
     static const bool bHasForceRemoval = StaticFunction_ServerRemoveInventoryItem()->FindPropertyByName(FName(L"bForceRemoval", FNAME_Find)) != nullptr;
     bForceRemoval = bHasForceRemoval && bForceRemoval;
+    // 12.00 added bForcePersistWhenEmpty, a fifth argument on the stack. A weapon's ammo use (13.00 0x2AF75E0) passes whether
+    // the recharge component has the weapon's data, so the Bottomless Chug Jug's last use leaves it at 0 (#1202).
+    static const bool bHasForcePersistWhenEmpty = StaticFunction_ServerRemoveInventoryItem()->FindPropertyByName(FName(L"bForcePersistWhenEmpty", FNAME_Find)) != nullptr;
+    bForcePersistWhenEmpty = bHasForcePersistWhenEmpty && bForcePersistWhenEmpty;
     AFortPlayerController* PlayerController = FromInventoryOwner(static_cast<IFortInventoryOwnerInterface*>(InventoryOwner));
 #if WITH_SERVER_CODE
     // "cheat infiniteconsumables" (#155): the game spends a consumable it uses through here (a self-ammo weapon's ammo
@@ -4118,7 +4128,18 @@ bool AFortPlayerController::RemoveInventoryItemHK(void* InventoryOwner, const FG
         return true;
     }
 #endif
-    return PlayerController->RemoveInventoryItem(ItemGuid, Count, bForceRemoveFromQuickBars, bForceRemoval);
+    const bool bRemoved = PlayerController->RemoveInventoryItem(ItemGuid, Count, bForceRemoveFromQuickBars, bForceRemoval, bForcePersistWhenEmpty);
+#if WITH_SERVER_CODE
+    // Best guess: the weapon's ammo use told the component itself. No call of its OnWeaponConsumedAmmo is left in the build.
+    if (bRemoved && Count > 0 && bForcePersistWhenEmpty && !bForceRemoval && PlayerController->Role == ROLE_Authority)
+    {
+        if (UFortControllerComponent_RechargeWeapons* const RechargeWeapons = UFortControllerComponent_RechargeWeapons::Get(PlayerController))
+        {
+            RechargeWeapons->OnWeaponConsumedAmmo(ItemGuid);
+        }
+    }
+#endif
+    return bRemoved;
 }
 
 bool AFortPlayerController::ModDurabilityHK(void* InventoryOwner, const FGuid& ItemGuid, float DurabilityMod, bool bForceSet)

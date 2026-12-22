@@ -18,8 +18,10 @@ namespace EEndPlayReason
 class UActorComponent : public UObject
 {
     DefineUnrealClass(UActorComponent, Engine)
+    DefineUFunction(SetComponentTickEnabled)
 
 public:
+    void SetComponentTickEnabled(bool bEnabled);
     AActor* GetOwner() const
     {
         for (UObject* Outer = GetOuter(); Outer; Outer = Outer->GetOuter())

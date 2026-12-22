@@ -130,32 +130,31 @@ static bool PutInSwappedSlot(AFortPlayerController* PlayerController, UFortWorld
     return false;
 }
 
-// OutItem: the first item the entry went into.
+// Whether nothing of the entry fits. An empty one (CanBePickupWithCount) has no overflow to count: it needs a slot.
+static bool HasNoRoomFor(AFortInventory* Inventory, const FFortItemEntry& ItemEntry)
+{
+    if (ItemEntry.Count > 0)
+    {
+        return Inventory->GetOverflowAmount(ItemEntry, true) >= ItemEntry.Count;
+    }
+    const UFortWorldItemDefinition* const ItemDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry.ItemDefinition));
+    return ItemDefinition && ItemDefinition->bInventorySizeLimited && Inventory->IsBackpackFull();
+}
+
+// OutItem: the first item the entry went into (an empty entry gives 0 with its item here).
 static int32_t GiveItemEntry(AFortPlayerController* PlayerController, const FFortItemEntry& ItemEntry, int32_t SwappedSlot = -1, UFortWorldItem** OutItem = nullptr)
 {
     AFortInventory* Inventory = PlayerController->WorldInventory;
     UFortWorldItemDefinition* ItemDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry.ItemDefinition));
-    if (!Inventory || !ItemDefinition || ItemEntry.Count <= 0)
+    if (!Inventory || !ItemDefinition || !ItemDefinition->CanBePickupWithCount(ItemEntry.Count))
     {
         return 0;
     }
 
     const bool bShouldShowItemToast = ItemEntry.ShouldShowItemToast();
-    const int32_t Count = ItemEntry.Count - Inventory->GetOverflowAmount(ItemEntry, true);
-    return Inventory->AddItemStacks(ItemEntry, Count, -1, true, false,
-        [&](UFortWorldItem* Existing, int32_t Added)
+    const auto NewStack = [&](int32_t StackCount, bool) -> UFortWorldItem*
         {
-            if (OutItem && !*OutItem)
-            {
-                *OutItem = Existing;
-            }
-            FFortItemEntry& ExistingEntry = Existing->ItemEntry;
-            Inventory->UpdateWorldItemCount(Existing, ExistingEntry.Count + Added);
-            ExistingEntry.AddNewItemCount(Added, bShouldShowItemToast);
-        },
-        [&](int32_t StackCount, bool) -> UFortWorldItem*
-        {
-            UFortWorldItem* WorldItem = Cast<UFortWorldItem>(ItemDefinition->CreateTemporaryItemInstanceBP(StackCount, 1));
+            UFortWorldItem* WorldItem = Cast<UFortWorldItem>(ItemDefinition->CreateTemporaryItemInstanceBP(FMath::Max(StackCount, 1), 1));
             if (!WorldItem)
             {
                 return nullptr;
@@ -185,7 +184,28 @@ static int32_t GiveItemEntry(AFortPlayerController* PlayerController, const FFor
             }
             SwappedSlot = -1;
             return WorldItem;
-        });
+        };
+    if (ItemEntry.Count <= 0)
+    {
+        if (!HasNoRoomFor(Inventory, ItemEntry))
+        {
+            NewStack(0, false);
+        }
+        return 0;
+    }
+    const int32_t Count = ItemEntry.Count - Inventory->GetOverflowAmount(ItemEntry, true);
+    return Inventory->AddItemStacks(ItemEntry, Count, -1, true, false,
+        [&](UFortWorldItem* Existing, int32_t Added)
+        {
+            if (OutItem && !*OutItem)
+            {
+                *OutItem = Existing;
+            }
+            FFortItemEntry& ExistingEntry = Existing->ItemEntry;
+            Inventory->UpdateWorldItemCount(Existing, ExistingEntry.Count + Added);
+            ExistingEntry.AddNewItemCount(Added, bShouldShowItemToast);
+        },
+        NewStack);
 }
 
 // Battle Royale swaps a weapon (or consumable) picked up with a full backpack for the item in the player's hands (#88,
@@ -264,12 +284,17 @@ static bool DropRequestedItemForSwap(AFortPlayerController* PlayerController, co
 {
     const UFortItemDefinition* ItemDefinition = ItemEntry.ItemDefinition;
     AFortInventory* Inventory = PlayerController->WorldInventory;
-    if (!SwapGuid.IsValid() || !ItemDefinition || !Inventory || ItemEntry.Count <= 0 || !AFortGameModeAthena::GetCurrent(PlayerController))
+    if (!SwapGuid.IsValid() || !ItemDefinition || !Inventory || !AFortGameModeAthena::GetCurrent(PlayerController))
+    {
+        return false;
+    }
+    const UFortWorldItemDefinition* WorldDefinition = Cast<UFortWorldItemDefinition>(ItemDefinition);
+    if (!WorldDefinition || !WorldDefinition->CanBePickupWithCount(ItemEntry.Count))
     {
         return false;
     }
     const EFortItemType ItemType = static_cast<EFortItemType>(ItemDefinition->ItemType);
-    if (!IsSwappableItemType(ItemType) || (!bHoldSwap && Inventory->GetOverflowAmount(ItemEntry, true) < ItemEntry.Count))
+    if (!IsSwappableItemType(ItemType) || (!bHoldSwap && !HasNoRoomFor(Inventory, ItemEntry)))
     {
         return false;
     }
@@ -1620,12 +1645,20 @@ void AFortPickup::GivePickupToPlayer(AFortPlayerController* PlayerController)
         {
             SwappedSlot = EntrySwappedSlot = DropFocusedItemForSwap(PlayerController, *Entry, DroppedDefinition);
         }
-        const int32_t Given = GiveItemEntry(PlayerController, *Entry, EntrySwappedSlot, bEntrySwapped ? &SwappedInItem : nullptr);
+        UFortWorldItem* GivenItem = nullptr;
+        const int32_t Given = GiveItemEntry(PlayerController, *Entry, EntrySwappedSlot, &GivenItem);
+        if (bEntrySwapped)
+        {
+            SwappedInItem = GivenItem;
+        }
         if (Given > 0)
         {
             UFortItemCollectedParams::SendItemCollected(PlayerController, Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(Entry->ItemDefinition)), Given);
         }
-        if (Given >= Entry->Count || !Pawn)
+        // An empty item (CanBePickupWithCount) that found no slot goes back down like any other leftover.
+        const UFortWorldItemDefinition* const EntryDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(Entry->ItemDefinition));
+        const bool bEmptyLeft = Entry->Count == 0 && !GivenItem && EntryDefinition && EntryDefinition->CanBePickupWithCount(0);
+        if ((Given >= Entry->Count && !bEmptyLeft) || !Pawn)
         {
             continue;
         }

@@ -4,6 +4,7 @@
 #include "Items/FortItemDefinition.h"
 #include "Items/FortPickup.h"
 #include "Natives.h"
+#include "Player/FortControllerComponent_RechargeWeapons.h"
 #include "Player/FortPlayerController.h"
 #include "Templates/Casts.h"
 #include "ReflectionParams.h"
@@ -94,6 +95,12 @@ void AFortInventory::AddWorldItem(UFortWorldItem* WorldItem)
         *AllowMcpItemCreation = bAllowMcpItemCreation;
     }
     HandleInventoryLocalUpdate();
+    // Best guess: the component's OnItemInstanceAdded, which the update has just called, turned its tick on here (13.00
+    // 0x2120CA0 restores the item's start time on the authority and only tells the client).
+    if (UFortControllerComponent_RechargeWeapons* const RechargeWeapons = UFortControllerComponent_RechargeWeapons::Get(Cast<AFortPlayerController>(GetOwner())))
+    {
+        RechargeWeapons->ResumeRecharge(ItemEntry.ItemGuid);
+    }
 #endif
 }
 

@@ -137,6 +137,7 @@
 #include "Player/FortCheatManager.h"
 #include "Player/FortControllerComponent_Aircraft.h"
 #include "Player/FortControllerComponent_PerkSystem.h"
+#include "Player/FortControllerComponent_RechargeWeapons.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerControllerDeployableBase.h"
 #include "DeployableBases/FortDeployableBaseLibrary.h"
@@ -784,6 +785,8 @@ static void InstallHooks()
             AFortPlayerControllerAthena::HookCallSites();
             AFortPlayerControllerAthena::HookVTables();
             UFortControllerComponent_Aircraft::HookVTables();
+            // 12.00+: items that give their uses back over time (the Bottomless Chug Jug, #1202).
+            UFortControllerComponent_RechargeWeapons::HookVTables();
             // A special event's bus (12.61's Device): the boarding player's pawn goes.
             AFortPlayerStateZone::HookVTables();
             // 12.40's long-use notifies (the Spy Games' intel drop's searching sound for the other players).

@@ -165,7 +165,7 @@ void AFortPlayerPawnAthena::StartDBNO()
     {
         FFortItemEntry* ItemEntry = Instances[Index] ? &static_cast<FFortItemEntry&>(Instances[Index]->ItemEntry) : nullptr;
         const UFortWorldItemDefinition* ItemDefinition = ItemEntry ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry->ItemDefinition)) : nullptr;
-        if (ItemDefinition && ItemDefinition->ShouldDropOnDBNO() && ItemEntry->Count > 0)
+        if (ItemDefinition && ItemDefinition->ShouldDropOnDBNO() && ItemDefinition->CanBePickupWithCount(ItemEntry->Count))
         {
             Drops.Add(ItemEntry->ItemGuid);
         }

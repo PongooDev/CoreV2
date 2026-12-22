@@ -132,12 +132,14 @@ public:
     }
 };
 
-// What a drop does with an item (from 3.2): DropAsPickup (0, the default), DestroyOnDrop, DropAsPickupDestroyOnEmpty.
+// What a drop does with an item (from 3.2): DropAsPickup (0, the default), DestroyOnDrop, DropAsPickupDestroyOnEmpty,
+// and later DropAsPickupEvenWhenEmpty.
 class EWorldItemDropBehavior
 {
     DefineUnrealEnum(EWorldItemDropBehavior, FortniteGame)
     DefineUEnumValue(DestroyOnDrop)
     DefineUEnumValue(DropAsPickupDestroyOnEmpty)
+    DefineUEnumValue(DropAsPickupEvenWhenEmpty)
 };
 
 class UFortWorldItemDefinition : public UFortItemDefinition
@@ -165,6 +167,14 @@ public:
         }
         const uint8_t Behavior = GetDropBehavior();
         return Behavior == EWorldItemDropBehavior::GetDestroyOnDrop() || (Count <= 0 && Behavior == EWorldItemDropBehavior::GetDropAsPickupDestroyOnEmpty());
+    }
+    // Whether Count of this item can be a pickup (Core's name): an empty one only with DropAsPickupEvenWhenEmpty (the
+    // Bottomless Chug Jug between drinks), as the build's own AFortPickup::CreateFromData has it (13.00 0x2499920: Count > 0
+    // or GetDropBehavior() == 3).
+    bool CanBePickupWithCount(int32_t Count) const
+    {
+        const uint8_t EvenWhenEmpty = EWorldItemDropBehavior::GetDropAsPickupEvenWhenEmpty();
+        return Count > 0 || (Count == 0 && Member_DropBehavior.IsAvailable() && EvenWhenEmpty != Reflection::InvalidEnumValue && GetDropBehavior() == EvenWhenEmpty);
     }
     // From 4.x (the Infinity Gauntlet's SpecialActor.Jim.Pickup): the special actor a pickup of this item is on the map.
     // 8.50's Endgame stones' (SpecialActor.Ashton.Object.P.Pickup) name their stone under the mutator's

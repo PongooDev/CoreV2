@@ -2101,22 +2101,14 @@ static bool ApplyClassSlotForPlayer(AFortMinigame* Minigame, AFortPlayerState* P
     // (11.01 0x188F600) and MinigameStat_PlayerDeaths leave out. It comes before OnPlayerClassApplied: the Class Designer's
     // handler gives its items to a pawn that isn't dying, else to the new one it is told of.
     AFortPlayerPawn* const Pawn = PlayerState->GetCurrentPawn();
-    AController* const Controller = Pawn ? static_cast<AController*>(reinterpret_cast<APawn*>(Pawn)->Controller) : nullptr;
     const FGameplayTag SwitchSuicide{ FName(L"Gameplay.Damage.MinigameClassSlotSwitchSuicide", FNAME_Find) };
     if (bRespawnPlayer && Pawn && !SwitchSuicide.TagName.IsNone())
     {
         Pawn->ForceKillWithReason(SwitchSuicide, nullptr, nullptr);
     }
-    else if (Pawn && Controller && !Pawn->bIsDying)
+    else
     {
-        // The new class's health and shield; without bResetCurrentVitals only its maximums.
-        const float Health = Pawn->GetHealth();
-        const float Shield = Pawn->GetShield();
-        if (ApplyStartingHealthAndShield(Minigame, Controller) && !bResetCurrentVitals)
-        {
-            Pawn->SetHealth(FMath::Min(Health, Pawn->GetMaxHealth()));
-            Pawn->SetShield(FMath::Min(Shield, Pawn->GetMaxShield()));
-        }
+        Minigame->ApplyMutatorsToPlayer(PlayerState, bResetCurrentVitals);
     }
     UE_LOG(LogFortMinigameClasses, Log, TEXT("SetClassSlotForPlayer: %s goes from class %d to %d%s"), *PlayerState->GetPlayerName(), OldClassSlot, NewClassSlot, bRespawnPlayer ? TEXT(" and respawns") : TEXT(""));
 
@@ -2136,6 +2128,39 @@ static bool ApplyClassSlotForPlayer(AFortMinigame* Minigame, AFortPlayerState* P
 #else
     return false;
 #endif
+}
+
+// Stripped in every build (13.00 exec 0x2C1D870 -> 0x902840, 13.20 0x2CBB990 -> 0x906980, 21.40 empty too). Best guess from
+// its parameters and its one Blueprint caller: Trap_Floor_GameStartingInventory's On Player Changed Team, bound to the
+// minigame's PlayerChangedTeamDelegate (13.00: SetTeamForPlayer, 0x2516922), gives the player the new team's items and then
+// calls this with bResetCurrentVitals true.
+void AFortMinigame::ApplyMutatorsToPlayer(AFortPlayerState* PlayerState, bool bResetCurrentVitals)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerPawn* const Pawn = PlayerState ? PlayerState->GetCurrentPawn() : nullptr;
+    AController* const Controller = Pawn ? static_cast<AController*>(reinterpret_cast<APawn*>(Pawn)->Controller) : nullptr;
+    if (!Controller || Pawn->bIsDying)
+    {
+        return;
+    }
+    const float Health = Pawn->GetHealth();
+    const float Shield = Pawn->GetShield();
+    if (ApplyStartingHealthAndShield(this, Controller) && !bResetCurrentVitals)
+    {
+        Pawn->SetHealth(FMath::Min(Health, Pawn->GetMaxHealth()));
+        Pawn->SetShield(FMath::Min(Shield, Pawn->GetMaxShield()));
+    }
+#endif
+}
+
+DEFINE_FUNCTION(AFortMinigame::execApplyMutatorsToPlayer)
+{
+    P_GET_OBJECT(AFortPlayerState, Z_Param_PlayerState);
+    P_GET_UBOOL(Z_Param_bResetCurrentVitals);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortMinigame*>(Context)->ApplyMutatorsToPlayer(Z_Param_PlayerState, Z_Param_bResetCurrentVitals);
+    P_NATIVE_END;
 }
 
 void AFortMinigame::CancelPendingClassSlotChange(AFortPlayerState* PlayerState, uint8_t PendingClassSlot)
@@ -3167,7 +3192,14 @@ void AFortMinigame::HookNatives()
         HookClassSlotNatives();
         HookLapTimeNative();
         HookVoiceNatives();
-        Finder::ResolveRestartHealthAndShieldLive();
+        const bool bHealthAndShield = Finder::ResolveRestartHealthAndShieldLive();
+        // Its exec is shared with other stubs, so the UFunction gets its own native.
+        if (UFunction* const ApplyMutators = FindStaticFunction_ApplyMutatorsToPlayer(); bHealthAndShield && ApplyMutators && Finder::ExecRunsStub(ApplyMutators)
+            && ApplyMutators->FindPropertyByName(FName(L"bResetCurrentVitals", FNAME_Find)) && (Natives::FFrame_Step || Finder::ResolveScriptFrame()))
+        {
+            ApplyMutators->SetNativeFunc(&execApplyMutatorsToPlayer);
+            UE_LOG(LogMinigame, Log, TEXT("Finder: AFortMinigame::ApplyMutatorsToPlayer is stripped, restored (native)"));
+        }
     }
 
     // The game mode binds its world's minigames as it binds the match's events (AFortGameModeAthena::BindMatchEvents);

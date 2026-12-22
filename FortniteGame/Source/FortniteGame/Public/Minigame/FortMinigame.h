@@ -374,6 +374,7 @@ public:
     static constexpr uint8_t ClassSlotNone = 0xFF; // EFortMinigameClassSlot::None
     DefineUFunction(SetClassSlotForPlayer)
     DefineUFunction(CancelPendingClassSlotChange)
+    DefineUFunction(ApplyMutatorsToPlayer)
     DefineUFunction(RefreshGameRulesPreview)
     DefineUFunction(GetDefaultClassSlot)
     DefineUProperty(EFortMinigameState, PreviousState)
@@ -386,11 +387,15 @@ public:
     bool SetClassSlotForPlayer(AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, bool bClearAllItems, float ClassSwitchDelay);
     // The Class Selector's, as the player leaves its area.
     void CancelPendingClassSlotChange(AFortPlayerState* PlayerState, uint8_t PendingClassSlot);
+    // The health and shield the island's mutators answer for the player's team and class, on their living pawn; without
+    // bResetCurrentVitals only the maximums.
+    void ApplyMutatorsToPlayer(AFortPlayerState* PlayerState, bool bResetCurrentVitals);
     // The Class Designer's and Team Settings & Inventory's, as their options change: SetupGameRules for the preview, so the
     // game's teams and classes (TeamArray, ClassSlotArray: the names and items the devices show) are there before it starts.
     void RefreshGameRulesPreview();
     uint8_t GetDefaultClassSlot(const AFortPlayerState* PlayerState);
     DECLARE_FUNCTION(execCancelPendingClassSlotChange);
+    DECLARE_FUNCTION(execApplyMutatorsToPlayer);
     DECLARE_FUNCTION(execRefreshGameRulesPreview);
 
     // 10.00+ rounds (CL-7704164): CurrentRound, and what a game's Round Settings device (AFortCreativeRoundSettings,

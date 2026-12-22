@@ -1,5 +1,7 @@
 #include "pch.h"
 #include "Missions/FortItemCollectedParams.h"
+#include "Engine/World.h"
+#include "FortGameState.h"
 #include "Missions/FortMissionLibrary.h"
 #include "Items/FortItemDefinition.h"
 #include "Player/FortPlayerController.h"
@@ -27,8 +29,13 @@ void UFortItemCollectedParams::SendItemCollected(AFortPlayerController* Collecte
         return;
     }
 
-    UObject* TransientPackage = StaticFindObject(nullptr, nullptr, L"/Engine/Transient");
-    UFortItemCollectedParams* Params = NewObject<UFortItemCollectedParams>(TransientPackage, StaticClass());
+    // ExecuteMissionEvent (21.40 0x14A402D60) returns without the game state's mission manager: nobody can listen, and a Battle
+    // Royale match would make an object for every pickup.
+    UWorld* const World = CollectedBy->GetWorld();
+    AFortGameState* const GameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    const bool bNoMissionManager = GameState && AFortGameState::HasMissionManager() && !GameState->MissionManager;
+    UObject* TransientPackage = bNoMissionManager ? nullptr : StaticFindObject(nullptr, nullptr, L"/Engine/Transient");
+    UFortItemCollectedParams* Params = bNoMissionManager ? nullptr : NewObject<UFortItemCollectedParams>(TransientPackage, StaticClass());
     if (Params)
     {
         Params->SetParams(CollectedItemDefinition, CollectedBy, AmountCollected);

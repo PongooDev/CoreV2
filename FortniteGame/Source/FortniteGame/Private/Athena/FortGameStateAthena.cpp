@@ -1098,6 +1098,38 @@ void AFortGameStateAthena::AddPlayerStateToGameMemberInfo(AFortPlayerStateAthena
 #endif
 }
 
+void AFortGameStateAthena::AddPlayerStateIndicatorToGameMemberInfo(AFortPlayerStateAthena* PlayerState)
+{
+#if WITH_SERVER_CODE
+    if (Role != ROLE_Authority || !PlayerState || !HasGameMemberInfoArray())
+    {
+        return;
+    }
+    const FUniqueNetIdRepl& UniqueId = GetGameMemberUniqueId(PlayerState);
+    if (!UniqueId.IsValid())
+    {
+        return;
+    }
+    FGameMemberInfoArray& MemberInfo = GameMemberInfoArray;
+    TStructArray<FGameMemberInfo>& Members = MemberInfo.Members;
+    const FString Id = UniqueId.ToString();
+    for (int32_t Index = 0; Index < Members.Num(); ++Index)
+    {
+        const FUniqueNetIdRepl& MemberUniqueId = Members[Index].MemberUniqueId;
+        if (MemberUniqueId.ToString().Equals(Id))
+        {
+            return;
+        }
+    }
+    FGameMemberInfo& Member = Members.AddDefaulted();
+    Member.SquadId = 0;
+    Member.TeamIndex = 0;
+    FUniqueNetIdRepl::StaticStruct()->CopyScriptStruct(&Member.MemberUniqueId, &UniqueId);
+    MemberInfo.MarkItemDirty(Member);
+    ForceNetUpdate();
+#endif
+}
+
 void AFortGameStateAthena::RemovePlayerStateFromGameMemberInfo(AFortPlayerStateAthena* PlayerState)
 {
 #if WITH_SERVER_CODE

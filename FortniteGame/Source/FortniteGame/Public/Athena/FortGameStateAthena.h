@@ -470,6 +470,10 @@ public:
     // another squad or team is removed first, as the clients only hear of added and removed items. Nothing on a build
     // without the array, for a player state without a valid UniqueId, or when the player has no squad yet.
     void AddPlayerStateToGameMemberInfo(AFortPlayerStateAthena* PlayerState);
+    // An item for the clients only, in team 0 and squad 0 (Core's name): each client's HandleGameMemberAdded then looks at
+    // PlayerState again for its teammate markers (see UFortServerBotManagerAthena::OnBotConfigured), while no team or
+    // squad map, the server's among them, lists it. RemovePlayerStateFromGameMemberInfo takes it out.
+    void AddPlayerStateIndicatorToGameMemberInfo(AFortPlayerStateAthena* PlayerState);
     // The other way (Core's name; 21.40 names none): PlayerState's item out of the array, and out of the server's team
     // and squad maps through the item's own remove (FGameMemberInfo::PreReplicatedRemove). Nothing where the remove
     // wasn't found.

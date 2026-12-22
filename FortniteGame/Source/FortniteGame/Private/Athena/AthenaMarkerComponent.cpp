@@ -2,6 +2,7 @@
 #include "Athena/AthenaMarkerComponent.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
+#include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Configuration.h"
@@ -571,7 +572,8 @@ static void TellSquadBots(AFortPlayerState* MarkerOwner, const FFortClientMarker
             continue;
         }
         UObject* const Bot = reinterpret_cast<UObject*>(Other->GetOwner());
-        if (Bot && Bot->IsA(BotClass))
+        // A Decoy Grenade's copy isn't its thrower's squadmate; a Marauder is another Marauder's.
+        if (Bot && Bot->IsA(BotClass) && (!UFortServerBotManagerAthena::IsNonParticipant(Bot) || UFortServerBotManagerAthena::IsNonParticipant(reinterpret_cast<const UObject*>(OwnerState->GetOwner()))))
         {
             Reflection::FParams Params(OnServerMarkerAdded, true);
             if (FFortWorldMarkerData* const MarkerData = static_cast<FFortWorldMarkerData*>(Params.GetAddress(L"MarkerData")))

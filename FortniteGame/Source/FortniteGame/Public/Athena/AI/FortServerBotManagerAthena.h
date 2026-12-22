@@ -271,6 +271,11 @@ public:
     // AFortAthenaAIBotController::SetStartupInventory, a respawned bot's too): the HUD's team counts, and with Core's
     // forced bots in full teams the bot's place in its squad and the next bot's team (PickNextBotTeam).
     void OnBotConfigured(AFortAthenaAIBotController* Bot);
+    // Whether Controller is AI that isn't one of the match's players (Core's name). On a player's team that is a Decoy
+    // Grenade's copy, with the players' SquadId for its marker (OnBotConfigured): what
+    // counts a team's or squad's members by their player states or controllers leaves it out. Here and not on the
+    // controller, whose header can't go with FortAIGoalManager.h (both bring an AAIController).
+    static bool IsNonParticipant(const UObject* Controller);
 
     // 11.10+ (Phoebe_ManagerData's Phoebe.ThankBusDriver* rows): some of the bots thank the bus driver while on the bus.
     // Nothing in the client image reads the three values or calls AFortAthenaAIBotController::ThankBusDriver, which

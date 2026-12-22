@@ -771,6 +771,88 @@ static void KeepTeamAfterRespawn(AFortGameModeAthena* GameMode, AFortGameStateAt
     }));
 }
 
+#if WITH_SERVER_CODE
+// The squad of the players on a team: 0 with none, or with more than one (Team Rumble's teams hold many).
+static uint8_t GetPlayersOnlySquad(const AFortGameStateAthena* GameState, uint8_t TeamIndex)
+{
+    uint8_t Squad = 0;
+    for (APlayerState* const PlayerState : static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray))
+    {
+        AFortPlayerStateAthena* const State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
+        if (!State || static_cast<uint8_t>(State->TeamIndex) != TeamIndex || static_cast<uint8_t>(State->SquadId) == 0
+            || !Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(State->GetOwner())))
+        {
+            continue;
+        }
+        if (Squad != 0 && Squad != static_cast<uint8_t>(State->SquadId))
+        {
+            return 0;
+        }
+        Squad = static_cast<uint8_t>(State->SquadId);
+    }
+    return Squad;
+}
+
+// A Decoy Grenade's copy of its thrower (12.x: B_Athena_DangerGrape's BeginPlay, SpawnBot then JoinTeam) and its marker
+// (CoreV2 #1063, #1169). The copy isn't a participant: BP_Pawn_DangerGrape's AIControllerClass is
+// BP_PhoebeController_NonParticipant (13.00's data; 12.41 spawns the same controller), so it gets no squad (12.40
+// 0x19C0080) and JoinTeam (0x19D1EE0) changes only its team.
+// The clients' marker goes to each player state of the PlayerArray with the local player's team and SquadId (12.40
+// 0x191E060, UAthenaIndicatorPlayersCache 0x259E7E0), whatever the squad map holds, but that list is only built again when
+// a game member is added or removed, or the local player's own state changes. So the copy takes its team's SquadId, and
+// an item for the clients alone has them look at it. It must not be in the server's team map: the check whether a
+// player's team is out (0x19D1D50) counts everyone there who stands, so a solo player would be knocked down while the
+// copy is up. Epic's own writer isn't in the build. AI on no player's team (henchmen, bosses) is left alone.
+static void MarkDecoyForTeam(AFortGameStateAthena* GameState, AFortPlayerStateAthena* State)
+{
+    UWorld* const World = GameState->GetWorld();
+    if (!World || !AFortPlayerStateAthena::HasSquadId() || !AFortGameStateAthena::HasGameMemberInfoArray())
+    {
+        return;
+    }
+    // The Blueprint's JoinTeam comes right after SpawnBot returns.
+    const TWeakObjectPtr<AFortGameStateAthena> WeakGameState(GameState);
+    const TWeakObjectPtr<AFortPlayerStateAthena> WeakState(State);
+    World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakGameState, WeakState]
+    {
+        AFortGameStateAthena* const DeferredGameState = WeakGameState.Get();
+        AFortPlayerStateAthena* const DeferredState = WeakState.Get();
+        UWorld* const DeferredWorld = DeferredGameState ? DeferredGameState->GetWorld() : nullptr;
+        // A Marauder has its squad from its mutator.
+        if (!DeferredWorld || !DeferredState || static_cast<uint8_t>(DeferredState->SquadId) != 0)
+        {
+            return;
+        }
+        const uint8_t Squad = GetPlayersOnlySquad(DeferredGameState, static_cast<uint8_t>(DeferredState->TeamIndex));
+        if (Squad == 0)
+        {
+            return;
+        }
+        DeferredState->SquadId = Squad;
+        DeferredState->ForceNetUpdate();
+        // The item after the SquadId: a client that has the item first builds its list without the marker, and nothing
+        // has it build it again.
+        FTimerHandle Handle;
+        DeferredWorld->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakGameState, WeakState]
+        {
+            AFortGameStateAthena* const MarkedGameState = WeakGameState.Get();
+            AFortPlayerStateAthena* const MarkedState = WeakState.Get();
+            if (MarkedGameState && MarkedState)
+            {
+                MarkedGameState->AddPlayerStateIndicatorToGameMemberInfo(MarkedState);
+                UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is marked for squad %d"), *MarkedState->GetPlayerName(), static_cast<int32_t>(static_cast<uint8_t>(MarkedState->SquadId)));
+            }
+        }), 0.5f, false);
+    }));
+}
+#endif
+
+bool UFortServerBotManagerAthena::IsNonParticipant(const UObject* Controller)
+{
+    UClass* const BotClass = AFortAthenaAIBotController::StaticClass();
+    return Controller && BotClass && Controller->IsA(BotClass) && !reinterpret_cast<const AFortAthenaAIBotController*>(Controller)->IsAnAthenaGameParticipant();
+}
+
 void UFortServerBotManagerAthena::OnBotConfigured(AFortAthenaAIBotController* Bot)
 {
 #if WITH_SERVER_CODE
@@ -788,19 +870,23 @@ void UFortServerBotManagerAthena::OnBotConfigured(AFortAthenaAIBotController* Bo
     KeepTeamAfterRespawn(GameMode, static_cast<AFortGameStateAthena*>(CachedGameState), State);
     if (!FillsPlayersTeams(this))
     {
-        // A bot spawned once the match is on (a Decoy Grenade's copy of its thrower, B_Athena_DangerGrape's BeginPlay:
-        // SpawnBot; a Bot Grenade's; a respawn) never boards, so Core's PlaceBotsInAircraft never makes it a game member.
+        // A bot spawned once the match is on (a Bot Grenade's; a respawn) never boards, so Core's PlaceBotsInAircraft
+        // never makes it a game member.
         // The clients' team and squad maps come only from GameMemberInfoArray (12.10 NotifyGameMemberAdded 0x1879840,
         // whose +0x1668 broadcast the HUD's player indicator layer binds at 0x49F99D0 to rebuild its teammates'
-        // markers), so a decoy PlaceBotOnTeam (0x18305C0) put on its thrower's team had no marker above its head
-        // (CoreV2 #1063). Best guess at Epic's site: the bot's placement, as Core's players get theirs when placed.
+        // markers), so a bot PlaceBotOnTeam (0x18305C0) put on a player's team had no marker above its head. Best guess
+        // at Epic's site: the bot's placement, as Core's players get theirs when placed.
         // AI that isn't one of the match's players (bIsAnAthenaGameParticipant false in its controller's defaults:
-        // BP_PhoebeController_NonParticipant, 12.x's henchmen and bosses; 11.30's stormtroopers) isn't a member: it
-        // doesn't board (AFortGameStateAthena::PlaceBotsInAircraft), and its death leaves the members alone
-        // (AFortAthenaAIBotController::OnPossesedPawnDied).
+        // BP_PhoebeController_NonParticipant, 12.x's henchmen, bosses and Decoy Grenade copies; 11.30's stormtroopers)
+        // isn't a member: it doesn't board (AFortGameStateAthena::PlaceBotsInAircraft).
         AFortGameStateAthena* const GameState = static_cast<AFortGameStateAthena*>(CachedGameState);
-        if (!GameState || GameState->GamePhase <= EAthenaGamePhase::GetWarmup() || !Bot->IsAnAthenaGameParticipant())
+        if (!GameState || GameState->GamePhase <= EAthenaGamePhase::GetWarmup())
         {
+            return;
+        }
+        if (!Bot->IsAnAthenaGameParticipant())
+        {
+            MarkDecoyForTeam(GameState, State);
             return;
         }
         UWorld* const World = AFortPlayerStateAthena::HasSquadId() && static_cast<uint8_t>(State->SquadId) == 0 ? GameState->GetWorld() : nullptr;

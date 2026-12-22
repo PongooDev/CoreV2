@@ -2516,7 +2516,8 @@ static int32_t FindFillSquad(AFortGameModeAthena* GameMode, FWarmupWatch& Watch,
     {
         AFortPlayerStateAthena* Other = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
         if (!Other || Other->TeamIndex == EFortTeam::GetSpectator() || static_cast<uint8_t>(Other->SquadId) == 0
-            || (BotManager && BotManager->FindBot(reinterpret_cast<const UObject*>(Other))))
+            || (BotManager && BotManager->FindBot(reinterpret_cast<const UObject*>(Other)))
+            || UFortServerBotManagerAthena::IsNonParticipant(reinterpret_cast<const UObject*>(Other->GetOwner())))
         {
             continue;
         }
@@ -3789,7 +3790,8 @@ static void CheckTeamSwitches(AFortGameModeAthena* GameMode)
         const uint8_t Team = static_cast<uint8_t>(State->TeamIndex);
         const uint8_t* const KnownTeam = Watch.Teams.Find(State);
         const uint8_t Known = KnownTeam ? *KnownTeam : Spectator;
-        if (!KnownTeam || Known == Team || Known == Spectator || Team == Spectator)
+        const auto IsNonParticipant = [](AFortPlayerStateAthena* Other) { return UFortServerBotManagerAthena::IsNonParticipant(reinterpret_cast<const UObject*>(Other->GetOwner())); };
+        if (!KnownTeam || Known == Team || Known == Spectator || Team == Spectator || IsNonParticipant(State))
         {
             continue;
         }
@@ -3806,7 +3808,7 @@ static void CheckTeamSwitches(AFortGameModeAthena* GameMode)
                 continue;
             }
             Used.Add(OtherSquad);
-            if (static_cast<uint8_t>(Other->TeamIndex) != Team)
+            if (static_cast<uint8_t>(Other->TeamIndex) != Team || IsNonParticipant(Other))
             {
                 continue;
             }
@@ -3829,7 +3831,7 @@ static void CheckTeamSwitches(AFortGameModeAthena* GameMode)
         int32_t Joined = 0;
         for (AFortPlayerStateAthena* Other : States)
         {
-            if ((Other == State || static_cast<uint8_t>(Other->TeamIndex) == Team) && static_cast<uint8_t>(Other->SquadId) != Squad
+            if ((Other == State || static_cast<uint8_t>(Other->TeamIndex) == Team) && static_cast<uint8_t>(Other->SquadId) != Squad && !IsNonParticipant(Other)
                 && (Other == State || static_cast<uint8_t>(Other->SquadId) == 0 || !IsPlayer(Other)))
             {
                 Other->SquadId = Squad;

@@ -2,6 +2,7 @@
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
+#include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerPawnAthena.h"
@@ -703,6 +704,12 @@ static bool IsTeamOut(AFortPlayerControllerAthena* PlayerController)
         for (int32_t MemberIndex = 0; Controllers && MemberIndex < Controllers->Num(); ++MemberIndex)
         {
             AController* Controller = (*Controllers)[MemberIndex];
+            // A Decoy Grenade's copy is on its thrower's team (JoinTeam): the team is out while it still stands.
+            // Only a player's own death asks this (OnPawnDied), so never for a team of Marauders or henchmen alone.
+            if (UFortServerBotManagerAthena::IsNonParticipant(reinterpret_cast<const UObject*>(Controller)))
+            {
+                continue;
+            }
             AFortPlayerStateAthena* Member = Controller ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
             AFortPlayerPawn* MemberPawn = Member ? Member->GetCurrentPawn() : nullptr;
             if (MemberPawn && !MemberPawn->bTearOff)

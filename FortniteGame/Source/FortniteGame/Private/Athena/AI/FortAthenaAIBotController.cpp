@@ -2606,8 +2606,8 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
             }
         }));
     }
-    // A Marauder leaves its squad's map (AddGibsonBotToSquad) as the players' bots do above; no other AI that is not a
-    // participant is in it.
+    // A Marauder leaves its squad's map (AddGibsonBotToSquad) as the players' bots do above, and a Decoy Grenade's copy
+    // loses the item its marker came from (MarkDecoyForTeam); no other AI that is not a participant has one.
     else if (GameState && !IsAnAthenaGameParticipant())
     {
         GameState->RemovePlayerStateFromGameMemberInfo(PlayerState);

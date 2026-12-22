@@ -1055,9 +1055,11 @@ static bool CachePOIVolumeLocations(UFortServerBotManagerAthena* Manager, AFortP
 // IsEnabled = 1 x Phoebe_ManagerData row Phoebe.POI.<Name>.IsEnabled with POIFilterQuery ANY(the POI's location tag)
 // (Athena.Location.POI.<Name> in the primary list, Athena.Location.UnnamedPOI.<Name> in the secondary one, the on-ground
 // list as the primary one), and 13.00 still ships that curve table with its own rows (more POIs, the flooded ones 0).
-// So the lists are made from the world's POI volumes whose location tag has a row there, enabled now; a tag whose name
-// differs from its row (12.61's HayHillibilly row for HayHillbilly) gets no entry. The asset paths are BP_PhoebeManager's
-// own references (12.61), the only place they were kept.
+// So the lists are made from the world's POI volumes whose location tag has a row there, enabled now. The Blueprint paired
+// tag and row by hand, so a few names differ: such a tag takes the row its volume is named after, if no tag has that row
+// (13.00, 13.20: DurrrBurgerTruck for UnnamedPOI.DurrrBurger, ObstacleCourse for UnnamedPOI.SpyObstacleCourse), and
+// HayHillbilly the misspelled row 12.61's own entry pairs it with. The asset paths are BP_PhoebeManager's own references
+// (12.61), the only place they were kept.
 static void MakePOIListsFromManagerData(UFortServerBotManagerAthena* Manager)
 {
 #if WITH_SERVER_CODE
@@ -1095,9 +1097,61 @@ static void MakePOIListsFromManagerData(UFortServerBotManagerAthena* Manager)
     const FString SecondaryPrefix(L"Athena.Location.UnnamedPOI.");
     TArray<AFortPoiVolume*> Volumes;
     GetShapedPOIVolumes(Manager, Volumes);
-    TArray<FGameplayTag> Seen;
-    int32_t WithoutRow = 0;
+    TArray<FName> UsedRows;
     int32_t Disabled = 0;
+    // Whether the table has the row Phoebe.POI.<Name>.IsEnabled; adds the tag's entries where it is enabled.
+    // bUnusedRow: only a row no tag has yet.
+    const auto AddEntry = [&](const FGameplayTag& Tag, bool bPrimary, const FString& Name, bool bUnusedRow)
+    {
+        // Only a row the loaded table registered has its name in the name table.
+        const FName RowName(*(FString(L"Phoebe.POI.") + Name + L".IsEnabled"), FNAME_Find);
+        if (RowName.IsNone() || (bUnusedRow && UsedRows.Contains(RowName)))
+        {
+            return false;
+        }
+        TStructArray<FBattleBusPOI>& List = bPrimary ? Primary : Secondary;
+        FBattleBusPOI& Entry = List.AddDefaulted();
+        FScalableFloat& IsEnabled = Entry.GetMember_IsEnabled();
+        IsEnabled.Value = 1.0f;
+        IsEnabled.GetMember_Curve().CurveTable = ManagerData;
+        IsEnabled.GetMember_Curve().RowName = RowName;
+        float Enabled = 0.0f;
+        const bool bHasRow = IsEnabled.GetMember_Curve().Eval(0.0f, &Enabled, L"MakePOIListsFromManagerData");
+        if (bHasRow)
+        {
+            UsedRows.Add(RowName);
+        }
+        if (!bHasRow || Enabled <= 0.0f)
+        {
+            // A disabled entry is skipped by the build's pick but not by Core's caches (CacheBusDropPOIs), so it is
+            // left out.
+            List.RemoveAt(List.Num() - 1);
+            Disabled += bHasRow ? 1 : 0;
+            return bHasRow;
+        }
+        FGameplayTagContainer Tags{};
+        Tags.GameplayTags.Add(Tag);
+        Entry.GetMember_POIFilterQuery() = FGameplayTagQuery::MakeQuery_MatchAnyTags(Tags);
+        Entry.TagQueryWeightChance = WeightChance;
+        if (bPrimary)
+        {
+            FNavigationPOI& Place = OnGround.AddDefaulted();
+            Place.GetMember_IsEnabled().Value = 1.0f;
+            Place.GetMember_IsEnabled().GetMember_Curve().CurveTable = ManagerData;
+            Place.GetMember_IsEnabled().GetMember_Curve().RowName = RowName;
+            Place.GetMember_POIFilterQuery() = FGameplayTagQuery::MakeQuery_MatchAnyTags(Tags);
+        }
+        return true;
+    };
+    struct FTagWithoutRow
+    {
+        FGameplayTag Tag;
+        AFortPoiVolume* Volume;
+        bool bPrimary;
+        FString Leaf;
+    };
+    TArray<FTagWithoutRow> TagsWithoutRow;
+    TArray<FGameplayTag> Seen;
     for (AFortPoiVolume* Volume : Volumes)
     {
         for (const FGameplayTag& Tag : Volume->GetMember_LocationTags().GameplayTags)
@@ -1115,52 +1169,30 @@ static void MakePOIListsFromManagerData(UFortServerBotManagerAthena* Manager)
             }
             // Athena.Location.POI.SpyBase.HQ -> Phoebe.POI.SpyBaseHQ.IsEnabled (12.61's row for that tag).
             const FString Leaf = TagName.RightChop((bPrimary ? PrimaryPrefix : SecondaryPrefix).Len());
-            FString Row(L"Phoebe.POI.");
+            FString Name;
             for (int32_t Index = 0; Index < Leaf.Len(); ++Index)
             {
                 if ((*Leaf)[Index] != L'.')
                 {
-                    Row.AppendChar((*Leaf)[Index]);
+                    Name.AppendChar((*Leaf)[Index]);
                 }
             }
-            Row += L".IsEnabled";
-            // Only a row the loaded table registered has its name in the name table.
-            const FName RowName(*Row, FNAME_Find);
-            if (RowName.IsNone())
+            if (!AddEntry(Tag, bPrimary, Name, false))
             {
-                ++WithoutRow;
-                continue;
-            }
-            TStructArray<FBattleBusPOI>& List = bPrimary ? Primary : Secondary;
-            FBattleBusPOI& Entry = List.AddDefaulted();
-            FScalableFloat& IsEnabled = Entry.GetMember_IsEnabled();
-            IsEnabled.Value = 1.0f;
-            IsEnabled.GetMember_Curve().CurveTable = ManagerData;
-            IsEnabled.GetMember_Curve().RowName = RowName;
-            float Enabled = 0.0f;
-            const bool bHasRow = IsEnabled.GetMember_Curve().Eval(0.0f, &Enabled, L"MakePOIListsFromManagerData");
-            if (!bHasRow || Enabled <= 0.0f)
-            {
-                // A disabled entry is skipped by the build's pick but not by Core's caches (CacheBusDropPOIs), so it is
-                // left out.
-                List.RemoveAt(List.Num() - 1);
-                WithoutRow += bHasRow ? 0 : 1;
-                Disabled += bHasRow ? 1 : 0;
-                continue;
-            }
-            FGameplayTagContainer Tags{};
-            Tags.GameplayTags.Add(Tag);
-            Entry.GetMember_POIFilterQuery() = FGameplayTagQuery::MakeQuery_MatchAnyTags(Tags);
-            Entry.TagQueryWeightChance = WeightChance;
-            if (bPrimary)
-            {
-                FNavigationPOI& Place = OnGround.AddDefaulted();
-                Place.GetMember_IsEnabled().Value = 1.0f;
-                Place.GetMember_IsEnabled().GetMember_Curve().CurveTable = ManagerData;
-                Place.GetMember_IsEnabled().GetMember_Curve().RowName = RowName;
-                Place.GetMember_POIFilterQuery() = FGameplayTagQuery::MakeQuery_MatchAnyTags(Tags);
+                TagsWithoutRow.Add({ Tag, Volume, bPrimary, Name });
             }
         }
+    }
+    int32_t WithoutRow = 0;
+    const FString VolumeNamePrefix(L"Named_");
+    for (const FTagWithoutRow& Left : TagsWithoutRow)
+    {
+        // FortPoiVolume_7_UnNamed_DurrrBurgerTruck.
+        const FString VolumeName = Left.Volume->GetName();
+        const int32_t NameAt = VolumeName.Find(*VolumeNamePrefix);
+        const bool bAdded = (NameAt >= 0 && AddEntry(Left.Tag, Left.bPrimary, VolumeName.RightChop(NameAt + VolumeNamePrefix.Len()), true))
+            || (Left.Leaf == L"HayHillbilly" && AddEntry(Left.Tag, Left.bPrimary, FString(L"HayHillibilly"), true));
+        WithoutRow += bAdded ? 0 : 1;
     }
     UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's class ships no POI lists (the build cooks BP_PhoebeManager server-only), so they are made from Phoebe_ManagerData's Phoebe.POI rows and the world's POI volumes: %d bus POI entries, %d secondary, %d on-ground (%d POI tags disabled now, %d without a row; jump chance curve %s)"),
         *Manager->GetName(), Primary.Num(), Secondary.Num(), OnGround.Num(), Disabled, WithoutRow, WeightChance ? L"loaded" : L"missing");

@@ -94,6 +94,9 @@ public:
     DefineUProperty(uint8_t, BuildingAnimation)
     static ptrdiff_t BuildingAnimationOffset() { return Member_BuildingAnimation.IsAvailable() ? Member_BuildingAnimation.GetOffsetChecked() : -1; }
     static ptrdiff_t SavedDirectlySupportedStatusOffset() { return Member_SavedDirectlySupportedStatus.IsAvailable() ? Member_SavedDirectlySupportedStatus.GetOffsetChecked() : -1; }
+    // The world's time when the piece was destroyed (its death handler sets it, 13.00 0x2012BC0).
+    DefineOptionalUProperty(float, DestroyedTime)
+    static ptrdiff_t DestroyedTimeOffset() { return Member_DestroyedTime.IsAvailable() ? Member_DestroyedTime.GetOffsetChecked() : -1; }
     DefineUProperty(AFortPlayerStateZone*, EditingPlayer)
     // UBuildingTextureData* TextureData[4]: the textures painted on the piece (11.00's Bob-faced shipping containers carry
     // TD_Athena_Container_Bob*).

@@ -10,6 +10,7 @@
 #include "Finder.h"
 #include "FortAssetManager.h"
 #include "FortGameData.h"
+#include "FortGameMode.h"
 #include "FortGameState.h"
 #include "FortKismetLibrary.h"
 #include "FortRuntimeOptions.h"
@@ -335,6 +336,12 @@ void AFortPlayerController::ServerCreateBuildingActor_Implementation(const FCrea
     FBuildingClassData BuildingClassData;
     BuildingClassData.BuildingClass = BuildableClasses[Handle];
     BuildingClassData.UpgradeLevel = CreateBuildingData.BuildingClassData.GetGameUpgradeLevel();
+    // Where a piece was destroyed a moment ago the request waits with the other players' (from 10.40).
+    AFortGameMode* GameMode = Cast<AFortGameMode>(AuthGameModeOf(this));
+    if (GameMode && GameMode->AddContestedBuildingRequest(this, BuildingClassData, CreateBuildingData.BuildLoc, CreateBuildingData.BuildRot, CreateBuildingData.bMirrored))
+    {
+        return;
+    }
     CreateBuildingActor(BuildingClassData, CreateBuildingData.BuildLoc, CreateBuildingData.BuildRot, CreateBuildingData.bMirrored);
 #endif
 }
@@ -727,6 +734,14 @@ void AFortPlayerController::ServerCreateBuildingActor_ImplementationHK(AFortPlay
 void AFortPlayerController::ServerCreateBuildingActor_ImplementationHK(AFortPlayerController* This, const FCreateBuildingActorData& CreateBuildingData)
 {
     This->ServerCreateBuildingActor_Implementation(CreateBuildingData);
+}
+
+ABuildingSMActor* AFortPlayerController::ServerCreateBuildingActorInternalHK(AFortPlayerController* This, const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored,
+    float SyncKey, bool bIgnoreInteractBuildCheck, bool bIgnoreCost, bool bIgnoreBuildingValidity)
+{
+    // The queued request's class data is the one ServerCreateBuildingActor_Implementation made. The contested call passes
+    // true as its last flag; which check that skips on a class the server took from its own list makes no difference here.
+    return This ? This->CreateBuildingActor(BuildingClassData, BuildLoc, BuildRot, bMirrored, bIgnoreInteractBuildCheck, bIgnoreCost, bIgnoreBuildingValidity) : nullptr;
 }
 
 ABuildingSMActor* AFortPlayerController::CreateBuildingActorHK(AFortPlayerController* This, const FBuildingClassData& InBuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored,

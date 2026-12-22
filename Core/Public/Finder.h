@@ -7,9 +7,12 @@
 #include <utility>
 #include <vector>
 
+class ABuildingSMActor;
+class UBuildingStructuralSupportSystem;
 class UClass;
 class UFunction;
 class UObject;
+struct FVector;
 
 namespace Finder
 {
@@ -19,6 +22,14 @@ namespace Finder
         uint8_t* ScoreCall = nullptr;
         uint8_t* GrowCall = nullptr;
         uint8_t* ContextCall = nullptr;
+    };
+
+    struct FContestedBuildingSites
+    {
+        uint8_t* CreateCalls[3] = {};
+        ptrdiff_t RequestsOffset = -1;
+        // (support system, building default, location): the piece the grid's slot there last held, a destroyed one too.
+        ABuildingSMActor* (*GetBuildingInGrid)(UBuildingStructuralSupportSystem* This, const ABuildingSMActor* BuildingDefault, const FVector& Location) = nullptr;
     };
 
     struct FConditionalFoundationQuotaSites
@@ -542,6 +553,10 @@ namespace Finder
     bool ResolveDetourAddTileLive();
     bool ResolveOutpostOwnerLive();
     bool ResolveBadgeScoresLive();
+    // 10.40+: AFortGameMode::ProcessContestedBuildingRequests' three stripped create calls, its request map's offset in the
+    // game mode, and the grid lookup AFortPlayerControllerAthena::CanPlaceBuildableClassInStructuralGrid reads
+    // DestroyedTime (its offset in ABuildingSMActor) of.
+    bool ResolveContestedBuildingLive(ptrdiff_t DestroyedTimeOffset, FContestedBuildingSites& OutSites);
     bool ResolveEarnScoreLive(ptrdiff_t CriticalMatchBonusOffset, FEarnScoreCallSites& OutSites, int32_t TotalScoreStat = 0x1B);
     // 5.21 (EndMatch): AFortGameMode::SendEarnScore's score builder and grant; OutSites gets the gate and score calls.
     bool ResolveMatchEndScoresLive(FEarnScoreCallSites& OutSites, int32_t TotalScoreStat = 0x1B);

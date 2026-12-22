@@ -3,8 +3,12 @@
 #include "GameFramework/GameMode.h"
 #include "GameplayTagContainer.h"
 #include "Items/FortQuickBars.h"
+#include "Math/Rotator.h"
+#include "Math/Vector.h"
+#include "Player/FortPlayerController.h"
 #include "StructArray.h"
 #include "UObject/AssetPtr.h"
+#include "UObject/WeakObjectPtr.h"
 
 class AActor;
 class AController;
@@ -29,6 +33,21 @@ public:
     DefineUProperty(float, SelfResurrectDurabilityPenalty)
     DefineUProperty(float, TeammateResurrectDurabilityPenalty)
 };
+
+// 10.40 on: a build request that waits in AFortGameMode's ContestedBuildingRequests. The struct reflects no members; the
+// layout is ProcessContestedBuildingRequests' reads (13.00 0x22F49C2 to 0x22F4A24, the same from 10.40 to 13.20).
+struct FContestedBuildingRequest
+{
+    DefineUnrealStruct(FContestedBuildingRequest, FortniteGame)
+
+    TWeakObjectPtr<AFortPlayerController> PlayerController;
+    FBuildingClassData BuildingClassData;
+    FVector BuildLoc;
+    FRotator BuildRot;
+    bool bMirrored = false;
+};
+
+static_assert(sizeof(FContestedBuildingRequest) == 0x38);
 
 class AFortGameMode : public AGameMode
 {
@@ -121,6 +140,11 @@ public:
         return *reinterpret_cast<const FQuickBarData*>(Definition);
     }
 
+    // 10.40 on: queues a build where a piece was destroyed less than fort.WallReplacementCooldown ago, for
+    // ProcessContestedBuildingRequests to pick the winner once that time is over. False where it can be built at once.
+    // Core's name: Epic's own queueing went with ServerCreateBuildingActor_Implementation.
+    bool AddContestedBuildingRequest(AFortPlayerController* PlayerController, const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored);
+
     static bool ShouldPlayerEarnScore(AFortPlayerController* PlayerController);
     static int32_t GetPlayerBadgesScore(AFortPlayerController* PlayerController);
     static void SendEarnScoreCommand(AFortPlayerController* SendingPlayer, const TStructArray<FAccountIdAndScore>& PlayersAndScores);
@@ -129,6 +153,7 @@ public:
     static void HookCallSites();
 
 private:
+    static void HookContestedBuildingRequests();
     static TSubclassOf<AGameSession>* GetGameSessionClassHK(const AFortGameMode* This, TSubclassOf<AGameSession>* Result);
     static void ResizeGrowPlayersAndScoresCall(FScriptArray* PlayersAndScores, int32_t OldNum);
     static void* MakeEarnScoreContextCall(void* Result, void* Players);

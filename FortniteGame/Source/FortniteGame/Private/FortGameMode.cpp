@@ -1,5 +1,8 @@
 #include "pch.h"
 #include "FortGameMode.h"
+#include "Building/BuildingSMActor.h"
+#include "Building/BuildingStructuralSupportSystem.h"
+#include "Containers/Map.h"
 #include "Containers/ScriptArray.h"
 #include "CoreGlobals.h"
 #include "Engine/GameInstance.h"
@@ -13,6 +16,7 @@
 #include "STW/GameDataSTW.h"
 #include "FortGameInstance.h"
 #include "GameFramework/PlayerState.h"
+#include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "Hooks.h"
 #include "Log.h"
@@ -30,6 +34,7 @@
 #include "Templates/Casts.h"
 #include "Templates/SharedPointer.h"
 #include "UObject/CoreOnline.h"
+#include "UObject/ObjectKey.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 #include "Templates/UnrealTemplate.h"
@@ -489,8 +494,99 @@ void AFortGameMode::Hook()
     Hooks::Detour(L"AFortGameMode::GetGameSessionClass", reinterpret_cast<void*>(Natives::AFortGameMode_GetGameSessionClass), &GetGameSessionClassHK, nullptr);
 }
 
+// AFortGameMode's ContestedBuildingRequests (21.40's name), a TMap<FObjectKey, TArray<FContestedBuildingRequest>> by the
+// destroyed piece: unreflected, so its offset comes from the function that empties it.
+static Finder::FContestedBuildingSites ContestedBuilding;
+
+void AFortGameMode::HookContestedBuildingRequests()
+{
+#if WITH_SERVER_CODE
+    // Before 10.40 there is no such struct: the first request gets the place. A struct of another size has another layout.
+    UScriptStruct* RequestStruct = FContestedBuildingRequest::StaticStruct();
+    if (!RequestStruct || Natives::AFortPlayerController_CanPlaceBuildableClassInStructuralGridIndex < 0)
+    {
+        return;
+    }
+    if (RequestStruct->GetStructureSize() != sizeof(FContestedBuildingRequest))
+    {
+        UE_LOG(LogFort, Warning, TEXT("Contested walls: FContestedBuildingRequest is 0x%X bytes, not 0x%X, so the first request gets the place"), RequestStruct->GetStructureSize(),
+            static_cast<int32_t>(sizeof(FContestedBuildingRequest)));
+        return;
+    }
+    Finder::FContestedBuildingSites Sites;
+    if (!Finder::ResolveContestedBuildingLive(ABuildingSMActor::DestroyedTimeOffset(), Sites))
+    {
+        return;
+    }
+    for (uint8_t* CreateCall : Sites.CreateCalls)
+    {
+        if (!Hooks::RedirectCall(L"AFortGameMode::ProcessContestedBuildingRequests -> AFortPlayerController::ServerCreateBuildingActorInternal", CreateCall,
+            reinterpret_cast<void*>(&AFortPlayerController::ServerCreateBuildingActorInternalHK)))
+        {
+            return;
+        }
+    }
+    // Only now may requests wait there: without the calls nobody would get the place.
+    ContestedBuilding = Sites;
+#endif
+}
+
+bool AFortGameMode::AddContestedBuildingRequest(AFortPlayerController* PlayerController, const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored)
+{
+#if WITH_SERVER_CODE
+    // Epic's rule is fort.WallReplacementCooldown's help text (0.15 s): "When a building is replaced, queue all replacements
+    // that are done before this cooldown". ProcessContestedBuildingRequests then takes the previous owner's request
+    // (fort.WallReplacementFavorOwner), another team's (fort.WallReplacementFavorNonOwner) or, with both off as shipped, a
+    // random one, and goes on to the next where a request can't be built any more.
+    UWorld* World = GetWorld();
+    UBuildingStructuralSupportSystem* SupportSystem = ContestedBuilding.GetBuildingInGrid ? UBuildingStructuralSupportSystem::GetCurrent(this) : nullptr;
+    UClass* BuildingClass = BuildingClassData.BuildingClass;
+    ABuildingSMActor* BuildingDefault = BuildingClass && BuildingClass->IsChildOf(ABuildingSMActor::StaticClass()) ? Cast<ABuildingSMActor>(BuildingClass->GetDefaultObject()) : nullptr;
+    static IConsoleVariable* const WallReplacementCooldown = IConsoleManager::Get().FindConsoleVariable(L"fort.WallReplacementCooldown");
+    if (!World || !SupportSystem || !BuildingDefault || !WallReplacementCooldown)
+    {
+        return false;
+    }
+    ABuildingSMActor* Destroyed = ContestedBuilding.GetBuildingInGrid(SupportSystem, BuildingDefault, BuildLoc);
+    if (!Destroyed || !Destroyed->bDestroyed || World->GetTimeSeconds() - Destroyed->DestroyedTime > WallReplacementCooldown->GetFloat())
+    {
+        return false;
+    }
+
+    using FContestedBuildingRequestMap = TMap<FObjectKey, TArray<FContestedBuildingRequest>>;
+    FContestedBuildingRequestMap& ContestedBuildingRequests = *reinterpret_cast<FContestedBuildingRequestMap*>(reinterpret_cast<uint8_t*>(this) + ContestedBuilding.RequestsOffset);
+    TArray<FContestedBuildingRequest>& Requests = ContestedBuildingRequests.FindOrAdd(FObjectKey(reinterpret_cast<UObject*>(Destroyed)));
+    FContestedBuildingRequest Request;
+    Request.PlayerController = PlayerController;
+    Request.BuildingClassData = BuildingClassData;
+    Request.BuildLoc = BuildLoc;
+    Request.BuildRot = BuildRot;
+    Request.bMirrored = bMirrored;
+    // Core's: a player has one request, the latest. Turbo building sends one after the other, and each would be another
+    // ticket in the random pick.
+    for (int32_t Index = 0; Index < Requests.Num(); ++Index)
+    {
+        if (Requests[Index].PlayerController.Get() == PlayerController)
+        {
+            Requests[Index] = Request;
+            return true;
+        }
+    }
+    Requests.Add(Request);
+    if (Requests.Num() > 1)
+    {
+        UE_LOG(LogFort, Log, TEXT("%s's place is contested: %d players build there within %.2f s"), *Destroyed->GetName(), Requests.Num(), WallReplacementCooldown->GetFloat());
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
 void AFortGameMode::HookCallSites()
 {
+    HookContestedBuildingRequests();
+
     Finder::FEarnScoreCallSites Sites;
     // The senders read the total score stat with lea edx, [r8+TotalScore]: 27 up to 11.21, 28 from 11.30 (CL-10708866),
     // whose EFortReplicatedStat gained a value before BuildingsBuilt.

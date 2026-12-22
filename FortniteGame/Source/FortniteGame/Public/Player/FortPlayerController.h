@@ -373,6 +373,9 @@ public:
     void ServerCreateBuildingActor_Implementation(const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored);
     // 8.30 on: the same build, from the one FCreateBuildingActorData parameter.
     void ServerCreateBuildingActor_Implementation(const FCreateBuildingActorData& CreateBuildingData);
+    // 21.40's ServerCreateBuildingActorInternal, stripped where AFortGameMode::ProcessContestedBuildingRequests calls it.
+    static ABuildingSMActor* ServerCreateBuildingActorInternalHK(AFortPlayerController* This, const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored,
+        float SyncKey, bool bIgnoreInteractBuildCheck, bool bIgnoreCost, bool bIgnoreBuildingValidity);
     // The piece ServerCreateBuildingActor_Implementation places, returned; 7.40's AFortDecoTool::ServerCreateBuildingAndSpawnDeco_
     // Implementation calls it for a trap's floor (Core's name: the build's call is into the stub, 21.40 has no name for it).
     // The bIgnore flags are a trap's (CreateBuildingActorHK), false for a piece the player builds.

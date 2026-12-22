@@ -14434,6 +14434,81 @@ bool Finder::ResolveBadgeScoresLive()
     return true;
 }
 
+bool Finder::ResolveContestedBuildingLive(ptrdiff_t DestroyedTimeOffset, FContestedBuildingSites& OutSites)
+{
+    // AFortGameMode::ProcessContestedBuildingRequests (21.40 0x149E329C0; 10.40 0x1596980, 12.61 0x1E649D0, 13.00 0x22F4740,
+    // 13.20 0x237B3A0), which AFortGameMode::Tick calls: intact but for its three calls of AFortPlayerController::
+    // ServerCreateBuildingActorInternal, compiled to the shared return-zero function (13.00 0x22F4A28, 0x22F4BD8, 0x22F4CF7).
+    // Each passes true as the last argument (mov byte ptr [rsp+40h], 1) and tests what it gets (test rax, rax).
+    const std::vector<uintptr_t> Refs = Finder::StringRefs(L"%s won the contested wall bc previous owner");
+    const uintptr_t Function = Refs.size() == 1 ? Finder::FunctionStart(Refs[0]) : 0;
+    if (!Function || DestroyedTimeOffset <= 0)
+    {
+        return false;
+    }
+    int32_t NumCalls = 0;
+    for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Function))
+    {
+        if (IsStubFunction(Target) && FindInstruction(Site - 0x70, Site, { 0xC6, 0x44, 0x24, 0x40, 0x01 }) && Byte(Site + 5) == 0x48 && Byte(Site + 6) == 0x85 && Byte(Site + 7) == 0xC0)
+        {
+            if (NumCalls < 3)
+            {
+                OutSites.CreateCalls[NumCalls] = reinterpret_cast<uint8_t*>(Site);
+            }
+            ++NumCalls;
+        }
+    }
+
+    // ContestedBuildingRequests, the first member it takes the address of (lea rbx, [this+608h] on 13.00), at +0x30 on all.
+    int32_t RequestsOffset = -1;
+    for (uintptr_t Address = Function; Address < Function + 0x40 && RequestsOffset < 0; ++Address)
+    {
+        const uint8_t ModRM = Byte(Address + 2);
+        if ((Byte(Address) & 0xF8) == 0x48 && Byte(Address + 1) == 0x8D && (ModRM & 0xC0) == 0x80 && (ModRM & 0x07) != 0x04)
+        {
+            RequestsOffset = *reinterpret_cast<const int32_t*>(Address + 3);
+        }
+    }
+
+    // The Athena controller's grid check refuses a piece where one was destroyed less than the playlist's
+    // DestructedBuildingInGridTimeout ago (13.00 0x1DB5100): the grid lookup (0x207E3C0) is its last call before it
+    // subtracts DestroyedTime (subss xmm0, [rax+DestroyedTime]).
+    const uintptr_t CanPlace = VTableEntry(CdoVTable(L"/Script/FortniteGame.FortPlayerControllerAthena"), Natives::AFortPlayerController_CanPlaceBuildableClassInStructuralGridIndex);
+    const uintptr_t CanPlaceEnd = CanPlace ? Finder::FunctionEnd(CanPlace) : 0;
+    uintptr_t DestroyedTimeRead = 0;
+    for (uintptr_t Address = CanPlace; CanPlace && !DestroyedTimeRead && Address + 8 <= CanPlaceEnd; ++Address)
+    {
+        if (Byte(Address) == 0xF3 && Byte(Address + 1) == 0x0F && Byte(Address + 2) == 0x5C && (Byte(Address + 3) & 0xC7) == 0x80
+            && *reinterpret_cast<const int32_t*>(Address + 4) == static_cast<int32_t>(DestroyedTimeOffset))
+        {
+            DestroyedTimeRead = Address;
+        }
+    }
+    uintptr_t Lookup = 0;
+    if (DestroyedTimeRead)
+    {
+        for (const auto& [Site, Target] : Finder::DecodedDirectCalls(CanPlace))
+        {
+            if (Site < DestroyedTimeRead && DestroyedTimeRead - Site < 0x80)
+            {
+                Lookup = Target;
+            }
+        }
+    }
+    if (NumCalls != 3 || RequestsOffset <= 0 || !Lookup || IsStubFunction(Lookup))
+    {
+        Log::Error(L"Finder: AFortGameMode::ProcessContestedBuildingRequests (0x{:X}) has {} stripped create calls, its requests at 0x{:X}, grid lookup 0x{:X}: a contested wall goes to the first request",
+            Function - Finder::ImageBase(), NumCalls, RequestsOffset, Lookup ? Lookup - Finder::ImageBase() : 0);
+        return false;
+    }
+    OutSites.RequestsOffset = RequestsOffset;
+    OutSites.GetBuildingInGrid = reinterpret_cast<decltype(OutSites.GetBuildingInGrid)>(Lookup);
+    Log::Info(L"Finder: AFortGameMode::ProcessContestedBuildingRequests (0x{:X}) creates the winner's piece with stripped calls at 0x{:X}, 0x{:X} and 0x{:X}; its requests are at 0x{:X}, the grid lookup is 0x{:X}",
+        Function - Finder::ImageBase(), reinterpret_cast<uintptr_t>(OutSites.CreateCalls[0]) - Finder::ImageBase(), reinterpret_cast<uintptr_t>(OutSites.CreateCalls[1]) - Finder::ImageBase(),
+        reinterpret_cast<uintptr_t>(OutSites.CreateCalls[2]) - Finder::ImageBase(), RequestsOffset, Lookup - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveEarnScoreLive(ptrdiff_t CriticalMatchBonusOffset, FEarnScoreCallSites& OutSites, int32_t TotalScoreStat)
 {
     const auto IsStub = [](uintptr_t Target, uint8_t Opcode)

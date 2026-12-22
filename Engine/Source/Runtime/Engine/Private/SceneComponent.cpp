@@ -9,6 +9,18 @@ FVector USceneComponent::GetComponentLocation() const
     return Function && Params.Call(const_cast<USceneComponent*>(this)) ? Params.Take<FVector>(L"ReturnValue") : FVector(0.0f, 0.0f, 0.0f);
 }
 
+bool USceneComponent::SetRelativeTransform(const FTransform& NewTransform)
+{
+    UFunction* const Function = FindStaticFunction_K2_SetRelativeTransform();
+    Reflection::FParams Params(Function, true);
+    if (!Function || !Params.Set(L"NewTransform", NewTransform))
+    {
+        return false;
+    }
+    Params.Set(L"bTeleport", true);
+    return Params.Call(this);
+}
+
 void USceneComponent::SetMobility(EComponentMobility::Type NewMobility)
 {
     Reflection::FParams Params(FindStaticFunction_SetMobility(), true);

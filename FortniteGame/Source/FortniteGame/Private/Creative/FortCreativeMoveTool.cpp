@@ -15,6 +15,7 @@
 #include "Finder.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerState.h"
 #include "GameplayTagContainer.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/UnrealMemory.h"
@@ -22,6 +23,7 @@
 #include "Kismet/KismetSystemLibrary.h"
 #include "Log.h"
 #include "Math/Rotator.h"
+#include "Misc/Char.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
 #include "Player/FortPlayerController.h"
@@ -402,6 +404,32 @@ static FString NameOf(const UObject* Object)
 static FString ClassNameOf(const UObject* Object)
 {
     return Object ? Object->GetClass()->GetName() : FString(L"none");
+}
+
+// What the behaviours' CanInteract (13.00 0x2AB2AF0) asks of the player before it takes an actor, for the refusals' log
+// lines: an island the volume manager has them in (0x1DB53E0) that is saved and that they may edit (0x2343D70).
+static FString DescribeEditRights(const AFortCreativeMoveTool* MoveTool)
+{
+    const APawn* const Pawn = Cast<APawn>(static_cast<UObject*>(MoveTool->GetOwner()));
+    const AController* const Controller = Pawn ? static_cast<AController*>(Pawn->Controller) : nullptr;
+    APlayerState* const PlayerState = Controller ? static_cast<APlayerState*>(Controller->PlayerState) : nullptr;
+    AFortVolumeManager* const VolumeManager = AFortVolumeManager::Get(MoveTool);
+    AFortVolume* const Volume = PlayerState && IsLive(VolumeManager) ? VolumeManager->GetVolumeForPlayerState(PlayerState) : nullptr;
+    if (!Volume)
+    {
+        return PlayerState ? L"the volume manager has the player on no island" : L"the phone has no player";
+    }
+    const FString Island = NameOf(reinterpret_cast<const UObject*>(Volume));
+    if (AFortVolume::HasNeverAllowSaving() && Volume->bNeverAllowSaving)
+    {
+        return L"the player is on " + Island + L", an island nobody can edit (the hub or a featured one)";
+    }
+    const UFortLevelSaveComponent* const LevelSave = UFortLevelSaveComponent::GetForVolume(reinterpret_cast<AActor*>(Volume));
+    if (LevelSave && !LevelSave->DoesPlayerHavePermissionToEdit(PlayerState->UniqueId))
+    {
+        return L"the player may not edit " + Island;
+    }
+    return L"the player may edit " + Island + L", so it is the actor's class or place";
 }
 
 static uintptr_t ImplementationOf(UFunction* Function)
@@ -1031,7 +1059,8 @@ void AFortCreativeMoveTool::ServerDuplicateStartInteracting_Implementation(const
     UObjectInteractionBehavior* MoveMode = DetermineActorMoveMode(Actors);
     if (!MoveMode)
     {
-        UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s can't copy %d actor(s) (the first %s): no interaction behaviour takes them"), *NameOf(this), Actors.Num(), *ClassNameOf(Actors[0]));
+        UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s can't copy %d actor(s) (the first %s): no interaction behaviour takes them, %s"), *NameOf(this), Actors.Num(), *ClassNameOf(Actors[0]),
+            *DescribeEditRights(this));
         return;
     }
     const bool bOnGrid = IsChildOf(MoveMode, UMoveBuildingsOnGrid::StaticClass());
@@ -1161,6 +1190,8 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
     AFortVolume* const Volume = Pawn && IsLive(VolumeManager) ? VolumeManager->GetVolumeForLocation(Origin) : nullptr;
     if (!Volume || Content.Actors.Num() <= 0)
     {
+        UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s can't take %d actor(s) at (%.0f, %.0f, %.0f): %s"), *NameOf(this), Content.Actors.Num(), Origin.X, Origin.Y, Origin.Z,
+            !Pawn ? TEXT("no pawn") : !Volume ? TEXT("the player is in no island's volume") : TEXT("nothing is saved in it"));
         return false;
     }
     FFlashCountedActorInfo& Cut = CutActors;
@@ -1290,8 +1321,8 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
             }
             ++Kept;
         }
-        UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s spawned %d actor(s) from the quickbar, but no interaction behaviour takes them: %d stay where they were spawned"),
-            *NameOf(this), Copies.Num(), Kept);
+        UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s spawned %d actor(s) from the quickbar, but no interaction behaviour takes them: %d stay where they were spawned; %s"),
+            *NameOf(this), Copies.Num(), Kept, *DescribeEditRights(this));
         Placed.Empty();
         bClientNeedsToWaitForReplication() = false;
         return Kept > 0;
@@ -1327,6 +1358,25 @@ static UObject* ObjectMember(UObject* Object, const wchar_t* Name)
     return Member && Member->GetClass()->HasAnyCastFlag(CASTCLASS_UAssetObjectProperty) ? reinterpret_cast<TAssetPtr<UObject>*>(Value)->LoadSynchronous() : nullptr;
 }
 
+// Whether ActorClass is the one the prop was saved from: PPID_<class>, with eight hex digits more where several props share
+// a class, and its CP_ copy for some. 12.61's records: 17030 of 17090 by the name itself.
+static bool IsClassOfPlaysetProp(const UClass* ActorClass, const FString& PropName)
+{
+    FString Name = PropName.Mid(5).ToLower();
+    const int32_t Suffix = Name.Len() - 9;
+    bool bHasHash = Suffix > 0 && Name[Suffix] == L'_';
+    for (int32_t Index = Suffix + 1; bHasHash && Index < Name.Len(); ++Index)
+    {
+        bHasHash = FChar::IsDigit(Name[Index]) || (Name[Index] >= L'a' && Name[Index] <= L'f');
+    }
+    if (bHasHash)
+    {
+        Name = Name.Left(Suffix);
+    }
+    const FString Class = ActorClass->GetName().ToLower();
+    return Class == Name + L"_c" || Class == FString(L"cp_") + Name + L"_c";
+}
+
 // The own record of the menu's playset or prop as content; null without one.
 static TSharedPtr<FCreativeUserContent> ReadPlaysetContent(AFortCreativeMoveTool* MoveTool, UObject* Item)
 {
@@ -1340,8 +1390,34 @@ static TSharedPtr<FCreativeUserContent> ReadPlaysetContent(AFortCreativeMoveTool
     // PPID's PlaysetPropActorSaveRecord) and its Transform in the playset. Epic merges them with
     // ULevelSaveRecordCollection::CreateLevelSaveRecord (21.40 PDB; its signature isn't exported), best guess: each
     // prop record's actors at the item's transform, as read here.
+    if (Playset)
+    {
+        Playset->RebuildLevelSaveRecord();
+    }
     TArray<TPair<const ULevelSaveRecord*, FTransform>> Records;
-    if (const ULevelSaveRecord* const Own = Playset ? Playset->GetLevelSaveRecord() : static_cast<ULevelSaveRecord*>(ObjectMember(Item, L"ActorSaveRecord")))
+    // 13.00 and 13.20 have no prop records either (ActorSaveRecord is null): the prop is taken from the rebuilt record of a
+    // playset it is part of. Of several variants of one class (their hash can't be told apart here) the first is taken, and
+    // the log says so.
+    FString PropName;
+    if (Item && !Playset && UFortPlaysetPropItemDefinition::HasAssociatedPlaysets() && Item->IsA(UFortPlaysetPropItemDefinition::StaticClass()) && !ObjectMember(Item, L"ActorSaveRecord"))
+    {
+        PropName = Item->GetName();
+        const TArray<TAssetPtr<UObject>>& Playsets = static_cast<UFortPlaysetPropItemDefinition*>(Item)->AssociatedPlaysets;
+        for (int32_t Index = 0; Index < Playsets.Num(); ++Index)
+        {
+            UObject* const Owner = Playsets[Index].LoadSynchronous();
+            UFortPlaysetItemDefinition* const OwnerPlayset = Owner && Owner->IsA(UFortPlaysetItemDefinition::StaticClass()) ? static_cast<UFortPlaysetItemDefinition*>(Owner) : nullptr;
+            if (OwnerPlayset)
+            {
+                OwnerPlayset->RebuildLevelSaveRecord();
+                if (const ULevelSaveRecord* const OwnerRecord = OwnerPlayset->GetLevelSaveRecord())
+                {
+                    Records.Add(TPair<const ULevelSaveRecord*, FTransform>{ OwnerRecord, FTransform() });
+                }
+            }
+        }
+    }
+    else if (const ULevelSaveRecord* const Own = Playset ? Playset->GetLevelSaveRecord() : static_cast<ULevelSaveRecord*>(ObjectMember(Item, L"ActorSaveRecord")))
     {
         Records.Add(TPair<const ULevelSaveRecord*, FTransform>{ Own, FTransform() });
     }
@@ -1379,6 +1455,9 @@ static TSharedPtr<FCreativeUserContent> ReadPlaysetContent(AFortCreativeMoveTool
     TSharedPtr<FCreativeUserContent> Content = MakeShared<FCreativeUserContent>();
     int32_t NumLeftOut = 0;
     int32_t NumInstances = 0;
+    const ULevelSaveRecord* PropRecord = nullptr;
+    FString PropClass;
+    TArray<int32_t> PropVariants;
     for (const TPair<const ULevelSaveRecord*, FTransform>& Entry : Records)
     {
         const ULevelSaveRecord* const Record = Entry.Key;
@@ -1387,13 +1466,32 @@ static TSharedPtr<FCreativeUserContent> ReadPlaysetContent(AFortCreativeMoveTool
         {
             ++NumInstances;
             const FActorTemplateRecord* const Template = Templates.Find(TemplateRecordID);
+            const bool bIsProp = PropName.Len() > 0;
+            if (bIsProp)
+            {
+                if ((PropRecord && PropRecord != Record) || !Template || !Template->GetActorClass() || !IsClassOfPlaysetProp(Template->GetActorClass(), PropName))
+                {
+                    return;
+                }
+                PropRecord = Record;
+                PropClass = Template->GetActorClass()->GetName();
+                if (!PropVariants.Contains(TemplateRecordID))
+                {
+                    PropVariants.Add(TemplateRecordID);
+                }
+                if (Content->Actors.Num() > 0)
+                {
+                    return;
+                }
+            }
             // The phone moves building actors only.
             if (!Template || !Template->GetActorClass() || !Template->GetActorClass()->IsChildOf(ABuildingActor::StaticClass()))
             {
                 ++NumLeftOut;
                 return;
             }
-            const FTransform RelativeTransform = RecordTransform * Entry.Value;
+            // A prop's own record has it at the origin, unturned (all of 12.61's).
+            const FTransform RelativeTransform = bIsProp ? FTransform() : RecordTransform * Entry.Value;
             Content->Actors.Add(FCreativeUserContent::FSavedActor{ TSharedPtr<const FActorTemplateRecord>(TSharedPtr<const FActorTemplateRecord>(), Template), RelativeTransform });
             // Half a building cell each way: the actors' own boxes aren't known before they spawn.
             const FVector Location = RelativeTransform.Translation;
@@ -1413,6 +1511,11 @@ static TSharedPtr<FCreativeUserContent> ReadPlaysetContent(AFortCreativeMoveTool
                 AddInstance(Pair.Value.TemplateRecordID, Pair.Value.RelativeTransform);
             }
         }
+    }
+    if (PropVariants.Num() > 1)
+    {
+        UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s could be any of %d variants of %s in %s's record: the first (template %d) is taken"), *PropName, PropVariants.Num(), *PropClass,
+            *NameOf(reinterpret_cast<const UObject*>(PropRecord)->GetOuter()), PropVariants[0]);
     }
     // A playset's level is made on the building grid, from its origin.
     Content->bRequiresGridPlacement = Playset != nullptr;
@@ -1455,6 +1558,11 @@ void AFortCreativeMoveTool::ServerAddItemToMoveTool_Implementation(AFortPlayerCo
         UObject* const PlaysetObject = GrenadeClass && PlaysetToSpawn->IsA(GrenadeClass) ? ObjectMember(PlaysetToSpawn, L"PlaysetToSpawn") : nullptr;
         UFortPlaysetItemDefinition* const Playset = PlaysetObject && PlaysetObject->IsA(UFortPlaysetItemDefinition::StaticClass()) ? static_cast<UFortPlaysetItemDefinition*>(PlaysetObject) : nullptr;
         UObjectInteractionBehavior* const Preview = Member_PlaysetPreviewInteractionBehavior.IsAvailable() ? static_cast<UObjectInteractionBehavior*>(PlaysetPreviewInteractionBehavior) : nullptr;
+        if (Playset)
+        {
+            // Its volume asks for the record as it spawns.
+            Playset->RebuildLevelSaveRecord();
+        }
         if (Playset && Preview && FindStaticFunction_OnPlaysetSelected())
         {
             if (static_cast<UObjectInteractionBehavior*>(ActiveMovementMode))
@@ -1538,6 +1646,10 @@ void AFortCreativeMoveTool::ServerSpawnSelectedActorsWithTransform_Implementatio
         {
             Actors.Add(Actor);
         }
+    }
+    if (Actors.Num() <= 0)
+    {
+        UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s places nothing, no actor is selected"), *NameOf(this));
     }
     StableSort(Actors.GetData(), Actors.Num(), [](AActor& A, AActor& B) { return A.GetTransform().Translation.Z < B.GetTransform().Translation.Z; });
     const TStructArray<FOriginalAndSpawnedPair>& Placed = NewlyPlacedActors;

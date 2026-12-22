@@ -32040,6 +32040,9 @@ bool Finder::ResolveCreativeMoveToolLive(const FCreativeMoveToolAnchors& Anchors
 
     // The level save's actor template (FActorTemplateRecord), taken from an actor and put onto one: their stat names.
     const std::vector<uintptr_t> CreateTemplate = Finder::StringRefs(L"STAT_Level_Save_CreateTemplate");
+    const std::vector<uintptr_t> AddActorToSave = Finder::StringRefs(L"ULevelSaveRecord::AddActorToSave - %s IS NOT A WHITELISTED CLASS");
+    Natives::ULevelSaveRecord_AddActorToSave = AddActorToSave.size() == 1
+        ? reinterpret_cast<decltype(Natives::ULevelSaveRecord_AddActorToSave)>(Finder::FunctionStart(AddActorToSave.front())) : nullptr;
     std::vector<uintptr_t> ApplyTemplate = Finder::StringRefs(L"STAT_Level_Save_ApplyTemplate");
     if (ApplyTemplate.empty())
     {

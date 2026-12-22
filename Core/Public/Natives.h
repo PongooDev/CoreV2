@@ -1995,6 +1995,9 @@ namespace Natives
     // "last-reset" meta): the base's reset (0x108BBA0: the volume's playset's own record, else a new one; bValidRecord)
     // and the file's reset time. The reset's step of the same name calls it.
     inline void (*UFortLevelSaveComponent_ResetLevelRecord)(UObject* This) = nullptr;
+    // ULevelSaveRecord::AddActorToSave(AActor*, const FVector&) (21.40 PDB; 13.00 0x24B9070): the actor's template and
+    // instance into the record, a settings machine into its VolumeInfoActorRecords.
+    inline bool (*ULevelSaveRecord_AddActorToSave)(UObject* This, AActor* Actor, const FVector& Offset) = nullptr;
     // ULevelSaveRecord's end of a read (0x1073950; 7.10 0x10A37A0; Core's name, after the reflected NotifyFinishedSpawning):
     // the records tidied after the read, the read flag cleared and OnFinishedRead broadcast (bSucceeded, else
     // "read_failed"). The other function that logs "read_failed" is ReadFromDisk.

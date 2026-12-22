@@ -213,15 +213,45 @@ public:
     // its record is made from its props' (the UFortPlaysetPropItemDefinitions it lists in AssociatedPlaysetProps).
     DefineBitfieldUProperty(bUsePlaysetProps)
     DefineUProperty(TArray<TAssetPtr<UObject>>, AssociatedPlaysetProps)
+    DefineUProperty(UObject*, PlaysetPropLevelSaveRecordCollection)
+    // An island's level, which its volume streams in.
+    DefineUProperty(FSoftObjectPtr, PlaysetToSpawn)
+    // TMap<TSoftClassPtr<AActor>, int32>: how many actors of each class the playset's record has.
+    DefineUProperty(FScriptMap, ActorClassCount)
     ULevelSaveRecord* GetLevelSaveRecord() const { return Member_LevelSaveRecord.IsAvailable() ? LevelSaveRecord : nullptr; }
 
     // Loads the props in AssociatedPlaysetProps (21.40 PDB name), so their records can be found by path.
     void LoadPlaysetProps() const;
-    // ILevelSaveRecordProvider::ProvideLevelSaveRecord with the props loaded first (see the .cpp).
+    // Core's: LevelSaveRecord made from the playset's source level, for a build whose cook left the playset without any
+    // record (see the .cpp). True once this call made one; it stays on the playset, so the next call does nothing. False
+    // where the playset already has a record, or no level fits (remembered too).
+    bool RebuildLevelSaveRecord();
+    // The playset's ILevelSaveRecordProvider slot 3 (see the .cpp).
     static void HookVTables();
 
 private:
     static ULevelSaveRecord* ProvideLevelSaveRecordHK(void* LevelSaveRecordProvider, UObject* Outer);
+};
+
+// The item a prefab or gallery is given and thrown as (Athena_PlaysetGrenade_Instance_*).
+class UFortPlaysetGrenadeItemDefinition : public UObject
+{
+    DefineUnrealClass(UFortPlaysetGrenadeItemDefinition, FortniteGame)
+
+public:
+    DefineUProperty(TAssetPtr<UObject>, PlaysetToSpawn)
+    // 21.40 PDB name (13.00: read by ServerAddItemToMoveTool's stripped body); loads it.
+    UFortPlaysetItemDefinition* GetPlaysetToSpawn() const;
+};
+
+// A single prop of the Creative menu (PPID_*, 11.x on), saved out of the playsets it is part of.
+class UFortPlaysetPropItemDefinition : public UObject
+{
+    DefineUnrealClass(UFortPlaysetPropItemDefinition, FortniteGame)
+
+public:
+    DefineUProperty(TArray<TAssetPtr<UObject>>, AssociatedPlaysets)
+    static bool HasAssociatedPlaysets() { return Member_AssociatedPlaysets.IsAvailable(); }
 };
 
 // A volume's record of its actors (from 6.20): it keeps the record, saves it on a timer (TimeBetweenSaves) and applies

@@ -20,6 +20,7 @@
 #include "Configuration.h"
 #include "Containers/Map.h"
 #include "Containers/StringConv.h"
+#include "Creative/FortLevelSaveComponent.h"
 #include "Engine/World.h"
 #include "FortAssetManager.h"
 #include "FortGameData.h"
@@ -2125,6 +2126,15 @@ void AFortPlayerController::ServerExecuteInventoryItem_Implementation(FGuid Item
     FFortItemEntry& ItemEntry = WorldItem->ItemEntry;
     if (UFortWorldItemDefinition* ItemDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry.ItemDefinition)))
     {
+        // A prefab is thrown from the hand: a playset the build's cook left without a record gets one before that.
+        UClass* const PlaysetGrenadeClass = UFortPlaysetGrenadeItemDefinition::StaticClass();
+        if (PlaysetGrenadeClass && ItemDefinition->IsA(PlaysetGrenadeClass))
+        {
+            if (UFortPlaysetItemDefinition* const Playset = reinterpret_cast<UFortPlaysetGrenadeItemDefinition*>(ItemDefinition)->GetPlaysetToSpawn())
+            {
+                Playset->RebuildLevelSaveRecord();
+            }
+        }
         ItemDefinition->ServerExecute(WorldItem, this);
     }
 #endif

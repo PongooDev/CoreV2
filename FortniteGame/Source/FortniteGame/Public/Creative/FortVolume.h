@@ -199,6 +199,7 @@ class AFortVolume : public ABuildingActor
 
 public:
     DefineUProperty(UFortPlaysetItemDefinition*, CurrentPlayset)
+    static bool HasCurrentPlayset() { return Member_CurrentPlayset.IsAvailable(); }
     DefineUProperty(uint8_t, VolumeState)
     DefineBitfieldUProperty(bNeverAllowSaving)
     static bool HasNeverAllowSaving() { return Member_bNeverAllowSaving.IsAvailable(); }

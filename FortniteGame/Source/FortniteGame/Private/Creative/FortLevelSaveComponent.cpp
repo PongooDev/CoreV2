@@ -13,7 +13,10 @@
 #include "Creative/FortMinigameSettingsBuilding.h"
 #include "Creative/FortVolume.h"
 #include "Engine/BlueprintGeneratedClass.h"
+#include "Components/SceneComponent.h"
+#include "Engine/AssetManager.h"
 #include "Engine/InheritableComponentHandler.h"
+#include "Engine/Level.h"
 #include "Engine/SCS_Node.h"
 #include "Engine/SimpleConstructionScript.h"
 #include "Engine/World.h"
@@ -1780,6 +1783,14 @@ void UFortLevelSaveComponent::ResetLevelRecord()
 {
     if (Natives::UFortLevelSaveComponent_ResetLevelRecord)
     {
+        // The game's reset (13.00 0x24DAEF0) asks the volume's playset whether it has a record, so a missing one is made
+        // first. The hub's and the featured islands' own load asks before Core has a say and leaves the record empty; its
+        // fallback (LoadRestrictedPlotFromDefault) comes here.
+        AFortVolume* const Volume = AFortVolume::HasCurrentPlayset() ? GetVolume() : nullptr;
+        if (UFortPlaysetItemDefinition* const Playset = Volume ? static_cast<UFortPlaysetItemDefinition*>(Volume->CurrentPlayset) : nullptr)
+        {
+            Playset->RebuildLevelSaveRecord();
+        }
         Natives::UFortLevelSaveComponent_ResetLevelRecord(this);
     }
 }
@@ -2174,6 +2185,340 @@ void UFortPlaysetItemDefinition::LoadPlaysetProps() const
     {
         SoftElementAt(Props, Index).LoadSynchronous();
     }
+}
+
+// 13.00 (CL-13649278) and 13.20 (CL-13777676) have no server assets pak, and the client's cook strips every playset's
+// record: LevelSaveRecord, PlaysetPropLevelSaveRecordCollection and the props' ActorSaveRecord are null, so prefabs and
+// galleries spawned empty. This stands in for Epic's cooked record. It isn't Epic's way (the editor saved the record
+// into the playset): the level the prefab was made from is still in the paks (PID_019_PG_Farmstead_S_Shack_a:
+// PG_Farmstead_S_Shack_a.umap; the hub's: Hub_S11_01_Meshing.umap), so its actors go through the build's own
+// ULevelSaveRecord::AddActorToSave. 12.61's records have the same places as those levels (157 of 201 compared are
+// identical).
+// The game asks the playset for a record as the volume gets its level save component (AFortVolumeManager 13.00 0x20884A0)
+// and as an island's record is reset (0x24DAEF0), both intact, so the record is made earlier, by what Core restores: as
+// the prefab's item is equipped (AFortPlayerController::ServerExecuteInventoryItem), as the phone takes it
+// (AFortCreativeMoveTool::ServerAddItemToMoveTool), and in UFortLevelSaveComponent::ResetLevelRecord.
+
+// A playset's or level's name to compare: "PID_019_PG_X" and "PG_X" are "pg_x".
+static FString PlaysetLevelKey(const FString& Name)
+{
+    FString Key = Name.ToLower();
+    if (Key.Left(4) == L"pid_")
+    {
+        Key = Key.Mid(4);
+        int32_t Digits = 0;
+        while (Digits < Key.Len() && FChar::IsDigit(Key[Digits]))
+        {
+            ++Digits;
+        }
+        if (Digits > 0 && Digits < Key.Len() && Key[Digits] == L'_')
+        {
+            Key = Key.Mid(Digits + 1);
+        }
+    }
+    return Key;
+}
+
+// How many letters differ (Levenshtein): some playsets spell their level differently (LuckyLanding_M_Commerical_a).
+static int32_t NameDistance(const FString& A, const FString& B)
+{
+    TArray<int32_t> Row;
+    for (int32_t Column = 0; Column <= B.Len(); ++Column)
+    {
+        Row.Add(Column);
+    }
+    for (int32_t Line = 1; Line <= A.Len(); ++Line)
+    {
+        int32_t Diagonal = Row[0];
+        Row[0] = Line;
+        for (int32_t Column = 1; Column <= B.Len(); ++Column)
+        {
+            const int32_t Above = Row[Column];
+            Row[Column] = FMath::Min(FMath::Min(Above, Row[Column - 1]) + 1, Diagonal + (A[Line - 1] != B[Column - 1] ? 1 : 0));
+            Diagonal = Above;
+        }
+    }
+    return Row[B.Len()];
+}
+
+// How many of Words' words (split at '_') Name has, each counted once.
+static int32_t NumSharedWords(const FString& Words, const FString& Name)
+{
+    const FString Whole = FString(L"_") + Name + L"_";
+    TArray<FString> Counted;
+    int32_t Begin = 0;
+    for (int32_t Index = 0; Index <= Words.Len(); ++Index)
+    {
+        if (Index < Words.Len() && Words[Index] != L'_')
+        {
+            continue;
+        }
+        const FString Word = FString(L"_") + Words.Mid(Begin, Index - Begin) + L"_";
+        Begin = Index + 1;
+        if (Word.Len() > 2 && !Counted.Contains(Word) && Whole.Contains(Word))
+        {
+            Counted.Add(Word);
+        }
+    }
+    return Counted.Num();
+}
+
+struct FPlaysetLevel
+{
+    FString Key;
+    FString ObjectPath;
+};
+
+// The levels in the folders Epic made playsets in. Fixed folders: nothing left in a playset names its level. Listed once,
+// by the asset registry, which only knows what was scanned in a cooked game.
+static const TArray<FPlaysetLevel>& GetPlaysetLevels()
+{
+    static TArray<FPlaysetLevel> Levels;
+    static bool bListed = false;
+    if (bListed)
+    {
+        return Levels;
+    }
+    bListed = true;
+    UClass* const HelpersClass = FindObject<UClass>(nullptr, L"/Script/AssetRegistry.AssetRegistryHelpers");
+    Reflection::FParams RegistryParams(HelpersClass ? HelpersClass->FindFunctionByName(FName(L"GetAssetRegistry", FNAME_Find)) : nullptr, true);
+    UObject* const Registry = HelpersClass && RegistryParams.Call(HelpersClass->GetDefaultObject()) ? RegistryParams.Take<FScriptInterface>(L"ReturnValue").GetObject() : nullptr;
+    UFunction* const ScanPathsSynchronous = Registry ? FindObject<UFunction>(nullptr, L"/Script/AssetRegistry.AssetRegistry:ScanPathsSynchronous") : nullptr;
+    UFunction* const GetAssetsByPath = Registry ? FindObject<UFunction>(nullptr, L"/Script/AssetRegistry.AssetRegistry:GetAssetsByPath") : nullptr;
+    if (!ScanPathsSynchronous || !GetAssetsByPath)
+    {
+        UE_LOG(LogFortLevelSaveComponent, Warning, TEXT("Creative: no asset registry to find the prefabs' levels with, so prefabs without a record stay empty"));
+        return Levels;
+    }
+    // Devices: CP_Device_Radio alone is beside its Blueprint.
+    const wchar_t* const Folders[] = { L"/Game/Playgrounds/Maps", L"/Game/Creative/Maps", L"/Game/Creative/Devices" };
+    TArray<FString> Paths;
+    for (const wchar_t* const Folder : Folders)
+    {
+        Paths.Add(FString(Folder));
+    }
+    Reflection::FParams ScanParams(ScanPathsSynchronous, true);
+    ScanParams.Set(L"InPaths", Paths);
+    ScanParams.Call(Registry);
+    for (const wchar_t* const Folder : Folders)
+    {
+        Reflection::FParams Params(GetAssetsByPath, true);
+        Params.Set(L"PackagePath", FName(Folder));
+        Params.Set(L"bRecursive", true);
+        Params.Set(L"bIncludeOnlyOnDiskAssets", true);
+        const TArray<FAssetData>* const Assets = Params.Call(Registry) ? static_cast<const TArray<FAssetData>*>(Params.GetAddress(L"OutAssetData")) : nullptr;
+        for (int32_t Index = 0; Assets && Index < Assets->Num(); ++Index)
+        {
+            const FAssetData& Asset = (*Assets)[Index];
+            if (static_cast<FName>(Asset.AssetClass) == FName(L"World"))
+            {
+                Levels.Add(FPlaysetLevel{ PlaysetLevelKey(static_cast<FName>(Asset.AssetName).ToString()), Asset.ObjectPath.ToString() });
+            }
+        }
+    }
+    UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %d level(s) to make prefabs' records from"), Levels.Num());
+    return Levels;
+}
+
+bool UFortPlaysetItemDefinition::RebuildLevelSaveRecord()
+{
+#if WITH_SERVER_CODE
+    // Only a build with the class counts can tell the right level.
+    if (!Natives::ULevelSaveRecord_AddActorToSave || !Member_LevelSaveRecord.IsAvailable() || !Member_bUsePlaysetProps.IsAvailable() || !Member_ActorClassCount.IsAvailable()
+        || !Member_PlaysetPropLevelSaveRecordCollection.IsAvailable() || !Member_PlaysetToSpawn.IsAvailable() || !ULevelSaveRecord::HasActorInstanceRecords()
+        || LevelSaveRecord || (bUsePlaysetProps && PlaysetPropLevelSaveRecordCollection))
+    {
+        return false;
+    }
+    // An island's volume streams PlaysetToSpawn, which is its ground alone (13.00 Hub_S11_01_P: the landscape and the player
+    // starts, none of the playset's 218 actors). What stands on it is the record's, made from a second level beside it
+    // (Hub_S11_01_Meshing: all 218, the 17 rift pads right under the hub's rifts). 13.20's paks lack most of those levels.
+    const FSoftObjectPtr& GroundLevel = PlaysetToSpawn;
+    const FString GroundPath = GroundLevel.ObjectID.AssetPathName != FName() ? GroundLevel.ObjectID.AssetPathName.ToString() : FString();
+    const bool bIsland = !GroundPath.IsEmpty();
+    // Asked for on every throw: a playset no level fits isn't searched for again.
+    static TSet<FName> Unmatched;
+    if (Unmatched.Contains(GetFName()))
+    {
+        return false;
+    }
+    TMap<FName, int32_t> Wanted;
+    int32_t NumWanted = 0;
+    const FScriptMap& Counts = ActorClassCount;
+    const FScriptMapLayout Layout = FScriptMap::GetScriptLayout(sizeof(FSoftObjectPtr), alignof(FSoftObjectPtr), sizeof(int32_t), alignof(int32_t));
+    for (int32_t Index = 0; Index < Counts.GetMaxIndex(); ++Index)
+    {
+        if (Counts.IsValidIndex(Index))
+        {
+            const uint8_t* const Pair = Counts.GetData(Index, Layout);
+            const FString Path = reinterpret_cast<const FSoftObjectPtr*>(Pair)->ObjectID.AssetPathName.ToString();
+            const int32_t Count = *reinterpret_cast<const int32_t*>(Pair + Layout.ValueOffset);
+            Wanted.FindOrAdd(FName(*Path.Mid(Path.Find(L".", ESearchCase::CaseSensitive, ESearchDir::FromEnd) + 1))) += Count;
+            NumWanted += Count;
+        }
+    }
+
+    // The levels with the nearest names, the contents decide: nearly every actor there, and the fewest others. An island's
+    // level is named after the island or its ground in no fixed way (PID_Playset_105x105_Composed_Kevin's:
+    // Kevin_Floating_Island_105x105_Mesh), so there the shared words count first. An island of one actor (the settings
+    // machine: FlatGrid) can't be told from the others, so it gets none.
+    const FString Key = PlaysetLevelKey(GetName());
+    const FString GroundKey = PlaysetLevelKey(GroundPath.Mid(GroundPath.Find(L".", ESearchCase::CaseSensitive, ESearchDir::FromEnd) + 1));
+    const FString IslandWords = Key + L"_" + GroundKey;
+    const TArray<FPlaysetLevel>& Levels = GetPlaysetLevels();
+    const int32_t NumTried = !bIsland ? 6 : NumWanted > 1 ? 4 : 0;
+    TArray<int32_t> Nearest;
+    TArray<int32_t> Distances;
+    for (int32_t Index = 0; NumWanted > 0 && Index < Levels.Num(); ++Index)
+    {
+        if (bIsland && Levels[Index].ObjectPath == GroundPath)
+        {
+            continue;
+        }
+        const int32_t Distance = bIsland ? NameDistance(GroundKey, Levels[Index].Key) - 1000 * NumSharedWords(IslandWords, Levels[Index].Key)
+            : NameDistance(Key, Levels[Index].Key);
+        int32_t At = Nearest.Num();
+        while (At > 0 && Distances[At - 1] > Distance)
+        {
+            --At;
+        }
+        if (At < NumTried)
+        {
+            Nearest.Insert(Index, At);
+            Distances.Insert(Distance, At);
+            if (Nearest.Num() > NumTried)
+            {
+                Nearest.RemoveAt(NumTried);
+                Distances.RemoveAt(NumTried);
+            }
+        }
+    }
+    ULevel* Source = nullptr;
+    FString SourcePath;
+    int32_t BestFound = 0;
+    int32_t BestOthers = 0;
+    for (int32_t Try = 0; Try < Nearest.Num(); ++Try)
+    {
+        const FPlaysetLevel& Candidate = Levels[Nearest[Try]];
+        UWorld* const CandidateWorld = LoadObject<UWorld>(nullptr, *Candidate.ObjectPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
+        ULevel* const Level = CandidateWorld ? static_cast<ULevel*>(CandidateWorld->PersistentLevel) : nullptr;
+        if (!Level)
+        {
+            continue;
+        }
+        TMap<FName, int32_t> Found;
+        int32_t NumFound = 0;
+        int32_t NumOthers = 0;
+        for (AActor* const Actor : Level->GetActors())
+        {
+            if (!Actor)
+            {
+                continue;
+            }
+            const FName ClassName = Actor->GetClass()->GetFName();
+            if (++Found.FindOrAdd(ClassName) <= Wanted.FindRef(ClassName))
+            {
+                ++NumFound;
+            }
+            else
+            {
+                ++NumOthers;
+            }
+        }
+        // A level of the playset's own name may have changed a little since the record was saved.
+        // Another island's level may hold all of a small island's classes and much more (the Military island's, the Tropical's).
+        const bool bFits = !bIsland && Distances[Try] == 0 ? NumFound * 2 >= NumWanted
+            : NumFound * 100 >= NumWanted * 95 && (!bIsland || NumOthers <= NumFound);
+        if (bFits && (!Source || NumFound > BestFound || (NumFound == BestFound && NumOthers < BestOthers)))
+        {
+            Source = Level;
+            SourcePath = Candidate.ObjectPath;
+            BestFound = NumFound;
+            BestOthers = NumOthers;
+        }
+        if ((bIsland || Distances[Try] == 0) && Source == Level)
+        {
+            break;
+        }
+    }
+    UWorld* const World = GWorld;
+    if (!Source || !World || (Source->OwningWorld && Source->OwningWorld != Source->GetOuter()))
+    {
+        if (!Source)
+        {
+            Unmatched.Add(GetFName());
+        }
+        UE_LOG(LogFortLevelSaveComponent, Warning, TEXT("Creative: %s has no record in this build and %s, so it places nothing (%d actors, %d levels known)"), *GetName(),
+            Source ? L"its level is in use" : L"no level fits it", NumWanted, Levels.Num());
+        return false;
+    }
+
+    // AddActorToSave asks CanBeSavedToCreativeVolume, which AActor::ProcessEvent drops without a world whose actors are
+    // initialized: the level gets the live world, as ULevelStreaming gives a level it has loaded, for the call only.
+    UWorld* const PreviousWorld = Source->OwningWorld;
+    Source->OwningWorld = World;
+    ULevelSaveRecord* const Record = NewObject<ULevelSaveRecord>(this, ULevelSaveRecord::StaticClass());
+    int32_t NumSaved = 0;
+    int32_t NumRead = 0;
+    int32_t NumMisplaced = 0;
+    FString Refused;
+    for (AActor* const Actor : Source->GetActors())
+    {
+        USceneComponent* const Root = Actor ? Actor->GetRootComponent() : nullptr;
+        if (!Record || !Root || !Wanted.Contains(Actor->GetClass()->GetFName()))
+        {
+            continue;
+        }
+        ++NumRead;
+        // The record takes the root's ComponentToWorld, which a component that was only loaded hasn't worked out yet.
+        const FVector Location = Root->RelativeLocation;
+        FTransform Relative;
+        Relative.Rotation = static_cast<FRotator>(Root->RelativeRotation).Quaternion();
+        Relative.Translation = Location;
+        Relative.Scale3D = Root->RelativeScale3D;
+        const auto SetPlace = [&]
+        {
+            return Root->SetRelativeTransform(Relative) && (Root->AttachParent || (Actor->GetTransform().Translation - Location).SizeSquared() <= 1.0f);
+        };
+        // The first move of a component that never had its place worked out may start from the origin, the second can't.
+        if (!SetPlace() && !SetPlace())
+        {
+            ++NumMisplaced;
+            continue;
+        }
+        if (Natives::ULevelSaveRecord_AddActorToSave(Record, Actor, FVector(0.0f, 0.0f, 0.0f)))
+        {
+            ++NumSaved;
+        }
+        else if (Refused.IsEmpty())
+        {
+            Refused = L", refused first: " + Actor->GetClass()->GetName();
+        }
+    }
+    Source->OwningWorld = PreviousWorld;
+    if (NumSaved == 0 || NumMisplaced > 0)
+    {
+        Unmatched.Add(GetFName());
+        UE_LOG(LogFortLevelSaveComponent, Warning, TEXT("Creative: %s places nothing: of its %d actors %s has %d, %d without their place, %d saved%s"), *GetName(), NumWanted, *SourcePath, NumRead, NumMisplaced, NumSaved, *Refused);
+        return false;
+    }
+    // The build's own body (ProvideLevelSaveRecord) copies LevelSaveRecord when the playset doesn't use props.
+    LevelSaveRecord = Record;
+    bUsePlaysetProps = false;
+    // Only a soft pointer leads from the prefab's item to the playset: a garbage collection between the equip and the throw
+    // would load it again without the record.
+    AddToRoot();
+    UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %s's record made from %s: %d of its %d actors (%d there%s)"), *GetName(), *SourcePath, NumSaved, NumWanted, NumRead, *Refused);
+    return true;
+#else
+    return false;
+#endif
+}
+
+UFortPlaysetItemDefinition* UFortPlaysetGrenadeItemDefinition::GetPlaysetToSpawn() const
+{
+    UObject* const Playset = Member_PlaysetToSpawn.IsAvailable() ? PlaysetToSpawn.LoadSynchronous() : nullptr;
+    return Playset && Playset->IsA(UFortPlaysetItemDefinition::StaticClass()) ? static_cast<UFortPlaysetItemDefinition*>(Playset) : nullptr;
 }
 
 // The playset's ILevelSaveRecordProvider vtable slot 3 (21.40 order), which the volume's level save component calls as

@@ -16,6 +16,7 @@
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/Mutators/FortAthenaMutator_Crucible.h"
 #include "Athena/Mutators/FortAthenaMutator_GG.h"
+#include "Athena/Mutators/FortAthenaMutator_Gibson.h"
 #include "Containers/Set.h"
 #include "Engine/World.h"
 #include "Finder.h"
@@ -337,6 +338,39 @@ bool AFortAthenaAIBotController::CreateInventory()
 #endif
 }
 
+#if WITH_SERVER_CODE
+// A Marauder in its squad's map. Its tree sends all but the squad's leader after the leader (13.00
+// UFortAthenaNpcEvaluator_FollowSquadLeader 0x1CAF3C0: GetSquadLeader 0x1A897D0, the first living bot of the game state's
+// squad map), and the Marauders' mutator walks the same map (GetSquadMembers 0x1A89A10) when the whole squad is knocked
+// down (0xACD5E0, then 0xACD040). The map's writer is cut from the build; without it each Marauder was its own leader, all
+// walked the same patrol path and blocked each other round one of its points. Next tick: the spawner's affiliation
+// component (0x1C95AB0) sets the squad and whether the bot is a participant. The map goes by id, and an NPC's spawn has no
+// name step to give it one. Henchmen stay out, as before.
+static void AddGibsonBotToSquad(AFortAthenaAIBotController* Bot, UObject* InBotManager)
+{
+    UWorld* const World = AFortAthenaMutator_Gibson::StaticClass() && AFortPlayerStateAthena::HasSquadId() && InBotManager && UFortServerBotManagerAthena::StaticClass()
+        && InBotManager->IsA(UFortServerBotManagerAthena::StaticClass()) ? Bot->GetWorld() : nullptr;
+    if (!World)
+    {
+        return;
+    }
+    const TWeakObjectPtr<AFortAthenaAIBotController> WeakBot(Bot);
+    const TWeakObjectPtr<UObject> WeakBotManager(InBotManager);
+    World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakBot, WeakBotManager]
+    {
+        AFortAthenaAIBotController* const Marauder = WeakBot.Get();
+        UFortServerBotManagerAthena* const BotManager = reinterpret_cast<UFortServerBotManagerAthena*>(WeakBotManager.Get());
+        AFortPlayerStateAthena* const State = Marauder ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Marauder->PlayerState))) : nullptr;
+        AFortGameStateAthena* const GameState = State ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(Marauder->GetWorld()->GetGameState())) : nullptr;
+        if (BotManager && GameState && !Marauder->IsAnAthenaGameParticipant() && AFortAthenaMutator_Gibson::IsGibsonSquadId(State->SquadId))
+        {
+            BotManager->AssignBotUniqueId(Marauder, FString(), FString());
+            GameState->AddPlayerStateToGameMemberInfo(State);
+        }
+    }));
+}
+#endif
+
 void AFortAthenaAIBotController::InitializeInventory(const TArray<UFortItemDefinition*>& ItemList)
 {
 #if WITH_SERVER_CODE
@@ -369,6 +403,7 @@ void AFortAthenaAIBotController::InitializeInventory(const TArray<UFortItemDefin
     // invokers nowhere and the navmesh Core generates around the bots never covered them (only the henchmen): no path from
     // where they stood. Epic's server had the island's navmesh prebuilt; registered as SetStartupInventoryCall does.
     UAthenaNavSystem::RegisterPlayerBotNavigationInvoker(reinterpret_cast<AActor*>(static_cast<APawn*>(Pawn)));
+    AddGibsonBotToSquad(this, Member_CachedBotManager.IsAvailable() ? static_cast<UObject*>(CachedBotManager) : nullptr);
 
     static int32_t Logged = 0;
     if (Logged < 3)
@@ -2361,6 +2396,12 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
                 Athena->SendPlacementUpdateStatEvents();
             }
         }));
+    }
+    // A Marauder leaves its squad's map (AddGibsonBotToSquad) as the players' bots do above; no other AI that is not a
+    // participant is in it.
+    else if (GameState && !IsAnAthenaGameParticipant())
+    {
+        GameState->RemovePlayerStateFromGameMemberInfo(PlayerState);
     }
     UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's death is stored (cause %d, %s%s%s%s)"), *PlayerState->GetPlayerName(), static_cast<int32_t>(DeathInfo.DeathCause),
         *(KillerState && KillerState != PlayerState ? L"eliminated by " + KillerState->GetPlayerName() : (Eliminator ? L"eliminated by " + Eliminator->GetName() : FString(L"nobody's elimination"))),

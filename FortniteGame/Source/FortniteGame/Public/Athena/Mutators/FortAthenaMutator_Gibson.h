@@ -28,6 +28,9 @@ public:
     DefineUStructProperty(FScalableFloat, SquadCompositionLibraryWeight)
     DefineUProperty(float, CachedSquadCompositionTotalWeight)
 
+    // Whether SquadId is one the mutator reserves for its squads: 200 and up, 0xFF for none (13.00 SpawnSquadMember 0xACF100).
+    static bool IsGibsonSquadId(uint8_t SquadId) { return SquadId >= 200 && SquadId != 0xFF; }
+
     // Makes the tables of SquadCompositionLibrary the build doesn't ship (Core's name; no function of Epic's, their server
     // loaded them).
     void MakeSquadCompositionLibrary();

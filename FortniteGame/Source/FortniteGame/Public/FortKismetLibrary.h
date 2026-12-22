@@ -70,6 +70,7 @@ class UFortKismetLibrary : public UObject
     DefineUFunction(K2_SpawnPickupInWorldWithClass)
     DefineUFunction(SpawnItemVariantPickupInWorld)
     DefineUFunction(GetSafeZoneLocation)
+    DefineUFunction(ApplyGlobalEnvironmentDamageToActor)
     DefineUFunction(PickLootDrops)
     DefineUFunction(PickLootDropsWithNamedWeights)
     DefineUFunction(GetActorTeam)
@@ -178,6 +179,10 @@ public:
     // entry for SafeZoneIndex, the centre the storm's circle of that phase closes on. False outside Battle Royale, before
     // the storm has picked them, for an index it hasn't, and on builds without the function.
     static bool GetSafeZoneLocation(UObject* WorldContextObject, int32_t SafeZoneIndex, FVector& OutLocation);
+    // The game's environment damage on DamageTargetActor (13.00 exec 0x2DC7650 -> 0x233D0C0 -> 0x1A13760), from the game state's
+    // GlobalEnvironmentAbilityActor (the game state has no ability system of its own): EnvironmentDamageGE with
+    // "EnvironmentDamage" set by the caller, EnvironmentDamageTemplateGE when null. False where the build has no such function.
+    static bool ApplyGlobalEnvironmentDamageToActor(AActor* DamageTargetActor, float EnvironmentDamage, UClass* EnvironmentDamageGE);
     // 5.0 (UE 4.21) added WorldContextObject as the first parameter; its exec passes it to the native first.
     static bool PickLootDrops(UObject* WorldContextObject, TStructArray<FFortItemEntry>& OutLootToDrop, FName TierGroupName, int32_t WorldLevel, int32_t ForcedLootTier);
     // 7.x: PickLootDrops whose package rows NamedWeightsMap reweighs by their NamedWeightMult (7.10's exec, 0x15E0530,

@@ -21703,6 +21703,57 @@ bool Finder::ResolveVehicleDamageableParts(ptrdiff_t DamageablePartsOffset)
     return true;
 }
 
+int32_t Finder::VehicleGetImpactDamagePerImpulseSlot(ptrdiff_t ImpactDamagePerImpulseOffset)
+{
+    // mov rax, [rcx+FortPhysicsVehicleConfigs]; movss xmm0, [rax+ImpactDamagePerImpulse]; ret (13.00 slot 0x132 0x1D07720).
+    return FirstVTableIndexWhere(CdoVTable(L"/Script/FortniteGame.FortAthenaVehicle"), [ImpactDamagePerImpulseOffset](uintptr_t Entry)
+    {
+        return FindInstruction(Entry, Entry + 16, { 0x48, 0x8B, 0x81, -1, -1, -1, -1, 0xF3, 0x0F, 0x10, 0x80, -1, -1, -1, -1, 0xC3 }) == Entry
+            && *reinterpret_cast<const int32_t*>(Entry + 11) == ImpactDamagePerImpulseOffset;
+    });
+}
+
+int32_t Finder::VehicleApplyImpactDamageSlot(void** ClassVTable)
+{
+    // AFortHoagieVehicle's (13.00 slot 0x16C, 0xD34F90) calls the empty Super first, then, with its health critical, sets
+    // bImpactedWhileCritical: mov rbx, rcx; call Super; mov rdi, [rbx+Configs] ... mov byte ptr [rbx+disp32], 1.
+    const int32_t Index = FirstVTableIndexWhere(ClassVTable, [](uintptr_t Entry)
+    {
+        const uintptr_t Super = FindInstruction(Entry, Entry + 0x18, { 0x48, 0x8B, 0xD9, 0xE8, -1, -1, -1, -1, 0x48, 0x8B, 0xBB });
+        return Super && IsSharedEmptyBody(RelativeTarget(Super + 3, 1, 5)) && FindInstruction(Entry, Entry + 0x60, { 0xC6, 0x83, -1, -1, 0x00, 0x00, 0x01 });
+    });
+    const uintptr_t VehicleEntry = VTableEntry(CdoVTable(L"/Script/FortniteGame.FortAthenaVehicle"), Index);
+    return VehicleEntry && IsSharedEmptyBody(VehicleEntry) ? Index : -1;
+}
+
+int32_t Finder::VehiclePreviousLinearVelocityOffset()
+{
+    // PutToSleep (13.00 slot 0x126, 0x1D10EF0): or byte ptr [rbx+disp32], 40h (asleep), then, at its end, PreviousLinearVelocity =
+    // FVector::ZeroVector: movsd xmm0, [ZeroVector]; movsd [rbx+Offset], xmm0; mov eax, [ZeroVector.Z]; mov [rbx+Offset+8], eax.
+    // 13.30 (0x1DF3820) keeps the asleep flag in bit 01h.
+    int32_t Offset = -1;
+    void** const VTable = CdoVTable(L"/Script/FortniteGame.FortAthenaVehicle");
+    for (const int AsleepBit : { 0x40, 0x01 })
+    {
+        FirstVTableIndexWhere(VTable, [&Offset, AsleepBit](uintptr_t Entry)
+        {
+            const uintptr_t Asleep = FindInstruction(Entry, Entry + 0xA0, { 0x80, 0x8B, -1, -1, 0x00, 0x00, AsleepBit });
+            const uintptr_t Zero = Asleep ? FindInstruction(Asleep, Entry + 0x140, { 0xF2, 0x0F, 0x10, 0x05, -1, -1, -1, -1, 0xF2, 0x0F, 0x11, 0x83, -1, -1, -1, -1, 0x8B, 0x05, -1, -1, -1, -1, 0x89, 0x83 }) : 0;
+            if (!Zero || *reinterpret_cast<const int32_t*>(Zero + 24) != *reinterpret_cast<const int32_t*>(Zero + 12) + 8)
+            {
+                return false;
+            }
+            Offset = *reinterpret_cast<const int32_t*>(Zero + 12);
+            return true;
+        });
+        if (Offset > 0)
+        {
+            break;
+        }
+    }
+    return Offset;
+}
+
 int32_t Finder::BuildingActorGetStructuralGridWorldLocationSlot(int32_t RotateInPlaceByteOffset, uint8_t RotateInPlaceMask, int32_t BaseLocToPivotOffset)
 {
     // ABuildingActor::GetStructuralGridWorldLocation(FVector* Result, const FVector* Location, const FRotator* Rotation)

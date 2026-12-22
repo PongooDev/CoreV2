@@ -16,6 +16,7 @@ public:
     DefineUFunction(SetPhysicsLinearVelocity)
     DefineUFunction(SetPhysicsAngularVelocityInRadians)
     DefineUFunction(GetCollisionEnabled)
+    DefineUFunction(GetPhysicsLinearVelocity)
 
     int32_t GetNumMaterials() const;
     UMaterialInterface* GetMaterial(int32_t ElementIndex) const;
@@ -24,6 +25,7 @@ public:
     void SetPhysicsAngularVelocityInRadians(const FVector& NewAngVel, bool bAddToCurrent = false, FName BoneName = FName());
     // ECollisionEnabled::Type (0 NoCollision). Callers gate on FindStaticFunction_GetCollisionEnabled.
     uint8_t GetCollisionEnabled() const;
+    FVector GetPhysicsLinearVelocity(FName BoneName = FName()) const;
 };
 
 class UPhysicsAsset;

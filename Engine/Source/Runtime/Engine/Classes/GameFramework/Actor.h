@@ -87,6 +87,9 @@ public:
     // What AActor::Destroyed broadcasts as the actor goes (one parameter, DestroyedActor), after the class's own
     // Destroyed (a player state's takes it out of the game state's PlayerArray first).
     DefineDynamicMulticastDelegateUProperty(OnDestroyed)
+    // What AActor::DispatchPhysicsCollisionHit broadcasts for each physics hit of a body that notifies them
+    // (FActorHitSignature: SelfActor, OtherActor, NormalImpulse, Hit).
+    DefineDynamicMulticastDelegateUProperty(OnActorHit)
     DefineUFunction(GetTransform)
     DefineUFunction(GetActorBounds)
     DefineUFunction(K2_SetActorLocation)

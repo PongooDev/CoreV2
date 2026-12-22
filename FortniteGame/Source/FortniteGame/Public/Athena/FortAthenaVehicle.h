@@ -3,9 +3,11 @@
 #include "GameFramework/Pawn.h"
 #include "Math/Quat.h"
 #include "Math/Vector.h"
+#include "Containers/Array.h"
 #include "Containers/Map.h"
 #include "StructArray.h"
 #include "UObject/ScriptDelegates.h"
+#include "UObject/Stack.h"
 
 class AFortPawn;
 class AFortPlayerPawn;
@@ -70,6 +72,41 @@ public:
     static bool HasDamageableParts() { return StaticClass() && Member_DamageableParts.IsAvailable(); }
 };
 
+class UFortPhysicsVehicleConfigs : public UFortVehicleConfigs
+{
+    DefineUnrealClass(UFortPhysicsVehicleConfigs, FortniteGame)
+
+public:
+    DefineUProperty(float, ImpactDamageSafeDegrees)
+    DefineUProperty(float, MinImpactMagnitudeToDealDamageKmH)
+    DefineUProperty(float, MaxImpactDamage)
+    DefineUProperty(float, ImpactDamagePerImpulse)
+    DefineUProperty(float, ImpactReductionPerTransverseVelocity)
+    DefineUProperty(float, MaxImpactDamageReduction)
+    DefineUProperty(float, PlayerImpactDamageMultiplier)
+    // All of them, or none: they came together.
+    static bool HasImpactDamage()
+    {
+        return StaticClass() && Member_ImpactDamageSafeDegrees.IsAvailable() && Member_MinImpactMagnitudeToDealDamageKmH.IsAvailable() && Member_MaxImpactDamage.IsAvailable()
+            && Member_ImpactDamagePerImpulse.IsAvailable() && Member_ImpactReductionPerTransverseVelocity.IsAvailable() && Member_MaxImpactDamageReduction.IsAvailable()
+            && Member_PlayerImpactDamageMultiplier.IsAvailable();
+    }
+    static int32_t ImpactDamagePerImpulseOffset() { return Member_ImpactDamagePerImpulse.GetOffsetChecked(); }
+};
+
+// The impacts of one direction, which deal damage once (13.00's reflected layout; HookImpactDamage checks its size).
+struct FVehicleImpactBucket
+{
+    // cm/s
+    float CurrentImpact = 0.0f;
+    // Core keeps the world time it runs out at: Epic's tick that would count it down is stripped.
+    float CurrentTimeout = 0.0f;
+    FVector BucketNormal;
+    bool bIsFallingImpact = false;
+    bool bHasBeenApplied = false;
+};
+static_assert(sizeof(FVehicleImpactBucket) == 0x18);
+
 // Battle Royale's vehicles (the shopping cart, ShoppingCartVehicleSK_C : AFortAthenaSKPushVehicle, and its kin, 4.x+).
 // The driver's client simulates the vehicle and sends its input and its body's state through ServerUpdateInputParams
 // and ServerUpdatePhysicsParams.
@@ -88,6 +125,11 @@ class AFortAthenaVehicle : public APawn
     DefineUFunction(GetPawnAtSeat)
     DefineUStructArrayProperty(FVehicleDamageablePart, DamageableParts)
     DefineUProperty(FName, BulletCollisionComponentTag)
+    DefineBitfieldUProperty(bIgnoreAllFallingDamage)
+    DefineBitfieldUProperty(bIgnoreNextFallingDamage)
+    DefineBitfieldUProperty(bCanPassengerPawnsTakeDamage)
+    DefineUFunction(GetAllPassengers)
+    DefineUFunction(OnImpactDamageApplied)
 
 public:
     // Broadcast when the vehicle runs out of health (DeadVehicle, InTags, EventInstigator, DamageCauser), and when its
@@ -124,6 +166,9 @@ public:
     // 21.40's name; Epic's takes the damage, its tags and its effect context (see the .cpp).
     void AbsorbDamageIntoDamagablePart(const FHitResult& Hit);
 
+    // 13.00+: what a collision does to the vehicle's health and its riders' (21.40's name and signature), stripped.
+    void ApplyImpactDamage(const FVehicleImpactBucket& Impact);
+
     static void HookVTables();
     // After UFortVehicleSeatWeaponComponent::HookVTables, which finds the seat weapon's slots.
     static void HookVehicleInterfaceVTables();
@@ -144,6 +189,11 @@ private:
     // The component tagged BulletCollisionComponentTag, whose body the parts' shapes are in.
     USkinnedMeshComponent* GetBulletCollisionComponent() const;
     static void HookDamageableParts();
+    static void HookImpactDamage();
+    // OnActorHit's (FActorHitSignature).
+    void OnVehicleHit(AActor* OtherActor, const FVector& NormalImpulse, const FHitResult& Hit);
+    DECLARE_FUNCTION(execOnVehicleHit);
+    static inline UFunction* OnVehicleHitFunction = nullptr;
     static inline void (*SetupToggleableShapeCollisionOG)(AFortAthenaVehicle* This) = nullptr;
     static void SetupToggleableShapeCollisionHK(AFortAthenaVehicle* This);
     static bool FuelLeakCheckHK(AFortAthenaVehicle* This, const FHitResult& Hit);

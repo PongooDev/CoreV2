@@ -884,6 +884,18 @@ bool UFortKismetLibrary::GetSafeZoneLocation(UObject* WorldContextObject, int32_
     return true;
 }
 
+bool UFortKismetLibrary::ApplyGlobalEnvironmentDamageToActor(AActor* DamageTargetActor, float EnvironmentDamage, UClass* EnvironmentDamageGE)
+{
+    UFunction* const Function = FindStaticFunction_ApplyGlobalEnvironmentDamageToActor();
+    if (!Function || !DamageTargetActor)
+    {
+        return false;
+    }
+    Reflection::FParams Params(Function, true);
+    return Params.Set(L"DamageTargetActor", DamageTargetActor) && Params.Set(L"EnvironmentDamage", EnvironmentDamage) && Params.Set(L"EnvironmentDamageGE", EnvironmentDamageGE)
+        && Params.Call(StaticClass()->GetDefaultObject());
+}
+
 bool UFortKismetLibrary::HasCreateTossAmmoPickup()
 {
     static const bool bHas = FindStaticFunction_CreateTossAmmoPickupForWeaponItemDefinitionAtLocation() != nullptr;

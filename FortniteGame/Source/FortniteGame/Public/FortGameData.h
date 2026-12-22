@@ -20,6 +20,7 @@ class UFortAbilitySet;
 class UFortHomebaseManager;
 class UFortItemsForEventMapping;
 class UGameplayAbility;
+class UGameplayEffect;
 class UFortItemDefinition;
 class UFortWorldItemDefinition;
 
@@ -68,6 +69,9 @@ public:
     // 1.7.2 has none (its emotes are AFortPlayerController::ServerEmote's, with no UFortMontageItemDefinitionBase).
     DefineUProperty(TAssetSubclassOf<UGameplayAbility>, EmoteGameplayAbility)
     static bool HasEmoteGameplayAbility() { return Member_EmoteGameplayAbility.IsAvailable(); }
+    // The effect a vehicle's collisions deal their damage with (GET_DirectVehicleDamage, "EnvironmentDamage" set by the caller).
+    DefineUProperty(TAssetSubclassOf<UGameplayEffect>, VehicleImpactDamageTemplateGE)
+    static bool HasVehicleImpactDamageTemplateGE() { return StaticClass() && Member_VehicleImpactDamageTemplateGE.IsAvailable(); }
     // 4.0: the ability a spray plays through (GAB_Spray_Generic; the spray is the spec's source object).
     DefineUProperty(TAssetSubclassOf<UGameplayAbility>, SprayGameplayAbility)
     DefineUProperty(TAssetPtr<UFortWorldItemDefinition>, EditToolItem)

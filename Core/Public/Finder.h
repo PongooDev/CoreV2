@@ -370,6 +370,15 @@ namespace Finder
     // 13.00+: the vehicle's damageable parts (Natives::AFortAthenaVehicle_OnRep_DamageableParts, SetupToggleableShapeCollision's
     // and HandleDamaged's fuel leak check's slots, GetVehicleConfigs), from the reflected offset of DamageableParts.
     bool ResolveVehicleDamageableParts(ptrdiff_t DamageablePartsOffset);
+    // AFortAthenaVehicle::GetImpactDamagePerImpulse's slot, from the reflected offset of the config's ImpactDamagePerImpulse.
+    // -1 when not found.
+    int32_t VehicleGetImpactDamagePerImpulseSlot(ptrdiff_t ImpactDamagePerImpulseOffset);
+    // AFortAthenaVehicle::ApplyImpactDamage's slot, from the vtable of a vehicle class that overrides it (the Choppa). -1
+    // when the class doesn't.
+    int32_t VehicleApplyImpactDamageSlot(void** ClassVTable);
+    // AFortAthenaVehicle::PreviousLinearVelocity's offset (unreflected), from the vehicle's PutToSleep, which zeroes it. -1 when
+    // not found.
+    int32_t VehiclePreviousLinearVelocityOffset();
     // ABuildingActor::GetStructuralGridWorldLocation's slot in the building actor's vtable, from the bRotateInPlaceGame bit
     // (its byte offset and mask) and BaseLocToPivotOffset. -1 when not found.
     int32_t BuildingActorGetStructuralGridWorldLocationSlot(int32_t RotateInPlaceByteOffset, uint8_t RotateInPlaceMask, int32_t BaseLocToPivotOffset);

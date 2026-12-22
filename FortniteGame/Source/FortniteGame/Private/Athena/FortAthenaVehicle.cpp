@@ -1,8 +1,14 @@
 #include "pch.h"
 #include "Athena/FortAthenaVehicle.h"
+#include "AbilitySystemBlueprintLibrary.h"
+#include "AbilitySystemComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Engine/World.h"
 #include "Finder.h"
+#include "FortAssetManager.h"
+#include "FortGameData.h"
+#include "FortKismetLibrary.h"
+#include "GameFramework/GameStateBase.h"
 #include "Hooks.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Log.h"
@@ -17,6 +23,7 @@
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
+#include "UObject/ObjectKey.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 #include "Vehicles/FortVehicleSeatWeaponComponent.h"
@@ -397,8 +404,210 @@ void AFortAthenaVehicle::AbsorbDamageIntoDamagablePart(const FHitResult& Hit)
 #endif
 }
 
+// AFortAthenaVehicle's impact buckets, which no build reflects.
+// Every vehicle's together, so a destroyed vehicle's go with the next hit of any.
+static TArray<TPair<FObjectKey, FVehicleImpactBucket>> ImpactBuckets;
+// How long hits from one side are one impact, and how near their normals are. Not in the configs: best guesses.
+static constexpr float ImpactBucketTimeout = 0.5f;
+static constexpr float ImpactBucketDot = 0.7f;
+static constexpr float CmsPerKmh = 100000.0f / 3600.0f;
+
+// The slots Finder::VehicleGetImpactDamagePerImpulseSlot and VehicleApplyImpactDamageSlot find.
+static int32_t GetImpactDamagePerImpulseIndex = -1;
+static int32_t ApplyImpactDamageIndex = -1;
+// AFortAthenaVehicle::PreviousLinearVelocity (21.40's name, unreflected; 13.00 0xBF8): the body's velocity as the vehicle's tick
+// found it, so before the physics step that hit something.
+static int32_t PreviousLinearVelocityOffset = -1;
+
+// Empty in 12.61, 13.00 (slot 0x16C) and 21.40 (0x148e8a510) alike, so the sum is a best guess from the configs' names and
+// values. ImpactDamagePerImpulse (0.017; the Choppa's 0.1) is per cm/s the vehicle loses in the hit: 100
+// km/h straight into a wall is 47 of MaxImpactDamage's 100. The reduction is per km/h along the surface, so a scrape costs less.
+void AFortAthenaVehicle::ApplyImpactDamage(const FVehicleImpactBucket& Impact)
+{
+#if WITH_SERVER_CODE
+    const UFortPhysicsVehicleConfigs* const Configs = Cast<UFortPhysicsVehicleConfigs>(reinterpret_cast<UObject*>(GetVehicleConfigs()));
+    const UPrimitiveComponent* const Body = Cast<UPrimitiveComponent>(reinterpret_cast<UObject*>(GetRootComponent()));
+    UFortGameData* const GameData = UFortGameData::HasVehicleImpactDamageTemplateGE() ? UFortAssetManager::Get().GetGameData() : nullptr;
+    if (!Configs || !Body || !GameData)
+    {
+        return;
+    }
+    // The Choppa's own is 0 on the ground, and DamagePerImpulseWhileCritical for the first impact of its fall.
+    const float DamagePerImpulse = CallVirtual<float>(this, GetImpactDamagePerImpulseIndex);
+    const FVector Velocity = Body->GetPhysicsLinearVelocity();
+    const FVector Transverse = Velocity - Impact.BucketNormal * (Velocity | Impact.BucketNormal);
+    const float Reduction = FMath::Min(Transverse.Size() / CmsPerKmh * Configs->ImpactReductionPerTransverseVelocity, Configs->MaxImpactDamageReduction);
+    const float Damage = FMath::Min(Impact.CurrentImpact * DamagePerImpulse, Configs->MaxImpactDamage) - Reduction;
+    UE_LOG(LogVehicles, Log, TEXT("%s hit something at %.0f km/h%s: %.1f damage (%.4f per cm/s, %.1f off for the scrape)"), *GetName(), Impact.CurrentImpact / CmsPerKmh,
+        Impact.bIsFallingImpact ? TEXT(", falling") : TEXT(""), FMath::Max(Damage, 0.0f), DamagePerImpulse, Reduction);
+    if (Damage <= 0.0f)
+    {
+        return;
+    }
+
+    // The riders first: the vehicle's death puts them out.
+    UClass* const DamageEffect = GameData->VehicleImpactDamageTemplateGE.LoadSynchronous();
+    const float PlayerDamage = bCanPassengerPawnsTakeDamage ? Damage * Configs->PlayerImpactDamageMultiplier : 0.0f;
+    Reflection::FParams Passengers(FindStaticFunction_GetAllPassengers(), true);
+    if (PlayerDamage > 0.0f && Passengers.Call(this))
+    {
+        if (const TArray<AFortPlayerPawn*>* const Pawns = Passengers.Get<TArray<AFortPlayerPawn*>>(L"ReturnValue"))
+        {
+            for (AFortPlayerPawn* const Pawn : *Pawns)
+            {
+                UFortKismetLibrary::ApplyGlobalEnvironmentDamageToActor(reinterpret_cast<AActor*>(Pawn), PlayerDamage, DamageEffect);
+            }
+        }
+    }
+    if (!UFortKismetLibrary::ApplyGlobalEnvironmentDamageToActor(reinterpret_cast<AActor*>(this), Damage, DamageEffect))
+    {
+        UE_LOG(LogVehicles, Warning, TEXT("%s's impact damage couldn't be applied (effect %s)"), *GetName(), *GetNameSafe(DamageEffect));
+        return;
+    }
+    Reflection::FParams Applied(FindStaticFunction_OnImpactDamageApplied(), true);
+    if (Applied.Set(L"Damage", Damage) && Applied.Set(L"ImpactNormal", Impact.BucketNormal))
+    {
+        Applied.Call(this);
+    }
+#endif
+}
+
+// Epic fills the buckets in AFortAthenaVehicle::DispatchPhysicsCollisionHit (13.00 slot 0x91, 0x1D02670) and applies them
+// from there or the tick. The builds keep that function without the step, and nothing calls ApplyImpactDamage any more, so
+// there is no call to restore: Core hears the same hit from the OnActorHit its Super broadcasts at its end.
+void AFortAthenaVehicle::OnVehicleHit(AActor* OtherActor, const FVector& NormalImpulse, const FHitResult& Hit)
+{
+#if WITH_SERVER_CODE
+    // A pawn that is run over is HandleVehiclePawnImpact's.
+    UObject* const Other = reinterpret_cast<UObject*>(OtherActor);
+    const UPrimitiveComponent* const Body = Cast<UPrimitiveComponent>(reinterpret_cast<UObject*>(GetRootComponent()));
+    const UFortPhysicsVehicleConfigs* const Configs = Cast<UFortPhysicsVehicleConfigs>(reinterpret_cast<UObject*>(GetVehicleConfigs()));
+    const UWorld* const World = GetWorld();
+    if (Role != ROLE_Authority || !Configs || !World || !Body || (Other && Other->IsA(AFortPawn::StaticClass())))
+    {
+        return;
+    }
+    static UScriptStruct* const HitStruct = FindObject<UScriptStruct>(nullptr, L"/Script/Engine.HitResult");
+    static const UProperty* const NormalProperty = HitStruct ? HitStruct->FindPropertyByName(FName(L"ImpactNormal", FNAME_Find)) : nullptr;
+    // An FVector_NetQuantizeNormal, an FVector. It points at the vehicle.
+    if (!NormalProperty || NormalProperty->ElementSize != sizeof(FVector))
+    {
+        return;
+    }
+    // The speed lost along the hit, from the two velocities DispatchPhysicsCollisionHit itself compares along the impulse. The
+    // impulse's size won't do: a boat stopped dead from 90 km/h came with 15 km/h of it.
+    const float ImpulseSize = NormalImpulse.Size();
+    const FVector Normal = ImpulseSize > 1.0f ? NormalImpulse * (1.0f / ImpulseSize) : *reinterpret_cast<const FVector*>(reinterpret_cast<const uint8_t*>(&Hit) + NormalProperty->GetOffset_ForInternal());
+    const auto PreviousVelocity = [](const UObject* Vehicle) { return *reinterpret_cast<const FVector*>(reinterpret_cast<const uint8_t*>(Vehicle) + PreviousLinearVelocityOffset); };
+    const FVector PreviousLinearVelocity = PreviousVelocity(reinterpret_cast<const UObject*>(this));
+    // Speed given in the same frame as a touch (a launch, a boost off a wall) is no impact: it can't be more than what ran into
+    // the surface, or into the other vehicle, and a full bounce, the most DispatchPhysicsCollisionHit leaves a vehicle too.
+    const FVector OtherVelocity = Other && Other->IsA(StaticClass()) ? PreviousVelocity(Other) : FVector(0.0f, 0.0f, 0.0f);
+    const float ImpactSpeed = (OtherVelocity - PreviousLinearVelocity) | Normal;
+    const float Impact = FMath::Min((Body->GetPhysicsLinearVelocity() - PreviousLinearVelocity) | Normal, ImpactSpeed * 2.0f);
+    if (Impact < Configs->MinImpactMagnitudeToDealDamageKmH * CmsPerKmh)
+    {
+        return;
+    }
+
+    // Coming down on the wheels, skids or hull is safe.
+    const FVector Up = GetTransform().Rotation.RotateVector(FVector(0.0f, 0.0f, 1.0f));
+    if ((Normal | Up) >= FMath::Cos(Configs->ImpactDamageSafeDegrees * (3.14159265f / 180.0f)))
+    {
+        return;
+    }
+    const bool bFalling = Normal.Z >= ImpactBucketDot;
+    if (bFalling && (bIgnoreAllFallingDamage || bIgnoreNextFallingDamage))
+    {
+        bIgnoreNextFallingDamage = false;
+        return;
+    }
+
+    const float Now = World->GetTimeSeconds();
+    const FObjectKey Vehicle(reinterpret_cast<const UObject*>(this));
+    for (int32_t Index = ImpactBuckets.Num() - 1; Index >= 0; --Index)
+    {
+        // Out of time, or from a world before this one.
+        const FVehicleImpactBucket& Earlier = ImpactBuckets[Index].Value;
+        if (Earlier.CurrentTimeout <= Now || Earlier.CurrentTimeout > Now + ImpactBucketTimeout)
+        {
+            ImpactBuckets.RemoveAt(Index);
+        }
+        else if (ImpactBuckets[Index].Key == Vehicle && (Earlier.BucketNormal | Normal) >= ImpactBucketDot)
+        {
+            return;
+        }
+    }
+    FVehicleImpactBucket Bucket;
+    Bucket.CurrentImpact = Impact;
+    Bucket.CurrentTimeout = Now + ImpactBucketTimeout;
+    Bucket.BucketNormal = Normal;
+    Bucket.bIsFallingImpact = bFalling;
+    Bucket.bHasBeenApplied = true;
+    ImpactBuckets.Add({ Vehicle, Bucket });
+
+    ApplyImpactDamage(Bucket);
+    // The Choppa's override: the empty Super, then bImpactedWhileCritical.
+    if (ApplyImpactDamageIndex >= 0)
+    {
+        CallVirtual<void>(this, ApplyImpactDamageIndex, &Bucket);
+    }
+#endif
+}
+
+DEFINE_FUNCTION(AFortAthenaVehicle::execOnVehicleHit)
+{
+    // Called by the broadcast only: the parameters are the signature's struct at P_STACK.Locals.
+    static const UProperty* const OtherActorProperty = OnVehicleHitFunction->FindPropertyByName(FName(L"OtherActor", FNAME_Find));
+    static const UProperty* const NormalImpulseProperty = OnVehicleHitFunction->FindPropertyByName(FName(L"NormalImpulse", FNAME_Find));
+    static const UProperty* const HitProperty = OnVehicleHitFunction->FindPropertyByName(FName(L"Hit", FNAME_Find));
+    const uint8_t* const Parameters = P_STACK.Locals;
+    P_FINISH;
+    if (!Parameters || !OtherActorProperty || !NormalImpulseProperty || !HitProperty)
+    {
+        return;
+    }
+    P_NATIVE_BEGIN;
+    static_cast<AFortAthenaVehicle*>(Context)->OnVehicleHit(*reinterpret_cast<AActor* const*>(Parameters + OtherActorProperty->GetOffset_ForInternal()),
+        *reinterpret_cast<const FVector*>(Parameters + NormalImpulseProperty->GetOffset_ForInternal()), *reinterpret_cast<const FHitResult*>(Parameters + HitProperty->GetOffset_ForInternal()));
+    P_NATIVE_END;
+}
+
+void AFortAthenaVehicle::HookImpactDamage()
+{
+#if WITH_SERVER_CODE
+    // Its vehicles are bound from the BeginPlay step HookDamageableParts restores.
+    const UScriptStruct* const BucketStruct = SetupToggleableShapeCollisionOG ? FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.VehicleImpactBucket") : nullptr;
+    if (!BucketStruct || BucketStruct->GetPropertiesSize() != sizeof(FVehicleImpactBucket) || !UFortPhysicsVehicleConfigs::HasImpactDamage() || !UFortGameData::HasVehicleImpactDamageTemplateGE()
+        || !Member_bIgnoreAllFallingDamage.IsAvailable() || !Member_bIgnoreNextFallingDamage.IsAvailable() || !Member_bCanPassengerPawnsTakeDamage.IsAvailable()
+        || !FindStaticFunction_GetAllPassengers() || !FindStaticFunction_OnImpactDamageApplied()
+        || !UPrimitiveComponent::FindStaticFunction_GetPhysicsLinearVelocity())
+    {
+        return;
+    }
+    GetImpactDamagePerImpulseIndex = Finder::VehicleGetImpactDamagePerImpulseSlot(UFortPhysicsVehicleConfigs::ImpactDamagePerImpulseOffset());
+    for (TObjectIterator<UClass> It; It && ApplyImpactDamageIndex < 0; ++It)
+    {
+        UObject* const ClassDefault = *It != StaticClass() && It->IsChildOf(StaticClass()) ? It->GetDefaultObject(false) : nullptr;
+        ApplyImpactDamageIndex = ClassDefault ? Finder::VehicleApplyImpactDamageSlot(*reinterpret_cast<void***>(ClassDefault)) : -1;
+    }
+    PreviousLinearVelocityOffset = Finder::VehiclePreviousLinearVelocityOffset();
+    // OnDestroyed's binding sites are the ones that find the sparse delegates' storage; nothing in the image binds OnActorHit.
+    const UProperty* const HitDelegate = GetImpactDamagePerImpulseIndex >= 0 && PreviousLinearVelocityOffset > 0 && HasOnDestroyed() && HasOnActorHit() ? AActor::StaticClass()->FindPropertyByName(FName(L"OnActorHit", FNAME_Find)) : nullptr;
+    const UFunction* const Signature = HitDelegate && HitDelegate->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
+        ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(HitDelegate)->SignatureFunction) : nullptr;
+    OnVehicleHitFunction = Signature ? StaticClass()->AddNativeFunction(L"OnVehicleHit", &AFortAthenaVehicle::execOnVehicleHit, Signature) : nullptr;
+    UE_LOG(LogFortVehicle, Log, TEXT("Finder: the vehicles' impact damage is %s (GetImpactDamagePerImpulse slot 0x%X, ApplyImpactDamage slot 0x%X, PreviousLinearVelocity 0x%X, OnActorHit %s)"),
+        OnVehicleHitFunction ? TEXT("restored") : TEXT("not restored"), GetImpactDamagePerImpulseIndex, ApplyImpactDamageIndex, PreviousLinearVelocityOffset, Signature ? TEXT("found") : TEXT("not found"));
+#endif
+}
+
 void AFortAthenaVehicle::SetupToggleableShapeCollisionHK(AFortAthenaVehicle* This)
 {
+    if (OnVehicleHitFunction && This->Role == ROLE_Authority)
+    {
+        This->OnActorHit.AddUniqueDynamic(This, OnVehicleHitFunction->GetFName());
+    }
     This->SetupToggleableShapeCollision();
 }
 
@@ -443,6 +652,7 @@ void AFortAthenaVehicle::HookDamageableParts()
 void AFortAthenaVehicle::HookVTables()
 {
     HookDamageableParts();
+    HookImpactDamage();
     RestoreStrippedImplementation(L"AFortAthenaVehicle::ServerUpdatePhysicsParams_Implementation", FindStaticFunction_ServerUpdatePhysicsParams(), reinterpret_cast<void*>(&ServerUpdatePhysicsParams_ImplementationHK));
     RestoreStrippedImplementation(L"AFortPhysicsPawn::ServerMove_Implementation", FindStaticFunction_ServerMove(), reinterpret_cast<void*>(&ServerMove_ImplementationHK));
     RestoreStrippedImplementation(L"AFortAthenaVehicle::ServerUsingRiftPortal_Implementation", FindStaticFunction_ServerUsingRiftPortal(), reinterpret_cast<void*>(&ServerUsingRiftPortal_ImplementationHK));

@@ -24,6 +24,13 @@ void UPrimitiveComponent::SetMaterial(int32_t ElementIndex, UMaterialInterface* 
     Params.Call(this);
 }
 
+FVector UPrimitiveComponent::GetPhysicsLinearVelocity(FName BoneName) const
+{
+    Reflection::FParams Params(StaticFunction_GetPhysicsLinearVelocity());
+    Params.Set(L"BoneName", BoneName);
+    return Params.Call(const_cast<UPrimitiveComponent*>(this)) ? Params.Take<FVector>(L"ReturnValue") : FVector();
+}
+
 void UPrimitiveComponent::SetPhysicsLinearVelocity(const FVector& NewVel, bool bAddToCurrent, FName BoneName)
 {
     Reflection::FParams Params(StaticFunction_SetPhysicsLinearVelocity());

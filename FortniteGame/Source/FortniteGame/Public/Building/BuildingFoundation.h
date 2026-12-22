@@ -68,8 +68,8 @@ public:
     DefineUProperty(FBox, StreamingBoundingBox)
     // The world manager's conditional foundation quota picks which of these stream; the plot's own PostUpdate skips them.
     DefineBitfieldUProperty(bConditionalFoundation)
-    // 12.21+ (replicated, OnRep_ServerStreamedInLevel): the server has the plot's level. OnLevelStreamedIn sets it and
-    // nothing in the build clears it. Absent on older builds: check Member_bServerStreamedInLevel.IsAvailable().
+    // From 9.41 at the latest (replicated, OnRep_ServerStreamedInLevel): the server has the plot's level. OnLevelStreamedIn
+    // sets it and nothing in the build clears it. Absent on older builds: check Member_bServerStreamedInLevel.IsAvailable().
     DefineBitfieldUProperty(bServerStreamedInLevel)
     // From 6.00 (EDynamicFoundationType).
     DefineUProperty(uint8_t, DynamicFoundationType)

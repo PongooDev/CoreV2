@@ -83,8 +83,24 @@ void ABuildingFoundation::OnRep_DynamicFoundationTransform()
 
 void ABuildingFoundation::OnRep_DynamicFoundationRepData()
 {
+    // On an enabled plot with bServerStreamedInLevel set, the OnRep also registers the plot with the client's own streaming by
+    // distance (13.00: 0x1FEA540 -> 0x1FE4B40 tests 0xB88 & 2 -> 0x2160990; the same test on 9.41, 11.31, 12.00, 12.21, 12.50,
+    // 12.61 and 13.20). A server must not: its plots stay whoever is near. The first placement comes before the level is in,
+    // so the flag is still clear; a second one in the same world registered the plot. 13.00's Apollo_WaterSetup_Foundations
+    // places its 47 plots again whenever the calendar is fetched again, and from the match's start Fortilla, the Yacht, Sunny
+    // Shores, Pleasant Park's floating half and the oil rigs left the server (108 levels with floor loot) and never came back.
+    // So the OnRep runs here with the flag clear, and it is put back before anything replicates.
+    const bool bKeepsStreaming = Role == ROLE_Authority && Member_bServerStreamedInLevel.IsAvailable() && bServerStreamedInLevel;
+    if (bKeepsStreaming)
+    {
+        bServerStreamedInLevel = false;
+    }
     Reflection::FParams Params(StaticFunction_OnRep_DynamicFoundationRepData());
     Params.Call(this);
+    if (bKeepsStreaming)
+    {
+        bServerStreamedInLevel = true;
+    }
 }
 
 bool ABuildingFoundation::SelectAndSetupMyBuildingLevel(FFortBuildingRandomList* RandomList)

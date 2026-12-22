@@ -28,7 +28,7 @@ static_assert(sizeof(FCachedRechargeAmmoData) == 0x48);
 
 // The player controller's recharging items (Weapon.RechargeAmmo on the item or on the player): an item that gives its uses
 // back over time and stays in the inventory at 0 meanwhile, as Ocean's Bottomless Chug Jug (CoreV2 #1202). 13.00
-// (CL-13498980) keeps the data's making and removal, the start of a recharge and the client's cooldown display; the server's
+// (CL-13649278) keeps the data's making and removal, the start of a recharge and the client's cooldown display; the server's
 // TickComponent is only its Super and HandleRechargeAmmo is gone, so nothing ever came back.
 class UFortControllerComponent_RechargeWeapons : public UFortControllerComponent
 {

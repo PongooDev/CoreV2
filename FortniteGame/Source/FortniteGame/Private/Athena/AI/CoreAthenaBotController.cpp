@@ -5088,6 +5088,12 @@ void FCoreAthenaBotController::ManageWeapon(float Now)
         if (bHasReserve)
         {
             StartReload(Now);
+            // In front of an enemy a player puts a build up first and reloads behind it (Core's): the build a hit gets, on
+            // that build's own delay. Not for a one-round gun's reload after each shot.
+            if (Target && bHasVisualLineOfSightOnTarget && Entry.ClipSize > 1 && ReloadUntil - Now > 1.0f)
+            {
+                DefensiveBuilding(Now, Target, L"reloads in front of", true);
+            }
         }
         else if (HasUsableWeapon())
         {

@@ -39,6 +39,7 @@
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
 #include "Templates/Tuple.h"
+#include "TimerManager.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerPawn, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerPawn)
@@ -754,8 +755,9 @@ void AFortPlayerPawn::ServerReviveFromDBNO_ImplementationHK(AFortPlayerPawn* Thi
 }
 
 #if WITH_SERVER_CODE
-// The zipline the pawn's zipline ability last took on the server, in OutZipline; false when no ability of the pawn has one.
-static bool FindZiplineOfAbility(AFortPlayerPawn* Pawn, AActor*& OutZipline)
+// The zipline the pawn's zipline ability last took on the server, in OutZipline, and whether that ability sends the ride's
+// quest event itself; false when no ability of the pawn has a Zipline.
+static bool FindZiplineOfAbility(AFortPlayerPawn* Pawn, AActor*& OutZipline, bool& bOutSendsEvent)
 {
     UAbilitySystemComponent* const AbilitySystem = Pawn->AbilitySystemComponent;
     if (!AbilitySystem)
@@ -777,6 +779,7 @@ static bool FindZiplineOfAbility(AFortPlayerPawn* Pawn, AActor*& OutZipline)
                 if (Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UObjectProperty))
                 {
                     OutZipline = *Property->ContainerPtrToValuePtr<AActor*>(Ability);
+                    bOutSendsEvent = Ability->GetClass()->FindFunctionByName(FName(L"CheckForQuestProgress", FNAME_Find)) != nullptr;
                     return true;
                 }
             }
@@ -788,33 +791,68 @@ static bool FindZiplineOfAbility(AFortPlayerPawn* Pawn, AActor*& OutZipline)
 // "Use a Zipline" (ComplexCustom, source tag Gameplay.Action.Player.Ziplining) and 13.00's ride-each-zipline quest (the
 // zipline's own tags as the target's). Epic sends the event from GA_Athena_ZipLine_Smash's CheckForQuestProgress, on the
 // server's run of the client's predicted ability (LocalPredicted: the client's ServerTryActivateAbilityWithEventData). In a
-// live 13.00 match that event never came for a ride, and why isn't known, so the ride's start sends it when the ability
-// hasn't taken this zipline here (it notes its Zipline just before its event).
-static void SendZipliningStatEvent(AFortPlayerPawn* Pawn, AActor* RideZipline)
+// live 13.00 match that event never came for a ride, and why isn't known, so the ride sends it when the ability doesn't.
+static void SendRideStatEvent(AFortPlayerPawn* Pawn, UFortQuestManager* QuestManager, AActor* RideZipline)
 {
-    AActor* AbilityZipline = nullptr;
-    const FName ZipliningTag(L"Gameplay.Action.Player.Ziplining", FNAME_Find);
-    AFortPlayerController* const PlayerController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(Pawn->Controller)));
-    UFortRegisteredPlayerInfo* const PlayerInfo = PlayerController ? static_cast<UFortRegisteredPlayerInfo*>(PlayerController->MyPlayerInfo) : nullptr;
-    UFortQuestManager* const QuestManager = PlayerInfo && Configuration::Get().IsBattleRoyale() ? PlayerInfo->GetAthenaQuestManager() : nullptr;
-    if (!QuestManager || ZipliningTag.IsNone() || !UFortQuestManager::StaticFunction_SendComplexCustomStatEvent() || !FindZiplineOfAbility(Pawn, AbilityZipline))
-    {
-        return;
-    }
-    const bool bAbilitySentIt = AbilityZipline && (!RideZipline || AbilityZipline == RideZipline);
-    UE_LOG(LogFortPlayerPawn, Log, TEXT("Zipline: %s rides %s, %s"), *Pawn->GetName(), RideZipline ? *RideZipline->GetName() : L"an unknown zipline",
-        bAbilitySentIt ? L"the ability ran here and sent the quest event" : L"the ability didn't run here, so the ride sends the quest event");
-    if (bAbilitySentIt)
-    {
-        return;
-    }
+    UE_LOG(LogFortPlayerPawn, Log, TEXT("Zipline: %s rides %s, the ability didn't run here, so the ride sends the quest event"), *Pawn->GetName(),
+        RideZipline ? *RideZipline->GetName() : L"an unknown zipline");
     FGameplayTagContainer AdditionalSourceTags;
-    AdditionalSourceTags.AddTag(FGameplayTag{ ZipliningTag });
+    AdditionalSourceTags.AddTag(FGameplayTag{ FName(L"Gameplay.Action.Player.Ziplining") });
     FGameplayTagContainer TargetTags;
     UFortQuestManager::AppendOwnedGameplayTags(reinterpret_cast<UObject*>(RideZipline), TargetTags);
     bool QuestActive = false;
     bool QuestCompleted = false;
     QuestManager->SendComplexCustomStatEvent(nullptr, AdditionalSourceTags, TargetTags, QuestActive, QuestCompleted, 1);
+}
+
+static void SendZipliningStatEvent(AFortPlayerPawn* Pawn, AActor* RideZipline)
+{
+    AActor* AbilityZipline = nullptr;
+    bool bAbilitySendsEvent = false;
+    const FName ZipliningTag(L"Gameplay.Action.Player.Ziplining", FNAME_Find);
+    AFortPlayerController* const PlayerController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(Pawn->Controller)));
+    UFortRegisteredPlayerInfo* const PlayerInfo = PlayerController ? static_cast<UFortRegisteredPlayerInfo*>(PlayerController->MyPlayerInfo) : nullptr;
+    UFortQuestManager* const QuestManager = PlayerInfo && Configuration::Get().IsBattleRoyale() ? PlayerInfo->GetAthenaQuestManager() : nullptr;
+    if (!QuestManager || ZipliningTag.IsNone() || !UFortQuestManager::StaticFunction_SendComplexCustomStatEvent() || !FindZiplineOfAbility(Pawn, AbilityZipline, bAbilitySendsEvent))
+    {
+        return;
+    }
+    if (!bAbilitySendsEvent)
+    {
+        // An ability without CheckForQuestProgress: only the zipline it noted tells that it ran.
+        if (!AbilityZipline || (RideZipline && AbilityZipline != RideZipline))
+        {
+            SendRideStatEvent(Pawn, QuestManager, RideZipline);
+        }
+        return;
+    }
+    // The ability keeps its Zipline after the ride (13.00 and 13.20 never clear it), so that can't tell a second ride on
+    // the same line from the first: its event does. The client asks for the ability before it sends the ride's state, but
+    // the two calls are different actors', so the ability's may still come after this one.
+    if (QuestManager->TakeZipliningStatEvent())
+    {
+        UE_LOG(LogFortPlayerPawn, Log, TEXT("Zipline: %s rides %s, the ability ran here and sent the quest event"), *Pawn->GetName(), RideZipline ? *RideZipline->GetName() : L"an unknown zipline");
+        return;
+    }
+    UWorld* const World = Pawn->GetWorld();
+    if (!World)
+    {
+        return;
+    }
+    constexpr float AbilityEventWait = 1.0f;
+    const FWeakObjectPtr WeakPawn(reinterpret_cast<UObject*>(Pawn));
+    const FWeakObjectPtr WeakManager(QuestManager);
+    const FWeakObjectPtr WeakZipline(reinterpret_cast<UObject*>(RideZipline));
+    FTimerHandle Handle;
+    World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakPawn, WeakManager, WeakZipline]()
+    {
+        AFortPlayerPawn* const RidingPawn = Cast<AFortPlayerPawn>(WeakPawn.Get());
+        UFortQuestManager* const RiderQuests = Cast<UFortQuestManager>(WeakManager.Get());
+        if (RidingPawn && RiderQuests && !RiderQuests->TakeZipliningStatEvent())
+        {
+            SendRideStatEvent(RidingPawn, RiderQuests, reinterpret_cast<AActor*>(WeakZipline.Get()));
+        }
+    }), AbilityEventWait, false);
 }
 #endif
 

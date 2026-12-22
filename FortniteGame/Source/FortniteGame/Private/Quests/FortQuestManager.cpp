@@ -4414,10 +4414,45 @@ void UFortQuestManager::SendComplexCustomStatEvent(UObject* TargetObject, const 
 #endif
 }
 
+// The managers a Blueprint has sent a zipline ride's event to that no ride has taken yet (TakeZipliningStatEvent).
+static TArray<FWeakObjectPtr> ZipliningStatEvents;
+
+static void NoteZipliningStatEvent(UFortQuestManager* QuestManager, const FGameplayTagContainer& AdditionalSourceTags)
+{
+    const FName ZipliningTag(L"Gameplay.Action.Player.Ziplining", FNAME_Find);
+    if (ZipliningTag.IsNone() || !AdditionalSourceTags.HasTag(FGameplayTag{ ZipliningTag }))
+    {
+        return;
+    }
+    for (int32_t Index = ZipliningStatEvents.Num() - 1; Index >= 0; --Index)
+    {
+        UObject* const Noted = ZipliningStatEvents[Index].Get();
+        if (!Noted || Noted == QuestManager)
+        {
+            ZipliningStatEvents.RemoveAt(Index);
+        }
+    }
+    ZipliningStatEvents.Add(FWeakObjectPtr(QuestManager));
+}
+
+bool UFortQuestManager::TakeZipliningStatEvent()
+{
+    for (int32_t Index = 0; Index < ZipliningStatEvents.Num(); ++Index)
+    {
+        if (ZipliningStatEvents[Index].Get() == this)
+        {
+            ZipliningStatEvents.RemoveAt(Index);
+            return true;
+        }
+    }
+    return false;
+}
+
 // The native (the containers by value, which the callee destroys, as the build's native does):
 // 7.10's and 7.20's five arguments, and 7.30's with the out parameters' addresses.
 static void SendComplexCustomStatEventHK(UFortQuestManager* This, UObject* TargetObject, FGameplayTagContainer AdditionalSourceTags, FGameplayTagContainer TargetTags, int32_t Count)
 {
+    NoteZipliningStatEvent(This, AdditionalSourceTags);
     bool QuestActive = false;
     bool QuestCompleted = false;
     This->SendComplexCustomStatEvent(TargetObject, AdditionalSourceTags, TargetTags, QuestActive, QuestCompleted, Count);
@@ -4426,6 +4461,7 @@ static void SendComplexCustomStatEventHK(UFortQuestManager* This, UObject* Targe
 static void SendComplexCustomStatEventWithResultsHK(UFortQuestManager* This, UObject* TargetObject, FGameplayTagContainer AdditionalSourceTags, FGameplayTagContainer TargetTags, bool* QuestActive,
     bool* QuestCompleted, int32_t Count)
 {
+    NoteZipliningStatEvent(This, AdditionalSourceTags);
     bool Active = false;
     bool Completed = false;
     This->SendComplexCustomStatEvent(TargetObject, AdditionalSourceTags, TargetTags, Active, Completed, Count);

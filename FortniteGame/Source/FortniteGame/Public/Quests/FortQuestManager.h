@@ -286,6 +286,9 @@ public:
     // out parameters QuestActive and QuestCompleted. The build's native keeps only the tags' gathering (Core restores the
     // send, Hook).
     void SendComplexCustomStatEvent(UObject* TargetObject, const FGameplayTagContainer& AdditionalSourceTags, const FGameplayTagContainer& TargetTags, bool& QuestActive, bool& QuestCompleted, int32_t Count);
+    // Core's: whether a Blueprint has sent this manager a Gameplay.Action.Player.Ziplining event no ride has taken yet, and
+    // takes it (a ride counts once, by its ability's event or by AFortPlayerPawn's).
+    bool TakeZipliningStatEvent();
     // 12.60: a Custom stat event for QuestItem's objective ObjectiveBackendName alone, by name rather than by stat row
     // (AthenaQuestFunctionLibrary's Athena_GiveQuestUpdateToPlayers when its ObjectiveStatEvent has no DataTable, and
     // Creative_Prop_Touch_FlamingHoops_Parent).

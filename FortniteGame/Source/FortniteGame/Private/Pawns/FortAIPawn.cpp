@@ -299,11 +299,14 @@ void AFortAIPawn::DropLoot(const FFortAIPawnLootDropData& LootDropData, const FG
         if (!LootDropData.WorldItemInstancedTierGroup.IsNone())
         {
             TArray<AFortPlayerController*> RelevantPlayers;
-            for (TObjectIterator<AFortPlayerController> It; It; ++It)
+            if (AGameStateBase* const GameState = World ? World->GetGameState() : nullptr)
             {
-                if (It->GetWorld() == World && static_cast<APlayerState*>(It->PlayerState))
+                for (APlayerState* PlayerState : static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray))
                 {
-                    RelevantPlayers.Add(*It);
+                    if (AFortPlayerController* const Player = PlayerState ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(PlayerState->GetOwner())) : nullptr)
+                    {
+                        RelevantPlayers.Add(Player);
+                    }
                 }
             }
             UFortKismetLibrary::DropInstancedLoot(this, LootDropData.WorldItemInstancedTierGroup, RelevantPlayers, true);

@@ -7,6 +7,8 @@
 #include "Containers/UnrealString.h"
 #include "Engine/World.h"
 #include "Finder.h"
+#include "GameFramework/GameStateBase.h"
+#include "GameFramework/PlayerState.h"
 #include "Hooks.h"
 #include "Log.h"
 #include "Natives.h"
@@ -17,7 +19,6 @@
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
-#include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
 
 #include <cfloat>
@@ -126,12 +127,20 @@ void UFortQueryGenerator_Enemies::GenerateItems(void* QueryInstance) const
     }
     else
     {
-        UWorld* World = Controller->GetWorld();
-        for (TObjectIterator<AFortPlayerController> It; It; ++It)
+        // Epic asks the goal manager's own enemy list (21.40 0x153402690, GetValidGoalEnemiesForGoalComponentEQI). The goal
+        // manager runs a goal query every frame, and one of an AI that perceives nobody ends here: walking every object
+        // for the player controllers took 28 ms of each frame (13.30).
+        UWorld* const World = Controller->GetWorld();
+        AGameStateBase* const GameState = World ? World->GetGameState() : nullptr;
+        if (GameState)
         {
-            if (It->GetWorld() == World && It->MyFortPawn)
+            for (APlayerState* PlayerState : static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray))
             {
-                Enemies.Add(reinterpret_cast<AActor*>(static_cast<AFortPawn*>(It->MyFortPawn)));
+                AFortPlayerController* const Player = PlayerState ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(PlayerState->GetOwner())) : nullptr;
+                if (Player && Player->MyFortPawn)
+                {
+                    Enemies.Add(reinterpret_cast<AActor*>(static_cast<AFortPawn*>(Player->MyFortPawn)));
+                }
             }
         }
     }

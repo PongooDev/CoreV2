@@ -1573,6 +1573,14 @@ static void CheckMatchResults(AFortGameModeAthena* GameMode, FMatchResults& Resu
             if (AFortPlayerController* Controller = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(AthenaState->GetOwner())))
             {
                 Controller->SendMatchStatsForPlayer();
+                // 11.00+: the medals earned since their team went out (the First Match medal), or all of the winner's.
+                AFortPlayerControllerAthena* const AthenaController = UFortPlayerControllerAthenaXPComponent::IsAvailable()
+                    ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Controller)) : nullptr;
+                if (UFortPlayerControllerAthenaXPComponent* const XPComponent = AthenaController
+                    ? static_cast<UFortPlayerControllerAthenaXPComponent*>(AthenaController->XPComponent) : nullptr)
+                {
+                    XPComponent->SendEndOfMatchMedals();
+                }
             }
         }
     }

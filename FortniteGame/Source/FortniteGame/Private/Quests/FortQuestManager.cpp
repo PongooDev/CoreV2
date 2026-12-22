@@ -4011,32 +4011,75 @@ bool UFortPlayerControllerAthenaXPComponent::HasRestedXPMultiplier() const
 // broadcast +0x250). Their readers are UAthenaPunchCard 0x...932FF020 only at PunchCardLocation EndGame, which places the
 // medals on the daily punch card, and UEndOfMatchQuestUpdateWidget 0x...93305010. Epic's call site isn't in any build (21.40's
 // PDB has only the two RPCs' _Implementation and _Validate): best guess, the server sent both as the player's match report went to MCP (EndBattleRoyaleGame, whose Medals are the
-// medal accolades) with the quest manager's PendingChanges (the parameter is PendingQuestChanges), so Core sends them as
-// its backend answers the player's match results, before ClientSendEndBattleRoyaleMatchForPlayer.
-void UFortPlayerControllerAthenaXPComponent::SendEndOfMatchMedalsAndQuests(UFortQuestManager* QuestManager)
+// medal accolades) with the quest manager's PendingChanges (the parameter is PendingQuestChanges).
+//
+// The medals have to be there before the client makes its end-of-match screen (#1169, 12.41: a card of 4 medals showed 7).
+// UAthenaPunchCard's NativeConstruct at EndGame (12.40 0x4AA9490) leaves out the medals of MedalsEarned the HUD's card placed
+// in the match (0x1C24C00), but one that comes later is queued unchecked (0x4AA8600) and takes the next free slot. Core sent
+// them all with its backend's answer, 0.4 s after the screen. So they go out as the player's team goes out, in the tick
+// before EndGame replicates (OnPawnDied), and later calls send only what was earned since: the First Match medal, which
+// comes with the match's results, and the winner's.
+// Once per definition: a medal earned again is one more Count on its entry (12.40 0x19928B0), and the client's
+// ClientMedalsRecived_Implementation (0x1995A60) reads only AccoladeDef.
+struct FMedalsSentThisMatch
+{
+    FWeakObjectPtr XPComponent;
+    TArray<UFortAccoladeItemDefinition*> Medals;
+};
+
+static TArray<FMedalsSentThisMatch> MedalsSentThisMatch;
+
+static TArray<UFortAccoladeItemDefinition*>& MedalsSentOf(UFortPlayerControllerAthenaXPComponent* XPComponent)
+{
+    const FWeakObjectPtr Weak(XPComponent);
+    for (int32_t Index = MedalsSentThisMatch.Num() - 1; Index >= 0; --Index)
+    {
+        if (!MedalsSentThisMatch[Index].XPComponent.Get())
+        {
+            MedalsSentThisMatch.RemoveAtSwap(Index);
+        }
+        else if (MedalsSentThisMatch[Index].XPComponent == Weak)
+        {
+            return MedalsSentThisMatch[Index].Medals;
+        }
+    }
+    FMedalsSentThisMatch& Sent = MedalsSentThisMatch[MedalsSentThisMatch.AddDefaulted()];
+    Sent.XPComponent = Weak;
+    return Sent.Medals;
+}
+
+void UFortPlayerControllerAthenaXPComponent::SendEndOfMatchMedals()
 {
 #if WITH_SERVER_CODE
     if (FindStaticFunction_ClientMedalsRecived() && FAthenaAccolades::StaticStruct() && EFortAccoladeType::StaticEnum())
     {
         const uint8_t Medal = EFortAccoladeType::GetMedal();
+        TArray<UFortAccoladeItemDefinition*>& Sent = MedalsSentOf(this);
         TStructArray<FAthenaAccolades> Medals;
         const TStructArray<FAthenaAccolades>& Accolades = PlayerAccolades;
         for (int32_t Index = 0; Index < Accolades.Num(); ++Index)
         {
             UFortAccoladeItemDefinition* Definition = Accolades[Index].AccoladeDef;
-            if (Definition && Definition->GetAccoladeType() == Medal)
+            if (Definition && Definition->GetAccoladeType() == Medal && !Sent.Contains(Definition))
             {
+                Sent.Add(Definition);
                 FAthenaAccolades::StaticStruct()->CopyScriptStruct(&Medals.AddDefaulted(), &Accolades[Index]);
             }
         }
         if (Medals.Num() > 0)
         {
             ClientMedalsRecived(Medals);
+            UE_LOG(LogFortQuest, Log, TEXT("XP events: %s is sent %d medal(s) for the end of its match, %d in all (ClientMedalsRecived)"), GetOuter() ? *GetOuter()->GetName() : L"", Medals.Num(), Sent.Num());
         }
-        UE_LOG(LogFortQuest, Log, TEXT("XP events: %s earned %d medal(s) this match (ClientMedalsRecived)"), GetOuter() ? *GetOuter()->GetName() : L"", Medals.Num());
         Medals.Empty();
     }
+#endif
+}
 
+void UFortPlayerControllerAthenaXPComponent::SendEndOfMatchMedalsAndQuests(UFortQuestManager* QuestManager)
+{
+#if WITH_SERVER_CODE
+    SendEndOfMatchMedals();
     SendEndOfMatchQuests(QuestManager);
 #endif
 }

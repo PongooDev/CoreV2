@@ -101,7 +101,7 @@ class UFortPlayerControllerAthenaXPComponent : public UObject
     DefineUFunction(QuestObjectiveUpdated)
     // Intact (12.00 0x...418A90): the player state's SeasonLevelUIDisplay from the controller's AthenaProfile level stat.
     DefineUFunction(OnProfileUpdated)
-    // 11.00+ NetClient RPCs with no sender in any build on hand (see SendEndOfMatchMedalsAndQuests).
+    // 11.00+ NetClient RPCs with no sender in any build on hand (see SendEndOfMatchMedals).
     DefineUFunction(ClientMedalsRecived)
     DefineUFunction(ClientQuestsUpdated)
 
@@ -128,7 +128,9 @@ public:
     // Server: whether the events could take any: the bound profile's season has a RestedXpMultiplier above 1.
     bool HasRestedXPMultiplier() const;
 
-    // Server, as the player's match ends: the match's medals and quest progress for the end-of-match screen.
+    // Server: the medals the client hasn't been sent yet, for the end-of-match screen's punch card.
+    void SendEndOfMatchMedals();
+    // Server, as the player's match results are answered: what is left of the match's medals and quest progress.
     void SendEndOfMatchMedalsAndQuests(UFortQuestManager* QuestManager);
     // Server, as the player's match ends (out of it, gone, or its report answered): ClientQuestsUpdated, once a match,
     // then the progress held in the match is saved (FortQuestManager.cpp, #1128).

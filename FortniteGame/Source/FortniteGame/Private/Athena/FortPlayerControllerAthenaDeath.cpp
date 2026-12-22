@@ -1152,6 +1152,23 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
     }
     GameMode->SendOutliveStatEvents(DeadPawn);
     GameMode->SendPlacementUpdateStatEvents();
+    // The team's match is over and nobody can bring them back: each member's medals, before EndGame reaches their client
+    // and it makes its end-of-match screen (UFortPlayerControllerAthenaXPComponent::SendEndOfMatchMedals).
+    if (bTeamOut && UFortPlayerControllerAthenaXPComponent::IsAvailable())
+    {
+        const TArray<APlayerState*>& PlayerArray = GameState->PlayerArray;
+        for (APlayerState* const Member : PlayerArray)
+        {
+            AFortPlayerStateAthena* const MemberState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(Member));
+            AFortPlayerControllerAthena* const MemberController = MemberState && MemberState->TeamIndex == AthenaState->TeamIndex
+                ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(MemberState->GetOwner())) : nullptr;
+            if (UFortPlayerControllerAthenaXPComponent* const MemberXPComponent = MemberController
+                ? static_cast<UFortPlayerControllerAthenaXPComponent*>(MemberController->XPComponent) : nullptr)
+            {
+                MemberXPComponent->SendEndOfMatchMedals();
+            }
+        }
+    }
     // The player's own end-of-match stats, their team still in or not: the screen shows them under "Team Still Alive"
     // until the team's place and the rewards come with the match's results (#403). The tick after, as the game mode's
     // results are looked at, once the death's handling is over.

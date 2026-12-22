@@ -738,6 +738,9 @@ namespace Finder
     // From 13.00: the stripped server bot manager getter a spawner data component's own slots call and test right away
     // (UFortAthenaAISpawnerDataComponent_AIBotAffiliation::OnSpawned). Null unless exactly one such call is found.
     uint8_t* SpawnerComponentServerBotManagerCall(const wchar_t* ComponentName, void** ComponentVTable, void** ParentVTable, int32_t Slots);
+    // From 13.20: the stripped server bot manager getter UAthenaAISpawner::ProcessPendingSpawnRequests calls and tests once
+    // a requested pawn has spawned. Null on builds without the class, and unless exactly one such call is found.
+    uint8_t* AISpawnerServerBotManagerCall();
     // From 13.00: the stripped server bot manager getter UFortQueryGenerator_LootGoalsAthena::GenerateItems calls on its
     // query owner (FEnvQueryInstance at QueryOwnerOffset) right after reading it.
     uint8_t* LootGoalsServerBotManagerCall(uintptr_t GenerateItems, int32_t QueryOwnerOffset);

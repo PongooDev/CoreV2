@@ -2000,6 +2000,12 @@ void AFortAthenaAIBotController::HookCallSites()
     {
         UFortServerBotManagerAthena::HookAffiliationCall(L"UFortAthenaAISpawnerDataComponent_AIBotAffiliation::OnSpawned GetServerBotManager", Call);
     }
+    // 13.20's Marauders (AFortAthenaMutator_Gibson::RequestSpawnSquadMember 0xAD3930) spawn through UAthenaAISpawner, not
+    // SpawnAI, which registered them on 13.00. With the manager the spawner registers each pawn as SpawnAI does (0x1EC2CB0).
+    if (uint8_t* const Call = Finder::AISpawnerServerBotManagerCall())
+    {
+        UFortServerBotManagerAthena::HookEvaluatorCall(L"UAthenaAISpawner::ProcessPendingSpawnRequests GetServerBotManager", Call);
+    }
     if (!Member_CachedBotManager.IsAvailable() || !Member_BotPlayerName.IsAvailable())
     {
         return;

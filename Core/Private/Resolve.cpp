@@ -26976,12 +26976,52 @@ uint8_t* Finder::EvaluatorServerBotManagerCall(const wchar_t* EvaluatorName, voi
     return reinterpret_cast<uint8_t*>(Found);
 }
 
+static void AddTestedNullGetterCalls(uintptr_t Function, std::vector<uintptr_t>& OutCalls)
+{
+    for (const auto& [Call, Target] : Finder::DecodedDirectCalls(Function))
+    {
+        if (!IsInText(Target) || Byte(Target) != 0x33 || Byte(Target + 1) != 0xC0 || Byte(Target + 2) != 0xC3)
+        {
+            continue;
+        }
+        // test rax, rax within the next instructions.
+        for (uintptr_t At = Call + 5; At + 3 <= Call + 5 + 0x8; ++At)
+        {
+            if (Byte(At) == 0x48 && Byte(At + 1) == 0x85 && Byte(At + 2) == 0xC0)
+            {
+                OutCalls.push_back(Call);
+                break;
+            }
+        }
+    }
+}
+
+uint8_t* Finder::AISpawnerServerBotManagerCall()
+{
+    // 13.20 CL-13777676 UAthenaAISpawner::ProcessPendingSpawnRequests 0x1D37980: call [vtable GetWorld]; mov rcx, rax;
+    // call 0x9069F0 (`xor eax, eax; ret`) at 0x1D381E9; mov rbx, rax; test rax, rax; jz. 13.00 has no UAthenaAISpawner.
+    const uintptr_t Function = FunctionOf(L"Can't process spawn request as the AthenaAISpawner's UWorld is invalid!");
+    if (!Function)
+    {
+        return nullptr;
+    }
+    std::vector<uintptr_t> Calls;
+    AddTestedNullGetterCalls(Function, Calls);
+    if (Calls.size() != 1)
+    {
+        Log::Info(L"Finder: UAthenaAISpawner::ProcessPendingSpawnRequests (0x{:X})'s server bot manager call not found ({} candidates)", Function - Finder::ImageBase(), Calls.size());
+        return nullptr;
+    }
+    Log::Info(L"Finder: UAthenaAISpawner::ProcessPendingSpawnRequests (0x{:X}) asks the stripped server bot manager getter at 0x{:X}", Function - Finder::ImageBase(),
+        Calls[0] - Finder::ImageBase());
+    return reinterpret_cast<uint8_t*>(Calls[0]);
+}
+
 uint8_t* Finder::SpawnerComponentServerBotManagerCall(const wchar_t* ComponentName, void** ComponentVTable, void** ParentVTable, int32_t Slots)
 {
     // AIBotAffiliation::OnSpawned, CL-13649278 0x1C95AB0 (slot 0x4C): mov rcx, r15 (the pawn's world); call 0x902850
     // (`xor eax, eax; ret`); mov r12, rax; test rax, rax; jz (the "no UFortServerBotManagerAthena found!" log).
-    uintptr_t Found = 0;
-    int32_t Matches = 0;
+    std::vector<uintptr_t> Calls;
     for (int32_t Slot = 0; ComponentVTable && Slot < Slots; ++Slot)
     {
         const uintptr_t Function = reinterpret_cast<uintptr_t>(ComponentVTable[Slot]);
@@ -26989,33 +27029,16 @@ uint8_t* Finder::SpawnerComponentServerBotManagerCall(const wchar_t* ComponentNa
         {
             continue;
         }
-        for (const auto& [Call, Target] : Finder::DecodedDirectCalls(Function))
-        {
-            if (!IsInText(Target) || Byte(Target) != 0x33 || Byte(Target + 1) != 0xC0 || Byte(Target + 2) != 0xC3)
-            {
-                continue;
-            }
-            // test rax, rax within the next instructions.
-            bool bTests = false;
-            for (uintptr_t At = Call + 5; At + 3 <= Call + 5 + 0x8 && !bTests; ++At)
-            {
-                bTests = Byte(At) == 0x48 && Byte(At + 1) == 0x85 && Byte(At + 2) == 0xC0;
-            }
-            if (bTests)
-            {
-                ++Matches;
-                Found = Call;
-            }
-        }
+        AddTestedNullGetterCalls(Function, Calls);
     }
-    if (Matches != 1)
+    if (Calls.size() != 1)
     {
-        Log::Info(L"Finder: {}'s server bot manager call not found ({} candidates)", ComponentName, Matches);
+        Log::Info(L"Finder: {}'s server bot manager call not found ({} candidates)", ComponentName, Calls.size());
         return nullptr;
     }
-    Log::Info(L"Finder: {} (0x{:X}) asks the stripped server bot manager getter at 0x{:X}", ComponentName, Finder::FunctionStart(Found) - Finder::ImageBase(),
-        Found - Finder::ImageBase());
-    return reinterpret_cast<uint8_t*>(Found);
+    Log::Info(L"Finder: {} (0x{:X}) asks the stripped server bot manager getter at 0x{:X}", ComponentName, Finder::FunctionStart(Calls[0]) - Finder::ImageBase(),
+        Calls[0] - Finder::ImageBase());
+    return reinterpret_cast<uint8_t*>(Calls[0]);
 }
 
 uint8_t* Finder::LootGoalsServerBotManagerCall(uintptr_t GenerateItems, int32_t QueryOwnerOffset)

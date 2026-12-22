@@ -262,11 +262,12 @@ void AFortMission::GrantBadge(UFortBadgeItemDefinition* Badge, EFortRewardType R
     CallVirtual<void>(this, Natives::AFortMission_GrantBadgeIndex, Badge, static_cast<uint8_t>(RewardType));
     UWorld* World = GetWorld();
     int32_t NumPlayers = 0;
-    for (TObjectIterator<AFortPlayerController> It; It; ++It)
+    for (FConstPlayerControllerIterator Iterator = World->GetPlayerControllerIterator(); Iterator; ++Iterator)
     {
-        if (It->GetWorld() == World)
+        AFortPlayerController* const PlayerController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(Iterator->Get()));
+        if (PlayerController)
         {
-            MissionManager->SyncMissionRewardItems(*It);
+            MissionManager->SyncMissionRewardItems(PlayerController);
             ++NumPlayers;
         }
     }

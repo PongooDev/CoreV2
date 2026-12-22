@@ -9,6 +9,7 @@
 #include "Templates/Casts.h"
 #include "UObject/Object.h"
 #include "UObject/UnrealNames.h"
+#include "UObject/WeakObjectPtr.h"
 
 class AActor;
 class AGameModeBase;
@@ -84,6 +85,27 @@ inline UWorldProxy GWorld;
 // DECLARE_MULTICAST_DELEGATE_OneParam(FOnActorSpawned, AActor*): UWorld::SpawnActor's last act, with the new actor.
 using FOnActorSpawned = TMulticastDelegate<AActor*>;
 
+// Epic's walks UWorld::PlayerControllerList, an unreflected member whose offset moves per build: this holds the list's
+// entries as they were when UWorld::GetPlayerControllerIterator was called.
+class FConstPlayerControllerIterator
+{
+public:
+    explicit FConstPlayerControllerIterator(TArray<TWeakObjectPtr<APlayerController>>&& InPlayerControllers) : PlayerControllers(MoveTemp(InPlayerControllers)) {}
+
+    explicit operator bool() const { return Index < PlayerControllers.Num(); }
+    FConstPlayerControllerIterator& operator++()
+    {
+        ++Index;
+        return *this;
+    }
+    const TWeakObjectPtr<APlayerController>& operator*() const { return PlayerControllers[Index]; }
+    const TWeakObjectPtr<APlayerController>* operator->() const { return &PlayerControllers[Index]; }
+
+private:
+    TArray<TWeakObjectPtr<APlayerController>> PlayerControllers;
+    int32_t Index = 0;
+};
+
 class UWorld final : public UObject, public FNetworkNotify
 {
     DefineUnrealClass(UWorld, Engine)
@@ -138,6 +160,8 @@ public:
     static ptrdiff_t OwningGameInstanceOffset() { return Member_OwningGameInstance.GetOffsetChecked(); }
     AWorldSettings* GetWorldSettings(bool bCheckStreamingPersistent = false, bool bChecked = true) const;
     APlayerController* GetFirstPlayerController() const;
+    // The world's player controllers (never a bot's AAIController), as they joined.
+    FConstPlayerControllerIterator GetPlayerControllerIterator() const;
     void AddNetworkActor(AActor* Actor);
     ULevelStreaming* GetLevelStreamingForPackageName(FName InPackageName);
 

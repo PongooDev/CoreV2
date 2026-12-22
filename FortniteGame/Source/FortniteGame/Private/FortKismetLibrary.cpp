@@ -36,7 +36,6 @@
 #include "Player/FortCheatManager.h"
 #include "Player/FortPlayerController.h"
 #include "Templates/Casts.h"
-#include "UObject/UObjectIterator.h"
 
 #include <cmath>
 #include <cstring>
@@ -255,11 +254,12 @@ void UFortKismetLibrary::K2_GiveItemToAllPlayers(UObject* WorldContextObject, UF
         return;
     }
 
-    for (TObjectIterator<AFortPlayerController> It; It; ++It)
+    for (FConstPlayerControllerIterator Iterator = World->GetPlayerControllerIterator(); Iterator; ++Iterator)
     {
-        if (It->GetWorld() == World)
+        AFortPlayerController* const PlayerController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(Iterator->Get()));
+        if (PlayerController)
         {
-            K2_GiveItemToPlayer(*It, ItemDefinition, NumberToGive, bNotifyPlayer);
+            K2_GiveItemToPlayer(PlayerController, ItemDefinition, NumberToGive, bNotifyPlayer);
         }
     }
 #endif
@@ -518,11 +518,12 @@ void UFortKismetLibrary::K2_RemoveItemFromAllPlayers(UObject* WorldContextObject
         return;
     }
 
-    for (TObjectIterator<AFortPlayerController> It; It; ++It)
+    for (FConstPlayerControllerIterator Iterator = World->GetPlayerControllerIterator(); Iterator; ++Iterator)
     {
-        if (It->GetWorld() == World)
+        AFortPlayerController* const PlayerController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(Iterator->Get()));
+        if (PlayerController)
         {
-            K2_RemoveItemFromPlayer(*It, ItemDefinition, AmountToRemove);
+            K2_RemoveItemFromPlayer(PlayerController, ItemDefinition, AmountToRemove);
         }
     }
 #endif

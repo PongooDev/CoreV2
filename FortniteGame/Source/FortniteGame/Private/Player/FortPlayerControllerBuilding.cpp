@@ -687,11 +687,12 @@ void AFortPlayerController::ServerRepairBuildingActor_Implementation(ABuildingSM
     const TAssetPtr<UObject>& RepairSound = StartRepairSound;
     if (UObject* Sound = RepairSound.LoadSynchronous())
     {
-        for (TObjectIterator<AFortPlayerController> It; It; ++It)
+        for (FConstPlayerControllerIterator Iterator = World->GetPlayerControllerIterator(); Iterator; ++Iterator)
         {
-            if (It->GetWorld() == World && !It->HasAnyFlags(RF_ClassDefaultObject | RF_ArchetypeObject))
+            AFortPlayerController* const PlayerController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(Iterator->Get()));
+            if (PlayerController)
             {
-                It->FortClientPlaySoundAtLocation(Sound, Location, 1.0f, 1.0f);
+                PlayerController->FortClientPlaySoundAtLocation(Sound, Location, 1.0f, 1.0f);
             }
         }
     }

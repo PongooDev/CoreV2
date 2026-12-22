@@ -8,6 +8,7 @@
 #include "Engine/Player.h"
 #include "Engine/ReplicationDriver.h"
 #include "Finder.h"
+#include "GameFramework/PlayerController.h"
 #include "Hooks.h"
 #include "Kismet/GameplayStatics.h"
 #include "Logging/LogMacros.h"
@@ -18,6 +19,7 @@
 #include "Templates/Casts.h"
 #include "TimerManager.h"
 #include "Templates/UnrealTemplate.h"
+#include "UObject/UObjectIterator.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogWorld, Log, All);
 
@@ -146,6 +148,33 @@ AWorldSettings* UWorld::GetWorldSettings(bool bCheckStreamingPersistent, bool bC
 APlayerController* UWorld::GetFirstPlayerController() const
 {
     return UGameplayStatics::GetPlayerController(this, 0);
+}
+
+FConstPlayerControllerIterator UWorld::GetPlayerControllerIterator() const
+{
+    TArray<TWeakObjectPtr<APlayerController>> PlayerControllers;
+    if (UGameplayStatics::FindStaticFunction_GetPlayerController())
+    {
+        // It returns PlayerControllerList's PlayerIndex-th entry, null past the end (1.7.2 0x7FF7507D5F30, 6.00 0xffff80091c7774b0,
+        // 7.40 0xffff8009e2ca4fd0, 10.40 0xffff800895a6b700, 13.00 0xffff8008cce1bfb0, 13.30 0xffff80094c118a50). No entry before
+        // the end is null: AController::Destroyed takes its controller out (UWorld::RemoveController: 13.00 0xFFFF8008CD26B110
+        // from 0xFFFF8008CCD67830, 21.40 0x15249ea10 from 0x1513b3ad0). UE5's GetPlayerController (21.40 0x15158d6f0) counts
+        // the game state's PlayerArray first, which leaves out a controller without a player state.
+        while (APlayerController* const PlayerController = UGameplayStatics::GetPlayerController(this, PlayerControllers.Num()))
+        {
+            PlayerControllers.Add(TWeakObjectPtr<APlayerController>(PlayerController));
+        }
+        return FConstPlayerControllerIterator(MoveTemp(PlayerControllers));
+    }
+    // A build without the function: every object there is, so only here.
+    for (TObjectIterator<APlayerController> It(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)); It; ++It)
+    {
+        if (It->GetWorld() == this)
+        {
+            PlayerControllers.Add(TWeakObjectPtr<APlayerController>(*It));
+        }
+    }
+    return FConstPlayerControllerIterator(MoveTemp(PlayerControllers));
 }
 
 FTimerManager& UWorld::GetTimerManager() const

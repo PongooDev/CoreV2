@@ -1316,12 +1316,18 @@ static AFortPlayerController* PlayerControllerOf(UFortRegisteredPlayerInfo* Play
         }
         Known.Remove(PlayerInfo);
     }
-    for (TObjectIterator<AFortPlayerController> It; It; ++It)
+    const UWorld* const World = GWorld;
+    if (!World)
     {
-        if (static_cast<UFortRegisteredPlayerInfo*>(It->MyPlayerInfo) == PlayerInfo)
+        return nullptr;
+    }
+    for (FConstPlayerControllerIterator Iterator = World->GetPlayerControllerIterator(); Iterator; ++Iterator)
+    {
+        AFortPlayerController* const PlayerController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(Iterator->Get()));
+        if (PlayerController && static_cast<UFortRegisteredPlayerInfo*>(PlayerController->MyPlayerInfo) == PlayerInfo)
         {
-            Known.FindOrAdd(PlayerInfo) = FWeakObjectPtr(*It);
-            return *It;
+            Known.FindOrAdd(PlayerInfo) = FWeakObjectPtr(PlayerController);
+            return PlayerController;
         }
     }
     return nullptr;

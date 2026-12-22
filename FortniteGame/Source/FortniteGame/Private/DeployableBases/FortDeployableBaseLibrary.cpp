@@ -92,11 +92,16 @@ static TArray<AFortPlayerController*> PlayerControllersOf(UObject* WorldContextO
 {
     TArray<AFortPlayerController*> PlayerControllers;
     UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
-    for (TObjectIterator<AFortPlayerController> It; World && It; ++It)
+    if (!World)
     {
-        if (It->GetWorld() == World && !It->IsPendingKill())
+        return PlayerControllers;
+    }
+    for (FConstPlayerControllerIterator Iterator = World->GetPlayerControllerIterator(); Iterator; ++Iterator)
+    {
+        AFortPlayerController* const PlayerController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(Iterator->Get()));
+        if (PlayerController)
         {
-            PlayerControllers.Add(*It);
+            PlayerControllers.Add(PlayerController);
         }
     }
     return PlayerControllers;

@@ -26,7 +26,6 @@
 #include "UObject/Class.h"
 #include "UObject/ObjectMacros.h"
 #include "UObject/UObjectGlobals.h"
-#include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
@@ -163,11 +162,12 @@ void UFortMissionLibrary::GiveMissionRewardsToPlayer(UObject* WorldContextObject
     }
     else
     {
-        for (TObjectIterator<AFortPlayerController> It; It; ++It)
+        for (FConstPlayerControllerIterator Iterator = World->GetPlayerControllerIterator(); Iterator; ++Iterator)
         {
-            if (It->GetWorld() == World)
+            AFortPlayerController* const WorldController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(Iterator->Get()));
+            if (WorldController)
             {
-                PlayerControllers.Add(*It);
+                PlayerControllers.Add(WorldController);
             }
         }
     }

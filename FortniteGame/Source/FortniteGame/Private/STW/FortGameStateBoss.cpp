@@ -13,7 +13,6 @@
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
-#include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
@@ -50,10 +49,15 @@ void AFortGameStateBoss::CountPlayers(int32_t& OutPlayersAlive, int32_t& OutTota
 {
     OutPlayersAlive = 0;
     OutTotalPlayers = 0;
-    for (TObjectIterator<AFortPlayerController> It; It; ++It)
+    const UWorld* const World = GetWorld();
+    if (!World)
     {
-        AFortPlayerController* PlayerController = *It;
-        if (PlayerController->GetWorld() != GetWorld() || PlayerController->HasAnyFlags(RF_ClassDefaultObject | RF_ArchetypeObject))
+        return;
+    }
+    for (FConstPlayerControllerIterator Iterator = World->GetPlayerControllerIterator(); Iterator; ++Iterator)
+    {
+        AFortPlayerController* const PlayerController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(Iterator->Get()));
+        if (!PlayerController)
         {
             continue;
         }

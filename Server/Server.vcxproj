@@ -980,6 +980,7 @@
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Items\FortPickupInstigatorRegistryComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Items\FortQuickBars.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Items\FortSchematicItem.cpp" />
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Items\FortWeaponItemDefinition.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Items\FortSchematicItemDefinition.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Minigame\FortMinigame.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Minigame\FortMinigameItemContainerComponent.cpp" />

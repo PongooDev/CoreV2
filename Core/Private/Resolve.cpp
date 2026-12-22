@@ -7854,6 +7854,7 @@ bool Finder::ResolveScriptFrame()
     Natives::FFrame_Object = Object;
     // Epic's FFrame declares Node, Object, Code, Locals in a row (5.40: +0x10, +0x18, +0x20, +0x28).
     Natives::FFrame_Locals = Code + static_cast<ptrdiff_t>(sizeof(void*));
+    Natives::FFrame_MostRecentPropertyAddress = Natives::FFrame_Locals + static_cast<ptrdiff_t>(2 * sizeof(void*));
     Natives::FFrame_PropertyChainForCompiledIn = PropertyChain;
     Natives::FFrame_Step = reinterpret_cast<decltype(Natives::FFrame_Step)>(Step);
     Natives::FFrame_StepExplicitProperty = reinterpret_cast<decltype(Natives::FFrame_StepExplicitProperty)>(StepExplicitProperty);

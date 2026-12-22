@@ -61,6 +61,8 @@ struct FFrame
     // The frame's local variables; a native's parameters, which ProcessEvent copied in (a delegate's: its signature's
     // parameter struct, as the broadcast passed it).
     DefineNativeMember(uint8_t*, Locals, FFrame_Locals)
+    // Where the parameter last stepped lives: the caller's own variable for one passed by reference.
+    DefineNativeMember(uint8_t*, MostRecentPropertyAddress, FFrame_MostRecentPropertyAddress)
     // A UProperty up to 12.00, an FProperty (FField) from 12.10.
     DefineNativeMember(UProperty*, PropertyChainForCompiledIn, FFrame_PropertyChainForCompiledIn)
 
@@ -81,6 +83,16 @@ public:
         {
             StepCompiledInChain(Result);
         }
+    }
+
+    // Epic's StepCompiledInRef (P_GET_STRUCT_REF): the caller's variable, or TemporaryBuffer for a value without one.
+    template <class TProperty, class TNativeType>
+    TNativeType& StepCompiledInRef(void* const TemporaryBuffer)
+    {
+        MostRecentPropertyAddress = nullptr;
+        StepCompiledIn<TProperty>(TemporaryBuffer);
+        uint8_t* const Address = MostRecentPropertyAddress;
+        return *reinterpret_cast<TNativeType*>(Address ? Address : static_cast<uint8_t*>(TemporaryBuffer));
     }
 };
 

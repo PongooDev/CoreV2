@@ -1778,6 +1778,8 @@ namespace Natives
     // FFrame::Locals, right after Code (Epic's FFrame: Node, Object, Code, Locals): the frame ProcessEvent copied a native's
     // parameters into.
     inline ptrdiff_t FFrame_Locals = -1;
+    // FFrame::MostRecentPropertyAddress, after Locals and MostRecentProperty (+0x38 in 11.31 and 13.20).
+    inline ptrdiff_t FFrame_MostRecentPropertyAddress = -1;
     inline ptrdiff_t FFrame_PropertyChainForCompiledIn = -1;
     inline ptrdiff_t UChannel_NumOutRec = -1;
     inline ptrdiff_t UActorChannel_RelevantTime = -1;

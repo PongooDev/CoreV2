@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AttributeSet.h"
+#include "Containers/ScriptMap.h"
 #include "Containers/UnrealString.h"
 #include "Engine/DataTable.h"
 #include "GameplayEffect.h"
@@ -8,6 +9,7 @@
 #include "StructArray.h"
 #include "UObject/AssetPtr.h"
 #include "UObject/Object.h"
+#include "UObject/Stack.h"
 
 class AFortPlayerController;
 struct FFortItemEntry;
@@ -407,11 +409,70 @@ struct FFortBaseWeaponStats
 {
     DefineUnrealStruct(FFortBaseWeaponStats, FortniteGame)
     DefineUProperty(int32_t, ClipSize)
+    // The AlterationNamedExclusions row of the perks the weapon never gets ("Blunt_Heavy").
+    DefineOptionalUProperty(FName, NamedWeightRow)
+};
+
+// The rows of the game data's perk (alteration) tables, Save the World's (4.2 on; the names and types are 11.31's).
+// A slot of a weapon's perk loadout: the level and rarity that unlock it, and the rarities its first perk is between
+// (SlotRarityInitRow weighs them, but its rows are cooked out of the client).
+struct FAlterationSlot
+{
+    DefineUnrealStruct(FAlterationSlot, FortniteGame)
+    DefineOptionalUProperty(int32_t, UnlockLevel)
+    DefineOptionalUProperty(uint8_t, UnlockRarity)
+    DefineOptionalUProperty(FName, SlotDefinitionRow)
+    DefineOptionalUProperty(uint8_t, SlotInitMin)
+    DefineOptionalUProperty(uint8_t, SlotInitMax)
+};
+
+struct FAlterationSlotsLoadout
+{
+    DefineUnrealStruct(FAlterationSlotsLoadout, FortniteGame)
+    DefineUStructArrayProperty(FAlterationSlot, AlterationSlots)
+    static bool HasAlterationSlots() { return Member_AlterationSlots.IsAvailable(); }
+};
+
+struct FAlterationSlotDefinition
+{
+    DefineUnrealStruct(FAlterationSlotDefinition, FortniteGame)
+    DefineOptionalUProperty(FName, InitTierGroup)
+};
+
+// A perk by template id ("Alteration:AID_Att_Damage_T01"), and the names other perks and weapons rule it out by.
+struct FAlterationWeightData
+{
+    DefineUnrealStruct(FAlterationWeightData, FortniteGame)
+    DefineOptionalUProperty(FString, AID)
+    DefineOptionalUProperty(int32_t, InitialRollWeight)
+    DefineOptionalUProperty(TArray<FString>, ExclusionNames)
+};
+
+struct FAlterationWeightSet
+{
+    DefineUnrealStruct(FAlterationWeightSet, FortniteGame)
+    DefineUStructArrayProperty(FAlterationWeightData, WeightData)
+    static bool HasWeightData() { return Member_WeightData.IsAvailable(); }
+};
+
+struct FAlterationGroup
+{
+    DefineUnrealStruct(FAlterationGroup, FortniteGame)
+    // TMap<EFortRarity, FAlterationWeightSet>.
+    DefineUProperty(FScriptMap, RarityMapping)
+    static bool HasRarityMapping() { return Member_RarityMapping.IsAvailable(); }
+};
+
+struct FAlterationNamedExclusions
+{
+    DefineUnrealStruct(FAlterationNamedExclusions, FortniteGame)
+    DefineOptionalUProperty(TArray<FString>, ExclusionNames)
 };
 
 class UFortWeaponItemDefinition : public UFortWorldItemDefinition
 {
     DefineUnrealClass(UFortWeaponItemDefinition, FortniteGame)
+    DefineUFunction(InitializeAlterationsBasedOnLootLevel)
 
 public:
     DefineUStructProperty(FDataTableRowHandle, WeaponStatHandle)
@@ -419,6 +480,13 @@ public:
 
     // The magazine of the weapon's stats row (FFortBaseWeaponStats::ClipSize), 0 without one.
     int32_t GetClipSize() const;
+
+    // The weapon's AlterationSlotsLoadouts row, None for one without perks.
+    DefineOptionalUProperty(FName, AlterationSlotsLoadoutRow)
+    // Gives a rolled weapon's entry its perks, those its level unlocks.
+    static void InitializeAlterationsBasedOnLootLevel(FFortItemEntry& ItemEntry);
+    DECLARE_FUNCTION(execInitializeAlterationsBasedOnLootLevel);
+    static void HookNatives();
 };
 
 // A gun's or a launcher's definition.

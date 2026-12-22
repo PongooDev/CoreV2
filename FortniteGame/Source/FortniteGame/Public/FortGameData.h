@@ -94,6 +94,16 @@ public:
     DefineUStructProperty(FConditionalFoundationQuota, ConditionalFoundationQuota)
     DefineUProperty(TArray<TAssetPtr<UDataTable>>, LootTierDataTables)
     DefineUProperty(TArray<TAssetPtr<UDataTable>>, LootPackageDataTables)
+    // Save the World's perk tables, until UGameDataSTW has them (FAlterationSlotsLoadout, FAlterationSlotDefinition,
+    // FAlterationGroup and FAlterationNamedExclusions rows).
+    DefineUProperty(TAssetPtr<UDataTable>, AlterationSlotsLoadouts)
+    DefineUProperty(TAssetPtr<UDataTable>, AlterationSlotDefinitions)
+    DefineUProperty(TAssetPtr<UDataTable>, AlterationGroups)
+    DefineUProperty(TAssetPtr<UDataTable>, AlterationNamedExclusions)
+    static bool HasAlterationTables()
+    {
+        return StaticClass() && Member_AlterationSlotsLoadouts.IsAvailable() && Member_AlterationSlotDefinitions.IsAvailable() && Member_AlterationGroups.IsAvailable() && Member_AlterationNamedExclusions.IsAvailable();
+    }
     DefineUProperty(UDataTable*, LootQuotaData)
     DefineUProperty(float, PickupSplineRandomMax)
     DefineUProperty(UCurveVector*, PickupSplineCurve)

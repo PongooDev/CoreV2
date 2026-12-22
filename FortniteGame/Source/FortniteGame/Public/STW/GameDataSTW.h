@@ -19,6 +19,16 @@ class UGameDataSTW : public UObject
     DefineUnrealClass(UGameDataSTW, FortniteGame)
 
 public:
+    // Save the World's perk tables, UFortGameData's before the split (FAlterationSlotsLoadout, FAlterationSlotDefinition,
+    // FAlterationGroup and FAlterationNamedExclusions rows).
+    DefineUProperty(TAssetPtr<UDataTable>, AlterationSlotsLoadouts)
+    DefineUProperty(TAssetPtr<UDataTable>, AlterationSlotDefinitions)
+    DefineUProperty(TAssetPtr<UDataTable>, AlterationGroups)
+    DefineUProperty(TAssetPtr<UDataTable>, AlterationNamedExclusions)
+    static bool HasAlterationTables()
+    {
+        return StaticClass() && Member_AlterationSlotsLoadouts.IsAvailable() && Member_AlterationSlotDefinitions.IsAvailable() && Member_AlterationGroups.IsAvailable() && Member_AlterationNamedExclusions.IsAvailable();
+    }
     DefineUStructProperty(FQuickBarData, QuickBarDefinitions)
     DefineUStructArrayProperty(FItemDefinitionAndCount, DefaultInventoryList)
     DefineUStructProperty(FConditionalFoundationQuota, ConditionalFoundationQuota)

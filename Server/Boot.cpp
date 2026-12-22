@@ -755,6 +755,8 @@ static void InstallHooks()
         // The supply drop's stripped pickup natives: Battle Royale's crates and Supply Llamas, and Save the World's Frostnite
         // supply drops (EndlessModeSupplyDrop_C is an AthenaSupplyDrop_C).
         AFortAthenaSupplyDrop::HookNatives();
+        // The perks of the weapons Frostnite's supply drops give.
+        UFortWeaponItemDefinition::HookNatives();
         // 12.00: a shakedown's reveal (GAB_InterrogatePlayer_Reveal): the indicated actors' stripped natives (#999).
         UFortIndicatedActorManagementLibrary::HookNatives();
         UFortControllerComponent_IndicatedActorManagement::HookNatives();

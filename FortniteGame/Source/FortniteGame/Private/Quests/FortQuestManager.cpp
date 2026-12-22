@@ -4042,24 +4042,30 @@ static void AppendLocationTags(const UFortQuestManager* QuestManager, FGameplayT
 // (13.00 0x1E192DC) don't, nor do Core's Collect, Emote and Spray. 13.20: quest_s13_w4_q06 (Collect metal,
 // Athena.Location.POI.OilrigIslands), quest_s13_w3_q04 (Emote, Athena.Quests.DanceLocation.Crane), quest_s13_w3_q06 (Destroy
 // cars, Athena.Location.POI.RetailRow). Best guess: Epic's stripped SendStatEventWithTags added them for every event.
-// Chapter 2 on, as SendComplexCustomStatEvent's: older chapters' events are left as they were.
+// The source tags have no place on the older builds either (GetSourceAndContextTags 6.00 0x1295510, 7.40 0x14958B0, 10.40
+// 0x1A33590), whose dance_location_*, spray_location_* and 9.30's collect_building_resources_specificlocation_* ask for one.
+// Builds before 6.00 weren't checked. Destroy only from 6.21 (CL-4526925), whose Battle Royale ScoreBuildingEvent sends it to
+// the player alone (7.40 0xD55DB8, 10.40 0x11DCE39): 6.00 to 6.20 send it to the player's whole team (6.00 0xE88D20), and
+// each teammate's own place would be the wrong one. No objective before Chapter 2 asks a Heal event for a place.
 static bool NeedsLocationTags(uint8_t Type)
 {
 #if WITH_SERVER_CODE
     static const TArray<uint8_t> Types = []
     {
         TArray<uint8_t> Found;
-        if (Packed::Changelist() >= 9562734)
+        const auto AddFrom = [&Found](const wchar_t* Name, uint32_t FirstChangelist)
         {
-            for (const wchar_t* Name : { L"Collect", L"Destroy", L"Emote", L"Spray", L"Heal" })
+            const uint8_t Value = EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(Name);
+            if (Value != Reflection::InvalidEnumValue && Packed::Changelist() >= FirstChangelist)
             {
-                const uint8_t Value = EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(Name);
-                if (Value != Reflection::InvalidEnumValue)
-                {
-                    Found.Add(Value);
-                }
+                Found.Add(Value);
             }
-        }
+        };
+        AddFrom(L"Collect", 4395664);
+        AddFrom(L"Emote", 4395664);
+        AddFrom(L"Spray", 4395664);
+        AddFrom(L"Destroy", 4526925);
+        AddFrom(L"Heal", 9562734);
         return Found;
     }();
     return Types.Contains(Type);

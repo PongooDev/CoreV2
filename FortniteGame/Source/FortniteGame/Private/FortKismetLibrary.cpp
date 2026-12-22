@@ -1016,7 +1016,14 @@ DEFINE_FUNCTION(UFortKismetLibrary::execAddRegenItemToInventoryOwner)
     P_GET_OBJECT(UFortWorldItemDefinition, Z_Param_RegenItemDefinition);
     P_GET_PROPERTY(UIntProperty, Z_Param_NumberToGive);
     P_GET_UBOOL(Z_Param_bNotifyPlayer);
-    P_GET_UBOOL(Z_Param_bResetRegenCooldown);
+    // Not a parameter before 8.20 (7.40's exec 0x171CD90 steps four).
+    static const bool bHasResetRegenCooldown = StaticFunction_AddRegenItemToInventoryOwner()->FindPropertyByName(FName(L"bResetRegenCooldown", FNAME_Find)) != nullptr;
+    bool Z_Param_bResetRegenCooldown = false;
+    if (bHasResetRegenCooldown)
+    {
+        P_GET_UBOOL(Z_Param_bResetRegenCooldownParam);
+        Z_Param_bResetRegenCooldown = Z_Param_bResetRegenCooldownParam;
+    }
     P_FINISH;
     P_NATIVE_BEGIN;
     AddRegenItemToInventoryOwner(Z_Param_InventoryOwner, Z_Param_RegenItemDefinition, Z_Param_NumberToGive, Z_Param_bNotifyPlayer, Z_Param_bResetRegenCooldown);
@@ -1425,9 +1432,12 @@ void UFortKismetLibrary::HookNatives()
 
     // Stripped from 9.21 on at least (9.21, 9.30, 9.40, 9.41, 10.00-10.40, 11.00 CL-9603448 exec 0x1FEBCC0, 11.01 0x1FECE70,
     // through 12.30; 10.40 exec 0x1E5B770): the exec reads its five parameters and calls the shared empty function. Older
-    // builds decide by the stub test; a signature other than the five parameters stepped below is left alone.
+    // builds decide by the stub test: 7.40's exec (0x171CD90) has no bResetRegenCooldown and calls the empty function too.
+    // A signature other than these two is left alone.
     UFunction* const AddRegenItem = FindStaticFunction_AddRegenItemToInventoryOwner();
-    const bool bAddRegenItemSignature = AddRegenItem && AddRegenItem->NumParms == 5 && AddRegenItem->FindPropertyByName(FName(L"bResetRegenCooldown", FNAME_Find)) != nullptr;
+    const bool bHasResetRegenCooldown = AddRegenItem && AddRegenItem->FindPropertyByName(FName(L"bResetRegenCooldown", FNAME_Find)) != nullptr;
+    const bool bAddRegenItemSignature = AddRegenItem && AddRegenItem->NumParms == (bHasResetRegenCooldown ? 5 : 4) && AddRegenItem->FindPropertyByName(FName(L"RegenItemDefinition", FNAME_Find)) != nullptr
+        && AddRegenItem->FindPropertyByName(FName(L"bNotifyPlayer", FNAME_Find)) != nullptr;
     if (uint8_t* const AddRegenItemCall = bAddRegenItemSignature ? Finder::ImplementationCall(AddRegenItem) : nullptr)
     {
         const bool bStripped = Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(AddRegenItemCall), 1, 5));

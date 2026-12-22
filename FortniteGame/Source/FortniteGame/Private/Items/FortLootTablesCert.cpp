@@ -75,6 +75,28 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFortLoot)
 static constexpr const wchar_t* LootTierDataPath = L"/Game/Items/Datatables/LootTierData_Client.LootTierData_Client";
 static constexpr const wchar_t* LootPackagesPath = L"/Game/Items/Datatables/LootPackages_Client.LootPackages_Client";
 static constexpr const wchar_t* LootQuotaDataPath = L"/Game/Items/Datatables/LootQuotaData.LootQuotaData";
+// Ventures' own tables (13.00 on): UGameDataSTW restricts them to the Stat.Theater.Phoenix tags and keeps the two above
+// out of those theaters, so a Venture zone rolls all its loot from these. No client pak has them either.
+static constexpr const wchar_t* PhoenixLootTierDataPath = L"/Game/Items/Datatables/PhoenixLootTierData_Client.PhoenixLootTierData_Client";
+static constexpr const wchar_t* PhoenixLootPackagesPath = L"/Game/Items/Datatables/PhoenixLootPackages_Client.PhoenixLootPackages_Client";
+
+// Ventures' vending machine (B_Phoenix_VendingMachine's DefaultItemLootTierGroupName), a group newer than Cert. Epic's
+// rows aren't in any client build. Epic's Homebase Status Report of 21 July 2020 says "high-rarity weapons", and the community
+// wiki prices Legendary ones at the zone's level: Cert's Legendary weapons by type, with WorldHelper.Weapon.SR's 1.75
+// firearms to a melee weapon (WorldHelper.Ranged.SR itself also rolls Uncommon shotguns and Epic snipers).
+static const FCertLootTierRow PhoenixLootTierRows[] =
+{
+    { L"Loot_Phoenix_VendingMachine_01", L"Loot_Phoenix_VendingMachine", 1.0f, L"Unlimited", 0, -1, -1, L"", 0, 0, 0, L"WorldPKG.Phoenix.VendingMachine", L"None", 1.0f, { 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, { 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 }, L"None", false },
+};
+static const FCertLootPackageRow PhoenixLootPackageRows[] =
+{
+    { L"WorldPKG.Phoenix.VendingMachine.01", L"WorldPKG.Phoenix.VendingMachine", 0.35f, 1, 0, L"None", L"WorldHelper.Ranged.Assault.SR", L"", L"", -1, -1, false },
+    { L"WorldPKG.Phoenix.VendingMachine.02", L"WorldPKG.Phoenix.VendingMachine", 0.35f, 1, 0, L"None", L"WorldHelper.Ranged.Pistol.SR", L"", L"", -1, -1, false },
+    { L"WorldPKG.Phoenix.VendingMachine.03", L"WorldPKG.Phoenix.VendingMachine", 0.35f, 1, 0, L"None", L"WorldHelper.Ranged.Shotgun.SR", L"", L"", -1, -1, false },
+    { L"WorldPKG.Phoenix.VendingMachine.04", L"WorldPKG.Phoenix.VendingMachine", 0.35f, 1, 0, L"None", L"WorldHelper.Ranged.Sniper.SR", L"", L"", -1, -1, false },
+    { L"WorldPKG.Phoenix.VendingMachine.05", L"WorldPKG.Phoenix.VendingMachine", 0.35f, 1, 0, L"None", L"WorldHelper.Ranged.Explosive.SR", L"", L"", -1, -1, false },
+    { L"WorldPKG.Phoenix.VendingMachine.06", L"WorldPKG.Phoenix.VendingMachine", 1.0f, 1, 0, L"None", L"WorldHelper.Melee.SR", L"", L"", -1, -1, false },
+};
 
 static FName NameOf(const wchar_t* Text)
 {
@@ -121,67 +143,77 @@ static UDataTable* CreateTable(const wchar_t* ObjectPath, UScriptStruct* RowStru
     return Table;
 }
 
-static UDataTable* CreateTierTable()
+static void AddTierRow(UDataTable* Table, const FCertLootTierRow& Source)
 {
-    UDataTable* Table = CreateTable(LootTierDataPath, FFortLootTierData::StaticStruct());
+    FFortLootTierData* Row = reinterpret_cast<FFortLootTierData*>(Table->AddRow(FName(Source.Name)));
+    Row->TierGroup = NameOf(Source.TierGroup);
+    Row->Weight = Source.Weight;
+    Row->QuotaLevel = QuotaLevelOf(Source.QuotaLevel);
+    Row->LootTier = Source.LootTier;
+    Row->MinWorldLevel = Source.MinWorldLevel;
+    Row->MaxWorldLevel = Source.MaxWorldLevel;
+    Row->StreakBreakerCurrency = FString(Source.StreakBreakerCurrency);
+    Row->StreakBreakerPointsMin = Source.StreakBreakerPointsMin;
+    Row->StreakBreakerPointsMax = Source.StreakBreakerPointsMax;
+    Row->StreakBreakerPointsSpend = Source.StreakBreakerPointsSpend;
+    Row->LootPackage = NameOf(Source.LootPackage);
+    Row->LootPreviewPackage = NameOf(Source.LootPreviewPackage);
+    Row->NumLootPackageDrops = Source.NumLootPackageDrops;
+    Row->LootPackageCategoryWeightArray = ArrayOf(Source.LootPackageCategoryWeightArray);
+    Row->LootPackageCategoryMinArray = ArrayOf(Source.LootPackageCategoryMinArray);
+    Row->LootPackageCategoryMaxArray = ArrayOf(Source.LootPackageCategoryMaxArray);
+    if (FFortLootTierData::HasRequiredGameplayTag())
+    {
+        Row->RequiredGameplayTag = FGameplayTag{ NameOf(Source.RequiredGameplayTag) };
+    }
+    else if (FFortLootTierData::HasRequiredGameplayTags())
+    {
+        // 4.4's container (a BR-only install has no Save the World tables, so these rows fill in for them).
+        Row->RequiredGameplayTags.AddTag(FGameplayTag{ NameOf(Source.RequiredGameplayTag) });
+    }
+    Row->bAllowBonusLootDrops = Source.bAllowBonusLootDrops;
+}
+
+static UDataTable* CreateTierTable(const wchar_t* ObjectPath)
+{
+    UDataTable* Table = CreateTable(ObjectPath, FFortLootTierData::StaticStruct());
     if (!Table)
     {
         return nullptr;
     }
     for (const FCertLootTierRow& Source : CertLootTierRows)
     {
-        FFortLootTierData* Row = reinterpret_cast<FFortLootTierData*>(Table->AddRow(FName(Source.Name)));
-        Row->TierGroup = NameOf(Source.TierGroup);
-        Row->Weight = Source.Weight;
-        Row->QuotaLevel = QuotaLevelOf(Source.QuotaLevel);
-        Row->LootTier = Source.LootTier;
-        Row->MinWorldLevel = Source.MinWorldLevel;
-        Row->MaxWorldLevel = Source.MaxWorldLevel;
-        Row->StreakBreakerCurrency = FString(Source.StreakBreakerCurrency);
-        Row->StreakBreakerPointsMin = Source.StreakBreakerPointsMin;
-        Row->StreakBreakerPointsMax = Source.StreakBreakerPointsMax;
-        Row->StreakBreakerPointsSpend = Source.StreakBreakerPointsSpend;
-        Row->LootPackage = NameOf(Source.LootPackage);
-        Row->LootPreviewPackage = NameOf(Source.LootPreviewPackage);
-        Row->NumLootPackageDrops = Source.NumLootPackageDrops;
-        Row->LootPackageCategoryWeightArray = ArrayOf(Source.LootPackageCategoryWeightArray);
-        Row->LootPackageCategoryMinArray = ArrayOf(Source.LootPackageCategoryMinArray);
-        Row->LootPackageCategoryMaxArray = ArrayOf(Source.LootPackageCategoryMaxArray);
-        if (FFortLootTierData::HasRequiredGameplayTag())
-        {
-            Row->RequiredGameplayTag = FGameplayTag{ NameOf(Source.RequiredGameplayTag) };
-        }
-        else if (FFortLootTierData::HasRequiredGameplayTags())
-        {
-            // 4.4's container (a BR-only install has no Save the World tables, so these rows fill in for them).
-            Row->RequiredGameplayTags.AddTag(FGameplayTag{ NameOf(Source.RequiredGameplayTag) });
-        }
-        Row->bAllowBonusLootDrops = Source.bAllowBonusLootDrops;
+        AddTierRow(Table, Source);
     }
     return Table;
 }
 
-static UDataTable* CreatePackageTable()
+static void AddPackageRow(UDataTable* Table, const FCertLootPackageRow& Source)
 {
-    UDataTable* Table = CreateTable(LootPackagesPath, FFortLootPackageData::StaticStruct());
+    FFortLootPackageData* Row = reinterpret_cast<FFortLootPackageData*>(Table->AddRow(FName(Source.Name)));
+    Row->LootPackageID = NameOf(Source.LootPackageID);
+    Row->Weight = Source.Weight;
+    Row->Count = Source.Count;
+    Row->LootPackageCategory = Source.LootPackageCategory;
+    Row->RequiredTag = NameOf(Source.RequiredTag);
+    Row->LootPackageCall = FString(Source.LootPackageCall);
+    Row->ItemDefinition.SetPath(FString(Source.ItemDefinition));
+    Row->PersistentLevel = FString(Source.PersistentLevel);
+    Row->MinWorldLevel = Source.MinWorldLevel;
+    Row->MaxWorldLevel = Source.MaxWorldLevel;
+    Row->bAllowBonusDrops = Source.bAllowBonusDrops;
+}
+
+static UDataTable* CreatePackageTable(const wchar_t* ObjectPath)
+{
+    UDataTable* Table = CreateTable(ObjectPath, FFortLootPackageData::StaticStruct());
     if (!Table)
     {
         return nullptr;
     }
     for (const FCertLootPackageRow& Source : CertLootPackageRows)
     {
-        FFortLootPackageData* Row = reinterpret_cast<FFortLootPackageData*>(Table->AddRow(FName(Source.Name)));
-        Row->LootPackageID = NameOf(Source.LootPackageID);
-        Row->Weight = Source.Weight;
-        Row->Count = Source.Count;
-        Row->LootPackageCategory = Source.LootPackageCategory;
-        Row->RequiredTag = NameOf(Source.RequiredTag);
-        Row->LootPackageCall = FString(Source.LootPackageCall);
-        Row->ItemDefinition.SetPath(FString(Source.ItemDefinition));
-        Row->PersistentLevel = FString(Source.PersistentLevel);
-        Row->MinWorldLevel = Source.MinWorldLevel;
-        Row->MaxWorldLevel = Source.MaxWorldLevel;
-        Row->bAllowBonusDrops = Source.bAllowBonusDrops;
+        AddPackageRow(Table, Source);
     }
     return Table;
 }
@@ -260,6 +292,34 @@ static bool AreDefaultTablesMissing(UFortGameData* GameData)
     return IsMissing(GameDataSTW->GetMember_LootTierDataTablesSTW(), LootTierDataPath) && IsMissing(GameDataSTW->GetMember_LootPackageDataTablesSTW(), LootPackagesPath);
 }
 
+// Ventures' containers ask for the same tier groups as the other theaters' (the zones' difficulty rows give the same
+// loot levels), so Cert's rows fill in for them too, with the vending machine's group.
+static void CreateMissingPhoenixTables()
+{
+    UGameDataSTW* GameDataSTW = Configuration::Get().IsBattleRoyale() ? nullptr : UFortAssetManager::Get().GetGameDataSTW();
+    if (!GameDataSTW || !UGameDataSTW::HasTagRestrictedLootTables() || !IsMissing(GameDataSTW->GetTagRestrictedLootTierDataTables(), PhoenixLootTierDataPath)
+        || !IsMissing(GameDataSTW->GetTagRestrictedLootPackageDataTables(), PhoenixLootPackagesPath))
+    {
+        return;
+    }
+    UDataTable* TierTable = CreateTierTable(PhoenixLootTierDataPath);
+    UDataTable* PackageTable = CreatePackageTable(PhoenixLootPackagesPath);
+    if (!TierTable || !PackageTable)
+    {
+        return;
+    }
+    for (const FCertLootTierRow& Source : PhoenixLootTierRows)
+    {
+        AddTierRow(TierTable, Source);
+    }
+    for (const FCertLootPackageRow& Source : PhoenixLootPackageRows)
+    {
+        AddPackageRow(PackageTable, Source);
+    }
+    UE_LOG(LogFortLoot, Log, TEXT("Ventures loot tables missing from this build's pak: embedded Cert rows, %s (%d rows), %s (%d rows)"), PhoenixLootTierDataPath, TierTable->GetRowMap().Num(), PhoenixLootPackagesPath,
+        PackageTable->GetRowMap().Num());
+}
+
 void FortLootTablesCert::CreateMissingTables(UFortGameData* GameData)
 {
     static bool bChecked = false;
@@ -276,11 +336,12 @@ void FortLootTablesCert::CreateMissingTables(UFortGameData* GameData)
     }
 
     UE_LOG(LogFortLoot, Log, TEXT("Loot tables missing from this build's pak: using the embedded Cert tables (3532353)"));
-    UDataTable* TierTable = CreateTierTable();
-    UDataTable* PackageTable = CreatePackageTable();
+    UDataTable* TierTable = CreateTierTable(LootTierDataPath);
+    UDataTable* PackageTable = CreatePackageTable(LootPackagesPath);
     GameData->SetLootQuotaDataMember(CreateQuotaTable());
     UE_LOG(LogFortLoot, Log, TEXT("Embedded Cert tables: %s (%d rows), %s (%d rows), %s (%d rows)"),
         LootTierDataPath, TierTable ? TierTable->GetRowMap().Num() : 0,
         LootPackagesPath, PackageTable ? PackageTable->GetRowMap().Num() : 0,
         LootQuotaDataPath, GameData->GetLootQuotaDataMember() ? GameData->GetLootQuotaDataMember()->GetRowMap().Num() : 0);
+    CreateMissingPhoenixTables();
 }

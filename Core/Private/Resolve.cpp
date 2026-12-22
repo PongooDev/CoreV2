@@ -28494,7 +28494,18 @@ uint8_t* Finder::BotPlayerNameCall(ptrdiff_t CachedBotManagerOffset, ptrdiff_t B
                 At = At ? At + 1 : 0;
             }
         }
-        const uintptr_t PickWithId = WithId ? Finder::RelativeTarget(WithId + 7, 1, 5) : 0;
+        uintptr_t PickCall = WithId ? WithId + 7 : 0;
+        // 13.30 (CL-13884634 0x1B2E7F0) keeps the name's address in rbx: lea rbx, [rsi+BotPlayerName]; mov rdx, rbx; lea r8,
+        // [rbp+disp8] (the account id); call 0x1F1DD60 (at 0x1B2EB41).
+        for (uintptr_t At = End && !WithId ? Step : 0; !WithId && At;)
+        {
+            At = FindInstruction(At, End, { 0x48, 0x8D, -1, Name & 0xFF, (Name >> 8) & 0xFF, (Name >> 16) & 0xFF, (Name >> 24) & 0xFF, 0x48, 0x8B, -1, 0x4C, 0x8D, 0x45, -1, 0xE8 });
+            const bool bNameInRdx = At && (Byte(At + 2) & 0xC0) == 0x80 && (Byte(At + 2) & 0x07) != 0x04 && Byte(At + 9) == (0xD0 | ((Byte(At + 2) >> 3) & 0x07));
+            WithId = bNameInRdx ? At : 0;
+            PickCall = bNameInRdx ? At + 14 : 0;
+            At = At ? At + 1 : 0;
+        }
+        const uintptr_t PickWithId = PickCall ? Finder::RelativeTarget(PickCall, 1, 5) : 0;
         const bool bManagerLoad = WithId && (FindInstruction(Step, WithId, { 0x48, 0x8B, -1, Manager & 0xFF, (Manager >> 8) & 0xFF, (Manager >> 16) & 0xFF, (Manager >> 24) & 0xFF })
             || FindInstruction(Step, WithId, { 0x49, 0x8B, -1, Manager & 0xFF, (Manager >> 8) & 0xFF, (Manager >> 16) & 0xFF, (Manager >> 24) & 0xFF }));
         if (bManagerLoad && IsInText(PickWithId)
@@ -28502,8 +28513,8 @@ uint8_t* Finder::BotPlayerNameCall(ptrdiff_t CachedBotManagerOffset, ptrdiff_t B
         {
             bOutTakesAccountId = true;
             Log::Info(L"Finder: the bot controller's name step 0x{:X} (UFortBotNameSettings) calls the bot manager's name pick 0x{:X} (stripped: it only empties the name and the account id) at 0x{:X}",
-                Step - Finder::ImageBase(), PickWithId - Finder::ImageBase(), WithId + 7 - Finder::ImageBase());
-            return reinterpret_cast<uint8_t*>(WithId + 7);
+                Step - Finder::ImageBase(), PickWithId - Finder::ImageBase(), PickCall - Finder::ImageBase());
+            return reinterpret_cast<uint8_t*>(PickCall);
         }
         Log::Info(L"Finder: the bot controller's UFortBotNameSettings name step not found ({} candidate(s), 0x{:X}, pick 0x{:X})", Steps, Step ? Step - Finder::ImageBase() : 0,
             PickWithId ? PickWithId - Finder::ImageBase() : 0);

@@ -4111,6 +4111,25 @@ void UFortPlayerControllerAthenaXPComponent::SendEndOfMatchQuests(UFortQuestMana
 #endif
 }
 
+// Their elimination noted them as out and saved what the match had moved. Both start again: leaving alive from here loses
+// the match's XP and the progress made since (owner's rule), and the next end sends ClientQuestsUpdated once more, whose
+// client adds a quest it already lists only once (12.61 0x19FDF60).
+void UFortPlayerControllerAthenaXPComponent::ResumeMatchAfterReboot(UFortQuestManager* QuestManager)
+{
+#if WITH_SERVER_CODE
+    AFortGameModeAthena* GameMode = GetOuter() ? AFortGameModeAthena::GetCurrent(GetOuter()) : nullptr;
+    if (!GameMode || !HoldsMatchQuestProgress())
+    {
+        return;
+    }
+    GameMode->NotePlayerOut(Cast<AFortPlayerControllerAthena>(GetOuter()), false);
+    if (QuestManager)
+    {
+        MatchQuestUpdatesOf(QuestManager, reinterpret_cast<UObject*>(GameMode)).bQuestsReported = false;
+    }
+#endif
+}
+
 void UFortPlayerControllerAthenaXPComponent::ClientMedalsRecived(const TStructArray<FAthenaAccolades>& Medals)
 {
     Reflection::FParams Params(FindStaticFunction_ClientMedalsRecived(), true);

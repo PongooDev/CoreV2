@@ -3,6 +3,7 @@
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
+#include "Athena/FortPlayerControllerAthenaXPComponent.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Engine/World.h"
 #include "Finder.h"
@@ -108,6 +109,13 @@ void ABuildingGameplayActorSpawnMachine::ResurrectPlayer(int32_t Index)
             if (GameMode && !Controller->bMarkedAlive && Finder::ResolveAddToAlivePlayersLive())
             {
                 Natives::AFortGameModeAthena_AddToAlivePlayers(GameMode, Controller);
+            }
+            // 11.00+: their match isn't over any more, for its report and the quest progress held in it.
+            if (UFortPlayerControllerAthenaXPComponent* XPComponent = Controller->bMarkedAlive && UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress()
+                ? static_cast<UFortPlayerControllerAthenaXPComponent*>(Controller->XPComponent) : nullptr)
+            {
+                UFortRegisteredPlayerInfo* PlayerInfo = static_cast<UFortRegisteredPlayerInfo*>(Controller->MyPlayerInfo);
+                XPComponent->ResumeMatchAfterReboot(PlayerInfo ? PlayerInfo->GetAthenaQuestManager() : nullptr);
             }
             // Core's: the rebooted player's count; no code left in the build writes it.
             PlayerState->RebootCounter = PlayerState->RebootCounter + 1;

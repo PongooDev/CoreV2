@@ -5058,14 +5058,14 @@ void AFortGameModeAthena::QueueTeamForServerRemoval(uint8_t Team)
 #endif
 }
 
-void AFortGameModeAthena::NotePlayerOut(AFortPlayerControllerAthena* Controller)
+void AFortGameModeAthena::NotePlayerOut(AFortPlayerControllerAthena* Controller, bool bOut)
 {
 #if WITH_SERVER_CODE
     FMatchResults* Results = Controller ? MatchResultsOf(this) : nullptr;
     const FString AccountId = Results ? AccountIdOf(Controller->PlayerState) : FString();
     if (!AccountId.IsEmpty())
     {
-        Results->Players.FindOrAdd(AccountId).bOut = true;
+        Results->Players.FindOrAdd(AccountId).bOut = bOut;
     }
 #endif
 }

@@ -1,12 +1,15 @@
 #include "pch.h"
 #include "Items/FortLootTablesCert.h"
+#include "Configuration.h"
 #include "Engine/DataTable.h"
+#include "FortAssetManager.h"
 #include "FortGameData.h"
 #include "Items/FortItemDefinition.h"
 #include "Items/FortLootPackage.h"
 #include "Log.h"
 #include "Misc/CString.h"
 #include "Misc/PackageName.h"
+#include "STW/GameDataSTW.h"
 #include "UObject/UObjectGlobals.h"
 
 namespace
@@ -204,13 +207,18 @@ static UDataTable* CreateQuotaTable()
     return Table;
 }
 
+static bool IsNamed(const TAssetPtr<UDataTable>& Table, const wchar_t* Path)
+{
+    return _wcsicmp(*Table.ToStringReference().ToString(), Path) == 0;
+}
+
 // True when the game data names the table and it does not load (1.2's pak ships neither of Cert's two tables).
 static bool IsMissing(TArray<TAssetPtr<UDataTable>>& Tables, const wchar_t* Path)
 {
     for (int32_t Index = 0; Index < Tables.Num(); ++Index)
     {
         TAssetPtr<UDataTable>& Table = SoftElementAt(Tables, Index);
-        if (_wcsicmp(*Table.ToStringReference().ToString(), Path) == 0)
+        if (IsNamed(Table, Path))
         {
             return !Table.LoadSynchronous();
         }
@@ -218,18 +226,51 @@ static bool IsMissing(TArray<TAssetPtr<UDataTable>>& Tables, const wchar_t* Path
     return false;
 }
 
+static bool IsMissing(TStructArray<FTagRestrictedTable>& Tables, const wchar_t* Path)
+{
+    for (int32_t Index = 0; Index < Tables.Num(); ++Index)
+    {
+        TAssetPtr<UDataTable>& Table = Tables[Index].SoftTablePtr;
+        if (IsNamed(Table, Path))
+        {
+            return !Table.LoadSynchronous();
+        }
+    }
+    return false;
+}
+
+// Whether neither of Save the World's two tables loads. From 10.10 UGameDataSTW names them; 13.00's (CL-13649278) paks
+// ship neither, and its containers still ask for tier groups Cert has. Its enemies' EnemyDrop_ groups are newer: they
+// drop nothing until a server-assets pak brings the build's own tables, which then load here and are used instead.
+static bool AreDefaultTablesMissing(UFortGameData* GameData)
+{
+    if (UFortGameData::HasLootTierDataTablesMember())
+    {
+        return IsMissing(GameData->LootTierDataTables, LootTierDataPath) && IsMissing(GameData->LootPackageDataTables, LootPackagesPath);
+    }
+    UGameDataSTW* GameDataSTW = Configuration::Get().IsBattleRoyale() ? nullptr : UFortAssetManager::Get().GetGameDataSTW();
+    if (!GameDataSTW)
+    {
+        return false;
+    }
+    if (UGameDataSTW::HasTagRestrictedLootTables())
+    {
+        return IsMissing(GameDataSTW->GetTagRestrictedLootTierDataTables(), LootTierDataPath) && IsMissing(GameDataSTW->GetTagRestrictedLootPackageDataTables(), LootPackagesPath);
+    }
+    return IsMissing(GameDataSTW->GetMember_LootTierDataTablesSTW(), LootTierDataPath) && IsMissing(GameDataSTW->GetMember_LootPackageDataTablesSTW(), LootPackagesPath);
+}
+
 void FortLootTablesCert::CreateMissingTables(UFortGameData* GameData)
 {
     static bool bChecked = false;
-    // Cert's tables are only for builds whose game data holds the loot tables (all before 10.10).
-    if (bChecked || !GameData || !UFortGameData::HasLootTierDataTablesMember())
+    if (bChecked || !GameData)
     {
         return;
     }
     bChecked = true;
 
     // All three must be missing: on Cert the real assets load and the embedded rows are never read.
-    if (GameData->GetLootQuotaDataMember() || !IsMissing(GameData->LootTierDataTables, LootTierDataPath) || !IsMissing(GameData->LootPackageDataTables, LootPackagesPath))
+    if (GameData->GetLootQuotaDataMember() || !AreDefaultTablesMissing(GameData))
     {
         return;
     }

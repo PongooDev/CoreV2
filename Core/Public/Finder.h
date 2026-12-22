@@ -428,6 +428,27 @@ namespace Finder
         uint8_t* GetAttachedActorsTick = nullptr;
     };
     bool ResolveFortCurieSpatialManagerLive(FFortCurieSpatialManagerCalls& OutCalls);
+    // 13.00+: what the build keeps around the two stripped links between burning grass and burning buildings
+    // (FortCurieSpatialManager.cpp's FFortCurieGrassGrid::NotifyActorIgnited and ProcessLocationToIgnite's end). False
+    // (quietly) on builds without the class, and with an error when a part isn't found once.
+    struct FFortCurieLandscapeFire
+    {
+        // NotifyActorIgnited's one call, and the call its checks lead to, all that is left of its body.
+        uint8_t* NotifyActorIgnitedCall = nullptr;
+        uint8_t* ShouldIgniteLandscapeCall = nullptr;
+        void* IgniteGrassInBounds = nullptr;
+        // ProcessLocationToIgnite: the new burning area, then the test its stripped block starts with.
+        uint8_t* AddElementEffectAreaCall = nullptr;
+        uint8_t* IsFireAreaCall = nullptr;
+        // Burnt out and extinguished grass, before it gives its area up: the look-up of the area, whose answer nothing
+        // uses any more. It is what the build kept of the stripped block that ends the buildings' part.
+        uint8_t* FindElementEffectAreaCalls[2] = {};
+        // How the spatial manager's Tick starts burning grass's interaction with an actor.
+        int32_t CreateInteractParamsIndex = -1;
+        void* InitializeLandscapeInteractParams = nullptr;
+        void* BeginInteract = nullptr;
+    };
+    bool ResolveFortCurieLandscapeFireLive(FFortCurieLandscapeFire& Out);
     // From 13.20: every call the build left of AFortSafeZoneIndicator's three stripped members, all of the shared empty
     // function (13.20: 16 sites in 6 functions). Both offsets are the members holding the indicator (the game mode's and
     // the game state's SafeZoneIndicator). False, with an error, when either of the two setters has no call.

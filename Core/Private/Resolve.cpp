@@ -12855,6 +12855,110 @@ bool Finder::ResolveFortCurieSpatialManagerLive(FFortCurieSpatialManagerCalls& O
     return true;
 }
 
+bool Finder::ResolveFortCurieLandscapeFireLive(FFortCurieLandscapeFire& Out)
+{
+    if (!CdoVTable(L"/Script/FortniteGame.FortCurieSpatialManager"))
+    {
+        return false;
+    }
+    // The RVAs are 13.00's (CL-13649278), then 13.20's (CL-13777676).
+    const uintptr_t Notify = FunctionOf(L"FFortCurieGrassGrid::NotifyActorIgnited"); // 0x21E27F0, 0x225AE90
+    const uintptr_t Ignite = FunctionOf(L"FFortCurieGrassGrid::IgniteGrassInBounds"); // 0x21E0220, 0x2259340
+    const uintptr_t Process = FunctionOf(L"FFortCurieGrassGrid::ProcessLocationToIgnite"); // 0x21E6A00, 0x22608D0
+    const uintptr_t AddArea = FunctionOf(L"STAT_FFortCurieElementSpatialGridAddElementEffectArea"); // 0x21D2820, 0x224CFB0
+    const uintptr_t RemoveArea = FunctionOf(L"STAT_FFortCurieElementSpatialGridRemoveElementEffectArea"); // 0x21EA7E0, 0x2264700
+    const uintptr_t Overlaps = FunctionOf(L"Starting a landscape fire interact with %s - Area Handle %d"); // 0x21F3460, 0x226DC40
+    if (!Notify || !Ignite || !Process || !AddArea || !RemoveArea || !Overlaps)
+    {
+        Log::Error(L"Finder: the landscape fire's functions are not all found (NotifyActorIgnited {}, IgniteGrassInBounds {}, ProcessLocationToIgnite {}, AddElementEffectArea {}, "
+            L"RemoveElementEffectArea {}, the overlaps' interactions {}): fire doesn't spread between grass and buildings", Notify != 0, Ignite != 0, Process != 0, AddArea != 0, RemoveArea != 0, Overlaps != 0);
+        return false;
+    }
+
+    const std::vector<uintptr_t> NotifyCalls = CallsTo(Notify, false);
+    // The material's bShouldIgniteLandscapeGrass: cmp byte ptr [rax+68h], 0; jge past; call (0x21E2951, 0x225AFF1).
+    const uintptr_t ShouldIgnite = FindInstruction(Notify, FunctionEnd(Notify), { 0x80, 0x78, -1, 0x00, 0x7D, 0x05, 0xE8 });
+
+    // The call after the new area's is FGameplayTag::MatchesTag (0x21E6C37), run only when
+    // Curie.Fire.AllowLandscapeFirePropagationToBuildings is on; what it led to is gone.
+    std::vector<std::pair<uintptr_t, uintptr_t>> Areas;
+    const auto ProcessCalls = DecodedDirectCalls(Process);
+    for (size_t Index = 0; Index + 1 < ProcessCalls.size(); ++Index)
+    {
+        const uintptr_t Next = ProcessCalls[Index + 1].first;
+        if (ProcessCalls[Index].second == AddArea && Next > ProcessCalls[Index].first && Next - ProcessCalls[Index].first < 0x40)
+        {
+            Areas.emplace_back(ProcessCalls[Index].first, Next);
+        }
+    }
+    // Under the same variable, right before each area's removal: FindElementEffectArea(Handle); if there is one,
+    // FFortGameplayTags::Get and the area's tag compared with NAME_None (0x21F1C01 and 0x21D7BFD, 0x226C3F1 and
+    // 0x22523CD). Both answers are unread.
+    const std::vector<uintptr_t> RemoveCalls = CallsTo(RemoveArea, false);
+    std::vector<uintptr_t> FindCalls;
+    uintptr_t FindArea = 0;
+    for (const uintptr_t Remove : RemoveCalls)
+    {
+        const auto Calls = DecodedDirectCalls(FunctionStart(Remove));
+        for (size_t Index = 3; Index < Calls.size(); ++Index)
+        {
+            if (Calls[Index].first == Remove && Remove - Calls[Index - 3].first < 0x40 && (!FindArea || FindArea == Calls[Index - 3].second))
+            {
+                FindArea = Calls[Index - 3].second;
+                FindCalls.push_back(Calls[Index - 3].first);
+            }
+        }
+    }
+
+    // lea rax, (what sets the parameters' magnitude from Curie.Fire.LandscapePropagationApplicationMagnitude and their
+    // fire: 0x21D49B0, which starts with movss xmm0, [rip+disp32]); ...; call qword ptr [r10+430h]
+    // (UCurieManager::CreateInteractParams...); ...; call UCurieManager::BeginInteract (0x21F41C8, 0x226E91B).
+    uintptr_t Initialize = 0;
+    uintptr_t Begin = 0;
+    int32_t ParamsIndex = -1;
+    int32_t Found = 0;
+    const auto OverlapCalls = DecodedDirectCalls(Overlaps);
+    for (const auto& [Lea, Target] : DecodedAddressesTaken(Overlaps))
+    {
+        if (!IsInText(Target) || Byte(Target) != 0xF3 || Byte(Target + 1) != 0x0F || Byte(Target + 2) != 0x10 || Byte(Target + 3) != 0x05)
+        {
+            continue;
+        }
+        const uintptr_t Virtual = FindInstruction(Lea, Lea + 0x40, { 0x41, 0xFF, 0x92, -1, -1, 0x00, 0x00 });
+        for (const auto& [Site, Callee] : OverlapCalls)
+        {
+            if (Virtual && Site > Virtual && Site - Virtual < 0x40)
+            {
+                Initialize = Target;
+                ParamsIndex = *reinterpret_cast<const int32_t*>(Virtual + 3) / 8;
+                Begin = Callee;
+                ++Found;
+                break;
+            }
+        }
+    }
+    if (NotifyCalls.size() != 1 || !ShouldIgnite || Areas.size() != 1 || FindCalls.size() != 2 || Found != 1)
+    {
+        Log::Error(L"Finder: the landscape fire has {} NotifyActorIgnited calls (1 expected), its grass test {}, {} new areas (1), {} looked up at their end (2) and {} interaction starts (1): fire doesn't "
+            L"spread between grass and buildings", NotifyCalls.size(), ShouldIgnite != 0, Areas.size(), FindCalls.size(), Found);
+        return false;
+    }
+    Out.NotifyActorIgnitedCall = reinterpret_cast<uint8_t*>(NotifyCalls[0]);
+    Out.ShouldIgniteLandscapeCall = reinterpret_cast<uint8_t*>(ShouldIgnite + 6);
+    Out.IgniteGrassInBounds = reinterpret_cast<void*>(Ignite);
+    Out.AddElementEffectAreaCall = reinterpret_cast<uint8_t*>(Areas[0].first);
+    Out.IsFireAreaCall = reinterpret_cast<uint8_t*>(Areas[0].second);
+    Out.FindElementEffectAreaCalls[0] = reinterpret_cast<uint8_t*>(FindCalls[0]);
+    Out.FindElementEffectAreaCalls[1] = reinterpret_cast<uint8_t*>(FindCalls[1]);
+    Out.CreateInteractParamsIndex = ParamsIndex;
+    Out.InitializeLandscapeInteractParams = reinterpret_cast<void*>(Initialize);
+    Out.BeginInteract = reinterpret_cast<void*>(Begin);
+    Log::Info(L"Finder: FFortCurieGrassGrid::NotifyActorIgnited 0x{:X} is stripped (called at 0x{:X}), IgniteGrassInBounds is 0x{:X}; ProcessLocationToIgnite's buildings are stripped at 0x{:X}, their end at 0x{:X} and 0x{:X}; "
+        L"UCurieManager::BeginInteract is 0x{:X}, its parameters slot 0x{:X}", Notify - ImageBase(), NotifyCalls[0] - ImageBase(), Ignite - ImageBase(), Areas[0].second - ImageBase(), FindCalls[0] - ImageBase(), FindCalls[1] - ImageBase(),
+        Begin - ImageBase(), ParamsIndex);
+    return true;
+}
+
 bool Finder::ResolveAthenaAIPerceptionLive()
 {
     // 6.x's UAthenaAISystem::StartPlay (6.20 CL-4497486 0xAABEA0) runs UAISystem's, then, when the world's game mode is

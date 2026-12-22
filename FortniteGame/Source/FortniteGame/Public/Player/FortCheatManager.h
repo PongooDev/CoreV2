@@ -374,7 +374,7 @@ public:
     static bool SplitCheatTarget(const FString& Msg, FString& OutCommand, FString& OutTarget);
     // "healthpercent" for "sethealthpercent", "bloom" for "togglebloom" (#155): the command name Name means. A name that
     // is a command already (IsKnown, or an exec function of the player's controller, cheat manager or pawn) stays as it
-    // is; else "set" or "toggle" in front of it, when that makes one. Lower case.
+    // is; else "set" or "toggle" in front of it, when that makes one, or "teleport" for "tp" (#1205). Lower case.
     static FString ResolveCommandName(APlayerController* PlayerController, const FString& Name, bool (*IsKnown)(const FString&));
     // The player whose display name is Name (case-insensitive) or uniquely starts with it; else null and OutError says why.
     static AFortPlayerController* FindCheatTarget(const UObject* WorldContextObject, const FString& Name, FString& OutError);

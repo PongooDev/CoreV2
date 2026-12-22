@@ -818,7 +818,7 @@ static constexpr FCoreCheat CoreCheats[] = {
     { L"Weapons", nullptr, L"bloom [on | off]", L"no spread (your game only)", ECheatMode::Both },
     { L"Weapons", nullptr, L"recoil [on | off]", L"no recoil (your game only)", ECheatMode::Both },
     { L"Weapons", nullptr, L"repair [all]", L"full durability", ECheatMode::Both },
-    { L"Movement", L"Teleport", L"teleport", L"to where you look", ECheatMode::Both },
+    { L"Movement", L"Teleport", L"teleport", L"to where you look (tp)", ECheatMode::Both },
     { L"Movement", L"TeleportToLocation", L"teleporttolocation <x> <y> <z>", L"to a location", ECheatMode::Both },
     { L"Movement", nullptr, L"teleportto <player>", L"next to a player", ECheatMode::Both },
     { L"Movement", nullptr, L"bring <player | all>", L"a player to you", ECheatMode::Both },
@@ -7089,6 +7089,11 @@ FString UFortCheatManager::ResolveCommandName(APlayerController* PlayerControlle
         {
             return Prefix + Lowered;
         }
+    }
+    // Core's own short name (#1205).
+    if (Lowered.Equals(TEXT("tp")) && IsCommand(TEXT("teleport")))
+    {
+        return TEXT("teleport");
     }
     return Lowered;
 }

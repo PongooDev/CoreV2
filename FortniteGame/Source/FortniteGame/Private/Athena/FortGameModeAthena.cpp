@@ -3309,6 +3309,10 @@ namespace
 static FDefaultLootRows DefaultTierRows{ L"/Game/Items/Datatables/AthenaLootTierData_Client.AthenaLootTierData_Client" };
 static FDefaultLootRows DefaultPackageRows{ L"/Game/Items/Datatables/AthenaLootPackages_Client.AthenaLootPackages_Client" };
 
+// The tier groups MergeDefaultLootRows gave a table. The tables are rooted (RolledLootTable) and keep the rows for the
+// process, so these stay too.
+static TArray<TPair<UDataTable*, FName>> AddedDefaultTierGroups;
+
 // The playlists' tables are in the game state's CurrentPlaylistData from 3.5; before it (PlaylistDataTables) they
 // keep the game's own rows.
 static bool MergesDefaultLootRows()
@@ -3397,8 +3401,29 @@ static void MergeDefaultLootRows(int32_t PlaylistId, const TPair<UDataTable*, UD
     {
         return;
     }
-    const int32_t Tiers = MergeDefaultRows<FFortLootTierData>(DefaultTierRows, RolledLootTable(DefaultTierRows, PlaylistTables.Key),
+    UDataTable* const TierTable = RolledLootTable(DefaultTierRows, PlaylistTables.Key);
+    TSet<FName> OwnTierGroups;
+    if (TierTable && static_cast<UScriptStruct*>(TierTable->RowStruct) == DefaultTierRows.Struct)
+    {
+        for (auto& Pair : TierTable->GetRowMap())
+        {
+            OwnTierGroups.Add(static_cast<FName>(reinterpret_cast<const FFortLootTierData*>(Pair.Value)->TierGroup));
+        }
+    }
+    const int32_t Tiers = MergeDefaultRows<FFortLootTierData>(DefaultTierRows, TierTable,
         [](FFortLootTierData& Row) { return static_cast<FName>(Row.TierGroup); });
+    if (Tiers > 0)
+    {
+        for (auto& Pair : TierTable->GetRowMap())
+        {
+            const FName TierGroup = reinterpret_cast<const FFortLootTierData*>(Pair.Value)->TierGroup;
+            if (!OwnTierGroups.Contains(TierGroup))
+            {
+                OwnTierGroups.Add(TierGroup);
+                AddedDefaultTierGroups.Add({ TierTable, TierGroup });
+            }
+        }
+    }
     const int32_t Packages = MergeDefaultRows<FFortLootPackageData>(DefaultPackageRows, RolledLootTable(DefaultPackageRows, PlaylistTables.Value),
         [](FFortLootPackageData& Row) { return static_cast<FName>(Row.LootPackageID); });
     if (Tiers > 0 || Packages > 0)
@@ -3431,18 +3456,39 @@ static bool OverrideTablesHaveTierGroup(UCompositeDataTable* Composite, FName Ti
     return false;
 }
 
+// Whether a playlist's plain loot tier table has rows of TierGroup of its own, not the defaults' MergeDefaultLootRows added.
+static bool PlainTableHasTierGroup(UDataTable* Table, FName TierGroup)
+{
+    for (const TPair<UDataTable*, FName>& Added : AddedDefaultTierGroups)
+    {
+        if (Added.Key == Table && Added.Value == TierGroup)
+        {
+            return false;
+        }
+    }
+    for (auto& Pair : Table->GetRowMap())
+    {
+        if (static_cast<FName>(reinterpret_cast<const FFortLootTierData*>(Pair.Value)->TierGroup) == TierGroup)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Season 12's faction chests (Tiered_Chest_Athena_FactionChest(_NoLocks): EgoLootTier, AlterLootTier, NeutralLootTier)
 // search Loot_AthenaTreasure_Blue / _Red / _White once their faction is set. Epic's One Shot data (12.00 to 12.21,
 // Playlist_Low_*: AthenaCompositeLTD_Low = AthenaLootTierData_Client + Low/OverrideLootTierData) overrides
 // Loot_AthenaTreasure with snipers but never covered the faction groups, so those chests kept the default rows'
 // pistols and ARs. The owner ruled it a bug (#1083) and asked for the playlist's sniper treasure there: a faction group
 // the playlist's own override tables have no row of rolls their Loot_AthenaTreasure when they override that. Default
-// playlists, whose tables override nothing, and builds without composite tables keep the group.
+// playlists, whose tables override nothing, and builds without composite tables keep the group. Unvaulted's table is a
+// plain one (13.30 Playlist_Unvaulted_*: 9 tier groups, no faction ones), so MergeDefaultLootRows gave those chests the
+// season's own weapons: a group it added rolls the table's Loot_AthenaTreasure the same way.
 static FName RedirectFactionTreasureGroup(const AFortGameModeAthena* GameMode, FName TierGroup)
 {
     static const wchar_t* const FactionPrefix = L"Loot_AthenaTreasure_";
-    if (TierGroup.IsNone() || TablesGameMode.Get() != GameMode || !TablesLoot.Key || !UCompositeDataTable::HasParentTables()
-        || !TablesLoot.Key->IsA(UCompositeDataTable::StaticClass()))
+    if (TierGroup.IsNone() || TablesGameMode.Get() != GameMode || !TablesLoot.Key || !UCompositeDataTable::HasParentTables())
     {
         return TierGroup;
     }
@@ -3451,10 +3497,18 @@ static FName RedirectFactionTreasureGroup(const AFortGameModeAthena* GameMode, F
     {
         return TierGroup;
     }
-    UCompositeDataTable* Composite = static_cast<UCompositeDataTable*>(TablesLoot.Key);
+    UCompositeDataTable* const Composite = TablesLoot.Key->IsA(UCompositeDataTable::StaticClass()) ? static_cast<UCompositeDataTable*>(TablesLoot.Key) : nullptr;
+    if (!Composite && static_cast<UScriptStruct*>(TablesLoot.Key->RowStruct) != DefaultTierRows.Struct)
+    {
+        return TierGroup;
+    }
+    const auto HasTierGroup = [Composite](FName Group)
+    {
+        return Composite ? OverrideTablesHaveTierGroup(Composite, Group) : PlainTableHasTierGroup(TablesLoot.Key, Group);
+    };
     const FString BaseName = GroupName.Left(static_cast<int32_t>(wcslen(FactionPrefix)) - 1);
     const FName BaseGroup(*BaseName, FNAME_Find);
-    if (BaseGroup.IsNone() || OverrideTablesHaveTierGroup(Composite, TierGroup) || !OverrideTablesHaveTierGroup(Composite, BaseGroup))
+    if (BaseGroup.IsNone() || HasTierGroup(TierGroup) || !HasTierGroup(BaseGroup))
     {
         return TierGroup;
     }
@@ -3462,7 +3516,7 @@ static FName RedirectFactionTreasureGroup(const AFortGameModeAthena* GameMode, F
     if (!Logged.Contains(TierGroup))
     {
         Logged.Add(TierGroup);
-        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: playlist %d's loot tables override %s but not %s, so its chests roll %s"), TablesPlaylistId,
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: playlist %d's own loot tables have %s but not %s, so its chests roll %s"), TablesPlaylistId,
             *BaseName, *GroupName, *BaseName);
     }
     return BaseGroup;

@@ -56,4 +56,6 @@ public:
     // navigation system registers the data and makes its generator.
     DefineUProperty(uint8_t, RuntimeGeneration)
     static bool HasRuntimeGeneration() { return Member_RuntimeGeneration.IsAvailable(); }
+    // Drops the generator's pending and running tiles. False where the build's isn't found: nothing is dropped.
+    bool CancelBuild();
 };

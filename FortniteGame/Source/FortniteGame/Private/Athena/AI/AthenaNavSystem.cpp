@@ -1998,8 +1998,7 @@ static void RebuildPlayerBotNavigationData(UNavigationSystem* NavSys, const wcha
         return;
     }
     // The game's release of the initial lock (UFortNavSystem::ReleaseInitialBuildingLock) rebuilds only with
-    // bRebuildOnInitialUnlock, and the generator's RebuildAll is what gives it its origin (see Tick). Invoker-only, it marks
-    // the invokers' tiles alone.
+    // bRebuildOnInitialUnlock, and the generator's RebuildAll is what gives it its origin (see Tick).
     PlayerBotNavDataRebuilt = FWeakObjectPtr(reinterpret_cast<UObject*>(NavData));
     const double Started = NowMs();
     // The octree the tiles gather from: nothing to do where the game's unlock populated it.
@@ -2008,7 +2007,14 @@ static void RebuildPlayerBotNavigationData(UNavigationSystem* NavSys, const wcha
         NavSys->ConditionalPopulateNavOctree();
     }
     NavSys->RebuildAll();
-    UE_LOG(LogAthenaNavMesh, Log, TEXT("Battle Royale navigation: %s rebuilt %s with the build lock open (%.0f ms): its tiles are generated around the bots"), *NameOf(NavData), When, NowMs() - Started);
+    // RebuildAll marks the whole navigation bounds dirty. The engine's generator then skips the tiles outside its active ones;
+    // the Athena generator's MarkDirtyTiles for active tiles only (13.00 0x1B28060) doesn't, most likely because Epic's server
+    // had the island built and never marked all of it: 104,304 tiles queued on 13.00, done about 100 a second, with the bots' own tiles waiting
+    // among them for the whole match. No tile is active yet (the invokers' first update comes with the open lock's next Tick,
+    // and UpdateActiveTiles queues each tile that becomes active itself), so everything queued here goes.
+    const bool bDropped = NavData->CancelBuild();
+    UE_LOG(LogAthenaNavMesh, Log, TEXT("Battle Royale navigation: %s rebuilt %s with the build lock open (%.0f ms)%s: its tiles are generated around the bots"), *NameOf(NavData), When, NowMs() - Started,
+        bDropped ? TEXT(", the island's tiles it queued dropped") : TEXT(", CancelBuild not found: the island's tiles are queued before the bots'"));
 }
 
 bool UAthenaNavSystem::SpawnMissingPlayerBotNavigationData(UWorld* World)

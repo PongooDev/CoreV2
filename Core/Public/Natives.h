@@ -945,6 +945,10 @@ namespace Natives
     // The navigation data slots those two call: ANavigationData::RebuildAll (13.00 0xD3), ARecastNavMesh::UpdateActiveTiles
     // (0xF4), and the one UpdateActiveTiles hands the tiles that left the invokers to (0xF5). -1 where not found.
     inline int32_t ANavigationData_RebuildAllIndex = -1;
+    // ANavigationData::CancelBuild, two slots on (RebuildAll, EnsureBuildCompletion, CancelBuild): it hands the call to its
+    // generator, whose own virtuals keep that order (13.00 0x4E6B020: `mov rcx, [rcx+2E0h]; test rcx, rcx; jz; mov rax, [rcx];
+    // jmp [rax+18h]`). The generator forgets its pending tiles and discards the running ones (13.00 0x4E99F40).
+    inline int32_t ANavigationData_CancelBuildIndex = -1;
     inline int32_t ARecastNavMesh_UpdateActiveTilesIndex = -1;
     inline int32_t ARecastNavMesh_RemoveTilesIndex = -1;
     // static UNavigationSystem::InitializeForWorld(UWorld*, FNavigationSystemRunMode): makes the world's navigation system

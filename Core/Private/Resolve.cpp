@@ -13931,10 +13931,17 @@ bool Finder::ResolveNavigationSystemLive()
         };
         Natives::ANavigationData_RebuildAllIndex = LastVirtualSlot(VirtualRebuild, VirtualRebuildEnd);
         Natives::ARecastNavMesh_UpdateActiveTilesIndex = LastVirtualSlot(BuildRawTarget, Finder::FunctionEnd(BuildRawTarget));
+        // CancelBuild by its body, the generator's third virtual after its destructor.
+        const int32_t CancelBuildSlot = Natives::ANavigationData_RebuildAllIndex >= 0 ? Natives::ANavigationData_RebuildAllIndex + 2 : -1;
+        const uintptr_t CancelBuild = VTableEntry(CdoVTable(L"/Script/NavigationSystem.RecastNavMesh"), CancelBuildSlot);
+        if (CancelBuild && FindInstruction(CancelBuild, CancelBuild + 20, { 0x48, 0x8B, 0x89, -1, -1, 0x00, 0x00, 0x48, 0x85, 0xC9, 0x74, -1, 0x48, 0x8B, 0x01, 0x48, 0xFF, 0x60, 0x18, 0xC3 }) == CancelBuild)
+        {
+            Natives::ANavigationData_CancelBuildIndex = CancelBuildSlot;
+        }
         const uintptr_t UpdateActiveTiles = VTableEntry(CdoVTable(L"/Script/NavigationSystem.RecastNavMesh"), Natives::ARecastNavMesh_UpdateActiveTilesIndex);
         Natives::ARecastNavMesh_RemoveTilesIndex = UpdateActiveTiles ? LastVirtualSlot(UpdateActiveTiles, Finder::FunctionEnd(UpdateActiveTiles)) : -1;
-        Log::Info(L"Finder: ANavigationData::RebuildAll slot 0x{:X}, ARecastNavMesh::UpdateActiveTiles slot 0x{:X}, RemoveTiles slot 0x{:X}",
-            Natives::ANavigationData_RebuildAllIndex, Natives::ARecastNavMesh_UpdateActiveTilesIndex, Natives::ARecastNavMesh_RemoveTilesIndex);
+        Log::Info(L"Finder: ANavigationData::RebuildAll slot 0x{:X}, CancelBuild slot 0x{:X}, ARecastNavMesh::UpdateActiveTiles slot 0x{:X}, RemoveTiles slot 0x{:X}",
+            Natives::ANavigationData_RebuildAllIndex, Natives::ANavigationData_CancelBuildIndex, Natives::ARecastNavMesh_UpdateActiveTilesIndex, Natives::ARecastNavMesh_RemoveTilesIndex);
     }
     if (UpdateInvokers && !Natives::UNavigationSystem_RebuildAll && Natives::UNavigationSystemV1_RebuildAllIndex < 0)
     {
@@ -27276,6 +27283,17 @@ bool Finder::ResolveAthenaNavSystemRemoveNavigationLocks()
                 OctreeLockOffset = *reinterpret_cast<const int32_t*>(At + 2);
                 Remove = Target;
             }
+        }
+        // 13.00 (CL-13649278 0x1B36120) clears the lock in a function of its own (0x4E888A0, SetNavigationOctreeLock):
+        // `movzx eax, byte ptr [rcx+318h]; mov rdi, rcx; and al, 1; jz; ...; xor edx, edx; ...; call; mov rax, [rdi]`,
+        // then the same two virtual calls.
+        const uintptr_t Load = OctreeLockOffset < 0 ? FindInstruction(Target, Target + 0x10, { 0x0F, 0xB6, 0x81, -1, -1, -1, -1 }) : 0;
+        const uintptr_t Test = Load ? FindInstruction(Load + 7, Load + 0x10, { 0x24, 0x01 }) : 0;
+        const uintptr_t NoLock = Test ? FindInstruction(Test + 2, Test + 0x20, { 0x33, 0xD2 }) : 0;
+        if (NoLock && FindInstruction(NoLock + 2, NoLock + 0x10, { 0xE8, -1, -1, -1, -1, 0x48, 0x8B }))
+        {
+            OctreeLockOffset = *reinterpret_cast<const int32_t*>(Load + 3);
+            Remove = Target;
         }
         if (Remove)
         {

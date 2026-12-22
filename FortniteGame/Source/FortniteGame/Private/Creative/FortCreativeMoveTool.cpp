@@ -1486,10 +1486,35 @@ static bool MakePlaysetPropVariantData(uint32_t Digits, TArray<uint8_t>& ActorDa
     return true;
 }
 
+// The GUID of the Creative music blocks' note variable (Index, int), from 12.61's prop records: the editor wrote it into the
+// data the names were hashed from, and 13.x's cooked files leave it out, so no actor in a level fits a note's name. The
+// digits confirm each note found with it (404 props).
+static const FGuid MusicBlockIndexGuid = { 0x3EF417B2, 0x414F05D1, 0x7530209A, 0xCD98F453 };
+
+// Gives the template the note its prop's digits stand for; false where none fits, as for every other prop.
+static bool FindMusicBlockNote(FActorTemplateRecord& Template, const FString& PropName)
+{
+    // Two octaves: 13.00's music block gallery.
+    for (int32_t Note = 0; Note < 24; ++Note)
+    {
+        Template.ActorData.Empty();
+        AddDataTag(Template.ActorData, L"Index", L"IntProperty", sizeof(Note), 0);
+        Template.ActorData.Add(1);
+        AddDataBytes(Template.ActorData, &MusicBlockIndexGuid, sizeof(MusicBlockIndexGuid));
+        AddDataBytes(Template.ActorData, &Note, sizeof(Note));
+        AddDataBytes(Template.ActorData, NoMoreProperties, sizeof(NoMoreProperties));
+        if (IsPlaysetPropTemplate(Template, PropName))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 // The record of a prop no level has (13.30's Primitive Shapes gallery: 178 classes, its level isn't in the paks). The class
 // is one the prop's playsets count in ActorClassCount. A prop without digits has nothing else in its record (110 of
-// 12.61's list components, all without data too); a variant's data is in the table, and is only used where it gives the
-// prop's own digits. Null where neither fits.
+// 12.61's list components, all without data too); a variant's data is in the table, or a note's, and is only used where it
+// gives the prop's own digits. Null where neither fits.
 static TSharedPtr<const FActorTemplateRecord> MakePlaysetPropTemplate(UFortPlaysetPropItemDefinition* Prop)
 {
     const FString PropName = Prop->GetName();
@@ -1498,13 +1523,14 @@ static TSharedPtr<const FActorTemplateRecord> MakePlaysetPropTemplate(UFortPlays
         return nullptr;
     }
     TSharedPtr<FActorTemplateRecord> Template = MakeShared<FActorTemplateRecord>();
+    bool bMayBeNote = false;
     if (!IsPlaysetPropVariant(PropName))
     {
         AddDataBytes(Template->ActorData, NoMoreProperties, sizeof(NoMoreProperties));
     }
     else if (!MakePlaysetPropVariantData(static_cast<uint32_t>(std::wcstoul(*PropName.Right(8), nullptr, 16)), Template->ActorData))
     {
-        return nullptr;
+        bMayBeNote = true;
     }
     bool bIsCopy = false;
     const FScriptMapLayout Layout = FScriptMap::GetScriptLayout(sizeof(FSoftObjectPtr), alignof(FSoftObjectPtr), sizeof(int32_t), alignof(int32_t));
@@ -1536,9 +1562,10 @@ static TSharedPtr<const FActorTemplateRecord> MakePlaysetPropTemplate(UFortPlays
             {
                 const FName Previous = Template->ActorClassPath;
                 Template->ActorClassPath = Path;
-                if (IsPlaysetPropTemplate(*Template, PropName))
+                if (bMayBeNote ? FindMusicBlockNote(*Template, PropName) : IsPlaysetPropTemplate(*Template, PropName))
                 {
-                    bIsCopy = bCopy;
+                    // The digits fit one class only.
+                    bIsCopy = bCopy && !IsPlaysetPropVariant(PropName);
                 }
                 else
                 {

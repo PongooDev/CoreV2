@@ -36,6 +36,26 @@ static void HookIdleMode(bool bEngineUp)
     }
 }
 
+// The build's Config/Windows/WindowsEngine.ini sets p.IterationsPerTimeSlice = 0 (best guess: Epic's Linux servers didn't
+// read this ini). Chaos then can't refresh the tree the scene queries use: FPBDRigidsEvolutionBase's acceleration structure
+// task (13.20 0x3EBE350, 13.00 0x3DFFB20) counts a tree it has just made as still in progress, but without time slices that
+// tree is complete at once, so the next step makes it again and ComputeIntermediateSpatialAcceleration (13.20 0x3EB8880)
+// never swaps it in. Everything spawned since stays in the old tree's dirty list, which every sweep walks (6,400 entries, a
+// quarter of the game thread, in a 13.20 match).
+static void RestoreServerTimeSlice()
+{
+    IConsoleVariable* IterationsPerTimeSlice = Natives::IConsoleManager_Singleton ? IConsoleManager::Get().FindConsoleVariable(L"p.IterationsPerTimeSlice") : nullptr;
+    if (!IterationsPerTimeSlice || IterationsPerTimeSlice->GetInt() != 0)
+    {
+        return;
+    }
+
+    // 13.00's and 13.20's own default (0x839AFDC, 0x851145C). It can't be read back once the ini has replaced it.
+    constexpr int32_t DefaultIterationsPerTimeSlice = 4000;
+    IterationsPerTimeSlice->Set(DefaultIterationsPerTimeSlice, ECVF_SetByCode);
+    UE_LOG(LogInit, Log, TEXT("FEngineLoop: p.IterationsPerTimeSlice set to %d (the Windows ini's 0 stops the physics tree's refresh)"), IterationsPerTimeSlice->GetInt());
+}
+
 void FEngineLoop::Hook()
 {
     uint8_t* RegularClient = Sites::PreInitRegularClient;
@@ -71,6 +91,7 @@ void FEngineLoop::HookAfterPreInit()
     }
 
     HookIdleMode(true);
+    RestoreServerTimeSlice();
 }
 
 void FEngineLoop::HookAfterPreInitUntilStart()
@@ -86,6 +107,7 @@ void FEngineLoop::HookAfterPreInitUntilStart()
     }
 
     HookIdleMode(true);
+    RestoreServerTimeSlice();
 }
 
 void FEngineLoop::ServerAtStart()

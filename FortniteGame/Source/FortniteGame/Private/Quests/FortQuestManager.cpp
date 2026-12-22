@@ -118,6 +118,8 @@ static FName DirectStatObjective;
 static bool bInTimedDamageFlush = false;
 // Set while SendBuildingDamageEvent sends its event: only an objective that names a Building.Type takes it.
 static bool bSendingBuildingDamage = false;
+// Set while FlushDamageDone sends the damage recorded against a building: only a row that names a Building.Resource takes it.
+static bool bSendingRecordedBuildingDamage = false;
 
 // Whether the match's playlist keeps its players' quests where they are (Playground's bIgnoreDefaultQuests, CoreV2
 // #344). False before 3.5, whose playlists aren't data assets.
@@ -1139,11 +1141,18 @@ static const FFortQuestObjectiveStatTableRow* StatRowOf(const FDataTableRowHandl
     return Table && !RowName.IsNone() ? Table->FindRow<FFortQuestObjectiveStatTableRow>(RowName, ContextString, false) : nullptr;
 }
 
+// Whether the row asks for a target of some Building.Resource ("damage opponent structures with a minigun, explosives").
+static bool AsksForBuildingResource(const FFortQuestObjectiveStatTableRow* Row)
+{
+    const FName BuildingResource(L"Building.Resource", FNAME_Find);
+    return !BuildingResource.IsNone() && RowTagNamesOf(Row).Target.Contains(BuildingResource);
+}
+
 // A stat row takes the event when it is of the event's type and the event has every tag the row names (1.9.1
 // 0x87C830).
 static bool RowMatches(const FFortQuestObjectiveStatTableRow* Row, uint8_t Type, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags)
 {
-    if (!Row || static_cast<uint8_t>(Row->Type) != Type)
+    if (!Row || static_cast<uint8_t>(Row->Type) != Type || (bSendingRecordedBuildingDamage && !AsksForBuildingResource(Row)))
     {
         return false;
     }
@@ -1248,7 +1257,7 @@ static const FFortQuestObjectiveStat* MatchingInlineStat(FFortMcpQuestObjectiveI
     TStructArray<FFortQuestObjectiveStat>& Stats = Objective.InlineObjectiveStats;
     for (int32_t Index = 0; Index < Stats.Num(); ++Index)
     {
-        if (bSendingBuildingDamage && !AsksForBuildingType(Stats[Index]))
+        if (bSendingRecordedBuildingDamage || (bSendingBuildingDamage && !AsksForBuildingType(Stats[Index])))
         {
             continue;
         }
@@ -2537,7 +2546,7 @@ static void SendStatEventToQuests(UFortQuestManager* This, const void* CustomSta
             KillerState->IncrementKillStreak();
         }
     }
-    if (PlayerController && !AssistedQuest && !bCustom && !bSendingBuildingDamage)
+    if (PlayerController && !AssistedQuest && !bCustom && !bSendingBuildingDamage && !bSendingRecordedBuildingDamage)
     {
         CheckForXPTriggerOnStatEvent(This, PlayerController, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count);
         CheckForTakedownXPEvents(This, PlayerController, Type, TargetObject, TargetTags, SourceTags, ContextTags);
@@ -3293,10 +3302,11 @@ void UFortQuestManager::HandlePawnDidDamage(AActor* DamagedActor, float Damage, 
     if (Pawn)
     {
         const FGameplayTag VehicleTag{ FName(L"Athena.Vehicle") };
+        const FGameplayTag BuildingTag{ FName(L"Building.Resource", FNAME_Find) };
         TArray<FDamageDoneTargetInfo>& Trackers = Pawn->TargetDamageDoneTrackers;
         for (int32_t Index = Trackers.Num() - 1; Index >= 0; --Index)
         {
-            if (Trackers[Index].TrackedTargetTags.HasTag(VehicleTag))
+            if (Trackers[Index].TrackedTargetTags.HasTag(VehicleTag) || (BuildingTag.IsValid() && Trackers[Index].TrackedTargetTags.HasTag(BuildingTag)))
             {
                 continue;
             }
@@ -3416,19 +3426,25 @@ static void FlushDamageDone(UFortQuestManager* QuestManager, AFortPawn* Pawn)
         FGameplayTagContainer TargetTags;
         FGameplayTagContainer SourceTags;
         int32_t Count;
+        bool bBuilding = false;
     };
     TArray<FDamageEvent> Events;
     const FGameplayTag VehicleTag{ FName(L"Athena.Vehicle") };
-    // A vehicle's entry is only there with an opponent in it (AFortAthenaVehicle's damage handling, 0x1363690).
+    // A vehicle's entry is only there with an opponent in it (AFortAthenaVehicle's damage handling, 0x1363690). An
+    // opponent's building has one of its own (Building.Resource is one of UFortGameData's DamageDoneTargetQuest_AllowedTags),
+    // with the hit's tags: Season 10's "structures with a minigun" and Season 11's "with explosives" (10.30 to 12.61's rows;
+    // no challenge 13.00 on gives asks for one).
+    const FGameplayTag BuildingTag{ FFortQuestObjectiveStat::HasTagConditions() ? FName() : FName(L"Building.Resource", FNAME_Find) };
     for (const FDamageDoneTargetInfo& Target : Targets)
     {
-        if (!Target.TrackedTargetTags.HasTag(VehicleTag))
+        const bool bBuilding = BuildingTag.IsValid() && Target.TrackedTargetTags.HasTag(BuildingTag);
+        if (!bBuilding && !Target.TrackedTargetTags.HasTag(VehicleTag))
         {
             continue;
         }
         for (const FDamageDoneSourceInfo& Source : Target.TrackedSourceData)
         {
-            Events.Add(FDamageEvent{ Target.TrackedTargetTags, Source.TrackedSourceTags, FMath::RoundToInt(Source.DamageAmount) });
+            Events.Add(FDamageEvent{ Target.TrackedTargetTags, Source.TrackedSourceTags, FMath::RoundToInt(Source.DamageAmount), bBuilding });
         }
     }
     // The groupings (DamageDone.Total, .Player, .AI, .PlayerWithDiamond, .Building, .Vehicle) are events of their own, with the
@@ -3463,9 +3479,11 @@ static void FlushDamageDone(UFortQuestManager* QuestManager, AFortPawn* Pawn)
         if (!bLogged)
         {
             bLogged = true;
-            UE_LOG(LogFortQuest, Log, TEXT("Quests: the first recorded damage event for %s: %d against %s"), *QuestManager->GetName(), Event.Count, Event.TargetTags.Num() > 0 ? L"a vehicle" : *DescribeDamageTags(Event.SourceTags));
+            UE_LOG(LogFortQuest, Log, TEXT("Quests: the first recorded damage event for %s: %d against %s"), *QuestManager->GetName(), Event.Count, Event.bBuilding ? L"a building" : Event.TargetTags.Num() > 0 ? L"a vehicle" : *DescribeDamageTags(Event.SourceTags));
         }
+        bSendingRecordedBuildingDamage = Event.bBuilding;
         QuestManager->SendStatEvent(EFortQuestObjectiveStatEvent::GetDamage(), nullptr, Event.TargetTags, SourceTags, ContextTags, Event.Count, false);
+        bSendingRecordedBuildingDamage = false;
     }
 #endif
 }

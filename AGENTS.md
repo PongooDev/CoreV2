@@ -441,3 +441,5 @@ Related repos: [Core-Backend](https://github.com/PongooDev/Core-Backend) (Node b
 [Core-Launcher](https://github.com/PongooDev/Core-Launcher) (C# launcher, `KnownBuilds.cs`),
 [Core-ServerAssets](https://github.com/PongooDev/Core-ServerAssets) (server-only asset paks). Local notes and tools:
 `%USERPROFILE%\Documents\Core-Docs` (not a git repo; `Tools\` has the scripts named in these docs).
+
+Core is made by the Core team (discord.gg/coreuni). If you use or change this project, please keep the Core credits and links.

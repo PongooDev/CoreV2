@@ -4328,6 +4328,9 @@ void UFortQuestManager::UnbindFromPlayerController(AFortPlayerController* FortPC
     const TStructArray<FFortQuestObjectiveCompletion>& Pending = PendingChanges;
     UE_LOG(LogFortQuest, Log, TEXT("UFortQuestManager::UnbindFromPlayerController: %s leaves with %d objective(s)' progress not saved yet"), FortPC ? *FortPC->GetName() : L"the player", Pending.Num());
     SaveProgress(this);
+    // The match is over for the player: a single match quest they left half done isn't carried into another match, should
+    // the quest manager outlive this one (3.0's 0xED1EC0 clears such stats at its one save, at the match's end).
+    UpdateStatsForSingleMatchQuests();
 #endif
 }
 

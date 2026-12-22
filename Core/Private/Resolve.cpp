@@ -7070,8 +7070,10 @@ static void ResolveSession()
             InitGameCandidates.push_back(Function);
         }
     }
-    for (const uintptr_t FortInitGame : InitGameCandidates)
+    const size_t NumReaders = InitGameCandidates.size();
+    for (size_t Index = 0; Index < InitGameCandidates.size(); ++Index)
     {
+        const uintptr_t FortInitGame = InitGameCandidates[Index];
         SessionClass = 0;
         SessionClassEntries = 0;
         for (void** Entry : VTablesWithEntry(FortInitGame))
@@ -7090,6 +7092,19 @@ static void ResolveSession()
         if (SessionClassEntries)
         {
             break;
+        }
+        // 13.30 (CL-13884634) reads the option in a function of its own (0x23EE3F0), which InitGame (0x23DEF80) calls:
+        // once no reader is a virtual with the getter after it, the functions calling the readers are tried.
+        for (size_t Reader = 0; Index + 1 == NumReaders && Reader < NumReaders; ++Reader)
+        {
+            for (const uintptr_t Site : Finder::CallsTo(InitGameCandidates[Reader], false))
+            {
+                const uintptr_t Function = Finder::FunctionStart(Site);
+                if (Function && std::find(InitGameCandidates.begin(), InitGameCandidates.end(), Function) == InitGameCandidates.end())
+                {
+                    InitGameCandidates.push_back(Function);
+                }
+            }
         }
     }
     Require(L"AFortGameMode::GetGameSessionClass", Natives::AFortGameMode_GetGameSessionClass, SessionClassEntries ? SessionClass : 0);

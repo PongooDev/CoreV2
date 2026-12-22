@@ -9375,6 +9375,28 @@ uint8_t* Finder::StrippedComplexCustomStatEvent(UFunction* SendComplexCustomStat
     return Matches == 1 ? Found : nullptr;
 }
 
+void Finder::ResolveQuestXPEventTable()
+{
+    // The XP check the builds keep for the bots' stat events (12.00 0x21CDBE0's log line, 12.21 0x22FE310, 12.50 0x240BAD0,
+    // 13.00 0x2884E60, 13.20 0x2919C90) first makes the table for the bot's world, and returns if it can't:
+    //   call InitializeXPEventTable; test al, al; jz (12.x +0x67, 13.x +0x63)
+    // which starts by looking whether there is one (13.00 0x2883760: cmp qword ptr [XPEventTable], 0).
+    const uintptr_t BotCheck = FunctionOf(L"XP Stat Event '%s' is once only and cleared by a bot");
+    const uintptr_t Call = BotCheck ? FindInstruction(BotCheck, BotCheck + 0xC0, { 0xE8, -1, -1, -1, -1, 0x84, 0xC0, 0x0F, 0x84 }) : 0;
+    const uintptr_t Initialize = Call ? Finder::RelativeTarget(Call, 1, 5) : 0;
+    const uintptr_t Compare = IsInText(Initialize) && Finder::FunctionStart(Initialize) == Initialize
+        ? FindInstruction(Initialize, Initialize + 0x40, { 0x48, 0x83, 0x3D, -1, -1, -1, -1, 0x00 }) : 0;
+    if (!Compare)
+    {
+        Log::Info(L"Finder: UFortQuestManager's shared XP event table: {}", BotCheck ? L"not found" : L"none in this build");
+        return;
+    }
+    Natives::UFortQuestManager_InitializeXPEventTable = reinterpret_cast<bool (*)(UWorld*)>(Initialize);
+    Natives::UFortQuestManager_XPEventTable = reinterpret_cast<UDataTable**>(Finder::RelativeTarget(Compare, 3, 8));
+    Log::Info(L"Finder: UFortQuestManager's shared XP event table at +0x{:X}, made by +0x{:X}",
+        Finder::RelativeTarget(Compare, 3, 8) - Finder::ImageBase(), Initialize - Finder::ImageBase());
+}
+
 bool Finder::ResolveQuestStatEventListenersLive(int32_t NumLists)
 {
     static bool bSearched = false;

@@ -261,6 +261,9 @@ public:
     TArray<TPair<FString, int32_t>> UpdateStatsForSingleMatchQuests();
     static bool HasCurrentQuests() { return Member_CurrentQuests.IsAvailable() && Member_PendingChanges.IsAvailable(); }
     static bool HasDoQuestStateLogging() { return Member_bDoQuestStateLogging.IsAvailable(); }
+    // Core's, 12.00 on: has the build make the quest managers' shared XP event table now, as the match's playlist is there,
+    // instead of at the first stat event, so a server's start shows it (logged).
+    static void PrepareXPEventTable(UWorld* World);
     static bool HasXPDelegates() { return Member_OnObjectiveStatXPGranted.IsAvailable() && Member_OnXpValueDeltasUpdate.IsAvailable(); }
     // Server ("cheat progressquest", #155): the objective of Quest moves Count on the way SendStatEventWithTags moves it
     // (1.9 0x8A5FB0): Count joins the manager's pending progress for the objective's BackendName, the flush sends it

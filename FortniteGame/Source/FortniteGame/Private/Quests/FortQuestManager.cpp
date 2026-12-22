@@ -1911,7 +1911,8 @@ static void ForgetGoneXPComponents()
     }
 }
 
-static UDataTable* QuestEventXPTable()
+// The game data's own table, the only one before 12.00.
+static UDataTable* GameDataXPTable()
 {
     static FWeakObjectPtr Loaded;
     if (UDataTable* Table = static_cast<UDataTable*>(Loaded.Get()))
@@ -1926,6 +1927,48 @@ static UDataTable* QuestEventXPTable()
         UE_LOG(LogFortQuest, Log, TEXT("XP events: %d rows in %s"), Table->GetRowMap().Num(), *Table->GetName());
     }
     return Table;
+}
+
+// 12.00 on the quest managers share a copy of it that the build makes on first use and keeps from garbage collection
+// (13.00 0x2883760, which returns at once while there is one): the playlist's QuestEventXPTableOverride, else UGameDataBR's,
+// with UFortGlobals::XPEventEntryHotfixes' thresholds and counts. A new quest manager drops it, the next use makes it again.
+// The stat events of the bots are left in the builds and take a bOnceOnly row they meet out of it ("XP Stat Event
+// 'Splash_First_FirstLanding' is once only and cleared by a bot"), so no player earns it after a bot did.
+static UDataTable* QuestEventXPTable(UWorld* World)
+{
+    if (!Natives::UFortQuestManager_InitializeXPEventTable || !World)
+    {
+        return GameDataXPTable();
+    }
+    UDataTable* const Table = Natives::UFortQuestManager_InitializeXPEventTable(World) ? *Natives::UFortQuestManager_XPEventTable : nullptr;
+    if (!Table || Table->GetRowMap().Num() <= 0)
+    {
+        static bool bReported = false;
+        if (!bReported)
+        {
+            bReported = true;
+            UE_LOG(LogFortQuest, Error, TEXT("XP events: the quest managers' shared table is %s, so the game data's is read"), Table ? TEXT("empty") : TEXT("not made"));
+        }
+        return GameDataXPTable();
+    }
+    static FWeakObjectPtr Reported;
+    if (Reported.Get() != Table)
+    {
+        Reported = FWeakObjectPtr(Table);
+        UDataTable* const GameDataTable = GameDataXPTable();
+        const FName FirstLanding(L"Splash_First_FirstLanding");
+        UE_LOG(LogFortQuest, Log, TEXT("XP events: the quest managers' shared table is made: %d rows (the game data's: %d), Splash_First_FirstLanding %s"), Table->GetRowMap().Num(),
+            GameDataTable ? GameDataTable->GetRowMap().Num() : 0, Table->FindRowUnchecked(FirstLanding) ? TEXT("in it") : TEXT("not in it"));
+    }
+    return Table;
+}
+
+void UFortQuestManager::PrepareXPEventTable(UWorld* World)
+{
+    if (Natives::UFortQuestManager_InitializeXPEventTable)
+    {
+        QuestEventXPTable(World);
+    }
 }
 
 // The accolade's definition, loaded: the XP component keeps only accolades the asset manager has in memory.
@@ -2204,7 +2247,7 @@ static void CheckForXPTriggerOnStatEvent(UFortQuestManager* QuestManager, AFortP
     AFortPlayerControllerAthena* AthenaController = UFortPlayerControllerAthenaXPComponent::IsAvailable() && UFortQuestManager::HasXPDelegates()
         ? Cast<AFortPlayerControllerAthena>(PlayerController) : nullptr;
     UFortPlayerControllerAthenaXPComponent* XPComponent = AthenaController ? static_cast<UFortPlayerControllerAthenaXPComponent*>(AthenaController->XPComponent) : nullptr;
-    UDataTable* Table = XPComponent && Count > 0 ? QuestEventXPTable() : nullptr;
+    UDataTable* Table = XPComponent && Count > 0 ? QuestEventXPTable(PlayerController->GetWorld()) : nullptr;
     if (!Table)
     {
         return;
@@ -2282,7 +2325,7 @@ static void SendCustomXPEvent(UFortQuestManager* QuestManager, AFortPlayerContro
     AFortPlayerControllerAthena* AthenaController = UFortPlayerControllerAthenaXPComponent::IsAvailable() && UFortQuestManager::HasXPDelegates()
         ? Cast<AFortPlayerControllerAthena>(PlayerController) : nullptr;
     UFortPlayerControllerAthenaXPComponent* XPComponent = AthenaController ? static_cast<UFortPlayerControllerAthenaXPComponent*>(AthenaController->XPComponent) : nullptr;
-    UDataTable* Table = XPComponent ? QuestEventXPTable() : nullptr;
+    UDataTable* Table = XPComponent ? QuestEventXPTable(PlayerController->GetWorld()) : nullptr;
     const FName Name(RowName, FNAME_Find);
     const FFortQuestObjectiveStatXPTableRow* Row = Table && !Name.IsNone() ? Table->FindRow<FFortQuestObjectiveStatXPTableRow>(Name, L"SendCustomXPEvent", false) : nullptr;
     if (!Row)
@@ -4195,6 +4238,7 @@ void UFortQuestManager::Hook()
         Finder::ResolvePlayerStateWeakSpotCount();
         Finder::ResolvePlayerStateKillStreak();
         Finder::ResolvePlayerStateLastKillDistance();
+        Finder::ResolveQuestXPEventTable();
     }
     if (!Natives::UFortQuestManager_bStatEventsStripped)
     {

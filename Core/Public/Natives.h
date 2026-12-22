@@ -137,6 +137,7 @@ struct FGameplayAbilitySpec;
 struct FGameplayAbilitySpecHandle;
 struct FActiveGameplayEffectHandle;
 struct FGameplayEventData;
+class UDataTable;
 class UWorld;
 struct FActorSpawnParameters;
 struct FFrame;
@@ -1019,6 +1020,10 @@ namespace Natives
     // empty function in place of the typed wrapper (Finder::StrippedQuestStatEventCalls). Core sends the events itself.
     inline void (*UFortQuestManager_SendCustomStatEvent)(UFortQuestManager* This, const void* ObjectiveStat, int32_t Count, bool bForceFlush) = nullptr;
     inline bool UFortQuestManager_bStatEventsStripped = false;
+    // 12.00 on: the quest managers' shared copy of the XP event table and the function that makes it for a world
+    // (Finder::ResolveQuestXPEventTable). Core's names: unnamed in the builds.
+    inline bool (*UFortQuestManager_InitializeXPEventTable)(UWorld* World) = nullptr;
+    inline UDataTable** UFortQuestManager_XPEventTable = nullptr;
     // 6.00 to 10.20: sends a Damage event for each entry of the controller's pawn's recorded damage and empties it
     // (9.00 0x17B45E0; Finder::ResolveFlushDamageDoneLive).
     inline void (*AFortPlayerController_FlushDamageDone)(AFortPlayerController* This) = nullptr;

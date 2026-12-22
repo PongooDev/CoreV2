@@ -3657,6 +3657,7 @@ static void AfterCurrentPlaylistLoaded(AFortGameModeAthena* Athena)
 {
     MatchEventsOf(Athena).PlaylistTimer.Invalidate();
     ApplyMatchPlaylist(Athena);
+    UFortQuestManager::PrepareXPEventTable(Athena->GetWorld());
 }
 
 namespace

@@ -2217,6 +2217,17 @@ namespace
         // Set by the worker; the game thread then stops copying tiles for it.
         TAtomic<bool> bFailed = false;
         DWORD Error = 0;
+
+        // Still open only when the world went before every tile was copied (CloseIslandSave never ran). Left open, the file
+        // couldn't be made again by this process's next match, nor deleted. The worker's jobs hold the save, so none is left.
+        ~FIslandSave()
+        {
+            if (File != INVALID_HANDLE_VALUE)
+            {
+                CloseHandle(File);
+                DeleteFileW(*TempPath);
+            }
+        }
     };
     using FIslandSavePtr = TSharedPtr<FIslandSave, ESPMode::ThreadSafe>;
 
@@ -2922,6 +2933,7 @@ static void CloseIslandSave(FIslandSave& Save)
     if (Save.File != INVALID_HANDLE_VALUE)
     {
         CloseHandle(Save.File);
+        Save.File = INVALID_HANDLE_VALUE;
     }
     if (!Save.bFailed.Load() && !Save.bReplacesUnusable && IsIslandFileMoreComplete(Save))
     {
@@ -3210,6 +3222,7 @@ static void TickIslandFile()
     if (!NavMesh)
     {
         File.Step = EIslandFileStep::Off;
+        File.Save = nullptr;
         return;
     }
     const double Now = NowMs();

@@ -1397,9 +1397,17 @@ namespace
         FString FileName;
         int32_t Id = 0;
     };
+
+    // A checkin sent while an upload of the same file had no answer (SendLastSave).
+    struct FSaveOverUpload
+    {
+        FWeakObjectPtr Component;
+        FString FileName;
+    };
 }
 
 static TArray<FLoadWaitingForSave> LoadsWaitingForSave;
+static TArray<FSaveOverUpload> SavesOverUpload;
 
 static USidecarSys* GetSidecarFor(const UFortLevelSaveComponent* Component)
 {
@@ -1467,6 +1475,23 @@ static DEFINE_FUNCTION(ExecHandleCloudFilesWritten)
 {
     P_FINISH;
     P_NATIVE_BEGIN;
+    // The first of a file's two answers cleared bOperationPending, and the other is still to come.
+    for (int32_t Index = SavesOverUpload.Num() - 1; Index >= 0; --Index)
+    {
+        const FSaveOverUpload Save = SavesOverUpload[Index];
+        const UFortLevelSaveComponent* const Saver = static_cast<UFortLevelSaveComponent*>(Save.Component.Get());
+        USidecarSys* const Sidecar = Saver ? GetSidecarFor(Saver) : nullptr;
+        FSidecarFileInfo* const Info = Sidecar ? Sidecar->FindFileInfo(FString(CreativeAppName), Save.FileName) : nullptr;
+        if (Info && Info->bOperationPending)
+        {
+            continue;
+        }
+        if (Info && reinterpret_cast<const UObject*>(Saver) == Context)
+        {
+            Info->bOperationPending = true;
+        }
+        SavesOverUpload.RemoveAt(Index);
+    }
     const TArray<FLoadWaitingForSave> Waiting = MoveTemp(LoadsWaitingForSave);
     LoadsWaitingForSave.Empty();
     for (const FLoadWaitingForSave& Load : Waiting)
@@ -1483,6 +1508,28 @@ static DEFINE_FUNCTION(ExecHandleCloudFilesWritten)
         }
     }
     P_NATIVE_END;
+}
+
+// Every island's OnFinishedWritingCloudFiles calls HandleCloudFilesWritten. False when the build can't.
+static bool BindCloudFilesWritten()
+{
+    static UFunction* Handler = nullptr;
+    static bool bLooked = false;
+    if (!bLooked)
+    {
+        bLooked = true;
+        UClass* const Class = UFortLevelSaveComponent::StaticClass();
+        const UProperty* const Written = Class->FindPropertyByName(FName(L"OnFinishedWritingCloudFiles"));
+        const UFunction* const Signature = Written && Written->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
+            ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Written)->SignatureFunction) : nullptr;
+        Handler = Signature && Finder::ResolveClassFunctionMap() ? Class->AddNativeFunction(L"HandleCloudFilesWritten", &ExecHandleCloudFilesWritten, Signature) : nullptr;
+    }
+    for (TObjectIterator<UFortLevelSaveComponent> It(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)); Handler && UFortLevelSaveComponent::HasOnFinishedWritingCloudFiles() && It; ++It)
+    {
+        FMulticastScriptDelegate& Written = It->OnFinishedWritingCloudFiles;
+        Written.AddUniqueDynamic(reinterpret_cast<UObject*>(*It), Handler->GetFName());
+    }
+    return Handler && UFortLevelSaveComponent::HasOnFinishedWritingCloudFiles();
 }
 
 // How long a load waits for a save whose end nothing broadcasts (its component is gone).
@@ -1502,22 +1549,7 @@ static bool WaitForCloudSave(UFortLevelSaveComponent* Component, USidecarSys* Si
     {
         return false;
     }
-    static UFunction* Handler = nullptr;
-    static bool bLooked = false;
-    if (!bLooked)
-    {
-        bLooked = true;
-        UClass* const Class = UFortLevelSaveComponent::StaticClass();
-        const UProperty* const Written = Class->FindPropertyByName(FName(L"OnFinishedWritingCloudFiles"));
-        const UFunction* const Signature = Written && Written->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-            ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Written)->SignatureFunction) : nullptr;
-        Handler = Signature && Finder::ResolveClassFunctionMap() ? Class->AddNativeFunction(L"HandleCloudFilesWritten", &ExecHandleCloudFilesWritten, Signature) : nullptr;
-    }
-    for (TObjectIterator<UFortLevelSaveComponent> It(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)); Handler && UFortLevelSaveComponent::HasOnFinishedWritingCloudFiles() && It; ++It)
-    {
-        FMulticastScriptDelegate& Written = It->OnFinishedWritingCloudFiles;
-        Written.AddUniqueDynamic(reinterpret_cast<UObject*>(*It), Handler->GetFName());
-    }
+    BindCloudFilesWritten();
     static int32_t LastId = 0;
     const int32_t Id = ++LastId;
     const FString User = Component->AccountIdOfOwner.ToString();
@@ -1533,6 +1565,7 @@ static bool WaitForCloudSave(UFortLevelSaveComponent* Component, USidecarSys* Si
         }
         const FLoadWaitingForSave Load = LoadsWaitingForSave[Index];
         LoadsWaitingForSave.RemoveAt(Index);
+        SavesOverUpload.RemoveAll([&Load](const FSaveOverUpload& Save) { return Save.FileName.Equals(Load.FileName, ESearchCase::IgnoreCase); });
         UFortLevelSaveComponent* const Waiting = static_cast<UFortLevelSaveComponent*>(Load.Component.Get());
         if (USidecarSys* const WaitingSidecar = Waiting ? GetSidecarFor(Waiting) : nullptr)
         {
@@ -2249,6 +2282,47 @@ static void FinishPlotLoad(UFortLevelSaveComponent* Component, bool bSucceeded, 
 #endif
 }
 
+#if WITH_SERVER_CODE
+// The island's save with its checkin, and whether its request went out: the cloud save says so for a refused one too
+// (it returns bIsAutoSaving, which the refusal clears a tick later). The sidecar refuses a checkin while the file's
+// periodic upload has no answer ("DssCheckin failed: file %s/%s has an operation pending already", 13.00 0x14B3CF0): the
+// edits since that upload were lost, and the file stayed checked out. The volume is cleared right after this, so the
+// checkin can't wait for the answer; it goes out now, with bOperationPending off for the call. The upload is older: the
+// DSS takes it first, or refuses it once the file is checked in.
+static bool SendLastSave(UFortLevelSaveComponent* Component, uint32_t Operation, const FString& FileName)
+{
+    const USidecarSys* const Sidecar = GetSidecarFor(Component);
+    const bool bUploading = Sidecar && IsCloudSavePending(Sidecar, FileName);
+    if (bUploading)
+    {
+        if (!BindCloudFilesWritten())
+        {
+            UE_LOG(LogFortLevelSaveComponent, Error, TEXT("Creative: %s's last upload has no answer yet, so the build refuses its checkin; what was built since is lost"), *FileName);
+            return false;
+        }
+        Sidecar->FindFileInfo(FString(CreativeAppName), FileName)->bOperationPending = false;
+    }
+    const bool bCalled = Component->SaveToCloudStorage(Operation);
+    // Looked up again: the save's meta may have moved the map.
+    FSidecarFileInfo* const Info = Sidecar ? Sidecar->FindFileInfo(FString(CreativeAppName), FileName) : nullptr;
+    const bool bSent = bCalled && (!Info || Info->bOperationPending);
+    if (bCalled && !bSent)
+    {
+        UE_LOG(LogFortLevelSaveComponent, Error, TEXT("Creative: the build refused %s's checkin (checked out %s)"), *FileName, Info->bIsCheckedOut ? L"yes" : L"no");
+    }
+    if (bUploading && bSent)
+    {
+        SavesOverUpload.Add({ FWeakObjectPtr(Component), FileName });
+        UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %s's last upload has no answer yet; its checkin goes out behind it"), *FileName);
+    }
+    else if (bUploading && Info)
+    {
+        Info->bOperationPending = true;
+    }
+    return bSent;
+}
+#endif
+
 // The loaded island's last save, with its checkin (the game's own cloud save, as the component's EndPlay calls it).
 static void CheckInLoadedPlot(UFortLevelSaveComponent* Component)
 {
@@ -2265,10 +2339,10 @@ static void CheckInLoadedPlot(UFortLevelSaveComponent* Component)
     // 8.20 0x11D4F40: CheckIn alone while the volume is in a game, else SaveAndCheckIn; from 11.21 always SaveAndCheckIn).
     AFortVolume* Volume = Component->GetVolume();
     const uint32_t Operation = Natives::UFortLevelSaveComponent_CloudSaveKnowsCheckIn && Volume && Volume->VolumeState == EVolumeState::ReadOnly ? Natives::ESaveOperation::CheckIn : Natives::ESaveOperation::SaveAndCheckIn;
-    const bool bSaved = Component->bIsLoaded && Component->SaveToCloudStorage(Operation);
+    const bool bSent = Component->bIsLoaded && SendLastSave(Component, Operation, File);
     UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %s's island %s unloads%s"), *Owner.ToString(), *File,
-        !Component->bIsLoaded ? L" before it loaded: nothing to save" : !bSaved ? L" unsaved (see the line above)"
-        : Operation == Natives::ESaveOperation::CheckIn ? L": checked in unsaved (its volume is in a game)" : L": saved and checked in");
+        !Component->bIsLoaded ? L" before it loaded: nothing to save" : !bSent ? L" unsaved (see the line above)"
+        : Operation == Natives::ESaveOperation::CheckIn ? L": its checkin is sent, unsaved (its volume is in a game)" : L": its save and checkin are sent");
 #endif
 }
 

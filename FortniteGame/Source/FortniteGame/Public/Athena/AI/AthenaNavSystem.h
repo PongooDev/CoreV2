@@ -71,6 +71,8 @@ public:
     static bool SpawnMissingPlayerBotNavigationData(UWorld* World);
     // Whether the world's navigation data is the one above: tiles made in the match.
     static bool HasGeneratedPlayerBotNavigationData(UWorld* World);
+    // Whether a tile of that data around Location, as far as a bot's tiles reach, is still to be asked for or waits for its job.
+    static bool IsBuildingPlayerBotTilesAt(UWorld* World, const FVector& Location);
     // One of Epic's bots (player bot or henchman), configured with its pawn, or a far point of its patrol path: the spawned
     // navigation data's tiles around it are built first. Nothing where SpawnMissingPlayerBotNavigationData spawned nothing.
     static void RegisterPlayerBotNavigationInvoker(AActor* Pawn);

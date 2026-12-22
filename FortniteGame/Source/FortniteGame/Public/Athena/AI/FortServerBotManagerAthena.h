@@ -206,6 +206,8 @@ public:
     // (Natives::AFortAthenaAIBotController_StartBehaviorTree) skips it while the flag is off, so bots stood still, cheat
     // spawned or not, and never jumped off the bus. Once set, bots configured later start theirs in the configure step.
     void CheckForBotBrainActivation();
+    // The henchmen CheckForBotBrainActivation held back until their navmesh is there (Core's: Epic's waits as a whole).
+    void StartWaitingBotBrains();
     bool CanActivateBotsBrain() const;
 
     // 11.00+: a playlist whose bots mutator has bSpawnInAir skips the aircraft (AFortGameModeAthena::SkipAircraft,

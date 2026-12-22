@@ -3852,6 +3852,36 @@ bool UAthenaNavSystem::HasGeneratedPlayerBotNavigationData(UWorld* World)
     return World && PlayerBotNavData(World->GetNavigationSystem()) != nullptr;
 }
 
+bool UAthenaNavSystem::IsBuildingPlayerBotTilesAt(UWorld* World, const FVector& Location)
+{
+    const FIslandTiles& Island = IslandTiles;
+    ANavigationData* const NavData = World ? PlayerBotNavData(World->GetNavigationSystem()) : nullptr;
+    if (!NavData || Island.NavData.Get() != reinterpret_cast<UObject*>(NavData) || !GeneratorOf(NavData))
+    {
+        return false;
+    }
+    TArray<uint8_t> Waiting;
+    Waiting.AddZeroed(Island.Tiles.Num());
+    MarkWaitingTiles(NavData, Waiting);
+    const float RecastX = (-Location.X - Island.Params.Orig[0]) / Island.Params.TileWidth - static_cast<float>(Island.MinX);
+    const float RecastY = (-Location.Y - Island.Params.Orig[2]) / Island.Params.TileHeight - static_cast<float>(Island.MinY);
+    const float Reach = PlayerBotInvokerGenerationRadius / Island.Params.TileWidth;
+    for (int32_t Y = FMath::Max(FMath::FloorToInt(RecastY - Reach), 0); Y <= FMath::Min(FMath::FloorToInt(RecastY + Reach), Island.NumY - 1); ++Y)
+    {
+        for (int32_t X = FMath::Max(FMath::FloorToInt(RecastX - Reach), 0); X <= FMath::Min(FMath::FloorToInt(RecastX + Reach), Island.NumX - 1); ++X)
+        {
+            const float DX = static_cast<float>(X) + 0.5f - RecastX;
+            const float DY = static_cast<float>(Y) + 0.5f - RecastY;
+            const int32_t Index = Y * Island.NumX + X;
+            if (DX * DX + DY * DY <= Reach * Reach && (Island.Tiles[Index] == EIslandTile::Missing || Waiting[Index]))
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 static void RegisterNavigationInvokerIn(TArray<FWeakObjectPtr>& Pawns, AActor* Pawn)
 {
 #if WITH_SERVER_CODE

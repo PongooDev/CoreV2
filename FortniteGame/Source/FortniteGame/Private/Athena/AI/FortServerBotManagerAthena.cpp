@@ -232,11 +232,93 @@ static bool KeepNpcPatrolling(AFortAthenaAIBotController* Controller)
     return true;
 }
 
+// 21.40's UAthenaAIServicePlayerBots::CheckBotReadyTimerHandle; no build Core runs on has the member.
+static FTimerHandle CheckBotReadyTimerHandle;
+
+// A henchman or boss whose brain waits for the navmesh around it.
+struct FWaitingNpc
+{
+    TWeakObjectPtr<AFortAthenaAIBotController> Controller;
+    // How many of its patrol path's points got tiles of their own.
+    int32_t FarPoints = 0;
+};
+static TArray<FWaitingNpc> WaitingNpcs;
+
+static bool StartBotBrain(AFortAthenaAIBotController* BotController, UActorComponent* Patrolling, int32_t FarPoints)
+{
+    static UProperty* const BrainProperty = AAIController::StaticClass() ? AAIController::StaticClass()->FindPropertyByName(FName(L"BrainComponent", FNAME_Find)) : nullptr;
+    AController* const Controller = reinterpret_cast<AController*>(BotController);
+    BotController->RunBehaviorTree(nullptr);
+    UObject* const Brain = BrainProperty ? *reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(BotController) + BrainProperty->GetOffset_ForInternal()) : nullptr;
+    UFunction* const IsRunning = Brain ? Brain->FindFunction(FName(L"IsRunning")) : nullptr;
+    Reflection::FParams Params(IsRunning, true);
+    const bool bRunning = IsRunning && Params.Call(Brain) && Params.Take<bool>(L"ReturnValue");
+    if (Patrolling)
+    {
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's brain starts: %s, %d of them with tiles of their own%s"), *reinterpret_cast<UObject*>(BotController)->GetName(), *DescribeNpc(Controller, Patrolling), FarPoints,
+            KeepNpcPatrolling(BotController) ? L", patrols on after a failed move" : L"");
+    }
+    return bRunning;
+}
+
+// Whether a henchman's brain may start. Off the navmesh every move fails, and the build's stuck behaviour (BT_MANG2's
+// BT_Phoebe_PatrolAround -> BT_Phoebe_UnstuckNew; 13.00 0x1C8C260) takes the building under the bot as its undermine target: it
+// digs through its own floor. One that stands where no navmesh is coming doesn't wait. The player bots do nothing that needs
+// the navmesh in the warmup.
+static bool IsNpcReady(AController* Controller)
+{
+    UWorld* const World = Controller->Pawn->GetWorld();
+    const FVector Location = Controller->Pawn->GetTransform().GetLocation();
+    FVector OnMesh;
+    return !UAthenaNavSystem::HasGeneratedPlayerBotNavigationData(World) || ProjectToBotNavMesh(World, Location, OnMesh) || !UAthenaNavSystem::IsBuildingPlayerBotTilesAt(World, Location);
+}
+
+void UFortServerBotManagerAthena::StartWaitingBotBrains()
+{
+#if WITH_SERVER_CODE
+    AFortGameModeAthena* const GameMode = CachedGameMode;
+    UWorld* const World = GameMode ? GameMode->GetWorld() : nullptr;
+    AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    if (!GameState)
+    {
+        return;
+    }
+    const bool bWarmup = GameState->GamePhase <= EAthenaGamePhase::GetWarmup();
+    for (int32_t Index = WaitingNpcs.Num() - 1; Index >= 0; --Index)
+    {
+        AFortAthenaAIBotController* const BotController = WaitingNpcs[Index].Controller.Get();
+        AController* const Controller = reinterpret_cast<AController*>(BotController);
+        const bool bGone = !BotController || !Controller->Pawn;
+        if (!bGone && bWarmup && !IsNpcReady(Controller))
+        {
+            continue;
+        }
+        if (!bGone)
+        {
+            StartBotBrain(BotController, BotController->GetNpcPatrollingComponent(), WaitingNpcs[Index].FarPoints);
+        }
+        WaitingNpcs.RemoveAt(Index);
+    }
+    if (WaitingNpcs.Num() == 0)
+    {
+        World->GetTimerManager().ClearTimer(CheckBotReadyTimerHandle);
+    }
+#endif
+}
+
 void UFortServerBotManagerAthena::CheckForBotBrainActivation()
 {
 #if WITH_SERVER_CODE
-    // 21.40 arms it on CheckBotReadyTimerHandle; 11.00 has no trace of its trigger, so Core runs it where Phoebe's warmup
-    // goes on (OnAllBotsSpawned, UnpauseWarmupFailSafe) and, at the latest, as the bots board the aircraft.
+    // 21.40 (0x1536A5E80) runs it every second from OnStart (CheckBotReadyTimerHandle) until each streaming level that should be
+    // is loaded and visible, and only then sets the flag, stops the timer and starts the trees: its navmesh is in those levels.
+    // 11.00 has no trace of its trigger, so Core runs it where Phoebe's warmup goes on (OnAllBotsSpawned, UnpauseWarmupFailSafe)
+    // and, at the latest, as the bots board the aircraft. On navigation data made in the match the henchmen's brains wait for
+    // their tiles on Epic's timer, no longer than the warmup.
+    if (WaitingNpcs.Num() > 0 && CanActivateBotsBrain())
+    {
+        StartWaitingBotBrains();
+        return;
+    }
     static UClass* const BotControllerClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotController");
     const ptrdiff_t Offset = Natives::UFortServerBotManagerAthena_CanActivateBotsBrainOffset;
     if (!BotControllerClass || !Natives::AFortAthenaAIBotController_StartBehaviorTree || Offset <= 0 || CanActivateBotsBrain() || !FCoreAthenaBotManager::HasNativePlayerBots())
@@ -244,9 +326,13 @@ void UFortServerBotManagerAthena::CheckForBotBrainActivation()
         return;
     }
     *(reinterpret_cast<uint8_t*>(this) + Offset) = 1;
-    UProperty* const BrainProperty = AAIController::StaticClass() ? AAIController::StaticClass()->FindPropertyByName(FName(L"BrainComponent", FNAME_Find)) : nullptr;
+    WaitingNpcs.Empty();
     int32_t Bots = 0;
     int32_t Running = 0;
+    AFortGameModeAthena* const GameMode = CachedGameMode;
+    UWorld* const World = GameMode ? GameMode->GetWorld() : nullptr;
+    AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    const bool bWarmup = GameState && GameState->GamePhase <= EAthenaGamePhase::GetWarmup();
     for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(this), BotControllerClass))
     {
         AController* const Controller = Cast<AController>(reinterpret_cast<UObject*>(Actor));
@@ -255,23 +341,30 @@ void UFortServerBotManagerAthena::CheckForBotBrainActivation()
             continue;
         }
         ++Bots;
-        reinterpret_cast<AFortAthenaAIBotController*>(Actor)->RunBehaviorTree(nullptr);
-        UObject* const Brain = BrainProperty ? *reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(Actor) + BrainProperty->GetOffset_ForInternal()) : nullptr;
-        UFunction* const IsRunning = Brain ? Brain->FindFunction(FName(L"IsRunning")) : nullptr;
-        Reflection::FParams Params(IsRunning, true);
-        Running += IsRunning && Params.Call(Brain) && Params.Take<bool>(L"ReturnValue") ? 1 : 0;
-        if (UActorComponent* const Patrolling = reinterpret_cast<AFortAthenaAIBotController*>(Actor)->GetNpcPatrollingComponent())
+        AFortAthenaAIBotController* const BotController = reinterpret_cast<AFortAthenaAIBotController*>(Actor);
+        UActorComponent* const Patrolling = BotController->GetNpcPatrollingComponent();
+        int32_t FarPoints = 0;
+        if (Patrolling)
         {
             UObject* const* const Path = MemberOf<UObject*>(reinterpret_cast<UObject*>(Patrolling), L"PatrolPath");
             const TArray<AActor*>* const Points = Path ? MemberOf<TArray<AActor*>>(*Path, L"PatrolPoints") : nullptr;
-            const int32_t FarPoints = Points ? UAthenaNavSystem::RegisterPatrolPathNavigationInvokers(*Points) : 0;
-            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's brain starts: %s, %d of them with tiles of their own%s"), *Actor->GetName(), *DescribeNpc(Controller, Patrolling), FarPoints,
-                KeepNpcPatrolling(reinterpret_cast<AFortAthenaAIBotController*>(Actor)) ? L", patrols on after a failed move" : L"");
+            FarPoints = Points ? UAthenaNavSystem::RegisterPatrolPathNavigationInvokers(*Points) : 0;
         }
+        if (Patrolling && bWarmup && !IsNpcReady(Controller))
+        {
+            FWaitingNpc Npc;
+            Npc.Controller = BotController;
+            Npc.FarPoints = FarPoints;
+            WaitingNpcs.Add(Npc);
+            continue;
+        }
+        Running += StartBotBrain(BotController, Patrolling, FarPoints) ? 1 : 0;
     }
-    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s activates its bots' brains: %d of %d behavior trees running"), *GetName(), Running, Bots);
-    AFortGameModeAthena* const GameMode = CachedGameMode;
-    UWorld* const World = GameMode ? GameMode->GetWorld() : nullptr;
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s activates its bots' brains: %d of %d behavior trees running, %d henchmen wait for the navmesh around them"), *GetName(), Running, Bots, WaitingNpcs.Num());
+    if (WaitingNpcs.Num() > 0)
+    {
+        World->GetTimerManager().SetTimer(CheckBotReadyTimerHandle, FTimerDelegate::CreateUObject(this, &UFortServerBotManagerAthena::StartWaitingBotBrains), 1.0f, true);
+    }
     UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale navigation: %s"), *UAthenaNavSystem::DescribeNavigationData(World));
 #endif
 }

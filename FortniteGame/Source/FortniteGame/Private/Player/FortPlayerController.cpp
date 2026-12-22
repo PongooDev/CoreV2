@@ -50,6 +50,7 @@
 #include "Misc/Char.h"
 #include "Misc/CString.h"
 #include "Logging/LogMacros.h"
+#include "Missions/FortItemDroppedParams.h"
 #include "Natives.h"
 #include "Online/FortMcpProfileCampaign.h"
 #include "Online/NotForLicensees/FortMcpConfig.h"
@@ -2207,6 +2208,7 @@ bool AFortPlayerController::DropInventoryItem(const FGuid& ItemGuid, int32_t Cou
     }
     if (RemoveInventoryItem(ItemGuid, DropCount, false, true))
     {
+        UFortItemDroppedParams::SendItemDropped(this, ItemDefinition, DropCount);
         if (ItemDefinition->ShouldDestroyOnDrop(DropCount))
         {
             UE_LOG(LogFort, Log, TEXT("Drop: %s drops %d %s, destroyed (its DropBehavior)"), *GetName(), DropCount, *ItemDefinition->GetName());
@@ -2606,7 +2608,8 @@ void AFortPlayerController::DropItemsOnPawnDestruction(EPawnDestructionReason Re
             UFortPickupInstigatorRegistryComponent::ReleaseTrackedIndex(ItemEntry);
             if (RemoveInventoryItem(Drops[Index], Count, false, true))
             {
-                const UFortWorldItemDefinition* const DropDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(DropEntry->ItemDefinition));
+                UFortWorldItemDefinition* const DropDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(DropEntry->ItemDefinition));
+                UFortItemDroppedParams::SendItemDropped(this, DropDefinition, Count);
                 if (DropDefinition && DropDefinition->ShouldDestroyOnDrop(Count))
                 {
                     ++Destroyed;

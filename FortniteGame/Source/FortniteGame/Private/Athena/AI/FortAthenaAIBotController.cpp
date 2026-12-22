@@ -152,6 +152,11 @@ static TArray<FBotStartupItem> StartupItemsOf(UObject* StartupInventory)
     return StartupItemsOf(Items->Items, ItemsProperty);
 }
 
+// What each bot holds by right: GiveBotItems' items and a playlist's grant (SwapGrantedItems), which ResetInventory leaves
+// it. Not StartupInventory's list: from 13.00 the spawner's list comes instead (BP_AISpawnerComp_Inventory_Phoebe: the
+// pickaxe only), while the controller's Blueprint still names three guns. No member of the build holds it.
+static TMap<TWeakObjectPtr<AFortAthenaAIBotController>, TArray<UFortItemDefinition*>> GivenItemsOfBots;
+
 // The grant both stripped bodies lost (SetStartupInventory's and IFortInventoryOwnerInterface::InitializeInventory's): ItemList
 // into the bot's Inventory, its loadout pickaxe in hand.
 static FBotItemGrant GiveBotItems(AFortAthenaAIBotController* Bot, const TArray<FBotStartupItem>& ItemList)
@@ -199,6 +204,22 @@ static FBotItemGrant GiveBotItems(AFortAthenaAIBotController* Bot, const TArray<
             {
                 ItemsToGive.Add({ Item, 1 });
             }
+        }
+    }
+
+    if (BotInventory)
+    {
+        for (auto It = GivenItemsOfBots.CreateIterator(); It; ++It)
+        {
+            if (!It.Key().IsValid())
+            {
+                It.RemoveCurrent();
+            }
+        }
+        TArray<UFortItemDefinition*>& GivenItems = GivenItemsOfBots.FindOrAdd(TWeakObjectPtr<AFortAthenaAIBotController>(Bot));
+        for (const FBotStartupItem& Given : ItemsToGive)
+        {
+            GivenItems.AddUnique(Given.Item);
         }
     }
 
@@ -557,6 +578,21 @@ static bool SetBlackboardBool(UObject* Blackboard, const FName& KeyName, bool bV
     return SetValueAsBool && Params.Set(L"KeyName", KeyName) && Params.Set(L"BoolValue", bValue) && Params.Call(Blackboard);
 }
 
+// UBlackboardComponent::GetValueAsObject (null without the blackboard, the function or the key).
+static UObject* BlackboardObject(UObject* Blackboard, const FName& KeyName)
+{
+    UFunction* const GetValueAsObject = Blackboard ? Blackboard->FindFunction(FName(L"GetValueAsObject")) : nullptr;
+    Reflection::FParams Params(GetValueAsObject, true);
+    return GetValueAsObject && Params.Set(L"KeyName", KeyName) && Params.Call(Blackboard) ? Params.Take<UObject*>(L"ReturnValue") : nullptr;
+}
+
+static bool SetBlackboardObject(UObject* Blackboard, const FName& KeyName, UObject* Value)
+{
+    UFunction* const SetValueAsObject = Blackboard ? Blackboard->FindFunction(FName(L"SetValueAsObject")) : nullptr;
+    Reflection::FParams Params(SetValueAsObject, true);
+    return SetValueAsObject && Params.Set(L"KeyName", KeyName) && Params.Set(L"ObjectValue", Value) && Params.Call(Blackboard);
+}
+
 static bool SetBlackboardFloat(UObject* Blackboard, const FName& KeyName, float Value)
 {
     UFunction* const SetValueAsFloat = Blackboard ? Blackboard->FindFunction(FName(L"SetValueAsFloat")) : nullptr;
@@ -675,6 +711,15 @@ void AFortAthenaAIBotController::EnterAircraft(AFortAthenaAircraft* InAircraft)
     if (Component && !Component->IsInAircraft())
     {
         Component->EnterAircraft(InAircraft);
+        // The warmup's loot stays behind, as a player's does (StartAircraftPhase's per-player call). Best guess at the place:
+        // 21.40 has AFortAthenaAIBotController::ResetInventory (0x1533D6C00, its body stripped), but its EnterAircraft,
+        // PlacePlayerBotsInAircraft, ExitAircraft (0x1533B72F0) and RestartBot (0x1533D8240) show no call to it, and 13.00's
+        // StartAircraftPhase (0x1D61D30) resets only an AFortPlayerControllerAthena. Without it 20 to 32 of 13.00's 99 bots
+        // left the bus with a gun.
+        if (Component->IsInAircraft())
+        {
+            ResetInventory();
+        }
     }
 
     // The bot's CachedBotManager (its BeginPlay caches it), else the game mode's.
@@ -850,7 +895,7 @@ void AFortAthenaAIBotController::RestartInAir()
         return;
     }
     BotPawn->bCanBeDamaged = true;
-    const int32_t ItemsTaken = ResetToStartingItems();
+    ResetInventory();
     if (!IsBrainRunning(Self))
     {
         RunBehaviorTree(nullptr);
@@ -860,7 +905,7 @@ void AFortAthenaAIBotController::RestartInAir()
     // Log only: a line per bot, once its pawn is at its place and its tree has picked its spot.
     const TWeakObjectPtr<AActor> WeakSelf(Self);
     FTimerHandle Handle;
-    World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakSelf, ItemsTaken]()
+    World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakSelf]()
     {
         static const FName DiveDestinationKey(L"AIEvaluator_Dive_Destination");
         AActor* const BotActor = WeakSelf.Get();
@@ -872,10 +917,10 @@ void AFortAthenaAIBotController::RestartInAir()
         }
         const FVector Location = reinterpret_cast<AActor*>(FallingPawn)->GetTransform().GetLocation();
         const FVector Dive = BlackboardVector(BotActor, DiveDestinationKey);
-        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s left the warmup island in the air: at (%.0f, %.0f, %.0f), skydiving %s, %s, %d warmup item(s) taken, behavior tree %s"), *Bot->GetName(),
+        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s left the warmup island in the air: at (%.0f, %.0f, %.0f), skydiving %s, %s, behavior tree %s"), *Bot->GetName(),
             Location.X, Location.Y, Location.Z, AFortPlayerPawnAthena::HasIsSkydiving() && FallingPawn->bIsSkydiving ? L"yes" : L"no",
             *(IsUnsetLocation(Dive) ? FString(L"no spot yet") : FString::Printf(L"its spot %.0f m away at (%.0f, %.0f, %.0f)", HorizontalDistance(Location, Dive) / 100.0f, Dive.X, Dive.Y, Dive.Z)),
-            ItemsTaken, IsBrainRunning(BotActor) ? L"running" : L"stopped");
+            IsBrainRunning(BotActor) ? L"running" : L"stopped");
     }), 1.0f, false);
 #endif
 }
@@ -1555,16 +1600,60 @@ void AFortAthenaAIBotController::UpdateSlotItems()
 #endif
 }
 
-int32_t AFortAthenaAIBotController::ResetToStartingItems()
+#if WITH_SERVER_CODE
+// An item that leaves the bot is forgotten where Epic's code would take it from again, without asking the inventory: the bot
+// had it in hand with no item in its inventory (13.00: 23 and 27 of 99 bots, a warmup gun from their landing on).
+// AIEvaluator_Global_DesiredWeapon keeps the weapon item the attack evaluator picked last (13.00 CL-13649278 0x1C9A7F0, which
+// writes it again at its next pick); UFortAthenaBTService_ManageWeapon equips it as soon as its branch of the tree starts
+// (OnBecomeRelevant 0x1C8EE40 -> 0x1C8DD60 -> the controller's EquipWeapon 0x1A805B0), which makes a new weapon actor.
+// PendingEquipWeapon keeps the one to take back after building (ReleaseBuildTool 0x1A96D90). The pawn's CurrentWeaponList
+// keeps the actors, held or not (EquipDefaultWeapon 0x2750190 equips its first).
+static void ForgetItem(AFortAthenaAIBotController* Bot, AFortPawn* BotPawn, UFortWorldItem* Item)
+{
+    static const FName DesiredWeaponKey(L"AIEvaluator_Global_DesiredWeapon");
+    static UProperty* const PendingEquipWeapon = AFortAthenaAIBotController::StaticClass()->FindPropertyByName(FName(L"PendingEquipWeapon", FNAME_Find));
+    UObject* const ItemObject = reinterpret_cast<UObject*>(Item);
+    UObject* const Blackboard = BlackboardOf(reinterpret_cast<AActor*>(Bot));
+    if (BlackboardObject(Blackboard, DesiredWeaponKey) == ItemObject)
+    {
+        SetBlackboardObject(Blackboard, DesiredWeaponKey, nullptr);
+    }
+    UObject** const Pending = PendingEquipWeapon ? PendingEquipWeapon->ContainerPtrToValuePtr<UObject*>(Bot) : nullptr;
+    if (Pending && *Pending == ItemObject)
+    {
+        *Pending = nullptr;
+    }
+    const FGuid ItemGuid = static_cast<FFortItemEntry&>(Item->ItemEntry).ItemGuid;
+    TArray<AFortWeapon*> WeaponsOfItem;
+    for (AFortWeapon* Weapon : static_cast<TArray<AFortWeapon*>&>(BotPawn->CurrentWeaponList))
+    {
+        if (Weapon && static_cast<FGuid>(Weapon->ItemEntryGuid) == ItemGuid)
+        {
+            WeaponsOfItem.AddUnique(Weapon);
+        }
+    }
+    AFortWeapon* const Held = BotPawn->CurrentWeapon;
+    if (Held && static_cast<FGuid>(Held->ItemEntryGuid) == ItemGuid)
+    {
+        WeaponsOfItem.AddUnique(Held);
+    }
+    for (AFortWeapon* Weapon : WeaponsOfItem)
+    {
+        BotPawn->RemoveAbilityWeapon(Weapon);
+    }
+}
+#endif
+
+void AFortAthenaAIBotController::ResetInventory()
 {
 #if WITH_SERVER_CODE
     AFortInventory* const BotInventory = Inventory;
     AFortPawn* const BotPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Pawn)));
     if (Role != ROLE_Authority || !BotInventory || !BotPawn)
     {
-        return 0;
+        return;
     }
-    const TArray<FBotStartupItem> StartupItems = StartupItemsOf(StartupInventory);
+    const TArray<UFortItemDefinition*>* const GivenItems = GivenItemsOfBots.Find(TWeakObjectPtr<AFortAthenaAIBotController>(this));
     UFortWorldItem* Pickaxe = nullptr;
     TArray<UFortWorldItem*> WarmupItems;
     for (UFortWorldItem* Item : static_cast<FFortItemList&>(BotInventory->Inventory).ItemInstances)
@@ -1574,28 +1663,28 @@ int32_t AFortAthenaAIBotController::ResetToStartingItems()
         {
             Pickaxe = Pickaxe ? Pickaxe : Item;
         }
-        else if (Item && !IsBuildingPiece(Definition) && !StartupItems.ContainsByPredicate([Definition](const FBotStartupItem& Startup) { return Startup.Item == Definition; }))
+        else if (Item && !IsBuildingPiece(Definition) && !(GivenItems && GivenItems->Contains(Definition)))
         {
             WarmupItems.Add(Item);
         }
     }
-    for (UFortWorldItem* Item : WarmupItems)
-    {
-        AFortWeapon* const Held = BotPawn->CurrentWeapon;
-        if (Held && static_cast<FGuid>(Held->ItemEntryGuid) == static_cast<FGuid>(static_cast<FFortItemEntry&>(Item->ItemEntry).ItemGuid))
-        {
-            BotPawn->RemoveAbilityWeapon(Held);
-        }
-        BotInventory->RemoveWorldItem(Item);
-    }
-    UpdateSlotItems();
+    // The pickaxe first, so no other warmup weapon is equipped as the held one goes.
     if (UFortWeaponItemDefinition* const PickaxeWeapon = Cast<UFortWeaponItemDefinition>(DefinitionOf(Pickaxe)))
     {
         BotPawn->EquipWeaponDefinition(PickaxeWeapon, static_cast<FFortItemEntry&>(Pickaxe->ItemEntry).ItemGuid);
     }
-    return WarmupItems.Num();
-#else
-    return 0;
+    for (UFortWorldItem* Item : WarmupItems)
+    {
+        ForgetItem(this, BotPawn, Item);
+        BotInventory->RemoveWorldItem(Item);
+    }
+    UpdateSlotItems();
+    static int32_t Logged = 0;
+    if (WarmupItems.Num() > 0 && Logged < 12)
+    {
+        ++Logged;
+        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s leaves %d warmup item(s) behind"), *GetName(), WarmupItems.Num());
+    }
 #endif
 }
 
@@ -1619,12 +1708,20 @@ void AFortAthenaAIBotController::SwapGrantedItems(const TArray<UFortWeaponItemDe
     }
     for (UFortWorldItem* Item : Leaving)
     {
-        AFortWeapon* const Held = BotPawn ? static_cast<AFortWeapon*>(BotPawn->CurrentWeapon) : nullptr;
-        if (Held && static_cast<FGuid>(Held->ItemEntryGuid) == static_cast<FGuid>(static_cast<FFortItemEntry&>(Item->ItemEntry).ItemGuid))
+        if (BotPawn)
         {
-            BotPawn->RemoveAbilityWeapon(Held);
+            ForgetItem(this, BotPawn, Item);
         }
         BotInventory->RemoveWorldItem(Item);
+    }
+    TArray<UFortItemDefinition*>* const ItemsOfBot = GivenItemsOfBots.Find(TWeakObjectPtr<AFortAthenaAIBotController>(this));
+    for (int32_t Index = 0; ItemsOfBot && Index < RemovedItems.Num(); ++Index)
+    {
+        ItemsOfBot->RemoveSingle(RemovedItems[Index]);
+    }
+    for (int32_t Index = 0; ItemsOfBot && Index < GivenItems.Num(); ++Index)
+    {
+        ItemsOfBot->AddUnique(GivenItems[Index]);
     }
     UFortWeaponItemDefinition* FirstGiven = nullptr;
     FGuid FirstGivenGuid;
@@ -1688,11 +1785,7 @@ bool AFortAthenaAIBotController::SwapForBetterItem(UFortWorldItem* NewItem)
     FFortItemEntry* const Copy = reinterpret_cast<FFortItemEntry*>(Storage.GetData());
     EntryStruct->InitializeStruct(Copy);
     EntryStruct->CopyScriptStruct(Copy, &static_cast<FFortItemEntry&>(Out->ItemEntry));
-    AFortWeapon* const Held = BotPawn->CurrentWeapon;
-    if (Held && static_cast<FGuid>(Held->ItemEntryGuid) == static_cast<FGuid>(Copy->ItemGuid))
-    {
-        BotPawn->RemoveAbilityWeapon(Held);
-    }
+    ForgetItem(this, BotPawn, Out);
     BotInventory->RemoveWorldItem(Out);
     static int32_t Logged = 0;
     if (Logged < 20)

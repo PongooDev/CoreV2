@@ -189,12 +189,13 @@ public:
     // (0x1142E21, the shared empty function) on PlayerBotPawn. The bus exit (0x112F660) runs the same three, the third
     // stripped too (0x112F867), so it is the third respawn restore (UFortGameDeathPenalty's next fields:
     // PercentStaminaOnRespawn, RespawnDurabilityPenalty), not an item reset. Core only uses its moment: the warmup's
-    // items go (ResetToStartingItems, Core's), the bot takes damage again, and its tree runs again (for ExitAircraft's
+    // items go (ResetInventory), the bot takes damage again, and its tree runs again (for ExitAircraft's
     // reasons).
     void RestartInAir();
-    // AFortPlayerControllerAthena::ResetToStartingItems for a bot (Core's): all but its pickaxe and StartupInventory's
-    // items goes, and the pickaxe is in hand. How many went.
-    int32_t ResetToStartingItems();
+    // 21.40's name (0x1533D6C00, stripped to a return): all but its pickaxe, its building pieces and what it was given goes,
+    // without a pickup, and the pickaxe is in hand. AFortPlayerControllerAthena::ResetToStartingItems for a bot; it runs
+    // once, as the bot boards the bus (EnterAircraft) or, without one, as it restarts in the air (RestartInAir).
+    void ResetInventory();
     // A playlist's grant to the bot (Core's name; 21.40 names none): the items of RemovedItems go (the held one leaves the
     // pawn's hand), GivenItems come in loaded, the slots follow (UpdateSlotItems) and the first given weapon is in hand.
     // What Gun Game's mutator does to a player's inventory at each tier (AFortAthenaMutator_GG::AwardWeapons).

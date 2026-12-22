@@ -11,7 +11,9 @@
 #include "Natives.h"
 #include "Math/BoxSphereBounds.h"
 #include "PhysicsEngine/BodySetup.h"
+#include "Quests/FortQuestIndicatorData.h"
 #include "UObject/Class.h"
+#include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectGlobals.h"
 
@@ -56,35 +58,58 @@ static bool IsPlacedDuring(const AFortPoiVolume* PoiVolume, int32_t Min, int32_t
     });
 }
 
+// A tag's last part, with its dot (".RiskyReels").
+static FString LastPart(const FGameplayTag& Tag)
+{
+    const FString Name = Tag.TagName.ToString();
+    int32_t Dot = INDEX_NONE;
+    return Name.FindLastChar(TEXT('.'), Dot) ? FString(*Name + Dot) : Name;
+}
+
 // Whether the POI volume is of the place Tags name: the tag itself, or its last part, since a place's volumes don't all
 // say whether it is a named one (13.00: the living world's POI.RiskyReels, the POI volume's UnnamedPOI.RiskyReels).
 static bool IsOfPlace(const AFortPoiVolume* PoiVolume, const FGameplayTagContainer& Tags)
 {
-    const auto LastPart = [](const FGameplayTag& Tag)
-    {
-        const FString Name = Tag.TagName.ToString();
-        int32_t Dot = INDEX_NONE;
-        return Name.FindLastChar(TEXT('.'), Dot) ? FString(*Name + Dot) : Name;
-    };
     const FGameplayTagContainer& Locations = PoiVolume->LocationTags;
-    return Locations.HasAny(Tags) || Locations.GameplayTags.ContainsByPredicate([&Tags, &LastPart](const FGameplayTag& Location)
+    return Locations.HasAny(Tags) || Locations.GameplayTags.ContainsByPredicate([&Tags](const FGameplayTag& Location)
     {
         const FString Name = Location.TagName.ToString();
         return Name.Contains(L"POI.") && Tags.GameplayTags.ContainsByPredicate([&](const FGameplayTag& Tag) { return LastPart(Tag).Equals(LastPart(Location), ESearchCase::IgnoreCase); });
     });
 }
 
+// The plot's streaming box on the map, if its level's name has Part between underscores; else an invalid box.
+static FBox GetPlotBox(const ABuildingFoundation* Foundation, const FString& Part)
+{
+    const FBox Local = Foundation->StreamingBoundingBox;
+    // The asset's name, with the instance's number after it once streamed ("/Temp/.../Athena_POI_City_001_43").
+    const FName Level = Foundation->LevelToStream;
+    const FString LevelName = Level.ToString() + L"_";
+    FBox Plot;
+    if (!Local.IsValid || !LevelName.Contains(*(L"_" + Part + L"_")))
+    {
+        return Plot;
+    }
+    const FTransform Transform = Foundation->GetTransform();
+    for (int32_t Corner = 0; Corner < 8; ++Corner)
+    {
+        Plot += Transform.TransformPosition(FVector((Corner & 1) ? Local.Max.X : Local.Min.X, (Corner & 2) ? Local.Max.Y : Local.Min.Y, (Corner & 4) ? Local.Max.Z : Local.Min.Z));
+    }
+    return Plot;
+}
+
 // The plot inside Place whose level the volume's name ends on after the place's (13.00: OilRigIslands_Garbage3_7 and
 // Apollo_POI_Garbage3, whose foundation streams it at Rickety Rig), as its streaming box on the map.
 static FBox FindOwnPlot(const FString& VolumeName, const FBox& Place, const TArray<ABuildingFoundation*>& Foundations)
 {
-    // FortAthenaLivingWorldVolume, the place, its part, the water levels.
+    // FortAthenaLivingWorldVolume, from 13.20 perhaps "new", the place, its part, the water levels.
     TArray<FString> Parts;
     for (FString Rest = VolumeName, Part; Rest.Split(L"_", &Part, &Rest);)
     {
         Parts.Add(Part);
     }
-    for (int32_t Part = 2; Part < Parts.Num(); ++Part)
+    const int32_t FirstPart = Parts.Num() > 1 && Parts[1].Equals(L"new", ESearchCase::IgnoreCase) ? 3 : 2;
+    for (int32_t Part = FirstPart; Part < Parts.Num(); ++Part)
     {
         if (Parts[Part].Len() < 2)
         {
@@ -92,26 +117,57 @@ static FBox FindOwnPlot(const FString& VolumeName, const FBox& Place, const TArr
         }
         for (ABuildingFoundation* const Foundation : Foundations)
         {
-            const FTransform Transform = Foundation->GetTransform();
-            const FVector Location = Transform.GetLocation();
-            const FBox Local = Foundation->StreamingBoundingBox;
-            if (!Local.IsValid || Location.X < Place.Min.X || Location.X > Place.Max.X || Location.Y < Place.Min.Y || Location.Y > Place.Max.Y)
+            const FVector Location = Foundation->GetTransform().GetLocation();
+            if (Location.X < Place.Min.X || Location.X > Place.Max.X || Location.Y < Place.Min.Y || Location.Y > Place.Max.Y)
             {
                 continue;
             }
-            // The asset's name, with the instance's number after it once streamed ("/Temp/.../Athena_POI_City_001_43").
-            const FName Level = Foundation->LevelToStream;
-            const FString LevelName = Level.ToString() + L"_";
-            if (!LevelName.Contains(*(L"_" + Parts[Part] + L"_")))
+            const FBox Plot = GetPlotBox(Foundation, Parts[Part]);
+            if (Plot.IsValid)
             {
-                continue;
+                return Plot;
             }
-            FBox Plot;
-            for (int32_t Corner = 0; Corner < 8; ++Corner)
+        }
+    }
+    return FBox();
+}
+
+// A place without any POI volume in the build: the plot whose level has the tag's last part for a name (13.20's
+// UnNamedPOI.SirenIsland, Apollo_POI_SirenIsland), else the ground round the tag's row of the quest location table
+// (UnnamedPOI.PipePerson on 13.00 and 13.20, whose POI volume 12.61 still had). FindWaterPoints takes the water beside it.
+static FBox FindPlaceWithoutPoiVolume(const FGameplayTagContainer& Tags, const TArray<ABuildingFoundation*>& Foundations)
+{
+    for (const FGameplayTag& Tag : Tags.GameplayTags)
+    {
+        const FString Part = LastPart(Tag).Mid(1);
+        for (const ABuildingFoundation* const Foundation : Foundations)
+        {
+            const FBox Plot = Part.Len() > 2 ? GetPlotBox(Foundation, Part) : FBox();
+            if (Plot.IsValid)
             {
-                Plot += Transform.TransformPosition(FVector((Corner & 1) ? Local.Max.X : Local.Min.X, (Corner & 2) ? Local.Max.Y : Local.Min.Y, (Corner & 4) ? Local.Max.Z : Local.Min.Z));
+                return Plot;
             }
-            return Plot;
+        }
+    }
+    if (!UFortQuestIndicatorData::IsAvailable() || !UFortQuestIndicatorData::HasQuestTagToLocationDataTable())
+    {
+        return FBox();
+    }
+    for (TObjectIterator<UFortQuestIndicatorData> It; It; ++It)
+    {
+        UDataTable* const Table = It->QuestTagToLocationDataTable;
+        if (!Table || static_cast<UScriptStruct*>(Table->RowStruct) != FFortQuestTagToLocationDataRow::StaticStruct())
+        {
+            continue;
+        }
+        for (const TPair<FName, uint8_t*>& Row : Table->GetRowMap())
+        {
+            if (Row.Value && Tags.GameplayTags.ContainsByPredicate([&Row](const FGameplayTag& Tag) { return Tag.TagName == Row.Key; }))
+            {
+                const FVector Location = reinterpret_cast<const FFortQuestTagToLocationDataRow*>(Row.Value)->WorldLocation;
+                const FVector Around(WaterPointSpacing, WaterPointSpacing, WaterPointSpacing);
+                return FBox(Location - Around, Location + Around);
+            }
         }
     }
     return FBox();
@@ -121,10 +177,25 @@ FBox AFortAthenaLivingWorldVolume::GetPlaceBox(const TArray<AFortPoiVolume*>& Po
 {
     const int32_t Min = static_cast<int32_t>(WaterLevelIndexMin.GetValueAtLevel(0.0f));
     const int32_t Max = static_cast<int32_t>(WaterLevelIndexMax.GetValueAtLevel(0.0f));
-    FBox Place;
+    TArray<AFortPoiVolume*> OfPlace;
     for (AFortPoiVolume* const PoiVolume : PoiVolumes)
     {
-        if (!IsOfPlace(PoiVolume, FiltersTags) || !IsPlacedDuring(PoiVolume, Min, Max))
+        if (IsOfPlace(PoiVolume, FiltersTags))
+        {
+            OfPlace.Add(PoiVolume);
+        }
+    }
+    if (OfPlace.Num() == 0)
+    {
+        return FindPlaceWithoutPoiVolume(FiltersTags, Foundations);
+    }
+    // Under water the place has no POI volume, but it still has its sharks (13.20's FlopperPond_7-6 and CrashedAirplane_7-6
+    // are for levels 6 and 7, their POI volumes for 0 to 5): then the volumes of its other levels.
+    const bool bDuring = OfPlace.ContainsByPredicate([Min, Max](const AFortPoiVolume* PoiVolume) { return IsPlacedDuring(PoiVolume, Min, Max); });
+    FBox Place;
+    for (AFortPoiVolume* const PoiVolume : OfPlace)
+    {
+        if (bDuring && !IsPlacedDuring(PoiVolume, Min, Max))
         {
             continue;
         }

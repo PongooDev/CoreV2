@@ -28,7 +28,8 @@ public:
 
     // Gives the volume the shape its cooked-out brush had, as far as the world tells: the boxes of the POI volumes with
     // its tag (PoiVolumes, the world's, which Core places), those of its own water levels, or in them the plot
-    // it is named after (Foundations, the world's). False when no such volume has a place.
+    // it is named after (Foundations, the world's). A place without a POI volume: the plot named as its tag, or its tag's
+    // row of the quest location table. False when it has no place.
     bool RestoreBrush(const TArray<AFortPoiVolume*>& PoiVolumes, const TArray<ABuildingFoundation*>& Foundations);
     // Epic's binds the game state's OnCurrentPlaylistLoaded (stripped to its Super call). The manager hands that on here
     // (PlaceVolumes), so this tells it of a volume whose level streams in once the playlist has loaded.

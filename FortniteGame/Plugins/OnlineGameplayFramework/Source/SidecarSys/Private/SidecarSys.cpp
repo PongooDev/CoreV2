@@ -113,15 +113,25 @@ void USidecarSys::Checkout(const FString& AppName, const FString& FilePath, cons
     Path = Path.Replace(TEXT("`file_path"), *FilePath, ESearchCase::CaseSensitive);
     Path = Path.Replace(TEXT("`pid"), *Pid, ESearchCase::CaseSensitive);
     Path = Path.Replace(TEXT("`dl"), bDownload ? TEXT("true") : TEXT("false"), ESearchCase::CaseSensitive);
+    // The checkout's own id, which the build's uploads and checkin of the file then name (X-Epic-CheckoutGuid), so the
+    // backend can tell a save of an earlier checkout from the current one's. Best guess: whether Epic's checkout made the
+    // id or its answer brought it isn't in any image. checkoutGuid is Core's own query argument.
+    FString CheckoutGuid;
+    if (FSidecarFileInfo::HasCheckoutGuid())
+    {
+        const FGuid Guid = FGuid::NewGuid();
+        CheckoutGuid = FString::Printf(TEXT("%08x%08x%08x%08x"), Guid.A, Guid.B, Guid.C, Guid.D);
+        Path += FString(Path.Find(TEXT("?")) >= 0 ? TEXT("&") : TEXT("?")) + TEXT("checkoutGuid=") + CheckoutGuid;
+    }
 
     const FWeakObjectPtr WeakSidecar(this);
     const FString App = AppName;
     const FString File = FilePath;
     const TSharedPtr<FOnDssCheckoutComplete, ESPMode::ThreadSafe> Complete = MakeShared<FOnDssCheckoutComplete, ESPMode::ThreadSafe>(MoveTemp(OnComplete));
     BackendRequest::PostContent(FString::Printf(TEXT("DSS checkout of %s/%s"), *App, *File), Path, FString(), FFortMcpConfig::DedicatedServerClientId,
-        FFortMcpConfig::DedicatedServerClientSecret, [WeakSidecar, App, File, Complete](uint32_t Status, const TArray<uint8_t>& Body)
+        FFortMcpConfig::DedicatedServerClientSecret, [WeakSidecar, App, File, CheckoutGuid, Complete](uint32_t Status, const TArray<uint8_t>& Body)
     {
-        GameThread::Enqueue([WeakSidecar, App, File, Complete, Status, Body]()
+        GameThread::Enqueue([WeakSidecar, App, File, CheckoutGuid, Complete, Status, Body]()
         {
             // 200: the lock and the file; 204 (or 200 empty): the lock, no file yet (a new island). Anything else is no
             // lock: 404 is a file that isn't one of the owner's islands, 409 another server's lock (Core-Backend #471).
@@ -145,6 +155,7 @@ void USidecarSys::Checkout(const FString& AppName, const FString& FilePath, cons
                 if (FSidecarFileInfo* Info = Sidecar->FindFileInfo(AppName, FilePath))
                 {
                     Info->bIsCheckedOut = true;
+                    Info->CheckoutGuid = CheckoutGuid;
                     Info->bOperationPending = false;
                 }
                 else

@@ -18,6 +18,10 @@ struct FSidecarFileInfo
 public:
     DefineUProperty(bool, bIsCheckedOut)
     DefineUProperty(bool, bOperationPending)
+    // 7.10 on: the checkout this copy of the file is from. 13.00's upload (0x14B5A00), checkin (0x14B3CF0) and unlock
+    // (0x14B50A0) send it as X-Epic-CheckoutGuid; what set it went with the checkout.
+    DefineOptionalUProperty(FString, CheckoutGuid)
+    static bool HasCheckoutGuid() { return Member_CheckoutGuid.IsAvailable(); }
 };
 
 // The client of the Data Storage Service (DSS) the game's Creative islands are kept in (from 7.00). The game instance

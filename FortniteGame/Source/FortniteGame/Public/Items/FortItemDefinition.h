@@ -157,8 +157,9 @@ public:
     // Core's drops ask here. 11.20's data: AGID_SpookyMist, AGID_NightNight,
     // AGID_Ghost, AGID_SmokeBomb and AGID_InvisibilityPowerup (droppable gadgets), their D_ decos, Save the World's
     // ability weapons (LeftyAndRighty, GoinCommando/Constructor) and WID_CrucibleAmbushTutorial are DestroyOnDrop;
-    // Athena_C4, Athena_SmokeBomb and Athena_SneakySnowman are DropAsPickupDestroyOnEmpty (best guess: an empty stack,
-    // as the C4 detonator kept at 0 by bPersistInInventoryWhenFinalStackEmpty, leaves no pickup).
+    // Athena_C4, Athena_SmokeBomb and Athena_SneakySnowman are DropAsPickupDestroyOnEmpty: an empty stack, as
+    // the C4 detonator kept at 0 by bPersistInInventoryWhenFinalStackEmpty, leaves no pickup (AFortPickup::CreateFromData's
+    // own test, below).
     bool ShouldDestroyOnDrop(int32_t Count) const
     {
         if (!Member_DropBehavior.IsAvailable())

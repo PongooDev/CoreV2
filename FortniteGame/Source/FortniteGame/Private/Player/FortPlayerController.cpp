@@ -2995,6 +2995,8 @@ void AFortPlayerController::SetClientPawnNewRotation(const FRotator& NewRotation
     // UFortMissionLibrary::TeleportPlayerPawn with the teleporter's yaw and pitch (GetTeleportedPawnYaw/Pitch). The
     // teleport turns the pawn on the server alone; the owning client keeps aiming its old way until it hears its new
     // control rotation, as AGameModeBase::FinishRestartPlayer tells a restarted player (roll dropped, camera reset).
+    // 13.00's other callers fit a view rotation: GA_TeleportPlayerToActor passes the look-at pitch and yaw to its target
+    // and turns the pawn no other way, GA_Athena_PapayaBooth the way out of the hiding booth.
     const FRotator Rotation(NewRotation.Pitch, NewRotation.Yaw, 0.0f);
     SetControlRotation(Rotation);
     ClientSetRotation(Rotation, true);

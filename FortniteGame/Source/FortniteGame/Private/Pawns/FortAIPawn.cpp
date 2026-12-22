@@ -294,8 +294,8 @@ void AFortAIPawn::DropLoot(const FFortAIPawnLootDropData& LootDropData, const FG
         DropFromTierGroup(LootDropData.WorldItemTierGroup, 1.0f, L"world");
         // The instanced group (12.21's Uncommon, Rare and Mini-Boss rows; 21.40's FFortAIPawnLootDropData keeps it beside
         // the world and account groups): each player's own roll and pickups, through UFortKismetLibrary::DropInstancedLoot.
-        // Best guess at RelevantPlayers (Epic's drop is stripped): every player in the world, as instanced loot is
-        // everyone's own copy.
+        // Best guess at RelevantPlayers (Epic's drop is stripped): every player in the world, as Epic's own caller has it
+        // (13.00's Mission_DUDEBRO passes GetAllFortPlayerControllers for the Storm King's regular cache).
         if (!LootDropData.WorldItemInstancedTierGroup.IsNone())
         {
             TArray<AFortPlayerController*> RelevantPlayers;

@@ -319,6 +319,9 @@ namespace Finder
     bool ResolveVoiceHandshake();
     // 8.30+: UFortAssetManager's StartInitialLoading slot and its game feature state setter.
     bool ResolveFortAssetManagerGameFeatures();
+    // UFortAssetManager::InitializeItemToSchematicMaps and InitializeItemToParentItemMaps, where its PostInitialAssetScan
+    // still calls them (13.20, 13.30). False (logged once) where it doesn't.
+    bool ResolveFortAssetManagerItemMapsLive();
     // 10.10+: UFortAssetManager's game data getters (Natives::UFortAssetManager_GetGameData...), each the function that
     // reads its member at the given offset (GameDataCommon, GameDataCosmetics, GameDataBR, GameDataSTW) and loads it
     // when null. False (logged once) where they aren't found.

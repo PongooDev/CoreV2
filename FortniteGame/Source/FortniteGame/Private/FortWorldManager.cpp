@@ -381,6 +381,18 @@ void AFortWorldManager::ServerTickLoadingOrCreatingWorld()
 #if WITH_SERVER_CODE
     if (!bHasCreatedMissions)
     {
+        // Epic's place is UFortAssetManager::ChangeGameSubMode (21.40: PreloadSubgameStartupAssets fills both maps again).
+        // 7.40 to 13.30 fill them only in PostInitialAssetScan, from the items in memory: a client has its sub game's by
+        // then, a server changes to Campaign as the zone's world comes up, so they stay empty. No crafting below a
+        // schematic's tier, and Ventures' vending machines have no price (UFortAssetManager::GetSourceSchematic).
+        // ChangeGameSubMode is intact, and its broadcasts (UFortGameInstance::SubGameChanged too) don't wait for the items'
+        // bundles, so it is done here: the zone's tiles, whose machines ask as they begin play, are loaded below.
+        UWorld* const ZoneWorld = GetWorld();
+        if (ZoneWorld && !Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(ZoneWorld->GetAuthGameMode())))
+        {
+            UFortAssetManager::InitializeItemMaps();
+        }
+
         if (!bCreatedMissionRecord)
         {
             LogMissionAlert(this);

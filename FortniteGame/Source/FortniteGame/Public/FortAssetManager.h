@@ -48,6 +48,9 @@ public:
     // The build's setter of a feature's state in FeatureInfos (8.30 0x11871F0, Core's name; 21.40 names none), which
     // broadcasts it.
     void SetGameFeatureState(uint8_t Feature, uint8_t State, bool bBroadcast);
+    // The part of PreloadSubgameStartupAssets that 21.40 (0x149CEB900, from ChangeGameSubMode) has and 13.20 lacks: the item
+    // to schematic and item to parent item maps filled again once the sub game's items are in.
+    static void InitializeItemMaps();
     static void Hook();
     // A packed server whose Core started after the engine was created (#991: 8.50 on a slow PC): UEngine::Init ran the
     // client's StartInitialLoading before Hook's swap, so the DedicatedServer feature is readied before UEngine::Start

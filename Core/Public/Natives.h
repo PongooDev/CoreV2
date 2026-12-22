@@ -572,6 +572,12 @@ namespace Natives
     inline ptrdiff_t UGameEngine_GameViewportWindow = 0;
     inline void (*UFortAssetManager_SetGameFeatureState)(UFortAssetManager* This, uint8_t Feature, uint8_t State, bool bBroadcast) = nullptr;
     inline int32_t UFortAssetManager_StartInitialLoadingIndex = -1;
+    // 13.20 (Finder::ResolveFortAssetManagerItemMapsLive): 0x22D7F40 and 0x22D7AF0, and the unreflected maps each clears
+    // first (item to schematic +0x570, item to the item it is converted from +0x660; 0 when not found).
+    inline void (*UFortAssetManager_InitializeItemToSchematicMaps)(UFortAssetManager* This) = nullptr;
+    inline void (*UFortAssetManager_InitializeItemToParentItemMaps)(UFortAssetManager* This) = nullptr;
+    inline ptrdiff_t UFortAssetManager_ItemToSchematicMap = 0;
+    inline ptrdiff_t UFortAssetManager_ItemToConversionParentItemMap = 0;
     // 10.10 (CL-7955722, Finder::ResolveFortAssetManagerGameDataLive): UFortAssetManager::GetGameData (0x15586B0),
     // GetGameDataCosmetics (0x15587B0), GetGameDataBR (0x1558730) and GetGameDataSTW (0x1558AA0), which load their part
     // of the game data (GetGameDataOfClass 0x1558830) the first time they are asked.

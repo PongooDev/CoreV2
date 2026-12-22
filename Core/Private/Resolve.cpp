@@ -24695,6 +24695,71 @@ bool Finder::ResolveFortAssetManagerGameFeatures()
     return false;
 }
 
+// The first member a function takes the address of: lea reg, [rcx+disp32] or add rcx, imm32.
+static ptrdiff_t FirstMemberAddressTaken(uintptr_t Function)
+{
+    const uintptr_t Lea = FindInstruction(Function, Function + 0x40, { -1, 0x8D, -1, -1, -1, 0x00, 0x00 });
+    if (Lea && (Byte(Lea) & 0xFB) == 0x48 && (Byte(Lea + 2) & 0xC7) == 0x81)
+    {
+        return *reinterpret_cast<const int32_t*>(Lea + 3);
+    }
+    const uintptr_t Add = FindInstruction(Function, Function + 0x40, { 0x48, 0x81, 0xC1, -1, -1, 0x00, 0x00 });
+    return Add ? *reinterpret_cast<const int32_t*>(Add + 3) : 0;
+}
+
+bool Finder::ResolveFortAssetManagerItemMapsLive()
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::UFortAssetManager_InitializeItemToSchematicMaps && Natives::UFortAssetManager_InitializeItemToParentItemMaps;
+    }
+    bSearched = true;
+
+    // 13.20 (CL-13777676): PostInitialAssetScan (0x22E1D10, slot 0x8F) calls both, and each names itself in the text it
+    // hands to the adder (0x22B7660). Only the slots the class overrides are read, with the functions they call.
+    void** const VTable = CdoVTable(L"/Script/FortniteGame.FortAssetManager");
+    void** const BaseVTable = CdoVTable(L"/Script/Engine.AssetManager");
+    const auto Names = [](uintptr_t Function, const wchar_t* Text)
+    {
+        const std::vector<std::pair<uintptr_t, uintptr_t>> Taken = Finder::DecodedAddressesTaken(Function);
+        return std::any_of(Taken.begin(), Taken.end(), [Text](const auto& Lea) { return IsWideString(Lea.second, Text); });
+    };
+    for (int32_t Index = 0; VTable && BaseVTable && Index < 0x100; ++Index)
+    {
+        const uintptr_t Entry = VTableEntry(VTable, Index);
+        if (!Entry || Entry == VTableEntry(BaseVTable, Index) || Finder::FunctionStart(Entry) != Entry)
+        {
+            continue;
+        }
+        uintptr_t Schematics = 0;
+        uintptr_t Parents = 0;
+        for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Entry))
+        {
+            if (!Schematics && Names(Target, L"UFortAssetManager::InitializeItemToSchematicMaps"))
+            {
+                Schematics = Target;
+            }
+            else if (!Parents && Names(Target, L"UFortAssetManager::InitializeItemToParentItemMaps - ItemToConversionParentItemMap"))
+            {
+                Parents = Target;
+            }
+        }
+        if (Schematics && Parents)
+        {
+            Natives::UFortAssetManager_InitializeItemToSchematicMaps = reinterpret_cast<decltype(Natives::UFortAssetManager_InitializeItemToSchematicMaps)>(Schematics);
+            Natives::UFortAssetManager_InitializeItemToParentItemMaps = reinterpret_cast<decltype(Natives::UFortAssetManager_InitializeItemToParentItemMaps)>(Parents);
+            Natives::UFortAssetManager_ItemToSchematicMap = FirstMemberAddressTaken(Schematics);
+            Natives::UFortAssetManager_ItemToConversionParentItemMap = FirstMemberAddressTaken(Parents);
+            Log::Info(L"Finder: UFortAssetManager::PostInitialAssetScan is slot 0x{:X}, InitializeItemToSchematicMaps +0x{:X} (map +0x{:X}), InitializeItemToParentItemMaps +0x{:X} (map +0x{:X})",
+                Index, Schematics - Finder::ImageBase(), Natives::UFortAssetManager_ItemToSchematicMap, Parents - Finder::ImageBase(), Natives::UFortAssetManager_ItemToConversionParentItemMap);
+            return true;
+        }
+    }
+    Log::Info(L"Finder: UFortAssetManager::PostInitialAssetScan fills no item maps here, they are left to the build");
+    return false;
+}
+
 bool Finder::ResolveFortAssetManagerGameDataLive(ptrdiff_t CommonOffset, ptrdiff_t CosmeticsOffset, ptrdiff_t BROffset, ptrdiff_t STWOffset)
 {
     static bool bSearched = false;

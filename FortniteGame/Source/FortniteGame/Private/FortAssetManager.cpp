@@ -120,6 +120,36 @@ void UFortAssetManager::StartInitialLoadingMissed()
 #endif
 }
 
+void UFortAssetManager::InitializeItemMaps()
+{
+#if WITH_SERVER_CODE
+    if (!Finder::ResolveFortAssetManagerItemMapsLive())
+    {
+        return;
+    }
+    UFortAssetManager& Manager = Get();
+    // A TMap's elements less its free ones: its sparse array's Num and NumFreeIndices.
+    const auto Num = [&Manager](ptrdiff_t Map)
+    {
+        const uint8_t* const Data = reinterpret_cast<const uint8_t*>(&Manager) + Map;
+        return Map ? *reinterpret_cast<const int32_t*>(Data + 0x8) - *reinterpret_cast<const int32_t*>(Data + 0x34) : -1;
+    };
+    // A map that has entries was filled at the build's own moment and stays as it is, as does one that can't be read.
+    const int32_t Schematics = Num(Natives::UFortAssetManager_ItemToSchematicMap);
+    const int32_t Parents = Num(Natives::UFortAssetManager_ItemToConversionParentItemMap);
+    if (Schematics == 0)
+    {
+        Natives::UFortAssetManager_InitializeItemToSchematicMaps(&Manager);
+    }
+    if (Parents == 0)
+    {
+        Natives::UFortAssetManager_InitializeItemToParentItemMaps(&Manager);
+    }
+    UE_LOG(LogAssetManager, Log, TEXT("UFortAssetManager: item to schematic map %d -> %d, item to parent item map %d -> %d"), Schematics,
+        Num(Natives::UFortAssetManager_ItemToSchematicMap), Parents, Num(Natives::UFortAssetManager_ItemToConversionParentItemMap));
+#endif
+}
+
 void UFortAssetManager::Hook()
 {
     // 8.30 on (the game features came with it); the class's own StartInitialLoading slot, before UEngine::Init runs it.

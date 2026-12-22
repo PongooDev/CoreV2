@@ -60,6 +60,9 @@ class AFortPlayerControllerZone : public AFortPlayerController
     DefineUProperty(FGuid, GadgetTrackedAttributeItemInstanceId)
     static bool HasGadgetTrackedAttributeItemInstanceId() { return Member_GadgetTrackedAttributeItemInstanceId.IsAvailable(); }
     static ptrdiff_t GadgetTrackedAttributeItemInstanceIdOffset() { return Member_GadgetTrackedAttributeItemInstanceId.GetOffsetChecked(); }
+    // TSet<FGuid> (reflected in 13.00 +0x2708, 13.20 +0x2758, 13.30 +0x2768): the applied gadgets' items, which
+    // ApplyGadgetItemAttributeSet (13.30 0x2910290) fills and RemoveGadgetItemAttributeSet (0x292C8A0) empties.
+    DefineUProperty(FScriptMap, GadgetTrackedAttributeItemInstanceIds)
     // TMap<FGuid, FFortAbilitySetHandle> (Transient, reflected 7.40 to 9.10): the gadget items whose ability
     // set ApplyGadgetItemAbilitySet applied, by item guid (9.00 +0x2350, 8.51 +0x2168). The player pawn's death (9.00
     // 0x1752130) empties it; only RemoveGadgetItemAttributeSet takes an item out of the applied items' set.
@@ -113,6 +116,10 @@ public:
     int32_t ApplyInventoryGadgetData();
     // Whether the build's functions and set of applied items that takes are found.
     static bool CanApplyInventoryGadgetData();
+    // Where the controller's set of applied items is, -1 where unknown. The native's offset is only set with Core's
+    // OnGadgetTrackedAttributeChanged (KeepGadgetTrackedAttributes reads it so); where the build's own handler is intact
+    // the set is the reflected member.
+    static ptrdiff_t AppliedGadgetItemsOffset();
 
     // Epic's name (21.40's IFortInventoryOwnerInterface virtual): whether the item's ability set is applied.
     bool HasItemInAppliedInGameModifierAbilitySetHandles(const FGuid& ItemGuid) const;

@@ -469,8 +469,16 @@ bool AFortPlayerControllerZone::KeepGadgetTrackedAttributes(UFortWorldItem* Item
 
 bool AFortPlayerControllerZone::CanApplyInventoryGadgetData()
 {
-    return Natives::UFortGadgetItemDefinition_ApplyGadgetData && Natives::AFortPlayerControllerZone_GadgetTrackedAttributeItemInstanceIds >= 0
-        && Natives::AFortPlayerControllerZone_bGadgetTrackedAttributeItemGuidSet;
+    return Natives::UFortGadgetItemDefinition_ApplyGadgetData && Natives::UObject_GetInterfaceAddress && AppliedGadgetItemsOffset() >= 0;
+}
+
+ptrdiff_t AFortPlayerControllerZone::AppliedGadgetItemsOffset()
+{
+    if (Natives::AFortPlayerControllerZone_GadgetTrackedAttributeItemInstanceIds >= 0)
+    {
+        return Natives::AFortPlayerControllerZone_bGadgetTrackedAttributeItemGuidSet ? Natives::AFortPlayerControllerZone_GadgetTrackedAttributeItemInstanceIds : -1;
+    }
+    return Member_GadgetTrackedAttributeItemInstanceIds.IsAvailable() ? Member_GadgetTrackedAttributeItemInstanceIds.GetOffsetChecked() : -1;
 }
 
 int32_t AFortPlayerControllerZone::ApplyInventoryGadgetData()
@@ -501,7 +509,7 @@ int32_t AFortPlayerControllerZone::ApplyInventoryGadgetData()
     // fills for tracked attributes, so the map alone says whether its ability set is still applied. 🟡 Epic's server
     // re-applied kept gadgets somewhere the build strips (ApplyGadgetItemAbilitySet's only caller is ApplyGadgetData,
     // whose is OnItemInstanceAdded); best guess, the new pawn's possession, where Core runs this.
-    const ptrdiff_t ItemInstanceIdsOffset = Natives::AFortPlayerControllerZone_GadgetTrackedAttributeItemInstanceIds;
+    const ptrdiff_t ItemInstanceIdsOffset = AppliedGadgetItemsOffset();
     AFortPawn* const Pawn = MyFortPawn;
     AFortInventory* Inventory = Role == ROLE_Authority && Pawn ? static_cast<AFortInventory*>(WorldInventory) : nullptr;
     static UClass* const InventoryOwnerInterfaceClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortInventoryOwnerInterface");

@@ -16,6 +16,7 @@
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/FortPoiVolume.h"
 #include "Athena/FortSafeZoneIndicator.h"
+#include "Athena/Mutators/FortAthenaMutator_Payback.h"
 #include "Configuration.h"
 #include "Engine/Level.h"
 #include "Engine/NetDriver.h"
@@ -3437,6 +3438,10 @@ void FCoreAthenaBotManager::RemoveFromAliveBots(FCoreAthenaBotController* Bot, A
     {
         GameState->OnPostEarnedKill(KillerState);
         AFortPlayerControllerAthena::SendEarnedEliminationEvent(KillerState, Bot->GetPawn());
+    }
+    if (bAircraftStarted)
+    {
+        AFortAthenaMutator_Payback::NotifyDeadStateChanged(GameState, State, true);
     }
     // A playlist that brings its players back (Playground, CoreV2 #344): the bot is still in the match, as a respawning
     // player stays among the alive players; no place, no outlive events, the counts stay.

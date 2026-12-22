@@ -45,6 +45,7 @@
 #include "Athena/Mutators/FortAthenaMutator_GiveItemsAtGamePhaseStep.h"
 #include "Athena/Mutators/FortAthenaMutator_Crucible.h"
 #include "Athena/Mutators/FortAthenaMutator_LoadoutSwap.h"
+#include "Athena/Mutators/FortAthenaMutator_Payback.h"
 #include "Athena/Mutators/FortAthenaMutator_Mash.h"
 #include "Athena/Mutators/FortAthenaMutator_Goose.h"
 #include "Athena/FortAthenaSupplyDrop.h"
@@ -828,6 +829,8 @@ static void InstallHooks()
             AFortAthenaMutator_DeployToVehicle::HookVTables();
             // 8.00+ LTM items: the give-items mutators' natives (Food Fight's glider and grappler, Gun Game, Air Royale; #643).
             AFortAthenaMutator_GiveItemsAtGamePhaseStep::HookNatives();
+            // 13.20+: Payback!'s marks and double points.
+            AFortAthenaMutator_Payback::HookNatives();
             // 9.30's Swap: each rotation's loadout, stripped from SetLoadout (#731).
             AFortAthenaMutator_LoadoutSwap::HookNatives();
             // 6.31 on: the slot the eliminations of Team Rumble and the other respawn modes are scored by, found here so a

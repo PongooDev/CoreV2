@@ -57,6 +57,7 @@
 #include "Creative/FortCreativePortalManager.h"
 #include "Creative/FortVolume.h"
 #include "Athena/FortPlayerStateAthena.h"
+#include "Athena/Mutators/FortAthenaMutator_Payback.h"
 #include "BackendRequest.h"
 #include "Packed.h"
 #include "Building/BuildingSMActor.h"
@@ -954,6 +955,7 @@ APawn* AFortGameModeAthena::SpawnDefaultPawnFor_Implementation(AController* NewP
     if (AFortPlayerControllerAthena* AthenaController = !Aircraft && NewPlayer ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(NewPlayer)) : nullptr)
     {
         AthenaController->StopSpectatingOnDeath();
+        AFortAthenaMutator_Payback::NotifyDeadStateChanged(AthenaGameStateOf(this), Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(AthenaController->PlayerState))), false);
     }
     // A respawn in the safe zones phase (4.2's Playground, #308): ChoosePlayerStart (4.2 0xA0AE70) gives the engine's
     // player start, on the warmup island, and RespawnPlayerAfterDeath (0xA57AD0) has the new pawn BeginSkydiving there.

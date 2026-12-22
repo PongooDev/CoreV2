@@ -27,6 +27,7 @@
 #include "Player/FortPlayerControllerZone.h"
 #include "Quests/FortQuestManager.h"
 #include "Athena/FortPlayerControllerAthenaXPComponent.h"
+#include "Athena/Mutators/FortAthenaMutator_Payback.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "TimerManager.h"
@@ -1009,6 +1010,7 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
         GameState->OnPostEarnedKill(KillerState);
         SendEarnedEliminationEvent(KillerState, DeadPawn);
     }
+    AFortAthenaMutator_Payback::NotifyDeadStateChanged(GameState, AthenaState, true);
     if (bRespawning)
     {
         // From 8.40 the respawn starts TimeOfPawnCreation over, so this life's time is added now.

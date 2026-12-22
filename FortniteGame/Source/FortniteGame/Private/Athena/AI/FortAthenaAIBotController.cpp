@@ -17,6 +17,7 @@
 #include "Athena/Mutators/FortAthenaMutator_Crucible.h"
 #include "Athena/Mutators/FortAthenaMutator_GG.h"
 #include "Athena/Mutators/FortAthenaMutator_Gibson.h"
+#include "Athena/Mutators/FortAthenaMutator_Payback.h"
 #include "Containers/Set.h"
 #include "Engine/World.h"
 #include "Finder.h"
@@ -2455,6 +2456,10 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
         }
         GameState->OnPostEarnedKill(KillerState);
         AFortPlayerControllerAthena::SendEarnedEliminationEvent(KillerState, DeadPawn);
+    }
+    if (bInMatch)
+    {
+        AFortAthenaMutator_Payback::NotifyDeadStateChanged(GameState, PlayerState, true);
     }
     // A bot the playlist brings back isn't out. The pawn's death handler (12.61 AFortPlayerPawnAthena 0x1A05D60 = 21.40
     // AFortPlayerPawnAthena::HandleDeath 0x14914E6C0; 11.31 0x...16DDA80 has the same bot branch) asks the game mode's

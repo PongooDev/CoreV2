@@ -212,6 +212,9 @@ public:
     // client builds keep no reader (6.00's AFortGameModeAthena::SpawnDefaultPawnFor_Implementation, 0xC35C70, is the
     // stripped stub, and nothing else in the game mode's or the controller's code takes the member's address).
     DefineUStructProperty(FScalableFloat, RespawnHeight)
+    // How long an eliminated player waits (Respawn.RespawnTime).
+    DefineUStructProperty(FScalableFloat, RespawnTime)
+    static bool HasRespawnTime() { return Member_RespawnTime.IsAvailable(); }
     static bool HasRespawnHeight() { return Member_RespawnHeight.IsAvailable(); }
     // Set on Playground (4.5's Playlist_Playground, unlike Solo, Duo, Squad and 50v50): the match makes no progress on
     // the profile's quests, the battle pass and daily challenges. The build reads it only for the playlist's context

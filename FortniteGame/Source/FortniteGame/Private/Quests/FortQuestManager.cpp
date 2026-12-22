@@ -4732,7 +4732,10 @@ static void SaveProgressAfterStatEvent(UFortQuestManager* This, AFortGameModeAth
     // event about the player's own pawn is Core's HandlePawnDidDamage for a hit on themselves, mid-match. One flushed a
     // living winner's hold at 21:34:39 (#1128, 12.30: mid-match UpdateQuests resumed, the end-of-match list stayed empty).
     // The death itself ends it from OnPawnDied.
+    // Not held in Creative (bEnableCreativeMode, Battle Lab too): its match only ends by leaving, whose pawn death OnPawnDied
+    // takes for a respawning one, and it has no end-of-match screen. The leave's AthenaRank event is flushed.
     UFortPlayerControllerAthenaXPComponent* XPComponent = PlayerController && UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress()
+        && !AFortPlayerControllerAthena::IsCreativeMatch(GameMode)
         ? static_cast<UFortPlayerControllerAthenaXPComponent*>(const_cast<AFortPlayerControllerAthena*>(PlayerController)->XPComponent) : nullptr;
     if (XPComponent && !MatchQuestUpdatesOf(This, reinterpret_cast<UObject*>(GameMode)).bQuestsReported)
     {

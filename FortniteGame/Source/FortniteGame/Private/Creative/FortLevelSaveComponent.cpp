@@ -1734,6 +1734,31 @@ FMulticastScriptDelegate* UFortLevelSaveComponent::RestoreSettingsMachineAsync()
 // empty one (11.10 0x18C5020: no playset record, ConstructNewLevelRecord), and every save since has no machine either; the
 // saves of 8.50+ islands that 8.20 to 8.40 wrote (#661) lack it the same way. Such an island gets a machine with the default
 // settings, which its record takes, so its next save has it. Epic's server had every record and no place for this.
+static bool IsMachineRecorded(const ULevelSaveRecord* Record, const AFortMinigameSettingsBuilding* Machine)
+{
+    // 12.00+: the record's key for the machine, which AddActorToSave (13.00 0x24B9070) gives it as the record takes it.
+    if (AFortMinigameSettingsBuilding::HasSavedActorGuid())
+    {
+        return static_cast<const FGuid&>(Machine->SavedActorGuid).IsValid();
+    }
+    // Before it the key is the actor's name. A record of another layout can't be read: taken as recorded, since a second
+    // record gives the island two machines, while a missing one is made up for on its next load.
+    static const UScriptStruct* const InstanceStruct = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.ActorInstanceRecord");
+    if (!InstanceStruct || InstanceStruct->GetStructureSize() != sizeof(FActorInstanceRecord))
+    {
+        return true;
+    }
+    const FName MachineName = Machine->GetFName();
+    for (const TPair<FName, FActorInstanceRecord>& Pair : reinterpret_cast<const TMap<FName, FActorInstanceRecord>&>(Record->VolumeInfoActorRecords))
+    {
+        if (Pair.Key == MachineName)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 void UFortLevelSaveComponent::RestoreSettingsMachine()
 {
 #if WITH_SERVER_CODE
@@ -1762,13 +1787,34 @@ void UFortLevelSaveComponent::RestoreSettingsMachine()
             static_cast<UFortActorOptionsComponent*>(Component)->PostFinishSpawning_Implementation();
         }
     }
-    // The volume manager registers the actors that enter the volume; this one by hand where it didn't.
-    if (VolumeInfo.Num() <= RecordsBefore)
+    // The volume manager registers an actor that is in the volume, on the tick after its spawn (13.00 0x2067E00, 0x2067D40);
+    // by hand as well, the record has it twice and the island's next load two machines. By hand where it is in no volume
+    // or another one, and where the manager still hasn't registered it a second later.
+    AFortVolumeManager* const Manager = AFortVolumeManager::Get(Volume);
+    const bool bManagerRegisters = Manager && Manager->GetVolumeForActor(Machine) == Volume;
+    if (VolumeInfo.Num() <= RecordsBefore && !bManagerRegisters)
     {
         RegisterNewActor(Machine);
     }
-    UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: the island %s in %s was saved without its settings machine (%d in its record), so it gets one with the default settings: %s (%d in its record now, ")
-        TEXT("so its next save keeps it)"), *Island, *Volume->GetName(), RecordsBefore, *Machine->GetName(), VolumeInfo.Num());
+    else if (VolumeInfo.Num() <= RecordsBefore)
+    {
+        const FWeakObjectPtr WeakThis(this);
+        const FWeakObjectPtr WeakRecord(Record);
+        const FWeakObjectPtr WeakMachine(Machine);
+        FTimerHandle Handle;
+        Volume->GetWorld()->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakThis, WeakRecord, WeakMachine]()
+        {
+            UFortLevelSaveComponent* const This = static_cast<UFortLevelSaveComponent*>(WeakThis.Get());
+            ULevelSaveRecord* const MachineRecord = static_cast<ULevelSaveRecord*>(WeakRecord.Get());
+            AFortMinigameSettingsBuilding* const NewMachine = static_cast<AFortMinigameSettingsBuilding*>(WeakMachine.Get());
+            if (This && MachineRecord && NewMachine && static_cast<ULevelSaveRecord*>(This->LevelRecord) == MachineRecord && !IsMachineRecorded(MachineRecord, NewMachine))
+            {
+                This->RegisterNewActor(NewMachine);
+            }
+        }), 1.0f, false);
+    }
+    UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: the island %s in %s was saved without its settings machine (%d in its record), so it gets one with the default settings: %s (%d in its record now%s, ")
+        TEXT("so its next save keeps it)"), *Island, *Volume->GetName(), RecordsBefore, *Machine->GetName(), VolumeInfo.Num(), bManagerRegisters ? TEXT(", the volume manager registers it") : TEXT(""));
 #endif
 }
 

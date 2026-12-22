@@ -1568,6 +1568,7 @@ namespace Natives
     // answers; true then. Finder::ResolveRestartHealthAndShieldLive.
     inline bool (*AFortGameStateAthena_ApplyMutatorHealthAndShield)(AFortGameStateAthena* This, AController* Controller) = nullptr;
     inline int32_t AFortWeapon_ModAmmoIndex = -1;
+    inline int32_t AFortWeapon_TryReloadAmmoIndex = -1;
     inline int32_t AFortWeapon_DestroyedDueToDurabilityIndex = -1;
     // 7.40 (CL-5046157, 0x15A3FF0; no 21.40 name): what takes a weapon whose item has left the inventory out of its pawn's
     // hands. On the server, for a weapon marked bPendingDestroyDueToDurabilityOrStackCount, it queues a Replace of the

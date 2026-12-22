@@ -1025,6 +1025,7 @@ namespace Finder
     bool ResolveSetHomeActorLive(ptrdiff_t HomeActorOffset);
     bool ResolveAbilityWeaponLive(ptrdiff_t CurrentWeaponListOffset, ptrdiff_t LastEquippedWeaponGuidOffset);
     bool ResolveWeaponAmmoLive(ptrdiff_t AmmoCountOffset, ptrdiff_t ItemEntryGuidOffset);
+    bool ResolveTryReloadAmmo(UFunction* Reload, ptrdiff_t AmmoCountOffset);
     bool IsStubFunction(uintptr_t Function);
     // The function's one direct call whose target Stripped accepts; null with none or several.
     uint8_t* StrippedCallIn(uintptr_t Function, bool (*Stripped)(uintptr_t));

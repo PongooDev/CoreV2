@@ -3,6 +3,7 @@
 #include "GameFramework/Actor.h"
 #include "GameplayAbilitySpec.h"
 #include "Misc/Guid.h"
+#include "UObject/Stack.h"
 
 class UFortWeaponItemDefinition;
 
@@ -11,6 +12,8 @@ class AFortWeapon : public AActor
     DefineUnrealClass(AFortWeapon, FortniteGame)
     DefineUFunction(GetBulletsPerClip)
     DefineUFunction(GetLocalMagazineAmmoCount)
+    DefineUFunction(Reload)
+    DefineUFunction(TryReloadAmmoFromAbility)
 
 public:
     DefineUProperty(UFortWeaponItemDefinition*, WeaponData)
@@ -36,6 +39,12 @@ public:
     // weapon that traces its shots (AFortWeapon's, 0xFFFF8008995D16B0).
     float GetProjectileSpeed(float ChargePercent) const;
     void ModAmmo(int32_t AmmoDelta);
+    // One reload's worth of ammo from the reserve into the magazine, by the weapon's reload type; false when nothing moved.
+    bool TryReloadAmmo();
+    // 12.30+: what an ability calls to reload a weapon that isn't in hand.
+    bool TryReloadAmmoFromAbility();
+    DECLARE_FUNCTION(execTryReloadAmmoFromAbility);
+    static void HookNatives();
     void DestroyedDueToDurability();
     bool IsPendingDestroyDueToDurability() const;
     void SetPendingDestroyDueToDurability();

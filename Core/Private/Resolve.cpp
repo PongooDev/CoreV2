@@ -21703,6 +21703,43 @@ bool Finder::ResolveWeaponAmmoLive(ptrdiff_t AmmoCountOffset, ptrdiff_t ItemEntr
     return true;
 }
 
+bool Finder::ResolveTryReloadAmmo(UFunction* Reload, ptrdiff_t AmmoCountOffset)
+{
+    if (Natives::AFortWeapon_TryReloadAmmoIndex >= 0)
+    {
+        return true;
+    }
+
+    // AFortWeapon::TryReloadAmmo (13.00 CL-13649278 0x2AF4190, 13.20 CL-13777676 0x2B8E5E0, both slot 0x10A) follows
+    // Reload, the slot its exec tail-jumps to. It starts by putting LocalAmmoCount back to AmmoCount: mov r32,
+    // [rsi+AmmoCount]; mov rcx, rsi; mov [rsi+LocalAmmoCount], r32. LocalAmmoCount isn't reflected; it is AmmoCount's
+    // neighbour, 13.20's PhantomReserveAmmo between them (+4 on 13.00, +8 on 13.20). Reload's exec (13.00 0x2FAAA20) is
+    // P_FINISH and the jump, 0x20 bytes without an unwind entry.
+    const uintptr_t Exec = Reload ? reinterpret_cast<uintptr_t>(Reload->GetNativeFunc()) : 0;
+    const int32_t ReloadIndex = IsInText(Exec) ? VirtualSlot(FindVirtualCall(Exec, Exec + 0x20)) : -1;
+    const uintptr_t Function = ReloadIndex >= 0 ? VTableEntry(CdoVTable(L"/Script/FortniteGame.FortWeapon"), ReloadIndex + 1) : 0;
+    const auto IsMoveWithDisp32 = [](uintptr_t At, uint8_t Opcode)
+    {
+        return Byte(At) == Opcode && (Byte(At + 1) & 0xC0) == 0x80 && (Byte(At + 1) & 0x07) != 0x04;
+    };
+    for (uintptr_t Site = Function; Function && Site < Function + 0x60; ++Site)
+    {
+        if (!IsMoveWithDisp32(Site, 0x8B) || *reinterpret_cast<const int32_t*>(Site + 2) != AmmoCountOffset || !IsMoveWithDisp32(Site + 9, 0x89) || Byte(Site + 1) != Byte(Site + 10))
+        {
+            continue;
+        }
+        const ptrdiff_t LocalAmmoCount = *reinterpret_cast<const int32_t*>(Site + 11) - AmmoCountOffset;
+        if (LocalAmmoCount > 0 && LocalAmmoCount <= 0x10)
+        {
+            Natives::AFortWeapon_TryReloadAmmoIndex = ReloadIndex + 1;
+            Log::Info(L"Finder: AFortWeapon::TryReloadAmmo is slot 0x{:X} at 0x{:X}", ReloadIndex + 1, Function - Finder::ImageBase());
+            return true;
+        }
+    }
+    Log::Error(L"Finder: AFortWeapon::TryReloadAmmo not found (Reload is slot {})", ReloadIndex);
+    return false;
+}
+
 bool Finder::ResolveDurabilityLive(UFunction* ServerModDurability, UObject* PlayerControllerDefault, ptrdiff_t EntryDurabilityOffset, ptrdiff_t PendingDestroyDueToDurabilityOffset, uint8_t PendingDestroyDueToDurabilityMask)
 {
     if (Natives::IFortInventoryOwnerInterface_ModDurabilityIndex >= 0 && Natives::UFortWorldItem_SetDurabilityIndex >= 0 && Natives::AFortWeapon_DestroyedDueToDurabilityIndex >= 0)

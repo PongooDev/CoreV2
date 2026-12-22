@@ -8,6 +8,9 @@
 #include "ObjectLayout.h"
 #include "ReflectionParams.h"
 #include "UObject/Class.h"
+#include "Logging/LogMacros.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortWeapon, Log, All);
 
 int32_t AFortWeapon::GetBulletsPerClip() const
 {
@@ -47,6 +50,54 @@ void AFortWeapon::ModAmmo(int32_t AmmoDelta)
     {
         CallVirtual<void>(this, Natives::AFortWeapon_ModAmmoIndex, AmmoDelta);
     }
+}
+
+bool AFortWeapon::TryReloadAmmo()
+{
+    return Natives::AFortWeapon_TryReloadAmmoIndex >= 0 && CallVirtual<bool>(this, Natives::AFortWeapon_TryReloadAmmoIndex);
+}
+
+bool AFortWeapon::TryReloadAmmoFromAbility()
+{
+#if WITH_SERVER_CODE
+    // Best guess: every build has "return false" here (13.00 0x904B70, 13.20 0x908CE0, 21.40 0x14B341C60). Its one caller
+    // on 13.00, GA_SpyTech_Passive_ReloadUnequippedWeapon (Spy Games' Bolt Action Sniper Rifle +, "can reload while not
+    // being held"), calls it on the PrevWeapon of the pawn's OnWeaponEquippedDelegate and drops the answer. Epic's intact
+    // TryReloadAmmo is the whole reload: reserve, reload type, inventory and the item's LoadedAmmo.
+    const int32_t Before = AmmoCount;
+    const bool bReloaded = Role == ROLE_Authority && TryReloadAmmo();
+    UE_LOG(LogFortWeapon, Log, TEXT("TryReloadAmmoFromAbility: %s, magazine %d -> %d"), *GetName(), Before, static_cast<int32_t>(AmmoCount));
+    return bReloaded;
+#else
+    return false;
+#endif
+}
+
+DEFINE_FUNCTION(AFortWeapon::execTryReloadAmmoFromAbility)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    *static_cast<bool*>(RESULT_PARAM) = static_cast<AFortWeapon*>(Context)->TryReloadAmmoFromAbility();
+    P_NATIVE_END;
+}
+
+void AFortWeapon::HookNatives()
+{
+#if WITH_SERVER_CODE
+    // Its exec is shared with other stubs, so the UFunction gets its own native.
+    UFunction* const Function = FindStaticFunction_TryReloadAmmoFromAbility();
+    if (!Function || !Finder::ExecRunsStub(Function))
+    {
+        return;
+    }
+    if (!Member_AmmoCount.IsAvailable() || !Finder::ResolveTryReloadAmmo(FindStaticFunction_Reload(), Member_AmmoCount.GetOffsetChecked()) || (!Natives::FFrame_Step && !Finder::ResolveScriptFrame()))
+    {
+        UE_LOG(LogFortWeapon, Error, TEXT("Finder: AFortWeapon::TryReloadAmmoFromAbility is stripped and not restored"));
+        return;
+    }
+    Function->SetNativeFunc(&execTryReloadAmmoFromAbility);
+    UE_LOG(LogFortWeapon, Log, TEXT("Finder: AFortWeapon::TryReloadAmmoFromAbility is stripped, restored (native)"));
+#endif
 }
 
 void AFortWeapon::DestroyedDueToDurability()

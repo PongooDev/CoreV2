@@ -159,6 +159,7 @@
 #include "Vehicles/FortCharacterVehicle.h"
 #include "Vehicles/FortCharacterVehicle_Ostrich.h"
 #include "Vehicles/FortVehicleSeatWeaponComponent.h"
+#include "Weapons/FortWeapon.h"
 #include "Weapons/FortWeaponRangedMountedCannon.h"
 
 #include <chrono>
@@ -676,6 +677,7 @@ static void InstallHooks()
         UFortGameplayAbility::HookNatives();
         UFortGameplayAbilityAthena_PeriodicItemGrant::HookNatives();
         UFortHeldObjectComponent::HookNatives();
+        AFortWeapon::HookNatives();
         AFortPlayerController::HookVTables();
         AFortPlayerControllerZone::HookVTables();
         // Each player's own camera cache (#567), before ServerUpdateCamera and the replication graph read it.

@@ -301,15 +301,15 @@ public:
     static bool HasStats() { return HasOldStatNames() || (Member_bHasMatchStats.IsAvailable() && Member_MatchStats.IsAvailable()); }
 
     bool HasStatsSent() const { return HasOldStatNames() ? GetMember_bHasStats() : GetMember_bHasMatchStats(); }
-    void SetStatsSent()
+    void SetStatsSent(bool bSent = true)
     {
         if (HasOldStatNames())
         {
-            SetMember_bHasStats(true);
+            SetMember_bHasStats(bSent);
         }
         else
         {
-            SetMember_bHasMatchStats(true);
+            SetMember_bHasMatchStats(bSent);
         }
     }
     FAthenaMatchStats& GetMatchStats() const { return HasOldStatNames() ? GetMember_Stats() : GetMember_MatchStats(); }

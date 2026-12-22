@@ -186,6 +186,8 @@ static void AddWeaponStats(FAthenaMatchStats& Stats, UStatManager* Manager, ESta
         }
     }
 
+    // The report still has the last ones where the player was out before and a Reboot Van brought them back.
+    Stats.GetMember_WeaponStats().Empty();
     for (FWeaponValues& Entry : Weapons)
     {
         TArray<int32_t>& Values = Entry.Values;

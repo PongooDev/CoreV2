@@ -5,6 +5,7 @@
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerControllerAthenaXPComponent.h"
 #include "Athena/FortPlayerStateAthena.h"
+#include "AthenaPlayerMatchReport.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "GameFramework/GameStateBase.h"
@@ -116,6 +117,13 @@ void ABuildingGameplayActorSpawnMachine::ResurrectPlayer(int32_t Index)
             {
                 UFortRegisteredPlayerInfo* PlayerInfo = static_cast<UFortRegisteredPlayerInfo*>(Controller->MyPlayerInfo);
                 XPComponent->ResumeMatchAfterReboot(PlayerInfo ? PlayerInfo->GetAthenaQuestManager() : nullptr);
+            }
+            // Core's: their elimination sent their end-of-match stats (SendMatchStatsForPlayer, once a match). The next end
+            // sends them again, or the screen kept the first life's. The client takes them each time (UAthenaPlayerMatchReport::
+            // AttachStats, 13.30 0x203F180, 21.40 0x148D1D2E0). No build shows where Epic's server cleared its own flag.
+            if (UAthenaPlayerMatchReport* const Report = UAthenaPlayerMatchReport::HasStats() ? Controller->GetMatchReport() : nullptr)
+            {
+                Report->SetStatsSent(false);
             }
             // Core's: the rebooted player's count; no code left in the build writes it.
             PlayerState->RebootCounter = PlayerState->RebootCounter + 1;

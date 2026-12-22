@@ -7,6 +7,7 @@
 #include "Finder.h"
 #include "FortAssetManager.h"
 #include "FortGameData.h"
+#include "FortTeamInfo.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Math/UnrealMathUtility.h"
 #include "GameFramework/Actor.h"
@@ -64,6 +65,43 @@ static TArray<UFortControllerComponent_IndicatedActorManagement*> GetSquadCompon
     return Components;
 }
 
+// The components ShareActorWith (12.21+) shares an add with. AllTeam is the whole team, not the squad: Epic's Blueprints
+// choose between the two (13.00: GAB_InterrogatePlayer_Reveal passes SquadOnTeam, GA_SpyTech_Informant and
+// GA_SpyTech_TracerRounds AllTeam) in modes whose teams hold several squads (Playlist_Respawn_Op: MaxTeamSize 16,
+// MaxSquadSize 4).
+static TArray<UFortControllerComponent_IndicatedActorManagement*> GetSharedComponents(const UFortControllerComponent_IndicatedActorManagement* ManagementComponent, uint8_t ShareActorWith)
+{
+    TArray<UFortControllerComponent_IndicatedActorManagement*> Components;
+    if (ShareActorWith == 0)
+    {
+        return Components;
+    }
+    Components = GetSquadComponents(ManagementComponent);
+    if (ShareActorWith != EShareActorWith::StaticEnumInfo().FindValue(L"AllTeam") || !AFortPlayerState::HasPlayerTeam() || !AFortTeamInfo::HasTeamMembers())
+    {
+        return Components;
+    }
+    AFortPlayerControllerAthena* PlayerController = Cast<AFortPlayerControllerAthena>(ManagementComponent->GetOwner());
+    AFortPlayerStateAthena* PlayerState = PlayerController ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState))) : nullptr;
+    AFortTeamInfo* Team = PlayerState ? static_cast<AFortTeamInfo*>(PlayerState->PlayerTeam) : nullptr;
+    if (!Team)
+    {
+        return Components;
+    }
+    const TArray<AController*>& TeamMembers = Team->TeamMembers;
+    for (int32_t Index = 0; Index < TeamMembers.Num(); ++Index)
+    {
+        // A bot's AI controller has no such component.
+        AFortPlayerControllerAthena* Member = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(TeamMembers[Index]));
+        UFortControllerComponent_IndicatedActorManagement* Component = Member && Member != PlayerController ? Member->IndicatedActorManagementComponent : nullptr;
+        if (Component)
+        {
+            Components.AddUnique(Component);
+        }
+    }
+    return Components;
+}
+
 template <class PredicateType>
 static void RemoveIndicatedActors(UFortControllerComponent_IndicatedActorManagement* ManagementComponent, const PredicateType& Predicate)
 {
@@ -91,8 +129,11 @@ static void RemoveIndicatedActors(UFortControllerComponent_IndicatedActorManagem
     }
 }
 
-static void AddIndicatedActors(UFortControllerComponent_IndicatedActorManagement* ManagementComponent, const TArray<AActor*>& SortedActors, const FIndicatedActorData& IndicatedActorData, float Now)
+static void AddIndicatedActors(UFortControllerComponent_IndicatedActorManagement* ManagementComponent, const TArray<AActor*>& SortedActors, const FIndicatedActorData& IndicatedActorData, float Now,
+    bool bAllowOwningPlayer)
 {
+    AController* Controller = Cast<AController>(ManagementComponent->GetOwner());
+    AActor* OwningPawn = Controller ? Controller->GetPawn() : nullptr;
     UScriptStruct* DataStruct = FIndicatedActorData::StaticStruct();
     FIndicatedActorInfoArray* DeferredList = ManagementComponent->GetDeferredIndicatedActorList();
     const float StepTime = IndicatedActorData.StepTime;
@@ -101,7 +142,7 @@ static void AddIndicatedActors(UFortControllerComponent_IndicatedActorManagement
     for (int32_t Index = 0; Index < SortedActors.Num(); ++Index)
     {
         AActor* Actor = SortedActors[Index];
-        if (!Actor)
+        if (!Actor || (!bAllowOwningPlayer && Actor == OwningPawn))
         {
             continue;
         }
@@ -129,7 +170,7 @@ static void AddIndicatedActors(UFortControllerComponent_IndicatedActorManagement
     }
 }
 
-void UFortControllerComponent_IndicatedActorManagement::AddActorsToIndicatedList(TArray<AActor*>& IndicatedActors, const FIndicatedActorData& IndicatedActorData)
+void UFortControllerComponent_IndicatedActorManagement::AddActorsToIndicatedList(TArray<AActor*>& IndicatedActors, const FIndicatedActorData& IndicatedActorData, bool bAllowOwningPlayer)
 {
 #if WITH_SERVER_CODE
     // Best guess at the stripped body (12.00's exec 0x25CD970 keeps only the parameters). The tick times entries with
@@ -155,20 +196,21 @@ void UFortControllerComponent_IndicatedActorManagement::AddActorsToIndicatedList
         });
     }
     const float Now = World->GetTimeSeconds();
-    AddIndicatedActors(this, IndicatedActors, IndicatedActorData, Now);
+    AddIndicatedActors(this, IndicatedActors, IndicatedActorData, Now, bAllowOwningPlayer);
     // The tick's bIncludeSquad branch (stripped) would have copied deferred entries to the squad as they start; the
-    // squad gets its copies here instead, at the same times. 12.21's ShareActorWith (SquadOnTeam or AllTeam) shares
-    // with the squad too: best guess for AllTeam, as a Battle Royale team is the squad.
-    if (IndicatedActorData.bIncludeSquad || IndicatedActorData.ShareActorWith != 0)
+    // squad gets its copies here instead, at the same times. 12.21+ has ShareActorWith in its place.
+    const TArray<UFortControllerComponent_IndicatedActorManagement*> SharedComponents = IndicatedActorData.bIncludeSquad ? GetSquadComponents(this)
+        : GetSharedComponents(this, IndicatedActorData.ShareActorWith);
+    if (SharedComponents.Num() > 0)
     {
         FStructOnScope SquadData(FIndicatedActorData::StaticStruct());
         FIndicatedActorData& Data = *reinterpret_cast<FIndicatedActorData*>(SquadData.GetStructMemory());
         FIndicatedActorData::StaticStruct()->CopyScriptStruct(&Data, &IndicatedActorData);
         Data.bIncludeSquad = false;
         Data.ShareActorWith = 0;
-        for (UFortControllerComponent_IndicatedActorManagement* Component : GetSquadComponents(this))
+        for (UFortControllerComponent_IndicatedActorManagement* Component : SharedComponents)
         {
-            AddIndicatedActors(Component, IndicatedActors, Data, Now);
+            AddIndicatedActors(Component, IndicatedActors, Data, Now, bAllowOwningPlayer);
         }
     }
 #endif
@@ -330,12 +372,13 @@ void UFortControllerComponent_IndicatedActorManagement::AddActorsToStenciledList
     Resolved.EnemyStencilIndex = StencilIndexOf(Collection, Resolved.EnemyStencilName);
     const float Now = World->GetTimeSeconds();
     AddStenciledActors(this, StenciledActors, Resolved, Now);
-    // The tick's ShareActorWith branch is stripped to a GroupIdentifier copy; the squad gets its copies here, at the same
-    // times (AllTeam as the squad, as for the indicated actors).
-    if (Resolved.ShareActorWith != 0)
+    // The tick's ShareActorWith branch is stripped to a GroupIdentifier copy; the squad or team gets its copies here,
+    // at the same times.
+    const TArray<UFortControllerComponent_IndicatedActorManagement*> SharedComponents = GetSharedComponents(this, Resolved.ShareActorWith);
+    if (SharedComponents.Num() > 0)
     {
         Resolved.ShareActorWith = 0;
-        for (UFortControllerComponent_IndicatedActorManagement* Component : GetSquadComponents(this))
+        for (UFortControllerComponent_IndicatedActorManagement* Component : SharedComponents)
         {
             AddStenciledActors(Component, StenciledActors, Resolved, Now);
         }
@@ -395,15 +438,20 @@ DEFINE_FUNCTION(UFortControllerComponent_IndicatedActorManagement::execAddActors
     {
         P_GET_UBOOL(Z_Param_bAddAsUnique);
     }
-    // 13.20 (CL-13777676) adds bool bAllowOwningPlayer; Core's add never left the owning player out, so it is only stepped.
+    // 13.20 (CL-13777676) adds bool bAllowOwningPlayer, read from its name: false leaves a player's own pawn out of what they are shown.
+    // BGA_Athena_PurpleMouse_Jumper passes false with every pawn in its blast, its Instigator's among them;
+    // GA_ApplyMarkerOnFire, which can mark the shooter, passes a variable (default true). Older builds have no such filter.
+    bool bAllowOwningPlayer = true;
     static const bool bTakesAllowOwningPlayer = FindStaticFunction_AddActorsToIndicatedList()->FindPropertyByName(FName(L"bAllowOwningPlayer", FNAME_Find)) != nullptr;
     if (bTakesAllowOwningPlayer)
     {
         P_GET_UBOOL(Z_Param_bAllowOwningPlayer);
+        bAllowOwningPlayer = Z_Param_bAllowOwningPlayer;
     }
     P_FINISH;
     P_NATIVE_BEGIN;
-    static_cast<UFortControllerComponent_IndicatedActorManagement*>(Context)->AddActorsToIndicatedList(Z_Param_IndicatedActors, *reinterpret_cast<const FIndicatedActorData*>(Z_Param_IndicatedActorData.GetStructMemory()));
+    static_cast<UFortControllerComponent_IndicatedActorManagement*>(Context)->AddActorsToIndicatedList(Z_Param_IndicatedActors, *reinterpret_cast<const FIndicatedActorData*>(Z_Param_IndicatedActorData.GetStructMemory()),
+        bAllowOwningPlayer);
     P_NATIVE_END;
 }
 

@@ -68,14 +68,15 @@ void UFortIndicatedActorManagementLibrary::AddActorsInRadiusToIndicatedList(AFor
 #endif
 }
 
-void UFortIndicatedActorManagementLibrary::AddActorsToIndicatedList(AFortPlayerControllerAthena* InstigatingController, const TArray<AActor*>& IndicatedActors, const FIndicatedActorData& IndicatedActorData)
+void UFortIndicatedActorManagementLibrary::AddActorsToIndicatedList(AFortPlayerControllerAthena* InstigatingController, const TArray<AActor*>& IndicatedActors, const FIndicatedActorData& IndicatedActorData,
+    bool bAllowOwningPlayer)
 {
 #if WITH_SERVER_CODE
     UFortControllerComponent_IndicatedActorManagement* Component = InstigatingController ? InstigatingController->IndicatedActorManagementComponent : nullptr;
     if (Component)
     {
         TArray<AActor*> Actors = IndicatedActors;
-        Component->AddActorsToIndicatedList(Actors, IndicatedActorData);
+        Component->AddActorsToIndicatedList(Actors, IndicatedActorData, bAllowOwningPlayer);
     }
 #endif
 }
@@ -195,14 +196,17 @@ DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execAddActorsToIndicatedLi
         P_GET_UBOOL(Z_Param_bAddAsUnique);
     }
     // 13.20 (CL-13777676) adds bool bAllowOwningPlayer, as for the component's.
+    bool bAllowOwningPlayer = true;
     static const bool bTakesAllowOwningPlayer = FindStaticFunction_AddActorsToIndicatedList()->FindPropertyByName(FName(L"bAllowOwningPlayer", FNAME_Find)) != nullptr;
     if (bTakesAllowOwningPlayer)
     {
         P_GET_UBOOL(Z_Param_bAllowOwningPlayer);
+        bAllowOwningPlayer = Z_Param_bAllowOwningPlayer;
     }
     P_FINISH;
     P_NATIVE_BEGIN;
-    AddActorsToIndicatedList(Z_Param_InstigatingController, Z_Param_IndicatedActors, *reinterpret_cast<const FIndicatedActorData*>(Z_Param_IndicatedActorData.GetStructMemory()));
+    AddActorsToIndicatedList(Z_Param_InstigatingController, Z_Param_IndicatedActors, *reinterpret_cast<const FIndicatedActorData*>(Z_Param_IndicatedActorData.GetStructMemory()),
+        bAllowOwningPlayer);
     P_NATIVE_END;
 }
 

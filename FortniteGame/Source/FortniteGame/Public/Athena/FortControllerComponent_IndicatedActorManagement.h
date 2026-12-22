@@ -13,6 +13,12 @@
 class AActor;
 class UClass;
 
+// Who else sees what a player is shown. 13.00 CL-13649278's table (0x6A00B70): None 0, SquadOnTeam 1, AllTeam 2.
+struct EShareActorWith
+{
+    DefineUnrealEnum(EShareActorWith, FortniteGame)
+};
+
 // What the player is shown about an indicated actor for Duration seconds (forever at 0 or less), the actors of one call
 // revealed StepTime apart. 12.00/12.10 have IndicatedType (an outline or icon) and bIncludeSquad; 12.21 (CL-12353830)
 // drops both for ShareActorWith (EShareActorWith: None, SquadOnTeam, AllTeam), as 21.40 has it (CoreV2 #1058).
@@ -101,7 +107,7 @@ class UFortControllerComponent_IndicatedActorManagement : public UFortController
     DefineUFunction(RemoveGroupFromStenciledList)
 
 public:
-    void AddActorsToIndicatedList(TArray<AActor*>& IndicatedActors, const FIndicatedActorData& IndicatedActorData);
+    void AddActorsToIndicatedList(TArray<AActor*>& IndicatedActors, const FIndicatedActorData& IndicatedActorData, bool bAllowOwningPlayer = true);
     void RemoveActorFromIndicatedList(AActor* IndicatedActor, uint8_t IndicatedType, bool bIncludeSquad);
     void RemoveGroupFromIndicatedList(const FString& GroupIdentifier, uint8_t IndicatedType, bool bIncludeSquad);
     void AddActorsToStenciledList(TArray<AActor*>& StenciledActors, const FStenciledActorData& Data);

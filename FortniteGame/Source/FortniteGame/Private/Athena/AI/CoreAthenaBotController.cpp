@@ -3858,8 +3858,13 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         // is done (ChooseGoal: it turned back and forth between two of them, re-choosing each frame), and when it is,
         // the next one.
         const bool bArmed = HasUsableWeapon();
+        // Over the bridge it just built (BridgeGap), before its goal turns it off the side.
+        if (ClimbBridgeLength > 0.0f && !HealingItem && ClimbRamp(Now))
+        {
+            Intent = L"bridge";
+        }
         // A bot stuck against a tree, rock or wall breaks through it first (TryToUnstuck chose it).
-        if (bHarvestToUnstick && Harvest(Now))
+        else if (bHarvestToUnstick && Harvest(Now))
         {
             Intent = L"harvest";
         }
@@ -4126,6 +4131,8 @@ void FCoreAthenaBotController::BeginFreeFalling(float Now)
         DropTarget = FVector(Location.X, Location.Y, LastKnownPosition.Z);
     }
     State = ECoreAthenaBotState::Skydiving;
+    ClimbEndTime = 0.0f;
+    ClimbBridgeLength = 0.0f;
     LastKnownPosition = Location;
     LandedTime = 0.0f;
     FallLowestZTime = 0.0f;
@@ -7835,6 +7842,11 @@ void FCoreAthenaBotController::MoveTowards(const FVector& Destination, float Now
     FVector Direction = Direction2D(Location, SteerGoal);
     OpenDoorInTheWay(Direction, Now);
     SteerAroundObstacles(Direction, Now);
+    // Steered, it runs straight off a cliff's edge (a path goes round, or ends there and hands over to the steering).
+    if (BridgeGap(Now, Location, Direction))
+    {
+        return;
+    }
     Pawn->AddMovementInput(Direction, 1.0f, false);
 #endif
 }
@@ -9167,14 +9179,14 @@ static int32_t PieceAxisOffset(ECoreOrientedConstructionBuildingType Type)
 
 static const wchar_t* PieceName(ECoreOrientedConstructionBuildingType Type)
 {
-    return IsWallPiece(Type) ? L"wall" : Type == ECoreOrientedConstructionBuildingType::RampForward ? L"ramp" : L"cone";
+    return IsWallPiece(Type) ? L"wall" : Type == ECoreOrientedConstructionBuildingType::RampForward ? L"ramp" : Type == ECoreOrientedConstructionBuildingType::Floor ? L"floor" : L"cone";
 }
 
-// The Battle Royale build tool's pieces (its BuildingItemData_Wall, _Stair_W and _RoofS place these): 0 wall, 1 ramp,
-// 2 cone; by material, 0 wood, 1 stone, 2 metal.
+// The Battle Royale build tool's pieces (its BuildingItemData_Wall, _Stair_W, _RoofS and _Floor place these): 0 wall,
+// 1 ramp, 2 cone, 3 floor; by material, 0 wood, 1 stone, 2 metal.
 static UClass* PlayerBuildingClass(int32_t Piece, int32_t MaterialKind)
 {
-    static const wchar_t* const Paths[3][3] = {
+    static const wchar_t* const Paths[4][3] = {
         {
             L"/Game/Building/ActorBlueprints/Player/Wood/L1/PBWA_W1_Solid.PBWA_W1_Solid_C",
             L"/Game/Building/ActorBlueprints/Player/Stone/L1/PBWA_S1_Solid.PBWA_S1_Solid_C",
@@ -9190,10 +9202,15 @@ static UClass* PlayerBuildingClass(int32_t Piece, int32_t MaterialKind)
             L"/Game/Building/ActorBlueprints/Player/Stone/L1/PBWA_S1_RoofC.PBWA_S1_RoofC_C",
             L"/Game/Building/ActorBlueprints/Player/Metal/L1/PBWA_M1_RoofC.PBWA_M1_RoofC_C",
         },
+        {
+            L"/Game/Building/ActorBlueprints/Player/Wood/L1/PBWA_W1_Floor.PBWA_W1_Floor_C",
+            L"/Game/Building/ActorBlueprints/Player/Stone/L1/PBWA_S1_Floor.PBWA_S1_Floor_C",
+            L"/Game/Building/ActorBlueprints/Player/Metal/L1/PBWA_M1_Floor.PBWA_M1_Floor_C",
+        },
     };
-    static UClass* Classes[3][3] = {};
-    static bool bLoaded[3][3] = {};
-    if (Piece < 0 || Piece > 2 || MaterialKind < 0 || MaterialKind > 2)
+    static UClass* Classes[4][3] = {};
+    static bool bLoaded[4][3] = {};
+    if (Piece < 0 || Piece > 3 || MaterialKind < 0 || MaterialKind > 2)
     {
         return nullptr;
     }
@@ -9283,7 +9300,7 @@ static const wchar_t* StructuralGridQueryResultName(EFortStructuralGridQueryResu
     }
 }
 
-// The piece's class: the queue's material, the descriptor's piece (0 wall, 1 ramp, 2 cone).
+// The piece's class: the queue's material, the descriptor's piece (0 wall, 1 ramp, 2 cone, 3 floor).
 // What a piece of a material costs, as AFortPlayerController::PayBuildableClassPlacementCost charges a player: the sum of
 // UFortGameData::GetBuildingCost over the piece's levels (a new piece's one level, its class default's CurrentBuildingLevel),
 // which reads BuildingCostHandles[ResourceType] at that level and, only with a player's ability system, scales it by
@@ -9336,7 +9353,7 @@ static int32_t BuildingPieceCostOf(int32_t MaterialKind)
 
 static UClass* PieceClassFor(ECoreOrientedConstructionBuildingType Type, int32_t MaterialKind)
 {
-    return PlayerBuildingClass(IsWallPiece(Type) ? 0 : Type == ECoreOrientedConstructionBuildingType::RampForward ? 1 : 2, MaterialKind);
+    return PlayerBuildingClass(IsWallPiece(Type) ? 0 : Type == ECoreOrientedConstructionBuildingType::RampForward ? 1 : Type == ECoreOrientedConstructionBuildingType::Floor ? 3 : 2, MaterialKind);
 }
 
 bool FCoreAthenaBotController::IsTeamRamp(ABuildingSMActor* Building) const
@@ -9469,6 +9486,131 @@ bool FCoreAthenaBotController::BuildWayUp(float Now, const FVector& Location)
     NextUnstickBuildTime = Now + 6.0f;
     ++UnstickBuildsInWindow;
     ++Climbs;
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool FCoreAthenaBotController::BridgeGap(float Now, const FVector& Location, const FVector& Direction)
+{
+#if WITH_SERVER_CODE
+    // Core's own (21.40 has no evaluator that bridges). Its floors hang over the gap from the one in the bot's cell, so only
+    // where the structural grid answers for their support (3.5+).
+    AFortPlayerPawnAthena* Pawn = GetPawn();
+    UCharacterMovementComponent* Movement = Pawn ? static_cast<ACharacter*>(reinterpret_cast<APawn*>(Pawn))->CharacterMovement : nullptr;
+    if (!Movement || Movement->MovementMode != MoveWalking || Now < NextGapProbe || Now < NextUnstickBuildTime || BuildQueue.Descriptors.Num() > 0 || Direction.SizeSquared() < 0.01f
+        || State != ECoreAthenaBotState::Landed || !Pawn->bCanBeDamaged || Pawn->bIsDBNO || IsInCombat(Now) || !bHasMoveGoal || Location.Z - MoveGoal.Z >= 250.0f
+        || !UBuildingStructuralSupportSystem::HasCanAddBuildingActorToGrid() || Natives::ABuildingActor_InitializeBuildingActorIndex < 0
+        || Natives::ABuildingActor_PostInitializeSpawnedBuildingActorIndex < 0)
+    {
+        return false;
+    }
+    NextGapProbe = Now + 0.2f;
+    if (Now - UnstickBuildWindowStart > 60.0f)
+    {
+        UnstickBuildWindowStart = Now;
+        UnstickBuildsInWindow = 0;
+    }
+    FCoreJumpReach Reach;
+    if (UnstickBuildsInWindow >= 4 || !GetJumpReach(Pawn, Location, Reach))
+    {
+        return false;
+    }
+    // The ground along the grid axis the floors go (StartBuildingQueue's), looked for from the bot's height down.
+    const FVector Forward = FMath::Abs(Direction.X) >= FMath::Abs(Direction.Y) ? FVector(Direction.X >= 0.0f ? 1.0f : -1.0f, 0.0f, 0.0f) : FVector(0.0f, Direction.Y >= 0.0f ? 1.0f : -1.0f, 0.0f);
+    const auto GroundAt = [&](float Distance, float LowestZ, float& OutZ)
+    {
+        const FVector Where = Location + Forward * Distance;
+        FVector Hit;
+        UObject* HitActor = nullptr;
+        UObject* HitComponent = nullptr;
+        const bool bHit = UKismetSystemLibrary::LineTraceSingle(Pawn, Where, FVector(Where.X, Where.Y, LowestZ), 0, false, true, Hit, HitActor, HitComponent);
+        OutZ = Hit.Z;
+        return bHit;
+    };
+    // A gap: more than a level down, its edge near enough to stop at.
+    constexpr float SampleStep = 64.0f;
+    constexpr int32_t EdgeSamples = 6;
+    constexpr int32_t MaxBridgeCells = 3;
+    float Z = 0.0f;
+    int32_t Edge = 1;
+    while (Edge <= EdgeSamples && GroundAt(SampleStep * static_cast<float>(Edge), Reach.Feet - BuildingLevelHeight, Z))
+    {
+        ++Edge;
+    }
+    if (Edge > EdgeSamples)
+    {
+        return false;
+    }
+    // The floors lie at the bottom of the grid's level the bot stands in, so only from the lower part of one: they would
+    // else hang well under the edge.
+    float FeetGround = 0.0f;
+    FVector CellMin;
+    if (!GroundAt(0.0f, Location.Z - 300.0f, FeetGround)
+        || !GetBuildingGridCell(Manager->GetGameMode() ? Manager->GetGameMode()->GetWorld() : nullptr, FVector(Location.X, Location.Y, FeetGround + 10.0f), CellMin))
+    {
+        return false;
+    }
+    // The floor's collision (13.00's PBW_W1_Floor) tops out 16 above its origin.
+    const float FloorTop = CellMin.Z + 16.0f;
+    if (FeetGround - FloorTop > 150.0f)
+    {
+        return false;
+    }
+    // The far side: ground the bot can step onto from the floor, or a drop of less than a level, for two samples running.
+    const float FromBack = Forward.X > 0.0f ? Location.X - CellMin.X : Forward.X < 0.0f ? CellMin.X + BuildingCellSize - Location.X : Forward.Y > 0.0f ? Location.Y - CellMin.Y : CellMin.Y + BuildingCellSize - Location.Y;
+    const float Farthest = static_cast<float>(MaxBridgeCells + 1) * BuildingCellSize - FromBack;
+    float FarSide = 0.0f;
+    for (float Distance = SampleStep * static_cast<float>(Edge + 1); Distance < Farthest; Distance += SampleStep)
+    {
+        if (!GroundAt(Distance, FloorTop - BuildingLevelHeight, Z))
+        {
+            continue;
+        }
+        float Next = 0.0f;
+        if (Z > FloorTop + Reach.StepHeight || !GroundAt(Distance + SampleStep, FloorTop - BuildingLevelHeight, Next) || Next > Z + Reach.StepHeight)
+        {
+            return false;
+        }
+        FarSide = Distance + SampleStep;
+        break;
+    }
+    // Where it is going lies beyond, and nothing stands in the way over.
+    const FVector Knee(Location.X, Location.Y, FMath::Max(Reach.Feet, FloorTop + Reach.StepHeight) + 20.0f);
+    const FVector Head(Location.X, Location.Y, Location.Z + 70.0f);
+    if (FarSide <= 0.0f || ((MoveGoal - Location) | Forward) < FarSide || IsBlocked(Pawn, Knee, Knee + Forward * FarSide) || IsBlocked(Pawn, Head, Head + Forward * FarSide))
+    {
+        return false;
+    }
+    const float BridgeLength = FromBack + FarSide;
+    const int32_t LastCell = FMath::Min(static_cast<int32_t>(BridgeLength / BuildingCellSize), MaxBridgeCells);
+    TArray<FCoreAthenaBotBuildDescriptor> Descriptors;
+    for (int32_t Cell = 0; Cell <= LastCell; ++Cell)
+    {
+        Descriptors.Add({ { Cell, 0, 0 }, ECoreOrientedConstructionBuildingType::Floor });
+    }
+    NextUnstickBuildTime = Now + 2.0f;
+    const float Delay = AIBotSkills.Building.DelayBetweenBuildPieces;
+    if (!StartBuildingQueue(Now, Location + Forward * 500.0f, Descriptors, Delay, Delay, 0.0f, Delay, 0.0f, L"a bridge over a gap", true))
+    {
+        return false;
+    }
+    // All of it or nothing; only the bot's own cell may have its floor already.
+    int32_t Over = 0;
+    for (const FCoreAthenaBotBuildDescriptor& Descriptor : BuildQueue.Descriptors)
+    {
+        Over += Descriptor.Location[0] > 0 ? 1 : 0;
+    }
+    if (Over != LastCell)
+    {
+        ClearBuildingQueue();
+        return false;
+    }
+    BuildQueue.BridgeLength = BridgeLength;
+    NextUnstickBuildTime = Now + 6.0f;
+    ++UnstickBuildsInWindow;
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s bridges a gap %.0f m wide (%d floors)"), *BotName, (FarSide - SampleStep * static_cast<float>(Edge)) / 100.0f, BuildQueue.Descriptors.Num());
     return true;
 #else
     return false;
@@ -9726,6 +9868,7 @@ bool FCoreAthenaBotController::ClimbRamp(float Now)
     AFortPlayerPawnAthena* Pawn = GetPawn();
     if (!Pawn || ClimbCells <= 0 || Now >= ClimbEndTime)
     {
+        ClimbBridgeLength = 0.0f;
         return false;
     }
     int32_t ForwardX = 0;
@@ -9737,15 +9880,24 @@ bool FCoreAthenaBotController::ClimbRamp(float Now)
     const FVector FromMiddle(Location.X - Middle.X, Location.Y - Middle.Y, 0.0f);
     const float Along = (FromMiddle | Forward) + BuildingCellSize * 0.5f;
     const FVector Side = FromMiddle - Forward * (FromMiddle | Forward);
-    const float Length = static_cast<float>(ClimbCells) * BuildingCellSize;
+    const bool bBridge = ClimbBridgeLength > 0.0f;
+    const float Length = bBridge ? ClimbBridgeLength : static_cast<float>(ClimbCells) * BuildingCellSize;
+    // Over the bridge: on with where it was going.
+    if (bBridge && Along >= Length)
+    {
+        ClimbBridgeLength = 0.0f;
+        ClimbEndTime = 0.0f;
+        return false;
+    }
     // Pushed off them, or past them.
     if (Along < -150.0f || Along > Length + 50.0f || Side.Size() > BuildingCellSize * 0.5f + 50.0f)
     {
         ClimbEndTime = 0.0f;
+        ClimbBridgeLength = 0.0f;
         return false;
     }
     StopMoving();
-    if (Along < Length - 110.0f)
+    if (bBridge || Along < Length - 110.0f)
     {
         FVector Way = Forward - Side * (1.0f / BuildingCellSize);
         Way = Way * (1.0f / Way.Size());
@@ -9907,6 +10059,7 @@ bool FCoreAthenaBotController::StartBuildingQueue(float Now, const FVector& Towa
         // Its own ramps are counted from the first; the last build's are no longer the ones to go up.
         ClimbCells = 0;
         ClimbEndTime = 0.0f;
+        ClimbBridgeLength = 0.0f;
     }
     NextBuildPiece = 0;
     LastBuildTime = Now;
@@ -9933,12 +10086,12 @@ bool FCoreAthenaBotController::TickBuildingQueue(float Now)
     {
         return false;
     }
-    // A build ends with the bot down, off its feet (a ramp to go up lifts it off them as it appears under it), or out of its
+    // A build ends with the bot down, off its feet (a ramp to go up or a bridge's floor lifts it off them as it appears under it), or out of its
     // cell (pushed, or it had to move).
     AFortPlayerPawnAthena* Pawn = GetPawn();
     UCharacterMovementComponent* Movement = Pawn ? static_cast<ACharacter*>(reinterpret_cast<APawn*>(Pawn))->CharacterMovement : nullptr;
     const FVector Location = LocationOf(Pawn);
-    if (!Pawn || !Movement || State != ECoreAthenaBotState::Landed || Pawn->bIsDBNO || (Movement->MovementMode != MoveWalking && !BuildQueue.bClimb) || NextBuildPiece >= BuildQueue.Descriptors.Num()
+    if (!Pawn || !Movement || State != ECoreAthenaBotState::Landed || Pawn->bIsDBNO || (Movement->MovementMode != MoveWalking && !BuildQueue.bClimb && BuildQueue.BridgeLength <= 0.0f) || NextBuildPiece >= BuildQueue.Descriptors.Num()
         || Location.X < BuildQueue.CellMinX || Location.X >= BuildQueue.CellMinX + BuildingCellSize || Location.Y < BuildQueue.CellMinY || Location.Y >= BuildQueue.CellMinY + BuildingCellSize)
     {
         ClearBuildingQueue();
@@ -9998,6 +10151,22 @@ bool FCoreAthenaBotController::TickBuildingQueue(float Now)
         {
             UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s leaves out a %s of %s (its place isn't clear or it can't pay)"), *BotName, PieceName(Descriptor.BuildingType), BuildQueue.Reason);
         }
+        // A bridge with a hole in it leads nowhere.
+        if (Descriptor.BuildingType == ECoreOrientedConstructionBuildingType::Floor && Descriptor.Location[0] > 0)
+        {
+            ClearBuildingQueue();
+            return true;
+        }
+    }
+    else if (BuildQueue.BridgeLength > 0.0f && NextBuildPiece >= BuildQueue.Descriptors.Num())
+    {
+        // The last floor is up: over it (ClimbRamp).
+        ClimbCellMinX = BuildQueue.CellMinX;
+        ClimbCellMinY = BuildQueue.CellMinY;
+        ClimbForward = BuildQueue.Forward;
+        ClimbCells = Descriptor.Location[0] + 1;
+        ClimbBridgeLength = BuildQueue.BridgeLength;
+        ClimbEndTime = Now + 4.0f + 2.0f * static_cast<float>(ClimbCells);
     }
     else if (BuildQueue.bClimb && Descriptor.BuildingType == ECoreOrientedConstructionBuildingType::RampForward && Descriptor.Location[0] == ClimbCells)
     {
@@ -10040,8 +10209,9 @@ bool FCoreAthenaBotController::GetPiecePlacement(const FCoreAthenaBotBuildDescri
     const float Z = BuildQueue.BaseZ + static_cast<float>(Descriptor.Location[2]) * BuildingLevelHeight;
     // The pieces' meshes (3.x's PBW_W1_*): a wall spans 512 along its X, its origin the bottom middle; a ramp (StairW) and
     // a cone (RoofC) span 512 along X and along +Y from their origin, the middle of one edge. The ramp is high at its
-    // origin's edge (392) and meets the ground at the far one.
-    if (Descriptor.BuildingType == ECoreOrientedConstructionBuildingType::Roof)
+    // origin's edge (392) and meets the ground at the far one. A floor spans the same as a cone, 8 under its origin to 16
+    // over it (13.00's PBW_W1_Floor).
+    if (Descriptor.BuildingType == ECoreOrientedConstructionBuildingType::Roof || Descriptor.BuildingType == ECoreOrientedConstructionBuildingType::Floor)
     {
         OutLocation = FVector((static_cast<float>(CellX) + 0.5f) * BuildingCellSize, static_cast<float>(CellY) * BuildingCellSize, Z);
         OutYaw = 0.0f;
@@ -10096,11 +10266,13 @@ bool FCoreAthenaBotController::IsPiecePlaceClear(const FCoreAthenaBotBuildDescri
     const FVector Probe = IsWallPiece(Descriptor.BuildingType) ? Origin : Origin + RotateYaw(FVector(0.0f, 1.0f, 0.0f), Yaw) * (BuildingCellSize * 0.5f);
     // A piece on the build's own ramp (bClimb) is held up by it; without the grid to ask for its support it stays out.
     const bool bOnOwnRamp = BuildQueue.bClimb && Descriptor.Location[2] > 0;
-    if (bOnOwnRamp && GridResult == EFortStructuralGridQueryResults::InvalidActor)
+    // So is a bridge's floor, by the one before it.
+    const bool bFloor = Descriptor.BuildingType == ECoreOrientedConstructionBuildingType::Floor;
+    if ((bOnOwnRamp || bFloor) && GridResult == EFortStructuralGridQueryResults::InvalidActor)
     {
         return false;
     }
-    if (Descriptor.BuildingType != ECoreOrientedConstructionBuildingType::Roof && !bOnOwnRamp)
+    if (Descriptor.BuildingType != ECoreOrientedConstructionBuildingType::Roof && !bFloor && !bOnOwnRamp)
     {
         FVector Ground;
         UObject* GroundActor = nullptr;
@@ -10162,13 +10334,19 @@ bool FCoreAthenaBotController::IsPiecePlaceClear(const FCoreAthenaBotBuildDescri
         }
         return true;
     }
-    // A cone: across its cell's diagonals, above the walls' tops.
+    // A cone: across its cell's diagonals, above the walls' tops. A floor: the same, where the bot walks; it may lie in
+    // the ground at the edge.
     const float MinX = Probe.X - BuildingCellSize * 0.5f + 40.0f;
     const float MaxX = Probe.X + BuildingCellSize * 0.5f - 40.0f;
     const float MinY = Probe.Y - BuildingCellSize * 0.5f + 40.0f;
     const float MaxY = Probe.Y + BuildingCellSize * 0.5f - 40.0f;
     const float Height = Origin.Z + 60.0f;
-    return !IsBlocked(Pawn, FVector(MinX, MinY, Height), FVector(MaxX, MaxY, Height)) && !IsBlocked(Pawn, FVector(MinX, MaxY, Height), FVector(MaxX, MinY, Height));
+    const auto IsDiagonalClear = [&](const FVector& Start, const FVector& End)
+    {
+        UObject* Hit = nullptr;
+        return !IsBlocked(Pawn, Start, End, &Hit) || (bFloor && Hit && !Cast<ABuildingSMActor>(Hit));
+    };
+    return IsDiagonalClear(FVector(MinX, MinY, Height), FVector(MaxX, MaxY, Height)) && IsDiagonalClear(FVector(MinX, MaxY, Height), FVector(MaxX, MinY, Height));
 #else
     return false;
 #endif
@@ -12149,6 +12327,8 @@ void FCoreAthenaBotController::OnPossesedPawnDied(AFortPlayerStateAthena* Killer
     }
     DropInventory();
     State = ECoreAthenaBotState::Dead;
+    ClimbEndTime = 0.0f;
+    ClimbBridgeLength = 0.0f;
     CurrentTarget = nullptr;
     LootTarget = nullptr;
     UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s died at (%.0f, %.0f, %.0f)%s%s"), *BotName, LastKnownPosition.X, LastKnownPosition.Y, LastKnownPosition.Z,

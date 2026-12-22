@@ -263,6 +263,8 @@ enum class ECoreOrientedConstructionBuildingType : uint8_t
     RampForward,
     // A cone roof on the cell (BR's cone, PBWA_*1_RoofC), a level up.
     Roof,
+    // The cell's floor (BR's floor, PBWA_*1_Floor).
+    Floor,
 };
 
 // 21.40's FFortAthenaAIBotBuildDescriptor: a piece and its grid cell (Location), here relative to the build's origin cell
@@ -302,6 +304,9 @@ struct FCoreAthenaBotBuildingQueue
     // The bot goes up this build's ramps once they stand (ClimbRamp): it steps back to the first one's low edge for it, and
     // a piece a level up needs no ground under it (the ramp below holds it).
     bool bClimb = false;
+    // A bridge (BridgeGap): how far along its floors, from the origin cell's back edge, the bot is over the gap; 0 for
+    // any other build.
+    float BridgeLength = 0.0f;
 };
 
 // 8.30's EAlertLevel (the controller's CurrentAlertLevel, OnPerceptionSensed's state machine).
@@ -869,6 +874,9 @@ private:
     // A ramp (and a second one up from its top where the hill goes on) towards the way it is trying to go, at most every
     // few seconds and a few times a minute.
     bool BuildWayUp(float Now, const FVector& Location);
+    // Floors across a gap right ahead (a ravine, a river's bed, between two cliffs) whose far side is level with the bot and
+    // a few cells off, as a player bridges it. Bounded as BuildWayUp is.
+    bool BridgeGap(float Now, const FVector& Location, const FVector& Direction);
     // A building's piece over its head (a basement's ceiling, a floor above) broken, to get up through it.
     bool BreakUpThroughCeiling(float Now, const FVector& Location);
     // A bot up on a building (a roof, an upper floor) with where it is going well below it and no way down: the piece it
@@ -1106,6 +1114,8 @@ private:
     float ClimbCellMinY = 0.0f;
     int32_t ClimbForward = 0;
     int32_t ClimbCells = 0;
+    // A bridge's length instead (FCoreAthenaBotBuildingQueue's BridgeLength): the bot goes over it, onto the far side.
+    float ClimbBridgeLength = 0.0f;
     // The downed teammate a box was already tried for (ReviveTeammate).
     TWeakObjectPtr<AFortPlayerPawnAthena> ReviveBoxPawn;
     // UFortAthenaAIBotBuildingComponent: the build under way (BuildQueue), the next piece's index, when the last piece went
@@ -1254,6 +1264,7 @@ private:
     float ConfineSince = -1.0f;
     // Its unstick builds: none before NextUnstickBuildTime, and at most a few in a minute (from UnstickBuildWindowStart).
     float NextUnstickBuildTime = 0.0f;
+    float NextGapProbe = 0.0f;
     float UnstickBuildWindowStart = -100.0f;
     int32_t UnstickBuildsInWindow = 0;
     int32_t Climbs = 0;

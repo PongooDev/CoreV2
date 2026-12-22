@@ -1163,6 +1163,8 @@ namespace
         // TotalXPAccum) and its accolades (PlayerAccolades, EndBattleRoyaleGame's Medals) as the report's JSON; -1 and
         // empty on builds without them.
         int32_t AccoladeXp = -1;
+        // The Supercharged XP those events took (EndBattleRoyaleGame's RestedXPAccum); -1 where the XP component has none.
+        int32_t RestedXPAccum = -1;
         FString Accolades;
         // The player's AthenaRank event went (AFortGameModeAthena::SendRankStatEvent), once their place was known.
         bool bRankSent = false;
@@ -1339,9 +1341,11 @@ static void UpdateMatchAccolades(FMatchPlayer& Player, AFortPlayerStateAthena* A
     {
         return;
     }
-    // Without the Supercharged XP the events took (EndBattleRoyaleGame's TotalXPAccum less RestedXPAccum): the
-    // backend adds it from the athena profile's rested_xp itself.
+    // Without the Supercharged XP the events took (EndBattleRoyaleGame's TotalXPAccum less RestedXPAccum), which goes
+    // beside it: the backend takes it from the athena profile's rested_xp. It can't tell it from the total, since an
+    // accolade tagged Accolade.Metadata.NoRestedXPContribution takes none.
     Player.AccoladeXp = FMath::Max<int32_t>(XPComponent->TotalXpEarned - XPComponent->GetRestedXPAccum(), 0);
+    Player.RestedXPAccum = XPComponent->HasRestedXPMultiplier() ? XPComponent->GetRestedXPAccum() : -1;
     Player.Accolades = FString();
     const uint8_t Medal = EFortAccoladeType::GetMedal();
     TStructArray<FAthenaAccolades>& Accolades = XPComponent->PlayerAccolades;
@@ -1510,7 +1514,8 @@ static void CheckMatchResults(AFortGameModeAthena* GameMode, FMatchResults& Resu
             *AccountId, Player.Place, FMath::Max(Player.Kills, 0), Player.BotKills, FMath::Max(Player.SecondsAlive, 0),
             Player.PlayersOutlived >= 0 ? *FString::Printf(TEXT(",\"playersOutlived\":%d"), Player.PlayersOutlived) : TEXT(""),
             Player.Side ? *FString::Printf(TEXT(",\"side\":\"%s\""), Player.Side) : TEXT(""),
-            Player.AccoladeXp >= 0 ? *FString::Printf(TEXT(",\"accoladeXp\":%d,\"accolades\":[%s]"), Player.AccoladeXp, *Player.Accolades) : TEXT(""));
+            Player.AccoladeXp >= 0 ? *FString::Printf(TEXT(",\"accoladeXp\":%d%s,\"accolades\":[%s]"), Player.AccoladeXp,
+                Player.RestedXPAccum >= 0 ? *FString::Printf(TEXT(",\"restedXp\":%d"), Player.RestedXPAccum) : TEXT(""), *Player.Accolades) : TEXT(""));
         UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s placed %d with %d kills, %d s alive"), *AccountId, Player.Place, Player.Kills, Player.SecondsAlive);
     }
 

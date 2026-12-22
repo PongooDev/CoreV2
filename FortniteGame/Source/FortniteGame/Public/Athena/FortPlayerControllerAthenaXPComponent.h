@@ -125,6 +125,8 @@ public:
     // Server: the Supercharged XP the match's XP events took (EndBattleRoyaleGame's RestedXPAccum); TotalXpEarned
     // includes it.
     int32_t GetRestedXPAccum() const;
+    // Server: whether the events could take any: the bound profile's season has a RestedXpMultiplier above 1.
+    bool HasRestedXPMultiplier() const;
 
     // Server, as the player's match ends: the match's medals and quest progress for the end-of-match screen.
     void SendEndOfMatchMedalsAndQuests(UFortQuestManager* QuestManager);

@@ -2213,7 +2213,7 @@ static void GrantXPEvent(UFortQuestManager* QuestManager, UFortPlayerControllerA
     // Supercharged XP: while the player has rested XP left, the event is worth the season's RestedXpMultiplier times its
     // XP, the part past its XP (RestedValuePortion) taken from the rested XP, except for an accolade tagged
     // Accolade.Metadata.NoRestedXPContribution. The match report leaves it out of the XP it sends (GetRestedXPAccum),
-    // because the backend adds the Supercharged XP itself (superchargeXp).
+    // because the backend adds the Supercharged XP itself (superchargeXp), as much as the report's restedXp says.
     const int32_t RestXP = UFortPlayerControllerAthenaXPComponent::HasRestXP() ? FMath::Max<int32_t>(XPComponent->RestXP, 0) : 0;
     FRestedXPState* RestedState = FindRestedXPState(XPComponent);
     int32_t Rested = 0;
@@ -3991,6 +3991,16 @@ int32_t UFortPlayerControllerAthenaXPComponent::GetRestedXPAccum() const
     return State ? State->RestedXPAccum : 0;
 #else
     return 0;
+#endif
+}
+
+bool UFortPlayerControllerAthenaXPComponent::HasRestedXPMultiplier() const
+{
+#if WITH_SERVER_CODE
+    const FRestedXPState* State = FindRestedXPState(this);
+    return State && State->Multiplier > 1.0f;
+#else
+    return false;
 #endif
 }
 

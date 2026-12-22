@@ -337,12 +337,26 @@ void AFortPlayerControllerAthena::SendDeathStatEvent(AFortPawn* DeadPawn, APawn*
         return;
     }
     FGameplayTagContainer TargetTags;
+    FGameplayTagContainer SourceTags = DamageTags;
     if (KillerPawn && reinterpret_cast<UObject*>(KillerPawn) != reinterpret_cast<UObject*>(DeadPawn))
     {
         UFortQuestManager::AppendOwnedGameplayTags(reinterpret_cast<UObject*>(KillerPawn), TargetTags);
+        // 13.00's quest_s13_feat_death_marauder asks for the killer among the source tags (Pawn.Athena.NPC.Gibson) and a
+        // player as the target (Homebase.Class), as a Kill event has them. Not for a fall or the storm, whose rows ask for no
+        // class on the target.
+        const FGameplayTag NPCTag{ FName(L"Pawn.Athena.NPC", FNAME_Find) };
+        const FGameplayTag EnvironmentTag{ FName(L"Gameplay.Damage.Environment", FNAME_Find) };
+        if (!NPCTag.TagName.IsNone() && TargetTags.HasTag(NPCTag) && (EnvironmentTag.TagName.IsNone() || !DamageTags.HasTag(EnvironmentTag)))
+        {
+            SourceTags.AppendTags(TargetTags);
+            FGameplayTagContainer PlayerTags;
+            FGameplayTagContainer ContextTags;
+            QuestManager->GetSourceAndContextTags(PlayerTags, ContextTags);
+            TargetTags.AppendTags(PlayerTags);
+        }
     }
     TargetTags.AppendTags(DamageTags);
-    QuestManager->SendNamedStatEvent(L"Death", reinterpret_cast<UObject*>(KillerPawn), TargetTags, DamageTags, 1, false);
+    QuestManager->SendNamedStatEvent(L"Death", reinterpret_cast<UObject*>(KillerPawn), TargetTags, SourceTags, 1, false);
 #endif
 }
 

@@ -23,6 +23,7 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
+#include "Algo/StableSort.h"
 #include "Containers/Array.h"
 #include "Containers/Map.h"
 #include "Containers/Queue.h"
@@ -2004,8 +2005,8 @@ static ANavigationData* PlayerBotNavData(UNavigationSystem* NavSys)
 //
 // Core asks for the tiles a few at a time, the ones around each bot first, then the rest from the island's centre outwards.
 // All at once doesn't work: MarkDirtyTiles (13.00 0x4EAAB20) goes through every waiting tile each time a tile is marked, and
-// ProcessTileTasksAsync (0x4EAFC80) takes the oldest first, so a bot's tiles would come after the whole island's. Nor do
-// navigation invokers: their tiles go again behind a bot that walks on, and UpdateActiveTiles compares each with every other.
+// sorts them by their distance to the players (see SortWaitingIslandTiles), not to the bots. Nor do navigation invokers: their
+// tiles go again behind a bot that walks on, and UpdateActiveTiles compares each with every other.
 namespace
 {
     // FRecastNavMeshGenerator's (RecastNavMeshGenerator.h), not reflected: a tile that waits for its job. 13.00's
@@ -2044,6 +2045,8 @@ namespace
         // Every tile's index, from the centre outwards, then the ones to build again, and the next to ask for.
         TArray<int32_t> Order;
         int32_t Next = 0;
+        // The ones asked for in their turn that still wait for their job.
+        TArray<int32_t> WaitingInTurn;
         int32_t NumAgain = 0;
         double Started = 0.0;
         FTimerHandle Timer;
@@ -2067,6 +2070,32 @@ static constexpr int32_t MaxWaitingIslandTiles = 4 * PlayerBotMaxTileGenerationJ
 // The engine's own dirty areas (levels streaming in, buildings) wait in the same queue, and one actor with large bounds queues the
 // whole island before the bots' next tiles: with more than this waiting, Core takes them back into its order.
 static constexpr int32_t MaxPendingTiles = 8 * MaxWaitingIslandTiles;
+
+// The engine sorts the waiting tiles by their distance to the nearest player, or to the middle of the navigation bounds without
+// one, each time a tile is marked (FRecastNavMeshGenerator::SortPendingBuildTiles, 13.00 0x4EB83E0), and
+// ProcessTileTasksAsync takes the last one first (the same on 12.00, 12.61, 13.00 and 13.20). Core asks for more of the island in
+// every pass, so a bot's tiles far from there waited behind it for minutes: six of The Fortilla's henchmen never walked. So the
+// tiles Core asked for in their turn come after all others (the bots', the creatures', and those the engine marked: a wall built),
+// which keep the engine's order.
+static void SortWaitingIslandTiles(FIslandTiles& Island, TArray<FPendingTileElement>& PendingDirtyTiles)
+{
+    const auto IndexOf = [&Island](const FPendingTileElement& Tile)
+    {
+        const int32_t X = Tile.X - Island.MinX;
+        const int32_t Y = Tile.Y - Island.MinY;
+        return X >= 0 && Y >= 0 && X < Island.NumX && Y < Island.NumY ? Y * Island.NumX + X : -1;
+    };
+    // One that no longer waits has its job: marked again, it is the engine's.
+    Island.WaitingInTurn.RemoveAll([&PendingDirtyTiles, &IndexOf](int32_t Index)
+    {
+        return !PendingDirtyTiles.ContainsByPredicate([&IndexOf, Index](const FPendingTileElement& Tile) { return IndexOf(Tile) == Index; });
+    });
+    // WaitingInTurn is in Core's order, from the island's centre outwards.
+    Algo::StableSort(PendingDirtyTiles, [&Island, &IndexOf](const FPendingTileElement& A, const FPendingTileElement& B)
+    {
+        return Island.WaitingInTurn.Find(IndexOf(A)) > Island.WaitingInTurn.Find(IndexOf(B));
+    });
+}
 
 // One pass. It sets its timer again only while the navigation data lives and tiles are missing: the timer manager is the game
 // instance's and outlives the world.
@@ -2101,6 +2130,7 @@ static void AskForIslandTiles()
             Island.Tiles[Index] = EIslandTile::Missing;
         }
         PendingDirtyTiles.Empty();
+        Island.WaitingInTurn.Empty();
     }
     const int32_t Pending = PendingDirtyTiles.Num();
     const int32_t Running = *reinterpret_cast<const int32_t*>(Generator + Natives::FRecastNavMeshGenerator_ActiveTiles - 0x10 + 8);
@@ -2170,6 +2200,10 @@ static void AskForIslandTiles()
     }
     for (; Island.Next < Island.Order.Num() && Pending + Areas.Num() < MaxWaitingIslandTiles; ++Island.Next)
     {
+        if (Island.Tiles[Island.Order[Island.Next]] == EIslandTile::Missing)
+        {
+            Island.WaitingInTurn.Add(Island.Order[Island.Next]);
+        }
         Ask(Island.Order[Island.Next]);
         Island.Tiles[Island.Order[Island.Next]] = EIslandTile::Asked;
     }
@@ -2184,6 +2218,7 @@ static void AskForIslandTiles()
         UE_LOG(LogAthenaNavMesh, Log, TEXT("Battle Royale navigation: the whole island is built, %.0f s after the build lock opened (%d tiles built again): %s"), (NowMs() - Island.Started) / 1000.0, Island.NumAgain, *UAthenaNavSystem::DescribePlayerBotTiles(World));
         return;
     }
+    SortWaitingIslandTiles(Island, PendingDirtyTiles);
     World->GetTimerManager().SetTimer(Island.Timer, FTimerDelegate::CreateLambda([]() { AskForIslandTiles(); }), IslandTilesInterval, false);
 }
 

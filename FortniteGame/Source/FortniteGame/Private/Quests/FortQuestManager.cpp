@@ -4311,6 +4311,36 @@ void UFortQuestManager::SendEndMatch(const FString& MatchmakingSessionId, const 
 #endif
 }
 
+// The registered player's unregistration calls it for each quest manager (13.00: StartUnregistration 0x23D70B0 ->
+// UFortRegisteredPlayerInfo::UnbindFromPlayerController 0x23D8CC0, its call at 0x23D8FC8), before the final teardown shuts
+// the profiles' requests down. 21.40's is PrepareForShutdown, whose client half only unbinds; best guess, the server's saved
+// what was still pending. Without it, a player who left alive lost what the match held (11.00+, HoldsMatchQuestProgress):
+// 13.00's PawnLeavingGame (0x1DE0360) gives their pawn to an AFortDisconnectedAIController instead of killing it, so no
+// OnPawnDied ends the hold. No ClientQuestsUpdated: the client is gone.
+void UFortQuestManager::UnbindFromPlayerController(AFortPlayerController* FortPC)
+{
+#if WITH_SERVER_CODE
+    UFortRegisteredPlayerInfo* PlayerInfo = HasCurrentQuests() ? Cast<UFortRegisteredPlayerInfo>(GetOuter()) : nullptr;
+    if (!PlayerInfo || PlayerInfo->GetAthenaQuestManager() != this)
+    {
+        return;
+    }
+    const TStructArray<FFortQuestObjectiveCompletion>& Pending = PendingChanges;
+    UE_LOG(LogFortQuest, Log, TEXT("UFortQuestManager::UnbindFromPlayerController: %s leaves with %d objective(s)' progress not saved yet"), FortPC ? *FortPC->GetName() : L"the player", Pending.Num());
+    SaveProgress(this);
+#endif
+}
+
+#if WITH_SERVER_CODE
+static void UnbindFromPlayerControllerCall(UFortQuestManager* QuestManager, AFortPlayerController* FortPC)
+{
+    if (QuestManager)
+    {
+        QuestManager->UnbindFromPlayerController(FortPC);
+    }
+}
+#endif
+
 void UFortQuestManager::Hook()
 {
 #if WITH_SERVER_CODE
@@ -4327,6 +4357,14 @@ void UFortQuestManager::Hook()
         Finder::ResolvePlayerStateKillStreak();
         Finder::ResolvePlayerStateLastKillDistance();
         Finder::ResolveQuestXPEventTable();
+        if (uint8_t* const Call = Finder::QuestManagerUnbindCall())
+        {
+            Hooks::RedirectCall(L"UFortRegisteredPlayerInfo::UnbindFromPlayerController -> UFortQuestManager::UnbindFromPlayerController", Call, reinterpret_cast<void*>(&UnbindFromPlayerControllerCall));
+        }
+        else
+        {
+            Log::Info(L"Finder: UFortQuestManager::UnbindFromPlayerController's stripped call not found, a leaving player's unsaved challenge progress goes with them");
+        }
     }
     if (!Natives::UFortQuestManager_bStatEventsStripped)
     {

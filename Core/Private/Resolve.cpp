@@ -19694,6 +19694,32 @@ uint8_t* Finder::PawnPendingDestroyLogoutDropCall()
     return reinterpret_cast<uint8_t*>(Sites[0]);
 }
 
+uint8_t* Finder::QuestManagerUnbindCall()
+{
+    // UFortRegisteredPlayerInfo::UnbindFromPlayerController (13.00 0x23D8CC0, 12.00 0x1D2D0A0, 7.40 0x10F9AE0, 5.41 0xEF4C40)
+    // walks its QuestManagers map: "mov rdx, PlayerController; mov rcx, [Pairs + Index * 18h + 8]; call" the shared empty
+    // function. It is the function's one stub call in 5.41, 6.00, 7.40, 8.51, 9.41, 10.40, 11.21, 11.31, 12.00-12.61, 13.00, 13.20.
+    uintptr_t Found = 0;
+    for (const uintptr_t StringRef : Finder::StringRefs(L"UFortRegisteredPlayerInfo::UnbindFromPlayerController trying to initialize ability system actor"))
+    {
+        const uintptr_t Function = Finder::FunctionStart(StringRef);
+        const uintptr_t FunctionEnd = Function ? Finder::FunctionEnd(Function) : 0;
+        for (const auto& [Site, Target] : FunctionEnd ? Finder::DirectCalls(Function, FunctionEnd) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            // mov rcx, [base + index * 8 + 8]: 8B 4C xx 08 after its REX.W prefix.
+            if (Finder::IsStubFunction(Target) && Byte(Site - 4) == 0x8B && Byte(Site - 3) == 0x4C && Byte(Site - 1) == 0x08)
+            {
+                if (Found && Found != Site)
+                {
+                    return nullptr;
+                }
+                Found = Site;
+            }
+        }
+    }
+    return reinterpret_cast<uint8_t*>(Found);
+}
+
 uint8_t* Finder::StartGhostModeGiveItemCall()
 {
     // 6.00's AFortPlayerControllerGameplay::StartGhostMode (CL-4395664 0x1268130, the call after its exec's parameter):

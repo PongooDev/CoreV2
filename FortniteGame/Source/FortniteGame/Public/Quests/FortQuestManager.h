@@ -295,6 +295,9 @@ public:
     // and the score EarnScore sent) through the bound account profile.
     void SendEndMatch(const FString& MatchmakingSessionId, const FString& MissionName, const FString& MissionStatus, const FString& AccountId, TStructArray<FFortQuestEarnedBadgeData>& EarnedBadges, const TArray<FString>& EarnedItemCaches, int32_t DifficultyIncreaseTier, int32_t NumMissionPoints, int32_t TotalScore, bool bCriticalMatchBonus);
 
+    // Server: the player is leaving (UFortRegisteredPlayerInfo::StartUnregistration), their profiles go right after.
+    void UnbindFromPlayerController(AFortPlayerController* FortPC);
+
     // Saves Battle Royale's challenge progress (1.8), which the game keeps on the server, and sends the stat events on
     // builds that strip them (1.10: Finder::ResolveQuestStatEvents).
     static void Hook();

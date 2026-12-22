@@ -4093,11 +4093,15 @@ static void AppendLocationTags(const UFortQuestManager* QuestManager, FGameplayT
 // (13.00 0x1E192DC) don't, nor do Core's Collect, Emote and Spray. 13.20: quest_s13_w4_q06 (Collect metal,
 // Athena.Location.POI.OilrigIslands), quest_s13_w3_q04 (Emote, Athena.Quests.DanceLocation.Crane), quest_s13_w3_q06 (Destroy
 // cars, Athena.Location.POI.RetailRow). Best guess: Epic's stripped SendStatEventWithTags added them for every event.
-// The source tags have no place on the older builds either (GetSourceAndContextTags 6.00 0x1295510, 7.40 0x14958B0, 10.40
+// The source tags have no named place on the older builds either (GetSourceAndContextTags 6.00 0x1295510, 7.40 0x14958B0, 10.40
 // 0x1A33590), whose dance_location_*, spray_location_* and 9.30's collect_building_resources_specificlocation_* ask for one.
-// Builds before 6.00 weren't checked. Destroy only from 6.21 (CL-4526925), whose Battle Royale ScoreBuildingEvent sends it to
-// the player alone (7.40 0xD55DB8, 10.40 0x11DCE39): 6.00 to 6.20 send it to the player's whole team (6.00 0xE88D20), and
-// each teammate's own place would be the wrong one. No objective before Chapter 2 asks a Heal event for a place.
+// Builds before 6.00 need nothing here: their dance and spray rows (3.0's DiscoFloor and Forbidden, 4.x's FilmCamera and
+// HeroPoster, 5.10's BirthdayCake) ask only for small volumes, whose tags AFortPoiVolume::CheckPawnOverlap (4.1 0xA83600,
+// 5.41 0xC49640, 6.00 0xC7F260) puts on the player's ability system component as loose tags, and GetSourceAndContextTags
+// (4.1 0xFF3F70, 5.41 0x12452E0) gives that component's tags. The large volumes, the named places, are never on it.
+// Destroy from 6.21 (CL-4526925), whose Battle Royale ScoreBuildingEvent sends it to the player alone (7.40 0xD55DB8, 10.40
+// 0x11DCE39); 6.00 to 6.20 send it to the player's whole team (SendsDestroyToTeam). No objective before Chapter 2 asks a
+// Heal event for a place.
 static bool NeedsLocationTags(uint8_t Type)
 {
 #if WITH_SERVER_CODE
@@ -4124,6 +4128,57 @@ static bool NeedsLocationTags(uint8_t Type)
     return false;
 #endif
 }
+
+#if WITH_SERVER_CODE
+// 6.00 to 6.20: the Battle Royale game mode's Destroy event goes to every teammate with the source tags of the player who
+// destroyed the building (6.00 0xE88B30, its send at 0xE88D20), without their named place, which 6.20's
+// destroy_fortnitemares_ghostdeco_* rows ask for (Athena.Location.POI.DustyDivot).
+static bool SendsDestroyToTeam(uint8_t Type)
+{
+    static const uint8_t Destroy = EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"Destroy");
+    return Destroy != Reflection::InvalidEnumValue && Type == Destroy && Packed::Changelist() >= 4395664 && Packed::Changelist() < 4526925;
+}
+
+// The place such an event happened at. The event doesn't say who destroyed the building, and GetPoiTagsFor takes only a
+// player's pawn (6.00 0xC214F0), so it is asked for the team's pawn nearest to the building (Core's best guess).
+static void AppendDestroyLocationTags(const UFortQuestManager* QuestManager, UObject* Building, FGameplayTagContainer& Tags)
+{
+    AActor* const BuildingActor = Building ? Cast<AActor>(Building) : nullptr;
+    UFortRegisteredPlayerInfo* const PlayerInfo = Cast<UFortRegisteredPlayerInfo>(QuestManager->GetOuter());
+    AFortPlayerController* const PlayerController = PlayerInfo ? PlayerControllerOf(PlayerInfo) : nullptr;
+    AFortPlayerState* const PlayerState = PlayerController ? Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState))) : nullptr;
+    AFortTeamInfo* const Team = PlayerState ? static_cast<AFortTeamInfo*>(PlayerState->PlayerTeam) : nullptr;
+    AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(GWorld);
+    if (!BuildingActor || !GameMode || !Team || !AFortTeamInfo::HasTeamMembers())
+    {
+        return;
+    }
+    const FVector Location = BuildingActor->GetTransform().Translation;
+    APawn* Nearest = nullptr;
+    float NearestSquared = 0.0f;
+    const TArray<AController*>& Members = Team->TeamMembers;
+    for (AController* Member : Members)
+    {
+        APawn* const Pawn = Member ? Member->GetPawn() : nullptr;
+        if (!Pawn)
+        {
+            continue;
+        }
+        const float DistanceSquared = (reinterpret_cast<AActor*>(Pawn)->GetTransform().Translation - Location).SizeSquared();
+        if (!Nearest || DistanceSquared < NearestSquared)
+        {
+            Nearest = Pawn;
+            NearestSquared = DistanceSquared;
+        }
+    }
+    if (Nearest)
+    {
+        FGameplayTagContainer Places;
+        GameMode->GetPoiTagsFor(reinterpret_cast<AActor*>(Nearest), Places);
+        Tags.AppendTags(Places);
+    }
+}
+#endif
 
 void UFortQuestManager::SendComplexCustomStatEvent(UObject* TargetObject, const FGameplayTagContainer& AdditionalSourceTags, const FGameplayTagContainer& TargetTags, bool& QuestActive, bool& QuestCompleted,
     int32_t Count)
@@ -4645,6 +4700,10 @@ static void SendStatEventWithTagsHK(UFortQuestManager* This, const void* CustomS
     if (NeedsLocationTags(Type))
     {
         AppendLocationTags(This, EventSourceTags);
+    }
+    else if (SendsDestroyToTeam(Type))
+    {
+        AppendDestroyLocationTags(This, TargetObject, EventSourceTags);
     }
     // Core's choice: before the checks below, which are about quest progress. A pet's response moves none.
     if (Type != EFortQuestObjectiveStatEvent::GetCustom())

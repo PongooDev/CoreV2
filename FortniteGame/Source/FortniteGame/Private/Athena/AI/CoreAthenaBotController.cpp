@@ -6097,7 +6097,22 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
             }
             else
             {
+                // There, and nobody: it looks about, as 12.60's tree does while it investigates (BT_Phoebe_Gameplay's LKP
+                // branch waits with Phoebe_HandleFocusing_FocusInvestigation, "Focus Scan Around"; the angles and times are
+                // Core's). It stood and stared at the spot until it forgot the enemy.
                 StopMoving();
+                if (Now >= NextScanTime)
+                {
+                    NextScanTime = Now + RandomRange(0.7f, 1.4f);
+                    ScanYaw = RandomRange(-150.0f, 150.0f);
+                    static int32_t LoggedScans = 0;
+                    if (LoggedScans++ < 10)
+                    {
+                        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s looks about where it last saw %s"), *BotName, *NameOf(Target));
+                    }
+                }
+                SetTargeting(false);
+                FaceTowards(Location + RotateYaw(FVector(1.0f, 0.0f, 0.0f), ScanYaw) * 500.0f, Now, 0.5f);
             }
             return true;
         }

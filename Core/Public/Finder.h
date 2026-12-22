@@ -530,6 +530,8 @@ namespace Finder
     // Only what counting a navmesh's tiles needs, where the one above fails (13.00): the Detour mesh, the generator and its
     // ActiveTiles from ARecastNavMesh::UpdateActiveTiles, and dtMeshTile::next.
     bool ResolveRecastNavMeshTilesLive();
+    // After it: dtNavMesh::addTile and NumActiveTiles where ResolveRecastNavMeshLive fails (13.00, 13.20), for the island's saved tiles.
+    bool ResolveDetourAddTileLive();
     bool ResolveOutpostOwnerLive();
     bool ResolveBadgeScoresLive();
     bool ResolveEarnScoreLive(ptrdiff_t CriticalMatchBonusOffset, FEarnScoreCallSites& OutSites, int32_t TotalScoreStat = 0x1B);

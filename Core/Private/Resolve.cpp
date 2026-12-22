@@ -14254,6 +14254,48 @@ bool Finder::ResolveRecastNavMeshTilesLive()
     return bResolved = true;
 }
 
+bool Finder::ResolveDetourAddTileLive()
+{
+    static bool bTried = false;
+    if (bTried || Natives::dtNavMesh_addTile)
+    {
+        return Natives::dtNavMesh_addTile != nullptr;
+    }
+    bTried = true;
+    if (!Finder::ResolveRecastNavMeshTilesLive() || Natives::ANavigationData_NavDataGenerator < 0)
+    {
+        return false;
+    }
+    // FRecastNavMeshGenerator::AddGeneratedTileLayer (13.00 0x4E94510), with the "tile limit reached!!" log of
+    // the older AddGeneratedTiles: `call dtNavMesh::addTile; mov ecx, eax; mov <r>, eax; and ecx, 80000004h; cmp ecx, 80000004h` (13.00
+    // 0x4E94832, 13.20 0x4F642A2: 0x4E2A070, 0x4EF9070), then `inc dword ptr [r13+0ACh]` (NumActiveTiles).
+    const uintptr_t Reference = First(Finder::StringRefs(L"%s> Tile (%d,%d:%d), tile limit reached!! (%d)"));
+    uintptr_t Call = 0;
+    int32_t Matches = 0;
+    for (uintptr_t Site = Reference ? FindInstruction(Reference - 0x600, Reference, { 0xE8, -1, -1, -1, -1, 0x8B, -1, 0x8B, -1, 0x81, -1, 0x04, 0x00, 0x00, 0x80, 0x81, -1, 0x04, 0x00, 0x00, 0x80 }) : 0; Site;
+         Site = FindInstruction(Site + 1, Reference, { 0xE8, -1, -1, -1, -1, 0x8B, -1, 0x8B, -1, 0x81, -1, 0x04, 0x00, 0x00, 0x80, 0x81, -1, 0x04, 0x00, 0x00, 0x80 }))
+    {
+        Call = Site;
+        ++Matches;
+    }
+    const uintptr_t AddTile = Matches == 1 ? Finder::RelativeTarget(Call, 1, 5) : 0;
+    uintptr_t Added = 0;
+    for (uintptr_t Site = AddTile ? FindInstruction(Call, Reference + 0x200, { 0x41, 0xFF, -1, -1, -1, 0x00, 0x00 }) : 0; Site && !Added; Site = FindInstruction(Site + 1, Reference + 0x200, { 0x41, 0xFF, -1, -1, -1, 0x00, 0x00 }))
+    {
+        // inc [r8-r15 + disp32], r12's SIB form apart; the count comes before the generator's arrays.
+        Added = (Byte(Site + 2) & 0xF8) == 0x80 && (Byte(Site + 2) & 0x07) != 0x04 && *reinterpret_cast<const int32_t*>(Site + 3) < Natives::FRecastNavMeshGenerator_ActiveTiles - 0x20 ? Site : 0;
+    }
+    if (!IsInText(AddTile) || !Added)
+    {
+        Log::Error(L"Finder: dtNavMesh::addTile not resolved (log {}, {} calls, tile count {}): the island's navmesh isn't saved", Reference != 0, Matches, Added != 0);
+        return false;
+    }
+    Natives::FRecastNavMeshGenerator_NumActiveTiles = *reinterpret_cast<const int32_t*>(Added + 3);
+    Natives::dtNavMesh_addTile = reinterpret_cast<decltype(Natives::dtNavMesh_addTile)>(AddTile);
+    Log::Info(L"Finder: dtNavMesh::addTile at 0x{:X}, the generator's NumActiveTiles +0x{:X}", AddTile - Finder::ImageBase(), Natives::FRecastNavMeshGenerator_NumActiveTiles);
+    return true;
+}
+
 bool Finder::ResolveOutpostOwnerLive()
 {
     UFunction* IsOutpostOwner = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerStateOutpost:IsOutpostOwner");

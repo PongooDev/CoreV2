@@ -2268,6 +2268,8 @@ namespace
         int32_t Frames = 0;
         // The engine's own MaxTileGeneratorTasks, put back once the island is whole.
         int32_t Jobs = 0;
+        // How far AdjustIslandTileJobs goes down: Jobs, or LoadedIslandTileJobs with a file that has nearly all of the island.
+        int32_t LowestJobs = 0;
         int32_t NumInFile = 0;
         // The most streamed levels the world has had since the build lock opened.
         int32_t MostLevels = 0;
@@ -3149,8 +3151,21 @@ static bool StepIslandSave(ANavigationData* NavData)
 // length of a queue: jobs are only started in the game thread's tick, so with a short one the workers run dry before the next.
 // A longer one has no more workers busy at a time, only fewer gaps. Core goes up from the engine's number while the server's
 // frames, 33 ms at its 30 Hz, have time left, and down to it when they get longer.
-// Not solved: the tiles a file doesn't have (468 on 13.00, 953 on 13.20) take 3 to 5 s of 80 to 100 ms frames, from 12 jobs as from
-// 36. ProcessTileTasks (13.20 0x4F7FF40) gathers a tile on the game thread as its job starts, with the link processor's sweeps.
+//
+// It is also how many can start in one tick: TickAsyncBuild (13.20 0x4F897D0) gives ProcessTileTasksAsync (0x4F80060) this number
+// less the running ones, and each start gathers its tile on the game thread, with the lazy export of every element no tile has
+// used yet (geometry, and the link processor's sweeps). The tiles a file doesn't have are the costly ones, places that differ from
+// match to match: 468 of them took 4.8 s of 85 ms frames with 12 (13.00). So with few left to build after a file Core starts from two.
+// On a busy PC the frames never have time left, and two took 68 s for 461 tiles: after LoadedIslandTileJobsMs it is the engine's
+// number again.
+static constexpr int32_t LoadedIslandTileJobs = 2;
+static constexpr double LoadedIslandTileJobsMs = 15000.0;
+
+static void SetIslandTileJobs(ANavigationData* NavData, int32_t Jobs)
+{
+    *reinterpret_cast<int32_t*>(GeneratorOf(NavData) + Natives::FRecastNavMeshGenerator_NumActiveTiles + 4) = Jobs;
+}
+
 static void AdjustIslandTileJobs(ANavigationData* NavData)
 {
     FIslandFileState& File = IslandFile;
@@ -3159,6 +3174,11 @@ static void AdjustIslandTileJobs(ANavigationData* NavData)
     File.Frames += File.LastTick > 0.0 ? 1 : 0;
     File.LastTick = Now;
     int32_t& MaxTileGeneratorTasks = *reinterpret_cast<int32_t*>(GeneratorOf(NavData) + Natives::FRecastNavMeshGenerator_NumActiveTiles + 4);
+    if (File.LowestJobs < File.Jobs && Now - File.StepStarted > LoadedIslandTileJobsMs)
+    {
+        File.LowestJobs = File.Jobs;
+        MaxTileGeneratorTasks = FMath::Max(MaxTileGeneratorTasks, File.Jobs);
+    }
     if (File.Frames < 30)
     {
         return;
@@ -3168,11 +3188,11 @@ static void AdjustIslandTileJobs(ANavigationData* NavData)
     File.Frames = 0;
     if (Mean < 34.0)
     {
-        MaxTileGeneratorTasks = FMath::Min(MaxTileGeneratorTasks + 4, 2 * PlayerBotMaxTileGenerationJobs);
+        MaxTileGeneratorTasks = FMath::Min(MaxTileGeneratorTasks + (MaxTileGeneratorTasks < File.Jobs ? 1 : 4), 2 * PlayerBotMaxTileGenerationJobs);
     }
     else if (Mean > 35.5)
     {
-        MaxTileGeneratorTasks = FMath::Max(MaxTileGeneratorTasks - 4, File.Jobs);
+        MaxTileGeneratorTasks = FMath::Max(MaxTileGeneratorTasks - 4, File.LowestJobs);
     }
 }
 
@@ -3215,6 +3235,8 @@ static void TickIslandFile()
             }
             UE_LOG(LogAthenaNavMesh, Log, TEXT("Battle Royale navigation: the island's saved tiles read: %s, %.1f MB, %d entries in %.0f ms on a worker thread"), *File.Path,
                 static_cast<double>(File.File->Bytes.Num()) / (1024.0 * 1024.0), File.File->Tiles.Num(), File.File->Ms);
+            // The tiles around the bots, which aren't held, are mostly in the file too.
+            SetIslandTileJobs(NavData, FMath::Min(LoadedIslandTileJobs, File.Jobs));
             SetIslandFileStep(EIslandFileStep::Settling);
             File.Settled = Now;
         }
@@ -3239,6 +3261,7 @@ static void TickIslandFile()
         if (!BeginDigests(NavData, File.Digests))
         {
             UE_LOG(LogAthenaNavMesh, Warning, TEXT("Battle Royale navigation: the navigation octree isn't as Core reads it: the island's saved tiles aren't used"));
+            SetIslandTileJobs(NavData, File.Jobs);
             SetIslandFileStep(EIslandFileStep::Off);
             break;
         }
@@ -3283,6 +3306,15 @@ static void TickIslandFile()
             UE_LOG(LogAthenaNavMesh, Log, TEXT("Battle Royale navigation: %d of the island's tiles come from the file and %d more have nothing to walk on, %.1f s after the build lock opened (%.0f ms adding; digests of %d elements %.0f ms, %.1f ms the most in a frame); ")
                 TEXT("left to build: %d changed, %d not in the file, %d refused"), File.NumLoaded, File.NumEmpty, (NowMs() - Island.Started) / 1000.0, File.AddMs, File.Digests.Sources.Num(), File.Digests.Ms, File.Digests.WorstMs,
                 File.NumDiffer, File.NumNew, File.NumRefused);
+            // With many left the engine's number is the least again: two would take minutes.
+            if (File.NumDiffer + File.NumNew + File.NumRefused < MinChangedIslandTiles)
+            {
+                File.LowestJobs = FMath::Min(LoadedIslandTileJobs, File.Jobs);
+            }
+            else
+            {
+                SetIslandTileJobs(NavData, File.Jobs);
+            }
             SetIslandFileStep(EIslandFileStep::Filling);
         }
         break;
@@ -3324,7 +3356,7 @@ static void TickIslandFile()
         File.Timer = World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([]() { TickIslandFile(); }));
         return;
     }
-    *reinterpret_cast<int32_t*>(GeneratorOf(NavData) + Natives::FRecastNavMeshGenerator_NumActiveTiles + 4) = File.Jobs;
+    SetIslandTileJobs(NavData, File.Jobs);
     File.Digests = FIslandDigests();
     File.Contents.Empty();
     File.Waiting.Empty();
@@ -3345,7 +3377,7 @@ static void StartIslandFile(ANavigationData* NavData)
     // An earlier fill of the same navigation data that isn't whole yet still has Core's number of jobs there.
     if (IslandFile.Jobs > 0 && IslandFileNavData.Get() == reinterpret_cast<UObject*>(NavData))
     {
-        *reinterpret_cast<int32_t*>(GeneratorOf(NavData) + Natives::FRecastNavMeshGenerator_NumActiveTiles + 4) = IslandFile.Jobs;
+        SetIslandTileJobs(NavData, IslandFile.Jobs);
     }
     // The generator's members around NumActiveTiles are what Core takes them for.
     const FVector Growth = BBoxGrowthOf(NavData);
@@ -3364,6 +3396,7 @@ static void StartIslandFile(ANavigationData* NavData)
     IslandFile = FIslandFileState();
     IslandFileNavData = IslandTiles.NavData;
     IslandFile.Jobs = MaxTileGeneratorTasks;
+    IslandFile.LowestJobs = MaxTileGeneratorTasks;
     const int32_t Num = IslandTiles.NumX * IslandTiles.NumY;
     IslandFile.FirstEntry.Reserve(Num);
     for (int32_t Index = 0; Index < Num; ++Index)

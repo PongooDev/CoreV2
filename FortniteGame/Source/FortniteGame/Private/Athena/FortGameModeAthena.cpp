@@ -5447,7 +5447,11 @@ bool AFortGameModeAthena::ReadyToStartMatch_Implementation()
     // playlist (the map URL's playlistId) is set as OnGivenMatchAssignment's SetCurrentPlaylistId would, which places
     // its Phoebe mutator, and the match starts with no ready players.
     const bool bBotMatch = Configuration::Get().bBotMatch && FCoreAthenaBotManager::HasNativePlayerBots();
-    if (bBotMatch && GameState && !GameState->bPlaylistDataIsLoaded && !GameState->bPlaylistDataIsActivelyLoading && CurrentPlaylistId >= 0)
+    // It waits for the reservation beacon, which AFortGameSessionDedicated::RegisterServer makes and a real assignment
+    // needs: before it, 13.00's hotfix hasn't activated the Gibson and Lager plugins (no Marauders, no sharks) and the
+    // dynamic foundations aren't in (The Fortilla's crew spawned over the sea).
+    const bool bCanBeAssigned = !AFortGameSession::HasReservationBeacon() || BeaconStateOf(this);
+    if (bBotMatch && bCanBeAssigned && GameState && !GameState->bPlaylistDataIsLoaded && !GameState->bPlaylistDataIsActivelyLoading && CurrentPlaylistId >= 0)
     {
         static FWeakObjectPtr PlaylistSetFor;
         if (PlaylistSetFor.Get() != GameState)

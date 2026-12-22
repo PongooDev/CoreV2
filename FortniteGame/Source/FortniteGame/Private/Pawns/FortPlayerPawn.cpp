@@ -753,6 +753,71 @@ void AFortPlayerPawn::ServerReviveFromDBNO_ImplementationHK(AFortPlayerPawn* Thi
     This->ServerReviveFromDBNO_Implementation(EventInstigator);
 }
 
+#if WITH_SERVER_CODE
+// The zipline the pawn's zipline ability last took on the server, in OutZipline; false when no ability of the pawn has one.
+static bool FindZiplineOfAbility(AFortPlayerPawn* Pawn, AActor*& OutZipline)
+{
+    UAbilitySystemComponent* const AbilitySystem = Pawn->AbilitySystemComponent;
+    if (!AbilitySystem)
+    {
+        return false;
+    }
+    TStructArray<FGameplayAbilitySpec>& Specs = AbilitySystem->ActivatableAbilities.Items;
+    for (int32_t SpecIndex = 0; SpecIndex < Specs.Num(); ++SpecIndex)
+    {
+        FGameplayAbilitySpec& Spec = Specs[SpecIndex];
+        TArray<UGameplayAbility*>& Replicated = Spec.ReplicatedInstances;
+        TArray<UGameplayAbility*>& NonReplicated = Spec.NonReplicatedInstances;
+        for (TArray<UGameplayAbility*>* Instances : { &Replicated, &NonReplicated })
+        {
+            for (UGameplayAbility* Instance : *Instances)
+            {
+                UObject* const Ability = reinterpret_cast<UObject*>(Instance);
+                UProperty* const Property = Ability ? Ability->GetClass()->FindPropertyByName(FName(L"Zipline", FNAME_Find)) : nullptr;
+                if (Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UObjectProperty))
+                {
+                    OutZipline = *Property->ContainerPtrToValuePtr<AActor*>(Ability);
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+// "Use a Zipline" (ComplexCustom, source tag Gameplay.Action.Player.Ziplining) and 13.00's ride-each-zipline quest (the
+// zipline's own tags as the target's). Epic sends the event from GA_Athena_ZipLine_Smash's CheckForQuestProgress, on the
+// server's run of the client's predicted ability (LocalPredicted: the client's ServerTryActivateAbilityWithEventData). In a
+// live 13.00 match that event never came for a ride, and why isn't known, so the ride's start sends it when the ability
+// hasn't taken this zipline here (it notes its Zipline just before its event).
+static void SendZipliningStatEvent(AFortPlayerPawn* Pawn, AActor* RideZipline)
+{
+    AActor* AbilityZipline = nullptr;
+    const FName ZipliningTag(L"Gameplay.Action.Player.Ziplining", FNAME_Find);
+    AFortPlayerController* const PlayerController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(Pawn->Controller)));
+    UFortRegisteredPlayerInfo* const PlayerInfo = PlayerController ? static_cast<UFortRegisteredPlayerInfo*>(PlayerController->MyPlayerInfo) : nullptr;
+    UFortQuestManager* const QuestManager = PlayerInfo && Configuration::Get().IsBattleRoyale() ? PlayerInfo->GetAthenaQuestManager() : nullptr;
+    if (!QuestManager || ZipliningTag.IsNone() || !UFortQuestManager::StaticFunction_SendComplexCustomStatEvent() || !FindZiplineOfAbility(Pawn, AbilityZipline))
+    {
+        return;
+    }
+    const bool bAbilitySentIt = AbilityZipline && (!RideZipline || AbilityZipline == RideZipline);
+    UE_LOG(LogFortPlayerPawn, Log, TEXT("Zipline: %s rides %s, %s"), *Pawn->GetName(), RideZipline ? *RideZipline->GetName() : L"an unknown zipline",
+        bAbilitySentIt ? L"the ability ran here and sent the quest event" : L"the ability didn't run here, so the ride sends the quest event");
+    if (bAbilitySentIt)
+    {
+        return;
+    }
+    FGameplayTagContainer AdditionalSourceTags;
+    AdditionalSourceTags.AddTag(FGameplayTag{ ZipliningTag });
+    FGameplayTagContainer TargetTags;
+    UFortQuestManager::AppendOwnedGameplayTags(reinterpret_cast<UObject*>(RideZipline), TargetTags);
+    bool QuestActive = false;
+    bool QuestCompleted = false;
+    QuestManager->SendComplexCustomStatEvent(nullptr, AdditionalSourceTags, TargetTags, QuestActive, QuestCompleted, 1);
+}
+#endif
+
 void AFortPlayerPawn::ServerSendZiplineState_Implementation(const FZiplinePawnState& InZiplineState)
 {
 #if WITH_SERVER_CODE
@@ -776,6 +841,10 @@ void AFortPlayerPawn::ServerSendZiplineState_Implementation(const FZiplinePawnSt
         {
             State.TimeZipliningBegan = State.bIsZiplining && !bWasZiplining ? Now : Began;
             State.TimeZipliningEndedFromJump = bWasZiplining && !State.bIsZiplining ? (State.bJumped ? Now : -1.0f) : EndedFromJump;
+        }
+        if (State.bIsZiplining && !bWasZiplining)
+        {
+            SendZipliningStatEvent(this, FZiplinePawnState::HasZipline() ? static_cast<AActor*>(State.Zipline) : nullptr);
         }
         if (!State.bIsZiplining && State.bJumped && HasZiplineJump())
         {

@@ -39,11 +39,13 @@ struct FZiplinePawnState
     DefineUnrealStruct(FZiplinePawnState, FortniteGame)
 
 public:
+    DefineUProperty(AActor*, Zipline)
     DefineUProperty(bool, bIsZiplining)
     DefineUProperty(bool, bJumped)
     DefineUProperty(int32_t, AuthoritativeValue)
     DefineUProperty(float, TimeZipliningBegan)
     DefineUProperty(float, TimeZipliningEndedFromJump)
+    static bool HasZipline() { return Member_Zipline.IsAvailable(); }
     static bool HasRideTimes() { return Member_TimeZipliningBegan.IsAvailable() && Member_TimeZipliningEndedFromJump.IsAvailable(); }
 };
 

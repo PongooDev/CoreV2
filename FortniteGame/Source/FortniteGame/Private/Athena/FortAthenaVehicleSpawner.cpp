@@ -5,6 +5,7 @@
 #include "Finder.h"
 #include "Hooks.h"
 #include "Log.h"
+#include "Natives.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
@@ -92,6 +93,7 @@ void AFortAthenaVehicleSpawner::HookVTables()
         UE_LOG(LogFortVehicle, Error, TEXT("Finder: AFortAthenaVehicleSpawner::BeginPlay not found (SpawnVehicle_Implementation slot 0x%X), the placed vehicles don't spawn"), SpawnVehicleIndex);
         return;
     }
+    Natives::AActor_BeginPlayIndex = BeginPlayIndex;
     Hooks::SwapVTable(L"AFortAthenaVehicleSpawner::BeginPlay", VTable, BeginPlayIndex, reinterpret_cast<void*>(&BeginPlayHK), reinterpret_cast<void**>(&BeginPlayOG));
     UE_LOG(LogFortVehicle, Log, TEXT("Finder: AFortAthenaVehicleSpawner::BeginPlay slot 0x%X (stripped to its Super call), restored; SpawnVehicle_Implementation slot 0x%X"), BeginPlayIndex, SpawnVehicleIndex);
 }

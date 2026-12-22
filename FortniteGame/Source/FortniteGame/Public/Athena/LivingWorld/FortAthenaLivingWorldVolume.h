@@ -6,6 +6,7 @@
 #include "Reflection.h"
 #include "UObject/Stack.h"
 
+class ABuildingFoundation;
 class AFortPoiVolume;
 class UFortAthenaLivingWorldManager;
 
@@ -26,8 +27,12 @@ public:
     DefineUStructProperty(FScalableFloat, WaterLevelIndexMax)
 
     // Gives the volume the shape its cooked-out brush had, as far as the world tells: the boxes of the POI volumes with
-    // its tag (PoiVolumes, the world's, which Core places), those of its own water levels. False when no such volume has a place.
-    bool RestoreBrush(const TArray<AFortPoiVolume*>& PoiVolumes);
+    // its tag (PoiVolumes, the world's, which Core places), those of its own water levels, or in them the plot
+    // it is named after (Foundations, the world's). False when no such volume has a place.
+    bool RestoreBrush(const TArray<AFortPoiVolume*>& PoiVolumes, const TArray<ABuildingFoundation*>& Foundations);
+    // Epic's binds the game state's OnCurrentPlaylistLoaded (stripped to its Super call). The manager hands that on here
+    // (PlaceVolumes), so this tells it of a volume whose level streams in once the playlist has loaded.
+    void BeginPlay();
     void OnEnvQueryFinished(void* Result);
 
     // The query's points, which GetValidLocation picks from. Unreflected: right after WaterLevelIndexMax (13.00 +0x2C8).
@@ -36,8 +41,9 @@ public:
     static bool HookNatives();
 
 private:
+    static void BeginPlayHK(AFortAthenaLivingWorldVolume* This);
     static void OnEnvQueryFinishedHK(AFortAthenaLivingWorldVolume* This, void* Result);
-    FBox GetPlaceBox(const TArray<AFortPoiVolume*>& PoiVolumes) const;
+    FBox GetPlaceBox(const TArray<AFortPoiVolume*>& PoiVolumes, const TArray<ABuildingFoundation*>& Foundations) const;
     // Points on the water in and around the volume, where Epic's query found none.
     void FindWaterPoints(TArray<FVector>& OutPoints) const;
 };

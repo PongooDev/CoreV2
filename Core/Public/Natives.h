@@ -908,6 +908,8 @@ namespace Natives
     inline int32_t AFortAthenaMutator_BeginPlayIndex = -1;
     // UActorComponent's BeginPlay slot (13.00 0x64), as UQuestInteractableComponent::HookVTables finds it (11.40+).
     inline int32_t UActorComponent_BeginPlayIndex = -1;
+    // AActor's BeginPlay slot (13.00 0x65), as AFortAthenaVehicleSpawner::HookVTables finds it (9.40+).
+    inline int32_t AActor_BeginPlayIndex = -1;
     // The game mode's safe zone locations made around a centre (CL-9901083 0x13042A0; the name is Core's): the map info's
     // own generation from the current SafeZonePhase on, with bAll every location at the centre itself; then
     // bSafeZoneLocationsInitialized. The storm mutators' calls pass true for the flag before bAll.

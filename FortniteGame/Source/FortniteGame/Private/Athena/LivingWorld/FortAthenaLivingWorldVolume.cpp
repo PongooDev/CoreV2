@@ -2,11 +2,13 @@
 #include "Athena/LivingWorld/FortAthenaLivingWorldVolume.h"
 #include "Athena/FortPoiVolume.h"
 #include "Athena/LivingWorld/FortAthenaLivingWorldManager.h"
+#include "Building/BuildingFoundation.h"
 #include "Components/BrushComponent.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "Hooks.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "Natives.h"
 #include "Math/BoxSphereBounds.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "UObject/Class.h"
@@ -17,6 +19,8 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogLivingWorld, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogLivingWorld)
+
+static void (*BeginPlayOG)(AFortAthenaLivingWorldVolume* This) = nullptr;
 
 // The build's OnEnvQueryFinished: keeps the points and lets the result go.
 static void (*OnEnvQueryFinishedOG)(AFortAthenaLivingWorldVolume* This, void* Result) = nullptr;
@@ -70,7 +74,50 @@ static bool IsOfPlace(const AFortPoiVolume* PoiVolume, const FGameplayTagContain
     });
 }
 
-FBox AFortAthenaLivingWorldVolume::GetPlaceBox(const TArray<AFortPoiVolume*>& PoiVolumes) const
+// The plot inside Place whose level the volume's name ends on after the place's (13.00: OilRigIslands_Garbage3_7 and
+// Apollo_POI_Garbage3, whose foundation streams it at Rickety Rig), as its streaming box on the map.
+static FBox FindOwnPlot(const FString& VolumeName, const FBox& Place, const TArray<ABuildingFoundation*>& Foundations)
+{
+    // FortAthenaLivingWorldVolume, the place, its part, the water levels.
+    TArray<FString> Parts;
+    for (FString Rest = VolumeName, Part; Rest.Split(L"_", &Part, &Rest);)
+    {
+        Parts.Add(Part);
+    }
+    for (int32_t Part = 2; Part < Parts.Num(); ++Part)
+    {
+        if (Parts[Part].Len() < 2)
+        {
+            continue;
+        }
+        for (ABuildingFoundation* const Foundation : Foundations)
+        {
+            const FTransform Transform = Foundation->GetTransform();
+            const FVector Location = Transform.GetLocation();
+            const FBox Local = Foundation->StreamingBoundingBox;
+            if (!Local.IsValid || Location.X < Place.Min.X || Location.X > Place.Max.X || Location.Y < Place.Min.Y || Location.Y > Place.Max.Y)
+            {
+                continue;
+            }
+            // The asset's name, with the instance's number after it once streamed ("/Temp/.../Athena_POI_City_001_43").
+            const FName Level = Foundation->LevelToStream;
+            const FString LevelName = Level.ToString() + L"_";
+            if (!LevelName.Contains(*(L"_" + Parts[Part] + L"_")))
+            {
+                continue;
+            }
+            FBox Plot;
+            for (int32_t Corner = 0; Corner < 8; ++Corner)
+            {
+                Plot += Transform.TransformPosition(FVector((Corner & 1) ? Local.Max.X : Local.Min.X, (Corner & 2) ? Local.Max.Y : Local.Min.Y, (Corner & 4) ? Local.Max.Z : Local.Min.Z));
+            }
+            return Plot;
+        }
+    }
+    return FBox();
+}
+
+FBox AFortAthenaLivingWorldVolume::GetPlaceBox(const TArray<AFortPoiVolume*>& PoiVolumes, const TArray<ABuildingFoundation*>& Foundations) const
 {
     const int32_t Min = static_cast<int32_t>(WaterLevelIndexMin.GetValueAtLevel(0.0f));
     const int32_t Max = static_cast<int32_t>(WaterLevelIndexMax.GetValueAtLevel(0.0f));
@@ -96,6 +143,11 @@ FBox AFortAthenaLivingWorldVolume::GetPlaceBox(const TArray<AFortPoiVolume*>& Po
     // A place with several volumes names each for its side (ShadowAgency_N_7-0, _E_, _S_, _W_; LazyLakeIsland_E_7-0, _W_): that half
     // of the place, and the water beyond it (north is +X, east +Y).
     const FString Name = GetName();
+    const FBox OwnPlot = FindOwnPlot(Name, Place, Foundations);
+    if (OwnPlot.IsValid)
+    {
+        return OwnPlot;
+    }
     const FVector Middle = Place.GetCenter();
     const FVector Beyond(WaterPointSpacing, WaterPointSpacing, 0.0f);
     const FBox Grown(Place.Min - Beyond, Place.Max + Beyond);
@@ -118,14 +170,14 @@ FBox AFortAthenaLivingWorldVolume::GetPlaceBox(const TArray<AFortPoiVolume*>& Po
     return Place;
 }
 
-bool AFortAthenaLivingWorldVolume::RestoreBrush(const TArray<AFortPoiVolume*>& PoiVolumes)
+bool AFortAthenaLivingWorldVolume::RestoreBrush(const TArray<AFortPoiVolume*>& PoiVolumes, const TArray<ABuildingFoundation*>& Foundations)
 {
 #if WITH_SERVER_CODE
     if (BrushComponent)
     {
         return true;
     }
-    const FBox Box = GetPlaceBox(PoiVolumes);
+    const FBox Box = GetPlaceBox(PoiVolumes, Foundations);
     UBrushComponent* const Component = Box.IsValid
         ? NewObject<UBrushComponent>(reinterpret_cast<UObject*>(this), UBrushComponent::StaticClass(), FName(L"BrushComponent0")) : nullptr;
     UBodySetup* const BodySetup = Component ? NewObject<UBodySetup>(Component, UBodySetup::StaticClass()) : nullptr;
@@ -252,6 +304,22 @@ void AFortAthenaLivingWorldVolume::FindWaterPoints(TArray<FVector>& OutPoints) c
 #endif
 }
 
+void AFortAthenaLivingWorldVolume::BeginPlay()
+{
+    BeginPlayOG(this);
+#if WITH_SERVER_CODE
+    if (UFortAthenaLivingWorldManager* const Manager = UFortAthenaLivingWorldManager::Get(this))
+    {
+        Manager->HandleVolumeBeganPlay();
+    }
+#endif
+}
+
+void AFortAthenaLivingWorldVolume::BeginPlayHK(AFortAthenaLivingWorldVolume* This)
+{
+    This->BeginPlay();
+}
+
 void AFortAthenaLivingWorldVolume::OnEnvQueryFinished(void* Result)
 {
 #if WITH_SERVER_CODE
@@ -333,6 +401,14 @@ bool AFortAthenaLivingWorldVolume::HookNatives()
         return false;
     }
     OnEnvQueryFinishedOG = reinterpret_cast<decltype(OnEnvQueryFinishedOG)>(Bound);
+    if (UObject* const Default = Natives::AActor_BeginPlayIndex >= 0 ? StaticClass()->GetDefaultObject(false) : nullptr)
+    {
+        Hooks::SwapVTable(L"AFortAthenaLivingWorldVolume::BeginPlay", *reinterpret_cast<void***>(Default), Natives::AActor_BeginPlayIndex, reinterpret_cast<void*>(&BeginPlayHK), reinterpret_cast<void**>(&BeginPlayOG));
+    }
+    else
+    {
+        UE_LOG(LogLivingWorld, Warning, TEXT("Finder: AActor's BeginPlay slot isn't found, so living world volumes whose level streams in after the playlist has loaded stay without a place"));
+    }
     return true;
 #else
     return false;

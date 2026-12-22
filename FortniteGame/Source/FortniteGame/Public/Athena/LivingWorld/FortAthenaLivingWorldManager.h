@@ -10,6 +10,8 @@
 #include "UObject/Stack.h"
 #include "UObject/WeakObjectPtr.h"
 
+class AFortAthenaLivingWorldVolume;
+
 // A kind of event (13.00's one row: Wildlife).
 struct FFortAthenaLivingWorldCategory
 {
@@ -107,6 +109,8 @@ public:
     // Gives the world's volumes their place and hands them OnCurrentPlaylistLoaded; with bOnlyUnplaced only those that had
     // none, once the match starts and its last POI volumes are placed (AFortPoiManager::HandleMatchHasStarted).
     void PlaceVolumes(bool bOnlyUnplaced);
+    // A volume began play after the first PlaceVolumes: the next generation pass places it, with the rest of its level.
+    void HandleVolumeBeganPlay();
 
     // The manager of the world's game state, null without the plugin.
     static UFortAthenaLivingWorldManager* Get(const AActor* Actor);
@@ -120,6 +124,7 @@ private:
 
     void StartGeneration();
     int32_t GetTotalActorCount() const;
+    int32_t NumCreaturesIn(const AFortAthenaLivingWorldVolume* Volume) const;
     void GenerateEventsFromCategories(const TArray<const FFortAthenaLivingWorldCategory*>& Categories, int32_t& InOutBudget);
     bool TrySpawnEvent(const FFortAthenaLivingWorldCategory* Category, const FFortAthenaLivingWorldEvent* Event, FFortAthenaLivingWorldEventInstance* Respawn);
 

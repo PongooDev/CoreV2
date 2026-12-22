@@ -74,6 +74,8 @@ public:
     // One of Epic's bots (player bot or henchman), configured with its pawn, or a far point of its patrol path: the spawned
     // navigation data's tiles around it are built first. Nothing where SpawnMissingPlayerBotNavigationData spawned nothing.
     static void RegisterPlayerBotNavigationInvoker(AActor* Pawn);
+    // The same for a creature of the living world, whose tiles come right after the bots' (nothing where the build has its own).
+    static void RegisterCreatureNavigationInvoker(AActor* Creature);
     // A henchman's patrol path: the points further from the one before or after than the tiles around the henchman reach
     // get tiles of their own, or the move there finds no goal and never starts. How many did. Same condition as above.
     static int32_t RegisterPatrolPathNavigationInvokers(const TArray<AActor*>& PatrolPoints);

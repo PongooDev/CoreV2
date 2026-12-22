@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Athena/LivingWorld/FortAthenaLivingWorldManager.h"
+#include "Athena/AI/AthenaNavSystem.h"
 #include "Athena/AI/FortAthenaAISpawnerData.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/FortGameStateAthena.h"
@@ -8,6 +9,8 @@
 #include "Athena/LivingWorld/FortAthenaLivingWorldVolume.h"
 #include "AI/Navigation/NavigationSystem.h"
 #include "BlueprintGameplayTagLibrary.h"
+#include "Building/BuildingFoundation.h"
+#include "Components/BrushComponent.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "GameFramework/Pawn.h"
@@ -47,6 +50,7 @@ struct FLivingWorldGeneration
     int32_t Spawned = 0;
     int32_t Passes = 0;
     bool bReported = false;
+    bool bNewVolumes = false;
 };
 
 static FLivingWorldGeneration& Generation()
@@ -165,6 +169,12 @@ void UFortAthenaLivingWorldManager::StartGeneration()
 #endif
 }
 
+void UFortAthenaLivingWorldManager::HandleVolumeBeganPlay()
+{
+    FLivingWorldGeneration& Match = Generation();
+    Match.bNewVolumes = Match.bNewVolumes || Match.Manager.Get() == this;
+}
+
 void UFortAthenaLivingWorldManager::PlaceVolumes(bool bOnlyUnplaced)
 {
 #if WITH_SERVER_CODE
@@ -186,6 +196,14 @@ void UFortAthenaLivingWorldManager::PlaceVolumes(bool bOnlyUnplaced)
             PoiVolumes.Add(*It);
         }
     }
+    TArray<ABuildingFoundation*> Foundations;
+    for (TObjectIterator<ABuildingFoundation> It; It; ++It)
+    {
+        if (It->GetWorld() == World)
+        {
+            Foundations.Add(*It);
+        }
+    }
     int32_t Volumes = 0;
     int32_t Placed = 0;
     FString Unplaced;
@@ -197,7 +215,7 @@ void UFortAthenaLivingWorldManager::PlaceVolumes(bool bOnlyUnplaced)
             continue;
         }
         ++Volumes;
-        if (Volume->RestoreBrush(PoiVolumes))
+        if (Volume->RestoreBrush(PoiVolumes, Foundations))
         {
             ++Placed;
             Reflection::FParams(VolumeHandler, true).Call(reinterpret_cast<UObject*>(Volume));
@@ -270,9 +288,37 @@ int32_t UFortAthenaLivingWorldManager::GetTotalActorCount() const
     return Count;
 }
 
+int32_t UFortAthenaLivingWorldManager::NumCreaturesIn(const AFortAthenaLivingWorldVolume* Volume) const
+{
+    UPrimitiveComponent* const Component = Volume->GetBrushComponent();
+    if (!Component)
+    {
+        return 0;
+    }
+    const FBoxSphereBounds& Bounds = Component->GetBounds();
+    int32_t Count = 0;
+    for (const FFortAthenaLivingWorldEventInstance& Instance : GetEventInstances())
+    {
+        for (const FWeakObjectPtr& Spawned : Instance.SpawnedActors)
+        {
+            if (AActor* const Creature = reinterpret_cast<AActor*>(Spawned.Get()))
+            {
+                const FVector Offset = Creature->GetTransform().GetLocation() - Bounds.Origin;
+                Count += FMath::Abs(Offset.X) <= Bounds.BoxExtent.X && FMath::Abs(Offset.Y) <= Bounds.BoxExtent.Y ? 1 : 0;
+            }
+        }
+    }
+    return Count;
+}
+
 void UFortAthenaLivingWorldManager::GenerateEvents()
 {
 #if WITH_SERVER_CODE
+    if (Generation().bNewVolumes)
+    {
+        Generation().bNewVolumes = false;
+        PlaceVolumes(true);
+    }
     UFortAthenaLivingWorldConfigData* const Config = LoadAndKeep(LagerConfig);
     UDataTable* const CategoryTable = Config ? LoadAndKeep(Config->CategoryTable) : nullptr;
     // The spawner data's preload (Initialize) is asynchronous.
@@ -423,14 +469,26 @@ bool UFortAthenaLivingWorldManager::TrySpawnEvent(const FFortAthenaLivingWorldCa
                 SpawnerClasses.Add(SpawnerClass);
             }
         }
+        // Which of the matching places is a guess as well: one with the fewest creatures in it, so that the three events
+        // Rickety Rig's garbage islands share don't meet at one island.
         TArray<UObject*> Places;
+        int32_t Fewest = INT_MAX;
         for (const FScriptInterface& Provider : PointProviders)
         {
             UObject* const Place = Provider.GetObject();
             if (Place && !Place->IsPendingKill() && Place->IsA(AFortAthenaLivingWorldVolume::StaticClass())
                 && UBlueprintGameplayTagLibrary::DoesContainerMatchTagQuery(reinterpret_cast<AFortAthenaLivingWorldVolume*>(Place)->FiltersTags, PlaceQuery))
             {
-                Places.Add(Place);
+                const int32_t Creatures = NumCreaturesIn(reinterpret_cast<AFortAthenaLivingWorldVolume*>(Place));
+                if (Creatures < Fewest)
+                {
+                    Places.Empty();
+                    Fewest = Creatures;
+                }
+                if (Creatures == Fewest)
+                {
+                    Places.Add(Place);
+                }
             }
         }
         if (SpawnerClasses.Num() == 0 || Places.Num() == 0)
@@ -455,6 +513,7 @@ bool UFortAthenaLivingWorldManager::TrySpawnEvent(const FFortAthenaLivingWorldCa
             UE_LOG(LogLivingWorld, Warning, TEXT("Living world: %s didn't spawn at %s (%.0f, %.0f, %.0f)"), *EventData->GetName(), *Place->GetName(), SpawnLocation.X, SpawnLocation.Y, SpawnLocation.Z);
             continue;
         }
+        UAthenaNavSystem::RegisterCreatureNavigationInvoker(reinterpret_cast<AActor*>(Pawn));
         Pawn->OnDestroyed.AddUniqueDynamic(this, FindStaticFunction_OnSpawnedActorDestroy()->GetFName());
         Actors.Add(FWeakObjectPtr(reinterpret_cast<UObject*>(Pawn)));
         const FVector At = Pawn->GetTransform().GetLocation();

@@ -2054,6 +2054,11 @@ static FIslandTiles IslandTiles;
 // Epic's bots (player bots, henchmen) and the far points of the henchmen's patrol paths, whose tiles come first; navigation
 // invokers where the island's tiles can't be asked for.
 static TArray<FWeakObjectPtr> PlayerBotPawns;
+// The living world's creatures (13.00's Loot Sharks), whose tiles come after the bots' and before the rest of the island's.
+static TArray<FWeakObjectPtr> CreaturePawns;
+// A shark wanders in hops of 2500 and circles its goal at 5000 (Default.SpicySake.EQS.Wander.NearSpawnLocation.Water and
+// .CircleGoal.Water .Generator.CircleRadius).
+static constexpr float CreatureNavigationRadius = 5000.0f;
 
 // How often Core asks for more tiles, and how many may wait: what the jobs get through in that time, so that the tiles of a
 // bot that has moved wait no longer than that.
@@ -2112,11 +2117,11 @@ static void AskForIslandTiles()
         const float Y = -(Island.Params.Orig[2] + (static_cast<float>(Island.MinY + Index / Island.NumX) + 0.5f) * Island.Params.TileHeight);
         Areas.Emplace(FBox(FVector(X - 1.0f, Y - 1.0f, Island.MinZ), FVector(X + 1.0f, Y + 1.0f, Island.MaxZ)), ENavigationDirtyFlag::All);
     };
-    const auto AskAround = [&Island, &Ask](const FVector& Location)
+    const auto AskAround = [&Island, &Ask](const FVector& Location, float Radius)
     {
         const float RecastX = (-Location.X - Island.Params.Orig[0]) / Island.Params.TileWidth - static_cast<float>(Island.MinX);
         const float RecastY = (-Location.Y - Island.Params.Orig[2]) / Island.Params.TileHeight - static_cast<float>(Island.MinY);
-        const float Reach = PlayerBotInvokerGenerationRadius / Island.Params.TileWidth;
+        const float Reach = Radius / Island.Params.TileWidth;
         for (int32_t Y = FMath::Max(FMath::FloorToInt(RecastY - Reach), 0); Y <= FMath::Min(FMath::FloorToInt(RecastY + Reach), Island.NumY - 1); ++Y)
         {
             for (int32_t X = FMath::Max(FMath::FloorToInt(RecastX - Reach), 0); X <= FMath::Min(FMath::FloorToInt(RecastX + Reach), Island.NumX - 1); ++X)
@@ -2140,7 +2145,7 @@ static void AskForIslandTiles()
         }
         else if (Actor->IsA(APawn::StaticClass()))
         {
-            AskAround(Actor->GetTransform().GetLocation());
+            AskAround(Actor->GetTransform().GetLocation(), PlayerBotInvokerGenerationRadius);
         }
     }
     for (int32_t Index = PlayerBotPawns.Num() - 1; Index >= 0 && Areas.Num() == 0; --Index)
@@ -2148,8 +2153,19 @@ static void AskForIslandTiles()
         AActor* const Actor = static_cast<AActor*>(PlayerBotPawns[Index].Get());
         if (Actor && !Actor->IsA(APawn::StaticClass()))
         {
-            AskAround(Actor->GetTransform().GetLocation());
+            AskAround(Actor->GetTransform().GetLocation(), PlayerBotInvokerGenerationRadius);
             PlayerBotPawns.RemoveAt(Index);
+        }
+    }
+    for (int32_t Index = CreaturePawns.Num() - 1; Index >= 0 && Island.Next < Island.Order.Num() && Pending + Areas.Num() < MaxWaitingIslandTiles; --Index)
+    {
+        if (AActor* const Creature = static_cast<AActor*>(CreaturePawns[Index].Get()))
+        {
+            AskAround(Creature->GetTransform().GetLocation(), CreatureNavigationRadius);
+        }
+        else
+        {
+            CreaturePawns.RemoveAt(Index);
         }
     }
     for (; Island.Next < Island.Order.Num() && Pending + Areas.Num() < MaxWaitingIslandTiles; ++Island.Next)
@@ -2164,6 +2180,7 @@ static void AskForIslandTiles()
     else if (Island.Next >= Island.Order.Num() && Pending + Running == 0)
     {
         PlayerBotPawns.Empty();
+        CreaturePawns.Empty();
         UE_LOG(LogAthenaNavMesh, Log, TEXT("Battle Royale navigation: the whole island is built, %.0f s after the build lock opened (%d tiles built again): %s"), (NowMs() - Island.Started) / 1000.0, Island.NumAgain, *UAthenaNavSystem::DescribePlayerBotTiles(World));
         return;
     }
@@ -2274,6 +2291,13 @@ static void RebuildPlayerBotNavigationData(UNavigationSystem* NavSys, const wcha
         if (AActor* const Pawn = static_cast<AActor*>(PlayerBotPawns[Index].Get()))
         {
             NavSys->RegisterNavigationInvoker(Pawn, PlayerBotInvokerGenerationRadius, PlayerBotInvokerRemovalRadius);
+        }
+    }
+    for (int32_t Index = 0; !bIsland && Index < CreaturePawns.Num(); ++Index)
+    {
+        if (AActor* const Creature = static_cast<AActor*>(CreaturePawns[Index].Get()))
+        {
+            NavSys->RegisterNavigationInvoker(Creature, PlayerBotInvokerGenerationRadius, PlayerBotInvokerRemovalRadius);
         }
     }
     UE_LOG(LogAthenaNavMesh, Log, TEXT("Battle Royale navigation: %s rebuilt %s with the build lock open (%.0f ms)%s: %s"), *NameOf(NavData), When, NowMs() - Started,
@@ -2451,7 +2475,7 @@ bool UAthenaNavSystem::HasGeneratedPlayerBotNavigationData(UWorld* World)
     return World && PlayerBotNavData(World->GetNavigationSystem()) != nullptr;
 }
 
-void UAthenaNavSystem::RegisterPlayerBotNavigationInvoker(AActor* Pawn)
+static void RegisterNavigationInvokerIn(TArray<FWeakObjectPtr>& Pawns, AActor* Pawn)
 {
 #if WITH_SERVER_CODE
     UWorld* const World = Pawn ? Pawn->GetWorld() : nullptr;
@@ -2466,12 +2490,22 @@ void UAthenaNavSystem::RegisterPlayerBotNavigationInvoker(AActor* Pawn)
     {
         if (!bRebuilt || IslandTiles.Next < IslandTiles.Order.Num())
         {
-            PlayerBotPawns.Emplace(reinterpret_cast<UObject*>(Pawn));
+            Pawns.Emplace(reinterpret_cast<UObject*>(Pawn));
         }
         return;
     }
     NavSys->RegisterNavigationInvoker(Pawn, PlayerBotInvokerGenerationRadius, PlayerBotInvokerRemovalRadius);
 #endif
+}
+
+void UAthenaNavSystem::RegisterPlayerBotNavigationInvoker(AActor* Pawn)
+{
+    RegisterNavigationInvokerIn(PlayerBotPawns, Pawn);
+}
+
+void UAthenaNavSystem::RegisterCreatureNavigationInvoker(AActor* Creature)
+{
+    RegisterNavigationInvokerIn(CreaturePawns, Creature);
 }
 
 void UAthenaNavSystem::RemoveNavigationLocks(UWorld* World, bool bMatchStarted, const wchar_t* When)

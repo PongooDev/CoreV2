@@ -1,0 +1,38 @@
+name: Test build
+
+# Builds one unfinished change for a test server, away from the owner's PC. Every test uses the one branch test-builds,
+# force-pushed: each run builds the commit it was started for, so a later push doesn't disturb it. Nothing is released.
+on:
+  push:
+    branches: [test-builds]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # The same runner image as build.yml.
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - name: Build
+        shell: pwsh
+        run: |
+          $env:CL = "/DCORE_BUILD_NUMBER=0 /DCORE_COMMIT=0x$('${{ github.sha }}'.Substring(0, 7))"
+          msbuild Core.sln /m /nologo /v:minimal /p:Configuration=Release /p:Platform=x64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-${{ github.sha }}
+          path: |
+            x64/Release/Core.dll
+            x64/Release/Core.pdb
+            x64/Release/CoreRedirect.dll
+          if-no-files-found: error
+          retention-days: 1

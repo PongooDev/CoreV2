@@ -9683,12 +9683,18 @@ bool FCoreAthenaBotController::OffensiveBuilding(float Now, AFortPawn* Target)
     {
         return false;
     }
-    const TArray<FCoreAthenaBotBuildDescriptor> Descriptors = {
+    TArray<FCoreAthenaBotBuildDescriptor> Descriptors = {
         { { 0, 0, 0 }, ECoreOrientedConstructionBuildingType::WallForward },
         { { 0, 0, 0 }, ECoreOrientedConstructionBuildingType::RampForward },
         { { 1, 0, 1 }, ECoreOrientedConstructionBuildingType::RampForward },
         { { 1, 0, 1 }, ECoreOrientedConstructionBuildingType::WallForward },
     };
+    // A third level up at an enemy the second leaves above it, no more: the bot may come off the side of it in the fight.
+    if (TargetLocation.Z - Location.Z > 2.0f * BuildingLevelHeight)
+    {
+        Descriptors.Add({ { 2, 0, 2 }, ECoreOrientedConstructionBuildingType::RampForward });
+        Descriptors.Add({ { 2, 0, 2 }, ECoreOrientedConstructionBuildingType::WallForward });
+    }
     const float Delay = Skills.DelayBetweenBuildPieces;
     if (!StartBuildingQueue(Now, TargetLocation, Descriptors, 0.0f, Delay, 0.0f, Delay, 0.0f, L"ramps with walls to attack on", false, true))
     {
@@ -9896,6 +9902,12 @@ bool FCoreAthenaBotController::StartBuildingQueue(float Now, const FVector& Towa
         return false;
     }
     BuildQueue.Descriptors = MoveTemp(Clear);
+    if (bClimb)
+    {
+        // Its own ramps are counted from the first; the last build's are no longer the ones to go up.
+        ClimbCells = 0;
+        ClimbEndTime = 0.0f;
+    }
     NextBuildPiece = 0;
     LastBuildTime = Now;
     DelayBeforeNextBuildPiece = InitialDelay;
@@ -9987,9 +9999,10 @@ bool FCoreAthenaBotController::TickBuildingQueue(float Now)
             UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s leaves out a %s of %s (its place isn't clear or it can't pay)"), *BotName, PieceName(Descriptor.BuildingType), BuildQueue.Reason);
         }
     }
-    else if (BuildQueue.bClimb && Descriptor.BuildingType == ECoreOrientedConstructionBuildingType::RampForward)
+    else if (BuildQueue.bClimb && Descriptor.BuildingType == ECoreOrientedConstructionBuildingType::RampForward && Descriptor.Location[0] == ClimbCells)
     {
-        // A ramp to go up (ClimbRamp).
+        // A ramp to go up (ClimbRamp), if it goes on from the last one: with one left out below it, the bot would walk off
+        // the end.
         ClimbCellMinX = BuildQueue.CellMinX;
         ClimbCellMinY = BuildQueue.CellMinY;
         ClimbForward = BuildQueue.Forward;

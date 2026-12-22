@@ -14150,6 +14150,48 @@ bool Finder::ResolveRecastNavMeshLive()
     return true;
 }
 
+bool Finder::ResolveRecastNavMeshTilesLive()
+{
+    static bool bTried = false;
+    static bool bResolved = false;
+    if (bTried)
+    {
+        return bResolved;
+    }
+    bTried = true;
+    if (Finder::ResolveRecastNavMeshLive())
+    {
+        return bResolved = true;
+    }
+    // 13.00 (CL-13649278 0x4EB94A0) begins `mov rcx, [rcx+4C8h] (RecastNavMeshImpl); test rcx, rcx; jz; mov rcx, [rcx+8]
+    // (DetourNavMesh); test rcx, rcx; jz`, then `mov rbx, [rsi+2E0h] (the generator); test rbx, rbx; jz` and, further on,
+    // `mov rax, [rsi+2E0h]; ...; lea r14, [rax+110h] (ActiveTiles)`.
+    const uintptr_t Update = VTableEntry(CdoVTable(L"/Script/NavigationSystem.RecastNavMesh"), Natives::ARecastNavMesh_UpdateActiveTilesIndex);
+    const uintptr_t Mesh = Update ? FindInstruction(Update, Update + 0x50, { 0x48, 0x8B, 0x89, -1, -1, 0x00, 0x00, 0x48, 0x85, 0xC9, 0x0F, 0x84, -1, -1, -1, -1, 0x48, 0x8B, 0x49, -1, 0x48, 0x85, 0xC9 }) : 0;
+    const uintptr_t Generator = Mesh ? FindInstruction(Mesh + 23, Mesh + 0x60, { 0x48, 0x8B, 0x9E, -1, -1, 0x00, 0x00, 0x48, 0x85, 0xDB }) : 0;
+    const uintptr_t Active = Generator ? FindInstruction(Generator + 10, Generator + 0x120, { 0x4C, 0x8D, 0xB0, -1, -1, 0x00, 0x00 }) : 0;
+    // dtNavMesh::getTilesAt (13.00 0x4E36280) hashes x with 8DA6B343h and walks the chain: `mov rcx, [rcx+next]; test rcx, rcx; jnz`.
+    int32_t Next = -1;
+    for (uintptr_t Site = Active ? FindInstruction(Finder::TextBegin(), Finder::TextEnd(), { 0x43, 0xB3, 0xA6, 0x8D }) : 0; Site && Next < 0; Site = FindInstruction(Site + 1, Finder::TextEnd(), { 0x43, 0xB3, 0xA6, 0x8D }))
+    {
+        const uintptr_t Walk = FindInstruction(Site, Site + 0x80, { 0x48, 0x8B, 0x49, -1, 0x48, 0x85, 0xC9, 0x75 });
+        Next = Walk && (Byte(Walk + 3) == 96 || Byte(Walk + 3) == 104) ? Byte(Walk + 3) : -1;
+    }
+    if (Next < 0)
+    {
+        Log::Error(L"Finder: ARecastNavMesh's tiles not resolved (UpdateActiveTiles {}, Detour mesh {}, generator {}, active tiles {}): Core can't count them", Update != 0, Mesh != 0, Generator != 0, Active != 0);
+        return false;
+    }
+    Natives::ARecastNavMesh_RecastNavMeshImpl = *reinterpret_cast<const int32_t*>(Mesh + 3);
+    Natives::FPImplRecastNavMesh_DetourNavMesh = Byte(Mesh + 19);
+    Natives::ANavigationData_NavDataGenerator = *reinterpret_cast<const int32_t*>(Generator + 3);
+    Natives::FRecastNavMeshGenerator_ActiveTiles = *reinterpret_cast<const int32_t*>(Active + 3);
+    Natives::dtMeshTile_next = Next;
+    Log::Info(L"Finder: ARecastNavMesh's RecastNavMeshImpl +0x{:X}, DetourNavMesh +0x{:X}, generator +0x{:X}, its ActiveTiles +0x{:X}, dtMeshTile::next +{}", Natives::ARecastNavMesh_RecastNavMeshImpl,
+        Natives::FPImplRecastNavMesh_DetourNavMesh, Natives::ANavigationData_NavDataGenerator, Natives::FRecastNavMeshGenerator_ActiveTiles, Natives::dtMeshTile_next);
+    return bResolved = true;
+}
+
 bool Finder::ResolveOutpostOwnerLive()
 {
     UFunction* IsOutpostOwner = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerStateOutpost:IsOutpostOwner");

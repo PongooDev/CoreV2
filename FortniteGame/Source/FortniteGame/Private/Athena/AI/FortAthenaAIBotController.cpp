@@ -977,6 +977,23 @@ void AFortAthenaAIBotController::OnBotPawnLanded()
             *GetName(), Location.X, Location.Y, Location.Z, bOnNavMesh ? L"on" : L"off", IsUnsetLocation(Destination) ? -1.0f : HorizontalDistance(Location, Destination) / 100.0f,
             Jumped, Landed, bHasStateFlag ? (bStateLanded ? 1 : 0) : -1, BlackboardEnum(Blackboard, GamePhaseKey), TouchdownMode, TouchdownCustomMode,
             IsBrainRunning(Self) ? L"running" : L"stopped");
+        // And 10 s later, whether its tiles came and it walks (diagnostic).
+        const TWeakObjectPtr<AActor> WeakBot(Self);
+        FTimerHandle TilesHandle;
+        reinterpret_cast<AActor*>(BotPawn)->GetWorld()->GetTimerManager().SetTimer(TilesHandle, FTimerDelegate::CreateLambda([WeakBot, Location]()
+        {
+            AFortAthenaAIBotController* const Bot = static_cast<AFortAthenaAIBotController*>(reinterpret_cast<AActor*>(WeakBot.Get()));
+            APawn* const Walker = Bot ? static_cast<APawn*>(Bot->Pawn) : nullptr;
+            if (!Walker)
+            {
+                return;
+            }
+            const FVector At = reinterpret_cast<AActor*>(Walker)->GetTransform().GetLocation();
+            FVector Projected;
+            const bool bOn = UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(Bot->GetWorld()), At, Projected, nullptr, FVector(0.0f, 0.0f, 0.0f));
+            UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s 10 s after landing: at (%.0f, %.0f, %.0f), %s the navmesh, %.0f m from where it landed; the navmesh has %s"), *Bot->GetName(), At.X, At.Y, At.Z,
+                bOn ? L"on" : L"off", FVector::Dist(At, Location) / 100.0f, *UAthenaNavSystem::DescribePlayerBotTiles(Bot->GetWorld()));
+        }), 10.0f, false);
     }
     if (Jumped == 0)
     {

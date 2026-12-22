@@ -58,6 +58,13 @@ static constexpr uint8_t RuntimeDynamic = 2;
 // Tile jobs at once (Core's ðŸŸ¡): each one's geometry is gathered on the game thread when it starts (see
 // InitializeForBots), so this bounds that work per frame; the tiles still build on the worker threads.
 static constexpr int32_t MaxTileGenerationJobs = 8;
+// The same for the navigation data Core has the engine spawn for Epic's bots (13.00's shape), where about 130 bots, henchmen
+// included, need their tiles in the minute of the landings. Measured on 13.00: 8 jobs leave thousands of tiles waiting, 32 keep
+// up at the same frame time. And ARecastNavMesh::UpdateActiveTiles (13.00 0x4EB94A0) compares every active tile with every
+// other, so the radius sets the hitch: about 300 ms with 4000 / 6000's 10,700 active tiles.
+static constexpr float PlayerBotInvokerGenerationRadius = 2500.0f;
+static constexpr float PlayerBotInvokerRemovalRadius = 3500.0f;
+static constexpr int32_t PlayerBotMaxTileGenerationJobs = 32;
 
 static bool bInitialized = false;
 static bool bReady = false;
@@ -298,7 +305,6 @@ namespace
         constexpr ptrdiff_t TileHeader = 8;
         constexpr ptrdiff_t TileData = 88;
         constexpr ptrdiff_t TileDataSize = 96;
-        constexpr ptrdiff_t TileNext = 104;
         constexpr ptrdiff_t HeaderX = 8;
         constexpr ptrdiff_t HeaderY = 12;
         constexpr ptrdiff_t HeaderLayer = 16;
@@ -762,7 +768,7 @@ static void ForEachTileAt(const uint8_t* NavMesh, int32_t X, int32_t Y, Function
         return;
     }
     const uint32_t Hash = (0x8DA6B343u * static_cast<uint32_t>(X) + 0xD8163841u * static_cast<uint32_t>(Y)) & Mask;
-    for (const uint8_t* Tile = Lookup[Hash]; Tile; Tile = *reinterpret_cast<const uint8_t* const*>(Tile + Detour::TileNext))
+    for (const uint8_t* Tile = Lookup[Hash]; Tile; Tile = *reinterpret_cast<const uint8_t* const*>(Tile + Natives::dtMeshTile_next))
     {
         const uint8_t* Header = *reinterpret_cast<const uint8_t* const*>(Tile + Detour::TileHeader);
         if (Header && *reinterpret_cast<const int32_t*>(Header + Detour::HeaderX) == X && *reinterpret_cast<const int32_t*>(Header + Detour::HeaderY) == Y)
@@ -780,7 +786,7 @@ static int32_t CountBuiltTiles(const uint8_t* NavMesh)
     int32_t Count = 0;
     for (int32_t Hash = 0; Lookup && Mask >= 0 && Hash <= Mask; ++Hash)
     {
-        for (const uint8_t* Tile = Lookup[Hash]; Tile; Tile = *reinterpret_cast<const uint8_t* const*>(Tile + Detour::TileNext))
+        for (const uint8_t* Tile = Lookup[Hash]; Tile; Tile = *reinterpret_cast<const uint8_t* const*>(Tile + Natives::dtMeshTile_next))
         {
             Count += *reinterpret_cast<const uint8_t* const*>(Tile + Detour::TileHeader) ? 1 : 0;
         }
@@ -837,7 +843,7 @@ static ANavigationData* FindBuiltNavData(UNavigationSystem* NavSys, FNavDataConf
 }
 
 // A navmesh's tile jobs, set before its generator is made.
-static void UseTileGenerationSettings(ANavigationData* NavData)
+static void UseTileGenerationSettings(ANavigationData* NavData, int32_t MaxJobs)
 {
     // Each tile's geometry gathered on the game thread as its job is made (FRecastTileGenerator::Setup's GatherGeometry,
     // the engine's default), the build itself still on a worker thread, a few jobs at once. FortNavMesh gathers it on the tile
@@ -854,7 +860,7 @@ static void UseTileGenerationSettings(ANavigationData* NavData)
         const bool bWasAsync = RecastNavMesh->bDoFullyAsyncNavDataGathering;
         const int32_t WasJobs = RecastNavMesh->MaxSimultaneousTileGenerationJobsCount;
         RecastNavMesh->bDoFullyAsyncNavDataGathering = false;
-        RecastNavMesh->MaxSimultaneousTileGenerationJobsCount = FMath::Clamp(WasJobs, 1, MaxTileGenerationJobs);
+        RecastNavMesh->MaxSimultaneousTileGenerationJobsCount = FMath::Clamp(WasJobs, 1, MaxJobs);
         UE_LOG(LogAthenaNavMesh, Log, TEXT("Battle Royale navigation: %s gathers tile geometry on the game thread (was %s), %d tile jobs at once (was %d)"), *NameOf(NavData),
             bWasAsync ? L"on the jobs' threads" : L"on the game thread", static_cast<int32_t>(RecastNavMesh->MaxSimultaneousTileGenerationJobsCount), WasJobs);
     }
@@ -1662,7 +1668,7 @@ bool UAthenaNavSystem::InitializeForBots(UWorld* World, const FBox& BotGoalBound
         UE_LOG(LogAthenaNavMesh, Log, TEXT("Battle Royale navigation: %s runtime generation %d -> dynamic"), *NameOf(NavData), static_cast<int32_t>(NavData->RuntimeGeneration));
         NavData->RuntimeGeneration = RuntimeDynamic;
     }
-    UseTileGenerationSettings(NavData);
+    UseTileGenerationSettings(NavData, MaxTileGenerationJobs);
     NavSys->RequestRegistration(NavData, true);
     NavDataPtr = FWeakObjectPtr(reinterpret_cast<UObject*>(NavData));
     UE_LOG(LogAthenaNavMesh, Log, TEXT("Battle Royale navigation: %s for agent %d over the island, registering (%.0f ms)"), *NameOf(NavData), AgentIndex, NowMs() - Started);
@@ -1921,8 +1927,9 @@ void UAthenaNavSystem::SpawnMissingInvokerNavigationData(UWorld* World)
 // Not Epic's: the tiles are generated around navigation invokers only, where the config has none. Epic's server had the island
 // built; building the bounds (330000 x 320000 uu, about 100,000 tiles of 1024) in the match would stall the server (#16 / #29).
 // So each of Epic's bots (player bots and henchmen) is an invoker from its configure step (RegisterPlayerBotNavigationInvoker)
-// with the radii Core's own bots use, and a move or query further than those finds no navmesh. The tile jobs gather on the game
-// thread as UseTileGenerationSettings explains.
+// (PlayerBotInvokerGenerationRadius), and a move or query further than that finds no navmesh: UFortAthenaBTTask_BotMoveTo is the
+// engine's MoveTo, which fails for a goal off the navmesh. The tile jobs gather on the game thread as UseTileGenerationSettings
+// explains.
 //
 // The client's AAthenaNavMesh has empty bodies where 21.40's PDB has its RebuildAll and UpdateActiveTiles overrides (3 bytes there
 // too: server code), and in the slot UpdateActiveTiles hands removed tiles to (13.00 slots 0xD3, 0xF4, 0xF5, all 0x902840). With
@@ -2017,6 +2024,30 @@ static void RebuildPlayerBotNavigationData(UNavigationSystem* NavSys, const wcha
         bDropped ? TEXT(", the island's tiles it queued dropped") : TEXT(", CancelBuild not found: the island's tiles are queued before the bots'"));
 }
 
+FString UAthenaNavSystem::DescribePlayerBotTiles(UWorld* World)
+{
+    UNavigationSystem* const NavSys = World ? World->GetNavigationSystem() : nullptr;
+    ANavigationData* const NavData = PlayerBotNavData(NavSys);
+    if (!NavData)
+    {
+        return L"no navigation data of Core's making";
+    }
+    if (!Finder::ResolveRecastNavMeshTilesLive())
+    {
+        return L"tiles Core can't count on this build";
+    }
+    const uint8_t* const DetourNavMesh = static_cast<const uint8_t*>(reinterpret_cast<ARecastNavMesh*>(NavData)->GetRecastMesh());
+    FString Text = DetourNavMesh ? FString::Printf(L"%d tiles built", CountBuiltTiles(DetourNavMesh)) : FString(L"no Detour navmesh yet");
+    const uint8_t* const Generator = Natives::ANavigationData_NavDataGenerator >= 0 ? *reinterpret_cast<const uint8_t* const*>(reinterpret_cast<const uint8_t*>(NavData) + Natives::ANavigationData_NavDataGenerator) : nullptr;
+    if (Generator)
+    {
+        // PendingDirtyTiles, RunningDirtyTiles, ActiveTiles: three TArrays in a row; their Num is 8 bytes in.
+        const uint8_t* const ActiveNum = Generator + Natives::FRecastNavMeshGenerator_ActiveTiles + 8;
+        Text += FString::Printf(L", %d pending, %d active", *reinterpret_cast<const int32_t*>(ActiveNum - 0x20), *reinterpret_cast<const int32_t*>(ActiveNum));
+    }
+    return Text;
+}
+
 bool UAthenaNavSystem::SpawnMissingPlayerBotNavigationData(UWorld* World)
 {
 #if WITH_SERVER_CODE
@@ -2030,6 +2061,8 @@ bool UAthenaNavSystem::SpawnMissingPlayerBotNavigationData(UWorld* World)
     PlayerBotNavDataWorld = FWeakObjectPtr(reinterpret_cast<UObject*>(World));
     PlayerBotNavDataPtr = FWeakObjectPtr();
     bPlayerBotNavDataQueued = false;
+    // Its scan runs here, while the match still loads.
+    Finder::ResolveRecastNavMeshTilesLive();
     TArray<ANavigationData*>& NavDataSet = NavSys->NavDataSet;
     // A level's navigation data (the server cook's flood-level variant, or a later build's) stays the bots'.
     if (NavDataSet.Num() > 0 || NavSys->GetDefaultNavDataInstance())
@@ -2080,7 +2113,7 @@ bool UAthenaNavSystem::SpawnMissingPlayerBotNavigationData(UWorld* World)
         {
             Defaults.Add(Default);
             WasSettings.Emplace(static_cast<bool>(Default->bDoFullyAsyncNavDataGathering), static_cast<int32_t>(Default->MaxSimultaneousTileGenerationJobsCount));
-            UseTileGenerationSettings(reinterpret_cast<ANavigationData*>(Default));
+            UseTileGenerationSettings(reinterpret_cast<ANavigationData*>(Default), PlayerBotMaxTileGenerationJobs);
         }
     }
     const double Started = NowMs();
@@ -2141,13 +2174,13 @@ void UAthenaNavSystem::RegisterPlayerBotNavigationInvoker(AActor* Pawn)
     {
         return;
     }
-    NavSys->RegisterNavigationInvoker(Pawn, InvokerGenerationRadius, InvokerRemovalRadius);
+    NavSys->RegisterNavigationInvoker(Pawn, PlayerBotInvokerGenerationRadius, PlayerBotInvokerRemovalRadius);
     static int32_t Logged = 0;
     if (Logged < 3)
     {
         ++Logged;
         UE_LOG(LogAthenaNavMesh, Log, TEXT("Battle Royale navigation: %s generates %s's tiles around it (invoker, %.0f / %.0f)"), *NameOf(reinterpret_cast<UObject*>(Pawn)),
-            bPlayerBotNavDataQueued ? L"the queued navigation data" : *NameOf(reinterpret_cast<UObject*>(PlayerBotNavDataPtr.Get())), InvokerGenerationRadius, InvokerRemovalRadius);
+            bPlayerBotNavDataQueued ? L"the queued navigation data" : *NameOf(reinterpret_cast<UObject*>(PlayerBotNavDataPtr.Get())), PlayerBotInvokerGenerationRadius, PlayerBotInvokerRemovalRadius);
     }
 #endif
 }
@@ -2248,10 +2281,7 @@ void UAthenaNavSystem::RemoveNavigationLocks(UWorld* World, bool bMatchStarted, 
         }
         else if (ANavigationData* const NavData = PlayerBotNavData(NavSys))
         {
-            const bool bDetourRead = Finder::ResolveRecastNavMeshLive();
-            const uint8_t* const DetourNavMesh = bDetourRead ? static_cast<const uint8_t*>(reinterpret_cast<ARecastNavMesh*>(NavData)->GetRecastMesh()) : nullptr;
-            UE_LOG(LogAthenaNavMesh, Log, TEXT("Battle Royale navigation: %s %s has %s"), When, *NameOf(reinterpret_cast<UObject*>(NavData)),
-                !bDetourRead ? L"tiles Core can't count on this build" : DetourNavMesh ? *FString::Printf(L"%d tiles built", CountBuiltTiles(DetourNavMesh)) : L"no Detour navmesh yet");
+            UE_LOG(LogAthenaNavMesh, Log, TEXT("Battle Royale navigation: %s %s has %s"), When, *NameOf(reinterpret_cast<UObject*>(NavData)), *DescribePlayerBotTiles(World));
         }
     }
 #endif

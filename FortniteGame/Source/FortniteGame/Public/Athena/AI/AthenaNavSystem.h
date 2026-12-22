@@ -76,6 +76,8 @@ public:
     // 12.00+: the initial navigation lock UAthenaNavSystem releases at the match's start, released with the build's own
     // RemoveNavigationLocks if it is still on once bMatchStarted; the lock state is logged with When. See the definition.
     static void RemoveNavigationLocks(UWorld* World, bool bMatchStarted, const wchar_t* When);
+    // How many tiles the navigation data Core had spawned for the bots has built, waiting and active, for the logs.
+    static FString DescribePlayerBotTiles(UWorld* World);
 
     // For the log: the world's navigation system, its main navigation data and every registered one with its
     // RuntimeGeneration, and its invoker and auto-spawn settings.

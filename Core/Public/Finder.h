@@ -515,6 +515,9 @@ namespace Finder
     // dtNavMesh::addTile and the native recast members around it (Natives::dtNavMesh_addTile and the offsets after it),
     // from FRecastNavMeshGenerator::AddGeneratedTiles, for Battle Royale's navmesh tile cache.
     bool ResolveRecastNavMeshLive();
+    // Only what counting a navmesh's tiles needs, where the one above fails (13.00): the Detour mesh, the generator and its
+    // ActiveTiles from ARecastNavMesh::UpdateActiveTiles, and dtMeshTile::next.
+    bool ResolveRecastNavMeshTilesLive();
     bool ResolveOutpostOwnerLive();
     bool ResolveBadgeScoresLive();
     bool ResolveEarnScoreLive(ptrdiff_t CriticalMatchBonusOffset, FEarnScoreCallSites& OutSites, int32_t TotalScoreStat = 0x1B);

@@ -294,7 +294,9 @@ void AFortAthenaVehicle::ServerUpdatePhysicsParams_ImplementationHK(AFortAthenaV
 }
 
 // 9.20's name for ServerUpdatePhysicsParams. Its ClientAckGoodMove reply (slot 0xE7) and ServerUpdateStateSync (slot
-// 0xE9, also empty) are left out: nothing in the build shows what the server sent or kept.
+// 0xE9, also empty) are left out: they don't move anything. 13.00's ClientAckGoodMove_Implementation (slot 0xEC
+// 0x1995650) ignores its key and only fills the report ServerUpdateStateSync takes back, at most every 1.5 s; the state's
+// SyncKey isn't a sequence number either (21.40 AFortPhysicsPawn::SendPhysicsUpdateToServer 0x1488EA920).
 void AFortAthenaVehicle::ServerMove_Implementation(const FReplicatedAthenaVehiclePhysicsState& InState)
 {
     ServerUpdatePhysicsParams_Implementation(InState);

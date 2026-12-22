@@ -734,3 +734,68 @@ void FPakPlatformFile::MountServerAssets()
         UE_LOG(LogPakFile, Error, TEXT("Server assets: FPakPlatformFile::Mount refused %s"), ServerAssetsPakName);
     }
 }
+
+// Whether the build installs Save the World as a bundle of its own: [InstallBundleDefinition FortniteCampaign] in the
+// InstallBundle ini, which FConfigCacheIni::InitializeConfigSystem loads beside the game ini (GInstallBundleIni).
+static bool HasCampaignInstallBundle()
+{
+    if (!Finder::ResolvePurchaseFlowConfig() || !*Natives::GConfig)
+    {
+        return false;
+    }
+    const FString GameIni = *Natives::GGameIni;
+    const FString InstallBundleIni = GameIni.Left(GameIni.Find(L"/", ESearchCase::IgnoreCase, ESearchDir::FromEnd) + 1) + TEXT("InstallBundle.ini");
+    FString Tags;
+    return Natives::FConfigCacheIni_GetString(*Natives::GConfig, L"InstallBundleDefinition FortniteCampaign", L"Tags", Tags, *InstallBundleIni);
+}
+
+// FEngineLoop::PreInitPostStartupScreen (13.00 0x90D490) mounts every pak ("MountPaksAfterEarlyStartupScreen") only when
+// no install bundle manager is active, as on a dedicated server. 13.00's client exe has one, so it mounts paks bundle by
+// bundle (Config/DefaultInstallBundle.ini): the start-up patcher (0x1382680) requires just FortniteBR and Lang.all, and
+// Save the World's paks (pakchunk11*, bundle FortniteCampaignTutorial) wait for the client's mode screen
+// (UFortSubgameSelectScreen::TrySetSubgame), which a server never shows, so every zone map failed ("Couldn't find file
+// for package /Game/Maps/Zones/..."). This is the mount PreInit skipped, for what no bundle asked for, before the first
+// LoadMap. IPlatformInstallBundleManager::RequestUpdateContent is no use: it finishes some engine ticks later. 12.61
+// has every pak mounted or waiting for its key by the pak-signing takeover, so nothing is left for this there.
+void FPakPlatformFile::MountUnrequestedPaks()
+{
+    if (!HasCampaignInstallBundle() || !Finder::ResolvePakPlatformFileMount())
+    {
+        return;
+    }
+    FPakPlatformFile* PakPlatformFile = reinterpret_cast<FPakPlatformFile*>(FPlatformFileManager::Get().FindPlatformFile(GetTypeName()));
+    TArray<FString> Mounted;
+    TArray<FString> Pending;
+    if (!PakPlatformFile || !ReadEnginePakRecord(PakPlatformFile, Mounted, Pending))
+    {
+        UE_LOG(LogPakFile, Error, TEXT("Unrequested paks: the engine's mounted paks can't be read, so Save the World's stay unmounted"));
+        return;
+    }
+    // PreInit waits for the start-up bundles. Were they not in, the bundle manager would mount its paks a second time.
+    bool bStartupPaksMounted = false;
+    for (const FString& Name : Mounted)
+    {
+        bStartupPaksMounted |= !Name.StartsWith(L"pakchunkearly-", ESearchCase::CaseSensitive) && !Name.StartsWith(L"pakchunkcore", ESearchCase::CaseSensitive);
+    }
+    if (!bStartupPaksMounted)
+    {
+        UE_LOG(LogPakFile, Error, TEXT("Unrequested paks: the start-up bundles aren't mounted yet, so Save the World's paks stay unmounted"));
+        return;
+    }
+
+    TArray<FString> DiskPaks;
+    FindPaksRecursively(ProjectPaksDir(), DiskPaks);
+    for (const FString& PakPath : DiskPaks)
+    {
+        const FString BaseName = LowerBaseName(*PakPath);
+        // Core-Launcher's own paks have their own mount (TurnOffSigningAndRemount, MountServerAssets).
+        if (ContainsName(Mounted, BaseName) || ContainsName(Pending, BaseName) || BaseName.StartsWith(L"pakchunkcore", ESearchCase::CaseSensitive))
+        {
+            continue;
+        }
+        // Mount refuses a pak whose key isn't registered and keeps it in PendingEncryptedPakFiles.
+        const bool bMounted = PakPlatformFile->Mount(*PakPath, ProjectContentPakOrder);
+        UE_LOG(LogPakFile, Log, TEXT("Unrequested paks: %s %s (%lld bytes), which no start-up bundle asked for"),
+            bMounted ? TEXT("mounted") : TEXT("left out"), *BaseName, PakFileSize(*PakPath));
+    }
+}

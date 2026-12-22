@@ -17,6 +17,10 @@ public:
     // the pak, or when the pak-signing takeover (TakeOverPakSigning) has already mounted it.
     static void MountServerAssets();
 
+    // The paks in Content/Paks no start-up install bundle asked for (13.00: Save the World's pakchunk11). Run on the
+    // engine's thread after PreInit; does nothing on builds that mounted them all by then.
+    static void MountUnrequestedPaks();
+
     // 8.40+ (owner-approved exception, 2026-11-24): take over FPakPlatformFile's OpenRead vtable slot so the engine
     // treats paks as unsigned. CL-6005771 took UE 4.24's pak signing, which rejects every pak whose master signature
     // isn't Epic's and so drops Core's config and server-assets paks at PreInit; the owner OK'd turning signing off for

@@ -516,6 +516,10 @@ static void InstallHooks()
         // 8.40+ reject Core's server assets pak in PreInit (it carries no signature of Epic's), so it goes in here, before
         // UEngine::Init loads anything from it.
         FPakPlatformFile::MountServerAssets();
+        if (!Configuration::Get().IsBattleRoyale())
+        {
+            FPakPlatformFile::MountUnrequestedPaks();
+        }
     }
     else
     {

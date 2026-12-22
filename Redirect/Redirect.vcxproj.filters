@@ -1393,6 +1393,9 @@
     <ClInclude Include="..\FortniteGame\Plugins\Vivox\Source\VivoxVoiceChatToken\Public\VivoxVoiceChatToken.h">
       <Filter>FortniteGame\Plugins\Vivox\Source\VivoxVoiceChatToken\Public</Filter>
     </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortPlaysetPropVariants.inl">
+      <Filter>FortniteGame\Source\FortniteGame\Private\Creative</Filter>
+    </ClInclude>
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Private\Items\FortLootTablesCertData.inl">
       <Filter>FortniteGame\Source\FortniteGame\Private\Items</Filter>
     </ClInclude>

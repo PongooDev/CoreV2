@@ -305,7 +305,7 @@ void AFortGameMode::SetBadgeScores()
 }
 
 // What 13.20's AFortGameMode::GetPlayersAndScores (0x2368930) takes by reference: what each score category is multiplied by
-// (stats 29, 31 and 32) and the most each may be before the player's entry is marked (its byte +0x19, set at 0x2368D54).
+// (stats 30, 31 and 32) and the most each may be before the player's entry is marked (its byte +0x19, set at 0x2368D54).
 // SendEarnScore (0x23733A0) passes these values. The struct isn't reflected, so its name is Core's.
 struct FPlayerScoreSettings
 {

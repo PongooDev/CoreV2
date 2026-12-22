@@ -26,11 +26,36 @@ public:
     uint8_t GetCollisionEnabled() const;
 };
 
+class UPhysicsAsset;
+
+class USkeletalMesh : public UObject
+{
+    DefineUnrealClass(USkeletalMesh, Engine)
+
+public:
+    DefineUProperty(UPhysicsAsset*, PhysicsAsset)
+};
+
 class UStaticMesh;
 
 class UMeshComponent : public UPrimitiveComponent
 {
     DefineUnrealClass(UMeshComponent, Engine)
+};
+
+class USkinnedMeshComponent : public UMeshComponent
+{
+    DefineUnrealClass(USkinnedMeshComponent, Engine)
+
+public:
+    DefineUFunction(GetBoneIndex)
+    DefineUProperty(USkeletalMesh*, SkeletalMesh)
+    DefineUProperty(UPhysicsAsset*, PhysicsAssetOverride)
+
+    // INDEX_NONE when the mesh has no such bone.
+    int32_t GetBoneIndex(FName BoneName) const;
+    // The override, or the mesh's own (USkeletalMeshComponent::GetPhysicsAsset).
+    UPhysicsAsset* GetPhysicsAsset() const;
 };
 
 class UStaticMeshComponent : public UMeshComponent

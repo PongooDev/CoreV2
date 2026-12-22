@@ -352,6 +352,9 @@ namespace Finder
     int32_t VehicleHandleSeatChangeSlot(void** InterfaceVTable, int32_t ExitSlot);
     // AFortAthenaVehicle::ForceSeatSinglePawn(AFortPlayerPawn*, int32)'s slot, two after ForceSeatPawns. -1 when not found.
     int32_t VehicleForceSeatSinglePawnSlot();
+    // 13.00+: the vehicle's damageable parts (Natives::AFortAthenaVehicle_OnRep_DamageableParts, SetupToggleableShapeCollision's
+    // and HandleDamaged's fuel leak check's slots, GetVehicleConfigs), from the reflected offset of DamageableParts.
+    bool ResolveVehicleDamageableParts(ptrdiff_t DamageablePartsOffset);
     // ABuildingActor::GetStructuralGridWorldLocation's slot in the building actor's vtable, from the bRotateInPlaceGame bit
     // (its byte offset and mask) and BaseLocToPivotOffset. -1 when not found.
     int32_t BuildingActorGetStructuralGridWorldLocationSlot(int32_t RotateInPlaceByteOffset, uint8_t RotateInPlaceMask, int32_t BaseLocToPivotOffset);

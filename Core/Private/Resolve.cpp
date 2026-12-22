@@ -21274,6 +21274,53 @@ int32_t Finder::VehicleForceSeatSinglePawnSlot()
     return -1;
 }
 
+bool Finder::ResolveVehicleDamageableParts(ptrdiff_t DamageablePartsOffset)
+{
+    // What the client builds leave of SetupToggleableShapeCollision (21.40 0x148F0E2E0) is the OnRep with the array itself:
+    // lea rdx, [rcx+DamageableParts]; jmp OnRep_DamageableParts (13.00 slot 0x17C 0x1D138E0; 13.20 0x1D8E3B0).
+    void** const VTable = CdoVTable(L"/Script/FortniteGame.FortAthenaVehicle");
+    const int32_t SetupIndex = FirstVTableIndexWhere(VTable, [DamageablePartsOffset](uintptr_t Entry)
+    {
+        return Byte(Entry) == 0x48 && Byte(Entry + 1) == 0x8D && Byte(Entry + 2) == 0x91 && *reinterpret_cast<const int32_t*>(Entry + 3) == DamageablePartsOffset
+            && Byte(Entry + 7) == 0xE9;
+    });
+    const uintptr_t OnRep = SetupIndex >= 0 ? RelativeTarget(VTableEntry(VTable, SetupIndex) + 7, 1, 5) : 0;
+    // The OnRep starts with GetVehicleConfigs: add rcx, interface; mov rax, [rcx]; call [rax+18h].
+    const uintptr_t Configs = IsInText(OnRep) ? FindInstruction(OnRep, OnRep + 0x40, { 0x48, 0x81, 0xC1, -1, -1, -1, -1, 0x48, 0x8B, 0x01, 0xFF, 0x50, -1 }) : 0;
+
+    // HandleDamaged (13.00 slot 0x198 0x1D0B760; 13.20 0x1D85850), with the hit it read from the effect context, unless
+    // bLeakingFuel is set: lea rdx, [rsp+Hit]; mov rcx, this; call [rax+E48h]; test al, al; je; mov rax, [this];
+    // mov rcx, this; call [rax+E50h].
+    int32_t LeakIndex = -1;
+    const int32_t DamagedIndex = Configs ? FirstVTableIndexWhere(VTable, [&LeakIndex](uintptr_t Entry)
+    {
+        const uintptr_t End = (std::min)(Finder::FunctionEnd(Entry), Entry + 0x400);
+        const uintptr_t Site = FindInstruction(Entry, End, { 0x48, 0x8D, 0x54, 0x24, -1, 0x48, 0x8B, -1, 0xFF, 0x90, -1, -1, -1, -1, 0x84, 0xC0, 0x74, -1,
+            0x48, 0x8B, -1, 0x48, 0x8B, -1, 0xFF, 0x90 });
+        const int32_t Check = Site ? VirtualSlot(Site + 8) : -1;
+        if (Check < 0 || VirtualSlot(Site + 24) != Check + 1)
+        {
+            return false;
+        }
+        LeakIndex = Check;
+        return true;
+    }) : -1;
+    const uintptr_t LeakCheck = VTableEntry(VTable, LeakIndex);
+    if (DamagedIndex < 0 || !LeakCheck || !BodyIs(LeakCheck, { 0x32, 0xC0, 0xC3 }))
+    {
+        Log::Error(L"Finder: AFortAthenaVehicle's damageable parts not found (setup slot {}, configs {}, damage slot {}, leak check slot {})", SetupIndex, Configs != 0, DamagedIndex, LeakIndex);
+        return false;
+    }
+    Natives::AFortAthenaVehicle_OnRep_DamageableParts = reinterpret_cast<decltype(Natives::AFortAthenaVehicle_OnRep_DamageableParts)>(OnRep);
+    Natives::AFortAthenaVehicle_SetupToggleableShapeCollisionIndex = SetupIndex;
+    Natives::AFortAthenaVehicle_FuelLeakCheckIndex = LeakIndex;
+    Natives::AFortAthenaVehicle_VehicleInterfaceOffset = *reinterpret_cast<const int32_t*>(Configs + 3);
+    Natives::IFortVehicleInterface_GetVehicleConfigsIndex = Byte(Configs + 12) / 8;
+    Log::Info(L"Finder: AFortAthenaVehicle::SetupToggleableShapeCollision is slot 0x{:X}, OnRep_DamageableParts 0x{:X}, HandleDamaged slot 0x{:X} with its leak check 0x{:X}, GetVehicleConfigs slot {} at +0x{:X}",
+        SetupIndex, OnRep - Finder::ImageBase(), DamagedIndex, LeakIndex, Natives::IFortVehicleInterface_GetVehicleConfigsIndex, Natives::AFortAthenaVehicle_VehicleInterfaceOffset);
+    return true;
+}
+
 int32_t Finder::BuildingActorGetStructuralGridWorldLocationSlot(int32_t RotateInPlaceByteOffset, uint8_t RotateInPlaceMask, int32_t BaseLocToPivotOffset)
 {
     // ABuildingActor::GetStructuralGridWorldLocation(FVector* Result, const FVector* Location, const FRotator* Rotation)

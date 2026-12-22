@@ -12,6 +12,7 @@
 #include "Math/Transform.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
+#include "PhysicsEngine/BodySetup.h"
 #include "Pawns/FortPawn.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
@@ -270,8 +271,171 @@ static void RestoreStrippedImplementation(const wchar_t* Name, UFunction* Functi
     UE_LOG(LogFortVehicle, Log, TEXT("Finder: %s slot 0x%X, restored in %d vehicle classes"), Name, Index, Swapped);
 }
 
+UFortVehicleConfigs* AFortAthenaVehicle::GetVehicleConfigs() const
+{
+    uint8_t* const Interface = reinterpret_cast<uint8_t*>(const_cast<AFortAthenaVehicle*>(this)) + Natives::AFortAthenaVehicle_VehicleInterfaceOffset;
+    return CallVirtual<UFortVehicleConfigs*>(Interface, Natives::IFortVehicleInterface_GetVehicleConfigsIndex);
+}
+
+USkinnedMeshComponent* AFortAthenaVehicle::GetBulletCollisionComponent() const
+{
+    const FName Tag = BulletCollisionComponentTag;
+    for (UActorComponent* const Component : GetComponentsByClass(UPrimitiveComponent::StaticClass()))
+    {
+        if (Component && Component->ComponentHasTag(Tag))
+        {
+            // The build takes the first one, whatever it is.
+            return Cast<USkinnedMeshComponent>(Component);
+        }
+    }
+    return nullptr;
+}
+
+// The body the parts are in: OnRep_DamageableParts only asks the component for its root body, so its shapes are numbered in
+// that body's setup. The Choppa's mesh has the one body.
+static UBodySetup* GetDamageablePartsBodySetup(const USkinnedMeshComponent* Component)
+{
+    UPhysicsAsset* const PhysicsAsset = Component ? Component->GetPhysicsAsset() : nullptr;
+    return PhysicsAsset && PhysicsAsset->SkeletalBodySetups.Num() == 1 ? PhysicsAsset->SkeletalBodySetups[0] : nullptr;
+}
+
+// From BeginPlay. All 13.00 (CL-13649278) keeps is OnRep_DamageableParts(DamageableParts) on an array nothing fills: only the
+// constructors and the OnRep touch it. So no vehicle had a part to break, and the Choppa's windows (window_l, window_r and
+// window_c in VehicleConfigsHoagie's DamageableParts) stayed whole. The array is sized here, before the vehicle first
+// replicates; a client's PrepReceivedArray (0x4A99BA0) sizes the OnRep's Prev as the array, so its first OnRep is in bounds.
+void AFortAthenaVehicle::SetupToggleableShapeCollision()
+{
+#if WITH_SERVER_CODE
+    UFortVehicleConfigs* const Configs = Role == ROLE_Authority && DamageableParts.Num() == 0 ? GetVehicleConfigs() : nullptr;
+    if (Configs && Configs->DamageableParts.Num() > 0)
+    {
+        USkinnedMeshComponent* const Component = GetBulletCollisionComponent();
+        UBodySetup* const BodySetup = GetDamageablePartsBodySetup(Component);
+        for (int32_t ConfigIndex = 0; BodySetup && ConfigIndex < Configs->DamageableParts.Num(); ++ConfigIndex)
+        {
+            const FVehicleDamageablePartConfig& Config = Configs->DamageableParts[ConfigIndex];
+            const int32_t ShapeIndex = BodySetup->AggGeom.FindElementByName(Config.ShapeName);
+            if (ShapeIndex == INDEX_NONE)
+            {
+                UE_LOG(LogFortVehicle, Warning, TEXT("Vehicle parts: %s has no shape %s"), *GetName(), *Config.ShapeName.ToString());
+                continue;
+            }
+            FVehicleDamageablePart& Part = DamageableParts.AddDefaulted();
+            Part.ConfigIndex = ConfigIndex;
+            Part.BoneIndex = Component->GetBoneIndex(Config.BoneName);
+            Part.ShapeIndex = ShapeIndex;
+            Part.Health = Config.MaxHealth;
+        }
+        UE_LOG(LogFortVehicle, Log, TEXT("Vehicle parts: %s has %d of its %d breakable parts"), *GetName(), DamageableParts.Num(), Configs->DamageableParts.Num());
+    }
+#endif
+    SetupToggleableShapeCollisionOG(this);
+}
+
+// 12.61 (CL-13498980) keeps its whole form: HandleDamaged (0x1909200) hands the ElementIndex of the effect context's hit, the
+// number of the shape a trace struck, to 0x1911C60, which switches that shape off if it is one of the vehicle's
+// ToggleableCollisionShapes. Any damage with a hit breaks a window; there is no health. 13.00's HandleDamaged (0x1D0B760)
+// lost that call (21.40 has ShouldProcessDamageableParts and AbsorbDamageIntoDamagablePart(float& Damage, Tags, Context,
+// ...) for it), so this runs from the one step it still takes with the hit, the fuel leak check. The damage isn't known
+// there: a part whose MaxHealth isn't set, which is every one 13.00 has, breaks at a hit as in 12.61; one with a
+// health of its own is left alone.
+void AFortAthenaVehicle::AbsorbDamageIntoDamagablePart(const FHitResult& Hit)
+{
+#if WITH_SERVER_CODE
+    if (Role != ROLE_Authority || DamageableParts.Num() == 0)
+    {
+        return;
+    }
+    // Replicated with the shooter's hit (FHitResult::NetSerialize, 13.00 0x464A630); 0xFF when the hit has none.
+    static UScriptStruct* const HitStruct = FindObject<UScriptStruct>(nullptr, L"/Script/Engine.HitResult");
+    static const UProperty* const ElementIndexProperty = HitStruct ? HitStruct->FindPropertyByName(FName(L"ElementIndex", FNAME_Find)) : nullptr;
+    if (!ElementIndexProperty || ElementIndexProperty->ElementSize != sizeof(uint8_t))
+    {
+        return;
+    }
+    const int32_t ElementIndex = *(reinterpret_cast<const uint8_t*>(&Hit) + ElementIndexProperty->GetOffset_ForInternal());
+
+    int32_t HitPart = INDEX_NONE;
+    for (int32_t Index = 0; Index < DamageableParts.Num() && HitPart == INDEX_NONE; ++Index)
+    {
+        HitPart = DamageableParts[Index].ShapeIndex == ElementIndex ? Index : HitPart;
+    }
+    if (HitPart == INDEX_NONE)
+    {
+        static int32_t Logged = 0;
+        if (Logged < 20)
+        {
+            ++Logged;
+            UE_LOG(LogFortVehicle, Log, TEXT("Vehicle parts: %s was hit on shape %d, not a part (parts are shapes %d to %d)"), *GetName(), ElementIndex,
+                DamageableParts[0].ShapeIndex, DamageableParts[DamageableParts.Num() - 1].ShapeIndex);
+        }
+        return;
+    }
+    // Broken already (0), or with a health.
+    if (DamageableParts[HitPart].Health > -1.0f)
+    {
+        return;
+    }
+
+    TStructArray<FVehicleDamageablePart> Prev;
+    const int32_t PartSize = DamageableParts.ElementSize();
+    Prev.AddZeroed(DamageableParts.Num(), PartSize);
+    FMemory::Memcpy(Prev.GetData(), DamageableParts.GetData(), static_cast<size_t>(DamageableParts.Num()) * PartSize);
+    DamageableParts[HitPart].Health = 0.0f;
+    // The server's own: the shape stops blocking shots, and the vehicle's OnDamageablePartHealthChanged runs.
+    Natives::AFortAthenaVehicle_OnRep_DamageableParts(this, Prev);
+    Prev.Empty();
+    ForceNetUpdate();
+    UE_LOG(LogFortVehicle, Log, TEXT("Vehicle parts: part %d of %s broke (shape %d)"), HitPart, *GetName(), ElementIndex);
+#endif
+}
+
+void AFortAthenaVehicle::SetupToggleableShapeCollisionHK(AFortAthenaVehicle* This)
+{
+    This->SetupToggleableShapeCollision();
+}
+
+bool AFortAthenaVehicle::FuelLeakCheckHK(AFortAthenaVehicle* This, const FHitResult& Hit)
+{
+    This->AbsorbDamageIntoDamagablePart(Hit);
+    return false;
+}
+
+void AFortAthenaVehicle::HookDamageableParts()
+{
+#if WITH_SERVER_CODE
+    if (!StaticClass() || !Member_DamageableParts.IsAvailable() || !Member_BulletCollisionComponentTag.IsAvailable() || !UFortVehicleConfigs::HasDamageableParts()
+        || !USkinnedMeshComponent::FindStaticFunction_GetBoneIndex()
+        || !Finder::ResolveVehicleDamageableParts(Member_DamageableParts.GetOffsetChecked()))
+    {
+        return;
+    }
+    void** const VehicleVTable = *reinterpret_cast<void***>(StaticClass()->GetDefaultObject(false));
+    const int32_t SetupIndex = Natives::AFortAthenaVehicle_SetupToggleableShapeCollisionIndex;
+    const int32_t LeakIndex = Natives::AFortAthenaVehicle_FuelLeakCheckIndex;
+    void* const Setup = VehicleVTable[SetupIndex];
+    void* const LeakCheck = VehicleVTable[LeakIndex];
+    SetupToggleableShapeCollisionOG = reinterpret_cast<decltype(SetupToggleableShapeCollisionOG)>(Setup);
+    int32_t Swapped = 0;
+    for (TObjectIterator<UClass> It; It; ++It)
+    {
+        UObject* const ClassDefault = It->IsChildOf(StaticClass()) ? It->GetDefaultObject(false) : nullptr;
+        void** const VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+        // A class with its own of either keeps both.
+        if (VTable && VTable[SetupIndex] == Setup && VTable[LeakIndex] == LeakCheck)
+        {
+            Hooks::SwapVTable(L"AFortAthenaVehicle::SetupToggleableShapeCollision", VTable, SetupIndex, reinterpret_cast<void*>(&SetupToggleableShapeCollisionHK));
+            Hooks::SwapVTable(L"AFortAthenaVehicle::HandleDamaged's hit", VTable, LeakIndex, reinterpret_cast<void*>(&FuelLeakCheckHK));
+            ++Swapped;
+        }
+    }
+    UE_LOG(LogFortVehicle, Log, TEXT("Finder: the vehicles' damageable parts are restored in %d vehicle classes"), Swapped);
+#endif
+}
+
 void AFortAthenaVehicle::HookVTables()
 {
+    HookDamageableParts();
     RestoreStrippedImplementation(L"AFortAthenaVehicle::ServerUpdatePhysicsParams_Implementation", FindStaticFunction_ServerUpdatePhysicsParams(), reinterpret_cast<void*>(&ServerUpdatePhysicsParams_ImplementationHK));
     RestoreStrippedImplementation(L"AFortPhysicsPawn::ServerMove_Implementation", FindStaticFunction_ServerMove(), reinterpret_cast<void*>(&ServerMove_ImplementationHK));
     RestoreStrippedImplementation(L"AFortAthenaVehicle::ServerUsingRiftPortal_Implementation", FindStaticFunction_ServerUsingRiftPortal(), reinterpret_cast<void*>(&ServerUsingRiftPortal_ImplementationHK));

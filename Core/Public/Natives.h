@@ -108,6 +108,7 @@ class FTextLocalizationManager;
 class IConsoleManager;
 template <typename T>
 class TArray;
+class AFortAthenaVehicle;
 class FScriptArray;
 class UGameViewportClient;
 class UFortUITeamInfo;
@@ -1617,6 +1618,17 @@ namespace Natives
     inline int32_t AFortAthenaMutator_Wax_OnClientPawnLoadedIndex = -1;
     // AFortAthenaVehicle::ForceSeatSinglePawn (9.30 CL-7095426 slot 0x10B, 0x10CF850). Finder::VehicleForceSeatSinglePawnSlot.
     inline int32_t AFortAthenaVehicle_ForceSeatSinglePawnIndex = -1;
+    // 13.00+ (CL-13649278, 13.20), found by Finder::ResolveVehicleDamageableParts:
+    // AFortAthenaVehicle::OnRep_DamageableParts(const TArray<FVehicleDamageablePart>& Prev) (0x1D0F1A0, 0x1D895A0). It reads
+    // Prev at every index of DamageableParts.
+    inline void (*AFortAthenaVehicle_OnRep_DamageableParts)(AFortAthenaVehicle* This, const FScriptArray& Prev) = nullptr;
+    // AFortAthenaVehicle::SetupToggleableShapeCollision (slot 0x17C, 0x1D138E0), from BeginPlay.
+    inline int32_t AFortAthenaVehicle_SetupToggleableShapeCollisionIndex = -1;
+    // The bool(const FHitResult&) HandleDamaged asks before it starts a fuel leak (slot 0x1C9, returns false).
+    inline int32_t AFortAthenaVehicle_FuelLeakCheckIndex = -1;
+    // IFortVehicleInterface::GetVehicleConfigs's slot (3), and the interface's offset in the vehicle (+0x3B0).
+    inline int32_t IFortVehicleInterface_GetVehicleConfigsIndex = -1;
+    inline int32_t AFortAthenaVehicle_VehicleInterfaceOffset = 0;
     inline int32_t UObject_NeedsLoadForServerIndex = -1;
     inline int32_t UNetDriver_IsLevelInitializedForActorIndex = -1;
     inline int32_t UNetConnection_TickIndex = -1;

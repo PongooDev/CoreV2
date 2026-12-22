@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Containers/Array.h"
 #include "Math/Rotator.h"
 #include "Math/Vector.h"
 #include "Reflection.h"
@@ -9,8 +10,26 @@
 class UPrimitiveComponent;
 struct FTransform;
 
-// A box collision shape of a body setup (FKShapeElem: it has a vtable, so it is only made through its script struct).
-struct FKBoxElem
+// One collision shape of a body setup. It has a vtable, so it is only made through its script struct.
+struct FKShapeElem
+{
+    DefineUnrealStruct(FKShapeElem, Engine)
+
+public:
+    DefineUProperty(FName, Name)
+};
+
+struct FKSphereElem : FKShapeElem
+{
+    DefineUnrealStruct(FKSphereElem, Engine)
+};
+
+struct FKSphylElem : FKShapeElem
+{
+    DefineUnrealStruct(FKSphylElem, Engine)
+};
+
+struct FKBoxElem : FKShapeElem
 {
     DefineUnrealStruct(FKBoxElem, Engine)
 
@@ -22,13 +41,25 @@ public:
     DefineUProperty(float, Z)
 };
 
+struct FKConvexElem : FKShapeElem
+{
+    DefineUnrealStruct(FKConvexElem, Engine)
+};
+
 // A body setup's simple collision shapes.
 struct FKAggregateGeom
 {
     DefineUnrealStruct(FKAggregateGeom, Engine)
 
 public:
+    DefineUStructArrayProperty(FKSphereElem, SphereElems)
     DefineUStructArrayProperty(FKBoxElem, BoxElems)
+    DefineUStructArrayProperty(FKSphylElem, SphylElems)
+    DefineUStructArrayProperty(FKConvexElem, ConvexElems)
+
+    // The number of a shape by its name, counted as FKAggregateGeom::GetElement does (13.00 0x49EA6A0: spheres, boxes,
+    // sphyls, convexes): what FBodyInstance::SetShapeCollisionEnabled takes. INDEX_NONE when there is none.
+    int32_t FindElementByName(const FName& ShapeName) const;
 };
 
 // The physics state of one rigid body (UPrimitiveComponent::BodyInstance and the like).
@@ -50,4 +81,13 @@ class UBodySetup : public UObject
 
 public:
     DefineUStructProperty(FKAggregateGeom, AggGeom)
+};
+
+// A skeletal mesh's bodies, one USkeletalBodySetup each.
+class UPhysicsAsset : public UObject
+{
+    DefineUnrealClass(UPhysicsAsset, Engine)
+
+public:
+    DefineUProperty(TArray<UBodySetup*>, SkeletalBodySetups)
 };

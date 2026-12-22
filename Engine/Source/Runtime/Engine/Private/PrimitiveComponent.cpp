@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Components/PrimitiveComponent.h"
+#include "Misc/CoreMiscDefines.h"
 #include "ReflectionParams.h"
 
 int32_t UPrimitiveComponent::GetNumMaterials() const
@@ -58,4 +59,16 @@ bool UStaticMeshComponent::GetLocalBounds(FVector& Min, FVector& Max) const
     Min = Params.Take<FVector>(L"Min");
     Max = Params.Take<FVector>(L"Max");
     return Max.X > Min.X || Max.Y > Min.Y || Max.Z > Min.Z;
+}
+
+int32_t USkinnedMeshComponent::GetBoneIndex(FName BoneName) const
+{
+    Reflection::FParams Params(StaticFunction_GetBoneIndex());
+    Params.Set(L"BoneName", BoneName);
+    return Params.Call(const_cast<USkinnedMeshComponent*>(this)) ? Params.Take<int32_t>(L"ReturnValue") : INDEX_NONE;
+}
+
+UPhysicsAsset* USkinnedMeshComponent::GetPhysicsAsset() const
+{
+    return PhysicsAssetOverride ? PhysicsAssetOverride : SkeletalMesh ? SkeletalMesh->PhysicsAsset : nullptr;
 }

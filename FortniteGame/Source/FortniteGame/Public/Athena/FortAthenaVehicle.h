@@ -4,6 +4,7 @@
 #include "Math/Quat.h"
 #include "Math/Vector.h"
 #include "Containers/Map.h"
+#include "StructArray.h"
 #include "UObject/ScriptDelegates.h"
 
 class AFortPawn;
@@ -11,6 +12,8 @@ class AFortPlayerPawn;
 class IFortVehicleInterface;
 class UFortVehicleSeatWeaponComponent;
 class UFortWeaponItemDefinition;
+class USkinnedMeshComponent;
+struct FHitResult;
 
 // The physics state a vehicle's driver sends the server: FReplicatedAthenaVehiclePhysicsState to 8.40,
 // FReplicatedPhysicsPawnState from 8.50, the same 0x40 bytes and offsets in every SDK from 4.2 to 11.21. The driver's
@@ -34,6 +37,39 @@ struct FReplicatedAthenaVehicleInputState
     DefineUnrealStruct(FReplicatedAthenaVehicleInputState, FortniteGame)
 };
 
+// 13.00+: a part of a vehicle that can break: the collision shape that goes and the bone that hides with it. MaxHealth is
+// -1 unless it is set (the struct's constructor, 13.00 0x2F8D4C0).
+struct FVehicleDamageablePartConfig
+{
+    DefineUnrealStruct(FVehicleDamageablePartConfig, FortniteGame)
+
+public:
+    DefineUProperty(FName, ShapeName)
+    DefineUProperty(FName, BoneName)
+    DefineUProperty(float, MaxHealth)
+};
+
+// Its replicated state. OnRep_DamageableParts takes a part as broken when its Health is above -1 and not above 0.
+struct FVehicleDamageablePart
+{
+    DefineUnrealStruct(FVehicleDamageablePart, FortniteGame)
+
+public:
+    DefineUProperty(int32_t, ConfigIndex)
+    DefineUProperty(int32_t, BoneIndex)
+    DefineUProperty(int32_t, ShapeIndex)
+    DefineUProperty(float, Health)
+};
+
+class UFortVehicleConfigs : public UObject
+{
+    DefineUnrealClass(UFortVehicleConfigs, FortniteGame)
+
+public:
+    DefineUStructArrayProperty(FVehicleDamageablePartConfig, DamageableParts)
+    static bool HasDamageableParts() { return StaticClass() && Member_DamageableParts.IsAvailable(); }
+};
+
 // Battle Royale's vehicles (the shopping cart, ShoppingCartVehicleSK_C : AFortAthenaSKPushVehicle, and its kin, 4.x+).
 // The driver's client simulates the vehicle and sends its input and its body's state through ServerUpdateInputParams
 // and ServerUpdatePhysicsParams.
@@ -50,6 +86,8 @@ class AFortAthenaVehicle : public APawn
     DefineUFunction(IsAsleep)
     DefineUFunction(GetSeatWeaponComponent)
     DefineUFunction(GetPawnAtSeat)
+    DefineUStructArrayProperty(FVehicleDamageablePart, DamageableParts)
+    DefineUProperty(FName, BulletCollisionComponentTag)
 
 public:
     // Broadcast when the vehicle runs out of health (DeadVehicle, InTags, EventInstigator, DamageCauser), and when its
@@ -81,6 +119,11 @@ public:
     bool ForceSeatSinglePawn(AFortPlayerPawn* Pawn, int32_t SeatIdx);
     static bool HasForceSeatSinglePawn();
 
+    // 13.00+: the replicated DamageableParts (the Choppa's windows), whose server side the client builds strip.
+    void SetupToggleableShapeCollision();
+    // 21.40's name; Epic's takes the damage, its tags and its effect context (see the .cpp).
+    void AbsorbDamageIntoDamagablePart(const FHitResult& Hit);
+
     static void HookVTables();
     // After UFortVehicleSeatWeaponComponent::HookVTables, which finds the seat weapon's slots.
     static void HookVehicleInterfaceVTables();
@@ -97,6 +140,13 @@ private:
     static inline int32_t OnExitVehicleIndex = -1;
     static void OnExitVehicleHK(IFortVehicleInterface* This, AFortPawn* Pawn, int32_t SeatIdx);
     static void PostPawnExitSeatHK(IFortVehicleInterface* This, AFortPawn* Pawn, int32_t SeatIdx);
+    UFortVehicleConfigs* GetVehicleConfigs() const;
+    // The component tagged BulletCollisionComponentTag, whose body the parts' shapes are in.
+    USkinnedMeshComponent* GetBulletCollisionComponent() const;
+    static void HookDamageableParts();
+    static inline void (*SetupToggleableShapeCollisionOG)(AFortAthenaVehicle* This) = nullptr;
+    static void SetupToggleableShapeCollisionHK(AFortAthenaVehicle* This);
+    static bool FuelLeakCheckHK(AFortAthenaVehicle* This, const FHitResult& Hit);
     static void ServerUpdatePhysicsParams_ImplementationHK(AFortAthenaVehicle* This, const FReplicatedAthenaVehiclePhysicsState& InState);
     static void ServerMove_ImplementationHK(AFortAthenaVehicle* This, const FReplicatedAthenaVehiclePhysicsState& InState);
     static void ServerUpdateInputParams_ImplementationHK(AFortAthenaVehicle* This, const FReplicatedAthenaVehicleInputState& InState);

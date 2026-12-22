@@ -21,6 +21,9 @@ class UActorComponent : public UObject
     DefineUFunction(SetComponentTickEnabled)
 
 public:
+    DefineUProperty(TArray<FName>, ComponentTags)
+    bool ComponentHasTag(const FName& Tag) const { return ComponentTags.Contains(Tag); }
+
     void SetComponentTickEnabled(bool bEnabled);
     AActor* GetOwner() const
     {

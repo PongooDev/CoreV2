@@ -29,6 +29,7 @@
 #include "UObject/CoreOnline.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
+#include "UObject/WeakObjectPtr.h"
 #include "Logging/LogMacros.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortMission, Log, All);
@@ -89,13 +90,34 @@ void AFortMissionManager::OnZoneEnd(bool bZoneCompleted)
 {
 #if WITH_SERVER_CODE
     const bool bEndMatch = UFortMcpProfileCampaign::HasEndMatch();
+    UWorld* World = GetWorld();
+    AFortGameState* FortGameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    // From EndMatch on, the world save's SavingPlayerProfiles step doesn't write the profiles once bZoneFinished is set
+    // (DelayedZoneEnd's SetZoneFinished, just before this): AFortWorldManager::ProcessActionQueue (13.20 0x2483370, the
+    // test at 0x24837F2; also in 5.41, not in 4.1) calls UFortMcpProfileHelper::SendEndMatchToMCPForAllPlayersInMission
+    // (13.20 0x26EB960) instead, whose EndMatch carried the save. Its send is stripped, so the save each player gets as
+    // they're unregistered, after this, counted as done with nothing sent. Core's EndMatch has no world save in it, so the
+    // profiles stay with BatchUpdatePlayers. The flag's only other reader is DoLogoutAnalytics.
+    if (AFortWorldManager* const FinishedWorldManager = Role == ROLE_Authority && bEndMatch && FortGameState ? static_cast<AFortWorldManager*>(FortGameState->WorldManager) : nullptr)
+    {
+        FinishedWorldManager->bZoneFinished = false;
+        UE_LOG(LogFortMission, Log, TEXT("OnZoneEnd: the players' last world saves go out by BatchUpdatePlayers"));
+    }
     if (Role != ROLE_Authority || !Natives::UGameInstance_GetGameSessionId || (!Natives::UEnum_GetEnumName && !bEndMatch))
     {
         return;
     }
 
     UE_LOG(LogFortMission, Log, TEXT("AFortMissionManager::OnZoneEnd: zone completed %s"), bZoneCompleted ? TEXT("true") : TEXT("false"));
-    UWorld* World = GetWorld();
+    // Core's: a Storm Shield owner can leave in the seconds between a won defense and its DelayedZoneEnd, which would then
+    // send the players' results, and give their rewards, a second time.
+    static TWeakObjectPtr<AFortMissionManager> EndedFor;
+    if (EndedFor.Get() == this)
+    {
+        UE_LOG(LogFortMission, Log, TEXT("OnZoneEnd: this zone has ended already"));
+        return;
+    }
+    EndedFor = this;
     const FString SessionId = GetGameSessionId(World);
     // The BluGlo Difficulty Pylon's tier (AFortGameStateZone::DifficultyIncreaseRewardTier), the zone's and so every
     // player's: EndPrimaryMission's DifficultyIncreaseTier, which the backend rewards when the mission succeeded.
@@ -117,7 +139,6 @@ void AFortMissionManager::OnZoneEnd(bool bZoneCompleted)
     };
     TArray<FPendingEndPrimaryMission> PendingEndPrimaryMissions;
     // The item caches each player picked up (4.0), which the world manager kept until now.
-    AFortGameState* FortGameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     AFortWorldManager* WorldManager = FortGameState && AFortWorldManager::HasEarnedItemCaches() ? static_cast<AFortWorldManager*>(FortGameState->WorldManager) : nullptr;
     TArray<AFortMission*>& MissionList = Missions;
     for (AFortMission* Mission : MissionList)

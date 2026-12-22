@@ -186,8 +186,9 @@ void AFortGameModeOutpost::OnLeaveOutpostAsParty()
         AFortGameState* const GameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
         AFortWorldManager* const WorldManager = GameState ? static_cast<AFortWorldManager*>(GameState->WorldManager) : nullptr;
         AFortMissionManager* const MissionManager = GameState ? static_cast<AFortMissionManager*>(GameState->MissionManager) : nullptr;
-        // Core's: a second request while the first one's return is under way would score the players again.
-        if (!WorldManager || !MissionManager || Natives::AFortMissionManager_OnZoneEndIndex < 0 || WorldManager->bZoneFinished)
+        // Core's: a second request while the first one's return is under way would score the players again. OnZoneEnd sets
+        // EndOfZone; it clears bZoneFinished, for the saves the players get as they leave.
+        if (!WorldManager || !MissionManager || Natives::AFortMissionManager_OnZoneEndIndex < 0 || WorldManager->bZoneFinished || GameState->GameplayState == EFortGameplayState::GetEndOfZone())
         {
             UE_LOG(LogFortOutpost, Warning, TEXT("OnLeaveOutpostAsParty: %s can't end the zone (world manager %d, mission manager %d, OnZoneEnd slot %d) or has ended it"), *GetName(), WorldManager != nullptr, MissionManager != nullptr,
                 Natives::AFortMissionManager_OnZoneEndIndex);

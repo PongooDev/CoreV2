@@ -20,7 +20,7 @@ struct FAccountIdAndScore
 // One player's part of EndMatch (5.21, 0x170 bytes): what EndPrimaryMission sent for them, plus the score EarnScore
 // sent. The world save's fields after NumMissionPoints (TheaterNum, TheaterItemUpdate, OutpostNum, OutpostItemUpdate,
 // OutpostId, OutpostInfo, DeployableBaseItemId, CloudSaveInfo, LockCode) are left as InitializeStruct makes them: the
-// server's world saves still go out on their own (BatchUpdatePlayers).
+// server's world saves still go out on their own (BatchUpdatePlayers; AFortMissionManager::OnZoneEnd sees to it).
 struct FAccountIdAndMatchEndData
 {
     DefineUnrealStruct(FAccountIdAndMatchEndData, FortniteGame)

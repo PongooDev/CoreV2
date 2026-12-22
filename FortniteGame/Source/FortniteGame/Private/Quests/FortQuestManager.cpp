@@ -4037,6 +4037,37 @@ static void AppendLocationTags(const UFortQuestManager* QuestManager, FGameplayT
 #endif
 }
 
+// The events whose senders give no places although objectives ask for one among the source tags. The Interact, Land, Visit
+// and Kill senders call GetPoiTagsFor themselves; Destroy's (ScoreBuildingEvent, 13.00 0x22F940F, 13.20 0x1DD55A0) and Heal's
+// (13.00 0x1E192DC) don't, nor do Core's Collect, Emote and Spray. 13.20: quest_s13_w4_q06 (Collect metal,
+// Athena.Location.POI.OilrigIslands), quest_s13_w3_q04 (Emote, Athena.Quests.DanceLocation.Crane), quest_s13_w3_q06 (Destroy
+// cars, Athena.Location.POI.RetailRow). Best guess: Epic's stripped SendStatEventWithTags added them for every event.
+// Chapter 2 on, as SendComplexCustomStatEvent's: older chapters' events are left as they were.
+static bool NeedsLocationTags(uint8_t Type)
+{
+#if WITH_SERVER_CODE
+    static const TArray<uint8_t> Types = []
+    {
+        TArray<uint8_t> Found;
+        if (Packed::Changelist() >= 9562734)
+        {
+            for (const wchar_t* Name : { L"Collect", L"Destroy", L"Emote", L"Spray", L"Heal" })
+            {
+                const uint8_t Value = EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(Name);
+                if (Value != Reflection::InvalidEnumValue)
+                {
+                    Found.Add(Value);
+                }
+            }
+        }
+        return Found;
+    }();
+    return Types.Contains(Type);
+#else
+    return false;
+#endif
+}
+
 void UFortQuestManager::SendComplexCustomStatEvent(UObject* TargetObject, const FGameplayTagContainer& AdditionalSourceTags, const FGameplayTagContainer& TargetTags, bool& QuestActive, bool& QuestCompleted,
     int32_t Count)
 {
@@ -4508,6 +4539,10 @@ static void SendStatEventWithTagsHK(UFortQuestManager* This, const void* CustomS
     {
         FCoreAthenaBotManager::NoteNativeKillEvent(TargetObject, Type);
         FCoreAthenaBotManager::AddKillEventTags(TargetObject, reinterpret_cast<AController*>(PlayerControllerOf(PlayerInfo)), EventTargetTags, EventSourceTags);
+    }
+    if (NeedsLocationTags(Type))
+    {
+        AppendLocationTags(This, EventSourceTags);
     }
     // Core's choice: before the checks below, which are about quest progress. A pet's response moves none.
     if (Type != EFortQuestObjectiveStatEvent::GetCustom())

@@ -507,11 +507,60 @@ void AFortAIPawn::HandleDeathHK(AFortAIPawn* This, float Damage, const FGameplay
             LootDropData.WorldItemTierGroup = TierGroup;
         }
     }
+    // 13.00: bShouldTossInventoryOnDeath has no reader left in the client exe (AFortAIPawn +0x13E4, 0x80), so the
+    // toss is a best guess at the end of the handler that drops the pawn's other loot.
+    const bool bTossInventory = HasShouldTossInventoryOnDeath() && This->bShouldTossInventoryOnDeath && !This->bIsDBNO && !This->bIsDying && !This->bUsesDBNO;
     HandleDeathOG(This, Damage, DamageTags, Momentum, HitInfo, Arg5, Arg6);
+    if (bTossInventory)
+    {
+        This->TossInventoryOnDeath();
+    }
     if (Encounter)
     {
         This->DropLoot(LootDropData, DamageTags);
     }
+}
+
+void AFortAIPawn::TossInventoryOnDeath()
+{
+#if WITH_SERVER_CODE
+    AFortInventory* const Inventory = GetWorldInventory();
+    if (Role != ROLE_Authority || !Inventory)
+    {
+        return;
+    }
+    const TArray<UFortWorldItem*> Items = static_cast<FFortItemList&>(Inventory->Inventory).ItemInstances;
+    const FVector Location = GetTransform().GetLocation();
+    UScriptStruct* const EntryStruct = FFortItemEntry::StaticStruct();
+    TArray<uint8_t> Storage;
+    Storage.AddZeroed(EntryStruct->GetStructureSize());
+    FFortItemEntry* const Entry = reinterpret_cast<FFortItemEntry*>(Storage.GetData());
+    FString Described;
+    for (UFortWorldItem* const Item : Items)
+    {
+        UFortWorldItemDefinition* const Definition = Item ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(static_cast<FFortItemEntry&>(Item->ItemEntry).ItemDefinition)) : nullptr;
+        if (!Definition)
+        {
+            continue;
+        }
+        EntryStruct->InitializeStruct(Entry);
+        EntryStruct->CopyScriptStruct(Entry, &static_cast<FFortItemEntry&>(Item->ItemEntry));
+        Inventory->RemoveWorldItem(Item);
+        // Looted weapons come loaded, as DropLoot's do.
+        if (Entry->LoadedAmmo <= 0)
+        {
+            Entry->LoadFullClip();
+        }
+        if (AFortPickup* const Pickup = AFortPickup::CreatePickup(GetWorld(), *Entry, &Location))
+        {
+            Pickup->PawnWhoDroppedPickup = this;
+            Pickup->TossPickup(Location, this, 0);
+            Described += FString::Printf(L"%s%d %s", Described.IsEmpty() ? L"" : L", ", static_cast<int32_t>(Entry->Count), *reinterpret_cast<UObject*>(Definition)->GetName());
+        }
+        EntryStruct->DestroyStruct(Entry);
+    }
+    UE_LOG(LogFortAI, Log, TEXT("AFortAIPawn: %s dies and tosses its inventory: %s"), *GetName(), Described.IsEmpty() ? L"nothing" : *Described);
+#endif
 }
 
 void AFortAIPawn::HookDeathVTables()

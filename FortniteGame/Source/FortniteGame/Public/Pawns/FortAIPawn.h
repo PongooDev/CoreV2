@@ -39,6 +39,10 @@ public:
     // 4.0: its loot leaves within this many degrees of straight up, at this speed (AFortAIPawn's: 15 and 950).
     DefineUProperty(float, LootDropConeHalfAngle)
     DefineUProperty(float, LootDropSpeed)
+    // 13.00: what the pawn holds falls where it dies (the Loot Shark's starting loot and what it swallowed).
+    DefineBitfieldUProperty(bShouldTossInventoryOnDeath)
+    // 13.00: false on the wildlife, which keeps every item it grabs instead of swapping weapons as a defender does.
+    DefineBitfieldUProperty(bUseDefenderInventoryManagement)
 
     IFortInventoryOwnerInterface* GetInventoryOwner();
     AFortInventory* GetWorldInventory();
@@ -58,6 +62,11 @@ public:
     // drops one from its account item tier group (a Mini-Boss's item cache). None for a death the director's
     // LootDropDenialQuery matches the damage tags of. Nothing on builds without loot drop rows.
     void DropLoot(const FFortAIPawnLootDropData& LootDropData, const FGameplayTagContainer& DamageTags);
+
+    // Tosses everything in the pawn's inventory where it stands (bShouldTossInventoryOnDeath).
+    void TossInventoryOnDeath();
+    static bool HasShouldTossInventoryOnDeath() { return Member_bShouldTossInventoryOnDeath.IsAvailable(); }
+    bool UsesDefenderInventoryManagement() const { return !Member_bUseDefenderInventoryManagement.IsAvailable() || bUseDefenderInventoryManagement; }
 
     // The loot tier group the pawn's world items drop from when it dies, in place of its loot drop data's
     // (AFortAthenaMutator_Encounter::HandleAISpawned). None: its own.

@@ -1895,7 +1895,8 @@ static void GivePickupToAI(AFortPickup* Pickup, AFortAIPawn* AIPawn, IFortInvent
             WeaponItem = NewItems[0];
         }
     }
-    if (!WeaponItem)
+    // The Loot Shark swallows a weapon and keeps what it had (13.00's NPC_Pawn_SpicySake_Parent).
+    if (!WeaponItem || !AIPawn->UsesDefenderInventoryManagement())
     {
         return;
     }

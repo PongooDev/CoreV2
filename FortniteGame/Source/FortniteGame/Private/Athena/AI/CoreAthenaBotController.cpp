@@ -3579,6 +3579,12 @@ void FCoreAthenaBotController::AddKill()
 {
     ++Kills;
     bDanceOnKill = State == ECoreAthenaBotState::Landed && FMath::FRand() < 0.5f;
+    // The one it was shooting at a moment ago (a teammate's or an old knock's elimination comes without a place).
+    if (State == ECoreAthenaBotState::Landed && LastTickTime - LastTargetInSightTime < 3.0f)
+    {
+        EliminationLocation = LastSeenTargetLocation;
+        EliminationLootUntil = LastTickTime + 25.0f;
+    }
     if (AFortPlayerStateAthena* PlayerState = GetPlayerState())
     {
         PlayerState->SetKillScore(Kills);
@@ -3905,6 +3911,11 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         else if (FollowMapMarker(Now))
         {
             Intent = L"marker";
+        }
+        // The spoils of the enemy it just eliminated.
+        else if (LootElimination(Now))
+        {
+            Intent = L"loot";
         }
         // What lies within 15 m is taken on the way, whatever the goal (it stays the goal).
         else if (Loot(Now, 1500.0f) || (!bArmed && Loot(Now, 4000.0f)))
@@ -12154,6 +12165,79 @@ bool FCoreAthenaBotController::LootHealing(float Now)
         }
     }
     return bGoingForHealing && Loot(Now, 4000.0f);
+#else
+    return false;
+#endif
+}
+
+bool FCoreAthenaBotController::LootElimination(float Now)
+{
+#if WITH_SERVER_CODE
+    // Core's. Past Loot's 15 m a bot went for its next chest first, and left what the player it had just shot dropped.
+    AFortPlayerPawnAthena* Pawn = GetPawn();
+    if (!Pawn || Now >= EliminationLootUntil || IsInCombat(Now))
+    {
+        return false;
+    }
+    const FVector Location = LocationOf(Pawn);
+    const auto IsSpoils = [this](const FVector& Where)
+    {
+        return Dist2D(Where, EliminationLocation) < 600.0f && FMath::Abs(Where.Z - EliminationLocation.Z) < 500.0f;
+    };
+    // There: Loot takes what lies about.
+    if (IsSpoils(Location))
+    {
+        EliminationLootUntil = 0.0f;
+        return false;
+    }
+    AFortPickup* Current = LootTarget.Get();
+    if (Current && !Current->bPickedUp && Goal == ECoreAthenaBotGoal::Loot && IsSpoils(LocationOf(Current)))
+    {
+        return Loot(Now, 7000.0f);
+    }
+    // The drops show up with the manager's next look at the floor.
+    if (Now < NextEliminationLootSearch)
+    {
+        return false;
+    }
+    NextEliminationLootSearch = Now + 0.5f;
+    FVector LeashAround;
+    float LeashRadius = 0.0f;
+    if (GetSquadLeash(LeashAround, LeashRadius) && Dist2D(EliminationLocation, LeashAround) > LeashRadius)
+    {
+        return false;
+    }
+    float Best = 7000.0f;
+    AFortPickup* Nearest = nullptr;
+    for (const FCoreAthenaBotLoot& Entry : Manager->GetLoot())
+    {
+        AFortPickup* Pickup = Entry.Pickup.Get();
+        if (!Pickup || Pickup->bPickedUp || !IsSpoils(Entry.Location) || FMath::Abs(Entry.Location.Z - Location.Z) >= 800.0f || IsUnreachable(Pickup) || IsTakenByTeammate(Pickup))
+        {
+            continue;
+        }
+        const float Distance = (Entry.Location - Location).Size();
+        if (Distance < Best && WantsPickup(Pickup->PrimaryPickupItemEntry.ItemDefinition, Entry.bWeapon, Entry.bConsumable))
+        {
+            Best = Distance;
+            Nearest = Pickup;
+        }
+    }
+    if (!Nearest)
+    {
+        return false;
+    }
+    static int32_t Logged = 0;
+    if (Logged++ < 40)
+    {
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s goes for what the enemy it eliminated dropped, %.0f m away"), *BotName, Best / 100.0f);
+    }
+    LootTarget = Nearest;
+    LootTargetTime = Now;
+    LastLootPursuit = Now;
+    NextLootSearch = Now + 1.0f;
+    SetGoal(ECoreAthenaBotGoal::Loot, Now);
+    return Loot(Now, 7000.0f);
 #else
     return false;
 #endif

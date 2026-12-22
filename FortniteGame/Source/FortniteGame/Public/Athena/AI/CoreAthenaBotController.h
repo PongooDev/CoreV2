@@ -805,6 +805,8 @@ private:
     // Low on health with nothing that heals it: the nearest healing item on the floor within 40 m comes before the rest
     // of the loot (CoreV2 #373).
     bool LootHealing(float Now);
+    // What the enemy it just eliminated dropped, within Loot's 70 m, before it sets off elsewhere.
+    bool LootElimination(float Now);
     // An emote, as a player's emote wheel plays it (AFortPlayerController::ServerPlayEmoteItem: the game data's
     // EmoteGameplayAbility given to the pawn's ability system with the emote as its source, activated once). Bots dance
     // on the warmup island (the community list) and after an elimination when nobody is shooting at them (21.40's
@@ -1048,6 +1050,10 @@ private:
     float HealUntil = 0.0f;
     float NextHealCheck = 0.0f;
     float NextHealingLootSearch = 0.0f;
+    // LootElimination: where the enemy went down, and until when the bot goes there (AddKill).
+    FVector EliminationLocation;
+    float EliminationLootUntil = 0.0f;
+    float NextEliminationLootSearch = 0.0f;
     int32_t Heals = 0;
     // Reload and weapon choice: the weapon being reloaded, the last weapon change, and when the bot was last hurt.
     int32_t ReloadIndex = -1;

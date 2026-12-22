@@ -57,11 +57,26 @@ AFortMinigameSettingsBuilding* AFortMinigameSettingsBuilding::SpawnForVolume(AFo
     {
         return nullptr;
     }
-    FActorSpawnParameters SpawnInfo;
-    SpawnInfo.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
     FTransform SpawnTransform;
     SpawnTransform.SetLocation(Volume->GetTransform().GetLocation());
-    return static_cast<AFortMinigameSettingsBuilding*>(World->SpawnActor(MachineClass, &SpawnTransform, SpawnInfo));
+    if (!HasSettingsVolume() || !UGameplayStatics::FindStaticFunction_BeginDeferredActorSpawnFromClass() || !UGameplayStatics::FindStaticFunction_FinishSpawningActor())
+    {
+        FActorSpawnParameters SpawnInfo;
+        SpawnInfo.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+        return static_cast<AFortMinigameSettingsBuilding*>(World->SpawnActor(MachineClass, &SpawnTransform, SpawnInfo));
+    }
+    AFortMinigameSettingsBuilding* const Machine = static_cast<AFortMinigameSettingsBuilding*>(
+        UGameplayStatics::BeginDeferredActorSpawnFromClass(World, MachineClass, SpawnTransform, ESpawnActorCollisionHandlingMethod::AlwaysSpawn));
+    if (!Machine)
+    {
+        return nullptr;
+    }
+    // Before BeginPlay, where the machine's link looks for its volume (13.00 0x22B5530): GetVolumeForActor, which for an AInfo in
+    // no volume's list is its SettingsVolume, else the volume nearest to its root component. Without one that is the volume
+    // nearest to the world's origin, the hub: another game got the settings, the island had no machine, and no clear of the
+    // island destroyed it.
+    Machine->SettingsVolume = Volume;
+    return static_cast<AFortMinigameSettingsBuilding*>(UGameplayStatics::FinishSpawningActor(Machine, SpawnTransform));
 #else
     return nullptr;
 #endif

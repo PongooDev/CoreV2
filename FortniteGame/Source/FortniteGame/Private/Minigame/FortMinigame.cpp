@@ -502,16 +502,27 @@ static void ReloadAndRestockWeapons(AFortMinigame* Minigame, AFortPlayerControll
         {
             continue;
         }
-        // LoadFullClip fills the entry in place; SetLoadedAmmo then replicates the change from the old count.
+        // LoadFullClip fills the entry in place; the setters then replicate the change from the old counts.
         const int32_t LoadedBefore = Entry->LoadedAmmo;
+        const int32_t ReserveBefore = FFortItemEntry::HasPhantomReserveAmmo() ? static_cast<int32_t>(Entry->PhantomReserveAmmo) : 0;
         if (Entry->LoadFullClip())
         {
             const int32_t Full = Entry->LoadedAmmo;
             Entry->LoadedAmmo = LoadedBefore;
             WorldItem->SetLoadedAmmo(Full);
+            if (FFortItemEntry::HasPhantomReserveAmmo())
+            {
+                const int32_t FullReserve = Entry->PhantomReserveAmmo;
+                Entry->PhantomReserveAmmo = ReserveBefore;
+                WorldItem->SetPhantomReserveAmmo(FullReserve);
+            }
             if (HeldWeapon && static_cast<FGuid>(HeldWeapon->ItemEntryGuid) == static_cast<FGuid>(Entry->ItemGuid))
             {
                 HeldWeapon->AmmoCount = static_cast<int32_t>(Entry->LoadedAmmo);
+                if (FFortItemEntry::HasPhantomReserveAmmo() && AFortWeapon::HasPhantomReserveAmmo())
+                {
+                    HeldWeapon->PhantomReserveAmmo = static_cast<int32_t>(Entry->PhantomReserveAmmo);
+                }
             }
             ++Reloaded;
         }

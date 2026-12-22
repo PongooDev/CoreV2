@@ -39,6 +39,7 @@ public:
     void AddWorldItem(UFortWorldItem* WorldItem);
     void UpdateWorldItemCount(UFortWorldItem* WorldItem, int32_t NewCount, bool bResetRegenCooldown = true);
     void UpdateWorldItemLoadedAmmo(UFortWorldItem* WorldItem, int32_t NewLoadedAmmo);
+    void UpdateWorldItemPhantomReserveAmmo(UFortWorldItem* WorldItem, int32_t InCount);
     void RemoveWorldItem(UFortWorldItem* WorldItem);
     void RemoveWorldItemCount(UFortWorldItem* WorldItem, int32_t Count);
     int32_t AddWorldItemCopy(AFortPlayerController* Owner, const FFortItemEntry& Source, int32_t Count, int32_t MaxNewItems, TArray<UFortWorldItem*>* OutNewItems = nullptr);

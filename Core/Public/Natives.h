@@ -833,6 +833,8 @@ namespace Natives
     inline bool (*AFortPlayerController_DisassembleInventoryItems)(AFortPlayerController* This, const FScriptArray& GuidsAndCounts) = nullptr;
     inline FScriptArray* (*UFortWorldItemDefinition_GetDisassemblyResults)(const UFortWorldItemDefinition* This, FScriptArray* OutResults, int32_t Unused, float NormalizedDurability) = nullptr;
     inline int32_t UFortWorldItem_SetLoadedAmmoIndex = -1;
+    // 13.20+ (0xA4), with the item entry's PhantomReserveAmmo.
+    inline int32_t UFortWorldItem_SetPhantomReserveAmmoIndex = -1;
     inline int32_t UFortWorldItem_SetNumInStackIndex = -1;
     inline int32_t UFortWorldItem_GetMaxStackRegenIndex = -1;
     // Up to 10.x GetMaxStackRegen isn't virtual (9.30 CL-7095426 0x1670EE0).

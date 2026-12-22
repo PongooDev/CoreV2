@@ -19,6 +19,9 @@ public:
     DefineUProperty(UFortWeaponItemDefinition*, WeaponData)
     DefineUProperty(FGuid, ItemEntryGuid)
     DefineUProperty(int32_t, AmmoCount)
+    // 13.20+: the item's PhantomReserveAmmo while the weapon is held.
+    DefineUProperty(int32_t, PhantomReserveAmmo)
+    static bool HasPhantomReserveAmmo() { return Member_PhantomReserveAmmo.IsAvailable(); }
     // From 3.0 at least: the weapon's ammo changed (5.30 0x13056D0, which every change of the magazine count runs, the
     // server's ModAmmo included, with the magazine and reserve counts), a Blueprint delegate.
     DefineUProperty(FMulticastScriptDelegate, OnLocalAmmoChanged)

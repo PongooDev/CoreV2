@@ -139,6 +139,28 @@ void AFortInventory::UpdateWorldItemLoadedAmmo(UFortWorldItem* WorldItem, int32_
 #endif
 }
 
+void AFortInventory::UpdateWorldItemPhantomReserveAmmo(UFortWorldItem* WorldItem, int32_t InCount)
+{
+#if WITH_SERVER_CODE
+    if (!WorldItem)
+    {
+        return;
+    }
+
+    FFortItemEntry& ItemEntry = WorldItem->ItemEntry;
+    ItemEntry.PhantomReserveAmmo = InCount;
+    WorldItem->bNeedsPersistentUpdate = true;
+
+    FFortItemList& ItemList = Inventory;
+    if (FFortItemEntry* ReplicatedEntry = ItemList.FindReplicatedEntry(ItemEntry.ItemGuid))
+    {
+        ReplicatedEntry->PhantomReserveAmmo = InCount;
+        ItemList.MarkItemDirty(*ReplicatedEntry);
+    }
+    HandleInventoryLocalUpdate();
+#endif
+}
+
 void AFortInventory::RemoveWorldItem(UFortWorldItem* WorldItem)
 {
 #if WITH_SERVER_CODE
@@ -225,6 +247,10 @@ int32_t AFortInventory::AddWorldItemCopy(AFortPlayerController* Owner, const FFo
                 WorldItem->SetDurability(Source.Durability);
             }
             NewEntry.LoadedAmmo = Source.LoadedAmmo;
+            if (FFortItemEntry::HasPhantomReserveAmmo())
+            {
+                NewEntry.PhantomReserveAmmo = Source.PhantomReserveAmmo;
+            }
             NewEntry.CopyAlterationsFrom(Source);
             if (Owner)
             {

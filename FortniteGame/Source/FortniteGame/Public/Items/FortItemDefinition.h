@@ -409,6 +409,8 @@ struct FFortBaseWeaponStats
 {
     DefineUnrealStruct(FFortBaseWeaponStats, FortniteGame)
     DefineUProperty(int32_t, ClipSize)
+    DefineUProperty(int32_t, InitialClips)
+    static bool HasInitialClips() { return Member_InitialClips.IsAvailable(); }
     // The AlterationNamedExclusions row of the perks the weapon never gets ("Blunt_Heavy").
     DefineOptionalUProperty(FName, NamedWeightRow)
 };
@@ -477,6 +479,9 @@ class UFortWeaponItemDefinition : public UFortWorldItemDefinition
 public:
     DefineUStructProperty(FDataTableRowHandle, WeaponStatHandle)
     DefineUProperty(TAssetPtr<UFortWorldItemDefinition>, AmmoData)
+    // 13.20+: its spare ammo is a count on the item, not ammo items in the inventory (the Flare Gun).
+    DefineBitfieldUProperty(bUsesPhantomReserveAmmo)
+    bool UsesPhantomReserveAmmo() const { return Member_bUsesPhantomReserveAmmo.IsAvailable() && bUsesPhantomReserveAmmo; }
 
     // The magazine of the weapon's stats row (FFortBaseWeaponStats::ClipSize), 0 without one.
     int32_t GetClipSize() const;
@@ -487,6 +492,12 @@ public:
     static void InitializeAlterationsBasedOnLootLevel(FFortItemEntry& ItemEntry);
     DECLARE_FUNCTION(execInitializeAlterationsBasedOnLootLevel);
     static void HookNatives();
+
+    // The reserve such a weapon starts with: its stats row's InitialClips less the loaded one. 0 for any other weapon.
+    int32_t GetInitialPhantomReserveAmmo() const;
+
+private:
+    const FFortBaseWeaponStats* GetBaseWeaponStats() const;
 };
 
 // A gun's or a launcher's definition.

@@ -10543,9 +10543,10 @@ bool Finder::ResolveMcpProfileWorldLive(void** ProfileVTable)
     return true;
 }
 
-bool Finder::ResolveWorldItemLive(void** InventoryOwnerVTable)
+bool Finder::ResolveWorldItemLive(void** InventoryOwnerVTable, bool bHasPhantomReserveAmmo)
 {
     int32_t LoadedAmmoIndex = -1;
+    int32_t OwnerSetLoadedAmmoIndex = -1;
     for (int32_t Index = 0; InventoryOwnerVTable && Index < 0x40 && LoadedAmmoIndex < 0; ++Index)
     {
         const uintptr_t Function = VTableEntry(InventoryOwnerVTable, Index);
@@ -10560,6 +10561,7 @@ bool Finder::ResolveWorldItemLive(void** InventoryOwnerVTable)
             if ((Byte(Site + 1) & 0x38) == 0x20)
             {
                 LoadedAmmoIndex = VirtualSlot(Site);
+                OwnerSetLoadedAmmoIndex = Index;
                 break;
             }
         }
@@ -10572,6 +10574,25 @@ bool Finder::ResolveWorldItemLive(void** InventoryOwnerVTable)
     }
     Natives::UFortWorldItem_SetLoadedAmmoIndex = LoadedAmmoIndex;
     Log::Info(L"Finder: UFortWorldItem::SetLoadedAmmo is slot 0x{:X}", LoadedAmmoIndex);
+
+    if (bHasPhantomReserveAmmo)
+    {
+        // The interface's next function is AFortPlayerController::SetPhantomReserveAmmo: the same role check and look-up,
+        // then a call of the item's (13.20 CL-13777676 0x27C1040: call qword ptr [r8+520h] at 0x27C1099).
+        const uintptr_t Function = VTableEntry(InventoryOwnerVTable, OwnerSetLoadedAmmoIndex + 1);
+        const uintptr_t FunctionEnd = Function ? Finder::FunctionEnd(Function) : 0;
+        const bool bChecksRole = FunctionEnd && FindInstruction(Function, FunctionEnd, { 0x80, 0xB9, -1, -1, -1, -1, 0x03 });
+        const int32_t PhantomIndex = bChecksRole ? VirtualSlot(FindVirtualCall(Function, FunctionEnd)) : -1;
+        if (PhantomIndex > LoadedAmmoIndex && PhantomIndex < LoadedAmmoIndex + 4)
+        {
+            Natives::UFortWorldItem_SetPhantomReserveAmmoIndex = PhantomIndex;
+            Log::Info(L"Finder: UFortWorldItem::SetPhantomReserveAmmo is slot 0x{:X}", PhantomIndex);
+        }
+        else
+        {
+            Log::Error(L"Finder: UFortWorldItem::SetPhantomReserveAmmo slot not found (0x{:X}): a weapon with its own reserve keeps it when it is put away or dropped", PhantomIndex);
+        }
+    }
     return true;
 }
 

@@ -177,6 +177,10 @@ static int32_t GiveItemEntry(AFortPlayerController* PlayerController, const FFor
             {
                 WorldItem->SetLoadedAmmo(ItemEntry.LoadedAmmo);
             }
+            if (FFortItemEntry::HasPhantomReserveAmmo())
+            {
+                WorldItem->SetPhantomReserveAmmo(ItemEntry.PhantomReserveAmmo);
+            }
             NewEntry.SetNewItemCount(StackCount, bShouldShowItemToast);
             if (SwappedSlot < 0 || !PutInSwappedSlot(PlayerController, WorldItem, SwappedSlot))
             {

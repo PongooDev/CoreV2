@@ -168,9 +168,19 @@ bool FFortItemEntry::LoadFullClip()
         return false;
     }
     const int32_t ClipSize = AmmoDefinition != WeaponDefinition ? WeaponDefinition->GetClipSize() : 0;
+    // 13.20's Flare Gun has a magazine of 1 (13.00's: 6) and fires the rest from its own reserve; nothing sells or drops its
+    // ammo. AFortWeapon takes the count from the item when it is equipped (13.20 CL-13777676 0x2B78CF0). What set it first
+    // isn't in any build: best guess, with the magazine.
+    const int32_t Reserve = HasPhantomReserveAmmo() ? WeaponDefinition->GetInitialPhantomReserveAmmo() : 0;
+    const bool bReserveFilled = Reserve > 0 && PhantomReserveAmmo != Reserve;
+    if (bReserveFilled)
+    {
+        PhantomReserveAmmo = Reserve;
+        bIsDirty = true;
+    }
     if (ClipSize <= 0 || LoadedAmmo == ClipSize)
     {
-        return false;
+        return bReserveFilled;
     }
     LoadedAmmo = ClipSize;
     bIsDirty = true;
@@ -233,12 +243,23 @@ TArray<UObject*> UFortItem::GetActiveAlterations(int32_t PretendLevel) const
     return Params.Call(const_cast<UFortItem*>(this)) ? Params.Take<TArray<UObject*>>(L"ReturnValue") : TArray<UObject*>();
 }
 
-int32_t UFortWeaponItemDefinition::GetClipSize() const
+const FFortBaseWeaponStats* UFortWeaponItemDefinition::GetBaseWeaponStats() const
 {
     const FDataTableRowHandle& StatHandle = WeaponStatHandle;
     UDataTable* StatTable = StatHandle.DataTable;
-    const FFortBaseWeaponStats* Stats = StatTable ? StatTable->FindRow<FFortBaseWeaponStats>(StatHandle.RowName, L"UFortWeaponItemDefinition::GetClipSize", false) : nullptr;
+    return StatTable ? StatTable->FindRow<FFortBaseWeaponStats>(StatHandle.RowName, L"UFortWeaponItemDefinition::GetBaseWeaponStats", false) : nullptr;
+}
+
+int32_t UFortWeaponItemDefinition::GetClipSize() const
+{
+    const FFortBaseWeaponStats* Stats = GetBaseWeaponStats();
     return Stats ? static_cast<int32_t>(Stats->ClipSize) : 0;
+}
+
+int32_t UFortWeaponItemDefinition::GetInitialPhantomReserveAmmo() const
+{
+    const FFortBaseWeaponStats* Stats = UsesPhantomReserveAmmo() && FFortBaseWeaponStats::HasInitialClips() ? GetBaseWeaponStats() : nullptr;
+    return Stats ? FMath::Max(static_cast<int32_t>(Stats->InitialClips) - 1, 0) * static_cast<int32_t>(Stats->ClipSize) : 0;
 }
 
 UClass* UFortWeaponRangedItemDefinition::GetProjectileTemplate() const
@@ -474,6 +495,30 @@ ptrdiff_t UFortWorldItem::ItemEntryOffset()
     return Member_ItemEntry.GetOffsetChecked();
 }
 
+bool UFortWorldItem::SetPhantomReserveAmmo(int32_t InCount)
+{
+#if WITH_SERVER_CODE
+    FFortItemEntry& Entry = ItemEntry;
+    if (!FFortItemEntry::HasPhantomReserveAmmo() || Entry.PhantomReserveAmmo == InCount)
+    {
+        return false;
+    }
+
+    const FWeakObjectPtr& ParentInventory = Entry.ParentInventory;
+    if (AFortInventory* Inventory = Cast<AFortInventory>(ParentInventory.Get()))
+    {
+        Inventory->UpdateWorldItemPhantomReserveAmmo(this, InCount);
+    }
+    else
+    {
+        Entry.PhantomReserveAmmo = InCount;
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
 bool UFortWorldItem::SetLoadedAmmo(int32_t NewLoadedAmmo)
 {
 #if WITH_SERVER_CODE
@@ -538,7 +583,7 @@ void UFortWorldItem::HookVTables()
     UObject* PlayerControllerDefault = AFortPlayerController::StaticClass()->GetDefaultObject(false);
     const ptrdiff_t InterfaceOffset = Natives::AFortPlayerController_InventoryOwnerInterface;
     void** InventoryOwnerVTable = PlayerControllerDefault && InterfaceOffset > 0 ? *reinterpret_cast<void***>(reinterpret_cast<uint8_t*>(PlayerControllerDefault) + InterfaceOffset) : nullptr;
-    if (!WorldItemVTable || !Finder::ResolveWorldItemLive(InventoryOwnerVTable))
+    if (!WorldItemVTable || !Finder::ResolveWorldItemLive(InventoryOwnerVTable, FFortItemEntry::HasPhantomReserveAmmo()))
     {
         return;
     }
@@ -553,6 +598,24 @@ void UFortWorldItem::HookVTables()
         if (VTable && VTable[Index] == Stripped)
         {
             Hooks::SwapVTable(L"UFortWorldItem::SetLoadedAmmo", VTable, Index, reinterpret_cast<void*>(&SetLoadedAmmoHK));
+        }
+    }
+
+    // 13.20 (CL-13777676): AFortWeapon::UseSpareAmmo (0x2B91A40) takes what a reload used from the weapon and hands the
+    // rest to the item, whose setter is stripped (slot 0xA4, `return false`).
+    const int32_t PhantomIndex = Natives::UFortWorldItem_SetPhantomReserveAmmoIndex;
+    void* const StrippedPhantom = PhantomIndex >= 0 ? WorldItemVTable[PhantomIndex] : nullptr;
+    if (StrippedPhantom && Finder::IsStubFunction(reinterpret_cast<uintptr_t>(StrippedPhantom)))
+    {
+        for (TObjectIterator<UClass> It; It; ++It)
+        {
+            UClass* Class = *It;
+            UObject* ClassDefault = Class->IsChildOf(StaticClass()) ? Class->GetDefaultObject(false) : nullptr;
+            void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+            if (VTable && VTable[PhantomIndex] == StrippedPhantom)
+            {
+                Hooks::SwapVTable(L"UFortWorldItem::SetPhantomReserveAmmo", VTable, PhantomIndex, reinterpret_cast<void*>(&SetPhantomReserveAmmoHK));
+            }
         }
     }
 
@@ -578,6 +641,11 @@ void UFortWorldItem::HookVTables()
 bool UFortWorldItem::SetLoadedAmmoHK(UFortWorldItem* This, int32_t NewLoadedAmmo)
 {
     return This->SetLoadedAmmo(NewLoadedAmmo);
+}
+
+bool UFortWorldItem::SetPhantomReserveAmmoHK(UFortWorldItem* This, int32_t InCount)
+{
+    return This->SetPhantomReserveAmmo(InCount);
 }
 
 bool UFortWorldItem::SetDurabilityHK(UFortWorldItem* This, float NewDurability)

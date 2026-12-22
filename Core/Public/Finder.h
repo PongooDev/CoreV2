@@ -504,7 +504,8 @@ namespace Finder
     bool ResolveObjectiveActivationLive(ptrdiff_t MissionActiveObjectivesOffset);
     bool ResolveCraftingLive();
     uint8_t* NullGetCurrentCall(UFunction* Function);
-    bool ResolveWorldItemLive(void** InventoryOwnerVTable);
+    // bHasPhantomReserveAmmo: the item entry has the member (13.20+), so SetPhantomReserveAmmo's slot is looked for too.
+    bool ResolveWorldItemLive(void** InventoryOwnerVTable, bool bHasPhantomReserveAmmo);
     bool ResolveMcpProfileWorldLive(void** ProfileVTable);
     // AFortGameSession::OnVerifyAuthComplete's slot in SessionVTable (AFortGameSession's), and whether it tests
     // bWasSuccessful before the kick.

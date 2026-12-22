@@ -351,8 +351,9 @@ namespace Natives
     // (12.10 0x19115C0: the mutator's OverridePOISpreadingSquadCount, else AlreadyUsedBotsSquadId.Num() *
     // UseAllBattleBusPOIsSquadRatio). A cached volume without places gets FindLocationsAroundPOIQuery run on it.
     inline void (*UFortServerBotManagerAthena_CacheBusDropPOILocations)(void* This) = nullptr;
-    // 13.00+ (CL-13649278 0x1E36E60, 13.20 0x1EB2EA0), Finder::ResolveRemainingSquadsToUseAllPOIsLive: the setup's last
-    // step alone, which sets RemainingSquadsToUseAllPOIs (+0x900, +0x910; unreflected) from the squads the bots have by then.
+    // 12.00+ (12.00 0x1897EF0, 12.21 0x1952DD0, 12.50 0x1A110C0, 12.61 0x1A2E1F0, 13.00 CL-13649278 0x1E36E60, 13.20
+    // 0x1EB2EA0), Finder::ResolveRemainingSquadsToUseAllPOIsLive: the setup's last step alone, which sets
+    // RemainingSquadsToUseAllPOIs (13.00 +0x900; unreflected) from the squads the bots have by then.
     inline void (*UFortServerBotManagerAthena_InitRemainingSquadsToUseAllPOIs)(void* This) = nullptr;
     inline ptrdiff_t UFortServerBotManagerAthena_RemainingSquadsToUseAllPOIsOffset = -1;
     // 13.00+ (CL-13649278 +0x838), Finder::ResolveCachePointsOnNavMeshTimerLive: the manager's unreflected handle of the

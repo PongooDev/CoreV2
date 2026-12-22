@@ -101,8 +101,7 @@ void UFortServerBotManagerAthena::SetBotMutator(AFortAthenaMutator_Bots* InBotMu
 void UFortServerBotManagerAthena::InitRemainingSquadsToUseAllPOIs()
 {
 #if WITH_SERVER_CODE
-    // The native manager only (13.00+): the 11.50-12.61 Blueprint's keeps the drop it has.
-    if (reinterpret_cast<UObject*>(this)->GetClass() != StaticClass() || !HasBusDropPOIs() || !Finder::ResolveRemainingSquadsToUseAllPOIsLive())
+    if (!HasBusDropPOIs() || !Finder::ResolveRemainingSquadsToUseAllPOIsLive())
     {
         return;
     }

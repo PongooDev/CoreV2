@@ -1080,7 +1080,7 @@ private:
     int32_t Emotes = 0;
     float StrafeSign = 1.0f;
     float NextStrafeChange = 0.0f;
-    // Looking about at the spot where it last saw an enemy (RangeAttack): the next look, and its angle off the way there.
+    // Looking about at the spot where it last saw an enemy (RangeAttack): the next look, and its world yaw.
     float NextScanTime = 0.0f;
     float ScanYaw = 0.0f;
     // EvasiveManeuvers: a crouch held until EvasiveCrouchEndTime, a jump not yet landed (made at EvasiveJumpTime), the

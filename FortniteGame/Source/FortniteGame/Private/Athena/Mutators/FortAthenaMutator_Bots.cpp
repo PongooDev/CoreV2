@@ -563,18 +563,24 @@ void AFortAthenaMutator_Bots::OnBotSpawnedBySpawnAI(AFortAthenaAIBotController* 
     {
         return *(reinterpret_cast<const uint8_t*>(Mutator) + Natives::AFortAthenaMutator_Bots_AllBotsSpawnedOffset) != 0;
     };
-    UWorld* const World = OnAllBotsSpawnedOG && Natives::AFortAthenaMutator_Bots_AllBotsSpawnedOffset > 0 && !AllBotsSpawned(this) ? GetWorld() : nullptr;
-    if (!World)
+    UWorld* const World = OnAllBotsSpawnedOG && Natives::AFortAthenaMutator_Bots_AllBotsSpawnedOffset > 0 ? GetWorld() : nullptr;
+    // A henchman's spawn finds a player bot that was here before, not always the same one (PlayerBots loses the dead).
+    static TArray<TWeakObjectPtr<AFortAthenaAIBotController>> SeenBots;
+    const TWeakObjectPtr<AFortAthenaAIBotController> WeakBot(LastPlayerBot && !SeenBots.Contains(TWeakObjectPtr<AFortAthenaAIBotController>(LastPlayerBot)) ? LastPlayerBot : nullptr);
+    // The spawning update doesn't ask the done flag (13.00 0x1EABB70), so a bot that replaces a lost one after it still
+    // needs its skill.
+    if (!World || (!WeakBot.Get() && AllBotsSpawned(this)))
     {
         return;
+    }
+    if (WeakBot.Get())
+    {
+        SeenBots.RemoveAll([](const TWeakObjectPtr<AFortAthenaAIBotController>& Bot) { return !Bot.IsValid(); });
+        SeenBots.Add(WeakBot);
     }
     // Read now, inside the spawning update; set once SpawnAI's own skill set component has run.
     const UBotELOSpawningInfo* const Info = GetSpawningInfoBeingSpawned();
     const TOptional<float> Skill = Info ? Info->GetSkill() : TOptional<float>();
-    // A henchman's spawn finds the last player bot unchanged: that one has its skill already.
-    static TWeakObjectPtr<AFortAthenaAIBotController> LastSkilledBot;
-    const TWeakObjectPtr<AFortAthenaAIBotController> WeakBot(LastPlayerBot && LastSkilledBot.Get() != LastPlayerBot ? LastPlayerBot : nullptr);
-    LastSkilledBot = LastPlayerBot;
     const TWeakObjectPtr<AFortAthenaMutator_Bots> WeakThis(this);
     World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakThis, WeakBot, Skill, AllBotsSpawned]()
     {

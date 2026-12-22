@@ -728,6 +728,25 @@ private:
     // the storm caught them, and died in it): in the storm already, or outside the next circle with no more time before
     // the storm finishes closing in than it takes to run there. A fight on the way is still taken, moving inwards.
     bool ShouldHeadForSafeZone(float Now) const;
+    // 21.40's SafeLocationCheckInputData: what the check of a destination needs, worked out once for all of a search's.
+    struct SafeLocationCheckInputData
+    {
+        bool bHasSafeZone = false;
+        bool bInsideNextSafeZone = false;
+        FVector CurrentLocation;
+        float Speed = 0.0f;
+        FVector CurrentCenter;
+        float CurrentRadius = 0.0f;
+        FVector NextCenter;
+        float NextRadius = 0.0f;
+        float TimeToStartShrink = 0.0f;
+        float TimeToFinishShrink = 0.0f;
+    };
+    // 21.40 AFortAthenaAIBotController's: whether the bot can go to Destination and from there still reach the next safe
+    // zone before the storm has closed in, the storm not over Destination when it gets there.
+    bool IsOkToReachLocation(const FVector& Destination, float Now) const;
+    void PrepareSafeLocationBatchCheck(SafeLocationCheckInputData& OutData, float Now) const;
+    static bool EstimateIfSafeToReachLocationBatch(const SafeLocationCheckInputData& Data, const FVector& Destination);
     // 21.40's _Movement (TryToUnstuck) and a wander inside the safe zone.
     void Wander(float Now);
     void MoveTowards(const FVector& Destination, float Now, float AcceptanceRadius = 100.0f);

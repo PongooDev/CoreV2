@@ -32,6 +32,7 @@
 #include "Misc/CString.h"
 #include "Athena/FortAthenaLowGravZone.h"
 #include "Athena/FortGameModeAthena.h"
+#include "Athena/FortSafeZoneIndicator.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
@@ -6716,6 +6717,12 @@ bool FCoreAthenaBotController::Loot(float Now, float MaxDistance)
         Target = nullptr;
         LootTarget = nullptr;
     }
+    // 21.40's OnSafezoneStateChanged lets go of the target once the bot can't get it and still be ahead of the storm.
+    if (Target && !IsOkToReachLocation(LocationOf(Target), Now))
+    {
+        Target = nullptr;
+        LootTarget = nullptr;
+    }
     // The nearest wanted pickup, looked for every second. The one the bot is going for (its goal) is kept unless another
     // is less than half as far; one it only noted (farther than this call looks) gives way to whatever is nearest.
     const bool bCommitted = Goal == ECoreAthenaBotGoal::Loot;
@@ -6724,6 +6731,9 @@ bool FCoreAthenaBotController::Loot(float Now, float MaxDistance)
         NextLootSearch = Now + 1.0f;
         float Best = 7000.0f;
         AFortPickup* Nearest = nullptr;
+        // 21.40's EvaluateNearestLoot (0x1535aaca0) asks the same of each candidate.
+        SafeLocationCheckInputData SafeLocation;
+        PrepareSafeLocationBatchCheck(SafeLocation, Now);
         FVector LeashAround;
         float LeashRadius = 0.0f;
         const bool bLeashed = GetSquadLeash(LeashAround, LeashRadius);
@@ -6736,7 +6746,8 @@ bool FCoreAthenaBotController::Loot(float Now, float MaxDistance)
             }
             FFortItemEntry& PickupEntry = Pickup->PrimaryPickupItemEntry;
             const float Distance = (Entry.Location - Location).Size();
-            if (Distance < Best && FMath::Abs(Entry.Location.Z - Location.Z) < 800.0f && WantsPickup(PickupEntry.ItemDefinition, Entry.bWeapon, Entry.bConsumable))
+            if (Distance < Best && FMath::Abs(Entry.Location.Z - Location.Z) < 800.0f && WantsPickup(PickupEntry.ItemDefinition, Entry.bWeapon, Entry.bConsumable)
+                && EstimateIfSafeToReachLocationBatch(SafeLocation, Entry.Location))
             {
                 Best = Distance;
                 Nearest = Pickup;
@@ -7443,6 +7454,9 @@ bool FCoreAthenaBotController::Storm(float Now)
     return true;
 }
 
+// How long before the storm has closed in a bot means to be in the next safe zone (Core's).
+static constexpr float SafeZoneSpareTime = 15.0f;
+
 bool FCoreAthenaBotController::ShouldHeadForSafeZone(float Now) const
 {
     // Inside the next circle with room to spare, nothing to run from.
@@ -7479,8 +7493,58 @@ bool FCoreAthenaBotController::ShouldHeadForSafeZone(float Now) const
         return false;
     }
     const float RunSpeed = FMath::Max(CurrentAlertLevel != ECoreAlertLevel::Unaware ? AIBotSkills.TraversalSpeedEstimationWithThreat : AIBotSkills.TraversalSpeedEstimation, 50.0f);
-    constexpr float Spare = 15.0f;
-    return Now + Remaining / RunSpeed + Spare >= Finish;
+    return Now + Remaining / RunSpeed + SafeZoneSpareTime >= Finish;
+}
+
+bool FCoreAthenaBotController::IsOkToReachLocation(const FVector& Destination, float Now) const
+{
+    SafeLocationCheckInputData Data;
+    PrepareSafeLocationBatchCheck(Data, Now);
+    return EstimateIfSafeToReachLocationBatch(Data, Destination);
+}
+
+void FCoreAthenaBotController::PrepareSafeLocationBatchCheck(SafeLocationCheckInputData& OutData, float Now) const
+{
+    // 21.40 0x1533d4660.
+    AFortGameModeAthena* const GameMode = Manager->GetGameMode();
+    AFortSafeZoneIndicator* const Indicator = GameMode ? static_cast<AFortSafeZoneIndicator*>(GameMode->SafeZoneIndicator) : nullptr;
+    const float Finish = Manager->GetSafeZoneFinishShrinkTime();
+    if (!Indicator || Finish <= 0.0f || !Manager->GetSafeZone(OutData.NextCenter, OutData.NextRadius) || !Manager->GetCurrentSafeZone(OutData.CurrentCenter, OutData.CurrentRadius))
+    {
+        return;
+    }
+    OutData.bHasSafeZone = true;
+    OutData.CurrentLocation = LastKnownPosition;
+    OutData.bInsideNextSafeZone = Dist2D(LastKnownPosition, OutData.NextCenter) < OutData.NextRadius;
+    OutData.Speed = FMath::Max(CurrentAlertLevel != ECoreAlertLevel::Unaware ? AIBotSkills.TraversalSpeedEstimationWithThreat : AIBotSkills.TraversalSpeedEstimation, 50.0f);
+    OutData.TimeToStartShrink = static_cast<float>(Indicator->SafeZoneStartShrinkTime) - Now;
+    OutData.TimeToFinishShrink = Finish - Now;
+}
+
+bool FCoreAthenaBotController::EstimateIfSafeToReachLocationBatch(const SafeLocationCheckInputData& Data, const FVector& Destination)
+{
+    // 21.40 0x1533b58f0, on the ground plane as the rest of Core's storm checks. Epic goes from the indicator's LastCenter and
+    // LastRadius; from the circle as it is now, the same steady shrink gives the same circle.
+    if (!Data.bHasSafeZone)
+    {
+        return true;
+    }
+    const float TimeToReach = Dist2D(Destination, Data.CurrentLocation) / Data.Speed;
+    const float DistanceToNext = Dist2D(Destination, Data.NextCenter);
+    if (DistanceToNext < Data.NextRadius)
+    {
+        return Data.bInsideNextSafeZone || Data.TimeToFinishShrink >= TimeToReach;
+    }
+    // With ShouldHeadForSafeZone's spare time (Epic's has none), which would else turn the bot back on its way there.
+    if (TimeToReach + (DistanceToNext - Data.NextRadius) / Data.Speed + SafeZoneSpareTime > Data.TimeToFinishShrink)
+    {
+        return false;
+    }
+    const float ShrinkFrom = FMath::Max(Data.TimeToStartShrink, 0.0f);
+    const float ShrinkLeft = Data.TimeToFinishShrink - ShrinkFrom;
+    const float Alpha = TimeToReach <= ShrinkFrom ? 0.0f : ShrinkLeft <= 0.0f ? 1.0f : FMath::Min((TimeToReach - ShrinkFrom) / ShrinkLeft, 1.0f);
+    const FVector Center = Data.CurrentCenter + (Data.NextCenter - Data.CurrentCenter) * Alpha;
+    return Dist2D(Destination, Center) <= FMath::Lerp(Data.CurrentRadius, Data.NextRadius, Alpha);
 }
 
 void FCoreAthenaBotController::Wander(float Now)
@@ -7682,13 +7746,12 @@ bool FCoreAthenaBotController::Investigate(float Now)
         return false;
     }
     const FVector Location = LocationOf(Pawn);
-    FVector Center;
-    float Radius = 0.0f;
-    const bool bHasZone = Manager->GetSafeZone(Center, Radius);
+    SafeLocationCheckInputData SafeLocation;
+    PrepareSafeLocationBatchCheck(SafeLocation, Now);
     const auto Huntable = [&](AFortPawn* Other, float Range)
     {
         return Other && !Other->bIsDying && !Other->IsPendingKill() && Manager->TeamOfPawn(Other) != Team && Dist2D(LocationOf(Other), Location) < Range
-            && (!bHasZone || Dist2D(LocationOf(Other), Center) < Radius);
+            && EstimateIfSafeToReachLocationBatch(SafeLocation, LocationOf(Other));
     };
     AFortPawn* Target = HuntTarget.Get();
     if (Target && !Huntable(Target, HuntRange * 1.5f))
@@ -8628,6 +8691,12 @@ bool FCoreAthenaBotController::SearchContainer(float Now, float MaxDistance)
         return false;
     }
     const FVector Location = LocationOf(Pawn);
+    // As a pickup (Loot): not one the storm gets to first.
+    if (Target && SearchUntil <= 0.0f && !IsOkToReachLocation(LocationOf(Target), Now))
+    {
+        Target = nullptr;
+        ContainerTarget = nullptr;
+    }
     // One the bot only noted (it isn't its goal) gives way to the nearest when it looks again.
     if (Target && Goal != ECoreAthenaBotGoal::Search && SearchUntil <= 0.0f && Now >= NextContainerSearch)
     {
@@ -8637,6 +8706,8 @@ bool FCoreAthenaBotController::SearchContainer(float Now, float MaxDistance)
     {
         NextContainerSearch = Now + 2.0f;
         float Best = 5000.0f;
+        SafeLocationCheckInputData SafeLocation;
+        PrepareSafeLocationBatchCheck(SafeLocation, Now);
         FVector LeashAround;
         float LeashRadius = 0.0f;
         const bool bLeashed = GetSquadLeash(LeashAround, LeashRadius);
@@ -8645,7 +8716,8 @@ bool FCoreAthenaBotController::SearchContainer(float Now, float MaxDistance)
             ABuildingContainer* Container = Entry.Container.Get();
             const float Distance = Dist2D(Entry.Location, Location) * (Entry.bChest ? 0.8f : 1.0f);
             if (Container && (Entry.bChest || bWantsAmmo) && !IsUnreachable(Container) && Distance < Best && FMath::Abs(Entry.Location.Z - Location.Z) < 800.0f
-                && !IsTakenByTeammate(Container) && (!bLeashed || Dist2D(Entry.Location, LeashAround) <= LeashRadius))
+                && !IsTakenByTeammate(Container) && (!bLeashed || Dist2D(Entry.Location, LeashAround) <= LeashRadius)
+                && EstimateIfSafeToReachLocationBatch(SafeLocation, Entry.Location))
             {
                 Best = Distance;
                 Target = Container;
@@ -10625,6 +10697,8 @@ bool FCoreAthenaBotController::Harvest(float Now)
         const FVector Ahead = RotateYaw(FVector(1.0f, 0.0f, 0.0f), FacingYaw);
         const float FirstAngle = RandomRange(0.0f, 45.0f);
         float Best = 1e9f;
+        SafeLocationCheckInputData SafeLocation;
+        PrepareSafeLocationBatchCheck(SafeLocation, Now);
         const FVector Start(Location.X, Location.Y, Location.Z + 20.0f);
         for (int32_t Step = 0; Step < 8; ++Step)
         {
@@ -10642,7 +10716,8 @@ bool FCoreAthenaBotController::Harvest(float Now)
             const bool bHarvestable = Kind >= 0;
             const float Distance = bHarvestable ? Dist2D(Hit, Location) * ((Direction | Ahead) < 0.0f ? 1.6f : 1.0f) * HarvestDistanceFactor(Materials, Kind) : 0.0f;
             // Not a chest or an ammo box: the bot searches those.
-            if (bHarvestable && !Cast<ABuildingContainer>(HitActor) && !Building->bPlayerPlaced && !Building->bDestroyed && Building->GetHealth() > 0.0f && !IsUnreachable(Building) && Distance < Best)
+            if (bHarvestable && !Cast<ABuildingContainer>(HitActor) && !Building->bPlayerPlaced && !Building->bDestroyed && Building->GetHealth() > 0.0f && !IsUnreachable(Building) && Distance < Best
+                && EstimateIfSafeToReachLocationBatch(SafeLocation, Hit))
             {
                 Best = Distance;
                 Target = Building;
@@ -11557,7 +11632,7 @@ bool FCoreAthenaBotController::FollowMapMarker(float Now)
     // The storm comes first: a marker outside the circle waits until the circle reaches it.
     FVector StormCenter;
     float StormRadius = 0.0f;
-    if (Manager->GetCurrentSafeZone(StormCenter, StormRadius) && Dist2D(MapMarkerGround, StormCenter) > StormRadius)
+    if ((Manager->GetCurrentSafeZone(StormCenter, StormRadius) && Dist2D(MapMarkerGround, StormCenter) > StormRadius) || !IsOkToReachLocation(MapMarkerGround, Now))
     {
         return false;
     }
@@ -12212,6 +12287,8 @@ bool FCoreAthenaBotController::LootHealing(float Now)
         const FVector Location = LocationOf(Pawn);
         float Best = 4000.0f;
         AFortPickup* Nearest = nullptr;
+        SafeLocationCheckInputData SafeLocation;
+        PrepareSafeLocationBatchCheck(SafeLocation, Now);
         for (const FCoreAthenaBotLoot& Entry : Manager->GetLoot())
         {
             AFortPickup* Pickup = Entry.Pickup.Get();
@@ -12221,7 +12298,7 @@ bool FCoreAthenaBotController::LootHealing(float Now)
             }
             UFortItemDefinition* Definition = Pickup->PrimaryPickupItemEntry.ItemDefinition;
             const float Distance = (Entry.Location - Location).Size();
-            if (Distance < Best && WantsPickup(Definition, false, true) && Helps(GetConsumableInfo(Definition)))
+            if (Distance < Best && WantsPickup(Definition, false, true) && Helps(GetConsumableInfo(Definition)) && EstimateIfSafeToReachLocationBatch(SafeLocation, Entry.Location))
             {
                 Best = Distance;
                 Nearest = Pickup;
@@ -12278,7 +12355,7 @@ bool FCoreAthenaBotController::LootElimination(float Now)
     NextEliminationLootSearch = Now + 0.5f;
     FVector LeashAround;
     float LeashRadius = 0.0f;
-    if (GetSquadLeash(LeashAround, LeashRadius) && Dist2D(EliminationLocation, LeashAround) > LeashRadius)
+    if ((GetSquadLeash(LeashAround, LeashRadius) && Dist2D(EliminationLocation, LeashAround) > LeashRadius) || !IsOkToReachLocation(EliminationLocation, Now))
     {
         return false;
     }

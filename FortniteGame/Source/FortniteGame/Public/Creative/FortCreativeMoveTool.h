@@ -240,7 +240,8 @@ private:
     bool IsOverlappingIdenticalActor(AActor* Actor, const FTransform& Transform);
     AFortPlayerController* GetOwningFortPlayerController() const;
 
-    // Unreflected, next to reflected members (9.00 offsets, the same distance from them on 8.51).
+    // Unreflected, next to reflected members (9.00 offsets, the same distance from them on 8.51, but for the beam's
+    // floats: see TargetTractorBeamOffset).
     bool& bClientNeedsToWaitForReplication() const;
     int32_t& NumberOfReplicatedSelectedActors() const;
     bool& bIsFirstDragTick() const;

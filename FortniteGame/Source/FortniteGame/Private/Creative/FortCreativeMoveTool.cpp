@@ -479,12 +479,15 @@ FTransform& AFortCreativeMoveTool::CameraToWorldAtDragStart() const
 
 float& AFortCreativeMoveTool::TargetTractorBeamOffset() const
 {
-    return *reinterpret_cast<float*>(reinterpret_cast<uintptr_t>(this) + Member_bIsAutoTractorBeamRunning.GetOffsetChecked() + 4);
+    // The next aligned float after the bool: +4 where the bool is aligned itself (9.41 +0xCA8 to 13.20 +0xFA8), +1 on 8.51
+    // (+0xC07, without bIsQuickbarSupported before it), where +4 and +8 would reach the rotation and scaling bools.
+    const uintptr_t Offset = (static_cast<uintptr_t>(Member_bIsAutoTractorBeamRunning.GetOffsetChecked()) + sizeof(bool) + alignof(float) - 1) & ~(alignof(float) - 1);
+    return *reinterpret_cast<float*>(reinterpret_cast<uintptr_t>(this) + Offset);
 }
 
 float& AFortCreativeMoveTool::TractorBeamOffset() const
 {
-    return *reinterpret_cast<float*>(reinterpret_cast<uintptr_t>(this) + Member_bIsAutoTractorBeamRunning.GetOffsetChecked() + 8);
+    return *(&TargetTractorBeamOffset() + 1);
 }
 
 uint8_t* AFortCreativeMoveTool::CachedMoveToolSettings() const

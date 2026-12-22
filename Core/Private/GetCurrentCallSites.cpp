@@ -147,6 +147,10 @@ static bool IsGetWorldCall(const uint8_t* Bytes, int32_t GetWorldIndex)
 // 13.00's AFortMission_RiftSpawners::SetCalendarAllowsActive (0x253B1C0), whose off branch (0x253B2B3) has the director
 // stop spawning (DelayedStopSpawningAndDespawnAI) and whose on branch (0x253B357) lets it spawn again (ToggleAISpawning).
 // Classifying only the first left a map's Creature rifts without Creatures once they had been switched off.
+// AFortGameMode::GetFriendlyActors (13.00 0x22E9EA0, 13.20 0x2370B80, 5.41-12.61 alike) first hands the world to its
+// controller iterator: "call [rax+150h]; mov rcx, rax; lea rdx, [rsp+20h]; mov r12, rax" (GetCurrent at 0x22E9FF9). No
+// other instruction is allowed there: 13.00's AI bot affiliation (0x1C95AB0) stores the world later and asks for the bot
+// manager (0x1C95B35), whose members the votes can't tell from the director's.
 static bool IsWorldInCalleeSavedRegister(uintptr_t Site, uintptr_t Begin, int32_t GetWorldIndex)
 {
     constexpr uint32_t CalleeSaved = (1u << 3) | (1u << 5) | (1u << 6) | (1u << 7) | (1u << 12) | (1u << 13) | (1u << 14) | (1u << 15);
@@ -162,6 +166,7 @@ static bool IsWorldInCalleeSavedRegister(uintptr_t Site, uintptr_t Begin, int32_
     }
 
     int32_t WorldStores = 0;
+    bool bWorldInRax = false;
     for (uintptr_t Address = Begin; Address < Site - 3;)
     {
         hde64s Instruction{};
@@ -187,10 +192,10 @@ static bool IsWorldInCalleeSavedRegister(uintptr_t Site, uintptr_t Begin, int32_
                     || Opcode == 0xC1 || Opcode == 0xD1 || Opcode == 0xD3 || (Opcode == 0xF7 && Instruction.modrm_reg > 1) || (Opcode == 0xFF && Instruction.modrm_reg <= 1));
             if ((bRegDestination && RegOperand(Instruction) == Saved) || (bRmDestination && Rm.Register == Saved))
             {
-                // mov Saved, rax right after call [r+GetWorld*8].
+                // mov Saved, rax while rax still holds the result of call [r+GetWorld*8].
                 const bool bWorldStore = (Opcode == 0x8B && RegOperand(Instruction) == Saved && Rm.Register == 0)
                     || (Opcode == 0x89 && Rm.Register == Saved && RegOperand(Instruction) == 0);
-                if (!bWorldStore || Instruction.rex_w == 0 || !IsGetWorldCall(reinterpret_cast<const uint8_t*>(Address - 6), GetWorldIndex))
+                if (!bWorldStore || Instruction.rex_w == 0 || !bWorldInRax)
                 {
                     return false;
                 }
@@ -202,9 +207,35 @@ static bool IsWorldInCalleeSavedRegister(uintptr_t Site, uintptr_t Begin, int32_
         {
             return false;
         }
+        const bool bKeepsRax = !bTwoByte && (Instruction.flags & F_MODRM)
+            && ((Opcode == 0x8B && RegOperand(Instruction) == Rcx && !RmOperand(Instruction).bMemory && RmOperand(Instruction).Register == 0)
+                || (Opcode == 0x8D && RegOperand(Instruction) != 0 && RmOperand(Instruction).Base == Rsp));
+        bWorldInRax = IsGetWorldCall(reinterpret_cast<const uint8_t*>(Address), GetWorldIndex) || (bWorldInRax && bKeepsRax);
         Address += Length;
     }
     return WorldStores > 0;
+}
+
+// The end of the instruction before the register saves (mov [rsp+disp8|disp32], r64) that end at Address.
+static uintptr_t BeforeRegisterSaves(uintptr_t Address)
+{
+    while (true)
+    {
+        const uint8_t* Save8 = reinterpret_cast<const uint8_t*>(Address - 5);
+        const uint8_t* Save32 = reinterpret_cast<const uint8_t*>(Address - 8);
+        if ((Save8[0] == 0x48 || Save8[0] == 0x4C) && Save8[1] == 0x89 && (Save8[2] & 0xC7) == 0x44 && Save8[3] == 0x24)
+        {
+            Address -= 5;
+        }
+        else if ((Save32[0] == 0x48 || Save32[0] == 0x4C) && Save32[1] == 0x89 && (Save32[2] & 0xC7) == 0x84 && Save32[3] == 0x24)
+        {
+            Address -= 8;
+        }
+        else
+        {
+            return Address;
+        }
+    }
 }
 
 static bool IsGetCurrentOfWorld(uintptr_t Site, uintptr_t Begin, int32_t GetWorldIndex)
@@ -224,17 +255,16 @@ static bool IsGetCurrentOfWorld(uintptr_t Site, uintptr_t Begin, int32_t GetWorl
     // home slot between the two. 9.20/9.21 save with a disp32 (mov [rsp+90h], rsi) in the mission's rift overlap handler,
     // which starts the rift's encounter as a player comes in range (9.21 CL-6922310 0x165C6C0, site 0x165C765; 9.20
     // 0x166AF10, 0x166AFB5): unclassified, a Creature Spawner's rift never started its encounter (#721).
-    const uint8_t* Save8 = reinterpret_cast<const uint8_t*>(Site - 5);
-    const uint8_t* Save32 = reinterpret_cast<const uint8_t*>(Site - 8);
-    const bool bSave8 = (Save8[0] == 0x48 || Save8[0] == 0x4C) && Save8[1] == 0x89 && (Save8[2] & 0xC7) == 0x44 && Save8[3] == 0x24;
-    const bool bSave32 = (Save32[0] == 0x48 || Save32[0] == 0x4C) && Save32[1] == 0x89 && (Save32[2] & 0xC7) == 0x84 && Save32[3] == 0x24;
-    const uintptr_t MoveRcx = bSave8 ? Site - 8 : bSave32 ? Site - 11 : Site - 3;
+    // 13.00 AFortPlayerControllerZone::SlowPeriodicUpdate (0x282FE40, site 0x282FE6D) saves one register before the mov
+    // and two after it.
+    const uintptr_t MoveRcx = BeforeRegisterSaves(Site) - 3;
     const uint8_t* Move = reinterpret_cast<const uint8_t*>(MoveRcx);
     if (Move[0] == 0x48 && Move[1] == 0x8B && Move[2] == 0xC8)
     {
-        const uint8_t* Jz32 = reinterpret_cast<const uint8_t*>(MoveRcx - 6);
-        const uint8_t* Jz8 = reinterpret_cast<const uint8_t*>(MoveRcx - 2);
-        const uintptr_t Test = Jz32[0] == 0x0F && Jz32[1] == 0x84 ? MoveRcx - 9 : Jz8[0] == 0x74 ? MoveRcx - 5 : 0;
+        const uintptr_t JzEnd = BeforeRegisterSaves(MoveRcx);
+        const uint8_t* Jz32 = reinterpret_cast<const uint8_t*>(JzEnd - 6);
+        const uint8_t* Jz8 = reinterpret_cast<const uint8_t*>(JzEnd - 2);
+        const uintptr_t Test = Jz32[0] == 0x0F && Jz32[1] == 0x84 ? JzEnd - 9 : Jz8[0] == 0x74 ? JzEnd - 5 : 0;
         const uint8_t* TestBytes = reinterpret_cast<const uint8_t*>(Test);
         if (Test && TestBytes[0] == 0x48 && TestBytes[1] == 0x85 && TestBytes[2] == 0xC0 && IsGetWorldCall(reinterpret_cast<const uint8_t*>(Test - 6), GetWorldIndex))
         {

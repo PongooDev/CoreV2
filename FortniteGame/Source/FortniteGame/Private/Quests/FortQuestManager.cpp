@@ -3453,6 +3453,48 @@ void UFortQuestManager::SendDamageEventFor(AController* Dealer, AActor* DamagedA
 #endif
 }
 
+// The creature's kind (Pawn.Athena.NPC.*) out of the tags its pawn owns.
+static void AppendCreatureTags(AFortAIPawn* Creature, FGameplayTagContainer& Tags)
+{
+#if WITH_SERVER_CODE
+    const FGameplayTag NPCTag{ FName(L"Pawn.Athena.NPC", FNAME_Find) };
+    if (!NPCTag.TagName.IsNone())
+    {
+        FGameplayTagContainer CreatureTags;
+        UFortQuestManager::AppendOwnedGameplayTags(reinterpret_cast<UObject*>(Creature), CreatureTags);
+        FGameplayTagContainer NPCTags;
+        NPCTags.AddTag(NPCTag);
+        Tags.AppendTags(CreatureTags.Filter(NPCTags));
+    }
+#endif
+}
+
+// 13.20: quest_s13_punchcard_elim_shark_01 asks a Kill event for the shark among the source tags
+// (Pawn.Athena.NPC.Wildlife.SpicySake). Killed (0x237E9D0) isn't given the causer; the source tags it sends are the killer's
+// and the killing hit's (0x237F76C), so a creature's bite shows as Gameplay.Damage.Physical.Creature. A player is the killer
+// by a bite only while riding the creature (bUseTetheredPawnAsInstigator, 0x1A5B440), and the health set's death broadcast
+// is part of the hit, so the rider is still tethered. The victim's DeathTags are filled only after Killed (0x27FB087).
+// Best guess: Epic's stripped SendStatEventWithTags or its caller added the creature. No objective before 13.20 asks for it.
+static void AppendRiddenCreatureTags(AFortPlayerController* Killer, FGameplayTagContainer& SourceTags)
+{
+#if WITH_SERVER_CODE
+    if (!Killer || Packed::Changelist() < 13777676)
+    {
+        return;
+    }
+    const FGameplayTag CreatureDamage{ FName(L"Gameplay.Damage.Physical.Creature", FNAME_Find) };
+    if (CreatureDamage.TagName.IsNone() || !SourceTags.HasTag(CreatureDamage))
+    {
+        return;
+    }
+    AFortPlayerPawn* const Rider = Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Killer->GetPawn()));
+    if (AFortAIPawn* const Creature = Rider ? Cast<AFortAIPawn>(reinterpret_cast<UObject*>(Rider->GetTetherPawn())) : nullptr)
+    {
+        AppendCreatureTags(Creature, SourceTags);
+    }
+#endif
+}
+
 // DamageTags: the damage's own tags (explosive, critical, from above), where the pawn recorded them.
 static void SendDamageEvent(UFortQuestManager* QuestManager, AActor* DamagedActor, int32_t Count, AActor* DamageCauser, const FGameplayTagContainer& DamageTags)
 {
@@ -3491,21 +3533,13 @@ static void SendDamageEvent(UFortQuestManager* QuestManager, AActor* DamagedActo
     {
         SourceTags.AppendTags(static_cast<FGameplayTagContainer&>(reinterpret_cast<UFortItemDefinition*>(WeaponData)->GameplayTags));
     }
-    // 13.00+: a ridden Loot Shark's bite is its rider's damage (bUseTetheredPawnAsInstigator: 13.00's 0x19FC180 names the
-    // shark's TetheredFollower as the instigator and the shark as the causer). 13.20's quest_s13_feat_damage_opponents_lootshark
-    // asks for the shark among the source tags (Pawn.Athena.NPC.Wildlife.SpicySake); 13.00's asks for the bite's own
-    // Gameplay.Damage.Physical.Creature, which DamageTags has.
+    // 13.00+: a ridden Loot Shark's bite is its rider's damage (bUseTetheredPawnAsInstigator: 13.00's 0x19FC180 and 13.20's
+    // 0x1A5B440 name the shark's TetheredFollower as the instigator and the shark as the causer). 13.20's
+    // quest_s13_feat_damage_opponents_lootshark asks for the shark among the source tags (Pawn.Athena.NPC.Wildlife.SpicySake);
+    // 13.00's asks for the bite's own Gameplay.Damage.Physical.Creature, which DamageTags has.
     else if (AFortAIPawn* const Creature = Cast<AFortAIPawn>(reinterpret_cast<UObject*>(DamageCauser)))
     {
-        const FGameplayTag NPCTag{ FName(L"Pawn.Athena.NPC", FNAME_Find) };
-        if (!NPCTag.TagName.IsNone())
-        {
-            FGameplayTagContainer CreatureTags;
-            UFortQuestManager::AppendOwnedGameplayTags(reinterpret_cast<UObject*>(Creature), CreatureTags);
-            FGameplayTagContainer NPCTags;
-            NPCTags.AddTag(NPCTag);
-            SourceTags.AppendTags(CreatureTags.Filter(NPCTags));
-        }
+        AppendCreatureTags(Creature, SourceTags);
     }
     UWorld* const World = PlayerController ? PlayerController->GetWorld() : nullptr;
     if (AFortGameModeAthena* GameMode = World ? Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr)
@@ -4562,6 +4596,10 @@ static void SendStatEventWithTagsHK(UFortQuestManager* This, const void* CustomS
     {
         FCoreAthenaBotManager::NoteNativeKillEvent(TargetObject, Type);
         FCoreAthenaBotManager::AddKillEventTags(TargetObject, reinterpret_cast<AController*>(PlayerControllerOf(PlayerInfo)), EventTargetTags, EventSourceTags);
+    }
+    if (Type == EFortQuestObjectiveStatEvent::GetKill())
+    {
+        AppendRiddenCreatureTags(PlayerControllerOf(PlayerInfo), EventSourceTags);
     }
     if (NeedsLocationTags(Type))
     {

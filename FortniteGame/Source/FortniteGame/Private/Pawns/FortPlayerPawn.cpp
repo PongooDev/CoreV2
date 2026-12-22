@@ -183,6 +183,17 @@ AActor* AFortPlayerPawn::GetVehicleActor() const
     return Params.Call(const_cast<AFortPlayerPawn*>(this)) ? Params.Take<AActor*>(L"ReturnValue") : nullptr;
 }
 
+AActor* AFortPlayerPawn::GetTetherPawn() const
+{
+    UFunction* Function = FindStaticFunction_GetTetherPawn();
+    if (!Function)
+    {
+        return nullptr;
+    }
+    Reflection::FParams Params(Function);
+    return Params.Call(const_cast<AFortPlayerPawn*>(this)) ? Params.Take<AActor*>(L"ReturnValue") : nullptr;
+}
+
 bool AFortPlayerPawn::IsUsingPersonalVehicle() const
 {
     UFunction* Function = FindStaticFunction_IsUsingPersonalVehicle();

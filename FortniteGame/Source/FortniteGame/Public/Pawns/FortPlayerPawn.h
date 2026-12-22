@@ -106,6 +106,8 @@ class AFortPlayerPawn : public AFortPawn
     DefineUFunction(IsUsingPersonalVehicle)
     // 9.10 on.
     DefineUFunction(GetVehicleActor)
+    // 13.00 on.
+    DefineUFunction(GetTetherPawn)
     DefineUFunction(PushAnimBPOverride)
     DefineUFunction(PopAnimBPOverride)
     DefineUFunction(PushFootstepBankOverride)
@@ -189,6 +191,8 @@ public:
     // dismounts the personal vehicle VehicleItem, through its PersonalVehicleAbility.
     void TogglePersonalVehicle(bool bOn, UFortPersonalVehicleItem* VehicleItem);
     AActor* GetVehicleActor() const;
+    // 13.00 and later: the pawn this one is tethered to (the Loot Shark it rides), null where the build has no such function.
+    AActor* GetTetherPawn() const;
     // A long interaction's animation (holding interact on a container or a downed teammate), which the controller's
     // long-interaction start asks of its pawn after OnStartLongInteract unless that skips it: the pawn's virtual (5.30
     // AFortPlayerPawnAthena slot 0x1B8, 0x117EAE0; 5.40 slot 0x1C4, 0x118B8E0) activates the abilities tagged

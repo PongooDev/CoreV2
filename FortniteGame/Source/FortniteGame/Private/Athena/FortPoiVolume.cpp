@@ -124,11 +124,10 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 //   (FindKindInPlace: Athena.Quests.Vault.CattyCorner is the actors and plot named *vault* in Catty Corner's box).
 // - What the first run (when the world is initialized) can't place is tried again when the match starts: the levels the
 //   calendar picks (13.00's water levels) have streamed in by then, with the signs the BusStop and NoFishing sets stand by.
-// - From 13.00 (Season 13) every volume but Biome.Coastal has a place. A landmark's or quest's row, and 13.00's challenge map
-//   entries, are the volume actor's own location, so the brush stands round it by its own origin, in its own outline
-//   (FootprintBoxes) and turned where the data shows it is (TurnOf). Volumes in a plot's own level stand on that plot
-//   (FindInOwnLevel). Biome.Coastal, a ring round the island scaled differently on each axis, has only its size saved, which
-//   doesn't give its scale back; no Season 13 quest uses it.
+// - From 13.00 (Season 13) every volume has a place. A landmark's or quest's row, and 13.00's challenge map entries, are the
+//   volume actor's own location, so the brush stands round it by its own origin, in its own outline (FootprintBoxes) and
+//   turned where the data shows it is (TurnOf). Volumes in a plot's own level stand on that plot (FindInOwnLevel). The turns,
+//   scales and places nothing in the build gives are 12.61's (Season12Transforms), while the brush is 12.61's too.
 // The size is the volume's brush (its UModel bounds, at scale 1: the scale is lost with the component), or what it
 // covers when that is larger. From 10.0 the volume has its own size saved (CurrentFortPoiVolumeSize), which gives the
 // scale back, and with it the spot where it holds its own plots and no other (FitToPlots).
@@ -2341,15 +2340,16 @@ static bool FindSameTagActors(const AFortPoiVolume* Volume, const FWorldData& Da
     }
     SortByPosition(Places);
     Resolved.Places.Add(Places[Rank]);
+    Resolved.bPivot = bVat;
     Resolved.Source = FString::Printf(L"%s, no. %d of %d by position, at %s", *Places[Rank].Name, Rank + 1, Places.Num(), *Describe(Places[Rank].Origin));
     Resolved.bFromLandmark = true;
     Resolved.Kind = L"actor names";
     return true;
 }
 
-// Finds where the data puts a volume, or says why it can't (Reason). PlotMargin and OwnMargin are the widest half of its
-// brush and of its own size (ResolveByName's groups).
-static FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, const FWorldData& Data, float PlotMargin, float OwnMargin, FString& Reason)
+// Finds where the data puts a volume, or says why it can't (Reason). OwnLocation is where 12.61 has it, or null
+// (Season12Transforms). PlotMargin and OwnMargin are the widest half of its brush and of its own size (ResolveByName's groups).
+static FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, const FWorldData& Data, const FVector* OwnLocation, float PlotMargin, float OwnMargin, FString& Reason)
 {
     FResolved Resolved;
     const FString Key = Subject.Name.ToLower();
@@ -2394,6 +2394,15 @@ static FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, 
 
     // Season 11 on, where no plot is tagged for it (12.50 on: none is): the place the challenge map marks for its tag,
     // the build's own location for it, standing over it as over a landmark (its own size).
+    if (Data.HasQuestLocations() && OwnLocation)
+    {
+        Resolved.Places.Add({ L"12.61's volume", FBox(*OwnLocation, *OwnLocation), *OwnLocation });
+        Resolved.Source = FString::Printf(L"where 12.61 has it, at %s", *Describe(*OwnLocation));
+        Resolved.bFromLandmark = true;
+        Resolved.bPivot = true;
+        Resolved.Kind = L"12.61's own transforms";
+        return Resolved;
+    }
     FVector Marked;
     FString MarkedSource;
     if (Data.bMapPoiData && FindQuestIndicatorLocation(Volume, Data, Marked, Resolved.bPivot, MarkedSource))
@@ -2555,14 +2564,150 @@ static FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, 
     return Resolved;
 }
 
-// How much a volume's saved size (CurrentFortPoiVolumeSize) is larger than its brush: the brush component's scale, which
-// the cook took with the component. 1 without a saved size (before 10.0) or a brush. A scale that isn't the same on
-// every axis comes out as their mean.
-static float BrushScaleOf(const AFortPoiVolume* Volume, const FVector& BrushExtent)
+namespace
 {
+    // Where 12.61's own server level (its server assets' Apollo_LocationVolumes) has a volume.
+    struct FSeason12Transform
+    {
+        const wchar_t* Tag;
+        // The brush it goes with: its bounds, and the size the volume was saved with (0: any, and Scale only gives the
+        // proportions).
+        FVector BrushExtent;
+        float SavedSize;
+        // Whether Location is used. The build's own data has the other volumes' (the quest location table).
+        bool bLocation;
+        FVector Location;
+        float Yaw;
+        FVector Scale;
+        // The volume, where two have the same tag and brush.
+        const wchar_t* Name = nullptr;
+    };
+}
+
+// The transforms nothing in the client build gives, from 12.61. The cook takes them with the brush component, and what is left
+// doesn't tell: the discovery mask fits Slurpy Swamp as well either way and has no region for the quest and biome volumes,
+// the saved size is one number for three axes, and the signs don't say which number is theirs nor where the volume lies from
+// them. 13.00 and 13.20 have the same brushes at the same saved sizes, and the signs and bridges these stand by are where
+// 12.60 had them. Used only for a brush that still is 12.61's (FindSeason12Transform): a volume Epic saved again (13.20's
+// NoSwimming.07) goes by the rules. That Epic didn't move one without changing its size can't be seen: the starter island was
+// rebuilt for 13.00 (its warmup starts all stand inside the volume still), and Biome.Coastal is the shore from before the
+// flood. The two slurp vats' actors are where 12.60 had them, but 13.x has them in the factory's inside
+// (Apollo_16x16_SwampFactory_Wet_Int_b), a streamed level: at a 13.00 match's start FindSameTagActors didn't find the two, and
+// both volumes went to the garbage island's Apollo_3x3_GarbageSlurp).
+static const FSeason12Transform Season12Transforms[] =
+{
+    { L"Athena.Location.POI.SlurpySwamp", FVector(13104.0f, 9808.0f, 10000.0f), 1471647700.0f, false, FVector(0.0f, 0.0f, 0.0f), 90.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.UnnamedPOI.SwampVille", FVector(6260.001f, 4500.0024f, 5000.0f), 337751360.0f, false, FVector(0.0f, 0.0f, 0.0f), -180.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.UnnamedPOI.SpyObstacleCourse", FVector(100.0f, 100.0f, 100.0f), 0.0f, false, FVector(0.0f, 0.0f, 0.0f), 0.0f, FVector(21.1875f, 18.1875f, 85.3125f) },
+    { L"Athena.Quests.Location.Under.BigBridgeBlue", FVector(100.0f, 100.0f, 100.0f), 75560000.0f, true, FVector(67320.0f, 16228.0f, -3320.0f), 0.0f, FVector(8.0f, 40.0f, 15.0f) },
+    { L"Athena.Quests.Location.Under.BigBridgePurple", FVector(2400.0f, 850.0f, 700.0f), 27890000.0f, true, FVector(-48380.0f, -40796.0f, -3476.0f), 90.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Quests.Location.Under.BigBridgeRed", FVector(100.0f, 100.0f, 100.0f), 74440000.0f, true, FVector(35075.4f, -24850.875f, -3229.5425f), -90.0f, FVector(6.0f, 40.0f, 15.0f) },
+    { L"Athena.Location.Biome.Coastal", FVector(85087.36f, 7125.1836f, 74.95413f), 107488440000.0f, true, FVector(-44218.996f, -64664.88f, 7426.0f), -5.625f, FVector(1.0f, 17.40625f, 153.9375f) },
+    { L"Athena.Location.Biome.Farmland", FVector(30240.002f, 41504.0f, 10000.0f), 10948158000.0f, true, FVector(35328.0f, 43520.0f, 4096.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.Biome.Forest", FVector(22319.252f, 30077.52f, 10000.0f), 6011224000.0f, true, FVector(-27840.0f, -37184.0f, 4224.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.Biome.Mountain", FVector(51083.2f, 74768.0f, 10000.0f), 33198990000.0f, true, FVector(-93376.0f, -8512.0f, 4224.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.Biome.StarterIsland", FVector(21000.0f, 21000.0f, 7500.0f), 3753000000.0f, true, FVector(178684.0f, -173296.0f, -320.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.Biome.Swamp", FVector(32570.846f, 43180.492f, 10000.0f), 12101659000.0f, true, FVector(-65792.0f, -45824.0f, 4236.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Quests.Location.NoSwimming.01", FVector(2560.0f, 2560.0f, 2560.0f), 57108760.0f, true, FVector(-126567.734f, 80380.2f, -3366.3135f), -30.0f, FVector(0.5f, 1.0f, 0.25f) },
+    { L"Athena.Quests.Location.NoSwimming.02", FVector(2560.0f, 2560.0f, 2560.0f), 60222530.0f, true, FVector(-68949.58f, 127963.0f, -3434.003f), -50.0f, FVector(0.5f, 1.0f, 0.25f) },
+    { L"Athena.Quests.Location.NoSwimming.03", FVector(2560.0f, 2560.0f, 2560.0f), 34406480.0f, true, FVector(-73981.58f, 126475.0f, -3434.003f), -90.0f, FVector(0.5f, 1.0f, 0.25f) },
+    { L"Athena.Quests.Location.NoSwimming.04", FVector(2560.0f, 2560.0f, 2560.0f), 34406400.0f, true, FVector(35665.5f, 83453.92f, -3575.1458f), 90.0f, FVector(0.5f, 1.0f, 0.25f) },
+    { L"Athena.Quests.Location.NoSwimming.05", FVector(2560.0f, 2560.0f, 2560.0f), 26096820.0f, true, FVector(-67101.414f, 2194.7344f, 387.9978f), -30.0f, FVector(0.5f, 0.5f, 0.25f) },
+    { L"Athena.Quests.Location.NoSwimming.06", FVector(2560.0f, 2560.0f, 2560.0f), 26096692.0f, true, FVector(-72421.414f, 2322.7344f, 195.9978f), -60.0f, FVector(0.5f, 0.5f, 0.25f) },
+    { L"Athena.Quests.Location.NoSwimming.07", FVector(2560.0f, 2560.0f, 2560.0f), 14745600.0f, true, FVector(-25523.527f, 28083.004f, -2056.8643f), 0.0f, FVector(0.5f, 0.5f, 0.25f) },
+    { L"Athena.Quests.Location.NoSwimming.08", FVector(2560.0f, 2560.0f, 2560.0f), 14745600.0f, true, FVector(-25387.527f, 31883.004f, 2583.1357f), 0.0f, FVector(0.5f, 0.5f, 0.25f) },
+    { L"Athena.Quests.Location.NoSwimming.09", FVector(2560.0f, 2560.0f, 2560.0f), 60222530.0f, true, FVector(-91029.44f, 109160.39f, -3590.1387f), 50.0f, FVector(1.0f, 0.5f, 0.25f) },
+    { L"Athena.Quests.Location.NoFishing.00", FVector(2250.0f, 1900.0f, 2560.0f), 25498400.0f, true, FVector(-36656.0f, 76612.0f, 3904.0f), 90.0f, FVector(1.0f, 0.5f, 0.25f) },
+    { L"Athena.Quests.Location.NoFishing.01", FVector(4400.0f, 750.0f, 500.0f), 80690000.0f, true, FVector(67284.0f, 16120.0f, -1264.0f), 90.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Quests.Location.NoFishing.02", FVector(2400.0f, 850.0f, 700.0f), 27890000.0f, true, FVector(-48384.0f, -40800.0f, -2064.0f), 90.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Quests.Location.NoFishing.03", FVector(1000.0f, 500.0f, 700.0f), 6960000.0f, true, FVector(-70680.0f, -52148.0f, -2760.0f), 90.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Quests.Location.NoFishing.04", FVector(1000.0f, 500.0f, 700.0f), 6960000.0f, true, FVector(-66556.0f, -58284.0f, -3164.0f), 90.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Quests.Location.NoFishing.05", FVector(1000.0f, 600.0f, 700.0f), 7400000.0f, true, FVector(-56564.0f, -45100.0f, -3216.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Quests.Location.BusStop.01", FVector(2560.0f, 2560.0f, 2560.0f), 14745600.0f, true, FVector(-82920.0f, 56286.0f, 3081.0f), 0.0f, FVector(0.5f, 0.5f, 0.25f) },
+    { L"Athena.Quests.Location.BusStop.02", FVector(2000.0f, 2560.0f, 2560.0f), 12192000.0f, true, FVector(-86406.0f, 17892.0f, 1544.0f), 0.0f, FVector(0.5f, 0.5f, 0.25f) },
+    { L"Athena.Quests.Location.BusStop.03", FVector(2560.0f, 2560.0f, 2560.0f), 14745600.0f, true, FVector(54799.0f, -21002.0f, -2305.0f), 0.0f, FVector(0.5f, 0.5f, 0.25f) },
+    { L"Athena.Quests.Location.BusStop.04", FVector(2560.0f, 2560.0f, 2560.0f), 14745600.0f, true, FVector(-60922.0f, -50167.0f, -3064.0f), 0.0f, FVector(0.5f, 0.5f, 0.25f) },
+    { L"Athena.Quests.Location.BusStop.05", FVector(2560.0f, 2560.0f, 2560.0f), 14745600.0f, true, FVector(30532.0f, -64006.0f, -3243.0f), 0.0f, FVector(0.5f, 0.5f, 0.25f) },
+    { L"Athena.Quests.Location.SlurpVat", FVector(300.0f, 300.0f, 100.0f), 760000.0f, true, FVector(-63224.0f, -42760.0f, -2924.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f), L"FortPoiVolume_Quests_SlurpVat" },
+    { L"Athena.Quests.Location.SlurpVat", FVector(300.0f, 300.0f, 100.0f), 760000.0f, true, FVector(-62252.0f, -42760.0f, -2924.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f), L"FortPoiVolume_Quests_SlurpVat2" },
+};
+
+// The transform 12.61 has for a volume, if its brush is 12.61's. Not where the build has no quest indicator data (Season 11,
+// 12.00), whose volumes were other ones.
+static const FSeason12Transform* FindSeason12Transform(const AFortPoiVolume* Volume, const FVector& BrushExtent)
+{
+    if (!UFortQuestIndicatorData::IsAvailable())
+    {
+        return nullptr;
+    }
     const float Size = Volume->CurrentFortPoiVolumeSize;
-    const float BrushSize = 4.0f * BrushExtent.SizeSquared();
-    return Size > 0.0f && BrushSize > 0.0f ? FMath::Sqrt(Size / BrushSize) : 1.0f;
+    for (const FSeason12Transform& Transform : Season12Transforms)
+    {
+        const FVector Off = Transform.BrushExtent - BrushExtent;
+        const bool bBrush = FMath::Abs(Off.X) < 1.0f && FMath::Abs(Off.Y) < 1.0f && FMath::Abs(Off.Z) < 1.0f
+            && (Transform.SavedSize == 0.0f ? Size > 0.0f : FMath::Abs(Size - Transform.SavedSize) <= Transform.SavedSize * 0.0001f);
+        if (bBrush && (!Transform.Name || Volume->GetName().Equals(Transform.Name)) && Volume->LocationTags.GameplayTags.Contains(FGameplayTag(FName(Transform.Tag))))
+        {
+            return &Transform;
+        }
+    }
+    return nullptr;
+}
+
+// How much a volume's saved size (CurrentFortPoiVolumeSize) is larger than its brush: the brush component's scale, which
+// the cook took with the component. 1 without a saved size (before 10.0) or a brush. The size is one number, so a scale
+// that isn't the same on every axis comes out as their mean, unless
+// - 12.61 has the volume's own (Season12Transforms); or
+// - it was scaled on X and Y or on one axis only: then that scale comes out a round number (a multiple of 1/32 or 1/20, as
+//   they are set in the editor) where the mean doesn't. 12.61's Scrap Yard (0.625 on X and Y), Sweaty Sands (1.1 on X), Box
+//   Factory and teddy bears' base do, and none of its other volumes comes out wrong; 13.00's Catty Corner (1.125 on X and Y)
+//   and flooded Weeping Woods (0.8) are the same.
+static FVector BrushScaleOf(const AFortPoiVolume* Volume, const FVector& BrushExtent)
+{
+    const double Size = static_cast<float>(Volume->CurrentFortPoiVolumeSize);
+    const double Squares[3] = { static_cast<double>(BrushExtent.X) * BrushExtent.X, static_cast<double>(BrushExtent.Y) * BrushExtent.Y, static_cast<double>(BrushExtent.Z) * BrushExtent.Z };
+    const double BrushSize = 4.0 * (Squares[0] + Squares[1] + Squares[2]);
+    if (Size <= 0.0 || BrushSize <= 0.0)
+    {
+        return FVector(1.0f, 1.0f, 1.0f);
+    }
+    if (const FSeason12Transform* Transform = FindSeason12Transform(Volume, BrushExtent))
+    {
+        const FVector Scaled(BrushExtent.X * Transform->Scale.X, BrushExtent.Y * Transform->Scale.Y, BrushExtent.Z * Transform->Scale.Z);
+        return Transform->SavedSize > 0.0f ? Transform->Scale : Transform->Scale * FMath::Sqrt(static_cast<float>(Size) / (4.0f * Scaled.SizeSquared()));
+    }
+    const auto IsRound = [](double Scale)
+    {
+        const auto Off = [Scale](double Steps) { return std::abs(Scale * Steps - std::round(Scale * Steps)) / Steps; };
+        return Scale > 0.25 && Scale < 4.0 && FMath::Min(Off(32.0), Off(20.0)) < 0.00002;
+    };
+    const double Mean = std::sqrt(Size / BrushSize);
+    if (UFortQuestIndicatorData::IsAvailable() && std::abs(Mean - 1.0) > 0.00002 && !IsRound(Mean))
+    {
+        // The axes scaled: X and Y, X, Y, Z.
+        for (const int32_t Axes : { 3, 1, 2, 4 })
+        {
+            double Kept = 0.0;
+            double Changed = 0.0;
+            for (int32_t Axis = 0; Axis < 3; ++Axis)
+            {
+                (Axes >> Axis & 1 ? Changed : Kept) += Squares[Axis];
+            }
+            const double Squared = Changed > 0.0 ? (Size / 4.0 - Kept) / Changed : 0.0;
+            if (Squared > 0.0 && IsRound(std::sqrt(Squared)))
+            {
+                const float Scale = static_cast<float>(std::sqrt(Squared));
+                return FVector(Axes & 1 ? Scale : 1.0f, Axes & 2 ? Scale : 1.0f, Axes & 4 ? Scale : 1.0f);
+            }
+        }
+    }
+    return FVector(1.0f, 1.0f, 1.0f) * static_cast<float>(Mean);
+}
+
+// A point or half size of the brush at a volume's scale.
+static FVector ScaledBy(const FVector& Point, const FVector& Scale)
+{
+    return FVector(Point.X * Scale.X, Point.Y * Scale.Y, Point.Z * Scale.Z);
 }
 
 // The brush's bounds (its UModel's, in the volume's space at scale 1): the extent, and the origin in OutOrigin. Zero
@@ -2584,7 +2729,7 @@ static FVector BrushExtentOf(const AFortPoiVolume* Volume, ptrdiff_t BoundsOffse
 static FVector OwnExtentOf(const AFortPoiVolume* Volume, ptrdiff_t BoundsOffset, FVector& OutOrigin)
 {
     const FVector Extent = BrushExtentOf(Volume, BoundsOffset, OutOrigin);
-    return Extent * BrushScaleOf(Volume, Extent);
+    return ScaledBy(Extent, BrushScaleOf(Volume, Extent));
 }
 
 // Where a volume of this half size stands so that it holds the plots the world settings tag with Tag and no other. The
@@ -2853,7 +2998,7 @@ static const FModelGeometry& ModelGeometry(const TArray<const UObject*>& Models,
 // A brush's outline standing on the map (its actor at Pivot, at Scale, turned by Yaw) as boxes side by side, between Low and
 // High: strips along X, each as wide in Y as the outline is at its middle. Epic's shapes are eight-sided for the most part
 // (a box round one is a fifth too large) and the biomes hollow ones; the strips give them to about one part in 24.
-static TArray<FBox> FootprintBoxes(const TArray<TArray<FVector>>& Faces, const FVector& Pivot, float Scale, float Yaw, float Low, float High)
+static TArray<FBox> FootprintBoxes(const TArray<TArray<FVector>>& Faces, const FVector& Pivot, const FVector& Scale, float Yaw, float Low, float High)
 {
     TArray<TArray<FVector>> Placed;
     TArray<float> Cuts;
@@ -2863,7 +3008,7 @@ static TArray<FBox> FootprintBoxes(const TArray<TArray<FVector>>& Faces, const F
         TArray<FVector> Corners;
         for (const FVector& Point : Face)
         {
-            const FVector Corner = Pivot + TurnedBy(Point * Scale, Yaw);
+            const FVector Corner = Pivot + TurnedBy(ScaledBy(Point, Scale), Yaw);
             Corners.Add(Corner);
             Cuts.Add(Corner.X);
             Outline += Corner;
@@ -3523,8 +3668,9 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         FVector UnusedOrigin;
         const FVector ResolveExtent = OwnExtentOf(Volume, BoundsOffset, UnusedOrigin);
         const FVector UnscaledExtent = BrushExtentOf(Volume, BoundsOffset, UnusedOrigin);
+        const FSeason12Transform* const Transform = FindSeason12Transform(Volume, UnscaledExtent);
         const FResolved Resolved = Subject.Name.IsEmpty() ? FResolved()
-            : Resolve(Volume, Subject, Data, FMath::Max(UnscaledExtent.X, UnscaledExtent.Y), FMath::Max(ResolveExtent.X, ResolveExtent.Y), Reason);
+            : Resolve(Volume, Subject, Data, Transform && Transform->bLocation ? &Transform->Location : nullptr, FMath::Max(UnscaledExtent.X, UnscaledExtent.Y), FMath::Max(ResolveExtent.X, ResolveExtent.Y), Reason);
         if (Resolved.Places.Num() == 0 && bCompare)
         {
             UE_LOG(LogFort, Log, TEXT("POI check: %s (%s) would not be placed: %s"), *Name, *Volume->DescribeLocationTags(), *Reason);
@@ -3589,8 +3735,9 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         }
         FVector Extent(FMath::Max(BrushExtent.X, Reach.X), FMath::Max(BrushExtent.Y, Reach.Y), BrushExtent.Z > 0.0f ? BrushExtent.Z : FMath::Max(Reach.Z, 1000.0f));
         FVector Centre = Covered.GetCenter();
-        const float BrushScale = BrushScaleOf(Volume, BrushExtent);
-        const FVector OwnExtent = BrushExtent * BrushScale;
+        const FVector BrushScale = BrushScaleOf(Volume, BrushExtent);
+        const FVector OwnExtent = ScaledBy(BrushExtent, BrushScale);
+        const FVector OwnOrigin = ScaledBy(BrushOrigin, BrushScale);
         const bool bSizeKnown = bBrushKnown && Volume->CurrentFortPoiVolumeSize > 0.0f;
         const bool bFitted = Resolved.bFromMapData && bSizeKnown && !Resolved.PlotTag.IsNone() && FitToPlots(Data, Resolved.PlotTag, OwnExtent, Centre);
         if (bFitted)
@@ -3620,10 +3767,10 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
             const float CubeHalf = FMath::Sqrt(FMath::Max(static_cast<float>(Volume->CurrentFortPoiVolumeSize), 0.0f) / 12.0f);
             const FVector Own = bBrushKnown ? OwnExtent : FVector(CubeHalf, CubeHalf, CubeHalf);
             const FVector Landmark = Resolved.Places[0].Box.Min;
-            const float MidZ = Landmark.Z + BrushOrigin.Z * BrushScale;
+            const float MidZ = Landmark.Z + OwnOrigin.Z;
             // Where the actor's own location is known, round it as the brush was drawn; otherwise centred on the landmark.
-            const FVector Offset = Resolved.bPivot && bBrushKnown ? FVector(BrushOrigin.X * BrushScale, BrushOrigin.Y * BrushScale, 0.0f) : FVector();
-            Yaw = !bBrushKnown ? 0.0f : Resolved.Yaw != 0.0f ? Resolved.Yaw : !Resolved.bPivot ? 0.0f : TurnOf(Volume, Data, Landmark, Own, Offset);
+            const FVector Offset = Resolved.bPivot && bBrushKnown ? FVector(OwnOrigin.X, OwnOrigin.Y, 0.0f) : FVector();
+            Yaw = !bBrushKnown ? 0.0f : Transform ? Transform->Yaw : Resolved.Yaw != 0.0f ? Resolved.Yaw : !Resolved.bPivot ? 0.0f : TurnOf(Volume, Data, Landmark, Own, Offset);
             const FVector AlongX = TurnedBy(FVector(Own.X, 0.0f, 0.0f), Yaw);
             const FVector AlongY = TurnedBy(FVector(0.0f, Own.Y, 0.0f), Yaw);
             const FVector Half(FMath::Abs(AlongX.X) + FMath::Abs(AlongY.X), FMath::Abs(AlongX.Y) + FMath::Abs(AlongY.Y), Own.Z);

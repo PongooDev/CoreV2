@@ -1025,6 +1025,51 @@ DEFINE_FUNCTION(AFortPlayerPawn::execPopFootstepBankOverride)
     P_NATIVE_END;
 }
 
+// Stripped (12.60 to 21.40; 13.00 exec 0x919C90 -> 0x902840, 13.20 0x91DC70 -> 0x906980, 21.40 0x14AA2DA10 empty
+// too). Best guess from its name and its one Blueprint caller: the Decoy Grenade (B_Athena_DangerGrape) calls it on the copy
+// it has just spawned, with the thrower, so a progressive outfit looks the same on both.
+void AFortPlayerPawn::SetClientObservedStatsFromAnotherPawn(AFortPlayerPawn* OtherPawn)
+{
+#if WITH_SERVER_CODE
+    if (!OtherPawn || OtherPawn == this)
+    {
+        return;
+    }
+    // Value by value: an item also holds its own replication IDs and its handle on the other pawn's StatManager.
+    const TStructArray<FFortClientObservedStat>& OtherStats = OtherPawn->ClientObservedStats.ObservedStats;
+    TStructArray<FFortClientObservedStat>& Stats = ClientObservedStats.ObservedStats;
+    for (int32_t OtherIndex = 0; OtherIndex < OtherStats.Num(); ++OtherIndex)
+    {
+        const FFortClientObservedStat& OtherStat = OtherStats[OtherIndex];
+        FFortClientObservedStat* Stat = nullptr;
+        for (int32_t Index = 0; Index < Stats.Num() && !Stat; ++Index)
+        {
+            if (Stats[Index].StatName == OtherStat.StatName)
+            {
+                Stat = &Stats[Index];
+            }
+        }
+        if (!Stat)
+        {
+            Stat = &Stats.AddDefaulted();
+            Stat->StatName = OtherStat.StatName;
+        }
+        Stat->StatValue = OtherStat.StatValue;
+        ClientObservedStats.MarkItemDirty(*Stat);
+        UE_LOG(LogFortPlayerPawn, Log, TEXT("SetClientObservedStatsFromAnotherPawn: %s = %d"), *OtherStat.StatName.ToString(), static_cast<int32_t>(OtherStat.StatValue));
+    }
+#endif
+}
+
+DEFINE_FUNCTION(AFortPlayerPawn::execSetClientObservedStatsFromAnotherPawn)
+{
+    P_GET_OBJECT(AFortPlayerPawn, Z_Param_OtherPawn);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortPlayerPawn*>(Context)->SetClientObservedStatsFromAnotherPawn(Z_Param_OtherPawn);
+    P_NATIVE_END;
+}
+
 void AFortPlayerPawn::PushAnimBPOverrideHK(AFortPlayerPawn* This, int32_t Priority, UClass* InAnimBPOverride)
 {
     This->PushAnimBPOverride(Priority, InAnimBPOverride);
@@ -1399,6 +1444,13 @@ void AFortPlayerPawn::HookGroupEmoteNative()
 
 void AFortPlayerPawn::HookNatives()
 {
+    // Its exec is shared with other stubs, so the UFunction gets its own native.
+    if (UFunction* const SetObservedStats = FindStaticFunction_SetClientObservedStatsFromAnotherPawn(); SetObservedStats && Finder::ExecRunsStub(SetObservedStats)
+        && Member_ClientObservedStats.IsAvailable() && FFortClientObservedStatArray::IsWritable() && (Natives::FFrame_Step || Finder::ResolveScriptFrame()))
+    {
+        SetObservedStats->SetNativeFunc(&execSetClientObservedStatsFromAnotherPawn);
+        UE_LOG(LogFortPlayerPawn, Log, TEXT("Finder: AFortPlayerPawn::SetClientObservedStatsFromAnotherPawn is stripped, restored (native)"));
+    }
     // The four overrides (6.00 on): each UFunction whose exec calls a stub gets Core's, and the gadget data's direct
     // calls (Finder::GadgetOverrideCalls) go to Core's bodies when they reach that same stub. Builds without them, or
     // that keep them, are left alone.

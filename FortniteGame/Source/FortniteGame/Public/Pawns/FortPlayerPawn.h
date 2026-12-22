@@ -2,6 +2,7 @@
 
 #include "GameplayEffect.h"
 #include "GameplayTagContainer.h"
+#include "Engine/NetSerialization.h"
 #include "Pawns/FortPawn.h"
 #include "Templates/SubclassOf.h"
 #include "UObject/Stack.h"
@@ -71,6 +72,24 @@ public:
     DefineBitfieldUProperty(bUseRequestedSwap)
 };
 
+// 12.00+: the stats a pawn's cosmetics show (a progressive outfit's level), replicated to every client. The pawn registers the
+// names its cosmetics watch (13.00 0x2798030 -> 0x21EBAA0, values 0) and possession by a player hands the array that
+// player's StatManager, which fills the values (0x21EC130). A bot's controller has no StatManager.
+struct FFortClientObservedStat : public FFastArraySerializerItem
+{
+    DefineUnrealStruct(FFortClientObservedStat, FortniteGame)
+    DefineUProperty(FName, StatName)
+    DefineUProperty(int32_t, StatValue)
+    static bool IsWritable() { return Member_StatName.IsAvailable() && Member_StatValue.IsAvailable(); }
+};
+
+struct FFortClientObservedStatArray : public FFastArraySerializer
+{
+    DefineUnrealStruct(FFortClientObservedStatArray, FortniteGame)
+    DefineUStructArrayProperty(FFortClientObservedStat, ObservedStats)
+    static bool IsWritable() { return Member_ObservedStats.IsAvailable() && FFortClientObservedStat::IsWritable(); }
+};
+
 class AFortPlayerPawn : public AFortPawn
 {
     DefineUnrealClass(AFortPlayerPawn, FortniteGame)
@@ -93,6 +112,7 @@ class AFortPlayerPawn : public AFortPawn
     DefineUFunction(PopFootstepBankOverride)
     DefineUFunction(OnRep_AnimBPOverride)
     DefineUFunction(OnRep_FootstepBankOverride)
+    DefineUFunction(SetClientObservedStatsFromAnotherPawn)
     // 8.20 on.
     DefineUFunction(UpdateGameStateModifiedGravity)
     // 11.00 on (synced emotes).
@@ -139,6 +159,7 @@ public:
     // mesh's anim class, keeping OriginalAnimBP, and the footsteps' bank, on the server and each client).
     DefineUProperty(UClass*, AnimBPOverride)
     DefineUProperty(UObject*, FootstepBankOverride)
+    DefineUStructProperty(FFortClientObservedStatArray, ClientObservedStats)
     // 11.00 on: the synced emote's partner (GAB_GroupEmoteRequest sets it on both pawns).
     DefineUProperty(AFortPlayerPawn*, GroupEmoteLookTarget)
     // The gliders that take the place of the loadout's, the last on top (replicated; OnRep_GliderOverride), and whether
@@ -217,6 +238,7 @@ public:
     void PopAnimBPOverride(int32_t Priority, UClass* InAnimBPOverride);
     void PushFootstepBankOverride(int32_t Priority, UObject* InFootstepBankOverride);
     void PopFootstepBankOverride(int32_t Priority, UObject* InFootstepBankOverride);
+    void SetClientObservedStatsFromAnotherPawn(AFortPlayerPawn* OtherPawn);
 
     // From 7.00 (ziplines): the ride's state, replicated (OnRep_ZiplineState sets the zipline movement), and the jump off
     // it, which the server launches as the client does. The jump's two are curve table rows (7.10 +0x1268, 7.20 +0x1270),
@@ -303,6 +325,7 @@ private:
     DECLARE_FUNCTION(execPopAnimBPOverride);
     DECLARE_FUNCTION(execPushFootstepBankOverride);
     DECLARE_FUNCTION(execPopFootstepBankOverride);
+    DECLARE_FUNCTION(execSetClientObservedStatsFromAnotherPawn);
     static void PushAnimBPOverrideHK(AFortPlayerPawn* This, int32_t Priority, UClass* InAnimBPOverride);
     static void PopAnimBPOverrideHK(AFortPlayerPawn* This, int32_t Priority, UClass* InAnimBPOverride);
     static void PushFootstepBankOverrideHK(AFortPlayerPawn* This, int32_t Priority, UObject* InFootstepBankOverride);

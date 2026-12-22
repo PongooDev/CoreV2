@@ -3820,10 +3820,11 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
     {
         CancelHeal();
     }
-    // Nor a build or a box to hide in (a ramp out of where it is stuck is its way to the circle).
+    // Nor a build or a box to hide in (a ramp out of where it is stuck is its way to the circle, and Phoebe's storm task
+    // puts up a defensive piece on the run: cleared here, it never went up).
     if (bHeadingForSafeZone)
     {
-        if (!BuildQueue.bToUnstick)
+        if (!BuildQueue.bToUnstick && !BuildQueue.bOnTheRun)
         {
             ClearBuildingQueue();
         }
@@ -9482,6 +9483,13 @@ bool FCoreAthenaBotController::DefensiveBuilding(float Now, AFortPawn* Threat, c
     {
         return false;
     }
+    // On the way in from the storm, nothing between the bot and the circle (Core's: it would run into its own wall).
+    FVector ZoneCenter;
+    float ZoneRadius = 0.0f;
+    if (bHeadingForSafeZone && Manager->GetSafeZone(ZoneCenter, ZoneRadius) && (Direction2D(Location, ZoneCenter) | Direction2D(Location, ThreatLocation)) > 0.5f)
+    {
+        return false;
+    }
     // One template by its weight. The roof is a cone on the bot's own cell, standing on the ground it stands on (a level
     // up, as Bunker's, it would have no walls to rest on).
     const float TotalWeight = Skills.SingleWallWeight + Skills.SingleRampWeight + Skills.SingleRoofWeight;
@@ -9502,6 +9510,7 @@ bool FCoreAthenaBotController::DefensiveBuilding(float Now, AFortPawn* Threat, c
     {
         return false;
     }
+    BuildQueue.bOnTheRun = true;
     NextDefensiveBuildTime = Now + FMath::Max(Skills.DefensiveBuildingDelayBetweenBuilds + RandomRange(-1.0f, 1.0f) * Skills.DefensiveBuildingDelayDeviationBetweenBuilds, 0.0f);
     static int32_t Logged = 0;
     if (Logged++ < 40)

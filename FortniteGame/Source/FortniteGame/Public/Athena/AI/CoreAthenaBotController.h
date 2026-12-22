@@ -288,6 +288,8 @@ struct FCoreAthenaBotBuildingQueue
     // A way out for a stuck bot (TryToUnstuck's ramps up a hill or out of a basement): its pieces may sit in the
     // landscape, as a player's ramp up a slope does, but not in anyone's piece or a house, and the storm doesn't end it.
     bool bToUnstick = false;
+    // A defensive piece put up on the way in from the storm (DefensiveBuilding): the run doesn't end it.
+    bool bOnTheRun = false;
 };
 
 // 8.30's EAlertLevel (the controller's CurrentAlertLevel, OnPerceptionSensed's state machine).

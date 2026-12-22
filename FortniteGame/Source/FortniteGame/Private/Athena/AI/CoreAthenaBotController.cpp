@@ -3785,7 +3785,7 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         NextPerceptionTime = Now + 0.25f + (NextPerceptionTime <= 0.0f ? static_cast<float>(BotIndex % 8) * 0.033f : 0.0f);
         UpdateCurrentTarget(Now);
     }
-    if (HealingItem && IsInCombat(Now))
+    if (HealingItem && ShouldBreakOffHeal())
     {
         CancelHeal();
     }
@@ -4962,6 +4962,34 @@ bool FCoreAthenaBotController::IsUnderThreat(float Now) const
 bool FCoreAthenaBotController::IsInCombat(float Now) const
 {
     return (CurrentTarget.Get() && bHasVisualLineOfSightOnTarget) || Now - LastHurtTime < 4.0f;
+}
+
+bool FCoreAthenaBotController::ShouldBreakOffHeal()
+{
+    if (LastHurtTime >= HealStartTime)
+    {
+        return true;
+    }
+    AFortPawn* Target = CurrentTarget.Get();
+    if (!Target || !bHasVisualLineOfSightOnTarget)
+    {
+        HealThreatWeapon = nullptr;
+        return false;
+    }
+    const FVector ToBot = LastKnownPosition - LocationOf(Target);
+    if (ToBot.Size() < 6000.0f)
+    {
+        return true;
+    }
+    AFortWeapon* const Weapon = AFortPawn::HasCurrentWeapon() ? static_cast<AFortWeapon*>(Target->CurrentWeapon) : nullptr;
+    const int32_t Rounds = Weapon ? static_cast<int32_t>(Weapon->AmmoCount) : 0;
+    const bool bShot = Weapon && HealThreatWeapon.Get() == Weapon && Rounds < HealThreatAmmo;
+    HealThreatWeapon = Weapon;
+    HealThreatAmmo = Rounds;
+    // Its way: the enemy's body, which turns with its aim, within 10 degrees of the bot.
+    const FVector Facing = reinterpret_cast<AActor*>(Target)->GetActorRotation().Vector();
+    const FVector Way = Direction2D(LocationOf(Target), LastKnownPosition);
+    return bShot && Facing.X * Way.X + Facing.Y * Way.Y > 0.985f * FMath::Sqrt(Facing.X * Facing.X + Facing.Y * Facing.Y);
 }
 
 void FCoreAthenaBotController::StartReload(float Now)
@@ -11938,7 +11966,7 @@ bool FCoreAthenaBotController::Heal(float Now)
 {
 #if WITH_SERVER_CODE
     // 21.40's UFortAthenaAIBotEvaluator_Heal. A player holds the item for its use time (the ability's TriggerDuration),
-    // standing still; a hit or an enemy in sight interrupts it, and the item isn't used up.
+    // standing still; a hit or an enemy that is a danger interrupts it (ShouldBreakOffHeal), and the item isn't used up.
     AFortPlayerPawnAthena* Pawn = GetPawn();
     if (!Pawn)
     {
@@ -11946,7 +11974,7 @@ bool FCoreAthenaBotController::Heal(float Now)
     }
     if (HealingItem)
     {
-        if (IsInCombat(Now))
+        if (ShouldBreakOffHeal())
         {
             CancelHeal();
             return false;
@@ -12045,6 +12073,8 @@ bool FCoreAthenaBotController::Heal(float Now)
     StopMoving();
     CancelReload();
     HealingItem = Best;
+    HealStartTime = Now;
+    HealThreatWeapon = nullptr;
     HealUntil = Now + GetConsumableInfo(Best)->UseTime;
     // The item in the bot's hands while it uses it, as players see a player's.
     if (UFortWeaponItemDefinition* ItemWeapon = Cast<UFortWeaponItemDefinition>(Best))

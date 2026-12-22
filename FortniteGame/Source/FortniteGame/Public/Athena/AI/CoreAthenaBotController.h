@@ -796,6 +796,9 @@ private:
     void CancelReload();
     // In a fight: an enemy in sight, or hurt in the last few seconds (outside the storm).
     bool IsInCombat(float Now) const;
+    // Whether the heal under way breaks off: the bot was hit since it began, or an enemy in sight is within 60 m or shoots
+    // its way (Core's). One far off that does neither doesn't stop it, as it wouldn't a player.
+    bool ShouldBreakOffHeal();
     // An enemy close by in sight (20 m), or hurt in the last 2 s: what stops a revive.
     bool IsUnderThreat(float Now) const;
     // 21.40's UFortAthenaAIBotEvaluator_Heal: out of combat, a bandage, medkit, shield potion or Chug Jug the bot
@@ -1048,6 +1051,10 @@ private:
     TMap<UFortItemDefinition*, int32_t> Consumables;
     UFortItemDefinition* HealingItem = nullptr;
     float HealUntil = 0.0f;
+    float HealStartTime = 0.0f;
+    // The far enemy's gun and its magazine at the last look (ShouldBreakOffHeal): fewer rounds since is a shot.
+    TWeakObjectPtr<AFortWeapon> HealThreatWeapon;
+    int32_t HealThreatAmmo = 0;
     float NextHealCheck = 0.0f;
     float NextHealingLootSearch = 0.0f;
     // LootElimination: where the enemy went down, and until when the bot goes there (AddKill).

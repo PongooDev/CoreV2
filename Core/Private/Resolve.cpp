@@ -13020,6 +13020,96 @@ uint8_t* Finder::AthenaHearingDirectorGetCurrentCall()
     return reinterpret_cast<uint8_t*>(Sites[0]);
 }
 
+bool Finder::AILODComponentGetCurrentCalls(uint8_t*& OutBeginPlayCall, uint8_t*& OutEndPlayCall)
+{
+    // Both end alike (13.00 0x1C7EEA0 and 0x1C845B0, 13.20 0x1CF82B0 and 0x1CFD9C0): `if (AIDirector = GetCurrent(World))
+    // AIDirector->(Un)RegisterLODAIPawn(CachedFortPawn)`: call GetCurrent; test rax, rax; jz; mov rdx, [rbx+CachedFortPawn];
+    // mov rcx, rax; call. AFortAIGoalManager::HookCallSites' vote leaves them out: the world is the component's own
+    // WorldPrivate, not a GetWorld call's.
+    void** OwnVTable = CdoVTable(L"/Script/FortniteGame.FortAthenaAILODComponent");
+    void** BaseVTable = OwnVTable ? CdoVTable(L"/Script/Engine.ActorComponent") : nullptr;
+    const auto RegisterSite = [](uintptr_t Function) -> uintptr_t
+    {
+        for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Function))
+        {
+            const uint8_t* After = reinterpret_cast<const uint8_t*>(Site + 5);
+            if (Finder::BodyIs(Target, { 0x33, 0xC0, 0xC3 }) && After[0] == 0x48 && After[1] == 0x85 && After[2] == 0xC0 && After[3] == 0x74
+                && After[5] == 0x48 && After[6] == 0x8B && After[7] == 0x93 && After[12] == 0x48 && After[13] == 0x8B && After[14] == 0xC8 && After[15] == 0xE8)
+            {
+                return Site;
+            }
+        }
+        return 0;
+    };
+    for (int32_t Index = 1; BaseVTable && Index < 0x80; ++Index)
+    {
+        const uintptr_t BeginPlay = VTableEntry(OwnVTable, Index);
+        const uintptr_t EndPlay = VTableEntry(OwnVTable, Index + 1);
+        if (!BeginPlay || !EndPlay)
+        {
+            break;
+        }
+        if (BeginPlay == VTableEntry(BaseVTable, Index) || EndPlay == VTableEntry(BaseVTable, Index + 1))
+        {
+            continue;
+        }
+        const uintptr_t BeginPlaySite = RegisterSite(BeginPlay);
+        const uintptr_t EndPlaySite = BeginPlaySite ? RegisterSite(EndPlay) : 0;
+        if (EndPlaySite)
+        {
+            OutBeginPlayCall = reinterpret_cast<uint8_t*>(BeginPlaySite);
+            OutEndPlayCall = reinterpret_cast<uint8_t*>(EndPlaySite);
+            Log::Info(L"Finder: UFortAthenaAILODComponent's AFortAIDirector::GetCurrent calls are at 0x{:X} (BeginPlay) and 0x{:X} (EndPlay)", BeginPlaySite - Finder::ImageBase(), EndPlaySite - Finder::ImageBase());
+            return true;
+        }
+    }
+    if (BaseVTable)
+    {
+        Log::Info(L"Finder: UFortAthenaAILODComponent has no stripped AFortAIDirector::GetCurrent calls; left as the build has it");
+    }
+    return false;
+}
+
+bool Finder::ResolvePlayerLODViewConeSettings()
+{
+    // UpdateAILOD (13.00 0x1A66850, 13.20 0x1AC73D0) ends with `if (!Level) Level = DefaultLevel`: movzx r32, byte
+    // [r+DefaultLevel]; jmp rel8. The level the view cones can't go above is the byte before it and the array of view cones
+    // starts 0x12 before it (13.00 0xC58, 0xC69, 0xC6A; 13.20 0xC98, 0xCA9, 0xCAA). All of them are read there.
+    const uintptr_t Reference = First(Finder::StringRefs(L"STAT_FortAI_UpdateAILOD"));
+    const uintptr_t UpdateAILOD = Reference ? Finder::FunctionStart(Reference) : 0;
+    TArray<int32_t> Displacements;
+    TArray<int32_t> Defaults;
+    for (const auto& [Begin, End] : UpdateAILOD ? Finder::FunctionChunks(UpdateAILOD) : std::vector<std::pair<uintptr_t, uintptr_t>>{})
+    {
+        for (uintptr_t Address = Begin; Address + 8 <= End; ++Address)
+        {
+            const uint8_t* Bytes = reinterpret_cast<const uint8_t*>(Address);
+            Displacements.Add(*reinterpret_cast<const int32_t*>(Bytes));
+            if (Bytes[0] == 0x0F && Bytes[1] == 0xB6 && (Bytes[2] & 0xC0) == 0x80 && (Bytes[2] & 0x07) != 0x04 && Bytes[7] == 0xEB)
+            {
+                Defaults.AddUnique(*reinterpret_cast<const int32_t*>(Bytes + 3));
+            }
+        }
+    }
+    int32_t Settings = -1;
+    for (const int32_t Default : Defaults)
+    {
+        const int32_t Array = Default - 0x12;
+        if (Array > 0 && Array % 8 == 0 && Displacements.Contains(Array) && Displacements.Contains(Array + 8) && Displacements.Contains(Default - 1))
+        {
+            Settings = Settings == -1 ? Array : -2;
+        }
+    }
+    if (Settings < 0)
+    {
+        Log::Error(L"Finder: AFortAIDirector::PlayerLODViewConeSettings not found; the AI pawns' detail levels stay as the build has them");
+        return false;
+    }
+    Natives::AFortAIDirector_PlayerLODViewConeSettings = Settings;
+    Log::Info(L"Finder: AFortAIDirector::PlayerLODViewConeSettings +0x{:X}", Settings);
+    return true;
+}
+
 uint8_t* Finder::FortQueryTestGetCurrentCall(const wchar_t* QueryTestClassPath)
 {
     // A query test whose RunTest (slot 0x4F on 13.00, 13.20) does nothing without the AI manager it asks for first and only

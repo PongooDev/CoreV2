@@ -430,6 +430,11 @@ namespace Finder
     // From 5.40: UAthenaAISense_Hearing::Update's AFortAIDirector::GetCurrent call (its one call of the shared return-0
     // stub right after a GetWorld call, in a slot it overrides from UAISense_Hearing). Null (quietly) without the class.
     uint8_t* AthenaHearingDirectorGetCurrentCall();
+    // From 13.00: the stripped AFortAIDirector::GetCurrent calls of UFortAthenaAILODComponent's BeginPlay and EndPlay
+    // (neighbouring slots; 13.00 0x1C7EF29 and 0x1C845D3). False without the class or without both.
+    bool AILODComponentGetCurrentCalls(uint8_t*& OutBeginPlayCall, uint8_t*& OutEndPlayCall);
+    // AFortAIDirector's unreflected PlayerLODViewConeSettings (Natives), from its UpdateAILOD.
+    bool ResolvePlayerLODViewConeSettings();
     // The stripped AI manager GetCurrent a UFortQueryTest's RunTest starts with, or null.
     uint8_t* FortQueryTestGetCurrentCall(const wchar_t* QueryTestClassPath);
     // UAthenaAISystem::UnregisterManagedController (Natives), from AAthenaAIController's UnPossess slot: its one direct

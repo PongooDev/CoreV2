@@ -4,8 +4,10 @@
 #include "Containers/Map.h"
 #include "Engine/World.h"
 #include "EnvironmentQuery/EnvQuery.h"
+#include "Finder.h"
 #include "FortGameModeZone.h"
 #include "Logging/LogMacros.h"
+#include "Math/NumericLimits.h"
 #include "Misc/Optional.h"
 #include "Natives.h"
 #include "ReflectionParams.h"
@@ -468,6 +470,83 @@ AFortAIDirector* AFortAIDirector::GetCurrent(const UObject* WorldContextObject)
     return GameMode ? GameMode->AIDirector : nullptr;
 #else
     return nullptr;
+#endif
+}
+
+// AFortAIDirector::PlayerLODViewConeSettings' element and the bytes after the array, which no build reflects (13.00
+// 0xC58, stride 0x14 in UpdateAILOD; 13.20 0xC98, stride 0x10).
+// A view cone as the director keeps it. A pawn nearer than the distance in front of the level has that level wherever the
+// player looks: the far radius on 13.00 (after the angle, the cone's offset and the near radius), AlwaysVisibleRadius on
+// 13.20 (after the angle and the cone's radius). The rows are as large as their config, FPlayerLODViewConeConfig.
+template <int32_t NumConeParams>
+struct TPlayerLODViewConeSettings
+{
+    float ConeParams[NumConeParams];
+    float DistanceSquared;
+    uint8_t LODLevel;
+};
+
+template <int32_t NumConeParams>
+struct TPlayerLODViewCones
+{
+    TArray<TPlayerLODViewConeSettings<NumConeParams>> Settings;
+    uint8_t Unread;
+    uint8_t HighestLODLevel;
+    uint8_t NotInViewConeLODLevel;
+};
+static_assert(sizeof(TPlayerLODViewConeSettings<3>) == 0x14 && sizeof(TPlayerLODViewConeSettings<2>) == 0x10);
+static_assert(offsetof(TPlayerLODViewCones<3>, HighestLODLevel) == 0x11 && offsetof(TPlayerLODViewCones<2>, NotInViewConeLODLevel) == 0x12);
+
+static int32_t PlayerLODViewConeSettingsSize()
+{
+    static UScriptStruct* const Config = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.PlayerLODViewConeConfig");
+    return Config ? Config->GetStructureSize() : 0;
+}
+
+template <int32_t NumConeParams>
+static bool SetEverywhere(void* Address, uint8_t LODLevel)
+{
+    TPlayerLODViewCones<NumConeParams>& ViewCones = *static_cast<TPlayerLODViewCones<NumConeParams>*>(Address);
+    if (ViewCones.Settings.Num() > 0)
+    {
+        return false;
+    }
+    ViewCones.Settings.Add(TPlayerLODViewConeSettings<NumConeParams>{ {}, TNumericLimits<float>::Max(), LODLevel });
+    ViewCones.HighestLODLevel = LODLevel;
+    ViewCones.NotInViewConeLODLevel = LODLevel;
+    return true;
+}
+
+bool AFortAIDirector::CanInitPlayerLODViewConeSettings()
+{
+    const int32_t Size = PlayerLODViewConeSettingsSize();
+    return (Size == sizeof(TPlayerLODViewConeSettings<3>) || Size == sizeof(TPlayerLODViewConeSettings<2>)) && Member_DespawnAIType.IsAvailable() && Finder::ResolvePlayerLODViewConeSettings();
+}
+
+void AFortAIDirector::InitPlayerLODViewConeSettings()
+{
+#if WITH_SERVER_CODE
+    if (Natives::AFortAIDirector_PlayerLODViewConeSettings < 0)
+    {
+        return;
+    }
+    // 13.00 and 13.20 read the view cones (UpdateAILOD), but the client exe has nothing that fills them. Epic's own come
+    // from UAthenaAISettings::PlayerLODViewConeConfigs (13.00's constructor 0x1A0B360: Normal within 30000 of a player,
+    // BelowNormal within 60000); the level past the last one isn't in the exe. BelowNormal has the bots think every 1.5 to
+    // 3 s and Lower every 3 to 6 s (AILODCurveTable), so until that is measured in a match every pawn is Normal, the level
+    // it has had so far. Left empty, the director uses Save the World's MaxNormalLODDistanceToPlayer: Lower past 1000.
+    void* const ViewCones = reinterpret_cast<uint8_t*>(this) + Natives::AFortAIDirector_PlayerLODViewConeSettings;
+    const uint8_t Normal = EFortAILODLevel::GetNormal();
+    if (!(PlayerLODViewConeSettingsSize() == sizeof(TPlayerLODViewConeSettings<3>) ? SetEverywhere<3>(ViewCones, Normal) : SetEverywhere<2>(ViewCones, Normal)))
+    {
+        return;
+    }
+    // The native default, Distance, despawns every AFortAIPawn on the list with no player within DespawnDistance (10000),
+    // one per DespawnInterval: the Loot Sharks and other creatures away from the players. 🟡 Inferred: Epic's Battle Royale
+    // director turns it off; neither type does nothing in UpdateAILOD (13.00 0x1A66850).
+    constexpr uint8_t DespawnNone = 2;
+    DespawnAIType = DespawnNone;
+    UE_LOG(LogFortAIDirector, Log, TEXT("AIDirector: every registered AI pawn's detail level is Normal (%d)"), Normal);
 #endif
 }
 

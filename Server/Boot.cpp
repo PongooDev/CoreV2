@@ -73,6 +73,7 @@
 #include "McpProfileGroup.h"
 #include "Athena/AI/AthenaAIPerceptionComponent.h"
 #include "Athena/AI/AthenaAISense_Hearing.h"
+#include "Athena/AI/FortAthenaAILODComponent.h"
 #include "Camera/FortPlayerCameraZone.h"
 #include "Building/BuildingPropMusicPlayer.h"
 #include "Building/BuildingPropPlaygroundMusicPlayer.h"
@@ -788,6 +789,8 @@ static void InstallHooks()
             UAthenaAIPerceptionComponent::EnableServerSenses();
             // The players' footsteps reaching that AI's hearing (#730).
             UAthenaAISense_Hearing::HookCallSites();
+            // 13.00+: the AI pawns' detail levels, which only the AI director raises again (a hooked Loot Shark).
+            UFortAthenaAILODComponent::HookCallSites();
             // 10.40's The End (BP_NightNight_Scripting): its three natives' bodies are missing from the exe.
             ANightNightBase::HookNatives();
             Finder::ResolveLootTierRedirectLive();

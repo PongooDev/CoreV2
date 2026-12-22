@@ -329,6 +329,8 @@ namespace Natives
     // callback (0x1404970) with the lea that binds it (in the mutator's spawning update, 0x1406040), and its
     // OnAllBotsSpawned vtable slot (0x164, 0x13FDCC0). The names are 21.40's (UAthenaAIServicePlayerBots).
     inline ptrdiff_t AFortGameModeAthena_PauseWarmupOffset = -1;
+    // 13.00+: the director's view cones (Finder::ResolvePlayerLODViewConeSettings).
+    inline ptrdiff_t AFortAIDirector_PlayerLODViewConeSettings = -1;
     inline uint8_t AFortGameModeAthena_PauseWarmupMask = 0;
     inline ptrdiff_t AFortAthenaMutator_Bots_AllBotsSpawnedOffset = -1;
     inline void (*AFortAthenaMutator_Bots_UnpauseWarmupFailSafe)(AFortAthenaMutator_Bots* This) = nullptr;

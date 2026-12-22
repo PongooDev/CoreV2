@@ -14,6 +14,12 @@
 class UEnvQuery;
 class UFortAIEncounterInfo;
 
+class EFortAILODLevel
+{
+    DefineUnrealEnum(EFortAILODLevel, FortniteGame)
+    DefineUEnumValue(Normal)
+};
+
 class EFortCombatFactors
 {
     DefineUnrealEnum(EFortCombatFactors, FortniteGame)
@@ -239,10 +245,17 @@ public:
     DefineUProperty(float, MaxNormalLODDistanceToPlayer)
     DefineUProperty(float, AIRelevantDistanceToPlayer)
     DefineUProperty(float, EncounterRelevantDistanceToPlayer)
+    // EDespawnAIType: Relevancy 0, Distance 1 (the native default), MAX 2.
+    DefineOptionalUProperty(uint8_t, DespawnAIType)
 
     static AFortAIDirector* GetCurrent(const UObject* WorldContextObject);
     // 4.0: LootDropDenialQuery, null on builds without it.
     const FGameplayTagQuery* GetLootDropDenialQuery() const { return Member_LootDropDenialQuery.IsAvailable() ? &GetMember_LootDropDenialQuery() : nullptr; }
+
+    // 13.00+, Battle Royale, before the first AI pawn is on the director's list: PlayerLODViewConeSettings and DespawnAIType,
+    // which Epic's own (server only) director brings.
+    void InitPlayerLODViewConeSettings();
+    static bool CanInitPlayerLODViewConeSettings();
 
     void StopEncounter(UFortAIEncounterInfo* EncounterToStop, EFortObjectiveStatus EncounterStopReason, bool bForceKillAI = false, bool bBroadcastStop = true);
 

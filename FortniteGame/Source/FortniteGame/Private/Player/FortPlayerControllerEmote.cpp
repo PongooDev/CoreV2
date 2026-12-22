@@ -18,6 +18,7 @@
 #include "HAL/IConsoleManager.h"
 #include "Hooks.h"
 #include "Items/FortItemDefinition.h"
+#include "Kismet/GameplayStatics.h"
 #include "Log.h"
 #include "Math/Rotator.h"
 #include "Natives.h"
@@ -347,9 +348,9 @@ static void UpdateActiveSprayInstances(AFortPlayerController* PlayerController)
     }
 
     // The decal the last spray placed (the ability spawns it once its montage starts, after the RPC has returned).
-    for (TObjectIterator<AFortSprayDecalInstance> It; It; ++It)
+    for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(PlayerController, AFortSprayDecalInstance::StaticClass()))
     {
-        AFortSprayDecalInstance* Decal = *It;
+        AFortSprayDecalInstance* const Decal = static_cast<AFortSprayDecalInstance*>(Actor);
         if (IsSprayAlive(Decal) && GetSpawningPlayerController(Decal) == PlayerController && !Active.Contains(Decal))
         {
             Active.Add(Decal);

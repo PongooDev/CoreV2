@@ -5,12 +5,14 @@
 #include "Finder.h"
 #include "FortGameState.h"
 #include "FortGameStateOutpost.h"
+#include "FortWorldManager.h"
 #include "FortZoneTheme.h"
 #include "GameFramework/GameMode.h"
 #include "GameThread.h"
 #include "Hooks.h"
 #include "Logging/LogMacros.h"
 #include "Math/UnrealMathUtility.h"
+#include "Missions/FortMissionManager.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
 #include "Online/NotForLicensees/FortMcpConfig.h"
@@ -172,6 +174,31 @@ void AFortGameModeOutpost::OnLeaveOutpostAsParty()
     // sends every primary AFortPlayerController ClientStayWithParty (a bool from 6.31, sent true; the client stores it
     // on its game instance for the frontend, 7.10 0x12B6EA0), then ReturnToMainMenuHost sends each one
     // ClientReturnToMainMenuWithTextReason. Nothing of it goes through the backend.
+    // 10.40 to 13.20 have no ClientStayWithParty (8.51 is the last seen with it), and 21.40's OnLeaveOutpostAsParty
+    // (0x14AEACD50) is the zone's end instead: AFortWorldManager::SetZoneFinished(false), then the mission manager's
+    // OnZoneEnd(false). The outpost has no active spawn pad, so AFortGameModeZone::OnZoneEnd (13.20 0x2379D10) goes straight
+    // on to ReturnToMainMenuHost. It fits those builds' BP_PlayerControllerOutpost, which sets the zone's completion result
+    // first.
+    static const bool bHasStayWithParty = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerController:ClientStayWithParty") != nullptr;
+    if (!bHasStayWithParty)
+    {
+        UWorld* const World = GetWorld();
+        AFortGameState* const GameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+        AFortWorldManager* const WorldManager = GameState ? static_cast<AFortWorldManager*>(GameState->WorldManager) : nullptr;
+        AFortMissionManager* const MissionManager = GameState ? static_cast<AFortMissionManager*>(GameState->MissionManager) : nullptr;
+        // Core's: a second request while the first one's return is under way would score the players again.
+        if (!WorldManager || !MissionManager || Natives::AFortMissionManager_OnZoneEndIndex < 0 || WorldManager->bZoneFinished)
+        {
+            UE_LOG(LogFortOutpost, Warning, TEXT("OnLeaveOutpostAsParty: %s can't end the zone (world manager %d, mission manager %d, OnZoneEnd slot %d) or has ended it"), *GetName(), WorldManager != nullptr, MissionManager != nullptr,
+                Natives::AFortMissionManager_OnZoneEndIndex);
+            return;
+        }
+        UE_LOG(LogFortOutpost, Log, TEXT("OnLeaveOutpostAsParty: %s ends the zone, which sends everyone back to the main menu"), *GetName());
+        WorldManager->bZoneFinished = true;
+        WorldManager->bZoneCompleted = false;
+        CallVirtual<void>(MissionManager, Natives::AFortMissionManager_OnZoneEndIndex, false);
+        return;
+    }
     if (!Finder::ResolveLeaveOutpostLive())
     {
         return;

@@ -274,7 +274,7 @@ public:
     // Navigation for the bots (Core's UAthenaNavSystem): whether the invoker navmesh is up.
     bool HasNavigation() const { return bHasNavigation; }
     AFortGameModeAthena* GetGameMode() const;
-    // The next safe zone (its centre and radius), when there is one.
+    // The next safe zone (its centre and radius, 0 for the last circle), when there is one.
     bool GetSafeZone(FVector& OutCenter, float& OutRadius) const;
     // The storm circle as it is now, when there is one.
     bool GetCurrentSafeZone(FVector& OutCenter, float& OutRadius) const;

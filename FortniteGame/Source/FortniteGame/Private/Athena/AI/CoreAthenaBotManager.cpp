@@ -1465,7 +1465,9 @@ bool FCoreAthenaBotManager::GetSafeZone(FVector& OutCenter, float& OutRadius) co
     }
     OutCenter = Indicator->NextCenter;
     OutRadius = Indicator->NextRadius;
-    return OutRadius > 0.0f;
+    // The last circle closes to nothing (Default.SafeZone.Radius's last row, 8.51 Endgame's circle 5: 10000 to 0): a safe zone
+    // of radius 0. Before the first circle there is no shrink time.
+    return OutRadius > 0.0f || (static_cast<float>(Indicator->Radius) > 0.0f && GetSafeZoneFinishShrinkTime() > 0.0f);
 }
 
 bool FCoreAthenaBotManager::GetCurrentSafeZone(FVector& OutCenter, float& OutRadius) const

@@ -7415,9 +7415,15 @@ bool FCoreAthenaBotController::Storm(float Now)
     {
         return false;
     }
+    // The last circle closes to a point: nothing is inside it, so only once it is time to run there.
+    if (Radius <= 0.0f && !bHeadingForSafeZone)
+    {
+        return false;
+    }
     const FVector Location = LocationOf(GetPawn());
     // Once on its way in, it goes well inside (it stopped at the edge, wandered out and turned back in).
-    if (Dist2D(Location, Center) <= Radius * (Goal == ECoreAthenaBotGoal::Storm ? 0.75f : 0.95f))
+    // 0.9 is ShouldHeadForSafeZone's: with 0.95 a bot between the two kept losing its heals and builds and did not run.
+    if (Dist2D(Location, Center) <= Radius * (Goal == ECoreAthenaBotGoal::Storm ? 0.75f : bHeadingForSafeZone ? 0.9f : 0.95f))
     {
         return false;
     }

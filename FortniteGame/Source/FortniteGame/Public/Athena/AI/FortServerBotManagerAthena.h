@@ -189,6 +189,11 @@ public:
     // already there: CachePointsOnNavMesh's caches and its 1 s timer, which would empty the places Core's SetBotMutator
     // fills in after it.
     void ResetPointsOnNavMesh();
+    // How many squads may drop at the secondary POI list too: UseAllBattleBusPOIsSquadRatio (0.55) of the squads the bots
+    // have. The build's setup works it out in SetBotMutator, before the first bot has a squad, so it stays 0 and every bot
+    // drops at the few primary POIs. 21.40's PlacePlayerBotsInAircraft (0x1536BAA40) sets it again once the bots are
+    // aboard; 13.00's own boarding is stripped, so Core's (AFortGameStateAthena::PlaceBotsInAircraft) does too.
+    void InitRemainingSquadsToUseAllPOIs();
     // The stripped parts SetBotMutator's moment runs on Core: SupportedItemTags, the world's loot in the loot octree, the
     // supply drop status timer and the next bot's team. 11.30 (CL-10708866 0x1622860) compiles SetBotMutator back in
     // with the bus drop spots only, so Core runs these the tick after its BeginPlay call (StartBotMutatorServicesNextTick).

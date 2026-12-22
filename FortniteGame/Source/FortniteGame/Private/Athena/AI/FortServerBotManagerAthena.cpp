@@ -98,6 +98,22 @@ void UFortServerBotManagerAthena::SetBotMutator(AFortAthenaMutator_Bots* InBotMu
 #endif
 }
 
+void UFortServerBotManagerAthena::InitRemainingSquadsToUseAllPOIs()
+{
+#if WITH_SERVER_CODE
+    // The native manager only (13.00+): the 11.50-12.61 Blueprint's keeps the drop it has.
+    if (reinterpret_cast<UObject*>(this)->GetClass() != StaticClass() || !HasBusDropPOIs() || !Finder::ResolveRemainingSquadsToUseAllPOIsLive())
+    {
+        return;
+    }
+    const int32_t& Remaining = *reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(this) + Natives::UFortServerBotManagerAthena_RemainingSquadsToUseAllPOIsOffset);
+    const int32_t Before = Remaining;
+    Natives::UFortServerBotManagerAthena_InitRemainingSquadsToUseAllPOIs(this);
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %d squads may drop at all %d bus POIs (%d before they boarded), the rest at the %d primary ones"), Remaining,
+        GetMember_BattleBusTagQueryPOIList().Num() + GetMember_SecondaryBattleBusTagQueryPOIList().Num(), Before, GetMember_BattleBusTagQueryPOIList().Num());
+#endif
+}
+
 void UFortServerBotManagerAthena::ResetPointsOnNavMesh()
 {
 #if WITH_SERVER_CODE

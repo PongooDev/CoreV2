@@ -856,6 +856,10 @@ void AFortGameStateAthena::PlaceBotsInAircraft()
         // from its root so it picks the bus branch.
         Restarted += bInBus && RestartBrainOf(Actor) ? 1 : 0;
     }
+    if (BotManager)
+    {
+        BotManager->InitRemainingSquadsToUseAllPOIs();
+    }
     UE_LOG(LogFortGameStateAthena, Log, TEXT("Battle Royale bots: %d of %d player bots boarded the aircraft, %d with AIEvaluator_Global_IsInBus set, %d behavior trees restarted on the bus branch, %d in their squad's map"),
         Boarded, Bots, InBus, Restarted, BotsAboard.SquadMembers);
 

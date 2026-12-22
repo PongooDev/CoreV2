@@ -17678,6 +17678,47 @@ bool Finder::ResolveBusDropPOILocationsLive()
     return true;
 }
 
+bool Finder::ResolveRemainingSquadsToUseAllPOIsLive()
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::UFortServerBotManagerAthena_InitRemainingSquadsToUseAllPOIs != nullptr;
+    }
+    bSearched = true;
+    if (!Finder::ResolveBusDropPOILocationsLive())
+    {
+        return false;
+    }
+    // 13.00 (CL-13649278) 0x1E36E60: ... mov eax, [rbx+970h]; sub eax, [rbx+99Ch] (AlreadyUsedBotsSquadId.Num());
+    // movd xmm1, eax; cvtdq2ps xmm1, xmm1; mulss xmm1, xmm0; cvttss2si eax, xmm1; mov [rbx+900h], eax.
+    uintptr_t Found = 0;
+    ptrdiff_t Offset = -1;
+    int32_t Matches = 0;
+    for (const auto& [Site, Target] : Finder::DecodedDirectCalls(reinterpret_cast<uintptr_t>(Natives::UFortServerBotManagerAthena_CacheBusDropPOILocations)))
+    {
+        for (uintptr_t At = Target; IsInText(At) && Target != Found && At < Target + 0x60; ++At)
+        {
+            if (Byte(At) == 0x8B && Byte(At + 1) == 0x83 && Byte(At + 6) == 0x2B && Byte(At + 7) == 0x83 && Byte(At + 12) == 0x66 && Byte(At + 13) == 0x0F && Byte(At + 14) == 0x6E
+                && Byte(At + 23) == 0xF3 && Byte(At + 24) == 0x0F && Byte(At + 25) == 0x2C && Byte(At + 27) == 0x89 && Byte(At + 28) == 0x83)
+            {
+                ++Matches;
+                Found = Target;
+                Offset = *reinterpret_cast<const int32_t*>(At + 29);
+            }
+        }
+    }
+    if (Matches != 1)
+    {
+        Log::Info(L"Finder: UFortServerBotManagerAthena's RemainingSquadsToUseAllPOIs step not found ({} candidates)", Matches);
+        return false;
+    }
+    Natives::UFortServerBotManagerAthena_InitRemainingSquadsToUseAllPOIs = reinterpret_cast<decltype(Natives::UFortServerBotManagerAthena_InitRemainingSquadsToUseAllPOIs)>(Found);
+    Natives::UFortServerBotManagerAthena_RemainingSquadsToUseAllPOIsOffset = Offset;
+    Log::Info(L"Finder: UFortServerBotManagerAthena's RemainingSquadsToUseAllPOIs (+0x{:X}) is set at 0x{:X}", Offset, Found - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveCachePointsOnNavMeshTimerLive()
 {
     static bool bSearched = false;

@@ -143,7 +143,10 @@ static bool IsGetWorldCall(const uint8_t* Bytes, int32_t GetWorldIndex)
 
 // The world kept in a callee-saved register from the function's start: 13.00 AFortPawn::PossessedBy (0x277F4B0) does
 // "call [rax+150h]; mov r12, rax" first and ends with "mov rcx, r12; call GetCurrent" (0x277F8AB) before
-// AFortAIDirector::RegisterPawn. Only one write into that register before the site, GetWorld's result.
+// AFortAIDirector::RegisterPawn. Every write into that register before the site is GetWorld's result: one a branch in
+// 13.00's AFortMission_RiftSpawners::SetCalendarAllowsActive (0x253B1C0), whose off branch (0x253B2B3) has the director
+// stop spawning (DelayedStopSpawningAndDespawnAI) and whose on branch (0x253B357) lets it spawn again (ToggleAISpawning).
+// Classifying only the first left a map's Creature rifts without Creatures once they had been switched off.
 static bool IsWorldInCalleeSavedRegister(uintptr_t Site, uintptr_t Begin, int32_t GetWorldIndex)
 {
     constexpr uint32_t CalleeSaved = (1u << 3) | (1u << 5) | (1u << 6) | (1u << 7) | (1u << 12) | (1u << 13) | (1u << 14) | (1u << 15);
@@ -201,7 +204,7 @@ static bool IsWorldInCalleeSavedRegister(uintptr_t Site, uintptr_t Begin, int32_
         }
         Address += Length;
     }
-    return WorldStores == 1;
+    return WorldStores > 0;
 }
 
 static bool IsGetCurrentOfWorld(uintptr_t Site, uintptr_t Begin, int32_t GetWorldIndex)

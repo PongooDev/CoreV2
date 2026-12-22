@@ -325,6 +325,10 @@ UFortCurieSpatialManager* FFortCurieGrassGrid::GetSpatialManager() const
 // IgniteGrassInBounds with the actor's own propagation data. 13.x's stripped body also names the collision profile
 // FortSupplyDropGroundTrace (likely a trace for the ground below the actor); IgniteGrassInBounds only lights grass whose
 // surface is inside the bounds, so an actor above the ground lights none without it.
+// 13.20's own bug, kept: IgniteGrassInBounds skips a cell when the hit just above its grass is another actor than the
+// burning one (0x225A396), and that map's PlayableBoundsVolume (a TriggerVolume over the whole island, not in 13.00's) is a
+// hit in every cell. So a burning wall lights no grass there; an actor right above a cell's middle still does. 21.40 leaves
+// AVolume hits out (HandleRootLandscapeCellTraceCompleted).
 void FFortCurieGrassGrid::NotifyActorIgnited(AActor* Actor, const TSharedPtr<FFortCurieFirePropagationData>& PropagationData)
 {
 #if WITH_SERVER_CODE

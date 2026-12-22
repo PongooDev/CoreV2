@@ -76,15 +76,25 @@ bool ABuildingProp_CreaturePlacer::FindStrippedSpawnRift(uintptr_t Function, uin
 bool ABuildingProp_CreaturePlacer::IsSwitchOnOnly(uintptr_t Function)
 {
     // 11.01 0x14FD8E0: "cmp byte ptr [rcx+bEnabledOnGameState], 0; jz; cmp dl, [rcx+GameStateEnable]; jnz". 11.20 (CL-10297577
-    // 0x15C84C0) has the state in r8b, after the minigame.
+    // 0x15C84C0) has the state in r8b, after the minigame. 13.30 (0x20FE340) stores it between the first compare and its
+    // jump: "mov [rcx+CurrentMinigameState], r8b".
     if (!Function || !Member_bEnabledOnGameState.IsAvailable() || !Member_GameStateEnable.IsAvailable())
     {
         return false;
     }
     const uint8_t* Code = reinterpret_cast<const uint8_t*>(Function);
-    const uint8_t* const StateTest = bStateChangedPassesMinigame ? Code + 10 : Code + 9;
-    return Code[0] == 0x80 && Code[1] == 0xB9 && *reinterpret_cast<const int32_t*>(Code + 2) == Member_bEnabledOnGameState.GetOffsetChecked() && Code[6] == 0x00 && Code[7] == 0x74
-        && (!bStateChangedPassesMinigame || Code[9] == 0x44) && StateTest[0] == 0x3A && StateTest[1] == (bStateChangedPassesMinigame ? 0x81 : 0x91)
+    if (Code[0] != 0x80 || Code[1] != 0xB9 || *reinterpret_cast<const int32_t*>(Code + 2) != Member_bEnabledOnGameState.GetOffsetChecked() || Code[6] != 0x00)
+    {
+        return false;
+    }
+    const uint8_t* Jump = Code + 7;
+    if (bStateChangedPassesMinigame && Member_CurrentMinigameState.IsAvailable() && Jump[0] == 0x44 && Jump[1] == 0x88 && Jump[2] == 0x81
+        && *reinterpret_cast<const int32_t*>(Jump + 3) == Member_CurrentMinigameState.GetOffsetChecked())
+    {
+        Jump += 7;
+    }
+    const uint8_t* const StateTest = bStateChangedPassesMinigame ? Jump + 3 : Jump + 2;
+    return Jump[0] == 0x74 && (!bStateChangedPassesMinigame || Jump[2] == 0x44) && StateTest[0] == 0x3A && StateTest[1] == (bStateChangedPassesMinigame ? 0x81 : 0x91)
         && *reinterpret_cast<const int32_t*>(StateTest + 2) == Member_GameStateEnable.GetOffsetChecked() && StateTest[6] == 0x75;
 }
 
@@ -131,7 +141,8 @@ void ABuildingProp_CreaturePlacer::HookVTables()
 // 10.31 0x13C9E90, 10.40 0x13C8C80, 11.01 0x14FE4E0: "if (CreatureKilledTransmitComponent && Killer)", then a tail jump into
 // the shared empty function. AFortAIPawn's damage (11.01 0x1A6D060) calls it through the rift (AAthenaCreativeRift 0x10737B0
 // -> ParentTrap) as the pawn's health runs out, with the damage's instigating controller: a player's, an AI's, or none for
-// the storm or a fall, which the build's own check drops.
+// the storm or a fall, which the build's own check drops. 13.30 (0x20FF070) calls the empty function instead, then adds the
+// pawn to KilledAIs, so that NotifyAIPawnDespawned (0x20FEFF0) switches the rift on again only for a creature nobody killed.
 void ABuildingProp_CreaturePlacer::SendCreatureKilledMessageCall(UFortGameplayTriggerMessageComponent* TransmitComponent, AController* Killer)
 {
 #if WITH_SERVER_CODE
@@ -162,11 +173,20 @@ void ABuildingProp_CreaturePlacer::HookCallSites()
     const int32_t DestroyRiftSlot = Finder::ImplementationIndex(DestroyRiftFunction);
     for (int32_t Index = DestroyRiftSlot + 1; VTable && DestroyRiftSlot >= 0 && Index <= DestroyRiftSlot + 6; ++Index)
     {
-        // "mov rcx, [rcx+CreatureKilledTransmitComponent]; test rcx, rcx; jz; test r8, r8; jz; mov rdx, r8; jmp nullsub"
+        // "mov rcx, [rcx+CreatureKilledTransmitComponent]; test rcx, rcx; jz; test r8, r8; jz; mov rdx, r8; jmp nullsub";
+        // 13.30: "call nullsub", after a prologue of 16 bytes ("mov [rsp+18h], rbx; push rdi; sub rsp, 20h; mov rbx, rcx;
+        // mov rdi, rdx").
         uint8_t* Code = static_cast<uint8_t*>(VTable[Index]);
+        const bool bHasPrologue = Code[0] == 0x48 && Code[1] == 0x89 && Code[2] == 0x5C && Code[3] == 0x24 && Code[5] == 0x57
+            && Code[6] == 0x48 && Code[7] == 0x83 && Code[8] == 0xEC && Code[10] == 0x48 && Code[11] == 0x8B && Code[12] == 0xD9
+            && Code[13] == 0x48 && Code[14] == 0x8B && Code[15] == 0xFA;
+        if (bHasPrologue)
+        {
+            Code += 16;
+        }
         if (Code[0] == 0x48 && Code[1] == 0x8B && Code[2] == 0x89 && *reinterpret_cast<const int32_t*>(Code + 3) == Member_CreatureKilledTransmitComponent.GetOffsetChecked()
             && Code[7] == 0x48 && Code[8] == 0x85 && Code[9] == 0xC9 && Code[10] == 0x74 && Code[12] == 0x4D && Code[13] == 0x85 && Code[14] == 0xC0 && Code[15] == 0x74
-            && Code[17] == 0x49 && Code[18] == 0x8B && Code[19] == 0xD0 && Code[20] == 0xE9 && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Code + 20), 1, 5)))
+            && Code[17] == 0x49 && Code[18] == 0x8B && Code[19] == 0xD0 && Code[20] == (bHasPrologue ? 0xE8 : 0xE9) && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Code + 20), 1, 5)))
         {
             if (Hooks::RedirectCall(L"ABuildingProp_CreaturePlacer::NotifyAIPawnKilled -> UFortGameplayTriggerMessageComponent::SendTriggerMessage", Code + 20, reinterpret_cast<void*>(&SendCreatureKilledMessageCall)))
             {

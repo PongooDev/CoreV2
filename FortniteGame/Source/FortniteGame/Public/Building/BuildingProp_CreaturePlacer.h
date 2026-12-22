@@ -19,6 +19,8 @@ public:
     DefineOptionalUProperty(bool, bEnableCreativeCreatureSpawners)
     DefineOptionalUProperty(bool, bEnabledOnGameState)
     DefineOptionalUProperty(uint8_t, GameStateEnable)
+    // 13.30 on.
+    DefineOptionalUProperty(uint8_t, CurrentMinigameState)
     // Sends the device's "creature eliminated" channel.
     DefineOptionalUProperty(UFortGameplayTriggerMessageComponent*, CreatureKilledTransmitComponent)
 

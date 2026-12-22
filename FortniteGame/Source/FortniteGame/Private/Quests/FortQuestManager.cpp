@@ -4060,9 +4060,19 @@ bool UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress()
 void UFortPlayerControllerAthenaXPComponent::SendEndOfMatchQuests(UFortQuestManager* QuestManager)
 {
 #if WITH_SERVER_CODE
-    AFortGameModeAthena* GameMode = QuestManager && GetOuter() ? AFortGameModeAthena::GetCurrent(GetOuter()) : nullptr;
+    AFortGameModeAthena* GameMode = GetOuter() ? AFortGameModeAthena::GetCurrent(GetOuter()) : nullptr;
     if (!GameMode || !HoldsMatchQuestProgress())
     {
+        return;
+    }
+    AFortPlayerControllerAthena* const Controller = Cast<AFortPlayerControllerAthena>(GetOuter());
+    if (!QuestManager)
+    {
+        // No quest progress to save, but the match report still needs to know they were out before leaving.
+        if (Controller && !Controller->IsDisconnecting())
+        {
+            GameMode->NotePlayerOut(Controller);
+        }
         return;
     }
     FQuestsUpdatedThisMatch& Match = MatchQuestUpdatesOf(QuestManager, reinterpret_cast<UObject*>(GameMode));
@@ -4070,7 +4080,6 @@ void UFortPlayerControllerAthenaXPComponent::SendEndOfMatchQuests(UFortQuestMana
     // PawnLeavingGame (0x1DE0360) gives the pawn to an AFortDisconnectedAIController only between the bus and the end game,
     // and otherwise kills it, which comes here from OnPawnDied. One who was out before had it saved then (bQuestsReported),
     // the winner (place 1) has won, and a Creative match only ends by leaving (SendCreativeRankStatEvent).
-    AFortPlayerControllerAthena* const Controller = Cast<AFortPlayerControllerAthena>(GetOuter());
     if (!Match.bQuestsReported && Controller && Controller->IsDisconnecting() && !AFortPlayerControllerAthena::IsCreativeMatch(GameMode))
     {
         AFortPlayerStateAthena* const PlayerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState)));
@@ -4080,6 +4089,7 @@ void UFortPlayerControllerAthenaXPComponent::SendEndOfMatchQuests(UFortQuestMana
             return;
         }
     }
+    GameMode->NotePlayerOut(Controller);
     if (!Match.bQuestsReported)
     {
         Match.bQuestsReported = true;

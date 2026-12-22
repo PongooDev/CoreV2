@@ -1168,6 +1168,8 @@ namespace
         FString Accolades;
         // The player's AthenaRank event went (AFortGameModeAthena::SendRankStatEvent), once their place was known.
         bool bRankSent = false;
+        // 11.00+: their match ended while they were in it (NotePlayerOut).
+        bool bOut = false;
         bool bReported = false;
     };
 
@@ -1434,6 +1436,25 @@ static FString MatchContextTagsJson(AFortGameModeAthena* GameMode)
     return Json;
 }
 
+// Whether the player is still on the server: their controller owns their player state. A leaver's state goes with them, or
+// stays with the AFortDisconnectedAIController that has their pawn (13.00 0x1DE0360) without being owned by a player.
+static bool IsPlayerHere(AGameStateBase* GameState, const FString& AccountId)
+{
+    for (APlayerState* PlayerState : GameState->PlayerArray)
+    {
+        AFortPlayerStateAthena* AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
+        if (AthenaState && AccountIdOf(AthenaState) == AccountId)
+        {
+            AFortPlayerControllerAthena* Controller = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(AthenaState->GetOwner()));
+            if (Controller && !Controller->IsDisconnecting())
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 // Brings the players up to date from their player states and reports those whose team has a place.
 static void CheckMatchResults(AFortGameModeAthena* GameMode, FMatchResults& Results)
 {
@@ -1509,6 +1530,24 @@ static void CheckMatchResults(AFortGameModeAthena* GameMode, FMatchResults& Resu
             continue;
         }
         Player.bReported = true;
+        // 11.00+: a player who left the match alive loses its XP with its challenge progress (owner's rule; SendEndOfMatchQuests
+        // has the test), whether the build killed their pawn, someone eliminated the one they left behind or their team got
+        // its place later. A tournament's or the Arena's team scores the eliminations of all its players from the report, so
+        // there they stay in it without XP.
+        if (UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress() && !Player.bOut && !IsPlayerHere(GameState, AccountId))
+        {
+            AFortGameStateAthena* AthenaGameState = AFortGameStateAthena::HasCurrentPlaylist() ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GameState)) : nullptr;
+            UFortPlaylistAthena* Playlist = AthenaGameState ? AthenaGameState->GetCurrentPlaylist() : nullptr;
+            const bool bTeamScores = Playlist && Playlist->IsShowdownPlaylist();
+            UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s left the match alive (place %d): %s"), *AccountId, Player.Place, bTeamScores ? L"reported without XP, for the team's score" : L"not reported");
+            if (!bTeamScores)
+            {
+                continue;
+            }
+            Player.AccoladeXp = 0;
+            Player.RestedXPAccum = 0;
+            Player.Accolades = FString();
+        }
         Reported.Add(AccountId);
         Body += FString::Printf(TEXT("%s{\"accountId\":\"%s\",\"place\":%d,\"kills\":%d,\"botKills\":%d,\"secondsAlive\":%d%s%s%s}"), Count++ > 0 ? TEXT(",") : TEXT(""),
             *AccountId, Player.Place, FMath::Max(Player.Kills, 0), Player.BotKills, FMath::Max(Player.SecondsAlive, 0),
@@ -5019,6 +5058,18 @@ void AFortGameModeAthena::QueueTeamForServerRemoval(uint8_t Team)
 #endif
 }
 
+void AFortGameModeAthena::NotePlayerOut(AFortPlayerControllerAthena* Controller)
+{
+#if WITH_SERVER_CODE
+    FMatchResults* Results = Controller ? MatchResultsOf(this) : nullptr;
+    const FString AccountId = Results ? AccountIdOf(Controller->PlayerState) : FString();
+    if (!AccountId.IsEmpty())
+    {
+        Results->Players.FindOrAdd(AccountId).bOut = true;
+    }
+#endif
+}
+
 void AFortGameModeAthena::HandlePlayerStateDestroyed(AActor* DestroyedActor)
 {
 #if WITH_SERVER_CODE
@@ -5037,6 +5088,8 @@ void AFortGameModeAthena::HandlePlayerStateDestroyed(AActor* DestroyedActor)
         {
             Player->Kills = State->GetKills();
             Player->BotKills = FMath::Min(FCoreAthenaBotManager::BotKillsOf(State), FMath::Max(Player->Kills, 0));
+            // A winner who leaves before the report has won.
+            Player->bOut = Player->bOut || Player->Place == 1;
         }
     }
     MatchEventsOf(this).bPlayerLeft = true;

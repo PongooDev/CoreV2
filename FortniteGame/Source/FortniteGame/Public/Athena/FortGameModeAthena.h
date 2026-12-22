@@ -373,6 +373,9 @@ public:
     // Core's: a player's match is over (their team has a place): their AthenaRank event (11.00's Medal_FirstMatchOfTheDay),
     // flushed; the backend counts the placement challenges from the results (IsCountedFromResults holds them back).
     void SendRankStatEvent(AFortPlayerControllerAthena* Controller);
+    // Core's: the player's match ended while they were in it (UFortPlayerControllerAthenaXPComponent::SendEndOfMatchQuests),
+    // so its report goes out even if they leave before their team has a place. 11.00+.
+    void NotePlayerOut(AFortPlayerControllerAthena* Controller);
     // Core's: each minute of the match, every player still in it gets a TimeElapsed event (11.00's AccoladeId_054_Playtime,
     // "Survival Time"), from a looping world timer started as the bus leaves.
     void SendTimeElapsedStatEvents();

@@ -1899,6 +1899,13 @@ void AFortPlayerControllerAthena::ResetMyCurrentCreativePlot_Implementation()
         return;
     }
     Manager->ResetVolumeAndLevelRecord(Volume, reinterpret_cast<AFortPlayerController*>(this));
+    // After the reset's own steps: its new record has no settings machine when the island's playset has no record, and the
+    // GAME and UI tabs then changed nothing until the island was loaded again.
+    if (UAsyncTaskQueue* const Queue = UAsyncTaskQueue::IsAvailable() ? Volume->GetTaskQueue() : nullptr)
+    {
+        Queue->Add(SaveComponent, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(SaveComponent, &UFortLevelSaveComponent::RestoreSettingsMachineAsync));
+        Queue->Start();
+    }
     UE_LOG(LogFortCreative, Log, TEXT("Creative: %s resets their island %s"), *PlayerNameOf(this), *Volume->GetName());
 #endif
 }

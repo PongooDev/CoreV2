@@ -412,6 +412,8 @@ public:
     // queue's ApplySaveToWorldAsync step applies it.
     void LoadFromDefault(uint32_t Status);
     void HandleRecordSpawned();
+    // Core's step for the end of an island's reset: the settings machine back where the reset left the island none.
+    FMulticastScriptDelegate* RestoreSettingsMachineAsync();
     // The game's own end of a load (Natives::UFortLevelSaveComponent_OnPlotLoadComplete), the queue's completion.
     void OnPlotLoadComplete(const FAsyncTaskResult& Result);
     // The game's own (Natives::UFortLevelSaveComponent_ResetLevelRecord): the record back to the volume's playset's.

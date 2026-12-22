@@ -1717,6 +1717,14 @@ void UFortLevelSaveComponent::HandleRecordSpawned()
 #endif
 }
 
+FMulticastScriptDelegate* UFortLevelSaveComponent::RestoreSettingsMachineAsync()
+{
+    // The game's reset (13.00 0x2094500) clears the volume with its machine and makes the record itself, so nothing was
+    // bound to that record's FinishSpawningDelegate. Its spawn is over by this step.
+    HandleRecordSpawned();
+    return nullptr;
+}
+
 // Core's (#910). The island menu's GAME and UI tabs (EUFortMatchmakingKnobsDataSource GameMode and UISettings) both read
 // the island's settings machine: UFortMatchmakingKnobsModal::SetListDataSource (11.01 0x3CE7F70) sends both to
 // SetInScrimmage (0x3CE7230), which takes UFortMinigameVolumeComponent::CurrentMinigameSettingsMachine's options. An island

@@ -2409,6 +2409,10 @@ void FCoreAthenaBotController::InitializeSkills(int32_t Level)
     AIBotSkills.LootPickupInteractionTime = PhoebeSkillSetValue(L"Phoebe.Skill.LootSelection.LootPickupInteractionTime", AIBotSkills.SkillLevel, { 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f });
     AIBotSkills.LootPickupInteractionTimeDeviation =
         PhoebeSkillSetValue(L"Phoebe.Skill.LootSelection.LootPickupInteractionTimeDeviation", AIBotSkills.SkillLevel, { 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f });
+    // AI_skill_phoebe_bot_harvest; fallback keys are 12.60's rows, flat.
+    AIBotSkills.DelayBetweenHarvest = PhoebeSkillSetValue(L"Phoebe.Skill.Harvest.DelayBetweenHarvest", AIBotSkills.SkillLevel, { 10.0f, 10.0f, 10.0f, 10.0f, 10.0f, 10.0f, 10.0f, 10.0f, 10.0f });
+    AIBotSkills.DeviationTimeBetweenHarvest =
+        PhoebeSkillSetValue(L"Phoebe.Skill.Harvest.DeviationTimeBetweenHarvest", AIBotSkills.SkillLevel, { 10.0f, 10.0f, 10.0f, 10.0f, 10.0f, 10.0f, 10.0f, 10.0f, 10.0f });
     // AI_skill_phoebe_bot_movement's storm pace estimates (ShouldHeadForSafeZone); fallback keys are 12.60's rows, flat.
     AIBotSkills.TraversalSpeedEstimation = PhoebeSkillSetValue(L"Phoebe.Skill.Movement.TraversalSpeedEstimation", AIBotSkills.SkillLevel, { 300.0f, 300.0f, 300.0f, 300.0f, 300.0f, 300.0f, 300.0f, 300.0f, 300.0f });
     AIBotSkills.TraversalSpeedEstimationWithThreat =
@@ -3913,6 +3917,11 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
             Intent = L"chase";
             MoveTowards(LastSeenTargetLocation, Now, 250.0f);
         }
+        // Materials by its way, before it sets off for what is farther away.
+        else if (HarvestOnTheWay(Now))
+        {
+            Intent = L"harvest";
+        }
         else
         {
             Intent = ChooseGoal(Now);
@@ -3962,11 +3971,11 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         AFortPawn* Target = CurrentTarget.Get();
         UCharacterMovementComponent* Movement = static_cast<ACharacter*>(reinterpret_cast<APawn*>(Pawn))->CharacterMovement;
         const FVector Velocity = Movement ? static_cast<FVector>(Movement->Velocity) : FVector();
-        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s at (%.0f, %.0f, %.0f) %ss, speed %.0f (max %.0f), mode %d, style %d, %s: %.0f health, %.0f shield, %d weapons, holding %s (%d loaded), target %s%s, %d shots (%d the game's), %d searched, %d jumps, %d doors, %d reloads, %d weapon changes, %d heals (%d healing items), %d swings, %d/%d/%d materials, %d shots stopped by walls, %d goal changes, %d POIs reached, %d hunts, %d bots let be, %d evasive crouches, %d evasive jumps"), *BotName,
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s at (%.0f, %.0f, %.0f) %ss, speed %.0f (max %.0f), mode %d, style %d, %s: %.0f health, %.0f shield, %d weapons, holding %s (%d loaded), target %s%s, %d shots (%d the game's), %d searched, %d jumps, %d doors, %d reloads, %d weapon changes, %d heals (%d healing items), %d swings, %d/%d/%d materials, %d shots stopped by walls, %d goal changes, %d POIs reached, %d hunts, %d bots let be, %d evasive crouches, %d evasive jumps, %d builds (%d pieces), %d harvests on the way"), *BotName,
             LastKnownPosition.X, LastKnownPosition.Y, LastKnownPosition.Z, Intent, Velocity.Size(), MaxSpeedOf(Movement), Movement ? static_cast<int32_t>(Movement->MovementMode) : -1, static_cast<int32_t>(Pawn->CurrentMovementStyle),
             *(bPathFollowing ? FString::Printf(L"on a path (%d paths, %d failed)", PathRequests, PathFailures) : FString::Printf(L"steering (%d paths, %d failed, %s)", PathRequests, PathFailures, SteerReason)), Pawn->GetHealth(), Pawn->GetShield(),
             WeaponList.Num(), EquippedWeapon.Get() ? *NameOf(static_cast<UFortWeaponItemDefinition*>(EquippedWeapon.Get()->WeaponData)) : L"nothing",
-            EquippedWeapon.Get() ? static_cast<int32_t>(EquippedWeapon.Get()->AmmoCount) : 0, Target ? *NameOf(Target) : L"none", bHasVisualLineOfSightOnTarget ? L" (in sight)" : L"", ShotsFired, NativeShots, ContainersSearched, Jumps, DoorsOpened, Reloads, WeaponSwitches, Heals, Consumables.Num(), Swings, Materials[0], Materials[1], Materials[2], BlockedShots, GoalChanges, POIsVisited, Hunts, BotsIgnored, EvasiveCrouches, EvasiveJumps);
+            EquippedWeapon.Get() ? static_cast<int32_t>(EquippedWeapon.Get()->AmmoCount) : 0, Target ? *NameOf(Target) : L"none", bHasVisualLineOfSightOnTarget ? L" (in sight)" : L"", ShotsFired, NativeShots, ContainersSearched, Jumps, DoorsOpened, Reloads, WeaponSwitches, Heals, Consumables.Num(), Swings, Materials[0], Materials[1], Materials[2], BlockedShots, GoalChanges, POIsVisited, Hunts, BotsIgnored, EvasiveCrouches, EvasiveJumps, BuildsStarted, PiecesBuilt, HarvestsOnTheWay);
     }
 #endif
 }
@@ -8921,6 +8930,16 @@ bool FCoreAthenaBotController::DamagePawn(AFortPawn* Victim, AFortWeapon* Weapon
 
 void FCoreAthenaBotController::StopHarvesting()
 {
+    if (!bHarvestToUnstick)
+    {
+        // The next harvest on the way waits the harvest skill set's delay, a quarter of it while the bot can't pay for more
+        // than a few pieces (Core's); the time spent here doesn't count against the way to its next spot (SelectNextPOI).
+        const float Delay = FMath::Max(RollWithDeviation(AIBotSkills.DelayBetweenHarvest, AIBotSkills.DeviationTimeBetweenHarvest), 0.0f);
+        NextHarvestTime = LastTickTime + (Materials[0] + Materials[1] + Materials[2] < 50 ? Delay * 0.25f : Delay);
+        // Harvest looks for the next target at once otherwise, whatever the delay.
+        NextHarvestSearch = FMath::Max(NextHarvestSearch, LastTickTime + 3.0f);
+        POITravelStartTime += FMath::Clamp(LastTickTime - HarvestTargetTime, 0.0f, 20.0f);
+    }
     HarvestTarget = nullptr;
     bHarvestToUnstick = false;
     if (bPickaxeEquipped && HasUsableWeapon())
@@ -10076,24 +10095,28 @@ bool FCoreAthenaBotController::Harvest(float Now)
             return false;
         }
         NextHarvestSearch = Now + 3.0f;
-        // A tree, rock, wall or car next to the bot: traces around it at waist height.
+        // A tree, rock, wall or car near the bot: traces around it at waist height, from a new angle each look, those
+        // ahead of it before those behind.
+        const FVector Ahead = RotateYaw(FVector(1.0f, 0.0f, 0.0f), FacingYaw);
+        const float FirstAngle = RandomRange(0.0f, 45.0f);
         float Best = 1e9f;
         const FVector Start(Location.X, Location.Y, Location.Z + 20.0f);
         for (int32_t Step = 0; Step < 8; ++Step)
         {
-            const FVector Direction = RotateYaw(FVector(1.0f, 0.0f, 0.0f), 45.0f * static_cast<float>(Step));
+            const FVector Direction = RotateYaw(FVector(1.0f, 0.0f, 0.0f), FirstAngle + 45.0f * static_cast<float>(Step));
             FVector Hit;
             UObject* HitActor = nullptr;
             UObject* HitComponent = nullptr;
-            if (!UKismetSystemLibrary::LineTraceSingle(Pawn, Start, Start + Direction * 800.0f, 0, false, true, Hit, HitActor, HitComponent))
+            if (!UKismetSystemLibrary::LineTraceSingle(Pawn, Start, Start + Direction * 1500.0f, 0, false, true, Hit, HitActor, HitComponent))
             {
                 continue;
             }
             ABuildingSMActor* Building = HitActor ? Cast<ABuildingSMActor>(HitActor) : nullptr;
-            const float Distance = Dist2D(Hit, Location);
+            const float Distance = Dist2D(Hit, Location) * ((Direction | Ahead) < 0.0f ? 1.6f : 1.0f);
             const uint8_t Resource = Building ? static_cast<uint8_t>(Building->ResourceType) : 0;
             const bool bHarvestable = Building && (Resource == EFortResourceType::GetWood() || Resource == EFortResourceType::GetStone() || Resource == EFortResourceType::GetMetal());
-            if (bHarvestable && !Building->bPlayerPlaced && Building->GetHealth() > 0.0f && !IsUnreachable(Building) && Distance < Best)
+            // Not a chest or an ammo box: the bot searches those.
+            if (bHarvestable && !Cast<ABuildingContainer>(HitActor) && !Building->bPlayerPlaced && !Building->bDestroyed && Building->GetHealth() > 0.0f && !IsUnreachable(Building) && Distance < Best)
             {
                 Best = Distance;
                 Target = Building;
@@ -10158,6 +10181,56 @@ bool FCoreAthenaBotController::Harvest(float Now)
     {
         bLoggedPath = true;
         UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: a pickaxe hit's materials come from %s"), bHarvestCredited ? L"the building's damage response (AttemptSpawnResources)" : L"Core's call of AttemptSpawnResources");
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool FCoreAthenaBotController::HarvestOnTheWay(float Now)
+{
+#if WITH_SERVER_CODE
+    // Core's best guess at Phoebe's harvesting. Its skill set ships (AI_skill_phoebe_bot_harvest: DelayBetweenHarvest,
+    // DeviationTimeBetweenHarvest, HarvestingMaxDistance, WeakSpotHitProbability; 21.40 keeps it as
+    // CacheHarvestDigestedSkillSet), but no evaluator or behaviour tree task that reads it was found. Core takes the
+    // delay from it; HarvestingMaxDistance's 80 m would need a list of the map's trees and rocks, so it looks 15 m round
+    // the bot (eight traces, at most every 3 s) for what is by its way anyway.
+    // Core's harvest came last, once no loot, container or teammate was left, so most bots reached their fights with too
+    // little to build with (8.51 and 10.40 logs: 35-53% of the status lines under 50 materials).
+    AFortPlayerPawnAthena* Pawn = GetPawn();
+    if (!Pawn || bHarvestToUnstick)
+    {
+        return false;
+    }
+    if (HarvestTarget.Get())
+    {
+        return Harvest(Now);
+    }
+    // How much is enough grows with the skill (Core's): ten pieces for the weakest, thirty for the best.
+    const float Wanted = FMath::Lerp(100.0f, 300.0f, FMath::Clamp(AIBotSkills.SkillLevel / 3000.0f, 0.0f, 1.0f));
+    if (Now < NextHarvestTime || Now < DetourUntil || static_cast<float>(Materials[0] + Materials[1] + Materials[2]) >= Wanted || bHeadingForSafeZone || CurrentTarget.Get()
+        || CurrentAlertLevel != ECoreAlertLevel::Unaware || Now - LastHurtTime < 8.0f || !HasUsableWeapon())
+    {
+        return false;
+    }
+    // A bot on a player's team keeps up with them (StayWithTeam calls it back past 25 m).
+    FVector LeashAround;
+    float LeashRadius = 0.0f;
+    if (GetSquadLeash(LeashAround, LeashRadius) && Dist2D(LastKnownPosition, LeashAround) > 2000.0f)
+    {
+        return false;
+    }
+    if (!Harvest(Now) || !HarvestTarget.Get())
+    {
+        return false;
+    }
+    ++HarvestsOnTheWay;
+    static int32_t Logged = 0;
+    if (Logged++ < 40)
+    {
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s stops by %s %.0f m away for materials (%d wood, %d stone, %d metal, wants %.0f; goal %s)"), *BotName, *NameOf(reinterpret_cast<UObject*>(HarvestTarget.Get())),
+            Dist2D(HarvestPoint, LastKnownPosition) / 100.0f, Materials[0], Materials[1], Materials[2], Wanted, GoalName(Goal));
     }
     return true;
 #else

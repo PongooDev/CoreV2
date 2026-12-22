@@ -236,6 +236,9 @@ struct FCoreAIBotSkills
     // interaction before the item is its own (Phoebe.Skill.LootSelection rows; 12.60's 0.3 +- 0.1 s at every skill).
     float LootPickupInteractionTime = 0.3f;
     float LootPickupInteractionTimeDeviation = 0.1f;
+    // UFortAthenaAIBotHarvestDigestedSkillSet's time between two harvests.
+    float DelayBetweenHarvest = 10.0f;
+    float DeviationTimeBetweenHarvest = 10.0f;
     // AI_skill_phoebe_bot_movement's TraversalSpeedEstimation and TraversalSpeedEstimationWithThreat: the pace (cm/s) the
     // storm check expects of a bot that is unaware, and of one at any higher alert level (12.60: 300 and 200).
     float TraversalSpeedEstimation = 300.0f;
@@ -801,6 +804,9 @@ private:
     // the bot's ability system to the building's, with the pickaxe as the context's damage source, and the materials
     // come from the building's own resource spawn (ABuildingSMActor::AttemptSpawnResources -> OnResourcesHarvested).
     bool Harvest(float Now);
+    // Materials gathered on the way (looting, travelling, waiting for the circle): out of a fight and out of the storm, an
+    // armed bot short of materials breaks a tree, rock or wall by its way, then goes on for DelayBetweenHarvest.
+    bool HarvestOnTheWay(float Now);
     void StopHarvesting();
     bool SwingAtBuilding(ABuildingSMActor* Building, float& OutDamage);
     // A building piece hit by the bot's weapon (a pickaxe swing, or a shot a wall stopped): the weapon's damage effect
@@ -1043,6 +1049,9 @@ private:
     float HarvestTargetTime = 0.0f;
     float NextHarvestSwing = 0.0f;
     float NextHarvestSearch = 0.0f;
+    // HarvestOnTheWay: the earliest next harvest, and how many it has begun.
+    float NextHarvestTime = 0.0f;
+    int32_t HarvestsOnTheWay = 0;
     FVector HarvestPoint;
     bool bHarvestToUnstick = false;
     // Set when the building's resource spawn credited the bot during a swing.

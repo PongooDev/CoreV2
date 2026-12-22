@@ -338,6 +338,8 @@ static void SendPlayerMatchStats(AFortPlayerController* Controller, AFortPlayerC
         }
     }
 
+    // The client copies it into its own report with the stats (13.30 0x203F180).
+    Stats.SetStat(FAthenaMatchStats::IsValidFlag(), true);
     Report->SetStatsSent();
     AthenaController->ClientSendMatchStatsForPlayer(Stats);
 

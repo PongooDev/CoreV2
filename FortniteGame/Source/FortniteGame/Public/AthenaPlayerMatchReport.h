@@ -109,6 +109,8 @@ struct FAthenaMatchStats
     // 4.0 on.
     DefineUProperty(int32_t, Stats)
     DefineUStructArrayProperty(FAthenaWeaponStats, WeaponStats)
+    // 13.30 (CL-13884634) on: false in a new struct (constructor 0x203BE50).
+    DefineUProperty(bool, bIsValid)
 
 public:
     static bool IsReflected() { return StaticStruct() != nullptr; }
@@ -154,6 +156,7 @@ public:
     static Reflection::FMemberInfo& StatMaterialsUsed() { return Member_MaterialsUsed; }
     static Reflection::FMemberInfo& StatCriticalShots() { return Member_CriticalShots; }
     static Reflection::FMemberInfo& StatCriticalHitsToHostiles() { return Member_CriticalHitsToHostiles; }
+    static Reflection::FMemberInfo& IsValidFlag() { return Member_bIsValid; }
 };
 
 // The place of the player's team and how many played (from 1.11, which took them out of FAthenaMatchStats). The

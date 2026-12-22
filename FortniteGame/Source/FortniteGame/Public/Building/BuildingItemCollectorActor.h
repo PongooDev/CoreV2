@@ -109,6 +109,9 @@ public:
     DefineUFunction(SetLootSpawnWorldTransformOverride)
 
     static bool HasOutputItems() { return Member_ItemCollections.IsAvailable() && Member_StartingGoalLevel.IsAvailable() && FCollectorUnitInfo::StaticStruct(); }
+    // ItemSelectionHandle (21.40's name, unreflected): the FDelegateHandle that leads the collector's members, 0x20 before
+    // ItemCollectorBehavior (6.21 +0x740). -1 without the 6.20+ members.
+    static int32_t ItemSelectionHandleOffset() { return Member_ItemCollectorHandle.IsAvailable() && Member_ItemCollectorBehavior.IsAvailable() ? Member_ItemCollectorBehavior.GetOffsetChecked() - 0x20 : -1; }
     // The collector's ItemCollectorHandle row, or null (no handle on this build, or none set).
     const FItemCollectorRow* GetItemCollectorRow() const;
 

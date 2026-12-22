@@ -115,6 +115,7 @@
 #include "Building/BuildingFoundation.h"
 #include "Building/BuildingGameplayActorSpawnMachine.h"
 #include "Building/BuildingItemCollectorActor.h"
+#include "Building/BuildingPhoenixItemCollectorActor.h"
 #include "Minigame/FortMinigameScoreRegistry.h"
 #include "Minigame/FortMinigameState.h"
 #include "Building/BuildingStructuralSupportSystem.h"
@@ -961,6 +962,8 @@ static void InstallHooks()
             AFortAthenaVehicle::HookVehicleInterfaceVTables();
             AFortPlayerController::HookForceEquipValidWeaponVTables();
             UFortGameplayAbility::HookVehicleWeaponNative();
+            // Ventures' weapon vending machines (13.30).
+            ABuildingPhoenixItemCollectorActor::HookVTables();
         }
         if (SuspendHeartBeat.IsSuspended())
         {

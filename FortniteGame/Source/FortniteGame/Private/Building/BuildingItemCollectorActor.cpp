@@ -527,13 +527,11 @@ void ABuildingItemCollectorActor::HookVTables()
     // (CoreV2 #440). The game's own moment is FinishItemSelectionSetup, which BeginPlay calls at once when the playlist's
     // tables are applied (else binds it to their delegate, the machines UpdateVendingMachines then does): the builds keep
     // its client half (the first active input) and strip the server's selection of what each input sells.
-    if (!Member_ItemCollectorHandle.IsAvailable() || !Member_ItemCollectorBehavior.IsAvailable())
+    if (ItemSelectionHandleOffset() < 0)
     {
         return;
     }
-    // ItemSelectionHandle (21.40's name, unreflected): the FDelegateHandle that leads the collector's members, 0x20 before
-    // ItemCollectorBehavior (6.21 +0x740).
-    uint8_t* SetupCall = Finder::ResolveItemCollectorSelectionSetupLive(*reinterpret_cast<void***>(CollectorDefault), Member_ItemCollectorBehavior.GetOffsetChecked() - 0x20);
+    uint8_t* SetupCall = Finder::ResolveItemCollectorSelectionSetupLive(*reinterpret_cast<void***>(CollectorDefault), ItemSelectionHandleOffset());
     if (SetupCall)
     {
         Hooks::RedirectCall(L"ABuildingItemCollectorActor::BeginPlay -> FinishItemSelectionSetup", SetupCall, reinterpret_cast<void*>(&FinishItemSelectionSetupHK));

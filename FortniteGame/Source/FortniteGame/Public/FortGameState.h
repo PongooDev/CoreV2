@@ -128,7 +128,28 @@ struct FVoteData
     DefineUProperty(FTimerHandle, EndVoteTimerHandle)
     DefineUProperty(EFortVoteStatus, VoteStatus)
 
+private:
+    // 12.61 and 13.00 keep the two times as floats, the game state's GetServerWorldTimeSeconds (13.00's
+    // GetTimeElapsedSinceBeginVote, 0x2325570, takes VoteStartTime from it), where earlier builds have an FDateTime.
+    static inline Reflection::FMemberInfo Member_VoteStartTimeSeconds{ &StaticReflectionOwner, TEXT("VoteStartTime"), sizeof(float), Reflection::EMemberKind::Value };
+    static inline Reflection::FMemberInfo Member_VoteEndTimeSeconds{ &StaticReflectionOwner, TEXT("VoteEndTime"), sizeof(float), Reflection::EMemberKind::Value };
+
+    void SetTime(Reflection::FMemberInfo& DateTimeMember, Reflection::FMemberInfo& SecondsMember, const FDateTime& UtcNow, float ServerWorldTimeSeconds)
+    {
+        if (DateTimeMember.IsAvailable())
+        {
+            Reflection::AccessMember<FDateTime>(this, DateTimeMember) = UtcNow;
+        }
+        else if (SecondsMember.IsAvailable())
+        {
+            Reflection::AccessMember<float>(this, SecondsMember) = ServerWorldTimeSeconds;
+        }
+    }
+
 public:
+    // Stamps the vote's start or end in whichever clock the build keeps it.
+    void SetVoteStartTime(const FDateTime& UtcNow, float ServerWorldTimeSeconds) { SetTime(Member_VoteStartTime, Member_VoteStartTimeSeconds, UtcNow, ServerWorldTimeSeconds); }
+    void SetVoteEndTime(const FDateTime& UtcNow, float ServerWorldTimeSeconds) { SetTime(Member_VoteEndTime, Member_VoteEndTimeSeconds, UtcNow, ServerWorldTimeSeconds); }
     static bool IsAvailable() { return Member_VoteStatus.IsAvailable() && Member_Voters.IsAvailable() && Member_EndVoteTimerHandle.IsAvailable(); }
     // 5.0-5.21 keep the vote's settings in FVoteData itself, as ServerBeginGameplayVote passes them.
     static bool HasVoteSettings() { return Member_VoteDuration.IsAvailable() && Member_FailedVoteLockOutDuration.IsAvailable() && Member_VoteArbitratorType.IsAvailable(); }

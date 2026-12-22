@@ -628,7 +628,7 @@ static FVoteData* AddGameplayVote(AFortGameStateZone* GameStateZone, EFortVoteTy
     FVoteData& NewVote = GameStateZone->GameplayVotesArray.AddDefaulted();
     NewVote.VoteType = VoteType;
     NetIdStruct->CopyScriptStruct(&NewVote.GetMember_VoteInstigatorNetId(), &PlayerNetId);
-    NewVote.VoteStartTime = UKismetMathLibrary::UtcNow();
+    NewVote.SetVoteStartTime(UKismetMathLibrary::UtcNow(), GameStateZone->GetServerWorldTimeSeconds());
     NewVote.VoteStatus = EFortVoteStatus::GetBegin();
     NewVote.ResetLastVoteStatus();
 
@@ -826,7 +826,7 @@ void AFortGameStateZone::ServerEndGameplayVote(EFortVoteType VoteType, const FUn
     {
         World->GetTimerManager().ClearTimer(Vote->GetMember_EndVoteTimerHandle());
     }
-    Vote->VoteEndTime = UKismetMathLibrary::UtcNow();
+    Vote->SetVoteEndTime(UKismetMathLibrary::UtcNow(), GetServerWorldTimeSeconds());
     Vote->VoteStatus = EFortVoteStatus::GetEnd();
     const int32_t VoteResult = GetVoteResult(Vote->GetVoteArbitratorType(), Vote->GetNumVoteOptions(), Vote->GetMember_Voters());
     UE_LOG(LogFort, Log, TEXT("Mission Control: the %s vote ends with result %d (%s)"), *VoteType.ToString(), VoteResult, VoteResult == 1 ? L"passed" : L"failed");

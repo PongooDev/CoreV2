@@ -1580,6 +1580,14 @@ static void CheckMatchResults(AFortGameModeAthena* GameMode, FMatchResults& Resu
                     ? static_cast<UFortPlayerControllerAthenaXPComponent*>(AthenaController->XPComponent) : nullptr)
                 {
                     XPComponent->SendEndOfMatchMedals();
+                    // And the quest progress it held, for one still in as the match ended: 13.00's StartEndGamePhaseTeam
+                    // (0x1D63820) places the losing teams of a respawn mode too, whose players would lose it by leaving
+                    // before the backend's answer (SendEndBattleRoyaleMatchForPlayer).
+                    if (Reported.Contains(AccountId))
+                    {
+                        UFortRegisteredPlayerInfo* const PlayerInfo = static_cast<UFortRegisteredPlayerInfo*>(Controller->MyPlayerInfo);
+                        XPComponent->SendEndOfMatchQuests(PlayerInfo ? PlayerInfo->GetAthenaQuestManager() : nullptr);
+                    }
                 }
             }
         }

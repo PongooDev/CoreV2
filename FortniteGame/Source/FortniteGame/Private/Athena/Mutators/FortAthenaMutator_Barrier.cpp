@@ -31,8 +31,6 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 static constexpr float RadiansToDegrees = 180.0f / 3.1415926535897932f;
 static constexpr float DegreesToRadians = 3.1415926535897932f / 180.0f;
-// The constructor's WinningTeam (0xD22B42: mov dword ptr [rbx+384h], 67h): no team has won.
-static constexpr int32_t NoWinningTeam = 103;
 // How often a team's CheckHealthThreshold looks at its mascot. The build keeps the timer's handle in the team state
 // (CheckHealthThreshold clears it), not the rate it was set with; once a second is Core's.
 static constexpr float HealthCheckRate = 1.0f;
@@ -579,18 +577,41 @@ void AFortAthenaMutator_Barrier::CheckHealthThreshold(uint8_t TeamNum)
 #endif
 }
 
-int32_t* AFortAthenaMutator_Barrier::GetWinningTeam() const
+bool AFortAthenaMutator_Barrier::SetWinningTeam(uint8_t TeamNum)
 {
-    // Between ObjectiveFlag (+0x378) and FoodHeadData (+0x390): bMutatorControlledWin (+0x380, BeginPlay sets it for a
-    // MutatorControlled playlist), WinningTeam (+0x384) and the win's done flag (+0x388).
     if (!Member_ObjectiveFlag.IsAvailable())
     {
-        return nullptr;
+        return false;
     }
-    int32_t* WinningTeam = reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(const_cast<AFortAthenaMutator_Barrier*>(this)) + Member_ObjectiveFlag.GetOffsetChecked() + 0xC);
-    // EFortTeam::MAX: 104 on 7.30, 255 from 7.40, which FindValue also returns for a missing name; either bounds a team.
-    const int32_t TeamMax = EFortTeam::StaticEnumInfo().FindValue(L"MAX");
-    return *WinningTeam == NoWinningTeam || (*WinningTeam >= 0 && *WinningTeam < TeamMax) ? WinningTeam : nullptr;
+    uint8_t* AfterObjectiveFlag = reinterpret_cast<uint8_t*>(this) + Member_ObjectiveFlag.GetOffsetChecked() + sizeof(void*);
+    // The constructor's WinningTeam, no team has won, is EFortTeam's Spectator: 103 up to 7.30, 0 from 7.40's
+    // renumbering, where WinningTeam is also a byte instead of an int32.
+    const uint8_t Spectator = EFortTeam::GetSpectator();
+    if (Spectator == 0)
+    {
+        // bGameEndsWhenObjectiveIsDestroyed (+0, BeginPlay sets it for a MutatorControlled playlist), WinningTeam (+1),
+        // the win's done flag (+2): 7.40 0xDFAF40, 8.51 0x105D530, 9.41 0x123BA00, 10.40 0x12CD460, 11.31 0x1648A00,
+        // 12.61 0x1A95740, from the game mode's tick over the mutators (7.40 0xD63C46).
+        if (AfterObjectiveFlag[0] > 1 || AfterObjectiveFlag[2] > 1)
+        {
+            return false;
+        }
+        if (AfterObjectiveFlag[1] == Spectator)
+        {
+            AfterObjectiveFlag[1] = TeamNum;
+        }
+        return true;
+    }
+    // 6.30: bMutatorControlledWin (+0x380), WinningTeam (+0x384; the constructor's 0xD22B42: mov dword ptr [rbx+384h],
+    // 67h), the win's done flag (+0x388).
+    const int32_t NoWinningTeam = Spectator == Reflection::InvalidEnumValue ? 103 : Spectator;
+    int32_t& WinningTeam = *reinterpret_cast<int32_t*>(AfterObjectiveFlag + 4);
+    if (WinningTeam == NoWinningTeam)
+    {
+        WinningTeam = TeamNum;
+        return true;
+    }
+    return WinningTeam >= EFortTeam::GetHumanPvP_Team1() && WinningTeam < NoWinningTeam;
 }
 
 static void SendMutatorEvent(AFortAthenaMutator_Barrier* Mutator, int32_t EventId, int32_t EventParam1)
@@ -636,15 +657,11 @@ void AFortAthenaMutator_Barrier::OnObjectiveDestroyed(AAthenaBarrierObjective* O
         World->GetTimerManager().ClearTimer(Team0.GetHealthCheckTimerHandle());
         World->GetTimerManager().ClearTimer(Team1.GetHealthCheckTimerHandle());
     }
-    int32_t* WinningTeam = GetWinningTeam();
-    if (WinningTeam && *WinningTeam == NoWinningTeam)
-    {
-        *WinningTeam = static_cast<uint8_t>(Winner.TeamNum);
-    }
+    const bool bWinningTeamSet = SetWinningTeam(static_cast<uint8_t>(Winner.TeamNum));
     ForceNetUpdate();
     SendMutatorEvent(this, 3, static_cast<uint8_t>(Loser->TeamNum));
     UE_LOG(LogFort, Log, TEXT("Food Fight: team %s's mascot is destroyed, team %s wins%s"), *Loser->TeamNum.ToString(), *Winner.TeamNum.ToString(),
-        WinningTeam ? L"" : L" (WinningTeam wasn't found: the match won't end)");
+        bWinningTeamSet ? L"" : L" (WinningTeam wasn't found: the match won't end)");
 #endif
 }
 

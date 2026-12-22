@@ -360,7 +360,8 @@ namespace Finder
     // pawn moved out of in a seat change (10.00 and 10.20: 51), read from a vehicle class that keeps the interface's own
     // (AFortCharacterVehicle).
     // -1 when not found or not unique.
-    int32_t VehicleHandleSeatChangeSlot(void** InterfaceVTable, int32_t ExitSlot);
+    // With bNeedsPawnCheck, a lone match counts only when it starts with its pawn's null check (test rdx, rdx).
+    int32_t VehicleHandleSeatChangeSlot(void** InterfaceVTable, int32_t ExitSlot, bool bNeedsPawnCheck = false);
     // AFortAthenaVehicle::ForceSeatSinglePawn(AFortPlayerPawn*, int32)'s slot, two after ForceSeatPawns. -1 when not found.
     int32_t VehicleForceSeatSinglePawnSlot();
     // 13.00+: the vehicle's damageable parts (Natives::AFortAthenaVehicle_OnRep_DamageableParts, SetupToggleableShapeCollision's

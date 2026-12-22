@@ -21469,7 +21469,33 @@ int32_t Finder::VehicleOnExitVehicleSlot(void** InterfaceVTable, int32_t SeatWea
     return -1;
 }
 
-int32_t Finder::VehicleHandleSeatChangeSlot(void** InterfaceVTable, int32_t ExitSlot)
+// Whether a function keeps its first parameter after this (rdx) in rbx, rbp, rsi or rdi and null-checks it there.
+static bool NullChecksKeptParameter(uintptr_t Function)
+{
+    const uintptr_t End = Function ? Finder::FunctionEnd(Function) : Function;
+    const uint8_t* const Code = reinterpret_cast<const uint8_t*>(Function);
+    const int32_t Size = static_cast<int32_t>(End - Function);
+    for (int32_t Copy = 0; Copy + 3 <= FMath::Min(Size, 0x40); ++Copy)
+    {
+        // mov reg, rdx, then test reg, reg.
+        const uint8_t Register = (Code[Copy + 2] >> 3) & 7;
+        if (Code[Copy] != 0x48 || Code[Copy + 1] != 0x8B || (Code[Copy + 2] & 0xC7) != 0xC2 || (Register != 3 && Register < 5))
+        {
+            continue;
+        }
+        const uint8_t Test = static_cast<uint8_t>(0xC0 | (Register << 3) | Register);
+        for (int32_t Site = Copy + 3; Site + 3 <= Size; ++Site)
+        {
+            if (Code[Site] == 0x48 && Code[Site + 1] == 0x85 && Code[Site + 2] == Test)
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+int32_t Finder::VehicleHandleSeatChangeSlot(void** InterfaceVTable, int32_t ExitSlot, bool bNeedsPawnCheck)
 {
     // The pawn's vehicle state update (10.00 CL-7658179 0x19BD670, 10.20 CL-8456527 0x19BB080) tells the vehicle through
     // its interface when the pawn leaves a seat: OnExitVehicle (slot 16, its pawn and seat) when it gets out,
@@ -21521,6 +21547,15 @@ int32_t Finder::VehicleHandleSeatChangeSlot(void** InterfaceVTable, int32_t Exit
             Candidates.Add(Index);
         }
     }
+    const auto StartsWithPawnCheck = [InterfaceVTable](int32_t Index)
+    {
+        const uint8_t* const Entry = reinterpret_cast<const uint8_t*>(VTableEntry(InterfaceVTable, Index));
+        return Entry[0] == 0x48 && Entry[1] == 0x85 && Entry[2] == 0xD2;
+    };
+    if (bNeedsPawnCheck && Candidates.Num() == 1 && !StartsWithPawnCheck(Candidates[0]))
+    {
+        return -1;
+    }
     // 12.50 (CL-13137020) AFortAthenaVehicle's slot 59 (0x18EBE20, a seat's transform) shares a helper too; HandleSeatChange
     // (slot 53, 0x1F58CA0) is the one starting with its pawn's null check (test rdx, rdx).
     if (Candidates.Num() > 1)
@@ -21528,10 +21563,21 @@ int32_t Finder::VehicleHandleSeatChangeSlot(void** InterfaceVTable, int32_t Exit
         TArray<int32_t> TestsPawn;
         for (const int32_t Index : Candidates)
         {
-            const uint8_t* const Entry = reinterpret_cast<const uint8_t*>(VTableEntry(InterfaceVTable, Index));
-            if (Entry[0] == 0x48 && Entry[1] == 0x85 && Entry[2] == 0xD2)
+            if (StartsWithPawnCheck(Index))
             {
                 TestsPawn.Add(Index);
+            }
+        }
+        // 13.30 (CL-13884634) slot 57 (0x24F00B0) broadcasts the seat change before it checks the pawn; slot 63 (0x1DEC190)
+        // is the seat's transform.
+        if (TestsPawn.Num() == 0)
+        {
+            for (const int32_t Index : Candidates)
+            {
+                if (NullChecksKeptParameter(VTableEntry(InterfaceVTable, Index)))
+                {
+                    TestsPawn.Add(Index);
+                }
             }
         }
         if (TestsPawn.Num() != 1)

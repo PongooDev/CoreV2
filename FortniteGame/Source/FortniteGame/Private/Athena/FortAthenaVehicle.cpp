@@ -616,15 +616,10 @@ void AFortAthenaVehicle::HookVehicleInterfaceVTables()
     VehicleInterfaceOffset = Interface - reinterpret_cast<uint8_t*>(Default);
     OnExitVehicleIndex = Index;
     // The slot the B.R.U.T.E.'s code calls HandleSeatChange (FortCharacterVehicle.cpp): the short one past OnExitVehicle that
-    // shares its exit sound helper (11.20 0x18A41A0). 11.20's starts with the pawn's null check (test rdx, rdx); a slot
-    // without it is left alone.
-    int32_t SeatLeftIndex = Finder::VehicleHandleSeatChangeSlot(*reinterpret_cast<void***>(Interface), Index);
-    const uintptr_t SeatLeft = SeatLeftIndex >= 0 ? reinterpret_cast<uintptr_t>((*reinterpret_cast<void***>(Interface))[SeatLeftIndex]) : 0;
-    static constexpr uint8_t TestPawn[] = { 0x48, 0x85, 0xD2 };
-    if (!SeatLeft || FMemory::Memcmp(reinterpret_cast<const void*>(SeatLeft), TestPawn, sizeof(TestPawn)) != 0)
-    {
-        SeatLeftIndex = -1;
-    }
+    // shares its exit sound helper (11.20 0x18A41A0). 11.20's starts with the pawn's null check, and a lone match
+    // without it is left alone. 13.30's (0x24F00B0) has it after a broadcast: the finder tells it from the slot it shares the
+    // helper with.
+    const int32_t SeatLeftIndex = Finder::VehicleHandleSeatChangeSlot(*reinterpret_cast<void***>(Interface), Index, true);
 
     int32_t Swapped = 0;
     int32_t Intact = 0;

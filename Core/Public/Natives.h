@@ -456,6 +456,9 @@ namespace Natives
     inline FEvaluatorControllerDelegate UFortAthenaAIBotEvaluator_Loot_ControllerDelegates[4]{};
     inline int32_t UFortAthenaAIBotEvaluator_Loot_NumControllerDelegates = 0;
     inline bool (*TMulticastDelegate_RemoveDelegateInstance)(void* Delegate, uint64_t Handle) = nullptr;
+    // 13.00 0x1C72480: the controller's AIEvaluators entry of exactly this class, else a new one, initialized
+    // (UFortAthenaAIEvaluator::OnInit) with its behavior tree component (Finder::ResolveGetOrCreateAIEvaluatorLive).
+    inline UObject* (*AFortAthenaAIBotController_GetOrCreateAIEvaluator)(void* Controller, UClass* EvaluatorClass) = nullptr;
     // 11.00: UAthenaAISystem::StartPlay (CL-9603448 0x104E8B0) gets the server bot manager from a getter stripped to the
     // shared `xor eax, eax; ret` (call at 0x104E936), stores it in PlayerBotManager, binds the manager's two delegates (+0xE78,
     // broadcast by the manager's bot removal once no bot is left; +0xE90, broadcast with the bot's controller by its configure

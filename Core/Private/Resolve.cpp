@@ -27054,6 +27054,56 @@ uint8_t* Finder::LootGoalsServerBotManagerCall(uintptr_t GenerateItems, int32_t 
     return reinterpret_cast<uint8_t*>(Found);
 }
 
+bool Finder::ResolveGetOrCreateAIEvaluatorLive(void** ServiceVTable, void** ParentVTable, int32_t Slots, int32_t AIEvaluatorsOffset)
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::AFortAthenaAIBotController_GetOrCreateAIEvaluator != nullptr;
+    }
+    bSearched = true;
+    // 13.00 CL-13649278: the service's OnBecomeRelevant 0x1C8E5A0 calls its GetAIEvaluator 0x1C89BD0, which calls the bot
+    // controller's 0x1C72480, which starts by walking AIEvaluators (`lea r14, [rcx+558h]`).
+    const auto ReadsEvaluators = [AIEvaluatorsOffset](uintptr_t Function)
+    {
+        const uintptr_t Site = FindInstruction(Function + 2, Function + 0x30, { AIEvaluatorsOffset & 0xFF, (AIEvaluatorsOffset >> 8) & 0xFF, 0x00, 0x00 });
+        return Site && (Byte(Site - 1) & 0xC7) == 0x81 && (Byte(Site - 2) == 0x8D || Byte(Site - 2) == 0x8B);
+    };
+    const auto CallsOf = [](uintptr_t Function)
+    {
+        const bool bReadable = IsInText(Function) && Finder::FunctionStart(Function) == Function && Finder::FunctionEnd(Function) > Function;
+        return bReadable ? Finder::DecodedDirectCalls(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>{};
+    };
+    uintptr_t Found = 0;
+    for (int32_t Slot = 0; ServiceVTable && AIEvaluatorsOffset > 0xFF && Slot < Slots; ++Slot)
+    {
+        const uintptr_t Function = VTableEntry(ServiceVTable, Slot);
+        if (!Function || (ParentVTable && reinterpret_cast<uintptr_t>(ParentVTable[Slot]) == Function))
+        {
+            continue;
+        }
+        for (const auto& [GetterCall, Getter] : CallsOf(Function))
+        {
+            for (const auto& [Call, Target] : CallsOf(Getter))
+            {
+                if (Target == Found || !IsInText(Target) || !ReadsEvaluators(Target))
+                {
+                    continue;
+                }
+                if (Found)
+                {
+                    Log::Error(L"Finder: AFortAthenaAIBotController's GetOrCreateAIEvaluator is ambiguous (0x{:X}, 0x{:X})", Found - Finder::ImageBase(), Target - Finder::ImageBase());
+                    return false;
+                }
+                Found = Target;
+            }
+        }
+    }
+    Natives::AFortAthenaAIBotController_GetOrCreateAIEvaluator = reinterpret_cast<decltype(Natives::AFortAthenaAIBotController_GetOrCreateAIEvaluator)>(Found);
+    Log::Info(L"Finder: AFortAthenaAIBotController's GetOrCreateAIEvaluator {}", Found ? std::format(L"0x{:X}", Found - Finder::ImageBase()) : L"not found");
+    return Found != 0;
+}
+
 bool Finder::ResolveLootEvaluatorControllerDelegatesLive(void** LootVTable, void** ParentVTable, int32_t Slots, int32_t CachedBotControllerOffset, int32_t LootSize, int32_t ControllerSize)
 {
     static bool bSearched = false;

@@ -199,6 +199,12 @@ public:
     // ExitAircraft, and the bot controller's name step's call to the stripped name pick (Finder::BotPlayerNameCall) to
     // UFortServerBotManagerAthena::GetBotName. Nothing where they aren't found.
     static void HookCallSites();
+    // The bot's evaluator of exactly EvaluatorClass, made and initialized when its tree hasn't used one yet; the tree's
+    // UFortAthenaBTService_AIEvaluator then takes this one. The game's own (13.00 0x1C72480; 21.40 has it as
+    // UFortAthenaAIEvaluatorComponent::GetOrCreateAIEvaluator). Needs the bot's behavior tree component. Null where not found.
+    UObject* GetOrCreateAIEvaluator(UClass* EvaluatorClass);
+    // The UFortAthenaNpcPatrollingComponent of a henchman, boss or Marauder, on the controller or its pawn; null on the others.
+    UActorComponent* GetNpcPatrollingComponent();
 
 private:
     // Puts Item in its slot and moves on what was there; the item that ends up without one, null when all have theirs.

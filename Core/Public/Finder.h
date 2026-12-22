@@ -729,6 +729,10 @@ namespace Finder
     // From 13.00: the stripped server bot manager getter UFortQueryGenerator_LootGoalsAthena::GenerateItems calls on its
     // query owner (FEnvQueryInstance at QueryOwnerOffset) right after reading it.
     uint8_t* LootGoalsServerBotManagerCall(uintptr_t GenerateItems, int32_t QueryOwnerOffset);
+    // From 11.00: the bot controller's own evaluator of a class, made at its first use (21.40
+    // UFortAthenaAIEvaluatorComponent::GetOrCreateAIEvaluator), through UFortAthenaBTService_AIEvaluator's own (not
+    // ParentVTable's) slots: the function called two calls down that reads AIEvaluators at AIEvaluatorsOffset.
+    bool ResolveGetOrCreateAIEvaluatorLive(void** ServiceVTable, void** ParentVTable, int32_t Slots, int32_t AIEvaluatorsOffset);
     // From 11.00: UFortAthenaAIBotEvaluator_Loot::BeginDestroy's removals of its handles from the delegates of the bot
     // controller at CachedBotControllerOffset (Natives::UFortAthenaAIBotEvaluator_Loot_ControllerDelegates and
     // TMulticastDelegate_RemoveDelegateInstance), read off the first of LootVTable's own (not ParentVTable's) slots that

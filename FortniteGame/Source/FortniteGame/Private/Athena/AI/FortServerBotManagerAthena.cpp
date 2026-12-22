@@ -1,5 +1,7 @@
 #include "pch.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
+#include "AI/Navigation/NavigationData.h"
+#include "AI/Navigation/NavigationSystem.h"
 #include "AIController.h"
 #include "Athena/AI/CoreAthenaBotController.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
@@ -24,6 +26,7 @@
 #include "Containers/Set.h"
 #include "Engine/CurveTable.h"
 #include "Engine/DataTable.h"
+#include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerState.h"
 #include "GameFramework/Actor.h"
 #include "Finder.h"
@@ -150,6 +153,66 @@ bool UFortServerBotManagerAthena::CanActivateBotsBrain() const
     return Offset > 0 && *(reinterpret_cast<const uint8_t*>(this) + Offset) != 0;
 }
 
+template <typename T>
+static const T* MemberOf(const UObject* Object, const wchar_t* Name)
+{
+    UProperty* const Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+    return Property ? Property->ContainerPtrToValuePtr<T>(const_cast<UObject*>(Object)) : nullptr;
+}
+
+// On the system's main navigation data, what Epic's bots move on (UAthenaNavSystem::ProjectPointToNavigation asks Core's own bots').
+static bool ProjectToBotNavMesh(UWorld* World, const FVector& Point, FVector& OutLocation)
+{
+    UNavigationSystem* const NavSys = World ? World->GetNavigationSystem() : nullptr;
+    ANavigationData* const NavData = NavSys ? NavSys->GetDefaultNavDataInstance() : nullptr;
+    return NavData && UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(World), Point, OutLocation, NavData, FVector(50.0f, 50.0f, 250.0f));
+}
+
+// Epic's henchmen and bosses: what decides whether one walks its path. A live log can't be asked afterwards, so each says it
+// once, as its brain starts.
+static FString DescribeNpc(AController* Controller, UActorComponent* Patrolling)
+{
+    APawn* const Pawn = Controller->Pawn;
+    UWorld* const World = Pawn->GetWorld();
+    const FVector Location = Pawn->GetTransform().GetLocation();
+    UObject* const* const Movement = MemberOf<UObject*>(reinterpret_cast<UObject*>(Pawn), L"CharacterMovement");
+    const uint8_t* const Mode = Movement ? MemberOf<uint8_t>(*Movement, L"MovementMode") : nullptr;
+    FVector OnMesh;
+    const bool bOnMesh = ProjectToBotNavMesh(World, Location, OnMesh);
+    UObject* const* const Path = MemberOf<UObject*>(reinterpret_cast<UObject*>(Patrolling), L"PatrolPath");
+    const TArray<AActor*>* const Points = Path ? MemberOf<TArray<AActor*>>(*Path, L"PatrolPoints") : nullptr;
+    int32_t PointsOnMesh = 0;
+    for (int32_t Index = 0; Points && Index < Points->Num(); ++Index)
+    {
+        FVector Projected;
+        PointsOnMesh += (*Points)[Index] && ProjectToBotNavMesh(World, (*Points)[Index]->GetTransform().GetLocation(), Projected) ? 1 : 0;
+    }
+    return FString::Printf(L"%s at (%.0f, %.0f, %.0f), movement mode %d, %s, patrol path %s (%d of %d points on the navmesh)", *reinterpret_cast<UObject*>(Pawn)->GetName(), Location.X, Location.Y, Location.Z,
+        Mode ? static_cast<int32_t>(*Mode) : -1, bOnMesh ? *FString::Printf(L"on the navmesh (%.0f below)", Location.Z - OnMesh.Z) : L"off the navmesh",
+        Path && *Path ? *(*Path)->GetName() : L"none", PointsOnMesh, Points ? Points->Num() : 0);
+}
+
+// 13.00+: a failed patrol move ends the patrol for good. UFortAthenaNpcEvaluator_Patrolling's OnPathNotFound,
+// OnMovementPartialSuccess, OnGoalOffNavMesh, OnAgentOffNavMesh, OnAgentBlocked and OnIsolatedIsland (13.00 slots 0x56,
+// 0x5A-0x5E) all end in 0x1CC15F0, which clears the patrolling component's enabled byte (+0xED) when the evaluator's
+// bCanDisablePatrolling is set, and only the component's constructor sets that byte. 12.61 does the same on the navmesh its
+// levels ship. On navigation data generated in the match (SpawnMissingPlayerBotNavigationData) the first moves can come before
+// the tiles, or aim past them, so the evaluators may not disable the patrol there: the next evaluation tries again. Epic's
+// server had the whole navmesh; 21.40 turns the patrol back on by a timer (SetPatrollingEnable's TimerToReenablePatrolling).
+// The evaluator is made at the tree's first use of it, so it is asked for here, before that. Whether it was changed.
+static bool KeepNpcPatrolling(AFortAthenaAIBotController* Controller)
+{
+    static UClass* const EvaluatorClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaNpcEvaluator_Patrolling");
+    static UBoolProperty* const CanDisablePatrolling = EvaluatorClass ? Cast<UBoolProperty>(EvaluatorClass->FindPropertyByName(FName(L"bCanDisablePatrolling", FNAME_Find))) : nullptr;
+    UObject* const Evaluator = CanDisablePatrolling && UAthenaNavSystem::HasGeneratedPlayerBotNavigationData(Controller->GetWorld()) ? Controller->GetOrCreateAIEvaluator(EvaluatorClass) : nullptr;
+    if (!Evaluator)
+    {
+        return false;
+    }
+    CanDisablePatrolling->SetPropertyValue_InContainer(Evaluator, false);
+    return true;
+}
+
 void UFortServerBotManagerAthena::CheckForBotBrainActivation()
 {
 #if WITH_SERVER_CODE
@@ -178,6 +241,14 @@ void UFortServerBotManagerAthena::CheckForBotBrainActivation()
         UFunction* const IsRunning = Brain ? Brain->FindFunction(FName(L"IsRunning")) : nullptr;
         Reflection::FParams Params(IsRunning, true);
         Running += IsRunning && Params.Call(Brain) && Params.Take<bool>(L"ReturnValue") ? 1 : 0;
+        if (UActorComponent* const Patrolling = reinterpret_cast<AFortAthenaAIBotController*>(Actor)->GetNpcPatrollingComponent())
+        {
+            UObject* const* const Path = MemberOf<UObject*>(reinterpret_cast<UObject*>(Patrolling), L"PatrolPath");
+            const TArray<AActor*>* const Points = Path ? MemberOf<TArray<AActor*>>(*Path, L"PatrolPoints") : nullptr;
+            const int32_t FarPoints = Points ? UAthenaNavSystem::RegisterPatrolPathNavigationInvokers(*Points) : 0;
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's brain starts: %s, %d of them with tiles of their own%s"), *Actor->GetName(), *DescribeNpc(Controller, Patrolling), FarPoints,
+                KeepNpcPatrolling(reinterpret_cast<AFortAthenaAIBotController*>(Actor)) ? L", patrols on after a failed move" : L"");
+        }
     }
     UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s activates its bots' brains: %d of %d behavior trees running"), *GetName(), Running, Bots);
     AFortGameModeAthena* const GameMode = CachedGameMode;

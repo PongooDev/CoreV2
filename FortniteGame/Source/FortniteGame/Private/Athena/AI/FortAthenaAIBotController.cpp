@@ -2114,6 +2114,41 @@ void AFortAthenaAIBotController::HandleDestroyed(AActor* DestroyedActor)
 #endif
 }
 
+UActorComponent* AFortAthenaAIBotController::GetNpcPatrollingComponent()
+{
+    static UClass* const PatrollingClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaNpcPatrollingComponent");
+    if (!PatrollingClass)
+    {
+        return nullptr;
+    }
+    const TArray<UActorComponent*> OnController = GetComponentsByClass(PatrollingClass);
+    if (OnController.Num() > 0)
+    {
+        return OnController[0];
+    }
+    APawn* const BotPawn = Pawn;
+    const TArray<UActorComponent*> OnPawn = BotPawn ? BotPawn->GetComponentsByClass(PatrollingClass) : TArray<UActorComponent*>();
+    return OnPawn.Num() > 0 ? OnPawn[0] : nullptr;
+}
+
+UObject* AFortAthenaAIBotController::GetOrCreateAIEvaluator(UClass* EvaluatorClass)
+{
+#if WITH_SERVER_CODE
+    static const bool bFound = []
+    {
+        UClass* const ServiceClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaBTService_AIEvaluator");
+        UObject* const ServiceDefault = ServiceClass ? ServiceClass->GetDefaultObject(false) : nullptr;
+        UClass* const ParentClass = ServiceClass ? ServiceClass->GetSuperClass() : nullptr;
+        UObject* const ParentDefault = ParentClass ? ParentClass->GetDefaultObject(false) : nullptr;
+        return ServiceDefault && ParentDefault && Member_AIEvaluators.IsAvailable()
+            && Finder::ResolveGetOrCreateAIEvaluatorLive(*reinterpret_cast<void***>(ServiceDefault), *reinterpret_cast<void***>(ParentDefault), 0x5B, Member_AIEvaluators.GetOffsetChecked());
+    }();
+    return bFound && EvaluatorClass ? Natives::AFortAthenaAIBotController_GetOrCreateAIEvaluator(this, EvaluatorClass) : nullptr;
+#else
+    return nullptr;
+#endif
+}
+
 bool AFortAthenaAIBotController::AddHandleDestroyed()
 {
 #if WITH_SERVER_CODE

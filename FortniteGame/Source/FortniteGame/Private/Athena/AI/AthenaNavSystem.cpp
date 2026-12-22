@@ -2165,6 +2165,32 @@ bool UAthenaNavSystem::SpawnMissingPlayerBotNavigationData(UWorld* World)
 #endif
 }
 
+int32_t UAthenaNavSystem::RegisterPatrolPathNavigationInvokers(const TArray<AActor*>& PatrolPoints)
+{
+    TArray<AActor*> Far;
+    for (int32_t Index = 0; Index < PatrolPoints.Num(); ++Index)
+    {
+        AActor* const Point = PatrolPoints[Index];
+        AActor* const Next = PatrolPoints[(Index + 1) % PatrolPoints.Num()];
+        if (Point && Next && HasGeneratedPlayerBotNavigationData(Point->GetWorld())
+            && (Point->GetTransform().GetLocation() - Next->GetTransform().GetLocation()).Size() > PlayerBotInvokerGenerationRadius)
+        {
+            Far.AddUnique(Point);
+            Far.AddUnique(Next);
+        }
+    }
+    for (AActor* const Point : Far)
+    {
+        RegisterPlayerBotNavigationInvoker(Point);
+    }
+    return Far.Num();
+}
+
+bool UAthenaNavSystem::HasGeneratedPlayerBotNavigationData(UWorld* World)
+{
+    return World && PlayerBotNavData(World->GetNavigationSystem()) != nullptr;
+}
+
 void UAthenaNavSystem::RegisterPlayerBotNavigationInvoker(AActor* Pawn)
 {
 #if WITH_SERVER_CODE

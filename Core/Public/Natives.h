@@ -1909,16 +1909,19 @@ namespace Natives
     // component's (mov r13d, edx). 7.40 (CL-5046157, 0x10BE800) to 9.00 take the record already written out:
     // bool (UObject* This, TArray<uint8>* Data, ESaveOperation Operation) (mov r12d, r8d; 8.20 0x11EEC30, 8.50 0x135B850,
     // 9.00 0x13FD4A0), the buffer from ULevelSaveBaseComponent_SaveLevelRecordToBuffer (8.20 0x133EC80: false without a
-    // valid record), as the periodic save (8.20 0x11EDB60) and EndPlay (0x11D4F40) call them.
+    // valid record), as the periodic save (8.20 0x11EDB60) and EndPlay (0x11D4F40) call them. 12.21 (0x1DD15D0) to 13.20
+    // (0x23E8C10) take the same, from another prologue.
     namespace ESaveOperation
     {
         inline constexpr uint32_t Save = 0;
         inline constexpr uint32_t SaveAndCheckIn = 1;
-        // EndPlay's for a volume in a game (ReadOnly): the file checked in unsaved ("Unlocking level record").
+        // EndPlay's for a volume in a game (ReadOnly): the file checked in unsaved ("Unlocking level record"). Gone by 11.21,
+        // where the save only asks whether it is 1 and EndPlay (0x1834B80; 13.00 0x2347C30) passes 1 in a game too.
         inline constexpr uint32_t CheckIn = 2;
     }
     inline bool UFortLevelSaveComponent_CloudSaveTakesOperation = false;
     inline bool UFortLevelSaveComponent_CloudSaveTakesData = false;
+    inline bool UFortLevelSaveComponent_CloudSaveKnowsCheckIn = false;
     inline bool (*ULevelSaveBaseComponent_SaveLevelRecordToBuffer)(UObject* This, TArray<uint8_t>& Data) = nullptr;
     inline void (*USidecarSys_SetMeta)(UObject* This, const FString& AppName, const FString& FilePath, const FString& Key, const FString& Value) = nullptr;
     // From 7.00: AFortPlayerControllerAthena::ServerLoadPlotForPortal_Implementation (0xC65E80, slot 0x3E6), the game's

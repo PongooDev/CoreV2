@@ -2080,12 +2080,12 @@ static void CheckInLoadedPlot(UFortLevelSaveComponent* Component)
     const FString File = Component->GetCloudSaveFileName();
     Component->StopPeriodicSaveTimer();
     // The last save, with the checkin: the game's own cloud save as its EndPlay calls it (7.00 0xF41600, bCheckin true;
-    // 8.20 0x11D4F40: CheckIn alone while the volume is in a game, else SaveAndCheckIn).
+    // 8.20 0x11D4F40: CheckIn alone while the volume is in a game, else SaveAndCheckIn; from 11.21 always SaveAndCheckIn).
     AFortVolume* Volume = Component->GetVolume();
-    const uint32_t Operation = Volume && Volume->VolumeState == EVolumeState::ReadOnly ? Natives::ESaveOperation::CheckIn : Natives::ESaveOperation::SaveAndCheckIn;
+    const uint32_t Operation = Natives::UFortLevelSaveComponent_CloudSaveKnowsCheckIn && Volume && Volume->VolumeState == EVolumeState::ReadOnly ? Natives::ESaveOperation::CheckIn : Natives::ESaveOperation::SaveAndCheckIn;
     const bool bSaved = Component->bIsLoaded && Component->SaveToCloudStorage(Operation);
     UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %s's island %s unloads%s"), *Owner.ToString(), *File,
-        !Component->bIsLoaded ? L" before it loaded: nothing to save" : !bSaved ? L" unsaved: the cloud save or the record's writer wasn't found, or the record isn't valid"
+        !Component->bIsLoaded ? L" before it loaded: nothing to save" : !bSaved ? L" unsaved (see the line above)"
         : Operation == Natives::ESaveOperation::CheckIn ? L": checked in unsaved (its volume is in a game)" : L": saved and checked in");
 #endif
 }
@@ -2095,17 +2095,39 @@ bool UFortLevelSaveComponent::SaveToCloudStorage(uint32_t Operation)
 #if WITH_SERVER_CODE
     if (!Natives::UFortLevelSaveComponent_CloudSave)
     {
+        UE_LOG(LogFortLevelSaveComponent, Error, TEXT("Creative: %s isn't saved, its last save stays: the build's cloud save wasn't found"), *GetCloudSaveFileName());
         return false;
     }
     if (Natives::UFortLevelSaveComponent_CloudSaveTakesData)
     {
         TArray<uint8_t> Data;
-        if (!Natives::ULevelSaveBaseComponent_SaveLevelRecordToBuffer || !Natives::ULevelSaveBaseComponent_SaveLevelRecordToBuffer(this, Data))
+        FString Problem;
+        if (!Natives::ULevelSaveBaseComponent_SaveLevelRecordToBuffer)
         {
+            Problem = L"the record's writer wasn't found";
+        }
+        else if (!Natives::ULevelSaveBaseComponent_SaveLevelRecordToBuffer(this, Data))
+        {
+            Problem = L"the game has no valid record to write";
+        }
+        else if (Operation != Natives::ESaveOperation::CheckIn)
+        {
+            // The check a downloaded island has to pass: what couldn't be loaded again mustn't replace the last save. CheckIn
+            // uploads nothing (10.40 0x162C00E: a branch of its own, "Unlocking level record").
+            Problem = Data.Num() == 0 ? FString(L"the written record is empty") : DescribeLevelRecordHeaderProblem(Data, 0);
+        }
+        if (!Problem.IsEmpty())
+        {
+            UE_LOG(LogFortLevelSaveComponent, Error, TEXT("Creative: %s isn't saved, its last save stays: %s (%d bytes)"), *GetCloudSaveFileName(), *Problem, Data.Num());
             return false;
         }
-        reinterpret_cast<bool (*)(UObject*, TArray<uint8_t>*, uint32_t)>(Natives::UFortLevelSaveComponent_CloudSave)(this, &Data, Operation);
-        return true;
+        // It returns bIsSaving: false when it refused or couldn't start.
+        const bool bStarted = reinterpret_cast<bool (*)(UObject*, TArray<uint8_t>*, uint32_t)>(Natives::UFortLevelSaveComponent_CloudSave)(this, &Data, Operation);
+        if (!bStarted)
+        {
+            UE_LOG(LogFortLevelSaveComponent, Error, TEXT("Creative: %s isn't saved, its last save stays: the game's cloud save didn't start (%d bytes, operation %u)"), *GetCloudSaveFileName(), Data.Num(), Operation);
+        }
+        return bStarted;
     }
     if (Natives::UFortLevelSaveComponent_CloudSaveTakesOperation)
     {

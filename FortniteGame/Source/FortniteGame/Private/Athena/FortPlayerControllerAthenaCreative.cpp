@@ -2517,6 +2517,7 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
         }
         // Neither: 7.30 keeps its ESaveOperation from edx (mov r13d, edx), 7.40+ from r8d (mov r12d, r8d) with the
         // buffer in rdx. The 32-bit mov (no REX.W) of an argument register into another tells which.
+        bool bShapeFound = bArgumentByteFound;
         for (int32_t At = 1; !bArgumentByteFound && At + 2 <= 0x40; ++At)
         {
             const uint8_t Rex = (Code[At - 1] & 0xF0) == 0x40 ? Code[At - 1] : 0;
@@ -2529,12 +2530,25 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
             {
                 Natives::UFortLevelSaveComponent_CloudSaveTakesOperation = Source == 2;
                 Natives::UFortLevelSaveComponent_CloudSaveTakesData = Source == 8;
+                bShapeFound = true;
+                // Whether it knows ESaveOperation::CheckIn: 7.40 to 10.40 compare the register with 2 (cmp r12d, 2; 10.40
+                // 0x162C00E), 11.21 and later only with 1.
+                const int32_t Register = ((Code[At + 1] >> 3) & 0x07) | ((Rex & 0x04) << 1);
+                bool bComparesWithTwo = false;
+                for (int32_t Compare = At; Source == 8 && !bComparesWithTwo && Compare < 0x400; ++Compare)
+                {
+                    bComparesWithTwo = Code[Compare] == (Register >= 8 ? 0x41 : 0x40) && Code[Compare + 1] == 0x83 && Code[Compare + 2] == (0xF8 | (Register & 0x07)) && Code[Compare + 3] == 2;
+                }
+                Natives::UFortLevelSaveComponent_CloudSaveKnowsCheckIn = Source == 2 || bComparesWithTwo;
                 break;
             }
         }
         // 7.40+: the record's writer is the call just before the save in its callers (8.20: 0x11EDBAF in the periodic
         // save, 0x11D5001 in EndPlay, both 0x133EC80).
-        if (Natives::UFortLevelSaveComponent_CloudSaveTakesData)
+        // From 12.21 (0x1DD15D0; also 12.50 0x1EC97C0, 12.61 0x1EF3250, 13.00 0x2361800, 13.20 0x23E8C10) the prologue puts
+        // its arguments in their home space instead (mov [rsp+18h], r8d), so neither move is there. The parameters are
+        // still 7.40's, which the same two callers show: they hand it the address of the buffer the writer has just filled.
+        if (Natives::UFortLevelSaveComponent_CloudSaveTakesData || !bShapeFound)
         {
             TMap<uintptr_t, int32_t> Writers;
             for (const uintptr_t Site : Finder::CallsTo(CloudSave, false))
@@ -2550,7 +2564,14 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
                         Previous = Target;
                     }
                 }
-                if (Previous && Site - PreviousSite <= 0x40)
+                bool bPassesBuffer = bShapeFound;
+                for (uintptr_t At = PreviousSite + 5; Previous && !bPassesBuffer && At + 4 <= Site && Site - PreviousSite <= 0x40; ++At)
+                {
+                    // lea rdx, [rbp+x] or [rsp+x]
+                    const auto* Lea = reinterpret_cast<const uint8_t*>(At);
+                    bPassesBuffer = Lea[0] == 0x48 && Lea[1] == 0x8D && (Lea[2] == 0x55 || (Lea[2] == 0x54 && Lea[3] == 0x24));
+                }
+                if (Previous && bPassesBuffer && Site - PreviousSite <= 0x40)
                 {
                     ++Writers.FindOrAdd(Previous);
                 }
@@ -2560,9 +2581,31 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
                 if (Pair.Value >= 2)
                 {
                     Natives::ULevelSaveBaseComponent_SaveLevelRecordToBuffer = reinterpret_cast<decltype(Natives::ULevelSaveBaseComponent_SaveLevelRecordToBuffer)>(Pair.Key);
+                    Natives::UFortLevelSaveComponent_CloudSaveTakesData = true;
+                    bShapeFound = true;
                     break;
                 }
             }
+        }
+        // mov [rsp+18h], r8d as its first instruction: a 32-bit third argument, so 7.40's, though without the writer
+        // SaveToCloudStorage refuses.
+        constexpr uint8_t ThirdArgumentHome[] = { 0x44, 0x89, 0x44, 0x24, 0x18 };
+        if (!bShapeFound && FMemory::Memcmp(Code, ThirdArgumentHome, sizeof(ThirdArgumentHome)) == 0)
+        {
+            Natives::UFortLevelSaveComponent_CloudSaveTakesData = true;
+            bShapeFound = true;
+        }
+        // An unknown shape isn't called: in another build's it uploads nothing over the island. Before 12.21 (CL-12353830) it
+        // is still called as 7.00's, as not every build there was looked at.
+        if (!bShapeFound)
+        {
+            const bool bCalledAnyway = Packed::Changelist() < 12353830;
+            if (!bCalledAnyway)
+            {
+                Natives::UFortLevelSaveComponent_CloudSave = nullptr;
+            }
+            UE_LOG(LogFortCreative, Error, TEXT("Finder: the parameters of UFortLevelSaveComponent's cloud save 0x%llX aren't known, so %s"), static_cast<uint64_t>(CloudSave - Finder::ImageBase()),
+                bCalledAnyway ? L"it is called as 7.00's and islands may not be saved as their player leaves" : L"islands aren't saved as their player leaves");
         }
         const TMap<uintptr_t, int32_t> NoCounts;
         TSet<uintptr_t> KeyFormatters;

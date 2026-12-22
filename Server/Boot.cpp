@@ -836,7 +836,7 @@ static void InstallHooks()
             AFortAthenaMutator_DeployToVehicle::HookVTables();
             // 8.00+ LTM items: the give-items mutators' natives (Food Fight's glider and grappler, Gun Game, Air Royale; #643).
             AFortAthenaMutator_GiveItemsAtGamePhaseStep::HookNatives();
-            // 13.20+: Payback!'s marks and double points.
+            // 13.30+: Payback!'s marks and double points.
             AFortAthenaMutator_Payback::HookNatives();
             // 9.30's Swap: each rotation's loadout, stripped from SetLoadout (#731).
             AFortAthenaMutator_LoadoutSwap::HookNatives();

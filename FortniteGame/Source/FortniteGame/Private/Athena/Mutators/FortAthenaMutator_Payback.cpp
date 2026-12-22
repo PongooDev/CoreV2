@@ -239,6 +239,12 @@ void AFortAthenaMutator_Payback::HookNatives()
     {
         return;
     }
+    // 13.20 has the class and RespawnPBMutator before the mode is finished: no NetMulticast_OnPaybackKill to tell the clients.
+    if (!FindStaticFunction_NetMulticast_OnPaybackKill())
+    {
+        UE_LOG(LogFort, Log, TEXT("AFortAthenaMutator_Payback: Payback! isn't finished in this build (no NetMulticast_OnPaybackKill), so it stays as the build has it"));
+        return;
+    }
     // The array's element is written whole, so its layout has to be the one above.
     const UScriptStruct* const Struct = FPaybackMutatorEffectData::StaticStruct();
     const auto IsAt = [Struct](const wchar_t* Name, size_t Offset)
@@ -251,7 +257,7 @@ void AFortAthenaMutator_Payback::HookNatives()
         && IsAt(L"StartTime", offsetof(FPaybackMutatorEffectData, StartTime)) && IsAt(L"EndTime", offsetof(FPaybackMutatorEffectData, EndTime));
     if (!bLayout || !Member_PaybackEffectDataArray.IsAvailable() || !Member_PaybackMarkerEffectClass.IsAvailable() || !Member_bEffectLastsUntilRespawn.IsAvailable()
         || !Member_DefaultEffectDuration.IsAvailable() || !Member_SetByCallerDurationTag.IsAvailable() || !Member_bNewEffectPerKill.IsAvailable()
-        || !Member_ExtraPointsPerPaybackKill.IsAvailable() || !FindStaticFunction_NetMulticast_OnPaybackKill() || !AFortAthenaMutator_TDM::HasUpdateTeamScore())
+        || !Member_ExtraPointsPerPaybackKill.IsAvailable() || !AFortAthenaMutator_TDM::HasUpdateTeamScore())
     {
         UE_LOG(LogFort, Error, TEXT("Finder: AFortAthenaMutator_Payback::OnDeadStateChanged is stripped but not restored (layout %s, UpdateTeamScore %s)"), bLayout ? TEXT("known") : TEXT("unknown"),
             AFortAthenaMutator_TDM::HasUpdateTeamScore() ? TEXT("found") : TEXT("missing"));

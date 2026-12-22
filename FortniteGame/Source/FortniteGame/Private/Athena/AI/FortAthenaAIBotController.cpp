@@ -2031,7 +2031,7 @@ void AFortAthenaAIBotController::SetStartupInventoryCall(AFortAthenaAIBotControl
     // Every bot of Epic's bot manager is configured with its pawn possessed, whenever it spawns: 10.40's Combine bots come
     // after the last phase change, where the game mode binds the match's pawns (#882).
     BindPossessedPawnDied(This, Cast<AFortPawn>(reinterpret_cast<UObject*>(This->GetPawn())));
-    // 13.00+: the island's navigation data is generated around Epic's bots (nothing elsewhere).
+    // 13.00+: the island's navigation data is built around Epic's bots first (nothing on older builds).
     UAthenaNavSystem::RegisterPlayerBotNavigationInvoker(reinterpret_cast<AActor*>(This->GetPawn()));
     This->BindDestroyed();
 }

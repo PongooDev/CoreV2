@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GameFramework/Actor.h"
+#include "Math/Box.h"
 #include "UObject/AssetPtr.h"
 
 class UClass;
@@ -39,6 +40,29 @@ public:
     }
 };
 
+// ENavigationDirtyFlag (NavigationTypes.h).
+namespace ENavigationDirtyFlag
+{
+    enum Type
+    {
+        Geometry = 1 << 0,
+        DynamicModifier = 1 << 1,
+        All = Geometry | DynamicModifier,
+    };
+}
+
+// FNavigationDirtyArea (NavigationTypes.h), 32 bytes, not reflected: 13.00's MarkDirtyTiles (0x1B28060) steps 32 and reads
+// Flags at +28.
+struct FNavigationDirtyArea
+{
+    FBox Bounds;
+    int32_t Flags = 0;
+
+    FNavigationDirtyArea() = default;
+    FNavigationDirtyArea(const FBox& InBounds, int32_t InFlags) : Bounds(InBounds), Flags(InFlags) {}
+};
+static_assert(sizeof(FNavigationDirtyArea) == 32);
+
 class ANavigationData : public AActor
 {
     DefineMovedUnrealClass(ANavigationData, NavigationSystem, Engine)
@@ -58,4 +82,6 @@ public:
     static bool HasRuntimeGeneration() { return Member_RuntimeGeneration.IsAvailable(); }
     // Drops the generator's pending and running tiles. False where the build's isn't found: nothing is dropped.
     bool CancelBuild();
+    // Has the generator build the areas' tiles again. False where the build's isn't found.
+    bool RebuildDirtyAreas(const TArray<FNavigationDirtyArea>& DirtyAreas);
 };

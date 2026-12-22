@@ -65,14 +65,14 @@ public:
     static void SpawnMissingInvokerNavigationData(UWorld* World);
 
     // 13.00+: the client paks hold no navigation data for the island (most likely server-cooked), so a world whose
-    // UAthenaNavSystem has none when the bot manager comes gets the engine's SpawnMissingNavigationData for its agents,
-    // generated around Epic's bots (RegisterPlayerBotNavigationInvoker). False when nothing was spawned (data already
+    // UAthenaNavSystem has none when the bot manager comes gets the engine's SpawnMissingNavigationData for its agents, built
+    // around Epic's bots first (RegisterPlayerBotNavigationInvoker), then over the whole island. False when nothing was spawned (data already
     // there, an older build, or a failure, which logs an error). See the definition.
     static bool SpawnMissingPlayerBotNavigationData(UWorld* World);
-    // Whether the world's navigation data is the one above: tiles made in the match, around the bots.
+    // Whether the world's navigation data is the one above: tiles made in the match.
     static bool HasGeneratedPlayerBotNavigationData(UWorld* World);
-    // One of Epic's bots (player bot or henchman), configured with its pawn: the spawned navigation data's tiles are
-    // generated around Pawn while it lives. Nothing where SpawnMissingPlayerBotNavigationData spawned nothing.
+    // One of Epic's bots (player bot or henchman), configured with its pawn, or a far point of its patrol path: the spawned
+    // navigation data's tiles around it are built first. Nothing where SpawnMissingPlayerBotNavigationData spawned nothing.
     static void RegisterPlayerBotNavigationInvoker(AActor* Pawn);
     // A henchman's patrol path: the points further from the one before or after than the tiles around the henchman reach
     // get tiles of their own, or the move there finds no goal and never starts. How many did. Same condition as above.

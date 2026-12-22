@@ -9,6 +9,7 @@
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Finder.h"
+#include "GameFramework/Pawn.h"
 #include "GameFramework/WorldSettings.h"
 #include "GameFramework/Volume.h"
 #include "Hooks.h"
@@ -38,6 +39,7 @@
 #include "Templates/Function.h"
 #include "Templates/SharedPointer.h"
 #include "Templates/UnrealTemplate.h"
+#include "TimerManager.h"
 
 // The cache's file goes through the CRT (_wfsopen, fread, _chsize_s) on the worker: the engine's IFileManager isn't
 // declared in Core.
@@ -59,8 +61,9 @@ static constexpr uint8_t RuntimeDynamic = 2;
 // InitializeForBots), so this bounds that work per frame; the tiles still build on the worker threads.
 static constexpr int32_t MaxTileGenerationJobs = 8;
 // The same for the navigation data Core has the engine spawn for Epic's bots (13.00's shape), where about 130 bots, henchmen
-// included, need their tiles in the minute of the landings. Measured on 13.00: 8 jobs leave thousands of tiles waiting, 32 keep
-// up at the same frame time. And ARecastNavMesh::UpdateActiveTiles (13.00 0x4EB94A0) compares every active tile with every
+// included, need their tiles in the minute of the landings. Measured on 13.00: 8 jobs leave thousands of tiles waiting; 32
+// build the whole island in 207 s at 33-35 ms a frame, 64 in 110 s but at 37-43 ms for the first minute. And with invokers
+// ARecastNavMesh::UpdateActiveTiles (13.00 0x4EB94A0) compares every active tile with every
 // other, so the radius sets the hitch: about 300 ms with 4000 / 6000's 10,700 active tiles.
 static constexpr float PlayerBotInvokerGenerationRadius = 2500.0f;
 static constexpr float PlayerBotInvokerRemovalRadius = 3500.0f;
@@ -1924,12 +1927,10 @@ void UAthenaNavSystem::SpawnMissingInvokerNavigationData(UWorld* World)
 // their pawn's agent (FortAthenaAIBotEvaluator.cpp:290's GetNavDataForProps, 0x4E784F0, falls back to it; null logged a failed
 // condition each time).
 //
-// Not Epic's: the tiles are generated around navigation invokers only, where the config has none. Epic's server had the island
-// built; building the bounds (330000 x 320000 uu, about 100,000 tiles of 1024) in the match would stall the server (#16 / #29).
-// So each of Epic's bots (player bots and henchmen) is an invoker from its configure step (RegisterPlayerBotNavigationInvoker)
-// (PlayerBotInvokerGenerationRadius), and a move or query further than that finds no navmesh: UFortAthenaBTTask_BotMoveTo is the
-// engine's MoveTo, which fails for a goal off the navmesh. The tile jobs gather on the game thread as UseTileGenerationSettings
-// explains.
+// Epic's server had the island built (330000 x 320000 uu, about 100,000 tiles of 1024); Core has its tiles built in the match
+// (StartIslandTiles). Where those can't be asked for, each of Epic's bots (player bots and henchmen) is a navigation invoker
+// (RegisterPlayerBotNavigationInvoker), and a move further than its tiles fails: UFortAthenaBTTask_BotMoveTo is the engine's
+// MoveTo, which needs a goal on the navmesh. The tile jobs gather on the game thread as UseTileGenerationSettings explains.
 //
 // The client's AAthenaNavMesh has empty bodies where 21.40's PDB has its RebuildAll and UpdateActiveTiles overrides (3 bytes there
 // too: server code), and in the slot UpdateActiveTiles hands removed tiles to (13.00 slots 0xD3, 0xF4, 0xF5, all 0x902840). With
@@ -1997,6 +1998,254 @@ static ANavigationData* PlayerBotNavData(UNavigationSystem* NavSys)
     return NavData && NavSys && static_cast<TArray<ANavigationData*>&>(NavSys->NavDataSet).Contains(NavData) ? NavData : nullptr;
 }
 
+// The island's tiles for the spawned navigation data. Epic's server had them built (the server cook's AthenaNavMesh-Phoebe),
+// and its bots need them: BT_Phoebe_Storm, "Move To Next POI", BT_Phoebe_Loot and BT_Phoebe_PatrolAround each give one
+// UFortAthenaBTTask_BotMoveTo a goal hundreds of metres away, and the engine's MoveTo fails for one off the navmesh.
+//
+// Core asks for the tiles a few at a time, the ones around each bot first, then the rest from the island's centre outwards.
+// All at once doesn't work: MarkDirtyTiles (13.00 0x4EAAB20) goes through every waiting tile each time a tile is marked, and
+// ProcessTileTasksAsync (0x4EAFC80) takes the oldest first, so a bot's tiles would come after the whole island's. Nor do
+// navigation invokers: their tiles go again behind a bot that walks on, and UpdateActiveTiles compares each with every other.
+namespace
+{
+    // FRecastNavMeshGenerator's (RecastNavMeshGenerator.h), not reflected: a tile that waits for its job. 13.00's
+    // MarkDirtyTiles (0x4EAAB20) steps PendingDirtyTiles by 32 and reads the tile's x and y at +0 and +4.
+    struct FPendingTileElement
+    {
+        int32_t X = 0;
+        int32_t Y = 0;
+        float SeedDistance = 0.0f;
+        bool bRebuildGeometry = false;
+        TArray<FBox> DirtyAreas;
+    };
+    static_assert(sizeof(FPendingTileElement) == 32);
+
+    enum class EIslandTile : uint8_t
+    {
+        Missing,
+        // Asked for before its turn (a bot was near).
+        AskedEarly,
+        // Its turn in Order is over.
+        Asked,
+    };
+
+    struct FIslandTiles
+    {
+        FWeakObjectPtr NavData;
+        FTileCacheParams Params;
+        // The tiles the navigation bounds cover.
+        int32_t MinX = 0;
+        int32_t MinY = 0;
+        int32_t NumX = 0;
+        int32_t NumY = 0;
+        float MinZ = 0.0f;
+        float MaxZ = 0.0f;
+        TArray<EIslandTile> Tiles;
+        // Every tile's index, from the centre outwards, then the ones to build again, and the next to ask for.
+        TArray<int32_t> Order;
+        int32_t Next = 0;
+        int32_t NumAgain = 0;
+        double Started = 0.0;
+        FTimerHandle Timer;
+    };
+}
+
+static FIslandTiles IslandTiles;
+// Epic's bots (player bots, henchmen) and the far points of the henchmen's patrol paths, whose tiles come first; navigation
+// invokers where the island's tiles can't be asked for.
+static TArray<FWeakObjectPtr> PlayerBotPawns;
+
+// How often Core asks for more tiles, and how many may wait: what the jobs get through in that time, so that the tiles of a
+// bot that has moved wait no longer than that.
+static constexpr float IslandTilesInterval = 0.1f;
+static constexpr int32_t MaxWaitingIslandTiles = 4 * PlayerBotMaxTileGenerationJobs;
+// The engine's own dirty areas (levels streaming in, buildings) wait in the same queue, and one actor with large bounds queues the
+// whole island before the bots' next tiles: with more than this waiting, Core takes them back into its order.
+static constexpr int32_t MaxPendingTiles = 8 * MaxWaitingIslandTiles;
+
+// One pass. It sets its timer again only while the navigation data lives and tiles are missing: the timer manager is the game
+// instance's and outlives the world.
+static void AskForIslandTiles()
+{
+    FIslandTiles& Island = IslandTiles;
+    ANavigationData* const NavData = static_cast<ANavigationData*>(Island.NavData.Get());
+    UWorld* const World = NavData ? reinterpret_cast<AActor*>(NavData)->GetWorld() : nullptr;
+    uint8_t* const Generator = NavData ? *reinterpret_cast<uint8_t* const*>(reinterpret_cast<const uint8_t*>(NavData) + Natives::ANavigationData_NavDataGenerator) : nullptr;
+    if (!World || !Generator)
+    {
+        return;
+    }
+    // PendingDirtyTiles, RunningDirtyTiles, ActiveTiles: three TArrays in a row.
+    TArray<FPendingTileElement>& PendingDirtyTiles = *reinterpret_cast<TArray<FPendingTileElement>*>(Generator + Natives::FRecastNavMeshGenerator_ActiveTiles - 0x20);
+    if (PendingDirtyTiles.Num() > MaxPendingTiles)
+    {
+        for (const FPendingTileElement& Tile : PendingDirtyTiles)
+        {
+            const int32_t X = Tile.X - Island.MinX;
+            const int32_t Y = Tile.Y - Island.MinY;
+            if (X < 0 || Y < 0 || X >= Island.NumX || Y >= Island.NumY)
+            {
+                continue;
+            }
+            const int32_t Index = Y * Island.NumX + X;
+            if (Island.Tiles[Index] == EIslandTile::Asked)
+            {
+                Island.Order.Add(Index);
+                ++Island.NumAgain;
+            }
+            Island.Tiles[Index] = EIslandTile::Missing;
+        }
+        PendingDirtyTiles.Empty();
+    }
+    const int32_t Pending = PendingDirtyTiles.Num();
+    const int32_t Running = *reinterpret_cast<const int32_t*>(Generator + Natives::FRecastNavMeshGenerator_ActiveTiles - 0x10 + 8);
+    TArray<FNavigationDirtyArea> Areas;
+    const auto Ask = [&Island, &Areas](int32_t Index)
+    {
+        if (Island.Tiles[Index] != EIslandTile::Missing)
+        {
+            return;
+        }
+        Island.Tiles[Index] = EIslandTile::AskedEarly;
+        // A tile's middle: MarkDirtyTiles takes every tile the area touches.
+        const float X = -(Island.Params.Orig[0] + (static_cast<float>(Island.MinX + Index % Island.NumX) + 0.5f) * Island.Params.TileWidth);
+        const float Y = -(Island.Params.Orig[2] + (static_cast<float>(Island.MinY + Index / Island.NumX) + 0.5f) * Island.Params.TileHeight);
+        Areas.Emplace(FBox(FVector(X - 1.0f, Y - 1.0f, Island.MinZ), FVector(X + 1.0f, Y + 1.0f, Island.MaxZ)), ENavigationDirtyFlag::All);
+    };
+    const auto AskAround = [&Island, &Ask](const FVector& Location)
+    {
+        const float RecastX = (-Location.X - Island.Params.Orig[0]) / Island.Params.TileWidth - static_cast<float>(Island.MinX);
+        const float RecastY = (-Location.Y - Island.Params.Orig[2]) / Island.Params.TileHeight - static_cast<float>(Island.MinY);
+        const float Reach = PlayerBotInvokerGenerationRadius / Island.Params.TileWidth;
+        for (int32_t Y = FMath::Max(FMath::FloorToInt(RecastY - Reach), 0); Y <= FMath::Min(FMath::FloorToInt(RecastY + Reach), Island.NumY - 1); ++Y)
+        {
+            for (int32_t X = FMath::Max(FMath::FloorToInt(RecastX - Reach), 0); X <= FMath::Min(FMath::FloorToInt(RecastX + Reach), Island.NumX - 1); ++X)
+            {
+                const float DX = static_cast<float>(X) + 0.5f - RecastX;
+                const float DY = static_cast<float>(Y) + 0.5f - RecastY;
+                if (DX * DX + DY * DY <= Reach * Reach)
+                {
+                    Ask(Y * Island.NumX + X);
+                }
+            }
+        }
+    };
+    // The bots, then the far points of the henchmen's patrol paths, which don't move: once each, when no bot needs a tile.
+    for (int32_t Index = PlayerBotPawns.Num() - 1; Index >= 0 && Island.Next < Island.Order.Num(); --Index)
+    {
+        AActor* const Actor = static_cast<AActor*>(PlayerBotPawns[Index].Get());
+        if (!Actor)
+        {
+            PlayerBotPawns.RemoveAt(Index);
+        }
+        else if (Actor->IsA(APawn::StaticClass()))
+        {
+            AskAround(Actor->GetTransform().GetLocation());
+        }
+    }
+    for (int32_t Index = PlayerBotPawns.Num() - 1; Index >= 0 && Areas.Num() == 0; --Index)
+    {
+        AActor* const Actor = static_cast<AActor*>(PlayerBotPawns[Index].Get());
+        if (Actor && !Actor->IsA(APawn::StaticClass()))
+        {
+            AskAround(Actor->GetTransform().GetLocation());
+            PlayerBotPawns.RemoveAt(Index);
+        }
+    }
+    for (; Island.Next < Island.Order.Num() && Pending + Areas.Num() < MaxWaitingIslandTiles; ++Island.Next)
+    {
+        Ask(Island.Order[Island.Next]);
+        Island.Tiles[Island.Order[Island.Next]] = EIslandTile::Asked;
+    }
+    if (Areas.Num() > 0)
+    {
+        NavData->RebuildDirtyAreas(Areas);
+    }
+    else if (Island.Next >= Island.Order.Num() && Pending + Running == 0)
+    {
+        PlayerBotPawns.Empty();
+        UE_LOG(LogAthenaNavMesh, Log, TEXT("Battle Royale navigation: the whole island is built, %.0f s after the build lock opened (%d tiles built again): %s"), (NowMs() - Island.Started) / 1000.0, Island.NumAgain, *UAthenaNavSystem::DescribePlayerBotTiles(World));
+        return;
+    }
+    World->GetTimerManager().SetTimer(Island.Timer, FTimerDelegate::CreateLambda([]() { AskForIslandTiles(); }), IslandTilesInterval, false);
+}
+
+// Whether the island's tiles can be asked for on this build.
+static bool CanAskForIslandTiles()
+{
+    return Natives::ANavigationData_CancelBuildIndex >= 0 && Finder::ResolveRecastNavMeshTilesLive() && Natives::ANavigationData_NavDataGenerator >= 0
+        && Natives::FRecastNavMeshGenerator_ActiveTiles >= 0x20;
+}
+
+// Starts them once the generator has its navmesh, over the level's own NavMeshBoundsVolumes.
+static bool StartIslandTiles(ANavigationData* NavData)
+{
+    UWorld* const World = reinterpret_cast<AActor*>(NavData)->GetWorld();
+    const uint8_t* const NavMesh = World && CanAskForIslandTiles() ? static_cast<const uint8_t*>(reinterpret_cast<ARecastNavMesh*>(NavData)->GetRecastMesh()) : nullptr;
+    if (!NavMesh)
+    {
+        return false;
+    }
+    FBox Bounds;
+    for (TObjectIterator<ANavMeshBoundsVolume> It; It; ++It)
+    {
+        AActor* const Volume = reinterpret_cast<AActor*>(*It);
+        if (Volume->GetWorld() == World && !Volume->HasAnyFlags(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)))
+        {
+            FVector Origin;
+            FVector Extent;
+            Volume->GetActorBounds(false, Origin, Extent);
+            Bounds += FBox(Origin - Extent, Origin + Extent);
+        }
+    }
+    FIslandTiles Island;
+    Island.NavData = FWeakObjectPtr(reinterpret_cast<UObject*>(NavData));
+    FMemory::Memcpy(Island.Params.Orig, NavMesh + Detour::NavMeshOrig, sizeof(Island.Params.Orig));
+    Island.Params.TileWidth = *reinterpret_cast<const float*>(NavMesh + Detour::NavMeshTileWidth);
+    Island.Params.TileHeight = *reinterpret_cast<const float*>(NavMesh + Detour::NavMeshTileHeight);
+    if (!Bounds.IsValid || Island.Params.TileWidth <= 1.0f || Island.Params.TileHeight <= 1.0f)
+    {
+        return false;
+    }
+    Island.MinX = FMath::FloorToInt((-Bounds.Max.X - Island.Params.Orig[0]) / Island.Params.TileWidth);
+    Island.MinY = FMath::FloorToInt((-Bounds.Max.Y - Island.Params.Orig[2]) / Island.Params.TileHeight);
+    Island.NumX = FMath::FloorToInt((-Bounds.Min.X - Island.Params.Orig[0]) / Island.Params.TileWidth) - Island.MinX + 1;
+    Island.NumY = FMath::FloorToInt((-Bounds.Min.Y - Island.Params.Orig[2]) / Island.Params.TileHeight) - Island.MinY + 1;
+    Island.MinZ = Bounds.Min.Z;
+    Island.MaxZ = Bounds.Max.Z;
+    // 13.00's bounds are 330000 x 320000 with tiles of 1024. An empty volume, or far more tiles than an island's, is no island.
+    if (Island.NumX < 8 || Island.NumY < 8 || static_cast<int64_t>(Island.NumX) * Island.NumY > 400000)
+    {
+        UE_LOG(LogAthenaNavMesh, Warning, TEXT("Battle Royale navigation: the navigation bounds give %d x %d tiles: no island to build"), Island.NumX, Island.NumY);
+        return false;
+    }
+    const int32_t Num = Island.NumX * Island.NumY;
+    Island.Tiles.AddZeroed(Num);
+    Island.Order.Reserve(Num);
+    // Square rings around the middle tile.
+    const int32_t CentreX = Island.NumX / 2;
+    const int32_t CentreY = Island.NumY / 2;
+    for (int32_t Ring = 0; Island.Order.Num() < Num; ++Ring)
+    {
+        for (int32_t Y = FMath::Max(CentreY - Ring, 0); Y <= FMath::Min(CentreY + Ring, Island.NumY - 1); ++Y)
+        {
+            const bool bWholeRow = Y == CentreY - Ring || Y == CentreY + Ring;
+            for (int32_t X = CentreX - Ring; X <= CentreX + Ring; X += bWholeRow ? 1 : 2 * Ring)
+            {
+                if (X >= 0 && X < Island.NumX)
+                {
+                    Island.Order.Add(Y * Island.NumX + X);
+                }
+            }
+        }
+    }
+    Island.Started = NowMs();
+    World->GetTimerManager().ClearTimer(IslandTiles.Timer);
+    IslandTiles = MoveTemp(Island);
+    World->GetTimerManager().SetTimer(IslandTiles.Timer, FTimerDelegate::CreateLambda([]() { AskForIslandTiles(); }), IslandTilesInterval, false);
+    return true;
+}
+
 static void RebuildPlayerBotNavigationData(UNavigationSystem* NavSys, const wchar_t* When)
 {
     ANavigationData* const NavData = PlayerBotNavData(NavSys);
@@ -2014,14 +2263,22 @@ static void RebuildPlayerBotNavigationData(UNavigationSystem* NavSys, const wcha
         NavSys->ConditionalPopulateNavOctree();
     }
     NavSys->RebuildAll();
-    // RebuildAll marks the whole navigation bounds dirty. The engine's generator then skips the tiles outside its active ones;
-    // the Athena generator's MarkDirtyTiles for active tiles only (13.00 0x1B28060) doesn't, most likely because Epic's server
-    // had the island built and never marked all of it: 104,304 tiles queued on 13.00, done about 100 a second, with the bots' own tiles waiting
-    // among them for the whole match. No tile is active yet (the invokers' first update comes with the open lock's next Tick,
-    // and UpdateActiveTiles queues each tile that becomes active itself), so everything queued here goes.
+    // RebuildAll marks the whole navigation bounds dirty: 104,304 tiles queued on 13.00, with the bots' own tiles waiting among
+    // them. So everything queued here goes, and StartIslandTiles asks again in Core's order. In the invoker fallback the
+    // invokers' first update comes with the open lock's next Tick, and UpdateActiveTiles queues each tile that becomes active.
     const bool bDropped = NavData->CancelBuild();
-    UE_LOG(LogAthenaNavMesh, Log, TEXT("Battle Royale navigation: %s rebuilt %s with the build lock open (%.0f ms)%s: its tiles are generated around the bots"), *NameOf(NavData), When, NowMs() - Started,
-        bDropped ? TEXT(", the island's tiles it queued dropped") : TEXT(", CancelBuild not found: the island's tiles are queued before the bots'"));
+    const bool bIsland = StartIslandTiles(NavData);
+    NavSys->bGenerateNavigationOnlyAroundNavigationInvokers = !bIsland;
+    for (int32_t Index = 0; !bIsland && Index < PlayerBotPawns.Num(); ++Index)
+    {
+        if (AActor* const Pawn = static_cast<AActor*>(PlayerBotPawns[Index].Get()))
+        {
+            NavSys->RegisterNavigationInvoker(Pawn, PlayerBotInvokerGenerationRadius, PlayerBotInvokerRemovalRadius);
+        }
+    }
+    UE_LOG(LogAthenaNavMesh, Log, TEXT("Battle Royale navigation: %s rebuilt %s with the build lock open (%.0f ms)%s: %s"), *NameOf(NavData), When, NowMs() - Started,
+        bDropped ? TEXT(", the island's tiles it queued dropped") : TEXT(", CancelBuild not found: the island's tiles are queued before the bots'"),
+        bIsland ? *FString::Printf(L"its tiles are built around the bots first, then over the island (%d x %d)", IslandTiles.NumX, IslandTiles.NumY) : L"its tiles are generated around the bots");
 }
 
 FString UAthenaNavSystem::DescribePlayerBotTiles(UWorld* World)
@@ -2061,6 +2318,7 @@ bool UAthenaNavSystem::SpawnMissingPlayerBotNavigationData(UWorld* World)
     PlayerBotNavDataWorld = FWeakObjectPtr(reinterpret_cast<UObject*>(World));
     PlayerBotNavDataPtr = FWeakObjectPtr();
     bPlayerBotNavDataQueued = false;
+    PlayerBotPawns.Empty();
     // Its scan runs here, while the match still loads.
     Finder::ResolveRecastNavMeshTilesLive();
     TArray<ANavigationData*>& NavDataSet = NavSys->NavDataSet;
@@ -2098,9 +2356,11 @@ bool UAthenaNavSystem::SpawnMissingPlayerBotNavigationData(UWorld* World)
         }
     }
 
-    // Before any navmesh makes its generator: invoker-only (FRecastNavMeshGenerator reads it when made), and the classes'
+    // Before any navmesh makes its generator, which reads it then: invoker-only where the island's tiles can't be asked for. The
+    // config has it off, and with it on, dirty areas are dropped while the world has no AAthenaNavInvokerBox (the system's
+    // RebuildDirtyAreas, 13.00 0x1B2EF40, slot 0x77) and marked past the navigation bounds (0x1B28060). And the classes'
     // tile job settings, through their class defaults so the spawned data is born with them (put back afterwards).
-    NavSys->bGenerateNavigationOnlyAroundNavigationInvokers = true;
+    NavSys->bGenerateNavigationOnlyAroundNavigationInvokers = !CanAskForIslandTiles();
     TArray<ARecastNavMesh*> Defaults;
     TArray<TPair<bool, int32_t>> WasSettings;
     static UClass* const RecastClass = ARecastNavMesh::StaticClass();
@@ -2200,14 +2460,17 @@ void UAthenaNavSystem::RegisterPlayerBotNavigationInvoker(AActor* Pawn)
     {
         return;
     }
-    NavSys->RegisterNavigationInvoker(Pawn, PlayerBotInvokerGenerationRadius, PlayerBotInvokerRemovalRadius);
-    static int32_t Logged = 0;
-    if (Logged < 3)
+    // Before the build lock opens, RebuildPlayerBotNavigationData decides what the pawns are for.
+    const bool bRebuilt = PlayerBotNavDataPtr.Get() && PlayerBotNavDataRebuilt.Get() == PlayerBotNavDataPtr.Get();
+    if (!bRebuilt || IslandTiles.NavData.Get() == PlayerBotNavDataPtr.Get())
     {
-        ++Logged;
-        UE_LOG(LogAthenaNavMesh, Log, TEXT("Battle Royale navigation: %s generates %s's tiles around it (invoker, %.0f / %.0f)"), *NameOf(reinterpret_cast<UObject*>(Pawn)),
-            bPlayerBotNavDataQueued ? L"the queued navigation data" : *NameOf(reinterpret_cast<UObject*>(PlayerBotNavDataPtr.Get())), PlayerBotInvokerGenerationRadius, PlayerBotInvokerRemovalRadius);
+        if (!bRebuilt || IslandTiles.Next < IslandTiles.Order.Num())
+        {
+            PlayerBotPawns.Emplace(reinterpret_cast<UObject*>(Pawn));
+        }
+        return;
     }
+    NavSys->RegisterNavigationInvoker(Pawn, PlayerBotInvokerGenerationRadius, PlayerBotInvokerRemovalRadius);
 #endif
 }
 

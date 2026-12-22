@@ -22,6 +22,7 @@
 #include "Math/Rotator.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
+#include "Packed.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "Quests/FortQuestManager.h"
 #include "ReflectionParams.h"
@@ -203,6 +204,33 @@ void AFortPlayerController::ServerPlayEmoteItem_Implementation(const UFortMontag
 #endif
 }
 
+// 13.00 (CL-13649278): the punch card "Danced while riding a zipline in the storm" (Quest_S13_PunchCard_WeirdlySpecific_01)
+// is a ComplexCustom event whose source has Gameplay.Action.Player.Ziplining and .Emote and not Gameplay.InsideSafeZone. The
+// player's own tags (GetSourceAndContextTags, 13.00 0x287F430) have the last two; only GA_Athena_ZipLine_Smash names Ziplining,
+// at the ride's start, and GAB_Emote_Generic sends nothing. Best guess: Epic sent it with the Emote event below.
+// The one other objective of 13.00 and 13.20 that takes it is "Use a Zipline" (count 1), which the ride's own event has filled
+// before; the zipline challenges of The Authority ask for a target tag, and this event has none.
+static void SendZiplineEmoteStatEvent(UFortQuestManager* QuestManager, AFortPlayerController* PlayerController)
+{
+    AFortPlayerPawn* const Pawn = Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(static_cast<AFortPawn*>(PlayerController->MyFortPawn)));
+    if (!Pawn || Packed::Changelist() < 13649278 || !AFortPlayerPawn::HasZiplineState() || !UFortQuestManager::StaticFunction_SendComplexCustomStatEvent())
+    {
+        return;
+    }
+    FZiplinePawnState& Ride = Pawn->ZiplineState;
+    if (!Ride.bIsZiplining)
+    {
+        return;
+    }
+    FGameplayTagContainer AdditionalSourceTags;
+    AdditionalSourceTags.AddTag(FGameplayTag{ FName(L"Gameplay.Action.Player.Ziplining") });
+    AdditionalSourceTags.AddTag(FGameplayTag{ FName(L"Gameplay.Action.Player.Emote") });
+    const FGameplayTagContainer NoTargetTags;
+    bool QuestActive = false;
+    bool QuestCompleted = false;
+    QuestManager->SendComplexCustomStatEvent(nullptr, AdditionalSourceTags, NoTargetTags, QuestActive, QuestCompleted, 1);
+}
+
 // 3.0 (CL-3901517) adds EFortQuestObjectiveStatEvent::Emote, which Season 3's "Dance on top of" challenges count
 // (dance_location_forbidden_01: an Emote event whose source tags have Athena.Location.Quest.Dance.Forbidden.01, the tag
 // AFortPoiVolume::CheckPawnOverlap, 0x9D9A70, gives the pawn inside that volume). No sender of it is left in 3.0: its
@@ -227,6 +255,7 @@ static void SendEmoteStatEvent(AFortPlayerController* PlayerController, const UF
     if (QuestManager)
     {
         SendCosmeticStatEvent(QuestManager, Emote, EmoteAsset);
+        SendZiplineEmoteStatEvent(QuestManager, PlayerController);
     }
 #endif
 }

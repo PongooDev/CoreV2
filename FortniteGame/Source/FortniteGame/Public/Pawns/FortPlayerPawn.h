@@ -250,6 +250,7 @@ public:
     // it, which the server launches as the client does. The jump's two are curve table rows (7.10 +0x1268, 7.20 +0x1270),
     // not scalable floats; 7.00 has neither.
     DefineUStructProperty(FZiplinePawnState, ZiplineState)
+    static bool HasZiplineState() { return Member_ZiplineState.IsAvailable(); }
     DefineUStructProperty(FCurveTableRowHandle, ZiplineJumpDampening)
     DefineUStructProperty(FCurveTableRowHandle, ZiplineJumpStrength)
     static bool HasZiplineJump() { return Member_ZiplineJumpDampening.IsAvailable() && Member_ZiplineJumpStrength.IsAvailable(); }

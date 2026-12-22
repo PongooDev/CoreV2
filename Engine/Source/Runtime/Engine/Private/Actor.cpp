@@ -104,6 +104,12 @@ float AActor::GetDistanceTo(const AActor* OtherActor) const
     return Params.Call(const_cast<AActor*>(this)) ? Params.Take<float>(L"ReturnValue") : 0.0f;
 }
 
+float AActor::GetGameTimeSinceCreation() const
+{
+    Reflection::FParams Params(StaticFunction_GetGameTimeSinceCreation());
+    return Params.Call(const_cast<AActor*>(this)) ? Params.Take<float>(L"ReturnValue") : 0.0f;
+}
+
 bool AActor::IsOverlappingActor(const AActor* Other) const
 {
     Reflection::FParams Params(StaticFunction_IsOverlappingActor());

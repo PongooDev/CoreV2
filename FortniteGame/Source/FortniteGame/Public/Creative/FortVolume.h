@@ -37,6 +37,40 @@ namespace EVolumeState
     inline constexpr uint8_t Ready = 3;
 }
 
+// The island limits of the build's DefaultGame.ini (UFortCreativeBudgeterData): how many actors of a class, or from 13.20
+// (CL-13777676) pickups of an item, an island holds at once.
+struct FFortCreativeBudgetClassInstanceLimit
+{
+    DefineUnrealStruct(FFortCreativeBudgetClassInstanceLimit, FortniteGame)
+
+public:
+    DefineUProperty(FSoftObjectPtr, ActorClass)
+    DefineUProperty(int32_t, MaxNumberOfInstances)
+    static bool HasLimit() { return Member_ActorClass.IsAvailable() && Member_MaxNumberOfInstances.IsAvailable(); }
+};
+
+struct FFortCreativeBudgetPickupInstanceLimit
+{
+    DefineUnrealStruct(FFortCreativeBudgetPickupInstanceLimit, FortniteGame)
+
+public:
+    DefineUProperty(FSoftObjectPtr, ItemDefinition)
+    DefineUProperty(int32_t, MaxNumberOfInstances)
+    static bool HasLimit() { return Member_ItemDefinition.IsAvailable() && Member_MaxNumberOfInstances.IsAvailable(); }
+};
+
+class UFortCreativeBudgeterData : public UObject
+{
+    DefineUnrealClass(UFortCreativeBudgeterData, FortniteGame)
+
+public:
+    // TransientClassLimits: actors an island doesn't save. SavedClassLimits (devices, chests) isn't read by Core.
+    DefineUStructArrayProperty(FFortCreativeBudgetClassInstanceLimit, TransientClassLimits)
+    DefineUStructArrayProperty(FFortCreativeBudgetPickupInstanceLimit, TransientPickupLimits)
+    static bool HasTransientClassLimits() { return Member_TransientClassLimits.IsAvailable() && FFortCreativeBudgetClassInstanceLimit::HasLimit(); }
+    static bool HasTransientPickupLimits() { return Member_TransientPickupLimits.IsAvailable() && FFortCreativeBudgetPickupInstanceLimit::HasLimit(); }
+};
+
 struct FFortCreativeClassInstanceTracker
 {
     DefineUnrealStruct(FFortCreativeClassInstanceTracker, FortniteGame)
@@ -130,6 +164,9 @@ public:
     DefineUProperty(AFortVolume*, ParentVolume)
     DefineUStructProperty(FFortCreativeBudgetTracker, BudgetTracker)
     DefineUProperty(bool, bRunNewVersion)
+    // Its counts are an unreflected map whose elements 13.20 changed, so Core keeps them beside it (FortVolumeObjectTrackingComponent.cpp).
+    DefineUStructProperty(FFortCreativeClassInstanceTracker, TransientTracker)
+    static bool HasTransientTracker() { return Member_TransientTracker.IsAvailable(); }
 
     // Bound by the volume (12.21 0x1B78010, from AFortVolume::BeginPlay 0x1B5B240 on the authority: its `+0xF0 == 3` is
     // Role, not VolumeState +0x400) to the actor added to it (AFortVolume::AddActor, 0x1B54DC0, which broadcasts on the
@@ -145,6 +182,10 @@ public:
     static void HookNatives();
 
 private:
+    // The TransientTracker's AddInstance and RemoveInstance (12.00 CL-11556442 0x1BFEA40 and 0x1C17F90), for pickups.
+    void AddTransientInstance(AActor* Actor);
+    void RemoveTransientInstance(AActor* Actor);
+
     DECLARE_FUNCTION(execAddActorAtLocation);
     DECLARE_FUNCTION(execRemoveActor);
 };

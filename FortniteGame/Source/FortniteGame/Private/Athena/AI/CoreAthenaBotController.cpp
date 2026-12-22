@@ -11893,6 +11893,43 @@ void FCoreAthenaBotController::RespawnPlayerAfterDeath(float Now)
             DeathLocation = Stored;
         }
     }
+    // The ground near where it died. A bot the storm took in the air comes back over that ground: over the spot in the air
+    // each respawn began higher than the last, and the storm took it on the way down every time (8.51 Endgame log: 12
+    // bots 17 times each, 229 of the match's 411 deaths).
+    if (!Manager->FindGroundNear(DeathLocation, 3000.0f, DropTarget))
+    {
+        DropTarget = DeathLocation;
+    }
+    else if (DeathLocation.Z - DropTarget.Z > 3000.0f)
+    {
+        DeathLocation.Z = DropTarget.Z;
+    }
+    // Outside the storm's circle it steers for the next one on the way down, as a player does (Core's: a spot on its side
+    // of the circle, well inside).
+    FVector StormCenter;
+    float StormRadius = 0.0f;
+    if (Manager->GetCurrentSafeZone(StormCenter, StormRadius) && Dist2D(DeathLocation, StormCenter) > StormRadius)
+    {
+        FVector ZoneCenter = StormCenter;
+        float ZoneRadius = StormRadius;
+        if (!Manager->GetSafeZone(ZoneCenter, ZoneRadius))
+        {
+            ZoneCenter = StormCenter;
+            ZoneRadius = StormRadius;
+        }
+        const FVector Outward = Direction2D(ZoneCenter, DeathLocation);
+        const FVector Inside(ZoneCenter.X + Outward.X * ZoneRadius * 0.6f, ZoneCenter.Y + Outward.Y * ZoneRadius * 0.6f, DropTarget.Z);
+        if (!Manager->FindGroundNear(Inside, FMath::Min(ZoneRadius * 0.3f, 3000.0f), DropTarget))
+        {
+            DropTarget = Inside;
+        }
+        static int32_t Logged = 0;
+        if (Logged++ < 30)
+        {
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s died %.0f m outside the circle and steers its respawn for the next one, %.0f m away"), *BotName,
+                (Dist2D(DeathLocation, StormCenter) - StormRadius) / 100.0f, Dist2D(DeathLocation, DropTarget) / 100.0f);
+        }
+    }
     // The playlist's RespawnHeight where it has one, before 5.41 the bus's height (AFortGameModeAthena::GetRespawnHeight),
     // as a player's respawn.
     const float RespawnHeight = GameMode->GetRespawnHeight(DeathLocation);
@@ -11949,10 +11986,6 @@ void FCoreAthenaBotController::RespawnPlayerAfterDeath(float Now)
     LastHealthShield = -1.0f;
     LastHurtTime = -100.0f;
     bDiving = false;
-    if (!Manager->FindGroundNear(DeathLocation, 3000.0f, DropTarget))
-    {
-        DropTarget = DeathLocation;
-    }
     if (!SpawnPawnAt(Start, RandomRange(0.0f, 360.0f), true))
     {
         RespawnTime = Now + 1.0f;

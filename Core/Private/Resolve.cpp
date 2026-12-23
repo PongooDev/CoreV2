@@ -21530,6 +21530,25 @@ Finder::FGadgetTrackedAttributeBind Finder::GadgetTrackedAttributeBind(ptrdiff_t
         }
         Function = Binders == 1 ? Binder : Function;
     }
+    // 13.40 (CL-14113327): two of the calls read something at that offset plainly; ApplyGadgetItemAttributeSet (0x29A2200,
+    // cmp dword ptr [r15+860h], 0) is the one that binds the handler.
+    if (Candidates > 1)
+    {
+        TArray<uintptr_t> Binders;
+        for (const auto& [Site, Target] : Finder::DecodedDirectCalls(ApplyGadgetData))
+        {
+            if (IsInText(Target) && Finder::FunctionStart(Target) == Target && Finder::ReadsMemberAt(Target, TrackedAttributesNum, false) && !PayloadLeas(Target).empty())
+            {
+                Binders.AddUnique(Target);
+            }
+        }
+        if (Binders.Num() == 1)
+        {
+            Function = Binders[0];
+            Leas.clear();
+            Candidates = 1;
+        }
+    }
     if (Candidates != 1)
     {
         Log::Error(L"Finder: AFortPlayerControllerZone::ApplyGadgetItemAttributeSet not found ({} of ApplyGadgetData's calls at 0x{:X} read the tracked attributes' Num +0x{:X})",
@@ -26413,7 +26432,9 @@ bool Finder::ResolvePickupCanInteractLive(ptrdiff_t PickedUpOffset)
     // 0x82 bytes in: the wider window is tried only where the first finds nothing.
     // 13.20 (CL-13777676, slot 4 0x2522620) keeps rdx in rbp, whose compare takes a displacement and no REX (0x2522699:
     // 80 7D 00 01): only tried where neither window finds the slot, as [rbp] is a frame's elsewhere.
-    for (const auto& [Window, bFromRbp] : { std::pair{ uintptr_t(0x60), false }, std::pair{ uintptr_t(0xA0), false }, std::pair{ uintptr_t(0xA0), true } })
+    // 13.40 (CL-14113327, slot 4 0x26199E0) lets the game state change the wanted type first, so it compares with a local:
+    // movzx ecx, byte ptr [rsi]; mov r12, rax; cmp ecx, [rsp+24h] (0x2619AD8), 0x100 bytes in.
+    for (const auto& [Window, bFromRbp] : { std::pair{ uintptr_t(0x60), false }, std::pair{ uintptr_t(0xA0), false }, std::pair{ uintptr_t(0xA0), true }, std::pair{ uintptr_t(0x140), true } })
     for (int32_t Index = 2; InterfaceVTable && PickedUpDisplacement > 0 && Index < 0x10 && CanInteractIndex < 0; ++Index)
     {
         const uintptr_t Entry = VTableEntry(InterfaceVTable, Index);
@@ -26436,6 +26457,8 @@ bool Finder::ResolvePickupCanInteractLive(ptrdiff_t PickedUpOffset)
             // from r12 it takes a SIB byte (12.00 CL-11556442 slot 4, 0x1DF8509: 41 80 3C 24 01)
             bChecksType |= Opcode == 0x80 && ModRm == 0x3C && Byte(Site - 1) == 0x41 && Byte(Site + 2) == 0x24 && Byte(Site + 3) == 0x01;
             bChecksType |= bFromRbp && Opcode == 0x80 && ModRm == 0x7D && Byte(Site + 2) == 0x00 && Byte(Site + 3) == 0x01;
+            bChecksType |= Window > 0xA0 && Opcode == 0x0F && ModRm == 0xB6 && (Byte(Site + 2) & 0xF8) == 0x08 && (Byte(Site + 2) & 0x07) != 0x04 && (Byte(Site + 2) & 0x07) != 0x05
+                && FindInstruction(Site + 3, Site + 0x0C, { 0x3B, 0x4C, 0x24 });
             // cmp [reg + disp32], reg8 (or an imm8)
             bChecksPickedUp |= (Opcode == 0x38 || Opcode == 0x80) && (ModRm & 0xC0) == 0x80 && Base != 0x04 && *reinterpret_cast<const int32_t*>(Site + 2) == static_cast<int32_t>(PickedUpDisplacement);
         }

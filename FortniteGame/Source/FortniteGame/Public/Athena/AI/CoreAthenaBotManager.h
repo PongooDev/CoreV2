@@ -14,6 +14,7 @@
 #include <cstdint>
 
 class ABuildingContainer;
+class AAthenaBarrierObjective;
 class AFortAthenaSupplyDrop;
 class AController;
 class FCoreAthenaBotManager;
@@ -78,6 +79,14 @@ struct FCoreAthenaBotSupplyDrop
     TWeakObjectPtr<AFortAthenaSupplyDrop> SupplyDrop;
     FVector Location;
     bool bLanded = false;
+};
+
+// Food Fight's mascot of a team, once it can be damaged (its barrier is down).
+struct FCoreAthenaBotMascot
+{
+    TWeakObjectPtr<AAthenaBarrierObjective> Mascot;
+    FVector Location;
+    uint8_t TeamNum = 0;
 };
 
 // A place bots land at (21.40's _SelectNextPOI): a named location (an AFortPoiVolume tagged Athena.Location.POI.*) or a
@@ -292,6 +301,8 @@ public:
     void OnSupplyDropOpened(AFortAthenaSupplyDrop* SupplyDrop);
     // The bots on their way to a supply drop.
     int32_t CountBotsGoingFor(const AFortAthenaSupplyDrop* SupplyDrop) const;
+    // Food Fight's two mascots while they can be damaged; empty before the barrier is down and in every other mode.
+    const TArray<FCoreAthenaBotMascot>& GetMascots() const { return Mascots; }
     // Navigation for the bots (Core's UAthenaNavSystem): whether the invoker navmesh is up.
     bool HasNavigation() const { return bHasNavigation; }
     AFortGameModeAthena* GetGameMode() const;
@@ -574,6 +585,7 @@ private:
     bool bBarrierUp = false;
     FVector BarrierLocation;
     FVector BarrierRight;
+    TArray<FCoreAthenaBotMascot> Mascots;
     bool bHasNavigation = false;
     bool bNavigationTried = false;
     // FPlatformTime::Seconds; 0 before the first frame.

@@ -792,6 +792,9 @@ private:
     bool SearchContainer(float Now, float MaxDistance = 5000.0f);
     // A supply drop that lands close by: walk to it, hold the interaction and take what comes out (Loot).
     bool SearchSupplyDrop(float Now);
+    // Food Fight with the barrier down: two bots in five near the other team's mascot shoot at it, one in five near its own
+    // team's stays by it.
+    bool FightForMascot(float Now);
     // Core's stand-in for the storm's damage, for a pawn the game's storm doesn't reach (bGameStormDamage false): outside
     // the circle, a few health a second by circle. A pawn the game's storm hurts is only logged, once a circle.
     void TakeStormDamage(float Now);
@@ -1348,6 +1351,9 @@ private:
     float NextSupplyDropSearch = 0.0f;
     float SupplyDropSearchUntil = 0.0f;
     float LastSupplyDropInteractionTime = -100.0f;
+    // FightForMascot's last shot at a mascot, and the shots in a row that took nothing from it.
+    float LastMascotShotTime = -100.0f;
+    int32_t MascotMisses = 0;
     // Loot and containers the bot gave up on (out of reach: above or below it, or it got stuck on the way).
     TArray<const void*> Unreachable;
     // When the bot set off for its loot or container target: one it hasn't reached in a while is out of reach.

@@ -623,7 +623,7 @@ static uint8_t WeaponTraceType()
 
 // Whether a shot (or a look) from Start reaches Target at End: the first blocking hit on the Visibility channel and on
 // the weapon channel is Target, or nothing. OutBlocker is what stopped it.
-static bool HasClearShot(AFortPlayerPawnAthena* Pawn, const FVector& Start, const FVector& End, const AFortPawn* Target, UObject** OutBlocker = nullptr, FVector* OutImpact = nullptr)
+static bool HasClearShot(AFortPlayerPawnAthena* Pawn, const FVector& Start, const FVector& End, const void* Target, UObject** OutBlocker = nullptr, FVector* OutImpact = nullptr)
 {
     const uint8_t WeaponChannel = WeaponTraceType();
     for (const uint8_t Channel : { static_cast<uint8_t>(0), WeaponChannel })
@@ -635,7 +635,7 @@ static bool HasClearShot(AFortPlayerPawnAthena* Pawn, const FVector& Start, cons
         FVector Hit;
         UObject* HitActor = nullptr;
         UObject* HitComponent = nullptr;
-        if (UKismetSystemLibrary::LineTraceSingle(Pawn, Start, End, Channel, false, true, Hit, HitActor, HitComponent) && HitActor != reinterpret_cast<const UObject*>(Target))
+        if (UKismetSystemLibrary::LineTraceSingle(Pawn, Start, End, Channel, false, true, Hit, HitActor, HitComponent) && HitActor != Target)
         {
             if (OutBlocker)
             {
@@ -3980,6 +3980,10 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         {
             Intent = L"search";
         }
+        else if (FightForMascot(Now))
+        {
+            Intent = L"objective";
+        }
         else if (SearchSupplyDrop(Now))
         {
             Intent = L"search";
@@ -5235,7 +5239,7 @@ void FCoreAthenaBotController::ManageWeapon(float Now)
         return;
     }
     // Out of a fight a player tops the magazine up, then the other guns.
-    if (!IsInCombat(Now) && Now >= NextWeaponSwitch)
+    if (!IsInCombat(Now) && Now >= NextWeaponSwitch && Now - LastMascotShotTime > 2.0f)
     {
         if (Entry.LoadedAmmo < Entry.ClipSize && bHasReserve)
         {
@@ -9006,6 +9010,128 @@ bool FCoreAthenaBotController::SearchContainer(float Now, float MaxDistance)
         return false;
     }
     MoveTowards(ContainerLocation, Now, 100.0f);
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool FCoreAthenaBotController::FightForMascot(float Now)
+{
+#if WITH_SERVER_CODE
+    // Core's (Epic's bots never played Food Fight). The mascot takes a bot's damage: its OnDamageServer (7.40 0x10BD2D0)
+    // refuses its own team's only from a player controller, so a bot never shoots at its own.
+    constexpr float MaxDistance = 25000.0f;
+    constexpr float FireDistance = 3500.0f;
+    constexpr float GuardDistance = 2500.0f;
+    const int32_t Role = BotIndex % 5;
+    AFortPlayerPawnAthena* Pawn = GetPawn();
+    AFortPlayerStateAthena* PlayerState = GetPlayerState();
+    if (!Pawn || !PlayerState || Role > 2 || Manager->GetMascots().Num() == 0 || !HasUsableWeapon() || IsInCombat(Now))
+    {
+        return false;
+    }
+    const bool bAttacks = Role < 2;
+    const uint8_t OwnTeam = static_cast<uint8_t>(PlayerState->TeamIndex);
+    const FCoreAthenaBotMascot* Entry = Manager->GetMascots().FindByPredicate([bAttacks, OwnTeam](const FCoreAthenaBotMascot& Other) { return (Other.TeamNum != OwnTeam) == bAttacks; });
+    AAthenaBarrierObjective* Mascot = Entry ? Entry->Mascot.Get() : nullptr;
+    const FVector Location = LocationOf(Pawn);
+    FVector LeashAround;
+    float LeashRadius = 0.0f;
+    if (!Mascot || Mascot->IsPendingKill() || IsUnreachable(Mascot) || Dist2D(Entry->Location, Location) > MaxDistance || !IsOkToReachLocation(Entry->Location, Now)
+        || (GetSquadLeash(LeashAround, LeashRadius) && Dist2D(Entry->Location, LeashAround) > LeashRadius))
+    {
+        return false;
+    }
+    // A gun with more than its last magazine, which is for whoever turns up (a launcher's rockets are the fire ability's
+    // own): the one in hand if it is one.
+    const auto CanSpend = [this](const FCoreAthenaBotWeapon& Weapon) { return Weapon.Type != ECoreAthenaBotWeaponType::Launcher && HasReserveFor(Weapon); };
+    const int32_t WeaponIndex = !bPickaxeEquipped && WeaponList.IsValidIndex(EquippedIndex) && CanSpend(WeaponList[EquippedIndex]) ? EquippedIndex : WeaponList.IndexOfByPredicate(CanSpend);
+    if (bAttacks && WeaponIndex < 0)
+    {
+        return false;
+    }
+    const float Distance = (Entry->Location - Location).Size();
+    if (!bAttacks)
+    {
+        // Close by, it loots and builds as anywhere, and fights who comes for the mascot (RangeAttack).
+        if (Distance < GuardDistance)
+        {
+            return false;
+        }
+        MoveTowards(Entry->Location, Now, GuardDistance * 0.6f);
+        return true;
+    }
+    const FVector Eye(Location.X, Location.Y, Location.Z + 60.0f);
+    UObject* Blocker = nullptr;
+    FVector BlockedAt = Entry->Location;
+    const bool bClear = Distance < FireDistance && HasClearShot(Pawn, Eye, Entry->Location, Mascot, &Blocker, &BlockedAt);
+    // The fort around it is shot down as a player does.
+    ABuildingSMActor* Building = !bClear && Distance < FireDistance && Blocker ? Cast<ABuildingSMActor>(Blocker) : nullptr;
+    if (Building && (!ABuildingActor::HasPlayerPlaced() || !Building->bPlayerPlaced || Building->bDestroyed || static_cast<uint8_t>(Building->Team) == OwnTeam))
+    {
+        Building = nullptr;
+    }
+    if (!bClear && !Building)
+    {
+        // Under it with no line to it: left alone.
+        if (Dist2D(Entry->Location, Location) < 600.0f)
+        {
+            MarkUnreachable(Mascot);
+            return false;
+        }
+        MoveTowards(Entry->Location, Now, 300.0f);
+        return true;
+    }
+    if (bPickaxeEquipped || WeaponIndex != EquippedIndex)
+    {
+        LastMascotShotTime = Now;
+        EquipWeapon(WeaponIndex);
+        return true;
+    }
+    FCoreAthenaBotWeapon* const Held = &WeaponList[WeaponIndex];
+    AFortWeapon* const Weapon = EquippedWeapon.Get();
+    if (!Weapon)
+    {
+        return false;
+    }
+    StopMoving();
+    FaceTowards(bClear ? Entry->Location : BlockedAt, Now, 1.0f);
+    if (ReloadUntil > 0.0f || Now < EquipReadyTime || Now < Held->ReadyTime || Now < NextShotTime || Weapon->AmmoCount <= 0 || FacingError() > 20.0f)
+    {
+        return true;
+    }
+    const float WeaponInterval = Held->FiringRate > 0.0f ? 1.0f / Held->FiringRate : 0.5f;
+    Held->ReadyTime = Now + WeaponInterval;
+    NextShotTime = Now + FMath::Max(WeaponInterval, 0.3f);
+    LastMascotShotTime = Now;
+    Weapon->AmmoCount = Weapon->AmmoCount - 1;
+    PlayFireMontage();
+    UObject* const Victim = bClear ? reinterpret_cast<UObject*>(Mascot) : reinterpret_cast<UObject*>(Building);
+    if (!PlayBatchedDamageCues(Weapon, Eye, BlockedAt, Victim, true))
+    {
+        PlayWeaponFireCue(Weapon, BlockedAt);
+        PlayWeaponImpactCue(Weapon, Eye, BlockedAt, Victim);
+    }
+    if (!bClear)
+    {
+        float BuildingDamage = 0.0f;
+        DamageBuilding(Building, Weapon, BuildingDamage);
+        return true;
+    }
+    const float Before = Mascot->GetHealth();
+    ApplyWeaponDamageEffect(Victim, Weapon, false, &Eye);
+    const float After = Mascot->GetHealth();
+    static int32_t Logged = 0;
+    if (Logged++ < 6)
+    {
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s shoots at the other team's %s %.0f m away: health %.0f -> %.0f"), *BotName, *NameOf(reinterpret_cast<UObject*>(Mascot)), Distance / 100.0f, Before, After);
+    }
+    MascotMisses = After < Before ? 0 : MascotMisses + 1;
+    if (MascotMisses >= 10)
+    {
+        MarkUnreachable(Mascot);
+    }
     return true;
 #else
     return false;

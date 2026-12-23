@@ -4359,6 +4359,7 @@ void FCoreAthenaBotManager::UpdateBarrier()
 {
 #if WITH_SERVER_CODE
     bBarrierUp = false;
+    Mascots.Empty();
     AFortGameModeAthena* Athena = GetGameMode();
     AFortGameStateAthena* GameState = AthenaGameStateOf(Athena);
     const TArray<UObject*>* Mutators = GameState && AFortAthenaMutator_Barrier::StaticClass() && AFortGameStateAthena::HasTeamFlightPaths() ? Athena->GetGameplayMutatorList() : nullptr;
@@ -4374,6 +4375,18 @@ void FCoreAthenaBotManager::UpdateBarrier()
             BarrierLocation = MidLine.FlightStartLocation;
             BarrierRight = FVector(-FMath::Sin(Yaw), FMath::Cos(Yaw), 0.0f);
             bBarrierUp = true;
+        }
+        for (FBarrierTeamState* TeamState : { Mutator ? &static_cast<FBarrierTeamState&>(Mutator->Team_0_State) : nullptr, Mutator ? &static_cast<FBarrierTeamState&>(Mutator->Team_1_State) : nullptr })
+        {
+            AAthenaBarrierObjective* Mascot = TeamState ? static_cast<AAthenaBarrierObjective*>(TeamState->ObjectiveObject) : nullptr;
+            if (!bBarrierUp && Mascot && !Mascot->IsPendingKill() && Mascot->bAllowDamage && Mascot->GetHealth() > 0.0f)
+            {
+                // Its middle: the actor's own location is at the food head's foot.
+                FVector Center;
+                FVector Extent;
+                Mascot->GetActorBounds(true, Center, Extent);
+                Mascots.Add({ TWeakObjectPtr<AAthenaBarrierObjective>(Mascot), Extent.Z > 1.0f ? Center : LocationOf(Mascot), static_cast<uint8_t>(TeamState->TeamNum) });
+            }
         }
     }
 #endif

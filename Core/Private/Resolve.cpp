@@ -1441,6 +1441,9 @@ static bool FindInlinedNetMode(uintptr_t Call, uintptr_t GetNetMode, Sites::FInl
     return true;
 }
 
+// UNetDriver's vtable, by the slot PlayReplay calls InitConnect through.
+static void** NetDriverVTableOf();
+
 static void ResolveEngineNet()
 {
     Require(L"UGameInstance::StartGameInstance", Natives::UGameInstance_StartGameInstance, FunctionOf(L"Failed to enter %s: %s. Please check the log for errors."));
@@ -1529,6 +1532,7 @@ static void ResolveEngineNet()
     Require(L"UEngine::CreateNamedNetDriver", Natives::UEngine_CreateNamedNetDriver, CreateCall ? Finder::RelativeTarget(CreateCall, 1, 5) : 0);
 
     uintptr_t FindNamed = 0;
+    uintptr_t FindNamedCall = 0;
     uintptr_t SetWorld = 0;
     uintptr_t FindCollection = 0;
     if (CreateCall)
@@ -1564,6 +1568,7 @@ static void ResolveEngineNet()
                 }
             }
             FindNamed = FindCall ? Finder::RelativeTarget(FindCall, 1, 5) : 0;
+            FindNamedCall = FindCall;
 
             // CurrentWorld->DemoNetDriver = Cast(FindNamedNetDriver(...)), then CurrentWorld->DemoNetDriver->SetWorld:
             // mov [world+0xB8], reg up to 2.1; 2.2 is known by the load that follows, mov rcx, [world+0x108].
@@ -1635,6 +1640,32 @@ static void ResolveEngineNet()
                     }
                 }
             }
+        }
+    }
+    // 13.40 (CL-14113327) has a virtual SetWorld (UDemoNetDriver's, 0x4957E70, calls UNetDriver's): mov [rdi+0F0h], rbx
+    // (0x4CB6697); ...; mov rdx, rdi; mov rcx, rbx; call [rax+380h] (0x4CB66DA); xor edx, edx; mov rcx, rdi; call
+    // FindCollectionByType. The function is UNetDriver's own slot; no other driver but the demo one has its own.
+    for (uintptr_t Find = FindNamedCall && !SetWorld && !FindCollection ? FindInstruction(FindNamedCall, FindNamedCall + 0xA0, { 0x33, 0xD2, 0x48, 0x8B, -1, 0xE8 }) : 0; Find && !SetWorld; Find = FindInstruction(Find + 1, FindNamedCall + 0xA0, { 0x33, 0xD2, 0x48, 0x8B, -1, 0xE8 }))
+    {
+        const uint8_t World = Byte(Find + 4) & 0x07;
+        const uintptr_t Call = Find - 6;
+        const int32_t Displacement = *reinterpret_cast<const int32_t*>(Call + 2);
+        const uintptr_t Store = FindInstruction(FindNamedCall, Call, { 0x48, 0x89, -1, -1, -1, 0x00, 0x00 });
+        const int32_t Offset = Store ? *reinterpret_cast<const int32_t*>(Store + 3) : 0;
+        if ((Byte(Find + 4) & 0xF8) != 0xC8 || Byte(Call) != 0xFF || Byte(Call + 1) != 0x90 || Displacement <= 0 || Displacement % 8 != 0 || Displacement >= 0x2000
+            || !Store || (Byte(Store + 2) & 0xC7) != (0x80 | World) || Offset <= WorldNetDriver || Offset >= 0x200
+            || !FindInstruction(Call - 0x0A, Call, { 0x48, 0x8B, 0xD0 | World }))
+        {
+            continue;
+        }
+        void** const NetDriver = NetDriverVTableOf();
+        const uintptr_t Body = NetDriver ? reinterpret_cast<uintptr_t>(NetDriver[Displacement / 8]) : 0;
+        if (Body && IsInText(Body))
+        {
+            WorldDemoNetDriver = Offset;
+            SetWorld = Body;
+            FindCollection = Finder::RelativeTarget(Find + 5, 1, 5);
+            Log::Info(L"Finder: UNetDriver::SetWorld is slot 0x{:X} (0x{:X})", Displacement / 8, SetWorld - Finder::ImageBase());
         }
     }
     Require(L"UEngine::FindNamedNetDriver", Natives::UEngine_FindNamedNetDriver, FindNamed);
@@ -3411,6 +3442,27 @@ static FCalledSlot CalledSlot(uintptr_t Begin, uintptr_t End, uintptr_t Function
     return Result;
 }
 
+static void** NetDriverVTableOf()
+{
+    const uintptr_t PlayReplay = FunctionOf(L"PlayReplay: failed to create demo net driver!");
+    const uintptr_t PlayReplayEnd = Finder::FunctionEnd(PlayReplay);
+    return PlayReplayEnd ? CalledSlot(PlayReplay, PlayReplayEnd, FunctionOf(L"UNetDriver::InitConnect")).VTable : nullptr;
+}
+
+// UNetConnection's vtable, by the slot Describe calls LowLevelGetRemoteAddress through.
+static void** NetConnectionVTableOf()
+{
+    // 1.7.2's Describe adds ", UniqueId: %s"; each spelling exists in one build family only.
+    uintptr_t Describe = 0;
+    for (const wchar_t* Anchor : { L"[UNetConnection] RemoteAddr: %s, Name: %s, Driver: %s, IsServer: %s, PC: %s, Owner: %s",
+                                   L"[UNetConnection] RemoteAddr: %s, Name: %s, Driver: %s, IsServer: %s, PC: %s, Owner: %s, UniqueId: %s" })
+    {
+        Describe = Describe ? Describe : FunctionOf(Anchor);
+    }
+    const uintptr_t DescribeEnd = Finder::FunctionEnd(Describe);
+    return DescribeEnd ? CalledSlot(Describe, DescribeEnd, FunctionOf(L"UNetConnection::LowLevelGetRemoteAddress")).VTable : nullptr;
+}
+
 static std::vector<std::pair<uintptr_t, uintptr_t>> NativeThunks(const char* Name)
 {
     std::vector<std::pair<uintptr_t, uintptr_t>> Thunks;
@@ -3676,6 +3728,26 @@ static void ResolveReplication()
         }
         PreReplication = Target;
         ++PreReplicationSites;
+    }
+    // 13.40 (CL-14113327) has UE 4.26's FReplayHelper::ReplicateActor (0x4C8A320, the same log), which makes the call
+    // itself before it reads the actor's channel, with the connection's Driver: mov rdx, [rsi+58h]; mov rcx, rbx; ...;
+    // call CallPreReplication (0x4C8A36F). The first call after such a load.
+    const uintptr_t DemoReplicateTop = PreReplicationSites < 2 && DemoReplicate ? std::min(Finder::FunctionEnd(DemoReplicate), DemoReplicate + 0x80) : 0;
+    for (uintptr_t Load = DemoReplicateTop ? FindInstruction(DemoReplicate, DemoReplicateTop, { 0x48, 0x8B, -1, -1, 0x48, 0x8B, -1 }) : 0; Load && PreReplicationSites < 2; Load = FindInstruction(Load + 1, DemoReplicateTop, { 0x48, 0x8B, -1, -1, 0x48, 0x8B, -1 }))
+    {
+        // mov rdx, [reg+disp8] (not off rsp); mov rcx, reg.
+        if ((Byte(Load + 2) & 0xF8) != 0x50 || (Byte(Load + 2) & 0x07) == 0x04 || (Byte(Load + 6) & 0xF8) != 0xC8)
+        {
+            continue;
+        }
+        const uintptr_t Call = FindRawCall(Load + 7, Load + 0x28);
+        const uintptr_t Target = Call ? Finder::RelativeTarget(Call, 1, 5) : 0;
+        if (Target && Finder::CallsTo(Target, false).size() >= 2)
+        {
+            PreReplication = Target;
+            PreReplicationSites = 2;
+            Log::Info(L"Finder: AActor::CallPreReplication 0x{:X}, from FReplayHelper::ReplicateActor", Target - Finder::ImageBase());
+        }
     }
     Require(L"AActor::CallPreReplication", Natives::AActor_CallPreReplication, PreReplicationSites >= 2 ? PreReplication : 0);
 
@@ -4022,6 +4094,23 @@ static void ResolveReplication()
         {
             const uintptr_t TargetEnd = Finder::FunctionEnd(Target);
             for (uintptr_t Lea = Target; TargetEnd && TargetEnd - Target < 0x200 && Lea + 7 <= TargetEnd; ++Lea)
+            {
+                const ptrdiff_t Offset = *reinterpret_cast<const int32_t*>(Lea + 3);
+                if (Byte(Lea) == 0x48 && Byte(Lea + 1) == 0x8D && (Byte(Lea + 2) & 0xC0) == 0x80 && (Byte(Lea + 2) & 0x07) != 0x04 && Offset > ActorChannels && Offset != ConnectionDestroyedActors && Offset < ConnectionDestroyedActors + 0x100
+                    && std::find(Found.begin(), Found.end(), Offset) == Found.end())
+                {
+                    Found.push_back(Offset);
+                }
+            }
+        }
+        // 13.40 (CL-14113327) has UE 4.26's virtual UNetConnection::NotifyActorDestroyed(Actor, bSeamlessTravel) for it:
+        // xor r8d, r8d; mov rdx, r13; mov rcx, rsi; call [rax+368h] (0x4B1CD3C), whose body (0x4AF6EB0) is the old helper.
+        void** const ConnectionTable = Found.empty() && NotifyDestroyedEnd ? NetConnectionVTableOf() : nullptr;
+        for (uintptr_t Call = ConnectionTable ? FindVirtualCall(NotifyDestroyed, NotifyDestroyedEnd) : 0; Call; Call = FindVirtualCall(Call + 1, NotifyDestroyedEnd))
+        {
+            const uintptr_t Body = FindInstruction(Call - 0x0C, Call, { 0x45, 0x33, 0xC0 }) ? VTableEntry(ConnectionTable, VirtualSlot(Call)) : 0;
+            const uintptr_t BodyEnd = Body ? Finder::FunctionEnd(Body) : 0;
+            for (uintptr_t Lea = Body; BodyEnd && BodyEnd - Body < 0x200 && Lea + 7 <= BodyEnd; ++Lea)
             {
                 const ptrdiff_t Offset = *reinterpret_cast<const int32_t*>(Lea + 3);
                 if (Byte(Lea) == 0x48 && Byte(Lea + 1) == 0x8D && (Byte(Lea + 2) & 0xC0) == 0x80 && (Byte(Lea + 2) & 0x07) != 0x04 && Offset > ActorChannels && Offset != ConnectionDestroyedActors && Offset < ConnectionDestroyedActors + 0x100
@@ -4686,15 +4775,7 @@ static void ResolveReplication()
     }
     RequireOffset(L"UNetConnection::ClientWorldPackageName", Natives::UNetConnection_ClientWorldPackageName, ClientWorldPackageName);
 
-    // 1.7.2's Describe adds ", UniqueId: %s"; each spelling exists in one build family only.
-    uintptr_t Describe = 0;
-    for (const wchar_t* Anchor : { L"[UNetConnection] RemoteAddr: %s, Name: %s, Driver: %s, IsServer: %s, PC: %s, Owner: %s",
-                                   L"[UNetConnection] RemoteAddr: %s, Name: %s, Driver: %s, IsServer: %s, PC: %s, Owner: %s, UniqueId: %s" })
-    {
-        Describe = Describe ? Describe : FunctionOf(Anchor);
-    }
-    const uintptr_t DescribeEnd = Finder::FunctionEnd(Describe);
-    void** ConnectionVTable = DescribeEnd ? CalledSlot(Describe, DescribeEnd, FunctionOf(L"UNetConnection::LowLevelGetRemoteAddress")).VTable : nullptr;
+    void** ConnectionVTable = NetConnectionVTableOf();
 
     // IsNetReady is the slot six before InitRemoteConnection and Tick the one before it; UNetDriver::TickFlush ticks
     // the server connection and each client connection through Tick. 1.7.2's TickFlush also calls IsNetReady(false)
@@ -4723,7 +4804,14 @@ static void ResolveReplication()
     {
         IsNetReady = InitRemoteConnection - 8;
     }
-    const int32_t ConnectionTick = IsNetReady - 1;
+    int32_t ConnectionTick = IsNetReady - 1;
+    // 13.40 (CL-14113327) has UE 4.26's Tick(float DeltaSeconds) before the old Tick(), which only calls it: mov rax, [rcx];
+    // xorps xmm1, xmm1; jmp [rax+2B8h] (slot 0x58, 0xBCE6C0). Core calls neither; the slot leads to the body below.
+    const uintptr_t OldTick = IsNetReady > 0 ? VTableEntry(ConnectionVTable, ConnectionTick) : 0;
+    if (OldTick && FindInstruction(OldTick, OldTick + 13, { 0x48, 0x8B, 0x01, 0x0F, 0x57, 0xC9, 0x48, 0xFF, 0xA0, -1, -1, 0x00, 0x00 }) == OldTick)
+    {
+        ConnectionTick = VirtualSlot(OldTick + 7);
+    }
     int32_t ConnectionTicks = 0;
     for (uintptr_t Call = TickFlushEnd && ConnectionTick >= 0 ? FindInstruction(TickFlush, TickFlushEnd, { 0x48, 0x8B, 0x01, 0xFF, 0x90 }) : 0; Call; Call = FindInstruction(Call + 1, TickFlushEnd, { 0x48, 0x8B, 0x01, 0xFF, 0x90 }))
     {

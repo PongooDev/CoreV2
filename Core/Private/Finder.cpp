@@ -982,6 +982,45 @@ std::vector<std::pair<uintptr_t, uintptr_t>> Finder::DecodedDirectBranches(uintp
     return Branches;
 }
 
+bool Finder::FreesArgumentsOnly(uintptr_t Function)
+{
+    const uintptr_t End = IsExecutable(Function) && FunctionStart(Function) == Function ? FunctionEnd(Function) : 0;
+    if (!End || End - Function > 0x60 || !Natives::GMalloc)
+    {
+        return false;
+    }
+    uintptr_t Free = 0;
+    bool bOnly = true;
+    ForEachInstruction(Function, [&](uintptr_t Address, const hde64s& Instruction)
+    {
+        const uint8_t Opcode = Instruction.opcode;
+        if (Opcode == 0xE8 || Opcode == 0xE9)
+        {
+            const uintptr_t Target = RelativeTarget(Address, 1, 5);
+            bOnly = bOnly && (!Free || Free == Target);
+            Free = Target;
+            return;
+        }
+        const bool bRegisters = Instruction.modrm_mod == 3;
+        // push, pop; add/sub rsp, imm8; mov reg, r/m; test and xor of registers; jz/jnz; ret; padding.
+        bOnly = bOnly && ((Opcode >= 0x50 && Opcode <= 0x5F) || (Opcode == 0x83 && bRegisters && Instruction.modrm_rm == 4 && !Instruction.rex_b) || Opcode == 0x8B
+            || ((Opcode == 0x85 || Opcode == 0x33) && bRegisters) || Opcode == 0x74 || Opcode == 0x75 || (Opcode == 0x0F && (Instruction.opcode2 == 0x84 || Instruction.opcode2 == 0x85))
+            || Opcode == 0xC3 || Opcode == 0x90 || Opcode == 0xCC);
+    });
+    if (!bOnly || !IsExecutable(Free) || FunctionStart(Free) != Free)
+    {
+        return false;
+    }
+    // FMemory::Free: mov rcx, [GMalloc].
+    bool bReadsGMalloc = false;
+    ForEachInstruction(Free, [&](uintptr_t Address, const hde64s& Instruction)
+    {
+        bReadsGMalloc = bReadsGMalloc || (Instruction.opcode == 0x8B && Instruction.modrm_mod == 0 && Instruction.modrm_rm == 5
+            && Address + Instruction.len + static_cast<int32_t>(Instruction.disp.disp32) == reinterpret_cast<uintptr_t>(Natives::GMalloc));
+    });
+    return bReadsGMalloc;
+}
+
 std::vector<std::pair<uintptr_t, uintptr_t>> Finder::DecodedAddressesTaken(uintptr_t Function)
 {
     std::vector<std::pair<uintptr_t, uintptr_t>> Taken;

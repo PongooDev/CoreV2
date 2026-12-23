@@ -21221,8 +21221,11 @@ Finder::FGadgetTrackedAttributeBind Finder::GadgetTrackedAttributeBind(ptrdiff_t
         for (const auto& [Lea, Taken] : Finder::DecodedAddressesTaken(Candidate))
         {
             const uint8_t* Body = reinterpret_cast<const uint8_t*>(Taken);
-            if (IsInText(Taken) && IsInText(Taken + 12) && Body[0] == 0x49 && Body[1] == 0x8B && Body[2] == 0x09 && Body[3] == 0x48 && Body[4] == 0x85
-                && Body[5] == 0xC9 && Body[6] == 0x0F && Body[7] == 0x85 && Body[12] == 0xC3)
+            const bool bFreesName = IsInText(Taken) && IsInText(Taken + 12) && Body[0] == 0x49 && Body[1] == 0x8B && Body[2] == 0x09 && Body[3] == 0x48 && Body[4] == 0x85
+                && Body[5] == 0xC9 && Body[6] == 0x0F && Body[7] == 0x85 && Body[12] == 0xC3;
+            // 12.10 on, FGameplayAttribute has a field path, whose array is freed too: 12.61 (CL-13498980), 13.00 0x281A520,
+            // 13.20 0x28AF030 and 13.30 0x29238A0: mov rcx, [r9+20h]; ...; call Free; mov rcx, [rbx]; ...; jmp Free.
+            if (bFreesName || Finder::FreesArgumentsOnly(Taken))
             {
                 Found.push_back(Lea);
             }

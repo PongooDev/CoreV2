@@ -1243,6 +1243,9 @@ namespace Finder
     // From 3.5: the delegate instance vtable of ABuildingItemCollectorActor::CheckDepositGoalReached's output timer
     // (Natives::ABuildingItemCollectorActor_GrantOutputDelegateVTable), from CollectorDefault's interact.
     bool ResolveItemCollectorGrantOutputLive(UObject* CollectorDefault, UClass* InteractInterface);
+    // Before 11.00: CheckDepositGoalReached's call of the OnReachedDepositGoal event, the last thing it does before it compares
+    // DespensingDelayTime. Null when not found. Needs ResolveItemCollectorGrantOutputLive first.
+    uint8_t* FindItemCollectorReachedDepositGoalCall(int32_t DespensingDelayTimeOffset);
     // 11.00+: ABuildingItemWeaponUpgradeActor::ConsumeItems' four calls of K2_RemoveItemFromPlayer, inlined to the
     // stripped stub: the wood, stone and metal cost, then the weapon. Empty unless all four are found.
     std::vector<uint8_t*> WeaponUpgradeConsumeItemsRemoveCalls(void** UpgradeActorVTable);

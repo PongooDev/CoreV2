@@ -790,6 +790,8 @@ namespace Natives
     // (0x32CDEB8), and its Execute and ExecuteIfSafe slots (7 and 8).
     inline void** ABuildingItemCollectorActor_GrantOutputDelegateVTable = nullptr;
     inline int32_t ABuildingItemCollectorActor_GrantOutputDelegateExecuteIndex = -1;
+    // ABuildingItemCollectorActor::CheckDepositGoalReached, found by the timer it sets.
+    inline uintptr_t ABuildingItemCollectorActor_CheckDepositGoalReached = 0;
     // 9.00+: the output timer's delegate is a weak lambda (the collector its context), not a plain lambda.
     inline bool ABuildingItemCollectorActor_bGrantOutputDelegateIsWeakLambda = false;
     // 11.00+ (CL-9603448): the interface's interact calls the collector's virtual ConsumeItems (slot 0x146), whose

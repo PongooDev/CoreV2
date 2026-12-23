@@ -99,6 +99,8 @@ public:
     static bool HasInstanceOverrideItems() { return Member_bUseInstanceLootValueOverrides.IsAvailable() && Member_OverrideOutputItems.IsAvailable(); }
     // Broadcast in place of the pickups when a Blueprint binds it, with (InteractingController, InputItem).
     DefineUProperty(FMulticastScriptDelegate, ManualOutputOverride)
+    // Epic's spelling. CheckDepositGoalReached gives the output after this time, or at once when it is 0.
+    DefineUProperty(float, DespensingDelayTime)
     // From 8.20: broadcast for each pickup the collector gives. B_Athena_VendingMachine binds PickupSpawned_Bind to it,
     // which counts the pickups and, at MaxItemsToSpawn (Default.VendingMachine.MaxItemsToDrop, 1), plays DoVendDeath and
     // destroys the machine.
@@ -134,7 +136,8 @@ public:
     // 6.20, BeginPlay's call of FinishItemSelectionSetup (the client half the builds keep) goes through
     // FinishItemSelectionSetupHK, for the collectors that begin play after the match's machines were set up.
     static void HookVTables();
-    // Save the World, 11.00+: GrantOutput's slot only (the BluGlo pylons' ManualOutputOverride).
+    // Save the World: the BluGlo pylons' output (ManualOutputOverride): GrantOutput's slot from 11.00, before it the two
+    // branches of CheckDepositGoalReached.
     static void HookCampaignVTables();
 
 private:
@@ -149,6 +152,10 @@ private:
     static void FinishItemSelectionSetupHK(ABuildingItemCollectorActor* This);
     // 11.00+: GrantOutput's stripped virtual slot.
     static void GrantOutputHK(ABuildingItemCollectorActor* This, AFortPlayerController* PlayerController, UFortWorldItemDefinition* InputItem);
+    // Before 11.00: the output timer's stripped Execute and ExecuteIfSafe, and the undelayed output.
+    static void HookGrantOutputTimer();
+    static inline void (*OnReachedDepositGoalOG)(ABuildingItemCollectorActor*, AFortPlayerController*, UFortWorldItemDefinition*) = nullptr;
+    static void OnReachedDepositGoalCall(ABuildingItemCollectorActor* This, AFortPlayerController* PlayerController, UFortWorldItemDefinition* InputItem);
     static void GrantOutputDelegateExecuteHK(void* DelegateInstance);
     static bool GrantOutputDelegateExecuteIfSafeHK(void* DelegateInstance);
 };

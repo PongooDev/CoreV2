@@ -26474,10 +26474,36 @@ bool Finder::ResolveItemCollectorGrantOutputLive(UObject* CollectorDefault, UCla
     }
     Natives::ABuildingItemCollectorActor_GrantOutputDelegateVTable = reinterpret_cast<void**>(DelegateVTable);
     Natives::ABuildingItemCollectorActor_GrantOutputDelegateExecuteIndex = ExecuteIndex;
+    Natives::ABuildingItemCollectorActor_CheckDepositGoalReached = CheckGoal;
     Natives::ABuildingItemCollectorActor_bGrantOutputDelegateIsWeakLambda = bWeakLambda;
     Log::Info(L"Finder: ABuildingItemCollectorActor: interact 0x{:X}, deposit 0x{:X}, CheckDepositGoalReached 0x{:X}, output timer delegate vtable 0x{:X} (Execute slot {} 0x{:X})",
         Rva(Interact), Rva(Deposit), Rva(CheckGoal), Rva(DelegateVTable), ExecuteIndex, Rva(VTableEntry(reinterpret_cast<void**>(DelegateVTable), ExecuteIndex)));
     return true;
+}
+
+uint8_t* Finder::FindItemCollectorReachedDepositGoalCall(int32_t DespensingDelayTimeOffset)
+{
+    // CheckDepositGoalReached (5.41 0xCBB8E0, 7.40 0xE632C0, 10.40 0x1395D10) sends the OnReachedDepositGoal event (its
+    // 0x42 byte thunk: 5.41 0x137DED0, 7.40 0x160D060, 10.40 0x1CD14C0), then compares DespensingDelayTime with 0
+    // (comiss xmm0, [rbx+offset]: 5.41 +0x7C0 at 0xCBBB27, 7.40 +0x870 at 0xE6344B, 10.40 +0x878 at 0x1395E97).
+    const uintptr_t CheckGoal = Natives::ABuildingItemCollectorActor_CheckDepositGoalReached;
+    const uintptr_t CheckGoalEnd = CheckGoal && DespensingDelayTimeOffset > 0 ? Finder::FunctionEnd(CheckGoal) : 0;
+    uintptr_t Compare = CheckGoalEnd ? FindInstruction(CheckGoal, CheckGoalEnd, { 0x0F, 0x2F }) : 0;
+    while (Compare && *reinterpret_cast<const int32_t*>(Compare + 3) != DespensingDelayTimeOffset)
+    {
+        Compare = FindInstruction(Compare + 1, CheckGoalEnd, { 0x0F, 0x2F });
+    }
+    const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = Compare ? Finder::DirectCalls(CheckGoal, Compare) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    // The arguments' registers are set up right before it, so nothing but xmm0's xor lies between the call and the compare.
+    if (Calls.empty() || Compare - Calls.back().first > 0x10)
+    {
+        Log::Error(L"Finder: ABuildingItemCollectorActor::CheckDepositGoalReached's OnReachedDepositGoal call not found (0x{:X}, DespensingDelayTime +0x{:X}, {} calls)",
+            CheckGoal ? CheckGoal - Finder::ImageBase() : 0, DespensingDelayTimeOffset, Calls.size());
+        return nullptr;
+    }
+    Log::Info(L"Finder: ABuildingItemCollectorActor::CheckDepositGoalReached calls OnReachedDepositGoal (0x{:X}) at 0x{:X}", Calls.back().second - Finder::ImageBase(),
+        Calls.back().first - Finder::ImageBase());
+    return reinterpret_cast<uint8_t*>(Calls.back().first);
 }
 
 uint8_t* Finder::ResolveItemCollectorSelectionSetupLive(void** CollectorVTable, int32_t ItemSelectionHandleOffset)

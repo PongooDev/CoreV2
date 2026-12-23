@@ -507,6 +507,14 @@ static void ExecuteGrantOutput(void* DelegateInstance)
     }
 }
 
+void ABuildingItemCollectorActor::HookGrantOutputTimer()
+{
+    void** VTable = Natives::ABuildingItemCollectorActor_GrantOutputDelegateVTable;
+    const int32_t Index = Natives::ABuildingItemCollectorActor_GrantOutputDelegateExecuteIndex;
+    Hooks::SwapVTable(L"ABuildingItemCollectorActor output timer Execute", VTable, Index, reinterpret_cast<void*>(&GrantOutputDelegateExecuteHK));
+    Hooks::SwapVTable(L"ABuildingItemCollectorActor output timer ExecuteIfSafe", VTable, Index + 1, reinterpret_cast<void*>(&GrantOutputDelegateExecuteIfSafeHK));
+}
+
 void ABuildingItemCollectorActor::HookVTables()
 {
 #if WITH_SERVER_CODE
@@ -539,10 +547,7 @@ void ABuildingItemCollectorActor::HookVTables()
     }
     else
     {
-        void** VTable = Natives::ABuildingItemCollectorActor_GrantOutputDelegateVTable;
-        const int32_t Index = Natives::ABuildingItemCollectorActor_GrantOutputDelegateExecuteIndex;
-        Hooks::SwapVTable(L"ABuildingItemCollectorActor output timer Execute", VTable, Index, reinterpret_cast<void*>(&GrantOutputDelegateExecuteHK));
-        Hooks::SwapVTable(L"ABuildingItemCollectorActor output timer ExecuteIfSafe", VTable, Index + 1, reinterpret_cast<void*>(&GrantOutputDelegateExecuteIfSafeHK));
+        HookGrantOutputTimer();
     }
 
     // From 6.20 (ItemCollectorHandle; the Playground's playsets bring vending machines with their streamed levels, the
@@ -578,13 +583,26 @@ void ABuildingItemCollectorActor::HookCampaignVTables()
     {
         return;
     }
-    // Before 11.00 GrantOutput isn't virtual: its undelayed call was compiled out, so there is no slot to restore.
-    Finder::ResolveItemCollectorGrantOutputLive(CollectorDefault, FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortInteractInterface"));
+    const bool bResolved = Finder::ResolveItemCollectorGrantOutputLive(CollectorDefault, FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortInteractInterface"));
     const int32_t GrantOutputIndex = Natives::ABuildingItemCollectorActor_GrantOutputIndex;
     void** CollectorVTable = *reinterpret_cast<void***>(CollectorDefault);
     if (GrantOutputIndex >= 0 && Finder::IsStubFunction(reinterpret_cast<uintptr_t>(CollectorVTable[GrantOutputIndex])))
     {
         Hooks::SwapVTable(L"ABuildingItemCollectorActor::GrantOutput", CollectorVTable, GrantOutputIndex, reinterpret_cast<void*>(&GrantOutputHK));
+    }
+    // Before 11.00 GrantOutput isn't virtual, so there is no slot to restore. CheckDepositGoalReached (7.40 0xE632C0) sends
+    // OnReachedDepositGoal and then gives the output, at once or by its timer; both calls were compiled out (the timer's
+    // Execute only reads its weak pointers). Of the undelayed one nothing is left in 10.40 and only a read of the
+    // controller's pawn in 5.41 and 7.40, so the event's call right before it stands in for it.
+    if (bResolved && GrantOutputIndex < 0 && Member_DespensingDelayTime.IsAvailable())
+    {
+        HookGrantOutputTimer();
+        uint8_t* const EventCall = Finder::FindItemCollectorReachedDepositGoalCall(Member_DespensingDelayTime.GetOffsetChecked());
+        if (EventCall)
+        {
+            OnReachedDepositGoalOG = reinterpret_cast<decltype(OnReachedDepositGoalOG)>(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(EventCall), 1, 5));
+            Hooks::RedirectCall(L"ABuildingItemCollectorActor::CheckDepositGoalReached -> OnReachedDepositGoal, GrantOutput", EventCall, reinterpret_cast<void*>(&OnReachedDepositGoalCall));
+        }
     }
 #endif
 }
@@ -600,6 +618,15 @@ void ABuildingItemCollectorActor::FinishItemSelectionSetupHK(ABuildingItemCollec
 void ABuildingItemCollectorActor::GrantOutputHK(ABuildingItemCollectorActor* This, AFortPlayerController* PlayerController, UFortWorldItemDefinition* InputItem)
 {
     This->GrantOutput(PlayerController, InputItem);
+}
+
+void ABuildingItemCollectorActor::OnReachedDepositGoalCall(ABuildingItemCollectorActor* This, AFortPlayerController* PlayerController, UFortWorldItemDefinition* InputItem)
+{
+    OnReachedDepositGoalOG(This, PlayerController, InputItem);
+    if (This->DespensingDelayTime <= 0.0f)
+    {
+        This->GrantOutput(PlayerController, InputItem);
+    }
 }
 
 void ABuildingItemCollectorActor::GrantOutputDelegateExecuteHK(void* DelegateInstance)

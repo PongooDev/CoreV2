@@ -2480,8 +2480,9 @@ namespace
         const AFortPoiVolume* Volume;
         const FSubject& Subject;
         const FWorldData& Data;
-        // Where 12.61 has it, or null (Season12Transforms).
+        // Where 12.61 has it, or null (Season12Transforms), and whether the volume has grown since (HasGrownSinceSeason12).
         const FVector* OwnLocation;
+        bool bOwnGrown;
         // The widest half of its brush and of its own size (ResolveByName's groups).
         float PlotMargin;
         float OwnMargin;
@@ -2577,7 +2578,7 @@ static bool FindQuestIndicatorPlace(const FPlaceQuery& Query, FResolved& Resolve
 
 static bool FindSeason12Place(const FPlaceQuery& Query, FResolved& Resolved, FString& Reason)
 {
-    if (!Query.Data.HasQuestLocations() || !Query.OwnLocation)
+    if (!Query.Data.HasQuestLocations() || !Query.OwnLocation || Query.bOwnGrown)
     {
         return false;
     }
@@ -2586,6 +2587,20 @@ static bool FindSeason12Place(const FPlaceQuery& Query, FResolved& Resolved, FSt
     Resolved.bFromLandmark = true;
     Resolved.bPivot = true;
     Resolved.Kind = L"12.61's own transforms";
+    return true;
+}
+
+// A quest volume Epic has made larger since 12.61 (HasGrownSinceSeason12): round the same middle, as the editor scales one.
+static bool FindGrownSeason12Place(const FPlaceQuery& Query, FResolved& Resolved, FString& Reason)
+{
+    FPlaceQuery Same = Query;
+    Same.bOwnGrown = false;
+    if (!Query.bOwnGrown || !FindSeason12Place(Same, Resolved, Reason))
+    {
+        return false;
+    }
+    Resolved.Source += L", larger since";
+    Resolved.Kind = L"12.61's volume, larger since";
     return true;
 }
 
@@ -2747,6 +2762,7 @@ static const FPlaceSource PlaceSources[] =
     { &FindQuestIndicatorPlace, EPlaceTrust::BuildsOwn },
     { &FindSeason12Place, EPlaceTrust::Season12 },
     { &FindOwnLevelPlace, EPlaceTrust::BuildsOwn },
+    { &FindGrownSeason12Place, EPlaceTrust::WorkedOut },
     { &FindThingOfItsTag, EPlaceTrust::WorkedOut },
     { &FindLandmarkPlace, EPlaceTrust::WorkedOut },
     { &FindTaggedActors, EPlaceTrust::BuildsOwn, true },
@@ -2758,7 +2774,7 @@ static const FPlaceSource PlaceSources[] =
 };
 
 // Finds where the data puts a volume, or says why it can't (Reason).
-static FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, const FWorldData& Data, const FVector* OwnLocation, float PlotMargin, float OwnMargin, FString& Reason)
+static FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, const FWorldData& Data, const FVector* OwnLocation, bool bOwnGrown, float PlotMargin, float OwnMargin, FString& Reason)
 {
     TArray<FString> SubjectWords = Words(Subject.Name);
     // TheBlock is named for its block: "the" names 8.x's and 9.x's TheFarmstead plots, across the island from it.
@@ -2767,7 +2783,7 @@ static FResolved Resolve(const AFortPoiVolume* Volume, const FSubject& Subject, 
         SubjectWords.RemoveAt(0);
     }
     const bool bNameFirst = !Data.bMapPoiData && HasTagUnder(Volume, L"Athena.Location.Biome.");
-    const FPlaceQuery Query{ Volume, Subject, Data, OwnLocation, PlotMargin, OwnMargin, SubjectWords, bNameFirst };
+    const FPlaceQuery Query{ Volume, Subject, Data, OwnLocation, bOwnGrown, PlotMargin, OwnMargin, SubjectWords, bNameFirst };
 
     FResolved Resolved;
     const FPlaceSource* Found = nullptr;
@@ -2831,8 +2847,8 @@ namespace
 // doesn't tell: the discovery mask fits Slurpy Swamp as well either way and has no region for the quest and biome volumes,
 // the saved size is one number for three axes, and the signs don't say which number is theirs nor where the volume lies from
 // them. 13.00 and 13.20 have the same brushes at the same saved sizes, and the signs and bridges these stand by are where
-// 12.60 had them. Used only for a brush that still is 12.61's (FindSeason12Transform): a volume Epic saved again (13.20's
-// NoSwimming.07) goes by the rules. That Epic didn't move one without changing its size can't be seen: the starter island was
+// 12.60 had them. Used only for a brush that still is 12.61's (FindSeason12Transform), at 12.61's size or, a quest volume, larger
+// (HasGrownSinceSeason12). That Epic didn't move one without changing its size can't be seen: the starter island was
 // rebuilt for 13.00 (its warmup starts all stand inside the volume still), and Biome.Coastal is the shore from before the
 // flood. The two slurp vats' actors are where 12.60 had them, but 13.x has them in the factory's inside
 // (Apollo_16x16_SwampFactory_Wet_Int_b), a streamed level: at a 13.00 match's start FindSameTagActors didn't find the two, and
@@ -2878,6 +2894,16 @@ static const FSeason12Transform Season12Transforms[] =
     { L"Athena.Quests.Location.SlurpVat", FVector(300.0f, 300.0f, 100.0f), 760000.0f, true, FVector(-62252.0f, -42760.0f, -2924.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f), L"FortPoiVolume_Quests_SlurpVat2" },
 };
 
+// Whether a quest volume with 12.61's brush was saved larger than there. 13.20 did that to NoSwimming.07 when it became
+// Athena.Quests.Location.WaterfallGorge.Bottom too, where Quest_S13_Style_SandCastle_02's dive ends: a player has five seconds
+// from the top (GE_Quest_S13_Sandcastle_Gorge). Round 12.61's middle, and as flat as there, it reaches the foot of the fall
+// (the cliff Apollo_9x12_Waterfall_a); round its No Swimming sign it didn't. The new shape can't be read: the size is one number
+// for three axes, and no round scales give it.
+static bool HasGrownSinceSeason12(const AFortPoiVolume* Volume, const FSeason12Transform& Transform)
+{
+    return Transform.bLocation && Transform.SavedSize > 0.0f && Volume->CurrentFortPoiVolumeSize > Transform.SavedSize * 1.0001f && HasTagUnder(Volume, L"Athena.Quests.");
+}
+
 // The transform 12.61 has for a volume, if its brush is 12.61's. Not where the build has no quest indicator data (Season 11,
 // 12.00), whose volumes were other ones.
 static const FSeason12Transform* FindSeason12Transform(const AFortPoiVolume* Volume, const FVector& BrushExtent)
@@ -2891,7 +2917,7 @@ static const FSeason12Transform* FindSeason12Transform(const AFortPoiVolume* Vol
     {
         const FVector Off = Transform.BrushExtent - BrushExtent;
         const bool bBrush = FMath::Abs(Off.X) < 1.0f && FMath::Abs(Off.Y) < 1.0f && FMath::Abs(Off.Z) < 1.0f
-            && (Transform.SavedSize == 0.0f ? Size > 0.0f : FMath::Abs(Size - Transform.SavedSize) <= Transform.SavedSize * 0.0001f);
+            && (Transform.SavedSize == 0.0f ? Size > 0.0f : FMath::Abs(Size - Transform.SavedSize) <= Transform.SavedSize * 0.0001f || HasGrownSinceSeason12(Volume, Transform));
         if (bBrush && (!Transform.Name || Volume->GetName().Equals(Transform.Name)) && Volume->LocationTags.GameplayTags.Contains(FGameplayTag(FName(Transform.Tag))))
         {
             return &Transform;
@@ -2934,7 +2960,7 @@ static FVector BrushScaleOf(const AFortPoiVolume* Volume, const FVector& BrushEx
     if (const FSeason12Transform* Transform = FindSeason12Transform(Volume, BrushExtent))
     {
         const FVector Scaled(BrushExtent.X * Transform->Scale.X, BrushExtent.Y * Transform->Scale.Y, BrushExtent.Z * Transform->Scale.Z);
-        return Transform->SavedSize > 0.0f ? Transform->Scale : Transform->Scale * FMath::Sqrt(static_cast<float>(Size) / (4.0f * Scaled.SizeSquared()));
+        return Transform->SavedSize > 0.0f && !HasGrownSinceSeason12(Volume, *Transform) ? Transform->Scale : Transform->Scale * FMath::Sqrt(static_cast<float>(Size) / (4.0f * Scaled.SizeSquared()));
     }
     const auto IsRound = [](double Scale)
     {
@@ -4028,7 +4054,7 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         const FVector UnscaledExtent = BrushExtentOf(Volume, BoundsOffset, UnusedOrigin);
         const FSeason12Transform* const Transform = FindSeason12Transform(Volume, UnscaledExtent);
         const FResolved Resolved = Subject.Name.IsEmpty() ? FResolved()
-            : Resolve(Volume, Subject, Data, Transform && Transform->bLocation ? &Transform->Location : nullptr, FMath::Max(UnscaledExtent.X, UnscaledExtent.Y), FMath::Max(ResolveExtent.X, ResolveExtent.Y), Reason);
+            : Resolve(Volume, Subject, Data, Transform && Transform->bLocation ? &Transform->Location : nullptr, Transform && HasGrownSinceSeason12(Volume, *Transform), FMath::Max(UnscaledExtent.X, UnscaledExtent.Y), FMath::Max(ResolveExtent.X, ResolveExtent.Y), Reason);
         if (Resolved.Places.Num() == 0 && bCompare)
         {
             UE_LOG(LogFort, Log, TEXT("POI check: %s (%s) would not be placed: %s"), *Name, *Volume->DescribeLocationTags(), *Reason);

@@ -1814,6 +1814,18 @@ void AFortPlayerControllerAthena::HandleClientExitVolume(APlayerState* Client, A
     {
         return;
     }
+    // Still linked to this island: the move to the hub unlinks after its overlap end, but an elimination can also end the
+    // overlap (WillPlayerRemainInVolume, 10.40 0x143C0C0, only holds the player with RespawnData or the minigame's word),
+    // and that player comes back on the island.
+    if (Linked)
+    {
+        AFortPawn* const Pawn = MyFortPawn;
+        AFortVolumeManager* const Manager = AFortVolumeManager::Get(reinterpret_cast<UObject*>(this));
+        if (!Pawn || Pawn->bIsDying || (Manager && Manager->GetVolumeForLocation(reinterpret_cast<AActor*>(Pawn)->GetTransform().Translation) == Volume))
+        {
+            return;
+        }
+    }
     ClientAlertLeaveIsland();
     UE_LOG(LogFortCreative, Log, TEXT("Creative: %s has left %s (ClientAlertLeaveIsland)"), *PlayerNameOf(this), Volume ? *Volume->GetName() : L"their island");
 #endif

@@ -79,6 +79,10 @@ public:
     // slot's answer, 0 where the build has no slot.
     uint8_t FortGameStateAthena_OnMutatorControlledWinConditionTimeExpired();
 
+    // 21.40's FortGameStateAthena_IsBlockingXP: whether the match gives no XP now. AFortAthenaMutator_SpecialEvent's (from
+    // 11.31) is true in a live event's playlist until the event resumes the game. False where the build has no slot.
+    bool FortGameStateAthena_IsBlockingXP();
+
     // 21.40's FortGameStateAthena_AdjustResourcesEarned: the resources Pawn's hit on a building earns (9.00 passes the
     // amount alone). Returns the slot's answer, 0 where the build has no slot.
     uint8_t FortGameStateAthena_AdjustResourcesEarned(APawn* Pawn, float& ResourcesEarned);

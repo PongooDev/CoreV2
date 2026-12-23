@@ -2341,6 +2341,18 @@ static void CheckForXPTriggerOnStatEvent(UFortQuestManager* QuestManager, AFortP
     {
         return;
     }
+    // As 21.40's asks first (0x14ACF336A): no XP during a live event's show (12.61's The Device).
+    const AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(PlayerController->GetWorld()->GetGameState()));
+    if (GameState && GameState->IsBlockingXP())
+    {
+        static const AFortGameStateAthena* Reported = nullptr;
+        if (Reported != GameState)
+        {
+            Reported = GameState;
+            UE_LOG(LogFortQuest, Log, TEXT("XP events: none for now, a mutator blocks the match's XP (a live event)"));
+        }
+        return;
+    }
     // Possession registers it (AFortPlayerController::Possess); this covers a controller that had no quest manager
     // then. Registering again changes nothing.
     XPComponent->RegisterWithQuestManager(QuestManager);

@@ -427,6 +427,10 @@ public:
     DefineUProperty(int32_t, CurrentHighScore)
     DefineUProperty(int32_t, CurrentHighScoreTeam)
     static bool HasCurrentHighScore() { return Member_CurrentHighScore.IsAvailable() && Member_CurrentHighScoreTeam.IsAvailable(); }
+    // Whether a mutator keeps the match from giving XP (21.40 0x14901FD30), as a live event's does during its show: the
+    // quest manager's CheckForXPTriggerOnStatEvent asks it. Its loop went from the client builds, the mutators' answer
+    // stayed. Always false on a client and before 11.31.
+    bool IsBlockingXP() const;
     // KillerPlayerState earned a kill: each active mutator of GameplayMutators hears of it (AFortAthenaMutator::
     // FortGameStateAthena_OnPostEarnedKill, with the player state's controller as 6.31 passes it). 21.40 names only the
     // mutators' side. By the naming of those virtuals (FortGameStateAthena_IsRespawningAllowed is what

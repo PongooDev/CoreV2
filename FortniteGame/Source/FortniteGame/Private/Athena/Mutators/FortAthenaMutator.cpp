@@ -188,6 +188,17 @@ uint8_t AFortAthenaMutator_GameDifficulty::FortGameStateAthena_OnMutatorAdded(AF
     return 0;
 }
 
+bool AFortAthenaMutator::FortGameStateAthena_IsBlockingXP()
+{
+#if WITH_SERVER_CODE
+    if (Finder::ResolveMutatorIsBlockingXPLive())
+    {
+        return CallVirtual<bool>(this, Natives::AFortAthenaMutator_IsBlockingXPIndex);
+    }
+#endif
+    return false;
+}
+
 bool FFortMutatorIterator::IsAvailable()
 {
     return Finder::ResolveMutatorIteratorLive();

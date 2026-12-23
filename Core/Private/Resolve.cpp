@@ -11916,6 +11916,57 @@ bool Finder::ResolveMutatorOnMutatorAddedLive()
     return true;
 }
 
+bool Finder::ResolveMutatorIsBlockingXPLive()
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::AFortAthenaMutator_IsBlockingXPIndex >= 0;
+    }
+    bSearched = true;
+    void** const EventVTable = CdoVTable(L"/Script/FortniteGame.FortAthenaMutator_SpecialEvent");
+    void** const MutatorVTable = EventVTable ? CdoVTable(L"/Script/FortniteGame.FortAthenaMutator") : nullptr;
+    if (!MutatorVTable)
+    {
+        return false;
+    }
+    // AFortAthenaMutator's own is empty (xor al, al; ret), the special event's answers !GameResumed &&
+    // bCurrentlyInSpecialEventPlaylist: "cmp byte ptr [rcx+3B9h], 0; jnz; cmp byte ptr [rcx+35Ah], 0; jz; mov al, 1; ret;
+    // xor al, al; ret" (12.61 0x1B0E670, 12.00 0x194C600, 11.31 0x16B0C40, 13.30 0x2001AF0), the one function of that shape
+    // in the mutators' code of each build read (11.31 to 13.30).
+    int32_t Found = -1;
+    for (int32_t Index = 0; Index < 0x200; ++Index)
+    {
+        const uintptr_t Base = VTableEntry(MutatorVTable, Index);
+        const uintptr_t Own = VTableEntry(EventVTable, Index);
+        if (!Base || !Own)
+        {
+            break;
+        }
+        if (Own == Base || !Finder::IsStubFunction(Base) || Byte(Own) != 0x80 || Byte(Own + 1) != 0xB9 || Byte(Own + 6) != 0 || Byte(Own + 7) != 0x75
+            || Byte(Own + 9) != 0x80 || Byte(Own + 10) != 0xB9 || Byte(Own + 15) != 0 || Byte(Own + 16) != 0x74 || Byte(Own + 18) != 0xB0 || Byte(Own + 19) != 0x01
+            || Byte(Own + 20) != 0xC3)
+        {
+            continue;
+        }
+        if (Found >= 0)
+        {
+            Log::Warning(L"Finder: AFortAthenaMutator_SpecialEvent's IsBlockingXP could be slot 0x{:X} or 0x{:X}, a live event's match keeps giving XP", Found, Index);
+            return false;
+        }
+        Found = Index;
+    }
+    if (Found < 0)
+    {
+        // Before 11.31 the class has no such override.
+        Log::Info(L"Finder: AFortAthenaMutator_SpecialEvent has no IsBlockingXP");
+        return false;
+    }
+    Natives::AFortAthenaMutator_IsBlockingXPIndex = Found;
+    Log::Info(L"Finder: AFortAthenaMutator's FortGameStateAthena_IsBlockingXP is slot 0x{:X} (0x{:X})", Found, VTableEntry(EventVTable, Found) - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveMutatorIteratorLive()
 {
     static bool bSearched = false;

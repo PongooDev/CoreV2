@@ -1386,6 +1386,31 @@ DEFINE_FUNCTION(AFortGameStateAthena::execOnAdditionalPlaylistLevelShown)
     P_NATIVE_END;
 }
 
+bool AFortGameStateAthena::IsBlockingXP() const
+{
+#if WITH_SERVER_CODE
+    if (Role != ROLE_Authority || !Finder::ResolveMutatorIsBlockingXPLive())
+    {
+        return false;
+    }
+    // The special event's mutator can be in the game mode's list alone, as for ModifyNamedWeights.
+    UClass* const MutatorClass = AFortAthenaMutator::StaticClass();
+    const AFortGameModeAthena* const GameMode = AthenaGameModeOf(const_cast<AFortGameStateAthena*>(this));
+    for (const TArray<UObject*>* List : { GetGameplayMutatorList(), GameMode ? GameMode->GetGameplayMutatorList() : nullptr })
+    {
+        for (int32_t Index = 0; List && Index < List->Num(); ++Index)
+        {
+            AFortAthenaMutator* const Mutator = (*List)[Index] && (*List)[Index]->IsA(MutatorClass) ? reinterpret_cast<AFortAthenaMutator*>((*List)[Index]) : nullptr;
+            if (Mutator && (!AFortAthenaMutator::HasMutatorActive() || Mutator->bMutatorActive) && Mutator->FortGameStateAthena_IsBlockingXP())
+            {
+                return true;
+            }
+        }
+    }
+#endif
+    return false;
+}
+
 void AFortGameStateAthena::OnPostEarnedKill(AFortPlayerStateAthena* KillerPlayerState)
 {
 #if WITH_SERVER_CODE

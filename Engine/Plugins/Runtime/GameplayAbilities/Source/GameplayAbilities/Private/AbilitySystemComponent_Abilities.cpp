@@ -102,6 +102,22 @@ FString UGameplayAbility::DescribeBlockedAbilityTags(AController* Controller) co
             Description += L" " + Tag.TagName.ToString() + L" is blocked;";
         }
     }
+    // A native action (UFortAbilitySystemComponent's, no ability) can be what blocks it, and isn't listed anywhere. What
+    // else is blocked tells which one: AbilityTagRelationshipMapping has ChangeEquipment block Light, Medium and Reload,
+    // Jump and Fall PreventJump and PreventMove, and a weapon's ability or a stun Sprint or Emote as well.
+    if (!Description.IsEmpty())
+    {
+        FString Others;
+        for (const TCHAR* const Name : { TEXT("Light"), TEXT("Medium"), TEXT("Heavy"), TEXT("Reload"), TEXT("Sprint"), TEXT("Emote"), TEXT("InteractSearch"), TEXT("InteractUse"), TEXT("PreventJump"), TEXT("PreventMove") })
+        {
+            const FGameplayTag Tag{ FName(*(FString(L"Gameplay.Action.Player.") + Name), FNAME_Find) };
+            if (!Tag.TagName.IsNone() && !CallVirtual<bool>(Controller, Natives::AFortPlayerController_CanPerformActionIndex, &Tag))
+            {
+                Others += FString(L" ") + Name;
+            }
+        }
+        Description += L" blocked player actions:" + Others + L";";
+    }
     return Description;
 }
 
@@ -483,6 +499,12 @@ static FString DescribeEquipment(ACharacter* Character)
     Reflection::FParams Instance(GetAnimInstance, true);
     UObject* const AnimInstance = GetAnimInstance && Mesh && Instance.Call(Mesh) ? Instance.Take<UObject*>(L"ReturnValue") : nullptr;
     Description += L" anim instance " + GetNameSafe(AnimInstance);
+    // The pawn sets the option on a server as montages start and end: 2 while one plays, 3 (no pose ticks) without.
+    UProperty* const TickOptionProperty = Mesh ? Mesh->GetClass()->FindPropertyByName(FName(L"VisibilityBasedAnimTickOption", FNAME_Find)) : nullptr;
+    if (TickOptionProperty)
+    {
+        Description += L" (tick option " + FString::FromInt(*(reinterpret_cast<const uint8_t*>(Mesh) + TickOptionProperty->GetOffset_ForInternal())) + L")";
+    }
     Reflection::FParams Current(GetCurrentActiveMontage, true);
     UObject* const Montage = GetCurrentActiveMontage && AnimInstance && Current.Call(AnimInstance) ? Current.Take<UObject*>(L"ReturnValue") : nullptr;
     if (Montage)

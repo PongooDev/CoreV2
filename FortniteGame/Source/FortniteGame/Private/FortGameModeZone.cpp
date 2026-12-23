@@ -1406,7 +1406,8 @@ void AFortGameModeZone::HookVTables()
         // A subclass's own Login reaches this one through Super::Login, a direct call: 6.21's AFortGameModeAthena::Login
         // (slot 0xE2, 0xC826D0) adds the split-screen options and calls AFortGameModeZone::Login (0xEED620) at 0xC82A19,
         // so the vtable swap alone left Battle Royale's players without the WorldPlayerId the stripped half gives them
-        // (CoreV2 #443, below). Builds whose subclass Login doesn't call it (1.7.2's Athena Login, 0x3F2450) keep theirs.
+        // (CoreV2 #443, below). 1.7.2's (0x3F2450) calls it at 0x3F27B4, 4.1's at
+        // 0xA2DF25. A subclass Login that doesn't call it is left alone.
         TArray<uintptr_t> SubclassLogins;
         for (TObjectIterator<UClass> It; ZoneLogin && It; ++It)
         {

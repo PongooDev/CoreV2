@@ -142,8 +142,7 @@ public:
     // UWorld::OnBeforeBeginPlay. False where the slot wasn't found.
     static bool HookCreateAIDirector();
     // Whether GameMode's Login runs Core's (its slot is LoginHK, or its own Login's Super::Login call was redirected to
-    // it). False where Core's Login isn't hooked, and for 1.7.2's AFortGameModeAthena::Login (0x3F2450), which never
-    // calls the zone's.
+    // it). False where Core's Login isn't hooked, or where a subclass's own Login doesn't call the zone's.
     static bool LoginReachesCore(const AFortGameModeZone* GameMode);
 
 private:

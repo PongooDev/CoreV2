@@ -23,9 +23,8 @@ static void TakePlacerTeam(ABuildingTrap* Trap, AFortPlayerController* Placer)
     // the rest to two controller slots (0x29F, 0x2A0) that are empty in 1.7.2. A Battle Royale player is on a team of their
     // own, so their own trap took them for an enemy and hit them (#74), and a jump pad, whose blueprint only triggers for
     // and launches its own team, launched no one (#87; LetEnemiesUse opens it to everyone). The trap itself only gets the
-    // placer's WorldPlayerId, which stays -1 (AFortPlayerState 0x83C4A0) for every
-    // Battle Royale player: Core sets it in its Zone Login hook, which Athena's own Login (slot 0xE0, 0x3F2450) never
-    // reaches. The second slot, which gets the placer's controller once the trap is initialized, gives it their team.
+    // placer's WorldPlayerId (AFortGameModeZone::Login), which names its owner, not its team. The second slot, which gets
+    // the placer's controller once the trap is initialized, gives it their team.
     //
     // From 3.5 the team also tints the trap for its own team (the patch notes' "blue tint to friendly traps"): the client's
     // ABuildingTrap::OnRep_Team (3.5.1 0xACF000, slot 0xEA) calls the OnInitTeam event, whose blueprint

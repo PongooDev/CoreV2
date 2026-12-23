@@ -2984,8 +2984,8 @@ static void UpdateWarmup(AFortGameModeAthena* GameMode, FWarmupWatch& Watch)
     // A late player is reserved a place as soon as a report sees their connection, and has to keep it until PickTeam
     // has given them its team: their Login, after they have loaded the map. Where the game mode's Login runs Core's
     // (AFortGameModeZone::LoginReachesCore), that Login looks at them (UpdateLatePlayersOnLogin), and only a player
-    // who has joined but whose team or squad isn't there yet is looked at again here. Elsewhere (1.7.2's Athena Login
-    // never calls the zone's, and AGameModeBase's PreLogin and PostLogin events, FGameModeEvents, are static native
+    // who has joined but whose team or squad isn't there yet is looked at again here. Elsewhere (no build
+    // read so far; AGameModeBase's PreLogin and PostLogin events, FGameModeEvents, are static native
     // delegates Core can't bind) the reservations are looked at every LatePlayerInterval from the report that saw
     // them, up to the storm: everyone who came during the warmup is in the game by then.
     if (HasUnsettledLatePlayers(Watch) && Phase <= EAthenaGamePhase::GetAircraft() && !Watch.LatePlayersTimer.IsValid()
@@ -6593,10 +6593,9 @@ void AFortGameModeAthena::ScoreBuildingConstructionHK(AFortGameModeAthena* This,
     // A built piece takes its builder's team through the builder's WorldPlayerId: ServerCreateBuildingActor (1.7.2
     // 0x825810, 1.8 0x845D70) initializes the piece with it (0x80DAD0, slot 0xF7), and a piece still on its constructor's
     // Spectator takes the team of the player state with that id (0x4333B0, 1.8 0x47B730: WorldPlayerId +0x540, then
-    // SetTeam, slot 0x117). The id stays -1 for every Battle Royale player (Core gives it in its Zone Login hook, which
-    // Athena's own Login, 0x3F2450, never reaches, and Battle Royale has no world record to give it from), so every piece
-    // stayed Spectator, and CanBePlayerEdited (0x461EF0, 1.8 0x4646F0) only compares the editor's team with a piece's
-    // that isn't: anyone could edit anyone's walls (#120). The game mode scores the piece right after (0x825E72, 1.8
+    // SetTeam, slot 0x117). The id was -1 for every Battle Royale player until Athena's own Login reached Core's
+    // AFortGameModeZone::Login (CoreV2 #443), and still is where that isn't hooked, so every piece stayed Spectator,
+    // and CanBePlayerEdited (0x461EF0, 1.8 0x4646F0) only compares the editor's team with a piece's that isn't: anyone could edit anyone's walls (#120). The game mode scores the piece right after (0x825E72, 1.8
     // 0x8463D2) with its builder, whose team is the one CanBePlayerEdited reads for the editor (the controller's team is
     // its player state's, 0x80CE10, Athena's is TeamIndex, 0x42FE70). An edit's new piece copies the old one's team
     // (ReplaceBuildingActor, 0x47D5D0). Save the World's game modes keep their slot. 7.40 (CL-5046157) reads a building's

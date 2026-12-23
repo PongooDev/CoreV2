@@ -53,16 +53,18 @@ void ABuildingProp_CreaturePlacer::MinigameStateChangedOfMinigameHK(ABuildingPro
 
 bool ABuildingProp_CreaturePlacer::FindStrippedSpawnRift(uintptr_t Function, uint8_t& OutSpawnState)
 {
-    // 10.40 at +9: "cmp dl, 1; jnz; cmp byte ptr [rcx+bEnableCreativeCreatureSpawners], 0; jz; call nullsub_2".
+    // 10.40 at +9: "cmp dl, 1; jnz; cmp byte ptr [rcx+bEnableCreativeCreatureSpawners], 0; jz; call nullsub_2". 12.00
+    // (CL-11556442 0x1A2A210) has the same at +0x11, with the state in r8b after the minigame: "cmp r8b, 1".
     if (!Function || !Member_bEnableCreativeCreatureSpawners.IsAvailable())
     {
         return false;
     }
     const uint8_t* Code = reinterpret_cast<const uint8_t*>(Function);
-    for (int32_t Offset = 0; Offset < 0x20; ++Offset)
+    for (int32_t Offset = 1; Offset < 0x20; ++Offset)
     {
         const uint8_t* Site = Code + Offset;
-        if (Site[0] == 0x80 && Site[1] == 0xFA && Site[3] == 0x75 && Site[5] == 0x80 && Site[6] == 0xB9
+        const bool bState = bStateChangedPassesMinigame ? Site[-1] == 0x41 && Site[1] == 0xF8 : Site[1] == 0xFA;
+        if (Site[0] == 0x80 && bState && Site[3] == 0x75 && Site[5] == 0x80 && Site[6] == 0xB9
             && *reinterpret_cast<const int32_t*>(Site + 7) == Member_bEnableCreativeCreatureSpawners.GetOffsetChecked() && Site[11] == 0x00 && Site[12] == 0x74
             && Site[14] == 0xE8 && Finder::IsStubFunction(Finder::RelativeTarget(Function + Offset + 14, 1, 5)))
         {

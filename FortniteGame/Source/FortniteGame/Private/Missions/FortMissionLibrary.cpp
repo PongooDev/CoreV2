@@ -95,11 +95,13 @@ void UFortMissionLibrary::SpawnAndCollectPlayerPickups(UObject* WorldContextObje
 {
 #if WITH_SERVER_CODE
     UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
-    AFortPawn* TargetPawn = PlayerController ? static_cast<AFortPawn*>(PlayerController->MyFortPawn) : nullptr;
-    if (!World || !TargetPawn)
+    if (!World || !PlayerController)
     {
         return;
     }
+    // Null while the player waits to respawn. The wave and activity rewards (Mission_Endless, MaydayMission_BugHunt and
+    // MaydayMission_FeelinBlu, 13.30) call this for every player controller without asking for a pawn.
+    AFortPawn* TargetPawn = PlayerController->MyFortPawn;
 
     Reflection::FParams Params(UFortKismetLibrary::StaticFunction_PickLootDrops(), true);
     Params.Set(L"TierGroupName", LootTierGroup);
@@ -118,6 +120,15 @@ void UFortMissionLibrary::SpawnAndCollectPlayerPickups(UObject* WorldContextObje
     const FRotator SpawnRotation(0.0f, 0.0f, 0.0f);
     for (int32_t Index = 0; LootToDrop && Index < LootToDrop->Num(); ++Index)
     {
+        if (!TargetPawn)
+        {
+            // Best guess, every build's body is cut: no pawn to fly to, so the items go where the pickups would have taken them.
+            // A pickup left at StartPosition would be lost: BP_HiddenCache (13.00) takes it from the missing pawn, so it is the map's origin.
+            FFortItemEntry& Entry = (*LootToDrop)[Index];
+            UFortWorldItemDefinition* ItemDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(Entry.ItemDefinition));
+            UFortKismetLibrary::K2_GiveItemToPlayer(PlayerController, ItemDefinition, Entry.Count, true, FMath::Max(static_cast<int32_t>(Entry.Level), 1), Entry.LoadedAmmo > 0);
+            continue;
+        }
         if (AFortPickup* Pickup = AFortPickup::CreatePickup(World, (*LootToDrop)[Index], &StartPosition, &SpawnRotation))
         {
             Pickup->SetPickupTarget(TargetPawn);

@@ -30414,11 +30414,12 @@ bool Finder::ResolveReplicationGraphActorInfoLive(void** GraphVTable)
     // (CL-4363240: 0x7B2030, 0x306E90, 0x326800, 0x7B2A80) are 5.40's code. 5.10 (CL-4240749: 0x7920A0, FindId 0x2EF530,
     // Remove 0x30ECF0, NotifyActorTearOff 0x792AE0) and 5.21 (CL-4288479: 0x79A5B0) have 5.40's maps, lookup, remove and
     // tear-off, but clear the info after the remove in their own way (below). None of their RemoveNetworkActors calls
-    // either. Any other build before 6.00 or after 6.31 was never looked at, and one whose code differs (8.30's engine
-    // does this itself) keeps what it has.
+    // either. 5.10's first release (CL-4225813) has no IDB: it goes through the same checks as CL-4240749, and keeps
+    // what it has if its code differs. Any other build before 6.00 or after 6.31 was never looked at, and one whose code
+    // differs (8.30's engine does this itself) keeps what it has.
     constexpr uint32_t FirstVerifiedChangelist = 4395664;
     constexpr uint32_t LastVerifiedChangelist = 4573279;
-    constexpr uint32_t UE421EarlierVerifiedChangelists[] = { 4240749, 4288479, 4305896, 4352937, 4363240 };
+    constexpr uint32_t UE421EarlierChangelists[] = { 4225813, 4240749, 4288479, 4305896, 4352937, 4363240 };
     constexpr ptrdiff_t MapSize = 0x50;
     const uint32_t Changelist = Packed::Changelist();
     const auto LeftAsIs = [Changelist](const wchar_t* Why)
@@ -30437,17 +30438,18 @@ bool Finder::ResolveReplicationGraphActorInfoLive(void** GraphVTable)
     }
     // UE 4.20 (CoreV2 #477): 4.1's and 4.2's graphs leave the same infos behind, in a map of another shape
     // (ResolveReplicationGraphActorInfo420), as do 3.5.1 to 4.0 (the same code) and 4.4 to 5.0 (the info by pointer).
-    // 3.4 has no copy; 4.4.1 (CL-4127312) and 5.0.1 (CL-4214610) have no IDB and weren't looked at.
-    constexpr uint32_t UE420VerifiedChangelists[] = { 4053532, 4072250, 4000805, 4008490, 4019403, 4039451, 4117433, 4132537, 4159770, 4166199, 4204761 };
-    if (std::find(std::begin(UE420VerifiedChangelists), std::end(UE420VerifiedChangelists), Changelist) != std::end(UE420VerifiedChangelists))
+    // 3.4 has no copy. 4.4.1 (CL-4127312, between 4.4.0 and 4.4.2) and 5.0's second release (CL-4214610) have no IDB:
+    // they go through the same checks, and keep what they have if their code differs.
+    constexpr uint32_t UE420Changelists[] = { 4053532, 4072250, 4000805, 4008490, 4019403, 4039451, 4117433, 4127312, 4132537, 4159770, 4166199, 4204761, 4214610 };
+    if (std::find(std::begin(UE420Changelists), std::end(UE420Changelists), Changelist) != std::end(UE420Changelists))
     {
         const wchar_t* Why = ResolveReplicationGraphActorInfo420(GraphVTable);
         return Why ? LeftAsIs(Why) : true;
     }
-    const bool bEarlierVerified = std::find(std::begin(UE421EarlierVerifiedChangelists), std::end(UE421EarlierVerifiedChangelists), Changelist) != std::end(UE421EarlierVerifiedChangelists);
+    const bool bEarlierVerified = std::find(std::begin(UE421EarlierChangelists), std::end(UE421EarlierChangelists), Changelist) != std::end(UE421EarlierChangelists);
     if (!bEarlierVerified && (Changelist < FirstVerifiedChangelist || Changelist > LastVerifiedChangelist))
     {
-        return LeftAsIs(L"only 3.5.1 to 5.0 (but 4.4.1 and 5.0.1), 5.10 (CL-4240749), 5.21, 5.30, 5.40, 5.41 and 6.00 to 6.31 (CL-4395664 to CL-4573279) were checked");
+        return LeftAsIs(L"only 3.5.1 to 5.0, 5.10, 5.21, 5.30, 5.40, 5.41 and 6.00 to 6.31 (CL-4395664 to CL-4573279) are known");
     }
 
     const std::vector<uintptr_t> CleanedUpRefs = Finder::StringRefs(L"UNetReplicationGraphConnection_NotifyActorChannelCleanedUp");

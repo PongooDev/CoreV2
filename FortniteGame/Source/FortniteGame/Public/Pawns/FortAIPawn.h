@@ -44,6 +44,9 @@ public:
     DefineBitfieldUProperty(bShouldTossInventoryOnDeath)
     // 13.00: false on the wildlife, which keeps every item it grabs instead of swapping weapons as a defender does.
     DefineBitfieldUProperty(bUseDefenderInventoryManagement)
+    // Whether BT_Sleep's branch may put it to sleep while it has no goal. True from the constructor (13.00 0x26DD6B0).
+    DefineBitfieldUProperty(bCanSleep)
+    DefineBitfieldUProperty(bIsSleeping)
 
     IFortInventoryOwnerInterface* GetInventoryOwner();
     AFortInventory* GetWorldInventory();
@@ -66,6 +69,8 @@ public:
 
     // Tosses everything in the pawn's inventory where it stands (bShouldTossInventoryOnDeath).
     void TossInventoryOnDeath();
+    bool CanSleep() const { return Member_bCanSleep.IsAvailable() && bCanSleep; }
+    bool IsSleeping() const { return Member_bIsSleeping.IsAvailable() && bIsSleeping; }
     static bool HasShouldTossInventoryOnDeath() { return Member_bShouldTossInventoryOnDeath.IsAvailable(); }
     bool UsesDefenderInventoryManagement() const { return !Member_bUseDefenderInventoryManagement.IsAvailable() || bUseDefenderInventoryManagement; }
 

@@ -120,8 +120,14 @@ void UFortQueryGenerator_Enemies::GenerateItems(void* QueryInstance) const
         return;
     }
 
+    AFortAIPawn* const AIPawn = Cast<AFortAIPawn>(reinterpret_cast<UObject*>(Pawn));
+    // 21.40 0x153402690.
+    const bool bOnlyPerceived = bPerceivedEnemiesOnly
+        || (Member_bSleepCapableAIUsePerceivedEnemiesOnly.IsAvailable() && bSleepCapableAIUsePerceivedEnemiesOnly && AIPawn && AIPawn->CanSleep());
+    const bool bSkipSleeping = Member_bIgnoreSleepingAIs.IsAvailable() && bIgnoreSleepingAIs;
+
     TArray<AActor*> Enemies;
-    if (bPerceivedEnemiesOnly)
+    if (bOnlyPerceived)
     {
         Enemies = PerceivedHostileActors(Controller);
     }
@@ -149,7 +155,8 @@ void UFortQueryGenerator_Enemies::GenerateItems(void* QueryInstance) const
     for (AActor* Enemy : Enemies)
     {
         AFortPawn* EnemyPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(Enemy));
-        if (Enemy && !(EnemyPawn && EnemyPawn->IsDead()))
+        AFortAIPawn* const EnemyAI = bSkipSleeping ? Cast<AFortAIPawn>(reinterpret_cast<UObject*>(Enemy)) : nullptr;
+        if (Enemy && !(EnemyPawn && EnemyPawn->IsDead()) && !(EnemyAI && EnemyAI->IsSleeping()))
         {
             AddGoalItem(QueryInstance, Enemy, nullptr, nullptr);
             ++Added;
@@ -163,11 +170,11 @@ void UFortQueryGenerator_Enemies::GenerateItems(void* QueryInstance) const
     bool bLogged = true;
     if (Logged.Num() < 200)
     {
-        Logged.Add(PawnClass + (bPerceivedEnemiesOnly ? L"|perceived" : L"|all") + (Added ? L"|some" : L"|none"), &bLogged);
+        Logged.Add(PawnClass + (bOnlyPerceived ? L"|perceived" : L"|all") + (Added ? L"|some" : L"|none"), &bLogged);
     }
     if (!bLogged)
     {
-        UE_LOG(LogFortAI, Log, TEXT("UFortQueryGenerator_Enemies: %s's goal query: %d %s enemies"), *PawnClass, Added, bPerceivedEnemiesOnly ? L"perceived" : L"living player");
+        UE_LOG(LogFortAI, Log, TEXT("UFortQueryGenerator_Enemies: %s's goal query: %d %s enemies"), *PawnClass, Added, bOnlyPerceived ? L"perceived" : L"living player");
     }
 #endif
 }

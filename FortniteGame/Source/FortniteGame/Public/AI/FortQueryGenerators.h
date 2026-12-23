@@ -11,6 +11,10 @@ class UFortQueryGenerator_Enemies : public UObject
 
 public:
     DefineUProperty(bool, bPerceivedEnemiesOnly)
+    // True from the constructor (13.00 0x1AAA300, 21.40 0x1533F2BC0): an AI that can sleep only ever picks an enemy it
+    // perceives, so a camp with no player near keeps no goal and BT_HuskBase sends it to BT_Sleep.
+    DefineUProperty(bool, bSleepCapableAIUsePerceivedEnemiesOnly)
+    DefineUProperty(bool, bIgnoreSleepingAIs)
 
     void GenerateItems(void* QueryInstance) const;
 

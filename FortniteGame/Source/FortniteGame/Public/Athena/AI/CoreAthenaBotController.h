@@ -632,7 +632,7 @@ public:
     static const FCoreAthenaBotWeapon& GetWeaponInfo(UFortWeaponItemDefinition* Definition);
     // Whether the bot wants this floor pickup: a gun it would carry (WeaponSlotFor), ammo for its guns (and some of the
     // other kinds while it has a free weapon slot), materials below a stack, or a consumable it has room for.
-    bool WantsPickup(UFortItemDefinition* Definition, bool bWeapon, bool bConsumable);
+    bool WantsPickup(FFortItemEntry& Entry, bool bWeapon, bool bConsumable);
     // With both healing item kinds taken, the held kind that restores nothing now, which a new kind that restores
     // something takes the place of (null when there is no such swap; CoreV2 #538).
     UFortItemDefinition* ConsumableToSwapFor(UFortItemDefinition* Definition);
@@ -813,7 +813,7 @@ private:
     // distance beats a random draw.
     bool WantsTargeting(float Now, float Distance);
     // Where a weapon found on the floor would go: -1 a free slot, an index the weapon it replaces, -2 not wanted.
-    int32_t WeaponSlotFor(UFortWeaponItemDefinition* Definition) const;
+    int32_t WeaponSlotFor(UFortWeaponItemDefinition* Definition, int32_t LoadedAmmo) const;
     void EquipWeapon(int32_t Index);
     // The held weapon's reload: its stats row's ReloadTime (less for a partial individual-bullet reload).
     void StartReload(float Now);

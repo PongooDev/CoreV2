@@ -4741,7 +4741,7 @@ bool FCoreAthenaBotController::WantsTargeting(float Now, float Distance)
     return bWantsTargeting;
 }
 
-int32_t FCoreAthenaBotController::WeaponSlotFor(UFortWeaponItemDefinition* Definition) const
+int32_t FCoreAthenaBotController::WeaponSlotFor(UFortWeaponItemDefinition* Definition, int32_t LoadedAmmo) const
 {
     // One gun of each kind, the better one kept (IsBetterWeapon: a higher rarity, else more damage a second from the stats
     // row); with every slot full, a gun of a more wanted kind (assault rifle and shotgun, then SMG, sniper, pistol)
@@ -4756,16 +4756,19 @@ int32_t FCoreAthenaBotController::WeaponSlotFor(UFortWeaponItemDefinition* Defin
         return -2;
     }
     const FCoreAthenaBotWeapon& Found = GetWeaponInfo(Definition);
+    // An empty one (loot comes loaded, FFortItemEntry::LoadFullClip: somebody shot it dry) only with ammo for it.
+    if (LoadedAmmo <= 0 && !HasReserveFor(Found))
+    {
+        return -2;
+    }
     for (int32_t Index = 0; Index < WeaponList.Num(); ++Index)
     {
         const FCoreAthenaBotWeapon& Held = WeaponList[Index];
-        if (Held.WeaponDefinition == Definition)
+        if (Held.WeaponDefinition == Definition || Held.Type == Found.Type)
         {
-            return -2;
-        }
-        if (Held.Type == Found.Type)
-        {
-            return IsBetterWeapon(Found, Held) ? static_cast<int32_t>(Index) : -2;
+            // One without a round left gives way to any of its kind. 21.40's WouldItemFitInBotInventory (0x1533eb690) takes the
+            // gun with more GetRemainingAmmo only where the two fire different ammunition; Core's bot gets its magazine too.
+            return !HasAmmoFor(Held) || (Held.WeaponDefinition != Definition && IsBetterWeapon(Found, Held)) ? Index : -2;
         }
     }
     if (WeaponList.Num() < MaxWeapons)
@@ -4776,7 +4779,7 @@ int32_t FCoreAthenaBotController::WeaponSlotFor(UFortWeaponItemDefinition* Defin
     float WorstPriority = TypePriority(Found.Type);
     for (int32_t Index = 0; Index < WeaponList.Num(); ++Index)
     {
-        const float Priority = TypePriority(WeaponList[Index].Type);
+        const float Priority = HasAmmoFor(WeaponList[Index]) ? TypePriority(WeaponList[Index].Type) : 0.0f;
         if (Priority < WorstPriority)
         {
             WorstPriority = Priority;
@@ -4890,11 +4893,12 @@ const FCoreAthenaBotConsumable* FCoreAthenaBotController::GetConsumableInfo(UFor
     return Cache.Add(Definition, MoveTemp(Info)).Get();
 }
 
-bool FCoreAthenaBotController::WantsPickup(UFortItemDefinition* Definition, bool bWeapon, bool bConsumable)
+bool FCoreAthenaBotController::WantsPickup(FFortItemEntry& Entry, bool bWeapon, bool bConsumable)
 {
+    UFortItemDefinition* const Definition = Entry.ItemDefinition;
     if (bWeapon)
     {
-        return WeaponSlotFor(Cast<UFortWeaponItemDefinition>(Definition)) != -2;
+        return WeaponSlotFor(Cast<UFortWeaponItemDefinition>(Definition), Entry.LoadedAmmo) != -2;
     }
     if (bConsumable)
     {
@@ -5185,6 +5189,11 @@ void FCoreAthenaBotController::ManageWeapon(float Now)
         {
             NextWeaponSwitch = Now + 1.0f;
             EquipWeapon(Target && bHasVisualLineOfSightOnTarget ? WeaponIndexForRange((LocationOf(Target) - LastKnownPosition).Size()) : BestWeaponIndex());
+        }
+        else
+        {
+            // Not a round left for any gun.
+            EquipPickaxe();
         }
         return;
     }
@@ -6798,7 +6807,7 @@ bool FCoreAthenaBotController::Loot(float Now, float MaxDistance)
             }
             FFortItemEntry& PickupEntry = Pickup->PrimaryPickupItemEntry;
             const float Distance = (Entry.Location - Location).Size();
-            if (Distance < Best && FMath::Abs(Entry.Location.Z - Location.Z) < 800.0f && WantsPickup(PickupEntry.ItemDefinition, Entry.bWeapon, Entry.bConsumable)
+            if (Distance < Best && FMath::Abs(Entry.Location.Z - Location.Z) < 800.0f && WantsPickup(PickupEntry, Entry.bWeapon, Entry.bConsumable)
                 && EstimateIfSafeToReachLocationBatch(SafeLocation, Entry.Location))
             {
                 Best = Distance;
@@ -7217,7 +7226,7 @@ bool FCoreAthenaBotController::GiveItem(UFortItemDefinition* Definition, int32_t
     }
     else if (UFortWeaponItemDefinition* WeaponDefinition = Cast<UFortWeaponItemDefinition>(Definition))
     {
-        const int32_t Slot = WeaponSlotFor(WeaponDefinition);
+        const int32_t Slot = WeaponSlotFor(WeaponDefinition, LoadedAmmo);
         if (Slot == -2)
         {
             return false;
@@ -7225,11 +7234,6 @@ bool FCoreAthenaBotController::GiveItem(UFortItemDefinition* Definition, int32_t
         FCoreAthenaBotWeapon Weapon = GetWeaponInfo(WeaponDefinition);
         Weapon.ItemGuid = FGuid::NewGuid();
         Weapon.LoadedAmmo = FMath::Max(LoadedAmmo, 0);
-        // A weapon found empty with no ammo to go with it gets a magazine 🟡.
-        if (Weapon.LoadedAmmo == 0 && HeldCount(Ammo, Weapon.AmmoDefinition) == 0)
-        {
-            HeldCount(Ammo, Weapon.AmmoDefinition) += FMath::Max(Weapon.ClipSize, 10);
-        }
         // A full inventory swaps: the weapon it replaces drops where the bot stands, as a player's does.
         int32_t Index = WeaponList.Num();
         if (Slot >= 0)
@@ -7283,11 +7287,11 @@ bool FCoreAthenaBotController::GiveGrantedItem(UFortItemDefinition* Definition, 
     // The weapons come loaded, as a granted weapon does; a gun the bot has no free slot for stays out (a grant adds, it
     // doesn't swap).
     UFortWeaponItemDefinition* Weapon = Definition && !GetConsumableInfo(Definition) ? Cast<UFortWeaponItemDefinition>(Definition) : nullptr;
-    if (!Definition || (Weapon && WeaponSlotFor(Weapon) != -1))
+    const int32_t LoadedAmmo = Weapon ? FMath::Max(GetWeaponInfo(Weapon).ClipSize, 1) : 0;
+    if (!Definition || (Weapon && WeaponSlotFor(Weapon, LoadedAmmo) != -1))
     {
         return false;
     }
-    const int32_t LoadedAmmo = Weapon ? GetWeaponInfo(Weapon).ClipSize : 0;
     if (!GiveItem(Definition, Count, LoadedAmmo))
     {
         return false;
@@ -7460,9 +7464,10 @@ void FCoreAthenaBotController::ApplyLoadoutGadgets(const TArray<const FItemAndCo
     for (int32_t Index = 0; Index < VillainItems.Num(); ++Index)
     {
         UFortWeaponItemDefinition* Weapon = Cast<UFortWeaponItemDefinition>(static_cast<UFortItemDefinition*>(VillainItems[Index]));
-        if (Weapon && WeaponSlotFor(Weapon) == -1)
+        const int32_t LoadedAmmo = Weapon ? FMath::Max(GetWeaponInfo(Weapon).ClipSize, 1) : 0;
+        if (Weapon && WeaponSlotFor(Weapon, LoadedAmmo) == -1)
         {
-            GiveItem(Weapon, 1, GetWeaponInfo(Weapon).ClipSize);
+            GiveItem(Weapon, 1, LoadedAmmo);
         }
     }
     UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is a Chitauri (the Endgame kit's parts and weapons)"), *BotName);
@@ -12453,7 +12458,7 @@ bool FCoreAthenaBotController::LootHealing(float Now)
             }
             UFortItemDefinition* Definition = Pickup->PrimaryPickupItemEntry.ItemDefinition;
             const float Distance = (Entry.Location - Location).Size();
-            if (Distance < Best && WantsPickup(Definition, false, true) && Helps(GetConsumableInfo(Definition)) && EstimateIfSafeToReachLocationBatch(SafeLocation, Entry.Location))
+            if (Distance < Best && WantsPickup(Pickup->PrimaryPickupItemEntry, false, true) && Helps(GetConsumableInfo(Definition)) && EstimateIfSafeToReachLocationBatch(SafeLocation, Entry.Location))
             {
                 Best = Distance;
                 Nearest = Pickup;
@@ -12524,7 +12529,7 @@ bool FCoreAthenaBotController::LootElimination(float Now)
             continue;
         }
         const float Distance = (Entry.Location - Location).Size();
-        if (Distance < Best && WantsPickup(Pickup->PrimaryPickupItemEntry.ItemDefinition, Entry.bWeapon, Entry.bConsumable))
+        if (Distance < Best && WantsPickup(Pickup->PrimaryPickupItemEntry, Entry.bWeapon, Entry.bConsumable))
         {
             Best = Distance;
             Nearest = Pickup;

@@ -12571,7 +12571,8 @@ bool FCoreAthenaBotController::StayWithTeam(float Now)
             TeammateLocation = Other;
         }
     }
-    for (FCoreAthenaBotController* Teammate : Best < 1e9f ? TArray<FCoreAthenaBotController*>() : Manager->TeammatesOf(this))
+    const bool bToPlayer = Best < 1e9f;
+    for (FCoreAthenaBotController* Teammate : bToPlayer ? TArray<FCoreAthenaBotController*>() : Manager->TeammatesOf(this))
     {
         if (Teammate->GetState() != ECoreAthenaBotState::Landed || Teammate->IsDBNO() || !Teammate->GetPawn())
         {
@@ -12584,6 +12585,26 @@ bool FCoreAthenaBotController::StayWithTeam(float Now)
             Best = Distance;
             TeammateLocation = Other;
         }
+    }
+    // Its player in the storm: it waits for them inside, at the point of the circle nearest to them, or of the next one once
+    // the circle shrinks or there is no more time to go in from there. It ran out to them and back in, over and over.
+    SafeLocationCheckInputData SafeLocation;
+    PrepareSafeLocationBatchCheck(SafeLocation, Now);
+    if (bToPlayer && Best < 40000.0f && SafeLocation.bHasSafeZone && Dist2D(TeammateLocation, SafeLocation.CurrentCenter) > SafeLocation.CurrentRadius)
+    {
+        const auto NearestInside = [&TeammateLocation](const FVector& Center, float Radius)
+        {
+            const FVector Outward = Direction2D(Center, TeammateLocation);
+            return FVector(Center.X + Outward.X * Radius, Center.Y + Outward.Y * Radius, TeammateLocation.Z);
+        };
+        FVector WaitLocation = NearestInside(SafeLocation.CurrentCenter, SafeLocation.CurrentRadius * 0.9f);
+        if (SafeLocation.TimeToStartShrink <= 0.0f || !EstimateIfSafeToReachLocationBatch(SafeLocation, WaitLocation))
+        {
+            WaitLocation = NearestInside(SafeLocation.NextCenter, SafeLocation.NextRadius * 0.85f);
+        }
+        bHasWanderGoal = false;
+        MoveTowards(WaitLocation, Now, 150.0f);
+        return true;
     }
     // Once on its way back, it goes all the way (it stopped at 25 m, wandered off and came back).
     if (Best > (Goal == ECoreAthenaBotGoal::Regroup ? 1000.0f : 2500.0f) && Best < 40000.0f)

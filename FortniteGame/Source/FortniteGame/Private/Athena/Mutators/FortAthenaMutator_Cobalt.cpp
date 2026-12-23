@@ -859,11 +859,62 @@ static void OnGamePhaseChangedHK(AFortAthenaMutator_Cobalt* This, uint8_t NewPha
 // AFortGameStateAthena::OnPostEarnedKill calls, is intact (12.61 slot 0x117, 0x1A9A110) up to its call of the stripped
 // UFortAthenaMutatorUtilities::GrantAccoladeToPlayer, whose arguments are still set up: the mutator,
 // FirstEliminationAccoladeTag and the killer's controller.
+//
+// 12.21 (0x19B7170) kept the rest of the handler but not the call: once bAwardedFirstElimination (Core's name: unreflected,
+// the mutator's first elimination of the match, which only sets it) is set, a fight's first elimination just marks the
+// fight. No call to redirect is left, so its slot is swapped and the accolade given where the handler marks one.
+static ptrdiff_t bAwardedFirstElimination = -1;
+static void (*OnPostEarnedKillOG)(AFortAthenaMutator_Cobalt* This, AFortPlayerController* KillEarner) = nullptr;
+
+static int32_t CountFirstEliminations(const AFortAthenaMutator_Cobalt* This)
+{
+    int32_t Count = 0;
+    FCobaltCombatStormShieldArray& Shields = This->CombatStormShieldArray;
+    for (int32_t Index = 0; Index < Shields.Entries.Num(); ++Index)
+    {
+        Count += Shields.Entries[Index].bAwardedFirstEliminationOfRound ? 1 : 0;
+    }
+    return Count;
+}
+
+static void OnPostEarnedKillHK(AFortAthenaMutator_Cobalt* This, AFortPlayerController* KillEarner)
+{
+    const bool bAwardedBefore = *(reinterpret_cast<const uint8_t*>(This) + bAwardedFirstElimination) != 0;
+    const int32_t Before = CountFirstEliminations(This);
+    OnPostEarnedKillOG(This, KillEarner);
+    if (bAwardedBefore && CountFirstEliminations(This) > Before)
+    {
+        UFortAthenaMutatorUtilities::GrantAccoladeToPlayer(This, This->FirstEliminationAccoladeTag, KillEarner);
+    }
+}
+
+static bool RestoreRemovedFirstEliminationAccolade(void** VTable, int32_t Index)
+{
+    if (!VTable || Index < 0 || !AFortAthenaMutator_Cobalt::HasFirstEliminationAccolade())
+    {
+        return false;
+    }
+    const ptrdiff_t Offset = Finder::CobaltFirstEliminationOffset(reinterpret_cast<uintptr_t>(VTable[Index]), FCobaltCombatStormShieldDataEntry::GetAwardedFirstEliminationOffset());
+    if (Offset < 0)
+    {
+        return false;
+    }
+    bAwardedFirstElimination = Offset;
+    OnPostEarnedKillOG = reinterpret_cast<decltype(OnPostEarnedKillOG)>(VTable[Index]);
+    Hooks::SwapVTable(L"AFortAthenaMutator_Cobalt::FortGameStateAthena_OnPostEarnedKill", VTable, Index, reinterpret_cast<void*>(&OnPostEarnedKillHK));
+    UE_LOG(LogFortCobalt, Log, TEXT("Finder: AFortAthenaMutator_Cobalt's kill handler (slot 0x%X) lost its GrantAccoladeToPlayer call, restored (first elimination flag +0x%X)"), Index, static_cast<int32_t>(Offset));
+    return true;
+}
+
 static void RestoreFirstEliminationAccolade(void** VTable)
 {
 #if WITH_SERVER_CODE
     const int32_t Index = AFortAthenaMutator::HasOnPostEarnedKill() ? Natives::AFortAthenaMutator_OnPostEarnedKillIndex : -1;
     uint8_t* const Call = VTable && Index >= 0 ? Finder::StrippedCallIn(reinterpret_cast<uintptr_t>(VTable[Index]), &Finder::IsStubFunction) : nullptr;
+    if (!Call && RestoreRemovedFirstEliminationAccolade(VTable, Index))
+    {
+        return;
+    }
     if (!Call)
     {
         UE_LOG(LogFortCobalt, Warning, TEXT("Finder: AFortAthenaMutator_Cobalt's stripped GrantAccoladeToPlayer call not found (kill slot %d), a round's first elimination gives no accolade"), Index);

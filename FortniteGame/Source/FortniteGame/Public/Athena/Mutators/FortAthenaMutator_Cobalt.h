@@ -40,12 +40,17 @@ struct FCobaltCombatStormShieldDataEntry : public FFastArraySerializerItem
     DefineUProperty(FGameplayTag, POITag)
     DefineUProperty(int8_t, RoundIndex)
     DefineUProperty(TArray<int32_t>, TeamScores)
+    // 12.20+: the fight has had its first elimination.
+    DefineUProperty(bool, bAwardedFirstEliminationOfRound)
     DefineUProperty(uint8_t, LeadingTeam)
     DefineUProperty(uint8_t, TieBreakerTeam)
     DefineUProperty(TArray<float>, TotalDamageDealt)
     DefineUProperty(TArray<float>, TotalDamageTaken)
     DefineUProperty(FVector2D, Team0RespawnPoint)
     DefineUProperty(FVector2D, Team1RespawnPoint)
+
+public:
+    static ptrdiff_t GetAwardedFirstEliminationOffset() { return Member_bAwardedFirstEliminationOfRound.IsAvailable() ? Member_bAwardedFirstEliminationOfRound.GetOffsetChecked() : -1; }
 };
 
 struct FCobaltCombatStormShieldArray : public FFastArraySerializer
@@ -119,7 +124,9 @@ public:
     // The XP table's target tags for a round played to its end and a round won (Athena.LTM.CobaltRespawn.*).
     DefineUProperty(FGameplayTag, RoundCompleteAccoladeTag)
     DefineUProperty(FGameplayTag, RoundWinAccoladeTag)
+    DefineUProperty(FGameplayTag, FirstEliminationAccoladeTag)
     static bool HasRoundAccolades() { return Member_RoundCompleteAccoladeTag.IsAvailable() && Member_RoundWinAccoladeTag.IsAvailable(); }
+    static bool HasFirstEliminationAccolade() { return Member_FirstEliminationAccoladeTag.IsAvailable() && Member_CombatStormShieldArray.IsAvailable(); }
 
     static bool IsAvailable();
 

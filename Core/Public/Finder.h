@@ -1167,6 +1167,9 @@ namespace Finder
     bool ResolveGetRespawnTimeOverrideLive();
     // Natives::AFortAthenaMapInfo_InitializeFlightPathWithCenter, off the game mode's OnPlaylistDataLoaded (9.41+).
     bool ResolveFlightPathWithCenterLive(ptrdiff_t FlightPathInitializedOffset);
+    // The mutator's unreflected flag for the match's first elimination, off 12.21's AFortAthenaMutator_Cobalt kill handler, which
+    // lost its accolade call. AwardedOffset: the fight entry's bAwardedFirstEliminationOfRound. -1 where the handler differs.
+    ptrdiff_t CobaltFirstEliminationOffset(uintptr_t Handler, ptrdiff_t AwardedOffset);
     bool ResolvePickupGivenLive();
     // AFortGameModeZone::GetStartingItems' slot (Natives::AFortGameModeZone_GetStartingItemsIndex): Battle Royale's game mode's
     // override, the one virtual that copies StartingItems.

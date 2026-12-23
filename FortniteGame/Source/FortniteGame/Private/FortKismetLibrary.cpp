@@ -1378,6 +1378,30 @@ static bool IsEmptyArrayReturn(uintptr_t Function)
     static const uint8_t EmptyArrayReturn[] = { 0x33, 0xC0, 0x48, 0x89, 0x01, 0x48, 0x89, 0x41, 0x08, 0x48, 0x8B, 0xC1, 0xC3 };
     return Function && std::memcmp(reinterpret_cast<const void*>(Function), EmptyArrayReturn, sizeof(EmptyArrayReturn)) == 0;
 }
+
+// A stripped native that takes a struct by value still destroys it: FMemory::Free for each of its arrays that has data,
+// then "return nullptr". SpawnItemVariantPickupInWorld with FSpawnItemVariantParams' RequiredTags (13.20 CL-13777676
+// 0x23EB690, 13.30 CL-13884634 0x2457EC0, 0x34 bytes). The exec copies the struct before it calls this, so
+// Finder::ImplementationCall names the copy.
+static bool IsParameterFreeNullReturn(uintptr_t Function)
+{
+    static const uint8_t NullReturn[] = { 0x33, 0xC0, 0x48, 0x83, 0xC4, 0x20, 0x5B, 0xC3 };
+    const uintptr_t End = Function && Finder::FunctionStart(Function) == Function ? Finder::FunctionEnd(Function) : 0;
+    if (!End || End - Function <= sizeof(NullReturn) || End - Function > 0x40 || std::memcmp(reinterpret_cast<const void*>(End - sizeof(NullReturn)), NullReturn, sizeof(NullReturn)) != 0)
+    {
+        return false;
+    }
+    uintptr_t Free = 0;
+    for (const auto& [Call, Target] : Finder::DecodedDirectCalls(Function))
+    {
+        if (Free && Target != Free)
+        {
+            return false;
+        }
+        Free = Target;
+    }
+    return Free != 0;
+}
 #endif
 
 void UFortKismetLibrary::HookNatives()
@@ -1683,7 +1707,8 @@ void UFortKismetLibrary::HookSpawnPickupNatives()
         {
             UE_LOG(LogFort, Warning, TEXT("Finder: UFortKismetLibrary::SpawnItemVariantPickupInWorld has parameters Core doesn't step, left as the build has it"));
         }
-        else if (NativeCall && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
+        else if ((NativeCall && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
+            || (bParamsStruct && Finder::StrippedBodyCall(SpawnItemVariant, &IsParameterFreeNullReturn)))
         {
             SpawnItemVariant->SetNativeFunc(&execSpawnItemVariantPickupInWorld);
             UE_LOG(LogFort, Log, TEXT("Hook UFortKismetLibrary::SpawnItemVariantPickupInWorld: native"));

@@ -1631,18 +1631,7 @@ void AFortPlayerControllerAthena::HandleCreativeModeEnabledChanged(bool bIsEnabl
         // As 8.51's RevokeItem (K2_RemoveItemFromPlayer, all of them, forced).
         if (UFortWorldItemDefinition* Phone = GetCreativeMoveToolItemDefinition(PhoneReference))
         {
-            const auto HeldWeaponName = [this]()
-            {
-                AFortPawn* Pawn = Cast<AFortPawn>(GetPawn());
-                AFortWeapon* Held = Pawn && AFortPawn::HasCurrentWeapon() ? static_cast<AFortWeapon*>(Pawn->CurrentWeapon) : nullptr;
-                return GetNameSafe(Held);
-            };
-            const auto HeldBefore = HeldWeaponName();
             UFortKismetLibrary::K2_RemoveItemFromPlayer(this, Phone, -1, true);
-            AFortInventory* Inventory = WorldInventory;
-            UE_LOG(LogFortCreative, Log, TEXT("Creative: %s may no longer edit here: after revoking %s, phone in server inventory: %s; equipped weapon %s -> %s"),
-                *PlayerNameOf(this), *Phone->GetName(), Inventory ? (HasCreativePhone(Inventory, Phone) ? L"yes" : L"no") : L"no inventory",
-                *HeldBefore, *HeldWeaponName());
         }
         else
         {

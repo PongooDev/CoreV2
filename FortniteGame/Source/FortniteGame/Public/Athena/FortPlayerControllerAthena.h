@@ -304,8 +304,6 @@ public:
     UFortWorldItemDefinition* GetLoadoutPickaxe();
     // 1.8: puts the class's default loadout's glider and pickaxe where the loadout, and Pawn's copy of it, have none.
     void FillEmptyLoadout(AFortPlayerPawnAthena* Pawn);
-    // Core's: the emotes the controller's and the pawn's loadouts hold (#547).
-    void LogLoadoutEmotes(AFortPlayerPawnAthena* Pawn);
     const UFortHero* GetOrInitializeHero();
     const UFortHero* SetupHero();
     void SetupBackpackSize();

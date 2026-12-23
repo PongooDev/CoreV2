@@ -263,7 +263,7 @@ void UFortQueryGenerator_AssignmentGoal::GenerateItems(void* QueryInstance) cons
     const int32_t RawDataBefore = RawData.Num();
     GoalManager->AddValidGoalsForAIToEQI(Pawn, QueryInstance);
 
-    // Core's diagnostics: what a pawn class's assignment goal query got, once per pawn class and outcome.
+    // Core's diagnostics (#406): what a pawn class's assignment goal query got, once per pawn class and outcome.
     const uint16_t ValueSize = *reinterpret_cast<const uint16_t*>(static_cast<uint8_t*>(QueryInstance) + Natives::FEnvQueryInstance_ValueSize);
     const int32_t Added = ValueSize ? (RawData.Num() - RawDataBefore) / ValueSize : 0;
     static TSet<FString> Logged;

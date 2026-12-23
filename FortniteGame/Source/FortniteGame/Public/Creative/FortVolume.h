@@ -333,10 +333,6 @@ public:
     // build's queue is first come, first served, and a large island takes 9 s to spawn: at a match's start the hub's
     // featured rifts queue up to six, and the first player walked onto an island without its actors for a minute.
     void PrioritizeLevelRecord(const ULevelSaveRecord* Record);
-    // Core's check for the server log (#866, #857): the records in the manager's spawn queue, the one spawning now first
-    // (each record's outer is its volume). A record that stays first never finished spawning, and every island apply
-    // and prefab after it waits behind it.
-    FString DescribeLevelRecordQueue() const;
 };
 
 // A player start of Creative's (from 7.00): the hub's, by each rift (PortalIndex), and the islands' own, by their tags:

@@ -136,7 +136,6 @@ static void (*NotifyStatEventOG)(AFortMinigame* This, uint8_t Type, UObject* Tar
 // AddMinigamePlayer that come to Core's.
 static void (*AssignPlayersToBucketsOG)(AFortMinigame* This) = nullptr;
 static int32_t (*FindOrAddBucketOG)(AFortMinigame* This, AFortPlayerState* PlayerState) = nullptr;
-static int32_t UnmatchedKillsLogged = 0;
 // bPendingRestart, the unreflected flag after MinigameStarter (-1 without it). bAutoRestart and bIsRestarting follow
 // it (21.40's order; 8.20 +0x690..+0x692, 8.30 and 8.40 +0x730..+0x732).
 static ptrdiff_t PendingRestartOffset = -1;
@@ -150,7 +149,6 @@ static void AssignPlayersToBucketsCall(AFortMinigame* This);
 static int32_t FindOrAddBucketCall(AFortMinigame* This, AFortPlayerState* PlayerState);
 static void NotifyStatEventCall(AFortMinigame* This, uint8_t Type, UObject* TargetObject, AFortPlayerController* PlayerController, const FGameplayTagContainer& TargetTags,
     const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count);
-static void LogCountedStat(AFortMinigame* Minigame, AFortPlayerState* PlayerState, UClass* Filter, int32_t BucketIndex);
 static bool UsesClientAcknowledgedTeleport();
 static FMinigamePlayer* FindMinigamePlayer(AFortMinigame* Minigame, const AFortPlayerState* PlayerState);
 static bool StartTeleportForMinigameStart(AFortMinigame* Minigame, AController* Controller, APawn* Pawn, const FVector& Location, const FRotator& Rotation, bool bRespawningOnGround);
@@ -807,7 +805,6 @@ void AFortMinigame::NotifyStatEvent(uint8_t Type, UObject* TargetObject, AFortPl
         AController* const Controller = reinterpret_cast<AController*>(PlayerController);
         AFortPlayerState* const PlayerState = Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState)));
         const TArray<UClass*> Filters = TrackedStats;
-        int32_t Matched = 0;
         for (UClass* Filter : Filters)
         {
             const UFortMinigameStatFilter* const FilterDefault = Filter && Filter->IsChildOf(UFortMinigameStatFilter::StaticClass())
@@ -816,35 +813,21 @@ void AFortMinigame::NotifyStatEvent(uint8_t Type, UObject* TargetObject, AFortPl
             {
                 continue;
             }
-            ++Matched;
             AddStatToGroup(Filter, Count);
-            int32_t BucketIndex = -1;
             if (PlayerState)
             {
                 AddStatToPlayer(PlayerState, Filter, Count);
                 // The body logs a player without a bucket ("Failed to find player bucket for player %s").
-                BucketIndex = GetBucketForPlayerState(PlayerState);
+                const int32_t BucketIndex = GetBucketForPlayerState(PlayerState);
                 if (BucketIndex != -1)
                 {
                     AddStatToPlayerBucket(BucketIndex, Filter, Count);
                 }
             }
-            LogCountedStat(this, PlayerState, Filter, BucketIndex);
             if (bTimeAliveRestored && PlayerState && Filter == static_cast<UClass*>(PlayerDeathsStatFilter))
             {
                 RecordTimeAliveOnDeath(this, PlayerState);
             }
-        }
-        // #879: the first kills that no tracked stat takes, with what the game tracks.
-        if (!Matched && Type == EFortQuestObjectiveStatEvent::GetKill() && UnmatchedKillsLogged++ < 5)
-        {
-            FString Tracked;
-            for (UClass* Filter : Filters)
-            {
-                Tracked += Tracked.IsEmpty() ? (Filter ? Filter->GetName() : FString(L"none")) : L", " + (Filter ? Filter->GetName() : FString(L"none"));
-            }
-            UE_LOG(LogMinigame, Log, TEXT("Minigame: %s counts no stat for %s's kill of %s (tracked: %s)"), *GetName(), *(PlayerState ? PlayerState->GetPlayerName() : FString(L"nobody")),
-                *(TargetObject ? TargetObject->GetName() : FString(L"nothing")), Tracked.IsEmpty() ? L"nothing" : *Tracked);
         }
     }
 #endif
@@ -855,78 +838,6 @@ static void NotifyStatEventCall(AFortMinigame* This, uint8_t Type, UObject* Targ
     const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count)
 {
     This->NotifyStatEvent(Type, TargetObject, PlayerController, TargetTags, SourceTags, ContextTags, Count);
-}
-
-void AFortMinigame::LogHUDSettingsFor(AActor* SettingsMachine)
-{
-    AFortMinigameSettingsBuilding* const Machine = Cast<AFortMinigameSettingsBuilding>(reinterpret_cast<UObject*>(SettingsMachine));
-    if (!Machine || !AFortMinigameSettingsBuilding::HasSettingsVolume() || !Member_Volume.IsAvailable() || !Member_UIExtensionTags.IsAvailable() || !Member_ScoreboardStats.IsAvailable()
-        || !Member_MinigameMapWidget.IsAvailable())
-    {
-        return;
-    }
-    AFortVolume* const Volume = Machine->SettingsVolume;
-    for (TObjectIterator<AFortMinigame> It; Volume && It; ++It)
-    {
-        AFortMinigame* const Minigame = *It;
-        if (!Minigame || Minigame->HasAnyFlags(RF_ClassDefaultObject | RF_ArchetypeObject) || Minigame->Volume != Volume)
-        {
-            continue;
-        }
-        FString Tags;
-        for (const FGameplayTag& Tag : static_cast<FGameplayTagContainer&>(Minigame->UIExtensionTags).GameplayTags)
-        {
-            Tags += Tags.IsEmpty() ? Tag.TagName.ToString() : L", " + Tag.TagName.ToString();
-        }
-        FString Stats;
-        for (UClass* Stat : static_cast<TArray<UClass*>&>(Minigame->ScoreboardStats))
-        {
-            Stats += Stats.IsEmpty() ? (Stat ? Stat->GetName() : FString(L"none")) : L", " + (Stat ? Stat->GetName() : FString(L"none"));
-        }
-        UE_LOG(LogMinigame, Log, TEXT("Minigame: %s's HUD after %s's settings: UI extensions [%s], scoreboard stats [%s], map widget %d"), *Minigame->GetName(), *Machine->GetName(),
-            *Tags, *Stats, static_cast<int32_t>(static_cast<uint8_t>(Minigame->MinigameMapWidget)));
-    }
-}
-
-// #879: each counted stat with the counts and the end condition the end-condition check compares them with.
-static void LogCountedStat(AFortMinigame* Minigame, AFortPlayerState* PlayerState, UClass* Filter, int32_t BucketIndex)
-{
-    UFunction* const PlayerStat = AFortMinigame::FindStaticFunction_GetStatForPlayer();
-    UFunction* const BucketStat = AFortMinigame::FindStaticFunction_GetStatForPlayerBucket();
-    UFunction* const EndValue = AFortMinigame::FindStaticFunction_GetEndConditionValueForStatIfAny();
-    if (!PlayerStat || !BucketStat || !EndValue || !Filter)
-    {
-        return;
-    }
-    int32_t PlayerCount = -1;
-    if (PlayerState)
-    {
-        Reflection::FParams Params(PlayerStat, true);
-        if (Params.Set(L"InPlayer", reinterpret_cast<UObject*>(PlayerState)) && Params.Set(L"InFilter", Filter) && Params.Call(Minigame))
-        {
-            PlayerCount = Params.Take<int32_t>(L"ReturnValue");
-        }
-    }
-    int32_t BucketCount = -1;
-    if (BucketIndex != -1)
-    {
-        Reflection::FParams Params(BucketStat, true);
-        if (Params.Set(L"BucketIndex", BucketIndex) && Params.Set(L"InFilter", Filter) && Params.Call(Minigame))
-        {
-            BucketCount = Params.Take<int32_t>(L"ReturnValue");
-        }
-    }
-    AFortPlayerStateAthena* const AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
-    const uint8_t Team = AthenaState ? static_cast<uint8_t>(AthenaState->TeamIndex) : 0;
-    FString EndCondition = L"none";
-    Reflection::FParams Params(EndValue, true);
-    if (Params.Set(L"TeamNumber", Team) && Params.Set(L"InStat", Filter) && Params.Call(Minigame) && Params.Take<bool>(L"ReturnValue"))
-    {
-        EndCondition = FString::FromInt(Params.Take<int32_t>(L"OutValue"));
-    }
-    const int32_t NumBuckets = AFortMinigame::HasPlayerBuckets() ? static_cast<TStructArray<FMinigamePlayerBucket>&>(Minigame->PlayerBuckets).Num() : -1;
-    UE_LOG(LogMinigame, Log, TEXT("Minigame: %s counts %s for %s: %d for the player, %d for bucket %d of %d; end condition for team %u: %s"), *Minigame->GetName(), *Filter->GetName(),
-        *(PlayerState ? PlayerState->GetPlayerName() : FString(L"nobody")), PlayerCount, BucketCount, BucketIndex, NumBuckets, Team, *EndCondition);
 }
 
 bool AFortMinigame::OverridePlayerSpawnLocation(APawn* PlayerPawn, AFortPlayerStateAthena* PlayerState, FVector& OutLocation, FRotator* OutRotation, bool* bOutRespawningOnGround)

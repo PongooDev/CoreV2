@@ -119,32 +119,6 @@ int32_t FPropertyOverrideData::CountUnlistedSharedIds(const AFortPropertyOverrid
     return Unlisted;
 }
 
-FString FPropertyOverrideData::DescribeSharedValues() const
-{
-    FPropertyOverrideDataRepl* Repl = GetPropertyOverrideRepl();
-    if (!Repl || Natives::FFastArraySerializer_IDCounter < 0)
-    {
-        return TEXT("no list");
-    }
-    const AFortPropertyOverrideReplShared* Holder = nullptr;
-    CountUnlistedSharedIds(Holder);
-    const TArray<FPropertyOverrideRepl>& Entries = Repl->GetPropertyOverridesRepl();
-    FString Ids;
-    for (const FPropertyOverrideId& PropertyId : SharedPropertyIds)
-    {
-        const FPropertyOverrideRepl* Found = nullptr;
-        for (const FPropertyOverrideRepl& Entry : Entries)
-        {
-            Found = Entry.PropertyId == PropertyId ? &Entry : Found;
-        }
-        Ids += Found ? FString::Printf(TEXT(" [%d/%d]"), Found->ReplicationID, Found->ReplicationKey) : FString::Printf(TEXT(" 0x%llX"), PropertyId.PropertyHashes);
-    }
-    const AActor* Owner = Holder ? Holder->GetOwner() : nullptr;
-    return FString::Printf(TEXT("%s: %d entries, IDCounter %d, ArrayReplicationKey %d, dormancy %d, owner %s; ids%s"),
-        Holder ? *Holder->GetName() : TEXT("a pending list"), Entries.Num(), Repl->IDCounter, Repl->ArrayReplicationKey,
-        Holder && Natives::AActor_NetDormancy >= 0 ? static_cast<int32_t>(Holder->NetDormancy.GetValue()) : -1, Owner ? *Owner->GetName() : TEXT("none"), *Ids);
-}
-
 FPropertyOverrideMk2* FPropertyOverrideData::FindPropertyOverride(const FString& PropertyName, const FString& PropertyScope)
 {
     for (FPropertyOverrideMk2& PropertyOverride : PropertyOverrides)
@@ -499,15 +473,7 @@ bool FPropertyOverrideData::SetIslandPropertyOverridesFromMapCall(FPropertyOverr
     const int32_t ListOffset = UFortMutatorListComponent::PropertyOverrideArrayOffset();
     const UActorComponent* const List = This && ListOffset >= 0 ? reinterpret_cast<const UActorComponent*>(reinterpret_cast<const uint8_t*>(This) - ListOffset) : nullptr;
     const AActor* const Owner = List ? List->GetOwner() : nullptr;
-    FString TimeOfDay;
-    for (const TPair<FString, FString>& Option : NewOptions)
-    {
-        if (Option.Key.Contains(TEXT("TimeOfDay")))
-        {
-            TimeOfDay += FString::Printf(TEXT(" %s=%s"), *Option.Key, *Option.Value);
-        }
-    }
-    UE_LOG(LogFortCreative, Log, TEXT("PLAYER OPTIONS: %s's island settings take %d value(s)%s"), Owner ? *Owner->GetName() : TEXT("an island"), NewOptions.Num(), *TimeOfDay);
+    UE_LOG(LogFortCreative, Log, TEXT("PLAYER OPTIONS: %s's island settings take %d value(s)"), Owner ? *Owner->GetName() : TEXT("an island"), NewOptions.Num());
     return bResult;
 }
 

@@ -64,44 +64,6 @@ static FunctionType Virtual(UObject* Object, int32_t Index)
     return reinterpret_cast<FunctionType>((*reinterpret_cast<void***>(Object))[Index]);
 }
 
-// Core's check for 11.00 Creative's creatures, which only fight back when hit and never chase: the world's navigation
-// data and whether the rift's spot is on it. Fiends path on it (BT_AthenaHuskBase's FortBTTask_GameMoveTo to
-// GoalActor). 11.00's Apollo_Nav_Gameplay brings only AthenaNavMesh-Phoebe (its config: Phoebe alone, no
-// bAutoSpawnMissingNavData), 10.40's Athena_Nav_Mall an AthenaNavMesh-Deimos; and on 11.00 the hub volume's nav
-// generation observer (AFortMinigame::RegisterVolumeAsNavigationObserver) never fired, so UAthenaNavSystem's check
-// (0x7FF6F965C7F0 in the 13338 IDB: no MainNavData, or dirty tiles in the volume) never passed.
-static void LogRiftNavigation(AActor* Rift, const wchar_t* Moment)
-{
-    UWorld* const World = Rift ? Rift->GetWorld() : nullptr;
-    UNavigationSystem* const NavSys = World ? World->GetNavigationSystem() : nullptr;
-    if (!NavSys)
-    {
-        UE_LOG(LogFort, Log, TEXT("Creative creatures: %s %s: the world has no navigation system"), *(Rift ? Rift->GetName() : FString(L"no rift")), Moment);
-        return;
-    }
-    ANavigationData* const Main = NavSys->GetDefaultNavDataInstance();
-    FString DataText;
-    for (ANavigationData* NavData : NavSys->NavDataSet)
-    {
-        DataText += FString::Printf(L"%s%s%s", DataText.IsEmpty() ? L"" : L", ", *(NavData ? NavData->GetName() : FString(L"null")),
-            *(NavData && ANavigationData::HasRuntimeGeneration() ? FString::Printf(L" (runtime generation %d)", static_cast<int32_t>(NavData->RuntimeGeneration)) : FString()));
-    }
-    const FVector Location = Rift->GetTransform().Translation;
-    // The data's DefaultQueryExtent (ANavigationData::GetDefaultQueryExtent), what the fiends' moves project with;
-    // 300 x 300 x 500 where the build has none.
-    FVector Extent = Main ? Main->GetDefaultQueryExtent() : FVector(0.0f, 0.0f, 0.0f);
-    if (Extent.X <= 0.0f || Extent.Y <= 0.0f || Extent.Z <= 0.0f)
-    {
-        Extent = FVector(300.0f, 300.0f, 500.0f);
-    }
-    FVector Projected(0.0f, 0.0f, 0.0f);
-    const bool bOnNavigation = Main && UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(World), Location, Projected, Main, Extent);
-    UE_LOG(LogFort, Log, TEXT("Creative creatures: %s %s: %s has main navigation data %s, %d in all (%s); the rift at (%.0f, %.0f, %.0f) %s"),
-        *Rift->GetName(), Moment, *reinterpret_cast<UObject*>(NavSys)->GetName(), *(Main ? Main->GetName() : FString(L"none")),
-        NavSys->NavDataSet.Num(), *DataText, Location.X, Location.Y, Location.Z,
-        *(bOnNavigation ? FString::Printf(L"projects onto it at (%.0f, %.0f, %.0f)", Projected.X, Projected.Y, Projected.Z) : FString(L"doesn't project onto it")));
-}
-
 void ABuildingProp_AISpawner::SpawnRift()
 {
 #if WITH_SERVER_CODE
@@ -172,16 +134,6 @@ void ABuildingProp_AISpawner::OnOverrideAssetsLoaded()
     AAthenaCreativeRift* Rift = CreativeRift;
     UE_LOG(LogFortBuilding, Log, TEXT("ABuildingProp_AISpawner::OnOverrideAssetsLoaded: %s set %s up from %d assets"), *GetName(),
         Rift ? *Rift->GetName() : TEXT("no rift"), Handle.RequestedAssets.Num());
-    if (UWorld* World = Rift ? Rift->GetWorld() : nullptr)
-    {
-        LogRiftNavigation(Rift, L"as its encounter starts");
-        const FWeakObjectPtr WeakRift(reinterpret_cast<UObject*>(Rift));
-        FTimerHandle TimerHandle;
-        World->GetTimerManager().SetTimer(TimerHandle, FTimerDelegate::CreateLambda([WeakRift]()
-        {
-            LogRiftNavigation(static_cast<AActor*>(WeakRift.Get()), L"30 s later");
-        }), 30.0f, false);
-    }
 }
 
 FVector ABuildingProp_AISpawner::GetSpawnPosition()

@@ -81,40 +81,6 @@ static bool QueuePlayset(UFortLevelSaveComponent* Component, UAsyncTaskQueue* Qu
 static void ResetIslandSettings(UFortLevelSaveComponent* Component);
 static void SetLoadedLinkData(UFortLevelSaveComponent* Component, const FString& LinkJson);
 
-// Core's check for #866/#857 (11.00: a new island's settings machine and later prefabs' contents never spawned after a
-// default-record load): the island's record and the volume manager's spawn queue as the record is handed over, right
-// after, and on a 5 s FTimerManager timer. A record still first in the queue then never finished spawning.
-static void LogIslandApply(UFortLevelSaveComponent* Component, const wchar_t* Moment)
-{
-    AActor* const Owner = Component ? Component->GetOwner() : nullptr;
-    AFortVolume* const Volume = Cast<AFortVolume>(reinterpret_cast<UObject*>(Owner));
-    AFortVolumeManager* const Manager = Owner ? AFortVolumeManager::Get(Owner) : nullptr;
-    if (!Manager || Natives::AFortVolumeManager_LevelRecordQueueTail < 0)
-    {
-        return;
-    }
-    const UObject* Record = Component->LevelRecord;
-    UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %s's island %s %s: record %s, volume %s (VolumeState %d); the volume manager's record queue: %s"),
-        *Component->AccountIdOfOwner.ToString(), *DescribeLoadedIsland(Component), Moment,
-        Record ? *Record->GetName() : L"none", *Owner->GetName(), Volume ? static_cast<int32_t>(Volume->VolumeState) : -1,
-        *Manager->DescribeLevelRecordQueue());
-}
-
-static void LogIslandApplyLater(UFortLevelSaveComponent* Component)
-{
-    AActor* const Owner = Component ? Component->GetOwner() : nullptr;
-    UWorld* const World = Owner ? Owner->GetWorld() : nullptr;
-    if (!World || Natives::AFortVolumeManager_LevelRecordQueueTail < 0)
-    {
-        return;
-    }
-    const FWeakObjectPtr WeakComponent(Component);
-    FTimerHandle Handle;
-    World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakComponent]()
-    {
-        LogIslandApply(static_cast<UFortLevelSaveComponent*>(WeakComponent.Get()), L"5 s after its record was applied");
-    }), 5.0f, false);
-}
 namespace
 {
 
@@ -1749,16 +1715,11 @@ void UFortLevelSaveComponent::FinalizeDownload(const TArray<uint8_t>& Contents)
     Record->NotifyFinishedRead(true);
     if (AppliesSaveAsQueueStep())
     {
-        LogIslandApply(this, L"is read, its record goes to the world as the load's next step");
-        LogIslandApplyLater(this);
     }
     else if (!AppliesSaveAfterLoad())
     {
-        LogIslandApply(this, L"is read, its record goes to the world");
         ApplySaveToWorld();
         PrioritizePlayersRecord();
-        LogIslandApply(this, L"was handed to the volume manager");
-        LogIslandApplyLater(this);
     }
     FinishPlotLoad(this, true, L"");
 #endif
@@ -1783,8 +1744,6 @@ void UFortLevelSaveComponent::LoadFromDefault(uint32_t Status)
         {
             Record->NotifyFinishedRead(true);
         }
-        LogIslandApply(this, L"is new, its playset's record goes to the world as the load's next step");
-        LogIslandApplyLater(this);
         FinishPlotLoad(this, true, L"");
         return;
     }
@@ -1794,11 +1753,8 @@ void UFortLevelSaveComponent::LoadFromDefault(uint32_t Status)
     // the volume kept the last island's time of day override). Back to the defaults before the record is applied, by
     // the list's own writer.
     ResetIslandSettings(this);
-    LogIslandApply(this, L"is new, its playset's record goes to the world");
     ApplySaveToWorld();
     PrioritizePlayersRecord();
-    LogIslandApply(this, L"was handed to the volume manager");
-    LogIslandApplyLater(this);
     FinishPlotLoad(this, true, L"");
 #endif
 }
@@ -2251,9 +2207,6 @@ static void LoadRestrictedPlotFromDefault(UFortLevelSaveComponent* Component)
         return;
     }
     Record->NotifyFinishedRead(true);
-    LogIslandApply(Component, Component->bCuratedHub ? L"is the curated hub with no featured hub, its playset's record goes to the world"
-        : L"is a featured island space with no featured island, its playset's record goes to the world");
-    LogIslandApplyLater(Component);
     Queue->Add(Component, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(Component, &ULevelSaveBaseComponent::ApplySaveToWorldAsync, false));
     Queue->Start(UAsyncTaskQueue::FOnQueueComplete::CreateUObject(Component, &UFortLevelSaveComponent::OnPlotLoadComplete));
     UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %s has no title file for its plot, so it loads its playset's own record (%s)"), *VolumeName, *Record->GetName());

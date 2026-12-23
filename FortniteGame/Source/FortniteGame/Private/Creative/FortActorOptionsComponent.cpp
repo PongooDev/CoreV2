@@ -128,7 +128,6 @@ bool UFortActorOptionsComponent::SetPropertyOverrideValues(const TMap<FString, F
     Owner->ForceNetUpdate();
     OnAnyPropertyChanged.ProcessMulticastDelegate(nullptr);
     UE_LOG(LogFortCreative, Log, TEXT("SetPropertyOverrideValues: %s takes %d option value(s)"), *Owner->GetName(), NewOptions.Num());
-    AFortMinigame::LogHUDSettingsFor(Owner);
     if (FPropertyOverrideData::IsRestored())
     {
         // The device's values reach a client only if every shared id is in its island's list, and apply only through the
@@ -142,7 +141,6 @@ bool UFortActorOptionsComponent::SetPropertyOverrideValues(const TMap<FString, F
                 Unlisted, OptionData.SharedPropertyIds.Num(), Holder ? *Holder->GetName() : TEXT("no holder's"), OptionData.MutableObject ? *OptionData.MutableObject->GetName() : TEXT("none"),
                 static_cast<int32_t>(OptionData.OverrideMode));
         }
-        UE_LOG(LogFortCreative, Log, TEXT("PLAYER OPTIONS: %s shares through %s"), *Owner->GetName(), *OptionData.DescribeSharedValues());
     }
     return true;
 }

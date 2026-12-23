@@ -478,13 +478,6 @@ private:
     static void HookLapTimeNative();
     static void HookVoiceNatives();
 public:
-    // #879: the HUD options the settings machine's UpdateGameMode writes on its island's minigame (UIExtensionTags,
-    // whose OnRep DoRep_UIExtensionTags 0x1727EC0 rebuilds UIExtensions on a client; ScoreboardStats; MinigameMapWidget),
-    // logged after each settings apply.
-    DefineUProperty(FGameplayTagContainer, UIExtensionTags)
-    DefineUProperty(TArray<UClass*>, ScoreboardStats)
-    DefineUProperty(uint8_t, MinigameMapWidget)
-    static void LogHUDSettingsFor(AActor* SettingsMachine);
 
     uint8_t GetSpawnLocationSetting(const AFortPlayerState* PlayerState);
     bool SetTeamForPlayer(AFortPlayerState* PlayerState, uint8_t NewTeam);

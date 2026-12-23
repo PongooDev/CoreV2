@@ -124,54 +124,6 @@ static void MarkPlayerPlaced(ABuildingSMActor* Building)
     }
 }
 
-// Diagnostic for #300 (a player's piece starting at full health): what decides whether a newly placed piece builds up.
-// InitializeBuildingActor (4.1 0xAFE680) sends Gameplay.Effect.Building.Create to the placer's ability system, whose
-// GA_DefaultPlayer_BuildingCreated applies GE_DefaultPlayer_BuildTime to the piece (BuildTime divided by the placer's
-// UFortConstructionSet BuildSpeed). The piece builds up only when its BuildTime is then above 0: it starts at
-// MaxHealth * the initial health percent, with bIsInitiallyBuilding set, and Tick heals it to full.
-static void LogPlacedPieceBuildUp(ABuildingSMActor* Building, AFortPlayerState* Placer)
-{
-    float BaseBuildTime = -1.0f;
-    float BuildTime = -1.0f;
-    if (ABuildingActor::HasBuildingAttributeSet() && UFortBuildingActorSet::HasBuildTime())
-    {
-        if (UFortBuildingActorSet* Set = Building->BuildingAttributeSet)
-        {
-            const FFortGameplayAttributeData& Attribute = Set->BuildTime;
-            BaseBuildTime = Attribute.GetBaseValue();
-            BuildTime = Attribute.GetCurrentValue();
-        }
-    }
-
-    UAbilitySystemComponent* AbilitySystem = Placer ? static_cast<UAbilitySystemComponent*>(Placer->AbilitySystemComponent) : nullptr;
-    float BuildSpeed = -1.0f;
-    int32_t BuildingCreatedSpecs = 0;
-    if (AbilitySystem)
-    {
-        if (UFortConstructionSet::HasBuildSpeed())
-        {
-            if (const UFortConstructionSet* ConstructionSet = AbilitySystem->GetSet<UFortConstructionSet>())
-            {
-                BuildSpeed = static_cast<const FFortGameplayAttributeData&>(ConstructionSet->BuildSpeed).GetCurrentValue();
-            }
-        }
-        TStructArray<FGameplayAbilitySpec>& Specs = AbilitySystem->ActivatableAbilities.Items;
-        for (int32_t Index = 0; Index < Specs.Num(); ++Index)
-        {
-            UGameplayAbility* Ability = Specs[Index].Ability;
-            if (Ability && Ability->GetClass()->GetName().Equals(L"GA_DefaultPlayer_BuildingCreated_C"))
-            {
-                ++BuildingCreatedSpecs;
-            }
-        }
-    }
-
-    const wchar_t* InitiallyBuilding = ABuildingSMActor::HasIsInitiallyBuilding() ? (Building->bIsInitiallyBuilding ? L"yes" : L"no") : L"unknown";
-    UE_LOG(LogFortBuilding, Log, TEXT("%s placed %s: BuildTime %.2f (base %.2f), health %.0f/%.0f, bIsInitiallyBuilding %s; placer BuildSpeed %.3f, %d GA_DefaultPlayer_BuildingCreated"),
-        Placer ? *Placer->GetName() : TEXT("nobody"), *Building->GetName(), BuildTime, BaseBuildTime, Building->GetHealth(), Building->GetMaxHealth(), InitiallyBuilding,
-        BuildSpeed, BuildingCreatedSpecs);
-}
-
 void AFortPlayerController::HookBuildingVTables()
 {
     UObject* PlayerControllerDefault = StaticClass()->GetDefaultObject(false);
@@ -434,7 +386,6 @@ ABuildingSMActor* AFortPlayerController::CreateBuildingActor(const FBuildingClas
         MarkPlayerPlaced(Placed);
         CallVirtual<void>(Placed, Natives::ABuildingActor_InitializeBuildingActorIndex, EFortBuildingInitializationReason::Spawned, WorldPlayerId, static_cast<void*>(nullptr), static_cast<void*>(nullptr), false);
         CallVirtual<void>(Placed, Natives::ABuildingActor_PostInitializeSpawnedBuildingActorIndex, EFortBuildingInitializationReason::Spawned);
-        LogPlacedPieceBuildUp(Placed, FortPlayerState);
         UAthenaNavSystem::AddDirtyArea(Placed);
         // Epic's server building step (stripped with ServerCreateBuildingActor_Implementation) tells the builder's storm
         // shield component, which fires a storm safe zone's OnPlayerPlacedBuildingActorInRadius (best guess of the call site).

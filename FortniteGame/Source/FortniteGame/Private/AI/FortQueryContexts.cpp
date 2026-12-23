@@ -161,7 +161,7 @@ void UFortQueryContext_AllGoals::ProvideContext(void* QueryInstance, void* Conte
     }
     SetGoalContext(ContextData, Goals);
 
-    // Core's diagnostics: what a pawn class's all-goals context held, once per pawn class and outcome.
+    // Core's diagnostics (#406): what a pawn class's all-goals context held, once per pawn class and outcome.
     static TSet<FString> Logged;
     const FString PawnClass = Pawn ? reinterpret_cast<UObject*>(Pawn)->GetClass()->GetName() : FString(L"none");
     const FString LogKey = PawnClass + (Goals.Num() ? L"|some" : L"|none");

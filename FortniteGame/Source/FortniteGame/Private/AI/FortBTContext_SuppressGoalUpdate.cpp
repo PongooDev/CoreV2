@@ -14,7 +14,7 @@
 DEFINE_LOG_CATEGORY_STATIC(LogFortAI, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortAI)
 
-// Core's diagnostics: that a husk's tree ran the restored service, once per AI class and action.
+// Core's diagnostics (#406): that a husk's tree ran the restored service, once per AI class and action.
 static void LogGoalUpdateOverride(AFortAIController* AI, const wchar_t* Action)
 {
     static TSet<FString> Logged;

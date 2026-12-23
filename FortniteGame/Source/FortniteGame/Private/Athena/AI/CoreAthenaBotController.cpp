@@ -6854,8 +6854,10 @@ bool FCoreAthenaBotController::Loot(float Now, float MaxDistance)
     }
     // The nearest wanted pickup, looked for every second. The one the bot is going for (its goal) is kept unless another
     // is less than half as far; one it only noted (farther than this call looks) gives way to whatever is nearest.
+    // Healing it needs isn't left for something nearer: LootHealing sent it back the next second, and so on (a 3.7 log's
+    // bots turned round up to 24 times), and each time the 20 s to give up on it began again.
     const bool bCommitted = Goal == ECoreAthenaBotGoal::Loot;
-    if (Now >= NextLootSearch && (!Target || !bCommitted || Dist2D(LocationOf(Target), Location) > 1000.0f))
+    if (Now >= NextLootSearch && (!Target || Target != KeptLootTarget.Get()) && (!Target || !bCommitted || Dist2D(LocationOf(Target), Location) > 1000.0f))
     {
         NextLootSearch = Now + 1.0f;
         float Best = 7000.0f;
@@ -12925,6 +12927,8 @@ bool FCoreAthenaBotController::LootHealing(float Now)
     // Epic's Heal evaluator uses any listed item; Core's guess before: health and shield together under 50) with nothing
     // it carries that would restore it.
     AFortPlayerPawnAthena* Pawn = GetPawn();
+    AFortPickup* const HealingTarget = KeptLootTarget.Get();
+    KeptLootTarget = nullptr;
     if (!Pawn || IsInCombat(Now) || bHeadingForSafeZone)
     {
         return false;
@@ -12933,7 +12937,8 @@ bool FCoreAthenaBotController::LootHealing(float Now)
     const float Shield = Pawn->GetShield();
     const bool bNeedsHealth = Health < AIBotSkills.HealthItemsUseThresholds[0];
     const bool bNeedsShield = Shield < AIBotSkills.ShieldItemsUseThresholds[0];
-    if (!bNeedsHealth && !bNeedsShield)
+    // Everyone lands without a shield: a gun comes before one.
+    if (!bNeedsHealth && (!bNeedsShield || !HasUsableWeapon()))
     {
         return false;
     }
@@ -12953,7 +12958,7 @@ bool FCoreAthenaBotController::LootHealing(float Now)
     }
     AFortPickup* Current = LootTarget.Get();
     UFortItemDefinition* CurrentDefinition = Current ? Current->PrimaryPickupItemEntry.ItemDefinition : nullptr;
-    bool bGoingForHealing = Current && !Current->bPickedUp && Goal == ECoreAthenaBotGoal::Loot && CurrentDefinition && Helps(GetConsumableInfo(CurrentDefinition));
+    bool bGoingForHealing = Current && !Current->bPickedUp && !Current->IsPendingKill() && Current == HealingTarget && CurrentDefinition && Helps(GetConsumableInfo(CurrentDefinition));
     if (!bGoingForHealing && Now >= NextHealingLootSearch)
     {
         NextHealingLootSearch = Now + 1.0f;
@@ -12981,15 +12986,23 @@ bool FCoreAthenaBotController::LootHealing(float Now)
         {
             UFortItemDefinition* NearestDefinition = Nearest->PrimaryPickupItemEntry.ItemDefinition;
             UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is low (%.0f health, %.0f shield) and goes for %s %.0f m away"), *BotName, Health, Shield, *NameOf(NearestDefinition), Best / 100.0f);
-            LootTarget = Nearest;
-            LootTargetTime = Now;
-            LastLootPursuit = Now;
-            NextLootSearch = Now + 1.0f;
+            // The one it was already after (before a fight, say) keeps its time.
+            if (Nearest != Current)
+            {
+                LootTarget = Nearest;
+                LootTargetTime = Now;
+                LastLootPursuit = Now;
+            }
             SetGoal(ECoreAthenaBotGoal::Loot, Now);
             bGoingForHealing = true;
         }
     }
-    return bGoingForHealing && Loot(Now, 4000.0f);
+    if (!bGoingForHealing)
+    {
+        return false;
+    }
+    KeptLootTarget = LootTarget;
+    return Loot(Now, 4000.0f);
 #else
     return false;
 #endif

@@ -1345,6 +1345,8 @@ private:
     FVector MoveGoal;
     bool bHasMoveGoal = false;
     TWeakObjectPtr<AFortPickup> LootTarget;
+    // The pickup LootHealing sent it for: Loot keeps to it.
+    TWeakObjectPtr<AFortPickup> KeptLootTarget;
     // The pickup whose interaction the bot holds (Loot), when it is done, and the last frame it held it.
     TWeakObjectPtr<AFortPickup> LootInteractionTarget;
     float LootInteractionEndTime = 0.0f;

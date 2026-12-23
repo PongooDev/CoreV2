@@ -4266,26 +4266,41 @@ static void CheckMatchPlayers(AFortGameModeAthena* Athena)
     }
 }
 
+// How many storm circles the map info defines, -1 when it can't be read. From 7.40 it has one definition whose curve
+// levels are the circles (7.40 0xD5D940, 10.40 0x11E72C0: Count at level 0), before it an array with one for each.
+static int32_t NumSafeZoneDefinitions(AFortAthenaMapInfo* MapInfo)
+{
+    if (MapInfo && AFortAthenaMapInfo::HasSafeZoneDefinition())
+    {
+        // No playlist has near 100 circles: a value outside that isn't a count.
+        const float Count = static_cast<FFortSafeZoneDefinition&>(MapInfo->SafeZoneDefinition).Count.GetValueAtLevel(0.0f);
+        return Count >= 0.0f && Count <= 100.0f ? static_cast<int32_t>(Count) : -1;
+    }
+    return MapInfo && AFortAthenaMapInfo::HasSafeZoneDefinitions() ? MapInfo->SafeZoneDefinitions.Num() : -1;
+}
+
 // How long each of the match's storm circles holds and shrinks for, as the map info's definitions read now (the
 // match's playlist's game data): what StartNewSafeZonePhase sets the storm circle's times from.
 static void ReportSafeZoneDefinitions(AFortGameModeAthena* Athena)
 {
-    AFortGameStateAthena* GameState = AFortAthenaMapInfo::HasSafeZoneDefinitions() ? AthenaGameStateOf(Athena) : nullptr;
+    AFortGameStateAthena* GameState = AthenaGameStateOf(Athena);
     AFortAthenaMapInfo* MapInfo = GameState ? static_cast<AFortAthenaMapInfo*>(GameState->MapInfo) : nullptr;
-    if (!MapInfo)
+    const int32_t NumCircles = NumSafeZoneDefinitions(MapInfo);
+    if (NumCircles < 0)
     {
         return;
     }
-    const TStructArray<FFortSafeZoneDefinition>& Definitions = MapInfo->SafeZoneDefinitions;
+    const bool bOneDefinition = AFortAthenaMapInfo::HasSafeZoneDefinition();
     FString Circles;
-    for (int32_t Index = 0; Index < Definitions.Num(); ++Index)
+    for (int32_t Index = 0; Index < NumCircles; ++Index)
     {
-        const FFortSafeZoneDefinition& Definition = Definitions[Index];
-        Circles += FString::Printf(TEXT("%s%d: %.0f+%.0f (radius %.0f)"), Index ? TEXT(", ") : TEXT(""), Index, Definition.WaitTime.GetValueAtLevel(0.0f),
-            Definition.ShrinkTime.GetValueAtLevel(0.0f), Definition.Radius.GetValueAtLevel(0.0f));
+        const FFortSafeZoneDefinition& Definition = bOneDefinition ? static_cast<const FFortSafeZoneDefinition&>(MapInfo->SafeZoneDefinition) : MapInfo->SafeZoneDefinitions[Index];
+        const float Level = bOneDefinition ? static_cast<float>(Index) : 0.0f;
+        Circles += FString::Printf(TEXT("%s%d: %.0f+%.0f (radius %.0f)"), Index ? TEXT(", ") : TEXT(""), Index, Definition.WaitTime.GetValueAtLevel(Level),
+            Definition.ShrinkTime.GetValueAtLevel(Level), Definition.Radius.GetValueAtLevel(Level));
     }
-    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the storm's circles hold and shrink for, in seconds, %s; the first comes %.0f s after the safe zones start"), *Circles,
-        MapInfo->SafeZoneStartDelay.GetValueAtLevel(0.0f));
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the storm's circles hold and shrink for, in seconds, %s%s"), *Circles,
+        AFortAthenaMapInfo::HasSafeZoneStartDelay() ? *FString::Printf(TEXT("; the first comes %.0f s after the safe zones start"), MapInfo->SafeZoneStartDelay.GetValueAtLevel(0.0f)) : TEXT(""));
 }
 
 // The match abandon process (9.20 on) for a team Core's bots filled. StartAircraftPhase's StartMatchAbandonProcess
@@ -4721,8 +4736,8 @@ static void ReportGamePhaseStep(AFortGameModeAthena* GameMode, const wchar_t* Ev
     FString Circle = TEXT("no storm circle yet");
     if (Indicator)
     {
-        AFortAthenaMapInfo* MapInfo = AFortAthenaMapInfo::HasSafeZoneDefinitions() ? static_cast<AFortAthenaMapInfo*>(GameState->MapInfo) : nullptr;
-        Circle = FString::Printf(TEXT("storm circle %d%s"), static_cast<int32_t>(GameMode->SafeZonePhase), MapInfo ? *FString::Printf(TEXT(" of %d"), MapInfo->SafeZoneDefinitions.Num()) : TEXT(""));
+        const int32_t NumCircles = NumSafeZoneDefinitions(static_cast<AFortAthenaMapInfo*>(GameState->MapInfo));
+        Circle = FString::Printf(TEXT("storm circle %d%s"), static_cast<int32_t>(GameMode->SafeZonePhase), NumCircles >= 0 ? *FString::Printf(TEXT(" of %d"), NumCircles) : TEXT(""));
         if (AFortSafeZoneIndicator::HasShrinkTimes())
         {
             const float Start = Indicator->SafeZoneStartShrinkTime;

@@ -108,6 +108,7 @@ public:
     // Default.SafeZone.StartDelay).
     DefineUStructArrayProperty(FFortSafeZoneDefinition, SafeZoneDefinitions)
     DefineUStructProperty(FScalableFloat, SafeZoneStartDelay)
+    static bool HasSafeZoneStartDelay() { return Member_SafeZoneStartDelay.IsAvailable(); }
     static bool HasSafeZoneDefinitions() { return Member_SafeZoneDefinitions.IsAvailable() && FFortSafeZoneDefinition::IsAvailable(); }
     // 7.40+: the one definition whose curve levels are the circles (8.20 to 8.40 +0x538).
     DefineUStructProperty(FFortSafeZoneDefinition, SafeZoneDefinition)

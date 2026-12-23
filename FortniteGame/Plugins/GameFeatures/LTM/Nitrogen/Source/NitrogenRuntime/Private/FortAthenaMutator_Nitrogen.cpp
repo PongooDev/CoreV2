@@ -1,8 +1,11 @@
 #include "pch.h"
 #include "FortAthenaMutator_Nitrogen.h"
+#include "Algo/Sort.h"
+#include "Athena/FortAthenaVehicle.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
+#include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/FortSafeZoneIndicator.h"
@@ -16,9 +19,12 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Hooks.h"
+#include "Items/FortItemDefinition.h"
 #include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Logging/LogMacros.h"
 #include "Math/Rotator.h"
+#include "Math/Transform.h"
 #include "Math/UnrealMathUtility.h"
 #include "Natives.h"
 #include "NitrogenPlayerComponent.h"
@@ -35,14 +41,28 @@ static void (*NitrogenBeginPlay)(AFortAthenaMutator_Nitrogen* This) = nullptr;
 static void (*NitrogenOnGamePhaseChanged)(AFortAthenaMutator_Nitrogen* This, uint8_t NewPhase) = nullptr;
 static uint8_t (*NitrogenCalculateRespawnData)(AFortAthenaMutator_Nitrogen* This, FVector* OutLocation, FRotator* OutRotation, float* OutCameraDistance, AFortPlayerStateAthena* PlayerState, void* Param) = nullptr;
 static uint8_t (*NitrogenHandleRespawnPlayerAfterDeath)(AFortAthenaMutator_Nitrogen* This, void* GameMode, AFortPlayerControllerAthena* PlayerController) = nullptr;
+static uint8_t (*NitrogenOnClientPawnLoaded)(AFortAthenaMutator_Nitrogen* This, AController* Controller) = nullptr;
 static ptrdiff_t NitrogenRespawnInfoOffset = -1;
 
-// The locations the match plays in: the mutator reflects no member for its choice.
+// A squad is its team and squad id: SquadId alone is the id within the team where a build numbers them so.
+struct FNitrogenSquad
+{
+    uint8_t Team = 0;
+    uint8_t SquadId = 0;
+    int32_t NumPlayers = 0;
+    AFortSquadStart* Start = nullptr;
+    // The taxi its players begin the match in.
+    TWeakObjectPtr<AFortAthenaVehicle> Vehicle;
+};
+
+// What the mutator reflects no member for: the locations the match plays in, the squads' starts and who has had a taxi.
 struct FNitrogenMatchState
 {
     FWeakObjectPtr Mutator;
     int32_t POICombinationIndex = -1;
     FGameplayTagContainer Locations;
+    TArray<FNitrogenSquad> Squads;
+    TArray<FWeakObjectPtr> PlayersSetUp;
 };
 static FNitrogenMatchState NitrogenMatchState;
 
@@ -64,6 +84,42 @@ static AFortGameStateAthena* GameStateOf(const AFortAthenaMutator_Nitrogen* Muta
 static AController* ControllerOf(AFortPlayerStateAthena* PlayerState)
 {
     return PlayerState ? Cast<AController>(reinterpret_cast<UObject*>(reinterpret_cast<AActor*>(PlayerState)->GetOwner())) : nullptr;
+}
+
+// The player's squad in the match, made with the next squad start when it is new (null without starts).
+static FNitrogenSquad* SquadOf(AFortAthenaMutator_Nitrogen* Mutator, AFortPlayerStateAthena* PlayerState, bool* bOutNew = nullptr)
+{
+    const TArray<AFortSquadStart*>& Starts = Mutator->NitrogenSquadStarts;
+    if (!PlayerState || Starts.Num() == 0)
+    {
+        return nullptr;
+    }
+    const uint8_t Team = static_cast<uint8_t>(PlayerState->TeamIndex);
+    const uint8_t SquadId = AFortPlayerStateAthena::HasSquadId() ? static_cast<uint8_t>(PlayerState->SquadId) : 0;
+    TArray<FNitrogenSquad>& Squads = MatchStateOf(Mutator).Squads;
+    int32_t Index = Squads.IndexOfByPredicate([Team, SquadId](const FNitrogenSquad& Squad) { return Squad.Team == Team && Squad.SquadId == SquadId; });
+    if (bOutNew)
+    {
+        *bOutNew = Index < 0;
+    }
+    if (Index < 0)
+    {
+        Index = Squads.Num();
+        FNitrogenSquad Squad;
+        Squad.Team = Team;
+        Squad.SquadId = SquadId;
+        Squad.Start = Starts[Index % Starts.Num()];
+        // More squads than starts: the later ones take the places the first squads' members leave free.
+        Squad.NumPlayers = Index / Starts.Num();
+        Squads.Add(Squad);
+    }
+    return &Squads[Index];
+}
+
+static AFortPlayerPawnAthena* LivingPawnOf(AController* Controller)
+{
+    AFortPlayerPawnAthena* const Pawn = Controller ? Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(static_cast<APawn*>(Controller->Pawn))) : nullptr;
+    return Pawn && !Pawn->IsDead() ? Pawn : nullptr;
 }
 
 static UNitrogenPlayerComponent* PlayerComponentOf(AController* Controller)
@@ -95,6 +151,15 @@ bool AFortAthenaMutator_Nitrogen::IsAvailable()
     return bAvailable;
 }
 
+bool AFortAthenaMutator_Nitrogen::HasVehicles()
+{
+    static const bool bAvailable = IsAvailable() && FNitrogenVehicle::IsAvailable() && FindStaticFunction_OnNitrogenVehicleDestroyed() && FindStaticFunction_OnNitrogenVehicleDriverChanged()
+        && FindStaticFunction_OnNitrogenVehiclePlayerExit() && Member_NitrogenVehicleAssetId.IsAvailable() && Member_NitrogenVehicleClass.IsAvailable()
+        && Member_NitrogenVehiclesList.IsAvailable() && Member_VehicleSpawnZOffset.IsAvailable() && Member_NumOfExtraVehiclesToMaintain.IsAvailable()
+        && Member_VehicleOverlapCheckBoxExtent.IsAvailable() && Member_MatchStartVehicleCleanupTags.IsAvailable() && AFortAthenaVehicle::HasSeatDelegates();
+    return bAvailable && AFortAthenaVehicle::HasForceSeatSinglePawn();
+}
+
 TArray<FNitrogenRespawnData>* AFortAthenaMutator_Nitrogen::GetNitrogenRespawnInfo() const
 {
     return NitrogenRespawnInfoOffset > 0 ? reinterpret_cast<TArray<FNitrogenRespawnData>*>(reinterpret_cast<uintptr_t>(this) + NitrogenRespawnInfoOffset) : nullptr;
@@ -106,6 +171,7 @@ void AFortAthenaMutator_Nitrogen::OnAllAdditionalPlaylistLevelsVisible()
     if (NitrogenGamePhase == ENitrogenGamePhase::None && static_cast<TArray<AFortSquadStart*>&>(NitrogenSquadStarts).Num() == 0)
     {
         SelectPOICombination();
+        LoadNitrogenVehicleClass();
     }
 #endif
 }
@@ -270,14 +336,8 @@ void AFortAthenaMutator_Nitrogen::BeginTeleportingPlayers()
     {
         return;
     }
-    // A squad is its team and squad id: SquadId alone is the id within the team where a build numbers them so.
-    struct FSquad
-    {
-        uint8_t Team = 0;
-        uint8_t SquadId = 0;
-        int32_t NumPlayers = 0;
-    };
-    TArray<FSquad> Squads;
+    TArray<FNitrogenSquad>& Squads = MatchStateOf(this).Squads;
+    Squads.Empty();
     TArray<FSynchronizedTeleportPlayer> Players;
     TStructArray<FNitrogenSpawnData>& SpawnInfo = NitrogenSpawnInfo;
     SpawnInfo.Empty();
@@ -291,27 +351,18 @@ void AFortAthenaMutator_Nitrogen::BeginTeleportingPlayers()
             continue;
         }
         HandleInitNewPlayer(Cast<APlayerController>(reinterpret_cast<UObject*>(Controller)));
-        const uint8_t Team = static_cast<uint8_t>(PlayerState->TeamIndex);
-        const uint8_t SquadId = AFortPlayerStateAthena::HasSquadId() ? static_cast<uint8_t>(PlayerState->SquadId) : 0;
-        int32_t SquadIndex = Squads.IndexOfByPredicate([Team, SquadId](const FSquad& Squad) { return Squad.Team == Team && Squad.SquadId == SquadId; });
-        const bool bNewSquad = SquadIndex < 0;
-        if (bNewSquad)
-        {
-            SquadIndex = Squads.Num();
-            Squads.Add(FSquad{ Team, SquadId, 0 });
-        }
-        AFortSquadStart* const Start = Starts[SquadIndex % Starts.Num()];
+        bool bNewSquad = false;
+        FNitrogenSquad* const Squad = SquadOf(this, PlayerState, &bNewSquad);
         FVector Location;
         FRotator Rotation;
-        // More squads than starts: the later ones take the places the first squads' members leave free.
-        Start->GetPlayerStart(Squads[SquadIndex].NumPlayers++ + SquadIndex / Starts.Num(), Location, Rotation);
+        Squad->Start->GetPlayerStart(Squad->NumPlayers++, Location, Rotation);
         Location.Z += Height;
         if (bNewSquad)
         {
             FNitrogenSpawnData& SpawnData = SpawnInfo.AddDefaulted();
-            SpawnData.SquadId = SquadId;
+            SpawnData.SquadId = Squad->SquadId;
             SpawnData.AdditionalViewpointLocation = Location;
-            SpawnData.SpawnSquadStart = Start;
+            SpawnData.SpawnSquadStart = Squad->Start;
         }
         FSynchronizedTeleportPlayer Player;
         Player.FortPlayerState = PlayerState;
@@ -386,6 +437,230 @@ void AFortAthenaMutator_Nitrogen::HandleGameStartCountdownEnd()
     AFortAthenaMutator_SynchronizedTeleport* const Teleport = TeleportMutator;
     const int32_t Released = Teleport ? Teleport->ReleasePlayersInStasis(false) : 0;
     UE_LOG(LogNitrogen, Log, TEXT("Joy Ride: the match is on, %d players let go"), Released);
+    // Best guess at the moment: each squad's taxi comes with the match, since nobody can drive before it.
+    AFortGameStateAthena* const GameState = HasVehicles() ? GameStateOf(this) : nullptr;
+    if (!GameState)
+    {
+        return;
+    }
+    CleanUpVehiclesAtMatchStart();
+    for (APlayerState* const State : static_cast<TArray<APlayerState*>&>(GameState->PlayerArray))
+    {
+        SetUpPlayerInVehicle(ControllerOf(Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(State))));
+    }
+#endif
+}
+
+void AFortAthenaMutator_Nitrogen::LoadNitrogenVehicleClass()
+{
+#if WITH_SERVER_CODE
+    if (!HasVehicles() || NitrogenVehicleClass)
+    {
+        return;
+    }
+    const FString AssetPath = UKismetSystemLibrary::GetSoftObjectReferenceFromPrimaryAssetId(NitrogenVehicleAssetId);
+    UFortVehicleItemDefinition* const Definition = AssetPath.Len() > 0 ? LoadObject<UFortVehicleItemDefinition>(nullptr, *AssetPath) : nullptr;
+    UClass* VehicleClass = nullptr;
+    if (Definition)
+    {
+        TAssetSubclassOf<UClass>& ActorClass = Definition->VehicleActorClass;
+        VehicleClass = ActorClass.LoadSynchronous();
+    }
+    if (!VehicleClass || !VehicleClass->IsChildOf(AFortAthenaVehicle::StaticClass()))
+    {
+        UE_LOG(LogNitrogen, Error, TEXT("Joy Ride: no taxi class from NitrogenVehicleAssetId (\"%s\"), nobody gets one"), *AssetPath);
+        return;
+    }
+    NitrogenVehicleClass = VehicleClass;
+    UE_LOG(LogNitrogen, Log, TEXT("Joy Ride: the taxis are %s, %d without a rider stay"), *VehicleClass->GetName(), static_cast<int32_t>(NumOfExtraVehiclesToMaintain.GetValueAtLevel(0.0f)));
+#endif
+}
+
+void AFortAthenaMutator_Nitrogen::CleanUpVehiclesAtMatchStart()
+{
+#if WITH_SERVER_CODE
+    // The map's own taxis (MatchStartVehicleCleanupTags: Athena.Vehicle.Valet.Taxi), which take no fares. None of the mode's
+    // is there yet.
+    const FGameplayTagContainer& Tags = MatchStartVehicleCleanupTags;
+    int32_t Removed = 0;
+    for (AActor* const Actor : Tags.GameplayTags.Num() > 0 ? UGameplayStatics::GetAllActorsOfClass(this, AFortAthenaVehicle::StaticClass()) : TArray<AActor*>())
+    {
+        AFortAthenaVehicle* const Vehicle = static_cast<AFortAthenaVehicle*>(reinterpret_cast<UObject*>(Actor));
+        if (Vehicle->HasAnyVehicleTag(Tags) && Actor->Destroy())
+        {
+            ++Removed;
+        }
+    }
+    UE_LOG(LogNitrogen, Log, TEXT("Joy Ride: %d of the map's own taxis removed"), Removed);
+#endif
+}
+
+// Their fuel never runs out: Nitrogen_TaxiCab_VehicleConfigs sets bInfiniteFuel, which the build's fuel code reads (0x1249530).
+AFortAthenaVehicle* AFortAthenaMutator_Nitrogen::SpawnNitrogenVehicle(const FVector& Location, float Yaw)
+{
+#if WITH_SERVER_CODE
+    UClass* const VehicleClass = NitrogenVehicleClass;
+    UWorld* const World = GetWorld();
+    if (!VehicleClass || !World)
+    {
+        return nullptr;
+    }
+    FTransform SpawnTransform;
+    SpawnTransform.Rotation = FRotator(0.0f, Yaw, 0.0f).Quaternion();
+    SpawnTransform.SetLocation(FVector(Location.X, Location.Y, Location.Z + VehicleSpawnZOffset.GetValueAtLevel(0.0f)));
+    FActorSpawnParameters SpawnInfo;
+    SpawnInfo.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+    AFortAthenaVehicle* const Vehicle = Cast<AFortAthenaVehicle>(World->SpawnActor(VehicleClass, &SpawnTransform, SpawnInfo));
+    if (!Vehicle)
+    {
+        UE_LOG(LogNitrogen, Error, TEXT("Joy Ride: couldn't spawn a %s"), *VehicleClass->GetName());
+        return nullptr;
+    }
+    // OnNitrogenVehicleDriverChanged and OnNitrogenVehiclePlayerExit take a controller and the vehicle, from delegates 13.40
+    // doesn't reflect: here they are the vehicle's seat events' handlers and read no parameter.
+    FMulticastScriptDelegate& OnEntered = Vehicle->OnPawnEnteredVehicleAtSeat;
+    OnEntered.AddUniqueDynamic(this, FindStaticFunction_OnNitrogenVehicleDriverChanged()->GetFName());
+    FMulticastScriptDelegate& OnExited = Vehicle->OnPawnExitedVehicleFromSeat;
+    OnExited.AddUniqueDynamic(this, FindStaticFunction_OnNitrogenVehiclePlayerExit()->GetFName());
+    reinterpret_cast<AActor*>(Vehicle)->OnDestroyed.AddUniqueDynamic(this, FindStaticFunction_OnNitrogenVehicleDestroyed()->GetFName());
+    FNitrogenVehicle& Entry = static_cast<TStructArray<FNitrogenVehicle>&>(NitrogenVehiclesList).AddDefaulted();
+    Entry.Vehicle = reinterpret_cast<AActor*>(Vehicle);
+    Entry.PlayerlessStartServerTime = 0.0f;
+    ForceNetUpdate();
+    return Vehicle;
+#else
+    return nullptr;
+#endif
+}
+
+AFortAthenaVehicle* AFortAthenaMutator_Nitrogen::FindPlayerlessVehicleAt(const FVector& Location) const
+{
+    const FVector Extent = VehicleOverlapCheckBoxExtent;
+    TStructArray<FNitrogenVehicle>& Vehicles = NitrogenVehiclesList;
+    for (int32_t Index = 0; Index < Vehicles.Num(); ++Index)
+    {
+        AActor* const Actor = Vehicles[Index].Vehicle;
+        if (!Actor || Actor->IsPendingKill())
+        {
+            continue;
+        }
+        const FVector Offset = Actor->GetTransform().GetLocation() - Location;
+        AFortAthenaVehicle* const Vehicle = static_cast<AFortAthenaVehicle*>(reinterpret_cast<UObject*>(Actor));
+        if (FMath::Abs(Offset.X) <= Extent.X && FMath::Abs(Offset.Y) <= Extent.Y && FMath::Abs(Offset.Z) <= Extent.Z && Vehicle->GetAllPassengers().Num() == 0)
+        {
+            return Vehicle;
+        }
+    }
+    return nullptr;
+}
+
+void AFortAthenaMutator_Nitrogen::SetUpPlayerInVehicle(AController* Controller)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerPawnAthena* const Pawn = LivingPawnOf(Controller);
+    AFortPlayerStateAthena* const PlayerState = Pawn ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
+    if (!PlayerState || NitrogenGamePhase != ENitrogenGamePhase::Active || !HasVehicles() || !NitrogenVehicleClass || Pawn->GetVehicleActor())
+    {
+        return;
+    }
+    TArray<FWeakObjectPtr>& PlayersSetUp = MatchStateOf(this).PlayersSetUp;
+    const bool bFirst = !PlayersSetUp.ContainsByPredicate([PlayerState](const FWeakObjectPtr& Player) { return Player.Get() == reinterpret_cast<const UObject*>(PlayerState); });
+    FNitrogenSquad* const Squad = bFirst ? SquadOf(this, PlayerState) : nullptr;
+    FVector Location = Pawn->GetTransform().GetLocation();
+    float Yaw = Pawn->GetActorRotation().Yaw;
+    AFortAthenaVehicle* Vehicle = nullptr;
+    if (Squad)
+    {
+        // The match's start: the squad's taxi, at its start wherever the pawn is, so a player whose client was still loading
+        // during the teleport comes there from the warmup island too.
+        Vehicle = Squad->Vehicle.Get();
+        FRotator Rotation;
+        Squad->Start->GetPlayerStart(0, Location, Rotation);
+        Yaw = Rotation.Yaw;
+    }
+    bool bSeated = Vehicle && Vehicle->ForceSeatSinglePawn(reinterpret_cast<AFortPlayerPawn*>(Pawn), -1);
+    if (!bSeated)
+    {
+        // A respawn, a squad's first player, or no seat left. Best guess at VehicleOverlapCheckBoxExtent: a taxi that
+        // stands on the place is taken instead of a second one put into it.
+        Vehicle = FindPlayerlessVehicleAt(Location);
+        Vehicle = Vehicle ? Vehicle : SpawnNitrogenVehicle(Location, Yaw);
+        bSeated = Vehicle && Vehicle->ForceSeatSinglePawn(reinterpret_cast<AFortPlayerPawn*>(Pawn), -1);
+        if (Squad && bSeated)
+        {
+            Squad->Vehicle = TWeakObjectPtr<AFortAthenaVehicle>(Vehicle);
+        }
+    }
+    if (bFirst && bSeated)
+    {
+        PlayersSetUp.Add(FWeakObjectPtr(reinterpret_cast<const UObject*>(PlayerState)));
+    }
+    UE_LOG(LogNitrogen, Log, TEXT("Joy Ride: %s %s %s"), *PlayerState->GetName(), bSeated ? TEXT("sits in") : TEXT("couldn't be seated in"), Vehicle ? *Vehicle->GetName() : TEXT("a taxi"));
+#endif
+}
+
+void AFortAthenaMutator_Nitrogen::UpdatePlayerlessVehicles()
+{
+#if WITH_SERVER_CODE
+    // Best guess at NumOfExtraVehiclesToMaintain and PlayerlessStartServerTime: that many taxis without a rider stay on the
+    // map (13.40: 4), and past them the one left longest goes. The one somebody has just got out of goes last, so a seat change
+    // never costs a taxi. Without a count all stay.
+    AFortGameStateAthena* const GameState = GameStateOf(this);
+    if (!GameState)
+    {
+        return;
+    }
+    const float Now = FMath::Max(GameState->GetServerWorldTimeSeconds(), 0.01f);
+    TStructArray<FNitrogenVehicle>& Vehicles = NitrogenVehiclesList;
+    TArray<TPair<float, AActor*>> Playerless;
+    for (int32_t Index = Vehicles.Num() - 1; Index >= 0; --Index)
+    {
+        FNitrogenVehicle& Entry = Vehicles[Index];
+        AActor* const Actor = Entry.Vehicle;
+        if (!Actor || Actor->IsPendingKill())
+        {
+            Vehicles.RemoveAt(Index);
+            continue;
+        }
+        if (static_cast<AFortAthenaVehicle*>(reinterpret_cast<UObject*>(Actor))->GetAllPassengers().Num() > 0)
+        {
+            Entry.PlayerlessStartServerTime = 0.0f;
+            continue;
+        }
+        if (Entry.PlayerlessStartServerTime <= 0.0f)
+        {
+            Entry.PlayerlessStartServerTime = Now;
+        }
+        Playerless.Add(TPair<float, AActor*>{ Entry.PlayerlessStartServerTime, Actor });
+    }
+    const int32_t NumToKeep = static_cast<int32_t>(NumOfExtraVehiclesToMaintain.GetValueAtLevel(0.0f));
+    if (NumToKeep <= 0)
+    {
+        ForceNetUpdate();
+        return;
+    }
+    Algo::Sort(Playerless, [](const TPair<float, AActor*>& A, const TPair<float, AActor*>& B) { return A.Key < B.Key; });
+    for (int32_t Index = 0; Index < Playerless.Num() - NumToKeep; ++Index)
+    {
+        // OnNitrogenVehicleDestroyed takes it off the list.
+        Playerless[Index].Value->Destroy();
+    }
+    ForceNetUpdate();
+#endif
+}
+
+void AFortAthenaMutator_Nitrogen::OnNitrogenVehicleDestroyed(AActor* VehicleDestroyed)
+{
+#if WITH_SERVER_CODE
+    TStructArray<FNitrogenVehicle>& Vehicles = NitrogenVehiclesList;
+    for (int32_t Index = Vehicles.Num() - 1; Index >= 0; --Index)
+    {
+        if (static_cast<AActor*>(Vehicles[Index].Vehicle) == VehicleDestroyed)
+        {
+            Vehicles.RemoveAt(Index);
+        }
+    }
+    ForceNetUpdate();
 #endif
 }
 
@@ -470,6 +745,32 @@ DEFINE_FUNCTION(AFortAthenaMutator_Nitrogen::execHandlePlayerTeleportComplete)
     P_NATIVE_END;
 }
 
+DEFINE_FUNCTION(AFortAthenaMutator_Nitrogen::execOnNitrogenVehicleDestroyed)
+{
+    P_GET_OBJECT(AActor, Z_Param_VehicleDestroyed);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortAthenaMutator_Nitrogen*>(Context)->OnNitrogenVehicleDestroyed(Z_Param_VehicleDestroyed);
+    P_NATIVE_END;
+}
+
+// OnNitrogenVehicleDriverChanged's and OnNitrogenVehiclePlayerExit's: two object parameters each, stepped but not read (see
+// SpawnNitrogenVehicle).
+DEFINE_FUNCTION(AFortAthenaMutator_Nitrogen::execOnNitrogenVehicleRidersChanged)
+{
+    P_GET_OBJECT(UObject, Z_Param_Controller);
+    P_GET_OBJECT(UObject, Z_Param_Vehicle);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    // On the next tick: the event comes from inside the seat change.
+    AFortAthenaMutator_Nitrogen* const Mutator = static_cast<AFortAthenaMutator_Nitrogen*>(Context);
+    if (UWorld* const World = Mutator->GetWorld())
+    {
+        World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateUObject(Mutator, &AFortAthenaMutator_Nitrogen::UpdatePlayerlessVehicles));
+    }
+    P_NATIVE_END;
+}
+
 void AFortAthenaMutator_Nitrogen::BeginPlayHK(AFortAthenaMutator_Nitrogen* This)
 {
     NitrogenBeginPlay(This);
@@ -497,6 +798,16 @@ void AFortAthenaMutator_Nitrogen::OnGamePhaseChangedHK(AFortAthenaMutator_Nitrog
 {
     NitrogenOnGamePhaseChanged(This, NewPhase);
     This->OnGamePhaseChanged(NewPhase);
+}
+
+uint8_t AFortAthenaMutator_Nitrogen::OnClientPawnLoadedHK(AFortAthenaMutator_Nitrogen* This, AController* Controller)
+{
+    const uint8_t Result = NitrogenOnClientPawnLoaded(This, Controller);
+    if (Result)
+    {
+        This->SetUpPlayerInVehicle(Controller);
+    }
+    return Result;
 }
 
 uint8_t AFortAthenaMutator_Nitrogen::CalculateRespawnDataHK(AFortAthenaMutator_Nitrogen* This, FVector* OutLocation, FRotator* OutRotation, float* OutCameraDistance, AFortPlayerStateAthena* PlayerState, void* Param)
@@ -647,6 +958,8 @@ void AFortAthenaMutator_Nitrogen::HookVTables()
     {
         NitrogenRespawnInfoOffset = FindNitrogenRespawnInfo(Finder::Unthunk(reinterpret_cast<uintptr_t>(VTable[RespawnDataIndex])), Member_NitrogenSpawnInfo.GetOffsetChecked(), Member_TeleportMutator.GetOffsetChecked());
     }
+    const int32_t PawnLoadedIndex = HasVehicles()
+        ? FindSlotByString(VTable, L"AFortAthenaMutator_Nitrogen::FortGameStateAthena_OnClientPawnLoaded: Player [%s] has successfully respawned, setting them up in a vehicle.", PhaseIndex) : -1;
     NitrogenBeginPlay = reinterpret_cast<decltype(NitrogenBeginPlay)>(VTable[BeginPlayIndex]);
     NitrogenOnGamePhaseChanged = reinterpret_cast<decltype(NitrogenOnGamePhaseChanged)>(VTable[PhaseIndex]);
     if (NitrogenRespawnInfoOffset > 0)
@@ -661,12 +974,20 @@ void AFortAthenaMutator_Nitrogen::HookVTables()
     // The playlists' mutators are Blueprint children, which share the native class's vtable.
     Hooks::SwapVTable(L"AFortAthenaMutator_Nitrogen::BeginPlay", VTable, BeginPlayIndex, reinterpret_cast<void*>(&BeginPlayHK));
     Hooks::SwapVTable(L"AFortAthenaMutator_Nitrogen::OnGamePhaseChanged", VTable, PhaseIndex, reinterpret_cast<void*>(&OnGamePhaseChangedHK));
+    if (PawnLoadedIndex >= 0)
+    {
+        NitrogenOnClientPawnLoaded = reinterpret_cast<decltype(NitrogenOnClientPawnLoaded)>(VTable[PawnLoadedIndex]);
+        FindStaticFunction_OnNitrogenVehicleDestroyed()->SetNativeFunc(&execOnNitrogenVehicleDestroyed);
+        FindStaticFunction_OnNitrogenVehicleDriverChanged()->SetNativeFunc(&execOnNitrogenVehicleRidersChanged);
+        FindStaticFunction_OnNitrogenVehiclePlayerExit()->SetNativeFunc(&execOnNitrogenVehicleRidersChanged);
+        Hooks::SwapVTable(L"AFortAthenaMutator_Nitrogen::FortGameStateAthena_OnClientPawnLoaded", VTable, PawnLoadedIndex, reinterpret_cast<void*>(&OnClientPawnLoadedHK));
+    }
     if (NitrogenRespawnInfoOffset > 0)
     {
         Hooks::SwapVTable(L"AFortAthenaMutator_Nitrogen::FortGameModeAthena_CalculateRespawnData", VTable, RespawnDataIndex, reinterpret_cast<void*>(&CalculateRespawnDataHK));
         Hooks::SwapVTable(L"AFortAthenaMutator_Nitrogen::FortGameModeAthena_HandleRespawnPlayerAfterDeath", VTable, RespawnIndex, reinterpret_cast<void*>(&HandleRespawnPlayerAfterDeathHK));
     }
-    UE_LOG(LogNitrogen, Log, TEXT("Finder: AFortAthenaMutator_Nitrogen's match flow is stripped, restored (BeginPlay slot 0x%X, OnGamePhaseChanged slot 0x%X); respawn slots 0x%X and 0x%X, respawn places +0x%X"),
-        BeginPlayIndex, PhaseIndex, RespawnDataIndex, RespawnIndex, static_cast<int32_t>(NitrogenRespawnInfoOffset));
+    UE_LOG(LogNitrogen, Log, TEXT("Finder: AFortAthenaMutator_Nitrogen's match flow is stripped, restored (BeginPlay slot 0x%X, OnGamePhaseChanged slot 0x%X); respawn slots 0x%X and 0x%X, respawn places +0x%X, pawn loaded slot 0x%X"),
+        BeginPlayIndex, PhaseIndex, RespawnDataIndex, RespawnIndex, static_cast<int32_t>(NitrogenRespawnInfoOffset), PawnLoadedIndex);
 #endif
 }

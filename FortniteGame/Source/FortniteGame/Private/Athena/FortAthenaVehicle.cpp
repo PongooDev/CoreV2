@@ -971,6 +971,28 @@ void AFortAthenaVehicle::SetVehicleSeatWeaponOverride(UFortWeaponItemDefinition*
 #endif
 }
 
+TArray<AFortPlayerPawn*> AFortAthenaVehicle::GetAllPassengers() const
+{
+    TArray<AFortPlayerPawn*> Riders;
+    Reflection::FParams Params(FindStaticFunction_GetAllPassengers(), true);
+    if (Params.Call(const_cast<AFortAthenaVehicle*>(this)))
+    {
+        if (const TArray<AFortPlayerPawn*>* const Pawns = Params.Get<TArray<AFortPlayerPawn*>>(L"ReturnValue"))
+        {
+            for (AFortPlayerPawn* const Pawn : *Pawns)
+            {
+                Riders.Add(Pawn);
+            }
+        }
+    }
+    return Riders;
+}
+
+bool AFortAthenaVehicle::HasAnyVehicleTag(const FGameplayTagContainer& Tags) const
+{
+    return Member_GameplayTags.IsAvailable() && static_cast<const FGameplayTagContainer&>(GameplayTags).HasAny(Tags);
+}
+
 bool AFortAthenaVehicle::HasForceSeatSinglePawn()
 {
     static const int32_t Index = StaticClass() ? Finder::VehicleForceSeatSinglePawnSlot() : -1;

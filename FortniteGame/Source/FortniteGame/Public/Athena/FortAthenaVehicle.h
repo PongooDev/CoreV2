@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GameFramework/Pawn.h"
+#include "GameplayTagContainer.h"
 #include "Math/Quat.h"
 #include "Math/Vector.h"
 #include "Containers/Array.h"
@@ -17,7 +18,6 @@ class UFortVehicleSeatWeaponComponent;
 class UFortWeaponItemDefinition;
 class USkinnedMeshComponent;
 struct FGameplayEffectContextHandle;
-struct FGameplayTagContainer;
 struct FHitResult;
 
 // The physics state a vehicle's driver sends the server: FReplicatedAthenaVehiclePhysicsState to 8.40,
@@ -132,6 +132,10 @@ class AFortAthenaVehicle : public APawn
     DefineBitfieldUProperty(bIgnoreNextFallingDamage)
     DefineBitfieldUProperty(bCanPassengerPawnsTakeDamage)
     DefineUFunction(GetAllPassengers)
+    DefineUProperty(FGameplayTagContainer, GameplayTags)
+    // 13.00+: the seats' riders have left or taken one (dynamic; the vehicle's interface, the pawn, the seat).
+    DefineUProperty(FMulticastScriptDelegate, OnPawnEnteredVehicleAtSeat)
+    DefineUProperty(FMulticastScriptDelegate, OnPawnExitedVehicleFromSeat)
     DefineUFunction(OnImpactDamageApplied)
     DefineUFunction(ModifyIncomingDamage)
     DefineUFunction(DestroyAllDamageableParts)
@@ -175,6 +179,10 @@ public:
     // The same for the vehicles whose damage only shows its hit (see the .cpp).
     void AbsorbDamageIntoDamagablePart(const FHitResult& Hit);
     float GetHealth() const;
+    TArray<AFortPlayerPawn*> GetAllPassengers() const;
+    static bool HasSeatDelegates() { return StaticClass() && Member_OnPawnEnteredVehicleAtSeat.IsAvailable() && Member_OnPawnExitedVehicleFromSeat.IsAvailable() && FindStaticFunction_GetAllPassengers(); }
+    // Whether the vehicle has one of the tags; false where the build doesn't reflect its GameplayTags.
+    bool HasAnyVehicleTag(const FGameplayTagContainer& Tags) const;
     void DestroyAllDamageableParts();
     // 21.40's name and signature: the part of that shape goes, whatever health it has left.
     void BreakDamageablePart(const FName& ShapeName);

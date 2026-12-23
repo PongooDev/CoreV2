@@ -169,6 +169,7 @@ class AFortCreativeMoveTool : public AFortWeapon
     DefineUFunction(ClientClearQuickBarSlotComplete)
     DefineUFunction(RemoteClientsUpdateSelectedActors)
     DefineUFunction(MulticastSetCollisionForActor)
+    DefineUFunction(MulticastRestoreCutActors)
     DefineUFunction(HandleCopyPickupPressed)
     DefineUFunction(ClientAddItemToMoveToolComplete)
     DefineUFunction(ServerAddItemToMoveTool)

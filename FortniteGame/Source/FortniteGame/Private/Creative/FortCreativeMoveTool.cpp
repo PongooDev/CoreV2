@@ -1025,9 +1025,13 @@ void AFortCreativeMoveTool::ServerStartInteracting_Implementation(const TArray<A
     {
         return;
     }
-    for (AActor* Actor : Actors)
+    // Only the originals that have a copy, as Finished_CutDuplicateStartInteractingOnServer (9.41+, intact, 10.40 0x1C19D90)
+    // goes over its pairs. 8.51's body cut every actor it was sent: the interaction's end on the server (10.40 0x1C19700)
+    // destroys all of CutActors once something was placed, so a piece whose copy the island refused was lost.
+    TStructArray<FOriginalAndSpawnedPair>& Pairs = NewlyPlacedActors;
+    for (int32_t Index = 0; Index < Pairs.Num(); ++Index)
     {
-        // Core's: a null from the client is skipped (8.51 reads through it).
+        AActor* const Actor = Pairs[Index].OriginalActor;
         if (!Actor)
         {
             continue;
@@ -1887,6 +1891,10 @@ void AFortCreativeMoveTool::ServerSpawnSelectedActorsWithTransform_Implementatio
     {
         UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s places nothing, no actor is selected"), *NameOf(this));
     }
+    // The cut original of each selected copy: ServerStartInteracting fills both lists from the same pairs, in their order.
+    FFlashCountedActorInfo& Cut = CutActors;
+    const bool bIsCut = Cut.Actors.Num() > 0 && Cut.Actors.Num() == Selected.Num();
+    TArray<AActor*> NotPlaced;
     StableSort(Actors.GetData(), Actors.Num(), [](AActor& A, AActor& B) { return A.GetTransform().Translation.Z < B.GetTransform().Translation.Z; });
     const TStructArray<FOriginalAndSpawnedPair>& Placed = NewlyPlacedActors;
     for (AActor* Actor : Actors)
@@ -1896,6 +1904,32 @@ void AFortCreativeMoveTool::ServerSpawnSelectedActorsWithTransform_Implementatio
         if (Placed.Num() == PlacedBefore)
         {
             UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s didn't place %s (%s)"), *NameOf(this), *NameOf(Actor), *ClassNameOf(Actor));
+            NotPlaced.Add(Actor);
+        }
+    }
+    // A cut piece that couldn't be placed beside others that were (memory, a class limit, a top outside the island) stays
+    // where it was: the interaction's end destroys what CutActors still holds. With nothing placed it restores them itself.
+    // The multicast shows every cut actor, so the placed ones' originals are cut again: here, and on the clients as the
+    // changed CutActors replicates (OnRep_CutActors, 10.40 0x1C28560; 12.00+ asks for MulticastHideCutActors from there).
+    if (bIsCut && NotPlaced.Num() > 0 && NotPlaced.Num() < Actors.Num())
+    {
+        Reflection::FParams Restore(FindStaticFunction_MulticastRestoreCutActors(), true);
+        if (Restore.Call(this))
+        {
+            for (int32_t Index = Selected.Num() - 1; Index >= 0; --Index)
+            {
+                if (NotPlaced.Contains(static_cast<AActor*>(Selected[Index].Actor)))
+                {
+                    Cut.Actors.RemoveAt(Index);
+                }
+                else if (AActor* const Original = Cut.Actors[Index].Actor)
+                {
+                    Original->SetActorEnableCollision(false);
+                    Original->SetActorHiddenInGame(true);
+                }
+            }
+            Cut.FlashCounter = static_cast<int8_t>(Cut.FlashCounter + 1);
+            UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s leaves %d cut actor(s) where they were"), *NameOf(this), NotPlaced.Num());
         }
     }
     const FMulticastScriptDelegate& Finished = OnFinishedSpawningSelectedActors;

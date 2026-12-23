@@ -86,7 +86,8 @@ FVector AFortAthenaMapInfo::PickSupplyDropLocation(const FVector& Center, float 
     FVector Result = Center;
     if (Natives::AFortAthenaMapInfo_PickSupplyDropLocation)
     {
-        Natives::AFortAthenaMapInfo_PickSupplyDropLocation(this, &Result, Center, Radius);
+        // What the build's own supply drops pass (13.00 0x1D6181A): no trace for water, which IsOpenGround does itself.
+        Natives::AFortAthenaMapInfo_PickSupplyDropLocation(this, &Result, Center, Radius, false, -1.0f, -1.0f);
     }
     return Result;
 }

@@ -1134,7 +1134,9 @@ namespace Natives
     // also takes the heights its ground trace runs between (3.6 0xA08A90, 4.2 0xA28200: TraceStartZ, TraceEndZ, passed on
     // to AFortAthenaSupplyDrop::FindGroundLocationAt); before, FindGroundLocationAt read them from the map info. The two
     // extra arguments are ignored by the older four-argument function.
-    inline FVector* (*AFortAthenaMapInfo_PickSupplyDropLocation)(AFortAthenaMapInfo* This, FVector* Result, const FVector& Center, float Radius) = nullptr;
+    // Chapter 2's PickSupplyDropLocation (11.21 0x1349650, 12.00 0x1773AA0, 13.00 0x1CE80D0; not 10.40's 0x1177CE0) also takes whether to
+    // pick again over a water body and the heights of its trace for one, on the stack. The older one ignores them.
+    inline FVector* (*AFortAthenaMapInfo_PickSupplyDropLocation)(AFortAthenaMapInfo* This, FVector* Result, const FVector& Center, float Radius, bool bAvoidWater, float TraceStartZ, float TraceEndZ) = nullptr;
     inline AFortAthenaSupplyDrop* (*AFortAthenaMapInfo_SpawnSupplyDropAtLocation)(AFortAthenaMapInfo* This, const FVector& Location, const FRotator& Rotation, UClass* SupplyDropClass, float TraceStartZ, float TraceEndZ) = nullptr;
     inline bool AFortAthenaMapInfo_SpawnSupplyDropAtLocationTakesHeights = false;
     // 4.2 (Finder::ResolveFlightPathLive): AFortAthenaMapInfo::IsMapInfoValidForAircraft (4.2 0xA19370) and

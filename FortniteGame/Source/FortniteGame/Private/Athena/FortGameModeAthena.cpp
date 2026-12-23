@@ -17,6 +17,7 @@
 #include "Athena/FortAthenaVehicleSpawner.h"
 #include "Athena/FortControllerComponent_MapDiscoverability.h"
 #include "Athena/FortPlaylistAthena.h"
+#include "FortKismetLibrary.h"
 #include "FortRuntimeOptions.h"
 #include "Dom/JsonObject.h"
 #include "Athena/FortSafeZoneIndicator.h"
@@ -487,7 +488,29 @@ static void ApplySpawnPercents(AFortGameModeAthena* GameMode)
         return;
     }
     UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the chests' and ammo boxes' spawn percents are playlist %d's"), static_cast<int32_t>(GameMode->CurrentPlaylistId));
-    const TArray<ABuildingContainer*> PlacedContainers = GetPlacedContainers(World);
+    TArray<ABuildingContainer*> PlacedContainers = GetPlacedContainers(World);
+    // The Hot Spots' containers have percents of their own, which no client code reads, as with the others'. The places are
+    // the build's pick: AFortPoiManager::BuildPOIGrid (9.41 0x1207650, 10.40 0x1298380), from OnPlaylistDataLoaded, which
+    // the game state calls before it broadcasts OnCurrentPlaylistLoaded (9.41 0x1192754 then 0x119F380, 10.40 0x1218BFA
+    // then 0x1225580): known from the tick after that broadcast on. Its GoldenPoiPercents are the chance of none (level 0)
+    // and the weights of one, two and three places.
+    if (AFortAthenaMapInfo::HasGoldenPoiSpawnPercents() && AFortAthenaMapInfo::HasTreasureChestSpawnPercent() && AFortAthenaMapInfo::HasAmmoBoxSpawnPercent()
+        && MapInfo->GoldenPoiTreasureChestMaxSpawnPercent.GetValueAtLevel(0.0f) > 1.0f && MapInfo->GoldenPoiAmmoBoxMaxSpawnPercent.GetValueAtLevel(0.0f) > 0.0f)
+    {
+        TArray<ABuildingContainer*> GoldenContainers;
+        TArray<ABuildingContainer*> OtherContainers;
+        for (ABuildingContainer* const Container : PlacedContainers)
+        {
+            const bool bGolden = UFortKismetLibrary::IsActorWithinGoldenPOI(reinterpret_cast<UObject*>(GameMode), reinterpret_cast<AActor*>(Container));
+            (bGolden ? GoldenContainers : OtherContainers).Add(Container);
+        }
+        if (GoldenContainers.Num() > 0)
+        {
+            ApplySpawnPercent(GoldenContainers, MapInfo->TreasureChestClass, MapInfo->GoldenPoiTreasureChestMinSpawnPercent, MapInfo->GoldenPoiTreasureChestMaxSpawnPercent, true, L"Hot Spot treasure chests");
+            ApplySpawnPercent(GoldenContainers, MapInfo->AmmoBoxClass, MapInfo->GoldenPoiAmmoBoxMinSpawnPercent, MapInfo->GoldenPoiAmmoBoxMaxSpawnPercent, false, L"Hot Spot ammo boxes");
+            PlacedContainers = MoveTemp(OtherContainers);
+        }
+    }
     if (AFortAthenaMapInfo::HasTreasureChestSpawnPercent())
     {
         ApplySpawnPercent(PlacedContainers, MapInfo->TreasureChestClass, MapInfo->TreasureChestMinSpawnPercent, MapInfo->TreasureChestMaxSpawnPercent, true, L"treasure chests");
@@ -503,8 +526,8 @@ static void ApplySpawnPercents(AFortGameModeAthena* GameMode)
     // the default playlists' own game data (OverrideGameData, OverrideGameDataDuo, OverrideGameDataSquad) sets that row to
     // 100, over a base of 0. So a kind at 0 keeps every placed one where the base is 0 too, and has none where the playlist
     // made it 0: 13.30's Swap, Race, Goose, Infiltration and others have no chests or ammo boxes. The
-    // golden POI percents (Default.TreasureChest.GoldenPoi.*: 50-70%) go with the places the game state's
-    // GoldenPoiLocationTags name, which only the stripped server code picks, so every chest gets the normal percents.
+    // golden POI percents (Default.TreasureChest.GoldenPoi.*: 50-70%) are left alone: Default.GoldenPoi.Percents is 100 at
+    // level 0 there, so BuildPOIGrid picks no Hot Spot.
     if (AFortAthenaMapInfo::HasTreasureChestSpawnInfos())
     {
         const TStructArray<FFortTreasureChestSpawnInfo>& Infos = MapInfo->TreasureChestSpawnInfos;

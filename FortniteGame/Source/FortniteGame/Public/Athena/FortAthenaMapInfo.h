@@ -46,8 +46,7 @@ public:
 };
 
 // One kind of placed chest and how many of it a match keeps (AFortAthenaMapInfo::TreasureChestSpawnInfos, which replaces
-// TreasureChestClass and its Min/MaxSpawnPercent; 12.21 and 12.30 have it). The golden POI percents apply to the chests of
-// the places the game state's GoldenPoiLocationTags name, which only the stripped server code picks.
+// TreasureChestClass and its Min/MaxSpawnPercent; 12.21 and 12.30 have it).
 struct FFortTreasureChestSpawnInfo
 {
     DefineUnrealStruct(FFortTreasureChestSpawnInfo, FortniteGame)
@@ -88,6 +87,17 @@ public:
     DefineUProperty(UClass*, AmmoBoxClass)
     DefineUStructProperty(FScalableFloat, AmmoBoxMinSpawnPercent)
     DefineUStructProperty(FScalableFloat, AmmoBoxMaxSpawnPercent)
+    // The same for the chests and ammo boxes of the match's Hot Spots (9.10 on; Default.TreasureChest.GoldenPoi.* and
+    // Default.AmmoBox.GoldenPoi.*).
+    DefineUStructProperty(FScalableFloat, GoldenPoiTreasureChestMinSpawnPercent)
+    DefineUStructProperty(FScalableFloat, GoldenPoiTreasureChestMaxSpawnPercent)
+    DefineUStructProperty(FScalableFloat, GoldenPoiAmmoBoxMinSpawnPercent)
+    DefineUStructProperty(FScalableFloat, GoldenPoiAmmoBoxMaxSpawnPercent)
+    static bool HasGoldenPoiSpawnPercents()
+    {
+        return Member_GoldenPoiTreasureChestMinSpawnPercent.IsAvailable() && Member_GoldenPoiTreasureChestMaxSpawnPercent.IsAvailable()
+            && Member_GoldenPoiAmmoBoxMinSpawnPercent.IsAvailable() && Member_GoldenPoiAmmoBoxMaxSpawnPercent.IsAvailable();
+    }
     // The Supply Llama (from 3.3; AthenaSupplyDrop_Llama_C) and how many a match has (AthenaGameData's
     // Default.Llamas.QuantityMin and QuantityMax rows).
     DefineUProperty(UClass*, LlamaClass)

@@ -343,6 +343,12 @@ int32_t UFortKismetLibrary::K2_RemoveItemFromPlayerByGuid(AFortPlayerController*
 #endif
 }
 
+bool UFortKismetLibrary::IsActorWithinGoldenPOI(UObject* WorldContextObject, AActor* InActor)
+{
+    Reflection::FParams Params(FindStaticFunction_IsActorWithinGoldenPOI(), true);
+    return Params.Set(L"WorldContextObject", WorldContextObject) && Params.Set(L"InActor", InActor) && Params.Call(StaticClass()->GetDefaultObject()) && Params.Take<bool>(L"ReturnValue");
+}
+
 int32_t UFortKismetLibrary::K2_RemoveFortItemFromPlayer(AFortPlayerController* PlayerController, UFortItem* Item, int32_t AmountToRemove, bool bForceRemoval)
 {
 #if WITH_SERVER_CODE

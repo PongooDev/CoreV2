@@ -1109,9 +1109,10 @@ void AFortPawn::HookEmoteNatives()
 // which takes the action off. The action blocks the light, medium and heavy attacks, reloads and InteractSearch. On 13.30
 // the owner's server (12-23) kept the montage at 0.00 s for 4.6 s and more, until another montage ended it: every shield,
 // throw and chest search in between was refused. Nothing in this path is stripped or differs from 13.20, and why the
-// montage stands still isn't known. Epic has only the montage's end. Best guess: a timer of the montage's length from its
-// start (UAnimInstance::OnMontageStarted, so the weapon taken out again after a search is covered too), which calls that
-// same end for a montage that hasn't moved, and does nothing for one that has.
+// montage stands still isn't known. Epic has only the montage's end. Best guess: a timer from the montage's start
+// (UAnimInstance::OnMontageStarted, so the weapon taken out again after a search is covered too), which calls that same end
+// for a montage that hasn't moved, and does nothing for one that has. A montage that plays ends the action as its blend
+// out starts (0.20 s for a shield, 0.33 s for a pickaxe or a rifle), so that is the timer's time.
 #if WITH_SERVER_CODE
 struct FEquipMontageWatch
 {
@@ -1125,7 +1126,6 @@ struct FEquipMontageWatch
     FTimerHandle Timer;
 };
 static TArray<FEquipMontageWatch> EquipMontageWatches;
-static constexpr float EquipMontageMargin = 0.25f;
 
 static UObject* AnimInstanceOf(APawn* Pawn)
 {
@@ -1159,6 +1159,22 @@ static float GetMontagePlayRate(UObject* AnimInstance, UAnimMontage* Montage)
 {
     static UFunction* const Function = FindObject<UFunction>(nullptr, L"/Script/Engine.AnimInstance:Montage_GetPlayRate");
     return GetMontageValue(Function, AnimInstance, Montage, 1.0f);
+}
+
+// When the montage starts to blend out, as AFortWeapon::PlayWeaponEquipAnimation times the end of bIsEquippingWeapon
+// (13.30 0x2BFA600): SequenceLength / (rate * RateScale) - BlendOut's BlendTime.
+static float GetEquipMontageTime(UObject* AnimInstance, UAnimMontage* Montage)
+{
+    static UProperty* const RateScaleProperty = UAnimMontage::StaticClass()->FindPropertyByName(FName(L"RateScale", FNAME_Find));
+    static UProperty* const BlendOutProperty = UAnimMontage::StaticClass()->FindPropertyByName(FName(L"BlendOut", FNAME_Find));
+    static UScriptStruct* const AlphaBlend = FindObject<UScriptStruct>(nullptr, L"/Script/Engine.AlphaBlend");
+    static UProperty* const BlendTimeProperty = AlphaBlend ? AlphaBlend->FindPropertyByName(FName(L"BlendTime", FNAME_Find)) : nullptr;
+    const uint8_t* const Data = reinterpret_cast<const uint8_t*>(Montage);
+    const float RateScale = RateScaleProperty ? *reinterpret_cast<const float*>(Data + RateScaleProperty->GetOffset_ForInternal()) : 1.0f;
+    const float BlendTime = BlendOutProperty && BlendTimeProperty
+        ? *reinterpret_cast<const float*>(Data + BlendOutProperty->GetOffset_ForInternal() + BlendTimeProperty->GetOffset_ForInternal()) : 0.0f;
+    const float Rate = GetMontagePlayRate(AnimInstance, Montage) * RateScale;
+    return FMath::Max(Montage->GetMember_SequenceLength() / (Rate > 0.1f ? Rate : 1.0f) - BlendTime, 0.1f);
 }
 #endif
 
@@ -1206,14 +1222,13 @@ void AFortPawn::WatchEquipMontage(bool bStarted)
     Watch.Location = GetTransform().GetLocation();
     // Another weapon's equip sets the pawn's timer anew.
     const TWeakObjectPtr<AFortPawn> WeakThis(this);
-    const float PlayRate = GetMontagePlayRate(AnimInstance, Montage);
     World->GetTimerManager().SetTimer(Watch.Timer, FTimerDelegate::CreateLambda([WeakThis]()
     {
         if (AFortPawn* const Pawn = WeakThis.Get())
         {
             Pawn->CheckEquipMontage();
         }
-    }), Montage->GetMember_SequenceLength() / (PlayRate > 0.1f ? PlayRate : 1.0f) + EquipMontageMargin, false);
+    }), GetEquipMontageTime(AnimInstance, Montage), false);
 #endif
 }
 

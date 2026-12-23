@@ -439,6 +439,11 @@ static constexpr uint8_t PathIdle = 0;
 static constexpr float LegGoalDistance = 5000.0f;
 static constexpr float NextLegDistance = 1000.0f;
 static constexpr float LastStepDistance = 250.0f;
+// EscapeArmedEnemy (Core's guesses): how near an armed enemy sends an unarmed bot running, how far it runs for a gun, and
+// how close the enemy is when, with neither gun nor cover to run to, it swings its pickaxe instead.
+static constexpr float EscapeEnemyRange = 5000.0f;
+static constexpr float EscapeGunRange = 4000.0f;
+static constexpr float EscapePickaxeRange = 500.0f;
 
 // Whether the game's own fire works for a weapon (1), doesn't (0), or isn't known yet (absent): learnt from the
 // first shot with it, for every bot.
@@ -3938,6 +3943,9 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         {
             Intent = L"revive";
         }
+        else if (!HealingItem && EscapeArmedEnemy(Now, Intent))
+        {
+        }
         else if (Heal(Now))
         {
             Intent = L"heal";
@@ -4134,7 +4142,7 @@ void FCoreAthenaBotController::JumpOffBus(float Now)
     const FVector BusLocation = Aircraft ? LocationOf(Aircraft) : LastKnownPosition + FVector(0.0f, 0.0f, 15000.0f);
     const FVector Start(BusLocation.X + RandomRange(-300.0f, 300.0f), BusLocation.Y + RandomRange(-300.0f, 300.0f), BusLocation.Z - 500.0f);
 
-    // Where to land: loot near the bus's path, or a spot on the ground below it (21.40's _FreeFalling picks a POI).
+    // Where to land: a gun near the bus's path, or a spot on the ground below it (21.40's _FreeFalling picks a POI).
     const TArray<FCoreAthenaBotLoot>& LootList = Manager->GetLoot();
     TArray<FVector> Near;
     const bool bHotDrop = Configuration::Get().bBotHotDrop && bHasHotDrop;
@@ -4147,13 +4155,21 @@ void FCoreAthenaBotController::JumpOffBus(float Now)
             Near.Add(Entry.Location);
         }
     }
+    // A chest is a gun too (the spot's room counts it).
+    for (const FCoreAthenaBotContainer& Entry : Manager->GetContainers())
+    {
+        if (bHasLandingSpot && Entry.bChest && Entry.Container.Get() && Dist2D(Entry.Location, LandingSpot) < LandingRadius)
+        {
+            Near.Add(Entry.Location);
+        }
+    }
     if (Near.Num() == 0 && bHasLandingSpot)
     {
         DropTarget = LandingSpot;
     }
     else if (Near.Num() > 0)
     {
-        DropTarget = Near[FMath::Rand() % Near.Num()];
+        DropTarget = Configuration::Get().bBotHotDrop ? Near[FMath::Rand() % Near.Num()] : Manager->PickLandingGun(this, Near);
         if (Configuration::Get().bBotHotDrop && !bHasHotDrop)
         {
             HotDrop = DropTarget;
@@ -6324,8 +6340,9 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
         bBoxedInLogged = false;
     }
     // Unarmed, a player loots first: they only swing their pickaxe back at someone hitting them right next to them
-    // (bots that landed together brawled with their pickaxes, and half a lobby went out that way in the first zone).
-    if (!bArmed && (Distance > 300.0f || Now - LastHurtTime > 3.0f))
+    // (bots that landed together brawled with their pickaxes, and half a lobby went out that way in the first zone), or at
+    // an armed one next to them they can't get away from (EscapeArmedEnemy).
+    if (!bArmed && (Distance > 300.0f || Now - LastHurtTime > 3.0f) && (!bCornered || Distance > EscapePickaxeRange))
     {
         return false;
     }
@@ -12917,6 +12934,142 @@ void FCoreAthenaBotController::CancelHeal()
             EquippedIndex = -1;
         }
     }
+}
+
+bool FCoreAthenaBotController::EscapeArmedEnemy(float Now, const wchar_t*& OutIntent)
+{
+#if WITH_SERVER_CODE
+    // Core's: what a player without a gun does. Phoebe's evaluators have no such case (its bots loot on, unarmed).
+    AFortPlayerPawnAthena* Pawn = GetPawn();
+    AFortPawn* Threat = CurrentTarget.Get();
+    bCornered = false;
+    if (!Pawn || !Threat || Threat->bIsDying || Threat->bIsDBNO || State != ECoreAthenaBotState::Landed || HasUsableWeapon())
+    {
+        return false;
+    }
+    const FCoreAthenaBotController* ThreatBot = Manager->FindBot(reinterpret_cast<UObject*>(Threat));
+    AFortWeapon* const ThreatWeapon = AFortPawn::HasCurrentWeapon() ? static_cast<AFortWeapon*>(Threat->CurrentWeapon) : nullptr;
+    if (ThreatBot ? !ThreatBot->HasUsableWeapon() : !ThreatWeapon || !Cast<UFortWeaponRangedItemDefinition>(static_cast<UFortWeaponItemDefinition*>(ThreatWeapon->WeaponData)))
+    {
+        return false;
+    }
+    const FVector Location = LocationOf(Pawn);
+    const FVector ThreatLocation = bHasVisualLineOfSightOnTarget ? LocationOf(Threat) : LastSeenTargetLocation;
+    const float ThreatDistance = (ThreatLocation - Location).Size();
+    if (ThreatDistance > EscapeEnemyRange)
+    {
+        return false;
+    }
+    // The nearest gun the bot gets to first, and not towards the enemy unless it lies at its feet.
+    AFortPickup* Gun = EscapeGun.Get();
+    if (Gun && (Gun->bPickedUp || Gun->IsPendingKill() || Gun != LootTarget.Get() || IsUnreachable(Gun)))
+    {
+        Gun = nullptr;
+    }
+    const FVector ToThreat = Direction2D(Location, ThreatLocation);
+    if (!Gun && Now >= NextEscapeGunSearch)
+    {
+        NextEscapeGunSearch = Now + 1.0f;
+        float Best = EscapeGunRange;
+        SafeLocationCheckInputData SafeLocation;
+        PrepareSafeLocationBatchCheck(SafeLocation, Now);
+        for (const FCoreAthenaBotLoot& Entry : Manager->GetLoot())
+        {
+            AFortPickup* Pickup = Entry.Pickup.Get();
+            const float Distance = (Entry.Location - Location).Size();
+            if (!Entry.bWeapon || Distance >= Best || !Pickup || Pickup->bPickedUp || IsUnreachable(Pickup) || IsTakenByTeammate(Pickup) || FMath::Abs(Entry.Location.Z - Location.Z) > 800.0f
+                || (Entry.Location - ThreatLocation).Size() <= Distance || (Distance > 500.0f && (Direction2D(Location, Entry.Location) | ToThreat) > 0.5f)
+                || Manager->IsBehindBarrier(Location, Entry.Location) || !WantsPickup(Pickup->PrimaryPickupItemEntry, true, false) || !EstimateIfSafeToReachLocationBatch(SafeLocation, Entry.Location))
+            {
+                continue;
+            }
+            Best = Distance;
+            Gun = Pickup;
+        }
+        if (Gun)
+        {
+            if (Gun != LootTarget.Get())
+            {
+                LootTarget = Gun;
+                LootTargetTime = Now;
+                LastLootPursuit = Now;
+            }
+            static int32_t LoggedGuns = 0;
+            if (LoggedGuns++ < 20)
+            {
+                UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s has no gun and runs from %s, %.0f m away, for one %.0f m away"), *BotName, *NameOf(Threat), ThreatDistance / 100.0f, Best / 100.0f);
+            }
+        }
+    }
+    EscapeGun = Gun;
+    if (Gun)
+    {
+        EscapeCoverEndTime = 0.0f;
+        KeptLootTarget = Gun;
+        SetGoal(ECoreAthenaBotGoal::Loot, Now);
+        if (Loot(Now, EscapeGunRange))
+        {
+            OutIntent = L"loot";
+            return true;
+        }
+        EscapeGun = nullptr;
+    }
+    // Else out of its sight for a moment: the nearest place around the bot, not towards the enemy, that something solid
+    // hides and that it can walk straight to.
+    const bool bThere = Dist2D(Location, EscapeCover) < 100.0f;
+    if (Now < EscapeCoverEndTime && bThere && bHasVisualLineOfSightOnTarget)
+    {
+        EscapeCoverEndTime = 0.0f;
+        NextEscapeCoverSearch = Now;
+    }
+    if (Now >= EscapeCoverEndTime && Now >= NextEscapeCoverSearch && bHasVisualLineOfSightOnTarget)
+    {
+        NextEscapeCoverSearch = Now + 2.0f;
+        static constexpr float Distances[] = { 400.0f, 900.0f };
+        static constexpr float Angles[] = { 0.0f, 45.0f, -45.0f, 90.0f, -90.0f };
+        const FVector Eye(ThreatLocation.X, ThreatLocation.Y, ThreatLocation.Z + 60.0f);
+        const FVector Knee(Location.X, Location.Y, Location.Z - 30.0f);
+        bool bFound = false;
+        for (const float Distance : Distances)
+        {
+            for (const float Angle : Angles)
+            {
+                const FVector Offset = RotateYaw(ToThreat * -1.0f, Angle) * Distance;
+                const FVector Spot(Location.X + Offset.X, Location.Y + Offset.Y, Location.Z);
+                if (!bFound && IsBlocked(Pawn, Eye, FVector(Spot.X, Spot.Y, Spot.Z + 60.0f)) && !IsBlocked(Pawn, Knee, FVector(Spot.X, Spot.Y, Knee.Z)))
+                {
+                    bFound = true;
+                    EscapeCover = Spot;
+                    EscapeCoverEndTime = Now + Distance / 400.0f + RandomRange(2.0f, 4.0f);
+                    // Then it goes looking for a gun again.
+                    NextEscapeCoverSearch = EscapeCoverEndTime + 8.0f;
+                    static int32_t LoggedCovers = 0;
+                    if (LoggedCovers++ < 20)
+                    {
+                        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s has no gun and hides from %s, %.0f m away"), *BotName, *NameOf(Threat), ThreatDistance / 100.0f);
+                    }
+                }
+            }
+        }
+    }
+    if (Now < EscapeCoverEndTime)
+    {
+        OutIntent = L"cover";
+        if (Dist2D(Location, EscapeCover) < 100.0f)
+        {
+            StopMoving();
+        }
+        else
+        {
+            MoveTowards(EscapeCover, Now, 50.0f);
+        }
+        return true;
+    }
+    bCornered = bHasVisualLineOfSightOnTarget;
+    return false;
+#else
+    return false;
+#endif
 }
 
 bool FCoreAthenaBotController::LootHealing(float Now)

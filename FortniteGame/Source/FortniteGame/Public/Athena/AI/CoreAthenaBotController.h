@@ -500,6 +500,8 @@ public:
     int32_t GetNextPOI() const { return NextPOI; }
     // What a landed bot is going for (teammates leave each other's to them, so they loot apart), and where it wanders to.
     const void* GetLootTarget() const { return LootTarget.Get(); }
+    // Where it lands, or landed.
+    const FVector& GetDropTarget() const { return DropTarget; }
     const void* GetContainerTarget() const { return ContainerTarget.Get(); }
     const AFortPawn* GetJewelCarrierTarget() const { return JewelCarrierTarget.Get(); }
     // The pawn's IGameplayTagAssetInterface::HasMatchingGameplayTag.
@@ -852,6 +854,9 @@ private:
     // Low on health with nothing that heals it: the nearest healing item on the floor within 40 m comes before the rest
     // of the loot (CoreV2 #373).
     bool LootHealing(float Now);
+    // Without a gun, an enemy with one in sight nearby: the nearest gun it reaches before them and not past them, else out
+    // of their sight. True while it runs there or hides; OutIntent says which.
+    bool EscapeArmedEnemy(float Now, const wchar_t*& OutIntent);
     // What the enemy it just eliminated dropped, within Loot's 70 m, before it sets off elsewhere.
     bool LootElimination(float Now);
     // An emote, as a player's emote wheel plays it (AFortPlayerController::ServerPlayEmoteItem: the game data's
@@ -1345,8 +1350,16 @@ private:
     FVector MoveGoal;
     bool bHasMoveGoal = false;
     TWeakObjectPtr<AFortPickup> LootTarget;
-    // The pickup LootHealing sent it for: Loot keeps to it.
+    // The pickup LootHealing or EscapeArmedEnemy sent it for: Loot keeps to it.
     TWeakObjectPtr<AFortPickup> KeptLootTarget;
+    // EscapeArmedEnemy: the gun it runs for and when it looks for another, the cover it runs to and how long it stays there,
+    // and whether it has neither (RangeAttack then lets it swing its pickaxe at an enemy next to it).
+    TWeakObjectPtr<AFortPickup> EscapeGun;
+    float NextEscapeGunSearch = 0.0f;
+    FVector EscapeCover;
+    float EscapeCoverEndTime = 0.0f;
+    float NextEscapeCoverSearch = 0.0f;
+    bool bCornered = false;
     // The pickup whose interaction the bot holds (Loot), when it is done, and the last frame it held it.
     TWeakObjectPtr<AFortPickup> LootInteractionTarget;
     float LootInteractionEndTime = 0.0f;

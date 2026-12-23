@@ -98,13 +98,15 @@ struct FCoreAthenaBotCapturePoint
 };
 
 // A place bots land at (21.40's _SelectNextPOI): a named location (an AFortPoiVolume tagged Athena.Location.POI.*) or a
-// cluster of chests, with its loot (chests, and a share of the floor weapons) and the bots sent there.
+// cluster of chests, with its loot (chests, and a share of the floor weapons), its room (one bot for each gun it has:
+// its floor weapons and its chests) and the bots sent there.
 struct FCoreAthenaBotLandingSpot
 {
     FVector Location;
     float Radius = 6000.0f;
     FString Name;
     float Loot = 0.0f;
+    int32_t Room = 0;
     int32_t Bots = 0;
 };
 
@@ -452,6 +454,11 @@ private:
     // Where a bot that follows its player's drop lands (CoreV2 #446): in the player's area, at another building's loot,
     // apart from the spots in Taken (the player's and its squadmate bots').
     FVector SquadDropSpot(const FVector& PlayerLocation, const TArray<FVector>& Taken, int32_t BotIndex) const;
+public:
+    // Of the guns (floor weapons and chests) where a bot jumping from the bus may land, its own: by its squadmates', and
+    // apart from everyone else's.
+    FVector PickLandingGun(const FCoreAthenaBotController* Bot, const TArray<FVector>& Guns) const;
+private:
     // AFortGameModeZone::ReplicateHealthAndShield for the players' teams' bots: their pawns' health and shield on their
     // player states, for their squadmates' squad bar. The game's own pass (every game mode tick) gives a controller
     // that isn't a player's 0 health, so this runs after it, as the frame's actors replicate.
@@ -494,8 +501,10 @@ private:
     void UpdateJewelCarriers();
     void GatherContainers();
     // The landing spots (at the bus), the bus's path (its location sampled while it flies), and each bot's spot and
-    // jump: spread over the reachable spots by their loot, or all at the best one with -CoreBotHotDrop.
+    // jump: spread over the reachable spots by their room, or all at the best one with -CoreBotHotDrop.
     void GatherLandingSpots();
+    // The guns around a spot: its floor weapons and its chests.
+    int32_t GunsAround(const FVector& Center, float Radius) const;
     // The loot left around a spot: its unsearched chests and ammo boxes, and the floor weapons.
     float LootAround(const FVector& Center, float Radius) const;
     // A bus's straight flight, from two looks at where it is. Each team has its own bus in 50v50 (AircraftOfTeam).

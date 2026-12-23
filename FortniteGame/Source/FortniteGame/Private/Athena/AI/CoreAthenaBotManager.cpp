@@ -2820,7 +2820,7 @@ void FCoreAthenaBotManager::GatherLandingSpots()
         const float Value = LootAround(Center, Radius);
         if (Value >= 2.0f)
         {
-            LandingSpots.Add({ Center, Radius, Name, Value, 0 });
+            LandingSpots.Add({ Center, Radius, Name, Value, GunsAround(Center, Radius), 0 });
             ++Named;
         }
     }
@@ -2862,7 +2862,7 @@ void FCoreAthenaBotManager::GatherLandingSpots()
         }
         if (!bNearNamed)
         {
-            LandingSpots.Add({ Center, 4500.0f, FString::Printf(L"chests at (%.0f, %.0f)", Center.X, Center.Y), LootAround(Center, 4500.0f), 0 });
+            LandingSpots.Add({ Center, 4500.0f, FString::Printf(L"chests at (%.0f, %.0f)", Center.X, Center.Y), LootAround(Center, 4500.0f), GunsAround(Center, 4500.0f), 0 });
         }
     }
     // Stable: spots of equal loot keep the order they were found in.
@@ -2870,10 +2870,25 @@ void FCoreAthenaBotManager::GatherLandingSpots()
     FString Top;
     for (int32_t Index = 0; Index < LandingSpots.Num() && Index < 8; ++Index)
     {
-        Top += FString::Printf(L"%s%s (%.0f)", Index ? L", " : L"", *LandingSpots[Index].Name, LandingSpots[Index].Loot);
+        Top += FString::Printf(L"%s%s (%.0f, %d guns)", Index ? L", " : L"", *LandingSpots[Index].Name, LandingSpots[Index].Loot, LandingSpots[Index].Room);
     }
     UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %d landing spots, %d of them named locations; the richest: %s"), LandingSpots.Num(), Named, *Top);
 #endif
+}
+
+int32_t FCoreAthenaBotManager::GunsAround(const FVector& Center, float Radius) const
+{
+    const auto IsIn = [&](const FVector& Location) { return (Location.X - Center.X) * (Location.X - Center.X) + (Location.Y - Center.Y) * (Location.Y - Center.Y) < Radius * Radius; };
+    int32_t Guns = 0;
+    for (const FCoreAthenaBotContainer& Container : Containers)
+    {
+        Guns += Container.bChest && IsIn(Container.Location) ? 1 : 0;
+    }
+    for (const FCoreAthenaBotLoot& Entry : Loot)
+    {
+        Guns += Entry.bWeapon && IsIn(Entry.Location) ? 1 : 0;
+    }
+    return Guns;
 }
 
 float FCoreAthenaBotManager::LootAround(const FVector& Center, float Radius) const
@@ -3123,10 +3138,13 @@ void FCoreAthenaBotManager::AssignLandingSpots(float Now, const FAircraftFlight&
         UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: no landing spot in reach of the bus's path, the bots drop near it"));
         return;
     }
-    // Spread as 12.10's UFortServerBotManagerAthena drop location pick does (0xffff80090f129b80): from a random place in
-    // the list, the first drop zone no more used than the others, so every spot in reach gets a bot (a squad) before any
-    // gets a second, whatever its loot. Core's pick weighed the loot (Loot / (1 + Bots)^2), which sent several bots to
-    // the richest spots before the small ones got any (CoreV2 #1034). -CoreBotHotDrop sends everyone to the richest one.
+    // Spread at random by the room left at each spot, a bot for each gun there (Core's). 12.10's
+    // UFortServerBotManagerAthena drop location pick (0xffff80090f129b80) gives every drop zone in reach a bot (a squad)
+    // before any gets a second, whatever its loot; its drop zones are a list of Epic's own, while Core's spots go from
+    // three chests to a town, and the small ones filled past their guns (3.7 and 10.40 logs: 13 to 19 of 99 bots never
+    // got a gun, and a third of a lobby was out before the first circle moved). By its room a town gets more bots than a
+    // farm, as players' drops did, and no spot more than it can arm while another has room (CoreV2 #1034: the richest
+    // spots took several bots each before the small ones got any). -CoreBotHotDrop sends everyone to the richest one.
     const bool bHotDrop = Configuration::Get().bBotHotDrop;
     int32_t Assigned = 0;
     // A squad lands together (duos and squads: the team): its first bot picks the spot and the jump, its squadmates follow
@@ -3161,7 +3179,8 @@ void FCoreAthenaBotManager::AssignLandingSpots(float Now, const FAircraftFlight&
         const uint16_t Squad = SquadKeyOf(Bot.Get());
         if (const TPair<const FCandidate*, float>* Chosen = bLandsWithSquad ? SquadSpots.Find(Squad) : nullptr)
         {
-            const FCoreAthenaBotLandingSpot& Spot = LandingSpots[Chosen->Key->Spot];
+            FCoreAthenaBotLandingSpot& Spot = LandingSpots[Chosen->Key->Spot];
+            ++Spot.Bots;
             Bot->SetLandingSpot(Spot.Location, Spot.Radius, bWaitsForPlayer ? Latest : FMath::Clamp(Chosen->Value + RandomRange(0.1f, 0.6f), Earliest, Latest));
             ++Assigned;
             continue;
@@ -3176,29 +3195,41 @@ void FCoreAthenaBotManager::AssignLandingSpots(float Now, const FAircraftFlight&
         }
         else
         {
-            // The least used spots; in a large team game, of those, the ones fewest of the bot's team's squads took.
-            const auto TeamSquadsAt = [&](const FCandidate& Candidate)
+            // In a large team game, a spot the bot's team has squads at already is that much less likely.
+            const auto RoomAt = [&](const FCandidate& Candidate)
             {
+                const FCoreAthenaBotLandingSpot& Spot = LandingSpots[Candidate.Spot];
                 const int32_t* TeamSquads = bSquadsInTeams ? TeamSquadsAtSpot.Find(TeamSpotKey(Bot->GetTeam(), Candidate.Spot)) : nullptr;
-                return TeamSquads ? *TeamSquads : 0;
+                const float Taken = static_cast<float>(1 + (TeamSquads ? *TeamSquads : 0));
+                return static_cast<float>(FMath::Max(Spot.Room - Spot.Bots, 0)) / (Taken * Taken);
             };
-            int32_t LeastBots = LandingSpots[Candidates[0].Spot].Bots;
-            int32_t LeastTeamSquads = TeamSquadsAt(Candidates[0]);
+            float Total = 0.0f;
             for (const FCandidate& Candidate : Candidates)
             {
-                const int32_t Bots = LandingSpots[Candidate.Spot].Bots;
-                const int32_t TeamSquads = TeamSquadsAt(Candidate);
-                if (Bots < LeastBots || (Bots == LeastBots && TeamSquads < LeastTeamSquads))
+                Total += RoomAt(Candidate);
+            }
+            float Roll = FMath::FRand() * Total;
+            for (const FCandidate& Candidate : Candidates)
+            {
+                const float Room = RoomAt(Candidate);
+                if (Room > 0.0f)
                 {
-                    LeastBots = Bots;
-                    LeastTeamSquads = TeamSquads;
+                    Best = &Candidate;
+                    Roll -= Room;
+                    if (Roll <= 0.0f)
+                    {
+                        break;
+                    }
                 }
             }
-            const int32_t Start = FMath::Rand() % Candidates.Num();
-            for (int32_t Offset = 0; Offset < Candidates.Num() && !Best; ++Offset)
+            // All full: the least crowded for its guns.
+            if (!Best)
             {
-                const FCandidate& Candidate = Candidates[(Start + Offset) % Candidates.Num()];
-                Best = LandingSpots[Candidate.Spot].Bots == LeastBots && TeamSquadsAt(Candidate) == LeastTeamSquads ? &Candidate : nullptr;
+                const auto Crowd = [&](const FCandidate& Candidate) { return static_cast<float>(LandingSpots[Candidate.Spot].Bots) / static_cast<float>(FMath::Max(LandingSpots[Candidate.Spot].Room, 1)); };
+                for (const FCandidate& Candidate : Candidates)
+                {
+                    Best = !Best || Crowd(Candidate) < Crowd(*Best) ? &Candidate : Best;
+                }
             }
         }
         FCoreAthenaBotLandingSpot& Spot = LandingSpots[Best->Spot];
@@ -3224,7 +3255,7 @@ void FCoreAthenaBotManager::AssignLandingSpots(float Now, const FAircraftFlight&
     {
         if (Spot.Bots > 0)
         {
-            Used += FString::Printf(L"%s%s x%d", SpotsUsed++ ? L", " : L"", *Spot.Name, Spot.Bots);
+            Used += FString::Printf(L"%s%s x%d (%d guns)", SpotsUsed++ ? L", " : L"", *Spot.Name, Spot.Bots, Spot.Room);
         }
     }
     UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %d bots land at %d of %d reachable spots: %s"), Assigned, SpotsUsed, Candidates.Num(), *Used);
@@ -3999,6 +4030,56 @@ void FCoreAthenaBotManager::UpdatePlayerTeamBots(float Now)
         }
     }
 #endif
+}
+
+FVector FCoreAthenaBotManager::PickLandingGun(const FCoreAthenaBotController* Bot, const TArray<FVector>& Guns) const
+{
+    TArray<FVector> Taken;
+    FVector SquadmateSpot;
+    bool bHasSquadmate = false;
+    // As AssignLandingSpots has it: a bot without a squad in a large team lands on its own.
+    const bool bLandsWithSquad = PlaylistTeamSize > 1 && (!HasSquadsInTeams() || Bot->GetSquad() != 0);
+    for (const auto& Other : PlayerBots)
+    {
+        if (Other.Get() == Bot || (Other->GetState() != ECoreAthenaBotState::Skydiving && Other->GetState() != ECoreAthenaBotState::Landed))
+        {
+            continue;
+        }
+        Taken.Add(Other->GetDropTarget());
+        if (bLandsWithSquad && !bHasSquadmate && SquadKeyOf(Other.Get()) == SquadKeyOf(Bot))
+        {
+            bHasSquadmate = true;
+            SquadmateSpot = Other->GetDropTarget();
+        }
+    }
+    const auto NearestTaken = [&Taken](const FVector& Gun)
+    {
+        float Nearest = 1.0e12f;
+        for (const FVector& Spot : Taken)
+        {
+            Nearest = FMath::Min(Nearest, (Gun - Spot).SizeSquared());
+        }
+        return Nearest;
+    };
+    // The squad's first bot looks at a few guns at random and takes the one farthest from anyone else's; the others take the
+    // free gun nearest to its.
+    constexpr int32_t GunsLookedAt = 6;
+    constexpr float SameGun = 100.0f;
+    const FVector* Best = nullptr;
+    float BestScore = 0.0f;
+    const int32_t Looks = bHasSquadmate ? Guns.Num() : FMath::Min(Guns.Num(), GunsLookedAt);
+    for (int32_t Index = 0; Index < Looks; ++Index)
+    {
+        const FVector& Gun = Guns[bHasSquadmate ? Index : FMath::Rand() % Guns.Num()];
+        const float Free = NearestTaken(Gun);
+        const float Score = bHasSquadmate ? -(Gun - SquadmateSpot).SizeSquared() : Free;
+        if ((!bHasSquadmate || Free > SameGun * SameGun) && (!Best || Score > BestScore))
+        {
+            Best = &Gun;
+            BestScore = Score;
+        }
+    }
+    return Best ? *Best : Guns[FMath::Rand() % Guns.Num()];
 }
 
 FVector FCoreAthenaBotManager::SquadDropSpot(const FVector& PlayerLocation, const TArray<FVector>& Taken, int32_t BotIndex) const

@@ -26,6 +26,7 @@
 #include "GameFramework/Actor.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerState.h"
+#include "HAL/ThreadHeartBeat.h"
 #include "Hooks.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
@@ -2577,7 +2578,12 @@ static const TArray<FPlaysetLevel>& GetPlaysetLevels()
     }
     Reflection::FParams ScanParams(ScanPathsSynchronous, true);
     ScanParams.Set(L"InPaths", Paths);
-    ScanParams.Call(Registry);
+    {
+        // It opens every package in the folders: 7 s of the game thread in one 13.30 boot, over 30 s in the next, where the
+        // hang detector closed the server as the hub loaded.
+        const FSlowHeartBeatScope SuspendHeartBeat;
+        ScanParams.Call(Registry);
+    }
     for (const wchar_t* const Folder : Folders)
     {
         Reflection::FParams Params(GetAssetsByPath, true);

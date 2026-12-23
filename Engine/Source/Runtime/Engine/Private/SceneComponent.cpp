@@ -21,6 +21,13 @@ bool USceneComponent::SetRelativeTransform(const FTransform& NewTransform)
     return Params.Call(this);
 }
 
+bool USceneComponent::SetWorldTransform(const FTransform& NewTransform)
+{
+    UFunction* const Function = FindStaticFunction_K2_SetWorldTransform();
+    Reflection::FParams Params(Function, true);
+    return Function && Params.Set(L"NewTransform", NewTransform) && Params.Call(this);
+}
+
 void USceneComponent::SetMobility(EComponentMobility::Type NewMobility)
 {
     Reflection::FParams Params(FindStaticFunction_SetMobility(), true);

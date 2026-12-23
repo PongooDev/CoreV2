@@ -133,7 +133,7 @@ bool AFortPlayerPushableCart::SetSpline(AFortCheckPointSplineActor* SplineActor,
     // Core's: the movement's SetSpline only sets the spline and distance (12.50 0x20C04A0) and its tick moves the cart only
     // once it has speed, so the cart stayed where it was spawned. The movement's intact multicast teleports it to the
     // checkpoint on the server and on the clients connected now; clients joining later take it from ReplicatedSplineMovement.
-    Movement->MulticastTeleportToDistanceOnSpline(Spline, Distance);
+    Movement->TeleportToDistanceOnSpline(Spline, Distance);
     // Core's best guess at the stripped server code that let the cart's movement tick: bTickGroundSplineMovement is clear
     // by default, the cart Blueprint never sets it and 12.50 has no code that does (only its reflected SetBit 0x29B09B0),
     // so the tick returned at once and the target speeds SetTargetSpeeds gave moved nothing. The cart travels its route

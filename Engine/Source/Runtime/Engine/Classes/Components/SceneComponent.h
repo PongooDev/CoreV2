@@ -29,12 +29,16 @@ public:
     DefineUFunction(K2_GetComponentLocation)
     DefineUFunction(SetMobility)
     DefineUFunction(K2_SetRelativeTransform)
+    DefineUFunction(K2_SetWorldTransform)
 
     // The component's location in world space (K2_GetComponentLocation); the origin where the build has no such function.
     FVector GetComponentLocation() const;
 
     // K2_SetRelativeTransform, without a sweep, as a teleport. False where the build lacks it.
     bool SetRelativeTransform(const FTransform& NewTransform);
+
+    // K2_SetWorldTransform, without a sweep. False where the build lacks it.
+    bool SetWorldTransform(const FTransform& NewTransform);
 
     // Changes the component's mobility (the SetMobility UFunction); a Static root refuses every move once its actor is
     // initialized (CheckStaticMobilityAndWarn). Nothing where the build has no such function.

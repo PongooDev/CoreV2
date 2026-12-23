@@ -3312,6 +3312,8 @@ static int32_t VirtualSlot(uintptr_t Site)
     return Displacement > 0 && Displacement % 8 == 0 ? Displacement / 8 : -1;
 }
 
+// 0 where the slot holds none of the game's code: the table's end, or a function of Core's. A walk that runs after a swap in
+// its table steps over the latter (IsCoreFunction).
 static uintptr_t VTableEntry(void** VTable, int32_t Index)
 {
     // 7.40's controllers have more than 0x400 slots (CL-5046157: AFortPlayerControllerOutpost's
@@ -12551,6 +12553,12 @@ ptrdiff_t Finder::InventoryChangedEventsOffset(UObject* PlayerControllerDefault,
         const uintptr_t Function = VTableEntry(InterfaceVTable, Index);
         if (!Function)
         {
+            // Core's ModDurability is in by now (7a59222b, 13.00 slot 0xF; the one searched for is 0x14). Anything else ends
+            // the table.
+            if (IsCoreFunction(reinterpret_cast<uintptr_t>(InterfaceVTable[Index])))
+            {
+                continue;
+            }
             break;
         }
         for (uintptr_t Compare = FindInstruction(Function, Function + 0x40, { 0x48, 0x3B, 0x91 }); Compare; Compare = FindInstruction(Compare + 1, Function + 0x40, { 0x48, 0x3B, 0x91 }))

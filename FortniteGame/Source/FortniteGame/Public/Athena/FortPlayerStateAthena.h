@@ -175,11 +175,11 @@ public:
     // copies a callout to TeamMemberState, starts the timer that ends it (0xA70710: the server sets the replicated one
     // back to None, a client its TeamMemberState) and tells the HUD (its team member state delegate).
     DefineUProperty(uint8_t, ReplicatedTeamMemberState)
-    DefineUFunction(OnRep_ReplicatedTeamMemberState)
     static bool HasTeamMemberState() { return Member_ReplicatedTeamMemberState.IsAvailable(); }
-    // 21.40's AFortPlayerStateAthena::SetTeamMemberState, server only: the callout, replicated, its OnRep run here for
-    // the timer that ends it.
+    // 21.40's AFortPlayerStateAthena::SetTeamMemberState, server only: the callout, replicated, until
+    // ResetTeamMemberState a second later.
     void SetTeamMemberState(uint8_t NewState);
+    void ResetTeamMemberState();
 
     // The player's team, copied from its AFortTeamInfo when it joins one (0x44AB80).
     DefineUProperty(EFortTeam, TeamIndex)

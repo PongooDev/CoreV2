@@ -482,21 +482,67 @@ AFortPlayerPawn* AFortPlayerState::GetCurrentPawn() const
     return Function && Params.Call(const_cast<AFortPlayerState*>(this)) ? Params.Take<AFortPlayerPawn*>(L"ReturnValue") : nullptr;
 }
 
+namespace
+{
+    // AFortPlayerStateAthena::ResetTeamMemberStateTimer for each player who called out: the member (13.00 +0xD78) is not
+    // reflected, and its place was only read on 7.40, 10.40, 12.61 and 13.00.
+    struct FResetTeamMemberStateTimer
+    {
+        TWeakObjectPtr<AFortPlayerStateAthena> Owner;
+        FTimerHandle Handle;
+    };
+}
+
+static TArray<FResetTeamMemberStateTimer> ResetTeamMemberStateTimers;
+
+static FTimerHandle& ResetTeamMemberStateTimerOf(AFortPlayerStateAthena* PlayerState)
+{
+    const TWeakObjectPtr<AFortPlayerStateAthena> WeakState(PlayerState);
+    for (int32_t Index = ResetTeamMemberStateTimers.Num() - 1; Index >= 0; --Index)
+    {
+        if (!ResetTeamMemberStateTimers[Index].Owner.Get(true))
+        {
+            ResetTeamMemberStateTimers.RemoveAt(Index);
+        }
+    }
+    for (FResetTeamMemberStateTimer& Entry : ResetTeamMemberStateTimers)
+    {
+        if (Entry.Owner == WeakState)
+        {
+            return Entry.Handle;
+        }
+    }
+    return ResetTeamMemberStateTimers[ResetTeamMemberStateTimers.Add({ WeakState, FTimerHandle() })].Handle;
+}
+
 void AFortPlayerStateAthena::SetTeamMemberState(uint8_t NewState)
 {
 #if WITH_SERVER_CODE
-    UFunction* OnRep = FindStaticFunction_OnRep_ReplicatedTeamMemberState();
-    if (!HasTeamMemberState() || Role != ROLE_Authority)
+    // 21.40 0x1491AAC60: the state, then ResetTeamMemberState one second later. The OnRep is the clients' (13.00
+    // 0x1E4BE60) and keeps the callout on their HUD for three seconds. Run here, as Core did, its timer held the state
+    // for those three, so the same callout again (the wheel's MinQuickChatCooldown is one second) changed nothing to
+    // replicate and the squad never saw it.
+    UWorld* World = GetWorld();
+    if (!HasTeamMemberState() || Role != ROLE_Authority || !World || static_cast<uint8_t>(ReplicatedTeamMemberState) == NewState)
     {
         return;
     }
+    constexpr float ResetDelay = 1.0f;
     ReplicatedTeamMemberState = NewState;
-    if (OnRep)
-    {
-        Reflection::FParams Params(OnRep);
-        Params.Call(this);
-    }
+    World->GetTimerManager().SetTimer(ResetTeamMemberStateTimerOf(this), FTimerDelegate::CreateUObject(this, &AFortPlayerStateAthena::ResetTeamMemberState), ResetDelay, false);
     ForceNetUpdate();
+#endif
+}
+
+void AFortPlayerStateAthena::ResetTeamMemberState()
+{
+#if WITH_SERVER_CODE
+    // 21.40 0x1491A7A90, 13.00 0x1E522D0: the server's half. Sent at once, so that a callout right after it is a change.
+    if (HasTeamMemberState() && Role == ROLE_Authority)
+    {
+        ReplicatedTeamMemberState = static_cast<uint8_t>(0);
+        ForceNetUpdate();
+    }
 #endif
 }
 

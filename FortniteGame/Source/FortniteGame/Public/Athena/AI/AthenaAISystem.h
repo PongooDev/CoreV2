@@ -6,6 +6,7 @@
 
 class AActor;
 class AAthenaAIController;
+class UAthenaAIServiceManager;
 class UFortServerBotManagerAthena;
 class UNavigationSystem;
 class UWorld;
@@ -54,6 +55,10 @@ public:
     const TArray<AAthenaAIController*>& GetManagedControllers() const { return AIControllers; }
     bool IsManagedController(const AAthenaAIController* Controller) const;
     int32_t NumManagedControllers() const { return GetManagedControllers().Num(); }
+
+    // 13.40+.
+    DefineUProperty(UAthenaAIServiceManager*, AIServiceManager)
+    static bool HasAIServiceManager() { return StaticClass() && Member_AIServiceManager.IsAvailable(); }
 
     // The world's AI system when it is a UAthenaAISystem, else null (builds before 6.x, Save the World's worlds).
     static UAthenaAISystem* Get(const UWorld* World);

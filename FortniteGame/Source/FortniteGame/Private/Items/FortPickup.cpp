@@ -3,6 +3,7 @@
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
+#include "Athena/AI/Systems/AthenaAIServiceLoot.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Components/CapsuleComponent.h"
@@ -1137,7 +1138,11 @@ void AFortPickup::OnServerStopCallback(const FHitResult& Hit)
     {
         CombinePickups(this);
     }
-    if (Role == ROLE_Authority && Natives::UFortServerBotManagerAthena_LastNewPickupLootTimeOffset > 0)
+    if (UAthenaAIServiceLoot* const LootService = Role == ROLE_Authority ? UAthenaAIServiceLoot::GetCurrent(GetWorld()) : nullptr)
+    {
+        LootService->RegisterPickupLoot(*this);
+    }
+    else if (Role == ROLE_Authority && Natives::UFortServerBotManagerAthena_LastNewPickupLootTimeOffset > 0)
     {
         UFortServerBotManagerAthena::OnPickupTossEnded(this);
     }

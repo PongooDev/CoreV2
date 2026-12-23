@@ -502,6 +502,9 @@
     <Filter Include="FortniteGame\Source\FortniteGame\Public\Athena">
       <UniqueIdentifier>{7b6102db-dcac-48b4-a8cd-712cd48527a1}</UniqueIdentifier>
     </Filter>
+    <Filter Include="FortniteGame\Source\FortniteGame\Public\Athena\AI\Systems">
+      <UniqueIdentifier>{b35c1cee-76ac-4396-b5f6-f6dd85a883d5}</UniqueIdentifier>
+    </Filter>
     <Filter Include="FortniteGame\Source\FortniteGame\Public\Athena\AI">
       <UniqueIdentifier>{19be7ea5-2776-4844-bd76-6f47c260c237}</UniqueIdentifier>
     </Filter>
@@ -1725,6 +1728,12 @@
     </ClInclude>
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\Mutators\FortAthenaMutator_SpecialEvent.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Athena\Mutators</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\AI\Systems\AthenaAIServiceLoot.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\Athena\AI\Systems</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\AI\Systems\AthenaAIServiceManager.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\Athena\AI\Systems</Filter>
     </ClInclude>
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\AI\FortServerBotManagerAthena.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Athena\AI</Filter>

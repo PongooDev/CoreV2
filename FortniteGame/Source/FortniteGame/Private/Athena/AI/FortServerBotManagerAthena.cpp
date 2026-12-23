@@ -8,6 +8,7 @@
 #include "Athena/AI/FortAthenaAIBotNameData.h"
 #include "Athena/AI/AthenaNavSystem.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
+#include "Athena/AI/Systems/AthenaAIServiceLoot.h"
 #include "Athena/FortAthenaMapInfo.h"
 #include "Athena/FortAthenaSupplyDrop.h"
 #include "Athena/FortGameModeAthena.h"
@@ -142,9 +143,18 @@ void UFortServerBotManagerAthena::StartBotMutatorServices()
         // Where the build's own SetBotMutator ran instead of Core's (StartBotMutatorServicesNextTick); else a no-op.
         MakeClassDefaultsFromManagerData(this);
         BuildSupportedItemList();
-        PopulateLootOctree(this);
-        BindGamePhaseStepChanged(this);
-        StartSupplyDropStatusUpdates(this);
+        if (UAthenaAIServiceLoot::IsAvailable())
+        {
+            // 13.40+: the service has the loot octree, the game phase step's time and the supply drops.
+            AFortGameModeAthena* const GameMode = CachedGameMode;
+            UAthenaAIServiceLoot::StartTrackingSpawnedLoot(GameMode ? GameMode->GetWorld() : nullptr);
+        }
+        else
+        {
+            PopulateLootOctree(this);
+            BindGamePhaseStepChanged(this);
+            StartSupplyDropStatusUpdates(this);
+        }
         PickNextBotTeam();
     }
 #endif

@@ -2,6 +2,7 @@
 #include "Building/BuildingContainer.h"
 #include "AbilitySystemBlueprintLibrary.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
+#include "Athena/AI/Systems/AthenaAIServiceLoot.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
@@ -228,7 +229,11 @@ void ABuildingContainer::OnCeaseRelevant()
     // Epic's body is compiled out; best guess UAthenaAIServiceLoot::UnregisterChestLoot(*this) (see the header). Core's
     // bots' loot octree is the 11.00+ server bot manager's: Epic's player bots stop looking for a container searched,
     // killed or gone.
-    if (UFortServerBotManagerAthena* const BotManager = UFortServerBotManagerAthena::GetServerBotManager(this))
+    if (UAthenaAIServiceLoot* const LootService = UAthenaAIServiceLoot::GetCurrent(GetWorld()))
+    {
+        LootService->UnregisterChestLoot(*this);
+    }
+    else if (UFortServerBotManagerAthena* const BotManager = UFortServerBotManagerAthena::GetServerBotManager(this))
     {
         BotManager->RemoveLootActor(this);
     }
@@ -1335,7 +1340,11 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
         }
         // Epic's player bots (11.00+) stop looking for it (UFortServerBotManagerAthena::RemoveLootActor). Where OnCeaseRelevant
         // is restored, SetSearched's SetContainerSearched ends on it (a destroyed one had it from HandleDestroyed).
-        if (UFortServerBotManagerAthena* const BotManager = bAthena && !bOnCeaseRelevantRestored ? UFortServerBotManagerAthena::GetServerBotManager(this) : nullptr)
+        if (UAthenaAIServiceLoot* const LootService = bAthena && !bOnCeaseRelevantRestored ? UAthenaAIServiceLoot::GetCurrent(GetWorld()) : nullptr)
+        {
+            LootService->UnregisterChestLoot(*this);
+        }
+        else if (UFortServerBotManagerAthena* const BotManager = bAthena && !bOnCeaseRelevantRestored ? UFortServerBotManagerAthena::GetServerBotManager(this) : nullptr)
         {
             BotManager->RemoveLootActor(this);
         }

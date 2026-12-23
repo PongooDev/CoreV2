@@ -457,6 +457,9 @@
     <Filter Include="FortniteGame\Source\FortniteGame\Private\Athena">
       <UniqueIdentifier>{49f779b1-1547-4ef7-9c1e-060598ae6132}</UniqueIdentifier>
     </Filter>
+    <Filter Include="FortniteGame\Source\FortniteGame\Private\Athena\AI\Systems">
+      <UniqueIdentifier>{d935d759-9106-4b7c-b12f-56ac8fe6201c}</UniqueIdentifier>
+    </Filter>
     <Filter Include="FortniteGame\Source\FortniteGame\Private\Athena\AI">
       <UniqueIdentifier>{d24cef24-ff02-4c1f-8e3b-d56681e9a27c}</UniqueIdentifier>
     </Filter>
@@ -549,6 +552,9 @@
     </Filter>
     <Filter Include="FortniteGame\Source\FortniteGame\Public\Athena">
       <UniqueIdentifier>{e8f0b67e-3358-4b2a-83ec-125ed7d50359}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Source\FortniteGame\Public\Athena\AI\Systems">
+      <UniqueIdentifier>{69451c54-84c7-46c9-964c-d7dc7e4417ad}</UniqueIdentifier>
     </Filter>
     <Filter Include="FortniteGame\Source\FortniteGame\Public\Athena\AI">
       <UniqueIdentifier>{97052229-5cad-4279-9230-3ba019a91744}</UniqueIdentifier>
@@ -1840,6 +1846,12 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\AI\FortAthenaAISpawnerDataComponent_CosmeticLibrary.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Athena\AI</Filter>
     </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\AI\Systems\AthenaAIServiceLoot.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\Athena\AI\Systems</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\AI\Systems\AthenaAIServiceManager.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\Athena\AI\Systems</Filter>
+    </ClInclude>
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\AI\FortServerBotManagerAthena.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Athena\AI</Filter>
     </ClInclude>
@@ -3034,6 +3046,12 @@
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\FortSafeZoneIndicator.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Athena</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\AI\Systems\AthenaAIServiceLoot.cpp">
+      <Filter>FortniteGame\Source\FortniteGame\Private\Athena\AI\Systems</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\AI\Systems\AthenaAIServiceManager.cpp">
+      <Filter>FortniteGame\Source\FortniteGame\Private\Athena\AI\Systems</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\AI\FortServerBotManagerAthena.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Athena\AI</Filter>

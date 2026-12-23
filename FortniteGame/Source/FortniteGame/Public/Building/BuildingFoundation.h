@@ -5,6 +5,7 @@
 #include "Math/Transform.h"
 #include "ObjectLayout.h"
 #include "Reflection.h"
+#include "UObject/AssetPtr.h"
 #include "UObject/Stack.h"
 
 class ULevelStreaming;
@@ -62,6 +63,9 @@ class ABuildingFoundation : public ABuildingSMActor
 public:
     // The streamed level's package (/Temp/Game/Athena/Maps/POI/Athena_POI_City_001_43); None until it streams.
     DefineUProperty(FName, LevelToStream)
+    // The levels the plot picks from, set even while the plot is off.
+    DefineUProperty(TArray<FSoftObjectPtr>, AdditionalWorlds)
+    static bool HasAdditionalWorlds() { return Member_AdditionalWorlds.IsAvailable(); }
     // The plot's box in the foundation's space. Present on every build; it is the only bounds Core reads. (The
     // editor-built FoundationBasedBoundingBox it sat beside until 3.0 became the transient
     // StreamingData.BoundingBox (FBuildingFoundationStreamingData) in 3.1, so Core declares neither.)

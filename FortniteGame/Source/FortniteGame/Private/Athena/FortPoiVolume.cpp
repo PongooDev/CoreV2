@@ -1229,23 +1229,41 @@ static bool FindSeason11Landmark(const AFortPoiVolume* Volume, const FSubject& S
         return false;
     }
     // 13.40's Trophy: Thor's hammer. Its crater is a plot of its own (Apollo_POI_Crater_001, the calendar's TC1, off until then), at
-    // the volume's own middle: the brush is centred and unscaled. The plot's place is known before its level streams.
+    // the volume's own middle: the brush is centred and unscaled. A plot that is off has no LevelToStream, so it isn't in
+    // Data.Plots: its foundation's own list of levels names it.
     if (Key.Equals(L"trophy"))
     {
-        const FPlace* Crater = nullptr;
-        for (const auto& [Plot, PlotWords, Level] : Data.Plots)
+        if (!ABuildingFoundation::HasAdditionalWorlds())
         {
-            if (PlotWords.Contains(FString(L"poi")) && PlotWords.Contains(FString(L"crater")))
+            return false;
+        }
+        const ABuildingFoundation* Crater = nullptr;
+        for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(Data.World, ABuildingFoundation::StaticClass()))
+        {
+            ABuildingFoundation* Foundation = static_cast<ABuildingFoundation*>(Actor);
+            for (int32_t Index = 0; Foundation && Index < Foundation->AdditionalWorlds.Num(); ++Index)
             {
-                if (Crater)
+                FString Path = Foundation->AdditionalWorlds[Index].ObjectID.AssetPathName.ToString();
+                int32_t Dot = -1;
+                if (Path.FindLastChar(L'.', Dot))
+                {
+                    Path = Path.Left(Dot);
+                }
+                const FString Name = LevelAssetName(Path);
+                const TArray<FString> LevelWords = Words(Name);
+                if (!LevelWords.Contains(FString(L"poi")) || !LevelWords.Contains(FString(L"crater")))
+                {
+                    continue;
+                }
+                if (Crater && Crater != Foundation)
                 {
                     return false;
                 }
-                Crater = &Plot;
+                Crater = Foundation;
+                OutLocation = Foundation->GetTransform().Translation;
+                OutSource = FString::Printf(L"the crater's plot (%s)", *Name);
             }
         }
-        OutLocation = Crater ? Crater->Origin : FVector();
-        OutSource = Crater ? FString::Printf(L"the crater's plot (%s)", *Crater->Name) : FString();
         return Crater != nullptr;
     }
     // 13.00's Toilet Titan ("No. 2" on the map): the figure put together from bathroom fittings on the terrain, so of the

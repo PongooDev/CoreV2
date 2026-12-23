@@ -3727,6 +3727,25 @@ static void AppendRiddenCreatureTags(AFortPlayerController* Killer, FGameplayTag
 #endif
 }
 
+// The XP table's Splash_Afterlife ("Still Got 'Em": "Elimination after being knocked or eliminated") asks a Kill event for
+// Gameplay.DamageDone.Deadshot among the source tags. The native senders add DamageDone.Headshot alone (13.30 0x1EF3D20), so
+// the accolade was never earned. Best guess: Epic's stripped SendStatEventWithTags or its caller added it.
+static void AppendDeadshotTag(AFortPlayerController* Killer, FGameplayTagContainer& SourceTags)
+{
+#if WITH_SERVER_CODE
+    const FGameplayTag Deadshot{ FName(L"Gameplay.DamageDone.Deadshot", FNAME_Find) };
+    if (!Killer || Deadshot.TagName.IsNone() || !UFortPlayerControllerAthenaXPComponent::IsAvailable())
+    {
+        return;
+    }
+    const AFortPlayerPawn* const Pawn = Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Killer->GetPawn()));
+    if (!Killer->GetPawn() || (Pawn && (Pawn->bIsDBNO || Pawn->bIsDying)))
+    {
+        SourceTags.AddTag(Deadshot);
+    }
+#endif
+}
+
 // DamageTags: the damage's own tags (explosive, critical, from above), where the pawn recorded them.
 static void SendDamageEvent(UFortQuestManager* QuestManager, AActor* DamagedActor, int32_t Count, AActor* DamageCauser, const FGameplayTagContainer& DamageTags)
 {
@@ -5039,6 +5058,7 @@ static void SendStatEventWithTagsHK(UFortQuestManager* This, const void* CustomS
     if (Type == EFortQuestObjectiveStatEvent::GetKill())
     {
         AppendRiddenCreatureTags(PlayerControllerOf(PlayerInfo), EventSourceTags);
+        AppendDeadshotTag(PlayerControllerOf(PlayerInfo), EventSourceTags);
     }
     if (NeedsLocationTags(Type))
     {

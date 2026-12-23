@@ -7823,7 +7823,12 @@ void FCoreAthenaBotController::Wander(float Now)
         FVector Center;
         float Radius = 0.0f;
         FVector Around = Location;
-        const bool bHasZone = State != ECoreAthenaBotState::Warmup && Manager->GetSafeZone(Center, Radius);
+        bool bHasZone = State != ECoreAthenaBotState::Warmup && Manager->GetSafeZone(Center, Radius);
+        // The last circle closes to a point: about the circle as it is, until it is time to run in.
+        if (bHasZone && Radius <= 0.0f)
+        {
+            bHasZone = Manager->GetCurrentSafeZone(Center, Radius);
+        }
         if (bHasZone && Dist2D(Location, Center) > Radius * 0.5f)
         {
             Around = FVector(Location.X + (Center.X - Location.X) * 0.3f, Location.Y + (Center.Y - Location.Y) * 0.3f, Location.Z);
@@ -7904,7 +7909,9 @@ void FCoreAthenaBotController::Wander(float Now)
         }
         if (bHasZone && Dist2D(WanderGoal, Center) > Radius * 0.8f)
         {
+            // Across a small circle, not out of it on the other side.
             const FVector Inward = Direction2D(Location, Center);
+            Distance = FMath::Min(Distance, Dist2D(Location, Center) + Radius * 0.6f);
             WanderGoal = FVector(Location.X + Inward.X * Distance, Location.Y + Inward.Y * Distance, Location.Z);
         }
         WanderGoal = Manager->KeepToSideOfBarrier(Location, WanderGoal);

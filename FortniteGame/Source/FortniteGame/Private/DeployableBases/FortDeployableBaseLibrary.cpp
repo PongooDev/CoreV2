@@ -21,6 +21,7 @@
 #include "Pawns/FortPlayerPawn.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerControllerDeployableBase.h"
+#include "Player/FortPlayerState.h"
 #include "ReflectionParams.h"
 #include "StructArray.h"
 #include "Templates/Casts.h"
@@ -107,12 +108,17 @@ static TArray<AFortPlayerController*> PlayerControllersOf(UObject* WorldContextO
     return PlayerControllers;
 }
 
-// The Horde Skill Tree's unlocks a player owns are gameplay tags on their pawn's ability system (the homebase nodes'
-// tags, Unlocks.Horde.*).
+// The Horde Skill Tree's unlocks a player owns are gameplay tags on their ability system (the homebase nodes' tags,
+// Unlocks.Horde.*). It is the player state's, so a player waiting to respawn, who has no pawn, still has it.
 static bool OwnsUnlock(AFortPlayerController* PlayerController, const FGameplayTag& RequiredTag)
 {
     AFortPawn* Pawn = PlayerController ? static_cast<AFortPawn*>(PlayerController->MyFortPawn) : nullptr;
     UAbilitySystemComponent* AbilitySystem = Pawn ? static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent) : nullptr;
+    if (!AbilitySystem)
+    {
+        AFortPlayerState* PlayerState = PlayerController ? Cast<AFortPlayerState>(static_cast<APlayerState*>(PlayerController->PlayerState)) : nullptr;
+        AbilitySystem = PlayerState ? static_cast<UAbilitySystemComponent*>(PlayerState->AbilitySystemComponent) : nullptr;
+    }
     if (!AbilitySystem || !RequiredTag.IsValid())
     {
         return !RequiredTag.IsValid();

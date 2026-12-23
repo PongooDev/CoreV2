@@ -407,7 +407,7 @@ public:
     // The player state's own store of a death (6.02 0xC4A090, 6.01 0xC478B0; the 21.40 exports don't name it, the name is
     // Core's): InDeathInfo copied whole over DeathInfo and bInitialized set, which is what makes it a death to the game's
     // own code (IsPlayerDead, IsRespawningAllowed's storm rule, FinishRestartPlayer's move to the respawn place). The
-    // build's own function, called; only where Finder::ResolveSetDeathInfoLive found it (from 6.00).
+    // build's own function, called; only where Finder::ResolveSetDeathInfoLive found it (from 5.41).
     // 10.00 (CL-7704164) inlines it into its one caller (AFortPlayerStateAthena_SetDeathInfoInlined): Core's SetDeathInfo
     // does what the inlined copy does there.
     static bool HasSetDeathInfo()

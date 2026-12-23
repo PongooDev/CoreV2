@@ -536,8 +536,8 @@ void AFortPlayerControllerAthena::HookVTables()
     }
     AFortPlayerStateAthena::HookSecondsAliveCalls();
     // The player state's own store of a death, which the restored handler hands its FDeathInfo to (OnPawnDied). From
-    // 6.00 only: every reader of a stored death was read in 6.01's and 6.02's images (in 6.00's the store, the respawn
-    // rule, its clear and the squad bar's), no older build's, and bInitialized (from 4.4) changes what each of them
+    // 5.41 only: every reader of a stored death was read in 5.41's, 6.01's and 6.02's images (in 6.00's the store, the
+    // respawn rule, its clear and the squad bar's), no older build's, and bInitialized (from 4.4) changes what each of them
     // does. Older builds keep the report written field by field. 6.01 to 6.22 are
     // the builds whose game state reflects bAllowRespawning; 6.30 (CL-4573096) drops it and reflects the game state's
     // IsRespawningAllowed instead (AFortGameModeAthena::IsRespawningAllowed), and keeps every reader. Gated on the
@@ -548,6 +548,8 @@ void AFortPlayerControllerAthena::HookVTables()
     // 6.00 reflects neither, but has the same store (0xFFFF80091AE9A900, the knock's at 0xFFFF80091AEAC7C7), the same
     // IsRespawningAllowed (AFortGameModeAthena::HookVTables found its slot) and the same clear in RespawnPlayerAfterDeath
     // (0xFFFF80091AE77460); the pawn's death handler asks the rule right after this handler (0xFFFF80091AE98E10).
+    // 5.41 (CL-4363240) has them all too: the store 0xC57200 (the knock's at 0xC69827), the rule 0xBF1BF0, the clear in
+    // RespawnPlayerAfterDeath (0xC31300) and the same readers.
     if ((AFortGameStateAthena::HasAllowRespawning() || AFortGameStateZone::HasIsRespawningAllowed() || Natives::AFortGameModeAthena_IsRespawningAllowedIndex >= 0)
         && FDeathInfo::HasInitialized() && Natives::AFortPlayerStateAthena_ToDeathCause)
     {
@@ -828,7 +830,7 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
     {
         // The death report the death screen shows (OnRep_DeathInfo): how the player died, and who downed them, else who
         // eliminated them, else themselves. The eliminator's client gets its kill feed line.
-        // From 6.00 it is stored as the game stores one (HasSetDeathInfo): built apart, as the pawn's DBNO handling
+        // From 5.41 it is stored as the game stores one (HasSetDeathInfo): built apart, as the pawn's DBNO handling
         // builds a knock's on its stack (6.02 0xC5BE12), and handed whole to the player state's own store (0xC4A090),
         // which sets bInitialized. The stripped handler was that store's other caller: its kill feed line prints bDBNO
         // as true or false, and the knock, the one caller left, only ever stores true. Without bInitialized the death is

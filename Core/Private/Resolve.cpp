@@ -16724,6 +16724,8 @@ bool Finder::ResolveIsRespawningAllowedLive(ptrdiff_t GameplayMutatorsOffset, pt
     // (0xFFFF80091AE35CC0 in the dump: "mov rbx, [rcx+0ED8h]", then its own unreflected flag "test byte ptr [rsi+8D0h],
     // 1"), so it is taken by the rule's own reads instead: "cmp byte ptr [rdi+315h], 2" (the playlist's RespawnType is
     // InfiniteRespawnExceptStorm) and "cmp byte ptr [rbp+1004h], 0" (the player state's DeathInfo.bInitialized).
+    // 5.41 (CL-4363240 0xBF1BF0, the same slot) doesn't ask the mutators yet and makes no virtual call: it starts with
+    // its own flag ("test byte ptr [rcx+8C8h], 1" right after the prologue), then has the same two compares.
     void** VTable = CdoVTable(L"/Script/FortniteGame.FortGameModeAthena");
     const int32_t Mutators = static_cast<int32_t>(GameplayMutatorsOffset);
     const int32_t AllowRespawning = static_cast<int32_t>(AllowRespawningOffset);
@@ -16748,6 +16750,7 @@ bool Finder::ResolveIsRespawningAllowedLive(ptrdiff_t GameplayMutatorsOffset, pt
             continue;
         }
         bool bReadsMutators = false;
+        bool bTestsOwnFlagFirst = false;
         bool bTestsAllowRespawning = false;
         bool bTestsRespawnType = false;
         bool bTestsDeathInitialized = false;
@@ -16759,6 +16762,8 @@ bool Finder::ResolveIsRespawningAllowedLive(ptrdiff_t GameplayMutatorsOffset, pt
             // test byte ptr [reg+bAllowRespawning], mask
             bTestsAllowRespawning = bTestsAllowRespawning || (bFlagForm && Byte(Address) == 0xF6 && (Byte(Address + 1) & 0xF8) == 0x80 && (Byte(Address + 1) & 0x07) != 0x04
                 && *reinterpret_cast<const int32_t*>(Address + 2) == AllowRespawning && Byte(Address + 6) == AllowRespawningMask);
+            // test byte ptr [rcx+disp32], 1, as the function starts
+            bTestsOwnFlagFirst = bTestsOwnFlagFirst || (bStormRuleForm && Address < Entry + 0x18 && Byte(Address) == 0xF6 && Byte(Address + 1) == 0x81 && Byte(Address + 6) == 0x01);
             // cmp byte ptr [reg+RespawnType], 2; cmp byte ptr [reg+DeathInfo.bInitialized], 0
             const bool bCmpByte = bStormRuleForm && Byte(Address) == 0x80 && (Byte(Address + 1) & 0xF8) == 0xB8 && (Byte(Address + 1) & 0x07) != 0x04;
             bTestsRespawnType = bTestsRespawnType || (bCmpByte && *reinterpret_cast<const int32_t*>(Address + 2) == RespawnType && Byte(Address + 6) == 2);
@@ -16766,7 +16771,7 @@ bool Finder::ResolveIsRespawningAllowedLive(ptrdiff_t GameplayMutatorsOffset, pt
         }
         const bool bMatches = bFlagForm ? bTestsAllowRespawning : (bTestsRespawnType && bTestsDeathInitialized);
         // The first slot holding it: the vtables sit back to back, so a subclass's that follows repeats it.
-        if (bReadsMutators && bMatches && FindVirtualCall(Entry, End) && Entry != Function)
+        if (((bReadsMutators && FindVirtualCall(Entry, End)) || bTestsOwnFlagFirst) && bMatches && Entry != Function)
         {
             Index = Count == 0 ? Slot : Index;
             Function = Count == 0 ? Entry : Function;
@@ -16786,8 +16791,8 @@ bool Finder::ResolveIsRespawningAllowedLive(ptrdiff_t GameplayMutatorsOffset, pt
         return false;
     }
     Natives::AFortGameModeAthena_IsRespawningAllowedIndex = Index;
-    Log::Info(L"Finder: AFortGameModeAthena::IsRespawningAllowed is slot 0x{:X} (0x{:X} asks the game mode's mutators, then {})", Index, Function - Finder::ImageBase(),
-        bFlagForm ? L"the game state's bAllowRespawning" : L"the game mode's own flag and the storm rule on the stored death");
+    Log::Info(L"Finder: AFortGameModeAthena::IsRespawningAllowed is slot 0x{:X} (0x{:X} asks {})", Index, Function - Finder::ImageBase(),
+        bFlagForm ? L"the game mode's mutators, then the game state's bAllowRespawning" : L"the game mode's own flag and the storm rule on the stored death");
     return true;
 }
 

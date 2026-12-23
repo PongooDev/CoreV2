@@ -25,6 +25,7 @@
 #include "HAL/PlatformTime.h"
 #include "Misc/DateTime.h"
 #include "Templates/UnrealTemplate.h"
+#include "UObject/ObjectKey.h"
 
 #include <vector>
 
@@ -89,10 +90,10 @@ namespace
     };
 }
 
-static TMap<UObject*, FPendingIslandSave> PendingSaves;
+static TMap<FObjectKey, FPendingIslandSave> PendingSaves;
 // When each island last published, backed up or restored (the component's PublishRateLimitSeconds and the rest).
 // FPlatformTime::Seconds of each use.
-static TMap<TPair<UObject*, int32_t>, double> LastToolUse;
+static TMap<TPair<FObjectKey, int32_t>, double> LastToolUse;
 static UFunction* IslandSavedHandler = nullptr;
 
 static FString PlayerNameOf(AFortPlayerControllerAthena* Controller)
@@ -137,7 +138,7 @@ static bool RateLimited(UFortLevelSaveComponent* Component, int Tool)
 {
     const int32_t Seconds = Component->GetToolRateLimitSeconds(Tool, 60);
     const double Now = FPlatformTime::Seconds();
-    const TPair<UObject*, int32_t> Key{ reinterpret_cast<UObject*>(Component), Tool };
+    const TPair<FObjectKey, int32_t> Key{ FObjectKey(reinterpret_cast<UObject*>(Component)), Tool };
     const double* const Found = LastToolUse.Find(Key);
     if (Found && Now - *Found < static_cast<double>(FMath::Max<int32_t>(Seconds, 0)))
     {

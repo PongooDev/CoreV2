@@ -18,6 +18,7 @@
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "TimerManager.h"
+#include "UObject/ObjectKey.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 #include "Engine/World.h"
@@ -28,7 +29,7 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFortPerkSystem)
 
 // 21.40's AbilitySetHandles: 12.21's component (0x2B8) has no room for it, so the handles of the sets each component equipped
 // are kept here (FFortAbilitySetHandle is opaque to Core: its bytes, sized by its UScriptStruct).
-static TMap<const UFortControllerComponent_PerkSystem*, TArray<TArray<uint8_t>>> AbilitySetHandles;
+static TMap<FObjectKey, TArray<TArray<uint8_t>>> AbilitySetHandles;
 
 // The perk screen's three entry widgets (InfiltrationPerkSelectUI_Ver3's PerkWidget_0-2), two tech each.
 static constexpr int32_t BundlesPerRoll = 3;

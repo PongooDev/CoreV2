@@ -19,6 +19,7 @@
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
+#include "UObject/ObjectKey.h"
 #include "UObject/UObjectIterator.h"
 #include "Templates/Tuple.h"
 
@@ -32,7 +33,7 @@ static FString McpItemId(const FGuid& Guid)
     return FString::Printf(TEXT("%08X-%04X-%04X-%04X-%04X%08X"), Guid.A, Guid.B >> 16, Guid.B & 0xFFFF, Guid.C >> 16, Guid.C & 0xFFFF, Guid.D);
 }
 
-static TMap<const UObject*, TArray<TPair<FString, int32_t>>> PendingPOSTDeposits;
+static TMap<FObjectKey, TArray<TPair<FString, int32_t>>> PendingPOSTDeposits;
 static void (*OnAccountInventoryChangedOG)(UFortRegisteredPlayerInfo* This, const void* ItemChangeFlags, int64_t ProfileRevision) = nullptr;
 
 static void ServerLeaveOutpostAsParty_ImplementationHK(AFortPlayerControllerOutpost* This);

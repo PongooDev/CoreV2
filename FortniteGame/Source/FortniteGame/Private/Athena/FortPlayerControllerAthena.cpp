@@ -307,7 +307,9 @@ bool AFortPlayerControllerAthena::PlaylistRequiresPickaxe() const
     const AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     const UFortPlaylistAthena* const Playlist = GameState && AFortGameStateAthena::HasCurrentPlaylist() && UFortPlaylistAthena::HasRequirePickaxeInStartingInventory()
         ? GameState->GetCurrentPlaylist() : nullptr;
-    return !Playlist || Playlist->bRequirePickaxeInStartingInventory;
+    // The class default is true (12.40, 12.50 to 13.30's constructors). A build where it isn't says nothing with it.
+    const UFortPlaylistAthena* const Default = Playlist ? static_cast<UFortPlaylistAthena*>(UFortPlaylistAthena::StaticClass()->GetDefaultObject(false)) : nullptr;
+    return !Default || !Default->bRequirePickaxeInStartingInventory || Playlist->bRequirePickaxeInStartingInventory;
 }
 
 const FFortItemEntry* AFortPlayerControllerAthena::FindPickaxeEntry(const UFortWorldItemDefinition* Pickaxe)

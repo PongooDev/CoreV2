@@ -1,12 +1,15 @@
 #include "pch.h"
 #include "Online/FortGameSession.h"
+#include "Online/FortGameSessionDedicated.h"
 #include "Online/FortPartyBeaconHost.h"
+#include "Engine/World.h"
 #include "Finder.h"
 #include "Hooks.h"
 #include "Log.h"
 #include "MeshNetworkSubsystem.h"
 #include "Natives.h"
 #include "Templates/SharedPointer.h"
+#include "TimerManager.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
 #include "Templates/UnrealTemplate.h"
@@ -31,8 +34,41 @@ namespace
 static FVerifyAuthOriginal VerifyAuthOriginals[8];
 static int32_t VerifyAuthOriginalCount = 0;
 
+void AFortGameSessionDedicated::ResolveReservationAbandonment()
+{
+#if WITH_SERVER_CODE
+    UObject* const SessionDefault = StaticClass() && Member_ReservationAbandonmentTime.IsAvailable() ? StaticClass()->GetDefaultObject(false) : nullptr;
+    if (SessionDefault)
+    {
+        Finder::ResolveReservationAbandonmentLive(*reinterpret_cast<void***>(SessionDefault), Member_ReservationAbandonmentTime.GetOffsetChecked());
+    }
+#endif
+}
+
+// 13.40's BeginPlay (0x2735830) starts a timer of ReservationAbandonmentTime in an AFortGameModePvE's world, on Restart
+// (0x275E3F0), which doesn't ask for players; 13.30's session has no BeginPlay. In the build only Restart and the shutdown
+// (0x2761B00) clear it, so every zone would end 10 minutes after its map began, with its players. Where Epic clears it as a
+// player comes wasn't found (13.40 and 21.40 are clients); best guess: the login. A server nobody comes to still restarts.
+void AFortGameSessionDedicated::ClearReservationAbandonedTimer()
+{
+#if WITH_SERVER_CODE
+    UWorld* const World = GetWorld();
+    if (!World || Natives::AFortGameSessionDedicated_ReservationAbandonedTimerHandleOffset < 0)
+    {
+        return;
+    }
+    FTimerHandle& TimerHandle = *reinterpret_cast<FTimerHandle*>(reinterpret_cast<uint8_t*>(this) + Natives::AFortGameSessionDedicated_ReservationAbandonedTimerHandleOffset);
+    if (TimerHandle.IsValid())
+    {
+        World->GetTimerManager().ClearTimer(TimerHandle);
+        UE_LOG(LogOnlineGame, Log, TEXT("%s: a player came, the reservation's abandonment timer (%.0f s) is off"), *GetName(), static_cast<float>(ReservationAbandonmentTime));
+    }
+#endif
+}
+
 void AFortGameSession::HookVTables()
 {
+    AFortGameSessionDedicated::ResolveReservationAbandonment();
     UObject* SessionDefault = StaticClass()->GetDefaultObject(false);
     void** SessionVTable = SessionDefault ? *reinterpret_cast<void***>(SessionDefault) : nullptr;
     if (!SessionVTable || !Finder::ResolveGameSessionVerifyAuthLive(SessionVTable) || Natives::AFortGameSession_bOnVerifyAuthCompleteTestsSuccess)

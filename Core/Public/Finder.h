@@ -568,6 +568,9 @@ namespace Finder
     // AFortGameSession::OnVerifyAuthComplete's slot in SessionVTable (AFortGameSession's), and whether it tests
     // bWasSuccessful before the kick.
     bool ResolveGameSessionVerifyAuthLive(void** SessionVTable);
+    // 13.40: the timer handle AFortGameSessionDedicated::BeginPlay fills after it reads ReservationAbandonmentTime (at
+    // TimeOffset), in SessionVTable (AFortGameSessionDedicated's).
+    bool ResolveReservationAbandonmentLive(void** SessionVTable, ptrdiff_t TimeOffset);
     bool ResolveGoalManagerLive();
     bool ResolveGoalDiscouragementLive();
     // 5.0+: the build's own AFortAIGoalManager::SetFrustrationDiscouragement, from UFortBTTask_SetFrustrationDiscouragement's

@@ -37,6 +37,7 @@
 #include "UI/FrontEnd/FortMissionGenerator.h"
 #include "GameFramework/OnlineReplStructs.h"
 #include "Online/FortGameSession.h"
+#include "Online/FortGameSessionDedicated.h"
 #include "Online/FortLobbyBeaconHost.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerControllerZone.h"
@@ -795,6 +796,10 @@ APlayerController* AFortGameModeZone::Login(UPlayer* NewPlayer, ENetRole InRemot
 #if WITH_SERVER_CODE
     AFortPlayerController* FortPlayerController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(NewPlayerController));
     AFortPlayerState* PlayerState = FortPlayerController ? Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(FortPlayerController->PlayerState))) : nullptr;
+    if (AFortGameSessionDedicated* const DedicatedSession = FortPlayerController ? Cast<AFortGameSessionDedicated>(reinterpret_cast<UObject*>(static_cast<AGameSession*>(GameSession))) : nullptr)
+    {
+        DedicatedSession->ClearReservationAbandonedTimer();
+    }
     UWorld* World = GetWorld();
     AFortGameState* GameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     AFortWorldManager* WorldManager = GameState ? static_cast<AFortWorldManager*>(GameState->WorldManager) : nullptr;

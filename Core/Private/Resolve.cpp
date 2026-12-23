@@ -10511,6 +10511,41 @@ bool Finder::ResolveContextOverrideLive(void** ContextOverrideVTable)
     return true;
 }
 
+bool Finder::ResolveReservationAbandonmentLive(void** SessionVTable, ptrdiff_t TimeOffset)
+{
+    // 13.40 (CL-14113327) AFortGameSessionDedicated::BeginPlay (slot 0x65, 0x2735830), for an AFortGameModePvE:
+    // movss xmm6, [rdi+ReservationAbandonmentTime]; ...; lea rdx, [rdi+3E0h]; ...; call FTimerManager::SetTimer, on Restart.
+    constexpr int32_t MaxInstructions = 192;
+    constexpr int32_t MaxHandleDistance = 0x10;
+    const int32_t Time = static_cast<int32_t>(TimeOffset);
+    for (int32_t Index = 0; Index < 0x100; ++Index)
+    {
+        const uintptr_t Entry = VTableEntry(SessionVTable, Index);
+        if (!Entry)
+        {
+            break;
+        }
+        bool bReadsTime = false;
+        const uintptr_t Handle = Finder::TraceFind(Entry, MaxInstructions, [&](uintptr_t Instruction)
+        {
+            const bool bLoad = Byte(Instruction) == 0xF3 && Byte(Instruction + 1) == 0x0F && Byte(Instruction + 2) == 0x10 && (Byte(Instruction + 3) & 0xC0) == 0x80;
+            bReadsTime |= bLoad && *reinterpret_cast<const int32_t*>(Instruction + 4) == Time;
+            const bool bLeaRdx = (Byte(Instruction) & 0xFE) == 0x48 && Byte(Instruction + 1) == 0x8D && (Byte(Instruction + 2) & 0xF8) == 0x90;
+            const int32_t Offset = bLeaRdx ? *reinterpret_cast<const int32_t*>(Instruction + 3) : 0;
+            return bReadsTime && Offset > Time && Offset <= Time + MaxHandleDistance;
+        });
+        if (Handle)
+        {
+            Natives::AFortGameSessionDedicated_ReservationAbandonedTimerHandleOffset = *reinterpret_cast<const int32_t*>(Handle + 3);
+            Log::Info(L"Finder: AFortGameSessionDedicated::BeginPlay (slot 0x{:X}, 0x{:X}) sets a timer on Restart, its handle at +0x{:X}", Index, Entry - Finder::ImageBase(),
+                Natives::AFortGameSessionDedicated_ReservationAbandonedTimerHandleOffset);
+            return true;
+        }
+    }
+    Log::Warning(L"Finder: AFortGameSessionDedicated has ReservationAbandonmentTime (+0x{:X}), but the timer it is for wasn't found: a Save the World zone may restart with players in it", TimeOffset);
+    return false;
+}
+
 bool Finder::ResolveGameSessionVerifyAuthLive(void** SessionVTable)
 {
     // AFortGameSession::OnVerifyAuthComplete (2.4 0x70A130, 2.3 0x70D630) logs this before it kicks the player whose

@@ -15,6 +15,7 @@
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
+#include "UObject/UnrealType.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
@@ -389,6 +390,36 @@ bool FPropertyOverrideData::SetPropertyOverridesForScope(const FString& Property
     for (const FPropertyOverrideMk2& OtherOverride : Other.PropertyOverrides)
     {
         if (OtherOverride.PropertyScope != PropertyScope)
+        {
+            continue;
+        }
+        FPropertyOverrideMk2* PropertyOverride = CreateOrFindPropertyOverride(OtherOverride.PropertyName, OtherOverride.PropertyScope);
+        if (bClobberExisting || PropertyOverride->PropertyData.IsEmpty())
+        {
+            PropertyOverride->PropertyData = OtherOverride.PropertyData;
+            PropertyOverride->PropertyKnob = OtherOverride.PropertyKnob;
+            if (Target && OtherOverride.PropertyScope.IsEmpty())
+            {
+                ApplyPropertyOverrideToObject(*PropertyOverride, Target);
+            }
+            AddOrUpdateReplicatedOverride(*PropertyOverride);
+        }
+    }
+    return PropertyOverrides.Num() > 0;
+}
+
+// 21.40's name and parameters (less its IFortUserOptionSettings; the body is stripped there too): PropertyData's overrides
+// of the options in UserKnobs, the ones not set here yet unless bClobberExisting, as SetPropertyOverridesForScope.
+bool FPropertyOverrideData::SetPropertyOverridesForUserKnobs(const UPlaylistUserOptions* UserKnobs, const FPropertyOverrideData& PropertyData, bool bClobberExisting)
+{
+    if (!UserKnobs)
+    {
+        return false;
+    }
+    UObject* Target = GetMutableTarget(true);
+    for (const FPropertyOverrideMk2& OtherOverride : PropertyData.PropertyOverrides)
+    {
+        if (!UserKnobs->GetOption(OtherOverride.GetScopedName()))
         {
             continue;
         }
@@ -830,8 +861,10 @@ void FPropertyOverrideData::HookReplProviders(UClass* OptionsClass, UClass* Muta
 // GetPropertyOverrideData(const UPlaylistUserOptions*, ..., Out)) is stripped to the same bytes and the linker folded both
 // slots into one function (11.31 list 0x15B0350 and options 0x1929AD0 in slots 2 and 3). The player settings' data source
 // loop (11.31 0x16A4450) calls slot 2 with a null UserOptions, which a redirect of the shared call read as the Scope FString
-// (#994: null+8 at the island's load). Slot 2 keeps the build's body.
-void FPropertyOverrideData::HookPropertyOverrideProvider(UClass* ProviderClass, int32_t MemberOffset, const wchar_t* ProviderName, void* Replacement, int32_t& OutInterfaceOffset)
+// (#994: null+8 at the island's load). Slot 2 keeps the build's body, unless the build asks it for the ability set options
+// (HookAbilitySetOptionCalls): it then gets a replacement of its own, which takes a null UserOptions.
+void FPropertyOverrideData::HookPropertyOverrideProvider(UClass* ProviderClass, int32_t MemberOffset, const wchar_t* ProviderName, void* Replacement, int32_t& OutInterfaceOffset,
+    void* UserOptionsReplacement)
 {
 #if WITH_SERVER_CODE
     UClass* Interface = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortPropertyOverrideProvider");
@@ -880,13 +913,16 @@ void FPropertyOverrideData::HookPropertyOverrideProvider(UClass* ProviderClass, 
     const uintptr_t Stripped = reinterpret_cast<uintptr_t>(VTable[ScopeIndex]);
     const FString HookName = FString::Printf(L"%s::GetPropertyOverrideData", ProviderName);
     OutInterfaceOffset = InterfaceOffset;
+    const bool bSharedUserOptionsBody = ScopeIndex == 3 && VTable[2] == reinterpret_cast<void*>(Stripped);
     if (!Hooks::SwapVTable(*HookName, VTable, ScopeIndex, Replacement))
     {
         return;
     }
+    const FString UserOptionsHookName = FString::Printf(L"%s::GetPropertyOverrideData(UserOptions)", ProviderName);
+    const bool bUserOptionsRestored = bSharedUserOptionsBody && UserOptionsReplacement && Hooks::SwapVTable(*UserOptionsHookName, VTable, 2, UserOptionsReplacement);
     UE_LOG(LogFort, Log, TEXT("Finder: %s::GetPropertyOverrideData(Scope)'s copy of its scoped options is stripped (+0x%llX), restored in slot %d (%s), so the mutators that read it ")
         TEXT("get its options"), ProviderName, Stripped - Finder::ImageBase(), ScopeIndex,
-        ScopeIndex == 3 && VTable[2] == reinterpret_cast<void*>(Stripped) ? L"slot 2, the UserOptions overload, keeps the shared body" : L"one overload");
+        bUserOptionsRestored ? L"slot 2, the UserOptions overload, too" : bSharedUserOptionsBody ? L"slot 2, the UserOptions overload, keeps the shared body" : L"one overload");
 #endif
 }
 
@@ -918,6 +954,126 @@ bool FPropertyOverrideData::MutatorListGetPropertyOverrideDataHK(uint8_t* Provid
     UE_LOG(LogFortCreative, Log, TEXT("PLAYER OPTIONS: %s's island list gives scope %s %d value(s) (UFortMutatorListComponent::GetPropertyOverrideData)"),
         Owner ? *Owner->GetName() : TEXT("an island"), *PropertyScope, Values);
     return true;
+}
+
+// Both return true whatever UserOptions is, as the shared body does (mov al, 1 after its stripped call); a null one writes
+// nothing. The settings' collector doesn't read the answer (12.00, 12.61, 13.00 to 13.30).
+bool FPropertyOverrideData::ActorOptionsGetPropertyOverrideDataForUserOptionsHK(uint8_t* Provider, const UPlaylistUserOptions* UserOptions, FPropertyOverrideData* OutPropertyData)
+{
+    if (OutPropertyData)
+    {
+        OutPropertyData->SetPropertyOverridesForUserKnobs(UserOptions, *reinterpret_cast<const FPropertyOverrideData*>(Provider + ActorOptionsInterfaceOffset), false);
+    }
+    return true;
+}
+
+bool FPropertyOverrideData::MutatorListGetPropertyOverrideDataForUserOptionsHK(uint8_t* Provider, const UPlaylistUserOptions* UserOptions, FPropertyOverrideData* OutPropertyData)
+{
+    if (OutPropertyData)
+    {
+        OutPropertyData->SetPropertyOverridesForUserKnobs(UserOptions, *reinterpret_cast<const FPropertyOverrideData*>(Provider + MutatorListInterfaceOffset), false);
+    }
+    return true;
+}
+
+// Logged: which settings component gives the ability set it grants how many values, for a live check.
+bool FPropertyOverrideData::SetAbilitySetOptionDataCall(FPropertyOverrideData* This, const FPropertyOverrideData& Other, bool bClobberExisting)
+{
+    const bool bResult = SetPropertyOverridesFromDataCall(This, Other, bClobberExisting);
+    for (const FPropertyOverrideMk2& PropertyOverride : Other.PropertyOverrides)
+    {
+        UE_LOG(LogFortCreative, Log, TEXT("PLAYER OPTIONS: a class or team's ability set takes %s = '%s'"), *PropertyOverride.PropertyName, *PropertyOverride.PropertyData);
+    }
+    return bResult;
+}
+
+// The class and team settings mutators grant an ability set at every spawn (AbilitySetToGrant, by
+// UFortMutatorContextComponent, which revokes the last spawn's first: 12.61 0x23D2D40), and its abilities read their options
+// from the settings component (UFortGameplayAbility::ApplySourcePropertyOverrides, then the component's
+// ApplyPropertyOverridesToObject on its AbilitySetOptionData). The function that collects a class's or team's settings from
+// its devices (12.61 0x1AE3E80; 13.00 to 13.30 have the same one) asks each device for the options in AbilitySetOptions
+// (IFortPropertyOverrideProvider slot 2), then:
+// - SetPropertyOverrides(AbilitySetOptions, false) on what it collected, for the ones no device sets (0x1AE4144),
+// - AbilitySetOptionData emptied (intact) and SetPropertyOverrides(collected, true) on it (0x1AE41E0).
+// All three are stripped, so the devices' Movement Multiplier (Ability_Mutators_UserKnobsList's one option) did nothing.
+// 12.00 has the last part in a function of its own (0x194209F in 0x1941FB0, called from the collector right after
+// 0x1941EF7). Found by the InventoryItems name that part notifies of.
+bool FPropertyOverrideData::HookAbilitySetOptionCalls()
+{
+#if WITH_SERVER_CODE
+    UClass* SettingsClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortPlayerSettingsComponentBase");
+    UProperty* OptionData = SettingsClass ? SettingsClass->FindPropertyByName(FName(L"AbilitySetOptionData", FNAME_Find)) : nullptr;
+    if (!OptionData)
+    {
+        return false;
+    }
+    static constexpr uint8_t MovR8bOne[3] = { 0x41, 0xB0, 0x01 };
+    static constexpr uint8_t XorR8d[3] = { 0x45, 0x33, 0xC0 };
+    uintptr_t SetOptionData = 0;
+    uintptr_t SetFunction = 0;
+    for (const uintptr_t Ref : Finder::StringRefs(L"InventoryItems"))
+    {
+        const uintptr_t Function = Finder::FunctionStart(Ref);
+        const uintptr_t Site = Function ? FindFalseStubSite(Function, OptionData->GetOffset_ForInternal(), 16) : 0;
+        if (Site && SetsUpWith(Site, MovR8bOne))
+        {
+            SetOptionData = Site;
+            SetFunction = Function;
+            break;
+        }
+    }
+    if (!SetOptionData)
+    {
+        UE_LOG(LogFort, Log, TEXT("Finder: the class and team settings' AbilitySetOptionData has no stripped call in this build"));
+        return false;
+    }
+    // The defaults' call: the shared return-false function on a local (lea rcx, [rsp+disp8]; xor r8d, r8d).
+    const auto FindDefaultsSite = [](uintptr_t Function) -> uintptr_t
+    {
+        uintptr_t Found = 0;
+        for (const auto& [Site, Target] : Function ? Finder::DecodedDirectCalls(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            const uint8_t* Code = reinterpret_cast<const uint8_t*>(Site);
+            if (IsFalseStub(Target) && SetsUpWith(Site, XorR8d, 3) && Code[-8] == 0x48 && Code[-7] == 0x8D && Code[-6] == 0x4C && Code[-5] == 0x24)
+            {
+                Found = Found ? UINTPTR_MAX : Site;
+            }
+        }
+        return Found == UINTPTR_MAX ? 0 : Found;
+    };
+    uintptr_t SetDefaults = FindDefaultsSite(SetFunction);
+    if (!SetDefaults)
+    {
+        for (const uintptr_t Call : Finder::CallsTo(SetFunction, false))
+        {
+            if ((SetDefaults = FindDefaultsSite(Finder::FunctionStart(Call))) != 0)
+            {
+                break;
+            }
+        }
+    }
+    if (!SetDefaults)
+    {
+        UE_LOG(LogFort, Error, TEXT("Finder: the class and team settings' ability set options: only one of the two stripped calls found (+0x%llX), so the Movement Multiplier does nothing"),
+            SetOptionData - Finder::ImageBase());
+        return false;
+    }
+    Hooks::RedirectCall(L"class and team settings -> FPropertyOverrideData::SetPropertyOverrides(AbilitySetOptions)", reinterpret_cast<uint8_t*>(SetDefaults),
+        reinterpret_cast<void*>(&SetPropertyOverridesForAbilitySetCall));
+    Hooks::RedirectCall(L"class and team settings -> AbilitySetOptionData.SetPropertyOverrides", reinterpret_cast<uint8_t*>(SetOptionData),
+        reinterpret_cast<void*>(&SetAbilitySetOptionDataCall));
+    UE_LOG(LogFort, Log, TEXT("Finder: the class and team settings' ability set options are stripped, restored at +0x%llX and +0x%llX"), SetDefaults - Finder::ImageBase(),
+        SetOptionData - Finder::ImageBase());
+    return true;
+#else
+    return false;
+#endif
+}
+
+// A settings mutator with no AbilitySetOptions passes null.
+bool FPropertyOverrideData::SetPropertyOverridesForAbilitySetCall(FPropertyOverrideData* This, const UPlaylistUserOptions* UserOptions, bool bClobberExisting)
+{
+    return UserOptions && SetPropertyOverridesFromOptionsCall(This, UserOptions, bClobberExisting);
 }
 
 // 9.30 (CL-7095426) turns FPropertyOverrideData into a plain array whose values replicate through the world's shared list
@@ -1058,10 +1214,11 @@ void FPropertyOverrideData::HookCallSites(int32_t GetOptionValueFromNameOffset)
         reinterpret_cast<void*>(&RemovePropertyOverrideCall));
     bRestored = true;
     HookReplProviders(OptionsClass, MutatorListClass);
+    const bool bAbilitySetOptions = HookAbilitySetOptionCalls();
     HookPropertyOverrideProvider(OptionsClass, PlayerOptionDataOffset, L"UFortActorOptionsComponent", reinterpret_cast<void*>(&ActorOptionsGetPropertyOverrideDataHK),
-        ActorOptionsInterfaceOffset);
+        ActorOptionsInterfaceOffset, bAbilitySetOptions ? reinterpret_cast<void*>(&ActorOptionsGetPropertyOverrideDataForUserOptionsHK) : nullptr);
     HookPropertyOverrideProvider(MutatorListClass, PropertyOverrideArrayOffset, L"UFortMutatorListComponent", reinterpret_cast<void*>(&MutatorListGetPropertyOverrideDataHK),
-        MutatorListInterfaceOffset);
+        MutatorListInterfaceOffset, bAbilitySetOptions ? reinterpret_cast<void*>(&MutatorListGetPropertyOverrideDataForUserOptionsHK) : nullptr);
 
     const uintptr_t Base = Finder::ImageBase();
     UE_LOG(LogFort, Log, TEXT("Finder: FPropertyOverrideData's writers are stripped, restored at 7 calls (island +0x%llX/+0x%llX, volume link +0x%llX/+0x%llX, BeginPlay +0x%llX and ")

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AI/FortAIEncounterInfo.h"
+#include "AIController.h"
 #include "Containers/Array.h"
 #include "FortTeamInfo.h"
 #include "GameFramework/Actor.h"
@@ -72,14 +73,6 @@ struct FAIAssignmentInfo
 
     TStructArray<FAIDiscouragedGoalTimer>& GetDiscouragedGoalTimers() const;
     void ClearExpiredFrustrationDiscouragements(double CurrentTime);
-};
-
-class AAIController : public AController
-{
-    DefineUnrealClass(AAIController, AIModule)
-
-public:
-    DefineUProperty(UObject*, PerceptionComponent)
 };
 
 class AFortAIController : public AAIController

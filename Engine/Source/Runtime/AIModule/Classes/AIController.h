@@ -34,6 +34,7 @@ public:
     // calls InitPlayerState then), so it must be set before the controller finishes spawning.
     DefineBitfieldUProperty(bWantsPlayerState)
     DefineBitfieldUProperty(bStopAILogicOnUnposses)
+    DefineUProperty(UObject*, PerceptionComponent)
 
     // Moves the pawn to Dest; without bUsePathfinding it goes in a straight line (no navigation data needed).
     EPathFollowingRequestResult::Type MoveToLocation(const FVector& Dest, float AcceptanceRadius = -1.0f, bool bStopOnOverlap = true, bool bUsePathfinding = true,

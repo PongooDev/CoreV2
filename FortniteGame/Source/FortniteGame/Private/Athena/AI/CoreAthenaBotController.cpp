@@ -11943,16 +11943,30 @@ static float AthenaGameDataValue(const wchar_t* Row, float Default)
 
 // GE_Athena_DBNO_Start heals a downed pawn to Default.DBNO.InitialHealth; GE_Athena_DBNO_Bleed takes
 // Default.DBNO.BleedDamage every Default.DBNO.BleedTick s.
-static float DBNOInitialHealth()
+// A playlist's game data can replace the rows (13.30: Mash's ReviveHealth 100, Beagles' BleedDamage 0), and one process
+// serves many matches: they are read once per world, as its bots first ask for them.
+struct FDBNOValues
 {
-    static const float InitialHealth = FMath::Max(AthenaGameDataValue(L"Default.DBNO.InitialHealth", 100.0f), 1.0f);
-    return InitialHealth;
-}
+    float InitialHealth = 100.0f;
+    float BleedDamage = 1.0f;
+    float BleedTick = 1.0f;
+    float ReviveHealth = 30.0f;
+};
 
-static float DBNOBleedTick()
+static const FDBNOValues& GetDBNOValues()
 {
-    static const float BleedTick = FMath::Max(AthenaGameDataValue(L"Default.DBNO.BleedTick", 1.0f), 0.1f);
-    return BleedTick;
+    static FDBNOValues Values;
+    static TWeakObjectPtr<UWorld> ValuesWorld;
+    UWorld* const World = GWorld;
+    if (!World || ValuesWorld.Get() != World)
+    {
+        ValuesWorld = World;
+        Values.InitialHealth = FMath::Max(AthenaGameDataValue(L"Default.DBNO.InitialHealth", 100.0f), 1.0f);
+        Values.BleedDamage = AthenaGameDataValue(L"Default.DBNO.BleedDamage", 1.0f);
+        Values.BleedTick = FMath::Max(AthenaGameDataValue(L"Default.DBNO.BleedTick", 1.0f), 0.1f);
+        Values.ReviveHealth = AthenaGameDataValue(L"Default.DBNO.ReviveHealth", 30.0f);
+    }
+    return Values;
 }
 
 // GAB_AthenaDBNO is active on the pawn (it applies the bleed, GE_Athena_DBNO_Bleed, and removes it as it ends).
@@ -12005,7 +12019,7 @@ void FCoreAthenaBotController::EnterDBNO(AFortPlayerStateAthena* InDowner, float
         return;
     }
     Pawn->bIsDBNO = true;
-    Pawn->SetHealth(DBNOInitialHealth());
+    Pawn->SetHealth(GetDBNOValues().InitialHealth);
     if (Natives::AFortPlayerPawn_UpdateDBNOInteractCollision)
     {
         Natives::AFortPlayerPawn_UpdateDBNOInteractCollision(reinterpret_cast<AFortPawn*>(Pawn));
@@ -12066,7 +12080,7 @@ void FCoreAthenaBotController::OnEnteredDBNO(AFortPlayerStateAthena* InDowner, f
     Downer = InDowner;
     DBNOStartedAt = Now;
     bDBNOHealed = bHealed;
-    NextBleedTime = Now + DBNOBleedTick();
+    NextBleedTime = Now + GetDBNOValues().BleedTick;
     AFortPlayerPawnAthena* Pawn = GetPawn();
     LastDBNOHealth = Pawn ? Pawn->GetHealth() : 0.0f;
     ++TimesDowned;
@@ -12140,12 +12154,12 @@ void FCoreAthenaBotController::Downed(float Now)
         }
         else
         {
-            Pawn->SetHealth(DBNOInitialHealth());
+            Pawn->SetHealth(GetDBNOValues().InitialHealth);
             bDBNOHealed = true;
             UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s had no DBNO health from the game's DBNO ability, Core gives it %.0f"), *BotName, Pawn->GetHealth());
         }
         LastDBNOHealth = Pawn->GetHealth();
-        NextBleedTime = Now + DBNOBleedTick();
+        NextBleedTime = Now + GetDBNOValues().BleedTick;
     }
     if (!bTeammateUp)
     {
@@ -12158,8 +12172,8 @@ void FCoreAthenaBotController::Downed(float Now)
     // moved.
     if (Now >= NextBleedTime)
     {
-        static const float BleedDamage = AthenaGameDataValue(L"Default.DBNO.BleedDamage", 1.0f);
-        const float BleedTick = DBNOBleedTick();
+        const float BleedDamage = GetDBNOValues().BleedDamage;
+        const float BleedTick = GetDBNOValues().BleedTick;
         NextBleedTime = Now + BleedTick;
         const float Health = Pawn->GetHealth();
         const bool bCoreBleeds = !HasDBNOAbilityActive(Pawn) && Health >= LastDBNOHealth - 0.01f && Health > 0.0f;
@@ -12275,7 +12289,7 @@ bool FCoreAthenaBotController::ReviveTeammate(float Now)
     {
         float Best = 1e9f;
         // Farther than 60 m, one it reaches before it has bled out (Epic's bots set off all the same).
-        static const float BleedPerSecond = FMath::Max(AthenaGameDataValue(L"Default.DBNO.BleedDamage", 1.0f), 0.01f) / DBNOBleedTick();
+        const float BleedPerSecond = FMath::Max(GetDBNOValues().BleedDamage, 0.01f) / GetDBNOValues().BleedTick;
         const auto DistanceTo = [&](AFortPlayerPawnAthena* Downed)
         {
             if (!Downed || !Downed->bIsDBNO || InStorm(Downed))
@@ -12385,7 +12399,7 @@ bool FCoreAthenaBotController::ReviveTeammate(float Now)
     {
         // The game's revive refused the AI controller (CanReviveFromDBNO): Core gets the pawn up as the revive effect
         // would (GE_Athena_Revive: AthenaGameData Default.DBNO.ReviveHealth), and ends its DBNO ability.
-        static const float ReviveHealth = AthenaGameDataValue(L"Default.DBNO.ReviveHealth", 30.0f);
+        const float ReviveHealth = GetDBNOValues().ReviveHealth;
         Downed->bIsDBNO = false;
         Downed->SetHealth(FMath::Max(ReviveHealth, 1.0f));
         if (Natives::AFortPlayerPawn_UpdateDBNOInteractCollision)

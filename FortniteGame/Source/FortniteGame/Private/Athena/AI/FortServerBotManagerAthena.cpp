@@ -5,6 +5,7 @@
 #include "AIController.h"
 #include "Athena/AI/CoreAthenaBotController.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
+#include "Athena/AI/FortAthenaAIBotCustomizationData.h"
 #include "Athena/AI/FortAthenaAIBotNameData.h"
 #include "Athena/AI/AthenaNavSystem.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
@@ -2314,6 +2315,28 @@ APawn* UFortServerBotManagerAthena::SpawnAI(const FVector& InSpawnLocation, cons
     Reflection::FParams Params(Function);
     return Function && Params.Set(L"InSpawnLocation", InSpawnLocation) && Params.Set(L"InSpawnRotation", InSpawnRotation)
         && Params.Set(L"AISpawnerComponentList", AISpawnerComponentList) && Params.Call(reinterpret_cast<UObject*>(this)) ? Params.Take<APawn*>(L"ReturnValue") : nullptr;
+}
+
+bool UFortServerBotManagerAthena::HasSpawnBot()
+{
+    return StaticClass() && FindStaticFunction_SpawnBot() && FFortAthenaAIBotRunTimeCustomizationData::StaticStruct();
+}
+
+APawn* UFortServerBotManagerAthena::SpawnBot(const FVector& InSpawnLocation, const FRotator& InSpawnRotation, UFortAthenaAIBotCustomizationData* InBotData, const FGameplayTag& PredefinedCosmeticSetTag)
+{
+    if (!HasSpawnBot())
+    {
+        return nullptr;
+    }
+    Reflection::FParams Params(FindStaticFunction_SpawnBot(), true);
+    FFortAthenaAIBotRunTimeCustomizationData* const RuntimeBotData = static_cast<FFortAthenaAIBotRunTimeCustomizationData*>(Params.GetAddress(L"InRuntimeBotData"));
+    if (!RuntimeBotData)
+    {
+        return nullptr;
+    }
+    RuntimeBotData->PredefinedCosmeticSetTag = PredefinedCosmeticSetTag;
+    return Params.Set(L"InSpawnLocation", InSpawnLocation) && Params.Set(L"InSpawnRotation", InSpawnRotation) && Params.Set(L"InBotData", InBotData)
+        && Params.Call(reinterpret_cast<UObject*>(this)) ? Params.Take<APawn*>(L"ReturnValue") : nullptr;
 }
 
 void UFortServerBotManagerAthena::HookEvaluatorCall(const wchar_t* Name, uint8_t* Call)

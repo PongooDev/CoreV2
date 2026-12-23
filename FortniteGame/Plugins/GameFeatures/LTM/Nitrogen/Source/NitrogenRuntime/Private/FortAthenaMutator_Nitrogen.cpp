@@ -14,6 +14,7 @@
 #include "Creative/CreativeQuickbarComponent.h"
 #include "Engine/World.h"
 #include "Finder.h"
+#include "FortTeamInfo.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
@@ -28,6 +29,7 @@
 #include "Math/UnrealMathUtility.h"
 #include "Natives.h"
 #include "NitrogenPlayerComponent.h"
+#include "NitrogenTraversePoint.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
@@ -63,6 +65,8 @@ struct FNitrogenMatchState
     FGameplayTagContainer Locations;
     TArray<FNitrogenSquad> Squads;
     TArray<FWeakObjectPtr> PlayersSetUp;
+    TArray<TWeakObjectPtr<ANitrogenTraversePoint>> PickUpPoints;
+    uint32_t LastTeamUpdateId = 0;
 };
 static FNitrogenMatchState NitrogenMatchState;
 
@@ -122,12 +126,6 @@ static AFortPlayerPawnAthena* LivingPawnOf(AController* Controller)
     return Pawn && !Pawn->IsDead() ? Pawn : nullptr;
 }
 
-static UNitrogenPlayerComponent* PlayerComponentOf(AController* Controller)
-{
-    const TArray<UActorComponent*> Components = Controller && UNitrogenPlayerComponent::IsAvailable() ? reinterpret_cast<AActor*>(Controller)->GetComponentsByClass(UNitrogenPlayerComponent::StaticClass()) : TArray<UActorComponent*>();
-    return Components.Num() > 0 ? static_cast<UNitrogenPlayerComponent*>(Components[0]) : nullptr;
-}
-
 // The playlist's one mutator of a class: Epic's writes of TeleportMutator and GameStartCountdownMutator are stripped.
 template <typename MutatorType>
 static MutatorType* FindMutator(const AFortAthenaMutator_Nitrogen* Mutator)
@@ -158,6 +156,15 @@ bool AFortAthenaMutator_Nitrogen::HasVehicles()
         && Member_NitrogenVehiclesList.IsAvailable() && Member_VehicleSpawnZOffset.IsAvailable() && Member_NumOfExtraVehiclesToMaintain.IsAvailable()
         && Member_VehicleOverlapCheckBoxExtent.IsAvailable() && Member_MatchStartVehicleCleanupTags.IsAvailable() && AFortAthenaVehicle::HasSeatDelegates();
     return bAvailable && AFortAthenaVehicle::HasForceSeatSinglePawn();
+}
+
+bool AFortAthenaMutator_Nitrogen::HasFares()
+{
+    static const bool bAvailable = HasVehicles() && ANitrogenFare::IsAvailable() && FNitrogenFareDistanceValue::IsAvailable() && FNitrogenTeamData::IsAvailable() && Member_NitrogenFareClass.IsAvailable()
+        && Member_bAllowSharedDropOffs.IsAvailable() && Member_MinimumDistanceBetweenPickupPoints.IsAvailable() && Member_PassengerDespawnDelay.IsAvailable()
+        && Member_SortedTeamDataByScore.IsAvailable() && Member_UnassignedDistanceBasedDropoffPointsArray.IsAvailable() && Member_CurrentFares.IsAvailable();
+    // The score's offset comes with the TDM mutator's override.
+    return bAvailable && (Natives::AFortTeamInfoAthena_CurrentTeamScore > 0 || (AFortAthenaMutator_TDM::HasOnPostEarnedKill() && Natives::AFortTeamInfoAthena_CurrentTeamScore > 0));
 }
 
 TArray<FNitrogenRespawnData>* AFortAthenaMutator_Nitrogen::GetNitrogenRespawnInfo() const
@@ -371,6 +378,8 @@ void AFortAthenaMutator_Nitrogen::BeginTeleportingPlayers()
         Players.Add(Player);
     }
     ForceNetUpdate();
+    SetUpTeamData();
+    CreateFares();
     AFortAthenaMutator_SynchronizedTeleport* const Teleport = FindMutator<AFortAthenaMutator_SynchronizedTeleport>(this);
     TeleportMutator = Teleport;
     UE_LOG(LogNitrogen, Log, TEXT("Joy Ride: %d players in %d squads go to their starts%s"), Players.Num(), Squads.Num(), Teleport ? TEXT("") : TEXT(" (no teleport mutator, they stay)"));
@@ -661,6 +670,335 @@ void AFortAthenaMutator_Nitrogen::OnNitrogenVehicleDestroyed(AActor* VehicleDest
         }
     }
     ForceNetUpdate();
+    if (ANitrogenFare* const Fare = HasFares() ? FindFareIn(static_cast<AFortAthenaVehicle*>(reinterpret_cast<UObject*>(VehicleDestroyed))) : nullptr)
+    {
+        Fare->OnVehicleDestroyed(VehicleDestroyed);
+    }
+#endif
+}
+
+void AFortAthenaMutator_Nitrogen::OnVehicleRidersChanged()
+{
+#if WITH_SERVER_CODE
+    for (ANitrogenFare* const Fare : HasFares() ? static_cast<TArray<ANitrogenFare*>&>(CurrentFares) : TArray<ANitrogenFare*>())
+    {
+        if (const AFortAthenaVehicle* const Vehicle = Fare ? Fare->GetVehicle() : nullptr)
+        {
+            Fare->OnVehicleDriverChanged(GetDriverOf(Vehicle));
+        }
+    }
+    UpdatePlayerlessVehicles();
+#endif
+}
+
+AFortPlayerStateAthena* AFortAthenaMutator_Nitrogen::GetDriverOf(const AFortAthenaVehicle* Vehicle)
+{
+    AFortPawn* const Driver = Vehicle ? Vehicle->GetPawnAtSeat(0) : nullptr;
+    return Driver ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(static_cast<APawn*>(Driver)->PlayerState))) : nullptr;
+}
+
+AFortAthenaVehicle* AFortAthenaMutator_Nitrogen::GetVehicleDrivenBy(AFortPlayerStateAthena* PlayerState)
+{
+    AFortPlayerPawnAthena* const Pawn = LivingPawnOf(ControllerOf(PlayerState));
+    AFortAthenaVehicle* const Vehicle = Pawn ? Cast<AFortAthenaVehicle>(reinterpret_cast<UObject*>(Pawn->GetVehicleActor())) : nullptr;
+    return Vehicle && GetDriverOf(Vehicle) == PlayerState ? Vehicle : nullptr;
+}
+
+ANitrogenFare* AFortAthenaMutator_Nitrogen::FindWaitingFareAt(const ANitrogenTraversePoint* PickUpPoint) const
+{
+    ANitrogenFare** const Fare = static_cast<TArray<ANitrogenFare*>&>(CurrentFares).FindByPredicate([PickUpPoint](ANitrogenFare* Other) { return Other && !Other->bPassengerPickedUp && Other->PickUpPoint == PickUpPoint; });
+    return Fare ? *Fare : nullptr;
+}
+
+ANitrogenFare* AFortAthenaMutator_Nitrogen::FindFareIn(const AFortAthenaVehicle* Vehicle) const
+{
+    ANitrogenFare** const Fare = Vehicle ? static_cast<TArray<ANitrogenFare*>&>(CurrentFares).FindByPredicate([Vehicle](ANitrogenFare* Other) { return Other && Other->GetVehicle() == Vehicle; }) : nullptr;
+    return Fare ? *Fare : nullptr;
+}
+
+FNitrogenTeamData* AFortAthenaMutator_Nitrogen::FindOrAddTeamData(AFortPlayerStateAthena* PlayerState)
+{
+    AFortTeamInfo* const TeamInfo = PlayerState ? static_cast<AFortTeamInfo*>(PlayerState->PlayerTeam) : nullptr;
+    AFortTeamInfoAthena* const Team = TeamInfo ? Cast<AFortTeamInfoAthena>(reinterpret_cast<UObject*>(TeamInfo)) : nullptr;
+    if (!Team)
+    {
+        return nullptr;
+    }
+    TStructArray<FNitrogenTeamData>& Teams = SortedTeamDataByScore;
+    const uint8_t TeamId = static_cast<uint8_t>(PlayerState->TeamIndex);
+    for (int32_t Index = 0; Index < Teams.Num(); ++Index)
+    {
+        if (Teams[Index].TeamId == TeamId)
+        {
+            return &Teams[Index];
+        }
+    }
+    FNitrogenTeamData& Data = Teams.AddDefaulted();
+    Data.TeamId = TeamId;
+    Data.TeamInfoAthena = Team;
+    Data.TeamPlacement = Teams.Num();
+    return &Data;
+}
+
+void AFortAthenaMutator_Nitrogen::SetUpTeamData()
+{
+#if WITH_SERVER_CODE
+    AFortGameStateAthena* const GameState = HasFares() ? GameStateOf(this) : nullptr;
+    if (!GameState)
+    {
+        return;
+    }
+    for (APlayerState* const State : static_cast<TArray<APlayerState*>&>(GameState->PlayerArray))
+    {
+        AFortPlayerStateAthena* const PlayerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(State));
+        if (ControllerOf(PlayerState))
+        {
+            FindOrAddTeamData(PlayerState);
+        }
+    }
+    ForceNetUpdate();
+#endif
+}
+
+void AFortAthenaMutator_Nitrogen::AddTeamScore(AFortPlayerStateAthena* PlayerState, int32_t Points, ENitrogenScoreReason Reason)
+{
+#if WITH_SERVER_CODE
+    FNitrogenTeamData* const Data = HasFares() && Points != 0 ? FindOrAddTeamData(PlayerState) : nullptr;
+    if (!Data)
+    {
+        return;
+    }
+    // The game mode ranks the teams by it and ends the match at the playlist's goal score.
+    int32_t& CurrentTeamScore = *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(static_cast<AFortTeamInfoAthena*>(Data->TeamInfoAthena)) + Natives::AFortTeamInfoAthena_CurrentTeamScore);
+    CurrentTeamScore += Points;
+    Data->TeamScore = CurrentTeamScore;
+    Data->ScoreReason = Reason;
+    Data->ScoringPlayer = PlayerState;
+    // A delivery scores up to three times in one frame: the clients get the last ScoreReason only, and the whole score.
+    Data->UpdateId = ++MatchStateOf(this).LastTeamUpdateId;
+
+    // The one team moves up past those it has overtaken.
+    TStructArray<FNitrogenTeamData>& Teams = SortedTeamDataByScore;
+    const int32_t Size = TStructArray<FNitrogenTeamData>::ElementSize();
+    TArray<uint8_t> Moved;
+    Moved.AddZeroed(Size);
+    int32_t Place = static_cast<int32_t>((reinterpret_cast<uint8_t*>(Data) - static_cast<uint8_t*>(Teams.GetData())) / Size);
+    for (; Place > 0 && Teams[Place].TeamScore > Teams[Place - 1].TeamScore; --Place)
+    {
+        FMemory::Memcpy(Moved.GetData(), &Teams[Place], Size);
+        FMemory::Memcpy(static_cast<void*>(&Teams[Place]), &Teams[Place - 1], Size);
+        FMemory::Memcpy(static_cast<void*>(&Teams[Place - 1]), Moved.GetData(), Size);
+    }
+    for (int32_t Index = 0; Index < Teams.Num(); ++Index)
+    {
+        Teams[Index].TeamPlacement = Index + 1;
+    }
+    ForceNetUpdate();
+    UE_LOG(LogNitrogen, Log, TEXT("Joy Ride: %d points for team %d (reason %d), %d now, place %d"), Points, static_cast<int32_t>(static_cast<uint8_t>(PlayerState->TeamIndex)), static_cast<int32_t>(Reason), CurrentTeamScore, Place + 1);
+#endif
+}
+
+void AFortAthenaMutator_Nitrogen::CreateFares()
+{
+#if WITH_SERVER_CODE
+    FNitrogenMatchState& State = MatchStateOf(this);
+    TStructArray<FNitrogenPOICombinationMap>& Combinations = NitrogenPOICombinationList;
+    UClass* const FareClass = HasFares() ? static_cast<UClass*>(NitrogenFareClass) : nullptr;
+    if (!FareClass || !FareClass->IsChildOf(ANitrogenFare::StaticClass()) || !ANitrogenTraversePoint::HookVTable() || State.POICombinationIndex < 0)
+    {
+        UE_LOG(LogNitrogen, Warning, TEXT("Joy Ride: no fares (members %d, class %s, locations %d)"), HasFares() ? 1 : 0, FareClass ? *FareClass->GetName() : TEXT("none"), State.POICombinationIndex);
+        return;
+    }
+    TArray<ANitrogenTraversePoint*> DropOffs;
+    State.PickUpPoints.Empty();
+    for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(this, ANitrogenTraversePoint::StaticClass()))
+    {
+        ANitrogenTraversePoint* const Point = static_cast<ANitrogenTraversePoint*>(reinterpret_cast<UObject*>(Actor));
+        if (!static_cast<const FGameplayTagContainer&>(Point->TraversePointGameplayTags).HasAny(State.Locations))
+        {
+            continue;
+        }
+        if (Point->CurrentNitrogenTraversePointMode == ENitrogenTraversePointMode::DropOff)
+        {
+            DropOffs.Add(Point);
+        }
+        else
+        {
+            State.PickUpPoints.Add(TWeakObjectPtr<ANitrogenTraversePoint>(Point));
+        }
+    }
+    UnassignedDistanceBasedDropoffPointsArray = DropOffs;
+
+    int32_t NumWanted = 0;
+    for (auto& Pair : Combinations[State.POICombinationIndex].GetPOICombinationMap())
+    {
+        TStructArray<FNitrogenFareDistanceValue>& Distances = Pair.Value.GetFareDistanceValues();
+        for (int32_t Index = 0; Index < Distances.Num(); ++Index)
+        {
+            const int32_t NumFares = static_cast<int32_t>(Distances[Index].NumFares.GetValueAtLevel(0.0f));
+            NumWanted += NumFares;
+            for (int32_t Fare = 0; Fare < NumFares && CreateFare(Pair.Key, Index); ++Fare)
+            {
+            }
+        }
+    }
+    int32_t NumPassengers = 0;
+    for (ANitrogenFare* const Fare : static_cast<TArray<ANitrogenFare*>&>(CurrentFares))
+    {
+        NumPassengers += Fare && Fare->Passenger ? 1 : 0;
+    }
+    UE_LOG(LogNitrogen, Log, TEXT("Joy Ride: %d of %d fares, %d passengers, from %d pick-ups and %d drop-offs"), static_cast<TArray<ANitrogenFare*>&>(CurrentFares).Num(), NumWanted, NumPassengers,
+        State.PickUpPoints.Num(), DropOffs.Num());
+#endif
+}
+
+ANitrogenFare* AFortAthenaMutator_Nitrogen::CreateFare(const FGameplayTag& Location, int32_t DistanceThresholdIndex)
+{
+#if WITH_SERVER_CODE
+    FNitrogenMatchState& State = MatchStateOf(this);
+    UWorld* const World = GetWorld();
+    TStructArray<FNitrogenPOICombinationMap>& Combinations = NitrogenPOICombinationList;
+    FNitrogenPOICombinationData* const Combination = State.POICombinationIndex >= 0 ? Combinations[State.POICombinationIndex].GetPOICombinationMap().Find(Location) : nullptr;
+    if (!World || !Combination || DistanceThresholdIndex >= Combination->GetFareDistanceValues().Num())
+    {
+        return nullptr;
+    }
+    TArray<ANitrogenFare*>& Fares = CurrentFares;
+
+    // The pick-up: a free one of the location, MinimumDistanceBetweenPickupPoints from the others in use, or the farthest
+    // from them where the location is too full for it.
+    const float MinimumSpacing = MinimumDistanceBetweenPickupPoints.GetValueAtLevel(0.0f);
+    TArray<ANitrogenTraversePoint*> Free;
+    ANitrogenTraversePoint* PickUp = nullptr;
+    float LargestSpacing = -1.0f;
+    for (const TWeakObjectPtr<ANitrogenTraversePoint>& WeakPoint : State.PickUpPoints)
+    {
+        ANitrogenTraversePoint* const Point = WeakPoint.Get();
+        if (!Point || !static_cast<const FGameplayTagContainer&>(Point->TraversePointGameplayTags).HasTag(Location))
+        {
+            continue;
+        }
+        const FVector PointLocation = Point->GetTransform().GetLocation();
+        float Spacing = MinimumSpacing;
+        bool bUsed = false;
+        for (ANitrogenFare* const Fare : Fares)
+        {
+            ANitrogenTraversePoint* const Other = Fare ? static_cast<ANitrogenTraversePoint*>(Fare->PickUpPoint) : nullptr;
+            bUsed = bUsed || Other == Point;
+            Spacing = Other ? FMath::Min(Spacing, (Other->GetTransform().GetLocation() - PointLocation).Size()) : Spacing;
+        }
+        if (bUsed)
+        {
+            continue;
+        }
+        if (Spacing >= MinimumSpacing)
+        {
+            Free.Add(Point);
+        }
+        else if (Spacing > LargestSpacing)
+        {
+            LargestSpacing = Spacing;
+            PickUp = Point;
+        }
+    }
+    PickUp = Free.Num() > 0 ? Free[FMath::RandHelper(Free.Num())] : PickUp;
+    if (!PickUp)
+    {
+        return nullptr;
+    }
+
+    // The drop-off: best guess at the distance thresholds, at least this one's away and under the next one's, so a fare's
+    // worth tells its way; else as far away as there is one.
+    TStructArray<FNitrogenFareDistanceValue>& Distances = Combination->GetFareDistanceValues();
+    const float Minimum = Distances[DistanceThresholdIndex].MinimumDistance.GetValueAtLevel(0.0f);
+    float Next = 0.0f;
+    for (int32_t Index = 0; Index < Distances.Num(); ++Index)
+    {
+        const float Other = Distances[Index].MinimumDistance.GetValueAtLevel(0.0f);
+        Next = Other > Minimum && (Next <= 0.0f || Other < Next) ? Other : Next;
+    }
+    const bool bShared = bAllowSharedDropOffs.GetValueAtLevel(0.0f) > 0.0f;
+    TArray<ANitrogenTraversePoint*> InRange;
+    TArray<ANitrogenTraversePoint*> Beyond;
+    ANitrogenTraversePoint* DropOff = nullptr;
+    float Farthest = -1.0f;
+    for (ANitrogenTraversePoint* const Point : static_cast<TArray<ANitrogenTraversePoint*>&>(UnassignedDistanceBasedDropoffPointsArray))
+    {
+        if (!Point || (!bShared && Fares.ContainsByPredicate([Point](ANitrogenFare* Fare) { return Fare && Fare->DropOffPoint == Point; })))
+        {
+            continue;
+        }
+        const float Distance = (Point->GetTransform().GetLocation() - PickUp->GetTransform().GetLocation()).Size();
+        if (Distance >= Minimum)
+        {
+            (Next <= 0.0f || Distance < Next ? InRange : Beyond).Add(Point);
+        }
+        if (Distance > Farthest)
+        {
+            Farthest = Distance;
+            DropOff = Point;
+        }
+    }
+    const TArray<ANitrogenTraversePoint*>& Candidates = InRange.Num() > 0 ? InRange : Beyond;
+    DropOff = Candidates.Num() > 0 ? Candidates[FMath::RandHelper(Candidates.Num())] : DropOff;
+    if (!DropOff)
+    {
+        return nullptr;
+    }
+
+    FTransform SpawnTransform = PickUp->GetTransform();
+    SpawnTransform.Scale3D = FVector(1.0f, 1.0f, 1.0f);
+    FActorSpawnParameters SpawnInfo;
+    SpawnInfo.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+    ANitrogenFare* const Fare = Cast<ANitrogenFare>(reinterpret_cast<UObject*>(World->SpawnActor(NitrogenFareClass, &SpawnTransform, SpawnInfo)));
+    if (!Fare)
+    {
+        return nullptr;
+    }
+    Fare->SetUpFare(this, Location, PickUp, DropOff, static_cast<int32_t>(Distances[DistanceThresholdIndex].FareValue.GetValueAtLevel(0.0f)), DistanceThresholdIndex);
+    Fares.Add(Fare);
+    ForceNetUpdate();
+    return Fare;
+#else
+    return nullptr;
+#endif
+}
+
+void AFortAthenaMutator_Nitrogen::ReleaseDropOffPoint(ANitrogenTraversePoint* DropOffPoint)
+{
+#if WITH_SERVER_CODE
+    if (DropOffPoint && !static_cast<TArray<ANitrogenFare*>&>(CurrentFares).ContainsByPredicate([DropOffPoint](ANitrogenFare* Fare) { return Fare && Fare->bPassengerPickedUp && Fare->DropOffPoint == DropOffPoint; }))
+    {
+        DropOffPoint->SetTraversePointActive(false);
+    }
+#endif
+}
+
+void AFortAthenaMutator_Nitrogen::OnFareDelivered(ANitrogenFare* Fare)
+{
+#if WITH_SERVER_CODE
+    static_cast<TArray<ANitrogenFare*>&>(CurrentFares).RemoveSingle(Fare);
+    ForceNetUpdate();
+    ReleaseDropOffPoint(Fare->DropOffPoint);
+    if (GetWorld())
+    {
+        const TWeakObjectPtr<ANitrogenFare> WeakFare(Fare);
+        FTimerHandle Handle;
+        GetWorld()->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakFare]
+        {
+            if (ANitrogenFare* const Delivered = WeakFare.Get())
+            {
+                Delivered->Despawn();
+            }
+        }), FMath::Max(PassengerDespawnDelay.GetValueAtLevel(0.0f), 0.01f), false);
+    }
+    // Best guess: another passenger of the same location and way takes its place. The first fares, by the squads' starts
+    // (Nitrogen.Location.Start.*), are only the match's first.
+    const FGameplayTag Location = Fare->GetLocationTag();
+    if (!Location.TagName.ToString().StartsWith(TEXT("Nitrogen.Location.Start")))
+    {
+        CreateFare(Location, Fare->DistanceThresholdIndex);
+    }
 #endif
 }
 
@@ -669,7 +1007,7 @@ void AFortAthenaMutator_Nitrogen::HandleInitNewPlayer(APlayerController* NewPlay
 #if WITH_SERVER_CODE
     UClass* const ComponentClass = NitrogenPlayerComponentClass;
     if (!NewPlayer || !UNitrogenPlayerComponent::IsAvailable() || !ComponentClass || !ComponentClass->IsChildOf(UNitrogenPlayerComponent::StaticClass())
-        || PlayerComponentOf(reinterpret_cast<AController*>(NewPlayer)))
+        || UNitrogenPlayerComponent::FindFor(reinterpret_cast<AController*>(NewPlayer)))
     {
         return;
     }
@@ -766,7 +1104,7 @@ DEFINE_FUNCTION(AFortAthenaMutator_Nitrogen::execOnNitrogenVehicleRidersChanged)
     AFortAthenaMutator_Nitrogen* const Mutator = static_cast<AFortAthenaMutator_Nitrogen*>(Context);
     if (UWorld* const World = Mutator->GetWorld())
     {
-        World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateUObject(Mutator, &AFortAthenaMutator_Nitrogen::UpdatePlayerlessVehicles));
+        World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateUObject(Mutator, &AFortAthenaMutator_Nitrogen::OnVehicleRidersChanged));
     }
     P_NATIVE_END;
 }
@@ -847,7 +1185,7 @@ uint8_t AFortAthenaMutator_Nitrogen::CalculateRespawnDataHK(AFortAthenaMutator_N
         Chosen = Place.RespawnSquadStart;
         break;
     }
-    if (UNitrogenPlayerComponent* const Component = PlayerComponentOf(ControllerOf(PlayerState)))
+    if (UNitrogenPlayerComponent* const Component = UNitrogenPlayerComponent::FindFor(ControllerOf(PlayerState)))
     {
         Component->CurrentRespawnSquadStart = Chosen;
     }
@@ -860,7 +1198,7 @@ uint8_t AFortAthenaMutator_Nitrogen::HandleRespawnPlayerAfterDeathHK(AFortAthena
     const uint8_t Result = NitrogenHandleRespawnPlayerAfterDeath(This, GameMode, PlayerController);
 #if WITH_SERVER_CODE
     // It ends with "Starting cooldown on [%s] since a player [%s] just respawned on it."; the timer is stripped.
-    UNitrogenPlayerComponent* const Component = PlayerComponentOf(reinterpret_cast<AController*>(PlayerController));
+    UNitrogenPlayerComponent* const Component = UNitrogenPlayerComponent::FindFor(reinterpret_cast<AController*>(PlayerController));
     if (AFortSquadStart* const SquadStart = Component ? static_cast<AFortSquadStart*>(Component->CurrentRespawnSquadStart) : nullptr)
     {
         This->StartRespawnCooldown(SquadStart);
@@ -986,6 +1324,10 @@ void AFortAthenaMutator_Nitrogen::HookVTables()
     {
         Hooks::SwapVTable(L"AFortAthenaMutator_Nitrogen::FortGameModeAthena_CalculateRespawnData", VTable, RespawnDataIndex, reinterpret_cast<void*>(&CalculateRespawnDataHK));
         Hooks::SwapVTable(L"AFortAthenaMutator_Nitrogen::FortGameModeAthena_HandleRespawnPlayerAfterDeath", VTable, RespawnIndex, reinterpret_cast<void*>(&HandleRespawnPlayerAfterDeathHK));
+    }
+    if (HasFares())
+    {
+        ANitrogenTraversePoint::HookVTable();
     }
     UE_LOG(LogNitrogen, Log, TEXT("Finder: AFortAthenaMutator_Nitrogen's match flow is stripped, restored (BeginPlay slot 0x%X, OnGamePhaseChanged slot 0x%X); respawn slots 0x%X and 0x%X, respawn places +0x%X, pawn loaded slot 0x%X"),
         BeginPlayIndex, PhaseIndex, RespawnDataIndex, RespawnIndex, static_cast<int32_t>(NitrogenRespawnInfoOffset), PawnLoadedIndex);

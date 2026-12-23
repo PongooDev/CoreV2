@@ -453,6 +453,14 @@
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime\Public\FortGameFrameworkComponent_EventMode.h" />
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Public\FortAthenaMutator_Nitrogen.h" />
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Public\NitrogenPlayerComponent.h" />
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Public\NitrogenFare.h" />
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Public\NitrogenFareDataRepActor.h" />
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Public\NitrogenFareValueIndicator.h" />
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Public\NitrogenPassengerPawnComponent.h" />
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Public\NitrogenTraversePoint.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\AthenaTraversePoint.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\AthenaLTMTraversePoint.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Vehicles\FortVehicleSeatComponent.h" />
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\Valet\Source\ValetRuntime\Public\FortDagwoodVehicle.h" />
     <ClInclude Include="..\FortniteGame\Plugins\MeshNetwork\Source\MeshNetwork\Public\MeshNetworkSubsystem.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\AthenaFillFloor.h" />
@@ -837,6 +845,10 @@
     <ClCompile Include="..\FortniteGame\Plugins\OnlineGameplayFramework\Source\SidecarSys\Private\SidecarSys.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime\Private\FortGameFrameworkComponent_EventMode.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Private\FortAthenaMutator_Nitrogen.cpp" />
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Private\NitrogenFare.cpp" />
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Private\NitrogenPassengerPawnComponent.cpp" />
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Private\NitrogenPlayerComponent.cpp" />
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Private\NitrogenTraversePoint.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\Valet\Source\ValetRuntime\Private\FortDagwoodVehicle.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\MeshNetwork\Source\MeshNetwork\Private\MeshNetworkSubsystem.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\Vivox\Source\VivoxVoiceChatToken\Private\VivoxVoiceChatToken.cpp" />

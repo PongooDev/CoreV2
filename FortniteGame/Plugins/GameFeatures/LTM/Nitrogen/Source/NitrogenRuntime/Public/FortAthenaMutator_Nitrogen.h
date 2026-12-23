@@ -8,6 +8,7 @@
 #include "GameplayTagContainer.h"
 #include "Internationalization/Text.h"
 #include "Math/Vector.h"
+#include "NitrogenFare.h"
 #include "Reflection.h"
 #include "StructArray.h"
 #include "TimerManager.h"
@@ -20,6 +21,8 @@ class AFortAthenaMutator_SynchronizedTeleport;
 class AFortAthenaVehicle;
 class AFortPlayerControllerAthena;
 class AFortPlayerStateAthena;
+class AFortTeamInfoAthena;
+class ANitrogenTraversePoint;
 class APlayerController;
 class UNitrogenPlayerComponent;
 
@@ -32,12 +35,25 @@ enum class ENitrogenGamePhase : uint8_t
     Finish
 };
 
-// The fares one location of a combination can give (stage 3 reads them): which locations they go to, and how many of each
-// worth.
+// How many fares of one worth a location has, and how far they go at least.
+struct FNitrogenFareDistanceValue
+{
+    DefineUnrealStruct(FNitrogenFareDistanceValue, NitrogenRuntime)
+    DefineUStructProperty(FScalableFloat, FareValue)
+    DefineUStructProperty(FScalableFloat, MinimumDistance)
+    DefineUStructProperty(FScalableFloat, NumFares)
+
+    static bool IsAvailable() { return Member_FareValue.IsAvailable() && Member_MinimumDistance.IsAvailable() && Member_NumFares.IsAvailable(); }
+};
+
+// The fares one location of a combination gives, by the location they go to (POIConnections, EFareGenerationMethod::POI) or by
+// their distance, which is what the fares of 13.40 use (FareGenerationMethod Distance).
 struct alignas(8) FNitrogenPOICombinationData
 {
     uint8_t POIConnections[sizeof(FScriptArray)];
     uint8_t FareDistanceValues[sizeof(FScriptArray)];
+
+    TStructArray<FNitrogenFareDistanceValue>& GetFareDistanceValues() { return *reinterpret_cast<TStructArray<FNitrogenFareDistanceValue>*>(FareDistanceValues); }
 };
 static_assert(sizeof(FNitrogenPOICombinationData) == 0x20);
 
@@ -63,6 +79,26 @@ struct FNitrogenSpawnData
     DefineUProperty(AFortSquadStart*, SpawnSquadStart)
 
     static bool IsAvailable() { return Member_SquadId.IsAvailable() && Member_AdditionalViewpointLocation.IsAvailable() && Member_SpawnSquadStart.IsAvailable(); }
+};
+
+// Replicated, best team first: the clients' score. A new UpdateId has a team's other players told of ScoreReason (13.40
+// 0x12338E0). The rest of the struct isn't replicated and nothing left in the build reads it.
+struct FNitrogenTeamData
+{
+    DefineUnrealStruct(FNitrogenTeamData, NitrogenRuntime)
+    DefineUProperty(uint32_t, UpdateId)
+    DefineUProperty(ENitrogenScoreReason, ScoreReason)
+    DefineUProperty(AFortPlayerStateAthena*, ScoringPlayer)
+    DefineUProperty(uint8_t, TeamId)
+    DefineUProperty(int32_t, TeamPlacement)
+    DefineUProperty(int32_t, TeamScore)
+    DefineUProperty(AFortTeamInfoAthena*, TeamInfoAthena)
+
+    static bool IsAvailable()
+    {
+        return Member_UpdateId.IsAvailable() && Member_ScoreReason.IsAvailable() && Member_ScoringPlayer.IsAvailable() && Member_TeamId.IsAvailable() && Member_TeamPlacement.IsAvailable()
+            && Member_TeamScore.IsAvailable() && Member_TeamInfoAthena.IsAvailable();
+    }
 };
 
 // Replicated: a taxi of the mode, for the map and the compass, and when its last rider left (0 with one in it).
@@ -93,7 +129,10 @@ static_assert(sizeof(FNitrogenRespawnData) == 0x10);
 // the squads' starts, the countdown, the phases (HandleGroupTeleportComplete and HandleGameStartCountdownEnd run the shared
 // empty function 0x9F25A0, HandlePlayerTeleportComplete 0xF50D40), the choice of a respawn place and its cooldown, and the
 // taxis (FortGameStateAthena_OnClientPawnLoaded 0x122FB10 only logs "setting them up in a vehicle").
-// Not restored yet: the fares, the score and the win.
+// The fares, their passengers and the score are made here, by ANitrogenFare and by the taxis' stops (ANitrogenTraversePoint).
+// The win is the build's: the playlists are FirstToGoalScore, and the game mode ends the match once a team's
+// CurrentTeamScore is at the goal (0x1EA0560).
+// Not restored yet: the points of ramming cabs and destroying buildings, and the cash of the eliminated.
 class AFortAthenaMutator_Nitrogen : public AFortAthenaMutator
 {
     DefineUnrealClass(AFortAthenaMutator_Nitrogen, NitrogenRuntime)
@@ -125,10 +164,19 @@ public:
     DefineUProperty(UClass*, NitrogenPlayerComponentClass)
     DefineUProperty(AFortAthenaMutator_SynchronizedTeleport*, TeleportMutator)
     DefineUProperty(AFortAthenaMutator_GameStartCountdown*, GameStartCountdownMutator)
+    DefineUProperty(UClass*, NitrogenFareClass)
+    DefineUStructProperty(FScalableFloat, bAllowSharedDropOffs)
+    DefineUStructProperty(FScalableFloat, MinimumDistanceBetweenPickupPoints)
+    DefineUStructProperty(FScalableFloat, PassengerDespawnDelay)
+    DefineUStructArrayProperty(FNitrogenTeamData, SortedTeamDataByScore)
+    DefineUProperty(TArray<ANitrogenTraversePoint*>, UnassignedDistanceBasedDropoffPointsArray)
+    DefineUProperty(TArray<ANitrogenFare*>, CurrentFares)
 
     static bool IsAvailable();
     // The taxis' members, functions and AFortAthenaVehicle's own seating.
     static bool HasVehicles();
+    // The fares' members and classes, and the team's score.
+    static bool HasFares();
 
     void OnAllAdditionalPlaylistLevelsVisible();
     void OnGamePhaseChanged(uint8_t NewPhase);
@@ -142,6 +190,16 @@ public:
     // in the build (see AFortAthenaMutator_ExternalEmote), so AFortGameModeZone::Login calls it for each of the mode's mutators.
     void HandleInitNewPlayer(APlayerController* NewPlayer);
     static void HandleInitNewPlayerForAll(APlayerController* NewPlayer);
+
+    // Core's names, for the fares and the stops.
+    static AFortPlayerStateAthena* GetDriverOf(const AFortAthenaVehicle* Vehicle);
+    static AFortAthenaVehicle* GetVehicleDrivenBy(AFortPlayerStateAthena* PlayerState);
+    ANitrogenFare* FindWaitingFareAt(const ANitrogenTraversePoint* PickUpPoint) const;
+    ANitrogenFare* FindFareIn(const AFortAthenaVehicle* Vehicle) const;
+    void OnFareDelivered(ANitrogenFare* Fare);
+    void AddTeamScore(AFortPlayerStateAthena* PlayerState, int32_t Points, ENitrogenScoreReason Reason);
+    // Hides a drop-off no fare under way goes to.
+    void ReleaseDropOffPoint(ANitrogenTraversePoint* DropOffPoint);
 
     // Swaps the stripped virtuals and gives the stripped UFunctions their own natives. Nothing on a build without the mode.
     static void HookVTables();
@@ -172,4 +230,9 @@ private:
     // The mode's own taxi with nobody in it that stands within VehicleOverlapCheckBoxExtent of the place.
     AFortAthenaVehicle* FindPlayerlessVehicleAt(const FVector& Location) const;
     void UpdatePlayerlessVehicles();
+    void OnVehicleRidersChanged();
+    void SetUpTeamData();
+    void CreateFares();
+    ANitrogenFare* CreateFare(const FGameplayTag& Location, int32_t DistanceThresholdIndex);
+    FNitrogenTeamData* FindOrAddTeamData(AFortPlayerStateAthena* PlayerState);
 };

@@ -1,0 +1,127 @@
+#pragma once
+
+#include "Containers/Array.h"
+#include "Containers/Map.h"
+#include "GameFramework/Actor.h"
+#include "GameplayEffect.h"
+#include "GameplayTagContainer.h"
+#include "Math/Vector.h"
+#include "Reflection.h"
+
+class AFortAthenaMutator_Nitrogen;
+class AFortAthenaVehicle;
+class AFortPlayerState;
+class AFortPlayerStateAthena;
+class ANitrogenTraversePoint;
+class UFortAthenaAIBotCustomizationData;
+class UNitrogenPassengerPawnComponent;
+
+// 13.40's order (its names are FareReward_Base and so on).
+enum class ENitrogenScoreReason : uint8_t
+{
+    None,
+    WorldPickup,
+    EnemyDeathPickup,
+    FareReward_Base,
+    FareReward_Bonus_FastDelivery
+};
+
+enum class ENitrogenBonusCondition : uint8_t
+{
+    MustMeetGoal,
+    MustNotExceedThreshold
+};
+
+// One of the six things a passenger can tip for.
+struct FNitrogenBonusStat
+{
+    DefineUnrealStruct(FNitrogenBonusStat, NitrogenRuntime)
+    DefineUStructProperty(FScalableFloat, bEnabled)
+    DefineUProperty(int32_t, AwardPoints)
+    DefineUProperty(ENitrogenBonusCondition, AwardCondition)
+    DefineUProperty(ENitrogenScoreReason, ScoreReason)
+    DefineUProperty(FGameplayTag, SkinGameplayTag)
+    DefineUStructProperty(FScalableFloat, Goal)
+    DefineUStructProperty(FScalableFloat, Threshold)
+    // Each driver's count, which the build adds to (13.40 0x1231CE0) and shows as CurrentBonusValue. Read by reference: a TMap
+    // isn't copied, so it has no setter.
+    using FValues = TMap<AFortPlayerState*, float>;
+    static inline Reflection::FMemberInfo Member_Values{ &StaticReflectionOwner, TEXT("Values"), sizeof(FValues), Reflection::EMemberKind::Value };
+    FValues& GetValues() const { return Reflection::AccessMember<FValues>(this, Member_Values); }
+
+    static bool IsAvailable()
+    {
+        return Member_Values.IsAvailable() && Member_bEnabled.IsAvailable() && Member_AwardPoints.IsAvailable() && Member_AwardCondition.IsAvailable() && Member_ScoreReason.IsAvailable()
+            && Member_SkinGameplayTag.IsAvailable() && Member_Goal.IsAvailable() && Member_Threshold.IsAvailable();
+    }
+    // As the fare meter asks (13.40 0x1234550).
+    bool IsBonusMet(float Value) const;
+};
+
+// Ends in two unreflected members the build still uses (13.40 +0x720 and +0x730): the constructor fills the list of the six,
+// and the count (0x1231CE0) only keeps the one at the index in the player's FareRepData.
+struct FNitrogenBonusStats
+{
+    DefineUnrealStruct(FNitrogenBonusStats, NitrogenRuntime)
+
+    struct FTail
+    {
+        TArray<FNitrogenBonusStat*> BonusStats;
+        int32_t CurrentBonusIndex;
+    };
+    // Null where the list isn't there or isn't of this struct's own stats.
+    FTail* GetTail();
+};
+
+// A passenger with a stop to go to (NitrogenFare_BP_C). What the build keeps is the clients' (the map icons, the meter); every
+// function below is stripped (PickUpPointOverlapped and DropOffPointOverlapped share 0x123C480, which only steps its
+// parameters), and so is what made the fares. The names are the UFunctions', the flow is Core's best guess.
+class ANitrogenFare : public AActor
+{
+    DefineUnrealClass(ANitrogenFare, NitrogenRuntime)
+
+public:
+    DefineUProperty(APawn*, Passenger)
+    DefineUProperty(ANitrogenTraversePoint*, PickUpPoint)
+    DefineUProperty(ANitrogenTraversePoint*, DropOffPoint)
+    DefineUProperty(FVector, DropOffPointLocation)
+    DefineUStructProperty(FNitrogenBonusStats, BonusStats)
+    DefineUStructProperty(FScalableFloat, FastDeliveryKmph)
+    DefineUProperty(UFortAthenaAIBotCustomizationData*, PassengerCustomizationData)
+    DefineUProperty(UClass*, NitrogenPassengerPawnComponentClass)
+    DefineUProperty(int32_t, PassengerSeatIndex)
+    DefineUProperty(int32_t, RewardValue)
+    DefineUProperty(float, FastDeliveryTime)
+    DefineUProperty(int32_t, FastDeliveryBonusPoints)
+    DefineUStructProperty(FScalableFloat, FastDeliveryMargin)
+    DefineUProperty(int32_t, DistanceThresholdIndex)
+    DefineUStructProperty(FScalableFloat, bDisablePassengerCollision)
+    DefineUProperty(AFortPlayerStateAthena*, AssignedPlayerState)
+    DefineBitfieldUProperty(bPassengerPickedUp)
+
+    // The fare's own members and every class it works with.
+    static bool IsAvailable();
+
+    // Core's: a new fare, its passenger waiting at the pick-up.
+    void SetUpFare(AFortAthenaMutator_Nitrogen* Mutator, const FGameplayTag& Location, ANitrogenTraversePoint* InPickUpPoint, ANitrogenTraversePoint* InDropOffPoint, int32_t InRewardValue, int32_t InDistanceThresholdIndex);
+    void PickUpPointOverlapped(ANitrogenTraversePoint* TraversePoint, AFortPlayerStateAthena* PlayerState);
+    void DropOffPointOverlapped(ANitrogenTraversePoint* TraversePoint, AFortPlayerStateAthena* PlayerState);
+    void OnVehicleDestroyed(AActor* DestroyedVehicle);
+    void OnVehicleDriverChanged(AFortPlayerStateAthena* NewDriver);
+    // The taxi the passenger sits in, null at the stop.
+    AFortAthenaVehicle* GetVehicle() const;
+    // The location whose passengers it is one of.
+    FGameplayTag GetLocationTag() const;
+    // The passenger and the fare go, PassengerDespawnDelay after the drop-off.
+    void Despawn();
+
+private:
+    void SpawnPassenger(const FGameplayTag& CosmeticSetTag);
+    void SeatPassenger(AFortAthenaVehicle* Vehicle);
+    // Out of the taxi, on foot at Location.
+    void UnseatPassenger(const FVector& Location, float Yaw);
+    // The stat the passenger tips for, null for none.
+    FNitrogenBonusStat* GetCurrentBonus();
+    UNitrogenPassengerPawnComponent* GetPassengerComponent() const;
+    AFortAthenaMutator_Nitrogen* GetMutator() const;
+};

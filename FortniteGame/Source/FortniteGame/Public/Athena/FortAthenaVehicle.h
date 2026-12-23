@@ -180,6 +180,11 @@ public:
     void AbsorbDamageIntoDamagablePart(const FHitResult& Hit);
     float GetHealth() const;
     TArray<AFortPlayerPawn*> GetAllPassengers() const;
+    // Null for an empty seat, or where the build has no such function. The driver sits in seat 0.
+    AFortPawn* GetPawnAtSeat(int32_t SeatIdx) const;
+    static bool HasGetPawnAtSeat() { return FindStaticFunction_GetPawnAtSeat(); }
+    // Core's: AFortAthenaSKVehicle's SkeletalMesh, with the seats' sockets; null on a vehicle of another kind.
+    USceneComponent* GetSkeletalMeshComponent() const;
     static bool HasSeatDelegates() { return StaticClass() && Member_OnPawnEnteredVehicleAtSeat.IsAvailable() && Member_OnPawnExitedVehicleFromSeat.IsAvailable() && FindStaticFunction_GetAllPassengers(); }
     // Whether the vehicle has one of the tags; false where the build doesn't reflect its GameplayTags.
     bool HasAnyVehicleTag(const FGameplayTagContainer& Tags) const;
@@ -232,4 +237,13 @@ private:
     static void ServerMove_ImplementationHK(AFortAthenaVehicle* This, const FReplicatedAthenaVehiclePhysicsState& InState);
     static void ServerUpdateInputParams_ImplementationHK(AFortAthenaVehicle* This, const FReplicatedAthenaVehicleInputState& InState);
     static void ServerUsingRiftPortal_ImplementationHK(AFortAthenaVehicle* This, AActor* RiftPortal);
+};
+
+// The vehicles with a skeletal mesh (the cars, the quad and most others).
+class AFortAthenaSKVehicle : public AFortAthenaVehicle
+{
+    DefineUnrealClass(AFortAthenaSKVehicle, FortniteGame)
+
+public:
+    DefineOptionalUProperty(USceneComponent*, SkeletalMesh)
 };

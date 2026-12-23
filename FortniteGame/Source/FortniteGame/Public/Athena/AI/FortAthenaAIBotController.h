@@ -38,6 +38,7 @@ public:
     // controller, the player state and the spawner's bot affiliation. Builds without it have only player bots.
     DefineBitfieldUProperty(bIsAnAthenaGameParticipant)
     bool IsAnAthenaGameParticipant() const { return !Member_bIsAnAthenaGameParticipant.IsAvailable() || bIsAnAthenaGameParticipant; }
+    static bool HasIsAnAthenaGameParticipant() { return StaticClass() && Member_bIsAnAthenaGameParticipant.IsAvailable(); }
     static bool HasInventory() { return StaticClass() && Member_Inventory.IsAvailable(); }
     static bool HasStartupInventory() { return StaticClass() && Member_Inventory.IsAvailable() && Member_StartupInventory.IsAvailable() && Member_CosmeticLoadoutBC.IsAvailable(); }
     static int32_t StartupInventoryOffset() { return Member_StartupInventory.GetOffsetChecked(); }

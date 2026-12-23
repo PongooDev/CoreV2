@@ -971,6 +971,23 @@ void AFortAthenaVehicle::SetVehicleSeatWeaponOverride(UFortWeaponItemDefinition*
 #endif
 }
 
+AFortPawn* AFortAthenaVehicle::GetPawnAtSeat(int32_t SeatIdx) const
+{
+    Reflection::FParams Params(FindStaticFunction_GetPawnAtSeat(), true);
+    if (!FindStaticFunction_GetPawnAtSeat() || !Params.Set<int32_t>(L"SeatIdx", SeatIdx) || !Params.Call(const_cast<AFortAthenaVehicle*>(this)))
+    {
+        return nullptr;
+    }
+    UObject** const Pawn = Params.Get<UObject*>(L"ReturnValue");
+    return Pawn ? Cast<AFortPawn>(*Pawn) : nullptr;
+}
+
+USceneComponent* AFortAthenaVehicle::GetSkeletalMeshComponent() const
+{
+    UClass* const VehicleClass = AFortAthenaSKVehicle::StaticClass();
+    return VehicleClass && reinterpret_cast<const UObject*>(this)->IsA(VehicleClass) ? static_cast<USceneComponent*>(static_cast<const AFortAthenaSKVehicle*>(this)->SkeletalMesh) : nullptr;
+}
+
 TArray<AFortPlayerPawn*> AFortAthenaVehicle::GetAllPassengers() const
 {
     TArray<AFortPlayerPawn*> Riders;

@@ -19,7 +19,9 @@ class AFortGameModeAthena;
 class AFortGameStateAthena;
 class AFortPoiVolume;
 class AActor;
+class APawn;
 class UDataTable;
+class UFortAthenaAIBotCustomizationData;
 class UWorld;
 
 // 11.00's FCachedPOIVolumeLocations (0x20): a POI volume and the places its FindLocationsAroundPOIQuery sampled in it.
@@ -190,6 +192,7 @@ public:
     // no reader left in its bot code, so the octree's removals stay Core's (RemoveLootActor).
     DefineUFunction(OnGamePhaseStepChanged)
     DefineUFunction(SpawnAI)
+    DefineUFunction(SpawnBot)
 
     // The bots mutator the manager serves, and the places its bots drop at (12.41 CL-12905909 0x1999D5F0 from
     // AFortAthenaMutator_Bots::BeginPlay; in 11.00 the stripped CreateServerBotManager call took its place).
@@ -350,6 +353,11 @@ public:
     // Spawns the pawn a spawner data's component list describes (12.60+). Turns down a zero location and an unset rotation.
     APawn* SpawnAI(const FVector& InSpawnLocation, const FRotator& InSpawnRotation, UObject* AISpawnerComponentList);
     static bool HasSpawnAI() { return StaticClass() && FindStaticFunction_SpawnAI(); }
+    // The build's own (13.40 0x1FC79B0): the pawn InBotData describes, with PredefinedCosmeticSetTag picking its look from the
+    // data's library. Turns down a zero location and a zero rotation, and keeps a bot whose controller isn't a participant of
+    // the match (bIsAnAthenaGameParticipant) out of the playlist's teams.
+    APawn* SpawnBot(const FVector& InSpawnLocation, const FRotator& InSpawnRotation, UFortAthenaAIBotCustomizationData* InBotData, const FGameplayTag& PredefinedCosmeticSetTag);
+    static bool HasSpawnBot();
     // The same stripped getter gives UFortAthenaAIBotEvaluator_ReachBeacon (11.40+) its CachedServerManager; its tick's
     // closest-beacon search (12.00 0x189A670) reads the manager's beacons unchecked, so a null one crashed the server as
     // soon as a henchman (BP_FrenchYedocPlayerController_C) ran the evaluator.

@@ -6,6 +6,8 @@
 #include "Log.h"
 #include "Natives.h"
 #include "Pawns/FortPlayerPawn.h"
+#include "Player/FortPlayerController.h"
+#include "Quests/FortQuestManager.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/UObjectIterator.h"
@@ -53,6 +55,26 @@ static void SendLaunchEvent(AFortAthenaSKPushCannon* Cannon, UFunction* Event, A
     Params.Call(Cannon);
 }
 
+// 8.30's "Shoot yourself out of a Pirate Cannon in different matches" (quest_br_pp_use_cannon: a ComplexCustom event with
+// Gameplay.Action.Player.CannonBall) came with the version that stripped the body below. Nothing sends it: 10.40 and 12.61 load
+// the tag only in the initializer of the native tags, and 13.00's PushCannon, GA_Athena_PushCannon_Launched and _Fired have no
+// stat event. Best guess: Epic's body sent it for the pawn it fired. The quest counts once a match, so a second one adds nothing.
+static void SendCannonBallStatEvent(AFortPlayerController* PlayerController)
+{
+    const FGameplayTag CannonBall{ FName(L"Gameplay.Action.Player.CannonBall", FNAME_Find) };
+    UFortRegisteredPlayerInfo* const PlayerInfo = PlayerController ? static_cast<UFortRegisteredPlayerInfo*>(PlayerController->MyPlayerInfo) : nullptr;
+    UFortQuestManager* const QuestManager = PlayerInfo && !CannonBall.TagName.IsNone() ? PlayerInfo->GetAthenaQuestManager() : nullptr;
+    if (!QuestManager || !UFortQuestManager::StaticFunction_SendComplexCustomStatEvent())
+    {
+        return;
+    }
+    FGameplayTagContainer AdditionalSourceTags;
+    AdditionalSourceTags.AddTag(CannonBall);
+    bool QuestActive = false;
+    bool QuestCompleted = false;
+    QuestManager->SendComplexCustomStatEvent(nullptr, AdditionalSourceTags, FGameplayTagContainer(), QuestActive, QuestCompleted, 1);
+}
+
 // 8.20's body (0x172C1D0 -> 0x172D340 with bServer): the weapon's pawn pushes an AFortAthenaSKPushCannon with someone
 // in seat 1; on the server that passenger is fired (0xE22D50): the cannon's OnPreLaunchPawn, the passenger's
 // ServerOnExitVehicle, OnLaunchPawn (the Blueprint's launch), MultiCastPushCannonLaunchedPlayer. 8.30 (CL-5793395) adds
@@ -70,6 +92,7 @@ void AFortWeaponRangedMountedCannon::ServerFireActorInCannon_Implementation(cons
     {
         return;
     }
+    AFortPlayerController* const PassengerController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(Passenger->Controller)));
     SendLaunchEvent(Cannon, AFortAthenaSKPushCannon::FindStaticFunction_OnPreLaunchPawn(), Passenger, LaunchDir);
     if (ServerOnExitVehicleFunction)
     {
@@ -82,6 +105,7 @@ void AFortWeaponRangedMountedCannon::ServerFireActorInCannon_Implementation(cons
         Reflection::FParams Params(Launched, true);
         Params.Call(Cannon);
     }
+    SendCannonBallStatEvent(PassengerController);
 #endif
 }
 

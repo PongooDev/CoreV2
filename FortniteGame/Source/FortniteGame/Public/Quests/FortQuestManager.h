@@ -259,6 +259,9 @@ public:
     // 21.40's name (ProcessPendingStatEvents runs it before the pending progress is saved). Core's returns the progress it
     // held back, which the caller puts back once the rest is sent.
     TArray<TPair<FString, int32_t>> UpdateStatsForSingleMatchQuests();
+    // Server: the progress no event has saved yet goes to the bound profile now (Epic's name, 3.0 0xEC9030; the build's
+    // flush, or Core's where it's stripped).
+    void ProcessPendingStatEvents();
     static bool HasCurrentQuests() { return Member_CurrentQuests.IsAvailable() && Member_PendingChanges.IsAvailable(); }
     static bool HasDoQuestStateLogging() { return Member_bDoQuestStateLogging.IsAvailable(); }
     // Core's, 12.00 on: has the build make the quest managers' shared XP event table now, as the match's playlist is there,

@@ -4571,6 +4571,23 @@ void UFortQuestManager::SendItemStatEvent(EFortQuestObjectiveStatEvent Type, UFo
 #endif
 }
 
+void UFortQuestManager::ProcessPendingStatEvents()
+{
+#if WITH_SERVER_CODE
+    if (!HasCurrentQuests() || PendingChanges.Num() == 0)
+    {
+        return;
+    }
+    if (!Natives::UFortQuestManager_FlushStatEvents)
+    {
+        SaveStatEvents(this);
+        return;
+    }
+    alignas(16) uint8_t OnComplete[0x40] = {};
+    Natives::UFortQuestManager_FlushStatEvents(this, OnComplete);
+#endif
+}
+
 void UFortQuestManager::SendEndPrimaryMission(const FString& MatchmakingSessionId, const FString& MissionName, const FString& MissionStatus, TStructArray<FFortQuestEarnedBadgeData>& EarnedBadges, const TArray<FString>& EarnedItemCaches, int32_t DifficultyIncreaseTier, int32_t NumMissionPoints, bool bCriticalMatchBonus)
 {
     if (Natives::UFortQuestManager_SendEndPrimaryMission)

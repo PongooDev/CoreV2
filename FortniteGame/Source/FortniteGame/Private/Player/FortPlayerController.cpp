@@ -2666,6 +2666,20 @@ void AFortPlayerController::DropItemsOnPawnDestructionCall(AFortPlayerController
         return;
     }
     Controller->DropItemsOnPawnDestruction(Reason, DamageTags, Pawn, bOutDroppedBackpack);
+
+    // Save the World: quest progress is saved by a flushed event or the mission's end, which a leaver never reaches. Epic
+    // likely saves it as the player unregisters (UFortRegisteredPlayerInfo::StartUnregistration, 13.30 0x24CB520), but its
+    // UnbindFromPlayerController (0x24CD140) has emptied the quest manager by then and neither calls anything stripped on it,
+    // so it goes here, the leave's last stripped call before the game mode's Logout. On a death too: a player who leaves
+    // while waiting to respawn has no pawn to come here with.
+    if (!Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Controller)))
+    {
+        UFortRegisteredPlayerInfo* const PlayerInfo = Controller->MyPlayerInfo;
+        if (UFortQuestManager* const QuestManager = PlayerInfo ? PlayerInfo->GetCampaignQuestManager() : nullptr)
+        {
+            QuestManager->ProcessPendingStatEvents();
+        }
+    }
 }
 
 void AFortPlayerController::HookDropItemsOnPawnDestruction()

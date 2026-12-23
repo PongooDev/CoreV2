@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Containers/UnrealString.h"
+
 #include <cstdint>
 
 class FPakPlatformFile
@@ -11,6 +13,10 @@ public:
     }
 
     bool Mount(const wchar_t* InPakFilename, uint32_t PakOrder, const wchar_t* InPath = nullptr, bool bLoadIndex = true);
+
+    // The files under Directory in the mounted paks, by their indexes alone: no file is opened. False where the function
+    // isn't found.
+    bool FindFilesRecursively(TArray<FString>& FoundFiles, const wchar_t* Directory, const wchar_t* FileExtension);
 
     // 8.40+ fallback: mounts the server assets pak the launcher installs, once PreInit's own mount of it has failed. Run
     // on the engine's thread before UEngine::Init (a packed build's InstallHooks); does nothing on older builds, without

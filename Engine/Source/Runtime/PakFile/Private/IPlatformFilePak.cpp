@@ -548,6 +548,43 @@ bool FPakPlatformFile::Mount(const wchar_t* InPakFilename, uint32_t PakOrder, co
     return Natives::FPakPlatformFile_Mount(this, InPakFilename, PakOrder, InPath, bLoadIndex);
 }
 
+bool FPakPlatformFile::FindFilesRecursively(TArray<FString>& FoundFiles, const wchar_t* Directory, const wchar_t* FileExtension)
+{
+    if (!Finder::ResolvePakPlatformFileVTable())
+    {
+        return false;
+    }
+    // Natives::FPakPlatformFile_VTable is laid out from GetName (14), which this is 32 slots after on 13.00 (0x4499650),
+    // 13.20 (0x455C420), 13.30 (0x45D5800) and 21.40. The object's own table has one slot fewer before GetName on 13.x.
+    constexpr int32_t FindFilesRecursivelySlot = 46;
+    // The builds between those weren't read, and the slots around it delete and copy: it is only called where it and
+    // FindFiles before it are what they are there, one call each to the same FindFilesInternal (13.00 0x4498F20).
+    static const uintptr_t FindFilesRecursivelyFunction = []() -> uintptr_t
+    {
+        const uintptr_t Functions[] = { reinterpret_cast<uintptr_t>(Natives::FPakPlatformFile_VTable[FindFilesRecursivelySlot - 1]),
+            reinterpret_cast<uintptr_t>(Natives::FPakPlatformFile_VTable[FindFilesRecursivelySlot]) };
+        uintptr_t FindFilesInternal[2] = {};
+        for (int32_t Index = 0; Index < 2; ++Index)
+        {
+            if (Functions[Index] < Finder::TextBegin() || Functions[Index] >= Finder::TextEnd() || Finder::IsStubFunction(Functions[Index]))
+            {
+                return 0;
+            }
+            const auto Calls = Finder::DecodedDirectCalls(Functions[Index]);
+            FindFilesInternal[Index] = Calls.size() == 1 ? Calls[0].second : 0;
+        }
+        return Functions[0] != Functions[1] && FindFilesInternal[0] && FindFilesInternal[0] == FindFilesInternal[1] ? Functions[1] : 0;
+    }();
+    if (!FindFilesRecursivelyFunction)
+    {
+        UE_LOG(LogPakFile, Warning, TEXT("FPakPlatformFile::FindFilesRecursively isn't in slot %d of this build's vtable"), FindFilesRecursivelySlot);
+        return false;
+    }
+    // The engine grows FoundFiles and its strings with GMalloc, which FMemory frees them with.
+    reinterpret_cast<void (*)(FPakPlatformFile*, TArray<FString>&, const wchar_t*, const wchar_t*)>(FindFilesRecursivelyFunction)(this, FoundFiles, Directory, FileExtension);
+    return true;
+}
+
 void FPakPlatformFile::TurnOffSigningAndRemount(FPakPlatformFile* This)
 {
     // bSigned off for good: Mount hands it to every FPakFile it makes, so the paks mounted here and anything mounted later

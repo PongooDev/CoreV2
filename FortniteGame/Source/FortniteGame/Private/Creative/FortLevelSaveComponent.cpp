@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Creative/FortLevelSaveComponent.h"
+#include "Algo/Sort.h"
 #include "AsyncTaskQueue.h"
 #include "Athena/Mutators/FortMutatorListComponent.h"
 #include "Athena/FortPlayerControllerAthena.h"
@@ -26,9 +27,11 @@
 #include "GameFramework/Actor.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerState.h"
+#include "HAL/PlatformFilemanager.h"
 #include "HAL/PlatformTime.h"
 #include "HAL/ThreadHeartBeat.h"
 #include "Hooks.h"
+#include "IPlatformFilePak.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Kismet/KismetTextLibrary.h"
@@ -2606,18 +2609,21 @@ static bool SharesDistinctiveName(const TArray<FString>& A, const TArray<FString
     return false;
 }
 
-// The levels in the folders Epic made playsets in. Fixed folders: nothing left in a playset names its level. Listed once,
-// by the asset registry, which only knows what was scanned in a cooked game.
-static const TArray<FPlaysetLevel>& GetPlaysetLevels()
+// The folders Epic made playsets in. Fixed: nothing left in a playset names its level. Devices: CP_Device_Radio alone is
+// beside its Blueprint.
+static const wchar_t* const PlaysetLevelFolders[] = { L"/Game/Playgrounds/Maps", L"/Game/Creative/Maps", L"/Game/Creative/Devices" };
+
+static void AddPlaysetLevel(TArray<FPlaysetLevel>& Levels, const FString& Name, const FString& ObjectPath)
 {
-    static TArray<FPlaysetLevel> Levels;
-    static bool bListed = false;
-    if (bListed)
-    {
-        return Levels;
-    }
-    bListed = true;
-    const double Started = FPlatformTime::Seconds();
+    FPlaysetLevel& Level = Levels[Levels.Emplace()];
+    Level.Key = PlaysetLevelKey(Name);
+    Level.ObjectPath = ObjectPath;
+}
+
+// Where the paks' indexes can't be listed: the asset registry, which only knows what was scanned in a cooked game. The scan
+// opens every package in the folders, 7 to over 30 s of the game thread on 13.30, so the hang detector (30 s) waits for it.
+static void ScanPlaysetLevels(TArray<FPlaysetLevel>& Levels)
+{
     UClass* const HelpersClass = FindObject<UClass>(nullptr, L"/Script/AssetRegistry.AssetRegistryHelpers");
     Reflection::FParams RegistryParams(HelpersClass ? HelpersClass->FindFunctionByName(FName(L"GetAssetRegistry", FNAME_Find)) : nullptr, true);
     UObject* const Registry = HelpersClass && RegistryParams.Call(HelpersClass->GetDefaultObject()) ? RegistryParams.Take<FScriptInterface>(L"ReturnValue").GetObject() : nullptr;
@@ -2626,24 +2632,18 @@ static const TArray<FPlaysetLevel>& GetPlaysetLevels()
     if (!ScanPathsSynchronous || !GetAssetsByPath)
     {
         UE_LOG(LogFortLevelSaveComponent, Warning, TEXT("Creative: no asset registry to find the prefabs' levels with, so prefabs without a record stay empty"));
-        return Levels;
+        return;
     }
-    // Devices: CP_Device_Radio alone is beside its Blueprint.
-    const wchar_t* const Folders[] = { L"/Game/Playgrounds/Maps", L"/Game/Creative/Maps", L"/Game/Creative/Devices" };
+    const FSlowHeartBeatScope SuspendHeartBeat;
     TArray<FString> Paths;
-    for (const wchar_t* const Folder : Folders)
+    for (const wchar_t* const Folder : PlaysetLevelFolders)
     {
         Paths.Add(FString(Folder));
     }
     Reflection::FParams ScanParams(ScanPathsSynchronous, true);
     ScanParams.Set(L"InPaths", Paths);
-    {
-        // It opens every package in the folders: 7 s of the game thread in one 13.30 boot, over 30 s in the next, where the
-        // hang detector closed the server as the hub loaded.
-        const FSlowHeartBeatScope SuspendHeartBeat;
-        ScanParams.Call(Registry);
-    }
-    for (const wchar_t* const Folder : Folders)
+    ScanParams.Call(Registry);
+    for (const wchar_t* const Folder : PlaysetLevelFolders)
     {
         Reflection::FParams Params(GetAssetsByPath, true);
         Params.Set(L"PackagePath", FName(Folder));
@@ -2655,11 +2655,50 @@ static const TArray<FPlaysetLevel>& GetPlaysetLevels()
             const FAssetData& Asset = (*Assets)[Index];
             if (static_cast<FName>(Asset.AssetClass) == FName(L"World"))
             {
-                FPlaysetLevel& Level = Levels[Levels.Emplace()];
-                Level.Key = PlaysetLevelKey(static_cast<FName>(Asset.AssetName).ToString());
-                Level.ObjectPath = Asset.ObjectPath.ToString();
+                AddPlaysetLevel(Levels, static_cast<FName>(Asset.AssetName).ToString(), Asset.ObjectPath.ToString());
             }
         }
+    }
+}
+
+// The levels in those folders, listed once, by the paks' indexes: 762 on 13.00 and 528 on 13.30, the ones the scan finds.
+static const TArray<FPlaysetLevel>& GetPlaysetLevels()
+{
+    static TArray<FPlaysetLevel> Levels;
+    static bool bListed = false;
+    if (bListed)
+    {
+        return Levels;
+    }
+    bListed = true;
+    const double Started = FPlatformTime::Seconds();
+    FPakPlatformFile* const PakFile = Finder::ResolvePakPlatformFileMount()
+        ? reinterpret_cast<FPakPlatformFile*>(FPlatformFileManager::Get().FindPlatformFile(FPakPlatformFile::GetTypeName())) : nullptr;
+    // /Game/ is the project's content folder, as FPackageName maps it.
+    const FString ContentDir = L"../../../FortniteGame/Content/";
+    TArray<FString> Files;
+    for (const wchar_t* const Folder : PlaysetLevelFolders)
+    {
+        if (!PakFile || !PakFile->FindFilesRecursively(Files, *(ContentDir + FString(Folder).Mid(6)), L".umap"))
+        {
+            break;
+        }
+    }
+    // In one order whatever the paks', which decides between two levels as near.
+    Algo::Sort(Files, [](const FString& A, const FString& B) { return _wcsicmp(*A, *B) < 0; });
+    for (const FString& File : Files)
+    {
+        if (File.StartsWith(*ContentDir, ESearchCase::IgnoreCase))
+        {
+            const FString Package = File.Mid(ContentDir.Len(), File.Len() - ContentDir.Len() - 5);
+            const FString Name = Package.Mid(Package.Find(L"/", ESearchCase::CaseSensitive, ESearchDir::FromEnd) + 1);
+            AddPlaysetLevel(Levels, Name, L"/Game/" + Package + L"." + Name);
+        }
+    }
+    const bool bFromPaks = Levels.Num() > 0;
+    if (!bFromPaks)
+    {
+        ScanPlaysetLevels(Levels);
     }
     TMap<FName, int32_t> NumLevelsOfWord;
     for (const FPlaysetLevel& Level : Levels)
@@ -2683,7 +2722,8 @@ static const TArray<FPlaysetLevel>& GetPlaysetLevels()
         Level.Words[0] = DistinctiveWords(Level.Key, false);
         Level.Words[1] = DistinctiveWords(Level.Key, true);
     }
-    UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %d level(s) to make prefabs' records from, listed in %.0f ms"), Levels.Num(), (FPlatformTime::Seconds() - Started) * 1000.0);
+    UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %d level(s) to make prefabs' records from, listed %s in %.0f ms of the game thread"), Levels.Num(),
+        bFromPaks ? TEXT("from the paks' indexes") : TEXT("by the asset registry's scan"), (FPlatformTime::Seconds() - Started) * 1000.0);
     return Levels;
 }
 

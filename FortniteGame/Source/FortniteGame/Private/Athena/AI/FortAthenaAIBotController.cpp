@@ -1756,7 +1756,7 @@ void AFortAthenaAIBotController::ResetInventory()
 #endif
 }
 
-void AFortAthenaAIBotController::SwapGrantedItems(const TArray<UFortWeaponItemDefinition*>& RemovedItems, const TArray<UFortWeaponItemDefinition*>& GivenItems)
+void AFortAthenaAIBotController::SwapGrantedItems(const TArray<UFortWeaponItemDefinition*>& RemovedItems, const TArray<UFortWeaponItemDefinition*>& GivenItems, bool bEquip)
 {
 #if WITH_SERVER_CODE
     AFortInventory* const BotInventory = Inventory;
@@ -1812,7 +1812,7 @@ void AFortAthenaAIBotController::SwapGrantedItems(const TArray<UFortWeaponItemDe
     UpdateSlotItems();
     // The tree's weapon service (UFortAthenaBTService_ManageWeapon) picks again from the slots; the new tier's weapon is
     // in hand at once, as a player's given weapon is.
-    if (BotPawn && FirstGiven)
+    if (bEquip && BotPawn && FirstGiven)
     {
         BotPawn->EquipWeaponDefinition(FirstGiven, FirstGivenGuid);
     }

@@ -208,9 +208,9 @@ public:
     // once, as the bot boards the bus (EnterAircraft) or, without one, as it restarts in the air (RestartInAir).
     void ResetInventory();
     // A playlist's grant to the bot (Core's name; 21.40 names none): the items of RemovedItems go (the held one leaves the
-    // pawn's hand), GivenItems come in loaded, the slots follow (UpdateSlotItems) and the first given weapon is in hand.
+    // pawn's hand), GivenItems come in loaded, the slots follow (UpdateSlotItems) and, with bEquip, the first given weapon is in hand.
     // What Gun Game's mutator does to a player's inventory at each tier (AFortAthenaMutator_GG::AwardWeapons).
-    void SwapGrantedItems(const TArray<UFortWeaponItemDefinition*>& RemovedItems, const TArray<UFortWeaponItemDefinition*>& GivenItems);
+    void SwapGrantedItems(const TArray<UFortWeaponItemDefinition*>& RemovedItems, const TArray<UFortWeaponItemDefinition*>& GivenItems, bool bEquip = true);
     // Core's: the weapons of the playlist's loadout, in place of another of its loadouts'. With each pawn where the playlist
     // has no chests or ammo boxes to find one in (NotifyPawnLoaded), and at Knockout's new round.
     void GivePlaylistLoadout(bool bInitialSpawn);

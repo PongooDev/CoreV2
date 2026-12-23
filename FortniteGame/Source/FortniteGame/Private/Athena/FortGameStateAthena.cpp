@@ -11,6 +11,7 @@
 #include "Athena/Mutators/FortAthenaMutator.h"
 #include "Athena/Mutators/FortAthenaMutator_AI.h"
 #include "Athena/Mutators/FortAthenaMutator_SpecialEvent.h"
+#include "Athena/Mutators/FortAthenaMutator_Titanium.h"
 #include "Athena/Mutators/FortMutatorListComponent.h"
 #include "Containers/Map.h"
 #include "Creative/FortLevelSaveComponent.h"
@@ -1423,6 +1424,7 @@ void AFortGameStateAthena::OnPostEarnedKill(AFortPlayerStateAthena* KillerPlayer
     // and a player bot, whose stock AAIController has no team) Team Rumble's mutator scores the kill by Core's copy.
     AActor* const KillEarner = AFortAthenaMutator::GetKillEarner(KillerPlayerState);
     UClass* const TdmClass = AFortAthenaMutator_TDM::StaticClass();
+    UClass* const TitaniumClass = AFortAthenaMutator_Titanium::StaticClass();
     // Each active mutator of the list, as the game state's other loops over it ask them (OnPlaylistTimerTicked, 6.31
     // 0xCAF640: skip a null one or one whose IsMutatorActive is false). A copy, as a mutator's answer may change the list.
     const TArray<UObject*> Mutators = *MutatorList;
@@ -1443,6 +1445,13 @@ void AFortGameStateAthena::OnPostEarnedKill(AFortPlayerStateAthena* KillerPlayer
         else if (TdmClass && Mutators[Index]->IsA(TdmClass))
         {
             reinterpret_cast<AFortAthenaMutator_TDM*>(Mutator)->ScoreBotKill(this, KillerPlayerState);
+        }
+        // Rags to Riches overrides neither this slot nor a pawn death's. Epic most likely binds its elimination handler in the
+        // one BeginPlay adds to OnAllAdditionalPlaylistLevelsLoadedDelegate (13.40 0x2081B10, game state +0x618), which is
+        // the empty function in the build, so what it binds to can't be read.
+        if (TitaniumClass && Mutators[Index]->IsA(TitaniumClass))
+        {
+            reinterpret_cast<AFortAthenaMutator_Titanium*>(Mutator)->OnPlayerEarnedElimination(KillerPlayerState);
         }
     }
     // Team Rumble's two scores, as its HUD shows them (team 2's, the other team's, of the eliminations that win). Nothing to

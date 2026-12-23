@@ -12977,6 +12977,18 @@ static bool ResolveInlinedFortCurieSpatialManager(uintptr_t Attached, uintptr_t 
         }
     }
 
+    // The same for an actor that joins a fire (0x225CD58, 13.30 0x22C7C28): lea r15, [rbx+18h] (the fire's actors);
+    // mov rcx, r15; lea rdx, [rbp-20h]; call. Its neighbours go to the array at 0x225CF0F (0x22C7DDF): lea rcx,
+    // [rbx+118h]; mov edx, r15d; call.
+    const uintptr_t Join = FindInstruction(Attached, AttachedEnd, { 0x4C, 0x8D, 0x7B, -1, 0x49, 0x8B, 0xCF, 0x48, 0x8D, 0x55, -1, 0xE8 });
+    const uintptr_t JoinGrow = Join ? FindInstruction(Join, AttachedEnd, { 0x48, 0x8D, 0x8B, -1, -1, 0x00, 0x00, 0x41, 0x8B, 0xD7, 0xE8 }) : 0;
+    const ptrdiff_t PendingFromActors = JoinGrow ? *reinterpret_cast<const int32_t*>(JoinGrow + 3) - static_cast<int8_t>(Byte(Join + 3)) : 0;
+    if (Join && PendingFromActors > 0 && !FindInstruction(Join + 1, AttachedEnd, { 0x4C, 0x8D, 0x7B, -1, 0x49, 0x8B, 0xCF, 0x48, 0x8D, 0x55, -1, 0xE8 }))
+    {
+        OutCalls.AddToFireAttached = reinterpret_cast<uint8_t*>(Join + 11);
+        OutCalls.PendingFromActors = PendingFromActors;
+    }
+
     // The copy of ABuildingSMActor::AttachedBuildingActors (0x2254DC0, called at 0x2267C09): reads the array and its count.
     std::vector<uintptr_t> Copies;
     for (const auto& [Site, Target] : Offset > 0 ? Finder::DecodedDirectCalls(Tick) : std::vector<std::pair<uintptr_t, uintptr_t>>())
@@ -13028,7 +13040,8 @@ static bool ResolveInlinedFortCurieSpatialManager(uintptr_t Attached, uintptr_t 
     OutCalls.MoveNeighborsAttached = reinterpret_cast<uint8_t*>(Moves[0]);
     OutCalls.GetAttachedActorsTick = reinterpret_cast<uint8_t*>(Copies[0]);
     Log::Info(L"Finder: UFortCurieSpatialManager's members are stripped and inlined: UFortCurieFirePropagationManager::NotifyElementAttached 0x{:X} looks for neighbours at 0x{:X} and keeps them at "
-        L"0x{:X}, Tick 0x{:X} at 0x{:X}", Attached - Finder::ImageBase(), Tests[0] - Finder::ImageBase(), Moves[0] - Finder::ImageBase(), Tick - Finder::ImageBase(), Copies[0] - Finder::ImageBase());
+        L"0x{:X} (new fire) and 0x{:X} (joined fire, list +0x{:X}), Tick 0x{:X} at 0x{:X}", Attached - Finder::ImageBase(), Tests[0] - Finder::ImageBase(), Moves[0] - Finder::ImageBase(),
+        OutCalls.AddToFireAttached ? reinterpret_cast<uintptr_t>(OutCalls.AddToFireAttached) - Finder::ImageBase() : 0, OutCalls.PendingFromActors, Tick - Finder::ImageBase(), Copies[0] - Finder::ImageBase());
     return true;
 }
 

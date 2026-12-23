@@ -459,6 +459,10 @@ namespace Finder
         // building's attached actors.
         uint8_t* IsPlayerBuiltAttached = nullptr;
         uint8_t* MoveNeighborsAttached = nullptr;
+        // Where NotifyElementAttached puts an actor into a fire that already burns instead (it has that fire's fuel):
+        // the fire's set of actors takes a new element. The fire's list of neighbours is PendingFromActors bytes after it.
+        uint8_t* AddToFireAttached = nullptr;
+        ptrdiff_t PendingFromActors = 0;
         uint8_t* GetAttachedActorsTick = nullptr;
         // What NotifyElementAttached did with each neighbour that passed is gone with the stubs too. NotifyElementDetached
         // still undoes it: the player-built test's function, the function that counts a burning actor in or out of its

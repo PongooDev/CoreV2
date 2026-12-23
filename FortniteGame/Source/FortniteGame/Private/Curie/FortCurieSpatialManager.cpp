@@ -150,6 +150,7 @@ struct FFortCurieFireNeighbor
 static_assert(sizeof(FFortCurieFireNeighbor) == 0x10);
 
 static Finder::FFortCurieSpatialManagerCalls InlinedCalls;
+static uintptr_t OriginalAddToFire = 0;
 
 // What 13.00's NotifyElementAttached does with each neighbour CanPropagateBetweenActors lets through (0x21BBE0C to
 // 0x21BC016), gone from 13.20 with the inlined stub. NotifyElementDetached there still takes both back. Left out: the
@@ -202,9 +203,11 @@ bool UFortCurieSpatialManager::CanPropagateBetweenActors(const AActor* Actor, co
 
 #if WITH_SERVER_CODE
 // 13.20 (CL-13777676) inlines the three stubs, so NotifyElementAttached rejects every neighbour and there is no call of
-// theirs to redirect. Epic's calls ran at the first of these places; the other two are where the result is used:
+// theirs to redirect. Epic's calls ran at the first of these places; the other three are where the result is used:
 //  - NotifyElementAttached's player-built test (0x225C7F5), which chose how to look for neighbours. Its answer is unread;
 //  - the move of the neighbours left (always none) into the new fire's entry (0x225D050);
+//  - the same for a fire that already burns (0x225CD63). What a fire lights has that fire's fuel, so it joins it here and
+//    never gets an entry of its own; Tick looks for the neighbours only of what burnt before the fire reached it;
 //  - Tick (0x2267C09), where a building that caught fire brings only the actors attached to it.
 // Tick checks every one again before it lights it (Curie container, not burning yet, fuel).
 static void HookInlinedCalls(const Finder::FFortCurieSpatialManagerCalls& Calls)
@@ -227,6 +230,18 @@ static void HookInlinedCalls(const Finder::FFortCurieSpatialManagerCalls& Calls)
         AttachedNeighbors.Reset();
         return Neighbors;
     };
+    // TSparseArray::AddUninitialized on the fire's actors, once for each fire the actor joins. The build then goes through
+    // its own list (always empty). Tick drops a neighbour that is in the fire already.
+    const auto AddToFireCall = +[](uint8_t* FireActors, void* Allocation)
+    {
+        void* const Result = reinterpret_cast<void* (*)(void*, void*)>(OriginalAddToFire)(FireActors, Allocation);
+        TArray<AActor*>& Pending = *reinterpret_cast<TArray<AActor*>*>(FireActors + InlinedCalls.PendingFromActors);
+        for (AActor* const Actor : AttachedNeighbors)
+        {
+            Pending.AddUnique(Actor);
+        }
+        return Result;
+    };
     // Returns by value: the caller hands over uninitialized memory for the array and frees it.
     const auto GetAttachedActorsCall = +[](const ABuildingSMActor* Building, void* Result)
     {
@@ -240,14 +255,17 @@ static void HookInlinedCalls(const Finder::FFortCurieSpatialManagerCalls& Calls)
     };
     const bool bFind = Hooks::RedirectCall(L"UFortCurieSpatialManager::GetActorsInBounds (fire's NotifyElementAttached, inlined)", Calls.IsPlayerBuiltAttached, reinterpret_cast<void*>(IsPlayerBuiltCall));
     const bool bKeep = Hooks::RedirectCall(L"UFortCurieFirePropagationManager::NotifyElementAttached's neighbours", Calls.MoveNeighborsAttached, reinterpret_cast<void*>(MoveNeighborsCall));
+    OriginalAddToFire = Calls.AddToFireAttached ? Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Calls.AddToFireAttached), 1, 5) : 0;
+    const bool bJoin = OriginalAddToFire
+        && Hooks::RedirectCall(L"UFortCurieFirePropagationManager::NotifyElementAttached's neighbours (joined fire)", Calls.AddToFireAttached, reinterpret_cast<void*>(AddToFireCall));
     const bool bTick = Hooks::RedirectCall(L"UFortCurieSpatialManager::GetActorsInBounds (fire's Tick, inlined)", Calls.GetAttachedActorsTick, reinterpret_cast<void*>(GetAttachedActorsCall));
-    if (bFind && bKeep && bTick && Calls.UpdateNeighbor)
+    if (bFind && bKeep && bJoin && bTick && Calls.UpdateNeighbor)
     {
         Log::Info(L"Fire: a burning building finds the buildings around it again (UFortCurieSpatialManager's stripped members, inlined on this build)");
     }
     else
     {
-        Log::Error(L"Fire: UFortCurieSpatialManager's inlined members are not all restored (find {}, keep {}, tick {}), fire doesn't spread as it should", bFind, bKeep, bTick);
+        Log::Error(L"Fire: UFortCurieSpatialManager's inlined members are not all restored (find {}, keep {}, join {}, tick {}), fire doesn't spread as it should", bFind, bKeep, bJoin, bTick);
     }
 }
 #endif

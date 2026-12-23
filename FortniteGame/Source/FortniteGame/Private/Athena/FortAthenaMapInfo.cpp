@@ -27,6 +27,8 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 // The world whose placed vending machines UpdateVendingMachines set up: the machines it brings in later get theirs as
 // they begin play (SetUpLateVendingMachine).
 static TWeakObjectPtr<UWorld> VendingWorld;
+// The map info that did.
+static TWeakObjectPtr<AFortAthenaMapInfo> VendingMapInfo;
 
 bool AFortAthenaMapInfo::HasLlamas()
 {
@@ -281,6 +283,7 @@ void AFortAthenaMapInfo::UpdateVendingMachines() const
         ++ByRarity[FMath::Clamp<int32_t>(Machine->StartingGoalLevel, 0, RarityCount - 1)];
     }
     VendingWorld = World;
+    VendingMapInfo = TWeakObjectPtr<AFortAthenaMapInfo>(this);
     UE_LOG(LogFort, Log, TEXT("Battle Royale: %d of %d vending machines spawn (%d Common, %d Uncommon, %d Rare, %d Epic, %d Legendary), %d destroyed"),
         Placed - Destroyed, Placed, ByRarity[0], ByRarity[1], ByRarity[2], ByRarity[3], ByRarity[4], Destroyed);
 #endif
@@ -341,11 +344,7 @@ void AFortAthenaMapInfo::SetUpLateVendingMachine(ABuildingItemCollectorActor* Ma
     {
         return;
     }
-    AFortAthenaMapInfo* MapInfo = nullptr;
-    for (TObjectIterator<AFortAthenaMapInfo> It; It && !MapInfo; ++It)
-    {
-        MapInfo = It->GetWorld() == World && !It->HasAnyFlags(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)) ? *It : nullptr;
-    }
+    AFortAthenaMapInfo* const MapInfo = VendingMapInfo.Get();
     UClass* VendingMachine = MapInfo && HasVendingMachines() ? static_cast<UClass*>(MapInfo->VendingMachineClass) : nullptr;
     if (!VendingMachine || !Machine->IsA(VendingMachine))
     {

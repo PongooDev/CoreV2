@@ -1063,7 +1063,11 @@ void AFortPlayerControllerAthena::PostLobbyIslandTeleport(AFortPlayerPawn* Playe
         World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakThis]()
         {
             AFortPlayerControllerAthena* Controller = WeakThis.Get();
-            APlayerState* State = Controller ? static_cast<APlayerState*>(reinterpret_cast<AController*>(Controller)->PlayerState) : nullptr;
+            if (!Controller)
+            {
+                return;
+            }
+            APlayerState* State = static_cast<APlayerState*>(reinterpret_cast<AController*>(Controller)->PlayerState);
             AFortVolumeManager* Manager = State ? AFortVolumeManager::Get(Controller) : nullptr;
             AFortVolume* Island = Manager ? Manager->GetVolumeForPlayerState(State) : nullptr;
             // The hub is a volume of its own (10.40's FortVolumeActor_Hub_2): being in it is where the player should be.

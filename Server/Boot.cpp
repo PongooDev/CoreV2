@@ -24,6 +24,7 @@
 #include "UObject/Object.h"
 #include "FortAssetManager.h"
 #include "FortGameFeaturePluginManager.h"
+#include "FortGameFrameworkComponent_EventMode.h"
 #include "FortGameInstance.h"
 #include "FortGameMode.h"
 #include "Templates/Casts.h"
@@ -563,6 +564,9 @@ static void InstallHooks()
             // 13.00+'s living world, the Loot Sharks: its manager's start, places and spawns (stripped). After the quest
             // component, which finds the components' BeginPlay slot.
             UFortAthenaLivingWorldManager::HookVTables();
+            // 12.50+'s Party Royale: the item its Event Mode gives players instead of a pickaxe (stripped). After the quest
+            // component as well.
+            UFortGameFrameworkComponent_EventMode::HookVTables();
             // 13.00+'s fire: a burning building's look-up of the buildings around it (stripped).
             UFortCurieSpatialManager::HookCalls();
             UFortCurieSpatialManager::HookLandscapeFireCalls();

@@ -349,6 +349,24 @@
     <Filter Include="FortniteGame\Plugins\OnlineGameplayFramework\Source\SidecarSys\Public">
       <UniqueIdentifier>{4ce5004a-e176-4db6-a2ff-05bab770deeb}</UniqueIdentifier>
     </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures">
+      <UniqueIdentifier>{0286518d-dc8c-4603-ab99-7cb81ab9e42b}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\EventMode">
+      <UniqueIdentifier>{9d280689-4697-45a9-9bc5-34670b3775e7}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\EventMode\Source">
+      <UniqueIdentifier>{337c27d8-4e46-467f-ab91-e8f95b22d9e9}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime">
+      <UniqueIdentifier>{c89cc167-839e-4456-80df-ff9519b11448}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime\Private">
+      <UniqueIdentifier>{00629cdf-cda1-40e5-879f-0b1b0d99bc2a}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime\Public">
+      <UniqueIdentifier>{476cfcd3-280c-49b6-ac75-731dd9a3070c}</UniqueIdentifier>
+    </Filter>
     <Filter Include="FortniteGame\Plugins\MeshNetwork">
       <UniqueIdentifier>{4177f243-fd04-443f-98ad-8c31a6c01daf}</UniqueIdentifier>
     </Filter>
@@ -1654,6 +1672,9 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\CoreSnowMeshRoot.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Athena</Filter>
     </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime\Public\FortGameFrameworkComponent_EventMode.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime\Public</Filter>
+    </ClInclude>
     <ClInclude Include="..\FortniteGame\Plugins\MeshNetwork\Source\MeshNetwork\Public\MeshNetworkSubsystem.h">
       <Filter>FortniteGame\Plugins\MeshNetwork\Source\MeshNetwork\Public</Filter>
     </ClInclude>
@@ -2905,6 +2926,9 @@
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\CoreSnowMeshRoot.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Athena</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime\Private\FortGameFrameworkComponent_EventMode.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime\Private</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Plugins\MeshNetwork\Source\MeshNetwork\Private\MeshNetworkSubsystem.cpp">
       <Filter>FortniteGame\Plugins\MeshNetwork\Source\MeshNetwork\Private</Filter>

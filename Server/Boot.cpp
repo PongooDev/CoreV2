@@ -948,6 +948,8 @@ static void InstallHooks()
             if (AFortGameStateAthena::HasGameMemberInfoArray())
             {
                 Finder::ResolveGameMemberAddedLive(FGameMemberInfoArray::OwningGameStateOffset());
+                // Two scans of the whole code (0.22 to 0.27 s on 13.x): left to the first elimination, it held the match for that long.
+                Finder::ResolveGameMemberRemovedLive(FGameMemberInfoArray::OwningGameStateOffset());
             }
             AFortGameModeAthena::HookMatchAssignmentVTables();
             UNetDriver::AddPreReplicationCallback(&AFortPlayerController::ReplicateServerFinishedLoadingAfterGameState);

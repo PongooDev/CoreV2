@@ -18,6 +18,8 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "Hooks.h"
+#include "Items/FortInventory.h"
+#include "Items/FortItemDefinition.h"
 #include "Kismet/GameplayStatics.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
@@ -511,6 +513,8 @@ void AFortAthenaMutator_Cobalt::TeleportPlayersToStormShields()
     const float Height = static_cast<const FScalableFloat&>(HeightOfSpawnIntoNewStormShield).GetValueAtLevel(0.0f);
     const float Spacing = static_cast<const FScalableFloat&>(DistanceBetweenPlayersOfSameTeamDuringRespawn).GetValueAtLevel(0.0f);
     int32_t Teleported = 0;
+    // Best guess at Epic's site: no build on hand keeps the caller.
+    const bool bResetInventory = ActiveRound != FirstRound && HasInventoryReset() && static_cast<const FScalableFloat&>(ResetPlayerInventoryBetweenRounds).GetValueAtLevel(0.0f) != 0.0f;
     TStructArray<FCobaltCombatStormShieldDataEntry>& Entries = static_cast<FCobaltCombatStormShieldArray&>(CombatStormShieldArray).Entries;
     for (int32_t Index = 0; Index < Entries.Num(); ++Index)
     {
@@ -532,6 +536,10 @@ void AFortAthenaMutator_Cobalt::TeleportPlayersToStormShields()
             for (int32_t Member = 0; Member < States.Num(); ++Member)
             {
                 AController* Controller = ControllerOf(States[Member]);
+                if (bResetInventory)
+                {
+                    ResetPlayerInventory(Cast<AFortPlayerController>(reinterpret_cast<UObject*>(Controller)));
+                }
                 AFortPlayerPawnAthena* Pawn = Controller ? Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(static_cast<APawn*>(Controller->Pawn))) : nullptr;
                 if (!Pawn)
                 {
@@ -560,6 +568,62 @@ void AFortAthenaMutator_Cobalt::TeleportPlayersToStormShields()
         }
     }
     UE_LOG(LogFortCobalt, Log, TEXT("Knockout: round %d, %d players teleported into their fights"), static_cast<int32_t>(ActiveRound), Teleported);
+#endif
+}
+
+void AFortAthenaMutator_Cobalt::ResetPlayerInventory(AFortPlayerController* PlayerController) const
+{
+#if WITH_SERVER_CODE
+    AFortInventory* const Inventory = PlayerController ? static_cast<AFortInventory*>(PlayerController->WorldInventory) : nullptr;
+    AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(PlayerController);
+    if (!Inventory || !GameMode)
+    {
+        return;
+    }
+    // The round's list, and the inventory override's own.
+    AFortAthenaMutator_InventoryOverride* const LoadoutMutator = AFortAthenaMutator_InventoryOverride::GetActiveLoadoutMutator(
+        Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GetWorld() ? GetWorld()->GetGameState() : nullptr)));
+    TArray<EFortItemType> ItemTypes = ItemTypesToRemove;
+    if (LoadoutMutator && AFortAthenaMutator_InventoryOverride::HasItemTypesToRemoveOnReset())
+    {
+        for (const EFortItemType ItemType : static_cast<const TArray<EFortItemType>&>(LoadoutMutator->ItemTypesToRemoveOnReset))
+        {
+            ItemTypes.AddUnique(ItemType);
+        }
+    }
+    TArray<FGuid> Removals;
+    FFortItemList& ItemList = Inventory->Inventory;
+    TArray<UFortWorldItem*>& Instances = ItemList.ItemInstances;
+    for (int32_t Index = 0; Index < Instances.Num(); ++Index)
+    {
+        FFortItemEntry* const Entry = Instances[Index] ? &static_cast<FFortItemEntry&>(Instances[Index]->ItemEntry) : nullptr;
+        UFortItemDefinition* const ItemDefinition = Entry ? static_cast<UFortItemDefinition*>(Entry->ItemDefinition) : nullptr;
+        if (ItemDefinition && ItemTypes.Contains(ItemDefinition->ItemType))
+        {
+            Removals.Add(Entry->ItemGuid);
+        }
+    }
+    for (const FGuid& ItemGuid : Removals)
+    {
+        PlayerController->RemoveInventoryItem(ItemGuid, -1, true);
+    }
+    // The loadout again, as at a match's first spawn, also for a player waiting to respawn: a respawn isn't an initial
+    // spawn, and Knockout's loadout is IntialSpawn only. Without a pawn a gadget is left out, as its passive abilities need
+    // one: an Always loadout's comes with the next pawn (AFortGameModeAthena's GiveMutatorStartingItems).
+    if (LoadoutMutator && AFortGameModeZone::HasGetStartingItems())
+    {
+        TStructArray<FItemAndCount> Items;
+        GameMode->GetStartingItems(Items, true, PlayerController);
+        for (int32_t Index = 0; !static_cast<APawn*>(PlayerController->Pawn) && Index < Items.Num(); ++Index)
+        {
+            if (Cast<UFortGadgetItemDefinition>(static_cast<UFortItemDefinition*>(Items[Index].Item)))
+            {
+                Items[Index].Count = 0;
+            }
+        }
+        PlayerController->GiveStartingItems(Items);
+        Items.Empty();
+    }
 #endif
 }
 

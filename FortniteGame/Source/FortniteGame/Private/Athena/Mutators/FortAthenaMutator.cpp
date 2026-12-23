@@ -408,7 +408,7 @@ bool AFortAthenaMutator_InventoryOverride::ShouldDropBotItem(const UFortItemDefi
 #endif
 }
 
-bool AFortAthenaMutator_InventoryOverride::HasActiveLoadouts(const AFortGameStateAthena* GameState)
+AFortAthenaMutator_InventoryOverride* AFortAthenaMutator_InventoryOverride::GetActiveLoadoutMutator(const AFortGameStateAthena* GameState)
 {
 #if WITH_SERVER_CODE
     UClass* const OverrideClass = StaticClass();
@@ -420,15 +420,15 @@ bool AFortAthenaMutator_InventoryOverride::HasActiveLoadouts(const AFortGameStat
         {
             continue;
         }
-        const AFortAthenaMutator_InventoryOverride* Override = reinterpret_cast<const AFortAthenaMutator_InventoryOverride*>(Mutator);
+        AFortAthenaMutator_InventoryOverride* const Override = reinterpret_cast<AFortAthenaMutator_InventoryOverride*>(Mutator);
         const TStructArray<FItemLoadoutContainer>& Loadouts = Override->InventoryLoadouts;
         if (Loadouts.Num() > 0)
         {
-            return true;
+            return Override;
         }
     }
 #endif
-    return false;
+    return nullptr;
 }
 
 bool AFortAthenaMutator_InventoryOverride::GetInventoryOverrideForBot(bool bInitialSpawn, uint8_t TeamIndex, const AFortGameStateAthena* GameState, TArray<const FItemAndCount*>& OutItems) const

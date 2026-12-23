@@ -15,6 +15,7 @@
 class AController;
 class AFortAthenaMutator_Cobalt;
 class AFortGameStateAthena;
+class AFortPlayerController;
 class AFortPlayerStateAthena;
 
 // One place a round's storm shield may stand (FortAthenaMutator_Cobalt's POIList; 0x80 on 12.21).
@@ -128,6 +129,11 @@ public:
     static bool HasRoundAccolades() { return Member_RoundCompleteAccoladeTag.IsAvailable() && Member_RoundWinAccoladeTag.IsAvailable(); }
     static bool HasFirstEliminationAccolade() { return Member_FirstEliminationAccoladeTag.IsAvailable() && Member_CombatStormShieldArray.IsAvailable(); }
 
+    // What a player loses between two rounds.
+    DefineUStructProperty(FScalableFloat, ResetPlayerInventoryBetweenRounds)
+    DefineUProperty(TArray<EFortItemType>, ItemTypesToRemove)
+    static bool HasInventoryReset() { return Member_ResetPlayerInventoryBetweenRounds.IsAvailable() && Member_ItemTypesToRemove.IsAvailable(); }
+
     static bool IsAvailable();
 
     // 21.40's AFortAthenaMutator_GameModeBase::OnGamePhaseChanged(EAthenaGamePhase), which the base's BeginPlay binds to
@@ -140,6 +146,8 @@ public:
     void BeginRoundTimer();
     void OnRoundTimerComplete();
     void IncrementActiveRound();
+    // Core's name: the stripped code behind ResetPlayerInventoryBetweenRounds.
+    void ResetPlayerInventory(AFortPlayerController* PlayerController) const;
     int32_t GetFinalRoundIndex() const;
     TArray<AFortPlayerStateAthena*> GetPlayerStatesForTeam(uint8_t Team) const;
     // The radius of a fight's storm shield for the teams in it: StormShieldRadius up to 12.61, from the per-player

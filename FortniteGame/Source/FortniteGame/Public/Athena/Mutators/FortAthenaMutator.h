@@ -5,6 +5,7 @@
 #include "FortGameModeZone.h"
 #include "GameFramework/Info.h"
 #include "GameplayEffect.h"
+#include "Items/FortItemDefinition.h"
 #include "Math/Color.h"
 #include "Misc/Optional.h"
 #include "Reflection.h"
@@ -251,13 +252,17 @@ public:
     // Core's: whether an active inventory override mutator among the game state's GameplayMutators has a loadout to give
     // (Endgame's AshtonInventoryMutator, Slide's Mutator_InventoryOverride_Slide, Blades' and Close Encounters'), so the
     // game mode's GetStartingItems has an override to add.
-    static bool HasActiveLoadouts(const AFortGameStateAthena* GameState);
+    static bool HasActiveLoadouts(const AFortGameStateAthena* GameState) { return GetActiveLoadoutMutator(GameState) != nullptr; }
+    static AFortAthenaMutator_InventoryOverride* GetActiveLoadoutMutator(const AFortGameStateAthena* GameState);
 
     // 21.40's FortGameModeAthena_GetInventoryOverride (8.30 CL-5793395 0xFF5660, vtable slot 0x7E8; 8.50 CL-6058028
     // 0x108C490, slot 0x7D8): the loadout a player gets now, appended to OutItems, and true where the mutator answers (the
     // slot's 2, which ends the game's loop over the mutators). It takes the player's team from their controller's team
     // member interface, which a Core bot's controller isn't, so the team comes in here; the body is the slot's. Core's.
     bool GetInventoryOverrideForBot(bool bInitialSpawn, uint8_t TeamIndex, const AFortGameStateAthena* GameState, TArray<const FItemAndCount*>& OutItems) const;
+
+    DefineUProperty(TArray<EFortItemType>, ItemTypesToRemoveOnReset)
+    static bool HasItemTypesToRemoveOnReset() { return Member_ItemTypesToRemoveOnReset.IsAvailable(); }
 };
 
 // One of the items AFortAthenaMutator_ItemDropOnDeath leaves where a player died.

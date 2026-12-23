@@ -621,10 +621,15 @@ void AFortAthenaVehicle::ApplyImpactDamage(const FVehicleImpactBucket& Impact)
         UE_LOG(LogVehicles, Warning, TEXT("%s's impact damage couldn't be applied (effect %s)"), *GetName(), *GetNameSafe(DamageEffect));
         return;
     }
-    Reflection::FParams Applied(FindStaticFunction_OnImpactDamageApplied(), true);
-    if (Applied.Set(L"Damage", Damage) && Applied.Set(L"ImpactNormal", Impact.BucketNormal))
+    // A BlueprintImplementableEvent: the native class only declares it, so the Blueprint's own is looked up by name.
+    UFunction* const Event = FindStaticFunction_OnImpactDamageApplied();
+    if (UFunction* const Function = Event ? FindFunction(Event->GetFName()) : nullptr)
     {
-        Applied.Call(this);
+        Reflection::FParams Applied(Function, true);
+        if (Applied.Set(L"Damage", Damage) && Applied.Set(L"ImpactNormal", Impact.BucketNormal))
+        {
+            Applied.Call(this);
+        }
     }
 #endif
 }

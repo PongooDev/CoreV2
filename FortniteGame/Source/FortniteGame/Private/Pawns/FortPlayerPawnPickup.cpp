@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Pawns/FortPlayerPawn.h"
+#include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/Mutators/FortAthenaMutator_Ashton.h"
 #include "Finder.h"
@@ -25,6 +26,7 @@
 #include "UObject/Class.h"
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectIterator.h"
+#include "Weapons/FortWeapon.h"
 
 #include <cmath>
 // Finder's results (std::vector of call pairs), kept by rule.
@@ -274,6 +276,18 @@ void AFortPlayerPawn::HookPickupVTables()
 
 void AFortPlayerPawn::ServerHandlePickup_ImplementationHK(AFortPlayerPawn* This, AFortPickup* Pickup, float InFlyTime, const FVector& InStartDirection, bool bPlayPickupSound)
 {
+    // 7.40 to 8.40 have no RPC that names the item of a held interact: the client only says it is held
+    // (ServerSetShouldSwapPickup sets bTryPickupSwap) and sends a plain pickup. 8.50's client reads the flag as it asks
+    // for the pickup (0x1462D10) and names the held weapon then, so it is read and named here too. By the time the item
+    // has flown in, the player may have let go, which clears the flag (8.00 0xDC6690), or hold another item.
+    AFortPlayerControllerAthena* AthenaController = !AFortPlayerController::HasQuickBars() && AFortPlayerControllerAthena::HasTryPickupSwap() && !FindStaticFunction_ServerHandlePickupWithRequestedSwap()
+        ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(static_cast<AController*>(This->Controller))) : nullptr;
+    const AFortWeapon* HeldWeapon = AthenaController && AthenaController->bTryPickupSwap ? static_cast<AFortWeapon*>(This->CurrentWeapon) : nullptr;
+    if (HeldWeapon)
+    {
+        This->ServerHandlePickupWithRequestedSwap_Implementation(Pickup, HeldWeapon->ItemEntryGuid, InFlyTime, InStartDirection, bPlayPickupSound);
+        return;
+    }
     This->ServerHandlePickup_Implementation(Pickup, InFlyTime, InStartDirection, bPlayPickupSound);
 }
 

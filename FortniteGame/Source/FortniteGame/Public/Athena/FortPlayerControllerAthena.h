@@ -527,6 +527,8 @@ public:
     // 9.00 to 9.30; 9.40 replaces it with ClientCreativePhoneCreated (12.00's client: 0x...90D124D0 slots the phone while
     // bIsCreativeModeEnabled is set).
     DefineUFunction(ClientEnsureCreativePhoneIsInProperSlot)
+    // 7.40+: the player has left the island they were on; the client's OnClientLeaveIsland takes its start panel down.
+    DefineUFunction(ClientAlertLeaveIsland)
     DefineUFunction(ClientCreativePhoneCreated)
     // 8.40 to 11.50 (BlueprintAuthorityOnly). 12.00 (CL-11556442) has no UFunction and no native writer of the bit.
     DefineUFunction(SetIsCreativeModeEnabled)
@@ -565,6 +567,10 @@ public:
     static bool HasIsCreativeModeEnabled() { return Member_bIsCreativeModeEnabled.IsAvailable(); }
     DECLARE_FUNCTION(execHandleCreativePermissionsChanged);
     DECLARE_FUNCTION(execHandleClientVolumeChanged);
+    // Core's, bound to the volume manager's OnClientExitVolume at each Possess: ClientAlertLeaveIsland for this player.
+    void ClientAlertLeaveIsland();
+    void HandleClientExitVolume(APlayerState* Client, AFortVolume* Volume);
+    DECLARE_FUNCTION(execHandleClientExitVolume);
 
     void ClientCycleQuickBarToCreativeItem(const FGuid& CreativeItemGuid, const UFortWorldItemDefinition* CreativeItemDef);
     // Restored where the build strips both halves of the RPC (7.20: its exec, 0x175C530, calls the return-zero stub as

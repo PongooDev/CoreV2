@@ -78,6 +78,10 @@ static const FUniqueNetIdRepl* UniqueIdOf(AFortPlayerControllerAthena* Controlle
 // state, not Epic's: at file scope.
 static bool bServerLoadPlotForPortalRestored = false;
 
+// Core's HandleClientExitVolume, added to the class by HookCreativeVTables (null where the build has no
+// ClientAlertLeaveIsland or no OnClientExitVolume).
+static UFunction* ClientExitVolumeHandler = nullptr;
+
 static void LoadLastUsedPlotIntoPortal(AFortPlayerControllerAthena* PlayerController);
 static int32_t RemoveDroppableInventory(AFortPlayerControllerAthena* PlayerController, bool bKeepResources);
 static bool StopCreativeFlight(AFortPlayerControllerAthena* PlayerController);
@@ -1049,43 +1053,11 @@ void AFortPlayerControllerAthena::PostLobbyIslandTeleport(AFortPlayerPawn* Playe
     // pawn's overlap with the island ends) and the link only without one, so a recount before the move still counted
     // the player and the island's rift kept "1/x" with nobody on it. 7.x count the link alone.
     SetCreativePlotLinkedVolume(nullptr);
-    // #844 (10.40): an island's game HUD (its start button, a published island's creator) stayed up in the hub. The
-    // client's HUD reads its island from the manager's VolumeActivePlayers (GetMinigame -> GetMinigameForPlayerState,
-    // 10.40 0x14277A0), and the island's game drops the player through the manager's own exit (HandleActorExitedVolume
-    // 0x142C7C0 -> OnClientExitVolume -> UFortMinigameVolumeComponent::OnClientExitVolume 0x1768C40 ->
-    // AFortMinigame::NativeExitedVolumeEvent 0x1736E60 -> RemoveMinigamePlayer 0x17403C0), which comes after the move
-    // (the volume's overlap end, #803). Whether the manager still has the player on an island once that has had time
-    // says which side keeps the HUD up.
-    if (UWorld* World = GetWorld(); World && AFortVolumeManager::FindStaticFunction_GetVolumeForPlayerState())
+    // The published island's start panel (#844, #485) goes with ClientAlertLeaveIsland, at the manager's exit
+    // (HandleClientExitVolume): the overlap end comes after this move. A build without the manager's event gets it here.
+    if (!ClientExitVolumeHandler)
     {
-        const TWeakObjectPtr<AFortPlayerControllerAthena> WeakThis(this);
-        FTimerHandle Handle;
-        World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakThis]()
-        {
-            AFortPlayerControllerAthena* Controller = WeakThis.Get();
-            if (!Controller)
-            {
-                return;
-            }
-            APlayerState* State = static_cast<APlayerState*>(reinterpret_cast<AController*>(Controller)->PlayerState);
-            AFortVolumeManager* Manager = State ? AFortVolumeManager::Get(Controller) : nullptr;
-            AFortVolume* Island = Manager ? Manager->GetVolumeForPlayerState(State) : nullptr;
-            // The hub is a volume of its own (10.40's FortVolumeActor_Hub_2): being in it is where the player should be.
-            APawn* HubPawn = Controller->GetPawn();
-            AFortVolume* Here = Island && HubPawn ? Manager->GetVolumeForLocation(reinterpret_cast<AActor*>(HubPawn)->GetTransform().GetLocation()) : nullptr;
-            if (Island && Island != Here)
-            {
-                UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s is in the hub, but the volume manager still has them on the island %s (its game's HUD stays up)"), *PlayerNameOf(Controller),
-                    *Island->GetName());
-            }
-            else if (State)
-            {
-                // The island's exit reached the manager (#844's 2026-12-02 log: no warning, so the server had taken
-                // the player out of the island's VolumeActivePlayers; WillPlayerRemainInVolume didn't hold the exit).
-                UE_LOG(LogFortCreative, Log, TEXT("Creative: %s is in the hub, and the volume manager has them in %s"), *PlayerNameOf(Controller),
-                    Island ? *Island->GetName() : L"no volume");
-            }
-        }), 3.0f, false);
+        ClientAlertLeaveIsland();
     }
     // The same pawn arrives, where Epic's stripped trip would have given a new one: no island speed or flight in the hub.
     ResetCreativeMovementState();
@@ -1707,6 +1679,11 @@ void AFortPlayerControllerAthena::BindCreativeModeEnabledChanged(AFortPlayerCont
         FMulticastScriptDelegate& Changed = Controller->OnCreativeModeEnabledChangedDelegate;
         Changed.AddUniqueDynamic(Controller, CreativeModeEnabledChangedHandler->GetFName());
     }
+    if (AFortVolumeManager* Manager = Controller && ClientExitVolumeHandler ? AFortVolumeManager::Get(Controller) : nullptr)
+    {
+        FMulticastScriptDelegate& Exited = Manager->OnClientExitVolume;
+        Exited.AddUniqueDynamic(Controller, ClientExitVolumeHandler->GetFName());
+    }
     // 12.00: what Athena_PlayerController's BeginPlay bound to PermissionsChanged up to 11.50, and its volume events.
     if (Controller && CreativePermissionsChangedHandler && ClientVolumeChangedHandler)
     {
@@ -1808,6 +1785,47 @@ DEFINE_FUNCTION(AFortPlayerControllerAthena::execHandleClientVolumeChanged)
     {
         Controller->HandlePermissions(Manager->GetVolumeForPlayerState(State));
     }
+    P_NATIVE_END;
+}
+
+void AFortPlayerControllerAthena::ClientAlertLeaveIsland()
+{
+    if (UFunction* Function = FindStaticFunction_ClientAlertLeaveIsland())
+    {
+        Reflection::FParams Params(Function);
+        Params.Call(this);
+    }
+}
+
+void AFortPlayerControllerAthena::HandleClientExitVolume(APlayerState* Client, AFortVolume* Volume)
+{
+#if WITH_SERVER_CODE
+    // The published island's start panel (CreativeMiniGameMessage: the island's name, Support a Creator, START GAME) stayed
+    // up in the hub (#844, #485). Its blueprint shows it for an island in its pre-game and takes it down only for the
+    // controller's OnClientLeaveIsland: the hub's own OnClientEnterVolume and InGameLoadScreenChanged find no game and
+    // change nothing. ClientAlertLeaveIsland_Implementation (10.40 0x1231BB0) broadcasts it; the RPC's sender is compiled
+    // out (10.40: only the static initialiser reads its FName). Best guess at Epic's place: the manager taking the player
+    // off the island. Not with the move: the client still counts the player on the island as its travel screen goes, and
+    // InGameLoadScreenChanged would show the panel again.
+    // The manager broadcasts every player's exits. A player linked to another volume is on their way onto that island
+    // (FinishTeleportToLinkedVolume), whose panel must stay.
+    AFortVolume* const Linked = CreativePlotLinkedVolume;
+    if (Role != ROLE_Authority || !Client || Client != static_cast<APlayerState*>(reinterpret_cast<AController*>(this)->PlayerState) || (Linked && Linked != Volume))
+    {
+        return;
+    }
+    ClientAlertLeaveIsland();
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s has left %s (ClientAlertLeaveIsland)"), *PlayerNameOf(this), Volume ? *Volume->GetName() : L"their island");
+#endif
+}
+
+DEFINE_FUNCTION(AFortPlayerControllerAthena::execHandleClientExitVolume)
+{
+    P_GET_OBJECT(APlayerState, Z_Param_Client);
+    P_GET_OBJECT(AFortVolume, Z_Param_Volume);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortPlayerControllerAthena*>(Context)->HandleClientExitVolume(Z_Param_Client, Z_Param_Volume);
     P_NATIVE_END;
 }
 
@@ -2284,6 +2302,18 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
     AFortCreativeMoveTool::RestoreStrippedServerFunctions();
     // 9.40: the prefab quickbar's (UCreativeQuickbarComponent).
     UCreativeQuickbarComponent::RestoreStrippedServerFunctions();
+
+    // The island's exit, for ClientAlertLeaveIsland (7.40+; #844).
+    if (FindStaticFunction_ClientAlertLeaveIsland())
+    {
+        const UProperty* const ExitEvent = HasOwnedPortal() && AFortVolumeManager::HasClientVolumeEvents() && Finder::ResolveClassFunctionMap()
+            ? AFortVolumeManager::StaticClass()->FindPropertyByName(FName(L"OnClientExitVolume", FNAME_Find)) : nullptr;
+        UFunction* const ExitSignature = ExitEvent && ExitEvent->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
+            ? static_cast<const UMulticastDelegateProperty*>(ExitEvent)->SignatureFunction : nullptr;
+        ClientExitVolumeHandler = ExitSignature ? StaticClass()->AddNativeFunction(L"HandleClientExitVolume", &execHandleClientExitVolume, ExitSignature) : nullptr;
+        UE_LOG(LogFortCreative, Log, TEXT("Finder: AFortPlayerControllerAthena::ClientAlertLeaveIsland is sent %s"), ClientExitVolumeHandler ? L"at the volume manager's OnClientExitVolume"
+            : L"with the trip to the hub (no OnClientExitVolume handler)");
+    }
 
     // 9.00 (#658): the phone's grant, which the blueprint left to SetIsCreativeModeEnabled. Earlier builds have no
     // GrantCreativePhoneItemDefLoadedCallback (their blueprint gives the phone).

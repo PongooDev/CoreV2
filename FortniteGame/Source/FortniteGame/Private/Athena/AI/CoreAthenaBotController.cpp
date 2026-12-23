@@ -3821,9 +3821,10 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         float Radius = 0.0f;
         const bool bOutside = Manager->GetCurrentSafeZone(Center, Radius) && Dist2D(LastKnownPosition, Center) > Radius;
         const float HealthShield = Pawn->GetHealth() + Pawn->GetShield();
-        // One healing in the storm loses more than the storm takes when it is shot: that breaks the heal off as elsewhere.
-        const bool bShotWhileHealing = bOutside && HealingItem && bHealingInStorm && LastHealthShield - HealthShield > Manager->GetStormDamagePerSecond(Pawn) + 1.0f;
-        if (LastHealthShield >= 0.0f && HealthShield < LastHealthShield - 0.5f && (!bOutside || bShotWhileHealing))
+        // One healing or out for a revive in the storm loses more than the storm takes when it is shot: that breaks it off as
+        // elsewhere.
+        const bool bShotInStorm = bOutside && ((HealingItem && bHealingInStorm) || RevivePlayer.Get()) && LastHealthShield - HealthShield > Manager->GetStormDamagePerSecond(Pawn) + 1.0f;
+        if (LastHealthShield >= 0.0f && HealthShield < LastHealthShield - 0.5f && (!bOutside || bShotInStorm))
         {
             LastHurtTime = Now;
         }
@@ -4002,6 +4003,10 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         else if (bHarvestToUnstick && Harvest(Now))
         {
             Intent = L"harvest";
+        }
+        else if (ReviveInStorm(Now))
+        {
+            Intent = L"revive";
         }
         else if (float StormDamage = 0.0f; bHeadingForSafeZone && (bHealingInStorm || NeedsHealInStorm(Now, StormDamage)) && Heal(Now))
         {
@@ -12238,6 +12243,121 @@ bool FCoreAthenaBotController::IsBeingRevivedByOther(AFortPlayerPawnAthena* Down
     return false;
 }
 
+bool FCoreAthenaBotController::CanReviveInStorm(AFortPlayerPawnAthena* Downed, float Now) const
+{
+#if WITH_SERVER_CODE
+    // Core's rule: a player goes out for a squadmate when they can be back before the storm has taken too much.
+    AFortPlayerPawnAthena* const Pawn = GetPawn();
+    SafeLocationCheckInputData Data;
+    PrepareSafeLocationBatchCheck(Data, Now);
+    if (!Pawn || !Downed || !Downed->bIsDBNO || Downed->bIsDying || Downed->IsPendingKill() || !Data.bHasSafeZone)
+    {
+        return false;
+    }
+    const FVector DownedLocation = LocationOf(Downed);
+    const float DownedFromCenter = Dist2D(DownedLocation, Data.CurrentCenter);
+    if (DownedFromCenter <= Data.CurrentRadius && Dist2D(Data.CurrentLocation, Data.CurrentCenter) <= Data.CurrentRadius)
+    {
+        return false;
+    }
+    // An enemy it knows of near either of them (IsUnderThreat has the ones close by in sight).
+    const bool bEnemyNear = LastSeenTarget.Get() && !LastSeenTarget.Get()->bIsDying && Now - LastTargetInSightTime < 30.0f
+        && (Dist2D(LastSeenTargetLocation, DownedLocation) < 5000.0f || Dist2D(LastSeenTargetLocation, Data.CurrentLocation) < 5000.0f);
+    if (IsUnderThreat(Now) || bEnemyNear || Now - LastHurtTime < 10.0f || IsBeingRevivedByOther(Downed))
+    {
+        return false;
+    }
+    for (const FCoreAthenaBotController* Teammate : Manager->TeammatesOf(this))
+    {
+        if (Teammate->GetReviveTargetPawn() == Downed && !Teammate->IsDBNO() && !Teammate->IsUnderThreat(Now))
+        {
+            return false;
+        }
+    }
+    const float ReviveTime = IsReviving() && RevivePlayer.Get() == Downed ? FMath::Max(ReviveDoneAt - Now, 0.0f)
+        : FMath::Max(NumberOf(reinterpret_cast<UObject*>(Downed), L"ReviveFromDBNOTime", 10.0f), 1.0f);
+    const float There = (DownedLocation - Data.CurrentLocation).Size() / Data.Speed;
+    // Back into the circle as it is, or into the next one where the storm moves before then or leaves no time to go on in.
+    float Back = FMath::Max(DownedFromCenter - Data.CurrentRadius, 0.0f) / Data.Speed;
+    FVector Center = Data.CurrentCenter;
+    float Radius = Data.CurrentRadius;
+    const FVector BackAt = DownedFromCenter > Data.CurrentRadius ? Data.CurrentCenter + Direction2D(Data.CurrentCenter, DownedLocation) * Data.CurrentRadius : DownedLocation;
+    const float OnToNext = FMath::Max(Dist2D(BackAt, Data.NextCenter) - Data.NextRadius * 0.9f, 0.0f) / Data.Speed;
+    if (There + ReviveTime + Back > Data.TimeToStartShrink || There + ReviveTime + Back + OnToNext + SafeZoneSpareTime > Data.TimeToFinishShrink)
+    {
+        Center = Data.NextCenter;
+        Radius = Data.NextRadius;
+        Back = FMath::Max(Dist2D(DownedLocation, Center) - Radius, 0.0f) / Data.Speed;
+    }
+    // The next phase's storm takes more.
+    if (There + ReviveTime + Back > Data.TimeToFinishShrink)
+    {
+        return false;
+    }
+    // The part of the way there outside that circle: no longer than the way back from there.
+    const float ThereInStorm = Dist2D(Data.CurrentLocation, Center) > Radius ? There : FMath::Min(There, Back);
+    const float Lost = Manager->GetStormDamagePerSecond(Pawn) * (ThereInStorm + ReviveTime + Back);
+    // The downed player bleeds until the revive starts, and the storm takes their health too.
+    const float Bleed = FMath::Max(GetDBNOValues().BleedDamage, 0.01f) / GetDBNOValues().BleedTick;
+    const float DownedLost = Bleed * (IsReviving() ? 0.0f : There) + Manager->GetStormDamagePerSecond(Downed) * (There + ReviveTime);
+    // 25 health to spare to set out, 10 to go on: it doesn't turn back over a few steps' difference 🟡.
+    return Pawn->GetHealth() > Lost + (RevivePlayer.Get() == Downed ? 10.0f : 25.0f) && Downed->GetHealth() > DownedLost;
+#else
+    return false;
+#endif
+}
+
+bool FCoreAthenaBotController::ReviveInStorm(float Now)
+{
+#if WITH_SERVER_CODE
+    if (ReviveTarget || Manager->GetTeamSize() <= 1)
+    {
+        return false;
+    }
+    AFortPlayerPawnAthena* Downed = RevivePlayer.Get();
+    if (!Downed)
+    {
+        float Best = 1e9f;
+        for (AFortPlayerPawnAthena* Player : Manager->PlayerTeammatesOf(this))
+        {
+            const float Distance = Player->bIsDBNO ? Dist2D(LocationOf(Player), LastKnownPosition) : 1e9f;
+            if (Distance < Best && CanReviveInStorm(Player, Now))
+            {
+                Best = Distance;
+                Downed = Player;
+            }
+        }
+        if (!Downed)
+        {
+            return false;
+        }
+        CancelHeal();
+        RevivePlayer = Downed;
+        ReviveDoneAt = 0.0f;
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s goes into the storm for %s, %.0f m away (%.0f health, the storm takes %.1f a second)"), *BotName, *NameOf(Downed), Best / 100.0f,
+            GetPawn()->GetHealth(), Manager->GetStormDamagePerSecond(GetPawn()));
+    }
+    else if (!CanReviveInStorm(Downed, Now))
+    {
+        // Up, dead, an enemy about, or no longer worth it: ReviveTeammate ends a revive under way. One out of the storm is
+        // ReviveTeammate's own, in its turn.
+        FVector Center;
+        float Radius = 0.0f;
+        if (Manager->GetCurrentSafeZone(Center, Radius) && (Dist2D(LastKnownPosition, Center) > Radius || Dist2D(LocationOf(Downed), Center) > Radius))
+        {
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s gives up going into the storm for %s"), *BotName, *NameOf(Downed));
+            EndReviveInteraction();
+            RevivePlayer = nullptr;
+            ReviveDoneAt = 0.0f;
+        }
+        return false;
+    }
+    return ReviveTeammate(Now);
+#else
+    return false;
+#endif
+}
+
 bool FCoreAthenaBotController::ReviveTeammate(float Now)
 {
 #if WITH_SERVER_CODE
@@ -12254,7 +12374,7 @@ bool FCoreAthenaBotController::ReviveTeammate(float Now)
     FCoreAthenaBotController* Target = ReviveTarget;
     AFortPlayerPawnAthena* PlayerTarget = Target ? nullptr : RevivePlayer.Get();
     // A revive is safe: no enemy in sight and nobody shooting at the bot, and neither of them in the storm (the bot
-    // goes for the circle first; the downed teammate crawls after it).
+    // goes for the circle first; the downed teammate crawls after it), but for a player it can get out of there alive for.
     FVector StormCenter;
     float StormRadius = 0.0f;
     const bool bHasStorm = Manager->GetCurrentSafeZone(StormCenter, StormRadius);
@@ -12264,7 +12384,8 @@ bool FCoreAthenaBotController::ReviveTeammate(float Now)
     };
     const auto TargetPawn = [&]() { return Target ? Target->GetPawn() : PlayerTarget; };
     const auto TargetName = [&]() { return Target ? Target->GetBotName() : PlayerTarget ? NameOf(PlayerTarget) : FString(); };
-    const bool bThreat = IsUnderThreat(Now) || (CurrentTarget.Get() && bHasVisualLineOfSightOnTarget) || InStorm(Pawn) || InStorm(TargetPawn());
+    const bool bThreat = IsUnderThreat(Now) || (CurrentTarget.Get() && bHasVisualLineOfSightOnTarget)
+        || ((InStorm(Pawn) || InStorm(TargetPawn())) && !(PlayerTarget && CanReviveInStorm(PlayerTarget, Now)));
     const bool bTargetValid = (Target ? Target->IsAlive() && Target->IsDBNO() && Target->GetPawn()
         : PlayerTarget && PlayerTarget->bIsDBNO && !PlayerTarget->bIsDying && !PlayerTarget->IsPendingKill()) && (IsReviving() || !IsBeingRevivedByOther(TargetPawn()));
     if (!bTargetValid || bThreat)
@@ -12356,7 +12477,7 @@ bool FCoreAthenaBotController::ReviveTeammate(float Now)
         UWorld* World = Manager->GetGameMode() ? Manager->GetGameMode()->GetWorld() : nullptr;
         FVector OwnCell;
         FVector DownedCell;
-        const bool bRecentEnemy = Now - LastHurtTime < 30.0f || (LastSeenTarget.Get() && Now - LastTargetInSightTime < 30.0f);
+        const bool bRecentEnemy = !InStorm(Pawn) && (Now - LastHurtTime < 30.0f || (LastSeenTarget.Get() && Now - LastTargetInSightTime < 30.0f));
         if (bRecentEnemy && GetBuildingGridCell(World, Location, OwnCell) && GetBuildingGridCell(World, FVector(DownedLocation.X, DownedLocation.Y, Location.Z), DownedCell)
             && Dist2D(OwnCell, DownedCell) < 10.0f && Bunker(Now, nullptr, false, L"a box to revive in"))
         {

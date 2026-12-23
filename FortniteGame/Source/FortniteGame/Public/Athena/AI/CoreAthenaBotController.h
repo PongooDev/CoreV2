@@ -916,6 +916,10 @@ private:
     // teammate, and staying near the team. A bot on a player's team counts its player teammates too.
     void Downed(float Now);
     bool ReviveTeammate(float Now);
+    // Out into the storm for a downed player of its team, ahead of heading for the circle, and whether it gets there,
+    // revives them and gets back alive (CanReviveInStorm: false too where neither of them is in the storm).
+    bool ReviveInStorm(float Now);
+    bool CanReviveInStorm(AFortPlayerPawnAthena* Downed, float Now) const;
     // A player's revive as the game runs it on the server: the interaction's start (AFortPlayerControllerAthena::
     // ServerDBNOReviveStarted) puts the downed pawn in its "being revived" state, and its end (ServerDBNOReviveInterrupted,
     // also what the Athena revive does once the pawn is up) takes it out again.

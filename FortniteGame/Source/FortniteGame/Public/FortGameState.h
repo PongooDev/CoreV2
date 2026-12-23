@@ -312,7 +312,9 @@ public:
     DefineUStructArrayProperty(FVoteData, GameplayVotesArray)
     DefineUFunction(OnRep_GameplayVotes)
     DefineUFunction(NotifyEndFailedGameplayVoteLockout)
+    DefineUFunction(ServerBeginGameplayVote)
     DefineUFunction(ServerSubmitGameplayVote)
+    DefineUFunction(ServerEndGameplayVote)
     // 6.30+ (CL-4573096): whether PlayerState's player comes back after dying, a reflected virtual the game mode's
     // IsRespawningAllowed only passes on to (0xCA9560). Battle Royale's (AFortGameStateAthena 0xCA95E0) asks the game
     // state's mutators, then the playlist's RespawnType and, for InfiniteRespawnExceptStorm, the storm. Builds before
@@ -376,5 +378,10 @@ public:
     void ServerEndGameplayVote(EFortVoteType VoteType, const FUniqueNetIdRepl& PlayerNetId);
     // Whether this build has the votes and strips their server side.
     static bool AreGameplayVotesStripped();
+    // A mission's own vote calls them by their UFunctions: Hit the Road's reward after a stop (Mission_Mayday_VotingComp,
+    // through its parent Mission_Endless_VotingComp).
+    DECLARE_FUNCTION(execServerBeginGameplayVote);
+    DECLARE_FUNCTION(execServerSubmitGameplayVote);
+    DECLARE_FUNCTION(execServerEndGameplayVote);
 
 };

@@ -284,6 +284,10 @@ public:
     AFortGameModeAthena* GetGameMode() const;
     // The next safe zone (its centre and radius, 0 for the last circle), when there is one.
     bool GetSafeZone(FVector& OutCenter, float& OutRadius) const;
+    // Food Fight's barrier stands between the two spots.
+    bool IsBehindBarrier(const FVector& From, const FVector& To) const;
+    // To, or while the barrier is in the way the spot on From's side of it across from To.
+    FVector KeepToSideOfBarrier(const FVector& From, const FVector& To) const;
     // The storm circle as it is now, when there is one.
     bool GetCurrentSafeZone(FVector& OutCenter, float& OutRadius) const;
     // When the storm finishes closing in on the next safe zone (the indicator's SafeZoneFinishShrinkTime, world
@@ -446,6 +450,7 @@ private:
     void CheckWinConditionLastManStanding(APawn* FinisherPawn, const UFortWeaponItemDefinition* FinishingWeapon, uint8_t DeathCause);
     void RefreshEnemies(float Now);
     void RefreshLoot(float Now);
+    void UpdateBarrier();
     void GatherContainers();
     // The landing spots (at the bus), the bus's path (its location sampled while it flies), and each bot's spot and
     // jump: spread over the reachable spots by their loot, or all at the best one with -CoreBotHotDrop.
@@ -551,6 +556,9 @@ private:
     TArray<FAircraftFlight> Flights;
     float DropStartTime = 0.0f;
     float DropEndTime = 0.0f;
+    bool bBarrierUp = false;
+    FVector BarrierLocation;
+    FVector BarrierRight;
     bool bHasNavigation = false;
     bool bNavigationTried = false;
     // FPlatformTime::Seconds; 0 before the first frame.

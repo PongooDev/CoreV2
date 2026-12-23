@@ -6856,7 +6856,7 @@ bool FCoreAthenaBotController::Loot(float Now, float MaxDistance)
             }
             FFortItemEntry& PickupEntry = Pickup->PrimaryPickupItemEntry;
             const float Distance = (Entry.Location - Location).Size();
-            if (Distance < Best && FMath::Abs(Entry.Location.Z - Location.Z) < 800.0f && WantsPickup(PickupEntry, Entry.bWeapon, Entry.bConsumable)
+            if (Distance < Best && FMath::Abs(Entry.Location.Z - Location.Z) < 800.0f && !Manager->IsBehindBarrier(Location, Entry.Location) && WantsPickup(PickupEntry, Entry.bWeapon, Entry.bConsumable)
                 && EstimateIfSafeToReachLocationBatch(SafeLocation, Entry.Location))
             {
                 Best = Distance;
@@ -7555,7 +7555,7 @@ bool FCoreAthenaBotController::Storm(float Now)
     }
     // A point well inside the circle on the bot's side of it.
     const FVector Inward = Direction2D(Center, Location);
-    const FVector Goal(Center.X + Inward.X * Radius * 0.4f, Center.Y + Inward.Y * Radius * 0.4f, Location.Z);
+    const FVector Goal = Manager->KeepToSideOfBarrier(Location, FVector(Center.X + Inward.X * Radius * 0.4f, Center.Y + Inward.Y * Radius * 0.4f, Location.Z));
     MoveTowards(Goal, Now, 300.0f);
     return true;
 }
@@ -7747,6 +7747,7 @@ void FCoreAthenaBotController::Wander(float Now)
             const FVector Inward = Direction2D(Location, Center);
             WanderGoal = FVector(Location.X + Inward.X * Distance, Location.Y + Inward.Y * Distance, Location.Z);
         }
+        WanderGoal = Manager->KeepToSideOfBarrier(Location, WanderGoal);
         bHasWanderGoal = true;
         NextWanderTime = Now + (State == ECoreAthenaBotState::Warmup ? RandomRange(5.0f, 9.0f) : 15.0f);
     }
@@ -8914,7 +8915,7 @@ bool FCoreAthenaBotController::SearchContainer(float Now, float MaxDistance)
         {
             ABuildingContainer* Container = Entry.Container.Get();
             const float Distance = Dist2D(Entry.Location, Location) * (Entry.bChest ? 0.8f : 1.0f);
-            if (Container && (Entry.bChest || bWantsAmmo) && !IsUnreachable(Container) && Distance < Best && FMath::Abs(Entry.Location.Z - Location.Z) < 800.0f
+            if (Container && (Entry.bChest || bWantsAmmo) && !IsUnreachable(Container) && !Manager->IsBehindBarrier(Location, Entry.Location) && Distance < Best && FMath::Abs(Entry.Location.Z - Location.Z) < 800.0f
                 && !IsTakenByTeammate(Container) && (!bLeashed || Dist2D(Entry.Location, LeashAround) <= LeashRadius)
                 && EstimateIfSafeToReachLocationBatch(SafeLocation, Entry.Location))
             {
@@ -12564,7 +12565,7 @@ bool FCoreAthenaBotController::LootHealing(float Now)
         for (const FCoreAthenaBotLoot& Entry : Manager->GetLoot())
         {
             AFortPickup* Pickup = Entry.Pickup.Get();
-            if (!Entry.bConsumable || !Pickup || Pickup->bPickedUp || IsUnreachable(Pickup) || IsTakenByTeammate(Pickup) || FMath::Abs(Entry.Location.Z - Location.Z) > 800.0f)
+            if (!Entry.bConsumable || !Pickup || Pickup->bPickedUp || IsUnreachable(Pickup) || IsTakenByTeammate(Pickup) || FMath::Abs(Entry.Location.Z - Location.Z) > 800.0f || Manager->IsBehindBarrier(Location, Entry.Location))
             {
                 continue;
             }
@@ -12627,7 +12628,7 @@ bool FCoreAthenaBotController::LootElimination(float Now)
     NextEliminationLootSearch = Now + 0.5f;
     FVector LeashAround;
     float LeashRadius = 0.0f;
-    if ((GetSquadLeash(LeashAround, LeashRadius) && Dist2D(EliminationLocation, LeashAround) > LeashRadius) || !IsOkToReachLocation(EliminationLocation, Now))
+    if ((GetSquadLeash(LeashAround, LeashRadius) && Dist2D(EliminationLocation, LeashAround) > LeashRadius) || !IsOkToReachLocation(EliminationLocation, Now) || Manager->IsBehindBarrier(Location, EliminationLocation))
     {
         return false;
     }
@@ -12969,7 +12970,7 @@ void FCoreAthenaBotController::RespawnPlayerAfterDeath(float Now)
             ZoneRadius = StormRadius;
         }
         const FVector Outward = Direction2D(ZoneCenter, DeathLocation);
-        const FVector Inside(ZoneCenter.X + Outward.X * ZoneRadius * 0.6f, ZoneCenter.Y + Outward.Y * ZoneRadius * 0.6f, DropTarget.Z);
+        const FVector Inside = Manager->KeepToSideOfBarrier(DeathLocation, FVector(ZoneCenter.X + Outward.X * ZoneRadius * 0.6f, ZoneCenter.Y + Outward.Y * ZoneRadius * 0.6f, DropTarget.Z));
         if (!Manager->FindGroundNear(Inside, FMath::Min(ZoneRadius * 0.3f, 3000.0f), DropTarget))
         {
             DropTarget = Inside;

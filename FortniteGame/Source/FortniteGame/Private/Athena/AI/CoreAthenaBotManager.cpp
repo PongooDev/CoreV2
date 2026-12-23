@@ -7,6 +7,7 @@
 #include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Building/BuildingContainer.h"
+#include "Athena/AthenaBigBaseWall.h"
 #include "Athena/FortAthenaAircraft.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
@@ -16,6 +17,7 @@
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/FortPoiVolume.h"
 #include "Athena/FortSafeZoneIndicator.h"
+#include "Athena/Mutators/FortAthenaMutator_Barrier.h"
 #include "Athena/Mutators/FortAthenaMutator_Payback.h"
 #include "Configuration.h"
 #include "Engine/Level.h"
@@ -2912,7 +2914,7 @@ int32_t FCoreAthenaBotManager::FindNextBestPOI(const FVector& From, const TArray
         const float Dx = Spot.Location.X - From.X;
         const float Dy = Spot.Location.Y - From.Y;
         const float Distance = FMath::Sqrt(Dx * Dx + Dy * Dy);
-        if (Distance > MaxDistance || Distance < Spot.Radius * 0.5f)
+        if (Distance > MaxDistance || Distance < Spot.Radius * 0.5f || IsBehindBarrier(From, Spot.Location))
         {
             continue;
         }
@@ -4316,9 +4318,49 @@ int32_t FCoreAthenaBotManager::PlayersLeft() const
     return (Athena ? Athena->AlivePlayers.Num() : 0) + GetAliveBotCount();
 }
 
+void FCoreAthenaBotManager::UpdateBarrier()
+{
+#if WITH_SERVER_CODE
+    bBarrierUp = false;
+    AFortGameModeAthena* Athena = GetGameMode();
+    AFortGameStateAthena* GameState = AthenaGameStateOf(Athena);
+    const TArray<UObject*>* Mutators = GameState && AFortAthenaMutator_Barrier::StaticClass() && AFortGameStateAthena::HasTeamFlightPaths() ? Athena->GetGameplayMutatorList() : nullptr;
+    for (int32_t Index = 0; Mutators && Index < Mutators->Num(); ++Index)
+    {
+        AFortAthenaMutator_Barrier* Mutator = Cast<AFortAthenaMutator_Barrier>((*Mutators)[Index]);
+        AAthenaBigBaseWall* Wall = Mutator ? static_cast<AAthenaBigBaseWall*>(Mutator->BigBaseWall) : nullptr;
+        if (Wall && !Wall->IsPendingKill() && Wall->BarrierState != EBarrierState::GetBarrierDown())
+        {
+            // The wall stands along the line between the two buses' paths (SpawnBigBaseWall).
+            const FAircraftFlightInfo& MidLine = GameState->FlightPathMidLine;
+            const float Yaw = static_cast<FRotator>(MidLine.FlightStartRotation).Yaw * (3.1415926535897932f / 180.0f);
+            BarrierLocation = MidLine.FlightStartLocation;
+            BarrierRight = FVector(-FMath::Sin(Yaw), FMath::Cos(Yaw), 0.0f);
+            bBarrierUp = true;
+        }
+    }
+#endif
+}
+
+bool FCoreAthenaBotManager::IsBehindBarrier(const FVector& From, const FVector& To) const
+{
+    return bBarrierUp && ((From - BarrierLocation) | BarrierRight) * ((To - BarrierLocation) | BarrierRight) < 0.0f;
+}
+
+FVector FCoreAthenaBotManager::KeepToSideOfBarrier(const FVector& From, const FVector& To) const
+{
+    if (!IsBehindBarrier(From, To))
+    {
+        return To;
+    }
+    const float Side = ((From - BarrierLocation) | BarrierRight) >= 0.0f ? 1.0f : -1.0f;
+    return To + BarrierRight * (500.0f * Side - ((To - BarrierLocation) | BarrierRight));
+}
+
 void FCoreAthenaBotManager::RefreshLoot(float Now)
 {
 #if WITH_SERVER_CODE
+    UpdateBarrier();
     Loot.Empty();
     AFortGameModeAthena* Athena = GetGameMode();
     UClass* RangedClass = RangedWeaponClass();

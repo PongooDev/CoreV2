@@ -548,11 +548,7 @@ void AFortAthenaMutator_Cobalt::TeleportPlayersToStormShields()
                 AController* Controller = ControllerOf(States[Member]);
                 if (bResetInventory)
                 {
-                    ResetPlayerInventory(Cast<AFortPlayerController>(reinterpret_cast<UObject*>(Controller)));
-                    if (AFortAthenaAIBotController* const Bot = Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(Controller)))
-                    {
-                        Bot->GivePlaylistLoadout(true);
-                    }
+                    ResetPlayerInventory(Controller);
                 }
                 AFortPlayerPawnAthena* Pawn = Controller ? Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(static_cast<APawn*>(Controller->Pawn))) : nullptr;
                 if (!Pawn)
@@ -585,15 +581,9 @@ void AFortAthenaMutator_Cobalt::TeleportPlayersToStormShields()
 #endif
 }
 
-void AFortAthenaMutator_Cobalt::ResetPlayerInventory(AFortPlayerController* PlayerController) const
+void AFortAthenaMutator_Cobalt::ResetPlayerInventory(AController* Controller) const
 {
 #if WITH_SERVER_CODE
-    AFortInventory* const Inventory = PlayerController ? static_cast<AFortInventory*>(PlayerController->WorldInventory) : nullptr;
-    AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(PlayerController);
-    if (!Inventory || !GameMode)
-    {
-        return;
-    }
     // The round's list, and the inventory override's own (13.40's Shuffle takes gadgets and consumables too).
     AFortAthenaMutator_InventoryOverride* const LoadoutMutator = AFortAthenaMutator_InventoryOverride::GetActiveLoadoutMutator(
         Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GetWorld() ? GetWorld()->GetGameState() : nullptr)));
@@ -604,6 +594,20 @@ void AFortAthenaMutator_Cobalt::ResetPlayerInventory(AFortPlayerController* Play
         {
             ItemTypes.AddUnique(ItemType);
         }
+    }
+    // Best guess: Epic's bots (13.00+) as the players, so that they don't meet a pistol with the last round's weapons.
+    if (AFortAthenaAIBotController* const Bot = Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(Controller)))
+    {
+        Bot->RemoveItemsOfTypes(ItemTypes);
+        Bot->GivePlaylistLoadout(true);
+        return;
+    }
+    AFortPlayerController* const PlayerController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(Controller));
+    AFortInventory* const Inventory = PlayerController ? static_cast<AFortInventory*>(PlayerController->WorldInventory) : nullptr;
+    AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(PlayerController);
+    if (!Inventory || !GameMode)
+    {
+        return;
     }
     TArray<FGuid> Removals;
     FFortItemList& ItemList = Inventory->Inventory;

@@ -985,7 +985,11 @@ void AFortAthenaAIBotController::NotifyPawnLoaded()
     {
         LimitedLives->FortGameStateAthena_OnClientPawnLoaded(this);
     }
-    GivePlaylistLoadout(GameState->GamePhase == EAthenaGamePhase::GetAircraft());
+    // Only without looting: elsewhere the bots find their weapons, as before.
+    if (const AFortAthenaMapInfo* const MapInfo = GameState->MapInfo; MapInfo && MapInfo->IsLootingOff())
+    {
+        GivePlaylistLoadout(GameState->GamePhase == EAthenaGamePhase::GetAircraft());
+    }
 #endif
 }
 
@@ -1815,15 +1819,54 @@ void AFortAthenaAIBotController::SwapGrantedItems(const TArray<UFortWeaponItemDe
 #endif
 }
 
+void AFortAthenaAIBotController::RemoveItemsOfTypes(const TArray<EFortItemType>& ItemTypes)
+{
+#if WITH_SERVER_CODE
+    AFortInventory* const BotInventory = HasInventory() ? static_cast<AFortInventory*>(Inventory) : nullptr;
+    AFortPawn* const BotPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Pawn)));
+    if (Role != ROLE_Authority || !BotInventory)
+    {
+        return;
+    }
+    UFortWorldItem* Pickaxe = nullptr;
+    TArray<UFortWorldItem*> Leaving;
+    for (UFortWorldItem* Item : static_cast<FFortItemList&>(BotInventory->Inventory).ItemInstances)
+    {
+        UFortItemDefinition* const Definition = DefinitionOf(Item);
+        if (IsHarvestingTool(Definition))
+        {
+            Pickaxe = Pickaxe ? Pickaxe : Item;
+        }
+        else if (Definition && ItemTypes.Contains(Definition->ItemType))
+        {
+            Leaving.Add(Item);
+        }
+    }
+    // The pickaxe first, as in ResetInventory.
+    if (UFortWeaponItemDefinition* const PickaxeWeapon = BotPawn && Leaving.Num() > 0 ? Cast<UFortWeaponItemDefinition>(DefinitionOf(Pickaxe)) : nullptr)
+    {
+        BotPawn->EquipWeaponDefinition(PickaxeWeapon, static_cast<FFortItemEntry&>(Pickaxe->ItemEntry).ItemGuid);
+    }
+    for (UFortWorldItem* Item : Leaving)
+    {
+        if (BotPawn)
+        {
+            ForgetItem(this, BotPawn, Item);
+        }
+        BotInventory->RemoveWorldItem(Item);
+    }
+    UpdateSlotItems();
+#endif
+}
+
 void AFortAthenaAIBotController::GivePlaylistLoadout(bool bInitialSpawn)
 {
 #if WITH_SERVER_CODE
     // Best guess: the mutator's answer to GetStartingItems (13.40 0x2064640) takes an AFortPlayerControllerAthena, and nothing
-    // left in the build gives a bot a loadout. Only without looting: elsewhere the bots find their weapons, as before.
+    // left in the build gives a bot a loadout.
     UWorld* const World = GetWorld();
     AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
-    const AFortAthenaMapInfo* const MapInfo = GameState ? static_cast<AFortAthenaMapInfo*>(GameState->MapInfo) : nullptr;
-    AFortAthenaMutator_InventoryOverride* const Mutator = MapInfo && HasInventory() && MapInfo->IsLootingOff() ? AFortAthenaMutator_InventoryOverride::GetActiveLoadoutMutator(GameState) : nullptr;
+    AFortAthenaMutator_InventoryOverride* const Mutator = GameState && HasInventory() ? AFortAthenaMutator_InventoryOverride::GetActiveLoadoutMutator(GameState) : nullptr;
     AFortInventory* const BotInventory = Inventory;
     AFortPlayerStateAthena* const BotPlayerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
     if (!Mutator || !BotInventory || !BotPlayerState)

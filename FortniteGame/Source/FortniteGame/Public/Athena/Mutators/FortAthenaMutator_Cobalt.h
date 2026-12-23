@@ -15,7 +15,6 @@
 class AController;
 class AFortAthenaMutator_Cobalt;
 class AFortGameStateAthena;
-class AFortPlayerController;
 class AFortPlayerStateAthena;
 
 // One place a round's storm shield may stand (FortAthenaMutator_Cobalt's POIList; 0x80 on 12.21).
@@ -153,7 +152,7 @@ public:
     void OnRoundTimerComplete();
     void IncrementActiveRound();
     // Core's names: the stripped code behind ResetPlayerInventoryBetweenRounds and NextSupplyDropSpawnTime.
-    void ResetPlayerInventory(AFortPlayerController* PlayerController) const;
+    void ResetPlayerInventory(AController* Controller) const;
     void ScheduleSupplyDrop(FCobaltCombatStormShieldDataEntry& Entry);
     void SpawnSupplyDrop(AAthenaCobaltStormShield* Shield);
     int32_t GetFinalRoundIndex() const;

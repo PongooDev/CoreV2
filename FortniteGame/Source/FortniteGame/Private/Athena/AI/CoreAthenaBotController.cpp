@@ -9733,7 +9733,7 @@ bool FCoreAthenaBotController::IsTeamRamp(ABuildingSMActor* Building) const
     // piece, of the classes the bots place (PlayerBuildingClass); the team is the one the piece was given (BuildPiece,
     // ScoreBuildingConstruction).
     AFortPlayerStateAthena* PlayerState = GetPlayerState();
-    if (!Building || !PlayerState || !Building->bPlayerPlaced || static_cast<uint8_t>(Building->Team) != static_cast<uint8_t>(PlayerState->TeamIndex))
+    if (!Building || !PlayerState || !ABuildingActor::HasPlayerPlaced() || !Building->bPlayerPlaced || static_cast<uint8_t>(Building->Team) != static_cast<uint8_t>(PlayerState->TeamIndex))
     {
         return false;
     }
@@ -10813,6 +10813,13 @@ bool FCoreAthenaBotController::BuildPiece(const FCoreAthenaBotBuildDescriptor& D
     }
     AFortPlayerStateAthena* PlayerState = GetPlayerState();
     const int32_t WorldPlayerId = PlayerState ? static_cast<int32_t>(PlayerState->WorldPlayerId) : -1;
+    // As a player's piece (MarkPlayerPlaced in FortPlayerControllerBuilding.cpp): a bot has no WorldPlayerId, so the game
+    // leaves the bit unset. Without it IsTeamRamp never knew a bot's ramp, and the bots broke their own (3.7 to 10.40 logs:
+    // about 60 ramps), and harvested their own pieces.
+    if (ABuildingActor::HasPlayerPlaced())
+    {
+        Building->bPlayerPlaced = true;
+    }
     CallVirtual<void>(Building, Natives::ABuildingActor_InitializeBuildingActorIndex, EFortBuildingInitializationReason::Spawned, WorldPlayerId, static_cast<void*>(nullptr), static_cast<void*>(nullptr), false);
     CallVirtual<void>(Building, Natives::ABuildingActor_PostInitializeSpawnedBuildingActorIndex, EFortBuildingInitializationReason::Spawned);
     // The bot's team, as Battle Royale's ScoreBuildingConstruction gives a player's piece theirs (#120): its team can

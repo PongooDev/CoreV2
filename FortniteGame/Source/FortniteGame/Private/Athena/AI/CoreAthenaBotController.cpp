@@ -3638,6 +3638,10 @@ void FCoreAthenaBotController::RespawnInWarmup(float Now)
 void FCoreAthenaBotController::AddKill()
 {
     ++Kills;
+    if (static int32_t Logged = 0; Kills == 1 && State == ECoreAthenaBotState::Landed && Logged++ < 100)
+    {
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's first elimination, %.0f s after it landed: %.0f damage done to bots and %.0f taken till then, %d shots"), *BotName, LastTickTime - LandedTime, DamageDealt, DamageTaken, ShotsFired);
+    }
     bDanceOnKill = State == ECoreAthenaBotState::Landed && FMath::FRand() < 0.5f;
     // The one it was shooting at a moment ago (a teammate's or an old knock's elimination comes without a place).
     if (State == ECoreAthenaBotState::Landed && LastTickTime - LastTargetInSightTime < 3.0f)
@@ -3788,6 +3792,14 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
             {
                 LastAttacker = Attacker;
                 LastAttackerTime = Now;
+                if (!bOutside)
+                {
+                    DamageTaken += LastHealthShield - HealthShield;
+                    if (FCoreAthenaBotController* const Shooter = Manager->FindBot(reinterpret_cast<UObject*>(Attacker)))
+                    {
+                        Shooter->NoteHit(this, LastHealthShield - HealthShield, Now);
+                    }
+                }
                 // Shot by an enemy in sight: a piece goes up towards the shooter once the last defensive build is old
                 // enough (DefensiveBuilding); shot by an enemy it hadn't seen, sometimes a box (Bunker's unknown threat).
                 AFortPawn* AttackerPawn = reinterpret_cast<AFortPawn*>(Attacker->GetCurrentPawn());
@@ -3895,6 +3907,7 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         CheckWeaponFireResult(Now);
     }
     const wchar_t* Intent = L"attack";
+    HeldFireReason = nullptr;
     const double DecisionStarted = FPlatformTime::Seconds();
     // The storm closing in: a heal is put off until the bot is in (it stood still in the storm for a medkit's 10 s).
     bHeadingForSafeZone = ShouldHeadForSafeZone(Now);
@@ -4063,6 +4076,7 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
             UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's decision took %.0f ms (%s, goal %s, %.0f m from where it is going)"), *BotName, DecisionMs, Intent, GoalName(Goal), bHasMoveGoal ? Dist2D(LastKnownPosition, MoveGoal) / 100.0f : 0.0f);
         }
     }
+    LogHeldFire(Now, Intent);
     TryToUnstuck(Now);
     UpdateFacing(Now, DeltaSeconds);
     TakeStormDamage(Now);
@@ -6577,8 +6591,12 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
     }
     // FiringRestrictedToTargetingActive (11.31 0x7FF6B9F238A8): a sniper 16 m or more away fires only aiming down sights.
     const bool bNeedsTargeting = bReady && bLoaded && Ready && !bTargeting && FiringRestrictedToTargetingActive(Ready->WeaponInfoCategory, Distance);
+    HeldFireReason = !bCanFire ? L"its weapon is holstered" : ReloadUntil > 0.0f ? L"it reloads" : !bLoaded ? L"nothing is loaded or in reach" : bOutOfReach ? L"the enemy is past its gun's range"
+        : !bGunReady ? L"its gun isn't out yet" : FacingError() >= 20.0f ? L"it isn't facing the enemy" : bNeedsTargeting ? L"it isn't aiming down sights yet"
+        : bLauncherTooClose ? L"a launcher would hit itself" : !bReady ? L"it waits for its reaction or its next shot" : nullptr;
     if (bReady && bLoaded && bCanFire && !bFiring && !bLauncherTooClose && !bOutOfReach && !bNeedsTargeting)
     {
+        NoteShot(Target, Distance, Now);
         FireShot(Target, Distance);
         bFiring = true;
         if (ShotsFired++ == 0)
@@ -6622,6 +6640,73 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
     return true;
 #else
     return false;
+#endif
+}
+
+void FCoreAthenaBotController::LogHeldFire(float Now, const wchar_t* Intent)
+{
+#if WITH_SERVER_CODE
+    AFortPawn* const Target = CurrentTarget.Get();
+    if (!Target || !bHasVisualLineOfSightOnTarget || Target->bIsDying || Target->bIsDBNO || !HasUsableWeapon() || Now - LastShotAtTime < 1.0f)
+    {
+        HeldFireSince = -1.0f;
+        return;
+    }
+    if (HeldFireSince < 0.0f)
+    {
+        HeldFireSince = Now;
+    }
+    static int32_t Logged = 0;
+    if (Now - HeldFireSince < 5.0f || Now < NextHeldFireLog || Logged >= 150)
+    {
+        return;
+    }
+    ++Logged;
+    NextHeldFireLog = Now + 15.0f;
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s has had %s in sight %.0f m away for %.0f s without a shot: %s (doing: %s, holding %s, %d loaded)"), *BotName, *NameOf(reinterpret_cast<UObject*>(Target)),
+        (LocationOf(Target) - LastKnownPosition).Size() / 100.0f, Now - HeldFireSince, HeldFireReason ? HeldFireReason : L"it isn't attacking", Intent,
+        EquippedWeapon.Get() ? *NameOf(static_cast<UFortWeaponItemDefinition*>(EquippedWeapon.Get()->WeaponData)) : L"nothing", EquippedWeapon.Get() ? static_cast<int32_t>(EquippedWeapon.Get()->AmmoCount) : 0);
+#endif
+}
+
+void FCoreAthenaBotController::NoteShot(AFortPawn* Target, float Distance, float Now)
+{
+#if WITH_SERVER_CODE
+    // A new exchange: another enemy, or the same after half a minute.
+    const bool bNew = ShotAtTarget.Get() != Target || Now - LastShotAtTime > 30.0f;
+    LastShotAtTime = Now;
+    if (!bNew)
+    {
+        return;
+    }
+    ShotAtTarget = Target;
+    ShotAtSince = Now;
+    bShotAtHit = false;
+    const FCoreAthenaBotController* const Victim = Manager->FindBot(reinterpret_cast<UObject*>(Target));
+    const AFortPlayerStateAthena* const Other = Victim && Now - Victim->LastAttackerTime < 10.0f ? Victim->LastAttacker.Get() : nullptr;
+    static int32_t Logged = 0;
+    if (Other && Other != GetPlayerState() && Logged < 60)
+    {
+        ++Logged;
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s joins a fight: it shoots at %s %.0f m away, whom %s hit %.0f s ago"), *BotName, *Victim->BotName, Distance / 100.0f, *NameOf(reinterpret_cast<const UObject*>(Other)),
+            Now - Victim->LastAttackerTime);
+    }
+#endif
+}
+
+void FCoreAthenaBotController::NoteHit(const FCoreAthenaBotController* Victim, float Damage, float Now)
+{
+#if WITH_SERVER_CODE
+    DamageDealt += Damage;
+    static int32_t Logged = 0;
+    if (!bShotAtHit && ShotAtTarget.Get() && ShotAtTarget.Get() == reinterpret_cast<AFortPawn*>(Victim->GetPawn()))
+    {
+        bShotAtHit = true;
+        if (Logged++ < 100)
+        {
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s first hits %s %.1f s after its first shot at them (%.0f damage)"), *BotName, *Victim->BotName, Now - ShotAtSince, Damage);
+        }
+    }
 #endif
 }
 

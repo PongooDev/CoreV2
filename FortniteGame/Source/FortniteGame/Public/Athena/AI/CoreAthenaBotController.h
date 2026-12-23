@@ -1019,6 +1019,11 @@ private:
     // One shot's fire input let go (the pawn's PawnStopFire, the game's fire ability's input release). A gun held
     // firing keeps its fire cue between shots.
     void EndShot();
+    // For the log only: why an armed bot with an enemy in sight hasn't shot for five seconds; its first hit on the enemy it
+    // is shooting at (called as that bot's health falls, by its own update); and its shot at one that someone else is fighting.
+    void LogHeldFire(float Now, const wchar_t* Intent);
+    void NoteHit(const FCoreAthenaBotController* Victim, float Damage, float Now);
+    void NoteShot(AFortPawn* Target, float Distance, float Now);
     // Aiming down sights as a player does with a gun in a fight: the pawn's replicated bIsTargeting (AFortPlayerPawn,
     // OnRep_IsTargeting), which other clients' animation reads for the aiming pose.
     void SetTargeting(bool bNewTargeting);
@@ -1243,6 +1248,19 @@ private:
     bool bPickaxeEquipped = false;
     int32_t Kills = 0;
     int32_t ShotsFired = 0;
+    // LogHeldFire's: what kept RangeAttack from shooting this frame, since when it has had an enemy in sight without a shot,
+    // and its next line.
+    const wchar_t* HeldFireReason = nullptr;
+    float HeldFireSince = -1.0f;
+    float NextHeldFireLog = 0.0f;
+    // NoteShot's and NoteHit's: the enemy it opened fire on, when, whether it has hit them; and the damage it did to bots
+    // and took before its first elimination.
+    TWeakObjectPtr<AFortPawn> ShotAtTarget;
+    float ShotAtSince = 0.0f;
+    float LastShotAtTime = -100.0f;
+    bool bShotAtHit = false;
+    float DamageDealt = 0.0f;
+    float DamageTaken = 0.0f;
 
     FWeakObjectPtr BoardedAircraft;
 

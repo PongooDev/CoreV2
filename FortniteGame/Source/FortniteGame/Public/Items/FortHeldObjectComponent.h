@@ -109,9 +109,10 @@ public:
     static void HookNatives();
 
 private:
-    // Core's names (21.40 names no such steps). The holder lets go of the object: it leaves the pawn with Velocity, and the
-    // pawn's granted weapon goes.
+    // The holder lets go of the object: it leaves the pawn with Velocity. 21.40's DetachFromOwningPawn takes nothing and only
+    // takes the object off the pawn; its callers do the rest, which Core has here in one place.
     void DetachFromOwningPawn(const FVector& DetachLocation, const FRotator& DetachRotation, const FVector& Velocity, EHeldObjectState NewState);
+    // Core's names, this one and BindOwningPawnWeaponUnequipped: the pawn's granted weapon goes.
     void RemoveGrantedWeapon(AFortPlayerController* Controller);
     void AttachToOwningPawn();
     void BindOwningPawnWeaponUnequipped(bool bBind);

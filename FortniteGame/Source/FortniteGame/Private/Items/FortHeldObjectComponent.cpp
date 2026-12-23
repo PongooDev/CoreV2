@@ -61,9 +61,10 @@ void UFortHeldObjectComponent::OnRep_OwningPawn()
 // component vtable's slot 60), whose authority branch is this: the object snaps to the holder's mesh at "root" with
 // AttachmentOffset as its relative location, and the object and pawn are unhidden and sent at once. Each client's
 // PostRepNotifies then moves it to "weapon_r", keeping the replicated relative offset (the hands, over the head for the
-// snowball's 20 cm). Best-guess name; 21.40 names no such step. The pawn's root (Core's first restoration) put the object
-// at the chest: wherever a client didn't move it to the hands it showed in the body, and released from there it starts
-// in the air.
+// snowball's 20 cm). The pawn's root (Core's first restoration) put the object at the chest: wherever a client didn't move
+// it to the hands it showed in the body, and released from there it starts in the air.
+// 13.20 (CL-13777676) has neither ReplicateAttachToOwningPawn nor that PostRepNotifies, so no client moves the object: the
+// server attaches it to "weapon_r" itself, snapped to the hand's rotation too, as 21.40's AttachToOwningPawn (0x149840EF0) does.
 void UFortHeldObjectComponent::AttachToOwningPawn()
 {
 #if WITH_SERVER_CODE
@@ -77,7 +78,14 @@ void UFortHeldObjectComponent::AttachToOwningPawn()
     USceneComponent* Mesh = static_cast<ACharacter*>(static_cast<APawn*>(Pawn))->Mesh;
     if (Mesh && AActor::FindStaticFunction_K2_AttachToComponent() && AActor::FindStaticFunction_K2_SetActorRelativeLocation())
     {
-        HeldActor->AttachToComponent(Mesh, EAttachmentRule::SnapToTarget, EAttachmentRule::KeepWorld, EAttachmentRule::SnapToTarget, FName(L"root"));
+        if (Member_ReplicateAttachToOwningPawn.IsAvailable())
+        {
+            HeldActor->AttachToComponent(Mesh, EAttachmentRule::SnapToTarget, EAttachmentRule::KeepWorld, EAttachmentRule::SnapToTarget, FName(L"root"));
+        }
+        else
+        {
+            HeldActor->AttachToComponent(Mesh, EAttachmentRule::SnapToTarget, EAttachmentRule::SnapToTarget, EAttachmentRule::SnapToTarget, FName(L"weapon_r"));
+        }
         HeldActor->SetActorRelativeLocation(AttachmentOffset);
     }
     else

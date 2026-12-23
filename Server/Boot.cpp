@@ -951,6 +951,12 @@ static void InstallHooks()
                 // Two scans of the whole code (0.22 to 0.27 s on 13.x): left to the first elimination, it held the match for that long.
                 Finder::ResolveGameMemberRemovedLive(FGameMemberInfoArray::OwningGameStateOffset());
             }
+            // 12.00+: scans of the whole code too (0.15 to 0.19 s on 13.00), which the first player's elimination spent
+            // (AFortPlayerControllerAthena::PlaceTeamOut).
+            if (Natives::AFortPlayerControllerAthena_SetTeamPlace)
+            {
+                Finder::ResolveTeamIsDeadLive();
+            }
             AFortGameModeAthena::HookMatchAssignmentVTables();
             UNetDriver::AddPreReplicationCallback(&AFortPlayerController::ReplicateServerFinishedLoadingAfterGameState);
             UCharacterMovementComponent::HookServerMove(L"/Script/FortniteGame.FortMovementComp_CharacterAthena");
@@ -972,6 +978,9 @@ static void InstallHooks()
             // Ventures' weapon vending machines (13.30).
             ABuildingPhoenixItemCollectorActor::HookVTables();
         }
+        // The profile requests Core sends (UFortMcpProfileSubgame::UpdateQuests and others): 0.2 s on 13.00, which the first
+        // quest save spent in the frame of a player's elimination.
+        Finder::ResolveOutpostMcpRequestLive();
         if (SuspendHeartBeat.IsSuspended())
         {
             Log::Info(L"Core's start-up on the game thread took {} ms with the hang detector's heartbeat suspended",

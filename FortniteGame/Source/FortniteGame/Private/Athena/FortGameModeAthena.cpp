@@ -5316,10 +5316,10 @@ void AFortGameModeAthena::QueueTeamForServerRemoval(uint8_t Team)
         }
         // The team's players still here (a controller that left is gone already), each kicked from spectating.
         TArray<AFortPlayerControllerAthena*> Players;
-        for (TObjectIterator<AFortPlayerControllerAthena> It; It; ++It)
+        for (FConstPlayerControllerIterator Iterator = GameWorld->GetPlayerControllerIterator(); Iterator; ++Iterator)
         {
-            AFortPlayerControllerAthena* Controller = *It;
-            AFortPlayerStateAthena* State = Controller && !Controller->HasAnyFlags(RF_ClassDefaultObject | RF_ArchetypeObject) && Controller->GetWorld() == GameWorld
+            AFortPlayerControllerAthena* const Controller = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Iterator->Get()));
+            AFortPlayerStateAthena* State = Controller
                 ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(reinterpret_cast<AController*>(Controller)->PlayerState))) : nullptr;
             if (State && static_cast<uint8_t>(State->TeamIndex) == Team)
             {

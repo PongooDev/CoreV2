@@ -13625,6 +13625,11 @@ void FCoreAthenaBotController::FollowTeammateDrop(const FVector& Where, const FV
     }
 }
 
+AFortPlayerStateAthena* FCoreAthenaBotController::GetLastDamager(AFortPawn* DeadPawn, const AFortPlayerStateAthena* VictimState)
+{
+    return DeadPawn ? KillerOf(DeadPawn, VictimState) : nullptr;
+}
+
 AFortPlayerStateAthena* FCoreAthenaBotController::GetEliminator(AFortPlayerPawnAthena* DeadPawn, float Now)
 {
     AFortPlayerStateAthena* BotKiller = DeadPawn ? Manager->LastBotAttackerOf(DeadPawn) : nullptr;

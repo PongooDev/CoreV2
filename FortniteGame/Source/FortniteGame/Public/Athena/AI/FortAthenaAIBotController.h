@@ -113,7 +113,7 @@ public:
     // Has the bot's controller hear its pawn's death through OnPossesedPawnDied (AFortPawn::OnDied), where the build has
     // Epic's own bots (beside the build's own function of that name from 11.20). Bound once per pawn (AddUniqueDynamic).
     static void BindPossessedPawnDied(AController* Controller, AFortPawn* Pawn);
-    // A Core backport bot's controller hears its pawn's OnFortPlayerDied (FCoreAthenaBotController::OnFortPlayerDied).
+    // A bot's controller hears its pawn's OnFortPlayerDied (FCoreAthenaBotController::OnFortPlayerDied for Core's own bots).
     // Bound before anything else on the new pawn, so it runs first in the broadcast. False where it can't be bound.
     static bool BindCoreBotFortPlayerDied(AController* Controller, AFortPlayerPawnAthena* Pawn);
     // An earned elimination by one of Epic's player bots goes to its KillScore (Core's backport bots count their own,
@@ -192,11 +192,14 @@ public:
     // items go (ResetInventory), the bot takes damage again, and its tree runs again (for ExitAircraft's
     // reasons).
     void RestartInAir();
-    // Core's: tells the limited lives mutator of the bot's new pawn, as AFortPlayerController::ServerClientPawnLoaded has the
-    // game state do for a player's; a bot has no client to send it. Once a pawn, from the bus on: the one it starts the match
-    // with, as it leaves the bus, restarts in the air or is spawned late, and each respawn's
-    // (AFortGameModeAthena::SpawnDefaultPawnFor_Implementation).
+    // Core's: tells the mutators that count lives (Soaring 50s, Wick's Bounty) of the bot's new pawn, as
+    // AFortPlayerController::ServerClientPawnLoaded has the game state do for a player's; a bot has no client to send it.
+    // Once a pawn, from the bus on: the one it starts the match with, as it leaves the bus, restarts in the air or is
+    // spawned late, and each respawn's (AFortGameModeAthena::SpawnDefaultPawnFor_Implementation).
     void NotifyPawnLoaded();
+    // The pawn's OnFortPlayerDied, heard first in its broadcast (BindCoreBotFortPlayerDied, Wick's Bounty only): who
+    // eliminated the bot goes in its death info before the broadcast's listeners read it. The rest is OnPossesedPawnDied's.
+    void OnFortPlayerDied(AFortPlayerPawnAthena* DeadPawn);
     // 21.40's name (0x1533D6C00, stripped to a return): all but its pickaxe, its building pieces and what it was given goes,
     // without a pickup, and the pickaxe is in hand. AFortPlayerControllerAthena::ResetToStartingItems for a bot; it runs
     // once, as the bot boards the bus (EnterAircraft) or, without one, as it restarts in the air (RestartInAir).

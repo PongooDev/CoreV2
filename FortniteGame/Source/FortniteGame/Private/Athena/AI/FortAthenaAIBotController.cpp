@@ -19,6 +19,7 @@
 #include "Athena/Mutators/FortAthenaMutator_GG.h"
 #include "Athena/Mutators/FortAthenaMutator_Gibson.h"
 #include "Athena/Mutators/FortAthenaMutator_Payback.h"
+#include "Athena/Mutators/FortAthenaMutator_Wax.h"
 #include "Containers/Set.h"
 #include "Engine/World.h"
 #include "Finder.h"
@@ -959,6 +960,23 @@ void AFortAthenaAIBotController::NotifyPawnLoaded()
         }
     }
     LoadedPawns.Emplace(LoadedPawn);
+    // Wick's Bounty: the mutator's answer to GetStartingItems gives the bot its lives and first tokens (13.00 0x1F3D560; it
+    // adds no item), as AFortGameModeAthena's GiveMutatorStartingItems does for a player, and the loaded pawn's death pays
+    // its tokens and takes a life (CommonDeadPawn, 13.00 0x1F36C10). The bot's own listener is bound first, so
+    // CommonDeadPawn finds the eliminator. The build asks whether a bot respawns before that life is taken (13.00
+    // 0x1E0DFB0) and has no invalidation timer for a bot, as a player's death has: a bot comes back once more than a player.
+    AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(this);
+    if (AFortAthenaMutator_Wax* const Wax = GameMode ? AFortAthenaMutator_Wax::GetCurrent(World) : nullptr)
+    {
+        if (AFortGameModeZone::HasGetStartingItems() && !AFortAthenaMutator_InventoryOverride::HasActiveLoadouts(GameState))
+        {
+            TStructArray<FItemAndCount> StartingItems;
+            GameMode->GetStartingItems(StartingItems, true, this);
+            StartingItems.Empty();
+        }
+        BindCoreBotFortPlayerDied(this, Cast<AFortPlayerPawnAthena>(LoadedPawn));
+        Wax->FortGameStateAthena_OnClientPawnLoaded(this);
+    }
     if (AFortAthenaMutator_BasicLimitedLives* const LimitedLives = AFortAthenaMutator_BasicLimitedLives::GetCurrent(World))
     {
         LimitedLives->FortGameStateAthena_OnClientPawnLoaded(this);
@@ -2421,7 +2439,34 @@ DEFINE_FUNCTION(AFortAthenaAIBotController::execCoreOnFortPlayerDied)
     {
         Bot->OnFortPlayerDied(Cast<AFortPlayerPawnAthena>(DeadPawn));
     }
+    else
+    {
+        static_cast<AFortAthenaAIBotController*>(Context)->OnFortPlayerDied(Cast<AFortPlayerPawnAthena>(DeadPawn));
+    }
     P_NATIVE_END;
+}
+
+void AFortAthenaAIBotController::OnFortPlayerDied(AFortPlayerPawnAthena* DeadPawn)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerStateAthena* const State = AthenaStateOf(this);
+    if (!DeadPawn || !State || !AFortPlayerStateAthena::HasEliminator() || !FDeathInfo::HasDowner() || !FDeathInfo::HasInitialized())
+    {
+        return;
+    }
+    FDeathInfo& DeathInfo = State->DeathInfo;
+    // Finished while down: the knock stored its downer, whose elimination it is (OnPossesedPawnDied).
+    if (!(DeathInfo.bInitialized && DeathInfo.bDBNO && DeadPawn->bIsDBNO))
+    {
+        AFortPlayerStateAthena* const Eliminator = FCoreAthenaBotController::GetLastDamager(DeadPawn, State);
+        DeathInfo.FinisherOrDowner = reinterpret_cast<AActor*>(Eliminator ? Eliminator : State);
+        DeathInfo.Downer = reinterpret_cast<AActor*>(Eliminator);
+        DeathInfo.bDBNO = false;
+        DeathInfo.bInitialized = true;
+    }
+    AFortPlayerStateAthena* const Paid = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<AActor*>(DeathInfo.Downer)));
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's pawn died, its death info names %s before the death is broadcast"), *State->GetPlayerName(), Paid ? *Paid->GetPlayerName() : L"nobody");
+#endif
 }
 
 bool AFortAthenaAIBotController::BindCoreBotFortPlayerDied(AController* Controller, AFortPlayerPawnAthena* Pawn)

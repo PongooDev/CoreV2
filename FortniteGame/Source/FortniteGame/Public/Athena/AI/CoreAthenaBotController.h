@@ -560,6 +560,8 @@ public:
     // Who eliminated the bot whose pawn just died: the last damager that was a player or another team's bot, else whoever
     // hurt it last within 15 s, else (a bleed-out) whoever knocked it.
     AFortPlayerStateAthena* GetEliminator(AFortPlayerPawnAthena* DeadPawn, float Now);
+    // The newest of the pawn's Damagers that isn't the victim, for Epic's bots too.
+    static AFortPlayerStateAthena* GetLastDamager(AFortPawn* DeadPawn, const AFortPlayerStateAthena* VictimState);
     // The pawn's OnFortPlayerDied (AFortAthenaAIBotController::BindCoreBotFortPlayerDied), heard first in its broadcast:
     // the eliminator goes in the death info (Downer and FinisherOrDowner, bInitialized) as a player's death handler stores
     // it before the broadcast, so the broadcast's listeners read it. Core's: 9.41's Wick's Bounty binds CommonDeadPawn

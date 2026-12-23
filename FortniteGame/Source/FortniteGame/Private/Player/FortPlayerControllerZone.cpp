@@ -427,11 +427,13 @@ bool AFortPlayerControllerZone::KeepGadgetTrackedAttributes(UFortWorldItem* Item
     FFortItemEntry* Entry = Item ? &static_cast<FFortItemEntry&>(Item->ItemEntry) : nullptr;
     const UFortGadgetItemDefinition* Gadget = Entry ? Cast<UFortGadgetItemDefinition>(static_cast<UFortItemDefinition*>(Entry->ItemDefinition)) : nullptr;
     // Where Core's OnGadgetTrackedAttributeChanged is bound it keeps the entry current already; 11.00 binds it only for a
-    // gadget with bDestroyGadgetWhenTrackedAttributesIsZero (the glider item, not the Bandage Bazooka).
+    // gadget with bDestroyGadgetWhenTrackedAttributesIsZero (the glider item, not the Bandage Bazooka), and so do the
+    // builds with the one GadgetTrackedAttributeItemInstanceId (4.1 0xFA4A1A).
     if (!Gadget || !Pawn || !UFortGadgetItemDefinition::HasTrackedAttributes() || !FFortItemEntry::HasGenericAttributeValues()
         || EFortItemEntryState::GetGenericAttributeValueSet() == Reflection::InvalidEnumValue
         || (Natives::AFortPlayerControllerZone_GadgetTrackedAttributeItemInstanceIds >= 0
-            && (!Natives::AFortPlayerControllerZone_bGadgetTrackedAttributeHandlerHasPayload || Gadget->bDestroyGadgetWhenTrackedAttributesIsZero)))
+            && ((!Natives::AFortPlayerControllerZone_bGadgetTrackedAttributeHandlerHasPayload && !HasGadgetTrackedAttributeItemInstanceId())
+                || Gadget->bDestroyGadgetWhenTrackedAttributesIsZero)))
     {
         return false;
     }

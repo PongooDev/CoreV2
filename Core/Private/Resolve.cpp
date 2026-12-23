@@ -21111,7 +21111,14 @@ static uintptr_t GadgetDataFunction(const wchar_t* Text, bool bRemove)
     const UProperty* PriorityProperty = Class ? Class->FindPropertyByName(FName(L"GadgetPriority", FNAME_Find)) : nullptr;
     const int32_t PriorityOffset = PriorityProperty ? PriorityProperty->GetOffset_ForInternal() : -1;
     void** VTable = CdoVTable(L"/Script/FortniteGame.FortGadgetItemDefinition");
-    if (PriorityOffset <= 0 || !VTable)
+    if (PriorityOffset <= 0)
+    {
+        // Builds before 6.00 (no GadgetPriority yet) misspell both lines: 4.1 0xD43BA0, 5.41.
+        Found[0] = FunctionOf(L"UFortGadgetItemDefinition::ApplyGadgetData - Applying Gadget Data for Gadet Item [%s]!");
+        Found[1] = FunctionOf(L"UFortGadgetItemDefinition::RemoveGadgetData - Removing Gadget Data for Gadet Item [%s]!");
+        return Found[bRemove ? 1 : 0];
+    }
+    if (!VTable)
     {
         return 0;
     }

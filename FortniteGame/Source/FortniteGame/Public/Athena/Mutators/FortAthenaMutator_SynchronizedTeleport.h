@@ -2,11 +2,14 @@
 
 #include "Athena/Mutators/FortAthenaMutator.h"
 #include "Containers/Array.h"
+#include "GameplayEffect.h"
 #include "Math/Vector.h"
 #include "Reflection.h"
+#include "Templates/Function.h"
 
 class AController;
 class AFortPlayerStateAthena;
+class FText;
 
 // EFortPawnStasisMode (AFortPlayerPawn::StasisMode). NoMovementOrTurning holds a pawn on the ground (it still falls);
 // NoMovementOrFalling holds it where it is, in the air too (UFortMovementComp_Character::SetMovementMode refuses while it
@@ -42,6 +45,8 @@ class AFortAthenaMutator_SynchronizedTeleport : public AFortAthenaMutator
 public:
     // The controllers whose pawns the teleport holds until the mode lets them into the round.
     DefineUProperty(TArray<AController*>, PlayersInStasis)
+    // How long a group teleport waits for its players before it goes on without them.
+    DefineUStructProperty(FScalableFloat, TeleportFailsafeTimeout)
 
     static bool IsAvailable() { return StaticClass() && Member_PlayersInStasis.IsAvailable(); }
 
@@ -51,6 +56,18 @@ public:
     // respawn the build has no grant left for. Each entry's pawn goes to TeleportLocation facing TeleportYaw and is held
     // there (PlayersInStasis); bHasTeleported says which entries had a living pawn. Returns how many were moved.
     int32_t BeginGroupTeleport(TArray<FSynchronizedTeleportPlayer>& Players);
-    // Core's name: the held pawns are let go, and one in the air skydives from there. Returns how many were let go.
-    int32_t ReleasePlayersInStasis();
+    // The same behind each player's respawn screen (from 13.40, whose RespawnCameraData has a SynchronizedTeleport row):
+    // HudReasonText shows while the client streams the place in, and the pawn moves once it is ready, or at once for a bot.
+    // The places are on the ground, so a pawn nothing can hold doesn't skydive. OnCompleteForPlayer and OnComplete stand for
+    // 21.40's OnGroupTeleportCompleteForPlayer and OnGroupTeleportComplete, which 13.40 doesn't reflect. A best guess.
+    void BeginGroupTeleport(const TArray<FSynchronizedTeleportPlayer>& Players, const FText& HudReasonText, TFunction<void(AFortPlayerStateAthena*)> OnCompleteForPlayer,
+        TFunction<void()> OnComplete);
+    // Core's name: the held pawns are let go, and with bSkydive one in the air skydives from there. Returns how many were
+    // let go.
+    int32_t ReleasePlayersInStasis(bool bSkydive = true);
+
+private:
+    void OnPlayerTeleported(AFortPlayerStateAthena* PlayerState);
+    void OnTeleportFailsafeTimeout();
+    void CompleteGroupTeleport();
 };

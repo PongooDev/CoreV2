@@ -9,6 +9,13 @@ FVector USceneComponent::GetComponentLocation() const
     return Function && Params.Call(const_cast<USceneComponent*>(this)) ? Params.Take<FVector>(L"ReturnValue") : FVector(0.0f, 0.0f, 0.0f);
 }
 
+FRotator USceneComponent::GetComponentRotation() const
+{
+    UFunction* Function = FindStaticFunction_K2_GetComponentRotation();
+    Reflection::FParams Params(Function);
+    return Function && Params.Call(const_cast<USceneComponent*>(this)) ? Params.Take<FRotator>(L"ReturnValue") : FRotator();
+}
+
 bool USceneComponent::SetRelativeTransform(const FTransform& NewTransform)
 {
     UFunction* const Function = FindStaticFunction_K2_SetRelativeTransform();

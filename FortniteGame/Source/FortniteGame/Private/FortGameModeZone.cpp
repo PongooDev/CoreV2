@@ -70,6 +70,9 @@
 #include "UObject/Class.h"
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectIterator.h"
+#if WITH_SERVER_CODE
+#include "FortAthenaMutator_Nitrogen.h"
+#endif
 
 #include <cfloat>
 
@@ -849,11 +852,12 @@ APlayerController* AFortGameModeZone::Login(UPlayer* NewPlayer, ENetRole InRemot
     }
     // AFortGameModeAthena::InitNewPlayer's mutator loop (ShouldInitNewPlayer, HandleInitNewPlayer) isn't in the client
     // build; Spy Games' perk mutator makes the joined player's perk component there (12.00+), and an event's emote mutator
-    // its emote component (12.41).
+    // its emote component (12.41); Joy Ride's mutator its own (13.40).
     if (FortPlayerController && Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(this)))
     {
         AFortAthenaMutator_PerkSystemMutator::HandleInitNewPlayerForAll(FortPlayerController);
         AFortAthenaMutator_ExternalEmote::HandleInitNewPlayerForAll(FortPlayerController);
+        AFortAthenaMutator_Nitrogen::HandleInitNewPlayerForAll(FortPlayerController);
     }
 
     AFortPlayerStateOutpost* OutpostPlayerState = Cast<AFortPlayerStateOutpost>(reinterpret_cast<UObject*>(PlayerState));

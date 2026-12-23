@@ -24,6 +24,7 @@
 #include "UObject/Object.h"
 #include "FortAssetManager.h"
 #include "FortGameFeaturePluginManager.h"
+#include "FortAthenaMutator_Nitrogen.h"
 #include "FortDagwoodVehicle.h"
 #include "FortGameFrameworkComponent_EventMode.h"
 #include "FortGameInstance.h"
@@ -583,6 +584,8 @@ static void InstallHooks()
             // 12.50's Operation: Payload: the route splines and cameras register with the mutator, and its cart (stripped).
             URegisterWithMutatorComponent::HookVTables();
             AFortAthenaMutator_Uranium::HookVTables();
+            // 13.40's Joy Ride: the way from the warmup to the squads' starts, the countdown and the respawns (stripped).
+            AFortAthenaMutator_Nitrogen::HookVTables();
             // Its respawn waves (12.40+'s AFortAthenaMutator_RespawnWave, stripped): a team's dead come back together.
             AFortAthenaMutator_RespawnWave::HookVTables();
             AFortGameModeZone::HookCreateAIDirector();

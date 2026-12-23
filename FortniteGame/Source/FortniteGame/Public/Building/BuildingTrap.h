@@ -19,6 +19,9 @@ public:
     // the rest are hit. A jump or launch pad's blueprint lets its team's pawns in.
     DefineUStructProperty(FFortTargetFilter, TriggerFilter)
     DefineUProperty(UFortAbilitySet*, AbilitySet)
+    // The building the trap is on.
+    DefineOptionalUProperty(ABuildingSMActor*, AttachedTo)
+    static bool HasAttachedTo() { return Member_AttachedTo.IsAvailable(); }
 
     static void HookVTables();
 

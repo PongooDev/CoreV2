@@ -32647,6 +32647,63 @@ int32_t Finder::StrippedMovedOverrideIndex(void** VTable, void** ParentVTable, i
     return Found;
 }
 
+uint8_t* Finder::ResolveConstructorBASETrapTimerLive()
+{
+    UClass* const Class = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortConstructorBASE");
+    UClass* const Parent = Class ? Class->GetSuperClass() : nullptr;
+    UObject* const Default = Class ? Class->GetDefaultObject() : nullptr;
+    UObject* const ParentDefault = Parent ? Parent->GetDefaultObject() : nullptr;
+    if (!Default || !ParentDefault)
+    {
+        return nullptr;
+    }
+
+    // InitializeBuildingActor is the only virtual the class overrides that takes a stripped function's address: 7.40 slot
+    // 0x107 0xFD1850 (lea 0xFD199D), 8.51 0x108 (0x12691ED), 11.31 0x10A 0x1F44540, 12.61 0x110 0x24DA4A0 (0x24DA5ED), 13.00 0x2927610 (0x292775D),
+    // 13.20 0x29BD2C0, 13.30 0x2A332F0. The callback is the function's first such lea: 6.00 (0x100 0xE4FF10) takes the same
+    // address again (0xE500F5) as it hands the delegate over.
+    void** const VTable = *reinterpret_cast<void***>(Default);
+    void** const ParentVTable = *reinterpret_cast<void***>(ParentDefault);
+    uintptr_t TimerLea = 0;
+    int32_t Matches = 0;
+    for (int32_t Index = 0; Index < 0x200; ++Index)
+    {
+        const uintptr_t Own = reinterpret_cast<uintptr_t>(VTable[Index]);
+        const uintptr_t Base = reinterpret_cast<uintptr_t>(ParentVTable[Index]);
+        // Core's own swaps (ABuildingSMActor::PostUpdate, 13.x slot 0x105) come before InitializeBuildingActor's slot.
+        const bool bOwnSwapped = IsCoreFunction(Own);
+        const bool bBaseSwapped = IsCoreFunction(Base);
+        if ((!IsInText(Own) && !bOwnSwapped) || (!IsInText(Base) && !bBaseSwapped))
+        {
+            break;
+        }
+        if (Own == Base || bOwnSwapped || bBaseSwapped)
+        {
+            continue;
+        }
+        uintptr_t FirstLea = 0;
+        for (const auto& [Lea, Taken] : Finder::DecodedAddressesTaken(Own))
+        {
+            if (Finder::IsStubFunction(Taken) && (!FirstLea || Lea < FirstLea))
+            {
+                FirstLea = Lea;
+            }
+        }
+        if (FirstLea)
+        {
+            TimerLea = FirstLea;
+            ++Matches;
+        }
+    }
+    if (Matches != 1)
+    {
+        Log::Info(L"Finder: {} of AFortConstructorBASE's own virtuals bind a stripped function, its traps' timer is left as it is", Matches);
+        return nullptr;
+    }
+    Log::Info(L"Finder: AFortConstructorBASE::UpdateAffectedTraps is stripped (lea 0x{:X})", TimerLea - Finder::ImageBase());
+    return reinterpret_cast<uint8_t*>(TimerLea);
+}
+
 bool Finder::ResolvePlaylistTimerLive(uintptr_t StartPlaylistTimer, ptrdiff_t PlaylistEndTimeOffset, ptrdiff_t CurrentHighScoreTeamOffset, FPlaylistTimerSites& OutSites)
 {
     if (!IsInText(StartPlaylistTimer) || PlaylistEndTimeOffset <= 0 || CurrentHighScoreTeamOffset <= 0)

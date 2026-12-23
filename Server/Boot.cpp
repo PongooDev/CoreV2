@@ -123,6 +123,7 @@
 #include "Building/BuildingStructuralSupportSystem.h"
 #include "Building/BuildingTrap.h"
 #include "Building/BuildingTrapDefender.h"
+#include "Building/FortConstructorBASE.h"
 #include "AI/FortBTContext_SuppressGoalUpdate.h"
 #include "AI/FortBTTask_SetFrustrationDiscouragement.h"
 #include "AI/FortQueryContexts.h"
@@ -728,6 +729,8 @@ static void InstallHooks()
         AFortAIPawn::HookVTables();
         AFortAIPawn::HookNatives();
         ABuildingTrapDefender::HookNatives();
+        // The B.A.S.E.'s effects on the traps in its area.
+        AFortConstructorBASE::HookTimers();
         AFortPlayerPawn::HookVTables();
         AFortPlayerPawn::HookPickupVTables();
         AFortPlayerPawn::HookZiplineVTables();

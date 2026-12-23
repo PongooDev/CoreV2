@@ -1186,6 +1186,9 @@ namespace Finder
     // False (and nothing to hook) where StartPlaylistTimer's callback is the build's own (12.00 and older) or any part is
     // missing.
     bool ResolvePlaylistTimerLive(uintptr_t StartPlaylistTimer, ptrdiff_t PlaylistEndTimeOffset, ptrdiff_t CurrentHighScoreTeamOffset, FPlaylistTimerSites& OutSites);
+    // The lea of the stripped function AFortConstructorBASE::InitializeBuildingActor binds into its traps' timer
+    // (UpdateAffectedTraps); null where there is none or it isn't the only candidate.
+    uint8_t* ResolveConstructorBASETrapTimerLive();
     bool ResolveAbilityWeaponLive(ptrdiff_t CurrentWeaponListOffset, ptrdiff_t LastEquippedWeaponGuidOffset);
     bool ResolveWeaponAmmoLive(ptrdiff_t AmmoCountOffset, ptrdiff_t ItemEntryGuidOffset);
     bool ResolveTryReloadAmmo(UFunction* Reload, ptrdiff_t AmmoCountOffset);

@@ -4,6 +4,7 @@
 #include "Items/FortLootPackage.h"
 #include "StructArray.h"
 
+class AFortConstructorBASE;
 class AFortPawn;
 class AFortPlayerStateZone;
 class AFortWorldManager;
@@ -89,6 +90,9 @@ public:
     // The actors attached to this piece (not reflected in every build).
     DefineOptionalUProperty(TArray<ABuildingActor*>, AttachedBuildingActors)
     TArray<ABuildingActor*> GetAttachedBuildingActors() const { return Member_AttachedBuildingActors.IsAvailable() ? AttachedBuildingActors : TArray<ABuildingActor*>(); }
+    // The B.A.S.E. whose effects the piece has (SetRelevantBASE).
+    DefineOptionalUProperty(AFortConstructorBASE*, RelevantBASE)
+    static bool HasRelevantBASE() { return Member_RelevantBASE.IsAvailable(); }
     // 12.21+ reflect it (12.30 execAddToGrid 0x2660A50 -> 0x1B31020); older builds may not.
     DefineUFunction(AddToGrid)
     DefineUProperty(uint8_t, BuildingAnimation)

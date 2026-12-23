@@ -502,6 +502,7 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Building\BuildingSMActor.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Building\BuildingStructuralSupportSystem.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Building\BuildingTrap.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Building\FortConstructorBASE.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Building\BuildingTrapDefender.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Building\BuildingWall.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\FortAthenaCreativePortal.h" />
@@ -841,6 +842,7 @@
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Building\BuildingSMActor.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Building\BuildingStructuralSupportSystem.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Building\BuildingTrap.cpp" />
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Building\FortConstructorBASE.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Building\BuildingTrapDefender.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Building\BuildingWall.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortAthenaCreativePortal.cpp" />

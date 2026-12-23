@@ -245,8 +245,10 @@ void UFortMissionLibrary::GiveMissionRewardsToPlayerAsPickups(UObject* WorldCont
 {
 #if WITH_SERVER_CODE
     UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+    // Null while the player waits to respawn. The encampment's RewardPlayers calls this for every controller, by the damage
+    // each did (GetPawnDamageLootTier, kept by controller), so the reward still goes down and waits for its owner.
     AFortPawn* TargetPawn = PlayerController ? static_cast<AFortPawn*>(PlayerController->MyFortPawn) : nullptr;
-    if (!World || !TargetPawn)
+    if (!World || !PlayerController)
     {
         return;
     }

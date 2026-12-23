@@ -893,6 +893,8 @@ private:
     void BeginReviveInteraction(AFortPlayerPawnAthena* Downed);
     void EndReviveInteraction();
     bool IsReviving() const { return ReviveDoneAt > 0.0f; }
+    AFortPlayerPawnAthena* GetReviveTargetPawn() const;
+    bool IsBeingRevivedByOther(AFortPlayerPawnAthena* Downed) const;
     bool StayWithTeam(float Now);
     // A bot in a player's squad goes to the map marker one of its players placed (FCoreAthenaBotManager::
     // GetSquadMapMarker), out of a fight, healing, reviving and the storm, takes what lies close by there, then plays on

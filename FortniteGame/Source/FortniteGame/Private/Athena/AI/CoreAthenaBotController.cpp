@@ -1156,10 +1156,9 @@ static constexpr uint8_t EpicRarity = 3;
 // (30% by default), rolled again every 30 s per pair; doubled once the last few bots are left, so a match still ends.
 static constexpr int32_t LateGameBotCount = 10;
 static constexpr float BotEngageRollPeriod = 30.0f;
-// With a teammate down, every enemy within this distance is taken on before the revive (CoreV2 #373, Core's 🟡: 50 m,
-// the revive's own 60 m search being about as far). Epic has no counterpart: 11.40's revive skill set
-// (AI_skill_phoebe_bot_revive) has only ThresholdDistanceToSwitchReviveTarget and ReviveDelay, and Epic's bots don't
-// roll whether to fight another bot, so every threat they perceive is fought before the revive.
+// With a teammate down, every enemy within this distance is taken on before the revive (CoreV2 #373, Core's 🟡: 50 m).
+// Epic has no counterpart: 11.40's revive skill set (AI_skill_phoebe_bot_revive) has only
+// ThresholdDistanceToSwitchReviveTarget and ReviveDelay, and Epic's bots don't roll whether to fight another bot, so every threat they perceive is fought before the revive.
 static constexpr float ReviveEngageRange = 5000.0f;
 
 // Giving a knocked (DBNO) enemy time before thirsting it (CoreV2 #233), so a teammate can revive: the base hold-off
@@ -11376,11 +11375,43 @@ void FCoreAthenaBotController::Downed(float Now)
 #endif
 }
 
+AFortPlayerPawnAthena* FCoreAthenaBotController::GetReviveTargetPawn() const
+{
+    return ReviveTarget ? ReviveTarget->GetPawn() : RevivePlayer.Get();
+}
+
+bool FCoreAthenaBotController::IsBeingRevivedByOther(AFortPlayerPawnAthena* Downed) const
+{
+#if WITH_SERVER_CODE
+    // 21.40's DBNORevivingActorsCount with a ReviveTarget that isn't the bot's own.
+    for (const FCoreAthenaBotController* Teammate : Manager->TeammatesOf(this))
+    {
+        if (Teammate->IsReviving() && Teammate->GetReviveTargetPawn() == Downed)
+        {
+            return true;
+        }
+    }
+    // A player's revive. The count alone isn't enough: a reviver who left the match may not have been taken off it.
+    if (Downed && AFortPlayerPawnAthena::HasDBNORevivalStacking() && static_cast<uint8_t>(Downed->DBNORevivalStacking) > 0)
+    {
+        for (AFortPlayerPawnAthena* Player : Manager->PlayerTeammatesOf(this))
+        {
+            if (Player != Downed && !Player->bIsDBNO && (LocationOf(Player) - LocationOf(Downed)).Size() < 400.0f)
+            {
+                return true;
+            }
+        }
+    }
+#endif
+    return false;
+}
+
 bool FCoreAthenaBotController::ReviveTeammate(float Now)
 {
 #if WITH_SERVER_CODE
-    // 21.40's bots revive their downed teammates (the community list: "reviving each other"): out of a fight, the nearest
-    // downed teammate within 60 m, the pawn's ReviveFromDBNOTime standing by it, then the game's own revive
+    // 21.40's UFortAthenaAIBotEvaluator_Revive (Evaluate 0x1535e1fc0, FindBestAllyToRevive 0x1535ecda0): the nearest downed
+    // squadmate nobody else is reviving, however far, that the bot can get to ahead of the storm (IsOkToReachLocation).
+    // Out of a fight, it stands by it for the pawn's ReviveFromDBNOTime, then the game's own revive
     // (AFortPlayerPawn::ReviveFromDBNO, BlueprintAuthorityOnly; Core's restored one where the build strips it).
     AFortPlayerPawnAthena* Pawn = GetPawn();
     if (!Pawn || Manager->GetTeamSize() <= 1)
@@ -11402,8 +11433,8 @@ bool FCoreAthenaBotController::ReviveTeammate(float Now)
     const auto TargetPawn = [&]() { return Target ? Target->GetPawn() : PlayerTarget; };
     const auto TargetName = [&]() { return Target ? Target->GetBotName() : PlayerTarget ? NameOf(PlayerTarget) : FString(); };
     const bool bThreat = IsUnderThreat(Now) || (CurrentTarget.Get() && bHasVisualLineOfSightOnTarget) || InStorm(Pawn) || InStorm(TargetPawn());
-    const bool bTargetValid = Target ? Target->IsAlive() && Target->IsDBNO() && Target->GetPawn()
-        : PlayerTarget && PlayerTarget->bIsDBNO && !PlayerTarget->bIsDying && !PlayerTarget->IsPendingKill();
+    const bool bTargetValid = (Target ? Target->IsAlive() && Target->IsDBNO() && Target->GetPawn()
+        : PlayerTarget && PlayerTarget->bIsDBNO && !PlayerTarget->bIsDying && !PlayerTarget->IsPendingKill()) && (IsReviving() || !IsBeingRevivedByOther(TargetPawn()));
     if (!bTargetValid || bThreat)
     {
         if ((Target || PlayerTarget) && ReviveDoneAt > 0.0f)
@@ -11424,10 +11455,22 @@ bool FCoreAthenaBotController::ReviveTeammate(float Now)
     const FVector Location = LocationOf(Pawn);
     if (!Target && !PlayerTarget)
     {
-        float Best = 6000.0f;
+        float Best = 1e9f;
+        // Farther than 60 m, one it reaches before it has bled out (Epic's bots set off all the same).
+        static const float BleedPerSecond = FMath::Max(AthenaGameDataValue(L"Default.DBNO.BleedDamage", 1.0f), 0.01f) / DBNOBleedTick();
+        const auto DistanceTo = [&](AFortPlayerPawnAthena* Downed)
+        {
+            if (!Downed || !Downed->bIsDBNO || InStorm(Downed))
+            {
+                return 1e9f;
+            }
+            const float Distance = Dist2D(LocationOf(Downed), Location);
+            const bool bInTime = Distance < 6000.0f || Distance / 500.0f < Downed->GetHealth() / BleedPerSecond;
+            return bInTime && IsOkToReachLocation(LocationOf(Downed), Now) && !IsBeingRevivedByOther(Downed) ? Distance : 1e9f;
+        };
         for (FCoreAthenaBotController* Teammate : Manager->TeammatesOf(this))
         {
-            const float Distance = Teammate->IsDBNO() && Teammate->GetPawn() && !InStorm(Teammate->GetPawn()) ? Dist2D(LocationOf(Teammate->GetPawn()), Location) : 1e9f;
+            const float Distance = DistanceTo(Teammate->GetPawn());
             if (Distance < Best)
             {
                 Best = Distance;
@@ -11437,7 +11480,7 @@ bool FCoreAthenaBotController::ReviveTeammate(float Now)
         // A bot on a player's team revives its downed player teammates too.
         for (AFortPlayerPawnAthena* Player : Manager->PlayerTeammatesOf(this))
         {
-            const float Distance = Player->bIsDBNO && !InStorm(Player) ? Dist2D(LocationOf(Player), Location) : 1e9f;
+            const float Distance = DistanceTo(Player);
             if (Distance < Best)
             {
                 Best = Distance;

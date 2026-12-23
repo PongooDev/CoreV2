@@ -138,6 +138,53 @@ static void AddOwnerThroughEnteringJump(std::vector<uintptr_t>& Functions, uintp
     }
 }
 
+// The function whose scattered body holds Site. 13.40 (CL-14113327) scatters the notification itself: of its body only a
+// jmp is left at the entry (0x1AE78F0), and the title's lea (0xA2ACBED) is in moved code without .pdata, 116 instructions
+// and many jumps on. Follow the code forward from the possible entries instead. Both the notification and its handler are
+// bound, so an entry is a function whose address a lea takes and that starts with a jmp (28 on 13.40, two get there).
+// What binds a function reaches its body too, through that lea, but in more steps: the nearest entry is the owner.
+static uintptr_t ScatteredOwner(uintptr_t Site)
+{
+    constexpr size_t MaxInstructions = 4096;
+    static const std::vector<uintptr_t> Entries = []
+    {
+        std::vector<uintptr_t> Found;
+        for (const auto& [Begin, End] : Finder::ExecutableSections())
+        {
+            for (uintptr_t At = Begin; At + 7 <= End; ++At)
+            {
+                const uint8_t* const Code = reinterpret_cast<const uint8_t*>(At);
+                if ((Code[0] != 0x48 && Code[0] != 0x4C) || Code[1] != 0x8D || (Code[2] & 0xC7) != 0x05)
+                {
+                    continue;
+                }
+                const uintptr_t Target = Finder::RelativeTarget(At, 3, 7);
+                if (Target >= Finder::TextBegin() && Target < Finder::TextEnd() && *reinterpret_cast<const uint8_t*>(Target) == 0xE9)
+                {
+                    Found.push_back(Target);
+                }
+            }
+        }
+        std::sort(Found.begin(), Found.end());
+        Found.erase(std::unique(Found.begin(), Found.end()), Found.end());
+        std::erase_if(Found, [](uintptr_t Entry) { return Finder::FunctionStart(Entry) != Entry; });
+        return Found;
+    }();
+
+    uintptr_t Owner = 0;
+    int32_t Nearest = 0;
+    for (const uintptr_t Entry : Entries)
+    {
+        const int32_t Steps = Finder::RunsInto(Entry, Site, MaxInstructions);
+        if (Steps >= 0 && (!Owner || Steps < Nearest))
+        {
+            Owner = Entry;
+            Nearest = Steps;
+        }
+    }
+    return Owner;
+}
+
 void UnsafeEnvironment::Null()
 {
     // 2.2 and up: the UAC client's cheat-detected delegate runs a handler that reports the detection, queues
@@ -146,15 +193,30 @@ void UnsafeEnvironment::Null()
     // UnsafeEnvironment_Title heading and sends the player back to the main menu. Core is what it finds, so both the
     // notification and the handler that queues it lose their bodies. The registration is left alone: it binds a
     // handler that now returns at once.
+    static constexpr wchar_t Title[] = L"UnsafeEnvironment_Title";
+    const std::vector<uintptr_t> TitleRefs = Finder::StringRefs(Title);
     std::vector<uintptr_t> Notifications;
-    for (const uintptr_t Ref : Finder::StringRefs(L"UnsafeEnvironment_Title"))
+    for (const uintptr_t Ref : TitleRefs)
     {
         Add(Notifications, Ref);
     }
-    if (Notifications.empty())
+    const bool bScattered = Notifications.empty();
+    if (bScattered)
     {
         // 1.1 to 2.1 have the UAC client but no such notification.
-        return;
+        if (!Finder::FindReadOnly(Title, sizeof(Title)))
+        {
+            return;
+        }
+        for (const uintptr_t Ref : TitleRefs)
+        {
+            Push(Notifications, ScatteredOwner(Ref));
+        }
+        if (Notifications.empty())
+        {
+            Log::Error(L"Redirect: the build has the unsafe environment notification, but its function wasn't found ({} references to its title), so it can still close the game", TitleRefs.size());
+            return;
+        }
     }
 
     std::vector<uintptr_t> Handlers;
@@ -166,6 +228,11 @@ void UnsafeEnvironment::Null()
         // and resolve exactly as before.
         for (const uintptr_t Ref : Finder::AddressRefs(Notification))
         {
+            if (bScattered)
+            {
+                Push(Handlers, ScatteredOwner(Ref));
+                continue;
+            }
             AddOwner(Handlers, Ref);
         }
         for (const uintptr_t Call : Finder::CallsTo(Notification, true))

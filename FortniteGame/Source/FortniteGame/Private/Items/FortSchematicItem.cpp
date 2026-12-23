@@ -360,10 +360,17 @@ int32_t UFortSchematicItem::ServerCraftSchematic(AFortPlayerController* PlayerCo
         {
             static_cast<FFortItemEntry&>(WorldItem->ItemEntry).SetAlterations(AlterationTemplateIds, Alterations);
         }
+        // CanCraftSchematic measures the room for one craft: the rest of a larger request is overflow, as the stacks above.
+        FFortItemEntry& NewEntry = WorldItem->ItemEntry;
+        const bool bOverflow = ResultDefinition->bInventorySizeLimited && Inventory->IsBackpackFull();
+        NewEntry.inventory_overflow_date = bOverflow;
         WorldItem->SetOwningControllerForTemporaryItem(PlayerController);
         Inventory->AddWorldItem(WorldItem);
-        FFortItemEntry& NewEntry = WorldItem->ItemEntry;
         NewEntry.SetNewItemCount(1, true);
+        if (bOverflow)
+        {
+            continue;
+        }
 
         // The first one goes to the primary quick bar slot the player crafted it into (FortInventoryContext's
         // CraftAndSlotSchematic) when that slot takes it and is free; otherwise, and for the rest, the first free slot.

@@ -660,10 +660,11 @@ AFortAIDirector* AFortAIDirector::GetCurrent(const UObject* WorldContextObject)
 }
 
 // AFortAIDirector::PlayerLODViewConeSettings' element and the bytes after the array, which no build reflects (13.00
-// 0xC58, stride 0x14 in UpdateAILOD; 13.20 0xC98, stride 0x10).
+// 0xC58, stride 0x14 in UpdateAILOD; 13.20 and 13.30 0xC98, stride 0x10).
 // A view cone as the director keeps it. A pawn nearer than the distance in front of the level has that level wherever the
 // player looks: the far radius on 13.00 (after the angle, the cone's offset and the near radius), AlwaysVisibleRadius on
-// 13.20 (after the angle and the cone's radius). The rows are as large as their config, FPlayerLODViewConeConfig.
+// 13.20 (after the angle and the cone's radius). The rows are as large as their config, FPlayerLODViewConeConfig, until
+// 13.30's, which has curves (0x68) for the same row as 13.20.
 template <int32_t NumConeParams>
 struct TPlayerLODViewConeSettings
 {
@@ -672,16 +673,7 @@ struct TPlayerLODViewConeSettings
     uint8_t LODLevel;
 };
 
-template <int32_t NumConeParams>
-struct TPlayerLODViewCones
-{
-    TArray<TPlayerLODViewConeSettings<NumConeParams>> Settings;
-    uint8_t Unread;
-    uint8_t HighestLODLevel;
-    uint8_t NotInViewConeLODLevel;
-};
 static_assert(sizeof(TPlayerLODViewConeSettings<3>) == 0x14 && sizeof(TPlayerLODViewConeSettings<2>) == 0x10);
-static_assert(offsetof(TPlayerLODViewCones<3>, HighestLODLevel) == 0x11 && offsetof(TPlayerLODViewCones<2>, NotInViewConeLODLevel) == 0x12);
 
 static int32_t PlayerLODViewConeSettingsSize()
 {
@@ -689,24 +681,42 @@ static int32_t PlayerLODViewConeSettingsSize()
     return Config ? Config->GetStructureSize() : 0;
 }
 
-template <int32_t NumConeParams>
-static bool SetEverywhere(void* Address, uint8_t LODLevel)
+// The view cones' shape: 3 or 2 cone parameters, 0 for one Core doesn't know.
+static int32_t NumPlayerLODViewConeParams()
 {
-    TPlayerLODViewCones<NumConeParams>& ViewCones = *static_cast<TPlayerLODViewCones<NumConeParams>*>(Address);
-    if (ViewCones.Settings.Num() > 0)
+    const int32_t Size = PlayerLODViewConeSettingsSize();
+    if (Size == sizeof(TPlayerLODViewConeSettings<3>))
+    {
+        return 3;
+    }
+    return Size == sizeof(TPlayerLODViewConeSettings<2>) || (Size > 0 && Natives::AFortAIDirector_PlayerLODViewConeHysteresisSettings >= 0) ? 2 : 0;
+}
+
+template <int32_t NumConeParams>
+static bool SetEverywhere(uint8_t* AIDirector, uint8_t LODLevel)
+{
+    using FViewCones = TArray<TPlayerLODViewConeSettings<NumConeParams>>;
+    FViewCones& ViewCones = *reinterpret_cast<FViewCones*>(AIDirector + Natives::AFortAIDirector_PlayerLODViewConeSettings);
+    if (ViewCones.Num() > 0)
     {
         return false;
     }
-    ViewCones.Settings.Add(TPlayerLODViewConeSettings<NumConeParams>{ {}, TNumericLimits<float>::Max(), LODLevel });
-    ViewCones.HighestLODLevel = LODLevel;
-    ViewCones.NotInViewConeLODLevel = LODLevel;
+    const TPlayerLODViewConeSettings<NumConeParams> Everywhere{ {}, TNumericLimits<float>::Max(), LODLevel };
+    // First: UpdateAILOD reads it by the other array's index without asking for its size.
+    if (Natives::AFortAIDirector_PlayerLODViewConeHysteresisSettings >= 0)
+    {
+        reinterpret_cast<FViewCones*>(AIDirector + Natives::AFortAIDirector_PlayerLODViewConeHysteresisSettings)->Add(Everywhere);
+    }
+    ViewCones.Add(Everywhere);
+    // HighestLODLevel, then NotInViewConeLODLevel.
+    AIDirector[Natives::AFortAIDirector_NotInViewConeLODLevel - 1] = LODLevel;
+    AIDirector[Natives::AFortAIDirector_NotInViewConeLODLevel] = LODLevel;
     return true;
 }
 
 bool AFortAIDirector::CanInitPlayerLODViewConeSettings()
 {
-    const int32_t Size = PlayerLODViewConeSettingsSize();
-    return (Size == sizeof(TPlayerLODViewConeSettings<3>) || Size == sizeof(TPlayerLODViewConeSettings<2>)) && Member_DespawnAIType.IsAvailable() && Finder::ResolvePlayerLODViewConeSettings();
+    return Member_DespawnAIType.IsAvailable() && PlayerLODViewConeSettingsSize() > 0 && Finder::ResolvePlayerLODViewConeSettings() && NumPlayerLODViewConeParams() > 0;
 }
 
 void AFortAIDirector::InitPlayerLODViewConeSettings()
@@ -716,14 +726,14 @@ void AFortAIDirector::InitPlayerLODViewConeSettings()
     {
         return;
     }
-    // 13.00 and 13.20 read the view cones (UpdateAILOD), but the client exe has nothing that fills them. Epic's own come
+    // 13.00 to 13.30 read the view cones (UpdateAILOD), but the client exe has nothing that fills them. Epic's own come
     // from UAthenaAISettings::PlayerLODViewConeConfigs (13.00's constructor 0x1A0B360: Normal within 30000 of a player,
     // BelowNormal within 60000); the level past the last one isn't in the exe. BelowNormal has the bots think every 1.5 to
     // 3 s and Lower every 3 to 6 s (AILODCurveTable), so until that is measured in a match every pawn is Normal, the level
     // it has had so far. Left empty, the director uses Save the World's MaxNormalLODDistanceToPlayer: Lower past 1000.
-    void* const ViewCones = reinterpret_cast<uint8_t*>(this) + Natives::AFortAIDirector_PlayerLODViewConeSettings;
+    uint8_t* const AIDirector = reinterpret_cast<uint8_t*>(this);
     const uint8_t Normal = EFortAILODLevel::GetNormal();
-    if (!(PlayerLODViewConeSettingsSize() == sizeof(TPlayerLODViewConeSettings<3>) ? SetEverywhere<3>(ViewCones, Normal) : SetEverywhere<2>(ViewCones, Normal)))
+    if (!(NumPlayerLODViewConeParams() == 3 ? SetEverywhere<3>(AIDirector, Normal) : SetEverywhere<2>(AIDirector, Normal)))
     {
         return;
     }

@@ -13432,6 +13432,8 @@ bool Finder::ResolvePlayerLODViewConeSettings()
     // UpdateAILOD (13.00 0x1A66850, 13.20 0x1AC73D0) ends with `if (!Level) Level = DefaultLevel`: movzx r32, byte
     // [r+DefaultLevel]; jmp rel8. The level the view cones can't go above is the byte before it and the array of view cones
     // starts 0x12 before it (13.00 0xC58, 0xC69, 0xC6A; 13.20 0xC98, 0xCA9, 0xCAA). All of them are read there.
+    // 13.30 (0x1B1B2B0) has a second array between them for the pawns that already have a view cone's level, read by the
+    // first one's index: only its data, never its Num (0xC98, 0xCA8, 0xCB9, 0xCBA).
     const uintptr_t Reference = First(Finder::StringRefs(L"STAT_FortAI_UpdateAILOD"));
     const uintptr_t UpdateAILOD = Reference ? Finder::FunctionStart(Reference) : 0;
     TArray<int32_t> Displacements;
@@ -13449,12 +13451,22 @@ bool Finder::ResolvePlayerLODViewConeSettings()
         }
     }
     int32_t Settings = -1;
+    int32_t Hysteresis = -1;
+    int32_t NotInViewCone = -1;
     for (const int32_t Default : Defaults)
     {
-        const int32_t Array = Default - 0x12;
-        if (Array > 0 && Array % 8 == 0 && Displacements.Contains(Array) && Displacements.Contains(Array + 8) && Displacements.Contains(Default - 1))
+        const int32_t LastArray = Default - 0x12;
+        if (LastArray <= 0x10 || LastArray % 8 != 0 || !Displacements.Contains(LastArray) || !Displacements.Contains(Default - 1))
+        {
+            continue;
+        }
+        const bool bHysteresis = !Displacements.Contains(LastArray + 8);
+        const int32_t Array = bHysteresis ? LastArray - 0x10 : LastArray;
+        if (Displacements.Contains(Array) && Displacements.Contains(Array + 8))
         {
             Settings = Settings == -1 ? Array : -2;
+            Hysteresis = bHysteresis ? LastArray : -1;
+            NotInViewCone = Default;
         }
     }
     if (Settings < 0)
@@ -13463,7 +13475,10 @@ bool Finder::ResolvePlayerLODViewConeSettings()
         return false;
     }
     Natives::AFortAIDirector_PlayerLODViewConeSettings = Settings;
-    Log::Info(L"Finder: AFortAIDirector::PlayerLODViewConeSettings +0x{:X}", Settings);
+    Natives::AFortAIDirector_PlayerLODViewConeHysteresisSettings = Hysteresis;
+    Natives::AFortAIDirector_NotInViewConeLODLevel = NotInViewCone;
+    Log::Info(L"Finder: AFortAIDirector::PlayerLODViewConeSettings +0x{:X}, NotInViewConeLODLevel +0x{:X}{}", Settings, NotInViewCone,
+        Hysteresis >= 0 ? L", with hysteresis view cones" : L"");
     return true;
 }
 

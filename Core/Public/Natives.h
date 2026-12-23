@@ -332,6 +332,9 @@ namespace Natives
     inline ptrdiff_t AFortGameModeAthena_PauseWarmupOffset = -1;
     // 13.00+: the director's view cones (Finder::ResolvePlayerLODViewConeSettings).
     inline ptrdiff_t AFortAIDirector_PlayerLODViewConeSettings = -1;
+    // 13.30+: the view cones a pawn that already has their level is held to; -1 on a build without them.
+    inline ptrdiff_t AFortAIDirector_PlayerLODViewConeHysteresisSettings = -1;
+    inline ptrdiff_t AFortAIDirector_NotInViewConeLODLevel = -1;
     inline uint8_t AFortGameModeAthena_PauseWarmupMask = 0;
     inline ptrdiff_t AFortAthenaMutator_Bots_AllBotsSpawnedOffset = -1;
     inline void (*AFortAthenaMutator_Bots_UnpauseWarmupFailSafe)(AFortAthenaMutator_Bots* This) = nullptr;

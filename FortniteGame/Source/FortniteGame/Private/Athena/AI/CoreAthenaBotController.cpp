@@ -3872,7 +3872,9 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
     {
         // Spread over the frames by the bot's index, so twenty bots in the last circle don't all trace in one frame.
         NextPerceptionTime = Now + 0.25f + (NextPerceptionTime <= 0.0f ? static_cast<float>(BotIndex % 8) * 0.033f : 0.0f);
+        const double PerceptionStarted = FPlatformTime::Seconds();
         UpdateCurrentTarget(Now);
+        Manager->AddPerceptionTime(FPlatformTime::Seconds() - PerceptionStarted);
     }
     if (HealingItem && ShouldBreakOffHeal())
     {
@@ -6984,6 +6986,7 @@ bool FCoreAthenaBotController::Loot(float Now, float MaxDistance)
     if (Now >= NextLootSearch && (!Target || Target != KeptLootTarget.Get()) && (!Target || !bCommitted || Dist2D(LocationOf(Target), Location) > 1000.0f))
     {
         NextLootSearch = Now + 1.0f;
+        const double SearchStarted = FPlatformTime::Seconds();
         float Best = 7000.0f;
         AFortPickup* Nearest = nullptr;
         // 21.40's EvaluateNearestLoot (0x1535aaca0) asks the same of each candidate.
@@ -6994,20 +6997,26 @@ bool FCoreAthenaBotController::Loot(float Now, float MaxDistance)
         const bool bLeashed = GetSquadLeash(LeashAround, LeashRadius);
         for (const FCoreAthenaBotLoot& Entry : Manager->GetLoot())
         {
+            // The list is the whole map's: by its distance first, before IsTakenByTeammate walks the match's bots for it.
+            const float Distance = (Entry.Location - Location).Size();
+            if (Distance >= Best || FMath::Abs(Entry.Location.Z - Location.Z) >= 800.0f)
+            {
+                continue;
+            }
             AFortPickup* Pickup = Entry.Pickup.Get();
             if (!Pickup || Pickup->bPickedUp || IsUnreachable(Pickup) || (Pickup != Target && IsTakenByTeammate(Pickup)) || (bLeashed && Dist2D(Entry.Location, LeashAround) > LeashRadius))
             {
                 continue;
             }
             FFortItemEntry& PickupEntry = Pickup->PrimaryPickupItemEntry;
-            const float Distance = (Entry.Location - Location).Size();
-            if (Distance < Best && FMath::Abs(Entry.Location.Z - Location.Z) < 800.0f && !Manager->IsBehindBarrier(Location, Entry.Location) && WantsPickup(PickupEntry, Entry.bWeapon, Entry.bConsumable)
+            if (!Manager->IsBehindBarrier(Location, Entry.Location) && WantsPickup(PickupEntry, Entry.bWeapon, Entry.bConsumable)
                 && EstimateIfSafeToReachLocationBatch(SafeLocation, Entry.Location))
             {
                 Best = Distance;
                 Nearest = Pickup;
             }
         }
+        Manager->AddLootSearchTime(FPlatformTime::Seconds() - SearchStarted);
         if (Nearest != Target && (!Target || !bCommitted || Best < (LocationOf(Target) - Location).Size() * 0.5f))
         {
             Target = Nearest;
@@ -13439,14 +13448,18 @@ bool FCoreAthenaBotController::LootHealing(float Now)
         PrepareSafeLocationBatchCheck(SafeLocation, Now);
         for (const FCoreAthenaBotLoot& Entry : Manager->GetLoot())
         {
+            const float Distance = (Entry.Location - Location).Size();
+            if (!Entry.bConsumable || Distance >= Best || FMath::Abs(Entry.Location.Z - Location.Z) > 800.0f)
+            {
+                continue;
+            }
             AFortPickup* Pickup = Entry.Pickup.Get();
-            if (!Entry.bConsumable || !Pickup || Pickup->bPickedUp || IsUnreachable(Pickup) || IsTakenByTeammate(Pickup) || FMath::Abs(Entry.Location.Z - Location.Z) > 800.0f || Manager->IsBehindBarrier(Location, Entry.Location))
+            if (!Pickup || Pickup->bPickedUp || IsUnreachable(Pickup) || IsTakenByTeammate(Pickup) || Manager->IsBehindBarrier(Location, Entry.Location))
             {
                 continue;
             }
             UFortItemDefinition* Definition = Pickup->PrimaryPickupItemEntry.ItemDefinition;
-            const float Distance = (Entry.Location - Location).Size();
-            if (Distance < Best && WantsPickup(Pickup->PrimaryPickupItemEntry, false, true) && Helps(GetConsumableInfo(Definition)) && EstimateIfSafeToReachLocationBatch(SafeLocation, Entry.Location))
+            if (WantsPickup(Pickup->PrimaryPickupItemEntry, false, true) && Helps(GetConsumableInfo(Definition)) && EstimateIfSafeToReachLocationBatch(SafeLocation, Entry.Location))
             {
                 Best = Distance;
                 Nearest = Pickup;

@@ -303,6 +303,9 @@ public:
     // The game's own attitude (UFortKismetLibrary::GetTeamAffiliation) of a bot's pawn towards Other is Hostile.
     static bool IsHostileTo(const AFortPawn* BotPawn, const AFortPawn* Other);
     const TArray<FCoreAthenaBotLoot>& GetLoot() const { return Loot; }
+    // What a bot's look for enemies or loot took, for the summary.
+    void AddPerceptionTime(double Seconds) { PerceptionMsSum += Seconds * 1000.0; }
+    void AddLootSearchTime(double Seconds) { LootSearchMsSum += Seconds * 1000.0; }
     void ForgetLoot(AFortPickup* Pickup);
     // The island's unsearched chests and ammo boxes, and a container a bot searched (its loot is looked for next tick).
     const TArray<FCoreAthenaBotContainer>& GetContainers() const { return Containers; }
@@ -632,6 +635,9 @@ private:
     // The process's reads and page faults at the last summary (the summary gives the window's).
     FProcessIo SummaryIo;
     double BotsMsSum = 0.0;
+    // Their looks for enemies (UpdateCurrentTarget) and for loot (Loot) in it.
+    double PerceptionMsSum = 0.0;
+    double LootSearchMsSum = 0.0;
     int32_t FrameCount = 0;
     // Hitches in the summary's window: frames over 50 ms, the bots' worst frame, and what took longest in it.
     int32_t FrameSpikes = 0;

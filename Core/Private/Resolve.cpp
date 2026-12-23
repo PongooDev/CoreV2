@@ -12971,7 +12971,12 @@ bool Finder::ResolveFortCurieLandscapeFireLive(FFortCurieLandscapeFire& Out)
 
     const std::vector<uintptr_t> NotifyCalls = CallsTo(Notify, false);
     // The material's bShouldIgniteLandscapeGrass: cmp byte ptr [rax+68h], 0; jge past; call (0x21E2951, 0x225AFF1).
-    const uintptr_t ShouldIgnite = FindInstruction(Notify, FunctionEnd(Notify), { 0x80, 0x78, -1, 0x00, 0x7D, 0x05, 0xE8 });
+    uintptr_t ShouldIgnite = FindInstruction(Notify, FunctionEnd(Notify), { 0x80, 0x78, -1, 0x00, 0x7D, 0x05, 0xE8 });
+    if (!ShouldIgnite)
+    {
+        // 13.30 (NotifyActorIgnited 0x22C60E0): the flag is another bit, test byte ptr [rax+68h], 40h; jz past; call (0x22C6241).
+        ShouldIgnite = FindInstruction(Notify, FunctionEnd(Notify), { 0xF6, 0x40, -1, -1, 0x74, 0x05, 0xE8 });
+    }
 
     // The call after the new area's is FGameplayTag::MatchesTag (0x21E6C37), run only when
     // Curie.Fire.AllowLandscapeFirePropagationToBuildings is on; what it led to is gone.

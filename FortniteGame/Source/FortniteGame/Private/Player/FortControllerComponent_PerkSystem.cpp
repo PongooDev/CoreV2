@@ -271,13 +271,26 @@ static void CacheRoundStartTech(UFortControllerComponent_PerkSystem* Component, 
     UClass* const PerksItemClass = Profile ? UFortPlayerPerksItem::StaticClass() : nullptr;
     TArray<UFortPlayerPerksItemDefinition*> Factions;
     UFortPlayerPerksItem* FavoriteItem = nullptr;
+    // Every object there is, once a player: the class first, since IsTemplate walks an object's outers.
+    const UClass* OtherClass = nullptr;
     for (TObjectIterator<UObject> It; PerksClass && It; ++It)
     {
+        const UClass* const Class = It->GetClass();
+        if (Class == OtherClass)
+        {
+            continue;
+        }
+        const bool bFaction = It->IsA(PerksClass);
+        if (!bFaction && !(PerksItemClass && It->IsA(PerksItemClass)))
+        {
+            OtherClass = Class;
+            continue;
+        }
         if (It->IsTemplate())
         {
             continue;
         }
-        if (It->IsA(PerksClass))
+        if (bFaction)
         {
             UFortPlayerPerksItemDefinition* const Faction = static_cast<UFortPlayerPerksItemDefinition*>(*It);
             int32_t Index = 0;
@@ -288,7 +301,7 @@ static void CacheRoundStartTech(UFortControllerComponent_PerkSystem* Component, 
             }
             Factions.Insert(Faction, Index);
         }
-        else if (PerksItemClass && !FavoriteItem && It->IsA(PerksItemClass))
+        else if (!FavoriteItem)
         {
             UFortPlayerPerksItem* const Item = static_cast<UFortPlayerPerksItem*>(*It);
             if (IsItemOfProfile(Item, Profile, Controller) && Item->IsFavorite())

@@ -360,7 +360,7 @@ AFortAthenaMutator_Bots* AFortAthenaMutator_Bots::SpawnPhoebeMutator(AFortGameMo
         ForcedMutator = TWeakObjectPtr<AFortAthenaMutator_Bots>(Mutator);
         UGameplayStatics::FinishSpawningActor(Mutator, SpawnTransform);
         // Handed to the spawning policy manager here if it is already up; else as the game mode spawns it
-        // (AFortGameModeAthena::SpawnSpawningPolicyManager), which the mutator's BeginPlay may only reach after this.
+        // (AFortGameModeAthena::CreateSpawningPolicyManager), which the mutator's BeginPlay may only reach after this.
         AFortAthenaSpawningPolicyManager* PolicyManager = static_cast<AFortAthenaSpawningPolicyManager*>(GameMode->GetSpawningPolicyManager());
         RegisterForcedMutatorWith(PolicyManager);
         // The game mode is another of those observers (11.01 CL-9728272 0x12D0080, into its mutator list component): it asks
@@ -525,7 +525,7 @@ void AFortAthenaMutator_Bots::OnAllBotsSpawnedHK(AFortAthenaMutator_Bots* This)
     if (AFortGameModeAthena* GameMode = World ? Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr)
     {
         UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s has all its bots, the warmup goes on%s"), *reinterpret_cast<UObject*>(This)->GetName(), *GameMode->DescribeTeamXPlayersLeft());
-        GameMode->UnpauseWarmup();
+        GameMode->UnPauseWarmup();
         CheckForBotBrainActivation(GameMode);
     }
 #endif
@@ -623,7 +623,7 @@ void AFortAthenaMutator_Bots::UnpauseWarmupFailSafeHK(AFortAthenaMutator_Bots* T
     if (AFortGameModeAthena* GameMode = World ? Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr)
     {
         UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's fail safe ends the warmup's wait for bots"), *reinterpret_cast<UObject*>(This)->GetName());
-        GameMode->UnpauseWarmup();
+        GameMode->UnPauseWarmup();
         CheckForBotBrainActivation(GameMode);
     }
 #endif

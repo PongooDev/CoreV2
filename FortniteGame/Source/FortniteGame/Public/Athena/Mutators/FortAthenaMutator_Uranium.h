@@ -241,7 +241,7 @@ private:
     // Core's name: the round's storm shield (StormShieldClass), around its route.
     void SpawnStormShield();
     static bool HasStormShield();
-    // Core's names for the round machine's steps (12.50 has no body to name them from).
+    // Core's names for the round machine's steps (12.50 has no body to name them from), but for EndRound, which is 21.40's.
     void SetupForNextRound();
     // Core's name: with bPerkModeOn, the playlist's perk mutator unlocks a perk for every player as the round's PerkSelect
     // phase begins.
@@ -258,7 +258,7 @@ private:
     // there by the teleport mutator until ReleasePlayersIntoGameplay.
     void BeginRoundTeleport();
     AFortAthenaMutator_SynchronizedTeleport* GetTeleportMutator();
-    // Core's names. Overtime's start and end, and the abandoned-cart timer's end (the defenders' round).
+    // Overtime's start and end (21.40's name), and the abandoned-cart timer's end (the defenders' round; Core's names).
     void SetInOvertime(bool bNewInOvertime);
     void ClearPushersAbandonedCart();
     void OnPushersAbandonedCartTimeExpired();

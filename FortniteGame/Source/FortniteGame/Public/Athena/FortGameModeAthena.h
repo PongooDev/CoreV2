@@ -307,16 +307,16 @@ public:
     bool IsServerBotManagerWaitingForPlaylist() const;
     // 11.00 (CL-9603448): the actor that ticks the spawning policies (Phoebe's spawning). Epic's server spawns it into
     // SpawningPolicyManager; 11.00's client build has no writer of the member but the constructor, so nothing spawns it
-    // and no bot ever spawns. Core spawns it with the server bot manager (SpawnSpawningPolicyManager, Core's name;
-    // 21.40 names none).
+    // and no bot ever spawns. Core spawns it with the server bot manager, in 21.40's CreateSpawningPolicyManager
+    // (0x148FB1540, private there and empty).
     DefineUProperty(UObject*, SpawningPolicyManager)
     UObject* GetSpawningPolicyManager() const { return Member_SpawningPolicyManager.IsAvailable() ? static_cast<UObject*>(SpawningPolicyManager) : nullptr; }
-    void SpawnSpawningPolicyManager();
+    void CreateSpawningPolicyManager();
     // AFortGameModeAthena::HandleMatchHasStarted (11.00 0x12E51C0) asks the mutators' ShouldPauseWarmupTime once and keeps
     // the answer in an unreflected bit (+0xCA0 & 2) that holds UpdateWarmupPhase; Phoebe's mutator pauses until its bots
     // are in. Nothing in 11.00 clears it: the bots mutator's OnAllBotsSpawned and UnpauseWarmupFailSafe lost that part
     // (21.40 has UAthenaAIServicePlayerBots::UnpauseWarmupFailSafe). Clears the bit (Finder::GameModePauseWarmupBit).
-    void UnpauseWarmup();
+    void UnPauseWarmup();
     static void CreateServerBotManagerCall(AFortGameModeAthena* GameMode, UClass* InServerBotManagerClass, AFortAthenaMutator_Bots* InBotMutator);
     static UObject* CreateServerBotManagerReturnCall(AFortGameModeAthena* GameMode, UClass* InServerBotManagerClass);
 

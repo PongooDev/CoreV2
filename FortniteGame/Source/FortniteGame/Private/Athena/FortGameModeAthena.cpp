@@ -6294,14 +6294,14 @@ UObject* AFortGameModeAthena::CreateServerBotManager(UClass* InServerBotManagerC
     {
         AISystem->SetPlayerBotManager(Manager);
     }
-    SpawnSpawningPolicyManager();
+    CreateSpawningPolicyManager();
     return reinterpret_cast<UObject*>(Manager);
 #else
     return GetServerBotManager();
 #endif
 }
 
-void AFortGameModeAthena::SpawnSpawningPolicyManager()
+void AFortGameModeAthena::CreateSpawningPolicyManager()
 {
 #if WITH_SERVER_CODE
     // Core's fallback for Epic's spawn, which 11.00's client build doesn't have: run with the server bot manager, from the
@@ -6329,7 +6329,7 @@ void AFortGameModeAthena::SpawnSpawningPolicyManager()
 #endif
 }
 
-void AFortGameModeAthena::UnpauseWarmup()
+void AFortGameModeAthena::UnPauseWarmup()
 {
 #if WITH_SERVER_CODE
     // UpdateWarmupPhase's next tick then starts the warmup's countdown ("Warmup phase initiated").

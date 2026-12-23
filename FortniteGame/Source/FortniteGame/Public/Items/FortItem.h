@@ -165,7 +165,7 @@ public:
     bool SetLoadedAmmo(int32_t NewLoadedAmmo);
     bool SetPhantomReserveAmmo(int32_t InCount);
     bool SetDurability(float NewDurability);
-    // Whether the item can be dropped now (the build's own virtual; Core's name, 21.40's isn't known): its definition's
+    // Whether the item can be dropped now (the build's own virtual, named as 21.40's): its definition's
     // bCanBeDropped, and what the game state's mutators say of its owner (Creative's "Allow Item Drop"). The flag alone
     // where the slot isn't known.
     bool CanBeDropped() const;

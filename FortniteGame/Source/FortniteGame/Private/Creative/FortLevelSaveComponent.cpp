@@ -855,12 +855,14 @@ bool FCreativeLoadedLinkData::SetFromLink(const FString& LinkJson)
     SetText(Link.LinkTagline, BackendRequest::JsonText(LinkJson, L"tagline"));
     SetText(Link.IslandIntroduction, BackendRequest::JsonText(LinkJson, L"introduction"));
     const FString Creator = BackendRequest::JsonText(LinkJson, L"creatorName");
-    const FString SupportCode = BackendRequest::JsonText(LinkJson, L"supportCode");
+    // An empty supportCode is an author without a Support-A-Creator code: the game takes the creator's name only for a link
+    // that has no such field (10.40 0x3A2BF10, 12.00 0x48BCFC0).
+    const bool bHasSupportCode = LinkJson.Contains(L"\"supportCode\":", ESearchCase::CaseSensitive);
     const FString OriginalAuthor = BackendRequest::JsonText(LinkJson, L"originalAuthor");
     Link.Mnemonic = BackendRequest::JsonText(LinkJson, L"mnemonic");
     Link.Version = LinkJson.IsEmpty() ? -1 : FCString::Atoi(*BackendRequest::JsonField(LinkJson, L"version"));
     Link.CreatorName = Creator;
-    Link.SupportCode = SupportCode.IsEmpty() ? Creator : SupportCode;
+    Link.SupportCode = bHasSupportCode ? BackendRequest::JsonText(LinkJson, L"supportCode") : Creator;
     Link.LinkYoutubeId = BackendRequest::JsonText(LinkJson, L"youtube_video_id");
     Link.ImageUrl = BackendRequest::JsonText(LinkJson, L"image_url");
     Link.IslandType = BackendRequest::JsonText(LinkJson, L"islandType");

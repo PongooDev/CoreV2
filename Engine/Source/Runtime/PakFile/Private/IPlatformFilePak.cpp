@@ -29,6 +29,10 @@ static constexpr uint32_t FirstRejectingMasterSignatureChangelist = 6005771;
 // The name Core-Launcher installs the build's server assets pak under, in the build's Content/Paks.
 static constexpr const wchar_t* ServerAssetsPakName = L"pakchunkCoreServerAssets-WindowsClient_P.pak";
 
+// A player's own paks (skins and so on), which Core-Launcher puts in Content/Paks/CoreUserPaks while that player's client
+// runs, as pakchunkCoreUserPak-<id>_<n>_P.pak.
+static constexpr const wchar_t* UserPakPrefix = L"pakchunkcoreuserpak-";
+
 // FPakPlatformFile::GetPakOrderFromPakFilePath's order for a pak in FPaths::ProjectContentDir() that isn't
 // "Paks/<Project>-*", as PreInit gives it; Mount adds the _P.pak bonus that puts it over the game's own paks.
 static constexpr uint32_t ProjectContentPakOrder = 3;
@@ -619,12 +623,21 @@ void FPakPlatformFile::TurnOffSigningAndRemount(FPakPlatformFile* This)
         bStartupPaksMounted |= !Name.StartsWith(L"pakchunkearly-", ESearchCase::CaseSensitive);
     }
 
+    // A server started from the same folder while the client is open finds the player's paks too, and needs none of them.
+    // Core.dll is in servers only; it is queued with CoreRedirect.dll before the engine starts.
+    const bool bServer = GetModuleHandleW(L"Core.dll") != nullptr;
+
     int32_t Remounted = 0;
     for (const FString& PakPath : DiskPaks)
     {
         const FString BaseName = LowerBaseName(*PakPath);
         if (ContainsName(Mounted, BaseName) || ContainsName(Pending, BaseName))
         {
+            continue;
+        }
+        if (bServer && BaseName.StartsWith(UserPakPrefix, ESearchCase::CaseSensitive))
+        {
+            Log::Info(L"Pak signing: left out {}, a player's own pak, as this is a server", *BaseName);
             continue;
         }
         if (!bStartupPaksMounted && !BaseName.StartsWith(L"pakchunkcore", ESearchCase::CaseSensitive))

@@ -30,6 +30,10 @@ class UFortQueryGenerator_SpecificAssignmentGoals : public UObject
 
 public:
     DefineUStructProperty(FFortAIAssignmentIdentifier, AssignmentIdentifier)
+    // What the assignment is made with when there is none yet: a smasher's buildings around the objective, a taker's
+    // circle around it.
+    DefineUProperty(UFortAIAssignmentSettings*, AssignmentSettings)
+    DefineUProperty(UClass*, GoalProvider)
 
     void GenerateItems(void* QueryInstance) const;
 

@@ -709,6 +709,25 @@ UObject* AFortAIGoalManager::FindAssignment(const FFortAIAssignmentIdentifier& I
     return nullptr;
 }
 
+UObject* AFortAIGoalManager::FindOrCreateAssignmentForAI(const FFortAIAssignmentIdentifier& Identifier, AFortAIController* AI, UFortAIAssignmentSettings* OptionalAssignmentSettings, UClass* OptionalGoalProvider)
+{
+    const EAssignmentType Type = Identifier.AssignmentType;
+    UObject* const EncounterInfo = Type == EAssignmentType::GetEncounter() ? AI->GetEncounterInfo() : nullptr;
+    if (!Natives::AFortAIGoalManager_FindOrCreateAssignment || !Member_DefaultEncounterAssignmentSettings.IsAvailable() || !Member_DefaultEnemyAssignmentSettings.IsAvailable())
+    {
+        return FindAssignment(Identifier, EncounterInfo);
+    }
+
+    UFortAIAssignmentSettings* Settings = OptionalAssignmentSettings;
+    if (!Settings)
+    {
+        Settings = Type == EAssignmentType::GetEnemy() ? DefaultEnemyAssignmentSettings : DefaultEncounterAssignmentSettings;
+    }
+    uint8_t CreationResult = 0;
+    return Natives::AFortAIGoalManager_FindOrCreateAssignment(reinterpret_cast<UObject*>(this), reinterpret_cast<UObject*>(static_cast<AController*>(AI)), &Identifier, EncounterInfo,
+        reinterpret_cast<UObject*>(Settings), &OptionalGoalProvider, &CreationResult);
+}
+
 void AFortAIGoalManager::HookCallSites()
 {
     UObject* GoalManagerDefault = StaticClass()->GetDefaultObject(false);

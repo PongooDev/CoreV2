@@ -860,6 +860,7 @@ namespace Natives
     // Whether AFortGameSession::OnVerifyAuthComplete returns on a successful verify (to 2.3), or kicks either way (2.4).
     inline bool AFortGameSession_bOnVerifyAuthCompleteTestsSuccess = true;
     inline UObject* (*AFortAIGoalManager_FindAssignmentInList)(UObject* This, const void* Identifier, void* Assignments, int32_t Kind) = nullptr;
+    inline UObject* (*AFortAIGoalManager_FindOrCreateAssignment)(UObject* This, UObject* AI, const void* Identifier, UObject* EncounterInfo, UObject* AssignmentSettings, UClass* const* GoalProvider, uint8_t* CreationResult) = nullptr;
     inline uint64_t (*FEnvQueryInstance_AddItemData)(void* This, const FWeakObjectPtr& Item) = nullptr;
     inline ptrdiff_t FEnvQueryInstance_RawData = -1;
     inline ptrdiff_t FEnvQueryInstance_ValueSize = -1;

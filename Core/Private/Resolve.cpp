@@ -9525,6 +9525,39 @@ bool Finder::ResolveGoalManagerLive()
     Natives::AFortAIGoalManager_FindAssignmentInList = reinterpret_cast<decltype(Natives::AFortAIGoalManager_FindAssignmentInList)>(FindInList);
     Natives::UFortAIAssignment_Goals = GoalsOffset;
     Log::Info(L"Finder: UFortAIAssignment goals +0x{:X}", GoalsOffset);
+
+    // CreateWorldAssignment (13.00 0x1A7E7D0) calls AFortAIGoalManager::FindOrCreateAssignment (0x1A82210): the one
+    // function below its exec whose first call is the list lookup and which reads the identifier's type from its third
+    // argument before it. The exec copies the identifier first, so CreateWorldAssignment isn't its first call.
+    UFunction* const CreateWorldAssignment = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortAIGoalManager:CreateWorldAssignment");
+    const uintptr_t Exec = CreateWorldAssignment ? reinterpret_cast<uintptr_t>(CreateWorldAssignment->GetNativeFunc()) : 0;
+    const uintptr_t ExecEnd = IsInText(Exec) ? Finder::FunctionEnd(Exec) : 0;
+    for (uintptr_t ExecCall = ExecEnd ? FindRawCall(Exec, ExecEnd) : 0; ExecCall; ExecCall = FindRawCall(ExecCall + 1, ExecEnd))
+    {
+        const uintptr_t Implementation = Finder::RelativeTarget(ExecCall, 1, 5);
+        const uintptr_t ImplementationEnd = Finder::FunctionStart(Implementation) == Implementation ? Finder::FunctionEnd(Implementation) : 0;
+        for (uintptr_t Call = ImplementationEnd ? FindRawCall(Implementation, ImplementationEnd) : 0; Call; Call = FindRawCall(Call + 1, ImplementationEnd))
+        {
+            const uintptr_t Callee = Finder::RelativeTarget(Call, 1, 5);
+            const uintptr_t CalleeEnd = Finder::FunctionStart(Callee) == Callee ? Finder::FunctionEnd(Callee) : 0;
+            const uintptr_t First = CalleeEnd ? FindRawCall(Callee, CalleeEnd) : 0;
+            if (!First || Finder::RelativeTarget(First, 1, 5) != FindInList)
+            {
+                continue;
+            }
+            for (uintptr_t Site = Callee; Site < First; ++Site)
+            {
+                // movzx r32, byte ptr [r8]
+                if (Byte(Site) == 0x41 && Byte(Site + 1) == 0x0F && Byte(Site + 2) == 0xB6 && (Byte(Site + 3) & 0xC7) == 0x00)
+                {
+                    Natives::AFortAIGoalManager_FindOrCreateAssignment = reinterpret_cast<decltype(Natives::AFortAIGoalManager_FindOrCreateAssignment)>(Callee);
+                    Log::Info(L"Finder: AFortAIGoalManager::FindOrCreateAssignment 0x{:X}", Callee - Finder::ImageBase());
+                    return true;
+                }
+            }
+        }
+    }
+    Log::Info(L"Finder: AFortAIGoalManager::FindOrCreateAssignment not found; the goal queries only use assignments that exist");
     return true;
 }
 

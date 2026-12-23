@@ -153,7 +153,14 @@ public:
     DefineUProperty(TArray<UObject*>, WorldAssignments)
     DefineUProperty(TArray<UObject*>, WorldEnemyAssignments)
 
+    // What an assignment gets when its goal query names no settings: an encounter's and the world's, and the enemies'.
+    DefineUProperty(UFortAIAssignmentSettings*, DefaultEncounterAssignmentSettings)
+    DefineUProperty(UFortAIAssignmentSettings*, DefaultEnemyAssignmentSettings)
+
     UObject* FindAssignment(const FFortAIAssignmentIdentifier& Identifier, UObject* EncounterInfo);
+    // FindAssignment, or a new one with these settings and goal provider (13.00 0x1A82370, 21.40's
+    // FindOrCreateAssignmentForGoalComponent 0x153368F70). Only finds on builds whose FindOrCreateAssignment isn't found.
+    UObject* FindOrCreateAssignmentForAI(const FFortAIAssignmentIdentifier& Identifier, AFortAIController* AI, UFortAIAssignmentSettings* OptionalAssignmentSettings, UClass* OptionalGoalProvider);
     FAIAssignmentInfo* GetAssignmentInfo(AFortAIController* AI);
 
     // The goals Pawn's AI can take from the assignments Pawn can use: its encounter's, then the world's, as goal items

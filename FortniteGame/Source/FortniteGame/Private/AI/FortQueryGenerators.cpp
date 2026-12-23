@@ -193,7 +193,9 @@ void UFortQueryGenerator_SpecificAssignmentGoals::GenerateItems(void* QueryInsta
     const FFortAIAssignmentIdentifier& Identifier = AssignmentIdentifier;
     const EAssignmentType Type = Identifier.AssignmentType;
     UObject* Encounter = Type == EAssignmentType::GetEncounter() ? Controller->GetEncounterInfo() : nullptr;
-    UObject* Assignment = GoalManager->FindAssignment(Identifier, Encounter);
+    // 21.40 0x15340B4D0.
+    UObject* Assignment = Type == EAssignmentType::GetEncounter() && !Encounter ? nullptr
+        : GoalManager->FindOrCreateAssignmentForAI(Identifier, Controller, Member_AssignmentSettings.IsAvailable() ? AssignmentSettings : nullptr, Member_GoalProvider.IsAvailable() ? GoalProvider : nullptr);
     if (!Assignment)
     {
         LogAssignmentGoals(Pawn, Identifier, Type == EAssignmentType::GetEncounter() && !Encounter ? L"no encounter" : L"no such assignment", 0, 0);

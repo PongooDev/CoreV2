@@ -1897,13 +1897,31 @@ static bool IsOnceADayAccoladeEarnedToday(UFortQuestManager* QuestManager, const
     }
     // The card's entries are the match report's template ids ("Accolades:AccoladeId_FirstMatchOfDay"): their name.
     const FString Name = Accolade.PrimaryAssetName.ToString();
-    for (TObjectIterator<UFortMedalsPunchCardItem> It; It; ++It)
+    // An event of the whole match (TimeElapsed) asks for every player in one frame, and a walk of all objects takes about
+    // 45 ms: the frame's players share one.
+    static TArray<FWeakObjectPtr> PunchCards;
+    static FWeakObjectPtr PunchCardsWorld;
+    static float PunchCardsTime = -1.0f;
+    UWorld* const World = QuestManager->GetWorld();
+    const float Now = World ? World->GetTimeSeconds() : -1.0f;
+    if (!World || PunchCardsWorld.Get() != reinterpret_cast<UObject*>(World) || PunchCardsTime != Now)
     {
-        if (It->GetOuter() != Profile)
+        PunchCards.Reset();
+        for (TObjectIterator<UFortMedalsPunchCardItem> It; It; ++It)
+        {
+            PunchCards.Add(FWeakObjectPtr(reinterpret_cast<UObject*>(*It)));
+        }
+        PunchCardsWorld = FWeakObjectPtr(reinterpret_cast<UObject*>(World));
+        PunchCardsTime = Now;
+    }
+    for (const FWeakObjectPtr& PunchCard : PunchCards)
+    {
+        UFortMedalsPunchCardItem* const Card = static_cast<UFortMedalsPunchCardItem*>(PunchCard.Get());
+        if (!Card || Card->GetOuter() != Profile)
         {
             continue;
         }
-        const TArray<FString>& Punches = It->medal_punch_list;
+        const TArray<FString>& Punches = Card->medal_punch_list;
         for (const FString& Punch : Punches)
         {
             int32_t Colon = -1;

@@ -510,6 +510,13 @@ void AFortAthenaMutator_Bots::HookWarmupUnpause()
         }
     }
     Hooks::RedirectAddress(L"AFortAthenaMutator_Bots::UnpauseWarmupFailSafe", Natives::AFortAthenaMutator_Bots_UnpauseWarmupFailSafeBinding, reinterpret_cast<void*>(&UnpauseWarmupFailSafeHK));
+    for (uint8_t* const Call : Natives::AFortAthenaMutator_Bots_SpawningDoneCalls)
+    {
+        if (Call)
+        {
+            Hooks::RedirectCall(L"AFortAthenaMutator_Bots's spawning update (no bots to spawn)", Call, reinterpret_cast<void*>(&SpawningDoneCall));
+        }
+    }
     UE_LOG(LogAthenaBots, Log, TEXT("Finder: AFortAthenaMutator_Bots::OnAllBotsSpawned restored in %d classes, UnpauseWarmupFailSafe's binding redirected"), Restored);
     static UClass* const BotControllerClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotController");
     UProperty* const BehaviorTree = BotControllerClass ? BotControllerClass->FindPropertyByName(FName(L"BehaviorTree", FNAME_Find)) : nullptr;
@@ -604,6 +611,20 @@ void AFortAthenaMutator_Bots::OnBotSpawnedBySpawnAI(AFortAthenaAIBotController* 
             OnAllBotsSpawnedHK(Mutator);
         }
     }));
+#endif
+}
+
+void AFortAthenaMutator_Bots::SpawningDoneCall(AFortAthenaMutator_Bots* This)
+{
+    Natives::AFortAthenaMutator_Bots_SpawningDone(This);
+#if WITH_SERVER_CODE
+    UWorld* const World = This->GetWorld();
+    if (AFortGameModeAthena* const GameMode = World ? Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr)
+    {
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s has no bots to spawn, the warmup goes on"), *reinterpret_cast<UObject*>(This)->GetName());
+        GameMode->UnPauseWarmup();
+        CheckForBotBrainActivation(GameMode);
+    }
 #endif
 }
 

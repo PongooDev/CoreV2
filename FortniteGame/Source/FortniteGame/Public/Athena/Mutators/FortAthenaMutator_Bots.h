@@ -108,5 +108,9 @@ private:
     static inline TWeakObjectPtr<AFortAthenaMutator_Bots> ForcedMutator;
     static void OnAllBotsSpawnedHK(AFortAthenaMutator_Bots* This);
     static void UnpauseWarmupFailSafeHK(AFortAthenaMutator_Bots* This);
+    // 13.40: the spawning update marks the spawning done where it has no bots to spawn (Natives::..._SpawningDoneCalls),
+    // which clears the fail safe's timer, so the warmup has to go on from there too: ShouldPauseWarmupTime (0x200F500) asks
+    // for the pause only until then. No bots come later, and it runs once: +0x428 ends the update from then on.
+    static void SpawningDoneCall(AFortAthenaMutator_Bots* This);
     static inline void (*OnAllBotsSpawnedOG)(AFortAthenaMutator_Bots* This) = nullptr;
 };

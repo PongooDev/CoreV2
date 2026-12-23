@@ -18454,7 +18454,19 @@ bool Finder::ResolvePhoebeWarmupUnpauseLive(int32_t ServerBotManagerOffset)
     // 0x1406040, which arms it on FTimerManager for Phoebe.UnpauseWarmupFailSafeTime).
     const std::vector<uintptr_t> FailSafeRefs = Finder::StringRefs(L"Phoebe:UnpauseWarmupFailSafe: Fail safe triggered!");
     const uintptr_t FailSafe = FailSafeRefs.size() == 1 ? Finder::FunctionStart(FailSafeRefs[0]) : 0;
-    const uintptr_t DoneSet = FailSafe ? FindSetByte(FailSafe, Finder::FunctionEnd(FailSafe)) : 0;
+    uintptr_t DoneSet = FailSafe ? FindSetByte(FailSafe, Finder::FunctionEnd(FailSafe)) : 0;
+    // 13.40 (CL-14113327) has one function for the flag (0x20199B0: clears the fail safe's timer, then sets it), which the
+    // fail safe jumps to (0x20280B3), OnAllBotsSpawned (slot 0x1AF, 0x2022D10) calls, and the spawning update calls
+    // where it has no bots to spawn (0x201B5C5, 0x201B611).
+    uintptr_t SpawningDone = 0;
+    for (const auto& [Site, Target] : FailSafe && !DoneSet ? Finder::DecodedDirectBranches(FailSafe) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        if (Byte(Site) == 0xE9 && IsInText(Target) && Finder::FunctionStart(Target) == Target && Finder::FunctionEnd(Target) - Target <= 0x100)
+        {
+            DoneSet = FindSetByte(Target, Finder::FunctionEnd(Target));
+            SpawningDone = DoneSet ? Target : 0;
+        }
+    }
     const ptrdiff_t DoneOffset = DoneSet ? Disp(DoneSet + 2) : -1;
     const std::vector<uintptr_t> Bindings = FailSafe ? Finder::AddressRefs(FailSafe) : std::vector<uintptr_t>();
 
@@ -18472,7 +18484,7 @@ bool Finder::ResolvePhoebeWarmupUnpauseLive(int32_t ServerBotManagerOffset)
             continue;
         }
         const uintptr_t Set = FindSetByte(Own, Finder::FunctionEnd(Own));
-        if (Set && Disp(Set + 2) == DoneOffset)
+        if ((Set && Disp(Set + 2) == DoneOffset) || (SpawningDone && CallWithin(Own, Finder::FunctionEnd(Own) - Own, SpawningDone)))
         {
             AllSpawnedIndex = Index;
             ++Matches;
@@ -18489,6 +18501,16 @@ bool Finder::ResolvePhoebeWarmupUnpauseLive(int32_t ServerBotManagerOffset)
     Natives::AFortAthenaMutator_Bots_AllBotsSpawnedOffset = DoneOffset;
     Natives::AFortAthenaMutator_Bots_UnpauseWarmupFailSafe = reinterpret_cast<decltype(Natives::AFortAthenaMutator_Bots_UnpauseWarmupFailSafe)>(FailSafe);
     Natives::AFortAthenaMutator_Bots_UnpauseWarmupFailSafeBinding = reinterpret_cast<uint8_t*>(Bindings[0]);
+    Natives::AFortAthenaMutator_Bots_SpawningDone = reinterpret_cast<decltype(Natives::AFortAthenaMutator_Bots_SpawningDone)>(SpawningDone);
+    int32_t DoneCalls = 0;
+    for (const uintptr_t Site : SpawningDone ? Finder::CallsTo(SpawningDone, true) : std::vector<uintptr_t>())
+    {
+        const uintptr_t Caller = Finder::FunctionStart(Site);
+        if (Caller != FailSafe && Caller != VTableEntry(BotsVTable, AllSpawnedIndex) && DoneCalls < UE_ARRAY_COUNT(Natives::AFortAthenaMutator_Bots_SpawningDoneCalls))
+        {
+            Natives::AFortAthenaMutator_Bots_SpawningDoneCalls[DoneCalls++] = reinterpret_cast<uint8_t*>(Site);
+        }
+    }
     Natives::AFortAthenaMutator_Bots_OnAllBotsSpawnedIndex = AllSpawnedIndex;
     Log::Info(L"Finder: Phoebe's warmup pause is the game mode's +0x{:X} & 0x{:X} (UpdateWarmupPhase 0x{:X}); AFortAthenaMutator_Bots::UnpauseWarmupFailSafe 0x{:X} (bound at 0x{:X}), OnAllBotsSpawned slot 0x{:X} (0x{:X}), done flag +0x{:X}",
         Natives::AFortGameModeAthena_PauseWarmupOffset, Natives::AFortGameModeAthena_PauseWarmupMask, Update - Finder::ImageBase(), FailSafe - Finder::ImageBase(),

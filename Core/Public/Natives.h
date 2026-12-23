@@ -339,6 +339,10 @@ namespace Natives
     inline ptrdiff_t AFortAthenaMutator_Bots_AllBotsSpawnedOffset = -1;
     inline void (*AFortAthenaMutator_Bots_UnpauseWarmupFailSafe)(AFortAthenaMutator_Bots* This) = nullptr;
     inline uint8_t* AFortAthenaMutator_Bots_UnpauseWarmupFailSafeBinding = nullptr;
+    // 13.40 (CL-14113327 0x20199B0): sets the flag and clears the fail safe's timer; the calls are the spawning update's
+    // (0x201B450), which has no bots to spawn there. Core's name; null on the builds that set the flag inline.
+    inline void (*AFortAthenaMutator_Bots_SpawningDone)(AFortAthenaMutator_Bots* This) = nullptr;
+    inline uint8_t* AFortAthenaMutator_Bots_SpawningDoneCalls[4] = {};
     inline int32_t AFortAthenaMutator_Bots_OnAllBotsSpawnedIndex = -1;
     // 11.00 (CL-9603448 0x13F5670, CL-9562734 0x13F4FB0; named by its own log), Finder::ResolvePhoebeInitializeMMRInfosLive:
     // builds the mutator's ELO spawning infos and bot count (the playlist's MaxPlayers less the reserved players).

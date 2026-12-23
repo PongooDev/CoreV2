@@ -2,6 +2,7 @@
 
 #include "Containers/Array.h"
 #include "Containers/Map.h"
+#include "Containers/ScriptMap.h"
 #include "FortGameModeZone.h"
 #include "GameFramework/Info.h"
 #include "GameplayEffect.h"
@@ -198,6 +199,16 @@ struct FItemLoadoutContainer
 {
     DefineUnrealStruct(FItemLoadoutContainer, FortniteGame)
     DefineUStructArrayProperty(FItemAndCount, Loadout)
+    DefineUStructProperty(FScalableFloat, bEnabled) // 13.40+
+    static bool HasEnabled() { return Member_bEnabled.IsAvailable(); }
+};
+
+// The order a player, or everyone, gets an inventory override mutator's loadouts in with bNoRepeat (13.40; 21.40's
+// members, the build reflects none).
+struct FInventoryOverrideLoadoutRandomization
+{
+    TArray<int32_t> LoadoutIndices;
+    int32_t Index = 0;
 };
 
 // The loadout an inventory override mutator gives one team, and when.
@@ -261,8 +272,27 @@ public:
     // member interface, which a Core bot's controller isn't, so the team comes in here; the body is the slot's. Core's.
     bool GetInventoryOverrideForBot(bool bInitialSpawn, uint8_t TeamIndex, const AFortGameStateAthena* GameState, TArray<const FItemAndCount*>& OutItems) const;
 
+    // 13.40's Knockout: Shuffle (Playlist_Mira, _Duos): one of the enabled loadouts for everyone, another each round.
+    DefineUStructProperty(FScalableFloat, bSelectRandomLoadoutForAll)
+    DefineUStructProperty(FScalableFloat, bNoRepeat)
+    // A TMap<AFortPlayerControllerAthena*, FInventoryOverrideLoadoutRandomization>.
+    DefineUProperty(FScriptMap, LoadoutRandomizationPerPlayer)
     DefineUProperty(TArray<EFortItemType>, ItemTypesToRemoveOnReset)
+    static bool HasLoadoutRandomization();
+
+    static void HookNatives();
+    // Core's: another loadout for everyone, where the mutator picks one at random (bSelectRandomLoadoutForAll).
+    void SelectRandomLoadoutForAll();
     static bool HasItemTypesToRemoveOnReset() { return Member_ItemTypesToRemoveOnReset.IsAvailable(); }
+
+private:
+    // Unreflected; 21.40's names. RandomLoadoutIndexForAll is right before LoadoutRandomizationPerPlayer (13.40 +0x388,
+    // 21.40 +0x5A8). LoadoutRandomizationForAll is the class's last member, on 13.40 right after the map (+0x3E0).
+    int32_t& GetRandomLoadoutIndexForAll() const;
+    FInventoryOverrideLoadoutRandomization& GetLoadoutRandomizationForAll() const;
+    // GetRandomEnabledLoadout for its two intact callers.
+    static int32_t GetRandomEnabledLoadout(AFortAthenaMutator_InventoryOverride* This, const AController* Controller);
+    static inline int32_t (*GetRandomEnabledLoadoutOG)(AFortAthenaMutator_InventoryOverride* This, const AController* Controller) = nullptr;
 };
 
 // One of the items AFortAthenaMutator_ItemDropOnDeath leaves where a player died.

@@ -513,8 +513,15 @@ void AFortAthenaMutator_Cobalt::TeleportPlayersToStormShields()
     const float Height = static_cast<const FScalableFloat&>(HeightOfSpawnIntoNewStormShield).GetValueAtLevel(0.0f);
     const float Spacing = static_cast<const FScalableFloat&>(DistanceBetweenPlayersOfSameTeamDuringRespawn).GetValueAtLevel(0.0f);
     int32_t Teleported = 0;
-    // Best guess at Epic's site: no build on hand keeps the caller.
+    // Best guess at Epic's site for the two: no build on hand keeps their caller.
     const bool bResetInventory = ActiveRound != FirstRound && HasInventoryReset() && static_cast<const FScalableFloat&>(ResetPlayerInventoryBetweenRounds).GetValueAtLevel(0.0f) != 0.0f;
+    AFortAthenaMutator_InventoryOverride* const LoadoutMutator = ActiveRound != FirstRound
+        ? AFortAthenaMutator_InventoryOverride::GetActiveLoadoutMutator(Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GetWorld() ? GetWorld()->GetGameState() : nullptr))) : nullptr;
+    if (LoadoutMutator)
+    {
+        // 13.40's Knockout: Shuffle; the first round has the loadout the mutator's BeginPlay picked.
+        LoadoutMutator->SelectRandomLoadoutForAll();
+    }
     TStructArray<FCobaltCombatStormShieldDataEntry>& Entries = static_cast<FCobaltCombatStormShieldArray&>(CombatStormShieldArray).Entries;
     for (int32_t Index = 0; Index < Entries.Num(); ++Index)
     {
@@ -580,7 +587,7 @@ void AFortAthenaMutator_Cobalt::ResetPlayerInventory(AFortPlayerController* Play
     {
         return;
     }
-    // The round's list, and the inventory override's own.
+    // The round's list, and the inventory override's own (13.40's Shuffle takes gadgets and consumables too).
     AFortAthenaMutator_InventoryOverride* const LoadoutMutator = AFortAthenaMutator_InventoryOverride::GetActiveLoadoutMutator(
         Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GetWorld() ? GetWorld()->GetGameState() : nullptr)));
     TArray<EFortItemType> ItemTypes = ItemTypesToRemove;

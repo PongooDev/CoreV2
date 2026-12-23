@@ -10,7 +10,9 @@
 #include "Finder.h"
 #include "FortKismetLibrary.h"
 #include "FortTeamInfo.h"
+#include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
+#include "Hooks.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
 #include "Items/FortItemDefinition.h"
@@ -488,6 +490,126 @@ bool AFortAthenaMutator_InventoryOverride::GetInventoryOverrideForBot(bool bInit
     return true;
 #else
     return false;
+#endif
+}
+
+bool AFortAthenaMutator_InventoryOverride::HasLoadoutRandomization()
+{
+    // The class ends with LoadoutRandomizationForAll right after the map; a build that keeps more there is left alone.
+    return StaticClass() && Member_bSelectRandomLoadoutForAll.IsAvailable() && Member_bNoRepeat.IsAvailable() && Member_LoadoutRandomizationPerPlayer.IsAvailable()
+        && Member_InventoryLoadouts.IsAvailable() && FItemLoadoutContainer::StaticStruct() && FItemLoadoutContainer::HasEnabled()
+        && StaticClass()->GetPropertiesSize() == Member_LoadoutRandomizationPerPlayer.GetOffsetChecked() + static_cast<int32_t>(sizeof(FScriptMap) + sizeof(FInventoryOverrideLoadoutRandomization));
+}
+
+int32_t& AFortAthenaMutator_InventoryOverride::GetRandomLoadoutIndexForAll() const
+{
+    return *reinterpret_cast<int32_t*>(reinterpret_cast<uintptr_t>(this) + Member_LoadoutRandomizationPerPlayer.GetOffsetChecked() - 8);
+}
+
+FInventoryOverrideLoadoutRandomization& AFortAthenaMutator_InventoryOverride::GetLoadoutRandomizationForAll() const
+{
+    return *reinterpret_cast<FInventoryOverrideLoadoutRandomization*>(reinterpret_cast<uintptr_t>(this) + Member_LoadoutRandomizationPerPlayer.GetOffsetChecked() + sizeof(FScriptMap));
+}
+
+int32_t AFortAthenaMutator_InventoryOverride::GetRandomEnabledLoadout(AFortAthenaMutator_InventoryOverride* This, const AController* Controller)
+{
+    // The build's own picks one without bNoRepeat. With it, it only adds the player to the map and returns -1.
+    const int32_t Picked = GetRandomEnabledLoadoutOG(This, Controller);
+#if WITH_SERVER_CODE
+    if (Picked >= 0 || static_cast<const FScalableFloat&>(This->bNoRepeat).GetValueAtLevel(0.0f) == 0.0f)
+    {
+        return Picked;
+    }
+    FInventoryOverrideLoadoutRandomization* Randomization = Controller ? nullptr : &This->GetLoadoutRandomizationForAll();
+    if (Controller)
+    {
+        for (TPair<const AController*, FInventoryOverrideLoadoutRandomization>& Player : reinterpret_cast<TMap<const AController*, FInventoryOverrideLoadoutRandomization>&>(This->LoadoutRandomizationPerPlayer))
+        {
+            Randomization = Player.Key == Controller ? &Player.Value : Randomization;
+        }
+    }
+    if (!Randomization)
+    {
+        return Picked;
+    }
+    // Best guess at the stripped rest, from the struct's members: every enabled loadout once, in a random order, then again.
+    TArray<int32_t>& Indices = Randomization->LoadoutIndices;
+    if (Randomization->Index >= Indices.Num())
+    {
+        const int32_t Last = Indices.Num() > 0 ? Indices[Indices.Num() - 1] : -1;
+        Indices.Empty();
+        Randomization->Index = 0;
+        const TStructArray<FItemLoadoutContainer>& Loadouts = This->InventoryLoadouts;
+        for (int32_t Index = 0; Index < Loadouts.Num(); ++Index)
+        {
+            if (static_cast<const FScalableFloat&>(Loadouts[Index].bEnabled).GetValueAtLevel(0.0f) != 0.0f)
+            {
+                Indices.Add(Index);
+            }
+        }
+        const auto Swap = [&Indices](int32_t A, int32_t B)
+        {
+            const int32_t Index = Indices[A];
+            Indices[A] = Indices[B];
+            Indices[B] = Index;
+        };
+        for (int32_t Index = Indices.Num() - 1; Index > 0; --Index)
+        {
+            Swap(Index, FMath::RandHelper(Index + 1));
+        }
+        if (Indices.Num() > 1 && Indices[0] == Last)
+        {
+            Swap(0, Indices.Num() - 1);
+        }
+    }
+    return Indices.Num() > 0 ? Indices[Randomization->Index++] : -1;
+#else
+    return Picked;
+#endif
+}
+
+void AFortAthenaMutator_InventoryOverride::HookNatives()
+{
+#if WITH_SERVER_CODE
+    if (!HasLoadoutRandomization())
+    {
+        return;
+    }
+    // 13.40 (CL-14113327 0x206DEB0), called from BeginPlay (0x205E267) and FortGameStateAthena_GetInventoryOverride
+    // (0x2064711).
+    TSet<uintptr_t> Functions;
+    for (const uintptr_t Reference : Finder::StringRefs(L"AFortAthenaMutator_InventoryOverride::GetRandomEnabledLoadout: InventoryLoadouts is empty"))
+    {
+        if (const uintptr_t Start = Finder::FunctionStart(Reference))
+        {
+            Functions.Add(Start);
+        }
+    }
+    if (Functions.Num() != 1)
+    {
+        UE_LOG(LogFort, Error, TEXT("Finder: AFortAthenaMutator_InventoryOverride::GetRandomEnabledLoadout not found (%d candidates), Knockout: Shuffle gives no weapons"), Functions.Num());
+        return;
+    }
+    for (const uintptr_t Function : Functions)
+    {
+        GetRandomEnabledLoadoutOG = reinterpret_cast<decltype(GetRandomEnabledLoadoutOG)>(Function);
+        for (const uintptr_t Site : Finder::CallsTo(Function, false))
+        {
+            Hooks::RedirectCall(L"AFortAthenaMutator_InventoryOverride::GetRandomEnabledLoadout", reinterpret_cast<uint8_t*>(Site), reinterpret_cast<void*>(&GetRandomEnabledLoadout));
+        }
+    }
+#endif
+}
+
+void AFortAthenaMutator_InventoryOverride::SelectRandomLoadoutForAll()
+{
+#if WITH_SERVER_CODE
+    if (!GetRandomEnabledLoadoutOG || static_cast<const FScalableFloat&>(bSelectRandomLoadoutForAll).GetValueAtLevel(0.0f) == 0.0f)
+    {
+        return;
+    }
+    GetRandomLoadoutIndexForAll() = GetRandomEnabledLoadout(this, nullptr);
+    UE_LOG(LogFort, Log, TEXT("%s: loadout %d for everyone"), *GetName(), GetRandomLoadoutIndexForAll());
 #endif
 }
 

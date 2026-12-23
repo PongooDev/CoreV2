@@ -847,6 +847,8 @@ static void InstallHooks()
             AFortAthenaMutator_CenterSafezonesOnPOIs::HookVTables();
             // 12.20+ Spy Games' Knockout: the bracket's rounds, stripped from the mutator's OnGamePhaseChanged (Core-Backend #518).
             AFortAthenaMutator_Cobalt::HookVTables();
+            // 13.40+: Knockout: Shuffle's random loadouts.
+            AFortAthenaMutator_InventoryOverride::HookNatives();
             // 9.00+ deploy-to-vehicle mutators (9.30's Storm Chasers Driftboard): the bus jump's vehicle and its seating (#728).
             AFortAthenaMutator_DeployToVehicle::HookVTables();
             // 8.00+ LTM items: the give-items mutators' natives (Food Fight's glider and grappler, Gun Game, Air Royale; #643).

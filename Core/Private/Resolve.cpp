@@ -14741,6 +14741,22 @@ bool Finder::ResolveAddNavigationSystemToWorldLive(ptrdiff_t WorldNavigationSyst
     return true;
 }
 
+// FRecastNavMeshGenerator::AddGeneratedTileLayer (13.00 0x4E94510), with the "tile limit reached!!" log of the older
+// AddGeneratedTiles: `call dtNavMesh::addTile; mov ecx, eax; mov <r>, eax; and ecx, 80000004h; cmp ecx, 80000004h` (13.00
+// 0x4E94832, 13.20 0x4F642A2, 13.30 0x4FDA812: 0x4E2A070, 0x4EF9070, 0x4F6F440).
+static uintptr_t FindAddGeneratedTileLayerCall(uintptr_t Reference, int32_t& Matches)
+{
+    uintptr_t Call = 0;
+    Matches = 0;
+    for (uintptr_t Site = Reference ? FindInstruction(Reference - 0x600, Reference, { 0xE8, -1, -1, -1, -1, 0x8B, -1, 0x8B, -1, 0x81, -1, 0x04, 0x00, 0x00, 0x80, 0x81, -1, 0x04, 0x00, 0x00, 0x80 }) : 0; Site;
+         Site = FindInstruction(Site + 1, Reference, { 0xE8, -1, -1, -1, -1, 0x8B, -1, 0x8B, -1, 0x81, -1, 0x04, 0x00, 0x00, 0x80, 0x81, -1, 0x04, 0x00, 0x00, 0x80 }))
+    {
+        Call = Site;
+        ++Matches;
+    }
+    return Call;
+}
+
 bool Finder::ResolveRecastNavMeshLive()
 {
     if (Natives::dtNavMesh_addTile)
@@ -14815,6 +14831,12 @@ bool Finder::ResolveRecastNavMeshLive()
     const uintptr_t Added = AddTileCall && Impl ? FindInstruction(AddTileCall, End, { 0x41, 0xFF, Generator, -1, -1, -1, -1 }) : 0;
     if (!Impl || !Active || !IsInText(AddTile) || !Added)
     {
+        int32_t LayerCalls = 0;
+        if (FindAddGeneratedTileLayerCall(Reference, LayerCalls) && LayerCalls == 1)
+        {
+            Log::Info(L"Finder: this build has AddGeneratedTileLayer, not AddGeneratedTiles: dtNavMesh::addTile is found when an island's tiles are asked for");
+            return false;
+        }
         Log::Error(L"Finder: dtNavMesh::addTile not resolved (AddGeneratedTiles {}, impl {}, active tiles {}, add tile {}, tile count {})", Function != 0, Impl != 0, Active != 0, IsInText(AddTile), Added != 0);
         return false;
     }
@@ -14883,19 +14905,11 @@ bool Finder::ResolveDetourAddTileLive()
     {
         return false;
     }
-    // FRecastNavMeshGenerator::AddGeneratedTileLayer (13.00 0x4E94510), with the "tile limit reached!!" log of
-    // the older AddGeneratedTiles: `call dtNavMesh::addTile; mov ecx, eax; mov <r>, eax; and ecx, 80000004h; cmp ecx, 80000004h` (13.00
-    // 0x4E94832, 13.20 0x4F642A2: 0x4E2A070, 0x4EF9070), then `inc dword ptr [r13+0ACh]` (NumActiveTiles).
     const uintptr_t Reference = First(Finder::StringRefs(L"%s> Tile (%d,%d:%d), tile limit reached!! (%d)"));
-    uintptr_t Call = 0;
     int32_t Matches = 0;
-    for (uintptr_t Site = Reference ? FindInstruction(Reference - 0x600, Reference, { 0xE8, -1, -1, -1, -1, 0x8B, -1, 0x8B, -1, 0x81, -1, 0x04, 0x00, 0x00, 0x80, 0x81, -1, 0x04, 0x00, 0x00, 0x80 }) : 0; Site;
-         Site = FindInstruction(Site + 1, Reference, { 0xE8, -1, -1, -1, -1, 0x8B, -1, 0x8B, -1, 0x81, -1, 0x04, 0x00, 0x00, 0x80, 0x81, -1, 0x04, 0x00, 0x00, 0x80 }))
-    {
-        Call = Site;
-        ++Matches;
-    }
+    const uintptr_t Call = FindAddGeneratedTileLayerCall(Reference, Matches);
     const uintptr_t AddTile = Matches == 1 ? Finder::RelativeTarget(Call, 1, 5) : 0;
+    // Then `inc dword ptr [r13+0ACh]` (NumActiveTiles).
     uintptr_t Added = 0;
     for (uintptr_t Site = AddTile ? FindInstruction(Call, Reference + 0x200, { 0x41, 0xFF, -1, -1, -1, 0x00, 0x00 }) : 0; Site && !Added; Site = FindInstruction(Site + 1, Reference + 0x200, { 0x41, 0xFF, -1, -1, -1, 0x00, 0x00 }))
     {

@@ -82,6 +82,32 @@ static void ResetIslandSettings(UFortLevelSaveComponent* Component);
 static void SetLoadedLinkData(UFortLevelSaveComponent* Component, const FString& LinkJson);
 static bool WaitForPlaysetRecord(UFortLevelSaveComponent* Component, TFunction<void()> OnReady);
 
+#if WITH_SERVER_CODE
+// The number of the last load LoadPlotForUser began on each component. The plot alone doesn't tell two loads of one island
+// apart (chosen, another one chosen, and the first again before it was in).
+static TMap<const UFortLevelSaveComponent*, int32_t> PlotLoadNumbers;
+
+static UFortLevelSaveComponent::FPlotLoad CurrentPlotLoad(const UFortLevelSaveComponent* Component)
+{
+    const int32_t* const Number = PlotLoadNumbers.Find(Component);
+    return { FWeakObjectPtr(reinterpret_cast<UObject*>(static_cast<UFortCreativeRealEstatePlotItem*>(Component->LoadedPlot))), Number ? *Number : 0 };
+}
+
+static UFortLevelSaveComponent::FPlotLoad StartPlotLoad(const UFortLevelSaveComponent* Component)
+{
+    static int32_t LastNumber = 0;
+    PlotLoadNumbers.Add(Component, ++LastNumber);
+    return CurrentPlotLoad(Component);
+}
+
+// Whether Load is the component's last one and its plot is still in the volume.
+static bool IsCurrentPlotLoad(const UFortLevelSaveComponent* Component, const UFortLevelSaveComponent::FPlotLoad& Load)
+{
+    const UFortLevelSaveComponent::FPlotLoad Current = CurrentPlotLoad(Component);
+    return Load.Plot.Get() && Load.Plot.Get() == Current.Plot.Get() && Load.Number == Current.Number;
+}
+#endif
+
 namespace
 {
 
@@ -1256,6 +1282,7 @@ void UFortLevelSaveComponent::LoadPlotForUser(const FUniqueNetIdRepl& UserId, UF
         NetIdStruct->CopyScriptStruct(&static_cast<FUniqueNetIdRepl&>(AccountIdOfOwner), &UserId);
     }
     LoadedPlot = PlotItem;
+    const FPlotLoad Load = StartPlotLoad(this);
     LoadedPlotInstanceId = PlotItem->GetItemId();
     UpdateLoadedLinkDataFromPlot();
     UpdatePlotPermissionsFromPlot(this);
@@ -1282,15 +1309,15 @@ void UFortLevelSaveComponent::LoadPlotForUser(const FUniqueNetIdRepl& UserId, UF
             !UPlaysetLevelStreamComponent::GetForActor(reinterpret_cast<AActor*>(Volume)) ? L"no UPlaysetLevelStreamComponent" : L"bLoadPlaysetFromPlot off");
     }
     // Then the island's file: its end (CloudLoadFinished) finds the queue empty and finishes the load.
-    Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &UFortLevelSaveComponent::LoadFromDssAsync));
+    Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &UFortLevelSaveComponent::LoadPlotFileAsync, Load));
     if (AppliesSaveAsQueueStep())
     {
         // 10.40+ as BeginRestrictedPlotLoad (11.00 CL-9562734 0x1736BA0): the record applied by the last step, which
         // waits for its spawn, and OnPlotLoadComplete once the queue is empty. The step runs inside CloudLoadFinished's
         // broadcast (the queue moves on synchronously), so CloudLoadFinished still finds the queue empty and ends the
         // load; the completion ends it again once the record has spawned, as the game's own load does.
-        Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &ULevelSaveBaseComponent::ApplySaveToWorldAsync, false));
-        Queue->Start(UAsyncTaskQueue::FOnQueueComplete::CreateUObject(this, &UFortLevelSaveComponent::OnPlotLoadComplete));
+        Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &UFortLevelSaveComponent::ApplyPlotSaveAsync, Load));
+        Queue->Start(UAsyncTaskQueue::FOnQueueComplete::CreateUObject(this, &UFortLevelSaveComponent::OnUserPlotLoadComplete, Load));
     }
     else
     {
@@ -1367,7 +1394,7 @@ namespace
     struct FLoadWaitingForSave
     {
         FWeakObjectPtr Component;
-        FWeakObjectPtr Plot;
+        UFortLevelSaveComponent::FPlotLoad PlotLoad;
         FString User;
         FString FileName;
         int32_t Id = 0;
@@ -1398,17 +1425,18 @@ static bool IsCloudSavePending(const USidecarSys* Sidecar, const FString& FileNa
     return Info && Info->bOperationPending;
 }
 
-// Ends the load's step when its plot left the volume since the step began: another island took the volume meanwhile (its
-// steps wait behind this one) or the player left. The volume isn't touched, and the queue goes on.
-static bool EndIfUnloaded(UFortLevelSaveComponent* Component, const FWeakObjectPtr& WeakPlot, const FString& User, const FString& FileName)
+// Ends the load's step when its plot left the volume since the step began: another load took the volume meanwhile (its
+// steps wait behind this one) or the player left. The volume isn't touched, and the queue goes on: the step
+// ends as succeeded, because a failed one empties the queue (OnAsyncTaskFinished, 13.00 0x1C63A90: "Task completed with
+// errors stopping task queue execution."), and the island chosen last never loaded.
+static bool EndIfUnloaded(UFortLevelSaveComponent* Component, const UFortLevelSaveComponent::FPlotLoad& PlotLoad, const FString& User, const FString& FileName)
 {
-    UObject* const Plot = WeakPlot.Get();
-    if (Plot && reinterpret_cast<UObject*>(static_cast<UFortCreativeRealEstatePlotItem*>(Component->LoadedPlot)) == Plot)
+    if (IsCurrentPlotLoad(Component, PlotLoad))
     {
         return false;
     }
     UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %s's island %s was unloaded while it loaded; its file isn't read"), *User, *FileName);
-    FAsyncTaskResultStorage Ended(false, L"plot_unloaded");
+    FAsyncTaskResultStorage Ended(true, L"");
     if (Ended.IsValid())
     {
         const FMulticastScriptDelegate& OnLoaded = Component->OnFinishedLoadingCloudFiles;
@@ -1419,14 +1447,14 @@ static bool EndIfUnloaded(UFortLevelSaveComponent* Component, const FWeakObjectP
 
 // Checks the island out and reads it. LoadFromDssAsync calls it before the queue listens to the step's delegate, so the
 // step ends only from the answer.
-static void CheckOutPlotFile(UFortLevelSaveComponent* Component, USidecarSys* Sidecar, const FWeakObjectPtr& WeakPlot, const FString& User, const FString& FileName)
+static void CheckOutPlotFile(UFortLevelSaveComponent* Component, USidecarSys* Sidecar, const UFortLevelSaveComponent::FPlotLoad& PlotLoad, const FString& User, const FString& FileName)
 {
     const FWeakObjectPtr WeakThis(Component);
     Sidecar->Checkout(FString(CreativeAppName), FileName, USidecarSys::GetCheckoutPid(), true,
-        [WeakThis, WeakPlot, User, File = FileName](bool bCheckedOut, uint32_t Status, const TArray<uint8_t>& Contents)
+        [WeakThis, PlotLoad, User, File = FileName](bool bCheckedOut, uint32_t Status, const TArray<uint8_t>& Contents)
     {
         UFortLevelSaveComponent* This = static_cast<UFortLevelSaveComponent*>(WeakThis.Get());
-        if (!This || EndIfUnloaded(This, WeakPlot, User, File))
+        if (!This || EndIfUnloaded(This, PlotLoad, User, File))
         {
             return;
         }
@@ -1477,9 +1505,9 @@ static DEFINE_FUNCTION(ExecHandleCloudFilesWritten)
         {
             LoadsWaitingForSave.Add(Load);
         }
-        else if (Sidecar && !EndIfUnloaded(Component, Load.Plot, Load.User, Load.FileName))
+        else if (Sidecar && !EndIfUnloaded(Component, Load.PlotLoad, Load.User, Load.FileName))
         {
-            CheckOutPlotFile(Component, Sidecar, Load.Plot, Load.User, Load.FileName);
+            CheckOutPlotFile(Component, Sidecar, Load.PlotLoad, Load.User, Load.FileName);
         }
     }
     P_NATIVE_END;
@@ -1517,7 +1545,7 @@ static constexpr float CloudSaveWaitSeconds = 30.0f;
 // starts it at once, and the island may load again in another volume, so the load waits for the file. The answer clears
 // bOperationPending and then broadcasts OnFinishedWritingCloudFiles on the component that saved (13.00 0x2359240), which
 // isn't known here. True when the load waits.
-static bool WaitForCloudSave(UFortLevelSaveComponent* Component, USidecarSys* Sidecar, const FWeakObjectPtr& WeakPlot, const FString& FileName)
+static bool WaitForCloudSave(UFortLevelSaveComponent* Component, USidecarSys* Sidecar, const UFortLevelSaveComponent::FPlotLoad& PlotLoad, const FString& FileName)
 {
     UWorld* const World = Component->GetOwner()->GetWorld();
     if (!IsCloudSavePending(Sidecar, FileName) || !World)
@@ -1528,7 +1556,7 @@ static bool WaitForCloudSave(UFortLevelSaveComponent* Component, USidecarSys* Si
     static int32_t LastId = 0;
     const int32_t Id = ++LastId;
     const FString User = Component->AccountIdOfOwner.ToString();
-    LoadsWaitingForSave.Add({ FWeakObjectPtr(Component), WeakPlot, User, FileName, Id });
+    LoadsWaitingForSave.Add({ FWeakObjectPtr(Component), PlotLoad, User, FileName, Id });
     UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %s's island %s waits for its last save to be answered before it loads"), *User, *FileName);
     FTimerHandle Handle;
     World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([Id]()
@@ -1545,9 +1573,9 @@ static bool WaitForCloudSave(UFortLevelSaveComponent* Component, USidecarSys* Si
         if (USidecarSys* const WaitingSidecar = Waiting ? GetSidecarFor(Waiting) : nullptr)
         {
             UE_LOG(LogFortLevelSaveComponent, Warning, TEXT("Creative: the last save of %s has had no answer for %.0f seconds; the island loads without it"), *Load.FileName, CloudSaveWaitSeconds);
-            if (!EndIfUnloaded(Waiting, Load.Plot, Load.User, Load.FileName))
+            if (!EndIfUnloaded(Waiting, Load.PlotLoad, Load.User, Load.FileName))
             {
-                CheckOutPlotFile(Waiting, WaitingSidecar, Load.Plot, Load.User, Load.FileName);
+                CheckOutPlotFile(Waiting, WaitingSidecar, Load.PlotLoad, Load.User, Load.FileName);
             }
         }
     }), CloudSaveWaitSeconds, false);
@@ -1579,10 +1607,10 @@ FMulticastScriptDelegate* UFortLevelSaveComponent::LoadFromDssAsync()
         return &static_cast<FMulticastScriptDelegate&>(OnFinishedLoadingCloudFiles);
     }
 
-    const FWeakObjectPtr WeakPlot(reinterpret_cast<UObject*>(static_cast<UFortCreativeRealEstatePlotItem*>(LoadedPlot)));
-    if (!WaitForCloudSave(this, Sidecar, WeakPlot, FileName))
+    const FPlotLoad PlotLoad = CurrentPlotLoad(this);
+    if (!WaitForCloudSave(this, Sidecar, PlotLoad, FileName))
     {
-        CheckOutPlotFile(this, Sidecar, WeakPlot, AccountIdOfOwner.ToString(), FileName);
+        CheckOutPlotFile(this, Sidecar, PlotLoad, AccountIdOfOwner.ToString(), FileName);
     }
     return &static_cast<FMulticastScriptDelegate&>(OnFinishedLoadingCloudFiles);
 #else
@@ -1735,16 +1763,16 @@ void UFortLevelSaveComponent::LoadFromDefault(uint32_t Status)
     // calls: the volume's playset's record, else a new one, valid), applied as the reset applies it.
     // A playset the build's cook left without a record gets it first, its levels loaded in the background. The queue waits for
     // this step's end meanwhile, and the player may be gone by then.
-    if (UFortCreativeRealEstatePlotItem* const Plot = LoadedPlot)
+    if (static_cast<UFortCreativeRealEstatePlotItem*>(LoadedPlot))
     {
         const FWeakObjectPtr WeakThis(this);
-        const FWeakObjectPtr WeakPlot(reinterpret_cast<UObject*>(Plot));
+        const FPlotLoad PlotLoad = CurrentPlotLoad(this);
         const FString User = AccountIdOfOwner.ToString();
         const FString File = GetCloudSaveFileName();
-        if (WaitForPlaysetRecord(this, [WeakThis, WeakPlot, User, File, Status]()
+        if (WaitForPlaysetRecord(this, [WeakThis, PlotLoad, User, File, Status]()
         {
             UFortLevelSaveComponent* const This = static_cast<UFortLevelSaveComponent*>(WeakThis.Get());
-            if (This && !EndIfUnloaded(This, WeakPlot, User, File))
+            if (This && !EndIfUnloaded(This, PlotLoad, User, File))
             {
                 This->LoadFromDefault(Status);
             }
@@ -1977,6 +2005,34 @@ void UFortLevelSaveComponent::OnPlotLoadComplete(const FAsyncTaskResult& Result)
     {
         Natives::UFortLevelSaveComponent_OnPlotLoadComplete(this, &Result);
     }
+}
+
+FMulticastScriptDelegate* UFortLevelSaveComponent::LoadPlotFileAsync(FPlotLoad Load)
+{
+#if WITH_SERVER_CODE
+    return IsCurrentPlotLoad(this, Load) ? LoadFromDssAsync() : nullptr;
+#else
+    return nullptr;
+#endif
+}
+
+FMulticastScriptDelegate* UFortLevelSaveComponent::ApplyPlotSaveAsync(FPlotLoad Load)
+{
+#if WITH_SERVER_CODE
+    return IsCurrentPlotLoad(this, Load) ? ApplySaveToWorldAsync(false) : nullptr;
+#else
+    return nullptr;
+#endif
+}
+
+void UFortLevelSaveComponent::OnUserPlotLoadComplete(const FAsyncTaskResult& Result, FPlotLoad Load)
+{
+#if WITH_SERVER_CODE
+    if (IsCurrentPlotLoad(this, Load))
+    {
+        OnPlotLoadComplete(Result);
+    }
+#endif
 }
 
 // True while the volume's playset has no record yet: OnReady runs once its levels are in, and asks again.

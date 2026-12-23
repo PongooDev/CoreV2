@@ -427,6 +427,16 @@ public:
     FMulticastScriptDelegate* RestoreSettingsMachineAsync();
     // The game's own end of a load (Natives::UFortLevelSaveComponent_OnPlotLoadComplete), the queue's completion.
     void OnPlotLoadComplete(const FAsyncTaskResult& Result);
+    // Core's: one LoadPlotForUser, the plot and the load's number. Its file step, apply step and completion do nothing
+    // once another load took the volume or the plot left it (EndIfUnloaded), so the steps of what came after run on.
+    struct FPlotLoad
+    {
+        FWeakObjectPtr Plot;
+        int32_t Number = 0;
+    };
+    FMulticastScriptDelegate* LoadPlotFileAsync(FPlotLoad Load);
+    FMulticastScriptDelegate* ApplyPlotSaveAsync(FPlotLoad Load);
+    void OnUserPlotLoadComplete(const FAsyncTaskResult& Result, FPlotLoad Load);
     // The game's own (Natives::UFortLevelSaveComponent_ResetLevelRecord): the record back to the volume's playset's.
     void ResetLevelRecord();
 

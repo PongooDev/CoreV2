@@ -91,9 +91,12 @@ static void ApplyLootedDurability(FFortItemEntry& Entry, UFortWorldItemDefinitio
     Entry.SetStateValue(EFortItemEntryState::GetDurabilityInitialized(), 1);
 }
 
-// The chance the world's containers rolled their random upgrade with, by the container's own tier group: the world is
-// rolled with the default odds, before the match's playlist is known (ABuildingContainer::RollAthenaLootAgain).
+// The chance the world's containers rolled their random upgrade with, by the container's own tier group, for a playlist
+// that comes after another one's roll (ABuildingContainer::RollAthenaLootAgain).
 static TMap<FName, float> RolledRandomUpgradeChances;
+
+// The containers whose random upgrade waits for the match's playlist data (WaitForRandomUpgrade).
+static TArray<FWeakObjectPtr> PlaylistWaitingUpgrades;
 
 static int32_t FloorLootContainers = 0;
 static int32_t FloorLootPickups = 0;
@@ -318,9 +321,9 @@ static void ApplyRandomUpgrade(ABuildingContainer* Container)
 
 static void ApplyRandomUpgradeAgain(ABuildingContainer* Container, float RolledChance)
 {
-    // The playlist's odds can be others than the ones rolled with (11.00: 2% and 10%, Playground 40% and 40%, Solid Gold
-    // 100%). A container that missed rolls again only as often as leaves the world at the playlist's odds; an upgraded one
-    // keeps its upgrade, as SelectMeshSet has no way back from a mesh set (no playlist of 11.00 or 11.01 has lower odds).
+    // A second playlist's odds can be others than the ones rolled with (11.00: 2% and 10%, Playground 40% and 40%, Solid
+    // Gold 100%). A container that missed rolls again only as often as leaves the world at the playlist's odds; an upgraded
+    // one keeps its upgrade, as SelectMeshSet has no way back from a mesh set.
     const float Chance = GetRandomUpgradeChance(Container);
     if (Chance <= RolledChance || IsRandomUpgradeApplied(Container))
     {
@@ -720,6 +723,71 @@ DEFINE_FUNCTION(ABuildingContainer::execOnFloorLootLevelShown)
     P_NATIVE_END;
 }
 
+// True while the match's playlist data is still to come and the game mode will apply it (4.2+, before the bus).
+static bool IsPlaylistDataPending(ABuildingContainer* Container)
+{
+    UWorld* World = Container->GetWorld();
+    AFortGameModeAthena* GameMode = World && AFortGameStateAthena::HasPlaylistDataLoadState() ? AFortGameModeAthena::GetCurrent(Container) : nullptr;
+    AFortGameStateAthena* GameState = GameMode ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    return GameState && GameMode->RollsFromPlaylistDataTables() && !GameState->bPlaylistDataIsLoaded && GameState->GamePhase < EAthenaGamePhase::GetAircraft();
+}
+
+// True when the random upgrade waits for the match's playlist data, as the build's own roll does (11.31's PostUpdate,
+// WaitForPlaylistData): the odds are AthenaGameData's Default.ApolloChest and Default.ApolloAmmo rows, which 13.30's Vamp,
+// Toss and Wild West turn off. The match's playlist comes before its players.
+static bool WaitForRandomUpgrade(ABuildingContainer* Container)
+{
+    if (!CanRollRandomUpgrade(Container) || IsRandomUpgradeApplied(Container) || !IsPlaylistDataPending(Container))
+    {
+        return false;
+    }
+    // PostUpdate can initialize a container twice.
+    PlaylistWaitingUpgrades.Add(FWeakObjectPtr(Container));
+    return true;
+}
+
+// The random upgrades that waited roll now, from the tables as they are. An upgraded container's tier, and the mesh set
+// with it, is picked again from its new group.
+static void RollWaitingRandomUpgrades(UWorld* World)
+{
+    if (PlaylistWaitingUpgrades.Num() == 0)
+    {
+        return;
+    }
+    TArray<FWeakObjectPtr> Waiting = PlaylistWaitingUpgrades;
+    PlaylistWaitingUpgrades.Empty();
+    TSet<ABuildingContainer*> Rolled;
+    int32_t Upgraded = 0;
+    for (const FWeakObjectPtr& WeakContainer : Waiting)
+    {
+        ABuildingContainer* Container = static_cast<ABuildingContainer*>(WeakContainer.Get());
+        if (!Container || Container->GetWorld() != World || Container->IsPendingKill() || Container->bDestroyed || static_cast<FName>(Container->ContainerLootTierKey).IsNone()
+            || Rolled.Contains(Container))
+        {
+            continue;
+        }
+        Rolled.Add(Container);
+        ApplyRandomUpgrade(Container);
+        if (!IsRandomUpgradeApplied(Container))
+        {
+            continue;
+        }
+        ++Upgraded;
+        AFortGameState* GameState = Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState()));
+        FName PickedKey;
+        int32_t LootTier = -1;
+        UFortKismetLibrary::PickLootTierKeyAndLootTierFromTierGroup(PickedKey, LootTier, GetSearchLootTierGroup(Container),
+            GameState && GameState->WorldManager ? static_cast<int32_t>(GameState->WorldLevel) : -1, -1, Container->StaticGameplayTags);
+        if (!PickedKey.IsNone())
+        {
+            Container->ContainerLootTierKey = PickedKey;
+            Container->SelectMeshSet(LootTier);
+            UpdateReplicatedLootTier(Container);
+        }
+    }
+    UE_LOG(LogFortBuilding, Log, TEXT("Rare containers: %d of the %d that waited for the match's playlist are upgraded"), Upgraded, Rolled.Num());
+}
+
 // True when the floor loot waits for the match's playlist data (InitializeWaitingFloorLoot).
 static bool WaitForPlaylistData(ABuildingContainer* Container)
 {
@@ -734,13 +802,7 @@ static bool WaitForPlaylistData(ABuildingContainer* Container)
     // (AFortGameModeAthena's ApplyMatchPlaylist / HandleGamePhaseChanged). Before 4.2 (no bPlaylistDataIsLoaded), or
     // where the game mode doesn't apply the match's playlist, it rolls at once, as before.
     UWorld* World = Container->GetWorld();
-    if (!AFortGameStateAthena::HasPlaylistDataLoadState() || !World || PlaylistFloorLootWorld.Get() == World)
-    {
-        return false;
-    }
-    AFortGameModeAthena* GameMode = AFortGameModeAthena::GetCurrent(Container);
-    AFortGameStateAthena* GameState = GameMode ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
-    if (!GameState || !GameMode->RollsFromPlaylistDataTables() || GameState->bPlaylistDataIsLoaded || GameState->GamePhase >= EAthenaGamePhase::GetAircraft())
+    if (!World || PlaylistFloorLootWorld.Get() == World || !IsPlaylistDataPending(Container))
     {
         return false;
     }
@@ -752,6 +814,10 @@ static bool WaitForPlaylistData(ABuildingContainer* Container)
 void ABuildingContainer::InitializeWaitingFloorLoot(UWorld* World, const wchar_t* Why)
 {
 #if WITH_SERVER_CODE
+    if (World)
+    {
+        RollWaitingRandomUpgrades(World);
+    }
     if (!World || PlaylistFloorLootWorld.Get() == World)
     {
         return;
@@ -847,6 +913,10 @@ void ABuildingContainer::RollAthenaLootAgain(UWorld* World)
     AFortGameState* GameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     const int32_t WorldLevel = GameState && GameState->WorldManager ? static_cast<int32_t>(GameState->WorldLevel) : -1;
 
+    if (World)
+    {
+        RollWaitingRandomUpgrades(World);
+    }
     int32_t Containers = 0;
     int32_t Emptied = 0;
     // SetSearched and HideContainer are slots found with SpawnLoot's (Finder::ResolveBuildingLootLive).
@@ -998,7 +1068,8 @@ void ABuildingContainer::InitializeTierGroupData(EFortBuildingPersistentState St
     // loaded, which comes after the world is created; the server code that rolled the waiting containers then and chose
     // their tier again (this function's bInitializeAgain) is stripped. It is rolled here instead, ahead of the tier that
     // picks the mesh set; the clients get that from ReplicatedLootTier and AltMeshIdx (OnRep_LootTier, 11.01 0x14D89F0).
-    if (State == EFortBuildingPersistentState::GetNew())
+    // A world created before its match's playlist is known rolls it as that playlist comes (RollWaitingRandomUpgrades).
+    if (State == EFortBuildingPersistentState::GetNew() && !WaitForRandomUpgrade(this))
     {
         ApplyRandomUpgrade(this);
     }

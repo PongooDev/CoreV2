@@ -1929,6 +1929,8 @@ namespace
         bool bWarnedNoTeam = false;
         TSet<FString> LateIds;
         TSet<FString> Settled;
+        // The last look at the late players was in the warmup.
+        bool bWarmupLook = false;
         // 1.11: the squads Core gave late players (PlaceLatePlayerInSquad).
         TSet<uint8_t> LateSquads;
         // A large team game's late players who fill and the players' squad with room they were reserved a place by
@@ -2892,7 +2894,10 @@ static void UpdateWarmup(AFortGameModeAthena* GameMode, FWarmupWatch& Watch)
     {
         return;
     }
-    ReserveLatePlayers(GameMode, Watch, bWarmup);
+    // The look at the warmup's end takes the players who came since the last report too: PreLogin let them in, and the
+    // game puts one who is ready while the bus flies on it (OnReadyToStartMatch, 13.00 0x1DDBB40).
+    ReserveLatePlayers(GameMode, Watch, bWarmup || Watch.bWarmupLook);
+    Watch.bWarmupLook = bWarmup;
     // A late player is reserved a place as soon as a report sees their connection, and has to keep it until PickTeam
     // has given them its team: their Login, after they have loaded the map. Where the game mode's Login runs Core's
     // (AFortGameModeZone::LoginReachesCore), that Login looks at them (UpdateLatePlayersOnLogin), and only a player

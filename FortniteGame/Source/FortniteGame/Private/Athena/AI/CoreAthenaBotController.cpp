@@ -1371,6 +1371,24 @@ static FCoreAthenaBotAimingSkills AimingSkillsAt(float SkillLevel)
         }
         break;
     }
+    // The build's own tables (10.40 ships its Phoebe's) can make the same level aim far better or worse than 11.40's keys.
+    static float LoggedSkillLevel = -1.0f;
+    if (SkillLevel != LoggedSkillLevel)
+    {
+        LoggedSkillLevel = SkillLevel;
+        FString Weights;
+        for (int32_t Curve = 0; Curve < 3; ++Curve)
+        {
+            Weights += Curve == 0 ? L"" : L" /";
+            for (int32_t Bucket = 0; Bucket < 10; ++Bucket)
+            {
+                Weights += FString::Printf(L" %d", Aiming.TrackingOffsetModifiers[Curve][Bucket] - (Bucket > 0 ? Aiming.TrackingOffsetModifiers[Curve][Bucket - 1] : 0));
+            }
+        }
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: aim at skill %.0f (accuracy from %s): reacts in %.2f s, offset x%.2f (x%.2f against bots) every %.2f s, combat start %.1f s, low health %.2f, weights%s"), SkillLevel,
+            AimingAccuracy ? L"the build's table" : L"11.40's keys", Aiming.TrackingReactionTime, Aiming.MaxTrackingOffsetErrorMultiplier, Aiming.AdjustedTrackingOffsetErrorMultiplierAgainstAIs,
+            Aiming.TrackingErrorUpdateInterval, Aiming.CombatStartDuration, Aiming.TargetLowHealthThreshold, *Weights);
+    }
     // A skill in no bracket (Core's level 1 is skill 0, below the first bracket's 1) keeps no weights: its modifier is
     // drawn evenly from -1 to 1, as Epic's GetTrackingOffsetModifierInternal does without data.
     return Aiming;

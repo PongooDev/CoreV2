@@ -6,7 +6,9 @@
 #include "Logging/LogMacros.h"
 #include "Math/UnrealMathUtility.h"
 #include "Natives.h"
+#include "Pawns/FortPlayerPawn.h"
 #include "ReflectionParams.h"
+#include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
@@ -115,6 +117,91 @@ void AFortDagwoodVehicle::HookCallSites()
         return;
     }
     Hooks::RedirectCall(L"AFortDagwoodVehicle::UpdatePassengersLeaning -> BreakDamageablePart", Call, reinterpret_cast<void*>(&BreakDamageablePartCall));
+#endif
+}
+
+void AFortDagwoodVehicle::OnServerAltInteract(AFortPlayerPawn* Pawn)
+{
+    // The Blueprint's own: the native class only declares it.
+    UFunction* const Event = FindStaticFunction_OnServerAltInteract();
+    if (UFunction* const Function = Event ? FindFunction(Event->GetFName()) : nullptr)
+    {
+        Reflection::FParams Params(Function, true);
+        Params.Set(L"Pawn", Pawn);
+        Params.Call(this);
+    }
+}
+
+// The classes Valet_BasicCar_Vehicle's OnServerAltInteract casts the pawn's CurrentWeapon to; with any other weapon it does nothing.
+static bool HoldsFuel(const AFortPlayerPawn* Pawn)
+{
+    const UObject* const Weapon = reinterpret_cast<const UObject*>(static_cast<AFortWeapon*>(Pawn->CurrentWeapon));
+    for (const wchar_t* const Path : { L"/Game/Weapons/Prototype/Petrol/B_PetrolWeapon.B_PetrolWeapon_C", L"/Game/Weapons/Prototype/Petrol/PetrolPump/B_Petrol_Pump_Handle.B_Petrol_Pump_Handle_C" })
+    {
+        UClass* const Class = Weapon ? FindObject<UClass>(nullptr, Path) : nullptr;
+        if (Class && Weapon->IsA(Class))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// 13.40 (CL-14113327) has no ServerOnAttemptInteract of the cars' own: their interface slot holds AFortAthenaVehicle's (0x1E80870), which
+// seats the player whichever interaction it is, and nothing calls OnServerAltInteract (its name, 0x8BB6A68, is never read). The client's
+// half is still there (0x124D1A0, OnClientBeginAltInteract for the second interaction only): the server's is written after it.
+bool AFortDagwoodVehicle::ServerOnAttemptInteractHK(void* Interface, const void* InteractType)
+{
+    static UFunction* const Function = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortInteractInterface:ServerOnAttemptInteract");
+    static UProperty* const Param = Function->FindPropertyByName(FName(L"InteractType", FNAME_Find));
+    static UScriptStruct* const Struct = static_cast<UStructProperty*>(Param)->Struct;
+    static const int32_t AttemptedOffset = Struct->FindPropertyByName(FName(L"InteractionBeingAttempted", FNAME_Find))->GetOffset_ForInternal();
+    static const int32_t PawnOffset = Struct->FindPropertyByName(FName(L"RequestingPawn", FNAME_Find))->GetOffset_ForInternal();
+    static const ptrdiff_t InterfaceOffset = reinterpret_cast<uint8_t*>(Natives::UObject_GetInterfaceAddress(StaticClass()->GetDefaultObject(), FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortInteractInterface")))
+        - reinterpret_cast<uint8_t*>(StaticClass()->GetDefaultObject());
+    // TInteractionBeingAttempted: the first interaction is 0, the second 1.
+    if (static_cast<const uint8_t*>(InteractType)[AttemptedOffset] != 1)
+    {
+        return ServerOnAttemptInteractOG(Interface, InteractType);
+    }
+    AFortDagwoodVehicle* const This = reinterpret_cast<AFortDagwoodVehicle*>(static_cast<uint8_t*>(Interface) - InterfaceOffset);
+    FWeakObjectPtr RequestingPawn;
+    FMemory::Memcpy(&RequestingPawn, static_cast<const uint8_t*>(InteractType) + PawnOffset, sizeof(RequestingPawn));
+    AFortPlayerPawn* const Pawn = Cast<AFortPlayerPawn>(RequestingPawn.Get());
+    if (!Pawn || This->Role != ROLE_Authority || !HoldsFuel(Pawn))
+    {
+        return ServerOnAttemptInteractOG(Interface, InteractType);
+    }
+    This->OnServerAltInteract(Pawn);
+    return true;
+}
+
+void AFortDagwoodVehicle::HookInteract()
+{
+#if WITH_SERVER_CODE
+    UObject* const Default = !ServerOnAttemptInteractOG && StaticClass() ? StaticClass()->GetDefaultObject(false) : nullptr;
+    if (!Default || !FindStaticFunction_OnServerAltInteract() || !Finder::ResolveServerOnAttemptInteractLive())
+    {
+        return;
+    }
+    UClass* const InteractInterface = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortInteractInterface");
+    UFunction* const Function = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortInteractInterface:ServerOnAttemptInteract");
+    UProperty* const Param = Function ? Function->FindPropertyByName(FName(L"InteractType", FNAME_Find)) : nullptr;
+    UScriptStruct* const Struct = Param && Param->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty) ? static_cast<UStructProperty*>(Param)->Struct : nullptr;
+    void* const Cars = Natives::UObject_GetInterfaceAddress(Default, InteractInterface);
+    void* const Vehicles = Natives::UObject_GetInterfaceAddress(AFortAthenaVehicle::StaticClass()->GetDefaultObject(), InteractInterface);
+    const int32_t Slot = Natives::IFortInteractInterface_ServerOnAttemptInteractIndex;
+    if (!Cars || !Vehicles || !Struct || !Struct->FindPropertyByName(FName(L"InteractionBeingAttempted", FNAME_Find)) || !Struct->FindPropertyByName(FName(L"RequestingPawn", FNAME_Find)))
+    {
+        UE_LOG(LogDagwoodVehicle, Error, TEXT("Finder: the cars' ServerOnAttemptInteract not found, a Gas Can or a pump can't fill them"));
+        return;
+    }
+    void** const VTable = *static_cast<void***>(Cars);
+    // A build whose cars have their own keeps it.
+    if (VTable[Slot] == (*static_cast<void***>(Vehicles))[Slot])
+    {
+        Hooks::SwapVTable(L"AFortDagwoodVehicle::ServerOnAttemptInteract", VTable, Slot, reinterpret_cast<void*>(&ServerOnAttemptInteractHK), reinterpret_cast<void**>(&ServerOnAttemptInteractOG));
+    }
 #endif
 }
 

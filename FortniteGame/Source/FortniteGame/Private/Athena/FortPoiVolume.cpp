@@ -1228,6 +1228,26 @@ static bool FindSeason11Landmark(const AFortPoiVolume* Volume, const FSubject& S
         }
         return false;
     }
+    // 13.40's Trophy: Thor's hammer. Its crater is a plot of its own (Apollo_POI_Crater_001, the calendar's TC1, off until then), at
+    // the volume's own middle: the brush is centred and unscaled. The plot's place is known before its level streams.
+    if (Key.Equals(L"trophy"))
+    {
+        const FPlace* Crater = nullptr;
+        for (const auto& [Plot, PlotWords, Level] : Data.Plots)
+        {
+            if (PlotWords.Contains(FString(L"poi")) && PlotWords.Contains(FString(L"crater")))
+            {
+                if (Crater)
+                {
+                    return false;
+                }
+                Crater = &Plot;
+            }
+        }
+        OutLocation = Crater ? Crater->Origin : FVector();
+        OutSource = Crater ? FString::Printf(L"the crater's plot (%s)", *Crater->Name) : FString();
+        return Crater != nullptr;
+    }
     // 13.00's Toilet Titan ("No. 2" on the map): the figure put together from bathroom fittings on the terrain, so of the
     // toilets there the one with the most kinds of them round it (tanks, urinals, sinks, a bathtub and a stall; the other
     // toilets are a lorry's load, all of one kind, and a single one).

@@ -619,6 +619,9 @@ class Placer:
                 c = [p for p in s.b.plots if not p.tile and p.box.xy(*h[0].p[:2])]
                 p = min(c, key=lambda p: p.box.ext()[0] * p.box.ext()[1]).org if c else h[0].p
                 return r(p, 'the court of the tall basketball hoop')
+        if k == 'trophy':
+            c = [p for p in s.b.plots if {'poi', 'crater'} <= set(p.words)]
+            if len(c) == 1: return r(c[0].org, "the crater's plot (%s)" % c[0].name)
         if k == 'toilettitan':
             best, kinds = [], 1
             for a in T:

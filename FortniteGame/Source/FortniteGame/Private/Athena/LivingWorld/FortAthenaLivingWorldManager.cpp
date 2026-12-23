@@ -188,29 +188,39 @@ void UFortAthenaLivingWorldManager::PlaceVolumes(bool bOnlyUnplaced)
         return;
     }
     const double Start = FPlatformTime::Seconds();
+    // One walk for the three classes: each costs 30 to 45 ms on 13.00, and the second time players are in the warmup.
     TArray<AFortPoiVolume*> PoiVolumes;
-    for (TObjectIterator<AFortPoiVolume> It; It; ++It)
-    {
-        if (It->GetWorld() == World)
-        {
-            PoiVolumes.Add(*It);
-        }
-    }
     TArray<ABuildingFoundation*> Foundations;
-    for (TObjectIterator<ABuildingFoundation> It; It; ++It)
+    TArray<AFortAthenaLivingWorldVolume*> LivingWorldVolumes;
+    for (TObjectIterator<AActor> It; It; ++It)
     {
-        if (It->GetWorld() == World)
+        UObject* const Object = reinterpret_cast<UObject*>(*It);
+        AFortPoiVolume* const PoiVolume = Cast<AFortPoiVolume>(Object);
+        ABuildingFoundation* const Foundation = Cast<ABuildingFoundation>(Object);
+        AFortAthenaLivingWorldVolume* const Volume = Cast<AFortAthenaLivingWorldVolume>(Object);
+        if ((!PoiVolume && !Foundation && !Volume) || It->GetWorld() != World)
         {
-            Foundations.Add(*It);
+            continue;
+        }
+        if (PoiVolume)
+        {
+            PoiVolumes.Add(PoiVolume);
+        }
+        if (Foundation)
+        {
+            Foundations.Add(Foundation);
+        }
+        if (Volume)
+        {
+            LivingWorldVolumes.Add(Volume);
         }
     }
     int32_t Volumes = 0;
     int32_t Placed = 0;
     FString Unplaced;
-    for (TObjectIterator<AFortAthenaLivingWorldVolume> It; It; ++It)
+    for (AFortAthenaLivingWorldVolume* const Volume : LivingWorldVolumes)
     {
-        AFortAthenaLivingWorldVolume* const Volume = *It;
-        if (Volume->GetWorld() != World || reinterpret_cast<UObject*>(Volume)->IsPendingKill() || (bOnlyUnplaced && Volume->GetBrushComponent()))
+        if (reinterpret_cast<UObject*>(Volume)->IsPendingKill() || (bOnlyUnplaced && Volume->GetBrushComponent()))
         {
             continue;
         }

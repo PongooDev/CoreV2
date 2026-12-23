@@ -31,6 +31,7 @@
 #include "Athena/Mutators/FortAthenaMutator_Heist.h"
 #include "Athena/Mutators/FortAthenaMutator_Payback.h"
 #include "ReflectionParams.h"
+#include "RemoteControlledPawn/FortRemoteControlledPawnAthena.h"
 #include "Templates/Casts.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
@@ -975,6 +976,11 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
     // RespawnPlayerAfterDeath run once the death penalty's respawn countdown is over. The player stays in the match.
     const bool bRespawning = GameMode && AthenaState && GameMode->IsRespawningAllowed(AthenaState);
     APawn* KillerPawn = Instigator ? Instigator->GetPawn() : nullptr;
+    // Who the player spectates: a Guided Missile's shooter, not the missile. It does its damage the tick after it is
+    // triggered (5.41 0x12584F0, 7.40 0x14E2220), while its shooter still possesses it, gives them their pawn back a second
+    // later and is gone after two, so SpectateOnDeath, five seconds after the death, found its eliminator dead and took
+    // any pawn alive.
+    APawn* const PawnToSpectate = AFortRemoteControlledPawnAthena::ToPlayersOwnPawn(KillerPawn);
     // A player who will respawn spectates meanwhile too, as one who is out does (#426: on Epic's 4.5 Playground the
     // camera went to another player until the respawn). The game's respawn is built for it: before its timer the pawn's
     // death handler (4.5 0xA9B930) sets the controller's bPlayerIsWaiting (+0x510 bit 0x10; the engine's "waiting to
@@ -988,7 +994,7 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
     {
         if (Instigator)
         {
-            PlayerToSpectateOnDeath = KillerPawn;
+            PlayerToSpectateOnDeath = PawnToSpectate;
         }
         if (AFortGameModeZone::StartsSpectateAfterDeathTimer())
         {
@@ -1011,7 +1017,7 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
     }
     if (AFortPlayerPawnAthena* AthenaPawn = Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(DeadPawn)); AthenaPawn && Instigator)
     {
-        AthenaPawn->KillerForSpectatorRotation = KillerPawn;
+        AthenaPawn->KillerForSpectatorRotation = PawnToSpectate;
     }
 
     // Out of the match, once the aircraft is under way, if the player was in it.

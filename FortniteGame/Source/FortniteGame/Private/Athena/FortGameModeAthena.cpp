@@ -103,6 +103,7 @@
 #include "Player/FortCheatManager.h"
 #include "ReflectionParams.h"
 #include "ReplicationGraph.h"
+#include "RemoteControlledPawn/FortRemoteControlledPawnAthena.h"
 #include "Templates/Casts.h"
 #include "Templates/SharedPointer.h"
 #include "Templates/UnrealTemplate.h"
@@ -5258,7 +5259,8 @@ static void SetKillerForSpectators(AActor* DamagedActor, AController* Instigated
 {
 #if WITH_SERVER_CODE
     AFortPlayerPawnAthena* Pawn = AFortPlayerPawnAthena::HasKillerForSpectatorRotation() ? Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(DamagedActor)) : nullptr;
-    APawn* const KillerPawn = InstigatedBy ? InstigatedBy->GetPawn() : nullptr;
+    // A Guided Missile's shooter, not the missile (AFortPlayerControllerAthena::OnPawnDied).
+    APawn* const KillerPawn = AFortRemoteControlledPawnAthena::ToPlayersOwnPawn(InstigatedBy ? InstigatedBy->GetPawn() : nullptr);
     if (Pawn && KillerPawn && KillerPawn != static_cast<APawn*>(Pawn) && !static_cast<APawn*>(Pawn->KillerForSpectatorRotation))
     {
         Pawn->KillerForSpectatorRotation = KillerPawn;

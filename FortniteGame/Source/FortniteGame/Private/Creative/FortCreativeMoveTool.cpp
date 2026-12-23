@@ -1405,7 +1405,7 @@ static TSharedPtr<FCreativeUserContent> ReadPlaysetContent(AFortCreativeMoveTool
         const TArray<TAssetPtr<UObject>>& Playsets = static_cast<UFortPlaysetPropItemDefinition*>(Item)->AssociatedPlaysets;
         for (int32_t Index = 0; Index < Playsets.Num(); ++Index)
         {
-            UObject* const Owner = Playsets[Index].LoadSynchronous();
+            UObject* const Owner = SoftElementAt(Playsets, Index).LoadSynchronous();
             UFortPlaysetItemDefinition* const OwnerPlayset = Owner && Owner->IsA(UFortPlaysetItemDefinition::StaticClass()) ? static_cast<UFortPlaysetItemDefinition*>(Owner) : nullptr;
             if (OwnerPlayset)
             {

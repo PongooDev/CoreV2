@@ -2214,6 +2214,31 @@ static void SendAccoladeStatEvent(UFortQuestManager* QuestManager, UFortAccolade
     bLastEventCompletedObjective = bCompleted;
 }
 
+// What the match's playlist multiplies its XP events by, 0 when it gives none. 21.40's CheckForXPTriggerOnStatEvent asks
+// UFortKismetLibrary::IsXPSystemEnabledForWorld (0x14ACF337A), then takes InMatchXPRewardScalar (0x14ACF33A1). The library's
+// function (13.30 0x244AF40, the same as 21.40's 0x149EF17E0) isn't called: it also wants UFortRuntimeOptions' bShowXPWidgets,
+// a client's option, and refuses a custom match, whose rewards the backend decides. A build without the function keeps its XP.
+static float PlaylistXPScalar(UWorld* World)
+{
+    AFortGameStateAthena* GameState = World && AFortGameStateAthena::HasCurrentPlaylist() && UFortKismetLibrary::StaticClass() && UFortKismetLibrary::FindStaticFunction_IsXPSystemEnabledForWorld()
+        ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    UFortPlaylistAthena* Playlist = GameState ? GameState->GetCurrentPlaylist() : nullptr;
+    if (!Playlist)
+    {
+        return 1.0f;
+    }
+    if (UFortPlaylistAthena::HasRewardsAllowXPProgression() && !Playlist->bRewardsAllowXPProgression)
+    {
+        return 0.0f;
+    }
+    if (!UFortPlaylistAthena::HasInMatchXPRewardScalar())
+    {
+        return 1.0f;
+    }
+    const FScalableFloat& Scalar = Playlist->InMatchXPRewardScalar;
+    return FMath::Max(Scalar.GetValueAtLevel(0.0f), 0.0f);
+}
+
 // The XP event a row earns: the accolade's XP goes to the registered XP component's totals by the accolade's kind
 // (Accolade.Metadata.Combat, Survival, BonusMedals; the rest as match XP) through OnXpValueDeltasUpdate, then to its
 // OnXPEvent through OnObjectiveStatXPGranted, which shows the popup and keeps the accolade for the match's report
@@ -2249,7 +2274,9 @@ static void GrantXPEvent(UFortQuestManager* QuestManager, UFortPlayerControllerA
             return;
         }
     }
-    const int32_t Xp = FMath::Max(StandInXp.IsSet() ? StandInXp.GetValue() : Definition->GetAccoladeXpValue(), 0);
+    const int32_t AccoladeXp = FMath::Max(StandInXp.IsSet() ? StandInXp.GetValue() : Definition->GetAccoladeXpValue(), 0);
+    const float PlaylistScalar = PlaylistXPScalar(XPComponent->GetWorld());
+    const int32_t Xp = PlaylistScalar == 1.0f ? AccoladeXp : FMath::TruncToInt(static_cast<float>(AccoladeXp) * PlaylistScalar + 0.5f);
     const FGameplayTagContainer& Tags = Definition->GameplayTags;
     const auto HasKind = [&Tags](const wchar_t* Name)
     {
@@ -2353,6 +2380,16 @@ static void CheckForXPTriggerOnStatEvent(UFortQuestManager* QuestManager, AFortP
         }
         return;
     }
+    if (PlaylistXPScalar(PlayerController->GetWorld()) <= 0.0f)
+    {
+        static const AFortGameStateAthena* Reported = nullptr;
+        if (Reported != GameState)
+        {
+            Reported = GameState;
+            UE_LOG(LogFortQuest, Log, TEXT("XP events: none, the match's playlist gives no XP"));
+        }
+        return;
+    }
     // Possession registers it (AFortPlayerController::Possess); this covers a controller that had no quest manager
     // then. Registering again changes nothing.
     XPComponent->RegisterWithQuestManager(QuestManager);
@@ -2426,7 +2463,7 @@ static void SendCustomXPEvent(UFortQuestManager* QuestManager, AFortPlayerContro
     AFortPlayerControllerAthena* AthenaController = UFortPlayerControllerAthenaXPComponent::IsAvailable() && UFortQuestManager::HasXPDelegates()
         ? Cast<AFortPlayerControllerAthena>(PlayerController) : nullptr;
     UFortPlayerControllerAthenaXPComponent* XPComponent = AthenaController ? static_cast<UFortPlayerControllerAthenaXPComponent*>(AthenaController->XPComponent) : nullptr;
-    UDataTable* Table = XPComponent ? QuestEventXPTable(PlayerController->GetWorld()) : nullptr;
+    UDataTable* Table = XPComponent && PlaylistXPScalar(PlayerController->GetWorld()) > 0.0f ? QuestEventXPTable(PlayerController->GetWorld()) : nullptr;
     const FName Name(RowName, FNAME_Find);
     const FFortQuestObjectiveStatXPTableRow* Row = Table && !Name.IsNone() ? Table->FindRow<FFortQuestObjectiveStatXPTableRow>(Name, L"SendCustomXPEvent", false) : nullptr;
     if (!Row)

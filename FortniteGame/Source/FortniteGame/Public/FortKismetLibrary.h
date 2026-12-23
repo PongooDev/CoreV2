@@ -71,6 +71,8 @@ class UFortKismetLibrary : public UObject
     DefineUFunction(K2_SpawnPickupInWorldWithClass)
     DefineUFunction(SpawnItemVariantPickupInWorld)
     DefineUFunction(GetSafeZoneLocation)
+    // Whether the match gives XP (the client's HUD asks it too); see PlaylistXPScalar in FortQuestManager.cpp.
+    DefineUFunction(IsXPSystemEnabledForWorld)
     DefineUFunction(ApplyGlobalEnvironmentDamageToActor)
     DefineUFunction(PickLootDrops)
     DefineUFunction(PickLootDropsWithNamedWeights)

@@ -150,10 +150,10 @@ bool AFortGameModeZone::GetLocationAndRotationForSpawnPad(AController* Player, F
 
     // Where the other players are, as AFortGameMode's spawn checks them: their controllers' live AFortPawns.
     TArray<FVector> PlayerLocations;
-    for (TObjectIterator<AFortPlayerController> It; It; ++It)
+    for (FConstPlayerControllerIterator Iterator = World->GetPlayerControllerIterator(); Iterator; ++Iterator)
     {
-        AFortPlayerController* Other = *It;
-        if (Other == Player || Other->GetWorld() != World || Other->HasAnyFlags(RF_ClassDefaultObject | RF_ArchetypeObject))
+        AFortPlayerController* const Other = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(Iterator->Get()));
+        if (!Other || Other == Player)
         {
             continue;
         }

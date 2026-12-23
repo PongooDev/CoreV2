@@ -36,7 +36,6 @@
 #include "UObject/CoreOnline.h"
 #include "UObject/ObjectKey.h"
 #include "UObject/UObjectGlobals.h"
-#include "UObject/UObjectIterator.h"
 #include "Templates/UnrealTemplate.h"
 #include "Logging/LogMacros.h"
 
@@ -394,14 +393,15 @@ void AFortGameMode::SendEarnScore(TStructArray<FAccountIdAndScore>* OutPlayersAn
     // earnScore in their EndPrimaryMission response (Core-Backend), which filled their Final delta, but every other
     // player got only theirs and their results screen never showed (issue #121). Nothing will fill those placeholders,
     // so take them out first and the zone end's notification fills the Final one.
-    UWorld* World = GetWorld();
-    for (TObjectIterator<AFortPlayerController> It; It; ++It)
+    UWorld* const World = GetWorld();
+    for (FConstPlayerControllerIterator Iterator = World->GetPlayerControllerIterator(); Iterator; ++Iterator)
     {
-        APlayerState* PlayerState = It->GetWorld() == World ? static_cast<APlayerState*>(It->PlayerState) : nullptr;
+        APlayerController* const PlayerController = Iterator->Get();
+        APlayerState* const PlayerState = PlayerController ? static_cast<APlayerState*>(PlayerController->PlayerState) : nullptr;
         AFortPlayerState* FortPlayerState = Cast<AFortPlayerState>(reinterpret_cast<UObject*>(PlayerState));
         if (const int32_t Removed = FortPlayerState ? FortPlayerState->RemoveUnscoredExperienceDeltas() : 0)
         {
-            UE_LOG(LogFort, Log, TEXT("SendEarnScore: took out %d experience delta(s) of %s that no EarnScore was sent for"), Removed, *It->GetName());
+            UE_LOG(LogFort, Log, TEXT("SendEarnScore: took out %d experience delta(s) of %s that no EarnScore was sent for"), Removed, *PlayerController->GetName());
         }
     }
 #endif

@@ -50,20 +50,34 @@ for X must keep 1.1 onwards working.
      and end.
 6. Commit each fix on its own, with the build's addresses (`7.20 0x...`) and what was verified live or statically.
 
-### Map locations (12.50 and later)
+### Map locations
 
-The client build has the location volumes without their shape or place, so Core works both out from the build's other data
-(`FortPoiVolume.cpp`; `PlaceSources` is the order, most exact first). Find what a new build lacks before a player does:
+`tools/maplocs.py` lists every named place, landmark and location tag of a build, says where Core puts each one, and compares
+them with Core-Backend and with the build before. From 12.50 the client build has the location volumes without their shape or
+place, so Core works both out from the build's other data (`FortPoiVolume.cpp`; `PlaceSources` is the order, most exact
+first). Find what a new build lacks before a player does:
 
-1. **Check the paks**, before the first boot and not while a server runs:
-   `python tools/maplocs.py <build> "<build folder>"`. It needs three pak readers that are **not in this repository** (see
-   "The pak readers" below). Read `report.md` in its output folder: each location is right, guessed or missing, with its source, the
-   challenges that need it, and what changed since the build before.
-2. **Read Core's line** in the first Battle Royale boot, `POI: this build's locations ...`. It is printed before the match
+1. **Prepare** (once per PC): a data folder outside the repository with a `settings.json` (see "The pak reader"), named by
+   `--data` or the `CORE_MAPLOCS` variable.
+2. **Read the build**, before the first boot and not while a server runs:
+   `python tools/maplocs.py <build> "<build folder>" --cl <changelist>`. It needs a pak reader that is **not in this
+   repository**. Opening all paks can be the slow part (2 seconds to 3.5 minutes for 13.30's 43 files, by how busy the PC is; 90 seconds for the whole read), so the reader does it once
+   and then takes every job. It reads only the files it needs by name and the levels that are new or changed, and keeps each
+   one: after a stop, run the command again. It then knows which paks hold what and opens only those. The changelist must be the build's own, or the Core-Backend part
+   compares with another build.
+3. **Read what it prints:** each `missing` and each `guessed` place with the reason, each `name` that Core-Backend has to
+   fill in, and how many places do not fit Core-Backend. The rest is in `report.md` in the build's folder: a place is right,
+   guessed or missing, with its source, the challenges that need it, and what changed since the build before.
+4. **Compare the builds:** when the build's data is in Core-Backend, `python tools/maplocs.py --census <Core-Backend folder>`
+   writes `places.md`: tags and visit rows that come and go between builds, rows that name no place, and tags spelt in two ways.
+5. **Read Core's line** in the first Battle Royale boot, `POI: this build's locations ...`. It is printed before the match
    starts and again when it does (some levels only stream in by then), with the tags a rule placed and the tags without a
    place.
-3. **Compare the two:** the same command with `--log <server log>` instead of the build folder. Where they differ, the
+6. **Compare the two:** the command of step 2 with `--log <server log>` instead of the build folder. Where they differ, the
    tool or Core is wrong; the tool is a copy of Core's rules, so change both together.
+
+What it can't tell: places of builds before 12.50 (Core uses other sources there; names, tags and the Core-Backend part still
+count), and quest text in Core-Backend, which keeps none, so names are compared with quests only for a build that was read.
 
 What a gap means:
 
@@ -73,7 +87,10 @@ What a gap means:
 | Guessed, by level names, actor names or landmarks | Found by its name only | Compare the box with what stands there. If it is right, leave it |
 | "Its row ... is outside", "the only plot named for it ... is away" | Two of the build's own sources disagree | See what stands at each. The place with the actors is right |
 | A challenge needs a tag with no volume | The build's own gap, or the tag of another water level | Leave it as Epic shipped it, and note it |
-| The name is `<SOMETHING>` | The backend sends the real name | Add the text in Core-Backend |
+| The name is `<SOMETHING>` | A placeholder; Epic's text hotfix filled it in | Add the text in Core-Backend (`texthotfix.js`). It stays a guess until Epic's own text is found |
+| "Core-Backend can not count" its discovery | The quest or stat row isn't in the build's gamedata, or names another tag | Extract the build's quests and stat table again; if Epic's own data has it so, leave it |
+| Names that differ | Epic renamed the place in one of the two | Leave it, unless one of the texts comes from Core-Backend |
+| A row "names no place" in `places.md` | The build's own row is empty, so Core counts any visit for it (an empty tag list matches everything): too easy, not blocked | Compare with the neighbours. If the build's table has it so, leave it |
 | A bot drop row that is on, without a place | The row's name isn't the tag's | See `MakePOIListsFromManagerData` |
 | Fewer "where 12.61 had them" than the build before | Epic saved those volumes again, so 12.61's place no longer counts | Check where the rules put them now |
 
@@ -81,15 +98,18 @@ What a gap means:
 scales). An entry is used only while the volume's brush and saved size still are 12.61's, and the build's own quest data
 comes first unless the two boxes would not even touch. Add to it only from a build's own server assets, never by eye.
 
-#### The pak readers
+#### The pak reader
 
-`maplocs.py` can't open paks. **The three programs that can are not in this repository**; on a PC without them it only
-checks builds whose data folder is already filled. `<data folder>/settings.json` names them as `worlddump`, `pakjson` and
-`paklist`. To replace one, write a small CUE4Parse program that takes the arguments listed at the top of `maplocs.py`, gets
-the build's keys from the PC's own FModel settings, never prints them, and writes the files below (UTF-8). The rows are
-made up.
+`maplocs.py` can't open paks. **The program that can is not in this repository**; on a PC without it the tool only checks
+builds whose data folder is already filled. `<data folder>/settings.json` names it as `pakread`. To replace it, write a small
+CUE4Parse program that gets the build's keys from the PC's own FModel settings and never prints them:
 
-`worlddump <paks> <map.umap> <out.tsv>`: a tab-separated file with a header line and 13 columns. One row for each actor of
+`pakread <build folder> <engine, "4.26"> [pak file names...]` opens the paks (all, or only the named ones), prints
+`ready ...` and then does jobs from its standard input until that closes. A job is a line with its parts separated by tabs. It
+answers `ok` or `error <why>`; any other line it prints is progress. A `<list>` is a text file with one path a line. It writes
+each file under another name and renames it when it is whole. All files are UTF-8; the rows below are made up.
+
+`world <map.umap> <out.tsv>`: a tab-separated file with a header line and 13 columns. One row for each actor of
 the map, of its streaming levels and of the levels its building foundations stream, in world units (`<TAB>` is one tab):
 
 ```
@@ -106,24 +126,24 @@ depth<TAB>level<TAB>actor<TAB>class<TAB>x<TAB>y<TAB>z<TAB>yaw<TAB>sx<TAB>sy<TAB>
   `worlds` (`AdditionalWorlds` and `LevelToStream`, joined by `|`).
 - A location volume gets a row with the class `@VOLUME` at its **level's** place: its own is what the cook took away.
 
-`worlddump <paks> scan:/Maps/ <out>`: the path of every `.umap` whose name table has `FortPoiVolume`, one a line. One it
-can't read is a line that starts with `fail`:
+`scan <list> <out>`: the path of every level of the list whose name table has `FortPoiVolume`, one a line. One it can't
+read is a line that starts with `fail`:
 
 ```
 ExampleGame/Content/Example/Maps/Example_LocationVolumes.umap
 ```
 
-`pakjson <paks> 26 <out folder> <files...>`: `<file name>.json` for each file, all its exports as FModel's "Save Properties"
+`json <out folder> <list>`: `<file name>.json` for each file, all its exports as FModel's "Save Properties"
 writes them. `raw:<file>` is copied as it is (`.uasset`, `.uexp`):
 
 ```
 [ { "Type": "FortPoiVolume", "Name": "FortPoiVolume_Example", "Properties": { "LocationTags": [ "Athena.Location.POI.Example" ], "CurrentFortPoiVolumeSize": 1000000.0 } } ]
 ```
 
-`paklist <paks> <pak folder> --sizes <out>`: every file in the paks, its path, a tab, its size in bytes:
+`list <out>`: every file in the paks: its path, its size in bytes, and the pak it is in:
 
 ```
-ExampleGame/Content/Example/Quests/Quest_Example.uasset<TAB>1234
+ExampleGame/Content/Example/Quests/Quest_Example.uasset<TAB>1234<TAB>example0.pak
 ```
 
 ## 4. Backend data (Core-Backend)

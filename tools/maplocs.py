@@ -2,24 +2,21 @@
 """maplocs: does Core place every map location of a build right?
 
     python maplocs.py <build>                         check a build already read, and compare it with the build before it
-    python maplocs.py <build> <pak folder> [--cl N]   read the build's paks first (about 10 min; not while a server runs)
+    python maplocs.py <build> <pak folder> [--cl N]   read what isn't read yet from the build's paks first (not while a server runs)
+    python maplocs.py --census <Core-Backend folder>  compare the places of all builds in Core-Backend with each other: places.md
     options:  --prev <build>      compare with this build instead of the nearest older one
               --log <server log>  compare the tool's places with what Core logged ("POI: ..." lines)
               --athena <file>     Core-Backend's gamedata/<CL>/athena.json (found by the CL when it is there)
+              --engine <4.26>     the build's Unreal version, to read its paks
               --all               also list the locations of old seasons' quests
               --data <folder>     the data folder (else the CORE_MAPLOCS variable, else ./maplocs)
 
 Everything goes to <data folder>/<build>/ : report.md (read this), locations.tsv, places.json. Keep it out of the repository:
 it holds the build's own data.
 
-<data folder>/settings.json names what this PC has: "worlddump", "pakjson" and "paklist" (the pak readers, CUE4Parse programs
-that are not part of this repository; docs/agents/new-build-bringup.md has their formats), "gamedata" (a list of Core-Backend
-gamedata folders) and, for a copy of this file outside the repository, "core" (FortPoiVolume.cpp). The readers are called as
-    worlddump <paks> scan:/Maps/ <out>         a list of the .umap files that hold location volumes
-    worlddump <paks> <map.umap> <out.tsv>      every actor of the map and of the levels it streams, one per line: depth, level,
-                                               actor, class, x, y, z, yaw, scale (3), tags, extra
-    pakjson <paks> 26 <out folder> <files...>  each file as FModel's JSON; raw:<file> as it is (26: Unreal's minor version)
-    paklist <paks> <pak folder> --sizes <out>  every file's path, a tab, its size
+<data folder>/settings.json names what this PC has: "pakread" (the pak reader, a CUE4Parse program that is not part of this
+repository; docs/agents/new-build-bringup.md has its jobs and formats), "gamedata" (a list of Core-Backend gamedata folders)
+and, for a copy of this file outside the repository, "core" (FortPoiVolume.cpp).
 
 The placement is a port of Core's Season 13 path of FortPoiVolume.cpp (Resolve and RestorePoiVolumes, as a match has started),
 so change both together; --log shows where they part. Not ported, since only builds before 12.50 need them: plot tags, arena
@@ -30,7 +27,7 @@ Verdicts: right   = the build's own data gives the place and no check speaks aga
           guessed = a rule by names found it and nothing confirms it, or a check speaks against the place
           missing = nothing places it, though the build uses it
 """
-import argparse, collections, csv, functools, glob, json, math, os, re, struct, subprocess, sys
+import argparse, collections, csv, functools, glob, json, math, os, re, struct, subprocess, sys, time
 
 # The data folder: --data, the CORE_MAPLOCS variable, or "maplocs" in the current folder.
 ROOT = next((sys.argv[i + 1] for i, a in enumerate(sys.argv[:-1]) if a == '--data'), os.environ.get('CORE_MAPLOCS', 'maplocs')).replace('\\', '/').rstrip('/')
@@ -40,48 +37,151 @@ MAPDIR = 'FortniteGame/Content/Athena/Apollo/Maps/'
 MAPNAME = 'Apollo_Terrain'
 
 
+def set_map(path):
+    global MAPDIR, MAPNAME
+    if path: MAPDIR, MAPNAME = path[:path.rindex('/') + 1], os.path.splitext(os.path.basename(path))[0]
+
+
+def find_map(files):
+    """The Battle Royale island: the largest ..._Terrain.umap of the build (Athena_Terrain to 10.40, Apollo_Terrain from 11.00)."""
+    all_ = [f for f in files if re.search(r'/Athena/(?:.*/)?Maps/[A-Za-z]+_Terrain\.umap$', f)]
+    return max(all_, key=lambda f: int(files[f]), default=None)
+
+
 # ---------------------------------------------------------------- reading a build's paks
 def server_runs():
-    out = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq FortniteClient-Win64-Shipping.exe'], capture_output=True, text=True).stdout
-    return 'FortniteClient' in out
+    if os.name != 'nt': return False
+    import ctypes, ctypes.wintypes as w
+    # A process snapshot: tasklist goes through WMI, which can take minutes on a PC at full load.
+    class Entry(ctypes.Structure):
+        _fields_ = [('size', w.DWORD), ('usage', w.DWORD), ('pid', w.DWORD), ('heap', ctypes.c_size_t), ('module', w.DWORD), ('threads', w.DWORD), ('parent', w.DWORD), ('priority', w.LONG), ('flags', w.DWORD), ('exe', w.WCHAR * 260)]
+    k = ctypes.WinDLL('kernel32'); k.CreateToolhelp32Snapshot.restype = w.HANDLE
+    k.Process32FirstW.argtypes = k.Process32NextW.argtypes = [w.HANDLE, ctypes.POINTER(Entry)]; k.CloseHandle.argtypes = [w.HANDLE]
+    h, e, found = k.CreateToolhelp32Snapshot(2, 0), Entry(), False
+    e.size = ctypes.sizeof(Entry)
+    ok = k.Process32FirstW(h, ctypes.byref(e))
+    while ok:
+        found = found or e.exe.lower().startswith('fortniteclient-win64')
+        ok = k.Process32NextW(h, ctypes.byref(e))
+    k.CloseHandle(h)
+    return found
 
 
-def run(cmd, quiet_to):
-    with open(quiet_to, 'a', encoding='utf-8') as log:
-        # Below normal priority; the exes read the keys from FModel's settings and never print them.
-        p = subprocess.run(cmd, stdout=log, stderr=log, stdin=subprocess.DEVNULL, creationflags=0x4000)
-    if p.returncode:
-        sys.exit('failed (%d): %s; see %s' % (p.returncode, os.path.basename(cmd[0]), quiet_to))
+class Reader:
+    """The pak reader: one process that opens the paks once (minutes on a busy PC) and then does all jobs. When the build's
+    file list is known it opens only the paks that hold what is asked for."""
+    def __init__(s, folder, paks, engine):
+        s.exe, s.paks, s.engine, s.logpath = SETTINGS.get('pakread', ''), paks, engine, folder + '/extract.log'
+        s.index, s.index_path, s.p, s.open, s.expected = {}, folder + '/files.txt', None, None, set()
+        if os.path.exists(s.index_path): s.read_index()
+
+    def read_index(s):
+        for l in open(s.index_path, encoding='utf-8'):
+            f = l.rstrip('\n').split('\t')
+            if len(f) == 3: s.index[f[0]] = f[1:]
+
+    def files(s):
+        """{path: size} of every file of the build. Opens no package."""
+        if not s.index:
+            s.job([], 'list', s.index_path)
+            s.read_index()
+        return {f: int(x[0]) for f, x in s.index.items()}
+
+    def paks_of(s, wanted):
+        """The paks that hold these files and the parts beside them (.uexp, .ubulk)."""
+        stems = {os.path.splitext(f.replace('raw:', ''))[0].lower() for f in wanted}
+        return {x[1] for f, x in s.index.items() if os.path.splitext(f)[0].lower() in stems and x[1]}
+
+    def start(s, need):
+        s.stop()
+        s.open = need
+        s.log = open(s.logpath, 'a', encoding='utf-8')
+        # The exe reads the keys from FModel's settings and never prints them.
+        s.p = subprocess.Popen([s.exe, s.paks, s.engine] + sorted(need or ()), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=s.log, text=True, encoding='utf-8')
+        s.answer('opening ' + ('%d paks' % len(need) if need else 'every pak'), ('ready',))
+
+    def answer(s, what, good=('ok',)):
+        start = time.time()
+        for l in s.p.stdout:
+            s.log.write(l); s.log.flush()
+            if l.startswith(good): print('  %s: %s, %d s' % (what, l.strip(), time.time() - start), flush=True); return
+            if l.startswith('error'): break
+        else: l = 'it ended'
+        sys.exit('the pak reader failed at %s: %s; see %s' % (what, l.strip(), s.logpath))
+
+    def job(s, wanted, *parts):
+        need = s.paks_of(wanted) if wanted and s.index else None
+        # A reader with every pak open does any job; one with a few is started again only if a pak is missing.
+        if not s.p or s.open is not None and (need is None or need - s.open): s.start(need if need is None else need | s.expected)
+        s.p.stdin.write('\t'.join(parts) + '\n'); s.p.stdin.flush()
+        s.answer(parts[0] + (' of %d files' % len(wanted) if wanted else ''))
+
+    def stop(s):
+        if s.p: s.p.stdin.close(); s.p.wait(); s.log.close()
+        s.p = None
+
+    def listed(s, wanted):
+        path = s.logpath[:-len('extract.log')] + 'wanted.txt'
+        open(path, 'w', encoding='utf-8', newline='\n').write('\n'.join(wanted) + '\n')
+        return path
+
+    def json(s, out, wanted):
+        """Reads the files that aren't in `out` yet. The reader names a file only when it is whole, so a stopped read goes on."""
+        os.makedirs(out, exist_ok=True)
+        def there(f): return os.path.exists(out + '/' + (os.path.basename(f) if f.startswith('raw:') else os.path.splitext(os.path.basename(f))[0] + '.json'))
+        todo = [f for f in dict.fromkeys(wanted) if f.replace('raw:', '') in s.index and not there(f)]
+        if todo: s.job(todo, 'json', out, s.listed(todo))
 
 
-def extract(folder, paks):
+def extract(folder, paks, prev, engine):
+    """Reads what isn't there yet, the most useful first, so a read that was stopped goes on where it was."""
     if server_runs():
         sys.exit('a game server is running: reading paks would slow it down. Try again when it is done.')
-    missing = [k for k in ('worlddump', 'pakjson', 'paklist') if not os.path.exists(SETTINGS.get(k, ''))]
-    if missing:
-        sys.exit('settings.json in %s names no %s: the pak readers are needed to read a build (see the top of this file)' % (ROOT, ', '.join(missing)))
-    j = folder + '/json'
+    if not os.path.exists(SETTINGS.get('pakread', '')):
+        sys.exit('settings.json in %s names no pakread: the pak reader is needed to read a build (see the top of this file)' % ROOT)
+    # The reader looks the folder up in FModel's settings as it is written there.
+    paks = os.path.normpath(os.path.abspath(paks))
+    j, reader = folder + '/json', Reader(folder, paks, engine)
     os.makedirs(j, exist_ok=True)
-    log = folder + '/extract.log'
-    print('reading the paks into', folder)
-    run([SETTINGS['worlddump'], paks, 'scan:/Maps/', folder + '/volumelevels.txt'], log)
-    levels = [l.strip() for l in open(folder + '/volumelevels.txt', encoding='utf-8') if l.strip().endswith('.umap') and not l.startswith('fail')]
+    print('reading the paks into', folder, flush=True)
+    files = reader.files()
+    island = find_map(files)
+    if not island: sys.exit('no ..._Terrain.umap in the build: give this tool the name of its island (find_map)')
+    set_map(island)
+    info = json.load(open(folder + '/build.json')) if os.path.exists(folder + '/build.json') else {}
+    if info.get('map') != island: info['map'] = island; json.dump(info, open(folder + '/build.json', 'w'))
+    maps = {f: size for f, size in files.items() if '/Maps/' in f and f.lower().endswith('.umap')}
+    # The levels that hold volumes: by name those that did in the build before, then only new and changed levels are opened to look.
+    before = {os.path.splitext(os.path.basename(f))[0].lower() for f in glob.glob('%s/%s/json/*.json' % (ROOT, prev))} if prev else set()
+    known = [f for f in maps if os.path.splitext(os.path.basename(f))[0].lower() in before]
     mask = MAPDIR + 'UI/' + MAPNAME + '_Minimap_Discoverabilty'
     q = 'FortniteGame/Content/Quests/'
     ai = 'FortniteGame/Content/Athena/AI/Phoebe/ManagerData/'
-    run([SETTINGS['pakjson'], paks, '26', j] + levels + [MAPDIR + MAPNAME.split('_')[0] + '_POI_Foundations.umap', q + 'QuestIndicatorData.uasset', q + 'QuestTagToLocationDataRows.uasset', ai + 'Phoebe_ManagerData.uasset',
-         'raw:' + mask + '.uasset', 'raw:' + mask + '.uexp'], log)
+    tables = [q + 'QuestIndicatorData.uasset', q + 'QuestTagToLocationDataRows.uasset', ai + 'Phoebe_ManagerData.uasset', MAPDIR + MAPNAME.split('_')[0] + '_POI_Foundations.umap',
+              'raw:' + mask + '.uasset', 'raw:' + mask + '.uexp']
+    # This season's quests: their objectives hold the location tags they count with.
+    season = os.path.basename(folder).split('.')[0]
+    want = re.compile(r'/quests/.*(season%s/|_s%s_).*\.uasset$' % (season, season), re.I)
+    quests = [f for f in files if want.search(f)]
+    old = Reader('%s/%s' % (ROOT, prev), '', '').files() if prev and os.path.exists('%s/%s/files.txt' % (ROOT, prev)) else {}
+    look = sorted(f for f in maps if f not in known and old.get(f) != maps[f])
+    # The levels the map streams can be in any folder.
+    world = [] if os.path.exists(folder + '/world.tsv') else [f for f in files if f.lower().endswith('.umap')]
+    reader.expected = reader.paks_of(tables + known + quests + look + world)
+    reader.json(j, tables + known)
     if not os.path.exists(j + '/QuestIndicatorData.json'):
         print('  note: no QuestIndicatorData at', q)
-    # This season's quests: their objectives hold the location tags they count with.
-    pakdir, files, season = paks.rstrip('/\\') + '\\FortniteGame\\Content\\Paks', folder + '/files.txt', os.path.basename(folder).split('.')[0]
-    run([SETTINGS['paklist'], paks, pakdir, '--sizes', files], log)
-    want = re.compile(r'/quests/.*(season%s/|_s%s_).*\.uasset$' % (season, season), re.I)
-    quests = [l.split('\t')[0] for l in open(files, encoding='utf-8') if want.search(l.split('\t')[0])]
-    os.makedirs(j + '/quests', exist_ok=True)
-    for i in range(0, len(quests), 200):
-        run([SETTINGS['pakjson'], paks, '26', j + '/quests'] + quests[i:i + 200], log)
-    run([SETTINGS['worlddump'], paks, MAPDIR + MAPNAME + '.umap', folder + '/world.tsv'], log)
+    reader.json(j + '/quests', quests)
+    if world: reader.job(world, 'world', island, folder + '/world.tsv')
+    print('  %d levels hold volumes by name, %d of %d are new or changed' % (len(known), len(look), len(maps)), flush=True)
+    os.makedirs(folder + '/scan', exist_ok=True)
+    found = []
+    for i in range(0, len(look), 200):
+        out, part = '%s/scan/%04d.txt' % (folder, i), look[i:i + 200]
+        if not os.path.exists(out): reader.job(part, 'scan', reader.listed(part), out)
+        found += [l.strip() for l in open(out, encoding='utf-8') if l.strip().endswith('.umap') and not l.startswith('fail')]
+    reader.json(j, found)
+    reader.stop()
 
 
 # ---------------------------------------------------------------- small geometry
@@ -259,6 +359,7 @@ class Build:
                 c = C.get(n, {})
                 v = dict(name=n, level=lv, tags=p.get('LocationTags') or [], events=p.get('EventsEnabledDuring') or [], size=p.get('CurrentFortPoiVolumeSize', 0) or 0,
                          large=p.get('LargeGameVolume', 9000), bit=c.get('DiscoverMinimapBitId', 0), facing=(c.get('PlayerFacingName') or {}).get('SourceString', ''),
+                         quest=re.split(r'[./]', (c.get('QuestPartOf') or {}).get('AssetPathName') or '')[-1].lower(), objective=(c.get('QuestObjectiveBackendName') or '').lower(),
                          org=[b['Origin'][k] for k in 'XYZ'] if b else [0] * 3, ext=[b['BoxExtent'][k] for k in 'XYZ'] if b else [0] * 3,
                          own='LocationVolumes' not in lv, streamed=(lv, n) in at)
                 # One for each copy of its level on the map (the dry and the flooded farm's barn).
@@ -292,9 +393,13 @@ def read_transforms():
 TRANSFORMS = read_transforms()
 
 
+# HasGrownSinceSeason12
+def grown(v, t): return t['loc'] and t['size'] > 0 and v['size'] > t['size'] * 1.0001 and any(x.startswith('Athena.Quests.') for x in v['tags'])
+
+
 def transform_of(v):
     for t in TRANSFORMS:
-        if all(abs(a - b) < 1 for a, b in zip(t['ext'], v['ext'])) and (v['size'] > 0 if not t['size'] else abs(v['size'] - t['size']) <= t['size'] * 1e-4) \
+        if all(abs(a - b) < 1 for a, b in zip(t['ext'], v['ext'])) and (v['size'] > 0 if not t['size'] else abs(v['size'] - t['size']) <= t['size'] * 1e-4 or grown(v, t)) \
                 and (not t['name'] or t['name'] == v['name']) and t['tag'] in v['tags']:
             return t
 
@@ -304,7 +409,7 @@ def scale_of(v):
     if size <= 0 or sum(sq) <= 0: return [1, 1, 1]
     t = transform_of(v)
     if t:
-        if t['size']: return t['scale']
+        if t['size'] and not grown(v, t): return t['scale']
         k = math.sqrt(size / 4 / sum((e * c) ** 2 for e, c in zip(v['ext'], t['scale'])))
         return [c * k for c in t['scale']]
     def is_round(x): return .25 < x < 4 and min(abs(x * n - round(x * n)) / n for n in (32, 20)) < 2e-5
@@ -416,8 +521,14 @@ class Placer:
         t = transform_of(v)
         q = s.quest_location(v)
         if q and not s.astray(v, q, t): return q
-        if t and t['loc']: return R("12.61's own transforms", 'where 12.61 has it', [point('12.61', t['at'])], landmark=True, pivot=True)
-        for f in (s.own_level, s.end_place, s.same_tag):
+        known = R("12.61's own transforms", 'where 12.61 has it', [point('12.61', t['at'])], landmark=True, pivot=True) if t and t['loc'] else None
+        if known and not grown(v, t): return known
+        r = s.own_level(v, sw)
+        if r: return r
+        if known:
+            known.kind, known.src = "12.61's volume, larger since", known.src + ', larger since'
+            return known
+        for f in (s.end_place, s.same_tag):
             r = f(v, sw)
             if r: return r
         r = s.landmark(v, n)
@@ -727,6 +838,8 @@ def check(b, v):
         if plots and r.kind not in ('level names',):
             near = [p for p in plots if box.xy(*p.org[:2]) or box.xy(*p.box.mid()[:2])]
             if near: f.append('its plot %s is in it' % near[0].name)
+            # A place with a volume for each water level floats, and the levels only have where it starts (13.00's Fortilla).
+            elif v['kind'] in EXACT and v['events'] and sum(set(o['tags']) == set(v['tags']) for o in b.volumes) > 1: pass
             elif v['subj'][2] == '' and len(groups_of(plots, 2000)) == 1: a.append('its plot %s is outside' % plots[0].name)
         # The only plot named by the whole tag, whatever the level is (12.60's PipePerson: its quest row is 600 m from the pipe man).
         if v['kind'] == 'quest indicator data' and len(sw) > 1 and not v['subj'][2] and not v['events']:
@@ -926,12 +1039,14 @@ def report(b, rows, now, prev, logcmp):
     for v in b.volumes:
         mappoi = any(re.match(r'Athena\.Location\.(POI|UnnamedPOI)\.', t, re.I) for t in v['tags'])
         if mappoi and not v['facing'] and v['bit']: bad.append('%s has a map region but no name' % v['name'])
-        if re.search(r'[<>]|placeholder|^todo', v['facing'], re.I): bad.append('%s is called "%s" on the map: the real name has to come from the backend\'s localized text' % (v['name'], v['facing']))
+        if re.search(r'[<>]|placeholder|^todo', v['facing'], re.I): bad.append('%s is called "%s" on the map: %s' % (v['name'], v['facing'], 'Core-Backend sends "%s", a GUESS (the build does not hold the real text)' % b.texts[v['facing']] if v['facing'] in b.texts else 'MISSING, the real name has to come from Core-Backend\'s text hotfix'))
         if v['bit'] and b.mask and not b.regions.get(v['bit']): bad.append('%s: its map region %d is empty in the discovery mask' % (v['name'], v['bit']))
     bad += ['%s: %s, though the build itself says it stands there' % (v['name'], x) for v in b.volumes for x in v.get('epic', ())]
     bits = {v['bit'] for v in b.volumes}
     bad += ['map region %d (%d pixels) belongs to no volume' % (k, len(p)) for k, p in sorted(b.regions.items()) if k not in bits and k != 255 and len(p) >= 400]
     if bad: o += ['', '## Names and map regions', ''] + ['- ' + x for x in bad]
+    for key, title in (('uncounted', 'Places whose discovery Core-Backend can not count'), ('unasked', 'Places without a discovery objective'), ('names', 'Names that differ'), ('backend', 'In Core-Backend, but not on the map')):
+        if b.backend[key]: o += ['', '## %s (%d)' % (title, len(b.backend[key])), ''] + ['- ' + x for x in b.backend[key]]
     ph = {place_key(t): t for v in b.volumes for t in v['tags'] if place_key(t)}
     pl = {place_key(t) for v in b.volumes if v['box'] for t in v['tags']}
     x = ['%s (%s)' % (k, 'on' if n else 'off') for k, n in sorted(b.phoebe.items()) if k.lower() not in ph]
@@ -952,9 +1067,176 @@ def report(b, rows, now, prev, logcmp):
             f.write('\t'.join([r['tag'], r['verdict'], ','.join(r['known']), ' | '.join(sorted({v['kind'] for v in vs})), ' | '.join(at(v['box'].mid()) for v in vs[:8]), ' | '.join('%.0fx%.0fx%.0f' % tuple(2 * e for e in v['box'].ext()) for v in vs[:8]),
                                ' | '.join(dict.fromkeys(v['facing'] for v in vs if v['facing'])), str(sum(v.get('loot', 0) for v in vs)), ','.join(r['challenges']), r['why'].replace('\t', ' ')]) + '\n')
     print('\n'.join(o[2:4 + len(b.notes)]))
+    for w in ('missing', 'guessed'):
+        for v in b.volumes:
+            if v['verdict'][0] == w: print('  %s: %s (%s)%s: %s' % (w, v['name'], ', '.join(v['tags']), ' by ' + v['kind'] if v['box'] else '', v['verdict'][1][:160]))
+    for x in bad:
+        if 'GUESS' in x or 'MISSING' in x: print('  name: ' + x)
+    for r in ms: print('  missing: %s: %s; %s' % (r['tag'], r['why'], ', '.join(r['challenges'])))
+    print('  against Core-Backend: ' + ', '.join('%d %s' % (len(b.backend[k]), t) for k, t in (('uncounted', 'discoveries it can not count'), ('unasked', 'places without a discovery'), ('names', 'names that differ'), ('backend', 'notes on what the map lacks'))))
     if logcmp: print('against the log:', logcmp[0])
     if prev is not None: print('changes since %s: %d' % (prev[0], len(prev[1])))
     print('report:', b.folder + '/report.md')
+
+
+# ---------------------------------------------------------------- every build Core-Backend holds
+PLACE = re.compile(r'Athena\.(?:Location|Quests\.Location)\.[A-Za-z0-9_.\-]*[A-Za-z0-9_]')
+STAT_TEXT = ('sourceTags', 'targetTags', 'contextTags', 'condition')
+
+
+def merge(old, new):
+    """Core-Backend keeps a build's data as a JSON merge patch on Cert's (its src/gamedata/patch.js)."""
+    if not isinstance(new, dict): return new
+    out = dict(old) if isinstance(old, dict) else {}
+    for k, v in new.items():
+        if v is None: out.pop(k, None)
+        else: out[k] = merge(out.get(k), v)
+    return out
+
+
+class Backend:
+    """What Core-Backend holds of one build's places: the stat rows that name one, and the quests that ask for each row."""
+    def __init__(s, folder, cl, base={}, path='', basepath=''):
+        if basepath and os.path.exists(basepath): base = json.load(open(basepath, encoding='utf-8'))
+        d = merge(base, json.load(open(path or '%s/gamedata/%s/athena.json' % (folder, cl), encoding='utf-8')))
+        s.stats = {k.lower(): {t.rstrip('.') for t in PLACE.findall(' '.join(str(x.get(y) or '') for y in STAT_TEXT))} for k, x in (d.get('objectiveStats') or {}).items() if x}
+        # A row with a type and nothing else: the game sends it by name, or Core-Backend's extractor found no such row in the table.
+        s.empty = {k.lower() for k, x in (d.get('objectiveStats') or {}).items() if x and not any(x.get(y) for y in STAT_TEXT + ('templateId',))}
+        s.asked, s.objectives = collections.defaultdict(set), {}
+        for q, x in (d.get('quests') or {}).items():
+            s.objectives[q.lower()] = {}
+            for o in x.get('objectives') or []:
+                s.objectives[q.lower()][o['name'].lower()] = (o.get('stat') or '').lower()
+                if o.get('stat'): s.asked[o['stat'].lower()].add(q.lower())
+        s.rows = collections.defaultdict(set)
+        for k, ts in s.stats.items():
+            for t in ts: s.rows[t.lower()].add(k)
+        s.spelt = {t.lower(): t for ts in s.stats.values() for t in ts}
+
+
+def plain(t): return re.sub(r'[^a-z0-9]', '', re.sub(r'^the ', '', (t or '').lower()))
+
+
+def against_backend(b, path, now):
+    """The map's places against Core-Backend's rows and quests, and their names against the quests' own text."""
+    out = dict(uncounted=[], unasked=[], names=[], backend=[])
+    # The names Core-Backend fills in for a pak's placeholders.
+    fix = os.path.join(path, '..', '..', '..', 'src', 'services', 'fortnite', 'texthotfix.js') if path else ''
+    b.texts = dict(re.findall(r'native: "(<[^"]+>)", text: "([^"]+)"', open(fix, encoding='utf-8').read())) if os.path.exists(fix) else {}
+    base = os.path.join(os.path.dirname(os.path.dirname(path)), 'athena.json') if path else ''
+    k = Backend('', '', {}, path, base) if path else None
+    called = collections.defaultdict(set)
+    for v in b.volumes:
+        for t in v['tags']:
+            if v['facing']: called[t.lower()].add(v['facing'])
+        lands = [t for t in v['tags'] if re.match(r'Athena\.Location\.(POI|UnnamedPOI)\.', t, re.I)]
+        if not lands: continue
+        what = '%s "%s" (%s)' % (v['name'], v['facing'] or 'no name', ', '.join(lands))
+        if not v['objective']:
+            asks = sorted({q for t in lands for x in now if x.lower() == t.lower() for q in now[x]})
+            out['unasked'].append(what + (': no discovery objective, challenges only: ' + ', '.join(asks) if asks else ': no discovery objective and no challenge of this season'))
+        elif k:
+            stat = k.objectives.get(v['quest'], {}).get(v['objective'])
+            if stat is None: out['uncounted'].append('%s: %s has no objective %s' % (what, v['quest'], v['objective']))
+            elif stat in k.empty or stat not in k.stats: out['uncounted'].append('%s: its row %s is not in the table' % (what, stat))
+            elif not {t.lower() for t in k.stats[stat]} & {t.lower() for t in v['tags']}: out['uncounted'].append('%s: its row %s asks for %s' % (what, stat, ', '.join(sorted(k.stats[stat])) or 'no place'))
+    for q in b.quest:
+        if q['entry'] and q['text']: called[q['tag'].lower()].add(q['text'])
+    for t, n in sorted(called.items()):
+        if len({plain(x) for x in n}) > 1: out['names'].append('%s: the map calls it %s' % (t, ' and '.join('"%s"' % x for x in sorted(n))))
+    by = collections.defaultdict(set)
+    for t, qs in now.items():
+        for q, ask in qs.items(): by[q, ask].add(t)
+    for (q, ask), ts in sorted(by.items()):
+        # Only a text that is about one named place says what that place is called.
+        ts = {t for t in ts if called.get(t.lower()) and '.POI.' in t.upper()}
+        if len(ts) == 1 and ask and not any(plain(n) in plain(ask) for n in called[next(iter(ts)).lower()]):
+            t = next(iter(ts)); out['names'].append('%s: the map calls it "%s", %s says "%s"' % (t, '", "'.join(sorted(called[t.lower()])), q, ask))
+    if k:
+        have = {t.lower() for t in b.voltags} | {t.lower() for t in b.tagged} | {t.lower() for t in b.rows} | {q['tag'].lower() for q in b.quest}
+        for q in sorted({v['quest'] for v in b.volumes if v['quest']}):
+            used = {v['objective'] for v in b.volumes if v['quest'] == q}
+            gone = sorted(o for o in k.objectives.get(q, {}) if o not in used and not any(t.lower() in have for t in k.stats.get(k.objectives[q][o], ())))
+            if gone: out['backend'].append('%s: %d objectives have no place on this map any more: %s' % (q, len(gone), ', '.join(gone)))
+    return out
+
+
+def backend_builds(folder):
+    names = dict(re.findall(r'(\d{7,8}): "([\d.]+)"', open(folder + '/src/builds/detect.js', encoding='utf-8').read()))
+    base = folder + '/gamedata/athena.json'
+    base = json.load(open(base, encoding='utf-8')) if os.path.exists(base) else {}
+    return [(names.get(c, 'CL-' + c), Backend(folder, c, base)) for c in sorted((c for c in os.listdir(folder + '/gamedata') if c.isdigit() and os.path.exists('%s/gamedata/%s/athena.json' % (folder, c))), key=int)]
+
+
+def runs(have, names):
+    """[True, False, True, ...] as '3.0-3.6, 4.2'."""
+    out, i = [], 0
+    while i < len(have):
+        if have[i]:
+            j = i
+            while j + 1 < len(have) and have[j + 1]: j += 1
+            out.append(names[i] if i == j else names[i] + '-' + names[j]); i = j
+        i += 1
+    return out
+
+
+def census(folder):
+    """Compares the place lists of all builds in Core-Backend's gamedata with their neighbours."""
+    B = backend_builds(folder)
+    names = [n for n, _ in B]
+    o = ['# Places in Core-Backend, build by build', '', '%d builds, %s to %s. A place is a location tag in a stat row, or a visit row.' % (len(B), names[0], names[-1])]
+    def section(title, lines): o.extend(['', '## %s (%d)' % (title, len(lines)), ''] + (['- ' + l for l in lines] or ['- none']))
+    tags = sorted({t for _, b in B for t in b.rows})
+    spelt = {}
+    for _, b in B: spelt.update(b.spelt)
+    visits = sorted({k for _, b in B for k in b.stats if k.startswith('visit_')})
+    gaps, gone, new = [], [], []
+    for kind, keys, has in (('tag', tags, lambda b, k: k in b.rows), ('row', visits, lambda b, k: k in b.stats)):
+        for k in keys:
+            have = [has(b, k) for _, b in B]
+            r = runs(have, names)
+            last = len(have) - 1 - have[::-1].index(True)
+            label = spelt.get(k, k)
+            if len(r) > 1: gaps.append('%s: in %s' % (label, ', '.join(r)))
+            if last < len(have) - 1: gone.append((last, label))
+            new.append((have.index(True), label))
+    section('In a build and a later one, but not between', gaps)
+    at = collections.defaultdict(list)
+    for i, k in gone: at[i].append(k)
+    section('Last seen', ['%s, gone in %s: %s' % (names[i], names[i + 1], ', '.join(sorted(v))) for i, v in sorted(at.items())])
+    at = collections.defaultdict(list)
+    for i, k in new: at[i].append(k)
+    section('First seen', ['%s: %s' % (names[i], ', '.join(sorted(v))) for i, v in sorted(at.items())])
+    odd = collections.defaultdict(list)
+    for i, (n, b) in enumerate(B):
+        for q, os_ in b.objectives.items():
+            for name, stat in os_.items():
+                if stat.startswith('visit_') and stat not in b.stats: odd['%s asks for %s, which has no row' % (q, stat)].append(i)
+    section('A quest asks for a visit row the build lacks', ['%s: %s' % (k, ', '.join(runs([i in v for i in range(len(B))], names))) for k, v in sorted(odd.items())])
+    lone = collections.defaultdict(list)
+    for i, (n, b) in enumerate(B):
+        for k in b.empty:
+            if k.startswith('visit_') and b.asked.get(k): lone['%s (%s)' % (k, ', '.join(sorted(b.asked[k])))].append(i)
+    section('A visit row a quest asks for that names no place (Core counts any visit for it)', ['%s: %s' % (k, ', '.join(runs([i in v for i in range(len(B))], names))) for k, v in sorted(lone.items())])
+    lone = collections.defaultdict(list)
+    for i, (n, b) in enumerate(B):
+        for k in b.stats:
+            if k.startswith(('visit_location', 'visit_landmark')) and not b.asked.get(k): lone[k].append(i)
+    section('A visit row no quest asks for', ['%s: %s' % (k, ', '.join(runs([i in v for i in range(len(B))], names))) for k, v in sorted(lone.items())])
+    bare = collections.defaultdict(list)
+    for i, (n, b) in enumerate(B):
+        for t, rows in b.rows.items():
+            if '.unnamedpoi.' in t and not any(b.asked.get(r) for r in rows): bare[t].append(i)
+    section('A landmark tag no quest counts', ['%s: %s' % (spelt[k], ', '.join(runs([i in v for i in range(len(B))], names))) for k, v in sorted(bare.items())])
+    forms = collections.defaultdict(lambda: collections.defaultdict(list))
+    for i, (n, b) in enumerate(B):
+        for ts in b.stats.values():
+            for t in ts: forms[t.lower()][t].append(i)
+    section('The same tag spelt in two ways (tags ignore case)', [' / '.join('%s (%s)' % (f, ', '.join(runs([i in v for i in range(len(B))], names))) for f, v in sorted(x.items())) for _, x in sorted(forms.items()) if len(x) > 1])
+    out = ROOT + '/places.md'
+    open(out, 'w', encoding='utf-8').write('\n'.join(o) + '\n')
+    print('\n'.join(l for l in o if l.startswith(('## ', '%d builds' % len(B)))))
+    print('report:', out)
 
 
 def ver(n): return tuple(int(x) for x in re.findall(r'\d+', n))
@@ -962,23 +1244,29 @@ def ver(n): return tuple(int(x) for x in re.findall(r'\d+', n))
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('build'); p.add_argument('paks', nargs='?'); p.add_argument('--cl', type=int); p.add_argument('--prev'); p.add_argument('--log'); p.add_argument('--athena'); p.add_argument('--all', action='store_true'); p.add_argument('--data')
+    p.add_argument('build', nargs='?'); p.add_argument('--census', metavar='CORE-BACKEND'); p.add_argument('paks', nargs='?'); p.add_argument('--cl', type=int); p.add_argument('--prev'); p.add_argument('--log'); p.add_argument('--athena'); p.add_argument('--all', action='store_true'); p.add_argument('--data'); p.add_argument('--engine', default='4.26')
     a = p.parse_args()
+    if a.census: return census(a.census.replace('\\', '/').rstrip('/'))
+    if not a.build: p.error('name a build, or --census')
     folder = ROOT + '/' + a.build
     os.makedirs(folder, exist_ok=True)
     info = json.load(open(folder + '/build.json')) if os.path.exists(folder + '/build.json') else {}
     cl = a.cl or info.get('cl') or next((int(m) for m in re.findall(r'CL-(\d{7,8})', a.paks or '')), None)
     if cl and cl != info.get('cl'): info['cl'] = cl; json.dump(info, open(folder + '/build.json', 'w'))
-    if a.paks and not os.path.exists(folder + '/world.tsv'): extract(folder, a.paks)
-    if not os.path.exists(folder + '/world.tsv'): sys.exit('%s has not been read yet: give its pak folder too' % a.build)
-    b = Build(a.build, folder)
-    Placer(b).run()
-    for v in b.volumes: v['verdict'] = verdict(b, v)
-    now, old = challenges(b, find_athena(b, a.athena))
-    rows = tag_rows(b, now, old, a.all)
-    data = places_json(b, rows); json.dump(data, open(folder + '/places.json', 'w'))
     done = [d for d in os.listdir(ROOT) if ver(d) and ver(d) < ver(a.build) and os.path.exists('%s/%s/places.json' % (ROOT, d))]
     prev = a.prev or (max(done, key=ver) if done else None)
+    if a.paks: extract(folder, a.paks, prev, a.engine)
+    if not os.path.exists(folder + '/world.tsv'): sys.exit('%s has not been read yet: give its pak folder too' % a.build)
+    set_map(json.load(open(folder + '/build.json')).get('map') if os.path.exists(folder + '/build.json') else None)
+    b = Build(a.build, folder)
+    if ver(a.build) < (12, 50): b.notes.append('before 12.50 Core uses sources this tool has not: trust the names, tags and Core-Backend parts, not the places')
+    Placer(b).run()
+    for v in b.volumes: v['verdict'] = verdict(b, v)
+    athena = find_athena(b, a.athena)
+    now, old = challenges(b, athena)
+    b.backend = against_backend(b, athena, now)
+    rows = tag_rows(b, now, old, a.all)
+    data = places_json(b, rows); json.dump(data, open(folder + '/places.json', 'w'))
     report(b, rows, now, (prev, diff(data, json.load(open('%s/%s/places.json' % (ROOT, prev))))) if prev else None, compare_log(b, a.log) if a.log else None)
 
 

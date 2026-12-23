@@ -252,6 +252,11 @@ class Build:
         f = s.folder + '/json/' + n + '.json'
         return json.load(open(f, encoding='utf-8')) if os.path.exists(f) else None
 
+    def level_files(s):
+        f = s.folder + '/files.txt'
+        if not os.path.exists(f): return set()
+        with open(f, encoding='utf-8', errors='replace') as h: return {x.split('\t')[0].rsplit('/', 1)[-1][:-5].lower() for x in h if '.umap\t' in x}
+
     def read_world(s):
         s.actors, s.plots, seen = [], [], set()
         with open(s.folder + '/world.tsv', encoding='utf-8') as f:
@@ -284,6 +289,12 @@ class Build:
         d = s.js(MAPNAME.split('_')[0] + '_POI_Foundations')
         s.dynamic = {e['Name'] for e in d or [] if 'StartDisabled' in str(e.get('Properties', {}).get('DynamicFoundationType'))}
         if not d: s.notes.append('no POI foundations level read: which plots move at run time is not known')
+        # Which calendar event turns such a plot on (BP_CalendarDynamicPOISelect's New), without the ones the map's own Blueprints do.
+        s.switched = collections.defaultdict(list)
+        for e in d or []:
+            if 'CalendarDynamicPOISelect' not in e.get('Type', ''): continue
+            for x in e.get('Properties', {}).get('New') or []:
+                s.switched[str((x.get('Value') or {}).get('ObjectName', '')).rstrip("'").rsplit('.', 1)[-1]].append(x['Key'])
         for p in s.plots: p.words = words(re.sub(r'_\d+$', '', p.name)); p.tile = p.name.startswith((MAPNAME + '_Sub_', 'Sublevel_X'))
         s.classes = collections.defaultdict(list)
         for a in s.real: s.classes[a.cls].append(a)
@@ -1057,6 +1068,13 @@ def report(b, rows, now, prev, logcmp):
     y = sorted(t for k, t in ph.items() if '.POI.' in t and k not in {q.lower() for q in b.phoebe})
     on = [k for k, n in b.phoebe.items() if n and k.lower() in ph and k.lower() not in pl]
     if b.phoebe: o += ['', "## Phoebe's drop places", '', '%d rows, %d on. On but without a place: %s.' % (len(b.phoebe), sum(n > 0 for n in b.phoebe.values()), ', '.join(on) or 'none'), 'Rows no volume has a tag for: %s.' % (', '.join(x) or 'none'), 'Named places without a row (no bot drops there on purpose): %s.' % (', '.join(y) or 'none')]
+    if b.dynamic:
+        levels = b.level_files()
+        o += ['', '## Plots that start off (%d)' % len(b.dynamic), '', 'The backend has to send the event, or the place is not on the map. A level in no readable pak can not load, whatever the backend sends.', '']
+        for p in sorted((p for p in b.plots if p.actor[1] in b.dynamic), key=lambda p: (not b.switched.get(p.actor[1]), p.name)):
+            ev = b.switched.get(p.actor[1])
+            o.append('- %s at %s: %s%s' % (p.name, at(p.org), 'calendar event ' + ', '.join(ev) if ev else "by the map's Blueprints",
+                                           '; **its level is in no readable pak**' if levels and p.name.lower() not in levels else ''))
     if logcmp: o += ['', '## Against the server log', ''] + ['- ' + l for l in logcmp]
     if prev is not None: o += ['', '## Changes since ' + prev[0] + ' (%d)' % len(prev[1]), ''] + (['- ' + l for l in prev[1][:400]] or ['- none'])
     need = [r for r in rows if r['challenges']]
@@ -1076,6 +1094,8 @@ def report(b, rows, now, prev, logcmp):
             if v['verdict'][0] == w: print('  %s: %s (%s)%s: %s' % (w, v['name'], ', '.join(v['tags']), ' by ' + v['kind'] if v['box'] else '', v['verdict'][1][:160]))
     for x in bad:
         if 'GUESS' in x or 'MISSING' in x: print('  name: ' + x)
+    for l in o:
+        if 'in no readable pak**' in l: print('  plot ' + l[2:].replace('**', ''))
     for r in ms: print('  missing: %s: %s; %s' % (r['tag'], r['why'], ', '.join(r['challenges'])))
     print('  against Core-Backend: ' + ', '.join('%d %s' % (len(b.backend[k]), t) for k, t in (('uncounted', 'discoveries it can not count'), ('unasked', 'places without a discovery'), ('names', 'names that differ'), ('backend', 'notes on what the map lacks'))))
     if logcmp: print('against the log:', logcmp[0])

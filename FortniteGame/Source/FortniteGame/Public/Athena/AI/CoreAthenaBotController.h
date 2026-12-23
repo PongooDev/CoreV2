@@ -1182,6 +1182,8 @@ private:
     float NextDefensiveBuildTime = 0.0f;
     float NextBunkerTime = 0.0f;
     float NextUnderFireBuildTime = 0.0f;
+    // Until when it still tries to put its cover up after the last hit.
+    float UnderFireEndTime = 0.0f;
     float NextOffensiveBuildTime = 0.0f;
     // HoldCover's end, and the ramps the bot goes up (ClimbRamp): their first cell's lower corner, axis and count.
     float CoverEndTime = 0.0f;

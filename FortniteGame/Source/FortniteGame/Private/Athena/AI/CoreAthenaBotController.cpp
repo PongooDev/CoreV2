@@ -3791,10 +3791,22 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
                 // Shot by an enemy in sight: a piece goes up towards the shooter once the last defensive build is old
                 // enough (DefensiveBuilding); shot by an enemy it hadn't seen, sometimes a box (Bunker's unknown threat).
                 AFortPawn* AttackerPawn = reinterpret_cast<AFortPawn*>(Attacker->GetCurrentPawn());
+                UnderFireEndTime = bOutside ? 0.0f : Now + 1.5f;
                 if (!bOutside && !Pawn->bIsDBNO && !DefensiveBuilding(Now, AttackerPawn, L"is shot by", true) && AttackerPawn && AttackerPawn != CurrentTarget.Get() && AttackerPawn != LastSeenTarget.Get())
                 {
                     Bunker(Now, AttackerPawn, true);
                 }
+            }
+        }
+        // Hit in mid-jump, or with the shooter hidden for that moment, it couldn't build: asked again (each half second,
+        // NextUnderFireBuildTime) for a moment after the hit.
+        else if (Now < UnderFireEndTime && Now >= NextUnderFireBuildTime && !bOutside && !Pawn->bIsDBNO)
+        {
+            AFortPlayerStateAthena* const Attacker = LastAttacker.Get();
+            AFortPawn* const AttackerPawn = Attacker ? reinterpret_cast<AFortPawn*>(Attacker->GetCurrentPawn()) : nullptr;
+            if (AttackerPawn && !AttackerPawn->bIsDying && DefensiveBuilding(Now, AttackerPawn, L"was shot by", true))
+            {
+                UnderFireEndTime = 0.0f;
             }
         }
         LastHealthShield = HealthShield;
@@ -10492,17 +10504,18 @@ bool FCoreAthenaBotController::DefensiveBuilding(float Now, AFortPawn* Threat, c
     const float Roll = FMath::FRand() * TotalWeight;
     FCoreAthenaBotBuildDescriptor Template = { { 0, 0, 0 }, ECoreOrientedConstructionBuildingType::WallForward };
     const wchar_t* Kind = L"a wall";
-    if (TotalWeight > 0.0f && Roll >= Skills.SingleWallWeight + Skills.SingleRampWeight)
+    // Under fire the wall comes first (Core's): a ramp or a cone alone leaves the bot in the open.
+    if (!bUnderFire && TotalWeight > 0.0f && Roll >= Skills.SingleWallWeight + Skills.SingleRampWeight)
     {
         Template = { { 0, 0, 0 }, ECoreOrientedConstructionBuildingType::Roof };
         Kind = L"a cone";
     }
-    else if (TotalWeight > 0.0f && Roll >= Skills.SingleWallWeight)
+    else if (!bUnderFire && TotalWeight > 0.0f && Roll >= Skills.SingleWallWeight)
     {
         Template.BuildingType = ECoreOrientedConstructionBuildingType::RampForward;
         Kind = L"a ramp";
     }
-    // Under fire, often more than Epic's one piece (Core's): the wall with a ramp behind it to fight over, or three walls
+    // Often more than the wall, the better the bot (Core's): with a ramp behind it to fight over, or three walls
     // when the next hits would finish the bot. Not on the run from the storm.
     TArray<FCoreAthenaBotBuildDescriptor> Descriptors;
     Descriptors.Add(Template);

@@ -22240,6 +22240,32 @@ int32_t Finder::VehicleOnExitVehicleSlot(void** InterfaceVTable, int32_t SeatWea
             }
         }
     }
+    // 13.40 (CL-14113327): OnExitVehicle (21, 0x1E7C8B0) reaches OnPawnEnterSeat's slot as well (its helper 0x257BD10 calls
+    // +0x3F8), so it is one of EnterIndices, and a new function (20, 0x258B320) sits between it and OnEnterVehicle (19,
+    // 0x1E49950, a jmp to 0x1E7C5C0). The two still share direct callees (0x1AD9E80, 0x1E8D530).
+    for (const int32_t EnterIndex : Packed::Changelist() >= 14113327 ? EnterIndices : TArray<int32_t>())
+    {
+        TSet<uintptr_t> EnterCallees;
+        DirectCallees(VTableEntry(InterfaceVTable, EnterIndex), EnterCallees);
+        for (int32_t Index = EnterIndex + 1; Index <= EnterIndex + 2; ++Index)
+        {
+            const uintptr_t Exit = VTableEntry(InterfaceVTable, Index);
+            if (!Exit || !EnterIndices.Contains(Index) || Finder::IsStubFunction(Exit))
+            {
+                continue;
+            }
+            TSet<uintptr_t> ExitCallees;
+            DirectCallees(Exit, ExitCallees);
+            for (const uintptr_t Callee : ExitCallees)
+            {
+                if (EnterCallees.Contains(Callee))
+                {
+                    Log::Info(L"Finder: IFortVehicleInterface::OnEnterVehicle is slot {}, OnExitVehicle slot {}", EnterIndex, Index);
+                    return Index;
+                }
+            }
+        }
+    }
     if (DeepExitIndex >= 0)
     {
         Log::Info(L"Finder: IFortVehicleInterface::OnEnterVehicle is slot {}, OnExitVehicle slot {}", DeepEnterIndex, DeepExitIndex);
@@ -22333,6 +22359,46 @@ int32_t Finder::VehicleHandleSeatChangeSlot(void** InterfaceVTable, int32_t Exit
         const uint8_t* const Entry = reinterpret_cast<const uint8_t*>(VTableEntry(InterfaceVTable, Index));
         return Entry[0] == 0x48 && Entry[1] == 0x85 && Entry[2] == 0xD2;
     };
+    // 13.40 (CL-14113327): the seat's transform no longer shares a helper with it, and AFortCharacterVehicle's OnExitVehicle
+    // (0x257BD10) calls the exit sound helper (0x2589A50) itself. HandleSeatChange (slot 59, 0x257E240) is the one short slot
+    // null-checking the pawn it keeps that calls a helper of theirs few others call (that one has three callers).
+    if (Packed::Changelist() >= 14113327 && (Candidates.Num() == 0 || (Candidates.Num() == 1 && !StartsWithPawnCheck(Candidates[0]))))
+    {
+        TSet<uintptr_t> Rare;
+        for (const TSet<uintptr_t>* Set : { &ExitCallees, &Helpers })
+        {
+            for (const uintptr_t Target : *Set)
+            {
+                if (IsInText(Target) && Finder::FunctionStart(Target) == Target && Finder::CallsTo(Target, false).size() <= 4)
+                {
+                    Rare.Add(Target);
+                }
+            }
+        }
+        TArray<int32_t> KeepsPawn;
+        for (int32_t Index = ExitSlot + 1; Index < ExitSlot + 0x40; ++Index)
+        {
+            const uintptr_t Entry = VTableEntry(InterfaceVTable, Index);
+            if (!Entry || Finder::IsStubFunction(Entry) || Finder::FunctionStart(Entry) != Entry || Finder::FunctionEnd(Entry) - Entry >= 0x100 || !NullChecksKeptParameter(Entry))
+            {
+                continue;
+            }
+            for (const auto& [Site, Target] : Finder::DecodedDirectBranches(Entry))
+            {
+                if (Rare.Contains(Target))
+                {
+                    KeepsPawn.AddUnique(Index);
+                }
+            }
+        }
+        if (KeepsPawn.Num() == 1)
+        {
+            Log::Info(L"Finder: IFortVehicleInterface::HandleSeatChange is slot {} (0x{:X})", KeepsPawn[0], VTableEntry(InterfaceVTable, KeepsPawn[0]) - Finder::ImageBase());
+            return KeepsPawn[0];
+        }
+        Log::Info(L"Finder: IFortVehicleInterface::HandleSeatChange not found after OnExitVehicle (slot {}, 0x{:X}): {} candidate(s), {} keep the pawn, {} callees, {} helpers, {} rare",
+            ExitSlot, Exit - Finder::ImageBase(), Candidates.Num(), KeepsPawn.Num(), ExitCallees.Num(), Helpers.Num(), Rare.Num());
+    }
     if (bNeedsPawnCheck && Candidates.Num() == 1 && !StartsWithPawnCheck(Candidates[0]))
     {
         return -1;

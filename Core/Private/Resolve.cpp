@@ -22764,7 +22764,9 @@ bool Finder::ResolveAbilityWeaponLive(ptrdiff_t CurrentWeaponListOffset, ptrdiff
         const ptrdiff_t GuidWords[] = { Guid, Guid + 4, Guid + 8, Guid + 12 };
         void** PawnVTable = CdoVTable(L"/Script/FortniteGame.FortPlayerPawn");
         uintptr_t FoundBody = 0;
-        for (int32_t Index = 0; PawnVTable && Index < 0x200; ++Index)
+        // 13.20 has it at slot 0x1F3 and 13.30 at 0x1F5, so past 0x200 too, only while nothing is found (13.30's table has
+        // 0x2A0 slots of its own).
+        for (int32_t Index = 0; PawnVTable && Index < (FoundBody ? 0x200 : 0x280); ++Index)
         {
             const uintptr_t Function = VTableEntry(PawnVTable, Index);
             const uintptr_t End = Function ? Finder::FunctionEnd(Function) : 0;

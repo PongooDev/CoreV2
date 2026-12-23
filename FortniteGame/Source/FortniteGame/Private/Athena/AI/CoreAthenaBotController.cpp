@@ -7839,12 +7839,14 @@ bool FCoreAthenaBotController::EstimateIfSafeToReachLocationBatch(const SafeLoca
     }
     const float TimeToReach = Dist2D(Destination, Data.CurrentLocation) / Data.Speed;
     const float DistanceToNext = Dist2D(Destination, Data.NextCenter);
-    if (DistanceToNext < Data.NextRadius)
+    // Up to 0.9 of the next circle's radius, or anywhere in it once it has closed: ShouldHeadForSafeZone runs in from the ring
+    // outside that until then, so a spot there needs the time as one outside does.
+    if (DistanceToNext < Data.NextRadius * (Data.TimeToFinishShrink > 0.0f ? 0.9f : 1.0f))
     {
         return Data.bInsideNextSafeZone || Data.TimeToFinishShrink >= TimeToReach;
     }
     // With ShouldHeadForSafeZone's spare time (Epic's has none), which would else turn the bot back on its way there.
-    if (TimeToReach + (DistanceToNext - Data.NextRadius) / Data.Speed + SafeZoneSpareTime > Data.TimeToFinishShrink)
+    if (TimeToReach + (DistanceToNext - Data.NextRadius * 0.9f) / Data.Speed + SafeZoneSpareTime > Data.TimeToFinishShrink)
     {
         return false;
     }

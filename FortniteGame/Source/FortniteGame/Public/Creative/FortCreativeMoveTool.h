@@ -4,6 +4,7 @@
 #include "Containers/Array.h"
 #include "Containers/UnrealString.h"
 #include "Math/Box.h"
+#include "Math/Rotator.h"
 #include "Math/Transform.h"
 #include "Misc/Guid.h"
 #include "Reflection.h"
@@ -21,6 +22,15 @@ class UFortCreativeUserPrefabItemDefinition;
 class UFortPlaysetItemDefinition;
 class ULevel;
 struct FCreativeUserContent;
+
+// Core's: where a player stands and looks, as the server knows it.
+struct FCreativeMoveToolView
+{
+    FVector Pawn;
+    // The origin where the server has no camera of the client's.
+    FVector Camera;
+    FRotator Rotation;
+};
 
 // The phone's ways of moving a selection (Creative, from 7.00).
 class UObjectInteractionBehavior : public UActorComponent
@@ -217,7 +227,8 @@ public:
     TSharedPtr<FCreativeUserContent> SaveActorsToContent(AFortPlayerControllerAthena* FortPC, const TArray<AActor*>& Actors);
     // Restored with the server's use of the slots: the content's actors spawned before the player and taken as a copied
     // selection is (ServerDuplicateStartInteracting), then ClientAddItemToMoveToolComplete (11.00+).
-    bool AddContentToMoveTool(AFortPlayerControllerAthena* FortPC, const FCreativeUserContent& Content);
+    // View: the player's as they asked for the content, where that was some frames ago; null for now.
+    bool AddContentToMoveTool(AFortPlayerControllerAthena* FortPC, const FCreativeUserContent& Content, const FCreativeMoveToolView* RequestView = nullptr);
     // 11.00+: a prefab from the Creative menu, spawned and taken the same way; one sent with bUseVolume (the slot item's
     // bUseVolumeToSpawn, 12.50) is held as its playset's preview box instead (OnPlaysetSelected).
     void ServerAddItemToMoveTool_Implementation(AFortPlayerControllerAthena* FortPC, UObject* PlaysetToSpawn, bool bUseVolume);

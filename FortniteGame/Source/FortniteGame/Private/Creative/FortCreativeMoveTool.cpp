@@ -19,6 +19,7 @@
 #include "GameFramework/PlayerState.h"
 #include "GameplayTagContainer.h"
 #include "HAL/IConsoleManager.h"
+#include "HAL/PlatformTime.h"
 #include "HAL/UnrealMemory.h"
 #include "Hooks.h"
 #include "Kismet/KismetSystemLibrary.h"
@@ -28,6 +29,7 @@
 #include "Misc/Crc.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
+#include "Pawns/FortPawn.h"
 #include "Player/FortPlayerController.h"
 #include "PlaysetLevelStreamComponent.h"
 #include "ReflectionParams.h"
@@ -1179,7 +1181,18 @@ static void ForceMoveActor(AFortCreativeMoveTool* MoveTool, AActor* Actor, const
     Actor->SetActorLocation(NewTransform.Translation, false, true);
 }
 
-bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* FortPC, const FCreativeUserContent& Content)
+static FCreativeMoveToolView ServerView(AFortPlayerControllerAthena* FortPC)
+{
+    FCreativeMoveToolView View;
+    APawn* const Pawn = FortPC->GetPawn();
+    APlayerCameraManager* const CameraManager = static_cast<APlayerCameraManager*>(FortPC->PlayerCameraManager);
+    View.Pawn = Pawn ? Pawn->GetTransform().Translation : FVector();
+    View.Camera = IsLive(reinterpret_cast<UObject*>(CameraManager)) ? CameraManager->GetCameraLocation() : FVector();
+    View.Rotation = ServerViewRotation(FortPC);
+    return View;
+}
+
+bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* FortPC, const FCreativeUserContent& Content, const FCreativeMoveToolView* RequestView)
 {
     // What the phone holds goes first: the client let go of it on its side (11.10 0x1DDDFF0). Cancelled, as HandleExitReleased
     // (0x1DD10E0) and putting the phone away (0x1DC6FD0) do, so the behaviour's ExitCreativeInteraction destroys a copy that
@@ -1194,7 +1207,8 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
     APawn* const Pawn = FortPC->GetPawn();
     AFortGameStateAthena* const GameState = GetWorld() ? Cast<AFortGameStateAthena>(static_cast<UObject*>(GetWorld()->GetGameState())) : nullptr;
     AFortVolumeManager* const VolumeManager = GameState ? static_cast<AFortVolumeManager*>(GameState->VolumeManager) : nullptr;
-    const FVector Origin = Pawn ? Pawn->GetTransform().Translation : FVector();
+    const FCreativeMoveToolView PlayerView = RequestView ? *RequestView : ServerView(FortPC);
+    const FVector Origin = PlayerView.Pawn;
     AFortVolume* const Volume = Pawn && IsLive(VolumeManager) ? VolumeManager->GetVolumeForLocation(Origin) : nullptr;
     if (!Volume || Content.Actors.Num() <= 0)
     {
@@ -1223,10 +1237,9 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
     // (ServerDuplicateStartInteracting gives it the original's transform). With grid snap on the phone never turns it:
     // 11.10's drag (0x1DDF340) takes the rotation of SelectionToWorldAtDragStart and snaps the place alone, so a turn
     // given here stayed off the grid (#915).
-    const FRotator View = ServerViewRotation(FortPC);
+    const FRotator View = PlayerView.Rotation;
     const FVector Forward = View.Quaternion().RotateVector(FVector(1.0f, 0.0f, 0.0f));
-    APlayerCameraManager* const CameraManager = static_cast<APlayerCameraManager*>(FortPC->PlayerCameraManager);
-    const FVector ClientCamera = IsLive(reinterpret_cast<UObject*>(CameraManager)) ? CameraManager->GetCameraLocation() : FVector();
+    const FVector ClientCamera = PlayerView.Camera;
     const FVector Eye = ClientCamera.SizeSquared() > 0.0f ? ClientCamera : Origin;
     const float BeamStart = FMath::Max((Origin - Eye) | Forward, 0.0f);
     const float MinInitialDistance = ConsoleFloat(L"CreativeMoveTool.MovingFreely_MinInitialDistanceToPlayer", 200.0f);
@@ -1750,29 +1763,183 @@ void AFortCreativeMoveTool::OnPlaysetSelected(UFortPlaysetItemDefinition* Select
     }
 }
 
-// True while the menu's prefab has no record yet: its level loads in the background, and the request goes on once it is in. The
-// menu waits for ClientAddItemToMoveToolComplete meanwhile.
+namespace
+{
+    // A menu request whose levels and class still load in the background, and what its player had as they asked.
+    struct FMenuItemRequest
+    {
+        int32_t Id = 0;
+        FWeakObjectPtr Tool;
+        FWeakObjectPtr Player;
+        FWeakObjectPtr Item;
+        bool bUseVolume = false;
+        int32_t NumWaiting = 0;
+        double Asked = 0.0;
+        // The client holds the selection by its camera at the request (AddContentToMoveTool).
+        FCreativeMoveToolView View;
+        FWeakObjectPtr Volume;
+        bool bToolInHand = false;
+        FWeakObjectPtr MovementMode;
+        TArray<FWeakObjectPtr> Selected;
+    };
+}
+
+// One for each phone at most: the menu's newest request is the one its player wants.
+static TArray<FMenuItemRequest> MenuItemRequests;
+// The request being carried out now that everything it waited for is there.
+static const FMenuItemRequest* AnsweredMenuItem = nullptr;
+
+static UObject* VolumeAt(const AFortCreativeMoveTool* MoveTool, const FVector& Location)
+{
+    UWorld* const World = MoveTool->GetWorld();
+    AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(static_cast<UObject*>(World->GetGameState())) : nullptr;
+    AFortVolumeManager* const VolumeManager = GameState ? static_cast<AFortVolumeManager*>(GameState->VolumeManager) : nullptr;
+    return IsLive(VolumeManager) ? reinterpret_cast<UObject*>(VolumeManager->GetVolumeForLocation(Location)) : nullptr;
+}
+
+static bool IsInHand(const AFortCreativeMoveTool* MoveTool, AFortPlayerControllerAthena* FortPC)
+{
+    AFortPawn* const Pawn = AFortPawn::HasCurrentWeapon() ? Cast<AFortPawn>(reinterpret_cast<UObject*>(FortPC->GetPawn())) : nullptr;
+    return Pawn && reinterpret_cast<const void*>(static_cast<AFortWeapon*>(Pawn->CurrentWeapon)) == MoveTool;
+}
+
+// Why a request that waited isn't carried out any more; null while it is. What the phone let go of since doesn't matter:
+// the client lets go as it asks.
+static const wchar_t* WhyMovedOn(AFortCreativeMoveTool* MoveTool, AFortPlayerControllerAthena* FortPC, const FMenuItemRequest& Request)
+{
+    if (Request.bToolInHand && !IsInHand(MoveTool, FortPC))
+    {
+        return L"the phone was put away meanwhile";
+    }
+    if (VolumeAt(MoveTool, FortPC->GetPawn()->GetTransform().Translation) != Request.Volume.Get())
+    {
+        return L"the player went to another island meanwhile";
+    }
+    UObject* const MovementMode = reinterpret_cast<UObject*>(static_cast<UObjectInteractionBehavior*>(MoveTool->ActiveMovementMode));
+    bool bHoldsAnother = MovementMode && MovementMode != Request.MovementMode.Get();
+    const TStructArray<FCreativeSelectedActorInfo>& Selected = MoveTool->SelectedActors;
+    for (int32_t Index = 0; Index < Selected.Num() && !bHoldsAnother; ++Index)
+    {
+        UObject* const Actor = reinterpret_cast<UObject*>(static_cast<AActor*>(Selected[Index].Actor));
+        bHoldsAnother = Actor && !Request.Selected.ContainsByPredicate([Actor](const FWeakObjectPtr& Held) { return Held.Get() == Actor; });
+    }
+    return bHoldsAnother ? L"the phone took something else meanwhile" : nullptr;
+}
+
+static void MenuItemPartReady(int32_t Id)
+{
+    const int32_t Index = MenuItemRequests.IndexOfByPredicate([Id](const FMenuItemRequest& Request) { return Request.Id == Id; });
+    if (Index < 0 || --MenuItemRequests[Index].NumWaiting > 0)
+    {
+        return;
+    }
+    const FMenuItemRequest Request = MoveTemp(MenuItemRequests[Index]);
+    MenuItemRequests.RemoveAt(Index);
+    AFortCreativeMoveTool* const Tool = reinterpret_cast<AFortCreativeMoveTool*>(Request.Tool.Get());
+    if (!Tool)
+    {
+        return;
+    }
+    const FMenuItemRequest* const Previous = AnsweredMenuItem;
+    AnsweredMenuItem = &Request;
+    Tool->ServerAddItemToMoveTool_Implementation(reinterpret_cast<AFortPlayerControllerAthena*>(Request.Player.Get()), Request.Item.Get(), Request.bUseVolume);
+    AnsweredMenuItem = Previous;
+}
+
+// True while the menu's prefab, or a playset the prop is part of, has no record yet: the levels load in the background, and the
+// request goes on once they are in. The menu waits for ClientAddItemToMoveToolComplete meanwhile. What ReadPlaysetContent still
+// misses then, it loads at once.
 static bool WaitForPlaysetRecord(AFortCreativeMoveTool* MoveTool, AFortPlayerControllerAthena* FortPC, UObject* Item, bool bUseVolume)
 {
     UObject* const PlaysetObject = Item->IsA(UFortPlaysetItemDefinition::StaticClass()) ? Item : ObjectMember(Item, L"PlaysetToSpawn");
-    if (!PlaysetObject || !PlaysetObject->IsA(UFortPlaysetItemDefinition::StaticClass()))
+    TArray<UFortPlaysetItemDefinition*> Playsets;
+    // A prop no level has is made from its class (MakePlaysetPropTemplate).
+    TArray<FString> Classes;
+    if (PlaysetObject && PlaysetObject->IsA(UFortPlaysetItemDefinition::StaticClass()))
+    {
+        Playsets.Add(static_cast<UFortPlaysetItemDefinition*>(PlaysetObject));
+    }
+    else if (!PlaysetObject && UFortPlaysetItemDefinition::HasActorClassCount() && UFortPlaysetPropItemDefinition::HasAssociatedPlaysets()
+        && Item->IsA(UFortPlaysetPropItemDefinition::StaticClass()) && !ObjectMember(Item, L"ActorSaveRecord"))
+    {
+        const FString PropName = Item->GetName();
+        const FScriptMapLayout Layout = FScriptMap::GetScriptLayout(sizeof(FSoftObjectPtr), alignof(FSoftObjectPtr), sizeof(int32_t), alignof(int32_t));
+        const TArray<TAssetPtr<UObject>>& Owners = static_cast<UFortPlaysetPropItemDefinition*>(Item)->AssociatedPlaysets;
+        for (int32_t OwnerIndex = 0; OwnerIndex < Owners.Num(); ++OwnerIndex)
+        {
+            UObject* const Owner = SoftElementAt(Owners, OwnerIndex).LoadSynchronous();
+            if (!Owner || !Owner->IsA(UFortPlaysetItemDefinition::StaticClass()))
+            {
+                continue;
+            }
+            Playsets.Add(static_cast<UFortPlaysetItemDefinition*>(Owner));
+            const FScriptMap& Counts = static_cast<UFortPlaysetItemDefinition*>(Owner)->ActorClassCount;
+            for (int32_t Index = 0; Index < Counts.GetMaxIndex(); ++Index)
+            {
+                if (!Counts.IsValidIndex(Index))
+                {
+                    continue;
+                }
+                const FString Path = reinterpret_cast<const FSoftObjectPtr*>(Counts.GetData(Index, Layout))->ObjectID.AssetPathName.ToString();
+                if (IsClassOfPlaysetProp(Path.Mid(Path.Find(L".", ESearchCase::CaseSensitive, ESearchDir::FromEnd) + 1), PropName) && !Classes.Contains(Path)
+                    && !FindObject<UClass>(nullptr, *Path))
+                {
+                    Classes.Add(Path);
+                }
+            }
+        }
+    }
+    if (Playsets.Num() <= 0)
     {
         return false;
     }
-    const FWeakObjectPtr WeakTool(reinterpret_cast<UObject*>(MoveTool));
-    const FWeakObjectPtr WeakPlayer(reinterpret_cast<UObject*>(FortPC));
-    const FWeakObjectPtr WeakItem(Item);
-    return static_cast<UFortPlaysetItemDefinition*>(PlaysetObject)->RebuildLevelSaveRecordAsync(reinterpret_cast<UObject*>(FortPC), [WeakTool, WeakPlayer, WeakItem, bUseVolume]()
+
+    static int32_t LastId = 0;
+    const int32_t Id = ++LastId;
+    const auto PartReady = [Id]() { MenuItemPartReady(Id); };
+    int32_t NumWaiting = 0;
+    for (UFortPlaysetItemDefinition* const Playset : Playsets)
     {
-        if (AFortCreativeMoveTool* const Tool = reinterpret_cast<AFortCreativeMoveTool*>(WeakTool.Get()))
-        {
-            Tool->ServerAddItemToMoveTool_Implementation(reinterpret_cast<AFortPlayerControllerAthena*>(WeakPlayer.Get()), WeakItem.Get(), bUseVolume);
-        }
-    });
+        NumWaiting += Playset->RebuildLevelSaveRecordAsync(reinterpret_cast<UObject*>(FortPC), PartReady);
+    }
+    for (const FString& Class : Classes)
+    {
+        NumWaiting += UFortPlaysetItemDefinition::LoadAssetAsync(reinterpret_cast<UObject*>(FortPC), Class, PartReady);
+    }
+    if (NumWaiting <= 0)
+    {
+        return false;
+    }
+    // The answers come with the world's latent actions, never from the calls above.
+    FMenuItemRequest Request;
+    Request.Id = Id;
+    Request.Tool = FWeakObjectPtr(reinterpret_cast<UObject*>(MoveTool));
+    Request.Player = FWeakObjectPtr(reinterpret_cast<UObject*>(FortPC));
+    Request.Item = FWeakObjectPtr(Item);
+    Request.bUseVolume = bUseVolume;
+    Request.NumWaiting = NumWaiting;
+    Request.Asked = FPlatformTime::Seconds();
+    Request.View = ServerView(FortPC);
+    Request.Volume = FWeakObjectPtr(VolumeAt(MoveTool, Request.View.Pawn));
+    Request.bToolInHand = IsInHand(MoveTool, FortPC);
+    Request.MovementMode = FWeakObjectPtr(reinterpret_cast<UObject*>(static_cast<UObjectInteractionBehavior*>(MoveTool->ActiveMovementMode)));
+    const TStructArray<FCreativeSelectedActorInfo>& Selected = MoveTool->SelectedActors;
+    for (int32_t Index = 0; Index < Selected.Num(); ++Index)
+    {
+        Request.Selected.Add(FWeakObjectPtr(reinterpret_cast<UObject*>(static_cast<AActor*>(Selected[Index].Actor))));
+    }
+    MenuItemRequests.Add(MoveTemp(Request));
+    return true;
 }
 
 void AFortCreativeMoveTool::ServerAddItemToMoveTool_Implementation(AFortPlayerControllerAthena* FortPC, UObject* PlaysetToSpawn, bool bUseVolume)
 {
+    const FMenuItemRequest* const Waited = AnsweredMenuItem;
+    const double Started = FPlatformTime::Seconds();
+    if (!Waited)
+    {
+        MenuItemRequests.RemoveAll([this](const FMenuItemRequest& Request) { return !Request.Tool.Get() || Request.Tool.Get() == reinterpret_cast<UObject*>(this); });
+    }
     const wchar_t* Refusal = nullptr;
     if (!FortPC || !FortPC->GetPawn() || !PlaysetToSpawn)
     {
@@ -1782,11 +1949,15 @@ void AFortCreativeMoveTool::ServerAddItemToMoveTool_Implementation(AFortPlayerCo
     {
         Refusal = L"no edit rights here";
     }
+    else if (Waited)
+    {
+        Refusal = WhyMovedOn(this, FortPC, *Waited);
+    }
     else if (WaitForPlaysetRecord(this, FortPC, PlaysetToSpawn, bUseVolume))
     {
         return;
     }
-    else if (bUseVolume)
+    if (!Refusal && bUseVolume)
     {
         // 12.50's own body (slot 0x179, 0x...255CDD10) keeps Epic's frame: the mode is cleared, and with bUseVolume a
         // UFortPlaysetGrenadeItemDefinition's GetPlaysetToSpawn (0x...24F854A0) is read and dropped, the stripped call
@@ -1829,11 +2000,12 @@ void AFortCreativeMoveTool::ServerAddItemToMoveTool_Implementation(AFortPlayerCo
     if (!Refusal)
     {
         const TSharedPtr<FCreativeUserContent> Content = ReadPlaysetContent(this, PlaysetToSpawn);
-        Refusal = !Content ? L"its record has nothing to spawn" : !AddContentToMoveTool(FortPC, *Content) ? L"the phone didn't take it" : nullptr;
+        Refusal = !Content ? L"its record has nothing to spawn" : !AddContentToMoveTool(FortPC, *Content, Waited ? &Waited->View : nullptr) ? L"the phone didn't take it" : nullptr;
     }
     const TStructArray<FCreativeSelectedActorInfo>& Held = SelectedActors;
-    UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s takes the prefab %s from the menu: %s"), *GetNameSafe(reinterpret_cast<UObject*>(FortPC)), *NameOf(PlaysetToSpawn),
-        *(Refusal ? FString(L"refused, ") + Refusal : FString::Printf(L"%d actor(s) selected", Held.Num())));
+    UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s takes the prefab %s from the menu: %s (%.1f ms, asked %.0f ms ago)"), *GetNameSafe(reinterpret_cast<UObject*>(FortPC)), *NameOf(PlaysetToSpawn),
+        *(Refusal ? FString(L"refused, ") + Refusal : FString::Printf(L"%d actor(s) selected", Held.Num())), (FPlatformTime::Seconds() - Started) * 1000.0,
+        (FPlatformTime::Seconds() - (Waited ? Waited->Asked : Started)) * 1000.0);
     // The build's own body always ends with it, and the menu waits for it.
     if (Refusal)
     {

@@ -80,6 +80,7 @@ static void LoadRestrictedPlotFromDefault(UFortLevelSaveComponent* Component);
 static bool QueuePlayset(UFortLevelSaveComponent* Component, UAsyncTaskQueue* Queue, AFortVolume* Volume, const TAssetPtr<UObject>* Playset);
 static void ResetIslandSettings(UFortLevelSaveComponent* Component);
 static void SetLoadedLinkData(UFortLevelSaveComponent* Component, const FString& LinkJson);
+static bool WaitForPlaysetRecord(UFortLevelSaveComponent* Component, TFunction<void()> OnReady);
 
 namespace
 {
@@ -1732,6 +1733,26 @@ void UFortLevelSaveComponent::LoadFromDefault(uint32_t Status)
 #if WITH_SERVER_CODE
     // A new island: the record of its playset (the game's own reset of the record, which the reset's step of the same name
     // calls: the volume's playset's record, else a new one, valid), applied as the reset applies it.
+    // A playset the build's cook left without a record gets it first, its levels loaded in the background. The queue waits for
+    // this step's end meanwhile, and the player may be gone by then.
+    if (UFortCreativeRealEstatePlotItem* const Plot = LoadedPlot)
+    {
+        const FWeakObjectPtr WeakThis(this);
+        const FWeakObjectPtr WeakPlot(reinterpret_cast<UObject*>(Plot));
+        const FString User = AccountIdOfOwner.ToString();
+        const FString File = GetCloudSaveFileName();
+        if (WaitForPlaysetRecord(this, [WeakThis, WeakPlot, User, File, Status]()
+        {
+            UFortLevelSaveComponent* const This = static_cast<UFortLevelSaveComponent*>(WeakThis.Get());
+            if (This && !EndIfUnloaded(This, WeakPlot, User, File))
+            {
+                This->LoadFromDefault(Status);
+            }
+        }))
+        {
+            return;
+        }
+    }
     UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: No cloud save found. Loading default record for user %s cloudsave=%s - %u."), *AccountIdOfOwner.ToString(),
         *GetCloudSaveFileName(), Status);
     ResetLevelRecord();
@@ -1956,6 +1977,14 @@ void UFortLevelSaveComponent::OnPlotLoadComplete(const FAsyncTaskResult& Result)
     {
         Natives::UFortLevelSaveComponent_OnPlotLoadComplete(this, &Result);
     }
+}
+
+// True while the volume's playset has no record yet: OnReady runs once its levels are in, and asks again.
+static bool WaitForPlaysetRecord(UFortLevelSaveComponent* Component, TFunction<void()> OnReady)
+{
+    AFortVolume* const Volume = AFortVolume::HasCurrentPlayset() ? Component->GetVolume() : nullptr;
+    UFortPlaysetItemDefinition* const Playset = Volume ? static_cast<UFortPlaysetItemDefinition*>(Volume->CurrentPlayset) : nullptr;
+    return Playset && Playset->RebuildLevelSaveRecordAsync(reinterpret_cast<UObject*>(Volume), MoveTemp(OnReady));
 }
 
 void UFortLevelSaveComponent::ResetLevelRecord()
@@ -2197,6 +2226,20 @@ static void LoadRestrictedPlotFromDefault(UFortLevelSaveComponent* Component)
     AFortVolume* const Volume = Component->GetVolume();
     UAsyncTaskQueue* const Queue = Volume && UAsyncTaskQueue::IsAvailable() ? Volume->GetTaskQueue() : nullptr;
     if (!Queue || Component->bIsLoaded)
+    {
+        return;
+    }
+    // An island put into the space meanwhile keeps it.
+    const FWeakObjectPtr WeakComponent(Component);
+    const FWeakObjectPtr WeakPlot(reinterpret_cast<UObject*>(static_cast<UFortCreativeRealEstatePlotItem*>(Component->LoadedPlot)));
+    if (WaitForPlaysetRecord(Component, [WeakComponent, WeakPlot]()
+    {
+        UFortLevelSaveComponent* const This = static_cast<UFortLevelSaveComponent*>(WeakComponent.Get());
+        if (This && reinterpret_cast<UObject*>(static_cast<UFortCreativeRealEstatePlotItem*>(This->LoadedPlot)) == WeakPlot.Get())
+        {
+            LoadRestrictedPlotFromDefault(This);
+        }
+    }))
     {
         return;
     }
@@ -2985,10 +3028,40 @@ namespace
         bool bRootedPlayset = false;
         TArray<TFunction<void()>> OnReady;
     };
+
+    struct FPendingAssetLoad
+    {
+        int32_t Id = 0;
+        FWeakObjectPtr World;
+        TFunction<void()> OnReady;
+    };
 }
 
-static TArray<FPendingPlaysetSearch> PendingPlaysetSearches;
+// Never destroyed: at the process's exit a search still running would unroot objects the engine has already purged.
+static TArray<FPendingPlaysetSearch>& PendingPlaysetSearches = *new TArray<FPendingPlaysetSearch>();
+static TArray<FPendingAssetLoad>& PendingAssetLoads = *new TArray<FPendingAssetLoad>();
+// Both lists' last Id: the latent action manager tells the actions of one target apart by it.
+static int32_t LastPendingId = 0;
 static UFunction* PlaysetLevelLoadedFunction = nullptr;
+
+static DEFINE_FUNCTION(ExecHandlePlaysetLevelLoaded);
+
+// Whether LoadAsset can answer here: Core's native on the playset, made at the first need.
+static bool CanLoadInBackground()
+{
+    static bool bLooked = false;
+    if (!bLooked)
+    {
+        bLooked = true;
+        UFunction* const Signature = UKismetSystemLibrary::HasLoadAsset() ? UObject::StaticClass()->FindFunctionByName(FName(L"ExecuteUbergraph", FNAME_Find)) : nullptr;
+        if (Signature && Signature->ParmsSize == sizeof(int32_t) && Finder::ResolveClassFunctionMap())
+        {
+            PlaysetLevelLoadedFunction = UFortPlaysetItemDefinition::StaticClass()->AddNativeFunction(L"HandlePlaysetLevelLoaded", &ExecHandlePlaysetLevelLoaded, Signature);
+        }
+    }
+    return PlaysetLevelLoadedFunction != nullptr;
+}
+
 // The playset whose waiters are being answered: it is as ready as it gets, also when its level was in use.
 static const UFortPlaysetItemDefinition* AnsweredPlayset = nullptr;
 
@@ -3033,6 +3106,13 @@ static DEFINE_FUNCTION(ExecHandlePlaysetLevelLoaded)
     P_GET_PROPERTY(UIntProperty, Linkage);
     P_FINISH;
     P_NATIVE_BEGIN;
+    const int32_t AssetIndex = PendingAssetLoads.IndexOfByPredicate([Linkage](const FPendingAssetLoad& Pending) { return Pending.Id == Linkage; });
+    if (AssetIndex >= 0)
+    {
+        const TFunction<void()> OnReady = MoveTemp(PendingAssetLoads[AssetIndex].OnReady);
+        PendingAssetLoads.RemoveAt(AssetIndex);
+        OnReady();
+    }
     const int32_t Index = PendingPlaysetSearches.IndexOfByPredicate([Linkage](const FPendingPlaysetSearch& Pending) { return Pending.Id == Linkage; });
     if (Index >= 0)
     {
@@ -3062,18 +3142,8 @@ bool UFortPlaysetItemDefinition::RebuildLevelSaveRecordAsync(UObject* WorldConte
     {
         return false;
     }
-    static bool bLooked = false;
-    if (!bLooked)
-    {
-        bLooked = true;
-        UFunction* const Signature = UKismetSystemLibrary::HasLoadAsset() ? UObject::StaticClass()->FindFunctionByName(FName(L"ExecuteUbergraph", FNAME_Find)) : nullptr;
-        if (Signature && Signature->ParmsSize == sizeof(int32_t) && Finder::ResolveClassFunctionMap())
-        {
-            PlaysetLevelLoadedFunction = StaticClass()->AddNativeFunction(L"HandlePlaysetLevelLoaded", &ExecHandlePlaysetLevelLoaded, Signature);
-        }
-    }
     UWorld* const World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
-    if (!PlaysetLevelLoadedFunction || !World)
+    if (!World || !CanLoadInBackground())
     {
         RebuildLevelSaveRecord();
         return false;
@@ -3085,9 +3155,8 @@ bool UFortPlaysetItemDefinition::RebuildLevelSaveRecordAsync(UObject* WorldConte
         Running->OnReady.Add(MoveTemp(OnReady));
         return true;
     }
-    static int32_t LastId = 0;
     FPendingPlaysetSearch Pending;
-    Pending.Id = ++LastId;
+    Pending.Id = ++LastPendingId;
     Pending.Search = MakeShared<FPlaysetLevelSearch>(this);
     Pending.World = FWeakObjectPtr(reinterpret_cast<UObject*>(World));
     if (Pending.Search->IsDone() || !RequestNextLevel(Pending))
@@ -3105,6 +3174,31 @@ bool UFortPlaysetItemDefinition::RebuildLevelSaveRecordAsync(UObject* WorldConte
     }
     Pending.OnReady.Add(MoveTemp(OnReady));
     PendingPlaysetSearches.Add(MoveTemp(Pending));
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool UFortPlaysetItemDefinition::LoadAssetAsync(UObject* WorldContextObject, const FString& AssetPath, TFunction<void()> OnReady)
+{
+#if WITH_SERVER_CODE
+    UWorld* const World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+    if (!World || !CanLoadInBackground())
+    {
+        return false;
+    }
+    PendingAssetLoads.RemoveAll([World](const FPendingAssetLoad& Pending) { return Pending.World.Get() != reinterpret_cast<UObject*>(World); });
+    FPendingAssetLoad Pending;
+    Pending.Id = ++LastPendingId;
+    Pending.World = FWeakObjectPtr(reinterpret_cast<UObject*>(World));
+    Pending.OnReady = MoveTemp(OnReady);
+    // The class's default object is told: it is never collected.
+    if (!UKismetSystemLibrary::LoadAsset(reinterpret_cast<UObject*>(World), AssetPath, FLatentActionInfo{ Pending.Id, Pending.Id, PlaysetLevelLoadedFunction->GetFName(), StaticClass()->GetDefaultObject() }))
+    {
+        return false;
+    }
+    PendingAssetLoads.Add(MoveTemp(Pending));
     return true;
 #else
     return false;

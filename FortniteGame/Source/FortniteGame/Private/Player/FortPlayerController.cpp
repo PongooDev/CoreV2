@@ -44,6 +44,7 @@
 #include "Items/FortPickup.h"
 #include "Items/FortPickupInstigatorRegistryComponent.h"
 #include "Items/FortQuickBars.h"
+#include "Kismet/GameplayStatics.h"
 #include "Finder.h"
 #include "GameFramework/Character.h"
 #include "Log.h"
@@ -2429,6 +2430,36 @@ void AFortPlayerController::DropAllItems(const UFortItemDefinition* IgnoreItemDe
 #endif
 }
 
+// Whether the player holds an item of the definition or stands at a pickup of one.
+static bool HoldsOrReachesItem(AFortPlayerController* PlayerController, const UFortItemDefinition* ItemDefinition)
+{
+    AFortInventory* Inventory = PlayerController->WorldInventory;
+    AFortPawn* Pawn = PlayerController->MyFortPawn;
+    if (!Inventory || !Pawn)
+    {
+        return false;
+    }
+    for (UFortWorldItem* Item : Inventory->Inventory.ItemInstances)
+    {
+        if (Item && static_cast<UFortItemDefinition*>(static_cast<FFortItemEntry&>(Item->ItemEntry).ItemDefinition) == ItemDefinition)
+        {
+            return true;
+        }
+    }
+    // Wider than any interact press reaches, for a player and a pickup that moved since. The build reflects no such reach.
+    constexpr float MaxDistance = 1000.0f;
+    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(Pawn, AFortPickup::StaticClass()))
+    {
+        AFortPickup* Pickup = static_cast<AFortPickup*>(Actor);
+        if (Pickup && !Pickup->IsPendingKill() && static_cast<UFortItemDefinition*>(static_cast<FFortItemEntry&>(Pickup->PrimaryPickupItemEntry).ItemDefinition) == ItemDefinition
+            && Actor->GetDistanceTo(reinterpret_cast<AActor*>(Pawn)) <= MaxDistance)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 void AFortPlayerController::ServerDropAllItems_Implementation(const UFortItemDefinition* IgnoreItemDef)
 {
 #if WITH_SERVER_CODE
@@ -2440,7 +2471,15 @@ void AFortPlayerController::ServerDropAllItems_Implementation(const UFortItemDef
         UE_LOG(LogFort, Warning, TEXT("ServerDropAllItems: %s asked to drop all for %s, which isn't a gadget that drops all on equip"), *GetName(), IgnoreItemDef ? *IgnoreItemDef->GetName() : TEXT("nothing"));
         return;
     }
-    DropAllItems(IgnoreItemDef);
+    // The gadget has to be the player's own or one it is taking: the RPC names any definition.
+    if (!HoldsOrReachesItem(this, IgnoreItemDef))
+    {
+        UE_LOG(LogFort, Warning, TEXT("ServerDropAllItems: %s asked to drop all for %s, which it neither holds nor stands at"), *GetName(), *IgnoreItemDef->GetName());
+        return;
+    }
+    // 7.40 on, the body asks the item for this tag before the stripped call: the taker keeps the building materials.
+    static const FName KeepsMaterialsTag(L"Weapon.KeepsMaterialsOnDropAll", FNAME_Find);
+    DropAllItems(IgnoreItemDef, nullptr, !KeepsMaterialsTag.IsNone() && Gadget->GameplayTags.HasTag(FGameplayTag{ KeepsMaterialsTag }));
 #endif
 }
 
@@ -3440,7 +3479,7 @@ void AFortPlayerController::HookVTables()
     }
 
     // ServerDropAllItems (#297): only where the build has the RPC and its body is the shared empty function (4.1's slot
-    // 0x1A7 in every controller class).
+    // 0x1A7 in every controller class) or, from 7.40, only asks for the item's tag.
     if (UFunction* DropAllFunction = FindStaticFunction_ServerDropAllItems())
     {
         const int32_t DropAllIndex = Finder::ImplementationIndex(DropAllFunction);
@@ -3450,7 +3489,7 @@ void AFortPlayerController::HookVTables()
             UClass* Class = *It;
             UObject* ClassDefault = Class->IsChildOf(StaticClass()) ? Class->GetDefaultObject(false) : nullptr;
             void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
-            if (VTable && VTable[DropAllIndex] == Natives::SharedEmptyFunction)
+            if (VTable && (VTable[DropAllIndex] == Natives::SharedEmptyFunction || Finder::IsStrippedServerDropAllItems(reinterpret_cast<uintptr_t>(VTable[DropAllIndex]))))
             {
                 Hooks::SwapVTable(L"AFortPlayerController::ServerDropAllItems_Implementation", VTable, DropAllIndex, reinterpret_cast<void*>(&ServerDropAllItems_ImplementationHK));
                 ++Swapped;

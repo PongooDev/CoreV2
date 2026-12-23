@@ -23311,6 +23311,17 @@ bool Finder::IsStubFunction(uintptr_t Function)
         || Finder::BodyIs(Function, { 0x0F, 0x57, 0xC0, 0xC3 });
 }
 
+bool Finder::IsStrippedServerDropAllItems(uintptr_t Function)
+{
+    // The same 0x3B bytes from 7.40 to 13.30 (13.20 CL-13777676 0x287E700): sub rsp, 28h; test rdx, rdx; jz; ...
+    // lea rbx, [rdx+30h] (the item's IGameplayTagAssetInterface); mov rdi, [rbx]; call <the native tags>; mov rcx, rbx;
+    // mov rdx, [rax+tag]; call [rdi+18h] (HasMatchingGameplayTag), the frame's end and ret, its answer unused.
+    return IsInText(Function) && IsInText(Function + 0x3B) && FindInstruction(Function, Function + 0x3B, {
+        0x48, 0x83, 0xEC, 0x28, 0x48, 0x85, 0xD2, 0x74, -1, 0x48, 0x89, 0x5C, 0x24, 0x30, 0x48, 0x8D, 0x5A, -1, 0x48, 0x89, 0x7C, 0x24, 0x20,
+        0x48, 0x8B, 0x3B, 0xE8, -1, -1, -1, -1, 0x48, 0x8B, 0xCB, 0x48, 0x8B, 0x90, -1, -1, -1, -1, 0xFF, 0x57, 0x18,
+        0x48, 0x8B, 0x7C, 0x24, 0x20, 0x48, 0x8B, 0x5C, 0x24, 0x30, 0x48, 0x83, 0xC4, 0x28, 0xC3 }) == Function;
+}
+
 uint8_t* Finder::StrippedCallIn(uintptr_t Function, bool (*Stripped)(uintptr_t))
 {
     uint8_t* Site = nullptr;

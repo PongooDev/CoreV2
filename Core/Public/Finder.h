@@ -1188,6 +1188,9 @@ namespace Finder
     // it, so FMemory::Free for each of its arrays, then ret or return null, is all that is left of it. No other call, no
     // write but the frame's.
     bool FreesArgumentsOnly(uintptr_t Function);
+    // AFortPlayerController::ServerDropAllItems_Implementation with its DropAllItems call stripped: it still asks the item
+    // for Weapon.KeepsMaterialsOnDropAll, then returns.
+    bool IsStrippedServerDropAllItems(uintptr_t Function);
     // The function's one direct call whose target Stripped accepts; null with none or several.
     uint8_t* StrippedCallIn(uintptr_t Function, bool (*Stripped)(uintptr_t));
     // StrippedCallIn for an exec: its call of the native's stripped body.

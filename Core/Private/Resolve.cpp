@@ -22645,11 +22645,15 @@ bool Finder::ResolveAccountInventoryChangedLive()
     // 0xFFFF8008908C07C0): mov rbx, [rdi+0E8h] (the profile); add rbx, 0E8h (12.00 0F8h: the delegate); the 0x30-byte
     // instance's allocation; then lea rax, OnAccountInventoryChanged; mov [instance+10h], rax. The add is the last
     // add r64, imm32 before that lea, and the load of the same register just before it is the player info's member.
+    // Up to 6.00 the instance is made in a call, and the add comes right after the lea (4.1 0xCD7FCB: mov rcx, [rbx+0E8h];
+    // lea r9, OnAccountInventoryChanged; add rcx, 1C0h; 1.7.2 1B0h, 5.41 and 6.00 160h). The last add before the lea
+    // is there another delegate's, which the lines above it bind (4.1 +0x150, no arguments).
     const uintptr_t Handler = reinterpret_cast<uintptr_t>(Natives::UFortRegisteredPlayerInfo_OnAccountInventoryChanged);
     ptrdiff_t ProfileMember = -1;
     for (const uintptr_t Lea : Handler ? Finder::AddressRefs(Handler) : std::vector<uintptr_t>())
     {
-        for (uintptr_t Add = Lea - 7; Add + 0x60 >= Lea && IsInText(Add) && Natives::UFortRegisteredPlayerInfo_AccountInventoryChangedDelegate < 0; --Add)
+        const bool bAddFollows = (Byte(Lea + 7) == 0x48 || Byte(Lea + 7) == 0x49) && Byte(Lea + 8) == 0x81 && (Byte(Lea + 9) & 0xF8) == 0xC0;
+        for (uintptr_t Add = bAddFollows ? Lea + 7 : Lea - 7; Add + 0x60 >= Lea && IsInText(Add) && Natives::UFortRegisteredPlayerInfo_AccountInventoryChangedDelegate < 0; --Add)
         {
             const uint8_t AddRex = Byte(Add);
             const uint8_t AddModRM = Byte(Add + 2);

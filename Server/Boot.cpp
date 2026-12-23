@@ -43,6 +43,7 @@
 #include "Athena/Mutators/FortAthenaMutator_Wax.h"
 #include "Athena/Mutators/FortAthenaMutator_GG.h"
 #include "Athena/Mutators/FortAthenaMutator_GiveItemsAtGamePhaseStep.h"
+#include "Athena/Mutators/FortAthenaMutator_GiveItemsAtPhase.h"
 #include "Athena/Mutators/FortAthenaMutator_Crucible.h"
 #include "Athena/Mutators/FortAthenaMutator_LoadoutSwap.h"
 #include "Athena/Mutators/FortAthenaMutator_Payback.h"
@@ -837,6 +838,8 @@ static void InstallHooks()
             AFortAthenaMutator_DeployToVehicle::HookVTables();
             // 8.00+ LTM items: the give-items mutators' natives (Food Fight's glider and grappler, Gun Game, Air Royale; #643).
             AFortAthenaMutator_GiveItemsAtGamePhaseStep::HookNatives();
+            // The same under 7.40's name, its one give-items mutator.
+            AFortAthenaMutator_GiveItemsAtPhase::HookNatives();
             // 13.30+: Payback!'s marks and double points.
             AFortAthenaMutator_Payback::HookNatives();
             // 9.30's Swap: each rotation's loadout, stripped from SetLoadout (#731).

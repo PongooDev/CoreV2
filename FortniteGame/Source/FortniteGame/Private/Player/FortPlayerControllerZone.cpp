@@ -7,6 +7,7 @@
 #include "AttributeSet.h"
 #include "Abilities/FortAbilitySet.h"
 #include "Athena/Mutators/FortAthenaMutator_GiveItemsAtGamePhaseStep.h"
+#include "Athena/Mutators/FortAthenaMutator_GiveItemsAtPhase.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortGameState.h"
@@ -514,7 +515,7 @@ int32_t AFortPlayerControllerZone::ApplyInventoryGadgetData()
     AFortInventory* Inventory = Role == ROLE_Authority && Pawn ? static_cast<AFortInventory*>(WorldInventory) : nullptr;
     static UClass* const InventoryOwnerInterfaceClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortInventoryOwnerInterface");
     if (!Inventory || !CanApplyInventoryGadgetData() || !InventoryOwnerInterfaceClass || !Natives::UObject_GetInterfaceAddress
-        || !AFortAthenaMutator_GiveItemsAtGamePhaseStep::AreNativesRestored())
+        || (!AFortAthenaMutator_GiveItemsAtGamePhaseStep::AreNativesRestored() && !AFortAthenaMutator_GiveItemsAtPhase::AreNativesRestored()))
     {
         return 0;
     }

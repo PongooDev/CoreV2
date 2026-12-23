@@ -55,7 +55,11 @@ void AFortAthenaVehicleSpawner::BeginPlay()
 
 void AFortAthenaVehicleSpawner::SpawnVehicle()
 {
-    ProcessEvent(FindStaticFunction_SpawnVehicle(), nullptr);
+    // As Epic's (21.40 0x147DBFCD0, FindFunctionChecked by name): the native UFunction would run the empty _Implementation.
+    if (UFunction* const Function = FindFunction(FindStaticFunction_SpawnVehicle()->GetFName()))
+    {
+        ProcessEvent(Function, nullptr);
+    }
 }
 
 UClass* AFortAthenaVehicleSpawner::GetVehicleClass() const

@@ -3,7 +3,8 @@
 #include "Delegates/Delegate.h"
 #include "Engine/EngineTypes.h"
 
-// DECLARE_DELEGATE(FTimerDelegate): what a timer calls. Core binds its own with FTimerDelegate::CreateLambda.
+// DECLARE_DELEGATE(FTimerDelegate): what a timer calls. Core binds its own with FTimerDelegate::CreateLambda, or
+// CreateWeakLambda for a timer that ends with its object.
 using FTimerDelegate = TBaseDelegate<void>;
 
 // The engine's timer manager (Engine/Public/TimerManager.h): the game instance's, which UWorld::GetTimerManager hands
@@ -12,9 +13,10 @@ using FTimerDelegate = TBaseDelegate<void>;
 // FTimerManager::InternalSetTimer (SetTimer is inline in Epic's header): the delegate goes in as an
 // FTimerUnifiedDelegate's FuncDelegate, as SetTimer(FTimerHandle&, FTimerDelegate const&, ...) does.
 //
-// A delegate Core makes has no UObject, so the timer manager never clears it with an object
-// (ClearAllTimersForObject): a Core timer checks what it works on (a weak pointer) when it runs, and one that has to
-// stop simply doesn't set itself again. The game instance's timer manager outlives the world.
+// A CreateLambda timer has no UObject, so the timer manager never clears it with an object (ClearAllTimersForObject) and it
+// outlives the world with the game instance's timer manager: it checks what it works on (a weak pointer) when it runs, and
+// one that has to stop simply doesn't set itself again. A CreateWeakLambda one is its object's: the timer manager drops it
+// once the object is gone.
 class FTimerManager
 {
 public:

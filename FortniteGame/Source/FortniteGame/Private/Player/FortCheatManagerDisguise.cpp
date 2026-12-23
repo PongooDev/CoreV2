@@ -1310,7 +1310,7 @@ static void FollowDisguises()
     FollowDisguisesWorld = World;
     if (World)
     {
-        World->GetTimerManager().SetTimer(FollowDisguisesHandle, FTimerDelegate::CreateLambda([]()
+        World->GetTimerManager().SetTimer(FollowDisguisesHandle, FTimerDelegate::CreateWeakLambda(World, []()
         {
             for (FDisguise& Disguise : Disguises)
             {
@@ -2369,7 +2369,7 @@ static void StartScaleReplicationTimer(AActor* Actor)
     }
     StopScaleReplicationTimer();
     ScaleReplicationsWorld = World;
-    World->GetTimerManager().SetTimer(ScaleReplicationsHandle, FTimerDelegate::CreateLambda([]() { TickScaleReplications(); }), ScaleReplicationInterval, true);
+    World->GetTimerManager().SetTimer(ScaleReplicationsHandle, FTimerDelegate::CreateWeakLambda(World, []() { TickScaleReplications(); }), ScaleReplicationInterval, true);
 }
 
 static void ReplicateScale(AActor* Actor)
@@ -2848,7 +2848,7 @@ static void KeepPossessionViews()
     PossessionViewWorld = World;
     if (World)
     {
-        World->GetTimerManager().SetTimer(PossessionViewHandle, FTimerDelegate::CreateLambda([]()
+        World->GetTimerManager().SetTimer(PossessionViewHandle, FTimerDelegate::CreateWeakLambda(World, []()
         {
             for (FPossession& Possession : Possessions)
             {

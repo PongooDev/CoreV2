@@ -4641,14 +4641,7 @@ static void StartTimeElapsedStatEvents(AFortGameModeAthena* GameMode)
     {
         return;
     }
-    const FWeakObjectPtr WeakGameMode(GameMode);
-    World->GetTimerManager().SetTimer(Events.TimeElapsedTimer, FTimerDelegate::CreateLambda([WeakGameMode]()
-    {
-        if (AFortGameModeAthena* Athena = static_cast<AFortGameModeAthena*>(WeakGameMode.Get()))
-        {
-            Athena->SendTimeElapsedStatEvents();
-        }
-    }), TimeElapsedInterval, true);
+    World->GetTimerManager().SetTimer(Events.TimeElapsedTimer, FTimerDelegate::CreateWeakLambda(GameMode, [GameMode]() { GameMode->SendTimeElapsedStatEvents(); }), TimeElapsedInterval, true);
 #endif
 }
 
@@ -6017,6 +6010,8 @@ namespace
     // 9.00's game mode keeps these in unreflected members (+0xA10 the timer, +0xA18 what is left to clear, +0xA28 what stays).
     struct FAreaClearing
     {
+        // Whose areas these are: the server's next match has a game mode of its own, and starts with none.
+        TWeakObjectPtr<AFortGameModeAthena> GameMode;
         FTimerHandle TimerHandle;
         TArray<FWeakObjectPtr> BuildingsToClear;
         TArray<FWeakObjectPtr> ActorsToKeep;
@@ -6061,6 +6056,14 @@ void AFortGameModeAthena::ClearArea(const FClearAreaParams& Area, AActor* Keep)
     {
         return;
     }
+    if (AreaClearing.GameMode.Get() != this)
+    {
+        // The last game mode's timer went with it (CreateWeakLambda).
+        AreaClearing.GameMode = this;
+        AreaClearing.TimerHandle.Invalidate();
+        AreaClearing.BuildingsToClear.Empty();
+        AreaClearing.ActorsToKeep.Empty();
+    }
     AreaClearing.ActorsToKeep.AddUnique(FWeakObjectPtr(reinterpret_cast<UObject*>(Keep)));
     TArray<AActor*> ActorsToKeep;
     for (const FWeakObjectPtr& Kept : AreaClearing.ActorsToKeep)
@@ -6102,22 +6105,12 @@ void AFortGameModeAthena::ClearArea(const FClearAreaParams& Area, AActor* Keep)
     {
         return;
     }
-    const TWeakObjectPtr<AFortGameModeAthena> WeakThis(this);
-    World->GetTimerManager().SetTimer(AreaClearing.TimerHandle, FTimerDelegate::CreateLambda([WeakThis]()
+    World->GetTimerManager().SetTimer(AreaClearing.TimerHandle, FTimerDelegate::CreateWeakLambda(this, [this]()
     {
-        AFortGameModeAthena* const GameMode = WeakThis.Get();
-        if (GameMode)
-        {
-            ClearNextBuilding(GameMode);
-        }
-        else
-        {
-            AreaClearing.BuildingsToClear.Empty();
-        }
+        ClearNextBuilding(this);
         if (AreaClearing.BuildingsToClear.Num() == 0)
         {
-            UWorld* const TimerWorld = GameMode ? GameMode->GetWorld() : nullptr;
-            (TimerWorld ? TimerWorld->GetTimerManager() : FTimerManager::Fallback()).ClearTimer(AreaClearing.TimerHandle);
+            GetWorld()->GetTimerManager().ClearTimer(AreaClearing.TimerHandle);
             AreaClearing.ActorsToKeep.Empty();
         }
     }), 0.05f, true);

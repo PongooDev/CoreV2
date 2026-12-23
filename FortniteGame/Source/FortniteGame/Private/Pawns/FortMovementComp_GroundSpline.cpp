@@ -9,6 +9,7 @@
 #include "ReflectionParams.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
+#include "UObject/ObjectKey.h"
 #include "UObject/StructOnScope.h"
 #include "Logging/LogMacros.h"
 
@@ -86,7 +87,7 @@ struct FReplicatedSplineMovementTimer
     FTimerHandle Handle;
     float LastDistance = -1.0f;
 };
-static TMap<const UFortMovementComp_GroundSpline*, FReplicatedSplineMovementTimer> ReplicatedSplineMovementTimers;
+static TMap<FObjectKey, FReplicatedSplineMovementTimer> ReplicatedSplineMovementTimers;
 
 // Core's best guess at the server code the 12.50 tick (0x20C1FD0) lost: on authority it moves DistanceAlongSpline and
 // broadcasts OnCrossedSplinePoint, but nothing in the build writes ReplicatedSplineMovement after placement, so every
@@ -133,33 +134,27 @@ static void StartReplicatedSplineMovementUpdates(UFortMovementComp_GroundSpline*
         return;
     }
     Timer.LastDistance = -1.0f;
-    const TWeakObjectPtr<UFortMovementComp_GroundSpline> WeakComponent(Component);
-    const UFortMovementComp_GroundSpline* const Key = Component;
-    World->GetTimerManager().SetTimer(Timer.Handle, FTimerDelegate::CreateLambda([WeakComponent, Key]()
+    World->GetTimerManager().SetTimer(Timer.Handle, FTimerDelegate::CreateWeakLambda(Component, [Component]()
     {
-        FReplicatedSplineMovementTimer* const Timer = ReplicatedSplineMovementTimers.Find(Key);
-        UFortMovementComp_GroundSpline* const Component = WeakComponent.Get();
-        UWorld* const World = Component ? Component->GetWorld() : nullptr;
-        const float Distance = Component ? GetDistanceAlongSpline(Component) : -1.0f;
+        FReplicatedSplineMovementTimer& Timer = ReplicatedSplineMovementTimers.FindChecked(Component);
+        const float Distance = GetDistanceAlongSpline(Component);
         // At rest: asked to stop, and no further along than at the last write.
-        if (!Timer || !Component || Distance < 0.0f || (Component->TargetSpeeds.Speed <= 0.0f && Distance == Timer->LastDistance))
+        if (Distance < 0.0f || (Component->TargetSpeeds.Speed <= 0.0f && Distance == Timer.LastDistance))
         {
-            if (Timer)
-            {
-                FTimerHandle Handle = Timer->Handle;
-                ReplicatedSplineMovementTimers.Remove(Key);
-                if (World)
-                {
-                    World->GetTimerManager().ClearTimer(Handle);
-                }
-            }
-            if (Component && Distance >= 0.0f)
+            if (Distance >= 0.0f)
             {
                 UpdateReplicatedSplineMovement(Component, TEXT("at rest"));
             }
+            FTimerHandle Handle = Timer.Handle;
+            ReplicatedSplineMovementTimers.Remove(Component);
+            // Last: before 4.20 clearing the timer that runs frees this lambda and its capture.
+            if (UWorld* const World = Component->GetWorld())
+            {
+                World->GetTimerManager().ClearTimer(Handle);
+            }
             return;
         }
-        Timer->LastDistance = Distance;
+        Timer.LastDistance = Distance;
         UpdateReplicatedSplineMovement(Component, nullptr);
     }), ReplicatedSplineMovementInterval, true);
 #endif

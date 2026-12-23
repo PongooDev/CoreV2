@@ -30,6 +30,15 @@ public:
         return Result;
     }
 
+    // A lambda that runs only while InUserObject lives.
+    template <typename UserClass, typename FunctorType, typename... VarTypes>
+    static TBaseDelegate CreateWeakLambda(UserClass* InUserObject, FunctorType&& InFunctor, VarTypes... Vars)
+    {
+        TBaseDelegate Result;
+        new (Result) TWeakBaseFunctorDelegateInstance<UserClass, RetType(ParamTypes...), std::remove_cvref_t<FunctorType>, VarTypes...>(InUserObject, std::forward<FunctorType>(InFunctor), Vars...);
+        return Result;
+    }
+
     // InUserObject's member function, while the object lives (UserClass: Core's view of its class).
     template <typename UserClass, typename... VarTypes>
     static TBaseDelegate CreateUObject(UserClass* InUserObject, typename TBaseUObjectMethodDelegateInstance<false, UserClass, RetType(ParamTypes...), VarTypes...>::FMethodPtr InFunc, VarTypes... Vars)

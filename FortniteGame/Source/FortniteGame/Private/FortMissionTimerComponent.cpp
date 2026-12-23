@@ -92,13 +92,7 @@ void UFortMissionTimerComponent::StartQuestTimeElapsedTimer()
     // 🟡 No data of the build names the interval. The rows ask for at least 15, 30 and 45 minutes, so a minute is exact enough.
     constexpr float QuestTimeElapsedInterval = 60.0f;
     FTimerHandle QuestTimeElapsedTimerHandle;
-    World->GetTimerManager().SetTimer(QuestTimeElapsedTimerHandle, FTimerDelegate::CreateLambda([WeakThis = TWeakObjectPtr<UFortMissionTimerComponent>(this)]()
-    {
-        if (UFortMissionTimerComponent* const Timer = WeakThis.Get())
-        {
-            Timer->SendQuestTimeElapsed();
-        }
-    }), QuestTimeElapsedInterval, true);
+    World->GetTimerManager().SetTimer(QuestTimeElapsedTimerHandle, FTimerDelegate::CreateWeakLambda(this, [this]() { SendQuestTimeElapsed(); }), QuestTimeElapsedInterval, true);
     UE_LOG(LogFortMission, Log, TEXT("Quests: %s's elapsed time moves its players' quests, one TimeElapsed event each %g s"), *Owner->GetName(), QuestTimeElapsedInterval);
 #endif
 }

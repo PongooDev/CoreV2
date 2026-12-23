@@ -138,6 +138,76 @@ private:
     FDelegateHandle Handle;
 };
 
+// A lambda bound to a UObject by a weak pointer (CreateWeakLambda), as Epic's: safe to execute only while the object lives.
+// FTimerManager::Tick drops a looping timer whose delegate isn't bound any more. The timer manager is the game instance's
+// and outlives the world, so a looping CreateLambda timer goes on in the next match.
+template <typename UserClass, typename FuncType, typename FunctorType, typename... VarTypes>
+class TWeakBaseFunctorDelegateInstance;
+
+template <typename UserClass, typename RetType, typename... ParamTypes, typename FunctorType, typename... VarTypes>
+class TWeakBaseFunctorDelegateInstance<UserClass, RetType(ParamTypes...), FunctorType, VarTypes...> : public IBaseDelegateInstance<RetType(ParamTypes...)>
+{
+public:
+    TWeakBaseFunctorDelegateInstance(UserClass* InContextObject, const FunctorType& InFunctor, VarTypes... Vars)
+        : ContextObject(InContextObject), Functor(InFunctor), Payload(Vars...), Handle(FDelegateHandle::GenerateNewHandle)
+    {
+        DelegateInstance::UseBuildVTable(this);
+    }
+
+    TWeakBaseFunctorDelegateInstance(UserClass* InContextObject, FunctorType&& InFunctor, VarTypes... Vars)
+        : ContextObject(InContextObject), Functor(std::move(InFunctor)), Payload(Vars...), Handle(FDelegateHandle::GenerateNewHandle)
+    {
+        DelegateInstance::UseBuildVTable(this);
+    }
+
+    TWeakBaseFunctorDelegateInstance(const TWeakBaseFunctorDelegateInstance& Other)
+        : ContextObject(Other.ContextObject), Functor(Other.Functor), Payload(Other.Payload), Handle(Other.Handle)
+    {
+        DelegateInstance::UseBuildVTable(this);
+    }
+
+    FName GetFunctionName() const final { return FName(); }
+    UObject* GetUObject() const final { return reinterpret_cast<UObject*>(ContextObject.Get()); }
+    const void* GetRawMethodPtr() const final { return nullptr; }
+    const void* GetRawUserObject() const final { return ContextObject.Get(); }
+    EDelegateInstanceType::Type GetType() const final { return EDelegateInstanceType::Functor; }
+    bool HasSameObject(const void* InContextObject) const final { return InContextObject && ContextObject.Get(true) == InContextObject; }
+    bool IsCompactable() const final { return !ContextObject.Get(true); }
+    bool IsSafeToExecute() const final { return ContextObject.Get() != nullptr; }
+    FDelegateHandle GetHandle() const final { return Handle; }
+
+    void CreateCopy(FDelegateBase& Base) final
+    {
+        new (Base) TWeakBaseFunctorDelegateInstance(*this);
+    }
+
+    bool IsSameFunction(const IBaseDelegateInstance<RetType(ParamTypes...)>&) const final
+    {
+        return false;
+    }
+
+    RetType Execute(ParamTypes... Params) const final
+    {
+        return Payload.ApplyAfter(Functor, Params...);
+    }
+
+    bool ExecuteIfSafe(ParamTypes... Params) const final
+    {
+        if (ContextObject.Get())
+        {
+            TWeakBaseFunctorDelegateInstance::Execute(Params...);
+            return true;
+        }
+        return false;
+    }
+
+private:
+    TWeakObjectPtr<UserClass> ContextObject;
+    mutable std::remove_const_t<FunctorType> Functor;
+    TTuple<VarTypes...> Payload;
+    FDelegateHandle Handle;
+};
+
 // A UObject's member function (CreateUObject, AddUObject), held by a weak pointer: it runs only while the object lives,
 // and a multicast delegate compacts it out once the object is gone. UserClass is Core's view of the object's class.
 template <bool bConst, class UserClass, typename FuncType, typename... VarTypes>

@@ -239,7 +239,7 @@ void AFortGameModeOutpost::KeepStructureLimit()
     Watch.GameMode = FWeakObjectPtr(this);
     FindTemplateId(this);
     Ask();
-    World->GetTimerManager().SetTimer(Watch.AskTimerHandle, FTimerDelegate::CreateLambda([]() { Ask(); }), AskInterval, true);
+    World->GetTimerManager().SetTimer(Watch.AskTimerHandle, FTimerDelegate::CreateWeakLambda(this, []() { Ask(); }), AskInterval, true);
     if (KeepStructureLimitAtMatchStartFunction && HasOnHandleMatchHasStarted())
     {
         FMulticastScriptDelegate& MatchHasStarted = OnHandleMatchHasStarted;

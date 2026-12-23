@@ -760,6 +760,9 @@ private:
     // The last resort, without a path: straight at the goal, around what blocks the way (traces ahead at knee and head
     // height across the capsule's width: jump a low obstacle, turn to the side that opens up from a wall).
     void SteerAroundObstacles(FVector& Direction, float Now);
+    // Steered too: no step off an edge with nothing to land on within a survivable fall. It turns along the edge, or breaks
+    // down through the roof it is on. True when it stands instead (no way open, or its way down has begun).
+    bool AvoidDrop(FVector& Direction, const FVector& SteerGoal, float Now);
     // On a path: a fence, hedge or railing just ahead, lower than the pawn's jump and thin, is jumped on the run.
     bool JumpLowObstacleAhead(const FVector& Direction, float Now);
     // A closed door right ahead (on the path or the steered heading) is opened with the wall's own interaction, as a
@@ -1363,6 +1366,11 @@ private:
     bool bHasSteerTarget = false;
     bool bRegisteredInvoker = false;
     float NextObstacleProbe = 0.0f;
+    float NextDropProbe = 0.0f;
+    bool bHeldAtDrop = false;
+    // The last drop it was turned away from, and the first of those that came less than 10 s after one another.
+    float LastDropTime = -100.0f;
+    float DropsSince = 0.0f;
     float AvoidUntil = 0.0f;
     FVector AvoidDirection;
     // The side (1 left, -1 right, 0 none yet) the bot last turned to around an obstacle: it keeps to it.

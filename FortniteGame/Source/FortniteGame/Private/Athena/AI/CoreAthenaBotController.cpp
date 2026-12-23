@@ -7990,7 +7990,7 @@ void FCoreAthenaBotController::MoveTowards(const FVector& Destination, float Now
     OpenDoorInTheWay(Direction, Now);
     SteerAroundObstacles(Direction, Now);
     // Steered, it runs straight off a cliff's edge (a path goes round, or ends there and hands over to the steering).
-    if (BridgeGap(Now, Location, Direction))
+    if (BridgeGap(Now, Location, Direction) || AvoidDrop(Direction, SteerGoal, Now))
     {
         return;
     }
@@ -8422,6 +8422,103 @@ void FCoreAthenaBotController::SteerAroundObstacles(FVector& Direction, float No
     AvoidDirection = Direction * -1.0f;
     AvoidUntil = Now + 1.0f;
     Direction = AvoidDirection;
+#endif
+}
+
+bool FCoreAthenaBotController::AvoidDrop(FVector& Direction, const FVector& SteerGoal, float Now)
+{
+#if WITH_SERVER_CODE
+    // Core's own: 21.40's bots only walk the navmesh, which ends at such an edge. Without a path they ran off Neo Tilted's
+    // and Snobby Shores' roofs to their goal below (10.40 logs: dead by the fall seconds after looting up there).
+    AFortPlayerPawnAthena* Pawn = GetPawn();
+    UCharacterMovementComponent* Movement = Pawn ? static_cast<ACharacter*>(reinterpret_cast<APawn*>(Pawn))->CharacterMovement : nullptr;
+    if (!Movement || Movement->MovementMode != MoveWalking || State != ECoreAthenaBotState::Landed || Direction.SizeSquared() < 0.01f)
+    {
+        bHeldAtDrop = false;
+        return false;
+    }
+    if (Now < NextDropProbe)
+    {
+        return bHeldAtDrop;
+    }
+    NextDropProbe = Now + 0.2f;
+    bHeldAtDrop = false;
+    const FVector Location = LocationOf(Pawn);
+    FCoreJumpReach Reach;
+    if (!GetJumpReach(Pawn, Location, Reach))
+    {
+        return false;
+    }
+    // As far as it gets until the next look and while it stops, and no further than its goal (loot by the edge).
+    const FVector Velocity = Movement->Velocity;
+    const float Speed = FMath::Sqrt(Velocity.X * Velocity.X + Velocity.Y * Velocity.Y);
+    const float Ahead = FMath::Min(Reach.Radius + 60.0f + Speed * 0.4f, Dist2D(Location, SteerGoal));
+    // Three levels, BreakDownFromRoof's limit.
+    const float Lowest = Reach.Feet - 3.0f * 384.0f;
+    const FVector Knee(Location.X, Location.Y, Reach.Feet + Reach.StepHeight);
+    const auto IsDrop = [Pawn, &Knee, Lowest](const FVector& Way, float Distance)
+    {
+        // Something in the way (a wall, rising ground): it doesn't get there, and a trace down could start inside it.
+        const FVector There = Knee + Way * Distance;
+        return !IsBlocked(Pawn, Knee, There) && !IsBlocked(Pawn, There, FVector(There.X, There.Y, Lowest));
+    };
+    // Halfway too: the far point may lie past a gap.
+    if (!IsDrop(Direction, Ahead) && !IsDrop(Direction, Ahead * 0.5f))
+    {
+        return false;
+    }
+    if (Now - LastDropTime > 10.0f)
+    {
+        DropsSince = Now;
+    }
+    LastDropTime = Now;
+    // In the storm with no other way found, the fall is the better chance.
+    FVector ZoneCenter;
+    float ZoneRadius = 0.0f;
+    if (Now - DropsSince > 20.0f && Manager->GetCurrentSafeZone(ZoneCenter, ZoneRadius) && Dist2D(Location, ZoneCenter) > ZoneRadius)
+    {
+        return false;
+    }
+    static int32_t Logged = 0;
+    const bool bLog = Logged < 20;
+    if (BreakDownFromRoof(Now, SteerGoal))
+    {
+        bHeldAtDrop = true;
+        return true;
+    }
+    // Along the edge: the smaller turn first, on the side it turned to last.
+    const float FirstSide = AvoidSide < 0.0f ? -1.0f : 1.0f;
+    for (const float Turn : { 30.0f, 55.0f, 80.0f, 105.0f, 135.0f, 165.0f })
+    {
+        for (const float Side : { FirstSide, -FirstSide })
+        {
+            const FVector Way = RotateYaw(Direction, Turn * Side);
+            if (IsBlocked(Pawn, Knee, Knee + Way * 150.0f) || IsDrop(Way, FMath::Max(Ahead, 200.0f)) || IsDrop(Way, FMath::Max(Ahead, 200.0f) * 0.5f))
+            {
+                continue;
+            }
+            AvoidSide = Side;
+            AvoidDirection = Way;
+            AvoidUntil = Now + 0.4f + 0.004f * Turn;
+            Direction = Way;
+            if (bLog)
+            {
+                ++Logged;
+                UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s turns %.0f degrees at a drop at (%.0f, %.0f, %.0f)"), *BotName, Turn * Side, Location.X, Location.Y, Location.Z);
+            }
+            return false;
+        }
+    }
+    // TryToUnstuck takes it from here: it sees the bot stand.
+    bHeldAtDrop = true;
+    if (bLog)
+    {
+        ++Logged;
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s stands at a drop at (%.0f, %.0f, %.0f), no way along it"), *BotName, Location.X, Location.Y, Location.Z);
+    }
+    return true;
+#else
+    return false;
 #endif
 }
 

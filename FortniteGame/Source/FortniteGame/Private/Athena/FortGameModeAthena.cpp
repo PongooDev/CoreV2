@@ -2682,6 +2682,12 @@ static void ReserveLatePlayers(AFortGameModeAthena* GameMode, FWarmupWatch& Watc
     for (UNetConnection* Connection : static_cast<TArray<UNetConnection*>&>(Driver->ClientConnections))
     {
         const FString Id = Connection && Connection->PlayerID.IsValid() ? Connection->PlayerID.ToString() : FString();
+        // Not joined yet, so a settled player here has left and come back: leaving took their reservation
+        // (AFortGameSession::NotifyLogout hands them to the beacon host's HandlePlayerLogout, 13.00 0x267EBE0).
+        if (Connection && !static_cast<APlayerController*>(Connection->PlayerController))
+        {
+            Watch.Settled.Remove(Id);
+        }
         // After the bus has left a new player is turned away ("Match has started"): only those who came before.
         if (IsAccountId(Id) && !Watch.Settled.Contains(Id) && (bWarmup || Watch.LateIds.Contains(Id)))
         {

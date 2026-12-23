@@ -28263,12 +28263,13 @@ uint8_t* Finder::LootGoalsServerBotManagerCall(uintptr_t GenerateItems, int32_t 
 
 bool Finder::ResolveGetOrCreateAIEvaluatorLive(void** ServiceVTable, void** ParentVTable, int32_t Slots, int32_t AIEvaluatorsOffset)
 {
-    static bool bSearched = false;
-    if (bSearched)
+    // As the server starts, and after a miss there once more at the first use.
+    static int32_t Searches = 0;
+    if (Natives::AFortAthenaAIBotController_GetOrCreateAIEvaluator || Searches >= 2)
     {
         return Natives::AFortAthenaAIBotController_GetOrCreateAIEvaluator != nullptr;
     }
-    bSearched = true;
+    ++Searches;
     // 13.00 CL-13649278: the service's OnBecomeRelevant 0x1C8E5A0 calls its GetAIEvaluator 0x1C89BD0, which calls the bot
     // controller's 0x1C72480, which starts by walking AIEvaluators (`lea r14, [rcx+558h]`).
     const auto ReadsEvaluators = [AIEvaluatorsOffset](uintptr_t Function)
@@ -29396,12 +29397,13 @@ bool Finder::ResolvePlaceBotOnTeamLive()
 
 bool Finder::ResolveBotOverrideSkillLive(int32_t SkillOffset)
 {
-    static bool bSearched = false;
-    if (bSearched)
+    // As the server starts, and after a miss there once more at the first use.
+    static int32_t Searches = 0;
+    if (Natives::AFortAthenaAIBotController_OverrideSkill || Searches >= 2)
     {
         return Natives::AFortAthenaAIBotController_OverrideSkill != nullptr;
     }
-    bSearched = true;
+    ++Searches;
 
     // 13.00 CL-13649278 0x1A93CC0, 13.20 CL-13777676 0x1AF5190: push...; movss [rcx+568h], xmm1 (Skill); mov rdi, rcx;
     // mov dword ptr [rcx+...], 0. The one function in .text that opens so.

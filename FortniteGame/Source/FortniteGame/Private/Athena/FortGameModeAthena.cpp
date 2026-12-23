@@ -3894,14 +3894,32 @@ static void ReportIslandEvent(AFortGameModeAthena* Athena, const wchar_t* When)
     int32_t Total = 0;
     int32_t Rifts = 0;
     int32_t Enemies = 0;
+    // The classes that count for nothing here go first: asking each of the map's actors for its world costs more than the
+    // walk itself (0.06 to 0.13 s on 13.00, three times a match).
+    const UClass* OtherClass = nullptr;
     for (TObjectIterator<AActor> It; It; ++It)
     {
         AActor* Actor = *It;
-        if (Actor->GetWorld() != World || Actor->HasAnyFlags(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)) || Actor->IsPendingKill())
+        if (Actor->GetClass() == OtherClass)
         {
             continue;
         }
         const FName ClassName = Actor->GetClass()->GetFName();
+        bool bCounts = (EncounterClass && Actor->IsA(EncounterClass)) || (ABuildingRift::StaticClass() && Actor->IsA(ABuildingRift::StaticClass()))
+            || (AFortAIPawn::StaticClass() && Actor->IsA(AFortAIPawn::StaticClass()));
+        for (const FName& Name : Names)
+        {
+            bCounts |= !Name.IsNone() && ClassName == Name;
+        }
+        if (!bCounts)
+        {
+            OtherClass = Actor->GetClass();
+            continue;
+        }
+        if (Actor->GetWorld() != World || Actor->HasAnyFlags(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)) || Actor->IsPendingKill())
+        {
+            continue;
+        }
         for (size_t Index = 0; Index < UE_ARRAY_COUNT(EventActors); ++Index)
         {
             if (!Names[Index].IsNone() && ClassName == Names[Index])

@@ -2085,6 +2085,23 @@ bool AFortAthenaAIBotController::ExitAircraftCall(AFortAthenaAIBotController* Th
     return This->ExitAircraft();
 }
 
+#if WITH_SERVER_CODE
+static bool FindGetOrCreateAIEvaluator(int32_t AIEvaluatorsOffset)
+{
+    if (Natives::AFortAthenaAIBotController_GetOrCreateAIEvaluator)
+    {
+        return true;
+    }
+    // Default objects missing as the server starts are no answer: asked again at the first use.
+    UClass* const ServiceClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaBTService_AIEvaluator");
+    UObject* const ServiceDefault = ServiceClass ? ServiceClass->GetDefaultObject(false) : nullptr;
+    UClass* const ParentClass = ServiceClass ? ServiceClass->GetSuperClass() : nullptr;
+    UObject* const ParentDefault = ParentClass ? ParentClass->GetDefaultObject(false) : nullptr;
+    return ServiceDefault && ParentDefault
+        && Finder::ResolveGetOrCreateAIEvaluatorLive(*reinterpret_cast<void***>(ServiceDefault), *reinterpret_cast<void***>(ParentDefault), 0x5B, AIEvaluatorsOffset);
+}
+#endif
+
 void AFortAthenaAIBotController::HookCallSites()
 {
 #if WITH_SERVER_CODE
@@ -2177,6 +2194,16 @@ void AFortAthenaAIBotController::HookCallSites()
     if (uint8_t* const Call = Finder::AISpawnerServerBotManagerCall())
     {
         UFortServerBotManagerAthena::HookEvaluatorCall(L"UAthenaAISpawner::ProcessPendingSpawnRequests GetServerBotManager", Call);
+    }
+    // 13.00+: found now, before a match. OverrideSkill is two scans of the whole code (0.28 to 0.42 s, spent as the first
+    // bot spawned with players in the warmup), GetOrCreateAIEvaluator 0.07 to 0.14 s (spent as the last bot was in).
+    if (AffiliationDefault && Member_Skill.IsAvailable())
+    {
+        Finder::ResolveBotOverrideSkillLive(Member_Skill.GetOffsetChecked());
+    }
+    if (AffiliationDefault && Member_AIEvaluators.IsAvailable())
+    {
+        FindGetOrCreateAIEvaluator(Member_AIEvaluators.GetOffsetChecked());
     }
     if (!Member_CachedBotManager.IsAvailable() || !Member_BotPlayerName.IsAvailable())
     {
@@ -2366,15 +2393,7 @@ UActorComponent* AFortAthenaAIBotController::GetNpcPatrollingComponent()
 UObject* AFortAthenaAIBotController::GetOrCreateAIEvaluator(UClass* EvaluatorClass)
 {
 #if WITH_SERVER_CODE
-    static const bool bFound = []
-    {
-        UClass* const ServiceClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaBTService_AIEvaluator");
-        UObject* const ServiceDefault = ServiceClass ? ServiceClass->GetDefaultObject(false) : nullptr;
-        UClass* const ParentClass = ServiceClass ? ServiceClass->GetSuperClass() : nullptr;
-        UObject* const ParentDefault = ParentClass ? ParentClass->GetDefaultObject(false) : nullptr;
-        return ServiceDefault && ParentDefault && Member_AIEvaluators.IsAvailable()
-            && Finder::ResolveGetOrCreateAIEvaluatorLive(*reinterpret_cast<void***>(ServiceDefault), *reinterpret_cast<void***>(ParentDefault), 0x5B, Member_AIEvaluators.GetOffsetChecked());
-    }();
+    const bool bFound = Member_AIEvaluators.IsAvailable() && FindGetOrCreateAIEvaluator(Member_AIEvaluators.GetOffsetChecked());
     return bFound && EvaluatorClass ? Natives::AFortAthenaAIBotController_GetOrCreateAIEvaluator(this, EvaluatorClass) : nullptr;
 #else
     return nullptr;

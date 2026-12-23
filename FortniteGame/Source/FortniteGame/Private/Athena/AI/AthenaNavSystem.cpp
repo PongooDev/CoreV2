@@ -3958,7 +3958,8 @@ void UAthenaNavSystem::RemoveNavigationLocks(UWorld* World, bool bMatchStarted, 
     for (TObjectIterator<AActor> It; It && !SpawnerClassName.IsNone(); ++It)
     {
         AActor* Actor = *It;
-        if (Actor->GetWorld() != World || Actor->HasAnyFlags(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)) || Actor->GetClass()->GetFName() != SpawnerClassName)
+        // The class first: the world of each of a map's actors costs more than the walk itself.
+        if (Actor->GetClass()->GetFName() != SpawnerClassName || Actor->GetWorld() != World || Actor->HasAnyFlags(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)))
         {
             continue;
         }

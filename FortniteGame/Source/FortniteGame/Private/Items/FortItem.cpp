@@ -320,7 +320,20 @@ float UFortAmmoItemDefinition::GetRegenCooldown() const
 
 bool UFortAmmoItemDefinition::IsConsumed() const
 {
-    return !Member_bIsConsumed.IsAvailable() || bIsConsumed;
+    if (Member_bIsConsumed.IsAvailable())
+    {
+        return bIsConsumed;
+    }
+    // 13.00 (CL-13649278) makes bIsConsumed an FScalableFloat, which the weapon's test reads with FScalableFloat::AsBool at
+    // level 0 (13.40 CL-14113327 0x2C77B00, 0x98DE70). Read as a missing bool, AmmoInfinite counted as consumed and a given
+    // weapon that runs on it (13.40's gas pump handle, WID_Petrol_Pump) came with an empty magazine.
+    static Reflection::FMemberInfo ScalableIsConsumed{ &UFortAmmoItemDefinition::StaticReflectionOwner, TEXT("bIsConsumed"), 0, Reflection::EMemberKind::Struct, &FScalableFloat::StaticReflectionOwner };
+    if (!ScalableIsConsumed.IsAvailable())
+    {
+        return true;
+    }
+    const auto* Bytes = reinterpret_cast<const uint8_t*>(this);
+    return reinterpret_cast<const FScalableFloat*>(Bytes + ScalableIsConsumed.GetOffsetChecked())->GetValueAtLevel(0.0f) > 0.0f;
 }
 
 UFortItemDefinition* UFortItem::GetItemDefinitionBP() const

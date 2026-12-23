@@ -1165,7 +1165,7 @@ namespace Finder
     // AFortAthenaMutator's FortGameStateAthena_GetRespawnTimeOverride slot (Natives::AFortAthenaMutator_GetRespawnTimeOverrideIndex),
     // off AFortAthenaMutator_CreativeRespawnWave's override (12.40+). False on builds without that class.
     bool ResolveGetRespawnTimeOverrideLive();
-    // Natives::AFortAthenaMapInfo_InitializeFlightPathWithCenter, off the game mode's OnPlaylistDataLoaded (11.00+).
+    // Natives::AFortAthenaMapInfo_InitializeFlightPathWithCenter, off the game mode's OnPlaylistDataLoaded (9.41+).
     bool ResolveFlightPathWithCenterLive(ptrdiff_t FlightPathInitializedOffset);
     bool ResolvePickupGivenLive();
     // AFortGameModeZone::GetStartingItems' slot (Natives::AFortGameModeZone_GetStartingItemsIndex): Battle Royale's game mode's

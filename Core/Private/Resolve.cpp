@@ -12280,30 +12280,44 @@ bool Finder::ResolveFlightPathWithCenterLive(ptrdiff_t FlightPathInitializedOffs
     // paths that sets the flag: cmp [GameMode+bFlightPathInitialized], 0; jnz; mov rcx, MapInfo; call
     // IsMapInfoValidForAircraft; test al, al; jz; movss xmm0, [360]; movaps xmm3, xmm12; movss [rsp+28h], xmm0; xor r8d, r8d;
     // mov rdx, GameState; movss [rsp+20h], xmm12; mov rcx, MapInfo; call InitializeFlightPath; mov
-    // [GameMode+bFlightPathInitialized], 1. Older builds' call has no floats and doesn't match.
+    // [GameMode+bFlightPathInitialized], 1. 9.41's (0x114E132 to 0x114E167) is the same with its zeros in sil and xmm6:
+    // cmp [GameMode+bFlightPathInitialized], sil; ...; xorps xmm3, xmm3; ...; movss [rsp+20h], xmm6. Older builds' call has
+    // no floats and doesn't match.
     const int32_t Offset = static_cast<int32_t>(FlightPathInitializedOffset);
     const auto Bytes = [](int32_t Value, int32_t Index) { return (Value >> (8 * Index)) & 0xFF; };
     const std::initializer_list<int32_t> Pattern = { 0x80, -1, Bytes(Offset, 0), Bytes(Offset, 1), Bytes(Offset, 2), Bytes(Offset, 3), 0x00, 0x75, -1, 0x49, 0x8B, -1, 0xE8, -1, -1, -1, -1,
         0x84, 0xC0, 0x74, -1, 0xF3, 0x0F, 0x10, 0x05, -1, -1, -1, -1, 0x41, 0x0F, 0x28, 0xDC, 0xF3, 0x0F, 0x11, 0x44, 0x24, 0x28, 0x45, 0x33, 0xC0, 0x49, 0x8B, -1,
         0xF3, 0x44, 0x0F, 0x11, 0x64, 0x24, 0x20, 0x49, 0x8B, -1, 0xE8 };
+    const std::initializer_list<int32_t> OlderPattern = { 0x41, 0x38, -1, Bytes(Offset, 0), Bytes(Offset, 1), Bytes(Offset, 2), Bytes(Offset, 3), 0x75, -1, 0x48, 0x8B, -1, 0xE8, -1, -1, -1, -1,
+        0x84, 0xC0, 0x74, -1, 0xF3, 0x0F, 0x10, 0x05, -1, -1, -1, -1, 0x0F, 0x57, 0xDB, 0xF3, 0x0F, 0x11, 0x44, 0x24, 0x28, 0x45, 0x33, 0xC0, 0x49, 0x8B, -1,
+        0xF3, 0x0F, 0x11, 0x74, 0x24, 0x20, 0x48, 0x8B, -1, 0xE8 };
+    // The address of the matched call.
     uintptr_t Found = 0;
     int32_t Matches = 0;
-    for (const auto& [Begin, End] : Finder::ExecutableSections())
+    const auto Search = [&Found, &Matches](const std::initializer_list<int32_t>& Wanted)
     {
-        for (uintptr_t Site = FindInstruction(Begin, End, Pattern); Site; Site = FindInstruction(Site + 1, End, Pattern))
+        for (const auto& [Begin, End] : Finder::ExecutableSections())
         {
-            Found = Site;
-            ++Matches;
+            for (uintptr_t Site = FindInstruction(Begin, End, Wanted); Site; Site = FindInstruction(Site + 1, End, Wanted))
+            {
+                Found = Site + Wanted.size() - 1;
+                ++Matches;
+            }
         }
+    };
+    Search(Pattern);
+    if (!Matches)
+    {
+        Search(OlderPattern);
     }
-    const uintptr_t Initialize = Matches == 1 ? RelativeTarget(Found + Pattern.size() - 1, 1, 5) : 0;
+    const uintptr_t Initialize = Matches == 1 ? RelativeTarget(Found, 1, 5) : 0;
     if (!Initialize || !IsInText(Initialize))
     {
         Log::Info(L"Finder: AFortAthenaMapInfo::InitializeFlightPath with its centre parameters isn't in this build's OnPlaylistDataLoaded ({} candidates), a mutator that moves the first circle leaves the bus where it was", Matches);
         return false;
     }
     Natives::AFortAthenaMapInfo_InitializeFlightPathWithCenter = reinterpret_cast<decltype(Natives::AFortAthenaMapInfo_InitializeFlightPathWithCenter)>(Initialize);
-    Log::Info(L"Finder: AFortAthenaMapInfo::InitializeFlightPath is at 0x{:X} (OnPlaylistDataLoaded's call 0x{:X})", Initialize - Finder::ImageBase(), Found + Pattern.size() - 1 - Finder::ImageBase());
+    Log::Info(L"Finder: AFortAthenaMapInfo::InitializeFlightPath is at 0x{:X} (OnPlaylistDataLoaded's call 0x{:X})", Initialize - Finder::ImageBase(), Found - Finder::ImageBase());
     return true;
 }
 

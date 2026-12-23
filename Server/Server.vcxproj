@@ -257,7 +257,9 @@
     <ClInclude Include="..\Engine\Source\Runtime\CoreUObject\Public\UObject\UnrealType.h" />
     <ClInclude Include="..\Engine\Source\Runtime\CoreUObject\Public\UObject\WeakObjectPtr.h" />
     <ClInclude Include="..\Engine\Source\Runtime\CoreUObject\Public\UObject\ObjectKey.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\AI\Navigation\NavArea.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\AI\Navigation\NavCollision.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\AI\Navigation\NavigationQueryFilter.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\AI\Navigation\NavMeshBoundsVolume.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\AI\Navigation\NavigationData.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Engine\Classes\AI\Navigation\NavigationSystem.h" />
@@ -802,6 +804,7 @@
     <ClCompile Include="..\Engine\Source\Runtime\Engine\Private\Collision\CollisionProfile.cpp" />
     <ClCompile Include="..\Engine\Source\Runtime\Engine\Private\AI\Navigation\NavCollision.cpp" />
     <ClCompile Include="..\Engine\Source\Runtime\Engine\Private\AI\Navigation\NavigationData.cpp" />
+    <ClCompile Include="..\Engine\Source\Runtime\Engine\Private\AI\Navigation\NavigationQueryFilter.cpp" />
     <ClCompile Include="..\Engine\Source\Runtime\Engine\Private\AI\Navigation\NavigationSystem.cpp" />
     <ClCompile Include="..\Engine\Source\Runtime\Engine\Private\Curves\CurveBase.cpp" />
     <ClCompile Include="..\Engine\Source\Runtime\Engine\Private\Kismet\KismetMathLibrary.cpp" />

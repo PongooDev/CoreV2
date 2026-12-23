@@ -2,7 +2,7 @@
 #include "AIController.h"
 #include "ReflectionParams.h"
 
-EPathFollowingRequestResult::Type AAIController::MoveToLocation(const FVector& Dest, float AcceptanceRadius, bool bStopOnOverlap, bool bUsePathfinding, bool bProjectDestinationToNavigation, bool bCanStrafe, bool bAllowPartialPath)
+EPathFollowingRequestResult::Type AAIController::MoveToLocation(const FVector& Dest, float AcceptanceRadius, bool bStopOnOverlap, bool bUsePathfinding, bool bProjectDestinationToNavigation, bool bCanStrafe, bool bAllowPartialPath, UClass* FilterClass)
 {
     Reflection::FParams Params(StaticFunction_MoveToLocation(), true);
     Params.Set(L"Dest", Dest);
@@ -12,6 +12,10 @@ EPathFollowingRequestResult::Type AAIController::MoveToLocation(const FVector& D
     Params.Set(L"bProjectDestinationToNavigation", bProjectDestinationToNavigation);
     Params.Set(L"bCanStrafe", bCanStrafe);
     Params.Set(L"bAllowPartialPath", bAllowPartialPath);
+    if (FilterClass)
+    {
+        Params.Set(L"FilterClass", FilterClass);
+    }
     if (!Params.Call(this))
     {
         return EPathFollowingRequestResult::Failed;

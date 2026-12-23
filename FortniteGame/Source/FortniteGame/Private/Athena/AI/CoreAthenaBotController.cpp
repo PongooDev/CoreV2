@@ -1,6 +1,8 @@
 #include "pch.h"
 #include "Athena/AI/CoreAthenaBotController.h"
 #include "AIController.h"
+#include "AI/Navigation/NavigationData.h"
+#include "AI/Navigation/NavigationQueryFilter.h"
 #include "Animation/AnimMontage.h"
 #include "AbilitySystemComponent.h"
 #include "Abilities/FortAbilitySet.h"
@@ -8334,6 +8336,167 @@ bool FCoreAthenaBotController::FollowPath(const FVector& Destination, float Now,
 #endif
 }
 
+#if WITH_SERVER_CODE
+// NavFilter_Phoebe (13.00), the filter Epic's bots ask for their paths with: every area to smash through costs 60 times
+// the way across it, so a path goes through a wall only where the way round is much longer. Without it a wall costs a
+// path its area's entering cost alone. Which area a wall gets (UFortMetaNavArea::PickAreaClass, 7.40 0xC06240): its own
+// NavArea classes, else UFortNavArea_DefaultSmashable, or by its health one of the agent's strengths, children of
+// UFortNavAreaAutomatic in the data (HuskStrength00_C and up), UFortNavArea_StoneWall where that has none.
+static constexpr float SmashableTravelCost = 60.0f;
+static const wchar_t* const SmashableNavAreas[] = { L"FortNavArea_WoodenWall", L"FortNavArea_StoneWall", L"FortNavArea_WallCorner", L"FortNavArea_CheapObstacle", L"FortNavArea_Obstacle",
+    L"FortNavArea_ClosedDoors", L"FortNavArea_DefaultSmashable", L"FortNavArea_PlayerBuiltSmashable", L"FortNavArea_PortalOrSmash", L"FortNavArea_SmashableJump", L"FortNavArea_HuskNull",
+    L"FortNavArea_JumpDownSmashable_C", L"FortNavArea_JumpDownSmashable2_C", L"FortNavArea_JumpDownSmashable3_C" };
+
+// NavFilter_Phoebe for the builds that don't have it (it comes with 8.30's bots). Core can't add a UClass, so the bots
+// ask with the base class, which nothing else is known to ask with; its default object has Areas only while a bot's own
+// request makes the navigation data's filter of them (UNavigationQueryFilter::GetQueryFilter, 7.40 0x2F2A510): the areas'
+// own costs, which husks and creatures path with, stay.
+struct FBotNavFilter
+{
+    // The bots' navmesh (UAthenaNavSystem::GetNavData), a new one each match.
+    FWeakObjectPtr NavData;
+    // The navigation data has the filter.
+    bool bMade = false;
+    bool bAreasLogged = false;
+    // Dearer paths search further: the first TrialPaths paths found with the filter and as many without it, in turn, are
+    // compared (a failed request counts on neither side), and the filter is dropped for the match where it costs more than twice the time.
+    static constexpr int32_t TrialPaths = 100;
+    bool bTrialDone = false;
+    bool bDropped = false;
+    int32_t TrialCount[2] = {};
+    double TrialMs[2] = {};
+    // The minute's path requests, for the log.
+    float MinuteStart = 0.0f;
+    int32_t MinuteCount = 0;
+    int32_t MinuteFailed = 0;
+    double MinuteMs = 0.0;
+    double MinuteWorstMs = 0.0;
+
+    EPathFollowingRequestResult::Type MoveToLocation(AAIController* AIController, ANavigationData* InNavData, const FVector& Dest, float AcceptanceRadius, float Now, bool bStraightThrough);
+
+private:
+    // Every loaded area to smash through: Epic's list and the strengths. The filter passes over one the navigation data
+    // doesn't have.
+    int32_t AddSmashableAreas(UNavigationQueryFilter* Filter);
+    void NoteRequest(bool bFiltered, bool bInTrial, bool bFailed, double Ms, float Now);
+};
+static FBotNavFilter BotNavFilter;
+
+int32_t FBotNavFilter::AddSmashableAreas(UNavigationQueryFilter* Filter)
+{
+    UClass* const AutomaticClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortNavAreaAutomatic");
+    FString Smashable;
+    FString Others;
+    int32_t Count = 0;
+    UClass* const NavAreaClass = UNavArea::StaticClass();
+    for (TObjectIterator<UClass> It; It; ++It)
+    {
+        UClass* const AreaClass = *It;
+        if (!NavAreaClass || !AreaClass->IsChildOf(NavAreaClass))
+        {
+            continue;
+        }
+        const FString Name = reinterpret_cast<UObject*>(AreaClass)->GetName();
+        bool bSmashable = AutomaticClass && AreaClass->IsChildOf(AutomaticClass);
+        for (const wchar_t* const Area : SmashableNavAreas)
+        {
+            bSmashable = bSmashable || Name == Area;
+        }
+        const UNavArea* const Area = static_cast<const UNavArea*>(AreaClass->GetDefaultObject());
+        FString& List = bSmashable ? Smashable : Others;
+        List += FString::Printf(L"%s%s (%.1f, entering %.0f)", List.IsEmpty() ? L"" : L", ", *Name, Area ? Area->DefaultCost : 0.0f, Area ? Area->FixedAreaEnteringCost : 0.0f);
+        if (bSmashable)
+        {
+            Filter->AddTravelCostOverride(AreaClass, SmashableTravelCost);
+            ++Count;
+        }
+    }
+    if (!bAreasLogged)
+    {
+        bAreasLogged = true;
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: paths on %s cost %.0f times the way through %d areas to smash: %s; the other areas: %s"), *GetNameSafe(NavData.Get()), SmashableTravelCost, Count,
+            *Smashable, *Others);
+    }
+    return Count;
+}
+
+void FBotNavFilter::NoteRequest(bool bFiltered, bool bInTrial, bool bFailed, double Ms, float Now)
+{
+    if (bInTrial && !bFailed)
+    {
+        ++TrialCount[bFiltered];
+        TrialMs[bFiltered] += Ms;
+        if (TrialCount[0] >= TrialPaths && TrialCount[1] >= TrialPaths)
+        {
+            bTrialDone = true;
+            const double Plain = TrialMs[0] / TrialCount[0];
+            const double Filtered = TrialMs[1] / TrialCount[1];
+            bDropped = Filtered > Plain * 2.0;
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: a path takes %.3f ms with the walls' cost and %.3f ms without: %s"), Filtered, Plain, bDropped ? L"the cost is dropped for this match" : L"it stays");
+        }
+    }
+    if (MinuteCount == 0)
+    {
+        MinuteStart = Now;
+    }
+    ++MinuteCount;
+    MinuteFailed += bFailed ? 1 : 0;
+    MinuteMs += Ms;
+    MinuteWorstMs = FMath::Max(MinuteWorstMs, Ms);
+    if (Now - MinuteStart >= 60.0f)
+    {
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %d path requests in the last %.0f s, %d failed, %.3f ms on average, %.2f ms the worst, walls' cost %s"), MinuteCount, Now - MinuteStart, MinuteFailed,
+            MinuteMs / MinuteCount, MinuteWorstMs, !bMade || bDropped ? L"off" : bTrialDone ? L"on" : L"on trial");
+        MinuteCount = 0;
+        MinuteFailed = 0;
+        MinuteMs = 0.0;
+        MinuteWorstMs = 0.0;
+    }
+}
+
+EPathFollowingRequestResult::Type FBotNavFilter::MoveToLocation(AAIController* AIController, ANavigationData* InNavData, const FVector& Dest, float AcceptanceRadius, float Now, bool bStraightThrough)
+{
+    if (InNavData && NavData.Get() != reinterpret_cast<UObject*>(InNavData))
+    {
+        *this = FBotNavFilter();
+        NavData = FWeakObjectPtr(reinterpret_cast<UObject*>(InNavData));
+        bDropped = !UNavigationQueryFilter::HasAreas();
+        bTrialDone = bDropped;
+        if (bDropped)
+        {
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: no navigation filter on this build, a wall costs a path its area's own cost"));
+        }
+    }
+    const bool bInTrial = InNavData && !bTrialDone && !bStraightThrough;
+    const bool bFilter = InNavData && !bDropped && !bStraightThrough && (bTrialDone || TrialCount[1] <= TrialCount[0]);
+    UNavigationQueryFilter* const Filter = bFilter && !bMade ? static_cast<UNavigationQueryFilter*>(UNavigationQueryFilter::StaticClass()->GetDefaultObject()) : nullptr;
+    const int32_t OwnAreas = Filter ? Filter->Areas.Num() : 0;
+    if (Filter && AddSmashableAreas(Filter) == 0)
+    {
+        bDropped = true;
+        bTrialDone = true;
+    }
+    const double Started = FPlatformTime::Seconds();
+    const EPathFollowingRequestResult::Type Result = AIController->MoveToLocation(Dest, AcceptanceRadius, false, true, false, false, true, bFilter && !bDropped ? UNavigationQueryFilter::StaticClass() : nullptr);
+    const double Ms = (FPlatformTime::Seconds() - Started) * 1000.0;
+    if (Filter)
+    {
+        while (Filter->Areas.Num() > OwnAreas)
+        {
+            Filter->Areas.RemoveAt(Filter->Areas.Num() - 1);
+        }
+        // Only a request that got as far as its path made the filter.
+        bMade = !bDropped && Result == EPathFollowingRequestResult::RequestSuccessful;
+    }
+    // The first one makes the filter too, and an answer without a search isn't a path's time.
+    if (!Filter && Result != EPathFollowingRequestResult::AlreadyAtGoal)
+    {
+        NoteRequest(bFilter, bInTrial, Result == EPathFollowingRequestResult::Failed, Ms, Now);
+    }
+    return Result;
+}
+#endif
+
 bool FCoreAthenaBotController::RequestPath(const FVector& Destination, float Now, float AcceptanceRadius, FVector& SteerGoal)
 {
 #if WITH_SERVER_CODE
@@ -8411,7 +8574,12 @@ bool FCoreAthenaBotController::RequestPath(const FVector& Destination, float Now
         return Steer(bFar ? L"no leg on the navmesh" : L"goal off the navmesh", 1.0f);
     }
 
-    const EPathFollowingRequestResult::Type Result = AIController->MoveToLocation(Target, bFar ? 150.0f : AcceptanceRadius, false, true, false, false, true);
+    // In the storm the shortest way counts, walls to break included: the way round could cost it more health than the
+    // wall does time.
+    FVector ZoneCenter;
+    float ZoneRadius = 0.0f;
+    const bool bInStorm = Manager->GetCurrentSafeZone(ZoneCenter, ZoneRadius) && Dist2D(Location, ZoneCenter) > ZoneRadius;
+    const EPathFollowingRequestResult::Type Result = BotNavFilter.MoveToLocation(AIController, UAthenaNavSystem::GetNavData(World), Target, bFar ? 150.0f : AcceptanceRadius, Now, bInStorm);
     ++PathRequests;
     if (Result == EPathFollowingRequestResult::Failed)
     {

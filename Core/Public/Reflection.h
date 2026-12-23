@@ -214,6 +214,14 @@ public: \
     static UScriptStruct* StaticStruct() { return TypeInfo_##StructName.GetScriptStruct(); } \
     static UStruct* StaticReflectionOwner() { return TypeInfo_##StructName.Get(); }
 
+// A struct Epic moved to another module, as DefineMovedUnrealClass.
+#define DefineMovedUnrealStruct(StructName, Package, FormerPackage) \
+private: \
+    static inline Reflection::FTypeInfo TypeInfo_##StructName{ TEXT(#Package), TEXT(#StructName), Reflection::ETypeKind::ScriptStruct, nullptr, TEXT(#FormerPackage) }; \
+public: \
+    static UScriptStruct* StaticStruct() { return TypeInfo_##StructName.GetScriptStruct(); } \
+    static UStruct* StaticReflectionOwner() { return TypeInfo_##StructName.Get(); }
+
 // A struct Epic renamed: StructName is its current name (as 21.40 has it), FormerName the one older builds reflect it by.
 #define DefineRenamedUnrealStruct(StructName, FormerName, Package) \
 private: \

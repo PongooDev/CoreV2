@@ -31888,13 +31888,16 @@ ptrdiff_t Finder::PickupSpawnedTimeOffset(float& OutMinAge)
         const uint8_t SubRex = (Byte(At + 1) & 0xF0) == 0x40 ? Byte(At + 1) : 0;
         const uintptr_t Sub = At + 1 + (SubRex ? 1 : 0);
         const uint8_t SubModRm = Byte(Sub + 2);
-        if (Byte(Sub) != 0x0F || Byte(Sub + 1) != 0x5C || (SubModRm & 0xC0) != 0x80 || (SubModRm & 0x07) == 0x04)
+        // 12.61 (0x234696B) keeps the pickup in r12, whose encoding takes a SIB byte: "subss xmm0, [r12+55Ch]".
+        const bool bSib = (SubModRm & 0x07) == 0x04;
+        if (Byte(Sub) != 0x0F || Byte(Sub + 1) != 0x5C || (SubModRm & 0xC0) != 0x80 || (bSib && (!(SubRex & 0x01) || Byte(Sub + 3) != 0x24)))
         {
             continue;
         }
-        const int32_t Displacement = *reinterpret_cast<const int32_t*>(Sub + 3);
+        const uintptr_t SubDisplacement = Sub + (bSib ? 4 : 3);
+        const int32_t Displacement = *reinterpret_cast<const int32_t*>(SubDisplacement);
         const uint8_t SubReg = ((SubModRm >> 3) & 7) | ((SubRex & 0x04) ? 8 : 0);
-        const uintptr_t Compare = Sub + 7;
+        const uintptr_t Compare = SubDisplacement + 4;
         const uint8_t CompareRex = (Byte(Compare) & 0xF0) == 0x40 ? Byte(Compare) : 0;
         const uintptr_t CompareOp = Compare + (CompareRex ? 1 : 0);
         const uint8_t CompareModRm = Byte(CompareOp + 2);

@@ -2,10 +2,14 @@
 #include "Online/FortHotfixManager.h"
 #include "FortContentEncryptionManager.h"
 #include "Containers/UnrealString.h"
+#include "Engine/DataTable.h"
 #include "Finder.h"
 #include "Hooks.h"
+#include "Items/FortItemDefinition.h"
+#include "Items/FortLootPackage.h"
 #include "Log.h"
 #include "Misc/Base64.h"
+#include "Misc/CString.h"
 #include "Natives.h"
 #include "Packed.h"
 #include "UObject/Class.h"
@@ -56,6 +60,74 @@ static bool KeyChainHoldsArray()
     return bArray;
 }
 
+#if WITH_SERVER_CODE
+// The loot weights of an event whose build's table nobody could read (10.31's and 10.40's Batman items, PongooDev/CoreV2#1209).
+// Epic's hotfix names a row ("+DataTable=<table>;RowUpdate;<row>;Weight;<value>", UOnlineHotfixManager::HotfixRowUpdate, 10.40
+// 0x8F41E0), and the rows' numbers differ between builds, so a guessed one is refused ("The data table row %s was not found.")
+// or raises another item. Core-Backend sends [HotfixedLootWeights] Weights=<table>;<loot package>;<item>;<weight> instead, and the
+// row is found by its item in the build's own table. <item> is part of the item definition's name, without underscores.
+// It runs with the keys, after the hotfix and before the match's floor loot is rolled. A playlist with loot tables of its own keeps
+// them, as with a RowUpdate of the default table.
+static void ApplyHotfixedLootWeights()
+{
+    TArray<FString> Entries;
+    Natives::FConfigCacheIni_GetArray(*Natives::GConfig, L"HotfixedLootWeights", L"Weights", Entries, *Natives::GGameIni);
+    for (const FString& Entry : Entries)
+    {
+        FString TablePath, PackageName, ItemName, Weight, Rest, Tail;
+        if (!Entry.Split(L";", &TablePath, &Rest) || !Rest.Split(L";", &PackageName, &Tail) || !Tail.Split(L";", &ItemName, &Weight) || ItemName.IsEmpty())
+        {
+            UE_LOG(LogHotfixManager, Warning, TEXT("Hotfixed loot weights: \"%s\" isn't \"<table>;<loot package>;<item>;<weight>\", skipped"), *Entry);
+            continue;
+        }
+        UDataTable* const Table = LoadObject<UDataTable>(nullptr, *TablePath);
+        UScriptStruct* const RowStruct = Table ? static_cast<UScriptStruct*>(Table->RowStruct) : nullptr;
+        if (!RowStruct || !RowStruct->IsChildOf(FFortLootPackageData::StaticStruct()))
+        {
+            UE_LOG(LogHotfixManager, Warning, TEXT("Hotfixed loot weights: %s isn't a loot package table of this build"), *TablePath);
+            continue;
+        }
+        // The new weights stay only while the table does (the engine keeps the tables it patched loaded too).
+        if (!Table->IsRooted())
+        {
+            Table->AddToRoot();
+        }
+        const FName Package(*PackageName);
+        const float NewWeight = FCString::Atof(*Weight);
+        int32_t PackageRows = 0;
+        int32_t Changed = 0;
+        FString OtherRows;
+        for (auto& Pair : Table->GetRowMap())
+        {
+            FFortLootPackageData* const Row = reinterpret_cast<FFortLootPackageData*>(Pair.Value);
+            const bool bInPackage = static_cast<FName>(Row->LootPackageID) == Package;
+            PackageRows += bInPackage ? 1 : 0;
+            const FString ItemPath = Row->ItemDefinition.ToStringReference().ToString();
+            FString AssetName;
+            if (!ItemPath.Split(L".", nullptr, &AssetName, ESearchCase::IgnoreCase, ESearchDir::FromEnd) || !AssetName.Replace(L"_", L"").Contains(ItemName))
+            {
+                continue;
+            }
+            if (!bInPackage)
+            {
+                OtherRows += OtherRows.IsEmpty() ? L"" : L", ";
+                OtherRows += Pair.Key.ToString();
+                continue;
+            }
+            const float OldWeight = Row->Weight;
+            Row->Weight = NewWeight;
+            ++Changed;
+            UE_LOG(LogHotfixManager, Log, TEXT("Hotfixed loot weights: %s (%s) from %.3f to %.3f"), *Pair.Key.ToString(), *AssetName, OldWeight, NewWeight);
+        }
+        if (Changed == 0)
+        {
+            UE_LOG(LogHotfixManager, Warning, TEXT("Hotfixed loot weights: none of %s's %d rows gives %s; the table's other rows that do: %s"), *PackageName, PackageRows, *ItemName,
+                OtherRows.IsEmpty() ? L"none" : *OtherRows);
+        }
+    }
+}
+#endif
+
 void UFortHotfixManager::Hook()
 {
 #if WITH_SERVER_CODE
@@ -99,6 +171,7 @@ void UFortHotfixManager::UpdateKeyChainHashHK(void* KeyChain)
     {
         UE_LOG(LogHotfixManager, Log, TEXT("Hotfixed encryption keys: %d of %d added to the keychain"), Added, Entries.Num());
     }
+    ApplyHotfixedLootWeights();
 #endif
     Natives::FFortKeyChain_UpdateHash(KeyChain);
 }

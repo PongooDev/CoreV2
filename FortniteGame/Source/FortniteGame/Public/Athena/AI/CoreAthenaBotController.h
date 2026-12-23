@@ -1108,6 +1108,10 @@ private:
     int32_t Emotes = 0;
     float StrafeSign = 1.0f;
     float NextStrafeChange = 0.0f;
+    // The last look for a drop on the strafe's side and behind.
+    float NextStrafeProbe = 0.0f;
+    bool bDropBeside = false;
+    bool bDropBehind = false;
     // Looking about at the spot where it last saw an enemy (RangeAttack): the next look, and its world yaw.
     float NextScanTime = 0.0f;
     float ScanYaw = 0.0f;

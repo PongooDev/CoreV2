@@ -521,6 +521,15 @@ static bool GetJumpReach(AFortPlayerPawnAthena* Pawn, const FVector& Location, F
     return true;
 }
 
+// Whether Distance ahead along Way there is nothing to land on within three levels (BreakDownFromRoof's limit).
+static bool IsDropAhead(AFortPlayerPawnAthena* Pawn, const FVector& Location, const FCoreJumpReach& Reach, const FVector& Way, float Distance)
+{
+    // Something in the way (a wall, rising ground): it doesn't get there, and a trace down could start inside it.
+    const FVector Knee(Location.X, Location.Y, Reach.Feet + Reach.StepHeight);
+    const FVector There = Knee + Way * Distance;
+    return !IsBlocked(Pawn, Knee, There) && !IsBlocked(Pawn, There, FVector(There.X, There.Y, Reach.Feet - 3.0f * 384.0f));
+}
+
 // A mountainside ahead along Direction: the ground 1 m ahead well above the ground under the bot, and 2.5 m ahead
 // higher again by as much, too steep to walk up or to get onto with a jump (a ledge or a step levels off). The knee
 // trace hits such a slope with the head trace clear, which read as something low to jump over: bots jumped into the
@@ -6442,7 +6451,26 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
     else
     {
         StopMoving();
-        if (Distance < 600.0f)
+        const FVector Toward = Direction2D(Location, TargetLocation);
+        const FVector Side(-Toward.Y, Toward.X, 0.0f);
+        // Not off a roof or a cliff, backing off or to the side (AvoidDrop's look): the other side, or neither.
+        if (Now >= NextStrafeProbe)
+        {
+            NextStrafeProbe = Now + 0.2f;
+            FCoreJumpReach Reach;
+            const bool bReach = GetJumpReach(Pawn, Location, Reach);
+            const float Ahead = Reach.Radius + 200.0f;
+            bDropBehind = bReach && Distance < 600.0f && IsDropAhead(Pawn, Location, Reach, Toward * -1.0f, Ahead);
+            bDropBeside = bReach && IsDropAhead(Pawn, Location, Reach, Side * StrafeSign, Ahead);
+            if (bDropBeside)
+            {
+                StrafeSign = -StrafeSign;
+                StrafeAmount = 0.0f;
+                NextStrafeChange = Now + RandomRange(0.9f, 2.2f);
+                bDropBeside = IsDropAhead(Pawn, Location, Reach, Side * StrafeSign, Ahead);
+            }
+        }
+        if (Distance < 600.0f && !bDropBehind)
         {
             Pawn->AddMovementInput(Direction2D(TargetLocation, Location), 0.6f, false);
         }
@@ -6457,11 +6485,10 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
         const float Step = FMath::Min(FMath::Max(Now - LastStrafeTime, 0.0f), 0.1f) * 3.0f;
         LastStrafeTime = Now;
         StrafeAmount = StrafeAmount < StrafeSign ? FMath::Min(StrafeAmount + Step, StrafeSign) : FMath::Max(StrafeAmount - Step, StrafeSign);
-        const FVector Toward = Direction2D(Location, TargetLocation);
         SetMovementStyle(false, Now);
-        if (FMath::Abs(StrafeAmount) > 0.05f)
+        if (FMath::Abs(StrafeAmount) > 0.05f && !bDropBeside)
         {
-            Pawn->AddMovementInput(FVector(-Toward.Y * StrafeAmount, Toward.X * StrafeAmount, 0.0f), 0.8f, false);
+            Pawn->AddMovementInput(Side * StrafeAmount, 0.8f, false);
         }
     }
     // 12.60's BT_Phoebe_Gameplay runs the evasive maneuvers evaluator (Phoebe_EvasiveManauvers) as a service of Move To
@@ -8532,14 +8559,10 @@ bool FCoreAthenaBotController::AvoidDrop(FVector& Direction, const FVector& Stee
     const FVector Velocity = Movement->Velocity;
     const float Speed = FMath::Sqrt(Velocity.X * Velocity.X + Velocity.Y * Velocity.Y);
     const float Ahead = FMath::Min(Reach.Radius + 60.0f + Speed * 0.4f, Dist2D(Location, SteerGoal));
-    // Three levels, BreakDownFromRoof's limit.
-    const float Lowest = Reach.Feet - 3.0f * 384.0f;
     const FVector Knee(Location.X, Location.Y, Reach.Feet + Reach.StepHeight);
-    const auto IsDrop = [Pawn, &Knee, Lowest](const FVector& Way, float Distance)
+    const auto IsDrop = [Pawn, &Location, &Reach](const FVector& Way, float Distance)
     {
-        // Something in the way (a wall, rising ground): it doesn't get there, and a trace down could start inside it.
-        const FVector There = Knee + Way * Distance;
-        return !IsBlocked(Pawn, Knee, There) && !IsBlocked(Pawn, There, FVector(There.X, There.Y, Lowest));
+        return IsDropAhead(Pawn, Location, Reach, Way, Distance);
     };
     // Halfway too: the far point may lie past a gap.
     if (!IsDrop(Direction, Ahead) && !IsDrop(Direction, Ahead * 0.5f))

@@ -403,6 +403,22 @@ void AFortAthenaMapInfo::TakeBaseSpawnRows() const
     {
         Take(WeaponUpgradeMachineSpawnChance);
     }
+    if (HasTreasureChestSpawnInfos())
+    {
+        const TStructArray<FFortTreasureChestSpawnInfo>& Infos = TreasureChestSpawnInfos;
+        for (int32_t Index = 0; Index < Infos.Num(); ++Index)
+        {
+            Take(Infos[Index].TreasureChestMaxSpawnPercent);
+        }
+    }
+    if (HasAmmoBoxSpawnInfos())
+    {
+        const TStructArray<FFortAmmoBoxSpawnInfo>& Infos = AmmoBoxSpawnInfos;
+        for (int32_t Index = 0; Index < Infos.Num(); ++Index)
+        {
+            Take(Infos[Index].AmmoBoxMaxSpawnPercent);
+        }
+    }
 }
 
 float AFortAthenaMapInfo::GetBaseSpawnValue(const FScalableFloat& SpawnValue)

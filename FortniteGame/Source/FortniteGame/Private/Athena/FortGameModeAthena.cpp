@@ -463,6 +463,20 @@ static void ApplyVehicleSpawnPercents(AFortGameModeAthena* GameMode)
     UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %d of %d placed vehicles spawn (ShouldSpawnVehiclePostPlaylistLoad), %d destroyed"), Placed - Destroyed, Placed, Destroyed);
 }
 
+// Whether a kind of container whose spawn percents are both 0 keeps every placed one: the playlist didn't make them 0
+// (AFortAthenaMapInfo::IsZeroedByPlaylist). Says so in the log.
+static bool KeepsAllAtZero(const FScalableFloat& MinSpawnPercent, const FScalableFloat& MaxSpawnPercent, const FString& What)
+{
+    if (MinSpawnPercent.GetValueAtLevel(0.0f) > 0.0f || MaxSpawnPercent.GetValueAtLevel(0.0f) > 0.0f)
+    {
+        return false;
+    }
+    const bool bKeepsAll = !AFortAthenaMapInfo::IsZeroedByPlaylist(MaxSpawnPercent);
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s placed %s spawns (spawn percents 0, base %g, -1 when it has no row)"), bKeepsAll ? L"every" : L"no", *What,
+        AFortAthenaMapInfo::GetBaseSpawnValue(MaxSpawnPercent));
+    return bKeepsAll;
+}
+
 static void ApplySpawnPercents(AFortGameModeAthena* GameMode)
 {
     UWorld* World = GameMode->GetWorld();
@@ -484,10 +498,12 @@ static void ApplySpawnPercents(AFortGameModeAthena* GameMode)
     // 12.21 and 12.30 (FFortTreasureChestSpawnInfo, FFortAmmoBoxSpawnInfo; the 21.40 PDB still has them) keep a list per
     // kind instead, read the same way: their DefaultMapInfo has Tiered_Chest_Athena at Default.TreasureChest (100%),
     // Tiered_Ammo_Athena at Default.AmmoBox (65-70%), and the two faction chests at Default.FactionTreasure, which is 0.
-    // Season 12's faction chests stood in the henchmen's bases on Epic's servers (#1083 is about their loot), so
-    // whatever brought them back is in the stripped server code too: a kind whose percents are both 0 keeps every
-    // placed one, as before. The golden POI percents (Default.TreasureChest.GoldenPoi.*: 50-70%) go with the places the
-    // game state's GoldenPoiLocationTags name, which only that code picks, so every chest gets the normal percents.
+    // Season 12's faction chests stood in the henchmen's bases on Epic's servers (#1083 is about their loot). On 13.30
+    // the default playlists' own game data (OverrideGameData, OverrideGameDataDuo, OverrideGameDataSquad) sets that row to
+    // 100, over a base of 0. So a kind at 0 keeps every placed one where the base is 0 too, and has none where the playlist
+    // made it 0: 13.30's Swap, Race, Goose, Infiltration and others have no chests or ammo boxes. The
+    // golden POI percents (Default.TreasureChest.GoldenPoi.*: 50-70%) go with the places the game state's
+    // GoldenPoiLocationTags name, which only the stripped server code picks, so every chest gets the normal percents.
     if (AFortAthenaMapInfo::HasTreasureChestSpawnInfos())
     {
         const TStructArray<FFortTreasureChestSpawnInfo>& Infos = MapInfo->TreasureChestSpawnInfos;
@@ -500,9 +516,8 @@ static void ApplySpawnPercents(AFortGameModeAthena* GameMode)
         {
             const FFortTreasureChestSpawnInfo& Info = Infos[Index];
             const FString What = Info.TreasureChestClass ? Info.TreasureChestClass->GetName() : FString(TEXT("treasure chest"));
-            if (Info.TreasureChestMinSpawnPercent.GetValueAtLevel(0.0f) <= 0.0f && Info.TreasureChestMaxSpawnPercent.GetValueAtLevel(0.0f) <= 0.0f)
+            if (KeepsAllAtZero(Info.TreasureChestMinSpawnPercent, Info.TreasureChestMaxSpawnPercent, What))
             {
-                UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: every placed %s spawns (its spawn percents are 0, left to code the build doesn't have)"), *What);
                 continue;
             }
             ApplySpawnPercent(PlacedContainers, Info.TreasureChestClass, Info.TreasureChestMinSpawnPercent, Info.TreasureChestMaxSpawnPercent, true, *What, Classes);
@@ -520,9 +535,8 @@ static void ApplySpawnPercents(AFortGameModeAthena* GameMode)
         {
             const FFortAmmoBoxSpawnInfo& Info = Infos[Index];
             const FString What = Info.AmmoBoxClass ? Info.AmmoBoxClass->GetName() : FString(TEXT("ammo box"));
-            if (Info.AmmoBoxMinSpawnPercent.GetValueAtLevel(0.0f) <= 0.0f && Info.AmmoBoxMaxSpawnPercent.GetValueAtLevel(0.0f) <= 0.0f)
+            if (KeepsAllAtZero(Info.AmmoBoxMinSpawnPercent, Info.AmmoBoxMaxSpawnPercent, What))
             {
-                UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: every placed %s spawns (its spawn percents are 0, left to code the build doesn't have)"), *What);
                 continue;
             }
             ApplySpawnPercent(PlacedContainers, Info.AmmoBoxClass, Info.AmmoBoxMinSpawnPercent, Info.AmmoBoxMaxSpawnPercent, false, *What, Classes);

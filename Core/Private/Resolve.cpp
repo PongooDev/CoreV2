@@ -13814,6 +13814,73 @@ bool Finder::ResolveEngineLoopInitComplete()
     return true;
 }
 
+bool Finder::ResolveCoreDelegatesOnExit()
+{
+    // FEngineLoop::AppPreExit logs "Preparing to exit.", broadcasts FCoreDelegates::OnPreExit, closes the DDC pak and
+    // broadcasts FCoreDelegates::OnExit, the static 0x18 before it:
+    //   lea rcx, Delegate; call TMulticastDelegate<void>::Broadcast
+    // (12.21 0x5FBCB8: 0x78A9BE8; 12.50 0x68C1C8: 0x7B8DFF8; 12.61 0x684698: 0x7C231F8; 13.00 0x907528: 0x836E668; 13.20
+    // 0x90B6F8: 0x84E4A78; 13.30 0x912F78: 0x85A7AC8, each the second of two).
+    static bool bTried = false;
+    if (Natives::FCoreDelegates_OnExit || bTried)
+    {
+        return Natives::FCoreDelegates_OnExit != nullptr;
+    }
+    bTried = true;
+
+    // Broadcast first takes the invocation list's lock (inc dword ptr [rcx+14h]).
+    const auto TakesLock = [](uintptr_t Broadcast)
+    {
+        for (uintptr_t At = Broadcast; At < Broadcast + 0x10 && IsInText(At + 3); ++At)
+        {
+            if (Byte(At) == 0xFF && Byte(At + 1) == 0x41 && Byte(At + 2) == 0x14)
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+    uintptr_t Delegate = 0;
+    int32_t Candidates = 0;
+    for (const uintptr_t Reference : Finder::StringRefs(L"Preparing to exit."))
+    {
+        uintptr_t PreExit = 0;
+        uintptr_t Broadcast = 0;
+        for (uintptr_t At = Reference; At < Reference + 0x180 && IsInText(At + 12); ++At)
+        {
+            if (Byte(At) != 0x48 || Byte(At + 1) != 0x8D || Byte(At + 2) != 0x0D || Byte(At + 7) != 0xE8)
+            {
+                continue;
+            }
+            const uintptr_t Static = Finder::RelativeTarget(At, 3, 7);
+            const uintptr_t Target = Finder::RelativeTarget(At + 7, 1, 5);
+            if (IsInText(Static) || !IsInText(Target) || !TakesLock(Target))
+            {
+                continue;
+            }
+            if (!PreExit)
+            {
+                PreExit = Static;
+                Broadcast = Target;
+            }
+            else if (Target == Broadcast && Static == PreExit - 0x18)
+            {
+                Delegate = Static;
+                ++Candidates;
+                break;
+            }
+        }
+    }
+    if (Candidates != 1 || !Finder::IsReadable(reinterpret_cast<const void*>(Delegate), 0x18) || *reinterpret_cast<const int32_t*>(Delegate + 0x14) != 0)
+    {
+        Log::Warning(L"Finder: FCoreDelegates::OnExit not found ({} candidates)", Candidates);
+        return false;
+    }
+    Natives::FCoreDelegates_OnExit = reinterpret_cast<void*>(Delegate);
+    Log::Info(L"Finder: FCoreDelegates::OnExit is at 0x{:X} (FEngineLoop::AppPreExit's second broadcast)", Delegate - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveMissionManagerLive(ptrdiff_t GameStateMissionManagerOffset)
 {
     const uintptr_t GameModeHandleMatchHasStarted = FunctionOf(L"BugLoc");

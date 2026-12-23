@@ -604,7 +604,8 @@ static HANDLE GHoldInitsThread = nullptr;
 // The base class's default object exists a few seconds before the engine does (11.00: GameEngine's 3 s before
 // FortEngine's), and the config's subclass may only appear just before GEngine is set, so the scan repeats until
 // then. Nothing the engine broadcasts marks that moment. A PC with a busy disk or processor takes more than
-// EngineTimeoutMs to load: giving up then lets the engine initialise as a client, so the wait goes on, with a warning.
+// EngineTimeoutMs to load: giving up then lets the engine initialise as a client, or crashes the start-up
+// (13.00: 0xC0000005 at +0x1BDD4BC, 24 s later), so the wait goes on, with a warning.
 static void HoldInitsUntilEngine(const UObjectBase* Base)
 {
     const DWORD Started = GetTickCount();

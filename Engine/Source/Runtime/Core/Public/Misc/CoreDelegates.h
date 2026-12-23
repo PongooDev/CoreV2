@@ -14,4 +14,11 @@ public:
     {
         return Finder::ResolveEngineLoopInitComplete() ? static_cast<FSimpleMulticastDelegate*>(Natives::FCoreDelegates_OnFEngineLoopInitComplete) : nullptr;
     }
+
+    // Epic's OnExit: broadcast as the process exits, after the worlds are gone. The last listener added hears it first; the
+    // first one, StaticExit, collects every object. Null where the build's isn't found.
+    static FSimpleMulticastDelegate* GetOnExit()
+    {
+        return Finder::ResolveCoreDelegatesOnExit() ? static_cast<FSimpleMulticastDelegate*>(Natives::FCoreDelegates_OnExit) : nullptr;
+    }
 };

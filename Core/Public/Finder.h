@@ -533,6 +533,9 @@ namespace Finder
     // (4.1, 4.2) are read from the broadcast after FThreadHeartBeat::Start. False (logged once) where the broadcast isn't
     // found.
     bool ResolveEngineLoopInitComplete();
+    // FCoreDelegates::OnExit (Natives::FCoreDelegates_OnExit), from FEngineLoop::AppPreExit's broadcasts. UE 4.21+'s heap
+    // invocation list. False (logged once) where they aren't found.
+    bool ResolveCoreDelegatesOnExit();
     bool ResolveLoginLive();
     bool ResolveMissionGenerationLive();
     bool ResolveMissionObjectivesLive();

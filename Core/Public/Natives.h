@@ -1559,6 +1559,9 @@ namespace Natives
     // (8.30 CL-5793395 0x54B2FD8, broadcast at 0x30ECE5; 8.40 CL-6005771 0x54F6058 at 0x311630):
     // Finder::ResolveEngineLoopInitComplete.
     inline void* FCoreDelegates_OnFEngineLoopInitComplete = nullptr;
+    // FCoreDelegates::OnExit, the static FSimpleMulticastDelegate FEngineLoop::AppPreExit broadcasts after OnPreExit
+    // (12.61 CL-13498980 0x7C231F8, 13.00 CL-13649278 0x836E668): Finder::ResolveCoreDelegatesOnExit.
+    inline void* FCoreDelegates_OnExit = nullptr;
     // AFortGameMode::AttemptChangeTeamInfoForController(uint8 Team, AFortPlayerController* Controller)'s slot (3.2 0xA88,
     // 0xB526C0; 21.40's name and signature): PlacePlayerOnTeam's change of a joining player's team, which puts the
     // controller in the team's AFortTeamInfo and its player state on the team. It takes any controller whose player

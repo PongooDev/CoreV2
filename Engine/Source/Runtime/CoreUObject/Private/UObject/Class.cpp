@@ -3,6 +3,7 @@
 #include "UObject/UObjectArray.h"
 #include "Finder.h"
 #include "Logging/LogMacros.h"
+#include "Misc/CoreDelegates.h"
 #include "Natives.h"
 #include "UObject/UObjectGlobals.h"
 #include "Containers/Map.h"
@@ -152,6 +153,21 @@ void UClass::AddFunctionToFunctionMap(UFunction* Function, FName FuncName)
     GetFuncMap().Add(FuncName, Function);
 }
 
+// The functions AddNativeFunction gave their signature's own FProperties (12.10+).
+static TArray<UFunction*> SharedPropertyFunctions;
+
+// UStruct's destructor deletes its ChildProperties (12.61 0x2D4CD60, 13.00 0x31E5D30), and StaticExit (0x2E7D950, 0x3319060) destroys every function as
+// the process exits: a shared list would be deleted twice. By FCoreDelegates::OnExit nothing calls these functions any
+// more: the worlds are gone, and StaticExit marks every object unreachable before it destroys the first.
+static void ReleaseSharedProperties()
+{
+    for (UFunction* const Function : SharedPropertyFunctions)
+    {
+        *reinterpret_cast<UProperty**>(reinterpret_cast<uintptr_t>(Function) + ObjectLayout::Current.UStruct_ChildProperties) = nullptr;
+    }
+    SharedPropertyFunctions.Empty();
+}
+
 UFunction* UClass::AddNativeFunction(const wchar_t* InName, FNativeFuncPtr InPointer, const UFunction* SignatureFunction)
 {
     const FName FunctionName(InName);
@@ -192,6 +208,21 @@ UFunction* UClass::AddNativeFunction(const wchar_t* InName, FNativeFuncPtr InPoi
         if (ObjectLayout::Current.bFieldProperties)
         {
             *reinterpret_cast<UProperty**>(reinterpret_cast<uintptr_t>(Function) + ObjectLayout::Current.UStruct_ChildProperties) = SignatureFunction->GetChildProperties();
+            if (SignatureFunction->GetChildProperties())
+            {
+                SharedPropertyFunctions.Add(Function);
+                // Finder::ResolveServer reads the delegates' layout before anything adds a function, so one try is enough.
+                static bool bTried = false;
+                if (!bTried)
+                {
+                    bTried = true;
+                    FSimpleMulticastDelegate* const OnExit = DelegateInstance::IsLayoutResolved() ? FCoreDelegates::GetOnExit() : nullptr;
+                    if (!OnExit || !OnExit->AddStatic(&ReleaseSharedProperties).IsValid())
+                    {
+                        Log::Warning(L"UClass::AddNativeFunction: FCoreDelegates::OnExit not bound (delegate layout {}, delegate {}), a server that closes by itself may crash in the engine's last garbage collection", DelegateInstance::IsLayoutResolved(), OnExit != nullptr);
+                    }
+                }
+            }
         }
         Function->PropertiesSize = SignatureFunction->PropertiesSize;
         Function->MinAlignment = SignatureFunction->MinAlignment;

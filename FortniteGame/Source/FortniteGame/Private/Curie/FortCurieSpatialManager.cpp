@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Curie/FortCurieSpatialManager.h"
 #include "Building/BuildingSMActor.h"
+#include "Building/BuildingStructuralSupportSystem.h"
 #include "Finder.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
@@ -13,6 +14,7 @@
 #include "Templates/Casts.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
+#include "UObject/ObjectKey.h"
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/WeakObjectPtr.h"
@@ -135,6 +137,49 @@ static void GetFireNeighbors(const AActor* Actor, TArray<AActor*>& OutActors)
 // 13.20: the neighbours of the actor NotifyElementAttached is handling, from the place that looked for them until the
 // place that keeps them. Both run once per call, in that order, on the game thread.
 static TArray<AActor*> AttachedNeighbors;
+
+// UFortCurieFirePropagationManager's entry for an actor that something next to it burns (13.20, unreflected): how many do,
+// their connections, their weight, and the interact 13.00 begins on it with no magnitude. Tick lights only what has one.
+struct FFortCurieFireNeighbor
+{
+    int32_t NumBurning = 0;
+    int32_t NumConnections = 0;
+    float Weight = 0.0f;
+    int32_t InteractHandle = 0;
+};
+static_assert(sizeof(FFortCurieFireNeighbor) == 0x10);
+
+static Finder::FFortCurieSpatialManagerCalls InlinedCalls;
+
+// What 13.00's NotifyElementAttached does with each neighbour CanPropagateBetweenActors lets through (0x21BBE0C to
+// 0x21BC016), gone from 13.20 with the inlined stub. NotifyElementDetached there still takes both back. Left out: the
+// interact without magnitude 13.00 then begins on a neighbour's first fire (0x21BC0B6), which lights nothing.
+static void AddFireNeighbors(uint8_t* FirePropagationManager, const AActor* Actor, const TArray<AActor*>& Neighbors)
+{
+    UBuildingStructuralSupportSystem* const StructuralSupportSystem = UBuildingStructuralSupportSystem::GetCurrent(reinterpret_cast<const UObject*>(FirePropagationManager));
+    if (!InlinedCalls.UpdateNeighbor || !StructuralSupportSystem)
+    {
+        return;
+    }
+    using FIsPlayerBuilt = bool (*)(const void*, const AActor*);
+    using FUpdateNeighbor = void (*)(void*, UBuildingStructuralSupportSystem*, FFortCurieFireNeighbor*, AActor*, const AActor*, bool, bool);
+    const FIsPlayerBuilt IsPlayerBuilt = reinterpret_cast<FIsPlayerBuilt>(InlinedCalls.IsPlayerBuilt);
+    TArray<FObjectKey>& ActorNeighbors = reinterpret_cast<TMap<FObjectKey, TArray<FObjectKey>>*>(FirePropagationManager + InlinedCalls.NeighborsOffset)->FindOrAdd(FObjectKey(reinterpret_cast<const UObject*>(Actor)));
+    TMap<FObjectKey, FFortCurieFireNeighbor>& Entries = *reinterpret_cast<TMap<FObjectKey, FFortCurieFireNeighbor>*>(FirePropagationManager + InlinedCalls.NeighborEntriesOffset);
+    const bool bPlayerBuilt = IsPlayerBuilt(FirePropagationManager, Actor);
+    for (AActor* const Neighbor : Neighbors)
+    {
+        // Counted in once for each time NotifyElementDetached counts it out.
+        const FObjectKey Key(reinterpret_cast<const UObject*>(Neighbor));
+        if (ActorNeighbors.Contains(Key))
+        {
+            continue;
+        }
+        ActorNeighbors.Add(Key);
+        reinterpret_cast<FUpdateNeighbor>(InlinedCalls.UpdateNeighbor)(FirePropagationManager, StructuralSupportSystem, &Entries.FindOrAdd(Key), Neighbor, Actor, true,
+            bPlayerBuilt && IsPlayerBuilt(FirePropagationManager, Neighbor));
+    }
+}
 #endif
 
 bool UFortCurieSpatialManager::GetActorsInBounds(const FBox* Bounds, TArray<AActor*>* OutActors) const
@@ -164,10 +209,12 @@ bool UFortCurieSpatialManager::CanPropagateBetweenActors(const AActor* Actor, co
 // Tick checks every one again before it lights it (Curie container, not burning yet, fuel).
 static void HookInlinedCalls(const Finder::FFortCurieSpatialManagerCalls& Calls)
 {
-    const auto IsPlayerBuiltCall = +[](const UObject* FirePropagationManager, const AActor* Actor)
+    InlinedCalls = Calls;
+    const auto IsPlayerBuiltCall = +[](uint8_t* FirePropagationManager, const AActor* Actor)
     {
         AttachedNeighbors.Reset();
         GetFireNeighbors(Actor, AttachedNeighbors);
+        AddFireNeighbors(FirePropagationManager, Actor, AttachedNeighbors);
         return false;
     };
     const auto MoveNeighborsCall = +[](TArray<AActor*>* Neighbors, TArray<AActor*>* Found)
@@ -194,7 +241,7 @@ static void HookInlinedCalls(const Finder::FFortCurieSpatialManagerCalls& Calls)
     const bool bFind = Hooks::RedirectCall(L"UFortCurieSpatialManager::GetActorsInBounds (fire's NotifyElementAttached, inlined)", Calls.IsPlayerBuiltAttached, reinterpret_cast<void*>(IsPlayerBuiltCall));
     const bool bKeep = Hooks::RedirectCall(L"UFortCurieFirePropagationManager::NotifyElementAttached's neighbours", Calls.MoveNeighborsAttached, reinterpret_cast<void*>(MoveNeighborsCall));
     const bool bTick = Hooks::RedirectCall(L"UFortCurieSpatialManager::GetActorsInBounds (fire's Tick, inlined)", Calls.GetAttachedActorsTick, reinterpret_cast<void*>(GetAttachedActorsCall));
-    if (bFind && bKeep && bTick)
+    if (bFind && bKeep && bTick && Calls.UpdateNeighbor)
     {
         Log::Info(L"Fire: a burning building finds the buildings around it again (UFortCurieSpatialManager's stripped members, inlined on this build)");
     }

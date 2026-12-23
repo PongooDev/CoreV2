@@ -12856,6 +12856,33 @@ static bool ResolveInlinedFortCurieSpatialManager(uintptr_t Attached, uintptr_t 
             L"building's attached actors (1 of each expected): fire doesn't spread", Attached - Finder::ImageBase(), Tests.size(), Moves.size(), Tick - Finder::ImageBase(), Copies.size());
         return false;
     }
+
+    // NotifyElementDetached (0x225D260; 13.30 0x22C8130) takes the actor's neighbours out of the map at +0xB8 (0x225D413,
+    // 0x22C82E1: lea rcx, [r15+0B8h]), counts the actor out of each one's entry in the map at +0x68 (0x225D556, 0x22C8426:
+    // mov byte ptr [rsp+28h], 0; mov [rsp+20h], rax; call 0x226EBA0, 0x22D9C00) and later looks itself up there (0x225D84C,
+    // 0x22C8760: add rcx, 68h; call). The two maps are next to each other.
+    const uintptr_t Detached = FunctionOf(L"STAT_FortCurieFirePropagationManager_NotifyElementDetached");
+    const uintptr_t DetachedEnd = Detached ? Finder::FunctionEnd(Detached) : 0;
+    const uintptr_t Update = Detached ? FindInstruction(Detached, DetachedEnd, { 0xC6, 0x44, 0x24, 0x28, 0x00, 0x48, 0x89, 0x44, 0x24, 0x20, 0xE8 }) : 0;
+    const uintptr_t Entries = Update ? FindInstruction(Update, DetachedEnd, { 0x48, 0x83, 0xC1, -1, 0xE8 }) : 0;
+    const uintptr_t Neighbors = Update ? FindInstruction(Detached, Update, { 0x49, 0x8D, 0x8F, -1, -1, 0x00, 0x00 }) : 0;
+    const uintptr_t UpdateFunction = Update ? Finder::RelativeTarget(Update + 10, 1, 5) : 0;
+    const ptrdiff_t EntriesOffset = Entries ? Byte(Entries + 3) : 0;
+    const ptrdiff_t NeighborsOffset = Neighbors ? *reinterpret_cast<const int32_t*>(Neighbors + 3) : 0;
+    if (IsInText(UpdateFunction) && EntriesOffset > 0 && NeighborsOffset == EntriesOffset + static_cast<ptrdiff_t>(sizeof(TMap<int32_t, int32_t>)))
+    {
+        OutCalls.IsPlayerBuilt = reinterpret_cast<void*>(Finder::RelativeTarget(Tests[0], 1, 5));
+        OutCalls.UpdateNeighbor = reinterpret_cast<void*>(UpdateFunction);
+        OutCalls.NeighborsOffset = NeighborsOffset;
+        OutCalls.NeighborEntriesOffset = EntriesOffset;
+        Log::Info(L"Finder: UFortCurieFirePropagationManager's neighbours are at +0x{:X}, their entries at +0x{:X}, counted by 0x{:X} (NotifyElementDetached 0x{:X})", NeighborsOffset, EntriesOffset,
+            UpdateFunction - Finder::ImageBase(), Detached - Finder::ImageBase());
+    }
+    else
+    {
+        Log::Error(L"Finder: UFortCurieFirePropagationManager::NotifyElementDetached 0x{:X} doesn't show its neighbour maps (+0x{:X}, +0x{:X}) and their count 0x{:X}: fire doesn't spread between buildings",
+            Detached ? Detached - Finder::ImageBase() : 0, NeighborsOffset, EntriesOffset, UpdateFunction ? UpdateFunction - Finder::ImageBase() : 0);
+    }
     OutCalls.IsPlayerBuiltAttached = reinterpret_cast<uint8_t*>(Tests[0]);
     OutCalls.MoveNeighborsAttached = reinterpret_cast<uint8_t*>(Moves[0]);
     OutCalls.GetAttachedActorsTick = reinterpret_cast<uint8_t*>(Copies[0]);

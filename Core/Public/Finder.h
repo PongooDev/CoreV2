@@ -439,6 +439,13 @@ namespace Finder
         uint8_t* IsPlayerBuiltAttached = nullptr;
         uint8_t* MoveNeighborsAttached = nullptr;
         uint8_t* GetAttachedActorsTick = nullptr;
+        // What NotifyElementAttached did with each neighbour that passed is gone with the stubs too. NotifyElementDetached
+        // still undoes it: the player-built test's function, the function that counts a burning actor in or out of its
+        // neighbour's entry, and the manager's two maps (burning actor to neighbours, neighbour to its entry).
+        void* IsPlayerBuilt = nullptr;
+        void* UpdateNeighbor = nullptr;
+        ptrdiff_t NeighborsOffset = 0;
+        ptrdiff_t NeighborEntriesOffset = 0;
     };
     bool ResolveFortCurieSpatialManagerLive(FFortCurieSpatialManagerCalls& OutCalls);
     // 13.00+: what the build keeps around the two stripped links between burning grass and burning buildings

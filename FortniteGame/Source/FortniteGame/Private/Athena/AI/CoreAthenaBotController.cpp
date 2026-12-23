@@ -11955,10 +11955,20 @@ void FCoreAthenaBotController::TryToUnstuck(float Now)
     // caught by the 60 cm check below: 15 s without coming 3 m nearer to a goal over 10 m away counts as stuck too.
     if (bMoving && Now >= DetourUntil)
     {
-        const float GoalDistance = Dist2D(Location, MoveGoal);
-        if (ProgressDistance < 0.0f || Dist2D(MoveGoal, ProgressGoal) > 500.0f || GoalDistance < ProgressDistance - 300.0f)
+        // Storm's goal lies on the bot's side of the circle and moves as the bot does: going back and forth 25 m along a
+        // cliff moved it more than 5 m, which started the count again each time (3.7 log: 200 s at one spot without giving
+        // up once, until the storm took the bot). The circle's centre stays.
+        FVector ProgressTo = MoveGoal;
+        FVector ZoneCenter;
+        float ZoneRadius = 0.0f;
+        if (Goal == ECoreAthenaBotGoal::Storm && Manager->GetSafeZone(ZoneCenter, ZoneRadius))
         {
-            ProgressGoal = MoveGoal;
+            ProgressTo = ZoneCenter;
+        }
+        const float GoalDistance = Dist2D(Location, ProgressTo);
+        if (ProgressDistance < 0.0f || Dist2D(ProgressTo, ProgressGoal) > 500.0f || GoalDistance < ProgressDistance - 300.0f)
+        {
+            ProgressGoal = ProgressTo;
             ProgressDistance = GoalDistance;
             ProgressSince = Now;
             bFreedSinceProgress = false;

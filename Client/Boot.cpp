@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Boot.h"
 #include "Building/BuildingSMActor.h"
+#include "Configuration.h"
 #include "CrashLog.h"
 #include "Diagnostics.h"
 #include "Finder.h"
@@ -102,12 +103,14 @@ static void Start()
     AFortPlayerPawn::Hook();
     Hooks::EnableAll();
 
+    Configuration::Load();
     GameThread::Enqueue([]
     {
         UGameViewportClient::CreateConsoleIfMissing();
         APlayerController::Hook();
         AFortPlayerController::HookVoice();
         AFortPlayerController::HookClientNatives();
+        AFortPlayerController::HookEditActions();
         UFortAsyncAction_ShowPartyDialog::HookNatives();
         UFortPartyContext::StartAthenaPartyBar();
         ACharacter::HookCheatMovement();

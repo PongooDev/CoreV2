@@ -1716,6 +1716,23 @@ namespace Natives
     inline int32_t UAssetManager_GetPrimaryAssetDataListIndex = -1;
     inline int32_t AFortPlayerController_PushToTalkPressedIndex = -1;
     inline int32_t AFortPlayerController_PushToTalkReleasedIndex = -1;
+    // Client, the building edit's input (Finder::ResolveEditActions). A method pointer of a class without virtual bases:
+    // the function and the adjustment of this. UInputComponent::BindAction<AFortPlayerController> takes it by reference.
+    struct FInputActionMethod
+    {
+        void* Function = nullptr;
+        int64_t ThisAdjustment = 0;
+    };
+    inline void* (*UInputComponent_BindAction)(void* This, FName ActionName, int32_t KeyEvent, void* Object, const FInputActionMethod* Method) = nullptr;
+    inline void (*AFortPlayerController_SetupInputComponent)(void* This) = nullptr;
+    inline int32_t AFortPlayerController_SetupInputComponentIndex = -1;
+    inline void* AFortPlayerController_OnExitEditModeKeyPressed = nullptr;
+    // AFortPlayerController::EditModeInputComponent (unreflected).
+    inline ptrdiff_t AFortPlayerController_EditModeInputComponentOffset = -1;
+    // The edit mode component's select action: "EditSelect", "Fire" on the oldest builds.
+    inline const wchar_t* AFortPlayerController_EditSelectAction = nullptr;
+    // LocalOnEditActionEnd has the game's own Confirm Edit on Release: it may have left edit mode already.
+    inline bool AFortPlayerController_bEditActionEndConfirms = false;
     inline int32_t APlayerController_ConsoleCommandIndex = -1;
     inline int32_t IConsoleManager_ForEachConsoleObjectThatStartsWithIndex = -1;
     inline int32_t IConsoleManager_FindConsoleVariableIndex = -1;

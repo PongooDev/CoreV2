@@ -46,6 +46,14 @@ void Configuration::Load()
         {
             Current.bTraceQuestDamage = true;
         }
+        if (EqualsNoCase(Argument, L"-CoreEditOnRelease"))
+        {
+            Current.bEditOnRelease = true;
+        }
+        if (EqualsNoCase(Argument, L"-CoreResetOnRelease"))
+        {
+            Current.bResetOnRelease = true;
+        }
         constexpr std::wstring_view TeamSizeOption = L"-CoreBotTeamSize=";
         if (Argument.size() > TeamSizeOption.size() && EqualsNoCase(Argument.substr(0, TeamSizeOption.size()), TeamSizeOption))
         {

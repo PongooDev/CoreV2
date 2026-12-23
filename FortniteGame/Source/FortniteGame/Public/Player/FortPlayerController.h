@@ -194,6 +194,9 @@ public:
     DefineUProperty(uint8_t, CurrentResourceType)
     DefineUProperty(uint8_t, CurrentResourceLevel)
     DefineUProperty(UClass*, CurrentBuildableClass)
+    // The building piece the player has in edit mode, on their client; null once they leave it.
+    DefineUProperty(ABuildingSMActor*, EditBuildingActor)
+    static bool HasEditBuildingActor() { return Member_EditBuildingActor.IsAvailable(); }
     // 4.0: the player's sprays still on the map, oldest first (fort.NumSpraysAlivePerPlayer of them at most).
     DefineUProperty(TArray<AFortSprayDecalInstance*>, ActiveSprayInstances)
     // 5.0: the player's toys still on the map, oldest first (fort.NumToysAlivePerPlayer of them at most), and how many
@@ -490,6 +493,8 @@ public:
     // Client: Fortnite's push to talk key (PushToTalk, Y) talks through engine voice chat instead of Vivox, and with the
     // player's open microphone setting (3.0 on) the microphone is open while the server asks for it.
     static void HookVoice();
+    // Client, only with the launcher's Edit on Release or Reset on Release on (FCoreConfiguration).
+    static void HookEditActions();
     static void HookClientNatives();
 
     DECLARE_FUNCTION(execActivateSlot);
@@ -514,6 +519,7 @@ private:
     static inline TMap<void**, FPossessFunction> ZonePossessOGs;
     static void PossessHK(AFortPlayerController* This, APawn* InPawn);
     static bool ForceEquipValidWeaponHK(AFortPlayerController* This);
+    static void SetupInputComponentHK(AFortPlayerController* This);
     static void PushToTalkPressedHK(AFortPlayerController* This);
     static void PushToTalkReleasedHK(AFortPlayerController* This);
     static inline bool (*TrySetHeroImplementationOG)(AFortPlayerController* This, const UFortHero* NewHero, bool bUserRequested, bool bForceRespawn) = nullptr;

@@ -21,6 +21,10 @@ struct FCoreConfiguration
     bool bBotHotDrop = false;
     // -CoreTraceQuestDamage logs the Damage events that reach Battle Royale's restored quest sender.
     bool bTraceQuestDamage = false;
+    // -CoreEditOnRelease and -CoreResetOnRelease (client only, the launcher's options): letting go of the building edit's
+    // select or reset button confirms the edit (AFortPlayerController::HookEditActions).
+    bool bEditOnRelease = false;
+    bool bResetOnRelease = false;
     // -CoreBotTeamSize=N (testing only): a bots-only match plays teams of N (2 duos, 4 squads) whatever its playlist.
     int32_t BotTeamSize = 0;
 

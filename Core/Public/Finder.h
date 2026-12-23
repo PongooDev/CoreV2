@@ -319,6 +319,11 @@ namespace Finder
     // The same, setting Natives::FOnlineSubsystemImpl_IsDedicated and bForceDedicated, for use before ResolveServer.
     bool ResolveOnlineSubsystemIsDedicated();
     bool ResolvePushToTalk();
+    /// <summary>
+    /// The building edit's input: where AFortPlayerController::SetupInputComponent binds the edit mode component's select,
+    /// reset and exit actions. Needs AFortPlayerController's vtable (its default object's). Fills the EditMode natives.
+    /// </summary>
+    bool ResolveEditActions(void** PlayerControllerVTable);
     bool ResolveOnlineVoice();
     // FPlatformFileManager::Get and FindPlatformFile, from the game's own FindPlatformFile(TEXT("PakFile")) lookups, and
     // FPakPlatformFile::Mount with the offset of bSigned it reads. False (logged once) where they aren't found.

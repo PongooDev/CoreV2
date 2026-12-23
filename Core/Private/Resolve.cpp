@@ -24550,6 +24550,136 @@ bool Finder::ResolvePushToTalk()
     return true;
 }
 
+// One of SetupInputComponent's EditModeInputComponent->BindAction(Name, Event, this, &Method) calls, from the lea of the
+// action's name: lea r64, Method shortly before it, and after it the event (xor r8d, r8d for IE_Pressed, mov r8d, 1 for
+// IE_Released), mov rcx, [this+EditModeInputComponent]; mov rdx, [rax]; call BindAction.
+struct FEditActionBinding
+{
+    uintptr_t Method = 0;
+    int32_t ComponentOffset = -1;
+    uintptr_t BindAction = 0;
+    bool bPressed = false;
+};
+
+static FEditActionBinding ReadEditActionBinding(uintptr_t NameLea)
+{
+    FEditActionBinding Binding;
+    for (uintptr_t At = NameLea - 7; At + 0x30 > NameLea; --At)
+    {
+        if ((Byte(At) == 0x48 || Byte(At) == 0x4C) && Byte(At + 1) == 0x8D && (Byte(At + 2) & 0xC7) == 0x05 && IsInText(Finder::RelativeTarget(At, 3, 7)))
+        {
+            Binding.Method = Finder::RelativeTarget(At, 3, 7);
+            break;
+        }
+    }
+    for (uintptr_t At = NameLea + 7; At < NameLea + 0x60; ++At)
+    {
+        if (Byte(At) == 0x48 && Byte(At + 1) == 0x8B && (Byte(At + 2) & 0xF8) == 0x88 && Byte(At + 2) != 0x8C
+            && Byte(At + 7) == 0x48 && Byte(At + 8) == 0x8B && Byte(At + 9) == 0x10 && Byte(At + 10) == 0xE8)
+        {
+            Binding.ComponentOffset = *reinterpret_cast<const int32_t*>(At + 3);
+            Binding.BindAction = Finder::RelativeTarget(At + 10, 1, 5);
+            Binding.bPressed = FindInstruction(NameLea + 7, At, { 0x45, 0x33, 0xC0 }) != 0;
+            break;
+        }
+    }
+    return Binding;
+}
+
+bool Finder::ResolveEditActions(void** PlayerControllerVTable)
+{
+    if (Natives::AFortPlayerController_SetupInputComponentIndex >= 0)
+    {
+        return true;
+    }
+
+    // AFortPlayerController::SetupInputComponent (21.40 0x14ABA2070; 1.7.2 0x829EF0, 4.1 0xF92010, 7.40 0x142D0F0, 10.40
+    // 0x19CBD90, 12.61 0x23A0090, 13.00 0x27EF3B0, 13.20 0x2884810, 13.30 0x28F8810) makes EditModeInputComponent0 and
+    // binds, in this order: the select action pressed (LocalOnEditActionStart) and released (LocalOnEditActionEnd),
+    // BuildingEditReset pressed (LocalOnEditActionReset), CompleteBuildingEditInteraction pressed
+    // (OnExitEditModeKeyPressed). The select action is EditSelect, on 1.7.2 Fire.
+    const std::vector<uintptr_t> ComponentRefs = Finder::StringRefs(L"EditModeInputComponent0");
+    if (ComponentRefs.size() != 1)
+    {
+        Log::Warning(L"Finder: the building edit's input component not found ({} references)", ComponentRefs.size());
+        return false;
+    }
+    const uintptr_t Begin = ComponentRefs[0];
+    const auto BindingsOf = [Begin](const char* Name)
+    {
+        std::vector<FEditActionBinding> Bindings;
+        for (const uintptr_t Ref : Finder::StringRefs(Name))
+        {
+            if (Ref > Begin && Ref < Begin + 0x400)
+            {
+                Bindings.push_back(ReadEditActionBinding(Ref));
+            }
+        }
+        return Bindings;
+    };
+
+    const std::vector<FEditActionBinding> Reset = BindingsOf("BuildingEditReset");
+    const std::vector<FEditActionBinding> Exit = BindingsOf("CompleteBuildingEditInteraction");
+    const wchar_t* SelectAction = L"EditSelect";
+    std::vector<FEditActionBinding> Select = BindingsOf("EditSelect");
+    if (Select.empty())
+    {
+        SelectAction = L"Fire";
+        Select = BindingsOf("Fire");
+    }
+    if (Select.size() != 2 || Reset.size() != 1 || Exit.size() != 1)
+    {
+        Log::Warning(L"Finder: the building edit's bindings not found ({} select, {} reset, {} exit)", Select.size(), Reset.size(), Exit.size());
+        return false;
+    }
+
+    // All four go to the same component through the same BindAction.
+    for (const FEditActionBinding& Binding : { Select[0], Select[1], Reset[0], Exit[0] })
+    {
+        if (!Binding.Method || Binding.ComponentOffset <= 0 || Binding.ComponentOffset != Exit[0].ComponentOffset || !IsInText(Binding.BindAction) || Binding.BindAction != Exit[0].BindAction)
+        {
+            Log::Warning(L"Finder: the building edit's bindings aren't laid out as expected");
+            return false;
+        }
+    }
+
+    if (Select[0].bPressed == Select[1].bPressed || !Reset[0].bPressed || !Exit[0].bPressed)
+    {
+        Log::Warning(L"Finder: the building edit's bindings aren't pressed and released as expected");
+        return false;
+    }
+
+    // From 11.21 at the latest LocalOnEditActionEnd confirms the edit itself with the game's own Confirm Edit on Release
+    // on (13.00 0x27D0370 calls OnExitEditModeKeyPressed). 10.40 has the setting, but only its touch button (HUDEditSelect,
+    // 0x1241400) reads it: 0x19B1320 doesn't.
+    const uintptr_t Released = Select[Select[0].bPressed ? 1 : 0].Method;
+    bool bGameConfirms = false;
+    for (const auto& [Site, Target] : Finder::DecodedDirectBranches(Released))
+    {
+        bGameConfirms = bGameConfirms || Target == Exit[0].Method;
+    }
+
+    const uintptr_t Setup = Finder::FunctionStart(Begin);
+    const int32_t Index = Finder::VTableIndex(PlayerControllerVTable, reinterpret_cast<void*>(Setup), 0x300);
+    if (Index < 0)
+    {
+        Log::Warning(L"Finder: AFortPlayerController::SetupInputComponent isn't in its class's vtable");
+        return false;
+    }
+
+    Natives::UInputComponent_BindAction = reinterpret_cast<decltype(Natives::UInputComponent_BindAction)>(Exit[0].BindAction);
+    Natives::AFortPlayerController_SetupInputComponent = reinterpret_cast<decltype(Natives::AFortPlayerController_SetupInputComponent)>(Setup);
+    Natives::AFortPlayerController_OnExitEditModeKeyPressed = reinterpret_cast<void*>(Exit[0].Method);
+    Natives::AFortPlayerController_EditModeInputComponentOffset = Exit[0].ComponentOffset;
+    Natives::AFortPlayerController_EditSelectAction = SelectAction;
+    Natives::AFortPlayerController_bEditActionEndConfirms = bGameConfirms;
+    Natives::AFortPlayerController_SetupInputComponentIndex = Index;
+    Log::Info(L"Finder: AFortPlayerController::SetupInputComponent at 0x{:X} (slot 0x{:X}), OnExitEditModeKeyPressed 0x{:X}, EditModeInputComponent +0x{:X}, BindAction 0x{:X}, select action {}, released at 0x{:X} ({})",
+        Setup - Finder::ImageBase(), Index, Exit[0].Method - Finder::ImageBase(), Exit[0].ComponentOffset, Exit[0].BindAction - Finder::ImageBase(), SelectAction, Released - Finder::ImageBase(),
+        bGameConfirms ? L"confirms by the game's own setting" : L"doesn't confirm");
+    return true;
+}
+
 // UOnlineHotfixManager::HotfixIniFile (1.9.1 0x3C68890, which logs how long the update took): GetConfigFile, then
 // ConfigFile->CombineFromBuffer(IniData) (0x1310D80) as its third call. CombineFromBuffer reads the buffer a line at a
 // time, skipping CR and LF first. 4.2 asks FileName.Find(TEXT("Engine.ini")) first (0x626650), which makes

@@ -12275,6 +12275,8 @@ bool FCoreAthenaBotController::ReviveTeammate(float Now)
         ReviveTarget = Target;
         RevivePlayer = PlayerTarget;
         ReviveDoneAt = 0.0f;
+        // An item it was using is put away: used standing still, it stayed in its hands on the run there, and its time ran on.
+        CancelHeal();
     }
     AFortPlayerPawnAthena* Downed = TargetPawn();
     const FVector DownedLocation = LocationOf(Downed);

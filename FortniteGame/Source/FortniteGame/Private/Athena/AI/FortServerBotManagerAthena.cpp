@@ -266,6 +266,7 @@ static bool StartBotBrain(AFortAthenaAIBotController* BotController, UActorCompo
     const bool bRunning = IsRunning && Params.Call(Brain) && Params.Take<bool>(L"ReturnValue");
     if (Patrolling)
     {
+        BotController->BindBotPawnStartDBNO();
         UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's brain starts: %s, %d of them with tiles of their own%s"), *reinterpret_cast<UObject*>(BotController)->GetName(), *DescribeNpc(Controller, Patrolling), FarPoints,
             KeepNpcPatrolling(BotController) ? L", patrols on after a failed move" : L"");
     }

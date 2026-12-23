@@ -1081,6 +1081,143 @@ DEFINE_FUNCTION(AFortAthenaAIBotController::execOnBotPawnLanded)
     P_NATIVE_END;
 }
 
+void AFortAthenaAIBotController::BindBotPawnStartDBNO()
+{
+#if WITH_SERVER_CODE
+    AFortPlayerPawnAthena* const BotPawn = Member_PlayerBotPawn.IsAvailable() ? static_cast<AFortPlayerPawnAthena*>(PlayerBotPawn) : nullptr;
+    if (!BotPawn || !AFortPlayerPawnAthena::HasOnPlayerStartDBNO())
+    {
+        return;
+    }
+    static const bool bAdded = []
+    {
+        UClass* const Class = StaticClass();
+        const UProperty* const Property = AFortPlayerPawnAthena::StaticClass()->FindPropertyByName(FName(L"OnPlayerStartDBNO"));
+        const UFunction* const Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
+            ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+        BotPawnStartDBNOFunction = Signature && !Class->FindFunctionByName(FName(L"OnBotPawnStartDBNO", FNAME_Find))
+            ? Class->AddNativeFunction(L"OnBotPawnStartDBNO", &execOnBotPawnStartDBNO, Signature) : nullptr;
+        return BotPawnStartDBNOFunction != nullptr;
+    }();
+    if (bAdded)
+    {
+        FMulticastScriptDelegate& OnPlayerStartDBNO = BotPawn->OnPlayerStartDBNO;
+        OnPlayerStartDBNO.AddUniqueDynamic(this, BotPawnStartDBNOFunction->GetFName());
+    }
+#endif
+}
+
+DEFINE_FUNCTION(AFortAthenaAIBotController::execOnBotPawnStartDBNO)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortAthenaAIBotController*>(Context)->OnBotPawnStartDBNO();
+    P_NATIVE_END;
+}
+
+void AFortAthenaAIBotController::OnBotPawnStartDBNO()
+{
+#if WITH_SERVER_CODE
+    LogReviveState(0);
+    UWorld* const World = GetWorld();
+    if (!World)
+    {
+        return;
+    }
+    // The revive's interaction is 10 s: by the first a near ally is on its way or at it, by the second it should be over.
+    for (const int32_t Seconds : { 8, 20 })
+    {
+        const TWeakObjectPtr<AActor> WeakBot(reinterpret_cast<AActor*>(this));
+        FTimerHandle Handle;
+        World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakBot, Seconds]()
+        {
+            if (AActor* const Bot = WeakBot.Get())
+            {
+                reinterpret_cast<AFortAthenaAIBotController*>(Bot)->LogReviveState(Seconds);
+            }
+        }), static_cast<float>(Seconds), false);
+    }
+#endif
+}
+
+void AFortAthenaAIBotController::LogReviveState(int32_t Seconds)
+{
+#if WITH_SERVER_CODE
+    // The build's own conditions (13.40): UFortAthenaAIBotEvaluator_Revive takes the nearest downed ally nobody revives or
+    // carries whose place is inside the henchman's leash (IsLocationInsideLeash: its patrol path's bLeashEnabled, LeashWidth
+    // and LeashHeight), and BT_MANG2 has the threat (alert level 3) and last known position (2) branches before the revive.
+    // The interaction asks for GA_DefaultPlayer_InteractSearch once; GameplayAbilityTagRelationshipMapping blocks it while a
+    // weapon is being equipped or the pickaxe swings, so a revive that starts then has no animation.
+    AFortPlayerPawnAthena* const DownPawn = Member_PlayerBotPawn.IsAvailable() ? static_cast<AFortPlayerPawnAthena*>(PlayerBotPawn) : nullptr;
+    if (!DownPawn || !DownPawn->bIsDBNO || DownPawn->bIsDying)
+    {
+        return;
+    }
+    const auto TeamOf = [](AFortPlayerPawnAthena* InPawn) -> int32_t
+    {
+        AFortPlayerStateAthena* const State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(reinterpret_cast<APawn*>(InPawn)->PlayerState)));
+        return State ? static_cast<int32_t>(static_cast<uint8_t>(State->TeamIndex)) : -1;
+    };
+    const int32_t Team = TeamOf(DownPawn);
+    const FVector DownLocation = reinterpret_cast<AActor*>(DownPawn)->GetTransform().GetLocation();
+    struct FAlly
+    {
+        AFortAthenaAIBotController* Bot;
+        AFortPlayerPawnAthena* BotPawn;
+        float Distance;
+    };
+    TArray<FAlly> Nearest;
+    for (AActor* const Other : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(this), StaticClass()))
+    {
+        AFortAthenaAIBotController* const Bot = reinterpret_cast<AFortAthenaAIBotController*>(Other);
+        AFortPlayerPawnAthena* const BotPawn = Bot && Bot != this ? static_cast<AFortPlayerPawnAthena*>(Bot->PlayerBotPawn) : nullptr;
+        if (!BotPawn || BotPawn->bIsDBNO || BotPawn->bIsDying || TeamOf(BotPawn) != Team)
+        {
+            continue;
+        }
+        const float Distance = (reinterpret_cast<AActor*>(BotPawn)->GetTransform().GetLocation() - DownLocation).Size();
+        int32_t Place = 0;
+        while (Place < Nearest.Num() && Nearest[Place].Distance <= Distance)
+        {
+            ++Place;
+        }
+        if (Place < 3)
+        {
+            Nearest.Insert(FAlly{ Bot, BotPawn, Distance }, Place);
+            if (Nearest.Num() > 3)
+            {
+                Nearest.RemoveAt(3);
+            }
+        }
+    }
+
+    const auto Member = [](UObject* Object, const wchar_t* Name) -> void*
+    {
+        UProperty* const Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+        return Property ? Property->ContainerPtrToValuePtr<void>(Object) : nullptr;
+    };
+    FString Allies;
+    for (const FAlly& Ally : Nearest)
+    {
+        UObject* const Blackboard = BlackboardOf(reinterpret_cast<AActor*>(Ally.Bot));
+        UObject* const* const Target = static_cast<UObject* const*>(Member(reinterpret_cast<UObject*>(Ally.Bot), L"ReviveTarget"));
+        UObject* const* const Path = static_cast<UObject* const*>(Member(reinterpret_cast<UObject*>(Ally.Bot->GetNpcPatrollingComponent()), L"PatrolPath"));
+        const float* const LeashWidth = Path ? static_cast<const float*>(Member(*Path, L"LeashWidth")) : nullptr;
+        const float* const LeashHeight = Path ? static_cast<const float*>(Member(*Path, L"LeashHeight")) : nullptr;
+        UFunction* const GetCurrentMontage = reinterpret_cast<UObject*>(Ally.BotPawn)->FindFunction(FName(L"GetCurrentMontage"));
+        Reflection::FParams Montage(GetCurrentMontage, true);
+        UObject* const Playing = GetCurrentMontage && Montage.Call(reinterpret_cast<UObject*>(Ally.BotPawn)) ? Montage.Take<UObject*>(L"ReturnValue") : nullptr;
+        AFortWeapon* const Held = Ally.BotPawn->CurrentWeapon;
+        Allies = FString::Printf(L"%s; %s %.0f away (%.0f up), alert level %d, revive status %d, revives %s, leash %.0f wide %.0f high, holds %s, plays %s", *Allies, *GetNameSafe(Ally.BotPawn), Ally.Distance,
+            DownLocation.Z - reinterpret_cast<AActor*>(Ally.BotPawn)->GetTransform().GetLocation().Z, BlackboardEnum(Blackboard, FName(L"AIEvaluator_Global_AlertLevel")),
+            BlackboardEnum(Blackboard, FName(L"AIEvaluator_Revive_ExecutionStatus")), *GetNameSafe(Target ? *Target : nullptr), LeashWidth ? *LeashWidth : -1.0f, LeashHeight ? *LeashHeight : -1.0f,
+            *GetNameSafe(Held), *GetNameSafe(Playing));
+    }
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is down (%d s, team %d, %.0f health)%s"), *GetNameSafe(DownPawn), Seconds, Team, DownPawn->GetHealth(),
+        Nearest.Num() ? *Allies : L"; no ally is up");
+#endif
+}
+
 void AFortAthenaAIBotController::LogLootState()
 {
 #if WITH_SERVER_CODE

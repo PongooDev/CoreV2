@@ -13,6 +13,7 @@
 #include "Items/FortItem.h"
 #include "Items/FortItemDefinition.h"
 #include "Items/FortLootPackage.h"
+#include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetMathLibrary.h"
 #include "Log.h"
 #include "Missions/FortMission.h"
@@ -24,7 +25,6 @@
 #include "TimerManager.h"
 #include "UI/FrontEnd/FortMissionGenerator.h"
 #include "UObject/StructOnScope.h"
-#include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
 #include "Logging/LogMacros.h"
 
@@ -289,18 +289,18 @@ static int32_t ApplyGameplayModifiersToReadyActors(AFortGameStateZone* GameState
     TArray<UObject*> Targets;
     Targets.Add(EnvironmentActor);
     UWorld* const World = GameStateZone->GetWorld();
-    for (TObjectIterator<AFortPawn> It; It; ++It)
+    for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(World, AFortPawn::StaticClass()))
     {
-        if (static_cast<UAbilitySystemComponent*>(It->AbilitySystemComponent) && It->GetWorld() == World && !It->IsPendingKill())
+        if (static_cast<UAbilitySystemComponent*>(reinterpret_cast<AFortPawn*>(Actor)->AbilitySystemComponent))
         {
-            Targets.Add(reinterpret_cast<UObject*>(*It));
+            Targets.Add(reinterpret_cast<UObject*>(Actor));
         }
     }
-    for (TObjectIterator<ABuildingActor> It; It; ++It)
+    for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(World, ABuildingActor::StaticClass()))
     {
-        if (static_cast<UAbilitySystemComponent*>(It->AbilitySystemComponent) && It->GetWorld() == World && !It->IsPendingKill())
+        if (static_cast<UAbilitySystemComponent*>(reinterpret_cast<ABuildingActor*>(Actor)->AbilitySystemComponent))
         {
-            Targets.Add(reinterpret_cast<UObject*>(*It));
+            Targets.Add(reinterpret_cast<UObject*>(Actor));
         }
     }
 

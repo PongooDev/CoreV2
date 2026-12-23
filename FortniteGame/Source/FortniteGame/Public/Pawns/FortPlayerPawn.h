@@ -108,6 +108,7 @@ class AFortPlayerPawn : public AFortPawn
     DefineUFunction(IsUsingPersonalVehicle)
     // 9.10 on.
     DefineUFunction(GetVehicleActor)
+    DefineUFunction(GetVehicle)
     // 13.00 on.
     DefineUFunction(GetTetherPawn)
     DefineUFunction(PushAnimBPOverride)

@@ -175,7 +175,17 @@ void AFortPlayerPawn::ResetGameplayAttributes(const bool bIgnoreStatClamp)
 
 AActor* AFortPlayerPawn::GetVehicleActor() const
 {
+    // Before 9.10 the pawn's vehicle comes from GetVehicle (7.40 0x17D0910).
     UFunction* Function = FindStaticFunction_GetVehicleActor();
+    if (!Function)
+    {
+        Function = FindStaticFunction_GetVehicle();
+        const UProperty* const Result = Function ? Function->FindPropertyByName(FName(L"ReturnValue", FNAME_Find)) : nullptr;
+        if (!Result || !Result->GetClass()->HasAnyCastFlag(CASTCLASS_UObjectProperty))
+        {
+            return nullptr;
+        }
+    }
     if (!Function)
     {
         return nullptr;

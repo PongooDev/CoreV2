@@ -50,14 +50,14 @@ bool UKismetSystemLibrary::DoesImplementInterface(UObject* TestObject, UClass* I
         && Params.Call(StaticClass()->GetDefaultObject()) && Params.Take<bool>(L"ReturnValue");
 }
 
-bool UKismetSystemLibrary::LineTraceSingle(UObject* WorldContextObject, const FVector& Start, const FVector& End, uint8_t TraceChannel, bool bTraceComplex, bool bIgnoreSelf, FVector& OutImpactPoint)
+bool UKismetSystemLibrary::LineTraceSingle(UObject* WorldContextObject, const FVector& Start, const FVector& End, uint8_t TraceChannel, bool bTraceComplex, bool bIgnoreSelf, FVector& OutImpactPoint, const TArray<AActor*>& ActorsToIgnore)
 {
     UObject* Actor = nullptr;
     UObject* Component = nullptr;
-    return LineTraceSingle(WorldContextObject, Start, End, TraceChannel, bTraceComplex, bIgnoreSelf, OutImpactPoint, Actor, Component);
+    return LineTraceSingle(WorldContextObject, Start, End, TraceChannel, bTraceComplex, bIgnoreSelf, OutImpactPoint, Actor, Component, nullptr, ActorsToIgnore);
 }
 
-bool UKismetSystemLibrary::LineTraceSingle(UObject* WorldContextObject, const FVector& Start, const FVector& End, uint8_t TraceChannel, bool bTraceComplex, bool bIgnoreSelf, FVector& OutImpactPoint, UObject*& OutActor, UObject*& OutComponent, FVector* OutImpactNormal)
+bool UKismetSystemLibrary::LineTraceSingle(UObject* WorldContextObject, const FVector& Start, const FVector& End, uint8_t TraceChannel, bool bTraceComplex, bool bIgnoreSelf, FVector& OutImpactPoint, UObject*& OutActor, UObject*& OutComponent, FVector* OutImpactNormal, const TArray<AActor*>& ActorsToIgnore)
 {
     OutActor = nullptr;
     OutComponent = nullptr;
@@ -78,6 +78,10 @@ bool UKismetSystemLibrary::LineTraceSingle(UObject* WorldContextObject, const FV
     Params.Set(L"TraceChannel", TraceChannel);
     Params.Set(L"bTraceComplex", bTraceComplex);
     Params.Set(L"bIgnoreSelf", bIgnoreSelf);
+    if (ActorsToIgnore.Num() > 0)
+    {
+        Params.Set(L"ActorsToIgnore", ActorsToIgnore);
+    }
     TArray<uint8_t> Hit;
     Hit.AddZeroed(OutHitProperty->ElementSize);
     if (!Params.Call(StaticClass()->GetDefaultObject()) || !Params.Take<bool>(L"ReturnValue") || !Params.Relocate(L"OutHit", Hit.GetData(), static_cast<size_t>(Hit.Num())))

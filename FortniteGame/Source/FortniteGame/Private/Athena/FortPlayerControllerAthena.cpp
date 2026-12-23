@@ -514,6 +514,18 @@ TArray<FVector> AFortPlayerControllerAthena::GetInventoryDropSpots(AActor* DeadP
     const float PickupRadius = AFortPickup::GetCollisionRadius();
     constexpr float TraceHeight = 50.0f;
     constexpr float TraceDepth = 100000.0f;
+    // A rider is still in its seat when its items drop (the pawn's death, 13.00 0x1E0E9C0, runs the controller's OnPawnDied
+    // before the rider leaves its vehicle, 0x1E09080), and the seat is inside the vehicle's body: 13.00's physics assets have
+    // a capsule for each seat (the boat's DriverCollision), the cart's hull holds its front seats and the Baller is a sphere
+    // around its driver. A trace from in there hits at once, which gave every item the same spot. A pickup passes through
+    // vehicles (its FortPickup profile ignores them), so the traces do too. The other riders aren't ignored: one sitting
+    // close by can still block the spots on its side.
+    TArray<AActor*> ActorsToIgnore;
+    const AFortPlayerPawn* const Rider = Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(DeadPawn));
+    if (AActor* const Vehicle = Rider ? Rider->GetVehicleActor() : nullptr)
+    {
+        ActorsToIgnore.Add(Vehicle);
+    }
     TArray<FVector> Spots;
     const float StartAngle = FMath::FRand() * 2.0f * Pi;
     for (float Radius = FirstRingRadius; Spots.Num() < Count; Radius += RingSpacing)
@@ -528,13 +540,13 @@ TArray<FVector> AFortPlayerControllerAthena::GetInventoryDropSpots(AActor* DeadP
             const FVector Start(DeathLocation.X, DeathLocation.Y, DeathLocation.Z + TraceHeight);
             FVector Spot(Start.X + FMath::Cos(Angle) * Distance, Start.Y + FMath::Sin(Angle) * Distance, Start.Z);
             FVector WallHit;
-            if (UKismetSystemLibrary::LineTraceSingle(DeadPawn, Start, Spot, 0, false, true, WallHit))
+            if (UKismetSystemLibrary::LineTraceSingle(DeadPawn, Start, Spot, 0, false, true, WallHit, ActorsToIgnore))
             {
                 const float Reach = FMath::Max(FMath::Sqrt(FMath::Square(WallHit.X - Start.X) + FMath::Square(WallHit.Y - Start.Y)) - PickupRadius, 1.0f);
                 Spot = FVector(Start.X + FMath::Cos(Angle) * Reach, Start.Y + FMath::Sin(Angle) * Reach, Start.Z);
             }
             FVector Floor = Spot;
-            UKismetSystemLibrary::LineTraceSingle(DeadPawn, Spot, FVector(Spot.X, Spot.Y, Spot.Z - TraceDepth), 0, false, true, Floor);
+            UKismetSystemLibrary::LineTraceSingle(DeadPawn, Spot, FVector(Spot.X, Spot.Y, Spot.Z - TraceDepth), 0, false, true, Floor, ActorsToIgnore);
             Spots.Add(Floor);
         }
     }

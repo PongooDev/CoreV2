@@ -26,17 +26,23 @@ namespace
         // Set for a GET, which answers through one of them; a POST's answer is only logged, unless one is set too (bPost).
         BackendRequest::FOnAnswer OnAnswer;
         BackendRequest::FOnContent OnContent;
+        BackendRequest::FOnReport OnReport;
         bool bPost = false;
         bool bNotFoundIsAnswer = false;
 
         bool IsAnswered() const
         {
-            return static_cast<bool>(OnAnswer) || static_cast<bool>(OnContent);
+            return static_cast<bool>(OnAnswer) || static_cast<bool>(OnContent) || static_cast<bool>(OnReport);
         }
 
-        void Answer(uint32_t Status, const TArray<uint8_t>& Content) const
+        void Answer(uint32_t Status, const TArray<uint8_t>& Content, bool bSent) const
         {
-            if (OnContent)
+            if (OnReport)
+            {
+                const FUTF8ToTCHAR Text(reinterpret_cast<const char*>(Content.GetData()), Content.Num());
+                OnReport(Status, bSent, FString(Text.Get()));
+            }
+            else if (OnContent)
             {
                 OnContent(Status, Content);
             }
@@ -51,6 +57,8 @@ namespace
     struct FResponse
     {
         uint32_t Status = 0;
+        // No connection was made, so the backend has none of the request.
+        bool bNotConnected = false;
         TArray<uint8_t> Content;
 
         FString GetContentAsString() const
@@ -144,6 +152,7 @@ static FResponse Exchange(const wchar_t* Verb, const FString& Path, const FStrin
     else
     {
         const DWORD Error = GetLastError();
+        Response.bNotConnected = !Request || Error == ERROR_WINHTTP_CANNOT_CONNECT || Error == ERROR_WINHTTP_NAME_NOT_RESOLVED;
         Log::Warning(L"Backend: no answer from {} (WinHTTP error {}{})", *Url, Error,
             Error == ERROR_WINHTTP_SECURE_FAILURE ? L": its certificate isn't valid for this host, or isn't trusted" : L"");
     }
@@ -214,7 +223,7 @@ static void Send(const FRequest& Request)
             {
                 Log::Warning(L"Backend: {} failed (HTTP {}): {}", *Request.What, Response.Status, *Excerpt(Response));
             }
-            Request.Answer(Response.Status, Response.Content);
+            Request.Answer(Response.Status, Response.Content, !Response.bNotConnected);
             return;
         }
         if (Response.Status >= 200 && Response.Status < 300)
@@ -228,7 +237,8 @@ static void Send(const FRequest& Request)
         return;
     }
     Log::Warning(L"Backend: {} not sent", *Request.What);
-    Request.Answer(0, TArray<uint8_t>());
+    // No token, or two refused ones: the backend took nothing of it.
+    Request.Answer(0, TArray<uint8_t>(), false);
 }
 
 static DWORD WINAPI Work(LPVOID)
@@ -281,6 +291,19 @@ void BackendRequest::PostJson(FString What, FString Path, FString Body, FString 
     Request.ClientId = MoveTemp(ClientId);
     Request.Secret = MoveTemp(Secret);
     Request.OnAnswer = MoveTemp(OnAnswer);
+    Request.bPost = true;
+    Enqueue(MoveTemp(Request));
+}
+
+void BackendRequest::PostReport(FString What, FString Path, FString Body, FString ClientId, FString Secret, FOnReport OnReport)
+{
+    FRequest Request;
+    Request.What = MoveTemp(What);
+    Request.Path = MoveTemp(Path);
+    Request.Body = MoveTemp(Body);
+    Request.ClientId = MoveTemp(ClientId);
+    Request.Secret = MoveTemp(Secret);
+    Request.OnReport = MoveTemp(OnReport);
     Request.bPost = true;
     Enqueue(MoveTemp(Request));
 }

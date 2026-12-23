@@ -33,6 +33,11 @@ namespace BackendRequest
     void GetContent(FString What, FString Path, FString ClientId, FString Secret, FOnContent OnContent, bool bNotFoundIsAnswer = false);
     void PostContent(FString What, FString Path, FString Body, FString ClientId, FString Secret, FOnContent OnContent);
 
+    // PostJson for a report that must not get lost: OnReport also hears whether the request may have reached the backend.
+    // bSent false: it didn't (no connection, or no token), so sending it again can't count it twice.
+    using FOnReport = TFunction<void(uint32_t Status, bool bSent, const FString& Body)>;
+    void PostReport(FString What, FString Path, FString Body, FString ClientId, FString Secret, FOnReport OnReport);
+
     // The value of a top-level "Name": "..." or "Name": number/true/false/null in a JSON object, as text (a string's
     // without its quotes, its escapes left in), or "" when it has none.
     FString JsonField(const FString& Json, const wchar_t* Name);

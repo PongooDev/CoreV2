@@ -71,6 +71,7 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/AssetPtr.h"
 #include "UObject/UnrealType.h"
+#include "UObject/WeakObjectPtr.h"
 #include "Vehicles/FortCharacterVehicle.h"
 #include "Vehicles/FortVehicleSeatWeaponComponent.h"
 #include "Weapons/FortWeapon.h"
@@ -2094,9 +2095,25 @@ static void AddHeroAbilityKitGadgetsToQuickBars(AFortPlayerController* PlayerCon
 #endif
 }
 
+#if WITH_SERVER_CODE
+namespace
+{
+    // A prefab's item a player has taken in hand and whose record is still being made.
+    struct FPrefabToEquip
+    {
+        FWeakObjectPtr Player;
+        FGuid ItemGuid;
+    };
+}
+
+static TArray<FPrefabToEquip> PrefabsToEquip;
+#endif
+
 void AFortPlayerController::ServerExecuteInventoryItem_Implementation(FGuid ItemGuid)
 {
 #if WITH_SERVER_CODE
+    // Whatever the player takes in hand now, a prefab still waiting isn't it any more.
+    PrefabsToEquip.RemoveAll([this](const FPrefabToEquip& Prefab) { return !Prefab.Player.Get() || Prefab.Player.Get() == reinterpret_cast<UObject*>(this); });
     AFortInventory* Inventory = WorldInventory;
     UFortWorldItem* WorldItem = Inventory ? Inventory->FindWorldItem(ItemGuid) : nullptr;
     if (!WorldItem)
@@ -2128,13 +2145,27 @@ void AFortPlayerController::ServerExecuteInventoryItem_Implementation(FGuid Item
     FFortItemEntry& ItemEntry = WorldItem->ItemEntry;
     if (UFortWorldItemDefinition* ItemDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry.ItemDefinition)))
     {
-        // A prefab is thrown from the hand: a playset the build's cook left without a record gets one before that.
+        // A prefab is thrown from the hand: a playset the build's cook left without a record gets one before that, so the item is
+        // equipped once the record is there.
         UClass* const PlaysetGrenadeClass = UFortPlaysetGrenadeItemDefinition::StaticClass();
         if (PlaysetGrenadeClass && ItemDefinition->IsA(PlaysetGrenadeClass))
         {
             if (UFortPlaysetItemDefinition* const Playset = reinterpret_cast<UFortPlaysetGrenadeItemDefinition*>(ItemDefinition)->GetPlaysetToSpawn())
             {
-                Playset->RebuildLevelSaveRecord();
+                const FWeakObjectPtr WeakThis(reinterpret_cast<UObject*>(this));
+                const bool bWaits = Playset->RebuildLevelSaveRecordAsync(reinterpret_cast<UObject*>(this), [WeakThis, ItemGuid]()
+                {
+                    AFortPlayerController* const This = reinterpret_cast<AFortPlayerController*>(WeakThis.Get());
+                    if (This && PrefabsToEquip.ContainsByPredicate([&](const FPrefabToEquip& Prefab) { return Prefab.Player.Get() == WeakThis.Get() && Prefab.ItemGuid == ItemGuid; }))
+                    {
+                        This->ServerExecuteInventoryItem_Implementation(ItemGuid);
+                    }
+                });
+                if (bWaits)
+                {
+                    PrefabsToEquip.Add(FPrefabToEquip{ WeakThis, ItemGuid });
+                    return;
+                }
             }
         }
         ItemDefinition->ServerExecute(WorldItem, this);

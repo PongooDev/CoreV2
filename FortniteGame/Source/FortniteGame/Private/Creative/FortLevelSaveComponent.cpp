@@ -26,6 +26,7 @@
 #include "GameFramework/Actor.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerState.h"
+#include "HAL/PlatformTime.h"
 #include "HAL/ThreadHeartBeat.h"
 #include "Hooks.h"
 #include "Kismet/GameplayStatics.h"
@@ -39,6 +40,7 @@
 #include "PlaysetLevelStreamComponent.h"
 #include "ReflectionParams.h"
 #include "SidecarSys.h"
+#include "Templates/SharedPointer.h"
 #include "Templates/Casts.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
@@ -2546,7 +2548,63 @@ struct FPlaysetLevel
 {
     FString Key;
     FString ObjectPath;
+    // Its name's distinctive words, for a prefab ([0]) and for an island ([1]).
+    TArray<FString> Words[2];
 };
+
+// The words many levels have in their name ("props", "gallery"), found as the levels are listed.
+static TSet<FName> CommonLevelWords;
+
+// The words that tell a level from the others: no size letters or variants, none that many levels have; for an island neither
+// its size nor what every island is called.
+static TArray<FString> DistinctiveWords(const FString& Key, bool bIsland)
+{
+    TArray<FString> Words;
+    int32_t Begin = 0;
+    for (int32_t Index = 0; Index <= Key.Len(); ++Index)
+    {
+        if (Index < Key.Len() && Key[Index] != L'_')
+        {
+            continue;
+        }
+        const FString Word = Key.Mid(Begin, Index - Begin);
+        Begin = Index + 1;
+        if (Word.Len() > 2 && !CommonLevelWords.Contains(FName(*Word)) && !(bIsland && (FChar::IsDigit(Word[0]) || Word == L"island" || Word == L"playset" || Word == L"composed")))
+        {
+            Words.Add(Word);
+        }
+    }
+    return Words;
+}
+
+// Whether two names have a distinctive word in common, or four letters in a row of them (WVillage and Winter_Village,
+// JungleTemple and Jungle_Temple, Factories and Factory).
+static bool SharesDistinctiveName(const TArray<FString>& A, const TArray<FString>& B)
+{
+    FString WholeA;
+    FString WholeB;
+    for (const FString& Word : A)
+    {
+        if (B.Contains(Word))
+        {
+            return true;
+        }
+        WholeA += Word;
+    }
+    for (const FString& Word : B)
+    {
+        WholeB += Word;
+    }
+    constexpr int32_t NumLetters = 4;
+    for (int32_t Index = 0; Index + NumLetters <= WholeA.Len(); ++Index)
+    {
+        if (WholeB.Contains(WholeA.Mid(Index, NumLetters)))
+        {
+            return true;
+        }
+    }
+    return false;
+}
 
 // The levels in the folders Epic made playsets in. Fixed folders: nothing left in a playset names its level. Listed once,
 // by the asset registry, which only knows what was scanned in a cooked game.
@@ -2559,6 +2617,7 @@ static const TArray<FPlaysetLevel>& GetPlaysetLevels()
         return Levels;
     }
     bListed = true;
+    const double Started = FPlatformTime::Seconds();
     UClass* const HelpersClass = FindObject<UClass>(nullptr, L"/Script/AssetRegistry.AssetRegistryHelpers");
     Reflection::FParams RegistryParams(HelpersClass ? HelpersClass->FindFunctionByName(FName(L"GetAssetRegistry", FNAME_Find)) : nullptr, true);
     UObject* const Registry = HelpersClass && RegistryParams.Call(HelpersClass->GetDefaultObject()) ? RegistryParams.Take<FScriptInterface>(L"ReturnValue").GetObject() : nullptr;
@@ -2596,39 +2655,91 @@ static const TArray<FPlaysetLevel>& GetPlaysetLevels()
             const FAssetData& Asset = (*Assets)[Index];
             if (static_cast<FName>(Asset.AssetClass) == FName(L"World"))
             {
-                Levels.Add(FPlaysetLevel{ PlaysetLevelKey(static_cast<FName>(Asset.AssetName).ToString()), Asset.ObjectPath.ToString() });
+                FPlaysetLevel& Level = Levels[Levels.Emplace()];
+                Level.Key = PlaysetLevelKey(static_cast<FName>(Asset.AssetName).ToString());
+                Level.ObjectPath = Asset.ObjectPath.ToString();
             }
         }
     }
-    UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %d level(s) to make prefabs' records from"), Levels.Num());
+    TMap<FName, int32_t> NumLevelsOfWord;
+    for (const FPlaysetLevel& Level : Levels)
+    {
+        TSet<FName> Words;
+        for (const FString& Word : DistinctiveWords(Level.Key, false))
+        {
+            Words.Add(FName(*Word));
+        }
+        for (const FName& Word : Words)
+        {
+            // In a tenth of the levels: "props" and "gallery" are in a fifth, the next one ("obstacle") in a fifteenth.
+            if (++NumLevelsOfWord.FindOrAdd(Word) * 10 >= Levels.Num())
+            {
+                CommonLevelWords.Add(Word);
+            }
+        }
+    }
+    for (FPlaysetLevel& Level : Levels)
+    {
+        Level.Words[0] = DistinctiveWords(Level.Key, false);
+        Level.Words[1] = DistinctiveWords(Level.Key, true);
+    }
+    UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %d level(s) to make prefabs' records from, listed in %.0f ms"), Levels.Num(), (FPlatformTime::Seconds() - Started) * 1000.0);
     return Levels;
 }
 
-bool UFortPlaysetItemDefinition::RebuildLevelSaveRecord()
+// The playsets no level fits: asked for on every throw, they aren't searched for again.
+static TSet<FName> UnmatchedPlaysets;
+
+// The search for the level a playset was made from: the candidates by name (the constructor), each one's contents once it is
+// loaded (AddLevel), and the record out of the best (MakeRecord).
+class FPlaysetLevelSearch
 {
-#if WITH_SERVER_CODE
-    // Only a build with the class counts can tell the right level.
-    if (!Natives::ULevelSaveRecord_AddActorToSave || !Member_LevelSaveRecord.IsAvailable() || !Member_bUsePlaysetProps.IsAvailable() || !Member_ActorClassCount.IsAvailable()
-        || !Member_PlaysetPropLevelSaveRecordCollection.IsAvailable() || !Member_PlaysetToSpawn.IsAvailable() || !ULevelSaveRecord::HasActorInstanceRecords()
-        || LevelSaveRecord || (bUsePlaysetProps && PlaysetPropLevelSaveRecordCollection))
-    {
-        return false;
-    }
+public:
+    explicit FPlaysetLevelSearch(UFortPlaysetItemDefinition* InPlayset);
+    ~FPlaysetLevelSearch();
+    FPlaysetLevelSearch(const FPlaysetLevelSearch&) = delete;
+    FPlaysetLevelSearch& operator=(const FPlaysetLevelSearch&) = delete;
+
+    bool IsDone() const { return bDone || Try >= Nearest.Num(); }
+    const FString& GetNextPath() const { return GetPlaysetLevels()[Nearest[Try]].ObjectPath; }
+    // The next candidate's world, null when it didn't load.
+    void AddLevel(UWorld* CandidateWorld);
+    bool MakeRecord();
+    void LogCost(bool bAsync) const;
+
+    UFortPlaysetItemDefinition* const Playset;
+    // The game thread's part of the search, and when it began.
+    double GameThreadSeconds = 0.0;
+    const double Started = FPlatformTime::Seconds();
+
+private:
+    TMap<FName, int32_t> Wanted;
+    int32_t NumWanted = 0;
+    bool bIsland = false;
+    // The candidates (into GetPlaysetLevels), the best first, and how far each is.
+    TArray<int32_t> Nearest;
+    TArray<int32_t> Distances;
+    int32_t Try = 0;
+    bool bDone = false;
+    // Kept from the garbage collector while the others load.
+    ULevel* Source = nullptr;
+    bool bRootedSource = false;
+    FString SourcePath;
+    int32_t BestFound = 0;
+    int32_t BestOthers = 0;
+
+    void SetSource(ULevel* Level);
+};
+
+FPlaysetLevelSearch::FPlaysetLevelSearch(UFortPlaysetItemDefinition* InPlayset) : Playset(InPlayset)
+{
     // An island's volume streams PlaysetToSpawn, which is its ground alone (13.00 Hub_S11_01_P: the landscape and the player
     // starts, none of the playset's 218 actors). What stands on it is the record's, made from a second level beside it
     // (Hub_S11_01_Meshing: all 218, the 17 rift pads right under the hub's rifts). 13.20's paks lack most of those levels.
-    const FSoftObjectPtr& GroundLevel = PlaysetToSpawn;
+    const FSoftObjectPtr& GroundLevel = Playset->PlaysetToSpawn;
     const FString GroundPath = GroundLevel.ObjectID.AssetPathName != FName() ? GroundLevel.ObjectID.AssetPathName.ToString() : FString();
-    const bool bIsland = !GroundPath.IsEmpty();
-    // Asked for on every throw: a playset no level fits isn't searched for again.
-    static TSet<FName> Unmatched;
-    if (Unmatched.Contains(GetFName()))
-    {
-        return false;
-    }
-    TMap<FName, int32_t> Wanted;
-    int32_t NumWanted = 0;
-    const FScriptMap& Counts = ActorClassCount;
+    bIsland = !GroundPath.IsEmpty();
+    const FScriptMap& Counts = Playset->ActorClassCount;
     const FScriptMapLayout Layout = FScriptMap::GetScriptLayout(sizeof(FSoftObjectPtr), alignof(FSoftObjectPtr), sizeof(int32_t), alignof(int32_t));
     for (int32_t Index = 0; Index < Counts.GetMaxIndex(); ++Index)
     {
@@ -2646,16 +2757,16 @@ bool UFortPlaysetItemDefinition::RebuildLevelSaveRecord()
     // level is named after the island or its ground in no fixed way (PID_Playset_105x105_Composed_Kevin's:
     // Kevin_Floating_Island_105x105_Mesh), so there the shared words count first. An island of one actor (the settings
     // machine: FlatGrid) can't be told from the others, so it gets none.
-    const FString Key = PlaysetLevelKey(GetName());
+    const FString Key = PlaysetLevelKey(Playset->GetName());
     const FString GroundKey = PlaysetLevelKey(GroundPath.Mid(GroundPath.Find(L".", ESearchCase::CaseSensitive, ESearchDir::FromEnd) + 1));
+    const TArray<FString> Words = DistinctiveWords(Key, bIsland);
+    const TArray<FString> GroundWords = DistinctiveWords(GroundKey, true);
     const FString IslandWords = Key + L"_" + GroundKey;
     const TArray<FPlaysetLevel>& Levels = GetPlaysetLevels();
     const int32_t NumTried = !bIsland ? 6 : NumWanted > 1 ? 4 : 0;
-    // Each one tried is a level loaded in this frame. No playset's level is further from its name on 13.00 or 13.20
+    // Each one tried is a level loaded. No playset's level is further from its name on 13.00 or 13.20
     // (Military_S_Gallery_SkyBlue_a: 12); 112 of 13.20's 237 playsets without a level have none this near.
     constexpr int32_t MaxDistance = 12;
-    TArray<int32_t> Nearest;
-    TArray<int32_t> Distances;
     for (int32_t Index = 0; NumWanted > 0 && Index < Levels.Num(); ++Index)
     {
         if (bIsland && Levels[Index].ObjectPath == GroundPath)
@@ -2665,6 +2776,11 @@ bool UFortPlaysetItemDefinition::RebuildLevelSaveRecord()
         const int32_t Distance = bIsland ? NameDistance(GroundKey, Levels[Index].Key) - 1000 * NumSharedWords(IslandWords, Levels[Index].Key)
             : NameDistance(Key, Levels[Index].Key);
         if (!bIsland && Distance > MaxDistance)
+        {
+            continue;
+        }
+        // A near name alone says little ("PG_Arctic_Gallery_a", "CP_Ocean_Gallery_a").
+        if ((bIsland || Distance != 0) && !SharesDistinctiveName(Words, Levels[Index].Words[bIsland]) && !(bIsland && SharesDistinctiveName(GroundWords, Levels[Index].Words[1])))
         {
             continue;
         }
@@ -2684,69 +2800,93 @@ bool UFortPlaysetItemDefinition::RebuildLevelSaveRecord()
             }
         }
     }
-    ULevel* Source = nullptr;
-    FString SourcePath;
-    int32_t BestFound = 0;
-    int32_t BestOthers = 0;
-    for (int32_t Try = 0; Try < Nearest.Num(); ++Try)
+    GameThreadSeconds = FPlatformTime::Seconds() - Started;
+}
+
+FPlaysetLevelSearch::~FPlaysetLevelSearch()
+{
+    SetSource(nullptr);
+}
+
+void FPlaysetLevelSearch::SetSource(ULevel* Level)
+{
+    if (bRootedSource)
     {
-        const FPlaysetLevel& Candidate = Levels[Nearest[Try]];
-        UWorld* const CandidateWorld = LoadObject<UWorld>(nullptr, *Candidate.ObjectPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
-        ULevel* const Level = CandidateWorld ? static_cast<ULevel*>(CandidateWorld->PersistentLevel) : nullptr;
-        if (!Level)
+        Source->RemoveFromRoot();
+    }
+    Source = Level;
+    bRootedSource = Level && !Level->IsRooted();
+    if (bRootedSource)
+    {
+        Level->AddToRoot();
+    }
+}
+
+void FPlaysetLevelSearch::AddLevel(UWorld* CandidateWorld)
+{
+    const FString& CandidatePath = GetNextPath();
+    const int32_t Distance = Distances[Try++];
+    ULevel* const Level = CandidateWorld ? static_cast<ULevel*>(CandidateWorld->PersistentLevel) : nullptr;
+    if (!Level)
+    {
+        return;
+    }
+    TMap<FName, int32_t> Found;
+    int32_t NumFound = 0;
+    int32_t NumOthers = 0;
+    bool bOnlyWanted = true;
+    for (AActor* const Actor : Level->GetActors())
+    {
+        if (!Actor)
         {
             continue;
         }
-        TMap<FName, int32_t> Found;
-        int32_t NumFound = 0;
-        int32_t NumOthers = 0;
-        bool bOnlyWanted = true;
-        for (AActor* const Actor : Level->GetActors())
+        const FName ClassName = Actor->GetClass()->GetFName();
+        const int32_t NumWantedOfClass = Wanted.FindRef(ClassName);
+        if (++Found.FindOrAdd(ClassName) <= NumWantedOfClass)
         {
-            if (!Actor)
-            {
-                continue;
-            }
-            const FName ClassName = Actor->GetClass()->GetFName();
-            const int32_t NumWantedOfClass = Wanted.FindRef(ClassName);
-            if (++Found.FindOrAdd(ClassName) <= NumWantedOfClass)
-            {
-                ++NumFound;
-            }
-            else
-            {
-                ++NumOthers;
-                bOnlyWanted &= NumWantedOfClass == 0;
-            }
+            ++NumFound;
         }
-        // A level of the playset's own name may have changed a little since the record was saved.
-        // Another island's level may hold all of a small island's classes and much more (the Military island's, the Tropical's).
-        const bool bFits = !bIsland && Distances[Try] == 0 ? NumFound * 2 >= NumWanted
-            : NumFound * 100 >= NumWanted * 95 && (!bIsland || NumOthers <= NumFound);
-        if (bFits && (!Source || NumFound > BestFound || (NumFound == BestFound && NumOthers < BestOthers)))
+        else
         {
-            Source = Level;
-            SourcePath = Candidate.ObjectPath;
-            BestFound = NumFound;
-            BestOthers = NumOthers;
-        }
-        // Every actor there and none of them too often (the rest is the level's own: its settings, brush and lights): it is
-        // the one, without loading the others.
-        const bool bExact = NumFound == NumWanted && bOnlyWanted;
-        if ((bIsland || Distances[Try] == 0 || bExact) && Source == Level)
-        {
-            break;
+            ++NumOthers;
+            bOnlyWanted &= NumWantedOfClass == 0;
         }
     }
+    // A level of the playset's own name may have changed a little since the record was saved.
+    // Another island's level may hold all of a small island's classes and much more (the Military island's, the Tropical's).
+    const bool bFits = !bIsland && Distance == 0 ? NumFound * 2 >= NumWanted
+        : NumFound * 100 >= NumWanted * 95 && (!bIsland || NumOthers <= NumFound);
+    if (bFits && (!Source || NumFound > BestFound || (NumFound == BestFound && NumOthers < BestOthers)))
+    {
+        SetSource(Level);
+        SourcePath = CandidatePath;
+        BestFound = NumFound;
+        BestOthers = NumOthers;
+    }
+    // Every actor there and none of them too often (the rest is the level's own: its settings, brush and lights): it is
+    // the one, without loading the others.
+    const bool bExact = NumFound == NumWanted && bOnlyWanted;
+    bDone = (bIsland || Distance == 0 || bExact) && Source == Level;
+}
+
+void FPlaysetLevelSearch::LogCost(bool bAsync) const
+{
+    UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: the search for %s's level took %.1f ms of the game thread and %.0f ms in all: %d of %d near level(s) loaded %s"), *Playset->GetName(),
+        GameThreadSeconds * 1000.0, (FPlatformTime::Seconds() - Started) * 1000.0, Try, Nearest.Num(), bAsync ? TEXT("in the background") : TEXT("at once"));
+}
+
+bool FPlaysetLevelSearch::MakeRecord()
+{
     UWorld* const World = GWorld;
     if (!Source || !World || (Source->OwningWorld && Source->OwningWorld != Source->GetOuter()))
     {
         if (!Source)
         {
-            Unmatched.Add(GetFName());
+            UnmatchedPlaysets.Add(Playset->GetFName());
         }
-        UE_LOG(LogFortLevelSaveComponent, Warning, TEXT("Creative: %s has no record in this build and %s, so it places nothing (%d actors, %d levels known)"), *GetName(),
-            Source ? L"its level is in use" : L"no level fits it", NumWanted, Levels.Num());
+        UE_LOG(LogFortLevelSaveComponent, Warning, TEXT("Creative: %s has no record in this build and %s, so it places nothing (%d actors, %d levels known)"), *Playset->GetName(),
+            Source ? L"its level is in use" : L"no level fits it", NumWanted, GetPlaysetLevels().Num());
         return false;
     }
 
@@ -2754,7 +2894,7 @@ bool UFortPlaysetItemDefinition::RebuildLevelSaveRecord()
     // initialized: the level gets the live world, as ULevelStreaming gives a level it has loaded, for the call only.
     UWorld* const PreviousWorld = Source->OwningWorld;
     Source->OwningWorld = World;
-    ULevelSaveRecord* const Record = NewObject<ULevelSaveRecord>(this, ULevelSaveRecord::StaticClass());
+    ULevelSaveRecord* const Record = NewObject<ULevelSaveRecord>(Playset, ULevelSaveRecord::StaticClass());
     int32_t NumSaved = 0;
     int32_t NumRead = 0;
     int32_t NumMisplaced = 0;
@@ -2795,17 +2935,181 @@ bool UFortPlaysetItemDefinition::RebuildLevelSaveRecord()
     Source->OwningWorld = PreviousWorld;
     if (NumSaved == 0 || NumMisplaced > 0)
     {
-        Unmatched.Add(GetFName());
-        UE_LOG(LogFortLevelSaveComponent, Warning, TEXT("Creative: %s places nothing: of its %d actors %s has %d, %d without their place, %d saved%s"), *GetName(), NumWanted, *SourcePath, NumRead, NumMisplaced, NumSaved, *Refused);
+        UnmatchedPlaysets.Add(Playset->GetFName());
+        UE_LOG(LogFortLevelSaveComponent, Warning, TEXT("Creative: %s places nothing: of its %d actors %s has %d, %d without their place, %d saved%s"), *Playset->GetName(), NumWanted, *SourcePath, NumRead, NumMisplaced, NumSaved, *Refused);
         return false;
     }
     // The build's own body (ProvideLevelSaveRecord) copies LevelSaveRecord when the playset doesn't use props.
-    LevelSaveRecord = Record;
-    bUsePlaysetProps = false;
+    Playset->LevelSaveRecord = Record;
+    Playset->bUsePlaysetProps = false;
     // Only a soft pointer leads from the prefab's item to the playset: a garbage collection between the equip and the throw
     // would load it again without the record.
-    AddToRoot();
-    UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %s's record made from %s: %d of its %d actors (%d there%s)"), *GetName(), *SourcePath, NumSaved, NumWanted, NumRead, *Refused);
+    Playset->AddToRoot();
+    UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %s's record made from %s: %d of its %d actors (%d there%s)"), *Playset->GetName(), *SourcePath, NumSaved, NumWanted, NumRead, *Refused);
+    return true;
+}
+
+bool UFortPlaysetItemDefinition::NeedsLevelSaveRecord() const
+{
+    // Only a build with the class counts can tell the right level.
+    return Natives::ULevelSaveRecord_AddActorToSave && Member_LevelSaveRecord.IsAvailable() && Member_bUsePlaysetProps.IsAvailable() && Member_ActorClassCount.IsAvailable()
+        && Member_PlaysetPropLevelSaveRecordCollection.IsAvailable() && Member_PlaysetToSpawn.IsAvailable() && ULevelSaveRecord::HasActorInstanceRecords()
+        && !LevelSaveRecord && !(bUsePlaysetProps && PlaysetPropLevelSaveRecordCollection) && !UnmatchedPlaysets.Contains(GetFName());
+}
+
+bool UFortPlaysetItemDefinition::RebuildLevelSaveRecord()
+{
+#if WITH_SERVER_CODE
+    if (!NeedsLevelSaveRecord())
+    {
+        return false;
+    }
+    FPlaysetLevelSearch Search(this);
+    while (!Search.IsDone())
+    {
+        Search.AddLevel(LoadObject<UWorld>(nullptr, *Search.GetNextPath(), nullptr, LOAD_NoWarn | LOAD_Quiet));
+    }
+    const bool bMade = Search.MakeRecord();
+    Search.GameThreadSeconds = FPlatformTime::Seconds() - Search.Started;
+    Search.LogCost(false);
+    return bMade;
+#else
+    return false;
+#endif
+}
+
+#if WITH_SERVER_CODE
+namespace
+{
+    struct FPendingPlaysetSearch
+    {
+        int32_t Id = 0;
+        TSharedPtr<FPlaysetLevelSearch> Search;
+        // The world whose latent actions resume the search.
+        FWeakObjectPtr World;
+        bool bRootedPlayset = false;
+        TArray<TFunction<void()>> OnReady;
+    };
+}
+
+static TArray<FPendingPlaysetSearch> PendingPlaysetSearches;
+static UFunction* PlaysetLevelLoadedFunction = nullptr;
+// The playset whose waiters are being answered: it is as ready as it gets, also when its level was in use.
+static const UFortPlaysetItemDefinition* AnsweredPlayset = nullptr;
+
+static bool RequestNextLevel(const FPendingPlaysetSearch& Pending)
+{
+    UObject* const World = Pending.World.Get();
+    UObject* const Playset = reinterpret_cast<UObject*>(Pending.Search->Playset);
+    return World && UKismetSystemLibrary::LoadAsset(World, Pending.Search->GetNextPath(), FLatentActionInfo{ Pending.Id, Pending.Id, PlaysetLevelLoadedFunction->GetFName(), Playset });
+}
+
+// A pending search's end, taken off the list: the record made (unless a synchronous call made it meanwhile), the waiters told.
+static void FinishPlaysetSearch(int32_t Index)
+{
+    FPendingPlaysetSearch Pending = MoveTemp(PendingPlaysetSearches[Index]);
+    PendingPlaysetSearches.RemoveAt(Index);
+    UFortPlaysetItemDefinition* const Playset = Pending.Search->Playset;
+    if (Playset->NeedsLevelSaveRecord())
+    {
+        const double Began = FPlatformTime::Seconds();
+        Pending.Search->MakeRecord();
+        Pending.Search->GameThreadSeconds += FPlatformTime::Seconds() - Began;
+    }
+    Pending.Search->LogCost(true);
+    Pending.Search = nullptr;
+    const UFortPlaysetItemDefinition* const Previous = AnsweredPlayset;
+    AnsweredPlayset = Playset;
+    for (const TFunction<void()>& OnReady : Pending.OnReady)
+    {
+        OnReady();
+    }
+    AnsweredPlayset = Previous;
+    // A record made has rooted it for good.
+    if (Pending.bRootedPlayset && !static_cast<ULevelSaveRecord*>(Playset->LevelSaveRecord))
+    {
+        Playset->RemoveFromRoot();
+    }
+}
+
+// The latent action manager's answer to a LoadAsset (Core's native, with UObject::ExecuteUbergraph's parameter: the Linkage).
+static DEFINE_FUNCTION(ExecHandlePlaysetLevelLoaded)
+{
+    P_GET_PROPERTY(UIntProperty, Linkage);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    const int32_t Index = PendingPlaysetSearches.IndexOfByPredicate([Linkage](const FPendingPlaysetSearch& Pending) { return Pending.Id == Linkage; });
+    if (Index >= 0)
+    {
+        FPlaysetLevelSearch& Search = *PendingPlaysetSearches[Index].Search;
+        const double Began = FPlatformTime::Seconds();
+        Search.AddLevel(FindObject<UWorld>(nullptr, *Search.GetNextPath()));
+        bool bWaits = !Search.IsDone() && Search.Playset->NeedsLevelSaveRecord();
+        while (bWaits && !RequestNextLevel(PendingPlaysetSearches[Index]))
+        {
+            Search.AddLevel(LoadObject<UWorld>(nullptr, *Search.GetNextPath(), nullptr, LOAD_NoWarn | LOAD_Quiet));
+            bWaits = !Search.IsDone();
+        }
+        Search.GameThreadSeconds += FPlatformTime::Seconds() - Began;
+        if (!bWaits)
+        {
+            FinishPlaysetSearch(Index);
+        }
+    }
+    P_NATIVE_END;
+}
+#endif
+
+bool UFortPlaysetItemDefinition::RebuildLevelSaveRecordAsync(UObject* WorldContextObject, TFunction<void()> OnReady)
+{
+#if WITH_SERVER_CODE
+    if (AnsweredPlayset == this || !NeedsLevelSaveRecord())
+    {
+        return false;
+    }
+    static bool bLooked = false;
+    if (!bLooked)
+    {
+        bLooked = true;
+        UFunction* const Signature = UKismetSystemLibrary::HasLoadAsset() ? UObject::StaticClass()->FindFunctionByName(FName(L"ExecuteUbergraph", FNAME_Find)) : nullptr;
+        if (Signature && Signature->ParmsSize == sizeof(int32_t) && Finder::ResolveClassFunctionMap())
+        {
+            PlaysetLevelLoadedFunction = StaticClass()->AddNativeFunction(L"HandlePlaysetLevelLoaded", &ExecHandlePlaysetLevelLoaded, Signature);
+        }
+    }
+    UWorld* const World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+    if (!PlaysetLevelLoadedFunction || !World)
+    {
+        RebuildLevelSaveRecord();
+        return false;
+    }
+    // A search of the last match's world may never be resumed; its playset starts again.
+    PendingPlaysetSearches.RemoveAll([World](const FPendingPlaysetSearch& Pending) { return Pending.World.Get() != reinterpret_cast<UObject*>(World); });
+    if (FPendingPlaysetSearch* const Running = PendingPlaysetSearches.FindByPredicate([this](const FPendingPlaysetSearch& Pending) { return Pending.Search->Playset == this; }))
+    {
+        Running->OnReady.Add(MoveTemp(OnReady));
+        return true;
+    }
+    static int32_t LastId = 0;
+    FPendingPlaysetSearch Pending;
+    Pending.Id = ++LastId;
+    Pending.Search = MakeShared<FPlaysetLevelSearch>(this);
+    Pending.World = FWeakObjectPtr(reinterpret_cast<UObject*>(World));
+    if (Pending.Search->IsDone() || !RequestNextLevel(Pending))
+    {
+        // No level has a near name (which MakeRecord remembers), or it can't be loaded in the background.
+        Pending.Search = nullptr;
+        RebuildLevelSaveRecord();
+        return false;
+    }
+    // Only soft pointers lead to it.
+    Pending.bRootedPlayset = !IsRooted();
+    if (Pending.bRootedPlayset)
+    {
+        AddToRoot();
+    }
+    Pending.OnReady.Add(MoveTemp(OnReady));
+    PendingPlaysetSearches.Add(MoveTemp(Pending));
     return true;
 #else
     return false;

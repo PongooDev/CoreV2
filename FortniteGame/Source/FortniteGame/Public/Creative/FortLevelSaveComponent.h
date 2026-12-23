@@ -7,6 +7,7 @@
 #include "Internationalization/Text.h"
 #include "Reflection.h"
 #include "StructArray.h"
+#include "Templates/Function.h"
 #include "Misc/DateTime.h"
 #include "UObject/AssetPtr.h"
 #include "UObject/ScriptDelegates.h"
@@ -227,6 +228,11 @@ public:
     // record (see the .cpp). True once this call made one; it stays on the playset, so the next call does nothing. False
     // where the playset already has a record, or no level fits (remembered too).
     bool RebuildLevelSaveRecord();
+    // Whether RebuildLevelSaveRecord has one to make.
+    bool NeedsLevelSaveRecord() const;
+    // The same with its levels loaded in the background: true when the record isn't there yet, then OnReady is called once,
+    // when it is made or no level fitted. False when there is nothing to wait for (OnReady isn't called).
+    bool RebuildLevelSaveRecordAsync(UObject* WorldContextObject, TFunction<void()> OnReady);
     // The playset's ILevelSaveRecordProvider slot 3 (see the .cpp).
     static void HookVTables();
 

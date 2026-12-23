@@ -1746,6 +1746,27 @@ void AFortCreativeMoveTool::OnPlaysetSelected(UFortPlaysetItemDefinition* Select
     }
 }
 
+// True while the menu's prefab has no record yet: its level loads in the background, and the request goes on once it is in. The
+// menu waits for ClientAddItemToMoveToolComplete meanwhile.
+static bool WaitForPlaysetRecord(AFortCreativeMoveTool* MoveTool, AFortPlayerControllerAthena* FortPC, UObject* Item, bool bUseVolume)
+{
+    UObject* const PlaysetObject = Item->IsA(UFortPlaysetItemDefinition::StaticClass()) ? Item : ObjectMember(Item, L"PlaysetToSpawn");
+    if (!PlaysetObject || !PlaysetObject->IsA(UFortPlaysetItemDefinition::StaticClass()))
+    {
+        return false;
+    }
+    const FWeakObjectPtr WeakTool(reinterpret_cast<UObject*>(MoveTool));
+    const FWeakObjectPtr WeakPlayer(reinterpret_cast<UObject*>(FortPC));
+    const FWeakObjectPtr WeakItem(Item);
+    return static_cast<UFortPlaysetItemDefinition*>(PlaysetObject)->RebuildLevelSaveRecordAsync(reinterpret_cast<UObject*>(FortPC), [WeakTool, WeakPlayer, WeakItem, bUseVolume]()
+    {
+        if (AFortCreativeMoveTool* const Tool = reinterpret_cast<AFortCreativeMoveTool*>(WeakTool.Get()))
+        {
+            Tool->ServerAddItemToMoveTool_Implementation(reinterpret_cast<AFortPlayerControllerAthena*>(WeakPlayer.Get()), WeakItem.Get(), bUseVolume);
+        }
+    });
+}
+
 void AFortCreativeMoveTool::ServerAddItemToMoveTool_Implementation(AFortPlayerControllerAthena* FortPC, UObject* PlaysetToSpawn, bool bUseVolume)
 {
     const wchar_t* Refusal = nullptr;
@@ -1756,6 +1777,10 @@ void AFortCreativeMoveTool::ServerAddItemToMoveTool_Implementation(AFortPlayerCo
     else if (!FortPC->IsCreativeModeEnabledOnServer())
     {
         Refusal = L"no edit rights here";
+    }
+    else if (WaitForPlaysetRecord(this, FortPC, PlaysetToSpawn, bUseVolume))
+    {
+        return;
     }
     else if (bUseVolume)
     {

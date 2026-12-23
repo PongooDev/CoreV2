@@ -14188,6 +14188,49 @@ int32_t Finder::SetLastEquippedWeaponOrGadgetSlot()
     return Entry && Finder::IsStubFunction(Entry) ? Slot : -1;
 }
 
+bool Finder::ResolveWeaponEquipEndLive(ptrdiff_t CurrentWeaponOffset, ptrdiff_t EquipAnimationOffset)
+{
+    // The pawn's holster function (13.20 0x281F710, 13.30 0x2893800) plays the current weapon's equip animation again:
+    // mov rcx, [pawn+CurrentWeapon]; mov rdx, rcx; call. That function (0x2B81E60, 0x2BFA600) loads EquipAnimation, and
+    // where it can't play it calls the montage's end itself: xor r8d, r8d; xor edx, edx; mov rcx, weapon; call [rax+slot].
+    const std::vector<uintptr_t> Refs = StringRefs(L"Unholster id: %s, no matching holster call found");
+    const uintptr_t Holster = Refs.size() == 1 ? FunctionStart(Refs[0]) : 0;
+    const uintptr_t HolsterEnd = Holster ? FunctionEnd(Holster) : 0;
+    uintptr_t Play = 0;
+    for (uintptr_t Load = HolsterEnd ? FindInstruction(Holster, HolsterEnd, { 0x48, 0x8B, -1, -1, -1, -1, -1, 0x48, 0x8B, 0xD1, 0xE8 }) : 0; Load && !Play;
+        Load = FindInstruction(Load + 1, HolsterEnd, { 0x48, 0x8B, -1, -1, -1, -1, -1, 0x48, 0x8B, 0xD1, 0xE8 }))
+    {
+        const uintptr_t Target = RelativeTarget(Load + 10, 1, 5);
+        Play = *reinterpret_cast<const int32_t*>(Load + 3) == CurrentWeaponOffset && IsInText(Target) ? Target : 0;
+    }
+    // The montage is loaded twice at least: for the play and for its end delegate.
+    const uintptr_t PlayEnd = Play ? FunctionEnd(Play) : 0;
+    const auto LoadsMontage = [EquipAnimationOffset](uintptr_t Load) { return Load && *reinterpret_cast<const int32_t*>(Load + 3) == EquipAnimationOffset; };
+    int32_t Loads = 0;
+    for (uintptr_t Load = PlayEnd ? FindInstruction(Play, PlayEnd, { -1, 0x8B, -1, -1, -1, -1, -1 }) : 0; Load; Load = FindInstruction(Load + 1, PlayEnd, { -1, 0x8B, -1, -1, -1, -1, -1 }))
+    {
+        Loads += LoadsMontage(Load) ? 1 : 0;
+    }
+    int32_t Slot = -1;
+    int32_t Sites = 0;
+    for (uintptr_t Call = Loads >= 2 ? FindInstruction(Play, PlayEnd, { 0x45, 0x33, 0xC0, 0x33, 0xD2, 0x48, 0x8B, -1, 0xFF, 0x90 }) : 0; Call;
+        Call = FindInstruction(Call + 1, PlayEnd, { 0x45, 0x33, 0xC0, 0x33, 0xD2, 0x48, 0x8B, -1, 0xFF, 0x90 }))
+    {
+        const int32_t Found = *reinterpret_cast<const int32_t*>(Call + 10) / 8;
+        Sites += Slot == Found ? 0 : 1;
+        Slot = Found;
+    }
+    const uintptr_t Ended = Sites == 1 ? VTableEntry(CdoVTable(L"/Script/FortniteGame.FortWeapon"), Slot) : 0;
+    if (!Ended || IsStubFunction(Ended))
+    {
+        Log::Info(L"Finder: the end of a weapon's equip montage isn't found (holster 0x{:X}, play 0x{:X})", Holster ? Holster - ImageBase() : 0, Play ? Play - ImageBase() : 0);
+        return false;
+    }
+    Natives::AFortWeapon_EquipMontageEndedIndex = Slot;
+    Log::Info(L"Finder: a weapon's equip montage ends in slot 0x{:X} (0x{:X}; played by 0x{:X})", Slot, Ended - ImageBase(), Play - ImageBase());
+    return true;
+}
+
 bool Finder::ResolveWorldItemDefinitionLive()
 {
     UFunction* EquipWeaponDefinition = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPawn:EquipWeaponDefinition");

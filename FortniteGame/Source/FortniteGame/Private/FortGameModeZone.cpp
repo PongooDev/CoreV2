@@ -334,6 +334,7 @@ void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManage
     // (SetUpGameStateMapInfoIfNeeded; none: no warmup or aircraft, 7.40 to 12.61 no warmup without a
     // FortPlayerStartWarmup). Don't repeat any of it here. Only 7.40 to 12.61's pre-Super block (a startup analytics
     // event and the WaitAndFork step, which does nothing without that switch) now runs after this instead of before.
+    AFortPawn::BindEquipMontages(GetWorld());
     if (AFortGameModeAthena* Athena = Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(this)))
     {
         // Before bWorldIsReady, which the session waits for, then builds its matchmaking buckets from them (CoreV2 #809).

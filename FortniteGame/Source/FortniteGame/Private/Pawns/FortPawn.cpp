@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Pawns/FortPawn.h"
+#include "Animation/AnimMontage.h"
 #include "Containers/StaticArray.h"
 #include "Abilities/GameplayAbility.h"
 #include "AbilitySystemComponent.h"
@@ -9,7 +10,9 @@
 #include "Engine/NetDriver.h"
 #include "Engine/ReplicationDriver.h"
 #include "Engine/World.h"
+#include "GameFramework/Character.h"
 #include "GameFramework/Controller.h"
+#include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "GameplayEffect.h"
 #include "GameThread.h"
@@ -21,8 +24,10 @@
 #include "Pawns/FortPlayerPawn.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
+#include "TimerManager.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
+#include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
 #include "Weapons/FortWeapon.h"
 #include "Weapons/FortWeaponRangedMountedCannon.h"
@@ -1097,4 +1102,265 @@ void AFortPawn::HookEmoteNatives()
     }
     Function->SetNativeFunc(&execMovingEmoteStopped);
     UE_LOG(LogFort, Log, TEXT("Finder: AFortPawn::MovingEmoteStopped is stripped (exec +0x%llX), restored as a native"), Exec - Finder::ImageBase());
+}
+
+// A player's equip that would never end. The weapon plays EquipAnimation on the pawn while the pawn's native action
+// Gameplay.Action.Player.ChangeEquipment is on, and binds the montage's end (Natives::AFortWeapon_EquipMontageEndedIndex),
+// which takes the action off. The action blocks the light, medium and heavy attacks, reloads and InteractSearch. On 13.30
+// the owner's server (12-23) kept the montage at 0.00 s for 4.6 s and more, until another montage ended it: every shield,
+// throw and chest search in between was refused. Nothing in this path is stripped or differs from 13.20, and why the
+// montage stands still isn't known. Epic has only the montage's end. Best guess: a timer of the montage's length from its
+// start (UAnimInstance::OnMontageStarted, so the weapon taken out again after a search is covered too), which calls that
+// same end for a montage that hasn't moved, and does nothing for one that has.
+#if WITH_SERVER_CODE
+struct FEquipMontageWatch
+{
+    TWeakObjectPtr<AFortPawn> Pawn;
+    TWeakObjectPtr<AFortWeapon> Weapon;
+    TWeakObjectPtr<UAnimMontage> Montage;
+    float Position = 0.0f;
+    // How often the montage started while watched: more than one tells a montage started over from one that stands still.
+    int32_t Starts = 0;
+    FVector Location;
+    FTimerHandle Timer;
+};
+static TArray<FEquipMontageWatch> EquipMontageWatches;
+static constexpr float EquipMontageMargin = 0.25f;
+
+static UObject* AnimInstanceOf(APawn* Pawn)
+{
+    static UFunction* const GetAnimInstance = FindObject<UFunction>(nullptr, L"/Script/Engine.SkeletalMeshComponent:GetAnimInstance");
+    UObject* const Mesh = reinterpret_cast<UObject*>(static_cast<ACharacter*>(Pawn)->GetMember_Mesh());
+    Reflection::FParams Params(GetAnimInstance, true);
+    return GetAnimInstance && Mesh && Params.Call(Mesh) ? Params.Take<UObject*>(L"ReturnValue") : nullptr;
+}
+
+static UAnimMontage* GetCurrentActiveMontage(UObject* AnimInstance)
+{
+    static UFunction* const Function = FindObject<UFunction>(nullptr, L"/Script/Engine.AnimInstance:GetCurrentActiveMontage");
+    Reflection::FParams Params(Function, true);
+    return Function && AnimInstance && Params.Call(AnimInstance) ? reinterpret_cast<UAnimMontage*>(Params.Take<UObject*>(L"ReturnValue")) : nullptr;
+}
+
+// UAnimInstance's Montage_GetPosition and Montage_GetPlayRate.
+static float GetMontageValue(UFunction* Function, UObject* AnimInstance, UAnimMontage* Montage, float Default)
+{
+    Reflection::FParams Params(Function, true);
+    return Function && Params.Set(L"Montage", reinterpret_cast<UObject*>(Montage)) && Params.Call(AnimInstance) ? Params.Take<float>(L"ReturnValue") : Default;
+}
+
+static float GetMontagePosition(UObject* AnimInstance, UAnimMontage* Montage)
+{
+    static UFunction* const Function = FindObject<UFunction>(nullptr, L"/Script/Engine.AnimInstance:Montage_GetPosition");
+    return GetMontageValue(Function, AnimInstance, Montage, -1.0f);
+}
+
+static float GetMontagePlayRate(UObject* AnimInstance, UAnimMontage* Montage)
+{
+    static UFunction* const Function = FindObject<UFunction>(nullptr, L"/Script/Engine.AnimInstance:Montage_GetPlayRate");
+    return GetMontageValue(Function, AnimInstance, Montage, 1.0f);
+}
+#endif
+
+void AFortPawn::WatchEquipMontage(bool bStarted)
+{
+#if WITH_SERVER_CODE
+    AFortWeapon* const Weapon = CurrentWeapon;
+    UAnimMontage* const Montage = Weapon ? static_cast<UAnimMontage*>(Weapon->EquipAnimation) : nullptr;
+    UWorld* const World = GetWorld();
+    if (!Montage || !World || Role != ROLE_Authority || !Cast<APlayerController>(static_cast<AController*>(Controller)))
+    {
+        return;
+    }
+    UObject* const AnimInstance = AnimInstanceOf(this);
+    if (GetCurrentActiveMontage(AnimInstance) != Montage)
+    {
+        return;
+    }
+
+    int32_t Index = EquipMontageWatches.Num() - 1;
+    for (; Index >= 0 && EquipMontageWatches[Index].Pawn.Get() != this; --Index)
+    {
+        if (!EquipMontageWatches[Index].Pawn.IsValid())
+        {
+            EquipMontageWatches.RemoveAt(Index);
+        }
+    }
+    const bool bWatched = Index >= 0;
+    if (!bWatched)
+    {
+        Index = EquipMontageWatches.Add(FEquipMontageWatch());
+        EquipMontageWatches[Index].Pawn = this;
+    }
+    // The timer of a montage already watched keeps its time: one that starts over and over never ends either.
+    FEquipMontageWatch& Watch = EquipMontageWatches[Index];
+    if (bWatched && Watch.Weapon.Get() == Weapon && Watch.Montage.Get() == Montage)
+    {
+        Watch.Starts += bStarted ? 1 : 0;
+        return;
+    }
+    Watch.Weapon = Weapon;
+    Watch.Montage = Montage;
+    Watch.Position = GetMontagePosition(AnimInstance, Montage);
+    Watch.Starts = 1;
+    Watch.Location = GetTransform().GetLocation();
+    // Another weapon's equip sets the pawn's timer anew.
+    const TWeakObjectPtr<AFortPawn> WeakThis(this);
+    const float PlayRate = GetMontagePlayRate(AnimInstance, Montage);
+    World->GetTimerManager().SetTimer(Watch.Timer, FTimerDelegate::CreateLambda([WeakThis]()
+    {
+        if (AFortPawn* const Pawn = WeakThis.Get())
+        {
+            Pawn->CheckEquipMontage();
+        }
+    }), Montage->GetMember_SequenceLength() / (PlayRate > 0.1f ? PlayRate : 1.0f) + EquipMontageMargin, false);
+#endif
+}
+
+void AFortPawn::CheckEquipMontage()
+{
+#if WITH_SERVER_CODE
+    int32_t Index = EquipMontageWatches.Num() - 1;
+    while (Index >= 0 && EquipMontageWatches[Index].Pawn.Get() != this)
+    {
+        --Index;
+    }
+    if (Index < 0)
+    {
+        return;
+    }
+    const FEquipMontageWatch Watch = EquipMontageWatches[Index];
+    EquipMontageWatches.RemoveAt(Index);
+
+    AFortWeapon* const Weapon = Watch.Weapon.Get();
+    UAnimMontage* const Montage = Watch.Montage.Get();
+    UObject* const AnimInstance = AnimInstanceOf(this);
+    if (!Weapon || !Montage || static_cast<AFortWeapon*>(CurrentWeapon) != Weapon || GetCurrentActiveMontage(AnimInstance) != Montage)
+    {
+        return;
+    }
+    const float Position = GetMontagePosition(AnimInstance, Montage);
+    if (Position > Watch.Position + 0.01f)
+    {
+        // It plays (the same weapon taken out again, or a slower one): its own end is still to come, looked at once more.
+        WatchEquipMontage(true);
+        return;
+    }
+
+    static UFunction* const IsPlayingRootMotion = FindObject<UFunction>(nullptr, L"/Script/Engine.Character:IsPlayingRootMotion");
+    Reflection::FParams RootMotion(IsPlayingRootMotion, true);
+    const bool bRootMotion = IsPlayingRootMotion && RootMotion.Call(reinterpret_cast<UObject*>(this)) && RootMotion.Take<bool>(L"ReturnValue");
+    UE_LOG(LogFort, Log, TEXT("AFortPawn: %s's equip of %s is ended by a timer: %s stands at %.2f s (play rate %.2f, started %d times, root motion %d, the pawn moved %.0f cm since)"), *GetName(), *Weapon->GetName(),
+        *reinterpret_cast<UObject*>(Montage)->GetName(), Position, GetMontagePlayRate(AnimInstance, Montage), Watch.Starts, bRootMotion ? 1 : 0,
+        (GetTransform().GetLocation() - Watch.Location).Size());
+    CallVirtual<void>(Weapon, Natives::AFortWeapon_EquipMontageEndedIndex, Montage, false);
+
+    // The montage itself is stopped too: where only it stood still, the pose lets it go (its end finds the action off).
+    static UFunction* const MontageStop = FindObject<UFunction>(nullptr, L"/Script/Engine.AnimInstance:Montage_Stop");
+    Reflection::FParams Stop(MontageStop, true);
+    if (MontageStop && Stop.Set(L"InBlendOutTime", 0.1f) && Stop.Set(L"Montage", reinterpret_cast<UObject*>(Montage)))
+    {
+        Stop.Call(AnimInstance);
+    }
+    // For the cause: a stopped montage that is still there after its blend out means the pose isn't ticked at all,
+    // not that the montage alone stood still.
+    UWorld* const World = GetWorld();
+    if (!World)
+    {
+        return;
+    }
+    const TWeakObjectPtr<AFortPawn> WeakThis(this);
+    FTimerHandle Handle;
+    World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakThis]()
+    {
+        if (AFortPawn* const Pawn = WeakThis.Get())
+        {
+            static UFunction* const IsAnyMontagePlaying = FindObject<UFunction>(nullptr, L"/Script/Engine.AnimInstance:IsAnyMontagePlaying");
+            UObject* const Instance = AnimInstanceOf(Pawn);
+            Reflection::FParams Playing(IsAnyMontagePlaying, true);
+            const bool bPlaying = IsAnyMontagePlaying && Instance && Playing.Call(Instance) && Playing.Take<bool>(L"ReturnValue");
+            UE_LOG(LogFort, Log, TEXT("AFortPawn: %s, 1 s after its equip was ended: %s"), *Pawn->GetName(),
+                bPlaying ? TEXT("a montage is still in its anim instance (the pose isn't ticked, or another one plays)") : TEXT("the montage is gone (the pose is ticked, only the montage stood still)"));
+        }
+    }), 1.0f, false);
+#endif
+}
+
+void AFortPawn::HandleEquipMontageWeaponEquipped()
+{
+#if WITH_SERVER_CODE
+    // The mesh's anim instance changes with the character's parts, so the one of this equip is bound.
+    static UProperty* const OnMontageStarted = FindObject<UClass>(nullptr, L"/Script/Engine.AnimInstance")->FindPropertyByName(FName(L"OnMontageStarted"));
+    if (UObject* const AnimInstance = OnMontageStarted && EquipMontageStartedFunction ? AnimInstanceOf(this) : nullptr)
+    {
+        OnMontageStarted->ContainerPtrToValuePtr<FMulticastScriptDelegate>(AnimInstance)->AddUniqueDynamic(this, EquipMontageStartedFunction->GetFName());
+    }
+    // Its start came before this binding on the pawn's first equip.
+    WatchEquipMontage(false);
+#endif
+}
+
+DEFINE_FUNCTION(AFortPawn::execHandleEquipMontageWeaponEquipped)
+{
+    // The delegate's weapons aren't read: the new one is the pawn's CurrentWeapon by now.
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortPawn*>(Context)->HandleEquipMontageWeaponEquipped();
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(AFortPawn::execHandleEquipMontageStarted)
+{
+    // Nor the montage: the pawn's active one is.
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortPawn*>(Context)->WatchEquipMontage(true);
+    P_NATIVE_END;
+}
+
+void AFortPawn::HookEquipMontageNatives()
+{
+#if WITH_SERVER_CODE
+    if (!HasOnWeaponEquippedDelegate() || !HasCurrentWeapon() || !AFortWeapon::HasEquipAnimation() || !Finder::ResolveClassFunctionMap()
+        || !Finder::ResolveWeaponEquipEndLive(Member_CurrentWeapon.GetOffsetChecked(), AFortWeapon::EquipAnimationOffset()))
+    {
+        return;
+    }
+    const auto SignatureOf = [](UClass* Class, const wchar_t* Delegate) -> const UFunction*
+    {
+        const UProperty* const Property = Class ? Class->FindPropertyByName(FName(Delegate)) : nullptr;
+        return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
+            ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+    };
+    if (const UFunction* const Signature = SignatureOf(FindObject<UClass>(nullptr, L"/Script/Engine.AnimInstance"), L"OnMontageStarted"))
+    {
+        EquipMontageStartedFunction = StaticClass()->AddNativeFunction(L"HandleEquipMontageStarted", &execHandleEquipMontageStarted, Signature);
+    }
+    if (const UFunction* const Signature = SignatureOf(StaticClass(), L"OnWeaponEquippedDelegate"))
+    {
+        EquipMontageWeaponEquippedFunction = StaticClass()->AddNativeFunction(L"HandleEquipMontageWeaponEquipped", &execHandleEquipMontageWeaponEquipped, Signature);
+    }
+#endif
+}
+
+void AFortPawn::BindEquipMontages(UWorld* World)
+{
+#if WITH_SERVER_CODE
+    static FWeakObjectPtr BoundWorld;
+    if (!World || !EquipMontageWeaponEquippedFunction || BoundWorld.Get() == reinterpret_cast<UObject*>(World))
+    {
+        return;
+    }
+    BoundWorld = FWeakObjectPtr(reinterpret_cast<UObject*>(World));
+    // UWorld::SpawnActor broadcasts it once per actor, before any equip.
+    const FDelegateHandle Handle = World->AddOnActorSpawnedHandler(FOnActorSpawned::FDelegate::CreateLambda([](AActor* Actor)
+    {
+        if (AFortPlayerPawn* const Pawn = Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Actor)))
+        {
+            FMulticastScriptDelegate& Equipped = Pawn->OnWeaponEquippedDelegate;
+            Equipped.AddUniqueDynamic(Pawn, EquipMontageWeaponEquippedFunction->GetFName());
+        }
+    }));
+    UE_LOG(LogFort, Log, TEXT("AFortPawn: a player's equip montage that stands still is ended by a timer (%s)"), Handle.IsValid() ? TEXT("bound as each pawn spawns") : TEXT("not bound: no actor spawned handler"));
+#endif
 }

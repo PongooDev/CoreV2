@@ -5,6 +5,7 @@
 #include "Misc/Guid.h"
 #include "UObject/Stack.h"
 
+class UAnimMontage;
 class UFortWeaponItemDefinition;
 
 class AFortWeapon : public AActor
@@ -19,6 +20,10 @@ public:
     DefineUProperty(UFortWeaponItemDefinition*, WeaponData)
     DefineUProperty(FGuid, ItemEntryGuid)
     DefineUProperty(int32_t, AmmoCount)
+    // The montage the pawn plays as it equips the weapon.
+    DefineUProperty(UAnimMontage*, EquipAnimation)
+    static bool HasEquipAnimation() { return Member_EquipAnimation.IsAvailable(); }
+    static ptrdiff_t EquipAnimationOffset() { return Member_EquipAnimation.GetOffsetChecked(); }
     // 13.20+: the item's PhantomReserveAmmo while the weapon is held.
     DefineUProperty(int32_t, PhantomReserveAmmo)
     static bool HasPhantomReserveAmmo() { return Member_PhantomReserveAmmo.IsAvailable(); }

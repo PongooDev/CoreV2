@@ -746,6 +746,7 @@ static void InstallHooks()
         AFortPlayerPawn::HookGroupEmoteNative();
         AFortPlayerPawn::HookForceOpenParachuteNative();
         AFortPawn::HookEmoteNatives();
+        AFortPawn::HookEquipMontageNatives();
         // 12.40: Ride the Lightning's escort and spotter vehicles' stripped speed setter.
         UFortMovementComp_GroundSpline::HookNatives();
         UNetDriver::AddPreReplicationCallback(&AFortPawn::RemoveDestroyedWeaponsFromLists);

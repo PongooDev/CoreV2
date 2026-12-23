@@ -278,4 +278,17 @@ public:
     DECLARE_FUNCTION(execMovingEmoteStopped);
     // 8.00 on: MovingEmoteStopped's exec reaches the shared stub; Core's body replaces it.
     static void HookEmoteNatives();
+
+    // Server: a player's equip whose montage stands still is ended when the montage should have (FortPawn.cpp).
+    static void BindEquipMontages(UWorld* World);
+    static void HookEquipMontageNatives();
+
+private:
+    void WatchEquipMontage(bool bStarted);
+    void CheckEquipMontage();
+    void HandleEquipMontageWeaponEquipped();
+    DECLARE_FUNCTION(execHandleEquipMontageWeaponEquipped);
+    DECLARE_FUNCTION(execHandleEquipMontageStarted);
+    static inline UFunction* EquipMontageWeaponEquippedFunction = nullptr;
+    static inline UFunction* EquipMontageStartedFunction = nullptr;
 };

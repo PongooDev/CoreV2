@@ -1642,6 +1642,9 @@ namespace Natives
     // values; true when one answers. Finder::ResolveGravityDataForPawnLive.
     inline bool (*AFortGameStateAthena_GetGravityDataForPawn)(const AFortGameStateAthena* This, const APawn* Pawn, float* GravityZScale, float* VehicleGravityZScale,
         float* JumpZVelocityOverride, float* JumpHorizontalAccelerationOverride, float* JumpHorizontalVelocityOverride) = nullptr;
+    // The virtual the weapon binds as its equip montage's end (UAnimMontage*, bool bInterrupted; no 21.40 name; 13.20 slot
+    // 0x13B, 0x2B7FC90, 13.30 0x13C, 0x2BF8430): the pawn's ChangeEquipment action ends there. Finder::ResolveWeaponEquipEndLive.
+    inline int32_t AFortWeapon_EquipMontageEndedIndex = -1;
     inline int32_t AFortWeapon_ModAmmoIndex = -1;
     inline int32_t AFortWeapon_TryReloadAmmoIndex = -1;
     inline int32_t AFortWeapon_DestroyedDueToDurabilityIndex = -1;

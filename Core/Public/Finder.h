@@ -1195,6 +1195,7 @@ namespace Finder
     // (UpdateAffectedTraps); null where there is none or it isn't the only candidate.
     uint8_t* ResolveConstructorBASETrapTimerLive();
     bool ResolveAbilityWeaponLive(ptrdiff_t CurrentWeaponListOffset, ptrdiff_t LastEquippedWeaponGuidOffset);
+    bool ResolveWeaponEquipEndLive(ptrdiff_t CurrentWeaponOffset, ptrdiff_t EquipAnimationOffset);
     bool ResolveWeaponAmmoLive(ptrdiff_t AmmoCountOffset, ptrdiff_t ItemEntryGuidOffset);
     bool ResolveTryReloadAmmo(UFunction* Reload, ptrdiff_t AmmoCountOffset);
     bool IsStubFunction(uintptr_t Function);

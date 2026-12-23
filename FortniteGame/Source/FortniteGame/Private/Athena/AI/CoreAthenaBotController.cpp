@@ -13173,6 +13173,11 @@ bool FCoreAthenaBotController::Heal(float Now)
         const float HealthGain = FMath::Min(Info->Health, FMath::Max(FMath::Min(Info->HealthCap, MaxHealth) - Health, 0.0f));
         const float ShieldGain = FMath::Min(Info->Shield, FMath::Max(FMath::Min(Info->ShieldCap, MaxShield) - Shield, 0.0f));
         const float Worth = Info->Health + Info->Shield;
+        // It would have to set off for the circle before the item is used up, which puts the item away (Tick).
+        if (!bInStorm && ShouldHeadForSafeZone(Now + Info->UseTime))
+        {
+            continue;
+        }
         if (bInStorm)
         {
             // The storm goes past the shield. Only what it lives to finish and gives back more than the storm takes meanwhile.

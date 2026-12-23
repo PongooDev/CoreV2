@@ -430,6 +430,13 @@ bool AFortPawn::SetShield(float NewShield)
     return true;
 }
 
+void AFortPawn::ClientInternalEquipWeapon(AFortWeapon* Weapon)
+{
+    Reflection::FParams Params(StaticFunction_ClientInternalEquipWeapon());
+    Params.Set(L"Weapon", Weapon);
+    Params.Call(this);
+}
+
 bool AFortPawn::EquipDefaultWeapon()
 {
     if (!Finder::ResolveAbilityWeaponLive(CurrentWeaponListOffset(), AFortPlayerPawn::LastEquippedWeaponGUIDOffset()))

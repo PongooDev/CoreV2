@@ -71,6 +71,7 @@ class AFortPawn : public APawn
     DefineUFunction(LaunchCharacterJump)
     DefineUFunction(IsDead)
     DefineUFunction(EquipWeaponDefinition)
+    DefineUFunction(ClientInternalEquipWeapon)
     DefineUFunction(TriggerFeedbackEvent)
     DefineUFunction(GetHealth)
     DefineUFunction(GetMaxHealth)
@@ -193,6 +194,8 @@ public:
     // UFunction (from 4.0); nothing where the build has none.
     void LaunchCharacterJump(FVector LaunchVelocity, bool bXYOverride, bool bZOverride, bool bIgnoreFallDamage, bool bPlayFeedbackEvent);
     AFortWeapon* EquipWeaponDefinition(const UFortWeaponItemDefinition* WeaponData, const FGuid& ItemEntryGuid);
+    // The owning client equips the weapon the server has equipped; none empties its hands.
+    void ClientInternalEquipWeapon(AFortWeapon* Weapon);
     bool EquipDefaultWeapon();
     // Server: takes an ability's weapon out of the pawn's hands and its weapon list, putting the last weapon (or the
     // default one) back in hand when it was held. bDestroyWeapon false leaves the actor to whoever ends its life: an

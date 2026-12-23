@@ -276,6 +276,12 @@ void AFortPlayerControllerAthena::GiveLoadoutPickaxe()
     {
         return;
     }
+    // The playlist is in by now: no match starts, and no pawn spawns, before its data is loaded (ReadyToStartMatch).
+    if (!PlaylistRequiresPickaxe())
+    {
+        UE_LOG(LogFort, Log, TEXT("GiveLoadoutPickaxe: %s gets none, the playlist asks for no pickaxe"), *GetName());
+        return;
+    }
     UFortKismetLibrary::K2_GiveItemToPlayer(this, Pickaxe, 1, false);
     UE_LOG(LogFort, Log, TEXT("GiveLoadoutPickaxe: %s gets %s"), *GetName(), *Pickaxe->GetName());
 
@@ -293,6 +299,15 @@ void AFortPlayerControllerAthena::GiveLoadoutPickaxe()
         ClientEquipItem(Entry->ItemGuid, true);
     }
 #endif
+}
+
+bool AFortPlayerControllerAthena::PlaylistRequiresPickaxe() const
+{
+    UWorld* const World = GetWorld();
+    const AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    const UFortPlaylistAthena* const Playlist = GameState && AFortGameStateAthena::HasCurrentPlaylist() && UFortPlaylistAthena::HasRequirePickaxeInStartingInventory()
+        ? GameState->GetCurrentPlaylist() : nullptr;
+    return !Playlist || Playlist->bRequirePickaxeInStartingInventory;
 }
 
 const FFortItemEntry* AFortPlayerControllerAthena::FindPickaxeEntry(const UFortWorldItemDefinition* Pickaxe)

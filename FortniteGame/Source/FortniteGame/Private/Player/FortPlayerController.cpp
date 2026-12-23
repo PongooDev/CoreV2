@@ -511,7 +511,8 @@ bool AFortPlayerController::InitializeMcpProfile(const void* OnComplete)
         AFortGameModeAthena* AthenaGameMode = World ? Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr;
         if (AthenaGameMode)
         {
-            if (AFortPlayerControllerAthena* AthenaController = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(this)))
+            AFortPlayerControllerAthena* const AthenaController = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(this));
+            if (AthenaController)
             {
                 AthenaController->SetupBackpackSize();
                 // Creative's bIsAllowedToPublish, asked while the profiles are set up so it reaches the client before its
@@ -519,7 +520,14 @@ bool AFortPlayerController::InitializeMcpProfile(const void* OnComplete)
                 AthenaController->QueryPublishingPermission();
                 AthenaController->GiveTutorialPickaxe();
             }
-            GiveStartingItems(AthenaGameMode->StartingItems);
+            // Without a pickaxe the building pieces stay out too (#1207), Core's: the client equips the first wall it slots
+            // (13.00 AddItemInternal 0x24B9D60), and with an empty primary bar neither the build key nor
+            // Gameplay.Action.Player.BlockBuildMode, which Party Royale's modifier gives, takes it out of build mode again
+            // (0x27E6A80 -> 0x24E2B80, no focus for an empty slot).
+            if (!AthenaController || AthenaController->PlaylistRequiresPickaxe())
+            {
+                GiveStartingItems(AthenaGameMode->StartingItems);
+            }
         }
         else if (UGameDataSTW* GameDataSTW = UFortAssetManager::Get().GetGameDataSTW())
         {
@@ -4359,8 +4367,9 @@ bool AFortPlayerController::InitializeMcpProfileHK(AFortPlayerController* This, 
 // UnEquipVehicleWeapon runs before the seat lets the pawn go; the owning client then never heard of a new weapon and kept
 // the seat's in hand (#698).
 // Core's body of ForceEquipValidWeapon, for the pawn of the controller's own inventory.
-static bool EquipLastOrDefaultWeapon(AFortPlayerPawn* PlayerPawn, AFortInventory* Inventory)
+static bool EquipLastOrDefaultWeapon(AFortPlayerController* Controller, AFortPlayerPawn* PlayerPawn)
 {
+    AFortInventory* const Inventory = Controller->WorldInventory;
     const FGuid LastGuid = *reinterpret_cast<const FGuid*>(reinterpret_cast<const uint8_t*>(PlayerPawn) + AFortPlayerPawn::LastEquippedWeaponGUIDOffset());
     UFortWorldItem* const LastItem = Inventory && LastGuid.IsValid() ? Inventory->FindWorldItem(LastGuid) : nullptr;
     FFortItemEntry* const LastEntry = LastItem ? &LastItem->ItemEntry : nullptr;
@@ -4370,6 +4379,14 @@ static bool EquipLastOrDefaultWeapon(AFortPlayerPawn* PlayerPawn, AFortInventory
     Held = static_cast<AFortWeapon*>(PlayerPawn->CurrentWeapon);
     UE_LOG(LogFortPlayerController, Log, TEXT("ForceEquipValidWeapon: %s now holds %s%s"), *PlayerPawn->GetName(), Held ? *Held->GetName() : L"nothing",
         LastDefinition ? L"" : L" (no last weapon to go back to)");
+    // Nothing to equip in a playlist without a pickaxe (#1207): only an equip is sent to the owning client, which would
+    // keep the seat's weapon in hand. 13.00's client empties the hands for no weapon (0x276BE00). Not while the pawn is in
+    // its seat: ForceEquipValidWeapon asks again then.
+    const AFortPlayerControllerAthena* const AthenaController = Held ? nullptr : Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Controller));
+    if (AthenaController && !AthenaController->PlaylistRequiresPickaxe() && !(AFortPlayerPawn::HasVehicleStateLocal() && PlayerPawn->VehicleStateLocal.Vehicle) && AFortPawn::FindStaticFunction_ClientInternalEquipWeapon())
+    {
+        PlayerPawn->ClientInternalEquipWeapon(nullptr);
+    }
     return bEquipped;
 }
 
@@ -4377,7 +4394,6 @@ bool AFortPlayerController::ForceEquipValidWeapon()
 {
 #if WITH_SERVER_CODE
     AFortPlayerPawn* const PlayerPawn = Cast<AFortPlayerPawn>(static_cast<AFortPawn*>(MyFortPawn));
-    AFortInventory* const Inventory = WorldInventory;
     // A B.R.U.T.E. driver who moved from the gunner seat: UnEquipVehicleWeapon (10.00 CL-7658179 0x129CB90) asks this
     // controller, which possesses the vehicle, while the player's own pawn sits in the driver seat. Core's: the vehicle
     // holds none of the player's items.
@@ -4385,7 +4401,7 @@ bool AFortPlayerController::ForceEquipValidWeapon()
     {
         return false;
     }
-    const bool bEquipped = EquipLastOrDefaultWeapon(PlayerPawn, Inventory);
+    const bool bEquipped = EquipLastOrDefaultWeapon(this, PlayerPawn);
 
     // 11.00 (CL-9603448, #838): AFortPlayerPawnAthena's equip (vtable slot 0x17E, 0x1395260) refuses a weapon while the
     // pawn's VehicleStateLocal names a vehicle whose seat (IFortVehicleInterface slot 165) holds the pawn to the seat's
@@ -4405,7 +4421,7 @@ bool AFortPlayerController::ForceEquipValidWeapon()
                 AFortPlayerPawn* const Pawn = WeakPawn.Get();
                 if (Controller && Pawn && static_cast<AFortPawn*>(Controller->MyFortPawn) == Pawn && !static_cast<AFortWeapon*>(Pawn->CurrentWeapon))
                 {
-                    EquipLastOrDefaultWeapon(Pawn, Controller->WorldInventory);
+                    EquipLastOrDefaultWeapon(Controller, Pawn);
                 }
             }));
     }

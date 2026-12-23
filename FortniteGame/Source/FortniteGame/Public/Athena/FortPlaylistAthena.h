@@ -253,6 +253,9 @@ public:
     // Playground with its island tools (6.x).
     DefineBitfieldUProperty(bEnableCreativeMode)
     static bool HasEnableCreativeMode() { return Member_bEnableCreativeMode.IsAvailable(); }
+    // Off only on Party Royale's playlists (Playlist_Papaya*; 13.00's and 13.20's paks): no pickaxe there.
+    DefineBitfieldUProperty(bRequirePickaxeInStartingInventory)
+    static bool HasRequirePickaxeInStartingInventory() { return Member_bRequirePickaxeInStartingInventory.IsAvailable(); }
 };
 
 // One of a match's changes to its playlist's properties (from 6.01), an item of FPlaylistPropertyArray: the property

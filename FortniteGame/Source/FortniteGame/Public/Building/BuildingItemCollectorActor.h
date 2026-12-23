@@ -96,6 +96,7 @@ public:
     // ItemCollectorHandle row's).
     DefineUProperty(bool, bUseInstanceLootValueOverrides)
     DefineUStructArrayProperty(FFortItemQuantityPair, OverrideOutputItems)
+    static bool HasInstanceOverrideItems() { return Member_bUseInstanceLootValueOverrides.IsAvailable() && Member_OverrideOutputItems.IsAvailable(); }
     // Broadcast in place of the pickups when a Blueprint binds it, with (InteractingController, InputItem).
     DefineUProperty(FMulticastScriptDelegate, ManualOutputOverride)
     // From 8.20: broadcast for each pickup the collector gives. B_Athena_VendingMachine binds PickupSpawned_Bind to it,
@@ -146,10 +147,6 @@ private:
     // A collector beginning play once the playlist's tables are applied (a Playground playset's, streamed with its level):
     // the build's FinishItemSelectionSetup, then the server half (AFortAthenaMapInfo::SetUpLateVendingMachine).
     static void FinishItemSelectionSetupHK(ABuildingItemCollectorActor* This);
-    // Its OverrideItemsTable's items for the inputs, in row order. False when the row doesn't override the loot.
-    bool ApplyOverrideItems(const FItemCollectorRow& Row);
-    // Its OverrideOutputItems for the inputs, in order. False when the collector doesn't use its instance overrides.
-    bool ApplyInstanceOverrideItems();
     // 11.00+: GrantOutput's stripped virtual slot.
     static void GrantOutputHK(ABuildingItemCollectorActor* This, AFortPlayerController* PlayerController, UFortWorldItemDefinition* InputItem);
     static void GrantOutputDelegateExecuteHK(void* DelegateInstance);

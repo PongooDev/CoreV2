@@ -17,7 +17,7 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortTrap, Log, All);
 
-void ABuildingTrap::TakePlacerTeam(AFortPlayerController* Placer)
+static void TakePlacerTeam(ABuildingTrap* Trap, AFortPlayerController* Placer)
 {
     // A placed trap keeps the team it was spawned with, HumanCampaign (0): AFortDecoTool's spawn (1.7.2 0x91B370) leaves
     // the rest to two controller slots (0x29F, 0x2A0) that are empty in 1.7.2. A Battle Royale player is on a team of their
@@ -42,16 +42,18 @@ void ABuildingTrap::TakePlacerTeam(AFortPlayerController* Placer)
     const bool bControllerTeam = ControllerTeam != Reflection::InvalidEnumValue && ControllerTeam != NoTeam;
     if (!bControllerTeam && !TeamInfo && !AthenaPlayerState)
     {
-        UE_LOG(LogFortTrap, Warning, TEXT("%s: its placer %s has no team, its team stays %d"), *GetName(), *GetNameSafe(Placer), static_cast<uint8_t>(Team));
+        UE_LOG(LogFortTrap, Warning, TEXT("%s: its placer %s has no team, its team stays %d"), *Trap->GetName(), *GetNameSafe(Placer), static_cast<uint8_t>(Trap->Team));
         return;
     }
     const uint8_t PlayerStateTeam = TeamInfo ? static_cast<uint8_t>(TeamInfo->Team) : AthenaPlayerState ? static_cast<uint8_t>(AthenaPlayerState->TeamIndex) : Reflection::InvalidEnumValue;
-    Team = EFortTeam{ bControllerTeam ? ControllerTeam : PlayerStateTeam };
-    ForceNetUpdate();
-    UE_LOG(LogFortTrap, Log, TEXT("%s placed by %s is on their team %d (controller's %d, player state's %d)"), *GetName(), *GetNameSafe(Placer), static_cast<uint8_t>(Team), ControllerTeam, PlayerStateTeam);
+    Trap->Team = EFortTeam{ bControllerTeam ? ControllerTeam : PlayerStateTeam };
+    Trap->ForceNetUpdate();
+    UE_LOG(LogFortTrap, Log, TEXT("%s placed by %s is on their team %d (controller's %d, player state's %d)"), *Trap->GetName(), *GetNameSafe(Placer), static_cast<uint8_t>(Trap->Team), ControllerTeam, PlayerStateTeam);
 }
 
-void ABuildingTrap::LetEnemiesUse()
+// A trap set off by its own team (a jump pad) helps whoever steps on it in Battle Royale, enemies included. The launch
+// pad's trigger lets everyone in already.
+static void LetEnemiesUse(ABuildingTrap* Trap)
 {
     // A damage trap leaves its own team's pawns out (ABuildingTrap's TriggerFilter, 1.8.2 0x486470) and stays that way. A
     // trap that its own team sets off is there to help: the Battle Royale jump pads (TID_Floor_Player_Jump_Pad_Athena and
@@ -67,14 +69,14 @@ void ABuildingTrap::LetEnemiesUse()
     // (GAS_Trap_FloorJumpPad) is granted but never activated, so GE_TrapCost is never applied. Both filters here leave enemies in too;
     // the trap keeps its placer's team, so its own team is still friendly. A trap whose trigger already lets enemies in
     // is left as it is: that's the Launch Pad, and opening its ability set would only change the jump pads' shared class default.
-    FFortTargetFilter& Filter = TriggerFilter;
+    FFortTargetFilter& Filter = Trap->TriggerFilter;
     if (Filter.bExcludePawnFriends)
     {
         return;
     }
     if (!Filter.bExcludePawnEnemies)
     {
-        UE_LOG(LogFortTrap, Log, TEXT("%s already lets everyone use it (team %d)"), *GetName(), static_cast<uint8_t>(Team));
+        UE_LOG(LogFortTrap, Log, TEXT("%s already lets everyone use it (team %d)"), *Trap->GetName(), static_cast<uint8_t>(Trap->Team));
         return;
     }
 
@@ -83,7 +85,7 @@ void ABuildingTrap::LetEnemiesUse()
 
     // The ability's class default, for the instance granted from it later, and the instances granted already: an
     // InstancedPerActor ability (GA_TrapGeneric) is copied from its class default when the trap's AbilitySet is granted.
-    UFortAbilitySet* Set = AbilitySet;
+    UFortAbilitySet* Set = Trap->AbilitySet;
     if (Set)
     {
         TArray<UClass*>& AbilityClasses = Set->GameplayAbilities;
@@ -95,7 +97,7 @@ void ABuildingTrap::LetEnemiesUse()
         }
     }
 
-    UAbilitySystemComponent* AbilitySystem = AbilitySystemComponent;
+    UAbilitySystemComponent* AbilitySystem = Trap->AbilitySystemComponent;
     TStructArray<FGameplayAbilitySpec>* Specs = AbilitySystem ? &static_cast<TStructArray<FGameplayAbilitySpec>&>(AbilitySystem->ActivatableAbilities.Items) : nullptr;
     for (int32_t SpecIndex = 0; Specs && SpecIndex < Specs->Num(); ++SpecIndex)
     {
@@ -112,7 +114,7 @@ void ABuildingTrap::LetEnemiesUse()
         }
     }
 
-    UE_LOG(LogFortTrap, Log, TEXT("%s helps everyone, enemies of team %d included (%d filters opened)"), *GetName(), static_cast<uint8_t>(Team), Changed);
+    UE_LOG(LogFortTrap, Log, TEXT("%s helps everyone, enemies of team %d included (%d filters opened)"), *Trap->GetName(), static_cast<uint8_t>(Trap->Team), Changed);
 }
 
 void ABuildingTrap::HookVTables()
@@ -145,8 +147,8 @@ void ABuildingTrap::DecoSpawnedHK(AFortPlayerController* Placer, ABuildingSMActo
     ABuildingTrap* Trap = Cast<ABuildingTrap>(reinterpret_cast<UObject*>(Spawned));
     if (Trap && Trap->Role == ROLE_Authority && AFortGameModeAthena::GetCurrent(Trap))
     {
-        Trap->TakePlacerTeam(Placer);
-        Trap->LetEnemiesUse();
+        TakePlacerTeam(Trap, Placer);
+        LetEnemiesUse(Trap);
     }
 #endif
 }

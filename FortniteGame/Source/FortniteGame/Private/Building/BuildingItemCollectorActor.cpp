@@ -84,7 +84,8 @@ const FItemCollectorRow* ABuildingItemCollectorActor::GetItemCollectorRow() cons
     return reinterpret_cast<const FItemCollectorRow*>(Table->FindRowUnchecked(RowName));
 }
 
-bool ABuildingItemCollectorActor::ApplyOverrideItems(const FItemCollectorRow& Row)
+// Its OverrideItemsTable's items for the inputs, in row order. False when the row doesn't override the loot.
+static bool ApplyOverrideItems(ABuildingItemCollectorActor* Collector, const FItemCollectorRow& Row)
 {
     // The row's items in its table's row order (Item.01, Item.02, Item.03): the first for the first input (wood), and so
     // on. Its OverrideGoal is the price, which the game's own GetDepositGoal reads from the row (6.21 0xD5D9D0).
@@ -104,7 +105,7 @@ bool ABuildingItemCollectorActor::ApplyOverrideItems(const FItemCollectorRow& Ro
         return FCString::Strcmp(*Left.Key, *Right.Key) < 0;
     });
 
-    TStructArray<FCollectorUnitInfo>& Collections = ItemCollections;
+    TStructArray<FCollectorUnitInfo>& Collections = Collector->ItemCollections;
     for (int32_t Index = 0; Index < Collections.Num(); ++Index)
     {
         FCollectorUnitInfo& Collection = Collections[Index];
@@ -120,21 +121,22 @@ bool ABuildingItemCollectorActor::ApplyOverrideItems(const FItemCollectorRow& Ro
             Output[EntryIndex].LoadFullClip();
         }
         UFortWorldItemDefinition* Input = Collection.InputItem;
-        UE_LOG(LogFortBuilding, Log, TEXT("Vending machine: %s sells %s x%d (%s of %s) for %s"), *GetName(), *(Item ? Item->GetName() : FString(L"nothing")), Quantity,
+        UE_LOG(LogFortBuilding, Log, TEXT("Vending machine: %s sells %s x%d (%s of %s) for %s"), *Collector->GetName(), *(Item ? Item->GetName() : FString(L"nothing")), Quantity,
             ItemRow ? *Rows[Index].Key : L"no row", *Table->GetName(), *(Input ? Input->GetName() : FString(L"nothing")));
     }
     return true;
 }
 
-bool ABuildingItemCollectorActor::ApplyInstanceOverrideItems()
+// Its OverrideOutputItems for the inputs, in order. False when the collector doesn't use its instance overrides.
+static bool ApplyInstanceOverrideItems(ABuildingItemCollectorActor* Collector)
 {
-    if (!Member_bUseInstanceLootValueOverrides.IsAvailable() || !Member_OverrideOutputItems.IsAvailable() || !bUseInstanceLootValueOverrides)
+    if (!ABuildingItemCollectorActor::HasInstanceOverrideItems() || !Collector->bUseInstanceLootValueOverrides)
     {
         return false;
     }
     // Input N sells OverrideOutputItems[N], as GetDepositGoal pairs the same collector's OverrideGoal with every input.
-    TStructArray<FFortItemQuantityPair>& Items = OverrideOutputItems;
-    TStructArray<FCollectorUnitInfo>& Collections = ItemCollections;
+    TStructArray<FFortItemQuantityPair>& Items = Collector->OverrideOutputItems;
+    TStructArray<FCollectorUnitInfo>& Collections = Collector->ItemCollections;
     for (int32_t Index = 0; Index < Collections.Num(); ++Index)
     {
         FCollectorUnitInfo& Collection = Collections[Index];
@@ -150,7 +152,7 @@ bool ABuildingItemCollectorActor::ApplyInstanceOverrideItems()
             Output[EntryIndex].LoadFullClip();
         }
         UFortWorldItemDefinition* Input = Collection.InputItem;
-        UE_LOG(LogFortBuilding, Log, TEXT("Vending machine: %s sells %s x%d (its override %d of %d) for %s"), *GetName(), Item ? *Item->GetName() : L"nothing", Quantity,
+        UE_LOG(LogFortBuilding, Log, TEXT("Vending machine: %s sells %s x%d (its override %d of %d) for %s"), *Collector->GetName(), Item ? *Item->GetName() : L"nothing", Quantity,
             Index, Items.Num(), Input ? *Input->GetName() : L"nothing");
     }
     return true;
@@ -176,14 +178,14 @@ void ABuildingItemCollectorActor::FinishItemSelectionSetup()
         {
             StartingGoalLevel = FMath::Min<int32_t>(Row->OverrideRarity, 4);
         }
-        if (ApplyOverrideItems(*Row))
+        if (ApplyOverrideItems(this, *Row))
         {
             return;
         }
     }
     // A placed collector's own items (bUseInstanceLootValueOverrides: the Playground's shooting gallery machines, one
     // weapon kind per machine) were rolled from the vending loot tiers like any machine's (CoreV2 #947).
-    if (ApplyInstanceOverrideItems())
+    if (ApplyInstanceOverrideItems(this))
     {
         return;
     }

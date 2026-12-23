@@ -131,9 +131,7 @@ protected:
     void UpdateActorRecord(AFortWorldManager* WorldManager, EFortBuildingPersistentState State, bool bForce);
 
 private:
-    float& ResourceRemainder();
     static bool ResolveHarvest();
-    void* GetQuotaFunction(int32_t SlotFromBound);
     static void PostUpdateHK(ABuildingSMActor* This, uint8_t State, FFortBuildingRandomList* RandomList);
     static void AttemptSpawnResourcesHK(ABuildingSMActor* This, AFortPawn* InstigatorPawn, float Damage, bool bJustHitWeakspot);
     static void ClearAnimatingMIDsHK(ABuildingSMActor* This);

@@ -45,8 +45,6 @@ public:
     static void HookNatives();
 
 private:
-    void ApplyMinigameState(AFortMinigame* Minigame);
-
     static inline UFunction* HandleAddedToMinigameFunction = nullptr;
     static inline bool bPlaybackRestored = false;
 };

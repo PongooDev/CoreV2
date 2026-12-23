@@ -104,11 +104,11 @@ void ABuildingPropPlaygroundMusicPlayer::OnMinigameStateChanged(uint8_t NewMinig
 #endif
 }
 
-void ABuildingPropPlaygroundMusicPlayer::ApplyMinigameState(AFortMinigame* Minigame)
+static void ApplyMinigameState(ABuildingPropPlaygroundMusicPlayer* MusicPlayer, AFortMinigame* Minigame)
 {
     if (Minigame)
     {
-        OnMinigameStateChanged(static_cast<uint8_t>(Minigame->CurrentState));
+        MusicPlayer->OnMinigameStateChanged(static_cast<uint8_t>(Minigame->CurrentState));
     }
 }
 
@@ -143,7 +143,7 @@ void ABuildingPropPlaygroundMusicPlayer::BindPlaybackEvents()
     // Core's: a radio loaded with its island can be there before its game, whose state then comes with no state change.
     FMulticastScriptDelegate& AddedToMinigame = Logic->OnAddedToMinigame;
     AddedToMinigame.AddUniqueDynamic(this, HandleAddedToMinigameFunction->GetFName());
-    ApplyMinigameState(Logic->CurrentMinigame);
+    ApplyMinigameState(this, Logic->CurrentMinigame);
 #endif
 }
 
@@ -185,7 +185,7 @@ DEFINE_FUNCTION(ABuildingPropPlaygroundMusicPlayer::execHandleAddedToMinigame)
     P_GET_OBJECT(AFortMinigame, Z_Param_Minigame);
     P_FINISH;
     P_NATIVE_BEGIN;
-    static_cast<ABuildingPropPlaygroundMusicPlayer*>(Context)->ApplyMinigameState(Z_Param_Minigame);
+    ApplyMinigameState(static_cast<ABuildingPropPlaygroundMusicPlayer*>(Context), Z_Param_Minigame);
     P_NATIVE_END;
 }
 

@@ -420,6 +420,14 @@ uint8_t UFortKismetLibrary::GetTeamAffiliation(const AActor* ActorA, const AActo
     return Params.Take<uint8_t>(L"ReturnValue");
 }
 
+bool UFortKismetLibrary::OnSameTeam(const AActor* ActorA, const AActor* ActorB)
+{
+    UFunction* Function = FindStaticFunction_OnSameTeam();
+    UObject* LibraryDefault = Function ? StaticClass()->GetDefaultObject(false) : nullptr;
+    Reflection::FParams Params(Function);
+    return LibraryDefault && Params.Set(L"ActorA", ActorA) && Params.Set(L"ActorB", ActorB) && Params.Call(LibraryDefault) && Params.Take<bool>(L"ReturnValue");
+}
+
 bool UFortKismetLibrary::MakeGameplayEffectContainerSpecFromAbilityComponent(const void* EffectContainer, UAbilitySystemComponent* AbilityComp, int32_t GameplayEffectLevel, void* OutSpec)
 {
     UFunction* Function = FindStaticFunction_MakeGameplayEffectContainerSpecFromAbilityComponent();

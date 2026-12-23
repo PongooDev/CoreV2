@@ -3389,6 +3389,14 @@ void UFortQuestManager::HandlePawnDidDamage(AActor* DamagedActor, float Damage, 
     FGameplayTagContainer DamageTags;
     UFortRegisteredPlayerInfo* const PlayerInfo = Cast<UFortRegisteredPlayerInfo>(GetOuter());
     AFortPlayerController* const PlayerController = PlayerInfo ? PlayerControllerOf(PlayerInfo) : nullptr;
+    // OnDidDamage tells of a hit on the player's own pawn too. The pawn's record, which Epic's events came from, takes neither
+    // that nor a teammate (10.40 0x193C5C0, 13.00 0x2783A60: the game state's OnSameTeam, or the same pawn). Without it a
+    // rocket at one's own feet counted for "deal damage to opponents" and the Explosives Specialist accolade.
+    AActor* const OwnPawn = PlayerController ? reinterpret_cast<AActor*>(PlayerController->GetPawn()) : nullptr;
+    if (OwnPawn && (OwnPawn == DamagedActor || UFortKismetLibrary::OnSameTeam(OwnPawn, DamagedActor)))
+    {
+        return;
+    }
     AFortPawn* const Pawn = PlayerController && AFortPawn::HasDamageDoneTrackers() ? Cast<AFortPawn>(reinterpret_cast<UObject*>(PlayerController->GetPawn())) : nullptr;
     if (Pawn)
     {

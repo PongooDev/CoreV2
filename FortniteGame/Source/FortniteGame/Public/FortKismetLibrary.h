@@ -76,6 +76,7 @@ class UFortKismetLibrary : public UObject
     DefineUFunction(GetActorTeam)
     DefineUFunction(ChangeTeam)
     DefineUFunction(GetTeamAffiliation)
+    DefineUFunction(OnSameTeam)
     DefineUFunction(K2_GiveBuildingResource)
     DefineUFunction(TrySmartConsumeResources)
     DefineUFunction(MakeGameplayEffectContainerSpecFromAbilityComponent)
@@ -94,6 +95,8 @@ public:
     // 0xF651A0 compares each one's GetActorTeam through the game state's team attitudes): Monster is Hostile to the
     // HumanPvP teams. Reflection::InvalidEnumValue where the build has no GetTeamAffiliation.
     static uint8_t GetTeamAffiliation(const AActor* ActorA, const AActor* ActorB);
+    // The game state's answer for the two (13.00 0x235D1C0: its slot 0x770). False where the build has no OnSameTeam.
+    static bool OnSameTeam(const AActor* ActorA, const AActor* ActorB);
     static void EquipFortAbilitySet(TScriptInterface<IAbilitySystemInterface> AbilitySystemInterfaceActor, UFortAbilitySet* AbilitySet, UObject* OverrideSourceObject, FFortAbilitySetHandle& OutHandle);
     static AFortAIDirector* GetAIDirector(UObject* WorldContextObject);
     static AFortAIGoalManager* GetAIGoalManager(UObject* WorldContextObject);

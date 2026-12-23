@@ -1235,8 +1235,8 @@ namespace
         bool bStayingDeath = false;
         AFortPlayerStateAthena* StayingDeathEliminator = nullptr;
         FVector StayingDeathLocation;
-        // The other teams' players they eliminated who came back (NoteRespawnDeath), one at each elimination. EliminatedBy
-        // has only the eliminations that took a player out, and only a player's first.
+        // The other teams' players they eliminated who came back (NoteRespawnDeath, NoteEliminatedAgain), one at each
+        // elimination. EliminatedBy has only a player's last one, which took them out.
         int32_t RespawnKills = 0;
         // 8.50's Endgame: "hero" or "villain" (the Chitauri and Thanos), for the backend's win challenges of each side
         // (win_athena_ashton_side_a, Athena.LTM.Ashton.Hero; _side_b, Athena.LTM.Ashton.Villain). Empty in other modes.
@@ -5192,6 +5192,29 @@ void AFortGameModeAthena::NoteRespawnDeath(AFortPlayerStateAthena* PlayerState, 
         UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s eliminated %s, who comes back (%d such eliminations)"), *KillerPlayerState->GetPlayerName(), *PlayerState->GetPlayerName(),
             Killer.RespawnKills);
     }
+#endif
+}
+
+void AFortGameModeAthena::NoteEliminatedAgain(AFortPlayerStateAthena* PlayerState)
+{
+#if WITH_SERVER_CODE
+    // EliminatedBy holds one eliminator a player: a player who dies in the match with one from an earlier life came back
+    // from it (a Reboot Van, 8.30; a mode that keeps its dead players in, ShouldRemoveFromAlivePlayers). That elimination
+    // stays its eliminator's, and the place is free for this death's, which got no elimination before.
+    FMatchResults* Results = PlayerState && !AFortPlayerStateAthena::CountsKills() ? MatchResultsOf(this) : nullptr;
+    const FString AccountId = Results ? AccountIdOf(PlayerState) : FString();
+    FMatchPlayer* const Player = !AccountId.IsEmpty() ? Results->Players.Find(AccountId) : nullptr;
+    if (!Player || Player->EliminatedBy.IsEmpty())
+    {
+        return;
+    }
+    if (FMatchPlayer* const Eliminator = Results->Players.Find(Player->EliminatedBy); Eliminator && Eliminator->Team != Player->Team)
+    {
+        ++Eliminator->RespawnKills;
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s is eliminated again, %s keeps the earlier elimination (%d such eliminations)"), *PlayerState->GetPlayerName(),
+            *Player->EliminatedBy, Eliminator->RespawnKills);
+    }
+    Player->EliminatedBy = FString();
 #endif
 }
 

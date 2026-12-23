@@ -1024,6 +1024,7 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
         UE_LOG(LogFortDeath, Log, TEXT("OnPawnDied: %s switches to spectating the island's game, still in the match"), *GetName());
         return;
     }
+    GameMode->NoteEliminatedAgain(AthenaState);
     SendDeathStatEvent(DeadPawn, KillerPawn, DamageTags);
     // The elimination is the eliminator's earned kill when they are of another team (the eliminator the death stored,
     // FinisherOrDowner). The game state's mutators hear of it (21.40's FortGameStateAthena_OnPostEarnedKill), which is how

@@ -51,13 +51,15 @@ public:
     DefineUProperty(FGameplayTagQuery, POIFilterQuery)
     // A UCurveFloat (Phoebe_SelectPOIToJumpChanceByDistance on BP_PhoebeManager): the entry's weight by its distance to
     // the flight path. Optional: 13.00's setup weighs 1 - the normalised distance without one.
+    // 13.40 has it and FindLocationsAroundPOIQuery once, on the manager.
     DefineUProperty(UObject*, TagQueryWeightChance)
     DefineUProperty(TArray<AFortPoiVolume*>, ValidPOIVolumeList)
     // EQS_Phoebe_FindLocationInPOI on every BP_PhoebeManager entry (12.00). A soft pointer: the build's setup only Gets it.
     DefineUProperty(TAssetPtr<UObject>, FindLocationsAroundPOIQuery)
 
     static bool HasFindLocationsAroundPOIQuery() { return Member_FindLocationsAroundPOIQuery.IsAvailable(); }
-    static bool HasIsEnabled() { return Member_IsEnabled.IsAvailable() && Member_TagQueryWeightChance.IsAvailable(); }
+    static bool HasTagQueryWeightChance() { return Member_TagQueryWeightChance.IsAvailable(); }
+    static bool HasIsEnabled() { return Member_IsEnabled.IsAvailable(); }
 };
 
 // 11.00's FNavigationPOI (0x78): a place a landed bot may travel to next. UFortAthenaAIBotEvaluator_SelectNextPOI's
@@ -136,6 +138,13 @@ public:
     {
         return HasBusDropCaches() && FBattleBusPOI::StaticStruct() && Member_BattleBusTagQueryPOIList.IsAvailable() && Member_SecondaryBattleBusTagQueryPOIList.IsAvailable();
     }
+    // 13.40+: one curve and one query for every entry (FBattleBusPOI's own before it).
+    DefineUProperty(UObject*, TagQueryWeightChance)
+    DefineUProperty(TAssetPtr<UObject>, FindLocationsAroundPOIQuery)
+    static bool HasTagQueryWeightChance() { return Member_TagQueryWeightChance.IsAvailable(); }
+    static bool HasFindLocationsAroundPOIQuery() { return Member_FindLocationsAroundPOIQuery.IsAvailable(); }
+    // FBattleBusPOI::IsEnabled, and the curve on the entry or here.
+    static bool HasEnabledBusDropPOIs() { return FBattleBusPOI::HasIsEnabled() && (FBattleBusPOI::HasTagQueryWeightChance() || HasTagQueryWeightChance()); }
     // The share of squads that may also drop at the secondary list (BP_PhoebeManager: 1 x Phoebe_ManagerData row
     // Phoebe.UseAllBattleBusPOIsSquadRatio); 13.00's setup (0x1E36E60) makes RemainingSquadsToUseAllPOIs from it.
     DefineUStructProperty(FScalableFloat, UseAllBattleBusPOIsSquadRatio)

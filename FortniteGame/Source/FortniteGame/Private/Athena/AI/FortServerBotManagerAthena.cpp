@@ -1128,13 +1128,14 @@ static void GetShapedPOIVolumes(const UFortServerBotManagerAthena* Manager, TArr
 // Whether the build's bus drop setup (Finder::ResolveBusDropPOILocationsLive, 12.00+) will run Entry's
 // FindLocationsAroundPOIQuery over Volume: the query is loaded (loaded here) and the volume is placed by its own root
 // component (Epic's brush, from the server-assets pak).
-static bool CanSampleLocationsAroundPOI(FBattleBusPOI& Entry, AFortPoiVolume* Volume)
+static bool CanSampleLocationsAroundPOI(UFortServerBotManagerAthena* Manager, FBattleBusPOI& Entry, AFortPoiVolume* Volume)
 {
 #if WITH_SERVER_CODE
     // The query's context (UFortQueryContext_BotPOIVolume, 12.10 0x17ABF30) and OnEQSFinished's fallback place are the
     // volume's actor location, the world origin without a root component: the client cook strips it (FortPoiVolume.cpp),
     // the server-assets pak (Apollo_LocationVolumes) keeps Epic's brush as the root.
-    if (!Volume || !reinterpret_cast<AActor*>(Volume)->RootComponent || !FBattleBusPOI::HasFindLocationsAroundPOIQuery() || !Finder::ResolveBusDropPOILocationsLive())
+    if (!Volume || !reinterpret_cast<AActor*>(Volume)->RootComponent || (!FBattleBusPOI::HasFindLocationsAroundPOIQuery() && !UFortServerBotManagerAthena::HasFindLocationsAroundPOIQuery())
+        || !Finder::ResolveBusDropPOILocationsLive())
     {
         return false;
     }
@@ -1142,7 +1143,7 @@ static bool CanSampleLocationsAroundPOI(FBattleBusPOI& Entry, AFortPoiVolume* Vo
     // with the manager's volume registration, which is missing too (no write to CachedValidPOIVolumeLocations in 12.10's
     // bot code but the destructor 0x1906620 and EndPlay's reset 0x190FEA0).
     // Loaded here, before the setup runs.
-    return Entry.GetMember_FindLocationsAroundPOIQuery().LoadSynchronous() != nullptr;
+    return (FBattleBusPOI::HasFindLocationsAroundPOIQuery() ? Entry.GetMember_FindLocationsAroundPOIQuery() : Manager->GetMember_FindLocationsAroundPOIQuery()).LoadSynchronous() != nullptr;
 #else
     return false;
 #endif
@@ -1328,7 +1329,7 @@ static bool CachePOIVolumeLocations(UFortServerBotManagerAthena* Manager, AFortP
 static void MakePOIListsFromManagerData(UFortServerBotManagerAthena* Manager)
 {
 #if WITH_SERVER_CODE
-    if (!UFortServerBotManagerAthena::HasBusDropPOIs() || !UFortServerBotManagerAthena::HasOnGroundPOIs() || !FBattleBusPOI::HasIsEnabled() || !FNavigationPOI::HasIsEnabled()
+    if (!UFortServerBotManagerAthena::HasBusDropPOIs() || !UFortServerBotManagerAthena::HasOnGroundPOIs() || !UFortServerBotManagerAthena::HasEnabledBusDropPOIs() || !FNavigationPOI::HasIsEnabled()
         || reinterpret_cast<UObject*>(Manager)->GetClass() != UFortServerBotManagerAthena::StaticClass() || !Manager->CachedGameMode)
     {
         return;
@@ -1358,6 +1359,10 @@ static void MakePOIListsFromManagerData(UFortServerBotManagerAthena* Manager)
         }
     }
     UObject* const WeightChance = LoadObject<UObject>(nullptr, L"/Game/Athena/AI/Phoebe/FloatTables/Phoebe_SelectPOIToJumpChanceByDistance.Phoebe_SelectPOIToJumpChanceByDistance");
+    if (UFortServerBotManagerAthena::HasTagQueryWeightChance() && !static_cast<UObject*>(Manager->TagQueryWeightChance))
+    {
+        Manager->TagQueryWeightChance = WeightChance;
+    }
     const FString PrimaryPrefix(L"Athena.Location.POI.");
     const FString SecondaryPrefix(L"Athena.Location.UnnamedPOI.");
     TArray<AFortPoiVolume*> Volumes;
@@ -1397,7 +1402,10 @@ static void MakePOIListsFromManagerData(UFortServerBotManagerAthena* Manager)
         FGameplayTagContainer Tags{};
         Tags.GameplayTags.Add(Tag);
         Entry.GetMember_POIFilterQuery() = FGameplayTagQuery::MakeQuery_MatchAnyTags(Tags);
-        Entry.TagQueryWeightChance = WeightChance;
+        if (FBattleBusPOI::HasTagQueryWeightChance())
+        {
+            Entry.TagQueryWeightChance = WeightChance;
+        }
         if (bPrimary)
         {
             FNavigationPOI& Place = OnGround.AddDefaulted();
@@ -1611,7 +1619,7 @@ static void CacheBusDropPOIs(UFortServerBotManagerAthena* Manager)
                 {
                     continue;
                 }
-                const bool bLeaveToQuery = CanSampleLocationsAroundPOI(Entry, Volume);
+                const bool bLeaveToQuery = CanSampleLocationsAroundPOI(Manager, Entry, Volume);
                 if (CachePOIVolumeLocations(Manager, Volume, bLeaveToQuery))
                 {
                     Valid.Add(Volume);

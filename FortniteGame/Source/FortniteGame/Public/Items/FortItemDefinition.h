@@ -218,6 +218,11 @@ public:
     // the Infinity Blade, the flag, Tina's boss item, the Smoke Bomb, BluGlo. False where the build doesn't reflect the flag.
     DefineBitfieldUProperty(bDropOnLogout)
     bool ShouldDropOnLogout() const { return Member_bDropOnLogout.IsAvailable() && bDropOnLogout; }
+    // A pickup may take the item's place (a swap). The client's overflow bypass (AFortPlayerControllerAthena, 7.40 0xD98CE0,
+    // 13.00 0x1DD2380) wants it and bCanBeDropped of the held item; the Infinity Blade and the Creative flag turn it off.
+    // True where the build doesn't reflect the flag.
+    DefineBitfieldUProperty(bCanBeReplacedByPickup)
+    bool CanBeReplacedByPickup() const { return !Member_bCanBeReplacedByPickup.IsAvailable() || bCanBeReplacedByPickup; }
     // Focusing the item's quickbar slot activates (equips) it. True where the build doesn't reflect the flag.
     bool ShouldActivateWhenFocused() const { return !Member_bShouldActivateWhenFocused.IsAvailable() || bShouldActivateWhenFocused; }
 

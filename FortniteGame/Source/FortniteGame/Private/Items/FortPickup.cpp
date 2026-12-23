@@ -309,10 +309,11 @@ static bool DropRequestedItemForSwap(AFortPlayerController* PlayerController, co
     {
         return false;
     }
-    if (!SwapDefinition || !SwapDefinition->bCanBeDropped)
+    // The hold to swap names the held item without asking whether it may go (13.00 0x24A56A0).
+    if (!SwapDefinition || !SwapDefinition->bCanBeDropped || !SwapDefinition->CanBeReplacedByPickup())
     {
         UE_LOG(LogFortPickup, Log, TEXT("Battle Royale: %s's %s isn't swapped: the item it asked to give up is %s"), *PlayerController->GetName(), *ItemDefinition->GetName(),
-            SwapDefinition ? L"one that can't be dropped" : L"not in its inventory");
+            SwapDefinition ? L"one that can't be dropped or replaced by a pickup" : L"not in its inventory");
         return false;
     }
     PlayerController->ServerSpawnInventoryDrop_Implementation(SwapGuid, SwapEntry->Count);
@@ -383,10 +384,10 @@ static int32_t DropFocusedItemForSwap(AFortPlayerController* PlayerController, c
     UFortWorldItem* FocusedItem = SlotItems.Num() > 0 ? Inventory->FindWorldItem(SlotItems[0]) : nullptr;
     FFortItemEntry* FocusedEntry = FocusedItem ? &static_cast<FFortItemEntry&>(FocusedItem->ItemEntry) : nullptr;
     UFortWorldItemDefinition* FocusedDefinition = FocusedEntry ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(FocusedEntry->ItemDefinition)) : nullptr;
-    if (!FocusedDefinition || !FocusedDefinition->bCanBeDropped)
+    if (!FocusedDefinition || !FocusedDefinition->bCanBeDropped || !FocusedDefinition->CanBeReplacedByPickup())
     {
         UE_LOG(LogFortPickup, Log, TEXT("Battle Royale: %s's %s isn't swapped: quickbar slot %d holds %s"), *PlayerController->GetName(), *ItemDefinition->GetName(), FocusedSlot,
-            FocusedDefinition ? L"an item that can't be dropped" : L"no item");
+            FocusedDefinition ? L"an item that can't be dropped or replaced by a pickup" : L"no item");
         return -1;
     }
 

@@ -410,6 +410,11 @@ public:
     // 7.10+'s (TSoftObjectPtr<UFortPlaysetItemDefinition> by value): the playset to load, the plot's, which the queue's
     // delegate carries as its payload the way the game's own BeginRestrictedPlotLoad binds the step (7.20 0x1068AF0).
     FMulticastScriptDelegate* LoadPlaysetAsync(FSoftObjectPtr PlaysetToLoad);
+    // Core's: the steps that put an island's level in (QueuePlayset): the level of another playset out, the playset loaded,
+    // its level in. They do nothing where the volume holds the playset already.
+    FMulticastScriptDelegate* UnloadOtherPlaysetAsync(FString PlaysetPath);
+    FMulticastScriptDelegate* LoadIslandPlaysetAsync(FString PlaysetPath, FSoftObjectPtr PlaysetToLoad);
+    FMulticastScriptDelegate* StreamIslandPlaysetAsync();
     // Restored step (21.40's name): the island's file checked out of the DSS with its bytes; its answer goes to
     // FinalizeDownload, or LoadFromDefault when the island has no file yet. Returns OnFinishedLoadingCloudFiles, which
     // CloudLoadFinished broadcasts.

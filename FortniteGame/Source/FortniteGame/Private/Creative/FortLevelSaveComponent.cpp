@@ -1337,31 +1337,59 @@ static bool QueuePlayset(UFortLevelSaveComponent* Component, UAsyncTaskQueue* Qu
     {
         return false;
     }
+    // Which level is in is asked as the steps run: the steps of a load before this one may still change it (another island
+    // chosen, and the first one again within a second, left the first one's actors on the other's level).
     const FString PlaysetPath = Playset && Playset->ToStringReference().IsValid() ? Playset->ToStringReference().ToString() : FString();
-    UObject* const Current = Stream->CurrentPlayset;
-    if (Current && !PlaysetPath.IsEmpty() && Current->GetPathName().Equals(PlaysetPath, ESearchCase::IgnoreCase))
-    {
-        Stream->SetPlayset(Current);
-        return true;
-    }
-    if (Current)
-    {
-        Queue->Add(reinterpret_cast<UObject*>(Stream),
-            UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(Stream, &UPlaysetLevelStreamComponent::UnloadPlaysetAsyncNoCallback));
-    }
-    if (Natives::UFortLevelSaveComponent_LoadPlaysetAsyncTakesPlayset)
-    {
-        // 7.10+: the plot's playset is the step's payload, as BeginRestrictedPlotLoad binds it (7.20 0x1068AF0).
-        const FSoftObjectPtr PlaysetToLoad = Playset ? FSoftObjectPtr(*Playset) : FSoftObjectPtr();
-        Queue->Add(Component, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(Component, &UFortLevelSaveComponent::LoadPlaysetAsync, PlaysetToLoad));
-    }
-    else
-    {
-        Queue->Add(Component, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(Component, &UFortLevelSaveComponent::LoadPlaysetAsync));
-    }
-    Queue->Add(reinterpret_cast<UObject*>(Stream),
-        UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(Stream, &UPlaysetLevelStreamComponent::LoadPlaysetAsyncNoCallback));
+    const FSoftObjectPtr PlaysetToLoad = Playset && Natives::UFortLevelSaveComponent_LoadPlaysetAsyncTakesPlayset ? FSoftObjectPtr(*Playset) : FSoftObjectPtr();
+    Queue->Add(Component, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(Component, &UFortLevelSaveComponent::UnloadOtherPlaysetAsync, PlaysetPath));
+    Queue->Add(Component, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(Component, &UFortLevelSaveComponent::LoadIslandPlaysetAsync, PlaysetPath, PlaysetToLoad));
+    Queue->Add(Component, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(Component, &UFortLevelSaveComponent::StreamIslandPlaysetAsync));
     return true;
+}
+
+static UPlaysetLevelStreamComponent* GetLevelStream(const UFortLevelSaveComponent* Component)
+{
+    AFortVolume* const Volume = Component->GetVolume();
+    return Volume ? UPlaysetLevelStreamComponent::GetForActor(reinterpret_cast<AActor*>(Volume)) : nullptr;
+}
+
+static bool HoldsPlayset(const UPlaysetLevelStreamComponent* Stream, const FString& PlaysetPath)
+{
+    UObject* const Current = Stream->CurrentPlayset;
+    return Current && !PlaysetPath.IsEmpty() && Current->GetPathName().Equals(PlaysetPath, ESearchCase::IgnoreCase);
+}
+
+// The components whose playset was replaced by LoadIslandPlaysetAsync and whose level StreamIslandPlaysetAsync brings in.
+static TSet<const UFortLevelSaveComponent*> PlaysetsToStream;
+
+FMulticastScriptDelegate* UFortLevelSaveComponent::UnloadOtherPlaysetAsync(FString PlaysetPath)
+{
+    UPlaysetLevelStreamComponent* const Stream = GetLevelStream(this);
+    return Stream && static_cast<UObject*>(Stream->CurrentPlayset) && !HoldsPlayset(Stream, PlaysetPath) ? Stream->UnloadPlaysetAsyncNoCallback() : nullptr;
+}
+
+FMulticastScriptDelegate* UFortLevelSaveComponent::LoadIslandPlaysetAsync(FString PlaysetPath, FSoftObjectPtr PlaysetToLoad)
+{
+    PlaysetsToStream.Remove(this);
+    UPlaysetLevelStreamComponent* const Stream = GetLevelStream(this);
+    if (!Stream)
+    {
+        return nullptr;
+    }
+    if (HoldsPlayset(Stream, PlaysetPath))
+    {
+        Stream->SetPlayset(Stream->CurrentPlayset);
+        return nullptr;
+    }
+    PlaysetsToStream.Add(this);
+    // 7.10+: the plot's playset is the step's payload, as BeginRestrictedPlotLoad binds it (7.20 0x1068AF0).
+    return Natives::UFortLevelSaveComponent_LoadPlaysetAsyncTakesPlayset ? LoadPlaysetAsync(PlaysetToLoad) : LoadPlaysetAsync();
+}
+
+FMulticastScriptDelegate* UFortLevelSaveComponent::StreamIslandPlaysetAsync()
+{
+    UPlaysetLevelStreamComponent* const Stream = PlaysetsToStream.Remove(this) > 0 ? GetLevelStream(this) : nullptr;
+    return Stream ? Stream->LoadPlaysetAsyncNoCallback() : nullptr;
 }
 
 FMulticastScriptDelegate* UFortLevelSaveComponent::LoadPlaysetAsync()

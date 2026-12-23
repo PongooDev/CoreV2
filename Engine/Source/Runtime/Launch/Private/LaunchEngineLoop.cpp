@@ -56,6 +56,25 @@ static void RestoreServerTimeSlice()
     UE_LOG(LogInit, Log, TEXT("FEngineLoop: p.IterationsPerTimeSlice set to %d (the Windows ini's 0 stops the physics tree's refresh)"), IterationsPerTimeSlice->GetInt());
 }
 
+// The build's DefaultScalability.ini turns the animation budget on (a.Budget.Enabled, 0 in the engine) in its quality
+// levels, which a client applies and Epic's dedicated servers didn't (best guess: scalability is a client's setting).
+// AFortGameStateAthena then enables the world's allocator without a net mode test (13.20 0x1DF9F80, 13.30 0x1E678A0), and a
+// mesh registered with it (13.30 0xDEC7E0) is under external tick rate control: USkeletalMeshComponent::TickPose does
+// nothing until the allocator asks for it. On 13.30 the players' meshes are registered, and their pose is ticked only by
+// their client's moves (bOnlyAllowAutonomousTickPose), so no montage of theirs ever moved on the server. Set before any
+// world, by code, so the scalability groups applied later don't change it back.
+static void DisableServerAnimationBudget()
+{
+    IConsoleVariable* AnimationBudget = Natives::IConsoleManager_Singleton ? IConsoleManager::Get().FindConsoleVariable(L"a.Budget.Enabled") : nullptr;
+    if (!AnimationBudget)
+    {
+        return;
+    }
+
+    AnimationBudget->Set(0, ECVF_SetByCode);
+    UE_LOG(LogInit, Log, TEXT("FEngineLoop: a.Budget.Enabled set to %d (a client's scalability setting)"), AnimationBudget->GetInt());
+}
+
 void FEngineLoop::Hook()
 {
     uint8_t* RegularClient = Sites::PreInitRegularClient;
@@ -92,6 +111,7 @@ void FEngineLoop::HookAfterPreInit()
 
     HookIdleMode(true);
     RestoreServerTimeSlice();
+    DisableServerAnimationBudget();
 }
 
 void FEngineLoop::HookAfterPreInitUntilStart()
@@ -108,6 +128,7 @@ void FEngineLoop::HookAfterPreInitUntilStart()
 
     HookIdleMode(true);
     RestoreServerTimeSlice();
+    DisableServerAnimationBudget();
 }
 
 void FEngineLoop::ServerAtStart()

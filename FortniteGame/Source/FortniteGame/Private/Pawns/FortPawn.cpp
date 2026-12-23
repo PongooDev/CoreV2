@@ -1108,8 +1108,9 @@ void AFortPawn::HookEmoteNatives()
 // Gameplay.Action.Player.ChangeEquipment is on, and binds the montage's end (Natives::AFortWeapon_EquipMontageEndedIndex),
 // which takes the action off. The action blocks the light, medium and heavy attacks, reloads and InteractSearch. On 13.30
 // the owner's server (12-23) kept the montage at 0.00 s for 4.6 s and more, until another montage ended it: every shield,
-// throw and chest search in between was refused. Nothing in this path is stripped or differs from 13.20, and why the
-// montage stands still isn't known. Epic has only the montage's end. Best guess: a timer from the montage's start
+// throw and chest search in between was refused: the animation budget had the player's mesh, which nothing ticked
+// (FEngineLoop's DisableServerAnimationBudget turns it off). This is the net under that, and its line in the log means a
+// pose still isn't ticked. Epic has only the montage's end. Best guess: a timer from the montage's start
 // (UAnimInstance::OnMontageStarted, so the weapon taken out again after a search is covered too), which calls that same end
 // for a montage that hasn't moved, and does nothing for one that has. A montage that plays ends the action as its blend
 // out starts (0.20 s for a shield, 0.33 s for a pickaxe or a rifle), so that is the timer's time.
@@ -1277,27 +1278,6 @@ void AFortPawn::CheckEquipMontage()
     {
         Stop.Call(AnimInstance);
     }
-    // For the cause: a stopped montage that is still there after its blend out means the pose isn't ticked at all,
-    // not that the montage alone stood still.
-    UWorld* const World = GetWorld();
-    if (!World)
-    {
-        return;
-    }
-    const TWeakObjectPtr<AFortPawn> WeakThis(this);
-    FTimerHandle Handle;
-    World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakThis]()
-    {
-        if (AFortPawn* const Pawn = WeakThis.Get())
-        {
-            static UFunction* const IsAnyMontagePlaying = FindObject<UFunction>(nullptr, L"/Script/Engine.AnimInstance:IsAnyMontagePlaying");
-            UObject* const Instance = AnimInstanceOf(Pawn);
-            Reflection::FParams Playing(IsAnyMontagePlaying, true);
-            const bool bPlaying = IsAnyMontagePlaying && Instance && Playing.Call(Instance) && Playing.Take<bool>(L"ReturnValue");
-            UE_LOG(LogFort, Log, TEXT("AFortPawn: %s, 1 s after its equip was ended: %s"), *Pawn->GetName(),
-                bPlaying ? TEXT("a montage is still in its anim instance (the pose isn't ticked, or another one plays)") : TEXT("the montage is gone (the pose is ticked, only the montage stood still)"));
-        }
-    }), 1.0f, false);
 #endif
 }
 

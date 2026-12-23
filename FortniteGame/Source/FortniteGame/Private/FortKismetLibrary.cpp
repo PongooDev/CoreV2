@@ -85,6 +85,15 @@ static bool HasUnconsumedAmmo(UFortWorldItemDefinition* ItemDefinition)
     return AmmoDefinition && !AmmoDefinition->IsConsumed();
 }
 
+// Best guess, no build has the give's body: in Battle Royale and Creative a weapon a Blueprint gives comes loaded, as loot
+// does (#85). A new item's LoadedAmmo is 0 (13.00 0x2493660), and Creative's Item Granter and Class Designer give a gun and
+// nothing else unless their own "Give Extra Ammo" option is on (13.00 BP_Creative_ItemGranter, BP_Creative_ClassSettings):
+// with it off, a player without that ammo could not fire it. Every row of AthenaRangedWeapons with a magazine starts with one clip.
+static bool GivesLoadedWeapons(const UObject* WorldContextObject)
+{
+    return AFortGameModeAthena::GetCurrent(WorldContextObject) != nullptr;
+}
+
 void UFortKismetLibrary::GiveItemToInventoryOwner(TScriptInterface<IFortInventoryOwnerInterface> InventoryOwner, UFortWorldItemDefinition* ItemDefinition, int32_t NumberToGive, bool bNotifyPlayer, int32_t Level, bool bLoadFullClip, bool bDropOverflow, int32_t PickupInstigatorHandle)
 {
 #if WITH_SERVER_CODE
@@ -259,7 +268,7 @@ void UFortKismetLibrary::K2_GiveItemToAllPlayers(UObject* WorldContextObject, UF
         AFortPlayerController* const PlayerController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(Iterator->Get()));
         if (PlayerController)
         {
-            K2_GiveItemToPlayer(PlayerController, ItemDefinition, NumberToGive, bNotifyPlayer);
+            K2_GiveItemToPlayer(PlayerController, ItemDefinition, NumberToGive, bNotifyPlayer, 1, GivesLoadedWeapons(World));
         }
     }
 #endif
@@ -1019,7 +1028,8 @@ DEFINE_FUNCTION(UFortKismetLibrary::execGiveItemToInventoryOwner)
     }
     P_FINISH;
     P_NATIVE_BEGIN;
-    GiveItemToInventoryOwner(Z_Param_InventoryOwner, Z_Param_ItemDefinition, Z_Param_NumberToGive, Z_Param_bNotifyPlayer, Z_Param_ItemLevel, false, false, Z_Param_PickupInstigatorHandle);
+    GiveItemToInventoryOwner(Z_Param_InventoryOwner, Z_Param_ItemDefinition, Z_Param_NumberToGive, Z_Param_bNotifyPlayer, Z_Param_ItemLevel,
+        GivesLoadedWeapons(Z_Param_InventoryOwner.GetObject()), false, Z_Param_PickupInstigatorHandle);
     P_NATIVE_END;
 }
 
@@ -1051,7 +1061,7 @@ DEFINE_FUNCTION(UFortKismetLibrary::execK2_GiveItemToPlayer)
     P_GET_UBOOL(Z_Param_bNotifyPlayer);
     P_FINISH;
     P_NATIVE_BEGIN;
-    K2_GiveItemToPlayer(Z_Param_PlayerController, Z_Param_ItemDefinition, Z_Param_NumberToGive, Z_Param_bNotifyPlayer);
+    K2_GiveItemToPlayer(Z_Param_PlayerController, Z_Param_ItemDefinition, Z_Param_NumberToGive, Z_Param_bNotifyPlayer, 1, GivesLoadedWeapons(Z_Param_PlayerController));
     P_NATIVE_END;
 }
 

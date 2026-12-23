@@ -1499,6 +1499,32 @@ static FFortQuestObjectiveCompletion* FindPending(UFortQuestManager* QuestManage
     return nullptr;
 }
 
+// 11.00+, whose match holds its progress to the end (UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress): the
+// objective's count so far goes into the server's quest item too, as the client's has it from UpdatedObjectiveStats. The
+// Blueprints ask the server's before they send their event again (UFortQuestManager::IsObjectiveWithNameInProgress, 13.30
+// 0x298D8F0: AchievedCount below RequiredCount): an XP coin already taken (13.00's BP_ItemCollection_Touch) gave its XP and
+// its punch once more each time its player came back to it, and a purple one burst again.
+static void RaiseAchievedCount(UFortQuestItem* Quest, FName BackendName, int32_t Count)
+{
+    if (!Quest || !UFortQuestItem::HasObjectives() || !UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress())
+    {
+        return;
+    }
+    const TArray<UFortQuestObjectiveInfo*>& Objectives = Quest->Objectives;
+    for (UFortQuestObjectiveInfo* const Objective : Objectives)
+    {
+        if (Objective && Objective->BackendName == BackendName)
+        {
+            const int32_t NewCount = FMath::Min<int32_t>(Count, Objective->RequiredCount);
+            if (Objective->AchievedCount < NewCount)
+            {
+                Objective->AchievedCount = NewCount;
+            }
+            return;
+        }
+    }
+}
+
 static FFortQuestObjectiveCompletion& AddPending(UFortQuestManager* QuestManager, const FString& StatName)
 {
     FFortQuestObjectiveCompletion* Entry = FindPending(QuestManager, StatName);
@@ -2766,6 +2792,10 @@ static void SendStatEventToQuests(UFortQuestManager* This, const void* CustomSta
                 NewCount = Required;
                 bLastEventCompletedObjective = true;
             }
+            if (Cast<AFortPlayerControllerAthena>(PlayerController))
+            {
+                RaiseAchievedCount(Quest, BackendName, NewCount);
+            }
             ShowObjectiveCount(This, PlayerController, Quest, BackendName, NewCount, AssistingPlayer);
         }
     }
@@ -3118,6 +3148,42 @@ void UFortQuestManager::AssistedPlayerUpdatedQuest(const AFortPlayerController* 
     }
 }
 
+// A refresh of the profile in the match (InitQuests) gives the quest items the profile's counts again, without what the
+// match holds. A save not yet answered (CountInFlight; only after a reboot does one leave a player still in) is left out on
+// purpose: its answer refreshes the quests too, which can be before OnStatEventsSaved takes the request off, and the count
+// would have it twice with nothing lowering it again. Without it the count is short only until that answer.
+static void RestoreAchievedCounts(UFortQuestManager* QuestManager)
+{
+#if WITH_SERVER_CODE
+    UFortRegisteredPlayerInfo* const PlayerInfo = Cast<UFortRegisteredPlayerInfo>(QuestManager->GetOuter());
+    if (!PlayerInfo || PlayerInfo->GetAthenaQuestManager() != QuestManager || !UFortQuestManager::HasCurrentQuests() || !UFortQuestItem::HasObjectives()
+        || QuestManager->PendingChanges.Num() == 0)
+    {
+        return;
+    }
+    const TArray<UFortQuestItem*>& Quests = QuestManager->CurrentQuests;
+    for (UFortQuestItem* const Quest : Quests)
+    {
+        if (!Quest)
+        {
+            continue;
+        }
+        const TArray<UFortQuestObjectiveInfo*>& Objectives = Quest->Objectives;
+        for (UFortQuestObjectiveInfo* const Objective : Objectives)
+        {
+            const FName BackendName = Objective ? static_cast<FName>(Objective->BackendName) : FName();
+            const FFortQuestObjectiveCompletion* const Pending = Objective ? FindPending(QuestManager, BackendName.ToString()) : nullptr;
+            if (Pending)
+            {
+                RaiseAchievedCount(Quest, BackendName, Quest->GetCompletionCount(BackendName) + Pending->Count);
+            }
+        }
+    }
+#else
+    (void)QuestManager;
+#endif
+}
+
 DEFINE_FUNCTION(UFortQuestManager::execHandleQuestsUpdated)
 {
     P_FINISH;
@@ -3126,6 +3192,7 @@ DEFINE_FUNCTION(UFortQuestManager::execHandleQuestsUpdated)
     // Before the lists, which take the squad's pinned quests from the data this fills.
     QuestManager->UpdatePartyAssistedMemberData();
     RegisterCurrentQuests(QuestManager);
+    RestoreAchievedCounts(QuestManager);
     P_NATIVE_END;
 }
 

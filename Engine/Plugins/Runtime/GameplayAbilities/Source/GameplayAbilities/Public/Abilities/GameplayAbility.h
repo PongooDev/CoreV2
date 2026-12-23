@@ -5,6 +5,7 @@
 #include "GameplayTagContainer.h"
 #include "UObject/Object.h"
 
+class AController;
 class UAnimMontage;
 
 class UGameplayAbility : public UObject
@@ -34,6 +35,13 @@ public:
     // DoesAbilitySatisfyTagRequirements' owner checks, in words: the owned tags among ActivationBlockedTags and the
     // ActivationRequiredTags the owner lacks (empty when both pass or the build doesn't reflect them).
     FString DescribeTagRequirements(const FGameplayTagContainer& OwnedTags) const;
+    // The AbilityTags, in words.
+    FString DescribeAbilityTags() const;
+    // The AbilityTags a block is on for the player (AFortPlayerController::CanPerformAction, which asks the ability
+    // system's AreAbilityTagsBlocked), in words; empty when none is, or without that slot or a Fortnite player controller.
+    FString DescribeBlockedAbilityTags(AController* Controller) const;
+    // Epic's: true while the (instanced) ability is active; false where the build doesn't reflect bIsActive.
+    bool IsActive() const;
     // The InstancingPolicy and NetExecutionPolicy values, or -1 when the build doesn't reflect them.
     int32_t GetInstancingPolicyValue() const;
     int32_t GetNetExecutionPolicyValue() const;

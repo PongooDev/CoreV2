@@ -3,10 +3,14 @@
 #include "Abilities/GameplayAbility.h"
 #include "Finder.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/Controller.h"
 #include "Hooks.h"
 #include "Logging/LogMacros.h"
 #include "Natives.h"
 #include "ReflectionParams.h"
+#include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
@@ -68,6 +72,42 @@ FString UGameplayAbility::DescribeTagRequirements(const FGameplayTagContainer& O
         }
     }
     return Description;
+}
+
+FString UGameplayAbility::DescribeAbilityTags() const
+{
+    FString Description;
+    if (Member_AbilityTags.IsAvailable())
+    {
+        for (const FGameplayTag& Tag : AbilityTags.GameplayTags)
+        {
+            Description += (Description.IsEmpty() ? L"" : L" ") + Tag.TagName.ToString();
+        }
+    }
+    return Description;
+}
+
+FString UGameplayAbility::DescribeBlockedAbilityTags(AController* Controller) const
+{
+    static UClass* const FortPlayerControllerClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortPlayerController");
+    FString Description;
+    if (!Controller || !FortPlayerControllerClass || !Controller->IsA(FortPlayerControllerClass) || Natives::AFortPlayerController_CanPerformActionIndex < 0 || !Member_AbilityTags.IsAvailable())
+    {
+        return Description;
+    }
+    for (const FGameplayTag& Tag : AbilityTags.GameplayTags)
+    {
+        if (!CallVirtual<bool>(Controller, Natives::AFortPlayerController_CanPerformActionIndex, &Tag))
+        {
+            Description += L" " + Tag.TagName.ToString() + L" is blocked;";
+        }
+    }
+    return Description;
+}
+
+bool UGameplayAbility::IsActive() const
+{
+    return Member_bIsActive.IsAvailable() && bIsActive;
 }
 
 int32_t UGameplayAbility::GetInstancingPolicyValue() const
@@ -421,7 +461,9 @@ void UAbilitySystemComponent::InternalServerTryActiveAbility(FGameplayAbilitySpe
 FString UAbilitySystemComponent::DescribeActivationFailure(const FGameplayAbilitySpec& Spec) const
 {
     // The native's checks, in its order: a valid owner and avatar, an avatar that isn't a simulated proxy, the user
-    // activation inhibit, the spec's input not blocked, then the ability's owner tag requirements.
+    // activation inhibit, the spec's input not blocked, then the ability's owner tag requirements. A blocked ability tag
+    // comes from an active ability or, on Fortnite's component, from an owned tag (AbilityTagRelationshipMapping:
+    // Gameplay.Action.Player.Fall blocks InteractSearch), so both are listed.
     FString Description;
     AActor* const Owner = OwnerActor;
     Description += L"owner " + GetNameSafe(Owner);
@@ -452,7 +494,45 @@ FString UAbilitySystemComponent::DescribeActivationFailure(const FGameplayAbilit
             + L", " + FString::FromInt(Spec.ReplicatedInstances.Num() + Spec.NonReplicatedInstances.Num()) + L" instances";
         FGameplayTagContainer OwnedTags;
         GetOwnedGameplayTags(OwnedTags);
+        for (UGameplayAbility* const Instance : Spec.NonReplicatedInstances)
+        {
+            Description += Instance && Instance->IsActive() ? L" (active)" : L"";
+        }
+        for (UGameplayAbility* const Instance : Spec.ReplicatedInstances)
+        {
+            Description += Instance && Instance->IsActive() ? L" (active)" : L"";
+        }
         Description += L";" + Ability->DescribeTagRequirements(OwnedTags);
+
+        AActor* const Avatar = Member_AvatarActor.IsAvailable() ? static_cast<AActor*>(AvatarActor) : nullptr;
+        if (APawn* const Pawn = Cast<APawn>(reinterpret_cast<UObject*>(Avatar)))
+        {
+            Description += Ability->DescribeBlockedAbilityTags(Pawn->Controller);
+        }
+        if (ACharacter* const Character = Cast<ACharacter>(reinterpret_cast<UObject*>(Avatar)))
+        {
+            if (UCharacterMovementComponent* const Movement = Character->CharacterMovement)
+            {
+                Description += L" movement mode " + FString::FromInt(static_cast<int32_t>(static_cast<uint8_t>(Movement->MovementMode))) + L"/"
+                    + FString::FromInt(static_cast<int32_t>(static_cast<uint8_t>(Movement->CustomMovementMode))) + L";";
+            }
+        }
+        FGameplayAbilitySpecContainer& Container = const_cast<UAbilitySystemComponent*>(this)->ActivatableAbilities;
+        TStructArray<FGameplayAbilitySpec>& Items = Container.Items;
+        Description += L" active abilities:";
+        for (int32_t Index = 0; Index < Items.Num(); ++Index)
+        {
+            const FGameplayAbilitySpec& Other = Items[Index];
+            if (Other.Ability && Other.ActiveCount > 0)
+            {
+                Description += L" " + GetNameSafe(Other.Ability) + L" [" + Other.Ability->DescribeAbilityTags() + L"]";
+            }
+        }
+        Description += L"; owned tags:";
+        for (const FGameplayTag& Tag : OwnedTags.GameplayTags)
+        {
+            Description += L" " + Tag.TagName.ToString();
+        }
     }
     return Description;
 }

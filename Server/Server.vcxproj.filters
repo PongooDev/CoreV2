@@ -367,6 +367,21 @@
     <Filter Include="FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime\Public">
       <UniqueIdentifier>{476cfcd3-280c-49b6-ac75-731dd9a3070c}</UniqueIdentifier>
     </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\Valet">
+      <UniqueIdentifier>{6b5ca72f-887a-43e4-8992-1e5796bdaab0}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\Valet\Source">
+      <UniqueIdentifier>{ad2aef82-b983-4c38-993f-31c834203b1c}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\Valet\Source\ValetRuntime">
+      <UniqueIdentifier>{7f660832-065c-4647-8a6e-047a91ed6a40}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\Valet\Source\ValetRuntime\Private">
+      <UniqueIdentifier>{584e335f-0d51-4a81-bd15-57448522bf99}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\Valet\Source\ValetRuntime\Public">
+      <UniqueIdentifier>{132fb2d5-3906-4f89-919c-9d28617cf7aa}</UniqueIdentifier>
+    </Filter>
     <Filter Include="FortniteGame\Plugins\MeshNetwork">
       <UniqueIdentifier>{4177f243-fd04-443f-98ad-8c31a6c01daf}</UniqueIdentifier>
     </Filter>
@@ -1675,6 +1690,9 @@
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime\Public\FortGameFrameworkComponent_EventMode.h">
       <Filter>FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime\Public</Filter>
     </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\Valet\Source\ValetRuntime\Public\FortDagwoodVehicle.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\Valet\Source\ValetRuntime\Public</Filter>
+    </ClInclude>
     <ClInclude Include="..\FortniteGame\Plugins\MeshNetwork\Source\MeshNetwork\Public\MeshNetworkSubsystem.h">
       <Filter>FortniteGame\Plugins\MeshNetwork\Source\MeshNetwork\Public</Filter>
     </ClInclude>
@@ -2929,6 +2947,9 @@
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime\Private\FortGameFrameworkComponent_EventMode.cpp">
       <Filter>FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\Valet\Source\ValetRuntime\Private\FortDagwoodVehicle.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\Valet\Source\ValetRuntime\Private</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Plugins\MeshNetwork\Source\MeshNetwork\Private\MeshNetworkSubsystem.cpp">
       <Filter>FortniteGame\Plugins\MeshNetwork\Source\MeshNetwork\Private</Filter>

@@ -2644,7 +2644,7 @@ static uint64_t DigestOf(const FIslandDigests& Digests, int32_t Index)
     return Digests.Tiles[Index / IslandTiles.NumX * (IslandTiles.NumX + 1) + Index % IslandTiles.NumX];
 }
 
-// dtMeshTile's end, up to 13.30: data, dataSize, flags, next (13.00's addTile 0x4E2A070: +80, +88, +92, +96); its salt, which
+// dtMeshTile's end, up to 13.40: data, dataSize, flags, next (13.00's addTile 0x4E2A070: +80, +88, +92, +96); its salt, which
 // removeTile raises, is its first member.
 static uint64_t HashTile(const uint8_t* Tile)
 {
@@ -3381,11 +3381,11 @@ static void TickIslandFile()
 }
 
 // The builds whose navigation octree (ReadNavOctree), dtMeshTile's end, FRunningTileElement and generator members were read:
-// 13.00, 13.20 and 13.30 (addTile, UpdateActiveTiles, GatherGeometry, the octree's walk, MarkDirtyTiles and ProcessTileTasksAsync
-// are the same code in all three). StartIslandTiles runs on 12.x too, UE 4.25, where they weren't: every tile is built there, with
+// 13.00 to 13.40 (addTile, UpdateActiveTiles, GatherGeometry, the octree's walk, MarkDirtyTiles and ProcessTileTasksAsync
+// are the same code in all four). StartIslandTiles runs on 12.x too, UE 4.25, where they weren't: every tile is built there, with
 // the engine's jobs.
 static constexpr uint32_t FirstIslandFileChangelist = 13649278;
-static constexpr uint32_t LastIslandFileChangelist = 13884634;
+static constexpr uint32_t LastIslandFileChangelist = 14113327;
 
 // With the island's fill: its file is read, or, where Core can't use one, only the tile jobs are looked after.
 static void StartIslandFile(ANavigationData* NavData)

@@ -3754,6 +3754,96 @@ static void AppendDeadshotTag(AFortPlayerController* Killer, FGameplayTagContain
 #endif
 }
 
+// "Assist teammates with eliminations" (killcontribution_athena_player_teammate, from 10.40 on) and the Assist accolade (11.00+)
+// ask a KillContribution event for Quest.Metadata.TeamAssistedKill, and "with a friend" (killcontribution_athena_player_friend,
+// from 9.30) for Quest.Metadata.InitiatorIsSquadFriend. AFortGameModeZone::Killed (13.30 0x23E9E40) sends one to each of the dead
+// pawn's Damagers and adds only Stat.Source.IsInitiator (the killer) and SingleDamager; both others are loaded by nothing but
+// their initializer (0x240498B, 0x24049C7), so neither ever counted. Best guess: Epic's stripped SendStatEventWithTags added
+// them: TeamAssistedKill where a teammate of the contributor hurt the pawn too and the killer is of their team. The killer gets
+// it as well: 11.50+'s feat_galileo_kayak_teamelim asks for it with IsInitiator, and the accolade itself leaves IsInitiator out.
+
+// The killer, which the event doesn't name: from 11.00 AFortPlayerPawnAthena::HandleDeath (13.30 0x1EF3D20) sends the killer's
+// DownOrElim before it calls the death (0x2871030) that ends in Killed. A bot sends none; the pawn's Damagers alone decide then.
+static FWeakObjectPtr LastEliminatedPawn;
+static FWeakObjectPtr LastEliminatorController;
+static float LastEliminationTime = -1.0f;
+
+static void NoteEliminator(AFortPlayerController* Eliminator, uint8_t Type, UObject* Target, const FGameplayTagContainer& TargetTags)
+{
+#if WITH_SERVER_CODE
+    static const uint8_t DownOrElim = EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"DownOrElim");
+    if (DownOrElim == Reflection::InvalidEnumValue || Type != DownOrElim)
+    {
+        return;
+    }
+    const FGameplayTag Downed{ FName(L"Quest.Metadata.Player.Downed", FNAME_Find) };
+    const UWorld* const World = GWorld;
+    const bool bEliminated = World && Eliminator && (Downed.TagName.IsNone() || !TargetTags.HasTag(Downed));
+    LastEliminatedPawn = FWeakObjectPtr(bEliminated ? Target : nullptr);
+    LastEliminatorController = FWeakObjectPtr(bEliminated ? reinterpret_cast<UObject*>(Eliminator) : nullptr);
+    LastEliminationTime = bEliminated ? World->GetTimeSeconds() : -1.0f;
+#endif
+}
+
+static void AppendAssistTags(AFortPlayerController* Contributor, UObject* Target, FGameplayTagContainer& SourceTags)
+{
+#if WITH_SERVER_CODE
+    const FGameplayTag TeamAssistedKill{ FName(L"Quest.Metadata.TeamAssistedKill", FNAME_Find) };
+    const FGameplayTag InitiatorIsSquadFriend{ FName(L"Quest.Metadata.InitiatorIsSquadFriend", FNAME_Find) };
+    AFortPawn* const DeadPawn = Contributor && (!TeamAssistedKill.TagName.IsNone() || !InitiatorIsSquadFriend.TagName.IsNone()) ? Cast<AFortPawn>(Target) : nullptr;
+    if (!DeadPawn)
+    {
+        return;
+    }
+    const FGameplayTag IsInitiator{ FName(L"Stat.Source.IsInitiator", FNAME_Find) };
+    const bool bIsInitiator = !IsInitiator.TagName.IsNone() && SourceTags.HasTag(IsInitiator);
+    const UObject* const OwnState = reinterpret_cast<const UObject*>(static_cast<APlayerState*>(Contributor->PlayerState));
+    AFortPlayerStateAthena* const AthenaState = Cast<AFortPlayerStateAthena>(const_cast<UObject*>(OwnState));
+    const UWorld* const World = GWorld;
+    AFortPlayerController* const Eliminator = World && LastEliminatedPawn.Get() == Target && LastEliminationTime == World->GetTimeSeconds()
+        ? static_cast<AFortPlayerController*>(LastEliminatorController.Get()) : nullptr;
+    const bool bEnemyKill = Eliminator && Eliminator != Contributor && !UFortKismetLibrary::OnSameTeam(reinterpret_cast<AActor*>(Contributor), reinterpret_cast<AActor*>(Eliminator));
+    TStructArray<FDamagerInfo>& Damagers = DeadPawn->Damagers;
+    for (int32_t Index = 0; Index < Damagers.Num() && !bEnemyKill; ++Index)
+    {
+        // A controller, a pawn, or a weapon or projectile, whose pawn owns it or is its Instigator.
+        AActor* const Causer = Damagers[Index].DamageCauser;
+        AController* const CauserController = Causer ? Cast<AController>(reinterpret_cast<UObject*>(Causer)) : nullptr;
+        APawn* Damager = CauserController ? CauserController->GetPawn() : nullptr;
+        AActor* Owner = CauserController ? nullptr : Causer;
+        for (int32_t Depth = 0; Owner && !Damager && Depth < 4; ++Depth)
+        {
+            Damager = Cast<APawn>(reinterpret_cast<UObject*>(Owner));
+            Owner = Owner->GetOwner();
+        }
+        if (!Damager && Causer && !CauserController)
+        {
+            Damager = static_cast<APawn*>(Causer->Instigator);
+        }
+        UObject* const DamagerState = CauserController ? reinterpret_cast<UObject*>(static_cast<APlayerState*>(CauserController->PlayerState))
+            : Damager ? reinterpret_cast<UObject*>(static_cast<APlayerState*>(Damager->PlayerState)) : nullptr;
+        if (!DamagerState || DamagerState == OwnState || Damager == reinterpret_cast<APawn*>(DeadPawn))
+        {
+            continue;
+        }
+        AActor* const DamagerActor = Damager ? reinterpret_cast<AActor*>(Damager) : Causer;
+        if (!TeamAssistedKill.TagName.IsNone() && UFortKismetLibrary::OnSameTeam(reinterpret_cast<AActor*>(Contributor), DamagerActor))
+        {
+            SourceTags.AddTag(TeamAssistedKill);
+        }
+        if (!InitiatorIsSquadFriend.TagName.IsNone() && !bIsInitiator && AthenaState && AFortPlayerStateAthena::HasFriendsInSquad())
+        {
+            const TArray<AFortPlayerStateAthena*>& Friends = AthenaState->FriendsInSquad;
+            const UObject* const EliminatorState = Eliminator ? reinterpret_cast<const UObject*>(static_cast<APlayerState*>(Eliminator->PlayerState)) : nullptr;
+            if ((!EliminatorState || EliminatorState == DamagerState) && Friends.Contains(Cast<AFortPlayerStateAthena>(DamagerState)))
+            {
+                SourceTags.AddTag(InitiatorIsSquadFriend);
+            }
+        }
+    }
+#endif
+}
+
 // DamageTags: the damage's own tags (explosive, critical, from above), where the pawn recorded them.
 static void SendDamageEvent(UFortQuestManager* QuestManager, AActor* DamagedActor, int32_t Count, AActor* DamageCauser, const FGameplayTagContainer& DamageTags)
 {
@@ -5063,10 +5153,15 @@ static void SendStatEventWithTagsHK(UFortQuestManager* This, const void* CustomS
         FCoreAthenaBotManager::NoteNativeKillEvent(TargetObject, Type);
         FCoreAthenaBotManager::AddKillEventTags(TargetObject, reinterpret_cast<AController*>(PlayerControllerOf(PlayerInfo)), EventTargetTags, EventSourceTags);
     }
+    NoteEliminator(PlayerControllerOf(PlayerInfo), Type, TargetObject, EventTargetTags);
     if (Type == EFortQuestObjectiveStatEvent::GetKill())
     {
         AppendRiddenCreatureTags(PlayerControllerOf(PlayerInfo), EventSourceTags);
         AppendDeadshotTag(PlayerControllerOf(PlayerInfo), EventSourceTags);
+    }
+    else if (Type == EFortQuestObjectiveStatEvent::GetKillContribution())
+    {
+        AppendAssistTags(PlayerControllerOf(PlayerInfo), TargetObject, EventSourceTags);
     }
     if (NeedsLocationTags(Type))
     {

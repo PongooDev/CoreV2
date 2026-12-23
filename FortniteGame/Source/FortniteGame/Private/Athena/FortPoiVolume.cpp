@@ -2575,6 +2575,13 @@ static bool IsQuestLocationAstray(const FVector& Marked, const FVector& Season12
     return FMath::Max(FMath::Abs(Marked.X - Season12Location.X), FMath::Abs(Marked.Y - Season12Location.Y)) > WidestHalf * 2.0f;
 }
 
+// Whether the quest data only marks the place on the map (the table's rows for the named places, up to 6,800 from the volume's
+// middle: Retail Row's), while 12.61's own server level has the volume itself.
+static bool IsOnlyMarked(bool bPivot, const FVector* Season12Location, bool bGrown)
+{
+    return !bPivot && Season12Location && !bGrown;
+}
+
 // Season 11 on, where no plot is tagged for it (12.50 on: none is): the place the challenge map marks for its tag, the
 // build's own location for it, standing over it as over a landmark (its own size).
 static bool FindQuestIndicatorPlace(const FPlaceQuery& Query, FResolved& Resolved, FString& Reason)
@@ -2585,7 +2592,8 @@ static bool FindQuestIndicatorPlace(const FPlaceQuery& Query, FResolved& Resolve
     {
         return false;
     }
-    if (Query.OwnLocation && IsQuestLocationAstray(Marked, *Query.OwnLocation, Query.OwnMargin))
+    if (IsOnlyMarked(Resolved.bPivot, Query.OwnLocation, Query.bOwnGrown)
+        || (Query.OwnLocation && IsQuestLocationAstray(Marked, *Query.OwnLocation, Query.OwnMargin)))
     {
         return false;
     }
@@ -2873,9 +2881,24 @@ namespace
 // flood. The two slurp vats' actors are where 12.60 had them, but 13.x has them in the factory's inside
 // (Apollo_16x16_SwampFactory_Wet_Int_b), a streamed level: at a 13.00 match's start FindSameTagActors didn't find the two, and
 // both volumes went to the garbage island's Apollo_3x3_GarbageSlurp).
+// The named places' rows are for 12.50 and 12.60, whose table only marks them on the challenge map (IsOnlyMarked).
 static const FSeason12Transform Season12Transforms[] =
 {
-    { L"Athena.Location.POI.SlurpySwamp", FVector(13104.0f, 9808.0f, 10000.0f), 1471647700.0f, false, FVector(0.0f, 0.0f, 0.0f), 90.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.POI.SlurpySwamp", FVector(13104.0f, 9808.0f, 10000.0f), 1471647700.0f, true, FVector(-65536.0f, -47680.0f, 0.0f), 90.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.POI.DirtyDocks", FVector(15328.0f, 12128.0f, 4095.9998f), 1595252700.0f, true, FVector(13568.0f, 113920.0f, -1024.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.POI.FrenzyFarm", FVector(19320.0f, 16440.0f, 10000.0f), 2974144000.0f, true, FVector(29952.0f, 45056.0f, 512.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.POI.LazyLake", FVector(14036.0f, 16212.0f, 10000.0f), 2239352800.0f, true, FVector(-48384.0f, 53184.0f, 4352.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.POI.MountainMeadow", FVector(12468.0f, 11316.0f, 10000.0f), 1534011500.0f, true, FVector(-88320.0f, 25856.0f, 3584.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.POI.RetailRow", FVector(8800.0f, 14016.0f, 5570.0f), 1219652600.0f, true, FVector(-39040.0f, 89984.0f, 5376.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.POI.RiskyReels", FVector(5920.0005f, 6304.001f, 5000.0f), 399147260.0f, true, FVector(31768.0f, 10888.0f, -832.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.POI.PowerPlant", FVector(12368.0f, 12656.0f, 12500.0f), 1877567000.0f, true, FVector(82880.0f, 96064.0f, -1088.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.POI.SunnyShores", FVector(12767.998f, 16768.0f, 4416.0f), 1991692800.0f, true, FVector(35136.0f, -84992.0f, -1280.0f), 0.0f, FVector(1.1f, 1.0f, 1.0f) },
+    { L"Athena.Location.POI.WeepingWoods", FVector(15184.0f, 18096.0f, 10000.0f), 2632076300.0f, true, FVector(-29696.0f, -36096.0f, 0.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.POI.SpyBase.HQ", FVector(8870.0f, 7126.001f, 5000.0f), 617827140.0f, true, FVector(6976.0f, 5312.0f, -832.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.POI.SpyBase.MountainBase", FVector(9984.0f, 12288.0f, 6016.0f), 1147469800.0f, true, FVector(-15360.0f, 111104.0f, -3584.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.POI.SpyBase.OilRig", FVector(6400.0f, 6656.0f, 3712.0f), 396165120.0f, true, FVector(-78336.0f, -84480.0f, -4096.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.POI.SpyBase.Shark", FVector(9472.0f, 7168.0f, 3200.0f), 605356000.0f, true, FVector(112640.0f, -82944.0f, -3584.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.UnnamedPOI.UnderGroundSoccer", FVector(14240.0f, 12192.0f, 3648.0f), 76795980.0f, true, FVector(58183.0f, -17510.0f, -4045.0f), 0.0f, FVector(0.25f, 0.1875f, 0.3125f) },
     { L"Athena.Location.UnnamedPOI.SwampVille", FVector(6260.001f, 4500.0024f, 5000.0f), 337751360.0f, false, FVector(0.0f, 0.0f, 0.0f), -180.0f, FVector(1.0f, 1.0f, 1.0f) },
     { L"Athena.Location.UnnamedPOI.SpyObstacleCourse", FVector(100.0f, 100.0f, 100.0f), 0.0f, false, FVector(0.0f, 0.0f, 0.0f), 0.0f, FVector(21.1875f, 18.1875f, 85.3125f) },
     // 12.61's row for it is 60,000 from the pipe man, among a few trees; its volume stands on him.
@@ -3053,6 +3076,7 @@ static bool FindKnownMiddle(const AFortPoiVolume* Volume, const FWorldData& Data
     const FVector Scale = BrushScaleOf(Volume, Extent);
     const FVector* const Season12Location = Transform && Transform->bLocation ? &Transform->Location : nullptr;
     if (!FindQuestIndicatorLocation(Volume, Data, OutMiddle, bPivot, Source)
+        || IsOnlyMarked(bPivot, Season12Location, Transform && HasGrownSinceSeason12(Volume, *Transform))
         || (Season12Location && IsQuestLocationAstray(OutMiddle, *Season12Location, FMath::Max(Extent.X * Scale.X, Extent.Y * Scale.Y))))
     {
         if (!Season12Location)

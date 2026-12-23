@@ -496,6 +496,7 @@ class Placer:
 
     # Quest data so far from 12.61's own volume that the boxes don't touch (IsQuestLocationAstray).
     def astray(s, v, q, t):
+        if t and t['loc'] and not q.pivot and not grown(v, t): return True  # IsOnlyMarked
         return bool(t and t['loc']) and max(abs(q.places[0].box.lo[i] - t['at'][i]) for i in (0, 1)) > max(v['oe'][:2]) * 2
 
     # Where the build's quest data or 12.61 has it (FFamily::Known).

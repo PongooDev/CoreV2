@@ -97,7 +97,12 @@ static TArray<FBox> FindWaterBounds(UWorld* World)
 {
     TArray<FBox> Water;
     UClass* WaterClass = FindObject<UClass>(nullptr, L"/Game/Packages/DS_Fortnite_Terrain_NoLOD/Blueprints/_WaterMeshBlueprintMaster._WaterMeshBlueprintMaster_C");
-    for (TObjectIterator<AActor> It; WaterClass && It; ++It)
+    if (!WaterClass)
+    {
+        // Not a Chapter 1 map. Starting the iterator alone walks every object up to the first actor.
+        return Water;
+    }
+    for (TObjectIterator<AActor> It; It; ++It)
     {
         AActor* Actor = *It;
         if (Actor->GetWorld() != World || Actor->HasAnyFlags(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)) || !Actor->IsA(WaterClass))

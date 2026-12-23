@@ -231,6 +231,21 @@ static AFortAthenaMapInfo* FindMapInfo(UWorld* World)
     return nullptr;
 }
 
+// The world's placed containers. One walk of every object there is, for all the spawn percents (about 45 ms on 13.00).
+static TArray<ABuildingContainer*> GetPlacedContainers(UWorld* World)
+{
+    TArray<ABuildingContainer*> Containers;
+    for (TObjectIterator<ABuildingContainer> It; It; ++It)
+    {
+        ABuildingContainer* Container = *It;
+        if (Container->GetWorld() == World && !Container->HasAnyFlags(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)))
+        {
+            Containers.Add(Container);
+        }
+    }
+    return Containers;
+}
+
 // Keeps a share of the world's placed ContainerClass between the two spawn percents, picked at random once a match,
 // and destroys the rest, picked at random. A treasure chest's are percents: the map info's TreasureChest floats
 // (Default__DefaultMapInfo_C, Value 1 on 2.4.2 to 7.00) read AthenaGameData's Default.TreasureChest rows, percents in
@@ -240,7 +255,7 @@ static AFortAthenaMapInfo* FindMapInfo(UWorld* World)
 // Read that way, Sky Supply's 1% of the chests was every chest.
 // Excluded: the classes of the other spawn infos (TreasureChestSpawnInfos), whose own percents roll their containers even
 // where they are children of ContainerClass.
-static void ApplySpawnPercent(UWorld* World, UClass* ContainerClass, const FScalableFloat& MinSpawnPercent, const FScalableFloat& MaxSpawnPercent, bool bPercent, const wchar_t* What,
+static void ApplySpawnPercent(const TArray<ABuildingContainer*>& PlacedContainers, UClass* ContainerClass, const FScalableFloat& MinSpawnPercent, const FScalableFloat& MaxSpawnPercent, bool bPercent, const wchar_t* What,
     const TArray<UClass*>& Excluded = TArray<UClass*>())
 {
     if (!ContainerClass)
@@ -254,10 +269,10 @@ static void ApplySpawnPercent(UWorld* World, UClass* ContainerClass, const FScal
     const float SpawnFraction = MinFraction + (FMath::Max(MaxFraction, MinFraction) - MinFraction) * FMath::FRand();
 
     TArray<ABuildingContainer*> Containers;
-    for (TObjectIterator<ABuildingContainer> It; It; ++It)
+    for (ABuildingContainer* const Container : PlacedContainers)
     {
-        ABuildingContainer* Container = *It;
-        if (Container->GetWorld() == World && !Container->HasAnyFlags(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)) && Container->IsA(ContainerClass) && !Container->bDestroyed
+        // An earlier spawn percent may have taken it.
+        if (!Container->IsPendingKill() && Container->IsA(ContainerClass) && !Container->bDestroyed
             && !Excluded.ContainsByPredicate([Container, ContainerClass](UClass* Other) { return Other && Other != ContainerClass && Container->IsA(Other); }))
         {
             Containers.Add(Container);
@@ -456,13 +471,14 @@ static void ApplySpawnPercents(AFortGameModeAthena* GameMode)
         return;
     }
     UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the chests' and ammo boxes' spawn percents are playlist %d's"), static_cast<int32_t>(GameMode->CurrentPlaylistId));
+    const TArray<ABuildingContainer*> PlacedContainers = GetPlacedContainers(World);
     if (AFortAthenaMapInfo::HasTreasureChestSpawnPercent())
     {
-        ApplySpawnPercent(World, MapInfo->TreasureChestClass, MapInfo->TreasureChestMinSpawnPercent, MapInfo->TreasureChestMaxSpawnPercent, true, L"treasure chests");
+        ApplySpawnPercent(PlacedContainers, MapInfo->TreasureChestClass, MapInfo->TreasureChestMinSpawnPercent, MapInfo->TreasureChestMaxSpawnPercent, true, L"treasure chests");
     }
     if (AFortAthenaMapInfo::HasAmmoBoxSpawnPercent())
     {
-        ApplySpawnPercent(World, MapInfo->AmmoBoxClass, MapInfo->AmmoBoxMinSpawnPercent, MapInfo->AmmoBoxMaxSpawnPercent, false, L"ammo boxes");
+        ApplySpawnPercent(PlacedContainers, MapInfo->AmmoBoxClass, MapInfo->AmmoBoxMinSpawnPercent, MapInfo->AmmoBoxMaxSpawnPercent, false, L"ammo boxes");
     }
     // 12.21 and 12.30 (FFortTreasureChestSpawnInfo, FFortAmmoBoxSpawnInfo; the 21.40 PDB still has them) keep a list per
     // kind instead, read the same way: their DefaultMapInfo has Tiered_Chest_Athena at Default.TreasureChest (100%),
@@ -488,7 +504,7 @@ static void ApplySpawnPercents(AFortGameModeAthena* GameMode)
                 UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: every placed %s spawns (its spawn percents are 0, left to code the build doesn't have)"), *What);
                 continue;
             }
-            ApplySpawnPercent(World, Info.TreasureChestClass, Info.TreasureChestMinSpawnPercent, Info.TreasureChestMaxSpawnPercent, true, *What, Classes);
+            ApplySpawnPercent(PlacedContainers, Info.TreasureChestClass, Info.TreasureChestMinSpawnPercent, Info.TreasureChestMaxSpawnPercent, true, *What, Classes);
         }
     }
     if (AFortAthenaMapInfo::HasAmmoBoxSpawnInfos())
@@ -508,7 +524,7 @@ static void ApplySpawnPercents(AFortGameModeAthena* GameMode)
                 UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: every placed %s spawns (its spawn percents are 0, left to code the build doesn't have)"), *What);
                 continue;
             }
-            ApplySpawnPercent(World, Info.AmmoBoxClass, Info.AmmoBoxMinSpawnPercent, Info.AmmoBoxMaxSpawnPercent, false, *What, Classes);
+            ApplySpawnPercent(PlacedContainers, Info.AmmoBoxClass, Info.AmmoBoxMinSpawnPercent, Info.AmmoBoxMaxSpawnPercent, false, *What, Classes);
         }
     }
     ApplyVehicleSpawnPercents(GameMode);

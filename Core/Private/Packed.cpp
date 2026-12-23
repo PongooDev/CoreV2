@@ -603,37 +603,46 @@ static HANDLE GHoldInitsThread = nullptr;
 
 // The base class's default object exists a few seconds before the engine does (11.00: GameEngine's 3 s before
 // FortEngine's), and the config's subclass may only appear just before GEngine is set, so the scan repeats until
-// then. Nothing the engine broadcasts marks that moment.
-static bool HoldInitsUntilEngine(const UObjectBase* Base, DWORD Deadline)
+// then. Nothing the engine broadcasts marks that moment. A PC with a busy disk or processor takes more than
+// EngineTimeoutMs to load: giving up then lets the engine initialise as a client, so the wait goes on, with a warning.
+static void HoldInitsUntilEngine(const UObjectBase* Base)
 {
+    const DWORD Started = GetTickCount();
+    bool bWarned = false;
     while (!*Natives::GEngine)
     {
-        if (GetTickCount() > Deadline)
+        if (!bWarned && GetTickCount() - Started > EngineTimeoutMs)
         {
-            Log::Error(L"Packed exe: no engine after {}s", EngineTimeoutMs / 1000);
-            return false;
+            bWarned = true;
+            Log::Warning(L"Packed exe: no engine after {}s; the load is slow, still holding UEngine::Init", EngineTimeoutMs / 1000);
         }
         HoldInits(Base);
         Sleep(PollMs);
     }
-    return true;
 }
 
 static DWORD WINAPI HoldInitsThread(void*)
 {
-    HoldInitsUntilEngine(GHeldEngineBase, GetTickCount() + EngineTimeoutMs);
+    HoldInitsUntilEngine(GHeldEngineBase);
     return 0;
 }
 
-static const UObjectBase* FindEngineBase(const wchar_t* EngineDefaultObject, DWORD Deadline)
+static const UObjectBase* FindEngineBase(const wchar_t* EngineDefaultObject)
 {
+    const DWORD Started = GetTickCount();
+    bool bWarned = false;
     const UObjectBase* Base = nullptr;
     while (!(Base = ClassOfDefaultObject(EngineDefaultObject)))
     {
-        if (*Natives::GEngine || GetTickCount() > Deadline)
+        if (*Natives::GEngine)
         {
             Log::Error(L"Packed exe: {} not found before the engine was created", EngineDefaultObject);
             return nullptr;
+        }
+        if (!bWarned && GetTickCount() - Started > EngineTimeoutMs)
+        {
+            bWarned = true;
+            Log::Warning(L"Packed exe: no {} after {}s; the load is slow, still waiting for it", EngineDefaultObject, EngineTimeoutMs / 1000);
         }
         Sleep(1);
     }
@@ -648,7 +657,7 @@ bool Packed::HoldEngineInit(const wchar_t* EngineDefaultObject)
         return false;
     }
 
-    const UObjectBase* Base = FindEngineBase(EngineDefaultObject, GetTickCount() + EngineTimeoutMs);
+    const UObjectBase* Base = FindEngineBase(EngineDefaultObject);
     if (!Base)
     {
         return false;
@@ -697,15 +706,10 @@ bool Packed::RunBeforeEngineInit(const wchar_t* EngineDefaultObject, void (*Call
         WaitForSingleObject(GHoldInitsThread, INFINITE);
         CloseHandle(GHoldInitsThread);
         GHoldInitsThread = nullptr;
-        if (!*Natives::GEngine)
-        {
-            return true;
-        }
     }
     else
     {
-        const DWORD Deadline = GetTickCount() + EngineTimeoutMs;
-        const UObjectBase* Base = FindEngineBase(EngineDefaultObject, Deadline);
+        const UObjectBase* Base = FindEngineBase(EngineDefaultObject);
         if (!Base)
         {
             return false;
@@ -719,10 +723,7 @@ bool Packed::RunBeforeEngineInit(const wchar_t* EngineDefaultObject, void (*Call
         }
         Log::Info(L"Packed exe: holding the engine at UEngine::Init until the packer has checked its code ({} engine classes so far)", HeldInitCount.load());
 
-        if (!HoldInitsUntilEngine(Base, Deadline))
-        {
-            return true;
-        }
+        HoldInitsUntilEngine(Base);
     }
 
     // Should the engine be of a class that appeared between the last scan and its creation, fall back to running as

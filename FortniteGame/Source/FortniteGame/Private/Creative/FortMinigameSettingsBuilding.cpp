@@ -119,6 +119,7 @@ void AFortMinigameSettingsBuilding::HookVTables()
         return;
     }
 
+    AFortVolume::FindAddActor();
     void* const Original = VTable[BeginPlayIndex];
     BeginPlayOG = reinterpret_cast<decltype(BeginPlayOG)>(Original);
     TSet<void**> Swapped;
@@ -139,6 +140,20 @@ void AFortMinigameSettingsBuilding::HookVTables()
 
 void AFortMinigameSettingsBuilding::BeginPlayHK(AFortMinigameSettingsBuilding* This)
 {
+#if WITH_SERVER_CODE
+    // SpawnForVolume's machine, whose SettingsVolume is already set. Before 12.61 GetVolumeForActor doesn't ask an AInfo for it
+    // (10.40 0x142ACC0, 12.00 0x1A92960): only the volume's list or the actor's bounds, which a machine without a primitive has
+    // at the world's origin, the hub. The record's spawner lists its actors as it spawns them (10.40 0x1747B40, AddActor
+    // before the machine's BeginPlay), so this one is listed here, before its link looks for its volume.
+    if (AFortVolume* const PresetVolume = This->SettingsVolume)
+    {
+        AFortVolumeManager* const Manager = AFortVolumeManager::Get(PresetVolume);
+        if (Manager && Manager->GetVolumeForActor(This) != PresetVolume)
+        {
+            PresetVolume->AddActor(This);
+        }
+    }
+#endif
     BeginPlayOG(This);
 #if WITH_SERVER_CODE
     UFortCreativeVolumeLinkComponent* const Link = This->CreativeLinkComponent;

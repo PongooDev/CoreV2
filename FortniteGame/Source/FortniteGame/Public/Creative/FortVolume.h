@@ -233,6 +233,11 @@ public:
     // The queue step that sets VolumeState and tells the state's listeners (the game's own, done at once: null).
     FMulticastScriptDelegate* SetVolumeStateAsync(uint8_t NewState);
 
+    // Puts the actor on the volume's list (GetVolumeForActor's first answer) and tells the volume's listeners: the island's
+    // record and budget take it. Nothing for an actor already on it.
+    void AddActor(AActor* Actor);
+    static void FindAddActor();
+
     static int32_t VolumeStateOffset() { return Member_VolumeState.IsAvailable() ? Member_VolumeState.GetOffsetChecked() : -1; }
     // TaskQueue's and OnFinishVolumeClear's offsets (-1 without them), for the finders of the two natives.
     static int32_t TaskQueueOffset();
@@ -286,6 +291,7 @@ class AFortVolumeManager : public AInfo
     DefineUFunction(IncrementUserIslandLoading)
     DefineUFunction(DecrementUserIslandLoading)
     DefineUFunction(GetVolumeForPlayerState)
+    DefineUFunction(HandleActorEnteredVolume)
 
 public:
     // Broadcast by HandleVolumeStateChanged (8.00 0xEF5E70) with each registered volume's new EVolumeState (the volume's
@@ -300,6 +306,7 @@ public:
     static bool HasClientVolumeEvents() { return Member_OnClientEnterVolume.IsAvailable() && Member_OnClientExitVolume.IsAvailable(); }
 
     AFortVolume* GetVolumeForActor(const AActor* Actor);
+    void HandleActorEnteredVolume(AActor* Actor, AFortVolume* Volume);
     // The controllers of the players in Volume (the manager's VolumeActivePlayers), the game's own UFunction (from 7.00).
     // Empty where the build has none.
     TArray<AController*> GetAllPlayersInVolume(AFortVolume* Volume);

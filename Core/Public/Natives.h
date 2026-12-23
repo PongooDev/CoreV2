@@ -2067,6 +2067,9 @@ namespace Natives
     inline ptrdiff_t UFortLevelSaveComponent_BeginPlayMnemonicFromResult = 0;
     inline void* (*UFortLevelSaveComponent_ClearLevelRecordAsync)(UObject* This) = nullptr;
     inline void* (*AFortVolume_SetVolumeStateAsync)(UObject* This, uint8_t NewState) = nullptr;
+    // AFortVolume::AddActor (10.40 0x1410BC0, 12.00 0x1A73DC0, 13.00 0x2063900), from AFortVolume::FindAddActor. Null on
+    // 9.41, whose AFortVolumeManager::HandleActorEnteredVolume (0x1377390) calls it.
+    inline void (*AFortVolume_AddActor)(UObject* This, UObject* Actor) = nullptr;
     inline bool (*UAsyncTaskQueue_IsEmpty)(const UObject* This) = nullptr;
     // From 7.30 (CL-4834550), UFortLevelSaveComponent::HookPermissions: the end of an island's permissions change, the
     // game's own (21.40's UPlayspaceComponent_CreativeToolsPermission::OnModifyCreativePlotPermissionsComplete; 7.30

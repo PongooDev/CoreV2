@@ -38,6 +38,45 @@ FMulticastScriptDelegate* AFortVolume::SetVolumeStateAsync(uint8_t NewState)
     return Natives::AFortVolume_SetVolumeStateAsync ? static_cast<FMulticastScriptDelegate*>(Natives::AFortVolume_SetVolumeStateAsync(this, NewState)) : nullptr;
 }
 
+void AFortVolume::AddActor(AActor* Actor)
+{
+    if (Natives::AFortVolume_AddActor)
+    {
+        Natives::AFortVolume_AddActor(this, Actor);
+    }
+    else if (AFortVolumeManager* const Manager = AFortVolumeManager::Get(this))
+    {
+        Manager->HandleActorEnteredVolume(Actor, this);
+    }
+}
+
+void AFortVolume::FindAddActor()
+{
+#if WITH_SERVER_CODE
+    // The volume manager's tick after an actor's spawn: AddActor(GetVolumeForActor(Actor), Actor), the second call 0x10 bytes
+    // past the first (10.40 0x1414750, 12.00 0x1A77F70). 9.41's (0x13784F0) calls HandleActorEnteredVolume there, 0x26 past.
+    UFunction* const GetVolumeForActor = AFortVolumeManager::FindStaticFunction_GetVolumeForActor();
+    // std::vector: the Finder's own returns.
+    const std::vector<std::pair<uintptr_t, uintptr_t>> ExecCalls = GetVolumeForActor
+        ? Finder::DecodedDirectCalls(reinterpret_cast<uintptr_t>(GetVolumeForActor->GetNativeFunc())) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    const std::vector<uintptr_t> Refs = Finder::StringRefs(L"STAT_Handle_Actor_Spawned");
+    const uintptr_t HandleActorSpawned = Refs.empty() ? 0 : Finder::FunctionStart(Refs.front());
+    const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = HandleActorSpawned && !ExecCalls.empty()
+        ? Finder::DecodedDirectCalls(HandleActorSpawned) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    for (size_t Index = 0; Index + 1 < Calls.size(); ++Index)
+    {
+        if (Calls[Index].second == ExecCalls.back().second && Calls[Index + 1].first - Calls[Index].first <= 0x18)
+        {
+            Natives::AFortVolume_AddActor = reinterpret_cast<decltype(Natives::AFortVolume_AddActor)>(Calls[Index + 1].second);
+            break;
+        }
+    }
+    const uintptr_t Found = reinterpret_cast<uintptr_t>(Natives::AFortVolume_AddActor);
+    UE_LOG(LogFortVolume, Log, TEXT("Finder: AFortVolume::AddActor 0x%llX%s"), static_cast<uint64_t>(Found ? Found - Finder::ImageBase() : 0),
+        Found ? TEXT("") : TEXT(" (the volume manager's HandleActorEnteredVolume instead)"));
+#endif
+}
+
 int32_t AFortVolume::TaskQueueOffset()
 {
     return Member_TaskQueue.IsAvailable() ? Member_TaskQueue.GetOffsetChecked() : -1;
@@ -121,6 +160,15 @@ AFortVolume* AFortVolumeManager::GetVolumeForActor(const AActor* Actor)
     }
     AFortVolume** Result = Params.Get<AFortVolume*>(L"ReturnValue");
     return Result ? *Result : nullptr;
+}
+
+void AFortVolumeManager::HandleActorEnteredVolume(AActor* Actor, AFortVolume* Volume)
+{
+    Reflection::FParams Params(FindStaticFunction_HandleActorEnteredVolume(), true);
+    if (Actor && Volume && Params.Set(L"Actor", Actor) && Params.Set(L"Volume", Volume))
+    {
+        Params.Call(this);
+    }
 }
 
 AFortVolume* AFortVolumeManager::GetVolumeForPlayerState(const APlayerState* PlayerState)

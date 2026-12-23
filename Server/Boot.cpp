@@ -986,6 +986,11 @@ static void InstallHooks()
         // given or picked up spent in one frame.
         Finder::ResolveBackpackLive(AFortPickup::PrimaryPickupItemEntryOffset(), UFortWorldItem::ItemEntryOffset());
         Finder::ResolveInventoryLive();
+        // More searches that waited for play and read the whole code on some builds: an item entry's states where MarkDirty is
+        // inlined into SetStateValue (the first item), and the gameplay modifiers' function where the build has no stat names
+        // (1.7.2: the first player's possession). Each is searched for once, here or there.
+        Finder::ResolveItemEntryStateLive();
+        Finder::ResolvePersistentGameplayEffectsLive();
         // The profile requests Core sends (UFortMcpProfileSubgame::UpdateQuests and others): 0.2 s on 13.00, which the first
         // quest save spent in the frame of a player's elimination.
         Finder::ResolveOutpostMcpRequestLive();

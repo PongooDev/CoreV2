@@ -122,6 +122,14 @@ public:
     // through the four-argument call left the slot to the stack, and placing a piece over a prop crashed 9.00 (#663).
     void Die(FGameplayTag DeathReason, AController* EventInstigator, AActor* DamageCauser, const FGameplayEffectContextHandle* EffectContext = nullptr);
 
+    // The actor's IFortInteractInterface::ServerOnAttemptInteract(const FInteractionType&) by a pawn, as a player's
+    // AFortPlayerController::ServerAttemptInteract calls it. 11.20's implementation (0x1583200, interface slot 7) runs
+    // CanInteract (0x155DD20: an IT_Simple on an actor whose interaction time is above 0 is refused) and then
+    // BlueprintOnInteract(Pawn). Both read the pawn from the unreflected weak pointer just before InteractComponent (+0x14
+    // on 11.20, after RequestingPlayerController; +0xC on 3.1), so it goes there too. RequestingPlayerController stays
+    // null: a bot has no player controller.
+    bool ServerOnAttemptInteract(AFortPawn* InteractingPawn, bool bLongPress, UObject* InteractComponent = nullptr, const FVector* InteractPoint = nullptr);
+
     void PostInitializeComponents();
     static void HookVTables();
 

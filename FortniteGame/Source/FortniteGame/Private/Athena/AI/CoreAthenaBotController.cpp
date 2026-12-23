@@ -34,6 +34,7 @@
 #include "Athena/FortAthenaLowGravZone.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortSafeZoneIndicator.h"
+#include "Athena/FortAthenaSupplyDrop.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
@@ -3319,6 +3320,7 @@ void FCoreAthenaBotController::ClearInventory()
     HealingItem = nullptr;
     LootTarget = nullptr;
     ContainerTarget = nullptr;
+    SupplyDropTarget = nullptr;
     EquippedIndex = -1;
     EquippedWeapon = nullptr;
     bPickaxeEquipped = false;
@@ -3975,6 +3977,10 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
             Intent = L"loot";
         }
         else if (SearchContainer(Now, bArmed ? 1500.0f : 5000.0f))
+        {
+            Intent = L"search";
+        }
+        else if (SearchSupplyDrop(Now))
         {
             Intent = L"search";
         }
@@ -9006,6 +9012,109 @@ bool FCoreAthenaBotController::SearchContainer(float Now, float MaxDistance)
 #endif
 }
 
+bool FCoreAthenaBotController::SearchSupplyDrop(float Now)
+{
+#if WITH_SERVER_CODE
+    // Core's. Phoebe loots supply drops only from 11.00 (UFortServerBotManagerAthena::UpdateSupplyDropStatus puts the
+    // landed ones in its loot octree). Two bots at most for one, or half the lobby would run for it.
+    constexpr float MaxDistance = 8000.0f;
+    constexpr int32_t MaxBots = 2;
+    AFortPlayerPawnAthena* Pawn = GetPawn();
+    if (!Pawn || Manager->GetSupplyDrops().Num() == 0 || IsInCombat(Now))
+    {
+        SupplyDropTarget = nullptr;
+        return false;
+    }
+    const FVector Location = LocationOf(Pawn);
+    const auto FindEntry = [this](const AFortAthenaSupplyDrop* SupplyDrop)
+    {
+        return Manager->GetSupplyDrops().FindByPredicate([SupplyDrop](const FCoreAthenaBotSupplyDrop& Entry) { return Entry.SupplyDrop.Get() == SupplyDrop; });
+    };
+    // One a player stands at is theirs.
+    const auto IsPlayerAt = [this](const FVector& DropLocation)
+    {
+        return Algo::AnyOf(Manager->GetEnemyPawns(), [&](const TWeakObjectPtr<AFortPawn>& Weak)
+        {
+            AFortPawn* Other = Weak.Get();
+            return Other && !Other->bIsDying && !Other->bIsDBNO && (LocationOf(Other) - DropLocation).Size() < 1000.0f && !Manager->FindBot(reinterpret_cast<UObject*>(Other));
+        });
+    };
+    AFortAthenaSupplyDrop* Target = SupplyDropTarget.Get();
+    if (Target && (IsPlayerAt(LocationOf(Target)) || !FindEntry(Target) || Target->IsPendingKill() || Target->IsOpened() || IsUnreachable(Target) || !IsOkToReachLocation(LocationOf(Target), Now)))
+    {
+        Target = nullptr;
+        SupplyDropTarget = nullptr;
+    }
+    if (!Target && Now >= NextSupplyDropSearch)
+    {
+        NextSupplyDropSearch = Now + 3.0f;
+        FVector LeashAround;
+        float LeashRadius = 0.0f;
+        const bool bLeashed = GetSquadLeash(LeashAround, LeashRadius);
+        float Best = MaxDistance;
+        for (const FCoreAthenaBotSupplyDrop& Entry : Manager->GetSupplyDrops())
+        {
+            AFortAthenaSupplyDrop* SupplyDrop = Entry.SupplyDrop.Get();
+            const float Distance = Dist2D(Entry.Location, Location);
+            if (SupplyDrop && Entry.bLanded && Distance < Best && FMath::Abs(Entry.Location.Z - Location.Z) < 2000.0f && !IsUnreachable(SupplyDrop) && !Manager->IsBehindBarrier(Location, Entry.Location)
+                && (!bLeashed || Dist2D(Entry.Location, LeashAround) <= LeashRadius) && Manager->CountBotsGoingFor(SupplyDrop) < MaxBots && !IsPlayerAt(Entry.Location) && IsOkToReachLocation(Entry.Location, Now))
+            {
+                Best = Distance;
+                Target = SupplyDrop;
+            }
+        }
+        if (Target)
+        {
+            SupplyDropTarget = Target;
+            SupplyDropTargetTime = Now;
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s goes for %s %.0f m away"), *BotName, *NameOf(reinterpret_cast<UObject*>(Target)), Best / 100.0f);
+        }
+    }
+    if (!Target)
+    {
+        return false;
+    }
+    const FVector DropLocation = LocationOf(Target);
+    if (Dist2D(DropLocation, Location) > 220.0f || FMath::Abs(DropLocation.Z - Location.Z) > 300.0f)
+    {
+        // Not reached in 60 s (on a roof, across water): given up.
+        if (Now - SupplyDropTargetTime > 60.0f)
+        {
+            MarkUnreachable(Target);
+            SupplyDropTarget = nullptr;
+            return false;
+        }
+        MoveTowards(DropLocation, Now, 150.0f);
+        return true;
+    }
+    // Held as a player holds it; one broken off starts again.
+    if (Now - LastSupplyDropInteractionTime > 0.5f)
+    {
+        const float SearchTime = Target->GetSearchTime();
+        SupplyDropSearchUntil = Now + (SearchTime > 0.0f ? SearchTime : 5.0f);
+    }
+    LastSupplyDropInteractionTime = Now;
+    StopMoving();
+    FaceTowards(DropLocation, Now, 1.0f);
+    if (Now < SupplyDropSearchUntil)
+    {
+        return true;
+    }
+    const bool bTaken = TimedStep(*this, L"open", Target, [&] { return Target->ServerOnAttemptInteract(reinterpret_cast<AFortPawn*>(Pawn), true, nullptr, &DropLocation); });
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s opens %s%s"), *BotName, *NameOf(reinterpret_cast<UObject*>(Target)), bTaken ? L"" : L" (it refused the interaction)");
+    MarkUnreachable(Target);
+    SupplyDropTarget = nullptr;
+    if (bTaken)
+    {
+        Manager->OnSupplyDropOpened(Target);
+        NextLootSearch = 0.0f;
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
 UFortWeaponItemDefinition* FCoreAthenaBotController::GetPickaxeWeapon() const
 {
 #if WITH_SERVER_CODE
@@ -11935,8 +12044,10 @@ void FCoreAthenaBotController::TryToUnstuck(float Now)
         StuckChecks = 0;
         MarkUnreachable(LootTarget.Get());
         MarkUnreachable(ContainerTarget.Get());
+        MarkUnreachable(SupplyDropTarget.Get());
         LootTarget = nullptr;
         ContainerTarget = nullptr;
+        SupplyDropTarget = nullptr;
         SearchUntil = 0.0f;
         NextContainerSearch = Now + 6.0f;
         const bool bAgain = Now - LastGiveUpTime < 30.0f && Dist2D(Location, LastGiveUpLocation) < 1500.0f;

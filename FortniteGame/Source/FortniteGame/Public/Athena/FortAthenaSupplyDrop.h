@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Building/BuildingActor.h"
+#include "Engine/CurveTable.h"
 #include "UObject/Stack.h"
 
 class AFortPawn;
@@ -23,6 +24,9 @@ public:
     // OnRep_NumPlayersInteracting plays the searching sound for the others). The drop's
     // IFortInteractInterface::ServerNotifyStartLongUse and ServerNotifyEndLongUse count it.
     DefineUProperty(int32_t, NumPlayersInteracting)
+    // The Blueprint's Opened, and the SearchSpeed row of the time it takes to open one (0 without it).
+    bool IsOpened() const;
+    float GetSearchTime();
     static bool HasNumPlayersInteracting() { return Member_NumPlayersInteracting.IsAvailable(); }
     static ptrdiff_t NumPlayersInteractingOffset() { return Member_NumPlayersInteracting.GetOffsetChecked(); }
 
@@ -43,6 +47,8 @@ public:
     static void HookNatives();
 
 private:
+    DefineUStructProperty(FCurveTableRowHandle, InteractionSpeed)
+
     static void HookSpawnPickup();
     static void HookSpawnPickupFromItemEntry();
     static void HookSpawnGameModePickup();

@@ -142,6 +142,66 @@ void ABuildingActor::PostInitializeComponentsHK(ABuildingActor* This)
     This->PostInitializeComponents();
 }
 
+bool ABuildingActor::ServerOnAttemptInteract(AFortPawn* InteractingPawn, bool bLongPress, UObject* InteractComponent, const FVector* InteractPoint)
+{
+#if WITH_SERVER_CODE
+    // ETInteractionType::IT_Simple and IT_LongPress.
+    constexpr uint8_t InteractSimple = 1;
+    constexpr uint8_t InteractLongPress = 2;
+    static UClass* const InteractInterface = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortInteractInterface");
+    static UScriptStruct* const InteractionStruct = []() -> UScriptStruct*
+    {
+        UFunction* const Function = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortInteractInterface:ServerOnAttemptInteract");
+        UProperty* const Param = Function ? Function->FindPropertyByName(FName(L"InteractType", FNAME_Find)) : nullptr;
+        return Param && Param->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty) ? static_cast<UStructProperty*>(Param)->Struct : nullptr;
+    }();
+    const auto Offset = [](const wchar_t* Name)
+    {
+        UProperty* const Member = InteractionStruct ? InteractionStruct->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+        return Member ? Member->GetOffset_ForInternal() : -1;
+    };
+    static const int32_t Size = InteractionStruct ? InteractionStruct->GetStructureSize() : -1;
+    static const int32_t TypeOffset = Offset(L"InteractionType");
+    static const int32_t PawnOffset = Offset(L"RequestingPawn");
+    static const int32_t ControllerOffset = Offset(L"RequestingPlayerController");
+    static const int32_t ComponentOffset = Offset(L"InteractComponent");
+    static const int32_t PointOffset = Offset(L"InteractPoint");
+    if (!InteractingPawn || !InteractInterface || Size <= 0 || Size > 0x80 || TypeOffset < 0 || PawnOffset < 0 || ComponentOffset < 0 || !Natives::UObject_GetInterfaceAddress
+        || !Finder::ResolveServerOnAttemptInteractLive())
+    {
+        return false;
+    }
+    void* const Interface = Natives::UObject_GetInterfaceAddress(reinterpret_cast<UObject*>(this), InteractInterface);
+    if (!Interface)
+    {
+        return false;
+    }
+
+    alignas(8) uint8_t InteractType[0x80] = {};
+    InteractType[TypeOffset] = bLongPress ? InteractLongPress : InteractSimple;
+    const FWeakObjectPtr Pawn(reinterpret_cast<UObject*>(InteractingPawn));
+    FMemory::Memcpy(InteractType + PawnOffset, &Pawn, sizeof(Pawn));
+    const int32_t UnreflectedPawnOffset = ComponentOffset - static_cast<int32_t>(sizeof(Pawn));
+    const int32_t AfterReflectedPawn = (ControllerOffset > PawnOffset ? ControllerOffset : PawnOffset) + static_cast<int32_t>(sizeof(Pawn));
+    if (UnreflectedPawnOffset >= AfterReflectedPawn)
+    {
+        FMemory::Memcpy(InteractType + UnreflectedPawnOffset, &Pawn, sizeof(Pawn));
+    }
+    const FWeakObjectPtr Component(InteractComponent);
+    FMemory::Memcpy(InteractType + ComponentOffset, &Component, sizeof(Component));
+    if (PointOffset >= 0 && InteractPoint)
+    {
+        FMemory::Memcpy(InteractType + PointOffset, InteractPoint, sizeof(FVector));
+    }
+
+    using FServerOnAttemptInteract = bool (*)(void* This, const void* InteractType);
+    void** const VTable = *static_cast<void***>(Interface);
+    return reinterpret_cast<FServerOnAttemptInteract>(VTable[Natives::IFortInteractInterface_ServerOnAttemptInteractIndex])(Interface, InteractType);
+#else
+    return false;
+#endif
+}
+
 float ABuildingActor::GetHealth() const
 {
     Reflection::FParams Params(StaticFunction_GetHealth());

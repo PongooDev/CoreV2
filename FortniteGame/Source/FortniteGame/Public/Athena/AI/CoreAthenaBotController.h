@@ -16,6 +16,7 @@ class AAIController;
 class AActor;
 class APlayerState;
 class ABuildingContainer;
+class AFortAthenaSupplyDrop;
 class ABuildingSMActor;
 class AFortAthenaAircraft;
 class AFortGameModeAthena;
@@ -499,6 +500,7 @@ public:
     // What a landed bot is going for (teammates leave each other's to them, so they loot apart), and where it wanders to.
     const void* GetLootTarget() const { return LootTarget.Get(); }
     const void* GetContainerTarget() const { return ContainerTarget.Get(); }
+    const AFortAthenaSupplyDrop* GetSupplyDropTarget() const { return SupplyDropTarget.Get(); }
     bool GetWanderGoal(FVector& OutGoal) const { OutGoal = WanderGoal; return bHasWanderGoal; }
     // The outfit the bot wears this match (an AthenaCharacter item: its hero gives the bot its class tags).
     UObject* GetLoadoutCharacter() const { return LoadoutCharacter; }
@@ -788,6 +790,8 @@ private:
     // 21.40's _Loot for containers: walk to the nearest unsearched chest or ammo box and search it (its own
     // ServerOnAttemptInteract), then take what comes out. A new one is looked for within MaxDistance.
     bool SearchContainer(float Now, float MaxDistance = 5000.0f);
+    // A supply drop that lands close by: walk to it, hold the interaction and take what comes out (Loot).
+    bool SearchSupplyDrop(float Now);
     // Core's stand-in for the storm's damage, for a pawn the game's storm doesn't reach (bGameStormDamage false): outside
     // the circle, a few health a second by circle. A pawn the game's storm hurts is only logged, once a circle.
     void TakeStormDamage(float Now);
@@ -1338,6 +1342,12 @@ private:
     float ObjectiveClosest = 0.0f;
     float ObjectiveClosestTime = 0.0f;
     TWeakObjectPtr<ABuildingContainer> ContainerTarget;
+    // SearchSupplyDrop's drop, when the bot set off for it, when it looks again, and until when it holds the interaction.
+    TWeakObjectPtr<AFortAthenaSupplyDrop> SupplyDropTarget;
+    float SupplyDropTargetTime = 0.0f;
+    float NextSupplyDropSearch = 0.0f;
+    float SupplyDropSearchUntil = 0.0f;
+    float LastSupplyDropInteractionTime = -100.0f;
     // Loot and containers the bot gave up on (out of reach: above or below it, or it got stuck on the way).
     TArray<const void*> Unreachable;
     // When the bot set off for its loot or container target: one it hasn't reached in a while is out of reach.

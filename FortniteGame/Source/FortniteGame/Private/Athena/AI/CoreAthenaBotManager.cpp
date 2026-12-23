@@ -17,6 +17,7 @@
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/FortPoiVolume.h"
 #include "Athena/FortSafeZoneIndicator.h"
+#include "Athena/FortAthenaSupplyDrop.h"
 #include "Athena/Mutators/FortAthenaMutator_Barrier.h"
 #include "Athena/Mutators/FortAthenaMutator_Payback.h"
 #include "Configuration.h"
@@ -4318,6 +4319,42 @@ int32_t FCoreAthenaBotManager::PlayersLeft() const
     return (Athena ? Athena->AlivePlayers.Num() : 0) + GetAliveBotCount();
 }
 
+void FCoreAthenaBotManager::RefreshSupplyDrops()
+{
+#if WITH_SERVER_CODE
+    // Endgame's carry its stones, which have their own rules (RefreshLoot).
+    AFortGameModeAthena* Athena = GetGameMode();
+    TArray<FCoreAthenaBotSupplyDrop> Previous = MoveTemp(SupplyDrops);
+    SupplyDrops.Empty();
+    if (!Athena || !AFortAthenaSupplyDrop::StaticClass() || IsMutatorControlledMatch())
+    {
+        return;
+    }
+    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(Athena, AFortAthenaSupplyDrop::StaticClass()))
+    {
+        AFortAthenaSupplyDrop* SupplyDrop = Cast<AFortAthenaSupplyDrop>(Actor);
+        if (!SupplyDrop || SupplyDrop->IsPendingKill() || SupplyDrop->IsOpened())
+        {
+            continue;
+        }
+        const FVector Location = LocationOf(SupplyDrop);
+        const FCoreAthenaBotSupplyDrop* Known = Previous.FindByPredicate([SupplyDrop](const FCoreAthenaBotSupplyDrop& Entry) { return Entry.SupplyDrop.Get() == SupplyDrop; });
+        SupplyDrops.Add({ TWeakObjectPtr<AFortAthenaSupplyDrop>(SupplyDrop), Location, Known && (Known->Location - Location).Size() < 10.0f });
+    }
+#endif
+}
+
+void FCoreAthenaBotManager::OnSupplyDropOpened(AFortAthenaSupplyDrop* SupplyDrop)
+{
+    SupplyDrops.RemoveAll([SupplyDrop](const FCoreAthenaBotSupplyDrop& Entry) { return Entry.SupplyDrop.Get() == SupplyDrop; });
+    NextLootRefresh = 0.0f;
+}
+
+int32_t FCoreAthenaBotManager::CountBotsGoingFor(const AFortAthenaSupplyDrop* SupplyDrop) const
+{
+    return static_cast<int32_t>(Algo::CountIf(PlayerBots, [SupplyDrop](const auto& Bot) { return Bot->IsAlive() && Bot->GetSupplyDropTarget() == SupplyDrop; }));
+}
+
 void FCoreAthenaBotManager::UpdateBarrier()
 {
 #if WITH_SERVER_CODE
@@ -4361,6 +4398,7 @@ void FCoreAthenaBotManager::RefreshLoot(float Now)
 {
 #if WITH_SERVER_CODE
     UpdateBarrier();
+    RefreshSupplyDrops();
     Loot.Empty();
     AFortGameModeAthena* Athena = GetGameMode();
     UClass* RangedClass = RangedWeaponClass();

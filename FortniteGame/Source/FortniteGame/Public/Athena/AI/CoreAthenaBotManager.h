@@ -14,6 +14,7 @@
 #include <cstdint>
 
 class ABuildingContainer;
+class AFortAthenaSupplyDrop;
 class AController;
 class FCoreAthenaBotManager;
 class AFortAthenaAircraft;
@@ -69,6 +70,14 @@ struct FCoreAthenaBotContainer
     TWeakObjectPtr<ABuildingContainer> Container;
     FVector Location;
     bool bChest = false;
+};
+
+// A supply drop (or llama) not opened yet; bLanded once it hasn't moved between two looks.
+struct FCoreAthenaBotSupplyDrop
+{
+    TWeakObjectPtr<AFortAthenaSupplyDrop> SupplyDrop;
+    FVector Location;
+    bool bLanded = false;
 };
 
 // A place bots land at (21.40's _SelectNextPOI): a named location (an AFortPoiVolume tagged Athena.Location.POI.*) or a
@@ -279,6 +288,10 @@ public:
     // The island's unsearched chests and ammo boxes, and a container a bot searched (its loot is looked for next tick).
     const TArray<FCoreAthenaBotContainer>& GetContainers() const { return Containers; }
     void OnContainerSearched(ABuildingContainer* Container);
+    const TArray<FCoreAthenaBotSupplyDrop>& GetSupplyDrops() const { return SupplyDrops; }
+    void OnSupplyDropOpened(AFortAthenaSupplyDrop* SupplyDrop);
+    // The bots on their way to a supply drop.
+    int32_t CountBotsGoingFor(const AFortAthenaSupplyDrop* SupplyDrop) const;
     // Navigation for the bots (Core's UAthenaNavSystem): whether the invoker navmesh is up.
     bool HasNavigation() const { return bHasNavigation; }
     AFortGameModeAthena* GetGameMode() const;
@@ -451,6 +464,7 @@ private:
     void RefreshEnemies(float Now);
     void RefreshLoot(float Now);
     void UpdateBarrier();
+    void RefreshSupplyDrops();
     void GatherContainers();
     // The landing spots (at the bus), the bus's path (its location sampled while it flies), and each bot's spot and
     // jump: spread over the reachable spots by their loot, or all at the best one with -CoreBotHotDrop.
@@ -551,6 +565,7 @@ private:
     float NextMonsterRefresh = 0.0f;
     TArray<FCoreAthenaBotLoot> Loot;
     TArray<FCoreAthenaBotContainer> Containers;
+    TArray<FCoreAthenaBotSupplyDrop> SupplyDrops;
     TArray<FCoreAthenaBotLandingSpot> LandingSpots;
     bool bLandingAssigned = false;
     TArray<FAircraftFlight> Flights;

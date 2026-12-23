@@ -32,6 +32,23 @@ static void GetSupplyDropPickupSource(int32_t& OutPickupSourceTypeFlags, uint8_t
     OutPickupSpawnSource = SupplyDrop != Reflection::InvalidEnumValue ? SupplyDrop : 0;
 }
 
+bool AFortAthenaSupplyDrop::IsOpened() const
+{
+    const UObject* const Object = reinterpret_cast<const UObject*>(this);
+    UProperty* const Property = Object->GetClass()->FindPropertyByName(FName(L"Opened", FNAME_Find));
+    return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UBoolProperty) && static_cast<UBoolProperty*>(Property)->GetPropertyValue_InContainer(Object);
+}
+
+float AFortAthenaSupplyDrop::GetSearchTime()
+{
+    float SearchTime = 0.0f;
+    if (Member_InteractionSpeed.IsAvailable())
+    {
+        InteractionSpeed.Eval(0.0f, &SearchTime, TEXT("AFortAthenaSupplyDrop::GetSearchTime"));
+    }
+    return SearchTime;
+}
+
 AFortPickup* AFortAthenaSupplyDrop::SpawnPickup(UFortWorldItemDefinition* ItemDefinition, int32_t NumberToSpawn, AFortPawn* TriggeringPawn, const FVector& Position, const FVector& Direction)
 {
 #if WITH_SERVER_CODE

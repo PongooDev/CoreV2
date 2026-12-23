@@ -120,6 +120,7 @@ public:
     // TraceStartZ, Min as TraceEndZ).
     DefineUStructProperty(FScalableFloat, SupplyDropMinPlacementHeight)
     DefineUStructProperty(FScalableFloat, SupplyDropMaxPlacementHeight)
+    static bool HasSupplyDropPlacementHeights() { return Member_SupplyDropMinPlacementHeight.IsAvailable() && Member_SupplyDropMaxPlacementHeight.IsAvailable(); }
     // The match's storm circles, and how long after the safe zones start the first one comes (AthenaGameData's
     // Default.SafeZone.StartDelay).
     DefineUStructArrayProperty(FFortSafeZoneDefinition, SafeZoneDefinitions)

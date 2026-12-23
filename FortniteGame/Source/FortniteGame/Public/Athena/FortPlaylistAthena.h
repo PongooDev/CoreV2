@@ -12,6 +12,7 @@
 #include "UObject/Object.h"
 
 class UDataTable;
+class UFortSupplyDropInfo;
 class UPlaylistUserOptions;
 class UWorld;
 
@@ -89,6 +90,8 @@ public:
     TArray<FString> GetAdditionalLevelPackageNames() const;
     // The package names of AdditionalLevelsServerOnly (empty before 12.00; Core's name, 21.40 names none).
     TArray<FString> GetAdditionalLevelServerOnlyPackageNames() const;
+    DefineUProperty(TArray<TAssetPtr<UFortSupplyDropInfo>>, SupplyDropInfoList)
+    static bool HasSupplyDropInfoList() { return Member_SupplyDropInfoList.IsAvailable(); }
     DefineUProperty(TAssetPtr<UDataTable>, LootTierData)
     DefineUProperty(TAssetPtr<UDataTable>, LootPackages)
     static bool HasLootTables() { return Member_LootTierData.IsAvailable() && Member_LootPackages.IsAvailable(); }

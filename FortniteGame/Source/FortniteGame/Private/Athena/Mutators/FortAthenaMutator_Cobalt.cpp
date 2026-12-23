@@ -2,6 +2,8 @@
 #include "Athena/Mutators/FortAthenaMutator_Cobalt.h"
 #include "Athena/Mutators/FortAthenaMutator_PerkSystemMutator.h"
 #include "Athena/Mutators/FortAthenaMutatorUtilities.h"
+#include "Athena/FortAthenaMapInfo.h"
+#include "Athena/FortAthenaSupplyDrop.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
@@ -634,6 +636,85 @@ void AFortAthenaMutator_Cobalt::ResetPlayerInventory(AFortPlayerController* Play
 #endif
 }
 
+void AFortAthenaMutator_Cobalt::ScheduleSupplyDrop(FCobaltCombatStormShieldDataEntry& Entry)
+{
+#if WITH_SERVER_CODE
+    // Core's: only for a playlist that lists its own supply drops, which of the Knockouts 13.40's Air Raid alone does.
+    // MinSupplyDropSpawnTime and MaxSupplyDropSpawnTime have defaults (30 and 60) in every one.
+    UWorld* const World = GetWorld();
+    AFortGameStateAthena* const GameState = World && HasSupplyDrops() && UFortSupplyDropInfo::HasSupplyDropClass() && UFortPlaylistAthena::HasSupplyDropInfoList()
+        ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    UFortPlaylistAthena* const Playlist = GameState ? GameState->GetCurrentPlaylist() : nullptr;
+    const TArray<uint8_t>& Teams = Entry.Teams;
+    if (!Playlist || static_cast<const TArray<TAssetPtr<UFortSupplyDropInfo>>&>(Playlist->SupplyDropInfoList).Num() == 0 || Teams.Num() < 2)
+    {
+        return;
+    }
+    const float Min = static_cast<const FScalableFloat&>(MinSupplyDropSpawnTime).GetValueAtLevel(0.0f);
+    const float Max = static_cast<const FScalableFloat&>(MaxSupplyDropSpawnTime).GetValueAtLevel(0.0f);
+    const float Delay = RandomRange(Min, FMath::Max(Min, Max));
+    if (Delay <= 0.0f)
+    {
+        return;
+    }
+    Entry.NextSupplyDropSpawnTime = World->GetTimeSeconds() + Delay;
+    const FWeakObjectPtr WeakThis(reinterpret_cast<UObject*>(this));
+    const FWeakObjectPtr WeakShield(reinterpret_cast<UObject*>(static_cast<AActor*>(Entry.StormShieldActor)));
+    FTimerHandle Handle;
+    World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakThis, WeakShield]()
+    {
+        AFortAthenaMutator_Cobalt* const Mutator = reinterpret_cast<AFortAthenaMutator_Cobalt*>(WeakThis.Get());
+        AAthenaCobaltStormShield* const Shield = reinterpret_cast<AAthenaCobaltStormShield*>(WeakShield.Get());
+        if (Mutator && Shield)
+        {
+            Mutator->SpawnSupplyDrop(Shield);
+        }
+    }), Delay, false);
+#endif
+}
+
+void AFortAthenaMutator_Cobalt::SpawnSupplyDrop(AAthenaCobaltStormShield* Shield)
+{
+#if WITH_SERVER_CODE
+    // The fight, if it still runs.
+    FCobaltCombatStormShieldDataEntry* Fight = nullptr;
+    TStructArray<FCobaltCombatStormShieldDataEntry>& Entries = static_cast<FCobaltCombatStormShieldArray&>(CombatStormShieldArray).Entries;
+    for (int32_t Index = 0; Index < Entries.Num(); ++Index)
+    {
+        FCobaltCombatStormShieldDataEntry& Entry = Entries[Index];
+        if (static_cast<int8_t>(Entry.RoundIndex) == ActiveRound && Entry.bStormShieldActive && static_cast<AActor*>(Entry.StormShieldActor) == reinterpret_cast<AActor*>(Shield))
+        {
+            Fight = &Entry;
+        }
+    }
+    AFortGameStateAthena* const GameState = GetWorld() ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GetWorld()->GetGameState())) : nullptr;
+    UFortPlaylistAthena* const Playlist = GameState ? GameState->GetCurrentPlaylist() : nullptr;
+    AFortAthenaMapInfo* const MapInfo = GameState ? static_cast<AFortAthenaMapInfo*>(GameState->MapInfo) : nullptr;
+    // HasLlamas finds the map info's supply drop functions.
+    if (!Fight || bIsCobaltFinished || !Playlist || !MapInfo || !AFortAthenaMapInfo::HasSupplyDropPlacementHeights() || !AFortAthenaMapInfo::HasLlamas())
+    {
+        return;
+    }
+    const TArray<TAssetPtr<UFortSupplyDropInfo>>& Infos = Playlist->SupplyDropInfoList;
+    UFortSupplyDropInfo* const Info = Infos.Num() > 0 ? Infos[FMath::RandHelper(Infos.Num())].LoadSynchronous() : nullptr;
+    UClass* const SupplyDropClass = Info ? static_cast<UClass*>(Info->SupplyDropClass) : nullptr;
+    if (SupplyDropClass)
+    {
+        // Core's: anywhere in what is left of the shield.
+        const FVector Center = reinterpret_cast<AActor*>(Shield)->GetTransform().GetLocation();
+        const float Radius = AFortMissionStormShield::HasCurrentLocalRadius() && Shield->CurrentLocalRadius > 0.0f ? static_cast<float>(Shield->CurrentLocalRadius) : GetStormShieldRadiusForTeams(Fight->Teams);
+        const FVector Location = MapInfo->PickSupplyDropLocation(Center, Radius);
+        const FRotator Rotation(0.0f, FMath::FRand() * 360.0f, 0.0f);
+        AFortAthenaSupplyDrop* const SupplyDrop = MapInfo->SpawnSupplyDropAtLocation(Location, Rotation, SupplyDropClass, static_cast<const FScalableFloat&>(MapInfo->SupplyDropMaxPlacementHeight).GetValueAtLevel(0.0f),
+            static_cast<const FScalableFloat&>(MapInfo->SupplyDropMinPlacementHeight).GetValueAtLevel(0.0f));
+        const FVector Placed = SupplyDrop ? SupplyDrop->GetTransform().GetLocation() : Location;
+        UE_LOG(LogFortCobalt, Log, TEXT("Knockout: round %d, supply drop %s at (%.0f, %.0f, %.0f), within %.0f of its fight"), static_cast<int32_t>(ActiveRound), *GetNameSafe(SupplyDrop), Placed.X, Placed.Y, Placed.Z,
+            Radius);
+    }
+    ScheduleSupplyDrop(*Fight);
+#endif
+}
+
 void AFortAthenaMutator_Cobalt::BeginRoundTimer()
 {
 #if WITH_SERVER_CODE
@@ -664,6 +745,7 @@ void AFortAthenaMutator_Cobalt::BeginRoundTimer()
                 Target->StormShieldShrinkTimerComplete();
             }
         }), ShrinkDelay, false);
+        ScheduleSupplyDrop(Entry);
     }
     bClientPlaylistTimerStarted = true;
     ForceNetUpdate();

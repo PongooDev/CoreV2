@@ -49,8 +49,10 @@ struct FCobaltCombatStormShieldDataEntry : public FFastArraySerializerItem
     DefineUProperty(TArray<float>, TotalDamageTaken)
     DefineUProperty(FVector2D, Team0RespawnPoint)
     DefineUProperty(FVector2D, Team1RespawnPoint)
+    DefineUProperty(float, NextSupplyDropSpawnTime) // 13.40+
 
 public:
+    static bool HasNextSupplyDropSpawnTime() { return Member_NextSupplyDropSpawnTime.IsAvailable(); }
     static ptrdiff_t GetAwardedFirstEliminationOffset() { return Member_bAwardedFirstEliminationOfRound.IsAvailable() ? Member_bAwardedFirstEliminationOfRound.GetOffsetChecked() : -1; }
 };
 
@@ -133,6 +135,10 @@ public:
     DefineUStructProperty(FScalableFloat, ResetPlayerInventoryBetweenRounds)
     DefineUProperty(TArray<EFortItemType>, ItemTypesToRemove)
     static bool HasInventoryReset() { return Member_ResetPlayerInventoryBetweenRounds.IsAvailable() && Member_ItemTypesToRemove.IsAvailable(); }
+    // 13.40+: the seconds between two supply drops in a fight.
+    DefineUStructProperty(FScalableFloat, MinSupplyDropSpawnTime)
+    DefineUStructProperty(FScalableFloat, MaxSupplyDropSpawnTime)
+    static bool HasSupplyDrops() { return Member_MinSupplyDropSpawnTime.IsAvailable() && Member_MaxSupplyDropSpawnTime.IsAvailable() && FCobaltCombatStormShieldDataEntry::HasNextSupplyDropSpawnTime(); }
 
     static bool IsAvailable();
 
@@ -146,8 +152,10 @@ public:
     void BeginRoundTimer();
     void OnRoundTimerComplete();
     void IncrementActiveRound();
-    // Core's name: the stripped code behind ResetPlayerInventoryBetweenRounds.
+    // Core's names: the stripped code behind ResetPlayerInventoryBetweenRounds and NextSupplyDropSpawnTime.
     void ResetPlayerInventory(AFortPlayerController* PlayerController) const;
+    void ScheduleSupplyDrop(FCobaltCombatStormShieldDataEntry& Entry);
+    void SpawnSupplyDrop(AAthenaCobaltStormShield* Shield);
     int32_t GetFinalRoundIndex() const;
     TArray<AFortPlayerStateAthena*> GetPlayerStatesForTeam(uint8_t Team) const;
     // The radius of a fight's storm shield for the teams in it: StormShieldRadius up to 12.61, from the per-player

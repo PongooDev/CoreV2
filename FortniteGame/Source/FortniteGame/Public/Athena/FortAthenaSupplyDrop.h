@@ -10,6 +10,16 @@ class UFortWorldItemDefinition;
 struct FFortItemEntry;
 struct FVector;
 
+// One kind of supply drop a map or a playlist lists.
+class UFortSupplyDropInfo : public UObject
+{
+    DefineUnrealClass(UFortSupplyDropInfo, FortniteGame)
+
+public:
+    DefineUProperty(UClass*, SupplyDropClass)
+    static bool HasSupplyDropClass() { return StaticClass() && Member_SupplyDropClass.IsAvailable(); }
+};
+
 // Battle Royale's supply drop (AthenaSupplyDrop_02_C; an ABuildingGameplayActor). From 1.10 its SpawnTierDrops spawns
 // each item PickLootDrops rolls through SpawnPickup, where 1.9.1 and earlier called UFortKismetLibrary::K2_SpawnPickupInWorld.
 class AFortAthenaSupplyDrop : public ABuildingActor

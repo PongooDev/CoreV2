@@ -965,6 +965,8 @@ static void InstallHooks()
             AFortAthenaVehicle::HookVehicleInterfaceVTables();
             AFortPlayerController::HookForceEquipValidWeaponVTables();
             UFortGameplayAbility::HookVehicleWeaponNative();
+            // The BluGlo pylons' output: the Difficulty Pylon's vote, the storm shield's growth.
+            ABuildingItemCollectorActor::HookCampaignVTables();
             // Ventures' weapon vending machines (13.30).
             ABuildingPhoenixItemCollectorActor::HookVTables();
         }

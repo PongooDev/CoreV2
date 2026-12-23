@@ -300,6 +300,28 @@ void ABuildingItemCollectorActor::GrantOutput(AFortPlayerController* PlayerContr
         return;
     }
 
+    // A Blueprint that gives the output itself binds this: Save the World's B_BluGloPylon_Diff (the vote for a higher
+    // difficulty) and B_BluGloPylon_DUDEBRO (the storm shield's growth). ConsumeItems (13.30 0x20C3E90) takes the deposit
+    // when a collection has an OutputItem, an OutputItemEntry or an OutputGameplayEffect, or this delegate is bound; no code
+    // left in the build broadcasts it, so the stripped body did. That it replaces the pickups is a best guess from its name.
+    // OutputGameplayEffect isn't applied here: the pylons that set one give the same effect through the ability set their
+    // Blueprint enables (EnableAbilityDeliveryInfo, intact).
+    if (Member_ManualOutputOverride.IsAvailable())
+    {
+        const FMulticastScriptDelegate& ManualOutputOverrideDelegate = ManualOutputOverride;
+        if (ManualOutputOverrideDelegate.IsBound())
+        {
+            struct
+            {
+                AFortPlayerController* InteractingController;
+                UFortWorldItemDefinition* InputItem;
+            } Params{ PlayerController, InputItem };
+            UE_LOG(LogFortBuilding, Log, TEXT("Item collector: %s reached its goal for %s, its Blueprint gives the output"), *GetName(), *PlayerController->GetName());
+            ManualOutputOverrideDelegate.ProcessMulticastDelegate(&Params);
+            return;
+        }
+    }
+
     TStructArray<FCollectorUnitInfo>& Collections = ItemCollections;
     FCollectorUnitInfo* Collection = nullptr;
     for (int32_t Index = 0; Index < Collections.Num() && !Collection; ++Index)
@@ -540,6 +562,26 @@ void ABuildingItemCollectorActor::HookVTables()
     {
         // 11.00+: the virtual's slot in the collector's own vtable (a vending machine's; the upgrade bench overrides it).
         Hooks::SwapVTable(L"ABuildingItemCollectorActor::FinishItemSelectionSetup", *reinterpret_cast<void***>(CollectorDefault), SetupIndex, reinterpret_cast<void*>(&FinishItemSelectionSetupHK));
+    }
+#endif
+}
+
+void ABuildingItemCollectorActor::HookCampaignVTables()
+{
+#if WITH_SERVER_CODE
+    UClass* Class = StaticClass();
+    UObject* CollectorDefault = Class ? Class->GetDefaultObject(false) : nullptr;
+    if (!CollectorDefault || !HasOutputItems() || !Member_ManualOutputOverride.IsAvailable())
+    {
+        return;
+    }
+    // Before 11.00 GrantOutput isn't virtual: its undelayed call was compiled out, so there is no slot to restore.
+    Finder::ResolveItemCollectorGrantOutputLive(CollectorDefault, FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortInteractInterface"));
+    const int32_t GrantOutputIndex = Natives::ABuildingItemCollectorActor_GrantOutputIndex;
+    void** CollectorVTable = *reinterpret_cast<void***>(CollectorDefault);
+    if (GrantOutputIndex >= 0 && Finder::IsStubFunction(reinterpret_cast<uintptr_t>(CollectorVTable[GrantOutputIndex])))
+    {
+        Hooks::SwapVTable(L"ABuildingItemCollectorActor::GrantOutput", CollectorVTable, GrantOutputIndex, reinterpret_cast<void*>(&GrantOutputHK));
     }
 #endif
 }

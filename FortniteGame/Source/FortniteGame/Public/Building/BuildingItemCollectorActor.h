@@ -96,6 +96,8 @@ public:
     // ItemCollectorHandle row's).
     DefineUProperty(bool, bUseInstanceLootValueOverrides)
     DefineUStructArrayProperty(FFortItemQuantityPair, OverrideOutputItems)
+    // Broadcast in place of the pickups when a Blueprint binds it, with (InteractingController, InputItem).
+    DefineUProperty(FMulticastScriptDelegate, ManualOutputOverride)
     // From 8.20: broadcast for each pickup the collector gives. B_Athena_VendingMachine binds PickupSpawned_Bind to it,
     // which counts the pickups and, at MaxItemsToSpawn (Default.VendingMachine.MaxItemsToDrop, 1), plays DoVendDeath and
     // destroys the machine.
@@ -131,6 +133,8 @@ public:
     // 6.20, BeginPlay's call of FinishItemSelectionSetup (the client half the builds keep) goes through
     // FinishItemSelectionSetupHK, for the collectors that begin play after the match's machines were set up.
     static void HookVTables();
+    // Save the World, 11.00+: GrantOutput's slot only (the BluGlo pylons' ManualOutputOverride).
+    static void HookCampaignVTables();
 
 private:
     // LootSpawnWorldTransformOverride when bUseLootSpawnWorldTransformOverride is set, else null (12.50+; both

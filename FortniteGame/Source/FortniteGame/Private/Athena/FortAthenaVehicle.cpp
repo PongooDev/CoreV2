@@ -19,7 +19,9 @@
 #include "Natives.h"
 #include "ObjectLayout.h"
 #include "PhysicsEngine/BodySetup.h"
+#include "GameFramework/Controller.h"
 #include "Pawns/FortPawn.h"
+#include "Pawns/FortPlayerPawn.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
@@ -411,9 +413,72 @@ void AFortAthenaVehicle::SetupToggleableShapeCollision()
 void AFortAthenaVehicle::AbsorbDamageIntoDamagablePart(const FHitResult& Hit)
 {
 #if WITH_SERVER_CODE
-    if (Role != ROLE_Authority || DamageableParts.Num() == 0)
+    const int32_t HitPart = Role == ROLE_Authority ? FindDamageablePart(Hit) : INDEX_NONE;
+    // Not broken already (0), nor with a health.
+    if (HitPart != INDEX_NONE && DamageableParts[HitPart].Health <= -1.0f)
+    {
+        SetDamageablePartHealth(HitPart, 0.0f);
+    }
+#endif
+}
+
+// 13.40's cars: glass has 50 health and a tyre 30 (VehicleConfigs_C's DamageableParts). 21.40 calls this from
+// AFortAthenaVehicle::ModifyIncomingDamage (0x148EF2820), after the game mode's and before the clamp to the vehicle's health; its own
+// body (0x148E86490) is stripped. How much a part absorbs is a best guess from the name and the float&: up to the health it
+// has left, which comes off the vehicle's damage. 13.40 has no data for it (the structs hold only names and MaxHealth).
+void AFortAthenaVehicle::AbsorbDamageIntoDamagablePart(float& Damage, const FGameplayTagContainer&, const FGameplayEffectContextHandle& EffectContext, AController*, AActor*, AFortPlayerPawn*)
+{
+#if WITH_SERVER_CODE
+    if (Role != ROLE_Authority || Damage <= 0.0f || DamageableParts.Num() == 0)
     {
         return;
+    }
+    int32_t HitPart = INDEX_NONE;
+    UAbilitySystemBlueprintLibrary::EffectContextGetHitResult(EffectContext, [this, &HitPart](const FHitResult& Hit) { HitPart = FindDamageablePart(Hit); });
+    const float Health = HitPart != INDEX_NONE ? static_cast<float>(DamageableParts[HitPart].Health) : 0.0f;
+    if (Health > 0.0f)
+    {
+        const float Absorbed = FMath::Min(Damage, Health);
+        SetDamageablePartHealth(HitPart, Health - Absorbed);
+        Damage -= Absorbed;
+    }
+    else if (Health <= -1.0f)
+    {
+        SetDamageablePartHealth(HitPart, 0.0f);
+    }
+#endif
+}
+
+float AFortAthenaVehicle::GetHealth() const
+{
+    Reflection::FParams Params(FindStaticFunction_GetHealth(), true);
+    return Params.Call(const_cast<AFortAthenaVehicle*>(this)) ? Params.Take<float>(L"ReturnValue") : 0.0f;
+}
+
+// The vehicle's Blueprint calls it on the server when it explodes (Valet_BasicCar_Vehicle's OnExplode).
+void AFortAthenaVehicle::DestroyAllDamageableParts()
+{
+#if WITH_SERVER_CODE
+    if (Role == ROLE_Authority)
+    {
+        SetDamageablePartHealth(INDEX_NONE, 0.0f);
+    }
+#endif
+}
+
+DEFINE_FUNCTION(AFortAthenaVehicle::execDestroyAllDamageableParts)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortAthenaVehicle*>(Context)->DestroyAllDamageableParts();
+    P_NATIVE_END;
+}
+
+int32_t AFortAthenaVehicle::FindDamageablePart(const FHitResult& Hit) const
+{
+    if (DamageableParts.Num() == 0)
+    {
+        return INDEX_NONE;
     }
     // ElementIndex is replicated with the shooter's hit (FHitResult::NetSerialize, 13.00 0x464A630); 0xFF when the hit has
     // none. It numbers a shape of the hit's own Component, so a hit on another one (the ground or the building the vehicle
@@ -423,7 +488,7 @@ void AFortAthenaVehicle::AbsorbDamageIntoDamagablePart(const FHitResult& Hit)
     static const UProperty* const ComponentProperty = HitStruct ? HitStruct->FindPropertyByName(FName(L"Component", FNAME_Find)) : nullptr;
     if (!ElementIndexProperty || ElementIndexProperty->ElementSize != sizeof(uint8_t) || !ComponentProperty || ComponentProperty->ElementSize != sizeof(FWeakObjectPtr))
     {
-        return;
+        return INDEX_NONE;
     }
     FWeakObjectPtr HitComponent;
     FMemory::Memcpy(&HitComponent, reinterpret_cast<const uint8_t*>(&Hit) + ComponentProperty->GetOffset_ForInternal(), sizeof(HitComponent));
@@ -445,24 +510,36 @@ void AFortAthenaVehicle::AbsorbDamageIntoDamagablePart(const FHitResult& Hit)
             UE_LOG(LogFortVehicle, Log, TEXT("Vehicle parts: %s was hit on shape %d of %s, not a part (parts are shapes %d to %d)"), *GetName(), ElementIndex, Component ? *Component->GetName() : TEXT("nothing"),
                 DamageableParts[0].ShapeIndex, DamageableParts[DamageableParts.Num() - 1].ShapeIndex);
         }
-        return;
     }
-    // Broken already (0), or with a health.
-    if (DamageableParts[HitPart].Health > -1.0f)
+    return HitPart;
+}
+
+void AFortAthenaVehicle::SetDamageablePartHealth(int32_t PartIndex, float Health)
+{
+#if WITH_SERVER_CODE
+    if (DamageableParts.Num() == 0)
     {
         return;
     }
-
     TStructArray<FVehicleDamageablePart> Prev;
     const int32_t PartSize = DamageableParts.ElementSize();
     Prev.AddZeroed(DamageableParts.Num(), PartSize);
     FMemory::Memcpy(Prev.GetData(), DamageableParts.GetData(), static_cast<size_t>(DamageableParts.Num()) * PartSize);
-    DamageableParts[HitPart].Health = 0.0f;
+    for (int32_t Index = 0; Index < DamageableParts.Num(); ++Index)
+    {
+        if (PartIndex == INDEX_NONE || PartIndex == Index)
+        {
+            DamageableParts[Index].Health = Health;
+        }
+    }
     // The server's own: the shape stops blocking shots, and the vehicle's OnDamageablePartHealthChanged runs.
     Natives::AFortAthenaVehicle_OnRep_DamageableParts(this, Prev);
     Prev.Empty();
     ForceNetUpdate();
-    UE_LOG(LogFortVehicle, Log, TEXT("Vehicle parts: part %d of %s broke (shape %d)"), HitPart, *GetName(), ElementIndex);
+    if (PartIndex == INDEX_NONE || Health <= 0.0f)
+    {
+        UE_LOG(LogFortVehicle, Log, TEXT("Vehicle parts: part %d of %s broke (shape %d)"), PartIndex, *GetName(), PartIndex != INDEX_NONE ? static_cast<int32_t>(DamageableParts[PartIndex].ShapeIndex) : INDEX_NONE);
+    }
 #endif
 }
 
@@ -679,6 +756,28 @@ bool AFortAthenaVehicle::FuelLeakCheckHK(AFortAthenaVehicle* This, const FHitRes
     return false;
 }
 
+// 13.40 (CL-14113327) keeps ModifyIncomingDamage (0x1E7B150; the cars' own, slot 0x106 0x124D210, ends in it) without
+// AbsorbDamageIntoDamagablePart, which by 21.40's order stood at 0x1E7B2BE, before GetHealth. The vehicle binds the slot to its
+// health set's DamageModifier (0x1E81850), whose answer is the damage the vehicle takes. The part gets the damage from before
+// the clamp; 0 is a hit that doesn't count (the vehicle's own driver, a teammate) or a vehicle out of health.
+float AFortAthenaVehicle::ModifyIncomingDamageHK(AFortAthenaVehicle* This, float Damage, const FGameplayTagContainer& InTags, const FGameplayEffectContextHandle& EffectContext, AController* EventInstigator, AActor* DamageCauser)
+{
+    const FModifyIncomingDamageFunction* const OG = ModifyIncomingDamageOGs.Find(*reinterpret_cast<void***>(This));
+    const float Modified = OG ? (*OG)(This, Damage, InTags, EffectContext, EventInstigator, DamageCauser) : Damage;
+    if (Modified <= 0.0f || This->Role != ROLE_Authority)
+    {
+        return Modified;
+    }
+    float Remaining = Damage;
+    This->AbsorbDamageIntoDamagablePart(Remaining, InTags, EffectContext, EventInstigator, DamageCauser, EventInstigator ? Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(EventInstigator->GetPawn())) : nullptr);
+    if (Remaining >= Damage)
+    {
+        return Modified;
+    }
+    // What the part left over, with the game mode's factor on it. An answer cut down to the vehicle's health doesn't tell the factor.
+    return Modified < This->GetHealth() ? Modified * (Remaining / Damage) : FMath::Min(Modified, Remaining);
+}
+
 void AFortAthenaVehicle::HookDamageableParts()
 {
 #if WITH_SERVER_CODE
@@ -694,12 +793,24 @@ void AFortAthenaVehicle::HookDamageableParts()
     void* const Setup = VehicleVTable[SetupIndex];
     void* const LeakCheck = VehicleVTable[LeakIndex];
     SetupToggleableShapeCollisionOG = reinterpret_cast<decltype(SetupToggleableShapeCollisionOG)>(Setup);
+    UFunction* const ModifyDamage = FindStaticFunction_ModifyIncomingDamage();
+    const int32_t ModifyIndex = ModifyDamage && UAbilitySystemBlueprintLibrary::HasEffectContextGetHitResult() ? Finder::ImplementationIndex(ModifyDamage) : -1;
     int32_t Swapped = 0;
     for (TObjectIterator<UClass> It; It; ++It)
     {
         UObject* const ClassDefault = It->IsChildOf(StaticClass()) ? It->GetDefaultObject(false) : nullptr;
         void** const VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
-        // A class with its own of either keeps both.
+        // A fuel leak check of its own (13.40's cars, 0x1248950) can't tell a hit: the damage itself does.
+        if (VTable && ModifyIndex >= 0 && VTable[SetupIndex] == Setup && VTable[LeakIndex] != LeakCheck && VTable[LeakIndex] != reinterpret_cast<void*>(&FuelLeakCheckHK))
+        {
+            ModifyIncomingDamageOGs.Add(VTable, reinterpret_cast<FModifyIncomingDamageFunction>(VTable[ModifyIndex]));
+            Hooks::SwapVTable(L"AFortAthenaVehicle::SetupToggleableShapeCollision", VTable, SetupIndex, reinterpret_cast<void*>(&SetupToggleableShapeCollisionHK));
+            Hooks::SwapVTable(L"AFortAthenaVehicle::ModifyIncomingDamage", VTable, ModifyIndex, reinterpret_cast<void*>(&ModifyIncomingDamageHK));
+            UE_LOG(LogFortVehicle, Log, TEXT("Finder: %s's damageable parts take their damage from ModifyIncomingDamage (slot 0x%X)"), *It->GetName(), ModifyIndex);
+            ++Swapped;
+            continue;
+        }
+        // A class with its own setup keeps both.
         if (VTable && VTable[SetupIndex] == Setup && VTable[LeakIndex] == LeakCheck)
         {
             Hooks::SwapVTable(L"AFortAthenaVehicle::SetupToggleableShapeCollision", VTable, SetupIndex, reinterpret_cast<void*>(&SetupToggleableShapeCollisionHK));
@@ -708,6 +819,11 @@ void AFortAthenaVehicle::HookDamageableParts()
         }
     }
     UE_LOG(LogFortVehicle, Log, TEXT("Finder: the vehicles' damageable parts are restored in %d vehicle classes"), Swapped);
+    if (UFunction* const DestroyParts = FindStaticFunction_DestroyAllDamageableParts(); DestroyParts && Finder::ExecRunsStub(DestroyParts) && (Natives::FFrame_Step || Finder::ResolveScriptFrame()))
+    {
+        DestroyParts->SetNativeFunc(&execDestroyAllDamageableParts);
+        UE_LOG(LogFortVehicle, Log, TEXT("Hook AFortAthenaVehicle::DestroyAllDamageableParts: native"));
+    }
 #endif
 }
 

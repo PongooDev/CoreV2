@@ -197,3 +197,17 @@ float UAbilitySystemBlueprintLibrary::EvaluateAttributeValueWithTagsAndBase(UAbi
     bSuccess = Params.Take<bool>(L"bSuccess");
     return Params.Take<float>(L"ReturnValue");
 }
+
+void UAbilitySystemBlueprintLibrary::EffectContextGetHitResult(const FGameplayEffectContextHandle& EffectContext, TFunctionRef<void(const FHitResult&)> Function)
+{
+    // The build's FHitResult, whose size Core doesn't know: it stays in the call's own frame.
+    Reflection::FParams Params(FindStaticFunction_EffectContextGetHitResult(), true);
+    if (!Params.CopyStruct(L"EffectContext", &EffectContext) || !Params.Call(StaticClass()->GetDefaultObject()))
+    {
+        return;
+    }
+    if (const void* const Hit = Params.GetAddress(L"ReturnValue"))
+    {
+        Function(*static_cast<const FHitResult*>(Hit));
+    }
+}

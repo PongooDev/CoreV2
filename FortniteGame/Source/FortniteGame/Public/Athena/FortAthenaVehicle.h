@@ -9,12 +9,15 @@
 #include "UObject/ScriptDelegates.h"
 #include "UObject/Stack.h"
 
+class AController;
 class AFortPawn;
 class AFortPlayerPawn;
 class IFortVehicleInterface;
 class UFortVehicleSeatWeaponComponent;
 class UFortWeaponItemDefinition;
 class USkinnedMeshComponent;
+struct FGameplayEffectContextHandle;
+struct FGameplayTagContainer;
 struct FHitResult;
 
 // The physics state a vehicle's driver sends the server: FReplicatedAthenaVehiclePhysicsState to 8.40,
@@ -130,6 +133,9 @@ class AFortAthenaVehicle : public APawn
     DefineBitfieldUProperty(bCanPassengerPawnsTakeDamage)
     DefineUFunction(GetAllPassengers)
     DefineUFunction(OnImpactDamageApplied)
+    DefineUFunction(ModifyIncomingDamage)
+    DefineUFunction(DestroyAllDamageableParts)
+    DefineUFunction(GetHealth)
 
 public:
     // Broadcast when the vehicle runs out of health (DeadVehicle, InTags, EventInstigator, DamageCauser), and when its
@@ -163,8 +169,13 @@ public:
 
     // 13.00+: the replicated DamageableParts (the Choppa's windows), whose server side the client builds strip.
     void SetupToggleableShapeCollision();
-    // 21.40's name; Epic's takes the damage, its tags and its effect context (see the .cpp).
+    // 13.40+: 21.40's name and signature. Takes what the struck part absorbs off Damage.
+    void AbsorbDamageIntoDamagablePart(float& Damage, const FGameplayTagContainer& InTags, const FGameplayEffectContextHandle& EffectContext, AController* EventInstigator, AActor* DamageCauser,
+        AFortPlayerPawn* FortPlayerPawn);
+    // The same for the vehicles whose damage only shows its hit (see the .cpp).
     void AbsorbDamageIntoDamagablePart(const FHitResult& Hit);
+    float GetHealth() const;
+    void DestroyAllDamageableParts();
 
     // 13.00+: what a collision does to the vehicle's health and its riders' (21.40's name and signature), stripped.
     void ApplyImpactDamage(const FVehicleImpactBucket& Impact);
@@ -188,6 +199,10 @@ private:
     UFortVehicleConfigs* GetVehicleConfigs() const;
     // The component tagged BulletCollisionComponentTag, whose body the parts' shapes are in.
     USkinnedMeshComponent* GetBulletCollisionComponent() const;
+    // The part whose shape Hit struck, else INDEX_NONE.
+    int32_t FindDamageablePart(const FHitResult& Hit) const;
+    // INDEX_NONE: every part.
+    void SetDamageablePartHealth(int32_t PartIndex, float Health);
     static void HookDamageableParts();
     static void HookImpactDamage();
     // OnActorHit's (FActorHitSignature).
@@ -197,6 +212,12 @@ private:
     static inline void (*SetupToggleableShapeCollisionOG)(AFortAthenaVehicle* This) = nullptr;
     static void SetupToggleableShapeCollisionHK(AFortAthenaVehicle* This);
     static bool FuelLeakCheckHK(AFortAthenaVehicle* This, const FHitResult& Hit);
+    using FModifyIncomingDamageFunction = float (*)(AFortAthenaVehicle* This, float Damage, const FGameplayTagContainer& InTags, const FGameplayEffectContextHandle& EffectContext, AController* EventInstigator,
+        AActor* DamageCauser);
+    // Each class's own, by its vtable.
+    static inline TMap<void**, FModifyIncomingDamageFunction> ModifyIncomingDamageOGs;
+    static float ModifyIncomingDamageHK(AFortAthenaVehicle* This, float Damage, const FGameplayTagContainer& InTags, const FGameplayEffectContextHandle& EffectContext, AController* EventInstigator, AActor* DamageCauser);
+    DECLARE_FUNCTION(execDestroyAllDamageableParts);
     static void ServerUpdatePhysicsParams_ImplementationHK(AFortAthenaVehicle* This, const FReplicatedAthenaVehiclePhysicsState& InState);
     static void ServerMove_ImplementationHK(AFortAthenaVehicle* This, const FReplicatedAthenaVehiclePhysicsState& InState);
     static void ServerUpdateInputParams_ImplementationHK(AFortAthenaVehicle* This, const FReplicatedAthenaVehicleInputState& InState);

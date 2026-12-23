@@ -80,4 +80,11 @@ public:
 class AFortTeamInfoAthena : public AFortTeamInfo
 {
     DefineUnrealClass(AFortTeamInfoAthena, FortniteGame)
+
+public:
+    // Core's: sets bTeamIsDead as the team goes out (AFortPlayerControllerAthena::PlaceTeamOut has why). False where the
+    // build has none or it was set already.
+    bool SetTeamIsDead();
+    // TeamPlacement (unreflected), which the end of the match gives each team; 0 before it, or where the build has none.
+    int32_t GetTeamPlacement() const;
 };

@@ -2,6 +2,7 @@
 #include "FortTeamInfo.h"
 #include "Building/BuildingActor.h"
 #include "Finder.h"
+#include "Math/UnrealMathUtility.h"
 #include "Natives.h"
 #include "Player/FortPlayerState.h"
 #include "Pawns/FortPawn.h"
@@ -119,4 +120,22 @@ void AFortTeamInfo::AddSpottedActor(AFortPlayerController* Spotter, AActor* Spot
         OnDied.AddUnique(OnDiedDelegate);
     }
 #endif
+}
+
+bool AFortTeamInfoAthena::SetTeamIsDead()
+{
+    if (!Finder::ResolveTeamIsDeadLive())
+    {
+        return false;
+    }
+    uint8_t& bTeamIsDead = *(reinterpret_cast<uint8_t*>(this) + Natives::AFortTeamInfoAthena_bTeamIsDead);
+    const bool bWasDead = bTeamIsDead != 0;
+    bTeamIsDead = 1;
+    return !bWasDead;
+}
+
+int32_t AFortTeamInfoAthena::GetTeamPlacement() const
+{
+    // The int after bTeamIsDead, as the finder has it (12.00 +0x380 after +0x37C, 13.00 +0x388 after +0x384).
+    return Finder::ResolveTeamIsDeadLive() ? FMath::Max(*reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(this) + Natives::AFortTeamInfoAthena_bTeamIsDead + 4), 0) : 0;
 }

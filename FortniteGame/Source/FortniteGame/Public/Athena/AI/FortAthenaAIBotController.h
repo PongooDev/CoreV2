@@ -116,6 +116,9 @@ public:
     // A bot's controller hears its pawn's OnFortPlayerDied (FCoreAthenaBotController::OnFortPlayerDied for Core's own bots).
     // Bound before anything else on the new pawn, so it runs first in the broadcast. False where it can't be bound.
     static bool BindCoreBotFortPlayerDied(AController* Controller, AFortPlayerPawnAthena* Pawn);
+    // Core's: one of the build's player bots other than Except is still in the match on this player state's team, or waits
+    // to respawn.
+    static bool HasTeamBotsLeft(const AFortPlayerStateAthena* State, const AFortAthenaAIBotController* Except = nullptr);
     // An earned elimination by one of Epic's player bots goes to its KillScore (Core's backport bots count their own,
     // FCoreAthenaBotController::AddKill). False when the killer isn't one.
     static bool AddPlayerBotKill(AFortGameModeAthena* GameMode, AFortPlayerStateAthena* KillerState);

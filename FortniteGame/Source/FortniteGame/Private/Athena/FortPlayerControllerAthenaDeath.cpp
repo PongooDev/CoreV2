@@ -735,7 +735,7 @@ static bool IsTeamOut(AFortPlayerControllerAthena* PlayerController)
     return true;
 }
 
-void AFortPlayerControllerAthena::PlaceTeamOut(AFortGameStateAthena* GameState)
+void AFortPlayerControllerAthena::PlaceTeamOut(AFortGameStateAthena* GameState, int32_t Place)
 {
     AFortPlayerStateAthena* AthenaState = AthenaStateOf(this);
     if (!AthenaState || !GameState || !Natives::AFortPlayerControllerAthena_SetTeamPlace)
@@ -749,7 +749,7 @@ void AFortPlayerControllerAthena::PlaceTeamOut(AFortGameStateAthena* GameState)
         return;
     }
 #endif
-    Natives::AFortPlayerControllerAthena_SetTeamPlace(this, GameState->TeamsLeft);
+    Natives::AFortPlayerControllerAthena_SetTeamPlace(this, Place);
     // The team info's bTeamIsDead (CoreV2 #1022): from 11.00 the bots' win, the end once no player is left (12.00
     // 0x17AF9C0, from the RemoveFromAlivePlayers that follows), places every AFortTeamInfoAthena with members that has neither
     // TeamPlacement 1 nor bTeamIsDead, the first ones as winners: with it unset, the last players' own team (the
@@ -757,11 +757,11 @@ void AFortPlayerControllerAthena::PlaceTeamOut(AFortGameStateAthena* GameState)
     // stripped: 12.00's writes at the member's offset are other classes', and 21.40's PDB names no setter); best
     // guess at Epic's place, as the team goes out. Not for a deferred place, which the end of the
     // match still gives (its placing, 12.00 0x17AF740, can skip teams with bTeamIsDead).
-    AFortTeamInfo* const PlayerTeam = Finder::ResolveTeamIsDeadLive() && AFortPlayerState::HasPlayerTeam() ? static_cast<AFortTeamInfo*>(AthenaState->PlayerTeam) : nullptr;
-    if (AFortTeamInfoAthena* const Team = PlayerTeam ? Cast<AFortTeamInfoAthena>(reinterpret_cast<UObject*>(PlayerTeam)) : nullptr)
+    AFortTeamInfo* const PlayerTeam = AFortPlayerState::HasPlayerTeam() ? static_cast<AFortTeamInfo*>(AthenaState->PlayerTeam) : nullptr;
+    AFortTeamInfoAthena* const Team = PlayerTeam ? Cast<AFortTeamInfoAthena>(reinterpret_cast<UObject*>(PlayerTeam)) : nullptr;
+    if (Team && Team->SetTeamIsDead())
     {
-        *(reinterpret_cast<uint8_t*>(Team) + Natives::AFortTeamInfoAthena_bTeamIsDead) = 1;
-        UE_LOG(LogFortDeath, Log, TEXT("PlaceTeamOut: %s was the last of %s, which is dead (bTeamIsDead)"), *GetName(), *Team->GetName());
+        UE_LOG(LogFortDeath, Log, TEXT("PlaceTeamOut: %s's team %s is dead (bTeamIsDead)"), *GetName(), *Team->GetName());
     }
 }
 
@@ -1136,7 +1136,7 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
     }
     else if (bTeamOut)
     {
-        PlaceTeamOut(GameState);
+        PlaceTeamOut(GameState, GameState->TeamsLeft);
     }
     FCoreAthenaBotManager* BotManager = FCoreAthenaBotManager::Get();
     if (BotManager)

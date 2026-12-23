@@ -37,6 +37,7 @@
 #include "Items/FortInventoryOwnerInterface.h"
 #include "Items/FortPickup.h"
 #include "FortGlobals.h"
+#include "FortTeamInfo.h"
 #include "Weapons/FortWeapon.h"
 #include "Log.h"
 #include "Natives.h"
@@ -2684,6 +2685,10 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
         // map (filled from those members) holds any player state, so with the bot itself in it no bot was ever destroyed
         // ("NumDestroyed = 0"). The dead bot leaves its squad: a squad's dead bots go once none of it is left.
         GameState->RemovePlayerStateFromGameMemberInfo(PlayerState);
+        if (GameMode)
+        {
+            GameMode->OnTeamBotOut(this, PlayerState);
+        }
         const FWeakObjectPtr WeakGameMode(GameMode);
         World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakGameMode]()
         {
@@ -2704,6 +2709,34 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
         *(KillerState && KillerState != PlayerState ? L"eliminated by " + KillerState->GetPlayerName() : (Eliminator ? L"eliminated by " + Eliminator->GetName() : FString(L"nobody's elimination"))),
         bDisplayOnKillFeed ? L"" : L", no kill feed line", bAwardsPoints ? L"" : L", no elimination credit", bRespawning ? L", respawns: still in the match" : L"");
 #endif
+}
+
+bool AFortAthenaAIBotController::HasTeamBotsLeft(const AFortPlayerStateAthena* State, const AFortAthenaAIBotController* Except)
+{
+#if WITH_SERVER_CODE
+    AFortTeamInfo* const Team = State && AFortPlayerState::HasPlayerTeam() && AFortTeamInfo::HasTeamMembers() && FCoreAthenaBotManager::HasNativePlayerBots()
+        ? static_cast<AFortTeamInfo*>(State->PlayerTeam) : nullptr;
+    if (!Team)
+    {
+        return false;
+    }
+    const ptrdiff_t RespawnTimerHandle = Natives::AFortAthenaAIBotController_RespawnAfterDeathTimerHandle;
+    for (AController* const Member : static_cast<const TArray<AController*>&>(Team->TeamMembers))
+    {
+        AFortAthenaAIBotController* const Bot = Member ? Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(Member)) : nullptr;
+        if (!Bot || Bot == Except || !Bot->IsAnAthenaGameParticipant())
+        {
+            continue;
+        }
+        const AFortPawn* const BotPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(Bot->GetPawn()));
+        if ((BotPawn && !BotPawn->bTearOff && !BotPawn->bIsDying)
+            || (RespawnTimerHandle > 0 && *reinterpret_cast<const uint64_t*>(reinterpret_cast<const uint8_t*>(Bot) + RespawnTimerHandle) != 0))
+        {
+            return true;
+        }
+    }
+#endif
+    return false;
 }
 
 bool AFortAthenaAIBotController::AddPlayerBotKill(AFortGameModeAthena* GameMode, AFortPlayerStateAthena* KillerState)

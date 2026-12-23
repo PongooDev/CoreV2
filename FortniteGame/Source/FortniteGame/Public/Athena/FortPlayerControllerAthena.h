@@ -586,8 +586,8 @@ public:
     static void ReleaseCreativePortal(AFortPlayerState* PlayerState);
     // Whether the world's match is a Creative playlist's (bEnableCreativeMode, from 6.01).
     static bool IsCreativeMatch(const UObject* WorldContextObject);
-    // Core's: the player is the last of their team to go out of the match, still counted in TeamsLeft: the team's place.
-    void PlaceTeamOut(AFortGameStateAthena* GameState);
+    // Core's: the player's team goes out of the match, in this place.
+    void PlaceTeamOut(AFortGameStateAthena* GameState, int32_t Place);
     // From 7.00, where the build strips them: the Creative RPCs above, and the redirect of ServerLoadPlotForPortal's
     // stripped call.
     static void HookCreativeVTables();

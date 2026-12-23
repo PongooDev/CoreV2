@@ -7,6 +7,7 @@
 #include "Athena/AI/AthenaNavSystem.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
+#include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/CoreGalileoMeshRoot.h"
 #include "Athena/CoreSnowMeshRoot.h"
 #include "Athena/FortAthenaAircraft.h"
@@ -1641,6 +1642,21 @@ static void CheckMatchResults(AFortGameModeAthena* GameMode, FMatchResults& Resu
             {
                 Player.Place = Other.Place;
             }
+        }
+    }
+
+    // The end of the match places players only (13.00 0x1D63820): one who was out and left before it, with only the build's
+    // bots of their team still in, has the place it gave the team.
+    AFortGameStateAthena* const EndedGameState = AthenaGameStateOf(GameMode);
+    const bool bEnded = EndedGameState && EndedGameState->GamePhase >= EAthenaGamePhase::GetEndGame() && AFortPlayerState::HasPlayerTeam() && FCoreAthenaBotManager::HasNativePlayerBots();
+    for (auto& [AccountId, Player] : Results.Players)
+    {
+        for (int32_t Index = 0; bEnded && Player.Place == 0 && !Player.bReported && !IsPlayerHere(GameState, AccountId) && Index < PlayerArray.Num(); ++Index)
+        {
+            AFortPlayerStateAthena* const Other = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerArray[Index]));
+            AFortTeamInfo* const Team = Other && static_cast<uint8_t>(Other->TeamIndex) == Player.Team ? static_cast<AFortTeamInfo*>(Other->PlayerTeam) : nullptr;
+            const AFortTeamInfoAthena* const AthenaTeam = Team ? Cast<AFortTeamInfoAthena>(reinterpret_cast<UObject*>(Team)) : nullptr;
+            Player.Place = AthenaTeam ? AthenaTeam->GetTeamPlacement() : 0;
         }
     }
 
@@ -5435,7 +5451,7 @@ void AFortGameModeAthena::K2_OnLogout(AController* ExitingController)
     }
     State->SecondsAlive = State->GetSecondsAlive();
     const uint8_t Team = static_cast<uint8_t>(State->TeamIndex);
-    bool bTeamOut = !BotManager || !BotManager->HasPlayersTeamBotsLeft(Team);
+    bool bTeamOut = (!BotManager || !BotManager->HasPlayersTeamBotsLeft(Team)) && !AFortAthenaAIBotController::HasTeamBotsLeft(State);
     for (AFortPlayerControllerAthena* Other : Alive)
     {
         AFortPlayerStateAthena* OtherState = Other && Other != Player ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Other->PlayerState))) : nullptr;
@@ -5448,7 +5464,7 @@ void AFortGameModeAthena::K2_OnLogout(AController* ExitingController)
     const bool bPlace = !bEscaped && bTeamOut && GameState->TeamsLeft > 1 && !ShouldDeferPlayerTeamPlacementOnPawnDied(reinterpret_cast<AController*>(Player));
     if (bPlace)
     {
-        Player->PlaceTeamOut(GameState);
+        Player->PlaceTeamOut(GameState, GameState->TeamsLeft);
     }
     if (FMatchResults* Results = MatchResultsOf(this))
     {
@@ -5471,6 +5487,79 @@ void AFortGameModeAthena::K2_OnLogout(AController* ExitingController)
     if (BotManager)
     {
         BotManager->HoldNativeWinCheck(GameState, IsSquadPlay(GameState));
+    }
+#endif
+}
+
+void AFortGameModeAthena::OnTeamBotOut(AFortAthenaAIBotController* Bot, AFortPlayerStateAthena* BotState)
+{
+#if WITH_SERVER_CODE
+    AFortGameStateAthena* const GameState = AthenaGameStateOf(this);
+    AFortTeamInfo* const Team = BotState && AFortPlayerState::HasPlayerTeam() && AFortTeamInfo::HasTeamMembers() ? static_cast<AFortTeamInfo*>(BotState->PlayerTeam) : nullptr;
+    if (!GameState || !Team || GameState->GamePhase <= EAthenaGamePhase::GetAircraft() || AFortAthenaAIBotController::HasTeamBotsLeft(BotState, Bot))
+    {
+        return;
+    }
+    const TArray<AFortPlayerControllerAthena*>& Alive = AlivePlayers;
+    TArray<AFortPlayerControllerAthena*> Players;
+    for (AController* const Member : static_cast<const TArray<AController*>&>(Team->TeamMembers))
+    {
+        AFortPlayerControllerAthena* const Player = Member ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Member)) : nullptr;
+        if (Player && Alive.Contains(Player))
+        {
+            return;
+        }
+        if (Player)
+        {
+            Players.Add(Player);
+        }
+    }
+    // A bots' own team too: once no player is left, the bots' win (12.00 0x17AF9C0, 13.00 0x1D40E70) goes to the first
+    // teams with members and without it, and a dead bot stays a member until its controller is destroyed.
+    AFortTeamInfoAthena* const AthenaTeam = Cast<AFortTeamInfoAthena>(reinterpret_cast<UObject*>(Team));
+    if (AthenaTeam && AthenaTeam->SetTeamIsDead())
+    {
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: team %d's last bot is out, the team is dead (bTeamIsDead, %d teams left)"), static_cast<int32_t>(static_cast<uint8_t>(BotState->TeamIndex)),
+            static_cast<int32_t>(GameState->TeamsLeft));
+    }
+    const uint8_t TeamIndex = static_cast<uint8_t>(BotState->TeamIndex);
+    FMatchResults* const Results = MatchResultsOf(this);
+    if (GameState->GamePhase >= EAthenaGamePhase::GetEndGame() || !Results || !Natives::AFortPlayerControllerAthena_SetTeamPlace)
+    {
+        return;
+    }
+    // The place its players would have got as the last of them went out (AFortPlayerControllerAthena::OnPawnDied): the
+    // build's RemoveFromAliveBots (12.61 0x194D860) has no part for it. Epic likely placed the team there. It ran before
+    // this and took the team off TeamsLeft
+    // (12.61 OnAgentDied 0x1692470; 11.31 0x12A9720, from
+    // OnPossesedPawnDied 0x12AB760): OnPossess bound it to the pawn first. 11.00 binds a native handler instead, order unread.
+    const int32_t Place = GameState->TeamsLeft + 1;
+    bool bPlaced = false;
+    for (AFortPlayerControllerAthena* const Player : Players)
+    {
+        AFortPlayerStateAthena* const State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Player->PlayerState)));
+        if (State && State->Place <= 0 && !ShouldDeferPlayerTeamPlacementOnPawnDied(reinterpret_cast<AController*>(Player)))
+        {
+            Player->PlaceTeamOut(GameState, Place);
+            bPlaced = true;
+        }
+    }
+    // And those who left: the match's results are looked at the tick after this death.
+    for (auto& [AccountId, Player] : Results->Players)
+    {
+        if (Players.Num() == 0 && Player.Team == TeamIndex && Player.Place == 0 && !Player.bReported)
+        {
+            Player.Place = Place;
+            bPlaced = true;
+        }
+    }
+    if (bPlaced)
+    {
+        if (HasForceKickAfterDeath())
+        {
+            QueueTeamForServerRemoval(TeamIndex);
+        }
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: team %d, a player's, is out with its last bot (place %d, %d teams left)"), static_cast<int32_t>(TeamIndex), Place, static_cast<int32_t>(GameState->TeamsLeft));
     }
 #endif
 }

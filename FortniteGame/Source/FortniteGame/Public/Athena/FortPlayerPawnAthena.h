@@ -43,8 +43,10 @@ public:
     // How many teammates are reviving the pawn (AFortPlayerControllerAthena::ServerDBNOReviveStarted and Interrupted).
     DefineUProperty(uint8_t, DBNORevivalStacking)
     static bool HasDBNORevivalStacking() { return Member_DBNORevivalStacking.IsAvailable(); }
-    // The pawn the death camera turns to (the eliminator's), set by the controller's pawn-death handler.
+    // The pawn the death camera turns to (the eliminator's), set by the controller's pawn-death handler, and who a player
+    // spectating this pawn watches next (AFortGameModeAthena::HandlePawnDied sets a bot's).
     DefineUProperty(APawn*, KillerForSpectatorRotation)
+    static bool HasKillerForSpectatorRotation() { return Member_KillerForSpectatorRotation.IsAvailable(); }
     // The pawn is relevant to its whole team, not only its squad (IsNetRelevantFor, 3.2 0x9EEEA0), so its
     // teammates see it on the map wherever it is. AFortGameModeAthena::FinishRestartPlayer (0x9B6310) sets it on a player's
     // new pawn in a large team game, but not in 50v50.

@@ -53,6 +53,7 @@
 #include "Athena/FortGameSessionDedicatedAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
+#include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlayerControllerAthenaXPComponent.h"
 #include "Creative/FortCreativePortalManager.h"
 #include "Creative/FortVolume.h"
@@ -5100,6 +5101,23 @@ void AFortGameModeAthena::HandlePawnDied()
 #endif
 }
 
+// Who the players spectating a dead pawn watch next: SpectateOnDeath, which looks every two seconds, takes the dead view
+// target's KillerForSpectatorRotation (6.00 0xC6C450; 7.40 0xD92DA0 and 13.00 0x1DCC0E0 in the pick it calls), a
+// teammate first. Without one it is the first pawn alive, whoever that is. A player's pawn gets it from OnPawnDied; a
+// player bot's, and the pawn of a player who left (AFortDisconnectedAIController), have no such controller, and nothing
+// here set it for them. Best guess at Epic's place: the pawn's death, which OnDied is.
+static void SetKillerForSpectators(AActor* DamagedActor, AController* InstigatedBy)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerPawnAthena* Pawn = AFortPlayerPawnAthena::HasKillerForSpectatorRotation() ? Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(DamagedActor)) : nullptr;
+    APawn* const KillerPawn = InstigatedBy ? InstigatedBy->GetPawn() : nullptr;
+    if (Pawn && KillerPawn && KillerPawn != static_cast<APawn*>(Pawn) && !static_cast<APawn*>(Pawn->KillerForSpectatorRotation))
+    {
+        Pawn->KillerForSpectatorRotation = KillerPawn;
+    }
+#endif
+}
+
 // A player bot's death, logged with its killer, place and whether its controller was still in the aircraft (Core's).
 static void LogBotDeath(AFortGameModeAthena* GameMode, AActor* DamagedActor, float Damage, AController* InstigatedBy, AActor* DamageCauser, const FVector& HitLocation, FName BoneName)
 {
@@ -5551,6 +5569,7 @@ DEFINE_FUNCTION(AFortGameModeAthena::execHandlePawnDied)
     P_FINISH;
     P_NATIVE_BEGIN;
     AFortGameModeAthena* GameMode = static_cast<AFortGameModeAthena*>(Context);
+    SetKillerForSpectators(reinterpret_cast<AActor*>(Object(L"DamagedActor")), reinterpret_cast<AController*>(Object(L"InstigatedBy")));
     LogBotDeath(GameMode, reinterpret_cast<AActor*>(Object(L"DamagedActor")), Damage ? *static_cast<const float*>(Damage) : 0.0f, reinterpret_cast<AController*>(Object(L"InstigatedBy")),
         reinterpret_cast<AActor*>(Object(L"DamageCauser")), HitLocation ? *static_cast<const FVector*>(HitLocation) : FVector(), BoneName ? *static_cast<const FName*>(BoneName) : FName());
     GameMode->HandlePawnDied();

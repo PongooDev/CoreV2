@@ -237,6 +237,11 @@ public:
     // Gives PlayerController what is still flying to Pawn, as its arrival would (Core's; the build's own is a pawn virtual,
     // see AFortPlayerControllerAthena::DropInventoryOnDeath). The number given.
     static int32_t GiveIncomingPickups(AFortPawn* Pawn, AFortPlayerController* PlayerController);
+    // Core's, for an actor that is picked up without an AFortPickup (a Gas Can). The first drops the held item when ItemEntry has no
+    // room, as a pickup's swap does, and says whether it did; the second gives ItemEntry with that swap, what doesn't fit goes down
+    // at the pawn.
+    static bool DropHeldItemForSwap(AFortPlayerController* PlayerController, const FFortItemEntry& ItemEntry);
+    static bool GiveItemEntryToPlayer(AFortPlayerController* PlayerController, const FFortItemEntry& ItemEntry);
     void SetOptionalMissionGuid(const FGuid& InMissionGuid);
     void OnRep_PickupLocationData();
 

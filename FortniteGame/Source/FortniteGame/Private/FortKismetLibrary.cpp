@@ -1015,6 +1015,33 @@ DEFINE_FUNCTION(UFortKismetLibrary::execGetAIGoalManager)
     P_NATIVE_END;
 }
 
+// An actor picked up through its own Blueprint gives its item here (13.40's Gas Can, BGA_Petrol_Pickup; 13.20's bouncer and remote
+// explosive). With a full backpack its client lets the player take it only where the held item can go (CountInventoryOverflowFromAddingItem
+// with bFromPickup, 13.40 0x294BA30 -> AFortPlayerControllerAthena's 0x1F44D50), so the server swaps, as for a pickup. Without it the item
+// went past the backpack, where Battle Royale shows nothing. Only a BuildingGameplayActor's give: Creative's devices are props, and
+// loadouts, abilities and game modes give items the player didn't pick up.
+static bool SwapForGivingActor(const UObject* Giver, UObject* InventoryOwner, UFortWorldItemDefinition* ItemDefinition, int32_t NumberToGive, int32_t Level)
+{
+#if WITH_SERVER_CODE
+    static UClass* const GameplayActorClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.BuildingGameplayActor");
+    AFortPlayerController* const PlayerController = Giver && GameplayActorClass && Giver->IsA(GameplayActorClass) ? Cast<AFortPlayerController>(InventoryOwner) : nullptr;
+    if (!PlayerController || !ItemDefinition || NumberToGive <= 0 || !AFortGameModeAthena::GetCurrent(PlayerController))
+    {
+        return false;
+    }
+    UScriptStruct* const EntryStruct = FFortItemEntry::StaticStruct();
+    TArray<uint8_t> EntryStorage;
+    EntryStorage.AddZeroed(static_cast<int32_t>(EntryStruct->GetStructureSize()));
+    FFortItemEntry* const ItemEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
+    FFortItemEntry::Construct(ItemEntry, ItemDefinition, NumberToGive, FMath::Max(Level, 0));
+    const bool bSwapped = AFortPickup::DropHeldItemForSwap(PlayerController, *ItemEntry);
+    EntryStruct->DestroyStruct(ItemEntry);
+    return bSwapped;
+#else
+    return false;
+#endif
+}
+
 DEFINE_FUNCTION(UFortKismetLibrary::execGiveItemToInventoryOwner)
 {
     // 8.20 added ItemLevel (CL-5625478's exec, 0x1892310, reads five parameters). Reading four left the call's bytecode
@@ -1042,8 +1069,28 @@ DEFINE_FUNCTION(UFortKismetLibrary::execGiveItemToInventoryOwner)
     }
     P_FINISH;
     P_NATIVE_BEGIN;
+    const bool bSwapped = SwapForGivingActor(P_STACK.Object, Z_Param_InventoryOwner.GetObject(), Z_Param_ItemDefinition, Z_Param_NumberToGive, Z_Param_ItemLevel);
     GiveItemToInventoryOwner(Z_Param_InventoryOwner, Z_Param_ItemDefinition, Z_Param_NumberToGive, Z_Param_bNotifyPlayer, Z_Param_ItemLevel,
         GivesLoadedWeapons(Z_Param_InventoryOwner.GetObject()), false, Z_Param_PickupInstigatorHandle);
+    if (bSwapped && AFortPlayerController::FindStaticFunction_ClientEquipItem())
+    {
+        // The swapped-in item goes into the player's hands (AFortPickup::GivePickupToPlayer). The give adds new items at the end.
+        AFortPlayerController* const PlayerController = Cast<AFortPlayerController>(Z_Param_InventoryOwner.GetObject());
+        const TArray<UFortWorldItem*>& Instances = static_cast<FFortItemList&>(static_cast<AFortInventory*>(PlayerController->WorldInventory)->Inventory).ItemInstances;
+        for (int32_t Index = Instances.Num() - 1; Index >= 0; --Index)
+        {
+            if (!Instances[Index])
+            {
+                continue;
+            }
+            const FFortItemEntry& Entry = Instances[Index]->ItemEntry;
+            if (static_cast<UFortItemDefinition*>(Entry.ItemDefinition) == Z_Param_ItemDefinition && !Entry.inventory_overflow_date)
+            {
+                PlayerController->ClientEquipItem(Entry.ItemGuid, true);
+                break;
+            }
+        }
+    }
     P_NATIVE_END;
 }
 

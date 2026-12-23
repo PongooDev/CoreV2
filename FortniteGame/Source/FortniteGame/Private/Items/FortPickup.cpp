@@ -332,6 +332,59 @@ static bool DropRequestedItemForSwap(AFortPlayerController* PlayerController, co
     return true;
 }
 
+bool AFortPickup::DropHeldItemForSwap(AFortPlayerController* PlayerController, const FFortItemEntry& ItemEntry)
+{
+#if WITH_SERVER_CODE
+    const AFortPawn* const Pawn = PlayerController->MyFortPawn;
+    const AFortWeapon* const HeldWeapon = Pawn && !AFortPlayerController::HasQuickBars() ? static_cast<AFortWeapon*>(Pawn->CurrentWeapon) : nullptr;
+    const UFortItemDefinition* DroppedDefinition = nullptr;
+    return HeldWeapon && DropRequestedItemForSwap(PlayerController, ItemEntry, HeldWeapon->ItemEntryGuid, DroppedDefinition);
+#else
+    return false;
+#endif
+}
+
+bool AFortPickup::GiveItemEntryToPlayer(AFortPlayerController* PlayerController, const FFortItemEntry& ItemEntry)
+{
+#if WITH_SERVER_CODE
+    const bool bSwapped = DropHeldItemForSwap(PlayerController, ItemEntry);
+    UFortWorldItem* GivenItem = nullptr;
+    const int32_t Given = GiveItemEntry(PlayerController, ItemEntry, -1, &GivenItem);
+    if (Given > 0)
+    {
+        UFortItemCollectedParams::SendItemCollected(PlayerController, Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry.ItemDefinition)), Given);
+    }
+    // As GivePickupToPlayer: the new item goes into the player's hands.
+    if (bSwapped && GivenItem && AFortPlayerController::FindStaticFunction_ClientEquipItem())
+    {
+        PlayerController->ClientEquipItem(static_cast<FFortItemEntry&>(GivenItem->ItemEntry).ItemGuid, true);
+    }
+    AFortPawn* const Pawn = PlayerController->MyFortPawn;
+    bool bDropped = false;
+    if (Given < ItemEntry.Count && Pawn)
+    {
+        UScriptStruct* const EntryStruct = FFortItemEntry::StaticStruct();
+        TArray<uint8_t> EntryStorage;
+        EntryStorage.AddZeroed(static_cast<int32_t>(EntryStruct->GetStructureSize()));
+        FFortItemEntry* const Leftover = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
+        EntryStruct->InitializeStruct(Leftover);
+        EntryStruct->CopyScriptStruct(Leftover, &ItemEntry);
+        Leftover->Count = ItemEntry.Count - Given;
+        const FVector Location = Pawn->GetTransform().GetLocation();
+        if (AFortPickup* const Pickup = CreatePickup(PlayerController->GetWorld(), *Leftover, &Location))
+        {
+            Pickup->TossPickup(Location, Pawn, 0);
+            bDropped = true;
+        }
+        EntryStruct->DestroyStruct(Leftover);
+    }
+    // True once the item has left its giver, into the backpack or onto the ground.
+    return Given > 0 || bDropped;
+#else
+    return false;
+#endif
+}
+
 static int32_t DropFocusedItemForSwap(AFortPlayerController* PlayerController, const FFortItemEntry& ItemEntry, const UFortItemDefinition*& OutDroppedDefinition)
 {
     const UFortItemDefinition* ItemDefinition = ItemEntry.ItemDefinition;

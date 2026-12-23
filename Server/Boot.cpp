@@ -164,6 +164,7 @@
 #include "Abilities/FortGameplayAbility_SpyTech_GrantItem.h"
 #include "Abilities/FortGameplayAbility_SpyTech_GrantItemMulti.h"
 #include "Items/FortHeldObjectComponent.h"
+#include "Items/InventoryManagementLibrary.h"
 #include "Missions/FortMissionLibrary.h"
 #include "AbilitySystemComponent.h"
 #include "VivoxVoiceChatToken.h"
@@ -698,6 +699,7 @@ static void InstallHooks()
         UFortGameplayAbility::HookNatives();
         UFortGameplayAbilityAthena_PeriodicItemGrant::HookNatives();
         UFortHeldObjectComponent::HookNatives();
+        UInventoryManagementLibrary::HookNatives();
         AFortWeapon::HookNatives();
         AFortPlayerController::HookVTables();
         AFortPlayerControllerZone::HookVTables();

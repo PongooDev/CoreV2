@@ -11951,6 +11951,65 @@ bool Finder::ResolveMutatorOnMutatorAddedLive()
     return true;
 }
 
+bool Finder::ResolveMutatorOnGameModeMutatorRegisteredLive(ptrdiff_t DamageMultiplierOffset)
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::AFortGameplayMutator_OnGameModeMutatorRegisteredIndex >= 0;
+    }
+    bSearched = true;
+    void** const DamageVTable = DamageMultiplierOffset > 0 ? CdoVTable(L"/Script/FortniteGame.FortAthenaMutator_EnvironmentalDamage") : nullptr;
+    void** const MutatorVTable = DamageVTable ? CdoVTable(L"/Script/FortniteGame.FortAthenaMutator") : nullptr;
+    if (!MutatorVTable)
+    {
+        return false;
+    }
+    // AFortAthenaMutator's own is empty. The class's compares DamageMultiplier with 0 (ucomiss xmm0, [rbx+disp32]) and leaves
+    // through a jump to AFortGameStateAthena::SetEnvironmentDamageBlocked (mov [rcx+disp32], dl; ret): 12.00 0x192ADA0, 12.61
+    // 0x1ACC690, 13.00 0x1ED9DA0, 13.20 0x1F55020, 13.30 0x1FBEA00, the one function of that shape in the mutators' code.
+    int32_t Found = -1;
+    for (int32_t Index = 0; Index < 0x200; ++Index)
+    {
+        const uintptr_t Base = VTableEntry(MutatorVTable, Index);
+        const uintptr_t Own = VTableEntry(DamageVTable, Index);
+        if (!Base || !Own)
+        {
+            break;
+        }
+        const uintptr_t End = Own != Base && Finder::IsStubFunction(Base) ? Finder::FunctionEnd(Own) : 0;
+        const uintptr_t Compare = End > Own && End - Own <= 0x100 ? FindInstruction(Own, End, { 0x0F, 0x2E, 0x83 }) : 0;
+        if (!Compare || *reinterpret_cast<const int32_t*>(Compare + 3) != DamageMultiplierOffset)
+        {
+            continue;
+        }
+        bool bSetsFlag = false;
+        for (uintptr_t Jump = FindInstruction(Compare, End, { 0xE9 }); Jump && Jump + 5 <= End && !bSetsFlag; Jump = FindInstruction(Jump + 1, End, { 0xE9 }))
+        {
+            const uintptr_t Setter = Jump + 5 + *reinterpret_cast<const int32_t*>(Jump + 1);
+            bSetsFlag = Setter >= Finder::TextBegin() && Setter + 7 <= Finder::TextEnd() && Byte(Setter) == 0x88 && Byte(Setter + 1) == 0x91 && Byte(Setter + 6) == 0xC3;
+        }
+        if (!bSetsFlag)
+        {
+            continue;
+        }
+        if (Found >= 0)
+        {
+            Log::Warning(L"Finder: AFortAthenaMutator_EnvironmentalDamage's OnGameModeMutatorRegistered could be slot 0x{:X} or 0x{:X}, vehicles keep breaking what the playlist protects", Found, Index);
+            return false;
+        }
+        Found = Index;
+    }
+    if (Found < 0)
+    {
+        Log::Warning(L"Finder: AFortAthenaMutator_EnvironmentalDamage's OnGameModeMutatorRegistered not found, vehicles keep breaking what the playlist protects");
+        return false;
+    }
+    Natives::AFortGameplayMutator_OnGameModeMutatorRegisteredIndex = Found;
+    Log::Info(L"Finder: AFortGameplayMutator's OnGameModeMutatorRegistered is slot 0x{:X} (0x{:X})", Found, VTableEntry(DamageVTable, Found) - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveMutatorIsBlockingXPLive()
 {
     static bool bSearched = false;

@@ -1147,6 +1147,9 @@ namespace Finder
     // AFortAthenaMutator's FortGameStateAthena_OnMutatorAdded (Natives::AFortAthenaMutator_OnMutatorAddedIndex), off
     // AFortAthenaMutator_GameDifficulty's vtable. False on builds without that class.
     bool ResolveMutatorOnMutatorAddedLive();
+    // AFortGameplayMutator's OnGameModeMutatorRegistered (Natives::AFortGameplayMutator_OnGameModeMutatorRegisteredIndex), off
+    // AFortAthenaMutator_EnvironmentalDamage's vtable. False on builds without that class.
+    bool ResolveMutatorOnGameModeMutatorRegisteredLive(ptrdiff_t DamageMultiplierOffset);
     // AFortAthenaMutator's FortGameStateAthena_IsBlockingXP (Natives::AFortAthenaMutator_IsBlockingXPIndex), off
     // AFortAthenaMutator_SpecialEvent's vtable. False before 11.31 (11.21's has no such override).
     bool ResolveMutatorIsBlockingXPLive();

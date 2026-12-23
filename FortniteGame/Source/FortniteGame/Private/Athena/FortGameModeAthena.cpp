@@ -5129,6 +5129,17 @@ void AFortGameModeAthena::HandleCurrentPlaylistLoaded(const FGameplayTagContaine
             reinterpret_cast<AFortAthenaMutator_Gibson*>(Mutator)->MakeSquadCompositionLibrary();
         }
     }
+    // Best guess: Epic's game mode calls OnGameModeMutatorRegistered as each mutator registers with it. No call of the slot on
+    // a mutator was found on 12.61, so it runs here, once the playlist's have all registered. For this class alone: VehicleSwap's
+    // would add the surfboards' vehicle override, whose event Core-Backend doesn't send, and no 13.00 or 13.20 playlist has
+    // the only other override's class, SafezoneBlacklist.
+    if (AFortAthenaMutator_EnvironmentalDamage::StaticClass())
+    {
+        for (AActor* const Mutator : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(this), AFortAthenaMutator_EnvironmentalDamage::StaticClass()))
+        {
+            reinterpret_cast<AFortAthenaMutator_EnvironmentalDamage*>(Mutator)->OnGameModeMutatorRegistered();
+        }
+    }
     RequestNativeBotSettings(this);
     if (AFortGameStateAthena* GameState = AthenaGameStateOf(this))
     {

@@ -319,6 +319,20 @@ public:
     uint8_t FortGameStateAthena_OnMutatorAdded(AFortGameStateAthena& GameState);
 };
 
+// How much damage the environment takes (Party Royale's EnvironmentalDamageMutator, 13.00 to 13.20: DamageMultiplier 0).
+class AFortAthenaMutator_EnvironmentalDamage : public AFortAthenaMutator
+{
+    DefineUnrealClass(AFortAthenaMutator_EnvironmentalDamage, FortniteGame)
+
+public:
+    DefineUProperty(float, DamageMultiplier)
+    // 21.40's OnGameModeMutatorRegistered (12.61 slot 0xC5, 0x1ACC690, intact), a virtual of AFortGameplayMutator, which Core
+    // doesn't declare: with DamageMultiplier 0 it sets the game state's bEnvironmentDamageBlocked (21.40's name, not
+    // reflected). Its one reader skips a vehicle breaking what it drives into (12.61 0x1A6C9E0). Nothing where the build has
+    // no slot.
+    void OnGameModeMutatorRegistered();
+};
+
 // The playlist's low gravity (6.01 on; 7.30's One Shot, Playlist_Low_Squads: ModifierDefinition_Low's Mutator_Low_C,
 // CustomGravityData { 0.377, 0.75, 896, 550, 1100 }). The game state asks it for the gravity a new pawn gets.
 class AFortAthenaMutator_GravityMultiplier : public AFortAthenaMutator

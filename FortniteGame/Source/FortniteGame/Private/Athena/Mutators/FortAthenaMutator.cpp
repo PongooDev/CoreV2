@@ -188,6 +188,18 @@ uint8_t AFortAthenaMutator_GameDifficulty::FortGameStateAthena_OnMutatorAdded(AF
     return 0;
 }
 
+void AFortAthenaMutator_EnvironmentalDamage::OnGameModeMutatorRegistered()
+{
+#if WITH_SERVER_CODE
+    if (Member_DamageMultiplier.IsAvailable() && Finder::ResolveMutatorOnGameModeMutatorRegisteredLive(Member_DamageMultiplier.GetOffsetChecked()))
+    {
+        CallVirtual<void>(this, Natives::AFortGameplayMutator_OnGameModeMutatorRegisteredIndex);
+        UE_LOG(LogFort, Log, TEXT("%s registered with the game mode: environment damage x%.2f%s"), *GetName(), static_cast<float>(DamageMultiplier),
+            DamageMultiplier == 0.0f ? L", vehicles break nothing" : L"");
+    }
+#endif
+}
+
 bool AFortAthenaMutator::FortGameStateAthena_IsBlockingXP()
 {
 #if WITH_SERVER_CODE

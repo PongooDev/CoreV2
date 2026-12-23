@@ -947,6 +947,9 @@ namespace Natives
     // AFortAthenaMutator's FortGameStateAthena_OnMutatorAdded (21.40's name, slot 0x140 there; CL-5046157 slot 0xDB): char
     // (Mutator, AFortGameStateAthena&). AFortAthenaMutator_GameDifficulty alone has a body (0xE00740). -1 where not found.
     inline int32_t AFortAthenaMutator_OnMutatorAddedIndex = -1;
+    // AFortGameplayMutator's OnGameModeMutatorRegistered (21.40's name, slot 0xD8 there; 12.61 slot 0xC5): void (Mutator).
+    // -1 where not found.
+    inline int32_t AFortGameplayMutator_OnGameModeMutatorRegisteredIndex = -1;
     // AFortAthenaMutator's FortGameStateAthena_IsBlockingXP (21.40's name, slot 0x155 there; 12.61 slot 0x119): bool
     // (Mutator). AFortAthenaMutator_SpecialEvent alone has a body (12.61 0x1B0E670). -1 where not found.
     inline int32_t AFortAthenaMutator_IsBlockingXPIndex = -1;

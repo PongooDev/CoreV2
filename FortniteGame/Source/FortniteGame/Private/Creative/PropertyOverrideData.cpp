@@ -81,10 +81,19 @@ void FPropertyOverrideData::FlushPropertyOverrideRepl(const FPropertyOverrideDat
         AFortPropertyOverrideReplShared* Global = AFortPropertyOverrideReplShared::Get(GetReplProviderObj().Get());
         Shared = Global && &Global->ReplOverrides == Repl ? Global : nullptr;
     }
-    if (Shared)
+    if (!Shared)
     {
-        Shared->FlushNetDormancy();
+        return;
     }
+    // 9.40-10.31: the game state's holder is DORM_DormantAll too, and a flush alone isn't enough (#793, likely #786: an option's
+    // later values never reached a client that had joined, only a rejoin showed them), as on 10.40 (#830,
+    // UFortPropertyOverrideReplComponent::BeginPlay). Woken with its first value, it stays awake as 9.30's.
+    if (Shared->NetDormancy > DORM_Awake)
+    {
+        Shared->SetNetDormancy(DORM_Awake);
+        UE_LOG(LogFortCreative, Log, TEXT("PLAYER OPTIONS: %s, the shared override values, is kept awake"), *Shared->GetName());
+    }
+    Shared->FlushNetDormancy();
 }
 
 int32_t FPropertyOverrideData::CountUnlistedSharedIds(const AFortPropertyOverrideReplShared*& OutHolder) const

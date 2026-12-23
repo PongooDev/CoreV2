@@ -458,6 +458,42 @@ void UAbilitySystemComponent::InternalServerTryActiveAbility(FGameplayAbilitySpe
 #endif
 }
 
+// What the character has in hand and the montage its mesh plays. Fortnite's pawn blocks abilities from the equip
+// (Gameplay.Action.Player.ChangeEquipment) until the equip montage's end on the server, so both are in the line.
+static FString DescribeEquipment(ACharacter* Character)
+{
+    static UFunction* const GetAnimInstance = FindObject<UFunction>(nullptr, L"/Script/Engine.SkeletalMeshComponent:GetAnimInstance");
+    static UFunction* const GetCurrentActiveMontage = FindObject<UFunction>(nullptr, L"/Script/Engine.AnimInstance:GetCurrentActiveMontage");
+    static UFunction* const GetPosition = FindObject<UFunction>(nullptr, L"/Script/Engine.AnimInstance:Montage_GetPosition");
+    FString Description;
+    UProperty* const WeaponProperty = reinterpret_cast<UObject*>(Character)->GetClass()->FindPropertyByName(FName(L"CurrentWeapon", FNAME_Find));
+    if (WeaponProperty)
+    {
+        UObject* const Weapon = *reinterpret_cast<UObject* const*>(reinterpret_cast<const uint8_t*>(Character) + WeaponProperty->GetOffset_ForInternal());
+        Description += L" holds " + GetNameSafe(Weapon);
+        UProperty* const EquippingProperty = Weapon ? Weapon->GetClass()->FindPropertyByName(FName(L"bIsEquippingWeapon", FNAME_Find)) : nullptr;
+        if (EquippingProperty && *(reinterpret_cast<const uint8_t*>(Weapon) + EquippingProperty->GetOffset_ForInternal()))
+        {
+            Description += L" (equipping)";
+        }
+        Description += L";";
+    }
+    static UProperty* const MeshProperty = ACharacter::StaticClass()->FindPropertyByName(FName(L"Mesh", FNAME_Find));
+    UObject* const Mesh = MeshProperty ? *reinterpret_cast<UObject* const*>(reinterpret_cast<const uint8_t*>(Character) + MeshProperty->GetOffset_ForInternal()) : nullptr;
+    Reflection::FParams Instance(GetAnimInstance, true);
+    UObject* const AnimInstance = GetAnimInstance && Mesh && Instance.Call(Mesh) ? Instance.Take<UObject*>(L"ReturnValue") : nullptr;
+    Description += L" anim instance " + GetNameSafe(AnimInstance);
+    Reflection::FParams Current(GetCurrentActiveMontage, true);
+    UObject* const Montage = GetCurrentActiveMontage && AnimInstance && Current.Call(AnimInstance) ? Current.Take<UObject*>(L"ReturnValue") : nullptr;
+    if (Montage)
+    {
+        Reflection::FParams Position(GetPosition, true);
+        const bool bHasPosition = GetPosition && Position.Set(L"Montage", Montage) && Position.Call(AnimInstance);
+        Description += L" plays " + GetNameSafe(Montage) + (bHasPosition ? FString::Printf(L" at %.2f s", Position.Take<float>(L"ReturnValue")) : FString());
+    }
+    return Description + L";";
+}
+
 FString UAbilitySystemComponent::DescribeActivationFailure(const FGameplayAbilitySpec& Spec) const
 {
     // The native's checks, in its order: a valid owner and avatar, an avatar that isn't a simulated proxy, the user
@@ -494,6 +530,16 @@ FString UAbilitySystemComponent::DescribeActivationFailure(const FGameplayAbilit
             + L", " + FString::FromInt(Spec.ReplicatedInstances.Num() + Spec.NonReplicatedInstances.Num()) + L" instances";
         FGameplayTagContainer OwnedTags;
         GetOwnedGameplayTags(OwnedTags);
+        if (OwnedTags.GameplayTags.Num() == 0)
+        {
+            // Where the interface's place in the component isn't known (8.00 on, as in HasAllMatchingGameplayTags).
+            static UFunction* const GetOwnedTags = FindObject<UFunction>(nullptr, L"/Script/GameplayTags.GameplayTagAssetInterface:GetOwnedGameplayTags");
+            Reflection::FParams Params(GetOwnedTags, true);
+            if (GetOwnedTags && Params.Call(const_cast<UAbilitySystemComponent*>(this)))
+            {
+                OwnedTags = Params.Take<FGameplayTagContainer>(L"TagContainer");
+            }
+        }
         for (UGameplayAbility* const Instance : Spec.NonReplicatedInstances)
         {
             Description += Instance && Instance->IsActive() ? L" (active)" : L"";
@@ -516,6 +562,7 @@ FString UAbilitySystemComponent::DescribeActivationFailure(const FGameplayAbilit
                 Description += L" movement mode " + FString::FromInt(static_cast<int32_t>(static_cast<uint8_t>(Movement->MovementMode))) + L"/"
                     + FString::FromInt(static_cast<int32_t>(static_cast<uint8_t>(Movement->CustomMovementMode))) + L";";
             }
+            Description += DescribeEquipment(Character);
         }
         FGameplayAbilitySpecContainer& Container = const_cast<UAbilitySystemComponent*>(this)->ActivatableAbilities;
         TStructArray<FGameplayAbilitySpec>& Items = Container.Items;

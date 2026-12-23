@@ -20,7 +20,11 @@ public:
     // Redirects ConsumeItems' four removal calls and puts GrantOutput in its stripped slot. Called by
     // ABuildingItemCollectorActor::HookVTables once the collector's ConsumeItems and GrantOutput slots are known.
     static void HookVTables();
+    // The bench's own FinishItemSelectionSetup slot (SetupIndex), which its BeginPlay jumps to: a bench that begins play
+    // after the map's were rolled gets its roll there (AFortAthenaMapInfo::RollLateWeaponUpgradeMachine).
+    static void HookSelectionSetup(int32_t SetupIndex);
 
 private:
+    static void FinishItemSelectionSetupHK(ABuildingItemWeaponUpgradeActor* This);
     static void GrantOutputHK(ABuildingItemWeaponUpgradeActor* This, AFortPlayerController* PlayerController, UFortWorldItemDefinition* UpgradedItem);
 };

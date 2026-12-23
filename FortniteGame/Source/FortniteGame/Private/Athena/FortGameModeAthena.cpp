@@ -777,7 +777,9 @@ static const UFunction* DelegateSignature(UClass* Class, const wchar_t* Property
         ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
 }
 
-// Core's: Epic's call to AFortAthenaMapInfo::SpawnLlamas went with the stripped server code. 3.3 keeps no call to it
+// Core's: Epic calls AFortAthenaMapInfo::SpawnLlamas from the game mode's OnPlaylistDataLoaded, after the safe zone
+// locations (21.40 0x148FD22D3 calls 0x148F141F0, an empty body; the empty calls on the map info at 5.41 0xBF4731, 6.00
+// 0xC28971, 7.40 0xD4C321, 8.51 0xFA8153 and 10.40 0x11D1CE4 are there too). 3.3 keeps no call to it
 // (no call to the shared empty function has the map info as this), so it can't be redirected. The llamas are placed
 // when the bus is under way (HandleGamePhaseChanged), the match's playlist final by then: their quantity rows are
 // AthenaGameData's, which a playlist's own game data replaces (as for the spawn percents), and the match's playlist
@@ -785,9 +787,8 @@ static const UFunction* DelegateSignature(UClass* Class, const wchar_t* Property
 //
 // The Creative hub has none (#1140): its map info is DefaultMapInfo_C too and the Creative game data
 // (AthenaCompositeGD_Creative) answers Default.Llamas.QuantityMin/Max with 100, but no Creative playlist ever had Supply
-// Llamas, so Epic's stripped caller skipped Creative-mode playlists (bEnableCreativeMode, from 6.01). Best guess: the
-// caller is gone from every build (no "SPAWNLLAMA" or LlamaQuantity reader left in 12.41), and Creative's playlists also
-// skip the aircraft (bSkipAircraft), whose phase may be where Epic placed them. Battle Lab (bEnableCreativeMode,
+// Llamas, so Epic's stripped code skipped Creative-mode playlists (bEnableCreativeMode, from 6.01; a best guess, as no
+// LlamaQuantity reader is left in 12.41). Battle Lab (bEnableCreativeMode,
 // Athena.BattleLab) keeps its llamas as before: it is a Battle Royale sandbox on its own island, not the hub.
 static void SpawnMapLlamas(AFortGameModeAthena* GameMode)
 {
@@ -810,7 +811,9 @@ void AFortGameModeAthena::ApplyContainerSpawnPercents()
     // AFortAthenaMapInfo's TreasureChestClass and AmmoBoxClass with their Min/MaxSpawnPercent (from 1.7.2). The code that
     // read them is server-only and no client build has it (Core-Docs Athena-Gameplay-1.7.2.md §2.4), so every placed chest
     // spawned: on Epic's servers 50 to 70% of them did (#205). Still none in 12.00, 12.61 or 21.40 (the percents' names
-    // are only reflection strings). Best guess at Epic's moment: each container's ABuildingContainer::WorldReady (21.40
+    // are only reflection strings). From 5.41 the likelier moment is OnPlaylistDataLoaded, whose empty calls on the map
+    // info are its spawners (SpawnMapLlamas has the addresses); the bus stays, as nobody sees the difference. Before that,
+    // best guess at Epic's moment: each container's ABuildingContainer::WorldReady (21.40
     // 0x149553B60, 12.61 0xFFFF80099AC13270, 12.00 0xFFFF80089058C640, 10.40 0xFFFF800893D6D7C0, 7.40 0xFFFF8009E1262A30:
     // the older two only set flag bits on authority, no roll), whose 21.40 Athena-game-mode block casts the game
     // state, sets its flags and ends on OnBecomeRelevant (the bots' loot octree, not a roll: BuildingContainer.h); the
@@ -3411,6 +3414,7 @@ static void SpawnMapVendingMachines(AFortGameModeAthena* GameMode)
     if (MapInfo)
     {
         MapInfo->UpdateVendingMachines();
+        MapInfo->UpdateWeaponUpgradeMachines();
     }
 }
 
@@ -4201,6 +4205,10 @@ void AFortGameModeAthena::ApplyPlaylistDataTablesOnce()
     TablesGameMode = this;
     TablesPlaylistId = AppliedPlaylistId(this);
     TakeDefaultLootRows();
+    if (const AFortAthenaMapInfo* const MapInfo = AFortAthenaMapInfo::StaticClass() ? FindMapInfo(GetWorld()) : nullptr)
+    {
+        MapInfo->TakeBaseSpawnRows();
+    }
     Natives::AFortGameModeAthena_ApplyPlaylistDataTables(this);
     TablesLoot = PlaylistLootTables(this, TablesPlaylistId);
     if (TablesPlaylistId >= 0)

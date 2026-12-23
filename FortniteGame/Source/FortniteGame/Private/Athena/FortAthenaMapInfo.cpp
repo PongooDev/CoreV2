@@ -2,6 +2,7 @@
 #include "Athena/FortAthenaMapInfo.h"
 #include "Athena/FortAthenaSupplyDrop.h"
 #include "Athena/FortGameStateAthena.h"
+#include "Athena/FortPlaylistAthena.h"
 #include "Building/BuildingItemCollectorActor.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/World.h"
@@ -29,6 +30,10 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 static TWeakObjectPtr<UWorld> VendingWorld;
 // The map info that did.
 static TWeakObjectPtr<AFortAthenaMapInfo> VendingMapInfo;
+// The map info whose world's placed upgrade benches UpdateWeaponUpgradeMachines rolled (RollLateWeaponUpgradeMachine).
+static TWeakObjectPtr<AFortAthenaMapInfo> UpgradeMapInfo;
+// The spawn rows' values before any playlist's game data (TakeBaseSpawnRows).
+static TMap<FName, float> BaseSpawnRows;
 
 bool AFortAthenaMapInfo::HasLlamas()
 {
@@ -374,5 +379,111 @@ void AFortAthenaMapInfo::SetUpLateVendingMachine(ABuildingItemCollectorActor* Ma
     Machine->ForceNetUpdate();
     UE_LOG(LogFort, Log, TEXT("Battle Royale: vending machine %s began play after the others were set up (its level streamed in), rarity %d"), *Machine->GetName(),
         static_cast<int32_t>(Machine->StartingGoalLevel));
+#endif
+}
+
+void AFortAthenaMapInfo::TakeBaseSpawnRows() const
+{
+    static bool bTaken = false;
+    if (bTaken)
+    {
+        return;
+    }
+    bTaken = true;
+    const auto Take = [](const FScalableFloat& SpawnValue)
+    {
+        const FCurveTableRowHandle& Row = SpawnValue.Curve;
+        float RowValue = 0.0f;
+        if (Row.Eval(0.0f, &RowValue, L"TakeBaseSpawnRows"))
+        {
+            BaseSpawnRows.FindOrAdd(static_cast<FName>(Row.RowName)) = SpawnValue.GetValueAtLevel(0.0f);
+        }
+    };
+    if (HasWeaponUpgradeMachines())
+    {
+        Take(WeaponUpgradeMachineSpawnChance);
+    }
+}
+
+float AFortAthenaMapInfo::GetBaseSpawnValue(const FScalableFloat& SpawnValue)
+{
+    const FCurveTableRowHandle& Row = SpawnValue.Curve;
+    const float* const Base = BaseSpawnRows.Find(static_cast<FName>(Row.RowName));
+    return Base ? *Base : -1.0f;
+}
+
+bool AFortAthenaMapInfo::IsZeroedByPlaylist(const FScalableFloat& SpawnValue)
+{
+    const FCurveTableRowHandle& Row = SpawnValue.Curve;
+    float RowValue = 0.0f;
+    return SpawnValue.GetValueAtLevel(0.0f) <= 0.0f && Row.Eval(0.0f, &RowValue, L"IsZeroedByPlaylist") && GetBaseSpawnValue(SpawnValue) > 0.0f;
+}
+
+// One bench's roll of WeaponUpgradeMachineSpawnChance.
+static bool ShouldSpawnWeaponUpgradeMachine(const AFortAthenaMapInfo* MapInfo)
+{
+    // A fraction (1 in 13.00's and 13.30's tables); over 1 it is read as a percent, as the ammo boxes' rows are.
+    const FScalableFloat& SpawnChance = MapInfo->WeaponUpgradeMachineSpawnChance;
+    const float Value = SpawnChance.GetValueAtLevel(0.0f);
+    if (Value <= 0.0f)
+    {
+        return !AFortAthenaMapInfo::IsZeroedByPlaylist(SpawnChance);
+    }
+    const float Chance = Value > 1.0f ? Value / 100.0f : Value;
+    return Chance >= 1.0f || FMath::FRand() < Chance;
+}
+
+void AFortAthenaMapInfo::UpdateWeaponUpgradeMachines() const
+{
+#if WITH_SERVER_CODE
+    UClass* UpgradeMachine = HasWeaponUpgradeMachines() ? static_cast<UClass*>(WeaponUpgradeMachineClass) : nullptr;
+    if (!UpgradeMachine)
+    {
+        return;
+    }
+    UWorld* World = GetWorld();
+    // The Creative hub's benches are the islands' own, placed by players.
+    AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState()));
+    const UFortPlaylistAthena* const Playlist = GameState && AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;
+    if (Playlist && UFortPlaylistAthena::HasEnableCreativeMode() && Playlist->bEnableCreativeMode && !GameState->IsBattleLabModePlaylist())
+    {
+        return;
+    }
+    int32_t Placed = 0;
+    int32_t Destroyed = 0;
+    for (TObjectIterator<ABuildingItemCollectorActor> It; It; ++It)
+    {
+        ABuildingItemCollectorActor* Machine = *It;
+        if (Machine->GetWorld() != World || Machine->HasAnyFlags(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)) || !Machine->IsA(UpgradeMachine) || Machine->bDestroyed)
+        {
+            continue;
+        }
+        ++Placed;
+        if (!ShouldSpawnWeaponUpgradeMachine(this))
+        {
+            Machine->K2_DestroyActor();
+            ++Destroyed;
+        }
+    }
+    UpgradeMapInfo = TWeakObjectPtr<AFortAthenaMapInfo>(this);
+    const FScalableFloat& SpawnChance = WeaponUpgradeMachineSpawnChance;
+    UE_LOG(LogFort, Log, TEXT("Battle Royale: %d of %d weapon upgrade benches spawn (spawn chance %g, base %g, -1 when it has no row), %d destroyed"), Placed - Destroyed, Placed, SpawnChance.GetValueAtLevel(0.0f), GetBaseSpawnValue(SpawnChance), Destroyed);
+#endif
+}
+
+void AFortAthenaMapInfo::RollLateWeaponUpgradeMachine(ABuildingItemCollectorActor* Machine)
+{
+#if WITH_SERVER_CODE
+    const AFortAthenaMapInfo* const MapInfo = Machine ? UpgradeMapInfo.Get() : nullptr;
+    if (!MapInfo || MapInfo->GetWorld() != Machine->GetWorld() || Machine->Role != ROLE_Authority || Machine->bDestroyed)
+    {
+        return;
+    }
+    UClass* UpgradeMachine = static_cast<UClass*>(MapInfo->WeaponUpgradeMachineClass);
+    if (UpgradeMachine && Machine->IsA(UpgradeMachine) && !ShouldSpawnWeaponUpgradeMachine(MapInfo))
+    {
+        Machine->K2_DestroyActor();
+        UE_LOG(LogFort, Log, TEXT("Battle Royale: weapon upgrade bench %s began play after the others were rolled and doesn't spawn: destroyed"), *Machine->GetName());
+    }
 #endif
 }

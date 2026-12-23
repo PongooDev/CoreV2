@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Building/BuildingItemWeaponUpgradeActor.h"
+#include "Athena/FortAthenaMapInfo.h"
 #include "Finder.h"
 #include "FortKismetLibrary.h"
 #include "Hooks.h"
@@ -47,6 +48,32 @@ void ABuildingItemWeaponUpgradeActor::HookVTables()
         return;
     }
     Hooks::SwapVTable(L"ABuildingItemWeaponUpgradeActor::GrantOutput", VTable, GrantOutputIndex, reinterpret_cast<void*>(&GrantOutputHK));
+#endif
+}
+
+// The build's FinishItemSelectionSetup in the bench's vtable.
+static void (*BenchFinishItemSelectionSetup)(ABuildingItemWeaponUpgradeActor* This) = nullptr;
+
+void ABuildingItemWeaponUpgradeActor::HookSelectionSetup(int32_t SetupIndex)
+{
+#if WITH_SERVER_CODE
+    UClass* Class = AFortAthenaMapInfo::StaticClass() && AFortAthenaMapInfo::HasWeaponUpgradeMachines() ? StaticClass() : nullptr;
+    UObject* UpgradeDefault = Class ? Class->GetDefaultObject(false) : nullptr;
+    if (!UpgradeDefault || SetupIndex < 0 || BenchFinishItemSelectionSetup)
+    {
+        return;
+    }
+    void** VTable = *reinterpret_cast<void***>(UpgradeDefault);
+    BenchFinishItemSelectionSetup = reinterpret_cast<void (*)(ABuildingItemWeaponUpgradeActor*)>(VTable[SetupIndex]);
+    Hooks::SwapVTable(L"ABuildingItemWeaponUpgradeActor::FinishItemSelectionSetup", VTable, SetupIndex, reinterpret_cast<void*>(&FinishItemSelectionSetupHK));
+#endif
+}
+
+void ABuildingItemWeaponUpgradeActor::FinishItemSelectionSetupHK(ABuildingItemWeaponUpgradeActor* This)
+{
+    BenchFinishItemSelectionSetup(This);
+#if WITH_SERVER_CODE
+    AFortAthenaMapInfo::RollLateWeaponUpgradeMachine(This);
 #endif
 }
 

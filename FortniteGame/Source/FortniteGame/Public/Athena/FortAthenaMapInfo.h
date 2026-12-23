@@ -99,6 +99,12 @@ public:
     DefineUProperty(UClass*, VendingMachineClass)
     DefineUStructProperty(FScalableFloat, VendingMachineRarityCount)
     static bool HasVendingMachines() { return Member_VendingMachineClass.IsAvailable() && Member_VendingMachineRarityCount.IsAvailable(); }
+    // The weapon upgrade bench (from 11.00; B_Athena_Wumba_C) and the chance that a placed one stands (AthenaGameData's
+    // Default.Wumba.SpawnChance: 1 on 13.00 and 13.30, 0 in the game data of 13.30's Unvaulted, Snipers, Blitz, One Shot,
+    // High Explosives, Solid Gold and others).
+    DefineUProperty(UClass*, WeaponUpgradeMachineClass)
+    DefineUStructProperty(FScalableFloat, WeaponUpgradeMachineSpawnChance)
+    static bool HasWeaponUpgradeMachines() { return Member_WeaponUpgradeMachineClass.IsAvailable() && Member_WeaponUpgradeMachineSpawnChance.IsAvailable(); }
     // The heights a supply drop's ground trace runs between (AthenaGameData's Default.SupplyDrop.MinPlacementHeight and
     // MaxPlacementHeight rows), which the "SPAWNLLAMA" command passes to SpawnSupplyDropAtLocation from 3.6 (Max as
     // TraceStartZ, Min as TraceEndZ).
@@ -172,6 +178,20 @@ public:
     // its level): its rarity rolled from the same weights (never none: it stays) and what it sells. Nothing before then.
     // Where the weights give no rarity at all (11.00's Chapter 2: every placed machine rolls none), it is destroyed too.
     static void SetUpLateVendingMachine(ABuildingItemCollectorActor* Machine);
+    // The base values of the spawn rows a playlist can set to 0, read once per process before the first playlist's game
+    // data is copied over AthenaGameData (AFortGameModeAthena::ApplyPlaylistDataTablesOnce).
+    void TakeBaseSpawnRows() const;
+    // SpawnValue's row as TakeBaseSpawnRows found it; -1 when it wasn't there.
+    static float GetBaseSpawnValue(const FScalableFloat& SpawnValue);
+    // Whether SpawnValue is 0 because the match's playlist made it 0: its row is there and the base value is above 0. A
+    // missing row or a base of 0 says nothing about the playlist, so what it is for stays.
+    static bool IsZeroedByPlaylist(const FScalableFloat& SpawnValue);
+    // Rolls WeaponUpgradeMachineSpawnChance for each of the map's placed upgrade benches; one that doesn't stand is
+    // destroyed. Core's name: no client build reads the two members but by reflection. Best guess at Epic's moment: with
+    // the vending machines, once the match's playlist's tables are applied.
+    void UpdateWeaponUpgradeMachines() const;
+    // The same for a bench that begins play after them (Apollo's streamed levels). Nothing before then.
+    static void RollLateWeaponUpgradeMachine(ABuildingItemCollectorActor* Machine);
 
 private:
     // Whether any of Common to Legendary (levels 1 to 5) has a weight.

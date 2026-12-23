@@ -564,6 +564,7 @@ void ABuildingItemCollectorActor::HookVTables()
     {
         // 11.00+: the virtual's slot in the collector's own vtable (a vending machine's; the upgrade bench overrides it).
         Hooks::SwapVTable(L"ABuildingItemCollectorActor::FinishItemSelectionSetup", *reinterpret_cast<void***>(CollectorDefault), SetupIndex, reinterpret_cast<void*>(&FinishItemSelectionSetupHK));
+        ABuildingItemWeaponUpgradeActor::HookSelectionSetup(SetupIndex);
     }
 #endif
 }

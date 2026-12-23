@@ -1056,6 +1056,10 @@ APawn* AFortGameModeAthena::SpawnDefaultPawnFor_Implementation(AController* NewP
         AthenaController->StopSpectatingOnDeath();
         AFortAthenaMutator_Payback::NotifyDeadStateChanged(AthenaGameStateOf(this), Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(AthenaController->PlayerState))), false);
     }
+    if (!Aircraft)
+    {
+        FCoreAthenaBotManager::NotifyNativeBotRestarted(NewPlayer);
+    }
     // A respawn in the safe zones phase (4.2's Playground, #308): ChoosePlayerStart (4.2 0xA0AE70) gives the engine's
     // player start, on the warmup island, and RespawnPlayerAfterDeath (0xA57AD0) has the new pawn BeginSkydiving there.
     // The playlist's RespawnLocation is Air, which no code left in the build reads: the pawn starts in the air over

@@ -916,6 +916,24 @@ void FCoreAthenaBotManager::BindNativeBotPawnDied(AController* Controller, AFort
     }
 }
 
+void FCoreAthenaBotManager::NotifyNativeBotRestarted(AController* Controller)
+{
+    AFortAthenaAIBotController* const Bot = Controller && HasNativePlayerBots() ? Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(Controller)) : nullptr;
+    UWorld* const World = Bot ? Bot->GetWorld() : nullptr;
+    if (!World)
+    {
+        return;
+    }
+    const FWeakObjectPtr WeakBot(Bot);
+    World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakBot]()
+    {
+        if (AFortAthenaAIBotController* const RestartedBot = static_cast<AFortAthenaAIBotController*>(WeakBot.Get()))
+        {
+            RestartedBot->NotifyPawnLoaded();
+        }
+    }));
+}
+
 FCoreAthenaBotManager::FProcessIo FCoreAthenaBotManager::ProcessIo()
 {
     FProcessIo Io;

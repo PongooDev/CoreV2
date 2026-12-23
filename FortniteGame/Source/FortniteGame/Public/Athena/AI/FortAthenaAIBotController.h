@@ -192,6 +192,11 @@ public:
     // items go (ResetInventory), the bot takes damage again, and its tree runs again (for ExitAircraft's
     // reasons).
     void RestartInAir();
+    // Core's: tells the limited lives mutator of the bot's new pawn, as AFortPlayerController::ServerClientPawnLoaded has the
+    // game state do for a player's; a bot has no client to send it. Once a pawn, from the bus on: the one it starts the match
+    // with, as it leaves the bus, restarts in the air or is spawned late, and each respawn's
+    // (AFortGameModeAthena::SpawnDefaultPawnFor_Implementation).
+    void NotifyPawnLoaded();
     // 21.40's name (0x1533D6C00, stripped to a return): all but its pickaxe, its building pieces and what it was given goes,
     // without a pickup, and the pickaxe is in hand. AFortPlayerControllerAthena::ResetToStartingItems for a bot; it runs
     // once, as the bot boards the bus (EnterAircraft) or, without one, as it restarts in the air (RestartInAir).

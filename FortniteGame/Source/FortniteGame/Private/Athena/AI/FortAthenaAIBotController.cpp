@@ -14,6 +14,7 @@
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
+#include "Athena/Mutators/FortAthenaMutator_BasicLimitedLives.h"
 #include "Athena/Mutators/FortAthenaMutator_Crucible.h"
 #include "Athena/Mutators/FortAthenaMutator_GG.h"
 #include "Athena/Mutators/FortAthenaMutator_Gibson.h"
@@ -808,6 +809,7 @@ bool AFortAthenaAIBotController::ExitAircraft()
     {
         reinterpret_cast<AActor*>(BotPawn)->ForceNetUpdate();
     }
+    NotifyPawnLoaded();
     BindBotPawnLanded();
     static int32_t Logged = 0;
     if (Logged < 5)
@@ -901,6 +903,7 @@ void AFortAthenaAIBotController::RestartInAir()
         RunBehaviorTree(nullptr);
     }
     BotPawn->ForceNetUpdate();
+    NotifyPawnLoaded();
     BindBotPawnLanded();
     // Log only: a line per bot, once its pawn is at its place and its tree has picked its spot.
     const TWeakObjectPtr<AActor> WeakSelf(Self);
@@ -922,6 +925,44 @@ void AFortAthenaAIBotController::RestartInAir()
             *(IsUnsetLocation(Dive) ? FString(L"no spot yet") : FString::Printf(L"its spot %.0f m away at (%.0f, %.0f, %.0f)", HorizontalDistance(Location, Dive) / 100.0f, Dive.X, Dive.Y, Dive.Z)),
             IsBrainRunning(BotActor) ? L"running" : L"stopped");
     }), 1.0f, false);
+#endif
+}
+
+void AFortAthenaAIBotController::NotifyPawnLoaded()
+{
+#if WITH_SERVER_CODE
+    // Not the henchmen and bosses, which are no players of the match, nor Core's own bots (FCoreAthenaBotController).
+    UWorld* const World = GetWorld();
+    AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    UObject* const LoadedPawn = reinterpret_cast<UObject*>(GetPawn());
+    if (!GameState || !LoadedPawn || !IsAnAthenaGameParticipant() || !FCoreAthenaBotManager::HasNativePlayerBots())
+    {
+        return;
+    }
+    // The mutators count from the bus on, and the warmup's pawn is the one that leaves it: it isn't told of before.
+    if (static_cast<uint8_t>(GameState->GamePhase) < EAthenaGamePhase::GetAircraft())
+    {
+        return;
+    }
+    // Once a pawn, whichever of its ways into the match come together.
+    static TArray<FWeakObjectPtr> LoadedPawns;
+    for (int32_t Index = LoadedPawns.Num() - 1; Index >= 0; --Index)
+    {
+        UObject* const Told = LoadedPawns[Index].Get();
+        if (Told == LoadedPawn)
+        {
+            return;
+        }
+        if (!Told)
+        {
+            LoadedPawns.RemoveAt(Index);
+        }
+    }
+    LoadedPawns.Emplace(LoadedPawn);
+    if (AFortAthenaMutator_BasicLimitedLives* const LimitedLives = AFortAthenaMutator_BasicLimitedLives::GetCurrent(World))
+    {
+        LimitedLives->FortGameStateAthena_OnClientPawnLoaded(this);
+    }
 #endif
 }
 
@@ -2146,6 +2187,8 @@ void AFortAthenaAIBotController::SetStartupInventoryCall(AFortAthenaAIBotControl
     // 13.00+: the island's navigation data is built around Epic's bots first (nothing on older builds).
     UAthenaNavSystem::RegisterPlayerBotNavigationInvoker(reinterpret_cast<AActor*>(This->GetPawn()));
     This->BindDestroyed();
+    // A bot spawned after the bus has left starts the match with this pawn.
+    This->NotifyPawnLoaded();
 }
 
 void AFortAthenaAIBotController::HookCallSite(uint8_t* Call)

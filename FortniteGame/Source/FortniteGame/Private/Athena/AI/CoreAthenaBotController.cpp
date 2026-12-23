@@ -48,6 +48,7 @@
 #include "Athena/Mutators/FortAthenaMutator_Barrier.h"
 #include "Athena/Mutators/FortAthenaMutator_LoadoutSwap.h"
 #include "Athena/Mutators/FortAthenaMutator_SpecialEvent.h"
+#include "Athena/Mutators/FortAthenaMutator_BasicLimitedLives.h"
 #include "Athena/Mutators/FortAthenaMutator_Wax.h"
 #include "Engine/AssetManager.h"
 #include "Engine/DataTable.h"
@@ -2828,6 +2829,11 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
     {
         AFortAthenaAIBotController::BindCoreBotFortPlayerDied(reinterpret_cast<AController*>(AIController), Pawn);
         Wax->FortGameStateAthena_OnClientPawnLoaded(reinterpret_cast<AController*>(AIController));
+    }
+    // Soaring 50s counts its respawns the same way: without it a bot was out at its first elimination.
+    if (AFortAthenaMutator_BasicLimitedLives* LimitedLives = AFortAthenaMutator_BasicLimitedLives::GetCurrent(World))
+    {
+        LimitedLives->FortGameStateAthena_OnClientPawnLoaded(reinterpret_cast<AController*>(AIController));
     }
 
     // The harvesting tool first (Core-held, 8.30's weapon list keeps the bot's weapons on its controller).

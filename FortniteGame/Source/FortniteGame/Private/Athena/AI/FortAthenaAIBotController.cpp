@@ -9,6 +9,7 @@
 #include "Athena/AI/FortAthenaAISpawnerDataComponent_CosmeticLibrary.h"
 #include "Athena/AI/FortAthenaBTService_PickUpLoot.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
+#include "Athena/FortAthenaMapInfo.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
@@ -37,6 +38,7 @@
 #include "Items/FortInventoryOwnerInterface.h"
 #include "Items/FortPickup.h"
 #include "FortGlobals.h"
+#include "FortKismetLibrary.h"
 #include "FortTeamInfo.h"
 #include "Weapons/FortWeapon.h"
 #include "Log.h"
@@ -49,6 +51,7 @@
 #include "Templates/Casts.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
+#include "UObject/ScriptInterface.h"
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
 #include "UObject/UObjectGlobals.h"
@@ -982,6 +985,7 @@ void AFortAthenaAIBotController::NotifyPawnLoaded()
     {
         LimitedLives->FortGameStateAthena_OnClientPawnLoaded(this);
     }
+    GivePlaylistLoadout(GameState->GamePhase == EAthenaGamePhase::GetAircraft());
 #endif
 }
 
@@ -1807,6 +1811,71 @@ void AFortAthenaAIBotController::SwapGrantedItems(const TArray<UFortWeaponItemDe
     if (BotPawn && FirstGiven)
     {
         BotPawn->EquipWeaponDefinition(FirstGiven, FirstGivenGuid);
+    }
+#endif
+}
+
+void AFortAthenaAIBotController::GivePlaylistLoadout(bool bInitialSpawn)
+{
+#if WITH_SERVER_CODE
+    // Best guess: the mutator's answer to GetStartingItems (13.40 0x2064640) takes an AFortPlayerControllerAthena, and nothing
+    // left in the build gives a bot a loadout. Only without looting: elsewhere the bots find their weapons, as before.
+    UWorld* const World = GetWorld();
+    AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    const AFortAthenaMapInfo* const MapInfo = GameState ? static_cast<AFortAthenaMapInfo*>(GameState->MapInfo) : nullptr;
+    AFortAthenaMutator_InventoryOverride* const Mutator = MapInfo && HasInventory() && MapInfo->IsLootingOff() ? AFortAthenaMutator_InventoryOverride::GetActiveLoadoutMutator(GameState) : nullptr;
+    AFortInventory* const BotInventory = Inventory;
+    AFortPlayerStateAthena* const BotPlayerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
+    if (!Mutator || !BotInventory || !BotPlayerState)
+    {
+        return;
+    }
+    const int32_t LoadoutIndex = Mutator->GetLoadoutIndexForBot(bInitialSpawn, static_cast<uint8_t>(BotPlayerState->TeamIndex), GameState);
+    if (LoadoutIndex < 0)
+    {
+        return;
+    }
+    const TArray<UFortWeaponItemDefinition*> Weapons = Mutator->GetLoadoutWeapons(LoadoutIndex);
+    TArray<UFortWeaponItemDefinition*> Removed;
+    for (int32_t Index = 0; Index < Mutator->InventoryLoadouts.Num(); ++Index)
+    {
+        for (UFortWeaponItemDefinition* Weapon : Mutator->GetLoadoutWeapons(Index))
+        {
+            if (!Weapons.Contains(Weapon))
+            {
+                Removed.AddUnique(Weapon);
+            }
+        }
+    }
+    TArray<UFortWeaponItemDefinition*> Given = Weapons;
+    for (UFortWorldItem* Item : static_cast<FFortItemList&>(BotInventory->Inventory).ItemInstances)
+    {
+        if (UFortWeaponItemDefinition* const Held = Cast<UFortWeaponItemDefinition>(DefinitionOf(Item)))
+        {
+            Given.RemoveSingle(Held);
+        }
+    }
+    SwapGrantedItems(Removed, Given);
+    // The loadout's ammo, topped up to what it lists: a bot fires what its skill has no infinite ammo for out of its items.
+    TArray<int32_t> Counts;
+    const TArray<UFortAmmoItemDefinition*> Ammo = Mutator->GetLoadoutAmmo(LoadoutIndex, Counts);
+    UClass* const OwnerInterface = UFortInventoryOwnerInterface::StaticClass();
+    IFortInventoryOwnerInterface* const InventoryOwner = Ammo.Num() > 0 && OwnerInterface && Natives::UObject_GetInterfaceAddress
+        ? static_cast<IFortInventoryOwnerInterface*>(Natives::UObject_GetInterfaceAddress(reinterpret_cast<UObject*>(this), OwnerInterface)) : nullptr;
+    for (int32_t Index = 0; InventoryOwner && Index < Ammo.Num(); ++Index)
+    {
+        int32_t Held = 0;
+        for (UFortWorldItem* Item : static_cast<FFortItemList&>(BotInventory->Inventory).ItemInstances)
+        {
+            Held += DefinitionOf(Item) == Ammo[Index] ? static_cast<int32_t>(static_cast<FFortItemEntry&>(Item->ItemEntry).Count) : 0;
+        }
+        UFortKismetLibrary::GiveItemToInventoryOwner(TScriptInterface<IFortInventoryOwnerInterface>(reinterpret_cast<UObject*>(this), InventoryOwner), Ammo[Index], Counts[Index] - Held, false);
+    }
+    static int32_t Logged = 0;
+    if (Given.Num() > 0 && Logged < 12)
+    {
+        ++Logged;
+        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s takes %d weapons of the playlist's loadout %d"), *GetName(), Given.Num(), LoadoutIndex);
     }
 #endif
 }

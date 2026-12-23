@@ -211,6 +211,9 @@ public:
     // pawn's hand), GivenItems come in loaded, the slots follow (UpdateSlotItems) and the first given weapon is in hand.
     // What Gun Game's mutator does to a player's inventory at each tier (AFortAthenaMutator_GG::AwardWeapons).
     void SwapGrantedItems(const TArray<UFortWeaponItemDefinition*>& RemovedItems, const TArray<UFortWeaponItemDefinition*>& GivenItems);
+    // Core's: the weapons of the playlist's loadout, where its playlist has no chests or ammo boxes to find one in, in place
+    // of another of its loadouts'. With each pawn (NotifyPawnLoaded) and at Knockout's new round.
+    void GivePlaylistLoadout(bool bInitialSpawn);
     // Redirects UFortAthenaBTService_JumpOffBus's observer call (Natives::AFortAthenaAIBotController_ExitAircraftCall) to
     // ExitAircraft, and the bot controller's name step's call to the stripped name pick (Finder::BotPlayerNameCall) to
     // UFortServerBotManagerAthena::GetBotName. Nothing where they aren't found.

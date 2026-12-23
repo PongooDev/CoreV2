@@ -197,6 +197,8 @@ public:
     // Whether SpawnValue is 0 because the match's playlist made it 0: its row is there and the base value is above 0. A
     // missing row or a base of 0 says nothing about the playlist, so what it is for stays.
     static bool IsZeroedByPlaylist(const FScalableFloat& SpawnValue);
+    // Whether the match's playlist took every chest and ammo box off the map (13.40's Knockout: Shuffle). Core's.
+    bool IsLootingOff() const;
     // Rolls WeaponUpgradeMachineSpawnChance for each of the map's placed upgrade benches; one that doesn't stand is
     // destroyed. Core's name: no client build reads the two members but by reflection. Best guess at Epic's moment: with
     // the vending machines, once the match's playlist's tables are applied.

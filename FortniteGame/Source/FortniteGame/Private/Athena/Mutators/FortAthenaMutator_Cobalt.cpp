@@ -4,6 +4,7 @@
 #include "Athena/Mutators/FortAthenaMutatorUtilities.h"
 #include "Athena/FortAthenaMapInfo.h"
 #include "Athena/FortAthenaSupplyDrop.h"
+#include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
@@ -548,6 +549,10 @@ void AFortAthenaMutator_Cobalt::TeleportPlayersToStormShields()
                 if (bResetInventory)
                 {
                     ResetPlayerInventory(Cast<AFortPlayerController>(reinterpret_cast<UObject*>(Controller)));
+                    if (AFortAthenaAIBotController* const Bot = Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(Controller)))
+                    {
+                        Bot->GivePlaylistLoadout(true);
+                    }
                 }
                 AFortPlayerPawnAthena* Pawn = Controller ? Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(static_cast<APawn*>(Controller->Pawn))) : nullptr;
                 if (!Pawn)

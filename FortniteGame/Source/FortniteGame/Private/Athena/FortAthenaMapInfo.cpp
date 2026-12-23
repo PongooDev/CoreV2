@@ -436,6 +436,36 @@ bool AFortAthenaMapInfo::IsZeroedByPlaylist(const FScalableFloat& SpawnValue)
     return SpawnValue.GetValueAtLevel(0.0f) <= 0.0f && Row.Eval(0.0f, &RowValue, L"IsZeroedByPlaylist") && GetBaseSpawnValue(SpawnValue) > 0.0f;
 }
 
+bool AFortAthenaMapInfo::IsLootingOff() const
+{
+    if (!HasTreasureChestSpawnInfos() || !HasAmmoBoxSpawnInfos())
+    {
+        return false;
+    }
+    // Some kinds are 0 in the base data too, so one that the playlist zeroed is asked for.
+    bool bChestsZeroed = false;
+    const TStructArray<FFortTreasureChestSpawnInfo>& Chests = TreasureChestSpawnInfos;
+    for (int32_t Index = 0; Index < Chests.Num(); ++Index)
+    {
+        const FScalableFloat& MaxPercent = Chests[Index].TreasureChestMaxSpawnPercent;
+        if (MaxPercent.GetValueAtLevel(0.0f) > 0.0f)
+        {
+            return false;
+        }
+        bChestsZeroed = bChestsZeroed || IsZeroedByPlaylist(MaxPercent);
+    }
+    const TStructArray<FFortAmmoBoxSpawnInfo>& AmmoBoxes = AmmoBoxSpawnInfos;
+    for (int32_t Index = 0; Index < AmmoBoxes.Num(); ++Index)
+    {
+        const FScalableFloat& MaxPercent = AmmoBoxes[Index].AmmoBoxMaxSpawnPercent;
+        if (MaxPercent.GetValueAtLevel(0.0f) > 0.0f)
+        {
+            return false;
+        }
+    }
+    return bChestsZeroed;
+}
+
 // One bench's roll of WeaponUpgradeMachineSpawnChance.
 static bool ShouldSpawnWeaponUpgradeMachine(const AFortAthenaMapInfo* MapInfo)
 {

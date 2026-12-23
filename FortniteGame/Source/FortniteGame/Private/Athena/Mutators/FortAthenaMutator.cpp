@@ -433,12 +433,12 @@ AFortAthenaMutator_InventoryOverride* AFortAthenaMutator_InventoryOverride::GetA
     return nullptr;
 }
 
-bool AFortAthenaMutator_InventoryOverride::GetInventoryOverrideForBot(bool bInitialSpawn, uint8_t TeamIndex, const AFortGameStateAthena* GameState, TArray<const FItemAndCount*>& OutItems) const
+int32_t AFortAthenaMutator_InventoryOverride::GetLoadoutIndexForBot(bool bInitialSpawn, uint8_t TeamIndex, const AFortGameStateAthena* GameState) const
 {
 #if WITH_SERVER_CODE
     if (!HasInventoryLoadouts())
     {
-        return false;
+        return -1;
     }
     const uint8_t Always = EAthenaInventorySpawnOverride::GetAlways();
     const uint8_t InitialSpawn = EAthenaInventorySpawnOverride::GetIntialSpawn();
@@ -446,7 +446,7 @@ bool AFortAthenaMutator_InventoryOverride::GetInventoryOverrideForBot(bool bInit
     const uint8_t ForceDrop = EAthenaLootDropOverride::GetForceDrop();
     if (Always == Reflection::InvalidEnumValue || ForceDrop == Reflection::InvalidEnumValue)
     {
-        return false;
+        return -1;
     }
     const TStructArray<FItemLoadoutContainer>& Loadouts = InventoryLoadouts;
     uint8_t UpdateOverride = InventoryUpdateOverride;
@@ -471,17 +471,106 @@ bool AFortAthenaMutator_InventoryOverride::GetInventoryOverrideForBot(bool bInit
     }
     if (LoadoutIndex < 0)
     {
-        LoadoutIndex = InventoryLoadoutIndex;
+        // 13.40 (0x2064640): the one picked at random for everyone comes first.
+        const bool bRandomForAll = HasLoadoutRandomization() && static_cast<const FScalableFloat&>(bSelectRandomLoadoutForAll).GetValueAtLevel(0.0f) != 0.0f;
+        LoadoutIndex = bRandomForAll ? GetRandomLoadoutIndexForAll() : static_cast<int32_t>(InventoryLoadoutIndex);
         if (LoadoutIndex < 0 || LoadoutIndex >= Loadouts.Num())
         {
-            return false;
+            return -1;
+        }
+        if (!bRandomForAll && FItemLoadoutContainer::HasEnabled() && static_cast<const FScalableFloat&>(Loadouts[LoadoutIndex].bEnabled).GetValueAtLevel(0.0f) == 0.0f)
+        {
+            return -1;
         }
     }
     const bool bAircraftPhase = GameState && AFortGameStateAthena::StaticClass() && GameState->GamePhase == EAthenaGamePhase::GetAircraft();
     if (DropAll == ForceDrop || (UpdateOverride != Always && !(bInitialSpawn && UpdateOverride == InitialSpawn) && !(UpdateOverride == AircraftPhaseOnly && bAircraftPhase)))
     {
+        return -1;
+    }
+    return LoadoutIndex;
+#else
+    return -1;
+#endif
+}
+
+TArray<UFortWeaponItemDefinition*> AFortAthenaMutator_InventoryOverride::GetLoadoutWeapons(int32_t LoadoutIndex) const
+{
+    TArray<UFortWeaponItemDefinition*> Weapons;
+#if WITH_SERVER_CODE
+    const TStructArray<FItemLoadoutContainer>& Loadouts = InventoryLoadouts;
+    if (LoadoutIndex < 0 || LoadoutIndex >= Loadouts.Num())
+    {
+        return Weapons;
+    }
+    const auto Take = [&Weapons](UFortItemDefinition* Item)
+    {
+        if (UFortWeaponItemDefinition* const Weapon = Cast<UFortWeaponItemDefinition>(Item))
+        {
+            Weapons.AddUnique(Weapon);
+        }
+    };
+    const TStructArray<FItemAndCount>& Items = Loadouts[LoadoutIndex].Loadout;
+    for (int32_t Index = 0; Index < Items.Num(); ++Index)
+    {
+        Take(Items[Index].Item);
+    }
+    if (FItemLoadoutContainer::HasLoadoutList())
+    {
+        const TStructArray<FHotfixableInventoryOverrideItem>& List = Loadouts[LoadoutIndex].LoadoutList;
+        for (int32_t Index = 0; Index < List.Num(); ++Index)
+        {
+            Take(List[Index].Item);
+        }
+    }
+#endif
+    return Weapons;
+}
+
+TArray<UFortAmmoItemDefinition*> AFortAthenaMutator_InventoryOverride::GetLoadoutAmmo(int32_t LoadoutIndex, TArray<int32_t>& OutCounts) const
+{
+    TArray<UFortAmmoItemDefinition*> Ammo;
+#if WITH_SERVER_CODE
+    const TStructArray<FItemLoadoutContainer>& Loadouts = InventoryLoadouts;
+    if (LoadoutIndex < 0 || LoadoutIndex >= Loadouts.Num())
+    {
+        return Ammo;
+    }
+    const auto Take = [&Ammo, &OutCounts](UFortItemDefinition* Item, int32_t Count)
+    {
+        UFortAmmoItemDefinition* const AmmoItem = Cast<UFortAmmoItemDefinition>(Item);
+        if (AmmoItem && Count > 0)
+        {
+            Ammo.Add(AmmoItem);
+            OutCounts.Add(Count);
+        }
+    };
+    const TStructArray<FItemAndCount>& Items = Loadouts[LoadoutIndex].Loadout;
+    for (int32_t Index = 0; Index < Items.Num(); ++Index)
+    {
+        Take(Items[Index].Item, Items[Index].Count);
+    }
+    if (FItemLoadoutContainer::HasLoadoutList())
+    {
+        const TStructArray<FHotfixableInventoryOverrideItem>& List = Loadouts[LoadoutIndex].LoadoutList;
+        for (int32_t Index = 0; Index < List.Num(); ++Index)
+        {
+            Take(List[Index].Item, static_cast<int32_t>(static_cast<const FScalableFloat&>(List[Index].Count).GetValueAtLevel(0.0f)));
+        }
+    }
+#endif
+    return Ammo;
+}
+
+bool AFortAthenaMutator_InventoryOverride::GetInventoryOverrideForBot(bool bInitialSpawn, uint8_t TeamIndex, const AFortGameStateAthena* GameState, TArray<const FItemAndCount*>& OutItems) const
+{
+#if WITH_SERVER_CODE
+    const int32_t LoadoutIndex = GetLoadoutIndexForBot(bInitialSpawn, TeamIndex, GameState);
+    if (LoadoutIndex < 0)
+    {
         return false;
     }
+    const TStructArray<FItemLoadoutContainer>& Loadouts = InventoryLoadouts;
     const TStructArray<FItemAndCount>& Items = Loadouts[LoadoutIndex].Loadout;
     for (int32_t Index = 0; Index < Items.Num(); ++Index)
     {

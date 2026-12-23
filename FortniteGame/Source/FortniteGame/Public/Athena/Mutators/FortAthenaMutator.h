@@ -194,6 +194,14 @@ class EAthenaInventorySpawnOverride
     DefineUEnumValue(AircraftPhaseOnly)
 };
 
+// One item of a loadout from 13.40, where the container's PostLoad (0x20741B0) moves Loadout's into LoadoutList.
+struct FHotfixableInventoryOverrideItem
+{
+    DefineUnrealStruct(FHotfixableInventoryOverrideItem, FortniteGame)
+    DefineUStructProperty(FScalableFloat, Count)
+    DefineUProperty(UFortItemDefinition*, Item)
+};
+
 // One of an inventory override mutator's loadouts.
 struct FItemLoadoutContainer
 {
@@ -201,6 +209,8 @@ struct FItemLoadoutContainer
     DefineUStructArrayProperty(FItemAndCount, Loadout)
     DefineUStructProperty(FScalableFloat, bEnabled) // 13.40+
     static bool HasEnabled() { return Member_bEnabled.IsAvailable(); }
+    DefineUStructArrayProperty(FHotfixableInventoryOverrideItem, LoadoutList) // 13.40+
+    static bool HasLoadoutList() { return Member_LoadoutList.IsAvailable() && FHotfixableInventoryOverrideItem::StaticStruct(); }
 };
 
 // The order a player, or everyone, gets an inventory override mutator's loadouts in with bNoRepeat (13.40; 21.40's
@@ -271,6 +281,12 @@ public:
     // slot's 2, which ends the game's loop over the mutators). It takes the player's team from their controller's team
     // member interface, which a Core bot's controller isn't, so the team comes in here; the body is the slot's. Core's.
     bool GetInventoryOverrideForBot(bool bInitialSpawn, uint8_t TeamIndex, const AFortGameStateAthena* GameState, TArray<const FItemAndCount*>& OutItems) const;
+    // Its choice of loadout, -1 for none now. Core's.
+    int32_t GetLoadoutIndexForBot(bool bInitialSpawn, uint8_t TeamIndex, const AFortGameStateAthena* GameState) const;
+    // The weapons among a loadout's items, grenades included. Core's.
+    TArray<UFortWeaponItemDefinition*> GetLoadoutWeapons(int32_t LoadoutIndex) const;
+    // The ammo among them, with how much of each. Core's.
+    TArray<UFortAmmoItemDefinition*> GetLoadoutAmmo(int32_t LoadoutIndex, TArray<int32_t>& OutCounts) const;
 
     // 13.40's Knockout: Shuffle (Playlist_Mira, _Duos): one of the enabled loadouts for everyone, another each round.
     DefineUStructProperty(FScalableFloat, bSelectRandomLoadoutForAll)

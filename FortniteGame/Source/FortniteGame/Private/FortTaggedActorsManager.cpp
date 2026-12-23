@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "FortTaggedActorsManager.h"
+#include "AI/FortQueryGenerators.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Building/BuildingActor.h"
 #include "Engine/World.h"
@@ -9,6 +10,7 @@
 #include "Hooks.h"
 #include "Logging/LogMacros.h"
 #include "Missions/FortMissionManager.h"
+#include "Pawns/FortAIPawn.h"
 #include "Templates/Casts.h"
 #include "UObject/UObjectIterator.h"
 
@@ -88,6 +90,15 @@ void UFortTaggedActorsManager::Hook()
 {
     if (!AFortGameModeZone::HasTaggedActorsManager() || !FFortPlacementActorFinderEntry::StaticStruct() || !AFortPlacementActor::StaticClass())
     {
+        return;
+    }
+
+    // The map's camps hold about 270 enemies, which are only cheap asleep: awake, with every player as a goal, they cost far
+    // more. What lets them sleep is there and on by default from 4.1 at the latest (UFortQueryGenerator_Enemies' constructor
+    // 4.1 0x8F2730, 5.41 0xA7AC80, 6.00 0xAA24F0; AFortAIPawn's 0xEE96A0, 0x1142EC0, 0x1191C30); no image of 1.10 to 3.6 was read.
+    if (!UFortQueryGenerator_Enemies::HasSleepCapableAIUsePerceivedEnemiesOnly() || !AFortAIPawn::HasCanSleep())
+    {
+        UE_LOG(LogFortTaggedActors, Log, TEXT("UFortTaggedActorsManager: this build's enemies have no sleep settings, the influence map stays empty"));
         return;
     }
 

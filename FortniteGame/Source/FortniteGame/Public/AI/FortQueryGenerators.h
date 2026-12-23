@@ -15,6 +15,7 @@ public:
     // perceives, so a camp with no player near keeps no goal and BT_HuskBase sends it to BT_Sleep.
     DefineUProperty(bool, bSleepCapableAIUsePerceivedEnemiesOnly)
     DefineUProperty(bool, bIgnoreSleepingAIs)
+    static bool HasSleepCapableAIUsePerceivedEnemiesOnly() { return StaticClass() && Member_bSleepCapableAIUsePerceivedEnemiesOnly.IsAvailable(); }
 
     void GenerateItems(void* QueryInstance) const;
 

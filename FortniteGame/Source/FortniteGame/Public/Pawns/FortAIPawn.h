@@ -69,6 +69,7 @@ public:
 
     // Tosses everything in the pawn's inventory where it stands (bShouldTossInventoryOnDeath).
     void TossInventoryOnDeath();
+    static bool HasCanSleep() { return StaticClass() && Member_bCanSleep.IsAvailable(); }
     bool CanSleep() const { return Member_bCanSleep.IsAvailable() && bCanSleep; }
     bool IsSleeping() const { return Member_bIsSleeping.IsAvailable() && bIsSleeping; }
     static bool HasShouldTossInventoryOnDeath() { return Member_bShouldTossInventoryOnDeath.IsAvailable(); }

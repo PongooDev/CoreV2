@@ -234,6 +234,9 @@ public:
     // bDestroyPickup (9.10+): false keeps the pickup in the world, as AFortPickupCreative::GivePickupToPawn(Pawn, false)
     // asks. Earlier builds' give has no such parameter and always destroys it.
     void GivePickupTo(IFortInventoryOwnerInterface* InventoryOwner, bool bDestroyPickup = true);
+    // Gives PlayerController what is still flying to Pawn, as its arrival would (Core's; the build's own is a pawn virtual,
+    // see AFortPlayerControllerAthena::DropInventoryOnDeath). The number given.
+    static int32_t GiveIncomingPickups(AFortPawn* Pawn, AFortPlayerController* PlayerController);
     void SetOptionalMissionGuid(const FGuid& InMissionGuid);
     void OnRep_PickupLocationData();
 

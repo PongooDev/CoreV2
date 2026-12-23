@@ -408,6 +408,15 @@ void AFortPlayerControllerAthena::DropInventoryOnDeath(AFortPawn* DeadPawn)
         return;
     }
 
+    // What is still flying to the pawn is theirs and drops with the rest; it arrived after the drop, in the inventory of
+    // a dead player, and was lost. The build finishes the pawn's incoming pickups (a pawn virtual: 7.40 slot 0x1E9, 10.40
+    // 0x209, 13.00 0x239) when it is knocked down (13.00 0x2767870) and before the controller's inventory is cleared
+    // (13.00 0x297A330), but nowhere on an elimination without a knock-down. Best guess: the stripped drop did it first.
+    if (const int32_t Incoming = AFortPickup::GiveIncomingPickups(DeadPawn, this); Incoming > 0)
+    {
+        UE_LOG(LogFort, Log, TEXT("DropInventoryOnDeath: %s had %d pickups on their way"), *GetName(), Incoming);
+    }
+
     // From 6.01 the game state's mutators have a say in each item (ShouldDropItem; 21.40's death drop asks
     // ShouldDropOrDestroyByItemType the same way): Playground's "Drop Items When Eliminated" set to Off is its
     // CreativeMutator_ItemDropOverride's DropAllItemsOverride at ForceKeep, and the player respawns with what they held.

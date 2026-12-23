@@ -11,6 +11,7 @@
 #include "UObject/ScriptDelegates.h"
 #include "UObject/Stack.h"
 
+class AFortPickup;
 class AFortWeapon;
 class UAbilitySystemComponent;
 class UAnimSequenceBase;
@@ -88,6 +89,9 @@ class AFortPawn : public APawn
 public:
     DefineUProperty(AFortWeapon*, CurrentWeapon)
     static bool HasCurrentWeapon() { return Member_CurrentWeapon.IsAvailable(); }
+    // The pickups flying to the pawn: SetPickupTarget adds one, its arrival takes it off.
+    DefineUProperty(TArray<AFortPickup*>, IncomingPickups)
+    static bool HasIncomingPickups() { return Member_IncomingPickups.IsAvailable(); }
     DefineUProperty(TArray<AFortWeapon*>, CurrentWeaponList)
     DefineUProperty(FMulticastScriptDelegate, OnDied)
     static bool HasOnDied() { return Member_OnDied.IsAvailable(); }

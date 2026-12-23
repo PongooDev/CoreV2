@@ -1554,6 +1554,33 @@ void AFortPickup::GivePickupTo(IFortInventoryOwnerInterface* InventoryOwner, boo
 #endif
 }
 
+int32_t AFortPickup::GiveIncomingPickups(AFortPawn* Pawn, AFortPlayerController* PlayerController)
+{
+    int32_t Given = 0;
+#if WITH_SERVER_CODE
+    const int32_t GiveIndex = Natives::AFortPickup_GivePickupToIndex;
+    const ptrdiff_t InterfaceOffset = Natives::AFortPlayerController_InventoryOwnerInterface;
+    if (!Pawn || !PlayerController || !AFortPawn::HasIncomingPickups() || GiveIndex < 0 || InterfaceOffset <= 0)
+    {
+        return 0;
+    }
+    IFortInventoryOwnerInterface* const InventoryOwner = reinterpret_cast<IFortInventoryOwnerInterface*>(reinterpret_cast<uint8_t*>(PlayerController) + InterfaceOffset);
+    // A copy: what a give spawns or destroys can change the pawn's list.
+    const TArray<AFortPickup*> Incoming = Pawn->IncomingPickups;
+    for (AFortPickup* const Pickup : Incoming)
+    {
+        if (Pickup && !Pickup->IsPendingKill())
+        {
+            // The virtual, as the arrival calls it: a subclass may have its own (Creative's). It destroys the pickup, and
+            // the arrival's timer with it.
+            CallVirtual<void>(Pickup, GiveIndex, InventoryOwner, true);
+            ++Given;
+        }
+    }
+#endif
+    return Given;
+}
+
 void AFortPickup::GivePickupToPlayer(AFortPlayerController* PlayerController)
 {
 #if WITH_SERVER_CODE

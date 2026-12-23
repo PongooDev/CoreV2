@@ -352,7 +352,8 @@ public:
     // and TournamentUIExtensions (ShowdownScoringHUD) for any other, only with both ids (0x1A91C10), and looks only once.
     DefineUFunction(ClientNotifyMatchEntered)
     static bool TakesMatchEnteredWindow();
-    void ClientNotifyMatchEntered(const FString& EventId, const FString& EventWindowId);
+    // 13.40 (CL-14113327) adds EventGroupId, the event's eventGroup; left out on the builds without it.
+    void ClientNotifyMatchEntered(const FString& EventId, const FString& EventWindowId, const FString& EventGroupId);
     // Whether the match is a tournament's: its playlist a Showdown one (UFortPlaylist::IsShowdownPlaylist).
     bool IsTournamentMatch();
 

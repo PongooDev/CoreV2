@@ -2095,7 +2095,8 @@ void AFortGameModeAthena::NotifyMatchEntered(AFortPlayerController* Player, cons
                 UE_LOG(LogFortGameModeAthena, Warning, TEXT("Tournament: the backend has no event window for %s in this match, so their client shows no scoring HUD"), *Id);
                 return;
             }
-            EnteredState->ClientNotifyMatchEntered(EventId, EventWindowId);
+            const FString EventGroupId = BackendRequest::JsonField(Answer, L"eventGroupId");
+            EnteredState->ClientNotifyMatchEntered(EventId, EventWindowId, EventGroupId.Equals(TEXT("null")) ? FString() : EventGroupId);
 
             for (int32_t Index = TournamentPlayers.Num() - 1; Index >= 0; --Index)
             {

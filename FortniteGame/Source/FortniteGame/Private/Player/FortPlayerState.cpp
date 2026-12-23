@@ -751,9 +751,14 @@ bool AFortPlayerStateAthena::TakesMatchEnteredWindow()
     return Function && Function->FindPropertyByName(FName(L"EventWindowId", FNAME_Find));
 }
 
-void AFortPlayerStateAthena::ClientNotifyMatchEntered(const FString& EventId, const FString& EventWindowId)
+void AFortPlayerStateAthena::ClientNotifyMatchEntered(const FString& EventId, const FString& EventWindowId, const FString& EventGroupId)
 {
-    Reflection::FParams Params(FindStaticFunction_ClientNotifyMatchEntered(), true);
+    UFunction* const Function = FindStaticFunction_ClientNotifyMatchEntered();
+    Reflection::FParams Params(Function, true);
+    if (Function && Function->FindPropertyByName(FName(L"EventGroupId", FNAME_Find)))
+    {
+        Params.Set(L"EventGroupId", EventGroupId);
+    }
     if (Params.Set(L"EventId", EventId) && Params.Set(L"EventWindowId", EventWindowId))
     {
         Params.Call(this);

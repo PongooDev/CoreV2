@@ -116,6 +116,10 @@ public:
     DefineUProperty(TArray<uint8_t>, TeamWinners)
     DefineUProperty(TArray<uint8_t>, TeamLosers)
     DefineUProperty(bool, bClientPlaylistTimerStarted)
+    // The XP table's target tags for a round played to its end and a round won (Athena.LTM.CobaltRespawn.*).
+    DefineUProperty(FGameplayTag, RoundCompleteAccoladeTag)
+    DefineUProperty(FGameplayTag, RoundWinAccoladeTag)
+    static bool HasRoundAccolades() { return Member_RoundCompleteAccoladeTag.IsAvailable() && Member_RoundWinAccoladeTag.IsAvailable(); }
 
     static bool IsAvailable();
 

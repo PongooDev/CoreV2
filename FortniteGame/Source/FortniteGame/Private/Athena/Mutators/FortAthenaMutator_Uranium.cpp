@@ -2,6 +2,7 @@
 #include "Athena/Mutators/FortAthenaMutator_Uranium.h"
 #include "Athena/Mutators/FortAthenaMutator_PerkSystemMutator.h"
 #include "Athena/Mutators/FortAthenaMutator_SynchronizedTeleport.h"
+#include "Athena/Mutators/FortAthenaMutatorUtilities.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortCheckPointSplineActor.h"
@@ -1070,6 +1071,29 @@ void AFortAthenaMutator_Uranium::OnPushCartReachedCheckPoint(int32_t CheckPointI
 #endif
 }
 
+// Core's: the round's accolades, one for the round and one more for the team that won it. Which moment Epic gave them at
+// isn't in any image; Operation: Infiltration's intact round end (12.61 0x1AFFF80) gives its two as the round is decided.
+static void GrantRoundAccolades(AFortAthenaMutator_Uranium* Mutator, uint8_t WinningTeam)
+{
+#if WITH_SERVER_CODE
+    AGameStateBase* const GameState = AFortAthenaMutator_Uranium::HasAccolades() && Mutator->GetWorld() ? Mutator->GetWorld()->GetGameState() : nullptr;
+    for (APlayerState* const State : GameState ? static_cast<TArray<APlayerState*>&>(GameState->PlayerArray) : TArray<APlayerState*>())
+    {
+        AFortPlayerStateAthena* const AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(State));
+        AFortPlayerControllerAthena* const Controller = AthenaState ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(ControllerOf(State))) : nullptr;
+        if (!Controller)
+        {
+            continue;
+        }
+        UFortAthenaMutatorUtilities::GrantAccoladeToPlayer(Mutator, Mutator->RoundCompleteAccoladeTag, Controller);
+        if (static_cast<uint8_t>(AthenaState->TeamIndex) == WinningTeam)
+        {
+            UFortAthenaMutatorUtilities::GrantAccoladeToPlayer(Mutator, Mutator->RoundWinAccoladeTag, Controller);
+        }
+    }
+#endif
+}
+
 void AFortAthenaMutator_Uranium::EndRound(uint8_t WinningTeam)
 {
 #if WITH_SERVER_CODE
@@ -1104,6 +1128,7 @@ void AFortAthenaMutator_Uranium::EndRound(uint8_t WinningTeam)
     }
     ForceNetUpdate();
     UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: team %d wins round %d"), static_cast<int32_t>(WinningTeam), Data.CurrentRoundNumber + 1);
+    GrantRoundAccolades(this, WinningTeam);
     // Core's best guess at where Epic moved the round number on: as the winner is recorded, so the round end's screen
     // finds it. The client's round results (UUraniumRoundEndWidgetBase's PerkIntroScreenWidget, created at 0x4B9AFC0)
     // read GetWinningTeamForRound(GetCurrentRound() - 1) (0x1AFB5F0, GetCurrentRound 0x1AF83D0) both at the round's end
@@ -1168,6 +1193,11 @@ void AFortAthenaMutator_Uranium::EndMatch()
         }
         AthenaState->Place = 1;
         reinterpret_cast<AActor*>(AthenaState)->ForceNetUpdate();
+        // Before StartEndGamePhase, which has the match's accolades reported.
+        if (HasAccolades())
+        {
+            UFortAthenaMutatorUtilities::GrantAccoladeToPlayer(this, MatchWinAccoladeTag, Controller);
+        }
         if (!Winner)
         {
             Winner = Controller;

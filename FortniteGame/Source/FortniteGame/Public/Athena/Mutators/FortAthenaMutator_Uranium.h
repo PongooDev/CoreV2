@@ -134,6 +134,11 @@ public:
     DefineUProperty(float, RoundPhaseDurations)
     DefineUProperty(FUraniumRoundData, RoundData)
     DefineUProperty(float, EndOfRoundStasisDelay)
+    // The XP table's target tags for a round played, a round won and the match won (Athena.LTM.UraniumP.*).
+    DefineUProperty(FGameplayTag, RoundCompleteAccoladeTag)
+    DefineUProperty(FGameplayTag, RoundWinAccoladeTag)
+    DefineUProperty(FGameplayTag, MatchWinAccoladeTag)
+    static bool HasAccolades() { return Member_RoundCompleteAccoladeTag.IsAvailable() && Member_RoundWinAccoladeTag.IsAvailable() && Member_MatchWinAccoladeTag.IsAvailable(); }
     DefineUProperty(EUraniumRoundPhase, CurrentRoundPhase)
     DefineUStructProperty(FScalableFloat, MatchTimeAtStart)
     DefineUStructProperty(FScalableFloat, MatchTimeAddedPerCheckpoint)

@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Athena/Mutators/FortAthenaMutator_Cobalt.h"
 #include "Athena/Mutators/FortAthenaMutator_PerkSystemMutator.h"
+#include "Athena/Mutators/FortAthenaMutatorUtilities.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
@@ -642,6 +643,31 @@ static uint8_t DecideFightWinner(const AFortAthenaMutator_Cobalt* Mutator, const
     return Teams[FMath::RandHelper(2)];
 }
 
+// Core's: the round's accolades for a team, one for the round and one more for winning it. Which moment Epic gave them at
+// isn't in any image; Operation: Infiltration's intact round end (12.61 0x1AFFF80) gives its two as the round is decided.
+static void GrantRoundAccolades(AFortAthenaMutator_Cobalt* Mutator, uint8_t Team, bool bWonRound)
+{
+#if WITH_SERVER_CODE
+    if (!AFortAthenaMutator_Cobalt::HasRoundAccolades())
+    {
+        return;
+    }
+    for (AFortPlayerStateAthena* State : Mutator->GetPlayerStatesForTeam(Team))
+    {
+        AFortPlayerControllerAthena* const Controller = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(ControllerOf(State)));
+        if (!Controller)
+        {
+            continue;
+        }
+        UFortAthenaMutatorUtilities::GrantAccoladeToPlayer(Mutator, Mutator->RoundCompleteAccoladeTag, Controller);
+        if (bWonRound)
+        {
+            UFortAthenaMutatorUtilities::GrantAccoladeToPlayer(Mutator, Mutator->RoundWinAccoladeTag, Controller);
+        }
+    }
+#endif
+}
+
 void AFortAthenaMutator_Cobalt::OnRoundTimerComplete()
 {
 #if WITH_SERVER_CODE
@@ -672,6 +698,7 @@ void AFortAthenaMutator_Cobalt::OnRoundTimerComplete()
                 Losers.AddUnique(Team);
                 AllLosers.AddUnique(Team);
             }
+            GrantRoundAccolades(this, Team, Team == Winner);
         }
         Entry.bStormShieldActive = false;
         Array.MarkItemDirty(Entry);
@@ -828,6 +855,24 @@ static void OnGamePhaseChangedHK(AFortAthenaMutator_Cobalt* This, uint8_t NewPha
     This->OnGamePhaseChanged(NewPhase);
 }
 
+// The round's first elimination ("First Score"): the mutator's FortGameStateAthena_OnPostEarnedKill, which
+// AFortGameStateAthena::OnPostEarnedKill calls, is intact (12.61 slot 0x117, 0x1A9A110) up to its call of the stripped
+// UFortAthenaMutatorUtilities::GrantAccoladeToPlayer, whose arguments are still set up: the mutator,
+// FirstEliminationAccoladeTag and the killer's controller.
+static void RestoreFirstEliminationAccolade(void** VTable)
+{
+#if WITH_SERVER_CODE
+    const int32_t Index = AFortAthenaMutator::HasOnPostEarnedKill() ? Natives::AFortAthenaMutator_OnPostEarnedKillIndex : -1;
+    uint8_t* const Call = VTable && Index >= 0 ? Finder::StrippedCallIn(reinterpret_cast<uintptr_t>(VTable[Index]), &Finder::IsStubFunction) : nullptr;
+    if (!Call)
+    {
+        UE_LOG(LogFortCobalt, Warning, TEXT("Finder: AFortAthenaMutator_Cobalt's stripped GrantAccoladeToPlayer call not found (kill slot %d), a round's first elimination gives no accolade"), Index);
+        return;
+    }
+    Hooks::RedirectCall(L"UFortAthenaMutatorUtilities::GrantAccoladeToPlayer", Call, reinterpret_cast<void*>(&UFortAthenaMutatorUtilities::GrantAccoladeToPlayer));
+#endif
+}
+
 void AFortAthenaMutator_Cobalt::HookVTables()
 {
 #if WITH_SERVER_CODE
@@ -841,6 +886,7 @@ void AFortAthenaMutator_Cobalt::HookVTables()
     UObject* const BaseDefault = BaseClass->GetDefaultObject(false);
     void** const VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
     void** const BaseVTable = BaseDefault ? *reinterpret_cast<void***>(BaseDefault) : nullptr;
+    RestoreFirstEliminationAccolade(VTable);
     // The slot is the one the base's OnGamePhaseChanged UFunction calls (12.21 exec 0x26A1F10: call [rax+0xC70], 0x18E).
     UFunction* const Function = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortAthenaMutator_GameModeBase:OnGamePhaseChanged");
     const std::vector<int32_t> Calls = Function && Function->GetNativeFunc() ? Finder::DecodedVirtualCallDisplacements(reinterpret_cast<uintptr_t>(Function->GetNativeFunc())) : std::vector<int32_t>();

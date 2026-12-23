@@ -13781,6 +13781,48 @@ bool Finder::ResolveSpyTechGrantItemLive(void** GrantItemVTable, void** ParentVT
     return true;
 }
 
+bool Finder::ResolveSpyTechGrantItemsSites(const UFunction* GrantItems, ptrdiff_t ItemOffset, ptrdiff_t CountOffset, uintptr_t& Body, std::vector<uintptr_t>& Calls, std::vector<uintptr_t>& Leas)
+{
+    Body = GrantItems ? Finder::ParameterlessExecTarget(reinterpret_cast<uintptr_t>(GrantItems->GetNativeFunc())) : 0;
+    if (!Body || !IsInText(Body) || Finder::IsStubFunction(Body))
+    {
+        return false;
+    }
+    int32_t DroppedCounts = 0;
+    for (const auto& [Call, Target] : Finder::DecodedDirectCalls(Body))
+    {
+        const uint8_t* const Before = reinterpret_cast<const uint8_t*>(Call) - 6;
+        const uint8_t* const After = reinterpret_cast<const uint8_t*>(Finder::Unthunk(Call + 5));
+        const bool bEvaluatesCount = (Before[0] == 0x48 || Before[0] == 0x49) && Before[1] == 0x8D && (Before[2] & 0xF8) == 0x48 && Before[3] == CountOffset && Before[4] == 0x33 && Before[5] == 0xD2;
+        DroppedCounts += bEvaluatesCount && After[0] == Before[0] && After[1] == 0x8D && After[2] == Before[2] && After[3] == ItemOffset ? 1 : 0;
+    }
+    if (DroppedCounts != 1)
+    {
+        return false;
+    }
+    Calls = Finder::CallsTo(Body, true);
+    std::vector<uintptr_t> Owners{ Body };
+    for (const uintptr_t Call : Calls)
+    {
+        const uintptr_t Owner = Finder::FunctionStart(Call);
+        if (Owner && std::find(Owners.begin(), Owners.end(), Owner) == Owners.end())
+        {
+            Owners.push_back(Owner);
+        }
+    }
+    for (const uintptr_t Owner : Owners)
+    {
+        for (const auto& [Lea, Target] : Finder::DecodedAddressesTaken(Owner))
+        {
+            if (Finder::Unthunk(Target) == Body)
+            {
+                Leas.push_back(Lea);
+            }
+        }
+    }
+    return !Calls.empty();
+}
+
 bool Finder::ResolveAthenaAIControllerUnregisterLive(ptrdiff_t AIControllersOffset, int32_t MinOffset, int32_t ClassSize, UFunction* UnPossess, void** ControllerVTable, void** ParentVTable)
 {
     // AAthenaAIController's UnPossess (6.21 CL-4526925 slot 0xD2, 0xAA6A90; 6.20 CL-4497486 0xAAD970; 6.22 0xAA8630):

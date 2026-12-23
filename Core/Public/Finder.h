@@ -532,6 +532,11 @@ namespace Finder
     // (Natives::UFortGameplayAbility_SpyTech_GrantItem_ActivateAbilityIndex), the one override whose first call is the
     // parent's same slot.
     bool ResolveSpyTechGrantItemLive(void** GrantItemVTable, void** ParentVTable);
+    // UFortGameplayAbility_SpyTech_GrantItemMulti::GrantItems (13.40 0x1B547F0): the body its exec jumps to, the calls and
+    // jumps to it (the exec's, ActivateAbility's 0x1B47140), and the leas of its address there (the repeating timer's) and in
+    // itself (the asset load's callback). False unless the body drops the count it evaluates: `lea rcx, [row+CountOffset];
+    // xor edx, edx; call; lea rcx, [row+ItemOffset]`, nothing reading xmm0 in between.
+    bool ResolveSpyTechGrantItemsSites(const UFunction* GrantItems, ptrdiff_t ItemOffset, ptrdiff_t CountOffset, uintptr_t& Body, std::vector<uintptr_t>& Calls, std::vector<uintptr_t>& Leas);
     // FCoreUObjectDelegates::GetPreGarbageCollectDelegate()'s delegate (Natives::FCoreUObjectDelegates_PreGarbageCollect):
     // the getter CollectGarbageInternal calls and broadcasts right after its "is flushing async loading" log. Checked on
     // UE 4.21 and 4.22 (6.21 to 7.40); false (logged once) where that shape isn't there.

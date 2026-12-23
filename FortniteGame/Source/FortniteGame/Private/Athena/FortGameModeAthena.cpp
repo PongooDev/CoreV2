@@ -1892,6 +1892,8 @@ namespace
         // The match's playlist is in (HandleCurrentPlaylistLoaded), so a report from here on is of its mode. The game state's
         // bPlaylistDataIsLoaded is only set after that broadcast (11.01 CL-9728272 0x1335B33 after 0x1335AE6).
         bool bMatchPlaylist = false;
+        // A report of the match's mode has come back, answered or not (MakeServerBotManager waits for it).
+        bool bMatchPlaylistReported = false;
         // The backend has no such route (one from before Core-Backend #122): it isn't asked again.
         bool bUnsupported = false;
         // The bus has left and the backend has heard so.
@@ -2235,6 +2237,9 @@ static FString ReportedPlaylist(AFortGameModeAthena* GameMode)
 }
 
 static void WarmupAnswered(const TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe>& Watch);
+#if WITH_SERVER_CODE
+static void MakeServerBotManager(AFortGameModeAthena* GameMode, AFortGameStateAthena* GameState, bool bPlaylistMutatorOnly);
+#endif
 
 static void ReportWarmup(const TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe>& Watch, const FString& Phase, const TArray<FString>& AccountIds, float SecondsLeft,
     const FString& Playlist, bool bMatchPlaylist)
@@ -2329,6 +2334,7 @@ static void ReportWarmup(const TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe>& Wa
                 }
                 Watch->MegaStormPercent = MegaStormPercent;
             }
+            Watch->bMatchPlaylistReported = Watch->bMatchPlaylistReported || bMatchPlaylist;
             WarmupAnswered(Watch);
         });
     });
@@ -3089,6 +3095,13 @@ static void WarmupAnswered(const TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe>& 
     {
         return;
     }
+#if WITH_SERVER_CODE
+    // ReadyToStartMatch isn't asked again once the match has started, so the manager that waited for this answer isn't left to it.
+    if (Watch->bMatchPlaylistReported && GameState->GamePhase <= EAthenaGamePhase::GetAircraft())
+    {
+        MakeServerBotManager(GameMode, GameState, false);
+    }
+#endif
     UpdateWarmup(GameMode, *Watch);
     if (Watch->bUnsupported || Watch->bReportedEnd)
     {
@@ -4687,6 +4700,8 @@ void AFortGameModeAthena::HandleGamePhaseChanged()
     }
     else if (GameState && GameState->GamePhase == EAthenaGamePhase::GetAircraft() && Events.HandledPhase != EAthenaGamePhase::GetAircraft())
     {
+        // The manager that still waited for the match's bot settings: none can be forced any more.
+        MakeServerBotManager(this, GameState, false);
         UAthenaNavSystem::RemoveNavigationLocks(GetWorld(), true, L"as the aircraft starts");
     }
     if (!Events.PhaseTimer.IsValid())
@@ -4987,10 +5002,19 @@ static void MakeServerBotManager(AFortGameModeAthena* GameMode, AFortGameStateAt
     // Phoebe modifier), where none spawned (CoreV2 #1088). 🟡 Best guess, as above: Epic's game mode made the manager
     // whatever the playlist. Core makes the mutator-less one only once no forced Phoebe can come (a sandbox playlist
     // never gets one; elsewhere ForceNativeBots has settled or Force player AIs is off), so a forced mutator still
-    // finds none and gets its own.
-    else if (!bPlaylistMutatorOnly && (FCoreAthenaBotManager::SandboxPlaylistKind(GameState->GetCurrentPlaylist())
-        || (FCoreAthenaBotManager::Get() && !FCoreAthenaBotManager::Get()->IsNativeBotsForcePending())))
+    // finds none and gets its own. Off is only taken from a report of the match's own mode: one from before its playlist
+    // is of the mode the server waits on, and a tournament's own bots or a mode's lobby fill came too late after it.
+    else if (!bPlaylistMutatorOnly)
     {
+        const TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe> Watch = WarmupOf(GameMode);
+        const bool bAwaitsReport = Watch && Watch->bMatchPlaylist && !Watch->bMatchPlaylistReported && !Watch->bUnsupported;
+        // ForceNativeBots places none once the warmup is over, whatever the backend still says.
+        const bool bForcedMayCome = GameState->GamePhase <= EAthenaGamePhase::GetWarmup()
+            && (bAwaitsReport || !FCoreAthenaBotManager::Get() || FCoreAthenaBotManager::Get()->IsNativeBotsForcePending());
+        if (bForcedMayCome && !FCoreAthenaBotManager::SandboxPlaylistKind(GameState->GetCurrentPlaylist()))
+        {
+            return;
+        }
         GameMode->CreateServerBotManager(nullptr, nullptr);
     }
 }

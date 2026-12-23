@@ -1,12 +1,21 @@
 #include "pch.h"
 #include "Athena/FortOctopusVehicle.h"
+#include "Building/BuildingActor.h"
 #include "Components/PrimitiveComponent.h"
+#include "Engine/World.h"
 #include "Finder.h"
+#include "FortAssetManager.h"
+#include "FortGameData.h"
+#include "FortKismetLibrary.h"
 #include "Hooks.h"
 #include "Log.h"
 #include "Math/Transform.h"
+#include "Math/UnrealMathUtility.h"
 #include "Natives.h"
+#include "ObjectLayout.h"
 #include "ReflectionParams.h"
+#include "Templates/Casts.h"
+#include "UObject/ObjectKey.h"
 #include "UObject/UObjectIterator.h"
 
 #include <type_traits>
@@ -124,6 +133,113 @@ void AFortOctopusVehicle::HookVTables()
         }
     }
     UE_LOG(LogFortVehicle, Log, TEXT("Finder: AFortOctopusVehicle::ServerUpdateTowhook_Implementation (slot 0x%X) is stripped, restored in %d classes"), Index, Swapped);
+#endif
+}
+
+static Finder::FOctopusCollisionCalls CollisionCalls;
+
+// AFortOctopusVehicle::DispatchPhysicsCollisionHit (13.00 0x1DBE4A0) ends, for a building, with "may the vehicle do damage,
+// can the building be damaged, hasn't it the tag NoVehicleDamage" and nothing behind it (0x1DBEBA1 to 0x1DBEBCE; the same
+// from 8.51 to 13.20): the damage is cut, and nothing was found that reads the configs' eight BuildingDamage numbers (13.00: 20 to
+// 100 between 20 and 80 km/h; 180 to 200 while it boosts, from 10 km/h). The other vehicles smash through
+// UFortVehicleImminentCollisionComponent, which is intact.
+// IncomingSpeedKmh is only the speed into the surface: minus the last tick's velocity (+0xBF8) along the normalized
+// TotalNormalImpulse, in km/h (0x1DBE68D to 0x1DBE6EC). Rolling contacts come in here too (nothing filters them), with next to none.
+// Best guess at the body: the damage by that speed, clamped to the range. Below the range's first speed there is none, or
+// the Baller would wear down the floor it rolls on.
+void AFortOctopusVehicle::DamageBuilding(AActor* Building, float IncomingSpeedKmh)
+{
+#if WITH_SERVER_CODE
+    static const FName NoVehicleDamage(L"NoVehicleDamage");
+    const UClass* const ConfigsClass = FortOctopusVehicleConfigsClass;
+    const UFortOctopusVehicleConfigs* const Configs = ConfigsClass ? Cast<UFortOctopusVehicleConfigs>(ConfigsClass->GetDefaultObject()) : nullptr;
+    const UWorld* const World = GetWorld();
+    using FAnswer = bool (*)(void*);
+    const bool bCanDealDamage = CollisionCalls.CanDealDamageIndex >= 0 ? CallVirtual<bool>(this, CollisionCalls.CanDealDamageIndex) : reinterpret_cast<FAnswer>(CollisionCalls.CanDealDamage)(this);
+    if (Role != ROLE_Authority || !Configs || !World || !bCanDealDamage || !Building->bCanBeDamaged || Building->Tags.Contains(NoVehicleDamage))
+    {
+        return;
+    }
+    uint8_t* const Boost = reinterpret_cast<uint8_t*>(this) + CollisionCalls.BoostOffset;
+    const bool bBoosting = CollisionCalls.IsBoostingIndex >= 0 ? CallVirtual<bool>(Boost, CollisionCalls.IsBoostingIndex) : reinterpret_cast<FAnswer>(CollisionCalls.IsBoosting)(Boost);
+    const float MinSpeed = bBoosting ? Configs->MinBuildingDamageSpeedWhileBoostingKmh : Configs->MinBuildingDamageSpeedKmh;
+    const float MaxSpeed = bBoosting ? Configs->MaxBuildingDamageSpeedWhileBoostingKmh : Configs->MaxBuildingDamageSpeedKmh;
+    const float MinDamage = bBoosting ? Configs->MinBuildingDamageWhileBoosting : Configs->MinBuildingDamage;
+    const float MaxDamage = bBoosting ? Configs->MaxBuildingDamageWhileBoosting : Configs->MaxBuildingDamage;
+    // Not a number fails too.
+    if (!(IncomingSpeedKmh >= MinSpeed))
+    {
+        return;
+    }
+
+    // One crash can bring several hits: one a physics step and shape in a frame, and again in the next frames while the driver's
+    // states, from before he hit it, give the vehicle its speed back (ServerUpdatePhysicsParams). A best guess, as the time is in
+    // no config.
+    static constexpr float SameHitTime = 0.25f;
+    struct FBuildingHit
+    {
+        FObjectKey Vehicle;
+        FObjectKey Building;
+        float Time;
+    };
+    static TArray<FBuildingHit> Hits;
+    const float Now = World->GetTimeSeconds();
+    // Time starts again with a new world.
+    for (int32_t Index = Hits.Num() - 1; Index >= 0; --Index)
+    {
+        if (Now - Hits[Index].Time >= SameHitTime || Now < Hits[Index].Time)
+        {
+            Hits.RemoveAt(Index);
+        }
+    }
+    const FObjectKey VehicleKey(reinterpret_cast<const UObject*>(this));
+    const FObjectKey BuildingKey(reinterpret_cast<const UObject*>(Building));
+    if (Hits.ContainsByPredicate([&](const FBuildingHit& Hit) { return Hit.Vehicle == VehicleKey && Hit.Building == BuildingKey; }))
+    {
+        return;
+    }
+    Hits.Add(FBuildingHit{ VehicleKey, BuildingKey, Now });
+
+    const float Alpha = MaxSpeed > MinSpeed ? FMath::Clamp((IncomingSpeedKmh - MinSpeed) / (MaxSpeed - MinSpeed), 0.0f, 1.0f) : 1.0f;
+    const float Damage = FMath::Lerp(MinDamage, MaxDamage, Alpha);
+    // The game data's own effect for a vehicle's impact. Null means its environment damage.
+    UFortGameData* const GameData = UFortGameData::HasVehicleImpactDamageTemplateGE() ? UFortAssetManager::Get().GetGameData() : nullptr;
+    const FString BuildingName = reinterpret_cast<const UObject*>(Building)->GetName();
+    const bool bApplied = UFortKismetLibrary::ApplyGlobalEnvironmentDamageToActor(Building, Damage, GameData ? GameData->VehicleImpactDamageTemplateGE.LoadSynchronous() : nullptr);
+    static int32_t Logged = 0;
+    if (Logged < 40)
+    {
+        ++Logged;
+        UE_LOG(LogFortVehicle, Log, TEXT("%s hit %s at %.0f km/h%s: %.0f damage%s"), *GetName(), *BuildingName, IncomingSpeedKmh, bBoosting ? TEXT(", boosting") : TEXT(""), Damage, bApplied ? TEXT("") : TEXT(", not applied"));
+    }
+#endif
+}
+
+// The cut step has no call left that knows the vehicle and the speed. The Blueprint event's, a few instructions before it, has both.
+void AFortOctopusVehicle::OnHitCall(AFortOctopusVehicle* This, const FVector& Location, const FVector& Normal, float SpeedKmh, AActor* OtherActor)
+{
+    const FWeakObjectPtr Other(reinterpret_cast<const UObject*>(OtherActor));
+    using FOnHit = void (*)(AFortOctopusVehicle*, const FVector&, const FVector&, float, AActor*);
+    reinterpret_cast<FOnHit>(CollisionCalls.OnHitFunction)(This, Location, Normal, SpeedKmh, OtherActor);
+    // Not a building the event destroyed.
+    if (Other.IsValid() && reinterpret_cast<const UObject*>(OtherActor)->IsA(ABuildingActor::StaticClass()))
+    {
+        This->DamageBuilding(OtherActor, SpeedKmh);
+    }
+}
+
+void AFortOctopusVehicle::HookDispatchPhysicsCollisionHit()
+{
+#if WITH_SERVER_CODE
+    // 8.10+: 7.20 to 7.40's AFortOctopusVehicle has no such configs.
+    if (!StaticClass() || !HasConfigsClass() || !UFortOctopusVehicleConfigs::HasBuildingDamage())
+    {
+        return;
+    }
+    if (Finder::ResolveOctopusCollisionLive(CollisionCalls))
+    {
+        Hooks::RedirectCall(L"AFortOctopusVehicle::DispatchPhysicsCollisionHit -> AFortOctopusVehicle::DamageBuilding", CollisionCalls.OnHit, reinterpret_cast<void*>(&OnHitCall));
+    }
 #endif
 }
 

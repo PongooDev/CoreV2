@@ -19910,6 +19910,88 @@ bool Finder::ResolveOctopusTowhookLive()
     return true;
 }
 
+bool Finder::ResolveOctopusCollisionLive(FOctopusCollisionCalls& OutCalls)
+{
+    // The function by its own warning (8.51 0xFD63F5, 13.00 0x1DBEAE8, 13.20 0x1E39F58). Next comes
+    // OnHit(&Location, &Normal, SpeedKmh, OtherActor) (13.00 0x1DBEB2C), then for an ABuildingActor twice "may the vehicle do
+    // damage, can the building be damaged, hasn't it the tag NoVehicleDamage": the first time with "does it boost" behind it,
+    // the second time with nothing.
+    const std::vector<uintptr_t> Refs = StringRefs(L"AFortOctopusVehicle::DispatchPhysicsCollisionHit: IncomingSpeedKmh is NaN!");
+    if (Refs.size() != 1)
+    {
+        Log::Error(L"Finder: AFortOctopusVehicle::DispatchPhysicsCollisionHit not found ({} references to its warning), the Baller doesn't damage buildings", Refs.size());
+        return false;
+    }
+    const uintptr_t Begin = Refs[0];
+    const uintptr_t End = Begin + 0x130;
+    const auto IsDirectCall = [](uintptr_t Address) { return Byte(Address) == 0xE8 && IsInText(RelativeTarget(Address, 1, 5)); };
+    // call rel32, or call [rax+disp32].
+    const auto TakeCall = [&IsDirectCall](uintptr_t Address, void*& OutFunction, int32_t& OutIndex) -> uintptr_t
+    {
+        if (IsDirectCall(Address))
+        {
+            OutFunction = reinterpret_cast<void*>(RelativeTarget(Address, 1, 5));
+            return Address + 5;
+        }
+        if (Byte(Address) == 0xFF && Byte(Address + 1) == 0x90 && *reinterpret_cast<const int32_t*>(Address + 2) > 0)
+        {
+            OutIndex = *reinterpret_cast<const int32_t*>(Address + 2) / static_cast<int32_t>(sizeof(void*));
+            return Address + 6;
+        }
+        return 0;
+    };
+
+    uintptr_t Address = Begin;
+    // mov [rsp+20h], rax; lea r8, [rsp+..]; mov rcx, ..; lea rdx, [rsp+..]; call.
+    for (; Address < End && !OutCalls.OnHit; ++Address)
+    {
+        if (BodyIs(Address, { 0x48, 0x89, 0x44, 0x24, 0x20, 0x4C, 0x8D, 0x44, 0x24 }) && Byte(Address + 10) == 0x48 && Byte(Address + 11) == 0x8B
+            && BodyIs(Address + 13, { 0x48, 0x8D, 0x54, 0x24 }) && IsDirectCall(Address + 18))
+        {
+            OutCalls.OnHit = reinterpret_cast<uint8_t*>(Address + 18);
+            OutCalls.OnHitFunction = reinterpret_cast<void*>(RelativeTarget(Address + 18, 1, 5));
+            Address += 22;
+        }
+    }
+    // The first call whose answer is tested: test al, al; jz.
+    bool bCanDealDamage = false;
+    for (; Address < End && OutCalls.OnHit && !bCanDealDamage; ++Address)
+    {
+        void* Function = nullptr;
+        int32_t Index = -1;
+        const uintptr_t Next = TakeCall(Address, Function, Index);
+        if (Next && BodyIs(Next, { 0x84, 0xC0, 0x74 }))
+        {
+            OutCalls.CanDealDamage = Function;
+            OutCalls.CanDealDamageIndex = Index;
+            bCanDealDamage = true;
+            Address = Next;
+        }
+    }
+    // lea rcx, [vehicle+disp32]; (mov rax, [rcx];) call.
+    bool bIsBoosting = false;
+    for (; Address < End && bCanDealDamage && !bIsBoosting; ++Address)
+    {
+        if (Byte(Address) != 0x48 || Byte(Address + 1) != 0x8D || (Byte(Address + 2) != 0x8B && Byte(Address + 2) != 0x8F))
+        {
+            continue;
+        }
+        const uintptr_t Call = Address + 7 + (BodyIs(Address + 7, { 0x48, 0x8B, 0x01 }) ? 3 : 0);
+        OutCalls.BoostOffset = *reinterpret_cast<const int32_t*>(Address + 3);
+        bIsBoosting = TakeCall(Call, OutCalls.IsBoosting, OutCalls.IsBoostingIndex) != 0 && OutCalls.BoostOffset > 0;
+    }
+    if (!bIsBoosting)
+    {
+        Log::Error(L"Finder: AFortOctopusVehicle::DispatchPhysicsCollisionHit (0x{:X}) isn't as expected (OnHit 0x{:X}, may do damage {}), the Baller doesn't damage buildings",
+            Begin - ImageBase(), OutCalls.OnHit ? reinterpret_cast<uintptr_t>(OutCalls.OnHit) - ImageBase() : 0, bCanDealDamage);
+        return false;
+    }
+    const auto Rva = [](const void* Function) { return Function ? reinterpret_cast<uintptr_t>(Function) - ImageBase() : 0; };
+    Log::Info(L"Finder: AFortOctopusVehicle::DispatchPhysicsCollisionHit calls OnHit (0x{:X}) at 0x{:X}; may do damage: slot {} or 0x{:X}; boosts: +0x{:X}, slot {} or 0x{:X}",
+        Rva(OutCalls.OnHitFunction), Rva(OutCalls.OnHit), OutCalls.CanDealDamageIndex, Rva(OutCalls.CanDealDamage), OutCalls.BoostOffset, OutCalls.IsBoostingIndex, Rva(OutCalls.IsBoosting));
+    return true;
+}
+
 bool Finder::ResolveScoreBuildingConstructionLive()
 {
     static bool bSearched = false;

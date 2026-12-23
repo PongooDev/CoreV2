@@ -1029,6 +1029,22 @@ namespace Finder
     bool ResolveDecoSpawnedLive();
     bool ResolveCreateBuildingAndSpawnDecoLive();
     bool ResolveOctopusTowhookLive();
+    // 8.10+: what AFortOctopusVehicle::DispatchPhysicsCollisionHit still calls round the building damage the builds cut out
+    // of it. A function is virtual (an index) or direct (an address), by build. False (with an error) where they aren't found.
+    struct FOctopusCollisionCalls
+    {
+        // The call of the Blueprint event OnHit, and the event's function.
+        uint8_t* OnHit = nullptr;
+        void* OnHitFunction = nullptr;
+        // On the vehicle: whether it may do damage at all.
+        void* CanDealDamage = nullptr;
+        int32_t CanDealDamageIndex = -1;
+        // On the member at BoostOffset (the boost's action up to 9.41, the vehicle interface from 10.40): whether it boosts.
+        void* IsBoosting = nullptr;
+        int32_t IsBoostingIndex = -1;
+        int32_t BoostOffset = 0;
+    };
+    bool ResolveOctopusCollisionLive(FOctopusCollisionCalls& OutCalls);
     bool ResolveScoreBuildingConstructionLive();
     bool ResolveGetPoiTagsForLive();
     bool ResolveBuildingRestorationLive(ptrdiff_t EditingPlayerOffset);

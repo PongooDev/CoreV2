@@ -72,6 +72,7 @@ public:
     // The pawn responsible for what the actor does (a game mode's is the one its spawns are instigated by).
     DefineUProperty(APawn*, Instigator)
     DefineUProperty(int32_t, NetTag)
+    DefineUProperty(TArray<FName>, Tags)
     DefineUProperty(float, NetUpdateFrequency)
     DefineUProperty(float, MinNetUpdateFrequency)
     DefineOptionalUProperty(float, NetCullDistanceSquared)

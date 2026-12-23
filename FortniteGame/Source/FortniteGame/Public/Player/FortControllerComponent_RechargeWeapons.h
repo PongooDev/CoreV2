@@ -9,20 +9,21 @@
 class AFortPlayerController;
 class UFortWorldItem;
 
-// What a recharging item needs (12.61 to 13.20: 0x48), made from its definition's WeaponRechargeAmmoRate/Quantity.
+// What a recharging item needs (12.21 to 13.20: 0x48; 12.21 has no ItemLevel and its WeaponItemGuid at +0xC), made from its definition's WeaponRechargeAmmoRate/Quantity.
 struct FCachedRechargeAmmoData
 {
     DefineUnrealStruct(FCachedRechargeAmmoData, FortniteGame)
+    // Server world time; -1 while nothing recharges.
+    DefineUProperty(float, ServerStartTime)
+    DefineUProperty(float, ChargeRate)
+    DefineUProperty(int32_t, AmountToRecharge)
 
 public:
-    // Server world time; -1 while nothing recharges.
-    float ServerStartTime;
-    float ChargeRate;
-    int32_t AmountToRecharge;
-    int32_t ItemLevel;
-    FGuid WeaponItemGuid;
-    // TSoftObjectPtr<UFortWorldItemDefinition> AmmoItemDefinition.
-    alignas(8) uint8_t AmmoItemDefinition[0x28];
+    static bool IsAvailable() { return Member_ServerStartTime.IsAvailable() && Member_ChargeRate.IsAvailable() && Member_AmountToRecharge.IsAvailable(); }
+
+private:
+    // The map's stride; the members are read by name.
+    alignas(8) uint8_t Storage[0x48];
 };
 static_assert(sizeof(FCachedRechargeAmmoData) == 0x48);
 
@@ -61,4 +62,12 @@ private:
     // 13.00 0x2124D50, name unknown: below the full count a recharge starts if none runs (always with bForce); at the full
     // count bForce clears the start time. Returns whether the item is below its full count.
     static inline bool (*StartRecharge)(UFortControllerComponent_RechargeWeapons* This, const FGuid& ItemGuid, bool bForce) = nullptr;
+
+    // 12.21 (CL-12353830), where OnWeaponConsumedAmmo (slot 0x85) is empty and so nothing keeps the other two: Core's bodies
+    // of the three, after 12.50's (0x1CD7A50, 0x1CD0400, 0x1CE5C00).
+    static bool UseCoreBodies(uintptr_t Consumed);
+    static void OnWeaponConsumedAmmoBody(UFortControllerComponent_RechargeWeapons* This, const FGuid& ItemGuid);
+    static void GetAmmoStackInfoBody(const UFortControllerComponent_RechargeWeapons* This, const FGuid& ItemGuid, int32_t& OutMaxStackSize, int32_t& OutCount);
+    static bool StartRechargeBody(UFortControllerComponent_RechargeWeapons* This, const FGuid& ItemGuid, bool bForce);
+    void ClientItemStartedRecharging(const FGuid& ItemGuid, float ServerStartTime);
 };

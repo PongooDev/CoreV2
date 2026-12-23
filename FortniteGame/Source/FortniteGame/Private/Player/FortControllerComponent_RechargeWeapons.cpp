@@ -10,6 +10,7 @@
 #include "Log.h"
 #include "Logging/LogMacros.h"
 #include "Math/UnrealMathUtility.h"
+#include "ReflectionParams.h"
 #include "Player/FortPlayerController.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
@@ -119,6 +120,83 @@ void UFortControllerComponent_RechargeWeapons::TickComponentHK(UFortControllerCo
     This->TickComponent();
 }
 
+void UFortControllerComponent_RechargeWeapons::ClientItemStartedRecharging(const FGuid& ItemGuid, float ServerStartTime)
+{
+    Reflection::FParams Params(StaticFunction_ClientItemStartedRecharging(), true);
+    if (Params.Set(L"ItemGuid", ItemGuid) && Params.Set(L"InServerStartTime", ServerStartTime))
+    {
+        Params.Call(this);
+    }
+}
+
+void UFortControllerComponent_RechargeWeapons::GetAmmoStackInfoBody(const UFortControllerComponent_RechargeWeapons* This, const FGuid& ItemGuid, int32_t& OutMaxStackSize, int32_t& OutCount)
+{
+    AFortPlayerController* const Controller = Cast<AFortPlayerController>(This->GetOwner());
+    AFortInventory* const Inventory = Controller ? static_cast<AFortInventory*>(Controller->WorldInventory) : nullptr;
+    UFortWorldItem* const WorldItem = Inventory ? Inventory->FindWorldItem(ItemGuid) : nullptr;
+    if (!WorldItem)
+    {
+        return;
+    }
+    FFortItemEntry& ItemEntry = WorldItem->ItemEntry;
+    OutMaxStackSize = Inventory->GetMaxStackSize(ItemEntry.ItemDefinition);
+    OutCount = ItemEntry.Count;
+}
+
+bool UFortControllerComponent_RechargeWeapons::StartRechargeBody(UFortControllerComponent_RechargeWeapons* This, const FGuid& ItemGuid, bool bForce)
+{
+    UWorld* const World = This->GetWorld();
+    const AGameStateBase* const GameState = World ? World->GetGameState() : nullptr;
+    FCachedRechargeAmmoData* const Data = This->GetRechargeData().Find(ItemGuid);
+    if (!GameState || !Data)
+    {
+        return false;
+    }
+    int32_t MaxStackSize = 0;
+    int32_t Count = 0;
+    GetAmmoStackInfoBody(This, ItemGuid, MaxStackSize, Count);
+    if (Count >= MaxStackSize)
+    {
+        if (bForce)
+        {
+            Data->ServerStartTime = -1.0f;
+        }
+        return false;
+    }
+    const float Now = GameState->GetServerWorldTimeSeconds();
+    if (bForce || Data->ServerStartTime < 0.0f || Now - Data->ServerStartTime >= Data->ChargeRate)
+    {
+        Data->ServerStartTime = Now;
+        This->ClientItemStartedRecharging(ItemGuid, Now);
+    }
+    return true;
+}
+
+void UFortControllerComponent_RechargeWeapons::OnWeaponConsumedAmmoBody(UFortControllerComponent_RechargeWeapons* This, const FGuid& ItemGuid)
+{
+    int32_t MaxStackSize = 0;
+    int32_t Count = 0;
+    GetAmmoStackInfoBody(This, ItemGuid, MaxStackSize, Count);
+    // The use that took the item off its full stack; a later one leaves the running recharge alone.
+    if (Count == MaxStackSize - 1)
+    {
+        StartRechargeBody(This, ItemGuid, true);
+    }
+}
+
+bool UFortControllerComponent_RechargeWeapons::UseCoreBodies(uintptr_t Consumed)
+{
+    UFunction* const ClientStarted = FindStaticFunction_ClientItemStartedRecharging();
+    if (!Finder::IsStubFunction(Consumed) || !ClientStarted || !ClientStarted->FindPropertyByName(FName(L"ItemGuid", FNAME_Find)) || !ClientStarted->FindPropertyByName(FName(L"InServerStartTime", FNAME_Find)))
+    {
+        return false;
+    }
+    OnWeaponConsumedAmmoNative = &OnWeaponConsumedAmmoBody;
+    GetAmmoStackInfo = &GetAmmoStackInfoBody;
+    StartRecharge = &StartRechargeBody;
+    return true;
+}
+
 void UFortControllerComponent_RechargeWeapons::HookVTables()
 {
 #if WITH_SERVER_CODE
@@ -141,7 +219,8 @@ void UFortControllerComponent_RechargeWeapons::HookVTables()
     const uint8_t* const Start = Calls.size() == 3 ? reinterpret_cast<const uint8_t*>(Calls[2].first) : nullptr;
     const bool bStartForced = Start && Start[-9] == 0x41 && Start[-8] == 0xB0 && Start[-7] == 0x01;
     const UScriptStruct* const DataStruct = FCachedRechargeAmmoData::StaticStruct();
-    if (!bStartForced || !DataStruct || DataStruct->GetStructureSize() != sizeof(FCachedRechargeAmmoData) || !Member_WeaponToRechargeDataMap.IsAvailable()
+    const bool bCoreBodies = !bStartForced && bInText && UseCoreBodies(Consumed);
+    if ((!bStartForced && !bCoreBodies) || !DataStruct || DataStruct->GetStructureSize() != sizeof(FCachedRechargeAmmoData) || !FCachedRechargeAmmoData::IsAvailable() || !Member_WeaponToRechargeDataMap.IsAvailable()
         || !FindStaticFunction_SetComponentTickEnabled())
     {
         UE_LOG(LogFortPlayerController, Error, TEXT("Finder: UFortControllerComponent_RechargeWeapons::OnWeaponConsumedAmmo (slot 0x%X) isn't as expected, no item recharges"), ConsumedIndex);
@@ -167,9 +246,16 @@ void UFortControllerComponent_RechargeWeapons::HookVTables()
         return;
     }
 
-    OnWeaponConsumedAmmoNative = reinterpret_cast<decltype(OnWeaponConsumedAmmoNative)>(Consumed);
-    GetAmmoStackInfo = reinterpret_cast<decltype(GetAmmoStackInfo)>(Calls[1].second);
-    StartRecharge = reinterpret_cast<decltype(StartRecharge)>(Calls[2].second);
+    if (bCoreBodies)
+    {
+        UE_LOG(LogFortPlayerController, Log, TEXT("Finder: UFortControllerComponent_RechargeWeapons::OnWeaponConsumedAmmo (slot 0x%X) is stripped, restored"), ConsumedIndex);
+    }
+    else
+    {
+        OnWeaponConsumedAmmoNative = reinterpret_cast<decltype(OnWeaponConsumedAmmoNative)>(Consumed);
+        GetAmmoStackInfo = reinterpret_cast<decltype(GetAmmoStackInfo)>(Calls[1].second);
+        StartRecharge = reinterpret_cast<decltype(StartRecharge)>(Calls[2].second);
+    }
     void* const Stripped = VTable[TickIndex];
     TickComponentOG = reinterpret_cast<decltype(TickComponentOG)>(Stripped);
     int32_t Classes = 0;

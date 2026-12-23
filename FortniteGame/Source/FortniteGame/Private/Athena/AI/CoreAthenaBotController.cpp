@@ -6489,6 +6489,13 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
     const FCoreAthenaBotWeapon* const Equipped = !bPickaxeEquipped && EquippedIndex >= 0 && EquippedIndex < WeaponList.Num() ? &WeaponList[EquippedIndex] : nullptr;
     const bool bOutOfReach = bArmed && Equipped && Dist2D(Location, TargetLocation) > Equipped->MaxAttackRange;
     const float IdealAttackRange = Equipped ? (bTargeting ? Equipped->TargetingIdealAttackRange : Equipped->IdealAttackRange) : 2500.0f;
+    // Core's: at an enemy up on a build a bot with a short-ranged gun walked in until it stood under them, where the build
+    // hides them. It stays about as far off as they are high, within the gun's reach (bOutOfReach), and backs off to there
+    // when it is closer.
+    const float Above = TargetLocation.Z - Location.Z;
+    const float Distance2D = Dist2D(Location, TargetLocation);
+    const float StandOff = Above > 250.0f ? FMath::Min(Above, (Equipped ? Equipped->MaxAttackRange : IdealAttackRange) * 0.8f) : 0.0f;
+    const bool bBackOff = Distance < 600.0f || Distance2D < StandOff * 0.8f;
     if (bRunningIn)
     {
         if (!bArmed && !bPickaxeEquipped)
@@ -6520,7 +6527,7 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
         StopFiring();
         return true;
     }
-    else if (Distance > IdealAttackRange)
+    else if (Distance > IdealAttackRange && Distance2D > StandOff)
     {
         // 12.30's evaluator (sub_FFFF80091FDCE120) only sets MoveToDestination while the target is past IdealAttackRange,
         // and BT_Phoebe_MoveToRange's "Range Move To" walks to the target with AcceptableRadius 50 until its decorator
@@ -6540,7 +6547,7 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
             FCoreJumpReach Reach;
             const bool bReach = GetJumpReach(Pawn, Location, Reach);
             const float Ahead = Reach.Radius + 200.0f;
-            bDropBehind = bReach && Distance < 600.0f && IsDropAhead(Pawn, Location, Reach, Toward * -1.0f, Ahead);
+            bDropBehind = bReach && bBackOff && IsDropAhead(Pawn, Location, Reach, Toward * -1.0f, Ahead);
             bDropBeside = bReach && IsDropAhead(Pawn, Location, Reach, Side * StrafeSign, Ahead);
             if (bDropBeside)
             {
@@ -6550,7 +6557,7 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
                 bDropBeside = IsDropAhead(Pawn, Location, Reach, Side * StrafeSign, Ahead);
             }
         }
-        if (Distance < 600.0f && !bDropBehind)
+        if (bBackOff && !bDropBehind)
         {
             Pawn->AddMovementInput(Direction2D(TargetLocation, Location), 0.6f, false);
         }

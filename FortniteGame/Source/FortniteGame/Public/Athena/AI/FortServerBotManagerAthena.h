@@ -197,6 +197,9 @@ public:
     // The stripped parts SetBotMutator's moment runs on Core: SupportedItemTags, the world's loot in the loot octree, the
     // supply drop status timer and the next bot's team. 11.30 (CL-10708866 0x1622860) compiles SetBotMutator back in
     // with the bus drop spots only, so Core runs these the tick after its BeginPlay call (StartBotMutatorServicesNextTick).
+    // A manager without a mutator (Battle Lab) needs them too: 21.40's UAthenaAIServiceLoot::OnPlaylistLoaded (0x1536B65A0)
+    // calls LookForExistingLootActors whatever the playlist's mutators, and nothing in the loot evaluator's gather and
+    // evaluate (12.00 CL-11556442 0x16E1350, 0x16DF640) reads the mutator.
     void StartBotMutatorServices();
     void StartBotMutatorServicesNextTick();
 

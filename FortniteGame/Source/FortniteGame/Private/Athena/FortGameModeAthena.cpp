@@ -5351,7 +5351,14 @@ static void MakeServerBotManager(AFortGameModeAthena* GameMode, AFortGameStateAt
         {
             return;
         }
-        GameMode->CreateServerBotManager(nullptr, nullptr);
+        // Its bots' loot and item tags, which SetBotMutator starts elsewhere: with the loot octree empty, 12.41's Bot Grenade
+        // bots found nothing to loot, and PatrolAround sent them all to the storm circle's place, the map's centre (CoreV2
+        // #1211). The on-ground POIs stay empty here: the build's own fill is only called by its SetBotMutator (12.00
+        // 0x18B01D0 -> 0x1895A50), so without a mutator Epic's bots had none to travel to either.
+        if (GameMode->CreateServerBotManager(nullptr, nullptr))
+        {
+            GameMode->GetServerBotManager()->StartBotMutatorServices();
+        }
     }
 }
 #endif

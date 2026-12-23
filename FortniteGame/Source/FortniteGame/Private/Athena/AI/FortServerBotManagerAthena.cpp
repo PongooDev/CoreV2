@@ -137,7 +137,7 @@ void UFortServerBotManagerAthena::ResetPointsOnNavMesh()
 void UFortServerBotManagerAthena::StartBotMutatorServices()
 {
 #if WITH_SERVER_CODE
-    if (CachedBotMutator && FCoreAthenaBotManager::HasNativePlayerBots())
+    if (FCoreAthenaBotManager::HasNativePlayerBots())
     {
         // Where the build's own SetBotMutator ran instead of Core's (StartBotMutatorServicesNextTick); else a no-op.
         MakeClassDefaultsFromManagerData(this);
@@ -154,7 +154,7 @@ void UFortServerBotManagerAthena::StartBotMutatorServicesNextTick()
 {
 #if WITH_SERVER_CODE
     // AFortAthenaMutator_Bots::BeginPlay (11.30 0x163A270) calls the build's SetBotMutator right after the manager comes
-    // back from CreateServerBotManager; the services need its CachedBotMutator, and a set one makes it refuse ("Bot
+    // back from CreateServerBotManager; PickNextBotTeam needs its CachedBotMutator, and a set one makes it refuse ("Bot
     // Mutator already present!"), so they wait a tick.
     AFortGameModeAthena* const GameMode = CachedGameMode;
     UWorld* const World = GameMode ? GameMode->GetWorld() : nullptr;
@@ -1997,7 +1997,8 @@ static bool IsSearchedForLoot(ABuildingContainer* Container)
 // caller in 11.00 and 12.41), so UFortAthenaAIBotEvaluator_Loot's gather (0x123C800, the octree alone) found no chest,
 // ammo box or pickup and no bot ever looted. Epic's registration is compiled out (21.40 does it in
 // UAthenaAIServiceLoot, whose OnStart and MovingLoots track the world's loot). Core's name and best guess at Epic's
-// site: as the manager takes its bot mutator (SetBotMutator, where 12.41 sets up the bots' map data), the world's
+// site: as the manager takes its bot mutator (SetBotMutator, where 12.41 sets up the bots' map data) or starts without
+// one (AFortGameModeAthena's MakeServerBotManager), the world's
 // searchable containers (a Treasure, Ammo or Llama SearchLootTierGroup, not floor loot) and pickups, and every pickup
 // spawned after (UWorld::OnActorSpawned: floor loot, chest loot, drops).
 static void PopulateLootOctree(UFortServerBotManagerAthena* Manager)

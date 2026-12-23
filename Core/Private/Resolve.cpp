@@ -11867,6 +11867,55 @@ bool Finder::ResolveShouldDeferPlayerTeamPlacementOnPawnDiedLive()
     return true;
 }
 
+bool Finder::ResolveMutatorOnMutatorAddedLive()
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::AFortAthenaMutator_OnMutatorAddedIndex >= 0;
+    }
+    bSearched = true;
+    void** const DifficultyVTable = CdoVTable(L"/Script/FortniteGame.FortAthenaMutator_GameDifficulty");
+    void** const MutatorVTable = DifficultyVTable ? CdoVTable(L"/Script/FortniteGame.FortAthenaMutator") : nullptr;
+    if (!MutatorVTable)
+    {
+        return false;
+    }
+    // The class overrides FortGameStateAthena_OnMutatorAdded, AFortAthenaMutator's own is empty (xor al, al; ret): 7.40 slot 0xDB
+    // (0xE00740), 8.51 0xE4 (0x1060E70), 9.41 0xEF (0x1240E10). Its body evaluates GameDifficultyOverride and hands it to the
+    // game state's SetGameDifficulty (push rbx; sub rsp, 20h; add rcx, GameDifficultyOverride). Its other overrides replace
+    // real bodies (the mutator context's).
+    int32_t Found = -1;
+    for (int32_t Index = 0; Index < 0x200; ++Index)
+    {
+        const uintptr_t Base = VTableEntry(MutatorVTable, Index);
+        const uintptr_t Own = VTableEntry(DifficultyVTable, Index);
+        if (!Base || !Own)
+        {
+            break;
+        }
+        static constexpr uint8_t AnswerBody[] = { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x81, 0xC1 };
+        if (Own == Base || !Finder::IsStubFunction(Base) || std::memcmp(reinterpret_cast<const void*>(Own), AnswerBody, sizeof(AnswerBody)) != 0)
+        {
+            continue;
+        }
+        if (Found >= 0)
+        {
+            Log::Warning(L"Finder: AFortAthenaMutator_GameDifficulty's OnMutatorAdded could be slot 0x{:X} or 0x{:X}, the playlist's game difficulty stays unset", Found, Index);
+            return false;
+        }
+        Found = Index;
+    }
+    if (Found < 0)
+    {
+        Log::Warning(L"Finder: AFortAthenaMutator_GameDifficulty's OnMutatorAdded not found, the playlist's game difficulty stays unset");
+        return false;
+    }
+    Natives::AFortAthenaMutator_OnMutatorAddedIndex = Found;
+    Log::Info(L"Finder: AFortAthenaMutator's FortGameStateAthena_OnMutatorAdded is slot 0x{:X} (0x{:X})", Found, VTableEntry(DifficultyVTable, Found) - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveMutatorIteratorLive()
 {
     static bool bSearched = false;

@@ -292,6 +292,7 @@ class AFortGameStateZone : public AFortGameState
 
 public:
     DefineUProperty(float, GameDifficulty)
+    static bool HasGameDifficulty() { return Member_GameDifficulty.IsAvailable(); }
     // The BluGlo Difficulty Pylon's tier (2.5+; Mission_BluGloPylon's SetDifficultyIncreaseRewardTier).
     DefineUProperty(int32_t, DifficultyIncreaseRewardTier)
     DefineUProperty(TAssetSubclassOf<UFortMissionGenerator>, MissionGeneratorClass)

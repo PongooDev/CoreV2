@@ -1092,6 +1092,9 @@ namespace Finder
     // (Natives::AFortAthenaMutator_ShouldDeferPlayerTeamPlacementOnPawnDiedIndex), where the Storm King's mutator
     // answers it. False on a build without that mutator.
     bool ResolveShouldDeferPlayerTeamPlacementOnPawnDiedLive();
+    // AFortAthenaMutator's FortGameStateAthena_OnMutatorAdded (Natives::AFortAthenaMutator_OnMutatorAddedIndex), off
+    // AFortAthenaMutator_GameDifficulty's vtable. False on builds without that class.
+    bool ResolveMutatorOnMutatorAddedLive();
     // AFortAthenaMutator's FortGameModeAthena_InitializeSafeZoneLocations and BeginPlay slots and the game mode's
     // AFortGameModeAthena_CenterSafeZoneLocations, off AFortAthenaMutator_Storm, which keeps both.
     bool ResolveStormMutatorLive(ptrdiff_t SafeZoneLocationsInitializedOffset);

@@ -166,6 +166,17 @@ uint8_t AFortAthenaMutator::FortGameStateAthena_AdjustResourcesEarned(APawn* Paw
     return 0;
 }
 
+uint8_t AFortAthenaMutator_GameDifficulty::FortGameStateAthena_OnMutatorAdded(AFortGameStateAthena& GameState)
+{
+#if WITH_SERVER_CODE
+    if (Finder::ResolveMutatorOnMutatorAddedLive())
+    {
+        return CallVirtual<uint8_t>(this, Natives::AFortAthenaMutator_OnMutatorAddedIndex, &GameState);
+    }
+#endif
+    return 0;
+}
+
 bool FFortMutatorIterator::IsAvailable()
 {
     return Finder::ResolveMutatorIteratorLive();

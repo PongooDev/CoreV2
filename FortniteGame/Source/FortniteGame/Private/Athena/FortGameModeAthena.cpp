@@ -5024,6 +5024,7 @@ void AFortGameModeAthena::HandleCurrentPlaylistLoaded(const FGameplayTagContaine
     if (AFortGameStateAthena* GameState = AthenaGameStateOf(this))
     {
         GameState->ReportPropertyOverrides();
+        GameState->ApplyMutatorGameDifficulty();
         // The mutators the playlist's modifiers spawned, as the game mode and the game state heard of them: the lists
         // the game's own code asks (a death's respawn, Disco Domination's score and dance floors). Nothing to say on a
         // playlist without mutators.

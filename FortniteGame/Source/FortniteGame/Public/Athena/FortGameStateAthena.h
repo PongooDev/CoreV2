@@ -396,6 +396,8 @@ public:
     // AFortGameModeAthena::RestartPlayer): Natives::AFortGameStateAthena_ApplyMutatorHealthAndShield. Core's name
     // (21.40 has only the mutators' FortGameStateAthena_GetMutatorTrackedHealthAndShield).
     bool ApplyMutatorHealthAndShield(AController* Controller);
+    // Sets the match's game difficulty from the playlist's mutator (AFortAthenaMutator_GameDifficulty). Core's name.
+    void ApplyMutatorGameDifficulty();
     // Whether an active AFortAthenaMutator_HealthAndShield (6.01+) is in the mutator list: the playlists whose restart
     // step gives a new pawn its health and shield. Core's helper.
     bool HasActiveHealthAndShieldMutator() const;

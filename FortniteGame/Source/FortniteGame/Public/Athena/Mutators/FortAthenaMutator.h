@@ -297,6 +297,19 @@ struct FGravityMovementData
 };
 static_assert(sizeof(FGravityMovementData) == 0x14);
 
+// Fortnitemares' game difficulty (GameplayMod_DeimosDifficultySolo and its siblings: 1 Solo, 2 Duo, 3 Squad, 4 50v50): how many
+// spawn points a rift's Fiends get (Deimos_AIDirectorSpawnBudgetCurves, PvP_Deimos_ActiveThreat_All_MaxSpawnPoints: 5 at the
+// default 0, then 6, 8 and 10).
+class AFortAthenaMutator_GameDifficulty : public AFortAthenaMutator
+{
+    DefineUnrealClass(AFortAthenaMutator_GameDifficulty, FortniteGame)
+
+public:
+    // 21.40's FortGameStateAthena_OnMutatorAdded (7.40 slot 0xDB, 0xE00740, intact): sets the game state's difficulty to
+    // GameDifficultyOverride. Returns the slot's answer, 0 where the build has no slot.
+    uint8_t FortGameStateAthena_OnMutatorAdded(AFortGameStateAthena& GameState);
+};
+
 // The playlist's low gravity (6.01 on; 7.30's One Shot, Playlist_Low_Squads: ModifierDefinition_Low's Mutator_Low_C,
 // CustomGravityData { 0.377, 0.75, 896, 550, 1100 }). The game state asks it for the gravity a new pawn gets.
 class AFortAthenaMutator_GravityMultiplier : public AFortAthenaMutator

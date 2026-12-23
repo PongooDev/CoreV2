@@ -335,6 +335,39 @@ bool AFortGameStateAthena::ApplyMutatorHealthAndShield(AController* Controller)
 #endif
 }
 
+void AFortGameStateAthena::ApplyMutatorGameDifficulty()
+{
+#if WITH_SERVER_CODE
+    // Epic tells each mutator FortGameStateAthena_OnMutatorAdded as it joins the game state's list. That call is stripped (8.51
+    // and 9.41 call the slot from no function that walks the mutators, 21.40's AddMutatorToList doesn't either), so this
+    // runs once the playlist's modifiers have added theirs. AFortGameStateZone::SetGameDifficulty (7.40 0x105CCD0) ignores
+    // the value it already has and tells OnGameDifficultyChanged's listeners, the encounters and the rifts.
+    UClass* const DifficultyClass = AFortAthenaMutator_GameDifficulty::StaticClass();
+    if (!DifficultyClass || !HasGameDifficulty())
+    {
+        return;
+    }
+    const AFortGameModeAthena* const GameMode = AthenaGameModeOf(this);
+    for (const TArray<UObject*>* const List : { GetGameplayMutatorList(), GameMode ? GameMode->GetGameplayMutatorList() : nullptr })
+    {
+        for (int32_t Index = 0; List && Index < List->Num(); ++Index)
+        {
+            UObject* const Object = (*List)[Index];
+            if (!Object || !Object->IsA(DifficultyClass))
+            {
+                continue;
+            }
+            AFortAthenaMutator_GameDifficulty* const Mutator = reinterpret_cast<AFortAthenaMutator_GameDifficulty*>(Object);
+            if (Mutator->FortGameStateAthena_OnMutatorAdded(*this) != 0)
+            {
+                UE_LOG(LogFortGameStateAthena, Log, TEXT("%s sets the match's game difficulty to %.2f"), *Object->GetName(), static_cast<float>(GameDifficulty));
+                return;
+            }
+        }
+    }
+#endif
+}
+
 bool AFortGameStateAthena::HasActiveHealthAndShieldMutator() const
 {
     static UClass* const HealthAndShieldClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaMutator_HealthAndShield");

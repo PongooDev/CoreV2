@@ -1820,7 +1820,9 @@ void FCoreAthenaBotManager::Tick()
 
     if (bHasNavigation)
     {
+        const double NavigationStart = FPlatformTime::Seconds();
         UAthenaNavSystem::Tick(World);
+        NavigationMsSum += (FPlatformTime::Seconds() - NavigationStart) * 1000.0;
     }
     RefreshEnemies(Now);
     // The warmup island's weapons too, once the bots are in (they pick them up for a fight there).
@@ -1829,7 +1831,9 @@ void FCoreAthenaBotManager::Tick()
         NextLootRefresh = Now + LootRefreshInterval;
         const double LootStart = FPlatformTime::Seconds();
         RefreshLoot(Now);
-        LootRefreshMsMax = FMath::Max(LootRefreshMsMax, (FPlatformTime::Seconds() - LootStart) * 1000.0);
+        const double LootMs = (FPlatformTime::Seconds() - LootStart) * 1000.0;
+        LootRefreshMsSum += LootMs;
+        LootRefreshMsMax = FMath::Max(LootRefreshMsMax, LootMs);
     }
     if (bAircraftStarted && !bLandingAssigned && !bMatchEnded)
     {
@@ -1846,6 +1850,7 @@ void FCoreAthenaBotManager::Tick()
         PlayerBots[Index]->BeginUpdateSteps();
         PlayerBots[Index]->Tick(Now, DeltaSeconds);
         const double BotMs = (FPlatformTime::Seconds() - BotStart) * 1000.0;
+        BotTicksMsSum += BotMs;
         if (BotMs > BotTickMsMax)
         {
             BotTickMsMax = BotMs;
@@ -4691,11 +4696,14 @@ void FCoreAthenaBotManager::LogSummary(float Now)
     const FProcessIo SummaryIoNow = ProcessIo();
     const FProcessIo WindowIo = SummaryIoNow.Since(SummaryIo);
     UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %d in the warmup, %d in the aircraft, %d skydiving, %d landed (%d on the navmesh), %d out; %d loot pickups seen; players left %d, teams left %d; ")
-        TEXT("frame %.1f ms average, %.1f ms max (%.1f MB read from files and %llu page faults in it; %.1f MB and %llu page faults in all), %d over 50 ms; bots %.2f ms a frame, %.1f ms max (one bot %.1f ms: %s, loot list %.1f ms, a spawn %.1f ms; of the average, looking for enemies %.2f ms, for loot %.2f ms)"),
+        TEXT("frame %.1f ms average, %.1f ms max (%.1f MB read from files and %llu page faults in it; %.1f MB and %llu page faults in all), %d over 50 ms; bots %.2f ms a frame, %.1f ms max (one bot %.1f ms: %s, loot list %.1f ms, a spawn %.1f ms; of the average, looking for enemies %.2f ms, for loot %.2f ms, moving %.2f ms, fighting %.2f ms, the rest of their updates %.2f ms, the loot list %.2f ms, the navmesh %.2f ms)"),
         ByState[0], ByState[1], ByState[2], ByState[3], OnNavMesh, ByState[4], Loot.Num(), GameState ? static_cast<int32_t>(GameState->PlayersLeft) : 0, GameState ? static_cast<int32_t>(GameState->TeamsLeft) : 0,
         FrameCount ? FrameMsSum / FrameCount : 0.0, FrameMsMax, static_cast<double>(FrameMaxIo.ReadBytes) / (1024.0 * 1024.0), FrameMaxIo.PageFaults,
         static_cast<double>(WindowIo.ReadBytes) / (1024.0 * 1024.0), WindowIo.PageFaults, FrameSpikes, FrameCount ? BotsMsSum / FrameCount : 0.0, BotsMsMax, BotTickMsMax,
-        *SlowestBotTick, LootRefreshMsMax, SpawnMsMax, FrameCount ? PerceptionMsSum / FrameCount : 0.0, FrameCount ? LootSearchMsSum / FrameCount : 0.0);
+        *SlowestBotTick, LootRefreshMsMax, SpawnMsMax, FrameCount ? PerceptionMsSum / FrameCount : 0.0, FrameCount ? LootSearchMsSum / FrameCount : 0.0,
+        FrameCount ? MovementMsSum / FrameCount : 0.0, FrameCount ? FightMsSum / FrameCount : 0.0,
+        FrameCount ? FMath::Max(BotTicksMsSum - PerceptionMsSum - LootSearchMsSum - MovementMsSum - FightMsSum, 0.0) / FrameCount : 0.0,
+        FrameCount ? LootRefreshMsSum / FrameCount : 0.0, FrameCount ? NavigationMsSum / FrameCount : 0.0);
     SummaryIo = SummaryIoNow;
     FrameMsSum = 0.0;
     FrameMsMax = 0.0;
@@ -4703,6 +4711,11 @@ void FCoreAthenaBotManager::LogSummary(float Now)
     BotsMsSum = 0.0;
     PerceptionMsSum = 0.0;
     LootSearchMsSum = 0.0;
+    MovementMsSum = 0.0;
+    FightMsSum = 0.0;
+    BotTicksMsSum = 0.0;
+    LootRefreshMsSum = 0.0;
+    NavigationMsSum = 0.0;
     FrameCount = 0;
     FrameSpikes = 0;
     BotsMsMax = 0.0;

@@ -750,6 +750,36 @@ static float Dist2D(const FVector& A, const FVector& B)
     return FMath::Sqrt((A.X - B.X) * (A.X - B.X) + (A.Y - B.Y) * (A.Y - B.Y));
 }
 
+// Adds a scope's time to the summary's moving (MoveTowards) or fighting (RangeAttack, less the moving in it).
+class FBotTimeScope
+{
+public:
+    FBotTimeScope(FCoreAthenaBotManager& InManager, bool bInFight)
+        : BotManager(InManager), bFight(bInFight), MovementBefore(InManager.GetMovementSeconds()), Start(FPlatformTime::Seconds())
+    {
+    }
+    ~FBotTimeScope()
+    {
+        const double Seconds = FPlatformTime::Seconds() - Start;
+        if (bFight)
+        {
+            BotManager.AddFightTime(Seconds - (BotManager.GetMovementSeconds() - MovementBefore));
+        }
+        else
+        {
+            BotManager.AddMovementTime(Seconds);
+        }
+    }
+    FBotTimeScope(const FBotTimeScope&) = delete;
+    FBotTimeScope& operator=(const FBotTimeScope&) = delete;
+
+private:
+    FCoreAthenaBotManager& BotManager;
+    bool bFight;
+    double MovementBefore;
+    double Start;
+};
+
 static FVector Direction2D(const FVector& From, const FVector& To)
 {
     const float Length = Dist2D(From, To);
@@ -6279,6 +6309,7 @@ void FCoreAthenaBotController::CheckWeaponFireResult(float Now)
 bool FCoreAthenaBotController::RangeAttack(float Now)
 {
 #if WITH_SERVER_CODE
+    const FBotTimeScope Time(*Manager, true);
     // 8.30's _RangeAttack (a ranged weapon at a target in sight; the destination is the target) and 21.40's
     // _MeleeAttack (the harvesting tool, close up). Aim: the weapon's DelayBeforeFirstShot, the aiming skill set's tracking
     // (lag, lead and offset), and the trigger held and pressed again as the weapon's FRangedWeaponSkill says.
@@ -8175,6 +8206,7 @@ bool FCoreAthenaBotController::SelectNextPOI(float Now)
 void FCoreAthenaBotController::MoveTowards(const FVector& Destination, float Now, float AcceptanceRadius)
 {
 #if WITH_SERVER_CODE
+    const FBotTimeScope Time(*Manager, false);
     // A path on the invoker navmesh (Core's UAthenaNavSystem) where there is one, else the pawn's own movement input,
     // every frame towards the goal, around what blocks it.
     AFortPlayerPawnAthena* Pawn = GetPawn();

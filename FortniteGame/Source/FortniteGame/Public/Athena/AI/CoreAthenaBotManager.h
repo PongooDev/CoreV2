@@ -312,6 +312,9 @@ public:
     // What a bot's look for enemies or loot took, for the summary.
     void AddPerceptionTime(double Seconds) { PerceptionMsSum += Seconds * 1000.0; }
     void AddLootSearchTime(double Seconds) { LootSearchMsSum += Seconds * 1000.0; }
+    void AddMovementTime(double Seconds) { MovementMsSum += Seconds * 1000.0; }
+    double GetMovementSeconds() const { return MovementMsSum / 1000.0; }
+    void AddFightTime(double Seconds) { FightMsSum += Seconds * 1000.0; }
     void ForgetLoot(AFortPickup* Pickup);
     // The island's unsearched chests and ammo boxes, and a container a bot searched (its loot is looked for next tick).
     const TArray<FCoreAthenaBotContainer>& GetContainers() const { return Containers; }
@@ -644,6 +647,13 @@ private:
     // Their looks for enemies (UpdateCurrentTarget) and for loot (Loot) in it.
     double PerceptionMsSum = 0.0;
     double LootSearchMsSum = 0.0;
+    // Steering and paths (MoveTowards), fighting without the moving in it (RangeAttack), all of the bots' own updates, and
+    // outside those the loot list and the navmesh.
+    double MovementMsSum = 0.0;
+    double FightMsSum = 0.0;
+    double BotTicksMsSum = 0.0;
+    double LootRefreshMsSum = 0.0;
+    double NavigationMsSum = 0.0;
     int32_t FrameCount = 0;
     // Hitches in the summary's window: frames over 50 ms, the bots' worst frame, and what took longest in it.
     int32_t FrameSpikes = 0;

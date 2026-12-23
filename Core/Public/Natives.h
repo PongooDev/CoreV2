@@ -769,6 +769,8 @@ namespace Natives
     // after the stripped DropItemsOnPawnDestruction (21.40 887/886; 11.20 0x359, 0x1C41020). Only where the handler's
     // stripped drop is a virtual call (2.5+); -1 before, where the drop's slot isn't named by its call.
     inline int32_t AFortPlayerController_ShouldDropItemsBasedOnTagsIndex = -1;
+    // The stripped drop's own slot, from the pawn-death handler's call (4.1 0x2E4, 5.41 0x315); -1 where that is a direct call.
+    inline int32_t AFortPlayerController_DropItemsOnPawnDestructionIndex = -1;
     inline void (*AFortPickup_SetPickupTarget)(AFortPickup* Pickup, AFortPawn* PickupTarget, float InFlyTime, const FVector& InStartDirection, bool bPlayPickupSound) = nullptr;
     // AFortPickup::SetPickupTarget's slot from 10.00, where it is virtual (21.40 slot 219; 10.40 0xC0, 12.50 0xC8) and
     // AFortPickupCreative overrides it; -1 on older builds, whose callers call it directly.

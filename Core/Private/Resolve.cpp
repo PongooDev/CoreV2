@@ -20454,6 +20454,7 @@ uint8_t* Finder::PawnDiedInventoryDropCall()
             // A virtual call names DropItemsOnPawnDestruction's slot; ShouldDropItemsBasedOnTags is the next (21.40's
             // order). Its body opens by testing the reason (11.20 0x1C41038: test edx, edx; a Logout always drops).
             const int32_t DropSlot = Byte(StubCalls[0]) == 0xFF ? VirtualSlot(StubCalls[0]) : -1;
+            Natives::AFortPlayerController_DropItemsOnPawnDestructionIndex = DropSlot;
             const uintptr_t TagCheck = DropSlot >= 0 ? VTableEntry(ZoneVTable, DropSlot + 1) : 0;
             if (TagCheck && reinterpret_cast<void*>(TagCheck) != Natives::SharedEmptyFunction && FindInstruction(TagCheck, TagCheck + 0x30, { 0x85, 0xD2 }))
             {
@@ -20475,7 +20476,10 @@ uint8_t* Finder::PawnPendingDestroyLogoutDropCall()
     // 0x225202C: mov edx, 1; call [rax+1B58h], the slot every controller fills with the shared empty function. Its only
     // other Logout call (0x1D9AFCE, lea edx, [r9+1]) isn't a controller function. Looked for in the controller's own
     // vtable functions: a virtual call to the drop's slot right after mov edx, 1.
-    const int32_t DropSlot = Natives::AFortPlayerController_ShouldDropItemsBasedOnTagsIndex - 1;
+    // 4.1 (0xF852F8), 5.41 (0x11C9E52) and 6.00 (0x121A602) make the same call, but no tag check follows the drop's slot
+    // there (0x2E4, 0x315, 0x319) to confirm it, so the slot is the death handler's own call's.
+    const bool bTagCheck = Natives::AFortPlayerController_ShouldDropItemsBasedOnTagsIndex > 0;
+    const int32_t DropSlot = bTagCheck ? Natives::AFortPlayerController_ShouldDropItemsBasedOnTagsIndex - 1 : Natives::AFortPlayerController_DropItemsOnPawnDestructionIndex;
     void** ZoneVTable = DropSlot > 0 ? CdoVTable(L"/Script/FortniteGame.FortPlayerControllerZone") : nullptr;
     if (!ZoneVTable)
     {
@@ -20505,7 +20509,8 @@ uint8_t* Finder::PawnPendingDestroyLogoutDropCall()
         Log::Info(L"Finder: AFortPlayerController::PawnPendingDestroy's stripped logout drop not found ({} candidates for slot 0x{:X}), a leaving player's bDropOnLogout items go with them", Sites.size(), DropSlot);
         return nullptr;
     }
-    Log::Info(L"Finder: AFortPlayerController::PawnPendingDestroy's logout drop is stripped at 0x{:X} (slot 0x{:X})", Sites[0] - Finder::ImageBase(), DropSlot);
+    Log::Info(L"Finder: AFortPlayerController::PawnPendingDestroy's logout drop is stripped at 0x{:X} (slot 0x{:X}, from {})", Sites[0] - Finder::ImageBase(), DropSlot,
+        bTagCheck ? L"the tag check after it" : L"the death drop's call");
     return reinterpret_cast<uint8_t*>(Sites[0]);
 }
 

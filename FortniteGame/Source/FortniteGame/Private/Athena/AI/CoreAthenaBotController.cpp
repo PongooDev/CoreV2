@@ -26,6 +26,7 @@
 #include "Customization/CustomCharacterPart.h"
 #include "Finder.h"
 #include "GameplayCueInterface.h"
+#include "GameplayEffect.h"
 #include "GameplayTagContainer.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformTime.h"
@@ -1866,6 +1867,25 @@ static float NumberOf(const UObject* Object, const wchar_t* Name, float Default)
     const uint8_t* Value = reinterpret_cast<const uint8_t*>(Object) + Property->GetOffset_ForInternal();
     const FFieldClass* Type = Property->GetClass();
     return Type->HasAnyCastFlag(CASTCLASS_UIntProperty) ? static_cast<float>(*reinterpret_cast<const int32_t*>(Value)) : Type->HasAnyCastFlag(CASTCLASS_UFloatProperty) ? *reinterpret_cast<const float*>(Value) : Default;
+}
+
+// A bool of an object, by its name; false without it.
+static bool BoolOf(const UObject* Object, const wchar_t* Name)
+{
+    UProperty* const Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+    return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UBoolProperty) && static_cast<UBoolProperty*>(Property)->GetPropertyValue_InContainer(Object);
+}
+
+// An FScalableFloat of an object (its curve table row's value), by its name, or Default.
+static float ScalableFloatOf(const UObject* Object, const wchar_t* Name, float Default)
+{
+    UProperty* const Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+    if (!Property || !FScalableFloat::StaticStruct() || !Property->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty)
+        || static_cast<UScriptStruct*>(static_cast<UStructProperty*>(Property)->Struct) != FScalableFloat::StaticStruct())
+    {
+        return Default;
+    }
+    return Property->ContainerPtrToValuePtr<FScalableFloat>(Object)->GetValueAtLevel(0.0f);
 }
 
 // An object (a montage) of Object by its property's name, or of a struct property of it (Name.Inner), and a float
@@ -4821,6 +4841,38 @@ const FCoreAthenaBotConsumable* FCoreAthenaBotController::GetConsumableInfo(UFor
     Info->Shield = NumberOf(Ability, L"ShieldingAmount", 0.0f);
     Info->ShieldCap = NumberOf(Ability, L"SmallShieldCap", 100.0f);
     Info->UseTime = FMath::Max(NumberOf(Ability, L"TriggerDuration", 2.0f), 0.5f);
+    // From 10.00 the healing items' abilities derive from GA_Athena_MedConsumable_Parent, with other members (13.00's asset):
+    // HealsHealth and HealsShields say which of the two it gives, the amounts and caps are AthenaGameData rows
+    // (Default.Bandage.HealAmount 15), a cap as a share of the maximum (Default.Bandage.HealCap 0.75).
+    const bool bHealsHealth = BoolOf(Ability, L"HealsHealth");
+    const bool bHealsShields = BoolOf(Ability, L"HealsShields");
+    if (bHealsHealth || bHealsShields)
+    {
+        const auto AmountOf = [Ability](const wchar_t* Row, const wchar_t* Number)
+        {
+            const float Amount = ScalableFloatOf(Ability, Row, 0.0f);
+            return Amount > 0.0f ? Amount : NumberOf(Ability, Number, 0.0f);
+        };
+        const auto CapOf = [Ability](const wchar_t* HasCap, const wchar_t* Row)
+        {
+            const float Share = BoolOf(Ability, HasCap) ? ScalableFloatOf(Ability, Row, 0.0f) : 0.0f;
+            return Share > 0.0f ? FMath::Min(Share, 1.0f) * 100.0f : 100.0f;
+        };
+        if (bHealsHealth && Info->Health <= 0.0f)
+        {
+            Info->Health = AmountOf(L"Row_HealthAmount", L"HealthHealAmount");
+            Info->HealthCap = CapOf(L"HasHealthCap", L"Row_HealthCap");
+        }
+        if (bHealsShields && Info->Shield <= 0.0f)
+        {
+            Info->Shield = AmountOf(L"Row_ShieldAmount", L"ShieldHealAmount");
+            Info->ShieldCap = CapOf(L"HasShieldCap", L"Row_ShieldCap");
+        }
+        if (Info->Health <= 0.0f && Info->Shield <= 0.0f)
+        {
+            UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: %s heals, but its ability %s names no amount Core knows: the bots leave it"), *NameOf(Definition), *AbilityClass->GetName());
+        }
+    }
     // The Chug Jug's ability gives its shield in its graph ("Gives full health and shield", Athena_SuperMedkit).
     if (AbilityClass->GetName().Contains(L"SuperMedkit", ESearchCase::CaseSensitive))
     {
@@ -12302,7 +12354,13 @@ bool FCoreAthenaBotController::Heal(float Now)
         UProperty* AbilityProperty = reinterpret_cast<UObject*>(ItemWeapon)->GetClass()->FindPropertyByName(FName(L"PrimaryFireAbility", FNAME_Find));
         UClass* AbilityClass = AbilityProperty ? reinterpret_cast<TAssetSubclassOf<UObject>*>(reinterpret_cast<uint8_t*>(ItemWeapon) + AbilityProperty->GetOffset_ForInternal())->LoadSynchronous() : nullptr;
         float PlayRate = 1.0f;
-        if (UObject* Montage = AbilityClass ? ObjectOf(AbilityClass->GetDefaultObject(), L"AnimMontageInfo", L"MontageToPlay", &PlayRate, L"AnimPlayRate") : nullptr)
+        UObject* Montage = AbilityClass ? ObjectOf(AbilityClass->GetDefaultObject(), L"AnimMontageInfo", L"MontageToPlay", &PlayRate, L"AnimPlayRate") : nullptr;
+        if (!Montage && AbilityClass)
+        {
+            // GA_Athena_MedConsumable_Parent's (10.00+).
+            Montage = ObjectOf(AbilityClass->GetDefaultObject(), L"MontageInfo", L"MontageToPlay", &PlayRate, L"AnimPlayRate");
+        }
+        if (Montage)
         {
             PlayReplicatedMontage(Montage, PlayRate);
         }

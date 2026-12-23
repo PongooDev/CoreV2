@@ -36,15 +36,44 @@ static TArray<FSetupInputComponentSlot> SetupInputComponentSlots;
 static bool bBindEditOnRelease = false;
 static bool bBindResetOnRelease = false;
 
-// The select button's release where LocalOnEditActionEnd, which has run by now, may have confirmed the edit itself: leaving
-// edit mode clears EditBuildingActor (13.00 0x27D5110), so an edit that is still open is one the game's own setting left
-// open. The setting is only the game's to read and write: the player's settings are saved to their account.
-static void ConfirmOpenEdit(AFortPlayerController* This)
+// The first confirm of each option is logged with whether the player left edit mode: OnExitEditModeKeyPressed does nothing
+// while the game doesn't allow edits.
+static void ConfirmEdit(AFortPlayerController* This, const TCHAR* Option, bool& bLogged)
 {
-    if (This->EditBuildingActor)
+    reinterpret_cast<void (*)(AFortPlayerController*)>(Natives::AFortPlayerController_OnExitEditModeKeyPressed)(This);
+    if (!bLogged)
     {
-        reinterpret_cast<void (*)(AFortPlayerController*)>(Natives::AFortPlayerController_OnExitEditModeKeyPressed)(This);
+        bLogged = true;
+        UE_LOG(LogFortPlayerController, Log, TEXT("%s: first release, the game's confirm has run (edit mode: %s)"), Option,
+            !AFortPlayerController::HasEditBuildingActor() ? TEXT("not readable") : This->EditBuildingActor ? TEXT("still open, the game refused") : TEXT("left"));
     }
+}
+
+static void ConfirmEditOnRelease(AFortPlayerController* This)
+{
+    // Where LocalOnEditActionEnd, which has run by now, may have confirmed the edit itself: leaving edit mode clears
+    // EditBuildingActor (13.00 0x27D5110), so an edit that is still open is one the game's own setting left open. The
+    // setting is only the game's to read and write: the player's settings are saved to their account.
+    static bool bLogged = false;
+    if (Natives::AFortPlayerController_bEditActionEndConfirms && !This->EditBuildingActor)
+    {
+        if (!bLogged)
+        {
+            bLogged = true;
+            UE_LOG(LogFortPlayerController, Log, TEXT("Edit on Release: the game's own Confirm Edit on Release has confirmed the first release"));
+        }
+        return;
+    }
+    ConfirmEdit(This, TEXT("Edit on Release"), bLogged);
+}
+
+// BuildingEditReset's press (LocalOnEditActionReset) has set every tile and worked out the piece's original shape by the
+// time it returns (21.40 UBuildingEditModeSupport_BinaryToggle::OnActionReset), so the release has nothing to wait for. A
+// piece that already has that shape leaves edit mode without an edit (ABuildingSMActor::OnExitEditMode).
+static void ConfirmResetOnRelease(AFortPlayerController* This)
+{
+    static bool bLogged = false;
+    ConfirmEdit(This, TEXT("Reset on Release"), bLogged);
 }
 
 void AFortPlayerController::HookEditActions()
@@ -53,13 +82,16 @@ void AFortPlayerController::HookEditActions()
     bBindResetOnRelease = Configuration::Get().bResetOnRelease;
     if (!bBindEditOnRelease && !bBindResetOnRelease)
     {
+        UE_LOG(LogFortPlayerController, Log, TEXT("Edit on Release off, Reset on Release off"));
         return;
     }
+    const TCHAR* const EditState = bBindEditOnRelease ? TEXT("on") : TEXT("off");
+    const TCHAR* const ResetState = bBindResetOnRelease ? TEXT("on") : TEXT("off");
 
     const UObject* const Default = StaticClass() ? StaticClass()->GetDefaultObject() : nullptr;
     if (!Default || !Finder::ResolveEditActions(*reinterpret_cast<void** const*>(Default)))
     {
-        UE_LOG(LogFortPlayerController, Warning, TEXT("Edit on Release and Reset on Release: not available on this build"));
+        UE_LOG(LogFortPlayerController, Warning, TEXT("Edit on Release %s, Reset on Release %s: the edit input was not found on this build, neither works"), EditState, ResetState);
         return;
     }
 
@@ -91,6 +123,8 @@ void AFortPlayerController::HookEditActions()
         SetupInputComponentSlots.Add(Slot);
         Hooks::SwapVTable(L"AFortPlayerController::SetupInputComponent", VTable, Index, reinterpret_cast<void*>(&SetupInputComponentHK));
     }
+    UE_LOG(LogFortPlayerController, Log, TEXT("Edit on Release %s, Reset on Release %s: the edit input was found, %d controller classes follow it (%s)"), EditState, ResetState, SetupInputComponentSlots.Num(),
+        Natives::AFortPlayerController_bEditActionEndConfirms ? TEXT("the game has its own Confirm Edit on Release") : TEXT("the game has no setting of its own"));
 }
 
 void AFortPlayerController::SetupInputComponentHK(AFortPlayerController* This)
@@ -114,16 +148,15 @@ void AFortPlayerController::SetupInputComponentHK(AFortPlayerController* This)
     }
 
     constexpr int32_t IE_Released = 1;
-    alignas(16) const Natives::FInputActionMethod OnExitEditModeKeyPressed = { Natives::AFortPlayerController_OnExitEditModeKeyPressed, 0 };
     if (bBindEditOnRelease)
     {
-        alignas(16) const Natives::FInputActionMethod ConfirmOpen = { reinterpret_cast<void*>(&ConfirmOpenEdit), 0 };
-        Natives::UInputComponent_BindAction(EditModeInputComponent, FName(Natives::AFortPlayerController_EditSelectAction), IE_Released, This,
-            Natives::AFortPlayerController_bEditActionEndConfirms ? &ConfirmOpen : &OnExitEditModeKeyPressed);
+        alignas(16) const Natives::FInputActionMethod Confirm = { reinterpret_cast<void*>(&ConfirmEditOnRelease), 0 };
+        Natives::UInputComponent_BindAction(EditModeInputComponent, FName(Natives::AFortPlayerController_EditSelectAction), IE_Released, This, &Confirm);
     }
     if (bBindResetOnRelease)
     {
-        Natives::UInputComponent_BindAction(EditModeInputComponent, FName(L"BuildingEditReset"), IE_Released, This, &OnExitEditModeKeyPressed);
+        alignas(16) const Natives::FInputActionMethod Confirm = { reinterpret_cast<void*>(&ConfirmResetOnRelease), 0 };
+        Natives::UInputComponent_BindAction(EditModeInputComponent, FName(L"BuildingEditReset"), IE_Released, This, &Confirm);
     }
     UE_LOG(LogFortPlayerController, Log, TEXT("Edit on Release %s, Reset on Release %s"), bBindEditOnRelease ? TEXT("bound") : TEXT("not bound"), bBindResetOnRelease ? TEXT("bound") : TEXT("not bound"));
 }

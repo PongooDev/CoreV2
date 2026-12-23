@@ -78,13 +78,14 @@ static void FinishPlotLoad(UFortLevelSaveComponent* Component, bool bSucceeded, 
 static void LoadFeaturedIslandFallback(UFortLevelSaveComponent* Component);
 static void LoadRestrictedPlotFromDefault(UFortLevelSaveComponent* Component);
 static bool QueuePlayset(UFortLevelSaveComponent* Component, UAsyncTaskQueue* Queue, AFortVolume* Volume, const TAssetPtr<UObject>* Playset);
+static bool EndIfUnloaded(UFortLevelSaveComponent* Component, const UFortLevelSaveComponent::FPlotLoad& PlotLoad, const FString& User, const FString& FileName);
 static void ResetIslandSettings(UFortLevelSaveComponent* Component);
 static void SetLoadedLinkData(UFortLevelSaveComponent* Component, const FString& LinkJson);
 static bool WaitForPlaysetRecord(UFortLevelSaveComponent* Component, TFunction<void()> OnReady);
 
 #if WITH_SERVER_CODE
-// The number of the last load LoadPlotForUser began on each component. The plot alone doesn't tell two loads of one island
-// apart (chosen, another one chosen, and the first again before it was in).
+// The number of the last load LoadPlotForUser or LoadPlotFromMnemonic began on each component. The plot alone doesn't
+// tell two loads of one island apart (chosen, another one chosen, and the first again before it was in).
 static TMap<const UFortLevelSaveComponent*, int32_t> PlotLoadNumbers;
 
 static UFortLevelSaveComponent::FPlotLoad CurrentPlotLoad(const UFortLevelSaveComponent* Component)
@@ -93,18 +94,22 @@ static UFortLevelSaveComponent::FPlotLoad CurrentPlotLoad(const UFortLevelSaveCo
     return { FWeakObjectPtr(reinterpret_cast<UObject*>(static_cast<UFortCreativeRealEstatePlotItem*>(Component->LoadedPlot))), Number ? *Number : 0 };
 }
 
-static UFortLevelSaveComponent::FPlotLoad StartPlotLoad(const UFortLevelSaveComponent* Component)
+// Begins the load of LoadedPlot, or with bPublished of a published island, which has none.
+static UFortLevelSaveComponent::FPlotLoad StartPlotLoad(const UFortLevelSaveComponent* Component, bool bPublished)
 {
     static int32_t LastNumber = 0;
     PlotLoadNumbers.Add(Component, ++LastNumber);
-    return CurrentPlotLoad(Component);
+    UFortLevelSaveComponent::FPlotLoad Load = CurrentPlotLoad(Component);
+    Load.bPublished = bPublished;
+    return Load;
 }
 
-// Whether Load is the component's last one and its plot is still in the volume.
+// Whether Load is the component's last one and its plot is still in the volume (none for a published island's).
 static bool IsCurrentPlotLoad(const UFortLevelSaveComponent* Component, const UFortLevelSaveComponent::FPlotLoad& Load)
 {
     const UFortLevelSaveComponent::FPlotLoad Current = CurrentPlotLoad(Component);
-    return Load.Plot.Get() && Load.Plot.Get() == Current.Plot.Get() && Load.Number == Current.Number;
+    return Load.Number == Current.Number && (Load.bPublished ? !static_cast<UFortCreativeRealEstatePlotItem*>(Component->LoadedPlot)
+        : Load.Plot.Get() && Load.Plot.Get() == Current.Plot.Get());
 }
 #endif
 
@@ -709,8 +714,9 @@ void UFortLevelSaveComponent::LoadPlotFromMnemonic(const FUniqueNetIdRepl& UserI
     Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &UFortLevelSaveComponent::ClearLevelRecordAsync));
     Queue->Add(Volume, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(Volume, &AFortVolume::SetVolumeStateAsync, uint8_t{ EVolumeState::ReadOnly }));
     Queue->Add(Volume, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(Volume, &AFortVolume::ClearVolumeOnServer));
-    Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &UFortLevelSaveComponent::SetAllowVolumeSavingAsync, false));
     LoadedPlot = nullptr;
+    const FPlotLoad Load = StartPlotLoad(this, true);
+    Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &UFortLevelSaveComponent::StopVolumeSavingAsync, Load));
     LoadedPlotInstanceId = FString();
     SetLoadedLinkData(this, FString());
     if (UScriptStruct* const NetIdStruct = FUniqueNetIdRepl::StaticStruct())
@@ -721,8 +727,8 @@ void UFortLevelSaveComponent::LoadPlotFromMnemonic(const FUniqueNetIdRepl& UserI
         NetIdStruct->InitializeStruct(&Owner);
     }
     VolumeActor->ForceNetUpdate();
-    Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &UFortLevelSaveComponent::QueryLinkByMnemonicAsync, FString(Mnemonic)));
-    Queue->Start(UAsyncTaskQueue::FOnQueueComplete::CreateUObject(this, &UFortLevelSaveComponent::OnPlotLoadComplete));
+    Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &UFortLevelSaveComponent::QueryLinkByMnemonicAsync, FString(Mnemonic), Load));
+    Queue->Start(UAsyncTaskQueue::FOnQueueComplete::CreateUObject(this, &UFortLevelSaveComponent::OnUserPlotLoadComplete, Load));
 #endif
 }
 
@@ -740,22 +746,36 @@ FMulticastScriptDelegate* UFortLevelSaveComponent::SetAllowVolumeSavingAsync(boo
     return nullptr;
 }
 
-FMulticastScriptDelegate* UFortLevelSaveComponent::QueryLinkByMnemonicAsync(FString Mnemonic)
+FMulticastScriptDelegate* UFortLevelSaveComponent::StopVolumeSavingAsync(FPlotLoad Load)
 {
 #if WITH_SERVER_CODE
+    // Not once a player's island took the volume: its load has allowed the saves already.
+    return IsCurrentPlotLoad(this, Load) ? SetAllowVolumeSavingAsync(false) : nullptr;
+#else
+    return nullptr;
+#endif
+}
+
+FMulticastScriptDelegate* UFortLevelSaveComponent::QueryLinkByMnemonicAsync(FString Mnemonic, FPlotLoad Load)
+{
+#if WITH_SERVER_CODE
+    if (!IsCurrentPlotLoad(this, Load))
+    {
+        return nullptr;
+    }
     // 11.01 asks the online subsystem's links service; Core asks its backend's itself, as for the DSS (SidecarSys.cpp).
     PendingLinkQueries.Add(this);
     const FWeakObjectPtr WeakThis(this);
     const FString Code = Mnemonic;
     BackendRequest::GetJson(FString::Printf(TEXT("link of the island %s"), *Code), BackendRequest::LinksMnemonicPath(Mnemonic), FFortMcpConfig::DedicatedServerClientId,
-        FFortMcpConfig::DedicatedServerClientSecret, [WeakThis, Component = this, Code](uint32_t Status, const FString& Body)
+        FFortMcpConfig::DedicatedServerClientSecret, [WeakThis, Component = this, Code, Load](uint32_t Status, const FString& Body)
     {
-        GameThread::Enqueue([WeakThis, Component, Code, Status, Body]()
+        GameThread::Enqueue([WeakThis, Component, Code, Load, Status, Body]()
         {
             PendingLinkQueries.Remove(Component);
             if (UFortLevelSaveComponent* const This = static_cast<UFortLevelSaveComponent*>(WeakThis.Get()))
             {
-                This->QueryLinkByMnemonicComplete(Code, Status, Body);
+                This->QueryLinkByMnemonicComplete(Code, Load, Status, Body);
             }
         });
     });
@@ -765,9 +785,16 @@ FMulticastScriptDelegate* UFortLevelSaveComponent::QueryLinkByMnemonicAsync(FStr
 #endif
 }
 
-void UFortLevelSaveComponent::QueryLinkByMnemonicComplete(const FString& Mnemonic, uint32_t Status, const FString& LinkJson)
+void UFortLevelSaveComponent::QueryLinkByMnemonicComplete(const FString& Mnemonic, const FPlotLoad& Load, uint32_t Status, const FString& LinkJson)
 {
 #if WITH_SERVER_CODE
+    // Its level and file go behind what is queued, so they would replace an island chosen since.
+    if (!IsCurrentPlotLoad(this, Load))
+    {
+        UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: another island was chosen while the link of %s was read; it isn't loaded"), *Mnemonic);
+        BroadcastResult(OnFinishedReadingMnemonicLink, true, L"");
+        return;
+    }
     AFortVolume* const Volume = GetVolume();
     UAsyncTaskQueue* const Queue = Volume ? Volume->GetTaskQueue() : nullptr;
     const bool bFound = Status == 200 && !LinkJson.IsEmpty();
@@ -802,27 +829,32 @@ void UFortLevelSaveComponent::QueryLinkByMnemonicComplete(const FString& Mnemoni
     {
         UE_LOG(LogFortLevelSaveComponent, Warning, TEXT("Creative: %s streams no playset for the island %s"), *reinterpret_cast<AActor*>(Volume)->GetName(), *Mnemonic);
     }
-    Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &UFortLevelSaveComponent::LoadFromMnemonicLinkAsync, FString(FilePath)));
+    Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &UFortLevelSaveComponent::LoadFromMnemonicLinkAsync, FString(FilePath), Load));
     // 11.01 queues one more step after the apply (0x15755C0 calls 0x15754B0), which OnPlotLoadComplete's Ready state runs too.
-    Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &ULevelSaveBaseComponent::ApplySaveToWorldAsync, false));
+    Queue->Add(this, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(this, &UFortLevelSaveComponent::ApplyPlotSaveAsync, Load));
     BroadcastResult(OnFinishedReadingMnemonicLink, true, L"");
 #endif
 }
 
-FMulticastScriptDelegate* UFortLevelSaveComponent::LoadFromMnemonicLinkAsync(FString FilePath)
+FMulticastScriptDelegate* UFortLevelSaveComponent::LoadFromMnemonicLinkAsync(FString FilePath, FPlotLoad Load)
 {
 #if WITH_SERVER_CODE
+    if (!IsCurrentPlotLoad(this, Load))
+    {
+        return nullptr;
+    }
     // USidecarDss::DssDownload's request (11.01 0xC77C10; stripped with it in 11.10): the file as it is, without its lock.
     const FWeakObjectPtr WeakThis(this);
     const FString File = FilePath;
+    const FString User = AccountIdOfOwner.ToString();
     UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: Loading cloud save %s from %s"), *DescribeLoadedIsland(this), *File);
     BackendRequest::GetContent(FString::Printf(TEXT("DSS download of %s"), *File), FString::Printf(TEXT("/api/dss/v1/%s/%s"), CreativeAppName, *File),
-        FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret, [WeakThis, File](uint32_t Status, const TArray<uint8_t>& Body)
+        FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret, [WeakThis, Load, User, File](uint32_t Status, const TArray<uint8_t>& Body)
     {
-        GameThread::Enqueue([WeakThis, File, Status, Body]()
+        GameThread::Enqueue([WeakThis, Load, User, File, Status, Body]()
         {
             UFortLevelSaveComponent* const This = static_cast<UFortLevelSaveComponent*>(WeakThis.Get());
-            if (!This)
+            if (!This || EndIfUnloaded(This, Load, User, File))
             {
                 return;
             }
@@ -1282,7 +1314,18 @@ void UFortLevelSaveComponent::LoadPlotForUser(const FUniqueNetIdRepl& UserId, UF
         NetIdStruct->CopyScriptStruct(&static_cast<FUniqueNetIdRepl&>(AccountIdOfOwner), &UserId);
     }
     LoadedPlot = PlotItem;
-    const FPlotLoad Load = StartPlotLoad(this);
+    const FPlotLoad Load = StartPlotLoad(this, false);
+    // A published island still loading here gives way: its count on the volume manager (LoadPlotFromMnemonic) is undone,
+    // which its completion would have done.
+    const ptrdiff_t CountedOffset = Natives::UFortLevelSaveComponent_UserIslandLoadingOffset;
+    if (CountedOffset > 0 && *(reinterpret_cast<uint8_t*>(this) + CountedOffset))
+    {
+        if (AFortVolumeManager* const VolumeManager = AFortVolumeManager::Get(this))
+        {
+            *(reinterpret_cast<uint8_t*>(this) + CountedOffset) = 0;
+            VolumeManager->DecrementUserIslandLoading();
+        }
+    }
     LoadedPlotInstanceId = PlotItem->GetItemId();
     UpdateLoadedLinkDataFromPlot();
     UpdatePlotPermissionsFromPlot(this);

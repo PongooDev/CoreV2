@@ -432,12 +432,14 @@ public:
     FMulticastScriptDelegate* RestoreSettingsMachineAsync();
     // The game's own end of a load (Natives::UFortLevelSaveComponent_OnPlotLoadComplete), the queue's completion.
     void OnPlotLoadComplete(const FAsyncTaskResult& Result);
-    // Core's: one LoadPlotForUser, the plot and the load's number. Its file step, apply step and completion do nothing
-    // once another load took the volume or the plot left it (EndIfUnloaded), so the steps of what came after run on.
+    // Core's: one LoadPlotForUser or LoadPlotFromMnemonic, the plot (none for a published island) and the load's number.
+    // Its file step, apply step and completion do nothing once another load took the volume or the plot left it
+    // (EndIfUnloaded), so the steps of what came after run on.
     struct FPlotLoad
     {
         FWeakObjectPtr Plot;
         int32_t Number = 0;
+        bool bPublished = false;
     };
     FMulticastScriptDelegate* LoadPlotFileAsync(FPlotLoad Load);
     FMulticastScriptDelegate* ApplyPlotSaveAsync(FPlotLoad Load);
@@ -477,8 +479,9 @@ public:
     static void HookLoadPlotFromMnemonic();
     // Its steps: 11.01's QueryLinkByMnemonicAsync (0x1758AE0, answered by 0x1753C00), LoadFromDssAsync's half for a link
     // (0x174ED00: the link's _filePath downloaded, not checked out), the record's clear, and bNeverAllowSaving (0x175D4A0).
-    FMulticastScriptDelegate* QueryLinkByMnemonicAsync(FString Mnemonic);
-    FMulticastScriptDelegate* LoadFromMnemonicLinkAsync(FString FilePath);
+    FMulticastScriptDelegate* QueryLinkByMnemonicAsync(FString Mnemonic, FPlotLoad Load);
+    FMulticastScriptDelegate* LoadFromMnemonicLinkAsync(FString FilePath, FPlotLoad Load);
+    FMulticastScriptDelegate* StopVolumeSavingAsync(FPlotLoad Load);
     FMulticastScriptDelegate* ClearLevelRecordAsync();
     FMulticastScriptDelegate* SetAllowVolumeSavingAsync(bool bAllowSaving);
     // The game's own cloud save (Natives::UFortLevelSaveComponent_CloudSave) in the build's shape: Operation is an
@@ -513,7 +516,7 @@ public:
 
 private:
     static void OnModifyCreativePlotPermissionsCompleteHK(UFortLevelSaveComponent* This, const FMcpQueryResult* Result, void* NewPermissions);
-    void QueryLinkByMnemonicComplete(const FString& Mnemonic, uint32_t Status, const FString& LinkJson);
+    void QueryLinkByMnemonicComplete(const FString& Mnemonic, const FPlotLoad& Load, uint32_t Status, const FString& LinkJson);
     static void LoadPlotFromMnemonicHK(UFortLevelSaveComponent* This, const FUniqueNetIdRepl& UserId, const FString& Mnemonic);
     // 12.10: the stripped load inlined into BeginPlay, at its OnStartPlotLoadForUser broadcast of "not_authorized".
     static void InlinedLoadPlotFromMnemonicHK(FMulticastScriptDelegate* OnStartPlotLoad, void* Result);

@@ -262,6 +262,12 @@ void AFortVolumeManager::IncrementUserIslandLoading()
     Params.Call(this);
 }
 
+void AFortVolumeManager::DecrementUserIslandLoading()
+{
+    Reflection::FParams Params(FindStaticFunction_DecrementUserIslandLoading(), true);
+    Params.Call(this);
+}
+
 namespace
 {
     // The volume manager's TQueue's node: NextNode, then the item (TWeakObjectPtr<ULevelSaveRecord>, bool

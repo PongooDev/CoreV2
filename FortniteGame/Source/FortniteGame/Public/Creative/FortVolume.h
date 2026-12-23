@@ -326,6 +326,7 @@ public:
     // Counts an island load the match waits for (the counter AreIslandsLoading reads; the game's own UFunction, which
     // OnPlotLoadComplete's DecrementUserIslandLoading undoes). Nothing where the build has none.
     void IncrementUserIslandLoading();
+    void DecrementUserIslandLoading();
     // The island the manager has the player on (its VolumeActivePlayers; 10.40 0x142B700). The client's island HUD
     // (GetMinigame, UFortCreativeMiniGameInfo) reads the same list. Null where the build has no such UFunction (pre-7.00).
     AFortVolume* GetVolumeForPlayerState(const APlayerState* PlayerState);

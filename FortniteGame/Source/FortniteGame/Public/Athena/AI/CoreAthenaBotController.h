@@ -501,6 +501,9 @@ public:
     // What a landed bot is going for (teammates leave each other's to them, so they loot apart), and where it wanders to.
     const void* GetLootTarget() const { return LootTarget.Get(); }
     const void* GetContainerTarget() const { return ContainerTarget.Get(); }
+    const AFortPawn* GetJewelCarrierTarget() const { return JewelCarrierTarget.Get(); }
+    // The pawn's IGameplayTagAssetInterface::HasMatchingGameplayTag.
+    static bool HasMatchingGameplayTag(AFortPawn* Pawn, const FName& TagName);
     const AAthenaCapturePoint* GetCapturePointTarget() const { return CapturePointTarget.Get(); }
     const AFortAthenaSupplyDrop* GetSupplyDropTarget() const { return SupplyDropTarget.Get(); }
     bool GetWanderGoal(FVector& OutGoal) const { OutGoal = WanderGoal; return bHasWanderGoal; }
@@ -799,6 +802,8 @@ private:
     bool FightForMascot(float Now);
     // Disco Domination: an armed bot goes to the nearest floor that is up, and stays on it.
     bool HoldCapturePoint(float Now);
+    // The Getaway: an armed bot goes after another team's jewel carrier close by.
+    bool HuntJewelCarrier(float Now);
     // Core's stand-in for the storm's damage, for a pawn the game's storm doesn't reach (bGameStormDamage false): outside
     // the circle, a few health a second by circle. A pawn the game's storm hurts is only logged, once a circle.
     void TakeStormDamage(float Now);
@@ -1364,6 +1369,9 @@ private:
     float CapturePointTargetTime = 0.0f;
     float NextCapturePointSearch = 0.0f;
     float NextCapturePointDance = 0.0f;
+    // HuntJewelCarrier's carrier, and when it looks for another.
+    TWeakObjectPtr<AFortPawn> JewelCarrierTarget;
+    float NextJewelCarrierSearch = 0.0f;
     // Loot and containers the bot gave up on (out of reach: above or below it, or it got stuck on the way).
     TArray<const void*> Unreachable;
     // When the bot set off for its loot or container target: one it hasn't reached in a while is out of reach.

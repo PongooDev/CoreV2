@@ -3981,6 +3981,10 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         {
             Intent = L"search";
         }
+        else if (HuntJewelCarrier(Now))
+        {
+            Intent = L"objective";
+        }
         else if (HoldCapturePoint(Now))
         {
             Intent = L"objective";
@@ -9021,6 +9025,76 @@ bool FCoreAthenaBotController::SearchContainer(float Now, float MaxDistance)
 #endif
 }
 
+bool FCoreAthenaBotController::HasMatchingGameplayTag(AFortPawn* Pawn, const FName& TagName)
+{
+#if WITH_SERVER_CODE
+    static UClass* const TagInterface = FindObject<UClass>(nullptr, L"/Script/GameplayTags.GameplayTagAssetInterface");
+    static UFunction* const Function = FindObject<UFunction>(nullptr, L"/Script/GameplayTags.GameplayTagAssetInterface:HasMatchingGameplayTag");
+    if (!Pawn || TagName.IsNone() || !TagInterface || !Function || !UKismetSystemLibrary::DoesImplementInterface(reinterpret_cast<UObject*>(Pawn), TagInterface))
+    {
+        return false;
+    }
+    Reflection::FParams Params(Function, true);
+    return Params.Set(L"TagToCheck", FGameplayTag{ TagName }) && Params.Call(reinterpret_cast<UObject*>(Pawn)) && Params.Take<bool>(L"ReturnValue");
+#else
+    return false;
+#endif
+}
+
+bool FCoreAthenaBotController::HuntJewelCarrier(float Now)
+{
+#if WITH_SERVER_CODE
+    // Core's (Epic's bots never played The Getaway). The carrier is on everyone's map, so a bot knows where it is. Four
+    // bots at most for one; once it is in sight, RangeAttack fights it.
+    constexpr float MaxDistance = 15000.0f;
+    constexpr int32_t MaxBots = 4;
+    AFortPlayerPawnAthena* Pawn = GetPawn();
+    if (!Pawn || Manager->GetJewelCarriers().Num() == 0 || !HasUsableWeapon() || Manager->PlayerTeammatesOf(this).Num() > 0)
+    {
+        JewelCarrierTarget = nullptr;
+        return false;
+    }
+    const FVector Location = LocationOf(Pawn);
+    const auto CanHunt = [&](AFortPawn* Carrier, float Range)
+    {
+        return Carrier && !Carrier->bIsDying && !Carrier->IsPendingKill() && Manager->TeamOfPawn(Carrier) != Team && Dist2D(LocationOf(Carrier), Location) < Range && IsOkToReachLocation(LocationOf(Carrier), Now);
+    };
+    AFortPawn* Target = JewelCarrierTarget.Get();
+    if (Target && (!Manager->GetJewelCarriers().Contains(JewelCarrierTarget) || !CanHunt(Target, MaxDistance * 1.5f)))
+    {
+        Target = nullptr;
+        JewelCarrierTarget = nullptr;
+    }
+    if (!Target && Now >= NextJewelCarrierSearch)
+    {
+        NextJewelCarrierSearch = Now + 3.0f;
+        float Best = MaxDistance;
+        for (const TWeakObjectPtr<AFortPawn>& Weak : Manager->GetJewelCarriers())
+        {
+            AFortPawn* Carrier = Weak.Get();
+            if (CanHunt(Carrier, Best) && Manager->CountBotsAfterCarrier(Carrier) < MaxBots)
+            {
+                Best = Dist2D(LocationOf(Carrier), Location);
+                Target = Carrier;
+            }
+        }
+        if (Target)
+        {
+            JewelCarrierTarget = Target;
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s goes after the jewel carrier %s %.0f m away"), *BotName, *NameOf(Target), Best / 100.0f);
+        }
+    }
+    if (!Target)
+    {
+        return false;
+    }
+    MoveTowards(LocationOf(Target), Now, 300.0f);
+    return true;
+#else
+    return false;
+#endif
+}
+
 bool FCoreAthenaBotController::HoldCapturePoint(float Now)
 {
 #if WITH_SERVER_CODE
@@ -11066,15 +11140,9 @@ bool FCoreAthenaBotController::IsBuildingRestricted() const
     // would.
     AFortPlayerPawnAthena* Pawn = GetPawn();
     static const FName BlockBuildModeTag(L"Gameplay.Action.Player.BlockBuildMode", FNAME_Find);
-    static UClass* const TagInterface = FindObject<UClass>(nullptr, L"/Script/GameplayTags.GameplayTagAssetInterface");
-    static UFunction* const HasMatchingGameplayTag = FindObject<UFunction>(nullptr, L"/Script/GameplayTags.GameplayTagAssetInterface:HasMatchingGameplayTag");
-    if (Pawn && !BlockBuildModeTag.IsNone() && TagInterface && HasMatchingGameplayTag && UKismetSystemLibrary::DoesImplementInterface(reinterpret_cast<UObject*>(Pawn), TagInterface))
+    if (HasMatchingGameplayTag(reinterpret_cast<AFortPawn*>(Pawn), BlockBuildModeTag))
     {
-        Reflection::FParams Params(HasMatchingGameplayTag, true);
-        if (Params.Set(L"TagToCheck", FGameplayTag{ BlockBuildModeTag }) && Params.Call(reinterpret_cast<UObject*>(Pawn)) && Params.Take<bool>(L"ReturnValue"))
-        {
-            return true;
-        }
+        return true;
     }
     // ServerCreateBuildingActor's own IsBuildingRestricted: InteractBuild in the game state's globally blocked ability tags.
     static const FName InteractBuildTag(L"Gameplay.Action.Player.InteractBuild", FNAME_Find);

@@ -314,6 +314,9 @@ public:
     // Disco Domination's floors that are up, and a team's bots on one or on their way to it.
     const TArray<FCoreAthenaBotCapturePoint>& GetCapturePoints() const { return CapturePoints; }
     int32_t CountBotsAtCapturePoint(const AAthenaCapturePoint* CapturePoint, uint8_t TeamNum) const;
+    // The Getaway's players who carry a jewel (a bot can't, see UpdateJewelCarriers), and the bots after one of them.
+    const TArray<TWeakObjectPtr<AFortPawn>>& GetJewelCarriers() const { return JewelCarriers; }
+    int32_t CountBotsAfterCarrier(const AFortPawn* Carrier) const;
     // Navigation for the bots (Core's UAthenaNavSystem): whether the invoker navmesh is up.
     bool HasNavigation() const { return bHasNavigation; }
     AFortGameModeAthena* GetGameMode() const;
@@ -488,6 +491,7 @@ private:
     void UpdateBarrier();
     void RefreshSupplyDrops();
     void RefreshCapturePoints();
+    void UpdateJewelCarriers();
     void GatherContainers();
     // The landing spots (at the bus), the bus's path (its location sampled while it flies), and each bot's spot and
     // jump: spread over the reachable spots by their loot, or all at the best one with -CoreBotHotDrop.
@@ -599,6 +603,7 @@ private:
     FVector BarrierRight;
     TArray<FCoreAthenaBotMascot> Mascots;
     TArray<FCoreAthenaBotCapturePoint> CapturePoints;
+    TArray<TWeakObjectPtr<AFortPawn>> JewelCarriers;
     bool bHasNavigation = false;
     bool bNavigationTried = false;
     // FPlatformTime::Seconds; 0 before the first frame.

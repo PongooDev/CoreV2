@@ -18,6 +18,7 @@
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/FortPoiVolume.h"
 #include "Athena/FortSafeZoneIndicator.h"
+#include "Athena/FortAthenaExitCraft.h"
 #include "Athena/FortAthenaSupplyDrop.h"
 #include "Athena/Mutators/FortAthenaMutator_Barrier.h"
 #include "Athena/Mutators/FortAthenaMutator_Payback.h"
@@ -4387,6 +4388,38 @@ int32_t FCoreAthenaBotManager::CountBotsAtCapturePoint(const AAthenaCapturePoint
     }));
 }
 
+void FCoreAthenaBotManager::UpdateJewelCarriers()
+{
+#if WITH_SERVER_CODE
+    // The tag the jewel's ability set puts on its carrier (AS_Athena_Bling_Pack's GE_Athena_BlingPackEquipped), which the
+    // mutator looks for on a pawn at a van (AFortAthenaMutator_Heist, 7.40 0x11DB0D0). Only players carry one: the van
+    // takes in the player controllers of the carrier's team and no one else (0x11D72F0), so a bot's team would be placed
+    // first and stay behind on the island.
+    JewelCarriers.Empty();
+    static const FName CarrierTag(L"Ability.BlingPack.Equipped", FNAME_Find);
+    AFortGameModeAthena* Athena = GetGameMode();
+    if (!Athena || !AFortAthenaExitCraft::StaticClass() || CarrierTag.IsNone())
+    {
+        return;
+    }
+    const TArray<AFortPlayerControllerAthena*>& Alive = Athena->AlivePlayers;
+    for (int32_t Index = 0; Index < Alive.Num(); ++Index)
+    {
+        AFortPlayerControllerAthena* Player = Alive[Index];
+        AFortPawn* Pawn = Player ? Cast<AFortPawn>(reinterpret_cast<UObject*>(Player->GetPawn())) : nullptr;
+        if (Pawn && !Pawn->bIsDying && FCoreAthenaBotController::HasMatchingGameplayTag(Pawn, CarrierTag))
+        {
+            JewelCarriers.Emplace(Pawn);
+        }
+    }
+#endif
+}
+
+int32_t FCoreAthenaBotManager::CountBotsAfterCarrier(const AFortPawn* Carrier) const
+{
+    return static_cast<int32_t>(Algo::CountIf(PlayerBots, [Carrier](const auto& Bot) { return Bot->IsAlive() && Bot->GetJewelCarrierTarget() == Carrier; }));
+}
+
 void FCoreAthenaBotManager::UpdateBarrier()
 {
 #if WITH_SERVER_CODE
@@ -4445,6 +4478,7 @@ void FCoreAthenaBotManager::RefreshLoot(float Now)
     UpdateBarrier();
     RefreshSupplyDrops();
     RefreshCapturePoints();
+    UpdateJewelCarriers();
     Loot.Empty();
     AFortGameModeAthena* Athena = GetGameMode();
     UClass* RangedClass = RangedWeaponClass();

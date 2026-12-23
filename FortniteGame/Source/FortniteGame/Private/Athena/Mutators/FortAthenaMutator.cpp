@@ -120,6 +120,17 @@ void AFortAthenaMutator::FortGameStateAthena_OnPostEarnedKill(AActor* KillEarner
 #endif
 }
 
+uint8_t AFortAthenaMutator::FortGameStateAthena_OnMutatorControlledWinConditionTimeExpired()
+{
+#if WITH_SERVER_CODE
+    if (Natives::AFortAthenaMutator_OnMutatorControlledWinConditionTimeExpiredIndex > 0)
+    {
+        return CallVirtual<uint8_t>(this, Natives::AFortAthenaMutator_OnMutatorControlledWinConditionTimeExpiredIndex);
+    }
+#endif
+    return 0;
+}
+
 uint8_t AFortAthenaMutator::FortGameModeAthena_CheckWinConditionOnPlayerRemoval(AFortPlayerControllerAthena* Player, APlayerState* KillerPlayerState, int32_t PlayersLeft,
     APawn* FinisherPawn, const UFortWeaponItemDefinition* FinishingWeapon, uint8_t DeathCause)
 {

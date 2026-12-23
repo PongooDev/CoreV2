@@ -157,7 +157,12 @@ class EAthenaWinCondition
 {
     DefineUnrealEnum(EAthenaWinCondition, FortniteGame)
     DefineUEnumValue(LastManStanding)
+    DefineUEnumValue(TimedTeamFinalFight)
     DefineUEnumValue(FirstToGoalScore)
+    DefineUEnumValue(TimedLastMenStanding)
+    DefineUEnumValue(MutatorControlled)
+    DefineUEnumValue(MutatorControlledGoalScore)
+    DefineUEnumValue(MutatorControlledChinaSupported)
 };
 
 // A FirstToGoalScore playlist's scoring (from 4.4): the score that wins and the points of each scoring event, whose
@@ -202,6 +207,10 @@ public:
     // OnRep_Kills), and AFortGameModeAthena's Tick sorts the teams by score and ends the match for the first at GoalScore
     // (5.30 0xC006E0 and 0xBD9E80: the team places, ClientNotifyWon, StartEndGamePhase's end).
     DefineUProperty(EAthenaWinCondition, WinConditionType)
+    static bool HasWinConditionType() { return Member_WinConditionType.IsAvailable(); }
+    // The circle after which the storm stops and the playlist's timer runs, -1 for none.
+    DefineUProperty(int32_t, LastSafeZoneIndex)
+    static bool HasLastSafeZoneIndex() { return Member_LastSafeZoneIndex.IsAvailable(); }
     DefineUStructProperty(FWinConditionScoreData, ScoringData)
     static bool HasScoringData() { return Member_WinConditionType.IsAvailable() && Member_ScoringData.IsAvailable(); }
     bool IsScoringPlaylist() const { return HasScoringData() && WinConditionType == EAthenaWinCondition::GetFirstToGoalScore(); }

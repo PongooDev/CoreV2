@@ -74,6 +74,27 @@ namespace Finder
         ptrdiff_t ManagedTickIndexOffset = -1;
     };
 
+    // What AFortGameStateAthena::OnServerPlaylistTimerLooped needs (from 12.50, where it is stripped; 12.61's to 13.30's
+    // offsets count from PlaylistEndTime).
+    struct FPlaylistTimerSites
+    {
+        // StartPlaylistTimer's lea of the stripped callback.
+        uint8_t* TimerLea = nullptr;
+        // AFortGameStateAthena::StartPlaylistInducedLastSafeZone and the unreflected flags it sets: the last zone has begun,
+        // the storm's clock is the playlist's, and it began within the final countdown.
+        void* StartPlaylistInducedLastSafeZone = nullptr;
+        ptrdiff_t LastSafeZoneStartedOffset = -1;
+        ptrdiff_t PlaylistTimerShownOffset = -1;
+        ptrdiff_t FinalCountdownShownOffset = -1;
+        // int32 PlaylistSecondsRemainingCount (unreflected).
+        ptrdiff_t SecondsRemainingCountOffset = -1;
+        // AFortGameModeAthena's CheckWinConditionScoringBased and GrantVictoryToAllRemainingTeams.
+        void* CheckWinConditionScoringBased = nullptr;
+        void* GrantVictoryToAllRemainingTeams = nullptr;
+        // AFortAthenaMutator's FortGameStateAthena_OnMutatorControlledWinConditionTimeExpired slot.
+        int32_t WinConditionTimeExpiredIndex = -1;
+    };
+
     // 8.40's Air Royale mutator (AFortAthenaMutator_Goose): the stripped SpawnPlane, the build's calls to it, and the
     // pickup timer's call to the shared return-zero function in place of the pickup spawn.
     struct FGooseMutatorSites
@@ -1138,6 +1159,9 @@ namespace Finder
     // AFortPlayerState's home actor setter (Natives::AFortPlayerState_SetHomeActor), the call in
     // AFortGameMode::SpawnDefaultPawnFor_Implementation that both reads and writes the player state's HomeActor.
     bool ResolveSetHomeActorLive(ptrdiff_t HomeActorOffset);
+    // False (and nothing to hook) where StartPlaylistTimer's callback is the build's own (12.00 and older) or any part is
+    // missing.
+    bool ResolvePlaylistTimerLive(uintptr_t StartPlaylistTimer, ptrdiff_t PlaylistEndTimeOffset, ptrdiff_t CurrentHighScoreTeamOffset, FPlaylistTimerSites& OutSites);
     bool ResolveAbilityWeaponLive(ptrdiff_t CurrentWeaponListOffset, ptrdiff_t LastEquippedWeaponGuidOffset);
     bool ResolveWeaponAmmoLive(ptrdiff_t AmmoCountOffset, ptrdiff_t ItemEntryGuidOffset);
     bool ResolveTryReloadAmmo(UFunction* Reload, ptrdiff_t AmmoCountOffset);

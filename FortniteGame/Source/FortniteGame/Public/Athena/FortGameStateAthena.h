@@ -512,6 +512,11 @@ public:
     // win condition (0x1984180) and AFortAthenaMutator_SpecialEvent::SetMatchTime (0x1B05410).
     static bool HasPlaylistTimer();
     void StartPlaylistTimer(float AmountOfTime, bool bUseExistingTimer);
+    // The timer's callback, each second (21.40 0x149030220): it ends a timed match. Stripped from 12.50 on
+    // (HookCallSites); 12.00 has Epic's body (0x1806790).
+    void OnServerPlaylistTimerLooped();
+    // The seconds left when it was paused, as the match ended or by a mutator; -1 while it runs.
+    DefineUProperty(float, SafeZonePauseTime)
     // 21.40's AFortGameStateAthena::StopPlaylistTimer (0x14903F0B0); 12.50 inlines it into EndPlay (0x1961E79).
     void StopPlaylistTimer();
 

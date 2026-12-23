@@ -32247,6 +32247,167 @@ int32_t Finder::StrippedMovedOverrideIndex(void** VTable, void** ParentVTable, i
     return Found;
 }
 
+bool Finder::ResolvePlaylistTimerLive(uintptr_t StartPlaylistTimer, ptrdiff_t PlaylistEndTimeOffset, ptrdiff_t CurrentHighScoreTeamOffset, FPlaylistTimerSites& OutSites)
+{
+    if (!IsInText(StartPlaylistTimer) || PlaylistEndTimeOffset <= 0 || CurrentHighScoreTeamOffset <= 0)
+    {
+        return false;
+    }
+
+    // The one-second timer's callback: 12.61 (lea 0x19A06E4), 13.00 (0x1D9F884), 13.20 (0x1E1A02B) and 13.30 (0x1E8BFFB)
+    // bind the shared empty function; 12.00 its own body (0x1806790).
+    TArray<uintptr_t> StubLeas;
+    for (const auto& [Lea, Taken] : Finder::DecodedAddressesTaken(StartPlaylistTimer))
+    {
+        if (Finder::IsStubFunction(Taken))
+        {
+            StubLeas.Add(Lea);
+        }
+    }
+    if (StubLeas.Num() != 1)
+    {
+        Log::Info(L"Finder: AFortGameStateAthena::StartPlaylistTimer (0x{:X}) binds {} stripped functions, its callback is left as it is", StartPlaylistTimer - Finder::ImageBase(), StubLeas.Num());
+        return false;
+    }
+    OutSites.TimerLea = reinterpret_cast<uint8_t*>(StubLeas[0]);
+
+    // cvttss2si eax, xmm0; mov [rbx+PlaylistSecondsRemainingCount], eax: the int32 after PlaylistEndTime.
+    const ptrdiff_t CountOffset = PlaylistEndTimeOffset + sizeof(float);
+    auto WritesInt = [](uintptr_t Function, ptrdiff_t Offset)
+    {
+        std::vector<std::pair<uintptr_t, uintptr_t>> Pieces = Finder::FunctionChunks(Function);
+        Pieces.emplace_back(Function, Finder::FunctionEnd(Function));
+        for (const auto& [Begin, End] : Pieces)
+        {
+            for (uintptr_t At = Begin; At + 7 <= End; ++At)
+            {
+                // 89 /r disp32, with a SIB byte where the object is in r12 (13.20's CheckWinConditionScoringBased).
+                const bool bSib = (Byte(At + 1) & 7) == 4;
+                if (Byte(At) == 0x89 && (Byte(At + 1) & 0xC0) == 0x80 && (!bSib || Byte(At + 2) == 0x24)
+                    && *reinterpret_cast<const int32_t*>(At + (bSib ? 3 : 2)) == static_cast<int32_t>(Offset))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    if (WritesInt(StartPlaylistTimer, CountOffset))
+    {
+        OutSites.SecondsRemainingCountOffset = CountOffset;
+    }
+
+    // StartPlaylistInducedLastSafeZone (13.20 0x1E19E10): the caller that returns when the last zone's flag is set, then sets
+    // it: cmp byte ptr [rcx+Flag], 0; ...; mov byte ptr [rcx+Flag], 1; and the two clock flags after it, in this order.
+    for (const uintptr_t Call : Finder::CallsTo(StartPlaylistTimer, true))
+    {
+        const uintptr_t Start = Finder::FunctionStart(Call);
+        const uintptr_t End = Start ? Finder::FunctionEnd(Start) : 0;
+        ptrdiff_t Checked = -1;
+        TArray<ptrdiff_t> Set;
+        for (uintptr_t At = Start; At + 7 <= End && At < Start + 0x100; ++At)
+        {
+            const int32_t Displacement = *reinterpret_cast<const int32_t*>(At + 2);
+            if (Checked < 0 && Byte(At) == 0x80 && (Byte(At + 1) & 0xF8) == 0xB8 && (Byte(At + 1) & 7) != 4 && Byte(At + 6) == 0)
+            {
+                Checked = Displacement;
+            }
+            else if (Byte(At) == 0xC6 && (Byte(At + 1) & 0xF8) == 0x80 && (Byte(At + 1) & 7) != 4 && Byte(At + 6) == 1 && Displacement > 0)
+            {
+                Set.Add(Displacement);
+            }
+        }
+        if (Checked > PlaylistEndTimeOffset && Set.Num() == 3 && Set[0] == Checked)
+        {
+            OutSites.StartPlaylistInducedLastSafeZone = reinterpret_cast<void*>(Start);
+            OutSites.LastSafeZoneStartedOffset = Set[0];
+            OutSites.PlaylistTimerShownOffset = Set[1];
+            OutSites.FinalCountdownShownOffset = Set[2];
+            break;
+        }
+    }
+
+    // CheckWinConditionScoringBased (12.61 0x19274E0, 13.20 0x1DAB550): the caller of StartEndGamePhaseTeam ("Team %d placed
+    // %d!") that writes the game state's CurrentHighScoreTeam. GrantVictoryToAllRemainingTeams has its own log line.
+    TArray<uintptr_t> Scoring;
+    for (const uintptr_t Reference : Finder::StringRefs(L"FortGameModeAthena: Team %d placed %d!"))
+    {
+        const uintptr_t StartEndGamePhaseTeam = Finder::FunctionStart(Reference);
+        for (const uintptr_t Call : StartEndGamePhaseTeam ? Finder::CallsTo(StartEndGamePhaseTeam, false) : std::vector<uintptr_t>())
+        {
+            const uintptr_t Caller = Finder::FunctionStart(Call);
+            if (Caller && !Scoring.Contains(Caller) && WritesInt(Caller, CurrentHighScoreTeamOffset))
+            {
+                Scoring.Add(Caller);
+            }
+        }
+    }
+    OutSites.CheckWinConditionScoringBased = Scoring.Num() == 1 ? reinterpret_cast<void*>(Scoring[0]) : nullptr;
+    TArray<uintptr_t> Victory;
+    for (const uintptr_t Reference : Finder::StringRefs(L"[AFortGameModeAthena::GrantVictoryToAllRemainingTeams()]"))
+    {
+        if (const uintptr_t Start = Finder::FunctionStart(Reference); Start && !Victory.Contains(Start))
+        {
+            Victory.Add(Start);
+        }
+    }
+    OutSites.GrantVictoryToAllRemainingTeams = Victory.Num() == 1 ? reinterpret_cast<void*>(Victory[0]) : nullptr;
+
+    // FortGameStateAthena_OnMutatorControlledWinConditionTimeExpired: a stub in AFortAthenaMutator; Team Rumble's begins with
+    // its two flags, the last zone has begun and the match is decided (13.00 slot 0x11A 0x1F1B160, 13.20 0x120 0x1F992B0,
+    // 13.30 0x121 0x20027F0): cmp byte ptr [rcx+Flag], 0; jz; cmp byte ptr [rcx+Flag+1], 0; jnz.
+    void** const BaseVTable = CdoVTable(L"/Script/FortniteGame.FortAthenaMutator");
+    void** const RumbleVTable = CdoVTable(L"/Script/FortniteGame.FortAthenaMutator_TDM");
+    int32_t Matches = 0;
+    for (int32_t Index = 0; BaseVTable && RumbleVTable && Index < 0x200; ++Index)
+    {
+        const uintptr_t Base = VTableEntry(BaseVTable, Index);
+        const uintptr_t Rumble = VTableEntry(RumbleVTable, Index);
+        if (!IsInText(Base) || !IsInText(Rumble))
+        {
+            break;
+        }
+        if (Base == Rumble || !Finder::IsStubFunction(Base))
+        {
+            continue;
+        }
+        TArray<int32_t> Flags;
+        for (uintptr_t At = Rumble; At < Rumble + 0x40; ++At)
+        {
+            if (Byte(At) == 0x80 && Byte(At + 1) == 0xB9 && Byte(At + 6) == 0)
+            {
+                Flags.Add(*reinterpret_cast<const int32_t*>(At + 2));
+            }
+        }
+        if (Flags.Num() == 2 && Flags[1] == Flags[0] + 1)
+        {
+            OutSites.WinConditionTimeExpiredIndex = Index;
+            ++Matches;
+        }
+    }
+    if (Matches != 1)
+    {
+        OutSites.WinConditionTimeExpiredIndex = -1;
+    }
+
+    const auto Rva = [](void* Function) { return Function ? reinterpret_cast<uintptr_t>(Function) - Finder::ImageBase() : 0; };
+    const bool bFound = OutSites.SecondsRemainingCountOffset > 0 && OutSites.StartPlaylistInducedLastSafeZone && OutSites.CheckWinConditionScoringBased
+        && OutSites.GrantVictoryToAllRemainingTeams && OutSites.WinConditionTimeExpiredIndex > 0;
+    const std::wstring Line = std::format(L"Finder: AFortGameStateAthena::OnServerPlaylistTimerLooped is stripped (lea 0x{:X}); PlaylistSecondsRemainingCount +0x{:X}, StartPlaylistInducedLastSafeZone 0x{:X} "
+        L"(flags +0x{:X} +0x{:X} +0x{:X}), CheckWinConditionScoringBased 0x{:X}, GrantVictoryToAllRemainingTeams 0x{:X}, OnMutatorControlledWinConditionTimeExpired slot 0x{:X} ({} found)",
+        Rva(OutSites.TimerLea), OutSites.SecondsRemainingCountOffset, Rva(OutSites.StartPlaylistInducedLastSafeZone), OutSites.LastSafeZoneStartedOffset, OutSites.PlaylistTimerShownOffset,
+        OutSites.FinalCountdownShownOffset, Rva(OutSites.CheckWinConditionScoringBased), Rva(OutSites.GrantVictoryToAllRemainingTeams), OutSites.WinConditionTimeExpiredIndex, Matches);
+    if (bFound)
+    {
+        Log::Info(L"{}", Line);
+    }
+    else
+    {
+        Log::Error(L"{}", Line);
+    }
+    return bFound;
+}
+
 bool Finder::ResolveManagedCharacterMovementLive(void** GameStateVTable, FManagedCharacterMovementSites& OutSites)
 {
     // AFortGameStateAthena's AddManagedCharacterMovementComponent and RemoveManagedCharacterMovementComponent (6.20 slots

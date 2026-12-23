@@ -74,6 +74,11 @@ public:
     // whose last player died waits for the match's end for its place. Returns the slot's answer, 0 where the build has no slot.
     uint8_t FortGameModeAthena_ShouldDeferPlayerTeamPlacementOnPawnDied(bool& bOutShouldDefer, AController* Controller);
 
+    // 21.40's FortGameStateAthena_OnMutatorControlledWinConditionTimeExpired: the playlist's timer ran out. Team Rumble's
+    // (13.20 0x1F992B0) gives the win to every team with the best score and the loss to the others, once. Returns the
+    // slot's answer, 0 where the build has no slot.
+    uint8_t FortGameStateAthena_OnMutatorControlledWinConditionTimeExpired();
+
     // 21.40's FortGameStateAthena_AdjustResourcesEarned: the resources Pawn's hit on a building earns (9.00 passes the
     // amount alone). Returns the slot's answer, 0 where the build has no slot.
     uint8_t FortGameStateAthena_AdjustResourcesEarned(APawn* Pawn, float& ResourcesEarned);

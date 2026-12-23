@@ -1008,14 +1008,83 @@ void AFortGameStateAthena::StartPlaylistTimer(float AmountOfTime, bool bUseExist
 void AFortGameStateAthena::StopPlaylistTimer()
 {
     // Epic's body on the authority: PlaylistEndTime -1 (the clients' OnRep ends their countdowns) and its
-    // TimerHandle_PlaylistTimer cleared. The handle isn't reflected; its timer only calls the build's stripped server
-    // callback (12.50 StartPlaylistTimer binds an empty function), and the next StartPlaylistTimer sets it again.
+    // TimerHandle_PlaylistTimer cleared. The handle isn't reflected; OnServerPlaylistTimerLooped does nothing without a
+    // PlaylistEndTime, and the next StartPlaylistTimer sets the timer again.
     if (Role != ROLE_Authority || !Member_PlaylistEndTime.IsAvailable())
     {
         return;
     }
     PlaylistEndTime = -1.0f;
     ForceNetUpdate();
+}
+
+#if WITH_SERVER_CODE
+static Finder::FPlaylistTimerSites PlaylistTimerSites;
+#endif
+
+void AFortGameStateAthena::OnServerPlaylistTimerLooped()
+{
+#if WITH_SERVER_CODE
+    // 12.00's body (0x1806790): count down, unless paused, and at 0 end the match by the playlist's win condition. There a
+    // paused timer has a flag of its own; from 12.50 it is SafeZonePauseTime (0x1E18000 on 13.20 sets it as the match ends).
+    AFortGameModeAthena* const GameMode = AthenaGameModeOf(this);
+    if (Role != ROLE_Authority || !GameMode || PlaylistTimerSites.SecondsRemainingCountOffset <= 0 || PlaylistEndTime < 0.0f || (Member_SafeZonePauseTime.IsAvailable() && SafeZonePauseTime >= 0.0f))
+    {
+        return;
+    }
+    uint8_t* const Bytes = reinterpret_cast<uint8_t*>(this);
+    int32_t& PlaylistSecondsRemainingCount = *reinterpret_cast<int32_t*>(Bytes + PlaylistTimerSites.SecondsRemainingCountOffset);
+    if (PlaylistSecondsRemainingCount <= 0 || --PlaylistSecondsRemainingCount > 0)
+    {
+        return;
+    }
+
+    UFortPlaylistAthena* const Playlist = GetCurrentPlaylist();
+    if (!Playlist)
+    {
+        UE_LOG(LogFortGameStateAthena, Warning, TEXT("PLAYLIST: OnServerPlaylistTimerLooped called with no playlist data"));
+        return;
+    }
+    const EAthenaWinCondition WinCondition = Playlist->WinConditionType;
+    const bool bScoring = WinCondition == EAthenaWinCondition::GetTimedTeamFinalFight() || WinCondition == EAthenaWinCondition::GetFirstToGoalScore();
+    const bool bLastMen = WinCondition == EAthenaWinCondition::GetTimedLastMenStanding();
+    // MutatorControlledChinaSupported is newer than 12.00's body; it is the mutators' too.
+    const bool bMutators = WinCondition == EAthenaWinCondition::GetMutatorControlled() || WinCondition == EAthenaWinCondition::GetMutatorControlledGoalScore()
+        || WinCondition == EAthenaWinCondition::GetMutatorControlledChinaSupported();
+    if (!bScoring && !bLastMen && !bMutators)
+    {
+        return;
+    }
+    // A timer that ran before the playlist's last zone brings that zone on, which starts the timer again.
+    if (!Bytes[PlaylistTimerSites.LastSafeZoneStartedOffset] && Playlist->LastSafeZoneIndex >= 0)
+    {
+        Natives::AFortGameStateAthena_StartPlaylistInducedLastSafeZone(this);
+        return;
+    }
+
+    UE_LOG(LogFortGameStateAthena, Log, TEXT("OnServerPlaylistTimerLooped: %s's time is up, %s"), *Playlist->GetName(),
+        bScoring ? TEXT("the best team wins") : bLastMen ? TEXT("every team left wins") : TEXT("its mutators decide who wins"));
+    Bytes[PlaylistTimerSites.PlaylistTimerShownOffset] = 0;
+    Bytes[PlaylistTimerSites.FinalCountdownShownOffset] = 0;
+    if (bScoring)
+    {
+        Natives::AFortGameModeAthena_CheckWinConditionScoringBased(GameMode, static_cast<uint8_t>(WinCondition), true, -1, false);
+    }
+    else if (bLastMen)
+    {
+        Natives::AFortGameModeAthena_GrantVictoryToAllRemainingTeams(GameMode);
+    }
+    else
+    {
+        for (FFortMutatorIterator It(nullptr, this); It; ++It)
+        {
+            if (It->FortGameStateAthena_OnMutatorControlledWinConditionTimeExpired() == 2)
+            {
+                break;
+            }
+        }
+    }
+#endif
 }
 
 int32_t AFortGameStateAthena::AddBotsToSquads(const TArray<AActor*>& Bots)
@@ -1391,6 +1460,19 @@ void AFortGameStateAthena::OnPostEarnedKill(AFortPlayerStateAthena* KillerPlayer
 void AFortGameStateAthena::HookCallSites()
 {
 #if WITH_SERVER_CODE
+    // The playlist timer's end (Team Rumble's, Payback's, Final Fight's...), stripped from 12.50 on.
+    if (HasPlaylistTimer() && HasCurrentHighScore() && UFortPlaylistAthena::HasWinConditionType() && UFortPlaylistAthena::HasLastSafeZoneIndex() && FFortMutatorIterator::IsAvailable()
+        && Finder::ResolvePlaylistTimerLive(reinterpret_cast<uintptr_t>(ResolveStartPlaylistTimer(static_cast<uint32_t>(Member_PlaylistEndTime.GetOffsetChecked()))),
+            Member_PlaylistEndTime.GetOffsetChecked(), Member_CurrentHighScoreTeam.GetOffsetChecked(), PlaylistTimerSites))
+    {
+        Natives::AFortGameStateAthena_StartPlaylistInducedLastSafeZone = reinterpret_cast<decltype(Natives::AFortGameStateAthena_StartPlaylistInducedLastSafeZone)>(PlaylistTimerSites.StartPlaylistInducedLastSafeZone);
+        Natives::AFortGameModeAthena_CheckWinConditionScoringBased = reinterpret_cast<decltype(Natives::AFortGameModeAthena_CheckWinConditionScoringBased)>(PlaylistTimerSites.CheckWinConditionScoringBased);
+        Natives::AFortGameModeAthena_GrantVictoryToAllRemainingTeams = reinterpret_cast<decltype(Natives::AFortGameModeAthena_GrantVictoryToAllRemainingTeams)>(PlaylistTimerSites.GrantVictoryToAllRemainingTeams);
+        Natives::AFortAthenaMutator_OnMutatorControlledWinConditionTimeExpiredIndex = PlaylistTimerSites.WinConditionTimeExpiredIndex;
+        void (AFortGameStateAthena::*const Callback)() = &AFortGameStateAthena::OnServerPlaylistTimerLooped;
+        Hooks::RedirectAddress(L"AFortGameStateAthena::StartPlaylistTimer -> OnServerPlaylistTimerLooped", PlaylistTimerSites.TimerLea, *reinterpret_cast<void* const*>(&Callback));
+    }
+
     // The Cube Monsters' movement (6.20 to 6.22): AFortGameStateAthena::AddManagedCharacterMovementComponent (6.22
     // 0xC6F230) asks the active AI mutator to take the component and adds it to AFortGameState's
     // ManagedCharMovementComponents when the mutator says no; the mutator's FortGameStateAthena_AddManagedCharacter-

@@ -165,6 +165,8 @@ static int32_t GiveItemEntry(AFortPlayerController* PlayerController, const FFor
             FFortItemEntry::StaticStruct()->CopyScriptStruct(&NewEntry, &ItemEntry);
             NewEntry.ItemGuid = ItemGuid;
             NewEntry.Count = StackCount;
+            // A dropped item's entry says it was past the backpack's size; only what fits is given here.
+            NewEntry.inventory_overflow_date = false;
 
             if (OutItem && !*OutItem)
             {

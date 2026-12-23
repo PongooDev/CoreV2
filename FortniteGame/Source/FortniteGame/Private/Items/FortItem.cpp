@@ -587,6 +587,35 @@ bool UFortWorldItem::SetDurability(float NewDurability)
 #endif
 }
 
+bool UFortWorldItem::SetInInventoryOverflow(bool bInInventoryOverflow)
+{
+#if WITH_SERVER_CODE
+    // A virtual that only returns false in client builds (21.40 0x14A331380); nothing left calls it, so it isn't hooked.
+    FFortItemEntry& Entry = ItemEntry;
+    if (Entry.inventory_overflow_date == bInInventoryOverflow)
+    {
+        return false;
+    }
+
+    Entry.inventory_overflow_date = bInInventoryOverflow;
+    const FWeakObjectPtr& ParentInventory = Entry.ParentInventory;
+    if (AFortInventory* const Inventory = Cast<AFortInventory>(ParentInventory.Get()))
+    {
+        bNeedsPersistentUpdate = true;
+        FFortItemList& ItemList = Inventory->Inventory;
+        if (FFortItemEntry* const ReplicatedEntry = ItemList.FindReplicatedEntry(Entry.ItemGuid))
+        {
+            ReplicatedEntry->inventory_overflow_date = bInInventoryOverflow;
+            ItemList.MarkItemDirty(*ReplicatedEntry);
+        }
+        Inventory->HandleInventoryLocalUpdate();
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
 void UFortWorldItem::HookVTables()
 {
     UObject* WorldItemDefault = StaticClass()->GetDefaultObject(false);

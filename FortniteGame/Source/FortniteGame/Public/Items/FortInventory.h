@@ -44,6 +44,9 @@ public:
     // Full durability for an item loaded without one (8.00+). False when the item has one of its own.
     bool InitializeLoadedDurability(UFortWorldItem* WorldItem);
     void RemoveWorldItem(UFortWorldItem* WorldItem);
+    // The items past the backpack's size (GiveItemToInventoryOwner, a craft, the backend's grants) take the room there is
+    // now, the first in the inventory first. Core's name: Epic's caller of SetInInventoryOverflow is in no build.
+    void SettleBackpackOverflow();
     void RemoveWorldItemCount(UFortWorldItem* WorldItem, int32_t Count);
     int32_t AddWorldItemCopy(AFortPlayerController* Owner, const FFortItemEntry& Source, int32_t Count, int32_t MaxNewItems, TArray<UFortWorldItem*>* OutNewItems = nullptr);
 

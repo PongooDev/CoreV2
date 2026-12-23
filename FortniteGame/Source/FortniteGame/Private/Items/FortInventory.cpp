@@ -1,14 +1,19 @@
 #include "pch.h"
 #include "Items/FortInventory.h"
+#include "Engine/World.h"
 #include "Finder.h"
 #include "Items/FortItemDefinition.h"
 #include "Items/FortPickup.h"
+#include "Logging/LogMacros.h"
 #include "Natives.h"
 #include "Player/FortControllerComponent_RechargeWeapons.h"
 #include "Player/FortPlayerController.h"
 #include "Templates/Casts.h"
 #include "ReflectionParams.h"
+#include "TimerManager.h"
 #include "UObject/Class.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 
 FFortItemEntry* FFortItemList::FindReplicatedEntry(const FGuid& ItemGuid)
 {
@@ -221,6 +226,15 @@ bool AFortInventory::InitializeLoadedDurability(UFortWorldItem* WorldItem)
 #endif
 }
 
+static UFortWorldItem* FindOverflowItem(const TArray<UFortWorldItem*>& Items)
+{
+    UFortWorldItem* const* const Found = Items.FindByPredicate([](UFortWorldItem* Item)
+    {
+        return Item && static_cast<FFortItemEntry&>(Item->ItemEntry).inventory_overflow_date;
+    });
+    return Found ? *Found : nullptr;
+}
+
 void AFortInventory::RemoveWorldItem(UFortWorldItem* WorldItem)
 {
 #if WITH_SERVER_CODE
@@ -243,6 +257,43 @@ void AFortInventory::RemoveWorldItem(UFortWorldItem* WorldItem)
 
     ItemList.MarkArrayDirty();
     HandleInventoryLocalUpdate();
+
+    // Best guess at Epic's site: the removal that makes the room. On the next tick, as what the item was given up for (a
+    // swap's pickup, a craft's result) comes first in the same one.
+    const AFortPlayerController* const Player = Cast<AFortPlayerController>(GetOwner());
+    if (Player && static_cast<AFortInventory*>(Player->WorldInventory) == this && FindOverflowItem(ItemList.ItemInstances))
+    {
+        const FWeakObjectPtr WeakInventory(this);
+        GetWorld()->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakInventory]()
+        {
+            if (AFortInventory* const PlayerInventory = static_cast<AFortInventory*>(WeakInventory.Get()))
+            {
+                PlayerInventory->SettleBackpackOverflow();
+            }
+        }));
+    }
+#endif
+}
+
+void AFortInventory::SettleBackpackOverflow()
+{
+#if WITH_SERVER_CODE
+    AFortPlayerController* const Player = Cast<AFortPlayerController>(GetOwner());
+    FFortItemList& ItemList = Inventory;
+    while (Player && !IsBackpackFull())
+    {
+        // Out of the overflow the item counts towards the backpack again (UFortWorldItem::IsConsumingBackpackSpace, 21.40
+        // 0x14A30D260) and has a quickbar slot (12.21's AFortQuickBars::AddItemInternal 0x1EF6860 hides one in it).
+        UFortWorldItem* const Item = FindOverflowItem(ItemList.ItemInstances);
+        if (!Item || !Item->SetInInventoryOverflow(false))
+        {
+            break;
+        }
+        const FFortItemEntry& Entry = Item->ItemEntry;
+        const UFortItemDefinition* const ItemDefinition = Entry.ItemDefinition;
+        UE_LOG(LogFort, Log, TEXT("SettleBackpackOverflow: %s's %s has room in the backpack now"), *Player->GetName(), *GetNameSafe(ItemDefinition));
+        Player->TryAddToQuickBar(Item);
+    }
 #endif
 }
 

@@ -13800,8 +13800,15 @@ void FCoreAthenaBotController::OnPossesedPawnDied(AFortPlayerStateAthena* Killer
             }
         }
         DropItemsOnDeathBeforeRespawning();
-        RespawnTime = World->GetTimeSeconds() + RespawnDelay;
-        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s respawns in %.0f s, the playlist brings its players back"), *BotName, RespawnDelay);
+        // A player waits the playlist's RespawnTime (AFortGameStateAthena's 7.40 0xFFFF8009E1171340, 10.40 0xFFFF800893BCE050:
+        // its value at level 0, which none of these builds' mutators but Air Royale's overrides).
+        AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState()));
+        UFortPlaylistAthena* const Playlist = GameState && UFortPlaylistAthena::HasRespawnTime() ? GameState->GetCurrentPlaylist() : nullptr;
+        const float PlaylistDelay = Playlist ? Playlist->RespawnTime.GetValueAtLevel(0.0f) : 0.0f;
+        const float Delay = PlaylistDelay > 0.0f ? PlaylistDelay : RespawnDelay;
+        RespawnTime = World->GetTimeSeconds() + Delay;
+        RespawnFallbackTime = World->GetTimeSeconds() + RespawnDelay;
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s respawns in %.0f s, the playlist brings its players back"), *BotName, Delay);
         return;
     }
     // Out of the match, it spectates the player who eliminated it, as an eliminated player does (CoreV2 #251). One
@@ -13819,11 +13826,13 @@ void FCoreAthenaBotController::RespawnPlayerAfterDeath(float Now)
     // As AFortPlayerControllerAthena::RespawnPlayerAfterDeath brings a player back on such a playlist (CoreV2 #344): a new
     // pawn once the countdown is over, in the safe zones phase (PlayerCanRestart), skydiving from RespawnHeight over where
     // the old one died, with the pickaxe and whatever the playlist let it keep (the rest dropped where it fell).
-    if (Now < RespawnTime)
+    // Once respawns end, a bot whose playlist has it wait longer than RespawnDelay comes back at that: it counts as one of
+    // the match's players while it waits, and the match couldn't end.
+    AFortGameModeAthena* GameMode = Manager->GetGameMode();
+    if (Now < RespawnTime && (Now < RespawnFallbackTime || (GameMode && GameMode->IsRespawningAllowed(GetPlayerState()))))
     {
         return;
     }
-    AFortGameModeAthena* GameMode = Manager->GetGameMode();
     UWorld* World = GameMode ? GameMode->GetWorld() : nullptr;
     AFortGameStateAthena* GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     if (!GameState || GameState->GamePhase > EAthenaGamePhase::GetSafeZones())
@@ -13835,6 +13844,7 @@ void FCoreAthenaBotController::RespawnPlayerAfterDeath(float Now)
     if (GameState->GamePhase != EAthenaGamePhase::GetSafeZones())
     {
         RespawnTime = Now + 1.0f;
+        RespawnFallbackTime = RespawnTime;
         return;
     }
     AFortPlayerStateAthena* PlayerState = GetPlayerState();
@@ -13943,6 +13953,7 @@ void FCoreAthenaBotController::RespawnPlayerAfterDeath(float Now)
     if (!SpawnPawnAt(Start, RandomRange(0.0f, 360.0f), true))
     {
         RespawnTime = Now + 1.0f;
+        RespawnFallbackTime = RespawnTime;
         return;
     }
     RespawnTime = -1.0f;

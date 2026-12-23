@@ -575,8 +575,8 @@ public:
     void OnEndSpectating();
     bool IsSpectating() const { return SpectateEndTime >= 0.0f; }
     // A playlist that brings its players back (Playground's InfiniteRespawnExceptStorm, CoreV2 #344): the dead bot stays
-    // in the match, as a player does (AFortGameModeAthena::IsRespawningAllowed), and comes back once Athena's respawn
-    // countdown is over (Anthem_DeathPenalty's AthenaRespawnDelayOverTime: 10 s), skydiving from the playlist's respawn
+    // in the match, as a player does (AFortGameModeAthena::IsRespawningAllowed), and comes back once the playlist's
+    // RespawnTime is over (without one, Anthem_DeathPenalty's AthenaRespawnDelayOverTime: 10 s), skydiving from its respawn
     // height (AFortGameModeAthena::GetRespawnHeight) over where it died, as Core respawns a player there
     // (SpawnDefaultPawnFor_Implementation).
     bool IsRespawnPending() const { return RespawnTime >= 0.0f; }
@@ -1336,6 +1336,8 @@ private:
     float WarmupRespawnTime = -1.0f;
     // When a dead bot's respawn is due (-1: none pending, RespawnPlayerAfterDeath).
     float RespawnTime = -1.0f;
+    // When it comes back at the latest if the playlist stops respawning meanwhile.
+    float RespawnFallbackTime = -1.0f;
     EWarmupActivity WarmupActivity = EWarmupActivity::Idle;
     float WarmupActivityUntil = 0.0f;
     float NextLookAroundTime = 0.0f;

@@ -1,10 +1,15 @@
 name: Test build
+run-name: Test build ${{ inputs.sha }}
 
-# Builds one unfinished change for a test server, away from the owner's PC. Every test uses the one branch test-builds,
-# force-pushed: each run builds the commit it was started for, so a later push doesn't disturb it. Nothing is released.
+# Builds one unfinished change for a test server, away from the owner's PC. The commit is pushed to refs/test/<sha>, which is no
+# branch, and this is started on the branch test-builds, which stays where it is: no push message, and main's checks aren't
+# touched. Nothing is released.
 on:
-  push:
-    branches: [test-builds]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: The commit to build (it is on refs/test/<sha>)
+        required: true
 
 permissions:
   contents: read
@@ -16,6 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: refs/test/${{ inputs.sha }}
           submodules: true
           persist-credentials: false
 
@@ -23,13 +29,15 @@ jobs:
 
       - name: Build
         shell: pwsh
+        env:
+          SHA: ${{ inputs.sha }}
         run: |
-          $env:CL = "/DCORE_BUILD_NUMBER=0 /DCORE_COMMIT=0x$('${{ github.sha }}'.Substring(0, 7))"
+          $env:CL = "/DCORE_BUILD_NUMBER=0 /DCORE_COMMIT=0x$($env:SHA.Substring(0, 7))"
           msbuild Core.sln /m /nologo /v:minimal /p:Configuration=Release /p:Platform=x64
 
       - uses: actions/upload-artifact@v4
         with:
-          name: core-${{ github.sha }}
+          name: core-${{ inputs.sha }}
           path: |
             x64/Release/Core.dll
             x64/Release/Core.pdb

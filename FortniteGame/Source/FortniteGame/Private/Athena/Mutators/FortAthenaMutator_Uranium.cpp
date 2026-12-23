@@ -60,6 +60,20 @@ static FUraniumRoundClock& RoundClockOf(const AFortAthenaMutator_Uranium* Mutato
     return UraniumRoundClock;
 }
 
+// Core's own steps of the round machine (12.50 has no body to name them from).
+static void SpawnPushCart(AFortAthenaMutator_Uranium* Mutator);
+// The round's storm shield (StormShieldClass), around its route.
+static void SpawnStormShield(AFortAthenaMutator_Uranium* Mutator);
+// With bPerkModeOn, the playlist's perk mutator unlocks a perk for every player as the round's PerkSelect phase begins.
+static void UnlockPerksForRound(AFortAthenaMutator_Uranium* Mutator);
+static void ReleasePlayersIntoGameplay(AFortAthenaMutator_Uranium* Mutator);
+// RespawnLocation_PusherTeam/DefenderTeam from the cart's checkpoints and, with the moving respawns, the cart's own place
+// on the route.
+static void UpdateRespawnLocations(AFortAthenaMutator_Uranium* Mutator);
+static AFortAthenaMutator_SynchronizedTeleport* GetTeleportMutator(AFortAthenaMutator_Uranium* Mutator);
+// ActorClassesToDestroy's actors go (a building class's only where a player built them).
+static void DestroyActorsForNewRound(AFortAthenaMutator_Uranium* Mutator);
+
 static AController* ControllerOf(APlayerState* PlayerState)
 {
     return PlayerState ? Cast<AController>(reinterpret_cast<UObject*>(reinterpret_cast<AActor*>(PlayerState)->GetOwner())) : nullptr;
@@ -178,7 +192,7 @@ void AFortAthenaMutator_Uranium::OnPlaylistDataLoaded(FName PlaylistName, const 
     // CartMovementRuleOnNewRound), once the route levels are visible and their splines have registered.
     if (!PushCart.Get())
     {
-        SpawnPushCart();
+        SpawnPushCart(this);
     }
     // The first round's route waits for the route levels (OnAllAdditionalPlaylistLevelsVisible, 21.40's handler of the
     // game state's OnAllAdditionalPlaylistLevelsVisibleDelegate): their splines and cameras register with the mutator
@@ -422,8 +436,8 @@ void AFortAthenaMutator_Uranium::SetupForNextRound()
     }
     Cart->SetIsPlayerPushable(false);
     Data.CurrentRoundCheckPoint = static_cast<int8_t>(Cart->CurrentCheckPoint);
-    UpdateRespawnLocations();
-    SpawnStormShield();
+    UpdateRespawnLocations(this);
+    SpawnStormShield(this);
     ForceNetUpdate();
     UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: round %d of %d on %s, the cart at checkpoint %d"), Data.CurrentRoundNumber + 1, static_cast<int32_t>(NumberOfRounds),
         *reinterpret_cast<UObject*>(SplineActor)->GetName(), static_cast<int32_t>(Data.CurrentRoundCheckPoint));
@@ -565,7 +579,7 @@ void AFortAthenaMutator_Uranium::HandleRoundPhase(EUraniumRoundPhase NewRoundPha
         // The clients' screens are black (FadeOut): the cart and the roles move on, the last round's builds go and both
         // teams are teleported to the new route.
         SetupForNextRound();
-        DestroyActorsForNewRound();
+        DestroyActorsForNewRound(this);
         BeginRoundTeleport();
         Next = EUraniumRoundPhase::FadeIn;
         break;
@@ -590,14 +604,14 @@ void AFortAthenaMutator_Uranium::HandleRoundPhase(EUraniumRoundPhase NewRoundPha
         break;
     }
     case EUraniumRoundPhase::PerkSelect:
-        UnlockPerksForRound();
+        UnlockPerksForRound(this);
         Next = bPerkSelectFirst ? EUraniumRoundPhase::ShowPOICamera : EUraniumRoundPhase::FadeBeforeReleasePlayerIntoGameplay;
         break;
     case EUraniumRoundPhase::FadeBeforeReleasePlayerIntoGameplay:
         Next = EUraniumRoundPhase::ReleasePlayersIntoGameplay;
         break;
     case EUraniumRoundPhase::ReleasePlayersIntoGameplay:
-        ReleasePlayersIntoGameplay();
+        ReleasePlayersIntoGameplay(this);
         Next = EUraniumRoundPhase::RoundActive;
         break;
     case EUraniumRoundPhase::RoundActive:
@@ -638,7 +652,7 @@ void AFortAthenaMutator_Uranium::HandleRoundPhase(EUraniumRoundPhase NewRoundPha
 #endif
 }
 
-void AFortAthenaMutator_Uranium::UnlockPerksForRound()
+static void UnlockPerksForRound(AFortAthenaMutator_Uranium* Mutator)
 {
 #if WITH_SERVER_CODE
     // Core's best guess at Epic's stripped call: 12.50 keeps the perk mutator's UnlockPerk (0x1AE12A0), which
@@ -646,17 +660,17 @@ void AFortAthenaMutator_Uranium::UnlockPerksForRound()
     // first unlock rolling the perks) call, but nothing in Uranium does. With its select screen the players' tech selection
     // shows (the client's UInfiltrationPerkSelectContainerWidget reads Athena.LTM.Infiltration.ShowTechSelectScreen).
     UClass* const PerkMutatorClass = AFortAthenaMutator_PerkSystemMutator::StaticClass();
-    if (!Member_bPerkModeOn.IsAvailable() || !bPerkModeOn || !PerkMutatorClass)
+    if (!AFortAthenaMutator_Uranium::HasPerkModeOn() || !Mutator->bPerkModeOn || !PerkMutatorClass)
     {
         return;
     }
-    const bool bFirstRound = RoundData.CurrentRoundNumber <= 0;
+    const bool bFirstRound = Mutator->RoundData.CurrentRoundNumber <= 0;
     int32_t Unlocked = 0;
-    for (AActor* const PerkMutator : UGameplayStatics::GetAllActorsOfClass(this, PerkMutatorClass))
+    for (AActor* const PerkMutator : UGameplayStatics::GetAllActorsOfClass(Mutator, PerkMutatorClass))
     {
         Unlocked += static_cast<AFortAthenaMutator_PerkSystemMutator*>(reinterpret_cast<UObject*>(PerkMutator))->UnlockPerk(1, true, bFirstRound) ? 1 : 0;
     }
-    UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: round %d unlocks a perk for every player (%d perk mutators)"), RoundData.CurrentRoundNumber + 1, Unlocked);
+    UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: round %d unlocks a perk for every player (%d perk mutators)"), Mutator->RoundData.CurrentRoundNumber + 1, Unlocked);
 #endif
 }
 
@@ -666,20 +680,20 @@ void AFortAthenaMutator_Uranium::StartEndOfRoundStasis()
     Params.Call(this);
 }
 
-void AFortAthenaMutator_Uranium::ReleasePlayersIntoGameplay()
+static void ReleasePlayersIntoGameplay(AFortAthenaMutator_Uranium* Mutator)
 {
 #if WITH_SERVER_CODE
     // Core's best guess: what the round's teleport held over the route skydives in, what StartEndOfRoundStasis held
     // without being teleported (no teleport mutator) is let go (EFortPawnStasisMode::None), and the cart can be pushed from
     // here if bPushCartIsPushableAtStart is set (otherwise from RoundActive). Epic likely also reset the players' abilities
     // for the round (bOnRoundSetUpResetPlayerAbilities, unset in Mutator_Uranium_P_C): not restored.
-    AGameStateBase* const GameState = GetWorld() ? GetWorld()->GetGameState() : nullptr;
-    AFortAthenaMutator_SynchronizedTeleport* const Teleport = HasRoundTeleport() ? GetTeleportMutator() : nullptr;
+    AGameStateBase* const GameState = Mutator->GetWorld() ? Mutator->GetWorld()->GetGameState() : nullptr;
+    AFortAthenaMutator_SynchronizedTeleport* const Teleport = AFortAthenaMutator_Uranium::HasRoundTeleport() ? GetTeleportMutator(Mutator) : nullptr;
     int32_t Released = Teleport ? Teleport->ReleasePlayersInStasis() : 0;
-    if (HasRoundTeleport())
+    if (AFortAthenaMutator_Uranium::HasRoundTeleport())
     {
-        CheckpointTeleportPlayersReleased = 1;
-        ForceNetUpdate();
+        Mutator->CheckpointTeleportPlayersReleased = 1;
+        Mutator->ForceNetUpdate();
     }
     for (APlayerState* const State : GameState ? static_cast<TArray<APlayerState*>&>(GameState->PlayerArray) : TArray<APlayerState*>())
     {
@@ -691,16 +705,16 @@ void AFortAthenaMutator_Uranium::ReleasePlayersIntoGameplay()
         }
     }
     // Back from the POI camera (ShowPOICamera) to their own pawns, under FadeBeforeReleasePlayerIntoGameplay's fade.
-    if (CurrentPOI.CameraActor.Get())
+    if (Mutator->CurrentPOI.CameraActor.Get())
     {
         SetPlayersViewTarget(GameState, nullptr);
     }
-    AFortPlayerPushableCart* const Cart = CartOf(this);
-    if (Cart && static_cast<bool>(bPushCartIsPushableAtStart))
+    AFortPlayerPushableCart* const Cart = CartOf(Mutator);
+    if (Cart && static_cast<bool>(Mutator->bPushCartIsPushableAtStart))
     {
         Cart->SetIsPlayerPushable(true);
     }
-    UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: %d players released into round %d"), Released, RoundData.CurrentRoundNumber + 1);
+    UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: %d players released into round %d"), Released, Mutator->RoundData.CurrentRoundNumber + 1);
 #endif
 }
 
@@ -718,7 +732,7 @@ void AFortAthenaMutator_Uranium::TickUraniumEvents()
     // this timer's handle; best guess that this tick is where Epic moved them).
     if (HasMovingRespawns())
     {
-        UpdateRespawnLocations();
+        UpdateRespawnLocations(this);
     }
     if (!AFortPlayerPushableCart::HasPushArea() || !Member_EventTracking_CheckPointIsNearDistance.IsAvailable())
     {
@@ -729,19 +743,19 @@ void AFortAthenaMutator_Uranium::TickUraniumEvents()
 #endif
 }
 
-void AFortAthenaMutator_Uranium::UpdateRespawnLocations()
+static void UpdateRespawnLocations(AFortAthenaMutator_Uranium* Mutator)
 {
 #if WITH_SERVER_CODE
-    AFortPlayerPushableCart* const Cart = CartOf(this);
-    if (!Cart || !Member_RespawnLocation_PusherTeam.IsAvailable() || !Member_RespawnLocation_DefenderTeam.IsAvailable())
+    AFortPlayerPushableCart* const Cart = CartOf(Mutator);
+    if (!Cart || !AFortAthenaMutator_Uranium::HasRespawnLocations())
     {
         return;
     }
     const int32_t Reached = Cart->CurrentCheckPoint;
     const int32_t Last = Cart->SplineCheckPointIndices.Num() - 1;
-    const float ReachedDistance = HasMovingRespawns() ? Cart->GetSplineDistanceAtCheckPoint(FMath::Min(Reached, Last)) : -1.0f;
-    const float NextDistance = HasMovingRespawns() ? Cart->GetSplineDistanceAtCheckPoint(FMath::Min(Reached + 1, Last)) : -1.0f;
-    const float CartDistance = HasMovingRespawns() ? Cart->GetCartDistanceAlongSpline() : -1.0f;
+    const float ReachedDistance = AFortAthenaMutator_Uranium::HasMovingRespawns() ? Cart->GetSplineDistanceAtCheckPoint(FMath::Min(Reached, Last)) : -1.0f;
+    const float NextDistance = AFortAthenaMutator_Uranium::HasMovingRespawns() ? Cart->GetSplineDistanceAtCheckPoint(FMath::Min(Reached + 1, Last)) : -1.0f;
+    const float CartDistance = AFortAthenaMutator_Uranium::HasMovingRespawns() ? Cart->GetCartDistanceAlongSpline() : -1.0f;
     if (ReachedDistance < 0.0f || NextDistance < 0.0f || CartDistance < 0.0f)
     {
         // Without the route's distances: the pushers at the checkpoint the cart last reached, the defenders at the next.
@@ -749,9 +763,9 @@ void AFortAthenaMutator_Uranium::UpdateRespawnLocations()
         FTransform DefenderSpawn;
         if (Cart->GetTransformAtCheckPoint(PusherSpawn, FMath::Min(Reached, Last)) && Cart->GetTransformAtCheckPoint(DefenderSpawn, FMath::Min(Reached + 1, Last)))
         {
-            RespawnLocation_PusherTeam = PusherSpawn.GetLocation();
-            RespawnLocation_DefenderTeam = DefenderSpawn.GetLocation();
-            ForceNetUpdate();
+            Mutator->RespawnLocation_PusherTeam = PusherSpawn.GetLocation();
+            Mutator->RespawnLocation_DefenderTeam = DefenderSpawn.GetLocation();
+            Mutator->ForceNetUpdate();
         }
         return;
     }
@@ -764,17 +778,17 @@ void AFortAthenaMutator_Uranium::UpdateRespawnLocations()
     // back near it.
     const float Segment = NextDistance - ReachedDistance;
     const float Percent = Segment > 1.0f ? FMath::Clamp((CartDistance - ReachedDistance) / Segment, 0.0f, 1.0f) : 0.0f;
-    const bool bAlignToCart = bAlignMovingRespawnToCart.GetValueAtLevel(0.0f) > 0.0f;
+    const bool bAlignToCart = Mutator->bAlignMovingRespawnToCart.GetValueAtLevel(0.0f) > 0.0f;
     const auto IsMoving = [Percent](const FScalableFloat& Start, const FScalableFloat& Stop)
     {
         const float StartPercent = Start.GetValueAtLevel(0.0f);
         const float StopPercent = Stop.GetValueAtLevel(0.0f);
         return StopPercent > StartPercent && Percent >= StartPercent && Percent <= StopPercent;
     };
-    const bool bPushersMoving = IsMoving(StartMovingRespawnCheckPointPct_PusherTeam, StopMovingRespawnCheckPointPct_PusherTeam);
-    const bool bDefendersMoving = IsMoving(StartMovingRespawnCheckPointPct_DefenderTeam, StopMovingRespawnCheckPointPct_DefenderTeam);
-    const float PusherOffset = RespawnLocationOffset_PusherTeam.GetValueAtLevel(0.0f) * (bPushersMoving ? MovingRespawnOffsetMultiplier_PusherTeam.GetValueAtLevel(0.0f) : 1.0f);
-    const float DefenderOffset = RespawnLocationOffset_DefenderTeam.GetValueAtLevel(0.0f) * (bDefendersMoving ? MovingRespawnOffsetMultiplier_DefenderTeam.GetValueAtLevel(0.0f) : 1.0f);
+    const bool bPushersMoving = IsMoving(Mutator->StartMovingRespawnCheckPointPct_PusherTeam, Mutator->StopMovingRespawnCheckPointPct_PusherTeam);
+    const bool bDefendersMoving = IsMoving(Mutator->StartMovingRespawnCheckPointPct_DefenderTeam, Mutator->StopMovingRespawnCheckPointPct_DefenderTeam);
+    const float PusherOffset = Mutator->RespawnLocationOffset_PusherTeam.GetValueAtLevel(0.0f) * (bPushersMoving ? Mutator->MovingRespawnOffsetMultiplier_PusherTeam.GetValueAtLevel(0.0f) : 1.0f);
+    const float DefenderOffset = Mutator->RespawnLocationOffset_DefenderTeam.GetValueAtLevel(0.0f) * (bDefendersMoving ? Mutator->MovingRespawnOffsetMultiplier_DefenderTeam.GetValueAtLevel(0.0f) : 1.0f);
     const float PusherDistance = (bPushersMoving && bAlignToCart ? CartDistance : ReachedDistance) - PusherOffset;
     const float DefenderDistance = (bDefendersMoving && bAlignToCart ? CartDistance : NextDistance) + DefenderOffset;
     FVector PusherLocation;
@@ -784,26 +798,26 @@ void AFortAthenaMutator_Uranium::UpdateRespawnLocations()
     {
         return;
     }
-    CurrentMovingRespawnOffset_PusherTeam = PusherOffset;
-    CurrentMovingRespawnOffset_DefenderTeam = DefenderOffset;
-    RespawnLocation_PusherTeam = PusherLocation;
-    RespawnLocation_DefenderTeam = DefenderLocation;
-    ForceNetUpdate();
+    Mutator->CurrentMovingRespawnOffset_PusherTeam = PusherOffset;
+    Mutator->CurrentMovingRespawnOffset_DefenderTeam = DefenderOffset;
+    Mutator->RespawnLocation_PusherTeam = PusherLocation;
+    Mutator->RespawnLocation_DefenderTeam = DefenderLocation;
+    Mutator->ForceNetUpdate();
 #endif
 }
 
-AFortAthenaMutator_SynchronizedTeleport* AFortAthenaMutator_Uranium::GetTeleportMutator()
+static AFortAthenaMutator_SynchronizedTeleport* GetTeleportMutator(AFortAthenaMutator_Uranium* Mutator)
 {
     // Nothing in 12.50 sets TeleportMutator (Epic's write is in the stripped server code): the playlist's teleport
     // mutator is the world's one actor of the class.
-    AFortAthenaMutator_SynchronizedTeleport* Mutator = TeleportMutator;
-    if (!Mutator)
+    AFortAthenaMutator_SynchronizedTeleport* Teleport = Mutator->TeleportMutator;
+    if (!Teleport)
     {
-        const TArray<AActor*> Mutators = UGameplayStatics::GetAllActorsOfClass(this, AFortAthenaMutator_SynchronizedTeleport::StaticClass());
-        Mutator = Mutators.Num() > 0 ? static_cast<AFortAthenaMutator_SynchronizedTeleport*>(reinterpret_cast<UObject*>(Mutators[0])) : nullptr;
-        TeleportMutator = Mutator;
+        const TArray<AActor*> Mutators = UGameplayStatics::GetAllActorsOfClass(Mutator, AFortAthenaMutator_SynchronizedTeleport::StaticClass());
+        Teleport = Mutators.Num() > 0 ? static_cast<AFortAthenaMutator_SynchronizedTeleport*>(reinterpret_cast<UObject*>(Mutators[0])) : nullptr;
+        Mutator->TeleportMutator = Teleport;
     }
-    return Mutator;
+    return Teleport;
 }
 
 void AFortAthenaMutator_Uranium::BeginRoundTeleport()
@@ -813,7 +827,7 @@ void AFortAthenaMutator_Uranium::BeginRoundTeleport()
     // BeginGroupTeleport), and its OnGroupTeleportComplete runs HandleTeleportComplete. Those delegates aren't reflected
     // in 12.50 and Core's group teleport is done when it returns, so HandleTeleportComplete is called here.
     AFortPlayerPushableCart* const Cart = CartOf(this);
-    AFortAthenaMutator_SynchronizedTeleport* const Teleport = HasRoundTeleport() ? GetTeleportMutator() : nullptr;
+    AFortAthenaMutator_SynchronizedTeleport* const Teleport = HasRoundTeleport() ? GetTeleportMutator(this) : nullptr;
     AGameStateBase* const GameState = GetWorld() ? GetWorld()->GetGameState() : nullptr;
     if (!Cart || !Teleport || !GameState)
     {
@@ -875,20 +889,20 @@ void AFortAthenaMutator_Uranium::OnRep_TeleportComplete()
     }
 }
 
-void AFortAthenaMutator_Uranium::DestroyActorsForNewRound()
+static void DestroyActorsForNewRound(AFortAthenaMutator_Uranium* Mutator)
 {
 #if WITH_SERVER_CODE
     // Core's best guess (12.50 has no reader of ActorClassesToDestroy): what the last round's players left on the map
     // goes. A building class's actors go only where a player built them: the classes are ABuildingFloor, ABuildingWall
     // and ABuildingRoof themselves, which the island's own buildings are too.
-    if (!Member_ActorClassesToDestroy.IsAvailable() || DestroyActorsOnNewRound.GetValueAtLevel(0.0f) <= 0.0f)
+    if (!AFortAthenaMutator_Uranium::HasActorClassesToDestroy() || Mutator->DestroyActorsOnNewRound.GetValueAtLevel(0.0f) <= 0.0f)
     {
         return;
     }
     static UFunction* const SilentDie = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.BuildingActor:SilentDie");
     UClass* const BuildingClass = ABuildingActor::StaticClass();
     int32_t Destroyed = 0;
-    const TArray<UClass*>& Classes = ActorClassesToDestroy;
+    const TArray<UClass*>& Classes = Mutator->ActorClassesToDestroy;
     for (UClass* const Class : Classes)
     {
         const bool bBuildingClass = Class && BuildingClass && Class->IsChildOf(BuildingClass);
@@ -896,7 +910,7 @@ void AFortAthenaMutator_Uranium::DestroyActorsForNewRound()
         {
             continue;
         }
-        for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(this, Class))
+        for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(Mutator, Class))
         {
             ABuildingActor* const Building = bBuildingClass ? static_cast<ABuildingActor*>(reinterpret_cast<UObject*>(Actor)) : nullptr;
             if (Building && (!Building->bPlayerPlaced || Building->bDestroyed))
@@ -1043,7 +1057,7 @@ void AFortAthenaMutator_Uranium::OnPushCartReachedCheckPoint(int32_t CheckPointI
     }
     RoundData.CurrentRoundCheckPoint = static_cast<int8_t>(CheckPointIndex);
     ForceNetUpdate();
-    UpdateRespawnLocations();
+    UpdateRespawnLocations(this);
     const TArray<int32_t>& Indices = Cart->SplineCheckPointIndices;
     const bool bLast = CheckPointIndex + 1 >= Indices.Num();
     UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: the cart reached checkpoint %d of %d, %.0f along the route of %.0f"), CheckPointIndex, Indices.Num() - 1,
@@ -1223,7 +1237,7 @@ bool AFortAthenaMutator_Uranium::HasStormShield()
         && AFortMissionStormShield::FindStaticFunction_DestroyStormShield();
 }
 
-void AFortAthenaMutator_Uranium::SpawnStormShield()
+static void SpawnStormShield(AFortAthenaMutator_Uranium* Mutator)
 {
 #if WITH_SERVER_CODE
     // Core's best guess at the stripped server code that filled StormShield (12.50 +0x4E0, replicated; written by nothing
@@ -1235,22 +1249,22 @@ void AFortAthenaMutator_Uranium::SpawnStormShield()
     // 50000 in Athena_CompositeGD_Uranium_P); where Epic centred it isn't in the build, so Core centres it on the round's
     // route and keeps it only if the whole route, which carries both teams' respawn spots, lies inside it with
     // RespawnRadius to spare. Anything short of that spawns nothing and leaves the map-wide zone.
-    if (!HasStormShield())
+    if (!AFortAthenaMutator_Uranium::HasStormShield())
     {
         return;
     }
     // Each round's route is a new POI: the last round's shield goes first (DestroyStormShield, intact, as Knockout's).
-    if (AActor* const OldShield = StormShield)
+    if (AActor* const OldShield = Mutator->StormShield)
     {
-        StormShield = nullptr;
+        Mutator->StormShield = nullptr;
         Reflection::FParams DestroyParams(AFortMissionStormShield::StaticFunction_DestroyStormShield(), true);
         DestroyParams.Call(OldShield);
     }
-    UWorld* const World = GetWorld();
-    UClass* const ShieldClass = StormShieldClass;
-    AFortPlayerPushableCart* const Cart = CartOf(this);
-    const float Radius = SafeZoneRadius.GetValueAtLevel(0.0f);
-    const float Margin = FMath::Max(static_cast<float>(RespawnRadius), 0.0f);
+    UWorld* const World = Mutator->GetWorld();
+    UClass* const ShieldClass = Mutator->StormShieldClass;
+    AFortPlayerPushableCart* const Cart = CartOf(Mutator);
+    const float Radius = Mutator->SafeZoneRadius.GetValueAtLevel(0.0f);
+    const float Margin = FMath::Max(static_cast<float>(Mutator->RespawnRadius), 0.0f);
     const float Length = Cart ? Cart->GetRouteLength() : -1.0f;
     const TCHAR* Problem = nullptr;
     if (!World || !ShieldClass || !ShieldClass->IsChildOf(AFortMissionStormShield::StaticClass()))
@@ -1290,8 +1304,8 @@ void AFortAthenaMutator_Uranium::SpawnStormShield()
         MinZ = Points.Num() ? FMath::Min(MinZ, Location.Z) : Location.Z;
         Points.Add(Location);
     }
-    Points.Add(RespawnLocation_PusherTeam);
-    Points.Add(RespawnLocation_DefenderTeam);
+    Points.Add(Mutator->RespawnLocation_PusherTeam);
+    Points.Add(Mutator->RespawnLocation_DefenderTeam);
     const FVector Centre((MinX + MaxX) * 0.5f, (MinY + MaxY) * 0.5f, MinZ);
     float Farthest = 0.0f;
     for (const FVector& Point : Points)
@@ -1307,7 +1321,7 @@ void AFortAthenaMutator_Uranium::SpawnStormShield()
         return;
     }
     FActorSpawnParameters SpawnParameters;
-    SpawnParameters.Owner = this;
+    SpawnParameters.Owner = Mutator;
     SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
     FTransform SpawnTransform;
     SpawnTransform.SetLocation(Centre);
@@ -1330,42 +1344,42 @@ void AFortAthenaMutator_Uranium::SpawnStormShield()
         UE_LOG(LogFortUranium, Warning, TEXT("Operation: Payload: %s didn't take radius %.0f (%.0f), no storm shield this round"), *ShieldClass->GetName(), Radius, Taken);
         return;
     }
-    StormShield = reinterpret_cast<AActor*>(Shield);
-    ForceNetUpdate();
-    UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: round %d's storm shield %s at (%.0f, %.0f, %.0f), radius %.0f (the route reaches %.0f from it)"), RoundData.CurrentRoundNumber + 1,
+    Mutator->StormShield = reinterpret_cast<AActor*>(Shield);
+    Mutator->ForceNetUpdate();
+    UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: round %d's storm shield %s at (%.0f, %.0f, %.0f), radius %.0f (the route reaches %.0f from it)"), Mutator->RoundData.CurrentRoundNumber + 1,
         *Shield->GetName(), Centre.X, Centre.Y, Centre.Z, Radius, Farthest);
 #endif
 }
 
-void AFortAthenaMutator_Uranium::SpawnPushCart()
+static void SpawnPushCart(AFortAthenaMutator_Uranium* Mutator)
 {
 #if WITH_SERVER_CODE
-    UWorld* const World = GetWorld();
-    UClass* const CartClass = PushCartClass;
+    UWorld* const World = Mutator->GetWorld();
+    UClass* const CartClass = Mutator->PushCartClass;
     if (!World || !CartClass)
     {
-        UE_LOG(LogFortUranium, Error, TEXT("Operation: Payload: %s has no cart to spawn"), *GetName());
+        UE_LOG(LogFortUranium, Error, TEXT("Operation: Payload: %s has no cart to spawn"), *Mutator->GetName());
         return;
     }
     FActorSpawnParameters SpawnParameters;
-    SpawnParameters.Owner = this;
+    SpawnParameters.Owner = Mutator;
     SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-    const FTransform SpawnTransform = GetTransform();
+    const FTransform SpawnTransform = Mutator->GetTransform();
     AFortPlayerPushableCart* const Cart = Cast<AFortPlayerPushableCart>(World->SpawnActor(CartClass, &SpawnTransform, SpawnParameters));
     if (!Cart)
     {
         UE_LOG(LogFortUranium, Error, TEXT("Operation: Payload: %s couldn't be spawned"), *CartClass->GetName());
         return;
     }
-    Cart->UraniumMutatorOwner = TWeakObjectPtr<AFortAthenaMutator_Uranium>(this);
-    PushCart = TWeakObjectPtr<AFortPlayerPushableCart>(Cart);
+    Cart->UraniumMutatorOwner = TWeakObjectPtr<AFortAthenaMutator_Uranium>(Mutator);
+    Mutator->PushCart = TWeakObjectPtr<AFortPlayerPushableCart>(Cart);
     // The server doesn't get its own OnRep: the build's binds the mutator to the cart's checkpoints and team roles.
-    OnRep_PushCart();
+    Mutator->OnRep_PushCart();
     // OnRep_PushCart (0x1B00BE0) doesn't bind this one; Epic's binding is in the stripped server code.
-    if (HasOvertime())
+    if (AFortAthenaMutator_Uranium::HasOvertime())
     {
         FMulticastScriptDelegate& PushersOrDefendersChanged = Cart->OnPushersOrDefendersChanged;
-        PushersOrDefendersChanged.AddUniqueDynamic(this, FindStaticFunction_OnPushCartPushersOrDefendersChanged()->GetFName());
+        PushersOrDefendersChanged.AddUniqueDynamic(Mutator, AFortAthenaMutator_Uranium::FindStaticFunction_OnPushCartPushersOrDefendersChanged()->GetFName());
     }
 
     // Core's: the first round's roles, the playlist's first team pushing and the next defending (Playlist_Uranium_P: teams

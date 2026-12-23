@@ -197,6 +197,10 @@ public:
     static bool HasOvertime();
     static bool HasMovingRespawns();
     static bool HasRoundTeleport();
+    static bool HasStormShield();
+    static bool HasPerkModeOn() { return Member_bPerkModeOn.IsAvailable(); }
+    static bool HasRespawnLocations() { return Member_RespawnLocation_PusherTeam.IsAvailable() && Member_RespawnLocation_DefenderTeam.IsAvailable(); }
+    static bool HasActorClassesToDestroy() { return Member_ActorClassesToDestroy.IsAvailable(); }
 
     void BeginPlay();
     void OnPlaylistDataLoaded(FName PlaylistName, const FGameplayTagContainer& PlaylistContainerTags);
@@ -237,33 +241,19 @@ private:
     static void BeginPlayHK(AFortAthenaMutator_Uranium* This);
     static void OnGamePhaseChangedHK(AFortAthenaMutator_Uranium* This, uint8_t NewPhase);
     static void HookRoundMachine(void** VTable);
-    void SpawnPushCart();
-    // Core's name: the round's storm shield (StormShieldClass), around its route.
-    void SpawnStormShield();
-    static bool HasStormShield();
     // Core's names for the round machine's steps (12.50 has no body to name them from), but for EndRound, which is 21.40's.
     void SetupForNextRound();
-    // Core's name: with bPerkModeOn, the playlist's perk mutator unlocks a perk for every player as the round's PerkSelect
-    // phase begins.
-    void UnlockPerksForRound();
-    void ReleasePlayersIntoGameplay();
     void OnRoundTimeExpired();
     void EndRound(uint8_t WinningTeam);
     void EndMatch();
     void SetRoundPhaseTimer(EUraniumRoundPhase NextRoundPhase, float Delay);
-    // Core's name: RespawnLocation_PusherTeam/DefenderTeam from the cart's checkpoints and, with the moving respawns,
-    // the cart's own place on the route.
-    void UpdateRespawnLocations();
-    // Core's names. The round's teleport: both teams' living players to TeleportHeight over their respawn spots, held
+    // Core's name. The round's teleport: both teams' living players to TeleportHeight over their respawn spots, held
     // there by the teleport mutator until ReleasePlayersIntoGameplay.
     void BeginRoundTeleport();
-    AFortAthenaMutator_SynchronizedTeleport* GetTeleportMutator();
     // Overtime's start and end (21.40's name), and the abandoned-cart timer's end (the defenders' round; Core's names).
     void SetInOvertime(bool bNewInOvertime);
     void ClearPushersAbandonedCart();
     void OnPushersAbandonedCartTimeExpired();
-    // Core's name: ActorClassesToDestroy's actors go (a building class's only where a player built them).
-    void DestroyActorsForNewRound();
     // 21.40's unreflected members, in 12.50's padding: RoundPhaseTimerHandle, RoundStasisTimerHandle and bRoundTimerStarted
     // after CurrentRoundPhase (+0x778, +0x780, +0x788), HighestGamePhaseProcessed after OvertimeStartTime (+0x830).
     FTimerHandle& GetRoundPhaseTimerHandle() const;

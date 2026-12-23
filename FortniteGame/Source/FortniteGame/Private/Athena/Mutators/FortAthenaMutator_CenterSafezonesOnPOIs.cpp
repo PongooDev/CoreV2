@@ -32,14 +32,17 @@ static void MoveWithinRadius(FVector& Location, float WithinRadius)
     }
 }
 
+static bool ChooseTaggedLocation(const AFortAthenaMutator_CenterSafezonesOnPOIs* Mutator, const FTaggedPOIList& Entry, FVector& OutLocation);
+static bool ChooseLiteralLocation(const FLocationPOIList& Entry, const FVector& PreviousLocation, FVector& OutLocation);
+
 bool AFortAthenaMutator_CenterSafezonesOnPOIs::ChooseLocation(int32_t SafeZoneIndex, const FVector& PreviousLocation, FVector& OutLocation) const
 {
     const FTaggedPOIList* const Tagged = Member_CenterSafezonesOnPOITag.IsAvailable() ? GetCenterSafezonesOnPOITag().Find(SafeZoneIndex) : nullptr;
     const FLocationPOIList* const Literal = GetCenterSafezonesOnLiteralLocation().Find(SafeZoneIndex);
-    return (Tagged && ChooseTaggedLocation(*Tagged, OutLocation)) || (Literal && ChooseLiteralLocation(*Literal, PreviousLocation, OutLocation));
+    return (Tagged && ChooseTaggedLocation(this, *Tagged, OutLocation)) || (Literal && ChooseLiteralLocation(*Literal, PreviousLocation, OutLocation));
 }
 
-bool AFortAthenaMutator_CenterSafezonesOnPOIs::ChooseTaggedLocation(const FTaggedPOIList& Entry, FVector& OutLocation) const
+static bool ChooseTaggedLocation(const AFortAthenaMutator_CenterSafezonesOnPOIs* Mutator, const FTaggedPOIList& Entry, FVector& OutLocation)
 {
     if (Entry.Enabled.GetValueAtLevel(0.0f) <= 0.0f)
     {
@@ -47,7 +50,7 @@ bool AFortAthenaMutator_CenterSafezonesOnPOIs::ChooseTaggedLocation(const FTagge
     }
     if (FMath::FRand() > Entry.ChanceToApply.GetValueAtLevel(0.0f))
     {
-        UE_LOG(LogFort, Log, TEXT("Storm circles: %s's chance (%.2f) puts this match on none of its tagged places"), *GetName(), Entry.ChanceToApply.GetValueAtLevel(0.0f));
+        UE_LOG(LogFort, Log, TEXT("Storm circles: %s's chance (%.2f) puts this match on none of its tagged places"), *Mutator->GetName(), Entry.ChanceToApply.GetValueAtLevel(0.0f));
         return false;
     }
     // Only the places this map has: the list names the Season X map's, and Apollo has three of them (Pleasant Park, Retail Row
@@ -64,7 +67,7 @@ bool AFortAthenaMutator_CenterSafezonesOnPOIs::ChooseTaggedLocation(const FTagge
         }
         ++Enabled;
         FVector Location;
-        if (AFortPoiVolume::FindTaggedLocation(GetWorld(), List[Index].TagForPOI, Location))
+        if (AFortPoiVolume::FindTaggedLocation(Mutator->GetWorld(), List[Index].TagForPOI, Location))
         {
             Candidates.Add(Index);
             Locations.Add(Location);
@@ -72,18 +75,18 @@ bool AFortAthenaMutator_CenterSafezonesOnPOIs::ChooseTaggedLocation(const FTagge
     }
     if (Candidates.Num() == 0)
     {
-        UE_LOG(LogFort, Log, TEXT("Storm circles: none of %s's %d tagged places (%d enabled) is on this map"), *GetName(), List.Num(), Enabled);
+        UE_LOG(LogFort, Log, TEXT("Storm circles: none of %s's %d tagged places (%d enabled) is on this map"), *Mutator->GetName(), List.Num(), Enabled);
         return false;
     }
     const int32_t Chosen = FMath::Rand() % Candidates.Num();
     const FCenterOnTaggedPOI& Place = List[Candidates[Chosen]];
-    UE_LOG(LogFort, Log, TEXT("Storm circles: %s chooses %s of the %d places this map has (%d listed, %d enabled)"), *GetName(), *Place.TagForPOI.TagName.ToString(), Candidates.Num(), List.Num(), Enabled);
+    UE_LOG(LogFort, Log, TEXT("Storm circles: %s chooses %s of the %d places this map has (%d listed, %d enabled)"), *Mutator->GetName(), *Place.TagForPOI.TagName.ToString(), Candidates.Num(), List.Num(), Enabled);
     OutLocation = Locations[Chosen];
     MoveWithinRadius(OutLocation, Place.WithinRadius.GetValueAtLevel(0.0f));
     return true;
 }
 
-bool AFortAthenaMutator_CenterSafezonesOnPOIs::ChooseLiteralLocation(const FLocationPOIList& Entry, const FVector& PreviousLocation, FVector& OutLocation)
+static bool ChooseLiteralLocation(const FLocationPOIList& Entry, const FVector& PreviousLocation, FVector& OutLocation)
 {
     if (Entry.Enabled.GetValueAtLevel(0.0f) <= 0.0f || FMath::FRand() > Entry.ChanceToApply.GetValueAtLevel(0.0f))
     {

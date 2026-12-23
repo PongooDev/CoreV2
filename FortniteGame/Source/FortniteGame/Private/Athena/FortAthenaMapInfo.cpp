@@ -244,6 +244,10 @@ void AFortAthenaMapInfo::SpawnLlamas()
 #endif
 }
 
+// The rarity roll (level 0 none, then Common to Legendary): level 1 to 5 when bMayBeNone is false. A row whose weights are
+// all 0 (a playlist without machines) gives none, or Legendary when bMayBeNone is false.
+static int32_t RollVendingMachineLevel(const AFortAthenaMapInfo* MapInfo, bool bMayBeNone);
+
 void AFortAthenaMapInfo::UpdateVendingMachines() const
 {
 #if WITH_SERVER_CODE
@@ -273,7 +277,7 @@ void AFortAthenaMapInfo::UpdateVendingMachines() const
 
         // A machine whose ItemCollectorHandle row gives its rarity (6.20's Playground) stands.
         const FItemCollectorRow* Row = Machine->GetItemCollectorRow();
-        const int32_t Level = RollVendingMachineLevel(!Row || !Row->bUseOverrideRarity);
+        const int32_t Level = RollVendingMachineLevel(this, !Row || !Row->bUseOverrideRarity);
         if (Level == 0)
         {
             // ABuildingActor's K2_DestroyActor kills the building (bDestroyed, hidden; it replicates).
@@ -294,13 +298,13 @@ void AFortAthenaMapInfo::UpdateVendingMachines() const
 #endif
 }
 
-int32_t AFortAthenaMapInfo::RollVendingMachineLevel(bool bMayBeNone) const
+static int32_t RollVendingMachineLevel(const AFortAthenaMapInfo* MapInfo, bool bMayBeNone)
 {
     // The row's levels are the weights: level 0 no machine, level N rarity N - 1 (the inputs' cost rows have 5 levels).
     constexpr int32_t RarityCount = 5;
     float Weights[RarityCount + 1] = {};
     float TotalWeight = 0.0f;
-    const FScalableFloat& RarityWeights = VendingMachineRarityCount;
+    const FScalableFloat& RarityWeights = MapInfo->VendingMachineRarityCount;
     for (int32_t Level = bMayBeNone ? 0 : 1; Level <= RarityCount; ++Level)
     {
         Weights[Level] = FMath::Max(RarityWeights.GetValueAtLevel(static_cast<float>(Level)), 0.0f);
@@ -365,7 +369,7 @@ void AFortAthenaMapInfo::SetUpLateVendingMachine(ABuildingItemCollectorActor* Ma
         UE_LOG(LogFort, Log, TEXT("Battle Royale: vending machine %s began play after the others were set up, and the weights give no rarity: destroyed"), *Machine->GetName());
         return;
     }
-    Machine->StartingGoalLevel = MapInfo->RollVendingMachineLevel(false) - 1;
+    Machine->StartingGoalLevel = RollVendingMachineLevel(MapInfo, false) - 1;
     Machine->FinishItemSelectionSetup();
     Machine->ForceNetUpdate();
     UE_LOG(LogFort, Log, TEXT("Battle Royale: vending machine %s began play after the others were set up (its level streamed in), rarity %d"), *Machine->GetName(),

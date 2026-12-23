@@ -76,11 +76,11 @@ static TArray<UFortWorldItem*> ItemsOf(AFortInventory* Inventory)
     return Items;
 }
 
-ADeployableBasePlot* AFortPlayerControllerDeployableBase::GetPlotWithPermission(const ADeployableBasePlot* ExpectedPlot)
+static ADeployableBasePlot* GetPlotWithPermission(AFortPlayerControllerDeployableBase* PlayerController, const ADeployableBasePlot* ExpectedPlot)
 {
-    AFortDeployableBaseManager* Manager = AFortDeployableBaseManager::GetCurrent(this);
-    AFortPawn* Pawn = MyFortPawn;
-    APlayerState* State = PlayerState;
+    AFortDeployableBaseManager* Manager = AFortDeployableBaseManager::GetCurrent(PlayerController);
+    AFortPawn* Pawn = PlayerController->MyFortPawn;
+    APlayerState* State = PlayerController->PlayerState;
     if (!Manager || !Pawn || !State)
     {
         return nullptr;
@@ -90,7 +90,7 @@ ADeployableBasePlot* AFortPlayerControllerDeployableBase::GetPlotWithPermission(
     return Plot && Plot == ExpectedPlot && Plot->IsOccupant(State->UniqueId) ? Plot : nullptr;
 }
 
-bool AFortPlayerControllerDeployableBase::MoveItemToPlot(ADeployableBasePlot* Plot, UFortWorldItem* WorldItem, int32_t Count)
+static bool MoveItemToPlot(AFortPlayerControllerDeployableBase* PlayerController, ADeployableBasePlot* Plot, UFortWorldItem* WorldItem, int32_t Count)
 {
     AFortInventory* PlotInventory = Plot->PlotInventory;
     FFortItemEntry& ItemEntry = WorldItem->ItemEntry;
@@ -101,14 +101,14 @@ bool AFortPlayerControllerDeployableBase::MoveItemToPlot(ADeployableBasePlot* Pl
     }
 
     const FGuid ItemGuid = ItemEntry.ItemGuid;
-    const int32_t Moved = PlotInventory->AddWorldItemCopy(this, ItemEntry, Moving, -1);
-    return Moved > 0 && RemoveInventoryItem(ItemGuid, Moved, false);
+    const int32_t Moved = PlotInventory->AddWorldItemCopy(PlayerController, ItemEntry, Moving, -1);
+    return Moved > 0 && PlayerController->RemoveInventoryItem(ItemGuid, Moved, false);
 }
 
-bool AFortPlayerControllerDeployableBase::MoveItemFromPlot(ADeployableBasePlot* Plot, UFortWorldItem* PlotItem, int32_t Count)
+static bool MoveItemFromPlot(AFortPlayerControllerDeployableBase* PlayerController, ADeployableBasePlot* Plot, UFortWorldItem* PlotItem, int32_t Count)
 {
     AFortInventory* PlotInventory = Plot->PlotInventory;
-    AFortInventory* Inventory = WorldInventory;
+    AFortInventory* Inventory = PlayerController->WorldInventory;
     FFortItemEntry& ItemEntry = PlotItem->ItemEntry;
     const int32_t Moving = FMath::Min(Count, static_cast<int32_t>(ItemEntry.Count));
     if (!PlotInventory || !Inventory || Moving <= 0)
@@ -117,10 +117,10 @@ bool AFortPlayerControllerDeployableBase::MoveItemFromPlot(ADeployableBasePlot* 
     }
 
     TArray<UFortWorldItem*> NewItems;
-    const int32_t Moved = Inventory->AddWorldItemCopy(this, ItemEntry, Moving, -1, &NewItems);
+    const int32_t Moved = Inventory->AddWorldItemCopy(PlayerController, ItemEntry, Moving, -1, &NewItems);
     for (UFortWorldItem* NewItem : NewItems)
     {
-        TryAddToQuickBar(NewItem);
+        PlayerController->TryAddToQuickBar(NewItem);
     }
     PlotInventory->RemoveWorldItemCount(PlotItem, Moved);
     return Moved > 0;
@@ -129,12 +129,12 @@ bool AFortPlayerControllerDeployableBase::MoveItemFromPlot(ADeployableBasePlot* 
 void AFortPlayerControllerDeployableBase::ServerMoveItemToDeployableBase_Implementation(const FGuid& ItemOnPlayer, int32_t Count, const ADeployableBasePlot* ExpectedPlot)
 {
 #if WITH_SERVER_CODE
-    ADeployableBasePlot* Plot = GetPlotWithPermission(ExpectedPlot);
+    ADeployableBasePlot* Plot = GetPlotWithPermission(this, ExpectedPlot);
     AFortInventory* Inventory = WorldInventory;
     UFortWorldItem* WorldItem = Plot && Inventory ? Inventory->FindWorldItem(ItemOnPlayer) : nullptr;
     if (WorldItem && CanMoveToPlot(WorldItem))
     {
-        MoveItemToPlot(Plot, WorldItem, Count);
+        MoveItemToPlot(this, Plot, WorldItem, Count);
     }
 #endif
 }
@@ -142,11 +142,11 @@ void AFortPlayerControllerDeployableBase::ServerMoveItemToDeployableBase_Impleme
 void AFortPlayerControllerDeployableBase::ServerMoveItemFromDeployableBase_Implementation(const FGuid& ItemOnPlot, int32_t Count, const ADeployableBasePlot* ExpectedPlot)
 {
 #if WITH_SERVER_CODE
-    ADeployableBasePlot* Plot = GetPlotWithPermission(ExpectedPlot);
+    ADeployableBasePlot* Plot = GetPlotWithPermission(this, ExpectedPlot);
     AFortInventory* PlotInventory = Plot ? static_cast<AFortInventory*>(Plot->PlotInventory) : nullptr;
     if (UFortWorldItem* PlotItem = PlotInventory ? PlotInventory->FindWorldItem(ItemOnPlot) : nullptr)
     {
-        MoveItemFromPlot(Plot, PlotItem, Count);
+        MoveItemFromPlot(this, Plot, PlotItem, Count);
     }
 #endif
 }
@@ -154,7 +154,7 @@ void AFortPlayerControllerDeployableBase::ServerMoveItemFromDeployableBase_Imple
 void AFortPlayerControllerDeployableBase::ServerMoveAllItemsToDeployableBase_Implementation(const ADeployableBasePlot* ExpectedPlot)
 {
 #if WITH_SERVER_CODE
-    ADeployableBasePlot* Plot = GetPlotWithPermission(ExpectedPlot);
+    ADeployableBasePlot* Plot = GetPlotWithPermission(this, ExpectedPlot);
     AFortInventory* Inventory = WorldInventory;
     if (!Plot || !Inventory)
     {
@@ -166,7 +166,7 @@ void AFortPlayerControllerDeployableBase::ServerMoveAllItemsToDeployableBase_Imp
         if (CanMoveToPlot(WorldItem))
         {
             FFortItemEntry& ItemEntry = WorldItem->ItemEntry;
-            MoveItemToPlot(Plot, WorldItem, ItemEntry.Count);
+            MoveItemToPlot(this, Plot, WorldItem, ItemEntry.Count);
         }
     }
 #endif
@@ -175,7 +175,7 @@ void AFortPlayerControllerDeployableBase::ServerMoveAllItemsToDeployableBase_Imp
 void AFortPlayerControllerDeployableBase::ServerMoveAllItemsFromDeployableBase_Implementation(const ADeployableBasePlot* ExpectedPlot)
 {
 #if WITH_SERVER_CODE
-    ADeployableBasePlot* Plot = GetPlotWithPermission(ExpectedPlot);
+    ADeployableBasePlot* Plot = GetPlotWithPermission(this, ExpectedPlot);
     AFortInventory* PlotInventory = Plot ? static_cast<AFortInventory*>(Plot->PlotInventory) : nullptr;
     if (!PlotInventory)
     {
@@ -185,7 +185,7 @@ void AFortPlayerControllerDeployableBase::ServerMoveAllItemsFromDeployableBase_I
     for (UFortWorldItem* PlotItem : ItemsOf(PlotInventory))
     {
         FFortItemEntry& ItemEntry = PlotItem->ItemEntry;
-        MoveItemFromPlot(Plot, PlotItem, ItemEntry.Count);
+        MoveItemFromPlot(this, Plot, PlotItem, ItemEntry.Count);
     }
 #endif
 }

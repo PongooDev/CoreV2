@@ -74,7 +74,7 @@ public:
 
     // A player's KillScore changed (AFortPlayerStateAthena::SetKillScore, server): their new tier's weapons. 21.40 has
     // the handler's delegate type (TBaseUObjectMethodDelegateInstance<AFortAthenaMutator_GG, void(AFortPlayerStateAthena*,
-    // int)>), not its name; this and the private helpers below are Core's names (21.40 names none).
+    // int)>), not its name; this and AwardWeapons are Core's names (21.40 names none).
     void OnKillScoreChanged(AFortPlayerStateAthena* PlayerState, int32_t NewKillScore);
 
     // An Epic player bot was configured again on a respawn (AFortAthenaAIBotController::SetStartupInventory clears its
@@ -85,14 +85,6 @@ public:
     static void HookNatives();
 
 private:
-    // BeginPlay's build of AwardEntriesAtElimMap, read straight from WeaponEntries: the sorted AwardAtElim keys of the
-    // enabled entries with a weapon, and the highest (HighestElimToAwardWeaponAt, 0 with none).
-    void GetAwardElims(TArray<int32_t>& OutElims, int32_t& OutHighest) const;
-    // The client's tier lookup (0x13034A0): the player's KillScore (counted down from the highest key in a reverse
-    // game), clamped to the keys, then the key itself or the nearest one past it; -1 for none.
-    int32_t GetAwardElimForPlayer(AFortPlayerStateAthena* PlayerState) const;
-    // AwardEntriesAtElimMap[Elim]'s weapons.
-    void GetWeaponsAtElim(int32_t Elim, TArray<UFortWeaponItemDefinition*>& OutWeapons) const;
     // The player's tier weapons in place of the ones PlayerData says they hold.
     void AwardWeapons(AFortPlayerStateAthena* PlayerState);
 

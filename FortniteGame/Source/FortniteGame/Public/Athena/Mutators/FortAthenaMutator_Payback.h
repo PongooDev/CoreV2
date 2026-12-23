@@ -67,8 +67,6 @@ public:
 private:
     // Marks KillerPlayerState for the victim's team until EndTime. Core's names, as ClearMark's.
     void MarkKiller(AFortPlayerStateAthena* KillerPlayerState, AFortPlayerStateAthena* VictimPlayerState, float Now, float Duration);
-    // The mark's effect ends (and with it GA_ApplyPBMarker's marker).
-    static void RemoveMarkEffect(FPaybackMutatorEffectData& Mark);
 
     static inline bool bNativesRestored = false;
 };

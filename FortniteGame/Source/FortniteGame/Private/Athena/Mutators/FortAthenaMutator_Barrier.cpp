@@ -41,6 +41,9 @@ static constexpr float BuildingCellSize = 512.0f;
 static constexpr float BuildingLevelHeight = 384.0f;
 
 // Core's helpers for the mode objects (21.40 names none), defined below.
+// The restaurants, once: from BusLocked on and once the storm's circles are picked (21.40's mutator keeps a
+// bSpawnedModeObjects).
+static void SpawnModeObjects(AFortAthenaMutator_Barrier* Mutator, AFortGameModeAthena* GameMode);
 static void SpawnBigBaseWall(AFortAthenaMutator_Barrier* Mutator, AFortGameModeAthena* GameMode);
 static void SpawnObjectives(AFortAthenaMutator_Barrier* Mutator, AFortGameModeAthena* GameMode, const FVector& SafeZoneCenter, int32_t SafeZoneIndex);
 static AFortAthenaMutator_Fill* FindFillMutator(AFortGameModeAthena* GameMode);
@@ -210,7 +213,7 @@ void AFortAthenaMutator_Barrier::OnGamePhaseStepChanged(AFortGameModeAthena* Gam
     }
     if (GamePhaseStep == EAthenaGamePhaseStep::GetBusLocked())
     {
-        SpawnModeObjects(GameMode);
+        SpawnModeObjects(this, GameMode);
     }
 #endif
 }
@@ -218,17 +221,17 @@ void AFortAthenaMutator_Barrier::OnGamePhaseStepChanged(AFortGameModeAthena* Gam
 void AFortAthenaMutator_Barrier::OnSafeZoneUpdated(AFortGameModeAthena* GameMode)
 {
 #if WITH_SERVER_CODE
-    SpawnModeObjects(GameMode);
+    SpawnModeObjects(this, GameMode);
 #endif
 }
 
-void AFortAthenaMutator_Barrier::SpawnModeObjects(AFortGameModeAthena* GameMode)
+static void SpawnModeObjects(AFortAthenaMutator_Barrier* Mutator, AFortGameModeAthena* GameMode)
 {
 #if WITH_SERVER_CODE
     // The restaurants, once the storm has its circles (the game mode picks every circle's centre as the storm starts,
     // at BusLocked): they stand around the play area's centre (GetSafeZoneLocation).
     AFortGameStateAthena* GameState = GameStateOf(GameMode);
-    const FBarrierTeamState& Team0 = Team_0_State;
+    const FBarrierTeamState& Team0 = Mutator->Team_0_State;
     FVector SafeZoneCenter;
     const int32_t SafeZoneIndex = LastSafeZoneWithRadius(GameState);
     if (Team0.ObjectiveFlag || !GameState || GameState->GamePhase < EAthenaGamePhase::GetAircraft())
@@ -241,11 +244,11 @@ void AFortAthenaMutator_Barrier::SpawnModeObjects(AFortGameModeAthena* GameMode)
                                                                                 : FString::Printf(L"storm circle %d has no location", SafeZoneIndex)));
         return;
     }
-    if (!BigBaseWall)
+    if (!Mutator->BigBaseWall)
     {
-        SpawnBigBaseWall(this, GameMode);
+        SpawnBigBaseWall(Mutator, GameMode);
     }
-    SpawnObjectives(this, GameMode, SafeZoneCenter, SafeZoneIndex);
+    SpawnObjectives(Mutator, GameMode, SafeZoneCenter, SafeZoneIndex);
 #endif
 }
 

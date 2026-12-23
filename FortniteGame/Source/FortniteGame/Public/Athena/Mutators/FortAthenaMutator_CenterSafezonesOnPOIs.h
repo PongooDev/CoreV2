@@ -89,8 +89,6 @@ private:
     bool CenterSafezones();
     // The place for a circle: its tagged one, else its literal one.
     bool ChooseLocation(int32_t SafeZoneIndex, const FVector& PreviousLocation, FVector& OutLocation) const;
-    static bool ChooseLiteralLocation(const FLocationPOIList& Entry, const FVector& PreviousLocation, FVector& OutLocation);
-    bool ChooseTaggedLocation(const FTaggedPOIList& Entry, FVector& OutLocation) const;
 
     static void BeginPlayHK(AFortAthenaMutator_CenterSafezonesOnPOIs* This);
     static uint8_t InitializeSafeZoneLocationsHK(AFortAthenaMutator_CenterSafezonesOnPOIs* This);

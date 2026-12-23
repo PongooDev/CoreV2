@@ -54,11 +54,13 @@ AFortAthenaMutator_GG* AFortAthenaMutator_GG::GetCurrent(UWorld* World)
     return nullptr;
 }
 
-void AFortAthenaMutator_GG::GetAwardElims(TArray<int32_t>& OutElims, int32_t& OutHighest) const
+// BeginPlay's build of AwardEntriesAtElimMap, read straight from WeaponEntries: the sorted AwardAtElim keys of the
+// enabled entries with a weapon, and the highest (HighestElimToAwardWeaponAt, 0 with none).
+static void GetAwardElims(const AFortAthenaMutator_GG* Mutator, TArray<int32_t>& OutElims, int32_t& OutHighest)
 {
     OutElims.Reset();
     OutHighest = 0;
-    const TStructArray<FGunGameGunEntry>& Entries = WeaponEntries;
+    const TStructArray<FGunGameGunEntry>& Entries = Mutator->WeaponEntries;
     for (int32_t Index = 0; Index < Entries.Num(); ++Index)
     {
         const FGunGameGunEntry& Entry = Entries[Index];
@@ -73,7 +75,9 @@ void AFortAthenaMutator_GG::GetAwardElims(TArray<int32_t>& OutElims, int32_t& Ou
     Algo::Sort(OutElims);
 }
 
-int32_t AFortAthenaMutator_GG::GetAwardElimForPlayer(AFortPlayerStateAthena* PlayerState) const
+// The client's tier lookup (0x13034A0): the player's KillScore (counted down from the highest key in a reverse
+// game), clamped to the keys, then the key itself or the nearest one past it; -1 for none.
+static int32_t GetAwardElimForPlayer(const AFortAthenaMutator_GG* Mutator, AFortPlayerStateAthena* PlayerState)
 {
     if (!PlayerState)
     {
@@ -81,8 +85,8 @@ int32_t AFortAthenaMutator_GG::GetAwardElimForPlayer(AFortPlayerStateAthena* Pla
     }
     TArray<int32_t> Elims;
     int32_t Highest = 0;
-    GetAwardElims(Elims, Highest);
-    const bool bReverse = GameIsReverse.GetValueAtLevel(GunGameCurveLevel) > 0.0f;
+    GetAwardElims(Mutator, Elims, Highest);
+    const bool bReverse = Mutator->GameIsReverse.GetValueAtLevel(GunGameCurveLevel) > 0.0f;
     int32_t Elim = PlayerState->GetKills();
     if (bReverse)
     {
@@ -114,10 +118,11 @@ int32_t AFortAthenaMutator_GG::GetAwardElimForPlayer(AFortPlayerStateAthena* Pla
     return -1;
 }
 
-void AFortAthenaMutator_GG::GetWeaponsAtElim(int32_t Elim, TArray<UFortWeaponItemDefinition*>& OutWeapons) const
+// AwardEntriesAtElimMap[Elim]'s weapons.
+static void GetWeaponsAtElim(const AFortAthenaMutator_GG* Mutator, int32_t Elim, TArray<UFortWeaponItemDefinition*>& OutWeapons)
 {
     OutWeapons.Reset();
-    const TStructArray<FGunGameGunEntry>& Entries = WeaponEntries;
+    const TStructArray<FGunGameGunEntry>& Entries = Mutator->WeaponEntries;
     for (int32_t Index = 0; Index < Entries.Num(); ++Index)
     {
         const FGunGameGunEntry& Entry = Entries[Index];
@@ -138,9 +143,9 @@ void AFortAthenaMutator_GG::AwardWeapons(AFortPlayerStateAthena* PlayerState)
     // 🟡 Inferred: the old tier's weapons go first; the new ones come loaded, and the game's ShouldHaveInfiniteAmmo
     // override (UseInfiniteAmmo) keeps them loaded. Only a server build, or a capture of the inventory's changes at an
     // elimination, would say more.
-    const int32_t Elim = GetAwardElimForPlayer(PlayerState);
+    const int32_t Elim = GetAwardElimForPlayer(this, PlayerState);
     TArray<UFortWeaponItemDefinition*> Weapons;
-    GetWeaponsAtElim(Elim, Weapons);
+    GetWeaponsAtElim(this, Elim, Weapons);
     if (Weapons.Num() == 0)
     {
         return;

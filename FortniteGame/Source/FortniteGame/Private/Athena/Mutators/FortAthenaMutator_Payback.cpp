@@ -34,7 +34,8 @@ static UAbilitySystemComponent* AbilitySystemOf(AFortPlayerStateAthena* PlayerSt
     return Pawn && !Pawn->bIsDying ? static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent) : nullptr;
 }
 
-void AFortAthenaMutator_Payback::RemoveMarkEffect(FPaybackMutatorEffectData& Mark)
+// The mark's effect ends (and with it GA_ApplyPBMarker's marker).
+static void RemoveMarkEffect(FPaybackMutatorEffectData& Mark)
 {
     AController* const Controller = Mark.KillerPlayerState ? Cast<AController>(reinterpret_cast<UObject*>(Mark.KillerPlayerState->GetOwner())) : nullptr;
     AFortPawn* const Pawn = Controller ? Cast<AFortPawn>(reinterpret_cast<UObject*>(Controller->GetPawn())) : nullptr;

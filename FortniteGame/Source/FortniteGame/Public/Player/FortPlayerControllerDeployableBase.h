@@ -33,10 +33,6 @@ public:
     static void HookVTables();
 
 private:
-    ADeployableBasePlot* GetPlotWithPermission(const ADeployableBasePlot* ExpectedPlot);
-    bool MoveItemToPlot(ADeployableBasePlot* Plot, UFortWorldItem* WorldItem, int32_t Count);
-    bool MoveItemFromPlot(ADeployableBasePlot* Plot, UFortWorldItem* PlotItem, int32_t Count);
-
     static void ServerMoveItemToDeployableBase_ImplementationHK(AFortPlayerControllerDeployableBase* This, const FGuid& ItemOnPlayer, int32_t Count, const ADeployableBasePlot* ExpectedPlot);
     static void ServerMoveItemFromDeployableBase_ImplementationHK(AFortPlayerControllerDeployableBase* This, const FGuid& ItemOnPlot, int32_t Count, const ADeployableBasePlot* ExpectedPlot);
     static void ServerMoveAllItemsToDeployableBase_ImplementationHK(AFortPlayerControllerDeployableBase* This, const ADeployableBasePlot* ExpectedPlot);

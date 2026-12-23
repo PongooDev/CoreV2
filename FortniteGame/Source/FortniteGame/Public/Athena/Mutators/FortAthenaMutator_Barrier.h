@@ -122,10 +122,6 @@ public:
     void OnWallIsDown();
 
 private:
-    // The restaurants, once: from BusLocked on and once the storm's circles are picked. Core's name; 21.40's mutator
-    // keeps a bSpawnedModeObjects.
-    void SpawnModeObjects(AFortGameModeAthena* GameMode);
-
     // Core's name: OnObjectiveDestroyed's write of the unreflected WinningTeam, found from the reflected ObjectiveFlag
     // before it, unless a team has won already. False where what is there isn't the build's WinningTeam.
     bool SetWinningTeam(uint8_t TeamNum);

@@ -231,8 +231,9 @@ public:
     // Whether RebuildLevelSaveRecord has one to make.
     bool NeedsLevelSaveRecord() const;
     // The same with its levels loaded in the background: true when the record isn't there yet, then OnReady is called once,
-    // when it is made or no level fitted. False when there is nothing to wait for (OnReady isn't called).
-    bool RebuildLevelSaveRecordAsync(UObject* WorldContextObject, TFunction<void()> OnReady);
+    // when it is made or no level fitted. False when there is nothing to wait for (OnReady isn't called). A record no
+    // IsWanted asks for any more isn't made, and OnReady is called all the same; without an IsWanted it is always made.
+    bool RebuildLevelSaveRecordAsync(UObject* WorldContextObject, TFunction<void()> OnReady, TFunction<bool()> IsWanted = TFunction<bool()>());
     // Core's: any asset loaded in the background, OnReady called once it is in memory or failed to load. False where that
     // can't be asked for (OnReady isn't called).
     static bool LoadAssetAsync(UObject* WorldContextObject, const FString& AssetPath, TFunction<void()> OnReady);

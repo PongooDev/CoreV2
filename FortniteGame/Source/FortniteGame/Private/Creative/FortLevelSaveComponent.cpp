@@ -3019,6 +3019,12 @@ bool UFortPlaysetItemDefinition::RebuildLevelSaveRecord()
 #if WITH_SERVER_CODE
 namespace
 {
+    struct FPlaysetSearchWaiter
+    {
+        TFunction<void()> OnReady;
+        TFunction<bool()> IsWanted;
+    };
+
     struct FPendingPlaysetSearch
     {
         int32_t Id = 0;
@@ -3026,7 +3032,14 @@ namespace
         // The world whose latent actions resume the search.
         FWeakObjectPtr World;
         bool bRootedPlayset = false;
-        TArray<TFunction<void()>> OnReady;
+        // No level of its own is loading: its record is left to make, or nobody wanted it when its last one came in.
+        bool bLevelsReady = false;
+        TArray<FPlaysetSearchWaiter> Waiters;
+
+        bool IsWanted() const
+        {
+            return Waiters.ContainsByPredicate([](const FPlaysetSearchWaiter& Waiter) { return !Waiter.IsWanted || Waiter.IsWanted(); });
+        }
     };
 
     struct FPendingAssetLoad
@@ -3072,25 +3085,42 @@ static bool RequestNextLevel(const FPendingPlaysetSearch& Pending)
     return World && UKismetSystemLibrary::LoadAsset(World, Pending.Search->GetNextPath(), FLatentActionInfo{ Pending.Id, Pending.Id, PlaysetLevelLoadedFunction->GetFName(), Playset });
 }
 
-// A pending search's end, taken off the list: the record made (unless a synchronous call made it meanwhile), the waiters told.
-static void FinishPlaysetSearch(int32_t Index)
+// Asks for the levels a search still needs. False when none is loading now: they are all in, or nobody wants the record.
+static bool WaitForNextLevel(const FPendingPlaysetSearch& Pending)
 {
+    FPlaysetLevelSearch& Search = *Pending.Search;
+    while (!Search.IsDone() && Search.Playset->NeedsLevelSaveRecord() && Pending.IsWanted())
+    {
+        if (RequestNextLevel(Pending))
+        {
+            return true;
+        }
+        Search.AddLevel(LoadObject<UWorld>(nullptr, *Search.GetNextPath(), nullptr, LOAD_NoWarn | LOAD_Quiet));
+    }
+    return false;
+}
+
+// A pending search's end, taken off the list: the record made (unless a synchronous call made it meanwhile, or nobody wants
+// it any more), the waiters told. True when it took the time of a record.
+static bool FinishPlaysetSearch(int32_t Index)
+{
+    const bool bMakes = PendingPlaysetSearches[Index].Search->Playset->NeedsLevelSaveRecord() && PendingPlaysetSearches[Index].IsWanted();
     FPendingPlaysetSearch Pending = MoveTemp(PendingPlaysetSearches[Index]);
     PendingPlaysetSearches.RemoveAt(Index);
     UFortPlaysetItemDefinition* const Playset = Pending.Search->Playset;
-    if (Playset->NeedsLevelSaveRecord())
+    if (bMakes)
     {
         const double Began = FPlatformTime::Seconds();
         Pending.Search->MakeRecord();
         Pending.Search->GameThreadSeconds += FPlatformTime::Seconds() - Began;
+        Pending.Search->LogCost(true);
     }
-    Pending.Search->LogCost(true);
     Pending.Search = nullptr;
     const UFortPlaysetItemDefinition* const Previous = AnsweredPlayset;
     AnsweredPlayset = Playset;
-    for (const TFunction<void()>& OnReady : Pending.OnReady)
+    for (const FPlaysetSearchWaiter& Waiter : Pending.Waiters)
     {
-        OnReady();
+        Waiter.OnReady();
     }
     AnsweredPlayset = Previous;
     // A record made has rooted it for good.
@@ -3098,6 +3128,39 @@ static void FinishPlaysetSearch(int32_t Index)
     {
         Playset->RemoveFromRoot();
     }
+    return bMakes;
+}
+
+// The world whose next tick makes the next record.
+static FWeakObjectPtr NextRecordWorld;
+
+// One record a frame: a prop's playsets (up to 68) have their levels answered together, and a record takes about 0.02 ms
+// for each of its actors. The timer is set again only while records are left.
+static void FinishNextPlaysetSearch(UWorld* World)
+{
+    UObject* const WorldObject = reinterpret_cast<UObject*>(World);
+    NextRecordWorld = FWeakObjectPtr(WorldObject);
+    bool bMade = false;
+    int32_t Index = 0;
+    while (!bMade && (Index = PendingPlaysetSearches.IndexOfByPredicate([WorldObject](const FPendingPlaysetSearch& Pending) { return Pending.bLevelsReady && Pending.World.Get() == WorldObject; })) >= 0)
+    {
+        // One that nobody wanted as its last level came in may be wanted again by now, with levels still to try.
+        FPendingPlaysetSearch& Pending = PendingPlaysetSearches[Index];
+        Pending.bLevelsReady = !WaitForNextLevel(Pending);
+        bMade = Pending.bLevelsReady && FinishPlaysetSearch(Index);
+    }
+    if (!bMade)
+    {
+        NextRecordWorld = FWeakObjectPtr();
+        return;
+    }
+    World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakWorld = NextRecordWorld]()
+    {
+        if (UObject* const TimerWorld = WeakWorld.Get())
+        {
+            FinishNextPlaysetSearch(reinterpret_cast<UWorld*>(TimerWorld));
+        }
+    }));
 }
 
 // The latent action manager's answer to a LoadAsset (Core's native, with UObject::ExecuteUbergraph's parameter: the Linkage).
@@ -3119,23 +3182,23 @@ static DEFINE_FUNCTION(ExecHandlePlaysetLevelLoaded)
         FPlaysetLevelSearch& Search = *PendingPlaysetSearches[Index].Search;
         const double Began = FPlatformTime::Seconds();
         Search.AddLevel(FindObject<UWorld>(nullptr, *Search.GetNextPath()));
-        bool bWaits = !Search.IsDone() && Search.Playset->NeedsLevelSaveRecord();
-        while (bWaits && !RequestNextLevel(PendingPlaysetSearches[Index]))
-        {
-            Search.AddLevel(LoadObject<UWorld>(nullptr, *Search.GetNextPath(), nullptr, LOAD_NoWarn | LOAD_Quiet));
-            bWaits = !Search.IsDone();
-        }
+        const bool bWaits = WaitForNextLevel(PendingPlaysetSearches[Index]);
         Search.GameThreadSeconds += FPlatformTime::Seconds() - Began;
         if (!bWaits)
         {
-            FinishPlaysetSearch(Index);
+            PendingPlaysetSearches[Index].bLevelsReady = true;
+            UObject* const World = PendingPlaysetSearches[Index].World.Get();
+            if (World && NextRecordWorld.Get() != World)
+            {
+                FinishNextPlaysetSearch(reinterpret_cast<UWorld*>(World));
+            }
         }
     }
     P_NATIVE_END;
 }
 #endif
 
-bool UFortPlaysetItemDefinition::RebuildLevelSaveRecordAsync(UObject* WorldContextObject, TFunction<void()> OnReady)
+bool UFortPlaysetItemDefinition::RebuildLevelSaveRecordAsync(UObject* WorldContextObject, TFunction<void()> OnReady, TFunction<bool()> IsWanted)
 {
 #if WITH_SERVER_CODE
     if (AnsweredPlayset == this || !NeedsLevelSaveRecord())
@@ -3152,7 +3215,7 @@ bool UFortPlaysetItemDefinition::RebuildLevelSaveRecordAsync(UObject* WorldConte
     PendingPlaysetSearches.RemoveAll([World](const FPendingPlaysetSearch& Pending) { return Pending.World.Get() != reinterpret_cast<UObject*>(World); });
     if (FPendingPlaysetSearch* const Running = PendingPlaysetSearches.FindByPredicate([this](const FPendingPlaysetSearch& Pending) { return Pending.Search->Playset == this; }))
     {
-        Running->OnReady.Add(MoveTemp(OnReady));
+        Running->Waiters.Add(FPlaysetSearchWaiter{ MoveTemp(OnReady), MoveTemp(IsWanted) });
         return true;
     }
     FPendingPlaysetSearch Pending;
@@ -3172,7 +3235,7 @@ bool UFortPlaysetItemDefinition::RebuildLevelSaveRecordAsync(UObject* WorldConte
     {
         AddToRoot();
     }
-    Pending.OnReady.Add(MoveTemp(OnReady));
+    Pending.Waiters.Add(FPlaysetSearchWaiter{ MoveTemp(OnReady), MoveTemp(IsWanted) });
     PendingPlaysetSearches.Add(MoveTemp(Pending));
     return true;
 #else

@@ -1826,6 +1826,15 @@ static const wchar_t* WhyMovedOn(AFortCreativeMoveTool* MoveTool, AFortPlayerCon
     return bHoldsAnother ? L"the phone took something else meanwhile" : nullptr;
 }
 
+// False once a newer request replaced this one, or it will be refused.
+static bool IsMenuItemWanted(int32_t Id)
+{
+    const FMenuItemRequest* const Request = MenuItemRequests.FindByPredicate([Id](const FMenuItemRequest& Entry) { return Entry.Id == Id; });
+    AFortCreativeMoveTool* const Tool = Request ? reinterpret_cast<AFortCreativeMoveTool*>(Request->Tool.Get()) : nullptr;
+    AFortPlayerControllerAthena* const FortPC = Request ? reinterpret_cast<AFortPlayerControllerAthena*>(Request->Player.Get()) : nullptr;
+    return Tool && FortPC && FortPC->GetPawn() && !WhyMovedOn(Tool, FortPC, *Request);
+}
+
 static void MenuItemPartReady(int32_t Id)
 {
     const int32_t Index = MenuItemRequests.IndexOfByPredicate([Id](const FMenuItemRequest& Request) { return Request.Id == Id; });
@@ -1900,7 +1909,7 @@ static bool WaitForPlaysetRecord(AFortCreativeMoveTool* MoveTool, AFortPlayerCon
     int32_t NumWaiting = 0;
     for (UFortPlaysetItemDefinition* const Playset : Playsets)
     {
-        NumWaiting += Playset->RebuildLevelSaveRecordAsync(reinterpret_cast<UObject*>(FortPC), PartReady);
+        NumWaiting += Playset->RebuildLevelSaveRecordAsync(reinterpret_cast<UObject*>(FortPC), PartReady, [Id]() { return IsMenuItemWanted(Id); });
     }
     for (const FString& Class : Classes)
     {

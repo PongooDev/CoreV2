@@ -28,6 +28,7 @@
 #include "UObject/UObjectIterator.h"
 #include "Vehicles/FortVehicleSeatWeaponComponent.h"
 
+#include <cstddef>
 #include <cstring>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortVehicle, Log, All);
@@ -176,6 +177,61 @@ static FQuat ReceivedRotation(const FQuat& Sent)
     return Rotation;
 }
 
+namespace
+{
+    // A member of the driver's state as Core reads it. Only one the build has at that place is checked for numbers that
+    // aren't finite: anything else read there could be one, and the vehicle would stand still for everyone.
+    struct FPhysicsStateMember
+    {
+        const wchar_t* Name;
+        int32_t Offset;
+        int32_t NumFloats;
+        bool bInBuild = false;
+    };
+}
+
+static FPhysicsStateMember PhysicsStateMembers[] = {
+    { L"Translation", offsetof(FReplicatedAthenaVehiclePhysicsState, Translation), 3 },
+    { L"Rotation", offsetof(FReplicatedAthenaVehiclePhysicsState, Rotation), 4 },
+    { L"LinearVelocity", offsetof(FReplicatedAthenaVehiclePhysicsState, LinearVelocity), 3 },
+    { L"AngularVelocity", offsetof(FReplicatedAthenaVehiclePhysicsState, AngularVelocity), 3 },
+};
+
+// From the parameter of the build's own ServerUpdatePhysicsParams or ServerMove.
+static void ResolvePhysicsStateMembers(UFunction* Function)
+{
+    if (!Function)
+    {
+        return;
+    }
+    TFieldIterator<UStructProperty> Parameter(Function);
+    UScriptStruct* const Struct = Parameter ? static_cast<UScriptStruct*>(Parameter->Struct) : nullptr;
+    FString Found;
+    for (FPhysicsStateMember& Member : PhysicsStateMembers)
+    {
+        const UProperty* const Property = Struct ? Struct->FindPropertyByName(FName(Member.Name, FNAME_Find)) : nullptr;
+        Member.bInBuild = Property && Property->GetOffset_ForInternal() == Member.Offset && Property->GetSize() == Member.NumFloats * static_cast<int32_t>(sizeof(float));
+        Found += FString::Printf(L"%s%s %s", Found.IsEmpty() ? L"" : L", ", Member.Name, Member.bInBuild ? L"checked" : Property ? L"NOT checked (elsewhere in the struct)" : L"NOT checked (not in the struct)");
+    }
+    UE_LOG(LogFortVehicle, Log, TEXT("Finder: the driver's vehicle state is %s (0x%X bytes); numbers that aren't finite: %s"), Struct ? *Struct->GetName() : L"not found", Struct ? Struct->GetPropertiesSize() : 0, *Found);
+}
+
+static bool IsFinite(const FReplicatedAthenaVehiclePhysicsState& State)
+{
+    for (const FPhysicsStateMember& Member : PhysicsStateMembers)
+    {
+        const float* const Floats = reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(&State) + Member.Offset);
+        for (int32_t Index = 0; Member.bInBuild && Index < Member.NumFloats; ++Index)
+        {
+            if (!FMath::IsFinite(Floats[Index]))
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 // Leaving a vehicle put the player back where they got in (#332). The driver's client simulates the vehicle and sends
 // its body's state through ServerUpdatePhysicsParams, but the client builds strip the server's side: the exec (4.4.2
 // 0x1164370, 4.5 0x116B180) calls the slot after ServerUpdatePhysicsParams_Validate, and that slot holds the shared
@@ -191,6 +247,12 @@ static FQuat ReceivedRotation(const FQuat& Sent)
 void AFortAthenaVehicle::ServerUpdatePhysicsParams_Implementation(const FReplicatedAthenaVehiclePhysicsState& InState)
 {
 #if WITH_SERVER_CODE
+    // Core's: the floats are the client's as sent (above), and one that isn't finite would go to the physics body and on
+    // to every player.
+    if (!IsFinite(InState))
+    {
+        return;
+    }
     FReplicatedAthenaVehiclePhysicsState State = InState;
     State.Rotation = ReceivedRotation(InState.Rotation);
     LogPhysicsJump(this, State);
@@ -653,6 +715,7 @@ void AFortAthenaVehicle::HookVTables()
 {
     HookDamageableParts();
     HookImpactDamage();
+    ResolvePhysicsStateMembers(FindStaticFunction_ServerMove() ? FindStaticFunction_ServerMove() : FindStaticFunction_ServerUpdatePhysicsParams());
     RestoreStrippedImplementation(L"AFortAthenaVehicle::ServerUpdatePhysicsParams_Implementation", FindStaticFunction_ServerUpdatePhysicsParams(), reinterpret_cast<void*>(&ServerUpdatePhysicsParams_ImplementationHK));
     RestoreStrippedImplementation(L"AFortPhysicsPawn::ServerMove_Implementation", FindStaticFunction_ServerMove(), reinterpret_cast<void*>(&ServerMove_ImplementationHK));
     RestoreStrippedImplementation(L"AFortAthenaVehicle::ServerUsingRiftPortal_Implementation", FindStaticFunction_ServerUsingRiftPortal(), reinterpret_cast<void*>(&ServerUsingRiftPortal_ImplementationHK));

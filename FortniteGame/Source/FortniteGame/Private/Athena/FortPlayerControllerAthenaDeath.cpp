@@ -28,6 +28,7 @@
 #include "Player/FortPlayerControllerZone.h"
 #include "Quests/FortQuestManager.h"
 #include "Athena/FortPlayerControllerAthenaXPComponent.h"
+#include "Athena/Mutators/FortAthenaMutator_Heist.h"
 #include "Athena/Mutators/FortAthenaMutator_Payback.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
@@ -741,6 +742,13 @@ void AFortPlayerControllerAthena::PlaceTeamOut(AFortGameStateAthena* GameState)
     {
         return;
     }
+#if WITH_SERVER_CODE
+    // A Getaway team that escaped keeps its place 1: before 10.40 its player's pawn is killed as they leave.
+    if (AFortAthenaMutator_Heist::HasEscaped(AFortGameModeAthena::GetCurrent(this), AthenaState))
+    {
+        return;
+    }
+#endif
     Natives::AFortPlayerControllerAthena_SetTeamPlace(this, GameState->TeamsLeft);
     // The team info's bTeamIsDead (CoreV2 #1022): from 11.00 the bots' win, the end once no player is left (12.00
     // 0x17AF9C0, from the RemoveFromAlivePlayers that follows), places every AFortTeamInfoAthena with members that has neither

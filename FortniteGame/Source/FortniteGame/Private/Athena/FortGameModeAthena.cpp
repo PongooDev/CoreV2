@@ -27,6 +27,7 @@
 #include "Athena/Mutators/FortAthenaMutator_Encounter.h"
 #include "Athena/Mutators/FortAthenaMutator_GG.h"
 #include "Athena/Mutators/FortAthenaMutator_Gibson.h"
+#include "Athena/Mutators/FortAthenaMutator_Heist.h"
 #include "Athena/Mutators/FortAthenaMutator_SpawningPolicyData.h"
 #include "Athena/FortAthenaSpawningPolicyManager.h"
 #include "Athena/Mutators/FortAthenaMutator_Wax.h"
@@ -5392,7 +5393,9 @@ void AFortGameModeAthena::K2_OnLogout(AController* ExitingController)
     }
     // As OnPawnDied gives it, unless the match's mutator does. Not to the only team there is (a match with one team in it
     // from the start): its place would be 1, a win for leaving.
-    const bool bPlace = bTeamOut && GameState->TeamsLeft > 1 && !ShouldDeferPlayerTeamPlacementOnPawnDied(reinterpret_cast<AController*>(Player));
+    // Nor to a Getaway team that escaped, which has won though the match goes on.
+    const bool bEscaped = AFortAthenaMutator_Heist::HasEscaped(this, State);
+    const bool bPlace = !bEscaped && bTeamOut && GameState->TeamsLeft > 1 && !ShouldDeferPlayerTeamPlacementOnPawnDied(reinterpret_cast<AController*>(Player));
     if (bPlace)
     {
         Player->PlaceTeamOut(GameState);
@@ -5404,6 +5407,13 @@ void AFortGameModeAthena::K2_OnLogout(AController* ExitingController)
             Result->Kills = State->GetKills();
             Result->BotKills = FMath::Min(FCoreAthenaBotManager::BotKillsOf(State), FMath::Max(Result->Kills, 0));
             Result->bLeftAsLast = bPlace;
+            Result->bOut = Result->bOut || bEscaped;
+        }
+        if (bEscaped)
+        {
+            // Nobody may have died since the van left, which is what has the results looked at: the winner's report, medals
+            // and quest progress go out now, while their controller is here.
+            CheckMatchResults(this, *Results);
         }
     }
     UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s leaves the match alive (place %d, %d players and %d teams left with them)"), *Player->GetName(), static_cast<int32_t>(State->Place),

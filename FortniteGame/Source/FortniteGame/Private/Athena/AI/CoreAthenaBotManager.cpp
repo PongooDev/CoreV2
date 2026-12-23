@@ -1366,6 +1366,34 @@ bool FCoreAthenaBotManager::ShouldHoldNativeWinCheck() const
     return HasAliveBots();
 }
 
+void FCoreAthenaBotManager::HoldNativeWinCheck(AFortGameStateAthena* GameState, bool bSquadPlay)
+{
+    if (!ShouldHoldNativeWinCheck())
+    {
+        return;
+    }
+    // Battle Royale's player bots (CoreV2 #233) are in the match's counts but not among its alive players: while any is
+    // left, the game's solo win (the last of the alive players, once the count it had was more than 1) mustn't run, so
+    // its count before is held at 0; the bots' manager puts the counts right and checks the win after.
+    // Its team win too (with bSquadPlay: TeamsLeft at 1 or fewer once the team this player leaves without players is
+    // taken off it, 3.5.2 0x9FA050, 3.3 0x9FD930), whose count has the bots' teams in it: in 50v50 a player's death took
+    // it from 2 to 1 and ended the match with both sides' bots still in. It is held above 1 the same way.
+    GameState->PlayersLeft = 0;
+    if (bSquadPlay)
+    {
+        GameState->TeamsLeft = FMath::Max(static_cast<int32_t>(GameState->TeamsLeft), 1) + 2;
+    }
+    bNativeWinCheckHeld = true;
+}
+
+void FCoreAthenaBotManager::ReleaseNativeWinCheck()
+{
+    if (bNativeWinCheckHeld)
+    {
+        UpdateCounts();
+    }
+}
+
 bool FCoreAthenaBotManager::IsMutatorControlledMatch() const
 {
     AFortGameModeAthena* Athena = GetGameMode();
@@ -3187,6 +3215,7 @@ void FCoreAthenaBotManager::InitializeNavigation()
 
 void FCoreAthenaBotManager::UpdateCounts()
 {
+    bNativeWinCheckHeld = false;
     // 21.40 counts bots in the game state's players and teams left (AddToAliveBots / RemoveFromAliveBots); 3.0's game
     // mode only counts its alive players, so the bots are added to its numbers.
     AFortGameModeAthena* Athena = GetGameMode();

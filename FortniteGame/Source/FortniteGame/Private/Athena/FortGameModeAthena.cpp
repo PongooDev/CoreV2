@@ -579,6 +579,7 @@ static UFunction* CurrentPlaylistLoadedHandler = nullptr;
 static UFunction* PawnDiedHandler = nullptr;
 static UFunction* PlayerStateDestroyedHandler = nullptr;
 static UFunction* PawnDestroyedHandler = nullptr;
+static UFunction* PlayerDestroyedHandler = nullptr;
 
 static FMatchEvents& MatchEventsOf(const AFortGameModeAthena* GameMode)
 {
@@ -1251,6 +1252,8 @@ namespace
         bool bRankSent = false;
         // 11.00+: their match ended while they were in it (NotePlayerOut).
         bool bOut = false;
+        // They left the match alive as the last of their team, so leaving gave them their place (K2_OnLogout).
+        bool bLeftAsLast = false;
         bool bReported = false;
     };
 
@@ -1614,8 +1617,8 @@ static void CheckMatchResults(AFortGameModeAthena* GameMode, FMatchResults& Resu
         // 11.00+: a player who left the match alive loses its XP with its challenge progress (owner's rule; SendEndOfMatchQuests
         // has the test), whether the build killed their pawn, someone eliminated the one they left behind or their team got
         // its place later. A tournament's or the Arena's team scores the eliminations of all its players from the report, so
-        // there they stay in it without XP.
-        if (UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress() && !Player.bOut && !IsPlayerHere(GameState, AccountId))
+        // there they stay in it without XP. Before 11.00 the same for a player whose own leaving gave the team its place.
+        if ((UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress() || Player.bLeftAsLast) && !Player.bOut && !IsPlayerHere(GameState, AccountId))
         {
             AFortGameStateAthena* AthenaGameState = AFortGameStateAthena::HasCurrentPlaylist() ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GameState)) : nullptr;
             UFortPlaylistAthena* Playlist = AthenaGameState ? AthenaGameState->GetCurrentPlaylist() : nullptr;
@@ -5266,6 +5269,92 @@ void AFortGameModeAthena::NotePlayerOut(AFortPlayerControllerAthena* Controller,
 #endif
 }
 
+void AFortGameModeAthena::K2_OnLogout(AController* ExitingController)
+{
+#if WITH_SERVER_CODE
+    // AGameModeBase::Logout's event, which AFortGameModeAthena::Logout reaches through its Super before it takes a player
+    // still in the match out of it (13.00 0x1D472E0, 10.40 0x11CE420, 7.40: RemoveFromAlivePlayers with the logged out
+    // cause, and its win check). A pawn that died as its player left (PawnLeavingGame) had OnPawnDied first and isn't
+    // among the alive players here. The rest had none of its work: a player still in the bus, and on the builds with
+    // AFortDisconnectedAIController (10.40+) one whose pawn is left standing. So their team got no place, which its
+    // players already out wait for, and with Core's bots in the match the win check, which reads the bots in PlayersLeft
+    // and not among the alive players, gave the one other player left the win.
+    AFortPlayerControllerAthena* Player = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(ExitingController));
+    AFortGameStateAthena* GameState = Player ? AthenaGameStateOf(this) : nullptr;
+    AFortPlayerStateAthena* State = GameState ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Player->PlayerState))) : nullptr;
+    const TArray<AFortPlayerControllerAthena*>& Alive = AlivePlayers;
+    if (!State || !Natives::AFortPlayerControllerAthena_SetTeamPlace || GameState->GamePhase <= EAthenaGamePhase::GetWarmup()
+        || GameState->GamePhase >= EAthenaGamePhase::GetEndGame() || !Alive.Contains(Player) || AFortPlayerControllerAthena::IsCreativeMatch(this))
+    {
+        return;
+    }
+    // The end of the leaving: AController::Destroyed runs Logout, then AActor::Destroyed broadcasts OnDestroyed.
+    reinterpret_cast<AActor*>(Player)->OnDestroyed.AddUniqueDynamic(this, PlayerDestroyedHandler->GetFName());
+
+    State->SecondsAlive = State->GetSecondsAlive();
+    const uint8_t Team = static_cast<uint8_t>(State->TeamIndex);
+    FCoreAthenaBotManager* BotManager = FCoreAthenaBotManager::Get();
+    bool bTeamOut = !BotManager || !BotManager->HasPlayersTeamBotsLeft(Team);
+    for (AFortPlayerControllerAthena* Other : Alive)
+    {
+        AFortPlayerStateAthena* OtherState = Other && Other != Player ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Other->PlayerState))) : nullptr;
+        bTeamOut = bTeamOut && (!OtherState || static_cast<uint8_t>(OtherState->TeamIndex) != Team);
+    }
+    // As OnPawnDied gives it, unless the match's mutator does. Not to the only team there is (a match with one team in it
+    // from the start): its place would be 1, a win for leaving.
+    const bool bPlace = bTeamOut && GameState->TeamsLeft > 1 && !ShouldDeferPlayerTeamPlacementOnPawnDied(reinterpret_cast<AController*>(Player));
+    if (bPlace)
+    {
+        Player->PlaceTeamOut(GameState);
+    }
+    if (FMatchResults* Results = MatchResultsOf(this))
+    {
+        if (FMatchPlayer* Result = UpdateMatchPlayer(*Results, State))
+        {
+            Result->Kills = State->GetKills();
+            Result->BotKills = FMath::Min(FCoreAthenaBotManager::BotKillsOf(State), FMath::Max(Result->Kills, 0));
+            Result->bLeftAsLast = bPlace;
+        }
+    }
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s leaves the match alive (place %d, %d players and %d teams left with them)"), *Player->GetName(), static_cast<int32_t>(State->Place),
+        static_cast<int32_t>(GameState->PlayersLeft), static_cast<int32_t>(GameState->TeamsLeft));
+    if (BotManager)
+    {
+        BotManager->HoldNativeWinCheck(GameState, IsSquadPlay(GameState));
+    }
+#endif
+}
+
+void AFortGameModeAthena::NoteKilledLeaving(AFortPlayerControllerAthena* Controller)
+{
+#if WITH_SERVER_CODE
+    if (FCoreAthenaBotManager* BotManager = FCoreAthenaBotManager::Get())
+    {
+        BotManager->ReleaseNativeWinCheck();
+    }
+    FMatchResults* Results = MatchResultsOf(this);
+    if (FMatchPlayer* Player = Results ? Results->Players.Find(AccountIdOf(Controller->PlayerState)) : nullptr)
+    {
+        Player->bLeftAsLast = false;
+    }
+#endif
+}
+
+void AFortGameModeAthena::HandlePlayerDestroyed(AActor* DestroyedActor)
+{
+#if WITH_SERVER_CODE
+    // Logout has taken the player out: the counts are right again before they replicate; the results and the bots' share
+    // of the win check come the tick after. A leaver's player state isn't always destroyed (AFortGameModeAthena's
+    // AddInactivePlayer keeps it, 10.40 0x11B3E40, 13.00 0x1D29620), so HandlePlayerStateDestroyed can't tell.
+    if (FCoreAthenaBotManager* BotManager = FCoreAthenaBotManager::Get())
+    {
+        BotManager->ReleaseNativeWinCheck();
+    }
+    MatchEventsOf(this).bPlayerLeft = true;
+    HandlePawnDied();
+#endif
+}
+
 void AFortGameModeAthena::HandlePlayerStateDestroyed(AActor* DestroyedActor)
 {
 #if WITH_SERVER_CODE
@@ -5454,6 +5543,24 @@ DEFINE_FUNCTION(AFortGameModeAthena::execHandlePlayerStateDestroyed)
     P_NATIVE_END;
 }
 
+DEFINE_FUNCTION(AFortGameModeAthena::execK2_OnLogout)
+{
+    P_GET_OBJECT(AController, ExitingController);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortGameModeAthena*>(Context)->K2_OnLogout(ExitingController);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(AFortGameModeAthena::execHandlePlayerDestroyed)
+{
+    P_GET_OBJECT(AActor, DestroyedActor);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortGameModeAthena*>(Context)->HandlePlayerDestroyed(DestroyedActor);
+    P_NATIVE_END;
+}
+
 DEFINE_FUNCTION(AFortGameModeAthena::execHandlePawnDestroyed)
 {
     P_GET_OBJECT(AActor, DestroyedActor);
@@ -5487,6 +5594,14 @@ void AFortGameModeAthena::AddDelegateHandlers()
     PlayerStateDestroyedHandler = PawnDiedHandler && AActor::HasOnDestroyed() ? Add(L"HandlePlayerStateDestroyed", &execHandlePlayerStateDestroyed, AActor::StaticClass(), L"OnDestroyed") : nullptr;
     // The same delegate on the pawns themselves, bound where their OnDied is.
     PawnDestroyedHandler = PawnDiedHandler && AActor::HasOnDestroyed() ? Add(L"HandlePawnDestroyed", &execHandlePawnDestroyed, AActor::StaticClass(), L"OnDestroyed") : nullptr;
+    // A player leaves the match alive: K2_OnLogout is a Blueprint event with no body of its own (13.00's Athena_GameMode has
+    // none), so the native goes on this class under the event's name, and the engine's call by name finds it there.
+    PlayerDestroyedHandler = PawnDiedHandler && AActor::HasOnDestroyed() ? Add(L"HandlePlayerDestroyed", &execHandlePlayerDestroyed, AActor::StaticClass(), L"OnDestroyed") : nullptr;
+    const UFunction* const LogoutEvent = PlayerDestroyedHandler ? AthenaClass->FindFunctionByName(FName(L"K2_OnLogout")) : nullptr;
+    if (!LogoutEvent || !AthenaClass->AddNativeFunction(L"K2_OnLogout", &execK2_OnLogout, LogoutEvent))
+    {
+        UE_LOG(LogFortGameModeAthena, Warning, TEXT("Battle Royale: K2_OnLogout has no native, a player who leaves the match alive gives their team no place"));
+    }
     UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: Core's handlers for GamePhaseChanged %s, OnCurrentPlaylistLoaded %s, OnDied %s, OnDestroyed %s (a pawn's %s)"), GamePhaseChangedHandler ? L"added" : L"none",
         CurrentPlaylistLoadedHandler ? L"added" : L"none", PawnDiedHandler ? L"added" : L"none", PlayerStateDestroyedHandler ? L"added" : L"none", PawnDestroyedHandler ? L"added" : L"none");
 }

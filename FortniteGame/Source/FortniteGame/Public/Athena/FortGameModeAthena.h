@@ -117,6 +117,8 @@ public:
     // Up to 4.2; 4.4 reads its playlist's MaxTeamSize instead.
     DefineUProperty(bool, bSquadPlay)
     static bool HasSquadPlay() { return Member_bSquadPlay.IsAvailable(); }
+    // Core's: whether the match is a team game (bSquadPlay, else the playlist's MaxTeamSize).
+    bool IsSquadPlay(AFortGameStateAthena* GameState);
     // Whether a pawn's death drops nothing (Athena_GameMode_FaceOff sets it; 3.0 to 11.50, maybe earlier).
     DefineUProperty(bool, bNeverSpawnPickupsOnPawnDeath)
     static bool HasNeverSpawnPickupsOnPawnDeath() { return Member_bNeverSpawnPickupsOnPawnDeath.IsAvailable(); }
@@ -487,6 +489,16 @@ public:
     // another team. Looked at the tick after, once the death handler has given the places.
     void HandlePawnDied();
 
+    // AGameModeBase's event for a player leaving (Logout), before the game's own Logout takes one still in the match out of
+    // it: their team's place if they were its last, their result, and the win check kept from running over the bots.
+    void K2_OnLogout(AController* ExitingController);
+
+    // The Logout that K2_OnLogout prepared kills the leaver's pawn instead of just taking them out: OnPawnDied does it all.
+    void NoteKilledLeaving(AFortPlayerControllerAthena* Controller);
+
+    // That player's controller is destroyed (AActor::OnDestroyed), Logout done.
+    void HandlePlayerDestroyed(AActor* DestroyedActor);
+
     // A player's player state is going away (AActor::OnDestroyed: APlayerState::Destroyed, after the game mode's Logout
     // has taken the player out of the match): the player's place, kills and time alive as they leave.
     void HandlePlayerStateDestroyed(AActor* DestroyedActor);
@@ -543,6 +555,8 @@ private:
     DECLARE_FUNCTION(execHandlePawnDied);
     DECLARE_FUNCTION(execHandlePlayerStateDestroyed);
     DECLARE_FUNCTION(execHandlePawnDestroyed);
+    DECLARE_FUNCTION(execK2_OnLogout);
+    DECLARE_FUNCTION(execHandlePlayerDestroyed);
 
     static void OnGivenMatchAssignmentHK(AFortGameModeAthena* This, bool bSuccess, const void* MatchOptions);
     static APawn* SpawnDefaultPawnFor_ImplementationHK(AFortGameModeAthena* This, AController* NewPlayer, AActor* StartSpot);

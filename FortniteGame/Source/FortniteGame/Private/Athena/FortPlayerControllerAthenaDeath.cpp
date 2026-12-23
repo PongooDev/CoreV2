@@ -69,11 +69,11 @@ static bool IsSwitchingToSpectate(uint8_t DeathCause)
 
 // A team game: the game mode's bSquadPlay up to 4.2. 4.4 drops it and reads the playlist instead: its team win
 // (4.4.2 0xA74DB0, RemoveFromAlivePlayers' last call) checks "cmp [CurrentPlaylistData + MaxTeamSize], 1; jle".
-static bool IsSquadPlay(AFortGameModeAthena* GameMode, AFortGameStateAthena* GameState)
+bool AFortGameModeAthena::IsSquadPlay(AFortGameStateAthena* GameState)
 {
-    if (AFortGameModeAthena::HasSquadPlay())
+    if (HasSquadPlay())
     {
-        return GameMode->bSquadPlay;
+        return bSquadPlay;
     }
     UFortPlaylist* Playlist = AFortGameStateAthena::HasCurrentPlaylist() && UFortPlaylist::HasMaxTeamSize() ? static_cast<UFortPlaylist*>(GameState->GetCurrentPlaylist()) : nullptr;
     return Playlist && Playlist->MaxTeamSize > 1;
@@ -732,6 +732,29 @@ static bool IsTeamOut(AFortPlayerControllerAthena* PlayerController)
     return true;
 }
 
+void AFortPlayerControllerAthena::PlaceTeamOut(AFortGameStateAthena* GameState)
+{
+    AFortPlayerStateAthena* AthenaState = AthenaStateOf(this);
+    if (!AthenaState || !GameState || !Natives::AFortPlayerControllerAthena_SetTeamPlace)
+    {
+        return;
+    }
+    Natives::AFortPlayerControllerAthena_SetTeamPlace(this, GameState->TeamsLeft);
+    // The team info's bTeamIsDead (CoreV2 #1022): from 11.00 the bots' win, the end once no player is left (12.00
+    // 0x17AF9C0, from the RemoveFromAlivePlayers that follows), places every AFortTeamInfoAthena with members that has neither
+    // TeamPlacement 1 nor bTeamIsDead, the first ones as winners: with it unset, the last players' own team (the
+    // lowest team index) won the Victory Royale after both were out. No 12.00 code sets it (its server writer is
+    // stripped: 12.00's writes at the member's offset are other classes', and 21.40's PDB names no setter); best
+    // guess at Epic's place, as the team goes out. Not for a deferred place, which the end of the
+    // match still gives (its placing, 12.00 0x17AF740, can skip teams with bTeamIsDead).
+    AFortTeamInfo* const PlayerTeam = Finder::ResolveTeamIsDeadLive() && AFortPlayerState::HasPlayerTeam() ? static_cast<AFortTeamInfo*>(AthenaState->PlayerTeam) : nullptr;
+    if (AFortTeamInfoAthena* const Team = PlayerTeam ? Cast<AFortTeamInfoAthena>(reinterpret_cast<UObject*>(PlayerTeam)) : nullptr)
+    {
+        *(reinterpret_cast<uint8_t*>(Team) + Natives::AFortTeamInfoAthena_bTeamIsDead) = 1;
+        UE_LOG(LogFortDeath, Log, TEXT("PlaceTeamOut: %s was the last of %s, which is dead (bTeamIsDead)"), *GetName(), *Team->GetName());
+    }
+}
+
 void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Damage, const FGameplayTagContainer& DamageTags, const FVector& Momentum, AController* Instigator, AActor* DamageCauser, AController* Downer)
 {
     // 9.10 (0x10F49EE) ends every death with it: a controller standing in for a disconnected player goes with its pawn.
@@ -1071,6 +1094,8 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
             *GetName());
         return;
     }
+    // Logout's own kill of a leaver hurt just before: the counts are the match's again before the place reads them.
+    GameMode->NoteKilledLeaving(this);
     AthenaState->SecondsAlive = AthenaState->GetSecondsAlive();
     if (Natives::AFortPlayerControllerAthena_CountTeammatesOut)
     {
@@ -1084,7 +1109,7 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
     UE_LOG(LogFortDeath, Log, TEXT("FortGameModeAthena: Player [%s] killed after %d seconds.  Removing from alive players list."), *AthenaState->GetPlayerName(), static_cast<int32_t>(AthenaState->SecondsAlive));
 
     // The team's place is the teams left when its last player is out (before this one is taken off the count).
-    const bool bSquadPlay = IsSquadPlay(GameMode, GameState);
+    const bool bSquadPlay = GameMode->IsSquadPlay(GameState);
     if (bSquadPlay && Natives::AFortPlayerControllerAthena_UpdateTeamMembersIndex >= 0)
     {
         CallVirtual<void>(this, Natives::AFortPlayerControllerAthena_UpdateTeamMembersIndex);
@@ -1100,35 +1125,12 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
     }
     else if (bTeamOut)
     {
-        Natives::AFortPlayerControllerAthena_SetTeamPlace(this, GameState->TeamsLeft);
-        // The team info's bTeamIsDead (CoreV2 #1022): from 11.00 the bots' win, the end once no player is left (12.00
-        // 0x17AF9C0, from RemoveFromAlivePlayers below), places every AFortTeamInfoAthena with members that has neither
-        // TeamPlacement 1 nor bTeamIsDead, the first ones as winners: with it unset, the last players' own team (the
-        // lowest team index) won the Victory Royale after both were out. No 12.00 code sets it (its server writer is
-        // stripped: 12.00's writes at the member's offset are other classes', and 21.40's PDB names no setter); best
-        // guess at Epic's place, as the team goes out. Not for a deferred place, which the end of the
-        // match still gives (its placing, 12.00 0x17AF740, can skip teams with bTeamIsDead).
-        AFortTeamInfo* const PlayerTeam = Finder::ResolveTeamIsDeadLive() && AFortPlayerState::HasPlayerTeam() ? static_cast<AFortTeamInfo*>(AthenaState->PlayerTeam) : nullptr;
-        if (AFortTeamInfoAthena* const Team = PlayerTeam ? Cast<AFortTeamInfoAthena>(reinterpret_cast<UObject*>(PlayerTeam)) : nullptr)
-        {
-            *(reinterpret_cast<uint8_t*>(Team) + Natives::AFortTeamInfoAthena_bTeamIsDead) = 1;
-            UE_LOG(LogFortDeath, Log, TEXT("OnPawnDied: %s was the last of %s, which is dead (bTeamIsDead)"), *GetName(), *Team->GetName());
-        }
+        PlaceTeamOut(GameState);
     }
-    // Battle Royale's player bots (CoreV2 #233) are in the match's counts but not among its alive players: while any is
-    // left, the game's solo win (the last of the alive players, once the count it had was more than 1) mustn't run, so
-    // its count before is held at 0; the bots' manager puts the counts right and checks the win after.
-    // Its team win too (with bSquadPlay: TeamsLeft at 1 or fewer once the team this player leaves without players is
-    // taken off it, 3.5.2 0x9FA050, 3.3 0x9FD930), whose count has the bots' teams in it: in 50v50 a player's death took
-    // it from 2 to 1 and ended the match with both sides' bots still in. It is held above 1 the same way.
     FCoreAthenaBotManager* BotManager = FCoreAthenaBotManager::Get();
-    if (BotManager && BotManager->ShouldHoldNativeWinCheck())
+    if (BotManager)
     {
-        GameState->PlayersLeft = 0;
-        if (bSquadPlay)
-        {
-            GameState->TeamsLeft = FMath::Max(static_cast<int32_t>(GameState->TeamsLeft), 1) + 2;
-        }
+        BotManager->HoldNativeWinCheck(GameState, bSquadPlay);
     }
     {
         // Endgame's win, which RemoveFromAlivePlayers asks the mutator for, counts the bots on each side (CoreV2 #653).

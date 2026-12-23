@@ -227,6 +227,10 @@ public:
     // Core's death handler took a player out (AFortPlayerControllerAthena::OnPawnDied): whether the game's own win check
     // must be kept from running (bots still in the match), and the bots' recount and win check after it.
     bool ShouldHoldNativeWinCheck() const;
+    // Keeps the win check of the RemoveFromAlivePlayers call that follows from running while bots are in the match; the
+    // next recount (OnPlayerRemoved, or ReleaseNativeWinCheck without a win check) puts the counts right.
+    void HoldNativeWinCheck(AFortGameStateAthena* GameState, bool bSquadPlay);
+    void ReleaseNativeWinCheck();
     // An Endgame match (8.50's AFortAthenaMutator_Ashton): its mutator decides the win, so the bots' check stands aside.
     bool IsMutatorControlledMatch() const;
     // 21.40's game mode counts its AliveBots into TeamAlivePlayers (it keeps no other count per team); Core's stays the
@@ -481,6 +485,7 @@ private:
     uint8_t LastPhase = 0xFF;
     bool bAircraftStarted = false;
     bool bMatchEnded = false;
+    bool bNativeWinCheckHeld = false;
     bool bLoggedKillTags = false;
     bool bWarnedNative = false;
     bool bWarnedUnsupported = false;

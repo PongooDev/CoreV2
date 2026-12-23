@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "FortDagwoodVehicle.h"
+#include "Finder.h"
 #include "Hooks.h"
 #include "Items/FortItemDefinition.h"
 #include "Logging/LogMacros.h"
@@ -85,6 +86,36 @@ void AFortDagwoodVehicle::BeginPlay()
 void AFortDagwoodVehicle::BeginPlayHK(AFortDagwoodVehicle* This)
 {
     This->BeginPlay();
+}
+
+// UpdatePassengersLeaning (13.40 0x12530C0; 21.40 0x1446158D0) still finds, on the authority, the riders who lean out to aim, shoot or
+// throw, and calls BreakDamageablePart with their seat's SeatToWindowShapeNames (0x1253256): stripped to the shared empty function.
+void AFortDagwoodVehicle::BreakDamageablePartCall(AFortDagwoodVehicle* This, const FName& ShapeName)
+{
+    This->BreakDamageablePart(ShapeName);
+}
+
+void AFortDagwoodVehicle::HookCallSites()
+{
+#if WITH_SERVER_CODE
+    if (!StaticClass())
+    {
+        return;
+    }
+    uint8_t* Call = nullptr;
+    for (const uintptr_t Ref : Finder::StringRefs(L"STAT_FortDagwoodVehicle_UpdatePassengersLeaning"))
+    {
+        const uintptr_t Function = Finder::FunctionStart(Ref);
+        uint8_t* const Site = Function ? Finder::StrippedCallIn(Function, &Finder::IsStubFunction) : nullptr;
+        Call = Call ? Call : Site;
+    }
+    if (!Call)
+    {
+        UE_LOG(LogDagwoodVehicle, Error, TEXT("Finder: AFortDagwoodVehicle::UpdatePassengersLeaning's stripped BreakDamageablePart not found, a rider who leans out leaves the window whole"));
+        return;
+    }
+    Hooks::RedirectCall(L"AFortDagwoodVehicle::UpdatePassengersLeaning -> BreakDamageablePart", Call, reinterpret_cast<void*>(&BreakDamageablePartCall));
+#endif
 }
 
 void AFortDagwoodVehicle::HookVTables()

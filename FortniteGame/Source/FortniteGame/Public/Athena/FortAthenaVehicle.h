@@ -176,6 +176,8 @@ public:
     void AbsorbDamageIntoDamagablePart(const FHitResult& Hit);
     float GetHealth() const;
     void DestroyAllDamageableParts();
+    // 21.40's name and signature: the part of that shape goes, whatever health it has left.
+    void BreakDamageablePart(const FName& ShapeName);
 
     // 13.00+: what a collision does to the vehicle's health and its riders' (21.40's name and signature), stripped.
     void ApplyImpactDamage(const FVehicleImpactBucket& Impact);

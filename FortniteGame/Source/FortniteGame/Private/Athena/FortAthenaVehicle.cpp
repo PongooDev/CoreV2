@@ -455,6 +455,24 @@ float AFortAthenaVehicle::GetHealth() const
     return Params.Call(const_cast<AFortAthenaVehicle*>(this)) ? Params.Take<float>(L"ReturnValue") : 0.0f;
 }
 
+void AFortAthenaVehicle::BreakDamageablePart(const FName& ShapeName)
+{
+#if WITH_SERVER_CODE
+    const UFortVehicleConfigs* const Configs = Role == ROLE_Authority && DamageableParts.Num() > 0 ? GetVehicleConfigs() : nullptr;
+    for (int32_t Index = 0; Configs && Index < DamageableParts.Num(); ++Index)
+    {
+        const int32_t ConfigIndex = DamageableParts[Index].ConfigIndex;
+        const float Health = DamageableParts[Index].Health;
+        // Not one that is broken already: the cars ask every frame.
+        if ((Health > 0.0f || Health <= -1.0f) && ConfigIndex >= 0 && ConfigIndex < Configs->DamageableParts.Num() && Configs->DamageableParts[ConfigIndex].ShapeName == ShapeName)
+        {
+            SetDamageablePartHealth(Index, 0.0f);
+            return;
+        }
+    }
+#endif
+}
+
 // The vehicle's Blueprint calls it on the server when it explodes (Valet_BasicCar_Vehicle's OnExplode).
 void AFortAthenaVehicle::DestroyAllDamageableParts()
 {

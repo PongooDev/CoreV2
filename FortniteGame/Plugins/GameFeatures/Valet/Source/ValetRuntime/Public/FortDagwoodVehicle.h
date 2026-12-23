@@ -29,8 +29,10 @@ public:
     float GetFuelCapacity() const;
 
     static void HookVTables();
+    static void HookCallSites();
 
 private:
     static inline void (*BeginPlayOG)(AFortDagwoodVehicle* This) = nullptr;
     static void BeginPlayHK(AFortDagwoodVehicle* This);
+    static void BreakDamageablePartCall(AFortDagwoodVehicle* This, const FName& ShapeName);
 };

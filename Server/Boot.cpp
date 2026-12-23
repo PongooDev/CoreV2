@@ -828,6 +828,8 @@ static void InstallHooks()
             ABGAConsumableSpawner::HookNatives();
             AFortPoiManager::HookNatives();
             AFortAthenaVehicle::HookVTables();
+            // 13.40's cars: a rider who leans out breaks the window (stripped).
+            AFortDagwoodVehicle::HookCallSites();
             // 8.20+: a player's map and world markers shown to their squad.
             UAthenaMarkerComponent::HookVTables();
             // 8.40's Air Royale: the mutator's planes and its floating upgrades (#609, #611).

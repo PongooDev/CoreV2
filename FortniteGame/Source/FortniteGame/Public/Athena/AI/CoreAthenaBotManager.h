@@ -452,8 +452,18 @@ private:
     void GatherLandingSpots();
     // The loot left around a spot: its unsearched chests and ammo boxes, and the floor weapons.
     float LootAround(const FVector& Center, float Radius) const;
+    // A bus's straight flight, from two looks at where it is. Each team has its own bus in 50v50 (AircraftOfTeam).
+    struct FAircraftFlight
+    {
+        FWeakObjectPtr Aircraft;
+        FVector Sample;
+        float SampleTime = 0.0f;
+        FVector Direction;
+        float Speed = 0.0f;
+        bool bKnown = false;
+    };
     void UpdateFlightPath(float Now);
-    void AssignLandingSpots(float Now);
+    void AssignLandingSpots(float Now, const FAircraftFlight& Flight);
     void InitializeNavigation();
     void LogSummary(float Now);
     // The teams, each once and in ascending order.
@@ -538,11 +548,7 @@ private:
     TArray<FCoreAthenaBotContainer> Containers;
     TArray<FCoreAthenaBotLandingSpot> LandingSpots;
     bool bLandingAssigned = false;
-    bool bHasFlightSample = false;
-    FVector FlightSample;
-    float FlightSampleTime = 0.0f;
-    FVector FlightDirection;
-    float FlightSpeed = 0.0f;
+    TArray<FAircraftFlight> Flights;
     float DropStartTime = 0.0f;
     float DropEndTime = 0.0f;
     bool bHasNavigation = false;

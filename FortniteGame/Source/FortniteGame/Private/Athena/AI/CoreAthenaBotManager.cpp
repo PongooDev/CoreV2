@@ -2996,36 +2996,76 @@ void FCoreAthenaBotManager::UpdateFlightPath(float Now)
         UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: no %s, the bots drop near the bus's path"), Aircraft ? L"landing spots" : L"aircraft");
         return;
     }
-    const FVector Location = LocationOf(Aircraft);
-    if (!bHasFlightSample)
+    const auto AddFlight = [this, Now](AActor* Bus)
     {
-        bHasFlightSample = true;
-        FlightSample = Location;
-        FlightSampleTime = Now;
-        return;
-    }
-    const float Moved = FMath::Sqrt((Location.X - FlightSample.X) * (Location.X - FlightSample.X) + (Location.Y - FlightSample.Y) * (Location.Y - FlightSample.Y));
-    if (Moved < 2000.0f || Now - FlightSampleTime < 0.5f)
-    {
-        // The bus waiting on its start: sampled again from where it is.
-        if (Now - FlightSampleTime > 2.0f && Moved < 100.0f)
+        if (Bus && Algo::NoneOf(Flights, [Bus](const FAircraftFlight& Flight) { return reinterpret_cast<AActor*>(Flight.Aircraft.Get()) == Bus; }))
         {
-            FlightSample = Location;
-            FlightSampleTime = Now;
+            FAircraftFlight Flight;
+            Flight.Aircraft = FWeakObjectPtr(reinterpret_cast<UObject*>(Bus));
+            Flight.Sample = LocationOf(Bus);
+            Flight.SampleTime = Now;
+            Flights.Add(Flight);
         }
+    };
+    // Every bus the game has out, also one that comes after the first or has only players on it.
+    AddFlight(Aircraft);
+    if (AFortGameStateAthena* GameState = AFortGameStateAthena::HasAircrafts() ? AthenaGameStateOf(GetGameMode()) : nullptr)
+    {
+        const TArray<AFortAthenaAircraft*>& Aircrafts = GameState->GetMember_Aircrafts();
+        for (int32_t Index = 0; Index < Aircrafts.Num(); ++Index)
+        {
+            AddFlight(reinterpret_cast<AActor*>(Aircrafts[Index]));
+        }
+    }
+    for (const auto& Bot : PlayerBots)
+    {
+        AddFlight(Bot->GetAircraft());
+    }
+    bool bAllKnown = true;
+    for (FAircraftFlight& Flight : Flights)
+    {
+        AActor* const Bus = reinterpret_cast<AActor*>(Flight.Aircraft.Get());
+        if (Flight.bKnown || !Bus)
+        {
+            continue;
+        }
+        const FVector Location = LocationOf(Bus);
+        const float Moved = FMath::Sqrt((Location.X - Flight.Sample.X) * (Location.X - Flight.Sample.X) + (Location.Y - Flight.Sample.Y) * (Location.Y - Flight.Sample.Y));
+        if (Moved < 2000.0f || Now - Flight.SampleTime < 0.5f)
+        {
+            // The bus waiting on its start: sampled again from where it is.
+            if (Now - Flight.SampleTime > 2.0f && Moved < 100.0f)
+            {
+                Flight.Sample = Location;
+                Flight.SampleTime = Now;
+            }
+            bAllKnown = false;
+            continue;
+        }
+        Flight.Speed = Moved / (Now - Flight.SampleTime);
+        Flight.Direction = FVector((Location.X - Flight.Sample.X) / Moved, (Location.Y - Flight.Sample.Y) / Moved, 0.0f);
+        Flight.Sample = Location;
+        Flight.SampleTime = Now;
+        Flight.bKnown = true;
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: the bus flies at %.0f u/s heading (%.2f, %.2f)"), Flight.Speed, Flight.Direction.X, Flight.Direction.Y);
+    }
+    // One that still stands as the drop zone starts isn't waited for.
+    if (!bAllKnown && Now < DropStartTime)
+    {
         return;
     }
-    FlightSpeed = Moved / (Now - FlightSampleTime);
-    FlightDirection = FVector((Location.X - FlightSample.X) / Moved, (Location.Y - FlightSample.Y) / Moved, 0.0f);
-    FlightSample = Location;
-    FlightSampleTime = Now;
     bLandingAssigned = true;
-    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: the bus flies at %.0f u/s heading (%.2f, %.2f)"), FlightSpeed, FlightDirection.X, FlightDirection.Y);
-    AssignLandingSpots(Now);
+    for (const FAircraftFlight& Flight : Flights)
+    {
+        if (Flight.bKnown)
+        {
+            AssignLandingSpots(Now, Flight);
+        }
+    }
 #endif
 }
 
-void FCoreAthenaBotManager::AssignLandingSpots(float Now)
+void FCoreAthenaBotManager::AssignLandingSpots(float Now, const FAircraftFlight& Flight)
 {
 #if WITH_SERVER_CODE
     // Each spot's moment: when the bus passes closest to it, within the drop zone. It is reachable from there when a
@@ -3040,22 +3080,37 @@ void FCoreAthenaBotManager::AssignLandingSpots(float Now)
         float LineDistance;
     };
     TArray<FCandidate> Candidates;
-    const float Earliest = FMath::Max(DropStartTime + 1.0f, Now + 0.5f);
-    const float Latest = DropEndTime - 1.0f;
+    float Earliest = DropStartTime;
+    float Latest = DropEndTime;
+    AFortAthenaAircraft* const Bus = Cast<AFortAthenaAircraft>(Flight.Aircraft.Get());
+    if (Bus && AFortAthenaAircraft::HasDropTimes() && Bus->DropEndTime > Bus->DropStartTime)
+    {
+        Earliest = Bus->DropStartTime;
+        Latest = Bus->DropEndTime;
+    }
+    Earliest = FMath::Max(Earliest + 1.0f, Now + 0.5f);
+    Latest -= 1.0f;
     for (int32_t Index = 0; Index < LandingSpots.Num() && Latest > Earliest; ++Index)
     {
         const FVector& Spot = LandingSpots[Index].Location;
-        const float Along = (Spot.X - FlightSample.X) * FlightDirection.X + (Spot.Y - FlightSample.Y) * FlightDirection.Y;
-        const float Time = FMath::Clamp(FlightSampleTime + Along / FlightSpeed, Earliest, Latest);
-        const float Travelled = (Time - FlightSampleTime) * FlightSpeed;
-        const float JumpX = FlightSample.X + FlightDirection.X * Travelled;
-        const float JumpY = FlightSample.Y + FlightDirection.Y * Travelled;
+        const float Along = (Spot.X - Flight.Sample.X) * Flight.Direction.X + (Spot.Y - Flight.Sample.Y) * Flight.Direction.Y;
+        const float Time = FMath::Clamp(Flight.SampleTime + Along / Flight.Speed, Earliest, Latest);
+        const float Travelled = (Time - Flight.SampleTime) * Flight.Speed;
+        const float JumpX = Flight.Sample.X + Flight.Direction.X * Travelled;
+        const float JumpY = Flight.Sample.Y + Flight.Direction.Y * Travelled;
         const float Reach = FMath::Sqrt((Spot.X - JumpX) * (Spot.X - JumpX) + (Spot.Y - JumpY) * (Spot.Y - JumpY));
-        if (Reach <= MaxReach)
+        // Another team's bus passing closer has the spot on that team's side of the map.
+        const auto DistanceTo = [&Spot](const FAircraftFlight& Path)
         {
-            const float Across = (Spot.X - FlightSample.X) * FlightDirection.Y - (Spot.Y - FlightSample.Y) * FlightDirection.X;
-            const float Below = FlightSample.Z - Spot.Z;
-            Candidates.Add({ Index, FlightSampleTime + Along / FlightSpeed, FMath::Sqrt(Across * Across + Below * Below) });
+            return FMath::Abs((Spot.X - Path.Sample.X) * Path.Direction.Y - (Spot.Y - Path.Sample.Y) * Path.Direction.X);
+        };
+        const float OwnDistance = DistanceTo(Flight);
+        const bool bOtherSide = Algo::AnyOf(Flights, [&](const FAircraftFlight& Other) { return &Other != &Flight && Other.bKnown && DistanceTo(Other) + 1000.0f < OwnDistance; });
+        if (Reach <= MaxReach && !bOtherSide)
+        {
+            const float Across = (Spot.X - Flight.Sample.X) * Flight.Direction.Y - (Spot.Y - Flight.Sample.Y) * Flight.Direction.X;
+            const float Below = Flight.Sample.Z - Spot.Z;
+            Candidates.Add({ Index, Flight.SampleTime + Along / Flight.Speed, FMath::Sqrt(Across * Across + Below * Below) });
         }
     }
     if (Candidates.Num() == 0)
@@ -3091,8 +3146,8 @@ void FCoreAthenaBotManager::AssignLandingSpots(float Now)
             ++Assigned;
             continue;
         }
-        // The spots are timed along the first bus's path; a bot on another team's bus (50v50) drops near its own bus's.
-        if (Bot->GetAircraft() != GetAircraft())
+        // The spots are timed along this bus's path (50v50 has one for each team).
+        if (Bot->GetAircraft() != reinterpret_cast<AActor*>(Flight.Aircraft.Get()))
         {
             continue;
         }
@@ -3146,7 +3201,7 @@ void FCoreAthenaBotManager::AssignLandingSpots(float Now)
         // The jump: once the spot lies the bot's own angle round from the flight's direction (12.10's JumpOffBus
         // evaluator), before the bus passes it or after; Core jumped every bot within 1.5 s of the closest pass.
         const float JumpAngle = Bot->GetRandomJumpOffAngle() * (3.1415926535897932f / 180.0f);
-        const float JumpAt = FMath::Clamp(Best->ClosestTime - Best->LineDistance * FMath::Cos(JumpAngle) / FMath::Sin(JumpAngle) / FlightSpeed, Earliest, Latest);
+        const float JumpAt = FMath::Clamp(Best->ClosestTime - Best->LineDistance * FMath::Cos(JumpAngle) / FMath::Sin(JumpAngle) / Flight.Speed, Earliest, Latest);
         Bot->SetLandingSpot(Spot.Location, Spot.Radius, bWaitsForPlayer ? Latest : JumpAt);
         if (bLandsWithSquad)
         {

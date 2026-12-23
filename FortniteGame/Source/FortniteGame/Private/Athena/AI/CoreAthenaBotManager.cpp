@@ -1394,6 +1394,15 @@ void FCoreAthenaBotManager::ReleaseNativeWinCheck()
     }
 }
 
+void FCoreAthenaBotManager::HoldNativeTeamWinCheck()
+{
+    if (ShouldHoldNativeWinCheck() && !HeldTeamAliveBots)
+    {
+        HeldTeamAliveBots = MakeUnique<FScopedTeamAliveBots>(this);
+        bNativeWinCheckHeld = true;
+    }
+}
+
 bool FCoreAthenaBotManager::IsMutatorControlledMatch() const
 {
     AFortGameModeAthena* Athena = GetGameMode();
@@ -1419,8 +1428,8 @@ FCoreAthenaBotManager::FScopedTeamAliveBots::FScopedTeamAliveBots(const FCoreAth
             ++Added[Index];
         }
     }
-    GameMode = Athena;
-    int32_t* const TeamAlivePlayers = &GameMode->GetMember_TeamAlivePlayers();
+    GameMode = TWeakObjectPtr<AFortGameModeAthena>(Athena);
+    int32_t* const TeamAlivePlayers = &Athena->GetMember_TeamAlivePlayers();
     for (int32_t Index = 0; Index < MaxTeams; ++Index)
     {
         TeamAlivePlayers[Index] += Added[Index];
@@ -1429,11 +1438,12 @@ FCoreAthenaBotManager::FScopedTeamAliveBots::FScopedTeamAliveBots(const FCoreAth
 
 FCoreAthenaBotManager::FScopedTeamAliveBots::~FScopedTeamAliveBots()
 {
-    if (!GameMode)
+    AFortGameModeAthena* const Athena = GameMode.Get();
+    if (!Athena)
     {
         return;
     }
-    int32_t* const TeamAlivePlayers = &GameMode->GetMember_TeamAlivePlayers();
+    int32_t* const TeamAlivePlayers = &Athena->GetMember_TeamAlivePlayers();
     for (int32_t Index = 0; Index < Added.Num(); ++Index)
     {
         TeamAlivePlayers[Index] -= Added[Index];
@@ -3216,6 +3226,7 @@ void FCoreAthenaBotManager::InitializeNavigation()
 void FCoreAthenaBotManager::UpdateCounts()
 {
     bNativeWinCheckHeld = false;
+    HeldTeamAliveBots.Reset();
     // 21.40 counts bots in the game state's players and teams left (AddToAliveBots / RemoveFromAliveBots); 3.0's game
     // mode only counts its alive players, so the bots are added to its numbers.
     AFortGameModeAthena* Athena = GetGameMode();

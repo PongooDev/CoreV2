@@ -5397,8 +5397,10 @@ void AFortGameModeAthena::PrepareAlivePlayerRemoval(AFortPlayerControllerAthena*
     // 1.7.2's own handler (0x437C30) calls the zone's first, with the stripped inventory drop in it, then gives the place and
     // calls RemoveFromAlivePlayers (0x3FAE10). That one's solo win is the count from before above 1 (PlayersLeft, which has
     // Core's bots in it) with one alive player after: of two players among bots, one died and the other won at once.
-    // Only for that death: 1.9's handler also reads PlayersLeft for what the player outlived. TeamsLeft is left alone, the
-    // place is read from it.
+    // Only for that death: 1.9's handler also reads PlayersLeft for what the player outlived.
+    // The team win is TeamsLeft at 1 or fewer, once a team whose TeamAlivePlayers count reaches 0 is taken off it: in 50v50
+    // the last player of a side died, and the match ended with that side's bots still in. The handler reads the team's
+    // place from TeamsLeft before that, so TeamsLeft stays right and the bots are counted into the teams instead.
     AFortGameStateAthena* GameState = !Natives::AFortGameModeAthena_RemoveFromAlivePlayers ? AthenaGameStateOf(this) : nullptr;
     FCoreAthenaBotManager* BotManager = GameState ? FCoreAthenaBotManager::Get() : nullptr;
     const TArray<AFortPlayerControllerAthena*>& Alive = AlivePlayers;
@@ -5406,7 +5408,11 @@ void AFortGameModeAthena::PrepareAlivePlayerRemoval(AFortPlayerControllerAthena*
     {
         return;
     }
-    if (Alive.Num() == 2)
+    if (IsSquadPlay(GameState))
+    {
+        BotManager->HoldNativeTeamWinCheck();
+    }
+    else if (Alive.Num() == 2)
     {
         BotManager->HoldNativeWinCheck(GameState, false);
     }

@@ -231,6 +231,10 @@ public:
     // next recount (OnPlayerRemoved, or ReleaseNativeWinCheck without a win check) puts the counts right.
     void HoldNativeWinCheck(AFortGameStateAthena* GameState, bool bSquadPlay);
     void ReleaseNativeWinCheck();
+    // The team win, where the build's own pawn-death handler reads the team's place from TeamsLeft just before the removal
+    // (up to 1.9): each team's bots are counted into TeamAlivePlayers until the next recount, so the removal takes a team
+    // off TeamsLeft only once its bots are out too.
+    void HoldNativeTeamWinCheck();
     // An Endgame match (8.50's AFortAthenaMutator_Ashton): its mutator decides the win, so the bots' check stands aside.
     bool IsMutatorControlledMatch() const;
     // 21.40's game mode counts its AliveBots into TeamAlivePlayers (it keeps no other count per team); Core's stays the
@@ -246,7 +250,7 @@ public:
         FScopedTeamAliveBots& operator=(const FScopedTeamAliveBots&) = delete;
 
     private:
-        AFortGameModeAthena* GameMode = nullptr;
+        TWeakObjectPtr<AFortGameModeAthena> GameMode;
         TArray<int32_t> Added;
     };
     // The finisher's pawn, its weapon and the death cause are the elimination's, for the win it may end the match with.
@@ -486,6 +490,7 @@ private:
     bool bAircraftStarted = false;
     bool bMatchEnded = false;
     bool bNativeWinCheckHeld = false;
+    TUniquePtr<FScopedTeamAliveBots> HeldTeamAliveBots;
     bool bLoggedKillTags = false;
     bool bWarnedNative = false;
     bool bWarnedUnsupported = false;

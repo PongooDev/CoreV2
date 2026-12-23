@@ -6588,7 +6588,11 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
                 bDropBeside = IsDropAhead(Pawn, Location, Reach, Side * StrafeSign, Ahead);
             }
         }
-        if (bBackOff && !bDropBehind)
+        // Nor back out of the circle: it would run in again from there (ShouldHeadForSafeZone's edge), over and over.
+        FVector StormCenter;
+        float StormRadius = 0.0f;
+        const bool bStormBehind = bBackOff && Manager->GetCurrentSafeZone(StormCenter, StormRadius) && Dist2D(Location - Toward * 300.0f, StormCenter) > StormRadius * 0.97f;
+        if (bBackOff && !bDropBehind && !bStormBehind)
         {
             Pawn->AddMovementInput(Direction2D(TargetLocation, Location), 0.6f, false);
         }

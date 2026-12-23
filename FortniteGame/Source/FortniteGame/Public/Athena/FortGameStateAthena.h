@@ -390,7 +390,8 @@ public:
     // The gravity a new pawn gets (7.30 CL-4834550 0xD4D100, which AFortGameModeAthena::FinishRestartPlayer, 0xD1A0B0,
     // asks before it gives a restarted player's pawn SetGravityJumpMultipliers): the first of the list's mutators that
     // answers, here its active gravity mutators. False when none does, or the build has none.
-    bool GetMutatorGravityData(FGravityMovementData& OutData) const;
+    // For a Pawn, where the build asks by pawn (Finder::ResolveGravityDataForPawnLive), its island's mutators come first.
+    bool GetMutatorGravityData(FGravityMovementData& OutData, const APawn* Pawn = nullptr) const;
     // The health and shield a restarted player's pawn gets from the mutators (the game's own step at the end of
     // AFortGameModeAthena::RestartPlayer): Natives::AFortGameStateAthena_ApplyMutatorHealthAndShield. Core's name
     // (21.40 has only the mutators' FortGameStateAthena_GetMutatorTrackedHealthAndShield).

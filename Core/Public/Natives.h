@@ -1604,6 +1604,11 @@ namespace Natives
     // AFortAthenaMutator_HealthAndShield up to 8.00, its AFortAthenaMutator_TeamSettings in 8.20), set on the pawn when one
     // answers; true then. Finder::ResolveRestartHealthAndShieldLive.
     inline bool (*AFortGameStateAthena_ApplyMutatorHealthAndShield)(AFortGameStateAthena* This, AController* Controller) = nullptr;
+    // The game state's gravity for a pawn (no 21.40 name; 10.40 0x1200A40, 12.00 0x17EE600, 12.61 0x1978990, 13.00 0x1D7EA60):
+    // the mutators around the pawn (its island's, then the game state's) asked in turn for FGravityMovementData's five
+    // values; true when one answers. Finder::ResolveGravityDataForPawnLive.
+    inline bool (*AFortGameStateAthena_GetGravityDataForPawn)(const AFortGameStateAthena* This, const APawn* Pawn, float* GravityZScale, float* VehicleGravityZScale,
+        float* JumpZVelocityOverride, float* JumpHorizontalAccelerationOverride, float* JumpHorizontalVelocityOverride) = nullptr;
     inline int32_t AFortWeapon_ModAmmoIndex = -1;
     inline int32_t AFortWeapon_TryReloadAmmoIndex = -1;
     inline int32_t AFortWeapon_DestroyedDueToDurabilityIndex = -1;

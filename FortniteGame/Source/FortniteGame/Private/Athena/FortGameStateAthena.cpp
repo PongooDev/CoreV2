@@ -351,8 +351,13 @@ bool AFortGameStateAthena::HasActiveHealthAndShieldMutator() const
     return false;
 }
 
-bool AFortGameStateAthena::GetMutatorGravityData(FGravityMovementData& OutData) const
+bool AFortGameStateAthena::GetMutatorGravityData(FGravityMovementData& OutData, const APawn* Pawn) const
 {
+    if (Pawn && Finder::ResolveGravityDataForPawnLive())
+    {
+        return Natives::AFortGameStateAthena_GetGravityDataForPawn(this, Pawn, &OutData.GravityZScale, &OutData.VehicleGravityZScale, &OutData.JumpZVelocityOverride,
+            &OutData.JumpHorizontalAccelerationOverride, &OutData.JumpHorizontalVelocityOverride);
+    }
     // As 0xD4D100: each active mutator of the list in turn, the first answer kept. Only the gravity mutator answers in
     // the builds checked (AFortAthenaMutator's own slot is the shared empty stub, 0x2B1CB0).
     const TArray<UObject*>* MutatorList = AFortAthenaMutator_GravityMultiplier::IsAvailable() ? GetGameplayMutatorList() : nullptr;

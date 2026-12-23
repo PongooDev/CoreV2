@@ -1004,6 +1004,9 @@ namespace Finder
     // Natives::AFortGameStateAthena_ApplyMutatorHealthAndShield: the last call of the Athena game mode's RestartPlayer
     // (the slot GameModeBase's execRestartPlayer calls), made as (GameState, Controller).
     bool ResolveRestartHealthAndShieldLive();
+    // Natives::AFortGameStateAthena_GetGravityDataForPawn: the call before AFortPawn::SetGravityJumpMultipliers in its
+    // callers, whose function walks the mutator iterator. False on builds without the iterator.
+    bool ResolveGravityDataForPawnLive();
     bool ResolveReplicationDriverLive();
     // The replication graph's per-connection actor infos (Natives::UNetReplicationGraphConnection_ActorMapOffset and
     // FPerConnectionActorInfoMap_RemoveByKey), for UReplicationGraph::RemoveActorInfoFromConnections (CoreV2 #411).

@@ -30155,6 +30155,62 @@ bool Finder::ResolveRestartHealthAndShieldLive()
     return true;
 }
 
+bool Finder::ResolveGravityDataForPawnLive()
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::AFortGameStateAthena_GetGravityDataForPawn != nullptr;
+    }
+    bSearched = true;
+    UFunction* const Function = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPawn:SetGravityJumpMultipliers");
+    const uint8_t* const NativeCall = Function && Finder::ResolveMutatorIteratorLive() ? Finder::ImplementationCall(Function) : nullptr;
+    const uintptr_t SetMultipliers = NativeCall ? Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5) : 0;
+    // The player state's and the mutator owner's appliers (10.40 0x131D1D0, 0x131D370; 13.00 0x1F334D0): the game state's
+    // answer for the pawn, test al, al, then SetGravityJumpMultipliers. The mutator's own (10.40 0x1313860) asks itself
+    // through its vtable, so its call before is another function.
+    uintptr_t Found = 0;
+    for (const uintptr_t Site : SetMultipliers ? Finder::CallsTo(SetMultipliers, false) : std::vector<uintptr_t>())
+    {
+        const uintptr_t Caller = Finder::FunctionStart(Site);
+        std::pair<uintptr_t, uintptr_t> Before{};
+        for (const std::pair<uintptr_t, uintptr_t>& Call : Caller ? Finder::DecodedDirectCalls(Caller) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            if (Call.first < Site && Call.first > Before.first)
+            {
+                Before = Call;
+            }
+        }
+        if (!Before.first || Byte(Before.first + 5) != 0x84 || Byte(Before.first + 6) != 0xC0 || !IsInText(Before.second))
+        {
+            continue;
+        }
+        const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = Finder::DecodedDirectCalls(Before.second);
+        const bool bWalksMutators = std::any_of(Calls.begin(), Calls.end(), [](const std::pair<uintptr_t, uintptr_t>& Call)
+        {
+            return Call.second == reinterpret_cast<uintptr_t>(Natives::FFortMutatorIterator_Next);
+        });
+        if (!bWalksMutators)
+        {
+            continue;
+        }
+        if (Found && Found != Before.second)
+        {
+            Log::Warning(L"Finder: two functions answer a pawn's gravity (0x{:X}, 0x{:X}), neither is used", Found - Finder::ImageBase(), Before.second - Finder::ImageBase());
+            return false;
+        }
+        Found = Before.second;
+    }
+    if (!Found)
+    {
+        Log::Info(L"Finder: the game state's gravity for a pawn not found, an island's gravity isn't given back after the Infinity Blade's leap");
+        return false;
+    }
+    Natives::AFortGameStateAthena_GetGravityDataForPawn = reinterpret_cast<decltype(Natives::AFortGameStateAthena_GetGravityDataForPawn)>(Found);
+    Log::Info(L"Finder: the game state's gravity for a pawn is 0x{:X}", Found - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveReplicationDriverLive()
 {
     static bool bSearched = false;

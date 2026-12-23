@@ -1398,8 +1398,8 @@ void AFortPlayerPawn::UpdateGameStateModifiedGravity(float GravityMultiplier)
 #if WITH_SERVER_CODE
     // 🟡 The body is inferred from its name and its caller: the gravity the game state gives a pawn (9.00 CL-6337466
     // 0x1013770 asks the game state's mutators, 0x1048C80, then calls SetGravityJumpMultipliers), 1.0 without a gravity
-    // mutator, times GravityMultiplier, set as the leap's SetGravityMultiplier sets it. Core's game state answer reads
-    // the playlist's gravity mutator only, not AFortAthenaMutator_TeamSettings' per-team GravityData.
+    // mutator, times GravityMultiplier, set as the leap's SetGravityMultiplier sets it. Asked by pawn, so an island's
+    // own gravity comes back; a build without that answer reads the playlist's gravity mutator only.
     if (Role != ROLE_Authority)
     {
         return;
@@ -1408,7 +1408,7 @@ void AFortPlayerPawn::UpdateGameStateModifiedGravity(float GravityMultiplier)
     UWorld* const World = static_cast<const UObject*>(this)->GetWorld();
     const AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     FGravityMovementData Gravity;
-    if (GameState && GameState->GetMutatorGravityData(Gravity))
+    if (GameState && GameState->GetMutatorGravityData(Gravity, static_cast<const APawn*>(this)))
     {
         GravityZScale = Gravity.GravityZScale;
     }
@@ -1444,6 +1444,8 @@ void AFortPlayerPawn::HookGameStateModifiedGravityNative()
         return;
     }
     Function->SetNativeFunc(&execUpdateGameStateModifiedGravity);
+    // A scan of the whole code: here, as the server starts, not at a player's first leap in the middle of a match.
+    Finder::ResolveGravityDataForPawnLive();
     UE_LOG(LogFortPlayerPawn, Log, TEXT("Hook AFortPlayerPawn::UpdateGameStateModifiedGravity: native (the build's exec calls the stub +0x%llX)"), Native - Finder::ImageBase());
 }
 

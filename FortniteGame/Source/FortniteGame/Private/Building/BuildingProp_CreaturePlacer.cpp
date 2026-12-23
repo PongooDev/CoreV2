@@ -182,13 +182,13 @@ void ABuildingProp_CreaturePlacer::HookCallSites()
         const bool bHasPrologue = Code[0] == 0x48 && Code[1] == 0x89 && Code[2] == 0x5C && Code[3] == 0x24 && Code[5] == 0x57
             && Code[6] == 0x48 && Code[7] == 0x83 && Code[8] == 0xEC && Code[10] == 0x48 && Code[11] == 0x8B && Code[12] == 0xD9
             && Code[13] == 0x48 && Code[14] == 0x8B && Code[15] == 0xFA;
-        if (bHasPrologue)
-        {
-            Code += 16;
-        }
+        // 13.40 (CL-14113327, slot 0x1DA, 0x2188630): "push rbx; sub rsp, 20h; mov rbx, rcx".
+        const bool bHasShortPrologue = Code[0] == 0x40 && Code[1] == 0x53 && Code[2] == 0x48 && Code[3] == 0x83 && Code[4] == 0xEC && Code[6] == 0x48
+            && Code[7] == 0x8B && Code[8] == 0xD9;
+        Code += bHasPrologue ? 16 : bHasShortPrologue ? 9 : 0;
         if (Code[0] == 0x48 && Code[1] == 0x8B && Code[2] == 0x89 && *reinterpret_cast<const int32_t*>(Code + 3) == Member_CreatureKilledTransmitComponent.GetOffsetChecked()
             && Code[7] == 0x48 && Code[8] == 0x85 && Code[9] == 0xC9 && Code[10] == 0x74 && Code[12] == 0x4D && Code[13] == 0x85 && Code[14] == 0xC0 && Code[15] == 0x74
-            && Code[17] == 0x49 && Code[18] == 0x8B && Code[19] == 0xD0 && Code[20] == (bHasPrologue ? 0xE8 : 0xE9) && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Code + 20), 1, 5)))
+            && Code[17] == 0x49 && Code[18] == 0x8B && Code[19] == 0xD0 && Code[20] == (bHasPrologue || bHasShortPrologue ? 0xE8 : 0xE9) && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Code + 20), 1, 5)))
         {
             if (Hooks::RedirectCall(L"ABuildingProp_CreaturePlacer::NotifyAIPawnKilled -> UFortGameplayTriggerMessageComponent::SendTriggerMessage", Code + 20, reinterpret_cast<void*>(&SendCreatureKilledMessageCall)))
             {

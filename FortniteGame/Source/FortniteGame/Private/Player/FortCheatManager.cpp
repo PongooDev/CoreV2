@@ -34,6 +34,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/GameModeBase.h"
+#include "GameFramework/GameNetworkManager.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerState.h"
 #include "GameFramework/Pawn.h"
@@ -5031,6 +5032,37 @@ namespace
 
 static TArray<FSpeedPlayer> SpeedPlayers;
 
+// SetMovementSpeedMultiplier's attribute is the pawn's CustomTimeDilation (13.00 UFortMovementSet::PreAttributeChange
+// 0x1FC3D80 -> 0x2789320). When a client's moves stop for MAXCLIENTUPDATEINTERVAL (0.35 s, one hitch),
+// APlayerController::TickActor (0x4A49310) calls ForcePositionUpdate with that time multiplied by the dilation,
+// and it adds the result to CurrentClientTimeStamp (0x46722D0). The client's stamps don't run faster, so every
+// move after it is "TimeStamp expired": 366 seconds of them at "speed 999". No forced updates while such a speed is on.
+static void SetForcedPositionUpdates()
+{
+    AGameNetworkManager* const Default = GetMutableDefault<AGameNetworkManager>();
+    if (!Default || Default->MAXCLIENTUPDATEINTERVAL <= 0.0f)
+    {
+        return;
+    }
+    static TOptional<float> GameInterval;
+    const bool bNativeSpeed = SpeedPlayers.ContainsByPredicate([](const FSpeedPlayer& Entry) { return Entry.bNative && Entry.Multiplier > 1.0f && Entry.Player.Get(); });
+    if (bNativeSpeed == GameInterval.IsSet())
+    {
+        return;
+    }
+    if (bNativeSpeed)
+    {
+        // Not 0: only the later engines read that as off.
+        GameInterval = Default->MAXCLIENTUPDATEINTERVAL;
+        Default->MAXCLIENTUPDATEINTERVAL = 1.0e6f;
+    }
+    else
+    {
+        Default->MAXCLIENTUPDATEINTERVAL = GameInterval.GetValue();
+        GameInterval.Reset();
+    }
+}
+
 static void KeepSpeed(FSpeedPlayer& Entry)
 {
     AFortPlayerController* PlayerController = Entry.Player.Get();
@@ -5229,6 +5261,8 @@ void UFortCheatManager::ReapplyBoosts(AFortPlayerController* PlayerController)
     // hero kit) when it gets here.
     // A disguise or possession the controller is in sees whether this possession (a respawn) ended it.
     OnPossessedForDisguises(PlayerController);
+    // A player whose speed was on may have left.
+    SetForcedPositionUpdates();
     const auto IsPlayers = [PlayerController](const auto& Entry) { return Entry.Player.Get() == PlayerController; };
     if (!PlayerController || (!AttributeBoosts.ContainsByPredicate(IsPlayers) && !SpeedPlayers.ContainsByPredicate(IsPlayers)
             && !HasNoCooldown(PlayerController)))
@@ -6425,6 +6459,7 @@ void UFortCheatManager::Speed(const FString& Arguments)
     }
     if (bReset || Multiplier.GetValue() == 1.0f)
     {
+        SetForcedPositionUpdates();
         Reply(TEXT("Speed reset: you move at your own speed again"));
         return;
     }
@@ -6439,6 +6474,7 @@ void UFortCheatManager::Speed(const FString& Arguments)
         Entry.Pawn = Pawn;
         Entry.Multiplier = Multiplier.GetValue();
         Entry.bNative = true;
+        SetForcedPositionUpdates();
         UE_LOG(LogFortCheats, Log, TEXT("Speed: %s moves at %.2fx (AFortPawn::SetMovementSpeedMultiplier)"), *GetNameSafe(PlayerController), Multiplier.GetValue());
         Reply(FString::Printf(TEXT("Speed set to %.2fx (speed reset: your own speed)"), Multiplier.GetValue()));
         return;

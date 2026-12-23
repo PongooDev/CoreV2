@@ -2627,6 +2627,7 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
     bLoggedMovement = false;
     bWeaponFireActive = false;
     HealingItem = nullptr;
+    bHealingInStorm = false;
     ReloadIndex = -1;
     ReloadUntil = 0.0f;
     LastHealthShield = -1.0f;
@@ -3784,7 +3785,9 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         float Radius = 0.0f;
         const bool bOutside = Manager->GetCurrentSafeZone(Center, Radius) && Dist2D(LastKnownPosition, Center) > Radius;
         const float HealthShield = Pawn->GetHealth() + Pawn->GetShield();
-        if (LastHealthShield >= 0.0f && HealthShield < LastHealthShield - 0.5f && !bOutside)
+        // One healing in the storm loses more than the storm takes when it is shot: that breaks the heal off as elsewhere.
+        const bool bShotWhileHealing = bOutside && HealingItem && bHealingInStorm && LastHealthShield - HealthShield > Manager->GetStormDamagePerSecond(Pawn) + 1.0f;
+        if (LastHealthShield >= 0.0f && HealthShield < LastHealthShield - 0.5f && (!bOutside || bShotWhileHealing))
         {
             LastHurtTime = Now;
         }
@@ -3911,9 +3914,10 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
     const wchar_t* Intent = L"attack";
     HeldFireReason = nullptr;
     const double DecisionStarted = FPlatformTime::Seconds();
-    // The storm closing in: a heal is put off until the bot is in (it stood still in the storm for a medkit's 10 s).
+    // The storm closing in: a heal is put off until the bot is in (it stood still in the storm for a medkit's 10 s), but
+    // for one it wouldn't get out alive without (NeedsHealInStorm).
     bHeadingForSafeZone = ShouldHeadForSafeZone(Now);
-    if (bHeadingForSafeZone && HealingItem)
+    if (bHeadingForSafeZone && HealingItem && !bHealingInStorm)
     {
         CancelHeal();
     }
@@ -3960,6 +3964,10 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         else if (bHarvestToUnstick && Harvest(Now))
         {
             Intent = L"harvest";
+        }
+        else if (float StormDamage = 0.0f; bHeadingForSafeZone && (bHealingInStorm || NeedsHealInStorm(Now, StormDamage)) && Heal(Now))
+        {
+            Intent = L"heal";
         }
         else if (bHeadingForSafeZone && Storm(Now))
         {
@@ -13028,6 +13036,31 @@ void FCoreAthenaBotController::DropItemsOnDeathBeforeRespawning()
 #endif
 }
 
+bool FCoreAthenaBotController::NeedsHealInStorm(float Now, float& OutDamagePerSecond) const
+{
+    // Core's (21.40's Heal evaluator wasn't read for it): as a player far out does, it heals when the storm would take the
+    // rest of its health on the way. All six that died in the storm in a 3.7 match had been held near one spot on their
+    // way out, four of them with healing items on them.
+    AFortPlayerPawnAthena* const Pawn = GetPawn();
+    FVector Center;
+    float Radius = 0.0f;
+    if (!Pawn || Consumables.Num() == 0 || !Manager->GetCurrentSafeZone(Center, Radius))
+    {
+        return false;
+    }
+    const float Outside = Dist2D(LastKnownPosition, Center) - Radius;
+    if (Outside <= 0.0f)
+    {
+        return false;
+    }
+    OutDamagePerSecond = Manager->GetStormDamagePerSecond(Pawn);
+    // The pace is ShouldHeadForSafeZone's. Its spare time only for a bot that is held up on its way: one at the edge steps in
+    // rather than stand still for an item.
+    const float RunSpeed = FMath::Max(AIBotSkills.TraversalSpeedEstimation, 50.0f);
+    const bool bHeldUp = StormGiveUpsInARow > 0 && Now - LastGiveUpTime < 60.0f;
+    return Pawn->GetHealth() <= OutDamagePerSecond * (Outside / RunSpeed + (bHeldUp ? SafeZoneSpareTime : 0.0f));
+}
+
 bool FCoreAthenaBotController::Heal(float Now)
 {
 #if WITH_SERVER_CODE
@@ -13080,10 +13113,12 @@ bool FCoreAthenaBotController::Heal(float Now)
         return false;
     }
     NextHealCheck = Now + 1.0f;
-    // Not in the storm (the bot runs out of it first).
+    // Not in the storm (the bot runs out of it first), unless it wouldn't get out alive.
     FVector Center;
     float Radius = 0.0f;
-    if (Manager->GetCurrentSafeZone(Center, Radius) && Dist2D(LastKnownPosition, Center) > Radius)
+    float StormDamage = 0.0f;
+    const bool bInStorm = Manager->GetCurrentSafeZone(Center, Radius) && Dist2D(LastKnownPosition, Center) > Radius;
+    if (bInStorm && !NeedsHealInStorm(Now, StormDamage))
     {
         return false;
     }
@@ -13111,7 +13146,17 @@ bool FCoreAthenaBotController::Heal(float Now)
         const float HealthGain = FMath::Min(Info->Health, FMath::Max(FMath::Min(Info->HealthCap, MaxHealth) - Health, 0.0f));
         const float ShieldGain = FMath::Min(Info->Shield, FMath::Max(FMath::Min(Info->ShieldCap, MaxShield) - Shield, 0.0f));
         const float Worth = Info->Health + Info->Shield;
-        if (Info->HealthItemsEntries || Info->ShieldItemsEntries)
+        if (bInStorm)
+        {
+            // The storm goes past the shield. Only what it lives to finish and gives back more than the storm takes meanwhile.
+            const float Lost = StormDamage * Info->UseTime;
+            const float Gain = FMath::Min(Info->Health, FMath::Max(FMath::Min(Info->HealthCap, MaxHealth) - (Health - Lost), 0.0f));
+            if (Health <= Lost + 1.0f || Gain <= Lost)
+            {
+                continue;
+            }
+        }
+        else if (Info->HealthItemsEntries || Info->ShieldItemsEntries)
         {
             const bool bForHealth = HealthGain > 0.0f && Health < HealingItemsUseThreshold(Info->HealthItemsEntries, AIBotSkills.HealthItemsUseThresholds);
             const bool bForShield = ShieldGain > 0.0f && Shield < HealingItemsUseThreshold(Info->ShieldItemsEntries, AIBotSkills.ShieldItemsUseThresholds);
@@ -13139,6 +13184,7 @@ bool FCoreAthenaBotController::Heal(float Now)
     StopMoving();
     CancelReload();
     HealingItem = Best;
+    bHealingInStorm = bInStorm;
     HealStartTime = Now;
     HealThreatWeapon = nullptr;
     HealUntil = Now + GetConsumableInfo(Best)->UseTime;
@@ -13168,9 +13214,13 @@ bool FCoreAthenaBotController::Heal(float Now)
             PlayReplicatedMontage(Montage, PlayRate);
         }
     }
-    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s starts using %s (%.0f health, %.0f shield, %.1f s)"), *BotName, *NameOf(Best), Health, Shield, HealUntil - Now);
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s starts using %s (%.0f health, %.0f shield, %.1f s%s)"), *BotName, *NameOf(Best), Health, Shield, HealUntil - Now,
+        bInStorm ? *FString::Printf(L", in the storm, which takes %.1f a second", StormDamage) : L"");
     // Sometimes it boxes itself in to heal (21.40's UFortAthenaAIBotEvaluator_Bunker, its HealingStatusKey).
-    Bunker(Now, nullptr, false);
+    if (!bInStorm)
+    {
+        Bunker(Now, nullptr, false);
+    }
     return true;
 #else
     return false;
@@ -13184,6 +13234,7 @@ void FCoreAthenaBotController::CancelHeal()
         return;
     }
     HealingItem = nullptr;
+    bHealingInStorm = false;
     HealUntil = 0.0f;
     PlayReplicatedMontage(nullptr, 0.0f, true);
     // Back to a gun (the item was in its hands), or the pickaxe.

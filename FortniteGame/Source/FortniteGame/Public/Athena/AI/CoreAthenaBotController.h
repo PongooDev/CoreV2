@@ -851,6 +851,8 @@ private:
     // carries, held for the item's use time. True while the bot is using one.
     bool Heal(float Now);
     void CancelHeal();
+    // In the storm with too little health left for the way out of it: OutDamagePerSecond is what the storm takes meanwhile.
+    bool NeedsHealInStorm(float Now, float& OutDamagePerSecond) const;
     // Low on health with nothing that heals it: the nearest healing item on the floor within 40 m comes before the rest
     // of the loot (CoreV2 #373).
     bool LootHealing(float Now);
@@ -1110,6 +1112,8 @@ private:
     UFortItemDefinition* HealingItem = nullptr;
     float HealUntil = 0.0f;
     float HealStartTime = 0.0f;
+    // The heal under way was started in the storm (NeedsHealInStorm).
+    bool bHealingInStorm = false;
     // The far enemy's gun and its magazine at the last look (ShouldBreakOffHeal): fewer rounds since is a shot.
     TWeakObjectPtr<AFortWeapon> HealThreatWeapon;
     int32_t HealThreatAmmo = 0;

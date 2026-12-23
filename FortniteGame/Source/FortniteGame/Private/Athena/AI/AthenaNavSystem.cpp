@@ -55,8 +55,11 @@ DEFINE_LOG_CATEGORY_STATIC(LogAthenaNavMesh, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogAthenaNavMesh)
 
 // 8.30's invoker tiles: the bot's surroundings (Core's radii ðŸŸ¡; 21.40 keeps a 5000 uu removal radius on its boxes).
+// Once a second (ActiveTilesUpdateInterval) UpdateActiveTiles looks for each tile in range of each bot in lists of the tiles
+// it has (13.00 0x4EB94A0; both radii half a tile's diagonal wider than given), so the hitch grows with the square of the
+// tiles in the removal radius: a 3.7 match had one frame of 70 to 99 ms every second with 50 to 90 bots landed at 6000.
 static constexpr float InvokerGenerationRadius = 4000.0f;
-static constexpr float InvokerRemovalRadius = 6000.0f;
+static constexpr float InvokerRemovalRadius = 5000.0f;
 // ENavDataGatheringModeConfig::Lazy and ERuntimeGenerationType::Dynamic.
 static constexpr uint8_t GatheringLazy = 2;
 static constexpr uint8_t RuntimeDynamic = 2;
@@ -1083,7 +1086,7 @@ static void InspectTile(uint64_t Key, bool bActive)
 static void KeepCachedTilesActiveAround(const FVector& Location, TSet<uint64_t>& Active, int32_t& Budget)
 {
     const FTileCacheParams& Params = TileCache.Params;
-    const float Reach = FMath::Min(InvokerGenerationRadius + Params.TileWidth, InvokerRemovalRadius - Params.TileWidth);
+    const float Reach = FMath::Min(InvokerGenerationRadius + Params.TileWidth, InvokerRemovalRadius);
     const int32_t Span = FMath::CeilToInt(Reach / Params.TileWidth) + 1;
     TArray<FTileCoord>& ActiveTiles = ActiveTilesOf(TileCache.Generator);
     const float RecastX = -Location.X - Params.Orig[0];

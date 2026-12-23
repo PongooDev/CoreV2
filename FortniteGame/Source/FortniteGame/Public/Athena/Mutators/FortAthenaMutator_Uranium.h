@@ -158,7 +158,7 @@ public:
     // pushers behind it, the defenders ahead); the anchor is a checkpoint until the cart is
     // StartMovingRespawnCheckPointPct_* of the way to the next one, then (up to StopMovingRespawnCheckPointPct_*) the
     // offset is scaled by MovingRespawnOffsetMultiplier_* and, with bAlignMovingRespawnToCart, measured from the cart.
-    // MovingRespawnOffset_* (21.40: CurrentMovingRespawnOffset_*) is the offset in use.
+    // CurrentMovingRespawnOffset_* (12.50: MovingRespawnOffset_*) is the offset in use.
     DefineUProperty(float, RespawnRadius)
     DefineUStructProperty(FScalableFloat, RespawnLocationOffset_PusherTeam)
     DefineUStructProperty(FScalableFloat, RespawnLocationOffset_DefenderTeam)
@@ -169,8 +169,8 @@ public:
     DefineUStructProperty(FScalableFloat, MovingRespawnOffsetMultiplier_PusherTeam)
     DefineUStructProperty(FScalableFloat, MovingRespawnOffsetMultiplier_DefenderTeam)
     DefineUStructProperty(FScalableFloat, bAlignMovingRespawnToCart)
-    DefineUProperty(float, MovingRespawnOffset_PusherTeam)
-    DefineUProperty(float, MovingRespawnOffset_DefenderTeam)
+    DefineRenamedUProperty(float, CurrentMovingRespawnOffset_PusherTeam, MovingRespawnOffset_PusherTeam)
+    DefineRenamedUProperty(float, CurrentMovingRespawnOffset_DefenderTeam, MovingRespawnOffset_DefenderTeam)
     // The round's teleport: the playlist's Mutator_Uranium_SynchronizedTeleport_C, how high over their respawn spots the
     // teams arrive (Uranium.TeleportHeight: 5000), and what the clients are told (both replicated; bit 0 is read).
     DefineUProperty(AFortAthenaMutator_SynchronizedTeleport*, TeleportMutator)

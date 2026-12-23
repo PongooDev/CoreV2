@@ -283,7 +283,7 @@ bool AFortAthenaMutator_Uranium::HasMovingRespawns()
             && Member_StartMovingRespawnCheckPointPct_PusherTeam.IsAvailable() && Member_StartMovingRespawnCheckPointPct_DefenderTeam.IsAvailable()
             && Member_StopMovingRespawnCheckPointPct_PusherTeam.IsAvailable() && Member_StopMovingRespawnCheckPointPct_DefenderTeam.IsAvailable()
             && Member_MovingRespawnOffsetMultiplier_PusherTeam.IsAvailable() && Member_MovingRespawnOffsetMultiplier_DefenderTeam.IsAvailable()
-            && Member_bAlignMovingRespawnToCart.IsAvailable() && Member_MovingRespawnOffset_PusherTeam.IsAvailable() && Member_MovingRespawnOffset_DefenderTeam.IsAvailable()
+            && Member_bAlignMovingRespawnToCart.IsAvailable() && Member_CurrentMovingRespawnOffset_PusherTeam.IsAvailable() && Member_CurrentMovingRespawnOffset_DefenderTeam.IsAvailable()
             && AFortPlayerPushableCart::HasRouteDistances();
     }();
     return bAvailable;
@@ -783,8 +783,8 @@ void AFortAthenaMutator_Uranium::UpdateRespawnLocations()
     {
         return;
     }
-    MovingRespawnOffset_PusherTeam = PusherOffset;
-    MovingRespawnOffset_DefenderTeam = DefenderOffset;
+    CurrentMovingRespawnOffset_PusherTeam = PusherOffset;
+    CurrentMovingRespawnOffset_DefenderTeam = DefenderOffset;
     RespawnLocation_PusherTeam = PusherLocation;
     RespawnLocation_DefenderTeam = DefenderLocation;
     ForceNetUpdate();

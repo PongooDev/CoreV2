@@ -978,6 +978,10 @@ static void InstallHooks()
             // Ventures' weapon vending machines (13.30).
             ABuildingPhoenixItemCollectorActor::HookVTables();
         }
+        // An inventory's stack and overflow rules and its InitializeExistingItem: 0.6 to 0.8 s on 13.x, which the first item
+        // given or picked up spent in one frame.
+        Finder::ResolveBackpackLive(AFortPickup::PrimaryPickupItemEntryOffset(), UFortWorldItem::ItemEntryOffset());
+        Finder::ResolveInventoryLive();
         // The profile requests Core sends (UFortMcpProfileSubgame::UpdateQuests and others): 0.2 s on 13.00, which the first
         // quest save spent in the frame of a player's elimination.
         Finder::ResolveOutpostMcpRequestLive();

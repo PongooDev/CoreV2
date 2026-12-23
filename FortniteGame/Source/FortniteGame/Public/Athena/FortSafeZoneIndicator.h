@@ -12,6 +12,7 @@ class AFortSafeZoneIndicator : public AActor
 public:
     DefineUProperty(float, Radius)
     DefineUProperty(float, LastRadius)
+    static bool HasLastRadius() { return Member_LastRadius.IsAvailable(); }
     DefineUProperty(float, NextRadius)
     // The next circle's centre (an FVector_NetQuantize100, an FVector).
     DefineUProperty(FVector, NextCenter)

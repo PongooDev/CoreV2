@@ -13069,6 +13069,11 @@ bool FCoreAthenaBotController::NeedsHealInStorm(float Now, float& OutDamagePerSe
         return false;
     }
     OutDamagePerSecond = Manager->GetStormDamagePerSecond(Pawn);
+    // The last circle has closed: there is no way out, and whoever heals more than the storm takes stays up longest.
+    if (Radius <= 0.0f)
+    {
+        return true;
+    }
     // The pace is ShouldHeadForSafeZone's. Its spare time only for a bot that is held up on its way: one at the edge steps in
     // rather than stand still for an item.
     const float RunSpeed = FMath::Max(AIBotSkills.TraversalSpeedEstimation, 50.0f);

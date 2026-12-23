@@ -1541,7 +1541,16 @@ bool FCoreAthenaBotManager::GetCurrentSafeZone(FVector& OutCenter, float& OutRad
     }
     OutCenter = Indicator->GetSafeZoneCenter();
     OutRadius = Indicator->Radius;
-    return OutRadius > 0.0f;
+    // The last circle closed to nothing: everyone is outside it. The indicator's Tick sets Radius to NextRadius once the
+    // shrink is over (7.40 0x11F5430), 0 there. Only a circle that did shrink from something: an indicator no circle was
+    // set on (before the first one, a mode without a storm) has radius 0 too.
+    if (OutRadius > 0.0f)
+    {
+        return true;
+    }
+    const float Finish = GetSafeZoneFinishShrinkTime();
+    return Finish > 0.0f && Finish > static_cast<float>(Indicator->SafeZoneStartShrinkTime) && Athena->GetWorld()->GetTimeSeconds() >= Finish
+        && static_cast<float>(Indicator->NextRadius) <= 0.0f && AFortSafeZoneIndicator::HasLastRadius() && static_cast<float>(Indicator->LastRadius) > 0.0f;
 }
 
 float FCoreAthenaBotManager::GetSafeZoneFinishShrinkTime() const

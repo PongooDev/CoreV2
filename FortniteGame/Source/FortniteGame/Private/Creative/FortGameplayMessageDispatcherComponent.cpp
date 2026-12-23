@@ -386,6 +386,16 @@ void UFortGameplayMessageDispatcherComponent::HookMessageComponents()
     }
     Hooks::RedirectCall(L"AFortPlayerController::ServerUpdateMessageComponents_Implementation -> UFortGameplayMessageComponentBase::SetChannelId",
         reinterpret_cast<uint8_t*>(SetChannelIdCall), reinterpret_cast<void*>(&UFortGameplayMessageComponentBase::SetChannelIdCall));
+    // 10.40 (0x1CC4700) and later also have SetChannelId as a UFunction, whose exec calls the shared empty function.
+    UFunction* const SetChannelId = UFortGameplayMessageComponentBase::FindStaticFunction_SetChannelId();
+    uint8_t* const SetChannelIdNative = SetChannelId ? Finder::ImplementationCall(SetChannelId) : nullptr;
+    const bool bSetChannelIdStripped = SetChannelIdNative && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(SetChannelIdNative), 1, 5));
+    if (bSetChannelIdStripped)
+    {
+        SetChannelId->SetNativeFunc(&UFortGameplayMessageComponentBase::execSetChannelId);
+    }
+    UE_LOG(LogFort, Log, TEXT("Finder: UFortGameplayMessageComponentBase::SetChannelId %s"), !SetChannelId ? TEXT("is not a UFunction in this build")
+        : bSetChannelIdStripped ? TEXT("is stripped, restored") : TEXT("is native in this build"));
     const uintptr_t Base = Finder::ImageBase();
     UE_LOG(LogFort, Log, TEXT("Finder: Creative's channels are stripped (SendTriggerMessage's exec +0x%llX), restored: the message components register on their island's ")
         TEXT("dispatcher (OnRegister slot 0x%X, EndPlay 0x%X, %d classes), ServerUpdateMessageComponents_Implementation's SetChannelId call +0x%llX"),

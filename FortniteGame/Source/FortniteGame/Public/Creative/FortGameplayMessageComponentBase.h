@@ -4,6 +4,7 @@
 #include "GameplayTagContainer.h"
 #include "Reflection.h"
 #include "UObject/ScriptDelegates.h"
+#include "UObject/Stack.h"
 
 class UFortGameplayMessageDispatcherComponent;
 
@@ -13,13 +14,14 @@ class UFortGameplayMessageDispatcherComponent;
 class UFortGameplayMessageComponentBase : public UActorComponent
 {
     DefineUnrealClass(UFortGameplayMessageComponentBase, FortniteGame)
+    DefineUFunction(SetChannelId)
 
 public:
     DefineUProperty(FMulticastScriptDelegate, OnChannelIdsReplicated)
     DefineUProperty(FGameplayTagContainer, ChannelIds)
 
-    // Epic's SetChannelId (a UFunction by 21.40; 9.20/9.21's ServerUpdateMessageComponents_Implementation calls the
-    // shared empty function in its place).
+    // A UFunction by 10.40 (9.41 has none). The body is stripped: ServerUpdateMessageComponents_Implementation and the exec both call
+    // the shared empty function in its place.
     void SetChannelId(const FGameplayTagContainer& NewChannelIds);
 
     // The dispatcher of the island the owner is in, else null.
@@ -28,4 +30,6 @@ public:
     static bool HasChannelIds() { return Member_ChannelIds.IsAvailable(); }
 
     static void SetChannelIdCall(UFortGameplayMessageComponentBase* This, const FGameplayTagContainer& NewChannelIds);
+
+    DECLARE_FUNCTION(execSetChannelId);
 };

@@ -4,6 +4,7 @@
 #include "Creative/FortGameplayReceiverMessageComponent.h"
 #include "Creative/FortVolume.h"
 #include "Templates/Casts.h"
+#include "UObject/UnrealType.h"
 
 void UFortGameplayMessageComponentBase::SetChannelId(const FGameplayTagContainer& NewChannelIds)
 {
@@ -36,11 +37,30 @@ void UFortGameplayMessageComponentBase::SetChannelIdCall(UFortGameplayMessageCom
     }
 }
 
+// BP_StormController_C's SpawnStormShield hands its own channels to the storm it spawns with this.
+DEFINE_FUNCTION(UFortGameplayMessageComponentBase::execSetChannelId)
+{
+    FGameplayTagContainer Z_Param_NewChannelIdsTemp;
+    const FGameplayTagContainer& Z_Param_Out_NewChannelIds = P_STACK.StepCompiledInRef<UStructProperty, FGameplayTagContainer>(&Z_Param_NewChannelIdsTemp);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortGameplayMessageComponentBase*>(Context)->SetChannelId(Z_Param_Out_NewChannelIds);
+    P_NATIVE_END;
+}
+
 UFortGameplayMessageDispatcherComponent* UFortGameplayMessageComponentBase::GetDispatcher() const
 {
     AActor* Owner = GetOwner();
     AFortVolumeManager* VolumeManager = Owner ? AFortVolumeManager::Get(Owner) : nullptr;
     AFortVolume* Volume = VolumeManager ? VolumeManager->GetVolumeForActor(Owner) : nullptr;
+    // GetVolumeForActor wants the actor's whole bounds, non-colliding meshes too, inside the island's box (12.61
+    // 0x1C6C7F0, 0x1C5A740). A storm's wall is a cylinder mesh scaled to the storm, so it can be larger than the island it
+    // is on: a component with a channel then takes the island its owner's location is in.
+    const FGameplayTagContainer& Channels = ChannelIds;
+    if (!Volume && VolumeManager && Channels.Num() > 0)
+    {
+        Volume = VolumeManager->GetVolumeForLocation(Owner->GetTransform().Translation);
+    }
     if (!Volume)
     {
         return nullptr;

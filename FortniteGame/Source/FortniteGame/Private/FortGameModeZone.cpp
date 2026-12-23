@@ -64,6 +64,7 @@
 #include "Log.h"
 #include "HAL/PlatformTime.h"
 #include "Natives.h"
+#include "Pawns/FortAIPawn.h"
 #include "ObjectLayout.h"
 #include "UObject/Class.h"
 #include "UObject/UnrealType.h"
@@ -376,6 +377,8 @@ void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManage
         return;
     }
 
+    // Before the missions, whose scripts arm the defenders and survivors they spawn.
+    AFortAIPawn::BindWeaponEquipped(GetWorld());
     PlacePlayerSpawnPad(WorldManager);
     if (AFortGameModeEndless* Endless = Cast<AFortGameModeEndless>(reinterpret_cast<UObject*>(this)))
     {

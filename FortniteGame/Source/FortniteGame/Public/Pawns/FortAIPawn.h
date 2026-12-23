@@ -6,6 +6,7 @@
 #include "Misc/Guid.h"
 #include "Pawns/FortPawn.h"
 #include "UObject/Stack.h"
+#include "UObject/WeakObjectPtr.h"
 
 class ABuildingTrapDefender;
 class AFortInventory;
@@ -90,10 +91,30 @@ public:
     void RegisterAdditionalGameplayModifiers(const TArray<UFortGameplayModifierItemDefinition*>& ModifierDefinitions);
     void SetDisplayName(const FText& Name);
 
+    // The missions' own defenders and survivors (13.00's Mission_FarmsteadFort, Mission_SurvivorPinnedDown and
+    // BP_SurvivorAnchor; a 7.40 server's log has the refusals below) are armed with EquipWeaponDefinition and an empty
+    // guid, so their weapon has no item. Its fire ability has a durability cost: UFortGameplayAbility::CheckCost (7.20
+    // 0xACCEA0, 7.40 0xB0314E) looks the weapon's ItemEntryGuid up in the pawn's inventory and refuses the shot without
+    // it ("has a durability cost but the owner doesnt have the item!"). This gives the weapon an item there, the game's
+    // own, and the weapon its guid.
+    void GiveItemForWeapon(AFortWeapon* Weapon);
+    // A best guess at where: the equip has no stripped call on the way (7.40 0x1389DB0, 21.40 the same). It puts the guid
+    // on the weapon, makes it the CurrentWeapon, then broadcasts OnWeaponEquippedDelegate, which each AI pawn binds as it
+    // spawns. Save the World's worlds only: Battle Royale's AI pawns are left as they are.
+    static void BindWeaponEquipped(UWorld* World);
+
     static void HookNatives();
     static void HookVTables();
 
 private:
+    void HandleItemlessWeaponEquipped();
+    DECLARE_FUNCTION(execHandleItemlessWeaponEquipped);
+    static inline UFunction* HandleItemlessWeaponEquippedFunction = nullptr;
+    static inline FWeakObjectPtr WeaponEquippedWorld;
+    // AFortPawn's native, where there is no delegate to bind.
+    DECLARE_FUNCTION(execEquipWeaponDefinition);
+    static inline FNativeFuncPtr EquipWeaponDefinitionOG = nullptr;
+
     // The pawn's death handler (4.0 0xEEBAC0, AFortAIPawn's slot 0x123): after a death that isn't a knock-down, the pawn
     // drops its loot.
     static void HandleDeathHK(AFortAIPawn* This, float Damage, const FGameplayTagContainer& DamageTags, const FVector& Momentum, const void* HitInfo, void* Arg5, void* Arg6);

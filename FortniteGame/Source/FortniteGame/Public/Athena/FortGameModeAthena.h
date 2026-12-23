@@ -499,6 +499,10 @@ public:
     // The Logout that K2_OnLogout prepared kills the leaver's pawn instead of just taking them out: OnPawnDied does it all.
     void NoteKilledLeaving(AFortPlayerControllerAthena* Controller);
 
+    // The builds that keep the pawn-death handler (up to 1.9), from the stripped call it makes before it takes the player
+    // out of the match: the win check over Core's bots that OnPawnDied does on the later ones.
+    void PrepareAlivePlayerRemoval(AFortPlayerControllerAthena* Player);
+
     // That player's controller is destroyed (AActor::OnDestroyed), Logout done.
     void HandlePlayerDestroyed(AActor* DestroyedActor);
 

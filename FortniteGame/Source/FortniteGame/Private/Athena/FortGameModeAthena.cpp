@@ -536,7 +536,8 @@ namespace
         // ApplyContainerSpawnPercents left the spawn percents to the bus.
         bool bSpawnPercentsWaitForAircraft = false;
         bool bAircraftHandled = false;
-        // A player left since the last CheckMatchPlayers (HandlePlayerStateDestroyed): the game's Logout took them out of
+        // A player left since the last CheckMatchPlayers (HandlePlayerStateDestroyed), or died where the build's own handler
+        // takes them out (PrepareAlivePlayerRemoval): the game's Logout took them out of
         // the alive players, which is one of the moments the game checks the win.
         bool bPlayerLeft = false;
         // The tick after GamePhaseChanged (RunGamePhase); where it can't be bound, CheckGamePhase's.
@@ -5324,7 +5325,7 @@ void AFortGameModeAthena::K2_OnLogout(AController* ExitingController)
     AFortGameStateAthena* GameState = Player ? AthenaGameStateOf(this) : nullptr;
     AFortPlayerStateAthena* State = GameState ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Player->PlayerState))) : nullptr;
     const TArray<AFortPlayerControllerAthena*>& Alive = AlivePlayers;
-    if (!State || !Natives::AFortPlayerControllerAthena_SetTeamPlace || GameState->GamePhase <= EAthenaGamePhase::GetWarmup()
+    if (!State || GameState->GamePhase <= EAthenaGamePhase::GetWarmup()
         || GameState->GamePhase >= EAthenaGamePhase::GetEndGame() || !Alive.Contains(Player) || AFortPlayerControllerAthena::IsCreativeMatch(this))
     {
         return;
@@ -5332,9 +5333,18 @@ void AFortGameModeAthena::K2_OnLogout(AController* ExitingController)
     // The end of the leaving: AController::Destroyed runs Logout, then AActor::Destroyed broadcasts OnDestroyed.
     reinterpret_cast<AActor*>(Player)->OnDestroyed.AddUniqueDynamic(this, PlayerDestroyedHandler->GetFName());
 
+    FCoreAthenaBotManager* BotManager = FCoreAthenaBotManager::Get();
+    if (!Natives::AFortPlayerControllerAthena_SetTeamPlace)
+    {
+        // Up to 1.9 only the win check: the place's native isn't looked for where the pawn-death handler is the build's own.
+        if (BotManager)
+        {
+            BotManager->HoldNativeWinCheck(GameState, IsSquadPlay(GameState));
+        }
+        return;
+    }
     State->SecondsAlive = State->GetSecondsAlive();
     const uint8_t Team = static_cast<uint8_t>(State->TeamIndex);
-    FCoreAthenaBotManager* BotManager = FCoreAthenaBotManager::Get();
     bool bTeamOut = !BotManager || !BotManager->HasPlayersTeamBotsLeft(Team);
     for (AFortPlayerControllerAthena* Other : Alive)
     {
@@ -5378,6 +5388,31 @@ void AFortGameModeAthena::NoteKilledLeaving(AFortPlayerControllerAthena* Control
     {
         Player->bLeftAsLast = false;
     }
+#endif
+}
+
+void AFortGameModeAthena::PrepareAlivePlayerRemoval(AFortPlayerControllerAthena* Player)
+{
+#if WITH_SERVER_CODE
+    // 1.7.2's own handler (0x437C30) calls the zone's first, with the stripped inventory drop in it, then gives the place and
+    // calls RemoveFromAlivePlayers (0x3FAE10). That one's solo win is the count from before above 1 (PlayersLeft, which has
+    // Core's bots in it) with one alive player after: of two players among bots, one died and the other won at once.
+    // Only for that death: 1.9's handler also reads PlayersLeft for what the player outlived. TeamsLeft is left alone, the
+    // place is read from it.
+    AFortGameStateAthena* GameState = !Natives::AFortGameModeAthena_RemoveFromAlivePlayers ? AthenaGameStateOf(this) : nullptr;
+    FCoreAthenaBotManager* BotManager = GameState ? FCoreAthenaBotManager::Get() : nullptr;
+    const TArray<AFortPlayerControllerAthena*>& Alive = AlivePlayers;
+    if (!BotManager || GameState->GamePhase <= EAthenaGamePhase::GetWarmup() || !Alive.Contains(Player))
+    {
+        return;
+    }
+    if (Alive.Num() == 2)
+    {
+        BotManager->HoldNativeWinCheck(GameState, false);
+    }
+    // The bots' recount and win check, the tick after.
+    MatchEventsOf(this).bPlayerLeft = true;
+    HandlePawnDied();
 #endif
 }
 

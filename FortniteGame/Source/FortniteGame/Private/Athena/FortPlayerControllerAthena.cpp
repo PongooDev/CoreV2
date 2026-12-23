@@ -771,6 +771,10 @@ void AFortPlayerControllerAthena::PawnDiedInventoryDropCall(AFortPlayerControlle
     {
         AthenaController->DropInventoryOnDeath(DeadPawn);
         PlaceAtDeathLocation(AthenaController, DeadPawn);
+        if (AFortGameModeAthena* const AthenaGameMode = AFortGameModeAthena::GetCurrent(AthenaController))
+        {
+            AthenaGameMode->PrepareAlivePlayerRemoval(AthenaController);
+        }
         // The pawn dies because its player leaves (PawnLeavingGame): a Creative match is over for them (#696).
         AFortGameModeAthena* GameMode = AthenaController->IsDisconnecting() ? AFortGameModeAthena::GetCurrent(AthenaController) : nullptr;
         if (GameMode)

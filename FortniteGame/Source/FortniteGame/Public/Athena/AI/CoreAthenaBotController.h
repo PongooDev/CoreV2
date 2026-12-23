@@ -820,6 +820,10 @@ private:
     void CancelReload();
     // In a fight: an enemy in sight, or hurt in the last few seconds (outside the storm).
     bool IsInCombat(float Now) const;
+    // In combat and taking part in it: a bot without a gun leaves an enemy it only sees alone (RangeAttack), so the sight of
+    // one doesn't keep it from breaking free where it is stuck (3.7 and 10.40 logs: unarmed bots held on the roof they
+    // landed on for 40-120 s, each in sight of another).
+    bool IsFighting(float Now) const;
     // Whether the heal under way breaks off: the bot was hit since it began, or an enemy in sight is within 60 m or shoots
     // its way (Core's). One far off that does neither doesn't stop it, as it wouldn't a player.
     bool ShouldBreakOffHeal();

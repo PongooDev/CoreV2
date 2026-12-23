@@ -3845,7 +3845,7 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         }
     }
     StopEmote();
-    if (HarvestTarget.Get() && IsInCombat(Now))
+    if (HarvestTarget.Get() && IsFighting(Now))
     {
         StopHarvesting();
     }
@@ -5041,6 +5041,11 @@ bool FCoreAthenaBotController::IsUnderThreat(float Now) const
 bool FCoreAthenaBotController::IsInCombat(float Now) const
 {
     return (CurrentTarget.Get() && bHasVisualLineOfSightOnTarget) || Now - LastHurtTime < 4.0f;
+}
+
+bool FCoreAthenaBotController::IsFighting(float Now) const
+{
+    return IsInCombat(Now) && (HasUsableWeapon() || Now - LastHurtTime < 4.0f);
 }
 
 bool FCoreAthenaBotController::ShouldBreakOffHeal()
@@ -9372,7 +9377,7 @@ bool FCoreAthenaBotController::FindBuildingInTheWay(float Now)
 {
 #if WITH_SERVER_CODE
     AFortPlayerPawnAthena* Pawn = GetPawn();
-    if (!Pawn || !bHasMoveGoal || IsInCombat(Now))
+    if (!Pawn || !bHasMoveGoal || IsFighting(Now))
     {
         return false;
     }
@@ -9432,7 +9437,7 @@ bool FCoreAthenaBotController::BreakDownFromRoof(float Now, const FVector& Below
     // floor): no path leads down from there (the roof's navmesh doesn't reach the ground, or the loot is in the house
     // under it), so it breaks the piece and drops through. On the ground or a rock there is nothing to break.
     AFortPlayerPawnAthena* Pawn = GetPawn();
-    if (!Pawn || HarvestTarget.Get() || IsInCombat(Now))
+    if (!Pawn || HarvestTarget.Get() || IsFighting(Now))
     {
         return false;
     }
@@ -9744,7 +9749,7 @@ bool FCoreAthenaBotController::FreeItself(float Now, const wchar_t* Why)
     // A stuck player doesn't walk back and forth: they break the wall that holds them in, break the floor to get down,
     // or build up and over what they can't walk up (Chapter 2's bots ramp up hills and out of holes the same way).
     AFortPlayerPawnAthena* Pawn = GetPawn();
-    if (!Pawn || !bHasMoveGoal || IsInCombat(Now) || HarvestTarget.Get() || BuildQueue.Descriptors.Num() > 0 || Pawn->bIsDBNO)
+    if (!Pawn || !bHasMoveGoal || IsFighting(Now) || HarvestTarget.Get() || BuildQueue.Descriptors.Num() > 0 || Pawn->bIsDBNO)
     {
         return false;
     }
@@ -9961,7 +9966,7 @@ bool FCoreAthenaBotController::BreakUpThroughCeiling(float Now, const FVector& L
 {
 #if WITH_SERVER_CODE
     AFortPlayerPawnAthena* Pawn = GetPawn();
-    if (!Pawn || HarvestTarget.Get() || IsInCombat(Now))
+    if (!Pawn || HarvestTarget.Get() || IsFighting(Now))
     {
         return false;
     }
@@ -10846,7 +10851,7 @@ bool FCoreAthenaBotController::Harvest(float Now)
     // have no counterpart; 12.30's AI_skill_phoebe_bot_harvest holds only DelayBetweenHarvest, DeviationTimeBetweenHarvest,
     // HarvestingMaxDistance and WeakSpotHitProbability, and BT_Phoebe_Gameplay no harvest-amount check).
     const int32_t Total = Materials[0] + Materials[1] + Materials[2];
-    if (IsInCombat(Now) || (!bHarvestToUnstick && Total >= 300))
+    if (IsFighting(Now) || (!bHarvestToUnstick && Total >= 300))
     {
         if (Target)
         {
@@ -11984,7 +11989,7 @@ void FCoreAthenaBotController::TryToUnstuck(float Now)
     // path and the steering taking turns, or the detour and back moved them more than the 60 cm below between two
     // looks, so that check never counted up, and the one above needs 15 s and a goal 10 m away).
     const bool bBusy = HarvestTarget.Get() || BuildQueue.Descriptors.Num() > 0;
-    if (bMoving && !bBusy && !IsInCombat(Now))
+    if (bMoving && !bBusy && !IsFighting(Now))
     {
         if (ConfineSince < 0.0f || Dist2D(Location, ConfineAnchor) > 250.0f)
         {

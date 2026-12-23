@@ -435,6 +435,13 @@ namespace Natives
     // 0x1244C48): `or dword ptr [rbx+254h], 1; mov rax, [rbx+270h] (CachedServerManager); mov edx, [rbx+254h];
     // mov ecx, [rax+0D70h]; mov [rbx+258h], ecx`. Only the constructor writes it. Finder::ResolvePhoebeLootLive.
     inline ptrdiff_t UFortServerBotManagerAthena_LastNewPickupLootTimeOffset = -1;
+    // 13.40 (CL-14113327): the loot tracking moved to UAthenaAIServiceLoot (21.40's names), so both offsets above stay -1
+    // there. Finder::ResolveAthenaAIServiceLootLive: its octree (+0x200) and its register functions (0x1E27800, 0x1E27540
+    // and 0x1E27CB0), which LookForExistingLootActors (0x1E1E4F0) calls.
+    inline ptrdiff_t UAthenaAIServiceLoot_LootOctreeOffset = -1;
+    inline void (*UAthenaAIServiceLoot_RegisterPickupLoot)(UObject* Service, AActor* Pickup) = nullptr;
+    inline void (*UAthenaAIServiceLoot_RegisterChestLoot)(UObject* Service, AActor* Container, uint8_t State) = nullptr;
+    inline void (*UAthenaAIServiceLoot_RegisterSupplyDrop)(UObject* Service, AActor* SupplyDrop) = nullptr;
     // 11.00: UFortAthenaBTService_PickUpLoot::OnBecomeRelevant's lea of the observer it binds to
     // AIEvaluator_Loot_InteractionExecutionStatus (CL-9562734 0x126C4D5, CL-9603448 0x126CB95): the shared
     // `mov al, 1; ret`. Finder::ResolvePhoebeLootLive.

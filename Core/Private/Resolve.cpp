@@ -29253,6 +29253,98 @@ bool Finder::ResolveAthenaNavSystemRemoveNavigationLocks()
     return true;
 }
 
+bool Finder::ResolveAthenaAIServiceLootLive()
+{
+    static bool bSearched = false;
+    static bool bResolved = false;
+    if (bSearched)
+    {
+        return bResolved;
+    }
+    UClass* const Class = FindObject<UClass>(nullptr, L"/Script/FortniteGame.AthenaAIServiceLoot");
+    if (!Class || !Natives::FAILootOctree_AddLootActor)
+    {
+        // ResolvePhoebeLootLive has to come first.
+        return false;
+    }
+    bSearched = true;
+    // 13.40 (CL-14113327): the two events' code, from their execs. Each is P_FINISH and a jmp (0x2D03330 to 0x1E30890)
+    // without unwind data, which DecodedDirectBranches can't walk; one with unwind data ends in a call.
+    const auto Implementation = [](UFunction* Function) -> uintptr_t
+    {
+        const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
+        if (!IsInText(Exec))
+        {
+            return 0;
+        }
+        if (!Finder::FunctionEnd(Exec))
+        {
+            const uintptr_t Jump = FindInstruction(Exec, Exec + 0x20, { 0xE9 });
+            const uintptr_t Target = Jump ? Finder::RelativeTarget(Jump, 1, 5) : 0;
+            return IsInText(Target) && Finder::FunctionStart(Target) == Target ? Target : 0;
+        }
+        uintptr_t Last = 0;
+        for (const auto& [Site, Target] : Finder::DecodedDirectBranches(Exec))
+        {
+            Last = IsInText(Target) && Finder::FunctionStart(Target) == Target ? Target : Last;
+        }
+        return Last;
+    };
+    const uintptr_t UpdateMovingLoots = Implementation(Class->FindFunctionByName(FName(L"UpdateMovingLoots", FNAME_Find)));
+    const uintptr_t UpdateSupplyDropStatus = Implementation(Class->FindFunctionByName(FName(L"UpdateSupplyDropStatus", FNAME_Find)));
+    // RegisterPickupLoot (0x1E27800) starts UpdateMovingLoots' timer (0x1E27B5F, as the function itself does again) and
+    // RegisterSupplyDrop (0x1E27CB0) UpdateSupplyDropStatus' (0x1E27E54).
+    const auto OtherBinder = [](uintptr_t Callback) -> uintptr_t
+    {
+        TArray<uintptr_t> Found;
+        for (const uintptr_t Ref : Callback ? Finder::AddressRefs(Callback) : std::vector<uintptr_t>())
+        {
+            const uintptr_t Function = Finder::FunctionStart(Ref);
+            if (Function && Function != Callback)
+            {
+                Found.AddUnique(Function);
+            }
+        }
+        return Found.Num() == 1 ? Found[0] : 0;
+    };
+    const uintptr_t Pickup = OtherBinder(UpdateMovingLoots);
+    const uintptr_t SupplyDrop = OtherBinder(UpdateSupplyDropStatus);
+    // RegisterChestLoot (0x1E27540): AddLootActor's one other caller that LookForExistingLootActors (0x1E1E4F0) calls, as it
+    // does both of the above.
+    TArray<uintptr_t> Chests;
+    for (const uintptr_t Site : Pickup && SupplyDrop ? Finder::CallsTo(reinterpret_cast<uintptr_t>(Natives::FAILootOctree_AddLootActor), false) : std::vector<uintptr_t>())
+    {
+        const uintptr_t Function = Finder::FunctionStart(Site);
+        if (!Function || Function == Pickup || Function == SupplyDrop || Function == UpdateSupplyDropStatus || Function == UpdateMovingLoots)
+        {
+            continue;
+        }
+        for (const uintptr_t Call : Finder::CallsTo(Function, false))
+        {
+            const uintptr_t Caller = Finder::FunctionStart(Call);
+            const uintptr_t CallerEnd = Caller ? Finder::FunctionEnd(Caller) : 0;
+            if (CallerEnd > Caller && CallWithin(Caller, CallerEnd - Caller, Pickup) && CallWithin(Caller, CallerEnd - Caller, SupplyDrop))
+            {
+                Chests.AddUnique(Function);
+            }
+        }
+    }
+    bResolved = Chests.Num() == 1 && Natives::UAthenaAIServiceLoot_LootOctreeOffset > 0;
+    if (!bResolved)
+    {
+        Log::Error(L"Finder: UAthenaAIServiceLoot's register functions not found (UpdateMovingLoots 0x{:X}, UpdateSupplyDropStatus 0x{:X}, RegisterPickupLoot 0x{:X}, RegisterSupplyDrop 0x{:X}, {} for RegisterChestLoot, octree +0x{:X}), so Epic's bots find no loot",
+            UpdateMovingLoots ? UpdateMovingLoots - Finder::ImageBase() : 0, UpdateSupplyDropStatus ? UpdateSupplyDropStatus - Finder::ImageBase() : 0,
+            Pickup ? Pickup - Finder::ImageBase() : 0, SupplyDrop ? SupplyDrop - Finder::ImageBase() : 0, Chests.Num(), Natives::UAthenaAIServiceLoot_LootOctreeOffset);
+        return false;
+    }
+    Natives::UAthenaAIServiceLoot_RegisterPickupLoot = reinterpret_cast<decltype(Natives::UAthenaAIServiceLoot_RegisterPickupLoot)>(Pickup);
+    Natives::UAthenaAIServiceLoot_RegisterChestLoot = reinterpret_cast<decltype(Natives::UAthenaAIServiceLoot_RegisterChestLoot)>(Chests[0]);
+    Natives::UAthenaAIServiceLoot_RegisterSupplyDrop = reinterpret_cast<decltype(Natives::UAthenaAIServiceLoot_RegisterSupplyDrop)>(SupplyDrop);
+    Log::Info(L"Finder: UAthenaAIServiceLoot::RegisterPickupLoot at 0x{:X}, RegisterChestLoot at 0x{:X}, RegisterSupplyDrop at 0x{:X}, its loot octree at +0x{:X}", Pickup - Finder::ImageBase(),
+        Chests[0] - Finder::ImageBase(), SupplyDrop - Finder::ImageBase(), Natives::UAthenaAIServiceLoot_LootOctreeOffset);
+    return true;
+}
+
 bool Finder::ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable, int32_t Slots, int32_t PlayerBotPawnOffset, int32_t InventoryOffset)
 {
     static bool bSearched = false;
@@ -29263,6 +29355,7 @@ bool Finder::ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable
     }
     bSearched = true;
     const auto Disp32 = [](uintptr_t Address) { return *reinterpret_cast<const int32_t*>(Address); };
+    const bool bLootService = FindObject<UClass>(nullptr, L"/Script/FortniteGame.AthenaAIServiceLoot") != nullptr;
 
     // FAILootOctree::AddLootActor: of the functions with the "AILootOctree" scope (Add, Remove, the loot evaluator's
     // gather), the one UFortServerBotManagerAthena::UpdateSupplyDropStatus (CL-9562734 0x13D3E60) calls as
@@ -29308,8 +29401,9 @@ bool Finder::ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable
         if (Matches == 1)
         {
             Natives::FAILootOctree_AddLootActor = reinterpret_cast<decltype(Natives::FAILootOctree_AddLootActor)>(Found);
-            Natives::UFortServerBotManagerAthena_LootOctreeOffset = FoundOffset;
-            Log::Info(L"Finder: FAILootOctree::AddLootActor at 0x{:X}, the bot manager's loot octree at +0x{:X}", Found - Finder::ImageBase(), FoundOffset);
+            // 13.40 (CL-14113327) moved the octree and LastNewPickupLootTime to UAthenaAIServiceLoot.
+            (bLootService ? Natives::UAthenaAIServiceLoot_LootOctreeOffset : Natives::UFortServerBotManagerAthena_LootOctreeOffset) = FoundOffset;
+            Log::Info(L"Finder: FAILootOctree::AddLootActor at 0x{:X}, the {}'s loot octree at +0x{:X}", Found - Finder::ImageBase(), bLootService ? L"loot service" : L"bot manager", FoundOffset);
         }
         else
         {
@@ -29397,7 +29491,11 @@ bool Finder::ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable
                 }
             }
         }
-        if (Matches == 1)
+        if (Matches == 1 && bLootService)
+        {
+            Log::Info(L"Finder: the loot service's LastNewPickupLootTime at +0x{:X}", Found);
+        }
+        else if (Matches == 1)
         {
             Natives::UFortServerBotManagerAthena_LastNewPickupLootTimeOffset = Found;
             Log::Info(L"Finder: the bot manager's LastNewPickupLootTime at +0x{:X}", Found);

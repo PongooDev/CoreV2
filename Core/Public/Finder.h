@@ -869,6 +869,9 @@ namespace Finder
     // UAthenaNavSystem_ReleaseInitialBuildingLockIndex). False when the log or the function isn't found.
     bool ResolveAthenaNavSystemRemoveNavigationLocks();
     bool ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable, int32_t Slots, int32_t PlayerBotPawnOffset, int32_t InventoryOffset);
+    // 13.40+: UAthenaAIServiceLoot's register functions and octree (Natives::UAthenaAIServiceLoot_*), after
+    // ResolvePhoebeLootLive. False on a build without the class.
+    bool ResolveAthenaAIServiceLootLive();
     // From 11.00: the offset on the bot's pawn of the multicast delegate UFortAthenaBTService_ManageWeapon's
     // OnBecomeRelevant (BecomeRelevant) adds its targeting handler to: mov r15, [rsi+PlayerBotPawn]; ...; add r15, imm32
     // (CL-9562734 0x12442C3/0x12442EC, CL-9603448 0x1244983/0x12449AC). Zero where not found.

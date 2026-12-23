@@ -2140,6 +2140,7 @@ void AFortAthenaAIBotController::HookCallSites()
         && Finder::ResolvePhoebeLootLive(*reinterpret_cast<void***>(PickUpLootDefault), ServiceDefault ? *reinterpret_cast<void***>(ServiceDefault) : nullptr, 0x70,
             Member_PlayerBotPawn.GetOffsetChecked(), Member_Inventory.GetOffsetChecked()))
     {
+        Finder::ResolveAthenaAIServiceLootLive();
         if (Natives::AFortAthenaAIBotController_DropItemsOnDeathCall)
         {
             Hooks::RedirectCall(L"AFortAthenaAIBotController::DropItemsOnDeath", Natives::AFortAthenaAIBotController_DropItemsOnDeathCall, reinterpret_cast<void*>(&DropItemsOnDeathCall));

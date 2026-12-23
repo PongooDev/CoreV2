@@ -1170,6 +1170,7 @@ private:
     int32_t ClimbForward = 0;
     int32_t ClimbCells = 0;
     // A bridge's length instead (FCoreAthenaBotBuildingQueue's BridgeLength): the bot goes over it, onto the far side.
+    // Also that of a ramp out of where it was stuck, to just past its top.
     float ClimbBridgeLength = 0.0f;
     // The downed teammate a box was already tried for (ReviveTeammate).
     TWeakObjectPtr<AFortPlayerPawnAthena> ReviveBoxPawn;

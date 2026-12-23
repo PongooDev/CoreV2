@@ -3916,7 +3916,7 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         // is done (ChooseGoal: it turned back and forth between two of them, re-choosing each frame), and when it is,
         // the next one.
         const bool bArmed = HasUsableWeapon();
-        // Over the bridge it just built (BridgeGap), before its goal turns it off the side.
+        // Over the bridge (BridgeGap) or up the ramp out (BuildWayUp) it just built, before its goal turns it off the side.
         if (ClimbBridgeLength > 0.0f && !HealingItem && ClimbRamp(Now))
         {
             Intent = L"bridge";
@@ -10422,7 +10422,7 @@ bool FCoreAthenaBotController::StartBuildingQueue(float Now, const FVector& Towa
         return false;
     }
     BuildQueue.Descriptors = MoveTemp(Clear);
-    if (bClimb)
+    if (bClimb || bToUnstick)
     {
         // Its own ramps are counted from the first; the last build's are no longer the ones to go up.
         ClimbCells = 0;
@@ -10459,7 +10459,7 @@ bool FCoreAthenaBotController::TickBuildingQueue(float Now)
     AFortPlayerPawnAthena* Pawn = GetPawn();
     UCharacterMovementComponent* Movement = Pawn ? static_cast<ACharacter*>(reinterpret_cast<APawn*>(Pawn))->CharacterMovement : nullptr;
     const FVector Location = LocationOf(Pawn);
-    if (!Pawn || !Movement || State != ECoreAthenaBotState::Landed || Pawn->bIsDBNO || (Movement->MovementMode != MoveWalking && !BuildQueue.bClimb && BuildQueue.BridgeLength <= 0.0f) || NextBuildPiece >= BuildQueue.Descriptors.Num()
+    if (!Pawn || !Movement || State != ECoreAthenaBotState::Landed || Pawn->bIsDBNO || (Movement->MovementMode != MoveWalking && !BuildQueue.bClimb && !BuildQueue.bToUnstick && BuildQueue.BridgeLength <= 0.0f) || NextBuildPiece >= BuildQueue.Descriptors.Num()
         || Location.X < BuildQueue.CellMinX || Location.X >= BuildQueue.CellMinX + BuildingCellSize || Location.Y < BuildQueue.CellMinY || Location.Y >= BuildQueue.CellMinY + BuildingCellSize)
     {
         ClearBuildingQueue();
@@ -10536,7 +10536,7 @@ bool FCoreAthenaBotController::TickBuildingQueue(float Now)
         ClimbBridgeLength = BuildQueue.BridgeLength;
         ClimbEndTime = Now + 4.0f + 2.0f * static_cast<float>(ClimbCells);
     }
-    else if (BuildQueue.bClimb && Descriptor.BuildingType == ECoreOrientedConstructionBuildingType::RampForward && Descriptor.Location[0] == ClimbCells)
+    else if ((BuildQueue.bClimb || BuildQueue.bToUnstick) && Descriptor.BuildingType == ECoreOrientedConstructionBuildingType::RampForward && Descriptor.Location[0] == ClimbCells)
     {
         // A ramp to go up (ClimbRamp), if it goes on from the last one: with one left out below it, the bot would walk off
         // the end.
@@ -10545,6 +10545,12 @@ bool FCoreAthenaBotController::TickBuildingQueue(float Now)
         ClimbForward = BuildQueue.Forward;
         ClimbCells = Descriptor.Location[0] + 1;
         ClimbEndTime = Now + 4.0f + 2.0f * static_cast<float>(ClimbCells);
+        // One out of where it is stuck is gone up and off its top end. Left to its path, which doesn't know the ramp yet, the
+        // bot went back under it (3.7 log: 14 of a bot's ramps, each time still there 15 s later).
+        if (BuildQueue.bToUnstick)
+        {
+            ClimbBridgeLength = static_cast<float>(ClimbCells) * BuildingCellSize + 50.0f;
+        }
     }
     if (NextBuildPiece >= BuildQueue.Descriptors.Num() || Materials[BuildQueue.MaterialKind] < BuildingPieceCostOf(BuildQueue.MaterialKind))
     {

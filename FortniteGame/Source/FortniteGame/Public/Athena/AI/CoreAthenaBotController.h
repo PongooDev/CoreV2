@@ -16,6 +16,7 @@ class AAIController;
 class AActor;
 class APlayerState;
 class ABuildingContainer;
+class AAthenaCapturePoint;
 class AFortAthenaSupplyDrop;
 class ABuildingSMActor;
 class AFortAthenaAircraft;
@@ -500,6 +501,7 @@ public:
     // What a landed bot is going for (teammates leave each other's to them, so they loot apart), and where it wanders to.
     const void* GetLootTarget() const { return LootTarget.Get(); }
     const void* GetContainerTarget() const { return ContainerTarget.Get(); }
+    const AAthenaCapturePoint* GetCapturePointTarget() const { return CapturePointTarget.Get(); }
     const AFortAthenaSupplyDrop* GetSupplyDropTarget() const { return SupplyDropTarget.Get(); }
     bool GetWanderGoal(FVector& OutGoal) const { OutGoal = WanderGoal; return bHasWanderGoal; }
     // The outfit the bot wears this match (an AthenaCharacter item: its hero gives the bot its class tags).
@@ -795,6 +797,8 @@ private:
     // Food Fight with the barrier down: two bots in five near the other team's mascot shoot at it, one in five near its own
     // team's stays by it.
     bool FightForMascot(float Now);
+    // Disco Domination: an armed bot goes to the nearest floor that is up, and stays on it.
+    bool HoldCapturePoint(float Now);
     // Core's stand-in for the storm's damage, for a pawn the game's storm doesn't reach (bGameStormDamage false): outside
     // the circle, a few health a second by circle. A pawn the game's storm hurts is only logged, once a circle.
     void TakeStormDamage(float Now);
@@ -1354,6 +1358,12 @@ private:
     // FightForMascot's last shot at a mascot, and the shots in a row that took nothing from it.
     float LastMascotShotTime = -100.0f;
     int32_t MascotMisses = 0;
+    // HoldCapturePoint's floor, when the bot set off for it (it was last on it), when it looks for another, and when it
+    // dances next.
+    TWeakObjectPtr<AAthenaCapturePoint> CapturePointTarget;
+    float CapturePointTargetTime = 0.0f;
+    float NextCapturePointSearch = 0.0f;
+    float NextCapturePointDance = 0.0f;
     // Loot and containers the bot gave up on (out of reach: above or below it, or it got stuck on the way).
     TArray<const void*> Unreachable;
     // When the bot set off for its loot or container target: one it hasn't reached in a while is out of reach.

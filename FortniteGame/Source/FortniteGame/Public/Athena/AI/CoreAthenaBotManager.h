@@ -15,6 +15,7 @@
 
 class ABuildingContainer;
 class AAthenaBarrierObjective;
+class AAthenaCapturePoint;
 class AFortAthenaSupplyDrop;
 class AController;
 class FCoreAthenaBotManager;
@@ -87,6 +88,13 @@ struct FCoreAthenaBotMascot
     TWeakObjectPtr<AAthenaBarrierObjective> Mascot;
     FVector Location;
     uint8_t TeamNum = 0;
+};
+
+// One of Disco Domination's dance floors that is up.
+struct FCoreAthenaBotCapturePoint
+{
+    TWeakObjectPtr<AAthenaCapturePoint> CapturePoint;
+    FVector Location;
 };
 
 // A place bots land at (21.40's _SelectNextPOI): a named location (an AFortPoiVolume tagged Athena.Location.POI.*) or a
@@ -303,6 +311,9 @@ public:
     int32_t CountBotsGoingFor(const AFortAthenaSupplyDrop* SupplyDrop) const;
     // Food Fight's two mascots while they can be damaged; empty before the barrier is down and in every other mode.
     const TArray<FCoreAthenaBotMascot>& GetMascots() const { return Mascots; }
+    // Disco Domination's floors that are up, and a team's bots on one or on their way to it.
+    const TArray<FCoreAthenaBotCapturePoint>& GetCapturePoints() const { return CapturePoints; }
+    int32_t CountBotsAtCapturePoint(const AAthenaCapturePoint* CapturePoint, uint8_t TeamNum) const;
     // Navigation for the bots (Core's UAthenaNavSystem): whether the invoker navmesh is up.
     bool HasNavigation() const { return bHasNavigation; }
     AFortGameModeAthena* GetGameMode() const;
@@ -476,6 +487,7 @@ private:
     void RefreshLoot(float Now);
     void UpdateBarrier();
     void RefreshSupplyDrops();
+    void RefreshCapturePoints();
     void GatherContainers();
     // The landing spots (at the bus), the bus's path (its location sampled while it flies), and each bot's spot and
     // jump: spread over the reachable spots by their loot, or all at the best one with -CoreBotHotDrop.
@@ -586,6 +598,7 @@ private:
     FVector BarrierLocation;
     FVector BarrierRight;
     TArray<FCoreAthenaBotMascot> Mascots;
+    TArray<FCoreAthenaBotCapturePoint> CapturePoints;
     bool bHasNavigation = false;
     bool bNavigationTried = false;
     // FPlatformTime::Seconds; 0 before the first frame.

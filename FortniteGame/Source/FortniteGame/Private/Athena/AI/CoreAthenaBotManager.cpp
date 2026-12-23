@@ -8,6 +8,7 @@
 #include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Building/BuildingContainer.h"
 #include "Athena/AthenaBigBaseWall.h"
+#include "Athena/AthenaCapturePoint.h"
 #include "Athena/FortAthenaAircraft.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
@@ -4355,6 +4356,37 @@ int32_t FCoreAthenaBotManager::CountBotsGoingFor(const AFortAthenaSupplyDrop* Su
     return static_cast<int32_t>(Algo::CountIf(PlayerBots, [SupplyDrop](const auto& Bot) { return Bot->IsAlive() && Bot->GetSupplyDropTarget() == SupplyDrop; }));
 }
 
+void FCoreAthenaBotManager::RefreshCapturePoints()
+{
+#if WITH_SERVER_CODE
+    CapturePoints.Empty();
+    AFortGameModeAthena* Athena = GetGameMode();
+    if (!Athena || !AAthenaCapturePoint::HasActivated())
+    {
+        return;
+    }
+    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(Athena, AAthenaCapturePoint::StaticClass()))
+    {
+        AAthenaCapturePoint* CapturePoint = Cast<AAthenaCapturePoint>(Actor);
+        if (!CapturePoint || CapturePoint->IsPendingKill() || !CapturePoint->bActivated)
+        {
+            continue;
+        }
+        USceneComponent* CaptureComponent = AAthenaCapturePoint::HasCaptureComponent() ? static_cast<USceneComponent*>(CapturePoint->CaptureComponent) : nullptr;
+        CapturePoints.Add({ TWeakObjectPtr<AAthenaCapturePoint>(CapturePoint), CaptureComponent ? CaptureComponent->GetComponentLocation() : LocationOf(CapturePoint) });
+    }
+#endif
+}
+
+int32_t FCoreAthenaBotManager::CountBotsAtCapturePoint(const AAthenaCapturePoint* CapturePoint, uint8_t TeamNum) const
+{
+    return static_cast<int32_t>(Algo::CountIf(PlayerBots, [CapturePoint, TeamNum](const auto& Bot)
+    {
+        AFortPlayerStateAthena* PlayerState = Bot->IsAlive() && Bot->GetCapturePointTarget() == CapturePoint ? Bot->GetPlayerState() : nullptr;
+        return PlayerState && static_cast<uint8_t>(PlayerState->TeamIndex) == TeamNum;
+    }));
+}
+
 void FCoreAthenaBotManager::UpdateBarrier()
 {
 #if WITH_SERVER_CODE
@@ -4412,6 +4444,7 @@ void FCoreAthenaBotManager::RefreshLoot(float Now)
 #if WITH_SERVER_CODE
     UpdateBarrier();
     RefreshSupplyDrops();
+    RefreshCapturePoints();
     Loot.Empty();
     AFortGameModeAthena* Athena = GetGameMode();
     UClass* RangedClass = RangedWeaponClass();

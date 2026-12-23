@@ -34,6 +34,7 @@
 #include "Athena/FortAthenaLowGravZone.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortSafeZoneIndicator.h"
+#include "Athena/AthenaCapturePoint.h"
 #include "Athena/FortAthenaSupplyDrop.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
@@ -3979,6 +3980,10 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         else if (SearchContainer(Now, bArmed ? 1500.0f : 5000.0f))
         {
             Intent = L"search";
+        }
+        else if (HoldCapturePoint(Now))
+        {
+            Intent = L"objective";
         }
         else if (FightForMascot(Now))
         {
@@ -9010,6 +9015,96 @@ bool FCoreAthenaBotController::SearchContainer(float Now, float MaxDistance)
         return false;
     }
     MoveTowards(ContainerLocation, Now, 100.0f);
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool FCoreAthenaBotController::HoldCapturePoint(float Now)
+{
+#if WITH_SERVER_CODE
+    // Core's (Epic's bots never played Disco Domination). Standing on the floor is what captures it, for a bot as for a
+    // player. A team sends eight bots at most to one, so the rest go to the others or play on.
+    constexpr float MaxDistance = 30000.0f;
+    constexpr float FloorRadius = 350.0f;
+    constexpr int32_t MaxTeamBots = 8;
+    AFortPlayerPawnAthena* Pawn = GetPawn();
+    AFortPlayerStateAthena* PlayerState = GetPlayerState();
+    if (!Pawn || !PlayerState || Manager->GetCapturePoints().Num() == 0 || !HasUsableWeapon())
+    {
+        CapturePointTarget = nullptr;
+        return false;
+    }
+    // A fight on the floor goes on there; it goes back to it afterwards.
+    if (IsInCombat(Now))
+    {
+        return false;
+    }
+    const FVector Location = LocationOf(Pawn);
+    FVector LeashAround;
+    float LeashRadius = 0.0f;
+    const bool bLeashed = GetSquadLeash(LeashAround, LeashRadius);
+    const auto CanGoTo = [&](const FCoreAthenaBotCapturePoint& Entry)
+    {
+        return Entry.CapturePoint.Get() && !IsUnreachable(Entry.CapturePoint.Get()) && (!bLeashed || Dist2D(Entry.Location, LeashAround) <= LeashRadius) && IsOkToReachLocation(Entry.Location, Now);
+    };
+    const AAthenaCapturePoint* const Current = CapturePointTarget.Get();
+    const FCoreAthenaBotCapturePoint* Target = Current ? Manager->GetCapturePoints().FindByPredicate([Current](const FCoreAthenaBotCapturePoint& Entry) { return Entry.CapturePoint.Get() == Current; }) : nullptr;
+    if (!Target || !CanGoTo(*Target))
+    {
+        Target = nullptr;
+        CapturePointTarget = nullptr;
+    }
+    if (!Target && Now >= NextCapturePointSearch)
+    {
+        NextCapturePointSearch = Now + 3.0f;
+        float Best = MaxDistance;
+        for (const FCoreAthenaBotCapturePoint& Entry : Manager->GetCapturePoints())
+        {
+            const float Distance = Dist2D(Entry.Location, Location);
+            if (Distance < Best && CanGoTo(Entry) && Manager->CountBotsAtCapturePoint(Entry.CapturePoint.Get(), static_cast<uint8_t>(PlayerState->TeamIndex)) < MaxTeamBots)
+            {
+                Best = Distance;
+                Target = &Entry;
+            }
+        }
+        if (Target)
+        {
+            CapturePointTarget = Target->CapturePoint;
+            CapturePointTargetTime = Now;
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s goes for the dance floor %s %.0f m away"), *BotName, *NameOf(reinterpret_cast<UObject*>(CapturePointTarget.Get())), Best / 100.0f);
+        }
+    }
+    if (!Target)
+    {
+        return false;
+    }
+    if (Dist2D(Target->Location, Location) > FloorRadius || FMath::Abs(Target->Location.Z - Location.Z) > 500.0f)
+    {
+        // Not reached in 90 s: given up.
+        if (Now - CapturePointTargetTime > 90.0f)
+        {
+            MarkUnreachable(CapturePointTarget.Get());
+            CapturePointTarget = nullptr;
+            return false;
+        }
+        // Each to its own place on it.
+        const float Angle = static_cast<float>(BotIndex) * 2.4f;
+        MoveTowards(FVector(Target->Location.X + FMath::Cos(Angle) * FloorRadius * 0.5f, Target->Location.Y + FMath::Sin(Angle) * FloorRadius * 0.5f, Target->Location.Z), Now, 100.0f);
+        return true;
+    }
+    CapturePointTargetTime = Now;
+    StopMoving();
+    if (Now >= NextCapturePointDance)
+    {
+        const bool bFirst = NextCapturePointDance <= 0.0f;
+        NextCapturePointDance = Now + RandomRange(12.0f, 30.0f);
+        if (!bFirst)
+        {
+            PlayEmote(Now, 4.0f);
+        }
+    }
     return true;
 #else
     return false;

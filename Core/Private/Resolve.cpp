@@ -16266,6 +16266,46 @@ bool Finder::ResolveMatchAssignmentLive(void** GameModeVTable)
     return true;
 }
 
+bool Finder::ResolveWorldItemCanBeDroppedLive(ptrdiff_t CanBeDroppedOffset)
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::UFortWorldItem_CanBeDroppedIndex >= 0;
+    }
+    bSearched = true;
+
+    // 13.00 0x24BEAC0 (12.00 slot 0x7E, 12.61 and 13.00 0x7F, 13.30 0x82 0x25B6AA0): the definition through a virtual, its
+    // class, "movzx ebx, byte ptr [rbx+342h]; shr bl, 4; and bl, 1", then the game state's answer for the item's owner
+    // (0x1D7EDC0 there, a tail jump). 7.40's (slot 0x75) is the flag alone. The next slot reads the byte after it.
+    void** const WorldItemVTable = CdoVTable(L"/Script/FortniteGame.FortWorldItem");
+    // One function, not one slot: past the vtable's end comes another item class's, which may hold it again.
+    uintptr_t FoundFunction = 0;
+    int32_t Matches = 0;
+    int32_t Found = -1;
+    for (int32_t Index = 0; WorldItemVTable && CanBeDroppedOffset > 0 && Index < 0xC0; ++Index)
+    {
+        const uintptr_t Function = VTableEntry(WorldItemVTable, Index);
+        const uintptr_t End = Function && Finder::FunctionStart(Function) == Function ? Finder::FunctionEnd(Function) : 0;
+        if (Function != FoundFunction && End > Function && End - Function <= 0x200 && FindVirtualCall(Function, End) != 0
+            && Finder::ReadsMemberAt(Function, static_cast<int32_t>(CanBeDroppedOffset)))
+        {
+            ++Matches;
+            FoundFunction = Function;
+            Found = Index;
+        }
+    }
+    if (Matches != 1)
+    {
+        Log::Info(L"Finder: UFortWorldItem's CanBeDropped not found ({} candidates for the flag at +0x{:X}), a death's drop goes by the definition's flag alone", Matches,
+            CanBeDroppedOffset > 0 ? static_cast<int32_t>(CanBeDroppedOffset) : 0);
+        return false;
+    }
+    Natives::UFortWorldItem_CanBeDroppedIndex = Found;
+    Log::Info(L"Finder: UFortWorldItem's CanBeDropped is slot 0x{:X} (0x{:X})", Found, VTableEntry(WorldItemVTable, Found) - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveShouldDropItemLive(ptrdiff_t GameplayMutatorsOffset)
 {
     static bool bSearched = false;

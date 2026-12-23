@@ -185,6 +185,7 @@ public:
     DefineUProperty(FGameplayTag, SpecialActorPickupTag)
     static bool HasSpecialActorPickupTag() { return Member_SpecialActorPickupTag.IsAvailable(); }
     DefineBitfieldUProperty(bCanBeDropped)
+    static ptrdiff_t CanBeDroppedOffset() { return Member_bCanBeDropped.IsAvailable() ? Member_bCanBeDropped.GetOffsetChecked() : -1; }
     DefineBitfieldUProperty(bCanBeDepositedInStorageVault)
     DefineBitfieldUProperty(bPersistInInventoryWhenFinalStackEmpty)
     DefineBitfieldUProperty(bItemHasDurability)

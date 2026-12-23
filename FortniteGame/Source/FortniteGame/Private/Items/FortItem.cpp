@@ -490,6 +490,17 @@ int32_t UFortWorldItem::GetMaxStackRegen()
     return Definition ? Definition->GetMaxStackSize() : 0;
 }
 
+bool UFortWorldItem::CanBeDropped() const
+{
+    UFortWorldItem* const This = const_cast<UFortWorldItem*>(this);
+    if (Natives::UFortWorldItem_CanBeDroppedIndex >= 0)
+    {
+        return CallVirtual<bool>(This, Natives::UFortWorldItem_CanBeDroppedIndex);
+    }
+    const UFortWorldItemDefinition* const Definition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(static_cast<FFortItemEntry&>(This->ItemEntry).ItemDefinition));
+    return Definition && Definition->bCanBeDropped;
+}
+
 ptrdiff_t UFortWorldItem::ItemEntryOffset()
 {
     return Member_ItemEntry.GetOffsetChecked();

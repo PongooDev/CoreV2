@@ -431,9 +431,16 @@ void AFortPlayerControllerAthena::DropInventoryOnDeath(AFortPawn* DeadPawn)
     // Cobalt_InventoryOverride and Infiltration_InventoryOverride. It answers "no drop" then, so without the second answer
     // the player respawned with it. Its answer doesn't look at bCanBeDropped; Core asks only about what can be dropped, so
     // the pickaxe and the building pieces stay with a respawning player.
+    //
+    // The answer the mutators start from is the item's own (UFortWorldItem::CanBeDropped), as in the one death drop the
+    // builds still have whole, the bot controller's (13.30 0x1B34320, 0x1EAD0F0): on an island whose "Allow Item Drop" is
+    // off (AFortAthenaMutator_AllowItemDrop, the team settings' bAllowItemDrop) an eliminated player keeps what no
+    // "Eliminated Player's Items" setting says otherwise about.
     TArray<UFortWorldItem*> Drops;
     TArray<FGuid> DestroyedItems;
     int32_t Kept = 0;
+    // "Allow Item Drop" is an island's setting: elsewhere what can be dropped drops, without asking the item.
+    const bool bCreativeMatch = IsCreativeMatch(this);
     FFortItemList& ItemList = Inventory->Inventory;
     TArray<UFortWorldItem*>& Instances = ItemList.ItemInstances;
     for (int32_t Index = 0; Index < Instances.Num(); ++Index)
@@ -444,7 +451,7 @@ void AFortPlayerControllerAthena::DropInventoryOnDeath(AFortPawn* DeadPawn)
         if (ItemDefinition && ItemDefinition->bCanBeDropped && ItemDefinition->CanBePickupWithCount(ItemEntry->Count))
         {
             bool bShouldDestroy = false;
-            const bool bShouldDrop = ShouldDropItem(ItemDefinition, true, bShouldDestroy);
+            const bool bShouldDrop = ShouldDropItem(ItemDefinition, !bCreativeMatch || WorldItem->CanBeDropped(), bShouldDestroy);
             if (bShouldDestroy)
             {
                 DestroyedItems.Add(ItemEntry->ItemGuid);
@@ -766,6 +773,11 @@ void AFortPlayerControllerAthena::HookCallSites()
         // component's Mutators (mov rcx, [rdx+110h], 0xD6780F).
         Finder::ResolveShouldDropItemLive(AFortGameStateAthena::GameplayMutatorsOffset() >= 0 ? AFortGameStateAthena::GameplayMutatorsOffset()
             : (AFortGameStateAthena::HasMutatorListComponent() ? UFortMutatorListComponent::MutatorsOffset() : -1));
+    }
+    // Only a build whose mutators have a say in what a player can drop: before that the item's answer is its flag.
+    if (FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaMutator_AllowItemDrop"))
+    {
+        Finder::ResolveWorldItemCanBeDroppedLive(UFortWorldItemDefinition::CanBeDroppedOffset());
     }
 #endif
     // The pawn-death handler's stripped drop is redirected in both modes: AFortPlayerController::HookDropItemsOnPawnDestruction.

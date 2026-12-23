@@ -849,6 +849,9 @@ namespace Natives
     // Up to 10.x GetMaxStackRegen isn't virtual (9.30 CL-7095426 0x1670EE0).
     inline int32_t (*UFortWorldItem_GetMaxStackRegen)(UFortWorldItem* This) = nullptr;
     inline int32_t UFortWorldItem_SetDurabilityIndex = -1;
+    // Finder::ResolveWorldItemCanBeDroppedLive: UFortWorldItem's virtual that says whether the item can be dropped now
+    // (12.00 slot 0x7E, 13.00 0x7F, 13.30 0x82). -1 where not looked for or not found.
+    inline int32_t UFortWorldItem_CanBeDroppedIndex = -1;
     inline int32_t UFortNeverPersistItemDefinition_OnItemCountAddedIndex = -1;
     inline int32_t UFortNeverPersistItemDefinition_OnItemCountRemovedIndex = -1;
     inline int32_t AFortMissionManager_OnZoneEndIndex = -1;

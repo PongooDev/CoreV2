@@ -1046,6 +1046,9 @@ namespace Finder
     bool ResolveWorldItemSetNumInStackLive(ptrdiff_t RegenCooldownOffset, ptrdiff_t ItemEntryOffset);
     // UFortWorldItem::GetMaxStackRegen's slot, from UpdateRegenCooldownTimer. Needs SetNumInStack's slot.
     bool ResolveWorldItemMaxStackRegenLive();
+    // UFortWorldItem's virtual that says whether the item can be dropped now (Natives), the one of its slots that reads
+    // the definition's bCanBeDropped. CanBeDroppedOffset: that flag's byte in UFortWorldItemDefinition.
+    bool ResolveWorldItemCanBeDroppedLive(ptrdiff_t CanBeDroppedOffset);
     bool ResolveItemEntryStateLive();
     bool ResolveNeverPersistItemDefinitionLive();
     bool ResolveDisassemblyLive(UFunction* ServerDisassembleInventoryItem, UObject* PlayerControllerDefault);

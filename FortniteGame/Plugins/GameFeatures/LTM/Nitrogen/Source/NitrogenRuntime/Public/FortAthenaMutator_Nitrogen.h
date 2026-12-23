@@ -20,10 +20,12 @@ class AFortAthenaMutator_GameStartCountdown;
 class AFortAthenaMutator_SynchronizedTeleport;
 class AFortAthenaVehicle;
 class AFortPlayerControllerAthena;
+class AFortPlayerPawnAthena;
 class AFortPlayerStateAthena;
 class AFortTeamInfoAthena;
 class ANitrogenTraversePoint;
 class APlayerController;
+class UFortItemDefinition;
 class UNitrogenPlayerComponent;
 
 // 13.40's order.
@@ -111,6 +113,50 @@ struct FNitrogenVehicle
     static bool IsAvailable() { return Member_Vehicle.IsAvailable() && Member_PlayerlessStartServerTime.IsAvailable(); }
 };
 
+// What an eliminated player leaves, by their team's place (the last entry for the places after it).
+struct FNitrogenPickupItemToDropOnDeath
+{
+    DefineUnrealStruct(FNitrogenPickupItemToDropOnDeath, NitrogenRuntime)
+    DefineUStructProperty(FScalableFloat, bEnabled)
+    DefineUProperty(UFortItemDefinition*, PickupItemDef)
+    DefineUProperty(UClass*, PickupClass)
+    DefineUStructProperty(FScalableFloat, TimeBeforeDespawn)
+    DefineUStructProperty(FScalableFloat, bHidePickupForDyingPlayerTeam)
+    DefineUStructArrayProperty(FScalableFloat, PlacementBasedPickupDropCount)
+    DefineUStructProperty(FScalableFloat, TossDistance)
+    DefineUStructProperty(FScalableFloat, MinTeamScoreRequiredToDrop)
+
+    static bool IsAvailable()
+    {
+        return Member_bEnabled.IsAvailable() && Member_PickupItemDef.IsAvailable() && Member_PickupClass.IsAvailable() && Member_TimeBeforeDespawn.IsAvailable()
+            && Member_bHidePickupForDyingPlayerTeam.IsAvailable() && Member_PlacementBasedPickupDropCount.IsAvailable() && Member_TossDistance.IsAvailable()
+            && Member_MinTeamScoreRequiredToDrop.IsAvailable();
+    }
+};
+
+// A kind of star that lies on the map, by the tag of its places. SelectionWeight and ItemRarity choose between the kinds of
+// one place: 13.40 has one kind, so Core doesn't read them.
+struct FNitrogenPickupCashbagData
+{
+    DefineUnrealStruct(FNitrogenPickupCashbagData, NitrogenRuntime)
+    DefineUStructProperty(FScalableFloat, MinValue)
+    DefineUStructProperty(FScalableFloat, MaxValue)
+    DefineUProperty(UClass*, PickupClass)
+    DefineUProperty(UFortItemDefinition*, PickupItemDef)
+
+    // The map's values: IsAvailable checks the size.
+    struct alignas(8) FStorage
+    {
+        uint8_t Bytes[0x78];
+        FNitrogenPickupCashbagData& Get() { return *reinterpret_cast<FNitrogenPickupCashbagData*>(Bytes); }
+    };
+    static bool IsAvailable()
+    {
+        return Member_MinValue.IsAvailable() && Member_MaxValue.IsAvailable() && Member_PickupClass.IsAvailable() && Member_PickupItemDef.IsAvailable()
+            && StaticStruct()->GetPropertiesSize() == static_cast<int32_t>(sizeof(FStorage));
+    }
+};
+
 // 13.40: 0x10 bytes, only RespawnSquadStart reflected. The rest is Core's reading of "Starting cooldown on [%s] since a
 // player [%s] just respawned on it.": the cooldown's timer. Nothing left in the build touches it.
 struct FNitrogenRespawnData
@@ -132,7 +178,8 @@ static_assert(sizeof(FNitrogenRespawnData) == 0x10);
 // The fares, their passengers and the score are made here, by ANitrogenFare and by the taxis' stops (ANitrogenTraversePoint).
 // The win is the build's: the playlists are FirstToGoalScore, and the game mode ends the match once a team's
 // CurrentTeamScore is at the goal (0x1EA0560).
-// Not restored yet: the points of ramming cabs and destroying buildings, and the cash of the eliminated.
+// The stars are ANitrogenPickup's; the tips for rammed cars and broken buildings and the taxis' end in deep water are
+// UNitrogenVehicleComponent's and UNitrogenPlayerComponent's.
 class AFortAthenaMutator_Nitrogen : public AFortAthenaMutator
 {
     DefineUnrealClass(AFortAthenaMutator_Nitrogen, NitrogenRuntime)
@@ -171,18 +218,29 @@ public:
     DefineUStructArrayProperty(FNitrogenTeamData, SortedTeamDataByScore)
     DefineUProperty(TArray<ANitrogenTraversePoint*>, UnassignedDistanceBasedDropoffPointsArray)
     DefineUProperty(TArray<ANitrogenFare*>, CurrentFares)
+    DefineUStructArrayProperty(FNitrogenPickupItemToDropOnDeath, PickupItemsToDropOnDeath)
+    DefineUStructProperty(FFortSquadStartSearchParamData, PickupCashbagSearchParam)
+    DefineUStructProperty(FScalableFloat, CashbagSelectedPercentage)
+    // Read only: a TMap isn't copied, so it has no setter.
+    using FCashbagDataMap = TMap<FGameplayTag, FNitrogenPickupCashbagData::FStorage>;
+    static inline Reflection::FMemberInfo Member_CashbagDataMap{ &StaticReflectionOwner, TEXT("CashbagDataMap"), sizeof(FCashbagDataMap), Reflection::EMemberKind::Value };
+    FCashbagDataMap& GetCashbagDataMap() const { return Reflection::AccessMember<FCashbagDataMap>(this, Member_CashbagDataMap); }
 
     static bool IsAvailable();
     // The taxis' members, functions and AFortAthenaVehicle's own seating.
     static bool HasVehicles();
     // The fares' members and classes, and the team's score.
     static bool HasFares();
+    // The stars' members and class.
+    static bool HasPickups();
 
     void OnAllAdditionalPlaylistLevelsVisible();
     void OnGamePhaseChanged(uint8_t NewPhase);
     void HandlePlayerTeleportComplete(AFortPlayerStateAthena* PlayerState);
     void HandleGroupTeleportComplete();
     void HandleGameStartCountdownEnd();
+    // 21.40's name for the mutators' virtual, stripped here: the stars of the eliminated.
+    void AFortGameModeAthena_OnPawnDeathBeforeRespawning(AFortPlayerPawnAthena* Pawn);
     // The server's half of FortGameStateAthena_OnClientPawnLoaded: a player whose new pawn their client has loaded gets a taxi.
     void SetUpPlayerInVehicle(AController* Controller);
     void OnNitrogenVehicleDestroyed(AActor* VehicleDestroyed);
@@ -213,6 +271,7 @@ private:
     static void BeginPlayHK(AFortAthenaMutator_Nitrogen* This);
     static void OnGamePhaseChangedHK(AFortAthenaMutator_Nitrogen* This, uint8_t NewPhase);
     static uint8_t CalculateRespawnDataHK(AFortAthenaMutator_Nitrogen* This, FVector* OutLocation, FRotator* OutRotation, float* OutCameraDistance, AFortPlayerStateAthena* PlayerState, void* Param);
+    static uint8_t OnPawnDeathBeforeRespawningHK(AFortAthenaMutator_Nitrogen* This, AFortPlayerPawnAthena* Pawn);
     static uint8_t OnClientPawnLoadedHK(AFortAthenaMutator_Nitrogen* This, AController* Controller);
     static uint8_t HandleRespawnPlayerAfterDeathHK(AFortAthenaMutator_Nitrogen* This, void* GameMode, AFortPlayerControllerAthena* PlayerController);
 
@@ -233,6 +292,8 @@ private:
     void OnVehicleRidersChanged();
     void SetUpTeamData();
     void CreateFares();
+    // Core's: CashbagSelectedPercentage of the places in the match's locations get their star.
+    void SpawnCashbags();
     ANitrogenFare* CreateFare(const FGameplayTag& Location, int32_t DistanceThresholdIndex);
     FNitrogenTeamData* FindOrAddTeamData(AFortPlayerStateAthena* PlayerState);
 };

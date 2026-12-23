@@ -10,6 +10,9 @@ struct FAthenaCarPlayerSlot
     DefineUnrealStruct(FAthenaCarPlayerSlot, FortniteGame)
     DefineUProperty(FName, SeatSocket)
     DefineBitfieldUProperty(bOffsetPlayerRelativeAttachLocation)
+    // Whether a rider who changes to the next free seat may land in it (13.40 0x22C2C90).
+    DefineBitfieldUProperty(bIsSelectable)
+    static bool HasIsSelectable() { return Member_bIsSelectable.IsAvailable(); }
 
     static bool IsAvailable() { return Member_SeatSocket.IsAvailable() && Member_bOffsetPlayerRelativeAttachLocation.IsAvailable(); }
 };

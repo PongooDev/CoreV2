@@ -1738,6 +1738,12 @@
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Public\NitrogenPlayerComponent.h">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Public</Filter>
     </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Public\NitrogenPickup.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Public\NitrogenVehicleComponent.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Public</Filter>
+    </ClInclude>
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Public\NitrogenFare.h">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Public</Filter>
     </ClInclude>
@@ -3069,6 +3075,12 @@
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Private</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Private\NitrogenPlayerComponent.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Private\NitrogenPickup.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Private\NitrogenVehicleComponent.cpp">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Private</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Private\NitrogenTraversePoint.cpp">

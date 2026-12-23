@@ -109,6 +109,7 @@ public:
     DefineUFunction(K2_SetActorRelativeLocation)
     DefineUFunction(K2_DetachFromActor)
     DefineUFunction(K2_DestroyActor)
+    DefineUFunction(SetLifeSpan)
     DefineUFunction(GetComponentsByClass)
     // UE 4.24 (11.00) reflects it as K2_GetComponentsByClass; GetComponentsByClass is C++-only from then on.
     DefineUFunction(K2_GetComponentsByClass)
@@ -117,6 +118,8 @@ public:
     DefineUFunction(IsOverlappingActor)
 
     ENetRole GetRemoteRole() const { return RemoteRole; }
+    // Destroys the actor after InLifespan seconds, 0 for never.
+    void SetLifeSpan(float InLifespan);
     AActor* GetOwner() const { return Owner; }
     bool IsNetStartupActor() const { return bNetStartup; }
     bool IsActorInitialized() const { return bActorInitialized; }

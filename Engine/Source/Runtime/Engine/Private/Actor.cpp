@@ -51,6 +51,15 @@ TArray<UActorComponent*> AActor::GetComponentsByClass(UClass* ComponentClass) co
     return Params.Call(const_cast<AActor*>(this)) ? Params.Take<TArray<UActorComponent*>>(L"ReturnValue") : TArray<UActorComponent*>();
 }
 
+void AActor::SetLifeSpan(float InLifespan)
+{
+    Reflection::FParams Params(StaticFunction_SetLifeSpan());
+    if (Params.Set(L"InLifespan", InLifespan))
+    {
+        Params.Call(this);
+    }
+}
+
 bool AActor::SetActorLocation(const FVector& NewLocation, bool bSweep, bool bTeleport)
 {
     Reflection::FParams Params(StaticFunction_K2_SetActorLocation(), true);

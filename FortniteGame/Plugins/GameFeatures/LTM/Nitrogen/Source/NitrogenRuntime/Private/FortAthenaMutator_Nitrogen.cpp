@@ -28,8 +28,10 @@
 #include "Math/Transform.h"
 #include "Math/UnrealMathUtility.h"
 #include "Natives.h"
+#include "NitrogenPickup.h"
 #include "NitrogenPlayerComponent.h"
 #include "NitrogenTraversePoint.h"
+#include "NitrogenVehicleComponent.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
@@ -43,6 +45,7 @@ static void (*NitrogenBeginPlay)(AFortAthenaMutator_Nitrogen* This) = nullptr;
 static void (*NitrogenOnGamePhaseChanged)(AFortAthenaMutator_Nitrogen* This, uint8_t NewPhase) = nullptr;
 static uint8_t (*NitrogenCalculateRespawnData)(AFortAthenaMutator_Nitrogen* This, FVector* OutLocation, FRotator* OutRotation, float* OutCameraDistance, AFortPlayerStateAthena* PlayerState, void* Param) = nullptr;
 static uint8_t (*NitrogenHandleRespawnPlayerAfterDeath)(AFortAthenaMutator_Nitrogen* This, void* GameMode, AFortPlayerControllerAthena* PlayerController) = nullptr;
+static uint8_t (*NitrogenOnPawnDeathBeforeRespawning)(AFortAthenaMutator_Nitrogen* This, AFortPlayerPawnAthena* Pawn) = nullptr;
 static uint8_t (*NitrogenOnClientPawnLoaded)(AFortAthenaMutator_Nitrogen* This, AController* Controller) = nullptr;
 static ptrdiff_t NitrogenRespawnInfoOffset = -1;
 
@@ -165,6 +168,13 @@ bool AFortAthenaMutator_Nitrogen::HasFares()
         && Member_SortedTeamDataByScore.IsAvailable() && Member_UnassignedDistanceBasedDropoffPointsArray.IsAvailable() && Member_CurrentFares.IsAvailable();
     // The score's offset comes with the TDM mutator's override.
     return bAvailable && (Natives::AFortTeamInfoAthena_CurrentTeamScore > 0 || (AFortAthenaMutator_TDM::HasOnPostEarnedKill() && Natives::AFortTeamInfoAthena_CurrentTeamScore > 0));
+}
+
+bool AFortAthenaMutator_Nitrogen::HasPickups()
+{
+    static const bool bAvailable = HasFares() && ANitrogenPickup::IsAvailable() && FNitrogenPickupItemToDropOnDeath::IsAvailable() && FNitrogenPickupCashbagData::IsAvailable()
+        && Member_PickupItemsToDropOnDeath.IsAvailable() && Member_PickupCashbagSearchParam.IsAvailable() && Member_CashbagSelectedPercentage.IsAvailable() && Member_CashbagDataMap.IsAvailable();
+    return bAvailable;
 }
 
 TArray<FNitrogenRespawnData>* AFortAthenaMutator_Nitrogen::GetNitrogenRespawnInfo() const
@@ -380,6 +390,7 @@ void AFortAthenaMutator_Nitrogen::BeginTeleportingPlayers()
     ForceNetUpdate();
     SetUpTeamData();
     CreateFares();
+    SpawnCashbags();
     AFortAthenaMutator_SynchronizedTeleport* const Teleport = FindMutator<AFortAthenaMutator_SynchronizedTeleport>(this);
     TeleportMutator = Teleport;
     UE_LOG(LogNitrogen, Log, TEXT("Joy Ride: %d players in %d squads go to their starts%s"), Players.Num(), Squads.Num(), Teleport ? TEXT("") : TEXT(" (no teleport mutator, they stay)"));
@@ -964,6 +975,98 @@ ANitrogenFare* AFortAthenaMutator_Nitrogen::CreateFare(const FGameplayTag& Locat
 #endif
 }
 
+void AFortAthenaMutator_Nitrogen::SpawnCashbags()
+{
+#if WITH_SERVER_CODE
+    if (!HasPickups())
+    {
+        return;
+    }
+    const FGameplayTagContainer& Locations = MatchStateOf(this).Locations;
+    TArray<AFortSquadStart*> Places;
+    for (AFortSquadStart* const Place : PickupCashbagSearchParam.FindSquadStarts(this))
+    {
+        if (static_cast<const FGameplayTagContainer&>(Place->GameplayTags).HasAny(Locations))
+        {
+            Places.Add(Place);
+        }
+    }
+    // Best guess: a share of the match's places, taken at random once. A star that is picked up doesn't come back.
+    const int32_t NumPlaces = Places.Num();
+    const int32_t NumWanted = FMath::Min(static_cast<int32_t>(static_cast<float>(NumPlaces) * CashbagSelectedPercentage.GetValueAtLevel(0.0f) + 0.5f), NumPlaces);
+    int32_t NumSpawned = 0;
+    for (int32_t Index = 0; Index < NumWanted; ++Index)
+    {
+        const int32_t Chosen = FMath::RandHelper(Places.Num());
+        AFortSquadStart* const Place = Places[Chosen];
+        Places.RemoveAt(Chosen);
+        for (auto& Pair : GetCashbagDataMap())
+        {
+            if (!static_cast<const FGameplayTagContainer&>(Place->GameplayTags).HasTag(Pair.Key))
+            {
+                continue;
+            }
+            FNitrogenPickupCashbagData& Data = Pair.Value.Get();
+            const int32_t MinValue = static_cast<int32_t>(Data.MinValue.GetValueAtLevel(0.0f));
+            const int32_t MaxValue = FMath::Max(static_cast<int32_t>(Data.MaxValue.GetValueAtLevel(0.0f)), MinValue);
+            const FVector Location = reinterpret_cast<AActor*>(Place)->GetTransform().GetLocation();
+            NumSpawned += ANitrogenPickup::Spawn(GetWorld(), Data.PickupClass, Data.PickupItemDef, MinValue + FMath::RandHelper(MaxValue - MinValue + 1), Location, Location, false) ? 1 : 0;
+            break;
+        }
+    }
+    UE_LOG(LogNitrogen, Log, TEXT("Joy Ride: %d of %d stars, from %d places"), NumSpawned, NumWanted, NumPlaces);
+#endif
+}
+
+void AFortAthenaMutator_Nitrogen::AFortGameModeAthena_OnPawnDeathBeforeRespawning(AFortPlayerPawnAthena* Pawn)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerStateAthena* const PlayerState = Pawn ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(static_cast<APawn*>(Pawn)->PlayerState))) : nullptr;
+    // A passenger is a pawn too: only a player's controller has the component.
+    if (NitrogenGamePhase != ENitrogenGamePhase::Active || !HasPickups() || !UNitrogenPlayerComponent::FindFor(PlayerState))
+    {
+        return;
+    }
+    const FNitrogenTeamData* const Team = FindOrAddTeamData(PlayerState);
+    if (!Team)
+    {
+        return;
+    }
+    const FVector Location = reinterpret_cast<AActor*>(Pawn)->GetTransform().GetLocation();
+    const int32_t Placement = Team->TeamPlacement;
+    const int32_t TeamScore = Team->TeamScore;
+    TStructArray<FNitrogenPickupItemToDropOnDeath>& Items = PickupItemsToDropOnDeath;
+    for (int32_t ItemIndex = 0; ItemIndex < Items.Num(); ++ItemIndex)
+    {
+        FNitrogenPickupItemToDropOnDeath& Item = Items[ItemIndex];
+        TStructArray<FScalableFloat>& Counts = Item.PlacementBasedPickupDropCount;
+        if (Item.bEnabled.GetValueAtLevel(0.0f) <= 0.0f || Counts.Num() == 0 || static_cast<float>(TeamScore) < Item.MinTeamScoreRequiredToDrop.GetValueAtLevel(0.0f))
+        {
+            continue;
+        }
+        // Best guess: that many stars of one point, around the player; the dead player's team keeps its score.
+        const int32_t Count = static_cast<int32_t>(Counts[FMath::Clamp(Placement - 1, 0, Counts.Num() - 1)].GetValueAtLevel(0.0f));
+        const float Distance = Item.TossDistance.GetValueAtLevel(0.0f);
+        const float FirstYaw = static_cast<float>(FMath::RandHelper(360));
+        for (int32_t Index = 0; Index < Count; ++Index)
+        {
+            const FVector Direction = FRotator(0.0f, FirstYaw + 360.0f * static_cast<float>(Index) / static_cast<float>(Count), 0.0f).Quaternion().RotateVector(FVector(1.0f, 0.0f, 0.0f));
+            ANitrogenPickup* const Star = ANitrogenPickup::Spawn(GetWorld(), Item.PickupClass, Item.PickupItemDef, 1, Location, Location + Direction * Distance, true);
+            if (!Star)
+            {
+                continue;
+            }
+            if (Item.bHidePickupForDyingPlayerTeam.GetValueAtLevel(0.0f) > 0.0f)
+            {
+                Star->TeamHidden = static_cast<uint8_t>(PlayerState->TeamIndex);
+            }
+            Star->SetLifeSpan(Item.TimeBeforeDespawn.GetValueAtLevel(0.0f));
+        }
+        UE_LOG(LogNitrogen, Log, TEXT("Joy Ride: %s of the team in place %d (%d points) leaves %d stars"), *PlayerState->GetName(), Placement, TeamScore, Count);
+    }
+#endif
+}
+
 void AFortAthenaMutator_Nitrogen::ReleaseDropOffPoint(ANitrogenTraversePoint* DropOffPoint)
 {
 #if WITH_SERVER_CODE
@@ -1148,6 +1251,12 @@ uint8_t AFortAthenaMutator_Nitrogen::OnClientPawnLoadedHK(AFortAthenaMutator_Nit
     return Result;
 }
 
+uint8_t AFortAthenaMutator_Nitrogen::OnPawnDeathBeforeRespawningHK(AFortAthenaMutator_Nitrogen* This, AFortPlayerPawnAthena* Pawn)
+{
+    This->AFortGameModeAthena_OnPawnDeathBeforeRespawning(Pawn);
+    return NitrogenOnPawnDeathBeforeRespawning(This, Pawn);
+}
+
 uint8_t AFortAthenaMutator_Nitrogen::CalculateRespawnDataHK(AFortAthenaMutator_Nitrogen* This, FVector* OutLocation, FRotator* OutRotation, float* OutCameraDistance, AFortPlayerStateAthena* PlayerState, void* Param)
 {
     // The build's own sorts the respawn places, nearest to the closest squad mate or to the death first; its loop over them
@@ -1185,7 +1294,7 @@ uint8_t AFortAthenaMutator_Nitrogen::CalculateRespawnDataHK(AFortAthenaMutator_N
         Chosen = Place.RespawnSquadStart;
         break;
     }
-    if (UNitrogenPlayerComponent* const Component = UNitrogenPlayerComponent::FindFor(ControllerOf(PlayerState)))
+    if (UNitrogenPlayerComponent* const Component = UNitrogenPlayerComponent::FindFor(PlayerState))
     {
         Component->CurrentRespawnSquadStart = Chosen;
     }
@@ -1249,6 +1358,27 @@ static ptrdiff_t FindNitrogenRespawnInfo(uintptr_t CalculateRespawnData, ptrdiff
     return -1;
 }
 #endif
+
+// AFortGameModeAthena_OnPawnDeathBeforeRespawning's slot. AFortAthenaMutator_ItemDropOnDeath overrides it and, two slots on, the
+// one for a death nobody comes back from (13.40 0xF4 and 0xF6); both ask its RespawnRequirements, RespawnOnly in the first
+// (0x205CD40: the pawn's death 0x1F7ED30 walks the mutators for it once a respawn is due, 0x1F7F400).
+static int32_t FindPawnDeathBeforeRespawningSlot(int32_t NumSlots)
+{
+    UClass* const DropClass = AFortAthenaMutator_ItemDropOnDeath::StaticClass();
+    const UProperty* const Requirements = DropClass ? DropClass->FindPropertyByName(FName(L"RespawnRequirements", FNAME_Find)) : nullptr;
+    void** const DropVTable = Requirements ? *reinterpret_cast<void***>(DropClass->GetDefaultObject(false)) : nullptr;
+    void** const MutatorVTable = *reinterpret_cast<void***>(AFortAthenaMutator::StaticClass()->GetDefaultObject(false));
+    TArray<int32_t> Slots;
+    for (int32_t Index = 0; DropVTable && Index < NumSlots; ++Index)
+    {
+        const uintptr_t Own = Finder::Unthunk(reinterpret_cast<uintptr_t>(DropVTable[Index]));
+        if (DropVTable[Index] != MutatorVTable[Index] && Finder::FunctionStart(Own) == Own && Finder::ReadsMemberAt(Own, Requirements->GetOffset_ForInternal()))
+        {
+            Slots.Add(Index);
+        }
+    }
+    return Slots.Num() == 2 ? Slots[0] : -1;
+}
 
 void AFortAthenaMutator_Nitrogen::HookVTables()
 {
@@ -1328,6 +1458,19 @@ void AFortAthenaMutator_Nitrogen::HookVTables()
     if (HasFares())
     {
         ANitrogenTraversePoint::HookVTable();
+        UNitrogenPlayerComponent::HookCallSites();
+        UNitrogenVehicleComponent::HookVTable();
+    }
+    if (HasPickups())
+    {
+        ANitrogenPickup::HookNatives();
+        const int32_t DeathIndex = FindPawnDeathBeforeRespawningSlot(0x120);
+        if (DeathIndex >= 0 && Finder::IsStubFunction(Finder::Unthunk(reinterpret_cast<uintptr_t>(VTable[DeathIndex]))))
+        {
+            NitrogenOnPawnDeathBeforeRespawning = reinterpret_cast<decltype(NitrogenOnPawnDeathBeforeRespawning)>(VTable[DeathIndex]);
+            Hooks::SwapVTable(L"AFortAthenaMutator_Nitrogen::AFortGameModeAthena_OnPawnDeathBeforeRespawning", VTable, DeathIndex, reinterpret_cast<void*>(&OnPawnDeathBeforeRespawningHK));
+        }
+        UE_LOG(LogNitrogen, Log, TEXT("Finder: AFortAthenaMutator_Nitrogen::AFortGameModeAthena_OnPawnDeathBeforeRespawning is slot 0x%X, %s"), DeathIndex, NitrogenOnPawnDeathBeforeRespawning ? TEXT("restored") : TEXT("not restored"));
     }
     UE_LOG(LogNitrogen, Log, TEXT("Finder: AFortAthenaMutator_Nitrogen's match flow is stripped, restored (BeginPlay slot 0x%X, OnGamePhaseChanged slot 0x%X); respawn slots 0x%X and 0x%X, respawn places +0x%X, pawn loaded slot 0x%X"),
         BeginPlayIndex, PhaseIndex, RespawnDataIndex, RespawnIndex, static_cast<int32_t>(NitrogenRespawnInfoOffset), PawnLoadedIndex);

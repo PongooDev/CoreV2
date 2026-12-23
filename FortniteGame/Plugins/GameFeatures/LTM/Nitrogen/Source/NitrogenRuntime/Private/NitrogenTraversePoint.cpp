@@ -21,7 +21,7 @@ void ANitrogenTraversePoint::OnStartOverlap(AActor* OverlappedActor, AActor* Oth
 #if WITH_SERVER_CODE
     AFortAthenaVehicle* const Vehicle = CurrentState == EAthenaTraversePointState::Active ? Cast<AFortAthenaVehicle>(reinterpret_cast<UObject*>(OtherActor)) : nullptr;
     AFortPlayerStateAthena* const Driver = AFortAthenaMutator_Nitrogen::GetDriverOf(Vehicle);
-    UNitrogenPlayerComponent* const Component = Driver ? UNitrogenPlayerComponent::FindFor(Cast<AController>(reinterpret_cast<UObject*>(reinterpret_cast<AActor*>(Driver)->GetOwner()))) : nullptr;
+    UNitrogenPlayerComponent* const Component = UNitrogenPlayerComponent::FindFor(Driver);
     if (!Component)
     {
         return;

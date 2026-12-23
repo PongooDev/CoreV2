@@ -63,6 +63,9 @@ struct FNitrogenBonusStat
 struct FNitrogenBonusStats
 {
     DefineUnrealStruct(FNitrogenBonusStats, NitrogenRuntime)
+    DefineUStructProperty(FNitrogenBonusStat, VehicleBumpIntoVehicles)
+    DefineUStructProperty(FNitrogenBonusStat, VehicleBuildingDestruction)
+    static bool HasHitStats() { return Member_VehicleBumpIntoVehicles.IsAvailable() && Member_VehicleBuildingDestruction.IsAvailable(); }
 
     struct FTail
     {

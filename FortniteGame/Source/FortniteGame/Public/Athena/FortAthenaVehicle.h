@@ -140,6 +140,8 @@ class AFortAthenaVehicle : public APawn
     DefineUFunction(ModifyIncomingDamage)
     DefineUFunction(DestroyAllDamageableParts)
     DefineUFunction(GetHealth)
+    DefineUFunction(EjectAllPlayers)
+    DefineUFunction(IsInWater)
 
 public:
     // Broadcast when the vehicle runs out of health (DeadVehicle, InTags, EventInstigator, DamageCauser), and when its
@@ -179,6 +181,14 @@ public:
     // The same for the vehicles whose damage only shows its hit (see the .cpp).
     void AbsorbDamageIntoDamagablePart(const FHitResult& Hit);
     float GetHealth() const;
+    void EjectAllPlayers();
+    bool IsInWater() const;
+    // How deep the vehicle is under the surface of the water it is in, IFortVehicleInterface's (13.40).
+    float GetWaterDepth() const;
+    static bool HasGetWaterDepth();
+    // The body's velocity at the last physics step, so before a hit that is being reported; HookImpactDamage finds it.
+    FVector GetPreviousLinearVelocity() const;
+    static bool HasPreviousLinearVelocity();
     TArray<AFortPlayerPawn*> GetAllPassengers() const;
     // Null for an empty seat, or where the build has no such function. The driver sits in seat 0.
     AFortPawn* GetPawnAtSeat(int32_t SeatIdx) const;

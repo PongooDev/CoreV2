@@ -39,6 +39,8 @@ struct FNitrogenFareState
     float StartTime = 0.0f;
     // The tip's count while nobody drives the taxi.
     float BonusValue = 0.0f;
+    // The seat SeatPassenger marked as not selectable, for UnseatPassenger to give back.
+    int32_t MarkedSeat = -1;
     // Where SpawnBot stood the passenger, on the ground.
     FVector StandingLocation;
 };
@@ -49,9 +51,10 @@ static FNitrogenFareState* StateOf(const ANitrogenFare* Fare)
     return NitrogenFareStates.FindByPredicate([Fare](const FNitrogenFareState& State) { return State.Fare.Get() == reinterpret_cast<const UObject*>(Fare); });
 }
 
-static UNitrogenPlayerComponent* PlayerComponentOf(AFortPlayerStateAthena* PlayerState)
+static TStructArray<FAthenaCarPlayerSlot>* PlayerSlotsOf(AFortAthenaVehicle* Vehicle)
 {
-    return PlayerState ? UNitrogenPlayerComponent::FindFor(Cast<AController>(reinterpret_cast<UObject*>(reinterpret_cast<AActor*>(PlayerState)->GetOwner()))) : nullptr;
+    const TArray<UActorComponent*> Seats = Vehicle ? reinterpret_cast<AActor*>(Vehicle)->GetComponentsByClass(UFortVehicleSeatComponent::StaticClass()) : TArray<UActorComponent*>();
+    return Seats.Num() > 0 ? &static_cast<UFortVehicleSeatComponent*>(Seats[0])->PlayerSlots : nullptr;
 }
 
 bool FNitrogenBonusStat::IsBonusMet(float Value) const
@@ -254,8 +257,7 @@ void ANitrogenFare::SeatPassenger(AFortAthenaVehicle* Vehicle)
     {
         return;
     }
-    const TArray<UActorComponent*> Seats = reinterpret_cast<AActor*>(Vehicle)->GetComponentsByClass(UFortVehicleSeatComponent::StaticClass());
-    TStructArray<FAthenaCarPlayerSlot>* const Slots = Seats.Num() > 0 ? &static_cast<UFortVehicleSeatComponent*>(Seats[0])->PlayerSlots : nullptr;
+    TStructArray<FAthenaCarPlayerSlot>* const Slots = PlayerSlotsOf(Vehicle);
     const int32_t NumSlots = Slots ? Slots->Num() : 0;
     int32_t Seat = PassengerSeatIndex;
     if (Seat < 0 || Seat >= NumSlots || Vehicle->GetPawnAtSeat(Seat))
@@ -266,6 +268,14 @@ void ANitrogenFare::SeatPassenger(AFortAthenaVehicle* Vehicle)
         {
             Seat = Vehicle->GetPawnAtSeat(Index) ? -1 : Index;
         }
+    }
+    // The passenger isn't the seat's Player, so the game takes it for a free one. This keeps a rider who changes seats out of
+    // it; one who gets in from outside can still be given it.
+    FNitrogenFareState* const State = StateOf(this);
+    if (State && Seat >= 0 && FAthenaCarPlayerSlot::HasIsSelectable() && (*Slots)[Seat].bIsSelectable)
+    {
+        (*Slots)[Seat].bIsSelectable = false;
+        State->MarkedSeat = Seat;
     }
     if (UCharacterMovementComponent* const Movement = static_cast<ACharacter*>(Pawn)->CharacterMovement)
     {
@@ -294,6 +304,15 @@ void ANitrogenFare::SeatPassenger(AFortAthenaVehicle* Vehicle)
 void ANitrogenFare::UnseatPassenger(const FVector& Location, float Yaw)
 {
 #if WITH_SERVER_CODE
+    if (FNitrogenFareState* const State = StateOf(this))
+    {
+        TStructArray<FAthenaCarPlayerSlot>* const Slots = PlayerSlotsOf(GetVehicle());
+        if (Slots && State->MarkedSeat >= 0 && State->MarkedSeat < Slots->Num())
+        {
+            (*Slots)[State->MarkedSeat].bIsSelectable = true;
+        }
+        State->MarkedSeat = -1;
+    }
     APawn* const Pawn = Passenger;
     if (!Pawn || Pawn->IsPendingKill())
     {
@@ -310,7 +329,7 @@ void ANitrogenFare::PickUpPointOverlapped(ANitrogenTraversePoint* TraversePoint,
 #if WITH_SERVER_CODE
     FNitrogenFareState* const State = StateOf(this);
     AFortAthenaMutator_Nitrogen* const Mutator = GetMutator();
-    UNitrogenPlayerComponent* const Component = PlayerComponentOf(PlayerState);
+    UNitrogenPlayerComponent* const Component = UNitrogenPlayerComponent::FindFor(PlayerState);
     AFortAthenaVehicle* const Vehicle = AFortAthenaMutator_Nitrogen::GetVehicleDrivenBy(PlayerState);
     if (!State || !Mutator || !Component || !Vehicle || bPassengerPickedUp || TraversePoint != static_cast<ANitrogenTraversePoint*>(PickUpPoint)
         || Component->GetCurrentFare() || Mutator->FindFareIn(Vehicle) || Mutator->NitrogenGamePhase != ENitrogenGamePhase::Active)
@@ -343,7 +362,7 @@ void ANitrogenFare::DropOffPointOverlapped(ANitrogenTraversePoint* TraversePoint
 #if WITH_SERVER_CODE
     FNitrogenFareState* const State = StateOf(this);
     AFortAthenaMutator_Nitrogen* const Mutator = GetMutator();
-    UNitrogenPlayerComponent* const Component = PlayerComponentOf(PlayerState);
+    UNitrogenPlayerComponent* const Component = UNitrogenPlayerComponent::FindFor(PlayerState);
     AFortAthenaVehicle* const Vehicle = GetVehicle();
     if (!State || !Mutator || !Component || !Vehicle || !bPassengerPickedUp || PlayerState != static_cast<AFortPlayerStateAthena*>(AssignedPlayerState)
         || TraversePoint != static_cast<ANitrogenTraversePoint*>(DropOffPoint) || Mutator->NitrogenGamePhase != ENitrogenGamePhase::Active)
@@ -405,7 +424,7 @@ void ANitrogenFare::OnVehicleDestroyed(AActor* DestroyedVehicle)
         return;
     }
     // Best guess: the passenger waits at the stop again.
-    if (UNitrogenPlayerComponent* const Component = PlayerComponentOf(AssignedPlayerState))
+    if (UNitrogenPlayerComponent* const Component = UNitrogenPlayerComponent::FindFor(AssignedPlayerState))
     {
         if (Component->GetCurrentFare() == this)
         {
@@ -438,7 +457,7 @@ void ANitrogenFare::OnVehicleDriverChanged(AFortPlayerStateAthena* NewDriver)
         return;
     }
     // Best guess: the passenger stays in the taxi and the fare is whoever's drives it.
-    if (UNitrogenPlayerComponent* const Component = PlayerComponentOf(OldDriver))
+    if (UNitrogenPlayerComponent* const Component = UNitrogenPlayerComponent::FindFor(OldDriver))
     {
         if (Component->GetCurrentFare() == this)
         {
@@ -457,7 +476,7 @@ void ANitrogenFare::OnVehicleDriverChanged(AFortPlayerStateAthena* NewDriver)
     }
     AssignedPlayerState = NewDriver;
     ForceNetUpdate();
-    if (UNitrogenPlayerComponent* const Component = PlayerComponentOf(NewDriver))
+    if (UNitrogenPlayerComponent* const Component = UNitrogenPlayerComponent::FindFor(NewDriver))
     {
         const FNitrogenBonusStats::FTail* const Tail = BonusStats.GetTail();
         Component->BeginFare(this, State->StartTime, Tail ? Tail->CurrentBonusIndex : -1, static_cast<int32_t>(State->BonusValue));

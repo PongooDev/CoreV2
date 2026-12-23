@@ -1008,6 +1008,47 @@ bool AFortAthenaVehicle::HasAnyVehicleTag(const FGameplayTagContainer& Tags) con
     return Member_GameplayTags.IsAvailable() && static_cast<const FGameplayTagContainer&>(GameplayTags).HasAny(Tags);
 }
 
+void AFortAthenaVehicle::EjectAllPlayers()
+{
+    if (FindStaticFunction_EjectAllPlayers())
+    {
+        ProcessEvent(FindStaticFunction_EjectAllPlayers(), nullptr);
+    }
+}
+
+bool AFortAthenaVehicle::IsInWater() const
+{
+    Reflection::FParams Params(FindStaticFunction_IsInWater());
+    return FindStaticFunction_IsInWater() && Params.Call(const_cast<AFortAthenaVehicle*>(this)) && Params.Take<bool>(L"ReturnValue");
+}
+
+static UFunction* GetWaterDepthFunction()
+{
+    static UFunction* const Function = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortVehicleInterface:GetWaterDepth");
+    return Function;
+}
+
+bool AFortAthenaVehicle::HasGetWaterDepth()
+{
+    return GetWaterDepthFunction() && FindStaticFunction_IsInWater() && FindStaticFunction_EjectAllPlayers() && FindStaticFunction_GetHealth();
+}
+
+float AFortAthenaVehicle::GetWaterDepth() const
+{
+    Reflection::FParams Params(GetWaterDepthFunction());
+    return GetWaterDepthFunction() && Params.Call(const_cast<AFortAthenaVehicle*>(this)) ? Params.Take<float>(L"ReturnValue") : 0.0f;
+}
+
+bool AFortAthenaVehicle::HasPreviousLinearVelocity()
+{
+    return PreviousLinearVelocityOffset > 0;
+}
+
+FVector AFortAthenaVehicle::GetPreviousLinearVelocity() const
+{
+    return HasPreviousLinearVelocity() ? *reinterpret_cast<const FVector*>(reinterpret_cast<const uint8_t*>(this) + PreviousLinearVelocityOffset) : FVector(0.0f, 0.0f, 0.0f);
+}
+
 bool AFortAthenaVehicle::HasForceSeatSinglePawn()
 {
     static const int32_t Index = StaticClass() ? Finder::VehicleForceSeatSinglePawnSlot() : -1;

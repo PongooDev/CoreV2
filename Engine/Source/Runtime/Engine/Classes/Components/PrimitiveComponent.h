@@ -2,6 +2,7 @@
 
 #include "Components/SceneComponent.h"
 #include "Reflection.h"
+#include "UObject/SparseDelegate.h"
 
 class UMaterialInterface;
 
@@ -17,6 +18,10 @@ public:
     DefineUFunction(SetPhysicsAngularVelocityInRadians)
     DefineUFunction(GetCollisionEnabled)
     DefineUFunction(GetPhysicsLinearVelocity)
+    // FComponentHitSignature: HitComponent, OtherActor, OtherComp, NormalImpulse, Hit.
+    DefineDynamicMulticastDelegateUProperty(OnComponentHit)
+    // FComponentBeginOverlapSignature: OverlappedComponent, OtherActor, OtherComp, OtherBodyIndex, bFromSweep, SweepResult.
+    DefineDynamicMulticastDelegateUProperty(OnComponentBeginOverlap)
 
     int32_t GetNumMaterials() const;
     UMaterialInterface* GetMaterial(int32_t ElementIndex) const;

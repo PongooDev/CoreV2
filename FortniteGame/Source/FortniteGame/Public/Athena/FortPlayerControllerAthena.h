@@ -412,7 +412,7 @@ public:
     // The player's island space: the one they stand in when it is theirs to edit, else their rift's.
     AFortVolume* GetCreativeVolume();
     // Restored _Implementations (7.00's are the shared empty function: slots 0x419, 0x437, 0x439, 0x43D, 0x43F, 0x441).
-    void ServerGiveCreativeItem_Implementation(const FFortItemEntry& CreativeItem);
+    void ServerGiveCreativeItem_Implementation(const FFortItemEntry& CreativeItem, const FGuid& ItemToRemoveGuid);
     void ServerReloadCreativePlot_Implementation();
     void ServerStopSavingCreativePlot_Implementation();
     void ResetMyCurrentCreativePlot_Implementation();
@@ -731,7 +731,7 @@ private:
     static void ServerRespondToAbandonMatch_ImplementationHK(AFortPlayerControllerAthena* This, bool bAbandon);
     static void ServerSelectMutatorItem_ImplementationHK(AFortPlayerControllerAthena* This, AFortAthenaMutator* Mutator, int32_t ItemIndex, int32_t PayloadData);
 
-    static void ServerGiveCreativeItem_ImplementationHK(AFortPlayerControllerAthena* This, const FFortItemEntry& CreativeItem);
+    static void ServerGiveCreativeItem_ImplementationHK(AFortPlayerControllerAthena* This, const FFortItemEntry& CreativeItem, const FGuid& ItemToRemoveGuid);
     static void ServerReloadCreativePlot_ImplementationHK(AFortPlayerControllerAthena* This);
     static void ServerStopSavingCreativePlot_ImplementationHK(AFortPlayerControllerAthena* This);
     static void ResetMyCurrentCreativePlot_ImplementationHK(AFortPlayerControllerAthena* This);

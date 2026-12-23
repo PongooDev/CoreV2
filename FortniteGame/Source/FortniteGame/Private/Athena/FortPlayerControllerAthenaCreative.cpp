@@ -1839,7 +1839,7 @@ void AFortPlayerControllerAthena::ClientCycleQuickBarToCreativeItem(const FGuid&
     }
 }
 
-void AFortPlayerControllerAthena::ServerGiveCreativeItem_Implementation(const FFortItemEntry& CreativeItem)
+void AFortPlayerControllerAthena::ServerGiveCreativeItem_Implementation(const FFortItemEntry& CreativeItem, const FGuid& ItemToRemoveGuid)
 {
 #if WITH_SERVER_CODE
     // The Creative inventory's pick (UFortCreativeItemListMenu): the item goes into the player's inventory and their
@@ -1850,6 +1850,12 @@ void AFortPlayerControllerAthena::ServerGiveCreativeItem_Implementation(const FF
     {
         UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s's ServerGiveCreativeItem refused (%s)"), *PlayerNameOf(this), !Definition ? L"no world item definition" : !Inventory ? L"no inventory" : L"not a Creative match");
         return;
+    }
+    // 13.40: the item the player swaps for this one, with their inventory full. Removed first, so its slot is free.
+    if (ItemToRemoveGuid.IsValid())
+    {
+        const bool bRemoved = RemoveInventoryItem(ItemToRemoveGuid, -1, true, true);
+        UE_LOG(LogFortCreative, Log, TEXT("Creative: %s swaps an item for %s (%s)"), *PlayerNameOf(this), *Definition->GetName(), bRemoved ? L"removed" : L"not in their inventory");
     }
     UScriptStruct* EntryStruct = FFortItemEntry::StaticStruct();
     TArray<uint8_t> Storage;
@@ -2161,9 +2167,11 @@ void AFortPlayerControllerAthena::ServerToggleAutoRestartMinigame_Implementation
     This->ServerToggleAutoRestartMinigame_Implementation();
 }
 
-void AFortPlayerControllerAthena::ServerGiveCreativeItem_ImplementationHK(AFortPlayerControllerAthena* This, const FFortItemEntry& CreativeItem)
+void AFortPlayerControllerAthena::ServerGiveCreativeItem_ImplementationHK(AFortPlayerControllerAthena* This, const FFortItemEntry& CreativeItem, const FGuid& ItemToRemoveGuid)
 {
-    This->ServerGiveCreativeItem_Implementation(CreativeItem);
+    // Before 13.40 the RPC has the one parameter, and r8 holds whatever the exec left there.
+    static const bool bHasItemToRemove = FindStaticFunction_ServerGiveCreativeItem()->FindPropertyByName(FName(L"ItemToRemoveGuid", FNAME_Find)) != nullptr;
+    This->ServerGiveCreativeItem_Implementation(CreativeItem, bHasItemToRemove ? ItemToRemoveGuid : FGuid());
 }
 
 void AFortPlayerControllerAthena::ServerReloadCreativePlot_ImplementationHK(AFortPlayerControllerAthena* This)

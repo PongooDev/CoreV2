@@ -123,6 +123,13 @@ void UAthenaMarkerComponent::ServerAddMapMarker_Implementation(const FFortClient
         }
     }
     TellSquadBots(MarkerOwner, MarkerRequest);
+    // Core's bots (8.20 to 10.40) follow a player's marker too: up to 7.40 they read it off the player state.
+    FCoreAthenaBotManager* const BotManager = FCoreAthenaBotManager::HasNativePlayerBots() ? nullptr : FCoreAthenaBotManager::Get();
+    AFortPlayerStateAthena* const AthenaOwner = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(MarkerOwner));
+    if (BotManager && AthenaOwner && MarkerRequest.MarkerType == EFortWorldMarkerType::GetLocation())
+    {
+        BotManager->OnSquadMarkerAdded(AthenaOwner, MarkerRequest.InstanceID, MarkerRequest.BasePosition);
+    }
     UE_LOG(LogAthenaMarker, Log, TEXT("ServerAddMapMarker: %s marks type %d (%s) at (%.0f, %.0f, %.0f) for %d squadmate(s)"), *Controller->GetName(),
         static_cast<int32_t>(MarkerRequest.MarkerType), MarkedActor ? *reinterpret_cast<UObject*>(MarkedActor)->GetName() : TEXT("no actor"), MarkerRequest.BasePosition.X, MarkerRequest.BasePosition.Y, MarkerRequest.BasePosition.Z, Squad.Num());
     SendMarkerStatEvent(Controller, MarkerRequest);
@@ -630,6 +637,11 @@ void UAthenaMarkerComponent::ServerRemoveMapMarker_Implementation(FMarkerID Mark
     if (Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(GetOwner())))
     {
         return;
+    }
+    const AFortPlayerControllerAthena* const Controller = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(GetOwner()));
+    if (FCoreAthenaBotManager* const BotManager = Controller && !FCoreAthenaBotManager::HasNativePlayerBots() ? FCoreAthenaBotManager::Get() : nullptr)
+    {
+        BotManager->OnSquadMarkerRemoved(Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))), MarkerID.InstanceID);
     }
     if (HasMarkerContainer())
     {

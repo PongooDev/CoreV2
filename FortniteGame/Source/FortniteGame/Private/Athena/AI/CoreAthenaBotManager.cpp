@@ -3804,7 +3804,7 @@ bool FCoreAthenaBotManager::GetSquadMapMarker(const FCoreAthenaBotController* Bo
     // A player's marker is their player state's MapIndicatorPos (3.3: ServerPlaceMapCursor sets it, ServerRemoveMapCursor
     // zeroes it), which their squad's map and compass show: the squad's players in the match, as PlayerTeammatesOf has them.
     AFortGameModeAthena* Athena = GetGameMode();
-    if (!Athena || !Bot->IsOnPlayersTeam() || !AFortPlayerStateAthena::HasMapIndicatorPos())
+    if (!Athena || !Bot->IsOnPlayersTeam() || (!AFortPlayerStateAthena::HasMapIndicatorPos() && SquadMarkers.Num() == 0))
     {
         return false;
     }
@@ -3818,7 +3818,14 @@ bool FCoreAthenaBotManager::GetSquadMapMarker(const FCoreAthenaBotController* Bo
         {
             continue;
         }
-        const FVector2D Marker = State->MapIndicatorPos;
+        FVector2D Marker = AFortPlayerStateAthena::HasMapIndicatorPos() ? static_cast<FVector2D>(State->MapIndicatorPos) : FVector2D(0.0f, 0.0f);
+        for (const FSquadMarker& Placed : SquadMarkers)
+        {
+            if (Placed.Owner.Get() == State)
+            {
+                Marker = FVector2D(Placed.Location.X, Placed.Location.Y);
+            }
+        }
         if (Marker.IsZero())
         {
             continue;
@@ -3833,6 +3840,18 @@ bool FCoreAthenaBotManager::GetSquadMapMarker(const FCoreAthenaBotController* Bo
         }
     }
     return Best >= 0.0f;
+}
+
+void FCoreAthenaBotManager::OnSquadMarkerAdded(AFortPlayerStateAthena* MarkerOwner, int32_t InstanceID, const FVector& Location)
+{
+    SquadMarkers.RemoveAll([MarkerOwner](const FSquadMarker& Marker) { return !Marker.Owner.Get() || Marker.Owner.Get() == MarkerOwner; });
+    SquadMarkers.Add(FSquadMarker{ TWeakObjectPtr<AFortPlayerStateAthena>(MarkerOwner), InstanceID, Location });
+}
+
+void FCoreAthenaBotManager::OnSquadMarkerRemoved(const AFortPlayerStateAthena* MarkerOwner, int32_t InstanceID)
+{
+    // By id: the client may take the old marker back after it placed the next one.
+    SquadMarkers.RemoveAll([MarkerOwner, InstanceID](const FSquadMarker& Marker) { return Marker.Owner.Get() == MarkerOwner && Marker.InstanceID == InstanceID; });
 }
 
 AFortPlayerStateAthena* FCoreAthenaBotManager::FindPlayerToSpectate(const FCoreAthenaBotController* Bot, AFortPlayerStateAthena* KillerState) const

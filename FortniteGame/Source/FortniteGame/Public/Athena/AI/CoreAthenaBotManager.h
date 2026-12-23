@@ -219,10 +219,13 @@ public:
     // A bot's teammates who are players (a bot on a player's team, "Fill players' teams with bots"; in a large team game,
     // in a player's squad): their pawns, of the ones still in the match.
     TArray<AFortPlayerPawnAthena*> PlayerTeammatesOf(const FCoreAthenaBotController* Bot) const;
-    // The map marker a player teammate of the bot placed (AFortPlayerStateAthena::MapIndicatorPos, the squad's marker on
-    // the map and compass: in a large team game, a player of the bot's squad), the one nearest the bot when several
+    // The map marker a player teammate of the bot placed (AFortPlayerStateAthena::MapIndicatorPos or, from 8.20, one
+    // OnSquadMarkerAdded was told of; the squad's marker on the map and compass: in a large team game, a player of the bot's squad), the one nearest the bot when several
     // have one: its world X and Y, and the player's name. False when none has one.
     bool GetSquadMapMarker(const FCoreAthenaBotController* Bot, const FVector& From, FVector& OutLocation, FString& OutPlayer) const;
+    // 8.20+: a player placed or took back a marker of type Location (UAthenaMarkerComponent's server functions).
+    void OnSquadMarkerAdded(AFortPlayerStateAthena* MarkerOwner, int32_t InstanceID, const FVector& Location);
+    void OnSquadMarkerRemoved(const AFortPlayerStateAthena* MarkerOwner, int32_t InstanceID);
     // A teammate standing, as the game counts one for DBNO: any pawn on the bot's team (not just its squad), a bot's or a
     // player's, neither down nor dead.
     bool HasStandingTeammate(const FCoreAthenaBotController* Bot) const;
@@ -656,6 +659,14 @@ private:
         float Time = 0.0f;
     };
     TArray<FBotHit> BotHits;
+    // The last Location marker of each player (OnSquadMarkerAdded).
+    struct FSquadMarker
+    {
+        TWeakObjectPtr<AFortPlayerStateAthena> Owner;
+        int32_t InstanceID = -1;
+        FVector Location;
+    };
+    TArray<FSquadMarker> SquadMarkers;
     // When each currently downed pawn (player or bot) went DBNO, kept up to date in RefreshEnemies.
     struct FDBNODown
     {

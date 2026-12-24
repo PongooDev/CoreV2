@@ -29821,6 +29821,19 @@ bool Finder::ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable
             }
             return Byte(At + 2) == (0x45 | (Reg << 3)) ? At + 4 : (Byte(At + 2) == (0x44 | (Reg << 3)) && Byte(At + 3) == 0x24 ? At + 5 : 0);
         };
+        // 14.00 (CL-14211474) no longer inlines AddLootElementToBlacklist (0x1E33D40), so the log is in it alone and the
+        // check is asked in one of its callers (0x1E3EF40 in 0x1E3EBA0 -> 0x1C351B0).
+        if (Matches == 0 && Owners.size() == 1)
+        {
+            for (const uintptr_t Site : Finder::CallsTo(Owners[0], false))
+            {
+                const uintptr_t Caller = Finder::FunctionStart(Site);
+                if (Caller && std::find(Owners.begin(), Owners.end(), Caller) == Owners.end())
+                {
+                    Owners.push_back(Caller);
+                }
+            }
+        }
         for (const uintptr_t Owner : Matches == 0 ? Owners : std::vector<uintptr_t>{})
         {
             const uintptr_t End = Finder::FunctionEnd(Owner);

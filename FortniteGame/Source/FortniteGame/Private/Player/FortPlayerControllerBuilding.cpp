@@ -25,7 +25,7 @@
 #include "ObjectLayout.h"
 #include "Pawns/FortPawn.h"
 #include "Pawns/FortPlayerPawn.h"
-#include "Perception/AISense_Hearing.h"
+#include "AI/FortAIFunctionLibrary.h"
 #include "Player/FortCheatManager.h"
 #include "Player/FortPlayerState.h"
 #include "ReflectionParams.h"
@@ -50,7 +50,7 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerController)
 DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
 
 // 1.8 reports the builder's noise to the AI's hearing at the piece: loudness 1, range 1000 (0x30B8B0).
-static constexpr float BuildingNoiseLoudness = 1.0f;
+// 14.00's own step for a placed piece (AFortPlayerController slot 0x33B, 0x29E6500) makes it with the tag Building.
 static constexpr float BuildingNoiseRange = 1000.0f;
 
 static UObject* AuthGameModeOf(const AActor* Actor)
@@ -418,7 +418,7 @@ ABuildingSMActor* AFortPlayerController::CreateBuildingActor(const FBuildingClas
     Score(Building);
     if (AFortPawn* Pawn = MyFortPawn)
     {
-        UAISense_Hearing::ReportNoiseEvent(Pawn, PieceLocation(Building), BuildingNoiseLoudness, Pawn, BuildingNoiseRange, FName());
+        UFortAIFunctionLibrary::MakeNoiseEventAtLocation(Pawn, BuildingNoiseRange, PieceLocation(Building), FName(L"Building"));
     }
 
     // 7.20: "To help with situations where walls are built mostly underground, we've added functionality where an extra
@@ -626,7 +626,7 @@ void AFortPlayerController::ServerRepairBuildingActor_Implementation(ABuildingSM
     }
     if (AFortPawn* Pawn = MyFortPawn)
     {
-        UAISense_Hearing::ReportNoiseEvent(Pawn, Location, BuildingNoiseLoudness, Pawn, BuildingNoiseRange, FName());
+        UFortAIFunctionLibrary::MakeNoiseEventAtLocation(Pawn, BuildingNoiseRange, Location, FName(L"Building"));
     }
 
     // Every player in the world hears the repair start there (0x5FE470). 5.21 (CL-4288479) moves StartRepairSound to

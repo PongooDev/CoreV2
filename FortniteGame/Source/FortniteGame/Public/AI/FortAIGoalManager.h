@@ -114,6 +114,7 @@ public:
     DefineUStructProperty(FFortAIAssignmentIdentifier, AssignmentIdentifier)
 
     static bool HasAssignmentIdentifier() { return Member_AssignmentIdentifier.IsAvailable(); }
+    static bool HasAssignmentSettings() { return Member_AssignmentSettings.IsAvailable(); }
     UObject* GetAssignmentSettings() const { return Member_AssignmentSettings.IsAvailable() ? AssignmentSettings : nullptr; }
 
     // The goals AI can take (FFortAIGoal::CanAIUse with the assignment's settings) as goal items of QueryInstance (an
@@ -194,6 +195,9 @@ public:
     DECLARE_FUNCTION(execSetCurrentGoalDiscouragement);
 
 private:
+    // Core's name: gives an encounter's primary assignment the settings 14.10's encounters no longer do
+    // (GetCurrentForEncounterAssignments).
+    void SetEncounterAssignmentSettings(UFortAIEncounterInfo* Encounter);
     // One list of assignments' part of AddValidGoalsForAIToEQI / AddValidGoalsForAI (6.20 0xABAEA0 / 0xABADD0).
     void AddValidGoalsForAIToEQI(AFortAIPawn* Pawn, const TArray<UObject*>& Assignments, void* QueryInstance);
     void AddValidGoalsForAI(AFortAIPawn* Pawn, const TArray<UObject*>& Assignments, TArray<FFortAIAssignmentGoalInfo>& OutGoals);

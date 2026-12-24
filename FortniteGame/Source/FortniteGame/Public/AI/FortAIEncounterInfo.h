@@ -16,6 +16,7 @@ class UFortGameplayModifierItemDefinition : public UFortItemDefinition
 };
 
 class AFortAIPawn;
+class UFortAIAssignmentSettings;
 
 struct FFortAIPawnVariantDefinition
 {
@@ -169,6 +170,9 @@ class UFortAIEncounterInfo : public UObject
 
 public:
     DefineUProperty(TArray<UObject*>, EncounterAssignments)
+    // What an assignment of this encounter that names no settings gets before the goal manager's default.
+    DefineOptionalUProperty(UFortAIAssignmentSettings*, DefaultEncounterAssignmentSettings)
+    static bool HasDefaultEncounterAssignmentSettings() { return Member_DefaultEncounterAssignmentSettings.IsAvailable(); }
     static int32_t EncounterAssignmentsOffset() { return Member_EncounterAssignments.IsAvailable() ? static_cast<int32_t>(Member_EncounterAssignments.GetOffsetChecked()) : -1; }
     DefineUStructArrayProperty(FFortAISpawnGroupUpgrade, AvailableUpgrades)
     DefineUStructArrayProperty(FSpawnGroupInstanceInfo, ActiveSpawnGroups)

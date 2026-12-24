@@ -191,6 +191,8 @@ public:
     // too.
     DefineUProperty(FMulticastScriptDelegate, GamePhaseStepChanged)
     static bool HasGamePhaseStep() { return Member_GamePhaseStep.IsAvailable() && Member_GamePhaseStepTimeRemaining.IsAvailable() && Member_GamePhaseStepChanged.IsAvailable(); }
+    // The game mode's SafeZonePhase, replicated as a byte.
+    DefineOptionalUProperty(uint8_t, SafeZonePhase)
     // The storm circle, replicated: the game mode's own, which it gives the game state as it spawns it (6.00 0xC364A0).
     DefineUProperty(AFortSafeZoneIndicator*, SafeZoneIndicator)
     static bool HasSafeZoneIndicator() { return Member_SafeZoneIndicator.IsAvailable(); }

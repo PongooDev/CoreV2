@@ -12,7 +12,10 @@
 
 #include <cstdint>
 
+class AFortPawn;
+class AFortPickup;
 class AFortPlayerController;
+class UFortItemDefinition;
 class UFortVehicleItemDefinition;
 class UFortWorldItemDefinition;
 struct FTransform;
@@ -86,6 +89,10 @@ public:
     DefineUProperty(float, LootTossConeHalfAngle)
     DefineUProperty(float, LootTossSpeed)
     DefineUProperty(bool, bTossOnGround)
+    // Set on Party Royale's machines (14.00's B_Papaya_VendingMachine), off on B_Athena_VendingMachine: a weapon comes with
+    // ammo of its own, and a player who carries that weapon already gets the ammo alone (best guess, see GrantOutput).
+    DefineBitfieldUProperty(bSpawnAmmoOnlyWhenCarryingWeapon)
+    static bool HasSpawnAmmoOnlyWhenCarryingWeapon() { return Member_bSpawnAmmoOnlyWhenCarryingWeapon.IsAvailable(); }
     // Replicated: the inputs' InputCount level, and a vending machine's rarity (its screen and lights: StartingSeedValue
     // of UpdateCollectorsActiveItem, 0 Common to 4 Legendary). BeginPlay sets it to 0 (0xA84BEA); nothing else does.
     DefineUProperty(int32_t, StartingGoalLevel)
@@ -147,6 +154,9 @@ private:
     // GrantOutput's vehicle branch (12.50+): VehicleItem's VehicleActorClass spawned at SpawnTransform, then
     // VehicleSpawned broadcast with it. Core's name: the server code isn't in any client build.
     bool SpawnVehicleOutput(UFortVehicleItemDefinition* VehicleItem, const FTransform& SpawnTransform);
+    // GrantOutput's ammo for a weapon (bSpawnAmmoOnlyWhenCarryingWeapon), null for one without ammo of its own (a
+    // grenade, a fishing rod) or none to spawn. Core's name, as above.
+    AFortPickup* SpawnAmmoOutput(UFortItemDefinition* ItemDefinition, const FVector& Location, AFortPawn* Pawn);
     // A collector beginning play once the playlist's tables are applied (a Playground playset's, streamed with its level):
     // the build's FinishItemSelectionSetup, then the server half (AFortAthenaMapInfo::SetUpLateVendingMachine).
     static void FinishItemSelectionSetupHK(ABuildingItemCollectorActor* This);

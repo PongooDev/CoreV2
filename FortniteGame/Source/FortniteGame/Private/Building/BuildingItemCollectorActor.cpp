@@ -293,6 +293,24 @@ bool ABuildingItemCollectorActor::SpawnVehicleOutput(UFortVehicleItemDefinition*
 #endif
 }
 
+AFortPickup* ABuildingItemCollectorActor::SpawnAmmoOutput(UFortItemDefinition* ItemDefinition, const FVector& Location, AFortPawn* Pawn)
+{
+#if WITH_SERVER_CODE
+    // The build's own function counts the ammo (FortWeaponPickupSpawnAmmoData, whose multiplier for a
+    // Building.Type.ItemContainer.VendingMachine source, the machine's StaticGameplayTags, is 2) and tosses it.
+    UFortWeaponItemDefinition* WeaponDefinition = UFortKismetLibrary::ShouldTossAmmoForWeaponPickup() ? Cast<UFortWeaponItemDefinition>(ItemDefinition) : nullptr;
+    const uint8_t Container = AFortPickup::HasPickupSourceTypeFlags() ? static_cast<uint8_t>(EFortPickupSourceTypeFlag::GetContainer()) : 0;
+    AFortPickup* Pickup = WeaponDefinition ? UFortKismetLibrary::CreateTossAmmoPickupForWeaponItemDefinitionAtLocation(this, WeaponDefinition, StaticGameplayTags, Location, Container, 0) : nullptr;
+    if (Pickup && Pawn && !bTossOnGround)
+    {
+        Pickup->SetPickupTarget(Pawn, -1.0f, FVector(0.0f, 0.0f, 1.0f), true);
+    }
+    return Pickup;
+#else
+    return nullptr;
+#endif
+}
+
 void ABuildingItemCollectorActor::GrantOutput(AFortPlayerController* PlayerController, UFortWorldItemDefinition* InputItem)
 {
 #if WITH_SERVER_CODE
@@ -420,6 +438,24 @@ void ABuildingItemCollectorActor::GrantOutput(AFortPlayerController* PlayerContr
             VehicleTransform.Scale3D = FVector(1.0f, 1.0f, 1.0f);
             Spawned += SpawnVehicleOutput(VehicleItem, SpawnOverride ? *SpawnOverride : VehicleTransform) ? 1 : 0;
             continue;
+        }
+        // Party Royale's machines: best guess at Epic's stripped GrantOutput, from the flag's name and the ammo data's vending
+        // machine row. Their rows name a bow or a paint launcher without ammo, and players came away with a second copy each
+        // time (CoreV2 #1219). A weapon the player carries is given again only when it has no ammo to give.
+        if (HasSpawnAmmoOnlyWhenCarryingWeapon() && bSpawnAmmoOnlyWhenCarryingWeapon)
+        {
+            UFortItemDefinition* const ItemDefinition = Entry->ItemDefinition;
+            const bool bCarried = PlayerController->GetItemQuantity(ItemDefinition) > 0;
+            if (SpawnAmmoOutput(ItemDefinition, SpawnLocation, Pawn) && bCarried)
+            {
+                ++Spawned;
+                if (Member_PickupSpawned.IsAvailable())
+                {
+                    const FMulticastScriptDelegate& PickupSpawnedDelegate = PickupSpawned;
+                    PickupSpawnedDelegate.ProcessMulticastDelegate(nullptr);
+                }
+                continue;
+            }
         }
         // The machine is the pickup's spawn owner, as in 12.30's Battle Lab vending spawn (0xFFFF8009200EB690).
         AFortPickup* Pickup = AFortPickup::CreatePickup(World, *Entry, &SpawnLocation, &SpawnRotation, nullptr, nullptr, -1, 0, false, this);

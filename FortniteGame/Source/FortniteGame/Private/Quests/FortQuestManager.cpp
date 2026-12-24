@@ -3407,6 +3407,10 @@ void UFortQuestManager::InitializeQuestAbilities(APawn* PlayerPawn)
     // last pawn's sets come off first (the sets go on the player state's ability system, which outlives the pawn), then
     // every active current quest's set goes on. 21.40 hands the sets out through OnInitializeQuestAbilities and
     // QuestGABindingData instead; 11.00 has neither, only EquippedQuestAbilities.
+    // A set goes on once for all its quests, as 21.40's QuestGABindingData has it (QuestItems, AbilitySet). A punch card's
+    // tiers are active together and share one (14.00's four of GAS_Quest_PunchCard_HightowerSoyDistance, five of
+    // GAS_Quest_S13_PunchCard_DriveTeammates), and each of its abilities sends an event every tier counts. The equip itself
+    // only refuses an ability it already gave for the same source object (14.00 0x1B5A050), here another quest each time.
     if (!HasCurrentQuests() || !UFortQuestItemDefinitionObjectives::HasQuestAbilitySet())
     {
         return;
@@ -3434,23 +3438,23 @@ void UFortQuestManager::InitializeQuestAbilities(APawn* PlayerPawn)
         return;
     }
     const TArray<UFortQuestItem*>& Quests = CurrentQuests;
-    int32_t Applied = 0;
+    TArray<UFortAbilitySet*> EquippedSets;
     for (int32_t QuestIndex = 0; QuestIndex < Quests.Num(); ++QuestIndex)
     {
         UFortQuestItem* Quest = Quests[QuestIndex];
         UFortQuestItemDefinitionObjectives* Definition = Quest && Quest->quest_state == EFortQuestState::GetActive() ? Cast<UFortQuestItemDefinitionObjectives>(Quest->GetQuestDefinition()) : nullptr;
         UFortAbilitySet* AbilitySet = Definition ? Definition->QuestAbilitySet.LoadSynchronous() : nullptr;
-        if (!AbilitySet)
+        if (!AbilitySet || EquippedSets.Contains(AbilitySet))
         {
             continue;
         }
-        // 🟡 The quest is the source object, so an ability can tell which quest gave it.
+        EquippedSets.Add(AbilitySet);
+        // 🟡 The quest is the source object, so an ability can tell which quest gave it: the first of the set's.
         FFortAbilitySetHandle& Handle = Equipped.AddDefaulted();
         UFortKismetLibrary::EquipFortAbilitySet(TScriptInterface<IAbilitySystemInterface>(Pawn, static_cast<IAbilitySystemInterface*>(Interface)), AbilitySet, reinterpret_cast<UObject*>(Quest), Handle);
-        ++Applied;
         UE_LOG(LogFortQuest, Log, TEXT("Quests: %s equips %s for %s on %s"), *GetName(), *AbilitySet->GetName(), *Definition->GetName(), *Pawn->GetName());
     }
-    if (!Applied)
+    if (EquippedSets.Num() == 0)
     {
         UE_LOG(LogFortQuest, Log, TEXT("Quests: %s has no active quest with an ability set for %s"), *GetName(), *Pawn->GetName());
     }

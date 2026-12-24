@@ -283,6 +283,19 @@ namespace
     };
 }
 
+static TArray<FString> TagSegments(const FString& TagName)
+{
+    TArray<FString> Segments;
+    for (int32_t Start = 0; Start < TagName.Len();)
+    {
+        const int32_t Found = TagName.Find(L".", ESearchCase::CaseSensitive, ESearchDir::FromStart, Start);
+        const int32_t Dot = Found < 0 ? TagName.Len() : Found;
+        Segments.Add(TagName.Mid(Start, Dot - Start));
+        Start = Dot + 1;
+    }
+    return Segments;
+}
+
 // The place a Season 11 volume's actor is named for: FortPoiVolume_POI_CampCod -> CampCod.
 static FString NamedPlaceOf(const AFortPoiVolume* Volume)
 {
@@ -1172,6 +1185,33 @@ static TArray<FPlace> PlotsOnOrOff(UWorld* World, TFunctionRef<bool(const TArray
     return Found;
 }
 
+namespace
+{
+    // A plain mesh actor of the running world: only its mesh names it.
+    struct FMeshActor
+    {
+        FString Mesh;
+        FBox Box;
+        FName Level;
+    };
+}
+
+// The plain mesh actors whose mesh's name starts with MeshPrefix, only those in Level if one is given.
+static TArray<FMeshActor> MeshActorsOf(UWorld* World, const wchar_t* MeshPrefix, const FName& Level = FName())
+{
+    TArray<FMeshActor> Found;
+    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(World, AStaticMeshActor::StaticClass()))
+    {
+        UStaticMeshComponent* const Component = Actor ? static_cast<UStaticMeshComponent*>(static_cast<AStaticMeshActor*>(Actor)->StaticMeshComponent) : nullptr;
+        const UObject* const Mesh = Component ? reinterpret_cast<const UObject*>(static_cast<UStaticMesh*>(Component->StaticMesh)) : nullptr;
+        if (Mesh && (Level.IsNone() || Actor->GetOutermost()->GetFName() == Level) && Mesh->GetName().StartsWith(MeshPrefix, ESearchCase::CaseSensitive))
+        {
+            Found.Add({ Mesh->GetName(), ActorBox(Actor), Actor->GetOutermost()->GetFName() });
+        }
+    }
+    return Found;
+}
+
 // A Season 11 landmark no plot is tagged for (11.00's eight UnnamedPOI volumes), found in the running world: where
 // it stands (X, Y and the ground or summit Z) and what that came from. The volumes' own shapes and places are cooked
 // out, so each source is the landmark itself.
@@ -1356,6 +1396,52 @@ static bool FindSeason11Landmark(const AFortPoiVolume* Volume, const FSubject& S
         OutLocation = Room.IsValid ? Room.GetCenter() : FVector();
         OutSource = L"the vault behind Doom's keycard lock";
         return Room.IsValid;
+    }
+    // 14.10's Upstate New York (TomatoSphere): the round piece of land that came with Stark Industries, one mesh 37,771 to each side
+    // of its middle, the volume 38,000.
+    if (Key.Equals(L"tomatosphere"))
+    {
+        for (const FMeshActor& Land : MeshActorsOf(Data.World, L"SM_Apollo_SL_"))
+        {
+            if (Land.Box.GetExtent().X > 30000.0f && Land.Box.GetExtent().Y > 30000.0f)
+            {
+                OutLocation = Land.Box.GetCenter();
+                OutSource = FString::Printf(L"the land that came with Stark Industries (%s)", *Land.Mesh);
+                return true;
+            }
+        }
+        return false;
+    }
+    // Its Stark Lake House (TomatoHouse): the house by the lake with a garden and a dock, plots of their own. The other two houses on
+    // the lake have neither. The middle of the three, as wide as the volume leaves room for.
+    if (Key.Equals(L"tomatohouse"))
+    {
+        const FPlace* Garden = nullptr;
+        const FPlace* Dock = nullptr;
+        const FPlace* House = nullptr;
+        for (const auto& [Plot, PlotWords, Level, Loaded] : Data.Plots)
+        {
+            Garden = ContainsSequence(PlotWords, { L"sl", L"garden" }) ? &Plot : Garden;
+            Dock = ContainsSequence(PlotWords, { L"sl", L"dock" }) ? &Plot : Dock;
+        }
+        for (const auto& [Plot, PlotWords, Level, Loaded] : Data.Plots)
+        {
+            if (Garden && Dock && ContainsSequence(PlotWords, { L"sl", L"house" })
+                && (!House || (Plot.Origin - Garden->Origin).SizeSquared() < (House->Origin - Garden->Origin).SizeSquared()))
+            {
+                House = &Plot;
+            }
+        }
+        if (!House)
+        {
+            return false;
+        }
+        FBox Grounds = House->Box;
+        Grounds += Garden->Box;
+        Grounds += Dock->Box;
+        OutLocation = FVector(Grounds.GetCenter().X, Grounds.GetCenter().Y, House->Origin.Z);
+        OutSource = FString::Printf(L"the lake house with its garden and dock (%s)", *House->Name);
+        return true;
     }
     // The Drop Shop (BoatSales): the shop on the bridge with the used-car signs, the only level that has them on 13.00 to 14.00.
     // Up to 13.40 its region of the discovery mask said so too (ResolveByName), and 14.00's volume has none.
@@ -1717,7 +1803,10 @@ static bool SameEvents(const TArray<FString>& A, const TArray<FString>& B)
 //    Rig volumes, one per range of water levels, each find their own; before 13.00 neither side has events);
 // 2. the table's row for one of its tags;
 // 3. a challenge map entry for one of its tags, the first that shares an event with it;
-// 4. a challenge map entry named as the volume's map name (13.00's Flooded* volumes: UnNamedPOI.FloodedDirtyDocks is
+// 4. the table's row for the quest place it is the landmark of: 14.10 split 14.00's awakening places in two volumes with the same
+//    middle, Athena.Location.Quest.Awake.MountainRuin and Athena.Location.UnNamedPOI.Awake.Ruins, and has a row for the first only.
+//    The second volume's own name still says which (FortPoiVolume_Unnamed_MountainRuin);
+// 5. a challenge map entry named as the volume's map name (13.00's Flooded* volumes: UnNamedPOI.FloodedDirtyDocks is
 //    "Dirty Docks", whose entry is POI.DirtyDocks), one that shares an event with it first, then one that always holds.
 static bool FindQuestIndicatorLocation(const AFortPoiVolume* Volume, const FWorldData& Data, FVector& OutLocation, bool& bOutPivot, FString& OutSource)
 {
@@ -1756,6 +1845,16 @@ static bool FindQuestIndicatorLocation(const AFortPoiVolume* Volume, const FWorl
                 How = Step == 1 ? L"its tag's row of the quest location table" : L"the challenge map's entry for its tag";
                 break;
             }
+        }
+    }
+    for (int32_t Index = 0; !Found && Index < Volume->LocationTags.GameplayTags.Num(); ++Index)
+    {
+        const TArray<FString> Segments = TagSegments(Volume->LocationTags.GameplayTags[Index].TagName.ToString());
+        if (Segments.Num() == 5 && Segments[0] == L"Athena" && Segments[1] == L"Location" && Segments[2].Equals(L"UnNamedPOI", ESearchCase::IgnoreCase))
+        {
+            const FName QuestTag(*FString::Printf(L"Athena.Location.Quest.%s.%s", *Segments[3], *NamedPlaceOf(Volume)));
+            Found = Pick([&](const FQuestLocation& Place) { return !Place.bMapEntry && Place.Tag == QuestTag; });
+            How = L"the quest location table's row of the quest place it is the landmark of";
         }
     }
     const FString FacingName = Found ? FString() : PlayerFacingNameOf(Volume);
@@ -2265,19 +2364,6 @@ static bool ResolveByName(const AFortPoiVolume* Volume, const FSubject& Subject,
     return false;
 }
 
-static TArray<FString> TagSegments(const FString& TagName)
-{
-    TArray<FString> Segments;
-    for (int32_t Start = 0; Start < TagName.Len();)
-    {
-        const int32_t Found = TagName.Find(L".", ESearchCase::CaseSensitive, ESearchDir::FromStart, Start);
-        const int32_t Dot = Found < 0 ? TagName.Len() : Found;
-        Segments.Add(TagName.Mid(Start, Dot - Start));
-        Start = Dot + 1;
-    }
-    return Segments;
-}
-
 // The place an Athena.Location tag names, its segments after the kind run together in lower case
 // (Athena.Location.POI.CattyCorner -> cattycorner, Athena.Location.UnnamedPOI.BigBridge.Blue -> bigbridgeblue), as the
 // quest tags name it (Athena.Quests.Vault.CattyCorner, Athena.Quests.Location.Under.BigBridgeBlue). Empty for other tags.
@@ -2707,8 +2793,7 @@ static bool FindSameTagActors(const AFortPoiVolume* Volume, const FWorldData& Da
 }
 
 // 14.00's Athena.Quests.SentDance.01 to .04 (dance on a Sentinel's head): the tops of the four heads in the Sentinel Graveyard.
-// They are plain mesh actors, so only their mesh names them. Which has which number isn't in the build: they take them in order
-// of position, and the quest asks for different ones.
+// Which has which number isn't in the build: they take them in order of position, and the quest asks for different ones.
 static bool FindSentinelHead(const FSubject& Subject, const FWorldData& Data, FResolved& Resolved)
 {
     const FFamily* const Family = Subject.Family.Equals(L"Athena.Quests.SentDance") ? Data.Families.Find(Subject.Family) : nullptr;
@@ -2718,16 +2803,10 @@ static bool FindSentinelHead(const FSubject& Subject, const FWorldData& Data, FR
         return false;
     }
     TArray<FPlace> Heads;
-    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(Data.World, AStaticMeshActor::StaticClass()))
+    for (const FMeshActor& Head : MeshActorsOf(Data.World, L"S_Hightower_Head"))
     {
-        UStaticMeshComponent* const Component = Actor ? static_cast<UStaticMeshComponent*>(static_cast<AStaticMeshActor*>(Actor)->StaticMeshComponent) : nullptr;
-        const UObject* const Mesh = Component ? reinterpret_cast<const UObject*>(static_cast<UStaticMesh*>(Component->StaticMesh)) : nullptr;
-        if (Mesh && Mesh->GetName().StartsWith(L"S_Hightower_Head", ESearchCase::CaseSensitive))
-        {
-            const FBox Box = ActorBox(Actor);
-            const FVector Top(Box.GetCenter().X, Box.GetCenter().Y, Box.Max.Z);
-            Heads.Add({ Mesh->GetName(), FBox(Top, Top), Top });
-        }
+        const FVector Top(Head.Box.GetCenter().X, Head.Box.GetCenter().Y, Head.Box.Max.Z);
+        Heads.Add({ Head.Mesh, FBox(Top, Top), Top });
     }
     if (Heads.Num() != Family->Numbers.Num())
     {
@@ -2736,6 +2815,49 @@ static bool FindSentinelHead(const FSubject& Subject, const FWorldData& Data, FR
     SortByPosition(Heads);
     Resolved.Places.Add(Heads[Rank]);
     Resolved.Source = FString::Printf(L"the top of the Sentinel's head no. %d of %d by position at %s", Rank + 1, Heads.Num(), *Describe(Heads[Rank].Origin));
+    Resolved.bFromLandmark = true;
+    Resolved.Kind = L"actor names";
+    return true;
+}
+
+// 14.10's quest volumes round one mesh of a level:
+// - Athena.Quests.Wasabi.HeadActivate (quest_s14_wasabi_q03b, the secret style of Wolverine's Trophy): the neck of the one Sentinel
+//   in the graveyard without a head, its bare cables.
+// - Athena.Quests.OnyxLand (quest_s14_w3_q04, "Visit Panther's Prowl"): the panther's statue. The volume is a little larger than
+//   the statue's own box on every axis (800 x 2200 x 1250 by 515 x 2029 x 1037).
+static bool FindQuestMesh(const AFortPoiVolume* Volume, const FWorldData& Data, FResolved& Resolved)
+{
+    const auto HasTag = [Volume](const wchar_t* Tag) { return Volume->LocationTags.GameplayTags.Contains(FGameplayTag(FName(Tag))); };
+    TArray<FMeshActor> Things;
+    if (HasTag(L"Athena.Quests.Wasabi.HeadActivate"))
+    {
+        FName Headless;
+        int32_t Count = 0;
+        for (const FMeshActor& Body : MeshActorsOf(Data.World, L"S_Hightower_Body"))
+        {
+            if (MeshActorsOf(Data.World, L"S_Hightower_Head", Body.Level).Num() == 0)
+            {
+                Headless = Body.Level;
+                ++Count;
+            }
+        }
+        // More than one: a head hasn't loaded yet.
+        if (Count == 1)
+        {
+            Things = MeshActorsOf(Data.World, L"Hightower_CableSet", Headless);
+        }
+    }
+    else if (HasTag(L"Athena.Quests.OnyxLand"))
+    {
+        Things = MeshActorsOf(Data.World, L"S_Hightower_Landmark_PantherStatue_0");
+    }
+    if (Things.Num() != 1)
+    {
+        return false;
+    }
+    const FVector Middle = Things[0].Box.GetCenter();
+    Resolved.Places.Add({ Things[0].Mesh, FBox(Middle, Middle), Middle });
+    Resolved.Source = FString::Printf(L"the middle of %s at %s", *Things[0].Mesh, *Describe(Middle));
     Resolved.bFromLandmark = true;
     Resolved.Kind = L"actor names";
     return true;
@@ -2963,7 +3085,7 @@ static bool FindThingOfItsTag(const FPlaceQuery& Query, FResolved& Resolved, FSt
 {
     return Query.Data.HasQuestLocations()
         && (FindEndOfPlace(Query.Volume, Query.SubjectWords, Query.Data, Resolved) || FindSameTagActors(Query.Volume, Query.Data, Resolved)
-            || FindSentinelHead(Query.Subject, Query.Data, Resolved));
+            || FindSentinelHead(Query.Subject, Query.Data, Resolved) || FindQuestMesh(Query.Volume, Query.Data, Resolved));
 }
 
 // Season 11's landmarks are its UnnamedPOI volumes (Athena.Location.UnnamedPOI.MountF8).
@@ -3240,6 +3362,9 @@ static const FSeason12Transform Season12Transforms[] =
     { L"Athena.Location.Biome.Farmland", FVector(30240.002f, 41504.0f, 10000.0f), 10948158000.0f, true, FVector(35328.0f, 43520.0f, 4096.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
     { L"Athena.Location.Biome.Forest", FVector(22319.252f, 30077.52f, 10000.0f), 6011224000.0f, true, FVector(-27840.0f, -37184.0f, 4224.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
     { L"Athena.Location.Biome.Mountain", FVector(51083.2f, 74768.0f, 10000.0f), 33198990000.0f, true, FVector(-93376.0f, -8512.0f, 4224.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    // Not 12.61's: 14.00 brought this second mountain volume with a tag and a challenge map entry of its own (POI.MountainFishing), and
+    // 14.10 gave it the mountains' tag and took the entry out. The brush and its size are the same, so it stands where 14.00's entry has it.
+    { L"Athena.Location.Biome.Mountain", FVector(50118.0f, 66512.0f, 14706.0f), 28607703000.0f, true, FVector(-84316.0f, 53680.0f, 17608.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f), L"FortPoiVolume_BIOME_MountainFishing" },
     { L"Athena.Location.Biome.StarterIsland", FVector(21000.0f, 21000.0f, 7500.0f), 3753000000.0f, true, FVector(178684.0f, -173296.0f, -320.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
     { L"Athena.Location.Biome.Swamp", FVector(32570.846f, 43180.492f, 10000.0f), 12101659000.0f, true, FVector(-65792.0f, -45824.0f, 4236.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
     { L"Athena.Quests.Location.NoSwimming.01", FVector(2560.0f, 2560.0f, 2560.0f), 57108760.0f, true, FVector(-126567.734f, 80380.2f, -3366.3135f), -30.0f, FVector(0.5f, 1.0f, 0.25f) },

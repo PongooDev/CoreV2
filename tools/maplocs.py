@@ -163,8 +163,9 @@ def extract(folder, paks, prev, engine):
     season = os.path.basename(folder).split('.')[0]
     want = re.compile(r'/quests/.*(season%s/|_s%s_).*\.uasset$' % (season, season), re.I)
     quests = [f for f in files if want.search(f)]
-    # The Sentinels' heads are plain mesh actors, which only their levels' own JSON tells apart.
-    tables += [f for f in files if re.search(r'_Hightower_Robot_\w+\.umap$|/S_Hightower_Head_01\.uasset$', f)]
+    # Places that are plain mesh actors (mesh_actors), which only their levels' own JSON tells apart: the Sentinels, 14.10's panther
+    # statue and the land of Stark Industries.
+    tables += [f for f in files if re.search(r'(_Hightower_Robot|_Landmark_PantherMonument|_POI_Sphere_Disk)_\w+\.umap$|/(S_Hightower_(Head|Body)|Hightower_CableSet|S_Hightower_Landmark_PantherStatue|SM_Apollo_SL_Test)_\w+\.uasset$', f)]
     old = Reader('%s/%s' % (ROOT, prev), '', '').files() if prev and os.path.exists('%s/%s/files.txt' % (ROOT, prev)) else {}
     look = sorted(f for f in maps if f not in known and old.get(f) != maps[f])
     # The levels the map streams can be in any folder.
@@ -557,7 +558,7 @@ class Placer:
         if known:
             known.kind, known.src = "12.61's volume, larger since", known.src + ', larger since'
             return known
-        for f in (s.end_place, s.same_tag, s.sentinel_head):
+        for f in (s.end_place, s.same_tag, s.sentinel_head, s.quest_mesh):
             r = f(v, sw)
             if r: return r
         r = s.landmark(v, n)
@@ -586,6 +587,12 @@ class Placer:
                             lambda q: q['entry'] and q['tag'].lower() == t.lower() and (share(q) or not q['events'] or not ev)][step])
                 if hit: how = ["the challenge map's entry for its tag", "its tag's row of the quest location table", "the challenge map's entry for its tag"][step]; break
             if hit: break
+        for t in v['tags'] if not hit else ():
+            g = t.split('.')
+            if len(g) == 5 and g[:2] == ['Athena', 'Location'] and g[2].lower() == 'unnamedpoi' and not hit:
+                want = 'athena.location.quest.%s.%s' % (g[3].lower(), v['name'].rsplit('_', 1)[-1].lower())
+                hit = pick(lambda q: not q['entry'] and q['tag'].lower() == want)
+                how = "the quest location table's row of the quest place it is the landmark of"
         if not hit and v['facing']:
             nm = lambda q: q['entry'] and q['text'].lower() == v['facing'].lower()
             hit = pick(lambda q: nm(q) and share(q)) or pick(lambda q: nm(q) and not q['events']) or pick(nm)
@@ -654,31 +661,49 @@ class Placer:
         ps.sort(key=lambda p: p.org[:2]); i = s.same[t].index(v)
         return R('actor names', '%s, no. %d of %d by position' % (ps[i].name, i + 1, len(ps)), [ps[i]], landmark=True, pivot=t.endswith('SlurpVat'))
 
-    def sentinel_head(s, v, sw):
-        n, num, fam = v['subj']
-        if fam != 'Athena.Quests.SentDance': return
-        mesh = next((e for e in s.b.js('S_Hightower_Head_01') or [] if e['Type'] == 'StaticMesh'), None)
-        if not mesh: return
-        B, heads = mesh['Properties']['ExtendedBounds'], []
-        for f in glob.glob(s.b.folder + '/json/*_Hightower_Robot_*.json'):
+    def mesh_actors(s, prefix, levels):
+        """MeshActorsOf: (mesh, level, Box) of the plain mesh actors, the mesh's box turned as FRotationMatrix does, with the actor's own yaw in the world."""
+        found = []
+        for f in sorted(glob.glob(s.b.folder + '/json/*%s*.json' % levels)):
             lv = os.path.basename(f)[:-5]
             for e in json.load(open(f, encoding='utf-8')):
-                if 'S_Hightower_Head' not in str((e.get('Properties', {}).get('StaticMesh') or {}).get('ObjectName')): continue
-                o = e['Outer']; o = (o['ObjectName'] if isinstance(o, dict) else o).split('.')[-1].rstrip("'")
-                a = next(a for a in s.b.bylevel[lv.lower()] if a.name == o)
-                q = e['Properties'].get('RelativeRotation') or {}
-                pi, ro = math.radians(q.get('Pitch', 0)), math.radians(q.get('Roll', 0))
-                # The mesh's box turned as FRotationMatrix does, with the actor's own yaw in the world.
+                m = re.search(r"'(?:.*[./])?(%s\w*)'" % prefix, str((e.get('Properties', {}).get('StaticMesh') or {}).get('ObjectName')))
+                mesh = m and next((x for x in s.b.js(m.group(1)) or [] if x['Type'] == 'StaticMesh'), None)
+                if not mesh: continue
+                B, o = mesh['Properties']['ExtendedBounds'], e['Outer']
+                o = (o['ObjectName'] if isinstance(o, dict) else o).split('.')[-1].rstrip("'")
+                a = next((a for a in s.b.bylevel[lv.lower()] if a.name == o), None)
+                if not a: continue
+                q, k = e['Properties'].get('RelativeRotation') or {}, e['Properties'].get('RelativeScale3D') or dict(X=1, Y=1, Z=1)
+                pi, ro, ya = math.radians(q.get('Pitch', 0)), math.radians(q.get('Roll', 0)), math.radians(a.yaw)
                 X = (math.cos(pi), 0, math.sin(pi))
                 Y = (math.sin(ro) * math.sin(pi), math.cos(ro), -math.sin(ro) * math.cos(pi))
                 Z = (-math.cos(ro) * math.sin(pi), math.sin(ro), math.cos(ro) * math.cos(pi))
-                c = [sum(B['Origin'][k] * ax[i] for k, ax in zip('XYZ', (X, Y, Z))) for i in range(3)]
-                top = c[2] + sum(B['BoxExtent'][k] * abs(ax[2]) for k, ax in zip('XYZ', (X, Y, Z)))
-                d = rot(c[0], c[1], a.yaw); heads.append(point(o, (a.p[0] + d[0], a.p[1] + d[1], a.p[2] + top)))
-        nums = s.fam[fam]['nums']
+                ax = [(x * math.cos(ya) - y * math.sin(ya), x * math.sin(ya) + y * math.cos(ya), z) for x, y, z in (X, Y, Z)]
+                c = [a.p[i] + sum(B['Origin'][n] * k[n] * w[i] for n, w in zip('XYZ', ax)) for i in range(3)]
+                h = [sum(abs(B['BoxExtent'][n] * k[n] * w[i]) for n, w in zip('XYZ', ax)) for i in range(3)]
+                found.append((m.group(1), lv, Box([c[i] - h[i] for i in range(3)], [c[i] + h[i] for i in range(3)])))
+        return found
+
+    def sentinel_head(s, v, sw):
+        n, num, fam = v['subj']
+        if fam != 'Athena.Quests.SentDance': return
+        heads, nums = [], s.fam[fam]['nums']
+        for m, lv, b in s.mesh_actors('S_Hightower_Head', '_Hightower_Robot_'): heads.append(point(m, (*b.mid()[:2], b.hi[2])))
         if len(heads) != len(nums): return
         heads.sort(key=lambda p: p.org[:2]); i = nums.index(num)
         return R('actor names', "the top of the Sentinel's head no. %d of %d by position" % (i + 1, len(heads)), [heads[i]], landmark=True)
+
+    def quest_mesh(s, v, sw):
+        """FindQuestMesh."""
+        things = []
+        if 'Athena.Quests.Wasabi.HeadActivate' in v['tags']:
+            heads = {lv for m, lv, b in s.mesh_actors('S_Hightower_Head', '_Hightower_Robot_')}
+            headless = [lv for m, lv, b in s.mesh_actors('S_Hightower_Body', '_Hightower_Robot_') if lv not in heads]
+            if len(headless) == 1: things = s.mesh_actors('Hightower_CableSet', headless[0])
+        elif 'Athena.Quests.OnyxLand' in v['tags']:
+            things = s.mesh_actors('S_Hightower_Landmark_PantherStatue_0', '_PantherMonument_')
+        if len(things) == 1: return R('actor names', 'the middle of ' + things[0][0], [point(things[0][0], tuple(things[0][2].mid()))], landmark=True)
 
     def numbered(s, v, n, num, fam):
         """FindNumberedThing: the plot or actor that has the volume's own number in its name."""
@@ -721,6 +746,17 @@ class Placer:
             for a in s.b.bylevel[only('BGA_Athena_Keycard_Lock_Date_C').lower()]:
                 if a.cls.startswith('Apollo_Vault_'): x.add(a.p)
             if x.lo: return r(x.mid(), "the vault behind Doom's keycard lock")
+        if k == 'tomatosphere':
+            land = [(m, b) for m, lv, b in s.mesh_actors('SM_Apollo_SL_', '_POI_Sphere_Disk_') if min(b.ext()[:2]) > 30000]
+            if land: return r(land[0][1].mid(), 'the land that came with Stark Industries (%s)' % land[0][0])
+        if k == 'tomatohouse':
+            of = lambda w: [p for p in s.b.plots if sequence(p.words, ['sl', w])]
+            garden, dock, houses = of('garden'), of('dock'), of('house')
+            if garden and dock and houses:
+                p = min(houses, key=lambda p: math.dist(p.org, garden[-1].org))
+                x = Box()
+                for q in (p, garden[-1], dock[-1]): x.add(q.box.lo); x.add(q.box.hi)
+                return r((*x.mid()[:2], p.org[2]), 'the lake house with its garden and dock (%s)' % p.name)
         if k == 'boatsales' and plot(only('Apollo_AlotOAuto_Sign_C')):
             p = plot(only('Apollo_AlotOAuto_Sign_C'))
             x = r(p.org, 'the plot with the used-car signs (%s)' % p.name); x.pivot = True

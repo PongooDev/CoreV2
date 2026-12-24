@@ -398,6 +398,8 @@ public:
     // ACharacter::OnCheatMovement, on the server and the client: Fly and Ghost take CheatMoveSpeed, Walk the pawn's own.
     static void OnCheatMovement(ACharacter* Character, ECheatMovement Movement);
 
+    // Client: TeleportToMapMarker typed without "cheat" goes to the server.
+    static void HookClientNatives();
     // Server: the stripped cheats run Core's bodies.
     static void HookNatives();
     // Server, before any player has a cheat manager: InitCheatManager restored in UFortCheatManager's vtable where the

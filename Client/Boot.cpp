@@ -112,6 +112,7 @@ static void Start()
         APlayerController::Hook();
         AFortPlayerController::HookVoice();
         AFortPlayerController::HookClientNatives();
+        UFortCheatManager::HookClientNatives();
         AFortPlayerController::HookEditActions();
         UFortAsyncAction_ShowPartyDialog::HookNatives();
         UFortPartyContext::StartAthenaPartyBar();

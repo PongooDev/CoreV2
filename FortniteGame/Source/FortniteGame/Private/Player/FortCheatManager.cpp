@@ -2929,6 +2929,14 @@ bool UFortCheatManager::HasTeleportToMapMarker()
 
 void UFortCheatManager::TeleportToMapMarker()
 {
+    // Typed without "cheat": a client asks its server, as Fly does. By the controller's role: UNetDriver::GetNetMode is
+    // resolved on the server only (ResolveNetMode).
+    AFortPlayerController* const Player = GetPlayerController();
+    if (Player && static_cast<ENetRole>(Player->Role) != ROLE_Authority)
+    {
+        Player->ServerCheat(TEXT("TeleportToMapMarker"));
+        return;
+    }
 #if WITH_SERVER_CODE
     // 21.40's (0x14AAF42E0): an AFortPlayerControllerAthena's MarkerComponent, its GetCurrentLocationMarker and that
     // marker's GetCurrentPosition; what it did with the position is compiled out there too. Every build's exec jumps to the
@@ -8237,6 +8245,25 @@ static void HideCompiledOutChildCheats()
             ++Hidden;
         }
         UE_LOG(LogFortCheat, Log, TEXT("%s: %d compiled-out cheats are no longer exec functions"), *ChildClass->GetName(), Hidden);
+    }
+}
+
+void UFortCheatManager::HookClientNatives()
+{
+    if (!Natives::FFrame_Step && !Finder::ResolveScriptFrame())
+    {
+        return;
+    }
+    for (const auto& [Function, Native] : {
+             MakeTuple(FindStaticFunction_TeleportToMapMarker(), &execTeleportToMapMarker),
+             MakeTuple(AFortPlayerControllerAthena::FindStaticFunction_TeleportToMapMarker(), &AFortPlayerControllerAthena::execTeleportToMapMarker),
+         })
+    {
+        if (ExecJumpsToStub(Function))
+        {
+            Function->SetNativeFunc(Native);
+            UE_LOG(LogFortCheat, Log, TEXT("Hook TeleportToMapMarker: native"));
+        }
     }
 }
 

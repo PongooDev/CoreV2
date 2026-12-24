@@ -125,6 +125,9 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
 #include "Logging/LogMacros.h"
+#if WITH_SERVER_CODE
+#include "FortAthenaMutator_CobaltHighTower.h"
+#endif
 
 // Core's helpers declared ahead of the members and file statics that call them.
 static void StartTimeElapsedStatEvents(AFortGameModeAthena* GameMode);
@@ -6437,6 +6440,10 @@ void AFortGameModeAthena::OnPlayerPossessedPawn(AFortPlayerController* Player, A
     if (AFortPlayerControllerAthena* AthenaPlayer = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Player)))
     {
         AthenaPlayer->ClaimCreativePortal();
+    }
+    if (AFortAthenaMutator_CobaltHighTower* const HighTower = Pawn ? AFortAthenaMutator_CobaltHighTower::GetCurrent(this) : nullptr)
+    {
+        HighTower->HandleInitNewPlayer(reinterpret_cast<AController*>(Player));
     }
     // The playlist's loadout on the pawn just possessed (8.50's Endgame teams, Slide, Blades, Close Encounters).
     if (Pawn && GameState && GameState->GamePhase >= EAthenaGamePhase::GetWarmup() && GameState->GamePhase < EAthenaGamePhase::GetEndGame())

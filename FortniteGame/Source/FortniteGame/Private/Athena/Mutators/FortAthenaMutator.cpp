@@ -22,6 +22,9 @@
 
 #include <cmath>
 #include "Logging/LogMacros.h"
+#if WITH_SERVER_CODE
+#include "FortAthenaMutator_InventoryOverride_CobaltHighTower.h"
+#endif
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
@@ -411,6 +414,15 @@ bool AFortAthenaMutator_InventoryOverride::ShouldDropBotItem(const UFortItemDefi
 #endif
 }
 
+AFortAthenaMutator_InventoryOverride_CobaltHighTower* AFortAthenaMutator_InventoryOverride::GetHighTowerLoadouts(AFortAthenaMutator_InventoryOverride* Mutator)
+{
+#if WITH_SERVER_CODE
+    return AFortAthenaMutator_InventoryOverride_CobaltHighTower::IsAvailable() ? Cast<AFortAthenaMutator_InventoryOverride_CobaltHighTower>(reinterpret_cast<UObject*>(Mutator)) : nullptr;
+#else
+    return nullptr;
+#endif
+}
+
 AFortAthenaMutator_InventoryOverride* AFortAthenaMutator_InventoryOverride::GetActiveLoadoutMutator(const AFortGameStateAthena* GameState)
 {
 #if WITH_SERVER_CODE
@@ -425,7 +437,8 @@ AFortAthenaMutator_InventoryOverride* AFortAthenaMutator_InventoryOverride::GetA
         }
         AFortAthenaMutator_InventoryOverride* const Override = reinterpret_cast<AFortAthenaMutator_InventoryOverride*>(Mutator);
         const TStructArray<FItemLoadoutContainer>& Loadouts = Override->InventoryLoadouts;
-        if (Loadouts.Num() > 0)
+        // 14.10's Marvel Knockout has its loadouts in LoadoutBuckets, and InventoryLoadouts is empty.
+        if (Loadouts.Num() > 0 || GetHighTowerLoadouts(Override))
         {
             return Override;
         }

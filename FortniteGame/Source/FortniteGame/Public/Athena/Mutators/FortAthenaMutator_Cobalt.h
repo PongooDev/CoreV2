@@ -14,6 +14,7 @@
 
 class AController;
 class AFortAthenaMutator_Cobalt;
+class AFortAthenaMutator_SynchronizedTeleport;
 class AFortGameStateAthena;
 class AFortPlayerStateAthena;
 
@@ -139,6 +140,13 @@ public:
     DefineUStructProperty(FScalableFloat, MaxSupplyDropSpawnTime)
     static bool HasSupplyDrops() { return Member_MinSupplyDropSpawnTime.IsAvailable() && Member_MaxSupplyDropSpawnTime.IsAvailable() && FCobaltCombatStormShieldDataEntry::HasNextSupplyDropSpawnTime(); }
 
+    // 14.10+: the pairs keep to the bracket's tree.
+    DefineUStructProperty(FScalableFloat, bUseStrictBracketStructure)
+    bool UsesStrictBracketStructure() const { return Member_bUseStrictBracketStructure.IsAvailable() && bUseStrictBracketStructure.GetValueAtLevel(0.0f) != 0.0f; }
+    DefineOptionalUProperty(AFortAthenaMutator_SynchronizedTeleport*, TeleportMutator)
+    DefineUProperty(bool, bRespawnEnabled)
+    bool RespawnsPlayers() const { return Member_bRespawnEnabled.IsAvailable() && bRespawnEnabled; }
+
     static bool IsAvailable();
 
     // 21.40's AFortAthenaMutator_GameModeBase::OnGamePhaseChanged(EAthenaGamePhase), which the base's BeginPlay binds to
@@ -162,4 +170,13 @@ public:
     float GetStormShieldRadiusForTeams(const TArray<uint8_t>& FightTeams) const;
 
     static void HookVTables();
+
+protected:
+    // The same for a child class, whose vtable is its own (14.10's AFortAthenaMutator_CobaltHighTower).
+    static void HookVTables(UClass* Class);
+
+private:
+    // Marvel Knockout's TeleportMutator, which holds the players over their fight while the versus screen is up; null in the
+    // other Knockouts, whose players drop at once.
+    AFortAthenaMutator_SynchronizedTeleport* GetHoldingTeleportMutator();
 };

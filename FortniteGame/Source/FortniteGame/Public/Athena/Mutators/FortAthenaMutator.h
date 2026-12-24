@@ -15,6 +15,7 @@
 #include <map>
 
 class AController;
+class AFortAthenaMutator_InventoryOverride_CobaltHighTower;
 class AFortGameStateAthena;
 class AFortPawn;
 class AFortPlayerController;
@@ -275,6 +276,8 @@ public:
     // game mode's GetStartingItems has an override to add.
     static bool HasActiveLoadouts(const AFortGameStateAthena* GameState) { return GetActiveLoadoutMutator(GameState) != nullptr; }
     static AFortAthenaMutator_InventoryOverride* GetActiveLoadoutMutator(const AFortGameStateAthena* GameState);
+    // Core's: Mutator as 14.10's Marvel Knockout's, null for any other.
+    static AFortAthenaMutator_InventoryOverride_CobaltHighTower* GetHighTowerLoadouts(AFortAthenaMutator_InventoryOverride* Mutator);
 
     // 21.40's FortGameModeAthena_GetInventoryOverride (8.30 CL-5793395 0xFF5660, vtable slot 0x7E8; 8.50 CL-6058028
     // 0x108C490, slot 0x7D8): the loadout a player gets now, appended to OutItems, and true where the mutator answers (the
@@ -306,6 +309,9 @@ public:
     // Core's: another loadout for everyone, where the mutator picks one at random (bSelectRandomLoadoutForAll).
     void SelectRandomLoadoutForAll();
     static bool HasItemTypesToRemoveOnReset() { return Member_ItemTypesToRemoveOnReset.IsAvailable(); }
+    // 14.10: what the last round's loadout and the new one share stays with the player.
+    DefineUStructProperty(FScalableFloat, bKeepUnchangedItemsOnReset)
+    bool KeepsUnchangedItemsOnReset() const { return Member_bKeepUnchangedItemsOnReset.IsAvailable() && bKeepUnchangedItemsOnReset.GetValueAtLevel(0.0f) != 0.0f; }
 
 private:
     // Unreflected; 21.40's names. RandomLoadoutIndexForAll is right before LoadoutRandomizationPerPlayer (13.40 +0x388,

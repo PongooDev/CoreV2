@@ -300,11 +300,9 @@ void UFortAthenaLivingWorldManager::PlaceVolumes(bool bOnlyUnplaced)
 void UFortAthenaLivingWorldManager::LivingWorldManagerRegisterPointProvider(UObject* PointProvider)
 {
 #if WITH_SERVER_CODE
-    void* const Interface = PointProvider ? Natives::UObject_GetInterfaceAddress(PointProvider, PointProviderInterfaceClass) : nullptr;
-    TArray<FScriptInterface>& Providers = PointProviders;
-    if (Interface && !Providers.ContainsByPredicate([PointProvider](const FScriptInterface& Provider) { return Provider.GetObject() == PointProvider; }))
+    if (PointProvider && Natives::UObject_GetInterfaceAddress(PointProvider, PointProviderInterfaceClass))
     {
-        Providers.Add(FScriptInterface(PointProvider, Interface));
+        static_cast<TArray<AActor*>&>(PointProviders).AddUnique(reinterpret_cast<AActor*>(PointProvider));
     }
 #endif
 }
@@ -312,10 +310,10 @@ void UFortAthenaLivingWorldManager::LivingWorldManagerRegisterPointProvider(UObj
 void UFortAthenaLivingWorldManager::LivingWorldManagerUnregisterPointProvider(UObject* PointProvider)
 {
 #if WITH_SERVER_CODE
-    TArray<FScriptInterface>& Providers = PointProviders;
+    TArray<AActor*>& Providers = PointProviders;
     for (int32_t Index = Providers.Num() - 1; Index >= 0; --Index)
     {
-        if (Providers[Index].GetObject() == PointProvider)
+        if (Providers[Index] == reinterpret_cast<AActor*>(PointProvider))
         {
             Providers.RemoveAt(Index);
         }
@@ -556,9 +554,9 @@ bool UFortAthenaLivingWorldManager::TrySpawnEvent(const FFortAthenaLivingWorldCa
                 }
             }
         }
-        for (const FScriptInterface& Provider : PointProviders)
+        for (AActor* const Provider : static_cast<const TArray<AActor*>&>(PointProviders))
         {
-            UObject* const Place = Provider.GetObject();
+            UObject* const Place = reinterpret_cast<UObject*>(Provider);
             if (Place && !Place->IsPendingKill() && Place->IsA(AFortAthenaLivingWorldVolume::StaticClass())
                 && UBlueprintGameplayTagLibrary::DoesContainerMatchTagQuery(reinterpret_cast<AFortAthenaLivingWorldVolume*>(Place)->FiltersTags, PlaceQuery))
             {

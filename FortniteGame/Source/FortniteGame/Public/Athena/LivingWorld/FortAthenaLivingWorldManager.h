@@ -6,7 +6,6 @@
 #include "GameplayTagContainer.h"
 #include "Reflection.h"
 #include "UObject/AssetPtr.h"
-#include "UObject/ScriptInterface.h"
 #include "UObject/Stack.h"
 #include "UObject/WeakObjectPtr.h"
 
@@ -116,7 +115,8 @@ class UFortAthenaLivingWorldManager : public UActorComponent
 
 public:
     DefineUProperty(TAssetPtr<UFortAthenaLivingWorldConfigData>, LagerConfig)
-    DefineUProperty(TArray<FScriptInterface>, PointProviders)
+    // Actors, not interfaces (13.00 to 14.00 reflect an object as the inner): the garbage collector walks it so.
+    DefineUProperty(TArray<AActor*>, PointProviders)
     // From 14.00: the providers OnPatrolPathAdded made.
     DefineUProperty(TArray<AActor*>, RuntimePointProviderList)
     DefineUProperty(TArray<UClass*>, LoadedSpawnerDataClass)

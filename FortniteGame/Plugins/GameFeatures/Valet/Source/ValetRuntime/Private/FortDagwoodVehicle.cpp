@@ -117,8 +117,9 @@ void AFortDagwoodVehicle::BeginPlay()
 void UFortDagwoodVehicleManager::MakeShareInoperable(const TArray<AFortAthenaVehicle*>& SpawnedVehicles)
 {
 #if WITH_SERVER_CODE
-    // The project's choice, not the builds': 13.40 (CL-14113327) and 14.00 (CL-14211474) have the rows and the switch too.
-    constexpr int32_t FirstInoperableChangelist = 14312695;
+    // The project's choice, not the build's: 13.40 (CL-14113327) has the rows and the switch too. 14.00 (CL-14211474) ships 30 in the
+    // override tables of Solo, Duos and Squads; most of its other modes read AthenaGameData's 100.
+    constexpr int32_t FirstInoperableChangelist = 14211474;
     if (Packed::Changelist() < FirstInoperableChangelist || !AFortDagwoodVehicle::HasInoperable() || !UFortVehicleItemDefinition::HasPercentInoperable())
     {
         return;

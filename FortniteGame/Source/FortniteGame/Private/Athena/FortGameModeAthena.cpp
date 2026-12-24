@@ -82,6 +82,7 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerState.h"
 #include "GameThread.h"
+#include "HAL/PlatformProcess.h"
 #include "HAL/IConsoleManager.h"
 #include "Math/Rotator.h"
 #include "Math/UnrealMathUtility.h"
@@ -1471,20 +1472,8 @@ static UWorld* MatchReportsWorld();
 // MatchReports in Core.dll's folder, kept between the server's launches.
 static FString MatchReportsDirectory()
 {
-    HMODULE Module = nullptr;
-    wchar_t Path[MAX_PATH] = {};
-    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&MatchReportsDirectory), &Module)
-        || !GetModuleFileNameW(Module, Path, MAX_PATH))
-    {
-        return FString();
-    }
-    const FString FullPath = Path;
-    int32_t Slash = FullPath.Len() - 1;
-    while (Slash >= 0 && FullPath[Slash] != L'\\' && FullPath[Slash] != L'/')
-    {
-        --Slash;
-    }
-    return FullPath.Left(Slash + 1) + L"MatchReports\\";
+    const FString Directory = FPlatformProcess::GetModulesDirectory();
+    return Directory.IsEmpty() ? FString() : Directory + L"MatchReports\\";
 }
 
 // The file is the backend's address, a line break and the report (UTF-8): <UTC ticks made>-<process id>-<number>.report.

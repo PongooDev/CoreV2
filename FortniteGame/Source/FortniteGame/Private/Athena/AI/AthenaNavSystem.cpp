@@ -404,23 +404,10 @@ static int32_t FindLastSlash(const FString& Path)
     return -1;
 }
 
-// Core.dll's folder: Core's own, kept between matches and launches.
-static FString CoreDirectory()
-{
-    HMODULE Module = nullptr;
-    wchar_t Path[MAX_PATH] = {};
-    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&CoreDirectory), &Module)
-        || !GetModuleFileNameW(Module, Path, MAX_PATH))
-    {
-        return FString();
-    }
-    const FString FullPath = Path;
-    return FullPath.Left(FindLastSlash(FullPath) + 1);
-}
-
+// In Core.dll's folder: Core's own, kept between matches and launches.
 static FString TileCachePath(const FTileCacheKey& Key)
 {
-    const FString Directory = CoreDirectory();
+    const FString Directory = FPlatformProcess::GetModulesDirectory();
     if (Directory.IsEmpty())
     {
         return FString();
@@ -3427,7 +3414,7 @@ static void StartIslandFile(ANavigationData* NavData)
     IslandFile.NextPartialSave = NowMs() + IslandPartialSaveMs;
     int32_t Missing = 0;
     CountIslandLevels(reinterpret_cast<AActor*>(NavData)->GetWorld(), Missing);
-    const FString Directory = CoreDirectory();
+    const FString Directory = FPlatformProcess::GetModulesDirectory();
     if (MakeIslandFileHeader(NavData, IslandFile.Header) && !Directory.IsEmpty())
     {
         IslandFile.Path = FString::Printf(L"%sNavCache\\%u-%s-R%.0f-H%.0f.island", *Directory, IslandFile.Header.Changelist, IslandFile.Header.Map, IslandFile.Header.Settings[3], IslandFile.Header.Settings[4]);

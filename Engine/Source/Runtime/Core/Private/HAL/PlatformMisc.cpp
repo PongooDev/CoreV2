@@ -58,6 +58,24 @@ private:
     bool ManualReset = false;
 };
 
+FString FPlatformProcess::GetModulesDirectory()
+{
+    HMODULE Module = nullptr;
+    wchar_t Path[MAX_PATH] = {};
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&FPlatformProcess::GetModulesDirectory), &Module)
+        || !GetModuleFileNameW(Module, Path, MAX_PATH))
+    {
+        return FString();
+    }
+    const FString FullPath = Path;
+    int32_t Slash = FullPath.Len() - 1;
+    while (Slash >= 0 && FullPath[Slash] != L'\\' && FullPath[Slash] != L'/')
+    {
+        --Slash;
+    }
+    return FullPath.Left(Slash + 1);
+}
+
 FEvent* FPlatformProcess::CreateSynchEvent(bool bIsManualReset)
 {
     FEvent* Event = new FEventWin();

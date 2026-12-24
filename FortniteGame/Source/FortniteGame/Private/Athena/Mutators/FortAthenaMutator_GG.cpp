@@ -211,13 +211,24 @@ void AFortAthenaMutator_GG::AwardWeapons(AFortPlayerStateAthena* PlayerState)
     }
     else
     {
-        // The bot takes them as a playlist grant, which adds and doesn't swap: a weapon of a kind it already holds
-        // stays out.
+        // The old tier's weapons go first: Core's bot holds one gun of each kind, three at most (WeaponSlotFor), so the next
+        // tier's gun of a kind it still held stayed out (#1222).
+        for (int32_t Index = 0; Index < Assigned.Num(); ++Index)
+        {
+            if (Assigned[Index] && !Weapons.Contains(Assigned[Index]))
+            {
+                Bot->RemoveGrantedItem(Assigned[Index]);
+            }
+        }
+        // The class's own answer to ShouldHaveInfiniteAmmo (10.40 0x1301920, slot 0x111, intact) is UseInfiniteAmmo at the
+        // player's elimination tier (1 without a curve in 10.40). Core's bot reloads from its own ammo and never asks the
+        // game: with one magazine a tier and nothing to reload from, it ended on the pickaxe (#1222).
+        const bool bInfiniteAmmo = Member_UseInfiniteAmmo.IsAvailable() && UseInfiniteAmmo.GetValueAtLevel(static_cast<float>(Elim)) > 0.0f;
         for (int32_t Index = 0; Index < Weapons.Num(); ++Index)
         {
             if (!Assigned.Contains(Weapons[Index]))
             {
-                Bot->GiveGrantedItem(Weapons[Index], 1);
+                Bot->GiveGrantedItem(Weapons[Index], 1, bInfiniteAmmo);
             }
         }
     }

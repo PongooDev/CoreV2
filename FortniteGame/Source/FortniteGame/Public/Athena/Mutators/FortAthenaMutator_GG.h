@@ -48,6 +48,7 @@ class AFortAthenaMutator_GG : public AFortAthenaMutator
     DefineUFunction(OnGamePhaseChanged)
 
 public:
+    DefineUStructProperty(FScalableFloat, UseInfiniteAmmo)
     DefineUStructProperty(FScalableFloat, GameIsReverse)
     DefineUStructArrayProperty(FGunGameGunEntry, WeaponEntries)
 

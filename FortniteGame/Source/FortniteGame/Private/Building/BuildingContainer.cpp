@@ -915,6 +915,40 @@ DEFINE_FUNCTION(ABuildingContainer::execOnFloorLootLevelHidden)
     P_NATIVE_END;
 }
 
+bool ABuildingContainer::RollLootTierAgain(int32_t WorldLevel)
+{
+    FName PickedKey;
+    int32_t LootTier = -1;
+    UFortKismetLibrary::PickLootTierKeyAndLootTierFromTierGroup(PickedKey, LootTier, GetSearchLootTierGroup(this), WorldLevel, -1, StaticGameplayTags);
+    ContainerLootTierKey = PickedKey;
+    if (!PickedKey.IsNone())
+    {
+        SelectMeshSet(LootTier);
+    }
+    // As InitializeTierGroupData's roll of a new container: a tier that drops nothing (the match's playlist has no
+    // live row in the group: Sniper Shootout's Loot_AthenaAmmoLarge, every weight 0, on 1.11 to 3.2) leaves the
+    // container searched and hidden, so it doesn't stand there opening onto nothing (CoreV2 #216).
+    // SetSearched and HideContainer are slots found with SpawnLoot's (Finder::ResolveBuildingLootLive).
+    static const bool bCanEmpty = Natives::ABuildingContainer_SpawnLootIndex >= 0 || Finder::ResolveBuildingLootLive();
+    const bool bDropsNothing = bCanEmpty && !bAlwaysMaintainLoot && !UFortLootTier::ShouldDropLoot(PickedKey, L"ABuildingContainer::RollLootTierAgain");
+    if (bDropsNothing)
+    {
+        ContainerLootTierKey = FName();
+        SetSearched(nullptr);
+        AFortWorldManager* WorldManager = GetWorldManager();
+        if (bPersistToWorld && WorldManager)
+        {
+            UpdateActorRecord(WorldManager, EFortBuildingPersistentState::GetSearched(), false);
+        }
+        if (!bAlwaysShowContainer)
+        {
+            HideContainer();
+        }
+    }
+    UpdateReplicatedLootTier(this);
+    return !bDropsNothing;
+}
+
 void ABuildingContainer::RollAthenaLootAgain(UWorld* World)
 {
 #if WITH_SERVER_CODE
@@ -931,8 +965,6 @@ void ABuildingContainer::RollAthenaLootAgain(UWorld* World)
     }
     int32_t Containers = 0;
     int32_t Emptied = 0;
-    // SetSearched and HideContainer are slots found with SpawnLoot's (Finder::ResolveBuildingLootLive).
-    const bool bCanEmpty = Natives::ABuildingContainer_SpawnLootIndex >= 0 || Finder::ResolveBuildingLootLive();
     for (TObjectIterator<ABuildingContainer> It; It; ++It)
     {
         ABuildingContainer* Container = *It;
@@ -946,33 +978,10 @@ void ABuildingContainer::RollAthenaLootAgain(UWorld* World)
             const float* RolledChance = RolledRandomUpgradeChances.Find(static_cast<FName>(Container->SearchLootTierGroup));
             ApplyRandomUpgradeAgain(Container, RolledChance ? *RolledChance : 0.0f);
         }
-        FName PickedKey;
-        int32_t LootTier = -1;
-        UFortKismetLibrary::PickLootTierKeyAndLootTierFromTierGroup(PickedKey, LootTier, GetSearchLootTierGroup(Container), WorldLevel, -1, Container->StaticGameplayTags);
-        Container->ContainerLootTierKey = PickedKey;
-        if (!PickedKey.IsNone())
+        if (!Container->RollLootTierAgain(WorldLevel))
         {
-            Container->SelectMeshSet(LootTier);
-        }
-        // As InitializeTierGroupData's roll of a new container: a tier that drops nothing (the match's playlist has no
-        // live row in the group: Sniper Shootout's Loot_AthenaAmmoLarge, every weight 0, on 1.11 to 3.2) leaves the
-        // container searched and hidden, so it doesn't stand there opening onto nothing (CoreV2 #216).
-        if (bCanEmpty && !Container->bAlwaysMaintainLoot && !UFortLootTier::ShouldDropLoot(PickedKey, L"ABuildingContainer::RollAthenaLootAgain"))
-        {
-            Container->ContainerLootTierKey = FName();
-            Container->SetSearched(nullptr);
-            AFortWorldManager* WorldManager = Container->GetWorldManager();
-            if (Container->bPersistToWorld && WorldManager)
-            {
-                Container->UpdateActorRecord(WorldManager, EFortBuildingPersistentState::GetSearched(), false);
-            }
-            if (!Container->bAlwaysShowContainer)
-            {
-                Container->HideContainer();
-            }
             ++Emptied;
         }
-        UpdateReplicatedLootTier(Container);
         ++Containers;
     }
 
@@ -1399,9 +1408,14 @@ DEFINE_FUNCTION(ABuildingContainer::execSetSearchLootTierGroup)
     {
         return;
     }
-    PickLootTierFromNewGroup(Container);
-    UE_LOG(LogFortBuilding, Log, TEXT("%s searches %s now: loot tier %s instead of %s"), *Container->GetName(), *TierGroup.ToString(),
-        *static_cast<FName>(Container->ContainerLootTierKey).ToString(), *PreviousKey.ToString());
+    UWorld* const World = Container->GetWorld();
+    AFortGameState* const GameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    // A mode without a live row in the faction's group (Solid Gold, Close Encounters) leaves it searched and hidden, as
+    // it does the ones that were there before the match.
+    const bool bDropsLoot = Container->RollLootTierAgain(GameState && GameState->WorldManager ? static_cast<int32_t>(GameState->WorldLevel) : -1);
+    UE_LOG(LogFortBuilding, Log, TEXT("%s searches %s now: %s instead of loot tier %s"), *Container->GetName(), *TierGroup.ToString(),
+        bDropsLoot ? *FString::Printf(TEXT("loot tier %s"), *static_cast<FName>(Container->ContainerLootTierKey).ToString()) : TEXT("no live row, left empty"),
+        *PreviousKey.ToString());
 #endif
 }
 

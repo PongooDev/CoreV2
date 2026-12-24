@@ -264,6 +264,58 @@ static bool IsInShownLevel(const ABuildingContainer* Container)
     return !World || Level == World->PersistentLevel || Level->bIsVisible;
 }
 
+// Destroys the containers from FirstIndex on, as ones the match doesn't spawn. Returns how many.
+static int32_t CullContainers(const TArray<ABuildingContainer*>& Containers, int32_t FirstIndex)
+{
+    // ABuildingActor's K2_DestroyActor override kills the building (bDestroyed, hidden; it replicates) rather than
+    // destroying the actor. It has no loot tier from then on, as a container that rolled no loot.
+    // From 10.10 a container's OnDeathServer opens it as it dies (Finder::ContainerOpensOnDestruction), unless the
+    // death is a cull: K2_DestroyActor's Gameplay.Effect.InstantDeath counts as one on 10.10, only
+    // Gameplay.Effect.InstantDeath.Culled on 10.40. These die culled, with no tier left to open.
+    const bool bCull = Finder::ContainerOpensOnDestruction();
+    if (bCull && Natives::ABuildingActor_DieIndex < 0)
+    {
+        Finder::ResolveBuildingRestorationLive(ABuildingSMActor::EditingPlayerOffset());
+    }
+    int32_t Destroyed = 0;
+    for (int32_t Index = FirstIndex; Index < Containers.Num(); ++Index)
+    {
+        ABuildingContainer* Container = Containers[Index];
+        const FName LootTierKey = static_cast<FName>(Container->ContainerLootTierKey);
+        if (bCull)
+        {
+            Container->ContainerLootTierKey = FName();
+        }
+        if (bCull && Natives::ABuildingActor_DieIndex >= 0)
+        {
+            Container->Die(FGameplayTag{ FName(L"Gameplay.Effect.InstantDeath.Culled") }, nullptr, Container);
+        }
+        else
+        {
+            Container->K2_DestroyActor();
+        }
+        Container->ContainerLootTierKey = Container->bDestroyed ? FName() : LootTierKey;
+        Destroyed += Container->bDestroyed ? 1 : 0;
+    }
+    return Destroyed;
+}
+
+// The placed containers of ContainerClass that still stand, without the children that are of an Excluded class.
+static TArray<ABuildingContainer*> GetStandingContainers(const TArray<ABuildingContainer*>& PlacedContainers, UClass* ContainerClass, const TArray<UClass*>& Excluded)
+{
+    TArray<ABuildingContainer*> Containers;
+    for (ABuildingContainer* const Container : PlacedContainers)
+    {
+        // An earlier spawn percent may have taken it.
+        if (!Container->IsPendingKill() && Container->IsA(ContainerClass) && !Container->bDestroyed
+            && !Excluded.ContainsByPredicate([Container, ContainerClass](UClass* Other) { return Other && Other != ContainerClass && Container->IsA(Other); }))
+        {
+            Containers.Add(Container);
+        }
+    }
+    return Containers;
+}
+
 // Keeps a share of the world's placed ContainerClass between the two spawn percents, picked at random once a match,
 // and destroys the rest, picked at random. A treasure chest's are percents: the map info's TreasureChest floats
 // (Default__DefaultMapInfo_C, Value 1 on 2.4.2 to 7.00) read AthenaGameData's Default.TreasureChest rows, percents in
@@ -286,52 +338,14 @@ static void ApplySpawnPercent(const TArray<ABuildingContainer*>& PlacedContainer
     const float MaxFraction = ToFraction(MaxSpawnPercent.GetValueAtLevel(0.0f));
     const float SpawnFraction = MinFraction + (FMath::Max(MaxFraction, MinFraction) - MinFraction) * FMath::FRand();
 
-    TArray<ABuildingContainer*> Containers;
-    for (ABuildingContainer* const Container : PlacedContainers)
-    {
-        // An earlier spawn percent may have taken it.
-        if (!Container->IsPendingKill() && Container->IsA(ContainerClass) && !Container->bDestroyed
-            && !Excluded.ContainsByPredicate([Container, ContainerClass](UClass* Other) { return Other && Other != ContainerClass && Container->IsA(Other); }))
-        {
-            Containers.Add(Container);
-        }
-    }
+    TArray<ABuildingContainer*> Containers = GetStandingContainers(PlacedContainers, ContainerClass, Excluded);
     const int32_t Placed = Containers.Num();
     const int32_t Kept = FMath::RoundToInt(static_cast<float>(Placed) * SpawnFraction);
     for (int32_t Index = Placed - 1; Index > 0; --Index)
     {
         Swap(Containers[Index], Containers[FMath::Rand() % (Index + 1)]);
     }
-    // ABuildingActor's K2_DestroyActor override kills the building (bDestroyed, hidden; it replicates) rather than
-    // destroying the actor. It has no loot tier from then on, as a container that rolled no loot.
-    // From 10.10 a container's OnDeathServer opens it as it dies (Finder::ContainerOpensOnDestruction), unless the
-    // death is a cull: K2_DestroyActor's Gameplay.Effect.InstantDeath counts as one on 10.10, only
-    // Gameplay.Effect.InstantDeath.Culled on 10.40. These die culled, with no tier left to open.
-    const bool bCull = Finder::ContainerOpensOnDestruction();
-    if (bCull && Natives::ABuildingActor_DieIndex < 0)
-    {
-        Finder::ResolveBuildingRestorationLive(ABuildingSMActor::EditingPlayerOffset());
-    }
-    int32_t Destroyed = 0;
-    for (int32_t Index = Kept; Index < Placed; ++Index)
-    {
-        ABuildingContainer* Container = Containers[Index];
-        const FName LootTierKey = static_cast<FName>(Container->ContainerLootTierKey);
-        if (bCull)
-        {
-            Container->ContainerLootTierKey = FName();
-        }
-        if (bCull && Natives::ABuildingActor_DieIndex >= 0)
-        {
-            Container->Die(FGameplayTag{ FName(L"Gameplay.Effect.InstantDeath.Culled") }, nullptr, Container);
-        }
-        else
-        {
-            Container->K2_DestroyActor();
-        }
-        Container->ContainerLootTierKey = Container->bDestroyed ? FName() : LootTierKey;
-        Destroyed += Container->bDestroyed ? 1 : 0;
-    }
+    const int32_t Destroyed = CullContainers(Containers, Kept);
     UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %d of %d %s spawn (%.0f%%, spawn percents %.0f-%.0f%%), %d destroyed"), Placed - Destroyed, Placed, What, SpawnFraction * 100.0f, MinFraction * 100.0f, MaxFraction * 100.0f, Destroyed);
 }
 
@@ -494,6 +508,31 @@ static bool KeepsAllAtZero(const FScalableFloat& MinSpawnPercent, const FScalabl
     return bKeepsAll;
 }
 
+// The chests of a kind kept at 0 (KeepsAllAtZero) whose loot group has rows that all weigh 0 in the match's tables: Epic's
+// data gives them neither a spawn percent nor loot, and they would open onto nothing. On 13.40 and 14.00 the faction
+// chests in Solid Gold, Close Encounters, Sneaky, 50v50SAU and Antares, and the Blue and Red ones in Knockout (Cobalt, Mira).
+static void CullChestsWithoutLoot(const TArray<ABuildingContainer*>& PlacedContainers, UClass* ContainerClass, const TArray<UClass*>& Excluded, const FString& What)
+{
+    if (!ContainerClass)
+    {
+        return;
+    }
+    const TArray<ABuildingContainer*> Containers = GetStandingContainers(PlacedContainers, ContainerClass, Excluded);
+    TArray<ABuildingContainer*> Empty;
+    for (ABuildingContainer* const Container : Containers)
+    {
+        if (Container->IsLootTierGroupZeroed())
+        {
+            Empty.Add(Container);
+        }
+    }
+    if (Empty.Num() > 0)
+    {
+        const int32_t Destroyed = CullContainers(Empty, 0);
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %d of %d %s have no loot in this mode (every row of their loot group weighs 0), %d destroyed"), Empty.Num(), Containers.Num(), *What, Destroyed);
+    }
+}
+
 // The spawn percents of the match's playlist, for PlacedContainers.
 static void ApplySpawnPercents(AFortGameModeAthena* GameMode, TArray<ABuildingContainer*> PlacedContainers)
 {
@@ -557,6 +596,7 @@ static void ApplySpawnPercents(AFortGameModeAthena* GameMode, TArray<ABuildingCo
             const FString What = Info.TreasureChestClass ? Info.TreasureChestClass->GetName() : FString(TEXT("treasure chest"));
             if (KeepsAllAtZero(Info.TreasureChestMinSpawnPercent, Info.TreasureChestMaxSpawnPercent, What))
             {
+                CullChestsWithoutLoot(PlacedContainers, Info.TreasureChestClass, Classes, What);
                 continue;
             }
             ApplySpawnPercent(PlacedContainers, Info.TreasureChestClass, Info.TreasureChestMinSpawnPercent, Info.TreasureChestMaxSpawnPercent, true, *What, Classes);

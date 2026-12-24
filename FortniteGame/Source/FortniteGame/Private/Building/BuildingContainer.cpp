@@ -950,6 +950,19 @@ DEFINE_FUNCTION(ABuildingContainer::execOnFloorLootLevelHidden)
     P_NATIVE_END;
 }
 
+bool ABuildingContainer::IsLootTierGroupZeroed()
+{
+    const FName TierGroup = GetSearchLootTierGroup(this);
+    if (TierGroup.IsNone() || LootTestingData || bAlwaysMaintainLoot)
+    {
+        return false;
+    }
+    TArray<FFortLootTierRow> Rows;
+    float TotalWeight = 0.0f;
+    UFortLootTier::GetLootTierRows(Rows, TotalWeight, TierGroup, GetWorldManager() ? GetWorldLevel() : -1, -1, StaticGameplayTags, ELootQuotaLevel::GetUnlimited());
+    return Rows.Num() > 0 && TotalWeight <= 0.0f;
+}
+
 bool ABuildingContainer::RollLootTierAgain(int32_t WorldLevel)
 {
     FName PickedKey;
@@ -1433,8 +1446,8 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
 // Quinjets (Apollo_3x3_quinjet_a) alike, this returns early and SpawnLoot picks from the new group (all four Quinjets'
 // chests opened on a 14.00 server: Loot_AthenaTreasure_Blue_01). The one other caller known, by reading, is the Ancient
 // Astronaut's ship (13.30 and 13.40, AthenaQuestActor_SW_Main): it spawns its reward chest, then sets
-// Loot_ApolloTreasure_Rare. Open: where a mode's faction groups weigh 0 (Solid Gold, Close Encounters), those chests,
-// without a tier, are skipped by RollAthenaLootAgain too, so they stand there and open onto nothing.
+// Loot_ApolloTreasure_Rare. Where a mode's faction groups weigh 0 (Solid Gold, Close Encounters) the placed ones
+// go with the spawn percents (CullChestsWithoutLoot); one that streams in after the bus still opens onto nothing.
 // The build's own native, with its random upgrade roll, runs first.
 DEFINE_FUNCTION(ABuildingContainer::execSetSearchLootTierGroup)
 {

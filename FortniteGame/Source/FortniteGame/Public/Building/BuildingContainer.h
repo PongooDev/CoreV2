@@ -106,6 +106,9 @@ public:
     static void HookVTables();
     static void HookNatives();
     static void LogWorldContainers(UWorld* World);
+    // The container's loot group has rows in the loot tables as they are now, and every one weighs 0. False without a
+    // group or a row.
+    bool IsLootTierGroupZeroed();
     // Picks the container's tier, and the mesh set with it, again from its group and the loot tables as they are now. False
     // when that tier drops nothing, which leaves the container searched and hidden.
     bool RollLootTierAgain(int32_t WorldLevel);

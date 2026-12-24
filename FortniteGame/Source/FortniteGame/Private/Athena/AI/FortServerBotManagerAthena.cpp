@@ -230,8 +230,9 @@ static FString DescribeNpc(AController* Controller, UActorComponent* Patrolling)
 // the tiles, or aim past them, so the evaluators may not disable the patrol there: the next evaluation tries again. Epic's
 // server had the whole navmesh; 21.40 turns the patrol back on by a timer (SetPatrollingEnable's TimerToReenablePatrolling).
 // The evaluator is made at the tree's first use of it, so it is asked for here, before that. Whether it was changed.
-static bool KeepNpcPatrolling(AFortAthenaAIBotController* Controller)
+bool UFortServerBotManagerAthena::KeepNpcPatrolling(AFortAthenaAIBotController* Controller)
 {
+#if WITH_SERVER_CODE
     static UClass* const EvaluatorClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaNpcEvaluator_Patrolling");
     static UBoolProperty* const CanDisablePatrolling = EvaluatorClass ? Cast<UBoolProperty>(EvaluatorClass->FindPropertyByName(FName(L"bCanDisablePatrolling", FNAME_Find))) : nullptr;
     UObject* const Evaluator = CanDisablePatrolling && UAthenaNavSystem::HasGeneratedPlayerBotNavigationData(Controller->GetWorld()) ? Controller->GetOrCreateAIEvaluator(EvaluatorClass) : nullptr;
@@ -241,6 +242,9 @@ static bool KeepNpcPatrolling(AFortAthenaAIBotController* Controller)
     }
     CanDisablePatrolling->SetPropertyValue_InContainer(Evaluator, false);
     return true;
+#else
+    return false;
+#endif
 }
 
 // 21.40's UAthenaAIServicePlayerBots::CheckBotReadyTimerHandle; no build Core runs on has the member.
@@ -267,7 +271,7 @@ static bool StartBotBrain(AFortAthenaAIBotController* BotController, UActorCompo
     if (Patrolling)
     {
         UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's brain starts: %s, %d of them with tiles of their own%s"), *reinterpret_cast<UObject*>(BotController)->GetName(), *DescribeNpc(Controller, Patrolling), FarPoints,
-            KeepNpcPatrolling(BotController) ? L", patrols on after a failed move" : L"");
+            UFortServerBotManagerAthena::KeepNpcPatrolling(BotController) ? L", patrols on after a failed move" : L"");
     }
     return bRunning;
 }

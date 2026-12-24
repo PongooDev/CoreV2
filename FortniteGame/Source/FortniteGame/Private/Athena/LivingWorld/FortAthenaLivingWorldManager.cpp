@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Athena/LivingWorld/FortAthenaLivingWorldManager.h"
 #include "Athena/AI/AthenaNavSystem.h"
+#include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/AI/FortAthenaAISpawnerData.h"
 #include "Athena/AI/FortAthenaPatrolPath.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
@@ -615,6 +616,11 @@ bool UFortAthenaLivingWorldManager::TrySpawnEvent(const FFortAthenaLivingWorldCa
             if (AFortAthenaPatrolPath* const Path = PathProvider->GetPatrolPath())
             {
                 UAthenaNavSystem::RegisterPatrolPathNavigationInvokers(Path->PatrolPoints);
+                // Theirs too: the brain already runs, and the first move can come before the tiles around the path.
+                if (AFortAthenaAIBotController* const Controller = Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(static_cast<AController*>(Pawn->Controller))))
+                {
+                    UFortServerBotManagerAthena::KeepNpcPatrolling(Controller);
+                }
             }
         }
         Pawn->OnDestroyed.AddUniqueDynamic(this, FindStaticFunction_OnSpawnedActorDestroy()->GetFName());

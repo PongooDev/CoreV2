@@ -291,6 +291,8 @@ public:
     // counts a team's or squad's members by their player states or controllers leaves it out. Here and not on the
     // controller, whose header can't go with FortAIGoalManager.h (both bring an AAIController).
     static bool IsNonParticipant(const UObject* Controller);
+    // 13.00+ (Core's name): a failed move doesn't end this henchman's patrol on navigation data generated in the match.
+    static bool KeepNpcPatrolling(AFortAthenaAIBotController* Controller);
 
     // 11.10+ (Phoebe_ManagerData's Phoebe.ThankBusDriver* rows): some of the bots thank the bus driver while on the bus.
     // Nothing in the client image reads the three values or calls AFortAthenaAIBotController::ThankBusDriver, which

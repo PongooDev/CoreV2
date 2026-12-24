@@ -6212,7 +6212,7 @@ static void ResolveZone()
     }
     Require(L"Shared empty function", Natives::SharedEmptyFunction, SharedEmpty);
 
-    const uintptr_t Permissions = FunctionOf(L"e1f31c211f28413186262d37a13fc84d");
+    uintptr_t Permissions = FunctionOf(L"e1f31c211f28413186262d37a13fc84d");
     const uintptr_t PermissionsEnd = Finder::FunctionEnd(Permissions);
     ptrdiff_t PermissionsArray = 0;
     int32_t PermissionAdds = 0;
@@ -6254,7 +6254,6 @@ static void ResolveZone()
             ++PermissionAdds;
         }
     }
-    Require(L"FortMcpServiceConfig::ConfigureServicePermissions", Natives::FortMcpServiceConfig_ConfigureServicePermissions, PermissionAdds >= 2 ? Permissions : 0);
     // The InstanceName argument (third; the config moves to fourth) exists only for its "MCP:EMBEDDED" check, so the
     // string's reference inside the function tells the two forms apart (7.40 0xFFFF8009E1765F40: no such string, config
     // third; 9.41, 10.40, 11.31, 12.00, 12.61, 21.40: referenced there, config fourth).
@@ -6262,6 +6261,22 @@ static void ResolveZone()
     {
         Natives::FortMcpServiceConfig_ConfigureServicePermissions_TakesInstanceName |= Ref >= Permissions && Ref < PermissionsEnd;
     }
+    // 14.10 (CL-14312695) has ConfigurePlatformServicePermissions (0x1BA30C0, the config fifth) out of line, as 21.40 does:
+    // the credentials are in it alone, and the function wanted is the one with the check, which calls it (0x287A1C0).
+    for (const uintptr_t Ref : PermissionAdds >= 2 && !Natives::FortMcpServiceConfig_ConfigureServicePermissions_TakesInstanceName ? Finder::StringRefs(L"MCP:EMBEDDED") : std::vector<uintptr_t>())
+    {
+        const uintptr_t Owner = Finder::FunctionStart(Ref);
+        for (const auto& [Call, Target] : Owner ? Finder::DecodedDirectCalls(Owner) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            if (Target == Permissions)
+            {
+                Permissions = Owner;
+                Natives::FortMcpServiceConfig_ConfigureServicePermissions_TakesInstanceName = true;
+                break;
+            }
+        }
+    }
+    Require(L"FortMcpServiceConfig::ConfigureServicePermissions", Natives::FortMcpServiceConfig_ConfigureServicePermissions, PermissionAdds >= 2 ? Permissions : 0);
     if (PermissionAdds >= 2)
     {
         Log::Info(L"Finder: FortMcpServiceConfig::ConfigureServicePermissions takes the config as its {} argument", Natives::FortMcpServiceConfig_ConfigureServicePermissions_TakesInstanceName ? L"fourth" : L"third");

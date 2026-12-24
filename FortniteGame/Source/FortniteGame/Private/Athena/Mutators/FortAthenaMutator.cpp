@@ -571,10 +571,16 @@ bool AFortAthenaMutator_InventoryOverride::GetInventoryOverrideForBot(bool bInit
 
 bool AFortAthenaMutator_InventoryOverride::HasLoadoutRandomization()
 {
-    // The class ends with LoadoutRandomizationForAll right after the map; a build that keeps more there is left alone.
+    // The class ends with LoadoutRandomizationForAll right after its last map; a build that keeps more there is left alone.
     return StaticClass() && Member_bSelectRandomLoadoutForAll.IsAvailable() && Member_bNoRepeat.IsAvailable() && Member_LoadoutRandomizationPerPlayer.IsAvailable()
         && Member_InventoryLoadouts.IsAvailable() && FItemLoadoutContainer::StaticStruct() && FItemLoadoutContainer::HasEnabled()
-        && StaticClass()->GetPropertiesSize() == Member_LoadoutRandomizationPerPlayer.GetOffsetChecked() + static_cast<int32_t>(sizeof(FScriptMap) + sizeof(FInventoryOverrideLoadoutRandomization));
+        && StaticClass()->GetPropertiesSize() == GetLoadoutRandomizationForAllOffset() + static_cast<int32_t>(sizeof(FInventoryOverrideLoadoutRandomization));
+}
+
+int32_t AFortAthenaMutator_InventoryOverride::GetLoadoutRandomizationForAllOffset()
+{
+    const int32_t LastMap = Member_LoadoutIndexMap.IsAvailable() ? Member_LoadoutIndexMap.GetOffsetChecked() : Member_LoadoutRandomizationPerPlayer.GetOffsetChecked();
+    return LastMap + static_cast<int32_t>(sizeof(FScriptMap));
 }
 
 int32_t& AFortAthenaMutator_InventoryOverride::GetRandomLoadoutIndexForAll() const
@@ -584,7 +590,7 @@ int32_t& AFortAthenaMutator_InventoryOverride::GetRandomLoadoutIndexForAll() con
 
 FInventoryOverrideLoadoutRandomization& AFortAthenaMutator_InventoryOverride::GetLoadoutRandomizationForAll() const
 {
-    return *reinterpret_cast<FInventoryOverrideLoadoutRandomization*>(reinterpret_cast<uintptr_t>(this) + Member_LoadoutRandomizationPerPlayer.GetOffsetChecked() + sizeof(FScriptMap));
+    return *reinterpret_cast<FInventoryOverrideLoadoutRandomization*>(reinterpret_cast<uintptr_t>(this) + GetLoadoutRandomizationForAllOffset());
 }
 
 int32_t AFortAthenaMutator_InventoryOverride::GetRandomEnabledLoadout(AFortAthenaMutator_InventoryOverride* This, const AController* Controller)

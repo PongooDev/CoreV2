@@ -296,6 +296,9 @@ public:
     bool RunsForAthenaGameParticipantsOnly() const { return Member_bRunForAthenaGameParticipantsOnly.IsAvailable() && bRunForAthenaGameParticipantsOnly.GetValueAtLevel(0.0f) != 0.0f; }
     // A TMap<AFortPlayerControllerAthena*, FInventoryOverrideLoadoutRandomization>.
     DefineUProperty(FScriptMap, LoadoutRandomizationPerPlayer)
+    // From 14.00, a TMap<AFortPlayerControllerAthena*, int32>: the loadout each player got under bSelectRandomLoadoutPerPlayer with
+    // bSelectRandomLoadoutOnce. GetInventoryOverride's own (0x20BA2A0).
+    DefineUProperty(FScriptMap, LoadoutIndexMap)
     DefineUProperty(TArray<EFortItemType>, ItemTypesToRemoveOnReset)
     static bool HasLoadoutRandomization();
 
@@ -306,8 +309,10 @@ public:
 
 private:
     // Unreflected; 21.40's names. RandomLoadoutIndexForAll is right before LoadoutRandomizationPerPlayer (13.40 +0x388,
-    // 21.40 +0x5A8). LoadoutRandomizationForAll is the class's last member, on 13.40 right after the map (+0x3E0).
+    // 21.40 +0x5A8). LoadoutRandomizationForAll is the class's last member, on 13.40 right after that map (+0x3E0), on
+    // 14.00 right after LoadoutIndexMap (+0x450).
     int32_t& GetRandomLoadoutIndexForAll() const;
+    static int32_t GetLoadoutRandomizationForAllOffset();
     FInventoryOverrideLoadoutRandomization& GetLoadoutRandomizationForAll() const;
     // GetRandomEnabledLoadout for its two intact callers.
     static int32_t GetRandomEnabledLoadout(AFortAthenaMutator_InventoryOverride* This, const AController* Controller);

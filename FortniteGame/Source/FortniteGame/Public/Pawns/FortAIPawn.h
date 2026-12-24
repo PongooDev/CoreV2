@@ -23,6 +23,8 @@ class AFortAIPawn : public AFortPawn
     // 11.10+.
     DefineUFunction(RegisterAdditionalGameplayModifiers)
     DefineUFunction(SetDisplayName)
+    // 13.00+.
+    DefineUFunction(DropAllItems)
 
 public:
     // What a mission gave the pawn beside its encounter's SpawnModifierDefinitions, replicated.
@@ -67,7 +69,12 @@ public:
     // LootDropDenialQuery matches the damage tags of. Nothing on builds without loot drop rows.
     void DropLoot(const FFortAIPawnLootDropData& LootDropData, const FGameplayTagContainer& DamageTags);
 
-    // Tosses everything in the pawn's inventory where it stands (bShouldTossInventoryOnDeath).
+    // Empties the pawn's inventory, onto the ground where it stands with bSpawnPickups. 14.10's NPC_Pawn_Parent rolls its
+    // DeathDropLootTierGroupName's loot into its inventory as it dies and calls this (the Gorger, the Gatherer), and a hit
+    // Gatherer drops what it carries. The exec's body is stripped (14.10 0x12F5860, 21.40's AFortAIPawn::DropAllItems too).
+    void DropAllItems(bool bSpawnPickups);
+    DECLARE_FUNCTION(execDropAllItems);
+    // bShouldTossInventoryOnDeath.
     void TossInventoryOnDeath();
     static bool HasCanSleep() { return StaticClass() && Member_bCanSleep.IsAvailable(); }
     bool CanSleep() const { return Member_bCanSleep.IsAvailable() && bCanSleep; }

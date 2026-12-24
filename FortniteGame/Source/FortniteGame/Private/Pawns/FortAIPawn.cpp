@@ -554,6 +554,15 @@ void AFortAIPawn::SetDisplayNameCall(UObject* This, const FText* Name)
     }
 }
 
+DEFINE_FUNCTION(AFortAIPawn::execDropAllItems)
+{
+    P_GET_UBOOL(Z_Param_bSpawnPickups);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortAIPawn*>(Context)->DropAllItems(Z_Param_bSpawnPickups);
+    P_NATIVE_END;
+}
+
 DEFINE_FUNCTION(AFortAIPawn::execGiveAmmo)
 {
     P_GET_PROPERTY(UIntProperty, Z_Param_AmmoQuantity);
@@ -573,6 +582,17 @@ void AFortAIPawn::HookNatives()
         if (Call && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Call), 1, 5)))
         {
             Hooks::RedirectCall(Name, Call, Body);
+        }
+    }
+
+    // Its exec is shared with other classes' natives (14.10's with 42 more), so the UFunction gets its own.
+    if (UFunction* const Drop = FindStaticFunction_DropAllItems(); Drop && (Natives::FFrame_Step || Finder::ResolveScriptFrame()))
+    {
+        const uint8_t* const Call = Finder::ImplementationCall(Drop);
+        if (Call && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Call), 1, 5)))
+        {
+            Drop->SetNativeFunc(&execDropAllItems);
+            UE_LOG(LogFortAI, Log, TEXT("Hook AFortAIPawn::DropAllItems: native"));
         }
     }
 
@@ -634,6 +654,11 @@ void AFortAIPawn::HandleDeathHK(AFortAIPawn* This, float Damage, const FGameplay
 
 void AFortAIPawn::TossInventoryOnDeath()
 {
+    DropAllItems(true);
+}
+
+void AFortAIPawn::DropAllItems(bool bSpawnPickups)
+{
 #if WITH_SERVER_CODE
     AFortInventory* const Inventory = GetWorldInventory();
     if (Role != ROLE_Authority || !Inventory)
@@ -662,7 +687,7 @@ void AFortAIPawn::TossInventoryOnDeath()
         {
             Entry->LoadFullClip();
         }
-        if (AFortPickup* const Pickup = AFortPickup::CreatePickup(GetWorld(), *Entry, &Location))
+        if (AFortPickup* const Pickup = bSpawnPickups ? AFortPickup::CreatePickup(GetWorld(), *Entry, &Location) : nullptr)
         {
             Pickup->PawnWhoDroppedPickup = this;
             Pickup->TossPickup(Location, this, 0);
@@ -670,7 +695,11 @@ void AFortAIPawn::TossInventoryOnDeath()
         }
         EntryStruct->DestroyStruct(Entry);
     }
-    UE_LOG(LogFortAI, Log, TEXT("AFortAIPawn: %s dies and tosses its inventory: %s"), *GetName(), Described.IsEmpty() ? L"nothing" : *Described);
+    // A Gatherer calls this at every hit it takes, mostly with nothing on it.
+    if (!Described.IsEmpty())
+    {
+        UE_LOG(LogFortAI, Log, TEXT("AFortAIPawn: %s drops its inventory: %s"), *GetName(), *Described);
+    }
 #endif
 }
 

@@ -8,6 +8,7 @@
 #include "UObject/Object.h"
 #include "UObject/Stack.h"
 
+class ABuildingActor;
 class AFortPickup;
 class AFortPlayerController;
 class UFortAIEncounterInfo;
@@ -26,6 +27,7 @@ class UFortMissionLibrary : public UObject
     DefineUFunction(SpawnMissionItemPickupInWorld)
     DefineUFunction(GiveMissionSchematicItemDirectlyToPlayer)
     DefineUFunction(StopAIEncounter)
+    DefineUFunction(FindActorsWithTags)
 
 public:
     static void ExecuteMissionEvent(UObject* WorldContextObject, FName EventType, UObject* Params);
@@ -41,12 +43,16 @@ public:
     static bool GiveMissionSchematicItemDirectlyToPlayer(UObject* WorldContextObject, AFortPlayerController* TargetPlayer, const FGuid& MissionGuid, UFortSchematicItemDefinition* SchematicDefinition);
     static void StopAIEncounter(UObject* WorldContextObject, UFortAIEncounterInfo* ActiveEncounter, EFortObjectiveStatus EncounterStopReason);
 
+    // The zone's building actors with all of Tags. Mission_MimicSurvivor looks for the quest marker its survivor waits at.
+    static TArray<ABuildingActor*> FindActorsWithTags(UObject* WorldContextObject, const FGameplayTagContainer& Tags);
+
     DECLARE_FUNCTION(execSpawnAndCollectPlayerPickups);
     DECLARE_FUNCTION(execGiveMissionRewardsToPlayer);
     DECLARE_FUNCTION(execGiveMissionRewardsToPlayerAsPickups);
     DECLARE_FUNCTION(execSpawnMissionItemPickupInWorld);
     DECLARE_FUNCTION(execGiveMissionSchematicItemDirectlyToPlayer);
     DECLARE_FUNCTION(execStopAIEncounter);
+    DECLARE_FUNCTION(execFindActorsWithTags);
 
     static void HookNatives();
 };

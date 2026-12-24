@@ -39,7 +39,6 @@
 #include "Templates/Casts.h"
 
 #include <cmath>
-#include <cstring>
 #include <vector>
 #include "ReflectionParams.h"
 #include "UObject/Class.h"
@@ -1494,15 +1493,6 @@ DEFINE_FUNCTION(UFortKismetLibrary::execDropInstancedLootAtLocation)
     P_NATIVE_END;
 }
 
-#if WITH_SERVER_CODE
-// The stub a stripped native returning a TArray is left with (12.21 0x...5DDDC700, 340 callers): the empty array.
-static bool IsEmptyArrayReturn(uintptr_t Function)
-{
-    static const uint8_t EmptyArrayReturn[] = { 0x33, 0xC0, 0x48, 0x89, 0x01, 0x48, 0x89, 0x41, 0x08, 0x48, 0x8B, 0xC1, 0xC3 };
-    return Function && std::memcmp(reinterpret_cast<const void*>(Function), EmptyArrayReturn, sizeof(EmptyArrayReturn)) == 0;
-}
-#endif
-
 void UFortKismetLibrary::HookNatives()
 {
     if (!Natives::FFrame_Step && !Finder::ResolveScriptFrame())
@@ -1665,7 +1655,7 @@ void UFortKismetLibrary::HookNatives()
              MakeTuple(FindStaticFunction_DropInstancedLoot(), &execDropInstancedLoot, L"UFortKismetLibrary::DropInstancedLoot", L"bAllowCombining"),
              MakeTuple(FindStaticFunction_DropInstancedLootAtLocation(), &execDropInstancedLootAtLocation, L"UFortKismetLibrary::DropInstancedLootAtLocation", L"SourceTypeFlag") })
     {
-        if (Function && Function->FindPropertyByName(FName(LastParameter, FNAME_Find)) && Finder::StrippedBodyCall(Function, &IsEmptyArrayReturn))
+        if (Function && Function->FindPropertyByName(FName(LastParameter, FNAME_Find)) && Finder::StrippedBodyCall(Function, &Finder::IsEmptyArrayReturn))
         {
             Function->SetNativeFunc(Native);
             UE_LOG(LogFort, Log, TEXT("Hook %s: native"), Name);
@@ -1679,7 +1669,7 @@ void UFortKismetLibrary::HookNatives()
     if (UFunction* const Function = FindStaticFunction_K2_SpawnPickupInWorldWithLootTier(); Function && Function->NumParms == 8 && Function->FindPropertyByName(FName(L"LootTierName", FNAME_Find))
         && Function->FindPropertyByName(FName(L"OverrideMaxStackCount", FNAME_Find)) && Function->FindPropertyByName(FName(L"bToss", FNAME_Find)) && Function->FindPropertyByName(FName(L"Source", FNAME_Find)))
     {
-        const bool bStripped = Finder::StrippedBodyCall(Function, &IsEmptyArrayReturn) != nullptr;
+        const bool bStripped = Finder::StrippedBodyCall(Function, &Finder::IsEmptyArrayReturn) != nullptr;
         if (bStripped)
         {
             Function->SetNativeFunc(&execK2_SpawnPickupInWorldWithLootTier);

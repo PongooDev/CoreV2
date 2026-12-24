@@ -2,6 +2,7 @@
 #include "Missions/FortMissionLibrary.h"
 #include "AI/FortAIDirector.h"
 #include "AI/FortAIGoalManager.h"
+#include "Building/BuildingActor.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortAssetManager.h"
@@ -26,6 +27,7 @@
 #include "UObject/Class.h"
 #include "UObject/ObjectMacros.h"
 #include "UObject/UObjectGlobals.h"
+#include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
@@ -454,6 +456,46 @@ DEFINE_FUNCTION(UFortMissionLibrary::execStopAIEncounter)
     P_NATIVE_END;
 }
 
+TArray<ABuildingActor*> UFortMissionLibrary::FindActorsWithTags(UObject* WorldContextObject, const FGameplayTagContainer& Tags)
+{
+    TArray<ABuildingActor*> Actors;
+#if WITH_SERVER_CODE
+    // Best guess from the name and Mission_MimicSurvivor's use. Epic's likely asked UFortTaggedActorsManager's index, whose
+    // members are stripped (see UFortTaggedActorsManager::FindPlacementActors), so the actors come from the world.
+    UWorld* const World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+    if (!World || Tags.Num() == 0)
+    {
+        return Actors;
+    }
+    for (TObjectIterator<ABuildingActor> It; It; ++It)
+    {
+        ABuildingActor* const Building = *It;
+        if (Building->GetWorld() != World || Building->HasAnyFlags(RF_ClassDefaultObject | RF_ArchetypeObject) || Building->IsPendingKill() || Building->bDestroyed)
+        {
+            continue;
+        }
+        const FGameplayTagContainer& StaticTags = Building->StaticGameplayTags;
+        if (!Tags.GameplayTags.ContainsByPredicate([&](const FGameplayTag& Tag) { return !StaticTags.HasTag(Tag) && !Building->HasDefaultTag(Tag); }))
+        {
+            Actors.Add(Building);
+        }
+    }
+    UE_LOG(LogFortMission, Log, TEXT("FindActorsWithTags: %d actor(s) for %s"), Actors.Num(), *GetNameSafe(WorldContextObject));
+#endif
+    return Actors;
+}
+
+DEFINE_FUNCTION(UFortMissionLibrary::execFindActorsWithTags)
+{
+    P_GET_OBJECT(UObject, Z_Param_WorldContextObject);
+    FGameplayTagContainer Z_Param_Out_TagsTemp;
+    const FGameplayTagContainer& Z_Param_Out_Tags = P_STACK.StepCompiledInRef<UStructProperty, FGameplayTagContainer>(&Z_Param_Out_TagsTemp);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    *static_cast<TArray<ABuildingActor*>*>(RESULT_PARAM) = FindActorsWithTags(Z_Param_WorldContextObject, Z_Param_Out_Tags);
+    P_NATIVE_END;
+}
+
 void UFortMissionLibrary::HookNatives()
 {
     if (!Natives::FFrame_Step && !Finder::ResolveScriptFrame())
@@ -490,6 +532,14 @@ void UFortMissionLibrary::HookNatives()
         Function->SetNativeFunc(&execStopAIEncounter);
         UE_LOG(LogFort, Log, TEXT("Hook UFortMissionLibrary::StopAIEncounter: native"));
     }
+#if WITH_SERVER_CODE
+    // 14.00's exec (0x307E830) steps the two parameters and calls the empty-array stub.
+    if (UFunction* Function = FindStaticFunction_FindActorsWithTags(); Function && Function->NumParms == 3 && Finder::StrippedBodyCall(Function, &Finder::IsEmptyArrayReturn))
+    {
+        Function->SetNativeFunc(&execFindActorsWithTags);
+        UE_LOG(LogFort, Log, TEXT("Hook UFortMissionLibrary::FindActorsWithTags: native"));
+    }
+#endif
 
     ClientGivePlayerLocalAccountItemFunction = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerController:ClientGivePlayerLocalAccountItem");
     const int32_t LocalAccountItemIndex = Finder::ImplementationIndex(ClientGivePlayerLocalAccountItemFunction);

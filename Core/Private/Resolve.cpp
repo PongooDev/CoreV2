@@ -23794,6 +23794,12 @@ bool Finder::IsStubFunction(uintptr_t Function)
         || Finder::BodyIs(Function, { 0x0F, 0x57, 0xC0, 0xC3 });
 }
 
+bool Finder::IsEmptyArrayReturn(uintptr_t Function)
+{
+    // xor eax, eax; mov [rcx], rax; mov [rcx+8], rax; mov rax, rcx; ret
+    return IsInText(Function) && Finder::BodyIs(Function, { 0x33, 0xC0, 0x48, 0x89, 0x01, 0x48, 0x89, 0x41, 0x08, 0x48, 0x8B, 0xC1, 0xC3 });
+}
+
 bool Finder::IsStrippedServerDropAllItems(uintptr_t Function)
 {
     // The same 0x3B bytes from 7.40 to 13.30 (13.20 CL-13777676 0x287E700): sub rsp, 28h; test rdx, rdx; jz; ...

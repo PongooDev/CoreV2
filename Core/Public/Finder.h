@@ -1213,6 +1213,8 @@ namespace Finder
     bool ResolveWeaponAmmoLive(ptrdiff_t AmmoCountOffset, ptrdiff_t ItemEntryGuidOffset);
     bool ResolveTryReloadAmmo(UFunction* Reload, ptrdiff_t AmmoCountOffset);
     bool IsStubFunction(uintptr_t Function);
+    // The stub a stripped native that returns a TArray is left with (12.21 0x...5DDDC700, 340 callers): the empty array.
+    bool IsEmptyArrayReturn(uintptr_t Function);
     // A stripped body IsStubFunction doesn't know: one that takes a struct, an array or a string by value still destroys
     // it, so FMemory::Free for each of its arrays, then ret or return null, is all that is left of it. No other call, no
     // write but the frame's.

@@ -835,9 +835,11 @@ void FPakPlatformFile::MountUnrequestedPaks()
 
     TArray<FString> DiskPaks;
     FindPaksRecursively(ProjectPaksDir(), DiskPaks);
+    bool bCampaignPaksInstalled = false;
     for (const FString& PakPath : DiskPaks)
     {
         const FString BaseName = LowerBaseName(*PakPath);
+        bCampaignPaksInstalled |= BaseName.StartsWith(L"pakchunk11-", ESearchCase::CaseSensitive) || BaseName.StartsWith(L"pakchunk11_", ESearchCase::CaseSensitive);
         // Core-Launcher's own paks have their own mount (TurnOffSigningAndRemount, MountServerAssets).
         if (ContainsName(Mounted, BaseName) || ContainsName(Pending, BaseName) || BaseName.StartsWith(L"pakchunkcore", ESearchCase::CaseSensitive))
         {
@@ -847,5 +849,11 @@ void FPakPlatformFile::MountUnrequestedPaks()
         const bool bMounted = PakPlatformFile->Mount(*PakPath, ProjectContentPakOrder);
         UE_LOG(LogPakFile, Log, TEXT("Unrequested paks: %s %s (%lld bytes), which no start-up bundle asked for"),
             bMounted ? TEXT("mounted") : TEXT("left out"), *BaseName, PakFileSize(*PakPath));
+    }
+    // A Battle Royale only copy still reaches the mission select screen. The mission's map then fails to load, the server goes
+    // back to its empty map under a new session, and the client's lobby beacon is refused (SessionIdMismatch, Core-Backend #585).
+    if (!bCampaignPaksInstalled)
+    {
+        UE_LOG(LogPakFile, Error, TEXT("Save the World isn't installed in this copy of the build (no pakchunk11 in Content/Paks), so no mission can start"));
     }
 }

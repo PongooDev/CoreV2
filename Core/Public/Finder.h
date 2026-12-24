@@ -273,6 +273,9 @@ namespace Finder
     void** VTableContaining(uintptr_t Function, int32_t Slot, int32_t Slots);
     // Every .rdata slot that holds Function: its entries in vtables.
     std::vector<void**> ReadOnlySlotsHolding(uintptr_t Function);
+    // Every .rdata table that holds at least MinShared of VTable's functions First to First + Count - 1 at their own slots:
+    // VTable itself, and those of its class's relatives, which inherit most of them. A function VTable holds twice doesn't count.
+    std::vector<void**> VTablesSharing(void** VTable, int32_t First, int32_t Count, int32_t MinShared);
     uintptr_t ImportSlot(const char* Module, const char* Symbol);
     bool IsReadable(const void* Pointer, size_t Size);
     uintptr_t LogCategory(const wchar_t* CategoryName);

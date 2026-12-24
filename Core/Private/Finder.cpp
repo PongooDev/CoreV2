@@ -1382,6 +1382,41 @@ std::vector<void**> Finder::ReadOnlySlotsHolding(uintptr_t Function)
     return Slots;
 }
 
+std::vector<void**> Finder::VTablesSharing(void** VTable, int32_t First, int32_t Count, int32_t MinShared)
+{
+    // Not the functions it holds more than once: those are the shared empty ones, which .rdata is full of.
+    std::unordered_map<uintptr_t, int32_t> Slots;
+    for (int32_t Slot = First; Slot < First + Count; ++Slot)
+    {
+        if (std::count(VTable + First, VTable + First + Count, VTable[Slot]) == 1)
+        {
+            Slots.emplace(reinterpret_cast<uintptr_t>(VTable[Slot]), Slot);
+        }
+    }
+
+    Memcury::PE::Section ReadOnly = Memcury::PE::Section::GetSection(".rdata");
+    const uintptr_t Begin = ReadOnly.GetSectionStart().Get();
+    const uintptr_t End = ReadOnly.GetSectionEnd().Get();
+    std::unordered_map<uintptr_t, int32_t> Shared;
+    for (uintptr_t At = (Begin + 7) & ~static_cast<uintptr_t>(7); At + sizeof(uintptr_t) <= End; At += sizeof(uintptr_t))
+    {
+        if (const auto Slot = Slots.find(*reinterpret_cast<const uintptr_t*>(At)); Slot != Slots.end())
+        {
+            ++Shared[At - Slot->second * sizeof(void*)];
+        }
+    }
+
+    std::vector<void**> Tables;
+    for (const auto& [Table, Num] : Shared)
+    {
+        if (Num >= MinShared && Table >= Begin)
+        {
+            Tables.push_back(reinterpret_cast<void**>(Table));
+        }
+    }
+    return Tables;
+}
+
 void** Finder::VTableContaining(uintptr_t Function, int32_t Slot, int32_t Slots)
 {
     if (!Function)

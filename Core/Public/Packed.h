@@ -43,9 +43,10 @@ namespace Packed
 
     /// <summary>
     /// RunBeforeEngineInit's first half, for a caller with more to resolve before its callback can run: swaps the Init
-    /// slots as soon as the class default object exists and returns, without waiting for the engine. An engine that
-    /// enters Init before RunBeforeEngineInit has named the callback waits there for it.
-    /// <para>Returns false when the engine got there first.</para>
+    /// slots of the engine classes' vtables in the exe, and any others once the class default object exists, and returns
+    /// without waiting for the engine. An engine that enters Init before RunBeforeEngineInit has named the callback waits
+    /// there for it.
+    /// <para>Returns false when the engine got there first; its Start is held then (3.5 on).</para>
     /// </summary>
     bool HoldEngineInit(const wchar_t* EngineDefaultObject);
 

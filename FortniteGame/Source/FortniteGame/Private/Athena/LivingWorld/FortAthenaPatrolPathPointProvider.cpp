@@ -10,10 +10,19 @@ static UFunction* FindInterfaceFunction(const wchar_t* Name)
     return InterfaceClass ? InterfaceClass->FindFunctionByName(FName(Name, FNAME_Find)) : nullptr;
 }
 
-bool AFortAthenaPatrolPathPointProvider::IsEnabled()
+void FFortAthenaLivingWorldPointProviderFilterRules::Set(Reflection::FParams& Params, bool bOnlyInSafeZone)
+{
+    if (Params.Has(L"PointFilter"))
+    {
+        *static_cast<bool*>(Params.GetAddress(L"PointFilter")) = bOnlyInSafeZone;
+    }
+}
+
+bool AFortAthenaPatrolPathPointProvider::IsEnabled(bool bOnlyInSafeZone)
 {
     static UFunction* const Function = FindInterfaceFunction(L"IsEnabled");
     Reflection::FParams Params(Function, true);
+    FFortAthenaLivingWorldPointProviderFilterRules::Set(Params, bOnlyInSafeZone);
     return Function && Params.Call(reinterpret_cast<UObject*>(this)) && Params.Take<bool>(L"ReturnValue");
 }
 

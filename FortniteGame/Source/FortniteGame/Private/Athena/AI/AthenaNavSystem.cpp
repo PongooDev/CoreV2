@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Athena/AI/AthenaNavSystem.h"
+#include "Athena/LivingWorld/FortAthenaLivingWorldManager.h"
 #include "AI/Navigation/NavCollision.h"
 #include "AI/Navigation/NavMeshBoundsVolume.h"
 #include "AI/Navigation/NavigationData.h"
@@ -3555,6 +3556,11 @@ static void AskForIslandTiles()
         PlayerBotPawns.Empty();
         CreaturePawns.Empty();
         UE_LOG(LogAthenaNavMesh, Log, TEXT("Battle Royale navigation: the whole island is built, %.0f s after the build lock opened (%d tiles built again): %s"), (NowMs() - Island.Started) / 1000.0, Island.NumAgain, *UAthenaNavSystem::DescribePlayerBotTiles(World));
+        // The engine's OnNavigationGenerationFinishedDelegate comes each time the queue is empty, so for every wall built too.
+        if (UFortAthenaLivingWorldManager* const LivingWorld = UFortAthenaLivingWorldManager::Get(reinterpret_cast<AActor*>(NavData)))
+        {
+            LivingWorld->OnNavigationGenerationFinished();
+        }
         return;
     }
     SortWaitingIslandTiles(Island, PendingDirtyTiles);

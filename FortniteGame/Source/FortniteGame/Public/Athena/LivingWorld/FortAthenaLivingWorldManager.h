@@ -34,13 +34,27 @@ public:
     DefineUProperty(TAssetPtr<UObject>, EventData)
     // From 14.00, with MaxSpawnedCount: how often the event may come in one match (-1: no limit).
     DefineUStructProperty(FScalableFloat, IsEnabled)
-    DefineUProperty(int32_t, MaxCount)
-    DefineUProperty(int32_t, MaxSpawnedCount)
     DefineUProperty(float, Weight)
     DefineUProperty(FGameplayTagContainer, RequirePlaylistTags)
+    // From 14.10: the event's place has to be inside the storm circle, and when it may come first: from a step of the
+    // match and a storm circle on, a random delay after.
+    DefineOptionalUProperty(bool, bOnlyInSafeZone)
+    DefineOptionalUProperty(uint8_t, ActivationGamePhaseStep)
+    DefineOptionalUProperty(int32_t, ActivationSafeZoneIndex)
+    DefineOptionalUProperty(float, ActivationMinDelay)
+    DefineOptionalUProperty(float, ActivationMaxDelay)
+
+    int32_t GetMaxCount(int32_t SafeZonePhase) const;
+    int32_t GetMaxSpawnedCount(int32_t SafeZonePhase) const;
 
     static bool HasIsEnabled() { return StaticStruct() && Member_IsEnabled.IsAvailable(); }
-    static bool HasMaxSpawnedCount() { return StaticStruct() && Member_MaxSpawnedCount.IsAvailable(); }
+
+private:
+    // One value up to 14.00, from 14.10 one for each storm circle.
+    static inline Reflection::FMemberInfo Member_MaxCount{ &StaticReflectionOwner, TEXT("MaxCount"), sizeof(int32_t), Reflection::EMemberKind::Value };
+    static inline Reflection::FMemberInfo Member_MaxCountPerPhase{ &StaticReflectionOwner, TEXT("MaxCount"), sizeof(TArray<float>), Reflection::EMemberKind::Value };
+    static inline Reflection::FMemberInfo Member_MaxSpawnedCount{ &StaticReflectionOwner, TEXT("MaxSpawnedCount"), sizeof(int32_t), Reflection::EMemberKind::Value };
+    static inline Reflection::FMemberInfo Member_MaxSpawnedCountPerPhase{ &StaticReflectionOwner, TEXT("MaxSpawnedCount"), sizeof(TArray<float>), Reflection::EMemberKind::Value };
 };
 
 struct FFortAthenaLivingWorldEventDataActorSpawnDescription
@@ -131,6 +145,8 @@ public:
     void PlaceVolumes(bool bOnlyUnplaced);
     // A volume began play after the first PlaceVolumes: the next generation pass places it, with the rest of its level.
     void HandleVolumeBeganPlay();
+    // The island's navmesh is built (AthenaNavSystem.cpp).
+    void OnNavigationGenerationFinished();
     // Whether its events are on: from then on a path's own OnCurrentPlaylistLoaded adds it (Initialize took the ones before).
     bool IsGenerating() const;
     void OnPatrolPathAdded(AFortAthenaPatrolPath* PatrolPath);
@@ -150,6 +166,10 @@ private:
     int32_t GetTotalActorCount() const;
     int32_t NumCreaturesIn(const AFortAthenaLivingWorldVolume* Volume) const;
     void GenerateEventsFromCategories(const TArray<const FFortAthenaLivingWorldCategory*>& Categories, int32_t& InOutBudget);
+    bool IsEventActive(const FFortAthenaLivingWorldEvent* Event) const;
+    int32_t GetSafeZonePhase() const;
+    void RegisterPatrolPathProviders();
+    void SearchGroundVolumes(bool bOnlyWithoutPoints);
     bool TrySpawnEvent(const FFortAthenaLivingWorldCategory* Category, const FFortAthenaLivingWorldEvent* Event, FFortAthenaLivingWorldEventInstance* Respawn);
 
     int32_t GetNumEventInstances() const;

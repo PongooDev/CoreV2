@@ -55,11 +55,28 @@ struct FLivingWorldGeneration
     int32_t Passes = 0;
     bool bReported = false;
     bool bNewVolumes = false;
-    // How often each event has come, for its MaxSpawnedCount. No build keeps the code that reads that, so "in one match" is
+    // 🟡 A best guess. How often each event has come, for its MaxSpawnedCount. No build keeps the code that reads that, so "in one match" is
     // read from 14.00's rows: Doctor Doom's has MaxCount 1 and MaxSpawnedCount 1 but a respawn time of 10 to 15 s, so a limit
     // on those alive would bring him back; the sharks', which do come back, have -1. A henchman row has 4 and 4 or 2 and 2,
     // a Quinjet site's 5 and 5.
     TMap<const FFortAthenaLivingWorldEvent*, int32_t> SpawnedCounts;
+    // The volumes on the ground, and the storm circle they were last asked for their points in.
+    TArray<FWeakObjectPtr> GroundVolumes;
+    int32_t GroundVolumesPhase = 0;
+    bool bNavigationGenerationFinished = false;
+    // When each event with an activation may come, once its step and storm circle are there.
+    TMap<const FFortAthenaLivingWorldEvent*, float> ActivationTimes;
+    // Why an event didn't come (ELivingWorldRefusal's bits), so that the log has each reason once.
+    TMap<const FFortAthenaLivingWorldEvent*, int32_t> Refusals;
+    bool bSpawnerDataReported = false;
+};
+
+enum ELivingWorldRefusal
+{
+    NoSpawnerData = 1,
+    NoPlace = 2,
+    PlacesDisabled = 4,
+    NoLocation = 8,
 };
 
 static FLivingWorldGeneration& Generation()
@@ -89,6 +106,27 @@ static bool MatchesPlaylist(const FGameplayTagContainer& Required, const FGamepl
 static bool IsEventEnabled(const FFortAthenaLivingWorldEvent* Event)
 {
     return !FFortAthenaLivingWorldEvent::HasIsEnabled() || Event->IsEnabled.GetValueAtLevel(0.0f) > 0.0f;
+}
+
+// As the intact OnSpawnedActorDestroy (14.10 0x12BA080) reads MinRespawnTime and MaxRespawnTime: the storm circle's own
+// value, the last one once there are no more, 0 with none.
+static int32_t GetValueForPhase(const TArray<float>& Values, int32_t SafeZonePhase)
+{
+    return Values.Num() > 0 ? static_cast<int32_t>(Values[FMath::Clamp(SafeZonePhase, 0, Values.Num() - 1)]) : 0;
+}
+
+int32_t FFortAthenaLivingWorldEvent::GetMaxCount(int32_t SafeZonePhase) const
+{
+    return Member_MaxCountPerPhase.IsAvailable() ? GetValueForPhase(Reflection::AccessMember<TArray<float>>(this, Member_MaxCountPerPhase), SafeZonePhase) : Reflection::AccessMember<int32_t>(this, Member_MaxCount);
+}
+
+int32_t FFortAthenaLivingWorldEvent::GetMaxSpawnedCount(int32_t SafeZonePhase) const
+{
+    if (Member_MaxSpawnedCountPerPhase.IsAvailable())
+    {
+        return GetValueForPhase(Reflection::AccessMember<TArray<float>>(this, Member_MaxSpawnedCountPerPhase), SafeZonePhase);
+    }
+    return Member_MaxSpawnedCount.IsAvailable() ? Reflection::AccessMember<int32_t>(this, Member_MaxSpawnedCount) : -1;
 }
 
 static FScriptArray& EventInstancesOf(const UFortAthenaLivingWorldManager* Manager)
@@ -283,6 +321,10 @@ void UFortAthenaLivingWorldManager::PlaceVolumes(bool bOnlyUnplaced)
         {
             ++Placed;
             Reflection::FParams(VolumeHandler, true).Call(reinterpret_cast<UObject*>(Volume));
+            if (!Volume->IsForWater())
+            {
+                Match.GroundVolumes.Add(FWeakObjectPtr(reinterpret_cast<UObject*>(Volume)));
+            }
         }
         else
         {
@@ -303,8 +345,91 @@ void UFortAthenaLivingWorldManager::LivingWorldManagerRegisterPointProvider(UObj
 #if WITH_SERVER_CODE
     if (PointProvider && Natives::UObject_GetInterfaceAddress(PointProvider, PointProviderInterfaceClass))
     {
-        static_cast<TArray<AActor*>&>(PointProviders).AddUnique(reinterpret_cast<AActor*>(PointProvider));
+        TArray<AActor*>& Providers = PointProviders;
+        AActor* const Added = reinterpret_cast<AActor*>(PointProvider);
+        if (Providers.Contains(Added))
+        {
+            return;
+        }
+        Providers.Add(Added);
+        if (!AFortAthenaLivingWorldVolume::FindStaticFunction_OnPointProviderRegistered())
+        {
+            return;
+        }
+        // From 14.10 every provider hears of a new one (the interface's OnPointProviderRegistered, which only the volumes
+        // answer). Epic's order is unknown: a new volume hears of those before it as well.
+        const TArray<AActor*> Registered = Providers;
+        AFortAthenaLivingWorldVolume* const AddedVolume = Cast<AFortAthenaLivingWorldVolume>(PointProvider);
+        for (AActor* const Provider : Registered)
+        {
+            AFortAthenaLivingWorldVolume* const Volume = Provider != Added ? Cast<AFortAthenaLivingWorldVolume>(reinterpret_cast<UObject*>(Provider)) : nullptr;
+            if (Volume)
+            {
+                Volume->OnPointProviderRegistered(Added);
+            }
+            if (AddedVolume && Provider != Added && Providers.Contains(Added))
+            {
+                AddedVolume->OnPointProviderRegistered(Provider);
+            }
+        }
     }
+#endif
+}
+
+void UFortAthenaLivingWorldManager::RegisterPatrolPathProviders()
+{
+#if WITH_SERVER_CODE
+    // Epic's OnPatrolPathAdded registers each provider it makes: 14.10's (0x12B7DC0) still ends in the GetWorld() that led
+    // to the manager, with the call behind it stripped. The bot manager's delegate calls that function directly, so the
+    // next generation pass does it.
+    if (!Member_RuntimePointProviderList.IsAvailable() || !AFortAthenaLivingWorldVolume::StaticClass() || !AFortAthenaLivingWorldVolume::FindStaticFunction_OnPointProviderRegistered())
+    {
+        return;
+    }
+    const TArray<AActor*> Providers = RuntimePointProviderList;
+    for (AActor* const Provider : Providers)
+    {
+        if (Provider && !reinterpret_cast<UObject*>(Provider)->IsPendingKill())
+        {
+            LivingWorldManagerRegisterPointProvider(reinterpret_cast<UObject*>(Provider));
+        }
+    }
+#endif
+}
+
+int32_t UFortAthenaLivingWorldManager::GetSafeZonePhase() const
+{
+    const AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(static_cast<UObject*>(CachedGameState));
+    return GameState ? static_cast<int32_t>(GameState->SafeZonePhase) : 0;
+}
+
+bool UFortAthenaLivingWorldManager::IsEventActive(const FFortAthenaLivingWorldEvent* Event) const
+{
+#if WITH_SERVER_CODE
+    const float MaxDelay = Event->ActivationMaxDelay;
+    if (Event->ActivationGamePhaseStep == 0 && Event->ActivationSafeZoneIndex <= 0 && MaxDelay <= 0.0f)
+    {
+        return true;
+    }
+    // 🟡 A best guess: no build keeps what reads the activation. The step and the circle are taken as "from then on", the
+    // delay as counted from the moment both are there.
+    const float Now = GetOwner()->GetWorld()->GetTimeSeconds();
+    TMap<const FFortAthenaLivingWorldEvent*, float>& Times = Generation().ActivationTimes;
+    if (const float* const Time = Times.Find(Event))
+    {
+        return Now >= *Time;
+    }
+    const AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(static_cast<UObject*>(CachedGameState));
+    const uint8_t Step = GameState && AFortGameStateAthena::HasGamePhaseStep() ? static_cast<uint8_t>(GameState->GamePhaseStep) : 0;
+    if (Step < Event->ActivationGamePhaseStep || GetSafeZonePhase() < Event->ActivationSafeZoneIndex)
+    {
+        return false;
+    }
+    const float MinDelay = Event->ActivationMinDelay;
+    Times.Add(Event, Now + MinDelay + FMath::FRand() * FMath::Max(0.0f, MaxDelay - MinDelay));
+    return false;
+#else
+    return false;
 #endif
 }
 
@@ -373,6 +498,39 @@ int32_t UFortAthenaLivingWorldManager::NumCreaturesIn(const AFortAthenaLivingWor
     return Count;
 }
 
+// A volume on the ground takes its points from the island's navmesh, which has no tiles yet as the playlist loads (Epic's
+// server had them by then). So every one of them searches again once the island is built: what it found before may be a part.
+void UFortAthenaLivingWorldManager::OnNavigationGenerationFinished()
+{
+#if WITH_SERVER_CODE
+    if (IsGenerating())
+    {
+        Generation().bNavigationGenerationFinished = true;
+        SearchGroundVolumes(false);
+    }
+#endif
+}
+
+void UFortAthenaLivingWorldManager::SearchGroundVolumes(bool bOnlyWithoutPoints)
+{
+#if WITH_SERVER_CODE
+    UFunction* const VolumeHandler = Generation().GroundVolumes.Num() > 0 ? AFortAthenaLivingWorldVolume::FindStaticFunction_OnCurrentPlaylistLoaded() : nullptr;
+    if (!VolumeHandler)
+    {
+        return;
+    }
+    for (const FWeakObjectPtr& GroundVolume : Generation().GroundVolumes)
+    {
+        AFortAthenaLivingWorldVolume* const Volume = Cast<AFortAthenaLivingWorldVolume>(GroundVolume.Get());
+        if (Volume && (!bOnlyWithoutPoints || Volume->GetValidPoints().Num() == 0))
+        {
+            // It only runs the query (14.10 0x12B9430): the creatures and their counts are the manager's.
+            Reflection::FParams(VolumeHandler, true).Call(reinterpret_cast<UObject*>(Volume));
+        }
+    }
+#endif
+}
+
 void UFortAthenaLivingWorldManager::GenerateEvents()
 {
 #if WITH_SERVER_CODE
@@ -381,6 +539,14 @@ void UFortAthenaLivingWorldManager::GenerateEvents()
         Generation().bNewVolumes = false;
         PlaceVolumes(true);
     }
+    // A first match on a PC builds the island for longer than 14.10's ground events wait, which is until the first storm
+    // circle (0 tiles as the playlist loads, 34214 as the bus starts): until it is built each circle is another try.
+    if (!Generation().bNavigationGenerationFinished && GetSafeZonePhase() > Generation().GroundVolumesPhase)
+    {
+        Generation().GroundVolumesPhase = GetSafeZonePhase();
+        SearchGroundVolumes(true);
+    }
+    RegisterPatrolPathProviders();
     UFortAthenaLivingWorldConfigData* const Config = LoadAndKeep(LagerConfig);
     UDataTable* const CategoryTable = Config ? LoadAndKeep(Config->CategoryTable) : nullptr;
     // The spawner data's preload (Initialize) is asynchronous.
@@ -390,6 +556,16 @@ void UFortAthenaLivingWorldManager::GenerateEvents()
     }
     FLivingWorldGeneration& Match = Generation();
     ++Match.Passes;
+    if (!Match.bSpawnerDataReported)
+    {
+        Match.bSpawnerDataReported = true;
+        FString Names;
+        for (UClass* const SpawnerClass : LoadedSpawnerDataClass)
+        {
+            Names += FString::Printf(L" %s", SpawnerClass ? *SpawnerClass->GetName() : L"none");
+        }
+        UE_LOG(LogLivingWorld, Log, TEXT("Living world: %d spawner data loaded:%s"), LoadedSpawnerDataClass.Num(), *Names);
+    }
     const int32_t MaxActors = static_cast<int32_t>(Config->MaxActorCount.GetValueAtLevel(0.0f));
     int32_t Budget = FMath::Min(MaxActors - GetTotalActorCount(), FMath::Max(1, static_cast<int32_t>(Config->MaxEventSpawnPerTick.GetValueAtLevel(0.0f))));
     const int32_t Wanted = Budget;
@@ -444,6 +620,7 @@ void UFortAthenaLivingWorldManager::GenerateEventsFromCategories(const TArray<co
     }
     AActor* const Owner = GetOwner();
     const float Now = Owner->GetWorld()->GetTimeSeconds();
+    const int32_t SafeZonePhase = GetSafeZonePhase();
     for (const FFortAthenaLivingWorldCategory* const Category : ActiveCategories)
     {
         UDataTable* const EventTable = LoadAndKeep(Category->EventTable);
@@ -455,7 +632,7 @@ void UFortAthenaLivingWorldManager::GenerateEventsFromCategories(const TArray<co
         for (auto& Pair : EventTable->GetRowMap())
         {
             const FFortAthenaLivingWorldEvent* const Event = reinterpret_cast<const FFortAthenaLivingWorldEvent*>(Pair.Value);
-            if (Event->Weight > 0.0f && IsEventEnabled(Event) && MatchesPlaylist(Event->RequirePlaylistTags, GetCachedPlaylistContextTags()))
+            if (Event->Weight > 0.0f && IsEventEnabled(Event) && MatchesPlaylist(Event->RequirePlaylistTags, GetCachedPlaylistContextTags()) && IsEventActive(Event))
             {
                 Candidates.Add(Event);
             }
@@ -493,9 +670,9 @@ void UFortAthenaLivingWorldManager::GenerateEventsFromCategories(const TArray<co
             {
                 break;
             }
-            const int32_t MaxSpawnedCount = FFortAthenaLivingWorldEvent::HasMaxSpawnedCount() ? static_cast<int32_t>(Event->MaxSpawnedCount) : -1;
+            const int32_t MaxSpawnedCount = Event->GetMaxSpawnedCount(SafeZonePhase);
             int32_t& SpawnedCount = Generation().SpawnedCounts.FindOrAdd(Event);
-            if ((MaxSpawnedCount < 0 || SpawnedCount < MaxSpawnedCount) && (Respawn || OfEvent < Event->MaxCount) && TrySpawnEvent(Category, Event, Respawn))
+            if ((MaxSpawnedCount < 0 || SpawnedCount < MaxSpawnedCount) && (Respawn || OfEvent < Event->GetMaxCount(SafeZonePhase)) && TrySpawnEvent(Category, Event, Respawn))
             {
                 ++SpawnedCount;
                 --InOutBudget;
@@ -524,7 +701,9 @@ bool UFortAthenaLivingWorldManager::TrySpawnEvent(const FFortAthenaLivingWorldCa
     {
         return false;
     }
+    const bool bOnlyInSafeZone = Event->bOnlyInSafeZone;
     TArray<FWeakObjectPtr> Actors;
+    int32_t Refusal = 0;
     TStructArray<FFortAthenaLivingWorldEventDataActorSpawnDescription>& Descriptions = EventData->ActorDescriptions;
     for (int32_t Index = 0; Index < Descriptions.Num(); ++Index)
     {
@@ -543,15 +722,20 @@ bool UFortAthenaLivingWorldManager::TrySpawnEvent(const FFortAthenaLivingWorldCa
         // Which of the matching places is a guess as well: one with the fewest creatures in it, so that the three events
         // Rickety Rig's garbage islands share don't meet at one island.
         TArray<UObject*> Places;
+        int32_t Matching = 0;
         int32_t Fewest = INT_MAX;
         if (Member_RuntimePointProviderList.IsAvailable() && AFortAthenaPatrolPathPointProvider::IsAvailable())
         {
             for (AActor* const Provider : static_cast<const TArray<AActor*>&>(RuntimePointProviderList))
             {
                 AFortAthenaPatrolPathPointProvider* const Place = Cast<AFortAthenaPatrolPathPointProvider>(reinterpret_cast<UObject*>(Provider));
-                if (Place && !reinterpret_cast<UObject*>(Place)->IsPendingKill() && UBlueprintGameplayTagLibrary::DoesContainerMatchTagQuery(Place->FiltersTags, PlaceQuery) && Place->IsEnabled())
+                if (Place && !reinterpret_cast<UObject*>(Place)->IsPendingKill() && UBlueprintGameplayTagLibrary::DoesContainerMatchTagQuery(Place->FiltersTags, PlaceQuery))
                 {
-                    Places.Add(reinterpret_cast<UObject*>(Place));
+                    ++Matching;
+                    if (Place->IsEnabled(bOnlyInSafeZone))
+                    {
+                        Places.Add(reinterpret_cast<UObject*>(Place));
+                    }
                 }
             }
         }
@@ -561,6 +745,11 @@ bool UFortAthenaLivingWorldManager::TrySpawnEvent(const FFortAthenaLivingWorldCa
             if (Place && !Place->IsPendingKill() && Place->IsA(AFortAthenaLivingWorldVolume::StaticClass())
                 && UBlueprintGameplayTagLibrary::DoesContainerMatchTagQuery(reinterpret_cast<AFortAthenaLivingWorldVolume*>(Place)->FiltersTags, PlaceQuery))
             {
+                ++Matching;
+                if (!reinterpret_cast<AFortAthenaLivingWorldVolume*>(Place)->IsEnabled(bOnlyInSafeZone))
+                {
+                    continue;
+                }
                 const int32_t Creatures = NumCreaturesIn(reinterpret_cast<AFortAthenaLivingWorldVolume*>(Place));
                 if (Creatures < Fewest)
                 {
@@ -575,12 +764,15 @@ bool UFortAthenaLivingWorldManager::TrySpawnEvent(const FFortAthenaLivingWorldCa
         }
         if (SpawnerClasses.Num() == 0 || Places.Num() == 0)
         {
+            Refusal |= SpawnerClasses.Num() == 0 ? NoSpawnerData : Matching == 0 ? NoPlace : PlacesDisabled;
             continue;
         }
         UObject* const Place = Places[FMath::RandRange(0, Places.Num() - 1)];
         Reflection::FParams Location(GetValidLocation, true);
+        FFortAthenaLivingWorldPointProviderFilterRules::Set(Location, bOnlyInSafeZone);
         if (!Location.Call(Place) || !Location.Take<bool>(L"ReturnValue"))
         {
+            Refusal |= NoLocation;
             continue;
         }
         // SpawnAI turns down the rotation its callers leave unset, and the volumes have none: any way round.
@@ -631,6 +823,14 @@ bool UFortAthenaLivingWorldManager::TrySpawnEvent(const FFortAthenaLivingWorldCa
     }
     if (Actors.Num() == 0)
     {
+        int32_t& Reported = Generation().Refusals.FindOrAdd(Event);
+        if ((Refusal & ~Reported) != 0)
+        {
+            Reported |= Refusal;
+            UE_LOG(LogLivingWorld, Log, TEXT("Living world: %s has to wait in storm circle %d:%s%s%s%s"), *EventData->GetName(), GetSafeZonePhase(),
+                (Refusal & NoSpawnerData) != 0 ? L" its spawner data isn't loaded" : L"", (Refusal & NoPlace) != 0 ? L" none of its places is registered" : L"",
+                (Refusal & PlacesDisabled) != 0 ? L" its places are full, without points or outside the storm circle" : L"", (Refusal & NoLocation) != 0 ? L" its place has no point in the storm circle" : L"");
+        }
         return false;
     }
     FFortAthenaLivingWorldEventInstance& Instance = Respawn ? *Respawn : GetEventInstance(EventInstancesOf(this).AddZeroed(1, FFortAthenaLivingWorldEventInstance::GetSize()));

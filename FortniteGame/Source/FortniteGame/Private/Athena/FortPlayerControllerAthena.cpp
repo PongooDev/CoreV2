@@ -25,6 +25,7 @@
 #include "Items/FortPickup.h"
 #include "Items/FortPickupInstigatorRegistryComponent.h"
 #include "Items/FortQuickBars.h"
+#include "Items/InventoryManagementLibrary.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
@@ -519,6 +520,10 @@ void AFortPlayerControllerAthena::DropInventoryOnDeath(AFortPawn* DeadPawn)
             if (DropDefinition && DropDefinition->ShouldDestroyOnDrop(Count))
             {
                 ++Destroyed;
+            }
+            else if (UFortItemEntryComponent::SpawnDroppedActor(DeadPawn, *DropEntry, Spots[Index]))
+            {
+                ++Dropped;
             }
             else if (AFortPickup* Pickup = SpawnDropPickup(*DropEntry, &DeathLocation, nullptr))
             {

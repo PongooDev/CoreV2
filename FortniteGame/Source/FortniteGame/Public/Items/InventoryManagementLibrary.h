@@ -3,13 +3,24 @@
 #include "Items/FortInventoryOwnerInterface.h"
 #include "UObject/ScriptInterface.h"
 
+class AActor;
+class AFortPawn;
 struct FFortItemEntry;
+struct FVector;
 
 // The item an actor in the world carries (13.20+).
 class UFortItemEntryComponent : public UObject
 {
     DefineUnrealClass(UFortItemEntryComponent, FortniteGame)
     DefineUFunction(AddItemToInventoryOwner)
+    DefineUFunction(SetOwnedItem)
+
+public:
+    void SetOwnedItem(const FFortItemEntry& Item);
+
+    // Core's: a dropped item whose secondary fire throws it as an actor that carries it (the Gas Can) becomes that actor,
+    // tossed to TossLocation. Null for every other item, which drops as a pickup.
+    static AActor* SpawnDroppedActor(AFortPawn* Dropper, const FFortItemEntry& ItemEntry, const FVector& TossLocation);
 };
 
 class UInventoryManagementLibrary : public UObject

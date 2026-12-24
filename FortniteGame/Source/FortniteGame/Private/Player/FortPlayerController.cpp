@@ -44,6 +44,7 @@
 #include "Items/FortPickup.h"
 #include "Items/FortPickupInstigatorRegistryComponent.h"
 #include "Items/FortQuickBars.h"
+#include "Items/InventoryManagementLibrary.h"
 #include "Kismet/GameplayStatics.h"
 #include "Finder.h"
 #include "GameFramework/Character.h"
@@ -2256,7 +2257,7 @@ bool AFortPlayerController::DropInventoryItem(const FGuid& ItemGuid, int32_t Cou
 #endif
 }
 
-AFortPickup* AFortPlayerController::TossDropPickup(const FFortItemEntry& DropEntry, const FFortPickupTossOverrideData* TossOverrideData)
+AActor* AFortPlayerController::TossDropPickup(const FFortItemEntry& DropEntry, const FFortPickupTossOverrideData* TossOverrideData)
 {
 #if WITH_SERVER_CODE
     AFortPawn* Pawn = MyFortPawn;
@@ -2267,6 +2268,10 @@ AFortPickup* AFortPlayerController::TossDropPickup(const FFortItemEntry& DropEnt
     }
 
     const FTransform PawnTransform = Pawn->GetTransform();
+    if (AActor* const DroppedActor = UFortItemEntryComponent::SpawnDroppedActor(Pawn, DropEntry, GetDropTossLocation(PawnTransform, TossOverrideData)))
+    {
+        return DroppedActor;
+    }
     const FVector Location = PawnTransform.GetLocation();
     AFortPickup* Pickup = SpawnDropPickup(DropEntry, &Location, nullptr);
     if (!Pickup)
@@ -2706,6 +2711,10 @@ void AFortPlayerController::DropItemsOnPawnDestruction(EPawnDestructionReason Re
                 if (DropDefinition && DropDefinition->ShouldDestroyOnDrop(Count))
                 {
                     ++Destroyed;
+                }
+                else if (UFortItemEntryComponent::SpawnDroppedActor(Pawn, *DropEntry, Spots[Index]))
+                {
+                    ++Dropped;
                 }
                 else if (AFortPickup* Pickup = SpawnDropPickup(*DropEntry, &DeathLocation, nullptr))
                 {

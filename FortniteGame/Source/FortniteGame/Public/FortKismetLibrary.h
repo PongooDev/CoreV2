@@ -14,6 +14,7 @@ class AFortAIDirector;
 class AFortAIGoalManager;
 class AFortPawn;
 class AFortPickup;
+class ABuildingGameplayActor;
 class AFortPlayerController;
 struct FGuid;
 struct FRotator;
@@ -98,6 +99,7 @@ class UFortKismetLibrary : public UObject
     DefineUFunction(UpgradeAllWeaponsVerticalToRarity)
     DefineUFunction(TrySmartConsumeResources)
     DefineUFunction(MakeGameplayEffectContainerSpecFromAbilityComponent)
+    DefineUFunction(SpawnBuildingGameplayActor)
     DefineUFunction(SpawnProjectile)
     DefineUFunction(CreateTossAmmoPickupForWeaponItemDefinitionAtLocation)
     DefineUFunction(TossPickupFromContainer)
@@ -236,6 +238,8 @@ public:
     // 0x2BE8F0): its target selection and cues, and a spec of each of its effects in a context of the ability system's.
     // False where the build has no such function.
     static bool MakeGameplayEffectContainerSpecFromAbilityComponent(const void* EffectContainer, UAbilitySystemComponent* AbilityComp, int32_t GameplayEffectLevel, void* OutSpec);
+    // An actor of BGAClass on its Instigator's team (intact). Server only: null unless Instigator has authority.
+    static ABuildingGameplayActor* SpawnBuildingGameplayActor(UClass* BGAClass, const FTransform& Transform, AActor* Instigator);
     // A projectile of ProjectileClass for RequestedBy, from SpawnLocation along SpawnDirection (1.11 0x63E6A0, which
     // AFortWeaponRanged::SpawnProjectile, 0x9C20A0, calls for a player's shot with the weapon as RequestedBy). Server
     // only: it spawns nothing unless RequestedBy has authority. The projectile's owner is RequestedBy and its Instigator

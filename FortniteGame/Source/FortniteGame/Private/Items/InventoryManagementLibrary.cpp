@@ -1,16 +1,145 @@
 #include "pch.h"
 #include "Items/InventoryManagementLibrary.h"
 
+#include "Abilities/FortGameplayAbility.h"
+#include "Athena/FortPlayerControllerAthena.h"
+#include "Building/BuildingGameplayActor.h"
 #include "Finder.h"
+#include "FortKismetLibrary.h"
 #include "Hooks.h"
 #include "Items/FortInventory.h"
+#include "Items/FortItem.h"
+#include "Items/FortItemDefinition.h"
 #include "Items/FortPickup.h"
 #include "Logging/LogMacros.h"
 #include "Pawns/FortAIPawn.h"
+#include "Pawns/FortPlayerPawn.h"
 #include "Player/FortPlayerController.h"
+#include "ReflectionParams.h"
 #include "Templates/Casts.h"
+#include "UObject/StructOnScope.h"
+#include "UObject/UnrealType.h"
+#include "Weapons/FortProjectileMovementComponent.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+
+void UFortItemEntryComponent::SetOwnedItem(const FFortItemEntry& Item)
+{
+    Reflection::FParams Params(FindStaticFunction_SetOwnedItem(), true);
+    if (Params.CopyStruct(L"Item", &Item))
+    {
+        Params.Call(this);
+    }
+}
+
+#if WITH_SERVER_CODE
+// The object member of ActorClass that holds a component of ComponentClass: a Blueprint keeps each of its components in one.
+static UObjectProperty* FindComponentProperty(UClass* ActorClass, UClass* ComponentClass)
+{
+    for (TFieldIterator<UObjectProperty> It(ActorClass); It; ++It)
+    {
+        UClass* const PropertyClass = ComponentClass ? static_cast<UClass*>(It->PropertyClass) : nullptr;
+        if (PropertyClass && PropertyClass->IsChildOf(ComponentClass))
+        {
+            return *It;
+        }
+    }
+    return nullptr;
+}
+
+// The Gas Can (13.20 on): no pickup mesh, and its GA_Throw_Petrol_Pump_AsHeldObjectBGA's BGA_ToSpawn is BGA_Petrol_Pickup, whose
+// UFortItemEntryComponent takes the thrown can.
+static UClass* FindDroppedActorClass(const UFortItemDefinition* ItemDefinition)
+{
+    const UFortWeaponItemDefinition* const WeaponDefinition = UFortItemEntryComponent::FindStaticFunction_SetOwnedItem() && UFortWeaponItemDefinition::HasSecondaryFireAbility() ?
+        Cast<UFortWeaponItemDefinition>(const_cast<UFortItemDefinition*>(ItemDefinition)) : nullptr;
+    UClass* const ThrowAbility = WeaponDefinition && !WeaponDefinition->HasPickupMesh() ? WeaponDefinition->SecondaryFireAbility.LoadSynchronous() : nullptr;
+    UProperty* const Property = ThrowAbility ? ThrowAbility->FindPropertyByName(FName(L"BGA_ToSpawn", FNAME_Find)) : nullptr;
+    if (!Property || !Property->GetClass()->HasAnyCastFlag(UObjectProperty::StaticClassCastFlags))
+    {
+        return nullptr;
+    }
+    UClass* const ActorClass = static_cast<UClass*>(*Property->ContainerPtrToValuePtr<UObject*>(ThrowAbility->GetDefaultObject()));
+    return FindComponentProperty(ActorClass, UFortItemEntryComponent::StaticClass()) ? ActorClass : nullptr;
+}
+#endif
+
+AActor* UFortItemEntryComponent::SpawnDroppedActor(AFortPawn* Dropper, const FFortItemEntry& ItemEntry, const FVector& TossLocation)
+{
+#if WITH_SERVER_CODE
+    // 14.00 (CL-14211474): the Gas Can's definition has no pickup mesh, and a pickup takes its mesh from nowhere else
+    // (STAT_FortPickup_SetupPickupMesh_PostLoad, 0x26902B0), so the can lay on the ground unseen (#1221). Best guess: no call
+    // is left that turns a dropped can into its prop, so the drop does what the throw's SpawnBGA(ServerOnly) and
+    // UpdateSpawnedBGA(ServerOnly) do, with a toss in place of the throw. The item has left the inventory by now, so its
+    // entry is handed over (SetOwnedItem) instead of taken (TakeItemFromInventoryOwner, which marks it dropped as here).
+    const UFortItemDefinition* const ItemDefinition = ItemEntry.ItemDefinition;
+    UClass* const ActorClass = Dropper ? FindDroppedActorClass(ItemDefinition) : nullptr;
+    if (!ActorClass)
+    {
+        return nullptr;
+    }
+
+    // The can hits vehicles, which a pickup passes through: a rider's falls from above a spot beside the vehicle.
+    constexpr float RiderDropHeight = 50.0f;
+    const FTransform DropperTransform = Dropper->GetTransform();
+    FVector Start = DropperTransform.GetLocation();
+    const AFortPlayerPawn* const Rider = Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Dropper));
+    const bool bRider = Rider && Rider->GetVehicleActor();
+    if (bRider)
+    {
+        Start = AFortPlayerControllerAthena::GetInventoryDropSpots(reinterpret_cast<AActor*>(Dropper), Start, 1)[0];
+        Start.Z += RiderDropHeight;
+    }
+    FTransform SpawnTransform = DropperTransform;
+    SpawnTransform.Translation = Start;
+    SpawnTransform.Rotation = FRotator(0.0f, DropperTransform.Rotation.Rotator().Yaw, 0.0f).Quaternion();
+    SpawnTransform.Scale3D = FVector(1.0f, 1.0f, 1.0f);
+    ABuildingGameplayActor* const Actor = UFortKismetLibrary::SpawnBuildingGameplayActor(ActorClass, SpawnTransform, reinterpret_cast<AActor*>(Dropper));
+    if (!Actor)
+    {
+        return nullptr;
+    }
+    UFortItemEntryComponent* const ItemComponent = static_cast<UFortItemEntryComponent*>(*FindComponentProperty(ActorClass, StaticClass())->ContainerPtrToValuePtr<UObject*>(Actor));
+    if (!ItemComponent)
+    {
+        Actor->Destroy();
+        return nullptr;
+    }
+    FStructOnScope OwnedStorage(FFortItemEntry::StaticStruct());
+    FFortItemEntry* const OwnedItem = reinterpret_cast<FFortItemEntry*>(OwnedStorage.GetStructMemory());
+    FFortItemEntry::StaticStruct()->CopyScriptStruct(OwnedItem, &ItemEntry);
+    OwnedItem->SetStateValue(EFortItemEntryState::GetFromDroppedPickup(), 1);
+    ItemComponent->SetOwnedItem(*OwnedItem);
+    Actor->SetIgnoreInstigatorCollision(true);
+    Actor->SetTeam(0);
+
+    UObjectProperty* const MovementProperty = FindComponentProperty(ActorClass, UFortProjectileMovementComponent::StaticClass());
+    UFortProjectileMovementComponent* const Movement = MovementProperty ? static_cast<UFortProjectileMovementComponent*>(*MovementProperty->ContainerPtrToValuePtr<UObject*>(Actor)) : nullptr;
+    if (Movement)
+    {
+        // Up Rise over the higher of the start and the landing and down onto it, as AFortPickup::TossOntoFloor. A rider's
+        // only falls: 1 up is what the can's own DropHeldItem gives it.
+        constexpr float Rise = 70.0f;
+        FVector Velocity(0.0f, 0.0f, 1.0f);
+        const float Gravity = -Movement->GetGravityZ();
+        if (!bRider && Gravity > 0.0f)
+        {
+            const float Apex = FMath::Max(Start.Z, TossLocation.Z) + Rise;
+            const float UpSpeed = FMath::Sqrt(2.0f * Gravity * (Apex - Start.Z));
+            const float FlyTime = (UpSpeed + FMath::Sqrt(2.0f * Gravity * (Apex - TossLocation.Z))) / Gravity;
+            Velocity = FVector((TossLocation.X - Start.X) / FlyTime, (TossLocation.Y - Start.Y) / FlyTime, UpSpeed);
+        }
+        Movement->SetVelocity(Velocity);
+    }
+    Actor->FlushNetDormancy();
+    Actor->ForceNetUpdate();
+    UE_LOG(LogFort, Log, TEXT("Drop: %s drops %d %s as %s (loaded %d)"), *Dropper->GetName(), static_cast<int32_t>(ItemEntry.Count), *ItemDefinition->GetName(), *Actor->GetName(),
+        static_cast<int32_t>(ItemEntry.LoadedAmmo));
+    return Actor;
+#else
+    return nullptr;
+#endif
+}
 
 bool UInventoryManagementLibrary::GiveItemEntryToInventoryOwner(TScriptInterface<IFortInventoryOwnerInterface> InventoryOwner, const FFortItemEntry& ItemEntry)
 {

@@ -1226,9 +1226,9 @@ void UFortCheatManager::SpawnPickup(const FString& Arguments)
         {
             DropEntry->LoadFullClip();
         }
-        AFortPickup* Pickup = PlayerController->TossDropPickup(*DropEntry);
+        const AActor* const Dropped = PlayerController->TossDropPickup(*DropEntry);
         EntryStruct->DestroyStruct(DropEntry);
-        if (!Pickup)
+        if (!Dropped)
         {
             Reply(FString::Printf(TEXT("Couldn't spawn %s"), *ItemDefinition->GetName()));
             return;

@@ -27,6 +27,7 @@
 #include "Items/FortItemDefinition.h"
 #include "Items/FortPickupInstigatorRegistryComponent.h"
 #include "Items/FortQuickBars.h"
+#include "Items/InventoryManagementLibrary.h"
 #include "Log.h"
 #include "Missions/FortItemCollectedParams.h"
 #include "Natives.h"
@@ -370,7 +371,11 @@ bool AFortPickup::GiveItemEntryToPlayer(AFortPlayerController* PlayerController,
         FFortItemEntry::StaticStruct()->CopyScriptStruct(Leftover, &ItemEntry);
         Leftover->Count = ItemEntry.Count - Given;
         const FVector Location = Pawn->GetTransform().GetLocation();
-        if (AFortPickup* const Pickup = CreatePickup(PlayerController->GetWorld(), *Leftover, &Location))
+        if (UFortItemEntryComponent::SpawnDroppedActor(Pawn, *Leftover, Location))
+        {
+            bDropped = true;
+        }
+        else if (AFortPickup* const Pickup = CreatePickup(PlayerController->GetWorld(), *Leftover, &Location))
         {
             Pickup->TossPickup(Location, Pawn, 0);
             bDropped = true;

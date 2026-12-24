@@ -154,6 +154,10 @@ public:
     // 21.40 has it as a virtual (UFortWorldItemDefinition vtable slot 183); Core reads the member
     // directly. (The 11.20 address cited here before, 0xA220030, lies past 11.20's image: unverified.)
     EWorldItemDropBehavior GetDropBehavior() const { return DropBehavior; }
+    // The mesh a pickup of the item shows. A definition with neither has an unseen pickup, unless its class picks one itself.
+    DefineOptionalUProperty(TAssetPtr<UObject>, PickupStaticMesh)
+    DefineOptionalUProperty(TAssetPtr<UObject>, PickupSkeletalMesh)
+    bool HasPickupMesh() const { return PickupStaticMesh.ToStringReference().IsValid() || PickupSkeletalMesh.ToStringReference().IsValid(); }
     // Whether a drop of Count of this item destroys it instead of leaving a pickup (Core's name). The server drops that
     // asked GetDropBehavior are compiled out with the drops themselves (11.20: the getter's direct calls are HUD code);
     // Core's drops ask here. 11.20's data: AGID_SpookyMist, AGID_NightNight,
@@ -496,6 +500,8 @@ class UFortWeaponItemDefinition : public UFortWorldItemDefinition
 public:
     DefineUStructProperty(FDataTableRowHandle, WeaponStatHandle)
     DefineUProperty(TAssetPtr<UFortWorldItemDefinition>, AmmoData)
+    DefineUProperty(TAssetSubclassOf<UGameplayAbility>, SecondaryFireAbility)
+    static bool HasSecondaryFireAbility() { return Member_SecondaryFireAbility.IsAvailable(); }
     // 13.20+: its spare ammo is a count on the item, not ammo items in the inventory (the Flare Gun).
     DefineBitfieldUProperty(bUsesPhantomReserveAmmo)
     bool UsesPhantomReserveAmmo() const { return Member_bUsesPhantomReserveAmmo.IsAvailable() && bUsesPhantomReserveAmmo; }

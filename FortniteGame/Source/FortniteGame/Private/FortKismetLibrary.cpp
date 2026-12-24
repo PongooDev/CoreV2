@@ -21,6 +21,7 @@
 #include "FortGameData.h"
 #include "Items/FortPickup.h"
 #include "Items/FortPickupInstigatorRegistryComponent.h"
+#include "Items/InventoryManagementLibrary.h"
 #include "Math/Rotator.h"
 #include "Math/UnrealMathUtility.h"
 #include "Missions/FortItemCollectedParams.h"
@@ -200,9 +201,12 @@ void UFortKismetLibrary::GiveItemToInventoryOwner(TScriptInterface<IFortInventor
         }
         const FVector Location = Pawn->GetTransform().GetLocation();
         const bool bTracked = UFortPickupInstigatorRegistryComponent::GetTrackedIndex(*ItemEntry) != INDEX_NONE;
-        if (AFortPickup* Pickup = bTracked ? PlayerController->SpawnDropPickup(*ItemEntry, &Location, nullptr) : AFortPickup::CreatePickup(PlayerController->GetWorld(), *ItemEntry, &Location))
+        if (!UFortItemEntryComponent::SpawnDroppedActor(Pawn, *ItemEntry, Location))
         {
-            Pickup->TossPickup(Location, Pawn, 0);
+            if (AFortPickup* Pickup = bTracked ? PlayerController->SpawnDropPickup(*ItemEntry, &Location, nullptr) : AFortPickup::CreatePickup(PlayerController->GetWorld(), *ItemEntry, &Location))
+            {
+                Pickup->TossPickup(Location, Pawn, 0);
+            }
         }
     }
     EntryStruct->DestroyStruct(ItemEntry);
@@ -358,6 +362,13 @@ bool UFortKismetLibrary::IsActorWithinGoldenPOI(UObject* WorldContextObject, AAc
 {
     Reflection::FParams Params(FindStaticFunction_IsActorWithinGoldenPOI(), true);
     return Params.Set(L"WorldContextObject", WorldContextObject) && Params.Set(L"InActor", InActor) && Params.Call(StaticClass()->GetDefaultObject()) && Params.Take<bool>(L"ReturnValue");
+}
+
+ABuildingGameplayActor* UFortKismetLibrary::SpawnBuildingGameplayActor(UClass* BGAClass, const FTransform& Transform, AActor* Instigator)
+{
+    Reflection::FParams Params(FindStaticFunction_SpawnBuildingGameplayActor(), true);
+    return Params.Set(L"BGAClass", BGAClass) && Params.Set(L"Transform", Transform) && Params.Set(L"Instigator", Instigator) && Params.Call(StaticClass()->GetDefaultObject()) ?
+        Params.Take<ABuildingGameplayActor*>(L"ReturnValue") : nullptr;
 }
 
 int32_t UFortKismetLibrary::K2_RemoveFortItemFromPlayer(AFortPlayerController* PlayerController, UFortItem* Item, int32_t AmountToRemove, bool bForceRemoval)

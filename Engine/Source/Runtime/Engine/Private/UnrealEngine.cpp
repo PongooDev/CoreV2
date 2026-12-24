@@ -59,9 +59,10 @@ static void OnPostLoadMapWithWorld(UWorld* World)
 void UEngine::SuspendHeartBeatDuringLoadMap()
 {
 #if WITH_SERVER_CODE
-    // A match's travel takes the old island apart and loads the next in one frame: 20 s on 14.00, and over 30 s on a 14.10
-    // server on a busy PC, which FThreadHeartBeat ended there (FHeartBeatThread, "Hang detected on GameThread"). Epic's
-    // LoadMap (21.40 0x152352320) suspends FGameThreadHitchHeartBeatThreaded for the load, but not this detector.
+    // A match's travel takes the old island apart and loads the next in one frame. That took 20 s on 14.00 and over 30 s on
+    // 14.10, most of it net mode queries (UWorld::InternalGetNetMode), and FThreadHeartBeat ended the server
+    // (FHeartBeatThread, "Hang detected on GameThread"). Epic's LoadMap (21.40 0x152352320) suspends
+    // FGameThreadHitchHeartBeatThreaded for the load, but not this detector.
     static bool bBound = false;
     if (bBound || !FThreadHeartBeat::IsAvailable())
     {

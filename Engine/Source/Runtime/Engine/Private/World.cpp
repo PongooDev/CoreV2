@@ -20,8 +20,14 @@
 #include "TimerManager.h"
 #include "Templates/UnrealTemplate.h"
 #include "UObject/UObjectIterator.h"
+#include "UObject/WeakObjectPtr.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogWorld, Log, All);
+
+#if WITH_SERVER_CODE
+// The world this server last listened with (InternalGetNetMode). Core's data: the dedicated server's GetNetMode is a constant.
+static TWeakObjectPtr<UWorld> ListeningWorld;
+#endif
 
 bool UWorld::Listen(FURL& InURL)
 {
@@ -114,6 +120,7 @@ bool UWorld::Listen(FURL& InURL)
     }
 
     NextSwitchCountdown = NetDriver->ServerTravelPause;
+    ListeningWorld = TWeakObjectPtr<UWorld>(this);
     return true;
 #else
     return false;
@@ -259,6 +266,17 @@ ENetMode UWorld::InternalGetNetMode() const
     {
         return DemoNetDriver->GetNetMode();
     }
+
+#if WITH_SERVER_CODE
+    // LoadMap shuts the net driver down before the old world's actors end play. A dedicated server's GetNetMode is
+    // NM_DedicatedServer whatever the driver; here each destroyed building's Blueprint IsDedicatedServer got standalone, from
+    // a FURL made of NextURL, whose short map name (the session's restart gives "Apollo_Terrain") is searched for in the
+    // asset registry every time: 22 of the 26 s 14.10 took to take the island apart.
+    if (this == ListeningWorld.Get(true))
+    {
+        return NM_DedicatedServer;
+    }
+#endif
 
     return AttemptDeriveFromURL();
 }

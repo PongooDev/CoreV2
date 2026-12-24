@@ -286,6 +286,15 @@
     <Filter Include="Engine\Source\Runtime\Json\Public\Dom">
       <UniqueIdentifier>{e9deaace-9c46-4eb1-9c14-96cce4c1717f}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Engine\Source\Runtime\Json\Public\Serialization">
+      <UniqueIdentifier>{07bfe74c-5bc1-4bc9-9460-4474f4fdb8c2}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Engine\Source\Runtime\JsonUtilities">
+      <UniqueIdentifier>{6e1c1172-dd9e-493b-90de-5423592509f5}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Engine\Source\Runtime\JsonUtilities\Public">
+      <UniqueIdentifier>{db1a82c8-ded2-48c3-878d-82151d73b8f4}</UniqueIdentifier>
+    </Filter>
     <Filter Include="Engine\Source\Runtime\Launch">
       <UniqueIdentifier>{4e57cdba-011c-40f2-aa8b-c41d996ec4f2}</UniqueIdentifier>
     </Filter>
@@ -1468,6 +1477,12 @@
     <ClInclude Include="..\Engine\Source\Runtime\Json\Public\Dom\JsonValue.h">
       <Filter>Engine\Source\Runtime\Json\Public\Dom</Filter>
     </ClInclude>
+    <ClInclude Include="..\Engine\Source\Runtime\Json\Public\Serialization\JsonWriter.h">
+      <Filter>Engine\Source\Runtime\Json\Public\Serialization</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Engine\Source\Runtime\JsonUtilities\Public\JsonObjectWrapper.h">
+      <Filter>Engine\Source\Runtime\JsonUtilities\Public</Filter>
+    </ClInclude>
     <ClInclude Include="..\Engine\Source\Runtime\Launch\Public\LaunchEngineLoop.h">
       <Filter>Engine\Source\Runtime\Launch\Public</Filter>
     </ClInclude>
@@ -2356,6 +2371,9 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Online\FortMcpProfileWorld.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Online</Filter>
     </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Online\FortMcpProfileCollections.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\Online</Filter>
+    </ClInclude>
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Online\FortPartyBeaconHost.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Online</Filter>
     </ClInclude>
@@ -2420,6 +2438,9 @@
       <Filter>FortniteGame\Source\FortniteGame\Public\Player</Filter>
     </ClInclude>
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortControllerComponent_RechargeWeapons.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\Player</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortControllerComponent_Collections.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Player</Filter>
     </ClInclude>
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortPlayerController.h">
@@ -3590,6 +3611,9 @@
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Online\FortMcpProfileWorld.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Online</Filter>
     </ClCompile>
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Online\FortMcpProfileCollections.cpp">
+      <Filter>FortniteGame\Source\FortniteGame\Private\Online</Filter>
+    </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Online\NotForLicensees\FortMcpConfig.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Online\NotForLicensees</Filter>
     </ClCompile>
@@ -3639,6 +3663,9 @@
       <Filter>FortniteGame\Source\FortniteGame\Private\Player</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortControllerComponent_RechargeWeapons.cpp">
+      <Filter>FortniteGame\Source\FortniteGame\Private\Player</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortControllerComponent_Collections.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Player</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortPlayerController.cpp">

@@ -46,6 +46,10 @@ namespace BackendRequest
     // escaped quote): the links service's texts.
     FString JsonText(const FString& Json, const wchar_t* Name);
 
+    // An MCP account id is 32 hex digits (an invalid id's ToString is "INVALID"): for one
+    // that goes into a request.
+    bool IsAccountId(const FString& Id);
+
     // The links service's path of an island code, which may name a version ("1234-5678-9012?v=3", 11.01 0x1758AE0);
     // empty for anything else a client sent.
     FString LinksMnemonicPath(const FString& Mnemonic);

@@ -58,6 +58,7 @@
 #include "Pawns/FortPawn.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "Player/FortCheatManager.h"
+#include "Player/FortControllerComponent_Collections.h"
 #include "Player/FortControllerComponent_RechargeWeapons.h"
 #include "Player/FortPlayerControllerOutpost.h"
 #include "Player/FortPlayerControllerPvE.h"
@@ -355,23 +356,6 @@ static TMap<FString, FCheatPermission> CheatPermissions;
 // The backend has no such route (one from before CoreV2 #138): every player may cheat, as before, and it isn't asked
 // again.
 static bool bCheatPermissionsUnsupported = false;
-
-// An MCP account id is 32 hex digits (an invalid id's ToString is "INVALID").
-static bool IsCheatAccountId(const FString& Id)
-{
-    if (Id.IsEmpty() || Id.Len() > 64)
-    {
-        return false;
-    }
-    for (int32_t Index = 0; Index < Id.Len(); ++Index)
-    {
-        if (!FChar::IsHexDigit(Id[Index]))
-        {
-            return false;
-        }
-    }
-    return true;
-}
 
 // Text for a URL's query: UTF-8, with everything but letters, digits and -_.~ %-escaped.
 static FString QueryEscape(const FString& Text)
@@ -2525,6 +2509,28 @@ void AFortPlayerController::ServerCombineInventoryItems_Implementation(FGuid Tar
 #endif
 }
 
+// 14.00's _Implementation (slot 0x1B9) is the shared empty function.
+void AFortPlayerController::MarkCollectionItemSeen_Implementation(const FString& CollectionType, const FString& Category, const FString& Variant)
+{
+#if WITH_SERVER_CODE
+    if (UFortControllerComponent_Collections* const Collections = UFortControllerComponent_Collections::Get(this))
+    {
+        Collections->MarkSeen(Variant);
+    }
+#endif
+}
+
+void AFortPlayerController::UpdateClientCollection(const FString& CollectionType, const FString& Category, const FFortMcpCollectedItemProperties& Properties, EFortCollectedVariantClientUpdate UpdateKind)
+{
+    Reflection::FParams Params(FindStaticFunction_UpdateClientCollection(), true);
+    Params.Set(L"CollectionType", CollectionType);
+    Params.Set(L"Category", Category);
+    Params.CopyStruct(L"Properties", &Properties);
+    // The enum's underlying type is int32.
+    Params.Set(L"UpdateKind", static_cast<int32_t>(UpdateKind));
+    Params.Call(this);
+}
+
 bool AFortPlayerController::ShouldDropItem(const UFortWorldItemDefinition* ItemDefinition, bool bShouldDrop, bool& bOutShouldDestroy)
 {
     bOutShouldDestroy = false;
@@ -3535,6 +3541,26 @@ void AFortPlayerController::HookVTables()
         }
     }
 
+#if WITH_SERVER_CODE
+    // MarkCollectionItemSeen, where the build's fish have a collection.
+    if (UFunction* const MarkSeenFunction = UFortControllerComponent_Collections::ReportsCatches() ? FindStaticFunction_MarkCollectionItemSeen() : nullptr)
+    {
+        const int32_t MarkSeenIndex = Finder::ImplementationIndex(MarkSeenFunction);
+        int32_t Swapped = 0;
+        for (TObjectIterator<UClass> It; MarkSeenIndex >= 0 && It; ++It)
+        {
+            UClass* Class = *It;
+            UObject* ClassDefault = Class->IsChildOf(StaticClass()) ? Class->GetDefaultObject(false) : nullptr;
+            void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+            if (VTable && VTable[MarkSeenIndex] == Natives::SharedEmptyFunction)
+            {
+                Swapped += Hooks::SwapVTable(L"AFortPlayerController::MarkCollectionItemSeen_Implementation", VTable, MarkSeenIndex, reinterpret_cast<void*>(&MarkCollectionItemSeen_ImplementationHK)) ? 1 : 0;
+            }
+        }
+        UE_LOG(LogFortPlayerController, Log, TEXT("Finder: AFortPlayerController::MarkCollectionItemSeen_Implementation (slot 0x%X) restored in %d controller classes"), MarkSeenIndex, Swapped);
+    }
+#endif
+
     // Leave Match and Return To Lobby send ServerReturnToMainMenu, and the client waits for the ClientReturnToMainMenu it
     // answers with. 1.8's Battle Royale controller overrides it with the empty stub (1.8 0x4070898 slot 0x230, where 1.7.2's
     // has this class's 0x827A10), so the client got no answer and gave up only after its 30 s timeout (#79). Those classes
@@ -3905,7 +3931,7 @@ void AFortPlayerController::ServerCheat_Implementation(const FString& Msg)
     }
     APlayerState* const State = PlayerState;
     FString AccountId = State ? State->UniqueId.ToString() : FString();
-    if (!IsCheatAccountId(AccountId))
+    if (!BackendRequest::IsAccountId(AccountId))
     {
         AccountId = FString();
     }
@@ -4316,6 +4342,11 @@ void AFortPlayerController::ServerDropAllItems_ImplementationHK(AFortPlayerContr
 void AFortPlayerController::ServerCombineInventoryItems_ImplementationHK(AFortPlayerController* This, FGuid TargetItemGuid, FGuid SourceItemGuid)
 {
     This->ServerCombineInventoryItems_Implementation(TargetItemGuid, SourceItemGuid);
+}
+
+void AFortPlayerController::MarkCollectionItemSeen_ImplementationHK(AFortPlayerController* This, const FString& CollectionType, const FString& Category, const FString& Variant)
+{
+    This->MarkCollectionItemSeen_Implementation(CollectionType, Category, Variant);
 }
 
 void AFortPlayerController::ServerCheat_ImplementationHK(AFortPlayerController* This, const FString& Msg)

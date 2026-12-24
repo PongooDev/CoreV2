@@ -1,0 +1,295 @@
+#include "pch.h"
+#include "Player/FortControllerComponent_Collections.h"
+#include "Athena/FortGameStateAthena.h"
+#include "BackendRequest.h"
+#include "Containers/Map.h"
+#include "Engine/World.h"
+#include "Finder.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerState.h"
+#include "GameplayTagContainer.h"
+#include "Items/FortItem.h"
+#include "Items/FortItemVariantData.h"
+#include "Logging/LogMacros.h"
+#include "Math/UnrealMathUtility.h"
+#include "McpProfile.h"
+#include "Online/NotForLicensees/FortMcpConfig.h"
+#include "Packed.h"
+#include "Player/FortPlayerController.h"
+#include "Serialization/JsonWriter.h"
+#include "Templates/Casts.h"
+#include "UObject/Class.h"
+#include "UObject/StructOnScope.h"
+#include "UObject/UObjectIterator.h"
+#include "UObject/WeakObjectPtr.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+
+namespace
+{
+    // One kind in a player's collection, as the match has it.
+    struct FCollectedVariant
+    {
+        TArray<FString> ContextTags;
+        float Length = 0.0f;
+        float Weight = 0.0f;
+        int32_t Count = 0;
+        EFortCollectedState SeenState{};
+        // Added in the match, and whether the profile has to hear of the kind.
+        int32_t PendingCount = 0;
+        bool bPending = false;
+    };
+
+    // Epic's component has no reflected member for its pending catches. Collected starts as the player's profile has it,
+    // or empty without bProfileRead.
+    struct FPlayerCollection
+    {
+        FWeakObjectPtr Component;
+        TMap<FString, FCollectedVariant> Collected;
+        bool bProfileRead = false;
+    };
+}
+
+static TArray<FPlayerCollection> PlayerCollections;
+
+static FString FishPropertiesJson(float Length, float Weight)
+{
+    return FString::Printf(TEXT("{\"length\":%.3f,\"weight\":%.3f}"), Length, Weight);
+}
+
+static bool ReadProfile(const UMcpProfile* Profile, TMap<FString, FCollectedVariant>& OutCollected)
+{
+    // A server's profile is at revision 0 until its query is answered.
+    if (!Profile || Profile->ProfileRevision <= 0)
+    {
+        return false;
+    }
+    // The profile makes its items with itself as their outer.
+    for (TObjectIterator<UFortMcpCollectableFish> It; It; ++It)
+    {
+        if (It->GetOuter() != Profile)
+        {
+            continue;
+        }
+        const TStructArray<FFortMcpCollectedItemProperties>& Collected = It->Collected;
+        for (int32_t Index = 0; Index < Collected.Num(); ++Index)
+        {
+            const FFortMcpCollectedItemProperties& Item = Collected[Index];
+            const FJsonObject* const Properties = static_cast<const FJsonObjectWrapper&>(Item.Properties).JsonObject.Get();
+            double Length = 0.0;
+            double Weight = 0.0;
+            if (Properties)
+            {
+                Properties->TryGetNumberField(L"length", Length);
+                Properties->TryGetNumberField(L"weight", Weight);
+            }
+            FCollectedVariant& Variant = OutCollected.FindOrAdd(Item.VariantTag);
+            Variant.ContextTags = Item.ContextTags;
+            Variant.Length = static_cast<float>(Length);
+            Variant.Weight = static_cast<float>(Weight);
+            Variant.Count = Item.Count;
+            Variant.SeenState = Item.SeenState;
+        }
+    }
+    return true;
+}
+
+static FPlayerCollection& CollectionOf(const UFortControllerComponent_Collections* Component)
+{
+    const FWeakObjectPtr WeakComponent(Component);
+    for (int32_t Index = PlayerCollections.Num() - 1; Index >= 0; --Index)
+    {
+        if (PlayerCollections[Index].Component == WeakComponent)
+        {
+            return PlayerCollections[Index];
+        }
+        if (!PlayerCollections[Index].Component.Get())
+        {
+            PlayerCollections.RemoveAtSwap(Index);
+        }
+    }
+    FPlayerCollection& Added = PlayerCollections[PlayerCollections.Add(FPlayerCollection{ WeakComponent })];
+    const AFortPlayerController* const Controller = Cast<AFortPlayerController>(Component->GetOwner());
+    Added.bProfileRead = ReadProfile(Controller && AFortPlayerController::HasCollectionsMcpProfile() ? static_cast<UMcpProfile*>(Controller->CollectionsMcpProfile) : nullptr, Added.Collected);
+    return Added;
+}
+
+bool UFortControllerComponent_Collections::ReportsCatches()
+{
+    const UFunction* const Function = FindStaticFunction_OnFishCollected();
+    return Function && Function->FindPropertyByName(FName(L"OutNewSeenState", FNAME_Find)) && AFortPlayerController::HasCollectionsComponent();
+}
+
+UFortControllerComponent_Collections* UFortControllerComponent_Collections::Get(const AFortPlayerController* Controller)
+{
+    static const bool bReportsCatches = ReportsCatches();
+    return bReportsCatches && Controller ? static_cast<UFortControllerComponent_Collections*>(Controller->CollectionsComponent) : nullptr;
+}
+
+void UFortControllerComponent_Collections::OnFishCollected(const FFortItemEntry& ItemEntry, const FFortMcpCollectedFishProperties& FishProperties, FGameplayTag& OutFishCollectionTag, FGameplayTag& OutAnalyticsTag,
+    EFortCollectedState& OutNewSeenState)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerController* const Controller = Cast<AFortPlayerController>(GetOwner());
+    const UWorld* const World = Controller ? Controller->GetWorld() : nullptr;
+    const AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    const UFortItemDefToItemVariantDataMapping* const VariantMapping = UFortItemDefToItemVariantDataMapping::Get();
+    const FFortVariantData* const Variant = VariantMapping ? VariantMapping->FindVariant(ItemEntry) : nullptr;
+    if (!GameState || !Variant)
+    {
+        return;
+    }
+    OutFishCollectionTag = Variant->CollectionTag;
+    OutAnalyticsTag = Variant->AnalyticsTag;
+    if (!AFortGameStateAthena::HasFishingCollectionEnabled() || !GameState->bFishingCollectionEnabled)
+    {
+        return;
+    }
+    // Best guess: a catch's context is where the player stands.
+    const AActor* const Pawn = reinterpret_cast<const AActor*>(Controller->GetPawn());
+    OutNewSeenState = UFortMcpCollectableFish::AddToPlayerCollection(Controller, OutFishCollectionTag, FishProperties,
+        Pawn ? GameState->GetPoiGridTagsForLocation(Pawn->GetTransform().Translation) : FGameplayTagContainer());
+    UE_LOG(LogFort, Log, TEXT("Fishing Collection: %s caught %s, length %.2f: %s"), *Controller->GetName(), *OutFishCollectionTag.TagName.ToString(), static_cast<float>(FishProperties.Length), *OutNewSeenState.ToString());
+#endif
+}
+
+EFortCollectedState UFortControllerComponent_Collections::AddCollected(const FString& Variant, const TArray<FString>& ContextTags, const FFortMcpCollectedFishProperties& Props)
+{
+#if WITH_SERVER_CODE
+    FCollectedVariant& Collected = CollectionOf(this).Collected.FindOrAdd(Variant);
+    const bool bNew = Collected.Count <= 0;
+    const bool bBest = bNew || Props.Length > Collected.Length;
+    ++Collected.Count;
+    ++Collected.PendingCount;
+    Collected.bPending = true;
+    if (bBest)
+    {
+        Collected.ContextTags = ContextTags;
+        Collected.Length = Props.Length;
+        Collected.Weight = Props.Weight;
+        // One the player hasn't looked at yet stays new.
+        if (bNew || Collected.SeenState != EFortCollectedState::GetNewlyCollected())
+        {
+            Collected.SeenState = bNew ? EFortCollectedState::GetNewlyCollected() : EFortCollectedState::GetNewBest();
+        }
+    }
+
+    if (AFortPlayerController* const Controller = Cast<AFortPlayerController>(GetOwner()))
+    {
+        FStructOnScope Update(FFortMcpCollectedItemProperties::StaticStruct());
+        FFortMcpCollectedItemProperties& Properties = *reinterpret_cast<FFortMcpCollectedItemProperties*>(Update.GetStructMemory());
+        Properties.VariantTag = Variant;
+        Properties.ContextTags = Collected.ContextTags;
+        static_cast<FJsonObjectWrapper&>(Properties.Properties).JsonString = FishPropertiesJson(Collected.Length, Collected.Weight);
+        Properties.SeenState = Collected.SeenState;
+        Properties.Count = Collected.Count;
+        Controller->UpdateClientCollection(UFortMcpCollectableFish::ItemType, UFortMcpCollectableFish::SpeciesOf(Variant), Properties, bNew ? EFortCollectedVariantClientUpdate::GetNewVariant()
+            : bBest ? EFortCollectedVariantClientUpdate::GetImprovement() : EFortCollectedVariantClientUpdate::GetCollectedCount());
+    }
+    return bNew ? EFortCollectedState::GetNewlyCollected() : bBest ? EFortCollectedState::GetNewBest() : EFortCollectedState::GetCollected();
+#else
+    return EFortCollectedState::GetUnknown();
+#endif
+}
+
+void UFortControllerComponent_Collections::MarkSeen(const FString& Variant)
+{
+#if WITH_SERVER_CODE
+    FCollectedVariant* const Collected = CollectionOf(this).Collected.Find(Variant);
+    if (Collected && Collected->Count > 0 && Collected->SeenState != EFortCollectedState::GetCollected())
+    {
+        Collected->SeenState = EFortCollectedState::GetCollected();
+        Collected->bPending = true;
+    }
+#endif
+}
+
+// Best guess: Epic's server sent the match's catches together (the build's cheats are Collection_FlushPending and
+// Collection_FakeMatchEnd) with the profile's own BulkUpdateCollections. Its entries carry their properties as an
+// FJsonObject of the engine's, which Core doesn't build, so Core sends the command's request itself.
+void UFortControllerComponent_Collections::FlushPending()
+{
+#if WITH_SERVER_CODE
+    const AFortPlayerController* const Controller = Cast<AFortPlayerController>(GetOwner());
+    const APlayerState* const PlayerState = Controller ? static_cast<APlayerState*>(Controller->PlayerState) : nullptr;
+    const FString AccountId = PlayerState ? PlayerState->UniqueId.ToString() : FString();
+    if (!BackendRequest::IsAccountId(AccountId))
+    {
+        return;
+    }
+    FPlayerCollection& Collection = CollectionOf(this);
+    FString Items;
+    int32_t Kinds = 0;
+    for (TPair<FString, FCollectedVariant>& Entry : Collection.Collected)
+    {
+        FCollectedVariant& Collected = Entry.Value;
+        if (!Collected.bPending)
+        {
+            continue;
+        }
+        FString ContextTags;
+        for (const FString& ContextTag : Collected.ContextTags)
+        {
+            ContextTags += FString::Printf(TEXT("%s\"%s\""), ContextTags.IsEmpty() ? TEXT("") : TEXT(","), *EscapeJsonString(ContextTag));
+        }
+        Items += FString::Printf(TEXT("%s{\"category\":\"%s:%s\",\"variant\":\"%s\",\"contextTags\":["), Kinds > 0 ? TEXT(",") : TEXT(""), UFortMcpCollectableFish::ItemType,
+            *EscapeJsonString(UFortMcpCollectableFish::SpeciesOf(Entry.Key)), *EscapeJsonString(Entry.Key));
+        Items += ContextTags;
+        Items += FString::Printf(TEXT("],\"properties\":%s,\"count\":%d"), *FishPropertiesJson(Collected.Length, Collected.Weight), Collected.PendingCount);
+        // Whether a kind is new isn't known without the profile: the backend tells from its own.
+        if (Collection.bProfileRead || Collected.SeenState == EFortCollectedState::GetCollected())
+        {
+            Items += FString::Printf(TEXT(",\"seenState\":\"%s\""), *Collected.SeenState.ToString());
+        }
+        Items += L"}";
+        Collected.PendingCount = 0;
+        Collected.bPending = false;
+        ++Kinds;
+    }
+    if (Kinds == 0)
+    {
+        return;
+    }
+    UE_LOG(LogFort, Log, TEXT("Fishing Collection: %s's match is over, %d kind(s) of fish go to the profile%s"), *Controller->GetName(), Kinds,
+        Collection.bProfileRead ? L"" : L", which the server hadn't read");
+    BackendRequest::PostJson(TEXT("The match's catches"), FString::Printf(TEXT("/fortnite/api/game/v2/profile/%s/dedicated_server/BulkUpdateCollections?profileId=collections&rvn=-1"), *AccountId),
+        FString::Printf(TEXT("{\"build\":%u,\"items\":["), Packed::Changelist()) + Items + L"]}", FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret);
+#endif
+}
+
+DEFINE_FUNCTION(UFortControllerComponent_Collections::execOnFishCollected)
+{
+    FStructOnScope Z_Param_ItemEntryTemp(FFortItemEntry::StaticStruct());
+    const FFortItemEntry& Z_Param_Out_ItemEntry = P_STACK.StepCompiledInRef<UStructProperty, FFortItemEntry>(Z_Param_ItemEntryTemp.GetStructMemory());
+    FStructOnScope Z_Param_FishPropertiesTemp(FFortMcpCollectedFishProperties::StaticStruct());
+    const FFortMcpCollectedFishProperties& Z_Param_Out_FishProperties = P_STACK.StepCompiledInRef<UStructProperty, FFortMcpCollectedFishProperties>(Z_Param_FishPropertiesTemp.GetStructMemory());
+    FGameplayTag Z_Param_OutFishCollectionTagTemp;
+    FGameplayTag& Z_Param_Out_OutFishCollectionTag = P_STACK.StepCompiledInRef<UStructProperty, FGameplayTag>(&Z_Param_OutFishCollectionTagTemp);
+    FGameplayTag Z_Param_OutAnalyticsTagTemp;
+    FGameplayTag& Z_Param_Out_OutAnalyticsTag = P_STACK.StepCompiledInRef<UStructProperty, FGameplayTag>(&Z_Param_OutAnalyticsTagTemp);
+    EFortCollectedState Z_Param_OutNewSeenStateTemp{};
+    EFortCollectedState& Z_Param_Out_OutNewSeenState = P_STACK.StepCompiledInRef<UByteProperty, EFortCollectedState>(&Z_Param_OutNewSeenStateTemp);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortControllerComponent_Collections*>(Context)->OnFishCollected(Z_Param_Out_ItemEntry, Z_Param_Out_FishProperties, Z_Param_Out_OutFishCollectionTag, Z_Param_Out_OutAnalyticsTag, Z_Param_Out_OutNewSeenState);
+    P_NATIVE_END;
+}
+
+void UFortControllerComponent_Collections::HookNatives()
+{
+#if WITH_SERVER_CODE
+    // 14.00 (CL-14211474): the exec (0x2F0C370) steps its five parameters and calls the shared empty function.
+    UFunction* const Function = ReportsCatches() ? FindStaticFunction_OnFishCollected() : nullptr;
+    if (!Function)
+    {
+        return;
+    }
+    if (!Finder::StrippedCallIn(reinterpret_cast<uintptr_t>(Function->GetNativeFunc()), &Finder::IsStubFunction))
+    {
+        UE_LOG(LogFort, Log, TEXT("Finder: UFortControllerComponent_Collections::OnFishCollected is native in this build"));
+        return;
+    }
+    Function->SetNativeFunc(&execOnFishCollected);
+    UE_LOG(LogFort, Log, TEXT("Hook UFortControllerComponent_Collections::OnFishCollected: native"));
+#endif
+}

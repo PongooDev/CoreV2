@@ -23,6 +23,7 @@ class APawn;
 class IFortInventoryOwnerInterface;
 class AFortQuickBars;
 class AFortSprayDecalInstance;
+class UFortControllerComponent_Collections;
 class UFortHero;
 class UFortItem;
 class UFortItemDefinition;
@@ -31,6 +32,7 @@ class UFortMinigameManager;
 class UFortMontageItemDefinitionBase;
 class UFortPersonalVehicleItem;
 class UFortQuestManager;
+class EFortCollectedVariantClientUpdate;
 class ESubGame;
 class EFortResourceType;
 class EStatMod;
@@ -38,7 +40,9 @@ class UFortRegisteredPlayerInfo;
 class UFortSchematicItem;
 class UAthenaSprayItemDefinition;
 class UFortWorldItem;
+class UMcpProfile;
 class UStatManager;
+struct FFortMcpCollectedItemProperties;
 struct FFortItemEntry;
 struct FGameplayTagContainer;
 struct FFortPickupTossOverrideData;
@@ -156,6 +160,11 @@ public:
     // The player's gameplay stats (SelfRevives, RevivesFromTeammate, TeammateRevives, the damage, shots, distance and
     // materials the end-of-match screen shows, ...).
     DefineUProperty(UStatManager*, StatManager)
+    // 13.30+: the player's collections, and the profile that has them.
+    DefineUProperty(UFortControllerComponent_Collections*, CollectionsComponent)
+    static bool HasCollectionsComponent() { return StaticClass() && Member_CollectionsComponent.IsAvailable(); }
+    DefineUProperty(UMcpProfile*, CollectionsMcpProfile)
+    static bool HasCollectionsMcpProfile() { return StaticClass() && Member_CollectionsMcpProfile.IsAvailable(); }
     // CraftFree's flag, replicated: crafting costs nothing.
     DefineBitfieldUProperty(bCraftFree)
     static bool HasCraftFreeFlag() { return Member_bCraftFree.IsAvailable(); }
@@ -231,6 +240,9 @@ public:
     DefineUFunction(TossSpecificItem)
     // From 5.10 (CL-4240749): the inventory's quick bar slotting puts a stack onto a slot that holds the same item.
     DefineUFunction(ServerCombineInventoryItems)
+    // The player's collections (14.00's fish): the server RPC for a kind the player has looked at, and the client's copy.
+    DefineUFunction(MarkCollectionItemSeen)
+    DefineUFunction(UpdateClientCollection)
     DefineUFunction(ServerRemoveInventoryStateValue)
     DefineUFunction(ServerSpotActor)
     DefineUFunction(ServerDisassembleInventoryItem)
@@ -355,6 +367,8 @@ public:
     void DropSpecificItem(const UFortItemDefinition* DropItemDef);
     void TossSpecificItem(const UFortItemDefinition* DropItemDef, const FFortPickupTossOverrideData& TossOverrideData);
     void ServerCombineInventoryItems_Implementation(FGuid TargetItemGuid, FGuid SourceItemGuid);
+    void MarkCollectionItemSeen_Implementation(const FString& CollectionType, const FString& Category, const FString& Variant);
+    void UpdateClientCollection(const FString& CollectionType, const FString& Category, const FFortMcpCollectedItemProperties& Properties, EFortCollectedVariantClientUpdate UpdateKind);
     // The game's own virtual (from 6.01, CL-4424678 slot 0x31D; the mutators' side of it is 21.40's
     // FortGameStateAthena_ShouldDropItem): whether the player's death drops an item of this definition, bShouldDrop
     // being what it would do otherwise. AFortPlayerController's returns that; AFortPlayerControllerAthena's (0xC26970)
@@ -531,6 +545,7 @@ private:
     static void ServerDropAllItems_ImplementationHK(AFortPlayerController* This, const UFortItemDefinition* IgnoreItemDef);
     // The FGuids by value: the caller's copies, passed by address.
     static void ServerCombineInventoryItems_ImplementationHK(AFortPlayerController* This, FGuid TargetItemGuid, FGuid SourceItemGuid);
+    static void MarkCollectionItemSeen_ImplementationHK(AFortPlayerController* This, const FString& CollectionType, const FString& Category, const FString& Variant);
     bool HasRequiredBuildingLevel(int32_t BuildingLevel, EFortResourceType ResourceType);
     static void ServerCreateBuildingActor_ImplementationHK(AFortPlayerController* This, const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored);
     static void ServerCreateBuildingActor_ImplementationHK(AFortPlayerController* This, const FCreateBuildingActorData& CreateBuildingData);

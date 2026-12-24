@@ -48,6 +48,7 @@
 #include "Packed.h"
 #include "Weapons/FortWeapon.h"
 #include "Player/FortCheatManager.h"
+#include "Player/FortControllerComponent_Collections.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerState.h"
 #include "RemoteControlledPawn/FortRemoteControlledPawnAthena.h"
@@ -4347,12 +4348,17 @@ void UFortPlayerControllerAthenaXPComponent::SendEndOfMatchQuests(UFortQuestMana
         return;
     }
     AFortPlayerControllerAthena* const Controller = Cast<AFortPlayerControllerAthena>(GetOuter());
+    UFortControllerComponent_Collections* const Collections = UFortControllerComponent_Collections::Get(Controller);
     if (!QuestManager)
     {
         // No quest progress to save, but the match report still needs to know they were out before leaving.
         if (Controller && !Controller->IsDisconnecting())
         {
             GameMode->NotePlayerOut(Controller);
+            if (Collections)
+            {
+                Collections->FlushPending();
+            }
         }
         return;
     }
@@ -4371,6 +4377,10 @@ void UFortPlayerControllerAthenaXPComponent::SendEndOfMatchQuests(UFortQuestMana
         }
     }
     GameMode->NotePlayerOut(Controller);
+    if (Collections)
+    {
+        Collections->FlushPending();
+    }
     if (!Match.bQuestsReported)
     {
         Match.bQuestsReported = true;

@@ -280,6 +280,15 @@
     <Filter Include="Engine\Source\Runtime\Json\Public\Dom">
       <UniqueIdentifier>{06ef5adb-0323-4b7d-9fde-6ba23b44ed7f}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Engine\Source\Runtime\Json\Public\Serialization">
+      <UniqueIdentifier>{7569de04-b143-47c5-909c-4cb147d6bba7}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Engine\Source\Runtime\JsonUtilities">
+      <UniqueIdentifier>{963b3e95-12fa-442e-9c7e-d47b27d38ca9}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Engine\Source\Runtime\JsonUtilities\Public">
+      <UniqueIdentifier>{99f9a4af-2472-4f04-8ee7-a34210d6516e}</UniqueIdentifier>
+    </Filter>
     <Filter Include="Engine\Source\Runtime\Launch">
       <UniqueIdentifier>{0e84319a-c390-4030-afdf-39f0cc68f0f0}</UniqueIdentifier>
     </Filter>
@@ -1357,6 +1366,12 @@
     <ClInclude Include="..\Engine\Source\Runtime\Json\Public\Dom\JsonValue.h">
       <Filter>Engine\Source\Runtime\Json\Public\Dom</Filter>
     </ClInclude>
+    <ClInclude Include="..\Engine\Source\Runtime\Json\Public\Serialization\JsonWriter.h">
+      <Filter>Engine\Source\Runtime\Json\Public\Serialization</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Engine\Source\Runtime\JsonUtilities\Public\JsonObjectWrapper.h">
+      <Filter>Engine\Source\Runtime\JsonUtilities\Public</Filter>
+    </ClInclude>
     <ClInclude Include="..\Engine\Source\Runtime\Launch\Public\LaunchEngineLoop.h">
       <Filter>Engine\Source\Runtime\Launch\Public</Filter>
     </ClInclude>
@@ -1992,6 +2007,12 @@
     </ClInclude>
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Online\FortMcpProfileWorld.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Online</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Online\FortMcpProfileCollections.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\Online</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortControllerComponent_Collections.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\Player</Filter>
     </ClInclude>
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Online\FortPartyBeaconHost.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Online</Filter>

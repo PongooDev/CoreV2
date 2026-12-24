@@ -13,19 +13,33 @@ class FJsonObject
 public:
     TMap<FString, TSharedPtr<FJsonValue, ESPMode::Fast>> Values;
 
-    // Epic's TryGetStringField: a string field's value. The engine's TMap hashes its FString keys without their case,
-    // so the field is found by a walk with the same comparison rather than through Core's hash.
+    // Epic's TryGetStringField: a string field's value.
     bool TryGetStringField(const FString& FieldName, FString& OutString) const
+    {
+        const FJsonValue* const Value = FindField(FieldName);
+        return Value && Value->TryGetString(OutString);
+    }
+
+    // Epic's TryGetNumberField: a number field's value.
+    bool TryGetNumberField(const FString& FieldName, double& OutNumber) const
+    {
+        const FJsonValue* const Value = FindField(FieldName);
+        return Value && Value->TryGetNumber(OutNumber);
+    }
+
+private:
+    // The engine's TMap hashes its FString keys without their case, so the field is found by a walk with the same
+    // comparison rather than through Core's hash.
+    const FJsonValue* FindField(const FString& FieldName) const
     {
         for (const TPair<FString, TSharedPtr<FJsonValue, ESPMode::Fast>>& Field : Values)
         {
             if (Field.Key.Equals(FieldName, ESearchCase::IgnoreCase))
             {
-                const FJsonValue* Value = Field.Value.Get();
-                return Value && Value->TryGetString(OutString);
+                return Field.Value.Get();
             }
         }
-        return false;
+        return nullptr;
     }
 };
 

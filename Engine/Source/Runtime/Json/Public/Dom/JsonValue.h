@@ -26,6 +26,8 @@ public:
     // FJsonValue::TryGetString for a string value (FJsonValueString's own), which is all Core reads. Epic's is virtual
     // and converts numbers and booleans too; Core doesn't call the engine's virtuals.
     bool TryGetString(FString& OutString) const;
+    // FJsonValue::TryGetNumber for a number value (FJsonValueNumber's own).
+    bool TryGetNumber(double& OutNumber) const;
 
 protected:
     // The engine's vtable, then the type (FJsonValue's only member).
@@ -42,7 +44,17 @@ protected:
     FString Value;
 };
 
+class FJsonValueNumber : public FJsonValue
+{
+public:
+    double GetValue() const { return Value; }
+
+protected:
+    double Value;
+};
+
 static_assert(sizeof(FJsonValue) == 0x10);
+static_assert(sizeof(FJsonValueNumber) == 0x18);
 static_assert(sizeof(FJsonValueString) == 0x20);
 
 inline bool FJsonValue::TryGetString(FString& OutString) const
@@ -52,5 +64,15 @@ inline bool FJsonValue::TryGetString(FString& OutString) const
         return false;
     }
     OutString = static_cast<const FJsonValueString*>(this)->GetValue();
+    return true;
+}
+
+inline bool FJsonValue::TryGetNumber(double& OutNumber) const
+{
+    if (Type != EJson::Number)
+    {
+        return false;
+    }
+    OutNumber = static_cast<const FJsonValueNumber*>(this)->GetValue();
     return true;
 }

@@ -285,6 +285,9 @@ public:
     // The build's own: the tags of the places (biomes, points of interest) at Location, off the POI manager's grid.
     DefineUFunction(GetPoiGridTagsForLocation)
     FGameplayTagContainer GetPoiGridTagsForLocation(const FVector& Location) const;
+    // 14.00+: set by the game mode's ApplyPlaylistDataTables from the game data's Default.Collections.Fishing.Enabled.
+    DefineBitfieldUProperty(bFishingCollectionEnabled)
+    static bool HasFishingCollectionEnabled() { return Member_bFishingCollectionEnabled.IsAvailable(); }
     // Makes Playlist the game state's, where the build keeps it. 3.5 to 6.00: CurrentPlaylistData, which replicates as
     // the pointer it is. From 6.01: CurrentPlaylistInfo's BasePlaylist, which FPlaylistPropertyArray::NetDeltaSerialize
     // (6.01 0xEF6450) sends to a connection whose last state has another PlaylistReplicationKey (every new connection

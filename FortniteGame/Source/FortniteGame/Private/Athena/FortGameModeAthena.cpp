@@ -1344,19 +1344,6 @@ namespace
     };
 }
 
-// An MCP account id is 32 hex digits (an invalid id's ToString is "INVALID").
-static bool IsAccountId(const FString& Id)
-{
-    for (int32_t Index = 0; Index < Id.Len(); ++Index)
-    {
-        if (!FChar::IsHexDigit(Id[Index]))
-        {
-            return false;
-        }
-    }
-    return !Id.IsEmpty() && Id.Len() <= 64;
-}
-
 // The player state's account id, or empty for a bot: from 12.21 a Phoebe bot's UniqueId is its name row's account id
 // (BotsUniqueIDUseValidAccountID, CoreV2 #1129), so bots are told apart by bIsABot.
 static FString AccountIdOf(const APlayerState* PlayerState)
@@ -1366,7 +1353,7 @@ static FString AccountIdOf(const APlayerState* PlayerState)
         return FString();
     }
     const FString Id = PlayerState->UniqueId.ToString();
-    return IsAccountId(Id) ? Id : FString();
+    return BackendRequest::IsAccountId(Id) ? Id : FString();
 }
 
 // The end-of-match rewards of the players just reported who are still here, from the backend's answer to the report
@@ -2068,7 +2055,7 @@ void AFortGameModeAthena::NotifyMatchEntered(AFortPlayerController* Player, cons
 #if WITH_SERVER_CODE
     AFortPlayerStateAthena* PlayerState = Player ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Player->PlayerState))) : nullptr;
     const FString Id = AccountId;
-    if (!PlayerState || !IsAccountId(Id) || !AFortPlayerStateAthena::TakesMatchEnteredWindow() || !PlayerState->IsTournamentMatch())
+    if (!PlayerState || !BackendRequest::IsAccountId(Id) || !AFortPlayerStateAthena::TakesMatchEnteredWindow() || !PlayerState->IsTournamentMatch())
     {
         return;
     }
@@ -2403,7 +2390,7 @@ static TArray<FString> ConnectedAccounts(AFortGameModeAthena* GameMode)
             // Shortened: the log is shared in issues.
             const FString Shown = Id.Len() > 8 ? Id.Left(4) + L"..." + Id.RightChop(Id.Len() - 4) : Id;
             ConnectionIds += FString::Printf(TEXT("%s%s"), ConnectionIds.IsEmpty() ? TEXT("") : TEXT(", "), !Connection ? TEXT("none") : !bValid ? TEXT("invalid") : Id.IsEmpty() ? TEXT("empty") : *Shown);
-            if (IsAccountId(Id))
+            if (BackendRequest::IsAccountId(Id))
             {
                 Ids.AddUnique(Id);
             }
@@ -2423,7 +2410,7 @@ static TArray<FString> ConnectedAccounts(AFortGameModeAthena* GameMode)
             continue;
         }
         const FString Id = AthenaState->UniqueId.IsValid() ? AthenaState->UniqueId.ToString() : FString();
-        if (IsAccountId(Id))
+        if (BackendRequest::IsAccountId(Id))
         {
             Ids.AddUnique(Id);
         }
@@ -3026,7 +3013,7 @@ static void ReserveLatePlayers(AFortGameModeAthena* GameMode, FWarmupWatch& Watc
             Watch.Settled.Remove(Id);
         }
         // After the bus has left a new player is turned away ("Match has started"): only those who came before.
-        if (IsAccountId(Id) && !Watch.Settled.Contains(Id) && (bWarmup || Watch.LateIds.Contains(Id)))
+        if (BackendRequest::IsAccountId(Id) && !Watch.Settled.Contains(Id) && (bWarmup || Watch.LateIds.Contains(Id)))
         {
             Unsettled.Add({ Id, Connection });
         }
@@ -3311,7 +3298,7 @@ static void ReportWarmupNow(AFortGameModeAthena* GameMode)
     {
         for (const TPair<uint8_t, FString>& Reservation : GameMode->GetTeamReservations())
         {
-            if (IsAccountId(Reservation.Value))
+            if (BackendRequest::IsAccountId(Reservation.Value))
             {
                 Accounts.Add(Reservation.Value);
             }

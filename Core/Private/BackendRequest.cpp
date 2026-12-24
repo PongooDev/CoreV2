@@ -411,6 +411,18 @@ FString BackendRequest::JsonText(const FString& Json, const wchar_t* Name)
     return Text;
 }
 
+bool BackendRequest::IsAccountId(const FString& Id)
+{
+    for (int32_t Index = 0; Index < Id.Len(); ++Index)
+    {
+        if (!FChar::IsHexDigit(Id[Index]))
+        {
+            return false;
+        }
+    }
+    return !Id.IsEmpty() && Id.Len() <= 64;
+}
+
 FString BackendRequest::LinksMnemonicPath(const FString& Mnemonic)
 {
     FString Code = Mnemonic;

@@ -69,6 +69,8 @@ public:
     static ptrdiff_t RoleOffset() { return Member_Role.GetOffsetChecked(); }
     DefineUProperty(TEnumAsByte<ENetRole>, RemoteRole)
     DefineUProperty(AActor*, Owner)
+    // The actors this one owns. AActor::SetOwner and the destruction of an owned actor keep it up to date.
+    DefineOptionalUProperty(TArray<AActor*>, Children)
     // The pawn responsible for what the actor does (a game mode's is the one its spawns are instigated by).
     DefineUProperty(APawn*, Instigator)
     DefineUProperty(int32_t, NetTag)

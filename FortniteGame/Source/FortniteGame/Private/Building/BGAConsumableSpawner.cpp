@@ -158,14 +158,27 @@ void ABGAConsumableSpawner::SpawnWorldConsumables(UWorld* World)
         return;
     }
 
-    // A roll again: what the earlier one spawned goes first.
+    // A roll again: what the earlier one spawned goes first, and the actors those own. A rift's consumable
+    // (BGA_RiftPortal_Athena_Spawner_C) only spawns the rift in its ReceiveBeginPlay, with itself as the owner, and the rift
+    // outlives it: 14.10's first roll would leave its 29 or 30 rifts beside the second's.
     int32_t Removed = 0;
+    int32_t RemovedOwned = 0;
     if (Spawned.World.Get() == World)
     {
         for (const FWeakObjectPtr& Actor : Spawned.Actors)
         {
             if (AActor* Consumable = static_cast<AActor*>(Actor.Get()))
             {
+                // A copy: the array changes as the actors go.
+                const TArray<AActor*> Owned = Consumable->Children;
+                for (AActor* OwnedActor : Owned)
+                {
+                    if (OwnedActor && !OwnedActor->IsPendingKill())
+                    {
+                        OwnedActor->K2_DestroyActor();
+                        ++RemovedOwned;
+                    }
+                }
                 Consumable->K2_DestroyActor();
                 ++Removed;
             }
@@ -181,7 +194,7 @@ void ABGAConsumableSpawner::SpawnWorldConsumables(UWorld* World)
     RollWorldSpawners(World, Hidden);
     if (Removed > 0)
     {
-        UE_LOG(LogFortBuilding, Log, TEXT("Battle Royale: the BGA consumables are rolled again, %d earlier ones taken out"), Removed);
+        UE_LOG(LogFortBuilding, Log, TEXT("Battle Royale: the BGA consumables are rolled again, %d earlier ones taken out, with %d actors they had spawned (rifts)"), Removed, RemovedOwned);
     }
     if (Hidden > 0)
     {

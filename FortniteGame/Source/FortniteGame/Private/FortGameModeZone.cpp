@@ -24,6 +24,7 @@
 #include "AI/Navigation/NavMeshBoundsVolume.h"
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
+#include "HAL/ThreadHeartBeat.h"
 #include "BlueprintGameplayTagLibrary.h"
 #include "EnvironmentQuery/EnvQueryInstanceBlueprintWrapper.h"
 #include "EnvironmentQuery/EnvQueryManager.h"
@@ -721,6 +722,10 @@ void AFortGameModeZone::CreateAIDirector()
     {
         return;
     }
+
+    // The game data's finders and the stand-in's assets take 2 s of the first map's frame on 14.00, many times that on a
+    // busy PC, and no heartbeat is sent meanwhile (see UWorld::OnBeforeBeginPlay in Server/Boot.cpp).
+    const FSlowHeartBeatScope SuspendHeartBeat;
 
     // Every build's DefaultGameData names /Game/AIDirector/AIDirector_Fortnite, so the native class means it didn't load:
     // 1.10's paks don't ship it. The native director then takes the Blueprint's settings before it finishes spawning.

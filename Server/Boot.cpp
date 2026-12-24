@@ -563,6 +563,10 @@ static void InstallHooks()
     {
         UWorld::OnBeforeBeginPlay = [](UWorld* World)
         {
+            // Out of the hang detector as the start-up task below is. A build held at UEngine::Start loads its first map with
+            // the detector already running (FEngineLoop::Init ends by starting it): the finders here take 3.6 s on 14.00, and
+            // 54 s on a PC short of processor time, where it ended the server.
+            FSlowHeartBeatScope SuspendHeartBeat;
             AFortGameMode::SetServerMeshNode(World);
             ABuildingFoundation::HookNatives();
             UFortKismetLibrary::HookSpawnPickupNatives();
@@ -630,6 +634,8 @@ static void InstallHooks()
     UFortQuestManager::Hook();
     AFortPlayerPawn::Hook();
     Hooks::EnableAll();
+    // Before the engine's Start is let go: the first map's OnBeforeBeginPlay above suspends the heartbeat.
+    Finder::ResolveThreadHeartBeat();
     if (bHoldCode)
     {
         static constexpr void (*AtStart)() = []
@@ -652,7 +658,6 @@ static void InstallHooks()
         }
     }
 
-    Finder::ResolveThreadHeartBeat();
     GameThread::Enqueue([]
     {
         // This runs in the engine's first frame with the map (after LoadMap), before its world ticks, and takes seconds

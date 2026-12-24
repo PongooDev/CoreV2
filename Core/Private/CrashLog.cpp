@@ -33,11 +33,15 @@ static thread_local bool bInHandler = false;
 // The engine's fatal errors (UE_LOG Fatal, a failed check, LowLevelFatalError, Core's own check) end in
 // FPlatformMisc::RaiseException(1) (1.8.1 0x135B6C0, from FOutputDeviceWindowsError::Serialize and
 // FDebug::AssertFailed). A 1.8.1 server died with none of the codes below and nothing in its Core log (CoreV2 #352).
-// The ensures and FThreadHeartBeat's hang reports raise the same code inside their own __try, and the game carries
-// on: a 5.41 server's "Hang detected on GameThread" (a 56 s garbage collection on a PC short of memory, 2026-11-11)
-// went FThreadHeartBeat::Run (0x15C5760) -> the ensure report (0x16884B0) -> RaiseException(1) at 0x1689B20, and the
+// The ensures raise the same code inside their own __try, and the game carries on. So did 5.41's hang report: a server's
+// "Hang detected on GameThread" (a 56 s garbage collection on a PC short of memory, 2026-11-11) went
+// FThreadHeartBeat::Run (0x15C5760) -> the ensure report (0x16884B0) -> RaiseException(1) at 0x1689B20, and the
 // server kept running. So the line says it may be either, and these have their own count, so reports the game
 // survives can't use up the crashes' lines.
+// Later builds don't survive a hang: FThreadHeartBeat::OnHang (9.10 0x1D84B60, 14.00 0x32AEC60) writes the stack to the
+// engine's log and calls FPlatformMisc::RequestExit(true), which ends the process with no exception. 12.61, 13.00 and
+// 14.00 servers ended so after 30 s without a heartbeat. Core's log just stops there; FortniteGame.log has the
+// "Hang detected on GameThread" line.
 static constexpr DWORD EngineErrorReportCode = 1;
 // Later engines raise a code of their own for each kind, with a pointer to an FAssertInfo { const TCHAR* ErrorMessage;
 // int32 NumStackFramesToIgnore; } as the one argument: 11.11 CL-10082788's fatal errors are 0x4000 (0x2344C70), its GPU

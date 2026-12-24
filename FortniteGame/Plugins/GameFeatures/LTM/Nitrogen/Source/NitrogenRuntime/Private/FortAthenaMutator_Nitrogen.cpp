@@ -977,8 +977,11 @@ ANitrogenFare* AFortAthenaMutator_Nitrogen::CreateFare(const FGameplayTag& Locat
     {
         return nullptr;
     }
-    Fare->SetUpFare(this, Location, PickUp, DropOff, static_cast<int32_t>(Distances[DistanceThresholdIndex].FareValue.GetValueAtLevel(0.0f)), DistanceThresholdIndex);
+    // Before SetUpFare: switching the pick-up on turns its collision on, which overlaps a taxi parked there at once (13.40
+    // 0x1232C90 and 14.00 0x127B2F0: AActor::SetActorEnableCollision updates the overlaps), and OnStartOverlap looks for the
+    // fare among CurrentFares.
     Fares.Add(Fare);
+    Fare->SetUpFare(this, Location, PickUp, DropOff, static_cast<int32_t>(Distances[DistanceThresholdIndex].FareValue.GetValueAtLevel(0.0f)), DistanceThresholdIndex);
     ForceNetUpdate();
     return Fare;
 #else

@@ -234,9 +234,6 @@ public:
     UFortAthenaAIEvaluatorComponent* GetAIEvaluatorComponent() const;
     // The UFortAthenaNpcPatrollingComponent of a henchman, boss or Marauder, on the controller or its pawn; null on the others.
     UActorComponent* GetNpcPatrollingComponent();
-    // Diagnostic: Core's OnBotPawnStartDBNO on the pawn's OnPlayerStartDBNO (the build's StartDBNO broadcasts it), bound as a
-    // henchman's brain starts. It logs who could revive the downed one, then and twice while it is still down.
-    void BindBotPawnStartDBNO();
 
 private:
     // Puts Item in its slot and moves on what was there; the item that ends up without one, null when all have theirs.
@@ -283,11 +280,6 @@ private:
     DECLARE_FUNCTION(execOnBotPawnLanded);
     static inline UFunction* BotPawnLandedFunction = nullptr;
     void BindBotPawnLanded();
-    void OnBotPawnStartDBNO();
-    // One line: the downed pawn and its three nearest allies, with what the build's revive asks of each.
-    void LogReviveState(int32_t Seconds);
-    DECLARE_FUNCTION(execOnBotPawnStartDBNO);
-    static inline UFunction* BotPawnStartDBNOFunction = nullptr;
 
     static bool ExitAircraftCall(AFortAthenaAIBotController* This);
     static void RestartInAirPenaltyCall(UObject* DeathPenalty, AFortPlayerPawnAthena* BotPawn);

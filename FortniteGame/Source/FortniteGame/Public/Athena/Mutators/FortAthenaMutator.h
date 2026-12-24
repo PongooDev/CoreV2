@@ -291,6 +291,9 @@ public:
     // 13.40's Knockout: Shuffle (Playlist_Mira, _Duos): one of the enabled loadouts for everyone, another each round.
     DefineUStructProperty(FScalableFloat, bSelectRandomLoadoutForAll)
     DefineUStructProperty(FScalableFloat, bNoRepeat)
+    // 14.00: AI that isn't one of the match's players gets no loadout (Joy Ride's passengers).
+    DefineUStructProperty(FScalableFloat, bRunForAthenaGameParticipantsOnly)
+    bool RunsForAthenaGameParticipantsOnly() const { return Member_bRunForAthenaGameParticipantsOnly.IsAvailable() && bRunForAthenaGameParticipantsOnly.GetValueAtLevel(0.0f) != 0.0f; }
     // A TMap<AFortPlayerControllerAthena*, FInventoryOverrideLoadoutRandomization>.
     DefineUProperty(FScriptMap, LoadoutRandomizationPerPlayer)
     DefineUProperty(TArray<EFortItemType>, ItemTypesToRemoveOnReset)

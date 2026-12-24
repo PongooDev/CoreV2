@@ -1877,7 +1877,7 @@ void AFortAthenaAIBotController::GivePlaylistLoadout(bool bInitialSpawn)
     AFortAthenaMutator_InventoryOverride* const Mutator = GameState && HasInventory() ? AFortAthenaMutator_InventoryOverride::GetActiveLoadoutMutator(GameState) : nullptr;
     AFortInventory* const BotInventory = Inventory;
     AFortPlayerStateAthena* const BotPlayerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
-    if (!Mutator || !BotInventory || !BotPlayerState)
+    if (!Mutator || !BotInventory || !BotPlayerState || (!IsAnAthenaGameParticipant() && Mutator->RunsForAthenaGameParticipantsOnly()))
     {
         return;
     }

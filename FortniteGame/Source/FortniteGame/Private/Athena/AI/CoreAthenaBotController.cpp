@@ -12549,7 +12549,9 @@ bool FCoreAthenaBotController::CanReviveInStorm(AFortPlayerPawnAthena* Downed, f
     // An enemy it knows of near either of them (IsUnderThreat has the ones close by in sight).
     const bool bEnemyNear = LastSeenTarget.Get() && !LastSeenTarget.Get()->bIsDying && Now - LastTargetInSightTime < 30.0f
         && (Dist2D(LastSeenTargetLocation, DownedLocation) < 5000.0f || Dist2D(LastSeenTargetLocation, Data.CurrentLocation) < 5000.0f);
-    if (IsUnderThreat(Now) || bEnemyNear || Now - LastHurtTime < 10.0f || IsBeingRevivedByOther(Downed))
+    // Its own revive counts in the pawn's DBNORevivalStacking too, so with a player beside them it would read as the player's.
+    const bool bRevivingIt = IsReviving() && RevivePlayer.Get() == Downed;
+    if (IsUnderThreat(Now) || bEnemyNear || Now - LastHurtTime < 10.0f || (!bRevivingIt && IsBeingRevivedByOther(Downed)))
     {
         return false;
     }
@@ -12560,7 +12562,7 @@ bool FCoreAthenaBotController::CanReviveInStorm(AFortPlayerPawnAthena* Downed, f
             return false;
         }
     }
-    const float ReviveTime = IsReviving() && RevivePlayer.Get() == Downed ? FMath::Max(ReviveDoneAt - Now, 0.0f)
+    const float ReviveTime = bRevivingIt ? FMath::Max(ReviveDoneAt - Now, 0.0f)
         : FMath::Max(NumberOf(reinterpret_cast<UObject*>(Downed), L"ReviveFromDBNOTime", 10.0f), 1.0f);
     const float There = (DownedLocation - Data.CurrentLocation).Size() / Data.Speed;
     // Back into the circle as it is, or into the next one where the storm moves before then or leaves no time to go on in.

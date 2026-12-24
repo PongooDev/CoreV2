@@ -88,7 +88,7 @@ public:
     FGameplayAbilitySpec* FindAbilitySpecFromHandle(FGameplayAbilitySpecHandle Handle);
     // The spec whose ability is AbilityClass's default object, or null.
     FGameplayAbilitySpec* FindAbilitySpecFromClass(UClass* AbilityClass);
-    void MarkAbilitySpecDirty(FGameplayAbilitySpec& Spec);
+    void MarkAbilitySpecDirty(FGameplayAbilitySpec& Spec, bool WasAddOrChange = false);
     // Gives the ability and activates it once; the spec is removed when that activation ends. Server only.
     FGameplayAbilitySpecHandle GiveAbilityAndActivateOnce(const FGameplayAbilitySpec& Spec);
     // The engine's GiveAbility: adds the spec to ActivatableAbilities (replicated to the owner) and returns its handle; an

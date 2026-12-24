@@ -215,9 +215,9 @@ FGameplayAbilitySpec* UAbilitySystemComponent::FindAbilitySpecFromClass(UClass* 
     return nullptr;
 }
 
-void UAbilitySystemComponent::MarkAbilitySpecDirty(FGameplayAbilitySpec& Spec)
+void UAbilitySystemComponent::MarkAbilitySpecDirty(FGameplayAbilitySpec& Spec, bool WasAddOrChange)
 {
-    Natives::UAbilitySystemComponent_MarkAbilitySpecDirty(this, Spec);
+    Natives::UAbilitySystemComponent_MarkAbilitySpecDirty(this, Spec, WasAddOrChange);
 }
 
 void FGameplayAbilitySpecHandle::GenerateNewHandle()

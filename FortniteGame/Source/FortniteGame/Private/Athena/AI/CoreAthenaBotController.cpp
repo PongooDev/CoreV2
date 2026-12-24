@@ -3,6 +3,7 @@
 #include "AIController.h"
 #include "AI/Navigation/NavigationData.h"
 #include "AI/Navigation/NavigationQueryFilter.h"
+#include "AI/Navigation/NavigationSystem.h"
 #include "Animation/AnimMontage.h"
 #include "AbilitySystemComponent.h"
 #include "Abilities/FortAbilitySet.h"
@@ -9648,6 +9649,9 @@ bool FCoreAthenaBotController::SearchContainer(float Now, float MaxDistance)
         SearchUntil = 0.0f;
         const bool bLoot = TimedStep(*this, L"search", Target, [&] { return Target->ServerOnAttemptInteract(reinterpret_cast<AFortPawn*>(Pawn)); });
         ++ContainersSearched;
+        // Searching a building isn't being stuck in it (TryToUnstuck).
+        StuckSeconds = 0.0f;
+        UnstuckAttempts = 0;
         UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s searches %s%s"), *BotName, *NameOf(reinterpret_cast<UObject*>(Target)), bLoot ? L"" : L" (nothing came out)");
         // A successful search scores as a player's does (CoreV2 #387): AFortPlayerController::
         // ServerAttemptInteract_Implementation (5.30 0x11C63C0) hands the receiving actor's own tags to its player
@@ -13127,11 +13131,260 @@ bool FCoreAthenaBotController::FollowMapMarker(float Now)
 #endif
 }
 
+// TryToUnstuck's last way out. Epic counts attempts, not seconds (21.40's UFortAthenaAIBotUnstuckSkillSet: three blocked
+// paths at one spot, or three partial paths each within 20 s of the last), because its bots only break a way through before
+// they teleport. Core's bots jump, break, build, give up on goals and go round first, and each of those starts Epic's kind
+// of count again, so the seconds and the area are Core's guesses: 20 m across takes in a bot walking round a basement.
+static constexpr float TeleportStuckSeconds = 30.0f;
+static constexpr float TeleportStuckSecondsInStorm = 15.0f;
+static constexpr float TeleportStuckArea = 2000.0f;
+// AI_skill_phoebe_bot_unstuck (read in 14.10): no teleport within 100 m of a player who has the bot or its new spot in a
+// cone of 120 degrees.
+static constexpr float MaxDistanceToPlayerToTeleport = 10000.0f;
+static constexpr float PlayerToPhoebeAngleVisibilityConeToTeleport = 120.0f;
+// Core's guesses: a player this near may turn round or hear it, and an enemy this near would be a fight at once.
+static constexpr float TeleportPlayerDistance = 2500.0f;
+static constexpr float TeleportEnemyDistance = 3000.0f;
+// The points looked at, nearest ring first. Epic's EQS_Phoebe_FindValidLocationAroundBot has 5 rings of 20 points up to
+// 100 m; Core's navmesh only has tiles within 40 m of its bots.
+static constexpr float TeleportRings[] = { 1000.0f, 1600.0f, 2200.0f, 2800.0f, 3400.0f };
+static constexpr int32_t TeleportPointsPerRing = 20;
+
+// 21.40's BotUtils::IsPositionInAnyPlayerVisionCone (distance and angle only, no trace), with TeleportPlayerDistance on top.
+static bool IsPositionInAnyPlayerVisionCone(AFortGameModeAthena* GameMode, const FVector& Position)
+{
+    const float MinDot = FMath::Cos(PlayerToPhoebeAngleVisibilityConeToTeleport * 0.5f * 0.0174532925f);
+    const TArray<AFortPlayerControllerAthena*>& Alive = GameMode->AlivePlayers;
+    for (AFortPlayerControllerAthena* Player : Alive)
+    {
+        APawn* const Pawn = Player ? Player->GetPawn() : nullptr;
+        if (!Pawn)
+        {
+            continue;
+        }
+        const FVector ToPosition = Position - LocationOf(reinterpret_cast<AActor*>(Pawn));
+        const float Distance = ToPosition.Size();
+        if (Distance < TeleportPlayerDistance)
+        {
+            return true;
+        }
+        const FRotator View = reinterpret_cast<AController*>(Player)->ControlRotation;
+        const float Yaw = View.Yaw * 0.0174532925f;
+        const float Pitch = View.Pitch * 0.0174532925f;
+        const FVector Forward(FMath::Cos(Yaw) * FMath::Cos(Pitch), FMath::Sin(Yaw) * FMath::Cos(Pitch), FMath::Sin(Pitch));
+        if (Distance < MaxDistanceToPlayerToTeleport && ToPosition.X * Forward.X + ToPosition.Y * Forward.Y + ToPosition.Z * Forward.Z > MinDot * Distance)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The ground under the open sky at Point: the first thing a trace from above meets, so a cellar or a room is never it, and
+// no building's piece, tree or rock.
+static bool FindOpenGround(AFortPlayerPawnAthena* Pawn, const FVector& Point, FVector& OutGround)
+{
+    UObject* HitActor = nullptr;
+    UObject* HitComponent = nullptr;
+    return UKismetSystemLibrary::LineTraceSingle(Pawn, FVector(Point.X, Point.Y, Point.Z + 10000.0f), FVector(Point.X, Point.Y, Point.Z - 10000.0f), 0, false, true, OutGround, HitActor, HitComponent)
+        && !(HitActor && (Cast<ABuildingActor>(HitActor) || Cast<APawn>(HitActor)));
+}
+
+// Whether a bot at Spot gets 20 m away from it, along Direction or up to 45 degrees off it: further than a cellar, a pit or
+// a roof goes. A whole path on the navmesh, or without one there open ground it can walk up and down, step by step.
+static bool HasWayOutFrom(AFortPlayerPawnAthena* Pawn, const FVector& Spot, const FVector& Direction, bool bOnNavMesh)
+{
+    UWorld* const World = reinterpret_cast<AActor*>(Pawn)->GetWorld();
+    for (const float Angle : { 0.0f, 45.0f, -45.0f })
+    {
+        const FVector Way = RotateYaw(Direction, Angle);
+        if (bOnNavMesh)
+        {
+            FVector End;
+            FVector Ground;
+            if (FindOpenGround(Pawn, Spot + Way * 2000.0f, Ground) && UAthenaNavSystem::ProjectPointToNavigation(World, Ground, End, FVector(200.0f, 200.0f, 200.0f))
+                && UNavigationSystem::HasCompletePath(reinterpret_cast<UObject*>(World), Spot, End, UAthenaNavSystem::GetNavData(World)))
+            {
+                return true;
+            }
+            continue;
+        }
+        FVector From = Spot;
+        int32_t Steps = 0;
+        for (; Steps < 10; ++Steps)
+        {
+            FVector Next;
+            // 2 m a step: no steeper than the 45 degrees a character walks, and nothing in the way at waist height.
+            if (!FindOpenGround(Pawn, FVector(From.X + Way.X * 200.0f, From.Y + Way.Y * 200.0f, From.Z), Next) || FMath::Abs(Next.Z - From.Z) > 190.0f
+                || IsBlocked(Pawn, FVector(From.X, From.Y, From.Z + 100.0f), FVector(Next.X, Next.Y, Next.Z + 100.0f)))
+            {
+                break;
+            }
+            From = Next;
+        }
+        if (Steps == 10)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool FCoreAthenaBotController::CanTeleport(float Now) const
+{
+    // Epic's asks for no vehicle, which Core's bots never drive. The rest is what keeps Core's bots where they are for a
+    // while on purpose: a fight, healing, a revive, the bunker, a dance.
+    AFortPlayerPawnAthena* Pawn = GetPawn();
+    return Pawn && State == ECoreAthenaBotState::Landed && !Pawn->bIsDBNO && !Pawn->bIsDying && !Pawn->bIsSkydiving && !Pawn->bIsParachuteOpen && !Pawn->IsInVortex() && !HasTargetInSight()
+        && !IsFighting(Now) && !IsUnderThreat(Now) && !HealingItem && !IsReviving() && !IsDanceStunned() && Now >= HideEndTime;
+}
+
+void FCoreAthenaBotController::HandleTeleport(float Now)
+{
+#if WITH_SERVER_CODE
+    // 21.40's UFortAthenaBTTask_BotUnstuckTeleport: its query's points around the bot, projected onto the navmesh, with a
+    // path from there to somewhere, not under the landscape, not seen by a player; the first one TeleportTo takes is it.
+    AFortPlayerPawnAthena* Pawn = GetPawn();
+    AFortGameModeAthena* GameMode = Manager->GetGameMode();
+    const auto Stop = [&](float Seconds)
+    {
+        TeleportPoint = -1;
+        NextTeleportSearch = Now + Seconds;
+    };
+    if (!Pawn || !GameMode || !CanTeleport(Now))
+    {
+        Stop(1.5f);
+        return;
+    }
+    // One bot looks at a time, so many stuck at once cost no more than one.
+    static float LastSearchTime = -1.0f;
+    if (LastSearchTime == Now)
+    {
+        return;
+    }
+    LastSearchTime = Now;
+    UWorld* const World = GameMode->GetWorld();
+    const FVector Location = LocationOf(Pawn);
+    if (TeleportPoint == 0)
+    {
+        // Seen, it waits where it is, however long that takes.
+        if (IsPositionInAnyPlayerVisionCone(GameMode, Location))
+        {
+            Stop(3.0f);
+            return;
+        }
+        FVector OnNavMesh;
+        bTeleportOnNavMesh = UAthenaNavSystem::ProjectPointToNavigation(World, Location, OnNavMesh, FVector(1000.0f, 1000.0f, 1000.0f));
+        TeleportAngle = RandomRange(0.0f, 360.0f);
+    }
+    FVector ZoneCenter;
+    float ZoneRadius = 0.0f;
+    const bool bHasZone = Manager->GetCurrentSafeZone(ZoneCenter, ZoneRadius);
+    const float ZoneDistance = bHasZone ? Dist2D(Location, ZoneCenter) : 0.0f;
+    FVector NextCenter;
+    float NextRadius = 0.0f;
+    const bool bHasNextZone = Manager->GetSafeZone(NextCenter, NextRadius);
+    constexpr int32_t NumPoints = TeleportPointsPerRing * static_cast<int32_t>(sizeof(TeleportRings) / sizeof(TeleportRings[0]));
+    for (int32_t Looked = 0; Looked < 4 && TeleportPoint < NumPoints; ++Looked)
+    {
+        const int32_t Point = TeleportPoint++;
+        const FVector Way = RotateYaw(FVector(1.0f, 0.0f, 0.0f), TeleportAngle + 360.0f / TeleportPointsPerRing * (Point % TeleportPointsPerRing));
+        FVector Ground;
+        if (!FindOpenGround(Pawn, Location + Way * TeleportRings[Point / TeleportPointsPerRing], Ground))
+        {
+            continue;
+        }
+        FVector Spot = Ground;
+        if (bTeleportOnNavMesh && !UAthenaNavSystem::ProjectPointToNavigation(World, Ground, Spot, FVector(42.0f, 42.0f, 100.0f)))
+        {
+            continue;
+        }
+        // Not into the storm, and when the bot is in it, no further out.
+        if ((bHasZone && Dist2D(Spot, ZoneCenter) > FMath::Max(ZoneRadius, ZoneDistance)) || Manager->IsBehindBarrier(Location, Spot)
+            || (Now - LastTeleportTime < 120.0f && Dist2D(Spot, LastTeleportLocation) < 1500.0f))
+        {
+            continue;
+        }
+        bool bEnemyNear = false;
+        for (const TWeakObjectPtr<AFortPawn>& Weak : Manager->GetEnemyPawns())
+        {
+            AFortPawn* const Other = Weak.Get();
+            bEnemyNear = bEnemyNear || (Other && !Other->bIsDying && Manager->TeamOfPawn(reinterpret_cast<const APawn*>(Other)) != GetTeam() && (LocationOf(Other) - Spot).Size() < TeleportEnemyDistance);
+        }
+        if (bEnemyNear || IsPositionInAnyPlayerVisionCone(GameMode, Spot))
+        {
+            continue;
+        }
+        // On from there the way it is going: to its goal, into the circle when that goal is too near to tell, else away.
+        const FVector Onwards = Goal != ECoreAthenaBotGoal::Storm && bHasMoveGoal && Dist2D(Spot, MoveGoal) > 2000.0f ? Direction2D(Spot, MoveGoal)
+            : bHasNextZone && Dist2D(Spot, NextCenter) > 2000.0f ? Direction2D(Spot, NextCenter) : Way;
+        if (HasWayOutFrom(Pawn, Spot, Onwards, bTeleportOnNavMesh))
+        {
+            UCapsuleComponent* const Capsule = static_cast<ACharacter*>(reinterpret_cast<APawn*>(Pawn))->CapsuleComponent;
+            const FVector Arrival(Spot.X, Spot.Y, Spot.Z + (Capsule ? Capsule->GetScaledCapsuleHalfHeight() : 96.0f));
+            const float ArrivalYaw = FMath::Atan2(Onwards.Y, Onwards.X) * 57.29578f;
+            if (!IsPositionInAnyPlayerVisionCone(GameMode, Location) && reinterpret_cast<AActor*>(Pawn)->TeleportTo(Arrival, FRotator(0.0f, ArrivalYaw, 0.0f)))
+            {
+                const FVector NewLocation = LocationOf(Pawn);
+                UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s was stuck for %.0f s (%s, goal %s, %d ways out tried) and is teleported from (%.0f, %.0f, %.0f) to (%.0f, %.0f, %.0f), %.0f m, %s"), *BotName, StuckSeconds,
+                    LastStuckReason, GoalName(Goal), UnstuckAttempts, Location.X, Location.Y, Location.Z, NewLocation.X, NewLocation.Y, NewLocation.Z, Dist2D(Location, NewLocation) / 100.0f, bTeleportOnNavMesh ? L"on the navmesh" : L"no navmesh there");
+                LastTeleportTime = Now;
+                LastTeleportLocation = NewLocation;
+                Stop(0.0f);
+                // What it couldn't reach from in there isn't gone back in for; its path and its counts start again.
+                MarkUnreachable(LootTarget.Get());
+                MarkUnreachable(ContainerTarget.Get());
+                LootTarget = nullptr;
+                ContainerTarget = nullptr;
+                StopHarvesting();
+                ClearBuildingQueue();
+                ClimbBridgeLength = 0.0f;
+                StopMoving();
+                bHasWanderGoal = false;
+                bHasSteerTarget = false;
+                DetourUntil = 0.0f;
+                PathFailedUntil = 0.0f;
+                NextPathRequest = 0.0f;
+                StuckArea = FBox();
+                StuckSeconds = 0.0f;
+                UnstuckAttempts = 0;
+                StuckChecks = 0;
+                StormGiveUpsInARow = 0;
+                BlockedPathCount = 0;
+                ConfineSince = -1.0f;
+                ProgressDistance = -1.0f;
+                bFreedSinceProgress = false;
+                LastStuckCheckLocation = NewLocation;
+                FacingYaw = ArrivalYaw;
+                LastKnownPosition = NewLocation;
+                return;
+            }
+        }
+        // One look for a way out an update.
+        break;
+    }
+    if (TeleportPoint >= NumPoints)
+    {
+        static int32_t LoggedNoSpot = 0;
+        if (LoggedNoSpot++ < 30)
+        {
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is stuck at (%.0f, %.0f, %.0f) for %.0f s (%s) and there is no spot to teleport it to (%s)"), *BotName, Location.X, Location.Y, Location.Z, StuckSeconds, LastStuckReason,
+                bTeleportOnNavMesh ? L"on the navmesh" : L"no navmesh there");
+        }
+        Stop(10.0f);
+    }
+#endif
+}
+
 void FCoreAthenaBotController::TryToUnstuck(float Now)
 {
 #if WITH_SERVER_CODE
     // 21.40's UFortAthenaAIBotEvaluator_Movement::TryToUnstuck: a bot that wants to move and hasn't, jumps; still stuck,
     // it gives up on its goal and goes somewhere else.
+    if (TeleportPoint >= 0)
+    {
+        HandleTeleport(Now);
+    }
     AFortPlayerPawnAthena* Pawn = GetPawn();
     if (!Pawn || Now < NextStuckCheck)
     {
@@ -13140,12 +13393,45 @@ void FCoreAthenaBotController::TryToUnstuck(float Now)
     NextStuckCheck = Now + 1.5f;
     const FVector Location = LocationOf(Pawn);
     const bool bMoving = bHasMoveGoal;
+    // Nothing below got it out: it still hasn't left the area, so it is teleported (HandleTeleport). Only the time it wanted
+    // to move on counts, and only getting further than the area takes starts it again, not a new goal, a detour or a ramp.
+    FBox Area = StuckArea;
+    Area += Location;
+    const FVector AreaExtent = Area.GetExtent();
+    if (!StuckArea.IsValid || FMath::Max(FMath::Max(AreaExtent.X, AreaExtent.Y), AreaExtent.Z) > TeleportStuckArea * 0.5f)
+    {
+        StuckArea = FBox(Location, Location);
+        StuckSeconds = 0.0f;
+        UnstuckAttempts = 0;
+        TeleportPoint = -1;
+    }
+    else
+    {
+        StuckArea = Area;
+        if (bMoving && CanTeleport(Now) && (!HarvestTarget.Get() || bHarvestToUnstick))
+        {
+            StuckSeconds += 1.5f;
+        }
+        FVector StormCenter;
+        float StormRadius = 0.0f;
+        const bool bInStorm = Manager->GetCurrentSafeZone(StormCenter, StormRadius) && Dist2D(Location, StormCenter) > StormRadius;
+        if (TeleportPoint < 0 && Now >= NextTeleportSearch && StuckSeconds >= (bInStorm ? TeleportStuckSecondsInStorm : TeleportStuckSeconds) && UnstuckAttempts >= (bInStorm ? 1 : 2) && CanTeleport(Now))
+        {
+            TeleportPoint = 0;
+        }
+    }
+    const auto NoteAttempt = [&](const wchar_t* Why)
+    {
+        ++UnstuckAttempts;
+        LastStuckReason = Why;
+    };
     // Giving up: the loot or container it was going for, and, stuck again near where it gave up last time, the far goal
     // it keeps coming back to (the POI it was heading for, the player it hunted); then a detour away from where it was
     // going. CoreV2 #233: bots stuck wandering around the same spot walked their detour and went back to the goal they
     // couldn't reach, again and again (a POI was given up only after 3 minutes, a hunted player never).
     const auto GiveUp = [&](const wchar_t* Why)
     {
+        NoteAttempt(Why);
         StuckChecks = 0;
         MarkUnreachable(LootTarget.Get());
         MarkUnreachable(ContainerTarget.Get());
@@ -13231,6 +13517,7 @@ void FCoreAthenaBotController::TryToUnstuck(float Now)
             // Walking about on a roof with no way down, or along a cliff it can't get up: through it, or up it (8 s; it
             // gave up only after 15). Once: still no nearer 15 s after it, it gives up. Starting the count again after
             // each ramp or break, it never did, and built and broke its way round the same spot for minutes (CoreV2 #968).
+            NoteAttempt(L"no nearer in 8 s");
             bFreedSinceProgress = true;
             ProgressSince = Now;
             LastStuckCheckLocation = Location;
@@ -13273,6 +13560,7 @@ void FCoreAthenaBotController::TryToUnstuck(float Now)
             }
             else
             {
+                NoteAttempt(L"held in one place");
                 bFreedSinceProgress = true;
             }
             return;
@@ -13294,6 +13582,7 @@ void FCoreAthenaBotController::TryToUnstuck(float Now)
         // for before the path is let go: StopMoving below drops the move goal the look needs (it found nothing on a path).
         if (StuckChecks == 2 && FreeItself(Now, L"stuck"))
         {
+            NoteAttempt(L"stuck");
             StuckChecks = 0;
             ConfineSince = -1.0f;
             LastStuckCheckLocation = Location;

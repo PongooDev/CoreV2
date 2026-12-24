@@ -75,6 +75,7 @@ class UNavigationSystem : public UObject
     DefineUFunction(K2_ProjectPointToNavigation)
     // UE 4.16 to 4.18's (1.1 to 1.9.1) only projection for scripts, which 4.19 (1.10) deprecated for K2_ProjectPointToNavigation.
     DefineUFunction(ProjectPointToNavigation)
+    DefineUFunction(FindPathToLocationSynchronously)
     DefineUStructArrayProperty(FNavDataConfig, SupportedAgents)
     DefineUProperty(ANavigationData*, MainNavData)
     DefineUProperty(TArray<ANavigationData*>, NavDataSet)
@@ -120,4 +121,7 @@ public:
     // WorldContext): the point on the navigation data within
     // QueryExtent of Point, or Point itself when there is none there. Point too where the build doesn't reflect it.
     static FVector ProjectPointToNavigation(UObject* WorldContextObject, const FVector& Point, ANavigationData* NavData, const FVector& QueryExtent);
+    // A synchronous search from PathStart to PathEnd on NavData: whether a whole path exists (UNavigationPath's IsValid and
+    // not IsPartial). False too where the build reflects no such search, or the system has no main navigation data.
+    static bool HasCompletePath(UObject* WorldContextObject, const FVector& PathStart, const FVector& PathEnd, ANavigationData* NavData);
 };

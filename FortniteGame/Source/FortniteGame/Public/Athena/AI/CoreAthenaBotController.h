@@ -3,6 +3,7 @@
 #include "Containers/Array.h"
 #include "Containers/Map.h"
 #include "Containers/UnrealString.h"
+#include "Math/Box.h"
 #include "Math/Vector.h"
 #include "Misc/Guid.h"
 #include "UObject/NameTypes.h"
@@ -801,6 +802,11 @@ private:
     void MoveTowards(const FVector& Destination, float Now, float AcceptanceRadius = 100.0f);
     void StopMoving();
     void TryToUnstuck(float Now);
+    // 21.40's: whether nothing keeps the bot from being teleported out of where it is stuck.
+    bool CanTeleport(float Now) const;
+    // 21.40's _Movement::HandleTeleport and the UFortAthenaBTTask_BotUnstuckTeleport it allows: a stuck bot is put on open
+    // ground near by. Called each update while it looks for the spot, a few points at a time.
+    void HandleTeleport(float Now);
     // 21.40's _Movement: a path on the invoker navmesh (AAIController::MoveToLocation with pathfinding), a far goal a leg
     // on the navmesh at a time, the next leg asked for before the last one ends. False when the bot steers instead, and
     // SteerGoal is where it steers to (the goal, or its nearest navmesh point when it is just off the navmesh).
@@ -1409,6 +1415,19 @@ private:
     // against a wall moves it more than the 60 cm check between two looks, and isn't caught by that.
     FVector ConfineAnchor;
     float ConfineSince = -1.0f;
+    // The area the bot has stayed within while it wanted to move on (a basement it walks round in), for how long, how often
+    // it tried to get out since, and why last. HandleTeleport's search: the next of its points (-1: no search on), the
+    // first one's angle, whether the bot has a navmesh around it, and when the next search may start.
+    FBox StuckArea;
+    float StuckSeconds = 0.0f;
+    int32_t UnstuckAttempts = 0;
+    const wchar_t* LastStuckReason = L"";
+    int32_t TeleportPoint = -1;
+    float TeleportAngle = 0.0f;
+    bool bTeleportOnNavMesh = false;
+    float NextTeleportSearch = 0.0f;
+    float LastTeleportTime = -1000.0f;
+    FVector LastTeleportLocation;
     // Its unstick builds: none before NextUnstickBuildTime, and at most a few in a minute (from UnstickBuildWindowStart).
     float NextUnstickBuildTime = 0.0f;
     float NextGapProbe = 0.0f;

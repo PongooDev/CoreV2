@@ -157,6 +157,30 @@ bool UNavigationSystem::K2_ProjectPointToNavigation(UObject* WorldContextObject,
     return true;
 }
 
+bool UNavigationSystem::HasCompletePath(UObject* WorldContextObject, const FVector& PathStart, const FVector& PathEnd, ANavigationData* NavData)
+{
+    UFunction* const Function = FindStaticFunction_FindPathToLocationSynchronously();
+    if (!Function || !NavData)
+    {
+        return false;
+    }
+    // PathfindingContext given as navigation data is what is searched, whatever the agent.
+    Reflection::FParams Params(Function, true);
+    if (!Params.Set(Params.Has(L"WorldContextObject") ? L"WorldContextObject" : L"WorldContext", WorldContextObject) || !Params.Set(L"PathStart", PathStart) || !Params.Set(L"PathEnd", PathEnd)
+        || !Params.Set(L"PathfindingContext", reinterpret_cast<UObject*>(NavData)) || !Params.Call(StaticClass()->GetDefaultObject()))
+    {
+        return false;
+    }
+    UObject* const Path = Params.Take<UObject*>(L"ReturnValue");
+    const auto Ask = [Path](const wchar_t* Name, bool bDefault)
+    {
+        UFunction* const Question = Path ? Path->FindFunction(FName(Name)) : nullptr;
+        Reflection::FParams Answer(Question, true);
+        return Question && Answer.Call(Path) ? Answer.Take<bool>(L"ReturnValue") : bDefault;
+    };
+    return Ask(L"IsValid", false) && !Ask(L"IsPartial", true);
+}
+
 FVector UNavigationSystem::ProjectPointToNavigation(UObject* WorldContextObject, const FVector& Point, ANavigationData* NavData, const FVector& QueryExtent)
 {
     // UE 4.16's body: FNavLocation ProjectedPoint(Point), the system's ProjectPointToNavigation on NavData (the main data

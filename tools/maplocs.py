@@ -163,6 +163,8 @@ def extract(folder, paks, prev, engine):
     season = os.path.basename(folder).split('.')[0]
     want = re.compile(r'/quests/.*(season%s/|_s%s_).*\.uasset$' % (season, season), re.I)
     quests = [f for f in files if want.search(f)]
+    # The Sentinels' heads are plain mesh actors, which only their levels' own JSON tells apart.
+    tables += [f for f in files if re.search(r'_Hightower_Robot_\w+\.umap$|/S_Hightower_Head_01\.uasset$', f)]
     old = Reader('%s/%s' % (ROOT, prev), '', '').files() if prev and os.path.exists('%s/%s/files.txt' % (ROOT, prev)) else {}
     look = sorted(f for f in maps if f not in known and old.get(f) != maps[f])
     # The levels the map streams can be in any folder.
@@ -469,6 +471,17 @@ def innermost(ps):
     return [p for p in ps if not any(o is not p and area(o.box) < area(p.box) and inside(p.box, o.box.mid()) for o in ps)]
 
 
+def number_of(name_words, thing):
+    """NumberOfThing: the first number of two digits or more after the thing's words."""
+    for i in range(len(name_words)):
+        j, k = '', i
+        while k < len(name_words) and len(j) < len(thing): j += name_words[k]; k += 1
+        if j == thing:
+            n = next((int(w) for w in name_words[k:] if len(w) > 1 and w.isdigit()), None)
+            if n is not None: return n
+    return -1
+
+
 def median(v): return sorted(v)[len(v) // 2] if v else 0.0
 def point(n, p, **k): return Place(n, Box(p, p), p, **k)
 def actor_place(a): return point(a.cls, a.p, yaw=a.yaw, level=a.level)
@@ -540,7 +553,7 @@ class Placer:
         if known:
             known.kind, known.src = "12.61's volume, larger since", known.src + ', larger since'
             return known
-        for f in (s.end_place, s.same_tag):
+        for f in (s.end_place, s.same_tag, s.sentinel_head):
             r = f(v, sw)
             if r: return r
         r = s.landmark(v, n)
@@ -549,6 +562,8 @@ class Placer:
         if not mappoi:
             ps = [actor_place(a) for a in s.b.real if any(t.rsplit('.', 1)[-1].lower() == n.lower() for t in a.tags)]
             if ps: return R('gameplay tags', 'actors tagged *.' + n, ps)
+        r = s.numbered(v, n, num, fam)
+        if r: return r
         r = s.by_name(v, n, num, fam, sw)
         if not r.places and not fam:
             k = s.kind_in_place(v)
@@ -614,6 +629,42 @@ class Placer:
         ps.sort(key=lambda p: p.org[:2]); i = s.same[t].index(v)
         return R('actor names', '%s, no. %d of %d by position' % (ps[i].name, i + 1, len(ps)), [ps[i]], landmark=True, pivot=t.endswith('SlurpVat'))
 
+    def sentinel_head(s, v, sw):
+        n, num, fam = v['subj']
+        if fam != 'Athena.Quests.SentDance': return
+        mesh = next((e for e in s.b.js('S_Hightower_Head_01') or [] if e['Type'] == 'StaticMesh'), None)
+        if not mesh: return
+        B, heads = mesh['Properties']['ExtendedBounds'], []
+        for f in glob.glob(s.b.folder + '/json/*_Hightower_Robot_*.json'):
+            lv = os.path.basename(f)[:-5]
+            for e in json.load(open(f, encoding='utf-8')):
+                if 'S_Hightower_Head' not in str((e.get('Properties', {}).get('StaticMesh') or {}).get('ObjectName')): continue
+                o = e['Outer']; o = (o['ObjectName'] if isinstance(o, dict) else o).split('.')[-1].rstrip("'")
+                a = next(a for a in s.b.bylevel[lv.lower()] if a.name == o)
+                q = e['Properties'].get('RelativeRotation') or {}
+                pi, ro = math.radians(q.get('Pitch', 0)), math.radians(q.get('Roll', 0))
+                # The mesh's box turned as FRotationMatrix does, with the actor's own yaw in the world.
+                X = (math.cos(pi), 0, math.sin(pi))
+                Y = (math.sin(ro) * math.sin(pi), math.cos(ro), -math.sin(ro) * math.cos(pi))
+                Z = (-math.cos(ro) * math.sin(pi), math.sin(ro), math.cos(ro) * math.cos(pi))
+                c = [sum(B['Origin'][k] * ax[i] for k, ax in zip('XYZ', (X, Y, Z))) for i in range(3)]
+                top = c[2] + sum(B['BoxExtent'][k] * abs(ax[2]) for k, ax in zip('XYZ', (X, Y, Z)))
+                d = rot(c[0], c[1], a.yaw); heads.append(point(o, (a.p[0] + d[0], a.p[1] + d[1], a.p[2] + top)))
+        nums = s.fam[fam]['nums']
+        if len(heads) != len(nums): return
+        heads.sort(key=lambda p: p.org[:2]); i = nums.index(num)
+        return R('actor names', "the top of the Sentinel's head no. %d of %d by position" % (i + 1, len(heads)), [heads[i]], landmark=True)
+
+    def numbered(s, v, n, num, fam):
+        """FindNumberedThing: the plot or actor that has the volume's own number in its name."""
+        if num <= 0 or not fam: return
+        c = [Place(p.name, Box(p.box.mid()[:2] + [p.org[2]], p.box.mid()[:2] + [p.org[2]]), p.org) for p in s.b.plots if number_of(words(p.name), n.lower()) == num]
+        kind, g = 'plot', fam.split('.')
+        if not c and len(g) > 1:
+            w, thing, kind = words(g[-2]) + words(n), (g[-2] + n).lower(), 'actor'
+            c = [point(a.name, a.p) for k, cw in s.b.cwords.items() if names(cw, w) for a in s.b.classes[k] if number_of(words(a.name), thing) == num]
+        if len(c) == 1: return R('its own number', 'the %s with its number (%s)' % (kind, c[0].name), c, landmark=True)
+
     def landmark(s, v, n):
         if not any(t.lower().startswith('athena.location.unnamedpoi.') for t in v['tags']): return
         k = n.lower(); T = s.b.terrain
@@ -634,6 +685,21 @@ class Placer:
         if k == 'trophy':
             c = [p for p in s.b.plots if {'poi', 'crater'} <= set(p.words)]
             if len(c) == 1: return r(c[0].org, "the crater's plot (%s)" % c[0].name)
+        only = lambda cls: next(iter({a.level for a in s.b.classes.get(cls, [])}), None) if len({a.level for a in s.b.classes.get(cls, [])}) == 1 else None
+        plot = lambda lv: next((p for p in s.b.plots if p.name == lv), None)
+        if k == 'datehouse' and plot(only('Apollo_HighTower_DateThrone_C')):
+            p = plot(only('Apollo_HighTower_DateThrone_C'))
+            z = [a.p[2] for a in s.b.bylevel[p.name.lower()] if a.cls not in ('LevelBounds', 'LODActor', 'WorldSettings')]
+            return r((*p.box.mid()[:2], (min(z) + max(z)) / 2), "the house with Doom's throne (%s)" % p.name)
+        if k == 'dateroom' and only('BGA_Athena_Keycard_Lock_Date_C'):
+            x = Box()
+            for a in s.b.bylevel[only('BGA_Athena_Keycard_Lock_Date_C').lower()]:
+                if a.cls.startswith('Apollo_Vault_'): x.add(a.p)
+            if x.lo: return r(x.mid(), "the vault behind Doom's keycard lock")
+        if k == 'boatsales' and plot(only('Apollo_AlotOAuto_Sign_C')):
+            p = plot(only('Apollo_AlotOAuto_Sign_C'))
+            x = r(p.org, 'the plot with the used-car signs (%s)' % p.name); x.pivot = True
+            return x
         if k == 'toilettitan':
             best, kinds = [], 1
             for a in T:
@@ -829,7 +895,7 @@ class Placer:
 
 
 # ---------------------------------------------------------------- the checks
-EXACT = {'quest indicator data', "its own level's plot", 'plot tags', "12.61's own transforms"}
+EXACT = {'its own number', 'quest indicator data', "its own level's plot", 'plot tags', "12.61's own transforms"}
 
 
 def check(b, v):

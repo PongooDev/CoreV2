@@ -84,8 +84,10 @@ What a gap means:
 | The report or the line says | Usually | Do |
 | --- | --- | --- |
 | Missing, "nothing names it" | A new place no data marks yet, or one that streams in at the match start | Look for its actors or level in `world.tsv`, and add a rule that finds them. No coordinates |
+| Missing, one of a numbered set (`Thing.01`, `.02`, ...) | Its plot or actor doesn't have the volume's number in its name (`FindNumberedThing` places those that do, a switched-off plot too) | Look how the set is spelt in `world.tsv`: plain mesh actors are only told apart by their mesh, in their level's own JSON (`FindSentinelHead`) |
 | Guessed, by level names, actor names or landmarks | Found by its name only | Compare the box with what stands there. If it is right, leave it |
 | "Its row ... is outside", "the only plot named for it ... is away" | Two of the build's own sources disagree | See what stands at each. The place with the actors is right |
+| A volume with `EventsEnabledDuring`, or a plot a `BP_CalendarDynamicPOISelect` turns on | The game leaves the place out while the calendar event is off | Serve the event in Core-Backend: always, or on Epic's days with an admin card (`events/floodwater.js`, `events/nexuswar.js`) |
 | A challenge needs a tag with no volume | The build's own gap, or the tag of another water level | Leave it as Epic shipped it, and note it |
 | The name is `<SOMETHING>` | A placeholder; Epic's text hotfix filled it in | Add the text in Core-Backend (`texthotfix.js`). It stays a guess until Epic's own text is found |
 | "Core-Backend can not count" its discovery | The quest or stat row isn't in the build's gamedata, or names another tag | Extract the build's quests and stat table again; if Epic's own data has it so, leave it |

@@ -13,12 +13,14 @@
 #include "Building/BuildingFoundation.h"
 #include "Building/BuildingSMActor.h"
 #include "Components/BrushComponent.h"
+#include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
 #include "Containers/Map.h"
 #include "Containers/Set.h"
 #include "Containers/UnrealString.h"
 #include "Engine/Level.h"
 #include "Engine/LevelStreaming.h"
+#include "Engine/StaticMeshActor.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "FortGameModeZone.h"
@@ -41,6 +43,7 @@
 #include "Quests/FortQuestIndicatorData.h"
 #include "TimerManager.h"
 #include "Templates/Casts.h"
+#include "Templates/Function.h"
 #include "Templates/Sorting.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
@@ -462,6 +465,7 @@ namespace
     {
         FString Name;
         TArray<FString> Words;
+        UClass* Class = nullptr;
         TArray<FVector> Locations;
         TArray<float> Yaws;
         TArray<FName> Levels;
@@ -774,7 +778,7 @@ static void GatherActorClasses(UWorld* World, FWorldData& Data)
         {
             Indices.Add(Class, Index);
             const FString Name = Class->GetName();
-            Data.ActorClasses.Add({ Name, Words(Name) });
+            Data.ActorClasses.Add({ Name, Words(Name), Class });
         }
         Data.ActorClasses[Index].Locations.Add(Root->RelativeLocation);
         Data.ActorClasses[Index].Yaws.Add(Actor->GetTransform().Rotation.Rotator().Yaw);
@@ -1101,10 +1105,46 @@ static bool FindMaskRegionLandmark(const AFortPoiVolume* Volume, const FString& 
 
 static bool IsTerrainTile(const FWorldData& Data, const FPlace& Place);
 
+// The plots of the levels that fit, switched on or not. A plot that is off (a calendar's, 14.00's Quinjet landing sites) has no
+// LevelToStream, so it isn't in FWorldData::Plots: its foundation's own list of levels names it.
+static TArray<FPlace> PlotsOnOrOff(UWorld* World, TFunctionRef<bool(const TArray<FString>&)> Fits)
+{
+    TArray<FPlace> Found;
+    if (!ABuildingFoundation::HasAdditionalWorlds())
+    {
+        return Found;
+    }
+    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(World, ABuildingFoundation::StaticClass()))
+    {
+        ABuildingFoundation* Foundation = static_cast<ABuildingFoundation*>(Actor);
+        for (int32_t Index = 0; Foundation && Index < Foundation->AdditionalWorlds.Num(); ++Index)
+        {
+            FString Path = Foundation->AdditionalWorlds[Index].ObjectID.AssetPathName.ToString();
+            int32_t Dot = -1;
+            if (Path.FindLastChar(L'.', Dot))
+            {
+                Path = Path.Left(Dot);
+            }
+            int32_t Slash = -1;
+            Path.FindLastChar(L'/', Slash);
+            const FString Name = Path.Mid(Slash + 1);
+            if (Fits(Words(Name)))
+            {
+                FPlace Plot{ Name, PlotBox(Foundation, Foundation->GetTransform()), Foundation->GetTransform().Translation };
+                Plot.bFoundation = true;
+                Plot.Yaw = Foundation->GetTransform().Rotation.Rotator().Yaw;
+                Found.Add(Plot);
+                break;
+            }
+        }
+    }
+    return Found;
+}
+
 // A Season 11 landmark no plot is tagged for (11.00's eight UnnamedPOI volumes), found in the running world: where
 // it stands (X, Y and the ground or summit Z) and what that came from. The volumes' own shapes and places are cooked
 // out, so each source is the landmark itself.
-static bool FindSeason11Landmark(const AFortPoiVolume* Volume, const FSubject& Subject, const FWorldData& Data, FVector& OutLocation, FString& OutSource)
+static bool FindSeason11Landmark(const AFortPoiVolume* Volume, const FSubject& Subject, const FWorldData& Data, FVector& OutLocation, FString& OutSource, bool& bOutPivot)
 {
     const FString Key = Subject.Name.ToLower();
     // The mountains named for their terrain tile: the volume is 40 m wide, so it stands on the summit itself, not on the
@@ -1229,42 +1269,74 @@ static bool FindSeason11Landmark(const AFortPoiVolume* Volume, const FSubject& S
         return false;
     }
     // 13.40's Trophy: Thor's hammer. Its crater is a plot of its own (Apollo_POI_Crater_001, the calendar's TC1, off until then), at
-    // the volume's own middle: the brush is centred and unscaled. A plot that is off has no LevelToStream, so it isn't in
-    // Data.Plots: its foundation's own list of levels names it.
+    // the volume's own middle: the brush is centred and unscaled.
     if (Key.Equals(L"trophy"))
     {
-        if (!ABuildingFoundation::HasAdditionalWorlds())
+        const TArray<FPlace> Craters = PlotsOnOrOff(Data.World, [](const TArray<FString>& LevelWords)
+        {
+            return LevelWords.Contains(FString(L"poi")) && LevelWords.Contains(FString(L"crater"));
+        });
+        if (Craters.Num() != 1)
         {
             return false;
         }
-        const ABuildingFoundation* Crater = nullptr;
-        for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(Data.World, ABuildingFoundation::StaticClass()))
+        OutLocation = Craters[0].Origin;
+        OutSource = FString::Printf(L"the crater's plot (%s)", *Craters[0].Name);
+        return true;
+    }
+    // 14.00's Doom's Domain. House Doom (DateHouse): the house with Doom's throne in it, whose level is named like any other
+    // (Apollo_Sub_5x5_House_p). The middle of its plot, at half the height of its building actors.
+    if (Key.Equals(L"datehouse"))
+    {
+        const FActorClass* const Throne = Data.ActorClasses.FindByPredicate([](const FActorClass& Class) { return Class.Name.Equals(L"Apollo_HighTower_DateThrone_C"); });
+        const FPlot* const House = Throne && Throne->Levels.Num() == 1 ? Data.Plots.FindByPredicate([Throne](const FPlot& Plot) { return Plot.Level == Throne->Levels[0]; }) : nullptr;
+        if (!House)
         {
-            ABuildingFoundation* Foundation = static_cast<ABuildingFoundation*>(Actor);
-            for (int32_t Index = 0; Foundation && Index < Foundation->AdditionalWorlds.Num(); ++Index)
+            return false;
+        }
+        FBox Building;
+        for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(Data.World, ABuildingSMActor::StaticClass()))
+        {
+            if (Actor && Actor->GetOutermost()->GetFName() == House->Level)
             {
-                FString Path = Foundation->AdditionalWorlds[Index].ObjectID.AssetPathName.ToString();
-                int32_t Dot = -1;
-                if (Path.FindLastChar(L'.', Dot))
-                {
-                    Path = Path.Left(Dot);
-                }
-                const FString Name = LevelAssetName(Path);
-                const TArray<FString> LevelWords = Words(Name);
-                if (!LevelWords.Contains(FString(L"poi")) || !LevelWords.Contains(FString(L"crater")))
-                {
-                    continue;
-                }
-                if (Crater && Crater != Foundation)
-                {
-                    return false;
-                }
-                Crater = Foundation;
-                OutLocation = Foundation->GetTransform().Translation;
-                OutSource = FString::Printf(L"the crater's plot (%s)", *Name);
+                Building += Actor->GetTransform().Translation;
             }
         }
-        return Crater != nullptr;
+        const FVector Middle = House->Place.Box.GetCenter();
+        OutLocation = FVector(Middle.X, Middle.Y, Building.IsValid ? Building.GetCenter().Z : House->Place.Origin.Z);
+        OutSource = FString::Printf(L"the house with Doom's throne (%s)", *House->Place.Name);
+        return true;
+    }
+    // The Vault of Doom (DateRoom), under the football pitch: the floor and walls of the vault behind Doom's own keycard lock.
+    if (Key.Equals(L"dateroom"))
+    {
+        const FActorClass* const Lock = Data.ActorClasses.FindByPredicate([](const FActorClass& Class) { return Class.Name.Equals(L"BGA_Athena_Keycard_Lock_Date_C"); });
+        FBox Room;
+        for (const FActorClass& Class : Data.ActorClasses)
+        {
+            for (int32_t Index = 0; Lock && Lock->Levels.Num() == 1 && Class.Name.StartsWith(L"Apollo_Vault_", ESearchCase::CaseSensitive) && Index < Class.Locations.Num(); ++Index)
+            {
+                if (Class.Levels[Index] == Lock->Levels[0])
+                {
+                    Room += Class.Locations[Index];
+                }
+            }
+        }
+        OutLocation = Room.IsValid ? Room.GetCenter() : FVector();
+        OutSource = L"the vault behind Doom's keycard lock";
+        return Room.IsValid;
+    }
+    // The Drop Shop (BoatSales): the shop on the bridge with the used-car signs, the only level that has them on 13.00 to 14.00.
+    // Up to 13.40 its region of the discovery mask said so too (ResolveByName), and 14.00's volume has none.
+    if (Key.Equals(L"boatsales"))
+    {
+        const FActorClass* const Signs = Data.ActorClasses.FindByPredicate([](const FActorClass& Class) { return Class.Name.Equals(L"Apollo_AlotOAuto_Sign_C"); });
+        const bool bOneLevel = Signs && !Signs->Levels.ContainsByPredicate([Signs](const FName& Level) { return Level != Signs->Levels[0]; });
+        const FPlot* const Shop = bOneLevel ? Data.Plots.FindByPredicate([Signs](const FPlot& Plot) { return Plot.Level == Signs->Levels[0]; }) : nullptr;
+        OutLocation = Shop ? Shop->Place.Origin : FVector();
+        OutSource = Shop ? FString::Printf(L"the plot with the used-car signs (%s)", *Shop->Place.Name) : FString();
+        bOutPivot = Shop != nullptr;
+        return Shop != nullptr;
     }
     // 13.00's Toilet Titan ("No. 2" on the map): the figure put together from bathroom fittings on the terrain, so of the
     // toilets there the one with the most kinds of them round it (tanks, urinals, sinks, a bathtub and a stall; the other
@@ -2510,6 +2582,114 @@ static bool FindSameTagActors(const AFortPoiVolume* Volume, const FWorldData& Da
     return true;
 }
 
+// 14.00's Athena.Quests.SentDance.01 to .04 (dance on a Sentinel's head): the tops of the four heads in the Sentinel Graveyard.
+// They are plain mesh actors, so only their mesh names them. Which has which number isn't in the build: they take them in order
+// of position, and the quest asks for different ones.
+static bool FindSentinelHead(const FSubject& Subject, const FWorldData& Data, FResolved& Resolved)
+{
+    const FFamily* const Family = Subject.Family.Equals(L"Athena.Quests.SentDance") ? Data.Families.Find(Subject.Family) : nullptr;
+    const int32_t Rank = Family ? Family->Numbers.Find(Subject.Number) : -1;
+    if (Rank < 0)
+    {
+        return false;
+    }
+    TArray<FPlace> Heads;
+    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(Data.World, AStaticMeshActor::StaticClass()))
+    {
+        UStaticMeshComponent* const Component = Actor ? static_cast<UStaticMeshComponent*>(static_cast<AStaticMeshActor*>(Actor)->StaticMeshComponent) : nullptr;
+        const UObject* const Mesh = Component ? reinterpret_cast<const UObject*>(static_cast<UStaticMesh*>(Component->StaticMesh)) : nullptr;
+        if (Mesh && Mesh->GetName().StartsWith(L"S_Hightower_Head", ESearchCase::CaseSensitive))
+        {
+            const FBox Box = ActorBox(Actor);
+            const FVector Top(Box.GetCenter().X, Box.GetCenter().Y, Box.Max.Z);
+            Heads.Add({ Mesh->GetName(), FBox(Top, Top), Top });
+        }
+    }
+    if (Heads.Num() != Family->Numbers.Num())
+    {
+        return false;
+    }
+    SortByPosition(Heads);
+    Resolved.Places.Add(Heads[Rank]);
+    Resolved.Source = FString::Printf(L"the top of the Sentinel's head no. %d of %d by position at %s", Rank + 1, Heads.Num(), *Describe(Heads[Rank].Origin));
+    Resolved.bFromLandmark = true;
+    Resolved.Kind = L"actor names";
+    return true;
+}
+
+// The number a name gives the thing it is named for: the first of two digits or more after the thing's words
+// (Apollo_JetLanding_5x5_01 for "jetlanding": 1; BP_Decal_Wasabi_Marking_06_11 for "wasabimarking": 6). -1 without one.
+static int32_t NumberOfThing(const TArray<FString>& NameWords, const FString& Thing)
+{
+    for (int32_t Start = 0; Start < NameWords.Num(); ++Start)
+    {
+        FString Joined;
+        int32_t Index = Start;
+        while (Index < NameWords.Num() && Joined.Len() < Thing.Len())
+        {
+            Joined += NameWords[Index++];
+        }
+        for (; Joined.Equals(*Thing, ESearchCase::IgnoreCase) && Index < NameWords.Num(); ++Index)
+        {
+            if (NameWords[Index].Len() > 1 && IsNumber(NameWords[Index]))
+            {
+                return FCString::Atoi(*NameWords[Index]);
+            }
+        }
+    }
+    return -1;
+}
+
+// 14.00: a numbered volume whose thing has the same number in its own name. It needs no count and no order, so it comes before
+// ResolveByName:
+// - The one plot, on or off, of a level named for the subject (UnNamedPOI.Jetlanding.NN: Apollo_JetLanding_5x5_NN, all off until
+//   BP_QuinnJet_ControlTower turns the match's own on).
+// - The one actor named for the tag's last two words (Quest.Wasabi.Marking.NN: Weeping Woods' BP_Decal_Wasabi_Marking_NN, which
+//   aren't in the region of the discovery mask the volumes name).
+static bool FindNumberedThing(const AFortPoiVolume* Volume, const FSubject& Subject, const FWorldData& Data, FResolved& Resolved)
+{
+    if (!Data.HasQuestLocations() || Subject.Number <= 0 || Subject.Family.IsEmpty())
+    {
+        return false;
+    }
+    TArray<FPlace> Things = PlotsOnOrOff(Data.World, [&Subject](const TArray<FString>& LevelWords) { return NumberOfThing(LevelWords, Subject.Name) == Subject.Number; });
+    const bool bPlot = Things.Num() > 0;
+    const TArray<FString> Segments = TagSegments(Subject.Family);
+    if (!bPlot && Segments.Num() > 1)
+    {
+        const FString Parent = Segments[Segments.Num() - 2];
+        TArray<FString> ThingWords = Words(Parent);
+        ThingWords.Append(Words(Subject.Name));
+        const FString Thing = Parent + Subject.Name;
+        for (const FActorClass& Class : Data.ActorClasses)
+        {
+            if (!NamesSubject(Class.Words, ThingWords))
+            {
+                continue;
+            }
+            for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(Data.World, Class.Class))
+            {
+                if (Actor && Actor->GetClass() == Class.Class && NumberOfThing(Words(Actor->GetName()), Thing) == Subject.Number)
+                {
+                    const FVector Location = Actor->GetTransform().Translation;
+                    Things.Add({ Actor->GetName(), FBox(Location, Location), Location });
+                }
+            }
+        }
+    }
+    if (Things.Num() != 1)
+    {
+        return false;
+    }
+    const FVector Middle = Things[0].Box.GetCenter();
+    const FVector Stand(Middle.X, Middle.Y, Things[0].Origin.Z);
+    Resolved.Places.Add({ Things[0].Name, FBox(Stand, Stand), Stand });
+    Resolved.Source = FString::Printf(L"the %s with its number (%s) at %s", bPlot ? L"plot" : L"actor", *Things[0].Name, *Describe(Stand));
+    Resolved.bFromLandmark = true;
+    Resolved.Kind = L"its own number";
+    return true;
+}
+
 namespace
 {
     // A volume whose place is asked for (Resolve).
@@ -2658,7 +2838,8 @@ static bool FindOwnLevelPlace(const FPlaceQuery& Query, FResolved& Resolved, FSt
 static bool FindThingOfItsTag(const FPlaceQuery& Query, FResolved& Resolved, FString& Reason)
 {
     return Query.Data.HasQuestLocations()
-        && (FindEndOfPlace(Query.Volume, Query.SubjectWords, Query.Data, Resolved) || FindSameTagActors(Query.Volume, Query.Data, Resolved));
+        && (FindEndOfPlace(Query.Volume, Query.SubjectWords, Query.Data, Resolved) || FindSameTagActors(Query.Volume, Query.Data, Resolved)
+            || FindSentinelHead(Query.Subject, Query.Data, Resolved));
 }
 
 // Season 11's landmarks are its UnnamedPOI volumes (Athena.Location.UnnamedPOI.MountF8).
@@ -2668,7 +2849,7 @@ static bool FindLandmarkPlace(const FPlaceQuery& Query, FResolved& Resolved, FSt
         [](const FGameplayTag& Tag) { return Tag.TagName.ToString().StartsWith(L"Athena.Location.UnnamedPOI.", ESearchCase::IgnoreCase); });
     FVector Landmark;
     FString LandmarkSource;
-    if (!bLandmark || !FindSeason11Landmark(Query.Volume, Query.Subject, Query.Data, Landmark, LandmarkSource))
+    if (!bLandmark || !FindSeason11Landmark(Query.Volume, Query.Subject, Query.Data, Landmark, LandmarkSource, Resolved.bPivot))
     {
         return false;
     }
@@ -2724,6 +2905,11 @@ static bool FindCameraPlace(const FPlaceQuery& Query, FResolved& Resolved, FStri
     Resolved.bFromCameras = true;
     Resolved.Kind = L"arena cameras";
     return true;
+}
+
+static bool FindThingOfItsNumber(const FPlaceQuery& Query, FResolved& Resolved, FString& Reason)
+{
+    return Query.Data.bMapPoiData && FindNumberedThing(Query.Volume, Query.Subject, Query.Data, Resolved);
 }
 
 static bool FindByName(const FPlaceQuery& Query, FResolved& Resolved, FString& Reason)
@@ -2813,6 +2999,7 @@ static const FPlaceSource PlaceSources[] =
     { &FindLandmarkPlace, EPlaceTrust::WorkedOut },
     { &FindTaggedActors, EPlaceTrust::BuildsOwn, true },
     { &FindCameraPlace, EPlaceTrust::WorkedOut, true },
+    { &FindThingOfItsNumber, EPlaceTrust::BuildsOwn },
     { &FindByName, EPlaceTrust::WorkedOut },
     { &FindThingInPlace, EPlaceTrust::WorkedOut },
     { &FindLevelNames, EPlaceTrust::WorkedOut, true },

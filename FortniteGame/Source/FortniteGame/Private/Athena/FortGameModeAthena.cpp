@@ -1717,6 +1717,36 @@ static FMatchPlayer* UpdateMatchPlayer(FMatchResults& Results, AFortPlayerStateA
     return &Player;
 }
 
+// An accolade earned Count times, as the report has it.
+static FString AccoladeJson(UFortAccoladeItemDefinition* Definition, const FString& TemplateId, int32_t Count)
+{
+    // A once-a-day accolade (bOnlyAllowOncePerDay) carries its XP each time, so the backend, which holds the day's
+    // punch card, can leave out one the account already has today.
+    const bool bOncePerDay = Definition && UFortAccoladeItemDefinition::HasOnlyAllowOncePerDay() && Definition->bOnlyAllowOncePerDay;
+    // 12.20+: the XP it gives other tracks, by type (Spy Games' faction XP: the MCP adds it to the PlayerTech item whose
+    // definition's SecondaryXpSource is the type, as EndBattleRoyaleGame did with the match's accolades).
+    FString SecondaryXp;
+    if (Definition && UFortAccoladeItemDefinition::HasSecondaryXpValues())
+    {
+        TStructArray<FAccoladeSecondaryXpType>& Values = Definition->SecondaryXpValues;
+        for (int32_t ValueIndex = 0; ValueIndex < Values.Num(); ++ValueIndex)
+        {
+            FAccoladeSecondaryXpType& Value = Values[ValueIndex];
+            const FGameplayTag Type = Value.Type;
+            const FScalableFloat& Amount = Value.XpAmount;
+            const int32_t Xp = FMath::Max(static_cast<int32_t>(Amount.GetValueAtLevel(0.0f)), 0);
+            if (Type.IsValid() && Xp > 0)
+            {
+                SecondaryXp += FString::Printf(TEXT("%s{\"type\":\"%s\",\"xp\":%d}"), SecondaryXp.IsEmpty() ? TEXT("") : TEXT(","), *Type.TagName.ToString(), Xp);
+            }
+        }
+    }
+    return FString::Printf(TEXT("{\"templateId\":\"%s\",\"count\":%d,\"medal\":%s%s%s}"), *TemplateId, Count,
+        Definition && Definition->GetAccoladeType() == EFortAccoladeType::GetMedal() ? TEXT("true") : TEXT("false"),
+        bOncePerDay ? *FString::Printf(TEXT(",\"oncePerDay\":true,\"xp\":%d"), FMath::Max(Definition->GetAccoladeXpValue(), 0)) : TEXT(""),
+        SecondaryXp.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(",\"secondaryXp\":[%s]"), *SecondaryXp));
+}
+
 // 11.00: the player's XP events in the match from their XP component (FortPlayerControllerAthenaXPComponent.h), while
 // their controller is here: each accolade's template id, count and whether it is a medal (EFortAccoladeType::Medal,
 // which punches the daily punch card).
@@ -1735,7 +1765,6 @@ static void UpdateMatchAccolades(FMatchPlayer& Player, AFortPlayerStateAthena* A
     Player.AccoladeXp = FMath::Max<int32_t>(XPComponent->TotalXpEarned - XPComponent->GetRestedXPAccum(), 0);
     Player.RestedXPAccum = XPComponent->HasRestedXPMultiplier() ? XPComponent->GetRestedXPAccum() : -1;
     Player.Accolades = FString();
-    const uint8_t Medal = EFortAccoladeType::GetMedal();
     TStructArray<FAthenaAccolades>& Accolades = XPComponent->PlayerAccolades;
     for (int32_t Index = 0; Index < Accolades.Num(); ++Index)
     {
@@ -1755,31 +1784,7 @@ static void UpdateMatchAccolades(FMatchPlayer& Player, AFortPlayerStateAthena* A
         {
             continue;
         }
-        // A once-a-day accolade (bOnlyAllowOncePerDay) carries its XP each time, so the backend, which holds the day's
-        // punch card, can leave out one the account already has today.
-        const bool bOncePerDay = Definition && UFortAccoladeItemDefinition::HasOnlyAllowOncePerDay() && Definition->bOnlyAllowOncePerDay;
-        // 12.20+: the XP it gives other tracks, by type (Spy Games' faction XP: the MCP adds it to the PlayerTech item whose
-        // definition's SecondaryXpSource is the type, as EndBattleRoyaleGame did with the match's accolades).
-        FString SecondaryXp;
-        if (Definition && UFortAccoladeItemDefinition::HasSecondaryXpValues())
-        {
-            TStructArray<FAccoladeSecondaryXpType>& Values = Definition->SecondaryXpValues;
-            for (int32_t ValueIndex = 0; ValueIndex < Values.Num(); ++ValueIndex)
-            {
-                FAccoladeSecondaryXpType& Value = Values[ValueIndex];
-                const FGameplayTag Type = Value.Type;
-                const FScalableFloat& Amount = Value.XpAmount;
-                const int32_t Xp = FMath::Max(static_cast<int32_t>(Amount.GetValueAtLevel(0.0f)), 0);
-                if (Type.IsValid() && Xp > 0)
-                {
-                    SecondaryXp += FString::Printf(TEXT("%s{\"type\":\"%s\",\"xp\":%d}"), SecondaryXp.IsEmpty() ? TEXT("") : TEXT(","), *Type.TagName.ToString(), Xp);
-                }
-            }
-        }
-        Player.Accolades += FString::Printf(TEXT("%s{\"templateId\":\"%s\",\"count\":%d,\"medal\":%s%s%s}"), Player.Accolades.IsEmpty() ? TEXT("") : TEXT(","), *TemplateId,
-            static_cast<int32_t>(Accolade.Count), Definition && Definition->GetAccoladeType() == Medal ? TEXT("true") : TEXT("false"),
-            bOncePerDay ? *FString::Printf(TEXT(",\"oncePerDay\":true,\"xp\":%d"), FMath::Max(Definition->GetAccoladeXpValue(), 0)) : TEXT(""),
-            SecondaryXp.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(",\"secondaryXp\":[%s]"), *SecondaryXp));
+        Player.Accolades += (Player.Accolades.IsEmpty() ? TEXT("") : TEXT(",")) + AccoladeJson(Definition, TemplateId, Accolade.Count);
     }
 }
 
@@ -2194,6 +2199,30 @@ void AFortGameModeAthena::ReportTournamentPlacement()
         }
         Player.ReportedPlace = Place;
     }
+#endif
+}
+
+// 12.00+: Creative's playtime medals (Medal_Creative_Playtime_0 to _4), the only rows of the XP table for its context. Epic's
+// server sent a match's XP with EndBattleRoyaleGame, whose caller is stripped; Core's stand-in, the match's results, needs a
+// place, and a Creative match only ends by leaving. So each goes as it is earned, under an id of its own: the backend counts it
+// once however often it is sent.
+void AFortGameModeAthena::ReportCreativeXP(AFortPlayerControllerAthena* Controller, UFortAccoladeItemDefinition* Definition, const FString& TemplateId, int32_t Xp, int32_t RestedXp)
+{
+#if WITH_SERVER_CODE
+    const FString AccountId = Controller ? AccountIdOf(static_cast<APlayerState*>(Controller->PlayerState)) : FString();
+    if (AccountId.IsEmpty() || Xp <= 0)
+    {
+        return;
+    }
+    const FGuid ReportGuid = FGuid::NewGuid();
+    const TSharedPtr<FMatchReport, ESPMode::ThreadSafe> Report = MakeShared<FMatchReport, ESPMode::ThreadSafe>();
+    Report->What = FString::Printf(TEXT("Creative XP of %s"), *AccountId);
+    Report->Body = FString::Printf(TEXT("{\"playlistId\":%d,\"results\":[{\"accountId\":\"%s\",\"xpOnly\":true,\"accoladeXp\":%d%s,\"accolades\":[%s]}],\"matchId\":\"%08X%08X%08X%08X\"}"),
+        static_cast<int32_t>(CurrentPlaylistId), *AccountId, Xp,
+        RestedXp >= 0 ? *FString::Printf(TEXT(",\"restedXp\":%d"), RestedXp) : TEXT(""), *AccoladeJson(Definition, TemplateId, 1), ReportGuid.A, ReportGuid.B, ReportGuid.C, ReportGuid.D);
+    Report->GameMode = FWeakObjectPtr(this);
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Creative: %s earned %s, its %d XP goes to the backend"), *AccountId, *TemplateId, Xp);
+    SendMatchReport(Report, false);
 #endif
 }
 

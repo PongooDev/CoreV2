@@ -2225,6 +2225,16 @@ static float PlaylistXPScalar(UWorld* World)
     return FMath::Max(Scalar.GetValueAtLevel(0.0f), 0.0f);
 }
 
+// A row for Creative alone (context Athena.Creative, which only Playlist_PlaygroundV2's tags give): 12.00 on, the playtime
+// medals'. No Battle Royale match, Battle Lab or older build has one.
+static bool IsCreativeXPEvent(UWorld* World, FName EventName)
+{
+    const FGameplayTag Creative{ FName(L"Athena.Creative", FNAME_Find) };
+    UDataTable* const Table = Creative.IsValid() ? QuestEventXPTable(World) : nullptr;
+    const FFortQuestObjectiveStatXPTableRow* const Row = Table ? Table->FindRow<FFortQuestObjectiveStatXPTableRow>(EventName, L"IsCreativeXPEvent", false) : nullptr;
+    return Row && static_cast<const FGameplayTagContainer&>(Row->ContextTags).HasTag(Creative);
+}
+
 // The XP event a row earns: the accolade's XP goes to the registered XP component's totals by the accolade's kind
 // (Accolade.Metadata.Combat, Survival, BonusMedals; the rest as match XP) through OnXpValueDeltasUpdate, then to its
 // OnXPEvent through OnObjectiveStatXPGranted, which shows the popup and keeps the accolade for the match's report
@@ -2291,6 +2301,14 @@ static void GrantXPEvent(UFortQuestManager* QuestManager, UFortPlayerControllerA
     BroadcastObjectiveStatXPGranted(QuestManager, EventName, Definition->GetPriority(), EventXp, TotalXp, StandInXp.IsSet() ? StandInAccolade : Accolade, Rested, RestXP - Rested);
     UE_LOG(LogFortQuest, Log, TEXT("XP events: %s earned %s (%d XP%s, %d XP in the match)"), XPComponent->GetOuter() ? *XPComponent->GetOuter()->GetName() : L"",
         *Accolade.PrimaryAssetName.ToString(), EventXp, *(Rested > 0 ? FString::Printf(L", %d of it Supercharged, %d left", Rested, RestXP - Rested) : FString()), TotalXp);
+    if (AFortPlayerControllerAthena::IsCreativeMatch(XPComponent) && IsCreativeXPEvent(XPComponent->GetWorld(), EventName))
+    {
+        if (AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(XPComponent))
+        {
+            GameMode->ReportCreativeXP(Cast<AFortPlayerControllerAthena>(XPComponent->GetOuter()), Definition,
+                Accolade.PrimaryAssetType.Name.ToString() + L":" + Accolade.PrimaryAssetName.ToString(), Xp, XPComponent->HasRestedXPMultiplier() ? Rested : -1);
+        }
+    }
     // A stand-in's tags are the fragment's, not the missing accolade's: no Accolade event for it.
     if (!StandInXp.IsSet())
     {

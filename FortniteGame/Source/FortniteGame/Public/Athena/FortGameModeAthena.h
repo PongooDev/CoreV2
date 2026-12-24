@@ -23,6 +23,7 @@ class AFortPlayerState;
 class AFortPlayerStateAthena;
 class APlayerController;
 class AFortTeamInfo;
+class UFortAccoladeItemDefinition;
 class AFortAthenaMutator_Bots;
 class AFortPawn;
 class APawn;
@@ -398,6 +399,8 @@ public:
     // (complete_athena_creative_mode, "Start or join a Creative server", CoreV2 #676, #696), sent as their pawn dies
     // leaving the game, while they are still registered.
     void SendCreativeRankStatEvent(AFortPlayerControllerAthena* Controller);
+    // Core's: an XP event a player earned in Creative goes to the backend as it is earned (the playtime medals).
+    void ReportCreativeXP(AFortPlayerControllerAthena* Controller, UFortAccoladeItemDefinition* Definition, const FString& TemplateId, int32_t Xp, int32_t RestedXp);
     // Core's: a death on the warmup island where it hurts (bAllowDamageInWarmup), kept out of the match's results (#452).
     void NoteWarmupDeath(AFortPlayerStateAthena* PlayerState);
     // Core's: a death the playlist brings the player back from (Team Rumble, Playground), or that of the pawn a player who

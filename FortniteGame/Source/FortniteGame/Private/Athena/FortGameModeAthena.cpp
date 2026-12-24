@@ -17,6 +17,9 @@
 #include "Athena/FortAthenaVehicleSpawner.h"
 #include "Athena/FortControllerComponent_MapDiscoverability.h"
 #include "Athena/FortPlaylistAthena.h"
+#if WITH_SERVER_CODE
+#include "FortDagwoodVehicle.h"
+#endif
 #include "FortGameFeaturePluginManager.h"
 #include "FortGlobals.h"
 #include "FortKismetLibrary.h"
@@ -761,6 +764,7 @@ static void RollGatedPlacedVehicles(AFortGameModeAthena* GameMode)
     }
     int32_t Placed = 0;
     int32_t Destroyed = 0;
+    TArray<AFortAthenaVehicle*> SpawnedVehicles;
     // Per vehicle class: how many spawned, and how many of them stay.
     TMap<FName, TPair<int32_t, int32_t>> Classes;
     for (const FWeakObjectPtr& WeakVehicle : Vehicles)
@@ -780,7 +784,11 @@ static void RollGatedPlacedVehicles(AFortGameModeAthena* GameMode)
             continue;
         }
         ++Counts.Value;
+        SpawnedVehicles.Add(static_cast<AFortAthenaVehicle*>(Vehicle));
     }
+#if WITH_SERVER_CODE
+    UFortDagwoodVehicleManager::MakeShareInoperable(SpawnedVehicles);
+#endif
     FString ClassesText;
     for (const TPair<FName, TPair<int32_t, int32_t>>& Pair : Classes)
     {

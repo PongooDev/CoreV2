@@ -1,11 +1,13 @@
 #include "pch.h"
 #include "FortDagwoodVehicle.h"
 #include "Finder.h"
+#include "HAL/IConsoleManager.h"
 #include "Hooks.h"
 #include "Items/FortItemDefinition.h"
 #include "Logging/LogMacros.h"
 #include "Math/UnrealMathUtility.h"
 #include "Natives.h"
+#include "Packed.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
@@ -26,6 +28,30 @@ float AFortDagwoodVehicle::GetFuelCapacity() const
 {
     Reflection::FParams Params(FindStaticFunction_GetFuelCapacity(), true);
     return Params.Call(const_cast<AFortDagwoodVehicle*>(this)) ? Params.Take<float>(L"ReturnValue") : 0.0f;
+}
+
+void AFortDagwoodVehicle::SetFuel(float NewFuel)
+{
+    Reflection::FParams Params(FindStaticFunction_SetFuel(), true);
+    Params.Set(L"NewFuel", NewFuel);
+    Params.Call(this);
+}
+
+void AFortDagwoodVehicle::OnRep_IsInoperable()
+{
+    Reflection::FParams Params(FindStaticFunction_OnRep_IsInoperable(), true);
+    Params.Call(this);
+}
+
+// Stripped (its native is the shared empty one). Best guess of the body, from what still reads the flag on 14.10 (CL-14312695):
+// OnRep_IsInoperable (0x12EC130) adds the boots' meshes and calls OnInoperableChanged, the car's entry check (0x12E6480) refuses
+// everyone, and its input (0x12EF230) sets bIsBraking each time. No code or car Blueprint takes the boots off again
+// (MakeOperable has no caller).
+void AFortDagwoodVehicle::MakeInoperable()
+{
+    bIsInoperable = true;
+    OnRep_IsInoperable();
+    ForceNetUpdate();
 }
 
 // The definition whose VehicleActorClass is the car's class. Its spawner loaded it (GetVehicleClass) before it spawned the car, so
@@ -82,6 +108,70 @@ void AFortDagwoodVehicle::BeginPlay()
     }
     reinterpret_cast<UFortDagwoodVehicleManager*>(UFortDagwoodVehicleManager::StaticClass()->GetDefaultObject())->OnVehicleSpawned(this);
     UE_LOG(LogDagwoodVehicle, Verbose, TEXT("%s starts with %.1f of %.1f fuel"), *GetName(), GetFuel(), GetFuelCapacity());
+#endif
+}
+
+// OnVehicleSpawnsUpdated (14.10 0x12ECC70) still works out how many of a definition's spawned cars get boots and counts them off, but
+// MakeInoperable is gone from its loop without a trace (0x12ECE83), and nothing on the server calls it: its caller went with the
+// vehicle manager's batch spawn. The match's placed cars are known when their spawn percents are rolled, so they get their boots there.
+void UFortDagwoodVehicleManager::MakeShareInoperable(const TArray<AFortAthenaVehicle*>& SpawnedVehicles)
+{
+#if WITH_SERVER_CODE
+    // The project's choice, not the builds': 13.40 (CL-14113327) and 14.00 (CL-14211474) have the rows and the switch too.
+    constexpr int32_t FirstInoperableChangelist = 14312695;
+    if (Packed::Changelist() < FirstInoperableChangelist || !AFortDagwoodVehicle::HasInoperable() || !UFortVehicleItemDefinition::HasPercentInoperable())
+    {
+        return;
+    }
+    static const IConsoleVariable* const AllowInoperable = IConsoleManager::Get().FindConsoleVariable(L"Athena.AllowInoperableVehicles");
+    static const IConsoleVariable* const OverridePercent = IConsoleManager::Get().FindConsoleVariable(L"Athena.Valet.OverridePercentInoperable");
+    if (!AllowInoperable || AllowInoperable->GetInt() == 0)
+    {
+        return;
+    }
+    TMap<UClass*, TArray<AFortDagwoodVehicle*>> CarsByClass;
+    for (AFortAthenaVehicle* const Vehicle : SpawnedVehicles)
+    {
+        if (AFortDagwoodVehicle* const Car = Cast<AFortDagwoodVehicle>(Vehicle); Car && !Car->bIsInoperable)
+        {
+            CarsByClass.FindOrAdd(Car->GetClass()).Add(Car);
+        }
+    }
+    for (const TPair<UClass*, TArray<AFortDagwoodVehicle*>>& Pair : CarsByClass)
+    {
+        const UFortVehicleItemDefinition* const Definition = FindVehicleItemDefinition(Pair.Key);
+        if (!Definition)
+        {
+            continue;
+        }
+        const float MinPercent = Definition->MinPercentInoperable.GetValueAtLevel(0.0f) * 0.01f;
+        const float MaxPercent = Definition->MaxPercentInoperable.GetValueAtLevel(0.0f) * 0.01f;
+        const float Override = OverridePercent ? OverridePercent->GetFloat() : -1.0f;
+        const bool bOverride = Override >= 0.0f && Override <= 1.0f;
+        // The rows are the playlist's own where it overrides them (14.10: Team Rumble 75, most modes 30). 100 would leave a mode
+        // without a car to drive: taken as a row that was never live.
+        if (!bOverride && MinPercent >= 1.0f)
+        {
+            continue;
+        }
+        const float Share = bOverride ? Override : FMath::FRand() * (MaxPercent - MinPercent) + MinPercent;
+        const int32_t Count = Pair.Value.Num();
+        const int32_t Inoperable = static_cast<int32_t>(static_cast<float>(Count) * Share);
+        int32_t Left = Inoperable;
+        // Each car as likely as the next: the vehicles come in the order their levels loaded.
+        for (int32_t Index = 0; Index < Count && Left > 0; ++Index)
+        {
+            if (FMath::FRand() * static_cast<float>(Count - Index) < static_cast<float>(Left))
+            {
+                AFortDagwoodVehicle* const Car = Pair.Value[Index];
+                Car->MakeInoperable();
+                // The manager gives fuel only to the others.
+                Car->SetFuel(0.0f);
+                --Left;
+            }
+        }
+        UE_LOG(LogDagwoodVehicle, Log, TEXT("Making %.0f%% of %s cars (%d/%d) inoperable"), Share * 100.0f, *Pair.Key->GetName(), Inoperable - Left, Count);
+    }
 #endif
 }
 

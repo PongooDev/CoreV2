@@ -249,7 +249,10 @@ public:
     DefineUProperty(TAssetSubclassOf<UClass>, VehicleActorClass)
     DefineUStructProperty(FScalableFloat, MinPercentWithGas)
     DefineUStructProperty(FScalableFloat, MaxPercentWithGas)
+    DefineUStructProperty(FScalableFloat, MinPercentInoperable)
+    DefineUStructProperty(FScalableFloat, MaxPercentInoperable)
     static bool HasPercentWithGas() { return StaticClass() && Member_MinPercentWithGas.IsAvailable() && Member_MaxPercentWithGas.IsAvailable() && Member_VehicleActorClass.IsAvailable(); }
+    static bool HasPercentInoperable() { return StaticClass() && Member_MinPercentInoperable.IsAvailable() && Member_MaxPercentInoperable.IsAvailable() && Member_VehicleActorClass.IsAvailable(); }
     static bool HasSpawnPercents() { return StaticClass() && Member_VehicleMinSpawnPercent.IsAvailable() && Member_VehicleMaxSpawnPercent.IsAvailable() && Member_VehicleActorClass.IsAvailable(); }
 };
 

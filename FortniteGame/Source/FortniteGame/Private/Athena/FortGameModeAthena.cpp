@@ -1935,10 +1935,12 @@ static void CheckMatchResults(AFortGameModeAthena* GameMode, FMatchResults& Resu
             Player.bRankSent = true;
             AFortPlayerControllerAthena* const Controller = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(AthenaState->GetOwner()));
             GameMode->SendRankStatEvent(Controller);
-            const TArray<AFortPlayerControllerAthena*>& Alive = GameMode->AlivePlayers;
-            if (Controller && Alive.Contains(Controller))
+            // Without a living pawn the tags of the last death stay (NoteDeathSourceTags): the death took the outfit's off, and in
+            // a respawn mode (Team Rumble) the match can be decided while the player waits to come back.
+            AFortPawn* const Pawn = Controller ? Cast<AFortPawn>(reinterpret_cast<UObject*>(reinterpret_cast<AController*>(Controller)->GetPawn())) : nullptr;
+            if (Pawn && !Pawn->IsDead())
             {
-                Player.SourceTags = PlacementSourceTags(Controller, Cast<AFortPawn>(reinterpret_cast<UObject*>(reinterpret_cast<AController*>(Controller)->GetPawn())));
+                Player.SourceTags = PlacementSourceTags(Controller, Pawn);
             }
         }
         UpdateMatchAccolades(Player, AthenaState);

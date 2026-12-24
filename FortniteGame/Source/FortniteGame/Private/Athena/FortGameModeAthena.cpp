@@ -5976,9 +5976,9 @@ void AFortGameModeAthena::K2_OnLogout(AController* ExitingController)
     {
         Player->PlaceTeamOut(GameState, GameState->TeamsLeft);
     }
-    // As OnPawnDied does for a last player who dies (OnTeamWipedOutEvent is broadcast whatever the cause). Not twice for
-    // one player: who died leaving is out of AlivePlayers. Should a teammate's death have queued the team already (this
-    // player was waiting to respawn), the first timer kicks them all and the second finds nobody.
+    // As OnPawnDied does for a last player who dies (OnTeamWipedOutEvent is broadcast whatever the cause). A team can be
+    // queued twice: Logout may still kill the leaver's pawn (NoteKilledLeaving), or a teammate died while this player
+    // waited to respawn. The first timer then kicks them all and the second finds nobody.
     if (bTeamOut && HasForceKickAfterDeath())
     {
         QueueTeamForServerRemoval(Team);

@@ -16,11 +16,12 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFortBuilding)
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortCaptureItemSpawner, Log, All);
 
-// Every client build strips the count (11.01 CL-9728272, RVAs): AddItemRef and RemoveItemRef share an exec (0x1E4EA30) whose
-// body 0x14EC640 only returns ItemRefCount, ResetItemRefCount has the shared parameterless exec 0xA15690. Of its
-// IFortPickupEventHandler (vtable 0x4BACB50) HandlePickupClaimed (0x7A5610: bPickupWasClaimed = true) is whole and
-// HandlePickupDestroyed (0x14FA410) is left as "if (bPickupWasClaimed) bPickupWasClaimed = false"; HandleItemCaptured,
-// HandleItemRemoved, HandlePickupCaptured, HandlePickupDropped and HandlePickupSpawned are empty.
+// Every client build strips the count (11.01 CL-9728272, RVAs): AddItemRef and RemoveItemRef share an exec (0x1E4EA30)
+// whose body 0x14EC640 only returns ItemRefCount (9.41 0x1BC8AC0 and 0x12F51D0 already do), ResetItemRefCount has the
+// shared parameterless exec 0xA15690. Of its IFortPickupEventHandler (vtable 0x4BACB50) HandlePickupClaimed (0x7A5610:
+// bPickupWasClaimed = true) is whole and HandlePickupDestroyed (0x14FA410) is left as "if (bPickupWasClaimed)
+// bPickupWasClaimed = false"; HandleItemCaptured, HandleItemRemoved, HandlePickupCaptured, HandlePickupDropped and
+// HandlePickupSpawned are empty.
 //
 // Best guess, from those remains and the Blueprint: a spawned item counts until it is gone. A pickup destroyed because
 // somebody took it doesn't end it (that is what bPickupWasClaimed is for), the item lives on in the inventory and in the

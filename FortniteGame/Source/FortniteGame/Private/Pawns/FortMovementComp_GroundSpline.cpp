@@ -46,10 +46,10 @@ void UFortMovementComp_GroundSpline::SetTargetSpeeds(const FGroundSplineSpeedDat
 #endif
 }
 
-// Core's best guess at SetSpline's stripped server part. Nothing in 12.50 writes ReplicatedSplineMovement on the server, yet
-// OnRep_SplineMovement is how a client that joins later gets the spline, and the client half of
-// MulticastTeleportToDistanceOnSpline (0x20BEC30) fills it the same way: the distance, the spline and the server's world time
-// (Timestamp, which the OnRep extrapolates from).
+// SetSpline's stripped server part, which 9.41 still has: its SetSpline (0x1738580) ends in a call (0x1738665) of 0x1738510,
+// which on the authority sets ReplicatedSplineMovement to the spline, the distance and the game state's server world time
+// (Timestamp, which a client's OnRep_SplineMovement extrapolates from). Nothing in 12.50 writes it on the server. Without a
+// game state Epic writes nothing; Core still writes the spline, with a Timestamp of -1.
 static void SetReplicatedSplineMovement(UFortMovementComp_GroundSpline* Component, UObject* NewTravelSpline, float NewDistanceOnSpline)
 {
 #if WITH_SERVER_CODE
@@ -106,13 +106,13 @@ struct FReplicatedSplineMovementTimer
 };
 static TMap<FObjectKey, FReplicatedSplineMovementTimer> ReplicatedSplineMovementTimers;
 
-// Core's best guess at the server code the 12.50 tick (0x20C1FD0) lost: on authority it moves DistanceAlongSpline and
+// The server code the 12.50 tick (0x20C1FD0) lost: on authority it moves DistanceAlongSpline and
 // broadcasts OnCrossedSplinePoint, but nothing in the build writes ReplicatedSplineMovement after placement, so every
 // client snapped its cart back to the distance it was placed at (ClientOnlySnapToServerLocationAndSpeed, then
 // MulticastTeleportToDistanceOnSpline to ReplicatedSplineMovement's distance) while the server's cart, which players
-// collide with, went on. Epic likely wrote it from the authority branch of that tick; with no call there to restore (the
-// component overrides no PreReplication either), the engine's timer writes it while the mover moves, started by
-// SetTargetSpeeds and stopped once the mover has come to rest.
+// collide with, went on. 9.41's tick (0x173D310) ends in the write (0x173E062 calls 0x1738510), so Epic wrote it each tick
+// the mover moved. 12.50 has no call left there to restore (the component overrides no PreReplication either), so the
+// engine's timer writes it while the mover moves, started by SetTargetSpeeds and stopped once the mover has come to rest.
 // Reason is logged; null for the writes while moving (four a second), which aren't.
 static void UpdateReplicatedSplineMovement(UFortMovementComp_GroundSpline* Component, const TCHAR* Reason)
 {

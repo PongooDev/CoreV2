@@ -379,9 +379,11 @@ void AFortPlayerControllerAthena::SendDeathStatEvent(AFortPawn* DeadPawn, APawn*
 // ALL(Minigame.Stat.Deaths), source tags NONE(Gameplay.Damage.MinigameClassSlotSwitchSuicide): the damage's tags go with
 // the source). That count, the game's PlayerDeathsStatFilter in RoundStats, is what AFortMinigame::IsPlayerOutOfLives
 // (10.40 0x17354A0) holds against GetMaxLivesForPlayer (the settings machine's Spawns), and the scoreboard's
-// "Eliminated". No code left in 10.40 or 11.00 sends it: their global tag (10.40's +0x1978) is only ever initialised,
-// and no SendStatEventWithTags caller passes it. 🟡 Core's: the stripped handler is taken to be the sender, the one
-// stripped step of the pawn's death before both respawn checks, with the minigame manager's own source and context tags.
+// "Eliminated". No code left in 10.40 or 11.00 sends it: their global tag (10.40's +0x1978) is only ever initialised, and
+// no SendStatEventWithTags caller passes it. 8.51's 11 callers have none for a death either (its Killed, 0x12E1170, tells
+// the contributors' minigame managers of the assist and the score). 🟡 Core's: the stripped handler is taken to be the
+// sender, the one stripped step of the pawn's death before both respawn checks, with the minigame manager's own source and
+// context tags.
 // The death in the player's island game (Minigame.Stat.Deaths), from OnPawnDied.
 static void SendMinigameDeathStatEvent(AFortPlayerControllerAthena* PlayerController, APawn* KillerPawn, const FGameplayTagContainer& DamageTags)
 {

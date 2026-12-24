@@ -13,6 +13,7 @@ class AFortInventory;
 class AFortPawn;
 class AFortPlayerPawnAthena;
 class UFortAthenaAIBotInventoryItems;
+class UFortAthenaAIEvaluatorComponent;
 class UFortItemDefinition;
 class UFortWeaponItemDefinition;
 class UFortWorldItem;
@@ -225,6 +226,12 @@ public:
     // UFortAthenaBTService_AIEvaluator then takes this one. The game's own (13.00 0x1C72480; 21.40 has it as
     // UFortAthenaAIEvaluatorComponent::GetOrCreateAIEvaluator). Needs the bot's behavior tree component. Null where not found.
     UObject* GetOrCreateAIEvaluator(UClass* EvaluatorClass);
+    // The bot's evaluators: AIEvaluators, from 14.00 its UFortAthenaAIEvaluatorComponent's.
+    TArray<UObject*> GetAIEvaluators() const;
+    // Where that array is in its owner (the controller or the component), -1 on builds without one.
+    static int32_t AIEvaluatorsOffset();
+    // From 14.00 the controller's UFortAthenaAIEvaluatorComponent, null before.
+    UFortAthenaAIEvaluatorComponent* GetAIEvaluatorComponent() const;
     // The UFortAthenaNpcPatrollingComponent of a henchman, boss or Marauder, on the controller or its pawn; null on the others.
     UActorComponent* GetNpcPatrollingComponent();
     // Diagnostic: Core's OnBotPawnStartDBNO on the pawn's OnPlayerStartDBNO (the build's StartDBNO broadcasts it), bound as a

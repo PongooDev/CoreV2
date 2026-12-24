@@ -587,13 +587,12 @@ static FString DescribeBotDrop(AActor* Controller)
     const FVector Destination = GetBotDropDestination(Blackboard);
     Reflection::FParams BoolParams(GetValueAsBool, true);
     const bool bInBus = GetValueAsBool && BoolParams.Set(L"KeyName", IsInBusKey) && BoolParams.Call(Blackboard) && BoolParams.Take<bool>(L"ReturnValue");
-    // The evaluator the service made for the bot (AFortAthenaAIBotController::AIEvaluators) and its BusDroppingVolume.
+    // The evaluator the service made for the bot and its BusDroppingVolume.
     FString Evaluator = L"no JumpOffBus evaluator yet";
-    const UProperty* const EvaluatorsProperty = Controller ? Controller->GetClass()->FindPropertyByName(FName(L"AIEvaluators", FNAME_Find)) : nullptr;
-    const TArray<UObject*>* const Evaluators = EvaluatorsProperty ? reinterpret_cast<const TArray<UObject*>*>(reinterpret_cast<const uint8_t*>(Controller) + EvaluatorsProperty->GetOffset_ForInternal()) : nullptr;
-    for (int32_t Index = 0; Evaluators && Index < Evaluators->Num(); ++Index)
+    const AFortAthenaAIBotController* const BotController = Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(Controller));
+    const TArray<UObject*> Evaluators = BotController ? BotController->GetAIEvaluators() : TArray<UObject*>();
+    for (UObject* const Candidate : Evaluators)
     {
-        UObject* const Candidate = (*Evaluators)[Index];
         if (!Candidate || !Candidate->GetClass()->GetName().Contains(L"JumpOffBus", ESearchCase::CaseSensitive))
         {
             continue;

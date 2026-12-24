@@ -6,6 +6,7 @@
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/AI/FortAthenaAIBotCustomizationData.h"
 #include "Athena/AI/FortAthenaAIBotEvaluator_Loot.h"
+#include "Athena/AI/FortAthenaAIEvaluatorComponent.h"
 #include "Athena/AI/FortAthenaAISpawnerDataComponent_CosmeticLibrary.h"
 #include "Athena/AI/FortAthenaBTService_PickUpLoot.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
@@ -1233,14 +1234,13 @@ void AFortAthenaAIBotController::LogLootState()
     const auto Enum = [Blackboard](const wchar_t* Key) { return BlackboardEnum(Blackboard, FName(Key)); };
     const FVector LootDestination = BlackboardVector(Self, FName(L"AIEvaluator_Loot_Destination"));
 
-    // The loot evaluator among the controller's AIEvaluators, and what it holds.
+    // The loot evaluator among the controller's evaluators, and what it holds.
     static UClass* const LootEvaluatorClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotEvaluator_Loot");
-    static UProperty* const EvaluatorsProperty = StaticClass()->FindPropertyByName(FName(L"AIEvaluators", FNAME_Find));
     UObject* Evaluator = nullptr;
     int32_t EvaluatorCount = 0;
-    if (EvaluatorsProperty && LootEvaluatorClass)
+    if (LootEvaluatorClass)
     {
-        const TArray<UObject*>& Evaluators = *EvaluatorsProperty->ContainerPtrToValuePtr<TArray<UObject*>>(this);
+        const TArray<UObject*> Evaluators = GetAIEvaluators();
         EvaluatorCount = Evaluators.Num();
         for (UObject* Candidate : Evaluators)
         {
@@ -2461,9 +2461,9 @@ void AFortAthenaAIBotController::HookCallSites()
     {
         Finder::ResolveBotOverrideSkillLive(Member_Skill.GetOffsetChecked());
     }
-    if (AffiliationDefault && Member_AIEvaluators.IsAvailable())
+    if (AffiliationDefault && AIEvaluatorsOffset() > 0)
     {
-        FindGetOrCreateAIEvaluator(Member_AIEvaluators.GetOffsetChecked());
+        FindGetOrCreateAIEvaluator(AIEvaluatorsOffset());
     }
     if (!Member_CachedBotManager.IsAvailable() || !Member_BotPlayerName.IsAvailable())
     {
@@ -2653,11 +2653,41 @@ UActorComponent* AFortAthenaAIBotController::GetNpcPatrollingComponent()
 UObject* AFortAthenaAIBotController::GetOrCreateAIEvaluator(UClass* EvaluatorClass)
 {
 #if WITH_SERVER_CODE
-    const bool bFound = Member_AIEvaluators.IsAvailable() && FindGetOrCreateAIEvaluator(Member_AIEvaluators.GetOffsetChecked());
-    return bFound && EvaluatorClass ? Natives::AFortAthenaAIBotController_GetOrCreateAIEvaluator(this, EvaluatorClass) : nullptr;
+    void* const Owner = Member_AIEvaluators.IsAvailable() ? static_cast<void*>(this) : GetAIEvaluatorComponent();
+    const bool bFound = Owner && AIEvaluatorsOffset() > 0 && FindGetOrCreateAIEvaluator(AIEvaluatorsOffset());
+    return bFound && EvaluatorClass ? Natives::AFortAthenaAIBotController_GetOrCreateAIEvaluator(Owner, EvaluatorClass) : nullptr;
 #else
     return nullptr;
 #endif
+}
+
+UFortAthenaAIEvaluatorComponent* AFortAthenaAIBotController::GetAIEvaluatorComponent() const
+{
+    if (!UFortAthenaAIEvaluatorComponent::HasAIEvaluators())
+    {
+        return nullptr;
+    }
+    const TArray<UActorComponent*> Components = GetComponentsByClass(UFortAthenaAIEvaluatorComponent::StaticClass());
+    return Components.Num() > 0 ? static_cast<UFortAthenaAIEvaluatorComponent*>(Components[0]) : nullptr;
+}
+
+TArray<UObject*> AFortAthenaAIBotController::GetAIEvaluators() const
+{
+    if (Member_AIEvaluators.IsAvailable())
+    {
+        return AIEvaluators;
+    }
+    const UFortAthenaAIEvaluatorComponent* const Component = GetAIEvaluatorComponent();
+    return Component ? Component->AIEvaluators : TArray<UObject*>();
+}
+
+int32_t AFortAthenaAIBotController::AIEvaluatorsOffset()
+{
+    if (Member_AIEvaluators.IsAvailable())
+    {
+        return Member_AIEvaluators.GetOffsetChecked();
+    }
+    return UFortAthenaAIEvaluatorComponent::HasAIEvaluators() ? UFortAthenaAIEvaluatorComponent::AIEvaluatorsOffset() : -1;
 }
 
 bool AFortAthenaAIBotController::AddHandleDestroyed()
@@ -2670,6 +2700,7 @@ bool AFortAthenaAIBotController::AddHandleDestroyed()
         UClass* const ParentClass = LootClass ? LootClass->GetSuperClass() : nullptr;
         UObject* const ParentDefault = ParentClass ? ParentClass->GetDefaultObject(false) : nullptr;
         const UProperty* const ControllerProperty = LootClass ? LootClass->FindPropertyByName(FName(L"CachedBotController", FNAME_Find)) : nullptr;
+        // Not from 14.00 on: the evaluators' component there calls OnDeInit itself as it ends (UFortAthenaAIEvaluatorComponent).
         if (!LootDefault || !ControllerProperty || !Member_AIEvaluators.IsAvailable() || !AActor::HasOnDestroyed()
             || !Finder::ResolveLootEvaluatorControllerDelegatesLive(*reinterpret_cast<void***>(LootDefault), ParentDefault ? *reinterpret_cast<void***>(ParentDefault) : nullptr, 0x70,
                 ControllerProperty->GetOffset_ForInternal(), LootClass->GetPropertiesSize(), StaticClass()->GetPropertiesSize()))

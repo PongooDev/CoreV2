@@ -28925,7 +28925,8 @@ bool Finder::ResolveGetOrCreateAIEvaluatorLive(void** ServiceVTable, void** Pare
     }
     ++Searches;
     // 13.00 CL-13649278: the service's OnBecomeRelevant 0x1C8E5A0 calls its GetAIEvaluator 0x1C89BD0, which calls the bot
-    // controller's 0x1C72480, which starts by walking AIEvaluators (`lea r14, [rcx+558h]`).
+    // controller's 0x1C72480, which starts by walking AIEvaluators (`lea r14, [rcx+558h]`). 14.00 CL-14211474: the array is
+    // UFortAthenaAIEvaluatorComponent's (`lea r15, [rcx+0B0h]`, 0x1E28D50 called by 0x1E410B0).
     const auto ReadsEvaluators = [AIEvaluatorsOffset](uintptr_t Function)
     {
         const uintptr_t Site = FindInstruction(Function + 2, Function + 0x30, { AIEvaluatorsOffset & 0xFF, (AIEvaluatorsOffset >> 8) & 0xFF, 0x00, 0x00 });
@@ -28937,7 +28938,7 @@ bool Finder::ResolveGetOrCreateAIEvaluatorLive(void** ServiceVTable, void** Pare
         return bReadable ? Finder::DecodedDirectCalls(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>{};
     };
     uintptr_t Found = 0;
-    for (int32_t Slot = 0; ServiceVTable && AIEvaluatorsOffset > 0xFF && Slot < Slots; ++Slot)
+    for (int32_t Slot = 0; ServiceVTable && AIEvaluatorsOffset > 0x7F && Slot < Slots; ++Slot)
     {
         const uintptr_t Function = VTableEntry(ServiceVTable, Slot);
         if (!Function || (ParentVTable && reinterpret_cast<uintptr_t>(ParentVTable[Slot]) == Function))

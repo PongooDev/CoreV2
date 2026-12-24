@@ -115,6 +115,7 @@
 #include "Online/FortGameSession.h"
 #include "Online/FortHotfixManager.h"
 #include "Online/FortMcpProfileWorld.h"
+#include "AI/FortAIBuddy.h"
 #include "AI/FortAIGoalManager.h"
 #include "Building/BGAConsumableSpawner.h"
 #include "Building/BuildingActor.h"
@@ -854,6 +855,8 @@ static void InstallHooks()
             AFortDagwoodVehicle::HookCallSites();
             // ... and a Gas Can or a pump fills the tank (the second interaction, stripped).
             AFortDagwoodVehicle::HookInteract();
+            // 12.60+: Bud the Mushroom takes the wood he is fed (stripped).
+            AFortAIBuddy::HookCallSites();
             // 8.20+: a player's map and world markers shown to their squad.
             UAthenaMarkerComponent::HookVTables();
             // 8.40's Air Royale: the mutator's planes and its floating upgrades (#609, #611).

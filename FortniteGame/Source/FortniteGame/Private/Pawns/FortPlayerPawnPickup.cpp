@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Pawns/FortPlayerPawn.h"
+#include "Athena/AI/CoreAthenaBotController.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/Mutators/FortAthenaMutator_Ashton.h"
@@ -324,6 +325,7 @@ namespace
         ItemType,
         CannotInteract,
         TooYoung,
+        AutoPickupDisabled,
         Count,
     };
 }
@@ -497,6 +499,16 @@ void AFortPlayerPawnAthena::OnCapsuleBeginOverlap(UPrimitiveComponent* Overlappe
             LogRefusal(EAutoPickupRefusal::TooYoung, this, OtherActor, FString::Printf(L"the pickup is %.2fs old, younger than %.2fs", Age, AutoPickupMinPickupAge));
             return;
         }
+    }
+
+    // Its next check: nothing for a pawn with Gameplay.Status.AutoPickupDisabled (12.61 0x2346840). Henchmen, robots and
+    // bosses have it in their pawn's GameplayTags (12.00's BP_MangPlayerPawn_Parent, 14.00's BP_GasketPlayerPawn_Base), so
+    // the floor loot they patrol over stays for the players. A build without the tag finds no name here.
+    static const FName AutoPickupDisabled(L"Gameplay.Status.AutoPickupDisabled", FNAME_Find);
+    if (FCoreAthenaBotController::HasMatchingGameplayTag(this, AutoPickupDisabled))
+    {
+        LogRefusal(EAutoPickupRefusal::AutoPickupDisabled, this, OtherActor, L"the pawn has Gameplay.Status.AutoPickupDisabled");
+        return;
     }
 
     static bool bPickedUpOnce = false;

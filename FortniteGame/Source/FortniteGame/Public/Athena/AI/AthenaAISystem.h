@@ -32,7 +32,7 @@ public:
         else if (Natives::UAthenaAISystem_StartPlayPerceptionSettings)
         {
             // 13.00 inlines it into StartPlay's step, which reads the world's game mode's AISettings: Core's one caller
-            // (AFortGameModeAthena::SetAISettings) has stored Settings there first.
+            // (AFortGameModeAthena::OverrideAISettings) has stored Settings there first.
             Natives::UAthenaAISystem_StartPlayPerceptionSettings(this);
         }
     }

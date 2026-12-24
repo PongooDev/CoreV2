@@ -222,7 +222,7 @@ public:
     // 6.20's Deimos playlists, the Fortnitemares Cube Monsters, have Athena_AI_Settings), which OnGivenMatchAssignment
     // gives the game mode with the playlist. 5.30 strips it with that part of OnGivenMatchAssignment
     // (AFortGameStateAthena::SetCurrentPlaylistId's steps, Core's restoration).
-    void SetAISettings(UObject* InAISettings);
+    void OverrideAISettings(UObject& NewAISettings);
 
     // The matchmaking service's assignment of a match to the server (the game session's delegate, on its vtable slot):
     // AFortGameMode's (the match options), then the game state's playlist, the match's player count and its warmup's

@@ -7314,28 +7314,26 @@ void AFortGameModeAthena::ScoreBuildingConstructionHK(AFortGameModeAthena* This,
     ScoreBuildingConstructionOG(This, Builder, Building);
 }
 
-void AFortGameModeAthena::SetAISettings(UObject* InAISettings)
+void AFortGameModeAthena::OverrideAISettings(UObject& NewAISettings)
 {
 #if WITH_SERVER_CODE
     // 5.21's (0xBD80F0): the game mode keeps them, and hands them to the world's navigation system when it is a
     // UAthenaNavSystem (0xA25260, a timer of its own; Core's Battle Royale navigation is its own, AthenaNavSystem.cpp).
+    // 21.40's (0x148FD3430) applies their NavigationSystemConfig there. Left out: in 14.00's paks only Mash's and DADBRO's
+    // settings have one, with nothing set in it, and 9.30's Mash takes its level's AthenaNavSystemConfigOverride.
     if (!HasAISettings())
     {
         return;
     }
-    AISettings = InAISettings;
-    if (!InAISettings)
-    {
-        return;
-    }
+    AISettings = &NewAISettings;
     // 6.x's Battle Royale AI hears the players' footsteps through the world's UAthenaAISystem, whose StartPlay (6.20
     // CL-4497486 0xAABEA0) hands the game mode's AISettings to its perception manager as the world begins play. Here
-    // they come later (the match's playlist, after the map loaded), so the perception manager takes them now, the way
-    // 21.40's UAthenaAISystem::OnAISettingsUpdated has it. Without them it makes no footstep noise, and the Cube
-    // Monsters only went for a player who hit them or bumped into them (#428).
+    // they come later (the match's playlist, after the map loaded), so the perception manager takes them now, as 21.40's
+    // does (the only caller of its UAthenaAISystem::OnAISettingsUpdated, 0x15332BC90). Without them it makes no footstep
+    // noise, and the Cube Monsters only went for a player who hit them or bumped into them (#428).
     if (UAthenaAISystem* AthenaAISystem = UAthenaAISystem::Get(GetWorld()))
     {
-        AthenaAISystem->OnAISettingsUpdated(InAISettings);
+        AthenaAISystem->OnAISettingsUpdated(&NewAISettings);
     }
     // 6.20's (CL-4497486) Battle Royale AI is the match's own: AFortGameModeAthena::CreateAIDirector (0xC67A90, slot
     // 0x180) makes the zone's AI director (AFortGameModeZone::CreateAIDirector, the AIDirectors entry the constructor
@@ -7346,6 +7344,8 @@ void AFortGameModeAthena::SetAISettings(UObject* InAISettings)
     // 🟡 Inferred: that Epic's 6.20 makes them here, once the playlist's settings arrive, the way PostInitializeComponents
     // does (each only while the game mode has none). The function that did it is stripped with OnGivenMatchAssignment's
     // playlist part; the settings' two flags and the director's "initial MaxActiveAlive override" are read nowhere else.
+    // 21.40 doesn't show it either: PostInitializeComponents (0x149E31450) makes the two, and neither this function, nor its
+    // caller, nor OnPlaylistDataLoaded (0x148FD1A70) does.
     // A director made now still gets its WorldReady: the world manager's Tick hands it to every actor that registered
     // since, while it runs (AFortWorldManager, 0xFD5970 case WMS_Running -> 0xFEB580).
     const int32_t DirectorIndex = Natives::AFortGameModeZone_CreateAIDirectorIndex;
@@ -7362,7 +7362,7 @@ void AFortGameModeAthena::SetAISettings(UObject* InAISettings)
     }
     AFortAIDirector* Director = AIDirector;
     AFortAIGoalManager* GoalManager = AIGoalManager;
-    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale AI: the match's AI settings are %s: AI director %s, goal manager %s"), *InAISettings->GetName(),
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale AI: the match's AI settings are %s: AI director %s, goal manager %s"), *NewAISettings.GetName(),
         Director ? *reinterpret_cast<UObject*>(Director)->GetFullName() : DirectorIndex >= 0 ? L"none (the settings allow none)" : L"none (CreateAIDirector's slot wasn't found)",
         GoalManager ? *reinterpret_cast<UObject*>(GoalManager)->GetName() : L"none");
 #endif

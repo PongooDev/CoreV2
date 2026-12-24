@@ -67,14 +67,15 @@ static void TakePlaylist(AFortGameStateAthena* GameState, AFortGameModeAthena* G
     {
         GameState->AirCraftBehavior = Playlist->AirCraftBehavior;
     }
-    // AFortGameModeAthena::SetAISettings (5.21 0xBD80F0), stripped with it from 5.30: Battle Royale's own playlists
-    // have none; 6.20's Fortnitemares (the Deimos playlists) bring the Cube Monsters' AI director with theirs.
+    // AFortGameModeAthena::OverrideAISettings (5.21 0xBD80F0; 21.40's SetCurrentPlaylistId, 0x149039300, calls it here too),
+    // stripped with it from 5.30: Battle Royale's own playlists have none; 6.20's Fortnitemares (the Deimos playlists) bring
+    // the Cube Monsters' AI director with theirs.
     UObject* PlaylistAISettings = UFortPlaylistAthena::HasAISettings() ? static_cast<UObject*>(Playlist->AISettings) : nullptr;
     if (PlaylistAISettings && GameMode && AFortGameModeAthena::HasAISettings())
     {
         UE_LOG(LogFortGameStateAthena, Log, TEXT("PLAYLIST: %s has AI settings (%s), the game mode takes them"), *Playlist->PlaylistNameText(),
             *PlaylistAISettings->GetName());
-        GameMode->SetAISettings(PlaylistAISettings);
+        GameMode->OverrideAISettings(*PlaylistAISettings);
     }
     // 0xBD2710 and LoadCurrentPlaylistData are what OnRep_CurrentPlaylistData does (5.21 0xBD7770, 5.30 0xBEC6C0),
     // whose "(Client Only)" log shows on the server. 6.01's is OnRep_CurrentPlaylistInfo (0xC1DFF0), the same steps.

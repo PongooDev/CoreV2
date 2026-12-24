@@ -557,6 +557,14 @@ static void TellSquadBots(AFortPlayerState* MarkerOwner, const FFortClientMarker
     {
         return;
     }
+    // An AI that isn't one of the match's players has squad 0 (a Marauder has its own). 🟡 That 0 means no squad is Core's
+    // reading, not Epic's text (the server half is stripped on 12.61 too): the men near it are alerted by
+    // UFortAthenaAIBotEvaluator_PropagateAwareness (intact on 12.61, 13.20, 13.40 and 14.00, there 0x1E3C980), which asks
+    // for no squad. Taken as a squad, one henchman's marker alerted every henchman of the map.
+    if (OwnerState && static_cast<uint8_t>(OwnerState->SquadId) == 0 && UFortServerBotManagerAthena::IsNonParticipant(reinterpret_cast<const UObject*>(OwnerState->GetOwner())))
+    {
+        return;
+    }
     UWorld* const World = OwnerState ? MarkerOwner->GetWorld() : nullptr;
     AGameStateBase* const GameState = World ? World->GetGameState() : nullptr;
     if (!GameState)

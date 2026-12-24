@@ -2204,6 +2204,12 @@ bool AFortPlayerController::DropInventoryItem(const FGuid& ItemGuid, int32_t Cou
     }
 
     const int32_t DropCount = FMath::Min(Count, static_cast<int32_t>(ItemEntry.Count));
+    // An item the profile was sent in the middle of the mission and that hasn't worn yet (ModDurability): marked at the
+    // entry's default, 1.0, whoever picks it up would break it within its first uses.
+    if (!HasServerModDurability() && !AFortGameModeAthena::GetCurrent(this))
+    {
+        Inventory->InitializeLoadedDurability(WorldItem);
+    }
     WorldItem->SetDurability(ItemEntry.Durability);
     // A gadget's charges (11.00's Bandage Bazooka) go with the pickup, before RemoveGadgetData takes its attribute set.
     AFortPlayerControllerZone::KeepGadgetTrackedAttributes(WorldItem, Pawn);

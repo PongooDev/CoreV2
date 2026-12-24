@@ -20952,12 +20952,26 @@ uint8_t* Finder::PawnPendingDestroyLogoutDropCall()
     return reinterpret_cast<uint8_t*>(Sites[0]);
 }
 
+// Whether the virtual call at Site is made on the function's first parameter after this (rdx), kept in a register till then:
+// mov reg, rdx; mov rax, [rdx]; mov rcx, reg right before call [rax+slot].
+static bool IsCalledOnParameter(uintptr_t Function, uintptr_t Site)
+{
+    if (Site < Function + 3 || (Byte(Site - 3) & 0xFE) != 0x48 || Byte(Site - 2) != 0x8B || (Byte(Site - 1) & 0xF8) != 0xC8 || Byte(Site + 1) != 0x90)
+    {
+        return false;
+    }
+    const int32_t Register = (Byte(Site - 3) & 1) << 3 | (Byte(Site - 1) & 7);
+    const uintptr_t Copy = FindInstruction(Function, Site - 3, { 0x48 | (Register >> 3 << 2), 0x8B, 0xC2 | ((Register & 7) << 3) });
+    return FindInstruction(Copy, Site - 3, { 0x48, 0x8B, 0x02 }) != 0;
+}
+
 uint8_t* Finder::OnNetCleanupForPlayerLogoutDropCall()
 {
     // AFortGameStateZone::OnNetCleanupForPlayer (21.40 slot 361, 0x149E92560; 9.41 slot 0x136, 0x1517080; 12.21 0x1D9AF90),
     // which AFortPlayerController::OnNetCleanup calls (9.41 0x1960750): DropItemsOnPawnDestruction(Logout, no tags, no pawn,
-    // &bool) and nothing else, a function of 0x6A bytes. Looked for in the game state's own vtable: the drop's slot with
-    // Logout in edx, lea edx, [r9+1] (41 8D 51 01; r9 is the null pawn).
+    // &bool) and nothing else, a function of 0x67 bytes. Looked for in the game state's own vtable: the drop's slot, called
+    // on the function's own parameter, the controller (another class has another function in that slot), with a null pawn
+    // and Logout: xor r9d, r9d; lea edx, [r9+1]. The images of 7.40 to 14.00 read have the same bytes but for the slot.
     const int32_t DropSlot = Natives::AFortPlayerController_ShouldDropItemsBasedOnTagsIndex - 1;
     void** ZoneVTable = DropSlot > 0 ? CdoVTable(L"/Script/FortniteGame.FortGameStateZone") : nullptr;
     if (!ZoneVTable)
@@ -20974,7 +20988,12 @@ uint8_t* Finder::OnNetCleanupForPlayerLogoutDropCall()
         }
         const uintptr_t End = Finder::FunctionEnd(Function);
         const uintptr_t Site = End > Function && End - Function < 0x100 ? FindVirtualCall(Function, End) : 0;
-        if (Site && VirtualSlot(Site) == DropSlot && FindInstruction(Function, Site, { 0x41, 0x8D, 0x51, 0x01 }) && std::find(Sites.begin(), Sites.end(), Site) == Sites.end())
+        if (!Site || VirtualSlot(Site) != DropSlot || !IsCalledOnParameter(Function, Site))
+        {
+            continue;
+        }
+        const uintptr_t NullPawn = FindInstruction(Function, Site, { 0x45, 0x33, 0xC9 });
+        if (FindInstruction(NullPawn, Site, { 0x41, 0x8D, 0x51, 0x01 }) && std::find(Sites.begin(), Sites.end(), Site) == Sites.end())
         {
             Sites.push_back(Site);
         }

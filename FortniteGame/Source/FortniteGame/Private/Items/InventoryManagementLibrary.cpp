@@ -12,6 +12,8 @@
 #include "Items/FortItemDefinition.h"
 #include "Items/FortPickup.h"
 #include "Logging/LogMacros.h"
+#include "Minigame/FortMinigame.h"
+#include "Minigame/FortMinigameItemListComponent.h"
 #include "Natives.h"
 #include "Pawns/FortAIPawn.h"
 #include "Pawns/FortPlayerPawn.h"
@@ -19,6 +21,7 @@
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/StructOnScope.h"
+#include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 #include "Weapons/FortProjectileMovementComponent.h"
 
@@ -63,6 +66,44 @@ static UClass* FindDroppedActorClass(const UFortItemDefinition* ItemDefinition)
     UClass* const ActorClass = static_cast<UClass*>(*Property->ContainerPtrToValuePtr<UObject*>(ThrowAbility->GetDefaultObject()));
     return FindComponentProperty(ActorClass, UFortItemEntryComponent::StaticClass()) ? ActorClass : nullptr;
 }
+
+// Whether a Creative device that takes dropped items lies under the toss while no game runs. 14.00's BP_Creative_ItemSpawner
+// (HandleDropAreaOverlap) and PickupItemListComponent (AddItemToQueue) take an AFortPickupAthena and nothing else, and only
+// between games. The reach is the toss itself and the device's own colliding bounds, seen from above.
+static bool IsTossedOntoItemListDevice(AFortPawn* Dropper, const FVector& TossLocation)
+{
+    if (!UFortMinigameItemListComponent::StaticClass() || !AFortPlayerControllerAthena::IsCreativeMatch(Dropper))
+    {
+        return false;
+    }
+    const AFortPlayerControllerAthena* const PlayerController = Cast<AFortPlayerControllerAthena>(static_cast<AController*>(Dropper->Controller));
+    const AFortMinigame* const Minigame = PlayerController ? PlayerController->GetMinigame() : nullptr;
+    if (!PlayerController || (Minigame && AFortMinigame::HasCurrentState() && Minigame->CurrentState != EFortMinigameState::GetPreGame()))
+    {
+        return false;
+    }
+    const FVector Start = Dropper->GetTransform().GetLocation();
+    const float TossX = TossLocation.X - Start.X;
+    const float TossY = TossLocation.Y - Start.Y;
+    const float TossSizeSquared = TossX * TossX + TossY * TossY;
+    for (TObjectIterator<UFortMinigameItemListComponent> It(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)); It; ++It)
+    {
+        const AActor* const Device = It->GetOwner();
+        if (!Device || reinterpret_cast<const UObject*>(Device)->GetWorld() != Dropper->GetWorld())
+        {
+            continue;
+        }
+        FVector Origin;
+        FVector Extent;
+        Device->GetActorBounds(true, Origin, Extent);
+        const float Along = TossSizeSquared > 0.0f ? FMath::Clamp(((Origin.X - Start.X) * TossX + (Origin.Y - Start.Y) * TossY) / TossSizeSquared, 0.0f, 1.0f) : 0.0f;
+        if (FMath::Abs(Start.X + TossX * Along - Origin.X) <= Extent.X && FMath::Abs(Start.Y + TossY * Along - Origin.Y) <= Extent.Y)
+        {
+            return true;
+        }
+    }
+    return false;
+}
 #endif
 
 AActor* UFortItemEntryComponent::SpawnDroppedActor(AFortPawn* Dropper, const FFortItemEntry& ItemEntry, const FVector& TossLocation)
@@ -75,7 +116,7 @@ AActor* UFortItemEntryComponent::SpawnDroppedActor(AFortPawn* Dropper, const FFo
     // entry is handed over (SetOwnedItem) instead of taken (TakeItemFromInventoryOwner, which marks it dropped as here).
     const UFortItemDefinition* const ItemDefinition = ItemEntry.ItemDefinition;
     UClass* const ActorClass = Dropper ? FindDroppedActorClass(ItemDefinition) : nullptr;
-    if (!ActorClass)
+    if (!ActorClass || IsTossedOntoItemListDevice(Dropper, TossLocation))
     {
         return nullptr;
     }

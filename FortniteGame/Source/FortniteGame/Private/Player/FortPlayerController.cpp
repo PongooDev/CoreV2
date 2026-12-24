@@ -2268,7 +2268,8 @@ AActor* AFortPlayerController::TossDropPickup(const FFortItemEntry& DropEntry, c
     }
 
     const FTransform PawnTransform = Pawn->GetTransform();
-    if (AActor* const DroppedActor = UFortItemEntryComponent::SpawnDroppedActor(Pawn, DropEntry, GetDropTossLocation(PawnTransform, TossOverrideData)))
+    const FVector TossLocation = GetDropTossLocation(PawnTransform, TossOverrideData);
+    if (AActor* const DroppedActor = UFortItemEntryComponent::SpawnDroppedActor(Pawn, DropEntry, TossLocation))
     {
         return DroppedActor;
     }
@@ -2282,7 +2283,7 @@ AActor* AFortPlayerController::TossDropPickup(const FFortItemEntry& DropEntry, c
     // set here. Creative's Item Spawner (Trap_Floor_Minigame_Spawner) only takes a pickup that lands in its DropBox
     // when BlueprintCanInteract(GetPawnWhoDroppedPickup()) passes.
     Pickup->PawnWhoDroppedPickup = Pawn;
-    Pickup->TossPickup(GetDropTossLocation(PawnTransform, TossOverrideData), Pawn, 0);
+    Pickup->TossPickup(TossLocation, Pawn, 0);
     // Said, so a drop the player didn't make (#344: ammo "appearing" at a player) shows in the server log.
     UE_LOG(LogFortPlayerController, Log, TEXT("Drop: %s drops %d %s as %s"), *GetName(), static_cast<int32_t>(DropEntry.Count), *ItemDefinition->GetName(), *Pickup->GetName());
     // 8.20 (CL-5625478) registers Athena.NotifyPickupSpawned as a native tag (FFortGameplayTags +0x1718, set up

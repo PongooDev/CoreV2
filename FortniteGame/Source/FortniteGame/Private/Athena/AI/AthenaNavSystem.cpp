@@ -274,10 +274,11 @@ static UNavigationSystem* CreateNavigationSystem(UWorld* World)
 //           size, cell size and height, Detour's origin and tile width and height, CRC32 of all of it
 //   records: "TILE", tile x, y, layer count, then per layer: layer, size, CRC32, the dtMeshTile data
 // 2 when the server's static meshes have their navigation collision (UNavCollision::CreateOnServer, 8.30+): their
-// tiles hold the buildings, so a cache of tiles built on the landscape alone isn't read.
+// tiles hold the buildings, so a cache of tiles built on the landscape alone isn't read. 3 when that collision has its
+// geometry (mirrored pieces the right way up).
 static uint32_t TileCacheFormatVersion()
 {
-    return UNavCollision::IsCreatedOnServer() ? 2 : 1;
+    return UNavCollision::IsGatheredOnServer() ? 3 : UNavCollision::IsCreatedOnServer() ? 2 : 1;
 }
 static constexpr uint32_t TileCacheMagic = 'V' << 24 | 'A' << 16 | 'N' << 8 | 'C';
 static constexpr uint32_t TileRecordMagic = 'E' << 24 | 'L' << 16 | 'I' << 8 | 'T';
@@ -2142,7 +2143,7 @@ namespace
     };
     constexpr uint32_t IslandFileMagic = 'L' << 24 | 'S' << 16 | 'I' << 8 | 'C';
     // Raise it when Core changes what a tile is built from (UNavCollision, the digest).
-    constexpr uint32_t IslandFileVersion = 2;
+    constexpr uint32_t IslandFileVersion = 3;
     constexpr int64_t MaxIslandFileSize = 1024ll * 1024 * 1024;
 
     // The file as the worker read it. The navmesh points into Bytes (Core keeps the data: addTile's flags are 0), so it has to

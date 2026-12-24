@@ -4,6 +4,7 @@
 #include "UObject/Object.h"
 
 class UBodySetup;
+struct FByteBulkData;
 
 // A static mesh's navigation collision (UE 4.20's NavigationSystem module, which Fortnite takes from 4.2; UNavCollisionBase
 // stays in Engine). UStaticMesh::PostLoad gives every mesh with navigation data one, through
@@ -51,9 +52,27 @@ public:
     // (UStaticMesh::CreateNavCollision). Meshes loaded from then on get theirs in their own PostLoad. Nothing on builds
     // without bCreateOnClient (before 4.2). Creative servers (#602) run it once their playlist has loaded.
     static void CreateOnServer();
+    // UNavCollision::GatherCollision, the build's own: clears the collision, then fills it from the mesh's body setup when
+    // bGatherConvexGeometry is on, as the cook does (13.40 0x506F300, 14.00 0x517C970).
+    void GatherCollision();
     // Whether CreateOnServer has given this server's static meshes their navigation collision.
     static bool IsCreatedOnServer() { return bCreatedOnServer; }
+    // Whether they have their geometry too (HookGetCookedData).
+    static bool IsGatheredOnServer() { return bGatheredOnServer; }
 
 private:
+    // UNavCollision::GetCookedData with the part the cooked builds leave out (WITH_EDITOR: a format that isn't there is made,
+    // FDerivedDataNavCollisionCooker's GatherCollision). Epic's servers load it cooked; the client paks have none, so Setup
+    // left the collision empty and ExportGeometry had nothing to give. The navmesh was then built from the body setup itself
+    // (FRecastGeometryExport::ExportRigidBodySetup), whose boxes and convexes keep their triangles' order for a mirrored
+    // component (13.40 0x5098C00, 0x5097150; ExportCustomMesh 0x5098870, which this data goes through, turns them over). A
+    // mirrored solid then had its walkable side at the bottom: a thick floor got no navmesh at all (13.40's Fortilla: 24 of
+    // the 26 mirrored floating floors, with the henchmen's patrol points on them).
+    static FByteBulkData* GetCookedDataCall(UNavCollision* This, FName Format);
+    // Setup's one call of GetCookedData, made right after it cleared the collision. False, and nothing changed, when the
+    // build's functions aren't found.
+    static bool HookGetCookedData(UNavCollision* Default);
+
     static inline bool bCreatedOnServer = false;
+    static inline bool bGatheredOnServer = false;
 };

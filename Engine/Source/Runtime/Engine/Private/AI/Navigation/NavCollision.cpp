@@ -2,7 +2,10 @@
 #include "AI/Navigation/NavCollision.h"
 #include "Engine/StaticMesh.h"
 #include "Finder.h"
+#include "HAL/PlatformTime.h"
+#include "Hooks.h"
 #include "Logging/LogMacros.h"
+#include "Packed.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
@@ -68,6 +71,70 @@ void UNavCollision::PostInitProperties()
     }
 }
 
+// GatherCollision and GetCookedData aren't virtual or reflected: HookGetCookedData finds them.
+static void (*GatherCollisionNative)(UNavCollision*) = nullptr;
+static FByteBulkData* (*GetCookedDataNative)(UNavCollision*, FName) = nullptr;
+
+void UNavCollision::GatherCollision()
+{
+    if (GatherCollisionNative)
+    {
+        GatherCollisionNative(this);
+    }
+}
+
+FByteBulkData* UNavCollision::GetCookedDataCall(UNavCollision* This, FName Format)
+{
+    FByteBulkData* const CookedData = GetCookedDataNative(This, Format);
+    if (!CookedData)
+    {
+        // Setup reads the data returned into the collision; with none it leaves the collision as gathered.
+        This->GatherCollision();
+    }
+    return CookedData;
+}
+
+bool UNavCollision::HookGetCookedData(UNavCollision* Default)
+{
+    const int32_t SetupIndex = UStaticMesh::NavCollisionSetupIndex();
+    const uintptr_t Setup = SetupIndex >= 0 ? reinterpret_cast<uintptr_t>((*reinterpret_cast<void* const* const*>(Default))[SetupIndex]) : 0;
+    // Setup's first two direct calls: ClearCollision, then GetCookedData (4.1 to 14.00; CL 14211474: Setup 0x5192110,
+    // ClearCollision 0x5174580, GetCookedData 0x517F410).
+    const auto SetupCalls = Setup ? Finder::DecodedDirectCalls(Setup) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    if (SetupCalls.size() < 2)
+    {
+        UE_LOG(LogNavigation, Warning, TEXT("Finder: UNavCollision::GetCookedData not found (UNavCollision::Setup's second call): static meshes' navigation collision stays empty"));
+        return false;
+    }
+    const uintptr_t ClearCollision = SetupCalls[0].second;
+    const auto [GetCookedDataSite, GetCookedData] = SetupCalls[1];
+    // ClearCollision's only other caller is GatherCollision, whose first call it is.
+    uintptr_t Gather = 0;
+    int32_t Callers = 0;
+    for (const uintptr_t Call : Finder::CallsTo(ClearCollision, false))
+    {
+        for (const uintptr_t Owner : Finder::OwningFunctions(Call))
+        {
+            if (Owner != Setup && Owner != Gather)
+            {
+                Gather = Owner;
+                ++Callers;
+            }
+        }
+    }
+    const auto GatherCalls = Callers == 1 ? Finder::DecodedDirectCalls(Gather) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    if (GatherCalls.empty() || GatherCalls[0].second != ClearCollision)
+    {
+        UE_LOG(LogNavigation, Warning, TEXT("Finder: UNavCollision::GatherCollision not found (%d other callers of ClearCollision +0x%llX): static meshes' navigation collision stays empty"),
+            Callers, ClearCollision - Finder::ImageBase());
+        return false;
+    }
+    GatherCollisionNative = reinterpret_cast<void (*)(UNavCollision*)>(Gather);
+    GetCookedDataNative = reinterpret_cast<FByteBulkData* (*)(UNavCollision*, FName)>(GetCookedData);
+    UE_LOG(LogNavigation, Log, TEXT("Finder: UNavCollision::GatherCollision is +0x%llX, GetCookedData +0x%llX"), Gather - Finder::ImageBase(), GetCookedData - Finder::ImageBase());
+    return Hooks::RedirectCall(L"UNavCollision::Setup -> GetCookedData", reinterpret_cast<uint8_t*>(GetCookedDataSite), reinterpret_cast<void*>(&GetCookedDataCall));
+}
+
 void UNavCollision::CreateOnServer()
 {
     // Once: Save the World and 8.30+ Battle Royale at boot, older Creative once its playlist has loaded.
@@ -113,6 +180,11 @@ void UNavCollision::CreateOnServer()
         Default->PostInitProperties();
     }
 
+    // 13.00 (CL-13649278) and later. The functions are found from 4.1 on, but what older builds' navmeshes become with the
+    // geometry hasn't been seen: they wait for a start of one of them.
+    bGatheredOnServer = Packed::Changelist() >= 13649278 && HookGetCookedData(Default);
+    const double GatherStart = FPlatformTime::Seconds();
+
     int32_t Meshes = 0;
     int32_t Had = 0;
     int32_t Created = 0;
@@ -133,6 +205,7 @@ void UNavCollision::CreateOnServer()
         Created += Mesh->NavCollision ? 1 : 0;
     }
     bCreatedOnServer = true;
-    UE_LOG(LogNavigation, Log, TEXT("UNavCollision: static meshes get their navigation collision on this server (bCreateOnClient %s); of the %d loaded, %d had one, %d got one now"),
-        bWasCreateOnClient ? TEXT("was on") : TEXT("turned on and the class default's PostInitProperties run again"), Meshes, Had, Created);
+    UE_LOG(LogNavigation, Log, TEXT("UNavCollision: static meshes get their navigation collision on this server (bCreateOnClient %s); of the %d loaded, %d had one, %d got one now (%s, %.0f ms)"),
+        bWasCreateOnClient ? TEXT("was on") : TEXT("turned on and the class default's PostInitProperties run again"), Meshes, Had, Created,
+        bGatheredOnServer ? TEXT("with its geometry") : TEXT("empty"), (FPlatformTime::Seconds() - GatherStart) * 1000.0);
 }

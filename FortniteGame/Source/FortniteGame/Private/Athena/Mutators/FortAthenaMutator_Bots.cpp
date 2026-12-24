@@ -268,6 +268,12 @@ bool AFortAthenaMutator_Bots::IsForced() const
     return ForcedMutator.Get() == this;
 }
 
+bool AFortAthenaMutator_Bots::HasForced(UWorld* World)
+{
+    AFortAthenaMutator_Bots* const Mutator = ForcedMutator.Get();
+    return Mutator && World && reinterpret_cast<AActor*>(Mutator)->GetWorld() == World;
+}
+
 FString AFortAthenaMutator_Bots::DescribeSpawningInfos() const
 {
 #if WITH_SERVER_CODE

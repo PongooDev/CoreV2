@@ -38,6 +38,7 @@ public:
     // (BP_GalileoPlayerController_C, the Star Wars event's stormtroopers from BP_Galileo_Spawner); 21.40 has it on the
     // controller, the player state and the spawner's bot affiliation. Builds without it have only player bots.
     DefineBitfieldUProperty(bIsAnAthenaGameParticipant)
+    DefineBitfieldUProperty(bCanBeRespawnedOnDeath)
     bool IsAnAthenaGameParticipant() const { return !Member_bIsAnAthenaGameParticipant.IsAvailable() || bIsAnAthenaGameParticipant; }
     static bool HasIsAnAthenaGameParticipant() { return StaticClass() && Member_bIsAnAthenaGameParticipant.IsAvailable(); }
     static bool HasInventory() { return StaticClass() && Member_Inventory.IsAvailable(); }
@@ -221,6 +222,9 @@ public:
     // Core's: the weapons of the playlist's loadout, in place of another of its loadouts'. With each pawn where the playlist
     // has no chests or ammo boxes to find one in (NotifyPawnLoaded), and at Knockout's new round.
     void GivePlaylistLoadout(bool bInitialSpawn);
+    // Core's: whether the bot comes back where the mode's rules let its players (bCanBeRespawnedOnDeath, which the pawn's
+    // death reads through SetRespawnAfterDeathTimer once the game mode's IsRespawningAllowed has said yes).
+    void SetCanBeRespawnedOnDeath(bool bInCanBeRespawnedOnDeath);
     // Core's: every item of these types but the pickaxe goes, without a pickup (Knockout's new round).
     void RemoveItemsOfTypes(const TArray<EFortItemType>& ItemTypes);
     // Redirects UFortAthenaBTService_JumpOffBus's observer call (Natives::AFortAthenaAIBotController_ExitAircraftCall) to

@@ -18,6 +18,7 @@
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/Mutators/FortAthenaMutator_BasicLimitedLives.h"
+#include "Athena/Mutators/FortAthenaMutator_Bots.h"
 #include "Athena/Mutators/FortAthenaMutator_Crucible.h"
 #include "Athena/Mutators/FortAthenaMutator_GG.h"
 #include "Athena/Mutators/FortAthenaMutator_Gibson.h"
@@ -981,6 +982,14 @@ void AFortAthenaAIBotController::NotifyPawnLoaded()
         }
     }
     LoadedPawns.Emplace(LoadedPawn);
+    // Epic's data lets only Team Rumble's bots respawn (BP_AISpawnerComp_Gameplay_Phoebe_TR's bOverrideCanRespawnOnDeath), as
+    // the other respawn modes list no bots: Core's forced ones were out at their first death in Arsenal (14.10). The mode still
+    // decides, its IsRespawningAllowed is asked first (14.00 0x1FD5C30). With each pawn: a respawn configures the bot from its
+    // spawner data again.
+    if (AFortAthenaMutator_Bots::HasForced(World))
+    {
+        SetCanBeRespawnedOnDeath(true);
+    }
     // Wick's Bounty: the mutator's answer to GetStartingItems gives the bot its lives and first tokens (13.00 0x1F3D560; it
     // adds no item), as AFortGameModeAthena's GiveMutatorStartingItems does for a player, and the loaded pawn's death pays
     // its tokens and takes a life (CommonDeadPawn, 13.00 0x1F36C10). The bot's own listener is bound first, so
@@ -1845,6 +1854,14 @@ void AFortAthenaAIBotController::SwapGrantedItems(const TArray<UFortWeaponItemDe
         BotPawn->EquipWeaponDefinition(FirstGiven, FirstGivenGuid);
     }
 #endif
+}
+
+void AFortAthenaAIBotController::SetCanBeRespawnedOnDeath(bool bInCanBeRespawnedOnDeath)
+{
+    if (Member_bCanBeRespawnedOnDeath.IsAvailable())
+    {
+        bCanBeRespawnedOnDeath = bInCanBeRespawnedOnDeath;
+    }
 }
 
 void AFortAthenaAIBotController::RemoveItemsOfTypes(const TArray<EFortItemType>& ItemTypes)

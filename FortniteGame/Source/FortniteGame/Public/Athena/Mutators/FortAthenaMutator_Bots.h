@@ -78,6 +78,8 @@ public:
     static void ApplyMatchAverageMMR(const class FJsonObject* MatchOptions);
     // Core's: whether this is the mutator SpawnPhoebeMutator placed on a playlist Epic gave no bots (11.00+).
     bool IsForced() const;
+    // Core's: whether World's match has such a mutator.
+    static bool HasForced(class UWorld* World);
     // Core's: hands the forced mutator (if any) to the game mode's spawning policy manager, as its
     // OnGameplayMutatorRegistered would; a no-op when there is none or it already has it.
     static void RegisterForcedMutatorWith(class AFortAthenaSpawningPolicyManager* PolicyManager);

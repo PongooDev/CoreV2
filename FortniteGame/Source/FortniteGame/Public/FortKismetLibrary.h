@@ -121,8 +121,9 @@ public:
     static bool IsActorWithinGoldenPOI(UObject* WorldContextObject, AActor* InActor);
 
     // Level is the new items' level (the Blueprint functions give level 1); bLoadFullClip gives a ranged weapon a full
-    // magazine, the way Battle Royale's loot comes. bDropOverflow (Core's cheats, #188): what the backpack has no room
-    // for drops at the player's feet, as a pickup's leftover does, instead of going in past the backpack's size.
+    // magazine, the way Battle Royale's loot comes. bDropOverflow (Core's cheats, #188, and an
+    // ability's give in Battle Royale): what the backpack has no room for drops at the player's feet, as a pickup's
+    // leftover does, instead of going in past the backpack's size.
     // PickupInstigatorHandle from 9.20: a Creative device's tracked item (UFortPickupInstigatorRegistryComponent).
     static void GiveItemToInventoryOwner(TScriptInterface<IFortInventoryOwnerInterface> InventoryOwner, UFortWorldItemDefinition* ItemDefinition, int32_t NumberToGive, bool bNotifyPlayer, int32_t Level = 1, bool bLoadFullClip = false, bool bDropOverflow = false,
         int32_t PickupInstigatorHandle = -1);

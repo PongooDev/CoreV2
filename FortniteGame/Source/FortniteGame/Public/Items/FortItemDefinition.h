@@ -224,6 +224,11 @@ public:
     // True where the build doesn't reflect the flag.
     DefineBitfieldUProperty(bCanBeReplacedByPickup)
     bool CanBeReplacedByPickup() const { return !Member_bCanBeReplacedByPickup.IsAvailable() || bCanBeReplacedByPickup; }
+    // The item stays past a full backpack (13.40's data: AGID_SmokeBomb, AGID_Ghost, AGID_AshtonPack_Milo). 13.00 has no
+    // reader left.
+    DefineBitfieldUProperty(bForceIntoOverflow)
+    DefineBitfieldUProperty(bForceStayInOverflow)
+    static bool HasForceStayInOverflow() { return Member_bForceIntoOverflow.IsAvailable() && Member_bForceStayInOverflow.IsAvailable(); }
     // Focusing the item's quickbar slot activates (equips) it. True where the build doesn't reflect the flag.
     bool ShouldActivateWhenFocused() const { return !Member_bShouldActivateWhenFocused.IsAvailable() || bShouldActivateWhenFocused; }
 

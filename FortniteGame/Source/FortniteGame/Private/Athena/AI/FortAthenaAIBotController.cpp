@@ -937,6 +937,11 @@ void AFortAthenaAIBotController::RestartInAir()
 void AFortAthenaAIBotController::NotifyPawnLoaded()
 {
 #if WITH_SERVER_CODE
+    // The bus exit and a respawn have the game mode restart the bot, which possesses its pawn (again): the build's OnUnPossess
+    // (14.00 0x1C23710) takes every handler of the bot's off the pawn's OnDied and its OnPossess (0x1C21960) binds only its own.
+    // Until the next match event bound the pawns again, the first bot eliminated while the bus still flew was nobody's
+    // elimination and had no kill feed line.
+    BindPossessedPawnDied(this, Cast<AFortPawn>(reinterpret_cast<UObject*>(GetPawn())));
     // Not the henchmen and bosses, which are no players of the match, nor Core's own bots (FCoreAthenaBotController).
     UWorld* const World = GetWorld();
     AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
@@ -2411,7 +2416,8 @@ void AFortAthenaAIBotController::BindPossessedPawnDied(AController* Controller, 
     // ClientReportKill has no caller left, and the only DeathInfo store with bInitialized is the knock's (0x13A6BE0,
     // bDBNO true). 21.40 does it in OnPossesedPawnDied, a UFUNCTION 11.00 doesn't have, bound to OnDied in OnPossess
     // (intact, so not hooked): Core adds it to the class and binds it in the bot manager's configure step, right after the
-    // possession (SetStartupInventoryCall), and where the game mode binds the match's pawns. For Epic's own bots only:
+    // possession (SetStartupInventoryCall), where the bot is possessed again (NotifyPawnLoaded), and where the game mode binds the
+    // match's pawns. For Epic's own bots only:
     // Core's backport has controllers of this class too and stores its bots' deaths itself.
     // 11.20 (CL-10297577) has the UFUNCTION (0x113D200) and binds it in OnPossess (0x113D2B0), but the client's body only
     // picks whom the dead bot spectates and runs the dead-bot handler 11.00 bound natively (0x113B6B0): still no DeathInfo,

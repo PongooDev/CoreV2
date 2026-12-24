@@ -200,7 +200,8 @@ public:
     // Core's: tells the mutators that count lives (Soaring 50s, Wick's Bounty) of the bot's new pawn, as
     // AFortPlayerController::ServerClientPawnLoaded has the game state do for a player's; a bot has no client to send it.
     // Once a pawn, from the bus on: the one it starts the match with, as it leaves the bus, restarts in the air or is
-    // spawned late, and each respawn's (AFortGameModeAthena::SpawnDefaultPawnFor_Implementation).
+    // spawned late, and each respawn's (AFortGameModeAthena::SpawnDefaultPawnFor_Implementation). Binds the pawn's death
+    // again first (BindPossessedPawnDied), which being possessed again took off.
     void NotifyPawnLoaded();
     // The pawn's OnFortPlayerDied, heard first in its broadcast (BindCoreBotFortPlayerDied, Wick's Bounty only): who
     // eliminated the bot goes in its death info before the broadcast's listeners read it. The rest is OnPossesedPawnDied's.

@@ -305,7 +305,7 @@ void AFortMinigame::TeleportPlayersToStartLocations()
     const TArray<AFortPlayerState*> Players = GetParticipatingPlayers();
     for (AFortPlayerState* PlayerState : Players)
     {
-        AController* Controller = PlayerState ? Cast<AController>(reinterpret_cast<UObject*>(reinterpret_cast<AActor*>(PlayerState)->GetOwner())) : nullptr;
+        AController* Controller = PlayerState ? PlayerState->GetOwningController() : nullptr;
         APawn* Pawn = Controller ? Controller->GetPawn() : nullptr;
         FVector Location;
         FRotator Rotation;

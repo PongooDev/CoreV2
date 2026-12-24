@@ -4665,7 +4665,7 @@ static void BindMatchPawns(AFortGameModeAthena* Athena)
     const FName Handler = PawnDiedHandler->GetFName();
     for (APlayerState* PlayerState : static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray))
     {
-        AController* Controller = PlayerState ? Cast<AController>(reinterpret_cast<UObject*>(PlayerState->GetOwner())) : nullptr;
+        AController* Controller = PlayerState ? PlayerState->GetOwningController() : nullptr;
         AFortPawn* Pawn = Controller ? Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Controller->Pawn))) : nullptr;
         if (Pawn)
         {

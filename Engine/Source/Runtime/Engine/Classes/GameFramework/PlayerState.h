@@ -4,6 +4,8 @@
 #include "GameFramework/Info.h"
 #include "GameFramework/OnlineReplStructs.h"
 
+class AController;
+
 class APlayerState : public AInfo
 {
     DefineUnrealClass(APlayerState, Engine)
@@ -25,6 +27,8 @@ public:
     DefineUProperty(int32_t, PlayerId)
     static bool HasPlayerId() { return Member_PlayerId.IsAvailable(); }
 
+    // Epic's (21.40): the controller that owns the player state, a player's or an AI's.
+    AController* GetOwningController() const;
     // The player's name. From 1.9 (CL-3757339) the game keeps it in PlayerNamePrivate (+0x418), obfuscated (SetPlayerName
     // 0x23D0D50), and leaves PlayerName empty: there it is GetPlayerName's (0x23C3550). Builds without that function
     // (1.1 to 1.8.2) keep it in PlayerName.

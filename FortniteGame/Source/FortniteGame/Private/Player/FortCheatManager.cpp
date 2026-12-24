@@ -3099,7 +3099,7 @@ void UFortCheatManager::Bring(const FString& Arguments)
         for (int32_t Index = 0; PlayerArray && Index < PlayerArray->Num(); ++Index)
         {
             APlayerState* PlayerState = (*PlayerArray)[Index];
-            AController* Controller = PlayerState ? Cast<AController>(reinterpret_cast<UObject*>(PlayerState->GetOwner())) : nullptr;
+            AController* Controller = PlayerState ? PlayerState->GetOwningController() : nullptr;
             if (Controller && reinterpret_cast<UObject*>(Controller) != reinterpret_cast<UObject*>(PlayerController))
             {
                 Targets.Add(Controller);

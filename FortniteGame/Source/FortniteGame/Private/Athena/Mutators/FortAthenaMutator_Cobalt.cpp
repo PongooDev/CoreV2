@@ -87,11 +87,6 @@ static int32_t RoundsToDecide(int32_t NumTeams)
     return Rounds;
 }
 
-static AController* ControllerOf(AFortPlayerStateAthena* PlayerState)
-{
-    return PlayerState ? Cast<AController>(reinterpret_cast<UObject*>(reinterpret_cast<AActor*>(PlayerState)->GetOwner())) : nullptr;
-}
-
 // The base's OnGamePhaseChanged (AFortAthenaMutator_GameModeBase's slot), which the restored override calls first.
 static void (*OnGamePhaseChangedSuper)(AFortAthenaMutator_Cobalt* This, uint8_t NewPhase) = nullptr;
 
@@ -166,7 +161,7 @@ TArray<AFortPlayerStateAthena*> AFortAthenaMutator_Cobalt::GetPlayerStatesForTea
     for (APlayerState* State : static_cast<TArray<APlayerState*>&>(GameState->PlayerArray))
     {
         AFortPlayerStateAthena* AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(State));
-        if (AthenaState && static_cast<uint8_t>(AthenaState->TeamIndex) == Team && ControllerOf(AthenaState))
+        if (AthenaState && static_cast<uint8_t>(AthenaState->TeamIndex) == Team && AthenaState->GetOwningController())
         {
             States.Add(AthenaState);
         }
@@ -206,7 +201,7 @@ static TArray<uint8_t> GetAdvancingTeams(const AFortAthenaMutator_Cobalt* Mutato
     {
         AFortPlayerStateAthena* AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(State));
         const uint8_t Team = AthenaState ? static_cast<uint8_t>(AthenaState->TeamIndex) : 0;
-        if (AthenaState && Team >= FirstTeam && ControllerOf(AthenaState) && !Losers.Contains(Team) && !Teams.Contains(Team))
+        if (AthenaState && Team >= FirstTeam && AthenaState->GetOwningController() && !Losers.Contains(Team) && !Teams.Contains(Team))
         {
             Teams.Add(Team);
         }
@@ -259,7 +254,7 @@ void AFortAthenaMutator_Cobalt::OnGamePhaseChanged(uint8_t NewPhase)
             Seat.Team = Team;
             for (AFortPlayerStateAthena* const PlayerState : GetPlayerStatesForTeam(Team))
             {
-                Seat.bHasHuman = Seat.bHasHuman || Cast<APlayerController>(reinterpret_cast<UObject*>(ControllerOf(PlayerState))) != nullptr;
+                Seat.bHasHuman = Seat.bHasHuman || Cast<APlayerController>(reinterpret_cast<UObject*>(PlayerState->GetOwningController())) != nullptr;
                 ++Seat.Players;
             }
         }
@@ -545,7 +540,7 @@ void AFortAthenaMutator_Cobalt::TeleportPlayersToStormShields()
             const TArray<AFortPlayerStateAthena*> States = GetPlayerStatesForTeam(Teams[Side]);
             for (int32_t Member = 0; Member < States.Num(); ++Member)
             {
-                AController* Controller = ControllerOf(States[Member]);
+                AController* Controller = States[Member]->GetOwningController();
                 if (bResetInventory)
                 {
                     ResetPlayerInventory(Controller);
@@ -816,7 +811,7 @@ static void GrantRoundAccolades(AFortAthenaMutator_Cobalt* Mutator, uint8_t Team
     }
     for (AFortPlayerStateAthena* State : Mutator->GetPlayerStatesForTeam(Team))
     {
-        AFortPlayerControllerAthena* const Controller = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(ControllerOf(State)));
+        AFortPlayerControllerAthena* const Controller = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(State->GetOwningController()));
         if (!Controller)
         {
             continue;
@@ -932,7 +927,7 @@ static void EliminateLosers(AFortAthenaMutator_Cobalt* Mutator, const TArray<uin
     {
         for (AFortPlayerStateAthena* State : Mutator->GetPlayerStatesForTeam(Team))
         {
-            AController* Controller = ControllerOf(State);
+            AController* Controller = State->GetOwningController();
             AFortPawn* Pawn = Controller ? Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Controller->Pawn))) : nullptr;
             if (Pawn)
             {
@@ -961,7 +956,7 @@ static void FinishCobalt(AFortAthenaMutator_Cobalt* Mutator, uint8_t WinningTeam
     {
         State->Place = 1;
         reinterpret_cast<AActor*>(State)->ForceNetUpdate();
-        AFortPlayerControllerAthena* Controller = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(ControllerOf(State)));
+        AFortPlayerControllerAthena* Controller = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(State->GetOwningController()));
         if (Controller && !Winner)
         {
             Winner = Controller;

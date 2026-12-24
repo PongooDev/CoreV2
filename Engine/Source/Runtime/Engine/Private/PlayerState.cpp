@@ -1,6 +1,13 @@
 #include "pch.h"
 #include "GameFramework/PlayerState.h"
+#include "GameFramework/Controller.h"
 #include "ReflectionParams.h"
+#include "Templates/Casts.h"
+
+AController* APlayerState::GetOwningController() const
+{
+    return Cast<AController>(reinterpret_cast<UObject*>(GetOwner()));
+}
 
 FString APlayerState::GetPlayerName() const
 {

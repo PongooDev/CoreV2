@@ -23,7 +23,7 @@ static constexpr float PaybackCurveLevel = 0.0f;
 
 static UAbilitySystemComponent* AbilitySystemOf(AFortPlayerStateAthena* PlayerState)
 {
-    AController* const Controller = PlayerState ? Cast<AController>(reinterpret_cast<UObject*>(PlayerState->GetOwner())) : nullptr;
+    AController* const Controller = PlayerState ? PlayerState->GetOwningController() : nullptr;
     AFortPawn* const Pawn = Controller ? Cast<AFortPawn>(reinterpret_cast<UObject*>(Controller->GetPawn())) : nullptr;
     return Pawn && !Pawn->bIsDying ? static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent) : nullptr;
 }
@@ -31,7 +31,7 @@ static UAbilitySystemComponent* AbilitySystemOf(AFortPlayerStateAthena* PlayerSt
 // The mark's effect ends (and with it GA_ApplyPBMarker's marker).
 static void RemoveMarkEffect(FPaybackMutatorEffectData& Mark)
 {
-    AController* const Controller = Mark.KillerPlayerState ? Cast<AController>(reinterpret_cast<UObject*>(Mark.KillerPlayerState->GetOwner())) : nullptr;
+    AController* const Controller = Mark.KillerPlayerState ? Mark.KillerPlayerState->GetOwningController() : nullptr;
     AFortPawn* const Pawn = Controller ? Cast<AFortPawn>(reinterpret_cast<UObject*>(Controller->GetPawn())) : nullptr;
     UAbilitySystemComponent* const AbilitySystem = Pawn ? static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent) : nullptr;
     if (AbilitySystem && Mark.EffectHandle.IsValid())

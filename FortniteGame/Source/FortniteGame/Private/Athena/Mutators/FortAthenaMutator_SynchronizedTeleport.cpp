@@ -37,11 +37,6 @@ static AFortPlayerPawnAthena* LivingPawnOf(AController* Controller)
     return Pawn && !Pawn->IsDead() ? Pawn : nullptr;
 }
 
-static AController* ControllerOf(AFortPlayerStateAthena* PlayerState)
-{
-    return PlayerState ? Cast<AController>(reinterpret_cast<UObject*>(reinterpret_cast<AActor*>(PlayerState)->GetOwner())) : nullptr;
-}
-
 // Whether the group teleport under way still waits for the player.
 static bool IsTeleportInProgress(const AFortAthenaMutator_SynchronizedTeleport* Mutator, const AFortPlayerStateAthena* PlayerState)
 {
@@ -86,7 +81,8 @@ int32_t AFortAthenaMutator_SynchronizedTeleport::BeginGroupTeleport(TArray<FSync
 #if WITH_SERVER_CODE
     for (FSynchronizedTeleportPlayer& Player : Players)
     {
-        if (TeleportPlayer(this, ControllerOf(Player.FortPlayerState), Player.TeleportLocation, FRotator(0.0f, Player.TeleportYaw, 0.0f), true, true))
+        AFortPlayerStateAthena* const PlayerState = Player.FortPlayerState;
+        if (TeleportPlayer(this, PlayerState ? PlayerState->GetOwningController() : nullptr, Player.TeleportLocation, FRotator(0.0f, Player.TeleportYaw, 0.0f), true, true))
         {
             Player.bHasTeleported = true;
             ++Teleported;
@@ -123,7 +119,7 @@ void AFortAthenaMutator_SynchronizedTeleport::BeginGroupTeleport(const TArray<FS
     for (const FSynchronizedTeleportPlayer& Player : Players)
     {
         AFortPlayerStateAthena* const PlayerState = Player.FortPlayerState;
-        AController* const Controller = ControllerOf(PlayerState);
+        AController* const Controller = PlayerState ? PlayerState->GetOwningController() : nullptr;
         const FRotator Rotation(0.0f, Player.TeleportYaw, 0.0f);
         AFortPlayerControllerAthena* const PlayerController = LivingPawnOf(Controller) ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Controller)) : nullptr;
         if (PlayerController && PlayerController->StartDelayedTeleport(Player.TeleportLocation, Rotation, TEXT("SynchronizedTeleport"), &HudReasonText))

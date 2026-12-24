@@ -74,11 +74,6 @@ static AFortAthenaMutator_SynchronizedTeleport* GetTeleportMutator(AFortAthenaMu
 // ActorClassesToDestroy's actors go (a building class's only where a player built them).
 static void DestroyActorsForNewRound(AFortAthenaMutator_Uranium* Mutator);
 
-static AController* ControllerOf(APlayerState* PlayerState)
-{
-    return PlayerState ? Cast<AController>(reinterpret_cast<UObject*>(reinterpret_cast<AActor*>(PlayerState)->GetOwner())) : nullptr;
-}
-
 // Each player controller without a pawn asks for its restart (ServerRestartPlayer's implementation: Spectating with
 // bPlayerIsWaiting, the game mode's PlayerCanRestart, RestartPlayer), as the engine's UnFreeze does for a controller whose
 // pawn was destroyed. How many got a pawn; OutWithoutPawn is how many had none.
@@ -90,7 +85,7 @@ static int32_t RestartPlayersWithoutPawn(AGameStateBase* GameState, int32_t& Out
     OutWithoutPawn = 0;
     for (APlayerState* const State : static_cast<TArray<APlayerState*>&>(GameState->PlayerArray))
     {
-        AFortPlayerControllerAthena* const Controller = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(ControllerOf(State)));
+        AFortPlayerControllerAthena* const Controller = State ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(State->GetOwningController())) : nullptr;
         if (!Controller || Controller->GetPawn())
         {
             continue;
@@ -123,7 +118,7 @@ static int32_t SetPlayersViewTarget(AGameStateBase* GameState, AActor* ViewTarge
     int32_t Set = 0;
     for (APlayerState* const State : GameState ? static_cast<TArray<APlayerState*>&>(GameState->PlayerArray) : TArray<APlayerState*>())
     {
-        APlayerController* const Controller = Cast<APlayerController>(reinterpret_cast<UObject*>(ControllerOf(State)));
+        APlayerController* const Controller = State ? Cast<APlayerController>(reinterpret_cast<UObject*>(State->GetOwningController())) : nullptr;
         AActor* const Target = ViewTarget ? ViewTarget : (Controller ? reinterpret_cast<AActor*>(Controller->GetPawn()) : nullptr);
         if (Controller && Target && Controller->SetViewTargetWithBlend(Target))
         {
@@ -697,7 +692,7 @@ static void ReleasePlayersIntoGameplay(AFortAthenaMutator_Uranium* Mutator)
     }
     for (APlayerState* const State : GameState ? static_cast<TArray<APlayerState*>&>(GameState->PlayerArray) : TArray<APlayerState*>())
     {
-        AController* const Controller = ControllerOf(State);
+        AController* const Controller = State ? State->GetOwningController() : nullptr;
         AFortPlayerPawn* const Pawn = Controller ? Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Controller->Pawn))) : nullptr;
         if (Pawn && Pawn->StasisMode != 0 && Pawn->SetStasisMode(0))
         {
@@ -1094,7 +1089,7 @@ static void GrantRoundAccolades(AFortAthenaMutator_Uranium* Mutator, uint8_t Win
     for (APlayerState* const State : GameState ? static_cast<TArray<APlayerState*>&>(GameState->PlayerArray) : TArray<APlayerState*>())
     {
         AFortPlayerStateAthena* const AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(State));
-        AFortPlayerControllerAthena* const Controller = AthenaState ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(ControllerOf(State))) : nullptr;
+        AFortPlayerControllerAthena* const Controller = AthenaState ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(State->GetOwningController())) : nullptr;
         if (!Controller)
         {
             continue;
@@ -1200,7 +1195,7 @@ void AFortAthenaMutator_Uranium::EndMatch()
     for (APlayerState* const State : GameState ? static_cast<TArray<APlayerState*>&>(GameState->PlayerArray) : TArray<APlayerState*>())
     {
         AFortPlayerStateAthena* const AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(State));
-        AFortPlayerControllerAthena* const Controller = AthenaState ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(ControllerOf(State))) : nullptr;
+        AFortPlayerControllerAthena* const Controller = AthenaState ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(State->GetOwningController())) : nullptr;
         if (!Controller || !WinningTeams.Contains(static_cast<uint8_t>(AthenaState->TeamIndex)))
         {
             continue;

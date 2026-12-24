@@ -3374,10 +3374,10 @@ static void TickIslandFile()
 // The builds whose navigation octree (ReadNavOctree), dtMeshTile's end, FRunningTileElement and generator members were read:
 // 13.00 to 13.40 (addTile, UpdateActiveTiles, GatherGeometry, the octree's walk, MarkDirtyTiles and ProcessTileTasksAsync
 // are the same code in all four), and 14.00: the same but for virtual slots one higher, the world's navigation system at +0x110
-// and TickAsyncBuild leaving early without a world. StartIslandTiles runs on 12.x too, UE 4.25, where they weren't: every tile is built there, with
-// the engine's jobs.
+// and TickAsyncBuild leaving early without a world. 14.10's are 14.00's instruction by instruction.
+// StartIslandTiles runs on 12.x too, UE 4.25, where they weren't: every tile is built there, with the engine's jobs.
 static constexpr uint32_t FirstIslandFileChangelist = 13649278;
-static constexpr uint32_t LastIslandFileChangelist = 14211474;
+static constexpr uint32_t LastIslandFileChangelist = 14312695;
 
 // With the island's fill: its file is read, or, where Core can't use one, only the tile jobs are looked after.
 static void StartIslandFile(ANavigationData* NavData)

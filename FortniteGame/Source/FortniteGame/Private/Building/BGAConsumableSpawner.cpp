@@ -2,6 +2,7 @@
 #include "Building/BGAConsumableSpawner.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Engine/EngineTypes.h"
+#include "Engine/Level.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "EnvironmentQuery/EnvQueryInstanceBlueprintWrapper.h"
@@ -40,10 +41,12 @@ static constexpr int32_t QueryChecks = 100;
 namespace
 {
 
-    // What the spawners of the current world spawned, taken out when the match's loot tables roll them again.
+    // What the spawners of the current world spawned, taken out when the match's loot tables roll them again, and the
+    // spawners that rolled (SpawnLateWorldConsumables).
     struct FSpawnedConsumables
     {
         FWeakObjectPtr World;
+        TSet<FWeakObjectPtr> Rolled;
         TArray<FWeakObjectPtr> Actors;
     };
 }
@@ -71,6 +74,15 @@ static FSpawnTally Tally;
 // Team Terror, 4 s after the world's roll): their late ends would spawn the new roll's consumables a second time and
 // count in the new roll's tally, so only the spawner's current query is taken.
 static TMap<const UObject*, FWeakObjectPtr> CurrentQueries;
+
+// The caller holds one Pending of its own until its roll is through (LogTallyWhenDone).
+static void ResetTally()
+{
+    // TMap can't be copied or moved, so the tally is reset field by field.
+    Tally.Spawners = Tally.Actors = Tally.Unplaced = Tally.OnSpawner = 0;
+    Tally.ByClass.Empty();
+    Tally.Pending = 0;
+}
 
 static void LogTallyWhenDone()
 {
@@ -161,12 +173,55 @@ void ABGAConsumableSpawner::SpawnWorldConsumables(UWorld* World)
     }
     Spawned.World = World;
     Spawned.Actors.Empty();
+    Spawned.Rolled.Empty();
     CurrentQueries.Empty();
-    // TMap can't be copied or moved, so the tally is reset field by field.
-    Tally.Spawners = Tally.Actors = Tally.Unplaced = Tally.OnSpawner = 0;
-    Tally.ByClass.Empty();
-    Tally.Pending = 1;
+    ResetTally();
+    ++Tally.Pending;
+    int32_t Hidden = 0;
+    RollWorldSpawners(World, Hidden);
+    if (Removed > 0)
+    {
+        UE_LOG(LogFortBuilding, Log, TEXT("Battle Royale: the BGA consumables are rolled again, %d earlier ones taken out"), Removed);
+    }
+    if (Hidden > 0)
+    {
+        UE_LOG(LogFortBuilding, Log, TEXT("Battle Royale: %d BGA consumable spawners' levels aren't shown yet, they roll at the bus"), Hidden);
+    }
+    LogTallyWhenDone();
+#endif
+}
 
+void ABGAConsumableSpawner::SpawnLateWorldConsumables(UWorld* World)
+{
+#if WITH_SERVER_CODE
+    if (!World || Spawned.World.Get() != World)
+    {
+        return;
+    }
+    // The earlier roll's queries may still run: this roll then joins its tally.
+    if (Tally.Pending <= 0)
+    {
+        ResetTally();
+    }
+    ++Tally.Pending;
+    int32_t Hidden = 0;
+    const int32_t Rolled = RollWorldSpawners(World, Hidden);
+    if (Rolled == 0)
+    {
+        --Tally.Pending;
+        return;
+    }
+    UE_LOG(LogFortBuilding, Log, TEXT("Battle Royale: %d BGA consumable spawners came after the others rolled and roll now"), Rolled);
+    LogTallyWhenDone();
+#endif
+}
+
+// Rolls the spawners that haven't yet and gives their number, but for those whose level isn't shown (OutHidden): they can
+// still be at the world's origin, where the placement query finds nothing. The caller starts and ends the tally.
+int32_t ABGAConsumableSpawner::RollWorldSpawners(UWorld* World, int32_t& OutHidden)
+{
+    int32_t Rolled = 0;
+#if WITH_SERVER_CODE
     for (TObjectIterator<ABGAConsumableSpawner> It; It; ++It)
     {
         ABGAConsumableSpawner* Spawner = *It;
@@ -175,15 +230,24 @@ void ABGAConsumableSpawner::SpawnWorldConsumables(UWorld* World)
         {
             continue;
         }
+        const FWeakObjectPtr WeakSpawner(Spawner);
+        if (Spawned.Rolled.Contains(WeakSpawner))
+        {
+            continue;
+        }
+        ULevel* const Level = ULevel::HasIsVisible() ? Spawner->GetLevel() : nullptr;
+        if (Level && Level != World->PersistentLevel && !Level->bIsVisible)
+        {
+            ++OutHidden;
+            continue;
+        }
+        Spawned.Rolled.Add(WeakSpawner);
+        ++Rolled;
         ++Tally.Spawners;
         Spawner->AthenaPostApplyPlaylistDataTables();
     }
-    if (Removed > 0)
-    {
-        UE_LOG(LogFortBuilding, Log, TEXT("Battle Royale: the BGA consumables are rolled again, %d earlier ones taken out"), Removed);
-    }
-    LogTallyWhenDone();
 #endif
+    return Rolled;
 }
 
 void ABGAConsumableSpawner::AthenaPostApplyPlaylistDataTables()

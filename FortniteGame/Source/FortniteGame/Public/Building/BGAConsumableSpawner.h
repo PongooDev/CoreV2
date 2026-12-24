@@ -39,6 +39,9 @@ public:
     // (AFortGameModeAthena::UpdateLootForBuildingContainers, Epic's TActorIterator loop over the spawners). Called again
     // when the match's playlist brings other loot tables, it takes out what the earlier roll spawned and rolls again.
     static void SpawnWorldConsumables(UWorld* World);
+    // Core's: the spawners of levels that came after that roll (the playlist's additional levels, a plot turned on late),
+    // as the bus sets off. Epic's likely rolled in their own WorldReady, which the game calls for late actors too.
+    static void SpawnLateWorldConsumables(UWorld* World);
     // Epic's (21.40 0x1494BB1A0: sets bAthenaPostApplyPlaylistDataTables, then on authority the roll, compiled out):
     // rolls SpawnLootTierGroup at the world's level and starts the placement query.
     void AthenaPostApplyPlaylistDataTables();
@@ -50,6 +53,7 @@ public:
     static void HookNatives();
 
 private:
+    static int32_t RollWorldSpawners(UWorld* World, int32_t& OutHidden);
     DECLARE_FUNCTION(execOnQueryFinished);
     static inline UFunction* OnQueryFinishedFunction = nullptr;
 };

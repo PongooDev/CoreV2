@@ -4984,6 +4984,7 @@ static void RunGamePhase(AFortGameModeAthena* Athena)
         {
             SpawnMapLlamas(Athena);
         }
+        ABGAConsumableSpawner::SpawnLateWorldConsumables(Athena->GetWorld());
         LockTeamsForMatchAbandon(Athena);
         StartTimeElapsedStatEvents(Athena);
         Athena->ReportTournamentPlacement();

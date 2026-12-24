@@ -3843,10 +3843,11 @@ static float MoveOver(float Min, float Max, float ThingMin, float ThingMax)
     return ThingMin >= Min && ThingMax <= Max ? 0.0f : (ThingMin + ThingMax - Min - Max) * 0.5f;
 }
 
-// The boxes Core gave its volumes, for the manager's tick list and the log.
-static TMap<const AFortPoiVolume*, FBox>& FallbackBoxes()
+// The boxes Core gave its volumes, for the manager's tick list and the log. Weak: a plot the calendar turns off in the match
+// takes its level's volumes along, and another one can get a freed one's address.
+static TMap<TWeakObjectPtr<AFortPoiVolume>, FBox>& FallbackBoxes()
 {
-    static TMap<const AFortPoiVolume*, FBox> Boxes;
+    static TMap<TWeakObjectPtr<AFortPoiVolume>, FBox> Boxes;
     return Boxes;
 }
 
@@ -3860,17 +3861,43 @@ namespace
     };
 }
 
-static TMap<const AFortPoiVolume*, FPlacedBy>& PlacedBy()
+static TMap<TWeakObjectPtr<AFortPoiVolume>, FPlacedBy>& PlacedBy()
 {
-    static TMap<const AFortPoiVolume*, FPlacedBy> Sources;
+    static TMap<TWeakObjectPtr<AFortPoiVolume>, FPlacedBy> Sources;
     return Sources;
 }
 
 // The volumes RestorePoiVolumes couldn't place (they have GiveUnplacedBrushComponent's empty component), for its next run.
-static TSet<const AFortPoiVolume*>& UnplacedVolumes()
+static TSet<TWeakObjectPtr<AFortPoiVolume>>& UnplacedVolumes()
 {
-    static TSet<const AFortPoiVolume*> Volumes;
+    static TSet<TWeakObjectPtr<AFortPoiVolume>> Volumes;
     return Volumes;
+}
+
+// Takes out the volumes that are gone.
+static void ForgetGoneVolumes()
+{
+    TArray<TWeakObjectPtr<AFortPoiVolume>> Gone;
+    for (const TPair<TWeakObjectPtr<AFortPoiVolume>, FBox>& Entry : FallbackBoxes())
+    {
+        if (!Entry.Key.IsValid())
+        {
+            Gone.Add(Entry.Key);
+        }
+    }
+    for (const TWeakObjectPtr<AFortPoiVolume>& Volume : UnplacedVolumes())
+    {
+        if (!Volume.IsValid())
+        {
+            Gone.Add(Volume);
+        }
+    }
+    for (const TWeakObjectPtr<AFortPoiVolume>& Volume : Gone)
+    {
+        FallbackBoxes().Remove(Volume);
+        PlacedBy().Remove(Volume);
+        UnplacedVolumes().Remove(Volume);
+    }
 }
 
 static void LogUnplaced(const AFortPoiVolume* Volume, const FString& Reason, bool bRetryLater)
@@ -3891,8 +3918,13 @@ static void LogLocations(int32_t Epics, bool bRetryLater)
     int32_t Season12Count = 0;
     int32_t WorkedOutCount = 0;
     FString WorkedOut;
-    for (const TPair<const AFortPoiVolume*, FPlacedBy>& Placed : PlacedBy())
+    for (const TPair<TWeakObjectPtr<AFortPoiVolume>, FPlacedBy>& Placed : PlacedBy())
     {
+        const AFortPoiVolume* const Volume = Placed.Key.Get();
+        if (!Volume)
+        {
+            continue;
+        }
         const FPlacedBy& By = Placed.Value;
         if (By.Trust == EPlaceTrust::BuildsOwn)
         {
@@ -3906,7 +3938,7 @@ static void LogLocations(int32_t Epics, bool bRetryLater)
         else
         {
             ++WorkedOutCount;
-            WorkedOut += FString::Printf(L"%s%s by %s", WorkedOut.IsEmpty() ? L"" : L"; ", *Placed.Key->DescribeLocationTags(), *By.Kind);
+            WorkedOut += FString::Printf(L"%s%s by %s", WorkedOut.IsEmpty() ? L"" : L"; ", *Volume->DescribeLocationTags(), *By.Kind);
         }
     }
     FString Own;
@@ -3915,9 +3947,10 @@ static void LogLocations(int32_t Epics, bool bRetryLater)
         Own += FString::Printf(L"%s%d %s", Own.IsEmpty() ? L"" : L", ", Kind.Value, *Kind.Key);
     }
     FString None;
-    for (const AFortPoiVolume* Volume : UnplacedVolumes())
+    for (const TWeakObjectPtr<AFortPoiVolume>& Weak : UnplacedVolumes())
     {
-        None += FString::Printf(L"%s%s", None.IsEmpty() ? L"" : L"; ", *Volume->DescribeLocationTags());
+        const AFortPoiVolume* const Volume = Weak.Get();
+        None += Volume ? FString::Printf(L"%s%s", None.IsEmpty() ? L"" : L"; ", *Volume->DescribeLocationTags()) : FString();
     }
     UE_LOG(LogFort, Log, TEXT("POI: this build's locations%s: %d stand, %d don't. %d by the build's own data (%s), %d with Epic's brush, %d where 12.61 had them, %d worked out (%s). Without a place: %s"),
         bRetryLater ? L" before the match starts" : L"", PlacedBy().Num() + Epics, UnplacedVolumes().Num(), OwnCount, Own.IsEmpty() ? L"none" : *Own, Epics, Season12Count, WorkedOutCount,
@@ -3959,6 +3992,7 @@ static void ForgetPoiVolumesOf(UWorld* World)
 {
     if (PoiWorld().Get() == reinterpret_cast<UObject*>(World))
     {
+        ForgetGoneVolumes();
         return;
     }
     if (PoiBodySetups().Num() > 0)
@@ -3999,11 +4033,16 @@ static void GiveBrushComponent(AFortPoiVolume* Volume, UBodySetup* BodySetup, co
 // A volume Core couldn't place covers nothing, but the manager still ticks it, so it needs a component too: bounds of no
 // size far below the map, which no pawn's bounds reach, so the test ends there (3.5.1 crashed on 50v50 v2's join with
 // the quest volumes the world's data names no place for). No body setup: nothing past the bounds test runs.
-static void GiveUnplacedBrushComponent(AFortPoiVolume* Volume)
+static FBoxSphereBounds NowhereBounds()
 {
     FBoxSphereBounds Nowhere;
     Nowhere.Origin = FVector(0.0f, 0.0f, -1000000.0f);
-    GiveBrushComponent(Volume, nullptr, Nowhere);
+    return Nowhere;
+}
+
+static void GiveUnplacedBrushComponent(AFortPoiVolume* Volume)
+{
+    GiveBrushComponent(Volume, nullptr, NowhereBounds());
     UnplacedVolumes().Add(Volume);
 }
 
@@ -4769,40 +4808,62 @@ void AFortPoiVolume::HandleLevelShown(ULevel* Level)
     {
         return;
     }
-    TArray<AFortPoiVolume*> Volumes;
-    TArray<AActor*>& Actors = Level->GetActors();
-    for (AActor* Actor : Actors)
-    {
-        AFortPoiVolume* const Volume = Actor ? Cast<AFortPoiVolume>(Actor) : nullptr;
-        if (Volume && (!Volume->GetBrushComponent() || UnplacedVolumes().Contains(Volume)))
-        {
-            Volumes.Add(Volume);
-        }
-    }
+    const TArray<AActor*> Volumes = GetActorsOf<AFortPoiVolume>(World, Level);
     if (Volumes.Num() == 0)
     {
         return;
     }
     const double Started = FPlatformTime::Seconds();
-    RestorePoiVolumes(World, Level);
-    for (AFortPoiVolume* Volume : Volumes)
+    if (Volumes.ContainsByPredicate([](AActor* Actor)
+        {
+            AFortPoiVolume* const Volume = static_cast<AFortPoiVolume*>(Actor);
+            return !Volume->GetBrushComponent() || UnplacedVolumes().Contains(Volume);
+        }))
     {
+        RestorePoiVolumes(World, Level);
+    }
+    for (AActor* Actor : Volumes)
+    {
+        AFortPoiVolume* const Volume = static_cast<AFortPoiVolume*>(Actor);
+        if (Volume->GetBrushComponent() && Volume->GetFallbackBox().IsValid)
+        {
+            Volume->GetBrushComponent()->GetBounds() = FBoxSphereBounds(Volume->GetFallbackBox());
+        }
         Volume->PossiblyLateRegisterWithPoiManager(Manager);
     }
     UE_LOG(LogFort, Log, TEXT("POI: %d volumes of a level shown during the match took %.2f ms"), Volumes.Num(), (FPlatformTime::Seconds() - Started) * 1000.0);
 #endif
 }
 
+void AFortPoiVolume::HandleLevelHidden(ULevel* Level)
+{
+#if WITH_SERVER_CODE
+    if (!Level || !GetStartedPoiManager(GWorld))
+    {
+        return;
+    }
+    for (AActor* Actor : GetActorsOf<AFortPoiVolume>(GWorld, Level))
+    {
+        AFortPoiVolume* const Volume = static_cast<AFortPoiVolume*>(Actor);
+        if (Volume->GetBrushComponent() && Volume->GetFallbackBox().IsValid)
+        {
+            Volume->GetBrushComponent()->GetBounds() = NowhereBounds();
+            UE_LOG(LogFort, Log, TEXT("POI: %s (%s) covers nothing while its plot is off"), *Volume->GetName(), *Volume->DescribeLocationTags());
+        }
+    }
+#endif
+}
+
 void AFortPoiVolume::PossiblyLateRegisterWithPoiManager(AFortPoiManager* PoiManager)
 {
     // One for calendar events is the build's own to list: it did so as it was initialized, if they are on.
-    if (!GetFallbackBox().IsValid || (HasEventsEnabledDuring() && EventsEnabledDuring.Num() > 0))
+    if (!GetFallbackBox().IsValid || (HasEventsEnabledDuring() && EventsEnabledDuring.Num() > 0) || PoiManager->AllPoiVolumes.Contains(this))
     {
         return;
     }
     TArray<AFortPoiVolume*>& AllPoiVolumes = PoiManager->AllPoiVolumes;
     TArray<AFortPoiVolume*>& SmallTickUpdatedPoi = PoiManager->SmallTickUpdatedPoi;
-    AllPoiVolumes.AddUnique(this);
+    AllPoiVolumes.Add(this);
     // Whatever its size: the grid's cells are made.
     SmallTickUpdatedPoi.AddUnique(this);
     UE_LOG(LogFort, Log, TEXT("POI: %s (%s), whose level came in during the match, is on the manager's list"), *GetName(), *DescribeLocationTags());
@@ -4817,9 +4878,12 @@ void AFortPoiManager::HandleMatchHasStarted()
     // InitializePoiManager (21.40 0x1491926E0) lists every volume whose EventsEnabledDuring holds, shaped or not, so these
     // are in AllPoiVolumes, and the loop below gives them to the tick.
     TArray<const AFortPoiVolume*> ShapelessOnGrid;
-    for (const AFortPoiVolume* Volume : UnplacedVolumes())
+    for (const TWeakObjectPtr<AFortPoiVolume>& Weak : UnplacedVolumes())
     {
-        ShapelessOnGrid.Add(Volume);
+        if (const AFortPoiVolume* const Volume = Weak.Get())
+        {
+            ShapelessOnGrid.Add(Volume);
+        }
     }
     if (UsesMapPoiData() && (UnplacedVolumes().Num() > 0 || (AFortPoiVolume::HasEventsEnabledDuring() && FallbackBoxes().Num() > 0)))
     {

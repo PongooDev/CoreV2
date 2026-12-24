@@ -7,6 +7,7 @@
 #include "Natives.h"
 #include "ReflectionParams.h"
 #include "UObject/Class.h"
+#include "Engine/Level.h"
 #include "Engine/LevelStreaming.h"
 #include "Kismet/GameplayStatics.h"
 #include "UObject/UObjectGlobals.h"
@@ -187,10 +188,22 @@ void ABuildingFoundation::SetDynamicFoundationEnabled(bool bEnabled)
     if (bStreamIn)
     {
         SelectAndSetupMyBuildingLevel(nullptr);
-        ULevelStreaming* const NewStreaming = LevelStreamInfo;
-        if (NewStreaming && LevelShownHandler)
+    }
+    if (ULevelStreaming* const PlotStreaming = LevelShownHandler ? static_cast<ULevelStreaming*>(LevelStreamInfo) : nullptr)
+    {
+        if (bEnabled)
         {
-            NewStreaming->OnLevelShown.AddUniqueDynamic(this, LevelShownHandler->GetFName());
+            PlotStreaming->OnLevelShown.AddUniqueDynamic(this, LevelShownHandler->GetFName());
+            // On again before its level has left the world: nothing is shown a second time.
+            ULevel* const Level = PlotStreaming->LoadedLevel;
+            if (Level && ULevel::HasIsVisible() && Level->bIsVisible)
+            {
+                AFortPoiVolume::HandleLevelShown(Level);
+            }
+        }
+        else
+        {
+            AFortPoiVolume::HandleLevelHidden(PlotStreaming->LoadedLevel);
         }
     }
     // Turned off before its PostUpdate, a plot that doesn't start disabled must not stream its level then. 12.30's PostUpdate

@@ -148,3 +148,30 @@ void UNitrogenPlayerComponent::EndFare(int32_t AwardedPoints)
     RepActor->ForceNetUpdate();
 #endif
 }
+
+void UNitrogenPlayerComponent::BeginFareInteraction(ANitrogenFare* Fare, float StartTime, float TotalTime, int32_t BonusIndex, bool bIsDropoff)
+{
+#if WITH_SERVER_CODE
+    if (!HasFareInteractionData())
+    {
+        return;
+    }
+    FNitrogenFareInteractionData& Data = FareInteractionData;
+    Data.Fare = Fare;
+    Data.StartTime = StartTime;
+    Data.TotalTime = TotalTime;
+    Data.CurrentBonusIndex = BonusIndex;
+    Data.bIsDropoff = bIsDropoff;
+    GetOwner()->ForceNetUpdate();
+#endif
+}
+
+void UNitrogenPlayerComponent::EndFareInteraction(ANitrogenFare* Fare)
+{
+#if WITH_SERVER_CODE
+    if (HasFareInteractionData() && FareInteractionData.Fare == Fare)
+    {
+        BeginFareInteraction(nullptr, 0.0f, 0.0f, -1, false);
+    }
+#endif
+}

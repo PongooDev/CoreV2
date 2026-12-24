@@ -47,6 +47,9 @@ public:
     DefineUProperty(TArray<AController*>, PlayersInStasis)
     // How long a group teleport waits for its players before it goes on without them.
     DefineUStructProperty(FScalableFloat, TeleportFailsafeTimeout)
+    // 14.00+, true but during a group teleport: a client streams the world in from StreamInDistanceDuringLoadOverride away
+    // while it is false (OnRep_TeleportComplete 0x20E3C60).
+    DefineOptionalUProperty(bool, bTeleportComplete)
 
     static bool IsAvailable() { return StaticClass() && Member_PlayersInStasis.IsAvailable(); }
 
@@ -70,4 +73,6 @@ private:
     void OnPlayerTeleported(AFortPlayerStateAthena* PlayerState);
     void OnTeleportFailsafeTimeout();
     void CompleteGroupTeleport();
+    void EndGroupTeleport();
+    void SetTeleportComplete(bool bComplete);
 };

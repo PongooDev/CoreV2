@@ -72,7 +72,8 @@ struct FNitrogenPOICombinationMap
     static bool IsAvailable() { return Member_bEnabled.IsAvailable() && Member_POICombinationMap.IsAvailable(); }
 };
 
-// Replicated: a squad's start, for its clients to stream in before the teleport.
+// Replicated (13.40): a squad's start, for its clients to stream in before the teleport. 14.00 streams in with the teleport
+// mutator's StreamInDistanceDuringLoadOverride instead.
 struct FNitrogenSpawnData
 {
     DefineUnrealStruct(FNitrogenSpawnData, NitrogenRuntime)
@@ -180,6 +181,8 @@ static_assert(sizeof(FNitrogenRespawnData) == 0x10);
 // CurrentTeamScore is at the goal (0x1EA0560).
 // The stars are ANitrogenPickup's; the tips for rammed cars and broken buildings and the taxis' end in deep water are
 // UNitrogenVehicleComponent's and UNitrogenPlayerComponent's.
+// 14.00 has the mode too, with the same things stripped. New there: a stop at a passenger's place takes a moment
+// (ANitrogenFare::PickupTime), the passengers come from a spawner data, and CurrentActiveFares.
 class AFortAthenaMutator_Nitrogen : public AFortAthenaMutator
 {
     DefineUnrealClass(AFortAthenaMutator_Nitrogen, NitrogenRuntime)
@@ -225,8 +228,11 @@ public:
     using FCashbagDataMap = TMap<FGameplayTag, FNitrogenPickupCashbagData::FStorage>;
     static inline Reflection::FMemberInfo Member_CashbagDataMap{ &StaticReflectionOwner, TEXT("CashbagDataMap"), sizeof(FCashbagDataMap), Reflection::EMemberKind::Value };
     FCashbagDataMap& GetCashbagDataMap() const { return Reflection::AccessMember<FCashbagDataMap>(this, Member_CashbagDataMap); }
+    // 14.00, replicated: the fares under way, whose passengers the clients keep in their seats (0x127DA00).
+    DefineUProperty(TArray<ANitrogenFare*>, CurrentActiveFares)
 
     static bool IsAvailable();
+    static bool HasNitrogenSpawnInfo() { return Member_NitrogenSpawnInfo.IsAvailable() && FNitrogenSpawnData::IsAvailable(); }
     // The taxis' members, functions and AFortAthenaVehicle's own seating.
     static bool HasVehicles();
     // The fares' members and classes, and the team's score.
@@ -255,6 +261,8 @@ public:
     ANitrogenFare* FindWaitingFareAt(const ANitrogenTraversePoint* PickUpPoint) const;
     ANitrogenFare* FindFareIn(const AFortAthenaVehicle* Vehicle) const;
     void OnFareDelivered(ANitrogenFare* Fare);
+    // Whether the fare is among CurrentActiveFares. Nothing on a build without them.
+    void SetFareActive(ANitrogenFare* Fare, bool bActive);
     void AddTeamScore(AFortPlayerStateAthena* PlayerState, int32_t Points, ENitrogenScoreReason Reason);
     // Hides a drop-off no fare under way goes to.
     void ReleaseDropOffPoint(ANitrogenTraversePoint* DropOffPoint);
@@ -275,7 +283,7 @@ private:
     static uint8_t OnClientPawnLoadedHK(AFortAthenaMutator_Nitrogen* This, AController* Controller);
     static uint8_t HandleRespawnPlayerAfterDeathHK(AFortAthenaMutator_Nitrogen* This, void* GameMode, AFortPlayerControllerAthena* PlayerController);
 
-    // Unreflected: 13.40 +0xE50, read from CalculateRespawnData's own sort of it. Null where it wasn't found.
+    // Unreflected: 13.40 +0xE50, 14.00 +0xE00, read from CalculateRespawnData's own sort of it. Null where it wasn't found.
     TArray<FNitrogenRespawnData>* GetNitrogenRespawnInfo() const;
     // Core's names for the steps of the flow.
     void SelectPOICombination();

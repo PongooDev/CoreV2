@@ -2,6 +2,7 @@
 #include "NitrogenFare.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/AI/FortAthenaAIBotCustomizationData.h"
+#include "Athena/AI/FortAthenaAISpawnerData.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/FortAthenaVehicle.h"
 #include "Athena/FortGameModeAthena.h"
@@ -84,13 +85,26 @@ FNitrogenBonusStats::FTail* FNitrogenBonusStats::GetTail()
 bool ANitrogenFare::IsAvailable()
 {
     static const bool bAvailable = StaticClass() && Member_Passenger.IsAvailable() && Member_PickUpPoint.IsAvailable() && Member_DropOffPoint.IsAvailable() && Member_DropOffPointLocation.IsAvailable()
-        && Member_BonusStats.IsAvailable() && FNitrogenBonusStat::IsAvailable() && Member_FastDeliveryKmph.IsAvailable() && Member_PassengerCustomizationData.IsAvailable()
+        && Member_BonusStats.IsAvailable() && FNitrogenBonusStat::IsAvailable() && Member_FastDeliveryKmph.IsAvailable()
+        && (HasPassengerSpawnerData() || (Member_PassengerCustomizationData.IsAvailable() && UFortServerBotManagerAthena::HasSpawnBot()))
         && Member_NitrogenPassengerPawnComponentClass.IsAvailable() && Member_PassengerSeatIndex.IsAvailable() && Member_RewardValue.IsAvailable() && Member_FastDeliveryTime.IsAvailable()
         && Member_FastDeliveryBonusPoints.IsAvailable() && Member_FastDeliveryMargin.IsAvailable() && Member_DistanceThresholdIndex.IsAvailable() && Member_bDisablePassengerCollision.IsAvailable()
         && Member_AssignedPlayerState.IsAvailable() && Member_bPassengerPickedUp.IsAvailable() && ANitrogenTraversePoint::IsAvailable() && ANitrogenFareDataRepActor::IsAvailable()
-        && UNitrogenPlayerComponent::HasFareData() && UNitrogenPassengerPawnComponent::IsAvailable() && UFortVehicleSeatComponent::IsAvailable() && UFortServerBotManagerAthena::HasSpawnBot()
+        && UNitrogenPlayerComponent::HasFareData() && UNitrogenPassengerPawnComponent::IsAvailable() && UFortVehicleSeatComponent::IsAvailable()
         && AFortAthenaVehicle::HasGetPawnAtSeat();
     return bAvailable;
+}
+
+bool ANitrogenFare::HasPassengerSpawnerData()
+{
+    return Member_PassengerSpawnerDataClass.IsAvailable() && FNitrogenBonusStat::HasCosmeticLoadoutData() && UFortAthenaAISpawnerData::HasCreateComponentListFromClass()
+        && UFortAthenaAISpawnerDataComponentList::HasOverrideComponentClass() && UFortServerBotManagerAthena::HasSpawnAI();
+}
+
+bool ANitrogenFare::HasInteractionTimes()
+{
+    return Member_PickupTime.IsAvailable() && Member_DropoffTime.IsAvailable() && Member_PickupTimerHandles.IsAvailable() && Member_DropOffTimerHandle.IsAvailable()
+        && UNitrogenPlayerComponent::HasFareInteractionData() && ANitrogenTraversePoint::HasOnPlayerEndOverlapDelegate();
 }
 
 AFortAthenaVehicle* ANitrogenFare::GetVehicle() const
@@ -109,6 +123,12 @@ AFortAthenaMutator_Nitrogen* ANitrogenFare::GetMutator() const
 {
     const FNitrogenFareState* const State = StateOf(this);
     return State ? reinterpret_cast<AFortAthenaMutator_Nitrogen*>(State->Mutator.Get()) : nullptr;
+}
+
+int32_t ANitrogenFare::GetCurrentBonusIndex()
+{
+    const FNitrogenBonusStats::FTail* const Tail = BonusStats.GetTail();
+    return Tail ? Tail->CurrentBonusIndex : -1;
 }
 
 FNitrogenBonusStat* ANitrogenFare::GetCurrentBonus()
@@ -152,7 +172,6 @@ void ANitrogenFare::SetUpFare(AFortAthenaMutator_Nitrogen* Mutator, const FGamep
     FastDeliveryTime = Speed > 0.0f ? Distance / Speed * (1.0f + FastDeliveryMargin.GetValueAtLevel(0.0f)) : 0.0f;
 
     // What the passenger tips for: one of the enabled six, which also picks their look.
-    FGameplayTag CosmeticSetTag;
     if (FNitrogenBonusStats::FTail* const Tail = BonusStats.GetTail())
     {
         TArray<int32_t> Enabled;
@@ -164,25 +183,64 @@ void ANitrogenFare::SetUpFare(AFortAthenaMutator_Nitrogen* Mutator, const FGamep
             }
         }
         Tail->CurrentBonusIndex = Enabled.Num() > 0 ? Enabled[FMath::RandHelper(Enabled.Num())] : -1;
-        CosmeticSetTag = Tail->CurrentBonusIndex >= 0 ? static_cast<FGameplayTag>(Tail->BonusStats[Tail->CurrentBonusIndex]->SkinGameplayTag) : FGameplayTag();
     }
     // The clients' maps and compasses show the fares from everywhere (CurrentFares).
     bAlwaysRelevant = true;
     SetReplicates(true);
-    SpawnPassenger(CosmeticSetTag);
+    SpawnPassenger();
+    if (HasInteractionTimes())
+    {
+        InPickUpPoint->GetOnPlayerEndOverlapDelegate()->AddUObject(this, &ANitrogenFare::PickUpPointExited);
+        InDropOffPoint->GetOnPlayerEndOverlapDelegate()->AddUObject(this, &ANitrogenFare::DropOffPointExited);
+    }
     InPickUpPoint->SetTraversePointActive(true);
     ForceNetUpdate();
 #endif
 }
 
-void ANitrogenFare::SpawnPassenger(const FGameplayTag& CosmeticSetTag)
+APawn* ANitrogenFare::SpawnPassengerPawn(UFortServerBotManagerAthena* BotManager, const FVector& Location, const FRotator& Rotation)
 {
 #if WITH_SERVER_CODE
+    const FNitrogenBonusStat* const Tip = GetCurrentBonus();
+    if (HasPassengerSpawnerData())
+    {
+        // The data's own cosmetic component is empty. Its controller (BP_PhoebeController_NonParticipant's child) is no
+        // participant of the match.
+        UFortAthenaAISpawnerDataComponentList* const ComponentList = static_cast<UFortAthenaAISpawnerDataComponentList*>(
+            UFortAthenaAISpawnerData::CreateComponentListFromClass(PassengerSpawnerDataClass, reinterpret_cast<UObject*>(BotManager)));
+        if (ComponentList && Tip)
+        {
+            ComponentList->OverrideComponentClass(Tip->CosmeticLoadoutData);
+        }
+        return ComponentList ? BotManager->SpawnAI(Location, Rotation, ComponentList) : nullptr;
+    }
     UFortAthenaAIBotCustomizationData* const BotData = PassengerCustomizationData;
     UClass* const PawnClass = BotData ? static_cast<UClass*>(BotData->PawnClass) : nullptr;
+    // Core's: NitrogenPassengerController_BP leaves the native default, a participant of the match, whom SpawnBot puts on one of
+    // the playlist's teams and counts among the players left. Off in its class default before the first is made, SpawnBot
+    // takes the branch the build has for the others (13.40 0x1FA0650: team 2, no count). Where Epic turned it off isn't
+    // in the build.
+    APawn* const PawnDefault = PawnClass ? Cast<APawn>(PawnClass->GetDefaultObject(false)) : nullptr;
+    UClass* const ControllerClass = PawnDefault ? static_cast<UClass*>(PawnDefault->AIControllerClass) : nullptr;
+    AFortAthenaAIBotController* const ControllerDefault = ControllerClass ? Cast<AFortAthenaAIBotController>(ControllerClass->GetDefaultObject(false)) : nullptr;
+    if (!ControllerDefault || !AFortAthenaAIBotController::HasIsAnAthenaGameParticipant())
+    {
+        UE_LOG(LogNitrogenFare, Warning, TEXT("Joy Ride: %s has no bot controller, no passenger"), PawnClass ? *PawnClass->GetName() : TEXT("no pawn class"));
+        return nullptr;
+    }
+    ControllerDefault->bIsAnAthenaGameParticipant = false;
+    return BotManager->SpawnBot(Location, Rotation, BotData, Tip ? static_cast<FGameplayTag>(Tip->SkinGameplayTag) : FGameplayTag());
+#else
+    return nullptr;
+#endif
+}
+
+void ANitrogenFare::SpawnPassenger()
+{
+#if WITH_SERVER_CODE
     UWorld* const World = GetWorld();
     AFortGameModeAthena* const GameMode = World ? Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr;
-    if (!PawnClass || !GameMode)
+    if (!GameMode)
     {
         return;
     }
@@ -197,27 +255,13 @@ void ANitrogenFare::SpawnPassenger(const FGameplayTag& CosmeticSetTag)
         UE_LOG(LogNitrogenFare, Warning, TEXT("Joy Ride: no bot manager, no passenger"));
         return;
     }
-    // Core's: NitrogenPassengerController_BP leaves the native default, a participant of the match, whom SpawnBot puts on one of
-    // the playlist's teams and counts among the players left. Off in its class default before the first is made, SpawnBot
-    // takes the branch the build has for the others (13.40 0x1FA0650: team 2, no count). Where Epic turned it off isn't
-    // in the build.
-    APawn* const PawnDefault = Cast<APawn>(PawnClass->GetDefaultObject(false));
-    UClass* const ControllerClass = PawnDefault ? static_cast<UClass*>(PawnDefault->AIControllerClass) : nullptr;
-    AFortAthenaAIBotController* const ControllerDefault = ControllerClass ? Cast<AFortAthenaAIBotController>(ControllerClass->GetDefaultObject(false)) : nullptr;
-    if (!ControllerDefault || !AFortAthenaAIBotController::HasIsAnAthenaGameParticipant())
-    {
-        UE_LOG(LogNitrogenFare, Warning, TEXT("Joy Ride: %s has no bot controller, no passenger"), *PawnClass->GetName());
-        return;
-    }
-    ControllerDefault->bIsAnAthenaGameParticipant = false;
-
     const FTransform Stop = static_cast<ANitrogenTraversePoint*>(PickUpPoint)->GetTransform();
     const float Yaw = static_cast<ANitrogenTraversePoint*>(PickUpPoint)->GetActorRotation().Yaw;
-    // SpawnBot turns a zero rotation down.
-    APawn* const Pawn = BotManager->SpawnBot(Stop.GetLocation(), FRotator(0.0f, FMath::Abs(Yaw) < 1.0f ? 1.0f : Yaw, 0.0f), BotData, CosmeticSetTag);
+    // Both spawns turn a zero rotation down and stand the pawn on the ground (14.00 SpawnAI 0x201BF90).
+    APawn* const Pawn = SpawnPassengerPawn(BotManager, Stop.GetLocation(), FRotator(0.0f, FMath::Abs(Yaw) < 1.0f ? 1.0f : Yaw, 0.0f));
     if (!Pawn)
     {
-        UE_LOG(LogNitrogenFare, Warning, TEXT("Joy Ride: SpawnBot made no passenger at %s"), *static_cast<ANitrogenTraversePoint*>(PickUpPoint)->GetName());
+        UE_LOG(LogNitrogenFare, Warning, TEXT("Joy Ride: no passenger was made at %s"), *static_cast<ANitrogenTraversePoint*>(PickUpPoint)->GetName());
         return;
     }
     Passenger = Pawn;
@@ -324,25 +368,140 @@ void ANitrogenFare::UnseatPassenger(const FVector& Location, float Yaw)
 #endif
 }
 
+void ANitrogenFare::BeginInteraction(AFortPlayerStateAthena* PlayerState, FTimerHandle& TimerHandle, float Time, bool bIsDropoff)
+{
+#if WITH_SERVER_CODE
+    UWorld* const World = GetWorld();
+    World->GetTimerManager().SetTimer(TimerHandle, FTimerDelegate::CreateUObject(this, &ANitrogenFare::OnInteractionComplete, TWeakObjectPtr<AFortPlayerStateAthena>(PlayerState), bIsDropoff), Time, false);
+    UNitrogenPlayerComponent::FindFor(PlayerState)->BeginFareInteraction(this, World->GetGameState() ? World->GetGameState()->GetServerWorldTimeSeconds() : 0.0f, Time, GetCurrentBonusIndex(), bIsDropoff);
+#endif
+}
+
+void ANitrogenFare::EndInteraction(AFortPlayerStateAthena* PlayerState, FTimerHandle& TimerHandle)
+{
+#if WITH_SERVER_CODE
+    if (GetWorld())
+    {
+        GetWorld()->GetTimerManager().ClearTimer(TimerHandle);
+    }
+    if (UNitrogenPlayerComponent* const Component = UNitrogenPlayerComponent::FindFor(PlayerState))
+    {
+        Component->EndFareInteraction(this);
+    }
+#endif
+}
+
+void ANitrogenFare::OnInteractionComplete(TWeakObjectPtr<AFortPlayerStateAthena> WeakPlayerState, bool bIsDropoff)
+{
+    AFortPlayerStateAthena* const PlayerState = WeakPlayerState.Get();
+    if (bIsDropoff)
+    {
+        EndDropOffInteraction(PlayerState);
+        if (CanDropOff(PlayerState))
+        {
+            DropOffPassenger(PlayerState);
+        }
+        return;
+    }
+    EndPickUpInteraction(PlayerState);
+    if (CanPickUp(PlayerState))
+    {
+        PickUpPassenger(PlayerState);
+    }
+}
+
+// The point reports everyone in the vehicle when any pawn of it stops overlapping, one that gets in at the stop too.
+static bool IsTaxiAt(const ANitrogenTraversePoint* TraversePoint, AFortPlayerStateAthena* PlayerState)
+{
+    const AFortAthenaVehicle* const Vehicle = AFortAthenaMutator_Nitrogen::GetVehicleDrivenBy(PlayerState);
+    return TraversePoint && Vehicle && TraversePoint->IsOverlappingActor(Vehicle);
+}
+
+void ANitrogenFare::PickUpPointExited(ANitrogenTraversePoint* TraversePoint, AFortPlayerStateAthena* PlayerState)
+{
+    if (!IsTaxiAt(TraversePoint, PlayerState))
+    {
+        EndPickUpInteraction(PlayerState);
+    }
+}
+
+void ANitrogenFare::DropOffPointExited(ANitrogenTraversePoint* TraversePoint, AFortPlayerStateAthena* PlayerState)
+{
+    if (!IsTaxiAt(TraversePoint, PlayerState))
+    {
+        EndDropOffInteraction(PlayerState);
+    }
+}
+
+void ANitrogenFare::EndPickUpInteraction(AFortPlayerStateAthena* PlayerState)
+{
+    if (FTimerHandle* const TimerHandle = GetPickupTimerHandles().Find(PlayerState))
+    {
+        EndInteraction(PlayerState, *TimerHandle);
+        GetPickupTimerHandles().Remove(PlayerState);
+    }
+}
+
+void ANitrogenFare::EndDropOffInteraction(AFortPlayerStateAthena* PlayerState)
+{
+    // Every rider of the taxi leaves the stop; the fare is the driver's.
+    if (bPassengerPickedUp && PlayerState == static_cast<AFortPlayerStateAthena*>(AssignedPlayerState))
+    {
+        EndInteraction(PlayerState, DropOffTimerHandle);
+    }
+}
+
+bool ANitrogenFare::CanPickUp(AFortPlayerStateAthena* PlayerState) const
+{
+    const AFortAthenaMutator_Nitrogen* const Mutator = GetMutator();
+    const UNitrogenPlayerComponent* const Component = UNitrogenPlayerComponent::FindFor(PlayerState);
+    const AFortAthenaVehicle* const Vehicle = AFortAthenaMutator_Nitrogen::GetVehicleDrivenBy(PlayerState);
+    return StateOf(this) && Mutator && Component && Vehicle && !bPassengerPickedUp && !Component->GetCurrentFare() && !Mutator->FindFareIn(Vehicle)
+        && Mutator->NitrogenGamePhase == ENitrogenGamePhase::Active;
+}
+
 void ANitrogenFare::PickUpPointOverlapped(ANitrogenTraversePoint* TraversePoint, AFortPlayerStateAthena* PlayerState)
 {
 #if WITH_SERVER_CODE
+    if (TraversePoint != static_cast<ANitrogenTraversePoint*>(PickUpPoint) || !CanPickUp(PlayerState))
+    {
+        return;
+    }
+    const float Time = HasInteractionTimes() ? PickupTime.GetValueAtLevel(0.0f) : 0.0f;
+    if (Time > 0.0f)
+    {
+        BeginInteraction(PlayerState, GetPickupTimerHandles().FindOrAdd(PlayerState), Time, false);
+        return;
+    }
+    PickUpPassenger(PlayerState);
+#endif
+}
+
+void ANitrogenFare::PickUpPassenger(AFortPlayerStateAthena* PlayerState)
+{
+#if WITH_SERVER_CODE
+    // The other taxis at the stop were too late.
+    if (HasInteractionTimes())
+    {
+        for (auto& Pair : GetPickupTimerHandles())
+        {
+            EndInteraction(Pair.Key, Pair.Value);
+        }
+        GetPickupTimerHandles().Empty();
+    }
     FNitrogenFareState* const State = StateOf(this);
     AFortAthenaMutator_Nitrogen* const Mutator = GetMutator();
     UNitrogenPlayerComponent* const Component = UNitrogenPlayerComponent::FindFor(PlayerState);
     AFortAthenaVehicle* const Vehicle = AFortAthenaMutator_Nitrogen::GetVehicleDrivenBy(PlayerState);
-    if (!State || !Mutator || !Component || !Vehicle || bPassengerPickedUp || TraversePoint != static_cast<ANitrogenTraversePoint*>(PickUpPoint)
-        || Component->GetCurrentFare() || Mutator->FindFareIn(Vehicle) || Mutator->NitrogenGamePhase != ENitrogenGamePhase::Active)
-    {
-        return;
-    }
     State->Vehicle = TWeakObjectPtr<AFortAthenaVehicle>(Vehicle);
     // The meter counts from the game state's world time (13.40 0x1231A10).
     State->StartTime = GetWorld() && GetWorld()->GetGameState() ? GetWorld()->GetGameState()->GetServerWorldTimeSeconds() : 0.0f;
     bPassengerPickedUp = true;
     AssignedPlayerState = PlayerState;
     ForceNetUpdate();
-    TraversePoint->SetTraversePointActive(false);
+    Mutator->SetFareActive(this, true);
+    ANitrogenTraversePoint* const Stop = PickUpPoint;
+    Stop->SetTraversePointActive(false);
     static_cast<ANitrogenTraversePoint*>(DropOffPoint)->SetTraversePointActive(true);
     SeatPassenger(Vehicle);
     // Nothing is left of a drive that ended with the taxi.
@@ -351,24 +510,42 @@ void ANitrogenFare::PickUpPointOverlapped(ANitrogenTraversePoint* TraversePoint,
     {
         Tip->GetValues().Empty();
     }
-    const FNitrogenBonusStats::FTail* const Tail = BonusStats.GetTail();
-    Component->BeginFare(this, State->StartTime, Tail ? Tail->CurrentBonusIndex : -1, 0);
-    UE_LOG(LogNitrogenFare, Log, TEXT("Joy Ride: %s picks a fare up at %s, worth %d, fast within %.0f s"), *PlayerState->GetName(), *TraversePoint->GetName(), static_cast<int32_t>(RewardValue), static_cast<float>(FastDeliveryTime));
+    Component->BeginFare(this, State->StartTime, GetCurrentBonusIndex(), 0);
+    UE_LOG(LogNitrogenFare, Log, TEXT("Joy Ride: %s picks a fare up at %s, worth %d, fast within %.0f s"), *PlayerState->GetName(), *Stop->GetName(), static_cast<int32_t>(RewardValue), static_cast<float>(FastDeliveryTime));
 #endif
 }
 
+bool ANitrogenFare::CanDropOff(AFortPlayerStateAthena* PlayerState) const
+{
+    const AFortAthenaMutator_Nitrogen* const Mutator = GetMutator();
+    return Mutator && UNitrogenPlayerComponent::FindFor(PlayerState) && GetVehicle() && bPassengerPickedUp && PlayerState == static_cast<AFortPlayerStateAthena*>(AssignedPlayerState)
+        && Mutator->NitrogenGamePhase == ENitrogenGamePhase::Active;
+}
+
 void ANitrogenFare::DropOffPointOverlapped(ANitrogenTraversePoint* TraversePoint, AFortPlayerStateAthena* PlayerState)
+{
+#if WITH_SERVER_CODE
+    if (TraversePoint != static_cast<ANitrogenTraversePoint*>(DropOffPoint) || !CanDropOff(PlayerState))
+    {
+        return;
+    }
+    const float Time = HasInteractionTimes() ? DropoffTime.GetValueAtLevel(0.0f) : 0.0f;
+    if (Time > 0.0f)
+    {
+        BeginInteraction(PlayerState, DropOffTimerHandle, Time, true);
+        return;
+    }
+    DropOffPassenger(PlayerState);
+#endif
+}
+
+void ANitrogenFare::DropOffPassenger(AFortPlayerStateAthena* PlayerState)
 {
 #if WITH_SERVER_CODE
     FNitrogenFareState* const State = StateOf(this);
     AFortAthenaMutator_Nitrogen* const Mutator = GetMutator();
     UNitrogenPlayerComponent* const Component = UNitrogenPlayerComponent::FindFor(PlayerState);
     AFortAthenaVehicle* const Vehicle = GetVehicle();
-    if (!State || !Mutator || !Component || !Vehicle || !bPassengerPickedUp || PlayerState != static_cast<AFortPlayerStateAthena*>(AssignedPlayerState)
-        || TraversePoint != static_cast<ANitrogenTraversePoint*>(DropOffPoint) || Mutator->NitrogenGamePhase != ENitrogenGamePhase::Active)
-    {
-        return;
-    }
     int32_t Points = RewardValue;
     Mutator->AddTeamScore(PlayerState, Points, ENitrogenScoreReason::FareReward_Base);
     const float Taken = GetWorld() && GetWorld()->GetGameState() ? GetWorld()->GetGameState()->GetServerWorldTimeSeconds() - State->StartTime : 0.0f;
@@ -423,6 +600,10 @@ void ANitrogenFare::OnVehicleDestroyed(AActor* DestroyedVehicle)
     {
         return;
     }
+    if (HasInteractionTimes())
+    {
+        EndDropOffInteraction(AssignedPlayerState);
+    }
     // Best guess: the passenger waits at the stop again.
     if (UNitrogenPlayerComponent* const Component = UNitrogenPlayerComponent::FindFor(AssignedPlayerState))
     {
@@ -434,6 +615,7 @@ void ANitrogenFare::OnVehicleDestroyed(AActor* DestroyedVehicle)
     State->Vehicle = TWeakObjectPtr<AFortAthenaVehicle>();
     AssignedPlayerState = nullptr;
     bPassengerPickedUp = false;
+    Mutator->SetFareActive(this, false);
     UnseatPassenger(State->StandingLocation, Stop->GetActorRotation().Yaw);
     if (UNitrogenPassengerPawnComponent* const Component = GetPassengerComponent())
     {
@@ -455,6 +637,10 @@ void ANitrogenFare::OnVehicleDriverChanged(AFortPlayerStateAthena* NewDriver)
     if (!State || !bPassengerPickedUp || OldDriver == NewDriver)
     {
         return;
+    }
+    if (HasInteractionTimes())
+    {
+        EndDropOffInteraction(OldDriver);
     }
     // Best guess: the passenger stays in the taxi and the fare is whoever's drives it.
     if (UNitrogenPlayerComponent* const Component = UNitrogenPlayerComponent::FindFor(OldDriver))
@@ -478,8 +664,12 @@ void ANitrogenFare::OnVehicleDriverChanged(AFortPlayerStateAthena* NewDriver)
     ForceNetUpdate();
     if (UNitrogenPlayerComponent* const Component = UNitrogenPlayerComponent::FindFor(NewDriver))
     {
-        const FNitrogenBonusStats::FTail* const Tail = BonusStats.GetTail();
-        Component->BeginFare(this, State->StartTime, Tail ? Tail->CurrentBonusIndex : -1, static_cast<int32_t>(State->BonusValue));
+        Component->BeginFare(this, State->StartTime, GetCurrentBonusIndex(), static_cast<int32_t>(State->BonusValue));
+    }
+    // At the drop-off already, the taxi doesn't overlap it anew.
+    if (HasInteractionTimes() && IsTaxiAt(DropOffPoint, NewDriver))
+    {
+        DropOffPointOverlapped(DropOffPoint, NewDriver);
     }
 #endif
 }

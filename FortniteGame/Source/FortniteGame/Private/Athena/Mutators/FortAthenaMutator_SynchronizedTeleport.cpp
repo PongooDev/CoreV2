@@ -101,8 +101,8 @@ void AFortAthenaMutator_SynchronizedTeleport::BeginGroupTeleport(const TArray<FS
     {
         return;
     }
-    World->GetTimerManager().ClearTimer(GroupTeleport.TelportFailsafeTimerHandle);
-    GroupTeleport = FGroupTeleport();
+    EndGroupTeleport();
+    SetTeleportComplete(false);
     GroupTeleport.Mutator = reinterpret_cast<const UObject*>(this);
     GroupTeleport.OnCompleteForPlayer = OnCompleteForPlayer;
     GroupTeleport.OnComplete = OnComplete;
@@ -172,15 +172,30 @@ void AFortAthenaMutator_SynchronizedTeleport::OnTeleportFailsafeTimeout()
     CompleteGroupTeleport();
 }
 
-void AFortAthenaMutator_SynchronizedTeleport::CompleteGroupTeleport()
+void AFortAthenaMutator_SynchronizedTeleport::SetTeleportComplete(bool bComplete)
 {
-#if WITH_SERVER_CODE
+    if (Member_bTeleportComplete.IsAvailable() && bTeleportComplete != bComplete)
+    {
+        bTeleportComplete = bComplete;
+        ForceNetUpdate();
+    }
+}
+
+void AFortAthenaMutator_SynchronizedTeleport::EndGroupTeleport()
+{
     if (GetWorld())
     {
         GetWorld()->GetTimerManager().ClearTimer(GroupTeleport.TelportFailsafeTimerHandle);
     }
-    const TFunction<void()> OnComplete = GroupTeleport.OnComplete;
     GroupTeleport = FGroupTeleport();
+    SetTeleportComplete(true);
+}
+
+void AFortAthenaMutator_SynchronizedTeleport::CompleteGroupTeleport()
+{
+#if WITH_SERVER_CODE
+    const TFunction<void()> OnComplete = GroupTeleport.OnComplete;
+    EndGroupTeleport();
     if (OnComplete)
     {
         OnComplete();
@@ -195,11 +210,7 @@ int32_t AFortAthenaMutator_SynchronizedTeleport::ReleasePlayersInStasis(bool bSk
     // A group teleport still under way ends here: a player it moves later isn't held.
     if (GroupTeleport.Mutator.Get() == reinterpret_cast<const UObject*>(this))
     {
-        if (GetWorld())
-        {
-            GetWorld()->GetTimerManager().ClearTimer(GroupTeleport.TelportFailsafeTimerHandle);
-        }
-        GroupTeleport = FGroupTeleport();
+        EndGroupTeleport();
     }
     TArray<AController*>& Held = PlayersInStasis;
     for (AController* const Controller : Held)

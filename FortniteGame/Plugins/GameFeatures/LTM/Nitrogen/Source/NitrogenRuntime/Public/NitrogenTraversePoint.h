@@ -1,6 +1,9 @@
 #pragma once
 
 #include "Athena/AthenaLTMTraversePoint.h"
+#include "Delegates/Delegate.h"
+
+class AFortPlayerStateAthena;
 
 // 13.40's order.
 enum class ENitrogenTraversePointMode : uint8_t
@@ -15,6 +18,7 @@ enum class ENitrogenTraversePointMode : uint8_t
 class ANitrogenTraversePoint : public AAthenaLTMTraversePoint
 {
     DefineUnrealClass(ANitrogenTraversePoint, NitrogenRuntime)
+    DefineUFunction(OnEndOverlap)
 
 public:
     DefineUProperty(ENitrogenTraversePointMode, CurrentNitrogenTraversePointMode)
@@ -26,9 +30,16 @@ public:
     // Core's name: the state and its server half.
     void SetTraversePointActive(bool bActive);
 
+    // 14.00: what OnEndOverlap (0x127ADA0, intact, bound by the point's BeginPlay) broadcasts for each player in a vehicle
+    // that leaves the active stop. Unreflected; the name is Core's. Null where the build has none.
+    using FOnPlayerEndOverlap = TMulticastDelegate<ANitrogenTraversePoint*, AFortPlayerStateAthena*>;
+    FOnPlayerEndOverlap* GetOnPlayerEndOverlapDelegate();
+    static bool HasOnPlayerEndOverlapDelegate() { return GetOnPlayerEndOverlapOffset() > 0; }
+
     // Swaps the stripped OnStartOverlap. False where it isn't stripped or wasn't found.
     static bool HookVTable();
 
 private:
+    static ptrdiff_t GetOnPlayerEndOverlapOffset();
     static void OnStartOverlapHK(ANitrogenTraversePoint* This, AActor* OverlappedActor, AActor* OtherActor);
 };

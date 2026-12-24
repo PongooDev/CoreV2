@@ -142,11 +142,11 @@ bool AFortAthenaMutator_Nitrogen::IsAvailable()
     static const bool bAvailable = []
     {
         return StaticClass() && FindStaticFunction_HandleGameStartCountdownEnd() && FindStaticFunction_HandleGroupTeleportComplete() && FindStaticFunction_HandlePlayerTeleportComplete()
-            && FindStaticFunction_OnRep_NitrogenGamePhase() && Member_NitrogenGamePhase.IsAvailable() && Member_NitrogenPOICombinationList.IsAvailable() && Member_NitrogenSpawnInfo.IsAvailable()
+            && FindStaticFunction_OnRep_NitrogenGamePhase() && Member_NitrogenGamePhase.IsAvailable() && Member_NitrogenPOICombinationList.IsAvailable()
             && Member_NitrogenSquadStarts.IsAvailable() && Member_SquadStartSearchParam.IsAvailable() && Member_RespawnPointSearchParam.IsAvailable()
             && Member_RespawnPointCooldownDuration.IsAvailable() && Member_MinTeleportHeightAboveGround.IsAvailable() && Member_TeleportingPlayersText.IsAvailable()
             && Member_NitrogenPlayerComponentClass.IsAvailable() && Member_TeleportMutator.IsAvailable() && Member_GameStartCountdownMutator.IsAvailable()
-            && FNitrogenPOICombinationMap::IsAvailable() && FNitrogenSpawnData::IsAvailable() && FFortSquadStartSearchParamData::IsAvailable() && AFortSquadStart::IsAvailable()
+            && FNitrogenPOICombinationMap::IsAvailable() && FFortSquadStartSearchParamData::IsAvailable() && AFortSquadStart::IsAvailable()
             && AFortAthenaMutator_SynchronizedTeleport::IsAvailable();
     }();
     return bAvailable;
@@ -356,8 +356,11 @@ void AFortAthenaMutator_Nitrogen::BeginTeleportingPlayers()
     TArray<FNitrogenSquad>& Squads = MatchStateOf(this).Squads;
     Squads.Empty();
     TArray<FSynchronizedTeleportPlayer> Players;
-    TStructArray<FNitrogenSpawnData>& SpawnInfo = NitrogenSpawnInfo;
-    SpawnInfo.Empty();
+    TStructArray<FNitrogenSpawnData>* const SpawnInfo = HasNitrogenSpawnInfo() ? &static_cast<TStructArray<FNitrogenSpawnData>&>(NitrogenSpawnInfo) : nullptr;
+    if (SpawnInfo)
+    {
+        SpawnInfo->Empty();
+    }
     const float Height = MinTeleportHeightAboveGround.GetValueAtLevel(0.0f);
     for (APlayerState* const State : static_cast<TArray<APlayerState*>&>(GameState->PlayerArray))
     {
@@ -374,9 +377,9 @@ void AFortAthenaMutator_Nitrogen::BeginTeleportingPlayers()
         FRotator Rotation;
         Squad->Start->GetPlayerStart(Squad->NumPlayers++, Location, Rotation);
         Location.Z += Height;
-        if (bNewSquad)
+        if (bNewSquad && SpawnInfo)
         {
-            FNitrogenSpawnData& SpawnData = SpawnInfo.AddDefaulted();
+            FNitrogenSpawnData& SpawnData = SpawnInfo->AddDefaulted();
             SpawnData.SquadId = Squad->SquadId;
             SpawnData.AdditionalViewpointLocation = Location;
             SpawnData.SpawnSquadStart = Squad->Start;
@@ -1077,10 +1080,31 @@ void AFortAthenaMutator_Nitrogen::ReleaseDropOffPoint(ANitrogenTraversePoint* Dr
 #endif
 }
 
+void AFortAthenaMutator_Nitrogen::SetFareActive(ANitrogenFare* Fare, bool bActive)
+{
+#if WITH_SERVER_CODE
+    if (!Member_CurrentActiveFares.IsAvailable())
+    {
+        return;
+    }
+    TArray<ANitrogenFare*>& ActiveFares = CurrentActiveFares;
+    if (bActive)
+    {
+        ActiveFares.AddUnique(Fare);
+    }
+    else
+    {
+        ActiveFares.RemoveSingle(Fare);
+    }
+    ForceNetUpdate();
+#endif
+}
+
 void AFortAthenaMutator_Nitrogen::OnFareDelivered(ANitrogenFare* Fare)
 {
 #if WITH_SERVER_CODE
     static_cast<TArray<ANitrogenFare*>&>(CurrentFares).RemoveSingle(Fare);
+    SetFareActive(Fare, false);
     ForceNetUpdate();
     ReleaseDropOffPoint(Fare->DropOffPoint);
     if (GetWorld())
@@ -1335,7 +1359,8 @@ static int32_t FindSlotByString(void** VTable, const wchar_t* Text, int32_t NumS
 }
 
 // CalculateRespawnData's call of its sort: mov edx, [rbx+NitrogenRespawnInfo.Num]; mov rcx, [rbx+NitrogenRespawnInfo.Data]
-// (13.40 0x122EC32: +0xE58, +0xE50). It lies between NitrogenSpawnInfo and TeleportMutator.
+// (13.40 0x122EC32: +0xE58, +0xE50; 14.00 0x1277062: +0xE08, +0xE00). It lies between NitrogenSpawnInfo, on 14.00
+// NitrogenSquadStarts, and TeleportMutator.
 static ptrdiff_t FindNitrogenRespawnInfo(uintptr_t CalculateRespawnData, ptrdiff_t After, ptrdiff_t Before)
 {
     for (const auto& [Start, End] : Finder::FunctionChunks(CalculateRespawnData))
@@ -1424,7 +1449,8 @@ void AFortAthenaMutator_Nitrogen::HookVTables()
     const int32_t RespawnIndex = FindSlotByString(VTable, L"AFortAthenaMutator_Nitrogen::FortGameModeAthena_HandleRespawnPlayerAfterDeath: Starting cooldown on [%s] since a player [%s] just respawned on it.", PhaseIndex);
     if (RespawnDataIndex >= 0 && RespawnIndex >= 0 && UNitrogenPlayerComponent::IsAvailable())
     {
-        NitrogenRespawnInfoOffset = FindNitrogenRespawnInfo(Finder::Unthunk(reinterpret_cast<uintptr_t>(VTable[RespawnDataIndex])), Member_NitrogenSpawnInfo.GetOffsetChecked(), Member_TeleportMutator.GetOffsetChecked());
+        NitrogenRespawnInfoOffset = FindNitrogenRespawnInfo(Finder::Unthunk(reinterpret_cast<uintptr_t>(VTable[RespawnDataIndex])),
+            HasNitrogenSpawnInfo() ? Member_NitrogenSpawnInfo.GetOffsetChecked() : Member_NitrogenSquadStarts.GetOffsetChecked(), Member_TeleportMutator.GetOffsetChecked());
     }
     const int32_t PawnLoadedIndex = HasVehicles()
         ? FindSlotByString(VTable, L"AFortAthenaMutator_Nitrogen::FortGameStateAthena_OnClientPawnLoaded: Player [%s] has successfully respawned, setting them up in a vehicle.", PhaseIndex) : -1;

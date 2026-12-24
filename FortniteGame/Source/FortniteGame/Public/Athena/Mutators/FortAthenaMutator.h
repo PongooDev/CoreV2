@@ -278,6 +278,10 @@ public:
     static AFortAthenaMutator_InventoryOverride* GetActiveLoadoutMutator(const AFortGameStateAthena* GameState);
     // Core's: Mutator as 14.10's Marvel Knockout's, null for any other.
     static AFortAthenaMutator_InventoryOverride_CobaltHighTower* GetHighTowerLoadouts(AFortAthenaMutator_InventoryOverride* Mutator);
+    // Core's: superpowers for a bot, which no controller of Epic's bots asks for: the round's in Marvel Knockout, else one of
+    // the loadouts drawn for each player (Marvel Standoff). Empty for a mode whose loadouts have none.
+    TArray<UFortGadgetItemDefinition*> GetPowersForBot(const AController* Bot);
+    bool GivesPowers() const;
 
     // 21.40's FortGameModeAthena_GetInventoryOverride (8.30 CL-5793395 0xFF5660, vtable slot 0x7E8; 8.50 CL-6058028
     // 0x108C490, slot 0x7D8): the loadout a player gets now, appended to OutItems, and true where the mutator answers (the
@@ -293,6 +297,7 @@ public:
 
     // 13.40's Knockout: Shuffle (Playlist_Mira, _Duos): one of the enabled loadouts for everyone, another each round.
     DefineUStructProperty(FScalableFloat, bSelectRandomLoadoutForAll)
+    DefineUStructProperty(FScalableFloat, bSelectRandomLoadoutPerPlayer)
     DefineUStructProperty(FScalableFloat, bNoRepeat)
     // 14.00: AI that isn't one of the match's players gets no loadout (Joy Ride's passengers).
     DefineUStructProperty(FScalableFloat, bRunForAthenaGameParticipantsOnly)

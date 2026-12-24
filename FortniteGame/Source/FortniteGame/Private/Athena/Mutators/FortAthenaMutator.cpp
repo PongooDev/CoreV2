@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Athena/Mutators/FortAthenaMutator.h"
+#include "Abilities/FortAbilitySet.h"
 #include "Containers/Set.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/FortGameModeAthena.h"
@@ -421,6 +422,59 @@ AFortAthenaMutator_InventoryOverride_CobaltHighTower* AFortAthenaMutator_Invento
 #else
     return nullptr;
 #endif
+}
+
+#if WITH_SERVER_CODE
+static bool IsPower(const UFortGadgetItemDefinition* Gadget)
+{
+    UFortAbilitySet* const AbilitySet = Gadget && UFortGadgetItemDefinition::HasAbilitySet() ? static_cast<const TAssetPtr<UFortAbilitySet>&>(Gadget->AbilitySet).LoadSynchronous() : nullptr;
+    return AbilitySet && AbilitySet->AbilityActivatedByInputTag.TagName.ToString().StartsWith(L"Trait.HighTower.Power.");
+}
+#endif
+
+bool AFortAthenaMutator_InventoryOverride::GivesPowers() const
+{
+#if WITH_SERVER_CODE
+    if (GetHighTowerLoadouts(const_cast<AFortAthenaMutator_InventoryOverride*>(this)))
+    {
+        return true;
+    }
+    if (!FItemLoadoutContainer::HasLoadoutList() || !UFortAbilitySet::HasAbilitiesActivatedByInput() || !Member_bSelectRandomLoadoutPerPlayer.IsAvailable()
+        || static_cast<const FScalableFloat&>(bSelectRandomLoadoutPerPlayer).GetValueAtLevel(0.0f) == 0.0f)
+    {
+        return false;
+    }
+    const TStructArray<FItemLoadoutContainer>& Loadouts = InventoryLoadouts;
+    for (int32_t Index = 0; Index < Loadouts.Num(); ++Index)
+    {
+        for (const UFortGadgetItemDefinition* const Gadget : AFortAthenaMutator_InventoryOverride_CobaltHighTower::GetGadgets(Loadouts[Index]))
+        {
+            if (IsPower(Gadget))
+            {
+                return true;
+            }
+        }
+    }
+#endif
+    return false;
+}
+
+TArray<UFortGadgetItemDefinition*> AFortAthenaMutator_InventoryOverride::GetPowersForBot(const AController* Bot)
+{
+#if WITH_SERVER_CODE
+    if (AFortAthenaMutator_InventoryOverride_CobaltHighTower* const HighTower = GetHighTowerLoadouts(this))
+    {
+        const FItemLoadoutContainer* const Loadout = HighTower->GetLoadoutForPlayer(Bot);
+        return Loadout ? AFortAthenaMutator_InventoryOverride_CobaltHighTower::GetGadgets(*Loadout) : TArray<UFortGadgetItemDefinition*>();
+    }
+    const int32_t Index = GivesPowers() && GetRandomEnabledLoadoutOG ? GetRandomEnabledLoadout(this, Bot) : -1;
+    const TStructArray<FItemLoadoutContainer>& Loadouts = InventoryLoadouts;
+    if (Index >= 0 && Index < Loadouts.Num())
+    {
+        return AFortAthenaMutator_InventoryOverride_CobaltHighTower::GetGadgets(Loadouts[Index]);
+    }
+#endif
+    return TArray<UFortGadgetItemDefinition*>();
 }
 
 AFortAthenaMutator_InventoryOverride* AFortAthenaMutator_InventoryOverride::GetActiveLoadoutMutator(const AFortGameStateAthena* GameState)

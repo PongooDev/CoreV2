@@ -1,9 +1,13 @@
 #include "pch.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
+#include "Abilities/FortAbilitySet.h"
+#include "AbilitySystemComponent.h"
+#include "AbilitySystemInterface.h"
 #include "AI/Navigation/NavigationSystem.h"
 #include "Athena/AI/AthenaAISystem.h"
 #include "Athena/AI/AthenaNavSystem.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
+#include "Athena/AI/FortAthenaAIBotAttackingDigestedSkillSet.h"
 #include "Athena/AI/FortAthenaAIBotCustomizationData.h"
 #include "Athena/AI/FortAthenaAIBotEvaluator_Loot.h"
 #include "Athena/AI/FortAthenaAIEvaluatorComponent.h"
@@ -23,7 +27,9 @@
 #include "Athena/Mutators/FortAthenaMutator_GG.h"
 #include "Athena/Mutators/FortAthenaMutator_Gibson.h"
 #include "Athena/Mutators/FortAthenaMutator_Payback.h"
+#include "Athena/Mutators/FortAthenaMutator_SynchronizedTeleport.h"
 #include "Athena/Mutators/FortAthenaMutator_Wax.h"
+#include "BlueprintGameplayTagLibrary.h"
 #include "Containers/Set.h"
 #include "Engine/World.h"
 #include "Finder.h"
@@ -60,6 +66,10 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 #include "Logging/LogMacros.h"
+#if WITH_SERVER_CODE
+#include "FortAthenaMutator_CobaltHighTower.h"
+#include "FortAthenaMutator_InventoryOverride_CobaltHighTower.h"
+#endif
 
 DEFINE_LOG_CATEGORY_STATIC(LogAthenaBots, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogAthenaBots)
@@ -1016,9 +1026,30 @@ void AFortAthenaAIBotController::NotifyPawnLoaded()
         LimitedLives->FortGameStateAthena_OnClientPawnLoaded(this);
     }
     // Only without looting: elsewhere the bots find their weapons, as before.
-    if (const AFortAthenaMapInfo* const MapInfo = GameState->MapInfo; MapInfo && MapInfo->IsLootingOff())
+    const AFortAthenaMutator_InventoryOverride* const Loadouts = AFortAthenaMutator_InventoryOverride::GetActiveLoadoutMutator(GameState);
+    if (const AFortAthenaMapInfo* const MapInfo = GameState->MapInfo; (MapInfo && MapInfo->IsLootingOff()) || (Loadouts && Loadouts->GivesPowers()))
     {
         GivePlaylistLoadout(GameState->GamePhase == EAthenaGamePhase::GetAircraft());
+    }
+    if (const AFortAthenaMutator_CobaltHighTower* const Knockout = AFortAthenaMutator_CobaltHighTower::GetCurrent(this))
+    {
+        const AFortPlayerStateAthena* const State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
+        const bool bLost = State && static_cast<const TArray<uint8_t>&>(Knockout->TeamLosers).Contains(static_cast<uint8_t>(State->TeamIndex));
+        if (!bLost)
+        {
+            SkydiveIntoStormShield(Knockout);
+            return;
+        }
+        // Its team lost while it waited to come back. The build asks whether a bot respawns only as it dies, and a bot goes
+        // out of the match only with a pawn's death (CleanupLatePlayerRespawnAttempt is a player's).
+        SetCanBeRespawnedOnDeath(false);
+        World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakPawn = FWeakObjectPtr(LoadedPawn)]()
+        {
+            if (AFortPawn* const LostPawn = Cast<AFortPawn>(WeakPawn.Get()))
+            {
+                LostPawn->ForceKillWithReason(FGameplayTag(), nullptr, nullptr);
+            }
+        }));
     }
 #endif
 }
@@ -1904,6 +1935,28 @@ void AFortAthenaAIBotController::RemoveItemsOfTypes(const TArray<EFortItemType>&
 #endif
 }
 
+#if WITH_SERVER_CODE
+// A superpower of a bot: its gadget, the item (none for a hero's jump) and its ability set's handle. Weak pointers: the gadget
+// names its ability set softly, and nothing here keeps either from the garbage collector.
+struct FBotPower
+{
+    TWeakObjectPtr<UFortGadgetItemDefinition> Gadget;
+    FGuid ItemGuid;
+    TWeakObjectPtr<UFortAbilitySet> AbilitySet;
+    TArray<uint8_t> Handle;
+};
+struct FBotPowers
+{
+    TArray<FBotPower> Powers;
+    // The hero's weapon is a melee weapon.
+    bool bMelee = false;
+    // RunIntoStormShield has stopped the bot's tree.
+    bool bRunsIntoShield = false;
+    FTimerHandle UseTimerHandle;
+};
+static TMap<TWeakObjectPtr<AFortAthenaAIBotController>, FBotPowers> PowersOfBots;
+#endif
+
 void AFortAthenaAIBotController::GivePlaylistLoadout(bool bInitialSpawn)
 {
 #if WITH_SERVER_CODE
@@ -1916,6 +1969,24 @@ void AFortAthenaAIBotController::GivePlaylistLoadout(bool bInitialSpawn)
     AFortPlayerStateAthena* const BotPlayerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
     if (!Mutator || !BotInventory || !BotPlayerState || (!IsAnAthenaGameParticipant() && Mutator->RunsForAthenaGameParticipantsOnly()))
     {
+        return;
+    }
+    if (Mutator->GivesPowers())
+    {
+        // Standoff's one hero is for the whole match; a new pawn needs the abilities again.
+        const FBotPowers* const Held = AFortAthenaMutator_InventoryOverride::GetHighTowerLoadouts(Mutator) ? nullptr : PowersOfBots.Find(TWeakObjectPtr<AFortAthenaAIBotController>(this));
+        TArray<UFortGadgetItemDefinition*> Gadgets;
+        for (int32_t Index = 0; Held && Index < Held->Powers.Num(); ++Index)
+        {
+            if (Held->Powers[Index].ItemGuid.IsValid())
+            {
+                if (UFortGadgetItemDefinition* const Gadget = Held->Powers[Index].Gadget.Get())
+                {
+                    Gadgets.Add(Gadget);
+                }
+            }
+        }
+        SetPowers(Gadgets.Num() > 0 ? Gadgets : Mutator->GetPowersForBot(this));
         return;
     }
     const int32_t LoadoutIndex = Mutator->GetLoadoutIndexForBot(bInitialSpawn, static_cast<uint8_t>(BotPlayerState->TeamIndex), GameState);
@@ -1964,6 +2035,418 @@ void AFortAthenaAIBotController::GivePlaylistLoadout(bool bInitialSpawn)
     {
         ++Logged;
         UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s takes %d weapons of the playlist's loadout %d"), *GetName(), Given.Num(), LoadoutIndex);
+    }
+#endif
+}
+
+#if WITH_SERVER_CODE
+static void RemovePowerAbilitySet(FBotPower& Power)
+{
+    if (Power.Handle.Num() > 0)
+    {
+        UFortKismetLibrary::UnequipFortAbilitySet(*reinterpret_cast<FFortAbilitySetHandle*>(Power.Handle.GetData()));
+        FFortAbilitySetHandle::StaticStruct()->DestroyStruct(Power.Handle.GetData());
+        Power.Handle.Reset();
+    }
+}
+
+// Again with each pawn: the passive abilities of a set need the pawn the bot has now.
+static void ApplyPowerAbilitySet(AFortPlayerStateAthena* PlayerState, FBotPower& Power, UObject* Item)
+{
+    RemovePowerAbilitySet(Power);
+    UScriptStruct* const HandleStruct = FFortAbilitySetHandle::StaticStruct();
+    static UClass* const InterfaceClass = FindObject<UClass>(nullptr, L"/Script/GameplayAbilities.AbilitySystemInterface");
+    void* const Interface = InterfaceClass && Natives::UObject_GetInterfaceAddress ? Natives::UObject_GetInterfaceAddress(reinterpret_cast<UObject*>(PlayerState), InterfaceClass) : nullptr;
+    UFortAbilitySet* const AbilitySet = Power.AbilitySet.Get();
+    if (!AbilitySet || !HandleStruct || !Interface || !UFortKismetLibrary::FindStaticFunction_EquipFortAbilitySet())
+    {
+        return;
+    }
+    Power.Handle.AddZeroed(HandleStruct->GetStructureSize());
+    HandleStruct->InitializeStruct(Power.Handle.GetData());
+    UFortKismetLibrary::EquipFortAbilitySet(TScriptInterface<IAbilitySystemInterface>(reinterpret_cast<UObject*>(PlayerState), static_cast<IAbilitySystemInterface*>(Interface)), AbilitySet, Item,
+        *reinterpret_cast<FFortAbilitySetHandle*>(Power.Handle.GetData()));
+}
+
+static UFortAbilitySet* AbilitySetOf(UFortGadgetItemDefinition* Gadget)
+{
+    return Gadget && UFortGadgetItemDefinition::HasAbilitySet() ? static_cast<const TAssetPtr<UFortAbilitySet>&>(Gadget->AbilitySet).LoadSynchronous() : nullptr;
+}
+#endif
+
+void AFortAthenaAIBotController::SetPowers(const TArray<UFortGadgetItemDefinition*>& Gadgets)
+{
+#if WITH_SERVER_CODE
+    AFortInventory* const BotInventory = HasInventory() ? static_cast<AFortInventory*>(Inventory) : nullptr;
+    AFortPawn* const BotPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Pawn)));
+    AFortPlayerStateAthena* const BotPlayerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
+    UProperty* const SlotProperty = SlotItemsProperty();
+    if (Role != ROLE_Authority || !BotInventory || !BotPawn || !BotPlayerState || !SlotProperty)
+    {
+        return;
+    }
+    for (auto It = PowersOfBots.CreateIterator(); It; ++It)
+    {
+        if (!It.Key().IsValid())
+        {
+            It.RemoveCurrent();
+        }
+    }
+    const TWeakObjectPtr<AFortAthenaAIBotController> WeakThis(this);
+    FBotPowers& Held = PowersOfBots.FindOrAdd(WeakThis);
+    TArray<UFortItemDefinition*>* const ItemsOfBot = GivenItemsOfBots.Find(WeakThis);
+
+    // The last hero's.
+    for (int32_t Index = Held.Powers.Num() - 1; Index >= 0; --Index)
+    {
+        FBotPower& Power = Held.Powers[Index];
+        UFortGadgetItemDefinition* const OldGadget = Power.Gadget.Get();
+        if (Power.ItemGuid.IsValid() && OldGadget && Gadgets.Contains(OldGadget))
+        {
+            continue;
+        }
+        RemovePowerAbilitySet(Power);
+        if (UFortWorldItem* const Item = Power.ItemGuid.IsValid() ? BotInventory->FindWorldItem(Power.ItemGuid) : nullptr)
+        {
+            ForgetItem(this, BotPawn, Item);
+            BotInventory->RemoveWorldItem(Item);
+        }
+        if (ItemsOfBot)
+        {
+            ItemsOfBot->RemoveSingle(OldGadget);
+        }
+        Held.Powers.RemoveAt(Index);
+    }
+    Held.bMelee = false;
+
+    UFortWeaponItemDefinition* HeroWeapon = nullptr;
+    FGuid HeroWeaponGuid;
+    TArray<UFortGadgetItemDefinition*> Jumps;
+    for (UFortGadgetItemDefinition* const Gadget : Gadgets)
+    {
+        int32_t Index = Held.Powers.IndexOfByPredicate([Gadget](const FBotPower& Power) { return Power.Gadget.Get() == Gadget; });
+        UFortWorldItem* Item = Index >= 0 ? BotInventory->FindWorldItem(Held.Powers[Index].ItemGuid) : nullptr;
+        if (!Item)
+        {
+            Item = Cast<UFortWorldItem>(static_cast<UFortWorldItemDefinition*>(Gadget)->CreateTemporaryItemInstanceBP(1, -1));
+            if (!Item)
+            {
+                continue;
+            }
+            BotInventory->AddWorldItem(Item);
+            Index = Index >= 0 ? Index : Held.Powers.AddDefaulted();
+            Held.Powers[Index].Gadget = Gadget;
+            Held.Powers[Index].ItemGuid = static_cast<FFortItemEntry&>(Item->ItemEntry).ItemGuid;
+            if (ItemsOfBot)
+            {
+                ItemsOfBot->AddUnique(Gadget);
+            }
+        }
+        FBotPower& Power = Held.Powers[Index];
+        UFortAbilitySet* const AbilitySet = AbilitySetOf(Gadget);
+        Power.AbilitySet = AbilitySet;
+        ApplyPowerAbilitySet(BotPlayerState, Power, reinterpret_cast<UObject*>(Item));
+        if (AbilitySet && UFortAbilitySet::HasAbilitiesActivatedByInput())
+        {
+            for (UFortWorldItemDefinition* const Additional : static_cast<const TArray<UFortWorldItemDefinition*>&>(AbilitySet->AdditionalItemsToAdd))
+            {
+                if (UFortGadgetItemDefinition* const Jump = Cast<UFortGadgetItemDefinition>(reinterpret_cast<UObject*>(Additional)))
+                {
+                    Jumps.AddUnique(Jump);
+                }
+            }
+        }
+        UFortWeaponItemDefinition* const Weapon = Cast<UFortWeaponItemDefinition>(const_cast<UFortItemDefinition*>(GadgetWeaponOf(Gadget)));
+        if (!Weapon)
+        {
+            continue;
+        }
+        HeroWeapon = Weapon;
+        HeroWeaponGuid = Power.ItemGuid;
+        Held.bMelee = IsHarvestingTool(Weapon);
+        // A slot of its own beside the pickaxe's: by the slots' rules (FindSlotFor) She-Hulk's fists and Wolverine's claws
+        // would only replace the pickaxe or stay out. The bot's weapon pick (14.10 0x1CB3460) takes the last of its melee weapons.
+        FFortBotInventoryInfo* const Slots = SlotProperty->ContainerPtrToValuePtr<FFortBotInventoryInfo>(this);
+        int32_t Slot = -1;
+        for (int32_t Other = SlotProperty->ArrayDim - 1; Other > 0; --Other)
+        {
+            if (Slots[Other].FortItem == Item)
+            {
+                Slot = Other;
+                break;
+            }
+            Slot = !Slots[Other].FortItem || !static_cast<FFortItemList&>(BotInventory->Inventory).ItemInstances.Contains(Slots[Other].FortItem) ? Other : Slot;
+        }
+        if (Slot > 0)
+        {
+            Slots[Slot].ItemDefinition = Gadget;
+            Slots[Slot].FortItem = Item;
+            Slots[Slot].ItemType = ItemTypeOf(Gadget);
+            Slots[Slot].WeaponType = WeaponTypeOf(Gadget);
+        }
+    }
+    // A hero's jump comes with their weapon's ability set, as an item that would give a player its abilities.
+    for (UFortGadgetItemDefinition* const Jump : Jumps)
+    {
+        FBotPower& Power = Held.Powers[Held.Powers.AddDefaulted()];
+        Power.Gadget = Jump;
+        Power.AbilitySet = AbilitySetOf(Jump);
+        ApplyPowerAbilitySet(BotPlayerState, Power, nullptr);
+    }
+    UpdateSlotItems();
+    if (HeroWeapon)
+    {
+        BotPawn->EquipWeaponDefinition(HeroWeapon, HeroWeaponGuid);
+    }
+    // Epic's bots know Iron Man's repulsors and Doctor Doom's lightning (phoebe.weapon.ranged.hightower.*), not the two melee
+    // heroes' weapons: their MeleeAttack evaluator only goes for a target within 1.5 m that holds no ranged weapon. With one
+    // of those the bot goes for any target it knows of.
+    UObject* const SkillSet = CacheAttackingSkillSet;
+    if (SkillSet && UFortAthenaAIBotAttackingDigestedSkillSet::IsAvailable() && SkillSet->IsA(UFortAthenaAIBotAttackingDigestedSkillSet::StaticClass()) && !SkillSet->IsTemplate())
+    {
+        // What each skill set shipped with, for the bot's next hero.
+        struct FShippedMelee
+        {
+            float DistanceSq = 0.0f;
+            bool bOnlyUnarmed = false;
+        };
+        static TMap<TWeakObjectPtr<UObject>, FShippedMelee> ShippedMelees;
+        auto* const Attacking = reinterpret_cast<UFortAthenaAIBotAttackingDigestedSkillSet*>(SkillSet);
+        const TWeakObjectPtr<UObject> WeakSkillSet(SkillSet);
+        if (!ShippedMelees.Contains(WeakSkillSet))
+        {
+            FShippedMelee Shipped;
+            Shipped.DistanceSq = Attacking->MaxDistanceToEngageMeleeSq;
+            Shipped.bOnlyUnarmed = Attacking->bOnlyEngageMeleeAgainstThreatThatHasNoRangeWeapon;
+            ShippedMelees.Add(WeakSkillSet, Shipped);
+        }
+        const FShippedMelee Shipped = *ShippedMelees.Find(WeakSkillSet);
+        Attacking->MaxDistanceToEngageMeleeSq = Held.bMelee ? FMath::Square(20000.0f) : Shipped.DistanceSq;
+        Attacking->bOnlyEngageMeleeAgainstThreatThatHasNoRangeWeapon = Held.bMelee ? false : Shipped.bOnlyUnarmed;
+    }
+    // The powers without a weapon are a player's inputs (AbilitiesActivatedByInput), which Epic's bots never had: no evaluator or
+    // task of BT_Phoebe activates one. Each bot looks for a use at its own pace.
+    if (UWorld* const World = GetWorld(); World && Held.Powers.Num() > 0 && UFortAbilitySet::HasAbilitiesActivatedByInput())
+    {
+        World->GetTimerManager().SetTimer(Held.UseTimerHandle, FTimerDelegate::CreateUObject(this, &AFortAthenaAIBotController::UsePowers), 1.5f + FMath::FRand(), true);
+    }
+    static int32_t Logged = 0;
+    if (Logged < 24)
+    {
+        ++Logged;
+        FString Names;
+        for (const FBotPower& Power : Held.Powers)
+        {
+            Names += FString::Printf(L"%s%s%s", Names.IsEmpty() ? L"" : L", ", *GetNameSafe(reinterpret_cast<UObject*>(Power.Gadget.Get())), Power.Handle.Num() > 0 ? L"" : L" (no ability set)");
+        }
+        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s has the powers %s; %s in hand"), *GetName(), *Names, *GetNameSafe(reinterpret_cast<UObject*>(HeroWeapon)));
+    }
+#endif
+}
+
+void AFortAthenaAIBotController::SetSkydiveDestination(const FVector& Spot)
+{
+#if WITH_SERVER_CODE
+    static const FName HasEverJumpedKey(L"AIEvaluator_Global_HasEverJumpedFromBusKey");
+    static const FName HasEverJumpedAndLandedKey(L"AIEvaluator_Global_HasEverJumpedFromBusAndLandedKey");
+    AActor* const Self = reinterpret_cast<AActor*>(this);
+    // As PrepareRestartInAir does: the evaluator leaves a bot alone that has skydived before.
+    AFortPlayerStateZone* const State = Cast<AFortPlayerStateZone>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
+    if (State && AFortPlayerStateZone::HasEverSkydivedFromBus())
+    {
+        State->bHasEverSkydivedFromBus = false;
+    }
+    if (State && AFortPlayerStateZone::HasEverSkydivedFromBusAndLanded())
+    {
+        State->bHasEverSkydivedFromBusAndLanded = false;
+    }
+    UObject* const Blackboard = BlackboardOf(Self);
+    SetBlackboardBool(Blackboard, HasEverJumpedKey, false);
+    SetBlackboardBool(Blackboard, HasEverJumpedAndLandedKey, false);
+    // A running tree goes on: stopped and started again in the air (a respawn), it fell to a place of its own, in two of three
+    // falls outside the storm shield.
+    if (!IsBrainRunning(Self) && static_cast<APawn*>(Pawn))
+    {
+        RunBehaviorTree(nullptr);
+    }
+    SetBlackboardVector(Self, JumpOffBusDestinationKey(), Spot);
+    BindBotPawnLanded();
+#endif
+}
+
+void AFortAthenaAIBotController::SkydiveIntoStormShield(const AFortAthenaMutator_Cobalt* Knockout)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerStateAthena* const BotPlayerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
+    const AAthenaCobaltStormShield* const Shield = Knockout && BotPlayerState ? Knockout->GetStormShieldForTeam(static_cast<uint8_t>(BotPlayerState->TeamIndex)) : nullptr;
+    if (!Shield)
+    {
+        return;
+    }
+    // Toward where the shield closes in to, as the enemies do, but no further than half its radius from its middle: some of
+    // the POIs' AvailableShrinkLocations lie outside the shield as it starts (14.10's PowerPlant: 24000 away, radius 20480).
+    // The shield as the fall ends: it loses up to 1500 in one and moves on toward its shrink location meanwhile (14.10's
+    // StormShieldShrinkRate: 220 s from 20480 to 1843; a fall takes 4 to 18 s).
+    const float RadiusNow = AFortMissionStormShield::HasCurrentLocalRadius() ? FMath::Max(static_cast<float>(Shield->CurrentLocalRadius), 0.0f) : 0.0f;
+    const float Radius = FMath::Max(RadiusNow - 1500.0f, RadiusNow * 0.25f);
+    const FVector CenterNow = reinterpret_cast<const AActor*>(Shield)->GetTransform().GetLocation();
+    const FVector Goal = Shield->GetCachedShrinkLocation();
+    const float Moved = RadiusNow > 0.0f ? 1.0f - Radius / RadiusNow : 0.0f;
+    const FVector Center(CenterNow.X + (Goal.X - CenterNow.X) * Moved, CenterNow.Y + (Goal.Y - CenterNow.Y) * Moved, CenterNow.Z);
+    const float Distance = HorizontalDistance(Center, Goal);
+    const float Part = Distance > Radius * 0.5f ? Radius * 0.5f / Distance : 1.0f;
+    const float Spread = FMath::Min(Radius * 0.1f, 1500.0f);
+    SetSkydiveDestination(FVector(Center.X + (Goal.X - Center.X) * Part + (FMath::FRand() * 2.0f - 1.0f) * Spread,
+        Center.Y + (Goal.Y - Center.Y) * Part + (FMath::FRand() * 2.0f - 1.0f) * Spread, Center.Z));
+#endif
+}
+
+bool AFortAthenaAIBotController::RunIntoStormShield()
+{
+#if WITH_SERVER_CODE
+    FBotPowers* const Held = PowersOfBots.Find(TWeakObjectPtr<AFortAthenaAIBotController>(this));
+    AFortAthenaMutator_CobaltHighTower* const Knockout = Held ? AFortAthenaMutator_CobaltHighTower::GetCurrent(this) : nullptr;
+    AFortPlayerStateAthena* const BotPlayerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
+    APawn* const BotPawn = Pawn;
+    if (!Knockout || !BotPlayerState || !BotPawn)
+    {
+        return false;
+    }
+    // UsePowers leaves out one that dives or glides; MOVE_Falling here.
+    UCharacterMovementComponent* const Movement = static_cast<UCharacterMovementComponent*>(reinterpret_cast<ACharacter*>(BotPawn)->CharacterMovement);
+    if (!Movement || static_cast<int32_t>(Movement->MovementMode) == 3)
+    {
+        return Held->bRunsIntoShield;
+    }
+    AActor* const Self = reinterpret_cast<AActor*>(this);
+    AAthenaCobaltStormShield* const Shield = Knockout->GetStormShieldForTeam(static_cast<uint8_t>(BotPlayerState->TeamIndex));
+    const float Radius = Shield && AFortMissionStormShield::HasCurrentLocalRadius() ? static_cast<float>(Shield->CurrentLocalRadius) : 0.0f;
+    const FVector Location = reinterpret_cast<AActor*>(BotPawn)->GetTransform().GetLocation();
+    const FVector Center = Shield ? reinterpret_cast<AActor*>(Shield)->GetTransform().GetLocation() : Location;
+    const float Distance = HorizontalDistance(Location, Center);
+    // 1500 is what one runs in two of UsePowers' looks.
+    const float Edge = FMath::Min(Radius * 0.9f, FMath::Max(Radius - 1500.0f, Radius * 0.5f));
+    const bool bRun = Radius > 0.0f && Distance > Edge * (Held->bRunsIntoShield ? 0.8f : 1.0f);
+    if (bRun)
+    {
+        UObject* const Brain = IsBrainRunning(Self) ? BrainOf(Self) : nullptr;
+        if (UFunction* const StopLogic = Brain ? Brain->FindFunction(FName(L"StopLogic")) : nullptr)
+        {
+            Reflection::FParams StopParams(StopLogic, true);
+            StopParams.Call(Brain);
+        }
+        // A leg at a time: the bots' navmesh is made around them.
+        const float Leg = FMath::Min(Distance - Radius * 0.5f, 3000.0f);
+        const FVector Ahead = Location + FVector((Center.X - Location.X) / Distance * Leg, (Center.Y - Location.Y) / Distance * Leg, 0.0f);
+        FVector Goal;
+        const bool bOnNavMesh = UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(GetWorld()), Ahead, Goal, nullptr, FVector(1000.0f, 1000.0f, 5000.0f));
+        const auto Result = MoveToLocation(bOnNavMesh ? Goal : Ahead, 100.0f, true, bOnNavMesh);
+        static int32_t Logged = 0;
+        if (!Held->bRunsIntoShield && Logged < 20)
+        {
+            ++Logged;
+            UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s runs into its storm shield, %.0f from the middle, radius %.0f, %s the navmesh, move request %d"), *GetName(), Distance, Radius, bOnNavMesh ? L"on" : L"off",
+                static_cast<int32_t>(Result));
+        }
+    }
+    else if (Held->bRunsIntoShield && !IsBrainRunning(Self))
+    {
+        StopMovement();
+        RunBehaviorTree(nullptr);
+    }
+    Held->bRunsIntoShield = bRun;
+    return bRun;
+#else
+    return false;
+#endif
+}
+
+#if WITH_SERVER_CODE
+static bool IsLeapAbility(const UClass* Ability)
+{
+    static const FName LeapParent(L"GA_Athena_ActivePower_Leap_Parent_C");
+    for (const UClass* Class = Ability; Class; Class = Class->GetSuperClass())
+    {
+        if (reinterpret_cast<const UObject*>(Class)->GetFName() == LeapParent)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
+
+void AFortAthenaAIBotController::UsePowers()
+{
+#if WITH_SERVER_CODE
+    FBotPowers* const Held = PowersOfBots.Find(TWeakObjectPtr<AFortAthenaAIBotController>(this));
+    AFortPlayerPawnAthena* const BotPawn = Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(static_cast<APawn*>(Pawn)));
+    AFortPlayerStateAthena* const BotPlayerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
+    UAbilitySystemComponent* const AbilitySystem = BotPlayerState ? static_cast<UAbilitySystemComponent*>(BotPlayerState->AbilitySystemComponent) : nullptr;
+    if (!Held || !AbilitySystem || !BotPawn || BotPawn->IsDead() || BotPawn->bIsDBNO || BotPawn->bIsSkydiving || BotPawn->bIsParachuteOpen || BotPawn->StasisMode != EFortPawnStasisMode::GetNone())
+    {
+        return;
+    }
+    if (RunIntoStormShield())
+    {
+        return;
+    }
+    static const FName TargetActorKey(L"AIEvaluator_Global_TargetActor");
+    static const FName HasLoSKey(L"AIEvaluator_Global_HasLoSOnThreat");
+    UObject* const Blackboard = BlackboardOf(reinterpret_cast<AActor*>(this));
+    AFortPawn* const Target = Cast<AFortPawn>(BlackboardObject(Blackboard, TargetActorKey));
+    if (!Target || Target->IsDead() || BlackboardBool(Blackboard, HasLoSKey) == 0)
+    {
+        return;
+    }
+    const float Distance = FVector::Dist(BotPawn->GetTransform().GetLocation(), Target->GetTransform().GetLocation());
+    // The Silver Surfer's board carries a bot some 6000 on, and it doesn't steer: out of a small storm shield,
+    // and away from an enemy who is near.
+    const AFortAthenaMutator_CobaltHighTower* const Knockout = AFortAthenaMutator_CobaltHighTower::GetCurrent(this);
+    const AAthenaCobaltStormShield* const Shield = Knockout ? Knockout->GetStormShieldForTeam(static_cast<uint8_t>(BotPlayerState->TeamIndex)) : nullptr;
+    const bool bLeapsOut = Shield && AFortMissionStormShield::HasCurrentLocalRadius()
+        && HorizontalDistance(BotPawn->GetTransform().GetLocation(), reinterpret_cast<const AActor*>(Shield)->GetTransform().GetLocation()) + 6000.0f > static_cast<float>(Shield->CurrentLocalRadius) * 0.9f;
+    FGameplayTagContainer OwnedTags;
+    AbilitySystem->GetOwnedGameplayTags(OwnedTags);
+    const int32_t First = Held->Powers.Num() > 0 ? FMath::RandHelper(Held->Powers.Num()) : 0;
+    for (int32_t Offset = 0; Offset < Held->Powers.Num(); ++Offset)
+    {
+        const FBotPower& Power = Held->Powers[(First + Offset) % Held->Powers.Num()];
+        const UFortAbilitySet* const AbilitySet = Power.AbilitySet.IsValid() ? Power.AbilitySet.Get() : AbilitySetOf(Power.Gadget.Get());
+        if (!AbilitySet || Power.Handle.Num() == 0)
+        {
+            continue;
+        }
+        // The distances are Core's: a secondary power is an attack, a utility power is for a fight, and a jump brings a melee
+        // hero to their target.
+        const FString Input = static_cast<FGameplayTag>(AbilitySet->AbilityActivatedByInputTag).TagName.ToString();
+        const bool bUse = Input.EndsWith(L".Secondary") ? Distance < 2000.0f : Input.EndsWith(L".Utility") ? Distance < 3000.0f : Input.EndsWith(L".Jump") && Held->bMelee && Distance > 500.0f && Distance < 2500.0f;
+        if (!bUse)
+        {
+            continue;
+        }
+        const TStructArray<FAbilityActivatedByInputData>& Abilities = AbilitySet->AbilitiesActivatedByInput;
+        for (int32_t Index = 0; Index < Abilities.Num(); ++Index)
+        {
+            UClass* const Ability = Abilities[Index].Ability;
+            const FGameplayTagQuery Query = Abilities[Index].ActivationTagQuery;
+            if (!Ability || ((bLeapsOut || Distance < 1500.0f) && Input.EndsWith(L".Utility") && IsLeapAbility(Ability)) || (!Query.IsEmpty() && !UBlueprintGameplayTagLibrary::DoesContainerMatchTagQuery(OwnedTags, Query)))
+            {
+                continue;
+            }
+            const FGameplayAbilitySpec* const Spec = AbilitySystem->FindAbilitySpecFromClass(Ability);
+            if (Spec && Spec->ActiveCount == 0 && AbilitySystem->TryActivateAbility(Spec->Handle))
+            {
+                static TMap<FName, int32_t> Uses;
+                int32_t& Used = Uses.FindOrAdd(reinterpret_cast<UObject*>(Ability)->GetFName());
+                if (++Used <= 3 || Used % 50 == 0)
+                {
+                    UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s uses %s on %s, %.0f away (use %d of it)"), *GetName(), *reinterpret_cast<UObject*>(Ability)->GetName(), *GetNameSafe(reinterpret_cast<UObject*>(Target)), Distance, Used);
+                }
+                return;
+            }
+            break;
+        }
     }
 #endif
 }

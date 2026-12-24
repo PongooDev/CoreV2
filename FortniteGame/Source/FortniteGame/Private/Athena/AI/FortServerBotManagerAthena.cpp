@@ -49,6 +49,9 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/WeakObjectPtr.h"
 #include "Logging/LogMacros.h"
+#if WITH_SERVER_CODE
+#include "FortAthenaMutator_CobaltHighTower.h"
+#endif
 
 DEFINE_LOG_CATEGORY_STATIC(LogAthenaBots, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogAthenaBots)
@@ -590,7 +593,8 @@ void UFortServerBotManagerAthena::AssignBotUniqueId(AFortAthenaAIBotController* 
 
 // Whether Core's forced bots fill a match that has no more places than its teams (Team Rumble's 2 teams of 20 for 40
 // players, 50v50, Teams of 20), so the players' teams need bots too. Epic's playlists with bots (solo, duos, squads)
-// have 100 teams for 100 players.
+// have 100 teams for 100 players. Marvel Knockout as well, whose teams are one squad each (16 teams of 2 for 32 players): its
+// bracket has no place for a 17th team, so the bot that a player without a teammate leaves over sat the match out.
 static bool FillsPlayersTeams(const UFortServerBotManagerAthena* Manager)
 {
 #if WITH_SERVER_CODE
@@ -598,7 +602,7 @@ static bool FillsPlayersTeams(const UFortServerBotManagerAthena* Manager)
     AFortGameStateAthena* const GameState = BotMutator && BotMutator->IsForced() ? static_cast<AFortGameStateAthena*>(Manager->CachedGameState) : nullptr;
     UFortPlaylistAthena* const Playlist = GameState && AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;
     return Playlist && UFortPlaylistAthena::HasTeamSizes() && AFortPlayerStateAthena::HasSquadId() && AFortTeamInfo::HasTeamMembers() && Playlist->MaxTeamCount > 1
-        && Playlist->MaxTeamSize > Playlist->MaxSquadSize && Playlist->MaxTeamCount * Playlist->MaxTeamSize <= Playlist->MaxPlayers && Finder::ResolveBotTeamLive();
+        && (Playlist->MaxTeamSize > Playlist->MaxSquadSize || AFortAthenaMutator_CobaltHighTower::GetCurrent(GameState)) && Playlist->MaxTeamCount * Playlist->MaxTeamSize <= Playlist->MaxPlayers && Finder::ResolveBotTeamLive();
 #else
     return false;
 #endif
@@ -617,9 +621,16 @@ void UFortServerBotManagerAthena::PickNextBotTeam()
     const int32_t FirstTeam = EFortTeam::GetHumanPvP_Team1();
     // The places kept for the match's players, those still loading in included.
     TMap<uint8_t, int32_t> Reserved;
+    // Where a team is one squad, a player without Fill keeps the team to their party.
+    const FCoreAthenaBotManager* const FillManager = Playlist->MaxTeamSize <= Playlist->MaxSquadSize ? FCoreAthenaBotManager::Get() : nullptr;
+    TSet<uint8_t> KeptTeams;
     for (const auto& [Team, Id] : GameMode->GetTeamReservations())
     {
         ++Reserved.FindOrAdd(Team);
+        if (FillManager && !FillManager->IsFillPlayer(Id))
+        {
+            KeptTeams.Add(Team);
+        }
     }
     AFortTeamInfo* NextTeam = nullptr;
     int32_t NextTeamSize = 0;
@@ -630,7 +641,7 @@ void UFortServerBotManagerAthena::PickNextBotTeam()
         AFortTeamInfo* const Team = reinterpret_cast<AFortTeamInfo*>(Actor);
         const uint8_t TeamNumber = static_cast<uint8_t>(Team->Team);
         const TArray<AController*>& Members = Team->TeamMembers;
-        if (TeamNumber < FirstTeam || TeamNumber >= FirstTeam + Playlist->MaxTeamCount || Members.Num() >= Playlist->MaxTeamSize)
+        if (TeamNumber < FirstTeam || TeamNumber >= FirstTeam + Playlist->MaxTeamCount || Members.Num() >= Playlist->MaxTeamSize || KeptTeams.Contains(TeamNumber))
         {
             continue;
         }

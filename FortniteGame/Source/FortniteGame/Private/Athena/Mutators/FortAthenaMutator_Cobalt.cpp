@@ -174,6 +174,20 @@ TArray<AFortPlayerStateAthena*> AFortAthenaMutator_Cobalt::GetPlayerStatesForTea
     return States;
 }
 
+AAthenaCobaltStormShield* AFortAthenaMutator_Cobalt::GetStormShieldForTeam(uint8_t Team) const
+{
+    TStructArray<FCobaltCombatStormShieldDataEntry>& Entries = static_cast<FCobaltCombatStormShieldArray&>(CombatStormShieldArray).Entries;
+    for (int32_t Index = 0; Index < Entries.Num(); ++Index)
+    {
+        FCobaltCombatStormShieldDataEntry& Entry = Entries[Index];
+        if (static_cast<int8_t>(Entry.RoundIndex) == ActiveRound && Entry.bStormShieldActive && static_cast<TArray<uint8_t>&>(Entry.Teams).Contains(Team))
+        {
+            return Cast<AAthenaCobaltStormShield>(reinterpret_cast<UObject*>(static_cast<AActor*>(Entry.StormShieldActor)));
+        }
+    }
+    return nullptr;
+}
+
 float AFortAthenaMutator_Cobalt::GetStormShieldRadiusForTeams(const TArray<uint8_t>& FightTeams) const
 {
     if (Member_StormShieldRadius.IsAvailable())
@@ -606,6 +620,17 @@ void AFortAthenaMutator_Cobalt::TeleportPlayersToStormShields()
                 if (bResetInventory)
                 {
                     ResetPlayerInventory(Controller);
+                }
+                AFortAthenaAIBotController* const Bot = HoldingTeleport ? Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(Controller)) : nullptr;
+                if (Bot && !bResetInventory)
+                {
+                    // The first hero's powers: a player has them from the warmup, a bot is told of the match's loadout only here.
+                    Bot->GivePlaylistLoadout(true);
+                }
+                if (Bot)
+                {
+                    Bot->SetCanBeRespawnedOnDeath(RespawnsPlayers());
+                    Bot->SkydiveIntoStormShield(this);
                 }
                 AFortPlayerPawnAthena* Pawn = Controller ? Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(static_cast<APawn*>(Controller->Pawn))) : nullptr;
                 if (!Pawn)

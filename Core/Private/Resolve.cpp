@@ -13190,13 +13190,22 @@ static bool ResolveInlinedFortCurieSpatialManager(uintptr_t Attached, uintptr_t 
     // The same for an actor that joins a fire (0x225CD58, 13.30 0x22C7C28): lea r15, [rbx+18h] (the fire's actors);
     // mov rcx, r15; lea rdx, [rbp-20h]; call. Its neighbours go to the array at 0x225CF0F (0x22C7DDF): lea rcx,
     // [rbx+118h]; mov edx, r15d; call.
-    const uintptr_t Join = FindInstruction(Attached, AttachedEnd, { 0x4C, 0x8D, 0x7B, -1, 0x49, 0x8B, 0xCF, 0x48, 0x8D, 0x55, -1, 0xE8 });
-    const uintptr_t JoinGrow = Join ? FindInstruction(Join, AttachedEnd, { 0x48, 0x8D, 0x8B, -1, -1, 0x00, 0x00, 0x41, 0x8B, 0xD7, 0xE8 }) : 0;
-    const ptrdiff_t PendingFromActors = JoinGrow ? *reinterpret_cast<const int32_t*>(JoinGrow + 3) - static_cast<int8_t>(Byte(Join + 3)) : 0;
-    if (Join && PendingFromActors > 0 && !FindInstruction(Join + 1, AttachedEnd, { 0x4C, 0x8D, 0x7B, -1, 0x49, 0x8B, 0xCF, 0x48, 0x8D, 0x55, -1, 0xE8 }))
+    const auto FindJoin = [Attached, AttachedEnd, &OutCalls](const std::initializer_list<int32_t>& Pattern, int32_t ActorsAt, int32_t CallAt)
     {
-        OutCalls.AddToFireAttached = reinterpret_cast<uint8_t*>(Join + 11);
-        OutCalls.PendingFromActors = PendingFromActors;
+        const uintptr_t Join = FindInstruction(Attached, AttachedEnd, Pattern);
+        const uintptr_t Grow = Join ? FindInstruction(Join, AttachedEnd, { 0x48, 0x8D, 0x8B, -1, -1, 0x00, 0x00, 0x41, 0x8B, 0xD7, 0xE8 }) : 0;
+        const ptrdiff_t PendingFromActors = Grow ? *reinterpret_cast<const int32_t*>(Grow + 3) - static_cast<int8_t>(Byte(Join + ActorsAt)) : 0;
+        if (Join && PendingFromActors > 0 && !FindInstruction(Join + 1, AttachedEnd, Pattern))
+        {
+            OutCalls.AddToFireAttached = reinterpret_cast<uint8_t*>(Join + CallAt);
+            OutCalls.PendingFromActors = PendingFromActors;
+        }
+        return Join != 0;
+    };
+    if (!FindJoin({ 0x4C, 0x8D, 0x7B, -1, 0x49, 0x8B, 0xCF, 0x48, 0x8D, 0x55, -1, 0xE8 }, 3, 11))
+    {
+        // 14.00 (0x23AAFBA): lea rdx, [rbp-10h]; lea rcx, [rbx+18h]; call; mov r9, [rbp-8]; test r9, r9.
+        FindJoin({ 0x48, 0x8D, 0x55, -1, 0x48, 0x8D, 0x4B, -1, 0xE8, -1, -1, -1, -1, 0x4C, 0x8B, 0x4D, -1, 0x4D, 0x85, 0xC9 }, 7, 8);
     }
 
     // The copy of ABuildingSMActor::AttachedBuildingActors (0x2254DC0, called at 0x2267C09): reads the array and its count.
@@ -28626,26 +28635,39 @@ bool Finder::ResolveAircraftJumpLive()
     const std::initializer_list<int32_t> Pattern = { 0x48, 0x85, 0xC0, 0x0F, 0x84, -1, -1, -1, -1, -1, 0x38, -1, -1, -1, -1, -1, 0x74, -1, 0xF2, 0x0F, 0x10, -1, -1, -1, -1, -1 };
     const uintptr_t Site = End > Finish ? FindInstruction(Finish, End, Pattern) : 0;
     const bool bShape = Site && (Byte(Site + 9) & 0xF0) == 0x40 && (Byte(Site + 11) & 0xC7) == 0x80 && (Byte(Site + 21) & 0xC0) == 0x80;
-    if (!bShape)
+    // Where the flag's and the rotation's offsets are read.
+    uintptr_t FlagOffsetAt = bShape ? Site + 12 : 0;
+    uintptr_t RotationOffsetAt = bShape ? Site + 22 : 0;
+    if (!FlagOffsetAt)
     {
         // 11.10 CL-9901083 (0x12FAF3C) keeps the controller in r14, and the flag's jump is a near one: test rax,rax; jz;
         // cmp [rax+0F2h],r15b; jz near; movsd xmm1,[r14+608h].
         const uintptr_t Near = End > Finish ? FindInstruction(Finish, End, { 0x48, 0x85, 0xC0, 0x0F, 0x84, -1, -1, -1, -1, 0x44, 0x38, -1, -1, -1, -1, -1, 0x0F, 0x84, -1, -1, -1, -1, 0xF2, -1, 0x0F, 0x10 }) : 0;
         if (Near && (Byte(Near + 11) & 0xC7) == 0x80 && (Byte(Near + 23) & 0xFE) == 0x40 && (Byte(Near + 26) & 0xC0) == 0x80 && (Byte(Near + 26) & 0x07) != 0x04)
         {
-            Natives::UFortControllerComponent_Aircraft_JumpedOffset = *reinterpret_cast<const int32_t*>(Near + 12);
-            Natives::AFortPlayerController_AircraftJumpRotationOffset = *reinterpret_cast<const int32_t*>(Near + 27);
-            Log::Info(L"Finder: AFortGameModeAthena::FinishRestartPlayer (0x{:X}) reads the aircraft component's jump flag +0x{:X} and the controller's jump rotation +0x{:X}",
-                Finish - Finder::ImageBase(), Natives::UFortControllerComponent_Aircraft_JumpedOffset, Natives::AFortPlayerController_AircraftJumpRotationOffset);
-            bResolved = true;
-            return true;
+            FlagOffsetAt = Near + 12;
+            RotationOffsetAt = Near + 27;
         }
+    }
+    if (!FlagOffsetAt)
+    {
+        // 14.00 CL-14211474 (0x1F00AAD): both jumps are short: test rax,rax; jz; cmp [rax+0FAh],sil; jz; movsd
+        // xmm1,[rdi+670h].
+        const uintptr_t Short = End > Finish ? FindInstruction(Finish, End, { 0x48, 0x85, 0xC0, 0x74, -1, -1, 0x38, -1, -1, -1, -1, -1, 0x74, -1, 0xF2, 0x0F, 0x10, -1, -1, -1, -1, -1 }) : 0;
+        if (Short && (Byte(Short + 5) & 0xF0) == 0x40 && (Byte(Short + 7) & 0xC7) == 0x80 && (Byte(Short + 17) & 0xC0) == 0x80 && (Byte(Short + 17) & 0x07) != 0x04)
+        {
+            FlagOffsetAt = Short + 8;
+            RotationOffsetAt = Short + 18;
+        }
+    }
+    if (!FlagOffsetAt)
+    {
         Log::Warning(L"Finder: AFortGameModeAthena::FinishRestartPlayer's aircraft jump check not found (FinishRestartPlayer 0x{:X}), a jump keeps the spawn's rotation",
             Finish ? Finish - Finder::ImageBase() : 0);
         return false;
     }
-    Natives::UFortControllerComponent_Aircraft_JumpedOffset = *reinterpret_cast<const int32_t*>(Site + 12);
-    Natives::AFortPlayerController_AircraftJumpRotationOffset = *reinterpret_cast<const int32_t*>(Site + 22);
+    Natives::UFortControllerComponent_Aircraft_JumpedOffset = *reinterpret_cast<const int32_t*>(FlagOffsetAt);
+    Natives::AFortPlayerController_AircraftJumpRotationOffset = *reinterpret_cast<const int32_t*>(RotationOffsetAt);
     Log::Info(L"Finder: AFortGameModeAthena::FinishRestartPlayer (0x{:X}) reads the aircraft component's jump flag +0x{:X} and the controller's jump rotation +0x{:X}",
         Finish - Finder::ImageBase(), Natives::UFortControllerComponent_Aircraft_JumpedOffset, Natives::AFortPlayerController_AircraftJumpRotationOffset);
     bResolved = true;
@@ -28903,7 +28925,8 @@ bool Finder::ResolveGetOrCreateAIEvaluatorLive(void** ServiceVTable, void** Pare
     }
     ++Searches;
     // 13.00 CL-13649278: the service's OnBecomeRelevant 0x1C8E5A0 calls its GetAIEvaluator 0x1C89BD0, which calls the bot
-    // controller's 0x1C72480, which starts by walking AIEvaluators (`lea r14, [rcx+558h]`).
+    // controller's 0x1C72480, which starts by walking AIEvaluators (`lea r14, [rcx+558h]`). 14.00 CL-14211474: the array is
+    // UFortAthenaAIEvaluatorComponent's (`lea r15, [rcx+0B0h]`, 0x1E28D50 called by 0x1E410B0).
     const auto ReadsEvaluators = [AIEvaluatorsOffset](uintptr_t Function)
     {
         const uintptr_t Site = FindInstruction(Function + 2, Function + 0x30, { AIEvaluatorsOffset & 0xFF, (AIEvaluatorsOffset >> 8) & 0xFF, 0x00, 0x00 });
@@ -28915,7 +28938,7 @@ bool Finder::ResolveGetOrCreateAIEvaluatorLive(void** ServiceVTable, void** Pare
         return bReadable ? Finder::DecodedDirectCalls(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>{};
     };
     uintptr_t Found = 0;
-    for (int32_t Slot = 0; ServiceVTable && AIEvaluatorsOffset > 0xFF && Slot < Slots; ++Slot)
+    for (int32_t Slot = 0; ServiceVTable && AIEvaluatorsOffset > 0x7F && Slot < Slots; ++Slot)
     {
         const uintptr_t Function = VTableEntry(ServiceVTable, Slot);
         if (!Function || (ParentVTable && reinterpret_cast<uintptr_t>(ParentVTable[Slot]) == Function))
@@ -29798,6 +29821,19 @@ bool Finder::ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable
             }
             return Byte(At + 2) == (0x45 | (Reg << 3)) ? At + 4 : (Byte(At + 2) == (0x44 | (Reg << 3)) && Byte(At + 3) == 0x24 ? At + 5 : 0);
         };
+        // 14.00 (CL-14211474) no longer inlines AddLootElementToBlacklist (0x1E33D40), so the log is in it alone and the
+        // check is asked in one of its callers (0x1E3EF40 in 0x1E3EBA0 -> 0x1C351B0).
+        if (Matches == 0 && Owners.size() == 1)
+        {
+            for (const uintptr_t Site : Finder::CallsTo(Owners[0], false))
+            {
+                const uintptr_t Caller = Finder::FunctionStart(Site);
+                if (Caller && std::find(Owners.begin(), Owners.end(), Caller) == Owners.end())
+                {
+                    Owners.push_back(Caller);
+                }
+            }
+        }
         for (const uintptr_t Owner : Matches == 0 ? Owners : std::vector<uintptr_t>{})
         {
             const uintptr_t End = Finder::FunctionEnd(Owner);

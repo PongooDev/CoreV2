@@ -868,6 +868,41 @@ TArray<AFortPickup*> UFortKismetLibrary::DropInstancedLootAtLocation(UObject* Wo
     return DropInstancedLootFor(WorldContextObject ? WorldContextObject->GetWorld() : nullptr, nullptr, LootTierGroup, RelevantPlayers, bAllowCombining, DropLocation, SourceTypeFlag);
 }
 
+TArray<AFortPickup*> UFortKismetLibrary::K2_SpawnPickupInWorldWithLootTier(UObject* WorldContextObject, FName LootTierName, const FVector& Position, int32_t OverrideMaxStackCount, bool bToss, uint8_t SourceType, uint8_t Source)
+{
+    TArray<AFortPickup*> Pickups;
+#if WITH_SERVER_CODE
+    // Epic's body is in no build Core has. Best guess from the parameters: PickLootDrops with the tier group's name, then a
+    // pickup of each entry as K2_SpawnPickupInWorld spawns its one item.
+    UWorld* const World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+    if (!World || LootTierName.IsNone())
+    {
+        return Pickups;
+    }
+    AFortGameState* const GameState = Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState()));
+    TStructArray<FFortItemEntry> LootDrops{};
+    PickLootDrops(WorldContextObject, LootDrops, LootTierName, GameState ? static_cast<int32_t>(GameState->WorldLevel) : 0, -1);
+    const FRotator Rotation(0.0f, 0.0f, 0.0f);
+    for (int32_t Index = 0; Index < LootDrops.Num(); ++Index)
+    {
+        const FFortItemEntry& Entry = LootDrops[Index];
+        // The tables' empty rolls are an entry of none (WorldList.AthenaLoot.Empty).
+        if (static_cast<int32_t>(Entry.Count) <= 0 || !Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(Entry.ItemDefinition)))
+        {
+            continue;
+        }
+        if (AFortPickup* const Pickup = AFortPickup::CreatePickup(World, Entry, &Position, &Rotation, nullptr, nullptr, SourceType, Source))
+        {
+            Pickup->TossPickup(Position, nullptr, OverrideMaxStackCount, bToss, SourceType);
+            Pickups.Add(Pickup);
+        }
+    }
+    LootDrops.Empty();
+    UE_LOG(LogFortKismetLibrary, Log, TEXT("K2_SpawnPickupInWorldWithLootTier: %s drops %d pickup(s) of %s"), *GetNameSafe(WorldContextObject), Pickups.Num(), *LootTierName.ToString());
+#endif
+    return Pickups;
+}
+
 bool UFortKismetLibrary::PickLootDropsWithNamedWeights(UObject* WorldContextObject, TStructArray<FFortItemEntry>& OutLootToDrop, FName TierGroupName, int32_t WorldLevel, const TMap<FName, float>& NamedWeightsMap, int32_t ForcedLootTier)
 {
 #if WITH_SERVER_CODE
@@ -1400,6 +1435,22 @@ DEFINE_FUNCTION(UFortKismetLibrary::execK2_GiveBuildingResource)
     P_NATIVE_END;
 }
 
+DEFINE_FUNCTION(UFortKismetLibrary::execK2_SpawnPickupInWorldWithLootTier)
+{
+    // 14.00's exec (0x300A0D0) reads these seven.
+    P_GET_OBJECT(UObject, Z_Param_WorldContextObject);
+    P_GET_PROPERTY(UNameProperty, Z_Param_LootTierName);
+    P_GET_STRUCT(FVector, Z_Param_Position);
+    P_GET_PROPERTY(UIntProperty, Z_Param_OverrideMaxStackCount);
+    P_GET_UBOOL(Z_Param_bToss);
+    P_GET_PROPERTY(UByteProperty, Z_Param_SourceType);
+    P_GET_PROPERTY(UByteProperty, Z_Param_Source);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    *static_cast<TArray<AFortPickup*>*>(Z_Param__Result) = K2_SpawnPickupInWorldWithLootTier(Z_Param_WorldContextObject, Z_Param_LootTierName, Z_Param_Position, Z_Param_OverrideMaxStackCount, Z_Param_bToss, Z_Param_SourceType, Z_Param_Source);
+    P_NATIVE_END;
+}
+
 DEFINE_FUNCTION(UFortKismetLibrary::execDropInstancedLoot)
 {
     // 12.21's exec (0x...5FF28620): PawnContext, LootTierGroup, RelevantPlayers (a reference: stepped into a copy),
@@ -1608,6 +1659,21 @@ void UFortKismetLibrary::HookNatives()
             Function->SetNativeFunc(Native);
             UE_LOG(LogFort, Log, TEXT("Hook %s: native"), Name);
         }
+    }
+#endif
+
+#if WITH_SERVER_CODE
+    // Only where the exec calls the empty-TArray stub and the UFunction has exactly the seven parameters (and the return
+    // value) the exec steps.
+    if (UFunction* const Function = FindStaticFunction_K2_SpawnPickupInWorldWithLootTier(); Function && Function->NumParms == 8 && Function->FindPropertyByName(FName(L"LootTierName", FNAME_Find))
+        && Function->FindPropertyByName(FName(L"OverrideMaxStackCount", FNAME_Find)) && Function->FindPropertyByName(FName(L"bToss", FNAME_Find)) && Function->FindPropertyByName(FName(L"Source", FNAME_Find)))
+    {
+        const bool bStripped = Finder::StrippedBodyCall(Function, &IsEmptyArrayReturn) != nullptr;
+        if (bStripped)
+        {
+            Function->SetNativeFunc(&execK2_SpawnPickupInWorldWithLootTier);
+        }
+        UE_LOG(LogFort, Log, TEXT("Finder: UFortKismetLibrary::K2_SpawnPickupInWorldWithLootTier %s"), bStripped ? L"is stripped, restored" : L"is native in this build");
     }
 #endif
 

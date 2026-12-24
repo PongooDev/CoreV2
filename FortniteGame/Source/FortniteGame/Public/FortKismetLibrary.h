@@ -69,6 +69,7 @@ class UFortKismetLibrary : public UObject
     DefineUFunction(K2_RemoveItemsFromPlayerByIntStateValue)
     DefineUFunction(K2_SpawnPickupInWorld)
     DefineUFunction(K2_SpawnPickupInWorldWithClass)
+    DefineUFunction(K2_SpawnPickupInWorldWithLootTier)
     DefineUFunction(SpawnItemVariantPickupInWorld)
     DefineUFunction(GetSafeZoneLocation)
     // Whether the match gives XP (the client's HUD asks it too); see PlaylistXPScalar in FortQuestManager.cpp.
@@ -149,6 +150,10 @@ public:
     // Creative Item Spawner (Minigame_Spawner_Component's Spawn) spawns its items through it as FortPickupCreative.
     static AFortPickup* K2_SpawnPickupInWorldWithClass(UObject* WorldContextObject, UFortWorldItemDefinition* ItemDefinition, UClass* PickupClass, int32_t NumberToSpawn, const FVector& Position, const FVector& Direction, int32_t OverrideMaxStackCount, bool bToss = true, bool bRandomRotation = false, bool bBlockedFromAutoPickup = false, int32_t PickupInstigatorHandle = -1,
         int32_t SourceType = -1, uint8_t Source = 0, AFortPlayerController* OptionalOwnerPC = nullptr, bool bPickupOnlyRelevantToOwner = false);
+    // The loot tier group LootTierName rolled once, every item of it a pickup at Position. The non-participants' pawn
+    // (BP_PlayerPawn_NonParticipant's OnDeathServer: henchmen, 14.00's Stark robots) drops its ammunition with it.
+    // Stripped: 14.00's exec (0x300A0D0) calls the shared empty-TArray stub (0xA009E0).
+    static TArray<AFortPickup*> K2_SpawnPickupInWorldWithLootTier(UObject* WorldContextObject, FName LootTierName, const FVector& Position, int32_t OverrideMaxStackCount, bool bToss, uint8_t SourceType, uint8_t Source);
     // New on 13.00 (CL-13649278), with K2_SpawnPickupInWorld's fourteen parameters (ItemDefinition named
     // WorldItemDefinition); 13.20 on takes them as one FSpawnItemVariantParams. 13.00's fishing spots
     // (BGA_Athena_FlopperSpawn_Parent) spawn their catch with it. Its exec ends in the shared return-0 stub.
@@ -226,6 +231,7 @@ public:
     DECLARE_FUNCTION(execK2_RemoveItemFromAllPlayers);
     DECLARE_FUNCTION(execK2_SpawnPickupInWorld);
     DECLARE_FUNCTION(execK2_SpawnPickupInWorldWithClass);
+    DECLARE_FUNCTION(execK2_SpawnPickupInWorldWithLootTier);
     DECLARE_FUNCTION(execSpawnItemVariantPickupInWorld);
     DECLARE_FUNCTION(execK2_GiveBuildingResource);
     DECLARE_FUNCTION(execDropInstancedLoot);

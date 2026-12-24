@@ -262,7 +262,7 @@ namespace Natives
 
     inline UObject* (*StaticFindObject)(UClass* Class, UObject* InOuter, const wchar_t* Name, bool ExactClass) = nullptr;
     inline UObject* (*StaticLoadObject)(UClass* Class, UObject* InOuter, const wchar_t* Name, const wchar_t* Filename, uint32_t LoadFlags, void* Sandbox, bool bAllowObjectReconciliation, const FLinkerInstancingContext* InstancingContext) = nullptr;
-    inline UObject* (*StaticConstructObject_Internal)(UClass* Class, UObject* InOuter, FName Name, int32_t SetFlags, int32_t InternalSetFlags, UObject* Template, bool bCopyTransientsFromClassDefaults, void* InstanceGraph, bool bAssumeTemplateIsArchetype) = nullptr;
+    inline UObject* (*StaticConstructObject_Internal)(UClass* Class, UObject* InOuter, FName Name, int32_t SetFlags, int32_t InternalSetFlags, UObject* Template, bool bCopyTransientsFromClassDefaults, void* InstanceGraph, bool bAssumeTemplateIsArchetype, UObject* ExternalPackage) = nullptr;
     inline void (*CollectGarbage)(int32_t KeepFlags, bool bPerformFullPurge) = nullptr;
 
     inline const wchar_t* (*FCommandLine_Get)() = nullptr;
@@ -486,7 +486,8 @@ namespace Natives
     inline bool (*TMulticastDelegate_RemoveDelegateInstance)(void* Delegate, uint64_t Handle) = nullptr;
     // 13.00 0x1C72480: the controller's AIEvaluators entry of exactly this class, else a new one, initialized
     // (UFortAthenaAIEvaluator::OnInit) with its behavior tree component (Finder::ResolveGetOrCreateAIEvaluatorLive).
-    inline UObject* (*AFortAthenaAIBotController_GetOrCreateAIEvaluator)(void* Controller, UClass* EvaluatorClass) = nullptr;
+    // From 14.00 (0x1E28D50) its owner is the controller's UFortAthenaAIEvaluatorComponent.
+    inline UObject* (*AFortAthenaAIBotController_GetOrCreateAIEvaluator)(void* Owner, UClass* EvaluatorClass) = nullptr;
     // 11.00: UAthenaAISystem::StartPlay (CL-9603448 0x104E8B0) gets the server bot manager from a getter stripped to the
     // shared `xor eax, eax; ret` (call at 0x104E936), stores it in PlayerBotManager, binds the manager's two delegates (+0xE78,
     // broadcast by the manager's bot removal once no bot is left; +0xE90, broadcast with the bot's controller by its configure

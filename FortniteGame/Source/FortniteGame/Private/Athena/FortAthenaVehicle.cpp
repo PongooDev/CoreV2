@@ -45,11 +45,14 @@ namespace
     // the connection that owns the vehicle (FObjectReplicator::ReceivedRPC rejects a server RPC without bNetOwner, 4.5
     // 0x21086D0), and only the driver's seat gives the vehicle an owner (4.5 0xA43D00 sets it, 0xA43850 and the seat
     // change 0xA43930 clear it). What isn't known is whether the jumps come from the driver's states or from the server's
-    // own simulation between them, so the large ones are logged, each against the state the server last took.
+    // own simulation between them, so the large ones are logged, each against the state the server last took. Large is
+    // more than its speed explains: a car at 1000 units a second moves 100 between two states 0.1 s apart, and a drive
+    // used up the vehicle's logged jumps.
     struct FAppliedPhysicsState
     {
         FVector Translation;
         FQuat Rotation;
+        float Speed = 0.0f;
         float ServerTime = 0.0f;
         int32_t Logged = 0;
     };
@@ -95,7 +98,8 @@ static void LogPhysicsJump(AFortAthenaVehicle* Vehicle, const FReplicatedAthenaV
         const float ServerTurn = AngleBetween(Current.Rotation, Last.Rotation);
         const float DriverStep = (InState.Translation - Last.Translation).Size();
         const float DriverTurn = AngleBetween(InState.Rotation, Last.Rotation);
-        if (Gap >= NewDriveGap || ServerDrift > MaxServerDrift || ServerTurn > MaxServerTurn || DriverStep > MaxDriverStep || DriverTurn > MaxDriverTurn)
+        const float Travel = FMath::Max(Last.Speed, InState.LinearVelocity.Size()) * Gap;
+        if (Gap >= NewDriveGap || ServerDrift > MaxServerDrift + Travel || ServerTurn > MaxServerTurn || DriverStep > MaxDriverStep + Travel || DriverTurn > MaxDriverTurn)
         {
             if (Last.Logged <= MaxLoggedPhysicsJumps)
             {
@@ -114,6 +118,7 @@ static void LogPhysicsJump(AFortAthenaVehicle* Vehicle, const FReplicatedAthenaV
     FAppliedPhysicsState& Applied = AppliedPhysicsStates.FindOrAdd(Vehicle);
     Applied.Translation = InState.Translation;
     Applied.Rotation = InState.Rotation;
+    Applied.Speed = InState.LinearVelocity.Size();
     Applied.ServerTime = Now;
 }
 

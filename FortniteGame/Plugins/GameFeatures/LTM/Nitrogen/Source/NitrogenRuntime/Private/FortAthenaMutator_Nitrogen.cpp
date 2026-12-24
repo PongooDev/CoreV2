@@ -540,7 +540,7 @@ AFortAthenaVehicle* AFortAthenaMutator_Nitrogen::SpawnNitrogenVehicle(const FVec
         return nullptr;
     }
     // OnNitrogenVehicleDriverChanged and OnNitrogenVehiclePlayerExit take a controller and the vehicle, from delegates 13.40
-    // doesn't reflect: here they are the vehicle's seat events' handlers and read no parameter.
+    // doesn't reflect: here they are the vehicle's seat events' handlers.
     FMulticastScriptDelegate& OnEntered = Vehicle->OnPawnEnteredVehicleAtSeat;
     OnEntered.AddUniqueDynamic(this, FindStaticFunction_OnNitrogenVehicleDriverChanged()->GetFName());
     FMulticastScriptDelegate& OnExited = Vehicle->OnPawnExitedVehicleFromSeat;
@@ -691,14 +691,19 @@ void AFortAthenaMutator_Nitrogen::OnNitrogenVehicleDestroyed(AActor* VehicleDest
 #endif
 }
 
-void AFortAthenaMutator_Nitrogen::OnVehicleRidersChanged()
+void AFortAthenaMutator_Nitrogen::OnVehicleRidersChanged(TWeakObjectPtr<AFortAthenaVehicle> ChangedVehicle)
 {
 #if WITH_SERVER_CODE
+    AFortPlayerStateAthena* const ChangedDriver = GetDriverOf(ChangedVehicle.Get());
     for (ANitrogenFare* const Fare : HasFares() ? static_cast<TArray<ANitrogenFare*>&>(CurrentFares) : TArray<ANitrogenFare*>())
     {
         if (const AFortAthenaVehicle* const Vehicle = Fare ? Fare->GetVehicle() : nullptr)
         {
             Fare->OnVehicleDriverChanged(GetDriverOf(Vehicle));
+        }
+        else if (Fare && ChangedDriver)
+        {
+            Fare->OnDriverSeated(ChangedDriver);
         }
     }
     UpdatePlayerlessVehicles();
@@ -1219,19 +1224,20 @@ DEFINE_FUNCTION(AFortAthenaMutator_Nitrogen::execOnNitrogenVehicleDestroyed)
     P_NATIVE_END;
 }
 
-// OnNitrogenVehicleDriverChanged's and OnNitrogenVehiclePlayerExit's: two object parameters each, stepped but not read (see
-// SpawnNitrogenVehicle).
+// OnNitrogenVehicleDriverChanged's and OnNitrogenVehiclePlayerExit's: two object parameters each, a controller and the vehicle.
+// The seat events they are bound to here (see SpawnNitrogenVehicle) pass the vehicle's interface first, whose object is where
+// the controller would be, then the pawn and the seat.
 DEFINE_FUNCTION(AFortAthenaMutator_Nitrogen::execOnNitrogenVehicleRidersChanged)
 {
-    P_GET_OBJECT(UObject, Z_Param_Controller);
     P_GET_OBJECT(UObject, Z_Param_Vehicle);
+    P_GET_OBJECT(UObject, Z_Param_VehicleInterface);
     P_FINISH;
     P_NATIVE_BEGIN;
     // On the next tick: the event comes from inside the seat change.
     AFortAthenaMutator_Nitrogen* const Mutator = static_cast<AFortAthenaMutator_Nitrogen*>(Context);
     if (UWorld* const World = Mutator->GetWorld())
     {
-        World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateUObject(Mutator, &AFortAthenaMutator_Nitrogen::OnVehicleRidersChanged));
+        World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateUObject(Mutator, &AFortAthenaMutator_Nitrogen::OnVehicleRidersChanged, TWeakObjectPtr<AFortAthenaVehicle>(Cast<AFortAthenaVehicle>(Z_Param_Vehicle))));
     }
     P_NATIVE_END;
 }

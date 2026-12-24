@@ -297,7 +297,7 @@ private:
     // The mode's own taxi with nobody in it that stands within VehicleOverlapCheckBoxExtent of the place.
     AFortAthenaVehicle* FindPlayerlessVehicleAt(const FVector& Location) const;
     void UpdatePlayerlessVehicles();
-    void OnVehicleRidersChanged();
+    void OnVehicleRidersChanged(TWeakObjectPtr<AFortAthenaVehicle> ChangedVehicle);
     void SetUpTeamData();
     void CreateFares();
     // Core's: CashbagSelectedPercentage of the places in the match's locations get their star.

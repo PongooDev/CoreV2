@@ -629,6 +629,17 @@ void ANitrogenFare::OnVehicleDestroyed(AActor* DestroyedVehicle)
 #endif
 }
 
+void ANitrogenFare::OnDriverSeated(AFortPlayerStateAthena* Driver)
+{
+#if WITH_SERVER_CODE
+    // At the pick-up already, the taxi doesn't overlap it anew. A wait under way goes on.
+    if (IsTaxiAt(PickUpPoint, Driver) && !(HasInteractionTimes() && GetPickupTimerHandles().Contains(Driver)))
+    {
+        PickUpPointOverlapped(PickUpPoint, Driver);
+    }
+#endif
+}
+
 void ANitrogenFare::OnVehicleDriverChanged(AFortPlayerStateAthena* NewDriver)
 {
 #if WITH_SERVER_CODE
@@ -667,7 +678,7 @@ void ANitrogenFare::OnVehicleDriverChanged(AFortPlayerStateAthena* NewDriver)
         Component->BeginFare(this, State->StartTime, GetCurrentBonusIndex(), static_cast<int32_t>(State->BonusValue));
     }
     // At the drop-off already, the taxi doesn't overlap it anew.
-    if (HasInteractionTimes() && IsTaxiAt(DropOffPoint, NewDriver))
+    if (IsTaxiAt(DropOffPoint, NewDriver))
     {
         DropOffPointOverlapped(DropOffPoint, NewDriver);
     }

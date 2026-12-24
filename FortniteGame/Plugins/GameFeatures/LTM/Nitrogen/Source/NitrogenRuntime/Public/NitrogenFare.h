@@ -131,6 +131,8 @@ public:
     void DropOffPointExited(ANitrogenTraversePoint* TraversePoint, AFortPlayerStateAthena* PlayerState);
     void OnVehicleDestroyed(AActor* DestroyedVehicle);
     void OnVehicleDriverChanged(AFortPlayerStateAthena* NewDriver);
+    // Core's name: a waiting fare hears of every taxi whose riders changed.
+    void OnDriverSeated(AFortPlayerStateAthena* Driver);
     // The taxi the passenger sits in, null at the stop.
     AFortAthenaVehicle* GetVehicle() const;
     // The location whose passengers it is one of.

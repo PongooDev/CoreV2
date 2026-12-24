@@ -94,6 +94,8 @@ class UFortKismetLibrary : public UObject
     DefineUFunction(GetTeamAffiliation)
     DefineUFunction(OnSameTeam)
     DefineUFunction(K2_GiveBuildingResource)
+    DefineUFunction(GetUpgradedWeaponItemVerticalToRarity)
+    DefineUFunction(UpgradeAllWeaponsVerticalToRarity)
     DefineUFunction(TrySmartConsumeResources)
     DefineUFunction(MakeGameplayEffectContainerSpecFromAbilityComponent)
     DefineUFunction(SpawnProjectile)
@@ -145,6 +147,11 @@ public:
     static UFortWorldItemDefinition* K2_GetResourceItemDefinition(uint8_t ResourceType);
     // ResourceAmount of a building resource (EFortResourceType) for Controller, as a harvest gives it.
     static void K2_GiveBuildingResource(AFortPlayerController* Controller, uint8_t ResourceType, int32_t ResourceAmount);
+    // The weapon of rarity NewRarity (EFortRarity) that ItemToUpgrade becomes on the upgrade bench, itself at that rarity,
+    // null if its path has none. Native (14.10 0x25D1EA0). Null where the build has no such function.
+    static UFortWorldItemDefinition* GetUpgradedWeaponItemVerticalToRarity(const UFortWorldItemDefinition* ItemToUpgrade, uint8_t NewRarity);
+    // Whether a weapon of the player's was upgraded.
+    static bool UpgradeAllWeaponsVerticalToRarity(AFortPlayerController* PlayerController, uint8_t NewRarity);
     // bToss from 1.8, bRandomRotation from 3.0, bBlockedFromAutoPickup from 5.30 (their exec reads each only where the
     // build's UFunction has it).
     // PickupInstigatorHandle from 9.10: the IFortPickupInstigator's tracked index in its UFortPickupInstigatorRegistryComponent
@@ -252,6 +259,7 @@ public:
     DECLARE_FUNCTION(execK2_SpawnPickupInWorldWithLootTier);
     DECLARE_FUNCTION(execSpawnItemVariantPickupInWorld);
     DECLARE_FUNCTION(execK2_GiveBuildingResource);
+    DECLARE_FUNCTION(execUpgradeAllWeaponsVerticalToRarity);
     DECLARE_FUNCTION(execDropInstancedLoot);
     DECLARE_FUNCTION(execDropInstancedLootAtLocation);
 

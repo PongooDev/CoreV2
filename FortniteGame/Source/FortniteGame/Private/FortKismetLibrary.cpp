@@ -37,6 +37,7 @@
 #include "Player/FortCheatManager.h"
 #include "Player/FortPlayerController.h"
 #include "Templates/Casts.h"
+#include "Weapons/FortWeapon.h"
 
 #include <cmath>
 #include <vector>
@@ -433,6 +434,70 @@ bool UFortKismetLibrary::OnSameTeam(const AActor* ActorA, const AActor* ActorB)
     UObject* LibraryDefault = Function ? StaticClass()->GetDefaultObject(false) : nullptr;
     Reflection::FParams Params(Function);
     return LibraryDefault && Params.Set(L"ActorA", ActorA) && Params.Set(L"ActorB", ActorB) && Params.Call(LibraryDefault) && Params.Take<bool>(L"ReturnValue");
+}
+
+UFortWorldItemDefinition* UFortKismetLibrary::GetUpgradedWeaponItemVerticalToRarity(const UFortWorldItemDefinition* ItemToUpgrade, uint8_t NewRarity)
+{
+    UFunction* const Function = FindStaticFunction_GetUpgradedWeaponItemVerticalToRarity();
+    UObject* const LibraryDefault = Function && ItemToUpgrade ? StaticClass()->GetDefaultObject(false) : nullptr;
+    Reflection::FParams Params(Function);
+    return LibraryDefault && Params.Set(L"ItemToUpgrade", ItemToUpgrade) && Params.Set(L"NewRarity", NewRarity) && Params.Call(LibraryDefault)
+        ? Params.Take<UFortWorldItemDefinition*>(L"ReturnValue") : nullptr;
+}
+
+bool UFortKismetLibrary::UpgradeAllWeaponsVerticalToRarity(AFortPlayerController* PlayerController, uint8_t NewRarity)
+{
+#if WITH_SERVER_CODE
+    // Best guess, no build has the body (21.40's exec 0x148226860 adds a bThrottle): each weapon becomes the one its upgrade
+    // path has at NewRarity, as the upgrade bench swaps it (ABuildingItemWeaponUpgradeActor): the old one goes, the new one
+    // comes loaded. The Midas Flopper (14.10's GA_Athena_MechanicFlopper) asks for Legendary.
+    AFortInventory* const Inventory = PlayerController ? static_cast<AFortInventory*>(PlayerController->WorldInventory) : nullptr;
+    if (!Inventory)
+    {
+        return false;
+    }
+    TArray<UFortWorldItem*>& Instances = static_cast<FFortItemList&>(Inventory->Inventory).ItemInstances;
+    TArray<TPair<FGuid, UFortWorldItemDefinition*>> Upgrades;
+    for (int32_t Index = 0; Index < Instances.Num(); ++Index)
+    {
+        const FFortItemEntry* const Entry = Instances[Index] ? &static_cast<const FFortItemEntry&>(Instances[Index]->ItemEntry) : nullptr;
+        UFortWeaponItemDefinition* const Weapon = Entry ? Cast<UFortWeaponItemDefinition>(static_cast<UFortItemDefinition*>(Entry->ItemDefinition)) : nullptr;
+        UFortWorldItemDefinition* const Upgraded = Weapon ? GetUpgradedWeaponItemVerticalToRarity(Weapon, NewRarity) : nullptr;
+        if (Upgraded && Upgraded != Weapon)
+        {
+            Upgrades.Add({ static_cast<FGuid>(Entry->ItemGuid), Upgraded });
+        }
+    }
+
+    const AFortPawn* const Pawn = PlayerController->MyFortPawn;
+    const AFortWeapon* const HeldWeapon = Pawn ? static_cast<AFortWeapon*>(Pawn->CurrentWeapon) : nullptr;
+    const FGuid HeldGuid = HeldWeapon ? static_cast<FGuid>(HeldWeapon->ItemEntryGuid) : FGuid();
+    int32_t Upgraded = 0;
+    for (const auto& [ItemGuid, UpgradedItem] : Upgrades)
+    {
+        if (K2_RemoveItemFromPlayerByGuid(PlayerController, ItemGuid, -1, true) <= 0)
+        {
+            continue;
+        }
+        const TArray<UFortWorldItem*> Before = Instances;
+        K2_GiveItemToPlayer(PlayerController, UpgradedItem, 1, true, 1, true);
+        ++Upgraded;
+        // A weapon in hand is followed by its upgrade, as a pickup's swap does (AFortPickup::GivePickupToPlayer).
+        for (int32_t Index = 0; HeldGuid.IsValid() && HeldGuid == ItemGuid && Index < Instances.Num(); ++Index)
+        {
+            const FFortItemEntry* const Entry = Instances[Index] && !Before.Contains(Instances[Index]) ? &static_cast<const FFortItemEntry&>(Instances[Index]->ItemEntry) : nullptr;
+            if (Entry && static_cast<UFortItemDefinition*>(Entry->ItemDefinition) == UpgradedItem && AFortPlayerController::FindStaticFunction_ClientEquipItem())
+            {
+                PlayerController->ClientEquipItem(Entry->ItemGuid, true);
+                break;
+            }
+        }
+    }
+    UE_LOG(LogFortKismetLibrary, Log, TEXT("UpgradeAllWeaponsVerticalToRarity: %d of %s's weapons upgraded to rarity %d"), Upgraded, *PlayerController->GetName(), NewRarity);
+    return Upgraded > 0;
+#else
+    return false;
+#endif
 }
 
 bool UFortKismetLibrary::MakeGameplayEffectContainerSpecFromAbilityComponent(const void* EffectContainer, UAbilitySystemComponent* AbilityComp, int32_t GameplayEffectLevel, void* OutSpec)
@@ -1466,6 +1531,17 @@ DEFINE_FUNCTION(UFortKismetLibrary::execK2_GiveBuildingResource)
     P_NATIVE_END;
 }
 
+DEFINE_FUNCTION(UFortKismetLibrary::execUpgradeAllWeaponsVerticalToRarity)
+{
+    // 14.10's exec (0x30B3C50): the controller and the EFortRarity byte.
+    P_GET_OBJECT(AFortPlayerController, Z_Param_PlayerController);
+    P_GET_PROPERTY(UByteProperty, Z_Param_NewRarity);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    *static_cast<bool*>(RESULT_PARAM) = UpgradeAllWeaponsVerticalToRarity(Z_Param_PlayerController, Z_Param_NewRarity);
+    P_NATIVE_END;
+}
+
 DEFINE_FUNCTION(UFortKismetLibrary::execK2_SpawnPickupInWorldWithLootTier)
 {
     // 14.00's exec (0x300A0D0) reads these seven.
@@ -1666,6 +1742,18 @@ void UFortKismetLibrary::HookNatives()
         {
             UE_LOG(LogFort, Log, TEXT("Finder: UFortKismetLibrary::K2_GiveBuildingResource is native in this build"));
         }
+    }
+
+    // From 14.10, where the exec (0x30B3C50) calls the return-false stub, with the two parameters the exec steps.
+    if (UFunction* const UpgradeAllWeapons = FindStaticFunction_UpgradeAllWeaponsVerticalToRarity(); UpgradeAllWeapons && UpgradeAllWeapons->NumParms == 3
+        && UpgradeAllWeapons->FindPropertyByName(FName(L"NewRarity", FNAME_Find)) && FindStaticFunction_GetUpgradedWeaponItemVerticalToRarity())
+    {
+        const bool bStripped = Finder::StrippedBodyCall(UpgradeAllWeapons, &Finder::IsStubFunction) != nullptr;
+        if (bStripped)
+        {
+            UpgradeAllWeapons->SetNativeFunc(&execUpgradeAllWeaponsVerticalToRarity);
+        }
+        UE_LOG(LogFort, Log, TEXT("Finder: UFortKismetLibrary::UpgradeAllWeaponsVerticalToRarity %s"), bStripped ? L"is stripped, restored" : L"is native in this build");
     }
 #endif
 

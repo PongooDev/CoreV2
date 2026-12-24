@@ -17,6 +17,7 @@ struct FBotCosmeticItemRow
 // build's table first and this copy only when that table doesn't load.
 namespace FortAthenaAIBotCosmeticTableData
 {
-    // The baked rows of the table at TablePath (its soft object path, case ignored); null when Core has no copy of it.
+    // The baked rows of the table at TablePath (its soft object path, case ignored; a dated Basic library, as 14.00's
+    // Basic14_00, gets Basic's); null when Core has no copy of it.
     const TArray<FBotCosmeticItemRow>* FindBakedTable(const FString& TablePath);
 }

@@ -912,6 +912,21 @@ static const FBakedBotCosmeticTable BakedTables[] = {
     { L"/Game/Athena/AI/Phoebe/Cosmetic/Pheobe_Cosmetic_Emotes.Pheobe_Cosmetic_Emotes", L"AthenaDance", Pheobe_Cosmetic_Emotes, static_cast<int32_t>(UE_ARRAY_COUNT(Pheobe_Cosmetic_Emotes)) },
 };
 
+// The Basic library's table for one of a dated Basic library, any other path as it is. The weights of 14.00's
+// phoebe_cosmetic_data draw Basic14_00 where 13.x's drew Basic; the date is in the folder's and the tables' names, and
+// the build ships none of its tables. 12.61's rows for it are a guess (Epic's list was likely a newer one of the same
+// kind); every item they name is a package in 14.00's paks (checked offline).
+static FString GetUndatedBasicTablePath(const FString& TablePath)
+{
+    FString Tables;
+    FString Library;
+    if (!TablePath.Split(L"/CosmeticLibraries/", nullptr, &Tables) || !Tables.Split(L"/", &Library, nullptr) || !Library.StartsWith(L"Basic"))
+    {
+        return TablePath;
+    }
+    return TablePath.Replace(*Library, L"Basic");
+}
+
 const TArray<FBotCosmeticItemRow>* FortAthenaAIBotCosmeticTableData::FindBakedTable(const FString& TablePath)
 {
     // Built on first use: FNames need the engine's name table.
@@ -933,9 +948,10 @@ const TArray<FBotCosmeticItemRow>* FortAthenaAIBotCosmeticTableData::FindBakedTa
             }
         }
     }
+    const FString BakedPath = GetUndatedBasicTablePath(TablePath);
     for (int32_t Index = 0; Index < static_cast<int32_t>(UE_ARRAY_COUNT(BakedTables)); ++Index)
     {
-        if (TablePath.Equals(FString(BakedTables[Index].Path), ESearchCase::IgnoreCase))
+        if (BakedPath.Equals(FString(BakedTables[Index].Path), ESearchCase::IgnoreCase))
         {
             return &Tables[Index];
         }

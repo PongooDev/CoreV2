@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "FortAthenaMutator_Nitrogen.h"
 #include "Algo/Sort.h"
+#include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/FortAthenaVehicle.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
@@ -88,9 +89,11 @@ static AFortGameStateAthena* GameStateOf(const AFortAthenaMutator_Nitrogen* Muta
     return Mutator->GetWorld() ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(Mutator->GetWorld()->GetGameState())) : nullptr;
 }
 
+// Null for who takes no part in the match: the passengers have player states in the game state's PlayerArray too.
 static AController* ControllerOf(AFortPlayerStateAthena* PlayerState)
 {
-    return PlayerState ? Cast<AController>(reinterpret_cast<UObject*>(reinterpret_cast<AActor*>(PlayerState)->GetOwner())) : nullptr;
+    AController* const Controller = PlayerState ? Cast<AController>(reinterpret_cast<UObject*>(reinterpret_cast<AActor*>(PlayerState)->GetOwner())) : nullptr;
+    return UFortServerBotManagerAthena::IsNonParticipant(reinterpret_cast<const UObject*>(Controller)) ? nullptr : Controller;
 }
 
 // The player's squad in the match, made with the next squad start when it is new (null without starts).
@@ -580,9 +583,9 @@ AFortAthenaVehicle* AFortAthenaMutator_Nitrogen::FindPlayerlessVehicleAt(const F
 void AFortAthenaMutator_Nitrogen::SetUpPlayerInVehicle(AController* Controller)
 {
 #if WITH_SERVER_CODE
-    AFortPlayerPawnAthena* const Pawn = LivingPawnOf(Controller);
-    AFortPlayerStateAthena* const PlayerState = Pawn ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
-    if (!PlayerState || NitrogenGamePhase != ENitrogenGamePhase::Active || !HasVehicles() || !NitrogenVehicleClass || Pawn->GetVehicleActor())
+    AFortPlayerStateAthena* const PlayerState = Controller ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
+    AFortPlayerPawnAthena* const Pawn = LivingPawnOf(ControllerOf(PlayerState));
+    if (!Pawn || NitrogenGamePhase != ENitrogenGamePhase::Active || !HasVehicles() || !NitrogenVehicleClass || Pawn->GetVehicleActor())
     {
         return;
     }

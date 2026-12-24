@@ -1,6 +1,5 @@
 #include "pch.h"
 #include "Creative/FortCreativeMoveTool.h"
-#include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Building/BuildingSMActor.h"
 #include "Camera/PlayerCameraManager.h"
@@ -900,9 +899,7 @@ AActor* AFortCreativeMoveTool::SpawnActorWithTransform(AActor* ActorToSpawn, FTr
     const int32_t QueryResult = CallVirtual<int32_t>(Controller, Natives::AFortPlayerController_CanPlaceBuildableClassInStructuralGridIndex, ActorToSpawn->GetClass(), &Location,
         &Rotation, false, &ExistingBuildings, &MarkerOptionalAdjustment);
 
-    AFortGameStateAthena* GameState = Cast<AFortGameStateAthena>(static_cast<UObject*>(GetWorld() ? GetWorld()->GetGameState() : nullptr));
-    AFortVolumeManager* VolumeManager = GameState ? static_cast<AFortVolumeManager*>(GameState->VolumeManager) : nullptr;
-    VolumeManager = IsLive(VolumeManager) ? VolumeManager : nullptr;
+    AFortVolumeManager* const VolumeManager = AFortVolumeManager::Get(this);
     ULevel* Level = nullptr;
     if (VolumeManager)
     {
@@ -1080,9 +1077,7 @@ void AFortCreativeMoveTool::ServerDuplicateStartInteracting_Implementation(const
     // of the controller's volume, bDoesRequireCreatePermission). 10.40's islands don't reach -5500 (#816), so a grid copy
     // there came back unselected and the phone waited for it for good (NumberOfReplicatedSelectedActors 1, SelectedActors
     // 0). A copy whose low spot is outside the original's island stays where the original is.
-    AFortGameStateAthena* GameState = bOnGrid && GetWorld() ? Cast<AFortGameStateAthena>(static_cast<UObject*>(GetWorld()->GetGameState())) : nullptr;
-    AFortVolumeManager* VolumeManager = GameState ? static_cast<AFortVolumeManager*>(GameState->VolumeManager) : nullptr;
-    VolumeManager = IsLive(VolumeManager) ? VolumeManager : nullptr;
+    AFortVolumeManager* const VolumeManager = bOnGrid ? AFortVolumeManager::Get(this) : nullptr;
     TArray<AActor*> Copies;
     for (AActor* Actor : Actors)
     {
@@ -1205,11 +1200,10 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
         Clear.Call(this);
     }
     APawn* const Pawn = FortPC->GetPawn();
-    AFortGameStateAthena* const GameState = GetWorld() ? Cast<AFortGameStateAthena>(static_cast<UObject*>(GetWorld()->GetGameState())) : nullptr;
-    AFortVolumeManager* const VolumeManager = GameState ? static_cast<AFortVolumeManager*>(GameState->VolumeManager) : nullptr;
+    AFortVolumeManager* const VolumeManager = AFortVolumeManager::Get(this);
     const FCreativeMoveToolView PlayerView = RequestView ? *RequestView : ServerView(FortPC);
     const FVector Origin = PlayerView.Pawn;
-    AFortVolume* const Volume = Pawn && IsLive(VolumeManager) ? VolumeManager->GetVolumeForLocation(Origin) : nullptr;
+    AFortVolume* const Volume = Pawn && VolumeManager ? VolumeManager->GetVolumeForLocation(Origin) : nullptr;
     if (!Volume || Content.Actors.Num() <= 0)
     {
         UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s can't take %d actor(s) at (%.0f, %.0f, %.0f): %s"), *NameOf(this), Content.Actors.Num(), Origin.X, Origin.Y, Origin.Z,
@@ -1791,10 +1785,8 @@ static const FMenuItemRequest* AnsweredMenuItem = nullptr;
 
 static UObject* VolumeAt(const AFortCreativeMoveTool* MoveTool, const FVector& Location)
 {
-    UWorld* const World = MoveTool->GetWorld();
-    AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(static_cast<UObject*>(World->GetGameState())) : nullptr;
-    AFortVolumeManager* const VolumeManager = GameState ? static_cast<AFortVolumeManager*>(GameState->VolumeManager) : nullptr;
-    return IsLive(VolumeManager) ? reinterpret_cast<UObject*>(VolumeManager->GetVolumeForLocation(Location)) : nullptr;
+    AFortVolumeManager* const VolumeManager = AFortVolumeManager::Get(MoveTool);
+    return VolumeManager ? reinterpret_cast<UObject*>(VolumeManager->GetVolumeForLocation(Location)) : nullptr;
 }
 
 static bool IsInHand(const AFortCreativeMoveTool* MoveTool, AFortPlayerControllerAthena* FortPC)

@@ -106,7 +106,7 @@ static bool IsTossedOntoItemListDevice(AFortPawn* Dropper, const FVector& TossLo
 }
 #endif
 
-AActor* UFortItemEntryComponent::SpawnDroppedActor(AFortPawn* Dropper, const FFortItemEntry& ItemEntry, const FVector& TossLocation)
+AActor* UFortItemEntryComponent::SpawnDroppedActor(AFortPawn* Dropper, const FFortItemEntry& ItemEntry, const FVector& TossLocation, bool bOntoFloor)
 {
 #if WITH_SERVER_CODE
     // 14.00 (CL-14211474): the Gas Can's definition has no pickup mesh, and a pickup takes its mesh from nowhere else
@@ -159,13 +159,32 @@ AActor* UFortItemEntryComponent::SpawnDroppedActor(AFortPawn* Dropper, const FFo
     UFortProjectileMovementComponent* const Movement = MovementProperty ? static_cast<UFortProjectileMovementComponent*>(*MovementProperty->ContainerPtrToValuePtr<UObject*>(Actor)) : nullptr;
     if (Movement)
     {
-        // Up Rise over the higher of the start and the landing and down onto it, as AFortPickup::TossOntoFloor. A rider's
-        // only falls: 1 up is what the can's own DropHeldItem gives it.
-        constexpr float Rise = 70.0f;
+        // A rider's only falls: 1 up is what the can's own DropHeldItem gives it.
         FVector Velocity(0.0f, 0.0f, 1.0f);
         const float Gravity = -Movement->GetGravityZ();
-        if (!bRider && Gravity > 0.0f)
+        if (!bRider && !bOntoFloor)
         {
+            // A pickup's own launch (AFortPickup::SetupForMovementCompToss, 14.00 0x268F7E0): 45 degrees up, level speed the
+            // distance over the fly time. It falls well short of TossLocation (GetDropTossLocation), and the can with it;
+            // launched to reach the 512, the can lay 7 m off, as if thrown (#1221).
+            FVector Toss(TossLocation.X - Start.X, TossLocation.Y - Start.Y, 0.0f);
+            if (Toss.Size() < 1.0f)
+            {
+                // The toss's own fallback for a pickup aimed at where it starts (14.00 0x267EA10).
+                constexpr float FallbackDistance = 512.0f;
+                const float Angle = 2.0f * 3.1415926535897932f * FMath::FRand();
+                Toss = FVector(FMath::Cos(Angle) * FallbackDistance, FMath::Sin(Angle) * FallbackDistance, 0.0f);
+            }
+            const float FlyTime = static_cast<const AFortPickup*>(AFortPickup::StaticClass()->GetDefaultObject())->GetFlyTime();
+            if (FlyTime > 0.0f)
+            {
+                Velocity = FVector(Toss.X / FlyTime, Toss.Y / FlyTime, Toss.Size() / FlyTime);
+            }
+        }
+        else if (!bRider && Gravity > 0.0f)
+        {
+            // Up Rise over the higher of the start and the landing and down onto it, as AFortPickup::TossOntoFloor.
+            constexpr float Rise = 70.0f;
             const float Apex = FMath::Max(Start.Z, TossLocation.Z) + Rise;
             const float UpSpeed = FMath::Sqrt(2.0f * Gravity * (Apex - Start.Z));
             const float FlyTime = (UpSpeed + FMath::Sqrt(2.0f * Gravity * (Apex - TossLocation.Z))) / Gravity;

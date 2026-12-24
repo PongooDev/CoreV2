@@ -2713,7 +2713,7 @@ void AFortPlayerController::DropItemsOnPawnDestruction(EPawnDestructionReason Re
                 {
                     ++Destroyed;
                 }
-                else if (UFortItemEntryComponent::SpawnDroppedActor(Pawn, *DropEntry, Spots[Index]))
+                else if (UFortItemEntryComponent::SpawnDroppedActor(Pawn, *DropEntry, Spots[Index], true))
                 {
                     ++Dropped;
                 }

@@ -521,7 +521,7 @@ void AFortPlayerControllerAthena::DropInventoryOnDeath(AFortPawn* DeadPawn)
             {
                 ++Destroyed;
             }
-            else if (UFortItemEntryComponent::SpawnDroppedActor(DeadPawn, *DropEntry, Spots[Index]))
+            else if (UFortItemEntryComponent::SpawnDroppedActor(DeadPawn, *DropEntry, Spots[Index], true))
             {
                 ++Dropped;
             }

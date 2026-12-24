@@ -25147,7 +25147,11 @@ bool Finder::ResolvePushToTalk()
         const int32_t Slot = ThunkSlotBefore(Ref);
         if (Slot >= 0)
         {
-            Slots.push_back(Slot);
+            // 5.41 and 6.00 bind the same two virtuals in two input setups (5.41 0x12FEF07 and 0x5BC4B15 -> slot 0x345).
+            if (std::find(Slots.begin(), Slots.end(), Slot) == Slots.end())
+            {
+                Slots.push_back(Slot);
+            }
         }
         // The binding goes on with the delegate it stored: movaps xmm0, [rbp+disp8].
         else if (Byte(Ref + 7) == 0x0F && Byte(Ref + 8) == 0x28 && Byte(Ref + 9) == 0x45)

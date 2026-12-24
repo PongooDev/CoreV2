@@ -548,6 +548,9 @@ namespace Finder
     // the getter CollectGarbageInternal calls and broadcasts right after its "is flushing async loading" log. Checked on
     // UE 4.21 and 4.22 (6.21 to 7.40); false (logged once) where that shape isn't there.
     bool ResolvePreGarbageCollectLive();
+    // FCoreUObjectDelegates::PreLoadMap and PostLoadMapWithWorld (Natives::FCoreUObjectDelegates_*), from UEngine::LoadMap's
+    // broadcasts of them. Both or neither; false (logged once) where LoadMap hasn't that shape. Checked on 12.61 to 14.10.
+    bool ResolveLoadMapDelegatesLive();
     // FCoreDelegates::OnFEngineLoopInitComplete (Natives::FCoreDelegates_OnFEngineLoopInitComplete), from FEngineLoop::
     // Init's broadcast of it. Where this DLL hasn't read the delegate instance layout (the redirect), it is read from that
     // broadcast's ExecuteIfSafe call, on the heap invocation list builds only. Builds without the boot-timing string

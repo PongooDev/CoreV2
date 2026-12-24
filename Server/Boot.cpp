@@ -642,6 +642,7 @@ static void InstallHooks()
         {
             Hooks::ReleaseCode();
             FEngineLoop::ServerAtStart();
+            UEngine::SuspendHeartBeatDuringLoadMap();
             // UGameEngine::Start's StartGameInstance moves a dedicated server's game instance to the DedicatedServer
             // feature (8.30+), which it refuses until the asset manager has it: without these the server stayed in
             // /Temp/Untitled_0, never loaded its map or registered its session.
@@ -666,6 +667,8 @@ static void InstallHooks()
         // own slow work is (FSlowHeartBeatScope).
         const auto Start = std::chrono::steady_clock::now();
         FSlowHeartBeatScope SuspendHeartBeat;
+        // A build that isn't held at UEngine::Start loads its first map before the detector starts (FEngineLoop::Init).
+        UEngine::SuspendHeartBeatDuringLoadMap();
         FCommandLine::CheckServerSwitches();
         // Battle Royale servers register with the matchmaking service after "Dedicated Server Ready!" (Core-Docs
         // Athena-Boot-1.7.2.md §1 B7).

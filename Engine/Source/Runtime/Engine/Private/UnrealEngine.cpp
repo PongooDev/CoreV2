@@ -1,8 +1,82 @@
 #include "pch.h"
 #include "Engine/Engine.h"
 #include "Delegates/Delegate.h"
+#include "GameThread.h"
+#include "HAL/ThreadHeartBeat.h"
 #include "Hooks.h"
+#include "Log.h"
 #include "Natives.h"
+#include "UObject/UObjectGlobals.h"
+
+#if WITH_SERVER_CODE
+// The map loads under way whose heartbeat suspension hasn't been given back (game thread only).
+static int32_t LoadMapSuspensions = 0;
+
+static void ResumeHeartBeatAfterLoadMap()
+{
+    if (LoadMapSuspensions > 0)
+    {
+        --LoadMapSuspensions;
+        if (FThreadHeartBeat* HB = FThreadHeartBeat::GetNoInit())
+        {
+            HB->ResumeHeartBeat();
+        }
+    }
+}
+
+static void OnPreLoadMap(const FString& MapName)
+{
+    FThreadHeartBeat* HB = FThreadHeartBeat::GetNoInit();
+    if (!HB)
+    {
+        return;
+    }
+    HB->SuspendHeartBeat();
+    if (++LoadMapSuspensions == 1)
+    {
+        // LoadMap's FPostLoadMapCaller broadcasts PostLoadMapWithWorld on every way out, so the next tick finds none left.
+        // Should one be missed, the detector must not stay off.
+        GameThread::Enqueue([]
+        {
+            if (LoadMapSuspensions > 0)
+            {
+                Log::Warning(L"UEngine::LoadMap: {} loads ended without PostLoadMapWithWorld, the hang detector's heartbeat resumes now", LoadMapSuspensions);
+            }
+            while (LoadMapSuspensions > 0)
+            {
+                ResumeHeartBeatAfterLoadMap();
+            }
+        });
+    }
+}
+
+static void OnPostLoadMapWithWorld(UWorld* World)
+{
+    ResumeHeartBeatAfterLoadMap();
+}
+#endif
+
+void UEngine::SuspendHeartBeatDuringLoadMap()
+{
+#if WITH_SERVER_CODE
+    // A match's travel takes the old island apart and loads the next in one frame: 20 s on 14.00, and over 30 s on a 14.10
+    // server on a busy PC, which FThreadHeartBeat ended there (FHeartBeatThread, "Hang detected on GameThread"). Epic's
+    // LoadMap (21.40 0x152352320) suspends FGameThreadHitchHeartBeatThreaded for the load, but not this detector.
+    static bool bBound = false;
+    if (bBound || !FThreadHeartBeat::IsAvailable())
+    {
+        return;
+    }
+    bBound = true;
+    TMulticastDelegate<const FString&>* const PreLoadMap = FCoreUObjectDelegates::GetPreLoadMap();
+    TMulticastDelegate<UWorld*>* const PostLoadMapWithWorld = FCoreUObjectDelegates::GetPostLoadMapWithWorld();
+    // The resume first: without it nothing may suspend.
+    if (PreLoadMap && PostLoadMapWithWorld && PostLoadMapWithWorld->AddStatic(&OnPostLoadMapWithWorld).IsValid() && PreLoadMap->AddStatic(&OnPreLoadMap).IsValid())
+    {
+        Log::Info(L"UEngine::LoadMap: the hang detector's heartbeat is suspended while a map loads");
+    }
+#endif
+}
 
 void FOnNetworkFailure::Broadcast(UWorld* World, UNetDriver* NetDriver, ENetworkFailure::Type FailureType, const FString& ErrorString) const
 {

@@ -14063,6 +14063,100 @@ bool Finder::ResolvePreGarbageCollectLive()
     return true;
 }
 
+bool Finder::ResolveLoadMapDelegatesLive()
+{
+    // UEngine::LoadMap broadcasts PreLoadMap first, inlined (14.10 CL-14312695 0x4F97DD0: the lock count at +0x14, the
+    // count at +8, the data), and PostLoadMapWithWorld wherever it returns, through its FPostLoadMapCaller:
+    //   lea rcx, [PostLoadMapWithWorld]; call TMulticastDelegate<void(UWorld*)>::Broadcast
+    // Three such calls (14.10 0x4F98C29, 0x4F9916F, 0x4F99779, the last one after the Listen call), and no other static is
+    // passed so more than once. FCoreUObjectDelegates defines the two next to each other, PreLoadMap first. The same on
+    // 12.61, 13.00, 13.20, 13.30, 13.40 and 14.00.
+    static bool bTried = false;
+    if (bTried)
+    {
+        return Natives::FCoreUObjectDelegates_PostLoadMapWithWorld != nullptr;
+    }
+    bTried = true;
+    constexpr uintptr_t DelegateSize = 0x18;
+    const uintptr_t ListenCall = reinterpret_cast<uintptr_t>(Sites::LoadMapListenCall);
+    const uintptr_t LoadMap = ListenCall ? Finder::FunctionStart(ListenCall) : 0;
+    const uintptr_t End = LoadMap ? Finder::FunctionEnd(LoadMap) : 0;
+    if (!LoadMap || End <= ListenCall || End - LoadMap > 0x10000 || !IsInText(LoadMap) || !IsInText(End - 1))
+    {
+        Log::Info(L"Finder: UEngine::LoadMap's extent isn't known, so its PreLoadMap and PostLoadMapWithWorld aren't looked for");
+        return false;
+    }
+
+    const auto RefersTo = [](uintptr_t Begin, uintptr_t Stop, uintptr_t Target)
+    {
+        // Any instruction with a [rip+disp32] operand that ends with it.
+        for (uintptr_t ModRm = Begin; ModRm + 5 <= Stop; ++ModRm)
+        {
+            if ((Byte(ModRm) & 0xC7) == 0x05 && ModRm + 5 + *reinterpret_cast<const int32_t*>(ModRm + 1) == Target)
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+    // A multicast delegate that isn't mid-broadcast (see ResolvePreGarbageCollectLive).
+    const auto LooksLikeDelegate = [](uintptr_t Address)
+    {
+        if (!Finder::IsReadable(reinterpret_cast<const void*>(Address), DelegateSize))
+        {
+            return false;
+        }
+        const int32_t Num = *reinterpret_cast<const int32_t*>(Address + 8);
+        const int32_t Max = *reinterpret_cast<const int32_t*>(Address + 0xC);
+        const int32_t LockCount = *reinterpret_cast<const int32_t*>(Address + 0x14);
+        return Num >= 0 && Num <= Max && Max < 0x10000 && LockCount == 0 && (Max == 0 || *reinterpret_cast<const uintptr_t*>(Address) != 0);
+    };
+
+    // lea rcx, [Static]; call Callee.
+    const auto IsStaticCall = [](uintptr_t At)
+    {
+        return Byte(At) == 0x48 && Byte(At + 1) == 0x8D && Byte(At + 2) == 0x0D && Byte(At + 7) == 0xE8;
+    };
+    constexpr uintptr_t StaticCallSize = 12;
+    const uintptr_t PrologueEnd = LoadMap + 0x200 < End ? LoadMap + 0x200 : End;
+    uintptr_t PostLoadMapWithWorld = 0;
+    int32_t Candidates = 0;
+    for (uintptr_t At = ListenCall; At + StaticCallSize <= End; ++At)
+    {
+        const uintptr_t Static = IsStaticCall(At) ? Finder::RelativeTarget(At, 3, 7) : 0;
+        if (!Static || Static == PostLoadMapWithWorld || IsInText(Static))
+        {
+            continue;
+        }
+        const uintptr_t Callee = Finder::RelativeTarget(At + 7, 1, 5);
+        int32_t Calls = 0;
+        for (uintptr_t Other = LoadMap; Other + StaticCallSize <= End; ++Other)
+        {
+            if (IsStaticCall(Other) && Finder::RelativeTarget(Other, 3, 7) == Static && Finder::RelativeTarget(Other + 7, 1, 5) == Callee)
+            {
+                ++Calls;
+            }
+        }
+        const uintptr_t PreLoadMap = Static - DelegateSize;
+        if (Calls >= 2 && RefersTo(LoadMap, PrologueEnd, PreLoadMap) && RefersTo(LoadMap, PrologueEnd, PreLoadMap + 8) && RefersTo(LoadMap, PrologueEnd, PreLoadMap + 0x14)
+            && LooksLikeDelegate(PreLoadMap) && LooksLikeDelegate(Static))
+        {
+            PostLoadMapWithWorld = Static;
+            ++Candidates;
+        }
+    }
+    if (Candidates != 1)
+    {
+        Log::Info(L"Finder: FCoreUObjectDelegates::PreLoadMap and PostLoadMapWithWorld not found in UEngine::LoadMap (0x{:X}, {} candidates)", LoadMap - Finder::ImageBase(), Candidates);
+        return false;
+    }
+    Natives::FCoreUObjectDelegates_PreLoadMap = reinterpret_cast<void*>(PostLoadMapWithWorld - DelegateSize);
+    Natives::FCoreUObjectDelegates_PostLoadMapWithWorld = reinterpret_cast<void*>(PostLoadMapWithWorld);
+    Log::Info(L"Finder: FCoreUObjectDelegates::PreLoadMap 0x{:X}, PostLoadMapWithWorld 0x{:X} (UEngine::LoadMap 0x{:X})",
+        PostLoadMapWithWorld - DelegateSize - Finder::ImageBase(), PostLoadMapWithWorld - Finder::ImageBase(), LoadMap - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveEngineLoopInitComplete()
 {
     // FEngineLoop::Init ends with

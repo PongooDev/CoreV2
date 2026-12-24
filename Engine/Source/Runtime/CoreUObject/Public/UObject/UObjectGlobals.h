@@ -13,6 +13,8 @@ enum ELoadFlags : uint32_t
 
 // Epic's FLinkerInstancingContext (LinkerInstancingContext.h): only passed as null.
 class FLinkerInstancingContext;
+class FString;
+class UWorld;
 
 template <typename... ParamTypes>
 class TMulticastDelegate;
@@ -26,6 +28,12 @@ struct FCoreUObjectDelegates
     // that are on their way out while its references to them are still whole. Null where the build's isn't found
     // (Finder::ResolvePreGarbageCollectLive, logged once): only looked for on UE 4.21 and later builds that need it.
     static FSimpleMulticastDelegate* GetPreGarbageCollectDelegate();
+
+    // Epic's PreLoadMap (the map's name) and PostLoadMapWithWorld (the new world, or null after a failed load), which
+    // UEngine::LoadMap broadcasts as it begins and wherever it returns. Null, both of them, where the build's aren't found
+    // (Finder::ResolveLoadMapDelegatesLive).
+    static TMulticastDelegate<const FString&>* GetPreLoadMap();
+    static TMulticastDelegate<UWorld*>* GetPostLoadMapWithWorld();
 };
 
 // Whether the engine has made its first UObject. Before that (1.1 to 1.9: Core's hooks install in DllMain, before the

@@ -272,9 +272,10 @@ public:
     // Playground with its island tools (6.x).
     DefineBitfieldUProperty(bEnableCreativeMode)
     static bool HasEnableCreativeMode() { return Member_bEnableCreativeMode.IsAvailable(); }
-    DefineOptionalUProperty(EFortGameType, GameType)
+    // An EFortGameType of four bytes (13.40 +0x3C: its underlying property is an int).
+    DefineOptionalUProperty(int32_t, GameType)
     // Party Royale's. False on a build without the property or the value.
-    bool IsSocialGameType() const { return Member_GameType.IsAvailable() && EFortGameType::StaticEnumInfo().GetValueName(GameType) == L"Social"; }
+    bool IsSocialGameType() const { return Member_GameType.IsAvailable() && GameType >= 0 && GameType < Reflection::InvalidEnumValue && EFortGameType::StaticEnumInfo().GetValueName(static_cast<uint8_t>(GameType)) == L"Social"; }
     // Off only on Party Royale's playlists (Playlist_Papaya*; 13.00's and 13.20's paks): no pickaxe there.
     DefineBitfieldUProperty(bRequirePickaxeInStartingInventory)
     static bool HasRequirePickaxeInStartingInventory() { return Member_bRequirePickaxeInStartingInventory.IsAvailable(); }

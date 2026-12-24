@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Athena/FortPlayerPawnAthena.h"
+#include "Abilities/FortAbilitySystemComponent.h"
 #include "AbilitySystemComponent.h"
 #include "Athena/FortAthenaMapInfo.h"
 #include "Athena/FortGameStateAthena.h"
@@ -396,8 +397,70 @@ void AFortPlayerPawnAthena::StartDBNOHK(AFortPlayerPawnAthena* This)
     This->StartDBNO();
 }
 
+void AFortPlayerPawnAthena::PreReplication(IRepChangedPropertyTracker& ChangedPropertyTracker)
+{
+#if WITH_SERVER_CODE
+    // The build's own up to 13.40 (0x1F88AD0, while Net.PlayerPawnAthena.FastRep.ReplicateGrantedTags is on, its default)
+    // and AFortAIPawn::PreReplication's still (14.00 0x291D9A0). Without it no other client learns a tag of the pawn's:
+    // 14.00's henchmen walked their patrol in the run pose, because bIsAIPatrolling of their UFortPatrolAnimLayer is the
+    // tag Phoebe.AIState.Patrolling. Epic copies the map every time; the MapID says whether it changed.
+    UAbilitySystemComponent* const AbilitySystem = AbilitySystemComponent;
+    if (AbilitySystem && AbilitySystem->IsA(UFortAbilitySystemComponent::StaticClass()))
+    {
+        const FMinimalReplicationTagCountMap& MinimalReplicationTags = AbilitySystem->MinimalReplicationTags;
+        FMinimalReplicationTagCountMap& ReplicatedTags = FastReplicationMinimalReplicationTags;
+        if (ReplicatedTags.GetMapID() != MinimalReplicationTags.GetMapID() || ReplicatedTags.Owner != MinimalReplicationTags.Owner)
+        {
+            FMinimalReplicationTagCountMap::StaticStruct()->CopyScriptStruct(&ReplicatedTags, &MinimalReplicationTags);
+        }
+    }
+#endif
+}
+
+void AFortPlayerPawnAthena::PreReplicationHK(AFortPlayerPawnAthena* This, IRepChangedPropertyTracker& ChangedPropertyTracker)
+{
+    PreReplicationOG(This, ChangedPropertyTracker);
+    This->PreReplication(ChangedPropertyTracker);
+}
+
+void AFortPlayerPawnAthena::HookPreReplication()
+{
+    // The movement attributes the build's own PreReplication fills on every build that has the tag map.
+    const UProperty* const AttributeProxy = StaticClass() ? StaticClass()->FindPropertyByName(FName(L"AttributeReplicationProxy", FNAME_Find)) : nullptr;
+    if (!AttributeProxy || !Member_FastReplicationMinimalReplicationTags.IsAvailable() || !UAbilitySystemComponent::HasMinimalReplicationTags())
+    {
+        return;
+    }
+    const int32_t Index = Finder::PreReplicationIndex(AttributeProxy->GetOffset_ForInternal());
+    UObject* const PawnDefault = Index >= 0 ? StaticClass()->GetDefaultObject(false) : nullptr;
+    void* const Original = PawnDefault ? (*reinterpret_cast<void***>(PawnDefault))[Index] : nullptr;
+    if (!Original)
+    {
+        UE_LOG(LogFortPlayerPawnAthena, Error, TEXT("AFortPlayerPawnAthena::PreReplication not found, other players may not get a pawn's gameplay tags"));
+        return;
+    }
+    if (Finder::FunctionUsesDisplacement(reinterpret_cast<uintptr_t>(Original), Member_FastReplicationMinimalReplicationTags.GetOffsetChecked()))
+    {
+        UE_LOG(LogFortPlayerPawnAthena, Log, TEXT("AFortPlayerPawnAthena::PreReplication copies the pawn's gameplay tags itself"));
+        return;
+    }
+    PreReplicationOG = reinterpret_cast<decltype(PreReplicationOG)>(Original);
+    for (TObjectIterator<UClass> It; It; ++It)
+    {
+        UClass* Class = *It;
+        UObject* ClassDefault = Class->IsChildOf(StaticClass()) ? Class->GetDefaultObject(false) : nullptr;
+        void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+        if (VTable && VTable[Index] == Original)
+        {
+            Hooks::SwapVTable(L"AFortPlayerPawnAthena::PreReplication", VTable, Index, reinterpret_cast<void*>(&PreReplicationHK));
+        }
+    }
+}
+
 void AFortPlayerPawnAthena::HookVTables()
 {
+    HookPreReplication();
+
     // Only the builds whose items can drop on DBNO (5.40 on); before, StartDBNO has no server part Core restores.
     if (!UFortWorldItemDefinition::HasDropOnDBNO())
     {

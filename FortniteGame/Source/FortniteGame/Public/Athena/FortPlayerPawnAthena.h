@@ -1,11 +1,13 @@
 #pragma once
 
 #include "Athena/FortPlayerControllerAthena.h"
+#include "GameplayEffectTypes.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "UObject/ScriptDelegates.h"
 #include "UObject/Stack.h"
 
 class AActor;
+class IRepChangedPropertyTracker;
 class UPrimitiveComponent;
 struct FGameplayTagContainer;
 
@@ -132,6 +134,14 @@ public:
     DefineUProperty(bool, bShouldPawnAwardPoints)
     static bool HasShouldPawnAwardPoints() { return Member_bShouldPawnAwardPoints.IsAvailable(); }
 
+    // The pawn's copy of its ability system's MinimalReplicationTags, for every client but its own (COND_SkipOwner). The
+    // ability system itself doesn't reach them: AFortPlayerStateAthena::ReplicateSubobjects (14.00 0x2017DF0) leaves it out
+    // for a connection that neither owns nor spectates the player where its ReplicationProxyEnabled is set.
+    DefineUStructProperty(FMinimalReplicationTagCountMap, FastReplicationMinimalReplicationTags)
+
+    // FortPlayerPawnAthena.cpp: the server part 14.00 cuts out of the build's PreReplication, run right after it.
+    void PreReplication(IRepChangedPropertyTracker& ChangedPropertyTracker);
+
     // FortPlayerPawnAthena.cpp: ForceReviveFromDBNO's exec and its stripped call, then the pickup natives
     // (HookPickupNatives).
     static void HookNatives();
@@ -149,6 +159,11 @@ private:
     static void ForceReviveFromDBNOHK(AFortPlayerPawnAthena* This);
 
     static inline UFunction* HandlePlayerStartDBNOFunction = nullptr;
+
+    // Swaps PreReplication's slot where the build's own doesn't copy the tags.
+    static void HookPreReplication();
+    static void PreReplicationHK(AFortPlayerPawnAthena* This, IRepChangedPropertyTracker& ChangedPropertyTracker);
+    static inline void (*PreReplicationOG)(AFortPlayerPawnAthena* This, IRepChangedPropertyTracker& ChangedPropertyTracker) = nullptr;
 
     static void StartDBNOHK(AFortPlayerPawnAthena* This);
     static inline void (*StartDBNOOG)(AFortPlayerPawnAthena* This) = nullptr;

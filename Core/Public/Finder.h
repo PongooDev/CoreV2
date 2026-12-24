@@ -804,6 +804,10 @@ namespace Finder
     bool ResolveDBNOReviveLive(ptrdiff_t IsDBNOOffset, ptrdiff_t QuickBarsOffset);
     // AFortPlayerPawn::StartDBNO's slot in AFortPlayerPawnAthena's vtable (the function that sets bIsDBNO), or -1.
     int32_t StartDBNOIndex(ptrdiff_t IsDBNOOffset);
+    // AActor::PreReplication's slot, checked on AFortPlayerPawnAthena (whose own fills AttributeReplicationProxy), or -1.
+    int32_t PreReplicationIndex(ptrdiff_t AttributeReplicationProxyOffset);
+    // Whether the function, its separated pieces included, holds the displacement: a member it reads, writes or passes.
+    bool FunctionUsesDisplacement(uintptr_t Function, ptrdiff_t Displacement);
     // The slot of AFortPawn::HandleDeath(float, const FGameplayTagContainer&, effect, AController*, AActor*), which knocks
     // a player's pawn down, or -1. bOutTakesSpec: the effect is the whole const FGameplayEffectSpec& (4.5 to 11.01), not
     // its const FGameplayEffectContextHandle&. bOutTakesSpecAndHandle (12.60): the spec, then the handle on its own, then

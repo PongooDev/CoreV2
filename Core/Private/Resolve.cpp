@@ -20084,6 +20084,53 @@ int32_t Finder::StartDBNOIndex(ptrdiff_t IsDBNOOffset)
     return Index;
 }
 
+static bool ContainsDisp32(uintptr_t Begin, uintptr_t End, int32_t Displacement);
+
+bool Finder::FunctionUsesDisplacement(uintptr_t Function, ptrdiff_t Displacement)
+{
+    const uintptr_t End = Function && Displacement > 0 ? FunctionEnd(Function) : 0;
+    if (!End)
+    {
+        return false;
+    }
+    if (ContainsDisp32(Function, End, static_cast<int32_t>(Displacement)))
+    {
+        return true;
+    }
+    for (const auto& [ChunkBegin, ChunkEnd] : FunctionChunks(Function))
+    {
+        if (ContainsDisp32(ChunkBegin, ChunkEnd, static_cast<int32_t>(Displacement)))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+int32_t Finder::PreReplicationIndex(ptrdiff_t AttributeReplicationProxyOffset)
+{
+    // AActor::CallPreReplication (14.00 0x4833B60) calls PreReplication(Tracker) (call [rax+2C8h], slot 0x59) and, for a
+    // replay, the slot after it, PreReplicationForReplay(Tracker): the only two slots in a row it calls.
+    const uintptr_t CallPreReplication = reinterpret_cast<uintptr_t>(Natives::AActor_CallPreReplication);
+    const uintptr_t End = CallPreReplication ? FunctionEnd(CallPreReplication) : 0;
+    int32_t Index = -1;
+    int32_t Previous = -1;
+    for (uintptr_t Site = End ? FindVirtualCall(CallPreReplication, End) : 0; Site && Index < 0; Site = FindVirtualCall(Site + 1, End))
+    {
+        const int32_t Slot = VirtualSlot(Site);
+        Index = Previous >= 0 && Slot == Previous + 1 ? Previous : -1;
+        Previous = Slot;
+    }
+    const uintptr_t PreReplication = Index >= 0 ? VTableEntry(CdoVTable(L"/Script/FortniteGame.FortPlayerPawnAthena"), Index) : 0;
+    if (!PreReplication || !FunctionUsesDisplacement(PreReplication, AttributeReplicationProxyOffset))
+    {
+        Log::Error(L"Finder: AActor::PreReplication not found (slot {}, AttributeReplicationProxy +0x{:X})", Index, AttributeReplicationProxyOffset);
+        return -1;
+    }
+    Log::Info(L"Finder: AActor::PreReplication slot 0x{:X}, AFortPlayerPawnAthena's 0x{:X}", Index, PreReplication - ImageBase());
+    return Index;
+}
+
 int32_t Finder::HandleDeathIndex(ptrdiff_t IsDBNOOffset, ptrdiff_t SpecContextOffset, bool& bOutTakesSpec, bool& bOutTakesSpecAndHandle)
 {
     static bool bSearched = false;

@@ -5,6 +5,7 @@
 #include "Delegates/Delegate.h"
 #include "GameplayAbilitySpec.h"
 #include "GameplayEffect.h"
+#include "GameplayEffectTypes.h"
 #include "GameplayPrediction.h"
 #include "GameplayTasksComponent.h"
 #include "Misc/Optional.h"
@@ -41,6 +42,9 @@ public:
     DefineNativeObject(FGenericAbilityDelegate, AbilityCommittedCallbacks, UAbilitySystemComponent_AbilityCommittedCallbacks)
     DefineUStructProperty(FActiveGameplayEffectsContainer, ActiveGameplayEffects)
     DefineUStructProperty(FGameplayAbilitySpecContainer, ActivatableAbilities)
+    // The tags of its effects, for the clients that don't get the effects (the mode Mixed or Minimal).
+    DefineUStructProperty(FMinimalReplicationTagCountMap, MinimalReplicationTags)
+    static bool HasMinimalReplicationTags() { return Member_MinimalReplicationTags.IsAvailable() && FMinimalReplicationTagCountMap::HasOwner(); }
     DefineUProperty(AActor*, OwnerActor)
     // Reflected from UE 4.21 (5.0) on; older builds keep them unreflected (IsAvailable).
     DefineUProperty(AActor*, AvatarActor)

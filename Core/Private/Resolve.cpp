@@ -10823,9 +10823,23 @@ bool Finder::ResolveCraftingLive()
     const uintptr_t QuantityProduced = LastCall(ExecOf(L"/Script/FortniteGame.FortSchematicItem:GetSchematicQuantityProduced"));
 
     const uintptr_t CanCraftEnd = CanCraft && QuantityProduced ? Finder::FunctionEnd(CanCraft) : 0;
+    uintptr_t Recursion = 0;
+    for (const auto& [Site, Target] : CanCraftEnd ? Finder::DirectCalls(CanCraft, CanCraftEnd) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        if (Target == CanCraft)
+        {
+            Recursion = Site;
+            break;
+        }
+    }
+
+    // Only ahead of the recursion: 12.21 to 14.00 call GetSchematicQuantityProduced once more after it, for the schematic
+    // itself, and the call before that one is UFortItem::GetActiveAlterations (12.21 0x1ED6C20, 14.00 0x2681980), whose
+    // result array would be written over the item definition.
+    const uintptr_t MissingIngredientEnd = Recursion ? Recursion : CanCraftEnd;
     uintptr_t Previous = 0;
     uintptr_t GetSchematicForItem = 0;
-    for (uintptr_t Call = CanCraftEnd ? FindRawCall(CanCraft, CanCraftEnd) : 0; Call && !GetSchematicForItem; Call = FindRawCall(Call + 1, CanCraftEnd))
+    for (uintptr_t Call = MissingIngredientEnd ? FindRawCall(CanCraft, MissingIngredientEnd) : 0; Call && !GetSchematicForItem; Call = FindRawCall(Call + 1, MissingIngredientEnd))
     {
         const uintptr_t Target = Finder::RelativeTarget(Call, 1, 5);
         if (Target == QuantityProduced)
@@ -10850,16 +10864,6 @@ bool Finder::ResolveCraftingLive()
     {
         const uintptr_t QuantityProducedEnd = Finder::FunctionEnd(QuantityProduced);
         const int32_t GetItemDefinitionIndex = QuantityProducedEnd ? VirtualSlot(FindVirtualCall(QuantityProduced, QuantityProducedEnd)) : -1;
-
-        uintptr_t Recursion = 0;
-        for (const auto& [Site, Target] : Finder::DirectCalls(CanCraft, CanCraftEnd))
-        {
-            if (Target == CanCraft)
-            {
-                Recursion = Site;
-                break;
-            }
-        }
 
         uintptr_t IngredientSchematicDefinition = 0;
         for (uintptr_t Site = Recursion && GetItemDefinitionIndex >= 0 ? FindVirtualCall(CanCraft, Recursion) : 0; Site; Site = FindVirtualCall(Site + 1, Recursion))

@@ -11,6 +11,7 @@
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortGameState.h"
+#include "FortKismetLibrary.h"
 #include "FortRuntimeOptions.h"
 #include "GameFramework/PlayerState.h"
 #include "Hooks.h"
@@ -593,23 +594,238 @@ int32_t AFortPlayerControllerZone::ApplyInventoryGadgetData()
     return Applied;
 }
 
-bool AFortPlayerControllerZone::HasItemInAppliedInGameModifierAbilitySetHandles(const FGuid& ItemGuid) const
+// Each applied ability set of the controller's AppliedInGameModifierAbilitySetHandles, until Visit returns true.
+static bool ForEachAppliedAbilitySet(const FScriptMap& Handles, TFunctionRef<bool(const FGuid& ItemGuid, FFortAbilitySetHandle& Handle)> Visit)
 {
-    UScriptStruct* const HandleStruct = HasAppliedInGameModifierAbilitySetHandles() ? FFortAbilitySetHandle::StaticStruct() : nullptr;
+    UScriptStruct* const HandleStruct = FFortAbilitySetHandle::StaticStruct();
     if (!HandleStruct)
     {
         return false;
     }
     const FScriptMapLayout Layout = FScriptMap::GetScriptLayout(sizeof(FGuid), alignof(FGuid), HandleStruct->GetStructureSize(), HandleStruct->GetMinAlignment());
-    const FScriptMap& Handles = AppliedInGameModifierAbilitySetHandles;
     for (int32_t Index = 0; Index < Handles.GetMaxIndex(); ++Index)
     {
-        if (Handles.IsValidIndex(Index) && *reinterpret_cast<const FGuid*>(Handles.GetData(Index, Layout)) == ItemGuid)
+        uint8_t* const Pair = Handles.IsValidIndex(Index) ? Handles.GetData(Index, Layout) : nullptr;
+        if (Pair && Visit(*reinterpret_cast<const FGuid*>(Pair), *reinterpret_cast<FFortAbilitySetHandle*>(Pair + Layout.ValueOffset)))
         {
             return true;
         }
     }
     return false;
+}
+
+FFortAbilitySetHandle* AFortPlayerControllerZone::FindAppliedAbilitySetHandle(const FGuid& ItemGuid) const
+{
+    FFortAbilitySetHandle* Found = nullptr;
+    if (HasAppliedInGameModifierAbilitySetHandles())
+    {
+        ForEachAppliedAbilitySet(AppliedInGameModifierAbilitySetHandles, [&](const FGuid& AppliedGuid, FFortAbilitySetHandle& Handle)
+        {
+            Found = AppliedGuid == ItemGuid ? &Handle : nullptr;
+            return Found != nullptr;
+        });
+    }
+    return Found;
+}
+
+bool AFortPlayerControllerZone::HasItemInAppliedInGameModifierAbilitySetHandles(const FGuid& ItemGuid) const
+{
+    return FindAppliedAbilitySetHandle(ItemGuid) != nullptr;
+}
+
+bool AFortPlayerControllerZone::IsAdditionalItemOfAbilitySet(const FGuid& ItemGuid) const
+{
+    return ForEachAppliedAbilitySet(AppliedInGameModifierAbilitySetHandles, [&ItemGuid](const FGuid&, FFortAbilitySetHandle& Handle)
+    {
+        return static_cast<TArray<FGuid>&>(Handle.ItemGuidsForAdditionalItems).Contains(ItemGuid);
+    });
+}
+
+static UFortWorldItem* FindItemByDefinition(AFortInventory* Inventory, const UFortItemDefinition* ItemDefinition)
+{
+    FFortItemList& ItemList = Inventory->Inventory;
+    const TArray<UFortWorldItem*>& Instances = ItemList.ItemInstances;
+    for (UFortWorldItem* const Item : Instances)
+    {
+        if (Item && static_cast<UFortItemDefinition*>(static_cast<FFortItemEntry&>(Item->ItemEntry).ItemDefinition) == ItemDefinition)
+        {
+            return Item;
+        }
+    }
+    return nullptr;
+}
+
+void AFortPlayerControllerZone::GiveAdditionalItems(UFortAbilitySet* AbilitySet, const FGuid& ItemGuid)
+{
+#if WITH_SERVER_CODE
+    AFortInventory* const Inventory = WorldInventory;
+    // Taken away again in the same tick.
+    if (!Inventory || !Inventory->FindWorldItem(ItemGuid) || !FindAppliedAbilitySetHandle(ItemGuid))
+    {
+        return;
+    }
+    const TArray<UFortWorldItemDefinition*>& AdditionalItems = AbilitySet->AdditionalItemsToAdd;
+    for (UFortWorldItemDefinition* const ItemDefinition : AdditionalItems)
+    {
+        if (!ItemDefinition)
+        {
+            continue;
+        }
+        // One the inventory still has serves this set too: a gadget kept through a respawn has its set applied again
+        // (ApplyInventoryGadgetData), and the death emptied the handles.
+        UFortWorldItem* Item = FindItemByDefinition(Inventory, ItemDefinition);
+        if (!Item)
+        {
+            UFortKismetLibrary::GiveItemToInventoryOwner(TScriptInterface<IFortInventoryOwnerInterface>(this, nullptr), ItemDefinition, 1, false);
+            Item = FindItemByDefinition(Inventory, ItemDefinition);
+        }
+        // Looked up after the give: the item's own ability set may have grown the map.
+        FFortAbilitySetHandle* const Handle = Item ? FindAppliedAbilitySetHandle(ItemGuid) : nullptr;
+        if (Handle)
+        {
+            const FGuid AdditionalGuid = static_cast<FFortItemEntry&>(Item->ItemEntry).ItemGuid;
+            static_cast<TArray<FGuid>&>(Handle->ItemGuidsForAdditionalItems).AddUnique(AdditionalGuid);
+        }
+        UE_LOG(LogFortPlayerController, Log, TEXT("Ability set: %s's %s comes with %s%s"), *GetName(), *AbilitySet->GetName(), *ItemDefinition->GetName(), Handle ? L"" : L" (not given)");
+    }
+#endif
+}
+
+void AFortPlayerControllerZone::RemoveAdditionalItems(UFortAbilitySet* AbilitySet)
+{
+#if WITH_SERVER_CODE
+    AFortInventory* const Inventory = WorldInventory;
+    const TArray<UFortWorldItemDefinition*>& AdditionalItems = AbilitySet->AdditionalItemsToAdd;
+    for (UFortWorldItemDefinition* const ItemDefinition : AdditionalItems)
+    {
+        // By definition, not by the handle's guids, which a death has emptied; one another applied set names stays.
+        UFortWorldItem* const Item = Inventory && ItemDefinition ? FindItemByDefinition(Inventory, ItemDefinition) : nullptr;
+        if (!Item)
+        {
+            continue;
+        }
+        const FFortItemEntry& Entry = Item->ItemEntry;
+        const FGuid AdditionalGuid = Entry.ItemGuid;
+        if (!IsAdditionalItemOfAbilitySet(AdditionalGuid) && RemoveInventoryItem(AdditionalGuid, Entry.Count, true, true))
+        {
+            UE_LOG(LogFortPlayerController, Log, TEXT("Ability set: %s's %s goes with %s"), *GetName(), *ItemDefinition->GetName(), *AbilitySet->GetName());
+        }
+    }
+#endif
+}
+
+bool AFortPlayerControllerZone::ApplyItemAbilitySet(UFortAbilitySet* AbilitySet, UFortItem* Item)
+{
+    const bool bApplied = ApplyItemAbilitySetOG(this, AbilitySet, Item);
+#if WITH_SERVER_CODE
+    UFortWorldItem* const WorldItem = bApplied && AbilitySet && static_cast<TArray<UFortWorldItemDefinition*>&>(AbilitySet->AdditionalItemsToAdd).Num() > 0 ? Cast<UFortWorldItem>(Item) : nullptr;
+    if (WorldItem && GetWorld())
+    {
+        // On the next tick, out of the inventory's update that adds the item (OnItemInstanceAdded), as for the removal below.
+        const TWeakObjectPtr<AFortPlayerControllerZone> WeakThis(this);
+        const TWeakObjectPtr<UFortAbilitySet> WeakSet(AbilitySet);
+        const FGuid ItemGuid = static_cast<FFortItemEntry&>(WorldItem->ItemEntry).ItemGuid;
+        GetWorld()->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakThis, WeakSet, ItemGuid]()
+        {
+            if (WeakThis.Get() && WeakSet.Get())
+            {
+                WeakThis.Get()->GiveAdditionalItems(WeakSet.Get(), ItemGuid);
+            }
+        }));
+    }
+#endif
+    return bApplied;
+}
+
+bool AFortPlayerControllerZone::RemoveItemAbilitySet(UFortAbilitySet* AbilitySet, UFortItem* Item)
+{
+    const bool bRemoved = RemoveItemAbilitySetOG(this, AbilitySet, Item);
+#if WITH_SERVER_CODE
+    if (AbilitySet && static_cast<TArray<UFortWorldItemDefinition*>&>(AbilitySet->AdditionalItemsToAdd).Num() > 0 && GetWorld())
+    {
+        const TWeakObjectPtr<AFortPlayerControllerZone> WeakThis(this);
+        const TWeakObjectPtr<UFortAbilitySet> WeakSet(AbilitySet);
+        GetWorld()->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakThis, WeakSet]()
+        {
+            if (WeakThis.Get() && WeakSet.Get())
+            {
+                WeakThis.Get()->RemoveAdditionalItems(WeakSet.Get());
+            }
+        }));
+    }
+#endif
+    return bRemoved;
+}
+
+bool AFortPlayerControllerZone::ApplyItemAbilitySetHK(AFortPlayerControllerZone* This, UFortAbilitySet* AbilitySet, UFortItem* Item)
+{
+    return This->ApplyItemAbilitySet(AbilitySet, Item);
+}
+
+bool AFortPlayerControllerZone::RemoveItemAbilitySetHK(AFortPlayerControllerZone* This, UFortAbilitySet* AbilitySet, UFortItem* Item)
+{
+    return This->RemoveItemAbilitySet(AbilitySet, Item);
+}
+
+void AFortPlayerControllerZone::HookItemAbilitySets()
+{
+#if WITH_SERVER_CODE
+    // 14.10 (CL-14312695) adds UFortAbilitySet::AdditionalItemsToAdd and the handle's ItemGuidsForAdditionalItems. In the
+    // Marvel modes Iron Man's repulsors, Doctor Doom's chain lightning, She-Hulk's fists and Wolverine's claws name their
+    // jump's gadget there (the Battle Royale versions don't). Epic fills and empties them in UFortAbilitySet::EquipAbilitySet
+    // (0x1BE2F90) and UnequipAbilitySet (0x1BE7AC0), where the build compiled it out with no call left. Best guess: the
+    // controller's two virtuals that call those for a gadget, whose bodies are the build's own and run first.
+    if (!UFortAbilitySet::StaticClass() || !UFortAbilitySet::HasAdditionalItemsToAdd() || !FFortAbilitySetHandle::StaticStruct() || !FFortAbilitySetHandle::HasItemGuidsForAdditionalItems()
+        || !HasAppliedInGameModifierAbilitySetHandles() || ApplyItemAbilitySetOG)
+    {
+        return;
+    }
+    // Adjacent slots (0x411, 0x412): the one displacement ApplyGadgetData (0x26F85F0) calls whose next RemoveGadgetData
+    // (0x2712080) calls. Above UObject::ProcessEvent's, as a controller's own are: the two also call an interface's +0x8 and
+    // a soft pointer's +0x10.
+    int32_t ApplyIndex = -1;
+    int32_t Pairs = 0;
+    if (Natives::UFortGadgetItemDefinition_ApplyGadgetData && Natives::UFortGadgetItemDefinition_RemoveGadgetData && (Natives::ProcessEventIndex >= 0 || Finder::ResolveProcessEvent()))
+    {
+        const auto Removes = Finder::DecodedVirtualCallDisplacements(reinterpret_cast<uintptr_t>(Natives::UFortGadgetItemDefinition_RemoveGadgetData));
+        for (const int32_t Displacement : Finder::DecodedVirtualCallDisplacements(reinterpret_cast<uintptr_t>(Natives::UFortGadgetItemDefinition_ApplyGadgetData)))
+        {
+            for (const int32_t Remove : Removes)
+            {
+                if (Displacement % 8 == 0 && Displacement / 8 > Natives::ProcessEventIndex && Remove == Displacement + 8 && ApplyIndex != Displacement / 8)
+                {
+                    ApplyIndex = Displacement / 8;
+                    ++Pairs;
+                }
+            }
+        }
+    }
+    if (Pairs != 1)
+    {
+        UE_LOG(LogFortPlayerController, Error, TEXT("Finder: AFortPlayerControllerGameplay::ApplyItemAbilitySet slot not found (%d candidates); ability sets give no additional items"), Pairs);
+        return;
+    }
+    for (TObjectIterator<UClass> It; It; ++It)
+    {
+        UClass* const Class = *It;
+        UObject* const ClassDefault = Class->IsChildOf(StaticClass()) ? Class->GetDefaultObject(false) : nullptr;
+        void** const VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+        if (!VTable || VTable[ApplyIndex] == reinterpret_cast<void*>(&ApplyItemAbilitySetHK))
+        {
+            continue;
+        }
+        const auto Apply = reinterpret_cast<decltype(ApplyItemAbilitySetOG)>(VTable[ApplyIndex]);
+        const auto Remove = reinterpret_cast<decltype(RemoveItemAbilitySetOG)>(VTable[ApplyIndex + 1]);
+        ApplyItemAbilitySetOG = ApplyItemAbilitySetOG ? ApplyItemAbilitySetOG : Apply;
+        RemoveItemAbilitySetOG = RemoveItemAbilitySetOG ? RemoveItemAbilitySetOG : Remove;
+        // A class with bodies of its own keeps them (none on 14.10).
+        if (Apply == ApplyItemAbilitySetOG && Remove == RemoveItemAbilitySetOG)
+        {
+            Hooks::SwapVTable(L"AFortPlayerControllerGameplay::ApplyItemAbilitySet", VTable, ApplyIndex, reinterpret_cast<void*>(&ApplyItemAbilitySetHK));
+            Hooks::SwapVTable(L"AFortPlayerControllerGameplay::RemoveItemAbilitySet", VTable, ApplyIndex + 1, reinterpret_cast<void*>(&RemoveItemAbilitySetHK));
+        }
+    }
+#endif
 }
 
 void AFortPlayerControllerZone::DestroyGadgetTrackedAttributeItem(const FGuid& ItemGuid, const UFortGadgetItemDefinition* GadgetItemDefinition)
@@ -854,6 +1070,7 @@ void AFortPlayerControllerZone::HookVTables()
     HookPossessionVTables();
     HookGameplayVoteVTables();
     HookGadgetTrackedAttributeDelegate();
+    HookItemAbilitySets();
     HookLoadoutRefresh();
 
     // 8.00 (CL-5203069) moves the RPC to AFortPlayerControllerPvE, which restores it there.

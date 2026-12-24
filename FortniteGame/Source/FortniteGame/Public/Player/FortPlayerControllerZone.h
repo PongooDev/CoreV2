@@ -7,7 +7,10 @@
 #include "UObject/WeakObjectPtr.h"
 
 class AFortPlayerState;
+class UFortAbilitySet;
 class UFortGadgetItemDefinition;
+class UFortItem;
+struct FFortAbilitySetHandle;
 struct FMcpQueryResult;
 struct FGameplayAttribute;
 
@@ -124,7 +127,24 @@ public:
     // Epic's name (21.40's IFortInventoryOwnerInterface virtual): whether the item's ability set is applied.
     bool HasItemInAppliedInGameModifierAbilitySetHandles(const FGuid& ItemGuid) const;
 
+    // Epic's names (AFortPlayerControllerGameplay's virtuals; ApplyGadgetData and RemoveGadgetData call them on the server).
+    // 14.10+: the build's own, and with them the set's AdditionalItemsToAdd.
+    bool ApplyItemAbilitySet(UFortAbilitySet* AbilitySet, UFortItem* Item);
+    bool RemoveItemAbilitySet(UFortAbilitySet* AbilitySet, UFortItem* Item);
+
 private:
+    static void HookItemAbilitySets();
+    static bool ApplyItemAbilitySetHK(AFortPlayerControllerZone* This, UFortAbilitySet* AbilitySet, UFortItem* Item);
+    static bool RemoveItemAbilitySetHK(AFortPlayerControllerZone* This, UFortAbilitySet* AbilitySet, UFortItem* Item);
+    static inline bool (*ApplyItemAbilitySetOG)(AFortPlayerControllerZone* This, UFortAbilitySet* AbilitySet, UFortItem* Item) = nullptr;
+    static inline bool (*RemoveItemAbilitySetOG)(AFortPlayerControllerZone* This, UFortAbilitySet* AbilitySet, UFortItem* Item) = nullptr;
+    // The applied set's handle in AppliedInGameModifierAbilitySetHandles, null without one.
+    FFortAbilitySetHandle* FindAppliedAbilitySetHandle(const FGuid& ItemGuid) const;
+    // Whether an applied set's handle names the item among its additional ones.
+    bool IsAdditionalItemOfAbilitySet(const FGuid& ItemGuid) const;
+    void GiveAdditionalItems(UFortAbilitySet* AbilitySet, const FGuid& ItemGuid);
+    void RemoveAdditionalItems(UFortAbilitySet* AbilitySet);
+
     static inline FWeakObjectPtr SetupTeleportOutCameraGameState;
 
     static void HookGadgetTrackedAttributeDelegate();

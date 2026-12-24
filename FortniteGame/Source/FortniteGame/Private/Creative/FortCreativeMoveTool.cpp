@@ -651,7 +651,7 @@ void AFortCreativeMoveTool::StartInteracting(const TArray<AActor*>& Actors)
     {
         FCreativeSelectedActorInfo& Info = Selected[Index];
         AActor* Actor = Info.Actor;
-        Info.ActorToSelectionAtDragStart = Actor->GetTransform() * SelectionTransform.Inverse();
+        Info.UnscaledActorToSelectionAtDragStart = Actor->GetTransform() * SelectionTransform.Inverse();
         Info.DragStartGridSnapPoint = SelectionTransform.Translation - SnapToBuildingGrid(SelectionTransform.Translation);
 
         FVector Scale = Actor->GetActorScale3D();

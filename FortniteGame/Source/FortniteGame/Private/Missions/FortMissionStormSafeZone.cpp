@@ -31,7 +31,9 @@ void AFortMissionStormSafeZone::OnRep_ZoneRadius()
 
 void AFortMissionStormSafeZone::OnPlayerPlacedBuildingActorInRadius(const ABuildingActor* BuildingPlaced, const AFortPlayerPawn* ByPlayer)
 {
-    Reflection::FParams Params(StaticFunction_OnPlayerPlacedBuildingActorInRadius());
+    // The safe zone Blueprint's own, found by name as Epic's thunk does: the class's UFunction has no script.
+    UFunction* const Function = FindFunction(StaticFunction_OnPlayerPlacedBuildingActorInRadius()->GetFName());
+    Reflection::FParams Params(Function, true);
     Params.Set(L"BuildingPlaced", BuildingPlaced);
     Params.Set(L"ByPlayer", ByPlayer);
     Params.Call(this);

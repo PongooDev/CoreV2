@@ -229,7 +229,10 @@ void ABuildingProp_CaptureArea::UnbindAllControllersToInventoryChangedEvent()
 
 void ABuildingProp_CaptureArea::OnOverlappedPlayerInventoryValidated(AFortPlayerController* PlayerController)
 {
-    Reflection::FParams Params(StaticFunction_OnOverlappedPlayerInventoryValidated());
+    // As Epic's thunk (FindFunctionChecked by name): the class's own UFunction has no script, so BP_Creative_CaptureArea's
+    // check never ran.
+    UFunction* const Function = FindFunction(StaticFunction_OnOverlappedPlayerInventoryValidated()->GetFName());
+    Reflection::FParams Params(Function, true);
     Params.Set(L"PlayerController", PlayerController);
     Params.Call(this);
 }

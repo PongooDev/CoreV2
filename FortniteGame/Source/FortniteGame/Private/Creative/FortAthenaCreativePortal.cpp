@@ -165,8 +165,12 @@ void AFortAthenaCreativePortal::SetIsPublishedPortal(bool bInIsPublishedPortal)
 
 bool AFortAthenaCreativePortal::ServerOnInteractWithIslandPortal(const AFortPlayerPawn* InteractingPawn)
 {
-    Reflection::FParams Params(FindStaticFunction_ServerOnInteractWithIslandPortal(), true);
-    return Params.Set(L"InteractingPawn", const_cast<AFortPlayerPawn*>(InteractingPawn)) && Params.Call(this);
+    // A BlueprintImplementableEvent, as NotifyTeleportedPlayerPawn: the rift Blueprint's own, found by name as Epic's thunk
+    // does. The class's own UFunction has no script and runs nothing.
+    UFunction* const Event = FindStaticFunction_ServerOnInteractWithIslandPortal();
+    UFunction* const Function = Event ? FindFunction(Event->GetFName()) : nullptr;
+    Reflection::FParams Params(Function, true);
+    return Function && Params.Set(L"InteractingPawn", const_cast<AFortPlayerPawn*>(InteractingPawn)) && Params.Call(this);
 }
 
 bool AFortAthenaCreativePortal::HasOwner() const
@@ -200,8 +204,10 @@ bool AFortAthenaCreativePortal::IsOwnedBy(const AFortPlayerState* PlayerState) c
 void AFortAthenaCreativePortal::NotifyTeleportedPlayerPawn(AFortPlayerPawn* PlayerPawn)
 {
     // The rift's Blueprint event: its teleport effects and the quest update.
-    Reflection::FParams Params(FindStaticFunction_NotifyTeleportedPlayerPawn(), true);
-    if (Params.Set(L"PlayerPawn", PlayerPawn))
+    UFunction* const Event = FindStaticFunction_NotifyTeleportedPlayerPawn();
+    UFunction* const Function = Event ? FindFunction(Event->GetFName()) : nullptr;
+    Reflection::FParams Params(Function, true);
+    if (Function && Params.Set(L"PlayerPawn", PlayerPawn))
     {
         Params.Call(this);
     }

@@ -394,6 +394,9 @@ namespace Finder
     // -1 when not found or not unique.
     // With bNeedsPawnCheck, a lone match counts only when it starts with its pawn's null check (test rdx, rdx).
     int32_t VehicleHandleSeatChangeSlot(void** InterfaceVTable, int32_t ExitSlot, bool bNeedsPawnCheck = false);
+    // From 10.00: the B.R.U.T.E.'s AttemptSharePickupWithAllSeats and AttemptShareInventoryWithAllSeats in its
+    // IFortVehicleInterface vtable (Natives). Needs ResolvePickupGiveLive's slot.
+    bool ResolveVehicleShareLive(void** InterfaceVTable);
     // AFortAthenaVehicle::ForceSeatSinglePawn(AFortPlayerPawn*, int32)'s slot, two after ForceSeatPawns. -1 when not found.
     int32_t VehicleForceSeatSinglePawnSlot();
     // 13.00+: the vehicle's damageable parts (Natives::AFortAthenaVehicle_OnRep_DamageableParts, SetupToggleableShapeCollision's

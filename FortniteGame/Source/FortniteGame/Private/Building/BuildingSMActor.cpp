@@ -34,6 +34,7 @@
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
+#include "Vehicles/FortCharacterVehicle_Ostrich.h"
 
 #include <vector>
 
@@ -248,6 +249,29 @@ static void SendHarvestStatEvent(AFortPlayerController* PlayerController, UFortW
 }
 #endif
 
+void ABuildingSMActor::GiveResourcesToPlayer(AFortPlayerController* PlayerController, UFortWorldItemDefinition* ResourceItem, int32_t ResourceCount, bool bDestroyed, bool bJustHitWeakspot)
+{
+#if WITH_SERVER_CODE
+    UFortKismetLibrary::K2_GiveItemToPlayer(PlayerController, ResourceItem, ResourceCount, false);
+    AFortPlayerStateZone* PlayerState = Cast<AFortPlayerStateZone>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState)));
+    const uint8_t StatType = UFortResourceItemDefinition::GetAccumulatingStatType(ResourceItem);
+    if (OwnerPersistentID == -1 && PlayerState && StatType != EFortReplicatedStat::GetNone())
+    {
+        PlayerState->ModifyStat(EFortReplicatedStat{ StatType }, ResourceCount, ResourceCount, GetCentroid());
+    }
+    PlayerController->ClientReportDamagedResourceBuilding(this, EFortResourceType{ static_cast<uint8_t>(ResourceType) }, ResourceCount, bDestroyed, bJustHitWeakspot);
+    SendHarvestStatEvent(PlayerController, ResourceItem, ResourceCount);
+#endif
+}
+
+void ABuildingSMActor::GiveResourcesToPlayerHK(ABuildingSMActor* This, AFortPlayerController* PlayerController, FFortItemEntry* ItemEntry, bool bDestroyed, bool bJustHitWeakspot, bool, UFortResourceItemDefinition* ResourceItemDefinition, uint8_t, int32_t ResourceCount, int32_t)
+{
+    if (PlayerController && ResourceItemDefinition && ResourceCount > 0)
+    {
+        This->GiveResourcesToPlayer(PlayerController, ResourceItemDefinition, ResourceCount, bDestroyed, bJustHitWeakspot);
+    }
+}
+
 void ABuildingSMActor::AttemptSpawnResources(AFortPawn* InstigatorPawn, float Damage, bool bJustHitWeakspot)
 {
 #if WITH_SERVER_CODE
@@ -397,15 +421,21 @@ void ABuildingSMActor::AttemptSpawnResources(AFortPawn* InstigatorPawn, float Da
     }
     else if (ResourceCount > 0 && AthenaGameMode)
     {
-        UFortKismetLibrary::K2_GiveItemToPlayer(PlayerController, ResourceItem, ResourceCount, false);
-        AFortPlayerStateZone* PlayerState = Cast<AFortPlayerStateZone>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState)));
-        const uint8_t StatType = UFortResourceItemDefinition::GetAccumulatingStatType(ResourceItem);
-        if (OwnerPersistentID == -1 && PlayerState && StatType != EFortReplicatedStat::GetNone())
+        bool bShared = false;
+        if (AFortCharacterVehicle_Ostrich* const Vehicle = Cast<AFortCharacterVehicle_Ostrich>(InstigatorPawn))
         {
-            PlayerState->ModifyStat(EFortReplicatedStat{ StatType }, ResourceCount, ResourceCount, GetCentroid());
+            // Until 10.20 a B.R.U.T.E.'s stomp and dash harvest: best guess, for both riders.
+            TArray<uint8_t> EntryStorage;
+            EntryStorage.AddZeroed(static_cast<int32_t>(EntryStruct->GetStructureSize()));
+            FFortItemEntry* const Entry = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
+            FFortItemEntry::Construct(Entry, ResourceItem, ResourceCount, 0);
+            bShared = Vehicle->AttemptShareInventoryWithAllSeats(this, Entry, bDestroyed, bJustHitWeakspot, Cast<UFortResourceItemDefinition>(ResourceItem), Resource);
+            EntryStruct->DestroyStruct(Entry);
         }
-        PlayerController->ClientReportDamagedResourceBuilding(this, EFortResourceType{ Resource }, ResourceCount, bDestroyed, bJustHitWeakspot);
-        SendHarvestStatEvent(PlayerController, ResourceItem, ResourceCount);
+        if (!bShared)
+        {
+            GiveResourcesToPlayer(PlayerController, ResourceItem, ResourceCount, bDestroyed, bJustHitWeakspot);
+        }
     }
     else if (ResourceCount > 0)
     {

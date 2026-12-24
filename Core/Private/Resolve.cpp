@@ -22556,6 +22556,78 @@ static bool NullChecksKeptParameter(uintptr_t Function)
     return false;
 }
 
+// Whether a function keeps its first parameter after this (rdx) in a register and calls all these slots on it: mov rcx, reg
+// right before call [rax+slot].
+static bool CallsKeptParameter(uintptr_t Function, std::initializer_list<int32_t> Slots)
+{
+    const uintptr_t End = Finder::FunctionEnd(Function);
+    for (const int32_t Register : { 3, 5, 6, 7, 12, 13, 14, 15 })
+    {
+        // mov reg, rdx, at the start.
+        const uintptr_t Copy = FindInstruction(Function, FMath::Min(End, Function + 0x40), { 0x48 | (Register >> 3 << 2), 0x8B, 0xC2 | ((Register & 7) << 3) });
+        const auto IsCalled = [&](int32_t Slot)
+        {
+            const int32_t Displacement = Slot * static_cast<int32_t>(sizeof(void*));
+            return FindInstruction(Copy, End, { 0x48 | (Register >> 3), 0x8B, 0xC8 | (Register & 7), 0xFF, 0x90, Displacement & 0xFF, Displacement >> 8, 0x00, 0x00 }) != 0;
+        };
+        if (Copy && std::all_of(Slots.begin(), Slots.end(), IsCalled))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Finder::ResolveVehicleShareLive(void** InterfaceVTable)
+{
+    // 10.40 (CL-9380822): the B.R.U.T.E.'s AttemptSharePickupWithAllSeats (0x11B5CD0) counts the riders of the driver's
+    // team, leaves a rider's share of the pickup's primary item in it (GetNumOfItem and AttemptRemoveItem, two and three
+    // slots after GivePickupTo in AFortPickup's vtable, three and four from 13.40: 0x1E9D940) and gives it to each
+    // (GivePickupToOwner, the slot before GivePickupTo). AttemptShareInventoryWithAllSeats is the next slot (0x11B5A40; 21.40
+    // 0x13A and 0x13B): the same with an item entry, given by a building's stripped function (0x11B5C7B). The slot numbers
+    // alone aren't enough: 14.00's seat view limit (0x25D0C70) calls the first three on the vehicle and a controller.
+    const int32_t GiveIndex = Natives::AFortPickup_GivePickupToIndex;
+    if (GiveIndex <= 0 || !Natives::AFortPickup_GivePickupToTakesDestroyPickup)
+    {
+        return false;
+    }
+    int32_t ShareSlot = -1;
+    uint8_t* GiveCall = nullptr;
+    // To the table's end. AFortCharacterVehicle::HookVehicleInterfaceVTables has swapped two slots before these: they are
+    // stepped over. A subclass's table right behind this one repeats the same functions.
+    for (int32_t Slot = 0; VTableEntry(InterfaceVTable, Slot) || IsCoreFunction(reinterpret_cast<uintptr_t>(InterfaceVTable[Slot])); ++Slot)
+    {
+        const uintptr_t SharePickup = VTableEntry(InterfaceVTable, Slot);
+        if (!SharePickup || (!CallsKeptParameter(SharePickup, { GiveIndex - 1, GiveIndex + 2, GiveIndex + 3 })
+            && !CallsKeptParameter(SharePickup, { GiveIndex - 1, GiveIndex + 3, GiveIndex + 4 })))
+        {
+            continue;
+        }
+        uint8_t* const Call = StrippedCallIn(VTableEntry(InterfaceVTable, Slot + 1), &Finder::IsStubFunction);
+        if (!Call || (ShareSlot >= 0 && VTableEntry(InterfaceVTable, ShareSlot) == SharePickup))
+        {
+            continue;
+        }
+        if (ShareSlot >= 0)
+        {
+            Log::Info(L"Finder: two functions look like the B.R.U.T.E.'s AttemptSharePickupWithAllSeats: slots 0x{:X} and 0x{:X}", ShareSlot, Slot);
+            return false;
+        }
+        ShareSlot = Slot;
+        GiveCall = Call;
+    }
+    if (ShareSlot < 0)
+    {
+        return false;
+    }
+    Natives::IFortVehicleInterface_AttemptSharePickupWithAllSeatsIndex = ShareSlot;
+    Natives::IFortVehicleInterface_AttemptShareInventoryWithAllSeatsIndex = ShareSlot + 1;
+    Natives::AFortCharacterVehicle_Ostrich_GiveResourcesCall = GiveCall;
+    Log::Info(L"Finder: the B.R.U.T.E.'s AttemptSharePickupWithAllSeats is slot 0x{:X} (0x{:X}), AttemptShareInventoryWithAllSeats the next (0x{:X})", ShareSlot,
+        VTableEntry(InterfaceVTable, ShareSlot) - Finder::ImageBase(), VTableEntry(InterfaceVTable, ShareSlot + 1) - Finder::ImageBase());
+    return true;
+}
+
 int32_t Finder::VehicleHandleSeatChangeSlot(void** InterfaceVTable, int32_t ExitSlot, bool bNeedsPawnCheck)
 {
     // The pawn's vehicle state update (10.00 CL-7658179 0x19BD670, 10.20 CL-8456527 0x19BB080) tells the vehicle through

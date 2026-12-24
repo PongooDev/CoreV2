@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Vehicles/FortCharacterVehicle_Ostrich.h"
+#include "Building/BuildingSMActor.h"
 #include "Finder.h"
 #include "HAL/IConsoleManager.h"
 #include "Hooks.h"
@@ -7,6 +8,7 @@
 #include "Items/FortPickup.h"
 #include "Log.h"
 #include "Natives.h"
+#include "ObjectLayout.h"
 #include "Player/FortPlayerController.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
@@ -72,6 +74,46 @@ void AFortCharacterVehicle_Ostrich::OnPickupCapsuleBeginOverlapHK(AFortCharacter
     }
 }
 
+static void* GetVehicleInterface(UObject* Vehicle)
+{
+    static UClass* const VehicleInterface = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortVehicleInterface");
+    return Vehicle && VehicleInterface && Natives::UObject_GetInterfaceAddress ? Natives::UObject_GetInterfaceAddress(Vehicle, VehicleInterface) : nullptr;
+}
+
+// One of an item can't be split: the share would leave none of it (10.40 0x11B5CD0 removes Count - Count / Riders, and a
+// pickup left with nothing destroys itself), so Core doesn't ask then and the driver gets it.
+bool AFortCharacterVehicle_Ostrich::AttemptSharePickupWithAllSeats(AFortPickup* Pickup)
+{
+    const int32_t Index = Natives::IFortVehicleInterface_AttemptSharePickupWithAllSeatsIndex;
+    const FFortItemEntry& Entry = Pickup->PrimaryPickupItemEntry;
+    void* const Vehicle = Index >= 0 && Entry.Count > 1 ? GetVehicleInterface(this) : nullptr;
+    return Vehicle && CallVirtual<bool>(Vehicle, Index, Pickup);
+}
+
+bool AFortCharacterVehicle_Ostrich::AttemptShareInventoryWithAllSeats(ABuildingSMActor* BuildingActor, FFortItemEntry* ItemEntry, bool bDestroyed, bool bJustHitWeakspot, UFortResourceItemDefinition* ResourceItemDefinition, uint8_t ResourceType)
+{
+    const int32_t Index = Natives::IFortVehicleInterface_AttemptShareInventoryWithAllSeatsIndex;
+    void* const Vehicle = Index >= 0 && ItemEntry->Count > 1 ? GetVehicleInterface(this) : nullptr;
+    // The build only hands its three flags on to the building's give, which is Core's: what they mean is Core's choice.
+    return Vehicle && CallVirtual<bool>(Vehicle, Index, BuildingActor, ItemEntry, bDestroyed, bJustHitWeakspot, false, ResourceItemDefinition, ResourceType);
+}
+
+void AFortCharacterVehicle_Ostrich::HookVehicleShare()
+{
+    UObject* const Default = StaticClass()->GetDefaultObject(false);
+    void* const Interface = GetVehicleInterface(Default);
+    if (!Interface || !Finder::ResolveVehicleShareLive(*static_cast<void***>(Interface)))
+    {
+        UE_LOG(LogFortVehicle, Log, TEXT("Finder: the B.R.U.T.E.'s AttemptSharePickupWithAllSeats wasn't found, its driver keeps what it picks up"));
+        return;
+    }
+    AFortPickup::HookGivePickupToOwner();
+    if (uint8_t* const Call = Natives::AFortCharacterVehicle_Ostrich_GiveResourcesCall)
+    {
+        Hooks::RedirectCall(L"AFortCharacterVehicle_Ostrich::AttemptShareInventoryWithAllSeats -> the building's give", Call, reinterpret_cast<void*>(&ABuildingSMActor::GiveResourcesToPlayerHK));
+    }
+}
+
 void AFortCharacterVehicle_Ostrich::HookNatives()
 {
 #if WITH_SERVER_CODE
@@ -95,6 +137,7 @@ void AFortCharacterVehicle_Ostrich::HookNatives()
         return;
     }
     Finder::PickupCanInteractAllowsNoPawn();
+    HookVehicleShare();
     Hooks::RedirectCall(L"AFortCharacterVehicle_Ostrich::OnPickupCapsuleBeginOverlap", NativeCall, reinterpret_cast<void*>(&OnPickupCapsuleBeginOverlapHK));
     UE_LOG(LogFortVehicle, Log, TEXT("Finder: AFortCharacterVehicle_Ostrich::OnPickupCapsuleBeginOverlap is stripped, restored at its exec's call (+0x%llX)"), reinterpret_cast<uintptr_t>(NativeCall) - Finder::ImageBase());
 #endif

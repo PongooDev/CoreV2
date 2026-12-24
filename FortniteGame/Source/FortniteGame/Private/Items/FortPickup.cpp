@@ -46,6 +46,7 @@
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
+#include "Vehicles/FortCharacterVehicle_Ostrich.h"
 #include "Weapons/FortWeapon.h"
 
 #include <cmath>
@@ -1535,7 +1536,7 @@ static void WatchTossedPickups()
 #endif
 }
 
-void AFortPickup::GivePickupTo(IFortInventoryOwnerInterface* InventoryOwner, bool bDestroyPickup)
+void AFortPickup::GivePickupToOwner(IFortInventoryOwnerInterface* InventoryOwner)
 {
 #if WITH_SERVER_CODE
     UObject* OwnerObject = InventoryOwner ? InventoryOwner->_getUObject() : nullptr;
@@ -1586,6 +1587,24 @@ void AFortPickup::GivePickupTo(IFortInventoryOwnerInterface* InventoryOwner, boo
         InventoryOwner->OnPickupPostGiven(this);
     }
     BroadcastOnPickup(this);
+#endif
+}
+
+void AFortPickup::GivePickupTo(IFortInventoryOwnerInterface* InventoryOwner, bool bDestroyPickup)
+{
+#if WITH_SERVER_CODE
+    if (Role != ROLE_Authority || !InventoryOwner || !InventoryOwner->_getUObject())
+    {
+        return;
+    }
+    // Best guess for the share's place: its caller is stripped, and nothing left of the pickup's arrival (10.40 0x16F7D10)
+    // or of this function asks for it. Here both riders of a B.R.U.T.E. get theirs as the pickup reaches it.
+    AFortPawn* const PickupTarget = FFortPickupLocationData::HasPickupTarget() ? static_cast<AFortPawn*>(static_cast<FFortPickupLocationData&>(PickupLocationData).PickupTarget) : nullptr;
+    AFortCharacterVehicle_Ostrich* const Vehicle = Cast<AFortCharacterVehicle_Ostrich>(PickupTarget);
+    if (!Vehicle || !Vehicle->AttemptSharePickupWithAllSeats(this))
+    {
+        GivePickupToOwner(InventoryOwner);
+    }
 
     // Each picked-up item flew in further round to the side than the last (#99). A pickup flying to a pawn adds an entry
     // to the pawn's PickupDirectionData when its path is built (0x681660 -> 0x779E30), at the last entry's angle plus 40,
@@ -2218,6 +2237,31 @@ void AFortPickup::HookVTables()
             Hooks::RedirectCall(L"AFortPickup::GivePickupTo (Super call)", SuperCall, reinterpret_cast<void*>(&GivePickupToHK));
         }
     }
+}
+
+void AFortPickup::HookGivePickupToOwner()
+{
+    const int32_t Index = Natives::AFortPickup_GivePickupToIndex - 1;
+    void** const PickupVTable = *reinterpret_cast<void***>(StaticClass()->GetDefaultObject(false));
+    void* const Stripped = PickupVTable[Index];
+    if (!Finder::IsStubFunction(reinterpret_cast<uintptr_t>(Stripped)))
+    {
+        return;
+    }
+    for (TObjectIterator<UClass> It; It; ++It)
+    {
+        UObject* const ClassDefault = It->IsChildOf(StaticClass()) ? It->GetDefaultObject(false) : nullptr;
+        void** const VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+        if (VTable && VTable[Index] == Stripped)
+        {
+            Hooks::SwapVTable(L"AFortPickup::GivePickupToOwner", VTable, Index, reinterpret_cast<void*>(&GivePickupToOwnerHK));
+        }
+    }
+}
+
+void AFortPickup::GivePickupToOwnerHK(AFortPickup* This, IFortInventoryOwnerInterface* InventoryOwner)
+{
+    This->GivePickupToOwner(InventoryOwner);
 }
 
 void AFortPickup::GivePickupToHK(AFortPickup* This, IFortInventoryOwnerInterface* InventoryOwner, bool bDestroyPickup)

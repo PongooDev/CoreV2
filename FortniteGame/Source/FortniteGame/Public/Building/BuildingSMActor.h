@@ -6,8 +6,11 @@
 
 class AFortConstructorBASE;
 class AFortPawn;
+class AFortPlayerController;
 class AFortPlayerStateZone;
 class AFortWorldManager;
+class UFortResourceItemDefinition;
+class UFortWorldItemDefinition;
 class UMaterialInstanceDynamic;
 class UStaticMeshComponent;
 
@@ -113,6 +116,11 @@ public:
     void SelectMeshSet(FName LootTierKey);
     void SetMeshSet(const FMeshSet& MeshSet);
     void AttemptSpawnResources(AFortPawn* InstigatorPawn, float Damage, bool bJustHitWeakspot);
+    // Core's name (not found in 21.40): Battle Royale's harvest goes straight into PlayerController's inventory, with its stat
+    // and its report. The B.R.U.T.E.'s share calls the build's own, stripped, for each rider (10.40 0x11B5C7B), with the three
+    // flags AttemptShareInventoryWithAllSeats was given, the resource and its type, the entry's count and -1.
+    void GiveResourcesToPlayer(AFortPlayerController* PlayerController, UFortWorldItemDefinition* ResourceItem, int32_t ResourceCount, bool bDestroyed, bool bJustHitWeakspot);
+    static void GiveResourcesToPlayerHK(ABuildingSMActor* This, AFortPlayerController* PlayerController, FFortItemEntry* ItemEntry, bool bDestroyed, bool bJustHitWeakspot, bool, UFortResourceItemDefinition* ResourceItemDefinition, uint8_t, int32_t ResourceCount, int32_t);
     float DetermineMaxResourcesToSpawn(bool bRandomize);
     const FName& GetQuotaLootTierGroup();
     bool CanSpawnAtLowerQuotaLevels();

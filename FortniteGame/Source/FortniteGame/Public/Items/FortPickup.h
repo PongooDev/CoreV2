@@ -234,6 +234,8 @@ public:
     // bDestroyPickup (9.10+): false keeps the pickup in the world, as AFortPickupCreative::GivePickupToPawn(Pawn, false)
     // asks. Earlier builds' give has no such parameter and always destroys it.
     void GivePickupTo(IFortInventoryOwnerInterface* InventoryOwner, bool bDestroyPickup = true);
+    // 21.40's: the give itself, the pickup stays.
+    void GivePickupToOwner(IFortInventoryOwnerInterface* InventoryOwner);
     // Gives PlayerController what is still flying to Pawn, as its arrival would (Core's; the build's own is a pawn virtual,
     // see AFortPlayerControllerAthena::DropInventoryOnDeath). The number given.
     static int32_t GiveIncomingPickups(AFortPawn* Pawn, AFortPlayerController* PlayerController);
@@ -268,6 +270,8 @@ public:
     static ptrdiff_t PrimaryPickupItemEntryOffset();
     static ptrdiff_t PickedUpOffset();
     static void HookVTables();
+    // From 10.00, once Finder::ResolveVehicleShareLive proved GivePickupToOwner's slot, the one before GivePickupTo.
+    static void HookGivePickupToOwner();
     // Core's OnServerStopCallback in the build's UFunction (4.0 on) or as a native of its own (before 4.0), its
     // OnServerBounceCallback (4.5 on) and HandleCombineTargetPickupAttempted. At boot, after
     // Finder::ResolveClassFunctionMap.
@@ -291,4 +295,5 @@ private:
     DECLARE_FUNCTION(execHandleCombineTargetPickupAttempted);
 
     static void GivePickupToHK(AFortPickup* This, IFortInventoryOwnerInterface* InventoryOwner, bool bDestroyPickup);
+    static void GivePickupToOwnerHK(AFortPickup* This, IFortInventoryOwnerInterface* InventoryOwner);
 };

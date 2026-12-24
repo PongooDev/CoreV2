@@ -1,8 +1,19 @@
 #include "pch.h"
 #include "Engine/CurveTable.h"
+#include "Natives.h"
 #include "ReflectionParams.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
+
+TArray<FString> UCurveTable::CreateTableFromOtherTable(const UCurveTable* InTable)
+{
+    TArray<FString> Problems;
+    if (Natives::UCurveTable_CreateTableFromOtherTable)
+    {
+        Natives::UCurveTable_CreateTableFromOtherTable(this, &Problems, InTable);
+    }
+    return Problems;
+}
 
 bool FCurveTableRowHandle::Eval(float XValue, float* YValue, const wchar_t* ContextString) const
 {

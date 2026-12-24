@@ -7,6 +7,7 @@
 #include "FortGameData.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/GameDataBR.h"
+#include "Engine/Engine.h"
 #include "STW/GameDataSTW.h"
 #include "FortKismetLibrary.h"
 #include "GameFramework/Actor.h"
@@ -20,6 +21,12 @@
 #include "UObject/Class.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
+
+UFortGlobals* UFortGlobals::Get()
+{
+    UObject* const Singleton = GEngine ? static_cast<UObject*>(GEngine->GameSingleton) : nullptr;
+    return Singleton && StaticClass() && Singleton->IsA(StaticClass()) ? static_cast<UFortGlobals*>(Singleton) : nullptr;
+}
 
 bool UFortGlobals::IsBROnly()
 {

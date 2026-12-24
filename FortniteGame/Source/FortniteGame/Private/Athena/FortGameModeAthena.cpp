@@ -17,6 +17,8 @@
 #include "Athena/FortAthenaVehicleSpawner.h"
 #include "Athena/FortControllerComponent_MapDiscoverability.h"
 #include "Athena/FortPlaylistAthena.h"
+#include "FortGameFeaturePluginManager.h"
+#include "FortGlobals.h"
 #include "FortKismetLibrary.h"
 #include "FortRuntimeOptions.h"
 #include "Containers/StringConv.h"
@@ -4053,6 +4055,60 @@ static void RebuildFlightPathsFor(AFortGameModeAthena* GameMode, int32_t Playlis
     UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the aircraft paths were built for playlist %d, so the game builds them again for the match's playlist %d"), WorldPlaylistId, PlaylistId);
 }
 
+static void AddGameFeatureLootTable(FScriptArray& OutTables, const TAssetPtr<UDataTable>& SoftTable)
+{
+    UDataTable* const Table = SoftTable.LoadSynchronous();
+    if (!Table)
+    {
+        return;
+    }
+    // The getters take only loaded tables, and a soft pointer doesn't keep one loaded.
+    if (!Table->IsRooted())
+    {
+        Table->AddToRoot();
+    }
+    const int32_t Index = OutTables.AddZeroed(1, sizeof(FSoftObjectPtr));
+    FSoftObjectPtr* const Element = new (static_cast<FSoftObjectPtr*>(OutTables.GetData()) + Index) FSoftObjectPtr(SoftTable);
+    Element->WeakPtr = reinterpret_cast<const UObject*>(Table);
+}
+
+// The client build's ApplyPlaylistDataTables ends with the active plugins' data (14.00 0x26105C0) and an empty loop over
+// it. Best guess of the loop: the plugins' tables for the playlist, which their data names by playlist tag (14.00's
+// HighTower: the Stark drones' Loot_HighTowerDrone, Battle Royale's own Bramble Shield and Doom values). The world's
+// containers have no group of theirs, so nothing is rolled again for them.
+void AFortGameModeAthena::ApplyPlaylistDataTables()
+{
+#if WITH_SERVER_CODE
+    const UFortGlobals* const Globals = HasGameFeatureLootData() && UFortGameFeatureData::HasPlaylistTables() ? UFortGlobals::Get() : nullptr;
+    const UFortGameFeaturePluginManager* const PluginManager = Globals ? Globals->GameFeaturePluginManager : nullptr;
+    const AFortGameStateAthena* const GameState = PluginManager && AFortGameStateAthena::HasCurrentPlaylist() ? AthenaGameStateOf(this) : nullptr;
+    const UFortPlaylistAthena* const Playlist = GameState ? GameState->GetCurrentPlaylist() : nullptr;
+    const FGameplayTagContainer PlaylistTags = Playlist ? static_cast<FGameplayTagContainer>(Playlist->GameplayTagContainer) : FGameplayTagContainer();
+    const TArray<UFortGameFeatureData*> GameFeatures = Playlist ? PluginManager->GetGameFeatureData() : TArray<UFortGameFeatureData*>();
+    // Before the game's own, which ends with UCurveTable::InvalidateAllCachedCurves (14.00 0x4A32B00).
+    for (const UFortGameFeatureData* const FeatureData : GameFeatures)
+    {
+        FeatureData->ApplyPlaylistGameData(PlaylistTags);
+    }
+    Natives::AFortGameModeAthena_ApplyPlaylistDataTables(this);
+    if (!PluginManager)
+    {
+        return;
+    }
+    // Every element is AddGameFeatureLootTable's, without a sub path to free, and the getters keep none of them.
+    GameFeatureLootTierData.Empty();
+    GameFeatureLootPackageData.Empty();
+    for (const UFortGameFeatureData* const FeatureData : GameFeatures)
+    {
+        const FFortGameFeatureLootTableData& LootTables = FeatureData->GetLootTableData(PlaylistTags);
+        AddGameFeatureLootTable(GameFeatureLootTierData, LootTables.LootTierData);
+        AddGameFeatureLootTable(GameFeatureLootPackageData, LootTables.LootPackageData);
+    }
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the GameFeatures plugins add %d loot tier and %d loot package tables for %s"), GameFeatureLootTierData.Num(), GameFeatureLootPackageData.Num(),
+        Playlist ? *Playlist->PlaylistNameText() : L"no playlist");
+#endif
+}
+
 // The match's playlist, once its assignment gives the world another one than its tables are: the tables are
 // applied (the game's ApplyPlaylistDataTables; the game mode's own call to it is the same rows), and the loot is
 // rolled again with them before the players come. Only while the match is in its warmup or before.
@@ -4076,7 +4132,7 @@ static void ApplyMatchPlaylist(AFortGameModeAthena* Athena)
     const int32_t Previous = TablesPlaylistId;
     TablesPlaylistId = PlaylistId;
     RebuildFlightPathsFor(Athena, PlaylistId, Previous);
-    Natives::AFortGameModeAthena_ApplyPlaylistDataTables(Athena);
+    Athena->ApplyPlaylistDataTables();
     const TPair<UDataTable*, UDataTable*> Tables = PlaylistLootTables(Athena, PlaylistId);
     MergeDefaultLootRows(PlaylistId, Tables);
     if (AFortGameMode::HasLootDataTables() && (Tables.Key || Tables.Value))
@@ -4596,7 +4652,7 @@ void AFortGameModeAthena::ApplyPlaylistDataTablesOnce()
     {
         MapInfo->TakeBaseSpawnRows();
     }
-    Natives::AFortGameModeAthena_ApplyPlaylistDataTables(this);
+    ApplyPlaylistDataTables();
     TablesLoot = PlaylistLootTables(this, TablesPlaylistId);
     if (TablesPlaylistId >= 0)
     {

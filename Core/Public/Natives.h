@@ -139,6 +139,7 @@ struct FGameplayAbilitySpec;
 struct FGameplayAbilitySpecHandle;
 struct FActiveGameplayEffectHandle;
 struct FGameplayEventData;
+class UCurveTable;
 class UDataTable;
 class UWorld;
 struct FActorSpawnParameters;
@@ -1145,6 +1146,8 @@ namespace Natives
     inline int32_t AFortGameMode_RedirectLootTierGroupIndex = -1;
     // From 1.11 (Finder::ResolvePlaylistDataTablesLive).
     inline void (*AFortGameModeAthena_ApplyPlaylistDataTables)(AFortGameModeAthena* This) = nullptr;
+    // Found with it. Returns Result, which it constructs.
+    inline TArray<FString>* (*UCurveTable_CreateTableFromOtherTable)(UCurveTable* This, TArray<FString>* Result, const UCurveTable* InTable) = nullptr;
     // From 3.0 (Finder::ResolvePoiVolumeLive): the two calls that make a POI volume's body in
     // AFortPoiVolume::PostInitializeComponents (3.0 0x9FDF20): FInitBodySpawnParams' constructor (0x21F5570) and
     // FBodyInstance::InitBody (0x2206250).

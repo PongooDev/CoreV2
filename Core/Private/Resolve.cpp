@@ -16622,6 +16622,31 @@ bool Finder::ResolvePlaylistDataTablesLive()
 
     Natives::AFortGameModeAthena_ApplyPlaylistDataTables = reinterpret_cast<decltype(Natives::AFortGameModeAthena_ApplyPlaylistDataTables)>(Apply);
     Log::Info(L"Finder: AFortGameModeAthena::ApplyPlaylistDataTables at 0x{:X}", Apply - Finder::ImageBase());
+
+    // UCurveTable::CreateTableFromOtherTable (14.00 0x4A28B20): the last call before the log of the playlist's GameData that
+    // goes to a function with "No input table provided" (UDataTable's has the same text; the ranged weapons' call of it comes
+    // before).
+    TArray<uintptr_t> CopyFunctions;
+    for (const uintptr_t Ref : Finder::StringRefs(L"No input table provided"))
+    {
+        CopyFunctions.AddUnique(Finder::FunctionStart(Ref));
+    }
+    for (const uintptr_t LogRef : Finder::StringRefs(L"PLAYLIST: Patched Game Data with %s"))
+    {
+        uintptr_t LastSite = 0;
+        for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Apply))
+        {
+            if (Site < LogRef && Site > LastSite && CopyFunctions.Contains(Target))
+            {
+                LastSite = Site;
+                Natives::UCurveTable_CreateTableFromOtherTable = reinterpret_cast<decltype(Natives::UCurveTable_CreateTableFromOtherTable)>(Target);
+            }
+        }
+    }
+    if (Natives::UCurveTable_CreateTableFromOtherTable)
+    {
+        Log::Info(L"Finder: UCurveTable::CreateTableFromOtherTable at 0x{:X}", reinterpret_cast<uintptr_t>(Natives::UCurveTable_CreateTableFromOtherTable) - Finder::ImageBase());
+    }
     return true;
 }
 

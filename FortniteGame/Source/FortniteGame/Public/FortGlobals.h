@@ -7,6 +7,7 @@
 class AActor;
 class IAbilitySystemInterface;
 class UFortCampaignHeroLoadoutItem;
+class UFortGameFeaturePluginManager;
 class UFortHero;
 struct FActiveGameplayEffectHandle;
 
@@ -18,6 +19,11 @@ class UFortGlobals : public UObject
     DefineUFunction(IsBROnly)
 
 public:
+    // From 12.00.
+    DefineOptionalUProperty(UFortGameFeaturePluginManager*, GameFeaturePluginManager)
+    // UEngine::GameSingleton; null before the engine has made it.
+    static UFortGlobals* Get();
+
     // The install is Battle Royale only (no Save the World content). The game's own static UFunction (12.61 native
     // 0xFFFF80099AEF7A20); false where the build has none.
     static bool IsBROnly();

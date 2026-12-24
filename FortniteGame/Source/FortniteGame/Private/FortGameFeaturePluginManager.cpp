@@ -1,12 +1,117 @@
 #include "pch.h"
 #include "FortGameFeaturePluginManager.h"
 #include "FortAssetManager.h"
+#include "Engine/CurveTable.h"
 #include "Finder.h"
 #include "Hooks.h"
 #include "Logging/LogMacros.h"
+#include "Natives.h"
+#include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortGameFeatures, Log, All);
+
+namespace
+{
+    // A plugin's curves, and a copy of the rows they came with.
+    struct FPluginGameData
+    {
+        UCurveTable* GameData = nullptr;
+        UCurveTable* OwnRows = nullptr;
+    };
+}
+
+// The ones a playlist's override has replaced, all rooted: loaded again after a garbage collection, GameData would have
+// its own rows back.
+static TArray<FPluginGameData> OverriddenGameData;
+
+// The value of the first tag in a TMap<FGameplayTag, value> that the playlist has, or null.
+static const uint8_t* FindPlaylistOverride(const FScriptMap& Overrides, int32_t ValueSize, int32_t ValueAlignment, const FGameplayTagContainer& PlaylistTags)
+{
+    const FScriptMapLayout Layout = FScriptMap::GetScriptLayout(sizeof(FGameplayTag), alignof(FGameplayTag), ValueSize, ValueAlignment);
+    for (int32_t Index = 0; Index < Overrides.GetMaxIndex(); ++Index)
+    {
+        if (Overrides.IsValidIndex(Index) && PlaylistTags.HasTag(*reinterpret_cast<const FGameplayTag*>(Overrides.GetData(Index, Layout))))
+        {
+            return Overrides.GetData(Index, Layout) + Layout.ValueOffset;
+        }
+    }
+    return nullptr;
+}
+
+const FFortGameFeatureLootTableData& UFortGameFeatureData::GetLootTableData(const FGameplayTagContainer& PlaylistTags) const
+{
+    const UScriptStruct* const ValueStruct = FFortGameFeatureLootTableData::StaticStruct();
+    const uint8_t* const Override = FindPlaylistOverride(PlaylistOverrideLootTableData, ValueStruct->GetStructureSize(), ValueStruct->GetMinAlignment(), PlaylistTags);
+    return Override ? *reinterpret_cast<const FFortGameFeatureLootTableData*>(Override) : DefaultLootTableData;
+}
+
+void UFortGameFeatureData::ApplyPlaylistGameData(const FGameplayTagContainer& PlaylistTags) const
+{
+    if (!Natives::UCurveTable_CreateTableFromOtherTable)
+    {
+        return;
+    }
+    const uint8_t* const Override = FindPlaylistOverride(PlaylistOverrideGameData, sizeof(FSoftObjectPtr), alignof(FSoftObjectPtr), PlaylistTags);
+    const TAssetPtr<UCurveTable>& SoftGameData = DefaultGameData;
+    UCurveTable* const GameData = Override || OverriddenGameData.Num() > 0 ? SoftGameData.LoadSynchronous() : nullptr;
+    if (!GameData)
+    {
+        return;
+    }
+    // The rows of the playlist before go first: an override is a composite with GameData for its first parent, and would
+    // load with them.
+    const FPluginGameData* const Overridden = OverriddenGameData.FindByPredicate([GameData](const FPluginGameData& Entry) { return Entry.GameData == GameData; });
+    if (Overridden)
+    {
+        GameData->CreateTableFromOtherTable(Overridden->OwnRows);
+    }
+    const UCurveTable* const OverrideTable = Override ? reinterpret_cast<const TAssetPtr<UCurveTable>*>(Override)->LoadSynchronous() : nullptr;
+    if (!OverrideTable)
+    {
+        if (Overridden)
+        {
+            UE_LOG(LogFortGameFeatures, Log, TEXT("UFortGameFeatureData: %s has its own rows again"), *GameData->GetName());
+        }
+        return;
+    }
+    if (!Overridden)
+    {
+        UObject* const TransientPackage = StaticFindObject(nullptr, nullptr, L"/Engine/Transient");
+        UCurveTable* const OwnRows = TransientPackage ? NewObject<UCurveTable>(TransientPackage, UCurveTable::StaticClass()) : nullptr;
+        if (!OwnRows)
+        {
+            return;
+        }
+        OwnRows->AddToRoot();
+        OwnRows->CreateTableFromOtherTable(GameData);
+        GameData->AddToRoot();
+        OverriddenGameData.Add(FPluginGameData{ GameData, OwnRows });
+    }
+    const TArray<FString> Problems = GameData->CreateTableFromOtherTable(OverrideTable);
+    UE_LOG(LogFortGameFeatures, Log, TEXT("UFortGameFeatureData: %s has the rows of %s, %d problem(s)"), *GameData->GetName(), *OverrideTable->GetPathName(), Problems.Num());
+}
+
+TArray<UFortGameFeatureData*> UFortGameFeaturePluginManager::GetGameFeatureData() const
+{
+    TArray<UFortGameFeatureData*> Loaded;
+    if (!Member_GameFeaturePluginStateMachines.IsAvailable() || !UFortGameFeaturePluginStateMachine::StaticClass() || !FGameFeaturePluginStateMachineProperties::StaticStruct())
+    {
+        return Loaded;
+    }
+    const FScriptMapLayout Layout = FScriptMap::GetScriptLayout(sizeof(FString), alignof(FString), sizeof(void*), alignof(void*));
+    const FScriptMap& StateMachines = GameFeaturePluginStateMachines;
+    for (int32_t Index = 0; Index < StateMachines.GetMaxIndex(); ++Index)
+    {
+        const UFortGameFeaturePluginStateMachine* const StateMachine = StateMachines.IsValidIndex(Index)
+            ? *reinterpret_cast<UFortGameFeaturePluginStateMachine* const*>(StateMachines.GetData(Index, Layout) + Layout.ValueOffset) : nullptr;
+        if (UFortGameFeatureData* const Data = StateMachine ? StateMachine->StateProperties.GameFeatureData : nullptr)
+        {
+            Loaded.Add(Data);
+        }
+    }
+    return Loaded;
+}
 
 void UFortGameFeaturePluginManager::Hook()
 {

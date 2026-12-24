@@ -162,6 +162,13 @@ public:
     // 1.11 to 3.3; from 3.5 the playlist is a data asset, AFortGameStateAthena's CurrentPlaylistData.
     DefineUStructArrayProperty(FAthenaPlaylistDataTableSet, PlaylistDataTables)
     static bool HasPlaylistDataTables() { return Member_PlaylistDataTables.IsAvailable(); }
+    // 13.20+ (TArray<TSoftObjectPtr<UDataTable>>): the GameFeatures plugins' loot tables, which GetLootTierDataTables
+    // and GetLootPackageDataTables (14.00 0x1F05560, 0x1F052A0) add to the playlist's.
+    DefineUProperty(FScriptArray, GameFeatureLootTierData)
+    DefineUProperty(FScriptArray, GameFeatureLootPackageData)
+    static bool HasGameFeatureLootData() { return Member_GameFeatureLootTierData.IsAvailable() && Member_GameFeatureLootPackageData.IsAvailable(); }
+    // The game's own, then the part for the GameFeatures plugins the client build lacks.
+    void ApplyPlaylistDataTables();
     // The players still in the match (AddToAlivePlayers adds them, RemoveFromAlivePlayers takes them off).
     DefineUProperty(TArray<AFortPlayerControllerAthena*>, AlivePlayers)
     // The alive players on each team (3.2's int32 TeamAlivePlayers[100], index: the team less HumanPvP_Team1), as

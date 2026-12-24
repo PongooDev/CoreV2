@@ -1,11 +1,17 @@
 #pragma once
 
+#include "Containers/Array.h"
+#include "Containers/UnrealString.h"
 #include "UObject/NameTypes.h"
 #include "UObject/Object.h"
 
 class UCurveTable : public UObject
 {
     DefineUnrealClass(UCurveTable, Engine)
+
+public:
+    // Replaces this table's rows with a copy of InTable's; gives the problems.
+    TArray<FString> CreateTableFromOtherTable(const UCurveTable* InTable);
 };
 
 struct FCurveTableRowHandle

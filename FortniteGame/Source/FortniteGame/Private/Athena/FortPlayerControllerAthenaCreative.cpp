@@ -1442,8 +1442,8 @@ void AFortPlayerControllerAthena::OnVerifyAllowedToFly()
         }
         return;
     }
-    UObject* const Globals = GEngine->GameSingleton;
-    const float Interval = Globals && Globals->IsA(UFortGlobals::StaticClass()) ? static_cast<UFortGlobals*>(Globals)->FlyVerificationInterval : 0.0f;
+    const UFortGlobals* const Globals = UFortGlobals::Get();
+    const float Interval = Globals ? Globals->FlyVerificationInterval : 0.0f;
     UWorld* const World = Interval > 0.0f ? GetWorld() : nullptr;
     if (World)
     {

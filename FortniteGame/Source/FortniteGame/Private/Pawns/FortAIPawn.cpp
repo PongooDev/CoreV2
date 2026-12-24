@@ -577,9 +577,7 @@ void AFortAIPawn::HookNatives()
     }
 
     // With the delegate's own signature, for BindWeaponEquipped.
-    const UProperty* const Equipped = HasOnWeaponEquippedDelegate() && Finder::ResolveClassFunctionMap() ? AFortPawn::StaticClass()->FindPropertyByName(FName(L"OnWeaponEquippedDelegate")) : nullptr;
-    const UFunction* const Signature = Equipped && Equipped->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-        ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Equipped)->SignatureFunction) : nullptr;
+    const UFunction* const Signature = HasOnWeaponEquippedDelegate() && Finder::ResolveClassFunctionMap() ? AFortPawn::StaticClass()->FindDelegateSignature(L"OnWeaponEquippedDelegate") : nullptr;
     HandleItemlessWeaponEquippedFunction = Signature ? StaticClass()->AddNativeFunction(L"HandleItemlessWeaponEquipped", &execHandleItemlessWeaponEquipped, Signature) : nullptr;
 
     // GiveAmmo came with 5.30 (no earlier SDK has it). Its exec steps the int and calls the shared empty function

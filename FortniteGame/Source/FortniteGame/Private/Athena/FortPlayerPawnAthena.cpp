@@ -407,9 +407,7 @@ void AFortPlayerPawnAthena::HookVTables()
     // The build's StartDBNO broadcasts the pawn's OnPlayerStartDBNO (ProcessMulticastDelegate, 5.40 0x2ECA90), which
     // calls each bound UFunction through ProcessEvent: Core's HandlePlayerStartDBNO, on the pawn's class, runs the server
     // part from there. Each player's pawn binds it as the player gets it (BindPlayerStartDBNO).
-    const UProperty* Property = HasOnPlayerStartDBNO() ? StaticClass()->FindPropertyByName(FName(L"OnPlayerStartDBNO")) : nullptr;
-    const UFunction* Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-        ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+    const UFunction* Signature = HasOnPlayerStartDBNO() ? StaticClass()->FindDelegateSignature(L"OnPlayerStartDBNO") : nullptr;
     HandlePlayerStartDBNOFunction = Signature ? StaticClass()->AddNativeFunction(L"HandlePlayerStartDBNO", &execHandlePlayerStartDBNO, Signature) : nullptr;
     if (HandlePlayerStartDBNOFunction)
     {

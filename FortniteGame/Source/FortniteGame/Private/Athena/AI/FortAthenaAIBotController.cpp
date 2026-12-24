@@ -1056,9 +1056,7 @@ void AFortAthenaAIBotController::BindBotPawnLanded()
         {
             return false;
         }
-        const UProperty* const Property = AFortPawn::StaticClass()->FindPropertyByName(FName(L"OnPawnLanded"));
-        const UFunction* const Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-            ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+        const UFunction* const Signature = AFortPawn::StaticClass()->FindDelegateSignature(L"OnPawnLanded");
         BotPawnLandedFunction = Signature ? Class->AddNativeFunction(L"OnBotPawnLanded", &execOnBotPawnLanded, Signature) : nullptr;
         if (!BotPawnLandedFunction)
         {
@@ -1093,9 +1091,7 @@ void AFortAthenaAIBotController::BindBotPawnStartDBNO()
     static const bool bAdded = []
     {
         UClass* const Class = StaticClass();
-        const UProperty* const Property = AFortPlayerPawnAthena::StaticClass()->FindPropertyByName(FName(L"OnPlayerStartDBNO"));
-        const UFunction* const Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-            ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+        const UFunction* const Signature = AFortPlayerPawnAthena::StaticClass()->FindDelegateSignature(L"OnPlayerStartDBNO");
         BotPawnStartDBNOFunction = Signature && !Class->FindFunctionByName(FName(L"OnBotPawnStartDBNO", FNAME_Find))
             ? Class->AddNativeFunction(L"OnBotPawnStartDBNO", &execOnBotPawnStartDBNO, Signature) : nullptr;
         return BotPawnStartDBNOFunction != nullptr;
@@ -2565,9 +2561,7 @@ void AFortAthenaAIBotController::BindPossessedPawnDied(AController* Controller, 
         UClass* Class = StaticClass();
         const bool bBuildHasFunction = Class->FindFunctionByName(FName(L"OnPossesedPawnDied", FNAME_Find)) != nullptr;
         const wchar_t* const FunctionName = bBuildHasFunction ? L"CoreOnPossesedPawnDied" : L"OnPossesedPawnDied";
-        const UProperty* Property = AFortPawn::StaticClass()->FindPropertyByName(FName(L"OnDied"));
-        const UFunction* Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-            ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+        const UFunction* Signature = AFortPawn::StaticClass()->FindDelegateSignature(L"OnDied");
         PossesedPawnDiedFunction = Signature ? Class->AddNativeFunction(FunctionName, &execOnPossesedPawnDied, Signature) : nullptr;
         UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: AFortAthenaAIBotController::%s %s%s"), FunctionName, bBuildHasFunction ? L"(the build's own OnPossesedPawnDied stores no death) " : L"", PossesedPawnDiedFunction
             ? L"added: a bot's death is stored in its player state (the kill feed)" : L"couldn't be added (no OnDied signature or UClass::FuncMap): bots' deaths have no kill feed line");
@@ -2707,9 +2701,7 @@ bool AFortAthenaAIBotController::AddHandleDestroyed()
         {
             return false;
         }
-        const UProperty* const Property = AActor::StaticClass()->FindPropertyByName(FName(L"OnDestroyed"));
-        const UFunction* const Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-            ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+        const UFunction* const Signature = AActor::StaticClass()->FindDelegateSignature(L"OnDestroyed");
         HandleDestroyedFunction = Signature ? StaticClass()->AddNativeFunction(L"CoreHandleDestroyed", &execHandleDestroyed, Signature) : nullptr;
         UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: AFortAthenaAIBotController::CoreHandleDestroyed %s"), HandleDestroyedFunction
             ? L"added: a destroyed bot's loot evaluators let go of its delegates (UFortAthenaAIBotEvaluator_Loot::OnDeInit)"
@@ -2795,9 +2787,7 @@ bool AFortAthenaAIBotController::BindCoreBotFortPlayerDied(AController* Controll
     }
     static const bool bAdded = []
     {
-        const UProperty* Property = AFortPlayerPawnAthena::StaticClass()->FindPropertyByName(FName(L"OnFortPlayerDied", FNAME_Find));
-        const UFunction* Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-            ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+        const UFunction* Signature = AFortPlayerPawnAthena::StaticClass()->FindDelegateSignature(L"OnFortPlayerDied");
         CoreFortPlayerDiedFunction = Signature ? StaticClass()->AddNativeFunction(L"CoreOnFortPlayerDied", &execCoreOnFortPlayerDied, Signature) : nullptr;
         UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: AFortAthenaAIBotController::CoreOnFortPlayerDied %s"), CoreFortPlayerDiedFunction
             ? L"added: a bot's eliminator is in its death info before its pawn's OnFortPlayerDied listeners hear the death" : L"couldn't be added (no OnFortPlayerDied signature)");

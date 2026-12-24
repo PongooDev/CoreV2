@@ -6,9 +6,7 @@
 
 const UFunction* UEnvQueryInstanceBlueprintWrapper::GetQueryFinishedSignature()
 {
-    const UProperty* Property = HasOnQueryFinishedEvent() ? StaticClass()->FindPropertyByName(FName(L"OnQueryFinishedEvent")) : nullptr;
-    return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-        ? static_cast<const UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+    return HasOnQueryFinishedEvent() ? StaticClass()->FindDelegateSignature(L"OnQueryFinishedEvent") : nullptr;
 }
 
 TArray<AActor*> UEnvQueryInstanceBlueprintWrapper::GetResultsAsActors()

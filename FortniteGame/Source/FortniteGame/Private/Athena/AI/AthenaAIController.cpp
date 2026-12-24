@@ -82,9 +82,7 @@ void AAthenaAIController::BindDestroyedForWorld(UWorld* World)
     {
         // The game's broadcast calls each bound UFunction through ProcessEvent: Core's native goes on the controller's
         // own class, bound with the controller itself, with OnDestroyed's signature.
-        const UProperty* Property = AActor::StaticClass()->FindPropertyByName(FName(L"OnDestroyed"));
-        const UFunction* Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-            ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+        const UFunction* Signature = AActor::StaticClass()->FindDelegateSignature(L"OnDestroyed");
         HandleDestroyedFunction = Signature ? StaticClass()->AddNativeFunction(L"HandleDestroyed", &execHandleDestroyed, Signature) : nullptr;
         if (!HandleDestroyedFunction)
         {

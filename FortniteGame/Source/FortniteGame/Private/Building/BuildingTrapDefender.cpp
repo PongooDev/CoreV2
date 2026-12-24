@@ -38,14 +38,6 @@ static bool bReturnQueued = false;
 // while there are any.
 static constexpr float ReturnCheckInterval = 0.25f;
 
-// The signature of Class's Blueprint delegate DelegateName, the parameters a native bound to it takes.
-static const UFunction* DelegateSignature(const UClass* Class, const wchar_t* DelegateName)
-{
-    const UProperty* Property = Class ? Class->FindPropertyByName(FName(DelegateName)) : nullptr;
-    return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-        ? static_cast<const UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
-}
-
 static TArray<UFortWorldItem*> FindItems(AFortInventory* Inventory, bool (*Matches)(UFortItemDefinition* Definition))
 {
     TArray<UFortWorldItem*> Items;
@@ -336,8 +328,8 @@ void ABuildingTrapDefender::HookNatives()
 
     // The post's DefenderPawnOrItemSet and its defender's OnEndPlay call these on the post, through the post's class's
     // FuncMap (a Trap_Floor_Defender_Master_C has no functions of these names), with their signatures' parameters.
-    const UFunction* PawnOrItemSetSignature = Finder::ResolveClassFunctionMap() && HasDefenderPawnOrItemSet() ? DelegateSignature(StaticClass(), L"DefenderPawnOrItemSet") : nullptr;
-    const UFunction* EndPlaySignature = PawnOrItemSetSignature && AActor::HasOnEndPlay() ? DelegateSignature(AActor::StaticClass(), L"OnEndPlay") : nullptr;
+    const UFunction* PawnOrItemSetSignature = Finder::ResolveClassFunctionMap() && HasDefenderPawnOrItemSet() ? StaticClass()->FindDelegateSignature(L"DefenderPawnOrItemSet") : nullptr;
+    const UFunction* EndPlaySignature = PawnOrItemSetSignature && AActor::HasOnEndPlay() ? AActor::StaticClass()->FindDelegateSignature(L"OnEndPlay") : nullptr;
     HandleDefenderPawnOrItemSetFunction = EndPlaySignature ? StaticClass()->AddNativeFunction(L"HandleDefenderPawnOrItemSet", &execHandleDefenderPawnOrItemSet, PawnOrItemSetSignature) : nullptr;
     HandleDefenderEndPlayFunction = HandleDefenderPawnOrItemSetFunction ? StaticClass()->AddNativeFunction(L"HandleDefenderEndPlay", &execHandleDefenderEndPlay, EndPlaySignature) : nullptr;
 }

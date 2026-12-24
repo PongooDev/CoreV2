@@ -278,9 +278,7 @@ void UFortPickupInstigatorRegistryComponent::HookNatives()
         UE_LOG(LogFortPickup, Error, TEXT("Finder: the item list's call of AddPickupInstigator (%s) or the registry's getter (%s) not found, devices don't track their items"), (AddCall != nullptr) ? TEXT("true") : TEXT("false"), (!BodyCalls.empty()) ? TEXT("true") : TEXT("false"));
         return;
     }
-    const UProperty* const Destroyed = AActor::StaticClass()->FindPropertyByName(FName(L"OnDestroyed"));
-    const UFunction* const Signature = Destroyed && Destroyed->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-        ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Destroyed)->SignatureFunction) : nullptr;
+    const UFunction* const Signature = AActor::StaticClass()->FindDelegateSignature(L"OnDestroyed");
     HandleInstigatorDestroyedFunction = Signature ? StaticClass()->AddNativeFunction(L"HandleInstigatorDestroyed", &execHandleInstigatorDestroyed, Signature) : nullptr;
     if (!HandleInstigatorDestroyedFunction || !UFortMinigameItemListComponent::HookPickupInstigator())
     {

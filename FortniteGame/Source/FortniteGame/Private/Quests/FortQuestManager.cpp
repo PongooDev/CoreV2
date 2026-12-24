@@ -356,10 +356,8 @@ namespace
 static void BroadcastQuestObjectiveStateChanged(AFortPlayerController* PlayerController, UFortQuestItem* Quest, UFortQuestItemDefinitionObjectives* Definition, FName BackendName,
     int32_t Count, int32_t PreviousCount, bool bObjectiveCompleted, bool bQuestStateCompleted)
 {
-    static const UProperty* const Property = AFortPlayerControllerQuests::HasQuestObjectiveStateChanged() && UFortPlayerControllerAthenaXPComponent::FindStaticFunction_QuestObjectiveUpdated()
-        ? AFortPlayerControllerQuests::StaticClass()->FindPropertyByName(FName(L"OnQuestObjectiveStateChanged", FNAME_Find)) : nullptr;
-    UFunction* const Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-        ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+    static UFunction* const Signature = AFortPlayerControllerQuests::HasQuestObjectiveStateChanged() && UFortPlayerControllerAthenaXPComponent::FindStaticFunction_QuestObjectiveUpdated()
+        ? AFortPlayerControllerQuests::StaticClass()->FindDelegateSignature(L"OnQuestObjectiveStateChanged") : nullptr;
     if (!Signature)
     {
         return;
@@ -2125,16 +2123,9 @@ static TOptional<int32_t> XPCoinStandInXp(UFortAccoladeItemDefinition* StandIn, 
 
 // A broadcast of one of the quest manager's XP delegates (Epic's Broadcast, ProcessMulticastDelegate), with the
 // parameters of its signature.
-static UFunction* XPDelegateSignature(const wchar_t* Name)
-{
-    const UProperty* Property = UFortQuestManager::StaticClass()->FindPropertyByName(FName(Name, FNAME_Find));
-    return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-        ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
-}
-
 static void BroadcastXpValueDeltasUpdate(UFortQuestManager* QuestManager, int32_t CombatXp, int32_t SurvivalXp, int32_t MedalBonusXp, int32_t ChallengeXp, int32_t MatchXp, int32_t TotalXp)
 {
-    static UFunction* const Signature = XPDelegateSignature(L"OnXpValueDeltasUpdate");
+    static UFunction* const Signature = UFortQuestManager::StaticClass()->FindDelegateSignature(L"OnXpValueDeltasUpdate");
     if (!Signature)
     {
         return;
@@ -2153,7 +2144,7 @@ static void BroadcastXpValueDeltasUpdate(UFortQuestManager* QuestManager, int32_
 static void BroadcastObjectiveStatXPGranted(UFortQuestManager* QuestManager, FName EventName, uint8_t Priority, int32_t EventXpValue, int32_t TotalXpEarnedInMatch, const FPrimaryAssetId& Accolade,
     int32_t RestedValuePortion, int32_t RestedXPRemaining)
 {
-    static UFunction* const Signature = XPDelegateSignature(L"OnObjectiveStatXPGranted");
+    static UFunction* const Signature = UFortQuestManager::StaticClass()->FindDelegateSignature(L"OnObjectiveStatXPGranted");
     if (!Signature)
     {
         return;
@@ -4101,9 +4092,7 @@ void UFortQuestManager::HookInitializeQuestAbilities()
     }
     Function->SetNativeFunc(&execInitializeQuestAbilities);
     // The pawn's OnDidDamage handler: only where none of the stripped sender calls sends Damage itself.
-    const UProperty* DidDamage = AFortPawn::StaticClass()->FindPropertyByName(FName(L"OnDidDamage", FNAME_Find));
-    UFunction* DidDamageSignature = DidDamage && DidDamage->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-        ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(DidDamage)->SignatureFunction) : nullptr;
+    UFunction* DidDamageSignature = AFortPawn::StaticClass()->FindDelegateSignature(L"OnDidDamage");
     if (DidDamageSignature && !Finder::StrippedQuestStatEventCallsSend(static_cast<uint8_t>(EFortQuestObjectiveStatEvent::GetDamage())))
     {
         // 10.30 (CL-8569414) on: 10.20's flush of the pawn's recorded damage (AFortPlayerController's, see BindDamageDone) is gone.
@@ -4133,9 +4122,7 @@ void UFortQuestManager::HookNatives()
     {
         return;
     }
-    const UProperty* Property = StaticClass()->FindPropertyByName(FName(L"OnQuestsUpdated"));
-    const UFunction* Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-        ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+    const UFunction* Signature = StaticClass()->FindDelegateSignature(L"OnQuestsUpdated");
     HandleQuestsUpdatedFunction = Signature ? StaticClass()->AddNativeFunction(L"HandleQuestsUpdated", &execHandleQuestsUpdated, Signature) : nullptr;
     if (!HandleQuestsUpdatedFunction)
     {

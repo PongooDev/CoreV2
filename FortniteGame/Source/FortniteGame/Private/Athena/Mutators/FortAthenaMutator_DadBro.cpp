@@ -25,13 +25,6 @@
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
-static UFunction* SignatureOf(UClass* Class, const wchar_t* DelegateName)
-{
-    const UProperty* const Property = Class ? Class->FindPropertyByName(FName(DelegateName, FNAME_Find)) : nullptr;
-    return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-        ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
-}
-
 AFortAthenaMutator_DadBro* AFortAthenaMutator_DadBro::GetCurrent(const AFortGameModeAthena* GameMode)
 {
     const TArray<UObject*>* const Mutators = GameMode && StaticClass() ? GameMode->GetGameplayMutatorList() : nullptr;
@@ -215,11 +208,11 @@ void AFortAthenaMutator_DadBro::HookNatives()
         return;
     }
     Finder::ResolveShouldDeferPlayerTeamPlacementOnPawnDiedLive();
-    if (UFunction* const Spawned = SignatureOf(StaticClass(), L"OnDadBroSpawnedDelegate"))
+    if (UFunction* const Spawned = StaticClass()->FindDelegateSignature(L"OnDadBroSpawnedDelegate"))
     {
         HandleDadBroSpawnedFunction = StaticClass()->AddNativeFunction(L"HandleDadBroSpawned", &execHandleDadBroSpawned, Spawned);
     }
-    if (UFunction* const Damaged = ABuildingActor::HasOnDamaged() ? SignatureOf(ABuildingActor::StaticClass(), L"OnDamaged") : nullptr)
+    if (UFunction* const Damaged = ABuildingActor::HasOnDamaged() ? ABuildingActor::StaticClass()->FindDelegateSignature(L"OnDamaged") : nullptr)
     {
         HandleWeakPointDamagedFunction = StaticClass()->AddNativeFunction(L"HandleWeakPointDamaged", &execHandleWeakPointDamaged, Damaged);
     }

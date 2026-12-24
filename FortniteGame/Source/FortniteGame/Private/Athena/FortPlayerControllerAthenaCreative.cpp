@@ -2315,10 +2315,8 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
     // The island's exit, for ClientAlertLeaveIsland (7.40+; #844).
     if (FindStaticFunction_ClientAlertLeaveIsland())
     {
-        const UProperty* const ExitEvent = HasOwnedPortal() && AFortVolumeManager::HasClientVolumeEvents() && Finder::ResolveClassFunctionMap()
-            ? AFortVolumeManager::StaticClass()->FindPropertyByName(FName(L"OnClientExitVolume", FNAME_Find)) : nullptr;
-        UFunction* const ExitSignature = ExitEvent && ExitEvent->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-            ? static_cast<const UMulticastDelegateProperty*>(ExitEvent)->SignatureFunction : nullptr;
+        UFunction* const ExitSignature = HasOwnedPortal() && AFortVolumeManager::HasClientVolumeEvents() && Finder::ResolveClassFunctionMap()
+            ? AFortVolumeManager::StaticClass()->FindDelegateSignature(L"OnClientExitVolume") : nullptr;
         ClientExitVolumeHandler = ExitSignature ? StaticClass()->AddNativeFunction(L"HandleClientExitVolume", &execHandleClientExitVolume, ExitSignature) : nullptr;
         UE_LOG(LogFortCreative, Log, TEXT("Finder: AFortPlayerControllerAthena::ClientAlertLeaveIsland is sent %s"), ClientExitVolumeHandler ? L"at the volume manager's OnClientExitVolume"
             : L"with the trip to the hub (no OnClientExitVolume handler)");
@@ -2347,10 +2345,9 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
         // 11.10 (CL-9901083) drops AFortPlayerControllerAthena::OnCreativeModeEnabledChanged: the delegate's own signature has
         // the same parameter.
         UFunction* Signature = FindStaticFunction_OnCreativeModeEnabledChanged();
-        const UProperty* const DelegateProperty = Signature ? nullptr : StaticClass()->FindPropertyByName(FName(L"OnCreativeModeEnabledChangedDelegate", FNAME_Find));
-        if (DelegateProperty && DelegateProperty->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty))
+        if (!Signature)
         {
-            Signature = static_cast<const UMulticastDelegateProperty*>(DelegateProperty)->SignatureFunction;
+            Signature = StaticClass()->FindDelegateSignature(L"OnCreativeModeEnabledChangedDelegate");
         }
         if (bStripped && Signature && FindStaticFunction_IsCreativeModeEnabled() && Member_CreativeMoveToolItemDefinition.IsAvailable() && Member_OnCreativeModeEnabledChangedDelegate.IsAvailable())
         {
@@ -2360,15 +2357,8 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
                 Exec - Finder::ImageBase(), CreativeModeEnabledChangedHandler ? L"handled" : L"not handled (no native added)");
             if (NeedsNativeHandlePermissions())
             {
-                const UProperty* const PermissionsProperty = StaticClass()->FindPropertyByName(FName(L"OnCreativePermissionsChanged", FNAME_Find));
-                const UProperty* const ExitProperty = AFortVolumeManager::StaticClass()->FindPropertyByName(FName(L"OnClientExitVolume", FNAME_Find));
-                const auto SignatureOf = [](const UProperty* Property) -> UFunction*
-                {
-                    return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-                        ? static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction : nullptr;
-                };
-                UFunction* const PermissionsSignature = SignatureOf(PermissionsProperty);
-                UFunction* const ExitSignature = SignatureOf(ExitProperty);
+                UFunction* const PermissionsSignature = StaticClass()->FindDelegateSignature(L"OnCreativePermissionsChanged");
+                UFunction* const ExitSignature = AFortVolumeManager::StaticClass()->FindDelegateSignature(L"OnClientExitVolume");
                 CreativePermissionsChangedHandler = PermissionsSignature ? StaticClass()->AddNativeFunction(L"HandleCreativePermissionsChanged", &execHandleCreativePermissionsChanged, PermissionsSignature) : nullptr;
                 ClientVolumeChangedHandler = ExitSignature ? StaticClass()->AddNativeFunction(L"HandleClientVolumeChanged", &execHandleClientVolumeChanged, ExitSignature) : nullptr;
                 UE_LOG(LogFortCreative, Log, TEXT("Hook AFortPlayerControllerAthena::HandlePermissions: native (no SetIsCreativeModeEnabled UFunction); OnCreativePermissionsChanged %s, volume manager's player events %s"),

@@ -105,9 +105,7 @@ void AFortMinigameState::HookNatives()
     // The state's MinigameEndedDelegate calls it on the state through the class's FuncMap. Its signature has no parameters.
     // After AFortMinigameScoreRegistry::HookNatives, and only where it restored RecordScore.
     UClass* Class = Natives::AFortMinigameScoreRegistry_RecordScore ? StaticClass() : nullptr;
-    const UProperty* Property = Class && Finder::ResolveClassFunctionMap() ? Class->FindPropertyByName(FName(L"MinigameEndedDelegate")) : nullptr;
-    const UFunction* Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-        ? static_cast<const UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+    const UFunction* Signature = Class && Finder::ResolveClassFunctionMap() ? Class->FindDelegateSignature(L"MinigameEndedDelegate") : nullptr;
     RecordFinalScoresFunction = Signature ? Class->AddNativeFunction(L"RecordFinalScores", &execRecordFinalScores, Signature) : nullptr;
 #endif
 }

@@ -4739,9 +4739,7 @@ void AFortPoiManager::HookNatives()
 {
     // The game mode's OnHandleMatchHasStarted calls it on the manager (an AFortPoiManager itself) through the class's
     // FuncMap. Its signature has no parameters.
-    const UProperty* Property = StaticClass() && AFortGameModeZone::HasOnHandleMatchHasStarted() && Finder::ResolveClassFunctionMap()
-        ? AFortGameModeZone::StaticClass()->FindPropertyByName(FName(L"OnHandleMatchHasStarted")) : nullptr;
-    const UFunction* Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-        ? static_cast<const UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+    const UFunction* Signature = StaticClass() && AFortGameModeZone::HasOnHandleMatchHasStarted() && Finder::ResolveClassFunctionMap()
+        ? AFortGameModeZone::StaticClass()->FindDelegateSignature(L"OnHandleMatchHasStarted") : nullptr;
     HandleMatchHasStartedFunction = Signature ? StaticClass()->AddNativeFunction(L"HandleMatchHasStarted", &execHandleMatchHasStarted, Signature) : nullptr;
 }

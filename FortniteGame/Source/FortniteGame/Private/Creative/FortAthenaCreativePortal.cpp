@@ -640,10 +640,8 @@ void AFortAthenaCreativePortal::HookNatives()
     Restore(FindStaticFunction_TeleportPlayerToLinkedVolume(), &execTeleportPlayerToLinkedVolume, L"TeleportPlayerToLinkedVolume");
 
     // The volume manager's player events (OnClientEnterVolume, OnClientExitVolume share their signature).
-    const UProperty* const ExitEvent = AFortVolumeManager::HasClientVolumeEvents() && Finder::ResolveClassFunctionMap()
-        ? AFortVolumeManager::StaticClass()->FindPropertyByName(FName(L"OnClientExitVolume")) : nullptr;
-    const UFunction* const ExitSignature = ExitEvent && ExitEvent->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-        ? static_cast<const UFunction*>(static_cast<const UMulticastDelegateProperty*>(ExitEvent)->SignatureFunction) : nullptr;
+    const UFunction* const ExitSignature = AFortVolumeManager::HasClientVolumeEvents() && Finder::ResolveClassFunctionMap()
+        ? AFortVolumeManager::StaticClass()->FindDelegateSignature(L"OnClientExitVolume") : nullptr;
     HandleClientVolumeChangedFunction = ExitSignature ? StaticClass()->AddNativeFunction(L"HandleClientVolumeChanged", &execHandleClientVolumeChanged, ExitSignature) : nullptr;
     UE_LOG(LogFortCreative, Log, TEXT("Finder: AFortAthenaCreativePortal's recount on the volume manager's player events %s"), HandleClientVolumeChangedFunction ? L"added"
         : AFortVolumeManager::HasClientVolumeEvents() ? L"not added (no signature or AddNativeFunction failed)" : L"not needed (no OnClientExitVolume)");

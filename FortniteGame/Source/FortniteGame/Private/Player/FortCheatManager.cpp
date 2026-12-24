@@ -8034,9 +8034,7 @@ static bool RestoreStubbedOverride(UClass* BaseClass, int32_t Index, void* Hook,
 
 UFunction* UFortCheatManager::AddDelegateNative(UClass* Class, const wchar_t* Name, FNativeFuncPtr Native, UClass* DelegateClass, const wchar_t* DelegateName)
 {
-    const UProperty* Property = Class && DelegateClass ? DelegateClass->FindPropertyByName(FName(DelegateName, FNAME_Find)) : nullptr;
-    const UFunction* Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-        ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+    const UFunction* Signature = Class && DelegateClass ? DelegateClass->FindDelegateSignature(DelegateName) : nullptr;
     UFunction* Function = Signature ? Class->AddNativeFunction(Name, Native, Signature) : nullptr;
     if (!Function)
     {

@@ -1593,9 +1593,7 @@ static bool BindCloudFilesWritten()
     {
         bLooked = true;
         UClass* const Class = UFortLevelSaveComponent::StaticClass();
-        const UProperty* const Written = Class->FindPropertyByName(FName(L"OnFinishedWritingCloudFiles"));
-        const UFunction* const Signature = Written && Written->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-            ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Written)->SignatureFunction) : nullptr;
+        const UFunction* const Signature = Class->FindDelegateSignature(L"OnFinishedWritingCloudFiles");
         Handler = Signature && Finder::ResolveClassFunctionMap() ? Class->AddNativeFunction(L"HandleCloudFilesWritten", &ExecHandleCloudFilesWritten, Signature) : nullptr;
     }
     for (TObjectIterator<UFortLevelSaveComponent> It(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)); Handler && UFortLevelSaveComponent::HasOnFinishedWritingCloudFiles() && It; ++It)
@@ -1918,9 +1916,7 @@ static void BindRecordSpawned(UFortLevelSaveComponent* Component)
     }
     if (!RecordSpawnedHandler)
     {
-        const UProperty* Spawning = RecordClass->FindPropertyByName(FName(L"FinishSpawningDelegate", FNAME_Find));
-        const UFunction* Signature = Spawning && Spawning->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-            ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Spawning)->SignatureFunction) : nullptr;
+        const UFunction* Signature = RecordClass->FindDelegateSignature(L"FinishSpawningDelegate");
         RecordSpawnedHandler = Signature && Finder::ResolveClassFunctionMap()
             ? UFortLevelSaveComponent::StaticClass()->AddNativeFunction(L"HandleRecordSpawned", &ExecHandleRecordSpawned, Signature) : nullptr;
         if (!RecordSpawnedHandler)
@@ -2229,9 +2225,7 @@ void UFortLevelSaveComponent::BindRestrictedPlotDefaults(UObject* WorldContextOb
         {
             if (!RestrictedPlotLoadedHandler)
             {
-                const UProperty* Reading = Class->FindPropertyByName(FName(L"OnFinishedReadingCloudFiles", FNAME_Find));
-                const UFunction* Signature = Reading && Reading->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-                    ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Reading)->SignatureFunction) : nullptr;
+                const UFunction* Signature = Class->FindDelegateSignature(L"OnFinishedReadingCloudFiles");
                 RestrictedPlotLoadedHandler = Signature && Finder::ResolveClassFunctionMap()
                     ? Class->AddNativeFunction(L"HandleRestrictedPlotLoaded", &ExecHandleRestrictedPlotLoaded, Signature) : nullptr;
                 if (!RestrictedPlotLoadedHandler)

@@ -112,6 +112,10 @@ public:
     // game thread at boot (HookNatives / HookVTables): FuncMap has no lock, and the loader reads it on its own thread.
     UFunction* AddNativeFunction(const wchar_t* InName, FNativeFuncPtr InPointer, const UFunction* SignatureFunction = nullptr);
 
+    // Core's name: the SignatureFunction of this class's BlueprintAssignable delegate DelegateName, for AddNativeFunction. Null
+    // where the class has no such delegate.
+    UFunction* FindDelegateSignature(const wchar_t* DelegateName) const;
+
 private:
     TMap<FName, UFunction*>& GetFuncMap() const
     {

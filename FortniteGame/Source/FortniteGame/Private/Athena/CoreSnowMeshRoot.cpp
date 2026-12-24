@@ -86,13 +86,6 @@ static bool CallBlueprintFunction(UObject* Object, const wchar_t* Name)
     return true;
 }
 
-static const UFunction* DelegateSignature(UClass* Class, const wchar_t* PropertyName)
-{
-    const UProperty* Property = Class ? Class->FindPropertyByName(FName(PropertyName, FNAME_Find)) : nullptr;
-    return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-        ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
-}
-
 static ULevelStreaming* FindStreamingLevel(UWorld* World, const wchar_t* ShortName)
 {
     for (ULevelStreaming* Streaming : static_cast<TArray<ULevelStreaming*>&>(World->StreamingLevels))
@@ -186,7 +179,7 @@ void FCoreSnowMeshRoot::SetUp(AFortGameModeAthena* GameMode)
     // The root's pillar bindings, once Next2 (the pillars' level, streamed for the vote) is in.
     UClass* PillarsClass = FindObject<UClass>(nullptr, PillarsClassPath);
     UClass* PropClass = FindObject<UClass>(nullptr, DirtShellPropClassPath);
-    const UFunction* DamageSignature = DelegateSignature(PropClass, L"onDamageRecieved");
+    const UFunction* DamageSignature = PropClass ? PropClass->FindDelegateSignature(L"onDamageRecieved") : nullptr;
     UFunction* DamageHandler = PillarsClass && DamageSignature ? PillarsClass->AddNativeFunction(PillarDamageHandlerName, &execHandlePillarDamage, DamageSignature) : nullptr;
     ULevelStreaming* Next2 = FindStreamingLevel(GameMode->GetWorld(), L"Next2");
     UFunction* ShownHandler = reinterpret_cast<UObject*>(GameMode)->FindFunction(FName(Next2ShownHandlerName, FNAME_Find));
@@ -194,7 +187,7 @@ void FCoreSnowMeshRoot::SetUp(AFortGameModeAthena* GameMode)
     {
         Next2->OnLevelShown.AddUnique(FScriptDelegate(reinterpret_cast<UObject*>(GameMode), ShownHandler->GetFName()));
     }
-    const UFunction* ConcludedSignature = DelegateSignature(PillarsClass, L"onPillarsConcludedParent");
+    const UFunction* ConcludedSignature = PillarsClass ? PillarsClass->FindDelegateSignature(L"onPillarsConcludedParent") : nullptr;
     if (PillarsClass && ConcludedSignature)
     {
         PillarsClass->AddNativeFunction(VoteConcludedHandlerName, &execHandleVoteConcluded, ConcludedSignature);

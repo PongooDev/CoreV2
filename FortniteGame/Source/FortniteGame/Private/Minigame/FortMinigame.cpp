@@ -1593,9 +1593,7 @@ static bool StateChangedPassesMinigame()
 {
     static const bool bPasses = []()
     {
-        const UProperty* const Property = AFortMinigame::StaticClass()->FindPropertyByName(FName(L"StateChangedDelegate"));
-        const UStruct* const Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-            ? static_cast<const UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+        const UStruct* const Signature = AFortMinigame::StaticClass()->FindDelegateSignature(L"StateChangedDelegate");
         return Signature && Signature->FindPropertyByName(FName(L"Minigame", FNAME_Find));
     }();
     return bPasses;
@@ -2908,9 +2906,7 @@ void AFortMinigame::HookNatives()
     UFunction* Respawn = StaticClass() ? FindStaticFunction_RespawnMinigamePlayers() : nullptr;
     const auto AddWarmupHandler = [](const UFunction*& Signature, bool& bReflected)
     {
-        const UProperty* Property = Finder::ResolveClassFunctionMap() ? StaticClass()->FindPropertyByName(FName(L"StateChangedDelegate")) : nullptr;
-        Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-            ? static_cast<const UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+        Signature = Finder::ResolveClassFunctionMap() ? StaticClass()->FindDelegateSignature(L"StateChangedDelegate") : nullptr;
         bReflected = FindStaticFunction_OverridePlayerSpawnLocation() && EFortMinigameState::StaticEnum() && EFortMinigameWarmupType::StaticEnum();
         HandleStateChangedForWarmupFunction = Signature && bReflected ? StaticClass()->AddNativeFunction(L"HandleStateChangedForWarmup", &execHandleStateChangedForWarmup, Signature) : nullptr;
         return HandleStateChangedForWarmupFunction != nullptr;
@@ -2918,9 +2914,7 @@ void AFortMinigame::HookNatives()
     if (!Respawn && StaticClass() && EFortMinigameState::HasTransitioning())
     {
         // 8.20 (CL-5625478): no warmup types; the start's move is Transitioning's (see HandleStateChangedForTransition).
-        const UProperty* Property = Finder::ResolveClassFunctionMap() ? StaticClass()->FindPropertyByName(FName(L"StateChangedDelegate")) : nullptr;
-        const UFunction* Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-            ? static_cast<const UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+        const UFunction* Signature = Finder::ResolveClassFunctionMap() ? StaticClass()->FindDelegateSignature(L"StateChangedDelegate") : nullptr;
         const bool bReflected = FindStaticFunction_AdvanceState() && FindStaticFunction_DetermineSpawnLocation() && FindStaticFunction_GetSpawnLocationSetting()
             && FindStaticFunction_OnClientFinishTeleportingForMinigame() && FindStaticFunction_ClearTeleportForMinigame() && Member_PlayerArray.IsAvailable()
             && FMinigamePlayer::HasTeleportingOrRespawning();
@@ -2994,10 +2988,8 @@ void AFortMinigame::HookNatives()
     UFunction* ToggleAutoRestart = StaticClass() ? FindStaticFunction_ToggleAutoRestartMinigame() : nullptr;
     const ptrdiff_t AutoRestart = ToggleAutoRestart ? Finder::MinigameAutoRestartOffset(reinterpret_cast<uintptr_t>(ToggleAutoRestart->GetNativeFunc())) : -1;
     const ptrdiff_t Starter = Member_MinigameStarter.IsAvailable() ? static_cast<ptrdiff_t>(Member_MinigameStarter.GetOffsetChecked()) : -1;
-    const UProperty* ManagerDelegate = AFortVolumeManager::HasOnVolumeStateChanged() && Finder::ResolveClassFunctionMap()
-        ? AFortVolumeManager::StaticClass()->FindPropertyByName(FName(L"OnVolumeStateChanged")) : nullptr;
-    const UFunction* VolumeSignature = ManagerDelegate && ManagerDelegate->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-        ? static_cast<const UFunction*>(static_cast<const UMulticastDelegateProperty*>(ManagerDelegate)->SignatureFunction) : nullptr;
+    const UFunction* VolumeSignature = AFortVolumeManager::HasOnVolumeStateChanged() && Finder::ResolveClassFunctionMap()
+        ? AFortVolumeManager::StaticClass()->FindDelegateSignature(L"OnVolumeStateChanged") : nullptr;
     const bool bPendingRestartFound = AutoRestart > 0 && Starter >= 0 && AutoRestart - 1 == Starter + static_cast<ptrdiff_t>(sizeof(void*));
     if (VolumeSignature && Member_CurrentState.IsAvailable() && Member_Volume.IsAvailable() && FindStaticFunction_OnRep_CurrentState()
         && FindStaticFunction_StartMinigame() && EFortMinigameState::StaticEnum())

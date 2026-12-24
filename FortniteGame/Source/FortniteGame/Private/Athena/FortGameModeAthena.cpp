@@ -822,15 +822,6 @@ static void TakeGatedPlacedVehicles(AFortGameModeAthena* GameMode)
     }
 }
 
-// The signature of Class's Blueprint delegate PropertyName (its UMulticastDelegateProperty's SignatureFunction), or
-// null where the class has no such delegate.
-static const UFunction* DelegateSignature(UClass* Class, const wchar_t* PropertyName)
-{
-    const UProperty* Property = Class ? Class->FindPropertyByName(FName(PropertyName)) : nullptr;
-    return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-        ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
-}
-
 // Core's: Epic calls AFortAthenaMapInfo::SpawnLlamas from the game mode's OnPlaylistDataLoaded, after the safe zone
 // locations (21.40 0x148FD22D3 calls 0x148F141F0, an empty body; the empty calls on the map info at 5.41 0xBF4731, 6.00
 // 0xC28971, 7.40 0xD4C321, 8.51 0xFA8153 and 10.40 0x11D1CE4 are there too). 3.3 keeps no call to it
@@ -6271,7 +6262,7 @@ void AFortGameModeAthena::AddDelegateHandlers()
     }
     const auto Add = [AthenaClass](const wchar_t* Name, FNativeFuncPtr Thunk, UClass* DelegateClass, const wchar_t* DelegateName) -> UFunction*
     {
-        const UFunction* Signature = DelegateSignature(DelegateClass, DelegateName);
+        const UFunction* Signature = DelegateClass ? DelegateClass->FindDelegateSignature(DelegateName) : nullptr;
         return Signature ? AthenaClass->AddNativeFunction(Name, Thunk, Signature) : nullptr;
     };
     GamePhaseChangedHandler = Add(L"HandleGamePhaseChanged", &execHandleGamePhaseChanged, AFortGameStateAthena::StaticClass(), L"GamePhaseChanged");

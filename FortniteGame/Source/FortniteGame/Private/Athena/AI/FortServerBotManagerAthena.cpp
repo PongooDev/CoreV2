@@ -1965,9 +1965,7 @@ static void BindLootActorDestroyed(UFortServerBotManagerAthena* Manager, AActor*
         bTried = true;
         // The broadcast calls each bound UFunction through ProcessEvent: Core's native goes on the manager's class, bound
         // with the manager, with OnDestroyed's signature.
-        const UProperty* Property = AActor::StaticClass()->FindPropertyByName(FName(L"OnDestroyed"));
-        const UFunction* Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-            ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+        const UFunction* Signature = AActor::StaticClass()->FindDelegateSignature(L"OnDestroyed");
         LootActorDestroyedFunction = Signature ? UFortServerBotManagerAthena::StaticClass()->AddNativeFunction(L"OnLootActorDestroyed", &UFortServerBotManagerAthena::execOnLootActorDestroyed, Signature) : nullptr;
         if (!LootActorDestroyedFunction)
         {

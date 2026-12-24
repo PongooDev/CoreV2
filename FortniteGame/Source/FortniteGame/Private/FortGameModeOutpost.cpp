@@ -298,10 +298,8 @@ void AFortGameModeOutpost::HookNatives()
 #if WITH_SERVER_CODE
     // The game mode's own OnHandleMatchHasStarted calls it on itself through the class's FuncMap. Its signature has no
     // parameters.
-    const UProperty* Property = StaticClass() && HasOnHandleMatchHasStarted() && Finder::ResolveClassFunctionMap()
-        ? AFortGameModeZone::StaticClass()->FindPropertyByName(FName(L"OnHandleMatchHasStarted")) : nullptr;
-    const UFunction* Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-        ? static_cast<const UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+    const UFunction* Signature = StaticClass() && HasOnHandleMatchHasStarted() && Finder::ResolveClassFunctionMap()
+        ? AFortGameModeZone::StaticClass()->FindDelegateSignature(L"OnHandleMatchHasStarted") : nullptr;
     KeepStructureLimitAtMatchStartFunction = Signature ? StaticClass()->AddNativeFunction(L"KeepStructureLimitAtMatchStart", &execKeepStructureLimitAtMatchStart, Signature) : nullptr;
 #endif
 }

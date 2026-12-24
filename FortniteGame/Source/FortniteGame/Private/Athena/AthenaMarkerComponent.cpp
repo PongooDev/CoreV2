@@ -306,24 +306,17 @@ DEFINE_FUNCTION(UAthenaMarkerComponent::execActorDestroyed)
     P_NATIVE_END;
 }
 
-static const UFunction* GetDelegateSignature(const UClass* Class, const wchar_t* PropertyName)
-{
-    const UProperty* const Property = Class ? Class->FindPropertyByName(FName(PropertyName, FNAME_Find)) : nullptr;
-    return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-        ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
-}
-
 static void AddMarkedActorNatives()
 {
 #if WITH_SERVER_CODE
     UClass* const Class = UAthenaMarkerComponent::StaticClass();
     // Both delegates have the one signature (FPickupOnPickup).
-    const UFunction* const PickupSignature = AFortPickup::HasOnPickup() ? GetDelegateSignature(AFortPickup::StaticClass(), L"OnPickup") : nullptr;
-    if (PickupSignature && PickupSignature->NumParms >= 2 && GetDelegateSignature(AFortPickup::StaticClass(), L"OnPickupAttempted"))
+    const UFunction* const PickupSignature = AFortPickup::HasOnPickup() ? AFortPickup::StaticClass()->FindDelegateSignature(L"OnPickup") : nullptr;
+    if (PickupSignature && PickupSignature->NumParms >= 2 && AFortPickup::StaticClass()->FindDelegateSignature(L"OnPickupAttempted"))
     {
         PickedUpFunction = Class->AddNativeFunction(L"PickedUp", &UAthenaMarkerComponent::execPickedUp, PickupSignature);
     }
-    if (const UFunction* const DestroyedSignature = AActor::HasOnDestroyed() ? GetDelegateSignature(AActor::StaticClass(), L"OnDestroyed") : nullptr)
+    if (const UFunction* const DestroyedSignature = AActor::HasOnDestroyed() ? AActor::StaticClass()->FindDelegateSignature(L"OnDestroyed") : nullptr)
     {
         ActorDestroyedFunction = Class->AddNativeFunction(L"ActorDestroyed", &UAthenaMarkerComponent::execActorDestroyed, DestroyedSignature);
     }

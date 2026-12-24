@@ -648,14 +648,6 @@ static const void* GetDelegateParameter(const FFrame& Stack, const UFunction* Fu
     return Field && Locals ? Locals + reinterpret_cast<const UProperty*>(Field)->GetOffset_ForInternal() : nullptr;
 }
 
-// The signature of a class's BlueprintAssignable delegate (a UMulticastDelegateProperty's SignatureFunction), or null.
-static const UFunction* GetDelegateSignature(const UClass* Class, const wchar_t* PropertyName)
-{
-    const UProperty* Property = Class ? Class->FindPropertyByName(FName(PropertyName, FNAME_Find)) : nullptr;
-    return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-        ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
-}
-
 static int32_t GetPickupMaxStackSize(const FFortItemEntry& Entry)
 {
     const UFortItemDefinition* Definition = Entry.ItemDefinition;
@@ -1837,7 +1829,7 @@ static void BroadcastOnPickup(AFortPickup* Pickup)
         return;
     }
     const FMulticastScriptDelegate& Delegate = Pickup->OnPickup;
-    static const UFunction* const Signature = GetDelegateSignature(AFortPickup::StaticClass(), L"OnPickup");
+    static const UFunction* const Signature = AFortPickup::StaticClass()->FindDelegateSignature(L"OnPickup");
     if (!Delegate.IsBound() || !Signature)
     {
         return;
@@ -2153,7 +2145,7 @@ void AFortPickup::HookNatives()
     }
     // Before 4.0 nothing binds the movement's OnProjectileStop: Core adds OnServerStopCallback, 4.0's name, with the
     // delegate's signature, and binds it to its own tosses (BindServerMovementCallbacks).
-    else if (const UFunction* StopSignature = GetDelegateSignature(MovementClass, L"OnProjectileStop"))
+    else if (const UFunction* StopSignature = MovementClass->FindDelegateSignature(L"OnProjectileStop"))
     {
         OnServerStopCallbackFunction = PickupClass->AddNativeFunction(L"OnServerStopCallback", &execOnServerStopCallback, StopSignature);
         bBindServerStopCallback = OnServerStopCallbackFunction != nullptr;
@@ -2166,7 +2158,7 @@ void AFortPickup::HookNatives()
     // 4.5 on: ServerImpactSoundFlash, rung from the movement's bounces (OnServerBounceCallback).
     if (Member_ServerImpactSoundFlash.IsAvailable() && Member_LastLandedSoundPlayTime.IsAvailable())
     {
-        if (const UFunction* BounceSignature = GetDelegateSignature(MovementClass, L"OnProjectileBounce"))
+        if (const UFunction* BounceSignature = MovementClass->FindDelegateSignature(L"OnProjectileBounce"))
         {
             // 13.30 (CL-13884634) has an OnServerBounceCallback (slot 0xD3, 0x259E5D0), bound by PostInitializeComponents
             // (0x258E6F0). It only slows a pickup whose hit started in penetration and doesn't touch the flash, so it stays
@@ -2182,7 +2174,7 @@ void AFortPickup::HookNatives()
 
     // A combine target being picked up sends what flies into it back at once (HandleCombineTargetPickupAttempted). Without
     // OnPickupAttempted it goes back when its fly time is up (EndCombine).
-    if (const UFunction* AttemptedSignature = GetDelegateSignature(PickupClass, L"OnPickupAttempted"))
+    if (const UFunction* AttemptedSignature = PickupClass->FindDelegateSignature(L"OnPickupAttempted"))
     {
         HandleCombineTargetPickupAttemptedFunction = PickupClass->AddNativeFunction(L"HandleCombineTargetPickupAttempted", &execHandleCombineTargetPickupAttempted, AttemptedSignature);
     }

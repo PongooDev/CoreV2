@@ -1321,17 +1321,12 @@ void AFortPawn::HookEquipMontageNatives()
     {
         return;
     }
-    const auto SignatureOf = [](UClass* Class, const wchar_t* Delegate) -> const UFunction*
-    {
-        const UProperty* const Property = Class ? Class->FindPropertyByName(FName(Delegate)) : nullptr;
-        return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-            ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
-    };
-    if (const UFunction* const Signature = SignatureOf(FindObject<UClass>(nullptr, L"/Script/Engine.AnimInstance"), L"OnMontageStarted"))
+    const UClass* const AnimInstanceClass = FindObject<UClass>(nullptr, L"/Script/Engine.AnimInstance");
+    if (const UFunction* const Signature = AnimInstanceClass ? AnimInstanceClass->FindDelegateSignature(L"OnMontageStarted") : nullptr)
     {
         EquipMontageStartedFunction = StaticClass()->AddNativeFunction(L"HandleEquipMontageStarted", &execHandleEquipMontageStarted, Signature);
     }
-    if (const UFunction* const Signature = SignatureOf(StaticClass(), L"OnWeaponEquippedDelegate"))
+    if (const UFunction* const Signature = StaticClass()->FindDelegateSignature(L"OnWeaponEquippedDelegate"))
     {
         EquipMontageWeaponEquippedFunction = StaticClass()->AddNativeFunction(L"HandleEquipMontageWeaponEquipped", &execHandleEquipMontageWeaponEquipped, Signature);
     }

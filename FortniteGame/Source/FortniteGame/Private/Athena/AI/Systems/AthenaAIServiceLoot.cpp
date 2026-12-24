@@ -202,9 +202,7 @@ void UAthenaAIServiceLoot::BindLootActorDestroyed(AActor& LootActor)
     // execOnLootActorDestroyed once added to the service's class, with OnDestroyed's signature.
     static UFunction* const Function = []() -> UFunction*
     {
-        const UProperty* const Property = AActor::HasOnDestroyed() ? AActor::StaticClass()->FindPropertyByName(FName(L"OnDestroyed")) : nullptr;
-        const UFunction* const Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-            ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
+        const UFunction* const Signature = AActor::HasOnDestroyed() ? AActor::StaticClass()->FindDelegateSignature(L"OnDestroyed") : nullptr;
         UFunction* const Added = Signature ? StaticClass()->AddNativeFunction(L"OnLootActorDestroyed", &UAthenaAIServiceLoot::execOnLootActorDestroyed, Signature) : nullptr;
         if (!Added)
         {

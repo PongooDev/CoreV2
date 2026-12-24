@@ -755,9 +755,7 @@ void AFortAthenaVehicle::HookImpactDamage()
     }
     PreviousLinearVelocityOffset = Finder::VehiclePreviousLinearVelocityOffset();
     // OnDestroyed's binding sites are the ones that find the sparse delegates' storage; nothing in the image binds OnActorHit.
-    const UProperty* const HitDelegate = GetImpactDamagePerImpulseIndex >= 0 && PreviousLinearVelocityOffset > 0 && HasOnDestroyed() && HasOnActorHit() ? AActor::StaticClass()->FindPropertyByName(FName(L"OnActorHit", FNAME_Find)) : nullptr;
-    const UFunction* const Signature = HitDelegate && HitDelegate->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-        ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(HitDelegate)->SignatureFunction) : nullptr;
+    const UFunction* const Signature = GetImpactDamagePerImpulseIndex >= 0 && PreviousLinearVelocityOffset > 0 && HasOnDestroyed() && HasOnActorHit() ? AActor::StaticClass()->FindDelegateSignature(L"OnActorHit") : nullptr;
     OnVehicleHitFunction = Signature ? StaticClass()->AddNativeFunction(L"OnVehicleHit", &AFortAthenaVehicle::execOnVehicleHit, Signature) : nullptr;
     UE_LOG(LogFortVehicle, Log, TEXT("Finder: the vehicles' impact damage is %s (GetImpactDamagePerImpulse slot 0x%X, ApplyImpactDamage slot 0x%X, PreviousLinearVelocity 0x%X, OnActorHit %s)"),
         OnVehicleHitFunction ? TEXT("restored") : TEXT("not restored"), GetImpactDamagePerImpulseIndex, ApplyImpactDamageIndex, PreviousLinearVelocityOffset, Signature ? TEXT("found") : TEXT("not found"));

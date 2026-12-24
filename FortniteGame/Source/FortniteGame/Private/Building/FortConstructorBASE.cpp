@@ -49,9 +49,7 @@ void AFortConstructorBASE::HookTimers()
     {
         return;
     }
-    const UProperty* const Property = AActor::StaticClass()->FindPropertyByName(FName(L"OnDestroyed"));
-    const UFunction* const Signature = Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-        ? static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction : nullptr;
+    const UFunction* const Signature = AActor::StaticClass()->FindDelegateSignature(L"OnDestroyed");
     HandleDestroyedFunction = Signature ? StaticClass()->AddNativeFunction(L"HandleDestroyed", &execHandleDestroyed, Signature) : nullptr;
     // Without them a trap would keep its effects.
     if (!HandleDestroyedFunction || !AbilitySystemFunction(L"RemoveActiveEffectsWithTags") || !AbilitySystemFunction(L"BP_ApplyGameplayEffectToTarget"))

@@ -1026,9 +1026,7 @@ void AFortPlayerControllerAthena::HookCreativeIslandTools()
     // The save's end, which the publish and the backup wait for: Core's native on the component's class, with
     // OnFinishedWritingCloudFiles' signature.
     UClass* SaveClass = UFortLevelSaveComponent::StaticClass();
-    const UProperty* Written = SaveClass ? SaveClass->FindPropertyByName(FName(L"OnFinishedWritingCloudFiles")) : nullptr;
-    const UFunction* Signature = Written && Written->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-        ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Written)->SignatureFunction) : nullptr;
+    const UFunction* Signature = SaveClass ? SaveClass->FindDelegateSignature(L"OnFinishedWritingCloudFiles") : nullptr;
     IslandSavedHandler = Signature && Finder::ResolveClassFunctionMap() ? SaveClass->AddNativeFunction(L"HandleIslandSavedForTools", &ExecHandleIslandSaved, Signature) : nullptr;
 
     UE_LOG(LogFortCreative, Log, TEXT("Finder: Creative's island tools: UFortLevelSaveComponent's mnemonic load 0x%llX; ServerLoadPlotForPortalFromMnemonic %s; %s %s; ")

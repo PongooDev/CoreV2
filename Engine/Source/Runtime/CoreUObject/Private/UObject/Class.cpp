@@ -168,6 +168,13 @@ static void ReleaseSharedProperties()
     SharedPropertyFunctions.Empty();
 }
 
+UFunction* UClass::FindDelegateSignature(const wchar_t* DelegateName) const
+{
+    const UProperty* const Property = FindPropertyByName(FName(DelegateName, FNAME_Find));
+    return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
+        ? static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction : nullptr;
+}
+
 UFunction* UClass::AddNativeFunction(const wchar_t* InName, FNativeFuncPtr InPointer, const UFunction* SignatureFunction)
 {
     const FName FunctionName(InName);

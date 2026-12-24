@@ -84,13 +84,6 @@ static bool CallBlueprintFunction(UObject* Object, const wchar_t* Name)
     return true;
 }
 
-static const UFunction* DelegateSignature(UClass* Class, const wchar_t* PropertyName)
-{
-    const UProperty* Property = Class ? Class->FindPropertyByName(FName(PropertyName, FNAME_Find)) : nullptr;
-    return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UMulticastDelegateProperty)
-        ? static_cast<UFunction*>(static_cast<const UMulticastDelegateProperty*>(Property)->SignatureFunction) : nullptr;
-}
-
 static ULevelStreaming* FindStreamingLevel(UWorld* World, const wchar_t* ShortName)
 {
     for (ULevelStreaming* Streaming : static_cast<TArray<ULevelStreaming*>&>(World->StreamingLevels))
@@ -297,7 +290,7 @@ void FCoreGalileoMeshRoot::AddNatives()
 {
     UClass* AthenaClass = AFortGameModeAthena::StaticClass();
     UClass* WatcherBase = AthenaClass ? FindObject<UClass>(nullptr, WatcherBaseClassPath) : nullptr;
-    const UFunction* Signature = DelegateSignature(WatcherBase, L"OnEventActive");
+    const UFunction* Signature = WatcherBase ? WatcherBase->FindDelegateSignature(L"OnEventActive") : nullptr;
     if (!Signature)
     {
         return;

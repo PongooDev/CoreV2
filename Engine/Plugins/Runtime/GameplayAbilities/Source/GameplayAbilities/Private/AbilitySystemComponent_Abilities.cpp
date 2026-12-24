@@ -382,6 +382,45 @@ void UAbilitySystemComponent::ClientActivateAbilityFailed(FGameplayAbilitySpecHa
     Params.Call(this);
 }
 
+static TOptional<FActiveGameplayEffectHandle> CallApplyGameplayEffect(UAbilitySystemComponent* AbilitySystem, UFunction* Function, const wchar_t* ContextName, UClass* GameplayEffectClass, float Level,
+    UAbilitySystemComponent* Target)
+{
+    Reflection::FParams Context(GameplayEffectClass ? UAbilitySystemComponent::FindStaticFunction_MakeEffectContext() : nullptr, true);
+    if (!Function || !Context.Call(AbilitySystem))
+    {
+        return {};
+    }
+    Reflection::FParams Params(Function, true);
+    if (!Params.Set(L"GameplayEffectClass", GameplayEffectClass) || !Params.Set(L"Level", Level) || (Target && !Params.Set(L"Target", Target))
+        || !Params.CopyStruct(ContextName, Context.GetAddress(L"ReturnValue")) || !Params.Call(AbilitySystem))
+    {
+        return {};
+    }
+    return Params.Take<FActiveGameplayEffectHandle>(L"ReturnValue");
+}
+
+TOptional<FActiveGameplayEffectHandle> UAbilitySystemComponent::BP_ApplyGameplayEffectToSelf(UClass* GameplayEffectClass, float Level)
+{
+    return CallApplyGameplayEffect(this, FindStaticFunction_BP_ApplyGameplayEffectToSelf(), L"EffectContext", GameplayEffectClass, Level, nullptr);
+}
+
+TOptional<FActiveGameplayEffectHandle> UAbilitySystemComponent::BP_ApplyGameplayEffectToTarget(UClass* GameplayEffectClass, UAbilitySystemComponent* Target, float Level)
+{
+    return Target ? CallApplyGameplayEffect(this, FindStaticFunction_BP_ApplyGameplayEffectToTarget(), L"Context", GameplayEffectClass, Level, Target) : TOptional<FActiveGameplayEffectHandle>();
+}
+
+bool UAbilitySystemComponent::RemoveActiveGameplayEffect(FActiveGameplayEffectHandle Handle, int32_t StacksToRemove)
+{
+    Reflection::FParams Params(FindStaticFunction_RemoveActiveGameplayEffect(), true);
+    return Params.Set(L"Handle", Handle) && Params.Set(L"StacksToRemove", StacksToRemove) && Params.Call(this) && Params.Take<bool>(L"ReturnValue");
+}
+
+int32_t UAbilitySystemComponent::RemoveActiveEffectsWithTags(const FGameplayTagContainer& Tags)
+{
+    Reflection::FParams Params(FindStaticFunction_RemoveActiveEffectsWithTags(), true);
+    return Params.CopyStruct(L"Tags", &Tags) && Params.Call(this) ? Params.Take<int32_t>(L"ReturnValue") : 0;
+}
+
 bool UAbilitySystemComponent::RemoveActiveGameplayEffectBySourceEffect(UClass* GameplayEffect, UAbilitySystemComponent* InstigatorAbilitySystemComponent, int32_t StacksToRemove)
 {
     UFunction* Function = FindStaticFunction_RemoveActiveGameplayEffectBySourceEffect();

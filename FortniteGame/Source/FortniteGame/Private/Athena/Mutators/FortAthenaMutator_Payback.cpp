@@ -21,12 +21,6 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 // The rows (OverrideGameData_PB's PB.*) are playlist game data, read at level 0 as the game's other playlist values are.
 static constexpr float PaybackCurveLevel = 0.0f;
 
-static UFunction* AbilitySystemFunction(const wchar_t* Name)
-{
-    UClass* const Class = UAbilitySystemComponent::StaticClass();
-    return Class ? Class->FindFunctionByName(FName(Name, FNAME_Find)) : nullptr;
-}
-
 static UAbilitySystemComponent* AbilitySystemOf(AFortPlayerStateAthena* PlayerState)
 {
     AController* const Controller = PlayerState ? Cast<AController>(reinterpret_cast<UObject*>(PlayerState->GetOwner())) : nullptr;
@@ -40,14 +34,11 @@ static void RemoveMarkEffect(FPaybackMutatorEffectData& Mark)
     AController* const Controller = Mark.KillerPlayerState ? Cast<AController>(reinterpret_cast<UObject*>(Mark.KillerPlayerState->GetOwner())) : nullptr;
     AFortPawn* const Pawn = Controller ? Cast<AFortPawn>(reinterpret_cast<UObject*>(Controller->GetPawn())) : nullptr;
     UAbilitySystemComponent* const AbilitySystem = Pawn ? static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent) : nullptr;
-    Reflection::FParams Remove(AbilitySystemFunction(L"RemoveActiveGameplayEffect"), true);
-    // The handle is the struct's first 8 bytes.
-    if (AbilitySystem && Mark.EffectHandle != -1 && Remove.CopyStruct(L"Handle", &Mark.EffectHandle) && Remove.Set(L"StacksToRemove", -1))
+    if (AbilitySystem && Mark.EffectHandle.IsValid())
     {
-        Remove.Call(AbilitySystem);
+        AbilitySystem->RemoveActiveGameplayEffect(Mark.EffectHandle);
     }
-    Mark.EffectHandle = -1;
-    Mark.bPassedFiltersAndWasExecuted = 0;
+    Mark.EffectHandle = FActiveGameplayEffectHandle();
 }
 
 void AFortAthenaMutator_Payback::MarkKiller(AFortPlayerStateAthena* KillerPlayerState, AFortPlayerStateAthena* VictimPlayerState, float Now, float Duration)
@@ -88,7 +79,7 @@ void AFortAthenaMutator_Payback::MarkKiller(AFortPlayerStateAthena* KillerPlayer
     const UProperty* const EffectCauser = ContextStruct ? ContextStruct->FindPropertyByName(FName(L"EffectCauser", FNAME_Find)) : nullptr;
     UObject* const Library = UAbilitySystemBlueprintLibrary::StaticClass() ? UAbilitySystemBlueprintLibrary::StaticClass()->GetDefaultObject() : nullptr;
     bool bApplied = false;
-    Reflection::FParams Context(AbilitySystemFunction(L"MakeEffectContext"), true);
+    Reflection::FParams Context(UAbilitySystemComponent::FindStaticFunction_MakeEffectContext(), true);
     if (AbilitySystem && EffectClass && EffectCauser && Library && Context.Call(AbilitySystem))
     {
         // The handle's shared context follows its vtable.
@@ -98,7 +89,7 @@ void AFortAthenaMutator_Payback::MarkKiller(AFortPlayerStateAthena* KillerPlayer
         {
             *reinterpret_cast<FWeakObjectPtr*>(ContextData + EffectCauser->GetOffset_ForInternal()) = reinterpret_cast<UObject*>(VictimPlayerState);
         }
-        Reflection::FParams Outgoing(AbilitySystemFunction(L"MakeOutgoingSpec"), true);
+        Reflection::FParams Outgoing(UAbilitySystemComponent::FindStaticFunction_MakeOutgoingSpec(), true);
         const bool bSpec = ContextData && Outgoing.Set(L"GameplayEffectClass", EffectClass) && Outgoing.Set(L"Level", 0.0f)
             && Outgoing.CopyStruct(L"Context", ContextHandle) && Outgoing.Call(AbilitySystem);
         const void* const SpecHandle = bSpec ? Outgoing.GetAddress(L"ReturnValue") : nullptr;
@@ -106,15 +97,12 @@ void AFortAthenaMutator_Payback::MarkKiller(AFortPlayerStateAthena* KillerPlayer
         {
             const FGameplayTag DurationTag = SetByCallerDurationTag;
             Reflection::FParams SetByCaller(FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary:AssignTagSetByCallerMagnitude"), true);
-            Reflection::FParams Apply(AbilitySystemFunction(L"BP_ApplyGameplayEffectSpecToSelf"), true);
+            Reflection::FParams Apply(UAbilitySystemComponent::FindStaticFunction_BP_ApplyGameplayEffectSpecToSelf(), true);
             if (SetByCaller.CopyStruct(L"SpecHandle", SpecHandle) && SetByCaller.Set(L"DataTag", DurationTag) && SetByCaller.Set(L"Magnitude", Duration) && SetByCaller.Call(Library)
                 && Apply.CopyStruct(L"SpecHandle", SpecHandle) && Apply.Call(AbilitySystem))
             {
-                if (const void* const Handle = Apply.GetAddress(L"ReturnValue"))
-                {
-                    FMemory::Memcpy(&Mark->EffectHandle, Handle, sizeof(int32_t) * 2);
-                    bApplied = Mark->EffectHandle != -1;
-                }
+                Mark->EffectHandle = Apply.Take<FActiveGameplayEffectHandle>(L"ReturnValue");
+                bApplied = Mark->EffectHandle.IsValid();
             }
         }
     }

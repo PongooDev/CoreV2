@@ -22,24 +22,6 @@
 DEFINE_LOG_CATEGORY_STATIC(LogFortTitanium, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortTitanium)
 
-static UFunction* AbilitySystemFunction(const wchar_t* Name)
-{
-    UClass* const Class = UAbilitySystemComponent::StaticClass();
-    return Class ? Class->FindFunctionByName(FName(Name, FNAME_Find)) : nullptr;
-}
-
-static bool ApplyGameplayEffectToSelf(UAbilitySystemComponent* AbilitySystem, UClass* EffectClass)
-{
-    Reflection::FParams Context(AbilitySystemFunction(L"MakeEffectContext"), true);
-    if (!AbilitySystem || !EffectClass || !Context.Call(AbilitySystem))
-    {
-        return false;
-    }
-    Reflection::FParams Apply(AbilitySystemFunction(L"BP_ApplyGameplayEffectToSelf"), true);
-    return Apply.Set(L"GameplayEffectClass", EffectClass) && Apply.Set(L"Level", 1.0f) && Apply.CopyStruct(L"EffectContext", Context.GetAddress(L"ReturnValue"))
-        && Apply.Call(AbilitySystem);
-}
-
 void UTitaniumPlayerComponent::Client_PlayerEarnedElimination(UFortWeaponItemDefinition* UpgradedWeapon)
 {
     Reflection::FParams Params(FindStaticFunction_Client_PlayerEarnedElimination(), true);
@@ -188,7 +170,8 @@ void AFortAthenaMutator_Titanium::OnPlayerEarnedElimination(AFortPlayerStateAthe
 
     // GE_Titanium_WeaponUpgraded: only the upgrade's cue (GameplayCue.Athena.Titanium.UpgradeCue).
     UClass* const EffectClass = Member_UpgradedGameplayEffect.IsAvailable() ? static_cast<UClass*>(UpgradedGameplayEffect) : nullptr;
-    const bool bEffect = ApplyGameplayEffectToSelf(PlayerState->AbilitySystemComponent, EffectClass);
+    UAbilitySystemComponent* const AbilitySystem = PlayerState->AbilitySystemComponent;
+    const bool bEffect = AbilitySystem && AbilitySystem->BP_ApplyGameplayEffectToSelf(EffectClass, 1.0f).IsSet();
     UClass* const ComponentClass = UTitaniumPlayerComponent::StaticClass();
     const TArray<UActorComponent*> Components = PlayerController && ComponentClass ? PlayerController->GetComponentsByClass(ComponentClass) : TArray<UActorComponent*>();
     if (Components.Num() > 0)

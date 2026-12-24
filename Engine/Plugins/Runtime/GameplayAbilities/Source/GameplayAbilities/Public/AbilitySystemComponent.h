@@ -7,6 +7,7 @@
 #include "GameplayEffect.h"
 #include "GameplayPrediction.h"
 #include "GameplayTasksComponent.h"
+#include "Misc/Optional.h"
 #include "Natives.h"
 
 class AActor;
@@ -50,6 +51,13 @@ public:
     DefineUFunction(ClientActivateAbilityFailed)
     DefineUFunction(ServerTryActivateAbility)
     DefineUFunction(ServerSetInputReleased)
+    DefineUFunction(MakeEffectContext)
+    DefineUFunction(MakeOutgoingSpec)
+    DefineUFunction(BP_ApplyGameplayEffectToSelf)
+    DefineUFunction(BP_ApplyGameplayEffectToTarget)
+    DefineUFunction(BP_ApplyGameplayEffectSpecToSelf)
+    DefineUFunction(RemoveActiveGameplayEffect)
+    DefineUFunction(RemoveActiveEffectsWithTags)
     DefineUFunction(RemoveActiveGameplayEffectBySourceEffect)
     DefineUFunction(GetGameplayEffectCount)
     DefineUFunction(SetActiveGameplayEffectLevelUsingQuery)
@@ -98,6 +106,14 @@ public:
     // instance's CancelAbility on its current activation (K2_CancelAbility; K2_EndAbility where the build doesn't reflect it),
     // replicated to the owner's client.
     void CancelAbilities(const FGameplayTagContainer* WithTags = nullptr, const FGameplayTagContainer* WithoutTags = nullptr, UGameplayAbility* Ignore = nullptr);
+    // The engine's, each with a context of its own (MakeEffectContext). The effect's handle, whether it went on or not; unset
+    // where the call couldn't be made. Server only.
+    TOptional<FActiveGameplayEffectHandle> BP_ApplyGameplayEffectToSelf(UClass* GameplayEffectClass, float Level);
+    TOptional<FActiveGameplayEffectHandle> BP_ApplyGameplayEffectToTarget(UClass* GameplayEffectClass, UAbilitySystemComponent* Target, float Level);
+    // Removes StacksToRemove stacks (-1: all) of the effect. Server only.
+    bool RemoveActiveGameplayEffect(FActiveGameplayEffectHandle Handle, int32_t StacksToRemove = -1);
+    // Removes the effects that have any of the tags, and gives their number. Server only.
+    int32_t RemoveActiveEffectsWithTags(const FGameplayTagContainer& Tags);
     // Removes StacksToRemove stacks (-1: all) of every active effect of the class, from any instigator. Server only; false
     // when the build reflects no such function.
     bool RemoveActiveGameplayEffectBySourceEffect(UClass* GameplayEffect, UAbilitySystemComponent* InstigatorAbilitySystemComponent = nullptr, int32_t StacksToRemove = -1);

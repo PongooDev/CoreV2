@@ -7,7 +7,6 @@
 #include "Hooks.h"
 #include "Kismet/GameplayStatics.h"
 #include "Logging/LogMacros.h"
-#include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/UnrealType.h"
@@ -20,12 +19,6 @@ UFunction* AFortConstructorBASE::HandleDestroyedFunction = nullptr;
 // AFortConstructorBASE::AffectedTraps (TSet<ABuildingTrap*>), which isn't reflected: each trap with its B.A.S.E., so a trap
 // has one B.A.S.E.'s effects at a time.
 static TMap<TWeakObjectPtr<ABuildingTrap>, TWeakObjectPtr<AFortConstructorBASE>> AffectedTraps;
-
-static UFunction* AbilitySystemFunction(const wchar_t* Name)
-{
-    UClass* const Class = UAbilitySystemComponent::StaticClass();
-    return Class ? Class->FindFunctionByName(FName(Name, FNAME_Find)) : nullptr;
-}
 
 DEFINE_FUNCTION(AFortConstructorBASE::execHandleDestroyed)
 {
@@ -52,7 +45,7 @@ void AFortConstructorBASE::HookTimers()
     const UFunction* const Signature = AActor::StaticClass()->FindDelegateSignature(L"OnDestroyed");
     HandleDestroyedFunction = Signature ? StaticClass()->AddNativeFunction(L"HandleDestroyed", &execHandleDestroyed, Signature) : nullptr;
     // Without them a trap would keep its effects.
-    if (!HandleDestroyedFunction || !AbilitySystemFunction(L"RemoveActiveEffectsWithTags") || !AbilitySystemFunction(L"BP_ApplyGameplayEffectToTarget"))
+    if (!HandleDestroyedFunction || !UAbilitySystemComponent::FindStaticFunction_RemoveActiveEffectsWithTags() || !UAbilitySystemComponent::FindStaticFunction_BP_ApplyGameplayEffectToTarget())
     {
         UE_LOG(LogFortConstructorBASE, Warning, TEXT("The B.A.S.E.'s traps stay without its effects: OnDestroyed's handler %s, the ability system's functions %s"),
             HandleDestroyedFunction ? TEXT("added") : TEXT("missing"), HandleDestroyedFunction ? TEXT("missing") : TEXT("not looked at"));
@@ -131,11 +124,8 @@ void AFortConstructorBASE::AddTrapToBase(ABuildingTrap* Trap)
         {
             continue;
         }
-        Reflection::FParams Context(AbilitySystemFunction(L"MakeEffectContext"), true);
-        Reflection::FParams Apply(AbilitySystemFunction(L"BP_ApplyGameplayEffectToTarget"), true);
         const int32_t Level = Entry.LevelOverride == INDEX_NONE ? BASELevel : Entry.LevelOverride;
-        if (Context.Call(BASEAbilitySystemComponent) && Apply.Set(L"GameplayEffectClass", static_cast<UClass*>(Entry.Effect)) && Apply.Set(L"Target", TargetAbilitySystemComponent)
-            && Apply.Set(L"Level", static_cast<float>(Level)) && Apply.CopyStruct(L"Context", Context.GetAddress(L"ReturnValue")) && Apply.Call(BASEAbilitySystemComponent))
+        if (BASEAbilitySystemComponent->BP_ApplyGameplayEffectToTarget(Entry.Effect, TargetAbilitySystemComponent, static_cast<float>(Level)).IsSet())
         {
             ++Applied;
         }
@@ -155,10 +145,9 @@ void AFortConstructorBASE::RemoveTrapFromBase(ABuildingTrap* Trap)
     FGameplayTagContainer Tags;
     Tags.AddTag(InBASETag);
     // RemoveActiveEffects of MakeQuery_MatchAnyEffectTags, as the build does for a building.
-    Reflection::FParams Remove(AbilitySystemFunction(L"RemoveActiveEffectsWithTags"), true);
-    if (Remove.CopyStruct(L"Tags", &Tags) && Remove.Call(TargetAbilitySystemComponent))
+    if (const int32_t Removed = TargetAbilitySystemComponent->RemoveActiveEffectsWithTags(Tags))
     {
-        UE_LOG(LogFortConstructorBASE, Log, TEXT("%s is no longer in %s: %d effects removed"), *Trap->GetName(), *GetName(), Remove.Take<int32_t>(L"ReturnValue"));
+        UE_LOG(LogFortConstructorBASE, Log, TEXT("%s is no longer in %s: %d effects removed"), *Trap->GetName(), *GetName(), Removed);
     }
 #endif
 }

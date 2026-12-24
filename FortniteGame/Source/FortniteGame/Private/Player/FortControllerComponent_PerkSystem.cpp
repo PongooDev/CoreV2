@@ -74,28 +74,6 @@ static UAbilitySystemComponent* GetPlayerAbilitySystem(const UFortControllerComp
     return PlayerState ? static_cast<UAbilitySystemComponent*>(PlayerState->AbilitySystemComponent) : nullptr;
 }
 
-static UFunction* AbilitySystemFunction(const wchar_t* Name)
-{
-    UClass* const Class = UAbilitySystemComponent::StaticClass();
-    return Class ? Class->FindFunctionByName(FName(Name, FNAME_Find)) : nullptr;
-}
-
-static bool ApplyGameplayEffectToSelf(UAbilitySystemComponent* AbilitySystem, UClass* EffectClass)
-{
-    if (!AbilitySystem || !EffectClass)
-    {
-        return false;
-    }
-    Reflection::FParams Context(AbilitySystemFunction(L"MakeEffectContext"), true);
-    if (!Context.Call(AbilitySystem))
-    {
-        return false;
-    }
-    Reflection::FParams Apply(AbilitySystemFunction(L"BP_ApplyGameplayEffectToSelf"), true);
-    return Apply.Set(L"GameplayEffectClass", EffectClass) && Apply.Set(L"Level", 1.0f) && Apply.CopyStruct(L"EffectContext", Context.GetAddress(L"ReturnValue"))
-        && Apply.Call(AbilitySystem);
-}
-
 static UClass* AbilitySystemInterfaceClass()
 {
     static UClass* Class = FindObject<UClass>(nullptr, L"/Script/GameplayAbilities.AbilitySystemInterface");
@@ -479,11 +457,11 @@ void UFortControllerComponent_PerkSystem::AddPerksToUnlock(int32_t Count, bool b
     int32_t Applied = 0;
     for (int32_t Index = 0; Index < Count; ++Index)
     {
-        Applied += ApplyGameplayEffectToSelf(AbilitySystem, UnlockedEffect) ? 1 : 0;
+        Applied += AbilitySystem && AbilitySystem->BP_ApplyGameplayEffectToSelf(UnlockedEffect, 1.0f).IsSet() ? 1 : 0;
     }
-    if (bShowSelectScreen)
+    if (bShowSelectScreen && AbilitySystem)
     {
-        ApplyGameplayEffectToSelf(AbilitySystem, Data.ShowPerkSelectGameplayEffectClass);
+        AbilitySystem->BP_ApplyGameplayEffectToSelf(Data.ShowPerkSelectGameplayEffectClass, 1.0f);
     }
     AFortPlayerControllerAthena* const Controller = GetOwningController();
     UE_LOG(LogFortPerkSystem, Log, TEXT("AddPerksToUnlock: %s unlocks %d of %d perks (%s)"), Controller ? *Controller->GetName() : TEXT("?"), Applied, Count,
@@ -555,7 +533,7 @@ void UFortControllerComponent_PerkSystem::GrantAbilitiesFromSpyTech()
         UClass* const PerkEffect = Item ? Item->LoadPerkGameplayEffect() : nullptr;
         if (AbilitySystem && PerkEffect && AbilitySystem->GetGameplayEffectCount(PerkEffect, nullptr, true) == 0)
         {
-            ApplyGameplayEffectToSelf(AbilitySystem, PerkEffect);
+            AbilitySystem->BP_ApplyGameplayEffectToSelf(PerkEffect, 1.0f);
         }
     }
     for (UFortSpyTechItemDefinition* Item : Tech)

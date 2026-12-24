@@ -11,7 +11,6 @@
 #include "Logging/LogMacros.h"
 #include "Math/Rotator.h"
 #include "Math/Transform.h"
-#include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 
@@ -22,24 +21,6 @@ DEFINE_LOG_CATEGORY_STATIC(LogDeployToVehicle, Log, All);
 
 static constexpr uint8_t MutatorIgnore = 0;
 static constexpr uint8_t MutatorOverrideReturn = 2;
-
-static UFunction* AbilitySystemFunction(const wchar_t* Name)
-{
-    UClass* const Class = UAbilitySystemComponent::StaticClass();
-    return Class ? Class->FindFunctionByName(FName(Name, FNAME_Find)) : nullptr;
-}
-
-static bool ApplyGameplayEffectToSelf(UAbilitySystemComponent* AbilitySystem, UClass* EffectClass)
-{
-    Reflection::FParams Context(AbilitySystemFunction(L"MakeEffectContext"), true);
-    if (!Context.Call(AbilitySystem))
-    {
-        return false;
-    }
-    Reflection::FParams Apply(AbilitySystemFunction(L"BP_ApplyGameplayEffectToSelf"), true);
-    return Apply.Set(L"GameplayEffectClass", EffectClass) && Apply.Set(L"Level", 1.0f) && Apply.CopyStruct(L"EffectContext", Context.GetAddress(L"ReturnValue"))
-        && Apply.Call(AbilitySystem);
-}
 
 uint8_t AFortAthenaMutator_DeployToVehicle::FortGameStateAthena_OnOpenParachute(bool bParam, AFortPlayerPawn* PlayerPawn)
 {
@@ -74,7 +55,7 @@ uint8_t AFortAthenaMutator_DeployToVehicle::FortGameStateAthena_OnOpenParachute(
     // GameplayEffectToApplyOnDeploy is 9.30's (9.00 to 9.21 have only VehicleClass).
     UClass* const DeployEffect = Member_GameplayEffectToApplyOnDeploy.IsAvailable() ? static_cast<UClass*>(GameplayEffectToApplyOnDeploy) : nullptr;
     UAbilitySystemComponent* const AbilitySystem = DeployEffect ? UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Vehicle) : nullptr;
-    const bool bEffectApplied = AbilitySystem && ApplyGameplayEffectToSelf(AbilitySystem, DeployEffect);
+    const bool bEffectApplied = AbilitySystem && AbilitySystem->BP_ApplyGameplayEffectToSelf(DeployEffect, 1.0f).IsSet();
     UE_LOG(LogDeployToVehicle, Log, TEXT("%s: %s deployed on %s (seated %s, %s %s)"), *GetName(), *Pawn->GetName(), *Vehicle->GetName(), bSeated ? TEXT("yes") : TEXT("no"),
         *GetNameSafe(DeployEffect), bEffectApplied ? TEXT("applied") : TEXT("not applied"));
 #endif

@@ -17,8 +17,7 @@ struct FPaybackMutatorEffectData
 {
     DefineUnrealStruct(FPaybackMutatorEffectData, FortniteGame)
 
-    int32_t EffectHandle = -1;
-    uint32_t bPassedFiltersAndWasExecuted = 0;
+    FActiveGameplayEffectHandle EffectHandle;
     AFortPlayerStateAthena* KillerPlayerState = nullptr;
     uint8_t VictimTeam = 0xFF;
     TArray<AFortPlayerStateAthena*> VictimPlayerStates;

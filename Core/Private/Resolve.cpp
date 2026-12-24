@@ -23588,8 +23588,10 @@ bool Finder::ResolveTryReloadAmmo(UFunction* Reload, ptrdiff_t AmmoCountOffset)
 // AFortWeapon::UseWeaponDurability (10.40 0x1C66F30, 12.61 0x26AA6A0, 13.00 0x2AF7BE3, 13.20 0x2B92053) ends with the owner's
 // ModDurability(ItemEntryGuid, wear, false): movups xmm, [weapon+ItemEntryGuid]; xor r9d, r9d; movaps xmm2, xmm; call
 // [rax+disp8]. The only such call in 5.41 to 13.20: slot 0xC up to 7.40, 0xD from 8.51, 0xF on 13.00 and 13.20.
-static int32_t FindModDurabilityIndex(ptrdiff_t WeaponItemEntryGuidOffset)
+static int32_t FindModDurabilityIndex(ptrdiff_t WeaponItemEntryGuidOffset, bool bLongCall = false)
 {
+    // 14.10 (CL-14312695 0x2DBD6A3) has one more virtual in front, so the slot (0x10) no longer fits a byte: call [rax+80h].
+    const uint8_t CallModRm = bLongCall ? 0x90 : 0x50;
     int32_t ModIndex = -1;
     for (const auto& [Begin, End] : Finder::ExecutableSections())
     {
@@ -23608,9 +23610,10 @@ static int32_t FindModDurabilityIndex(ptrdiff_t WeaponItemEntryGuidOffset)
             for (uintptr_t At = Site + 3; At < Site + 0x20 && bPassesWear; ++At)
             {
                 const uint8_t ModRm = Byte(At + 1);
-                if (Byte(At) == 0xFF && (ModRm & 0xF8) == 0x50 && (ModRm & 0x07) != 0x04 && Byte(At + 2) % 8 == 0)
+                const int32_t Displacement = bLongCall ? *reinterpret_cast<const int32_t*>(At + 2) : Byte(At + 2);
+                if (Byte(At) == 0xFF && (ModRm & 0xF8) == CallModRm && (ModRm & 0x07) != 0x04 && Displacement % 8 == 0 && Displacement > 0 && Displacement < 0x400)
                 {
-                    const int32_t Index = Byte(At + 2) / 8;
+                    const int32_t Index = Displacement / 8;
                     if (ModIndex >= 0 && ModIndex != Index)
                     {
                         return -1;
@@ -23621,7 +23624,7 @@ static int32_t FindModDurabilityIndex(ptrdiff_t WeaponItemEntryGuidOffset)
             }
         }
     }
-    return ModIndex;
+    return ModIndex >= 0 || bLongCall ? ModIndex : FindModDurabilityIndex(WeaponItemEntryGuidOffset, true);
 }
 
 bool Finder::ResolveDurabilityLive(UFunction* ServerModDurability, UObject* PlayerControllerDefault, ptrdiff_t EntryDurabilityOffset, ptrdiff_t PendingDestroyDueToDurabilityOffset, uint8_t PendingDestroyDueToDurabilityMask,

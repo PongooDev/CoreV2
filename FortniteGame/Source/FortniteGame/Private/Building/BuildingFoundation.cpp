@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Building/BuildingFoundation.h"
+#include "Athena/FortPoiVolume.h"
 #include "Finder.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
@@ -14,6 +15,9 @@ DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
+
+// Core's native for OnDynamicLevelShown, null on builds that don't need it.
+static UFunction* LevelShownHandler = nullptr;
 
 void ABuildingFoundation::SetDynamicFoundationTransform(const FTransform& NewTransform)
 {
@@ -183,6 +187,11 @@ void ABuildingFoundation::SetDynamicFoundationEnabled(bool bEnabled)
     if (bStreamIn)
     {
         SelectAndSetupMyBuildingLevel(nullptr);
+        ULevelStreaming* const NewStreaming = LevelStreamInfo;
+        if (NewStreaming && LevelShownHandler)
+        {
+            NewStreaming->OnLevelShown.AddUniqueDynamic(this, LevelShownHandler->GetFName());
+        }
     }
     // Turned off before its PostUpdate, a plot that doesn't start disabled must not stream its level then. 12.30's PostUpdate
     // (slot 0x104, 0x1B191D0) streams a StartEnabled_Stationary plot (and a StartEnabled_Dynamic one once bTransformSet is set)
@@ -259,6 +268,22 @@ void ABuildingFoundation::SetDynamicFoundationEnabled(bool bEnabled)
         : bStreamFollows ? (bEnabled ? TEXT(", its level streaming in again") : TEXT(", its level streaming out"))
         : bKeptOut ? TEXT(", before its PostUpdate: its level isn't streamed") : TEXT(""));
 #endif
+}
+
+void ABuildingFoundation::OnDynamicLevelShown()
+{
+    if (ULevelStreaming* const Streaming = LevelStreamInfo)
+    {
+        AFortPoiVolume::HandleLevelShown(Streaming->LoadedLevel);
+    }
+}
+
+DEFINE_FUNCTION(ABuildingFoundation::execOnDynamicLevelShown)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<ABuildingFoundation*>(Context)->OnDynamicLevelShown();
+    P_NATIVE_END;
 }
 
 void ABuildingFoundation::OnRep_FoundationEnabled(bool bOldEnabled)
@@ -355,6 +380,11 @@ void ABuildingFoundation::HookNatives()
             return;
         }
         Enabled->SetNativeFunc(&execSetDynamicFoundationEnabled);
+        // Only builds whose volumes can come in such a level: their own late registration is the calendar's (13.00+).
+        if (AFortPoiVolume::HasEventsEnabledDuring())
+        {
+            LevelShownHandler = StaticClass()->AddNativeFunction(L"OnDynamicLevelShown", &execOnDynamicLevelShown);
+        }
         UE_LOG(LogFort, Log, TEXT("Hook ABuildingFoundation::SetDynamicFoundationEnabled: native"));
     }
 #endif

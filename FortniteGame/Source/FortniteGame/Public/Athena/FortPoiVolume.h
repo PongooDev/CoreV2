@@ -10,6 +10,8 @@
 #include "Reflection.h"
 
 class AFortPoiVolume;
+class AFortPoiManager;
+class ULevel;
 class UWorld;
 
 // A POI volume's overlap shape (3.0). Not in any physics scene: its own body, PoiBodyInstance, is made from the volume's
@@ -48,8 +50,17 @@ public:
     // Gives every POI volume of World that has no brush component a box where the world's own data puts it (actor tags,
     // arena cameras, streamed level names; see FortPoiVolume.cpp), so the manager's overlap tests work. Volumes that have
     // their brush (a server cook, or server assets put back into the build) are left to Epic's PostInitializeComponents,
-    // and volumes the data doesn't place are logged and left shapeless. Returns the volumes it shaped.
-    static int32_t RestorePoiVolumes(UWorld* World);
+    // and volumes the data doesn't place are logged and left shapeless. Returns the volumes it shaped. With OnlyLevel, only
+    // that level's volumes, by what their own level and the quest data give.
+    static int32_t RestorePoiVolumes(UWorld* World, const ULevel* OnlyLevel = nullptr);
+
+    // A plot turned on in the match (ABuildingFoundation::SetDynamicFoundationEnabled) has its level: 14.00's Quinjets each land
+    // on one with a quest volume in it. Its volumes are placed and listed. Until then the manager's tick passes over them
+    // (14.00 0x1FFBEA0 checks for the brush component). Nothing before the match starts: HandleMatchHasStarted does those.
+    static void HandleLevelShown(ULevel* Level);
+    // Epic's (21.40 0x1491A1A50, from PostInitializeComponents; 14.00 0x2014F90) lists a volume that comes after
+    // InitializePoiManager by its bounds, which Core's shape gives it only later. The part that is left to do then.
+    void PossiblyLateRegisterWithPoiManager(AFortPoiManager* PoiManager);
 
     // The box RestorePoiVolumes gave it (invalid for a volume it didn't shape).
     FBox GetFallbackBox() const;

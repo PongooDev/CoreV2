@@ -488,10 +488,14 @@ def actor_place(a): return point(a.cls, a.p, yaw=a.yaw, level=a.level)
 def at(p): return '(%.0f, %.0f, %.0f)' % tuple(p)
 
 
+# The dump has no class tree: the names of actors that aren't ABuildingActors.
+NOT_BUILDING = r'Landscape|WorldSettings|Volume|Camera|Light|Audio|Decal|Emitter|StaticMeshActor|Foundation|LF_|Spawner|Blocking|PlayerStart|Bounds|Reflection|Fog|Niagara|BP_'
+
+
 class R:
     """FResolved."""
-    def __init__(s, kind='', src='', places=(), landmark=False, pivot=False, exact=False, inplace=False, yaw=0.0, thing=None, reason=''):
-        s.kind, s.src, s.places, s.landmark, s.pivot, s.exact, s.inplace, s.yaw, s.thing, s.reason = kind, src, list(places), landmark, pivot, exact, inplace, yaw, thing, reason
+    def __init__(s, kind='', src='', places=(), landmark=False, pivot=False, exact=False, inplace=False, yaw=0.0, thing=None, reason='', unscaled=False):
+        s.kind, s.src, s.places, s.landmark, s.pivot, s.exact, s.inplace, s.yaw, s.thing, s.reason, s.unscaled = kind, src, list(places), landmark, pivot, exact, inplace, yaw, thing, reason, unscaled
 
 
 class Placer:
@@ -604,13 +608,34 @@ class Placer:
                 for q in th: b.add(q)
                 m = b.mid(); top = (m[0], m[1], b.hi[2])
                 return R("its own level's plot", 'the top of the %d *%s* actors of its own level' % (len(th), v['subj'][0]), [point(p.name, top)], landmark=True)
+            t = s.turned_with_level(v, mine, p)
+            if t: return R("its own level's plot", 'the %d actors of its own level that stand turned %.0f as it was saved' % (t[2], t[0]), [point(p.name, t[1])], landmark=True, pivot=True, yaw=t[0], unscaled=True)
         thing = None
-        solid = [a.p for a in mine if not re.search(r'Landscape|WorldSettings|Volume|Camera|Light|Audio|Decal|Emitter|StaticMeshActor|Foundation|LF_|Spawner|Blocking|PlayerStart|Bounds|Reflection|Fog|Niagara|BP_', a.cls)]
+        solid = [a.p for a in mine if not re.search(NOT_BUILDING, a.cls)]
         if solid:
             k = len(solid) // 50
             ax = [sorted(q[i] for q in solid) for i in range(3)]
             thing = Box([a[k] for a in ax], [a[len(a) - 1 - k] for a in ax])
         return R("its own level's plot", 'the plot its own level streams in' + (', its building actors at %s - %s' % (at(thing.lo), at(thing.hi)) if thing else ''), [point(p.name, p.org)], landmark=True, pivot=True, yaw=p.yaw, thing=thing)
+
+    def turned_with_level(s, v, mine, p):
+        """FindTurnedWithLevel: the yaw, the actor's place and the number of actors turned as the volume was saved."""
+        e = v['ext']; four = 4 * sum(x * x for x in e); ab = 8 * e[0] * e[1]
+        k = (v['size'] - four) / ab if ab > 0 else 0
+        if not .02 < k <= 1.0001: return
+        th = math.degrees(math.asin(min(k, 1))) / 2
+        solid = [a for a in mine if not re.search(NOT_BUILDING, a.cls)]
+        off = lambda a: (lambda y: min(abs(y - th), abs(y - 90 + th)))((a.yaw - p.yaw) % 90)
+        turned = [a for a in solid if off(a) <= .5]
+        if len(turned) * 2 <= len(solid) or not turned: return
+        c = collections.Counter(round(a.yaw) % 360 for a in turned); best = max(c.values())
+        yaw = next(a.yaw for a in turned if c[round(a.yaw) % 360] == best)
+        b = Box()
+        for a in turned: b.add((*rot(a.p[0] - p.org[0], a.p[1] - p.org[1], -yaw), a.p[2]))
+        floor = min((a.p[2] for a in solid if re.match(r'Tiered_|Athena_Ammo', a.cls)), default=None)
+        m = b.mid(); d = rot(m[0] - v['org'][0], m[1] - v['org'][1], yaw)
+        z = (floor + e[2] if floor is not None else m[2]) - v['org'][2]
+        return yaw, (p.org[0] + d[0], p.org[1] + d[1], z), len(turned)
 
     def end_place(s, v, sw):
         e = s.end_of(v)
@@ -854,18 +879,18 @@ class Placer:
             g = len(groups_of(r.places, max(ext[:2]) if known else 0))
             if g > 1: r.reason = 'the %s give %d places in %d groups' % (r.src, len(r.places), g); return None
         cube = math.sqrt(max(v['size'], 0) / 12)
-        own = v['oe'] if known else [cube] * 3
+        own, org = (v['ext'], v['org']) if r.unscaled else (v['oe'] if known else [cube] * 3, v['oo'])
         r.turn, r.moved = 0.0, None
         if r.exact: return r.places[0].box
         if r.inplace: return Box([a - e for a, e in zip(cov.lo, own)], [a + e for a, e in zip(cov.hi, own)])
         if r.landmark:
             L = r.places[0].box.lo
-            off = v['oo'] if r.pivot and known else [0, 0, 0]
+            off = org if r.pivot and known else [0, 0, 0]
             t = transform_of(v)
             r.turn = 0.0 if not known else t['yaw'] if t else r.yaw if r.yaw else s.turn_of(v, L, own, off) if r.pivot else 0.0
             ax, ay = rot(own[0], 0, r.turn), rot(0, own[1], r.turn)
             h = (abs(ax[0]) + abs(ay[0]), abs(ax[1]) + abs(ay[1]), own[2])
-            o = rot(off[0], off[1], r.turn); m = (L[0] + o[0], L[1] + o[1], L[2] + v['oo'][2])
+            o = rot(off[0], off[1], r.turn); m = (L[0] + o[0], L[1] + o[1], L[2] + org[2])
             b = Box([a - x for a, x in zip(m, h)], [a + x for a, x in zip(m, h)])
             if r.thing:
                 mv = [0 if tl >= lo and th <= hi else (tl + th - lo - hi) / 2 for lo, hi, tl, th in zip(b.lo, b.hi, r.thing.lo, r.thing.hi)]

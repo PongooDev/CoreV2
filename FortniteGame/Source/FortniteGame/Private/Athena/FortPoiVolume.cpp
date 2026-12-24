@@ -28,6 +28,7 @@
 #include "Finder.h"
 #include "GenericPlatform/GenericPlatformFile.h"
 #include "HAL/PlatformFilemanager.h"
+#include "HAL/PlatformTime.h"
 #include "IPlatformFilePak.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
@@ -192,6 +193,8 @@ namespace
         float Yaw = 0.0f;
         // A volume in a plot's own level: where that level's building actors are, which it has to hold.
         FBox Thing;
+        // Its saved size is its brush's as it stands turned (FindTurnedWithLevel), not a scale.
+        bool bUnscaled = false;
         // Which kind of source gave it, and how far it can be trusted, for the summary lines.
         const wchar_t* Kind = L"";
         EPlaceTrust Trust = EPlaceTrust::WorkedOut;
@@ -458,6 +461,8 @@ namespace
         TArray<FString> Words;
         // The level instance it streams.
         FName Level;
+        // That level, once it has loaded: a level several plots share (14.00's landed Quinjet) has a package name of its own for each.
+        const ULevel* Loaded = nullptr;
     };
 
     // Season 11 on: an actor class of the running world, its name's words, and where its actors stand.
@@ -528,6 +533,10 @@ namespace
         // Season 11 on: the places the quest indicator data marks (GatherQuestIndicatorData), and where they came from.
         TArray<FQuestLocation> QuestLocations;
         FString QuestSource;
+        // UModel::Bounds' offset (ModelBoundsOffset).
+        ptrdiff_t ModelBounds = -1;
+        // A run for one level shown in the match (AFortPoiVolume::HandleLevelShown): only its actors are walked.
+        const ULevel* OnlyLevel = nullptr;
         // The boxes of the volumes already placed (Epic's brush or Core's), by the place their Athena.Location tags name
         // (PlaceKeyOf: Athena.Location.UnnamedPOI.BigBridge.Blue -> bigbridgeblue), for FindKindInPlace.
         TMap<FString, TArray<FBox>> PlacedPlaces;
@@ -563,12 +572,32 @@ static bool IsMapPoi(const AFortPoiVolume* Volume)
     });
 }
 
+// The world's actors of the class, or only the level's: a match has hundreds of thousands, player builds with them.
+template <class T>
+static TArray<AActor*> GetActorsOf(UWorld* World, const ULevel* OnlyLevel)
+{
+    if (!OnlyLevel)
+    {
+        return UGameplayStatics::GetAllActorsOfClass(World, T::StaticClass());
+    }
+    TArray<AActor*> Found;
+    TArray<AActor*>& Actors = OnlyLevel->GetActors();
+    for (AActor* Actor : Actors)
+    {
+        if (Actor && Cast<T>(Actor))
+        {
+            Found.Add(Actor);
+        }
+    }
+    return Found;
+}
+
 static void GatherPlots(UWorld* World, FWorldData& Data)
 {
     // By foundation name: where the world settings put that name, and its tags (a name repeats across sublevels).
     TMap<FName, TArray<int32_t>> PlotTags;
     TSet<int32_t> Untaken;
-    AFortWorldSettings* Settings = AFortWorldSettings::HasBuildingFoundationTags() ? Cast<AFortWorldSettings>(reinterpret_cast<UObject*>(World->GetWorldSettings(false, false))) : nullptr;
+    AFortWorldSettings* Settings = !Data.OnlyLevel && AFortWorldSettings::HasBuildingFoundationTags() ? Cast<AFortWorldSettings>(reinterpret_cast<UObject*>(World->GetWorldSettings(false, false))) : nullptr;
     if (Settings)
     {
         TStructArray<FBuildingFoundationStreamingData>& StreamingData = Settings->BuildingFoundationStreamingData;
@@ -588,7 +617,9 @@ static void GatherPlots(UWorld* World, FWorldData& Data)
     {
         ABuildingFoundation* Foundation = static_cast<ABuildingFoundation*>(Actor);
         const FName LevelToStream = Foundation ? Foundation->LevelToStream : FName();
-        if (LevelToStream.IsNone())
+        const ULevelStreaming* const Streaming = Foundation && ABuildingFoundation::HasLevelStreamInfo() ? static_cast<ULevelStreaming*>(Foundation->LevelStreamInfo) : nullptr;
+        const ULevel* const Loaded = Streaming ? static_cast<ULevel*>(Streaming->LoadedLevel) : nullptr;
+        if (LevelToStream.IsNone() || (Data.OnlyLevel && Loaded != Data.OnlyLevel))
         {
             continue;
         }
@@ -613,7 +644,7 @@ static void GatherPlots(UWorld* World, FWorldData& Data)
         {
             Data.TaggedPlots.FindOrAdd(Tags->GameplayTags[Index].TagName).Add(Plot);
         }
-        Data.Plots.Add({ Plot, Words(Name), LevelToStream });
+        Data.Plots.Add({ Plot, Words(Name), LevelToStream, Loaded });
     }
     // A tagged plot that streams no level now (9.00's The Block, whose level changes): its foundation's location.
     for (const int32_t Index : Untaken)
@@ -1232,7 +1263,7 @@ static bool FindSeason11Landmark(const AFortPoiVolume* Volume, const FSubject& S
     if (Key.Equals(L"boatlaunch"))
     {
         TArray<const FPlace*> Docks;
-        for (const auto& [Plot, PlotWords, Level] : Data.Plots)
+        for (const auto& [Plot, PlotWords, Level, Loaded] : Data.Plots)
         {
             if (!Plot.bTagged && Plot.Name.Contains(L"BoatDock", ESearchCase::CaseSensitive))
             {
@@ -1254,7 +1285,7 @@ static bool FindSeason11Landmark(const AFortPoiVolume* Volume, const FSubject& S
             }
             const FVector& Hoop = Class.Locations[0];
             const FPlace* Court = nullptr;
-            for (const auto& [Plot, PlotWords, Level] : Data.Plots)
+            for (const auto& [Plot, PlotWords, Level, Loaded] : Data.Plots)
             {
                 const bool bHolds = Hoop.X > Plot.Box.Min.X && Hoop.X < Plot.Box.Max.X && Hoop.Y > Plot.Box.Min.Y && Hoop.Y < Plot.Box.Max.Y;
                 if (bHolds && !IsTerrainTile(Data, Plot) && (!Court || Plot.Box.GetExtent().X * Plot.Box.GetExtent().Y < Court->Box.GetExtent().X * Court->Box.GetExtent().Y))
@@ -1623,9 +1654,23 @@ static void GatherQuestIndicatorData(FWorldData& Data)
         Data.QuestSource = L"no UFortQuestIndicatorData in this build";
         return;
     }
-    for (TObjectIterator<UFortQuestIndicatorData> It; It; ++It)
+    // Kept for a run for one level: the walk over the match's objects takes some 45 ms.
+    static TArray<FWeakObjectPtr> Known;
+    if (!Data.OnlyLevel || !Known.ContainsByPredicate([](const FWeakObjectPtr& Indicators) { return Indicators.Get() != nullptr; }))
     {
-        UFortQuestIndicatorData* Indicators = *It;
+        Known.Empty();
+        for (TObjectIterator<UFortQuestIndicatorData> It; It; ++It)
+        {
+            Known.Add(FWeakObjectPtr(reinterpret_cast<UObject*>(*It)));
+        }
+    }
+    for (const FWeakObjectPtr& Weak : Known)
+    {
+        UFortQuestIndicatorData* const Indicators = reinterpret_cast<UFortQuestIndicatorData*>(Weak.Get());
+        if (!Indicators)
+        {
+            continue;
+        }
         const int32_t Before = Data.QuestLocations.Num();
         TStructArray<FFortChallengeMapPoiData>& MapPois = Indicators->ChallengeMapPoiData;
         for (int32_t Index = 0; Index < MapPois.Num(); ++Index)
@@ -2396,6 +2441,77 @@ static bool FindKindInPlace(const AFortPoiVolume* Volume, const FWorldData& Data
     return false;
 }
 
+static FVector BrushExtentOf(const AFortPoiVolume* Volume, ptrdiff_t BoundsOffset, FVector& OutOrigin);
+
+// A quest volume drawn round a thing that stands turned in its own level: 14.00's Athena.Quests.Location.Quinjet in
+// Apollo_3x3_quinjet_a, round a jet turned 30 and 500 off the level's origin. The saved size is the squared diagonal of the
+// volume's box in the world: a brush of half sizes A and B turned by an angle has 8 A B sin(2 angle) more than unturned, which gives the
+// angle back (1,009,267 for 300 x 700 x 256: 30.0). Where most of the level's building actors stand turned by it, the volume
+// is one of them: turned as the most of them are, round their middle, on the floor its containers stand on.
+static bool FindTurnedWithLevel(const AFortPoiVolume* Volume, const FPlace& Plot, const FWorldData& Data, FResolved& Resolved)
+{
+    FVector Origin;
+    const FVector Extent = BrushExtentOf(Volume, Data.ModelBounds, Origin);
+    const double Added = 8.0 * Extent.X * Extent.Y;
+    const double SinTwice = Added > 0.0 ? (static_cast<double>(static_cast<float>(Volume->CurrentFortPoiVolumeSize)) - 4.0 * Extent.SizeSquared()) / Added : 0.0;
+    if (SinTwice <= 0.02 || SinTwice > 1.0001)
+    {
+        return false;
+    }
+    const float Angle = static_cast<float>(std::asin(FMath::Min(SinTwice, 1.0)) * 90.0 / 3.14159265358979);
+    const auto Within = [](float Yaw, float Turn)
+    {
+        const float Rest = FMath::Fmod(Yaw, Turn);
+        return Rest < 0.0f ? Rest + Turn : Rest;
+    };
+    int32_t Count = 0;
+    TArray<AActor*> Turned;
+    TMap<int32_t, int32_t> Yaws;
+    float Floor = FLT_MAX;
+    for (AActor* Actor : GetActorsOf<ABuildingActor>(Data.World, Volume->GetLevel()))
+    {
+        ++Count;
+        if (Cast<ABuildingContainer>(Actor))
+        {
+            Floor = FMath::Min(Floor, static_cast<float>(Actor->GetTransform().Translation.Z));
+        }
+        const float Yaw = Actor->GetTransform().Rotation.Rotator().Yaw;
+        const float Rest = Within(Yaw - Plot.Yaw, 90.0f);
+        if (FMath::Min(FMath::Abs(Rest - Angle), FMath::Abs(Rest - (90.0f - Angle))) <= 0.5f)
+        {
+            Turned.Add(Actor);
+            ++Yaws.FindOrAdd(static_cast<int32_t>(std::lround(Within(Yaw, 360.0f))) % 360);
+        }
+    }
+    if (Turned.Num() == 0 || Turned.Num() * 2 <= Count)
+    {
+        return false;
+    }
+    int32_t Most = 0;
+    for (const TPair<int32_t, int32_t>& Yaw : Yaws)
+    {
+        if (Yaw.Value > Most)
+        {
+            Most = Yaw.Value;
+            Resolved.Yaw = static_cast<float>(Yaw.Key);
+        }
+    }
+    FBox Around;
+    for (AActor* Actor : Turned)
+    {
+        Around += TurnedBy(Actor->GetTransform().Translation - Plot.Origin, -Resolved.Yaw);
+    }
+    const FVector Middle = Around.GetCenter();
+    FVector Pivot = Plot.Origin + TurnedBy(FVector(Middle.X - Origin.X, Middle.Y - Origin.Y, 0.0f), Resolved.Yaw);
+    Pivot.Z = (Floor < FLT_MAX ? Floor + Extent.Z : Plot.Origin.Z + Middle.Z) - Origin.Z;
+    Resolved.Places.Add({ Plot.Name, FBox(Pivot, Pivot), Pivot });
+    Resolved.Source = FString::Printf(L"the %d of its own level's %d building actors that stand turned %.0f, as it was saved", Turned.Num(), Count, Resolved.Yaw);
+    Resolved.bFromLandmark = true;
+    Resolved.bPivot = true;
+    Resolved.bUnscaled = true;
+    return true;
+}
+
 // Season 13 on: a volume in a plot's own level (Motorboat Mayhem's in Apollo_POI_BoatRace_001, the barges', the Big Rig's),
 // not in the map's location volumes level. Its place in that level is cooked out, but its brush is drawn round the level's
 // origin at about the plot's size, so it stands where the plot's foundation does, turned as it is. A quest volume for a
@@ -2409,6 +2525,10 @@ static bool FindInOwnLevel(const AFortPoiVolume* Volume, const FSubject& Subject
     const UObject* Package = Volume->GetOutermost();
     const FString PackageName = Package ? Package->GetName() : FString();
     const FPlot* Own = PackageName.IsEmpty() ? nullptr : Data.Plots.FindByPredicate([&PackageName](const FPlot& Plot) { return Plot.Level.ToString().Equals(PackageName, ESearchCase::IgnoreCase); });
+    if (const ULevel* const Level = Own ? nullptr : Volume->GetLevel())
+    {
+        Own = Data.Plots.FindByPredicate([Level](const FPlot& Plot) { return Plot.Loaded == Level; });
+    }
     if (!Own)
     {
         return false;
@@ -2420,7 +2540,7 @@ static bool FindInOwnLevel(const AFortPoiVolume* Volume, const FSubject& Subject
     {
         FBox Things;
         int32_t Count = 0;
-        for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(Data.World, ABuildingActor::StaticClass()))
+        for (AActor* Actor : GetActorsOf<ABuildingActor>(Data.World, Data.OnlyLevel))
         {
             if (Actor && Actor->GetOutermost() == Package && ContainsSequence(Words(Actor->GetClass()->GetName()), ThingWords))
             {
@@ -2437,12 +2557,16 @@ static bool FindInOwnLevel(const AFortPoiVolume* Volume, const FSubject& Subject
             return true;
         }
     }
+    if (HasTagUnder(Volume, L"Athena.Quests.") && FindTurnedWithLevel(Volume, Plot, Data, Resolved))
+    {
+        return true;
+    }
     Resolved.Places.Add({ Plot.Name, FBox(Plot.Origin, Plot.Origin), Plot.Origin });
     Resolved.Source = FString::Printf(L"the plot its own level streams in at %s", *Describe(Plot.Origin));
     TArray<float> Xs;
     TArray<float> Ys;
     TArray<float> Zs;
-    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(Data.World, ABuildingActor::StaticClass()))
+    for (AActor* Actor : GetActorsOf<ABuildingActor>(Data.World, Data.OnlyLevel))
     {
         if (Actor && Actor->GetOutermost() == Package)
         {
@@ -2888,7 +3012,7 @@ static bool FindCameraPlace(const FPlaceQuery& Query, FResolved& Resolved, FStri
     FBox Place = Resolved.Cameras;
     const FVector Middle = Place.GetCenter();
     FBox Held;
-    for (const auto& [Plot, PlotWords, Level] : Query.Data.Plots)
+    for (const auto& [Plot, PlotWords, Level, Loaded] : Query.Data.Plots)
     {
         if (!IsTerrainTile(Query.Data, Plot) && Middle.X > Plot.Box.Min.X && Middle.X < Plot.Box.Max.X && Middle.Y > Plot.Box.Min.Y && Middle.Y < Plot.Box.Max.Y)
         {
@@ -2941,7 +3065,7 @@ static bool FindLevelNames(const FPlaceQuery& Query, FResolved& Resolved, FStrin
     // 11.00's *power* plots are power towers across the map as well as Steamy Stacks' Apollo_POI_Power_Plant.
     TArray<FPlace> Plots;
     TArray<FPlace> FullyNamed;
-    for (const auto& [Plot, PlotWords, Level] : Query.Data.Plots)
+    for (const auto& [Plot, PlotWords, Level, Loaded] : Query.Data.Plots)
     {
         if (PlotWords.Contains(SubjectWords[0]))
         {
@@ -2972,7 +3096,7 @@ static bool FindLevelNames(const FPlaceQuery& Query, FResolved& Resolved, FStrin
         return false;
     }
     const FString& Last = SubjectWords[SubjectWords.Num() - 1];
-    for (const auto& [Plot, PlotWords, Level] : Query.Data.Plots)
+    for (const auto& [Plot, PlotWords, Level, Loaded] : Query.Data.Plots)
     {
         if (PlotWords.Contains(FString(L"poi")) && PlotWords.Contains(Last))
         {
@@ -4115,7 +4239,7 @@ bool AFortPoiVolume::FindTaggedLocation(UWorld* World, const FGameplayTag& Tag, 
 #endif
 }
 
-int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
+int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World, const ULevel* OnlyLevel)
 {
 #if WITH_SERVER_CODE
     UClass* VolumeClass = World ? StaticClass() : nullptr;
@@ -4138,7 +4262,7 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
     // place (FindKindInPlace).
     TArray<AFortPoiVolume*> PlacedBefore;
     TArray<AFortPoiVolume*> WithShape;
-    for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(World, VolumeClass))
+    for (AActor* Actor : GetActorsOf<AFortPoiVolume>(World, OnlyLevel))
     {
         AFortPoiVolume* Volume = static_cast<AFortPoiVolume*>(Actor);
         if (!Volume)
@@ -4210,14 +4334,23 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
     // stop and three No Fishing signs) stream in after the world is initialized, when this first run is.
     const bool bRetryLater = bMapPoiData && !bRetry && !bFallbackCheck;
     Data.bRetryLater = bRetryLater;
+    Data.ModelBounds = BoundsOffset;
+    Data.OnlyLevel = OnlyLevel;
     GatherPlots(World, Data);
-    GatherCameras(World, Data);
-    GatherTaggedActors(World, Subjects, Data);
+    // A level shown in the match: its own plot places its volumes, and the rest of the world's data costs a second and a half.
+    if (!OnlyLevel)
+    {
+        GatherCameras(World, Data);
+        GatherTaggedActors(World, Subjects, Data);
+    }
     if (bMapPoiData)
     {
-        GatherTerrain(World, Data);
-        GatherDiscoveryMask(World, Data);
-        GatherActorClasses(World, Data);
+        if (!OnlyLevel)
+        {
+            GatherTerrain(World, Data);
+            GatherDiscoveryMask(World, Data);
+            GatherActorClasses(World, Data);
+        }
         GatherQuestIndicatorData(Data);
         for (AFortPoiVolume* Volume : WithShape)
         {
@@ -4279,7 +4412,7 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         [&Data]() { int32_t Count = 0; for (const auto& [Leaf, Places] : Data.TaggedActors) Count += Places.Num(); return Count; }());
 
     TArray<FVector> Containers;
-    for (AActor* Container : UGameplayStatics::GetAllActorsOfClass(World, ABuildingContainer::StaticClass()))
+    for (AActor* Container : GetActorsOf<ABuildingContainer>(World, OnlyLevel))
     {
         Containers.Add(Container->GetTransform().Translation);
     }
@@ -4368,7 +4501,7 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
         }
         FVector Extent(FMath::Max(BrushExtent.X, Reach.X), FMath::Max(BrushExtent.Y, Reach.Y), BrushExtent.Z > 0.0f ? BrushExtent.Z : FMath::Max(Reach.Z, 1000.0f));
         FVector Centre = Covered.GetCenter();
-        const FVector BrushScale = BrushScaleOf(Volume, BrushExtent);
+        const FVector BrushScale = Resolved.bUnscaled ? FVector(1.0f, 1.0f, 1.0f) : BrushScaleOf(Volume, BrushExtent);
         const FVector OwnExtent = ScaledBy(BrushExtent, BrushScale);
         const FVector OwnOrigin = ScaledBy(BrushOrigin, BrushScale);
         const bool bSizeKnown = bBrushKnown && Volume->CurrentFortPoiVolumeSize > 0.0f;
@@ -4544,8 +4677,11 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World)
     }
     UE_LOG(LogFort, Log, TEXT("POI: %d volumes placed from the world's data (%s; %d of %d pass the overlap test), %d with Epic's brush, %d not placed%s"), Shaped,
         ByKind.IsEmpty() ? L"none" : *ByKind, Overlapping, Shaped, Epics, Unplaced, bRetry ? L" (tried again when the match started)" : bRetryLater && Unplaced > 0 ? L" yet (tried again when the match starts)" : L"");
-    // Not Epics: it leaves out the ones an earlier run counted.
-    LogLocations(WithShape.Num() - PlacedBefore.Num(), bRetryLater);
+    if (!OnlyLevel)
+    {
+        // Not Epics: it leaves out the ones an earlier run counted.
+        LogLocations(WithShape.Num() - PlacedBefore.Num(), bRetryLater);
+    }
     if (bFallbackCheck)
     {
         FString ComparedKinds;
@@ -4611,9 +4747,71 @@ static AFortGameModeZone* GameModeOf(UWorld* World)
     return World ? Cast<AFortGameModeZone>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr;
 }
 
+// The manager whose match has started. Its volumes are listed, so one that comes later has to list itself.
+static FWeakObjectPtr& StartedPoiManager()
+{
+    static FWeakObjectPtr Manager;
+    return Manager;
+}
+
+static AFortPoiManager* GetStartedPoiManager(UWorld* World)
+{
+    AFortPoiManager* const Manager = World && FallbackBoxes().Num() > 0 && UsesMapPoiData() ? GetMatchPoiManager(World) : nullptr;
+    return Manager && StartedPoiManager().Get() == reinterpret_cast<UObject*>(Manager) ? Manager : nullptr;
+}
+
+void AFortPoiVolume::HandleLevelShown(ULevel* Level)
+{
+#if WITH_SERVER_CODE
+    UWorld* const World = GWorld;
+    AFortPoiManager* const Manager = Level ? GetStartedPoiManager(World) : nullptr;
+    if (!Manager)
+    {
+        return;
+    }
+    TArray<AFortPoiVolume*> Volumes;
+    TArray<AActor*>& Actors = Level->GetActors();
+    for (AActor* Actor : Actors)
+    {
+        AFortPoiVolume* const Volume = Actor ? Cast<AFortPoiVolume>(Actor) : nullptr;
+        if (Volume && (!Volume->GetBrushComponent() || UnplacedVolumes().Contains(Volume)))
+        {
+            Volumes.Add(Volume);
+        }
+    }
+    if (Volumes.Num() == 0)
+    {
+        return;
+    }
+    const double Started = FPlatformTime::Seconds();
+    RestorePoiVolumes(World, Level);
+    for (AFortPoiVolume* Volume : Volumes)
+    {
+        Volume->PossiblyLateRegisterWithPoiManager(Manager);
+    }
+    UE_LOG(LogFort, Log, TEXT("POI: %d volumes of a level shown during the match took %.2f ms"), Volumes.Num(), (FPlatformTime::Seconds() - Started) * 1000.0);
+#endif
+}
+
+void AFortPoiVolume::PossiblyLateRegisterWithPoiManager(AFortPoiManager* PoiManager)
+{
+    // One for calendar events is the build's own to list: it did so as it was initialized, if they are on.
+    if (!GetFallbackBox().IsValid || (HasEventsEnabledDuring() && EventsEnabledDuring.Num() > 0))
+    {
+        return;
+    }
+    TArray<AFortPoiVolume*>& AllPoiVolumes = PoiManager->AllPoiVolumes;
+    TArray<AFortPoiVolume*>& SmallTickUpdatedPoi = PoiManager->SmallTickUpdatedPoi;
+    AllPoiVolumes.AddUnique(this);
+    // Whatever its size: the grid's cells are made.
+    SmallTickUpdatedPoi.AddUnique(this);
+    UE_LOG(LogFort, Log, TEXT("POI: %s (%s), whose level came in during the match, is on the manager's list"), *GetName(), *DescribeLocationTags());
+}
+
 void AFortPoiManager::HandleMatchHasStarted()
 {
 #if WITH_SERVER_CODE
+    StartedPoiManager() = FWeakObjectPtr(reinterpret_cast<UObject*>(this));
     // Season 11 on: the volumes the world's data didn't place when the world was initialized, tried again now that the
     // calendar's levels have streamed in, and those in such levels themselves (RestorePoiVolumes: 13.00's barges).
     // InitializePoiManager (21.40 0x1491926E0) lists every volume whose EventsEnabledDuring holds, shaped or not, so these

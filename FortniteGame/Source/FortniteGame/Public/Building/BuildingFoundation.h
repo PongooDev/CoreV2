@@ -131,6 +131,11 @@ public:
     DECLARE_FUNCTION(execSetDynamicFoundationTransform);
     DECLARE_FUNCTION(execSetDynamicFoundationEnabled);
 
+    // Core's: the level of a plot turned on in the match is shown (its ULevelStreaming's OnLevelShown, bound in
+    // SetDynamicFoundationEnabled).
+    void OnDynamicLevelShown();
+    DECLARE_FUNCTION(execOnDynamicLevelShown);
+
     // From 6.00: SetDynamicFoundationTransform's native, and from 6.20 SetDynamicFoundationEnabled's, where the build's
     // is the empty stub. Nothing on older builds.
     static void HookNatives();

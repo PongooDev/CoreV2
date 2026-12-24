@@ -93,6 +93,7 @@
 #include "Creative/FortActorOptionsComponent.h"
 #include "Creative/FortCreativeKeyLockComponent.h"
 #include "Creative/FortControllerComponent_Portal.h"
+#include "Creative/FortMatchmakingActor.h"
 #include "Creative/FortPortalComponent.h"
 #include "Creative/FortGameplayMessageDispatcherComponent.h"
 #include "Creative/FortAthenaCreativePortal.h"
@@ -584,6 +585,8 @@ static void InstallHooks()
             UFortPortalComponent::HookNatives();
             UFortPortalComponent::HookVTables();
             UFortControllerComponent_Portal::HookVTables();
+            // 12.50+'s Party Royale bus: its interaction prompt asks for a party, which a server doesn't have.
+            AFortMatchmakingActor::HookVTables();
             // 12.50's Operation: Payload: the route splines and cameras register with the mutator, and its cart (stripped).
             URegisterWithMutatorComponent::HookVTables();
             AFortAthenaMutator_Uranium::HookVTables();

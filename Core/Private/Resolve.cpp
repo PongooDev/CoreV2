@@ -25102,7 +25102,9 @@ bool Finder::ResolveEditActions(void** PlayerControllerVTable)
     }
 
     const uintptr_t Setup = Finder::FunctionStart(Begin);
-    const int32_t Index = Finder::VTableIndex(PlayerControllerVTable, reinterpret_cast<void*>(Setup), 0x300);
+    // APlayerController::Hook has swapped ConsoleKey and SendToConsole in this vtable by now, ahead of this slot (13.40 0x16B
+    // and 0x16C, this one 0x191; 14.00 0x16C, 0x16D and 0x192), and VTableIndex stops at a swapped slot.
+    const int32_t Index = FirstVTableIndex(PlayerControllerVTable, Setup, 0x300);
     if (Index < 0)
     {
         Log::Warning(L"Finder: AFortPlayerController::SetupInputComponent isn't in its class's vtable");

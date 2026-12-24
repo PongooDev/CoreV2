@@ -20912,8 +20912,8 @@ uint8_t* Finder::PawnPendingDestroyLogoutDropCall()
     // vtable, Athena's override 0x1900F40 ends in it): on the authority, when the controller is disconnecting (or has no
     // connection) it calls DropItemsOnPawnDestruction(Logout, the pawn's tags, the pawn, &bool) before Super, at
     // 0x225202C: mov edx, 1; call [rax+1B58h], the slot every controller fills with the shared empty function. Its only
-    // other Logout call (0x1D9AFCE, lea edx, [r9+1]) isn't a controller function. Looked for in the controller's own
-    // vtable functions: a virtual call to the drop's slot right after mov edx, 1.
+    // other Logout call (0x1D9AFCE, lea edx, [r9+1]) is the game state's (OnNetCleanupForPlayerLogoutDropCall). Looked
+    // for in the controller's own vtable functions: a virtual call to the drop's slot right after mov edx, 1.
     // 4.1 (0xF852F8), 5.41 (0x11C9E52) and 6.00 (0x121A602) make the same call, but no tag check follows the drop's slot
     // there (0x2E4, 0x315, 0x319) to confirm it, so the slot is the death handler's own call's.
     const bool bTagCheck = Natives::AFortPlayerController_ShouldDropItemsBasedOnTagsIndex > 0;
@@ -20949,6 +20949,42 @@ uint8_t* Finder::PawnPendingDestroyLogoutDropCall()
     }
     Log::Info(L"Finder: AFortPlayerController::PawnPendingDestroy's logout drop is stripped at 0x{:X} (slot 0x{:X}, from {})", Sites[0] - Finder::ImageBase(), DropSlot,
         bTagCheck ? L"the tag check after it" : L"the death drop's call");
+    return reinterpret_cast<uint8_t*>(Sites[0]);
+}
+
+uint8_t* Finder::OnNetCleanupForPlayerLogoutDropCall()
+{
+    // AFortGameStateZone::OnNetCleanupForPlayer (21.40 slot 361, 0x149E92560; 9.41 slot 0x136, 0x1517080; 12.21 0x1D9AF90),
+    // which AFortPlayerController::OnNetCleanup calls (9.41 0x1960750): DropItemsOnPawnDestruction(Logout, no tags, no pawn,
+    // &bool) and nothing else, a function of 0x6A bytes. Looked for in the game state's own vtable: the drop's slot with
+    // Logout in edx, lea edx, [r9+1] (41 8D 51 01; r9 is the null pawn).
+    const int32_t DropSlot = Natives::AFortPlayerController_ShouldDropItemsBasedOnTagsIndex - 1;
+    void** ZoneVTable = DropSlot > 0 ? CdoVTable(L"/Script/FortniteGame.FortGameStateZone") : nullptr;
+    if (!ZoneVTable)
+    {
+        return nullptr;
+    }
+    std::vector<uintptr_t> Sites;
+    for (int32_t Slot = 0; Slot < 0x300; ++Slot)
+    {
+        const uintptr_t Function = VTableEntry(ZoneVTable, Slot);
+        if (!Function || reinterpret_cast<void*>(Function) == Natives::SharedEmptyFunction || Finder::FunctionStart(Function) != Function)
+        {
+            continue;
+        }
+        const uintptr_t End = Finder::FunctionEnd(Function);
+        const uintptr_t Site = End > Function && End - Function < 0x100 ? FindVirtualCall(Function, End) : 0;
+        if (Site && VirtualSlot(Site) == DropSlot && FindInstruction(Function, Site, { 0x41, 0x8D, 0x51, 0x01 }) && std::find(Sites.begin(), Sites.end(), Site) == Sites.end())
+        {
+            Sites.push_back(Site);
+        }
+    }
+    if (Sites.size() != 1)
+    {
+        Log::Info(L"Finder: AFortGameStateZone::OnNetCleanupForPlayer's stripped logout drop not found ({} candidates for slot 0x{:X})", Sites.size(), DropSlot);
+        return nullptr;
+    }
+    Log::Info(L"Finder: AFortGameStateZone::OnNetCleanupForPlayer's logout drop is stripped at 0x{:X} (slot 0x{:X})", Sites[0] - Finder::ImageBase(), DropSlot);
     return reinterpret_cast<uint8_t*>(Sites[0]);
 }
 

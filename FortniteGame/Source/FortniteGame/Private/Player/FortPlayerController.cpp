@@ -2642,8 +2642,11 @@ void AFortPlayerController::DropItemsOnPawnDestruction(EPawnDestructionReason Re
     // items flagged leave as whole stacks, each its own pickup tossed around the pawn, as Core's other death drops.
     // Two callers reach here: the pawn-death handler (Death) and AFortPlayerController::PawnPendingDestroy (Logout: the
     // pawn of a player who is disconnecting, 12.21 0x2251F60 calls it at 0x225202C with the pawn's tags, the pawn and a
-    // local bool). The other Logout caller (12.21 0x1D9AF90, the game state's, with no tags and no pawn; 11.20 0x1C2DE7C)
-    // keeps the stub: with no pawn there is no place to drop at.
+    // local bool), and before it AFortGameStateZone::OnNetCleanupForPlayer (21.40's name; 9.41 0x1517080, 12.21 0x1D9AF90)
+    // with no tags and no pawn, as the player's connection closes (AFortPlayerController::OnNetCleanup, 9.41 0x1960750).
+    // Inferred: that one means the controller's pawn, which it still has there (21.40 0x14AB76E50 saves the inventory and
+    // destroys the controller after it). It is the only one for a Battle Royale player whose pawn stays in the match
+    // (PawnLeavingGame, 9.41 0x11BF6A0): that pawn is no longer theirs when it goes.
     if (bOutDroppedBackpack)
     {
         *bOutDroppedBackpack = false;
@@ -2741,6 +2744,15 @@ void AFortPlayerController::DropItemsOnPawnDestructionCall(AFortPlayerController
     {
         return;
     }
+    if (!Pawn && Reason == EPawnDestructionReason::Logout)
+    {
+        // Save the World's pawns always go with their player: PawnPendingDestroy's call has their drop and quest save.
+        if (!Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Controller)))
+        {
+            return;
+        }
+        Pawn = Controller->MyFortPawn;
+    }
     // Battle Royale's controllers drop their own way on a death, and move to their body there. A Logout (a leaving
     // player's pawn, after any death drop) drops what bDropOnLogout says in every mode.
     if (Reason == EPawnDestructionReason::Death && Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Controller)))
@@ -2775,6 +2787,10 @@ void AFortPlayerController::HookDropItemsOnPawnDestruction()
     if (uint8_t* Call = Finder::PawnPendingDestroyLogoutDropCall())
     {
         Hooks::RedirectCall(L"AFortPlayerController::PawnPendingDestroy logout inventory drop", Call, reinterpret_cast<void*>(&DropItemsOnPawnDestructionCall));
+    }
+    if (uint8_t* Call = Finder::OnNetCleanupForPlayerLogoutDropCall())
+    {
+        Hooks::RedirectCall(L"AFortGameStateZone::OnNetCleanupForPlayer logout inventory drop", Call, reinterpret_cast<void*>(&DropItemsOnPawnDestructionCall));
     }
 }
 

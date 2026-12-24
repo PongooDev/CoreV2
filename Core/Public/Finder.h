@@ -912,6 +912,8 @@ namespace Finder
     // AFortPlayerController::PawnPendingDestroy's stripped DropItemsOnPawnDestruction(Logout, ...) call (12.21 0x225202C), for a
     // disconnecting player's pawn. Needs the drop's slot from PawnDiedInventoryDropCall (2.5+ builds where it is a virtual call).
     uint8_t* PawnPendingDestroyLogoutDropCall();
+    // The same drop in AFortGameStateZone::OnNetCleanupForPlayer, as the player's connection closes.
+    uint8_t* OnNetCleanupForPlayerLogoutDropCall();
     // From 6.00 (Shadow Stones): AFortPlayerControllerGameplay::StartGhostMode's call to the stripped
     // UFortKismetLibrary::GiveItemToInventoryOwner, which gives the controller the ghost mode item. Null on builds without
     // StartGhostMode.

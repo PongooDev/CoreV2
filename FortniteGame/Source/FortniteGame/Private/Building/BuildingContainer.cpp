@@ -99,6 +99,9 @@ static TMap<FName, float> RolledRandomUpgradeChances;
 // The containers whose random upgrade waits for the match's playlist data (WaitForRandomUpgrade).
 static TArray<FWeakObjectPtr> PlaylistWaitingUpgrades;
 
+// The containers whose tier group changed before the match's playlist data was in (execSetSearchLootTierGroup).
+static TArray<FWeakObjectPtr> PlaylistWaitingTierGroups;
+
 static int32_t FloorLootContainers = 0;
 static int32_t FloorLootPickups = 0;
 static int32_t FloorLootLoadedWeapons = 0;
@@ -800,6 +803,36 @@ static void RollWaitingRandomUpgrades(UWorld* World)
     UE_LOG(LogFortBuilding, Log, TEXT("Rare containers: %d of the %d that waited for the match's playlist are upgraded"), Upgraded, Rolled.Num());
 }
 
+// Picks a container's tier again after its Blueprint changed its tier group.
+static void RollChangedTierGroup(ABuildingContainer* Container)
+{
+    UWorld* const World = Container->GetWorld();
+    AFortGameState* const GameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    const FName PreviousKey = Container->ContainerLootTierKey;
+    // A mode without a live row in the group (the faction chests' in Solid Gold, Close Encounters) leaves the container
+    // searched and hidden, as RollAthenaLootAgain does.
+    const bool bDropsLoot = Container->RollLootTierAgain(GameState && GameState->WorldManager ? static_cast<int32_t>(GameState->WorldLevel) : -1);
+    UE_LOG(LogFortBuilding, Log, TEXT("%s searches %s now: %s instead of loot tier %s"), *Container->GetName(), *static_cast<FName>(Container->SearchLootTierGroup).ToString(),
+        bDropsLoot ? *FString::Printf(TEXT("loot tier %s"), *static_cast<FName>(Container->ContainerLootTierKey).ToString()) : TEXT("no live row, left empty"),
+        *PreviousKey.ToString());
+}
+
+// The containers whose tier group changed while the match's playlist data was still to come pick their tier now.
+static void RollWaitingTierGroups(UWorld* World)
+{
+    TArray<FWeakObjectPtr> Waiting = PlaylistWaitingTierGroups;
+    PlaylistWaitingTierGroups.Empty();
+    for (const FWeakObjectPtr& WeakContainer : Waiting)
+    {
+        ABuildingContainer* const Container = static_cast<ABuildingContainer*>(WeakContainer.Get());
+        if (Container && Container->GetWorld() == World && !Container->IsPendingKill() && !Container->bDestroyed && !Container->LootTestingData
+            && !static_cast<FName>(Container->ContainerLootTierKey).IsNone() && !Container->IsAlreadySearched(nullptr))
+        {
+            RollChangedTierGroup(Container);
+        }
+    }
+}
+
 // True when the floor loot waits for the match's playlist data (InitializeWaitingFloorLoot).
 static bool WaitForPlaylistData(ABuildingContainer* Container)
 {
@@ -828,7 +861,10 @@ void ABuildingContainer::InitializeWaitingFloorLoot(UWorld* World, const wchar_t
 #if WITH_SERVER_CODE
     if (World)
     {
+        // An upgrade writes SearchLootTierGroup, so a container in both lists picks from its upgraded group here, as the
+        // build's SetSearchLootTierGroup does: the group, the upgrade, then the tier.
         RollWaitingRandomUpgrades(World);
+        RollWaitingTierGroups(World);
     }
     if (!World || PlaylistFloorLootWorld.Get() == World)
     {
@@ -963,6 +999,8 @@ void ABuildingContainer::RollAthenaLootAgain(UWorld* World)
     {
         RollWaitingRandomUpgrades(World);
     }
+    // Every container picks its tier again here.
+    PlaylistWaitingTierGroups.Empty();
     int32_t Containers = 0;
     int32_t Emptied = 0;
     for (TObjectIterator<ABuildingContainer> It; It; ++It)
@@ -1391,8 +1429,8 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
 // The faction chests' Blueprint sets their group (Loot_AthenaTreasure_Blue, _Red, _White) once the playlist's data is
 // ready, after PostUpdate picked a tier from Loot_Treasure. Epic's goes on to AthenaPostApplyPlaylistDataTables (21.40
 // 0x149543910 -> 0x14951D270, 14.00 0x21935B0 -> 0x21790D0), whose server part that initialized the tier group again
-// (its parameter is bReInitializeTierGroups; most likely InitializeTierGroupData(New, true)) is stripped. Before the
-// match RollAthenaLootAgain picks from the new group, but a chest whose level streams in later (14.00's Quinjets,
+// (its parameter is bReInitializeTierGroups; most likely InitializeTierGroupData(New, true)) is stripped. Where the match
+// has its own loot tables RollAthenaLootAgain picks from the new group, but a chest whose level streams in later (14.00's Quinjets,
 // Apollo_3x3_quinjet_a) kept an ordinary chest's loot. The Ancient Astronaut's ship does it in the same order (13.30
 // and 13.40, AthenaQuestActor_SW_Main): it spawns its reward chest, then sets Loot_ApolloTreasure_Rare.
 // The build's own native, with its random upgrade roll, runs first.
@@ -1402,22 +1440,22 @@ DEFINE_FUNCTION(ABuildingContainer::execSetSearchLootTierGroup)
     const FName PreviousGroup = Container->SearchLootTierGroup;
     execSetSearchLootTierGroupOG(Context, TheStack, RESULT_PARAM);
 #if WITH_SERVER_CODE
-    const FName TierGroup = Container->SearchLootTierGroup;
-    const FName PreviousKey = Container->ContainerLootTierKey;
     // Without a tier yet, PostUpdate or SpawnLoot picks from the new group.
-    if (TierGroup == PreviousGroup || PreviousKey.IsNone() || Container->Role < ROLE_Authority || Container->bDestroyed || Container->LootTestingData
-        || !AFortGameModeAthena::GetCurrent(Container) || IsPlaylistDataPending(Container) || Container->IsAlreadySearched(nullptr))
+    if (static_cast<FName>(Container->SearchLootTierGroup) == PreviousGroup || static_cast<FName>(Container->ContainerLootTierKey).IsNone() || Container->Role < ROLE_Authority || Container->bDestroyed
+        || Container->LootTestingData || !AFortGameModeAthena::GetCurrent(Container) || Container->IsAlreadySearched(nullptr))
     {
         return;
     }
-    UWorld* const World = Container->GetWorld();
-    AFortGameState* const GameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
-    // A mode without a live row in the faction's group (Solid Gold, Close Encounters) leaves it searched and hidden, as
-    // it does the ones that were there before the match.
-    const bool bDropsLoot = Container->RollLootTierAgain(GameState && GameState->WorldManager ? static_cast<int32_t>(GameState->WorldLevel) : -1);
-    UE_LOG(LogFortBuilding, Log, TEXT("%s searches %s now: %s instead of loot tier %s"), *Container->GetName(), *TierGroup.ToString(),
-        bDropsLoot ? *FString::Printf(TEXT("loot tier %s"), *static_cast<FName>(Container->ContainerLootTierKey).ToString()) : TEXT("no live row, left empty"),
-        *PreviousKey.ToString());
+    // On 12.x the Blueprint's playlist-ready event runs inside the game state's OnCurrentPlaylistLoaded broadcast, before
+    // bPlaylistDataIsLoaded (12.61 0x1993782; 13.00+ sets it first, 14.00 0x1F5C6B1) and Core's ApplyMatchPlaylist: the
+    // pick waits for the match's tables. ApplyMatchPlaylist rolls the world again only where they differ from the
+    // world's (Playlist_Trios has none of its own).
+    if (IsPlaylistDataPending(Container))
+    {
+        PlaylistWaitingTierGroups.AddUnique(FWeakObjectPtr(Container));
+        return;
+    }
+    RollChangedTierGroup(Container);
 #endif
 }
 

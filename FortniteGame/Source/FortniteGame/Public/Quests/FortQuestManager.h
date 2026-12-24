@@ -52,6 +52,8 @@ class EFortQuestObjectiveStatEvent
     DefineUEnumValue(HasAssignedWorker)
     DefineUEnumValue(HasUpgraded)
     DefineUEnumValue(HasConverted)
+    // 11.00 on: a place the player's map discovery has no entry for yet (AFortPoiManager::ProcessTagDeltaForController).
+    DefineUEnumValue(VisitDiscoverPOI)
     DefineUEnumValue(Max_None)
 };
 

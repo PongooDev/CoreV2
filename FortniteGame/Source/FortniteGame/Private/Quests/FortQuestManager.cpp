@@ -124,15 +124,29 @@ static bool bSendingBuildingDamage = false;
 // Set while FlushDamageDone sends the damage recorded against a building: only a row that names a Building.Resource takes it.
 static bool bSendingRecordedBuildingDamage = false;
 
-// Whether the match's playlist keeps its players' quests where they are (Playground's bIgnoreDefaultQuests, CoreV2
-// #344). False before 3.5, whose playlists aren't data assets.
+// Null before 3.5, whose playlists aren't data assets.
+static UFortPlaylistAthena* CurrentPlaylistOf(AFortGameModeAthena* GameMode)
+{
+    UWorld* World = GameMode && AFortGameStateAthena::HasCurrentPlaylist() ? GameMode->GetWorld() : nullptr;
+    AFortGameStateAthena* GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    return GameState ? GameState->GetCurrentPlaylist() : nullptr;
+}
+
+// Whether the match's playlist keeps its players' quests where they are (Playground's bIgnoreDefaultQuests, CoreV2 #344).
 static bool IgnoresDefaultQuests(AFortGameModeAthena* GameMode)
 {
-    UWorld* World = GameMode && AFortGameStateAthena::HasCurrentPlaylist() && UFortPlaylistAthena::HasIgnoreDefaultQuests() ? GameMode->GetWorld() : nullptr;
-    AFortGameStateAthena* GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
-    UFortPlaylistAthena* Playlist = GameState ? GameState->GetCurrentPlaylist() : nullptr;
+    UFortPlaylistAthena* Playlist = UFortPlaylistAthena::HasIgnoreDefaultQuests() ? CurrentPlaylistOf(GameMode) : nullptr;
     return Playlist && Playlist->bIgnoreDefaultQuests;
 }
+
+#if WITH_SERVER_CODE
+// Party Royale's match (12.50+): it has no warmup island and no end, players leave it alive.
+static bool IsSocialMatch(AFortGameModeAthena* GameMode)
+{
+    const UFortPlaylistAthena* Playlist = CurrentPlaylistOf(GameMode);
+    return Playlist && Playlist->IsSocialGameType();
+}
+#endif
 
 #if WITH_SERVER_CODE
 static bool bTraceQuestDamage = false;
@@ -5218,9 +5232,10 @@ static void SaveProgressAfterStatEvent(UFortQuestManager* This, AFortGameModeAth
     // living winner's hold at 21:34:39 (#1128, 12.30: mid-match UpdateQuests resumed, the end-of-match list stayed empty).
     // The death itself ends it from OnPawnDied.
     // Not held in Creative (bEnableCreativeMode, Battle Lab too): its match only ends by leaving, whose pawn death OnPawnDied
-    // takes for a respawning one, and it has no end-of-match screen. The leave's AthenaRank event is flushed.
+    // takes for a respawning one, and it has no end-of-match screen. The leave's AthenaRank event is flushed. Nor in Party
+    // Royale, for the same reasons: only its places' discovery gets here, saved at once as it completes its objective.
     UFortPlayerControllerAthenaXPComponent* XPComponent = PlayerController && UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress()
-        && !AFortPlayerControllerAthena::IsCreativeMatch(GameMode)
+        && !AFortPlayerControllerAthena::IsCreativeMatch(GameMode) && !IsSocialMatch(GameMode)
         ? static_cast<UFortPlayerControllerAthenaXPComponent*>(const_cast<AFortPlayerControllerAthena*>(PlayerController)->XPComponent) : nullptr;
     if (XPComponent && !MatchQuestUpdatesOf(This, reinterpret_cast<UObject*>(GameMode)).bQuestsReported)
     {
@@ -5344,8 +5359,13 @@ static void SendStatEventWithTagsHK(UFortQuestManager* This, const void* CustomS
     // (Athena.Creative) and removes the four team size tags (0xF36970's +0x1028, +0x1030, +0x1038, +0x1050), so the
     // battle pass's Athena.Playlist objectives don't match there while complete_athena_creative_mode and
     // use_tool_creative_mode (context Athena.Creative) do. Creative's events go through with those tags alone.
+    // Party Royale (GameType Social) sets it as well, yet its places' discovery is kept in the profile as the main island's
+    // is: Apollo_Papaya_Locations' volumes name Quest_S11_Discover_Landmarks' visit_papaya_* objectives (VisitDiscoverPOI,
+    // context Athena.Playlist, the parent of its Athena.Playlist.Papaya). Without the event every place was new again in
+    // the next match (CoreV2 #1220). No other objective of 12.50 to 14.00 matches a discovery there.
     const bool bIgnoresDefaultQuests = IgnoresDefaultQuests(GameMode);
-    if (bIgnoresDefaultQuests && !AFortPlayerControllerAthena::IsCreativeMatch(GameMode))
+    const bool bSocialDiscovery = bIgnoresDefaultQuests && Type == EFortQuestObjectiveStatEvent::GetVisitDiscoverPOI() && IsSocialMatch(GameMode);
+    if (bIgnoresDefaultQuests && !bSocialDiscovery && !AFortPlayerControllerAthena::IsCreativeMatch(GameMode))
     {
         TraceQuestDamage(This, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count, L"ignored by playlist");
         static bool bLoggedIgnored = false;
@@ -5375,7 +5395,8 @@ static void SendStatEventWithTagsHK(UFortQuestManager* This, const void* CustomS
     // "Waiting for players".
     const bool bBlueprintStatEvent = Type == EFortQuestObjectiveStatEvent::GetCustom()
         || (bSendingComplexCustomStatEvent && Type == EFortQuestObjectiveStatEvent::GetComplexCustom());
-    if (!bBlueprintStatEvent && !This->CanMakeQuestProgression())
+    // Party Royale has no warmup island, and a place's discovery is sent once a match.
+    if (!bBlueprintStatEvent && !bSocialDiscovery && !This->CanMakeQuestProgression())
     {
         TraceQuestDamage(This, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count, L"ignored during warmup");
         static FWeakObjectPtr LoggedFor;

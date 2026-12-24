@@ -13190,13 +13190,22 @@ static bool ResolveInlinedFortCurieSpatialManager(uintptr_t Attached, uintptr_t 
     // The same for an actor that joins a fire (0x225CD58, 13.30 0x22C7C28): lea r15, [rbx+18h] (the fire's actors);
     // mov rcx, r15; lea rdx, [rbp-20h]; call. Its neighbours go to the array at 0x225CF0F (0x22C7DDF): lea rcx,
     // [rbx+118h]; mov edx, r15d; call.
-    const uintptr_t Join = FindInstruction(Attached, AttachedEnd, { 0x4C, 0x8D, 0x7B, -1, 0x49, 0x8B, 0xCF, 0x48, 0x8D, 0x55, -1, 0xE8 });
-    const uintptr_t JoinGrow = Join ? FindInstruction(Join, AttachedEnd, { 0x48, 0x8D, 0x8B, -1, -1, 0x00, 0x00, 0x41, 0x8B, 0xD7, 0xE8 }) : 0;
-    const ptrdiff_t PendingFromActors = JoinGrow ? *reinterpret_cast<const int32_t*>(JoinGrow + 3) - static_cast<int8_t>(Byte(Join + 3)) : 0;
-    if (Join && PendingFromActors > 0 && !FindInstruction(Join + 1, AttachedEnd, { 0x4C, 0x8D, 0x7B, -1, 0x49, 0x8B, 0xCF, 0x48, 0x8D, 0x55, -1, 0xE8 }))
+    const auto FindJoin = [Attached, AttachedEnd, &OutCalls](const std::initializer_list<int32_t>& Pattern, int32_t ActorsAt, int32_t CallAt)
     {
-        OutCalls.AddToFireAttached = reinterpret_cast<uint8_t*>(Join + 11);
-        OutCalls.PendingFromActors = PendingFromActors;
+        const uintptr_t Join = FindInstruction(Attached, AttachedEnd, Pattern);
+        const uintptr_t Grow = Join ? FindInstruction(Join, AttachedEnd, { 0x48, 0x8D, 0x8B, -1, -1, 0x00, 0x00, 0x41, 0x8B, 0xD7, 0xE8 }) : 0;
+        const ptrdiff_t PendingFromActors = Grow ? *reinterpret_cast<const int32_t*>(Grow + 3) - static_cast<int8_t>(Byte(Join + ActorsAt)) : 0;
+        if (Join && PendingFromActors > 0 && !FindInstruction(Join + 1, AttachedEnd, Pattern))
+        {
+            OutCalls.AddToFireAttached = reinterpret_cast<uint8_t*>(Join + CallAt);
+            OutCalls.PendingFromActors = PendingFromActors;
+        }
+        return Join != 0;
+    };
+    if (!FindJoin({ 0x4C, 0x8D, 0x7B, -1, 0x49, 0x8B, 0xCF, 0x48, 0x8D, 0x55, -1, 0xE8 }, 3, 11))
+    {
+        // 14.00 (0x23AAFBA): lea rdx, [rbp-10h]; lea rcx, [rbx+18h]; call; mov r9, [rbp-8]; test r9, r9.
+        FindJoin({ 0x48, 0x8D, 0x55, -1, 0x48, 0x8D, 0x4B, -1, 0xE8, -1, -1, -1, -1, 0x4C, 0x8B, 0x4D, -1, 0x4D, 0x85, 0xC9 }, 7, 8);
     }
 
     // The copy of ABuildingSMActor::AttachedBuildingActors (0x2254DC0, called at 0x2267C09): reads the array and its count.

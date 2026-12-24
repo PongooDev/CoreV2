@@ -3890,15 +3890,7 @@ static void SendDamageEvent(UFortQuestManager* QuestManager, AActor* DamagedActo
     QuestManager->GetSourceAndContextTags(SourceTags, ContextTags);
     SourceTags.AppendTags(DamageTags);
     FGameplayTagContainer TargetTags;
-    static UFunction* const OwnedTags = FindObject<UFunction>(nullptr, L"/Script/GameplayTags.GameplayTagAssetInterface:GetOwnedGameplayTags");
-    if (OwnedTags)
-    {
-        Reflection::FParams Params(OwnedTags, true);
-        if (Params.Call(Victim))
-        {
-            TargetTags.AppendTags(Params.Take<FGameplayTagContainer>(L"TagContainer"));
-        }
-    }
+    UFortQuestManager::AppendOwnedGameplayTags(Victim, TargetTags);
     AFortPlayerController* const VictimController = VictimPawn ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(VictimPawn->Controller))) : nullptr;
     UFortRegisteredPlayerInfo* const VictimInfo = VictimController ? static_cast<UFortRegisteredPlayerInfo*>(VictimController->MyPlayerInfo) : nullptr;
     if (UFortQuestManager* const VictimQuests = VictimInfo ? VictimInfo->GetAthenaQuestManager() : nullptr)

@@ -1337,18 +1337,6 @@ bool FCoreAthenaBotManager::IsWarmup()
     return Instance && !Instance->bAircraftStarted;
 }
 
-// An actor's own gameplay tags (IGameplayTagAssetInterface::GetOwnedGameplayTags, through its reflected function,
-// whose exec finds the actor's interface).
-static void AppendOwnedGameplayTags(UObject* Actor, FGameplayTagContainer& Tags)
-{
-    static UFunction* Function = FindObject<UFunction>(nullptr, L"/Script/GameplayTags.GameplayTagAssetInterface:GetOwnedGameplayTags");
-    Reflection::FParams Params(Function, true);
-    if (Actor && Function && Params.Call(Actor))
-    {
-        Tags.AppendTags(Params.Take<FGameplayTagContainer>(L"TagContainer"));
-    }
-}
-
 void FCoreAthenaBotManager::AddKillEventTags(const UObject* Target, AController* Killer, FGameplayTagContainer& TargetTags, FGameplayTagContainer& SourceTags)
 {
 #if WITH_SERVER_CODE
@@ -1363,7 +1351,7 @@ void FCoreAthenaBotManager::AddKillEventTags(const UObject* Target, AController*
     {
         return;
     }
-    AppendOwnedGameplayTags(reinterpret_cast<UObject*>(Bot->GetPawn()), TargetTags);
+    UFortQuestManager::AppendOwnedGameplayTags(reinterpret_cast<UObject*>(Bot->GetPawn()), TargetTags);
     UAthenaCharacterItemDefinition* Character = Cast<UAthenaCharacterItemDefinition>(Bot->GetLoadoutCharacter());
     if (UFortHeroType* Hero = Character ? static_cast<UFortHeroType*>(Character->HeroDefinition) : nullptr)
     {

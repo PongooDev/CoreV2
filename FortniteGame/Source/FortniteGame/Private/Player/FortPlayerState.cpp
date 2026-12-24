@@ -765,6 +765,16 @@ AActor* AFortPlayerStateAthena::StoreDeath(AFortPawn* DeadPawn, AController* Ins
         // The store copies the tags into the player state's; this raw copy only points at the pawn's for that copy.
         FMemory::Memcpy(&static_cast<FGameplayTagContainer&>(NewInfo.DeathTags), &DamageTags, sizeof(FGameplayTagContainer));
     }
+    FGameplayTagContainer FinisherTags;
+    FGameplayTagContainer VictimTags;
+    if (FDeathInfo::HasPawnTags())
+    {
+        AFortPlayerStateAthena* const FinisherState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(Eliminator));
+        FDeathInfo::GetPawnTags(FinisherState && FinisherState != this ? static_cast<AFortPawn*>(FinisherState->GetCurrentPawn()) : Cast<AFortPawn>(reinterpret_cast<UObject*>(Eliminator)), FinisherTags);
+        FDeathInfo::GetPawnTags(DeadPawn, VictimTags);
+        FMemory::Memcpy(&static_cast<FGameplayTagContainer&>(NewInfo.FinisherOrDownerTags), &FinisherTags, sizeof(FGameplayTagContainer));
+        FMemory::Memcpy(&static_cast<FGameplayTagContainer&>(NewInfo.VictimTags), &VictimTags, sizeof(FGameplayTagContainer));
+    }
     SetDeathInfo(NewInfo);
 
     AFortPlayerStateAthena* const KillerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(Eliminator));

@@ -13973,6 +13973,11 @@ void FCoreAthenaBotController::OnPossesedPawnDied(AFortPlayerStateAthena* Killer
         {
             DeathInfo.DeathTags = Pawn->DeathTags;
         }
+        if (Pawn && FDeathInfo::HasPawnTags())
+        {
+            FDeathInfo::GetPawnTags(KillerState && KillerState != PlayerState ? static_cast<AFortPawn*>(KillerState->GetCurrentPawn()) : nullptr, DeathInfo.FinisherOrDownerTags);
+            FDeathInfo::GetPawnTags(Pawn, DeathInfo.VictimTags);
+        }
         if (FDeathInfo::HasDistance())
         {
             AFortPlayerPawn* KillerPawn = KillerState && KillerState != PlayerState ? KillerState->GetCurrentPawn() : nullptr;

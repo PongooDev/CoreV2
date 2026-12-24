@@ -30985,7 +30985,8 @@ bool Finder::ResolveAthenaPawnDiedLive(ptrdiff_t PlaceOffset, ptrdiff_t SecondsA
     void** PawnVTable = CdoVTable(L"/Script/FortniteGame.FortPlayerPawnAthena");
     uintptr_t GetDeathCause = 0;
     bool bStaticDeathCause = false;
-    FirstVTableIndexWhere(PawnVTable, [&](uintptr_t Entry)
+    int32_t ClearWindow = 0x30;
+    const auto FindsDeathCause = [&](uintptr_t Entry)
     {
         const uintptr_t End = Finder::FunctionStart(Entry) == Entry ? Finder::FunctionEnd(Entry) : 0;
         for (uintptr_t Site = Entry; End && Site + 0x18 <= End; ++Site)
@@ -31014,7 +31015,7 @@ bool Finder::ResolveAthenaPawnDiedLive(ptrdiff_t PlaceOffset, ptrdiff_t SecondsA
             // mov byte ptr [rsp + Info.DeathCause], al; call 0xAF8BF0; mov [rsp + Info.DeathCircumstance], eax; ...;
             // mov byte ptr [rsp + Info.bDBNO], 1.
             bool bClearsFlag = false;
-            for (uintptr_t Clear = Site - 2; Clear + 0x30 >= Site && !bClearsFlag; --Clear)
+            for (uintptr_t Clear = Site - 2; Clear + ClearWindow >= Site && !bClearsFlag; --Clear)
             {
                 bClearsFlag = (Byte(Clear) == 0x33 || Byte(Clear) == 0x31) && Byte(Clear + 1) == 0xD2;
             }
@@ -31044,7 +31045,14 @@ bool Finder::ResolveAthenaPawnDiedLive(ptrdiff_t PlaceOffset, ptrdiff_t SecondsA
             }
         }
         return false;
-    });
+    };
+    // 14.10 (CL-14312695 0x207D830) empties FDeathInfo's new FinisherOrDownerTags and VictimTags between the two: xor edx,
+    // edx at 0x207DE21, call ToDeathCause at 0x207DE76.
+    if (FirstVTableIndexWhere(PawnVTable, FindsDeathCause) < 0)
+    {
+        ClearWindow = 0x60;
+        FirstVTableIndexWhere(PawnVTable, FindsDeathCause);
+    }
 
     // The controller's TeamMembers fill (1.9.1 slot 0x331, 0x41F270; 1.9 0x32E), which the handler calls first in squads:
     // when TeamMembers is empty ("cmp dword ptr [rcx + TeamMembers.Num], 0"), it adds the game state's player states and

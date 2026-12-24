@@ -204,6 +204,16 @@ bool FDeathInfo::FinisherOrDownerIsAnyActor()
     return bAnyActor;
 }
 
+void FDeathInfo::GetPawnTags(AFortPawn* Pawn, FGameplayTagContainer& OutTags)
+{
+    FGameplayTagContainer Tags;
+    if (UAbilitySystemComponent* const AbilitySystem = Pawn ? static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent) : nullptr)
+    {
+        AbilitySystem->GetOwnedGameplayTags(Tags);
+    }
+    OutTags = Tags;
+}
+
 void AFortPlayerControllerAthena::SpectateOnDeath()
 {
     Reflection::FParams Params(StaticFunction_SpectateOnDeath());
@@ -948,6 +958,16 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
                 // The stored info's tags are the damage's, which the store (8.30 0xF9DB30) copies into the player
                 // state's; this raw copy only points at them for that copy and is never destroyed.
                 FMemory::Memcpy(&static_cast<FGameplayTagContainer&>(DeathInfo.DeathTags), &DamageTags, sizeof(FGameplayTagContainer));
+            }
+            FGameplayTagContainer FinisherTags;
+            FGameplayTagContainer VictimTags;
+            if (FDeathInfo::HasPawnTags())
+            {
+                AController* const Finisher = Downer ? Downer : Instigator;
+                FDeathInfo::GetPawnTags(Finisher && Finisher != this ? Cast<AFortPawn>(reinterpret_cast<UObject*>(Finisher->GetPawn())) : nullptr, FinisherTags);
+                FDeathInfo::GetPawnTags(DeadPawn, VictimTags);
+                FMemory::Memcpy(&static_cast<FGameplayTagContainer&>(DeathInfo.FinisherOrDownerTags), &FinisherTags, sizeof(FGameplayTagContainer));
+                FMemory::Memcpy(&static_cast<FGameplayTagContainer&>(DeathInfo.VictimTags), &VictimTags, sizeof(FGameplayTagContainer));
             }
             AthenaState->SetDeathInfo(DeathInfo);
             const FVector DeathLocation = FDeathInfo::HasDeathLocation() ? static_cast<FVector>(DeathInfo.DeathLocation) : FVector(0.0f, 0.0f, 0.0f);

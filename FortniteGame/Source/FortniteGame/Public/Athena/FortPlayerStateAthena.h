@@ -86,6 +86,10 @@ struct FDeathInfo
     DefineUProperty(int32_t, DeathCircumstance)
     // 8.30 (CL-5793395) drops DeathCircumstance for the damage's tags, which its DBNO handling (0xFAD994) copies in.
     DefineUProperty(FGameplayTagContainer, DeathTags)
+    // From 14.10 (CL-14312695, 0x50 to 0x90 bytes): the gameplay tags the finisher's (or downer's) pawn and the dead
+    // player's own had, which the knock (0x207D830) asks their ability systems for (0x207DFE8, 0x207E0A3).
+    DefineUProperty(FGameplayTagContainer, FinisherOrDownerTags)
+    DefineUProperty(FGameplayTagContainer, VictimTags)
 
 public:
     static bool HasDowner() { return Member_Downer.IsAvailable(); }
@@ -94,6 +98,8 @@ public:
     static bool HasInitialized() { return Member_bInitialized.IsAvailable(); }
     static bool HasDeathCircumstance() { return Member_DeathCircumstance.IsAvailable(); }
     static bool HasDeathTags() { return Member_DeathTags.IsAvailable(); }
+    static bool HasPawnTags() { return Member_FinisherOrDownerTags.IsAvailable() && Member_VictimTags.IsAvailable(); }
+    static void GetPawnTags(AFortPawn* Pawn, FGameplayTagContainer& OutTags);
     static bool IsReadable()
     {
         return Member_FinisherOrDowner.IsAvailable() && Member_bDBNO.IsAvailable();

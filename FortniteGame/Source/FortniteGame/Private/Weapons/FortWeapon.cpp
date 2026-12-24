@@ -1,5 +1,11 @@
 #include "pch.h"
 #include "Weapons/FortWeapon.h"
+#include "AbilitySystemBlueprintLibrary.h"
+#include "AbilitySystemComponent.h"
+#include "Athena/FortGameModeAthena.h"
+#include "FortKismetLibrary.h"
+#include "Pawns/FortPawn.h"
+#include "Hooks.h"
 #include "Items/FortItemDefinition.h"
 #include "Templates/Casts.h"
 #include "Weapons/FortProjectileAthena.h"
@@ -81,9 +87,198 @@ DEFINE_FUNCTION(AFortWeapon::execTryReloadAmmoFromAbility)
     P_NATIVE_END;
 }
 
+#if WITH_SERVER_CODE
+// The abilities behind the handles, through the build's own UAbilitySystemComponent::ClearAbility (14.10 0x9F4BE0): it runs
+// for each ability a set gave, so the handles go in as a set's.
+static void ClearAbilities(UAbilitySystemComponent* AbilitySystemComponent, const TArray<FGameplayAbilitySpecHandle>& Handles)
+{
+    if (Handles.Num() == 0)
+    {
+        return;
+    }
+    UScriptStruct* const HandleStruct = FFortAbilitySetHandle::StaticStruct();
+    TArray<uint8_t> Storage;
+    Storage.AddZeroed(HandleStruct->GetStructureSize());
+    HandleStruct->InitializeStruct(Storage.GetData());
+    FFortAbilitySetHandle& SetHandle = *reinterpret_cast<FFortAbilitySetHandle*>(Storage.GetData());
+    SetHandle.TargetAbilitySystemComponent = TWeakObjectPtr<UAbilitySystemComponent>(AbilitySystemComponent);
+    SetHandle.GrantedAbilityHandles = Handles;
+    UFortKismetLibrary::UnequipFortAbilitySet(SetHandle);
+    HandleStruct->DestroyStruct(Storage.GetData());
+}
+#endif
+
+bool AFortWeapon::ShouldRemoveGrantedAbilities(EFortWeaponAbilityRemovalReason Reason) const
+{
+    const EFortWeaponAbilityRemovalPolicy Policy = (&GetMember_GrantedAbilityRemovalPolicy())[Reason];
+    if (Policy == EFortWeaponAbilityRemovalPolicy::GetRemove() || Policy == EFortWeaponAbilityRemovalPolicy::GetPersist())
+    {
+        return Policy == EFortWeaponAbilityRemovalPolicy::GetRemove();
+    }
+    // GameDefault: 14.00's rule (OnUnEquip 0x2D01DA0), all or nothing. A weapon put away in Battle Royale keeps everything
+    // until it is destroyed, unless it has equipped abilities or sets: then its primary, secondary, reload and impact
+    // abilities go with them, and OnEquip gives all of them again. Save the World takes everything each time.
+    return !(Reason == EFortWeaponAbilityRemovalReason::GetUnequipped()) || !AFortGameModeAthena::GetCurrent(this)
+        || EquippedAbilityHandles.Num() > 0 || EquippedAbilitySetHandles.Num() > 0;
+}
+
+void AFortWeapon::RemoveGrantedAbilities(EFortWeaponAbilityRemovalReason Reason)
+{
+#if WITH_SERVER_CODE
+    // 14.00's body (CL-14211474 0x2D06E90).
+    APawn* const Pawn = Instigator;
+    if (Role != ROLE_Authority || !WeaponData || !Pawn || !Pawn->IsA(AFortPawn::StaticClass()) || !ShouldRemoveGrantedAbilities(Reason))
+    {
+        return;
+    }
+    UAbilitySystemComponent* const AbilitySystemComponent = UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Pawn);
+    if (!AbilitySystemComponent)
+    {
+        return;
+    }
+    TArray<FGameplayAbilitySpecHandle> Handles;
+    for (FGameplayAbilitySpecHandle* const Handle : { &GetMember_PrimaryAbilitySpecHandle(), &GetMember_SecondaryAbilitySpecHandle(), &GetMember_ReloadAbilitySpecHandle(), &GetMember_ImpactAbilitySpecHandle() })
+    {
+        if (Handle->IsValid())
+        {
+            Handles.Add(*Handle);
+            // OnEquip gives an ability again only where its handle is unset.
+            *Handle = FGameplayAbilitySpecHandle();
+        }
+    }
+    TArray<FGameplayAbilitySpecHandle>& EquippedHandles = EquippedAbilityHandles;
+    for (const FGameplayAbilitySpecHandle& Handle : EquippedHandles)
+    {
+        if (Handle.IsValid())
+        {
+            Handles.Add(Handle);
+        }
+    }
+    EquippedHandles.Empty();
+    if (UFortAdvancedMeleeComponent::StaticClass() && UFortAdvancedMeleeComponent::HasFightListHandles())
+    {
+        for (UActorComponent* const Component : GetComponentsByClass(UFortAdvancedMeleeComponent::StaticClass()))
+        {
+            TArray<FGameplayAbilitySpecHandle>& FightListHandles = static_cast<UFortAdvancedMeleeComponent*>(Component)->FightListHandles;
+            for (const FGameplayAbilitySpecHandle& Handle : FightListHandles)
+            {
+                Handles.Add(Handle);
+            }
+            FightListHandles.Empty();
+        }
+    }
+    ClearAbilities(AbilitySystemComponent, Handles);
+    TStructArray<FFortAbilitySetHandle>& SetHandles = EquippedAbilitySetHandles;
+    const int32_t NumSets = SetHandles.Num();
+    for (int32_t Index = 0; Index < NumSets; ++Index)
+    {
+        UFortKismetLibrary::UnequipFortAbilitySet(SetHandles[Index]);
+    }
+    SetHandles.Empty();
+    if (Handles.Num() > 0 || NumSets > 0)
+    {
+        static bool bLogged = false;
+        if (!bLogged)
+        {
+            bLogged = true;
+            UE_LOG(LogFortWeapon, Log, TEXT("RemoveGrantedAbilities: %s (%s) takes %d abilities and %d ability sets from %s (logged once)"), *GetName(), *Reason.ToString(), Handles.Num(), NumSets, *Pawn->GetName());
+        }
+    }
+#endif
+}
+
+void AFortWeapon::OnUnEquipRemoveAbilities(AFortWeapon* This)
+{
+    ClearMobileProjectileTrajectory(This);
+    This->RemoveGrantedAbilities(EFortWeaponAbilityRemovalReason::GetUnequipped());
+}
+
+void AFortWeapon::EndPlayRemoveAbilities(AFortWeapon* This)
+{
+    ClearMobileProjectileTrajectory(This);
+    // 14.00 asks for EEndPlayReason::Destroyed, which this call isn't given.
+    if (This->bActorIsBeingDestroyed)
+    {
+        This->RemoveGrantedAbilities(EFortWeaponAbilityRemovalReason::GetEndPlay());
+    }
+}
+
+void AFortWeapon::HookAbilityRemoval()
+{
+#if WITH_SERVER_CODE
+    // 14.10 (CL-14312695) compiled the removal of a weapon's abilities out of OnUnEquip (0x2DA8680, slot 0xF1) and EndPlay
+    // (0x2D91520, slot 0x67) with no call left, while OnEquip (0x2DA5C50) still gives them: they stayed on the pawn after the
+    // weapon was put away, dropped or destroyed, and each weapon added its own. 14.00 has one function in both places
+    // (0x2D06E90), which clears the mobile trajectory first; 14.10 keeps that half (0x2D8C480), called from the same two
+    // places and nowhere else, so the removal follows it there. What replaced bRemoveAbilitiesWhenRemovedFromInventory is
+    // GrantedAbilityRemovalPolicy, which only PostLoad (0x2DABB60) touches. Its RemovedFromInventory has no place of its own
+    // here: 14.00 had none either, the weapon is destroyed then.
+    if (!StaticClass() || !Member_GrantedAbilityRemovalPolicy.IsAvailable() || ClearMobileProjectileTrajectory)
+    {
+        return;
+    }
+    if (!Member_PrimaryAbilitySpecHandle.IsAvailable() || !Member_SecondaryAbilitySpecHandle.IsAvailable() || !Member_ReloadAbilitySpecHandle.IsAvailable() || !Member_ImpactAbilitySpecHandle.IsAvailable()
+        || !Member_EquippedAbilityHandles.IsAvailable() || !Member_EquippedAbilitySetHandles.IsAvailable() || !FFortAbilitySetHandle::StaticStruct() || !FFortAbilitySetHandle::HasGrantedAbilityHandles()
+        || !UFortKismetLibrary::FindStaticFunction_UnequipFortAbilitySet() || !AActor::HasActorIsBeingDestroyed())
+    {
+        UE_LOG(LogFortWeapon, Error, TEXT("Finder: AFortWeapon's ability removal is stripped and not restored (a member is missing)"));
+        return;
+    }
+    // EndPlay is the one AActor virtual AFortWeapon overrides that calls a function reading PrimaryAbilitySpecHandle. Where
+    // that function reads EquippedAbilityHandles too, it is 14.00's and still does the work.
+    void** const VTable = *reinterpret_cast<void***>(StaticClass()->GetDefaultObject());
+    void** const ActorVTable = *reinterpret_cast<void***>(AActor::StaticClass()->GetDefaultObject());
+    constexpr int32_t MaxActorSlots = 0xA0;
+    TSet<uintptr_t> Seen;
+    uintptr_t EndPlayCall = 0;
+    uintptr_t Trajectory = 0;
+    int32_t Matches = 0;
+    for (int32_t Index = 0; Index < MaxActorSlots; ++Index)
+    {
+        const uintptr_t Function = reinterpret_cast<uintptr_t>(VTable[Index]);
+        if (VTable[Index] == ActorVTable[Index] || Function < Finder::TextBegin() || Function >= Finder::TextEnd() || Seen.Contains(Function))
+        {
+            continue;
+        }
+        Seen.Add(Function);
+        for (const auto& [Call, Target] : Finder::DecodedDirectCalls(Function))
+        {
+            if (Seen.Contains(Target))
+            {
+                continue;
+            }
+            Seen.Add(Target);
+            if (Finder::ReadsMemberAt(Target, Member_PrimaryAbilitySpecHandle.GetOffsetChecked()))
+            {
+                EndPlayCall = Call;
+                Trajectory = Target;
+                ++Matches;
+            }
+        }
+    }
+    const auto Calls = Trajectory ? Finder::CallsTo(Trajectory, false) : decltype(Finder::CallsTo(0, false))();
+    if (Matches != 1 || Calls.size() != 2 || (Calls[0] != EndPlayCall && Calls[1] != EndPlayCall))
+    {
+        UE_LOG(LogFortWeapon, Error, TEXT("Finder: AFortWeapon's ability removal is stripped and not restored (%d candidates, %d calls)"), Matches, static_cast<int32_t>(Calls.size()));
+        return;
+    }
+    if (Finder::ReadsMemberAt(Trajectory, Member_EquippedAbilityHandles.GetOffsetChecked()))
+    {
+        return;
+    }
+    const uintptr_t OnUnEquipCall = Calls[0] == EndPlayCall ? Calls[1] : Calls[0];
+    ClearMobileProjectileTrajectory = reinterpret_cast<decltype(ClearMobileProjectileTrajectory)>(Trajectory);
+    const bool bOnUnEquip = Hooks::RedirectCall(L"AFortWeapon::OnUnEquip RemoveGrantedAbilities", reinterpret_cast<uint8_t*>(OnUnEquipCall), reinterpret_cast<void*>(&OnUnEquipRemoveAbilities));
+    const bool bEndPlay = Hooks::RedirectCall(L"AFortWeapon::EndPlay RemoveGrantedAbilities", reinterpret_cast<uint8_t*>(EndPlayCall), reinterpret_cast<void*>(&EndPlayRemoveAbilities));
+    UE_LOG(LogFortWeapon, Log, TEXT("Finder: AFortWeapon's ability removal is stripped, restored in OnUnEquip (0x%llX: %s) and EndPlay (0x%llX: %s)"),
+        static_cast<unsigned long long>(OnUnEquipCall - Finder::ImageBase()), bOnUnEquip ? TEXT("yes") : TEXT("no"), static_cast<unsigned long long>(EndPlayCall - Finder::ImageBase()), bEndPlay ? TEXT("yes") : TEXT("no"));
+#endif
+}
+
 void AFortWeapon::HookNatives()
 {
 #if WITH_SERVER_CODE
+    HookAbilityRemoval();
     // Its exec is shared with other stubs, so the UFunction gets its own native.
     UFunction* const Function = FindStaticFunction_TryReloadAmmoFromAbility();
     if (!Function || !Finder::ExecRunsStub(Function))

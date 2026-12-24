@@ -116,6 +116,8 @@ public:
     // The game state's answer for the two (13.00 0x235D1C0: its slot 0x770). False where the build has no OnSameTeam.
     static bool OnSameTeam(const AActor* ActorA, const AActor* ActorB);
     static void EquipFortAbilitySet(TScriptInterface<IAbilitySystemInterface> AbilitySystemInterfaceActor, UFortAbilitySet* AbilitySet, UObject* OverrideSourceObject, FFortAbilitySetHandle& OutHandle);
+    // Takes back what the handle's set gave. Handle itself is left as it is: the function works on a copy.
+    static void UnequipFortAbilitySet(const FFortAbilitySetHandle& AbilitySetHandle);
     static AFortAIDirector* GetAIDirector(UObject* WorldContextObject);
     static AFortAIGoalManager* GetAIGoalManager(UObject* WorldContextObject);
     // 9.10 on, native: whether InActor stands in one of the match's Hot Spots (9.41 0x1572C70: the POI grid's tags there have

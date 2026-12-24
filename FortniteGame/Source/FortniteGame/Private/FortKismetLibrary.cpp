@@ -63,6 +63,15 @@ void UFortKismetLibrary::EquipFortAbilitySet(TScriptInterface<IAbilitySystemInte
     }
 }
 
+void UFortKismetLibrary::UnequipFortAbilitySet(const FFortAbilitySetHandle& AbilitySetHandle)
+{
+    Reflection::FParams Params(StaticFunction_UnequipFortAbilitySet(), true);
+    if (Params.CopyStruct(L"AbilitySetHandle", &AbilitySetHandle))
+    {
+        Params.Call(StaticClass()->GetDefaultObject());
+    }
+}
+
 AFortAIDirector* UFortKismetLibrary::GetAIDirector(UObject* WorldContextObject)
 {
     return AFortAIDirector::GetCurrent(WorldContextObject);

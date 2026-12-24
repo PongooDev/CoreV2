@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Abilities/FortAbilitySet.h"
+#include "Components/ActorComponent.h"
 #include "GameFramework/Actor.h"
 #include "GameplayAbilitySpec.h"
 #include "Misc/Guid.h"
@@ -7,6 +9,31 @@
 
 class UAnimMontage;
 class UFortWeaponItemDefinition;
+
+// 14.10+.
+class EFortWeaponAbilityRemovalPolicy
+{
+    DefineUnrealEnum(EFortWeaponAbilityRemovalPolicy, FortniteGame)
+    DefineUEnumValue(Remove)
+    DefineUEnumValue(Persist)
+};
+
+class EFortWeaponAbilityRemovalReason
+{
+    DefineUnrealEnum(EFortWeaponAbilityRemovalReason, FortniteGame)
+    DefineUEnumValue(EndPlay)
+    DefineUEnumValue(Unequipped)
+};
+
+// 14.10+: a melee weapon's own abilities, given as it is equipped.
+class UFortAdvancedMeleeComponent : public UActorComponent
+{
+    DefineUnrealClass(UFortAdvancedMeleeComponent, FortniteGame)
+
+public:
+    DefineUProperty(TArray<FGameplayAbilitySpecHandle>, FightListHandles)
+    static bool HasFightListHandles() { return Member_FightListHandles.IsAvailable(); }
+};
 
 class AFortWeapon : public AActor
 {
@@ -35,6 +62,14 @@ public:
     DefineUProperty(FGameplayAbilitySpecHandle, PrimaryAbilitySpecHandle)
     DefineUProperty(UObject*, ActiveAbility)
     static bool HasPrimaryAbilitySpecHandle() { return Member_PrimaryAbilitySpecHandle.IsAvailable(); }
+    // The rest of what OnEquip gives the owner's ability system.
+    DefineUProperty(FGameplayAbilitySpecHandle, SecondaryAbilitySpecHandle)
+    DefineUProperty(FGameplayAbilitySpecHandle, ReloadAbilitySpecHandle)
+    DefineUProperty(FGameplayAbilitySpecHandle, ImpactAbilitySpecHandle)
+    DefineUProperty(TArray<FGameplayAbilitySpecHandle>, EquippedAbilityHandles)
+    DefineUStructArrayProperty(FFortAbilitySetHandle, EquippedAbilitySetHandles)
+    // 14.10+: the first of a fixed array, one for each EFortWeaponAbilityRemovalReason. Nothing in the build reads it.
+    DefineUProperty(EFortWeaponAbilityRemovalPolicy, GrantedAbilityRemovalPolicy)
     DefineBitfieldUProperty(bPendingDestroyDueToDurability)
     DefineBitfieldUProperty(bPendingDestroyDueToDurabilityOrStackCount)
 
@@ -53,6 +88,8 @@ public:
     bool TryReloadAmmoFromAbility();
     DECLARE_FUNCTION(execTryReloadAmmoFromAbility);
     static void HookNatives();
+    // Takes back what OnEquip gave the owner's ability system (14.10+, see HookAbilityRemoval; Epic's name isn't known).
+    void RemoveGrantedAbilities(EFortWeaponAbilityRemovalReason Reason);
     void DestroyedDueToDurability();
     bool IsPendingDestroyDueToDurability() const;
     void SetPendingDestroyDueToDurability();
@@ -66,6 +103,12 @@ public:
 
 private:
     static Reflection::FMemberInfo& PendingDestroyDueToDurabilityMember();
+    static void HookAbilityRemoval();
+    bool ShouldRemoveGrantedAbilities(EFortWeaponAbilityRemovalReason Reason) const;
+    // AFortWeapon::ClearMobileProjectileTrajectory (Core's name for it), and what its calls in OnUnEquip and EndPlay run instead.
+    static inline void (*ClearMobileProjectileTrajectory)(AFortWeapon* This) = nullptr;
+    static void OnUnEquipRemoveAbilities(AFortWeapon* This);
+    static void EndPlayRemoveAbilities(AFortWeapon* This);
 };
 
 class ABuildingSMActor;

@@ -64,6 +64,9 @@ public:
     DefineBitfieldUProperty(bCanBeDamaged)
     DefineBitfieldUProperty(bActorEnableCollision)
     DefineBitfieldUProperty(bAllowReceiveTickEventOnDedicatedServer)
+    // Set as DestroyActor begins, before EndPlay.
+    DefineBitfieldUProperty(bActorIsBeingDestroyed)
+    static bool HasActorIsBeingDestroyed() { return Member_bActorIsBeingDestroyed.IsAvailable(); }
     DefineUProperty(FName, NetDriverName)
     DefineUProperty(TEnumAsByte<ENetRole>, Role)
     static ptrdiff_t RoleOffset() { return Member_Role.GetOffsetChecked(); }

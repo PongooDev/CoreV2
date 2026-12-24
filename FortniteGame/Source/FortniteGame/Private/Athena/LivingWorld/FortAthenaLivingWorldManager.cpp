@@ -399,7 +399,8 @@ void UFortAthenaLivingWorldManager::RegisterPatrolPathProviders()
 
 int32_t UFortAthenaLivingWorldManager::GetSafeZonePhase() const
 {
-    const AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(static_cast<UObject*>(CachedGameState));
+    // The manager is a component of the game state. CachedGameState isn't there to read: 14.10 took storm circle 1 for 0.
+    const AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GetOwner()));
     return GameState ? static_cast<int32_t>(GameState->SafeZonePhase) : 0;
 }
 
@@ -419,7 +420,7 @@ bool UFortAthenaLivingWorldManager::IsEventActive(const FFortAthenaLivingWorldEv
     {
         return Now >= *Time;
     }
-    const AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(static_cast<UObject*>(CachedGameState));
+    const AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GetOwner()));
     const uint8_t Step = GameState && AFortGameStateAthena::HasGamePhaseStep() ? static_cast<uint8_t>(GameState->GamePhaseStep) : 0;
     if (Step < Event->ActivationGamePhaseStep || GetSafeZonePhase() < Event->ActivationSafeZoneIndex)
     {

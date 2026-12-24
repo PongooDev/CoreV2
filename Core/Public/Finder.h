@@ -328,6 +328,7 @@ namespace Finder
     /// </summary>
     bool ResolveEditActions(void** PlayerControllerVTable);
     bool ResolveOnlineVoice();
+    bool ResolveVoiceEngineSubsystem();
     // FPlatformFileManager::Get and FindPlatformFile, from the game's own FindPlatformFile(TEXT("PakFile")) lookups, and
     // FPakPlatformFile::Mount with the offset of bSigned it reads. False (logged once) where they aren't found.
     bool ResolvePakPlatformFileMount();

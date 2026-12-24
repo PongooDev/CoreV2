@@ -139,9 +139,20 @@ static bool UsesOpenMicrophone(const UFortClientSettingsRecord* Settings)
 
 // The controller Core opened the microphone for (open microphone setting); compared only.
 static const AFortPlayerController* OpenMicrophoneController = nullptr;
+// The controller that last started the microphone (key or setting); compared only.
+static const AFortPlayerController* SpeakingController = nullptr;
+
+static void StopSpeaking(AFortPlayerController* Controller)
+{
+    FOnlineVoiceImpl::bLocalPlayerSpeaking = false;
+    Controller->ToggleSpeaking(false);
+}
 
 static void StartSpeaking(AFortPlayerController* Controller)
 {
+    SpeakingController = Controller;
+    FOnlineVoiceImpl::bLocalPlayerSpeaking = true;
+
     // The engine's FOnlineVoiceImpl::RegisterLocalTalker (4.5 0x3A9870) calls its own StartNetworkedVoice (slot 3)
     // before the voice engine's RegisterLocalTalker gives the device to the player, so a session's registration logs
     // "Device is currently owned by another user" and leaves the microphone off: the next StartNetworkedVoice, from
@@ -185,7 +196,7 @@ void AFortPlayerController::PushToTalkReleasedHK(AFortPlayerController* This)
         return;
     }
     UE_LOG(LogFortPlayerController, Log, TEXT("Voice chat: stopped talking"));
-    This->ToggleSpeaking(false);
+    StopSpeaking(This);
 }
 
 // Client, every frame: the microphone is open while the server asks for it and the player's voice chat setting is
@@ -199,12 +210,17 @@ static void UpdateOpenMicrophone()
     // opens it for such a player. The setting is read every frame, so switching it during a match applies.
     UPlayer* const Player = GetFirstLocalPlayer();
     AFortPlayerController* const Controller = Player ? Cast<AFortPlayerController>(static_cast<APlayerController*>(Player->PlayerController)) : nullptr;
+    if (SpeakingController != Controller)
+    {
+        // A key held through a travel is not held for the next controller.
+        FOnlineVoiceImpl::bLocalPlayerSpeaking = false;
+    }
     if (OpenMicrophoneController && OpenMicrophoneController != Controller)
     {
         // The controller Core opened it for is gone (travel): the voice interface keeps the microphone on until told.
         if (Controller)
         {
-            Controller->ToggleSpeaking(false);
+            StopSpeaking(Controller);
         }
         OpenMicrophoneController = nullptr;
     }
@@ -225,7 +241,7 @@ static void UpdateOpenMicrophone()
     {
         UE_LOG(LogFortPlayerController, Log, TEXT("Voice chat: open microphone closed (push to talk or voice chat switched off, or the server asked for push to talk)"));
         OpenMicrophoneController = nullptr;
-        Controller->ToggleSpeaking(false);
+        StopSpeaking(Controller);
     }
 }
 

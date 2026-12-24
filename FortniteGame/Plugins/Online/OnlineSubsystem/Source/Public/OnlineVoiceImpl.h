@@ -23,11 +23,16 @@ public:
     // ago, or, for the local player, the microphone recorded some.
     static bool IsRemotePlayerTalking(const FUniqueNetIdRepl& PlayerId);
     static bool IsLocalPlayerTalking();
+    // Client, game thread: whether the push to talk key or the open microphone setting has the microphone on.
+    static inline bool bLocalPlayerSpeaking = false;
     // Client: runs every frame on the game thread, from the voice interface's tick.
     static inline void (*OnTick)() = nullptr;
 
 private:
     static bool InitHK(FOnlineVoiceImpl* This);
+#if !UE_SERVER
+    static bool RegisterLocalTalkerHK(FOnlineVoiceImpl* This, uint32_t LocalUserNum);
+#endif
     static void* SerializeRemotePacketHK(FOnlineVoiceImpl* This, void* OutPacket, void* Ar);
     static void* GetLocalPacketHK(FOnlineVoiceImpl* This, void* OutPacket, uint32_t LocalUserNum);
     static void TickHK(FOnlineVoiceImpl* This, float DeltaTime);

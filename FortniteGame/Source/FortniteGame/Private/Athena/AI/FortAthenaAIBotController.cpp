@@ -27,6 +27,7 @@
 #include "Athena/Mutators/FortAthenaMutator_GG.h"
 #include "Athena/Mutators/FortAthenaMutator_Gibson.h"
 #include "Athena/Mutators/FortAthenaMutator_Payback.h"
+#include "Athena/Mutators/FortAthenaMutator_PlayerMarker.h"
 #include "Athena/Mutators/FortAthenaMutator_SynchronizedTeleport.h"
 #include "Athena/Mutators/FortAthenaMutator_Wax.h"
 #include "BlueprintGameplayTagLibrary.h"
@@ -964,6 +965,11 @@ void AFortAthenaAIBotController::NotifyPawnLoaded()
     // Until the next match event bound the pawns again, the first bot eliminated while the bus still flew was nobody's
     // elimination and had no kill feed line.
     BindPossessedPawnDied(this, Cast<AFortPawn>(reinterpret_cast<UObject*>(GetPawn())));
+    // Marvel Standoff's markers, warmup pawns too: it is the one that takes the bus.
+    if (AFortAthenaMutator_PlayerMarker* const PlayerMarker = IsAnAthenaGameParticipant() ? AFortAthenaMutator_PlayerMarker::GetCurrent(GetWorld()) : nullptr)
+    {
+        PlayerMarker->HandleInitNewPlayer(this);
+    }
     // Not the henchmen and bosses, which are no players of the match, nor Core's own bots (FCoreAthenaBotController).
     UWorld* const World = GetWorld();
     AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;

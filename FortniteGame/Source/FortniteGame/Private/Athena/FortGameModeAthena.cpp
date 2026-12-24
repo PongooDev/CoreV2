@@ -69,6 +69,7 @@
 #include "Creative/FortVolume.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/Mutators/FortAthenaMutator_Payback.h"
+#include "Athena/Mutators/FortAthenaMutator_PlayerMarker.h"
 #include "BackendRequest.h"
 #include "Packed.h"
 #include "Building/BuildingSMActor.h"
@@ -6448,6 +6449,10 @@ void AFortGameModeAthena::OnPlayerPossessedPawn(AFortPlayerController* Player, A
     if (AFortAthenaMutator_CobaltHighTower* const HighTower = Pawn ? AFortAthenaMutator_CobaltHighTower::GetCurrent(this) : nullptr)
     {
         HighTower->HandleInitNewPlayer(reinterpret_cast<AController*>(Player));
+    }
+    if (AFortAthenaMutator_PlayerMarker* const PlayerMarker = Pawn ? AFortAthenaMutator_PlayerMarker::GetCurrent(GetWorld()) : nullptr)
+    {
+        PlayerMarker->HandleInitNewPlayer(reinterpret_cast<AController*>(Player));
     }
     // The playlist's loadout on the pawn just possessed (8.50's Endgame teams, Slide, Blades, Close Encounters).
     if (Pawn && GameState && GameState->GamePhase >= EAthenaGamePhase::GetWarmup() && GameState->GamePhase < EAthenaGamePhase::GetEndGame())

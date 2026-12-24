@@ -92,7 +92,9 @@ DEFINE_FUNCTION(AFortWeapon::execTryReloadAmmoFromAbility)
 // for each ability a set gave, so the handles go in as a set's.
 static void ClearAbilities(UAbilitySystemComponent* AbilitySystemComponent, const TArray<FGameplayAbilitySpecHandle>& Handles)
 {
-    if (Handles.Num() == 0)
+    // A weapon that goes with its pawn finds the pawn's component pending kill: the abilities go with it, and
+    // UnequipAbilitySet (14.10 0x1BE7AC0) only warns that the handle is invalid.
+    if (Handles.Num() == 0 || AbilitySystemComponent->IsPendingKill())
     {
         return;
     }
@@ -172,7 +174,12 @@ void AFortWeapon::RemoveGrantedAbilities(EFortWeaponAbilityRemovalReason Reason)
     const int32_t NumSets = SetHandles.Num();
     for (int32_t Index = 0; Index < NumSets; ++Index)
     {
-        UFortKismetLibrary::UnequipFortAbilitySet(SetHandles[Index]);
+        // 14.00 asks each handle this first (0x9706E0).
+        const TWeakObjectPtr<UAbilitySystemComponent>& Target = SetHandles[Index].TargetAbilitySystemComponent;
+        if (Target.IsValid())
+        {
+            UFortKismetLibrary::UnequipFortAbilitySet(SetHandles[Index]);
+        }
     }
     SetHandles.Empty();
     if (Handles.Num() > 0 || NumSets > 0)

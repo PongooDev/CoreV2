@@ -723,13 +723,21 @@ void AFortAthenaVehicle::OnVehicleHit(AActor* OtherActor, const FVector& NormalI
     // The speed lost along the hit, from the two velocities DispatchPhysicsCollisionHit itself compares along the impulse. The
     // impulse's size won't do: a boat stopped dead from 90 km/h came with 15 km/h of it.
     const float ImpulseSize = NormalImpulse.Size();
-    const FVector Normal = ImpulseSize > 1.0f ? NormalImpulse * (1.0f / ImpulseSize) : *reinterpret_cast<const FVector*>(reinterpret_cast<const uint8_t*>(&Hit) + NormalProperty->GetOffset_ForInternal());
+    FVector Normal = ImpulseSize > 1.0f ? NormalImpulse * (1.0f / ImpulseSize) : *reinterpret_cast<const FVector*>(reinterpret_cast<const uint8_t*>(&Hit) + NormalProperty->GetOffset_ForInternal());
     const auto PreviousVelocity = [](const UObject* Vehicle) { return *reinterpret_cast<const FVector*>(reinterpret_cast<const uint8_t*>(Vehicle) + PreviousLinearVelocityOffset); };
     const FVector PreviousLinearVelocity = PreviousVelocity(reinterpret_cast<const UObject*>(this));
     // Speed given in the same frame as a touch (a launch, a boost off a wall) is no impact: it can't be more than what ran into
     // the surface, or into the other vehicle, and a full bounce, the most DispatchPhysicsCollisionHit leaves a vehicle too.
-    const FVector OtherVelocity = Other && Other->IsA(StaticClass()) ? PreviousVelocity(Other) : FVector(0.0f, 0.0f, 0.0f);
-    const float ImpactSpeed = (OtherVelocity - PreviousLinearVelocity) | Normal;
+    const bool bOtherVehicle = Other && Other->IsA(StaticClass());
+    const FVector OtherVelocity = bOtherVehicle ? PreviousVelocity(Other) : FVector(0.0f, 0.0f, 0.0f);
+    float ImpactSpeed = (OtherVelocity - PreviousLinearVelocity) | Normal;
+    // Two vehicles are both told the one impulse, never turned round for the second, and 13.40's and 14.00's scene (14.00
+    // 0x4D071D0) doesn't turn the contact's normal either. So for one of them it points away: they close in against it.
+    if (bOtherVehicle && ImpactSpeed < 0.0f)
+    {
+        Normal = Normal * -1.0f;
+        ImpactSpeed = -ImpactSpeed;
+    }
     const FVector Velocity = Body->GetPhysicsLinearVelocity();
     const float Impact = FMath::Min((Velocity - PreviousLinearVelocity) | Normal, ImpactSpeed * 2.0f);
     if (Impact < Configs->MinImpactMagnitudeToDealDamageKmH * CmsPerKmh)

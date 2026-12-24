@@ -42,6 +42,20 @@ void AFortInventory::ClearShuttingDown()
     }
 }
 
+int32_t AFortInventory::GetItemQuantity(const UFortItemDefinition* ItemDefinition)
+{
+    int32_t Quantity = 0;
+    for (UFortWorldItem* Item : static_cast<FFortItemList&>(Inventory).ItemInstances)
+    {
+        const FFortItemEntry* const Entry = Item ? &static_cast<FFortItemEntry&>(Item->ItemEntry) : nullptr;
+        if (Entry && static_cast<UFortItemDefinition*>(Entry->ItemDefinition) == ItemDefinition)
+        {
+            Quantity += static_cast<int32_t>(Entry->Count);
+        }
+    }
+    return Quantity;
+}
+
 UFortWorldItem* AFortInventory::FindWorldItem(const FGuid& ItemGuid)
 {
     FFortItemList& ItemList = Inventory;

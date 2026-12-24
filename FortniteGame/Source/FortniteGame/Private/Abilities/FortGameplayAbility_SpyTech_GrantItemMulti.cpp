@@ -21,19 +21,6 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFortSpyTech)
 
 static void (*GrantItemsNative)(UFortGameplayAbility_SpyTech_GrantItemMulti* This) = nullptr;
 
-static int32_t CountHeld(AFortInventory* Inventory, const UFortItemDefinition* Item)
-{
-    int32_t Count = 0;
-    for (UFortWorldItem* Held : static_cast<FFortItemList&>(Inventory->Inventory).ItemInstances)
-    {
-        if (Held && static_cast<UFortItemDefinition*>(static_cast<FFortItemEntry&>(Held->ItemEntry).ItemDefinition) == Item)
-        {
-            Count += static_cast<int32_t>(static_cast<FFortItemEntry&>(Held->ItemEntry).Count);
-        }
-    }
-    return Count;
-}
-
 void UFortGameplayAbility_SpyTech_GrantItemMulti::GrantItems()
 {
 #if WITH_SERVER_CODE
@@ -72,7 +59,7 @@ void UFortGameplayAbility_SpyTech_GrantItemMulti::GrantItems()
     {
         const FGrantItemMultiData* const Row = reinterpret_cast<const FGrantItemMultiData*>(Pair.Value);
         const UFortItemDefinition* const Item = Row ? static_cast<const TAssetPtr<UFortItemDefinition>&>(Row->ItemToGrant).LoadSynchronous() : nullptr;
-        if (Item && (!Row->bRequiresPreviousInstance || CountHeld(Inventory, Item) > 0))
+        if (Item && (!Row->bRequiresPreviousInstance || Inventory->GetItemQuantity(Item) > 0))
         {
             Rows.Add(Row);
         }
@@ -86,7 +73,7 @@ void UFortGameplayAbility_SpyTech_GrantItemMulti::GrantItems()
             continue;
         }
         // Only what fits: GiveItemToInventoryOwner drops the rest at the pawn, and this runs every few seconds.
-        const int32_t Room = Inventory->GetMaxStackSize(Item) - CountHeld(Inventory, Item);
+        const int32_t Room = Inventory->GetMaxStackSize(Item) - Inventory->GetItemQuantity(Item);
         const int32_t Number = FMath::Min(static_cast<int32_t>(static_cast<const FScalableFloat&>(Row->NumberOfItemsToGrant).GetValueAtLevel(0.0f)), Room);
         if (Number > 0)
         {

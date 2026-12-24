@@ -36,6 +36,8 @@ public:
     // The inventory is in use again (a rejoining player's): bIsShuttingDown off, where the build reflects it.
     void ClearShuttingDown();
     UFortWorldItem* FindWorldItem(const FGuid& ItemGuid);
+    // Core's: how many of the item the inventory holds, over all its stacks.
+    int32_t GetItemQuantity(const UFortItemDefinition* ItemDefinition);
     void AddWorldItem(UFortWorldItem* WorldItem);
     void UpdateWorldItemCount(UFortWorldItem* WorldItem, int32_t NewCount, bool bResetRegenCooldown = true);
     void UpdateWorldItemLoadedAmmo(UFortWorldItem* WorldItem, int32_t NewLoadedAmmo);

@@ -3570,23 +3570,7 @@ void AFortPlayerController::HookVTables()
 int32_t AFortPlayerController::GetItemQuantity(const UFortItemDefinition* ItemDefinition)
 {
     AFortInventory* Inventory = WorldInventory;
-    if (!Inventory || !ItemDefinition)
-    {
-        return 0;
-    }
-
-    int32_t Quantity = 0;
-    FFortItemList& ItemList = Inventory->Inventory;
-    TArray<UFortWorldItem*>& Instances = ItemList.ItemInstances;
-    for (int32_t Index = 0; Index < Instances.Num(); ++Index)
-    {
-        FFortItemEntry& Entry = Instances[Index]->ItemEntry;
-        if (static_cast<UFortItemDefinition*>(Entry.ItemDefinition) == ItemDefinition)
-        {
-            Quantity += Entry.Count;
-        }
-    }
-    return Quantity;
+    return Inventory && ItemDefinition ? Inventory->GetItemQuantity(ItemDefinition) : 0;
 }
 
 ptrdiff_t AFortPlayerController::CriticalMatchBonusOffset()

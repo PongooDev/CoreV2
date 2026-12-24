@@ -868,6 +868,29 @@ bool UFortServerBotManagerAthena::IsNonParticipant(const UObject* Controller)
     return Controller && BotClass && Controller->IsA(BotClass) && !reinterpret_cast<const AFortAthenaAIBotController*>(Controller)->IsAnAthenaGameParticipant();
 }
 
+#if WITH_SERVER_CODE
+// A bot of a match whose bots fill the players' teams, once it is on its team.
+static void ShowBotToTeam(AFortGameModeAthena* GameMode, AFortGameStateAthena* GameState, AFortPlayerStateAthena* State)
+{
+    AFortTeamInfo* const Team = State->PlayerTeam;
+    // The team's AddToTeam (0x17AF4C0) leaves a bot out of its AFortTeamPrivateInfo (bIsABot), where the clients read
+    // their squadmates' health.
+    if (AFortTeamPrivateInfo* const TeamPrivate = AFortPlayerState::HasPlayerTeamPrivate() ? static_cast<AFortTeamPrivateInfo*>(State->PlayerTeamPrivate) : nullptr)
+    {
+        TeamPrivate->AddPlayerState(State);
+    }
+    // The clients' squad list, in the warmup already (a respawn's death leaves the bot in it, so the add finds it there).
+    GameState->AddPlayerStateToGameMemberInfo(State);
+    static int32_t Logged = 0;
+    if (Logged < 4 || !Team)
+    {
+        ++Logged;
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s %s (squad %d)%s"), *State->GetPlayerName(), *(Team ? L"joins " + EFortTeam{ static_cast<uint8_t>(Team->Team) }.ToString() : FString(L"has no team")),
+            static_cast<int32_t>(static_cast<uint8_t>(State->SquadId)), *GameMode->DescribeTeamXPlayersLeft());
+    }
+}
+#endif
+
 void UFortServerBotManagerAthena::OnBotConfigured(AFortAthenaAIBotController* Bot)
 {
 #if WITH_SERVER_CODE
@@ -931,22 +954,7 @@ void UFortServerBotManagerAthena::OnBotConfigured(AFortAthenaAIBotController* Bo
         }));
         return;
     }
-    AFortTeamInfo* const Team = State->PlayerTeam;
-    // The team's AddToTeam (0x17AF4C0) leaves a bot out of its AFortTeamPrivateInfo (bIsABot), where the clients read
-    // their squadmates' health.
-    if (AFortTeamPrivateInfo* const TeamPrivate = AFortPlayerState::HasPlayerTeamPrivate() ? static_cast<AFortTeamPrivateInfo*>(State->PlayerTeamPrivate) : nullptr)
-    {
-        TeamPrivate->AddPlayerState(State);
-    }
-    // The clients' squad list, in the warmup already (a respawn's death leaves the bot in it, so the add finds it there).
-    static_cast<AFortGameStateAthena*>(CachedGameState)->AddPlayerStateToGameMemberInfo(State);
-    static int32_t Logged = 0;
-    if (Logged < 4 || !Team)
-    {
-        ++Logged;
-        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s %s (squad %d)%s"), *State->GetPlayerName(), *(Team ? L"joins " + EFortTeam{ static_cast<uint8_t>(Team->Team) }.ToString() : FString(L"has no team")),
-            static_cast<int32_t>(static_cast<uint8_t>(State->SquadId)), *GameMode->DescribeTeamXPlayersLeft());
-    }
+    ShowBotToTeam(GameMode, static_cast<AFortGameStateAthena*>(CachedGameState), State);
     PickNextBotTeam();
 #endif
 }
@@ -2357,7 +2365,30 @@ UFortServerBotManagerAthena* UFortServerBotManagerAthena::GetServerBotManagerFor
         const ptrdiff_t PlayerBotsOffset = Natives::UFortServerBotManagerAthena_PlayerBotsOffset;
         const TStructArray<FFortServerBotInfo>* const PlayerBots = PlayerBotsOffset > 0 && FFortServerBotInfo::StaticStruct()
             ? reinterpret_cast<const TStructArray<FFortServerBotInfo>*>(reinterpret_cast<const uint8_t*>(Manager) + PlayerBotsOffset) : nullptr;
-        BotMutator->OnBotSpawnedBySpawnAI(PlayerBots && PlayerBots->Num() > 0 ? static_cast<AFortAthenaAIBotController*>((*PlayerBots)[PlayerBots->Num() - 1].BotController) : nullptr);
+        AFortAthenaAIBotController* const Bot = PlayerBots && PlayerBots->Num() > 0 ? static_cast<AFortAthenaAIBotController*>((*PlayerBots)[PlayerBots->Num() - 1].BotController) : nullptr;
+        BotMutator->OnBotSpawnedBySpawnAI(Bot);
+        // The team step comes right after this answer (14.10 0x1EE1940, 0x2090810). These bots aren't configured by
+        // SetStartupInventory, so OnBotConfigured never picked a team for them. Only in the warmup: a respawn keeps its team.
+        AFortGameStateAthena* const GameState = Manager->CachedGameState;
+        UWorld* const World = GameState ? GameState->GetWorld() : nullptr;
+        if (World && static_cast<uint8_t>(GameState->GamePhase) <= EAthenaGamePhase::GetWarmup() && FillsPlayersTeams(Manager))
+        {
+            Manager->PickNextBotTeam();
+            const TWeakObjectPtr<UFortServerBotManagerAthena> WeakManager(Manager);
+            const TWeakObjectPtr<AFortAthenaAIBotController> WeakBot(Bot);
+            World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakManager, WeakBot]()
+            {
+                UFortServerBotManagerAthena* const BotManager = WeakManager.Get();
+                AController* const Controller = reinterpret_cast<AController*>(WeakBot.Get());
+                AFortPlayerStateAthena* const State = Controller ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
+                AFortGameModeAthena* const GameMode = BotManager ? static_cast<AFortGameModeAthena*>(BotManager->CachedGameMode) : nullptr;
+                AFortGameStateAthena* const TeamGameState = BotManager ? static_cast<AFortGameStateAthena*>(BotManager->CachedGameState) : nullptr;
+                if (State && GameMode && TeamGameState)
+                {
+                    ShowBotToTeam(GameMode, TeamGameState, State);
+                }
+            }));
+        }
     }
 #endif
     return Manager;

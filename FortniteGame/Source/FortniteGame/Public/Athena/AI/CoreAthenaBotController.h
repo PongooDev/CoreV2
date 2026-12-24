@@ -137,6 +137,16 @@ struct FCoreAthenaBotPerceptionSkills
     float EnemyMarkingDelayDeviation = 2.4f;
     float AdditionalMarkedEnemyLKPForgetTime = 5.0f;
     float AdditionalMarkedEnemyLKPForgetDistance = 5000.0f;
+    // A shot it hears: taken in this long after, placed up to MaxHearingLocationError to the side of where it was fired. The
+    // shots of one enemy add up (WeaponFiringLoudness, at most one per WeaponFiringLoudnessIgnoreTime): at the Alerted limit
+    // the bot has a last known position of them, renewed at the LKP limit.
+    float HearingReactionTime = 0.08f;
+    float HearingRandomDeviation = 0.05f;
+    float MaxHearingLocationError = 690.0f;
+    float WeaponFiringLoudness = 100.0f;
+    float WeaponFiringLoudnessIgnoreTime = 0.4f;
+    float AlertedAccumulatedLoudnessLimit = 250.0f;
+    float LKPAccumulatedLoudnessLimit = 300.0f;
     // UAISenseConfig_Sight's SightRadius, LoseSightRadius and PeripheralVisionAngleDegrees per alert level.
     float UnawareSightRadius = 16667.0f;
     float UnawareLoseSightRadius = 21667.0f;
@@ -163,6 +173,10 @@ struct FCoreAthenaBotAimingSkills
     float AdjustedTrackingOffsetErrorMultiplierAgainstAIs = 0.89f;
     float TrackingErrorUpdateInterval = 0.5f;
     float TargetAcquisitionRate = 1.0f;
+    // How long after hearing a shot the bot looks that way, and for how long.
+    float HeardSoundLookatDelay = 0.1f;
+    float HeardSoundLookatDuration = 0.75f;
+    float HeardSoundLookatDurationDeviation = 0.3f;
     // How often the aim-down-sights choice is rolled again (TargetingUpdateInterval +- TargetingUpdateIntervalMaxDeviation).
     float TargetingUpdateInterval = 0.5f;
     float TargetingUpdateIntervalMaxDeviation = 0.3f;
@@ -505,6 +519,10 @@ public:
     // The enemy the bot is fighting, the opponent it is heading for (Investigate), and the POI it is travelling to (an
     // index into the manager's spots, or -1).
     AFortPawn* GetCurrentTarget() const { return CurrentTarget.Get(); }
+    // How far a shot of the gun is heard, 0 for what makes no noise.
+    static float GetFiringNoiseRange(UFortWeaponItemDefinition* Definition);
+    // 21.40's HandleStimulusActors for a WeaponFiring noise: SourceActor, an enemy, fired within hearing at SourceLocation.
+    void HandleFiringNoise(AFortPawn* SourceActor, const FVector& SourceLocation, float Now);
     bool HasTargetInSight() const { return CurrentTarget.Get() && bHasVisualLineOfSightOnTarget; }
     AFortPawn* GetHuntTarget() const { return Goal == ECoreAthenaBotGoal::Hunt ? HuntTarget.Get() : nullptr; }
     int32_t GetNextPOI() const { return NextPOI; }
@@ -717,6 +735,9 @@ private:
     // 21.40's OnServerMarkerAdded: the enemy a squadmate is fighting nearby, for a bot with none of its own, once it has
     // taken the mark in; null when there is none or it doesn't help this time.
     AFortPawn* FindMarkedEnemy(const TArray<FCoreAthenaBotController*>& SquadBots, const TArray<AFortPlayerPawnAthena*>& SquadPlayers, float Now);
+    // The player whose shots add up to a last known position: Known, the enemy the bot remembers, or a new one when it has
+    // none and goes to look; null otherwise.
+    AFortPawn* FindHeardEnemy(const AFortPawn* Known, float Now);
     // An enemy the bot knows of without seeing it: Location is its last known position, which RangeAttack closes in on.
     void SetLastKnownPosition(AFortPawn* Threat, const FVector& Location, float ForgetTime, float ForgetDistance, float Now);
     // Whether the bot holds off finishing a knocked (DBNO) enemy for now, so a teammate gets a chance to revive it
@@ -1587,6 +1608,17 @@ private:
     float MarkedEnemyReactTime = 0.0f;
     float NextEnemyMarkerTime = 0.0f;
     bool bHelpOnMarkedEnemy = false;
+    // Epic's PerceivedSounds, the one enemy last heard: where the bot takes the shot for, when it heard it, how loud they
+    // add up to, and the look that way (where, from when, until when).
+    TWeakObjectPtr<AFortPawn> HeardSoundSource;
+    FVector HeardSoundLocation;
+    float LastHeardSoundTime = -100.0f;
+    float ReceivedAccumulatedNoise = 0.0f;
+    FVector HeardSoundLookatLocation;
+    float HeardSoundLookatStartTime = -100.0f;
+    float HeardSoundLookatEndTime = -100.0f;
+    // This bot's own gun noise goes out at most every so often (FCoreAthenaBotManager::ReportFiringNoise).
+    float NextFiringNoiseTime = 0.0f;
     // SelectNextPOI: the spots the bot has been to or looted, the one it heads for, where on the ground, and when it
     // looks for the next.
     TArray<int32_t> VisitedPOIs;

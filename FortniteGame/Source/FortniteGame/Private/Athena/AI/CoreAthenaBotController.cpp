@@ -1347,7 +1347,7 @@ static FCoreAthenaBotPerceptionSkills PerceptionSkillsAt(float SkillLevel)
         { 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 0.0f });
     Perception.ThreatAlertedForgetTime = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.ThreatAlertedForgetTime", SkillLevel, { 2.5f, 2.5f, 2.5f, 2.5f, 2.5f, 2.5f, 2.5f, 2.5f, 2.5f });
     Perception.ThreatAlertedForgetTimeDeviation = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.ThreatAlertedForgetTimeDeviation", SkillLevel, { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f });
-    // The marks' rows: fallback keys are 12.60's (CL-13315662).
+    // The hearing's rows and the marks': fallback keys are 12.60's (CL-13315662).
     Perception.EnemyMarkedReactionTime = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.EnemyMarkedReactionTime", SkillLevel, { 3.0f, 2.5f, 2.5f, 2.0f, 1.0f, 1.0f, 1.0f, 0.6f, 0.1f });
     Perception.EnemyMarkedReactionDeviation = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.EnemyMarkedReactionDeviation", SkillLevel, { 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.0f });
     Perception.ChanceToHelpOnMarkedEnemy = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.ChanceToHelpOnMarkedEnemy", SkillLevel, { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.75f, 1.0f, 1.0f, 1.0f });
@@ -1356,6 +1356,13 @@ static FCoreAthenaBotPerceptionSkills PerceptionSkillsAt(float SkillLevel)
     Perception.AdditionalMarkedEnemyLKPForgetTime = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.Marking.AdditionalMarkedEnemyLKPForgetTime", SkillLevel, { 5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f });
     Perception.AdditionalMarkedEnemyLKPForgetDistance = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.Marking.AdditionalMarkedEnemyLKPForgetDistance", SkillLevel,
         { 5000.0f, 5000.0f, 5000.0f, 5000.0f, 5000.0f, 5000.0f, 5000.0f, 5000.0f, 5000.0f });
+    Perception.HearingReactionTime = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.HearingReactionTime", SkillLevel, { 0.1f, 0.1f, 0.1f, 0.1f, 0.05f, 0.05f, 0.05f, 0.05f, 0.01f });
+    Perception.HearingRandomDeviation = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.HearingRandomDeviation", SkillLevel, { 0.05f, 0.05f, 0.05f, 0.05f, 0.05f, 0.05f, 0.05f, 0.05f, 0.0f });
+    Perception.MaxHearingLocationError = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.MaxHearingLocationError", SkillLevel, { 1200.0f, 1000.0f, 800.0f, 800.0f, 600.0f, 400.0f, 400.0f, 400.0f, 400.0f });
+    Perception.WeaponFiringLoudness = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.WeaponFiringLoudness", SkillLevel, { 100.0f, 100.0f, 100.0f, 100.0f, 100.0f, 100.0f, 100.0f, 100.0f, 100.0f });
+    Perception.WeaponFiringLoudnessIgnoreTime = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.WeaponFiringLoudnessIgnoreTime", SkillLevel, { 0.4f, 0.4f, 0.4f, 0.4f, 0.4f, 0.4f, 0.4f, 0.4f, 0.4f });
+    Perception.AlertedAccumulatedLoudnessLimit = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertedAccumulatedLoudnessLimit", SkillLevel, { 250.0f, 250.0f, 250.0f, 250.0f, 250.0f, 250.0f, 250.0f, 250.0f, 250.0f });
+    Perception.LKPAccumulatedLoudnessLimit = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.LKPAccumulatedLoudnessLimit", SkillLevel, { 300.0f, 300.0f, 300.0f, 300.0f, 300.0f, 300.0f, 300.0f, 300.0f, 300.0f });
     Perception.UnawareSightRadius = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertLevel.Unaware.SightRadius", SkillLevel,
         { 11000.0f, 11000.0f, 12500.0f, 15000.0f, 18000.0f, 40000.0f, 40000.0f, 40000.0f, 40000.0f });
     Perception.UnawareLoseSightRadius = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertLevel.Unaware.LoseSightRadius", SkillLevel,
@@ -1384,6 +1391,9 @@ static FCoreAthenaBotAimingSkills AimingSkillsAt(float SkillLevel)
         { 0.75f, 0.75f, 0.75f, 0.75f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f });
     Aiming.TrackingErrorUpdateInterval = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.TrackingErrorUpdateInterval", SkillLevel, { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f });
     Aiming.TargetAcquisitionRate = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.TargetAcquisitionRate", SkillLevel, { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f });
+    Aiming.HeardSoundLookatDelay = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.HeardSound.LookatDelay", SkillLevel, { 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f });
+    Aiming.HeardSoundLookatDuration = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.HeardSound.LookatDuration", SkillLevel, { 0.75f, 0.75f, 0.75f, 0.75f, 0.75f, 0.75f, 0.75f, 0.75f, 0.75f });
+    Aiming.HeardSoundLookatDurationDeviation = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.HeardSound.LookatDurationDeviation", SkillLevel, { 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f });
     Aiming.TargetingUpdateInterval = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.TargetingUpdateInterval", SkillLevel, { 0.6f, 0.6f, 0.6f, 0.6f, 0.5f, 0.4f, 0.4f, 0.4f, 0.02f });
     Aiming.TargetingUpdateIntervalMaxDeviation = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.TargetingUpdateIntervalMaxDeviation", SkillLevel,
         { 0.4f, 0.4f, 0.4f, 0.35f, 0.3f, 0.2f, 0.2f, 0.2f, 0.01f });
@@ -1811,7 +1821,7 @@ static float RollWithDeviation(float Value, float Deviation)
     return FMath::Max(Value + (FMath::FRand() * 2.0f - 1.0f) * Deviation, 0.0f);
 }
 // Closer than this an enemy is noticed whichever way the bot looks (Core's 🟡: 3 m, footsteps right behind it; Epic's
-// bots hear them through the hearing sense, which Core doesn't model).
+// bots hear them through the hearing sense, of which Core has the shots only: HandleFiringNoise).
 static constexpr float SightAutoSuccessRange = 300.0f;
 // A hostile AI pawn (6.20-6.22's Cube Monsters) is fought within this distance, or from as far as the bot sees when it
 // is the one hitting it (CoreV2 #446, Core's 🟡: 25 m, a fiend's dash). Sorted this much farther than a player or a
@@ -4744,6 +4754,16 @@ void FCoreAthenaBotController::UpdateCurrentTarget(float Now)
         }
     }
 
+    if (!bInSight)
+    {
+        if (AFortPawn* const Heard = FindHeardEnemy(NewTarget, Now))
+        {
+            NewTarget = Heard;
+            SetLastKnownPosition(Heard, HeardSoundLocation, RollWithDeviation(Perception.ThreatLKPForgetTime, Perception.ThreatLKPForgetTimeDeviation),
+                RollWithDeviation(Perception.ThreatLKPForgetDistance, Perception.ThreatLKPForgetDistanceDeviation), Now);
+        }
+    }
+
     if (NewTarget != CurrentTarget.Get())
     {
         CurrentTarget = NewTarget;
@@ -4770,7 +4790,7 @@ void FCoreAthenaBotController::UpdateCurrentTarget(float Now)
     {
         AlertedForgetTime = RollWithDeviation(Perception.ThreatAlertedForgetTime, Perception.ThreatAlertedForgetTimeDeviation);
     }
-    CurrentAlertLevel = NewTarget ? ECoreAlertLevel::Threatened : Attacker && Now - LastHurtTime < AlertedForgetTime ? ECoreAlertLevel::Alerted : ECoreAlertLevel::Unaware;
+    CurrentAlertLevel = NewTarget ? ECoreAlertLevel::Threatened : (Attacker && Now - LastHurtTime < AlertedForgetTime) || Now - LastHeardSoundTime < Perception.ThreatAlertedForgetTime ? ECoreAlertLevel::Alerted : ECoreAlertLevel::Unaware;
 #endif
 }
 
@@ -4884,6 +4904,125 @@ AFortPawn* FCoreAthenaBotController::FindMarkedEnemy(const TArray<FCoreAthenaBot
     }
 #endif
     return nullptr;
+}
+
+float FCoreAthenaBotController::GetFiringNoiseRange(UFortWeaponItemDefinition* Definition)
+{
+    // The row's AIAthenaHearFiringNoiseRange where the build has one. The fallbacks are 14.00's rows by the kind of gun
+    // (a launcher or an SMG as a rifle, Core's choice).
+    float Range = 0.0f;
+    if (!Definition || !IsFightingWeapon(Definition) || ReadStat(Definition, L"AIAthenaHearFiringNoiseRange", Range))
+    {
+        return Range;
+    }
+    const FString Name = Definition->GetName();
+    if (Name.Contains(L"Suppressed", ESearchCase::CaseSensitive) || Name.Contains(L"Silenced", ESearchCase::CaseSensitive))
+    {
+        return 300.0f;
+    }
+    switch (WeaponTypeOf(Definition, 1))
+    {
+    case ECoreAthenaBotWeaponType::Pistol: return 3500.0f;
+    case ECoreAthenaBotWeaponType::Shotgun: return 4000.0f;
+    case ECoreAthenaBotWeaponType::Sniper: return 5500.0f;
+    case ECoreAthenaBotWeaponType::SMG:
+    case ECoreAthenaBotWeaponType::AssaultRifle:
+    case ECoreAthenaBotWeaponType::Launcher: return 5000.0f;
+    default: return Name.Contains(L"Minigun", ESearchCase::CaseSensitive) ? 5000.0f : 0.0f;
+    }
+}
+
+void FCoreAthenaBotController::HandleFiringNoise(AFortPawn* SourceActor, const FVector& SourceLocation, float Now)
+{
+#if WITH_SERVER_CODE
+    // 21.40's HandleStimulusActors (0x1533C2ED0) on a WeaponFiring noise: the first shot alerts the bot, which looks that
+    // way (PerceivedSounds, the aiming set's HeardSound terms); more of them give it a last known position.
+    AFortPlayerPawnAthena* const Pawn = GetPawn();
+    if (State != ECoreAthenaBotState::Landed || !Pawn || Pawn->bIsDBNO || HasTargetInSight())
+    {
+        return;
+    }
+    // Bots' fights keep to the engage roll, and a bot heard is only looked at: heard fights would draw the bots together
+    // and end the match early.
+    FCoreAthenaBotController* const SourceBot = Manager->FindBot(reinterpret_cast<UObject*>(SourceActor));
+    if (SourceBot && !WillEngageBot(SourceBot, Now))
+    {
+        return;
+    }
+    const FCoreAthenaBotPerceptionSkills& Perception = AIBotSkills.Perception;
+    const FCoreAthenaBotAimingSkills& Aiming = AIBotSkills.Aiming;
+    const FVector Location = LocationOf(Pawn);
+    const bool bForgotten = Now - LastHeardSoundTime > Perception.ThreatAlertedForgetTime;
+    if (HeardSoundSource.Get() != SourceActor)
+    {
+        // Of two at once, the nearer.
+        if (HeardSoundSource.Get() && !bForgotten && (HeardSoundLocation - Location).Size() < (SourceLocation - Location).Size())
+        {
+            return;
+        }
+        HeardSoundSource = SourceActor;
+        ReceivedAccumulatedNoise = 0.0f;
+    }
+    else if (bForgotten)
+    {
+        ReceivedAccumulatedNoise = 0.0f;
+    }
+    LastHeardSoundTime = Now;
+    ReceivedAccumulatedNoise += SourceBot ? 0.0f : Perception.WeaponFiringLoudness;
+    const FVector Toward = Direction2D(Location, SourceLocation);
+    const float Error = (FMath::FRand() * 2.0f - 1.0f) * Perception.MaxHearingLocationError;
+    HeardSoundLocation = SourceLocation + FVector(-Toward.Y * Error, Toward.X * Error, 0.0f);
+    // One look, then none for 3 s (Core's), so a long fight nearby doesn't keep the bot from its way.
+    if (Now > HeardSoundLookatEndTime + 3.0f)
+    {
+        HeardSoundLookatLocation = HeardSoundLocation;
+        HeardSoundLookatStartTime = Now + RollWithDeviation(Perception.HearingReactionTime, Perception.HearingRandomDeviation) + Aiming.HeardSoundLookatDelay;
+        HeardSoundLookatEndTime = HeardSoundLookatStartTime + RollWithDeviation(Aiming.HeardSoundLookatDuration, Aiming.HeardSoundLookatDurationDeviation);
+        static int32_t Logged = 0;
+        if (!SourceBot && Logged++ < 60)
+        {
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s hears %s shoot %.0f m away"), *BotName, *NameOf(reinterpret_cast<UObject*>(static_cast<APlayerState*>(SourceActor->PlayerState))),
+                (SourceLocation - Location).Size() / 100.0f);
+        }
+    }
+#endif
+}
+
+AFortPawn* FCoreAthenaBotController::FindHeardEnemy(const AFortPawn* Known, float Now)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerPawnAthena* const Pawn = GetPawn();
+    AFortPawn* const Heard = HeardSoundSource.Get();
+    const FCoreAthenaBotPerceptionSkills& Perception = AIBotSkills.Perception;
+    if (!Pawn || !Heard || Heard->bIsDying || Heard->IsPendingKill() || Heard->bIsDBNO || State != ECoreAthenaBotState::Landed || (Known && Known != Heard)
+        || Now - LastHeardSoundTime > Perception.ThreatAlertedForgetTime || ReceivedAccumulatedNoise < (Known ? Perception.LKPAccumulatedLoudnessLimit : Perception.AlertedAccumulatedLoudnessLimit))
+    {
+        return nullptr;
+    }
+    ReceivedAccumulatedNoise = 0.0f;
+    if (Known)
+    {
+        return Heard;
+    }
+    // Whether it goes there is Core's: a fit, armed bot with nothing else on its hands, out of the storm's way, and no more
+    // than MaxHuntersPerPlayer bots at one player (every bot within 50 m would come). A player's own bots stay with them.
+    SafeLocationCheckInputData SafeLocation;
+    PrepareSafeLocationBatchCheck(SafeLocation, Now);
+    if (HealingItem || IsReviving() || bHeadingForSafeZone || !HasUsableWeapon() || Pawn->GetHealth() < Pawn->GetMaxHealth() * 0.5f || Manager->PlayerTeammatesOf(this).Num() > 0
+        || !EstimateIfSafeToReachLocationBatch(SafeLocation, HeardSoundLocation) || Manager->CountBotsAfter(Heard, this) >= MaxHuntersPerPlayer)
+    {
+        return nullptr;
+    }
+    static int32_t Logged = 0;
+    if (Logged++ < 60)
+    {
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s goes to look where it heard %s shoot, %.0f m away"), *BotName, *NameOf(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Heard->PlayerState))),
+            (HeardSoundLocation - LocationOf(Pawn)).Size() / 100.0f);
+    }
+    return Heard;
+#else
+    return nullptr;
+#endif
 }
 
 void FCoreAthenaBotController::SetLastKnownPosition(AFortPawn* Threat, const FVector& Location, float ForgetTime, float ForgetDistance, float Now)
@@ -5516,6 +5655,11 @@ void FCoreAthenaBotController::FireShot(AFortPawn* Target, float Distance)
         return;
     }
     PlayFireMontage();
+    if (State == ECoreAthenaBotState::Landed && !bPickaxeEquipped && Weapon && LastTickTime >= NextFiringNoiseTime)
+    {
+        NextFiringNoiseTime = LastTickTime + AIBotSkills.Perception.WeaponFiringLoudnessIgnoreTime;
+        Manager->ReportFiringNoise(reinterpret_cast<AFortPawn*>(Pawn), static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData), LastTickTime);
+    }
     FCoreAthenaBotWeapon* Held = !bPickaxeEquipped && EquippedIndex >= 0 && EquippedIndex < WeaponList.Num() ? &WeaponList[EquippedIndex] : nullptr;
     // CoreV2 #452: a bot's warmup brawl is for show. Its shots and swings still play and show their fire and hit cues,
     // but take no health from another bot or a player: the game mode's bAllowDamageInWarmup is the players' own damage,
@@ -9268,8 +9412,15 @@ void FCoreAthenaBotController::UpdateFacing(float Now, float DeltaSeconds)
         bWasMoving = Speed2D > 50.0f;
         Pawn->ForceNetUpdate();
     }
+    // A shot it heard comes before where it goes or what it loots, not before an enemy in sight or work with its hands.
+    const bool bLookAtHeardSound = Now >= HeardSoundLookatStartTime && Now < HeardSoundLookatEndTime && !HasTargetInSight() && !Pawn->bIsDBNO && !HealingItem && !IsReviving() && !HarvestTarget.Get()
+        && BuildQueue.Descriptors.Num() == 0;
     FVector Desired;
-    if (bHasFacePoint && Now < FacePointUntil)
+    if (bLookAtHeardSound)
+    {
+        Desired = Direction2D(Location, HeardSoundLookatLocation);
+    }
+    else if (bHasFacePoint && Now < FacePointUntil)
     {
         Desired = Direction2D(Location, FacePoint);
     }
@@ -9288,7 +9439,7 @@ void FCoreAthenaBotController::UpdateFacing(float Now, float DeltaSeconds)
     if (Desired.SizeSquared() > 0.01f)
     {
         // A player's turn: quick onto a target (540 degrees a second), easier while moving about (300).
-        const float TurnRate = Now - LastTargetInSightTime < 1.0f ? 540.0f : 300.0f;
+        const float TurnRate = bLookAtHeardSound || Now - LastTargetInSightTime < 1.0f ? 540.0f : 300.0f;
         float Delta = FMath::Atan2(Desired.Y, Desired.X) * (180.0f / 3.1415926535897932f) - FacingYaw;
         Delta = FMath::Fmod(Delta + 540.0f, 360.0f) - 180.0f;
         const float MaxStep = TurnRate * FMath::Clamp(DeltaSeconds, 0.0f, 0.1f);
@@ -9296,7 +9447,7 @@ void FCoreAthenaBotController::UpdateFacing(float Now, float DeltaSeconds)
         FacingYaw = FMath::Fmod(FacingYaw + 540.0f, 360.0f) - 180.0f;
     }
     const float Radians = FacingYaw * (3.1415926535897932f / 180.0f);
-    const float Z = bHasFacePoint && Now < FacePointUntil ? FacePoint.Z : Location.Z + 60.0f;
+    const float Z = bLookAtHeardSound ? Location.Z + 60.0f : bHasFacePoint && Now < FacePointUntil ? FacePoint.Z : Location.Z + 60.0f;
     AIController->SetFocalPoint(FVector(Location.X + FMath::Cos(Radians) * 1000.0f, Location.Y + FMath::Sin(Radians) * 1000.0f, Z));
 #endif
 }

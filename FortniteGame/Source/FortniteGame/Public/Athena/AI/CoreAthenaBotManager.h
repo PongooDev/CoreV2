@@ -361,6 +361,10 @@ public:
     const FCoreAthenaBotLandingSpot* GetPOI(int32_t Index) const;
     // How many bots are heading for Target (FCoreAthenaBotController::Investigate), other than Except.
     int32_t CountHuntersOf(const AFortPawn* Target, const FCoreAthenaBotController* Except) const;
+    // The bots that fight Target, look for it or head for it.
+    int32_t CountBotsAfter(const AFortPawn* Target, const FCoreAthenaBotController* Except) const;
+    // UFortGameplayAbility_RangedWeapon's MakeNoiseEvent for a shot of Weapon, to Core's bots on other teams within its range.
+    void ReportFiringNoise(AFortPawn* NoiseMaker, UFortWeaponItemDefinition* Weapon, float Now);
     // The battle bus while it flies (found when the aircraft phase starts).
     AActor* GetAircraft() const { return reinterpret_cast<AActor*>(CurrentAircraft.Get()); }
     // The aircraft a team's bots ride (AFortGameStateAthena::GetAircraftIndex's), DefaultAircraft where there is one bus.
@@ -687,12 +691,16 @@ private:
         float DownedAt = 0.0f;
     };
     TArray<FDBNODown> DBNODowned;
-    // Each alive player's health and shield at the last look, and when they were last hurt inside the circle.
+    // Each alive player's health and shield at the last look, and when they were last hurt inside the circle; their gun and
+    // the rounds in it (fewer since is a shot), and when their next shot is reported.
     struct FPlayerWatch
     {
         TWeakObjectPtr<AFortPawn> Pawn;
         float HealthShield = 0.0f;
         float HurtTime = -100.0f;
+        TWeakObjectPtr<AFortWeapon> Weapon;
+        int32_t Rounds = 0;
+        float NextNoiseTime = 0.0f;
     };
     TArray<FPlayerWatch> PlayerWatches;
     // Oldest first (a bot takes the front one).

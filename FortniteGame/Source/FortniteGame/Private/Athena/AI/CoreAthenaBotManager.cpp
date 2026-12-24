@@ -3025,6 +3025,32 @@ int32_t FCoreAthenaBotManager::CountHuntersOf(const AFortPawn* Target, const FCo
     return static_cast<int32_t>(Algo::CountIf(PlayerBots, [Target, Except](const auto& Bot) { return Bot.Get() != Except && Bot->IsAlive() && Bot->GetHuntTarget() == Target; }));
 }
 
+int32_t FCoreAthenaBotManager::CountBotsAfter(const AFortPawn* Target, const FCoreAthenaBotController* Except) const
+{
+    return static_cast<int32_t>(Algo::CountIf(PlayerBots, [Target, Except](const auto& Bot) { return Bot.Get() != Except && Bot->IsAlive() && (Bot->GetCurrentTarget() == Target || Bot->GetHuntTarget() == Target); }));
+}
+
+void FCoreAthenaBotManager::ReportFiringNoise(AFortPawn* NoiseMaker, UFortWeaponItemDefinition* Weapon, float Now)
+{
+#if WITH_SERVER_CODE
+    const float Range = FCoreAthenaBotController::GetFiringNoiseRange(Weapon);
+    if (!NoiseMaker || Range <= 0.0f)
+    {
+        return;
+    }
+    const FVector Location = LocationOf(NoiseMaker);
+    const uint8_t Team = TeamOfPawn(NoiseMaker);
+    for (const auto& Bot : PlayerBots)
+    {
+        AFortPlayerPawnAthena* const Pawn = Bot->IsAlive() && Bot->GetTeam() != Team ? Bot->GetPawn() : nullptr;
+        if (Pawn && (LocationOf(Pawn) - Location).Size() <= Range)
+        {
+            Bot->HandleFiringNoise(NoiseMaker, Location, Now);
+        }
+    }
+#endif
+}
+
 void FCoreAthenaBotManager::UpdateFlightPath(float Now)
 {
 #if WITH_SERVER_CODE
@@ -4411,6 +4437,17 @@ void FCoreAthenaBotManager::WatchPlayer(AFortPawn* Pawn, float Now)
         }
     }
     Watch->HealthShield = HealthShield;
+    // Core's bots are on no perception system, so the shot's own noise event doesn't reach them: the magazine tells it.
+    AFortWeapon* const Weapon = AFortPawn::HasCurrentWeapon() ? static_cast<AFortWeapon*>(Pawn->CurrentWeapon) : nullptr;
+    const int32_t Rounds = Weapon ? static_cast<int32_t>(Weapon->AmmoCount) : 0;
+    if (Weapon && Watch->Weapon.Get() == Weapon && Rounds < Watch->Rounds && Now >= Watch->NextNoiseTime)
+    {
+        // The rows' WeaponFiringLoudnessIgnoreTime, the same at every skill.
+        Watch->NextNoiseTime = Now + 0.4f;
+        ReportFiringNoise(Pawn, static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData), Now);
+    }
+    Watch->Weapon = Weapon;
+    Watch->Rounds = Rounds;
 }
 
 bool FCoreAthenaBotManager::WasPlayerHurt(const AFortPawn* Player, float Now) const

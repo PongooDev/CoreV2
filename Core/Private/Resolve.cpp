@@ -25128,6 +25128,15 @@ bool Finder::ResolvePushToTalk()
         return false;
     }
 
+    // Where the packer has cut the input setup into pieces, the released binding can lie first: 10.40, 11.31, 13.20 and 14.00
+    // (0x9F2289C, IE_Released -> slot 0x3AC, whose 0x29E5050 clears the talking bit; 0xA12021D, IE_Pressed -> 0x3AB, whose
+    // 0x29E4750 sets it). The pressed virtual is declared first: it has the lower slot there and on 1.7.2, 4.1, 7.40, 8.51 and
+    // 11.21, read from each binding's event.
+    if (Slots[0] > Slots[1])
+    {
+        std::swap(Slots[0], Slots[1]);
+    }
+
     Natives::AFortPlayerController_PushToTalkPressedIndex = Slots[0];
     Natives::AFortPlayerController_PushToTalkReleasedIndex = Slots[1];
     Log::Info(L"Finder: AFortPlayerController push to talk is slot 0x{:X} pressed, 0x{:X} released", Slots[0], Slots[1]);

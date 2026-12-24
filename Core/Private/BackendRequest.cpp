@@ -271,7 +271,7 @@ static void Enqueue(FRequest Request)
     ReleaseSemaphore(QueueReady, 1, nullptr);
 }
 
-void BackendRequest::PostJson(FString What, FString Path, FString Body, FString ClientId, FString Secret)
+static FRequest MakeRequest(FString What, FString Path, FString Body, FString ClientId, FString Secret)
 {
     FRequest Request;
     Request.What = MoveTemp(What);
@@ -279,17 +279,18 @@ void BackendRequest::PostJson(FString What, FString Path, FString Body, FString 
     Request.Body = MoveTemp(Body);
     Request.ClientId = MoveTemp(ClientId);
     Request.Secret = MoveTemp(Secret);
+    return Request;
+}
+
+void BackendRequest::PostJson(FString What, FString Path, FString Body, FString ClientId, FString Secret)
+{
+    FRequest Request = MakeRequest(MoveTemp(What), MoveTemp(Path), MoveTemp(Body), MoveTemp(ClientId), MoveTemp(Secret));
     Enqueue(MoveTemp(Request));
 }
 
 void BackendRequest::PostJson(FString What, FString Path, FString Body, FString ClientId, FString Secret, FOnAnswer OnAnswer)
 {
-    FRequest Request;
-    Request.What = MoveTemp(What);
-    Request.Path = MoveTemp(Path);
-    Request.Body = MoveTemp(Body);
-    Request.ClientId = MoveTemp(ClientId);
-    Request.Secret = MoveTemp(Secret);
+    FRequest Request = MakeRequest(MoveTemp(What), MoveTemp(Path), MoveTemp(Body), MoveTemp(ClientId), MoveTemp(Secret));
     Request.OnAnswer = MoveTemp(OnAnswer);
     Request.bPost = true;
     Enqueue(MoveTemp(Request));
@@ -297,12 +298,7 @@ void BackendRequest::PostJson(FString What, FString Path, FString Body, FString 
 
 void BackendRequest::PostReport(FString What, FString Path, FString Body, FString ClientId, FString Secret, FOnReport OnReport)
 {
-    FRequest Request;
-    Request.What = MoveTemp(What);
-    Request.Path = MoveTemp(Path);
-    Request.Body = MoveTemp(Body);
-    Request.ClientId = MoveTemp(ClientId);
-    Request.Secret = MoveTemp(Secret);
+    FRequest Request = MakeRequest(MoveTemp(What), MoveTemp(Path), MoveTemp(Body), MoveTemp(ClientId), MoveTemp(Secret));
     Request.OnReport = MoveTemp(OnReport);
     Request.bPost = true;
     Enqueue(MoveTemp(Request));
@@ -310,11 +306,7 @@ void BackendRequest::PostReport(FString What, FString Path, FString Body, FStrin
 
 void BackendRequest::GetJson(FString What, FString Path, FString ClientId, FString Secret, FOnAnswer OnAnswer, bool bNotFoundIsAnswer)
 {
-    FRequest Request;
-    Request.What = MoveTemp(What);
-    Request.Path = MoveTemp(Path);
-    Request.ClientId = MoveTemp(ClientId);
-    Request.Secret = MoveTemp(Secret);
+    FRequest Request = MakeRequest(MoveTemp(What), MoveTemp(Path), FString(), MoveTemp(ClientId), MoveTemp(Secret));
     Request.OnAnswer = MoveTemp(OnAnswer);
     Request.bNotFoundIsAnswer = bNotFoundIsAnswer;
     Enqueue(MoveTemp(Request));
@@ -322,11 +314,7 @@ void BackendRequest::GetJson(FString What, FString Path, FString ClientId, FStri
 
 void BackendRequest::GetContent(FString What, FString Path, FString ClientId, FString Secret, FOnContent OnContent, bool bNotFoundIsAnswer)
 {
-    FRequest Request;
-    Request.What = MoveTemp(What);
-    Request.Path = MoveTemp(Path);
-    Request.ClientId = MoveTemp(ClientId);
-    Request.Secret = MoveTemp(Secret);
+    FRequest Request = MakeRequest(MoveTemp(What), MoveTemp(Path), FString(), MoveTemp(ClientId), MoveTemp(Secret));
     Request.OnContent = MoveTemp(OnContent);
     Request.bNotFoundIsAnswer = bNotFoundIsAnswer;
     Enqueue(MoveTemp(Request));
@@ -334,12 +322,7 @@ void BackendRequest::GetContent(FString What, FString Path, FString ClientId, FS
 
 void BackendRequest::PostContent(FString What, FString Path, FString Body, FString ClientId, FString Secret, FOnContent OnContent)
 {
-    FRequest Request;
-    Request.What = MoveTemp(What);
-    Request.Path = MoveTemp(Path);
-    Request.Body = MoveTemp(Body);
-    Request.ClientId = MoveTemp(ClientId);
-    Request.Secret = MoveTemp(Secret);
+    FRequest Request = MakeRequest(MoveTemp(What), MoveTemp(Path), MoveTemp(Body), MoveTemp(ClientId), MoveTemp(Secret));
     Request.OnContent = MoveTemp(OnContent);
     Request.bPost = true;
     Enqueue(MoveTemp(Request));

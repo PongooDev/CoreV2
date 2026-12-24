@@ -69,6 +69,7 @@ class UFortKismetLibrary : public UObject
     DefineUFunction(K2_RemoveItemsFromPlayerByIntStateValue)
     DefineUFunction(K2_SpawnPickupInWorld)
     DefineUFunction(K2_SpawnPickupInWorldWithClass)
+    DefineUFunction(K2_SpawnPickupInWorldWithLootTier)
     DefineUFunction(SpawnItemVariantPickupInWorld)
     DefineUFunction(GetSafeZoneLocation)
     // Whether the match gives XP (the client's HUD asks it too); see PlaylistXPScalar in FortQuestManager.cpp.
@@ -149,6 +150,12 @@ public:
     // Creative Item Spawner (Minigame_Spawner_Component's Spawn) spawns its items through it as FortPickupCreative.
     static AFortPickup* K2_SpawnPickupInWorldWithClass(UObject* WorldContextObject, UFortWorldItemDefinition* ItemDefinition, UClass* PickupClass, int32_t NumberToSpawn, const FVector& Position, const FVector& Direction, int32_t OverrideMaxStackCount, bool bToss = true, bool bRandomRotation = false, bool bBlockedFromAutoPickup = false, int32_t PickupInstigatorHandle = -1,
         int32_t SourceType = -1, uint8_t Source = 0, AFortPlayerController* OptionalOwnerPC = nullptr, bool bPickupOnlyRelevantToOwner = false);
+    // The loot tier group LootTierName rolled once, every item of it a pickup at Position. The extra loot of a
+    // non-participant's death (BP_PlayerPawn_NonParticipant's OnDeathServer with UseDropExtraLootOnDeath: 13.x's Marauders,
+    // 14.00's henchmen, bosses and Stark robots): ammunition of their gun's kind and a consumable. 12.x's and 13.x's henchmen
+    // are BP_MangPlayerPawn_Parent, which drops its ammunition with K2_SpawnPickupInWorld. Stripped: the execs of 12.61
+    // (0x2963DE0), 13.00 (0x2DD56E0), 13.20 (0x2E795A0), 13.40 (0x2F8EAC0) and 14.00 (0x300A0D0) call the empty-TArray stub.
+    static TArray<AFortPickup*> K2_SpawnPickupInWorldWithLootTier(UObject* WorldContextObject, FName LootTierName, const FVector& Position, int32_t OverrideMaxStackCount, bool bToss, uint8_t SourceType, uint8_t Source);
     // New on 13.00 (CL-13649278), with K2_SpawnPickupInWorld's fourteen parameters (ItemDefinition named
     // WorldItemDefinition); 13.20 on takes them as one FSpawnItemVariantParams. 13.00's fishing spots
     // (BGA_Athena_FlopperSpawn_Parent) spawn their catch with it. Its exec ends in the shared return-0 stub.
@@ -226,6 +233,7 @@ public:
     DECLARE_FUNCTION(execK2_RemoveItemFromAllPlayers);
     DECLARE_FUNCTION(execK2_SpawnPickupInWorld);
     DECLARE_FUNCTION(execK2_SpawnPickupInWorldWithClass);
+    DECLARE_FUNCTION(execK2_SpawnPickupInWorldWithLootTier);
     DECLARE_FUNCTION(execSpawnItemVariantPickupInWorld);
     DECLARE_FUNCTION(execK2_GiveBuildingResource);
     DECLARE_FUNCTION(execDropInstancedLoot);

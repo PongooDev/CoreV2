@@ -135,6 +135,15 @@ public:
     DefineUProperty(int32_t, RequiredCount)
 };
 
+// One objective's count in UFortQuestItem::CompletionCounts from 12.50 on; its fields aren't reflected (0xC, 13.00's parser
+// 0x2886AA0 writes the name and the count at +8).
+struct FCompletionCountEntry
+{
+    FPackedName Name;
+    int32_t Count;
+};
+static_assert(sizeof(FCompletionCountEntry) == 0xC);
+
 class UFortQuestItem : public UObject
 {
     DefineUnrealClass(UFortQuestItem, FortniteGame)
@@ -148,10 +157,19 @@ public:
 private:
     // The profile's count of each objective (BackendName). A TMap can't be copied, so it has no DefineUProperty accessors.
     static inline Reflection::FMemberInfo Member_CompletionCounts{ &StaticReflectionOwner, TEXT("CompletionCounts"), sizeof(TMap<FName, int32_t>), Reflection::EMemberKind::Value };
+    // 12.50 on: an array instead of the map.
+    static inline Reflection::FMemberInfo Member_CompletionCountEntries{ &StaticReflectionOwner, TEXT("CompletionCounts"), sizeof(TArray<FCompletionCountEntry>), Reflection::EMemberKind::Value };
 
 public:
     int32_t GetCompletionCount(FName BackendName)
     {
+        if (Member_CompletionCountEntries.IsAvailable())
+        {
+            const FPackedName Name(BackendName);
+            const FCompletionCountEntry* const Entry = Reflection::AccessMember<TArray<FCompletionCountEntry>>(this, Member_CompletionCountEntries).FindByPredicate(
+                [&Name](const FCompletionCountEntry& Other) { return Other.Name == Name; });
+            return Entry ? Entry->Count : 0;
+        }
         if (!Member_CompletionCounts.IsAvailable())
         {
             return 0;

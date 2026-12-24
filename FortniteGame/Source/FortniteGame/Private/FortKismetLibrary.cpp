@@ -1029,14 +1029,10 @@ static bool SwapForGivingActor(const UObject* Giver, UObject* InventoryOwner, UF
     {
         return false;
     }
-    UScriptStruct* const EntryStruct = FFortItemEntry::StaticStruct();
-    TArray<uint8_t> EntryStorage;
-    EntryStorage.AddZeroed(static_cast<int32_t>(EntryStruct->GetStructureSize()));
-    FFortItemEntry* const ItemEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
+    FStructOnScope EntryStorage(FFortItemEntry::StaticStruct());
+    FFortItemEntry* const ItemEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetStructMemory());
     FFortItemEntry::Construct(ItemEntry, ItemDefinition, NumberToGive, FMath::Max(Level, 0));
-    const bool bSwapped = AFortPickup::DropHeldItemForSwap(PlayerController, *ItemEntry);
-    EntryStruct->DestroyStruct(ItemEntry);
-    return bSwapped;
+    return AFortPickup::DropHeldItemForSwap(PlayerController, *ItemEntry);
 #else
     return false;
 #endif

@@ -42,6 +42,7 @@
 #include "UObject/Class.h"
 #include "UObject/ScriptDelegates.h"
 #include "UObject/Stack.h"
+#include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
@@ -363,12 +364,9 @@ bool AFortPickup::GiveItemEntryToPlayer(AFortPlayerController* PlayerController,
     bool bDropped = false;
     if (Given < ItemEntry.Count && Pawn)
     {
-        UScriptStruct* const EntryStruct = FFortItemEntry::StaticStruct();
-        TArray<uint8_t> EntryStorage;
-        EntryStorage.AddZeroed(static_cast<int32_t>(EntryStruct->GetStructureSize()));
-        FFortItemEntry* const Leftover = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
-        EntryStruct->InitializeStruct(Leftover);
-        EntryStruct->CopyScriptStruct(Leftover, &ItemEntry);
+        FStructOnScope LeftoverStorage(FFortItemEntry::StaticStruct());
+        FFortItemEntry* const Leftover = reinterpret_cast<FFortItemEntry*>(LeftoverStorage.GetStructMemory());
+        FFortItemEntry::StaticStruct()->CopyScriptStruct(Leftover, &ItemEntry);
         Leftover->Count = ItemEntry.Count - Given;
         const FVector Location = Pawn->GetTransform().GetLocation();
         if (AFortPickup* const Pickup = CreatePickup(PlayerController->GetWorld(), *Leftover, &Location))
@@ -376,7 +374,6 @@ bool AFortPickup::GiveItemEntryToPlayer(AFortPlayerController* PlayerController,
             Pickup->TossPickup(Location, Pawn, 0);
             bDropped = true;
         }
-        EntryStruct->DestroyStruct(Leftover);
     }
     // True once the item has left its giver, into the backpack or onto the ground.
     return Given > 0 || bDropped;

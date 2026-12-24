@@ -34,6 +34,6 @@ public:
 private:
     static inline void (*HandleSmashedThroughBuildingPieceOG)(AFortAthenaFerretVehicle* This, const FVector& ImpactPoint, const FVector& ImpactNormal, bool bDoBoostDamage, const ABuildingActor* BuildingHitActor) = nullptr;
     static void HandleSmashedThroughBuildingPieceHK(AFortAthenaFerretVehicle* This, const FVector& ImpactPoint, const FVector& ImpactNormal, bool bDoBoostDamage, const ABuildingActor* BuildingHitActor);
-    static bool AddImpactCall(AFortAthenaVehicle* This, float ImpactMagnitude, const FVector& ImpactNormal, float TransverseSpeed, bool bIsFallingImpact);
+    static bool AddImpactCall(AFortAthenaVehicle* This, float ImpactMagnitude, const FVector& ImpactNormal, float TransverseSpeed);
     static void SmashedThroughBuildingPieceCall(AFortAthenaFerretVehicle* This, const FVector& ImpactPoint, const FVector& ImpactNormal, const ABuildingActor* BuildingHitActor);
 };

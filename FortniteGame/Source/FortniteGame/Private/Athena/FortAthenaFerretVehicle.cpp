@@ -16,9 +16,11 @@ bool AFortAthenaFerretVehicle::IsBoosting() const
     return Result && *Result;
 }
 
-bool AFortAthenaFerretVehicle::AddImpactCall(AFortAthenaVehicle* This, float ImpactMagnitude, const FVector& ImpactNormal, float TransverseSpeed, bool bIsFallingImpact)
+// The compiler left bIsFallingImpact out of the call to the empty function (13.00 0x1CE0BAA writes no fifth argument). It is true on
+// 21.40 (0x148E187A0).
+bool AFortAthenaFerretVehicle::AddImpactCall(AFortAthenaVehicle* This, float ImpactMagnitude, const FVector& ImpactNormal, float TransverseSpeed)
 {
-    return This->AddImpact(ImpactMagnitude, ImpactNormal, TransverseSpeed, bIsFallingImpact);
+    return This->AddImpact(ImpactMagnitude, ImpactNormal, TransverseSpeed, true);
 }
 
 // 21.40 0x148E187A0: this, then the event, which 12.00's (0x176C5C0) still runs.

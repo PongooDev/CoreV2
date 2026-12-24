@@ -2,6 +2,8 @@
 #include "Athena/LivingWorld/FortAthenaLivingWorldVolume.h"
 #include "Athena/FortPoiVolume.h"
 #include "Athena/LivingWorld/FortAthenaLivingWorldManager.h"
+#include "Athena/LivingWorld/FortAthenaPatrolPathPointProvider.h"
+#include "BlueprintGameplayTagLibrary.h"
 #include "Building/BuildingFoundation.h"
 #include "Components/BrushComponent.h"
 #include "Engine/World.h"
@@ -12,6 +14,7 @@
 #include "Math/BoxSphereBounds.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "Quests/FortQuestIndicatorData.h"
+#include "ReflectionParams.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
@@ -35,8 +38,20 @@ static constexpr float WaterPointSpacing = 2500.0f;
 
 TArray<FVector>& AFortAthenaLivingWorldVolume::GetValidPoints() const
 {
-    const int32_t Offset = Member_WaterLevelIndexMax.GetOffsetChecked() + FScalableFloat::StaticStruct()->GetPropertiesSize();
-    return *reinterpret_cast<TArray<FVector>*>(reinterpret_cast<uint8_t*>(const_cast<AFortAthenaLivingWorldVolume*>(this)) + Offset);
+    return *reinterpret_cast<TArray<FVector>*>(reinterpret_cast<uint8_t*>(const_cast<AFortAthenaLivingWorldVolume*>(this)) + GetValidPointsOffset());
+}
+
+int32_t AFortAthenaLivingWorldVolume::GetValidPointsOffset()
+{
+    return Member_CachedGameState.IsAvailable() ? Member_CachedGameState.GetOffsetChecked() + static_cast<int32_t>(sizeof(UObject*))
+                                                : Member_WaterLevelIndexMax.GetOffsetChecked() + FScalableFloat::StaticStruct()->GetPropertiesSize();
+}
+
+// Up to 14.00 every volume is a shark's; 14.10 has some on the ground, whose query is on the default navmesh.
+bool AFortAthenaLivingWorldVolume::IsForWater() const
+{
+    const UObject* const Query = Member_DeactivationTagsQuery.IsAvailable() && Member_EnvironmentQuery.IsAvailable() ? reinterpret_cast<const UObject*>(EnvironmentQuery) : nullptr;
+    return !Query || Query->GetName().Contains(L"Water");
 }
 
 // Whether a POI volume is there during one of the levels from Min to Max (-1: no limit). One without events always is.
@@ -383,6 +398,12 @@ void AFortAthenaLivingWorldVolume::BeginPlay()
 {
     BeginPlayOG(this);
 #if WITH_SERVER_CODE
+    // As the path provider's intact BeginPlay does (14.10 0x12B7D00); the volume's is stripped.
+    if (Member_CachedGameState.IsAvailable())
+    {
+        UWorld* const World = GetWorld();
+        CachedGameState = World ? reinterpret_cast<UObject*>(World->GetGameState()) : nullptr;
+    }
     if (UFortAthenaLivingWorldManager* const Manager = UFortAthenaLivingWorldManager::Get(this))
     {
         Manager->HandleVolumeBeganPlay();
@@ -403,19 +424,59 @@ void AFortAthenaLivingWorldVolume::OnEnvQueryFinished(void* Result)
     Points.Empty();
     OnEnvQueryFinishedOG(this, Result);
     const bool bFromQuery = Points.Num() > 0;
-    if (!bFromQuery)
+    const bool bForWater = IsForWater();
+    if (!bFromQuery && bForWater)
     {
         FindWaterPoints(Points);
     }
     const FBoxSphereBounds Bounds = BrushComponent ? BrushComponent->GetBounds() : FBoxSphereBounds();
-    UE_LOG(LogLivingWorld, Log, TEXT("Living world: %s at (%.0f, %.0f, %.0f), %.0f x %.0f: %d water points %s"), *GetName(), Bounds.Origin.X, Bounds.Origin.Y, Bounds.Origin.Z,
-        Bounds.BoxExtent.X * 2.0f, Bounds.BoxExtent.Y * 2.0f, Points.Num(), bFromQuery ? L"from its query" : L"from the water itself (its query found none)");
+    UE_LOG(LogLivingWorld, Log, TEXT("Living world: %s at (%.0f, %.0f, %.0f), %.0f x %.0f: %d %s points %s"), *GetName(), Bounds.Origin.X, Bounds.Origin.Y, Bounds.Origin.Z,
+        Bounds.BoxExtent.X * 2.0f, Bounds.BoxExtent.Y * 2.0f, Points.Num(), bForWater ? L"water" : L"ground",
+        bFromQuery ? L"from its query" : bForWater ? L"from the water itself (its query found none)" : L"(its query found none)");
     // The stripped call: 13.00's ends in the GetWorld() that led to the game state's manager.
     if (UFortAthenaLivingWorldManager* const Manager = Points.Num() > 0 ? UFortAthenaLivingWorldManager::Get(this) : nullptr)
     {
         Manager->LivingWorldManagerRegisterPointProvider(reinterpret_cast<UObject*>(this));
     }
 #endif
+}
+
+void AFortAthenaLivingWorldVolume::OnPointProviderRegistered(AActor* PointProvider)
+{
+#if WITH_SERVER_CODE
+    // The build's (14.10 0x12B9C80) asks the same and only logs the answer: it ends in the GetWorld() that led to the
+    // manager, with the unregistering stripped. Measured from the volume's box, since the volume has no root component.
+    AFortAthenaPatrolPathPointProvider* const PathProvider = Cast<AFortAthenaPatrolPathPointProvider>(reinterpret_cast<UObject*>(PointProvider));
+    if (!PathProvider || !BrushComponent || !Member_DeactivationTagsQuery.IsAvailable() || !Member_DeactivationTagsRange.IsAvailable()
+        || DeactivationTagsQuery.IsEmpty() || !UBlueprintGameplayTagLibrary::DoesContainerMatchTagQuery(PathProvider->FiltersTags, DeactivationTagsQuery))
+    {
+        return;
+    }
+    const FVector Offset = PointProvider->GetTransform().GetLocation() - BrushComponent->GetBounds().Origin;
+    const float Distance = FMath::Sqrt(Offset.X * Offset.X + Offset.Y * Offset.Y);
+    if (Distance < DeactivationTagsRange)
+    {
+        UE_LOG(LogLivingWorld, Log, TEXT("Living world: %s has no creatures, %.0f from %s"), *GetName(), Distance, *PointProvider->GetName());
+        if (UFortAthenaLivingWorldManager* const Manager = UFortAthenaLivingWorldManager::Get(this))
+        {
+            Manager->LivingWorldManagerUnregisterPointProvider(reinterpret_cast<UObject*>(this));
+        }
+    }
+#endif
+}
+
+bool AFortAthenaLivingWorldVolume::IsEnabled(bool bOnlyInSafeZone)
+{
+    // Before 14.10 a registered volume always is a place (0x12B91B0 asks for its points and the storm circle).
+    if (!Member_CachedGameState.IsAvailable())
+    {
+        return true;
+    }
+    static UClass* const InterfaceClass = FindObject<UClass>(nullptr, L"/Script/LagerRuntime.FortAthenaLivingWorldPointProviderInterface");
+    static UFunction* const Function = InterfaceClass ? InterfaceClass->FindFunctionByName(FName(L"IsEnabled", FNAME_Find)) : nullptr;
+    Reflection::FParams Params(Function, true);
+    FFortAthenaLivingWorldPointProviderFilterRules::Set(Params, bOnlyInSafeZone);
+    return Function && Params.Call(reinterpret_cast<UObject*>(this)) && Params.Take<bool>(L"ReturnValue");
 }
 
 void AFortAthenaLivingWorldVolume::OnEnvQueryFinishedHK(AFortAthenaLivingWorldVolume* This, void* Result)
@@ -435,13 +496,15 @@ bool AFortAthenaLivingWorldVolume::HookNatives()
     {
         return false;
     }
-    const int32_t Points = Member_WaterLevelIndexMax.GetOffsetChecked() + FScalableFloat::StaticStruct()->GetPropertiesSize();
+    const int32_t Points = GetValidPointsOffset();
     if (Points + static_cast<int32_t>(sizeof(TArray<FVector>)) > StaticClass()->GetPropertiesSize())
     {
         return false;
     }
     // OnCurrentPlaylistLoaded's body (13.00 0xFFFF8008C9385290) binds OnEnvQueryFinished into the query's delegate with a
-    // lea: the one function it takes the address of that starts on the points (13.00: lea rbx, [rcx+2C8h] at +0x2A).
+    // lea: the one function it takes the address of that starts on the points (13.00: lea rbx, [rcx+2C8h] at +0x2A;
+    // 14.10, where it takes the volume's location first: lea rbx, [rcx+320h] at +0x7A).
+    const uintptr_t Within = Member_CachedGameState.IsAvailable() ? 0x100 : 0x40;
     uint8_t* Lea = nullptr;
     uintptr_t Bound = 0;
     int32_t Matches = 0;
@@ -453,7 +516,7 @@ bool AFortAthenaLivingWorldVolume::HookNatives()
             {
                 continue;
             }
-            for (uintptr_t Code = Target; Code < Target + 0x40; ++Code)
+            for (uintptr_t Code = Target; Code < Target + Within; ++Code)
             {
                 const uint8_t* const Bytes = reinterpret_cast<const uint8_t*>(Code);
                 if (Bytes[0] == 0x48 && Bytes[1] == 0x8D && (Bytes[2] & 0xC7) == 0x81 && *reinterpret_cast<const int32_t*>(Bytes + 3) == Points)

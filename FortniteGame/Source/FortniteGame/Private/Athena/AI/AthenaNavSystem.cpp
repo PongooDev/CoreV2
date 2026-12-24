@@ -38,6 +38,7 @@
 #include "Math/UnrealMathUtility.h"
 #include "Misc/Char.h"
 #include "Misc/Crc.h"
+#include "Misc/Paths.h"
 #include "Templates/Atomic.h"
 #include "Templates/Function.h"
 #include "Templates/SharedPointer.h"
@@ -2095,7 +2096,9 @@ static void SortWaitingIslandTiles(FIslandTiles& Island, TArray<FPendingTileElem
 // ---- The island's saved tiles (Core's) ----
 //
 // Epic's server loaded the island's navmesh from its cook; the client's paks don't have it. Core keeps the tiles a match built,
-// beside Core.dll in NavCache\, and gives them to the next match: dtNavMesh::addTile takes a dtMeshTile's data as it is.
+// in NavCache\ of the server's saved folder, and gives them to the next match: dtNavMesh::addTile takes a dtMeshTile's data as it
+// is. Not beside Core.dll: the launcher gives each release its own folder, so the first match of every release built the whole
+// island again (two to three minutes). So a file outlives the Core that made it: see IslandFileVersion.
 //
 // The world isn't the same in every match (flood level, plots, playlist, what players broke or built before the save), so each
 // tile is kept with a digest of what it was built from: every element of the navigation octree that FRecastTileGenerator::
@@ -2142,7 +2145,7 @@ namespace
         uint32_t Crc;
     };
     constexpr uint32_t IslandFileMagic = 'L' << 24 | 'S' << 16 | 'I' << 8 | 'C';
-    // Raise it when Core changes what a tile is built from (UNavCollision, the digest).
+    // Raise it when Core changes what a tile is built from (UNavCollision, the digest): the next release reads this one's file.
     constexpr uint32_t IslandFileVersion = 3;
     constexpr int64_t MaxIslandFileSize = 1024ll * 1024 * 1024;
 
@@ -3416,7 +3419,8 @@ static void StartIslandFile(ANavigationData* NavData)
     IslandFile.NextPartialSave = NowMs() + IslandPartialSaveMs;
     int32_t Missing = 0;
     CountIslandLevels(reinterpret_cast<AActor*>(NavData)->GetWorld(), Missing);
-    const FString Directory = FPlatformProcess::GetModulesDirectory();
+    const FString SavedDirectory = FPaths::ProjectSavedDir();
+    const FString Directory = SavedDirectory.IsEmpty() ? FPlatformProcess::GetModulesDirectory() : SavedDirectory;
     if (MakeIslandFileHeader(NavData, IslandFile.Header) && !Directory.IsEmpty())
     {
         IslandFile.Path = FString::Printf(L"%sNavCache\\%u-%s-R%.0f-H%.0f.island", *Directory, IslandFile.Header.Changelist, IslandFile.Header.Map, IslandFile.Header.Settings[3], IslandFile.Header.Settings[4]);

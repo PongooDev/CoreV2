@@ -1326,6 +1326,9 @@ namespace
         FString Accolades;
         // The player's AthenaRank event went (AFortGameModeAthena::SendRankStatEvent), once their place was known.
         bool bRankSent = false;
+        // What a placement challenge can ask of the player besides the place (PlacementSourceTags), as they were placed or,
+        // if they were out before, as they died; the backend holds it against the source tags of the placement rows.
+        FGameplayTagContainer SourceTags;
         // 11.00+: their match ended while they were in it (NotePlayerOut).
         bool bOut = false;
         // They left the match alive as the last of their team, so leaving gave them their place (K2_OnLogout).
@@ -1780,6 +1783,64 @@ static void UpdateMatchAccolades(FMatchPlayer& Player, AFortPlayerStateAthena* A
     }
 }
 
+// The player's source tags the placement challenges ask for: the outfit's (Cosmetics.QuestsMetaData.*: 14.00's "win as
+// Doctor Doom"), a quest ability's (Granted.Athena.Quest.*: 12.60's "after landing at Dirty Docks") and Quest.Metadata.*.
+// The quest manager's hold the outfit's while the pawn lives: AddCosmeticGameplayTagsToAbilityComponent (14.00 0x2940B70)
+// gives them with the loadout, and the death takes them off (0x296E5E0) after OnPawnDied (0x29977D0). With the outfit's
+// other Cosmetics tags, by which the backend knows that the outfit was read. None on a build without those quest tags.
+static FGameplayTagContainer PlacementSourceTags(AFortPlayerControllerAthena* Controller, AFortPawn* Pawn)
+{
+    FGameplayTagContainer Tags;
+#if WITH_SERVER_CODE
+    if (!Controller || FName(L"Cosmetics.QuestsMetaData", FNAME_Find).IsNone())
+    {
+        return Tags;
+    }
+    FGameplayTagContainer SourceTags;
+    FGameplayTagContainer ContextTags;
+    UFortRegisteredPlayerInfo* const PlayerInfo = static_cast<UFortRegisteredPlayerInfo*>(reinterpret_cast<AFortPlayerController*>(Controller)->MyPlayerInfo);
+    if (UFortQuestManager* const QuestManager = PlayerInfo ? PlayerInfo->GetAthenaQuestManager() : nullptr)
+    {
+        QuestManager->GetSourceAndContextTags(SourceTags, ContextTags);
+    }
+    AFortPlayerPawnAthena* const PlayerPawn = Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(Pawn));
+    FFortAthenaLoadout* const Loadout = PlayerPawn && PlayerPawn->HasCustomizationLoadout() ? PlayerPawn->GetCosmeticLoadout() : nullptr;
+    if (UAthenaCharacterItemDefinition* const Character = Loadout ? static_cast<UAthenaCharacterItemDefinition*>(Loadout->Character) : nullptr)
+    {
+        SourceTags.AppendTags(reinterpret_cast<UFortItemDefinition*>(Character)->GameplayTags);
+    }
+    for (const FGameplayTag& Tag : SourceTags.GameplayTags)
+    {
+        const FString Name = Tag.TagName.ToString();
+        if (Name.StartsWith(TEXT("Cosmetics.")) || Name.StartsWith(TEXT("Granted.Athena.Quest.")) || Name.StartsWith(TEXT("Quest.Metadata.")))
+        {
+            Tags.AddTag(Tag);
+        }
+    }
+#endif
+    return Tags;
+}
+
+// The tags' names as the elements of a JSON array.
+static FString TagsJson(const FGameplayTagContainer& Tags)
+{
+    FString Json;
+    for (const FGameplayTag& Tag : Tags.GameplayTags)
+    {
+        const FString Name = Tag.TagName.ToString();
+        bool bPlain = !Name.IsEmpty() && Name != TEXT("None");
+        for (int32_t Index = 0; bPlain && Index < Name.Len(); ++Index)
+        {
+            bPlain = FChar::IsAlnum(Name[Index]) || Name[Index] == L'.' || Name[Index] == L'_' || Name[Index] == L'-';
+        }
+        if (bPlain)
+        {
+            Json += FString::Printf(TEXT("%s\"%s\""), Json.IsEmpty() ? TEXT("") : TEXT(","), *Name);
+        }
+    }
+    return Json;
+}
+
 // The match's quest context as a JSON array of tag names: the game mode's GameContextTags, which every stat event of the
 // match carries, with the playlist-id tag the events add (UFortQuestManager::SendStatEventWithTagsHK). Core-Backend counts
 // the objectives Core leaves to the results (IsCountedFromResults: placement, eliminations) against them, as the server's
@@ -1802,21 +1863,7 @@ static FString MatchContextTagsJson(AFortGameModeAthena* GameMode)
         return FString();
     }
     GameMode->AddPlaylistContextTag(Context);
-    FString Json;
-    for (const FGameplayTag& Tag : Context.GameplayTags)
-    {
-        const FString Name = Tag.TagName.ToString();
-        bool bPlain = !Name.IsEmpty() && Name != TEXT("None");
-        for (int32_t Index = 0; bPlain && Index < Name.Len(); ++Index)
-        {
-            bPlain = FChar::IsAlnum(Name[Index]) || Name[Index] == L'.' || Name[Index] == L'_' || Name[Index] == L'-';
-        }
-        if (bPlain)
-        {
-            Json += FString::Printf(TEXT("%s\"%s\""), Json.IsEmpty() ? TEXT("") : TEXT(","), *Name);
-        }
-    }
-    return Json;
+    return TagsJson(Context);
 }
 
 // Whether the player is still on the server: their controller owns their player state. A leaver's state goes with them, or
@@ -1886,7 +1933,13 @@ static void CheckMatchResults(AFortGameModeAthena* GameMode, FMatchResults& Resu
         if (Player.Place > 0 && !Player.bRankSent)
         {
             Player.bRankSent = true;
-            GameMode->SendRankStatEvent(Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(AthenaState->GetOwner())));
+            AFortPlayerControllerAthena* const Controller = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(AthenaState->GetOwner()));
+            GameMode->SendRankStatEvent(Controller);
+            const TArray<AFortPlayerControllerAthena*>& Alive = GameMode->AlivePlayers;
+            if (Controller && Alive.Contains(Controller))
+            {
+                Player.SourceTags = PlacementSourceTags(Controller, Cast<AFortPawn>(reinterpret_cast<UObject*>(reinterpret_cast<AController*>(Controller)->GetPawn())));
+            }
         }
         UpdateMatchAccolades(Player, AthenaState);
     }
@@ -1947,13 +2000,15 @@ static void CheckMatchResults(AFortGameModeAthena* GameMode, FMatchResults& Resu
             Player.Accolades = FString();
         }
         Reported.Add(AccountId);
-        Body += FString::Printf(TEXT("%s{\"accountId\":\"%s\",\"place\":%d,\"kills\":%d,\"botKills\":%d,\"secondsAlive\":%d%s%s%s}"), Count++ > 0 ? TEXT(",") : TEXT(""),
+        const FString SourceTags = TagsJson(Player.SourceTags);
+        Body += FString::Printf(TEXT("%s{\"accountId\":\"%s\",\"place\":%d,\"kills\":%d,\"botKills\":%d,\"secondsAlive\":%d%s%s%s%s}"), Count++ > 0 ? TEXT(",") : TEXT(""),
             *AccountId, Player.Place, FMath::Max(Player.Kills, 0), Player.BotKills, FMath::Max(Player.SecondsAlive, 0),
             Player.PlayersOutlived >= 0 ? *FString::Printf(TEXT(",\"playersOutlived\":%d"), Player.PlayersOutlived) : TEXT(""),
             Player.Side ? *FString::Printf(TEXT(",\"side\":\"%s\""), Player.Side) : TEXT(""),
             Player.AccoladeXp >= 0 ? *FString::Printf(TEXT(",\"accoladeXp\":%d%s,\"accolades\":[%s]"), Player.AccoladeXp,
-                Player.RestedXPAccum >= 0 ? *FString::Printf(TEXT(",\"restedXp\":%d"), Player.RestedXPAccum) : TEXT(""), *Player.Accolades) : TEXT(""));
-        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s placed %d with %d kills, %d s alive"), *AccountId, Player.Place, Player.Kills, Player.SecondsAlive);
+                Player.RestedXPAccum >= 0 ? *FString::Printf(TEXT(",\"restedXp\":%d"), Player.RestedXPAccum) : TEXT(""), *Player.Accolades) : TEXT(""),
+            SourceTags.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(",\"sourceTags\":[%s]"), *SourceTags));
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s placed %d with %d kills, %d s alive, source tags [%s]"), *AccountId, Player.Place, Player.Kills, Player.SecondsAlive, *SourceTags);
     }
 
     // The end-of-match screen of each player still here whose place is final, its kills counted above: their stats
@@ -5757,6 +5812,18 @@ void AFortGameModeAthena::NoteRespawnDeath(AFortPlayerStateAthena* PlayerState, 
         ++Killer.RespawnKills;
         UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s eliminated %s, who comes back (%d such eliminations)"), *KillerPlayerState->GetPlayerName(), *PlayerState->GetPlayerName(),
             Killer.RespawnKills);
+    }
+#endif
+}
+
+void AFortGameModeAthena::NoteDeathSourceTags(AFortPlayerControllerAthena* Controller, AFortPlayerStateAthena* PlayerState, AFortPawn* DeadPawn)
+{
+#if WITH_SERVER_CODE
+    FMatchResults* const Results = MatchResultsOf(this);
+    const FString AccountId = Results ? AccountIdOf(PlayerState) : FString();
+    if (!AccountId.IsEmpty())
+    {
+        Results->Players.FindOrAdd(AccountId).SourceTags = PlacementSourceTags(Controller, DeadPawn);
     }
 #endif
 }

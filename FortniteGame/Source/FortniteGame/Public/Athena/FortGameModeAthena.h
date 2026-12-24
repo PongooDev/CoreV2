@@ -385,6 +385,8 @@ public:
     // Core's: a player's match is over (their team has a place): their AthenaRank event (11.00's Medal_FirstMatchOfTheDay),
     // flushed; the backend counts the placement challenges from the results (IsCountedFromResults holds them back).
     void SendRankStatEvent(AFortPlayerControllerAthena* Controller);
+    // Core's: the source tags the player dies with, for a placement that is only known later (their team plays on).
+    void NoteDeathSourceTags(AFortPlayerControllerAthena* Controller, AFortPlayerStateAthena* PlayerState, AFortPawn* DeadPawn);
     // Core's: the player's match ended while they were in it (UFortPlayerControllerAthenaXPComponent::SendEndOfMatchQuests),
     // so its report goes out even if they leave before their team has a place. bOut false: they are back in it (rebooted).
     // 11.00+.

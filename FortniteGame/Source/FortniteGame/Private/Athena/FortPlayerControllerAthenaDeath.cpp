@@ -303,7 +303,17 @@ void AFortGameModeAthena::SendRankStatEvent(AFortPlayerControllerAthena* Control
     if (UFortQuestManager* QuestManager = PlayerInfo ? PlayerInfo->GetAthenaQuestManager() : nullptr)
     {
         const FGameplayTagContainer NoTags;
-        QuestManager->SendNamedStatEvent(L"AthenaRank", nullptr, NoTags, NoTags, 1, true);
+        FGameplayTagContainer SourceTags;
+        // 14.00's punch card asks for a win with a friend (quest_s14_punchcard_winwithfriend: source tag
+        // Quest.Metadata.PlayedWithSquadFriend). The build only registers the tag, so its sender was this event's: the friends
+        // are those the player's client named (ServerSendSquadFriend), as for SquadFriend.Count.
+        const FGameplayTag PlayedWithSquadFriend{ FName(L"Quest.Metadata.PlayedWithSquadFriend", FNAME_Find) };
+        AFortPlayerStateAthena* const PlayerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState)));
+        if (!PlayedWithSquadFriend.TagName.IsNone() && PlayerState && AFortPlayerStateAthena::HasFriendsInSquad() && PlayerState->FriendsInSquad.Num() > 0)
+        {
+            SourceTags.AddTag(PlayedWithSquadFriend);
+        }
+        QuestManager->SendNamedStatEvent(L"AthenaRank", nullptr, NoTags, SourceTags, 1, true);
     }
 #endif
 }
@@ -1042,6 +1052,7 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
     }
     GameMode->NoteEliminatedAgain(AthenaState);
     SendDeathStatEvent(DeadPawn, KillerPawn, DamageTags);
+    GameMode->NoteDeathSourceTags(this, AthenaState, DeadPawn);
     // The elimination is the eliminator's earned kill when they are of another team (the eliminator the death stored,
     // FinisherOrDowner). The game state's mutators hear of it (21.40's FortGameStateAthena_OnPostEarnedKill), which is how
     // 6.31's Team Rumble scores its teams. Its HUD and the game mode's own Tick (the team placements, the win at 100)

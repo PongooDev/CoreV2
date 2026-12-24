@@ -1179,10 +1179,10 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
         MatchXPComponent->SendEndOfMatchQuests(PlayerInfo ? PlayerInfo->GetAthenaQuestManager() : nullptr);
     }
     // The team is out: the game mode queues it for removal from the server (AFortGameModeAthena::QueueTeamForServerRemoval,
-    // 6.10 on). No build shows its caller (the call went with the server-only function). Core's: the moment a team is out
-    // in the game's code is RemoveFromAlivePlayers taking its last player off the team's alive count (7.20 0xD14D3A,
-    // which takes the team off TeamsLeft), which is intact code Core doesn't hook, so the restored handler that just
-    // called it makes the call.
+    // 6.10 on). Epic most likely binds it to the event itself: 21.40's OnTeamWipedOutEvent, which the intact
+    // RemoveFromAlivePlayers broadcasts with the team as its alive count runs out (8.51 0xFAE8C0, the game mode's +0x1198;
+    // 13.00 0x1D54720, +0x1480), and 8.51 has no listener left. The delegate isn't reflected, so Core makes the call where
+    // the game broadcasts it: here for a death, in K2_OnLogout for a player who leaves alive.
     if (bTeamOut && AFortGameModeAthena::HasForceKickAfterDeath())
     {
         GameMode->QueueTeamForServerRemoval(static_cast<uint8_t>(AthenaState->TeamIndex));

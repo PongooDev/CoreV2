@@ -409,8 +409,8 @@ public:
     void NoteEliminatedAgain(AFortPlayerStateAthena* PlayerState);
     // 21.40's AFortGameModeAthena::QueueTeamForServerRemoval (server code: no build has the body; 7.20 keeps its three
     // log lines, 0x3CDEAB0, 0x3CDED10, 0x3CDEE00). A team that is out of the match: with ForceKickAfterDeathMode KickAll
-    // (7.20's to 7.40's tournament playlists, 60 s) each of its players is kicked from spectating ForceKickAfterDeathTime
-    // seconds later. Team is an EFortTeam.
+    // (7.20's tournament playlists to 14.00's Arena ones, 60 s) each of its players is kicked from spectating
+    // ForceKickAfterDeathTime seconds later. Team is an EFortTeam.
     void QueueTeamForServerRemoval(uint8_t Team);
     // How long after an elimination the killer's next one still adds to their KillStreak (11.00; the constructor's 4.5 s,
     // CL-9562734 0x12C97EA, no curve: Athena_GameMode doesn't set it).

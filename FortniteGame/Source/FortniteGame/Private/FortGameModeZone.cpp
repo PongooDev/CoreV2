@@ -7,6 +7,7 @@
 #include "Athena/AI/AthenaAIDirector.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/CoreGalileoMeshRoot.h"
+#include "Athena/CorePapayaMeshRoot.h"
 #include "Athena/CoreSnowMeshRoot.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/Mutators/FortAthenaMutator_ExternalEmote.h"
@@ -363,6 +364,7 @@ void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManage
         FCoreSnowMeshRoot::SetUp(Athena);
         // 12.50's Party Royale pool is a mesh Edge from before begin play (CoreV2 #1159); its game state exists now.
         AFortGameMode::SetServerMeshNode(GetWorld());
+        FCorePapayaMeshRoot::SetUp(Athena);
         // Season X's map (10.00+): Athena_POI_Foundations' BP_CalendarDynamicPOISelect actors (Dusty Depot's lab, 10.00's
         // Tilted Town, 10.10's Retail Row) watch the calendar only once UFortAsyncAction_MeshNetworkReady (10.10
         // 0x116FA80) answers, which waits while the node type is Unknown, and their OnReady goes on only for Root or

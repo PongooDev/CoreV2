@@ -454,6 +454,7 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\FortPoi_DiscoverableComponent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\AthenaBigBaseWall.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\CoreGalileoMeshRoot.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\CorePapayaMeshRoot.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\CoreSnowMeshRoot.h" />
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime\Public\FortGameFrameworkComponent_EventMode.h" />
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Public\FortAthenaMutator_Nitrogen.h" />
@@ -917,6 +918,7 @@
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\AthenaBarrierObjective.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\AthenaBigBaseWall.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\CoreGalileoMeshRoot.cpp" />
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\CorePapayaMeshRoot.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\CoreSnowMeshRoot.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\AthenaFillFloor.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\NightNightBase.cpp" />

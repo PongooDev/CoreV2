@@ -9,6 +9,7 @@
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/CoreGalileoMeshRoot.h"
+#include "Athena/CorePapayaMeshRoot.h"
 #include "Athena/CoreSnowMeshRoot.h"
 #include "Athena/FortAthenaAircraft.h"
 #include "Athena/FortAthenaMapInfo.h"
@@ -3750,7 +3751,7 @@ void AFortGameModeAthena::AskEventCalendarRevision()
         FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret, [Watch](uint32_t Status, const FString& Body)
     {
         FString Revision = Status == 200 ? BackendRequest::JsonField(Body, L"revision") : FString();
-        GameThread::Enqueue([Watch, Status, Revision = MoveTemp(Revision)]()
+        GameThread::Enqueue([Watch, Status, Body, Revision = MoveTemp(Revision)]()
         {
             Watch->bAsking = false;
             AFortGameModeAthena* Athena = static_cast<AFortGameModeAthena*>(Watch->GameMode.Get());
@@ -3771,6 +3772,10 @@ void AFortGameModeAthena::AskEventCalendarRevision()
             if (bChanged && GameState && GameState->Client_RefreshEventCalendar())
             {
                 UE_LOG(LogFortGameModeAthena, Log, TEXT("Event calendar: the admin panel changed it, so the server and its players fetch it again"));
+            }
+            if (Status == 200)
+            {
+                FCorePapayaMeshRoot::HandleShows(Athena, Body);
             }
             SetGameModeTimer(Athena, Watch->AskTimer, EventCalendarAskInterval, [](AFortGameModeAthena* GameMode) { GameMode->AskEventCalendarRevision(); });
         });

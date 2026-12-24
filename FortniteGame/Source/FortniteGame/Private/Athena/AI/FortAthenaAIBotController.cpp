@@ -1566,14 +1566,24 @@ namespace
 }
 
 // How much a slot wants an item, 0 the most and 0xFFFFFFFF not at all, as the build ranks them (11.11 0x10C5140): a
-// weapon's item types stand for the slot's weapon types.
-static uint32_t SlotPreferenceOf(const UObject* SkillSet, int32_t SlotIndex, uint8_t ItemType, uint8_t WeaponType)
+// weapon's item types stand for the slot's weapon types. From 11.31 the slot's list is an FGameplayTagContainer, of the same
+// size: the first of its tags the item's definition has (13.00 0x1A99280 with GetInventorySlotPreference 0x1C8A920).
+static uint32_t SlotPreferenceOf(const UObject* SkillSet, int32_t SlotIndex, const UFortItemDefinition* Definition, uint8_t ItemType, uint8_t WeaponType)
 {
     static UClass* const SkillSetClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotInventoryDigestedSkillSet");
     static UProperty* const Property = SkillSetClass ? SkillSetClass->FindPropertyByName(FName(L"InventorySlotPreference", FNAME_Find)) : nullptr;
     if (!SkillSet || !Property || Property->ElementSize != sizeof(FBotSlotDescription) || SlotIndex >= Property->ArrayDim)
     {
         return UINT32_MAX;
+    }
+    static const bool bTagPreference = Property->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty)
+        && static_cast<UStructProperty*>(Property)->Struct->GetName().Equals(L"GameplayTagContainer");
+    if (bTagPreference)
+    {
+        const TArray<FGameplayTag>& SlotTags = Property->ContainerPtrToValuePtr<FGameplayTagContainer>(SkillSet)[SlotIndex].GameplayTags;
+        const FGameplayTagContainer& ItemTags = Definition->GameplayTags;
+        const int32_t Preference = SlotTags.IndexOfByPredicate([&ItemTags](const FGameplayTag& Tag) { return Tag.IsValid() && ItemTags.HasTag(Tag); });
+        return Preference == INDEX_NONE ? UINT32_MAX : static_cast<uint32_t>(Preference);
     }
     const FBotSlotDescription& Slot = Property->ContainerPtrToValuePtr<FBotSlotDescription>(SkillSet)[SlotIndex];
     uint32_t Preference = 0;
@@ -1690,8 +1700,8 @@ int32_t AFortAthenaAIBotController::FindSlotFor(UFortWorldItem* Item, bool bAsLo
         {
             return -1;
         }
-        const uint32_t SlotPreference = SlotPreferenceOf(CacheInventoryDigestedSkillSet, Index, Slot.ItemType, Slot.WeaponType);
-        const uint32_t Preference = SlotPreferenceOf(CacheInventoryDigestedSkillSet, Index, ItemType, WeaponType);
+        const uint32_t SlotPreference = SlotPreferenceOf(CacheInventoryDigestedSkillSet, Index, Slot.ItemDefinition, Slot.ItemType, Slot.WeaponType);
+        const uint32_t Preference = SlotPreferenceOf(CacheInventoryDigestedSkillSet, Index, Definition, ItemType, WeaponType);
         if (Preference < SlotPreference)
         {
             return Index;

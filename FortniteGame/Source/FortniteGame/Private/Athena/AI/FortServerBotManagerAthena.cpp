@@ -19,6 +19,7 @@
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/FortPoiVolume.h"
 #include "Athena/FortSafeZoneIndicator.h"
+#include "Athena/Mutators/FortAthenaMutator_BasicLimitedLives.h"
 #include "Athena/Mutators/FortAthenaMutator_Bots.h"
 #include "Building/BuildingContainer.h"
 #include "Building/BuildingFoundation.h"
@@ -999,8 +1000,9 @@ void UFortServerBotManagerAthena::HookGetBotNameCall(uint8_t* Call, bool bTakesA
     Hooks::RedirectCall(L"UFortServerBotManagerAthena::GetBotName", Call, bTakesAccountId ? reinterpret_cast<void*>(&GetBotNameAndAccountIdCall) : reinterpret_cast<void*>(&GetBotNameCall));
 }
 
-// The storm circle the drop keeps to on a playlist with bAircraftDropOnlyWithinSafeZone (Core's name); false on any
-// other, or before the circle is set. Both picks above keep to it when it has places inside.
+// The storm circle the drop keeps to on a playlist with bAircraftDropOnlyWithinSafeZone, or with limited lives and a storm
+// that starts with the bus (Core's name); false on any other, or before the circle is set. Both picks above keep to it when
+// it has places inside.
 static bool GetBusDropZone(const UFortServerBotManagerAthena* Manager, FVector& OutCenter, float& OutRadius)
 {
 #if WITH_SERVER_CODE
@@ -1009,11 +1011,23 @@ static bool GetBusDropZone(const UFortServerBotManagerAthena* Manager, FVector& 
     // evaluator pick without POI places (0x13C35A0) is a random foundation of the whole island.
     AFortGameStateAthena* const GameState = UFortServerBotManagerAthena::HasCachedGameState() ? static_cast<AFortGameStateAthena*>(Manager->CachedGameState) : nullptr;
     UFortPlaylistAthena* const Playlist = GameState ? GameState->GetCurrentPlaylist() : nullptr;
-    AFortSafeZoneIndicator* const Zone = Playlist && Playlist->bAircraftDropOnlyWithinSafeZone && AFortGameStateAthena::HasSafeZoneIndicator()
+    // Marvel Standoff (14.10) has limited lives and its storm starts with the bus (ESafeZoneStartUp::StartsWithAirCraft, 2):
+    // the first circle is 1000 m as the bots board and closes to 500 m at about a bot's running speed, so bots that dropped
+    // further out died in it and lost a life each. Epic had no player bots there (its Default.Phoebe.Enable is 0): Core's
+    // drop keeps to the circle the first one closes to.
+    const bool bStormWithBus = Playlist && UFortPlaylistAthena::HasSafeZoneStartUp() && Playlist->SafeZoneStartUp == 2
+        && AFortSafeZoneIndicator::HasNextCenter() && AFortAthenaMutator_BasicLimitedLives::GetCurrent(GameState->GetWorld());
+    AFortSafeZoneIndicator* const Zone = Playlist && (Playlist->bAircraftDropOnlyWithinSafeZone || bStormWithBus) && AFortGameStateAthena::HasSafeZoneIndicator()
         ? static_cast<AFortSafeZoneIndicator*>(GameState->SafeZoneIndicator) : nullptr;
     if (!Zone || Zone->Radius <= 0.0f)
     {
         return false;
+    }
+    if (bStormWithBus && !Playlist->bAircraftDropOnlyWithinSafeZone && Zone->NextRadius > 0.0f)
+    {
+        OutCenter = Zone->NextCenter;
+        OutRadius = Zone->NextRadius;
+        return true;
     }
     OutCenter = Zone->GetSafeZoneCenter();
     OutRadius = Zone->Radius;

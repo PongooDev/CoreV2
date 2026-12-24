@@ -2684,16 +2684,6 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
     {
         return;
     }
-    // Built apart from the stored info and handed whole to the player state's store, as AFortPlayerControllerAthena's
-    // death handler does a player's: the fields it leaves alone are stored as they were.
-    FDeathInfo& StoredDeathInfo = PlayerState->DeathInfo;
-    const uint8_t* const Stored = reinterpret_cast<const uint8_t*>(&StoredDeathInfo);
-    TArray<uint8_t> NewDeathInfo;
-    const int32_t InfoSize = FDeathInfo::StaticStruct()->GetStructureSize();
-    NewDeathInfo.AddUninitialized(InfoSize);
-    FMemory::Memcpy(NewDeathInfo.GetData(), Stored, InfoSize);
-    FDeathInfo& DeathInfo = *reinterpret_cast<FDeathInfo*>(NewDeathInfo.GetData());
-
     // A pawn class that turns these off (12.00's MANG henchmen and bosses) gets no kill feed line and gives its killer no
     // elimination. 12.00's client leaves the line out when the death's tags have Pawn.Athena.DoNotDisplayInKillFeed
     // (OnRep_DeathInfo, CL-11556442 0xffff800890445f80), which the knock adds to the pawn's tags for
@@ -2701,60 +2691,12 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
     const AFortPlayerPawnAthena* const DeadAthenaPawn = Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(DeadPawn));
     const bool bDisplayOnKillFeed = !DeadAthenaPawn || !AFortPlayerPawnAthena::HasShouldPawnDeathDisplayOnKillFeed() || DeadAthenaPawn->bShouldPawnDeathDisplayOnKillFeed;
     const bool bAwardsPoints = !DeadAthenaPawn || !AFortPlayerPawnAthena::HasShouldPawnAwardPoints() || DeadAthenaPawn->bShouldPawnAwardPoints;
-    const bool bHasTags = AFortPawn::HasDeathTags();
-    if (bHasTags && !bDisplayOnKillFeed)
+    if (AFortPawn::HasDeathTags() && !bDisplayOnKillFeed)
     {
         DeadPawn->DeathTags.AddTag(FGameplayTag{ FName(L"Pawn.Athena.DoNotDisplayInKillFeed") });
     }
-    const FGameplayTagContainer NoTags;
-    const FGameplayTagContainer& DamageTags = bHasTags ? static_cast<const FGameplayTagContainer&>(DeadPawn->DeathTags) : NoTags;
-    if (AFortPlayerStateAthena::HasToDeathCause())
-    {
-        DeathInfo.DeathCause = AFortPlayerStateAthena::ToDeathCause(DeadPawn, DamageTags, DeadPawn->bIsDBNO);
-    }
-    // A bot finished while down is the downer's elimination, as a player's is (the game hands a player's handler the
-    // Downer): the knock stored the downer (0x13A6BE0, FinisherOrDowner and Downer both).
-    const bool bWasKnocked = FDeathInfo::HasInitialized() && StoredDeathInfo.bInitialized && StoredDeathInfo.bDBNO && DeadPawn->bIsDBNO;
-    AActor* const KnockDowner = bWasKnocked ? (FDeathInfo::HasDowner() && StoredDeathInfo.Downer ? static_cast<AActor*>(StoredDeathInfo.Downer) : static_cast<AActor*>(StoredDeathInfo.FinisherOrDowner)) : nullptr;
-    AFortPlayerStateAthena* InstigatorState = InstigatedBy && InstigatedBy != this ? AthenaStateOf(InstigatedBy) : nullptr;
-    AActor* Eliminator = KnockDowner ? KnockDowner : reinterpret_cast<AActor*>(InstigatorState);
-    // From 6.20 FinisherOrDowner takes any actor: an instigator without a player state is named by its pawn.
-    if (!Eliminator && InstigatedBy && InstigatedBy != this && FDeathInfo::FinisherOrDownerIsAnyActor())
-    {
-        Eliminator = reinterpret_cast<AActor*>(InstigatedBy->GetPawn());
-    }
-    DeathInfo.FinisherOrDowner = Eliminator ? Eliminator : reinterpret_cast<AActor*>(PlayerState);
-    if (FDeathInfo::HasDowner())
-    {
-        DeathInfo.Downer = Eliminator;
-    }
-    DeathInfo.bDBNO = false;
-    if (FDeathInfo::HasDistance())
-    {
-        AFortPlayerStateAthena* const EliminatorState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(Eliminator));
-        APawn* const EliminatorPawn = EliminatorState && EliminatorState != PlayerState ? reinterpret_cast<APawn*>(EliminatorState->GetCurrentPawn()) : nullptr;
-        DeathInfo.Distance = AFortPlayerPawnAthena::GetDeathInfoDistance(DeadPawn, EliminatorPawn, DamageTags);
-    }
-    if (FDeathInfo::HasDeathLocation())
-    {
-        DeathInfo.DeathLocation = DeadPawn->GetTransform().GetLocation();
-    }
-    if (FDeathInfo::HasDeathCircumstance() && Natives::AFortPlayerPawnAthena_GetDeathCircumstance)
-    {
-        DeathInfo.DeathCircumstance = Natives::AFortPlayerPawnAthena_GetDeathCircumstance(Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(DeadPawn)));
-    }
-    if (FDeathInfo::HasDeathTags() && bHasTags)
-    {
-        // The store copies the tags into the player state's; this raw copy only points at the pawn's for that copy.
-        FMemory::Memcpy(&static_cast<FGameplayTagContainer&>(DeathInfo.DeathTags), &DamageTags, sizeof(FGameplayTagContainer));
-    }
-    PlayerState->SetDeathInfo(DeathInfo);
-
+    AActor* const Eliminator = PlayerState->StoreDeath(DeadPawn, InstigatedBy != this ? InstigatedBy : nullptr);
     AFortPlayerStateAthena* const KillerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(Eliminator));
-    if (KillerState && KillerState != PlayerState)
-    {
-        KillerState->ClientReportKill(PlayerState);
-    }
     // An elimination by another team's player or bot, once the bus has left (the warmup island's deaths count for nobody),
     // counts as a player's does (AFortPlayerControllerAthena::OnPawnDied): the game state's mutators hear of it and the
     // killer's pawn gets Event.EarnedElimination. A player's also goes to their kills: Core counts kills itself (the match
@@ -2770,7 +2712,7 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
     const TArray<UActorComponent*> AircraftComponents = AircraftClass ? reinterpret_cast<AActor*>(this)->GetComponentsByClass(AircraftClass) : TArray<UActorComponent*>();
     const bool bAboard = AircraftComponents.Num() > 0 && reinterpret_cast<UFortControllerComponent_Aircraft*>(AircraftComponents[0])->IsInAircraft();
     const bool bInMatch = GameState && GameState->GamePhase > EAthenaGamePhase::GetWarmup() && !bAboard;
-    const uint8_t DeathCause = AFortPlayerStateAthena::HasToDeathCause() ? static_cast<uint8_t>(DeathInfo.DeathCause) : EDeathCause::GetUnspecified();
+    const uint8_t DeathCause = AFortPlayerStateAthena::HasToDeathCause() ? static_cast<uint8_t>(PlayerState->DeathInfo.DeathCause) : EDeathCause::GetUnspecified();
     const bool bEnvironmentDeath = DeathCause == EDeathCause::GetOutsideSafeZone() || DeathCause == EDeathCause::GetFallDamage();
     if (GameState && !bInMatch)
     {
@@ -2870,7 +2812,7 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
     {
         GameState->RemovePlayerStateFromGameMemberInfo(PlayerState);
     }
-    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's death is stored (cause %d, %s%s%s%s)"), *PlayerState->GetPlayerName(), static_cast<int32_t>(DeathInfo.DeathCause),
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's death is stored (cause %d, %s%s%s%s)"), *PlayerState->GetPlayerName(), static_cast<int32_t>(DeathCause),
         *(KillerState && KillerState != PlayerState ? L"eliminated by " + KillerState->GetPlayerName() : (Eliminator ? L"eliminated by " + Eliminator->GetName() : FString(L"nobody's elimination"))),
         bDisplayOnKillFeed ? L"" : L", no kill feed line", bAwardsPoints ? L"" : L", no elimination credit", bRespawning ? L", respawns: still in the match" : L"");
 #endif

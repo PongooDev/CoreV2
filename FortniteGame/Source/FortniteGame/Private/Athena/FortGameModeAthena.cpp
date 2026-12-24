@@ -1311,8 +1311,8 @@ namespace
         bool bStayingDeath = false;
         AFortPlayerStateAthena* StayingDeathEliminator = nullptr;
         FVector StayingDeathLocation;
-        // The other teams' players they eliminated who came back (NoteRespawnDeath, NoteEliminatedAgain), one at each
-        // elimination. EliminatedBy has only a player's last one, which took them out.
+        // The other teams' players they eliminated who came back or had left (NoteRespawnDeath, NoteEliminatedAgain), one
+        // at each elimination. EliminatedBy has only a player's last one, which took them out.
         int32_t RespawnKills = 0;
         // 8.50's Endgame: "hero" or "villain" (the Chitauri and Thanos), for the backend's win challenges of each side
         // (win_athena_ashton_side_a, Athena.LTM.Ashton.Hero; _side_b, Athena.LTM.Ashton.Villain). Empty in other modes.
@@ -5723,6 +5723,50 @@ static void SetKillerForSpectators(AActor* DamagedActor, AController* Instigated
 #endif
 }
 
+// The death of a pawn whose player left the match (bIsDisconnectedPawn). Up to 9.10 its stand-in was a player controller, so
+// AFortPlayerControllerAthena::OnPawnDied handled it as any player's. An AFortDisconnectedAIController has no handler of its
+// own and the pawn's death (9.41 0x11E1EB0) only tells the mutators and broadcasts OnFortPlayerDied and OnDied, so nobody
+// saw who eliminated the player and the eliminator got nothing. Epic's 9.00 notes: they can be damaged and count for
+// elimination points. The player state is still there, replicated (AddInactivePlayer, 9.41 0x1134760), and Logout has taken
+// the player out of the match. Best guess at Epic's place: the pawn's death, which OnDied is.
+static void HandleDisconnectedPawnDied(AFortGameModeAthena* GameMode, AActor* DamagedActor, AController* InstigatedBy)
+{
+#if WITH_SERVER_CODE
+    AFortPawn* const Pawn = AFortPawn::HasIsDisconnectedPawn() ? Cast<AFortPawn>(reinterpret_cast<UObject*>(DamagedActor)) : nullptr;
+    AController* const StandIn = Pawn && Pawn->bIsDisconnectedPawn ? static_cast<AController*>(Pawn->Controller) : nullptr;
+    AFortPlayerStateAthena* const State = StandIn && !Cast<APlayerController>(reinterpret_cast<UObject*>(StandIn))
+        ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(StandIn->PlayerState))) : nullptr;
+    if (!State || !AFortPlayerStateAthena::HasSetDeathInfo())
+    {
+        return;
+    }
+    // The minute is over (AFortPawn::KillDisconnectedPawn, 9.41 0x18ED080): no elimination, and silent.
+    const FGameplayTag SilentTag{ FName(L"Gameplay.Effect.InstantDeath.Silent", FNAME_Find) };
+    if (AFortPawn::HasDeathTags() && !SilentTag.TagName.IsNone() && Pawn->DeathTags.HasTag(SilentTag))
+    {
+        return;
+    }
+    AFortPlayerStateAthena* const KillerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(State->StoreDeath(Pawn, InstigatedBy != StandIn ? InstigatedBy : nullptr)));
+    const uint8_t DeathCause = AFortPlayerStateAthena::HasToDeathCause() ? static_cast<uint8_t>(State->DeathInfo.DeathCause) : EDeathCause::GetUnspecified();
+    // The storm and a fall name whoever hurt the pawn last.
+    const bool bEarned = KillerState && KillerState != State && static_cast<uint8_t>(KillerState->TeamIndex) != static_cast<uint8_t>(State->TeamIndex)
+        && DeathCause != EDeathCause::GetOutsideSafeZone() && DeathCause != EDeathCause::GetFallDamage();
+    GameMode->NoteRespawnDeath(State, bEarned ? KillerState : nullptr);
+    if (AFortGameStateAthena* const GameState = bEarned ? AthenaGameStateOf(GameMode) : nullptr)
+    {
+        AFortAthenaAIBotController::AddPlayerBotKill(GameMode, KillerState);
+        if (FCoreAthenaBotManager* const BotManager = FCoreAthenaBotManager::Get())
+        {
+            BotManager->OnRespawningPlayerKilled(KillerState);
+        }
+        GameState->OnPostEarnedKill(KillerState);
+        AFortPlayerControllerAthena::SendEarnedEliminationEvent(KillerState, Pawn);
+    }
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s, who left the match, died (cause %d, %s)"), *State->GetPlayerName(), static_cast<int32_t>(DeathCause),
+        bEarned ? *KillerState->GetPlayerName() : L"nobody's elimination");
+#endif
+}
+
 // A player bot's death, logged with its killer, place and whether its controller was still in the aircraft (Core's).
 static void LogBotDeath(AFortGameModeAthena* GameMode, AActor* DamagedActor, float Damage, AController* InstigatedBy, AActor* DamageCauser, const FVector& HitLocation, FName BoneName)
 {
@@ -5793,9 +5837,9 @@ void AFortGameModeAthena::NoteWarmupDeath(AFortPlayerStateAthena* PlayerState)
 void AFortGameModeAthena::NoteRespawnDeath(AFortPlayerStateAthena* PlayerState, AFortPlayerStateAthena* KillerPlayerState)
 {
 #if WITH_SERVER_CODE
-    // The player comes back (the playlist's respawn), so the killer the death stored isn't their eliminator out of the
-    // match (EliminatedBy, which holds one per player). The elimination is still the killer's: one more of their kills,
-    // which the next look at the results gives their KillScore (the HUD's eliminations). A bot that did it counts its
+    // The player comes back (the playlist's respawn) or has left the match already, so the killer the death stored
+    // isn't their eliminator out of the match (EliminatedBy, which holds one per player). The elimination is still the
+    // killer's: one more of their kills, which the next look at the results gives their KillScore (the HUD's eliminations). A bot that did it counts its
     // own; one the player left is still theirs.
     FMatchResults* Results = PlayerState && !AFortPlayerStateAthena::CountsKills() ? MatchResultsOf(this) : nullptr;
     if (!Results)
@@ -5812,7 +5856,7 @@ void AFortGameModeAthena::NoteRespawnDeath(AFortPlayerStateAthena* PlayerState, 
     {
         FMatchPlayer& Killer = Results->Players.FindOrAdd(KillerId);
         ++Killer.RespawnKills;
-        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s eliminated %s, who comes back (%d such eliminations)"), *KillerPlayerState->GetPlayerName(), *PlayerState->GetPlayerName(),
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s eliminated %s, who comes back or had left (%d such eliminations)"), *KillerPlayerState->GetPlayerName(), *PlayerState->GetPlayerName(),
             Killer.RespawnKills);
     }
 #endif
@@ -6318,6 +6362,7 @@ DEFINE_FUNCTION(AFortGameModeAthena::execHandlePawnDied)
     SetKillerForSpectators(reinterpret_cast<AActor*>(Object(L"DamagedActor")), reinterpret_cast<AController*>(Object(L"InstigatedBy")));
     LogBotDeath(GameMode, reinterpret_cast<AActor*>(Object(L"DamagedActor")), Damage ? *static_cast<const float*>(Damage) : 0.0f, reinterpret_cast<AController*>(Object(L"InstigatedBy")),
         reinterpret_cast<AActor*>(Object(L"DamageCauser")), HitLocation ? *static_cast<const FVector*>(HitLocation) : FVector(), BoneName ? *static_cast<const FName*>(BoneName) : FName());
+    HandleDisconnectedPawnDied(GameMode, reinterpret_cast<AActor*>(Object(L"DamagedActor")), reinterpret_cast<AController*>(Object(L"InstigatedBy")));
     GameMode->HandlePawnDied();
     P_NATIVE_END;
 }

@@ -417,6 +417,10 @@ public:
             && FDeathInfo::StaticStruct() != nullptr;
     }
     void SetDeathInfo(const FDeathInfo& InDeathInfo);
+    // Core's: the death of a pawn no player controller has (a player bot's, a leaver's still standing), which
+    // AFortPlayerControllerAthena::OnPawnDied stores for a player's. Returns the eliminator: the downer or InstigatedBy, by
+    // the player state, or by the pawn where there is none; null for nobody. The eliminator's client is told of the kill.
+    AActor* StoreDeath(AFortPawn* DeadPawn, AController* InstigatedBy);
 
     // From 6.00 (CL-4402180) the squad bar's states are the death info's: the player state's GetDeathInfo, IsPlayerDead
     // and IsSquadDead are new there, and the HUD's team member widget (UAthenaPlayerInfoBase::SetPlayerState, 6.00

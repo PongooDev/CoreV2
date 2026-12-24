@@ -400,7 +400,8 @@ public:
     void SendCreativeRankStatEvent(AFortPlayerControllerAthena* Controller);
     // Core's: a death on the warmup island where it hurts (bAllowDamageInWarmup), kept out of the match's results (#452).
     void NoteWarmupDeath(AFortPlayerStateAthena* PlayerState);
-    // Core's: a death the playlist brings the player back from (Team Rumble, Playground). It isn't the player's
+    // Core's: a death the playlist brings the player back from (Team Rumble, Playground), or that of the pawn a player who
+    // left the match has left standing. It isn't the player's
     // elimination out of the match in the match's results. When KillerPlayerState (a player of another team) did it, it
     // is one more of their kills.
     void NoteRespawnDeath(AFortPlayerStateAthena* PlayerState, AFortPlayerStateAthena* KillerPlayerState);

@@ -2,6 +2,7 @@
 #include "Player/FortPlayerState.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
+#include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
@@ -706,6 +707,74 @@ void AFortPlayerStateAthena::SetDeathInfo(const FDeathInfo& InDeathInfo)
     {
         Natives::AFortPlayerStateAthena_RecordDeathForReplay(this);
     }
+#endif
+}
+
+AActor* AFortPlayerStateAthena::StoreDeath(AFortPawn* DeadPawn, AController* InstigatedBy)
+{
+#if WITH_SERVER_CODE
+    // Built apart from the stored info and handed whole to the player state's store, as AFortPlayerControllerAthena's
+    // death handler does a player's: the fields it leaves alone are stored as they were.
+    FDeathInfo& StoredDeathInfo = DeathInfo;
+    const uint8_t* const Stored = reinterpret_cast<const uint8_t*>(&StoredDeathInfo);
+    TArray<uint8_t> NewDeathInfo;
+    const int32_t InfoSize = FDeathInfo::StaticStruct()->GetStructureSize();
+    NewDeathInfo.AddUninitialized(InfoSize);
+    FMemory::Memcpy(NewDeathInfo.GetData(), Stored, InfoSize);
+    FDeathInfo& NewInfo = *reinterpret_cast<FDeathInfo*>(NewDeathInfo.GetData());
+    const bool bHasTags = AFortPawn::HasDeathTags();
+    const FGameplayTagContainer NoTags;
+    const FGameplayTagContainer& DamageTags = bHasTags ? static_cast<const FGameplayTagContainer&>(DeadPawn->DeathTags) : NoTags;
+    if (HasToDeathCause())
+    {
+        NewInfo.DeathCause = ToDeathCause(DeadPawn, DamageTags, DeadPawn->bIsDBNO);
+    }
+    // One finished while down is the downer's elimination, as a player's is (the game hands a player's handler the
+    // Downer): the knock stored the downer (0x13A6BE0, FinisherOrDowner and Downer both).
+    const bool bWasKnocked = FDeathInfo::HasInitialized() && StoredDeathInfo.bInitialized && StoredDeathInfo.bDBNO && DeadPawn->bIsDBNO;
+    AActor* const KnockDowner = bWasKnocked ? (FDeathInfo::HasDowner() && StoredDeathInfo.Downer ? static_cast<AActor*>(StoredDeathInfo.Downer) : static_cast<AActor*>(StoredDeathInfo.FinisherOrDowner)) : nullptr;
+    AFortPlayerStateAthena* const InstigatorState = InstigatedBy ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(InstigatedBy->PlayerState))) : nullptr;
+    AActor* Eliminator = KnockDowner ? KnockDowner : reinterpret_cast<AActor*>(InstigatorState);
+    // From 6.20 FinisherOrDowner takes any actor: an instigator without a player state is named by its pawn.
+    if (!Eliminator && InstigatedBy && FDeathInfo::FinisherOrDownerIsAnyActor())
+    {
+        Eliminator = reinterpret_cast<AActor*>(InstigatedBy->GetPawn());
+    }
+    NewInfo.FinisherOrDowner = Eliminator ? Eliminator : reinterpret_cast<AActor*>(this);
+    if (FDeathInfo::HasDowner())
+    {
+        NewInfo.Downer = Eliminator;
+    }
+    NewInfo.bDBNO = false;
+    if (FDeathInfo::HasDistance())
+    {
+        AFortPlayerStateAthena* const EliminatorState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(Eliminator));
+        APawn* const EliminatorPawn = EliminatorState && EliminatorState != this ? reinterpret_cast<APawn*>(EliminatorState->GetCurrentPawn()) : nullptr;
+        NewInfo.Distance = AFortPlayerPawnAthena::GetDeathInfoDistance(DeadPawn, EliminatorPawn, DamageTags);
+    }
+    if (FDeathInfo::HasDeathLocation())
+    {
+        NewInfo.DeathLocation = DeadPawn->GetTransform().GetLocation();
+    }
+    if (FDeathInfo::HasDeathCircumstance() && Natives::AFortPlayerPawnAthena_GetDeathCircumstance)
+    {
+        NewInfo.DeathCircumstance = Natives::AFortPlayerPawnAthena_GetDeathCircumstance(Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(DeadPawn)));
+    }
+    if (FDeathInfo::HasDeathTags() && bHasTags)
+    {
+        // The store copies the tags into the player state's; this raw copy only points at the pawn's for that copy.
+        FMemory::Memcpy(&static_cast<FGameplayTagContainer&>(NewInfo.DeathTags), &DamageTags, sizeof(FGameplayTagContainer));
+    }
+    SetDeathInfo(NewInfo);
+
+    AFortPlayerStateAthena* const KillerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(Eliminator));
+    if (KillerState && KillerState != this)
+    {
+        KillerState->ClientReportKill(this);
+    }
+    return Eliminator;
+#else
+    return nullptr;
 #endif
 }
 

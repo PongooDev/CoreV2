@@ -115,6 +115,10 @@ public:
     DefineBitfieldUProperty(bPlayedDying)
     // Set on the server as the pawn dies (replicated: HandleIsDying).
     DefineBitfieldUProperty(bIsDying)
+    // Not on 8.51, on 9.41: the pawn of a player who left the match, left standing for a minute.
+    // AFortPlayerControllerAthena::PawnLeavingGame (9.41 0x11BF6A0) sets it as it gives the pawn to an AFortDisconnectedAIController.
+    DefineBitfieldUProperty(bIsDisconnectedPawn)
+    static bool HasIsDisconnectedPawn() { return Member_bIsDisconnectedPawn.IsAvailable(); }
     // EFortMovementStyle: Running 0, Walking 1, Charging 2, Sprinting 3 (replicated).
     DefineUProperty(uint8_t, CurrentMovementStyle)
     // The damage tags of the hit that killed the pawn.

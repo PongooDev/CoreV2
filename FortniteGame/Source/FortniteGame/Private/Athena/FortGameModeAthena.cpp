@@ -4298,6 +4298,7 @@ void AFortGameModeAthena::ApplyPlaylistDataTables()
 #endif
 }
 
+void ProbePowers(UWorld* World);
 // The match's playlist, once its assignment gives the world another one than its tables are: the tables are
 // applied (the game's ApplyPlaylistDataTables; the game mode's own call to it is the same rows), and the loot is
 // rolled again with them before the players come. Only while the match is in its warmup or before.
@@ -4320,8 +4321,19 @@ static void ApplyMatchPlaylist(AFortGameModeAthena* Athena)
     }
     const int32_t Previous = TablesPlaylistId;
     TablesPlaylistId = PlaylistId;
+    void Q14Begin(UWorld* World); // TEST ONLY (quests14)
+    Q14Begin(Athena->GetWorld());
     RebuildFlightPathsFor(Athena, PlaylistId, Previous);
     Athena->ApplyPlaylistDataTables();
+    static FTimerHandle ProbeStart;
+    static FTimerHandle ProbeTimer;
+    if (!ProbeStart.IsValid())
+    {
+        Athena->GetWorld()->GetTimerManager().SetTimer(ProbeStart, FTimerDelegate::CreateLambda([World = Athena->GetWorld()]()
+        {
+            World->GetTimerManager().SetTimer(ProbeTimer, FTimerDelegate::CreateLambda([World]() { ProbePowers(World); }), 1.0f, true);
+        }), 30.0f, false);
+    }
     const TPair<UDataTable*, UDataTable*> Tables = PlaylistLootTables(Athena, PlaylistId);
     MergeDefaultLootRows(PlaylistId, Tables);
     if (AFortGameMode::HasLootDataTables() && (Tables.Key || Tables.Value))

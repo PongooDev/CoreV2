@@ -3400,6 +3400,7 @@ TStructArray<FFortAbilitySetHandle>& UFortQuestManager::GetEquippedQuestAbilitie
     return *AllEquipped[AllEquipped.Add(FEquippedQuestAbilities{ FWeakObjectPtr(this), new TStructArray<FFortAbilitySetHandle>() })].Handles;
 }
 
+bool Q14IsOld(const UObject* Of); // TEST ONLY
 void UFortQuestManager::InitializeQuestAbilities(APawn* PlayerPawn)
 {
 #if WITH_SERVER_CODE
@@ -3444,7 +3445,7 @@ void UFortQuestManager::InitializeQuestAbilities(APawn* PlayerPawn)
         UFortQuestItem* Quest = Quests[QuestIndex];
         UFortQuestItemDefinitionObjectives* Definition = Quest && Quest->quest_state == EFortQuestState::GetActive() ? Cast<UFortQuestItemDefinitionObjectives>(Quest->GetQuestDefinition()) : nullptr;
         UFortAbilitySet* AbilitySet = Definition ? Definition->QuestAbilitySet.LoadSynchronous() : nullptr;
-        if (!AbilitySet || EquippedSets.Contains(AbilitySet))
+        if (!AbilitySet || (EquippedSets.Contains(AbilitySet) && !Q14IsOld(Pawn)))
         {
             continue;
         }

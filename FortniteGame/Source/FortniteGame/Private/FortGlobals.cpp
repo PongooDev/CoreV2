@@ -144,6 +144,7 @@ static void RestartPassiveAbilities(UAbilitySystemComponent* AbilitySystemCompon
 }
 #endif
 
+bool Q14IsOld(const UObject* Of); // TEST ONLY
 void UFortGlobals::InitializePlayerGameplayAbilities(IAbilitySystemInterface* PlayerStateOrProxy, AActor* OwnerFallback)
 {
 #if WITH_SERVER_CODE
@@ -217,7 +218,7 @@ void UFortGlobals::InitializePlayerGameplayAbilities(IAbilitySystemInterface* Pl
     }
     if (bHasAll)
     {
-        if (AFortGameModeAthena::GetCurrent(OwnerActor))
+        if (AFortGameModeAthena::GetCurrent(OwnerActor) && !Q14IsOld(reinterpret_cast<UObject*>(OwnerActor)))
         {
             RestartPassiveAbilities(AbilitySystemComponent, Abilities);
         }

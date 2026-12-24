@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Items/FortInventory.h"
+#include "Abilities/FortAbilitySet.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "Items/FortItemDefinition.h"
@@ -240,11 +241,25 @@ bool AFortInventory::InitializeLoadedDurability(UFortWorldItem* WorldItem)
 #endif
 }
 
+// An item flagged bForceIntoOverflow and bForceStayInOverflow lies past the backpack from the start and stays there: a gadget
+// its giver uses, not an item the player picks (the Booster Jets that come with 14.10's Repulsor Gauntlets, AGID_HighTower_
+// Tomato_Repulsors_Jump). Without it the jets took one of the player's five slots. No client code reads the two flags (14.10:
+// no reader of the bits at 0x341/0x342), so what Epic's server did with them is a best guess from their names. The first
+// flag alone (the Marvel mode's powers) stays as it is, past a full backpack only.
+// Only from 14.10, the first build with such gadgets, known by UFortAbilitySet's AdditionalItemsToAdd (new there, it names
+// them). On 13.x and 14.00 the one size-limited item with both flags is the Endgame mode's AGID_AshtonPack_Milo, not tested.
+static bool ForcesStayInOverflow(const UFortWorldItemDefinition* ItemDefinition)
+{
+    static const bool bHasJumpGadgets = UFortAbilitySet::StaticClass() && UFortAbilitySet::StaticClass()->FindPropertyByName(FName(L"AdditionalItemsToAdd", FNAME_Find));
+    return bHasJumpGadgets && ItemDefinition && UFortWorldItemDefinition::HasForceStayInOverflow() && ItemDefinition->bForceIntoOverflow && ItemDefinition->bForceStayInOverflow;
+}
+
 static UFortWorldItem* FindOverflowItem(const TArray<UFortWorldItem*>& Items)
 {
     UFortWorldItem* const* const Found = Items.FindByPredicate([](UFortWorldItem* Item)
     {
-        return Item && static_cast<FFortItemEntry&>(Item->ItemEntry).inventory_overflow_date;
+        FFortItemEntry* const Entry = Item ? &static_cast<FFortItemEntry&>(Item->ItemEntry) : nullptr;
+        return Entry && Entry->inventory_overflow_date && !ForcesStayInOverflow(Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(Entry->ItemDefinition)));
     });
     return Found ? *Found : nullptr;
 }
@@ -528,11 +543,12 @@ int32_t AFortInventory::AddItemStacks(const FFortItemEntry& ItemEntry, int32_t C
     }
 
     const bool bLimited = bBackpack && ItemDefinition->bInventorySizeLimited;
+    const bool bForceOverflow = bLimited && ForcesStayInOverflow(ItemDefinition);
     const bool bAllowMultipleStacks = ItemDefinition->bAllowMultipleStacks;
     for (int32_t NewItems = 0; Remaining > 0 && (MaxNewItems < 0 || NewItems < MaxNewItems) && Instances.Num() < MaxWorldItemStacks && (bAllowMultipleStacks || !bHasStack); ++NewItems)
     {
-        const bool bOverflow = bLimited && IsBackpackFull();
-        if (bOverflow && !bKeepOverflow)
+        const bool bOverflow = bForceOverflow || (bLimited && IsBackpackFull());
+        if (bOverflow && !bForceOverflow && !bKeepOverflow)
         {
             break;
         }

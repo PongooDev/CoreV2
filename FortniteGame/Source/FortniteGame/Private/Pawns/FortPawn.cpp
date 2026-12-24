@@ -438,7 +438,7 @@ bool AFortPawn::SetShield(float NewShield)
 void AFortPawn::ClientInternalEquipWeapon(AFortWeapon* Weapon)
 {
     Reflection::FParams Params(StaticFunction_ClientInternalEquipWeapon());
-    Params.Set(L"Weapon", Weapon);
+    Params.Set(L"Weap", Weapon);
     Params.Call(this);
 }
 

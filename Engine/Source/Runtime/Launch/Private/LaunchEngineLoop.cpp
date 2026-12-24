@@ -4,7 +4,9 @@
 #include "Hooks.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
+#include "Misc/OutputDeviceRedirector.h"
 #include "Natives.h"
+#include "Packed.h"
 
 // The packed builds' hooks after PreInit (HookAfterPreInit*, ServerAtStart). HookIdleMode also runs from
 // FEngineLoop::Hook, before the engine exists on 1.1 to 1.9, so it writes Core's log directly.
@@ -75,6 +77,35 @@ static void DisableServerAnimationBudget()
     UE_LOG(LogInit, Log, TEXT("FEngineLoop: a.Budget.Enabled set to %d (a client's scalability setting)"), AnimationBudget->GetInt());
 }
 
+// From UE 4.26 (13.00) the navigation system keeps the task of its asynchronous path searches (14.00 TriggerAsyncQueries
+// 0x5194A50) and the game thread waits for it at the end of every world tick (PostponeAsyncQueries 0x5189F80, on
+// FWorldDelegates::OnWorldPostActorTick). The task goes to the Background threads by default, which Windows runs at -2
+// (TranslateThreadPriority 0x33B6AA0; Normal task threads -1, High 0, the game thread +1). In a server process of the normal
+// priority class both are below every other program's threads, so on a busy PC the task gets no time and the game thread
+// stands still with it (14.00, 8 busy threads on 8 processors: 26 of 40 s, up to 6 s at a time, and none with High). High
+// shares with the other programs and stays below the game thread. Core Launcher starts servers above normal, where even
+// Background holds. Epic's server had processors of its own. 12.61 and older don't wait.
+static void RaiseServerPathfindingPriority()
+{
+    constexpr uint32_t FirstChangelistThatWaits = 13649278;
+    if (Packed::Changelist() < FirstChangelistThatWaits || !Natives::IConsoleManager_Singleton || !Natives::GetGlobalLogSingleton)
+    {
+        return;
+    }
+
+    // A command (FAutoConsoleTaskPriority), not a variable, so an ini can't have set it; one typed or given with -ExecCmds
+    // runs later and wins. Its words are Normal, High and Background.
+    IConsoleObject* const Priority = IConsoleManager::Get().FindConsoleObject(L"TaskGraph.TaskPriorities.NavTriggerAsyncQueries");
+    IConsoleCommand* const Command = Priority ? Priority->AsCommand() : nullptr;
+    if (!Command)
+    {
+        UE_LOG(LogInit, Warning, TEXT("FEngineLoop: TaskGraph.TaskPriorities.NavTriggerAsyncQueries not found, the server may stand still while bots look for their way on a busy PC"));
+        return;
+    }
+    const bool bSet = Command->Execute(TArray<FString>{ FString(L"High") }, nullptr, *GLog);
+    UE_LOG(LogInit, Log, TEXT("FEngineLoop: TaskGraph.TaskPriorities.NavTriggerAsyncQueries %s High (Background starves on a busy PC, and the game thread waits for it)"), bSet ? TEXT("set to") : TEXT("refused"));
+}
+
 void FEngineLoop::Hook()
 {
     uint8_t* RegularClient = Sites::PreInitRegularClient;
@@ -112,6 +143,7 @@ void FEngineLoop::HookAfterPreInit()
     HookIdleMode(true);
     RestoreServerTimeSlice();
     DisableServerAnimationBudget();
+    RaiseServerPathfindingPriority();
 }
 
 void FEngineLoop::HookAfterPreInitUntilStart()
@@ -129,6 +161,7 @@ void FEngineLoop::HookAfterPreInitUntilStart()
     HookIdleMode(true);
     RestoreServerTimeSlice();
     DisableServerAnimationBudget();
+    RaiseServerPathfindingPriority();
 }
 
 void FEngineLoop::ServerAtStart()

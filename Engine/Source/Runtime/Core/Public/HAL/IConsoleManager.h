@@ -32,7 +32,9 @@ enum EConsoleVariableFlags
 };
 
 class IConsoleVariable;
-struct IConsoleCommand;
+class IConsoleCommand;
+class FOutputDevice;
+class UWorld;
 
 template <class T>
 class TConsoleVariableData;
@@ -160,6 +162,17 @@ public:
     }
 };
 
+class IConsoleCommand : public IConsoleObject
+{
+public:
+    // The slot IConsoleVariable has Set in: both follow IConsoleObject's (14.00 FConsoleCommandWithArgs' vtable 0x70D0360,
+    // slot 16 = 0x32712D0).
+    bool Execute(const TArray<FString>& Args, UWorld* InWorld, FOutputDevice& OutputDevice)
+    {
+        return CallVirtual<bool>(this, Slot(11), &Args, InWorld, &OutputDevice);
+    }
+};
+
 using FConsoleObjectVisitor = TBaseDelegate<void, const wchar_t*, IConsoleObject*>;
 
 class IConsoleManager
@@ -168,6 +181,8 @@ public:
     static IConsoleManager& Get();
 
     IConsoleVariable* FindConsoleVariable(const wchar_t* Name) const;
+    // A command too, which FindConsoleVariable answers null for.
+    IConsoleObject* FindConsoleObject(const wchar_t* Name) const;
     void ForEachConsoleObjectThatStartsWith(const FConsoleObjectVisitor& Visitor, const wchar_t* ThatStartsWith = L"") const;
 };
 

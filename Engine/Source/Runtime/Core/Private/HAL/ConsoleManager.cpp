@@ -2,6 +2,7 @@
 #include "HAL/IConsoleManager.h"
 #include "Finder.h"
 #include "Logging/LogMacros.h"
+#include "Misc/CString.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
 
@@ -27,6 +28,21 @@ IConsoleVariable* IConsoleManager::FindConsoleVariable(const wchar_t* Name) cons
     }
 
     return CallVirtual<IConsoleVariable*>(this, Natives::IConsoleManager_FindConsoleVariableIndex, Name);
+}
+
+static void OnConsoleObject(const wchar_t* Name, IConsoleObject* Object, const wchar_t* Wanted, IConsoleObject** Found)
+{
+    if (FCString::Strcmp(Name, Wanted) == 0)
+    {
+        *Found = Object;
+    }
+}
+
+IConsoleObject* IConsoleManager::FindConsoleObject(const wchar_t* Name) const
+{
+    IConsoleObject* Found = nullptr;
+    ForEachConsoleObjectThatStartsWith(FConsoleObjectVisitor::CreateStatic<const wchar_t*, IConsoleObject**>(&OnConsoleObject, Name, &Found), Name);
+    return Found;
 }
 
 void IConsoleManager::ForEachConsoleObjectThatStartsWith(const FConsoleObjectVisitor& Visitor, const wchar_t* ThatStartsWith) const

@@ -4215,6 +4215,16 @@ void AFortPlayerController::RunServerCheat(const FString& Msg)
         UFortCheatManager::ReplyTo = PreviousReplyTo;
         return;
     }
+    // Builds before the game's own TeleportToMapMarker (4.1 has none, 5.41 does): Core's body, typed the same.
+    if (Name.Equals(TEXT("teleporttomapmarker"), ESearchCase::IgnoreCase) && !UFortCheatManager::HasTeleportToMapMarker())
+    {
+        if (UFortCheatManager* const RunnerCheats = Cast<UFortCheatManager>(static_cast<UObject*>(Runner->CheatManager)))
+        {
+            RunnerCheats->TeleportToMapMarker();
+        }
+        UFortCheatManager::ReplyTo = PreviousReplyTo;
+        return;
+    }
     UFortCheatManager::CheatMoveSpeed = MoveSpeed;
     FString Result = Runner->ConsoleCommand(Command, false);
     UFortCheatManager::CheatMoveSpeed = 0.0f;

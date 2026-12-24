@@ -47,6 +47,7 @@ class UFortCheatManager : public UCheatManager
     DefineUFunction(GiveCheatInventory)
     DefineUFunction(WannaGun)
     DefineUFunction(TeleportToLocation)
+    DefineUFunction(TeleportToMapMarker)
     DefineUFunction(SetSafeZoneLocationToPlayer)
     DefineUFunction(SetSafeZoneRadius)
     DefineUFunction(RespawnPlayerServer)
@@ -129,6 +130,10 @@ public:
     // The WannaGun test gun (/Game/Items/Weapons/Ranged/WIP/WannaGun).
     void WannaGun();
     void TeleportToLocation(float X, float Y, float Z);
+    // Battle Royale: the player's pawn goes to their own map marker, onto what is on top there, or the water.
+    void TeleportToMapMarker();
+    // The build's own exec: this class's from 8.xx (8.51), AFortPlayerControllerAthena's before (5.41 to 7.40).
+    static bool HasTeleportToMapMarker();
     // Battle Royale: the safe zones after the current one close in on the player.
     void SetSafeZoneLocationToPlayer();
     // Battle Royale: the storm circle has this radius until the next phase.
@@ -422,6 +427,7 @@ public:
     DECLARE_FUNCTION(execGiveCheatInventory);
     DECLARE_FUNCTION(execWannaGun);
     DECLARE_FUNCTION(execTeleportToLocation);
+    DECLARE_FUNCTION(execTeleportToMapMarker);
     DECLARE_FUNCTION(execSetSafeZoneLocationToPlayer);
     DECLARE_FUNCTION(execSetSafeZoneRadius);
     DECLARE_FUNCTION(execRespawnPlayerServer);

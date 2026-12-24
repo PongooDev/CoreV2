@@ -7,6 +7,8 @@
 #include "AI/FortAIEncounterInfo.h"
 #include "AI/Navigation/NavigationSystem.h"
 #include "Athena/AI/FortAthenaAIBotCustomizationData.h"
+#include "Athena/AthenaMarkerComponent.h"
+#include "Athena/FortAthenaMapInfo.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/Mutators/FortAthenaMutator_Bots.h"
@@ -17,6 +19,7 @@
 #include "Building/BuildingSMActor.h"
 #include "Building/BuildingTrap.h"
 #include "Engine/AssetManager.h"
+#include "Engine/CollisionProfile.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
@@ -66,6 +69,7 @@
 #include "Missions/FortMissionManager.h"
 #include "Missions/FortObjectiveBase.h"
 #include "Pawns/FortPawn.h"
+#include "Pawns/FortPlayerPawn.h"
 #include "Player/ChildCheatManager.h"
 #include "Player/FortCheatManagerMissions.h"
 #include "Player/FortCheatManagerSTW.h"
@@ -821,6 +825,7 @@ static constexpr FCoreCheat CoreCheats[] = {
     { L"Weapons", nullptr, L"repair [all]", L"full durability", ECheatMode::Both },
     { L"Movement", L"Teleport", L"teleport", L"to where you look (tp)", ECheatMode::Both },
     { L"Movement", L"TeleportToLocation", L"teleporttolocation <x> <y> <z>", L"to a location", ECheatMode::Both },
+    { L"Movement", nullptr, L"teleporttomapmarker", L"to your marker on the map", ECheatMode::BattleRoyale },
     { L"Movement", nullptr, L"teleportto <player>", L"next to a player", ECheatMode::Both },
     { L"Movement", nullptr, L"bring <player | all>", L"a player to you", ECheatMode::Both },
     { L"Movement", nullptr, L"tpactor <class or name> [n]", L"onto the nearest such actor", ECheatMode::Both },
@@ -2914,6 +2919,103 @@ void UFortCheatManager::TeleportTo(const FString& Arguments)
     }
     UE_LOG(LogFortCheats, Log, TEXT("TeleportTo: %s to %s (%s)"), *GetNameSafe(PlayerController), *TargetName, *GetNameSafe(TargetPawn));
     Reply(FString::Printf(TEXT("Teleported to %s"), *TargetName));
+#endif
+}
+
+bool UFortCheatManager::HasTeleportToMapMarker()
+{
+    return FindStaticFunction_TeleportToMapMarker() || AFortPlayerControllerAthena::HasTeleportToMapMarker();
+}
+
+void UFortCheatManager::TeleportToMapMarker()
+{
+#if WITH_SERVER_CODE
+    // 21.40's (0x14AAF42E0): an AFortPlayerControllerAthena's MarkerComponent, its GetCurrentLocationMarker and that
+    // marker's GetCurrentPosition; what it did with the position is compiled out there too. Every build's exec jumps to the
+    // shared empty function (8.51 0xA40010, 12.00 0xD49F50, 14.10 0xA51C30). Best guess at the rest: the height is what a
+    // trace from above the island hits, as a marker placed on the map has none worth trusting.
+    AFortPlayerController* PlayerController = GetPlayerController();
+    AFortPlayerControllerAthena* AthenaController = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(PlayerController));
+    if (!AthenaController)
+    {
+        Reply(TEXT("TeleportToMapMarker needs Battle Royale"));
+        return;
+    }
+    APawn* Pawn = LivePawnOf(PlayerController);
+    if (!Pawn)
+    {
+        Reply(TEXT("You have no pawn to teleport (dead, or in the aircraft)"));
+        return;
+    }
+    const TOptional<FVector> Marker = AthenaController->GetMapMarkerPosition();
+    if (!Marker.IsSet())
+    {
+        Reply(TEXT("You have no marker on the map: place one first"));
+        return;
+    }
+
+    // Simple collision, which the pawn stands on, not a tree's leaves. From Chapter 2 a water body doesn't block the
+    // Visibility trace, which goes on to its bed: the higher of the two.
+    const FVector Position = Marker.GetValue();
+    const FVector Top(Position.X, Position.Y, FMath::Max(30000.0f, Position.Z + 5000.0f));
+    const FVector Bottom(Position.X, Position.Y, -50000.0f);
+    FVector Floor;
+    bool bFloor = UKismetSystemLibrary::LineTraceSingle(Pawn, Top, Bottom, 0, false, true, Floor);
+    const uint8_t WaterTraceType = AFortAthenaMapInfo::GetWaterTraceType();
+    FVector Surface;
+    const bool bWater = WaterTraceType != UCollisionProfile::TraceTypeQuery_MAX && UKismetSystemLibrary::LineTraceSingle(Pawn, Top, Bottom, WaterTraceType, false, true, Surface)
+        && (!bFloor || Surface.Z > Floor.Z);
+    if (bWater)
+    {
+        Floor = Surface;
+        bFloor = true;
+    }
+    if (!bFloor)
+    {
+        Reply(FString::Printf(TEXT("There's no ground at your marker (X=%.0f Y=%.0f)"), Position.X, Position.Y));
+        return;
+    }
+
+    // Out of the vehicle first: its seat holds the pawn.
+    AFortPlayerPawn* const PlayerPawn = Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Pawn));
+    AActor* const Vehicle = PlayerPawn ? PlayerPawn->GetVehicleActor() : nullptr;
+    if (Vehicle)
+    {
+        PlayerPawn->ServerOnExitVehicle();
+        if (PlayerPawn->GetVehicleActor())
+        {
+            Reply(TEXT("Can't teleport: you can't leave your vehicle here"));
+            return;
+        }
+    }
+    // A fall or a skydive ends here: its speed would count as the landing's.
+    ACharacter* const Character = Cast<ACharacter>(reinterpret_cast<UObject*>(Pawn));
+    if (UCharacterMovementComponent* const Movement = Character ? static_cast<UCharacterMovementComponent*>(Character->CharacterMovement) : nullptr)
+    {
+        Movement->Velocity = FVector(0.0f, 0.0f, 0.0f);
+    }
+
+    FVector PawnOrigin;
+    FVector PawnExtent;
+    Pawn->GetActorBounds(true, PawnOrigin, PawnExtent);
+    const float FeetOffset = PawnExtent.Z > 0.0f ? Pawn->GetTransform().GetLocation().Z - (PawnOrigin.Z - PawnExtent.Z) : 90.0f;
+    const FRotator Rotation = Pawn->GetActorRotation();
+    bool bTeleported = false;
+    for (int32_t Attempt = 0; Attempt < 4 && !bTeleported; ++Attempt)
+    {
+        bTeleported = Pawn->TeleportTo(FVector(Floor.X, Floor.Y, Floor.Z + FeetOffset + 2.0f + 100.0f * static_cast<float>(Attempt)), Rotation);
+    }
+    if (!bTeleported)
+    {
+        Reply(TEXT("Can't teleport to your marker: there's no room there"));
+        return;
+    }
+    // The owning client learns of a server teleport only from its next move's correction (#1089).
+    const FVector Location = Pawn->GetTransform().GetLocation();
+    PlayerController->ClientSetLocation(Location, PlayerController->ControlRotation);
+    UE_LOG(LogFortCheats, Log, TEXT("TeleportToMapMarker: %s to X=%.1f Y=%.1f Z=%.1f (marker X=%.1f Y=%.1f Z=%.1f, floor Z=%.1f, water %d, out of %s)"), *GetNameSafe(PlayerController),
+        Location.X, Location.Y, Location.Z, Position.X, Position.Y, Position.Z, Floor.Z, bWater ? 1 : 0, Vehicle ? *GetNameSafe(Vehicle) : TEXT("no vehicle"));
+    Reply(TEXT("Teleported to your map marker"));
 #endif
 }
 
@@ -7552,6 +7654,14 @@ DEFINE_FUNCTION(UFortCheatManager::execLoadMission)
     P_NATIVE_END;
 }
 
+DEFINE_FUNCTION(UFortCheatManager::execTeleportToMapMarker)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortCheatManager*>(Context)->TeleportToMapMarker();
+    P_NATIVE_END;
+}
+
 DEFINE_FUNCTION(UFortCheatManager::execTeleportToMissionActor)
 {
     P_FINISH;
@@ -8215,6 +8325,9 @@ void UFortCheatManager::HookNatives()
              MakeTuple(FindStaticFunction_ToggleInfiniteStamina(), &execToggleInfiniteStamina, L"UFortCheatManager::ToggleInfiniteStamina"),
              // MakeBuildingActorsGod (4.1 0xF36C40) too.
              MakeTuple(FindStaticFunction_MakeBuildingActorsGod(), &execMakeBuildingActorsGod, L"UFortCheatManager::MakeBuildingActorsGod"),
+             // TeleportToMapMarker, empty in every build that has it; one exec shared by all the empty ones (14.10 0xA51C30).
+             MakeTuple(FindStaticFunction_TeleportToMapMarker(), &execTeleportToMapMarker, L"UFortCheatManager::TeleportToMapMarker"),
+             MakeTuple(AFortPlayerControllerAthena::FindStaticFunction_TeleportToMapMarker(), &AFortPlayerControllerAthena::execTeleportToMapMarker, L"AFortPlayerControllerAthena::TeleportToMapMarker"),
          })
     {
         if (ExecJumpsToStub(Function))

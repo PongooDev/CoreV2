@@ -4,6 +4,7 @@
 #include "Engine/NetSerialization.h"
 #include "StructArray.h"
 #include "Math/Vector.h"
+#include "Misc/Optional.h"
 #include "UObject/Stack.h"
 #include "UObject/AssetPtr.h"
 
@@ -154,4 +155,9 @@ public:
     // The RPCs to a squadmate's client (up to 12.30).
     void ClientAddMarker(const FFortClientMarkerRequest& MarkerRequest, AFortPlayerState* MarkerOwner);
     void ClientCancelMarker(FMarkerID MarkerID);
+
+    // Epic's GetCurrentLocationMarker (21.40 0x1492319F0: the Location marker of MarkerStream whose Owner is the
+    // component's player) and FFortWorldMarkerData::GetCurrentPosition in one: the server's entries have no
+    // UFortWorldMarker to return.
+    TOptional<FVector> GetCurrentLocationMarkerPosition();
 };

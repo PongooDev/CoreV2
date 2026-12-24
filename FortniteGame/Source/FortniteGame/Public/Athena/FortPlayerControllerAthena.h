@@ -7,6 +7,7 @@
 #include "Items/FortItemDefinition.h"
 #include "Math/Rotator.h"
 #include "Math/Vector.h"
+#include "Misc/Optional.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerControllerZone.h"
 #include "Quests/FortQuestManager.h"
@@ -494,6 +495,14 @@ public:
     DefineUFunction(GetInventorySpace)
     int32_t GetInventorySpace() const;
     DECLARE_FUNCTION(execReduceDroppableResources);
+    // 5.41 to 7.40 have the cheat here (exec, protected); from 8.xx it is UFortCheatManager's.
+    DefineUFunction(TeleportToMapMarker)
+    static bool HasTeleportToMapMarker() { return FindStaticFunction_TeleportToMapMarker() != nullptr; }
+    void TeleportToMapMarker();
+    DECLARE_FUNCTION(execTeleportToMapMarker);
+    // Core's name: the player's own marker, by whatever the build keeps it in (the MarkerComponent, or the player state's
+    // MapIndicatorPos up to 7.40, which has no height).
+    TOptional<FVector> GetMapMarkerPosition() const;
     DECLARE_FUNCTION(execGetInventorySpace);
     DECLARE_FUNCTION(execClearDroppableItems);
     DECLARE_FUNCTION(execRemoveDroppableItems);

@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Athena/FortPlayerControllerAthena.h"
+#include "Athena/AthenaMarkerComponent.h"
 #include "Athena/Mutators/FortAthenaMutator.h"
 #include "Athena/Mutators/FortMutatorListComponent.h"
 #include "Abilities/FortHomebaseSet.h"
@@ -33,6 +34,7 @@
 #include "Natives.h"
 #include "ObjectLayout.h"
 #include "Pawns/FortPawn.h"
+#include "Player/FortCheatManager.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "TimerManager.h"
@@ -1105,4 +1107,39 @@ void AFortPlayerControllerAthena::HookPlayerStateRpcVTables()
         }
     }
 #endif
+}
+
+TOptional<FVector> AFortPlayerControllerAthena::GetMapMarkerPosition() const
+{
+#if WITH_SERVER_CODE
+    // 8.20 on. 8.00 and 8.10 keep their stripped ServerAddMapMarker, so the server knows no marker there.
+    if (Member_MarkerComponent.IsAvailable())
+    {
+        UAthenaMarkerComponent* const Markers = MarkerComponent;
+        return Markers ? Markers->GetCurrentLocationMarkerPosition() : TOptional<FVector>();
+    }
+    // Up to 7.40: ServerPlaceMapCursor's, zero without a marker.
+    const AFortPlayerStateAthena* const State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
+    const FVector2D Marker = State && AFortPlayerStateAthena::HasMapIndicatorPos() ? static_cast<FVector2D>(State->MapIndicatorPos) : FVector2D(0.0f, 0.0f);
+    return Marker.IsZero() ? TOptional<FVector>() : TOptional<FVector>(FVector(Marker.X, Marker.Y, 0.0f));
+#else
+    return {};
+#endif
+}
+
+void AFortPlayerControllerAthena::TeleportToMapMarker()
+{
+    // Compiled out where this class has it (7.40 0x866D10, the exec all empty functions share); from 8.xx the cheat manager's.
+    if (UFortCheatManager* const FortCheatManager = Cast<UFortCheatManager>(static_cast<UObject*>(CheatManager)))
+    {
+        FortCheatManager->TeleportToMapMarker();
+    }
+}
+
+DEFINE_FUNCTION(AFortPlayerControllerAthena::execTeleportToMapMarker)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortPlayerControllerAthena*>(Context)->TeleportToMapMarker();
+    P_NATIVE_END;
 }

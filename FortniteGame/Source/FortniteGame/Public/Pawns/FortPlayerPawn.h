@@ -49,6 +49,13 @@ public:
     static bool HasRideTimes() { return Member_TimeZipliningBegan.IsAvailable() && Member_TimeZipliningEndedFromJump.IsAvailable(); }
 };
 
+// How hard ServerOnExitVehicle tries (10.40+; before, it takes nothing).
+class ETryExitVehicleBehavior
+{
+    DefineUnrealEnum(ETryExitVehicleBehavior, FortniteGame)
+    DefineUEnumValue(ForceAlways)
+};
+
 // The pawn's vehicle seat (AFortPlayerPawn::VehicleStateRep / VehicleStateLocal, 3.5+; 11.00 CL-9603448: 0x20 bytes, the
 // vehicle at +0x0, SeatIndex at +0xC). Only the vehicle is declared.
 struct FVehiclePawnState
@@ -109,6 +116,7 @@ class AFortPlayerPawn : public AFortPawn
     // 9.10 on.
     DefineUFunction(GetVehicleActor)
     DefineUFunction(GetVehicle)
+    DefineUFunction(ServerOnExitVehicle)
     // 13.00 on.
     DefineUFunction(GetTetherPawn)
     DefineUFunction(PushAnimBPOverride)
@@ -194,6 +202,8 @@ public:
     // dismounts the personal vehicle VehicleItem, through its PersonalVehicleAbility.
     void TogglePersonalVehicle(bool bOn, UFortPersonalVehicleItem* VehicleItem);
     AActor* GetVehicleActor() const;
+    // The build's own (14.10 0x2A361B0; a native, not an RPC): out of the vehicle, whatever is in the way, and next to it.
+    void ServerOnExitVehicle();
     // 13.00 and later: the pawn this one is tethered to (the Loot Shark it rides), null where the build has no such function.
     AActor* GetTetherPawn() const;
     // A long interaction's animation (holding interact on a container or a downed teammate), which the controller's

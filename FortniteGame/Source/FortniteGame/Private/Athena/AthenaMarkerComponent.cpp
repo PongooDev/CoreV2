@@ -56,6 +56,16 @@ struct FSentActorMarker
 };
 static TArray<FSentActorMarker> SentActorMarkers;
 
+// 8.20 to 12.30: each player's Location marker as their client asked for it, for GetCurrentLocationMarkerPosition. The
+// server's MarkerStream there takes marker objects, which Core doesn't make for a player.
+struct FPlayerLocationMarker
+{
+    TWeakObjectPtr<UAthenaMarkerComponent> MarkerComponent;
+    int32_t InstanceID;
+    FVector Position;
+};
+static TArray<FPlayerLocationMarker> PlayerLocationMarkers;
+
 // Squad markers never reached the squad (8.20 CL-5625478 to 10.10 CL-7955722). The owner's client builds the whole
 // FFortWorldMarkerData, shows it itself and sends only an FFortClientMarkerRequest (10.10 0x1313000: InstanceID, type,
 // the three vectors and MarkedActor); its squadmates' clients add a marker only from ClientAddMarker (10.10 0x12F4FB0,
@@ -111,6 +121,11 @@ void UAthenaMarkerComponent::ServerAddMapMarker_Implementation(const FFortClient
     }
     else
     {
+        if (MarkerRequest.MarkerType == EFortWorldMarkerType::GetLocation())
+        {
+            PlayerLocationMarkers.RemoveAll([this](const FPlayerLocationMarker& Placed) { return !Placed.MarkerComponent.Get() || Placed.MarkerComponent.Get() == this; });
+            PlayerLocationMarkers.Add(FPlayerLocationMarker{ this, MarkerRequest.InstanceID, MarkerRequest.BasePosition });
+        }
         for (UAthenaMarkerComponent* Squadmate : Squad)
         {
             Squadmate->ClientAddMarker(MarkerRequest, MarkerOwner);
@@ -653,11 +668,38 @@ void UAthenaMarkerComponent::ServerRemoveMapMarker_Implementation(FMarkerID Mark
         }
         return;
     }
+    // By id: the client may take the old marker back after it placed the next one.
+    PlayerLocationMarkers.RemoveAll([this, &MarkerID](const FPlayerLocationMarker& Placed) { return Placed.MarkerComponent.Get() == this && Placed.InstanceID == MarkerID.InstanceID; });
     for (UAthenaMarkerComponent* Squadmate : GetSquadMarkerComponents(this))
     {
         Squadmate->ClientCancelMarker(MarkerID);
     }
 #endif
+}
+
+TOptional<FVector> UAthenaMarkerComponent::GetCurrentLocationMarkerPosition()
+{
+#if WITH_SERVER_CODE
+    if (!HasMarkerContainer())
+    {
+        const FPlayerLocationMarker* const Placed = PlayerLocationMarkers.FindByPredicate([this](const FPlayerLocationMarker& Marker) { return Marker.MarkerComponent.Get() == this; });
+        return Placed ? TOptional<FVector>(Placed->Position) : TOptional<FVector>();
+    }
+    const AController* const Controller = Cast<AController>(reinterpret_cast<UObject*>(GetOwner()));
+    const UObject* const PlayerState = Controller ? reinterpret_cast<const UObject*>(static_cast<APlayerState*>(Controller->PlayerState)) : nullptr;
+    FFortWorldMarkerContainer& Container = MarkerStream;
+    TStructArray<FFortWorldMarkerData>& Entries = Container.Markers;
+    // The newest first.
+    for (int32_t Index = Entries.Num() - 1; PlayerState && Index >= 0; --Index)
+    {
+        const FFortWorldMarkerData& Entry = Entries[Index];
+        if (Entry.MarkerType == EFortWorldMarkerType::GetLocation() && reinterpret_cast<const UObject*>(static_cast<AFortPlayerState*>(Entry.Owner)) == PlayerState)
+        {
+            return TOptional<FVector>(Entry.BasePosition);
+        }
+    }
+#endif
+    return {};
 }
 
 // The squadmates' marker components: the other human players of the owner's team and squad.

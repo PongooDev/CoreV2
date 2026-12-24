@@ -194,6 +194,16 @@ AActor* AFortPlayerPawn::GetVehicleActor() const
     return Params.Call(const_cast<AFortPlayerPawn*>(this)) ? Params.Take<AActor*>(L"ReturnValue") : nullptr;
 }
 
+void AFortPlayerPawn::ServerOnExitVehicle()
+{
+    Reflection::FParams Params(FindStaticFunction_ServerOnExitVehicle(), true);
+    if (Params.Has(L"ExitForceBehavior"))
+    {
+        Params.Set(L"ExitForceBehavior", static_cast<uint8_t>(ETryExitVehicleBehavior::GetForceAlways()));
+    }
+    Params.Call(this);
+}
+
 AActor* AFortPlayerPawn::GetTetherPawn() const
 {
     UFunction* Function = FindStaticFunction_GetTetherPawn();

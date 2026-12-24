@@ -12,6 +12,7 @@
 #include "Items/FortItemDefinition.h"
 #include "Items/FortPickup.h"
 #include "Logging/LogMacros.h"
+#include "Natives.h"
 #include "Pawns/FortAIPawn.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "Player/FortPlayerController.h"
@@ -162,6 +163,21 @@ bool UInventoryManagementLibrary::GiveItemEntryToInventoryOwnerHK(TScriptInterfa
     return InventoryOwner && ItemEntry && GiveItemEntryToInventoryOwner(*InventoryOwner, *ItemEntry);
 }
 
+bool UInventoryManagementLibrary::RemoveItem(TScriptInterface<IFortInventoryOwnerInterface> InventoryOwner, const FGuid& ItemGuid, int32_t Count)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerController* const PlayerController = Cast<AFortPlayerController>(InventoryOwner.GetObject());
+    return PlayerController && UFortKismetLibrary::K2_RemoveItemFromPlayerByGuid(PlayerController, ItemGuid, Count, false) > 0;
+#else
+    return false;
+#endif
+}
+
+bool UInventoryManagementLibrary::RemoveItemHK(TScriptInterface<IFortInventoryOwnerInterface>* InventoryOwner, const FGuid* ItemGuid, int32_t Count)
+{
+    return InventoryOwner && ItemGuid && RemoveItem(*InventoryOwner, *ItemGuid, Count);
+}
+
 static bool CallsStub(uintptr_t Function)
 {
     for (const auto& [Call, Target] : Finder::DecodedDirectCalls(Function))
@@ -200,6 +216,31 @@ void UInventoryManagementLibrary::HookNatives()
     else if (Add)
     {
         UE_LOG(LogFort, Error, TEXT("Finder: UFortItemEntryComponent::AddItemToInventoryOwner's stripped give not found, a thrown Gas Can is lost when it is picked up"));
+    }
+
+    // 14.00 (CL-14211474): RemoveItem's body (0x2654FE0; 13.40 0x25F1B60) reads neither the guid nor the count: it calls the
+    // owner's slot 5 with a local, drops the answer and returns true. The removal itself is the owner's RemoveInventoryItem
+    // (slot 26, as TakeItemFromInventoryOwner 0x22E4B40 calls it). A Gas Can set on fire in the player's hands takes itself out
+    // of the inventory with it (BGA_Petrol_Pickup's DropHeldItem): it burned and the player still had it.
+    UFunction* const Remove = FindStaticFunction_RemoveItem();
+    uint8_t* const RemoveCall = Remove ? Finder::ImplementationCall(Remove) : nullptr;
+    const uintptr_t RemoveBody = RemoveCall ? Finder::RelativeTarget(reinterpret_cast<uintptr_t>(RemoveCall), 1, 5) : 0;
+    const int32_t RemoveSlot = Natives::IFortInventoryOwnerInterface_RemoveInventoryItemIndex;
+    if (RemoveBody && RemoveSlot >= 0)
+    {
+        bool bRemoves = Finder::DecodedDirectCalls(RemoveBody).size() > 0 && !Finder::IsStubFunction(RemoveBody);
+        for (const int32_t Displacement : Finder::DecodedVirtualCallDisplacements(RemoveBody))
+        {
+            bRemoves = bRemoves || Displacement == RemoveSlot * static_cast<int32_t>(sizeof(void*));
+        }
+        if (!bRemoves)
+        {
+            Hooks::RedirectCall(L"UInventoryManagementLibrary::RemoveItem", RemoveCall, reinterpret_cast<void*>(&RemoveItemHK));
+        }
+    }
+    else if (Remove)
+    {
+        UE_LOG(LogFort, Warning, TEXT("Finder: UInventoryManagementLibrary::RemoveItem's body not found, a Gas Can that burns in the hands stays in the inventory"));
     }
 #endif
 }

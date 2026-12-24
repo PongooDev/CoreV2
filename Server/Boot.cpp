@@ -709,9 +709,10 @@ static void InstallHooks()
         UFortGameplayAbility::HookNatives();
         UFortGameplayAbilityAthena_PeriodicItemGrant::HookNatives();
         UFortHeldObjectComponent::HookNatives();
-        UInventoryManagementLibrary::HookNatives();
         AFortWeapon::HookNatives();
         AFortPlayerController::HookVTables();
+        // After AFortPlayerController::HookVTables: RemoveItem asks for the RemoveInventoryItem slot found there.
+        UInventoryManagementLibrary::HookNatives();
         AFortPlayerControllerZone::HookVTables();
         // Each player's own camera cache (#567), before ServerUpdateCamera and the replication graph read it.
         AFortPlayerCameraZone::HookVTables();

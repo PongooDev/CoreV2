@@ -15,7 +15,7 @@ class AAthenaCapturePoint : public ABuildingActor
 
 public:
     // The floor is up and can be captured.
-    DefineUProperty(bool, bActivated)
+    DefineBitfieldUProperty(bActivated)
     DefineUProperty(USceneComponent*, CaptureComponent)
 
     static bool HasActivated() { return StaticClass() && Member_bActivated.IsAvailable(); }

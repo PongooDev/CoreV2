@@ -76,6 +76,12 @@ public:
     DefineUProperty(UFortItemDefinition*, ItemDefinition)
 };
 
+class EFortGameplayAbilityActivation
+{
+    DefineUnrealEnum(EFortGameplayAbilityActivation, FortniteGame)
+    DefineUEnumValue(Passive)
+};
+
 class UFortGameplayAbility : public UGameplayAbility
 {
     DefineUnrealClass(UFortGameplayAbility, FortniteGame)
@@ -86,6 +92,8 @@ class UFortGameplayAbility : public UGameplayAbility
 
 public:
     DefineUProperty(UTexture2D*, SmallPreviewImageOverride)
+    DefineUProperty(EFortGameplayAbilityActivation, ActivationType)
+    static bool HasActivationType() { return Member_ActivationType.IsAvailable(); }
     DefineUStructArrayProperty(FFortAbilityCost, AbilityCosts)
     static bool HasAbilityCosts() { return Member_AbilityCosts.IsAvailable(); }
     // The first of a fixed array (EffectContainers[5]); an ability's targets come from the one whose ApplicationTag it

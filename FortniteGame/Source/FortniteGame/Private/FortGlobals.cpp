@@ -1,6 +1,8 @@
 #include "pch.h"
 #include "FortGlobals.h"
+#include "Packed.h"
 #include "Abilities/FortAbilitySet.h"
+#include "Abilities/FortGameplayAbility.h"
 #include "AbilitySystemComponent.h"
 #include "AbilitySystemInterface.h"
 #include "FortAssetManager.h"
@@ -18,6 +20,7 @@
 #include "Logging/LogMacros.h"
 #include "Natives.h"
 #include "ReflectionParams.h"
+#include "Templates/Casts.h"
 #include "UObject/Class.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
@@ -92,6 +95,55 @@ static void LogGrantSkipped(AActor* OwnerFallback, const TCHAR* Reason)
     }
 }
 
+#if WITH_SERVER_CODE
+// A passive ability starts once, as it is given (UFortGameplayAbility::OnGiveAbility, 21.40 0x1489FDBA0), and works on the
+// pawn it started on. The player's set is given once (bHasAll below), so one given on the warmup island kept the pawn the
+// bus replaced: 14.00's GA_Quest_Awakening_HightowerDate_VR applied Doctor Doom's awakening to it at the Victory Royale. The
+// set's passives start again on the pawn just possessed, where OnGiveAbility starts them on the server
+// (NetExecutionPolicy ServerInitiated and ServerOnly: that one alone in 14.00's set).
+// 🟡 What Epic's server does here isn't in any client exe.
+static void RestartPassiveAbilities(UAbilitySystemComponent* AbilitySystemComponent, const TArray<UClass*>& Abilities)
+{
+    // From 14.00 (CL-14211474): what the older builds' sets do when started twice wasn't read, and they lack this one.
+    if (Packed::Changelist() < 14211474 || !UFortGameplayAbility::HasActivationType())
+    {
+        return;
+    }
+    for (UClass* const AbilityClass : Abilities)
+    {
+        UFortGameplayAbility* const Default = AbilityClass ? Cast<UFortGameplayAbility>(AbilityClass->GetDefaultObject()) : nullptr;
+        const int32_t NetExecutionPolicy = Default ? Default->GetNetExecutionPolicyValue() : -1;
+        if (!Default || !(Default->ActivationType == EFortGameplayAbilityActivation::GetPassive()) || NetExecutionPolicy < 2)
+        {
+            continue;
+        }
+        FGameplayAbilitySpec* Spec = AbilitySystemComponent->FindAbilitySpecFromClass(AbilityClass);
+        if (!Spec)
+        {
+            continue;
+        }
+        const FGameplayAbilitySpecHandle Handle = Spec->Handle;
+        TArray<UGameplayAbility*> Active;
+        for (const TArray<UGameplayAbility*>* Instances : { &static_cast<const TArray<UGameplayAbility*>&>(Spec->ReplicatedInstances), &static_cast<const TArray<UGameplayAbility*>&>(Spec->NonReplicatedInstances) })
+        {
+            for (UGameplayAbility* const Instance : *Instances)
+            {
+                if (Instance && Instance->IsActive())
+                {
+                    Active.Add(Instance);
+                }
+            }
+        }
+        for (UGameplayAbility* const Instance : Active)
+        {
+            Instance->K2_EndAbility();
+        }
+        const bool bActivated = AbilitySystemComponent->TryActivateAbility(Handle);
+        UE_LOG(LogFort, Log, TEXT("InitializePlayerGameplayAbilities: the passive %s starts again on the new pawn (%d ended, %s)"), *AbilityClass->GetName(), Active.Num(), bActivated ? TEXT("active") : TEXT("not activated"));
+    }
+}
+#endif
+
 void UFortGlobals::InitializePlayerGameplayAbilities(IAbilitySystemInterface* PlayerStateOrProxy, AActor* OwnerFallback)
 {
 #if WITH_SERVER_CODE
@@ -165,6 +217,10 @@ void UFortGlobals::InitializePlayerGameplayAbilities(IAbilitySystemInterface* Pl
     }
     if (bHasAll)
     {
+        if (AFortGameModeAthena::GetCurrent(OwnerActor))
+        {
+            RestartPassiveAbilities(AbilitySystemComponent, Abilities);
+        }
         return;
     }
 

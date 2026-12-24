@@ -809,8 +809,7 @@ static void RollChangedTierGroup(ABuildingContainer* Container)
     UWorld* const World = Container->GetWorld();
     AFortGameState* const GameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     const FName PreviousKey = Container->ContainerLootTierKey;
-    // A mode without a live row in the group (the faction chests' in Solid Gold, Close Encounters) leaves the container
-    // searched and hidden, as RollAthenaLootAgain does.
+    // A group without a live row in the match's tables leaves the container searched and hidden, as RollAthenaLootAgain does.
     const bool bDropsLoot = Container->RollLootTierAgain(GameState && GameState->WorldManager ? static_cast<int32_t>(GameState->WorldLevel) : -1);
     UE_LOG(LogFortBuilding, Log, TEXT("%s searches %s now: %s instead of loot tier %s"), *Container->GetName(), *static_cast<FName>(Container->SearchLootTierGroup).ToString(),
         bDropsLoot ? *FString::Printf(TEXT("loot tier %s"), *static_cast<FName>(Container->ContainerLootTierKey).ToString()) : TEXT("no live row, left empty"),
@@ -1427,12 +1426,15 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
 }
 
 // The faction chests' Blueprint sets their group (Loot_AthenaTreasure_Blue, _Red, _White) once the playlist's data is
-// ready, after PostUpdate picked a tier from Loot_Treasure. Epic's goes on to AthenaPostApplyPlaylistDataTables (21.40
-// 0x149543910 -> 0x14951D270, 14.00 0x21935B0 -> 0x21790D0), whose server part that initialized the tier group again
-// (its parameter is bReInitializeTierGroups; most likely InitializeTierGroupData(New, true)) is stripped. Where the match
-// has its own loot tables RollAthenaLootAgain picks from the new group, but a chest whose level streams in later (14.00's Quinjets,
-// Apollo_3x3_quinjet_a) kept an ordinary chest's loot. The Ancient Astronaut's ship does it in the same order (13.30
-// and 13.40, AthenaQuestActor_SW_Main): it spawns its reward chest, then sets Loot_ApolloTreasure_Rare.
+// ready. Epic's goes on to AthenaPostApplyPlaylistDataTables (21.40 0x149543910 -> 0x14951D270, 14.00 0x21935B0 ->
+// 0x21790D0), whose server part that initialized the tier group again (its parameter is bReInitializeTierGroups; most
+// likely InitializeTierGroupData(New, true)) is stripped. The pick below is for a container that has a tier by then.
+// 14.00's faction chests don't: their class has no group, so PostUpdate leaves the tier None, on the map and in the
+// Quinjets (Apollo_3x3_quinjet_a) alike, this returns early and SpawnLoot picks from the new group (all four Quinjets'
+// chests opened on a 14.00 server: Loot_AthenaTreasure_Blue_01). The one other caller known, by reading, is the Ancient
+// Astronaut's ship (13.30 and 13.40, AthenaQuestActor_SW_Main): it spawns its reward chest, then sets
+// Loot_ApolloTreasure_Rare. Open: where a mode's faction groups weigh 0 (Solid Gold, Close Encounters), those chests,
+// without a tier, are skipped by RollAthenaLootAgain too, so they stand there and open onto nothing.
 // The build's own native, with its random upgrade roll, runs first.
 DEFINE_FUNCTION(ABuildingContainer::execSetSearchLootTierGroup)
 {

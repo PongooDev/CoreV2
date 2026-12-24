@@ -33810,6 +33810,21 @@ bool Finder::ResolveThreadHeartBeat()
         ++Callees[Index].Sites;
     }
 
+    // 14.00 (CL-14211474): one place (0x1851AB0) calls FThreadHeartBeat::HeartBeat (0x32A9FD0) the same way. The scope's two
+    // functions are called from many.
+    if (NumCallees > 2)
+    {
+        int32_t NumScopeCallees = 0;
+        for (int32_t Index = 0; Index < NumCallees; ++Index)
+        {
+            if (Callees[Index].Sites > 1)
+            {
+                Callees[NumScopeCallees++] = Callees[Index];
+            }
+        }
+        NumCallees = NumScopeCallees;
+    }
+
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
     HMODULE Ntdll = GetModuleHandleW(L"ntdll.dll");
     const void* const QueryPerformanceCounterAddress = Kernel32 ? reinterpret_cast<const void*>(GetProcAddress(Kernel32, "QueryPerformanceCounter")) : nullptr;

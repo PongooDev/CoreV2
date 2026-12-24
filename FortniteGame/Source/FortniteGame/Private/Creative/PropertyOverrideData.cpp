@@ -379,6 +379,21 @@ bool FPropertyOverrideData::SetPropertyOverrides(const UPlaylistUserOptions* Use
     return PropertyOverrides.Num() > 0;
 }
 
+void FPropertyOverrideData::CopyPropertyOverride(const FPropertyOverrideMk2& OtherOverride, UObject* Target, bool bClobberExisting)
+{
+    FPropertyOverrideMk2* PropertyOverride = CreateOrFindPropertyOverride(OtherOverride.PropertyName, OtherOverride.PropertyScope);
+    if (bClobberExisting || PropertyOverride->PropertyData.IsEmpty())
+    {
+        PropertyOverride->PropertyData = OtherOverride.PropertyData;
+        PropertyOverride->PropertyKnob = OtherOverride.PropertyKnob;
+        if (Target && OtherOverride.PropertyScope.IsEmpty())
+        {
+            ApplyPropertyOverrideToObject(*PropertyOverride, Target);
+        }
+        AddOrUpdateReplicatedOverride(*PropertyOverride);
+    }
+}
+
 // 9.21 0x150F5F0 (Epic's name: 21.40 has its lambda, capturing PropertyScope; the other parameters are a guess):
 // Other's overrides of one scope, the ones not set here yet unless bClobberExisting. UFortActorOptionsComponent's
 // IFortPropertyOverrideProvider::GetPropertyOverrideData (9.21 0x13C0A20, 10.40 0x1515440) calls it with false; the
@@ -389,20 +404,9 @@ bool FPropertyOverrideData::SetPropertyOverridesForScope(const FString& Property
     UObject* Target = GetMutableTarget(true);
     for (const FPropertyOverrideMk2& OtherOverride : Other.PropertyOverrides)
     {
-        if (OtherOverride.PropertyScope != PropertyScope)
+        if (OtherOverride.PropertyScope == PropertyScope)
         {
-            continue;
-        }
-        FPropertyOverrideMk2* PropertyOverride = CreateOrFindPropertyOverride(OtherOverride.PropertyName, OtherOverride.PropertyScope);
-        if (bClobberExisting || PropertyOverride->PropertyData.IsEmpty())
-        {
-            PropertyOverride->PropertyData = OtherOverride.PropertyData;
-            PropertyOverride->PropertyKnob = OtherOverride.PropertyKnob;
-            if (Target && OtherOverride.PropertyScope.IsEmpty())
-            {
-                ApplyPropertyOverrideToObject(*PropertyOverride, Target);
-            }
-            AddOrUpdateReplicatedOverride(*PropertyOverride);
+            CopyPropertyOverride(OtherOverride, Target, bClobberExisting);
         }
     }
     return PropertyOverrides.Num() > 0;
@@ -419,20 +423,9 @@ bool FPropertyOverrideData::SetPropertyOverridesForUserKnobs(const UPlaylistUser
     UObject* Target = GetMutableTarget(true);
     for (const FPropertyOverrideMk2& OtherOverride : PropertyData.PropertyOverrides)
     {
-        if (!UserKnobs->GetOption(OtherOverride.GetScopedName()))
+        if (UserKnobs->GetOption(OtherOverride.GetScopedName()))
         {
-            continue;
-        }
-        FPropertyOverrideMk2* PropertyOverride = CreateOrFindPropertyOverride(OtherOverride.PropertyName, OtherOverride.PropertyScope);
-        if (bClobberExisting || PropertyOverride->PropertyData.IsEmpty())
-        {
-            PropertyOverride->PropertyData = OtherOverride.PropertyData;
-            PropertyOverride->PropertyKnob = OtherOverride.PropertyKnob;
-            if (Target && OtherOverride.PropertyScope.IsEmpty())
-            {
-                ApplyPropertyOverrideToObject(*PropertyOverride, Target);
-            }
-            AddOrUpdateReplicatedOverride(*PropertyOverride);
+            CopyPropertyOverride(OtherOverride, Target, bClobberExisting);
         }
     }
     return PropertyOverrides.Num() > 0;

@@ -162,6 +162,8 @@ protected:
     FPropertyOverrideMk2* CreateOrFindPropertyOverride(const FString& PropertyName, const FString& PropertyScope);
     UObject* GetMutableTarget(bool bCreateIfNeeded);
     void ApplyPropertyOverrideToObject(FPropertyOverrideMk2& PropertyOverride, UObject* Target);
+    // Core's: the step SetPropertyOverridesForScope and SetPropertyOverridesForUserKnobs share, for one override of the other data.
+    void CopyPropertyOverride(const FPropertyOverrideMk2& OtherOverride, UObject* Target, bool bClobberExisting);
     bool ResetPropertyToObject(const FPropertyOverrideMk2& PropertyOverride, UObject* Target) const;
     FPropertyOverrideDataRepl* GetPropertyOverrideRepl() const;
     void AddOrUpdateReplicatedOverride(const FPropertyOverrideMk2& PropertyOverride);

@@ -106,6 +106,9 @@ public:
     static void HookVTables();
     static void HookNatives();
     static void LogWorldContainers(UWorld* World);
+    // Picks the container's tier, and the mesh set with it, again from its group and the loot tables as they are now. False
+    // when that tier drops nothing, which leaves the container searched and hidden.
+    bool RollLootTierAgain(int32_t WorldLevel);
     // Rolls the world's container tiers and floor loot again, from the loot tables as they are now.
     static void RollAthenaLootAgain(UWorld* World);
     // The floor loot that waited for the match's playlist data (WaitForPlaylistData) rolls now, from the tables as they are.

@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Athena/FortIndicatedActorManagementLibrary.h"
 #include "Athena/FortPlayerControllerAthena.h"
+#include "BlueprintGameplayTagLibrary.h"
 #include "Components/SceneComponent.h"
 #include "Finder.h"
 #include "GameFramework/Actor.h"
@@ -18,12 +19,19 @@ DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
 // One filter's actors around the instigator's pawn (UKismetSystemLibrary::SphereOverlapActors), kept by the actors' own
-// gameplay tags (IGameplayTagAssetInterface::HasAnyMatchingGameplayTags); Found is the overlap's count.
+// gameplay tags (IGameplayTagAssetInterface::HasAnyMatchingGameplayTags) and, from 14.10, by the filter's tag query;
+// Found is the overlap's count.
 static TArray<AActor*> OverlapFilteredActors(AFortPlayerControllerAthena* InstigatingController, APawn* Pawn, USceneComponent* PawnRoot, const FIndicatedActorDataWithFilter& Filter,
     int32_t& Found)
 {
     const TArray<AActor*> ActorsToIgnore{ Pawn };
     const FGameplayTagContainer& Tags = Filter.IndicatedActorTags;
+    const FGameplayTagQuery* TagQuery = nullptr;
+    if (FIndicatedActorDataWithFilter::HasIndicatedActorTagQuery())
+    {
+        const FGameplayTagQuery& FilterQuery = Filter.IndicatedActorTagQuery;
+        TagQuery = FilterQuery.IsEmpty() ? nullptr : &FilterQuery;
+    }
     const TArray<AActor*> Overlapping = UKismetSystemLibrary::SphereOverlapActors(InstigatingController, PawnRoot->GetComponentLocation(), Filter.OverlapRadius, Filter.ObjectTypes,
         Filter.ActorClassFilter, ActorsToIgnore);
     Found = Overlapping.Num();
@@ -32,7 +40,7 @@ static TArray<AActor*> OverlapFilteredActors(AFortPlayerControllerAthena* Instig
     {
         FGameplayTagContainer OwnedTags;
         UFortQuestManager::AppendOwnedGameplayTags(Actor, OwnedTags);
-        if (Actor && (Tags.Num() == 0 || OwnedTags.HasAny(Tags)))
+        if (Actor && (Tags.Num() == 0 || OwnedTags.HasAny(Tags)) && (!TagQuery || UBlueprintGameplayTagLibrary::DoesContainerMatchTagQuery(OwnedTags, *TagQuery)))
         {
             Kept.AddUnique(Actor);
         }

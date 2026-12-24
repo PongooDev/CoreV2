@@ -18,6 +18,10 @@ struct FIndicatedActorDataWithFilter
 {
     DefineUnrealStruct(FIndicatedActorDataWithFilter, FortniteGame)
     DefineUProperty(FGameplayTagContainer, IndicatedActorTags)
+    // 14.10+: the shakedown's reveal (GAB_InterrogatePlayer_Reveal's NPCGameplayTagQuery) asks for guards that nobody has
+    // recruited: ALL(Pawn.Athena.NPC.Gasket), NONE(Athena.Gameplay.Status.Converted).
+    DefineUProperty(FGameplayTagQuery, IndicatedActorTagQuery)
+    static bool HasIndicatedActorTagQuery() { return Member_IndicatedActorTagQuery.IsAvailable(); }
     DefineUProperty(TArray<uint8_t>, ObjectTypes)
     DefineUProperty(UClass*, ActorClassFilter)
     // IndicatedActorData up to 12.10.

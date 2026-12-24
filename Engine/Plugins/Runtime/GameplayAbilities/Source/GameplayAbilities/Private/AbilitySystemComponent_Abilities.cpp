@@ -170,6 +170,13 @@ void UAbilitySystemComponent::GetOwnedGameplayTags(FGameplayTagContainer& TagCon
     }
     if (Natives::UAbilitySystemComponent_GameplayTagAssetInterface < 0 || Natives::IGameplayTagAssetInterface_GetOwnedGameplayTagsIndex < 0)
     {
+        // 8.00+, as in HasAllMatchingGameplayTags.
+        static UFunction* const Function = FindObject<UFunction>(nullptr, L"/Script/GameplayTags.GameplayTagAssetInterface:GetOwnedGameplayTags");
+        Reflection::FParams Params(Function, true);
+        if (Function && Params.Call(const_cast<UAbilitySystemComponent*>(this)))
+        {
+            TagContainer.AppendTags(Params.Take<FGameplayTagContainer>(L"TagContainer"));
+        }
         return;
     }
 
@@ -591,16 +598,6 @@ FString UAbilitySystemComponent::DescribeActivationFailure(const FGameplayAbilit
             + L", " + FString::FromInt(Spec.ReplicatedInstances.Num() + Spec.NonReplicatedInstances.Num()) + L" instances";
         FGameplayTagContainer OwnedTags;
         GetOwnedGameplayTags(OwnedTags);
-        if (OwnedTags.GameplayTags.Num() == 0)
-        {
-            // Where the interface's place in the component isn't known (8.00 on, as in HasAllMatchingGameplayTags).
-            static UFunction* const GetOwnedTags = FindObject<UFunction>(nullptr, L"/Script/GameplayTags.GameplayTagAssetInterface:GetOwnedGameplayTags");
-            Reflection::FParams Params(GetOwnedTags, true);
-            if (GetOwnedTags && Params.Call(const_cast<UAbilitySystemComponent*>(this)))
-            {
-                OwnedTags = Params.Take<FGameplayTagContainer>(L"TagContainer");
-            }
-        }
         for (UGameplayAbility* const Instance : Spec.NonReplicatedInstances)
         {
             Description += Instance && Instance->IsActive() ? L" (active)" : L"";

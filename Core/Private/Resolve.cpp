@@ -25124,10 +25124,9 @@ bool Finder::ResolvePushToTalk()
     // AFortPlayerController's input setup (1.7.2 0x44B150) binds the PushToTalk action, pressed then released, to two
     // virtuals through vcall thunks: lea rax, Thunk shortly before each lea rdx, "PushToTalk", and the thunk is
     // mov rax, [rcx]; jmp [rax+disp32]. 1.7.2: slots 0x324 and 0x325 (0x438810, 0x4389F0), which only reach Vivox.
-    std::vector<int32_t> Slots;
-    for (const uintptr_t Ref : Finder::StringRefs("PushToTalk"))
+    const auto ThunkSlotBefore = [](uintptr_t End) -> int32_t
     {
-        for (uintptr_t At = Ref - 7; At + 0x20 > Ref; --At)
+        for (uintptr_t At = End - 7; At + 0x20 > End; --At)
         {
             if (Byte(At) != 0x48 || Byte(At + 1) != 0x8D || Byte(At + 2) != 0x05)
             {
@@ -25136,12 +25135,51 @@ bool Finder::ResolvePushToTalk()
             const uintptr_t Thunk = Finder::RelativeTarget(At, 3, 7);
             if (IsInText(Thunk) && FindInstruction(Thunk, Thunk + 5, { 0x48, 0x8B, 0x01, 0xFF, 0xA0 }) == Thunk)
             {
-                Slots.push_back(*reinterpret_cast<const int32_t*>(Thunk + 5) / static_cast<int32_t>(sizeof(void*)));
-                break;
+                return *reinterpret_cast<const int32_t*>(Thunk + 5) / static_cast<int32_t>(sizeof(void*));
+            }
+        }
+        return -1;
+    };
+    std::vector<int32_t> Slots;
+    std::vector<uintptr_t> CutRefs;
+    for (const uintptr_t Ref : Finder::StringRefs("PushToTalk"))
+    {
+        const int32_t Slot = ThunkSlotBefore(Ref);
+        if (Slot >= 0)
+        {
+            Slots.push_back(Slot);
+        }
+        // The binding goes on with the delegate it stored: movaps xmm0, [rbp+disp8].
+        else if (Byte(Ref + 7) == 0x0F && Byte(Ref + 8) == 0x28 && Byte(Ref + 9) == 0x45)
+        {
+            CutRefs.push_back(Ref);
+        }
+    }
+    // The packer can cut one of the bindings between its thunk and its name: the thunk is then before the jump to the piece
+    // the name is in. 13.00 and 13.40 (0x9CA1692, jumped to from 0x99AB341) cut right before the lea rdx, 12.00 and 12.61
+    // before the store ahead of it (mov [rbp-19h], rax), 13.30 before both stores (mov [rbp-11h], r15d first). The jump is in
+    // .text on 12.00 and 13.30, in the moved code on 12.61, 13.00 and 13.40, so Finder::CallsTo, which reads .text, isn't
+    // enough.
+    const bool bCut = Slots.size() < 2 && !CutRefs.empty();
+    for (const auto& [Begin, End] : Finder::ExecutableSections())
+    {
+        for (uintptr_t Jump = Begin + 0x20; bCut && Jump + 5 <= End; ++Jump)
+        {
+            if (Byte(Jump) != 0xE9)
+            {
+                continue;
+            }
+            const uintptr_t Piece = Finder::RelativeTarget(Jump, 1, 5);
+            const bool bToName = std::any_of(CutRefs.begin(), CutRefs.end(), [Piece](uintptr_t Ref) { return Piece == Ref || Piece == Ref - 4 || Piece == Ref - 8; });
+            const int32_t Slot = bToName ? ThunkSlotBefore(Jump) : -1;
+            if (Slot >= 0)
+            {
+                Slots.push_back(Slot);
             }
         }
     }
-    if (Slots.size() != 2 || Slots[0] == Slots[1])
+    // The two virtuals are declared one after the other; a pair put together over a jump has to be that.
+    if (Slots.size() != 2 || Slots[0] == Slots[1] || (bCut && std::abs(Slots[0] - Slots[1]) != 1))
     {
         Log::Warning(L"Finder: no PushToTalk bindings found ({} vcall thunks); push to talk stays with Vivox", Slots.size());
         return false;
@@ -25149,8 +25187,8 @@ bool Finder::ResolvePushToTalk()
 
     // Where the packer has cut the input setup into pieces, the released binding can lie first: 10.40, 11.31, 13.20 and 14.00
     // (0x9F2289C, IE_Released -> slot 0x3AC, whose 0x29E5050 clears the talking bit; 0xA12021D, IE_Pressed -> 0x3AB, whose
-    // 0x29E4750 sets it). The pressed virtual is declared first: it has the lower slot there and on 1.7.2, 4.1, 7.40, 8.51 and
-    // 11.21, read from each binding's event.
+    // 0x29E4750 sets it). The pressed virtual is declared first: it has the lower slot there and on 1.7.2, 4.1, 7.40, 8.51, 9.41,
+    // 11.21, 12.00, 12.61, 13.00, 13.30 and 13.40, read from each binding's event.
     if (Slots[0] > Slots[1])
     {
         std::swap(Slots[0], Slots[1]);

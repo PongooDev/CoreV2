@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Athena/Mutators/FortAthenaMutator_PerkSystemMutator.h"
 #include "Finder.h"
+#include "Natives.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "UObject/UObjectGlobals.h"
@@ -63,6 +64,13 @@ uintptr_t AFortAthenaMutator_PerkSystemMutator::OnClientPawnLoadedOverride()
                 UE_LOG(LogFortPerkSystem, Log, TEXT("Finder: AFortAthenaMutator::FortGameStateAthena_OnClientPawnLoaded is slot 0x%X"), Slot);
                 return reinterpret_cast<uintptr_t>(VTable[Slot]);
             }
+        }
+        // 14.10 (CL-14312695) no longer has the Goose mutator: the slot from Wick's Bounty's override.
+        if (VTable && !GooseVTable && Finder::ResolveWaxOnClientPawnLoadedLive())
+        {
+            const int32_t Slot = Natives::AFortAthenaMutator_Wax_OnClientPawnLoadedIndex;
+            UE_LOG(LogFortPerkSystem, Log, TEXT("Finder: AFortAthenaMutator::FortGameStateAthena_OnClientPawnLoaded is slot 0x%X"), Slot);
+            return reinterpret_cast<uintptr_t>(VTable[Slot]);
         }
         return 0;
     }();

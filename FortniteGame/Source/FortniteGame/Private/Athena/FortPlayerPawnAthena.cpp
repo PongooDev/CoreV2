@@ -490,8 +490,8 @@ void AFortPlayerPawnAthena::HookNatives()
 {
     // ForceReviveFromDBNO (6.21 on). Its exec steps the frame (no parameters) and tail-jumps to the native: the shared
     // empty function where the build strips it. Core's exec takes the UFunction (BlueprintAuthorityOnly callers), and
-    // the Butterfly mutator's direct call (Finder::ButterflyEventForceReviveCall) and the win's
-    // (Finder::EndGamePhaseForceReviveCall) go to Core's body, when they go to the same stub the exec ends in.
+    // the direct calls of the Butterfly's mutator, the live events' and the win (Finder::ButterflyEventForceReviveCall,
+    // SpecialEventForceReviveCall, EndGamePhaseForceReviveCall) go to Core's body, when they go to the stub the exec ends in.
     // Builds without it (1.1 to 6.20) and builds that keep it are left alone.
     if (UFunction* ForceRevive = FindStaticFunction_ForceReviveFromDBNO())
     {
@@ -515,28 +515,32 @@ void AFortPlayerPawnAthena::HookNatives()
             ForceRevive->SetNativeFunc(&execForceReviveFromDBNO);
             UE_LOG(LogFortPlayerPawnAthena, Log, TEXT("Hook AFortPlayerPawnAthena::ForceReviveFromDBNO: native (the build's exec +0x%llX ends in the stub +0x%llX)"), Exec - Finder::ImageBase(),
                 ExecNative - Finder::ImageBase());
-            uint8_t* ReviveCall = Finder::ButterflyEventForceReviveCall(IsDBNOOffset());
-            if (ReviveCall && Finder::RelativeTarget(reinterpret_cast<uintptr_t>(ReviveCall), 1, 5) == ExecNative)
+            // All found before the first is patched: from 12.00 the two mutators' call is the same one.
+            const struct
             {
-                Hooks::RedirectCall(L"AFortAthenaMutator_ButterflyEvent::UpdatePawnBroadcasting -> AFortPlayerPawnAthena::ForceReviveFromDBNO", ReviveCall,
-                    reinterpret_cast<void*>(&ForceReviveFromDBNOHK));
-            }
-            else if (ReviveCall)
+                const wchar_t* Name;
+                uint8_t* Call;
+            } ReviveCalls[] = {
+                { L"AFortAthenaMutator_ButterflyEvent::UpdatePawnBroadcasting -> AFortPlayerPawnAthena::ForceReviveFromDBNO", Finder::ButterflyEventForceReviveCall(IsDBNOOffset()) },
+                { L"AFortAthenaMutator_SpecialEvent::Tick -> AFortPlayerPawnAthena::ForceReviveFromDBNO", Finder::SpecialEventForceReviveCall(IsDBNOOffset()) },
+                { L"AFortGameModeAthena::EndGamePhaseShared -> AFortPlayerPawnAthena::ForceReviveFromDBNO", Finder::EndGamePhaseForceReviveCall(IsDBNOOffset()) },
+            };
+            TArray<uint8_t*> Redirected;
+            for (const auto& [Name, Call] : ReviveCalls)
             {
-                UE_LOG(LogFortPlayerPawnAthena, Error, TEXT("Finder: AFortAthenaMutator_ButterflyEvent's revive call (+0x%llX) goes to +0x%llX, not ForceReviveFromDBNO's stub, so it is left as it is"),
-                    reinterpret_cast<uintptr_t>(ReviveCall) - Finder::ImageBase(), Finder::RelativeTarget(reinterpret_cast<uintptr_t>(ReviveCall), 1, 5) - Finder::ImageBase());
-            }
-            // The win: AFortGameModeAthena::EndGamePhaseShared revives the alive players' downed pawns (11.30 0x15199D5).
-            uint8_t* WinReviveCall = Finder::EndGamePhaseForceReviveCall(IsDBNOOffset());
-            if (WinReviveCall && Finder::RelativeTarget(reinterpret_cast<uintptr_t>(WinReviveCall), 1, 5) == ExecNative)
-            {
-                Hooks::RedirectCall(L"AFortGameModeAthena::EndGamePhaseShared -> AFortPlayerPawnAthena::ForceReviveFromDBNO", WinReviveCall,
-                    reinterpret_cast<void*>(&ForceReviveFromDBNOHK));
-            }
-            else if (WinReviveCall)
-            {
-                UE_LOG(LogFortPlayerPawnAthena, Error, TEXT("Finder: EndGamePhaseShared's revive call (+0x%llX) goes to +0x%llX, not ForceReviveFromDBNO's stub, so it is left as it is"),
-                    reinterpret_cast<uintptr_t>(WinReviveCall) - Finder::ImageBase(), Finder::RelativeTarget(reinterpret_cast<uintptr_t>(WinReviveCall), 1, 5) - Finder::ImageBase());
+                if (!Call || Redirected.Contains(Call))
+                {
+                    continue;
+                }
+                const uintptr_t Target = Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Call), 1, 5);
+                if (Target != ExecNative)
+                {
+                    UE_LOG(LogFortPlayerPawnAthena, Error, TEXT("Finder: %s: the call (+0x%llX) goes to +0x%llX, not ForceReviveFromDBNO's stub, so it is left as it is"), Name,
+                        reinterpret_cast<uintptr_t>(Call) - Finder::ImageBase(), Target - Finder::ImageBase());
+                    continue;
+                }
+                Hooks::RedirectCall(Name, Call, reinterpret_cast<void*>(&ForceReviveFromDBNOHK));
+                Redirected.Add(Call);
             }
         }
     }

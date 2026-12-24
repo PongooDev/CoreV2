@@ -967,6 +967,9 @@ namespace Finder
     // AFortAthenaMutator_ButterflyEvent's pawn gathering, made for a downed pawn (its bIsDBNO at IsDBNOOffset). Null on
     // builds without the mutator, without ForceReviveFromDBNO, or that keep it.
     uint8_t* ButterflyEventForceReviveCall(ptrdiff_t IsDBNOOffset);
+    // From 8.x: the same call in AFortAthenaMutator_SpecialEvent's own gathering (RequestSanitizedPlayers). From 12.00
+    // the two mutators share the function, and this is the Butterfly's call.
+    uint8_t* SpecialEventForceReviveCall(ptrdiff_t IsDBNOOffset);
     // The win's revive: AFortGameModeAthena::EndGamePhaseShared's call to the stripped ForceReviveFromDBNO for each
     // downed player still alive (11.30 0x15199D5), found through StartEndGamePhase (Natives). Null on builds without it.
     uint8_t* EndGamePhaseForceReviveCall(ptrdiff_t IsDBNOOffset);

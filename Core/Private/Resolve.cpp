@@ -21941,6 +21941,28 @@ static bool ChecksIsDBNOBefore(uintptr_t Call, ptrdiff_t IsDBNOOffset)
     return false;
 }
 
+// The stripped calls made behind a bIsDBNO check in the functions Caller calls (the force revives), each with the function it stands in.
+static void GatherForceReviveCalls(uintptr_t Caller, ptrdiff_t IsDBNOOffset, TArray<uintptr_t>& Functions, TArray<uintptr_t>& StubCalls)
+{
+    TArray<uintptr_t> Seen;
+    for (const auto& [Site, Callee] : Finder::DecodedDirectCalls(Caller))
+    {
+        if (!IsInText(Callee) || Finder::FunctionStart(Callee) != Callee || Seen.Contains(Callee))
+        {
+            continue;
+        }
+        Seen.Add(Callee);
+        for (const auto& [Call, Target] : Finder::DecodedDirectCalls(Callee))
+        {
+            if (Finder::IsStubFunction(Target) && ChecksIsDBNOBefore(Call, IsDBNOOffset) && !StubCalls.Contains(Call))
+            {
+                Functions.Add(Callee);
+                StubCalls.Add(Call);
+            }
+        }
+    }
+}
+
 uint8_t* Finder::EndGamePhaseForceReviveCall(ptrdiff_t IsDBNOOffset)
 {
     // 11.30 (CL-10708866): StartEndGamePhase (0x1547FF0, "%s won the match!") and the team win's check (0x15135C0, after
@@ -21954,25 +21976,9 @@ uint8_t* Finder::EndGamePhaseForceReviveCall(ptrdiff_t IsDBNOOffset)
     {
         return nullptr;
     }
-    TArray<uintptr_t> Seen;
     TArray<uintptr_t> Shared;
     TArray<uintptr_t> StubCalls;
-    for (const auto& [Site, Callee] : Finder::DecodedDirectCalls(StartEndGamePhase))
-    {
-        if (!IsInText(Callee) || Finder::FunctionStart(Callee) != Callee || Seen.Contains(Callee))
-        {
-            continue;
-        }
-        Seen.Add(Callee);
-        for (const auto& [Call, Target] : Finder::DecodedDirectCalls(Callee))
-        {
-            if (Finder::IsStubFunction(Target) && ChecksIsDBNOBefore(Call, IsDBNOOffset))
-            {
-                Shared.Add(Callee);
-                StubCalls.Add(Call);
-            }
-        }
-    }
+    GatherForceReviveCalls(StartEndGamePhase, IsDBNOOffset, Shared, StubCalls);
     if (StubCalls.Num() != 1)
     {
         // Builds before the win's revive have no such call.
@@ -22013,34 +22019,62 @@ uint8_t* Finder::ButterflyEventForceReviveCall(ptrdiff_t IsDBNOOffset)
         }
     }
 
-    const auto ComparesDBNO = [IsDBNOOffset](uintptr_t Call) { return ChecksIsDBNOBefore(Call, IsDBNOOffset); };
-    std::vector<uintptr_t> StubCalls;
-    std::vector<uintptr_t> Seen;
-    uintptr_t Readying = 0;
-    for (const auto& [Site, Callee] : Native ? Finder::DecodedDirectCalls(Native) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    TArray<uintptr_t> Readying;
+    TArray<uintptr_t> StubCalls;
+    if (Native)
     {
-        if (!IsInText(Callee) || Finder::FunctionStart(Callee) != Callee || std::find(Seen.begin(), Seen.end(), Callee) != Seen.end())
-        {
-            continue;
-        }
-        Seen.push_back(Callee);
-        for (const auto& [Call, Target] : Finder::DecodedDirectCalls(Callee))
-        {
-            if (Finder::IsStubFunction(Target) && ComparesDBNO(Call))
-            {
-                StubCalls.push_back(Call);
-                Readying = Callee;
-            }
-        }
+        GatherForceReviveCalls(Native, IsDBNOOffset, Readying, StubCalls);
     }
-    if (StubCalls.size() != 1)
+    if (StubCalls.Num() != 1)
     {
         Log::Error(L"Finder: AFortAthenaMutator_ButterflyEvent's stripped ForceReviveFromDBNO was not found (UpdatePawnBroadcasting {}, {} stub calls after a bIsDBNO (+0x{:X}) check), the Butterfly takes downed players to the In-Between still down",
-            Native ? std::format(L"0x{:X}", Native - Finder::ImageBase()) : std::wstring(L"not found"), StubCalls.size(), IsDBNOOffset);
+            Native ? std::format(L"0x{:X}", Native - Finder::ImageBase()) : std::wstring(L"not found"), StubCalls.Num(), IsDBNOOffset);
         return nullptr;
     }
     Log::Info(L"Finder: AFortAthenaMutator_ButterflyEvent::UpdatePawnBroadcasting (0x{:X}) readies each pawn at 0x{:X}, which revives a downed one with the stripped ForceReviveFromDBNO at 0x{:X}",
-        Native - Finder::ImageBase(), Readying - Finder::ImageBase(), StubCalls[0] - Finder::ImageBase());
+        Native - Finder::ImageBase(), Readying[0] - Finder::ImageBase(), StubCalls[0] - Finder::ImageBase());
+    return reinterpret_cast<uint8_t*>(StubCalls[0]);
+}
+
+uint8_t* Finder::SpecialEventForceReviveCall(ptrdiff_t IsDBNOOffset)
+{
+    // The live events' mutator has a copy of the Butterfly's gathering. While RequestSanitizedPlayers(Count) (10.40
+    // 0x130D3C0) waits for its players, AFortAthenaMutator_SpecialEvent's Tick (0x12FB190) readies each controller's pawn
+    // (0x13141C0 -> 0x130E1B0): out of a remote-controlled pawn, a vehicle and ghost mode, and for a downed pawn
+    // ForceReviveFromDBNO, stripped (0x130E2A7). The same on 8.51 (0x1098515), 9.41, 11.21 and 11.31 (0x16C35D7). From
+    // 12.00 on both mutators share one readying function, so this is the Butterfly's call. 7.40 has no such gathering.
+    // Tick's slot isn't known by name: it is the one override that reaches such a call.
+    void** VTable = IsDBNOOffset > 0 ? CdoVTable(L"/Script/FortniteGame.FortAthenaMutator_SpecialEvent") : nullptr;
+    void** BaseVTable = VTable ? CdoVTable(L"/Script/FortniteGame.FortAthenaMutator") : nullptr;
+    if (!BaseVTable)
+    {
+        return nullptr;
+    }
+    TArray<uintptr_t> Readying;
+    TArray<uintptr_t> StubCalls;
+    for (int32_t Index = 1; Index < 0x180 && VTableEntry(BaseVTable, Index); ++Index)
+    {
+        const uintptr_t Override = VTableEntry(VTable, Index);
+        if (!Override || Override == VTableEntry(BaseVTable, Index))
+        {
+            continue;
+        }
+        for (const auto& [Site, Callee] : Finder::DecodedDirectCalls(Override))
+        {
+            if (IsInText(Callee) && Finder::FunctionStart(Callee) == Callee)
+            {
+                GatherForceReviveCalls(Callee, IsDBNOOffset, Readying, StubCalls);
+            }
+        }
+    }
+    if (StubCalls.Num() != 1)
+    {
+        Log::Info(L"Finder: AFortAthenaMutator_SpecialEvent's overrides reach {} stripped calls after a bIsDBNO (+0x{:X}) check, its events revive no downed player in this build",
+            StubCalls.Num(), IsDBNOOffset);
+        return nullptr;
+    }
+    Log::Info(L"Finder: AFortAthenaMutator_SpecialEvent readies each pawn for its event at 0x{:X}, which revives a downed one with the stripped ForceReviveFromDBNO at 0x{:X}",
+        Readying[0] - Finder::ImageBase(), StubCalls[0] - Finder::ImageBase());
     return reinterpret_cast<uint8_t*>(StubCalls[0]);
 }
 

@@ -47,11 +47,8 @@ public:
     static void HookNatives();
     // Whether HookNatives restored OnGamePhaseStepChanged.
     static bool AreNativesRestored() { return bNativesRestored; }
-    // Whether the build gave both mutators' natives one exec (8.30 to 9.00).
-    static bool HasSharedExec() { return bSharedExec; }
 
 private:
     static inline bool bNativesRestored = false;
-    static inline bool bSharedExec = false;
     static inline bool bHasSafeZoneInterfaceParam = false;
 };

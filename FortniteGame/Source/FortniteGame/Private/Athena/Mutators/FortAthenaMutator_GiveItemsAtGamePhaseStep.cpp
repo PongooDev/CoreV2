@@ -109,7 +109,6 @@ void AFortAthenaMutator_GiveItemsAtGamePhaseStep::HookNatives()
     StepChanged->SetNativeFunc(&execOnGamePhaseStepChanged);
     PhaseChanged->SetNativeFunc(&AFortAthenaMutator_GiveItemsAtGamePhase::execOnGamePhaseChanged);
     bNativesRestored = true;
-    bSharedExec = true;
     UE_LOG(LogFort, Log, TEXT("Finder: AFortAthenaMutator_GiveItemsAtGamePhaseStep::OnGamePhaseStepChanged and AFortAthenaMutator_GiveItemsAtGamePhase::OnGamePhaseChanged are stripped (shared exec 0x%llX), restored (natives)"),
         reinterpret_cast<uintptr_t>(Exec) - Finder::ImageBase());
 #endif

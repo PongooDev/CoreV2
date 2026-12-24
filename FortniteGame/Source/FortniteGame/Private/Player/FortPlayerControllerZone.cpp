@@ -512,6 +512,12 @@ int32_t AFortPlayerControllerZone::ApplyInventoryGadgetData()
     // fills for tracked attributes, so the map alone says whether its ability set is still applied. 🟡 Epic's server
     // re-applied kept gadgets somewhere the build strips (ApplyGadgetItemAbilitySet's only caller is ApplyGadgetData,
     // whose is OnItemInstanceAdded); best guess, the new pawn's possession, where Core runs this.
+    //
+    // 13.20 (0x27FAEC0), 13.30 (0x286ECD0), 13.40 (0x28FF160) and 14.00 (0x296B0A0): AFortPawn's death empties the map as
+    // 9.00's does, so Creative's Jetpack, kept with "Eliminated Player's Items: Keep", lost its ability. A possession without
+    // a death finds the gadget still in the map and leaves it: the build records every set its getter (14.00 0x1B4C7C0)
+    // loads, so one that can't be loaded is skipped here. From 11.00 on RemoveGadgetData doesn't save the tracked
+    // attributes; KeepGadgetTrackedAttributes writes them to the entry first (it does nothing on the builds that save them).
     const ptrdiff_t ItemInstanceIdsOffset = AppliedGadgetItemsOffset();
     AFortPawn* const Pawn = MyFortPawn;
     AFortInventory* Inventory = Role == ROLE_Authority && Pawn ? static_cast<AFortInventory*>(WorldInventory) : nullptr;
@@ -522,9 +528,7 @@ int32_t AFortPlayerControllerZone::ApplyInventoryGadgetData()
         return 0;
     }
     void* const InventoryOwner = Natives::UObject_GetInterfaceAddress(this, InventoryOwnerInterfaceClass);
-    // The kept gadgets of the builds above only: the later ones' deaths aren't read.
-    const bool bCanReapply = AFortAthenaMutator_GiveItemsAtGamePhaseStep::HasSharedExec() && Natives::UFortGadgetItemDefinition_RemoveGadgetData
-        && UFortGadgetItemDefinition::HasAbilitySet() && HasAppliedInGameModifierAbilitySetHandles();
+    const bool bCanReapply = Natives::UFortGadgetItemDefinition_RemoveGadgetData && UFortGadgetItemDefinition::HasAbilitySet() && HasAppliedInGameModifierAbilitySetHandles();
     if (!InventoryOwner)
     {
         return 0;
@@ -565,7 +569,8 @@ int32_t AFortPlayerControllerZone::ApplyInventoryGadgetData()
             Pending.Add({ Item, false });
             continue;
         }
-        if (bCanReapply && Gadget->AbilitySet.ToStringReference().IsValid() && !HasItemInAppliedInGameModifierAbilitySetHandles(static_cast<FGuid>(Entry->ItemGuid)))
+        if (bCanReapply && Gadget->AbilitySet.ToStringReference().IsValid() && !HasItemInAppliedInGameModifierAbilitySetHandles(static_cast<FGuid>(Entry->ItemGuid))
+            && Gadget->AbilitySet.LoadSynchronous())
         {
             Pending.Add({ Item, true });
         }
@@ -576,6 +581,7 @@ int32_t AFortPlayerControllerZone::ApplyInventoryGadgetData()
         UObject* Gadget = static_cast<UFortItemDefinition*>(static_cast<FFortItemEntry&>(Item->ItemEntry).ItemDefinition);
         if (Pending[Index].bAppliedToOldPawn)
         {
+            KeepGadgetTrackedAttributes(Item, Pawn);
             Natives::UFortGadgetItemDefinition_RemoveGadgetData(Gadget, InventoryOwner, Item);
         }
         Natives::UFortGadgetItemDefinition_ApplyGadgetData(Gadget, InventoryOwner, Item, false);

@@ -5447,10 +5447,10 @@ bool AFortGameModeAthena::ShouldRemoveFromAlivePlayers(uint8_t DeathCause) const
     return true;
 }
 
-// Epic's body is in no image here: 9.41 (0xFFFF8009861EFBCA), 10.40, 12.00 (0xFFFF8008903E8CEA) and 12.61 call the shared
-// empty function with (this, PC), and 21.40's own copy is a bare ret (client build). Its log line before the call ("Removing
-// %s from alive players, pawn was destroyed without dying") and 9.00, which makes RemoveFromAlivePlayers' call there itself
-// (CL-6337466 0x1089E43: nobody's kill, FallDamage, the win check runs), give the body: the player leaves the alive players.
+// 9.41 (0xFFFF8009861EFBCA) to 12.61 call the shared empty function with (this, PC), and 21.40's own copy is a bare ret
+// (client build). 8.51 (CL-6165369 0xF98A80, from FixupInvalidRespawnStats 0x1009670 and Air Royale's OnVehicleDied) still
+// has the body: RemoveFromAlivePlayers(PC, nobody, Unspecified, with the win check). The cause reaches the winners' notices
+// when it ends the match. Before it, 8.51 puts the player's team second if it leads a score mode (0xFC0D70): not restored.
 void AFortGameModeAthena::CleanupLatePlayerRespawnAttempt(AFortPlayerControllerAthena* PC)
 {
 #if WITH_SERVER_CODE
@@ -5463,14 +5463,14 @@ void AFortGameModeAthena::CleanupLatePlayerRespawnAttempt(AFortPlayerControllerA
     // 0xFFFF80099AA0A35A), and FixupInvalidRespawnStats as their respawn is invalidated. RemoveFromAlivePlayers keeps them
     // again and runs its win check; their match isn't over, so its quest progress is still held (sending it now emptied
     // their end-of-match list).
-    if (!ShouldRemoveFromAlivePlayers(EDeathCause::GetFallDamage()))
+    if (!ShouldRemoveFromAlivePlayers(EDeathCause::GetUnspecified()))
     {
-        Natives::AFortGameModeAthena_RemoveFromAlivePlayers(this, PC, nullptr, nullptr, nullptr, EDeathCause::GetFallDamage(), false);
+        Natives::AFortGameModeAthena_RemoveFromAlivePlayers(this, PC, nullptr, nullptr, nullptr, EDeathCause::GetUnspecified(), false);
         UE_LOG(LogFortGameModeAthena, Log, TEXT("CleanupLatePlayerRespawnAttempt: %s has no pawn and no respawn, the match's mutators keep them among the alive players: still in the match"), *PC->GetName());
         return;
     }
     UE_LOG(LogFortGameModeAthena, Log, TEXT("CleanupLatePlayerRespawnAttempt: %s has no pawn and no respawn (pawn destroyed without dying, or respawn no longer allowed), the player is out of the match"), *PC->GetName());
-    Natives::AFortGameModeAthena_RemoveFromAlivePlayers(this, PC, nullptr, nullptr, nullptr, EDeathCause::GetFallDamage(), false);
+    Natives::AFortGameModeAthena_RemoveFromAlivePlayers(this, PC, nullptr, nullptr, nullptr, EDeathCause::GetUnspecified(), false);
     // Core's: the player is out of the match, so the quest progress it held goes out, as at the end of Core's OnPawnDied
     // (UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress; where Epic's server sent it isn't in any image).
     if (UFortPlayerControllerAthenaXPComponent* MatchXPComponent = UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress()

@@ -1996,6 +1996,33 @@ static bool IsPlayerHere(AGameStateBase* GameState, const FString& AccountId)
     return false;
 }
 
+// The match's playlist for the warmup report (Core-Backend #352: the panel's player bots by game mode) and the match's results
+// (14.10's Playlist_Hightower has Playlist_Respawn_24's id, 280, so only the name tells them apart): the game mode's
+// CurrentPlaylistId, the MCP id its match was assigned, and its CurrentPlaylistName where the build reflects one
+// (5.30's assignment names the playlist and leaves the id 0). Only a name's own characters go in the JSON.
+static FString ReportedPlaylist(AFortGameModeAthena* GameMode)
+{
+    const int32_t PlaylistId = GameMode ? static_cast<int32_t>(GameMode->CurrentPlaylistId) : 0;
+    FString Name;
+    if (GameMode && AFortGameMode::HasCurrentPlaylistName())
+    {
+        const FName PlaylistName = GameMode->CurrentPlaylistName;
+        if (!PlaylistName.IsNone())
+        {
+            const FString Text = PlaylistName.ToString();
+            for (int32_t Index = 0; Index < Text.Len(); ++Index)
+            {
+                const wchar_t Char = Text[Index];
+                if ((Char < 0x80 && FChar::IsAlnum(Char)) || Char == L'_' || Char == L'-' || Char == L'.')
+                {
+                    Name.AppendChar(Char);
+                }
+            }
+        }
+    }
+    return FString::Printf(TEXT(",\"playlistId\":%d%s"), FMath::Max(PlaylistId, 0), Name.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(",\"playlistName\":\"%s\""), *Name));
+}
+
 // Brings the players up to date from their player states and reports those whose team has a place.
 static void CheckMatchResults(AFortGameModeAthena* GameMode, FMatchResults& Results)
 {
@@ -2158,12 +2185,11 @@ static void CheckMatchResults(AFortGameModeAthena* GameMode, FMatchResults& Resu
     }
     if (Count > 0)
     {
-        const int32_t PlaylistId = GameMode->CurrentPlaylistId;
         const FString ContextTags = MatchContextTagsJson(GameMode);
         const TSharedPtr<FMatchReport, ESPMode::ThreadSafe> Report = MakeShared<FMatchReport, ESPMode::ThreadSafe>();
         Report->What = FString::Printf(TEXT("Battle Royale results of %d players"), Count);
-        Report->Body = FString::Printf(TEXT("{\"playlistId\":%d,\"results\":[%s],\"countWins\":%s,\"matchId\":\"%s\"%s}"), PlaylistId, *Body,
-            Results.bCountWins ? TEXT("true") : TEXT("false"), *Results.MatchId,
+        Report->Body = FString::Printf(TEXT("{\"results\":[%s],\"countWins\":%s,\"matchId\":\"%s\"%s%s}"), *Body,
+            Results.bCountWins ? TEXT("true") : TEXT("false"), *Results.MatchId, *ReportedPlaylist(GameMode),
             ContextTags.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(",\"contextTags\":[%s]"), *ContextTags));
         Report->Reported = MoveTemp(Reported);
         Report->GameMode = FWeakObjectPtr(GameMode);
@@ -2696,32 +2722,6 @@ static bool JsonBotsModeOff(const FString& Json, FString& OutMode)
     }
     OutMode = BackendRequest::JsonField(Mode, L"id");
     return true;
-}
-
-// The match's playlist for the warmup report (Core-Backend #352: the panel's player bots by game mode): the game mode's
-// CurrentPlaylistId, the MCP id its match was assigned, and its CurrentPlaylistName where the build reflects one
-// (5.30's assignment names the playlist and leaves the id 0). Only a name's own characters go in the JSON.
-static FString ReportedPlaylist(AFortGameModeAthena* GameMode)
-{
-    const int32_t PlaylistId = GameMode ? static_cast<int32_t>(GameMode->CurrentPlaylistId) : 0;
-    FString Name;
-    if (GameMode && AFortGameMode::HasCurrentPlaylistName())
-    {
-        const FName PlaylistName = GameMode->CurrentPlaylistName;
-        if (!PlaylistName.IsNone())
-        {
-            const FString Text = PlaylistName.ToString();
-            for (int32_t Index = 0; Index < Text.Len(); ++Index)
-            {
-                const wchar_t Char = Text[Index];
-                if ((Char < 0x80 && FChar::IsAlnum(Char)) || Char == L'_' || Char == L'-' || Char == L'.')
-                {
-                    Name.AppendChar(Char);
-                }
-            }
-        }
-    }
-    return FString::Printf(TEXT(",\"playlistId\":%d%s"), FMath::Max(PlaylistId, 0), Name.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(",\"playlistName\":\"%s\""), *Name));
 }
 
 static void WarmupAnswered(const TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe>& Watch);

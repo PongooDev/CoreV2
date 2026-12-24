@@ -251,19 +251,19 @@ namespace
 
     // A stat written into the objective itself (FFortMcpQuestObjectiveInfo::InlineObjectiveStats) instead of a row of the
     // stat table, with the row's fields: 12.50 (CL-13137020) and 12.60 have it, 12.00 doesn't. Their layout is the tags
-    // as plain tag arrays; 13.00 (CL-13649278, 0x48, as 21.40) replaced them with TagConditions
-    // (FInlineObjectiveStatTagCheckEntry: Tag, Type, Require) and the bHasInclusive*Tags caches (HasTagConditions).
+    // as tag containers (0, 0x20 and 0x40 of 0x98 in 12.50 and 12.61); 13.00 (CL-13649278, 0x48, as 21.40) replaced them with
+    // TagConditions (FInlineObjectiveStatTagCheckEntry: Tag, Type, Require) and the bHasInclusive*Tags caches (HasTagConditions).
     struct FFortQuestObjectiveStat
     {
         DefineUnrealStruct(FFortQuestObjectiveStat, FortniteGame)
         DefineUProperty(uint8_t, Type)
-        DefineUProperty(TArray<FGameplayTag>, TargetTags)
-        DefineUProperty(TArray<FGameplayTag>, SourceTags)
-        DefineUProperty(TArray<FGameplayTag>, ContextTags)
+        DefineUProperty(FGameplayTagContainer, TargetTags)
+        DefineUProperty(FGameplayTagContainer, SourceTags)
+        DefineUProperty(FGameplayTagContainer, ContextTags)
         DefineUStructArrayProperty(FInlineObjectiveStatTagCheckEntry, TagConditions)
         DefineUProperty(FString, Condition)
         DefineUProperty(TArray<FString>, TemplateIds)
-        static bool HasTagArrays()
+        static bool HasTagContainers()
         {
             return Member_Type.IsAvailable() && Member_TargetTags.IsAvailable() && Member_SourceTags.IsAvailable() && Member_ContextTags.IsAvailable() && Member_Condition.IsAvailable()
                 && Member_TemplateIds.IsAvailable();
@@ -283,7 +283,7 @@ namespace
         DefineUStructProperty(FDataTableRowHandle, ObjectiveStatHandle)
         DefineUStructArrayProperty(FDataTableRowHandle, AlternativeStatHandles)
         DefineUStructArrayProperty(FFortQuestObjectiveStat, InlineObjectiveStats)
-        static bool HasInlineObjectiveStats() { return Member_InlineObjectiveStats.IsAvailable() && (FFortQuestObjectiveStat::HasTagArrays() || FFortQuestObjectiveStat::HasTagConditions()); }
+        static bool HasInlineObjectiveStats() { return Member_InlineObjectiveStats.IsAvailable() && (FFortQuestObjectiveStat::HasTagContainers() || FFortQuestObjectiveStat::HasTagConditions()); }
         DefineUProperty(uint8_t, ItemEvent)
         DefineUProperty(TAssetPtr<UFortItemDefinition>, ItemReference)
         // The count that completes the objective.
@@ -1169,12 +1169,6 @@ static bool RowMatches(const FFortQuestObjectiveStatTableRow* Row, uint8_t Type,
     return HasAllTags(Tags.Target, TargetTags) && HasAllTags(Tags.Source, SourceTags) && HasAllTags(Tags.Context, ContextTags);
 }
 
-// The event has every tag of the stat's list (a parent of the event's tag counts, as UE's HasTag).
-static bool HasAllTags(const TArray<FGameplayTag>& Wanted, const FGameplayTagContainer& Tags)
-{
-    return !Wanted.ContainsByPredicate([&Tags](const FGameplayTag& Tag) { return !Tag.IsValid() || !Tags.HasTag(Tag); });
-}
-
 // An inline stat's TemplateIds ("AthenaGadget:Item_Name") name the items the event's target has to be; empty is any target.
 // No 12.50 or 12.60 quest has one (12.60 FModel sweep of every quest definition), so this is Core's best reading of the
 // name: the item definition whose asset name is the id's part after the type.
@@ -1202,9 +1196,9 @@ static bool InlineStatMatches(const FFortQuestObjectiveStat& Stat, uint8_t Type,
     {
         return false;
     }
-    if (FFortQuestObjectiveStat::HasTagArrays())
+    if (FFortQuestObjectiveStat::HasTagContainers())
     {
-        return HasAllTags(Stat.TargetTags, TargetTags) && HasAllTags(Stat.SourceTags, SourceTags) && HasAllTags(Stat.ContextTags, ContextTags);
+        return TargetTags.HasAll(Stat.TargetTags) && SourceTags.HasAll(Stat.SourceTags) && ContextTags.HasAll(Stat.ContextTags);
     }
     // 13.00's TagConditions (its test is in the stripped SendStatEventWithTags too; Core's reading of the entry's fields):
     // every entry's tag is in the container its Type names when Require is set, and isn't when it's clear.

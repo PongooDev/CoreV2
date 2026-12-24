@@ -25,7 +25,7 @@
 #include "ObjectLayout.h"
 #include "Pawns/FortPawn.h"
 #include "Pawns/FortPlayerPawn.h"
-#include "Perception/AISense_Hearing.h"
+#include "AI/FortAIFunctionLibrary.h"
 #include "Player/FortCheatManager.h"
 #include "Player/FortPlayerState.h"
 #include "ReflectionParams.h"
@@ -50,7 +50,7 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerController)
 DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
 
 // 1.8 reports the builder's noise to the AI's hearing at the piece: loudness 1, range 1000 (0x30B8B0).
-static constexpr float BuildingNoiseLoudness = 1.0f;
+// 14.00's own step for a placed piece (AFortPlayerController slot 0x33B, 0x29E6500) makes it with the tag Building.
 static constexpr float BuildingNoiseRange = 1000.0f;
 
 static UObject* AuthGameModeOf(const AActor* Actor)
@@ -307,16 +307,19 @@ ABuildingSMActor* AFortPlayerController::CreateBuildingActor(const FBuildingClas
     // is the server's own pick then. It still runs, since it may adjust the data.
     if (!ValidateBuildingClassData(BuildingClassData) && !bIgnoreBuildingValidity)
     {
+        UE_LOG(LogFortBuilding, Warning, TEXT("PROBE GATE 1"));
         return nullptr;
     }
     UClass* BuildingClass = BuildingClassData.BuildingClass;
     if (!BuildingClass || !BuildingClass->IsChildOf(ABuildingSMActor::StaticClass()))
     {
+        UE_LOG(LogFortBuilding, Warning, TEXT("PROBE GATE 2"));
         return nullptr;
     }
     const FGameplayTag InteractBuild{ FName(L"Gameplay.Action.Player.InteractBuild") };
     if (!bIgnoreInteractBuildCheck && !CallVirtual<bool>(this, Natives::AFortPlayerController_CanPerformActionIndex, &InteractBuild))
     {
+        UE_LOG(LogFortBuilding, Warning, TEXT("PROBE GATE 3"));
         return nullptr;
     }
 
@@ -325,6 +328,7 @@ ABuildingSMActor* AFortPlayerController::CreateBuildingActor(const FBuildingClas
     FRotator BuildRot = InBuildRot;
     if (CallVirtual<bool>(this, Natives::AFortPlayerController_IsBuildingRestrictedIndex, &BuildingClassData, &BuildLoc, &BuildRot))
     {
+        UE_LOG(LogFortBuilding, Warning, TEXT("PROBE GATE 4"));
         return nullptr;
     }
     FBuildingClassData AffordClassData = BuildingClassData;
@@ -346,6 +350,8 @@ ABuildingSMActor* AFortPlayerController::CreateBuildingActor(const FBuildingClas
     UWorld* World = GetWorld();
     if (!bCanAfford || !bHasRequiredLevel || QueryResult != 0 || !World)
     {
+        UE_LOG(LogFortBuilding, Warning, TEXT("PROBE GATE afford %d level %d query %d"), bCanAfford ? 1 : 0, bHasRequiredLevel ? 1 : 0, QueryResult);
+        UE_LOG(LogFortBuilding, Warning, TEXT("PROBE GATE 5"));
         return nullptr;
     }
 
@@ -374,6 +380,7 @@ ABuildingSMActor* AFortPlayerController::CreateBuildingActor(const FBuildingClas
         ABuildingSMActor* Placed = Cast<ABuildingSMActor>(World->SpawnActor(BuildingClass, &SpawnTransform, SpawnParameters));
         if (!Placed)
         {
+            UE_LOG(LogFortBuilding, Warning, TEXT("PROBE GATE 6"));
             return nullptr;
         }
 
@@ -408,6 +415,7 @@ ABuildingSMActor* AFortPlayerController::CreateBuildingActor(const FBuildingClas
     ABuildingSMActor* Building = Place(BuildLoc, BuildRot, ExistingBuildings);
     if (!Building)
     {
+        UE_LOG(LogFortBuilding, Warning, TEXT("PROBE GATE 7"));
         return nullptr;
     }
     if (!bIgnoreCost)
@@ -418,7 +426,7 @@ ABuildingSMActor* AFortPlayerController::CreateBuildingActor(const FBuildingClas
     Score(Building);
     if (AFortPawn* Pawn = MyFortPawn)
     {
-        UAISense_Hearing::ReportNoiseEvent(Pawn, PieceLocation(Building), BuildingNoiseLoudness, Pawn, BuildingNoiseRange, FName());
+        UFortAIFunctionLibrary::MakeNoiseEventAtLocation(Pawn, BuildingNoiseRange, PieceLocation(Building), FName(L"Building"));
     }
 
     // 7.20: "To help with situations where walls are built mostly underground, we've added functionality where an extra
@@ -462,6 +470,7 @@ ABuildingSMActor* AFortPlayerController::CreateBuildingActor(const FBuildingClas
         ExtraPiece ? *ExtraPiece->GetName() : TEXT("(none)"), bOnTop ? TEXT("on top of") : TEXT("under"), ExtraLoc.X, ExtraLoc.Y, ExtraLoc.Z, ExtraQuery);
     return Building;
 #else
+    UE_LOG(LogFortBuilding, Warning, TEXT("PROBE GATE 8"));
     return nullptr;
 #endif
 }
@@ -626,7 +635,7 @@ void AFortPlayerController::ServerRepairBuildingActor_Implementation(ABuildingSM
     }
     if (AFortPawn* Pawn = MyFortPawn)
     {
-        UAISense_Hearing::ReportNoiseEvent(Pawn, Location, BuildingNoiseLoudness, Pawn, BuildingNoiseRange, FName());
+        UFortAIFunctionLibrary::MakeNoiseEventAtLocation(Pawn, BuildingNoiseRange, Location, FName(L"Building"));
     }
 
     // Every player in the world hears the repair start there (0x5FE470). 5.21 (CL-4288479) moves StartRepairSound to

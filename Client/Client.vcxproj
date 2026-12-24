@@ -416,6 +416,7 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\AI\FortBTContext_SuppressGoalUpdate.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\AI\FortBTTask_SetFrustrationDiscouragement.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\AI\FortNavSystem.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\AI\FortAIFunctionLibrary.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\AI\FortQueryContexts.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\AI\FortQueryGenerators.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\AI\Navigation\FortNavigationGraph.h" />
@@ -770,6 +771,7 @@
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\AI\FortBTContext_SuppressGoalUpdate.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\AI\FortBTTask_SetFrustrationDiscouragement.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\AI\FortNavSystem.cpp" />
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\AI\FortAIFunctionLibrary.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\AI\FortQueryContexts.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\AI\FortQueryGenerators.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\AI\Navigation\FortNavigationGraph.cpp" />

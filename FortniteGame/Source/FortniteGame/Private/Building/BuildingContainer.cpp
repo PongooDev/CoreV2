@@ -28,7 +28,7 @@
 #include "Misc/Parse.h"
 #include "Natives.h"
 #include "Pawns/FortPawn.h"
-#include "Perception/AISense_Hearing.h"
+#include "AI/FortAIFunctionLibrary.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerState.h"
 #include "STW/FortGameModePvE.h"
@@ -1388,7 +1388,7 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
         const float NoiseRange = LootNoiseRange;
         if (NoiseRange > 0.0f && Looter)
         {
-            UAISense_Hearing::ReportNoiseEvent(Looter, ContainerTransform.GetLocation(), 1.0f, Looter, NoiseRange, FName());
+            UFortAIFunctionLibrary::MakeNoiseEventAtLocation(Looter, NoiseRange, ContainerTransform.GetLocation(), FName());
         }
 
         if (!bDestroyed)

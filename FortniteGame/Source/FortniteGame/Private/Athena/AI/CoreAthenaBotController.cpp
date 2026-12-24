@@ -14301,3 +14301,1275 @@ void FCoreAthenaBotController::OnEndSpectating()
     SpectatedPlayer = nullptr;
 #endif
 }
+// TEST ONLY, never pushed (1400living, 2026-12-24): a scripted player who JOINS as a real one does, with an account of a
+// test backend, so its profiles, quests, team, squad, world player id, inventory and place among the alive are the game's
+// own. Written for 14.00; the Login slot and the id's maker come from Core's finders, so other builds should do too (unread:
+// PostLogin as the slot after Login, right on 14.00).
+// Use: append this file, then your probe, at the end of CoreAthenaBotController.cpp (it needs that file's statics
+// OnlineEngineInterface, NameOf, LocationOf), and close the #if with an #endif of your own. Example: C:/CoreWork/1400living/
+// acct_play.inc, inserted by addacct.py; started by boot/runacct.sh (accounts by 1400be/player.mjs, real tickets by ticketacct.mjs).
+//   1. Queue the accounts with tickets first: only an assigned player has the beacon reservation PickTeam reads, without one
+//      Login makes a Spectator. Pass the ids to the server (-ProbeA=<id> -ProbeB=<id>).
+//   2. Once the match's playlist is loaded (bPlaylistDataIsLoaded): P.Id = the account id; ProbeLogin(World, GameMode, P).
+//   3. 3 s later the client's calls, by ProbeRpc on the controller: ServerSetClientHasFinishedLoading(true),
+//      ServerLoadingScreenDropped; a second later ServerReadyToStartMatch, which starts the match and gives the pawn.
+//   4. With a pawn: ServerAcknowledgePossession(P), ServerClientPawnLoaded(true), then ProbeSetup prints a PASS or FAIL line
+//      for everything a player must have. Read those lines before any other result.
+//   5. The probe's timer outlives the map reload (the game instance's timer manager): hold the world weakly and stop at your
+//      END, or the tick runs in the new world with the old match's pointers (RC1 crashed so).
+// Known: the session kicks a stand-in at PostLogin ("User validation was not received": no beacon client), which sets
+// bIsDisconnecting (controller +0x690, mask 2, on 14.00) without removing it; Core then takes its elimination for a leaver's.
+// Clear it after PostLogin when the match's saves matter, and say so in the result. "FAIL holds none" is right without a
+// client: the server only asks it to equip the pickaxe (ClientEquipItem).
+// Not there: a net connection, so nothing moves the pawn (TeleportTo and SetMovementMode(1)), and client calls go nowhere.
+#if WITH_SERVER_CODE
+// TEST ONLY (1400living), never pushed: two test accounts join through the game mode's Login and PostLogin, play and leave.
+#include "McpProfile.h"
+#include "Engine/Player.h"
+#include "GameFramework/PlayerController.h"
+#include "Online/FortMcpProfileCollections.h"
+#include "Quests/FortQuestManager.h"
+#include "Athena/FortPlayerControllerAthenaXPComponent.h"
+#include "Player/FortControllerComponent_Collections.h"
+#include "UObject/StructOnScope.h"
+#define PLOG(Format, ...) UE_LOG(LogAthenaBots, Log, TEXT("PROBE ") Format, ##__VA_ARGS__)
+extern "C" __declspec(dllimport) wchar_t* __stdcall GetCommandLineW();
+
+struct FProbeAccount
+{
+    const wchar_t* Tag;
+    const wchar_t* Option;
+    FString Id;
+    FWeakObjectPtr Controller;
+    FWeakObjectPtr Victim;
+    int32_t LandedAt = -1;
+    int32_t JumpTries = 0;
+    int32_t GoneAt = -1;
+    bool bChest = false;
+    bool bFish = false;
+    bool bElimination = false;
+    bool bSetupRead = false;
+};
+static FProbeAccount ProbeAccounts[2] = { { L"A", L"-ProbeA=" }, { L"B", L"-ProbeB=" } };
+
+static void ProbeCheck(const FProbeAccount& P, bool bOk, const wchar_t* What, const FString& Value = FString())
+{
+    PLOG("%s %s: %s %s", bOk ? L"PASS" : L"FAIL", P.Tag, What, *Value);
+}
+
+static AFortPlayerControllerAthena* ProbeControllerOf(const FProbeAccount& P) { return reinterpret_cast<AFortPlayerControllerAthena*>(P.Controller.Get()); }
+
+static AFortPlayerPawnAthena* ProbePawnOf(AFortPlayerControllerAthena* PC)
+{
+    return PC ? Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(static_cast<APawn*>(reinterpret_cast<AController*>(PC)->Pawn))) : nullptr;
+}
+
+static AFortPlayerStateAthena* ProbeStateOf(AFortPlayerControllerAthena* PC)
+{
+    return PC ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(reinterpret_cast<AController*>(PC)->PlayerState))) : nullptr;
+}
+
+static UFortQuestManager* ProbeQuestsOf(AFortPlayerControllerAthena* PC)
+{
+    UFortRegisteredPlayerInfo* const Info = PC ? static_cast<UFortRegisteredPlayerInfo*>(PC->MyPlayerInfo) : nullptr;
+    return Info ? Info->GetAthenaQuestManager() : nullptr;
+}
+
+// A client's server call: run where the server receives it.
+template <typename SetType>
+static bool ProbeRpc(UObject* Object, const wchar_t* Name, SetType Set)
+{
+    UFunction* const Function = Object ? Object->FindFunction(FName(Name)) : nullptr;
+    Reflection::FParams Params(Function, true);
+    const bool bCalled = Function && Set(Params) && Params.Call(Object);
+    PLOG("  %s on %s: %d", Name, *NameOf(Object), bCalled ? 1 : 0);
+    return bCalled;
+}
+
+static UObject* ProbeComponent(AFortPlayerControllerAthena* PC, const wchar_t* Path)
+{
+    UClass* const Class = FindObject<UClass>(nullptr, Path);
+    const TArray<UActorComponent*> Found = Class ? reinterpret_cast<AActor*>(PC)->GetComponentsByClass(Class) : TArray<UActorComponent*>();
+    return Found.Num() ? reinterpret_cast<UObject*>(Found[0]) : nullptr;
+}
+
+static void ProbeXp(const FProbeAccount& P, const wchar_t* When)
+{
+    AFortPlayerControllerAthena* const PC = ProbeControllerOf(P);
+    UFortPlayerControllerAthenaXPComponent* const XP = PC ? static_cast<UFortPlayerControllerAthenaXPComponent*>(PC->XPComponent) : nullptr;
+    AFortPlayerStateAthena* const State = ProbeStateOf(PC);
+    FString Medals;
+    if (XP)
+    {
+        TStructArray<FAthenaAccolades>& Accolades = XP->PlayerAccolades;
+        for (int32_t I = 0; I < Accolades.Num(); ++I)
+        {
+            Medals = FString::Printf(L"%s %s", *Medals, *static_cast<const FString&>(Accolades[I].TemplateId));
+        }
+    }
+    UMcpProfile* const Profile = PC ? reinterpret_cast<UMcpProfile*>(static_cast<UObject*>(PC->AthenaProfile)) : nullptr;
+    PLOG("%s %s: XP earned %d, kills %d, place %d, athena revision %lld; accolades:%s", P.Tag, When, XP ? static_cast<int32_t>(XP->TotalXpEarned) : -1, State ? State->GetKills() : -1, State ? static_cast<int32_t>(State->Place) : -1,
+        Profile ? static_cast<long long>(Profile->ProfileRevision) : -99LL, *Medals);
+}
+
+static void ProbeLogin(UWorld* World, AFortGameModeAthena* GameMode, FProbeAccount& P)
+{
+    static UScriptStruct* const IdStruct = FindObject<UScriptStruct>(nullptr, L"/Script/Engine.UniqueNetIdRepl");
+    UObject* const Interface = OnlineEngineInterface();
+    if (!IdStruct || !Interface || !Finder::ResolveCreateUniquePlayerIdLive(*reinterpret_cast<void* const* const*>(Interface)) || Natives::AGameModeBase_LoginIndex < 0)
+    {
+        ProbeCheck(P, false, L"login prepared");
+        return;
+    }
+    // What the connection's PlayerID is.
+    FStructOnScope IdScope(IdStruct);
+    void* Made[2] = {};
+    const FString IdString = P.Id;
+    CallVirtual<void**>(Interface, Natives::UOnlineEngineInterface_CreateUniquePlayerIdIndex, Made, &IdString, static_cast<FName>(NAME_None));
+    void** const Shared = reinterpret_cast<void**>(IdScope.GetStructMemory() + sizeof(void*));
+    Shared[0] = Made[0];
+    Shared[1] = Made[1];
+    const FUniqueNetIdRepl& Id = *reinterpret_cast<const FUniqueNetIdRepl*>(IdScope.GetStructMemory());
+    ProbeCheck(P, *reinterpret_cast<void**>(IdScope.GetStructMemory()) && Id.IsValid() && Id.ToString().Equals(P.Id), L"the id is the account's");
+
+    // UWorld::SpawnPlayActor's steps, without the connection: Login, the controller's roles, PostLogin (the next slot).
+    const FString Portal;
+    const FString Options = FString::Printf(L"?Name=Living%s?bIsFirstServerJoin=1", P.Tag);
+    FString Error;
+    APlayerController* const New = CallVirtual<APlayerController*>(reinterpret_cast<UObject*>(GameMode), Natives::AGameModeBase_LoginIndex, static_cast<UPlayer*>(nullptr), static_cast<int32_t>(ROLE_AutonomousProxy), &Portal, &Options, &Id, &Error);
+    ProbeCheck(P, New != nullptr, L"Login gives a controller", Error);
+    if (!New)
+    {
+        return;
+    }
+    reinterpret_cast<AActor*>(New)->RemoteRole = ROLE_AutonomousProxy;
+    P.Controller = FWeakObjectPtr(reinterpret_cast<UObject*>(New));
+    // PostLogin reads the controller's Player unchecked (CurrentNetSpeed, 14.00 0x4AE4867) and takes one that is no local
+    // player for a net connection (IsSplitscreenPlayer, 0x4D38FA0). A connection without a driver stands in that long: the
+    // engine drops every call to its client (AActor::GetFunctionCallspace, 0x483FC30). Taken off again after it: the later
+    // steps check for a missing Player, and Destroy leaves a controller with a connection to the connection.
+    static UClass* const ConnectionClass = FindObject<UClass>(nullptr, L"/Script/Engine.SimulatedClientNetConnection");
+    UProperty* const ConnectionProperty = reinterpret_cast<UObject*>(New)->GetClass()->FindPropertyByName(FName(L"NetConnection"));
+    UPlayer* const Connection = ConnectionClass && ConnectionProperty ? reinterpret_cast<UPlayer*>(NewObject<UObject>(reinterpret_cast<UObject*>(New), ConnectionClass)) : nullptr;
+    ProbeCheck(P, Connection != nullptr, L"a connection for PostLogin");
+    if (!Connection)
+    {
+        return;
+    }
+    reinterpret_cast<UObject*>(Connection)->AddToRoot();
+    if (ConnectionClass->GetPropertiesSize() == 0x1AB0)
+    {
+        // ClientWorldPackageName (unreflected, 14.00 +5568): set when a real client is welcomed; without it PostLogin counts
+        // the player as still travelling (HasClientLoadedCurrentLevel, 0x4D37E30).
+        *reinterpret_cast<FName*>(reinterpret_cast<uintptr_t>(Connection) + 5568) = reinterpret_cast<UObject*>(World)->GetOutermost()->GetFName();
+    }
+    New->Player = Connection;
+    *ConnectionProperty->ContainerPtrToValuePtr<UPlayer*>(New) = Connection;
+    CallVirtual<void>(reinterpret_cast<UObject*>(GameMode), Natives::AGameModeBase_LoginIndex + 1, New);
+    New->Player = nullptr;
+    *ConnectionProperty->ContainerPtrToValuePtr<UPlayer*>(New) = nullptr;
+    // Its outers are the controller, the level and the world: left rooted, it keeps the old world and the next map reload
+    // crashes (14.00 0x4ACCE9B; AC1, AC1b; clean in RC1, where the root was cleared later in the match, not here).
+    reinterpret_cast<UObject*>(Connection)->RemoveFromRoot();
+    ProbeCheck(P, true, L"PostLogin done", NameOf(reinterpret_cast<UObject*>(New)));
+}
+
+static void ProbeSetup(AFortGameModeAthena* GameMode, AFortGameStateAthena* GameState, FProbeAccount& P)
+{
+    AFortPlayerControllerAthena* const PC = ProbeControllerOf(P);
+    AFortPlayerPawnAthena* const Pawn = ProbePawnOf(PC);
+    AFortPlayerStateAthena* const State = ProbeStateOf(PC);
+    UFortQuestManager* const Quests = ProbeQuestsOf(PC);
+    if (!PC || !State)
+    {
+        ProbeCheck(P, false, L"controller and player state");
+        return;
+    }
+    const FUniqueNetIdRepl& Id = reinterpret_cast<APlayerState*>(State)->UniqueId;
+    const TArray<AFortPlayerControllerAthena*>& Alive = GameMode->AlivePlayers;
+    const TArray<APlayerState*>& Players = GameState->PlayerArray;
+    UMcpProfile* const Athena = reinterpret_cast<UMcpProfile*>(static_cast<UObject*>(PC->AthenaProfile));
+    UMcpProfile* const Collections = AFortPlayerController::HasCollectionsMcpProfile() ? static_cast<UMcpProfile*>(PC->CollectionsMcpProfile) : nullptr;
+    ProbeCheck(P, Id.IsValid() && Id.ToString().Equals(P.Id), L"player state's id is the account's");
+    ProbeCheck(P, static_cast<int32_t>(State->WorldPlayerId) >= 0, L"world player id", FString::Printf(L"%d", static_cast<int32_t>(State->WorldPlayerId)));
+    ProbeCheck(P, static_cast<uint8_t>(State->TeamIndex) >= 3 && static_cast<uint8_t>(State->TeamIndex) < 103, L"team and squad", FString::Printf(L"%d, squad %d", static_cast<uint8_t>(State->TeamIndex), static_cast<uint8_t>(State->SquadId)));
+    ProbeCheck(P, static_cast<AFortInventory*>(PC->WorldInventory) != nullptr && reinterpret_cast<AActor*>(static_cast<AFortInventory*>(PC->WorldInventory))->GetOwner() == reinterpret_cast<AActor*>(PC), L"world inventory, owned by the controller");
+    ProbeCheck(P, Pawn && Pawn->GetHealth() > 99.0f, L"pawn with full health", FString::Printf(L"%.0f", Pawn ? Pawn->GetHealth() : -1.0f));
+    ProbeCheck(P, Pawn && static_cast<AFortWeapon*>(Pawn->CurrentWeapon) != nullptr, L"holds", Pawn ? NameOf(reinterpret_cast<UObject*>(static_cast<AFortWeapon*>(Pawn->CurrentWeapon))) : FString());
+    ProbeCheck(P, Alive.Contains(PC) && PC->bMarkedAlive, L"counted alive", FString::Printf(L"%d alive players, %d left, %d teams left", Alive.Num(), static_cast<int32_t>(GameState->PlayersLeft), static_cast<int32_t>(GameState->TeamsLeft)));
+    ProbeCheck(P, Players.Contains(reinterpret_cast<APlayerState*>(State)), L"in the player list");
+    ProbeCheck(P, Athena && Athena->ProfileRevision > 0, L"athena profile loaded", FString::Printf(L"revision %lld", Athena ? static_cast<long long>(Athena->ProfileRevision) : -99LL));
+    ProbeCheck(P, Collections && Collections->ProfileRevision > 0, L"collections profile loaded", FString::Printf(L"revision %lld", Collections ? static_cast<long long>(Collections->ProfileRevision) : -99LL));
+    ProbeCheck(P, Quests && static_cast<const TArray<UFortQuestItem*>&>(Quests->CurrentQuests).Num() > 0, L"quests", FString::Printf(L"%d", Quests ? static_cast<const TArray<UFortQuestItem*>&>(Quests->CurrentQuests).Num() : -1));
+    ProbeCheck(P, static_cast<UFortPlayerControllerAthenaXPComponent*>(PC->XPComponent) != nullptr, L"XP component");
+}
+
+
+// ---- hench-sweep, TEST ONLY, read only: does a patrolling henchman have GE_Patrolling (its tag switches the client's patrol
+// walk on, its RunSpeed is the walk), and what takes it away.
+struct FHenchSweepState
+{
+    int32_t Handle = -1, Patrolling = -1, Stressed = -1, Alert = -1, Status = -1, Seconds = 0, Changes = 0;
+    float MaxSpeed = -1.0f;
+    UObject* Weapon = nullptr;
+    bool bEmote = false;
+};
+static TMap<UObject*, FHenchSweepState> HenchSweepStates;
+template<typename T> static T HenchSweepRead(UObject* Object, const wchar_t* Name, T Default)
+{
+    UProperty* const Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name)) : nullptr;
+    return Property ? *reinterpret_cast<T*>(reinterpret_cast<uint8_t*>(Object) + Property->GetOffset_ForInternal()) : Default;
+}
+static int32_t HenchSweepCount(UObject* Asc, UObject* EffectClass)
+{
+    static UFunction* const Function = FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemComponent:GetGameplayEffectCount");
+    struct { UObject* Class; UObject* Instigator; bool bEnforce; int32_t Return; uint8_t Pad[32]; } Params = {};
+    Params.Class = EffectClass;
+    Params.Return = -1;
+    if (Asc && EffectClass && Function)
+    {
+        Asc->ProcessEvent(Function, &Params);
+    }
+    return Params.Return;
+}
+static float HenchSweepMaxSpeed(UObject* Movement)
+{
+    static UFunction* const Function = FindObject<UFunction>(nullptr, L"/Script/Engine.MovementComponent:GetMaxSpeed");
+    float Params[8] = { -1.0f };
+    if (Movement && Function)
+    {
+        Movement->ProcessEvent(Function, Params);
+    }
+    return Params[0];
+}
+static int32_t HenchSweepKey(UObject* Blackboard, const wchar_t* Key)
+{
+    static UFunction* const Function = FindObject<UFunction>(nullptr, L"/Script/AIModule.BlackboardComponent:GetValueAsEnum");
+    struct { FName Key; uint8_t Return; uint8_t Pad[32]; } Params = {};
+    Params.Key = FName(Key);
+    Params.Return = 255;
+    if (Blackboard && Function)
+    {
+        Blackboard->ProcessEvent(Function, &Params);
+    }
+    return Params.Return;
+}
+// What an observer's client is told: the component's replication mode (0 minimal, 1 mixed, 2 full) and, under the first two,
+// whether the replicated tag map (FMinimalReplicationTagCountMap: TMap<FGameplayTag, int32>, 20 bytes an element) has the tag.
+static FString HenchSweepReplicated(UObject* Asc, const FName& Tag)
+{
+    UProperty* const Property = Asc ? Asc->GetClass()->FindPropertyByName(FName(L"MinimalReplicationTags")) : nullptr;
+    if (!Property)
+    {
+        return L"none";
+    }
+    const uint8_t* const Map = reinterpret_cast<const uint8_t*>(Asc) + Property->GetOffset_ForInternal();
+    const uint8_t* const Data = *reinterpret_cast<uint8_t* const*>(Map);
+    const int32_t Num = *reinterpret_cast<const int32_t*>(Map + 8);
+    int32_t Count = 0;
+    for (int32_t Index = 0; Data && Index < Num && Index < 64; ++Index)
+    {
+        if (std::memcmp(Data + 20 * Index, &Tag, 8) == 0)
+        {
+            Count = *reinterpret_cast<const int32_t*>(Data + 20 * Index + 8);
+        }
+    }
+    return FString::Printf(L"mode %d, %d tags, patrolling %d", static_cast<int32_t>(HenchSweepRead<uint8_t>(Asc, L"ReplicationMode", 255)), Num, Count);
+}
+// A weapon's own answer to a function without parameters (a bool in the low byte).
+static int32_t HenchSweepAsk(UObject* Weapon, const wchar_t* Name, bool bBool)
+{
+    UFunction* const Function = Weapon ? Weapon->FindFunction(FName(Name)) : nullptr;
+    int32_t Params[16] = {};
+    if (!Function)
+    {
+        return -9;
+    }
+    Weapon->ProcessEvent(Function, Params);
+    return bBool ? (Params[0] & 0xFF) : Params[0];
+}
+// Every gun the pawn has had in hand: magazine, reserve (2147483647 is infinite), infinite ammunition or not.
+static FString HenchSweepGuns(UObject* Pawn, UObject* InHand)
+{
+    static const TArray<UObject*> None;
+    UProperty* const Property = Pawn->GetClass()->FindPropertyByName(FName(L"CurrentWeaponList"));
+    const TArray<UObject*>& Weapons = Property ? *reinterpret_cast<TArray<UObject*>*>(reinterpret_cast<uint8_t*>(Pawn) + Property->GetOffset_ForInternal()) : None;
+    FString Out;
+    for (UObject* const Weapon : Weapons)
+    {
+        if (Weapon)
+        {
+            Out += FString::Printf(L"%s%s mag %d reserve %d infinite %d reloading %d; ", Weapon == InHand ? L"*" : L"", *Weapon->GetName(), HenchSweepRead<int32_t>(Weapon, L"AmmoCount", -9),
+                HenchSweepAsk(Weapon, L"GetRemainingAmmo", false), HenchSweepAsk(Weapon, L"InventoryOwnerHasInfiniteAmmo", true), HenchSweepAsk(Weapon, L"IsReloading", true));
+        }
+    }
+    return Out;
+}
+static void HenchSweepTick(UWorld* World)
+{
+    static UClass* const ControllerClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotController");
+    if (!World || !ControllerClass)
+    {
+        return;
+    }
+    for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<const UObject*>(World), ControllerClass))
+    {
+        AFortAthenaAIBotController* const Controller = reinterpret_cast<AFortAthenaAIBotController*>(Actor);
+        UObject* const ControllerObject = reinterpret_cast<UObject*>(Actor);
+        UObject* const Pawn = reinterpret_cast<UObject*>(Controller->Pawn);
+        UObject* const Patrolling = Pawn ? reinterpret_cast<UObject*>(Controller->GetNpcPatrollingComponent()) : nullptr;
+        if (!Patrolling)
+        {
+            continue;
+        }
+        UObject* const Asc = HenchSweepRead<UObject*>(Pawn, L"AbilitySystemComponent", nullptr);
+        UObject* const Movement = HenchSweepRead<UObject*>(Pawn, L"CharacterMovement", nullptr);
+        UObject* const MovementSet = HenchSweepRead<UObject*>(Pawn, L"MovementSet", nullptr);
+        UObject* const Weapon = HenchSweepRead<UObject*>(Pawn, L"CurrentWeapon", nullptr);
+        UObject* const Path = HenchSweepRead<UObject*>(Patrolling, L"PatrolPath", nullptr);
+        UObject* const Blackboard = HenchSweepRead<UObject*>(ControllerObject, L"Blackboard", nullptr);
+        UProperty* const RunSpeed = MovementSet ? MovementSet->GetClass()->FindPropertyByName(FName(L"RunSpeed")) : nullptr;
+        const float* const Run = RunSpeed ? reinterpret_cast<const float*>(reinterpret_cast<uint8_t*>(MovementSet) + RunSpeed->GetOffset_ForInternal()) : nullptr;
+        AFortPawn* const FortPawn = reinterpret_cast<AFortPawn*>(Pawn);
+        const int32_t Handle = HenchSweepRead<int32_t>(ControllerObject, L"GE_PatrollingSpeedHandle", -2);
+        const int32_t Alert = HenchSweepRead<uint8_t>(Pawn, L"AlertLevel", 255);
+        const int32_t Tagged = FCoreAthenaBotController::HasMatchingGameplayTag(FortPawn, FName(L"Phoebe.AIState.Patrolling")) ? 1 : 0;
+        const int32_t Stressed = FCoreAthenaBotController::HasMatchingGameplayTag(FortPawn, FName(L"NPC.Status.Stressed")) ? 1 : 0;
+        const int32_t Status = HenchSweepKey(Blackboard, L"AIEvaluator_Patrolling_ExecutionStatus");
+        const float MaxSpeed = HenchSweepMaxSpeed(Movement);
+        FHenchSweepState& Last = HenchSweepStates.FindOrAdd(Pawn);
+        const bool bChanged = Last.Handle != Handle || Last.Alert != Alert || Last.Patrolling != Tagged || Last.Stressed != Stressed || Last.Status != Status || Last.MaxSpeed != MaxSpeed;
+        const bool bEmote = HenchSweepAsk(Pawn, L"IsPlayingEmote", true) == 1;
+        const int32_t InventorySkills = HenchSweepRead<UObject*>(ControllerObject, L"CacheInventoryDigestedSkillSet", nullptr) ? 1 : 0;
+        if (Last.Weapon != Weapon || Last.bEmote != bEmote || (Last.Seconds + 1) % 15 == 0)
+        {
+            UE_LOG(LogAthenaBots, Log, TEXT("HENCHGUN t %.1f %s%s: alert %d, inventory skills %d, emote %d, guns %s"), World->GetTimeSeconds(), *Pawn->GetName(), Last.Weapon != Weapon ? L" OTHER WEAPON" : L"",
+                Alert, InventorySkills, bEmote ? 1 : 0, *HenchSweepGuns(Pawn, Weapon));
+        }
+        Last.Weapon = Weapon;
+        Last.bEmote = bEmote;
+        if (bChanged && Last.Changes < 60 || ++Last.Seconds % 15 == 0)
+        {
+            const FVector Location = LocationOf(reinterpret_cast<AActor*>(Pawn));
+            UE_LOG(LogAthenaBots, Log, TEXT("HENCHSWEEP t %.1f %s%s: alert %d, tag patrolling %d, tag stressed %d, handle %d, effects patrol %d (on %d) stressed %d cooldown %d, status %d, move state %d, should move %d, enabled %d, RunSpeed %.0f/%.0f, max speed %.0f, speed %.0f, change %d, at (%.0f, %.0f, %.0f), weapon %s, path %s, replicated %s"),
+                World->GetTimeSeconds(), *Pawn->GetName(), bChanged ? L" CHANGED" : L"", Alert, Tagged, Stressed, Handle,
+                HenchSweepCount(Asc, HenchSweepRead<UObject*>(ControllerObject, L"GE_Patrolling", nullptr)), Asc ? 1 : 0,
+                HenchSweepCount(Asc, HenchSweepRead<UObject*>(Pawn, L"GE_NPC_Status_Stressed_Infinite", nullptr)), HenchSweepCount(Asc, HenchSweepRead<UObject*>(Pawn, L"GE_NPC_Status_Stressed_Cooldown", nullptr)),
+                Status, HenchSweepKey(Blackboard, L"AIEvaluator_Patrolling_MovementState"), HenchSweepKey(Blackboard, L"AIEvaluator_Patrolling_ShouldMove"),
+                static_cast<int32_t>(reinterpret_cast<const uint8_t*>(Patrolling)[0xED]), Run ? Run[2] : -1.0f, Run ? Run[3] : -1.0f, MaxSpeed, reinterpret_cast<AActor*>(Pawn)->GetVelocity().Size(), Last.Changes,
+                Location.X, Location.Y, Location.Z, Weapon ? *Weapon->GetName() : L"none", Path ? *Path->GetName() : L"none", *HenchSweepReplicated(Asc, FName(L"Phoebe.AIState.Patrolling")));
+            Last.Changes += bChanged ? 1 : 0;
+        }
+        Last.Handle = Handle; Last.Alert = Alert; Last.Patrolling = Tagged; Last.Stressed = Stressed; Last.Status = Status; Last.MaxSpeed = MaxSpeed;
+    }
+}
+
+// ---- hench-alert, TEST ONLY: who changes a henchman's alert level, and why.
+#include "Hooks.h"
+#include "Kismet/KismetSystemLibrary.h"
+#include <intrin.h>
+#include <algorithm>
+struct FHenchBuild { const wchar_t* Name; uintptr_t Setter, Stimulus, Queue, Attitude; int32_t Handler, Level, Meter; };
+static const FHenchBuild Hench1400{ L"14.00", 0x1c29960, 0x1c1a970, 0x1c25fe0, 0x1c190d0, 0x460, 0x4A8, 132 };
+static const FHenchBuild Hench1340{ L"13.40", 0x1bd1e00, 0x1bc2ff0, 0, 0, 0x460, 0x4A8, 132 };
+static const bool bHench1340 = wcsstr(GetCommandLineW(), L"-Probe1340") != nullptr;
+static const FHenchBuild& Hench = bHench1340 ? Hench1340 : Hench1400;
+static void (*HenchSetterOG)(uint8_t*, uint8_t, uint8_t, uint8_t) = nullptr;
+static int64_t (*HenchStimulusOG)(uint8_t*, AActor*, const FVector*, const FVector*, uint8_t, float, FName) = nullptr;
+static void (*HenchQueueOG)(uint8_t*, AActor*, const FVector*, const FVector*, uint8_t, float, FName) = nullptr;
+static UWorld* HenchWorld = nullptr;
+static float HenchNow() { return HenchWorld ? HenchWorld->GetTimeSeconds() : -1.0f; }
+static APawn* HenchPawn(uint8_t* C) { return static_cast<APawn*>(reinterpret_cast<AController*>(C)->Pawn); }
+static bool IsHenchNamed(uint8_t* C) { APawn* const P = HenchPawn(C); return P && NameOf(reinterpret_cast<UObject*>(P)).Contains(bHench1340 ? L"MangPlayerPawn" : L"Gasket"); }
+static TMap<APawn*, bool> HenchKnown;
+static bool IsHench(uint8_t* C)
+{
+    APawn* const P = HenchPawn(C);
+    if (const bool* const Known = P ? HenchKnown.Find(P) : nullptr) return *Known;
+    const bool bIs = IsHenchNamed(C);
+    if (P) HenchKnown.Add(P, bIs);
+    return bIs;
+}
+static FString HenchName(const void* O) { FString N = NameOf(reinterpret_cast<const UObject*>(O)); return N.Replace(L"BP_GasketPlayerPawn_", L"G_").Replace(L"BP_MangPlayerPawn_", L"G_").Replace(L"_C_", L"_"); }
+static int32_t HenchAttitude(uint8_t* C, AActor* A) { return !Hench.Attitude ? -2 : A ? static_cast<int32_t>(reinterpret_cast<uint8_t (*)(uint8_t*, AActor*)>(Finder::ImageBase() + Hench.Attitude)(C + 0x2A8, A)) : -1; }
+static FString HenchTargets(uint8_t* C)
+{
+    uint8_t* const H = C + Hench.Handler;
+    uint8_t* const Data = *reinterpret_cast<uint8_t**>(H + 24);
+    const int32_t Num = *reinterpret_cast<int32_t*>(H + 32);
+    FString Out = FString::Printf(L"[cur %d best %d of %d]", *reinterpret_cast<int32_t*>(H), *reinterpret_cast<int32_t*>(H + 4), Num);
+    for (int32_t I = 0; I < Num && I < 6; ++I)
+    {
+        uint8_t* const E = Data + 200 * I;
+        AActor* const A = *reinterpret_cast<AActor**>(E);
+        APawn* const P = HenchPawn(C);
+        const FVector D = A && P ? LocationOf(A) - LocationOf(reinterpret_cast<AActor*>(P)) : FVector(0.0f, 0.0f, 0.0f);
+        Out = FString::Printf(L"%s {%s st %d stim %d att %d dist %.0f meter %.0f x %.0f forget %.1f dmg %.0f shared %d}", *Out, *HenchName(A), E[80], E[92], HenchAttitude(C, A), sqrtf(D.X * D.X + D.Y * D.Y + D.Z * D.Z),
+            *reinterpret_cast<float*>(E + 132), *reinterpret_cast<float*>(E + 136), *reinterpret_cast<float*>(E + 72) - HenchNow(), *reinterpret_cast<float*>(E + 84), E[129]);
+    }
+    return Out;
+}
+// ---- hearing, TEST ONLY: what the AI's hearing costs and what a man does with a shot. State 1 hears, 0 is as before the fix.
+struct FHearBuild { uintptr_t Update, Tick, Noise; };
+static const FHearBuild Hear1400{ 0x1cde970, 0x52eb070, 0x1c1efa0 };
+static const FHearBuild Hear1340{ 0x1c88d50, 0x51dabf0, 0x1bc75e0 };
+int32_t GHearState = 1; // read by UAthenaAISense_Hearing's director call
+static int32_t HearForced = -1; // a job's own state; nothing is measured then
+static bool bHearSwitching = false;
+static int32_t HearPhase = 0; // 0 before the bus, 1 after
+static bool bHearCount = false;
+static LARGE_INTEGER HearFrequency = {};
+static double HearNowUs() { LARGE_INTEGER N; QueryPerformanceCounter(&N); return static_cast<double>(N.QuadPart) * 1000000.0 / HearFrequency.QuadPart; }
+struct FHearSamples { TArray<double> Frame, Update, Tick, Wall; double React = 0.0; int64_t Noises = 0, Heard = 0, HeardMen = 0; };
+static FHearSamples HearSamples[2][2];
+static TMap<FString, int32_t> HearTags;
+static double HearPercent(TArray<double> Values, double Part)
+{
+    if (!Values.Num()) return 0.0;
+    const int32_t At = FMath::Min<int32_t>(Values.Num() - 1, static_cast<int32_t>(Values.Num() * Part));
+    std::nth_element(Values.GetData(), Values.GetData() + At, Values.GetData() + Values.Num());
+    return Values[At];
+}
+static float (*HearUpdateOG)(uint8_t*) = nullptr;
+static void (*HearTickOG)(void*, float) = nullptr;
+static void (*HearNoiseOG)(AActor*, float, const FVector*, FName) = nullptr;
+static double HearUpdateUs = 0.0;
+static double HearReactUs = 0.0;
+static void HearPrint(const wchar_t* What)
+{
+    for (int32_t Phase = 0; Phase < 2; ++Phase)
+    {
+        for (int32_t State = 0; State < 2; ++State)
+        {
+            const FHearSamples& S = HearSamples[Phase][State];
+            double Tick = 0.0, Update = 0.0;
+            for (const double Each : S.Tick) Tick += Each;
+            for (const double Each : S.Update) Update += Each;
+            const double N = FMath::Max(1.0, static_cast<double>(S.Tick.Num()));
+            PLOG("%s %s, hearing %d: %d frames, game thread ms median %.2f p90 %.2f p99 %.2f; perception tick us median %.0f mean %.0f p99 %.0f; hearing update us median %.1f mean %.1f p99 %.0f; a frame %.2f noises, %.2f heard, %.3f heard by henchmen, us in the reactions %.1f",
+                What, Phase ? L"after the bus" : L"before the bus", State, S.Tick.Num(), HearPercent(S.Frame, 0.5), HearPercent(S.Frame, 0.9), HearPercent(S.Frame, 0.99), HearPercent(S.Tick, 0.5), Tick / N, HearPercent(S.Tick, 0.99),
+                HearPercent(S.Update, 0.5), Update / N, HearPercent(S.Update, 0.99), S.Noises / N, S.Heard / N, S.HeardMen / N, S.React / N);
+        }
+    }
+    static double Rate = GEngine ? GEngine->GetMaxTickRate(0.0f, false) : 0.0;
+    const double Budget = Rate > 0.0 ? 1000.0 / Rate : 1000.0 / 30.0;
+    for (int32_t Phase = 0; Phase < 2; ++Phase)
+    {
+        for (int32_t State = 0; State < 2; ++State)
+        {
+            const FHearSamples& S = HearSamples[Phase][State];
+            int32_t Over = 0, Late = 0;
+            double Sum = 0.0, Whole = 0.0;
+            for (const double Each : S.Frame) { Over += Each > Budget ? 1 : 0; Sum += Each; }
+            for (const double Each : S.Wall) { Late += Each > Budget * 1.1 ? 1 : 0; Whole += Each; }
+            const double N = FMath::Max(1.0, static_cast<double>(S.Frame.Num()));
+            PLOG("BUDGET %s %s, hearing %d: rate %.0f, budget %.1f ms; %d frames, game thread ms median %.2f mean %.2f p95 %.2f, over budget %d (%.1f%%); wall ms median %.2f mean %.2f p95 %.2f, late %d (%.1f%%)",
+                What, Phase ? L"after the bus" : L"before the bus", State, Rate, Budget, S.Frame.Num(), HearPercent(S.Frame, 0.5), Sum / N, HearPercent(S.Frame, 0.95), Over, 100.0 * Over / N, HearPercent(S.Wall, 0.5), Whole / N, HearPercent(S.Wall, 0.95), Late, 100.0 * Late / N);
+        }
+    }
+    FString Tags;
+    for (const auto& Pair : HearTags) Tags = FString::Printf(L"%s %s=%d", *Tags, *Pair.Key, Pair.Value);
+    PLOG("NOISES made%s", *Tags);
+}
+static float HearUpdateHK(uint8_t* Sense)
+{
+    const int32_t Num = *reinterpret_cast<int32_t*>(Sense + 0x88);
+    const double A = HearNowUs();
+    const float Result = HearUpdateOG(Sense);
+    HearUpdateUs += HearNowUs() - A;
+    if (bHearCount) HearSamples[HearPhase][GHearState].Noises += Num;
+    return Result;
+}
+static void HearTickHK(void* System, float DeltaTime)
+{
+    static uint64_t LastCycles = 0, FirstTsc = 0;
+    static double FirstUs = 0.0;
+    static ULONGLONG Switched = 0;
+    static int32_t Step = 0;
+    ULONG64 Cycles = 0;
+    QueryThreadCycleTime(GetCurrentThread(), &Cycles);
+    if (!FirstTsc)
+    {
+        FirstUs = HearNowUs();
+        FirstTsc = __rdtsc();
+    }
+    const double Ms = (HearNowUs() - FirstUs) / 1000.0;
+    const double CyclesPerMs = Ms > 1000.0 ? (__rdtsc() - FirstTsc) / Ms : 0.0;
+    const ULONGLONG Now = GetTickCount64();
+    FHearSamples& S = HearSamples[HearPhase][GHearState];
+    static double LastWall = 0.0;
+    const double Wall = HearNowUs();
+    if (bHearCount && LastCycles && CyclesPerMs > 0.0)
+    {
+        S.Frame.Add((Cycles - LastCycles) / CyclesPerMs);
+        S.Wall.Add((Wall - LastWall) / 1000.0);
+    }
+    LastWall = Wall;
+    LastCycles = Cycles;
+    HearUpdateUs = 0.0;
+    HearReactUs = 0.0;
+    const double A = HearNowUs();
+    HearTickOG(System, DeltaTime);
+    if (bHearCount)
+    {
+        S.Tick.Add(HearNowUs() - A);
+        S.Update.Add(HearUpdateUs);
+        S.React += HearReactUs;
+    }
+    const int32_t Old = GHearState;
+    if (HearForced >= 0)
+    {
+        GHearState = HearForced;
+        Switched = Now;
+    }
+    else if (bHearSwitching)
+    {
+        if (Now - Switched >= 6000)
+        {
+            static const int32_t Order[] = { 0, 1, 1, 0 };
+            GHearState = Order[Step++ % 4];
+            Switched = Now;
+            if (Step % 8 == 0) HearPrint(L"SWITCH");
+        }
+    }
+    else
+    {
+        GHearState = 1;
+    }
+    bHearCount = bHearSwitching && HearForced < 0 && Now - Switched >= 2000;
+    if (Old != GHearState || !bHearCount) LastCycles = bHearCount ? LastCycles : 0;
+}
+static bool HearActing = false;
+static void HearNoiseHK(AActor* Maker, float Range, const FVector* At, FName Tag)
+{
+    const FString Name = Maker ? NameOf(reinterpret_cast<UObject*>(Maker)) : FString(L"none");
+    const wchar_t* const Kind = Name.Contains(L"Phoebe") ? L"bot" : Name.Contains(L"Gasket") || Name.Contains(L"Mang") ? L"man" : Name.Contains(L"PlayerPawn_Athena") ? L"player" : L"other";
+    ++HearTags.FindOrAdd(FString::Printf(L"%s/%.0f/%s", *Tag.ToString(), Range, Kind));
+    if (HearActing || (wcscmp(Kind, L"player") == 0 && Tag == FName(L"Building"))) PLOG("NOISE t %.2f tag %s range %.0f of %s at (%.0f, %.0f, %.0f)", HenchNow(), *Tag.ToString(), Range, *NameOf(reinterpret_cast<UObject*>(Maker)), At->X, At->Y, At->Z);
+    HearNoiseOG(Maker, Range, At, Tag);
+}
+static TMap<uint8_t*, int32_t> HenchChanges;
+static void HenchSetterHK(uint8_t* C, uint8_t Level, uint8_t Reason, uint8_t bForce)
+{
+    const uint8_t Old = C[Hench.Level];
+    if (IsHench(C) && (Old != Level || Reason == 2))
+    {
+        ++HenchChanges.FindOrAdd(C);
+        PLOG("LEVEL t %.2f %s %d -> %d reason %d force %d from %llx %s", HenchNow(), *HenchName(HenchPawn(C)), Old, Level, Reason, bForce, reinterpret_cast<uintptr_t>(_ReturnAddress()) - Finder::ImageBase(), *HenchTargets(C));
+    }
+    HenchSetterOG(C, Level, Reason, bForce);
+}
+struct FHenchLast { AActor* A = nullptr; int32_t Type = -1; FName Tag; float At = -9.0f; int32_t Skipped = 0; };
+static TMap<uint8_t*, FHenchLast> HenchLast;
+static int64_t HenchStimulusHK(uint8_t* C, AActor* A, const FVector* L, const FVector* D, uint8_t Type, float Strength, FName Tag)
+{
+    const bool bMan = IsHench(C);
+    if (Type == 4 && bHearCount)
+    {
+        ++HearSamples[HearPhase][GHearState].Heard;
+        HearSamples[HearPhase][GHearState].HeardMen += bMan ? 1 : 0;
+    }
+    if (bMan)
+    {
+        FHenchLast& Last = HenchLast.FindOrAdd(C);
+        if (Last.A != A || Last.Type != Type || (Type == 4 && Tag != Last.Tag) || HenchNow() - Last.At > 1.0f)
+        {
+            PLOG("STIM t %.2f %s type %d of %s att %d strength %.2f tag %s (skipped %d) level %d", HenchNow(), *HenchName(HenchPawn(C)), Type, *HenchName(A), HenchAttitude(C, A), Strength, *Tag.ToString(), Last.Skipped, C[Hench.Level]);
+            Last.A = A; Last.Type = Type; Last.Tag = Tag; Last.At = HenchNow(); Last.Skipped = 0;
+        }
+        else
+        {
+            ++Last.Skipped;
+        }
+    }
+    if (Type != 4 || !bHearCount) return HenchStimulusOG(C, A, L, D, Type, Strength, Tag);
+    const double From = HearNowUs();
+    const int64_t Result = HenchStimulusOG(C, A, L, D, Type, Strength, Tag);
+    HearReactUs += HearNowUs() - From;
+    return Result;
+}
+static void HenchQueueHK(uint8_t* C, AActor* A, const FVector* L, const FVector* D, uint8_t Type, float Strength, FName Tag)
+{
+    if (Type == 6 && IsHench(C))
+    {
+        PLOG("QUEUE t %.2f %s type 6 of %s att %d from %llx", HenchNow(), *HenchName(HenchPawn(C)), *HenchName(A), HenchAttitude(C, A), reinterpret_cast<uintptr_t>(_ReturnAddress()) - Finder::ImageBase());
+    }
+    HenchQueueOG(C, A, L, D, Type, Strength, Tag);
+}
+void HenchHooks()
+{
+    const uintptr_t B = Finder::ImageBase();
+    const FHearBuild& Ear = bHench1340 ? Hear1340 : Hear1400;
+    QueryPerformanceFrequency(&HearFrequency);
+    const bool bOk = Hooks::Detour(L"PROBE setter", reinterpret_cast<void*>(B + Hench.Setter), &HenchSetterHK, &HenchSetterOG) && Hooks::Detour(L"PROBE stimulus", reinterpret_cast<void*>(B + Hench.Stimulus), &HenchStimulusHK, &HenchStimulusOG)
+        && (!Hench.Queue || Hooks::Detour(L"PROBE queue", reinterpret_cast<void*>(B + Hench.Queue), &HenchQueueHK, &HenchQueueOG)) && Hooks::Detour(L"PROBE hearing", reinterpret_cast<void*>(B + Ear.Update), &HearUpdateHK, &HearUpdateOG) && Hooks::Detour(L"PROBE perception", reinterpret_cast<void*>(B + Ear.Tick), &HearTickHK, &HearTickOG)
+        && Hooks::Detour(L"PROBE noise", reinterpret_cast<void*>(B + Ear.Noise), &HearNoiseHK, &HearNoiseOG) && Hooks::EnableAll();
+    PLOG("hooks: %d", bOk ? 1 : 0);
+}
+// On the ground there, in walking mode, as its client's moves would have it.
+static void ProbeStand(AFortPlayerPawnAthena* Pawn, const FVector& At)
+{
+    reinterpret_cast<AActor*>(Pawn)->TeleportTo(At, FRotator(0.0f, 0.0f, 0.0f));
+    if (UCharacterMovementComponent* const Movement = reinterpret_cast<ACharacter*>(Pawn)->CharacterMovement)
+    {
+        Movement->SetMovementMode(1);
+        PLOG("  %s stands at (%.0f, %.0f, %.0f), movement mode %d, skydiving %d", *NameOf(reinterpret_cast<UObject*>(Pawn)), At.X, At.Y, At.Z, static_cast<int32_t>(Movement->MovementMode), Pawn->bIsSkydiving ? 1 : 0);
+    }
+}
+
+
+static bool HenchBare(APawn* P) { const uint8_t* const C = reinterpret_cast<const uint8_t*>(static_cast<AController*>(P->Controller)); return !bHench1340 && C && *reinterpret_cast<const int32_t*>(C + 0x568) == 0; }
+static AFortPlayerPawnAthena* HenchFind(UWorld* World, const wchar_t* Kind)
+{
+    for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), AFortPlayerPawnAthena::StaticClass()))
+    {
+        AFortPlayerPawnAthena* const P = reinterpret_cast<AFortPlayerPawnAthena*>(Actor);
+        const FString N = HenchName(P);
+        if (N.StartsWith(L"G_") && (N.Contains(Kind) || (wcscmp(Kind, L"Bare") == 0 && N.Contains(L"Tomato"))) && HenchBare(reinterpret_cast<APawn*>(P)) == (wcscmp(Kind, L"Bare") == 0) && !N.Contains(L"Alpha") && (N.Contains(L"Lonely") == (wcscmp(Kind, L"Lonely") == 0)) && static_cast<AController*>(reinterpret_cast<APawn*>(P)->Controller) && P->GetHealth() > 0.0f && !P->bIsDying)
+        {
+            return P;
+        }
+    }
+    return nullptr;
+}
+// In front of him, with a free line from his eyes and ground below.
+static bool HenchSpot(UWorld* World, AFortPlayerPawnAthena* N, float Dist, float Yaw, FVector& Out, bool bNear)
+{
+    const FTransform X = reinterpret_cast<AActor*>(N)->GetTransform();
+    const FVector From = X.GetLocation();
+    const FVector F = X.Rotation.RotateVector(FVector(1.0f, 0.0f, 0.0f));
+    const float R = Yaw * 0.0174533f;
+    const FVector To(From.X + Dist * (F.X * cosf(R) - F.Y * sinf(R)), From.Y + Dist * (F.X * sinf(R) + F.Y * cosf(R)), From.Z);
+    FVector Hit, Ground;
+    TArray<AActor*> Ignore;
+    Ignore.Add(reinterpret_cast<AActor*>(N));
+    if (!UKismetSystemLibrary::LineTraceSingle(reinterpret_cast<UObject*>(World), FVector(To.X, To.Y, To.Z + (bNear ? 60.0f : 600.0f)), FVector(To.X, To.Y, To.Z - (bNear ? 250.0f : 1500.0f)), 0, false, true, Ground, Ignore))
+    {
+        return false;
+    }
+    Out = FVector(To.X, To.Y, Ground.Z + 100.0f);
+    return !UKismetSystemLibrary::LineTraceSingle(reinterpret_cast<UObject*>(World), FVector(From.X, From.Y, From.Z + 60.0f), FVector(Out.X, Out.Y, Out.Z + 50.0f), 0, false, true, Hit, Ignore);
+}
+static bool HearSpot(UWorld* World, AFortPlayerPawnAthena* N, float Dist, float Yaw, FVector& Out, bool& bHidden)
+{
+    const FTransform X = reinterpret_cast<AActor*>(N)->GetTransform();
+    const FVector From = X.GetLocation();
+    const FVector F = X.Rotation.RotateVector(FVector(1.0f, 0.0f, 0.0f));
+    const float R = Yaw * 0.0174533f;
+    const FVector To(From.X + Dist * (F.X * cosf(R) - F.Y * sinf(R)), From.Y + Dist * (F.X * sinf(R) + F.Y * cosf(R)), From.Z);
+    FVector Hit, Ground;
+    TArray<AActor*> Ignore;
+    Ignore.Add(reinterpret_cast<AActor*>(N));
+    const bool bNear = Dist < 1000.0f;
+    if (!UKismetSystemLibrary::LineTraceSingle(reinterpret_cast<UObject*>(World), FVector(To.X, To.Y, To.Z + (bNear ? 60.0f : 800.0f)), FVector(To.X, To.Y, To.Z - (bNear ? 250.0f : 1500.0f)), 0, false, true, Ground, Ignore))
+    {
+        return false;
+    }
+    Out = FVector(To.X, To.Y, Ground.Z + 100.0f);
+    bHidden = UKismetSystemLibrary::LineTraceSingle(reinterpret_cast<UObject*>(World), FVector(From.X, From.Y, From.Z + 60.0f), FVector(Out.X, Out.Y, Out.Z + 60.0f), 0, false, true, Hit, Ignore);
+    return true;
+}
+enum EHenchStep { Hide, Stand, Crouch, Walk, Close, Bump, Beside, Shoot, Far, Behind, NearBack, Noise, NoiseOff, NoiseQuiet, Place = 14, Repair = 15, Open = 16 };
+struct FHenchStep { EHenchStep Step; int32_t Seconds; const wchar_t* Name; };
+static const FHenchStep HenchHostile[] = { { Hide, 5, L"hidden" }, { Stand, 25, L"stands 1500 in front" }, { Hide, 35, L"hidden" }, { Walk, 25, L"walks past" }, { Hide, 35, L"hidden" } };
+static const FHenchStep HenchNeutral[] = { { Hide, 5, L"hidden" }, { Close, 15, L"stands 250 from him" }, { Beside, 20, L"stands 150 from him" }, { Bump, 6, L"walks into him" }, { Hide, 45, L"hidden" }, { Beside, 12, L"stands 150 from him again" }, { Shoot, 6, L"hurts him" }, { Hide, 45, L"hidden" } };
+static const FHenchStep HenchGun[] = { { Hide, 5, L"hidden" }, { Stand, 40, L"stands 1500 in front" }, { Hide, 20, L"hidden" } };
+struct FHenchJob { int32_t Who; const wchar_t* Kind; const FHenchStep* Steps; int32_t Num; FWeakObjectPtr Npc; int32_t Index = -1; int32_t Left = 0; bool bPlaced = false; bool bDone = false; FVector At = FVector(0.0f, 0.0f, 0.0f); int32_t Tries = 0; };
+static const FHenchStep HearHostile[] = { { Hide, 12, L"hidden" }, { Far, 4, L"goes 6000 away" }, { Noise, 6, L"shots (5000) from 6000" }, { Behind, 4, L"goes 3000 away" }, { NoiseOff, 6, L"shots (5000) from 3000, hearing off" }, { NoiseQuiet, 6, L"suppressed shots (300) from 3000" },
+    { Noise, 6, L"shots (5000) from 3000" }, { Hide, 40, L"hidden, what he does next" }, { NearBack, 1, L"goes 250 behind him" }, { NoiseQuiet, 4, L"suppressed shots (300) from 250" }, { Hide, 30, L"hidden" } };
+static const FHenchStep HearNeutral[] = { { Hide, 5, L"hidden" }, { Close, 10, L"stands 250 from him" }, { Noise, 10, L"shots (5000)" }, { Hide, 20, L"hidden" } };
+static const FHenchStep HearBuild3[] = { { Hide, 5, L"hidden" }, { Place, 6, L"a piece" }, { Hide, 25, L"hidden, what he does next" }, { Repair, 6, L"a repair" }, { Hide, 25, L"hidden, what he does next" } };
+static const FHenchStep HearOpen3[] = { { Hide, 5, L"hidden" }, { Open, 6, L"a chest" }, { Hide, 25, L"hidden, what he does next" } };
+static FHenchJob HenchJobs1400[] = { { 0, L"Date", HearBuild3, 5 }, { 0, L"Tomato", HearOpen3, 3 }, { 0, L"Tomato", HearBuild3, 5 }, { 0, L"Date", HearOpen3, 3 }, { 1, L"Nobody", HearHostile, 0, FWeakObjectPtr(), -1, 0, false, true }, { 1, L"Nobody", HearHostile, 0, FWeakObjectPtr(), -1, 0, false, true } };
+static const FHenchStep HearBuild[] = { { Hide, 12, L"hidden" }, { Behind, 4, L"goes 3000 away" }, { Place, 6, L"a piece" }, { Hide, 35, L"hidden, what he does next" }, { Behind, 4, L"goes 3000 away" }, { Repair, 6, L"a repair" }, { Hide, 30, L"hidden" } };
+static const FHenchStep HearOpen[] = { { Hide, 10, L"hidden" }, { Behind, 4, L"goes 3000 away" }, { Open, 6, L"a chest" }, { Hide, 30, L"hidden, what he does next" } };
+static FHenchJob HenchJobs1340[] = { { 0, L"Default", HearHostile, 11 }, { 0, L"Chest", HearOpen, 4 }, { 0, L"Default", HearBuild, 7 }, { 1, L"Nobody", HearHostile, 0, FWeakObjectPtr(), -1, 0, false, true }, { 1, L"Nobody", HearHostile, 0, FWeakObjectPtr(), -1, 0, false, true }, { 1, L"Nobody", HearHostile, 0, FWeakObjectPtr(), -1, 0, false, true } };
+static FHenchJob (&HenchJobs)[6] = bHench1340 ? HenchJobs1340 : HenchJobs1400;
+// What the man's skill sets gave him: their number, the skill, and the digested perception terms.
+static FString HenchSkills(UObject* C)
+{
+    static UProperty* const SkillProperty = C->GetClass()->FindPropertyByName(FName(L"Skill"));
+    const uint8_t* const Skill = SkillProperty ? reinterpret_cast<const uint8_t*>(C) + SkillProperty->GetOffset_ForInternal() : nullptr;
+    UProperty* const DigestProperty = C->GetClass()->FindPropertyByName(FName(L"CachePerceptionDigestedSkillSet"));
+    UObject* const Digest = DigestProperty ? *reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(C) + DigestProperty->GetOffset_ForInternal()) : nullptr;
+    const auto Term = [Digest](const wchar_t* Name) -> const uint8_t*
+    {
+        UProperty* const Property = Digest ? Digest->GetClass()->FindPropertyByName(FName(Name)) : nullptr;
+        static const uint8_t None[96] = {};
+        return Property ? reinterpret_cast<const uint8_t*>(Digest) + Property->GetOffset_ForInternal() : None;
+    };
+    const float* const States = reinterpret_cast<const float*>(Term(L"PerceptionStateSettings"));
+    FString Names;
+    const TArray<UObject*>* const Sets = Skill ? reinterpret_cast<const TArray<UObject*>*>(Skill + 8) : nullptr;
+    for (int32_t I = 0; Sets && I < Sets->Num() && I < 24; ++I) Names += (I ? L"," : L"") + NameOf((*Sets)[I]).Replace(L"AI_skill_", L"").Replace(L"AI_Skill_", L"");
+    return FString::Printf(L"skill %.0f sets %d meter on %d threshold %.0f decrease %.0f lost forget %.1f noticed forget %.1f [%s]", Skill ? *reinterpret_cast<const float*>(Skill) : -1.0f, Sets ? Sets->Num() : -1,
+        *Term(L"bStealthMeterEnable"), *reinterpret_cast<const float*>(Term(L"StealthMeterThreshold")), *reinterpret_cast<const float*>(Term(L"StealthMeterDecreaseSpeed")), States[4], States[12], *Names);
+}
+// HE2: a piece, its repair and a chest near him, the maker 3000 away and out of sight.
+static FWeakObjectPtr HearPiece;
+static FWeakObjectPtr HearChest;
+static bool HearChestNear(UWorld* World, AFortPlayerPawnAthena*& Man)
+{
+    float Best = 0.9f;
+    static bool bLogged = false;
+    TMap<FString, int32_t> Kinds;
+    const TArray<AActor*> Chests = UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), ABuildingContainer::StaticClass());
+    for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), AFortPlayerPawnAthena::StaticClass()))
+    {
+        AFortPlayerPawnAthena* const P = reinterpret_cast<AFortPlayerPawnAthena*>(Actor);
+        uint8_t* const C = reinterpret_cast<uint8_t*>(static_cast<AController*>(reinterpret_cast<APawn*>(P)->Controller));
+        if (!C || !HenchName(P).StartsWith(L"G_") || HenchName(P).Contains(L"Lonely") || C[Hench.Level] || P->GetHealth() <= 0.0f) continue;
+        for (AActor* const Each : Chests)
+        {
+            ABuildingContainer* const Chest = reinterpret_cast<ABuildingContainer*>(Each);
+            const float Range = Chest->LootNoiseRange;
+            if (Range <= 0.0f || Chest->IsAlreadySearched(nullptr) || Chest->bDestroyed) continue;
+            const float Part = (LocationOf(Each) - LocationOf(Actor)).Size() / FMath::Min(Range, 1500.0f);
+            if (Part < Best)
+            {
+                Best = Part;
+                Man = P;
+                HearChest = FWeakObjectPtr(reinterpret_cast<UObject*>(Chest));
+            }
+        }
+    }
+    if (!bLogged)
+    {
+        bLogged = true;
+        for (AActor* const Each : Chests) ++Kinds.FindOrAdd(FString::Printf(L"%s:%.0f", *reinterpret_cast<UObject*>(Each)->GetClass()->GetName(), static_cast<float>(reinterpret_cast<ABuildingContainer*>(Each)->LootNoiseRange)));
+        int32_t Shown = 0;
+        for (const auto& Pair : Kinds) if (Shown++ < 40) PLOG("CHESTKIND %s x%d", *Pair.Key, Pair.Value);
+    }
+    return Man != nullptr;
+}
+static void HearAct(int32_t Step, AFortPlayerControllerAthena* PC, AFortPlayerPawnAthena* Pawn, AFortPlayerPawnAthena* Npc)
+{
+    const FVector Him = LocationOf(reinterpret_cast<AActor*>(Npc));
+    const int32_t Level = reinterpret_cast<uint8_t*>(static_cast<AController*>(reinterpret_cast<APawn*>(Npc)->Controller))[Hench.Level];
+    HearActing = true;
+    if (Step == 14)
+    {
+        static const wchar_t* const Pieces[] = { L"/Game/Building/ActorBlueprints/Player/Wood/L1/PBWA_W1_Floor.PBWA_W1_Floor_C", L"/Game/Building/ActorBlueprints/Player/Wood/L1/PBWA_W1_StairW.PBWA_W1_StairW_C", L"/Game/Building/ActorBlueprints/Player/Wood/L1/PBWA_W1_Solid.PBWA_W1_Solid_C" };
+        if (UFortWorldItemDefinition* const Wood = LoadObject<UFortWorldItemDefinition>(nullptr, L"/Game/Items/ResourcePickups/WoodItemData.WoodItemData")) UFortKismetLibrary::K2_GiveItemToPlayer(PC, Wood, 300, false);
+        ABuildingSMActor* Placed = nullptr;
+        int32_t Tries = 0;
+        for (const wchar_t* const Path : Pieces)
+        {
+            UClass* const Class = LoadObject<UClass>(nullptr, Path);
+            if (!Class) { PLOG("PIECE class not found %s", Path); continue; }
+            for (int32_t Spot = 0; Spot < 48 && !Placed; ++Spot)
+            {
+                const float Angle = (Spot % 8) * 0.785398f;
+                const int32_t Up = Spot / 8 % 3 - 1;
+                const float Half = Spot >= 24 ? 0.0f : 256.0f;
+                const FVector At(roundf((Him.X + 600.0f * cosf(Angle)) / 512.0f) * 512.0f + Half, roundf((Him.Y + 600.0f * sinf(Angle)) / 512.0f) * 512.0f + Half, roundf((Him.Z - 90.0f) / 384.0f + Up) * 384.0f);
+                FBuildingClassData Data;
+                Data.BuildingClass = Class;
+                ++Tries;
+                Placed = PC->CreateBuildingActor(Data, At, FRotator(0.0f, 0.0f, 0.0f), false);
+            }
+        }
+        HearPiece = FWeakObjectPtr(reinterpret_cast<UObject*>(Placed));
+        PLOG("ACT t %.2f piece %s after %d tries, %.0f from %s, level before %d", HenchNow(), Placed ? *NameOf(reinterpret_cast<UObject*>(Placed)) : L"none", Tries, Placed ? (LocationOf(reinterpret_cast<AActor*>(Placed)) - Him).Size() : -1.0f, *HenchName(Npc), Level);
+    }
+    if (Step == 15)
+    {
+        ABuildingSMActor* const Piece = reinterpret_cast<ABuildingSMActor*>(HearPiece.Get());
+        float Before = -1.0f, Hurt = -1.0f, After = -1.0f;
+        if (Piece)
+        {
+            Before = Piece->GetHealth();
+            UObject* const Statics = UGameplayStatics::StaticClass()->GetDefaultObject(false);
+            Reflection::FParams Hit(Statics->FindFunction(FName(L"ApplyDamage")), true);
+            Hit.Set(L"DamagedActor", reinterpret_cast<AActor*>(Piece));
+            Hit.Set(L"BaseDamage", 30.0f);
+            Hit.Set(L"EventInstigator", reinterpret_cast<AController*>(PC));
+            Hit.Set(L"DamageCauser", reinterpret_cast<AActor*>(Pawn));
+            Hit.Call(Statics);
+            Hurt = Piece->GetHealth();
+            PC->ServerRepairBuildingActor_Implementation(Piece);
+            After = Piece->GetHealth();
+        }
+        PLOG("ACT t %.2f repair of %s, health %.0f, hurt %.0f, after %.0f, %.0f from %s, level before %d", HenchNow(), Piece ? *NameOf(reinterpret_cast<UObject*>(Piece)) : L"none", Before, Hurt, After, Piece ? (LocationOf(reinterpret_cast<AActor*>(Piece)) - Him).Size() : -1.0f, *HenchName(Npc), Level);
+    }
+    if (Step == 16)
+    {
+        ABuildingContainer* const Chest = reinterpret_cast<ABuildingContainer*>(HearChest.Get());
+        const float Range = Chest ? static_cast<float>(Chest->LootNoiseRange) : -1.0f;
+        const float Dist = Chest ? (LocationOf(reinterpret_cast<AActor*>(Chest)) - Him).Size() : -1.0f;
+        const bool bLoot = Chest && Chest->ServerOnAttemptInteract(reinterpret_cast<AFortPawn*>(Pawn));
+        PLOG("ACT t %.2f chest %s opened %d, noise range %.0f, %.0f from %s, level before %d", HenchNow(), Chest ? *NameOf(reinterpret_cast<UObject*>(Chest)) : L"none", bLoot ? 1 : 0, Range, Dist, *HenchName(Npc), Level);
+    }
+    HearActing = false;
+}
+// HE3: the man nearest to a spot who is calm, on his feet and no neutral.
+static AFortPlayerPawnAthena* HearNearest(UWorld* World, const FVector& At, float Max)
+{
+    AFortPlayerPawnAthena* Best = nullptr;
+    for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), AFortPlayerPawnAthena::StaticClass()))
+    {
+        AFortPlayerPawnAthena* const P = reinterpret_cast<AFortPlayerPawnAthena*>(Actor);
+        uint8_t* const C = reinterpret_cast<uint8_t*>(static_cast<AController*>(reinterpret_cast<APawn*>(P)->Controller));
+        if (!C || !HenchName(P).StartsWith(L"G_") || HenchName(P).Contains(L"Lonely") || C[Hench.Level] || P->GetHealth() <= 0.0f) continue;
+        const float Dist = (LocationOf(Actor) - At).Size();
+        if (Dist < Max) { Max = Dist; Best = P; }
+    }
+    return Best;
+}
+static bool HearCome(UWorld* World, AFortPlayerPawnAthena* Pawn, AFortPlayerPawnAthena* Npc)
+{
+    for (int32_t Pass = 0; Pass < 2; ++Pass)
+    {
+        for (int32_t Side = 0; Side < 24; ++Side)
+        {
+            FVector At;
+            bool bHidden = false;
+            const float Yaw = 180.0f + ((Side + 1) / 2) * 15.0f * (Side % 2 ? 1.0f : -1.0f);
+            if (HearSpot(World, Npc, 1200.0f, Yaw, At, bHidden) && (bHidden || Pass == 1))
+            {
+                if (UFunction* const Safe = FindObject<UFunction>(nullptr, L"/Script/Engine.Actor:SetCanBeDamaged"))
+                {
+                    Reflection::FParams Damage(Safe, true);
+                    Damage.Set(L"bInCanBeDamaged", false);
+                    Damage.Call(reinterpret_cast<UObject*>(Pawn));
+                }
+                ProbeStand(Pawn, At);
+                PLOG("COME t %.2f %.0f from %s, %.0f degrees off, line of sight %d", HenchNow(), (At - LocationOf(reinterpret_cast<AActor*>(Npc))).Size(), *HenchName(Npc), Yaw, bHidden ? 0 : 1);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+static ABuildingSMActor* HearPlace(UWorld* World, AFortPlayerControllerAthena* PC, const FVector& Him, int32_t& Asked, FString& Said)
+{
+    int32_t Results[12] = {};
+    ABuildingSMActor* Placed = nullptr;
+    for (int32_t Try = 0; Try < 96 && !Placed; ++Try)
+    {
+        const float Angle = (Try % 8) * 0.785398f;
+        const float Out = Try / 48 ? 800.0f : 550.0f;
+        const float Up = (Try / 8 % 3 - 1) * BuildingLevelHeight;
+        const int32_t Piece = Try / 24 % 2 ? 1 : 3;
+        FVector Cell;
+        UClass* const Class = PlayerBuildingClass(Piece, 0);
+        if (!Class || !GetBuildingGridCell(World, FVector(Him.X + Out * cosf(Angle), Him.Y + Out * sinf(Angle), Him.Z + Up), Cell)) continue;
+        const FVector At(Cell.X + BuildingCellSize * 0.5f, Cell.Y + BuildingCellSize * 0.5f, Cell.Z);
+        const int32_t Answer = static_cast<int32_t>(QueryStructuralGrid(reinterpret_cast<UObject*>(PC), World, Class, At, 0.0f));
+        ++Results[FMath::Min(Answer, 11)];
+        if (Answer != 0) continue;
+        FBuildingClassData Data;
+        Data.BuildingClass = Class;
+        ++Asked;
+        Placed = PC->CreateBuildingActor(Data, At, FRotator(0.0f, 0.0f, 0.0f), false, true, true);
+    }
+    for (int32_t I = 0; I < 12; ++I) if (Results[I]) Said = FString::Printf(L"%s %d:%d", *Said, I, Results[I]);
+    return Placed;
+}
+// True once done. The first second brings the player to 1200 from the man, the next one acts.
+static bool HearAct3(int32_t Step, UWorld* World, AFortPlayerControllerAthena* PC, AFortPlayerPawnAthena* Pawn, AFortPlayerPawnAthena*& Npc, int32_t& Tries)
+{
+    static int32_t Came = 0;
+    static FWeakObjectPtr Man;
+    if (++Tries == 1) Came = 0;
+    if (Tries > 90) { PLOG("ACT given up, step %d", Step); return true; }
+    AFortPlayerPawnAthena* Him = nullptr;
+    if (Step == 14) Him = Came ? Cast<AFortPlayerPawnAthena>(Man.Get()) : HearNearest(World, LocationOf(reinterpret_cast<AActor*>(Npc)), 100000.0f);
+    if (Step == 15)
+    {
+        AActor* const Piece = reinterpret_cast<AActor*>(HearPiece.Get());
+        if (!Piece) { PLOG("ACT no piece to repair"); return true; }
+        Him = HearNearest(World, LocationOf(Piece), 950.0f);
+    }
+    if (Step == 16) HearChestNear(World, Him);
+    if (!Him) { Came = 0; return false; }
+    if (!Came || Man.Get() != reinterpret_cast<UObject*>(Him))
+    {
+        Man = FWeakObjectPtr(reinterpret_cast<UObject*>(Him));
+        Came = HearCome(World, Pawn, Him) ? 1 : 0;
+        return false;
+    }
+    Npc = Him;
+    if (Step != 14) { HearAct(Step, PC, Pawn, Him); return true; }
+    const FVector There = LocationOf(reinterpret_cast<AActor*>(Him));
+    const int32_t Level = reinterpret_cast<uint8_t*>(static_cast<AController*>(reinterpret_cast<APawn*>(Him)->Controller))[Hench.Level];
+    static bool bWood = false;
+    UFortWorldItemDefinition* const Wood = bWood ? nullptr : LoadObject<UFortWorldItemDefinition>(nullptr, L"/Game/Items/ResourcePickups/WoodItemData.WoodItemData");
+    bWood = true;
+    if (Wood) UFortKismetLibrary::K2_GiveItemToPlayer(PC, Wood, 300, false);
+    int32_t Asked = 0;
+    FString Said;
+    HearActing = true;
+    ABuildingSMActor* const Placed = HearPlace(World, PC, There, Asked, Said);
+    HearActing = false;
+    HearPiece = FWeakObjectPtr(reinterpret_cast<UObject*>(Placed));
+    PLOG("ACT t %.2f piece %s, asked for %d, grid said%s, %.0f from %s, level before %d, wood %d", HenchNow(), Placed ? *NameOf(reinterpret_cast<UObject*>(Placed)) : L"none", Asked, *Said, Placed ? (LocationOf(reinterpret_cast<AActor*>(Placed)) - There).Size() : -1.0f, *HenchName(Him), Level, Wood ? 1 : 0);
+    return Placed || Tries > 30;
+}
+static FHenchJob* HenchJob(int32_t Who) { for (FHenchJob& J : HenchJobs) if (J.Who == Who && !J.bDone) return &J; return nullptr; }
+static int32_t HearBusT = -1;
+static bool HenchDone(int32_t T) { return (!HenchJob(0) && !HenchJob(1) && HearBusT >= 0 && T > HearBusT + 120) || T > 900; }
+
+// Ten times a second: health kept, and the walk.
+static void HenchFast(UWorld* World, AFortGameStateAthena* GameState)
+{
+    HenchWorld = World;
+    for (int32_t I = 0; I < 2; ++I)
+    {
+        AFortPlayerPawnAthena* const Pawn = ProbePawnOf(ProbeControllerOf(ProbeAccounts[I]));
+        FHenchJob* const J = HenchJob(I);
+        if (!Pawn || ProbeAccounts[I].LandedAt < 0)
+        {
+            continue;
+        }
+        if (Pawn->GetHealth() < 99.9f && J)
+        {
+            PLOG("HIT t %.2f %s -%.1f, step %s, %s at %.0f", HenchNow(), ProbeAccounts[I].Tag, 100.0f - Pawn->GetHealth(), J->Index >= 0 ? J->Steps[J->Index].Name : L"none", J->Npc.Get() ? *HenchName(J->Npc.Get()) : L"nobody",
+                J->Npc.Get() ? (LocationOf(reinterpret_cast<AActor*>(J->Npc.Get())) - LocationOf(reinterpret_cast<AActor*>(Pawn))).Size() : -1.0f);
+        }
+        Pawn->SetHealth(100.0f);
+        AActor* const Npc = J ? reinterpret_cast<AActor*>(J->Npc.Get()) : nullptr;
+        if (Npc && J->Index >= 0 && J->bPlaced && (J->Steps[J->Index].Step == Walk || J->Steps[J->Index].Step == Bump))
+        {
+            const FVector Me = LocationOf(reinterpret_cast<AActor*>(Pawn));
+            const FVector To = LocationOf(Npc) - Me;
+            const float L = FMath::Max(1.0f, sqrtf(To.X * To.X + To.Y * To.Y));
+            const bool bBump = J->Steps[J->Index].Step == Bump;
+            const FVector Step = bBump ? FVector(To.X / L * 40.0f, To.Y / L * 40.0f, 0.0f) : FVector(-To.Y / L * 40.0f, To.X / L * 40.0f, 0.0f);
+            if (bBump)
+            {
+                Reflection::FParams Move(FindObject<UFunction>(nullptr, L"/Script/Engine.Actor:K2_AddActorWorldOffset"), true);
+                Move.CopyStruct(L"DeltaLocation", &Step);
+                Move.Set(L"bSweep", true);
+                Move.Call(reinterpret_cast<UObject*>(Pawn));
+            }
+            else
+            {
+                reinterpret_cast<AActor*>(Pawn)->TeleportTo(Me + Step, FRotator(0.0f, 0.0f, 0.0f));
+            }
+        }
+    }
+}
+
+static void HenchTick(UWorld* World, AFortGameStateAthena* GameState, int32_t T)
+{
+    int32_t Num = 0, Raised = 0, Near = 0;
+    if (HearBusT < 0 && GameState->GamePhase >= EAthenaGamePhase::GetAircraft())
+    {
+        HearBusT = T;
+        PLOG("BUS T %d", T);
+    }
+    HearPhase = HearBusT >= 0 ? 1 : 0;
+    if (false && HearBusT < 0 && GameState->GamePhase == EAthenaGamePhase::GetWarmup() && GameState->WarmupCountdownEndTime > 0.0f && GameState->WarmupCountdownEndTime < HenchNow() + 25.0f) GameState->WarmupCountdownEndTime = HenchNow() + 25.0f;
+    const bool bSwitch = HearBusT < 0 || T <= HearBusT + 20;
+    if (bHearSwitching && !bSwitch) HearPrint(L"RESULT");
+    bHearSwitching = bSwitch;
+    if (!bSwitch && T % 60 == 0) HearPrint(L"LATER");
+    {
+        FHenchJob* const Job = HenchJob(0);
+        const int32_t Step = bSwitch || !Job || Job->Index < 0 ? -1 : static_cast<int32_t>(Job->Steps[Job->Index].Step);
+        HearForced = Step == NoiseOff ? 0 : bSwitch ? -1 : 1;
+        if (HearForced >= 0) GHearState = HearForced;
+        AFortPlayerPawnAthena* const Maker = Step >= Noise && Step <= NoiseQuiet ? ProbePawnOf(ProbeControllerOf(ProbeAccounts[0])) : nullptr;
+        if (Maker)
+        {
+            UClass* const Library = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAIFunctionLibrary");
+            Reflection::FParams Shot(Library->GetDefaultObject(false)->FindFunction(FName(L"MakeNoiseEvent")), true);
+            Shot.Set(L"NoiseMaker", reinterpret_cast<AActor*>(Maker));
+            Shot.Set(L"MaxRange", Step == NoiseQuiet ? 300.0f : 5000.0f);
+            Shot.Set(L"NoiseTag", FName(L"WeaponFiring"));
+            Shot.Call(Library->GetDefaultObject(false));
+            AActor* const Him = reinterpret_cast<AActor*>(Job->Npc.Get());
+            PLOG("SHOT t %.2f step %s, %.0f from %s, level %d", HenchNow(), Job->Steps[Job->Index].Name, Him ? (LocationOf(Him) - LocationOf(reinterpret_cast<AActor*>(Maker))).Size() : -1.0f, *HenchName(Him),
+                Him ? reinterpret_cast<uint8_t*>(static_cast<AController*>(reinterpret_cast<APawn*>(Him)->Controller))[Hench.Level] : -1);
+        }
+    }
+    for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), AFortPlayerPawnAthena::StaticClass()))
+    {
+        AFortPlayerPawnAthena* const P = reinterpret_cast<AFortPlayerPawnAthena*>(Actor);
+        uint8_t* const C = reinterpret_cast<uint8_t*>(static_cast<AController*>(reinterpret_cast<APawn*>(P)->Controller));
+        if (!C || !HenchName(P).StartsWith(L"G_"))
+        {
+            continue;
+        }
+        ++Num;
+        const uint8_t Level = C[Hench.Level];
+        Raised += Level ? 1 : 0;
+        bool bFocus = false;
+        for (FHenchJob& J : HenchJobs) bFocus |= !J.bDone && J.Npc.Get() == reinterpret_cast<UObject*>(P);
+        if (bFocus || (T % 10 == 0 && (Level || HenchName(P).Contains(L"Lonely"))) || T % 60 == 0)
+        {
+            const FVector L = LocationOf(Actor);
+            PLOG("NOW t %.1f %s level %d changes %d at (%.0f, %.0f, %.0f) %s", HenchNow(), *HenchName(P), Level, HenchChanges.FindOrAdd(C), L.X, L.Y, L.Z, *HenchTargets(C));
+        }
+    }
+    if (T == 40 || T == 70 || T % 300 == 0)
+    {
+        for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), AFortAthenaAIBotController::StaticClass()))
+        {
+            APawn* const P = HenchPawn(reinterpret_cast<uint8_t*>(Actor));
+            if (P && (T != 300 || IsHench(reinterpret_cast<uint8_t*>(Actor)))) PLOG("SKILLS T %d %s %s", T, *HenchName(P), *HenchSkills(reinterpret_cast<UObject*>(Actor)));
+        }
+    }
+    if (T == HearBusT + 21 && HearBusT >= 0)
+    {
+        AFortPlayerPawnAthena* const Me = ProbePawnOf(ProbeControllerOf(ProbeAccounts[0]));
+        for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), AFortPlayerPawnAthena::StaticClass()))
+        {
+            APawn* const P = reinterpret_cast<APawn*>(Actor);
+            if (Me && P->Controller && HenchName(P).StartsWith(L"G_")) PLOG("ATT %s %d", *HenchName(P), HenchAttitude(reinterpret_cast<uint8_t*>(static_cast<AController*>(P->Controller)), reinterpret_cast<AActor*>(Me)));
+        }
+    }
+    if (T % 10 == 0)
+    {
+        PLOG("COUNT t %.1f henchmen %d, not calm %d", HenchNow(), Num, Raised);
+    }
+    for (int32_t I = 0; I < 2; ++I)
+    {
+        FProbeAccount& P = ProbeAccounts[I];
+        AFortPlayerControllerAthena* const PC = ProbeControllerOf(P);
+        AFortPlayerPawnAthena* const Pawn = ProbePawnOf(PC);
+        if (!PC || GameState->GamePhase < EAthenaGamePhase::GetAircraft())
+        {
+            continue;
+        }
+        if (!Pawn)
+        {
+            if (P.LandedAt < 0 && ++P.JumpTries % 3 == 0)
+            {
+                const FRotator Rotation(0.0f, 0.0f, 0.0f);
+                ProbeRpc(ProbeComponent(PC, L"/Script/FortniteGame.FortControllerComponent_Aircraft"), L"ServerAttemptAircraftJump", [&](Reflection::FParams& Params) { return Params.CopyStruct(L"ClientRotation", &Rotation); });
+            }
+            continue;
+        }
+        if (P.JumpTries == 0)
+        {
+            continue;
+        }
+        if (P.LandedAt < 0)
+        {
+            P.LandedAt = T;
+            PLOG("%s out of the bus", P.Tag);
+        }
+        FHenchJob* const J = T > HearBusT + 20 ? HenchJob(I) : nullptr;
+        if (!J || T - P.LandedAt < 3)
+        {
+            continue;
+        }
+        AFortPlayerPawnAthena* Npc = Cast<AFortPlayerPawnAthena>(J->Npc.Get());
+        if (!Npc || Npc->GetHealth() <= 0.0f)
+        {
+            Npc = nullptr;
+            if (wcscmp(J->Kind, L"Chest") == 0) { if (J->Tries % 5 == 0) HearChestNear(World, Npc); }
+            else Npc = HenchFind(World, J->Kind);
+            J->Npc = FWeakObjectPtr(reinterpret_cast<UObject*>(Npc));
+            if (!Npc)
+            {
+                if (++J->Tries > 150) { PLOG("%s: no %s found", P.Tag, J->Kind); J->bDone = true; }
+                continue;
+            }
+            PLOG("%s takes %s", P.Tag, *HenchName(Npc));
+        }
+        if (J->Left-- <= 0)
+        {
+            if (++J->Index >= J->Num)
+            {
+                PLOG("%s finished with %s, %d changes", P.Tag, *HenchName(Npc), HenchChanges.FindOrAdd(reinterpret_cast<uint8_t*>(static_cast<AController*>(reinterpret_cast<APawn*>(Npc)->Controller))));
+                J->bDone = true;
+                continue;
+            }
+            J->Left = J->Steps[J->Index].Seconds;
+            J->bPlaced = false;
+            J->Tries = 0;
+            PLOG("STEP t %.2f %s %s, %s", HenchNow(), P.Tag, J->Steps[J->Index].Name, *HenchName(Npc));
+        }
+        if (J->bPlaced)
+        {
+            continue;
+        }
+        const EHenchStep Step = J->Steps[J->Index].Step;
+        if (Step == Hide)
+        {
+            const FVector L = LocationOf(reinterpret_cast<AActor*>(Npc));
+            reinterpret_cast<AActor*>(Pawn)->TeleportTo(FVector(L.X > 0.0f ? L.X - 70000.0f : L.X + 70000.0f, L.Y, 25000.0f + 2000.0f * I), FRotator(0.0f, 0.0f, 0.0f));
+            reinterpret_cast<ACharacter*>(Pawn)->CharacterMovement->SetMovementMode(0);
+            J->bPlaced = true;
+            continue;
+        }
+        if (Step == Bump || Step >= Noise)
+        {
+            if (Step >= Place && !HearAct3(Step, World, PC, Pawn, Npc, J->Tries))
+            {
+                ++J->Left;
+                continue;
+            }
+            if (Step >= Place) J->Npc = FWeakObjectPtr(reinterpret_cast<UObject*>(Npc));
+            J->bPlaced = true;
+            continue;
+        }
+        if (Step == Shoot)
+        {
+            const float Before = Npc->GetHealth();
+            UObject* const Statics = UGameplayStatics::StaticClass()->GetDefaultObject(false);
+            Reflection::FParams Hurt(Statics->FindFunction(FName(L"ApplyDamage")), true);
+            Hurt.Set(L"DamagedActor", reinterpret_cast<AActor*>(Npc));
+            Hurt.Set(L"BaseDamage", 10.0f);
+            Hurt.Set(L"EventInstigator", reinterpret_cast<AController*>(PC));
+            Hurt.Set(L"DamageCauser", reinterpret_cast<AActor*>(Pawn));
+            Hurt.Call(Statics);
+            PLOG("HURT t %.2f %s, health %.0f -> %.0f", HenchNow(), *HenchName(Npc), Before, Npc->GetHealth());
+            J->bPlaced = true;
+            continue;
+        }
+        if (Step >= Far && Step <= NearBack)
+        {
+            // Out of his sight if any side offers that, else behind his back.
+            const float Dist = Step == Far ? 6000.0f : Step == Behind ? 3000.0f : 250.0f;
+            for (int32_t Pass = Step == NearBack ? 1 : 0; Pass < 2 && !J->bPlaced; ++Pass)
+            {
+                for (int32_t Side = 0; Side < 24 && !J->bPlaced; ++Side)
+                {
+                    const float Yaw = 180.0f + ((Side + 1) / 2) * 15.0f * (Side % 2 ? 1.0f : -1.0f);
+                    bool bHidden = false;
+                    if (HearSpot(World, Npc, Dist, Yaw, J->At, bHidden) && (bHidden || Pass == 1))
+                    {
+                        ProbeStand(Pawn, J->At);
+                        const FVector Him = LocationOf(reinterpret_cast<AActor*>(Npc));
+                        PLOG("PLACED t %.2f %s %.0f from %s, %.0f degrees off, line of sight %d, attitude %d", HenchNow(), P.Tag, (J->At - Him).Size(), *HenchName(Npc), Yaw, bHidden ? 0 : 1, HenchAttitude(reinterpret_cast<uint8_t*>(static_cast<AController*>(reinterpret_cast<APawn*>(Npc)->Controller)), reinterpret_cast<AActor*>(Pawn)));
+                        J->bPlaced = true;
+                    }
+                }
+            }
+            if (!J->bPlaced) PLOG("NOT PLACED t %.2f %s %s", HenchNow(), P.Tag, J->Steps[J->Index].Name);
+            continue;
+        }
+        static const float Yaws[] = { 0.0f, 10.0f, -10.0f, 20.0f, -20.0f, 27.0f, -27.0f, 45.0f, -45.0f, 70.0f, -70.0f, 95.0f, -95.0f, 130.0f, -130.0f, 180.0f };
+        const bool bNear = Step == Close || Step == Beside;
+        const float Wanted = Step == Close ? 250.0f : Step == Beside ? 150.0f : 1500.0f;
+        for (float Dist = Wanted; !J->bPlaced && Dist > Wanted * (Step == Beside ? 0.8f : 0.45f); Dist *= 0.75f)
+        {
+            for (const float Yaw : Yaws)
+            {
+                if (!bNear && fabsf(Yaw) > 30.0f) break;
+                if (HenchSpot(World, Npc, Dist, Yaw, J->At, bNear))
+                {
+                    ProbeStand(Pawn, J->At);
+                    Reflection::FParams Low(FindObject<UFunction>(nullptr, Step == Crouch ? L"/Script/Engine.Character:Crouch" : L"/Script/Engine.Character:UnCrouch"), true);
+                    Low.Call(reinterpret_cast<UObject*>(Pawn));
+                    PLOG("PLACED t %.2f %s %.0f from %s, %.0f degrees off, attitude %d", HenchNow(), P.Tag, Dist, *HenchName(Npc), Yaw, HenchAttitude(reinterpret_cast<uint8_t*>(static_cast<AController*>(reinterpret_cast<APawn*>(Npc)->Controller)), reinterpret_cast<AActor*>(Pawn)));
+                    J->bPlaced = true;
+                    break;
+                }
+            }
+        }
+        if (!J->bPlaced && ++J->Tries < 40)
+        {
+            if (J->Tries % 10 == 1) PLOG("NOT PLACED t %.2f %s, try %d", HenchNow(), P.Tag, J->Tries);
+            ++J->Left; // the step's time starts once he can be seen
+        }
+    }
+}
+void ProbeAccountsTick(UWorld* World)
+{
+    static int32_t T = -1;
+    static int32_t LoginAt = -1;
+    static int32_t LastPhase = -1;
+    static bool bEnd = false;
+    static FString Done;
+    AFortGameModeAthena* const GameMode = Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode()));
+    AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState()));
+    if (bEnd || !GameMode || !GameState)
+    {
+        return;
+    }
+    static int32_t Tenth = 0;
+    HenchFast(World, GameState);
+    if (Tenth++ % 10)
+    {
+        return;
+    }
+    ++T;
+    FProbeAccount& A = ProbeAccounts[0];
+    FProbeAccount& B = ProbeAccounts[1];
+    const int32_t Phase = static_cast<uint8_t>(GameState->GamePhase);
+    if (Phase != LastPhase)
+    {
+        PLOG("at %d s: phase %d, %d players left, %d teams left", T, Phase, static_cast<int32_t>(GameState->PlayersLeft), static_cast<int32_t>(GameState->TeamsLeft));
+        LastPhase = Phase;
+    }
+    if (LoginAt < 0)
+    {
+        if (!GameState->GetCurrentPlaylist() || (AFortGameStateAthena::HasPlaylistDataLoadState() && !GameState->bPlaylistDataIsLoaded) || T < 5)
+        {
+            return;
+        }
+        LoginAt = T;
+        for (FProbeAccount& P : ProbeAccounts)
+        {
+            const wchar_t* const Found = wcsstr(GetCommandLineW(), P.Option);
+            P.Id = Found ? FString(Found + wcslen(P.Option)).Left(32) : FString();
+            if (P.Id.Len() != 32)
+            {
+                ProbeCheck(P, false, L"account id given");
+                bEnd = true;
+                PLOG("END");
+                return;
+            }
+            ProbeLogin(World, GameMode, P);
+        }
+        return;
+    }
+    const int32_t S = T - LoginAt;
+    if (S == 3 || S == 4)
+    {
+        for (FProbeAccount& P : ProbeAccounts)
+        {
+            UObject* const PC = reinterpret_cast<UObject*>(ProbeControllerOf(P));
+            if (S == 3)
+            {
+                ProbeRpc(PC, L"ServerSetClientHasFinishedLoading", [](Reflection::FParams& Params) { return Params.Set(L"bInHasFinishedLoading", true); });
+                ProbeRpc(PC, L"ServerLoadingScreenDropped", [](Reflection::FParams&) { return true; });
+            }
+            else
+            {
+                ProbeRpc(PC, L"ServerReadyToStartMatch", [](Reflection::FParams&) { return true; });
+            }
+        }
+    }
+    if (S == 45 && Phase < static_cast<uint8_t>(EAthenaGamePhase::GetWarmup()))
+    {
+        PLOG("FORCED: the match had not started by itself, StartMatch called");
+        reinterpret_cast<AGameMode*>(GameMode)->StartMatch();
+    }
+    for (FProbeAccount& P : ProbeAccounts)
+    {
+        if (S == 52 && ProbeControllerOf(P) && !ProbePawnOf(ProbeControllerOf(P)))
+        {
+            PLOG("FORCED: %s had no pawn, ServerRestartPlayer called", P.Tag);
+            ProbeRpc(reinterpret_cast<UObject*>(ProbeControllerOf(P)), L"ServerRestartPlayer", [](Reflection::FParams&) { return true; });
+        }
+    }
+    for (FProbeAccount& P : ProbeAccounts)
+    {
+        AFortPlayerPawnAthena* const Pawn = ProbePawnOf(ProbeControllerOf(P));
+        if (!P.bSetupRead && ((Pawn && S > 12) || S == 60))
+        {
+            P.bSetupRead = true;
+            if (Pawn)
+            {
+                ProbeRpc(reinterpret_cast<UObject*>(ProbeControllerOf(P)), L"ServerAcknowledgePossession", [&](Reflection::FParams& Params) { return Params.Set(L"P", reinterpret_cast<APawn*>(Pawn)); });
+                ProbeRpc(reinterpret_cast<UObject*>(ProbeControllerOf(P)), L"ServerClientPawnLoaded", [](Reflection::FParams& Params) { return Params.Set(L"bIsPawnLoaded", true); });
+            }
+            ProbeSetup(GameMode, GameState, P);
+        }
+    }
+    HenchTick(World, GameState, T);
+    HenchSweepTick(World);
+    if (!bEnd && HenchDone(T))
+    {
+        PLOG("END");
+        bEnd = true;
+    }
+}
+#undef PLOG
+#endif

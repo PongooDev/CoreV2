@@ -29368,27 +29368,10 @@ bool Finder::ResolveAthenaAIServiceLootLive()
         return false;
     }
     bSearched = true;
-    // 13.40 (CL-14113327): the two events' code, from their execs. Each is P_FINISH and a jmp (0x2D03330 to 0x1E30890)
-    // without unwind data, which DecodedDirectBranches can't walk; one with unwind data ends in a call.
-    const auto Implementation = [](UFunction* Function) -> uintptr_t
+    // 13.40 (CL-14113327): the two events' code, from their execs (0x2D03330 to 0x1E30890).
+    const auto Implementation = [](UFunction* Function)
     {
-        const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
-        if (!IsInText(Exec))
-        {
-            return 0;
-        }
-        if (!Finder::FunctionEnd(Exec))
-        {
-            const uintptr_t Jump = FindInstruction(Exec, Exec + 0x20, { 0xE9 });
-            const uintptr_t Target = Jump ? Finder::RelativeTarget(Jump, 1, 5) : 0;
-            return IsInText(Target) && Finder::FunctionStart(Target) == Target ? Target : 0;
-        }
-        uintptr_t Last = 0;
-        for (const auto& [Site, Target] : Finder::DecodedDirectBranches(Exec))
-        {
-            Last = IsInText(Target) && Finder::FunctionStart(Target) == Target ? Target : Last;
-        }
-        return Last;
+        return Function ? Finder::ParameterlessExecTarget(reinterpret_cast<uintptr_t>(Function->GetNativeFunc())) : 0;
     };
     const uintptr_t UpdateMovingLoots = Implementation(Class->FindFunctionByName(FName(L"UpdateMovingLoots", FNAME_Find)));
     const uintptr_t UpdateSupplyDropStatus = Implementation(Class->FindFunctionByName(FName(L"UpdateSupplyDropStatus", FNAME_Find)));

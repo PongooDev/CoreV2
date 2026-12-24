@@ -7,6 +7,7 @@
 #include "Athena/AI/FortAthenaAIBotCustomizationData.h"
 #include "Athena/AI/FortAthenaAIBotEvaluator_Loot.h"
 #include "Athena/AI/FortAthenaAIEvaluatorComponent.h"
+#include "Athena/AI/FortAthenaAISpawnerDataComponent_AIBotSkillset.h"
 #include "Athena/AI/FortAthenaAISpawnerDataComponent_CosmeticLibrary.h"
 #include "Athena/AI/FortAthenaBTService_PickUpLoot.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
@@ -673,6 +674,16 @@ static FString DescribePath(AActor* Controller, const FVector& Start, const FVec
     return FString::Printf(L"%s %.0f cm (%d points)", Ask(L"IsPartial", false) ? L"partial" : L"complete", Ask(L"GetPathLength", -1.0f), Points);
 }
 #endif
+
+void AFortAthenaAIBotController::InitializeSkills(const float* InSkill, const TArray<UClass*>* InSkillSets)
+{
+#if WITH_SERVER_CODE
+    if (Member_Skill.IsAvailable() && Finder::ResolveBotInitializeSkillsLive(Member_Skill.GetOffsetChecked()))
+    {
+        Natives::AFortAthenaAIBotController_InitializeSkills(this, InSkill, InSkillSets);
+    }
+#endif
+}
 
 void AFortAthenaAIBotController::OverrideSkill(float NewSkill)
 {
@@ -2255,6 +2266,7 @@ void AFortAthenaAIBotController::HookCallSites()
     UAthenaAISystem::HookStartPlay();
     UFortAthenaAIBotCustomizationData::HookSpawnBotCall();
     UFortAthenaAISpawnerDataComponent_CosmeticLibrary::HookVTables();
+    UFortAthenaAISpawnerDataComponent_AIBotSkillset::HookVTables();
     // Looting's compiled-out pieces. What they run checks for Epic's own bots, so a build on Core's backport (whose bots
     // are this class too) is left as it was.
     UClass* const PickUpLootClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaBTService_PickUpLoot");

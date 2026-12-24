@@ -144,6 +144,10 @@ public:
     // The tree the configure step gave the bot (UBehaviorTree*), which RunBehaviorTree keeps.
     DefineOptionalUProperty(UObject*, BehaviorTree)
     DefineOptionalUProperty(float, Skill)
+    static int32_t SkillOffset() { return Member_Skill.IsAvailable() ? Member_Skill.GetOffsetChecked() : -1; }
+    // The build's own (Natives::AFortAthenaAIBotController_InitializeSkills): the skill if given, a skill set in place of
+    // the bot's one of the same kind or added, then all of them digested at the skill.
+    void InitializeSkills(const float* InSkill, const TArray<UClass*>* InSkillSets);
     // The build's own (Natives::AFortAthenaAIBotController_OverrideSkill); nothing where it isn't found (before 13.00).
     void OverrideSkill(float NewSkill);
     // 21.40's AFortAthenaAIBotController::RunBehaviorTree override (vtable +0x850; Natives::

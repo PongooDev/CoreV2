@@ -420,6 +420,8 @@ namespace Natives
     // digests the bot's skill sets again at it. Its own caller (0x1EB14B0, from the storm circles) gives the living bots
     // the skills PhoebeMMRSpawning's bracket has for circles 3, 4 and 5.
     inline void (*AFortAthenaAIBotController_OverrideSkill)(AActor* This, float NewSkill) = nullptr;
+    // 13.40 CL-14113327 0x1BC5770, 14.00 CL-14211474 0x1C1D120; intact. Finder::ResolveBotInitializeSkillsLive.
+    inline void (*AFortAthenaAIBotController_InitializeSkills)(AActor* This, const float* Skill, const void* SkillSets) = nullptr;
     // 11.00+: the bot manager's team and squad of the last bot it placed (AFortTeamInfoAthena*, uint8; Core's names; CL-9603448
     // and CL-9728272 +0xEB8, +0xEC0): the next bot joins them while the team has room. Finder::ResolveBotTeamLive.
     inline ptrdiff_t UFortServerBotManagerAthena_LastBotTeamOffset = -1;

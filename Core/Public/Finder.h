@@ -789,6 +789,8 @@ namespace Finder
     bool ResolvePhoebeInitializeMMRInfosLive();
     // 13.00+: Natives::AFortAthenaAIBotController_OverrideSkill, which stores the controller's Skill at SkillOffset.
     bool ResolveBotOverrideSkillLive(int32_t SkillOffset);
+    // Natives::AFortAthenaAIBotController_InitializeSkills, which stores a given skill at SkillOffset.
+    bool ResolveBotInitializeSkillsLive(int32_t SkillOffset);
     // 11.50+: Natives::UFortServerBotManagerAthena_CacheBusDropPOILocations. False on a build without it.
     bool ResolveBusDropPOILocationsLive();
     // 12.00+: Natives::UFortServerBotManagerAthena_InitRemainingSquadsToUseAllPOIs and the member's offset, from that setup.

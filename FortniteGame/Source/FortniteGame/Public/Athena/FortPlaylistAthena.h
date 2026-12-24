@@ -231,6 +231,9 @@ public:
     DefineUStructProperty(FScalableFloat, RespawnTime)
     static bool HasRespawnTime() { return Member_RespawnTime.IsAvailable(); }
     static bool HasRespawnHeight() { return Member_RespawnHeight.IsAvailable(); }
+    // Whether the match's average MMR counts for its AI (13.40's UFortAthenaAISpawnerDataComponent_SkillsetBase::OnSpawned).
+    DefineBitfieldUProperty(bUsePlayerRating)
+    bool UsesPlayerRating() const { return Member_bUsePlayerRating.IsAvailable() && bUsePlayerRating; }
     // Whether the match gives XP, and what its XP events are multiplied by; UFortKismetLibrary::IsXPSystemEnabledForWorld
     // wants the first set and the second above 0. 13.30: off for Horde Rush, Battle Lab and Playground among others, and 0 for
     // Wild West (its AthenaPlaylistXpToggle row) and Party Royale.

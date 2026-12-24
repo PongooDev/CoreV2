@@ -3115,8 +3115,9 @@ void FCoreAthenaBotManager::UpdateFlightPath(float Now)
         Flight.bKnown = true;
         UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: the bus flies at %.0f u/s heading (%.2f, %.2f)"), Flight.Speed, Flight.Direction.X, Flight.Direction.Y);
     }
-    // One that still stands as the drop zone starts isn't waited for.
-    if (!bAllKnown && Now < DropStartTime)
+    // One that still stands as the drop zone starts isn't waited for, but some bus is: after a hitch the first look at
+    // them can come only then, and no bot would get a spot.
+    if (!bAllKnown && (Now < DropStartTime || Algo::NoneOf(Flights, [](const FAircraftFlight& Flight) { return Flight.bKnown; })))
     {
         return;
     }

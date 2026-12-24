@@ -320,7 +320,9 @@ namespace Natives
     // remnant's one call, 9603448 0x12D6C50: Fort controllers whose player state isn't bOnlySpectator and whose
     // bReadyToStartMatch is set; 21.40 has no name for it), AFortGameState::AreAllAdditionalPlaylistLevelsVisible
     // (0x16E1E90) and the offset of the AdditonalPlaylistLevels array both read (+0x328, 24-byte entries).
-    inline int32_t (*AFortGameModeAthena_NumReadyPlayers)(const AFortGameModeAthena* This) = nullptr;
+    // From 13.00 (0x1D31090) it can leave out the controllers with a flag of their own set (14.00 0x1EF77D0: +0x2F11,
+    // unreflected; the parameter's name is Core's); the remnant passes false. Older builds ignore it.
+    inline int32_t (*AFortGameModeAthena_NumReadyPlayers)(const AFortGameModeAthena* This, bool bOnlyUnflagged) = nullptr;
     inline bool (*AFortGameState_AreAllAdditionalPlaylistLevelsVisible)(const AFortGameState* This) = nullptr;
     inline ptrdiff_t AFortGameState_AdditonalPlaylistLevelsOffset = -1;
     // 12.00 (CL-11556442): AreAllAdditionalPlaylistLevelsVisible is inlined away; Core asks each entry's level streaming.

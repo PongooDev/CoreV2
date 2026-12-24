@@ -6556,7 +6556,7 @@ bool AFortGameModeAthena::ReadyToStartMatch_Implementation()
         }
         return true;
     }
-    return Natives::AFortGameModeAthena_NumReadyPlayers && Natives::AFortGameModeAthena_NumReadyPlayers(this) >= WarmupRequiredPlayerCount
+    return Natives::AFortGameModeAthena_NumReadyPlayers && Natives::AFortGameModeAthena_NumReadyPlayers(this, false) >= WarmupRequiredPlayerCount
         && AreAdditionalPlaylistLevelsFoundationsVisible(GameState);
 #else
     return false;

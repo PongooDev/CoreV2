@@ -751,6 +751,23 @@ static bool WaitForRandomUpgrade(ABuildingContainer* Container)
     return true;
 }
 
+// Picks a rolled container's tier, and the mesh set with it, again after its tier group changed.
+static void PickLootTierFromNewGroup(ABuildingContainer* Container)
+{
+    UWorld* World = Container->GetWorld();
+    AFortGameState* GameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    FName PickedKey;
+    int32_t LootTier = -1;
+    UFortKismetLibrary::PickLootTierKeyAndLootTierFromTierGroup(PickedKey, LootTier, GetSearchLootTierGroup(Container),
+        GameState && GameState->WorldManager ? static_cast<int32_t>(GameState->WorldLevel) : -1, -1, Container->StaticGameplayTags);
+    if (!PickedKey.IsNone())
+    {
+        Container->ContainerLootTierKey = PickedKey;
+        Container->SelectMeshSet(LootTier);
+        UpdateReplicatedLootTier(Container);
+    }
+}
+
 // The random upgrades that waited roll now, from the tables as they are. An upgraded container's tier, and the mesh set
 // with it, is picked again from its new group.
 static void RollWaitingRandomUpgrades(UWorld* World)
@@ -778,17 +795,7 @@ static void RollWaitingRandomUpgrades(UWorld* World)
             continue;
         }
         ++Upgraded;
-        AFortGameState* GameState = Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState()));
-        FName PickedKey;
-        int32_t LootTier = -1;
-        UFortKismetLibrary::PickLootTierKeyAndLootTierFromTierGroup(PickedKey, LootTier, GetSearchLootTierGroup(Container),
-            GameState && GameState->WorldManager ? static_cast<int32_t>(GameState->WorldLevel) : -1, -1, Container->StaticGameplayTags);
-        if (!PickedKey.IsNone())
-        {
-            Container->ContainerLootTierKey = PickedKey;
-            Container->SelectMeshSet(LootTier);
-            UpdateReplicatedLootTier(Container);
-        }
+        PickLootTierFromNewGroup(Container);
     }
     UE_LOG(LogFortBuilding, Log, TEXT("Rare containers: %d of the %d that waited for the match's playlist are upgraded"), Upgraded, Rolled.Num());
 }
@@ -1372,12 +1379,51 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
 #endif
 }
 
+// The faction chests' Blueprint sets their group (Loot_AthenaTreasure_Blue, _Red, _White) once the playlist's data is
+// ready, after PostUpdate picked a tier from Loot_Treasure. Epic's goes on to AthenaPostApplyPlaylistDataTables (21.40
+// 0x149543910 -> 0x14951D270, 14.00 0x21935B0 -> 0x21790D0), whose server part that initialized the tier group again
+// (its parameter is bReInitializeTierGroups; most likely InitializeTierGroupData(New, true)) is stripped. Before the
+// match RollAthenaLootAgain picks from the new group, but a chest whose level streams in later (14.00's Quinjets,
+// Apollo_3x3_quinjet_a) kept an ordinary chest's loot. The build's own native, with its random upgrade roll, runs first.
+DEFINE_FUNCTION(ABuildingContainer::execSetSearchLootTierGroup)
+{
+    ABuildingContainer* const Container = static_cast<ABuildingContainer*>(Context);
+    const FName PreviousGroup = Container->SearchLootTierGroup;
+    execSetSearchLootTierGroupOG(Context, TheStack, RESULT_PARAM);
+#if WITH_SERVER_CODE
+    const FName TierGroup = Container->SearchLootTierGroup;
+    const FName PreviousKey = Container->ContainerLootTierKey;
+    // Without a tier yet, PostUpdate or SpawnLoot picks from the new group.
+    if (TierGroup == PreviousGroup || PreviousKey.IsNone() || Container->Role < ROLE_Authority || Container->bDestroyed || Container->LootTestingData
+        || !AFortGameModeAthena::GetCurrent(Container) || IsPlaylistDataPending(Container) || Container->IsAlreadySearched(nullptr))
+    {
+        return;
+    }
+    PickLootTierFromNewGroup(Container);
+    UE_LOG(LogFortBuilding, Log, TEXT("%s searches %s now: loot tier %s instead of %s"), *Container->GetName(), *TierGroup.ToString(),
+        *static_cast<FName>(Container->ContainerLootTierKey).ToString(), *PreviousKey.ToString());
+#endif
+}
+
+void ABuildingContainer::HookNatives()
+{
+    UFunction* const Function = FindStaticFunction_SetSearchLootTierGroup();
+    if (!Function || !Function->GetNativeFunc() || Function->GetNativeFunc() == &execSetSearchLootTierGroup)
+    {
+        return;
+    }
+    execSetSearchLootTierGroupOG = Function->GetNativeFunc();
+    Function->SetNativeFunc(&execSetSearchLootTierGroup);
+    UE_LOG(LogFortBuilding, Log, TEXT("Hook ABuildingContainer::SetSearchLootTierGroup: native"));
+}
+
 void ABuildingContainer::HookVTables()
 {
     if (Natives::ABuildingContainer_SpawnLootIndex < 0 && !Finder::ResolveBuildingLootLive())
     {
         return;
     }
+    HookNatives();
 
     FloorLootLevelShownHandler = ULevel::HasIsVisible() ? StaticClass()->AddNativeFunction(L"OnFloorLootLevelShown", &execOnFloorLootLevelShown) : nullptr;
     FloorLootLevelHiddenHandler = ULevel::HasIsVisible() && ULevelStreaming::HasOnLevelHidden() ? StaticClass()->AddNativeFunction(L"OnFloorLootLevelHidden", &execOnFloorLootLevelHidden) : nullptr;

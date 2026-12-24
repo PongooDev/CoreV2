@@ -41,6 +41,7 @@ class ABuildingContainer : public ABuildingSMActor
 {
     DefineUnrealClass(ABuildingContainer, FortniteGame)
     DefineUFunction(BounceContainer)
+    DefineUFunction(SetSearchLootTierGroup)
 
 public:
     DefineUProperty(FName, SearchLootTierGroup)
@@ -103,6 +104,7 @@ public:
     static bool HasSavedReservedRandomValueResult() { return Member_SavedReservedRandomValueResult.IsAvailable(); }
 
     static void HookVTables();
+    static void HookNatives();
     static void LogWorldContainers(UWorld* World);
     // Rolls the world's container tiers and floor loot again, from the loot tables as they are now.
     static void RollAthenaLootAgain(UWorld* World);
@@ -139,6 +141,8 @@ private:
     static bool SpawnLootHK(ABuildingContainer* This, AFortPawn* Looter, uint8_t InPickupSourceTypeFlag, uint8_t InPickupSpawnSource);
     static void OnCeaseRelevantHK(ABuildingContainer* This);
     static inline void (*PostLoadOG)(ABuildingContainer* This) = nullptr;
+    static inline FNativeFuncPtr execSetSearchLootTierGroupOG = nullptr;
+    DECLARE_FUNCTION(execSetSearchLootTierGroup);
     DECLARE_FUNCTION(execOnFloorLootLevelShown);
     DECLARE_FUNCTION(execOnFloorLootLevelHidden);
 };

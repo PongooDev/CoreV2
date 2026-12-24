@@ -11,8 +11,10 @@
 #include "UObject/WeakObjectPtr.h"
 
 class AFortAthenaLivingWorldVolume;
+class AFortAthenaPatrolPath;
+class UFortServerBotManagerAthena;
 
-// A kind of event (13.00's one row: Wildlife).
+// A kind of event (13.00's one row: Wildlife; 14.00 adds Gasket, its bosses, henchmen and Stark robots).
 struct FFortAthenaLivingWorldCategory
 {
     DefineUnrealStruct(FFortAthenaLivingWorldCategory, LagerRuntime)
@@ -31,9 +33,15 @@ struct FFortAthenaLivingWorldEvent
 
 public:
     DefineUProperty(TAssetPtr<UObject>, EventData)
+    // From 14.00, with MaxSpawnedCount: how often the event may come in one match (-1: no limit).
+    DefineUStructProperty(FScalableFloat, IsEnabled)
     DefineUProperty(int32_t, MaxCount)
+    DefineUProperty(int32_t, MaxSpawnedCount)
     DefineUProperty(float, Weight)
     DefineUProperty(FGameplayTagContainer, RequirePlaylistTags)
+
+    static bool HasIsEnabled() { return StaticStruct() && Member_IsEnabled.IsAvailable(); }
+    static bool HasMaxSpawnedCount() { return StaticStruct() && Member_MaxSpawnedCount.IsAvailable(); }
 };
 
 struct FFortAthenaLivingWorldEventDataActorSpawnDescription
@@ -66,19 +74,22 @@ public:
     DefineUStructProperty(FScalableFloat, MinimumEventGenerationInterval)
 };
 
-// An event in the world, an element of the manager's EventInstances (13.00: 48 bytes, as OnSpawnedActorDestroy reads it
-// at 0xFFFF8008C9385C60). It stays once its actors are gone, until NextRespawnTime lets it come again.
+// An event in the world, an element of the manager's EventInstances. It stays once its actors are gone, until
+// NextRespawnTime lets it come again. Unreflected, and laid out as OnSpawnedActorDestroy reads it: 13.00
+// (0xFFFF8008C9385C60) has 0x30 bytes, SpawnedActors at +0x18 and NextRespawnTime at +0x28; 14.00 (0x126A4D0) has 0x40, with
+// one more array (+0x18, which nothing intact fills) before SpawnedActors (+0x28) and NextRespawnTime (+0x38).
 struct FFortAthenaLivingWorldEventInstance
 {
-    const FFortAthenaLivingWorldCategory* Category = nullptr;
-    const FFortAthenaLivingWorldEvent* Event = nullptr;
-    // What the build has here isn't known; nothing intact reads it.
-    void* Unknown = nullptr;
-    TArray<FWeakObjectPtr> SpawnedActors;
-    float NextRespawnTime = 0.0f;
-};
+    const FFortAthenaLivingWorldCategory* Category;
+    const FFortAthenaLivingWorldEvent* Event;
 
-static_assert(sizeof(FFortAthenaLivingWorldEventInstance) == 0x30);
+    TArray<FWeakObjectPtr>& GetSpawnedActors() { return *reinterpret_cast<TArray<FWeakObjectPtr>*>(reinterpret_cast<uint8_t*>(this) + NextRespawnTimeOffset - sizeof(TArray<FWeakObjectPtr>)); }
+    float& GetNextRespawnTime() { return *reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(this) + NextRespawnTimeOffset); }
+
+    static int32_t GetSize() { return NextRespawnTimeOffset + static_cast<int32_t>(sizeof(void*)); }
+
+    static inline int32_t NextRespawnTimeOffset = 0x28;
+};
 
 // The living world (13.00's Lager plugin, a game state component the plugin adds): 13.00's Loot Sharks. Initialize, which
 // OnCurrentPlaylistLoaded's native inlines (13.00 0xFFFF8008C93857E0), the spawner data's preload and
@@ -88,6 +99,12 @@ static_assert(sizeof(FFortAthenaLivingWorldEventInstance) == 0x30);
 //
 // Initialize does nothing while LagerEnabled is 0: the build's own Default.Lager.Enable (AthenaGameData) is, and Epic's
 // hotfix turned it on. Core-Backend serves that row.
+//
+// 14.00's Gasket events (Doctor Doom, his henchmen, the Stark robots of the Quinjets' landing sites) take their places
+// from patrol paths: OnPatrolPathAdded (0x1268BC0) makes each path an AFortAthenaPatrolPathPointProvider in
+// RuntimePointProviderList, and all of that class is intact. Initialize gives it the paths already in the world (0x1269170)
+// and binds it to the server bot manager's delegate (+0x6B8) for later ones, which AFortAthenaPatrolPath's
+// OnCurrentPlaylistLoaded broadcasts; both ask GetServerBotManager, null in this build, which Core gives back to them.
 class UFortAthenaLivingWorldManager : public UActorComponent
 {
     DefineUnrealClass(UFortAthenaLivingWorldManager, LagerRuntime)
@@ -95,10 +112,13 @@ class UFortAthenaLivingWorldManager : public UActorComponent
     DefineUFunction(OnSpawnedActorDestroy)
     DefineUFunction(LivingWorldManagerRegisterPointProvider)
     DefineUFunction(LivingWorldManagerUnregisterPointProvider)
+    DefineUFunction(OnPatrolPathAdded)
 
 public:
     DefineUProperty(TAssetPtr<UFortAthenaLivingWorldConfigData>, LagerConfig)
     DefineUProperty(TArray<FScriptInterface>, PointProviders)
+    // From 14.00: the providers OnPatrolPathAdded made.
+    DefineUProperty(TArray<AActor*>, RuntimePointProviderList)
     DefineUProperty(TArray<UClass*>, LoadedSpawnerDataClass)
     DefineUProperty(UObject*, CachedGameState)
 
@@ -111,6 +131,9 @@ public:
     void PlaceVolumes(bool bOnlyUnplaced);
     // A volume began play after the first PlaceVolumes: the next generation pass places it, with the rest of its level.
     void HandleVolumeBeganPlay();
+    // Whether its events are on: from then on a path's own OnCurrentPlaylistLoaded adds it (Initialize took the ones before).
+    bool IsGenerating() const;
+    void OnPatrolPathAdded(AFortAthenaPatrolPath* PatrolPath);
 
     // The manager of the world's game state, null without the plugin.
     static UFortAthenaLivingWorldManager* Get(const AActor* Actor);
@@ -118,6 +141,7 @@ public:
 
 private:
     static void BeginPlayHK(UFortAthenaLivingWorldManager* This);
+    static UFortServerBotManagerAthena* GetServerBotManagerForInitialize(const UObject* WorldContextObject);
     DECLARE_FUNCTION(execOnCurrentPlaylistLoaded);
     DECLARE_FUNCTION(execLivingWorldManagerRegisterPointProvider);
     DECLARE_FUNCTION(execLivingWorldManagerUnregisterPointProvider);
@@ -128,7 +152,8 @@ private:
     void GenerateEventsFromCategories(const TArray<const FFortAthenaLivingWorldCategory*>& Categories, int32_t& InOutBudget);
     bool TrySpawnEvent(const FFortAthenaLivingWorldCategory* Category, const FFortAthenaLivingWorldEvent* Event, FFortAthenaLivingWorldEventInstance* Respawn);
 
-    TArray<FFortAthenaLivingWorldEventInstance>& GetEventInstances() const;
+    int32_t GetNumEventInstances() const;
+    FFortAthenaLivingWorldEventInstance& GetEventInstance(int32_t Index) const;
     float& GetNextEventGenerationTime() const;
     const FGameplayTagContainer& GetCachedPlaylistContextTags() const;
 };

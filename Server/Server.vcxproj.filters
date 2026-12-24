@@ -2032,6 +2032,12 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\LivingWorld\FortAthenaLivingWorldVolume.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Athena\LivingWorld</Filter>
     </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\LivingWorld\FortAthenaPatrolPathPointProvider.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\Athena\LivingWorld</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\AI\FortAthenaPatrolPath.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\Athena\AI</Filter>
+    </ClInclude>
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\Mutators\RegisterWithMutatorComponent.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Athena\Mutators</Filter>
     </ClInclude>
@@ -3289,6 +3295,12 @@
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\LivingWorld\FortAthenaLivingWorldVolume.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Athena\LivingWorld</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\LivingWorld\FortAthenaPatrolPathPointProvider.cpp">
+      <Filter>FortniteGame\Source\FortniteGame\Private\Athena\LivingWorld</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\AI\FortAthenaPatrolPath.cpp">
+      <Filter>FortniteGame\Source\FortniteGame\Private\Athena\AI</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\Mutators\RegisterWithMutatorComponent.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Athena\Mutators</Filter>

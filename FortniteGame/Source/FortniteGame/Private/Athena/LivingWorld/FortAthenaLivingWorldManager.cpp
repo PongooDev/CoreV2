@@ -2,10 +2,12 @@
 #include "Athena/LivingWorld/FortAthenaLivingWorldManager.h"
 #include "Athena/AI/AthenaNavSystem.h"
 #include "Athena/AI/FortAthenaAISpawnerData.h"
+#include "Athena/AI/FortAthenaPatrolPath.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/FortPoiVolume.h"
+#include "Athena/LivingWorld/FortAthenaPatrolPathPointProvider.h"
 #include "Athena/LivingWorld/FortAthenaLivingWorldVolume.h"
 #include "AI/Navigation/NavigationSystem.h"
 #include "BlueprintGameplayTagLibrary.h"
@@ -34,11 +36,12 @@ static void (*BeginPlayOG)(UFortAthenaLivingWorldManager* This) = nullptr;
 static FNativeFuncPtr OnCurrentPlaylistLoadedOG = nullptr;
 static FWeakObjectPtr CurrentManager;
 static UClass* PointProviderInterfaceClass = nullptr;
-// EventInstances (21.40's name), unreflected: 13.00 +0x268, four pointers past CachedGameState. NextEventGenerationTime
-// is 0x50 past it and CachedPlaylistContextTags 0x58 (Initialize sets both).
+// EventInstances (21.40's name), unreflected: 13.00 +0x268, four pointers past CachedGameState. CachedPlaylistContextTags
+// (13.00 +0x2C0, 14.00 +0x308) is where OnCurrentPlaylistLoaded keeps its tags, NextEventGenerationTime right before it
+// (Initialize sets both).
 static int32_t EventInstancesOffset = -1;
-static constexpr int32_t NextEventGenerationTimeFromInstances = 0x50;
-static constexpr int32_t CachedPlaylistContextTagsFromInstances = 0x58;
+static int32_t CachedPlaylistContextTagsOffset = -1;
+static bool bPatrolPathDelegateBound = false;
 
 // The match's generation. The game's own is the component's tick (Initialize enables it), whose body is stripped; a
 // timer at the interval that tick waited for does the same.
@@ -51,6 +54,11 @@ struct FLivingWorldGeneration
     int32_t Passes = 0;
     bool bReported = false;
     bool bNewVolumes = false;
+    // How often each event has come, for its MaxSpawnedCount. No build keeps the code that reads that, so "in one match" is
+    // read from 14.00's rows: Doctor Doom's has MaxCount 1 and MaxSpawnedCount 1 but a respawn time of 10 to 15 s, so a limit
+    // on those alive would bring him back; the sharks', which do come back, have -1. A henchman row has 4 and 4 or 2 and 2,
+    // a Quinjet site's 5 and 5.
+    TMap<const FFortAthenaLivingWorldEvent*, int32_t> SpawnedCounts;
 };
 
 static FLivingWorldGeneration& Generation()
@@ -76,19 +84,35 @@ static bool MatchesPlaylist(const FGameplayTagContainer& Required, const FGamepl
     return Required.Num() == 0 || PlaylistContextTags.HasAny(Required);
 }
 
-TArray<FFortAthenaLivingWorldEventInstance>& UFortAthenaLivingWorldManager::GetEventInstances() const
+// 14.00's rows say so in the hotfixable Default.Lager.Event.*.Enabled (LagerGameData), 1 at 0 and 0 from 1 on.
+static bool IsEventEnabled(const FFortAthenaLivingWorldEvent* Event)
 {
-    return *reinterpret_cast<TArray<FFortAthenaLivingWorldEventInstance>*>(reinterpret_cast<uint8_t*>(const_cast<UFortAthenaLivingWorldManager*>(this)) + EventInstancesOffset);
+    return !FFortAthenaLivingWorldEvent::HasIsEnabled() || Event->IsEnabled.GetValueAtLevel(0.0f) > 0.0f;
+}
+
+static FScriptArray& EventInstancesOf(const UFortAthenaLivingWorldManager* Manager)
+{
+    return *reinterpret_cast<FScriptArray*>(reinterpret_cast<uint8_t*>(const_cast<UFortAthenaLivingWorldManager*>(Manager)) + EventInstancesOffset);
+}
+
+int32_t UFortAthenaLivingWorldManager::GetNumEventInstances() const
+{
+    return EventInstancesOf(this).Num();
+}
+
+FFortAthenaLivingWorldEventInstance& UFortAthenaLivingWorldManager::GetEventInstance(int32_t Index) const
+{
+    return *reinterpret_cast<FFortAthenaLivingWorldEventInstance*>(static_cast<uint8_t*>(EventInstancesOf(this).GetData()) + static_cast<ptrdiff_t>(Index) * FFortAthenaLivingWorldEventInstance::GetSize());
 }
 
 float& UFortAthenaLivingWorldManager::GetNextEventGenerationTime() const
 {
-    return *reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(&GetEventInstances()) + NextEventGenerationTimeFromInstances);
+    return *reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(const_cast<UFortAthenaLivingWorldManager*>(this)) + CachedPlaylistContextTagsOffset - sizeof(void*));
 }
 
 const FGameplayTagContainer& UFortAthenaLivingWorldManager::GetCachedPlaylistContextTags() const
 {
-    return *reinterpret_cast<const FGameplayTagContainer*>(reinterpret_cast<uint8_t*>(&GetEventInstances()) + CachedPlaylistContextTagsFromInstances);
+    return *reinterpret_cast<const FGameplayTagContainer*>(reinterpret_cast<const uint8_t*>(this) + CachedPlaylistContextTagsOffset);
 }
 
 UFortAthenaLivingWorldManager* UFortAthenaLivingWorldManager::Get(const AActor* Actor)
@@ -152,7 +176,7 @@ void UFortAthenaLivingWorldManager::StartGeneration()
     // Initialize sets the time of the first generation once it is enabled and has its config.
     if (!Config || GetNextEventGenerationTime() <= 0.0f)
     {
-        UE_LOG(LogLivingWorld, Log, TEXT("Living world: off (LagerEnabled is 0 without the hotfix of Default.Lager.Enable), so no sharks"));
+        UE_LOG(LogLivingWorld, Log, TEXT("Living world: off (LagerEnabled is 0 without the hotfix of Default.Lager.Enable), so none of its creatures"));
         return;
     }
     Match.Manager = FWeakObjectPtr(this);
@@ -165,7 +189,8 @@ void UFortAthenaLivingWorldManager::StartGeneration()
             static_cast<UFortAthenaLivingWorldManager*>(Manager)->GenerateEvents();
         }
     }), Interval, true);
-    UE_LOG(LogLivingWorld, Log, TEXT("Living world: on, an event at most every %.0f s"), Interval);
+    UE_LOG(LogLivingWorld, Log, TEXT("Living world: on, an event at most every %.0f s, %d patrol paths are places for them, later ones come %s"), Interval,
+        Member_RuntimePointProviderList.IsAvailable() ? RuntimePointProviderList.Num() : 0, bPatrolPathDelegateBound ? L"through the bot manager" : L"from their BeginPlay");
 #endif
 }
 
@@ -173,6 +198,34 @@ void UFortAthenaLivingWorldManager::HandleVolumeBeganPlay()
 {
     FLivingWorldGeneration& Match = Generation();
     Match.bNewVolumes = Match.bNewVolumes || Match.Manager.Get() == this;
+}
+
+bool UFortAthenaLivingWorldManager::IsGenerating() const
+{
+    return Generation().Manager.Get() == this;
+}
+
+void UFortAthenaLivingWorldManager::OnPatrolPathAdded(AFortAthenaPatrolPath* PatrolPath)
+{
+#if WITH_SERVER_CODE
+    // The bot manager's delegate has called it already, unless there was no bot manager yet to bind it to.
+    UFunction* const Function = !bPatrolPathDelegateBound && IsGenerating() ? FindStaticFunction_OnPatrolPathAdded() : nullptr;
+    if (Function && PatrolPath)
+    {
+        Reflection::FParams Params(Function, true);
+        if (Params.Set(L"PatrolPath", PatrolPath))
+        {
+            Params.Call(this);
+        }
+    }
+#endif
+}
+
+UFortServerBotManagerAthena* UFortAthenaLivingWorldManager::GetServerBotManagerForInitialize(const UObject* WorldContextObject)
+{
+    UFortServerBotManagerAthena* const BotManager = UFortServerBotManagerAthena::GetServerBotManager(WorldContextObject);
+    bPatrolPathDelegateBound = BotManager != nullptr;
+    return BotManager;
 }
 
 void UFortAthenaLivingWorldManager::PlaceVolumes(bool bOnlyUnplaced)
@@ -291,9 +344,9 @@ DEFINE_FUNCTION(UFortAthenaLivingWorldManager::execLivingWorldManagerUnregisterP
 int32_t UFortAthenaLivingWorldManager::GetTotalActorCount() const
 {
     int32_t Count = 0;
-    for (const FFortAthenaLivingWorldEventInstance& Instance : GetEventInstances())
+    for (int32_t Index = 0; Index < GetNumEventInstances(); ++Index)
     {
-        Count += Instance.SpawnedActors.Num();
+        Count += GetEventInstance(Index).GetSpawnedActors().Num();
     }
     return Count;
 }
@@ -307,9 +360,9 @@ int32_t UFortAthenaLivingWorldManager::NumCreaturesIn(const AFortAthenaLivingWor
     }
     const FBoxSphereBounds& Bounds = Component->GetBounds();
     int32_t Count = 0;
-    for (const FFortAthenaLivingWorldEventInstance& Instance : GetEventInstances())
+    for (int32_t Index = 0; Index < GetNumEventInstances(); ++Index)
     {
-        for (const FWeakObjectPtr& Spawned : Instance.SpawnedActors)
+        for (const FWeakObjectPtr& Spawned : GetEventInstance(Index).GetSpawnedActors())
         {
             if (AActor* const Creature = reinterpret_cast<AActor*>(Spawned.Get()))
             {
@@ -357,16 +410,17 @@ void UFortAthenaLivingWorldManager::GenerateEvents()
         Match.bReported = true;
         // Their behaviour tree swims along a navmesh: without one they stay where they spawned.
         int32_t OnNavMesh = 0;
-        for (const FFortAthenaLivingWorldEventInstance& Instance : GetEventInstances())
+        for (int32_t Index = 0; Index < GetNumEventInstances(); ++Index)
         {
-            for (const FWeakObjectPtr& Spawned : Instance.SpawnedActors)
+            for (const FWeakObjectPtr& Spawned : GetEventInstance(Index).GetSpawnedActors())
             {
                 FVector Projected;
                 AActor* const Creature = reinterpret_cast<AActor*>(Spawned.Get());
                 OnNavMesh += Creature && UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(Creature), Creature->GetTransform().GetLocation(), Projected, nullptr, FVector(500.0f, 500.0f, 500.0f)) ? 1 : 0;
             }
         }
-        UE_LOG(LogLivingWorld, Log, TEXT("Living world: %d shark areas placed (%d with water to spawn in), %d sharks spawned, %d of those there with navmesh by them"), Match.Places, PointProviders.Num(), Match.Spawned, OnNavMesh);
+        UE_LOG(LogLivingWorld, Log, TEXT("Living world: %d areas placed (%d with water to spawn in), %d patrol paths, %d creatures spawned, %d of those there with navmesh by them"), Match.Places, PointProviders.Num(),
+            Member_RuntimePointProviderList.IsAvailable() ? RuntimePointProviderList.Num() : 0, Match.Spawned, OnNavMesh);
     }
 #endif
 }
@@ -402,7 +456,7 @@ void UFortAthenaLivingWorldManager::GenerateEventsFromCategories(const TArray<co
         for (auto& Pair : EventTable->GetRowMap())
         {
             const FFortAthenaLivingWorldEvent* const Event = reinterpret_cast<const FFortAthenaLivingWorldEvent*>(Pair.Value);
-            if (Event->Weight > 0.0f && MatchesPlaylist(Event->RequirePlaylistTags, GetCachedPlaylistContextTags()))
+            if (Event->Weight > 0.0f && IsEventEnabled(Event) && MatchesPlaylist(Event->RequirePlaylistTags, GetCachedPlaylistContextTags()))
             {
                 Candidates.Add(Event);
             }
@@ -426,22 +480,30 @@ void UFortAthenaLivingWorldManager::GenerateEventsFromCategories(const TArray<co
             int32_t InCategory = 0;
             int32_t OfEvent = 0;
             FFortAthenaLivingWorldEventInstance* Respawn = nullptr;
-            for (FFortAthenaLivingWorldEventInstance& Instance : GetEventInstances())
+            for (int32_t Index = 0; Index < GetNumEventInstances(); ++Index)
             {
-                InCategory += Instance.Category == Category ? Instance.SpawnedActors.Num() : 0;
+                FFortAthenaLivingWorldEventInstance& Instance = GetEventInstance(Index);
+                InCategory += Instance.Category == Category ? Instance.GetSpawnedActors().Num() : 0;
                 if (Instance.Event == Event)
                 {
                     ++OfEvent;
-                    Respawn = Instance.SpawnedActors.Num() == 0 && Instance.NextRespawnTime <= Now ? &Instance : Respawn;
+                    Respawn = Instance.GetSpawnedActors().Num() == 0 && Instance.GetNextRespawnTime() <= Now ? &Instance : Respawn;
                 }
             }
             if (InCategory >= Category->MaxCount)
             {
                 break;
             }
-            if ((Respawn || OfEvent < Event->MaxCount) && TrySpawnEvent(Category, Event, Respawn))
+            const int32_t MaxSpawnedCount = FFortAthenaLivingWorldEvent::HasMaxSpawnedCount() ? static_cast<int32_t>(Event->MaxSpawnedCount) : -1;
+            int32_t& SpawnedCount = Generation().SpawnedCounts.FindOrAdd(Event);
+            if ((MaxSpawnedCount < 0 || SpawnedCount < MaxSpawnedCount) && (Respawn || OfEvent < Event->MaxCount) && TrySpawnEvent(Category, Event, Respawn))
             {
+                ++SpawnedCount;
                 --InOutBudget;
+                if (SpawnedCount == MaxSpawnedCount)
+                {
+                    UE_LOG(LogLivingWorld, Log, TEXT("Living world: all %d of %s have come, %.0f s into the world"), SpawnedCount, *Event->EventData.ToStringReference().ToString(), Now);
+                }
             }
         }
     }
@@ -483,6 +545,17 @@ bool UFortAthenaLivingWorldManager::TrySpawnEvent(const FFortAthenaLivingWorldCa
         // Rickety Rig's garbage islands share don't meet at one island.
         TArray<UObject*> Places;
         int32_t Fewest = INT_MAX;
+        if (Member_RuntimePointProviderList.IsAvailable() && AFortAthenaPatrolPathPointProvider::IsAvailable())
+        {
+            for (AActor* const Provider : static_cast<const TArray<AActor*>&>(RuntimePointProviderList))
+            {
+                AFortAthenaPatrolPathPointProvider* const Place = Cast<AFortAthenaPatrolPathPointProvider>(reinterpret_cast<UObject*>(Provider));
+                if (Place && !reinterpret_cast<UObject*>(Place)->IsPendingKill() && UBlueprintGameplayTagLibrary::DoesContainerMatchTagQuery(Place->FiltersTags, PlaceQuery) && Place->IsEnabled())
+                {
+                    Places.Add(reinterpret_cast<UObject*>(Place));
+                }
+            }
+        }
         for (const FScriptInterface& Provider : PointProviders)
         {
             UObject* const Place = Provider.GetObject();
@@ -513,17 +586,39 @@ bool UFortAthenaLivingWorldManager::TrySpawnEvent(const FFortAthenaLivingWorldCa
         }
         // SpawnAI turns down the rotation its callers leave unset, and the volumes have none: any way round.
         const FVector SpawnLocation = Location.Take<FVector>(L"OutPosition");
-        const FRotator SpawnRotation(0.0f, 1.0f + FMath::FRand() * 358.0f, 0.0f);
+        FRotator SpawnRotation(0.0f, 1.0f + FMath::FRand() * 358.0f, 0.0f);
+        // A patrol path's is its first point's. The path counts its creatures from the request on (MaxConcurrentUsage).
+        AFortAthenaPatrolPathPointProvider* const PathProvider = AFortAthenaPatrolPathPointProvider::StaticClass() ? Cast<AFortAthenaPatrolPathPointProvider>(Place) : nullptr;
+        if (PathProvider)
+        {
+            const FRotator PointRotation = Location.Take<FRotator>(L"OutRotation");
+            SpawnRotation = FMath::Abs(PointRotation.Yaw) > 0.01f ? FRotator(0.0f, PointRotation.Yaw, 0.0f) : FRotator(0.0f, 0.1f, 0.0f);
+            PathProvider->OnEventRequested();
+        }
         UObject* const ComponentList = UFortAthenaAISpawnerData::CreateComponentListFromClass(SpawnerClasses[FMath::RandRange(0, SpawnerClasses.Num() - 1)], reinterpret_cast<UObject*>(BotManager));
         FVector Bed;
         const bool bBed = UKismetSystemLibrary::LineTraceSingle(reinterpret_cast<UObject*>(Owner), SpawnLocation + FVector(0.0f, 0.0f, 50000.0f), SpawnLocation - FVector(0.0f, 0.0f, 50000.0f), 0, false, false, Bed);
         APawn* const Pawn = ComponentList ? BotManager->SpawnAI(SpawnLocation, SpawnRotation, ComponentList) : nullptr;
         if (!Pawn)
         {
+            if (PathProvider)
+            {
+                PathProvider->OnSpawnedActorFailed();
+            }
             UE_LOG(LogLivingWorld, Warning, TEXT("Living world: %s didn't spawn at %s (%.0f, %.0f, %.0f)"), *EventData->GetName(), *Place->GetName(), SpawnLocation.X, SpawnLocation.Y, SpawnLocation.Z);
             continue;
         }
         UAthenaNavSystem::RegisterCreatureNavigationInvoker(reinterpret_cast<AActor*>(Pawn));
+        if (PathProvider)
+        {
+            // Gives the pawn's controller the path to patrol, and the path back once the pawn is gone.
+            PathProvider->OnSpawnedActor(reinterpret_cast<AActor*>(Pawn));
+            // CheckForBotBrainActivation does this for those there before the bus; a Quinjet's robots come after.
+            if (AFortAthenaPatrolPath* const Path = PathProvider->GetPatrolPath())
+            {
+                UAthenaNavSystem::RegisterPatrolPathNavigationInvokers(Path->PatrolPoints);
+            }
+        }
         Pawn->OnDestroyed.AddUniqueDynamic(this, FindStaticFunction_OnSpawnedActorDestroy()->GetFName());
         Actors.Add(FWeakObjectPtr(reinterpret_cast<UObject*>(Pawn)));
         const FVector At = Pawn->GetTransform().GetLocation();
@@ -534,12 +629,11 @@ bool UFortAthenaLivingWorldManager::TrySpawnEvent(const FFortAthenaLivingWorldCa
     {
         return false;
     }
-    TArray<FFortAthenaLivingWorldEventInstance>& Instances = GetEventInstances();
-    FFortAthenaLivingWorldEventInstance& Instance = Respawn ? *Respawn : Instances[Instances.Add(FFortAthenaLivingWorldEventInstance())];
+    FFortAthenaLivingWorldEventInstance& Instance = Respawn ? *Respawn : GetEventInstance(EventInstancesOf(this).AddZeroed(1, FFortAthenaLivingWorldEventInstance::GetSize()));
     Instance.Category = Category;
     Instance.Event = Event;
-    Instance.SpawnedActors = Actors;
-    Instance.NextRespawnTime = 0.0f;
+    Instance.GetSpawnedActors() = Actors;
+    Instance.GetNextRespawnTime() = 0.0f;
     return true;
 #else
     return false;
@@ -591,9 +685,47 @@ void UFortAthenaLivingWorldManager::HookVTables()
             EventInstancesOffset = Expected;
         }
     }
-    if (EventInstancesOffset < 0 || StaticClass()->GetPropertiesSize() < Expected + CachedPlaylistContextTagsFromInstances + static_cast<int32_t>(sizeof(FGameplayTagContainer)))
+    // An instance's NextRespawnTime: the only float that body stores indexed (movss [rdi+rsi+28h], xmm0; 14.00 +38h).
+    // 13.x's are known (13.00): the members between them and CachedGameState, and the instance, grew in 14.00.
+    const bool bGrown = Member_RuntimePointProviderList.IsAvailable();
+    int32_t RespawnTimeStores = bGrown ? 0 : 1;
+    // CachedPlaylistContextTags: the only member past EventInstances whose address OnCurrentPlaylistLoaded's body takes (13.20
+    // 0xD55870: lea rcx, [rbx+2C0h]; 14.00 0x126A110: +308h), to copy the playlist's tags into it.
+    const int32_t MembersEnd = StaticClass()->GetPropertiesSize() - static_cast<int32_t>(sizeof(FGameplayTagContainer));
+    for (const auto& [Site, Body] : Finder::DecodedDirectCalls(reinterpret_cast<uintptr_t>(ActorDestroyed->GetNativeFunc())))
     {
-        UE_LOG(LogLivingWorld, Error, TEXT("Finder: UFortAthenaLivingWorldManager's EventInstances isn't at +0x%X, so its creatures don't spawn"), Expected);
+        const uintptr_t End = Finder::FunctionEnd(Body);
+        for (uintptr_t Code = Body; bGrown && End > Body && Code + 6 <= End; ++Code)
+        {
+            const uint8_t* const Bytes = reinterpret_cast<const uint8_t*>(Code);
+            if (Bytes[0] == 0xF3 && Bytes[1] == 0x0F && Bytes[2] == 0x11 && Bytes[3] == 0x44 && Bytes[4] == 0x37 && (Bytes[5] == 0x28 || Bytes[5] == 0x38))
+            {
+                FFortAthenaLivingWorldEventInstance::NextRespawnTimeOffset = Bytes[5];
+                ++RespawnTimeStores;
+            }
+        }
+    }
+    CachedPlaylistContextTagsOffset = Expected + 0x58;
+    int32_t TagsTaken = bGrown ? 0 : 1;
+    for (const auto& [Site, Body] : Finder::DecodedDirectCalls(reinterpret_cast<uintptr_t>(PlaylistLoaded->GetNativeFunc())))
+    {
+        const uintptr_t End = Finder::FunctionEnd(Body);
+        // The parameter's clean-up functions are called as well; the body is the short one that asks for LagerEnabled.
+        for (uintptr_t Code = Body; bGrown && End > Body && End - Body < 0x400 && Code + 7 <= End; ++Code)
+        {
+            const uint8_t* const Bytes = reinterpret_cast<const uint8_t*>(Code);
+            const int32_t Value = *reinterpret_cast<const int32_t*>(Bytes + 3);
+            if (Bytes[0] == 0x48 && Bytes[1] == 0x8D && (Bytes[2] & 0xC0) == 0x80 && Value > Expected + static_cast<int32_t>(sizeof(FScriptArray)) && Value <= MembersEnd)
+            {
+                CachedPlaylistContextTagsOffset = Value;
+                ++TagsTaken;
+            }
+        }
+    }
+    if (EventInstancesOffset < 0 || RespawnTimeStores != 1 || TagsTaken != 1 || CachedPlaylistContextTagsOffset > MembersEnd)
+    {
+        UE_LOG(LogLivingWorld, Error, TEXT("Finder: UFortAthenaLivingWorldManager's EventInstances isn't at +0x%X, or its instances' NextRespawnTime (%d) or CachedPlaylistContextTags (%d) isn't found, so its creatures don't spawn"),
+            Expected, RespawnTimeStores, TagsTaken);
         return;
     }
     if (!Natives::UObject_GetInterfaceAddress)
@@ -605,12 +737,29 @@ void UFortAthenaLivingWorldManager::HookVTables()
         UE_LOG(LogLivingWorld, Error, TEXT("Finder: the living world's volumes or natives aren't found, so its creatures don't spawn"));
         return;
     }
+    if (bGrown)
+    {
+        // Initialize (14.00 0x1269870), which OnCurrentPlaylistLoaded's body calls (13.x's has it inlined, without the paths).
+        uint8_t* BotManagerCall = nullptr;
+        for (const auto& [Site, Body] : Finder::DecodedDirectCalls(reinterpret_cast<uintptr_t>(PlaylistLoaded->GetNativeFunc())))
+        {
+            for (const auto& [InnerSite, Initialize] : Finder::DecodedDirectCalls(Body))
+            {
+                BotManagerCall = BotManagerCall ? BotManagerCall : AFortAthenaPatrolPath::FindServerBotManagerCall(Initialize);
+            }
+        }
+        if (BotManagerCall)
+        {
+            Hooks::RedirectCall(L"UFortAthenaLivingWorldManager::Initialize GetServerBotManager", BotManagerCall, reinterpret_cast<void*>(&GetServerBotManagerForInitialize));
+        }
+        AFortAthenaPatrolPath::HookVTables();
+    }
     OnCurrentPlaylistLoadedOG = PlaylistLoaded->GetNativeFunc();
     PlaylistLoaded->SetNativeFunc(&execOnCurrentPlaylistLoaded);
     Register->SetNativeFunc(&execLivingWorldManagerRegisterPointProvider);
     Unregister->SetNativeFunc(&execLivingWorldManagerUnregisterPointProvider);
     Hooks::SwapVTable(L"UFortAthenaLivingWorldManager::BeginPlay", *reinterpret_cast<void***>(Default), BeginPlayIndex, reinterpret_cast<void*>(&BeginPlayHK), reinterpret_cast<void**>(&BeginPlayOG));
-    UE_LOG(LogLivingWorld, Log, TEXT("Finder: UFortAthenaLivingWorldManager's server half is stripped, restored: BeginPlay (slot 0x%X) binds OnCurrentPlaylistLoaded, its volumes register, and events are generated (EventInstances +0x%X)"),
-        BeginPlayIndex, EventInstancesOffset);
+    UE_LOG(LogLivingWorld, Log, TEXT("Finder: UFortAthenaLivingWorldManager's server half is stripped, restored: BeginPlay (slot 0x%X) binds OnCurrentPlaylistLoaded, its volumes register, and events are generated (EventInstances +0x%X of 0x%X bytes each, playlist tags +0x%X)"),
+        BeginPlayIndex, EventInstancesOffset, FFortAthenaLivingWorldEventInstance::GetSize(), CachedPlaylistContextTagsOffset);
 #endif
 }

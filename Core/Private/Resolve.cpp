@@ -12110,6 +12110,7 @@ bool Finder::ResolveMutatorOnGameModeMutatorRegisteredLive(ptrdiff_t DamageMulti
     // AFortAthenaMutator's own is empty. The class's compares DamageMultiplier with 0 (ucomiss xmm0, [rbx+disp32]) and leaves
     // through a jump to AFortGameStateAthena::SetEnvironmentDamageBlocked (mov [rcx+disp32], dl; ret): 12.00 0x192ADA0, 12.61
     // 0x1ACC690, 13.00 0x1ED9DA0, 13.20 0x1F55020, 13.30 0x1FBEA00, the one function of that shape in the mutators' code.
+    // 14.10's setter (0x1FFAD20, from 0x213A150) compares first: cmp [rcx+disp32], dl; je; mov [rcx+disp32], dl; ret.
     int32_t Found = -1;
     for (int32_t Index = 0; Index < 0x200; ++Index)
     {
@@ -12129,7 +12130,13 @@ bool Finder::ResolveMutatorOnGameModeMutatorRegisteredLive(ptrdiff_t DamageMulti
         for (uintptr_t Jump = FindInstruction(Compare, End, { 0xE9 }); Jump && Jump + 5 <= End && !bSetsFlag; Jump = FindInstruction(Jump + 1, End, { 0xE9 }))
         {
             const uintptr_t Setter = Jump + 5 + *reinterpret_cast<const int32_t*>(Jump + 1);
-            bSetsFlag = Setter >= Finder::TextBegin() && Setter + 7 <= Finder::TextEnd() && Byte(Setter) == 0x88 && Byte(Setter + 1) == 0x91 && Byte(Setter + 6) == 0xC3;
+            if (Setter < Finder::TextBegin() || Setter + 15 > Finder::TextEnd())
+            {
+                continue;
+            }
+            const uintptr_t Store = Byte(Setter) == 0x38 && Byte(Setter + 1) == 0x91 && Byte(Setter + 6) == 0x74 && Byte(Setter + 7) == 0x06
+                && *reinterpret_cast<const int32_t*>(Setter + 2) == *reinterpret_cast<const int32_t*>(Setter + 10) ? Setter + 8 : Setter;
+            bSetsFlag = Byte(Store) == 0x88 && Byte(Store + 1) == 0x91 && Byte(Store + 6) == 0xC3;
         }
         if (!bSetsFlag)
         {

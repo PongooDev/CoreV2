@@ -146,6 +146,10 @@ void AFortPlayerControllerAthena::FillEmptyLoadout(AFortPlayerPawnAthena* Pawn)
     Fill(*GetCosmeticLoadout());
     if (Pawn && Pawn->HasCustomizationLoadout() && Fill(*Pawn->GetCosmeticLoadout()))
     {
+        if (AFortPlayerPawnAthena::HasBaseCosmeticLoadout())
+        {
+            Pawn->CallCosmeticLoadoutOnRep();
+        }
         Pawn->ForceNetUpdate();
     }
 

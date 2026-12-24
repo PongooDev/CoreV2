@@ -1686,11 +1686,7 @@ static void WearLoadoutCosmetic(AFortPlayerControllerAthena* Controller, FSkin* 
     if (Pawn && Pawn->HasCustomizationLoadout())
     {
         *reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(Pawn->GetCosmeticLoadout()) + Offset) = Cosmetic;
-        if (UFunction* OnRepLoadout = AFortPlayerPawnAthena::FindCosmeticLoadoutOnRep())
-        {
-            Reflection::FParams Params(OnRepLoadout);
-            Params.Call(Pawn);
-        }
+        Pawn->CallCosmeticLoadoutOnRep();
         Pawn->ForceNetUpdate();
     }
 
@@ -3148,11 +3144,7 @@ void UFortCheatManager::PossessPlayer(const FString& Arguments)
     if (OwnerLoadout.IsValid())
     {
         FFortAthenaLoadout::StaticStruct()->CopyScriptStruct(AthenaTarget->GetCosmeticLoadout(), OwnerLoadout.GetStructMemory());
-        if (UFunction* OnRepLoadout = AFortPlayerPawnAthena::FindCosmeticLoadoutOnRep())
-        {
-            Reflection::FParams Params(OnRepLoadout);
-            Params.Call(AthenaTarget);
-        }
+        AthenaTarget->CallCosmeticLoadoutOnRep();
     }
     Target->ForceNetUpdate();
 

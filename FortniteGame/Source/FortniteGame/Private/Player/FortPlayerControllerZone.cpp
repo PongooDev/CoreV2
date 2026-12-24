@@ -785,11 +785,7 @@ void AFortPlayerControllerZone::OnLoadoutRefreshQueryComplete(const FMcpQueryRes
     if (Pawn && Pawn->HasCustomizationLoadout())
     {
         LoadoutStruct->CopyScriptStruct(Pawn->GetCosmeticLoadout(), Loadout.GetStructMemory());
-        if (UFunction* OnRepLoadout = AFortPlayerPawnAthena::FindCosmeticLoadoutOnRep())
-        {
-            Reflection::FParams Params(OnRepLoadout);
-            Params.Call(Pawn);
-        }
+        Pawn->CallCosmeticLoadoutOnRep();
         Pawn->ForceNetUpdate();
     }
 

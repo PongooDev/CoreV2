@@ -2603,6 +2603,10 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
         {
             Loadout.Backpack = BackpackDefinition;
         }
+        if (AFortPlayerPawnAthena::HasBaseCosmeticLoadout())
+        {
+            Pawn->CallCosmeticLoadoutOnRep();
+        }
         HeroType = Character ? static_cast<UFortHeroType*>(Character->HeroDefinition) : nullptr;
     }
     else if (UClass* ControllerClass = GameMode->PlayerControllerClass)

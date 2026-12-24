@@ -30,11 +30,25 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerPawnAthena)
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 
-UFunction* AFortPlayerPawnAthena::FindCosmeticLoadoutOnRep()
+static UFunction* FindCosmeticLoadoutOnRep()
 {
     // 8.20 (CL-5625478) has it on AFortPlayerPawn, with the member it replicates.
     UFunction* OnRep = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerPawnAthena:OnRep_CustomizationLoadout");
-    return OnRep ? OnRep : FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerPawn:OnRep_CosmeticLoadout");
+    if (!OnRep)
+    {
+        OnRep = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerPawn:OnRep_CosmeticLoadout");
+    }
+    // 14.00 (CL-14211474), with BaseCosmeticLoadout.
+    return OnRep ? OnRep : FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerPawn:OnRep_BaseCosmeticLoadout");
+}
+
+void AFortPlayerPawnAthena::CallCosmeticLoadoutOnRep()
+{
+    if (UFunction* const OnRep = FindCosmeticLoadoutOnRep())
+    {
+        Reflection::FParams Params(OnRep);
+        Params.Call(this);
+    }
 }
 
 void AFortPlayerPawnAthena::BeginSkydiving(bool bFromBus)

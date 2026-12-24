@@ -40,6 +40,11 @@ public:
     // 8.20 (CL-5625478): AFortPlayerPawn::CosmeticLoadout (OnRep_CosmeticLoadout), the same loadout; found through the
     // class chain.
     DefineUStructProperty(FFortAthenaLoadout, CosmeticLoadout)
+    // 14.00: the loadout that replicates (OnRep_BaseCosmeticLoadout). CosmeticLoadout no longer does: every side builds its
+    // own from this one and the item swaps in AppliedSwaps (0x29A1A30, which the OnRep and the build's setter 0x2992C70
+    // call), so a direct write to it on the server needs CallCosmeticLoadoutOnRep.
+    DefineUStructProperty(FFortAthenaLoadout, BaseCosmeticLoadout)
+    static bool HasBaseCosmeticLoadout() { return Member_BaseCosmeticLoadout.IsAvailable(); }
     // How many teammates are reviving the pawn (AFortPlayerControllerAthena::ServerDBNOReviveStarted and Interrupted).
     DefineUProperty(uint8_t, DBNORevivalStacking)
     static bool HasDBNORevivalStacking() { return Member_DBNORevivalStacking.IsAvailable(); }
@@ -66,15 +71,16 @@ public:
     // pawn's distance (AActor::GetDistanceTo), or the fall's when the damage tags hold the falling damage tag.
     static float GetDeathInfoDistance(AFortPawn* Victim, APawn* FinisherPawn, const FGameplayTagContainer& DamageTags);
 
-    bool HasCustomizationLoadout() { return Member_CustomizationLoadout.IsAvailable() || Member_CosmeticLoadout.IsAvailable(); }
-    // The pawn's loadout, whichever the build has; null where it has neither.
+    bool HasCustomizationLoadout() { return Member_CustomizationLoadout.IsAvailable() || Member_BaseCosmeticLoadout.IsAvailable() || Member_CosmeticLoadout.IsAvailable(); }
+    // The pawn's loadout that replicates, whichever the build has; null where it has none.
     FFortAthenaLoadout* GetCosmeticLoadout() const
     {
         return Member_CustomizationLoadout.IsAvailable() ? &static_cast<FFortAthenaLoadout&>(CustomizationLoadout)
+            : Member_BaseCosmeticLoadout.IsAvailable() ? &static_cast<FFortAthenaLoadout&>(BaseCosmeticLoadout)
             : Member_CosmeticLoadout.IsAvailable() ? &static_cast<FFortAthenaLoadout&>(CosmeticLoadout) : nullptr;
     }
-    // The loadout's OnRep, by the build's name.
-    static UFunction* FindCosmeticLoadoutOnRep();
+    // The loadout's OnRep, by the build's name, run on the server too after GetCosmeticLoadout()'s loadout was written.
+    void CallCosmeticLoadoutOnRep();
 
     // The build's BeginSkydiving (Natives::AFortPlayerPawnAthena_BeginSkydiving, 21.40's AFortPlayerPawn::BeginSkydiving),
     // which ExitAircraft calls on a player's new pawn; Core's player bots skydive through it. FortPlayerPawnAthena.cpp:

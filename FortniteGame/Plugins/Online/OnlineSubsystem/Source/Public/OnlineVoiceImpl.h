@@ -16,7 +16,7 @@ public:
     // before Init reads [OnlineSubsystem] bHasVoiceEnabled and the voice engine it makes loads the voice module, which
     // reads [Voice] bEnabled. Packed builds set it to merge those switches into the engine's config.
     static inline TAtomic<void (*)()> BeforeInit = nullptr;
-    // Client: registers the local player as a talker, which starting the microphone needs; once is enough.
+    // Client: registers the local player as a talker, which starting the microphone needs.
     static void RegisterLocalTalker(uint32_t LocalUserNum);
 
     // Client: whether a player is talking in the engine's voice chat: their voice packets reached this client a moment

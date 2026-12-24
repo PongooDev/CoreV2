@@ -287,9 +287,10 @@ namespace Natives
     inline int32_t FOnlineVoiceImpl_RegisterLocalTalkerIndex = -1;
     inline int32_t FOnlineVoiceImpl_GetLocalPacketIndex = -1;
     inline int32_t FOnlineVoiceImpl_TickIndex = -1;
+    inline int32_t FOnlineVoiceImpl_StartNetworkedVoiceIndex = -1;
+    inline int32_t FOnlineVoiceImpl_StopNetworkedVoiceIndex = -1;
     // Where the voice engine's Init asks its own GetOnlineSubSystem (FVoiceEngineImpl).
     inline ptrdiff_t FOnlineVoiceImpl_OnlineSubsystemOffset = -1;
-    inline int32_t FOnlineVoiceImpl_StopNetworkedVoiceIndex = -1;
     inline void** FVoiceEngineImpl_VTable = nullptr;
     inline int32_t FVoiceEngineImpl_GetOnlineSubSystemIndex = -1;
     inline int32_t FVoicePacket_GetSenderIndex = -1;

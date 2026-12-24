@@ -139,11 +139,12 @@ static bool UsesOpenMicrophone(const UFortClientSettingsRecord* Settings)
 
 // The controller Core opened the microphone for (open microphone setting); compared only.
 static const AFortPlayerController* OpenMicrophoneController = nullptr;
-// The controller that last started the microphone (key or setting); compared only.
+// The controller that has the microphone on (key or setting); compared only.
 static const AFortPlayerController* SpeakingController = nullptr;
 
 static void StopSpeaking(AFortPlayerController* Controller)
 {
+    SpeakingController = nullptr;
     FOnlineVoiceImpl::bLocalPlayerSpeaking = false;
     Controller->ToggleSpeaking(false);
 }
@@ -191,7 +192,8 @@ void AFortPlayerController::PushToTalkPressedHK(AFortPlayerController* This)
 
 void AFortPlayerController::PushToTalkReleasedHK(AFortPlayerController* This)
 {
-    if (!UsesPushToTalk(GetVoiceChatSettings(This->Player)))
+    // What the key started stops with it, also when the settings changed while it was held; an open microphone stays.
+    if (!SpeakingController || OpenMicrophoneController == This)
     {
         return;
     }
@@ -210,19 +212,16 @@ static void UpdateOpenMicrophone()
     // opens it for such a player. The setting is read every frame, so switching it during a match applies.
     UPlayer* const Player = GetFirstLocalPlayer();
     AFortPlayerController* const Controller = Player ? Cast<AFortPlayerController>(static_cast<APlayerController*>(Player->PlayerController)) : nullptr;
-    if (SpeakingController != Controller)
+    if (SpeakingController && SpeakingController != Controller)
     {
-        // A key held through a travel is not held for the next controller.
+        // The controller it was started for is gone (travel): the voice interface keeps the microphone on until told, and
+        // the release of a key held through the travel never comes. The next controller turns it off.
+        OpenMicrophoneController = nullptr;
         FOnlineVoiceImpl::bLocalPlayerSpeaking = false;
-    }
-    if (OpenMicrophoneController && OpenMicrophoneController != Controller)
-    {
-        // The controller Core opened it for is gone (travel): the voice interface keeps the microphone on until told.
         if (Controller)
         {
             StopSpeaking(Controller);
         }
-        OpenMicrophoneController = nullptr;
     }
     if (!Controller)
     {

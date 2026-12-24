@@ -26047,7 +26047,15 @@ bool Finder::ResolveOnlineVoice()
         RegisterLocalIndex = reinterpret_cast<uintptr_t>(VTable[Index]) == RegisterLocal ? Index : -1;
     }
 
+    // StartNetworkedVoice and StopNetworkedVoice (1.7.2 slots 3 and 4, 14.00 0xBFF3D0 and 0xBFFB50) are the two slots
+    // before it and log too.
+    const uintptr_t Start = FunctionOf(L"Starting networked voice for user: %d");
+    const uintptr_t Stop = FunctionOf(L"Stopping networked voice for user: %d");
+    const bool bStartsAndStops = Start && Stop && RegisterLocalIndex > 1 && reinterpret_cast<uintptr_t>(VTable[RegisterLocalIndex - 2]) == Start && reinterpret_cast<uintptr_t>(VTable[RegisterLocalIndex - 1]) == Stop;
+
     Natives::FOnlineVoiceImpl_VTable = VTable;
+    Natives::FOnlineVoiceImpl_StartNetworkedVoiceIndex = bStartsAndStops ? RegisterLocalIndex - 2 : -1;
+    Natives::FOnlineVoiceImpl_StopNetworkedVoiceIndex = bStartsAndStops ? RegisterLocalIndex - 1 : -1;
     Natives::FOnlineVoiceImpl_InitIndex = 0;
     Natives::FOnlineVoiceImpl_SerializeRemotePacketIndex = UnmuteIndex + 1;
     Natives::FOnlineVoiceImpl_RegisterLocalTalkerIndex = RegisterLocalIndex;
@@ -26087,7 +26095,7 @@ bool Finder::ResolveOnlineVoice()
     {
         Log::Warning(L"Finder: FVoicePacket::GetSender slot {} or FOnlineVoiceImpl::Tick slot {} not found; the HUD won't show who's talking", Natives::FVoicePacket_GetSenderIndex, TickIndex);
     }
-    Log::Info(L"Finder: FOnlineVoiceImpl vtable at 0x{:X}, SerializeRemotePacket slot 0x{:X}, RegisterLocalTalker slot 0x{:X}, Tick slot 0x{:X}, packet GetSender slot {}", reinterpret_cast<uintptr_t>(VTable) - Finder::ImageBase(), UnmuteIndex + 1, RegisterLocalIndex, TickIndex, Natives::FVoicePacket_GetSenderIndex);
+    Log::Info(L"Finder: FOnlineVoiceImpl vtable at 0x{:X}, SerializeRemotePacket slot 0x{:X}, RegisterLocalTalker slot 0x{:X}, StopNetworkedVoice slot {}, Tick slot 0x{:X}, packet GetSender slot {}", reinterpret_cast<uintptr_t>(VTable) - Finder::ImageBase(), UnmuteIndex + 1, RegisterLocalIndex, Natives::FOnlineVoiceImpl_StopNetworkedVoiceIndex, TickIndex, Natives::FVoicePacket_GetSenderIndex);
     return true;
 }
 
@@ -26115,24 +26123,20 @@ bool Finder::ResolveVoiceEngineSubsystem()
     }
 
     // FOnlineVoiceImpl::Tick (14.00 0xC01AB0) asks its OnlineSubsystem first: mov rcx, [rcx+20h]; ...; mov rax, [rcx].
-    // StopNetworkedVoice (0xBFFB50) is the slot before RegisterLocalTalker.
     const uintptr_t Tick = Natives::FOnlineVoiceImpl_TickIndex >= 0 ? VTableEntry(Natives::FOnlineVoiceImpl_VTable, Natives::FOnlineVoiceImpl_TickIndex) : 0;
     const uintptr_t Subsystem = Tick ? FindInstruction(Tick, Tick + 0x20, { 0x48, 0x8B, 0x49, -1 }) : 0;
-    const int32_t StopIndex = Natives::FOnlineVoiceImpl_RegisterLocalTalkerIndex - 1;
-    const uintptr_t Stop = FunctionOf(L"Stopping networked voice for user: %d");
-    if (!Subsystem || StopIndex < 0 || !Stop || VTableEntry(Natives::FOnlineVoiceImpl_VTable, StopIndex) != Stop)
+    if (!Subsystem || Natives::FOnlineVoiceImpl_StopNetworkedVoiceIndex < 0)
     {
-        Log::Warning(L"Finder: FOnlineVoiceImpl's OnlineSubsystem (tick 0x{:X}) or StopNetworkedVoice (0x{:X}) not found, voice chat stays off", Tick ? Tick - Finder::ImageBase() : 0,
-            Stop ? Stop - Finder::ImageBase() : 0);
+        Log::Warning(L"Finder: FOnlineVoiceImpl's OnlineSubsystem (tick 0x{:X}) or StopNetworkedVoice (slot {}) not found, voice chat stays off", Tick ? Tick - Finder::ImageBase() : 0,
+            Natives::FOnlineVoiceImpl_StopNetworkedVoiceIndex);
         return false;
     }
 
     Natives::FOnlineVoiceImpl_OnlineSubsystemOffset = Byte(Subsystem + 3);
-    Natives::FOnlineVoiceImpl_StopNetworkedVoiceIndex = StopIndex;
     Natives::FVoiceEngineImpl_GetOnlineSubSystemIndex = Offset / 8;
     Natives::FVoiceEngineImpl_VTable = VTable;
-    Log::Info(L"Finder: FVoiceEngineImpl vtable at 0x{:X}, GetOnlineSubSystem slot 0x{:X}, FOnlineVoiceImpl::OnlineSubsystem +0x{:X}, StopNetworkedVoice slot 0x{:X}",
-        reinterpret_cast<uintptr_t>(VTable) - Finder::ImageBase(), Offset / 8, Natives::FOnlineVoiceImpl_OnlineSubsystemOffset, StopIndex);
+    Log::Info(L"Finder: FVoiceEngineImpl vtable at 0x{:X}, GetOnlineSubSystem slot 0x{:X}, FOnlineVoiceImpl::OnlineSubsystem +0x{:X}",
+        reinterpret_cast<uintptr_t>(VTable) - Finder::ImageBase(), Offset / 8, Natives::FOnlineVoiceImpl_OnlineSubsystemOffset);
     return true;
 }
 

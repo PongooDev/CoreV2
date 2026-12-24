@@ -745,11 +745,14 @@ void AFortGameModeZone::CreateAIDirector()
 
             // Epic's Blueprint is an AAthenaAIDirector. From 13.20 a registered pawn waits on a list that AFortAIDirector's own
             // UpdateAliveAIs (13.30 0x1B1C150) only empties once another pawn is listed, so none ever is and a hooked Loot
-            // Shark stays at the lowest detail level. The Athena class's time sliced update always empties it. 13.00 and older
-            // list a pawn as it registers and keep the class they have. So does a build whose view cones aren't found: no pawn
-            // registers there (UFortAthenaAILODComponent::HookCallSites).
-            const bool bListsPawns = AFortAIDirector::HasPendingAlivePawns() && AFortAIDirector::CanInitPlayerLODViewConeSettings();
-            UClass* const AthenaClass = bListsPawns ? AAthenaAIDirector::StaticClass() : nullptr;
+            // Shark stays at the lowest detail level. The Athena class's time sliced update always empties it. A build whose
+            // view cones aren't found keeps the class it has: no pawn registers there (UFortAthenaAILODComponent::HookCallSites).
+            // 13.00 lists a pawn as it registers and 12.x's Athena class finds the bot controllers itself (12.61 0x162E2F0), but
+            // UAthenaAISense_Hearing::Update (13.00 0x1BE2880, 12.61 0x17E38A0) only takes the Athena class: without it no
+            // henchman hears a shot. 11.x and older, without henchmen, keep the class they have.
+            const bool bAthenaDirector = AFortAIDirector::HasPendingAlivePawns() ? AFortAIDirector::CanInitPlayerLODViewConeSettings()
+                : FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaNpcPatrollingComponent") != nullptr;
+            UClass* const AthenaClass = bAthenaDirector ? AAthenaAIDirector::StaticClass() : nullptr;
             if (AthenaClass)
             {
                 AIDirectorClass = AthenaClass;
@@ -760,6 +763,13 @@ void AFortGameModeZone::CreateAIDirector()
         if (NewAIDirector)
         {
             NewAIDirector->ApplyAIDirectorFortniteDefaults();
+            // AAthenaAIDirector's constructor picks Distance (13.00 0x1A0A3F0): every AFortAIPawn (a creature, not a henchman
+            // or a bot, who are AFortPlayerPawns) with no player within 10000 despawns. Epic's Blueprint leaves it so on
+            // 12.61. The stand-in keeps AFortAIDirector's, so no creature goes who stayed before.
+            if (AIDirectorClass != AFortAIDirector::StaticClass())
+            {
+                NewAIDirector->DespawnAIType = GetDefault<AFortAIDirector>()->DespawnAIType;
+            }
             NewAIDirector = Cast<AFortAIDirector>(UGameplayStatics::FinishSpawningActor(NewAIDirector, SpawnTransform));
         }
         AIDirector = NewAIDirector;

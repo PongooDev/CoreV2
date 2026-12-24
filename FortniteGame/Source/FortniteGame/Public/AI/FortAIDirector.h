@@ -269,7 +269,7 @@ public:
     DefineUProperty(float, MaxNormalLODDistanceToPlayer)
     DefineUProperty(float, AIRelevantDistanceToPlayer)
     DefineUProperty(float, EncounterRelevantDistanceToPlayer)
-    // EDespawnAIType: Relevancy 0, Distance 1 (the native default), MAX 2.
+    // EDespawnAIType: Relevancy 0 (AFortAIDirector's default), Distance 1 (AAthenaAIDirector's), MAX 2.
     DefineOptionalUProperty(uint8_t, DespawnAIType)
     // From 13.20, with the list pawns wait on until UpdateAliveAIs lists them.
     DefineOptionalUProperty(bool, bUseLODSettings)

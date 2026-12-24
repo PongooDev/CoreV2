@@ -14,6 +14,7 @@
 #include "Items/FortInventory.h"
 #include "Items/FortInventoryOwnerInterface.h"
 #include "Items/FortItemDefinition.h"
+#include "Items/FortItemVariantData.h"
 #include "Items/FortLootPackage.h"
 #include "Engine/DataTable.h"
 #include "FortAssetManager.h"
@@ -701,13 +702,28 @@ AFortPickup* UFortKismetLibrary::K2_SpawnPickupInWorldWithClass(UObject* WorldCo
 }
 
 AFortPickup* UFortKismetLibrary::SpawnItemVariantPickupInWorld(UObject* WorldContextObject, UFortWorldItemDefinition* WorldItemDefinition, int32_t NumberToSpawn, const FVector& Position, const FVector& Direction, int32_t OverrideMaxStackCount,
-    bool bToss, bool bRandomRotation, bool bBlockedFromAutoPickup, int32_t PickupInstigatorHandle, uint8_t SourceType, uint8_t Source, AFortPlayerController* OptionalOwnerPC, bool bPickupOnlyRelevantToOwner)
+    bool bToss, bool bRandomRotation, bool bBlockedFromAutoPickup, int32_t PickupInstigatorHandle, uint8_t SourceType, uint8_t Source, AFortPlayerController* OptionalOwnerPC, bool bPickupOnlyRelevantToOwner,
+    const FGameplayTagContainer& RequiredTags)
 {
-    // Best guess: no build on hand has the body (13.00's native and 21.40's, 0x149f007a0, are client stubs). 13.00's
-    // parameters carry no variant of their own, so it spawns as K2_SpawnPickupInWorld does with the same values. The
-    // fishing spot attaches the pickup to its hook itself (K2_AttachToComponent) after this returns.
-    return K2_SpawnPickupInWorld(WorldContextObject, WorldItemDefinition, NumberToSpawn, Position, Direction, OverrideMaxStackCount, bToss, bRandomRotation, bBlockedFromAutoPickup, PickupInstigatorHandle,
-        static_cast<int32_t>(SourceType), Source, OptionalOwnerPC, bPickupOnlyRelevantToOwner);
+    // Best guess: no build on hand has the body (13.00's native and 21.40's, 0x149f007a0, are client stubs). It spawns as
+    // K2_SpawnPickupInWorld does with the same values, then gives the item one of its variants. The fishing spot attaches
+    // the pickup to its hook itself (K2_AttachToComponent) after this returns.
+    AFortPickup* const Pickup = K2_SpawnPickupInWorld(WorldContextObject, WorldItemDefinition, NumberToSpawn, Position, Direction, OverrideMaxStackCount, bToss, bRandomRotation, bBlockedFromAutoPickup,
+        PickupInstigatorHandle, static_cast<int32_t>(SourceType), Source, OptionalOwnerPC, bPickupOnlyRelevantToOwner);
+#if WITH_SERVER_CODE
+    if (const UFortItemDefToItemVariantDataMapping* const VariantMapping = Pickup ? UFortItemDefToItemVariantDataMapping::Get() : nullptr)
+    {
+        VariantMapping->PickVariantFor(Pickup->PrimaryPickupItemEntry, Pickup->GetWorld(), Position, RequiredTags);
+    }
+#endif
+    return Pickup;
+}
+
+EFortDayPhase UFortKismetLibrary::GetCurrentDayPhase(UObject* WorldContextObject)
+{
+    Reflection::FParams Params(FindStaticFunction_GetCurrentDayPhase());
+    Params.Set(L"WorldContextObject", WorldContextObject);
+    return Params.Call(StaticClass()->GetDefaultObject()) ? Params.Take<EFortDayPhase>(L"ReturnValue") : EFortDayPhase::GetMorning();
 }
 
 bool UFortKismetLibrary::PickLootTierKeyAndLootTierFromTierGroup(FName& OutLootTierKey, int32_t& OutLootTier, FName TierGroupName, int32_t WorldLevel, int32_t ForcedLootTier, const FGameplayTagContainer& ContextTags)
@@ -1391,10 +1407,9 @@ DEFINE_FUNCTION(UFortKismetLibrary::execSpawnItemVariantPickupInWorld)
         P_STACK.StepCompiledIn<UStructProperty>(Z_Param_Params.GetStructMemory());
         P_FINISH;
         P_NATIVE_BEGIN;
-        // RequiredTags is left out: what the stripped body matched them against isn't known.
         const FSpawnItemVariantParams& Params = *reinterpret_cast<const FSpawnItemVariantParams*>(Z_Param_Params.GetStructMemory());
         *static_cast<AFortPickup**>(RESULT_PARAM) = SpawnItemVariantPickupInWorld(Z_Param_WorldContextObject, Params.WorldItemDefinition, Params.NumberToSpawn, Params.Position, Params.Direction, Params.OverrideMaxStackCount,
-            Params.bToss, Params.bRandomRotation, Params.bBlockedFromAutoPickup, Params.PickupInstigatorHandle, Params.SourceType, Params.Source, Params.OptionalOwnerPC, Params.bPickupOnlyRelevantToOwner);
+            Params.bToss, Params.bRandomRotation, Params.bBlockedFromAutoPickup, Params.PickupInstigatorHandle, Params.SourceType, Params.Source, Params.OptionalOwnerPC, Params.bPickupOnlyRelevantToOwner, Params.RequiredTags);
         P_NATIVE_END;
         return;
     }

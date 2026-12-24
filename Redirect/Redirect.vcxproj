@@ -536,6 +536,7 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Items\FortItemDefinition.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Items\FortLootPackage.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Items\FortItemsForEventMapping.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Items\FortItemVariantData.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Items\FortLootTablesCert.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Items\FortPersonalVehicleItem.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Items\FortPersonalVehicleItemDefinition.h" />

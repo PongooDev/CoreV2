@@ -29,6 +29,15 @@ class UFortAbilitySet;
 struct FFortAbilitySetHandle;
 struct FFortItemEntry;
 
+class EFortDayPhase
+{
+    DefineUnrealEnum(EFortDayPhase, FortniteGame)
+    DefineUEnumValue(Morning)
+    DefineUEnumValue(Day)
+    DefineUEnumValue(Evening)
+    DefineUEnumValue(Night)
+};
+
 // 13.20's (CL-13777676) single parameter of SpawnItemVariantPickupInWorld: 13.00's fourteen, and RequiredTags.
 struct FSpawnItemVariantParams
 {
@@ -48,6 +57,8 @@ public:
     DefineUProperty(uint8_t, Source)
     DefineUProperty(AFortPlayerController*, OptionalOwnerPC)
     DefineBitfieldUProperty(bPickupOnlyRelevantToOwner)
+    // What the item came by: a fishing spot passes the rod's tags.
+    DefineUProperty(FGameplayTagContainer, RequiredTags)
 };
 
 class UFortKismetLibrary : public UObject
@@ -72,6 +83,7 @@ class UFortKismetLibrary : public UObject
     DefineUFunction(K2_SpawnPickupInWorldWithLootTier)
     DefineUFunction(SpawnItemVariantPickupInWorld)
     DefineUFunction(GetSafeZoneLocation)
+    DefineUFunction(GetCurrentDayPhase)
     // Whether the match gives XP (the client's HUD asks it too); see PlaylistXPScalar in FortQuestManager.cpp.
     DefineUFunction(IsXPSystemEnabledForWorld)
     DefineUFunction(ApplyGlobalEnvironmentDamageToActor)
@@ -160,7 +172,10 @@ public:
     // WorldItemDefinition); 13.20 on takes them as one FSpawnItemVariantParams. 13.00's fishing spots
     // (BGA_Athena_FlopperSpawn_Parent) spawn their catch with it. Its exec ends in the shared return-0 stub.
     static AFortPickup* SpawnItemVariantPickupInWorld(UObject* WorldContextObject, UFortWorldItemDefinition* WorldItemDefinition, int32_t NumberToSpawn, const FVector& Position, const FVector& Direction, int32_t OverrideMaxStackCount, bool bToss,
-        bool bRandomRotation, bool bBlockedFromAutoPickup, int32_t PickupInstigatorHandle, uint8_t SourceType, uint8_t Source, AFortPlayerController* OptionalOwnerPC, bool bPickupOnlyRelevantToOwner);
+        bool bRandomRotation, bool bBlockedFromAutoPickup, int32_t PickupInstigatorHandle, uint8_t SourceType, uint8_t Source, AFortPlayerController* OptionalOwnerPC, bool bPickupOnlyRelevantToOwner,
+        const FGameplayTagContainer& RequiredTags = FGameplayTagContainer());
+    // The build's own.
+    static EFortDayPhase GetCurrentDayPhase(UObject* WorldContextObject);
     // From 11.00 (Chapter 2): the ammo pickup that comes with a looted weapon, tossed from Location. The build's own
     // (11.00 CL-9603448 exec 0x1FEE480, body 0x173B870 -> 0x17D91B0): the weapon's AmmoData when it is a
     // UFortAmmoItemDefinition, as many as UGameDataBR's FortWeaponPickupSpawnAmmoData gives for the ammo's tag, the

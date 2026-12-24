@@ -377,6 +377,11 @@ int32_t AFortInventory::AddWorldItemCopy(AFortPlayerController* Owner, const FFo
                 NewEntry.PhantomReserveAmmo = Source.PhantomReserveAmmo;
             }
             NewEntry.CopyAlterationsFrom(Source);
+            if (FFortItemEntry::HasItemVariant())
+            {
+                NewEntry.ItemVariantDataMappingIndex = Source.ItemVariantDataMappingIndex;
+                NewEntry.PickupVariantIndex = Source.PickupVariantIndex;
+            }
             if (Owner)
             {
                 WorldItem->SetOwningControllerForTemporaryItem(Owner);

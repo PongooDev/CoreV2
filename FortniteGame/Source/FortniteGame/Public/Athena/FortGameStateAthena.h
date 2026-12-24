@@ -282,6 +282,9 @@ public:
     // the UFunction (12.00 and 12.10 have Battle Lab).
     DefineUFunction(IsBattleLabModePlaylist)
     bool IsBattleLabModePlaylist() const;
+    // The build's own: the tags of the places (biomes, points of interest) at Location, off the POI manager's grid.
+    DefineUFunction(GetPoiGridTagsForLocation)
+    FGameplayTagContainer GetPoiGridTagsForLocation(const FVector& Location) const;
     // Makes Playlist the game state's, where the build keeps it. 3.5 to 6.00: CurrentPlaylistData, which replicates as
     // the pointer it is. From 6.01: CurrentPlaylistInfo's BasePlaylist, which FPlaylistPropertyArray::NetDeltaSerialize
     // (6.01 0xEF6450) sends to a connection whose last state has another PlaylistReplicationKey (every new connection

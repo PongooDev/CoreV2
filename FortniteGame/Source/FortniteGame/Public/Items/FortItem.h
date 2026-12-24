@@ -86,6 +86,10 @@ public:
     // 13.20+: the reserve a weapon carries itself (UFortWeaponItemDefinition::bUsesPhantomReserveAmmo).
     DefineUProperty(int32_t, PhantomReserveAmmo)
     static bool HasPhantomReserveAmmo() { return Member_PhantomReserveAmmo.IsAvailable(); }
+    // 13.20+: the item's look (UFortItemDefToItemVariantDataMapping: its mapping, then the mapping's variant); -1 without one.
+    DefineUProperty(int32_t, ItemVariantDataMappingIndex)
+    DefineUProperty(int32_t, PickupVariantIndex)
+    static bool HasItemVariant() { return Member_ItemVariantDataMappingIndex.IsAvailable() && Member_PickupVariantIndex.IsAvailable(); }
     DefineUProperty(FGuid, ItemGuid)
     DefineBitfieldUProperty(inventory_overflow_date)
     DefineUProperty(bool, bIsDirty)

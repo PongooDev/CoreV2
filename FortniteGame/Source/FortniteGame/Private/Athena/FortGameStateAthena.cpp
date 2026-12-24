@@ -122,6 +122,18 @@ bool AFortGameStateAthena::IsBattleLabModePlaylist() const
     return Playlist && !BattleLabTag.IsNone() && Playlist->GameplayTagContainer.HasTag(FGameplayTag{ BattleLabTag });
 }
 
+FGameplayTagContainer AFortGameStateAthena::GetPoiGridTagsForLocation(const FVector& Location) const
+{
+    UFunction* const Function = FindStaticFunction_GetPoiGridTagsForLocation();
+    if (!Function)
+    {
+        return FGameplayTagContainer();
+    }
+    Reflection::FParams Params(Function, true);
+    Params.Set(L"Location", Location);
+    return Params.Call(const_cast<AFortGameStateAthena*>(this)) ? FGameplayTagContainer(*Params.Get<FGameplayTagContainer>(L"ReturnValue")) : FGameplayTagContainer();
+}
+
 bool AFortGameStateAthena::SetCurrentPlaylist(UFortPlaylistAthena* Playlist)
 {
 #if WITH_SERVER_CODE

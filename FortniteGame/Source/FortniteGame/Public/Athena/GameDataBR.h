@@ -6,6 +6,7 @@
 class AFortAIDirector;
 class UDataTable;
 class UFortAbilitySet;
+class UFortItemDefToItemVariantDataMapping;
 class UFortItemsForEventMapping;
 
 // 10.10 (CL-7955722) splits UFortGameData: Battle Royale's part is UGameDataBR (UFortAssetManager::GetGameDataBR).
@@ -27,4 +28,7 @@ public:
     // 10.10+: the calendar events' named loot weights (UFortGameData's on 9.20 to 10.0).
     DefineUProperty(TAssetPtr<UFortItemsForEventMapping>, FortItemsForEventMapping)
     static bool HasFortItemsForEventMapping() { return StaticClass() && Member_FortItemsForEventMapping.IsAvailable(); }
+    // 13.20+: which items have variants (14.00's fish).
+    DefineUProperty(TAssetPtr<UFortItemDefToItemVariantDataMapping>, ItemDefToItemVariantDataMappingAsset)
+    static bool HasItemDefToItemVariantDataMappingAsset() { return StaticClass() && Member_ItemDefToItemVariantDataMappingAsset.IsAvailable(); }
 };

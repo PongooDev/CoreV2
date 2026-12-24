@@ -6236,10 +6236,11 @@ void AFortGameModeAthena::OnTeamBotOut(AFortAthenaAIBotController* Bot, AFortPla
     }
     // The place its players would have got as the last of them went out (AFortPlayerControllerAthena::OnPawnDied): the
     // build's RemoveFromAliveBots (12.61 0x194D860) has no part for it. Epic likely placed the team there. It ran before
-    // this and took the team off TeamsLeft
-    // (12.61 OnAgentDied 0x1692470; 11.31 0x12A9720, from
-    // OnPossesedPawnDied 0x12AB760): OnPossess bound it to the pawn first. 11.00 binds a native handler instead, order unread.
-    const int32_t Place = GameState->TeamsLeft + 1;
+    // this and took the team off TeamsLeft (12.61 OnAgentDied 0x1692470; 11.31 0x12A9720, from OnPossesedPawnDied
+    // 0x12AB760): OnPossess bound it to the pawn first. 11.00 binds a native handler instead, order unread: a bot still
+    // among the alive ones has its team still counted.
+    const bool bStillCounted = HasAliveBots() && static_cast<const TArray<AFortAthenaAIBotController*>&>(AliveBots).Contains(Bot);
+    const int32_t Place = GameState->TeamsLeft + (bStillCounted ? 0 : 1);
     bool bPlaced = false;
     for (AFortPlayerControllerAthena* const Player : Players)
     {

@@ -173,6 +173,9 @@ public:
     void ApplyPlaylistDataTables();
     // The players still in the match (AddToAlivePlayers adds them, RemoveFromAlivePlayers takes them off).
     DefineUProperty(TArray<AFortPlayerControllerAthena*>, AlivePlayers)
+    // The same for Epic's bots (reflected from 10.40): AddToAliveBots adds them, RemoveFromAliveBots takes them off.
+    DefineUProperty(TArray<class AFortAthenaAIBotController*>, AliveBots)
+    static bool HasAliveBots() { return Member_AliveBots.IsAvailable(); }
     // The alive players on each team (3.2's int32 TeamAlivePlayers[100], index: the team less HumanPvP_Team1), as
     // AddToAlivePlayers and RemoveFromAlivePlayers count them; TeamsLeft follows its teams above 0.
     DefineUProperty(int32_t, TeamAlivePlayers)

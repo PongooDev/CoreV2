@@ -380,9 +380,11 @@ static const FVehicleClassDetails* FindVehicleClassDetails(const TStructArray<FV
 // ShouldSpawnVehicle, 0xD582E0), so the roll went with the server code and every placed vehicle stayed. Best guess at
 // Epic's: 7.20's ShouldSpawnVehiclePostPlaylistLoad, the oldest body a client has (0xD19C10), at the moment Core gives
 // that one. Two differences, as 5.x and 6.x paks weren't at hand: the world's vehicles are taken rather than the
-// spawner Blueprint's, and a vehicle that isn't listed stays (7.20: goes). An entry whose maximum reads 0, or whose row
-// is missing (Value alone, 1), keeps its vehicles too: up to 1 is read as a fraction, as for the ammo boxes. The log line
-// gives each class's percents: once a host's log shows a build's rows, the guard for 0 can go.
+// spawner Blueprint's, and a vehicle that isn't listed stays (7.20: goes). An entry without a row keeps its vehicles too:
+// one never filled in (Value 0), and one whose row is missing (Value alone, 1: up to 1 is read as a fraction, as for the
+// ammo boxes). A row that reads 0 takes them all, as in 7.20: 14.00's paks still have the game data of modes from then,
+// Team Rumble's with no shopping cart (golf cart and Quadcrasher 10), Slide's and the tournaments' with no land vehicle.
+// The log line gives each class's percents.
 static void RollListedVehicles(AFortGameModeAthena* GameMode)
 {
     UWorld* World = GameMode->GetWorld();
@@ -422,7 +424,9 @@ static void RollListedVehicles(AFortGameModeAthena* GameMode)
             const float MinPercent = FMath::Clamp(MinValue * Scale, 0.0f, 1.0f);
             const float MaxPercent = FMath::Clamp(MaxValue * Scale, 0.0f, 1.0f);
             const float SpawnPercent = FMath::FRand() * (MaxPercent - MinPercent) + MinPercent;
-            if (MaxValue > 0.0f && SpawnPercent < FMath::FRand() && Vehicle->Destroy())
+            // Only a row can make 0 of a Value that isn't.
+            const bool bHasPercent = MaxValue > 0.0f || static_cast<float>(Max.Value) != 0.0f;
+            if (bHasPercent && SpawnPercent < FMath::FRand() && Vehicle->Destroy())
             {
                 ++Destroyed;
                 continue;

@@ -6,7 +6,8 @@
 #include "UObject/UObjectGlobals.h"
 
 // The row's curve at InXY (FCurveTableRowHandle::Eval, through DataTableFunctionLibrary::EvaluateCurveTableRow): unset when
-// the handle has no table or the table no such row.
+// the handle has no table or the table no such row: the engine's body sets RowNotFound for both (5.41 0x2494BD0, 6.00 0x24F42C0,
+// 7.40 0x28234A0), an empty table included, and RowFound only with a curve's value.
 static TOptional<float> EvaluateCurveTableRow(const FCurveTableRowHandle& RowHandle, float InXY)
 {
     UCurveTable* CurveTable = RowHandle.CurveTable;
@@ -24,11 +25,13 @@ static TOptional<float> EvaluateCurveTableRow(const FCurveTableRowHandle& RowHan
     Reflection::FParams Params(Evaluate, true);
     // EEvaluateCurveTableResult::RowFound is 0.
     if (!Params.Set(L"CurveTable", reinterpret_cast<UObject*>(CurveTable)) || !Params.Set(L"RowName", static_cast<FName>(RowHandle.RowName)) || !Params.Set(L"InXY", InXY)
-        || !Params.Call(LibraryDefault) || Params.Take<uint8_t>(L"OutResult") != 0)
+        || !Params.Call(LibraryDefault))
     {
         return {};
     }
-    return Params.Take<float>(L"OutXY");
+    const uint8_t* const OutResult = Params.Get<uint8_t>(L"OutResult");
+    const float* const OutXY = Params.Get<float>(L"OutXY");
+    return OutResult && OutXY && *OutResult == 0 ? TOptional<float>(*OutXY) : TOptional<float>();
 }
 
 float FScalableFloat::GetValueAtLevel(float Level) const

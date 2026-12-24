@@ -1092,6 +1092,19 @@ namespace Finder
         int32_t BoostOffset = 0;
     };
     bool ResolveOctopusCollisionLive(FOctopusCollisionCalls& OutCalls);
+    // 7.00+: the calls AFortAthenaFerretVehicle makes for a building piece it went through. False (with an error) where they
+    // aren't found.
+    struct FFerretSmashedThroughCalls
+    {
+        // The call of the empty AFortAthenaVehicle::AddImpact; null where the compiler dropped it.
+        uint8_t* AddImpact = nullptr;
+        // Up to 11.31: the call of the Blueprint event SmashedThroughBuildingPiece, and the event's function.
+        uint8_t* SmashedThroughBuildingPiece = nullptr;
+        void* SmashedThroughBuildingPieceFunction = nullptr;
+        // 12.00+: the slot of HandleSmashedThroughBuildingPiece.
+        int32_t HandleSmashedThroughBuildingPieceIndex = -1;
+    };
+    bool ResolveFerretSmashedThroughLive(FFerretSmashedThroughCalls& OutCalls);
     bool ResolveScoreBuildingConstructionLive();
     bool ResolveGetPoiTagsForLive();
     bool ResolveBuildingRestorationLive(ptrdiff_t EditingPlayerOffset);

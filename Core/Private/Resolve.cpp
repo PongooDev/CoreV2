@@ -20548,6 +20548,75 @@ bool Finder::ResolveOctopusCollisionLive(FOctopusCollisionCalls& OutCalls)
     return true;
 }
 
+bool Finder::ResolveFerretSmashedThroughLive(FFerretSmashedThroughCalls& OutCalls)
+{
+    const FName EventName(L"SmashedThroughBuildingPiece", FNAME_Find);
+    void** const VehicleVTable = CdoVTable(L"/Script/FortniteGame.FortAthenaVehicle");
+    void** const PlaneVTable = CdoVTable(L"/Script/FortniteGame.FortAthenaFerretVehicle");
+    // Has an event of that name too.
+    void** const QuadVTable = CdoVTable(L"/Script/FortniteGame.FortAthenaAntelopeVehicle");
+    // The event's thunk loads its name: mov rdx, [rip+Name].
+    const auto LoadsEventName = [&EventName](uintptr_t Instruction)
+    {
+        const void* const Name = BodyIs(Instruction, { 0x48, 0x8B, 0x15 }) ? reinterpret_cast<const void*>(RelativeTarget(Instruction, 3, 7)) : nullptr;
+        return Name && IsReadable(Name, sizeof(FName)) && *static_cast<const FName*>(Name) == EventName;
+    };
+    const auto CallsReturnFalse = [](uintptr_t Instruction) { return Byte(Instruction) == 0xE8 && BodyIs(RelativeTarget(Instruction, 1, 5), { 0x32, 0xC0, 0xC3 }); };
+    for (int32_t Index = 0; VehicleVTable && PlaneVTable && !EventName.IsNone() && !OutCalls.AddImpact && !OutCalls.SmashedThroughBuildingPiece && Index < 0x400; ++Index)
+    {
+        const uintptr_t Entry = VTableEntry(PlaneVTable, Index);
+        // The table's end: what follows is another class's.
+        if ((!Entry && !IsCoreFunction(reinterpret_cast<uintptr_t>(PlaneVTable[Index]))) || PlaneVTable + Index == QuadVTable)
+        {
+            break;
+        }
+        if (!Entry || PlaneVTable[Index] == VehicleVTable[Index])
+        {
+            continue;
+        }
+        // 12.00+: HandleSmashedThroughBuildingPiece, AddImpact(CachedSpeed * scale, ImpactNormal, 0, true) and the event as its tail
+        // jump (12.61 0x18DE6A0, the call at 0x18DE6EA; 13.00 0x1CE0B60, 0x1CE0BAA; 21.40 0x148E187A0). 12.00's (0x176C5C0) is the
+        // tail jump alone.
+        static constexpr size_t MaxInstructions = 0x30;
+        if (TraceFind(Entry, MaxInstructions, LoadsEventName))
+        {
+            OutCalls.HandleSmashedThroughBuildingPieceIndex = Index;
+            OutCalls.AddImpact = reinterpret_cast<uint8_t*>(TraceFind(Entry, MaxInstructions, CallsReturnFalse));
+            break;
+        }
+        // 7.00 to 11.31: inside the hit handler (7.40 slot 0x14A, 0xD11FF0; 8.51 0x153, 0xF47250; 9.41 0x13A, 0x1109BB0; 10.40 0x13B,
+        // 0x116E8D0; 11.31 0x141, 0x14BADA0). The event is called first (7.40 0xD132DC, 9.41 0x110AF02), AddImpact right behind it
+        // (8.51 0xF48403, 10.40 0x116FB26, 11.31 0x14BBF80), but not on 7.40 and 9.41.
+        const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = DecodedDirectCalls(Entry);
+        for (size_t Event = 0; Event < Calls.size() && !OutCalls.SmashedThroughBuildingPiece; ++Event)
+        {
+            const auto& [Call, Target] = Calls[Event];
+            const uintptr_t End = FunctionStart(Target) == Target ? FunctionEnd(Target) : 0;
+            bool bEvent = false;
+            for (uintptr_t Load = End > Target && End - Target < 0x100 ? FindInstruction(Target, End, { 0x48, 0x8B, 0x15 }) : 0; Load && !bEvent; Load = FindInstruction(Load + 1, End, { 0x48, 0x8B, 0x15 }))
+            {
+                bEvent = LoadsEventName(Load);
+            }
+            if (bEvent)
+            {
+                OutCalls.SmashedThroughBuildingPiece = reinterpret_cast<uint8_t*>(Call);
+                OutCalls.SmashedThroughBuildingPieceFunction = reinterpret_cast<void*>(Target);
+                const uintptr_t Next = Event + 1 < Calls.size() ? Calls[Event + 1].first : 0;
+                OutCalls.AddImpact = Next > Call && Next - Call < 0x48 && CallsReturnFalse(Next) ? reinterpret_cast<uint8_t*>(Next) : nullptr;
+            }
+        }
+    }
+    if (OutCalls.HandleSmashedThroughBuildingPieceIndex < 0 && !OutCalls.SmashedThroughBuildingPiece)
+    {
+        Log::Error(L"Finder: the plane's AFortAthenaVehicle::AddImpact call not found, it takes no damage from the buildings it flies through");
+        return false;
+    }
+    const auto Rva = [](const void* Address) { return Address ? reinterpret_cast<uintptr_t>(Address) - ImageBase() : 0; };
+    Log::Info(L"Finder: the plane calls AFortAthenaVehicle::AddImpact at 0x{:X}, SmashedThroughBuildingPiece (0x{:X}) at 0x{:X}; HandleSmashedThroughBuildingPiece slot {}", Rva(OutCalls.AddImpact),
+        Rva(OutCalls.SmashedThroughBuildingPieceFunction), Rva(OutCalls.SmashedThroughBuildingPiece), OutCalls.HandleSmashedThroughBuildingPieceIndex);
+    return true;
+}
+
 bool Finder::ResolveScoreBuildingConstructionLive()
 {
     static bool bSearched = false;

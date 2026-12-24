@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Athena/FortAthenaVehicle.h"
+#include "Athena/FortAthenaFerretVehicle.h"
 #include "AbilitySystemBlueprintLibrary.h"
 #include "AbilitySystemComponent.h"
 #include "Components/PrimitiveComponent.h"
@@ -344,6 +345,12 @@ static void RestoreStrippedImplementation(const wchar_t* Name, UFunction* Functi
 
 UFortVehicleConfigs* AFortAthenaVehicle::GetVehicleConfigs() const
 {
+    if (Natives::IFortVehicleInterface_GetVehicleConfigsIndex < 0)
+    {
+        // Found for 13.00+ only. Before it the plane alone takes impacts, and it keeps its configs itself.
+        const AFortAthenaFerretVehicle* const Plane = Cast<AFortAthenaFerretVehicle>(reinterpret_cast<UObject*>(const_cast<AFortAthenaVehicle*>(this)));
+        return Plane ? Plane->FortFerretVehicleConfigs : nullptr;
+    }
     uint8_t* const Interface = reinterpret_cast<uint8_t*>(const_cast<AFortAthenaVehicle*>(this)) + Natives::AFortAthenaVehicle_VehicleInterfaceOffset;
     return CallVirtual<UFortVehicleConfigs*>(Interface, Natives::IFortVehicleInterface_GetVehicleConfigsIndex);
 }
@@ -579,21 +586,19 @@ static int32_t PreviousLinearVelocityOffset = -1;
 // Empty in 12.61, 13.00 (slot 0x16C) and 21.40 (0x148e8a510) alike, so the sum is a best guess from the configs' names and
 // values. ImpactDamagePerImpulse (0.017; the Choppa's 0.1) is per cm/s the vehicle loses in the hit: 100
 // km/h straight into a wall is 47 of MaxImpactDamage's 100. The reduction is per km/h along the surface, so a scrape costs less.
-void AFortAthenaVehicle::ApplyImpactDamage(const FVehicleImpactBucket& Impact)
+void AFortAthenaVehicle::ApplyImpactDamage(const FVehicleImpactBucket& Impact, float TransverseSpeed)
 {
 #if WITH_SERVER_CODE
     const UFortPhysicsVehicleConfigs* const Configs = Cast<UFortPhysicsVehicleConfigs>(reinterpret_cast<UObject*>(GetVehicleConfigs()));
-    const UPrimitiveComponent* const Body = Cast<UPrimitiveComponent>(reinterpret_cast<UObject*>(GetRootComponent()));
     UFortGameData* const GameData = UFortGameData::HasVehicleImpactDamageTemplateGE() ? UFortAssetManager::Get().GetGameData() : nullptr;
-    if (!Configs || !Body || !GameData)
+    if (!Configs || !GameData)
     {
         return;
     }
-    // The Choppa's own is 0 on the ground, and DamagePerImpulseWhileCritical for the first impact of its fall.
-    const float DamagePerImpulse = CallVirtual<float>(this, GetImpactDamagePerImpulseIndex);
-    const FVector Velocity = Body->GetPhysicsLinearVelocity();
-    const FVector Transverse = Velocity - Impact.BucketNormal * (Velocity | Impact.BucketNormal);
-    const float Reduction = FMath::Min(Transverse.Size() / CmsPerKmh * Configs->ImpactReductionPerTransverseVelocity, Configs->MaxImpactDamageReduction);
+    // The Choppa's own is 0 on the ground, and DamagePerImpulseWhileCritical for the first impact of its fall. The slot
+    // is found for 13.00+ only; the plane has no override.
+    const float DamagePerImpulse = GetImpactDamagePerImpulseIndex >= 0 ? CallVirtual<float>(this, GetImpactDamagePerImpulseIndex) : Configs->ImpactDamagePerImpulse;
+    const float Reduction = FMath::Min(TransverseSpeed / CmsPerKmh * Configs->ImpactReductionPerTransverseVelocity, Configs->MaxImpactDamageReduction);
     const float Damage = FMath::Min(Impact.CurrentImpact * DamagePerImpulse, Configs->MaxImpactDamage) - Reduction;
     UE_LOG(LogVehicles, Log, TEXT("%s hit something at %.0f km/h%s: %.1f damage (%.4f per cm/s, %.1f off for the scrape)"), *GetName(), Impact.CurrentImpact / CmsPerKmh,
         Impact.bIsFallingImpact ? TEXT(", falling") : TEXT(""), FMath::Max(Damage, 0.0f), DamagePerImpulse, Reduction);
@@ -604,7 +609,8 @@ void AFortAthenaVehicle::ApplyImpactDamage(const FVehicleImpactBucket& Impact)
 
     // The riders first: the vehicle's death puts them out.
     UClass* const DamageEffect = GameData->VehicleImpactDamageTemplateGE.LoadSynchronous();
-    const float PlayerDamage = bCanPassengerPawnsTakeDamage ? Damage * Configs->PlayerImpactDamageMultiplier : 0.0f;
+    // 7.40 has the multiplier and no such flag.
+    const float PlayerDamage = !Member_bCanPassengerPawnsTakeDamage.IsAvailable() || bCanPassengerPawnsTakeDamage ? Damage * Configs->PlayerImpactDamageMultiplier : 0.0f;
     Reflection::FParams Passengers(FindStaticFunction_GetAllPassengers(), true);
     if (PlayerDamage > 0.0f && Passengers.Call(this))
     {
@@ -634,6 +640,65 @@ void AFortAthenaVehicle::ApplyImpactDamage(const FVehicleImpactBucket& Impact)
 #endif
 }
 
+bool AFortAthenaVehicle::HasAddImpact()
+{
+    return StaticClass() && UFortPhysicsVehicleConfigs::HasImpactDamage() && UFortGameData::HasVehicleImpactDamageTemplateGE() && Member_CachedSpeed.IsAvailable()
+        && Member_bIgnoreNextFallingDamage.IsAvailable() && FindStaticFunction_GetAllPassengers() && FindStaticFunction_OnImpactDamageApplied();
+}
+
+// "return false" in 8.51 (0x31C010), 10.40, 11.31 and 21.40 (0x148E86890). Best guess, as the buckets' names have it: hits from
+// one side within ImpactBucketTimeout are one impact.
+bool AFortAthenaVehicle::AddImpact(float ImpactMagnitude, const FVector& ImpactNormal, float TransverseSpeed, bool bIsFallingImpact)
+{
+#if WITH_SERVER_CODE
+    const UFortPhysicsVehicleConfigs* const Configs = Cast<UFortPhysicsVehicleConfigs>(reinterpret_cast<UObject*>(GetVehicleConfigs()));
+    const UWorld* const World = GetWorld();
+    // Not a number fails too.
+    if (Role != ROLE_Authority || !Configs || !World || !(ImpactMagnitude >= Configs->MinImpactMagnitudeToDealDamageKmH * CmsPerKmh))
+    {
+        return false;
+    }
+    if (bIsFallingImpact && ((Member_bIgnoreAllFallingDamage.IsAvailable() && bIgnoreAllFallingDamage) || bIgnoreNextFallingDamage))
+    {
+        bIgnoreNextFallingDamage = false;
+        return false;
+    }
+
+    const float Now = World->GetTimeSeconds();
+    const FObjectKey Vehicle(reinterpret_cast<const UObject*>(this));
+    for (int32_t Index = ImpactBuckets.Num() - 1; Index >= 0; --Index)
+    {
+        // Out of time, or from a world before this one.
+        const FVehicleImpactBucket& Earlier = ImpactBuckets[Index].Value;
+        if (Earlier.CurrentTimeout <= Now || Earlier.CurrentTimeout > Now + ImpactBucketTimeout)
+        {
+            ImpactBuckets.RemoveAt(Index);
+        }
+        else if (ImpactBuckets[Index].Key == Vehicle && (Earlier.BucketNormal | ImpactNormal) >= ImpactBucketDot)
+        {
+            return false;
+        }
+    }
+    FVehicleImpactBucket Bucket;
+    Bucket.CurrentImpact = ImpactMagnitude;
+    Bucket.CurrentTimeout = Now + ImpactBucketTimeout;
+    Bucket.BucketNormal = ImpactNormal;
+    Bucket.bIsFallingImpact = bIsFallingImpact;
+    Bucket.bHasBeenApplied = true;
+    ImpactBuckets.Add({ Vehicle, Bucket });
+
+    ApplyImpactDamage(Bucket, TransverseSpeed);
+    // The Choppa's override: the empty Super, then bImpactedWhileCritical.
+    if (ApplyImpactDamageIndex >= 0)
+    {
+        CallVirtual<void>(this, ApplyImpactDamageIndex, &Bucket);
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
 // Epic fills the buckets in AFortAthenaVehicle::DispatchPhysicsCollisionHit (13.00 slot 0x91, 0x1D02670) and applies them
 // from there or the tick. The builds keep that function without the step, and nothing calls ApplyImpactDamage any more, so
 // there is no call to restore: Core hears the same hit from the OnActorHit its Super broadcasts at its end.
@@ -644,8 +709,7 @@ void AFortAthenaVehicle::OnVehicleHit(AActor* OtherActor, const FVector& NormalI
     UObject* const Other = reinterpret_cast<UObject*>(OtherActor);
     const UPrimitiveComponent* const Body = Cast<UPrimitiveComponent>(reinterpret_cast<UObject*>(GetRootComponent()));
     const UFortPhysicsVehicleConfigs* const Configs = Cast<UFortPhysicsVehicleConfigs>(reinterpret_cast<UObject*>(GetVehicleConfigs()));
-    const UWorld* const World = GetWorld();
-    if (Role != ROLE_Authority || !Configs || !World || !Body || (Other && Other->IsA(AFortPawn::StaticClass())))
+    if (Role != ROLE_Authority || !Configs || !Body || (Other && Other->IsA(AFortPawn::StaticClass())))
     {
         return;
     }
@@ -666,7 +730,8 @@ void AFortAthenaVehicle::OnVehicleHit(AActor* OtherActor, const FVector& NormalI
     // the surface, or into the other vehicle, and a full bounce, the most DispatchPhysicsCollisionHit leaves a vehicle too.
     const FVector OtherVelocity = Other && Other->IsA(StaticClass()) ? PreviousVelocity(Other) : FVector(0.0f, 0.0f, 0.0f);
     const float ImpactSpeed = (OtherVelocity - PreviousLinearVelocity) | Normal;
-    const float Impact = FMath::Min((Body->GetPhysicsLinearVelocity() - PreviousLinearVelocity) | Normal, ImpactSpeed * 2.0f);
+    const FVector Velocity = Body->GetPhysicsLinearVelocity();
+    const float Impact = FMath::Min((Velocity - PreviousLinearVelocity) | Normal, ImpactSpeed * 2.0f);
     if (Impact < Configs->MinImpactMagnitudeToDealDamageKmH * CmsPerKmh)
     {
         return;
@@ -678,42 +743,8 @@ void AFortAthenaVehicle::OnVehicleHit(AActor* OtherActor, const FVector& NormalI
     {
         return;
     }
-    const bool bFalling = Normal.Z >= ImpactBucketDot;
-    if (bFalling && (bIgnoreAllFallingDamage || bIgnoreNextFallingDamage))
-    {
-        bIgnoreNextFallingDamage = false;
-        return;
-    }
-
-    const float Now = World->GetTimeSeconds();
-    const FObjectKey Vehicle(reinterpret_cast<const UObject*>(this));
-    for (int32_t Index = ImpactBuckets.Num() - 1; Index >= 0; --Index)
-    {
-        // Out of time, or from a world before this one.
-        const FVehicleImpactBucket& Earlier = ImpactBuckets[Index].Value;
-        if (Earlier.CurrentTimeout <= Now || Earlier.CurrentTimeout > Now + ImpactBucketTimeout)
-        {
-            ImpactBuckets.RemoveAt(Index);
-        }
-        else if (ImpactBuckets[Index].Key == Vehicle && (Earlier.BucketNormal | Normal) >= ImpactBucketDot)
-        {
-            return;
-        }
-    }
-    FVehicleImpactBucket Bucket;
-    Bucket.CurrentImpact = Impact;
-    Bucket.CurrentTimeout = Now + ImpactBucketTimeout;
-    Bucket.BucketNormal = Normal;
-    Bucket.bIsFallingImpact = bFalling;
-    Bucket.bHasBeenApplied = true;
-    ImpactBuckets.Add({ Vehicle, Bucket });
-
-    ApplyImpactDamage(Bucket);
-    // The Choppa's override: the empty Super, then bImpactedWhileCritical.
-    if (ApplyImpactDamageIndex >= 0)
-    {
-        CallVirtual<void>(this, ApplyImpactDamageIndex, &Bucket);
-    }
+    const FVector Transverse = Velocity - Normal * (Velocity | Normal);
+    AddImpact(Impact, Normal, Transverse.Size(), Normal.Z >= ImpactBucketDot);
 #endif
 }
 

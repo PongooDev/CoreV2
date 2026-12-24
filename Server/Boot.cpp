@@ -61,6 +61,7 @@
 #include "Athena/FortAthenaVehicleSpawner.h"
 #include "Quests/QuestInteractableComponent.h"
 #include "Athena/NightNightBase.h"
+#include "Athena/FortAthenaFerretVehicle.h"
 #include "Athena/FortOctopusVehicle.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortIndicatedActorManagementLibrary.h"
@@ -915,6 +916,8 @@ static void InstallHooks()
             AFortOctopusVehicle::HookDispatchPhysicsCollisionHit();
             // ... and the towhook aim its driver sends (ServerUpdateTowhook_Implementation, stripped).
             AFortOctopusVehicle::HookVTables();
+            // The X-4 Stormwing: the damage it takes from the buildings it flies through (AddImpact, stripped).
+            AFortAthenaFerretVehicle::HookCallSites();
             Finder::ResolveAthenaHeroLive();
             ABuildingTrap::HookVTables();
             ABuildingItemCollectorActor::HookVTables();

@@ -77,7 +77,8 @@ public:
 
 class UFortPhysicsVehicleConfigs : public UFortVehicleConfigs
 {
-    DefineUnrealClass(UFortPhysicsVehicleConfigs, FortniteGame)
+    // 7.40's and 8.51's UFortVehicleConfigs has these members itself.
+    DefineRenamedUnrealClass(UFortPhysicsVehicleConfigs, FortVehicleConfigs, FortniteGame)
 
 public:
     DefineUProperty(float, ImpactDamageSafeDegrees)
@@ -131,6 +132,8 @@ class AFortAthenaVehicle : public APawn
     DefineBitfieldUProperty(bIgnoreAllFallingDamage)
     DefineBitfieldUProperty(bIgnoreNextFallingDamage)
     DefineBitfieldUProperty(bCanPassengerPawnsTakeDamage)
+    // cm/s
+    DefineOptionalUProperty(float, CachedSpeed)
     DefineUFunction(GetAllPassengers)
     DefineUProperty(FGameplayTagContainer, GameplayTags)
     // 13.00+: the seats' riders have left or taken one (dynamic; the vehicle's interface, the pawn, the seat).
@@ -202,8 +205,12 @@ public:
     // 21.40's name and signature: the part of that shape goes, whatever health it has left.
     void BreakDamageablePart(const FName& ShapeName);
 
-    // 13.00+: what a collision does to the vehicle's health and its riders' (21.40's name and signature), stripped.
-    void ApplyImpactDamage(const FVehicleImpactBucket& Impact);
+    // What a collision does to the vehicle's health and its riders', stripped. 21.40's names; its ApplyImpactDamage takes the
+    // bucket alone, and nothing is left to tell what it did with AddImpact's TransverseSpeed. Speeds in cm/s.
+    bool AddImpact(float ImpactMagnitude, const FVector& ImpactNormal, float TransverseSpeed, bool bIsFallingImpact);
+    void ApplyImpactDamage(const FVehicleImpactBucket& Impact, float TransverseSpeed);
+    // Whether the build reflects what AddImpact needs (7.00+).
+    static bool HasAddImpact();
 
     static void HookVTables();
     // After UFortVehicleSeatWeaponComponent::HookVTables, which finds the seat weapon's slots.

@@ -305,6 +305,20 @@ void AFortPlayerControllerAthena::GiveLoadoutPickaxe()
 #endif
 }
 
+void AFortPlayerControllerAthena::SwapLoadoutPickaxe()
+{
+    // In a playlist without a pickaxe the harvesting slot holds something else, which stays: Party Royale's
+    // WID_EventMode_Activator (UFortGameFrameworkComponent_EventMode) was gone after a phone booth (#1216).
+    const FFortItemEntry* const OldPickaxe = PlaylistRequiresPickaxe() ? FindPickaxeEntry(nullptr) : nullptr;
+    const UFortWorldItemDefinition* const NewPickaxe = OldPickaxe ? GetLoadoutPickaxe() : nullptr;
+    if (NewPickaxe && static_cast<UFortItemDefinition*>(OldPickaxe->ItemDefinition) != NewPickaxe)
+    {
+        const FGuid OldGuid = OldPickaxe->ItemGuid;
+        RemoveInventoryItem(OldGuid, 1, true, true);
+        GiveLoadoutPickaxe();
+    }
+}
+
 bool AFortPlayerControllerAthena::PlaylistRequiresPickaxe() const
 {
     UWorld* const World = GetWorld();

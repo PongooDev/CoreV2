@@ -1692,15 +1692,7 @@ static void WearLoadoutCosmetic(AFortPlayerControllerAthena* Controller, FSkin* 
 
     if (Slot->GetFName() == FName(L"Pickaxe", FNAME_Find))
     {
-        // The harvesting tool the loadout's pickaxe gives (GetLoadoutPickaxe) takes the inventory's one's place.
-        const FFortItemEntry* const Old = Controller->FindPickaxeEntry(nullptr);
-        const UFortWorldItemDefinition* const NewTool = Controller->GetLoadoutPickaxe();
-        if (Old && NewTool && static_cast<UFortItemDefinition*>(Old->ItemDefinition) != NewTool)
-        {
-            const FGuid OldGuid = Old->ItemGuid;
-            Controller->RemoveInventoryItem(OldGuid, 1, true, true);
-            Controller->GiveLoadoutPickaxe();
-        }
+        Controller->SwapLoadoutPickaxe();
     }
     if (Slot->GetFName() == FName(L"Backpack", FNAME_Find))
     {

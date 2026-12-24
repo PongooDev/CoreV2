@@ -805,15 +805,7 @@ void AFortPlayerControllerZone::OnLoadoutRefreshQueryComplete(const FMcpQueryRes
         PartsState->ForceNetUpdate();
     }
 
-    // A new pickaxe takes the inventory's harvesting tool's place.
-    const FFortItemEntry* const OldPickaxe = Controller->FindPickaxeEntry(nullptr);
-    const UFortWorldItemDefinition* const NewPickaxe = OldPickaxe ? Controller->GetLoadoutPickaxe() : nullptr;
-    if (NewPickaxe && static_cast<UFortItemDefinition*>(OldPickaxe->ItemDefinition) != NewPickaxe)
-    {
-        const FGuid OldGuid = OldPickaxe->ItemGuid;
-        Controller->RemoveInventoryItem(OldGuid, 1, true, true);
-        Controller->GiveLoadoutPickaxe();
-    }
+    Controller->SwapLoadoutPickaxe();
     UE_LOG(LogFortPlayerController, Log, TEXT("ServerRequestLoadoutRefresh: %s's loadout refreshed (outfit %s)"), *GetNameSafe(this),
         *GetNameSafe(reinterpret_cast<UObject*>(static_cast<UAthenaCharacterItemDefinition*>(Controller->GetCosmeticLoadout()->Character))));
 #endif

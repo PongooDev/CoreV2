@@ -600,8 +600,8 @@ void AFortAthenaVehicle::ApplyImpactDamage(const FVehicleImpactBucket& Impact, f
     const float DamagePerImpulse = GetImpactDamagePerImpulseIndex >= 0 ? CallVirtual<float>(this, GetImpactDamagePerImpulseIndex) : Configs->ImpactDamagePerImpulse;
     const float Reduction = FMath::Min(TransverseSpeed / CmsPerKmh * Configs->ImpactReductionPerTransverseVelocity, Configs->MaxImpactDamageReduction);
     const float Damage = FMath::Min(Impact.CurrentImpact * DamagePerImpulse, Configs->MaxImpactDamage) - Reduction;
-    UE_LOG(LogVehicles, Log, TEXT("%s hit something at %.0f km/h%s: %.1f damage (%.4f per cm/s, %.1f off for the scrape)"), *GetName(), Impact.CurrentImpact / CmsPerKmh,
-        Impact.bIsFallingImpact ? TEXT(", falling") : TEXT(""), FMath::Max(Damage, 0.0f), DamagePerImpulse, Reduction);
+    UE_LOG(LogVehicles, Log, TEXT("%s hit something at %.0f km/h%s: %.1f damage (%.4f per cm/s, %.1f off for the scrape; its riders take %.3f of it)"), *GetName(), Impact.CurrentImpact / CmsPerKmh,
+        Impact.bIsFallingImpact ? TEXT(", falling") : TEXT(""), FMath::Max(Damage, 0.0f), DamagePerImpulse, Reduction, Configs->PlayerImpactDamageMultiplier);
     if (Damage <= 0.0f)
     {
         return;

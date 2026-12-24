@@ -2,7 +2,10 @@
 #include "Athena/FortAthenaFerretVehicle.h"
 #include "Finder.h"
 #include "Hooks.h"
+#include "Logging/LogMacros.h"
 #include "ReflectionParams.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortVehicle, Log, All);
 
 static Finder::FFerretSmashedThroughCalls SmashedThroughCalls;
 
@@ -51,8 +54,13 @@ void AFortAthenaFerretVehicle::HookCallSites()
 {
 #if WITH_SERVER_CODE
     // 7.00+
-    if (!StaticClass() || !HasAddImpact() || !UFortFerretVehicleConfigs::HasImpactScaleWhenBoosting() || !Member_FortFerretVehicleConfigs.IsAvailable() || !FindStaticFunction_IsBoosting())
+    if (!StaticClass())
     {
+        return;
+    }
+    if (!HasAddImpact() || !UFortFerretVehicleConfigs::HasImpactScaleWhenBoosting() || !Member_FortFerretVehicleConfigs.IsAvailable() || !FindStaticFunction_IsBoosting())
+    {
+        UE_LOG(LogFortVehicle, Warning, TEXT("The Stormwing takes no damage from buildings: this build lacks a class, member or function it needs"));
         return;
     }
     if (!Finder::ResolveFerretSmashedThroughLive(SmashedThroughCalls))

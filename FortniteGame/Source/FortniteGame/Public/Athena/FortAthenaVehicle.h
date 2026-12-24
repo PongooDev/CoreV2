@@ -78,7 +78,7 @@ public:
 class UFortPhysicsVehicleConfigs : public UFortVehicleConfigs
 {
     // 7.40's and 8.51's UFortVehicleConfigs has these members itself.
-    DefineRenamedUnrealClass(UFortPhysicsVehicleConfigs, FortVehicleConfigs, FortniteGame)
+    DefineRenamedUnrealClass(UFortPhysicsVehicleConfigs, UFortVehicleConfigs, FortniteGame)
 
 public:
     DefineUProperty(float, ImpactDamageSafeDegrees)

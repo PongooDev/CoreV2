@@ -70,6 +70,7 @@
 #include "CoreGlobals.h"
 #include "Engine/DataTable.h"
 #include "Engine/EngineTypes.h"
+#include "Engine/Level.h"
 #include "Engine/LevelStreaming.h"
 #include "Engine/NetConnection.h"
 #include "Engine/NetDriver.h"
@@ -249,6 +250,15 @@ static TArray<ABuildingContainer*> GetPlacedContainers(UWorld* World)
         }
     }
     return Containers;
+}
+
+// False while a streamed level isn't in the world yet: its containers can still be at the world's origin
+// (WaitForLevelShown, Building/BuildingContainer.cpp), outside any Hot Spot, and initialize again as it is shown.
+static bool IsInShownLevel(const ABuildingContainer* Container)
+{
+    ULevel* const Level = ULevel::HasIsVisible() ? Container->GetLevel() : nullptr;
+    UWorld* const World = Level ? Container->GetWorld() : nullptr;
+    return !World || Level == World->PersistentLevel || Level->bIsVisible;
 }
 
 // Keeps a share of the world's placed ContainerClass between the two spawn percents, picked at random once a match,
@@ -481,8 +491,8 @@ static bool KeepsAllAtZero(const FScalableFloat& MinSpawnPercent, const FScalabl
     return bKeepsAll;
 }
 
-// AlreadyRolled: the placed containers an earlier pass of this match rolled, left as they are.
-static void ApplySpawnPercents(AFortGameModeAthena* GameMode, const TSet<FWeakObjectPtr>& AlreadyRolled = TSet<FWeakObjectPtr>())
+// The spawn percents of the match's playlist, for PlacedContainers.
+static void ApplySpawnPercents(AFortGameModeAthena* GameMode, TArray<ABuildingContainer*> PlacedContainers)
 {
     UWorld* World = GameMode->GetWorld();
     AFortAthenaMapInfo* MapInfo = AFortAthenaMapInfo::StaticClass() ? FindMapInfo(World) : nullptr;
@@ -491,22 +501,6 @@ static void ApplySpawnPercents(AFortGameModeAthena* GameMode, const TSet<FWeakOb
         return;
     }
     UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the chests' and ammo boxes' spawn percents are playlist %d's"), static_cast<int32_t>(GameMode->CurrentPlaylistId));
-    TArray<ABuildingContainer*> PlacedContainers;
-    for (ABuildingContainer* const Container : GetPlacedContainers(World))
-    {
-        if (!AlreadyRolled.Contains(FWeakObjectPtr(Container)))
-        {
-            PlacedContainers.Add(Container);
-        }
-    }
-    if (AlreadyRolled.Num() > 0)
-    {
-        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %d placed containers came after the playlist's roll and roll now"), PlacedContainers.Num());
-        if (PlacedContainers.Num() == 0)
-        {
-            return;
-        }
-    }
     // The Hot Spots' containers have percents of their own, which no client code reads, as with the others'. The places are
     // the build's pick: AFortPoiManager::BuildPOIGrid (9.41 0x1207650, 10.40 0x1298380), from OnPlaylistDataLoaded, which
     // the game state calls before it broadcasts OnCurrentPlaylistLoaded (9.41 0x1192754 then 0x119F380, 10.40 0x1218BFA
@@ -897,7 +891,7 @@ void AFortGameModeAthena::ApplyContainerSpawnPercents()
         MatchEventsOf(this).bSpawnPercentsWaitForAircraft = true;
         return;
     }
-    ApplySpawnPercents(this);
+    ApplySpawnPercents(this, GetPlacedContainers(GetWorld()));
     ApplyVehicleSpawnPercents(this);
 #endif
 }
@@ -4250,10 +4244,30 @@ static void CheckMatchPlaylist(AFortGameModeAthena* Athena)
     SetGameModeTimer(Athena, Events.PlaylistTimer, MatchPlaylistCheckInterval, &CheckMatchPlaylist);
 }
 
+// The playlist's Supply Llamas, once its additional levels are in, so that none is put where one of their buildings comes:
+// their streaming starts with the playlist's own load, and OnCurrentPlaylistLoaded doesn't wait for it. Else as the warmup
+// starts (ReadyToStartMatch waits for those levels), or at the bus.
+static void SpawnPlaylistLlamas(AFortGameModeAthena* Athena)
+{
+    FMatchEvents& Events = MatchEventsOf(Athena);
+    const AFortGameStateAthena* const GameState = AthenaGameStateOf(Athena);
+    if (!GameState || Events.PlaylistRolledFor < 0 || Events.bPlaylistSpawnedLlamas)
+    {
+        return;
+    }
+    if (!GameState->AreAllAdditionalPlaylistLevelsVisible())
+    {
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the Supply Llamas wait for the playlist's additional levels"));
+        return;
+    }
+    SpawnMapLlamas(Athena);
+    Events.bPlaylistSpawnedLlamas = true;
+}
+
 // The chests, ammo boxes and Supply Llamas of the match's playlist, before its players come. Epic's calls are
 // UpdateLootForBuildingContainers -> AFortAthenaMapInfo::UpdateBuildingContainerSpawns and OnPlaylistDataLoaded ->
 // AFortAthenaMapInfo::SpawnLlamas (21.40), just before the broadcast this follows. At the bus they held the game thread
-// 0.28 s as it set off (13.00: 2067 containers, 5 llamas). Containers of levels that come later (the playlist's own)
+// 0.28 s as it set off (13.00: 2067 containers, 5 llamas). Containers of levels that are shown later (the playlist's own)
 // roll at the bus. Not in Creative (Battle Lab too), whose bus phase keeps doing both.
 static void SpawnMapItemsFromPlaylist(AFortGameModeAthena* Athena)
 {
@@ -4274,14 +4288,25 @@ static void SpawnMapItemsFromPlaylist(AFortGameModeAthena* Athena)
     Events.PlaylistRolledFor = TablesPlaylistId;
     if (Events.bSpawnPercentsWaitForAircraft)
     {
+        TArray<ABuildingContainer*> Containers;
+        int32_t Hidden = 0;
         for (ABuildingContainer* const Container : GetPlacedContainers(Athena->GetWorld()))
         {
+            if (!IsInShownLevel(Container))
+            {
+                ++Hidden;
+                continue;
+            }
+            Containers.Add(Container);
             Events.PlaylistRolledContainers.Add(FWeakObjectPtr(Container));
         }
-        ApplySpawnPercents(Athena);
+        if (Hidden > 0)
+        {
+            UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %d placed containers' levels aren't shown yet, they roll at the bus"), Hidden);
+        }
+        ApplySpawnPercents(Athena, MoveTemp(Containers));
     }
-    SpawnMapLlamas(Athena);
-    Events.bPlaylistSpawnedLlamas = true;
+    SpawnPlaylistLlamas(Athena);
 }
 
 // From 4.4, the tick after the game state's OnCurrentPlaylistLoaded.
@@ -4936,7 +4961,22 @@ static void RunGamePhase(AFortGameModeAthena* Athena)
         if (Events.bSpawnPercentsWaitForAircraft)
         {
             Events.bSpawnPercentsWaitForAircraft = false;
-            ApplySpawnPercents(Athena, Events.PlaylistRolledContainers);
+            TArray<ABuildingContainer*> Containers;
+            for (ABuildingContainer* const Container : GetPlacedContainers(Athena->GetWorld()))
+            {
+                if (!Events.PlaylistRolledContainers.Contains(FWeakObjectPtr(Container)))
+                {
+                    Containers.Add(Container);
+                }
+            }
+            if (Events.PlaylistRolledContainers.Num() > 0)
+            {
+                UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %d placed containers came after the playlist's roll and roll now"), Containers.Num());
+            }
+            if (Containers.Num() > 0)
+            {
+                ApplySpawnPercents(Athena, MoveTemp(Containers));
+            }
             Events.PlaylistRolledContainers.Empty();
             ApplyVehicleSpawnPercents(Athena);
         }
@@ -4959,6 +4999,7 @@ static void RunGamePhase(AFortGameModeAthena* Athena)
         // The match is assigned before its players come: its playlist is the world's by the warmup, whatever told
         // Core.
         ApplyMatchPlaylist(Athena);
+        SpawnPlaylistLlamas(Athena);
     }
 
     SetMatchGarbageCollection(Athena, Phase >= EAthenaGamePhase::GetWarmup() && Phase < EAthenaGamePhase::GetEndGame());

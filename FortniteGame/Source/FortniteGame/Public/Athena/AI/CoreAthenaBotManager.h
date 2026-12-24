@@ -376,6 +376,8 @@ public:
     // island, a dead pawn), the god cheat's bIsInvulnerable, or its player's "unlimitedhealth" cheat (the cheat
     // manager's bUnlimitedHealth).
     static bool IsInvulnerable(AFortPawn* Victim);
+    // Whether a player was hurt by someone in the last few seconds (RefreshEnemies; the storm's damage doesn't count).
+    bool WasPlayerHurt(const AFortPawn* Player, float Now) const;
     // A bot hit Victim (LastBotAttackerOf).
     void NoteBotHit(FCoreAthenaBotController* Attacker, AFortPawn* Victim);
     // The player state of the bot that last hit Pawn, in the last few seconds, or null.
@@ -506,6 +508,7 @@ private:
     // Only as someone is taken out (OnPlayerRemoved, RemoveFromAliveBots), as the game runs its own.
     void CheckWinConditionLastManStanding(APawn* FinisherPawn, const UFortWeaponItemDefinition* FinishingWeapon, uint8_t DeathCause);
     void RefreshEnemies(float Now);
+    void WatchPlayer(AFortPawn* Pawn, float Now);
     void RefreshLoot(float Now);
     void UpdateBarrier();
     void RefreshSupplyDrops();
@@ -684,6 +687,14 @@ private:
         float DownedAt = 0.0f;
     };
     TArray<FDBNODown> DBNODowned;
+    // Each alive player's health and shield at the last look, and when they were last hurt inside the circle.
+    struct FPlayerWatch
+    {
+        TWeakObjectPtr<AFortPawn> Pawn;
+        float HealthShield = 0.0f;
+        float HurtTime = -100.0f;
+    };
+    TArray<FPlayerWatch> PlayerWatches;
     // Oldest first (a bot takes the front one).
     TArray<FBotLoadoutLoad> LoadoutLoads;
     TMap<int32_t, FAsyncLoadRequest> AsyncLoadRequests;

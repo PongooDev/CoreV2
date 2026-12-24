@@ -4349,6 +4349,7 @@ void FCoreAthenaBotManager::RefreshEnemies(float Now)
         if (Pawn)
         {
             EnemyPawns.Emplace(Pawn);
+            WatchPlayer(Pawn, Now);
         }
     }
     // The AI pawns (CoreV2 #446: bots took the Cube Monsters' hits and never fought back). AFortAIPawn is every build's
@@ -4384,6 +4385,38 @@ void FCoreAthenaBotManager::RefreshEnemies(float Now)
             DBNODowned.Add({ TWeakObjectPtr<AFortPawn>(Pawn), Now });
         }
     }
+}
+
+void FCoreAthenaBotManager::WatchPlayer(AFortPawn* Pawn, float Now)
+{
+    PlayerWatches.RemoveAll([](const FPlayerWatch& Watch) { return !Watch.Pawn.Get(); });
+    FPlayerWatch* Watch = PlayerWatches.FindByPredicate([Pawn](const FPlayerWatch& Entry) { return Entry.Pawn.Get() == Pawn; });
+    const float HealthShield = Pawn->GetHealth() + Pawn->GetShield();
+    if (!Watch)
+    {
+        FPlayerWatch NewWatch;
+        NewWatch.Pawn = Pawn;
+        NewWatch.HealthShield = HealthShield;
+        PlayerWatches.Add(NewWatch);
+        return;
+    }
+    if (HealthShield < Watch->HealthShield - 0.5f)
+    {
+        FVector Center;
+        float Radius = 0.0f;
+        const FVector Location = LocationOf(Pawn);
+        if (!GetCurrentSafeZone(Center, Radius) || FVector(Location.X - Center.X, Location.Y - Center.Y, 0.0f).Size() <= Radius)
+        {
+            Watch->HurtTime = Now;
+        }
+    }
+    Watch->HealthShield = HealthShield;
+}
+
+bool FCoreAthenaBotManager::WasPlayerHurt(const AFortPawn* Player, float Now) const
+{
+    const FPlayerWatch* const Watch = PlayerWatches.FindByPredicate([Player](const FPlayerWatch& Entry) { return Entry.Pawn.Get() == Player; });
+    return Watch && Now - Watch->HurtTime < 5.0f;
 }
 
 bool FCoreAthenaBotManager::IsHostileTo(const AFortPawn* BotPawn, const AFortPawn* Other)

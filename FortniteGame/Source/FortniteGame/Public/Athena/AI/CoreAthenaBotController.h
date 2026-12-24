@@ -128,6 +128,15 @@ struct FCoreAthenaBotPerceptionSkills
     // A bot hurt by an enemy it doesn't see stays alerted this long.
     float ThreatAlertedForgetTime = 2.5f;
     float ThreatAlertedForgetTimeDeviation = 1.0f;
+    // An enemy a squadmate marks is taken in this long after, by this share of the bots, and a bot marks again after
+    // EnemyMarkingDelay. A marked enemy's last known position is kept this much longer, and from this much farther.
+    float EnemyMarkedReactionTime = 1.4f;
+    float EnemyMarkedReactionDeviation = 0.2f;
+    float ChanceToHelpOnMarkedEnemy = 0.5f;
+    float EnemyMarkingDelay = 5.4f;
+    float EnemyMarkingDelayDeviation = 2.4f;
+    float AdditionalMarkedEnemyLKPForgetTime = 5.0f;
+    float AdditionalMarkedEnemyLKPForgetDistance = 5000.0f;
     // UAISenseConfig_Sight's SightRadius, LoseSightRadius and PeripheralVisionAngleDegrees per alert level.
     float UnawareSightRadius = 16667.0f;
     float UnawareLoseSightRadius = 21667.0f;
@@ -496,6 +505,7 @@ public:
     // The enemy the bot is fighting, the opponent it is heading for (Investigate), and the POI it is travelling to (an
     // index into the manager's spots, or -1).
     AFortPawn* GetCurrentTarget() const { return CurrentTarget.Get(); }
+    bool HasTargetInSight() const { return CurrentTarget.Get() && bHasVisualLineOfSightOnTarget; }
     AFortPawn* GetHuntTarget() const { return Goal == ECoreAthenaBotGoal::Hunt ? HuntTarget.Get() : nullptr; }
     int32_t GetNextPOI() const { return NextPOI; }
     // What a landed bot is going for (teammates leave each other's to them, so they loot apart), and where it wanders to.
@@ -702,6 +712,13 @@ private:
     // Whether the bot takes on another bot it sees (Core's: players come first, so a match lasts longer for them and
     // the kills are theirs): one that is shooting at it or going for it always; otherwise now and then.
     bool WillEngageBot(FCoreAthenaBotController* Other, float Now) const;
+    // Whether the bot has the squad in a fight: it goes for one of them, or one of them hurt it a moment ago.
+    static bool IsFightingSquad(const FCoreAthenaBotController* Other, const TArray<FCoreAthenaBotController*>& SquadBots, const TArray<AFortPlayerPawnAthena*>& SquadPlayers, float Now);
+    // 21.40's OnServerMarkerAdded: the enemy a squadmate is fighting nearby, for a bot with none of its own, once it has
+    // taken the mark in; null when there is none or it doesn't help this time.
+    AFortPawn* FindMarkedEnemy(const TArray<FCoreAthenaBotController*>& SquadBots, const TArray<AFortPlayerPawnAthena*>& SquadPlayers, float Now);
+    // An enemy the bot knows of without seeing it: Location is its last known position, which RangeAttack closes in on.
+    void SetLastKnownPosition(AFortPawn* Threat, const FVector& Location, float ForgetTime, float ForgetDistance, float Now);
     // Whether the bot holds off finishing a knocked (DBNO) enemy for now, so a teammate gets a chance to revive it
     // (CoreV2 #233): true for a few seconds after the knock, longer while a squadmate is right there to revive; false in
     // the late game (few players left) or when no squadmate could revive it. The caller only defers while a standing
@@ -1564,6 +1581,12 @@ private:
     TWeakObjectPtr<AFortPawn> LastSeenTarget;
     FVector LastSeenTargetLocation;
     int32_t Hunts = 0;
+    // FindMarkedEnemy: the enemy last marked, when the bot has taken it in (0 once it has acted on it), whether it helps,
+    // and when it listens for the next mark.
+    TWeakObjectPtr<AFortPawn> MarkedEnemy;
+    float MarkedEnemyReactTime = 0.0f;
+    float NextEnemyMarkerTime = 0.0f;
+    bool bHelpOnMarkedEnemy = false;
     // SelectNextPOI: the spots the bot has been to or looted, the one it heads for, where on the ground, and when it
     // looks for the next.
     TArray<int32_t> VisitedPOIs;

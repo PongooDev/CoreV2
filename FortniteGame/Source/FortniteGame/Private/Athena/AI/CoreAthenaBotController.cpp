@@ -1209,6 +1209,9 @@ static constexpr float BotEngageRollPeriod = 30.0f;
 // Epic has no counterpart: 11.40's revive skill set (AI_skill_phoebe_bot_revive) has only
 // ThresholdDistanceToSwitchReviveTarget and ReviveDelay, and Epic's bots don't roll whether to fight another bot, so every threat they perceive is fought before the revive.
 static constexpr float ReviveEngageRange = 5000.0f;
+// A bot helps against an enemy a squadmate marks within this distance (Core's: Epic's marks reach the whole squad, whose
+// bots stay together).
+static constexpr float MarkedEnemyHelpRange = 8000.0f;
 
 // Giving a knocked (DBNO) enemy time before thirsting it (CoreV2 #233), so a teammate can revive: the base hold-off
 // after the knock; the longer hold-off while a squadmate is right there (a revive could be underway); how close a
@@ -1344,6 +1347,15 @@ static FCoreAthenaBotPerceptionSkills PerceptionSkillsAt(float SkillLevel)
         { 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 0.0f });
     Perception.ThreatAlertedForgetTime = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.ThreatAlertedForgetTime", SkillLevel, { 2.5f, 2.5f, 2.5f, 2.5f, 2.5f, 2.5f, 2.5f, 2.5f, 2.5f });
     Perception.ThreatAlertedForgetTimeDeviation = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.ThreatAlertedForgetTimeDeviation", SkillLevel, { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f });
+    // The marks' rows: fallback keys are 12.60's (CL-13315662).
+    Perception.EnemyMarkedReactionTime = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.EnemyMarkedReactionTime", SkillLevel, { 3.0f, 2.5f, 2.5f, 2.0f, 1.0f, 1.0f, 1.0f, 0.6f, 0.1f });
+    Perception.EnemyMarkedReactionDeviation = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.EnemyMarkedReactionDeviation", SkillLevel, { 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.2f, 0.0f });
+    Perception.ChanceToHelpOnMarkedEnemy = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.ChanceToHelpOnMarkedEnemy", SkillLevel, { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.75f, 1.0f, 1.0f, 1.0f });
+    Perception.EnemyMarkingDelay = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.Marking.EnemyMarkingDelay", SkillLevel, { 10.0f, 8.0f, 8.0f, 6.0f, 5.0f, 5.0f, 4.0f, 3.0f, 1.0f });
+    Perception.EnemyMarkingDelayDeviation = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.Marking.EnemyMarkingDelayDeviation", SkillLevel, { 3.0f, 3.0f, 3.0f, 3.0f, 2.0f, 2.0f, 2.0f, 1.0f, 0.0f });
+    Perception.AdditionalMarkedEnemyLKPForgetTime = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.Marking.AdditionalMarkedEnemyLKPForgetTime", SkillLevel, { 5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f, 5.0f });
+    Perception.AdditionalMarkedEnemyLKPForgetDistance = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.Marking.AdditionalMarkedEnemyLKPForgetDistance", SkillLevel,
+        { 5000.0f, 5000.0f, 5000.0f, 5000.0f, 5000.0f, 5000.0f, 5000.0f, 5000.0f, 5000.0f });
     Perception.UnawareSightRadius = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertLevel.Unaware.SightRadius", SkillLevel,
         { 11000.0f, 11000.0f, 12500.0f, 15000.0f, 18000.0f, 40000.0f, 40000.0f, 40000.0f, 40000.0f });
     Perception.UnawareLoseSightRadius = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertLevel.Unaware.LoseSightRadius", SkillLevel,
@@ -4569,13 +4581,17 @@ void FCoreAthenaBotController::UpdateCurrentTarget(float Now)
     // A teammate down: the enemies around are dealt with before the revive, other bots included, whatever the engage roll
     // (CoreV2 #373: bots let enemy bots be and walked over to revive in front of them).
     bool bTeammateDown = false;
+    TArray<FCoreAthenaBotController*> SquadBots;
+    TArray<AFortPlayerPawnAthena*> SquadPlayers;
     if (Manager->GetTeamSize() > 1 && State != ECoreAthenaBotState::Warmup)
     {
-        for (FCoreAthenaBotController* Teammate : Manager->TeammatesOf(this))
+        SquadBots = Manager->TeammatesOf(this);
+        SquadPlayers = Manager->PlayerTeammatesOf(this);
+        for (FCoreAthenaBotController* Teammate : SquadBots)
         {
             bTeammateDown = bTeammateDown || (Teammate->IsDBNO() && Teammate->GetPawn());
         }
-        for (AFortPlayerPawnAthena* Player : Manager->PlayerTeammatesOf(this))
+        for (AFortPlayerPawnAthena* Player : SquadPlayers)
         {
             bTeammateDown = bTeammateDown || (Player && Player->bIsDBNO);
         }
@@ -4612,7 +4628,8 @@ void FCoreAthenaBotController::UpdateCurrentTarget(float Now)
         // Players come first: after the bus, a bot is passed by unless it is after this one (or the roll says fight), and
         // sorted 15 m farther than a player (on the warmup island every bot is fair game and players are left out, #452).
         FCoreAthenaBotController* OtherBot = State != ECoreAthenaBotState::Warmup ? Manager->FindBot(reinterpret_cast<UObject*>(Other)) : nullptr;
-        if (OtherBot && Other != Previous && !(bTeammateDown && Distance < ReviveEngageRange) && !WillEngageBot(OtherBot, Now))
+        if (OtherBot && Other != Previous && !(bTeammateDown && Distance < ReviveEngageRange) && !WillEngageBot(OtherBot, Now)
+            && !IsFightingSquad(OtherBot, SquadBots, SquadPlayers, Now))
         {
             ++BotsIgnored;
             continue;
@@ -4717,6 +4734,16 @@ void FCoreAthenaBotController::UpdateCurrentTarget(float Now)
         }
     }
 
+    if (!NewTarget && (SquadBots.Num() > 0 || SquadPlayers.Num() > 0))
+    {
+        if (AFortPawn* const Marked = FindMarkedEnemy(SquadBots, SquadPlayers, Now); Marked && (!bTeammateDown || (LocationOf(Marked) - Location).Size() < ReviveEngageRange))
+        {
+            NewTarget = Marked;
+            SetLastKnownPosition(Marked, LocationOf(Marked), RollWithDeviation(Perception.ThreatLKPForgetTime, Perception.ThreatLKPForgetTimeDeviation) + Perception.AdditionalMarkedEnemyLKPForgetTime,
+                RollWithDeviation(Perception.ThreatLKPForgetDistance, Perception.ThreatLKPForgetDistanceDeviation) + Perception.AdditionalMarkedEnemyLKPForgetDistance, Now);
+        }
+    }
+
     if (NewTarget != CurrentTarget.Get())
     {
         CurrentTarget = NewTarget;
@@ -4764,6 +4791,110 @@ bool FCoreAthenaBotController::WillEngageBot(FCoreAthenaBotController* Other, fl
     const int32_t BaseChance = FMath::Clamp(Manager->GetSettings().BotFightChance, 0, 100);
     const int32_t Chance = Manager->GetAliveBotCount() <= LateGameBotCount ? FMath::Min(BaseChance * 2, 100) : BaseChance;
     return static_cast<int32_t>(Hash % 100u) < Chance;
+}
+
+bool FCoreAthenaBotController::IsFightingSquad(const FCoreAthenaBotController* Other, const TArray<FCoreAthenaBotController*>& SquadBots, const TArray<AFortPlayerPawnAthena*>& SquadPlayers, float Now)
+{
+    const AFortPawn* const Target = Other->GetCurrentTarget();
+    const AFortPlayerStateAthena* const Attacker = Now - Other->LastAttackerTime < 10.0f ? Other->LastAttacker.Get() : nullptr;
+    if ((!Target && !Attacker) || Other->IsDBNO())
+    {
+        return false;
+    }
+    return Algo::AnyOf(SquadBots, [&](const FCoreAthenaBotController* Teammate) { return (Target && reinterpret_cast<AFortPawn*>(Teammate->GetPawn()) == Target) || (Attacker && Teammate->GetPlayerState() == Attacker); })
+        || Algo::AnyOf(SquadPlayers, [&](AFortPlayerPawnAthena* Player)
+            {
+                return reinterpret_cast<AFortPawn*>(Player) == Target || (Attacker && reinterpret_cast<const UObject*>(static_cast<APlayerState*>(Player->PlayerState)) == reinterpret_cast<const UObject*>(Attacker));
+            });
+}
+
+AFortPawn* FCoreAthenaBotController::FindMarkedEnemy(const TArray<FCoreAthenaBotController*>& SquadBots, const TArray<AFortPlayerPawnAthena*>& SquadPlayers, float Now)
+{
+#if WITH_SERVER_CODE
+    // 21.40: a bot with its threat in sight marks it now and then (UpdateMarkerNotification 0x1533E89A0, EnemyMarkingDelay),
+    // and OnServerMarkerAdded (0x1533D1B70) queues the marked enemy as a stimulus of the squad's other bots, taken in
+    // EnemyMarkedReactionTime later (QueueStim 0x1533D4B90), which gives them its last known position. A player's own
+    // markers (8.00 on) aren't read: the enemy that hurts them, or a bot that has them in sight, counts as marked.
+    AFortPlayerPawnAthena* const Pawn = GetPawn();
+    if (!Pawn || State != ECoreAthenaBotState::Landed || HealingItem || IsReviving() || bHeadingForSafeZone || !HasUsableWeapon() || Pawn->GetHealth() < Pawn->GetMaxHealth() * 0.5f)
+    {
+        MarkedEnemyReactTime = 0.0f;
+        return nullptr;
+    }
+    const FCoreAthenaBotPerceptionSkills& Perception = AIBotSkills.Perception;
+    const FVector Location = LocationOf(Pawn);
+    const auto CanHelpAgainst = [&](AFortPawn* Enemy)
+    {
+        return Enemy && !Enemy->bIsDying && !Enemy->IsPendingKill() && !Enemy->bIsDBNO && Manager->TeamOfPawn(Enemy) != Team && (LocationOf(Enemy) - Location).Size() < MarkedEnemyHelpRange;
+    };
+    if (MarkedEnemyReactTime > 0.0f)
+    {
+        if (Now < MarkedEnemyReactTime)
+        {
+            return nullptr;
+        }
+        MarkedEnemyReactTime = 0.0f;
+        AFortPawn* const Enemy = MarkedEnemy.Get();
+        if (!CanHelpAgainst(Enemy) || !bHelpOnMarkedEnemy)
+        {
+            return nullptr;
+        }
+        static int32_t Logged = 0;
+        if (Logged++ < 60)
+        {
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s helps its squad against %s %.0f m away"), *BotName, *NameOf(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Enemy->PlayerState))),
+                (LocationOf(Enemy) - Location).Size() / 100.0f);
+        }
+        return Enemy;
+    }
+    if (Now < NextEnemyMarkerTime)
+    {
+        return nullptr;
+    }
+    AFortPawn* Marked = nullptr;
+    for (const FCoreAthenaBotController* Teammate : SquadBots)
+    {
+        if (!Marked && !Teammate->IsDBNO() && Teammate->HasTargetInSight() && CanHelpAgainst(Teammate->GetCurrentTarget()))
+        {
+            Marked = Teammate->GetCurrentTarget();
+        }
+    }
+    for (int32_t Index = 0; Index < SquadPlayers.Num() && !Marked; ++Index)
+    {
+        AFortPawn* const Player = reinterpret_cast<AFortPawn*>(SquadPlayers[Index]);
+        const AFortPlayerStateAthena* const Attacker = Manager->WasPlayerHurt(Player, Now) ? KillerOf(Player) : nullptr;
+        for (const TWeakObjectPtr<AFortPawn>& Weak : Manager->GetEnemyPawns())
+        {
+            AFortPawn* const Enemy = Weak.Get();
+            const FCoreAthenaBotController* const EnemyBot = Enemy ? Manager->FindBot(reinterpret_cast<UObject*>(Enemy)) : nullptr;
+            const bool bAttacker = Attacker && Enemy && reinterpret_cast<const UObject*>(static_cast<APlayerState*>(Enemy->PlayerState)) == reinterpret_cast<const UObject*>(Attacker);
+            if ((bAttacker || (EnemyBot && EnemyBot->HasTargetInSight() && EnemyBot->GetCurrentTarget() == Player)) && CanHelpAgainst(Enemy))
+            {
+                Marked = Enemy;
+                break;
+            }
+        }
+    }
+    if (Marked)
+    {
+        MarkedEnemy = Marked;
+        MarkedEnemyReactTime = Now + RollWithDeviation(Perception.EnemyMarkedReactionTime, Perception.EnemyMarkedReactionDeviation);
+        NextEnemyMarkerTime = Now + RollWithDeviation(Perception.EnemyMarkingDelay, Perception.EnemyMarkingDelayDeviation);
+        bHelpOnMarkedEnemy = FMath::FRand() < Perception.ChanceToHelpOnMarkedEnemy;
+    }
+#endif
+    return nullptr;
+}
+
+void FCoreAthenaBotController::SetLastKnownPosition(AFortPawn* Threat, const FVector& Location, float ForgetTime, float ForgetDistance, float Now)
+{
+    LastSeenTarget = Threat;
+    LastSeenTargetLocation = Location;
+    LastTargetInSightTime = Now;
+    // Not sensed: UpdateCurrentTarget leaves the position where it is until the bot sees the enemy itself.
+    LastTargetSensedTime = -100.0f;
+    TargetForgetTime = ForgetTime;
+    TargetForgetDistance = ForgetDistance;
 }
 
 bool FCoreAthenaBotController::ShouldDeferThirst(AFortPawn* Downed, float Now) const

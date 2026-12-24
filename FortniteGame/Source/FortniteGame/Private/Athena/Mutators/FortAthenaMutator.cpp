@@ -18,6 +18,7 @@
 #include "Items/FortItemDefinition.h"
 #include "Pawns/FortPawn.h"
 #include "Player/FortPlayerController.h"
+#include "Templates/Function.h"
 
 #include <cmath>
 #include "Logging/LogMacros.h"
@@ -494,35 +495,39 @@ int32_t AFortAthenaMutator_InventoryOverride::GetLoadoutIndexForBot(bool bInitia
 #endif
 }
 
-TArray<UFortWeaponItemDefinition*> AFortAthenaMutator_InventoryOverride::GetLoadoutWeapons(int32_t LoadoutIndex) const
+// Every item a loadout gives, with its count: Loadout's, then LoadoutList's where the build has it.
+static void ForEachLoadoutItem(const TStructArray<FItemLoadoutContainer>& Loadouts, int32_t LoadoutIndex, TFunctionRef<void(UFortItemDefinition* Item, int32_t Count)> Visit)
 {
-    TArray<UFortWeaponItemDefinition*> Weapons;
-#if WITH_SERVER_CODE
-    const TStructArray<FItemLoadoutContainer>& Loadouts = InventoryLoadouts;
     if (LoadoutIndex < 0 || LoadoutIndex >= Loadouts.Num())
     {
-        return Weapons;
+        return;
     }
-    const auto Take = [&Weapons](UFortItemDefinition* Item)
-    {
-        if (UFortWeaponItemDefinition* const Weapon = Cast<UFortWeaponItemDefinition>(Item))
-        {
-            Weapons.AddUnique(Weapon);
-        }
-    };
     const TStructArray<FItemAndCount>& Items = Loadouts[LoadoutIndex].Loadout;
     for (int32_t Index = 0; Index < Items.Num(); ++Index)
     {
-        Take(Items[Index].Item);
+        Visit(Items[Index].Item, Items[Index].Count);
     }
     if (FItemLoadoutContainer::HasLoadoutList())
     {
         const TStructArray<FHotfixableInventoryOverrideItem>& List = Loadouts[LoadoutIndex].LoadoutList;
         for (int32_t Index = 0; Index < List.Num(); ++Index)
         {
-            Take(List[Index].Item);
+            Visit(List[Index].Item, static_cast<int32_t>(static_cast<const FScalableFloat&>(List[Index].Count).GetValueAtLevel(0.0f)));
         }
     }
+}
+
+TArray<UFortWeaponItemDefinition*> AFortAthenaMutator_InventoryOverride::GetLoadoutWeapons(int32_t LoadoutIndex) const
+{
+    TArray<UFortWeaponItemDefinition*> Weapons;
+#if WITH_SERVER_CODE
+    ForEachLoadoutItem(InventoryLoadouts, LoadoutIndex, [&Weapons](UFortItemDefinition* Item, int32_t)
+    {
+        if (UFortWeaponItemDefinition* const Weapon = Cast<UFortWeaponItemDefinition>(Item))
+        {
+            Weapons.AddUnique(Weapon);
+        }
+    });
 #endif
     return Weapons;
 }
@@ -531,12 +536,7 @@ TArray<UFortAmmoItemDefinition*> AFortAthenaMutator_InventoryOverride::GetLoadou
 {
     TArray<UFortAmmoItemDefinition*> Ammo;
 #if WITH_SERVER_CODE
-    const TStructArray<FItemLoadoutContainer>& Loadouts = InventoryLoadouts;
-    if (LoadoutIndex < 0 || LoadoutIndex >= Loadouts.Num())
-    {
-        return Ammo;
-    }
-    const auto Take = [&Ammo, &OutCounts](UFortItemDefinition* Item, int32_t Count)
+    ForEachLoadoutItem(InventoryLoadouts, LoadoutIndex, [&Ammo, &OutCounts](UFortItemDefinition* Item, int32_t Count)
     {
         UFortAmmoItemDefinition* const AmmoItem = Cast<UFortAmmoItemDefinition>(Item);
         if (AmmoItem && Count > 0)
@@ -544,20 +544,7 @@ TArray<UFortAmmoItemDefinition*> AFortAthenaMutator_InventoryOverride::GetLoadou
             Ammo.Add(AmmoItem);
             OutCounts.Add(Count);
         }
-    };
-    const TStructArray<FItemAndCount>& Items = Loadouts[LoadoutIndex].Loadout;
-    for (int32_t Index = 0; Index < Items.Num(); ++Index)
-    {
-        Take(Items[Index].Item, Items[Index].Count);
-    }
-    if (FItemLoadoutContainer::HasLoadoutList())
-    {
-        const TStructArray<FHotfixableInventoryOverrideItem>& List = Loadouts[LoadoutIndex].LoadoutList;
-        for (int32_t Index = 0; Index < List.Num(); ++Index)
-        {
-            Take(List[Index].Item, static_cast<int32_t>(static_cast<const FScalableFloat&>(List[Index].Count).GetValueAtLevel(0.0f)));
-        }
-    }
+    });
 #endif
     return Ammo;
 }

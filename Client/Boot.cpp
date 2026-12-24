@@ -13,6 +13,7 @@
 #include "Engine/GameEngine.h"
 #include "Engine/GameViewportClient.h"
 #include "GameFramework/Character.h"
+#include "GameFramework/InputSettings.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/ConfigCacheIni.h"
 #include "OnlineVoiceImpl.h"
@@ -107,6 +108,7 @@ static void Start()
     GameThread::Enqueue([]
     {
         UGameViewportClient::CreateConsoleIfMissing();
+        UInputSettings::AddConsoleKey(L"F8");
         APlayerController::Hook();
         AFortPlayerController::HookVoice();
         AFortPlayerController::HookClientNatives();

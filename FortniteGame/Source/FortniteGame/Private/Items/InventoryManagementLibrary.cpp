@@ -3,8 +3,10 @@
 
 #include "Finder.h"
 #include "Hooks.h"
+#include "Items/FortInventory.h"
 #include "Items/FortPickup.h"
 #include "Logging/LogMacros.h"
+#include "Pawns/FortAIPawn.h"
 #include "Player/FortPlayerController.h"
 #include "Templates/Casts.h"
 
@@ -13,6 +15,12 @@ DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 bool UInventoryManagementLibrary::GiveItemEntryToInventoryOwner(TScriptInterface<IFortInventoryOwnerInterface> InventoryOwner, const FFortItemEntry& ItemEntry)
 {
 #if WITH_SERVER_CODE
+    // 14.10: a dying Gorger or Gatherer gives itself its loot before it drops everything (NPC_Pawn_Parent).
+    if (AFortAIPawn* const AIPawn = Cast<AFortAIPawn>(InventoryOwner.GetObject()))
+    {
+        AFortInventory* const Inventory = AIPawn->GetWorldInventory();
+        return Inventory && Inventory->AddWorldItemCopy(nullptr, ItemEntry, ItemEntry.Count, -1, nullptr) > 0;
+    }
     AFortPlayerController* const PlayerController = Cast<AFortPlayerController>(InventoryOwner.GetObject());
     return PlayerController && AFortPickup::GiveItemEntryToPlayer(PlayerController, ItemEntry);
 #else

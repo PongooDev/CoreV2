@@ -28,6 +28,7 @@ class AFortAthenaMutator_Bots;
 class AFortPawn;
 class APawn;
 class UObject;
+struct FDateTime;
 struct FFortPlayerDeathReport;
 class UDataTable;
 class UFortMutatorListComponent;
@@ -392,6 +393,11 @@ public:
     // so its report goes out even if they leave before their team has a place. bOut false: they are back in it (rebooted).
     // 11.00+.
     void NotePlayerOut(AFortPlayerControllerAthena* Controller, bool bOut = true);
+    // Core's: what else a player's match gives their profiles (its catches, its challenge progress), kept as the match's
+    // results are and sent again until the backend has it. SendPlayerProgress sends it; KeepPlayerProgress takes over what
+    // the game sent at Sent and got no answer to, and is false for a backend that would count it twice.
+    static void SendPlayerProgress(const FString& What, const FString& Url, const FString& Body);
+    static bool KeepPlayerProgress(const FString& What, const FString& Url, const FString& Body, const FDateTime& Sent);
     // Core's: each minute of the match, every player still in it gets a TimeElapsed event (11.00's AccoladeId_054_Playtime,
     // "Survival Time"), from a looping world timer started as the bus leaves.
     void SendTimeElapsedStatEvents();

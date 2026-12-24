@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Player/FortControllerComponent_Collections.h"
+#include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "BackendRequest.h"
 #include "Containers/Map.h"
@@ -13,6 +14,7 @@
 #include "Logging/LogMacros.h"
 #include "Math/UnrealMathUtility.h"
 #include "McpProfile.h"
+#include "Misc/Guid.h"
 #include "Online/NotForLicensees/FortMcpConfig.h"
 #include "Packed.h"
 #include "Player/FortPlayerController.h"
@@ -252,8 +254,10 @@ void UFortControllerComponent_Collections::FlushPending()
     }
     UE_LOG(LogFort, Log, TEXT("Fishing Collection: %s's match is over, %d kind(s) of fish go to the profile%s"), *Controller->GetName(), Kinds,
         Collection.bProfileRead ? L"" : L", which the server hadn't read");
-    BackendRequest::PostJson(TEXT("The match's catches"), FString::Printf(TEXT("/fortnite/api/game/v2/profile/%s/dedicated_server/BulkUpdateCollections?profileId=collections&rvn=-1"), *AccountId),
-        FString::Printf(TEXT("{\"build\":%u,\"items\":["), Packed::Changelist()) + Items + L"]}", FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret);
+    // The catches add up in the profile: the backend counts a reportId once, however often it is sent.
+    const FGuid Id = FGuid::NewGuid();
+    AFortGameModeAthena::SendPlayerProgress(TEXT("The match's catches"), FString::Printf(TEXT("/fortnite/api/game/v2/profile/%s/dedicated_server/BulkUpdateCollections?profileId=collections&rvn=-1"), *AccountId),
+        FString::Printf(TEXT("{\"build\":%u,\"reportId\":\"%08X%08X%08X%08X\",\"items\":["), Packed::Changelist(), Id.A, Id.B, Id.C, Id.D) + Items + L"]}");
 #endif
 }
 

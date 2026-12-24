@@ -12,6 +12,7 @@
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/GameDataBR.h"
 #include "Athena/Mutators/FortAthenaMutator.h"
+#include "BackendRequest.h"
 #include "Building/BuildingActor.h"
 #include "Configuration.h"
 #include "Containers/Map.h"
@@ -53,6 +54,7 @@
 #include "Player/FortPlayerState.h"
 #include "RemoteControlledPawn/FortRemoteControlledPawnAthena.h"
 #include "ReflectionParams.h"
+#include "Serialization/JsonWriter.h"
 #include "Templates/Casts.h"
 #include "Templates/UnrealTemplate.h"
 #include "TimerManager.h"
@@ -1330,25 +1332,77 @@ namespace
 
     // UpdateQuests sent and not yet answered (1.9.1's SaveRequests): their counts are the profile's already, but not
     // yet in the quests' CompletionCounts.
+    struct FSaveRequest
+    {
+        FStatCounts Counts;
+        FDateTime Sent;
+        // The player's in Battle Royale, else empty.
+        FString AccountId;
+        // Sent again on its own from now on (KeepSaveRequest): the game's answer no longer matters.
+        bool bKept = false;
+    };
+
     struct FSaveRequests
     {
         FWeakObjectPtr QuestManager;
         // Oldest first.
-        TArray<FStatCounts> Requests;
+        TArray<FSaveRequest> Requests;
     };
 }
 
 static TArray<FSaveRequests> SavesInFlight;
 
-static FSaveRequests* SaveRequestsOf(UFortQuestManager* QuestManager, bool bAdd)
+// How long a save after a player's match may go without an answer, before it is sent again.
+static constexpr float SaveAnswerSeconds = 30.0f;
+
+// Battle Royale: progress the backend didn't take is sent again with the match's results (AFortGameModeAthena's kept
+// reports), for a player whose match is over: no later save of theirs would take it along.
+static bool KeepSaveRequest(const FSaveRequest& Request)
 {
+    if (Request.AccountId.IsEmpty() || Request.Counts.Num() == 0)
+    {
+        return false;
+    }
+    FString Advance;
+    for (const auto& [StatName, Count] : Request.Counts)
+    {
+        Advance += FString::Printf(TEXT("%s{\"statName\":\"%s\",\"count\":%d}"), Advance.IsEmpty() ? TEXT("") : TEXT(","), *EscapeJsonString(StatName), Count);
+    }
+    return AFortGameModeAthena::KeepPlayerProgress(TEXT("A player's challenge progress"),
+        FString::Printf(TEXT("/fortnite/api/game/v2/profile/%s/dedicated_server/UpdateQuests?profileId=athena&rvn=-1"), *Request.AccountId),
+        FString::Printf(TEXT("{\"build\":%u,\"advance\":[%s]}"), Packed::Changelist(), *Advance), Request.Sent);
+}
+
+// The quest managers that are gone with their players: nothing hears the answer to what they sent last. The backend tells
+// whether it has it already (KeepPlayerProgress).
+static void ForgetGoneSaves()
+{
+    const FDateTime Now = FDateTime::UtcNow();
     for (int32_t Index = SavesInFlight.Num() - 1; Index >= 0; --Index)
     {
-        if (!SavesInFlight[Index].QuestManager.Get())
+        if (SavesInFlight[Index].QuestManager.Get())
+        {
+            continue;
+        }
+        TArray<FSaveRequest>& Requests = SavesInFlight[Index].Requests;
+        while (Requests.Num() > 0 && (Requests[0].AccountId.IsEmpty() || Now.SecondsSince(Requests[0].Sent) >= SaveAnswerSeconds))
+        {
+            if (!Requests[0].bKept)
+            {
+                KeepSaveRequest(Requests[0]);
+            }
+            Requests.RemoveAt(0);
+        }
+        if (Requests.Num() == 0)
         {
             SavesInFlight.RemoveAt(Index);
         }
     }
+}
+
+static FSaveRequests* SaveRequestsOf(UFortQuestManager* QuestManager, bool bAdd)
+{
+    ForgetGoneSaves();
     const FWeakObjectPtr Weak(QuestManager);
     for (FSaveRequests& Saves : SavesInFlight)
     {
@@ -1469,7 +1523,7 @@ static int32_t CountInFlight(UFortQuestManager* QuestManager, const FString& Sta
     {
         for (const auto& Request : Saves->Requests)
         {
-            for (const auto& [Name, Advanced] : Request)
+            for (const auto& [Name, Advanced] : Request.Counts)
             {
                 Count += Name.Equals(StatName, ESearchCase::IgnoreCase) ? Advanced : 0;
             }
@@ -1693,8 +1747,56 @@ static FStatCounts HoldStatsCountedFromResults(UFortQuestManager* QuestManager)
     return Held;
 }
 
+// The player a Battle Royale quest manager's saves are for.
+static FString AthenaAccountIdOf(UFortQuestManager* QuestManager)
+{
+    UFortRegisteredPlayerInfo* const PlayerInfo = AFortGameModeAthena::GetCurrent(QuestManager) ? Cast<UFortRegisteredPlayerInfo>(QuestManager->GetOuter()) : nullptr;
+    AFortPlayerController* const Controller = PlayerInfo && PlayerInfo->GetAthenaQuestManager() == QuestManager ? PlayerControllerOf(PlayerInfo) : nullptr;
+    const APlayerState* const PlayerState = Controller ? static_cast<APlayerState*>(Controller->PlayerState) : nullptr;
+    const FString AccountId = PlayerState ? PlayerState->UniqueId.ToString() : FString();
+    return BackendRequest::IsAccountId(AccountId) ? AccountId : FString();
+}
+
+// Whether the player's match is over, so that no later event of theirs saves what is still pending.
+static bool IsMatchOverFor(UFortQuestManager* QuestManager)
+{
+    AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(QuestManager);
+    if (!GameMode)
+    {
+        return false;
+    }
+    UWorld* const World = GameMode->GetWorld();
+    AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    AFortPlayerControllerAthena* const Controller = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(PlayerControllerOf(Cast<UFortRegisteredPlayerInfo>(QuestManager->GetOuter()))));
+    const TArray<AFortPlayerControllerAthena*>& Alive = GameMode->AlivePlayers;
+    return !Controller || !Alive.Contains(Controller) || (GameState && GameState->GamePhase >= EAthenaGamePhase::GetEndGame())
+        || MatchQuestUpdatesOf(QuestManager, reinterpret_cast<UObject*>(GameMode)).bQuestsReported;
+}
+
+// The saves that had their time to be answered, of the players whose match is over.
+static void KeepUnansweredSaves()
+{
+    const FDateTime Now = FDateTime::UtcNow();
+    for (FSaveRequests& Saves : SavesInFlight)
+    {
+        UFortQuestManager* const QuestManager = static_cast<UFortQuestManager*>(Saves.QuestManager.Get());
+        if (!QuestManager || !IsMatchOverFor(QuestManager))
+        {
+            continue;
+        }
+        for (FSaveRequest& Request : Saves.Requests)
+        {
+            if (!Request.bKept && Now.SecondsSince(Request.Sent) >= SaveAnswerSeconds)
+            {
+                Request.bKept = KeepSaveRequest(Request);
+            }
+        }
+    }
+    ForgetGoneSaves();
+}
+
 // The profile answered an UpdateQuests (1.9.1 0x8BF800): the request is done, and when it failed its progress is
-// pending again.
+// pending again, or kept for the backend when the player's match is over.
 static void OnStatEventsSaved(UObject* Object, const void* Result)
 {
     UFortQuestManager* QuestManager = static_cast<UFortQuestManager*>(Object);
@@ -1704,12 +1806,12 @@ static void OnStatEventsSaved(UObject* Object, const void* Result)
     {
         return;
     }
-    const FStatCounts Request = MoveTemp(Saves->Requests[0]);
+    const FSaveRequest Request = MoveTemp(Saves->Requests[0]);
     Saves->Requests.RemoveAt(0);
-    if (!bSuccess)
+    if (!bSuccess && !Request.bKept && !(IsMatchOverFor(QuestManager) && KeepSaveRequest(Request)))
     {
-        UE_LOG(LogFortQuest, Warning, TEXT("UpdateQuests for %s failed, %d update(s) placed back into the queue"), *QuestManager->GetName(), Request.Num());
-        for (const auto& [StatName, Count] : Request)
+        UE_LOG(LogFortQuest, Warning, TEXT("UpdateQuests for %s failed, %d update(s) placed back into the queue"), *QuestManager->GetName(), Request.Counts.Num());
+        for (const auto& [StatName, Count] : Request.Counts)
         {
             FFortQuestObjectiveCompletion& Entry = AddPending(QuestManager, StatName);
             Entry.Count = Entry.Count + Count;
@@ -1758,7 +1860,13 @@ static void SaveStatEvents(UFortQuestManager* QuestManager)
     FSaveRequests* Saves = bAnswered ? SaveRequestsOf(QuestManager, true) : nullptr;
     if (Saves)
     {
-        Saves->Requests.Add(Request);
+        FSaveRequest& Save = Saves->Requests[Saves->Requests.Add(FSaveRequest{ MoveTemp(Request), FDateTime::UtcNow(), AthenaAccountIdOf(QuestManager) })];
+        AFortGameModeAthena* const GameMode = Save.AccountId.IsEmpty() ? nullptr : AFortGameModeAthena::GetCurrent(QuestManager);
+        if (UWorld* const World = GameMode ? GameMode->GetWorld() : nullptr)
+        {
+            FTimerHandle AnswerTimerHandle;
+            World->GetTimerManager().SetTimer(AnswerTimerHandle, FTimerDelegate::CreateLambda([]() { KeepUnansweredSaves(); }), SaveAnswerSeconds + 1.0f, false);
+        }
     }
     FScriptArray& Advance = Pending;
     if (!Profile->UpdateQuests(Advance, QuestManager, &OnStatEventsSaved))

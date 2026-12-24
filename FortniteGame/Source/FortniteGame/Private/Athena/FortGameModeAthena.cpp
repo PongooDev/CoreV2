@@ -1425,11 +1425,16 @@ static void NotifyTournamentStatsFinal(AFortGameModeAthena* GameMode, const TArr
 // profile the command EndBattleRoyaleGame, which has no caller left; how it was sent again wasn't found in the 21.40 PDB.
 // The report may already count when its answer was only late or lost: it is sent again then only to a backend that counts a
 // player's match once (its warmup answer's resultsOnce).
+// A player's catches and challenge progress are MCP commands of their own (SendPlayerProgress, KeepPlayerProgress) and go
+// the same way, to a backend that counts those once (progressOnce).
+static const TCHAR* const MatchResultsUrl = TEXT("/fortnite/api/game/v2/battleroyale/recordresults");
+
 namespace
 {
     struct FMatchReport
     {
         FString What;
+        FString Url = MatchResultsUrl;
         FString Body;
         // The accounts it reports and their match, to tell the players still here.
         TArray<FString> Reported;
@@ -1439,6 +1444,8 @@ namespace
         FString Path;
         HANDLE File = INVALID_HANDLE_VALUE;
         FDateTime Made;
+
+        bool IsResults() const { return Url.Equals(MatchResultsUrl); }
     };
 }
 
@@ -1449,6 +1456,7 @@ static FWeakObjectPtr KeptMatchReportsWorld;
 static int32_t KeptMatchReportsFailures = 0;
 static bool bSendingKeptMatchReport = false;
 static bool bBackendCountsResultsOnce = false;
+static bool bBackendCountsProgressOnce = false;
 static constexpr float KeptMatchReportDelays[] = { 5.0f, 10.0f, 20.0f, 40.0f, 60.0f };
 // Core-Backend remembers a counted match for a day (stats/store.js rememberedMatchMs): well within it.
 static constexpr double KeptMatchReportHours = 12.0;
@@ -1468,7 +1476,8 @@ static FString MatchReportsDirectory()
     return Directory.IsEmpty() ? FString() : Directory + L"MatchReports\\";
 }
 
-// The file is the backend's address, a line break and the report (UTF-8): <UTC ticks made>-<process id>-<number>.report.
+// The file is the backend's address, a line break and the report (UTF-8), with its URL's line between them when it isn't
+// the match's results: <UTC ticks made>-<process id>-<number>.report.
 static void SaveMatchReport(FMatchReport& Report)
 {
     static int32_t NumSaved = 0;
@@ -1480,13 +1489,13 @@ static void SaveMatchReport(FMatchReport& Report)
     CreateDirectoryW(*Directory, nullptr);
     Report.Path = Directory + FString::Printf(TEXT("%lld-%u-%d.report"), static_cast<long long>(Report.Made.GetTicks()), GetCurrentProcessId(), ++NumSaved);
     Report.File = CreateFileW(*Report.Path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    const FString Text = FString(Configuration::Get().Backend.c_str()) + L"\n" + Report.Body;
+    const FString Text = FString(Configuration::Get().Backend.c_str()) + L"\n" + (Report.IsResults() ? FString() : Report.Url + L"\n") + Report.Body;
     const FTCHARToUTF8 Utf8(*Text, Text.Len());
     const DWORD Size = static_cast<DWORD>(Utf8.Length());
     DWORD Written = 0;
     if (Report.File == INVALID_HANDLE_VALUE || !WriteFile(Report.File, Utf8.Get(), Size, &Written, nullptr) || Written != Size)
     {
-        UE_LOG(LogFortGameModeAthena, Warning, TEXT("Battle Royale results: can't save %s (error %u), so they are lost if the server closes before the backend is back"), *Report.Path, GetLastError());
+        UE_LOG(LogFortGameModeAthena, Warning, TEXT("%s: can't save %s (error %u), so they are lost if the server closes before the backend is back"), *Report.What, *Report.Path, GetLastError());
     }
 }
 
@@ -1549,6 +1558,13 @@ static void LoadKeptMatchReports()
         }
         Report->What = TEXT("Battle Royale results of a match before this server's start");
         Report->Body = Text.Mid(Start.Len());
+        const int32_t UrlEnd = Report->Body.StartsWith(L"/") ? Report->Body.Find(L"\n", ESearchCase::CaseSensitive) : INDEX_NONE;
+        if (UrlEnd != INDEX_NONE)
+        {
+            Report->What = TEXT("A player's progress in a match before this server's start");
+            Report->Url = Report->Body.Left(UrlEnd);
+            Report->Body = Report->Body.Mid(UrlEnd + 1);
+        }
         int32_t At = 0;
         while (At < KeptMatchReports.Num() && KeptMatchReports[At]->Made.GetTicks() <= Report->Made.GetTicks())
         {
@@ -1592,18 +1608,31 @@ static void SetKeptMatchReportsTimer(UWorld* World)
     }
 }
 
+static void KeepMatchReport(const TSharedPtr<FMatchReport, ESPMode::ThreadSafe>& Report)
+{
+    SaveMatchReport(*Report);
+    KeptMatchReports.Add(Report);
+    // With others kept before it, their timer or answer brings the next try.
+    if (KeptMatchReports.Num() == 1)
+    {
+        KeptMatchReportsFailures = 0;
+        SetKeptMatchReportsTimer(MatchReportsWorld());
+    }
+}
+
 // On the game thread.
 static void MatchReportAnswered(const TSharedPtr<FMatchReport, ESPMode::ThreadSafe>& Report, bool bKept, uint32_t Status, bool bSent, const FString& Answer)
 {
     AFortGameModeAthena* const GameMode = static_cast<AFortGameModeAthena*>(Report->GameMode.Get());
     const bool bRecorded = Status == 200;
-    const bool bAgain = !bRecorded && (!bSent || (bBackendCountsResultsOnce && (Status == 0 || Status >= 500)));
-    if (!bKept)
+    const bool bCountsOnce = Report->IsResults() ? bBackendCountsResultsOnce : bBackendCountsProgressOnce;
+    const bool bAgain = !bRecorded && (!bSent || (bCountsOnce && (Status == 0 || Status >= 500)));
+    if (!bKept && Report->IsResults())
     {
         // The players' end-of-match screens don't wait for a backend that is away.
         SendMatchRewards(GameMode, Report->Reported, bRecorded ? Answer : FString());
     }
-    if (bRecorded)
+    if (bRecorded && Report->IsResults())
     {
         NotifyTournamentStatsFinal(GameMode, Report->Reported);
     }
@@ -1626,14 +1655,9 @@ static void MatchReportAnswered(const TSharedPtr<FMatchReport, ESPMode::ThreadSa
     else if (bAgain)
     {
         Report->Made = FDateTime::UtcNow();
-        SaveMatchReport(*Report);
-        KeptMatchReports.Add(Report);
         UE_LOG(LogFortGameModeAthena, Warning, TEXT("%s: the backend didn't take them (HTTP %u), so they are kept and sent again"), *Report->What, Status);
-        if (KeptMatchReports.Num() > 1)
-        {
-            return;
-        }
-        KeptMatchReportsFailures = 0;
+        KeepMatchReport(Report);
+        return;
     }
     else
     {
@@ -1649,11 +1673,44 @@ static void MatchReportAnswered(const TSharedPtr<FMatchReport, ESPMode::ThreadSa
 
 static void SendMatchReport(const TSharedPtr<FMatchReport, ESPMode::ThreadSafe>& Report, bool bKept)
 {
-    BackendRequest::PostReport(Report->What, TEXT("/fortnite/api/game/v2/battleroyale/recordresults"), Report->Body, FFortMcpConfig::DedicatedServerClientId,
+    FString Body = Report->Body;
+    if (Report->Url.Contains(L"/UpdateQuests?"))
+    {
+        // The game's own UpdateQuests had no id to know this one by: the backend looks for the same progress at the time it
+        // was sent.
+        const int32_t SentSecondsAgo = FMath::Max(static_cast<int32_t>(FDateTime::UtcNow().SecondsSince(Report->Made)), 0);
+        Body = Body.Left(Body.Len() - 1) + FString::Printf(TEXT(",\"sentSecondsAgo\":%d}"), SentSecondsAgo);
+    }
+    BackendRequest::PostReport(Report->What, Report->Url, Body, FFortMcpConfig::DedicatedServerClientId,
         FFortMcpConfig::DedicatedServerClientSecret, [Report, bKept](uint32_t Status, bool bSent, const FString& Answer)
     {
         GameThread::Enqueue([Report, bKept, Status, bSent, Answer]() { MatchReportAnswered(Report, bKept, Status, bSent, Answer); });
     });
+}
+
+void AFortGameModeAthena::SendPlayerProgress(const FString& What, const FString& Url, const FString& Body)
+{
+    const TSharedPtr<FMatchReport, ESPMode::ThreadSafe> Report = MakeShared<FMatchReport, ESPMode::ThreadSafe>();
+    Report->What = What;
+    Report->Url = Url;
+    Report->Body = Body;
+    SendMatchReport(Report, false);
+}
+
+bool AFortGameModeAthena::KeepPlayerProgress(const FString& What, const FString& Url, const FString& Body, const FDateTime& Sent)
+{
+    if (!bBackendCountsProgressOnce)
+    {
+        return false;
+    }
+    const TSharedPtr<FMatchReport, ESPMode::ThreadSafe> Report = MakeShared<FMatchReport, ESPMode::ThreadSafe>();
+    Report->What = What;
+    Report->Url = Url;
+    Report->Body = Body;
+    Report->Made = Sent;
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("%s: no answer from the backend was heard, so it is kept and sent again"), *What);
+    KeepMatchReport(Report);
+    return true;
 }
 
 // Whether the death the player state holds is still the one NoteWarmupDeath or NoteRespawnDeath saw (same eliminator,
@@ -2656,6 +2713,7 @@ static void ReportWarmup(const TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe>& Wa
         const int32_t WarmupSeconds = bAnswered && !bIsNull ? FMath::Clamp(FCString::Atoi(*Seconds), 0, 3600) : 0;
         // Whether a match report sent again counts once (MatchReportAnswered); a backend from before it says nothing.
         const bool bResultsOnce = bAnswered && BackendRequest::JsonField(Body, L"resultsOnce").Equals(TEXT("true"));
+        const bool bProgressOnce = bAnswered && BackendRequest::JsonField(Body, L"progressOnce").Equals(TEXT("true"));
         const bool bLateJoin = bAnswered && BackendRequest::JsonField(Body, L"lateJoin").Equals(TEXT("true"));
         const bool bOpen = bAnswered && BackendRequest::JsonField(Body, L"open").Equals(TEXT("true"));
         const int32_t MaxPlayers = bAnswered ? FMath::Clamp(FCString::Atoi(*BackendRequest::JsonField(Body, L"maxPlayers")), 0, 1000) : 0;
@@ -2676,7 +2734,7 @@ static void ReportWarmup(const TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe>& Wa
         const FString StormPercent = bAnswered ? BackendRequest::JsonField(Body, L"stormDestructionPercent") : FString();
         const int32_t MegaStormPercent = !StormPercent.IsEmpty() && StormPercent[0] >= L'0' && StormPercent[0] <= L'9'
             ? FMath::Clamp(FCString::Atoi(*StormPercent), 0, 100) : -1;
-        GameThread::Enqueue([Watch, AccountIds, Status, bAnswered, bResultsOnce, WarmupSeconds, bLateJoin, bOpen, MaxPlayers, Parties = MoveTemp(Parties), bBots, BotSettings, NoFill = MoveTemp(NoFill),
+        GameThread::Enqueue([Watch, AccountIds, Status, bAnswered, bResultsOnce, bProgressOnce, WarmupSeconds, bLateJoin, bOpen, MaxPlayers, Parties = MoveTemp(Parties), bBots, BotSettings, NoFill = MoveTemp(NoFill),
             MegaStormPercent, bMatchPlaylist, bModeOff, BotsModeOff = MoveTemp(BotsModeOff), bTakenBotNames, TakenBotNames = MoveTemp(TakenBotNames)]() mutable
         {
             Watch->bAsking = false;
@@ -2706,6 +2764,7 @@ static void ReportWarmup(const TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe>& Wa
             if (bAnswered)
             {
                 bBackendCountsResultsOnce = bResultsOnce;
+                bBackendCountsProgressOnce = bProgressOnce;
                 Watch->WarmupSeconds = WarmupSeconds;
                 Watch->bAnswered = true;
                 Watch->bLateJoin = bLateJoin;

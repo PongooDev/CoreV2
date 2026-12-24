@@ -34902,6 +34902,18 @@ bool Finder::ResolveCreativeMoveToolLive(const FCreativeMoveToolAnchors& Anchors
             Natives::BuildingActorRelevancyChanged = reinterpret_cast<void*>(Global);
         }
     }
+    // 14.10 (CL-14312695 0x2D45F60) calls the delegate's Broadcast (0x20C67E0) instead of inlining it: lea rcx, the
+    // delegate; mov rdx, the actor; call, which starts with "inc dword ptr [rcx+14h]" (the lock count).
+    for (const auto& [Instruction, Global] : Natives::BuildingActorRelevancyChanged ? FCalls{} : ClearRefs)
+    {
+        const uintptr_t Call = IsData(Global) && Byte(Instruction) == 0x48 && Byte(Instruction + 1) == 0x8D && Byte(Instruction + 2) == 0x0D ? FindRawCall(Instruction + 7, Instruction + 0x10) : 0;
+        const uintptr_t Broadcast = Call ? Finder::RelativeTarget(Call, 1, 5) : 0;
+        if (IsInText(Broadcast) && FindInstruction(Broadcast, Broadcast + 0x10, { 0xFF, 0x41, 0x14 }))
+        {
+            Natives::BuildingActorRelevancyChanged = reinterpret_cast<void*>(Global);
+            break;
+        }
+    }
 
     // AActor::GetActorBounds (its exec's last call) asks GetComponentsBoundingBox (call [rax+520h] on 9.00);
     // CalculateComponentsBoundingBoxInLocalSpace is the next virtual in AActor.

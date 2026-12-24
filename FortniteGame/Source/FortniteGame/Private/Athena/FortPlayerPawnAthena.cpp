@@ -405,7 +405,11 @@ void AFortPlayerPawnAthena::PreReplication(IRepChangedPropertyTracker& ChangedPr
     // 14.00's henchmen walked their patrol in the run pose, because bIsAIPatrolling of their UFortPatrolAnimLayer is the
     // tag Phoebe.AIState.Patrolling. Epic copies the map every time; the MapID says whether it changed.
     UAbilitySystemComponent* const AbilitySystem = AbilitySystemComponent;
-    if (AbilitySystem && AbilitySystem->IsA(UFortAbilitySystemComponent::StaticClass()))
+    if (!AbilitySystem || !AbilitySystem->IsA(UFortAbilitySystemComponent::StaticClass()))
+    {
+        return;
+    }
+    if (bCopyReplicationTags)
     {
         const FMinimalReplicationTagCountMap& MinimalReplicationTags = AbilitySystem->MinimalReplicationTags;
         FMinimalReplicationTagCountMap& ReplicatedTags = FastReplicationMinimalReplicationTags;
@@ -413,6 +417,13 @@ void AFortPlayerPawnAthena::PreReplication(IRepChangedPropertyTracker& ChangedPr
         {
             FMinimalReplicationTagCountMap::StaticStruct()->CopyScriptStruct(&ReplicatedTags, &MinimalReplicationTags);
         }
+    }
+    // The lasting cues: a charge shotgun's charge, healing, a bush's rustling, the storm's effect. As 13.40's copy of the one map (0x1F88BF5),
+    // and AFortAIPawn's of both (14.00 0x291DAA6, 0x291DB55).
+    if (bCopyReplicationCues)
+    {
+        SimulatedProxyActiveGameplayCues.PreReplication(AbilitySystem->ActiveGameplayCues);
+        SimulatedProxyMinimalReplicationGameplayCues.PreReplication(AbilitySystem->MinimalReplicationGameplayCues);
     }
 #endif
 }
@@ -427,7 +438,10 @@ void AFortPlayerPawnAthena::HookPreReplication()
 {
     // The movement attributes the build's own PreReplication fills on every build that has the tag map.
     const UProperty* const AttributeProxy = StaticClass() ? StaticClass()->FindPropertyByName(FName(L"AttributeReplicationProxy", FNAME_Find)) : nullptr;
-    if (!AttributeProxy || !Member_FastReplicationMinimalReplicationTags.IsAvailable() || !UAbilitySystemComponent::HasMinimalReplicationTags())
+    const bool bHasTags = Member_FastReplicationMinimalReplicationTags.IsAvailable() && UAbilitySystemComponent::HasMinimalReplicationTags();
+    const bool bHasCues = Member_SimulatedProxyActiveGameplayCues.IsAvailable() && Member_SimulatedProxyMinimalReplicationGameplayCues.IsAvailable()
+        && UAbilitySystemComponent::HasActiveGameplayCues() && UAbilitySystemComponent::HasMinimalReplicationGameplayCues();
+    if (!AttributeProxy || (!bHasTags && !bHasCues))
     {
         return;
     }
@@ -436,12 +450,17 @@ void AFortPlayerPawnAthena::HookPreReplication()
     void* const Original = PawnDefault ? (*reinterpret_cast<void***>(PawnDefault))[Index] : nullptr;
     if (!Original)
     {
-        UE_LOG(LogFortPlayerPawnAthena, Error, TEXT("AFortPlayerPawnAthena::PreReplication not found, other players may not get a pawn's gameplay tags"));
+        UE_LOG(LogFortPlayerPawnAthena, Error, TEXT("AFortPlayerPawnAthena::PreReplication not found, other players may not get a pawn's gameplay tags and cues"));
         return;
     }
-    if (Finder::FunctionUsesDisplacement(reinterpret_cast<uintptr_t>(Original), Member_FastReplicationMinimalReplicationTags.GetOffsetChecked()))
+    const uintptr_t Function = reinterpret_cast<uintptr_t>(Original);
+    bCopyReplicationTags = bHasTags && !Finder::FunctionUsesDisplacement(Function, Member_FastReplicationMinimalReplicationTags.GetOffsetChecked());
+    bCopyReplicationCues = bHasCues && !Finder::FunctionUsesDisplacement(Function, Member_SimulatedProxyActiveGameplayCues.GetOffsetChecked())
+        && !Finder::FunctionUsesDisplacement(Function, Member_SimulatedProxyMinimalReplicationGameplayCues.GetOffsetChecked())
+        && Finder::ResolveGameplayCueProxy(Index, UAbilitySystemComponent::MinimalReplicationGameplayCuesOffset());
+    UE_LOG(LogFortPlayerPawnAthena, Log, TEXT("AFortPlayerPawnAthena::PreReplication: Core copies the pawn's gameplay tags: %s, its lasting gameplay cues: %s"), bCopyReplicationTags ? TEXT("yes") : TEXT("no"), bCopyReplicationCues ? TEXT("yes") : TEXT("no"));
+    if (!bCopyReplicationTags && !bCopyReplicationCues)
     {
-        UE_LOG(LogFortPlayerPawnAthena, Log, TEXT("AFortPlayerPawnAthena::PreReplication copies the pawn's gameplay tags itself"));
         return;
     }
     PreReplicationOG = reinterpret_cast<decltype(PreReplicationOG)>(Original);

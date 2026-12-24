@@ -4,6 +4,7 @@
 #include "AttributeSet.h"
 #include "Delegates/Delegate.h"
 #include "GameplayAbilitySpec.h"
+#include "GameplayCueInterface.h"
 #include "GameplayEffect.h"
 #include "GameplayEffectTypes.h"
 #include "GameplayPrediction.h"
@@ -45,6 +46,12 @@ public:
     // The tags of its effects, for the clients that don't get the effects (the mode Mixed or Minimal).
     DefineUStructProperty(FMinimalReplicationTagCountMap, MinimalReplicationTags)
     static bool HasMinimalReplicationTags() { return Member_MinimalReplicationTags.IsAvailable() && FMinimalReplicationTagCountMap::HasOwner(); }
+    // The cues its abilities added, and those of its effects for the clients that don't get the effects.
+    DefineUStructProperty(FActiveGameplayCueContainer, ActiveGameplayCues)
+    static bool HasActiveGameplayCues() { return Member_ActiveGameplayCues.IsAvailable(); }
+    DefineUStructProperty(FActiveGameplayCueContainer, MinimalReplicationGameplayCues)
+    static bool HasMinimalReplicationGameplayCues() { return Member_MinimalReplicationGameplayCues.IsAvailable(); }
+    static ptrdiff_t MinimalReplicationGameplayCuesOffset() { return HasMinimalReplicationGameplayCues() ? Member_MinimalReplicationGameplayCues.GetOffsetChecked() : 0; }
     DefineUProperty(AActor*, OwnerActor)
     // Reflected from UE 4.21 (5.0) on; older builds keep them unreflected (IsAvailable).
     DefineUProperty(AActor*, AvatarActor)

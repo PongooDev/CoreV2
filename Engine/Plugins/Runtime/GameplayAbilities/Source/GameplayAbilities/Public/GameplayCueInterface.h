@@ -2,6 +2,7 @@
 
 #include "Engine/NetSerialization.h"
 #include "GameplayTagContainer.h"
+#include "Natives.h"
 #include "Reflection.h"
 #include "StructArray.h"
 
@@ -46,4 +47,16 @@ public:
         }
         return false;
     }
+};
+
+// An FActiveGameplayCueContainer's tags as the clients that don't get the container receive them. Its NetSerialize runs
+// the cue's WhileActive on Owner's ability system as a tag arrives and its Removed as it goes.
+struct FMinimalGameplayCueReplicationProxy
+{
+    DefineUnrealStruct(FMinimalGameplayCueReplicationProxy, GameplayAbilities)
+
+public:
+    // Copies the container's tags if its ArrayReplicationKey changed since the last time.
+    void PreReplication(const FActiveGameplayCueContainer& SourceContainer) { Natives::FMinimalGameplayCueReplicationProxy_PreReplication(this, SourceContainer); }
+    static bool CanPreReplicate() { return Natives::FMinimalGameplayCueReplicationProxy_PreReplication != nullptr; }
 };

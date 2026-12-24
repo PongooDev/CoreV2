@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Athena/FortPlayerControllerAthena.h"
+#include "GameplayCueInterface.h"
 #include "GameplayEffectTypes.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "UObject/ScriptDelegates.h"
@@ -138,6 +139,10 @@ public:
     // ability system itself doesn't reach them: AFortPlayerStateAthena::ReplicateSubobjects (14.00 0x2017DF0) leaves it out
     // for a connection that neither owns nor spectates the player where its ReplicationProxyEnabled is set.
     DefineUStructProperty(FMinimalReplicationTagCountMap, FastReplicationMinimalReplicationTags)
+    // Likewise its ability system's ActiveGameplayCues and MinimalReplicationGameplayCues (from 14.00; 13.40 has
+    // SimulatedProxyGameplayCues for the latter, and fills it itself).
+    DefineUStructProperty(FMinimalGameplayCueReplicationProxy, SimulatedProxyActiveGameplayCues)
+    DefineUStructProperty(FMinimalGameplayCueReplicationProxy, SimulatedProxyMinimalReplicationGameplayCues)
 
     // FortPlayerPawnAthena.cpp: the server part 14.00 cuts out of the build's PreReplication, run right after it.
     void PreReplication(IRepChangedPropertyTracker& ChangedPropertyTracker);
@@ -160,9 +165,11 @@ private:
 
     static inline UFunction* HandlePlayerStartDBNOFunction = nullptr;
 
-    // Swaps PreReplication's slot where the build's own doesn't copy the tags.
+    // Swaps PreReplication's slot where the build's own doesn't copy the tags or the cues.
     static void HookPreReplication();
     static void PreReplicationHK(AFortPlayerPawnAthena* This, IRepChangedPropertyTracker& ChangedPropertyTracker);
+    static inline bool bCopyReplicationTags = false;
+    static inline bool bCopyReplicationCues = false;
     static inline void (*PreReplicationOG)(AFortPlayerPawnAthena* This, IRepChangedPropertyTracker& ChangedPropertyTracker) = nullptr;
 
     static void StartDBNOHK(AFortPlayerPawnAthena* This);

@@ -20131,6 +20131,34 @@ int32_t Finder::PreReplicationIndex(ptrdiff_t AttributeReplicationProxyOffset)
     return Index;
 }
 
+bool Finder::ResolveGameplayCueProxy(int32_t PreReplicationIndex, ptrdiff_t MinimalReplicationGameplayCuesOffset)
+{
+    // AFortAIPawn's PreReplication (14.00 0x291D9A0) keeps the calls: lea rdx, [rbp+0DB8h] (the ability system's
+    // MinimalReplicationGameplayCues); lea rcx, [rsi+1460h] (the pawn's FastReplicationMinimalGameplayCueProxy); call.
+    const UClass* const PawnClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAIPawn");
+    const UProperty* const Proxy = PawnClass ? PawnClass->FindPropertyByName(FName(L"FastReplicationMinimalGameplayCueProxy", FNAME_Find)) : nullptr;
+    const uintptr_t PreReplication = Proxy && MinimalReplicationGameplayCuesOffset > 0 ? VTableEntry(CdoVTable(L"/Script/FortniteGame.FortAIPawn"), PreReplicationIndex) : 0;
+    uintptr_t Found = 0;
+    if (PreReplication && FunctionUsesDisplacement(PreReplication, MinimalReplicationGameplayCuesOffset))
+    {
+        for (const auto& [Offset, Target] : MemberThisCalls(PreReplication))
+        {
+            if (Offset == Proxy->GetOffset_ForInternal())
+            {
+                Found = Found && Found != Target ? 0 : Target;
+            }
+        }
+    }
+    if (!Found)
+    {
+        Log::Error(L"Finder: FMinimalGameplayCueReplicationProxy::PreReplication not found, other players won't see a pawn's lasting gameplay cues");
+        return false;
+    }
+    Natives::FMinimalGameplayCueReplicationProxy_PreReplication = reinterpret_cast<decltype(Natives::FMinimalGameplayCueReplicationProxy_PreReplication)>(Found);
+    Log::Info(L"Finder: FMinimalGameplayCueReplicationProxy::PreReplication 0x{:X}", Found - ImageBase());
+    return true;
+}
+
 int32_t Finder::HandleDeathIndex(ptrdiff_t IsDBNOOffset, ptrdiff_t SpecContextOffset, bool& bOutTakesSpec, bool& bOutTakesSpecAndHandle)
 {
     static bool bSearched = false;

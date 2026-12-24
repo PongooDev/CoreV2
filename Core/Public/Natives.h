@@ -22,6 +22,7 @@ class UFortAbilitySystemComponent;
 class UAthenaAIPerceptionManager;
 class UAthenaMarkerComponent;
 class AAthenaAIController;
+struct FActiveGameplayCueContainer;
 struct FActiveGameplayModifier;
 struct FFortAthenaLoadout;
 struct FGameplayAbilityActivationInfo;
@@ -31,6 +32,7 @@ class UNavigationSystem;
 class ANavigationData;
 class AFortNavigationGraph;
 class UBuildingStructuralSupportSystem;
+struct FMinimalGameplayCueReplicationProxy;
 struct FNavGraphCells;
 struct FBox;
 class FOutputDeviceRedirector;
@@ -639,6 +641,8 @@ namespace Natives
     inline UChannel* (*UNetConnection_CreateChannelByName)(UNetConnection* This, const FName& ChName, uint32_t CreateFlags, int32_t ChannelIndex) = nullptr;
     inline FNetViewer* (*FNetViewer_FNetViewer)(FNetViewer* This, UNetConnection* InConnection, float DeltaSeconds) = nullptr;
     inline void (*AActor_CallPreReplication)(AActor* This, UNetDriver* NetDriver) = nullptr;
+    // 14.00 0x9E92E0 (Finder::ResolveGameplayCueProxy).
+    inline void (*FMinimalGameplayCueReplicationProxy_PreReplication)(FMinimalGameplayCueReplicationProxy* This, const FActiveGameplayCueContainer& SourceContainer) = nullptr;
     inline void (*AActor_ReceiveTick)(AActor* This, float DeltaSeconds) = nullptr;
     inline UNetDriver* (*AActor_GetNetDriver)(const AActor* This) = nullptr;
     inline void (*AActor_FlushNetDormancy)(AActor* This) = nullptr;

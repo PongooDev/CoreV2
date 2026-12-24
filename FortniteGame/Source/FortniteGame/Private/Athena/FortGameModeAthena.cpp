@@ -879,6 +879,10 @@ static void TakeGatedPlacedVehicles(AFortGameModeAthena* GameMode)
 // Llamas, so Epic's stripped code skipped Creative-mode playlists (bEnableCreativeMode, from 6.01; a best guess, as no
 // LlamaQuantity reader is left in 12.41). Battle Lab (bEnableCreativeMode,
 // Athena.BattleLab) keeps its llamas as before: it is a Battle Royale sandbox on its own island, not the hub.
+//
+// Party Royale has none either (#1213): its own OverrideGameData answers 100 too (13.40's and 14.00's paks),
+// next to rows that take its chests and ammunition away, and the mode has no weapons or materials to find. A best guess
+// as well: its playlists are not Creative-mode ones, so they are told by their GameType.
 static void SpawnMapLlamas(AFortGameModeAthena* GameMode)
 {
     AFortGameStateAthena* GameState = AFortAthenaMapInfo::HasLlamas() ? AthenaGameStateOf(GameMode) : nullptr;
@@ -886,6 +890,11 @@ static void SpawnMapLlamas(AFortGameModeAthena* GameMode)
     if (Playlist && UFortPlaylistAthena::HasEnableCreativeMode() && Playlist->bEnableCreativeMode && !GameState->IsBattleLabModePlaylist())
     {
         UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: no Supply Llamas, %s is a Creative-mode playlist"), *GetNameSafe(Playlist));
+        return;
+    }
+    if (Playlist && Playlist->IsSocialGameType())
+    {
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: no Supply Llamas, %s is a social playlist"), *GetNameSafe(Playlist));
         return;
     }
     if (AFortAthenaMapInfo* MapInfo = GameState ? static_cast<AFortAthenaMapInfo*>(GameState->MapInfo) : nullptr)

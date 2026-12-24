@@ -39,6 +39,12 @@ public:
     static bool HasConditionalAssetsToLoad() { return Member_ConditionalAssetsToLoad.IsAvailable(); }
 };
 
+// What kind of game a playlist is. Social is Party Royale's (Playlist_Papaya*, 12.50+).
+class EFortGameType
+{
+    DefineUnrealEnum(EFortGameType, FortniteGame)
+};
+
 // A playlist's settings as a data asset (from 3.5, where it replaced AFortAthenaPlaylistBase and the game mode's
 // PlaylistDataTables). AFortGameStateAthena::SetCurrentPlaylistId (3.5.1 0x9FA020) looks the match's up by its id and
 // keeps it as CurrentPlaylistData (from 6.01 in CurrentPlaylistInfo, an FPlaylistPropertyArray); ApplyPlaylistDataTables
@@ -266,6 +272,9 @@ public:
     // Playground with its island tools (6.x).
     DefineBitfieldUProperty(bEnableCreativeMode)
     static bool HasEnableCreativeMode() { return Member_bEnableCreativeMode.IsAvailable(); }
+    DefineOptionalUProperty(EFortGameType, GameType)
+    // Party Royale's. False on a build without the property or the value.
+    bool IsSocialGameType() const { return Member_GameType.IsAvailable() && EFortGameType::StaticEnumInfo().GetValueName(GameType) == L"Social"; }
     // Off only on Party Royale's playlists (Playlist_Papaya*; 13.00's and 13.20's paks): no pickaxe there.
     DefineBitfieldUProperty(bRequirePickaxeInStartingInventory)
     static bool HasRequirePickaxeInStartingInventory() { return Member_bRequirePickaxeInStartingInventory.IsAvailable(); }

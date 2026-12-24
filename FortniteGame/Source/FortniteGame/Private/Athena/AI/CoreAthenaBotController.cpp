@@ -2296,7 +2296,8 @@ static void AddHitToContext(void* ContextHandle, UObject* TargetActor, const FVe
     }
 }
 
-// Who killed the pawn: the newest of its damagers, through the weapon to its owner, as the death report names the
+// Who killed the pawn: the last to hit it (AFortPawn::BindLastHitBy) if that is one of its damagers, else the newest of
+// its damagers, through the weapon to its owner, as the death report names the
 // killer (8.30's bots learn it from the pawn's death delegate, which Core can't bind). VictimState is the pawn's own
 // player state where the pawn may have lost it: a dead pawn's is cleared (APawn::UnPossessed, as the death detaches
 // the pawn from its controller), so its own controller's entry (the storm's damage names the victim's)
@@ -2310,8 +2311,13 @@ static AFortPlayerStateAthena* KillerOf(AFortPawn* Pawn, const AFortPlayerStateA
     {
         return reinterpret_cast<const UObject*>(State) == PawnState || (VictimState && State == VictimState);
     };
+    // The newest entry is the last to land a first hit: one who hit the pawn before that and finished it is further up.
+    AController* const LastHitBy = reinterpret_cast<APawn*>(Pawn)->LastHitBy;
+    const AFortPlayerStateAthena* const LastHitter = LastHitBy ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(LastHitBy->PlayerState))) : nullptr;
+    AFortPlayerStateAthena* Newest = nullptr;
+    bool bHasNewest = false;
     TStructArray<FDamagerInfo>& Damagers = Pawn->Damagers;
-    for (int32_t Index = Damagers.Num() - 1; Index >= 0; --Index)
+    for (int32_t Index = Damagers.Num() - 1; Index >= 0 && !(bHasNewest && (!LastHitter || Newest == LastHitter)); --Index)
     {
         AActor* Causer = Damagers[Index].DamageCauser;
         if (AController* CauserController = Causer ? Cast<AController>(reinterpret_cast<UObject*>(Causer)) : nullptr)
@@ -2320,7 +2326,8 @@ static AFortPlayerStateAthena* KillerOf(AFortPawn* Pawn, const AFortPlayerStateA
             AFortPlayerStateAthena* State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(CauserController->PlayerState)));
             if (State && !IsVictim(State))
             {
-                return State;
+                Newest = !bHasNewest || State == LastHitter ? State : Newest;
+                bHasNewest = true;
             }
             continue;
         }
@@ -2342,11 +2349,12 @@ static AFortPlayerStateAthena* KillerOf(AFortPawn* Pawn, const AFortPlayerStateA
             AFortPlayerStateAthena* State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Killer->PlayerState)));
             if (!State || !IsVictim(State))
             {
-                return State;
+                Newest = !bHasNewest || (State && State == LastHitter) ? State : Newest;
+                bHasNewest = true;
             }
         }
     }
-    return nullptr;
+    return Newest;
 }
 
 // Whether Pawn's newest damager is Attacker (an AI pawn has no player state for KillerOf): the damage causer is the
@@ -2877,6 +2885,8 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
     // The playlist's items, as a player's new pawn comes with them (CoreV2 #638).
     GiveStartingItems(!bGivenFirstSpawnItems);
     bGivenFirstSpawnItems = true;
+    // Who finishes the bot has its elimination, not the last to land a first hit (KillerOf).
+    Pawn->BindLastHitBy();
     // 9.01's Wick's Bounty binds the token payout (CommonDeadPawn) to a new pawn when its client says the pawn has loaded
     // (ServerClientPawnLoaded, through the game state's FortGameStateAthena_OnClientPawnLoaded); a bot has no client.
     // Core's own listener first (AFortAthenaAIBotController::BindCoreBotFortPlayerDied), so CommonDeadPawn finds the

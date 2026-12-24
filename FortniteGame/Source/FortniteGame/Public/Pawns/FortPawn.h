@@ -38,7 +38,7 @@ private:
     DefineUProperty(float, SpeedCrouchedSprint)
 };
 
-// Who damaged a pawn and how much (AFortPawn::Damagers, transient, newest last).
+// Who damaged a pawn and how much (AFortPawn::Damagers, transient, one entry per causer in the order each first hit).
 struct FDamagerInfo
 {
     DefineUnrealStruct(FDamagerInfo, FortniteGame)
@@ -96,6 +96,9 @@ public:
     DefineUProperty(TArray<AFortWeapon*>, CurrentWeaponList)
     DefineUProperty(FMulticastScriptDelegate, OnDied)
     static bool HasOnDied() { return Member_OnDied.IsAvailable(); }
+    // The pawn took a hit, broadcast before its death (12.61 0x2316710: the damager is added at 0x2317F16, this follows).
+    DefineUProperty(FMulticastScriptDelegate, OnDamaged)
+    static bool HasOnDamaged() { return Member_OnDamaged.IsAvailable(); }
     // The pawn landed (FHitResult& Hit), broadcast by the game on the server too. A Blueprint delegate.
     DefineUProperty(FMulticastScriptDelegate, OnPawnLanded)
     static bool HasOnPawnLanded() { return Member_OnPawnLanded.IsAvailable(); }
@@ -287,7 +290,13 @@ public:
     static void BindEquipMontages(UWorld* World);
     static void HookEquipMontageNatives();
 
+    // Server: keeps LastHitBy, as APawn::TakeDamage does, for a pawn whose killer is read from its Damagers (a bot's).
+    void BindLastHitBy();
+
 private:
+    void HandleDamaged(AController* InstigatedBy);
+    DECLARE_FUNCTION(execHandleDamaged);
+    static inline UFunction* HandleDamagedFunction = nullptr;
     void WatchEquipMontage(bool bStarted);
     void CheckEquipMontage();
     void HandleEquipMontageWeaponEquipped();

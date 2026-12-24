@@ -1354,3 +1354,47 @@ void AFortPawn::BindEquipMontages(UWorld* World)
     UE_LOG(LogFort, Log, TEXT("AFortPawn: a player's equip montage that stands still is ended by a timer (%s)"), Handle.IsValid() ? TEXT("bound as each pawn spawns") : TEXT("not bound: no actor spawned handler"));
 #endif
 }
+
+DEFINE_FUNCTION(AFortPawn::execHandleDamaged)
+{
+    AController* InstigatedBy = nullptr;
+    const UProperty* const Property = P_STACK.Locals && HandleDamagedFunction ? HandleDamagedFunction->FindPropertyByName(FName(L"InstigatedBy", FNAME_Find)) : nullptr;
+    if (Property && Property->ElementSize == sizeof(UObject*))
+    {
+        InstigatedBy = Cast<AController>(*Property->ContainerPtrToValuePtr<UObject*>(P_STACK.Locals));
+    }
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortPawn*>(Context)->HandleDamaged(InstigatedBy);
+    P_NATIVE_END;
+}
+
+void AFortPawn::HandleDamaged(AController* InstigatedBy)
+{
+#if WITH_SERVER_CODE
+    // APawn::TakeDamage's rule: a hit by the pawn's own controller (the storm's) leaves the last one. A hit that names
+    // nobody clears it, so the Damagers alone decide.
+    if (!InstigatedBy || InstigatedBy != static_cast<AController*>(Controller))
+    {
+        LastHitBy = InstigatedBy;
+    }
+#endif
+}
+
+void AFortPawn::BindLastHitBy()
+{
+#if WITH_SERVER_CODE
+    // The pawn's damage comes from gameplay effects, which don't go through APawn::TakeDamage, so nothing sets LastHitBy.
+    static const bool bAdded = []
+    {
+        const UFunction* const Signature = HasOnDamaged() ? StaticClass()->FindDelegateSignature(L"OnDamaged") : nullptr;
+        HandleDamagedFunction = Signature ? StaticClass()->AddNativeFunction(L"CoreHandleDamaged", &execHandleDamaged, Signature) : nullptr;
+        return HandleDamagedFunction != nullptr;
+    }();
+    if (bAdded)
+    {
+        FMulticastScriptDelegate& Damaged = OnDamaged;
+        Damaged.AddUniqueDynamic(this, HandleDamagedFunction->GetFName());
+    }
+#endif
+}

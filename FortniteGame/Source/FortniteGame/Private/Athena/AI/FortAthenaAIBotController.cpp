@@ -996,6 +996,10 @@ void AFortAthenaAIBotController::NotifyPawnLoaded()
             StartingItems.Empty();
         }
         BindCoreBotFortPlayerDied(this, Cast<AFortPlayerPawnAthena>(LoadedPawn));
+        if (AFortPawn* const HitPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(LoadedPawn)))
+        {
+            HitPawn->BindLastHitBy();
+        }
         Wax->FortGameStateAthena_OnClientPawnLoaded(this);
     }
     if (AFortAthenaMutator_BasicLimitedLives* const LimitedLives = AFortAthenaMutator_BasicLimitedLives::GetCurrent(World))

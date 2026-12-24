@@ -28635,26 +28635,39 @@ bool Finder::ResolveAircraftJumpLive()
     const std::initializer_list<int32_t> Pattern = { 0x48, 0x85, 0xC0, 0x0F, 0x84, -1, -1, -1, -1, -1, 0x38, -1, -1, -1, -1, -1, 0x74, -1, 0xF2, 0x0F, 0x10, -1, -1, -1, -1, -1 };
     const uintptr_t Site = End > Finish ? FindInstruction(Finish, End, Pattern) : 0;
     const bool bShape = Site && (Byte(Site + 9) & 0xF0) == 0x40 && (Byte(Site + 11) & 0xC7) == 0x80 && (Byte(Site + 21) & 0xC0) == 0x80;
-    if (!bShape)
+    // Where the flag's and the rotation's offsets are read.
+    uintptr_t FlagOffsetAt = bShape ? Site + 12 : 0;
+    uintptr_t RotationOffsetAt = bShape ? Site + 22 : 0;
+    if (!FlagOffsetAt)
     {
         // 11.10 CL-9901083 (0x12FAF3C) keeps the controller in r14, and the flag's jump is a near one: test rax,rax; jz;
         // cmp [rax+0F2h],r15b; jz near; movsd xmm1,[r14+608h].
         const uintptr_t Near = End > Finish ? FindInstruction(Finish, End, { 0x48, 0x85, 0xC0, 0x0F, 0x84, -1, -1, -1, -1, 0x44, 0x38, -1, -1, -1, -1, -1, 0x0F, 0x84, -1, -1, -1, -1, 0xF2, -1, 0x0F, 0x10 }) : 0;
         if (Near && (Byte(Near + 11) & 0xC7) == 0x80 && (Byte(Near + 23) & 0xFE) == 0x40 && (Byte(Near + 26) & 0xC0) == 0x80 && (Byte(Near + 26) & 0x07) != 0x04)
         {
-            Natives::UFortControllerComponent_Aircraft_JumpedOffset = *reinterpret_cast<const int32_t*>(Near + 12);
-            Natives::AFortPlayerController_AircraftJumpRotationOffset = *reinterpret_cast<const int32_t*>(Near + 27);
-            Log::Info(L"Finder: AFortGameModeAthena::FinishRestartPlayer (0x{:X}) reads the aircraft component's jump flag +0x{:X} and the controller's jump rotation +0x{:X}",
-                Finish - Finder::ImageBase(), Natives::UFortControllerComponent_Aircraft_JumpedOffset, Natives::AFortPlayerController_AircraftJumpRotationOffset);
-            bResolved = true;
-            return true;
+            FlagOffsetAt = Near + 12;
+            RotationOffsetAt = Near + 27;
         }
+    }
+    if (!FlagOffsetAt)
+    {
+        // 14.00 CL-14211474 (0x1F00AAD): both jumps are short: test rax,rax; jz; cmp [rax+0FAh],sil; jz; movsd
+        // xmm1,[rdi+670h].
+        const uintptr_t Short = End > Finish ? FindInstruction(Finish, End, { 0x48, 0x85, 0xC0, 0x74, -1, -1, 0x38, -1, -1, -1, -1, -1, 0x74, -1, 0xF2, 0x0F, 0x10, -1, -1, -1, -1, -1 }) : 0;
+        if (Short && (Byte(Short + 5) & 0xF0) == 0x40 && (Byte(Short + 7) & 0xC7) == 0x80 && (Byte(Short + 17) & 0xC0) == 0x80 && (Byte(Short + 17) & 0x07) != 0x04)
+        {
+            FlagOffsetAt = Short + 8;
+            RotationOffsetAt = Short + 18;
+        }
+    }
+    if (!FlagOffsetAt)
+    {
         Log::Warning(L"Finder: AFortGameModeAthena::FinishRestartPlayer's aircraft jump check not found (FinishRestartPlayer 0x{:X}), a jump keeps the spawn's rotation",
             Finish ? Finish - Finder::ImageBase() : 0);
         return false;
     }
-    Natives::UFortControllerComponent_Aircraft_JumpedOffset = *reinterpret_cast<const int32_t*>(Site + 12);
-    Natives::AFortPlayerController_AircraftJumpRotationOffset = *reinterpret_cast<const int32_t*>(Site + 22);
+    Natives::UFortControllerComponent_Aircraft_JumpedOffset = *reinterpret_cast<const int32_t*>(FlagOffsetAt);
+    Natives::AFortPlayerController_AircraftJumpRotationOffset = *reinterpret_cast<const int32_t*>(RotationOffsetAt);
     Log::Info(L"Finder: AFortGameModeAthena::FinishRestartPlayer (0x{:X}) reads the aircraft component's jump flag +0x{:X} and the controller's jump rotation +0x{:X}",
         Finish - Finder::ImageBase(), Natives::UFortControllerComponent_Aircraft_JumpedOffset, Natives::AFortPlayerController_AircraftJumpRotationOffset);
     bResolved = true;

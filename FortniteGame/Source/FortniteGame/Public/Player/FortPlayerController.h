@@ -143,6 +143,9 @@ public:
     // Destroyed 0x12B8B90), before APlayerController::Destroyed's PawnLeavingGame kills the pawn.
     DefineBitfieldUProperty(bIsDisconnecting)
     bool IsDisconnecting() const { return Member_bIsDisconnecting.IsAvailable() && bIsDisconnecting; }
+    // Set by OnReadyToStartMatch (ServerReadyToStartMatch): the player's client is ready for its pawn.
+    DefineBitfieldUProperty(bReadyToStartMatch)
+    static bool HasReadyToStartMatch() { return Member_bReadyToStartMatch.IsAvailable(); }
     DefineUProperty(AFortInventory*, WorldInventory)
     DefineUProperty(AFortInventory*, OutpostInventory)
     DefineUProperty(AFortPawn*, MyFortPawn)
@@ -526,6 +529,8 @@ public:
 
 private:
     static inline bool (*InitializeMcpProfileOG)(AFortPlayerController* This, const void* OnComplete) = nullptr;
+    // Whether the build's CanRestartPlayer refuses a pawn while the player's profiles are still being fetched.
+    static inline bool bMcpLoginBlocksRestart = false;
     static bool InitializeMcpProfileHK(AFortPlayerController* This, const void* OnComplete);
     static inline void (*PossessOG)(AFortPlayerController* This, APawn* InPawn) = nullptr;
     static inline void (*AthenaPossessOG)(AFortPlayerController* This, APawn* InPawn) = nullptr;

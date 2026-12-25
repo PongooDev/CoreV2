@@ -12,6 +12,7 @@ class AGameModeBase : public AInfo
 {
     DefineUnrealClass(AGameModeBase, Engine)
     DefineUFunction(GetDefaultPawnClassForController)
+    DefineUFunction(PlayerCanRestart)
     DefineUFunction(RestartPlayer)
 
 public:
@@ -21,5 +22,6 @@ public:
     DefineUProperty(TSubclassOf<APlayerController>, PlayerControllerClass)
 
     UClass* GetDefaultPawnClassForController(AController* InController);
+    bool PlayerCanRestart(APlayerController* Player);
     void RestartPlayer(AController* NewPlayer);
 };

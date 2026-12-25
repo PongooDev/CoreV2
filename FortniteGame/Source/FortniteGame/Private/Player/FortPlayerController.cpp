@@ -4,6 +4,7 @@
 #include "Abilities/FortAbilityKit.h"
 #include "Abilities/FortGameplayAbility_RangedWeapon.h"
 #include "Athena/FortGameModeAthena.h"
+#include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerControllerAthenaXPComponent.h"
 #include "Athena/FortPlayerPawnAthena.h"
@@ -465,6 +466,35 @@ static void AskCheatPermission(const FString& Key, const FString& AccountId, con
     });
 }
 
+// The pawn of a player whose profiles came late. AFortPlayerController::CanRestartPlayer (12.00 slot 0x19C, 14.20 0x2ABD1B0)
+// refuses one while they are fetched ("IsFinalizingMcpLogin() returned true"), and the game mode asks it twice at most: as
+// the match starts and in OnReadyToStartMatch (14.20 0x2B321D0: PlayerCanRestart, then RestartPlayer), which this repeats
+// once. Epic's own second request, if its server had one, isn't in the builds: Login's completion is unbound.
+static void RestartPlayerAfterMcpLogin(AFortPlayerController* PlayerController)
+{
+#if WITH_SERVER_CODE
+    UWorld* const World = PlayerController->GetWorld();
+    AFortGameMode* const GameMode = World ? Cast<AFortGameMode>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr;
+    AFortPlayerState* const FortPlayerState = Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState)));
+    // Only the first pawn: a player who had one (bHasStartedPlaying) is dead or respawns the mode's own way. A player who
+    // isn't ready yet is asked for by their report, and PlayerCanRestart refuses a spectator.
+    if (!GameMode || !FortPlayerState || FortPlayerState->bHasStartedPlaying || PlayerController->Pawn || !PlayerController->bReadyToStartMatch)
+    {
+        return;
+    }
+    // Not once a bus has flown: it takes the players along without a pawn, and they get theirs as they jump.
+    AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState()));
+    const bool bBusHasFlown = GameState && GameState->GamePhase > EAthenaGamePhase::GetWarmup() && AFortGameStateAthena::HasAircraftStartTime() && GameState->AircraftStartTime > 0.0f;
+    const bool bCanRestart = !bBusHasFlown && GameMode->PlayerCanRestart(PlayerController);
+    if (bCanRestart)
+    {
+        GameMode->RestartPlayer(PlayerController);
+    }
+    UE_LOG(LogFort, Log, TEXT("Late profiles: %s was ready before they came in, %s"), *GetNameSafe(PlayerController),
+        PlayerController->Pawn ? TEXT("has a pawn now") : bBusHasFlown ? TEXT("the bus gives the pawn") : bCanRestart ? TEXT("but got no pawn") : TEXT("the game mode gives none now"));
+#endif
+}
+
 // Epic's InitializeMcpProfile (21.40 0x14AB5AC30, 12.61 0xFFFF80099B3AB4A0, 1.7.2 0x7FF74EEC0CF0) is intact in every
 // build and called by Epic's own AFortGameMode::Login (21.40 0x149E2A103, 12.61 0xFFFF80099AE8D560, 1.7.2 0x7FF74EC2ED50),
 // ReceivedPlayer and SeamlessTravelFrom. It only sets up the profiles: ReinitializeAllMcpProfiles (21.40 0x14AB87840,
@@ -476,6 +506,24 @@ static void AskCheatPermission(const FString& Key, const FString& AccountId, con
 // So Core's setup runs right after Epic's call returns, the first moment the world inventory exists.
 bool AFortPlayerController::InitializeMcpProfile(const void* OnComplete)
 {
+#if WITH_SERVER_CODE
+    // Login passes an unbound OnComplete, and a player whose profiles come after both their ready report and the match's
+    // start is never asked for again (RestartPlayerAfterMcpLogin): Core's own completion goes in its place.
+    TBaseDelegate<void, const FMcpQueryResult&> OnProfilesSynchronized;
+    if (bMcpLoginBlocksRestart && Role == ROLE_Authority && OnComplete && !static_cast<const FDelegateBase*>(OnComplete)->IsBound())
+    {
+        OnProfilesSynchronized.CopyFrom(TBaseDelegate<void, const FMcpQueryResult&>::CreateWeakLambda(this, [this](const FMcpQueryResult&)
+        {
+            // UFortRegisteredPlayerInfo::UpdateSynchronizeRequest (14.20 0x26AC960) runs this before it takes the request
+            // off the list that CanRestartPlayer asks, so the player is still refused here.
+            if (UWorld* const World = GetWorld())
+            {
+                World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this]() { RestartPlayerAfterMcpLogin(this); }));
+            }
+        }));
+        OnComplete = &OnProfilesSynchronized;
+    }
+#endif
     const bool bInitialized = InitializeMcpProfileOG(this, OnComplete);
 
 #if WITH_SERVER_CODE
@@ -4491,6 +4539,8 @@ void AFortPlayerController::HookClientNatives()
 
 void AFortPlayerController::Hook()
 {
+    bMcpLoginBlocksRestart = Natives::IDelegateInstance_GetHandleIndexResolved && HasReadyToStartMatch() && AGameModeBase::FindStaticFunction_PlayerCanRestart() && AGameModeBase::FindStaticFunction_RestartPlayer()
+        && !Finder::StringRefs(L"AFortPlayerController::CanRestartPlayer() failed because IsFinalizingMcpLogin() returned true and must be false for ConstructInventories to succeed.").empty();
     // A post-call detour on intact code, kept because Epic's inventory and quickbar grant has no surviving call site,
     // stub or delegate (AFortPlayerController::InitializeMcpProfile's comment).
     Hooks::Detour(L"AFortPlayerController::InitializeMcpProfile", reinterpret_cast<void*>(Natives::AFortPlayerController_InitializeMcpProfile), &InitializeMcpProfileHK, &InitializeMcpProfileOG);

@@ -10,6 +10,13 @@ UClass* AGameModeBase::GetDefaultPawnClassForController(AController* InControlle
     return Params.Call(this) ? Params.Take<UClass*>(L"ReturnValue") : nullptr;
 }
 
+bool AGameModeBase::PlayerCanRestart(APlayerController* Player)
+{
+    Reflection::FParams Params(StaticFunction_PlayerCanRestart());
+    Params.Set(L"Player", Player);
+    return Params.Call(this) && Params.Take<bool>(L"ReturnValue");
+}
+
 void AGameModeBase::RestartPlayer(AController* NewPlayer)
 {
     Reflection::FParams Params(StaticFunction_RestartPlayer());

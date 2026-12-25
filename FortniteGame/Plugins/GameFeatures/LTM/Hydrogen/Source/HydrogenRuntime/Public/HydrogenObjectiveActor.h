@@ -2,7 +2,7 @@
 
 #include "Containers/Array.h"
 #include "Engine/EngineTypes.h"
-#include "GameFramework/Actor.h"
+#include "Building/BuildingActor.h"
 #include "GameplayEffect.h"
 #include "GameplayTagContainer.h"
 #include "Reflection.h"
@@ -35,7 +35,7 @@ struct FTeamPlayerCountEntry
 // A capture point of Marvel Takeover (14.20, the Hydrogen game feature). The clients draw it from its replicated members
 // (the OnReps 0x1315110, 0x1315210, 0x13152D0 are intact); everything that changes them on the server is stripped: SetActive,
 // CheckForStorm, ProcessOverlap and the two overlap handlers run the shared empty function.
-class AHydrogenObjectiveActor : public AActor
+class AHydrogenObjectiveActor : public ABuildingActor
 {
     DefineUnrealClass(AHydrogenObjectiveActor, HydrogenRuntime)
     DefineUFunction(SetActive)

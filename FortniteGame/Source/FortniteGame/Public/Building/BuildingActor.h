@@ -87,6 +87,9 @@ public:
     static bool HasBuildingAttributeSet() { return Member_BuildingAttributeSet.IsAvailable(); }
     // Replicated. TakeDamage (4.2 0xABF040) does nothing to an invulnerable building; MakeBuildingActorsGod flips it.
     DefineBitfieldUProperty(bIsInvulnerable)
+    // Off, none of its components goes into the navmesh (IsComponentRelevantForNavigation, 14.20 0x226AD30).
+    DefineBitfieldUProperty(bIsNavigationRelevant)
+    static bool HasNavigationRelevance() { return Member_bIsNavigationRelevant.IsAvailable(); }
     static bool HasInvulnerable() { return Member_bIsInvulnerable.IsAvailable(); }
 
     float GetHealth() const;

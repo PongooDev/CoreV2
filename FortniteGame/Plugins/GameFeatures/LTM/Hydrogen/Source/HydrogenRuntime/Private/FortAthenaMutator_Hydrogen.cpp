@@ -10,6 +10,7 @@
 #include "Athena/FortSafeZoneIndicator.h"
 #include "Athena/Mutators/FortAthenaMutatorUtilities.h"
 #include "Athena/Mutators/FortAthenaMutator_RespawnAndSpectateSelect.h"
+#include "Components/PrimitiveComponent.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortTeamInfo.h"
@@ -136,6 +137,33 @@ float AFortAthenaMutator_Hydrogen::GetTimeToNextNode() const
     return Params.Call(const_cast<AFortAthenaMutator_Hydrogen*>(this)) ? Params.Take<float>(L"ReturnValue") : 0.0f;
 }
 
+#if WITH_SERVER_CODE
+// Core's, for its bots: Epic's Takeover has none, and the points' blueprint leaves its platforms out of the navmesh (the actor's
+// bIsNavigationRelevant and the mesh components' bCanEverAffectNavigation are off), so no path led up the ramps. The solid ones,
+// the platform and its ramps, go in; the points' other meshes only answer queries.
+static void PutPlatformsInNavigation(const TArray<AHydrogenObjectiveActor*>& Points)
+{
+    if (!UPrimitiveComponent::FindStaticFunction_GetCollisionEnabled() || !AHydrogenObjectiveActor::HasNavigationRelevance())
+    {
+        return;
+    }
+    static constexpr uint8_t QueryAndPhysics = 3; // ECollisionEnabled
+    int32_t Num = 0;
+    for (AHydrogenObjectiveActor* const Point : Points)
+    {
+        Point->bIsNavigationRelevant = true;
+        for (UActorComponent* const Component : Point->GetComponentsByClass(UStaticMeshComponent::StaticClass()))
+        {
+            if (Component && static_cast<UStaticMeshComponent*>(Component)->GetCollisionEnabled() == QueryAndPhysics && Component->SetCanEverAffectNavigation(true))
+            {
+                ++Num;
+            }
+        }
+    }
+    UE_LOG(LogFortLTMHydrogen, Log, TEXT("Marvel Takeover: %d meshes of %d capture points go into the navmesh"), Num, Points.Num());
+}
+#endif
+
 void AFortAthenaMutator_Hydrogen::OnAllAdditionalPlaylistLevelsVisible()
 {
 #if WITH_SERVER_CODE
@@ -203,6 +231,7 @@ void AFortAthenaMutator_Hydrogen::OnAllAdditionalPlaylistLevelsVisible()
         }
     }
     CapturePointActors = Points;
+    PutPlatformsInNavigation(Points);
     NonCapturePointActorsForPath = Others;
     *GetPathActors() = Nodes;
 

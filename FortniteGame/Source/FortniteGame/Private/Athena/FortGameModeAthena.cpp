@@ -70,6 +70,7 @@
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/Mutators/FortAthenaMutator_Payback.h"
 #include "Athena/Mutators/FortAthenaMutator_PlayerMarker.h"
+#include "Athena/Mutators/FortAthenaMutator_RoundHelper.h"
 #include "BackendRequest.h"
 #include "Packed.h"
 #include "Building/BuildingSMActor.h"
@@ -1193,7 +1194,10 @@ APawn* AFortGameModeAthena::SpawnDefaultPawnFor_Implementation(AController* NewP
     // ResurrectionLocation), and FinishRestartPlayer (0xF08870) leaves the pawn there unless the van reboots in the air.
     AFortPlayerStateAthena* SpawnState = NewPlayer ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(NewPlayer->PlayerState))) : nullptr;
     const bool bRebooting = SpawnState && AFortPlayerStateAthena::HasResurrection() && SpawnState->bResurrectingNow;
-    if (!Aircraft && !bRebooting && StartSpot && NewPlayer && FDeathInfo::HasDeathLocation() && AFortPlayerStateAthena::HasEliminator())
+    // Operation: Infiltration's players restart at their side's start (FortGameModeAthena_ChoosePlayerStartCustom, 14.10
+    // 0x2176B70), and its FortGameModeAthena_OnFinishRestartPlayer (0x2177440) clears the respawn place.
+    const bool bRoundStart = !Aircraft && AFortAthenaMutator_RoundHelper::IsUsedSpawnSlot(StartSpot);
+    if (!Aircraft && !bRebooting && !bRoundStart && StartSpot && NewPlayer && FDeathInfo::HasDeathLocation() && AFortPlayerStateAthena::HasEliminator())
     {
         UWorld* SpotWorld = GetWorld();
         AFortGameStateAthena* GameState = SpotWorld ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(SpotWorld->GetGameState())) : nullptr;

@@ -18,10 +18,17 @@ class AFortAthenaMutator_PerkSystemMutator : public AFortAthenaMutator
     DefineUnrealClass(AFortAthenaMutator_PerkSystemMutator, FortniteGame)
 
 public:
+    DefineUStructProperty(FScalableFloat, MaxTimeAtPerkScreen)
+    DefineUStructProperty(FScalableFloat, MaxTimeToBlockRespawn)
     // The tech everybody has (Infiltration's STID_DefaultPistol), and what each player's component is given of the settings.
     DefineUProperty(TArray<UFortSpyTechItemDefinition*>, DefaultPerks)
     DefineUStructProperty(FPerkMutatorData, MutatorData)
     static bool HasPerkSettings() { return StaticClass() && Member_DefaultPerks.IsAvailable() && Member_MutatorData.IsAvailable(); }
+
+    // Core's, for Operation: Infiltration. Its next round waits for OnReleaseTimerFinished's delegate (14.10 0x2161EB0), after
+    // MaxTimeAtPerkScreen; OnBlockRespawnTimerFinished (0x21603A0), after MaxTimeToBlockRespawn, clears that timer. 14.10's
+    // rows are 30 and 25, so no round ever began. The release ends a block still on, so the block is made to last longer.
+    void KeepRespawnsBlockedUntilRelease();
 
     // 21.40's AFortAthenaMutator::HandleInitNewPlayer: 12.21's (slot 0xD6, 0xFFFF80095F140B40) makes the joined
     // controller's perk component. The game mode's own call of it (InitNewPlayer's mutator loop) isn't in the client

@@ -119,6 +119,24 @@ int32_t AFortAthenaMutator_PerkSystemMutator::HandleInitNewPlayerIndex()
 #endif
 }
 
+void AFortAthenaMutator_PerkSystemMutator::KeepRespawnsBlockedUntilRelease()
+{
+#if WITH_SERVER_CODE
+    if (!Member_MaxTimeAtPerkScreen.IsAvailable() || !Member_MaxTimeToBlockRespawn.IsAvailable())
+    {
+        return;
+    }
+    const float Release = static_cast<const FScalableFloat&>(MaxTimeAtPerkScreen).GetValueAtLevel(0.0f);
+    FScalableFloat& Block = MaxTimeToBlockRespawn;
+    const float BlockTime = Block.GetValueAtLevel(0.0f);
+    if (BlockTime > 0.0f && BlockTime <= Release)
+    {
+        Block.Value = Block.Value * (Release + 1.0f) / BlockTime;
+        UE_LOG(LogFortPerkSystem, Log, TEXT("Perks: respawns stay blocked for %.1f s instead of %.1f, past the perk screen's %.1f"), Block.GetValueAtLevel(0.0f), BlockTime, Release);
+    }
+#endif
+}
+
 void AFortAthenaMutator_PerkSystemMutator::HandleInitNewPlayer(APlayerController* NewPlayer)
 {
 #if WITH_SERVER_CODE

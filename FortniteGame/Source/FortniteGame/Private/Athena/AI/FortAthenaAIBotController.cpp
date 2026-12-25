@@ -28,6 +28,7 @@
 #include "Athena/Mutators/FortAthenaMutator_Gibson.h"
 #include "Athena/Mutators/FortAthenaMutator_Payback.h"
 #include "Athena/Mutators/FortAthenaMutator_PlayerMarker.h"
+#include "Athena/Mutators/FortAthenaMutator_Infiltration.h"
 #include "Athena/Mutators/FortAthenaMutator_SynchronizedTeleport.h"
 #include "Athena/Mutators/FortAthenaMutator_Wax.h"
 #include "BlueprintGameplayTagLibrary.h"
@@ -1965,6 +1966,11 @@ struct FBotPowers
     bool bMelee = false;
     // RunIntoStormShield has stopped the bot's tree.
     bool bRunsIntoShield = false;
+    // RunToObjective has.
+    bool bRunsToObjective = false;
+    // Its last leg: where the bot stood, and how long it was.
+    FVector RunFrom;
+    float RunLeg = 0.0f;
     FTimerHandle UseTimerHandle;
 };
 static TMap<TWeakObjectPtr<AFortAthenaAIBotController>, FBotPowers> PowersOfBots;
@@ -2340,8 +2346,146 @@ void AFortAthenaAIBotController::SkydiveIntoStormShield(const AFortAthenaMutator
     SetSkydiveDestination(FVector(Center.X + (Goal.X - Center.X) * Part + (FMath::FRand() * 2.0f - 1.0f) * Spread,
         Center.Y + (Goal.Y - Center.Y) * Part + (FMath::FRand() * 2.0f - 1.0f) * Spread, Center.Z));
     // SetPowers' timer: a bot without powers (Operation: Knockout) has the run into the shield from it.
+    if (PowersOf(this).Powers.Num() == 0)
+    {
+        StartUsingPowers();
+    }
+#endif
+}
+
+EPathFollowingRequestResult::Type AFortAthenaAIBotController::RunLegToward(const FVector& To, float Leg, bool& bOutOnNavMesh)
+{
+#if WITH_SERVER_CODE
+    AActor* const Self = reinterpret_cast<AActor*>(this);
+    UObject* const Brain = IsBrainRunning(Self) ? BrainOf(Self) : nullptr;
+    if (UFunction* const StopLogic = Brain ? Brain->FindFunction(FName(L"StopLogic")) : nullptr)
+    {
+        Reflection::FParams StopParams(StopLogic, true);
+        StopParams.Call(Brain);
+    }
+    const FVector Location = reinterpret_cast<AActor*>(static_cast<APawn*>(Pawn))->GetTransform().GetLocation();
+    const float Part = Leg / FMath::Max(HorizontalDistance(Location, To), 1.0f);
+    const FVector Ahead = Location + FVector((To.X - Location.X) * Part, (To.Y - Location.Y) * Part, 0.0f);
+    FVector Goal;
+    bOutOnNavMesh = UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(GetWorld()), Ahead, Goal, nullptr, FVector(1000.0f, 1000.0f, 5000.0f));
+    return MoveToLocation(bOutOnNavMesh ? Goal : Ahead, 100.0f, true, bOutOnNavMesh);
+#else
+    return EPathFollowingRequestResult::Failed;
+#endif
+}
+
+bool AFortAthenaAIBotController::RunToObjective(const FVector* Objective, float Inside)
+{
+#if WITH_SERVER_CODE
+    FBotPowers* const Held = PowersOfBots.Find(TWeakObjectPtr<AFortAthenaAIBotController>(this));
+    const AFortPlayerStateAthena* const BotPlayerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
+    APawn* const BotPawn = Pawn;
+    if (!Held || !BotPlayerState || !BotPawn || (!Objective && !Held->bRunsToObjective))
+    {
+        return false;
+    }
+    UCharacterMovementComponent* const Movement = static_cast<UCharacterMovementComponent*>(reinterpret_cast<ACharacter*>(BotPawn)->CharacterMovement);
+    if (!Movement || static_cast<int32_t>(Movement->MovementMode) == 3)
+    {
+        return Held->bRunsToObjective;
+    }
+    AActor* const Self = reinterpret_cast<AActor*>(this);
+    const FVector Location = reinterpret_cast<AActor*>(BotPawn)->GetTransform().GetLocation();
+    const FVector Spot = Objective ? *Objective : Location;
+    const float Distance = HorizontalDistance(Location, Spot);
+    // An enemy near by is its tree's to fight: no evaluator runs while the tree is stopped, so it is looked for here. A bot that
+    // fights runs on only once they are farther.
+    const float Near = Held->bRunsToObjective ? 2500.0f : 3500.0f;
+    bool bEnemyNear = false;
+    AGameStateBase* const GameState = GetWorld() ? GetWorld()->GetGameState() : nullptr;
+    for (APlayerState* const State : GameState ? static_cast<TArray<APlayerState*>&>(GameState->PlayerArray) : TArray<APlayerState*>())
+    {
+        const AFortPlayerStateAthena* const Other = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(State));
+        const AController* const Controller = Other && static_cast<uint8_t>(Other->TeamIndex) != static_cast<uint8_t>(BotPlayerState->TeamIndex) ? State->GetOwningController() : nullptr;
+        const AFortPawn* const Enemy = Controller ? Cast<AFortPawn>(reinterpret_cast<UObject*>(Controller->GetPawn())) : nullptr;
+        bEnemyNear = bEnemyNear || (Enemy && !Enemy->IsDead() && FVector::Dist(Location, Enemy->GetTransform().GetLocation()) < Near);
+    }
+    // Nor from a fight at any distance: EAlertLevel's Threatened (3), which only a running tree keeps up to date.
+    const bool bFights = !Held->bRunsToObjective && IsBrainRunning(Self)
+        && BlackboardEnum(BlackboardOf(Self), FName(L"AIEvaluator_Global_AlertLevel")) == 3;
+    // A leg can end at a wall, and the next ones there too: a longer one finds the way round it, and after one all the way the
+    // tree has the bot until the next look, with its unstuck behaviour.
+    const bool bStuck = Held->bRunsToObjective && FVector::Dist(Location, Held->RunFrom) < 100.0f;
+    const bool bGivesUp = bStuck && Held->RunLeg >= Distance;
+    const float Leg = FMath::Min(Distance, bStuck ? Held->RunLeg * 2.0f : 3000.0f);
+    const bool bRun = Objective && !bEnemyNear && !bFights && !bGivesUp && Distance > Inside * (Held->bRunsToObjective ? 0.6f : 1.0f);
+    if (bRun)
+    {
+        bool bOnNavMesh = false;
+        const auto Result = RunLegToward(Spot, Leg, bOnNavMesh);
+        Held->RunFrom = Location;
+        Held->RunLeg = Leg;
+        static int32_t Logged = 0;
+        if (!Held->bRunsToObjective && Logged < 20)
+        {
+            ++Logged;
+            UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s runs to its objective at %.0f, %.0f, %.0f away, %s the navmesh, move request %d"), *GetName(), Spot.X, Spot.Y, Distance,
+                bOnNavMesh ? L"on" : L"off", static_cast<int32_t>(Result));
+        }
+    }
+    else if (Held->bRunsToObjective && !IsBrainRunning(Self))
+    {
+        StopMovement();
+        RunBehaviorTree(nullptr);
+    }
+    Held->bRunsToObjective = bRun;
+    return bRun;
+#else
+    return false;
+#endif
+}
+
+bool AFortAthenaAIBotController::RunToIntel()
+{
+#if WITH_SERVER_CODE
+    const AFortAthenaMutator_Infiltration* const Infiltration = AFortAthenaMutator_Infiltration::GetCurrent(this);
+    if (!Infiltration)
+    {
+        return false;
+    }
+    // The spawn point makes its intel as the round's players are let in (14.10 0x20C8F90).
+    const AInfiltrationCarryObjectSpawnPoint* const SpawnPoint = Infiltration->CurrentSpawnPoint;
+    const AActor* const Intel = SpawnPoint ? static_cast<AActor*>(SpawnPoint->CachedIntelActor) : nullptr;
+    if (!Intel)
+    {
+        return RunToObjective(nullptr, 0.0f);
+    }
+    const FVector Spot = Intel->GetTransform().GetLocation();
+    return RunToObjective(&Spot, 1200.0f);
+#else
+    return false;
+#endif
+}
+
+void AFortAthenaAIBotController::StartOnGround()
+{
+#if WITH_SERVER_CODE
+    UObject* const Blackboard = BlackboardOf(reinterpret_cast<AActor*>(this));
+    SetBlackboardBool(Blackboard, FName(L"AIEvaluator_Global_IsInBus"), false);
+    SetBlackboardBool(Blackboard, FName(L"AIEvaluator_Global_HasEverJumpedFromBusKey"), true);
+    SetBlackboardBool(Blackboard, FName(L"AIEvaluator_Global_HasEverJumpedFromBusAndLandedKey"), true);
+    AFortPlayerStateZone* const State = Cast<AFortPlayerStateZone>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
+    if (State && AFortPlayerStateZone::HasEverSkydivedFromBus())
+    {
+        State->bHasEverSkydivedFromBus = true;
+    }
+    if (State && AFortPlayerStateZone::HasEverSkydivedFromBusAndLanded())
+    {
+        State->bHasEverSkydivedFromBusAndLanded = true;
+    }
+#endif
+}
+
+void AFortAthenaAIBotController::StartUsingPowers()
+{
+#if WITH_SERVER_CODE
     FBotPowers& Held = PowersOf(this);
-    if (UWorld* const World = GetWorld(); World && Held.Powers.Num() == 0)
+    if (UWorld* const World = GetWorld())
     {
         World->GetTimerManager().SetTimer(Held.UseTimerHandle, FTimerDelegate::CreateUObject(this, &AFortAthenaAIBotController::UsePowers), 1.5f + FMath::FRand(), true);
     }
@@ -2376,18 +2520,9 @@ bool AFortAthenaAIBotController::RunIntoStormShield()
     const bool bRun = Radius > 0.0f && Distance > Edge * (Held->bRunsIntoShield ? 0.8f : 1.0f);
     if (bRun)
     {
-        UObject* const Brain = IsBrainRunning(Self) ? BrainOf(Self) : nullptr;
-        if (UFunction* const StopLogic = Brain ? Brain->FindFunction(FName(L"StopLogic")) : nullptr)
-        {
-            Reflection::FParams StopParams(StopLogic, true);
-            StopParams.Call(Brain);
-        }
         // A leg at a time: the bots' navmesh is made around them.
-        const float Leg = FMath::Min(Distance - Radius * 0.5f, 3000.0f);
-        const FVector Ahead = Location + FVector((Center.X - Location.X) / Distance * Leg, (Center.Y - Location.Y) / Distance * Leg, 0.0f);
-        FVector Goal;
-        const bool bOnNavMesh = UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(GetWorld()), Ahead, Goal, nullptr, FVector(1000.0f, 1000.0f, 5000.0f));
-        const auto Result = MoveToLocation(bOnNavMesh ? Goal : Ahead, 100.0f, true, bOnNavMesh);
+        bool bOnNavMesh = false;
+        const auto Result = RunLegToward(Center, FMath::Min(Distance - Radius * 0.5f, 3000.0f), bOnNavMesh);
         static int32_t Logged = 0;
         if (!Held->bRunsIntoShield && Logged < 20)
         {
@@ -2441,7 +2576,7 @@ void AFortAthenaAIBotController::UsePowers()
     {
         return;
     }
-    if (RunIntoStormShield())
+    if (RunIntoStormShield() || RunToIntel())
     {
         return;
     }

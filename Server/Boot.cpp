@@ -144,6 +144,7 @@
 #include "Pawns/FortMovementComp_GroundSpline.h"
 #include "Athena/Mutators/FortAthenaMutator_Uranium.h"
 #include "Athena/Mutators/FortAthenaMutator_RespawnWave.h"
+#include "Athena/Mutators/FortAthenaMutator_RoundHelper.h"
 #include "Athena/Mutators/RegisterWithMutatorComponent.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "Quests/FortQuestManager.h"
@@ -884,6 +885,8 @@ static void InstallHooks()
             AFortAthenaMutator_CenterSafezonesOnPOIs::HookVTables();
             // 12.20+ Spy Games' Knockout: the bracket's rounds, stripped from the mutator's OnGamePhaseChanged (Core-Backend #518).
             AFortAthenaMutator_Cobalt::HookVTables();
+            // 12.60 to 14.20's Operation: Infiltration: its rounds.
+            AFortAthenaMutator_RoundHelper::HookNatives();
             // 13.40+: Knockout: Shuffle's random loadouts.
             AFortAthenaMutator_InventoryOverride::HookNatives();
             // 9.00+ deploy-to-vehicle mutators (9.30's Storm Chasers Driftboard): the bus jump's vehicle and its seating (#728).

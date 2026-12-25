@@ -237,6 +237,11 @@ public:
     void SetSkydiveDestination(const FVector& Spot);
     // Core's: a Knockout bot's fall, a round's first and each respawn's, ends in its fight's storm shield.
     void SkydiveIntoStormShield(const AFortAthenaMutator_Cobalt* Knockout);
+    // Core's: the bot is on the ground of the match without a bus or a fall (Operation: Infiltration): BT_Phoebe's branch for the
+    // ground, with all of its fight, waits for AIEvaluator_Global_HasEverJumpedFromBusAndLandedKey.
+    void StartOnGround();
+    // Core's: UsePowers' timer, for a bot whose mode gives it no powers.
+    void StartUsingPowers();
     // Core's: every item of these types but the pickaxe goes, without a pickup (Knockout's new round).
     void RemoveItemsOfTypes(const TArray<EFortItemType>& ItemTypes);
     // Redirects UFortAthenaBTService_JumpOffBus's observer call (Natives::AFortAthenaAIBotController_ExitAircraftCall) to
@@ -262,6 +267,13 @@ private:
     // Core's: a bot at the edge of its Knockout fight's storm shield runs in, its tree stopped meanwhile; whether it does. Epic's
     // Storm evaluator (14.10 0x1ED4A70) knows only the game state's SafeZoneIndicator, which Knockout has none of.
     bool RunIntoStormShield();
+    // Core's: Epic's bots know no mode's objective. The bot runs to Objective, its tree stopped meanwhile, until it is within
+    // Inside of it or an enemy is near, whom its tree fights; null when there is none. Whether it runs.
+    bool RunToObjective(const FVector* Objective, float Inside);
+    // Core's: both sides of Operation: Infiltration go to the round's intel, one to defend it. No bot picks it up.
+    bool RunToIntel();
+    // Core's: a leg of at most Leg toward To, by the navmesh where it is built, the bot's tree stopped.
+    EPathFollowingRequestResult::Type RunLegToward(const FVector& To, float Leg, bool& bOutOnNavMesh);
     // Puts Item in its slot and moves on what was there; the item that ends up without one, null when all have theirs.
     UFortWorldItem* PlaceInSlots(UFortWorldItem* Item, bool bAsLootEvaluator = false);
 

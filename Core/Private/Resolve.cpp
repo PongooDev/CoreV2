@@ -23160,9 +23160,16 @@ int32_t Finder::VehicleSpringHitResultOffset(int32_t SpringsOffset)
     // ComputeShocks hands each spring's hit on to its trace.
     // 13.40+: in a function it calls (14.10 slot 0x186 0x1F4C4C0 -> 0x1F56870): mov rax, [r14+Springs]; add rax, HitResult
     // (14.10 0x1F56975, 14.20 0x1FB0BB5).
-    // 12.00 and 12.61: in itself (12.61 slot 0x178 0x18FEE00): mov r8, [rdi+Springs]; lea r9, [..]; movsxd rax, esi;
+    // 11.21 to 12.61: in itself (11.21 slot 0x16B, 11.31 slot 0x16E 0x14E06A0, 12.61 slot 0x178 0x18FEE00): mov r8, [rdi+Springs]; lea r9, [..]; movsxd rax, esi;
     // add r8, HitResult (12.61 0x18FEF00, 12.00 0x1759040).
+    // 7.40 to 10.40: the same code (10.40 0x118ED64), but ComputeShocks (7.40 0xCFF020, 8.51 0xF692D0, 9.41 0x10F90E0, 10.40
+    // 0x118EC70) isn't virtual: ParallelUpdate (10.40 slot 0x12E 0x119C510, 7.40 slot 0x13D 0xD1B0E0) calls it.
     const int32_t Offset0 = SpringsOffset & 0xFF, Offset1 = (SpringsOffset >> 8) & 0xFF, Offset2 = (SpringsOffset >> 16) & 0xFF, Offset3 = (SpringsOffset >> 24) & 0xFF;
+    // ComputeShocks' own code of 7.40 to 12.61; the hit's offset is at +17.
+    const auto FindOwnHit = [&](uintptr_t Function)
+    {
+        return FindInstruction(Function, Function + 0x140, { 0x4C, 0x8B, -1, Offset0, Offset1, Offset2, Offset3, 0x4C, 0x8D, -1, -1, 0x48, 0x63, -1, 0x49, 0x81, 0xC0, -1, -1, 0x00, 0x00 });
+    };
     int32_t Offset = -1;
     FirstVTableIndexWhere(CdoVTable(L"/Script/FortniteGame.FortAthenaVehicle"), [&](uintptr_t Entry)
     {
@@ -23181,11 +23188,29 @@ int32_t Finder::VehicleSpringHitResultOffset(int32_t SpringsOffset)
                 return true;
             }
         }
-        const uintptr_t Hit = FindInstruction(Entry, Entry + 0x140, { 0x4C, 0x8B, -1, Offset0, Offset1, Offset2, Offset3, 0x4C, 0x8D, -1, -1, 0x48, 0x63, -1, 0x49, 0x81, 0xC0, -1, -1, 0x00, 0x00 });
+        const uintptr_t Hit = FindOwnHit(Entry);
         if (Hit)
         {
             Offset = *reinterpret_cast<const int32_t*>(Hit + 17);
             return true;
+        }
+        return false;
+    });
+    if (Offset >= 0)
+    {
+        return Offset;
+    }
+
+    FirstVTableIndexWhere(CdoVTable(L"/Script/FortniteGame.FortAthenaVehicle"), [&](uintptr_t Entry)
+    {
+        for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Entry))
+        {
+            const uintptr_t Hit = IsInText(Target) ? FindOwnHit(Target) : 0;
+            if (Hit)
+            {
+                Offset = *reinterpret_cast<const int32_t*>(Hit + 17);
+                return true;
+            }
         }
         return false;
     });
@@ -23194,7 +23219,7 @@ int32_t Finder::VehicleSpringHitResultOffset(int32_t SpringsOffset)
 
 int32_t Finder::VehicleMovementSetPreAttributeChangeSlot(void** SetVTable, void** ParentVTable)
 {
-    // jmp to the parent's function in the same slot (0x4F on 12.00 to 13.40, 0x50 on 14.00 to 14.20). The set overrides nothing else that is one.
+    // jmp to the parent's function in the same slot (0x4B on 7.40, 0x4A on 8.51 to 10.40, 0x4B on 11.21, 0x4C on 11.31, 0x4F on 12.00 to 13.40, 0x50 on 14.00 to 14.20). The set overrides nothing else that is one.
     // The limit is the end of UAttributeSet's own slots (0x55 on 12.00 to 13.40, 0x56 on 14.x).
     for (int32_t Index = 0; SetVTable && ParentVTable && Index < 0x56; ++Index)
     {

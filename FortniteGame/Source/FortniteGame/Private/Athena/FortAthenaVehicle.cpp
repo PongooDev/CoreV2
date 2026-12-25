@@ -325,9 +325,10 @@ static uint8_t GetVehicleSurfaceType(const UObject* Material)
     return Surfaces.Contains(Surface) ? Surface : 0;
 }
 
-// 12.00 to 14.20 keep all of it but the writer of SurfaceTypeVehicleOn: OnRep_SurfaceTypeVehicleOn (14.10 0x1F65920, 12.61
-// 0x190CDB0) sends the vehicle's ability system Event.Vehicle.SurfaceType.Changed with the surface's tag, and
-// GAB_SurfaceChange_Vehicle (the cars, quadcrasher, golf and shopping cart have it; boat and helicopter don't) answers it on the server with the ice's effect or the lava's bounce. The cars' road, dirt and grass aren't part of it: those are
+// 7.40 to 14.20 keep all of it but the writer of SurfaceTypeVehicleOn: OnRep_SurfaceTypeVehicleOn (14.10 0x1F65920,
+// 12.61 0x190CDB0, 10.40 0x119C170, 7.40 0xD1AAC0) sends the vehicle's ability system Event.Vehicle.SurfaceType.Changed with the surface's tag,
+// and GAB_SurfaceChange_Vehicle (the cars, quadcrasher, golf and shopping cart have it; boat and helicopter don't) answers it on
+// the server with the ice's effect or the lava's bounce. The cars' road, dirt and grass aren't part of it: those are
 // AFortDagwoodVehicle's TireSurfaces, which its own ComputeShocks (0x12E6900) fills.
 //
 // Where Epic's writer was isn't known; likely the vehicle's Update (slot 0x138 on 14.10), after ParallelUpdate's ComputeShocks has

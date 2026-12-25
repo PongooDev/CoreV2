@@ -1985,6 +1985,8 @@ namespace Natives
     // UWorld::AddOnActorSpawnedHandler: the world's unreflected OnActorSpawned, which UWorld::SpawnActor broadcasts last
     // (1.8.1 +0x390, 3.2, 4.4 and 5.0-5.40 +0x3E0).
     inline ptrdiff_t UWorld_OnActorSpawned = -1;
+    // AFortGameplayEffectDeliveryActor::OnExplodedDelegate (21.40's name), unreflected (4.10 +0x4F0, 5.41 and 6.00 +0x4A8, 7.40 +0x4D0, 8.51 and 9.41 +0x3F0, 10.40 +0x3C8).
+    inline ptrdiff_t AFortGameplayEffectDeliveryActor_OnExplodedDelegate = -1;
 
     // From 5.40 (The Getaway), Finder::ResolveSpecialActorReplicationLive: the game state's special actor list, which
     // every client's map and compass draw (AFortSpecialActorReplicationInfo::AddActorToReplicationList and

@@ -9,6 +9,7 @@
 #include "Engine/EngineBaseTypes.h"
 #include "AI/Navigation/NavigationSystem.h"
 #include "Engine/World.h"
+#include "Weapons/FortGameplayEffectDeliveryActor.h"
 #include "GameFramework/WorldSettings.h"
 #include "Net/DataBunch.h"
 #include "TimerManager.h"
@@ -14765,6 +14766,65 @@ bool Finder::ResolveAbilityCommittedCallbacksLive()
     }
     Natives::UAbilitySystemComponent_AbilityCommittedCallbacks = Committed;
     Log::Info(L"Finder: UAbilitySystemComponent::AbilityCommittedCallbacks +0x{:X} (NotifyAbilityCommit 0x{:X})", Committed, Notify - Finder::ImageBase());
+    return true;
+}
+
+bool Finder::ResolveOnExplodedDelegateLive()
+{
+    static bool bTried = false;
+    if (bTried)
+    {
+        return Natives::AFortGameplayEffectDeliveryActor_OnExplodedDelegate > 0;
+    }
+    bTried = true;
+
+    UClass* const Class = AFortGameplayEffectDeliveryActor::StaticClass();
+    UObject* const Default = Class ? Class->GetDefaultObject() : nullptr;
+    if (!Default || !AFortGameplayEffectDeliveryActor::HasExplodedFlag())
+    {
+        return false;
+    }
+    // BroadcastExplosion_Implementation, a virtual of the class's: mov eax, [rcx+Flags] (the bitfield bHasExploded is in);
+    // test al, 4 (played already); or eax, 2; the OnExploded event; OnExplodedDelegate.Broadcast(this, HitActors,
+    // HitResults), a call on 4.10 (slot 198, lea rcx, [rbx+4F0h]) and inlined on 8.51 (slot 204, 0x1891370: lea rsi,
+    // [rbp+3F0h]). BroadcastExplosion runs it on the server too. The default object has the delegate as the constructor left it.
+    const int32_t Flags = static_cast<int32_t>(AFortGameplayEffectDeliveryActor::HasExplodedOffset()) & ~3;
+    void** const VTable = *reinterpret_cast<void***>(Default);
+    const ptrdiff_t Size = Class->GetPropertiesSize();
+    TArray<ptrdiff_t> Offsets;
+    uintptr_t Found = 0;
+    for (int32_t Index = 1; Index < 0x180; ++Index)
+    {
+        const uintptr_t Entry = VTableEntry(VTable, Index);
+        if (!Entry)
+        {
+            // A slot Core has swapped; anything else ends the table.
+            if (IsCoreFunction(reinterpret_cast<uintptr_t>(VTable[Index])))
+            {
+                continue;
+            }
+            break;
+        }
+        bool bReadsFlags = false;
+        for (uintptr_t At = Entry; At < Entry + 0x30 && !bReadsFlags; ++At)
+        {
+            bReadsFlags = Byte(At) == 0x8B && (Byte(At + 1) & 0xC7) == 0x81 && *reinterpret_cast<const int32_t*>(At + 2) == Flags;
+        }
+        const ptrdiff_t Offset = bReadsFlags ? Finder::LastBroadcastDelegateOffset(Entry) : -1;
+        if (Offset > 0 && Offset + static_cast<ptrdiff_t>(sizeof(FMulticastDelegateBase)) <= Size
+            && FMulticastDelegateBase::IsDefaultConstructedAt(reinterpret_cast<const uint8_t*>(Default) + Offset) && !Offsets.Contains(Offset))
+        {
+            Offsets.Add(Offset);
+            Found = Entry;
+        }
+    }
+    if (Offsets.Num() != 1)
+    {
+        Log::Info(L"Finder: AFortGameplayEffectDeliveryActor::OnExplodedDelegate has {} candidates, not one (flags +0x{:X}): Core's bots hear no explosions", Offsets.Num(), Flags);
+        return false;
+    }
+    Natives::AFortGameplayEffectDeliveryActor_OnExplodedDelegate = Offsets[0];
+    Log::Info(L"Finder: AFortGameplayEffectDeliveryActor::OnExplodedDelegate +0x{:X} (BroadcastExplosion_Implementation 0x{:X})", Offsets[0], Found - Finder::ImageBase());
     return true;
 }
 

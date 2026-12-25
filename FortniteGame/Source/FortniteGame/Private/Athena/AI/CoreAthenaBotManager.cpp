@@ -29,6 +29,8 @@
 #include "Finder.h"
 #include "Packed.h"
 #include "FortTeamInfo.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/GameMode.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerState.h"
@@ -47,6 +49,7 @@
 #include "FortKismetLibrary.h"
 #include "Pawns/FortAIPawn.h"
 #include "Pawns/FortPawn.h"
+#include "Pawns/FortPlayerPawn.h"
 #include "Player/FortCheatManager.h"
 #include "Player/FortPlayerState.h"
 #include "Quests/FortQuestManager.h"
@@ -57,6 +60,7 @@
 #include "UObject/AssetPtr.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
+#include "Weapons/FortGameplayEffectDeliveryActor.h"
 #include "Weapons/FortWeapon.h"
 #include "Containers/Set.h"
 #include "Algo/AllOf.h"
@@ -2200,6 +2204,7 @@ void FCoreAthenaBotManager::TickWarmup(float Now)
         RefreshLoot(Now);
         GatherContainers();
         InitializeNavigation();
+        ListenForExplosions();
     }
 #endif
 }
@@ -2803,6 +2808,7 @@ void FCoreAthenaBotManager::OnAircraftPhaseStarted(float Now)
         {
             bNavigationTried = true;
             InitializeNavigation();
+            ListenForExplosions();
         }
     }
 #endif
@@ -3032,24 +3038,119 @@ int32_t FCoreAthenaBotManager::CountBotsAfter(const AFortPawn* Target, const FCo
     return static_cast<int32_t>(Algo::CountIf(PlayerBots, [Target, Except](const auto& Bot) { return Bot.Get() != Except && Bot->IsAlive() && (Bot->GetCurrentTarget() == Target || Bot->GetHuntTarget() == Target); }));
 }
 
-void FCoreAthenaBotManager::ReportFiringNoise(AFortPawn* NoiseMaker, UFortWeaponItemDefinition* Weapon, float Now)
+void FCoreAthenaBotManager::ReportNoise(ECoreAthenaBotNoise Noise, AFortPawn* NoiseMaker, float MaxRange, const FVector& NoiseLocation, float Now)
 {
 #if WITH_SERVER_CODE
-    const float Range = FCoreAthenaBotController::GetFiringNoiseRange(Weapon);
-    if (!NoiseMaker || Range <= 0.0f)
+    if (!NoiseMaker || MaxRange <= 0.0f)
     {
         return;
     }
-    const FVector Location = LocationOf(NoiseMaker);
     const uint8_t Team = TeamOfPawn(NoiseMaker);
     for (const auto& Bot : PlayerBots)
     {
         AFortPlayerPawnAthena* const Pawn = Bot->IsAlive() && Bot->GetTeam() != Team ? Bot->GetPawn() : nullptr;
-        if (Pawn && (LocationOf(Pawn) - Location).Size() <= Range)
+        if (Pawn && (LocationOf(Pawn) - NoiseLocation).Size() <= MaxRange)
         {
-            Bot->HandleFiringNoise(NoiseMaker, Location, Now);
+            Bot->HandleNoise(Noise, NoiseMaker, NoiseLocation, Now);
         }
     }
+#endif
+}
+
+void FCoreAthenaBotManager::ReportFiringNoise(AFortPawn* NoiseMaker, UFortWeaponItemDefinition* Weapon, float Now)
+{
+    if (NoiseMaker)
+    {
+        ReportNoise(ECoreAthenaBotNoise::WeaponFiring, NoiseMaker, FCoreAthenaBotController::GetFiringNoiseRange(Weapon), LocationOf(NoiseMaker), Now);
+    }
+}
+
+void FCoreAthenaBotManager::ReportExplosionNoise(AActor* Actor)
+{
+#if WITH_SERVER_CODE
+    // The range DoExplosion passes for every projectile (8.51 0x188620B).
+    constexpr float ExplosionNoiseRange = 2000.0f;
+    AFortPawn* const Pawn = Actor ? Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Actor->Instigator))) : nullptr;
+    UWorld* const World = Pawn && Actor->Role == ROLE_Authority ? Actor->GetWorld() : nullptr;
+    if (!World)
+    {
+        return;
+    }
+    const float Now = World->GetTimeSeconds();
+    if (FPlayerWatch* const Watch = PlayerWatches.FindByPredicate([Pawn](const FPlayerWatch& Entry) { return Entry.Pawn.Get() == Pawn; }))
+    {
+        if (Now < Watch->NextExplosionNoiseTime)
+        {
+            return;
+        }
+        // The rows' ExplosionLoudnessIgnoreTime, the same at every skill.
+        Watch->NextExplosionNoiseTime = Now + 0.5f;
+    }
+    ReportNoise(ECoreAthenaBotNoise::ProjectileExplosion, Pawn, ExplosionNoiseRange, LocationOf(Actor), Now);
+#endif
+}
+
+void FCoreAthenaBotManager::ListenForExplosions()
+{
+#if WITH_SERVER_CODE
+    // DoExplosion makes the noise itself (8.51 0x1886040), but its MakeNoiseEventAtLocation only reaches a hearing sense a
+    // listener registered, and Core's bots have no perception component. The same explosion's OnExplodedDelegate does.
+    static TWeakObjectPtr<UWorld> ListeningWorld;
+    UWorld* const World = GetGameMode() ? GetGameMode()->GetWorld() : nullptr;
+    if (!World || ListeningWorld.Get() == World || !Finder::ResolveOnExplodedDelegateLive())
+    {
+        return;
+    }
+    const FDelegateHandle Handle = World->AddOnActorSpawnedHandler(FOnActorSpawned::FDelegate::CreateLambda([](AActor* Actor)
+    {
+        if (AFortGameplayEffectDeliveryActor* const DeliveryActor = Cast<AFortGameplayEffectDeliveryActor>(reinterpret_cast<UObject*>(Actor)))
+        {
+            DeliveryActor->OnExplodedDelegate.AddLambda([](AActor* Exploded, const TArray<AActor*>&, const FScriptArray&)
+            {
+                if (FCoreAthenaBotManager* const Manager = FCoreAthenaBotManager::Get())
+                {
+                    Manager->ReportExplosionNoise(Exploded);
+                }
+            });
+        }
+    }));
+    if (Handle.IsValid())
+    {
+        ListeningWorld = World;
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: they hear what explodes (AFortGameplayEffectDeliveryActor::OnExplodedDelegate)"));
+    }
+#endif
+}
+
+void FCoreAthenaBotManager::WatchPlayerFootsteps(AFortPawn* Pawn, FPlayerWatch& Watch, float Now)
+{
+#if WITH_SERVER_CODE
+    // UAthenaAIPerceptionManager's tick (12.61 0x1665900, 10.40 0xF5A3B0): each moving player's pawn that isn't down makes a
+    // noise by its speed, or its vehicle's. That manager hands them to the hearing sense, which Core's bots aren't on, and
+    // builds before 6.x have none. Phoebe's settings: UAthenaAISettings' own (12.61 0x1635E60) with
+    // Phoebe_Default_AISettings' MaxFootstepHearingRange (14.10's; the older builds have no such asset).
+    constexpr float MaxPlayerSpeedScaleFootstepSounds = 440.0f;
+    constexpr float MinFootstepHearingRange = 150.0f;
+    constexpr float MaxFootstepHearingRange = 3000.0f;
+    constexpr float CrouchHearingModifier = 0.1f;
+    const ACharacter* const Character = static_cast<ACharacter*>(static_cast<APawn*>(Pawn));
+    const UCharacterMovementComponent* const Movement = Character->CharacterMovement;
+    if (Now < Watch.NextFootstepNoiseTime || !Movement || Pawn->bIsDBNO || Pawn->bIsDying)
+    {
+        return;
+    }
+    // The rows' DefaultLoudnessIgnoreTime, the same at every skill.
+    Watch.NextFootstepNoiseTime = Now + 0.2f;
+    AFortPlayerPawn* const PlayerPawn = Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Pawn));
+    const AActor* const Vehicle = PlayerPawn ? PlayerPawn->GetVehicleActor() : nullptr;
+    const float Speed = (Vehicle ? Vehicle->GetVelocity() : static_cast<FVector>(Movement->Velocity)).Size();
+    if (Speed < 1.0f)
+    {
+        return;
+    }
+    const float Crouched = ACharacter::HasIsCrouched() && Character->bIsCrouched ? CrouchHearingModifier : 1.0f;
+    const float Range = FMath::Min(Speed / MaxPlayerSpeedScaleFootstepSounds, 1.0f) * (MaxFootstepHearingRange - MinFootstepHearingRange) * Crouched + MinFootstepHearingRange;
+    ReportNoise(ECoreAthenaBotNoise::Default, Pawn, Range, LocationOf(Pawn), Now);
 #endif
 }
 
@@ -4476,6 +4577,7 @@ void FCoreAthenaBotManager::WatchPlayer(AFortPawn* Pawn, float Now)
     }
     Watch->Weapon = Weapon;
     Watch->Rounds = Rounds;
+    WatchPlayerFootsteps(Pawn, *Watch, Now);
 }
 
 bool FCoreAthenaBotManager::WasPlayerHurt(const AFortPawn* Player, float Now) const

@@ -365,8 +365,12 @@ public:
     int32_t CountHuntersOf(const AFortPawn* Target, const FCoreAthenaBotController* Except) const;
     // The bots that fight Target, look for it or head for it.
     int32_t CountBotsAfter(const AFortPawn* Target, const FCoreAthenaBotController* Except) const;
-    // UFortGameplayAbility_RangedWeapon's MakeNoiseEvent for a shot of Weapon, to Core's bots on other teams within its range.
+    // The game's MakeNoiseEventAtLocation, to Core's bots on other teams than the noise maker's within MaxRange.
+    void ReportNoise(ECoreAthenaBotNoise Noise, AFortPawn* NoiseMaker, float MaxRange, const FVector& NoiseLocation, float Now);
+    // UFortGameplayAbility_RangedWeapon's MakeNoiseEvent for a shot of Weapon.
     void ReportFiringNoise(AFortPawn* NoiseMaker, UFortWeaponItemDefinition* Weapon, float Now);
+    // AFortGameplayEffectDeliveryActor::DoExplosion's noise, as OnExplodedDelegate tells that Actor exploded.
+    void ReportExplosionNoise(AActor* Actor);
     // The battle bus while it flies (found when the aircraft phase starts).
     AActor* GetAircraft() const { return reinterpret_cast<AActor*>(CurrentAircraft.Get()); }
     // The aircraft a team's bots ride (AFortGameStateAthena::GetAircraftIndex's), DefaultAircraft where there is one bus.
@@ -541,6 +545,8 @@ private:
     void UpdateFlightPath(float Now);
     void AssignLandingSpots(float Now, const FAircraftFlight& Flight);
     void InitializeNavigation();
+    // From here on, what the match spawns and explodes is heard (ReportExplosionNoise).
+    void ListenForExplosions();
     void LogSummary(float Now);
     // The teams, each once and in ascending order.
     TArray<uint8_t> HumanTeams() const;
@@ -703,8 +709,11 @@ private:
         TWeakObjectPtr<AFortWeapon> Weapon;
         int32_t Rounds = 0;
         float NextNoiseTime = 0.0f;
+        float NextExplosionNoiseTime = 0.0f;
+        float NextFootstepNoiseTime = 0.0f;
     };
     TArray<FPlayerWatch> PlayerWatches;
+    void WatchPlayerFootsteps(AFortPawn* Pawn, FPlayerWatch& Watch, float Now);
     // Oldest first (a bot takes the front one).
     TArray<FBotLoadoutLoad> LoadoutLoads;
     TMap<int32_t, FAsyncLoadRequest> AsyncLoadRequests;

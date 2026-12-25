@@ -111,6 +111,15 @@ struct FCoreAthenaBotBuildingSkills
     float OffensiveDelayBetweenBuilds = 20.0f;
 };
 
+// The kinds of noise the bots tell apart, by the hearing sense's noise tags: WeaponFiring, ProjectileExplosion, and any
+// other or none (footsteps).
+enum class ECoreAthenaBotNoise : uint8_t
+{
+    Default,
+    WeaponFiring,
+    ProjectileExplosion,
+};
+
 // 21.40's UFortAthenaAIBotPerceptionSkillSet sight and threat-memory terms (FScalableFloats on Phoebe_SkillSets rows,
 // keyed by the bot's skill) and its AlertLevelConfigs' sight configs (UFortAthenaAIBotAlertLevelConfig: one for Unaware,
 // one for AlertedAndUp), read once per bot in InitializeSkills. The defaults are 11.40's rows at skill 1333 (level 5).
@@ -139,14 +148,16 @@ struct FCoreAthenaBotPerceptionSkills
     float EnemyMarkingDelayDeviation = 2.4f;
     float AdditionalMarkedEnemyLKPForgetTime = 5.0f;
     float AdditionalMarkedEnemyLKPForgetDistance = 5000.0f;
-    // A shot it hears: taken in this long after, placed up to MaxHearingLocationError to the side of where it was fired. The
-    // shots of one enemy add up (WeaponFiringLoudness, at most one per WeaponFiringLoudnessIgnoreTime): at the Alerted limit
-    // the bot has a last known position of them, renewed at the LKP limit.
+    // A noise it hears: taken in this long after, placed up to MaxHearingLocationError to the side of where it was made. The
+    // noises of one enemy add up, each kind by its loudness and at most once per its ignore time (Default: footsteps): at the
+    // Alerted limit the bot has a last known position of them, renewed at the LKP limit.
     float HearingReactionTime = 0.08f;
     float HearingRandomDeviation = 0.05f;
     float MaxHearingLocationError = 690.0f;
     float WeaponFiringLoudness = 100.0f;
     float WeaponFiringLoudnessIgnoreTime = 0.4f;
+    float ExplosionLoudness = 300.0f;
+    float DefaultLoudness = 20.0f;
     float AlertedAccumulatedLoudnessLimit = 250.0f;
     float LKPAccumulatedLoudnessLimit = 300.0f;
     // UAISenseConfig_Sight's SightRadius, LoseSightRadius and PeripheralVisionAngleDegrees per alert level.
@@ -546,8 +557,8 @@ public:
     AFortPawn* GetCurrentTarget() const { return CurrentTarget.Get(); }
     // How far a shot of the gun is heard, 0 for what makes no noise.
     static float GetFiringNoiseRange(UFortWeaponItemDefinition* Definition);
-    // 21.40's HandleStimulusActors for a WeaponFiring noise: SourceActor, an enemy, fired within hearing at SourceLocation.
-    void HandleFiringNoise(AFortPawn* SourceActor, const FVector& SourceLocation, float Now);
+    // 21.40's HandleStimulusActors for a noise: SourceActor, an enemy, made it within hearing at SourceLocation.
+    void HandleNoise(ECoreAthenaBotNoise Noise, AFortPawn* SourceActor, const FVector& SourceLocation, float Now);
     bool HasTargetInSight() const { return CurrentTarget.Get() && bHasVisualLineOfSightOnTarget; }
     AFortPawn* GetHuntTarget() const { return Goal == ECoreAthenaBotGoal::Hunt ? HuntTarget.Get() : nullptr; }
     int32_t GetNextPOI() const { return NextPOI; }
@@ -1615,6 +1626,8 @@ private:
     bool bEmoting = false;
     bool bDanceStunned = false;
     float LastTargetInSightTime = -100.0f;
+    // LastTargetInSightTime, without what the bot only heard.
+    float LastTargetSeenTime = -100.0f;
     // How long the enemy last in sight is remembered once out of sight, and how far from its last known position (Phoebe's
     // ThreatLKP forget time and distance, rolled as it is seen).
     float TargetForgetTime = 16.0f;
@@ -1699,7 +1712,7 @@ private:
     float MarkedEnemyReactTime = 0.0f;
     float NextEnemyMarkerTime = 0.0f;
     bool bHelpOnMarkedEnemy = false;
-    // Epic's PerceivedSounds, the one enemy last heard: where the bot takes the shot for, when it heard it, how loud they
+    // Epic's PerceivedSounds, the one enemy last heard: where the bot takes the noise for, when it heard it, how loud they
     // add up to, and the look that way (where, from when, until when).
     TWeakObjectPtr<AFortPawn> HeardSoundSource;
     FVector HeardSoundLocation;

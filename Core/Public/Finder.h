@@ -369,6 +369,9 @@ namespace Finder
     bool ResolveAbilitySystemLive();
     // Natives::UAbilitySystemComponent_AbilityCommittedCallbacks, once (game thread, after the engine's start; logged).
     bool ResolveAbilityCommittedCallbacksLive();
+    // AFortGameplayEffectDeliveryActor::OnExplodedDelegate, on the first call (game thread, the class loaded). False where
+    // the build has none that is found.
+    bool ResolveOnExplodedDelegateLive();
     // That and UAbilitySystemComponent's AbilityTargetDataMap, once (game thread; logged), on builds
     // whose AFortPlayerController has ClientConfirmTargetData (8.30 on), the only user.
     bool ResolveReplicatedTargetDataLive();

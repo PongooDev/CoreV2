@@ -34,6 +34,8 @@ public:
     DefineOptionalUProperty(USceneComponent*, Mesh)
     // How many jumps the character may make before landing (replicated; 1 by default).
     DefineUProperty(int32_t, JumpMaxCount)
+    DefineBitfieldUProperty(bIsCrouched)
+    static bool HasIsCrouched() { return Member_bIsCrouched.IsAvailable(); }
 
     // ACharacter::GetDefaultHalfHeight: the half height of the class default's capsule, with its scale (what a spawn
     // raises the pawn's location by); 0 without one.

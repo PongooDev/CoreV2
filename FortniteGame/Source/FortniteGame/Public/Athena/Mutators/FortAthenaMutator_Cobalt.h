@@ -62,6 +62,23 @@ struct FCobaltCombatStormShieldArray : public FFastArraySerializer
     DefineUStructArrayProperty(FCobaltCombatStormShieldDataEntry, Entries)
 };
 
+// 12.50+: a fight as the clients' versus screen shows it.
+struct FCobaltWidgetMatchData
+{
+    DefineUnrealStruct(FCobaltWidgetMatchData, FortniteGame)
+    DefineUProperty(TArray<uint8_t>, Teams)
+    DefineUProperty(FGameplayTag, POITag)
+};
+
+struct FCobaltWidgetRoundData
+{
+    DefineUnrealStruct(FCobaltWidgetRoundData, FortniteGame)
+    DefineUProperty(int8_t, RoundNumber)
+    DefineUProperty(int8_t, FirstRound)
+    DefineUStructArrayProperty(FCobaltWidgetMatchData, CurrentRoundMatches)
+    DefineUProperty(TArray<uint8_t>, PreviousRoundWinners)
+};
+
 // A fight's storm shield (CobaltStormShield_C). Its StormShieldShrinkTimerComplete (12.21 0x17F2070, intact) shrinks it
 // to the mutator's StormShieldShrinkRadius at its StormShieldShrinkRate and moves it to CachedShrinkLocation; what set
 // that location and the timer is stripped with the mutator's round flow.
@@ -147,6 +164,12 @@ public:
     DefineUProperty(bool, bRespawnEnabled)
     bool RespawnsPlayers() const { return Member_bRespawnEnabled.IsAvailable() && bRespawnEnabled; }
 
+    // 12.50+: the round for the clients' versus screen. Its OnRep (14.20 0x216C090) is all that shows the screen there.
+    DefineUStructProperty(FCobaltWidgetRoundData, WidgetRoundData)
+    // 12.60+: the clients' round result has been up long enough. Its OnRep hides the result, and until it is set the
+    // mutator's intact answer (14.20 slot 0x120, 0x215B210) holds back AAthenaHUDMenu::StartPostGame (0x55DB710).
+    DefineOptionalUProperty(bool, bIsFinishedDisplayingRoundEndUI)
+
     static bool IsAvailable();
     // Core's: the match's Knockout mutator, 14.10's CobaltHighTower too; null in any other mode.
     static AFortAthenaMutator_Cobalt* GetCurrent(const UObject* WorldContextObject);
@@ -180,6 +203,9 @@ protected:
     static void HookVTables(UClass* Class);
 
 private:
+    // Core's names: WidgetRoundData from ActiveRound's fights as the versus screen comes up, and closed as it goes down.
+    void UpdateWidgetRoundData();
+    void CloseWidgetRoundData();
     // Marvel Knockout's TeleportMutator, which holds the players over their fight while the versus screen is up; null in the
     // other Knockouts, whose players drop at once.
     AFortAthenaMutator_SynchronizedTeleport* GetHoldingTeleportMutator();

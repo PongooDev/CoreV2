@@ -243,6 +243,12 @@ void AFortAthenaMutator_Cobalt::OnGamePhaseChanged(uint8_t NewPhase)
     // Core's choice of moment: Knockout skips the aircraft (bSkipAircraft, StartsWithNoAirCraft), so the game goes from the
     // warmup to the safe zones, and the bracket starts there, once.
     FCobaltMatchState& State = MatchStateOf(this);
+    if (NewPhase == static_cast<uint8_t>(EAthenaGamePhase::GetEndGame()) && !bIsFinishedDisplayingRoundEndUI)
+    {
+        // Core's: the match ended outside a round's end (the other teams left), so no result is up to wait for.
+        bIsFinishedDisplayingRoundEndUI = true;
+        ForceNetUpdate();
+    }
     if (NewPhase < static_cast<uint8_t>(EAthenaGamePhase::GetSafeZones()) || NewPhase >= static_cast<uint8_t>(EAthenaGamePhase::GetEndGame()) || State.bCobaltStarted)
     {
         return;
@@ -538,6 +544,12 @@ void AFortAthenaMutator_Cobalt::SetupStormShieldsForNextRound_Bracket()
         }));
     }
     const float Delay = FMath::Max(static_cast<const FScalableFloat&>(MinimumVersusScreenDuration).GetValueAtLevel(0.0f), 0.1f);
+    // The screen has no way out but bTeleportComplete's OnRep, so it is shown only where the players are held for its time and
+    // that time spans many net updates (6 s in 14.10's and 14.20's data). Elsewhere they are already dropping behind it.
+    if (GetHoldingTeleportMutator() && Delay >= 1.0f)
+    {
+        UpdateWidgetRoundData();
+    }
     World->GetTimerManager().SetTimer(MatchStateOf(this).TeleportTimerHandle, FTimerDelegate::CreateLambda([WeakThis, bTeleportFirst]()
     {
         if (AFortAthenaMutator_Cobalt* Mutator = reinterpret_cast<AFortAthenaMutator_Cobalt*>(WeakThis.Get()))
@@ -553,11 +565,70 @@ void AFortAthenaMutator_Cobalt::SetupStormShieldsForNextRound_Bracket()
                 UE_LOG(LogFortCobalt, Log, TEXT("Knockout: round %d, %d players let go"), static_cast<int32_t>(Mutator->ActiveRound), Released);
             }
             Mutator->bTeleportComplete = true;
+            Mutator->CloseWidgetRoundData();
             Mutator->bRoundStartWidgetSequenceRunning = false;
             Mutator->ForceNetUpdate();
             Mutator->BeginRoundTimer();
         }
     }), Delay, false);
+#endif
+}
+
+// Best guess at Epic's moment: the code that filled it is stripped, and the screen it shows is the one bTeleportComplete's
+// OnRep hides, so it goes out in the net update that clears bTeleportComplete.
+void AFortAthenaMutator_Cobalt::UpdateWidgetRoundData()
+{
+#if WITH_SERVER_CODE
+    if (!Member_WidgetRoundData.IsAvailable() || !FCobaltWidgetRoundData::StaticStruct() || !FCobaltWidgetMatchData::StaticStruct())
+    {
+        return;
+    }
+    FCobaltWidgetRoundData& RoundData = WidgetRoundData;
+    RoundData.RoundNumber = ActiveRound;
+    RoundData.FirstRound = FirstRound;
+    // Empty in the first round. The clients' GetWinningTeam (14.20 0x21641B0) looks up the round before RoundNumber here.
+    TArray<uint8_t>& PreviousWinners = RoundData.PreviousRoundWinners;
+    PreviousWinners.Empty();
+    for (const uint8_t Team : static_cast<TArray<uint8_t>&>(TeamWinners))
+    {
+        PreviousWinners.Add(Team);
+    }
+    TStructArray<FCobaltWidgetMatchData>& Matches = RoundData.CurrentRoundMatches;
+    Matches.Empty();
+    TStructArray<FCobaltCombatStormShieldDataEntry>& Entries = static_cast<FCobaltCombatStormShieldArray&>(CombatStormShieldArray).Entries;
+    for (int32_t Index = 0; Index < Entries.Num(); ++Index)
+    {
+        FCobaltCombatStormShieldDataEntry& Entry = Entries[Index];
+        if (static_cast<int8_t>(Entry.RoundIndex) != ActiveRound)
+        {
+            continue;
+        }
+        FCobaltWidgetMatchData& Match = Matches.AddDefaulted();
+        TArray<uint8_t>& MatchTeams = Match.Teams;
+        for (const uint8_t Team : static_cast<TArray<uint8_t>&>(Entry.Teams))
+        {
+            MatchTeams.Add(Team);
+        }
+        Match.POITag = Entry.POITag;
+    }
+    UE_LOG(LogFortCobalt, Log, TEXT("Knockout: round %d, the versus screen is up: %d fights, %d winners of the round before (round data %d, bTeleportComplete %d)"),
+        static_cast<int32_t>(ActiveRound), Matches.Num(), PreviousWinners.Num(), static_cast<int32_t>(RoundData.RoundNumber), bTeleportComplete ? 1 : 0);
+#endif
+}
+
+// Core's: a client that gets the round data only now (it joined late, or lost every packet of the screen's time) would show
+// the screen with no hide to follow. The OnRep shows nothing for a round past GetFinalRoundIndex (14.20 0x216C090, 14.10
+// 0x210FEF0), so the round number leaves the bracket in the same net update that sets bTeleportComplete.
+void AFortAthenaMutator_Cobalt::CloseWidgetRoundData()
+{
+#if WITH_SERVER_CODE
+    if (!Member_WidgetRoundData.IsAvailable() || !FCobaltWidgetRoundData::StaticStruct() || static_cast<TStructArray<FCobaltWidgetMatchData>&>(WidgetRoundData.CurrentRoundMatches).Num() == 0)
+    {
+        return;
+    }
+    WidgetRoundData.RoundNumber = INT8_MAX;
+    UE_LOG(LogFortCobalt, Log, TEXT("Knockout: round %d, the versus screen is down (round data %d, bTeleportComplete %d)"), static_cast<int32_t>(ActiveRound),
+        static_cast<int32_t>(WidgetRoundData.RoundNumber), bTeleportComplete ? 1 : 0);
 #endif
 }
 
@@ -1026,6 +1097,8 @@ void AFortAthenaMutator_Cobalt::OnRoundTimerComplete()
     {
         bIsCobaltFinished = true;
     }
+    // Cleared only here, not as a round starts, so a loser's post-game screen isn't held back by the next round.
+    bIsFinishedDisplayingRoundEndUI = false;
     ForceNetUpdate();
 
     // The losers' screens show the round's result (OnRep_TeamWinners) before they go to spectate.
@@ -1038,6 +1111,9 @@ void AFortAthenaMutator_Cobalt::OnRoundTimerComplete()
         {
             return;
         }
+        // Best guess at Epic's moment (the writer is stripped): the result's time is up as the losers go to spectate.
+        Mutator->bIsFinishedDisplayingRoundEndUI = true;
+        Mutator->ForceNetUpdate();
         EliminateLosers(Mutator, Losers);
         const TArray<uint8_t>& RoundWinners = Mutator->TeamWinners;
         if (Mutator->bIsCobaltFinished)

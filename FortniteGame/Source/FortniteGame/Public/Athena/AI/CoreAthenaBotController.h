@@ -834,6 +834,8 @@ private:
     // the storm caught them, and died in it): in the storm already, or outside the next circle with no more time before
     // the storm finishes closing in than it takes to run there. A fight on the way is still taken, moving inwards.
     bool ShouldHeadForSafeZone(float Now) const;
+    // The same with SpareTime to spare on the way in.
+    bool ShouldHeadForSafeZone(float Now, float SpareTime) const;
     // 21.40's SafeLocationCheckInputData: what the check of a destination needs, worked out once for all of a search's.
     struct SafeLocationCheckInputData
     {
@@ -947,6 +949,8 @@ private:
     // Whether the heal under way breaks off: the bot was hit since it began, or an enemy in sight is within 60 m or shoots
     // its way (Core's). One far off that does neither doesn't stop it, as it wouldn't a player.
     bool ShouldBreakOffHeal();
+    // Whether an enemy keeps it from starting one: hurt in the last 4 s, or one in sight within the same 60 m.
+    bool IsHealThreatened(float Now) const;
     // An enemy close by in sight (20 m), or hurt in the last 2 s: what stops a revive.
     bool IsUnderThreat(float Now) const;
     // 21.40's UFortAthenaAIBotEvaluator_Heal: out of combat, a bandage, medkit, shield potion or Chug Jug the bot

@@ -433,6 +433,8 @@ namespace
 
 // EMovementMode: walking on the ground.
 static constexpr uint8_t MoveWalking = 1;
+// The time a heal on the way into the next circle leaves to spare (Core's; ShouldHeadForSafeZone).
+static constexpr float SafeZoneHealSpareTime = 5.0f;
 // EFortMovementStyle.
 static constexpr uint8_t StyleRunning = 0;
 static constexpr uint8_t StyleWalking = 1;
@@ -4056,10 +4058,10 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
     const wchar_t* Intent = L"attack";
     HeldFireReason = nullptr;
     const double DecisionStarted = FPlatformTime::Seconds();
-    // The storm closing in: a heal is put off until the bot is in (it stood still in the storm for a medkit's 10 s), but
-    // for one it wouldn't get out alive without (NeedsHealInStorm).
+    // The storm closing in: a heal goes on while there is time left for it and the way in (it stood still in the storm for a
+    // medkit's 10 s), or where it wouldn't get out alive without (NeedsHealInStorm).
     bHeadingForSafeZone = ShouldHeadForSafeZone(Now);
-    if (bHeadingForSafeZone && HealingItem && !bHealingInStorm)
+    if (bHeadingForSafeZone && HealingItem && !bHealingInStorm && ShouldHeadForSafeZone(FMath::Max(Now, HealUntil), SafeZoneHealSpareTime))
     {
         CancelHeal();
     }
@@ -4115,7 +4117,9 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         {
             Intent = L"revive";
         }
-        else if (float StormDamage = 0.0f; bHeadingForSafeZone && (bHealingInStorm || NeedsHealInStorm(Now, StormDamage)) && Heal(Now))
+        // Phoebe's tree (12.60 BT_Phoebe_Gameplay) has Can Heal before the unaware branch's Escape Storm: with no enemy known, a
+        // bot on its way in drinks its shield first (Heal leaves out what there is no time for).
+        else if (float StormDamage = 0.0f; bHeadingForSafeZone && (HealingItem || CurrentAlertLevel == ECoreAlertLevel::Unaware || NeedsHealInStorm(Now, StormDamage)) && Heal(Now))
         {
             Intent = L"heal";
         }
@@ -5660,6 +5664,15 @@ bool FCoreAthenaBotController::IsFighting(float Now) const
     return IsInCombat(Now) && (HasUsableWeapon() || Now - LastHurtTime < 4.0f);
 }
 
+// From here on an enemy in sight that doesn't shoot at it leaves it to its heal.
+static constexpr float HealThreatDistance = 6000.0f;
+
+bool FCoreAthenaBotController::IsHealThreatened(float Now) const
+{
+    const AFortPawn* const Target = CurrentTarget.Get();
+    return Now - LastHurtTime < 4.0f || (Target && bHasVisualLineOfSightOnTarget && (LastKnownPosition - LocationOf(Target)).Size() < HealThreatDistance);
+}
+
 bool FCoreAthenaBotController::ShouldBreakOffHeal()
 {
     if (LastHurtTime >= HealStartTime)
@@ -5673,7 +5686,7 @@ bool FCoreAthenaBotController::ShouldBreakOffHeal()
         return false;
     }
     const FVector ToBot = LastKnownPosition - LocationOf(Target);
-    if (ToBot.Size() < 6000.0f)
+    if (ToBot.Size() < HealThreatDistance)
     {
         return true;
     }
@@ -8311,6 +8324,11 @@ static constexpr float SafeZoneSpareTime = 15.0f;
 
 bool FCoreAthenaBotController::ShouldHeadForSafeZone(float Now) const
 {
+    return ShouldHeadForSafeZone(Now, SafeZoneSpareTime);
+}
+
+bool FCoreAthenaBotController::ShouldHeadForSafeZone(float Now, float SpareTime) const
+{
     // Inside the next circle with room to spare, nothing to run from.
     FVector Center;
     float Radius = 0.0f;
@@ -8345,7 +8363,7 @@ bool FCoreAthenaBotController::ShouldHeadForSafeZone(float Now) const
         return false;
     }
     const float RunSpeed = FMath::Max(CurrentAlertLevel != ECoreAlertLevel::Unaware ? AIBotSkills.TraversalSpeedEstimationWithThreat : AIBotSkills.TraversalSpeedEstimation, 50.0f);
-    return Now + Remaining / RunSpeed + SafeZoneSpareTime >= Finish;
+    return Now + Remaining / RunSpeed + SpareTime >= Finish;
 }
 
 bool FCoreAthenaBotController::IsOkToReachLocation(const FVector& Destination, float Now) const
@@ -14619,7 +14637,8 @@ bool FCoreAthenaBotController::Heal(float Now)
         NextHealCheck = Now + 0.5f;
         return true;
     }
-    if (Now < NextHealCheck || Consumables.Num() == 0 || IsInCombat(Now))
+    // Any enemy in sight kept it from starting, however far off: bots went without a shield, the potions on them.
+    if (Now < NextHealCheck || Consumables.Num() == 0 || IsHealThreatened(Now))
     {
         return false;
     }
@@ -14657,8 +14676,8 @@ bool FCoreAthenaBotController::Heal(float Now)
         const float HealthGain = FMath::Min(Info->Health, FMath::Max(FMath::Min(Info->HealthCap, MaxHealth) - Health, 0.0f));
         const float ShieldGain = FMath::Min(Info->Shield, FMath::Max(FMath::Min(Info->ShieldCap, MaxShield) - Shield, 0.0f));
         const float Worth = Info->Health + Info->Shield;
-        // It would have to set off for the circle before the item is used up, which puts the item away (Tick).
-        if (!bInStorm && ShouldHeadForSafeZone(Now + Info->UseTime))
+        // No time left for the item and the way into the circle, which would put the item away (Tick).
+        if (!bInStorm && ShouldHeadForSafeZone(Now + Info->UseTime, SafeZoneHealSpareTime))
         {
             continue;
         }
@@ -14733,7 +14752,7 @@ bool FCoreAthenaBotController::Heal(float Now)
     UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s starts using %s (%.0f health, %.0f shield, %.1f s%s)"), *BotName, *NameOf(Best), Health, Shield, HealUntil - Now,
         bInStorm ? *FString::Printf(L", in the storm, which takes %.1f a second", StormDamage) : L"");
     // Sometimes it boxes itself in to heal (21.40's UFortAthenaAIBotEvaluator_Bunker, its HealingStatusKey).
-    if (!bInStorm)
+    if (!bInStorm && !bHeadingForSafeZone)
     {
         Bunker(Now, nullptr, false);
     }

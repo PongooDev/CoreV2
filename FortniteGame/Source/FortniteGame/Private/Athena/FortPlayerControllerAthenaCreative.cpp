@@ -1642,6 +1642,17 @@ bool AFortPlayerControllerAthena::IsCreativeModeEnabledOnServer()
     return Params.Call(this) && Params.Take<bool>(L"ReturnValue");
 }
 
+bool AFortPlayerControllerAthena::CanPlayerCreateInCurrentVolume()
+{
+    UFunction* const Function = FindStaticFunction_CanPlayerCreateInCurrentVolume();
+    if (!Function)
+    {
+        return true;
+    }
+    Reflection::FParams Params(Function, true);
+    return Params.Call(this) && Params.Take<bool>(L"ReturnValue");
+}
+
 void AFortPlayerControllerAthena::HandleCreativeModeEnabledChanged(bool bIsEnabled)
 {
 #if WITH_SERVER_CODE
@@ -1871,6 +1882,21 @@ void AFortPlayerControllerAthena::ClientCycleQuickBarToCreativeItem(const FGuid&
     }
 }
 
+#if WITH_SERVER_CODE
+// The hub's volume carries bCuratedHub on its level save (10.40+); before it, a player in the hub has no island link.
+static bool IsInCreativeHub(AFortPlayerControllerAthena* PlayerController)
+{
+    if (!UFortLevelSaveComponent::HasCuratedHub())
+    {
+        return AFortPlayerControllerAthena::HasOwnedPortal() && !static_cast<AFortVolume*>(PlayerController->CreativePlotLinkedVolume);
+    }
+    AFortVolumeManager* const VolumeManager = AFortVolumeManager::Get(PlayerController);
+    AFortVolume* const Volume = VolumeManager ? VolumeManager->GetVolumeForPlayerState(static_cast<APlayerState*>(PlayerController->PlayerState)) : nullptr;
+    const UFortLevelSaveComponent* const LevelSave = Volume ? UFortLevelSaveComponent::GetForVolume(reinterpret_cast<AActor*>(Volume)) : nullptr;
+    return LevelSave && LevelSave->bCuratedHub;
+}
+#endif
+
 void AFortPlayerControllerAthena::ServerGiveCreativeItem_Implementation(const FFortItemEntry& CreativeItem, const FGuid& ItemToRemoveGuid)
 {
 #if WITH_SERVER_CODE
@@ -1881,6 +1907,14 @@ void AFortPlayerControllerAthena::ServerGiveCreativeItem_Implementation(const FF
     if (!Definition || !Inventory || !IsCreativeMatch(this))
     {
         UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s's ServerGiveCreativeItem refused (%s)"), *PlayerNameOf(this), !Definition ? L"no world item definition" : !Inventory ? L"no inventory" : L"not a Creative match");
+        return;
+    }
+    // Best guess: every build has this body compiled out. ServerSpawnCreativeSupplyDrop_Implementation (14.20 0x20A4470,
+    // intact), the same menu's other request, asks this of the sender.
+    // Epic's check would refuse in the hub too; Core still gives there, as it isn't known whether a client can open the menu.
+    if (!CanPlayerCreateInCurrentVolume() && !IsInCreativeHub(this))
+    {
+        UE_LOG(LogFortCreative, Log, TEXT("Creative: %s's ServerGiveCreativeItem refused: they may not edit this island"), *PlayerNameOf(this));
         return;
     }
     // 13.40: the item the player swaps for this one, with their inventory full. Removed first, so its slot is free.

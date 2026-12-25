@@ -998,6 +998,8 @@ static void InstallHooks()
             UFortActorOptionsComponent::HookCallSites();
             // 9.20+ Creative (#714): the devices' channels (trigger to receiver messages, stripped).
             UFortGameplayMessageDispatcherComponent::HookMessageComponents();
+            // Creative: only players with edit rights change a device's options and channels. After the two above.
+            AFortPlayerController::HookActorOptionsNatives();
             // 10.31+ Creative: the creature placer's channel as its creature is eliminated (SendTriggerMessage, stripped).
             ABuildingProp_CreaturePlacer::HookCallSites();
             AAthenaCreativeRift::HookVTables();

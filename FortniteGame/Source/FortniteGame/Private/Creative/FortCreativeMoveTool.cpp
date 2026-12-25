@@ -2028,7 +2028,18 @@ static void ServerAddItemToMoveTool_ImplementationHK(AFortCreativeMoveTool* This
 void AFortCreativeMoveTool::ServerSpawnActorWithTransform_Implementation(AActor* ActorToSpawn, const FTransform& TargetTransform, bool bAllowOverlap, bool bAllowGravity,
     bool bIgnoreStructuralIssues, bool bForPreviewing)
 {
-    // 8.51 0x186EBF0.
+    // 8.51 0x186EBF0. The refusal is Core's: the interaction behaviours ask for the edit permission and the player's own
+    // island before an actor is taken (DescribeEditRights), but this request reaches the spawn without them.
+    AFortPlayerControllerAthena* const FortPC = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(GetOwningFortPlayerController()));
+    AFortVolumeManager* const VolumeManager = AFortVolumeManager::Get(this);
+    AFortVolume* const TargetVolume = VolumeManager ? VolumeManager->GetVolumeForLocation(TargetTransform.Translation) : nullptr;
+    APlayerState* const PlayerState = FortPC && AFortVolumeManager::FindStaticFunction_GetVolumeForPlayerState() ? static_cast<APlayerState*>(FortPC->PlayerState) : nullptr;
+    const bool bOtherIsland = TargetVolume && PlayerState && VolumeManager->GetVolumeForPlayerState(PlayerState) != TargetVolume;
+    if (FortPC && (bOtherIsland || !FortPC->CanPlayerCreateInCurrentVolume()))
+    {
+        UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s doesn't place %s: %s"), *NameOf(this), *NameOf(ActorToSpawn), bOtherIsland ? L"it is on another island" : *DescribeEditRights(this));
+        return;
+    }
     AActor* Spawned = SpawnActorWithTransform(ActorToSpawn, TargetTransform, bAllowGravity, bAllowOverlap, bIgnoreStructuralIssues, bForPreviewing);
     ABuildingSMActor* Building = Cast<ABuildingSMActor>(static_cast<UObject*>(Spawned));
     if (!bForPreviewing && Building && Building->bRegisterWithStructuralGrid)

@@ -21,7 +21,9 @@
 #include "Configuration.h"
 #include "Containers/Map.h"
 #include "Containers/StringConv.h"
+#include "Creative/FortActorOptionsComponent.h"
 #include "Creative/FortLevelSaveComponent.h"
+#include "Creative/FortVolume.h"
 #include "Engine/World.h"
 #include "FortAssetManager.h"
 #include "FortGameData.h"
@@ -4674,5 +4676,145 @@ void AFortPlayerController::HookForceEquipValidWeaponVTables()
         }
     }
     UE_LOG(LogFortPlayerController, Log, TEXT("Finder: AFortPlayerController::ForceEquipValidWeapon (slot 0x%X) is stripped, restored in %d controller classes"), Index, Swapped);
+#endif
+}
+
+#if WITH_SERVER_CODE
+// Intact code is wrapped here by the owner's exception (2026-12-25), for these two requests only. Epic's own bodies check
+// nothing about the sender (ServerUpdateActorOptions_Implementation 13.40 0x29864F0, 14.10 0x2A96E60, 14.20 0x2AFE560,
+// 21.40 0x14AB975E0; ServerUpdateMessageComponents_Implementation 13.40 0x29872C0, 14.10 0x2A97C30, 14.20 0x2AFF330, 21.40 0x14AB9AE60):
+// only the client's menu, which doesn't open without edit rights, kept a guest from changing somebody's devices.
+static FNativeFuncPtr ServerUpdateActorOptionsNative = nullptr;
+static FNativeFuncPtr ServerUpdateMessageComponentsNative = nullptr;
+
+// UFortMinigameItemContainerComponent::CanEditItemContainer's tests (14.20 0x27E10E0), which the item list's request asks
+// of its sender: the edit rights, an island that isn't read-only or never saved, and the device on that island. Else the
+// options menu's own CanEditOptionsComponent, so that no menu that opens is refused.
+static bool CanEditDevice(AFortPlayerControllerAthena* PlayerController, AActor* Device)
+{
+    AFortVolumeManager* const VolumeManager = AFortVolumeManager::Get(PlayerController);
+    APlayerState* const PlayerState = static_cast<APlayerState*>(PlayerController->PlayerState);
+    if (!VolumeManager || !PlayerState)
+    {
+        return true;
+    }
+    if (!PlayerController->CanPlayerCreateInCurrentVolume())
+    {
+        return false;
+    }
+    AFortVolume* const Volume = VolumeManager->GetVolumeForPlayerState(PlayerState);
+    AFortVolume* const DeviceVolume = VolumeManager->GetVolumeForActor(Device);
+    // Battle Lab's volume may be one that never saves; its players may all create there.
+    UWorld* const World = static_cast<const UObject*>(PlayerController)->GetWorld();
+    const AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    const bool bBattleLab = GameState && GameState->IsBattleLabModePlaylist();
+    const bool bLocked = Volume && !bBattleLab && (static_cast<uint8_t>(Volume->VolumeState) == 1 || (AFortVolume::HasNeverAllowSaving() && Volume->bNeverAllowSaving));
+    if (!bLocked && (!DeviceVolume || DeviceVolume == Volume))
+    {
+        return true;
+    }
+    AFortPawn* const Pawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(PlayerController->GetPawn()));
+    if (Pawn && UFortActorOptionsComponent::FindStaticFunction_CanEditOptionsComponent())
+    {
+        for (UActorComponent* const Component : Device->GetComponentsByClass(UFortActorOptionsComponent::StaticClass()))
+        {
+            if (static_cast<UFortActorOptionsComponent*>(Component)->CanEditOptionsComponent(Pawn))
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static void LogRefusedDeviceChange(const AFortPlayerControllerAthena* PlayerController, const AActor* Device)
+{
+    static TArray<FWeakObjectPtr> Logged;
+    Logged.RemoveAll([](const FWeakObjectPtr& Player) { return !Player.Get(); });
+    const FWeakObjectPtr Player(reinterpret_cast<const UObject*>(PlayerController));
+    if (!Logged.Contains(Player))
+    {
+        Logged.Add(Player);
+        UE_LOG(LogFortPlayerController, Log, TEXT("Creative: %s may not change %s's settings, refused (logged once per player)"), *GetNameSafe(reinterpret_cast<const UObject*>(PlayerController)),
+            *GetNameSafe(reinterpret_cast<const UObject*>(Device)));
+    }
+}
+
+// A parameter of a request that came through ProcessEvent (no bytecode), read without stepping it.
+template <typename ParameterType>
+static const ParameterType* PeekParameter(FFrame& Stack, const UFunction* Function, const wchar_t* Name)
+{
+    const UProperty* const Property = !Stack.Code && Stack.Locals ? Function->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+    return Property && Property->ElementSize == sizeof(ParameterType) ? Property->ContainerPtrToValuePtr<ParameterType>(static_cast<const uint8_t*>(Stack.Locals)) : nullptr;
+}
+
+DEFINE_FUNCTION(AFortPlayerController::execServerUpdateActorOptions)
+{
+    AActor* const* const Target = PeekParameter<AActor*>(P_STACK, FindStaticFunction_ServerUpdateActorOptions(), L"OptionsTarget");
+    AFortPlayerControllerAthena* const PlayerController = Cast<AFortPlayerControllerAthena>(Context);
+    if (!PlayerController || !Target || !*Target || CanEditDevice(PlayerController, *Target))
+    {
+        // It steps the parameters itself.
+        ServerUpdateActorOptionsNative(Context, TheStack, Z_Param__Result);
+        return;
+    }
+    P_GET_OBJECT(AActor, Z_Param_OptionsTarget);
+    P_GET_STRUCT(TArray<FString>, Z_Param_OptionsKeys);
+    P_GET_STRUCT(TArray<FString>, Z_Param_OptionsValues);
+    P_FINISH;
+    // Nothing goes back: the client's menu changes nothing itself (14.20 0x58275B0 only sends this), so it shows the
+    // replicated values when it opens again.
+    LogRefusedDeviceChange(PlayerController, Z_Param_OptionsTarget);
+}
+
+DEFINE_FUNCTION(AFortPlayerController::execServerUpdateMessageComponents)
+{
+    const TArray<UActorComponent*>* const Components = PeekParameter<TArray<UActorComponent*>>(P_STACK, FindStaticFunction_ServerUpdateMessageComponents(), L"ModifiedComponents");
+    AFortPlayerControllerAthena* const PlayerController = Cast<AFortPlayerControllerAthena>(Context);
+    AActor* Refused = nullptr;
+    for (int32_t Index = 0; PlayerController && Components && !Refused && Index < Components->Num(); ++Index)
+    {
+        const UActorComponent* const Component = (*Components)[Index];
+        AActor* const Device = Component ? Component->GetOwner() : nullptr;
+        Refused = Device && !CanEditDevice(PlayerController, Device) ? Device : nullptr;
+    }
+    if (!Refused)
+    {
+        ServerUpdateMessageComponentsNative(Context, TheStack, Z_Param__Result);
+        return;
+    }
+    P_GET_STRUCT(TArray<UActorComponent*>, Z_Param_ModifiedComponents);
+    P_GET_STRUCT(TArray<FGameplayTagContainer>, Z_Param_NewChannelIds);
+    P_FINISH;
+    LogRefusedDeviceChange(PlayerController, Refused);
+}
+#endif
+
+void AFortPlayerController::HookActorOptionsNatives()
+{
+#if WITH_SERVER_CODE
+    UFunction* const Options = StaticClass() ? FindStaticFunction_ServerUpdateActorOptions() : nullptr;
+    UFunction* const Channels = StaticClass() ? FindStaticFunction_ServerUpdateMessageComponents() : nullptr;
+    if ((!Options && !Channels) || ServerUpdateActorOptionsNative || ServerUpdateMessageComponentsNative)
+    {
+        return;
+    }
+    const bool bCanCheck = AFortPlayerControllerAthena::StaticClass() && AFortPlayerControllerAthena::FindStaticFunction_CanPlayerCreateInCurrentVolume()
+        && UFortActorOptionsComponent::StaticClass() && AFortVolumeManager::FindStaticFunction_GetVolumeForPlayerState() && AFortVolumeManager::FindStaticFunction_GetVolumeForActor()
+        && AFortVolume::VolumeStateOffset() >= 0 && ((Natives::FFrame_Locals >= 0 && Natives::FFrame_StepExplicitProperty) || Finder::ResolveScriptFrame());
+    const bool bOptions = bCanCheck && Options && Options->GetNativeFunc() && Options->NumParms == 3;
+    const bool bChannels = bCanCheck && Channels && Channels->GetNativeFunc() && Channels->NumParms == 2;
+    if (bOptions)
+    {
+        ServerUpdateActorOptionsNative = Options->GetNativeFunc();
+        Options->SetNativeFunc(&execServerUpdateActorOptions);
+    }
+    if (bChannels)
+    {
+        ServerUpdateMessageComponentsNative = Channels->GetNativeFunc();
+        Channels->SetNativeFunc(&execServerUpdateMessageComponents);
+    }
+    UE_LOG(LogFortPlayerController, Log, TEXT("Hook AFortPlayerController: edit rights asked by ServerUpdateActorOptions %s, by ServerUpdateMessageComponents %s"),
+        bOptions ? TEXT("true") : TEXT("false (as the build has it)"), bChannels ? TEXT("true") : TEXT("false (as the build has it)"));
 #endif
 }

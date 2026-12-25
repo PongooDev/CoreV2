@@ -10,6 +10,7 @@
 #include "Minigame/FortMinigame.h"
 #include "Natives.h"
 #include "Player/FortPlayerController.h"
+#include "ReflectionParams.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 
@@ -270,6 +271,12 @@ bool UFortActorOptionsComponent::SetPropertyOverridesCall(UFortActorOptionsCompo
 bool UFortActorOptionsComponent::SetPropertyOverrideValuesCall(UFortActorOptionsComponent* This, const TMap<FString, FString>& NewOptions)
 {
     return This && This->SetPropertyOverrideValues(NewOptions);
+}
+
+bool UFortActorOptionsComponent::CanEditOptionsComponent(AFortPawn* InteractingPawn)
+{
+    Reflection::FParams Params(FindStaticFunction_CanEditOptionsComponent(), true);
+    return Params.Set(L"InteractingPawn", InteractingPawn) && Params.Call(this) && Params.Take<bool>(L"ReturnValue");
 }
 
 // 9.10 (CL-6573057 and CL-6639283) moves the end of SetPropertyOverrides (the store into PlayerOptionData, the island

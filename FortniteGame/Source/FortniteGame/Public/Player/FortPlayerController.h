@@ -264,6 +264,9 @@ public:
     DefineUFunction(Cheat)
     DefineUFunction(ServerCheat)
     DefineUFunction(ServerReturnToMainMenu)
+    // Creative: a device's options and channels, picked in its menu.
+    DefineUFunction(ServerUpdateActorOptions)
+    DefineUFunction(ServerUpdateMessageComponents)
     // BlueprintCallable. Called on the server, it runs ServerReturnToMainMenu there (10.40 0x19C4BE0 ends in its ProcessEvent).
     DefineUFunction(ReturnToMainMenu)
     // Suicide's RPC: the exec Suicide (BlueprintCallable) sends it while the controller is in the Playing state.
@@ -516,6 +519,11 @@ public:
     static void HookEditActions();
     static void HookClientNatives();
 
+    // After the finders that read the two requests' natives (UFortActorOptionsComponent::HookCallSites,
+    // UFortGameplayMessageDispatcherComponent::HookMessageComponents). See the .cpp.
+    static void HookActorOptionsNatives();
+    DECLARE_FUNCTION(execServerUpdateActorOptions);
+    DECLARE_FUNCTION(execServerUpdateMessageComponents);
     DECLARE_FUNCTION(execActivateSlot);
     DECLARE_FUNCTION(execGivePlayerAmmo);
     DECLARE_FUNCTION(execDropSpecificItem);

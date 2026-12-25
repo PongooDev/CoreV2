@@ -7,6 +7,7 @@
 #include "Reflection.h"
 #include "UObject/ScriptDelegates.h"
 
+class AFortPawn;
 class UPlaylistUserOptionBase;
 class UPlaylistUserOptions;
 
@@ -19,6 +20,7 @@ class UFortActorOptionsComponent : public UActorComponent
     DefineUnrealClass(UFortActorOptionsComponent, FortniteGame)
     DefineUFunction(SetPropertyOverrides)
     DefineUFunction(SetPropertyOverrideValues)
+    DefineUFunction(CanEditOptionsComponent)
 
 public:
     DefineUProperty(UPlaylistUserOptions*, PlayerOptions)
@@ -38,6 +40,9 @@ public:
     // Puts the values into PlayerOptionData, resaves the owner into its island's record, and broadcasts
     // OnAnyPropertyChanged.
     bool SetPropertyOverrideValues(const TMap<FString, FString>& NewOptions);
+
+    // The build's own (14.20 0x251A2F0): whether the pawn's player may open this menu.
+    bool CanEditOptionsComponent(AFortPawn* InteractingPawn);
 
     // ILevelSaveSpawnable: after the island's record (or a phone copy's template) has put the saved values into
     // PlayerOptionData, which it does after the owner's BeginPlay.

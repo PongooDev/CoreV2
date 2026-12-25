@@ -565,6 +565,11 @@ public:
     UCreativeUserContentManager* GetCreativeUserContentManager() const;
     // IsCreativeModeEnabled: the player may edit the island they are on.
     bool IsCreativeModeEnabledOnServer();
+
+    // Whether the player may create where they are (14.20 0x206E8D0): no island, Battle Lab, an island without a level
+    // save, or their edit permission. True on a build without the UFunction.
+    DefineUFunction(CanPlayerCreateInCurrentVolume)
+    bool CanPlayerCreateInCurrentVolume();
     void GrantCreativePhoneItemDefLoadedCallback();
     DECLARE_FUNCTION(execGrantCreativePhoneItemDefLoadedCallback);
     // Core's handler of OnCreativeModeEnabledChangedDelegate (bound at each Possess): the phone's load as the creative

@@ -19985,6 +19985,7 @@ bool Finder::ResolveDBNOReviveLive(ptrdiff_t IsDBNOOffset, ptrdiff_t QuickBarsOf
     // The DBNO timer, which kills the pawn when it runs out: StartDBNO (slot 0x18B, 1.8 0x805D90) sets bIsDBNO, calls
     // UpdateDBNOInteractCollision, then sets it with "lea rdx, [pawn + handle]" (1.8 +0x1660, 1.8.1 +0x1670).
     ptrdiff_t TimerOffset = -1;
+    uintptr_t SetIsDBNO = 0;
     if (UpdateCollision && IsDBNOOffset > 0)
     {
         FirstVTableIndexWhere(PawnVTable, [&](uintptr_t Entry)
@@ -20011,6 +20012,7 @@ bool Finder::ResolveDBNOReviveLive(ptrdiff_t IsDBNOOffset, ptrdiff_t QuickBarsOf
                     if (Lea)
                     {
                         TimerOffset = *reinterpret_cast<const int32_t*>(Lea + 3);
+                        SetIsDBNO = !bStoresOne && Byte(Site) == 0xE8 ? Finder::RelativeTarget(Site, 1, 5) : 0;
                         return true;
                     }
                 }
@@ -20160,6 +20162,7 @@ bool Finder::ResolveDBNOReviveLive(ptrdiff_t IsDBNOOffset, ptrdiff_t QuickBarsOf
     Natives::UAbilitySystemComponent_CancelAbilities = reinterpret_cast<decltype(Natives::UAbilitySystemComponent_CancelAbilities)>(CancelAbilities);
     Natives::AFortPlayerPawn_UpdateDBNOInteractCollision = reinterpret_cast<decltype(Natives::AFortPlayerPawn_UpdateDBNOInteractCollision)>(UpdateCollision);
     Natives::AFortPlayerPawn_DBNOTimerHandle = TimerOffset;
+    Natives::AFortPawn_SetIsDBNO = reinterpret_cast<decltype(Natives::AFortPawn_SetIsDBNO)>(SetIsDBNO);
     Natives::AFortPlayerControllerZone_OnPawnRevivedIndex = OnPawnRevivedIndex;
     Natives::AFortPlayerControllerZone_ApplyResurrectDurabilityPenaltyIndex = DurabilityPenaltyIndex;
     Natives::AFortPlayerController_RefocusQuickBars = reinterpret_cast<decltype(Natives::AFortPlayerController_RefocusQuickBars)>(RefocusQuickBars);
@@ -20172,8 +20175,8 @@ bool Finder::ResolveDBNOReviveLive(ptrdiff_t IsDBNOOffset, ptrdiff_t QuickBarsOf
     const auto Rva = [](uintptr_t Address) { return Address ? Address - Finder::ImageBase() : 0; };
     Log::Info(L"Finder: DBNO revive: CanReviveFromDBNO slot 0x{:X}, StopNativeAction slot 0x{:X}, CancelAbilities 0x{:X}, UpdateDBNOInteractCollision 0x{:X}, DBNO timer +0x{:X}, OnPawnRevived slot 0x{:X}",
         CanReviveIndex, StopIndex, Rva(CancelAbilities), Rva(UpdateCollision), TimerOffset, OnPawnRevivedIndex);
-    Log::Info(L"Finder: DBNO revive: durability penalty slot {}, RefocusQuickBars 0x{:X}, ForgetPawnForAllAI 0x{:X}, stat find 0x{:X} and add 0x{:X}, ServerDBNOReviveInterrupted slot {}",
-        DurabilityPenaltyIndex, Rva(RefocusQuickBars), Rva(ForgetPawn), Rva(FindStat), Rva(IncrementStat), Natives::AFortPlayerControllerAthena_ServerDBNOReviveInterruptedIndex);
+    Log::Info(L"Finder: DBNO revive: durability penalty slot {}, RefocusQuickBars 0x{:X}, ForgetPawnForAllAI 0x{:X}, stat find 0x{:X} and add 0x{:X}, ServerDBNOReviveInterrupted slot {}, SetIsDBNO 0x{:X} (slot {})",
+        DurabilityPenaltyIndex, Rva(RefocusQuickBars), Rva(ForgetPawn), Rva(FindStat), Rva(IncrementStat), Natives::AFortPlayerControllerAthena_ServerDBNOReviveInterruptedIndex, Rva(SetIsDBNO), Natives::AFortPawn_SetIsDBNOIndex);
     return true;
 }
 

@@ -1423,6 +1423,8 @@ namespace Natives
     inline ptrdiff_t AFortPlayerPawn_DBNOTimerHandle = -1;
     // 11.10+: the DBNO bit's setter as a virtual (-1 before).
     inline int32_t AFortPawn_SetIsDBNOIndex = -1;
+    // 7.40 to before 11.10: the same setter as a plain function (10.40 0x1945CF0), null elsewhere.
+    inline void (*AFortPawn_SetIsDBNO)(AFortPawn* This, bool bInIsDBNO) = nullptr;
     inline void (*AFortPawn_ForgetPawnForAllAI)(AFortPawn* This) = nullptr;
     inline int32_t AFortPlayerControllerZone_OnPawnRevivedIndex = -1;
     inline int32_t AFortPlayerControllerZone_ApplyResurrectDurabilityPenaltyIndex = -1;

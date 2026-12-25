@@ -491,6 +491,12 @@ void AFortPlayerPawn::ReviveFromDBNO(AController* EventInstigator, UClass* Reviv
     {
         CallVirtual<void>(this, Natives::AFortPawn_SetIsDBNOIndex, false);
     }
+    else if (Natives::AFortPawn_SetIsDBNO)
+    {
+        // Tells OnDBNOStateChanged, which a store to the bit doesn't: from 8.51 AFortAthenaAIBotController::OnAgentDBNO
+        // (10.40 0xFAA8F0) puts it in the brain's AIEvaluator_Global_DBNO, else a revived bot goes on as a downed one.
+        Natives::AFortPawn_SetIsDBNO(this, false);
+    }
     else
     {
         bIsDBNO = false;

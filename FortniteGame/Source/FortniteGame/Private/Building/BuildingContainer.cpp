@@ -1447,7 +1447,8 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
 // chests opened on a 14.00 server: Loot_AthenaTreasure_Blue_01). The one other caller known, by reading, is the Ancient
 // Astronaut's ship (13.30 and 13.40, AthenaQuestActor_SW_Main): it spawns its reward chest, then sets
 // Loot_ApolloTreasure_Rare. Where a mode's faction groups weigh 0 (Solid Gold, Close Encounters) the placed ones
-// go with the spawn percents (CullChestsWithoutLoot); one that streams in after the bus still opens onto nothing.
+// go with the spawn percents (CullChestsWithoutLoot). One that streams in later, as the Quinjets' do in those modes too
+// (Default.QuinnJet.Enabled 1), is searched and hidden here, once the match's tables are in.
 // The build's own native, with its random upgrade roll, runs first.
 DEFINE_FUNCTION(ABuildingContainer::execSetSearchLootTierGroup)
 {
@@ -1455,10 +1456,19 @@ DEFINE_FUNCTION(ABuildingContainer::execSetSearchLootTierGroup)
     const FName PreviousGroup = Container->SearchLootTierGroup;
     execSetSearchLootTierGroupOG(Context, TheStack, RESULT_PARAM);
 #if WITH_SERVER_CODE
-    // Without a tier yet, PostUpdate or SpawnLoot picks from the new group.
-    if (static_cast<FName>(Container->SearchLootTierGroup) == PreviousGroup || static_cast<FName>(Container->ContainerLootTierKey).IsNone() || Container->Role < ROLE_Authority || Container->bDestroyed
-        || Container->LootTestingData || !AFortGameModeAthena::GetCurrent(Container) || Container->IsAlreadySearched(nullptr))
+    if (static_cast<FName>(Container->SearchLootTierGroup) == PreviousGroup || Container->Role < ROLE_Authority || Container->bDestroyed || Container->LootTestingData
+        || !AFortGameModeAthena::GetCurrent(Container) || Container->IsAlreadySearched(nullptr))
     {
+        return;
+    }
+    // Without a tier yet, PostUpdate or SpawnLoot picks from the new group.
+    if (static_cast<FName>(Container->ContainerLootTierKey).IsNone())
+    {
+        UWorld* const World = Container->GetWorld();
+        if (World && PlaylistFloorLootWorld.Get() == World && Container->IsLootTierGroupZeroed())
+        {
+            RollChangedTierGroup(Container);
+        }
         return;
     }
     // On 12.x the Blueprint's playlist-ready event runs inside the game state's OnCurrentPlaylistLoaded broadcast, before

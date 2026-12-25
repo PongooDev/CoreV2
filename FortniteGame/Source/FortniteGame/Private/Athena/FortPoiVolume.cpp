@@ -1451,19 +1451,23 @@ static bool FindSeason11Landmark(const AFortPoiVolume* Volume, const FSubject& S
         OutSource = FString::Printf(L"the lake house with its garden and dock (%s)", *House->Name);
         return true;
     }
-    // 14.20's Heroes' Park: the park with the superhero shop, the one plot of its level.
-    if (Key.Equals(L"heroespark"))
+    // Heroes' Park (a volume from 14.20 on): the park east of Weeping Woods, Apollo_Landmark_Park_001, on the map since 14.10. Its
+    // things stand around the plot's origin, not in the middle of its streaming box.
+    // Hey Boo Megastore (UnNamedPOI.Bshop, 14.30): the shop west of Holly Hedges, Apollo_POI_Superstore_001. Its volume is Holly
+    // Hedges' brush at 0.38, half as wide as the plot (3854 by 3840). 14.20 has the unfinished shop there and no volume for it.
+    const bool bMegastore = Key.Equals(L"bshop");
+    if (bMegastore || Key.Equals(L"heroespark"))
     {
-        const TArray<FPlace> Parks = PlotsOnOrOff(Data.World, [](const TArray<FString>& LevelWords)
+        const TArray<FPlace> Plots = PlotsOnOrOff(Data.World, [bMegastore](const TArray<FString>& LevelWords)
         {
-            return LevelWords.Contains(FString(L"poi")) && LevelWords.Contains(FString(L"superstore"));
+            return LevelWords.Contains(FString(bMegastore ? L"poi" : L"landmark")) && LevelWords.Contains(FString(bMegastore ? L"superstore" : L"park"));
         });
-        if (Parks.Num() != 1)
+        if (Plots.Num() != 1)
         {
             return false;
         }
-        OutLocation = FVector(Parks[0].Box.GetCenter().X, Parks[0].Box.GetCenter().Y, Parks[0].Origin.Z);
-        OutSource = FString::Printf(L"the park's plot (%s)", *Parks[0].Name);
+        OutLocation = bMegastore ? FVector(Plots[0].Box.GetCenter().X, Plots[0].Box.GetCenter().Y, Plots[0].Origin.Z) : Plots[0].Origin;
+        OutSource = FString::Printf(L"%s plot (%s)", bMegastore ? L"the megastore's" : L"the park's", *Plots[0].Name);
         return true;
     }
     // The Drop Shop (BoatSales): the shop on the bridge with the used-car signs, the only level that has them on 13.00 to 14.00.

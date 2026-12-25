@@ -769,8 +769,11 @@ class Placer:
             return r((*p.box.mid()[:2], (min(z) + max(z)) / 2), "the house with Doom's throne (%s)" % p.name)
         if k == 'dateroom' and s.dooms_vault(): return r(s.dooms_vault(), "the vault behind Doom's keycard lock")
         if k == 'heroespark':
+            c = [p for p in s.b.plots if {'landmark', 'park'} <= set(p.words)]
+            if len(c) == 1: return r(c[0].org, "the park's plot (%s)" % c[0].name)
+        if k == 'bshop':
             c = [p for p in s.b.plots if {'poi', 'superstore'} <= set(p.words)]
-            if len(c) == 1: return r((*c[0].box.mid()[:2], c[0].org[2]), "the park's plot (%s)" % c[0].name)
+            if len(c) == 1: return r((*c[0].box.mid()[:2], c[0].org[2]), "the megastore's plot (%s)" % c[0].name)
         if k == 'tomatosphere':
             land = [(m, b) for m, lv, b in s.mesh_actors('SM_Apollo_SL_', '_POI_Sphere_Disk_') if min(b.ext()[:2]) > 30000]
             if land: return r(land[0][1].mid(), 'the land that came with Stark Industries (%s)' % land[0][0])

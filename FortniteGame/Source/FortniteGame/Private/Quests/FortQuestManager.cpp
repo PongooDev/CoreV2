@@ -3966,6 +3966,8 @@ static void AppendDeadshotTag(AFortPlayerController* Killer, FGameplayTagContain
 // their initializer (0x240498B, 0x24049C7), so neither ever counted. Best guess: Epic's stripped SendStatEventWithTags added
 // them: TeamAssistedKill where a teammate of the contributor hurt the pawn too and the killer is of their team. The killer gets
 // it as well: 11.50+'s feat_galileo_kayak_teamelim asks for it with IsInitiator, and the accolade itself leaves IsInitiator out.
+// 10.30's rows for the same two challenges (killcontribution_athena_player_squadmate) name the squad instead:
+// Quest.Metadata.SquadAssistedKill, for a squadmate's damage.
 
 // The killer, which the event doesn't name: from 11.00 AFortPlayerPawnAthena::HandleDeath (13.30 0x1EF3D20) sends the killer's
 // DownOrElim before it calls the death (0x2871030) that ends in Killed. A bot sends none; the pawn's Damagers alone decide then.
@@ -3994,8 +3996,10 @@ static void AppendAssistTags(AFortPlayerController* Contributor, UObject* Target
 {
 #if WITH_SERVER_CODE
     const FGameplayTag TeamAssistedKill{ FName(L"Quest.Metadata.TeamAssistedKill", FNAME_Find) };
+    const FGameplayTag SquadAssistedKill{ FName(L"Quest.Metadata.SquadAssistedKill", FNAME_Find) };
     const FGameplayTag InitiatorIsSquadFriend{ FName(L"Quest.Metadata.InitiatorIsSquadFriend", FNAME_Find) };
-    AFortPawn* const DeadPawn = Contributor && (!TeamAssistedKill.TagName.IsNone() || !InitiatorIsSquadFriend.TagName.IsNone()) ? Cast<AFortPawn>(Target) : nullptr;
+    AFortPawn* const DeadPawn = Contributor && (!TeamAssistedKill.TagName.IsNone() || !SquadAssistedKill.TagName.IsNone() || !InitiatorIsSquadFriend.TagName.IsNone())
+        ? Cast<AFortPawn>(Target) : nullptr;
     if (!DeadPawn)
     {
         return;
@@ -4032,9 +4036,18 @@ static void AppendAssistTags(AFortPlayerController* Contributor, UObject* Target
             continue;
         }
         AActor* const DamagerActor = Damager ? reinterpret_cast<AActor*>(Damager) : Causer;
-        if (!TeamAssistedKill.TagName.IsNone() && UFortKismetLibrary::OnSameTeam(reinterpret_cast<AActor*>(Contributor), DamagerActor))
+        const bool bTeammate = UFortKismetLibrary::OnSameTeam(reinterpret_cast<AActor*>(Contributor), DamagerActor);
+        if (!TeamAssistedKill.TagName.IsNone() && bTeammate)
         {
             SourceTags.AddTag(TeamAssistedKill);
+        }
+        const AFortPlayerStateAthena* const DamagerAthenaState = Cast<AFortPlayerStateAthena>(DamagerState);
+        // Squad 0 is none (a player or bot placed without one): their team is the squad.
+        const uint8_t OwnSquad = AthenaState && AFortPlayerStateAthena::HasSquadId() ? static_cast<uint8_t>(AthenaState->SquadId) : 0;
+        const uint8_t DamagerSquad = DamagerAthenaState && AFortPlayerStateAthena::HasSquadId() ? static_cast<uint8_t>(DamagerAthenaState->SquadId) : 0;
+        if (!SquadAssistedKill.TagName.IsNone() && bTeammate && (OwnSquad == DamagerSquad || OwnSquad == 0 || DamagerSquad == 0))
+        {
+            SourceTags.AddTag(SquadAssistedKill);
         }
         if (!InitiatorIsSquadFriend.TagName.IsNone() && !bIsInitiator && AthenaState && AFortPlayerStateAthena::HasFriendsInSquad())
         {

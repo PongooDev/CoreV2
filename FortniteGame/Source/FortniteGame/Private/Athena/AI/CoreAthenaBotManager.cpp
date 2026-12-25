@@ -3147,6 +3147,12 @@ void FCoreAthenaBotManager::ReportExplosionNoise(AActor* Actor)
 #endif
 }
 
+bool FCoreAthenaBotManager::IsLiveExplosive(AActor* Projectile)
+{
+    AFortGameplayEffectDeliveryActor* const DeliveryActor = Projectile && !Projectile->IsPendingKill() ? Cast<AFortGameplayEffectDeliveryActor>(reinterpret_cast<UObject*>(Projectile)) : nullptr;
+    return DeliveryActor && !(AFortGameplayEffectDeliveryActor::HasExplodedFlag() && DeliveryActor->bHasExploded);
+}
+
 void FCoreAthenaBotManager::ListenForExplosions()
 {
 #if WITH_SERVER_CODE
@@ -3154,13 +3160,22 @@ void FCoreAthenaBotManager::ListenForExplosions()
     // listener registered, and Core's bots have no perception component. The same explosion's OnExplodedDelegate does.
     static TWeakObjectPtr<UWorld> ListeningWorld;
     UWorld* const World = GetGameMode() ? GetGameMode()->GetWorld() : nullptr;
-    if (!World || ListeningWorld.Get() == World || !Finder::ResolveOnExplodedDelegateLive())
+    if (!World || ListeningWorld.Get() == World || !AFortGameplayEffectDeliveryActor::StaticClass())
     {
         return;
     }
+    static bool bHearsExplosions = false;
+    bHearsExplosions = Finder::ResolveOnExplodedDelegateLive();
     const FDelegateHandle Handle = World->AddOnActorSpawnedHandler(FOnActorSpawned::FDelegate::CreateLambda([](AActor* Actor)
     {
-        if (AFortGameplayEffectDeliveryActor* const DeliveryActor = Cast<AFortGameplayEffectDeliveryActor>(reinterpret_cast<UObject*>(Actor)))
+        AFortGameplayEffectDeliveryActor* const DeliveryActor = Cast<AFortGameplayEffectDeliveryActor>(reinterpret_cast<UObject*>(Actor));
+        FCoreAthenaBotManager* const BotManager = DeliveryActor && FCoreAthenaBotController::IsThrownExplosive(reinterpret_cast<UObject*>(Actor)->GetClass()) ? FCoreAthenaBotManager::Get() : nullptr;
+        if (BotManager)
+        {
+            BotManager->ThrownExplosives.RemoveAll([](const TWeakObjectPtr<AActor>& Entry) { return !Entry.IsValid(); });
+            BotManager->ThrownExplosives.Add(Actor);
+        }
+        if (DeliveryActor && bHearsExplosions)
         {
             DeliveryActor->OnExplodedDelegate.AddLambda([](AActor* Exploded, const TArray<AActor*>&, const FScriptArray&)
             {
@@ -3174,7 +3189,7 @@ void FCoreAthenaBotManager::ListenForExplosions()
     if (Handle.IsValid())
     {
         ListeningWorld = World;
-        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: they hear what explodes (AFortGameplayEffectDeliveryActor::OnExplodedDelegate)"));
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: they run from grenades%s"), bHearsExplosions ? L" and hear what explodes (AFortGameplayEffectDeliveryActor::OnExplodedDelegate)" : L"");
     }
 #endif
 }

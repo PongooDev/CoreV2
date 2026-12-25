@@ -371,6 +371,9 @@ public:
     void ReportFiringNoise(AFortPawn* NoiseMaker, UFortWeaponItemDefinition* Weapon, float Now);
     // AFortGameplayEffectDeliveryActor::DoExplosion's noise, as OnExplodedDelegate tells that Actor exploded.
     void ReportExplosionNoise(AActor* Actor);
+    // The grenades and the like thrown and not long gone, and whether one can still go off.
+    const TArray<TWeakObjectPtr<AActor>>& GetThrownExplosives() const { return ThrownExplosives; }
+    static bool IsLiveExplosive(AActor* Projectile);
     // The battle bus while it flies (found when the aircraft phase starts).
     AActor* GetAircraft() const { return reinterpret_cast<AActor*>(CurrentAircraft.Get()); }
     // The aircraft a team's bots ride (AFortGameStateAthena::GetAircraftIndex's), DefaultAircraft where there is one bus.
@@ -545,7 +548,8 @@ private:
     void UpdateFlightPath(float Now);
     void AssignLandingSpots(float Now, const FAircraftFlight& Flight);
     void InitializeNavigation();
-    // From here on, what the match spawns and explodes is heard (ReportExplosionNoise).
+    // From here on, what the match spawns and explodes is heard (ReportExplosionNoise), and its grenades are known
+    // (GetThrownExplosives).
     void ListenForExplosions();
     void LogSummary(float Now);
     // The teams, each once and in ascending order.
@@ -583,6 +587,7 @@ private:
     bool bMatchEnded = false;
     // The bots' update goes on until then for the winners' dance (FCoreAthenaBotController::TickVictoryEmote).
     float VictoryEmotesUntil = 0.0f;
+    TArray<TWeakObjectPtr<AActor>> ThrownExplosives;
     bool bNativeWinCheckHeld = false;
     TUniquePtr<FScopedTeamAliveBots> HeldTeamAliveBots;
     bool bLoggedKillTags = false;

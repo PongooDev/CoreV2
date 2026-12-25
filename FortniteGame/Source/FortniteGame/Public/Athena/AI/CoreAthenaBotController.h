@@ -223,6 +223,13 @@ struct FCoreAthenaBotEvasiveManeuversSkills
     // The farthest the threat may be for a crouch or a jump.
     float CrouchMaxDistance = 15000.0f;
     float JumpMaxDistance = 2220.0f;
+    // AvoidProjectiles: the farthest a projectile is reacted to, the time that takes (between the two), and how far from it
+    // the bot gets (GetAvoidProjectilesEvasiveDistance: between the two).
+    float AvoidProjectilesReactionDistanceMax = 2000.0f;
+    float AvoidProjectilesReactionTimeMin = 0.0f;
+    float AvoidProjectilesReactionTimeMax = 0.3f;
+    float AvoidProjectilesEvasiveDistanceMin = 500.0f;
+    float AvoidProjectilesEvasiveDistanceMax = 1000.0f;
 };
 
 // 21.40's UFortAthenaAIBotEmoteDigestedSkillSet, its DanceOnKill terms (Phoebe_SkillSets' Phoebe.Skill.emotes rows). The
@@ -673,6 +680,8 @@ public:
     // still; one of the winners owes a dance. TickVictoryEmote plays it (Core's: players do); true while it is still owed.
     void OnMatchEnded(float Now);
     bool TickVictoryEmote(float Now);
+    // Whether Class is the projectile of a throwable that hurts (GetThrowableInfo has read its item).
+    static bool IsThrownExplosive(const UClass* Class);
 
     // The bus: where the bot lands (FCoreAthenaBotManager::AssignLandingSpots picks a named location or a
     // loot-rich spot near the bus's path) and when it jumps to get there.
@@ -972,6 +981,9 @@ private:
     bool StartThrow(float Now, AFortPawn* Target, float Distance);
     bool TickThrow(float Now);
     void CancelThrow();
+    // An enemy's grenade (or its own) about to go off beside the bot, seen or heard landing: it drops what it is doing and
+    // runs from it, on the evasive maneuvers skill set's AvoidProjectiles terms. True while it runs.
+    bool AvoidProjectiles(float Now);
     // The throw that comes down on the target from where the bot stands: false when it is out of reach, something is in the
     // arc's way, or a player of its team is where it comes down.
     bool AimThrow(const FCoreAthenaBotThrowable& Throwable, AFortPawn* Target, FVector& OutStart, FVector& OutDirection, float& OutSpeed) const;
@@ -1310,6 +1322,14 @@ private:
     float DanceOnKillUntil = 0.0f;
     // When a winner dances (0: it doesn't, or it has).
     float VictoryEmoteTime = 0.0f;
+    // AvoidProjectiles: the grenade, when the bot has reacted to it, how far from it it gets, where it runs to and until
+    // when, and the next look for one.
+    TWeakObjectPtr<AActor> AvoidedProjectile;
+    float AvoidProjectileTime = 0.0f;
+    float AvoidProjectileDistance = 0.0f;
+    FVector AvoidProjectileGoal;
+    float AvoidProjectileGoalUntil = 0.0f;
+    float NextAvoidProjectileCheck = 0.0f;
     int32_t Emotes = 0;
     float StrafeSign = 1.0f;
     float NextStrafeChange = 0.0f;

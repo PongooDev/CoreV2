@@ -2550,6 +2550,16 @@ void FCoreAthenaBotController::InitializeSkills(int32_t Level)
         { 15000.0f, 15000.0f, 15000.0f, 15000.0f, 15000.0f, 15000.0f, 15000.0f, 15000.0f, 20000.0f });
     Evasive.JumpMaxDistance = PhoebeSkillSetValue(L"Phoebe.Skill.EvasiveManeuvers.JumpMaxDistance", AIBotSkills.SkillLevel,
         { 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2400.0f, 3000.0f, 4000.0f, 5000.0f, 6000.0f });
+    Evasive.AvoidProjectilesReactionDistanceMax = PhoebeSkillSetValue(L"Phoebe.Skill.EvasiveManeuvers.AvoidProjectilesReactionDistanceMax", AIBotSkills.SkillLevel,
+        { 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2000.0f });
+    Evasive.AvoidProjectilesReactionTimeMin =
+        PhoebeSkillSetValue(L"Phoebe.Skill.EvasiveManeuvers.AvoidProjectilesReactionTimeMin", AIBotSkills.SkillLevel, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f });
+    Evasive.AvoidProjectilesReactionTimeMax =
+        PhoebeSkillSetValue(L"Phoebe.Skill.EvasiveManeuvers.AvoidProjectilesReactionTimeMax", AIBotSkills.SkillLevel, { 0.4f, 0.4f, 0.4f, 0.3f, 0.3f, 0.3f, 0.2f, 0.2f, 0.1f });
+    Evasive.AvoidProjectilesEvasiveDistanceMin = PhoebeSkillSetValue(L"Phoebe.Skill.EvasiveManeuvers.AvoidProjectilesEvasiveDistanceMin", AIBotSkills.SkillLevel,
+        { 500.0f, 500.0f, 500.0f, 500.0f, 500.0f, 500.0f, 500.0f, 500.0f, 500.0f });
+    Evasive.AvoidProjectilesEvasiveDistanceMax = PhoebeSkillSetValue(L"Phoebe.Skill.EvasiveManeuvers.AvoidProjectilesEvasiveDistanceMax", AIBotSkills.SkillLevel,
+        { 1000.0f, 1000.0f, 1000.0f, 1000.0f, 1000.0f, 1000.0f, 1000.0f, 1000.0f, 1000.0f });
     // AI_skill_phoebe_bot_emotes' DanceOnKill terms ("DanceOnKil" is the row's own spelling); fallback keys are 12.60's rows.
     FCoreAthenaBotEmoteSkills& EmoteSkills = AIBotSkills.Emotes;
     EmoteSkills.DanceOnKillMaxDistance = PhoebeSkillSetValue(L"Phoebe.Skill.emotes.DanceOnKillMaxDistance", AIBotSkills.SkillLevel,
@@ -4016,10 +4026,11 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
             }
         }
     }
+    const bool bAvoidingProjectile = AvoidProjectiles(Now);
     if (Now < DanceOnKillUntil)
     {
         // It stops first (PlayEmote refuses a moving bot).
-        if (IsInCombat(Now) || HealingItem || PlayEmote(Now, 3.0f))
+        if (bAvoidingProjectile || IsInCombat(Now) || HealingItem || PlayEmote(Now, 3.0f))
         {
             DanceOnKillUntil = 0.0f;
         }
@@ -4028,7 +4039,7 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
             return;
         }
     }
-    if (Now < EmoteUntil)
+    if (Now < EmoteUntil && !bAvoidingProjectile)
     {
         if (!IsInCombat(Now))
         {
@@ -4076,8 +4087,12 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         }
         HideEndTime = 0.0f;
     }
+    if (bAvoidingProjectile)
+    {
+        Intent = L"evade";
+    }
     // Mid-revive, the bot keeps at it unless an enemy is close or shooting at it.
-    if (ReviveDoneAt > 0.0f && (ReviveTarget || RevivePlayer.Get()) && !IsUnderThreat(Now) && ReviveTeammate(Now))
+    else if (ReviveDoneAt > 0.0f && (ReviveTarget || RevivePlayer.Get()) && !IsUnderThreat(Now) && ReviveTeammate(Now))
     {
         StopFiring();
         SetTargeting(false);
@@ -5423,6 +5438,18 @@ const FCoreAthenaBotConsumable* FCoreAthenaBotController::GetConsumableInfo(UFor
     return Cache.Add(Definition, MoveTemp(Info)).Get();
 }
 
+// The projectile classes of the throwables that hurt, the ones the bots don't throw themselves (dynamite) included.
+static TSet<UClass*>& ThrownExplosiveClasses()
+{
+    static TSet<UClass*> Classes;
+    return Classes;
+}
+
+bool FCoreAthenaBotController::IsThrownExplosive(const UClass* Class)
+{
+    return ThrownExplosiveClasses().Contains(const_cast<UClass*>(Class));
+}
+
 const FCoreAthenaBotThrowable* FCoreAthenaBotController::GetThrowableInfo(UFortItemDefinition* Definition)
 {
     // Null for a definition that isn't a throwable bots use, so it's read once.
@@ -5447,6 +5474,11 @@ const FCoreAthenaBotThrowable* FCoreAthenaBotController::GetThrowableInfo(UFortI
     Stats.Damage = 0.0f;
     ReadWeaponStats(Stats);
     UClass* const ProjectileClass = Stats.Damage >= MinDamage ? Weapon->GetProjectileTemplate() : nullptr;
+    if (ProjectileClass)
+    {
+        KeepLoaded(ProjectileClass);
+        ThrownExplosiveClasses().Add(ProjectileClass);
+    }
     UProperty* const AbilityProperty = ProjectileClass ? reinterpret_cast<UObject*>(Weapon)->GetClass()->FindPropertyByName(FName(L"PrimaryFireAbility", FNAME_Find)) : nullptr;
     UClass* const AbilityClass = AbilityProperty ? reinterpret_cast<TAssetSubclassOf<UObject>*>(reinterpret_cast<uint8_t*>(Weapon) + AbilityProperty->GetOffset_ForInternal())->LoadSynchronous() : nullptr;
     const UObject* const Ability = AbilityClass ? AbilityClass->GetDefaultObject() : nullptr;
@@ -5479,7 +5511,6 @@ const FCoreAthenaBotThrowable* FCoreAthenaBotController::GetThrowableInfo(UFortI
         return nullptr;
     }
     // With the weapon it is in the hand, which its first throw would load.
-    KeepLoaded(ProjectileClass);
     KeepLoaded(AbilityClass);
     TArray<FString> WeaponPaths;
     AddSoftMemberPaths(reinterpret_cast<UObject*>(Weapon), L"WeaponActorClass", WeaponPaths);
@@ -15123,6 +15154,133 @@ void FCoreAthenaBotController::CancelThrow()
     AFortPawn* const Target = CurrentTarget.Get();
     const float Distance = Target && bHasVisualLineOfSightOnTarget ? (LocationOf(Target) - LastKnownPosition).Size() : AIBotSkills.DefaultWeaponSelectionDistance;
     EquipAfterItem(LoadedWeaponIndexFor(WeaponIndexForRange(Distance), Distance));
+}
+
+bool FCoreAthenaBotController::AvoidProjectiles(float Now)
+{
+#if WITH_SERVER_CODE
+    // Core's from here: one that lands this near without the bot looking is heard; the time it is run from at most; and how
+    // far ahead a thrown one's way is looked at.
+    constexpr float HeardDistance = 400.0f;
+    constexpr float MaxAvoidTime = 5.0f;
+    constexpr float LookAheadTime = 0.5f;
+    AFortPlayerPawnAthena* const Pawn = GetPawn();
+    if (!Pawn || State != ECoreAthenaBotState::Landed || Pawn->bIsDBNO || IsReviving())
+    {
+        AvoidedProjectile = nullptr;
+        return false;
+    }
+    const FCoreAthenaBotEvasiveManeuversSkills& Skills = AIBotSkills.EvasiveManeuvers;
+    const FVector Location = LocationOf(Pawn);
+    AActor* Projectile = AvoidedProjectile.Get();
+    if (Projectile && (!FCoreAthenaBotManager::IsLiveExplosive(Projectile) || Now > AvoidProjectileTime + MaxAvoidTime || (Now >= AvoidProjectileTime && (LocationOf(Projectile) - Location).Size() >= AvoidProjectileDistance)))
+    {
+        // Away from it, or it went off. One it didn't get away from in time isn't run from again for a moment.
+        NextAvoidProjectileCheck = Now + (Now > AvoidProjectileTime + MaxAvoidTime ? 3.0f : 0.1f);
+        AvoidedProjectile = nullptr;
+        Projectile = nullptr;
+        StopMoving();
+    }
+    if (!Projectile)
+    {
+        if (Now < NextAvoidProjectileCheck)
+        {
+            return false;
+        }
+        NextAvoidProjectileCheck = Now + 0.1f;
+        float Nearest = Skills.AvoidProjectilesEvasiveDistanceMin;
+        const float Radians = FacingYaw * (3.1415926535897932f / 180.0f);
+        const FVector Facing(FMath::Cos(Radians), FMath::Sin(Radians), 0.0f);
+        const FVector Eye(Location.X, Location.Y, Location.Z + 60.0f);
+        for (const TWeakObjectPtr<AActor>& Entry : Manager->GetThrownExplosives())
+        {
+            AActor* const Candidate = Entry.Get();
+            if (!Candidate || !FCoreAthenaBotManager::IsLiveExplosive(Candidate))
+            {
+                continue;
+            }
+            // A teammate's doesn't hurt it, its own does.
+            const APawn* const Thrower = Candidate->Instigator;
+            if (Thrower && Thrower != reinterpret_cast<APawn*>(Pawn) && Manager->TeamOfPawn(Thrower) == Team)
+            {
+                continue;
+            }
+            const FVector At = LocationOf(Candidate);
+            const float Away = (At - Location).Size();
+            // The nearest it comes on its way; one just thrown leaves its thrower.
+            const FVector Ahead = Candidate->GetVelocity() * LookAheadTime;
+            const float AheadSquared = Ahead.SizeSquared();
+            const float Alpha = AheadSquared > 1.0f ? FMath::Clamp(((Location - At) | Ahead) / AheadSquared, 0.0f, 1.0f) : 0.0f;
+            const float Distance = (At + Ahead * Alpha - Location).Size();
+            if (Thrower == reinterpret_cast<APawn*>(Pawn) && AheadSquared > 150.0f * 150.0f)
+            {
+                continue;
+            }
+            if (Away > Skills.AvoidProjectilesReactionDistanceMax || Distance >= Nearest || (Away > HeardDistance && (Direction2D(Location, At) | Facing) < 0.3f))
+            {
+                continue;
+            }
+            UObject* Blocker = nullptr;
+            if (IsBlocked(Pawn, Eye, FVector(At.X, At.Y, At.Z + 10.0f), &Blocker) && Blocker != reinterpret_cast<UObject*>(Candidate))
+            {
+                continue;
+            }
+            Nearest = Distance;
+            Projectile = Candidate;
+        }
+        if (!Projectile)
+        {
+            return false;
+        }
+        AvoidedProjectile = Projectile;
+        AvoidProjectileTime = Now + RandomRange(Skills.AvoidProjectilesReactionTimeMin, Skills.AvoidProjectilesReactionTimeMax);
+        AvoidProjectileDistance = RandomRange(Skills.AvoidProjectilesEvasiveDistanceMin, Skills.AvoidProjectilesEvasiveDistanceMax);
+        AvoidProjectileGoalUntil = 0.0f;
+        static int32_t Logged = 0;
+        if (Logged++ < 40)
+        {
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s runs from a %s %.1f m away"), *BotName, *Projectile->GetClass()->GetName(), (LocationOf(Projectile) - Location).Size() / 100.0f);
+        }
+    }
+    if (Now < AvoidProjectileTime)
+    {
+        return false;
+    }
+    StopFiring();
+    SetTargeting(false);
+    CancelHeal();
+    ClearBuildingQueue();
+    if (HarvestTarget.Get())
+    {
+        StopHarvesting();
+    }
+    if (Now >= AvoidProjectileGoalUntil || Dist2D(Location, AvoidProjectileGoal) < 100.0f)
+    {
+        AvoidProjectileGoalUntil = Now + 0.75f;
+        const FVector At = LocationOf(Projectile);
+        // Straight away from it, else to the side that is free.
+        const FVector Away = Dist2D(At, Location) > 10.0f ? Direction2D(At, Location) : RotateYaw(FVector(1.0f, 0.0f, 0.0f), RandomRange(0.0f, 360.0f));
+        const float Run = FMath::Max(AvoidProjectileDistance - (At - Location).Size(), 0.0f) + 200.0f;
+        const FVector Knee(Location.X, Location.Y, Location.Z - 30.0f);
+        AvoidProjectileGoal = Location + Away * Run;
+        static constexpr float Angles[] = { 0.0f, 45.0f, -45.0f, 90.0f, -90.0f };
+        for (const float Angle : Angles)
+        {
+            const FVector Direction = RotateYaw(Away, Angle);
+            if (!IsBlocked(Pawn, Knee, Knee + Direction * 300.0f))
+            {
+                AvoidProjectileGoal = Location + Direction * Run;
+                break;
+            }
+        }
+    }
+    // It turns its back and runs, whoever it was looking at.
+    FaceTowards(FVector(AvoidProjectileGoal.X, AvoidProjectileGoal.Y, Location.Z + 60.0f), Now, 0.1f);
+    MoveTowards(AvoidProjectileGoal, Now, 50.0f);
+    return true;
+#else
+    return false;
+#endif
 }
 
 void FCoreAthenaBotController::OnMatchEnded(float Now)

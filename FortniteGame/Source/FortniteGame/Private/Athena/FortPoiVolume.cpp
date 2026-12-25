@@ -9,6 +9,7 @@
 #include "Athena/FortPoi_DiscoverableComponent.h"
 #include "Athena/FortPoiManager.h"
 #include "Athena/LivingWorld/FortAthenaLivingWorldManager.h"
+#include "Building/BGAConsumableSpawner.h"
 #include "Building/BuildingContainer.h"
 #include "Building/BuildingFoundation.h"
 #include "Building/BuildingSMActor.h"
@@ -1212,6 +1213,24 @@ static TArray<FMeshActor> MeshActorsOf(UWorld* World, const wchar_t* MeshPrefix,
     return Found;
 }
 
+// 14.00's Vault of Doom, under the football pitch: the floor and walls of the vault behind Doom's own keycard lock.
+static FBox DoomsVault(const FWorldData& Data)
+{
+    const FActorClass* const Lock = Data.ActorClasses.FindByPredicate([](const FActorClass& Class) { return Class.Name.Equals(L"BGA_Athena_Keycard_Lock_Date_C"); });
+    FBox Room;
+    for (const FActorClass& Class : Data.ActorClasses)
+    {
+        for (int32_t Index = 0; Lock && Lock->Levels.Num() == 1 && Class.Name.StartsWith(L"Apollo_Vault_", ESearchCase::CaseSensitive) && Index < Class.Locations.Num(); ++Index)
+        {
+            if (Class.Levels[Index] == Lock->Levels[0])
+            {
+                Room += Class.Locations[Index];
+            }
+        }
+    }
+    return Room;
+}
+
 // A Season 11 landmark no plot is tagged for (11.00's eight UnnamedPOI volumes), found in the running world: where
 // it stands (X, Y and the ground or summit Z) and what that came from. The volumes' own shapes and places are cooked
 // out, so each source is the landmark itself.
@@ -1378,21 +1397,10 @@ static bool FindSeason11Landmark(const AFortPoiVolume* Volume, const FSubject& S
         OutSource = FString::Printf(L"the house with Doom's throne (%s)", *House->Place.Name);
         return true;
     }
-    // The Vault of Doom (DateRoom), under the football pitch: the floor and walls of the vault behind Doom's own keycard lock.
+    // The Vault of Doom (DateRoom).
     if (Key.Equals(L"dateroom"))
     {
-        const FActorClass* const Lock = Data.ActorClasses.FindByPredicate([](const FActorClass& Class) { return Class.Name.Equals(L"BGA_Athena_Keycard_Lock_Date_C"); });
-        FBox Room;
-        for (const FActorClass& Class : Data.ActorClasses)
-        {
-            for (int32_t Index = 0; Lock && Lock->Levels.Num() == 1 && Class.Name.StartsWith(L"Apollo_Vault_", ESearchCase::CaseSensitive) && Index < Class.Locations.Num(); ++Index)
-            {
-                if (Class.Levels[Index] == Lock->Levels[0])
-                {
-                    Room += Class.Locations[Index];
-                }
-            }
-        }
+        const FBox Room = DoomsVault(Data);
         OutLocation = Room.IsValid ? Room.GetCenter() : FVector();
         OutSource = L"the vault behind Doom's keycard lock";
         return Room.IsValid;
@@ -1441,6 +1449,21 @@ static bool FindSeason11Landmark(const AFortPoiVolume* Volume, const FSubject& S
         Grounds += Dock->Box;
         OutLocation = FVector(Grounds.GetCenter().X, Grounds.GetCenter().Y, House->Origin.Z);
         OutSource = FString::Printf(L"the lake house with its garden and dock (%s)", *House->Name);
+        return true;
+    }
+    // 14.20's Heroes' Park: the park with the superhero shop, the one plot of its level.
+    if (Key.Equals(L"heroespark"))
+    {
+        const TArray<FPlace> Parks = PlotsOnOrOff(Data.World, [](const TArray<FString>& LevelWords)
+        {
+            return LevelWords.Contains(FString(L"poi")) && LevelWords.Contains(FString(L"superstore"));
+        });
+        if (Parks.Num() != 1)
+        {
+            return false;
+        }
+        OutLocation = FVector(Parks[0].Box.GetCenter().X, Parks[0].Box.GetCenter().Y, Parks[0].Origin.Z);
+        OutSource = FString::Printf(L"the park's plot (%s)", *Parks[0].Name);
         return true;
     }
     // The Drop Shop (BoatSales): the shop on the bridge with the used-car signs, the only level that has them on 13.00 to 14.00.
@@ -2643,6 +2666,30 @@ static bool FindInOwnLevel(const AFortPoiVolume* Volume, const FSubject& Subject
             return true;
         }
     }
+    // 14.20's Athena.Location.Meta.BirthdayCake.01 to .10 (dance at the birthday cakes), 5 m round: each level has one with its cake. The
+    // cake is only there during the event (BP_CalendarProps, BE01), and the spawner of its slices always, 30 or less from it.
+    if (HasTagUnder(Volume, L"Athena.Location.Meta.BirthdayCake."))
+    {
+        const FName Slices(L"Loot_ForagedItem_TempEvent");
+        const AActor* Cake = nullptr;
+        int32_t Count = 0;
+        for (AActor* Actor : GetActorsOf<ABGAConsumableSpawner>(Data.World, Data.OnlyLevel))
+        {
+            if (Actor && Actor->GetOutermost() == Package && static_cast<ABGAConsumableSpawner*>(Actor)->SpawnLootTierGroup == Slices)
+            {
+                Cake = Actor;
+                ++Count;
+            }
+        }
+        if (Count == 1)
+        {
+            const FVector Middle = Cake->GetTransform().Translation;
+            Resolved.Places.Add({ Plot.Name, FBox(Middle, Middle), Middle });
+            Resolved.Source = FString::Printf(L"the spawner of its cake's slices at %s", *Describe(Middle));
+            Resolved.bFromLandmark = true;
+            return true;
+        }
+    }
     if (HasTagUnder(Volume, L"Athena.Quests.") && FindTurnedWithLevel(Volume, Plot, Data, Resolved))
     {
         return true;
@@ -2861,6 +2908,79 @@ static bool FindQuestMesh(const AFortPoiVolume* Volume, const FWorldData& Data, 
     Resolved.bFromLandmark = true;
     Resolved.Kind = L"actor names";
     return true;
+}
+
+// 14.20's quest volumes inside a building:
+// - Athena.Quests.Vault.DoomsDomain (quest_s14_w7_q03, "Enter the Vault in Doom's Domain"): the inside of the Vault of Doom.
+// - Athena.Quests.Location.TomatoHouse.Lettuce.* (quest_s14_w7_q05, "Discover Tony Stark's hidden Lake House laboratory"; any of the
+//   four counts): the rooms of the cellar under the Stark Lake House.
+static bool FindQuestRoom(const AFortPoiVolume* Volume, const FWorldData& Data, FResolved& Resolved)
+{
+    const auto HasTag = [Volume](const wchar_t* Tag) { return Volume->LocationTags.GameplayTags.Contains(FGameplayTag(FName(Tag))); };
+    if (HasTag(L"Athena.Quests.Vault.DoomsDomain"))
+    {
+        const FBox Vault = DoomsVault(Data);
+        if (!Vault.IsValid)
+        {
+            return false;
+        }
+        Resolved.Places.Add({ L"the Vault of Doom", FBox(Vault.GetCenter(), Vault.GetCenter()), Vault.GetCenter() });
+        Resolved.Source = FString::Printf(L"the vault behind Doom's keycard lock at %s", *Describe(Vault.GetCenter()));
+        Resolved.bFromLandmark = true;
+        Resolved.Kind = L"actor names";
+        return true;
+    }
+    // The middles of the rooms in the house's own frame, as the walls and doorways of Apollo_5x5_SL_House_a's cellar have them. Nothing in
+    // the level names a room, so these are fixed; the volumes' brushes (340 high) are each room's size less its walls. The entry is
+    // behind the garage door, the armory behind the suits' case. Lift is a best guess: of the two rooms with lifts the one whose door is on
+    // the same side as the armory's, as the brush is the armory's too.
+    struct FRoom
+    {
+        const wchar_t* Tag;
+        FVector Middle;
+    };
+    static const FRoom Rooms[] =
+    {
+        { L"Athena.Quests.Location.TomatoHouse.Lettuce.Main", FVector(-1280.0f, 1024.0f, -192.0f) },
+        { L"Athena.Quests.Location.TomatoHouse.Lettuce.Entry", FVector(0.0f, 1024.0f, -192.0f) },
+        { L"Athena.Quests.Location.TomatoHouse.Lettuce.Lift", FVector(-1024.0f, 2048.0f, -192.0f) },
+        { L"Athena.Quests.Location.TomatoHouse.Lettuce.Armory", FVector(-2048.0f, 2048.0f, -192.0f) },
+    };
+    const FRoom* Room = nullptr;
+    for (const FRoom& Candidate : Rooms)
+    {
+        Room = HasTag(Candidate.Tag) ? &Candidate : Room;
+    }
+    const FActorClass* const Suits = Room ? Data.ActorClasses.FindByPredicate([](const FActorClass& Class) { return Class.Name.Equals(L"Apollo_HighTower_SLC_ArmorCase_01_C"); }) : nullptr;
+    if (!Suits)
+    {
+        return false;
+    }
+    for (const auto& [Plot, PlotWords, Level, Loaded] : Data.Plots)
+    {
+        if (!ContainsSequence(PlotWords, { L"sl", L"house" }))
+        {
+            continue;
+        }
+        for (int32_t Index = 0; Index < Suits->Locations.Num(); ++Index)
+        {
+            // The house whose cellar has the suits where the table says the armory is.
+            const FVector Off = TurnedBy(Suits->Locations[Index] - Plot.Origin, -Plot.Yaw) - Rooms[3].Middle;
+            if (Suits->Levels[Index] != Level || FMath::Abs(Off.X) > 256.0f || FMath::Abs(Off.Y) > 256.0f || FMath::Abs(Off.Z) > 192.0f)
+            {
+                continue;
+            }
+            const FVector Middle = Plot.Origin + TurnedBy(Room->Middle, Plot.Yaw);
+            Resolved.Places.Add({ Plot.Name, FBox(Middle, Middle), Middle });
+            Resolved.Source = FString::Printf(L"its room in the lake house's cellar at %s", *Describe(Middle));
+            Resolved.bFromLandmark = true;
+            Resolved.bPivot = true;
+            Resolved.Yaw = Plot.Yaw;
+            Resolved.Kind = L"actor names";
+            return true;
+        }
+    }
+    return false;
 }
 
 // The number a name gives the thing it is named for: the first of two digits or more after the thing's words
@@ -3085,7 +3205,8 @@ static bool FindThingOfItsTag(const FPlaceQuery& Query, FResolved& Resolved, FSt
 {
     return Query.Data.HasQuestLocations()
         && (FindEndOfPlace(Query.Volume, Query.SubjectWords, Query.Data, Resolved) || FindSameTagActors(Query.Volume, Query.Data, Resolved)
-            || FindSentinelHead(Query.Subject, Query.Data, Resolved) || FindQuestMesh(Query.Volume, Query.Data, Resolved));
+            || FindSentinelHead(Query.Subject, Query.Data, Resolved) || FindQuestMesh(Query.Volume, Query.Data, Resolved)
+            || FindQuestRoom(Query.Volume, Query.Data, Resolved));
 }
 
 // Season 11's landmarks are its UnnamedPOI volumes (Athena.Location.UnnamedPOI.MountF8).

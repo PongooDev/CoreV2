@@ -558,7 +558,7 @@ class Placer:
         if known:
             known.kind, known.src = "12.61's volume, larger since", known.src + ', larger since'
             return known
-        for f in (s.end_place, s.same_tag, s.sentinel_head, s.quest_mesh):
+        for f in (s.end_place, s.same_tag, s.sentinel_head, s.quest_mesh, s.quest_room):
             r = f(v, sw)
             if r: return r
         r = s.landmark(v, n)
@@ -607,6 +607,9 @@ class Placer:
         p = v['plot']
         # The dump holds each copy of a level under one name: this copy's actors are those round its foundation.
         mine = [a for a in s.b.bylevel[v['level'].lower()] if a.cls not in ('WorldSettings', 'LevelBounds') and min(ps, key=lambda q: math.hypot(q.org[0] - a.p[0], q.org[1] - a.p[1])) is p]
+        if any(t.startswith('Athena.Location.Meta.BirthdayCake.') for t in v['tags']):
+            c = [a.p for a in mine if a.name.startswith('BP_BGACSpawner_BDay_')]
+            if len(c) == 1: return R("its own level's plot", "the spawner of its cake's slices", [point(p.name, c[0])], landmark=True)
         w = name_words(v['subj'][0])
         if any(t.startswith('Athena.Quests.') for t in v['tags']) and says_enough(w):
             th = [a.p for a in mine if sequence(words(a.cls), w)]
@@ -705,6 +708,29 @@ class Placer:
             things = s.mesh_actors('S_Hightower_Landmark_PantherStatue_0', '_PantherMonument_')
         if len(things) == 1: return R('actor names', 'the middle of ' + things[0][0], [point(things[0][0], tuple(things[0][2].mid()))], landmark=True)
 
+    def dooms_vault(s):
+        """DoomsVault: its middle."""
+        lv = {a.level for a in s.b.classes.get('BGA_Athena_Keycard_Lock_Date_C', [])}
+        x = Box()
+        for a in s.b.bylevel[next(iter(lv)).lower()] if len(lv) == 1 else ():
+            if a.cls.startswith('Apollo_Vault_'): x.add(a.p)
+        return tuple(x.mid()) if x.lo else None
+
+    def quest_room(s, v, sw):
+        """FindQuestRoom."""
+        if 'Athena.Quests.Vault.DoomsDomain' in v['tags'] and s.dooms_vault():
+            return R('actor names', "the vault behind Doom's keycard lock", [point('the Vault of Doom', s.dooms_vault())], landmark=True)
+        rooms = dict(Main=(-1280, 1024, -192), Entry=(0, 1024, -192), Lift=(-1024, 2048, -192), Armory=(-2048, 2048, -192))
+        room = next((m for r, m in rooms.items() if 'Athena.Quests.Location.TomatoHouse.Lettuce.' + r in v['tags']), None)
+        for p in s.b.plots if room else ():
+            if not sequence(p.words, ['sl', 'house']): continue
+            for a in s.b.classes.get('Apollo_HighTower_SLC_ArmorCase_01_C', []):
+                x, y = rot(a.p[0] - p.org[0], a.p[1] - p.org[1], -p.yaw)
+                if a.level.lower() != p.name.lower() or abs(x + 2048) > 256 or abs(y - 2048) > 256 or abs(a.p[2] - p.org[2] + 192) > 192: continue
+                d = rot(room[0], room[1], p.yaw)
+                m = (p.org[0] + d[0], p.org[1] + d[1], p.org[2] + room[2])
+                return R('actor names', "its room in the lake house's cellar", [point(p.name, m)], landmark=True, pivot=True, yaw=p.yaw)
+
     def numbered(s, v, n, num, fam):
         """FindNumberedThing: the plot or actor that has the volume's own number in its name."""
         if num <= 0 or not fam: return
@@ -741,11 +767,10 @@ class Placer:
             p = plot(only('Apollo_HighTower_DateThrone_C'))
             z = [a.p[2] for a in s.b.bylevel[p.name.lower()] if a.cls not in ('LevelBounds', 'LODActor', 'WorldSettings')]
             return r((*p.box.mid()[:2], (min(z) + max(z)) / 2), "the house with Doom's throne (%s)" % p.name)
-        if k == 'dateroom' and only('BGA_Athena_Keycard_Lock_Date_C'):
-            x = Box()
-            for a in s.b.bylevel[only('BGA_Athena_Keycard_Lock_Date_C').lower()]:
-                if a.cls.startswith('Apollo_Vault_'): x.add(a.p)
-            if x.lo: return r(x.mid(), "the vault behind Doom's keycard lock")
+        if k == 'dateroom' and s.dooms_vault(): return r(s.dooms_vault(), "the vault behind Doom's keycard lock")
+        if k == 'heroespark':
+            c = [p for p in s.b.plots if {'poi', 'superstore'} <= set(p.words)]
+            if len(c) == 1: return r((*c[0].box.mid()[:2], c[0].org[2]), "the park's plot (%s)" % c[0].name)
         if k == 'tomatosphere':
             land = [(m, b) for m, lv, b in s.mesh_actors('SM_Apollo_SL_', '_POI_Sphere_Disk_') if min(b.ext()[:2]) > 30000]
             if land: return r(land[0][1].mid(), 'the land that came with Stark Industries (%s)' % land[0][0])

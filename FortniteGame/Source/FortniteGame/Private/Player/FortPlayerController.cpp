@@ -556,6 +556,7 @@ void AFortPlayerController::ServerSetPartyOwner(const FUniqueNetIdRepl& PartyOwn
 
 static void AddHeroAbilityKitGadgetsToQuickBars(AFortPlayerController* PlayerController);
 static void ApplyHomebaseGadgets(AFortPlayerController* PlayerController);
+static void RemoveSurplusBuildingTools(AFortPlayerController* PlayerController);
 static bool ApplyHeroLoadoutGadgetsAndItems(AFortPlayerController* PlayerController);
 static void EndWeaponAbilities(AFortPlayerController* PlayerController, AFortWeapon* Weapon);
 
@@ -851,6 +852,7 @@ void AFortPlayerController::Possess(APawn* InPawn)
     // TryAddToQuickBar 0x1438C20 for each item not yet on its quickbars).
     if (Role == ROLE_Authority && (Bars || !HasQuickBars()) && MyFortPawn && !bDisguisePossess && !AFortGameModeAthena::GetCurrent(this))
     {
+        RemoveSurplusBuildingTools(this);
         AddHeroAbilityKitGadgetsToQuickBars(this);
         ApplyHarvestingTool();
         ApplyHomebaseGadgets(this);
@@ -1058,6 +1060,68 @@ void AFortPlayerController::InitializeInventory(const TStructArray<FItemDefiniti
         ForceNetUpdate();
         UE_LOG(LogFort, Log, TEXT("InitializeInventory: %s's world and hero inventories are ready for its quickbars (%d items)"), *GetNameSafe(this), Instances.Num());
     }
+#endif
+}
+
+// Core gives the building pieces and the edit tool in InitializeInventory, inside Login. Epic's server made the inventories
+// at the player's restart, once their profiles were in (CanRestartPlayer: "IsFinalizingMcpLogin() returned true and must be
+// false for ConstructInventories to succeed"), so it gave only what the saved backpack lacked. A backpack that was saved with
+// its own set brings it after Core's, both are saved, and every zone left five more tools in the profile. By the first
+// Possess the backpack is in: one of each stays, the one on a quickbar, or the first. Only the two exact classes: this
+// deletes what the player saved, so no other kind of item may be taken for one (21.40's UFortSmartBuildingItemDefinition
+// derives from the first).
+static void RemoveSurplusBuildingTools(AFortPlayerController* PlayerController)
+{
+#if WITH_SERVER_CODE
+    AFortInventory* Inventory = PlayerController->WorldInventory;
+    static UClass* const BuildingItemClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortBuildingItemDefinition");
+    static UClass* const EditToolClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortEditToolItemDefinition");
+    if (!Inventory || !AFortPlayerController::HasInventoryRemovalHook())
+    {
+        return;
+    }
+
+    AFortQuickBars* Bars = PlayerController->QuickBars;
+    FFortItemList& ItemList = Inventory->Inventory;
+    TArray<UFortWorldItem*>& Instances = ItemList.ItemInstances;
+    TMap<const UFortItemDefinition*, FGuid> Kept;
+    TArray<FGuid> Surplus;
+    for (int32_t Index = 0; Index < Instances.Num(); ++Index)
+    {
+        FFortItemEntry* ItemEntry = Instances[Index] ? &static_cast<FFortItemEntry&>(Instances[Index]->ItemEntry) : nullptr;
+        const UFortItemDefinition* ItemDefinition = ItemEntry ? static_cast<UFortItemDefinition*>(ItemEntry->ItemDefinition) : nullptr;
+        UClass* const ItemClass = ItemDefinition ? ItemDefinition->GetClass() : nullptr;
+        if (!ItemClass || (ItemClass != BuildingItemClass && ItemClass != EditToolClass))
+        {
+            continue;
+        }
+        const FGuid ItemGuid = ItemEntry->ItemGuid;
+        FGuid* const KeptItem = Kept.Find(ItemDefinition);
+        if (!KeptItem)
+        {
+            Kept.Add(ItemDefinition, ItemGuid);
+        }
+        else if (Bars && !Bars->ContainsItem(*KeptItem) && Bars->ContainsItem(ItemGuid))
+        {
+            Surplus.Add(*KeptItem);
+            *KeptItem = ItemGuid;
+        }
+        else
+        {
+            Surplus.Add(ItemGuid);
+        }
+    }
+    if (Surplus.Num() == 0)
+    {
+        return;
+    }
+
+    int32_t Removed = 0;
+    for (const FGuid& ItemGuid : Surplus)
+    {
+        Removed += UFortKismetLibrary::K2_RemoveItemFromPlayerByGuid(PlayerController, ItemGuid, -1, true);
+    }
+    UE_LOG(LogFort, Log, TEXT("Possess: %s's backpack had %d surplus building tools, %d removed"), *GetNameSafe(PlayerController), Surplus.Num(), Removed);
 #endif
 }
 

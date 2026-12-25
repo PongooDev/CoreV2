@@ -655,6 +655,8 @@ namespace Finder
     bool ResolveRecastNavMeshTilesLive();
     // After it: dtNavMesh::addTile and NumActiveTiles where ResolveRecastNavMeshLive fails (13.00 to 13.40), for the island's saved tiles.
     bool ResolveDetourAddTileLive();
+    // After ResolveRecastNavMeshTilesLive: the size of a PendingDirtyTiles element. False where the code isn't as on 12.61 to 14.20.
+    bool ResolvePendingTileSizeLive();
     bool ResolveOutpostOwnerLive();
     bool ResolveBadgeScoresLive();
     // 10.40+: AFortGameMode::ProcessContestedBuildingRequests' three stripped create calls, its request map's offset in the

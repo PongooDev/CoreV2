@@ -1067,6 +1067,8 @@ namespace Natives
     inline ptrdiff_t FRecastNavMeshGenerator_DestNavMesh = -1;
     inline ptrdiff_t FRecastNavMeshGenerator_ActiveTiles = -1;
     inline ptrdiff_t FRecastNavMeshGenerator_NumActiveTiles = -1;
+    // The size of a PendingDirtyTiles element; -1 where it isn't read.
+    inline int32_t FRecastNavMeshGenerator_PendingTileSize = -1;
     // The three above and these two also from Finder::ResolveRecastNavMeshTilesLive: ANavigationData's generator, and
     // dtMeshTile::next (13.00's struct is 8 bytes shorter: +96).
     inline ptrdiff_t ANavigationData_NavDataGenerator = -1;

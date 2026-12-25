@@ -2015,6 +2015,8 @@ namespace
         TArray<FBox> DirtyAreas;
     };
     static_assert(sizeof(FPendingTileElement) == 32);
+    // The last build whose code was read for that size (14.20); a later one must show it (Finder::ResolvePendingTileSizeLive).
+    constexpr uint32_t LastPendingTileChangelist = 14354056;
 
     enum class EIslandTile : uint8_t
     {
@@ -2092,6 +2094,22 @@ static void SortWaitingIslandTiles(FIslandTiles& Island, TArray<FPendingTileElem
     {
         return Island.WaitingInTurn.Find(IndexOf(A)) > Island.WaitingInTurn.Find(IndexOf(B));
     });
+}
+
+// Whether the build's waiting tiles are FPendingTileElement. Where they aren't, Core leaves them to the engine.
+static bool ArePendingTilesKnown()
+{
+    static const bool bKnown = []
+    {
+        const bool bRead = Finder::ResolvePendingTileSizeLive();
+        const bool bSame = bRead ? Natives::FRecastNavMeshGenerator_PendingTileSize == sizeof(FPendingTileElement) : Packed::Changelist() <= LastPendingTileChangelist;
+        if (!bSame)
+        {
+            UE_LOG(LogAthenaNavMesh, Warning, TEXT("Battle Royale navigation: the generator's waiting tiles aren't as Core knows them (%d bytes, -1: not read): they are neither sorted nor emptied"), Natives::FRecastNavMeshGenerator_PendingTileSize);
+        }
+        return bSame;
+    }();
+    return bKnown;
 }
 
 // ---- The island's saved tiles (Core's) ----
@@ -3450,7 +3468,7 @@ static void AskForIslandTiles()
     }
     // PendingDirtyTiles, RunningDirtyTiles, ActiveTiles: three TArrays in a row.
     TArray<FPendingTileElement>& PendingDirtyTiles = *reinterpret_cast<TArray<FPendingTileElement>*>(Generator + Natives::FRecastNavMeshGenerator_ActiveTiles - 0x20);
-    if (PendingDirtyTiles.Num() > MaxPendingTiles)
+    if (PendingDirtyTiles.Num() > MaxPendingTiles && ArePendingTilesKnown())
     {
         for (const FPendingTileElement& Tile : PendingDirtyTiles)
         {
@@ -3563,7 +3581,10 @@ static void AskForIslandTiles()
         }
         return;
     }
-    SortWaitingIslandTiles(Island, PendingDirtyTiles);
+    if (ArePendingTilesKnown())
+    {
+        SortWaitingIslandTiles(Island, PendingDirtyTiles);
+    }
     World->GetTimerManager().SetTimer(Island.Timer, FTimerDelegate::CreateLambda([]() { AskForIslandTiles(); }), IslandTilesInterval, false);
 }
 
@@ -3724,8 +3745,9 @@ bool UAthenaNavSystem::SpawnMissingPlayerBotNavigationData(UWorld* World)
     PlayerBotNavDataPtr = FWeakObjectPtr();
     bPlayerBotNavDataQueued = false;
     PlayerBotPawns.Empty();
-    // Its scan runs here, while the match still loads.
+    // Their scans run here, while the match still loads.
     Finder::ResolveRecastNavMeshTilesLive();
+    ArePendingTilesKnown();
     TArray<ANavigationData*>& NavDataSet = NavSys->NavDataSet;
     // A level's navigation data (the server cook's flood-level variant, or a later build's) stays the bots'.
     if (NavDataSet.Num() > 0 || NavSys->GetDefaultNavDataInstance())

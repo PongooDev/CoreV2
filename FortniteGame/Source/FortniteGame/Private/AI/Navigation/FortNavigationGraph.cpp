@@ -14,6 +14,7 @@
 #include "Log.h"
 #include "Logging/LogMacros.h"
 #include "Math/Transform.h"
+#include "Packed.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
@@ -752,8 +753,24 @@ int32_t AFortNavigationGraph::LoadTerrainCells(UWorld* World)
 #endif
 }
 
+// Whether the build's cells are FNavGraphCell. GetCellIndex (7.40 0xBF5C00, 14.20 0x1D9E1A0) fills a new block's: mov rax,
+// [rsi+58h] (Cells); lea rcx, [rdi+rdi*4]; inc ebp; movups [rax+rcx*4], xmm0; mov [rax+rcx*4+10h], r12d. Older builds have
+// other code there and are taken as they are; one after 14.20 must show it.
+static bool AreCellsKnown()
+{
+    constexpr uint32_t LastReadChangelist = 14354056;
+    const uintptr_t Function = reinterpret_cast<uintptr_t>(Natives::FNavGraphCells_GetCellIndex);
+    return Packed::Changelist() <= LastReadChangelist
+        || (Function && FindPattern(Function, Function + 0x180, { 0x48, 0x8B, 0x46, 0x58, 0x48, 0x8D, 0x0C, 0xBF, 0xFF, 0xC5, 0x0F, 0x11, 0x04, 0x88, 0x44, 0x89, 0x64, 0x88, 0x10 }));
+}
+
 int32_t AFortNavigationGraph::DecodeTerrainCells(UWorld* World)
 {
+    if (!AreCellsKnown())
+    {
+        UE_LOG(LogFortNavigation, Warning, TEXT("AFortNavigationGraph: the build's cells aren't as Core knows them: the terrain isn't decoded"));
+        return 0;
+    }
     int32_t Loaded = 0;
     for (TObjectIterator<AFortWorldSettings> It; It; ++It)
     {

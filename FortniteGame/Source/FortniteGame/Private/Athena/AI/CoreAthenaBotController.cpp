@@ -4116,6 +4116,11 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         {
             Intent = L"reboot";
         }
+        // A player of its team close by lacks what it can spare.
+        else if (!HealingItem && ShareWithTeammate(Now))
+        {
+            Intent = L"share";
+        }
         // The mode's objective on the map (an Endgame stone), as players race for it.
         else if (GoForObjectivePickup(Now))
         {
@@ -8042,6 +8047,7 @@ bool FCoreAthenaBotController::GiveGrantedItem(UFortItemDefinition* Definition, 
     // doesn't swap).
     UFortWeaponItemDefinition* Weapon = Definition && !GetConsumableInfo(Definition) && !GetThrowableInfo(Definition) ? Cast<UFortWeaponItemDefinition>(Definition) : nullptr;
     const int32_t LoadedAmmo = Weapon ? FMath::Max(GetWeaponInfo(Weapon).ClipSize, 1) : 0;
+    bPlaylistGivesWeapons |= Weapon != nullptr;
     if (!Definition || (Weapon && WeaponSlotFor(Weapon, LoadedAmmo) != -1))
     {
         return false;
@@ -12726,6 +12732,271 @@ ABuildingActor* FCoreAthenaBotController::GetRebootTarget(float Now) const
     return IsAlive() && !IsDBNO() && LastRebootPursuit > 0.0f && Now - LastRebootPursuit < 3.0f ? RebootTarget.Get() : nullptr;
 }
 
+UFortItemDefinition* FCoreAthenaBotController::ChooseItemToShare(AFortPlayerPawnAthena* Player, int32_t& OutCount, int32_t& OutWeaponIndex)
+{
+    OutCount = 0;
+    OutWeaponIndex = -1;
+#if WITH_SERVER_CODE
+    AFortPlayerPawnAthena* const Pawn = GetPawn();
+    AFortPlayerControllerAthena* const Controller = Player ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(static_cast<AController*>(static_cast<APawn*>(Player)->Controller))) : nullptr;
+    AFortInventory* const Inventory = Controller ? static_cast<AFortInventory*>(Controller->WorldInventory) : nullptr;
+    if (!Pawn || !Inventory)
+    {
+        return nullptr;
+    }
+    const auto CanDrop = [](UFortItemDefinition* Definition, int32_t Count)
+    {
+        UFortWorldItemDefinition* const WorldDefinition = Cast<UFortWorldItemDefinition>(Definition);
+        return WorldDefinition && WorldDefinition->bCanBeDropped && !WorldDefinition->ShouldDestroyOnDrop(Count);
+    };
+    const auto Restores = [](AFortPlayerPawnAthena* Who, const FCoreAthenaBotConsumable& Info, float& OutHealth, float& OutShield)
+    {
+        OutHealth = Info.Health > 0.0f ? FMath::Max(FMath::Min(Info.HealthCap, Who->GetMaxHealth()) - Who->GetHealth(), 0.0f) : 0.0f;
+        OutShield = Info.Shield > 0.0f ? FMath::Max(FMath::Min(Info.ShieldCap, Who->GetMaxShield()) - Who->GetShield(), 0.0f) : 0.0f;
+    };
+    // Core's guess at when a player asks their squad: health under 75, shield under 50.
+    const bool bNeedsHealth = Player->GetHealth() < 75.0f;
+    const bool bNeedsShield = Player->GetShield() < 50.0f;
+    const auto Helps = [&](const FCoreAthenaBotConsumable& Info)
+    {
+        float Health = 0.0f;
+        float Shield = 0.0f;
+        Restores(Player, Info, Health, Shield);
+        return (bNeedsHealth && Health > 5.0f) || (bNeedsShield && Shield > 5.0f);
+    };
+    // What the player holds: a gun with ammo, healing that helps now, and the ammo their guns are short of.
+    bool bHasGun = false;
+    bool bHasHealing = false;
+    TArray<const FCoreAthenaBotWeapon*> ShortOfAmmo;
+    for (UFortWorldItem* Item : static_cast<FFortItemList&>(Inventory->Inventory).ItemInstances)
+    {
+        FFortItemEntry* const Entry = Item ? &static_cast<FFortItemEntry&>(Item->ItemEntry) : nullptr;
+        UFortItemDefinition* const Definition = Entry ? static_cast<UFortItemDefinition*>(Entry->ItemDefinition) : nullptr;
+        UFortWeaponItemDefinition* const WeaponDefinition = Definition ? Cast<UFortWeaponItemDefinition>(Definition) : nullptr;
+        if (!WeaponDefinition)
+        {
+            continue;
+        }
+        if (const FCoreAthenaBotConsumable* Info = GetConsumableInfo(Definition))
+        {
+            bHasHealing |= Helps(*Info);
+            continue;
+        }
+        if (GetThrowableInfo(Definition) || !IsFightingWeapon(WeaponDefinition))
+        {
+            continue;
+        }
+        const FCoreAthenaBotWeapon& Info = GetWeaponInfo(WeaponDefinition);
+        if (!Info.AmmoDefinition || Info.AmmoDefinition == Definition || Info.ClipSize <= 0)
+        {
+            continue;
+        }
+        const int32_t Reserve = Inventory->GetItemQuantity(Info.AmmoDefinition);
+        bHasGun |= static_cast<int32_t>(Entry->LoadedAmmo) + Reserve > 0;
+        if (Reserve < Info.ClipSize && !(AFortPlayerController::HasInfiniteAmmoFlag() && Controller->bInfiniteAmmo))
+        {
+            ShortOfAmmo.Add(&Info);
+        }
+    }
+    const bool bFull = Inventory->IsBackpackFull();
+    // A gun: the least rare of those it isn't holding, while another with ammo stays with it.
+    if (!bHasGun && !bFull)
+    {
+        int32_t Usable = 0;
+        for (int32_t Index = 0; Index < WeaponList.Num(); ++Index)
+        {
+            const FCoreAthenaBotWeapon& Weapon = WeaponList[Index];
+            if (!HasAmmoFor(Weapon))
+            {
+                continue;
+            }
+            ++Usable;
+            if (Index != EquippedIndex && !Weapon.bInfiniteAmmo && CanDrop(Weapon.WeaponDefinition, 1) && (OutWeaponIndex < 0 || Weapon.Rarity < WeaponList[OutWeaponIndex].Rarity))
+            {
+                OutWeaponIndex = Index;
+            }
+        }
+        if (Usable >= 2 && OutWeaponIndex >= 0)
+        {
+            OutCount = 1;
+            return WeaponList[OutWeaponIndex].WeaponDefinition;
+        }
+        OutWeaponIndex = -1;
+    }
+    // Healing: as many as the player can use now; the bot keeps one of what would still do something for itself.
+    if ((bNeedsHealth || bNeedsShield) && !bHasHealing && !bFull)
+    {
+        for (const TPair<UFortItemDefinition*, int32_t>& Held : Consumables)
+        {
+            const FCoreAthenaBotConsumable* const Info = GetConsumableInfo(Held.Key);
+            if (!Info || !Helps(*Info))
+            {
+                continue;
+            }
+            float Health = 0.0f;
+            float Shield = 0.0f;
+            Restores(Pawn, *Info, Health, Shield);
+            const int32_t Spare = Health > 5.0f || Shield > 5.0f ? Held.Value - 1 : Held.Value;
+            Restores(Player, *Info, Health, Shield);
+            const float Uses = FMath::Max(Info->Health > 0.0f ? Health / Info->Health : 0.0f, Info->Shield > 0.0f ? Shield / Info->Shield : 0.0f);
+            const int32_t Count = FMath::Min(Spare, FMath::Max(FMath::CeilToInt(Uses), 1));
+            if (Count > 0 && CanDrop(Held.Key, Count))
+            {
+                OutCount = Count;
+                return Held.Key;
+            }
+        }
+    }
+    // Ammo: two magazines, past the two the bot keeps for each gun of its own that takes it.
+    for (const FCoreAthenaBotWeapon* Short : ShortOfAmmo)
+    {
+        int32_t Spare = FindHeldCount(Ammo, Short->AmmoDefinition);
+        for (const FCoreAthenaBotWeapon& Weapon : WeaponList)
+        {
+            Spare -= Weapon.AmmoDefinition == Short->AmmoDefinition ? Weapon.ClipSize * 2 : 0;
+        }
+        const int32_t Count = FMath::Min(Spare, Short->ClipSize * 2);
+        if (Count > 0 && Count * 2 >= Short->ClipSize && CanDrop(Short->AmmoDefinition, Count))
+        {
+            OutCount = Count;
+            return Short->AmmoDefinition;
+        }
+    }
+#endif
+    return nullptr;
+}
+
+bool FCoreAthenaBotController::ShareWithTeammate(float Now)
+{
+#if WITH_SERVER_CODE
+    // Core's: Phoebe has nothing like it. As a squadmate does, through the same drop as every other item of the bot's.
+    // Only loot is shared: where the playlist's mutators hand out weapons, each of them reaches the bot through
+    // GiveGrantedItem, whether it had room for it or not. That leaves out Gun Game and Swap, whose mutators
+    // answer ShouldHaveInfiniteAmmo for a player's weapon; another mutator that answers it isn't asked.
+    AFortPlayerPawnAthena* const Pawn = GetPawn();
+    if (!Pawn || State != ECoreAthenaBotState::Landed || !bOnPlayersTeam || bPlaylistGivesWeapons || IsInCombat(Now) || IsUnderThreat(Now) || bHeadingForSafeZone)
+    {
+        SharePlayer = nullptr;
+        return false;
+    }
+    const FVector Location = LocationOf(Pawn);
+    const auto IsNear = [&](AFortPlayerPawnAthena* Player)
+    {
+        const FVector Where = LocationOf(Player);
+        return !Player->bIsDBNO && !Player->bIsDying && !Player->bIsSkydiving && !Player->bIsParachuteOpen && !Player->GetVehicleActor()
+            && Dist2D(Where, Location) < 1500.0f && FMath::Abs(Where.Z - Location.Z) < 250.0f && !Manager->IsBehindBarrier(Location, Where);
+    };
+    AFortPlayerPawnAthena* Player = SharePlayer.Get();
+    int32_t Count = 0;
+    int32_t WeaponIndex = -1;
+    if (!Player)
+    {
+        if (Now < NextShareCheck)
+        {
+            return false;
+        }
+        NextShareCheck = Now + 1.0f;
+        // One thing a minute for each player from the whole squad, and nothing more for three while the last one still
+        // lies there.
+        const TArray<FCoreAthenaBotController*> Teammates = Manager->TeammatesOf(this);
+        const auto IsServed = [Now](const FCoreAthenaBotController* Bot, AFortPlayerPawnAthena* Candidate)
+        {
+            const AFortPickup* const Last = Bot->LastSharedPickup.Get();
+            return (Bot->SharePlayer.Get() == Candidate && Now - Bot->ShareStartTime < 8.0f)
+                || (Bot->LastSharedPlayer.Get() == Candidate && Now - Bot->LastSharedTime < (Last && !Last->bPickedUp ? 180.0f : 60.0f));
+        };
+        for (AFortPlayerPawnAthena* Candidate : Manager->PlayerTeammatesOf(this))
+        {
+            if (IsNear(Candidate) && !IsServed(this, Candidate)
+                && !Algo::AnyOf(Teammates, [&](const FCoreAthenaBotController* Bot) { return IsServed(Bot, Candidate); })
+                && ChooseItemToShare(Candidate, Count, WeaponIndex))
+            {
+                Player = Candidate;
+                break;
+            }
+        }
+        if (!Player)
+        {
+            return false;
+        }
+        SharePlayer = Player;
+        ShareStartTime = Now;
+    }
+    // Chosen again each time: the player may have found one, or the bot used its own.
+    UFortItemDefinition* const Definition = IsNear(Player) ? ChooseItemToShare(Player, Count, WeaponIndex) : nullptr;
+    if (!Definition || Now - ShareStartTime > 8.0f)
+    {
+        SharePlayer = nullptr;
+        NextShareCheck = Now + 15.0f;
+        return false;
+    }
+    const FVector PlayerLocation = LocationOf(Player);
+    FaceTowards(PlayerLocation, Now, 1.0f);
+    if (Dist2D(PlayerLocation, Location) > 250.0f)
+    {
+        MoveTowards(PlayerLocation, Now, 200.0f);
+        return true;
+    }
+    StopMoving();
+    SharePlayer = nullptr;
+    // Its own drop isn't loot for the squad's bots. The item leaves the bot only once its pickup is there.
+    const auto Give = [&](UFortItemDefinition* Item, int32_t ItemCount, int32_t LoadedAmmo)
+    {
+        AFortPickup* const Pickup = DropItem(Item, ItemCount, LoadedAmmo);
+        MarkUnreachable(Pickup);
+        for (FCoreAthenaBotController* Teammate : Manager->TeammatesOf(this))
+        {
+            Teammate->MarkUnreachable(Pickup);
+        }
+        return Pickup;
+    };
+    const auto Take = [](TMap<UFortItemDefinition*, int32_t>& Counts, UFortItemDefinition* Item, int32_t Taken)
+    {
+        if ((HeldCount(Counts, Item) -= Taken) <= 0)
+        {
+            Counts.Remove(Item);
+        }
+    };
+    if (WeaponIndex >= 0)
+    {
+        const FCoreAthenaBotWeapon Weapon = WeaponList[WeaponIndex];
+        LastSharedPickup = Give(Weapon.WeaponDefinition, 1, Weapon.LoadedAmmo);
+        if (!LastSharedPickup.Get())
+        {
+            NextShareCheck = Now + 15.0f;
+            return false;
+        }
+        CancelReload();
+        WeaponList.RemoveAt(WeaponIndex);
+        EquippedIndex -= EquippedIndex > WeaponIndex ? 1 : 0;
+        // With its ammo: half of it when another gun of the bot's takes the same.
+        const int32_t Held = FindHeldCount(Ammo, Weapon.AmmoDefinition);
+        const bool bShared = Algo::AnyOf(WeaponList, [&](const FCoreAthenaBotWeapon& Other) { return Other.AmmoDefinition == Weapon.AmmoDefinition; });
+        if (const int32_t Rounds = bShared ? Held / 2 : Held; Rounds > 0 && Give(Weapon.AmmoDefinition, Rounds, 0))
+        {
+            Take(Ammo, Weapon.AmmoDefinition, Rounds);
+        }
+    }
+    else
+    {
+        LastSharedPickup = Give(Definition, Count, 0);
+        if (!LastSharedPickup.Get())
+        {
+            NextShareCheck = Now + 15.0f;
+            return false;
+        }
+        Take(Consumables.Contains(Definition) ? Consumables : Ammo, Definition, Count);
+    }
+    LastSharedPlayer = Player;
+    LastSharedTime = Now;
+    SyncSpectatorInventory();
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s drops %d %s for its teammate %s"), *BotName, Count, *NameOf(Definition), *NameOf(reinterpret_cast<UObject*>(Player)));
+    return true;
+#else
+    return false;
+#endif
+}
+
 bool FCoreAthenaBotController::RebootTeammate(float Now)
 {
 #if WITH_SERVER_CODE
@@ -14048,7 +14319,7 @@ void FCoreAthenaBotController::TakeStormDamage(float Now)
 #endif
 }
 
-void FCoreAthenaBotController::DropItem(UFortItemDefinition* Definition, int32_t Count, int32_t LoadedAmmo, const FVector* DeathSpot)
+AFortPickup* FCoreAthenaBotController::DropItem(UFortItemDefinition* Definition, int32_t Count, int32_t LoadedAmmo, const FVector* DeathSpot)
 {
 #if WITH_SERVER_CODE
     FBotUpdateStep Step(*this, L"drop", reinterpret_cast<const UObject*>(Definition));
@@ -14060,7 +14331,7 @@ void FCoreAthenaBotController::DropItem(UFortItemDefinition* Definition, int32_t
     const UFortWorldItemDefinition* const WorldDefinition = Cast<UFortWorldItemDefinition>(Definition);
     if (!Pawn || !World || !Definition || Count <= 0 || !EntryStruct || (WorldDefinition && WorldDefinition->ShouldDestroyOnDrop(Count)))
     {
-        return;
+        return nullptr;
     }
     const FVector Location = LocationOf(Pawn);
     TArray<uint8_t> Storage;
@@ -14076,7 +14347,8 @@ void FCoreAthenaBotController::DropItem(UFortItemDefinition* Definition, int32_t
     const FVector Spot(Location.X + FMath::Cos(Angle) * Radius, Location.Y + FMath::Sin(Angle) * Radius, Location.Z);
     // Tossed from the pawn as a player's drop is (AFortPickup::TossPickup with the pawn as its owner): an untossed
     // pickup never took clients' auto-pickup.
-    if (AFortPickup* Pickup = AFortPickup::CreatePickup(World, *Entry, &Location))
+    AFortPickup* const Pickup = AFortPickup::CreatePickup(World, *Entry, &Location);
+    if (Pickup)
     {
         if (DeathSpot)
         {
@@ -14090,6 +14362,9 @@ void FCoreAthenaBotController::DropItem(UFortItemDefinition* Definition, int32_t
         }
     }
     EntryStruct->DestroyStruct(Entry);
+    return Pickup;
+#else
+    return nullptr;
 #endif
 }
 

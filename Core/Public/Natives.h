@@ -1805,6 +1805,8 @@ namespace Natives
     inline ptrdiff_t FWorldContext_ThisCurrentWorld = -1;
     inline ptrdiff_t UGameInstance_WorldContext = -1;
     inline ptrdiff_t FMcpServiceConfig_ServicePermissions = -1;
+    // The size of one of them; -1 where it isn't read.
+    inline int32_t FMcpServiceConfig_ServicePermissionSize = -1;
     inline ptrdiff_t FGameServiceMcp_ServiceConfig = -1;
     inline ptrdiff_t FOnlineSubsystemMcp_McpGameService = -1;
     inline ptrdiff_t UMcpProfileGroup_McpSubsystem = -1;

@@ -140,6 +140,11 @@ static FString ServiceName(uintptr_t Base, uintptr_t End)
 
 void FFortMcpConfig::AddDedicatedServerPermissions(FMcpServiceConfig& ServiceConfig)
 {
+    if (!FMcpServiceConfig::HasKnownServicePermissions())
+    {
+        UE_LOG(LogFort, Error, TEXT("FortMcpConfig: the build's service permissions aren't as Core knows them (%d bytes, -1: not read): the server's \"%s\" permission can't be added"), Natives::FMcpServiceConfig_ServicePermissionSize, DedicatedServerServicePermissionsName);
+        return;
+    }
     if (!ServiceConfig.FindServicePermissions(DedicatedServerServicePermissionsName))
     {
         ServiceConfig.ServicePermissions.Add(FMcpServicePermissions{ DedicatedServerServicePermissionsName, DedicatedServerClientId, DedicatedServerClientSecret });

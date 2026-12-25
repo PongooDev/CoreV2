@@ -6217,6 +6217,7 @@ static void ResolveZone()
     const uintptr_t PermissionsEnd = Finder::FunctionEnd(Permissions);
     ptrdiff_t PermissionsArray = 0;
     int32_t PermissionAdds = 0;
+    uintptr_t PermissionAdd = 0;
     for (uintptr_t Lea = PermissionsEnd ? FindInstruction(Permissions, PermissionsEnd, { 0x49, 0x8D, 0x8D }) : 0; Lea; Lea = FindInstruction(Lea + 1, PermissionsEnd, { 0x49, 0x8D, 0x8D }))
     {
         const uintptr_t AddCall = FindRawCall(Lea + 7, Lea + 0x10);
@@ -6224,6 +6225,7 @@ static void ResolveZone()
         if (AddCall && (!PermissionAdds || Offset == PermissionsArray))
         {
             PermissionsArray = Offset;
+            PermissionAdd = AddCall;
             ++PermissionAdds;
         }
     }
@@ -6235,6 +6237,7 @@ static void ResolveZone()
         if (AddCall && (!PermissionAdds || Offset == PermissionsArray))
         {
             PermissionsArray = Offset;
+            PermissionAdd = AddCall;
             ++PermissionAdds;
         }
     }
@@ -6252,6 +6255,7 @@ static void ResolveZone()
         if (AddCall && (!PermissionAdds || Offset == PermissionsArray))
         {
             PermissionsArray = Offset;
+            PermissionAdd = AddCall;
             ++PermissionAdds;
         }
     }
@@ -6283,6 +6287,10 @@ static void ResolveZone()
         Log::Info(L"Finder: FortMcpServiceConfig::ConfigureServicePermissions takes the config as its {} argument", Natives::FortMcpServiceConfig_ConfigureServicePermissions_TakesInstanceName ? L"fourth" : L"third");
     }
     RequireOffset(L"FMcpServiceConfig::ServicePermissions", Natives::FMcpServiceConfig_ServicePermissions, PermissionAdds >= 2 ? PermissionsArray : 0);
+    // The array's Add (5.41 0x10F3910, 11.31 0x1D39D10, 14.20 0x1BF8FB0): lea rdx, [rsi+rsi*2]; shl rdx, 4.
+    const uintptr_t PermissionAddBody = PermissionAdds >= 2 ? Finder::RelativeTarget(PermissionAdd, 1, 5) : 0;
+    const uintptr_t PermissionStep = IsInText(PermissionAddBody) ? FindInstruction(PermissionAddBody, PermissionAddBody + 0x60, { 0x48, 0x8D, 0x14, 0x76, 0x48, 0xC1, 0xE2, -1 }) : 0;
+    Natives::FMcpServiceConfig_ServicePermissionSize = PermissionStep && Byte(PermissionStep + 7) < 16 ? 3 << Byte(PermissionStep + 7) : -1;
 }
 
 // 6.30 (CL-4573096) adds FOnlineError overloads of FOnlineSubsystemMcp's QueueRequest: the bodies that log "Queuing
@@ -10183,6 +10191,14 @@ bool Finder::ResolveQueryContextsLive(void** EncounterPrimaryAssignmentGoalsVTab
         Log::Error(L"Finder: EQS goal contexts not found (slot {}, interface {}, encounter info slot {}, context helper {})", ProvideContextIndex, GetInterfaceAddress != 0, GetEncounterInfoIndex, SetContextHelper != 0);
         return false;
     }
+    // The helper reads Core's goals with the build's own item size: cmp eax, 20h; jge, as it sizes the context's data (5.41
+    // 0xAAA390 to 14.20 0x1D5D1D0). FFortAIAssignmentGoalInfo in FortAIGoalManager.h is 0x20; a build after 14.20 must show it.
+    const uintptr_t GoalSize = FindInstruction(SetContextHelper, SetContextHelper + 0x40, { 0x83, 0xF8, -1, 0x7D });
+    if (Packed::Changelist() > 14354056 && (!GoalSize || Byte(GoalSize + 2) != 0x20))
+    {
+        Log::Error(L"Finder: EQS goal contexts take items of {} bytes (-1: not read), not Core's 32", GoalSize ? static_cast<int32_t>(Byte(GoalSize + 2)) : -1);
+        return false;
+    }
     Natives::UEnvQueryContext_ProvideContextIndex = ProvideContextIndex;
     Natives::UObject_GetInterfaceAddress = reinterpret_cast<decltype(Natives::UObject_GetInterfaceAddress)>(GetInterfaceAddress);
     Natives::IFortAIEncounterInfoOwnerInterface_GetEncounterInfoIndex = GetEncounterInfoIndex;
@@ -12244,6 +12260,15 @@ bool Finder::ResolveMutatorIteratorLive()
             {
                 if (Byte(Call) == 0xFF && Byte(Call + 1) == 0x90 && *reinterpret_cast<const int32_t*>(Call + 2) > 0 && *reinterpret_cast<const int32_t*>(Call + 2) % 8 == 0)
                 {
+                    // Core's FFortMutatorIterator: mov [rcx+18h], esi (ContextIndex) in the step; mov [rbx+1Ch], edx (MutatorIndex),
+                    // mov [rbx+30h], rdi (Current) and cmp byte ptr [rbx+38h], 0 (bOnlyActive, the last member) in Next. The same on
+                    // 8.51 to 14.20; the build writes into Core's object, so one after that must show it.
+                    if (Packed::Changelist() > 14354056 && (!FindInstruction(StartContext, StartContext + 0x60, { 0x89, 0x71, 0x18 }) || !FindInstruction(Next, NextEnd, { 0x89, 0x53, 0x1C })
+                        || !FindInstruction(Next, NextEnd, { 0x48, 0x89, 0x7B, 0x30 }) || !FindInstruction(Next, NextEnd, { 0x80, 0x7B, 0x38, 0x00 })))
+                    {
+                        Log::Warning(L"Finder: the mutator iterator (0x{:X}, 0x{:X}) isn't as Core knows it", StartContext - Finder::ImageBase(), Next - Finder::ImageBase());
+                        return false;
+                    }
                     Natives::AFortAthenaMutator_ApplyContextActorIndex = *reinterpret_cast<const int32_t*>(Call + 2) / 8;
                     Natives::FFortMutatorIterator_StartContext = reinterpret_cast<decltype(Natives::FFortMutatorIterator_StartContext)>(StartContext);
                     Natives::FFortMutatorIterator_Next = reinterpret_cast<decltype(Natives::FFortMutatorIterator_Next)>(Next);

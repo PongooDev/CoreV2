@@ -20,4 +20,7 @@ struct FMcpServiceConfig
     DefineNativeMember(TArray<FMcpServicePermissions>, ServicePermissions, FMcpServiceConfig_ServicePermissions)
 
     const FMcpServicePermissions* FindServicePermissions(const FString& Name) const;
+
+    // Core's: whether the build's permissions are FMcpServicePermissions. Read on 5.41 to 14.20; a build after that must show it.
+    static bool HasKnownServicePermissions();
 };

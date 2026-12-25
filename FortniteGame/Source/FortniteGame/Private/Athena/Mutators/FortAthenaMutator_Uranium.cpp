@@ -253,7 +253,12 @@ bool AFortAthenaMutator_Uranium::HasRoundMachine()
         // RegisteredPOIs (0x50) and UnusedPOIs (0x10) fill the 0x60 between PushCart and StormShieldClass; 21.40's
         // timer handles the padding after CurrentRoundPhase, up to MatchTimeAtStart; HighestGamePhaseProcessed and
         // WinningTeams the 0x20 between PushersAbandonedCartDuration and the overtime bits before DestroyActorsOnNewRound.
-        return IsAvailable() && AFortPlayerPushableCart::HasRoute() && Member_StormShieldClass.IsAvailable() && Member_CurrentPOI.IsAvailable()
+        const UScriptStruct* const POIStruct = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.UraniumPOIData");
+        const UScriptStruct* const RoundStruct = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.UraniumRoundData");
+        const UScriptStruct* const SingleRoundStruct = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.UraniumSingleRoundInfo");
+        return IsAvailable() && POIStruct && POIStruct->GetStructureSize() == sizeof(FUraniumPOIData) && RoundStruct && RoundStruct->GetStructureSize() == sizeof(FUraniumRoundData)
+            && SingleRoundStruct && SingleRoundStruct->GetStructureSize() == sizeof(FUraniumSingleRoundInfo) && AFortPlayerPushableCart::HasRoute()
+            && Member_StormShieldClass.IsAvailable() && Member_CurrentPOI.IsAvailable()
             && Member_NumberOfRounds.IsAvailable() && Member_RoundEndCondition.IsAvailable() && Member_CartMovementRuleOnNewRound.IsAvailable()
             && Member_bOnRoundEndSwitchTeamRoles.IsAvailable() && Member_bPerkSelectBeforePOICamera.IsAvailable() && Member_RoundPhaseDurations.IsAvailable()
             && Member_RoundData.IsAvailable() && Member_EndOfRoundStasisDelay.IsAvailable() && Member_CurrentRoundPhase.IsAvailable()

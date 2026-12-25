@@ -847,7 +847,7 @@ void AFortAthenaMutator_Cobalt::SpawnSupplyDrop(AAthenaCobaltStormShield* Shield
         return;
     }
     const TArray<TAssetPtr<UFortSupplyDropInfo>>& Infos = Playlist->SupplyDropInfoList;
-    UFortSupplyDropInfo* const Info = Infos.Num() > 0 ? Infos[FMath::RandHelper(Infos.Num())].LoadSynchronous() : nullptr;
+    UFortSupplyDropInfo* const Info = Infos.Num() > 0 ? SoftElementAt(Infos, FMath::RandHelper(Infos.Num())).LoadSynchronous() : nullptr;
     UClass* const SupplyDropClass = Info ? static_cast<UClass*>(Info->SupplyDropClass) : nullptr;
     if (SupplyDropClass)
     {

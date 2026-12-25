@@ -1470,7 +1470,8 @@ void AFortAthenaMutator_Nitrogen::HookVTables()
     // game mode base's own virtuals.
     const int32_t RespawnDataIndex = FindSlotByString(VTable, L"AFortAthenaMutator_Nitrogen::FortGameModeAthena_CalculateRespawnData: Did not select respawn location [%s] [%s] for player [%s] as the location is outside the storm shield.", PhaseIndex);
     const int32_t RespawnIndex = FindSlotByString(VTable, L"AFortAthenaMutator_Nitrogen::FortGameModeAthena_HandleRespawnPlayerAfterDeath: Starting cooldown on [%s] since a player [%s] just respawned on it.", PhaseIndex);
-    if (RespawnDataIndex >= 0 && RespawnIndex >= 0 && UNitrogenPlayerComponent::IsAvailable())
+    const UScriptStruct* const RespawnStruct = FindObject<UScriptStruct>(nullptr, L"/Script/NitrogenRuntime.NitrogenRespawnData");
+    if (RespawnDataIndex >= 0 && RespawnIndex >= 0 && UNitrogenPlayerComponent::IsAvailable() && RespawnStruct && RespawnStruct->GetStructureSize() == sizeof(FNitrogenRespawnData))
     {
         NitrogenRespawnInfoOffset = FindNitrogenRespawnInfo(Finder::Unthunk(reinterpret_cast<uintptr_t>(VTable[RespawnDataIndex])),
             HasNitrogenSpawnInfo() ? Member_NitrogenSpawnInfo.GetOffsetChecked() : Member_NitrogenSquadStarts.GetOffsetChecked(), Member_TeleportMutator.GetOffsetChecked());

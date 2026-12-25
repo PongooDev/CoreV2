@@ -79,6 +79,40 @@ static void SendRebootStatEvent(ABuildingGameplayActorSpawnMachine* SpawnMachine
 #endif
 }
 
+bool ABuildingGameplayActorSpawnMachine::CanBotsReboot()
+{
+    return StaticClass() && ABuildingGameplayActorSpawnChip::StaticClass() && HasResurrection() && HasInstigatorPC() && Member_SpawnMachineState.IsAvailable() && ABuildingGameplayActorSpawnChip::HasOwner()
+        && UAthenaResurrectionComponent::HasResurrection() && AFortPlayerStateAthena::HasResurrection() && AFortPlayerControllerAthena::ResurrectionComponentOffset() > 0;
+}
+
+bool ABuildingGameplayActorSpawnMachine::RebootByBot(AFortPawn* BotPawn, AFortPlayerControllerAthena* Player)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerStateAthena* const PlayerState = Player ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Player->PlayerState))) : nullptr;
+    UAthenaResurrectionComponent* const Component = Player ? static_cast<UAthenaResurrectionComponent*>(static_cast<UObject*>(Player->ResurrectionComponent)) : nullptr;
+    if (!PlayerState || !Component || !ServerOnAttemptInteract(BotPawn, true, nullptr, nullptr, Player))
+    {
+        return false;
+    }
+    // 8.51 0x1098C80 and the two writes after it, which the van makes for each eliminated squadmate it took the id of.
+    PlayerState->bResurrectingNow = true;
+    PlayerState->ForceNetUpdate();
+    if (AActor* const Location = ResurrectLocation)
+    {
+        Component->ResurrectionLocation = FWeakObjectPtr(reinterpret_cast<UObject*>(Location));
+        if (AFortPlayerStateAthena::HasRespawnData())
+        {
+            PlayerState->RespawnData.bServerIsReady = true;
+        }
+    }
+    // Player rebooted nobody: no reboot is credited to them (SendRebootStatEvent).
+    InstigatorPC = FWeakObjectPtr();
+    return true;
+#else
+    return false;
+#endif
+}
+
 void ABuildingGameplayActorSpawnMachine::ResurrectPlayer()
 {
 #if WITH_SERVER_CODE

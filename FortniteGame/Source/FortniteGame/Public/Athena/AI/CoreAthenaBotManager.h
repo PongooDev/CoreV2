@@ -219,6 +219,8 @@ public:
     // A bot's teammates who are players (a bot on a player's team, "Fill players' teams with bots"; in a large team game,
     // in a player's squad): their pawns, of the ones still in the match.
     TArray<AFortPlayerPawnAthena*> PlayerTeammatesOf(const FCoreAthenaBotController* Bot) const;
+    // The eliminated ones of them who are still connected (a Reboot Van brings them back, 8.30+).
+    TArray<AFortPlayerControllerAthena*> EliminatedPlayerTeammatesOf(const FCoreAthenaBotController* Bot) const;
     // The map marker a player teammate of the bot placed (AFortPlayerStateAthena::MapIndicatorPos or, from 8.20, one
     // OnSquadMarkerAdded was told of; the squad's marker on the map and compass: in a large team game, a player of the bot's squad), the one nearest the bot when several
     // have one: its world X and Y, and the player's name. False when none has one.

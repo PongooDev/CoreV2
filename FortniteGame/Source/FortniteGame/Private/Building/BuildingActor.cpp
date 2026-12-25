@@ -142,7 +142,7 @@ void ABuildingActor::PostInitializeComponentsHK(ABuildingActor* This)
     This->PostInitializeComponents();
 }
 
-bool ABuildingActor::ServerOnAttemptInteract(AFortPawn* InteractingPawn, bool bLongPress, UObject* InteractComponent, const FVector* InteractPoint)
+bool ABuildingActor::ServerOnAttemptInteract(AFortPawn* InteractingPawn, bool bLongPress, UObject* InteractComponent, const FVector* InteractPoint, AFortPlayerController* RequestingPlayerController)
 {
 #if WITH_SERVER_CODE
     // ETInteractionType::IT_Simple and IT_LongPress.
@@ -186,6 +186,11 @@ bool ABuildingActor::ServerOnAttemptInteract(AFortPawn* InteractingPawn, bool bL
     if (UnreflectedPawnOffset >= AfterReflectedPawn)
     {
         FMemory::Memcpy(InteractType + UnreflectedPawnOffset, &Pawn, sizeof(Pawn));
+    }
+    if (RequestingPlayerController && ControllerOffset >= 0)
+    {
+        const FWeakObjectPtr PlayerController(reinterpret_cast<UObject*>(RequestingPlayerController));
+        FMemory::Memcpy(InteractType + ControllerOffset, &PlayerController, sizeof(PlayerController));
     }
     const FWeakObjectPtr Component(InteractComponent);
     FMemory::Memcpy(InteractType + ComponentOffset, &Component, sizeof(Component));

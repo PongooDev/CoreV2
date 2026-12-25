@@ -3821,6 +3821,31 @@ TArray<AFortPlayerPawnAthena*> FCoreAthenaBotManager::PlayerTeammatesOf(const FC
     return Teammates;
 }
 
+TArray<AFortPlayerControllerAthena*> FCoreAthenaBotManager::EliminatedPlayerTeammatesOf(const FCoreAthenaBotController* Bot) const
+{
+    TArray<AFortPlayerControllerAthena*> Teammates;
+    AFortGameStateAthena* GameState = AthenaGameStateOf(GetGameMode());
+    if (!GameState || !Bot->IsOnPlayersTeam())
+    {
+        return Teammates;
+    }
+    const bool bSquads = HasSquadsInTeams() && AFortPlayerStateAthena::HasSquadId();
+    for (APlayerState* PlayerState : static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray))
+    {
+        AFortPlayerStateAthena* State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
+        if (!State || static_cast<uint8_t>(State->TeamIndex) != Bot->GetTeam() || (bSquads && static_cast<uint8_t>(State->SquadId) != Bot->GetSquad()))
+        {
+            continue;
+        }
+        AFortPlayerControllerAthena* Player = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(State->GetOwner()));
+        if (Player && !Player->bMarkedAlive)
+        {
+            Teammates.Add(Player);
+        }
+    }
+    return Teammates;
+}
+
 bool FCoreAthenaBotManager::GetSquadMapMarker(const FCoreAthenaBotController* Bot, const FVector& From, FVector& OutLocation, FString& OutPlayer) const
 {
     // A player's marker is their player state's MapIndicatorPos (3.3: ServerPlaceMapCursor sets it, ServerRemoveMapCursor

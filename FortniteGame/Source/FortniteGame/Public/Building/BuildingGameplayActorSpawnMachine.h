@@ -14,7 +14,32 @@ class UWorld;
 class ESpawnMachineState
 {
     DefineUnrealEnum(ESpawnMachineState, FortniteGame)
+    DefineUEnumValue(WaitingForUse)
     DefineUEnumValue(OnCooldown)
+};
+
+// A player's Reboot Van component (from 8.30): the ids of the squad's eliminated players whose cards were picked up
+// (every squadmate's component gets them, the eliminated player's own too), and, as the van reboots them, where.
+class UAthenaResurrectionComponent : public UObject
+{
+    DefineUnrealClass(UAthenaResurrectionComponent, FortniteGame)
+
+public:
+    DefineUStructArrayProperty(FUniqueNetIdRepl, PlayerIdsForResurrection)
+    DefineUProperty(FWeakObjectPtr, ResurrectionLocation)
+    static bool HasResurrection() { return Member_PlayerIdsForResurrection.IsAvailable() && Member_ResurrectionLocation.IsAvailable(); }
+};
+
+// An eliminated player's Reboot Card (BGA_Athena_SCMachine_Pickup_C). Its ServerOnAttemptInteract (8.51 0x10FAA20, 10.40
+// 0xFFFF800893D66330) gives its owner's id to the squad's components and runs BlueprintOnInteract, which takes the card
+// away; the interacting player controller is only read for analytics, so a bot's pawn alone will do.
+class ABuildingGameplayActorSpawnChip : public ABuildingActor
+{
+    DefineUnrealClass(ABuildingGameplayActorSpawnChip, FortniteGame)
+
+public:
+    DefineUProperty(AFortPlayerControllerAthena*, OwnerPlayerController)
+    static bool HasOwner() { return Member_OwnerPlayerController.IsAvailable(); }
 };
 
 // The Reboot Van (from 8.30, BGA_Athena_SCMachine_C; an ABuildingGameplayActor in Epic's tree). A dead player's
@@ -40,6 +65,13 @@ public:
     // The player whose interaction started the reboot (ServerOnAttemptInteract sets it).
     DefineUProperty(FWeakObjectPtr, InstigatorPC)
     static bool HasInstigatorPC() { return Member_InstigatorPC.IsAvailable(); }
+
+    // Core's: whether a bot can reboot its team's players here (CanBotsReboot), and the finished interaction of one
+    // (RebootByBot). The build's ServerOnAttemptInteract (8.51 0x10FAC80, 10.40 0xFFFF800893D66590) refuses anyone but an
+    // AFortPlayerControllerAthena, whose component gives it the ids. So it runs for the eliminated player Player itself, whose
+    // component has them too, and what it does for every squadmate but the interacting one is done for Player here.
+    static bool CanBotsReboot();
+    bool RebootByBot(AFortPawn* BotPawn, AFortPlayerControllerAthena* Player);
     DefineUProperty(uint8_t, SpawnMachineState)
     // The van's item in the game state's SpawnMachineRepData (0 until it has one): its index on 8.20 to 9.41; from 10.00
     // the item's SpawnMachineRepDataHandle instead.

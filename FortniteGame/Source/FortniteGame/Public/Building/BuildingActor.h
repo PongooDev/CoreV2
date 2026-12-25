@@ -7,6 +7,7 @@
 
 
 class AController;
+class AFortPlayerController;
 class AFortPlayerState;
 class UAbilitySystemComponent;
 struct FGameplayEffectContextHandle;
@@ -129,9 +130,9 @@ public:
     // AFortPlayerController::ServerAttemptInteract calls it. 11.20's implementation (0x1583200, interface slot 7) runs
     // CanInteract (0x155DD20: an IT_Simple on an actor whose interaction time is above 0 is refused) and then
     // BlueprintOnInteract(Pawn). Both read the pawn from the unreflected weak pointer just before InteractComponent (+0x14
-    // on 11.20, after RequestingPlayerController; +0xC on 3.1), so it goes there too. RequestingPlayerController stays
-    // null: a bot has no player controller.
-    bool ServerOnAttemptInteract(AFortPawn* InteractingPawn, bool bLongPress, UObject* InteractComponent = nullptr, const FVector* InteractPoint = nullptr);
+    // on 11.20, after RequestingPlayerController; +0xC on 3.1), so it goes there too. RequestingPlayerController is null
+    // unless given: a bot has no player controller.
+    bool ServerOnAttemptInteract(AFortPawn* InteractingPawn, bool bLongPress, UObject* InteractComponent = nullptr, const FVector* InteractPoint = nullptr, AFortPlayerController* RequestingPlayerController = nullptr);
 
     void PostInitializeComponents();
     static void HookVTables();

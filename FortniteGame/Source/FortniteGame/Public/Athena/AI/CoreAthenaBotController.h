@@ -16,6 +16,7 @@ struct FGameplayTagContainer;
 class AAIController;
 class AActor;
 class APlayerState;
+class ABuildingActor;
 class ABuildingContainer;
 class AAthenaCapturePoint;
 class AFortAthenaSupplyDrop;
@@ -1015,6 +1016,11 @@ private:
     AFortPlayerPawnAthena* GetReviveTargetPawn() const;
     bool IsBeingRevivedByOther(AFortPlayerPawnAthena* Downed) const;
     bool StayWithTeam(float Now);
+    // 8.30 to 10.40: a bot on a player's team picks up its eliminated players' Reboot Cards and brings them back at a
+    // Reboot Van, out of a fight and ahead of the storm. One bot of the squad goes for a card or for the van
+    // (GetRebootTarget, the one it is busy with).
+    bool RebootTeammate(float Now);
+    ABuildingActor* GetRebootTarget(float Now) const;
     // A bot in a player's squad goes to the map marker one of its players placed (FCoreAthenaBotManager::
     // GetSquadMapMarker), out of a fight, healing, reviving and the storm, takes what lies close by there, then plays on
     // from there until the marker is moved. One in the storm is left until the circle reaches it.
@@ -1341,6 +1347,15 @@ private:
     // A downed player teammate the bot is reviving (a bot on a player's team), instead of ReviveTarget.
     TWeakObjectPtr<AFortPlayerPawnAthena> RevivePlayer;
     float ReviveDoneAt = 0.0f;
+    // RebootTeammate's card or van, the eliminated player whose component has the ids for the van, how close it got and
+    // when, when it was last at it, when the interaction it holds is done and when it looks for the next target.
+    TWeakObjectPtr<ABuildingActor> RebootTarget;
+    TWeakObjectPtr<AFortPlayerControllerAthena> RebootPlayer;
+    float RebootClosest = 0.0f;
+    float RebootClosestTime = 0.0f;
+    float LastRebootPursuit = 0.0f;
+    float RebootDoneAt = 0.0f;
+    float NextRebootCheck = 0.0f;
     // The downed pawn whose "being revived" state the bot's revive started (BeginReviveInteraction).
     TWeakObjectPtr<AFortPlayerPawnAthena> ReviveInteractionPawn;
     // The bot's pawn shows the revive's interaction animation (AFortPlayerPawn::StartItemInteractionAbility), which

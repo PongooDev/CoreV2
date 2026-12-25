@@ -15,6 +15,7 @@
 #include "Athena/AI/FortAthenaAIBotController.h"
 #include "AbilitySystemBlueprintLibrary.h"
 #include "Building/BuildingContainer.h"
+#include "Building/BuildingGameplayActorSpawnMachine.h"
 #include "Building/BuildingSMActor.h"
 #include "Building/BuildingStructuralSupportSystem.h"
 #include "Building/BuildingWall.h"
@@ -1984,6 +1985,19 @@ static float ScalableFloatOf(const UObject* Object, const wchar_t* Name, float D
         return Default;
     }
     return Property->ContainerPtrToValuePtr<FScalableFloat>(Object)->GetValueAtLevel(0.0f);
+}
+
+// How long a player holds the interaction with a gameplay actor (its InteractionSpeed row), or Default.
+static float InteractionTimeOf(const UObject* Object, float Default)
+{
+    UProperty* const Property = Object ? Object->GetClass()->FindPropertyByName(FName(L"InteractionSpeed", FNAME_Find)) : nullptr;
+    if (!Property || !FCurveTableRowHandle::StaticStruct() || !Property->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty)
+        || static_cast<UScriptStruct*>(static_cast<UStructProperty*>(Property)->Struct) != FCurveTableRowHandle::StaticStruct())
+    {
+        return Default;
+    }
+    float Time = 0.0f;
+    return Property->ContainerPtrToValuePtr<FCurveTableRowHandle>(Object)->Eval(0.0f, &Time, TEXT("FCoreAthenaBotController::RebootTeammate")) && Time > 0.0f ? Time : Default;
 }
 
 // An object (a montage) of Object by its property's name, or of a struct property of it (Name.Inner), and a float
@@ -4094,6 +4108,11 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         {
             StopMoving();
             Intent = L"bunker";
+        }
+        // A player of its team is out: their Reboot Card, then a Reboot Van.
+        else if (!HealingItem && RebootTeammate(Now))
+        {
+            Intent = L"reboot";
         }
         // The mode's objective on the map (an Endgame stone), as players race for it.
         else if (GoForObjectivePickup(Now))
@@ -12686,6 +12705,169 @@ void FCoreAthenaBotController::Downed(float Now)
     {
         StopMoving();
     }
+#endif
+}
+
+ABuildingActor* FCoreAthenaBotController::GetRebootTarget(float Now) const
+{
+    // One it left for a fight or a heal is anyone's again.
+    return IsAlive() && !IsDBNO() && LastRebootPursuit > 0.0f && Now - LastRebootPursuit < 3.0f ? RebootTarget.Get() : nullptr;
+}
+
+bool FCoreAthenaBotController::RebootTeammate(float Now)
+{
+#if WITH_SERVER_CODE
+    // Core's: these builds' own bots don't exist, and a player whose squad was all bots could never be rebooted. A player's
+    // steps: the card, then holding interact at a van that isn't in use or on cooldown.
+    AFortPlayerPawnAthena* Pawn = GetPawn();
+    if (!Pawn || !bOnPlayersTeam || IsUnderThreat(Now) || !ABuildingGameplayActorSpawnMachine::CanBotsReboot())
+    {
+        RebootDoneAt = 0.0f;
+        return false;
+    }
+    const FVector Location = LocationOf(Pawn);
+    if (Now - LastRebootPursuit > 0.5f)
+    {
+        // Back from something else: the interaction starts over.
+        RebootDoneAt = 0.0f;
+        RebootClosest = 1e9f;
+        RebootClosestTime = Now;
+    }
+    if (Now >= NextRebootCheck)
+    {
+        NextRebootCheck = Now + 1.0f;
+        const TArray<AFortPlayerControllerAthena*> Eliminated = Manager->EliminatedPlayerTeammatesOf(this);
+        AFortPlayerControllerAthena* CollectedPlayer = nullptr;
+        for (AFortPlayerControllerAthena* Player : Eliminated)
+        {
+            UAthenaResurrectionComponent* const Component = static_cast<UAthenaResurrectionComponent*>(static_cast<UObject*>(Player->ResurrectionComponent));
+            if (Component && Component->PlayerIdsForResurrection.Num() > 0)
+            {
+                CollectedPlayer = Player;
+            }
+        }
+        const TArray<FCoreAthenaBotController*> Teammates = Manager->TeammatesOf(this);
+        ABuildingActor* const Previous = RebootTarget.Get();
+        ABuildingActor* Target = nullptr;
+        bool bTargetIsVan = false;
+        float Best = 1e9f;
+        SafeLocationCheckInputData SafeLocation;
+        PrepareSafeLocationBatchCheck(SafeLocation, Now);
+        // The nearest one it can get to ahead of the storm; the one it is on its way to stays its target.
+        const auto Consider = [&](ABuildingActor* Candidate, bool bVan, float MaxDistance)
+        {
+            if (Candidate->IsPendingKill() || IsUnreachable(Candidate) || Algo::AnyOf(Teammates, [&](const FCoreAthenaBotController* Teammate)
+            {
+                ABuildingActor* const Taken = Teammate->GetRebootTarget(Now);
+                return Taken && (Taken == Candidate || (bVan && reinterpret_cast<UObject*>(Taken)->IsA(ABuildingGameplayActorSpawnMachine::StaticClass())));
+            }))
+            {
+                return;
+            }
+            const FVector Place = LocationOf(Candidate);
+            const float Distance = Candidate == Previous ? 0.0f : Dist2D(Place, Location);
+            if (Distance < Best && Distance < MaxDistance && EstimateIfSafeToReachLocationBatch(SafeLocation, Place))
+            {
+                Best = Distance;
+                Target = Candidate;
+                bTargetIsVan = bVan;
+            }
+        };
+        if (Eliminated.Num() > 0)
+        {
+            // A card stays 90 s (Default.SCMachine.PickupLife): not one over 300 m away.
+            for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(Pawn, ABuildingGameplayActorSpawnChip::StaticClass()))
+            {
+                ABuildingGameplayActorSpawnChip* const Card = static_cast<ABuildingGameplayActorSpawnChip*>(Actor);
+                // The Blueprint's bAllowInteract: once the card shows, a moment after the elimination.
+                if (Card && Eliminated.Contains(static_cast<AFortPlayerControllerAthena*>(Card->OwnerPlayerController)) && BoolOf(reinterpret_cast<const UObject*>(Card), L"bAllowInteract"))
+                {
+                    Consider(Card, false, 30000.0f);
+                }
+            }
+        }
+        // The van once no card is left to fetch.
+        if (!Target && CollectedPlayer)
+        {
+            static const uint8_t WaitingForUse = ESpawnMachineState::GetWaitingForUse();
+            for (AActor* Actor : UGameplayStatics::GetAllActorsOfClass(Pawn, ABuildingGameplayActorSpawnMachine::StaticClass()))
+            {
+                ABuildingGameplayActorSpawnMachine* const Van = static_cast<ABuildingGameplayActorSpawnMachine*>(Actor);
+                if (Van && static_cast<uint8_t>(Van->SpawnMachineState) == WaitingForUse)
+                {
+                    Consider(Van, true, 1e9f);
+                }
+            }
+        }
+        if (Target != Previous)
+        {
+            RebootDoneAt = 0.0f;
+            RebootClosest = 1e9f;
+            RebootClosestTime = Now;
+            if (Target)
+            {
+                UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s goes for %s %.0f m away"), *BotName, bTargetIsVan ? L"a Reboot Van" : L"a teammate's Reboot Card", Best / 100.0f);
+            }
+        }
+        RebootTarget = Target;
+        RebootPlayer = bTargetIsVan ? CollectedPlayer : nullptr;
+    }
+    ABuildingActor* const Target = RebootTarget.Get();
+    if (!Target || Target->IsPendingKill())
+    {
+        return false;
+    }
+    LastRebootPursuit = Now;
+    const bool bVan = reinterpret_cast<UObject*>(Target)->IsA(ABuildingGameplayActorSpawnMachine::StaticClass());
+    const FVector TargetLocation = LocationOf(Target);
+    const float Distance = Dist2D(TargetLocation, Location);
+    // The van's sides are up to 3 m from its middle.
+    if (Distance > (bVan ? 400.0f : 200.0f) || FMath::Abs(TargetLocation.Z - Location.Z) > 250.0f)
+    {
+        RebootDoneAt = 0.0f;
+        // Getting no closer for 20 s: given up, as GoForObjectivePickup does.
+        if (Distance < RebootClosest - 300.0f)
+        {
+            RebootClosest = Distance;
+            RebootClosestTime = Now;
+        }
+        else if (Now - RebootClosestTime > 20.0f)
+        {
+            MarkUnreachable(Target);
+            RebootTarget = nullptr;
+            NextRebootCheck = 0.0f;
+            return false;
+        }
+        MoveTowards(TargetLocation, Now, 50.0f);
+        return true;
+    }
+    StopMoving();
+    FaceTowards(TargetLocation, Now, 1.0f);
+    RebootClosestTime = Now;
+    if (RebootDoneAt <= 0.0f)
+    {
+        // The rows' values on 10.40 (Default.SCMachine.InteractTime and PickupInteractTime) are the build's; else 10 s and 1 s.
+        RebootDoneAt = Now + InteractionTimeOf(reinterpret_cast<const UObject*>(Target), bVan ? 10.0f : 1.0f);
+        return true;
+    }
+    if (Now < RebootDoneAt)
+    {
+        return true;
+    }
+    RebootDoneAt = 0.0f;
+    AFortPlayerControllerAthena* const Player = RebootPlayer.Get();
+    const bool bDone = bVan ? Player && static_cast<ABuildingGameplayActorSpawnMachine*>(Target)->RebootByBot(reinterpret_cast<AFortPawn*>(Pawn), Player)
+        : Target->ServerOnAttemptInteract(reinterpret_cast<AFortPawn*>(Pawn), true);
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s %s%s"), *BotName, bVan ? L"starts a Reboot Van for its team" : L"picks up a teammate's Reboot Card", bDone ? L"" : L" (refused)");
+    if (!bDone)
+    {
+        MarkUnreachable(Target);
+    }
+    RebootTarget = nullptr;
+    NextRebootCheck = Now + 1.0f;
+    return true;
+#else
+    return false;
 #endif
 }
 

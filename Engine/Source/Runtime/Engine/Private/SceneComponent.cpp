@@ -16,6 +16,13 @@ FRotator USceneComponent::GetComponentRotation() const
     return Function && Params.Call(const_cast<USceneComponent*>(this)) ? Params.Take<FRotator>(L"ReturnValue") : FRotator();
 }
 
+FTransform USceneComponent::GetSocketTransform(FName InSocketName) const
+{
+    // TransformSpace stays 0, RTS_World.
+    Reflection::FParams Params(FindStaticFunction_GetSocketTransform());
+    return Params.Set(L"InSocketName", InSocketName) && Params.Call(const_cast<USceneComponent*>(this)) ? Params.Take<FTransform>(L"ReturnValue") : FTransform();
+}
+
 bool USceneComponent::SetRelativeTransform(const FTransform& NewTransform)
 {
     UFunction* const Function = FindStaticFunction_K2_SetRelativeTransform();

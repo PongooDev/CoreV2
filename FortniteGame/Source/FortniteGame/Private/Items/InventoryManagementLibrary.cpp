@@ -4,8 +4,10 @@
 #include "Abilities/FortGameplayAbility.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Building/BuildingGameplayActor.h"
+#include "Components/SceneComponent.h"
 #include "Finder.h"
 #include "FortKismetLibrary.h"
+#include "GameFramework/Character.h"
 #include "Hooks.h"
 #include "Items/FortInventory.h"
 #include "Items/FortItem.h"
@@ -24,6 +26,7 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 #include "Weapons/FortProjectileMovementComponent.h"
+#include "Weapons/FortWeapon.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 
@@ -65,6 +68,24 @@ static UClass* FindDroppedActorClass(const UFortItemDefinition* ItemDefinition)
     }
     UClass* const ActorClass = static_cast<UClass*>(*Property->ContainerPtrToValuePtr<UObject*>(ThrowAbility->GetDefaultObject()));
     return FindComponentProperty(ActorClass, UFortItemEntryComponent::StaticClass()) ? ActorClass : nullptr;
+}
+
+// Where the can's own DropHeldItem lets go of it: B_PetrolWeapon keeps a hidden can (AttachedBGAActor) in the pawn's hand. A can
+// that isn't in hand has none, and is let go from the hand itself.
+static FVector GetHeldActorLocation(AFortPawn* Dropper, const UClass* ActorClass)
+{
+    UObject* const Weapon = reinterpret_cast<UObject*>(static_cast<AFortWeapon*>(Dropper->CurrentWeapon));
+    UProperty* const Property = Weapon ? Weapon->GetClass()->FindPropertyByName(FName(L"AttachedBGAActor", FNAME_Find)) : nullptr;
+    if (Property && Property->GetClass()->HasAnyCastFlag(UObjectProperty::StaticClassCastFlags))
+    {
+        UObject* const HeldActor = *Property->ContainerPtrToValuePtr<UObject*>(Weapon);
+        if (HeldActor && !HeldActor->IsPendingKill() && HeldActor->GetClass()->IsChildOf(ActorClass))
+        {
+            return static_cast<AActor*>(HeldActor)->GetTransform().GetLocation();
+        }
+    }
+    USceneComponent* const Mesh = static_cast<ACharacter*>(static_cast<APawn*>(Dropper))->Mesh;
+    return Mesh && USceneComponent::FindStaticFunction_GetSocketTransform() ? Mesh->GetSocketTransform(FName(L"weapon_r")).GetLocation() : Dropper->GetTransform().GetLocation();
 }
 
 // Whether a Creative device that takes dropped items lies under the toss while no game runs. 14.00's BP_Creative_ItemSpawner
@@ -112,7 +133,7 @@ AActor* UFortItemEntryComponent::SpawnDroppedActor(AFortPawn* Dropper, const FFo
     // 14.00 (CL-14211474): the Gas Can's definition has no pickup mesh, and a pickup takes its mesh from nowhere else
     // (STAT_FortPickup_SetupPickupMesh_PostLoad, 0x26902B0), so the can lay on the ground unseen (#1221). Best guess: no call
     // is left that turns a dropped can into its prop, so the drop does what the throw's SpawnBGA(ServerOnly) and
-    // UpdateSpawnedBGA(ServerOnly) do, with a toss in place of the throw. The item has left the inventory by now, so its
+    // UpdateSpawnedBGA(ServerOnly) do, without the throw. The item has left the inventory by now, so its
     // entry is handed over (SetOwnedItem) instead of taken (TakeItemFromInventoryOwner, which marks it dropped as here).
     const UFortItemDefinition* const ItemDefinition = ItemEntry.ItemDefinition;
     UClass* const ActorClass = Dropper ? FindDroppedActorClass(ItemDefinition) : nullptr;
@@ -131,6 +152,12 @@ AActor* UFortItemEntryComponent::SpawnDroppedActor(AFortPawn* Dropper, const FFo
     {
         Start = AFortPlayerControllerAthena::GetInventoryDropSpots(reinterpret_cast<AActor*>(Dropper), Start, 1)[0];
         Start.Z += RiderDropHeight;
+    }
+    else if (!bOntoFloor)
+    {
+        // Let go beside the player, not tossed (#1221). DropHeldItem itself can't be the drop: only a burning can calls it,
+        // it gives its item to nothing and stays IsAttachedToWeapon, and it isn't there for a can that isn't in hand.
+        Start = GetHeldActorLocation(Dropper, ActorClass);
     }
     FTransform SpawnTransform = DropperTransform;
     SpawnTransform.Translation = Start;
@@ -159,29 +186,10 @@ AActor* UFortItemEntryComponent::SpawnDroppedActor(AFortPawn* Dropper, const FFo
     UFortProjectileMovementComponent* const Movement = MovementProperty ? static_cast<UFortProjectileMovementComponent*>(*MovementProperty->ContainerPtrToValuePtr<UObject*>(Actor)) : nullptr;
     if (Movement)
     {
-        // A rider's only falls: 1 up is what the can's own DropHeldItem gives it.
+        // 1 up is what the can's own DropHeldItem gives it: it only falls.
         FVector Velocity(0.0f, 0.0f, 1.0f);
         const float Gravity = -Movement->GetGravityZ();
-        if (!bRider && !bOntoFloor)
-        {
-            // A pickup's own launch (AFortPickup::SetupForMovementCompToss, 14.00 0x268F7E0): 45 degrees up, level speed the
-            // distance over the fly time. It falls well short of TossLocation (GetDropTossLocation), and the can with it;
-            // launched to reach the 512, the can lay 7 m off, as if thrown (#1221).
-            FVector Toss(TossLocation.X - Start.X, TossLocation.Y - Start.Y, 0.0f);
-            if (Toss.Size() < 1.0f)
-            {
-                // The toss's own fallback for a pickup aimed at where it starts (14.00 0x267EA10).
-                constexpr float FallbackDistance = 512.0f;
-                const float Angle = 2.0f * 3.1415926535897932f * FMath::FRand();
-                Toss = FVector(FMath::Cos(Angle) * FallbackDistance, FMath::Sin(Angle) * FallbackDistance, 0.0f);
-            }
-            const float FlyTime = static_cast<const AFortPickup*>(AFortPickup::StaticClass()->GetDefaultObject())->GetFlyTime();
-            if (FlyTime > 0.0f)
-            {
-                Velocity = FVector(Toss.X / FlyTime, Toss.Y / FlyTime, Toss.Size() / FlyTime);
-            }
-        }
-        else if (!bRider && Gravity > 0.0f)
+        if (bOntoFloor && !bRider && Gravity > 0.0f)
         {
             // Up Rise over the higher of the start and the landing and down onto it, as AFortPickup::TossOntoFloor.
             constexpr float Rise = 70.0f;

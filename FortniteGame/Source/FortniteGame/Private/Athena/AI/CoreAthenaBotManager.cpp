@@ -1799,11 +1799,29 @@ void FCoreAthenaBotManager::Tick()
         }
         if (Phase == EAthenaGamePhase::GetEndGame())
         {
-            // The match is over and the bots stand still (the winners' screen is up): their update stops after this
-            // frame's.
+            // The match is over and the bots stand still (the winners' screen is up): their update stops once the
+            // winners dance.
             bMatchEnded = true;
+            VictoryEmotesUntil = Now + 10.0f;
+            for (const auto& Bot : PlayerBots)
+            {
+                Bot->OnMatchEnded(Now);
+            }
+        }
+    }
+    else if (VictoryEmotesUntil > 0.0f)
+    {
+        bool bOwed = false;
+        for (const auto& Bot : PlayerBots)
+        {
+            bOwed = Bot->TickVictoryEmote(Now) || bOwed;
+        }
+        if (!bOwed || Now >= VictoryEmotesUntil)
+        {
+            VictoryEmotesUntil = 0.0f;
             SetTickEnabled(false);
         }
+        return;
     }
     if (Phase == EAthenaGamePhase::GetWarmup())
     {

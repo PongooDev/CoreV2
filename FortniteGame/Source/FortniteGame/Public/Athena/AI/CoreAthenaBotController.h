@@ -651,6 +651,10 @@ public:
     void RespawnPlayerAfterDeath(float Now);
     static constexpr float RespawnDelay = 10.0f;
     void AddKill();
+    // The end of the match: the bot lets go of the trigger, the item, the pickaxe and the pieces it had in mind and stands
+    // still; one of the winners owes a dance. TickVictoryEmote plays it (Core's: players do); true while it is still owed.
+    void OnMatchEnded(float Now);
+    bool TickVictoryEmote(float Now);
 
     // The bus: where the bot lands (FCoreAthenaBotManager::AssignLandingSpots picks a named location or a
     // loot-rich spot near the bus's path) and when it jumps to get there.
@@ -1264,6 +1268,8 @@ private:
     float EmoteUntil = 0.0f;
     float NextEmoteTime = 0.0f;
     bool bDanceOnKill = false;
+    // When a winner dances (0: it doesn't, or it has).
+    float VictoryEmoteTime = 0.0f;
     int32_t Emotes = 0;
     float StrafeSign = 1.0f;
     float NextStrafeChange = 0.0f;

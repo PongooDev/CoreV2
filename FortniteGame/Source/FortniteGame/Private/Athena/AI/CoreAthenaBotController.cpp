@@ -14998,6 +14998,69 @@ void FCoreAthenaBotController::CancelThrow()
     EquipAfterItem(LoadedWeaponIndexFor(WeaponIndexForRange(Distance), Distance));
 }
 
+void FCoreAthenaBotController::OnMatchEnded(float Now)
+{
+#if WITH_SERVER_CODE
+    // The manager's update stops with the match: a held trigger kept the gun's looping fire effects going over the winners'
+    // screen, and a bot on a path ran on.
+    AFortPlayerPawnAthena* const Pawn = GetPawn();
+    if (!Pawn || Pawn->IsPendingKill() || Pawn->bIsDying || (State != ECoreAthenaBotState::Landed && State != ECoreAthenaBotState::Skydiving))
+    {
+        return;
+    }
+    StopFiring();
+    if (State != ECoreAthenaBotState::Landed)
+    {
+        return;
+    }
+    SetTargeting(false);
+    StopCrouch(Now);
+    CancelHeal();
+    ClearBuildingQueue();
+    if (HarvestTarget.Get())
+    {
+        StopHarvesting();
+    }
+    if (IsReviving())
+    {
+        EndReviveInteraction();
+        ReviveDoneAt = 0.0f;
+    }
+    StopMoving();
+    const AFortPlayerStateAthena* const PlayerState = GetPlayerState();
+    if (PlayerState && PlayerState->Place == 1 && !Pawn->bIsDBNO)
+    {
+        VictoryEmoteTime = Now + RandomRange(0.7f, 2.5f);
+    }
+#endif
+}
+
+bool FCoreAthenaBotController::TickVictoryEmote(float Now)
+{
+#if WITH_SERVER_CODE
+    if (VictoryEmoteTime <= 0.0f || Now < VictoryEmoteTime)
+    {
+        return VictoryEmoteTime > 0.0f;
+    }
+    AFortPlayerPawnAthena* const Pawn = GetPawn();
+    const UCharacterMovementComponent* const Movement = Pawn ? static_cast<ACharacter*>(reinterpret_cast<APawn*>(Pawn))->CharacterMovement : nullptr;
+    if (!Movement || Pawn->IsPendingKill() || Pawn->bIsDying || Pawn->bIsDBNO)
+    {
+        VictoryEmoteTime = 0.0f;
+        return false;
+    }
+    // Still in the air, or not yet standing (PlayEmote): a moment later.
+    if (Movement->MovementMode != MoveWalking || !PlayEmote(Now, 10.0f))
+    {
+        VictoryEmoteTime = Now + 0.25f;
+        return true;
+    }
+    VictoryEmoteTime = 0.0f;
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s dances for its win"), *BotName);
+#endif
+    return false;
+}
+
 bool FCoreAthenaBotController::EscapeArmedEnemy(float Now, const wchar_t*& OutIntent)
 {
 #if WITH_SERVER_CODE

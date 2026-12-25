@@ -581,6 +581,8 @@ private:
     uint8_t LastPhase = 0xFF;
     bool bAircraftStarted = false;
     bool bMatchEnded = false;
+    // The bots' update goes on until then for the winners' dance (FCoreAthenaBotController::TickVictoryEmote).
+    float VictoryEmotesUntil = 0.0f;
     bool bNativeWinCheckHeld = false;
     TUniquePtr<FScopedTeamAliveBots> HeldTeamAliveBots;
     bool bLoggedKillTags = false;

@@ -3064,6 +3064,29 @@ static void KeepSessionRoom(AFortGameModeAthena* GameMode, FWarmupWatch& Watch, 
     }
 }
 
+// Creative: the game mode takes its playlist's MaxPlayers (Playlist_PlaygroundV2's 16, with bAllowJoinInProgress) once
+// the match has left the warmup (#1227). The assignment sets MaxPlayerCount to the players it reserved, one for a player
+// alone, and PreLogin (14.20 0x2009100) turns everyone past it away ("Match is full"), so a friend who had their place
+// from the reservation beacon (AFortGameSession::AllowFriendsToJoin) never got in. Not before: UpdateWarmupPhase
+// (14.20 0x202B690) shortens the countdown by a percent of MaxPlayerCount. Core's place: Epic's
+// OnGivenMatchAssignment, which sets it, is stripped, and nothing else in 14.20 but InitGame writes it.
+static void OpenCreativeMatch(AFortGameModeAthena* GameMode)
+{
+    AFortGameStateAthena* GameState = AthenaGameStateOf(GameMode);
+    if (!GameState || !AFortGameModeAthena::HasMaxPlayerCount() || !UFortPlaylistAthena::HasMaxPlayers() || !AFortPlayerControllerAthena::IsCreativeMatch(GameMode))
+    {
+        return;
+    }
+    const int32_t Capacity = MatchCapacity(GameMode);
+    const int32_t PlaylistRoom = GameState->GetCurrentPlaylist()->MaxPlayers;
+    const int32_t Room = Capacity > 0 ? FMath::Min(PlaylistRoom, Capacity) : PlaylistRoom;
+    if (Room > GameMode->MaxPlayerCount)
+    {
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Creative: the match takes up to %d players from now on (MaxPlayerCount was %d)"), Room, static_cast<int32_t>(GameMode->MaxPlayerCount));
+        GameMode->MaxPlayerCount = Room;
+    }
+}
+
 // 1.11: a late player's squad (AFortPlayerStateAthena::SquadId). AFortGameModeAthena::PlacePlayerOnTeam (2.1
 // 0x444780) gives a joining player their team (AFortGameMode's) and then, on a dedicated session, their squad from
 // the session's squads by account id (0x7300A0), which only the match assignment fills: each player of its teams[i]
@@ -3449,6 +3472,10 @@ static void UpdateWarmup(AFortGameModeAthena* GameMode, FWarmupWatch& Watch)
     if (Phase <= EAthenaGamePhase::GetWarmup())
     {
         ApplyWarmupLength(GameMode, GameState, Watch, World->GetTimeSeconds());
+    }
+    else
+    {
+        OpenCreativeMatch(GameMode);
     }
     if (bWarmup && Watch.bOpen && !Watch.bMovieWarmup)
     {

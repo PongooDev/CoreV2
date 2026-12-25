@@ -13268,7 +13268,12 @@ static bool ResolveInlinedFortCurieSpatialManager(uintptr_t Attached, uintptr_t 
     const uintptr_t DetachedEnd = Detached ? Finder::FunctionEnd(Detached) : 0;
     const uintptr_t Update = Detached ? FindInstruction(Detached, DetachedEnd, { 0xC6, 0x44, 0x24, 0x28, 0x00, 0x48, 0x89, 0x44, 0x24, 0x20, 0xE8 }) : 0;
     const uintptr_t Entries = Update ? FindInstruction(Update, DetachedEnd, { 0x48, 0x83, 0xC1, -1, 0xE8 }) : 0;
-    const uintptr_t Neighbors = Update ? FindInstruction(Detached, Update, { 0x49, 0x8D, 0x8F, -1, -1, 0x00, 0x00 }) : 0;
+    uintptr_t Neighbors = Update ? FindInstruction(Detached, Update, { 0x49, 0x8D, 0x8F, -1, -1, 0x00, 0x00 }) : 0;
+    if (Update && !Neighbors)
+    {
+        // 14.20 (0x24A5BE0): lea rbx, [r15+0B8h].
+        Neighbors = FindInstruction(Detached, Update, { 0x49, 0x8D, 0x9F, -1, -1, 0x00, 0x00 });
+    }
     const uintptr_t UpdateFunction = Update ? Finder::RelativeTarget(Update + 10, 1, 5) : 0;
     const ptrdiff_t EntriesOffset = Entries ? Byte(Entries + 3) : 0;
     const ptrdiff_t NeighborsOffset = Neighbors ? *reinterpret_cast<const int32_t*>(Neighbors + 3) : 0;

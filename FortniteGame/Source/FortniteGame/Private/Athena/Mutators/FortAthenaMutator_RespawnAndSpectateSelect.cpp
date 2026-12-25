@@ -143,6 +143,13 @@ bool AFortAthenaMutator_RespawnAndSpectateSelect::IsActive() const
     return bShouldBeActive.GetValueAtLevel(0.0f) > 0.0f;
 }
 
+// Marvel Takeover only: Team Rumble and Operation: Dropzone have this mutator active too on 14.20, but not its screen
+// (RespawnAndSpectateSelectContainer in the playlist's UIExtensions), and the server would hold the dead there until RespawnFailSafeTime.
+bool AFortAthenaMutator_RespawnAndSpectateSelect::OffersRespawnChoice() const
+{
+    return IsActive() && AFortAthenaMutator_Hydrogen::GetCurrent(this);
+}
+
 FRespawnAndSpectateTargetData* AFortAthenaMutator_RespawnAndSpectateSelect::FindRespawnTargetData(int32_t Id)
 {
     TStructArray<FRespawnAndSpectateTargetData>& Targets = RespawnTargetDataArray;
@@ -178,7 +185,7 @@ FRespawnAndSpectateTargetData* AFortAthenaMutator_RespawnAndSpectateSelect::GetD
 void AFortAthenaMutator_RespawnAndSpectateSelect::AddRespawnTargetData(AActor* RespawnTargetActor, AActor* CameraActor, uint8_t Team, int32_t DisplayPriority, bool bShouldBeSelectedByDefault)
 {
 #if WITH_SERVER_CODE
-    if (Role != ROLE_Authority || !RespawnTargetActor || !HasPlayerSelection() || !IsActive())
+    if (Role != ROLE_Authority || !RespawnTargetActor || !HasPlayerSelection() || !OffersRespawnChoice())
     {
         return;
     }
@@ -235,7 +242,7 @@ void AFortAthenaMutator_RespawnAndSpectateSelect::InitNewPlayer(AController* New
 #if WITH_SERVER_CODE
     // 14.00 0x20DFCF0. Its component maker (UFortAthenaMutatorUtilities::InitalizePlayerComponentForPlayer, 0x20F1DE0) is gone.
     AFortPlayerControllerAthena* const Controller = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(NewPlayer));
-    if (Role != ROLE_Authority || !Controller || !IsActive())
+    if (Role != ROLE_Authority || !Controller || !OffersRespawnChoice())
     {
         return;
     }
@@ -300,7 +307,7 @@ void AFortAthenaMutator_RespawnAndSpectateSelect::MarkServerPreSpectateFadeOutCo
 uint8_t AFortAthenaMutator_RespawnAndSpectateSelect::FortGameModeAthena_OverrideSpectateOnDeathHK(AFortAthenaMutator_RespawnAndSpectateSelect* This, AFortPlayerControllerAthena* Controller)
 {
 #if WITH_SERVER_CODE
-    URespawnAndSpectatePlayerComponent* const Component = This->IsActive() ? URespawnAndSpectatePlayerComponent::FindFor(Controller) : nullptr;
+    URespawnAndSpectatePlayerComponent* const Component = This->OffersRespawnChoice() ? URespawnAndSpectatePlayerComponent::FindFor(Controller) : nullptr;
     if (Component)
     {
         const FRespawnAndSpectateTargetData* const Current = This->FindRespawnTargetData(Component->GetSpectateTargetId());
@@ -344,7 +351,7 @@ bool AFortAthenaMutator_RespawnAndSpectateSelect::HandleRespawnPlayerAfterDeath(
     // Core's reading of the stripped body, from the states the client's code tells apart: RespawnPlayerAfterDeath asks once the
     // respawn time is up, and again once the client is ready at the place chosen.
     AFortPlayerStateAthena* const PlayerState = AthenaStateOf(Controller);
-    URespawnAndSpectatePlayerComponent* const Component = IsActive() ? URespawnAndSpectatePlayerComponent::FindFor(Controller) : nullptr;
+    URespawnAndSpectatePlayerComponent* const Component = OffersRespawnChoice() ? URespawnAndSpectatePlayerComponent::FindFor(Controller) : nullptr;
     if (!Component || !PlayerState)
     {
         return false;
@@ -443,7 +450,7 @@ void AFortAthenaMutator_RespawnAndSpectateSelect::OnRespawnFailSafe(TWeakObjectP
 void AFortAthenaMutator_RespawnAndSpectateSelect::OnMutatorItemSelected(AFortPlayerControllerAthena* Controller, int32_t ItemIndex, int32_t PayloadData)
 {
 #if WITH_SERVER_CODE
-    URespawnAndSpectatePlayerComponent* const Component = IsActive() ? URespawnAndSpectatePlayerComponent::FindFor(Controller) : nullptr;
+    URespawnAndSpectatePlayerComponent* const Component = OffersRespawnChoice() ? URespawnAndSpectatePlayerComponent::FindFor(Controller) : nullptr;
     if (!Component)
     {
         return;

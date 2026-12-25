@@ -99,6 +99,8 @@ private:
     static void OnMutatorItemSelectedHK(AFortAthenaMutator_RespawnAndSpectateSelect* This, AFortPlayerControllerAthena* Controller, int32_t ItemIndex, int32_t PayloadData);
 
     static bool HasPlayerSelection();
+    // Active, in a mode whose players get the respawn screen.
+    bool OffersRespawnChoice() const;
     void InitNewPlayer(AController* NewPlayer);
     void OnMutatorItemSelected(AFortPlayerControllerAthena* Controller, int32_t ItemIndex, int32_t PayloadData);
     bool HandleRespawnPlayerAfterDeath(AFortPlayerControllerAthena* Controller, bool bEnterSkydiving);

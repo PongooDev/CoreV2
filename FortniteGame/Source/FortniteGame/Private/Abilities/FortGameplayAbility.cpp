@@ -64,6 +64,45 @@ bool UFortGameplayAbility::BP_GetGameplayEffectContainer(const FGameplayTag& App
     return true;
 }
 
+bool FFortGameplayEffectContainer::HasEffectClasses()
+{
+    UScriptStruct* const Struct = StaticStruct();
+    const UProperty* const Tag = Struct ? Struct->FindPropertyByName(FName(L"ApplicationTag", FNAME_Find)) : nullptr;
+    UProperty* const Classes = Struct ? Struct->FindPropertyByName(FName(L"TargetGameplayEffectClasses", FNAME_Find)) : nullptr;
+    const UProperty* const Inner = Classes && Classes->GetClass()->HasAnyCastFlag(CASTCLASS_UArrayProperty) ? static_cast<UArrayProperty*>(Classes)->Inner : nullptr;
+    // 8.51 and 10.40: +0x0 the tag, +0x28 the array, its inner a UClassProperty.
+    return Tag && Tag->ElementSize == sizeof(FGameplayTag) && Inner && Inner->ElementSize == sizeof(UClass*) && Inner->GetClass()->HasAnyCastFlag(CASTCLASS_UClassProperty);
+}
+
+FName UFortGameplayAbility::FindExplosionDamageTag() const
+{
+    // GA_Athena_Grenade_WithTrajectory (10.40): Abilities.generic.GenericProjectile.Explode (its EC_DefaultExplosion) with
+    // GE_Damage_Explosive_LineOfSight and GE_Impulse, then ...Explode.Additional. An impulse or shockwave grenade's has
+    // the impulse alone, a boogie bomb's the dance.
+    const UProperty* Property = StaticClass()->FindPropertyByName(FName(L"EffectContainers", FNAME_Find));
+    if (!Property || !FFortGameplayEffectContainer::HasEffectClasses())
+    {
+        return FName();
+    }
+    for (int32_t ContainerIndex = 0; ContainerIndex < Property->ArrayDim; ++ContainerIndex)
+    {
+        const FFortGameplayEffectContainer& Container = *Property->ContainerPtrToValuePtr<FFortGameplayEffectContainer>(this, ContainerIndex);
+        const FGameplayTag& Tag = Container.ApplicationTag;
+        if (!Tag.IsValid() || !Tag.TagName.ToString().Contains(L"Explode") || Tag.TagName.ToString().EndsWith(L"Additional") || Container.TargetSelection.List.Num() == 0)
+        {
+            continue;
+        }
+        for (UClass* EffectClass : static_cast<const TArray<UClass*>&>(Container.TargetGameplayEffectClasses))
+        {
+            if (EffectClass && EffectClass->GetName().Contains(L"Damage"))
+            {
+                return Tag.TagName;
+            }
+        }
+    }
+    return FName();
+}
+
 int32_t UFortGameplayAbility::IncludeEnemyTargets()
 {
     // EffectContainers is a fixed array: its property says how many there are and how far apart.

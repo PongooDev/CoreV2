@@ -2196,6 +2196,7 @@ void FCoreAthenaBotManager::TickWarmup(float Now)
     {
         bNavigationTried = true;
         PreloadBotAssets();
+        FCoreAthenaBotController::PreloadThrowables();
         RefreshLoot(Now);
         GatherContainers();
         InitializeNavigation();
@@ -4720,7 +4721,8 @@ void FCoreAthenaBotManager::RefreshLoot(float Now)
         }
         const bool bAmmo = Cast<UFortAmmoItemDefinition>(Definition) != nullptr;
         // A bandage, medkit, shield potion or Chug Jug (21.40's _Loot takes healing items too).
-        const bool bConsumable = !bWeapon && !bAmmo && Weapon && FCoreAthenaBotController::GetConsumableInfo(Definition) != nullptr;
+        // Or a throwable explosive.
+        const bool bConsumable = !bWeapon && !bAmmo && Weapon && (FCoreAthenaBotController::GetConsumableInfo(Definition) || FCoreAthenaBotController::GetThrowableInfo(Definition));
         // Wood, stone and metal on the floor, which bots take for building (CoreV2 #252).
         const bool bMaterial = !Weapon && FCoreAthenaBotController::MaterialKindOf(Definition) >= 0;
         const int32_t Stone = Ashton && !bWeapon && !bAmmo && !bConsumable && !bMaterial ? Ashton->FindStoneIndex(Cast<UFortWorldItemDefinition>(Definition)) : -1;

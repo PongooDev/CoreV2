@@ -70,6 +70,7 @@
 #include "Items/FortInventory.h"
 #include "Items/FortItem.h"
 #include "Items/FortItemDefinition.h"
+#include "Items/FortLootPackage.h"
 #include "Items/FortPickup.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Log.h"
@@ -1398,6 +1399,8 @@ static FCoreAthenaBotAimingSkills AimingSkillsAt(float SkillLevel)
     Aiming.TargetingUpdateInterval = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.TargetingUpdateInterval", SkillLevel, { 0.6f, 0.6f, 0.6f, 0.6f, 0.5f, 0.4f, 0.4f, 0.4f, 0.02f });
     Aiming.TargetingUpdateIntervalMaxDeviation = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.TargetingUpdateIntervalMaxDeviation", SkillLevel,
         { 0.4f, 0.4f, 0.4f, 0.35f, 0.3f, 0.2f, 0.2f, 0.2f, 0.01f });
+    // 12.60's keys.
+    Aiming.ThrowableChanceToAimAtTargetFeet = PhoebeSkillSetValue(L"Phoebe.Skill.Aiming.ChanceToAimAtTargetFeet.Throwable", SkillLevel, { 0.0f, 0.25f, 0.35f, 0.45f, 0.75f, 1.0f, 1.0f, 1.0f, 1.0f });
 
     // FTrackingOffsetModifierInfo brackets: MinSkill/MaxSkill, CombatStartDuration, TargetLowHealthThreshold and the
     // Default, CombatStart and TargetLowHealthThreshold curves' weights at x 0, 10, ... 90 (11.40, CL-11039906).
@@ -1515,6 +1518,11 @@ static void RangedWeaponSkillsAt(float SkillLevel, FCoreAthenaBotRangedWeaponSki
     static const FRow MinigunHoldDeviation = { L"TriggerHoldDeviationTime.Minigun", { 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f } };
     static const FRow Grenade = { L"DelayBetweenShots.GrenadeLauncher", { 5.0f, 5.0f, 4.0f, 3.5f, 3.0f, 3.0f, 2.0f, 2.0f, 2.0f } };
     static const FRow GrenadeDeviation = { L"DelayDeviationBetweenShots.GrenadeLauncher", { 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 1.0f, 1.0f, 1.0f } };
+    // 12.60's keys.
+    static const FRow Throwable = { L"DelayBetweenShots.Throwable", { 4.5f, 4.0f, 3.0f, 2.5f, 2.0f, 2.0f, 1.0f, 1.0f, 1.0f } };
+    static const FRow ThrowableDeviation = { L"DelayDeviationBetweenShots.Throwable", { 2.0f, 2.0f, 1.5f, 1.5f, 1.0f, 1.0f, 0.5f, 0.5f, 0.5f } };
+    static const FRow ThrowableHold = { L"TriggerHoldDuration.Throwable", { 0.5f, 0.5f, 0.5f, 0.5f, 0.4f, 0.35f, 0.3f, 0.3f, 0.3f } };
+    static const FRow ThrowableHoldDeviation = { L"TriggerHoldDeviationTime.Throwable", { 0.25f, 0.25f, 0.25f, 0.25f, 0.25f, 0.25f, 0.15f, 0.15f, 0.15f } };
     // The first-shot and after-targeting rows of every category but the sniper's have the same keys (1.6 to 0.3 s,
     // and 0); their names are the category's own.
     const auto Named = [](const FRow& Keys, const wchar_t* Name) { return FRow{ Name, { Keys.Keys1140[0], Keys.Keys1140[1], Keys.Keys1140[2], Keys.Keys1140[3], Keys.Keys1140[4],
@@ -1531,6 +1539,7 @@ static void RangedWeaponSkillsAt(float SkillLevel, FCoreAthenaBotRangedWeaponSki
         { Sniper, SniperDeviation, NoHold, NoHold, SniperFirstShot, SniperAfterTargeting },
         { Minigun, MinigunDeviation, MinigunHold, MinigunHoldDeviation, Named(FirstShot, L"DelayBeforeFirstShot.Minigun"), Named(NoHold, L"ShotDelayAfterTargeting.Minigun") },
         { Grenade, GrenadeDeviation, NoHold, NoHold, Named(FirstShot, L"DelayBeforeFirstShot.GrenadeLauncher"), Named(NoHold, L"ShotDelayAfterTargeting.GrenadeLauncher") },
+        { Throwable, ThrowableDeviation, ThrowableHold, ThrowableHoldDeviation, Named(FirstShot, L"DelayBeforeFirstShot.Throwable"), Named(NoHold, L"ShotDelayAfterTargeting.Throwable") },
     };
     const auto Value = [SkillLevel](const FRow& Row)
     {
@@ -2693,6 +2702,7 @@ bool FCoreAthenaBotController::SpawnPawnAt(const FVector& Location, float Yaw, b
     bLoggedMovement = false;
     bWeaponFireActive = false;
     HealingItem = nullptr;
+    ThrowingItem = nullptr;
     bHealingInStorm = false;
     ReloadIndex = -1;
     ReloadUntil = 0.0f;
@@ -3235,7 +3245,7 @@ void FCoreAthenaBotController::SyncSpectatorInventory()
     // material's guid stays once made; the brain keys the healing items by definition, which is what their guids are
     // kept for here.
     TArray<FCoreAthenaBotSpectatorItem> Wanted;
-    Wanted.Reserve(WeaponList.Num() + Consumables.Num() + 4);
+    Wanted.Reserve(WeaponList.Num() + Consumables.Num() + Throwables.Num() + 4);
     if (UFortWeaponItemDefinition* const Pickaxe = GetPickaxeWeapon())
     {
         Wanted.Add({ static_cast<UFortItemDefinition*>(Pickaxe), PickaxeItemGuid(), 1, 0 });
@@ -3248,18 +3258,21 @@ void FCoreAthenaBotController::SyncSpectatorInventory()
         }
         Wanted.Add({ static_cast<UFortItemDefinition*>(Weapon.WeaponDefinition), Weapon.ItemGuid, 1, Weapon.LoadedAmmo });
     }
-    for (const TPair<UFortItemDefinition*, int32_t>& Consumable : Consumables)
+    for (const TMap<UFortItemDefinition*, int32_t>* Stacks : { &Consumables, &Throwables })
     {
-        if (!Consumable.Key || Consumable.Value <= 0)
+        for (const TPair<UFortItemDefinition*, int32_t>& Stack : *Stacks)
         {
-            continue;
+            if (!Stack.Key || Stack.Value <= 0)
+            {
+                continue;
+            }
+            FGuid* const Guid = &SpectatorConsumableGuids.FindOrAdd(Stack.Key);
+            if (!Guid->IsValid())
+            {
+                *Guid = FGuid::NewGuid();
+            }
+            Wanted.Add({ Stack.Key, *Guid, Stack.Value, 0 });
         }
-        FGuid* const Guid = &SpectatorConsumableGuids.FindOrAdd(Consumable.Key);
-        if (!Guid->IsValid())
-        {
-            *Guid = FGuid::NewGuid();
-        }
-        Wanted.Add({ Consumable.Key, *Guid, Consumable.Value, 0 });
     }
     UFortGameData* const GameData = UFortAssetManager::Get().GetGameData();
     UFortItemDefinition* const ResourceItems[3] = { GameData ? static_cast<UFortItemDefinition*>(GameData->GetWoodItemDefinition()) : nullptr,
@@ -3397,9 +3410,11 @@ void FCoreAthenaBotController::ClearInventory()
     WeaponList.Empty();
     Ammo.Empty();
     Consumables.Empty();
+    Throwables.Empty();
     Materials[0] = Materials[1] = Materials[2] = 0;
     HarvestTarget = nullptr;
     HealingItem = nullptr;
+    ThrowingItem = nullptr;
     LootTarget = nullptr;
     ContainerTarget = nullptr;
     SupplyDropTarget = nullptr;
@@ -3982,7 +3997,7 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
             ReviveDoneAt = 0.0f;
         }
     }
-    if (!HealingItem && !HarvestTarget.Get() && !IsReviving())
+    if (!HealingItem && !ThrowingItem && !HarvestTarget.Get() && !IsReviving())
     {
         ManageWeapon(Now);
         CheckWeaponFireResult(Now);
@@ -4013,6 +4028,10 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         StopFiring();
         SetTargeting(false);
         Intent = L"revive";
+    }
+    else if (TickThrow(Now))
+    {
+        Intent = L"throw";
     }
     // Building: it stands and holds fire until the last piece is up.
     else if (TickBuildingQueue(Now))
@@ -5318,12 +5337,128 @@ const FCoreAthenaBotConsumable* FCoreAthenaBotController::GetConsumableInfo(UFor
     return Cache.Add(Definition, MoveTemp(Info)).Get();
 }
 
+const FCoreAthenaBotThrowable* FCoreAthenaBotController::GetThrowableInfo(UFortItemDefinition* Definition)
+{
+    // Null for a definition that isn't a throwable bots use, so it's read once.
+    static TMap<UFortItemDefinition*, TUniquePtr<FCoreAthenaBotThrowable>> Cache;
+    if (const TUniquePtr<FCoreAthenaBotThrowable>* Found = Cache.Find(Definition))
+    {
+        return Found->Get();
+    }
+    Cache.Add(Definition, TUniquePtr<FCoreAthenaBotThrowable>());
+    KeepLoaded(Definition);
+    // A throwable is a ranged weapon with a projectile and no ammo item of its own (it is its own ammo, or has none).
+    UFortWeaponRangedItemDefinition* const Weapon = Definition ? Cast<UFortWeaponRangedItemDefinition>(Definition) : nullptr;
+    UFortWorldItemDefinition* const AmmoDefinition = Weapon ? static_cast<TAssetPtr<UFortWorldItemDefinition>&>(Weapon->AmmoData).LoadSynchronous() : nullptr;
+    if (!Weapon || (AmmoDefinition && AmmoDefinition != reinterpret_cast<UFortWorldItemDefinition*>(Weapon)) || GetConsumableInfo(Definition))
+    {
+        return nullptr;
+    }
+    // Explosives only: the impulse and shockwave grenades' rows deal 5, the stink bomb's 5 a tick.
+    constexpr float MinDamage = 25.0f;
+    FCoreAthenaBotWeapon Stats;
+    Stats.WeaponDefinition = Weapon;
+    Stats.Damage = 0.0f;
+    ReadWeaponStats(Stats);
+    UClass* const ProjectileClass = Stats.Damage >= MinDamage ? Weapon->GetProjectileTemplate() : nullptr;
+    UProperty* const AbilityProperty = ProjectileClass ? reinterpret_cast<UObject*>(Weapon)->GetClass()->FindPropertyByName(FName(L"PrimaryFireAbility", FNAME_Find)) : nullptr;
+    UClass* const AbilityClass = AbilityProperty ? reinterpret_cast<TAssetSubclassOf<UObject>*>(reinterpret_cast<uint8_t*>(Weapon) + AbilityProperty->GetOffset_ForInternal())->LoadSynchronous() : nullptr;
+    const UObject* const Ability = AbilityClass ? AbilityClass->GetDefaultObject() : nullptr;
+    if (!Ability || !Ability->IsA(UFortGameplayAbility::StaticClass()))
+    {
+        return nullptr;
+    }
+    auto Info = MakeUnique<FCoreAthenaBotThrowable>();
+    Info->ItemDefinition = Weapon;
+    Info->MaxStackSize = FMath::Max(Definition->GetMaxStackSize(), 1);
+    Info->ExplodeTag = reinterpret_cast<const UFortGameplayAbility*>(Ability)->FindExplosionDamageTag();
+    Info->GrenadeSpeedMin = NumberOf(Ability, L"GrenadeSpeedMin", 0.0f);
+    Info->GrenadeSpeedMax = NumberOf(Ability, L"GrenadeSpeedMax", Info->GrenadeSpeedMin);
+    Info->MinSpeedPitch = NumberOf(Ability, L"MinSpeedPitch", Info->MinSpeedPitch);
+    Info->MaxSpeedPitch = NumberOf(Ability, L"MaxSpeedPitch", Info->MaxSpeedPitch);
+    Info->GravityScale = NumberOf(Ability, L"GravityScale", 0.0f);
+    Info->MaxTossPitch = NumberOf(Ability, L"MaxTossPitch", Info->MaxTossPitch);
+    UProperty* const OffsetProperty = AbilityClass->FindPropertyByName(FName(L"GrenadeTargetingOriginOffset", FNAME_Find));
+    if (OffsetProperty && OffsetProperty->ElementSize == sizeof(FVector))
+    {
+        Info->GrenadeTargetingOriginOffset = *OffsetProperty->ContainerPtrToValuePtr<FVector>(Ability);
+    }
+    // The dynamite's ability reads its speeds from the game data as it is thrown (Default.TNT.GrenadeSpeed.Throw, .Fumble):
+    // its defaults aren't its throw's.
+    const bool bSpeedAtRuntime = AbilityClass->FindPropertyByName(FName(L"GrenadeSpeedFumble", FNAME_Find)) != nullptr;
+    if (Info->ExplodeTag.IsNone() || Info->GrenadeSpeedMin <= 0.0f || Info->GrenadeSpeedMax <= 0.0f || Info->GravityScale <= 0.0f || bSpeedAtRuntime)
+    {
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s isn't one the bots throw (its ability %s: explosion container %s, speed %.0f to %.0f, gravity %.2f)"), *NameOf(Definition), *AbilityClass->GetName(),
+            *Info->ExplodeTag.ToString(), Info->GrenadeSpeedMin, Info->GrenadeSpeedMax, Info->GravityScale);
+        return nullptr;
+    }
+    // With the weapon it is in the hand, which its first throw would load.
+    KeepLoaded(ProjectileClass);
+    KeepLoaded(AbilityClass);
+    TArray<FString> WeaponPaths;
+    AddSoftMemberPaths(reinterpret_cast<UObject*>(Weapon), L"WeaponActorClass", WeaponPaths);
+    AddSoftMemberPaths(reinterpret_cast<UObject*>(Weapon), L"WeaponMeshOverride", WeaponPaths);
+    for (const FString& Path : WeaponPaths)
+    {
+        KeepLoaded(LoadObject<UObject>(nullptr, *Path));
+    }
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is thrown at %.0f to %.0f under gravity %.2f and deals %.0f (%s, %s), %d a stack"), *NameOf(Definition), Info->GrenadeSpeedMin, Info->GrenadeSpeedMax,
+        Info->GravityScale, Stats.Damage, *NameOf(reinterpret_cast<UObject*>(ProjectileClass)), *Info->ExplodeTag.ToString(), Info->MaxStackSize);
+    return Cache.Add(Definition, MoveTemp(Info)).Get();
+}
+
+void FCoreAthenaBotController::PreloadThrowables()
+{
+#if WITH_SERVER_CODE
+    UFortGameData* const GameData = UFortAssetManager::Get().GetGameData();
+    if (!GameData || !FFortLootPackageData::StaticStruct())
+    {
+        return;
+    }
+    const double Started = FPlatformTime::Seconds();
+    TSet<FString> Seen;
+    int32_t Throwable = 0;
+    for (UDataTable* Table : GameData->GetLootPackageDataTables())
+    {
+        UScriptStruct* const RowStruct = Table ? static_cast<UScriptStruct*>(Table->RowStruct) : nullptr;
+        if (!RowStruct || !RowStruct->IsChildOf(FFortLootPackageData::StaticStruct()))
+        {
+            continue;
+        }
+        for (auto& Pair : Table->GetRowMap())
+        {
+            FFortLootPackageData* const Row = reinterpret_cast<FFortLootPackageData*>(Pair.Value);
+            TArray<FString> Path;
+            if (Row)
+            {
+                AddSoftPath(static_cast<TAssetPtr<UFortItemDefinition>&>(Row->ItemDefinition).ToStringReference(), Path);
+            }
+            // Battle Royale's items but the guns (/Game/Athena/Items/..., WID_...), to load few of them: one this leaves out
+            // is read when the bots first see it.
+            if (Path.Num() == 0 || !Path[0].Contains(L"/Athena/") || Path[0].Contains(L"/WID_") || Seen.Contains(Path[0]))
+            {
+                continue;
+            }
+            Seen.Add(Path[0]);
+            UFortItemDefinition* const Definition = static_cast<TAssetPtr<UFortItemDefinition>&>(Row->ItemDefinition).LoadSynchronous();
+            Throwable += Definition && GetThrowableInfo(Definition) ? 1 : 0;
+        }
+    }
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %d throwables in the match's loot loaded up front (%.0f ms)"), Throwable, (FPlatformTime::Seconds() - Started) * 1000.0);
+#endif
+}
+
 bool FCoreAthenaBotController::WantsPickup(FFortItemEntry& Entry, bool bWeapon, bool bConsumable)
 {
     UFortItemDefinition* const Definition = Entry.ItemDefinition;
     if (bWeapon)
     {
         return WeaponSlotFor(Cast<UFortWeaponItemDefinition>(Definition), Entry.LoadedAmmo) != -2;
+    }
+    if (const FCoreAthenaBotThrowable* Throwable = bConsumable ? GetThrowableInfo(Definition) : nullptr)
+    {
+        const int32_t* Held = Throwables.Find(Definition);
+        return Held ? *Held < Throwable->MaxStackSize : Throwables.Num() == 0 && WeaponList.Num() + Consumables.Num() < MaxWeapons + MaxConsumableKinds;
     }
     if (bConsumable)
     {
@@ -5978,7 +6113,8 @@ static void NotifyBulletPawnHit(AFortProjectileAthena* Bullet, AFortPawn* Target
     Bullet->ServerNotifyPawnHit(Hit.Get());
 }
 
-bool FCoreAthenaBotController::FireProjectile(AFortWeapon* Weapon, const FVector& Start, const FVector& Direction, AActor* HomingTarget, bool bForShow)
+bool FCoreAthenaBotController::FireProjectile(AFortWeapon* Weapon, const FVector& Start, const FVector& Direction, AActor* HomingTarget, bool bForShow, const FCoreAthenaBotThrowable* Throwable,
+    float ThrowSpeed)
 {
 #if WITH_SERVER_CODE
     // What a player's launcher shot runs on the server: the fire ability (GA_Ranged_GenericProjectileExplosive_Athena, a
@@ -5988,6 +6124,11 @@ bool FCoreAthenaBotController::FireProjectile(AFortWeapon* Weapon, const FVector
     // bUseDefaultPhysics, the trace's hit actor as the homing target, no initial speed, gravity 1). A bot's fire ability
     // doesn't activate (FireShot), so Core makes the specs from the containers for the bot's ability system
     // (UFortKismetLibrary::MakeGameplayEffectContainerSpecFromAbilityComponent) and calls the same spawn.
+    // A throwable's ability (GA_Athena_Grenade_WithTrajectory's Server_SpawnProjectile and SetupGrenade) spawns its
+    // projectile through UAbilityTask_SpawnProjectile with its own speed and gravity (bUseDefaultPhysics false: 8.51
+    // 0x135D670 then takes InitialSpeed and GravityScale), no hit container and the explosion's, and gives the spawned
+    // projectile the Explode.Additional container, which is what damages the buildings
+    // (AFortProjectileBase::AddAdditionalExplodeEffectContainer).
     FBotUpdateStep Step(*this, L"projectile", reinterpret_cast<UObject*>(Weapon));
     AFortPlayerPawnAthena* Pawn = GetPawn();
     UAbilitySystemComponent* AbilitySystem = Pawn ? static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent) : nullptr;
@@ -6012,8 +6153,10 @@ bool FCoreAthenaBotController::FireProjectile(AFortWeapon* Weapon, const FVector
     UProperty* TargetSpecsProperty = SpecStruct ? SpecStruct->FindPropertyByName(FName(L"TargetGameplayEffectSpecs", FNAME_Find)) : nullptr;
     static UFunction* GetEffectContext = FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary:GetEffectContext");
     static UClass* AbilityLibrary = FindObject<UClass>(nullptr, L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary");
-    const FName HitTag(L"Gameplay.Application.Hit", FNAME_Find);
-    const FName ExplodeTag(L"Gameplay.Application.Explode", FNAME_Find);
+    const FName HitTag = Throwable ? FName() : FName(L"Gameplay.Application.Hit", FNAME_Find);
+    const FName ExplodeTag = Throwable ? Throwable->ExplodeTag : FName(L"Gameplay.Application.Explode", FNAME_Find);
+    static UFunction* AddAdditionalExplode = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortProjectileBase:AddAdditionalExplodeEffectContainer");
+    const FName AdditionalTag = Throwable && AddAdditionalExplode ? FName(*(ExplodeTag.ToString() + L".Additional"), FNAME_Find) : FName();
     // The warmup brawl's rocket (bForShow) carries no effect: its specs stay empty, so it needs none of the pieces below.
     if (!bForShow && (!Ability || !ContainerStruct || !SpecStruct || !TargetSpecsProperty || !TargetSpecsProperty->GetClass()->HasAnyCastFlag(CASTCLASS_UArrayProperty) || !GetEffectContext
         || !AbilityLibrary || ExplodeTag.IsNone()))
@@ -6029,11 +6172,12 @@ bool FCoreAthenaBotController::FireProjectile(AFortWeapon* Weapon, const FVector
     // own context has it for a player: the explosion's damage then comes from the weapon's stats row, by the bot.
     FStructValue HitSpec(SpecStruct);
     FStructValue ExplodeSpec(SpecStruct);
-    int32_t Effects[2] = {};
-    const FName Tags[2] = { HitTag, ExplodeTag };
-    FStructValue* Specs[2] = { &HitSpec, &ExplodeSpec };
+    FStructValue AdditionalSpec(SpecStruct);
+    int32_t Effects[3] = {};
+    const FName Tags[3] = { HitTag, ExplodeTag, AdditionalTag };
+    FStructValue* Specs[3] = { &HitSpec, &ExplodeSpec, &AdditionalSpec };
     UObject* LibraryDefault = !bForShow ? AbilityLibrary->GetDefaultObject() : nullptr;
-    for (int32_t Index = 0; Index < 2 && !bForShow; ++Index)
+    for (int32_t Index = 0; Index < 3 && !bForShow; ++Index)
     {
         if (Tags[Index].IsNone())
         {
@@ -6043,6 +6187,11 @@ bool FCoreAthenaBotController::FireProjectile(AFortWeapon* Weapon, const FVector
         if (!Ability->BP_GetGameplayEffectContainer(FGameplayTag{ Tags[Index] }, Container.Get())
             || !UFortKismetLibrary::MakeGameplayEffectContainerSpecFromAbilityComponent(Container.Get(), AbilitySystem, 1, Specs[Index]->Get()))
         {
+            // Not every throwable's ability has the additional container.
+            if (Index == 2)
+            {
+                continue;
+            }
             Refused.Add(Definition);
             UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: %s's fire ability %s made no spec of its %s container (BP_GetGameplayEffectContainer, MakeGameplayEffectContainerSpecFromAbilityComponent): Core traces %s's shots"),
                 *BotName, *NameOf(AbilityObject), *Tags[Index].ToString(), *NameOf(Definition));
@@ -6072,10 +6221,18 @@ bool FCoreAthenaBotController::FireProjectile(AFortWeapon* Weapon, const FVector
 
     // Started just ahead of the bot (Core's 🟡: the game starts it at the trace's start, the player's view), clear of its
     // own capsule.
-    const FVector SpawnLocation = Start + Direction * 80.0f;
+    const FVector SpawnLocation = Throwable ? Start : Start + Direction * 80.0f;
     const FRotator Rotation = Direction.Rotation();
     AActor* Projectile = UFortKismetLibrary::SpawnProjectile(ProjectileClass, reinterpret_cast<AActor*>(Weapon), SpawnLocation, Rotation, Rotation, HitSpec.Get(), ExplodeSpec.Get(),
-        true, HomingTarget, 0.0f, 1.0f, 0.0f);
+        !Throwable, HomingTarget, Throwable ? ThrowSpeed : 0.0f, Throwable ? Throwable->GravityScale : 1.0f, 0.0f);
+    if (Projectile && Effects[2] > 0)
+    {
+        Reflection::FParams Additional(AddAdditionalExplode, true);
+        if (Additional.CopyStruct(L"ExplodeContainer", AdditionalSpec.Get()))
+        {
+            Additional.Call(Projectile);
+        }
+    }
     // Logged once each: a weapon's first rocket for show and its first one in the match.
     // Keyed by the definition, with its low bit for bForShow (objects are aligned, so it is free).
     static TMap<uintptr_t, int32_t> Logged;
@@ -6807,6 +6964,10 @@ bool FCoreAthenaBotController::RangeAttack(float Now)
     // With the storm closing in (ShouldHeadForSafeZone), it fights on the way: it keeps heading in, shooting, instead
     // of standing (or chasing) in the storm (CoreV2 #233).
     const bool bRunningIn = bHeadingForSafeZone && Storm(Now);
+    if (!bRunningIn && bArmed && StartThrow(Now, Target, Distance))
+    {
+        return true;
+    }
     // 11.40's range attack evaluator (11.31 0x7FF6B9F23210; 21.40 EvaluateMoveToRangePosition, then EvaluateWeaponFiring),
     // with the gun ManageWeapon took out for the range: the bot closes in while the target is past the gun's
     // IdealAttackRange (TargetingIdealAttackRange while aiming down sights), and fires only within its MaxAttackRange
@@ -7770,6 +7931,21 @@ bool FCoreAthenaBotController::GiveItem(UFortItemDefinition* Definition, int32_t
         }
         UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s picks up %d %s (%d held)"), *BotName, Taken, *NameOf(Definition), Held);
     }
+    else if (const FCoreAthenaBotThrowable* Throwable = GetThrowableInfo(Definition))
+    {
+        if (Throwables.Num() > 0 && !Throwables.Contains(Definition))
+        {
+            return false;
+        }
+        int32_t& Held = HeldCount(Throwables, Definition);
+        const int32_t Taken = FMath::Min(Count, FMath::Max(Throwable->MaxStackSize - Held, 0));
+        Held += Taken;
+        if (Taken < Count)
+        {
+            DropItem(Definition, Count - Taken, 0);
+        }
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s picks up %d %s to throw (%d held)"), *BotName, Taken, *NameOf(Definition), Held);
+    }
     else if (UFortWeaponItemDefinition* WeaponDefinition = Cast<UFortWeaponItemDefinition>(Definition))
     {
         const int32_t Slot = WeaponSlotFor(WeaponDefinition, LoadedAmmo);
@@ -7819,6 +7995,7 @@ bool FCoreAthenaBotController::GiveItem(UFortItemDefinition* Definition, int32_t
     {
         return false;
     }
+    DropThrowableOverSlots();
     // What the bot holds, in the inventory a spectator reads for it (#937).
     SyncSpectatorInventory();
     return true;
@@ -7832,7 +8009,7 @@ bool FCoreAthenaBotController::GiveGrantedItem(UFortItemDefinition* Definition, 
 #if WITH_SERVER_CODE
     // The weapons come loaded, as a granted weapon does; a gun the bot has no free slot for stays out (a grant adds, it
     // doesn't swap).
-    UFortWeaponItemDefinition* Weapon = Definition && !GetConsumableInfo(Definition) ? Cast<UFortWeaponItemDefinition>(Definition) : nullptr;
+    UFortWeaponItemDefinition* Weapon = Definition && !GetConsumableInfo(Definition) && !GetThrowableInfo(Definition) ? Cast<UFortWeaponItemDefinition>(Definition) : nullptr;
     const int32_t LoadedAmmo = Weapon ? FMath::Max(GetWeaponInfo(Weapon).ClipSize, 1) : 0;
     if (!Definition || (Weapon && WeaponSlotFor(Weapon, LoadedAmmo) != -1))
     {
@@ -7864,7 +8041,7 @@ bool FCoreAthenaBotController::RemoveGrantedItem(UFortItemDefinition* Definition
     }
     const FGuid EquippedGuid = !bPickaxeEquipped && WeaponList.IsValidIndex(EquippedIndex) ? WeaponList[EquippedIndex].ItemGuid : FGuid();
     const int32_t RemovedWeapons = WeaponList.RemoveAll([Definition](const FCoreAthenaBotWeapon& Weapon) { return Weapon.WeaponDefinition == Definition; });
-    int32_t Removed = RemovedWeapons + Ammo.Remove(Definition) + Consumables.Remove(Definition);
+    int32_t Removed = RemovedWeapons + Ammo.Remove(Definition) + Consumables.Remove(Definition) + Throwables.Remove(Definition);
     if (const int32_t Kind = MaterialKindOf(Definition); Kind >= 0 && Materials[Kind] > 0)
     {
         Materials[Kind] = 0;
@@ -13738,6 +13915,7 @@ void FCoreAthenaBotController::DropInventory()
     // no player controller to ask through, and dropped all of it on each death (CoreV2 #537); the mutator's answer for
     // the bot's item is ShouldDropBotItem. What it keeps stays with the bot through its respawn (RespawnPlayerAfterDeath).
     HealingItem = nullptr;
+    ThrowingItem = nullptr;
     AFortGameModeAthena* GameMode = Manager->GetGameMode();
     UWorld* World = GameMode ? GameMode->GetWorld() : nullptr;
     AFortGameStateAthena* GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
@@ -13785,7 +13963,7 @@ void FCoreAthenaBotController::DropInventory()
         AddDrop(Weapon.WeaponDefinition, 1, Weapon.LoadedAmmo);
         return true;
     });
-    for (TMap<UFortItemDefinition*, int32_t>* Stacks : { &Ammo, &Consumables })
+    for (TMap<UFortItemDefinition*, int32_t>* Stacks : { &Ammo, &Consumables, &Throwables })
     {
         TArray<UFortItemDefinition*> Dropped;
         for (const TPair<UFortItemDefinition*, int32_t>& Stack : *Stacks)
@@ -14063,6 +14241,7 @@ bool FCoreAthenaBotController::Heal(float Now)
 
 void FCoreAthenaBotController::CancelHeal()
 {
+    CancelThrow();
     if (!HealingItem)
     {
         return;
@@ -14071,10 +14250,14 @@ void FCoreAthenaBotController::CancelHeal()
     bHealingInStorm = false;
     HealUntil = 0.0f;
     PlayReplicatedMontage(nullptr, 0.0f, true);
-    // Back to a gun (the item was in its hands), or the pickaxe.
+    EquipAfterItem(BestWeaponIndex());
+}
+
+void FCoreAthenaBotController::EquipAfterItem(int32_t WeaponIndex)
+{
     if (HasUsableWeapon())
     {
-        EquipWeapon(BestWeaponIndex());
+        EquipWeapon(WeaponIndex);
     }
     else if (AFortPlayerPawnAthena* Pawn = GetPawn())
     {
@@ -14085,6 +14268,264 @@ void FCoreAthenaBotController::CancelHeal()
             EquippedIndex = -1;
         }
     }
+}
+
+void FCoreAthenaBotController::DropThrowableOverSlots()
+{
+#if WITH_SERVER_CODE
+    if (Throwables.Num() == 0 || WeaponList.Num() + Consumables.Num() + Throwables.Num() <= MaxWeapons + MaxConsumableKinds)
+    {
+        return;
+    }
+    CancelThrow();
+    for (const TPair<UFortItemDefinition*, int32_t>& Stack : Throwables)
+    {
+        DropItem(Stack.Key, Stack.Value, 0);
+    }
+    Throwables.Empty();
+#endif
+}
+
+bool FCoreAthenaBotController::AimThrow(const FCoreAthenaBotThrowable& Throwable, AFortPawn* Target, FVector& OutStart, FVector& OutDirection, float& OutSpeed) const
+{
+#if WITH_SERVER_CODE
+    AFortPlayerPawnAthena* const Pawn = GetPawn();
+    ACharacter* const Character = Pawn ? static_cast<ACharacter*>(reinterpret_cast<APawn*>(Pawn)) : nullptr;
+    UCharacterMovementComponent* const Movement = Character ? static_cast<UCharacterMovementComponent*>(Character->CharacterMovement) : nullptr;
+    // The world's gravity (2800 in Battle Royale): the pawn's movement's without its own scale.
+    const float PawnGravityScale = NumberOf(reinterpret_cast<UObject*>(Movement), L"GravityScale", 1.0f);
+    const float WorldGravity = Movement && PawnGravityScale > 0.0f ? -reinterpret_cast<UMovementComponent*>(Movement)->GetGravityZ() / PawnGravityScale : 0.0f;
+    const float Gravity = WorldGravity * Throwable.GravityScale;
+    if (Gravity <= 1.0f || !Target)
+    {
+        return false;
+    }
+    const FVector Location = LocationOf(Pawn);
+    const FVector TargetLocation = LocationOf(Target);
+    const FVector Toward = Direction2D(Location, TargetLocation);
+    const FVector& Offset = Throwable.GrenadeTargetingOriginOffset;
+    OutStart = Location + Toward * Offset.X + FVector(-Toward.Y, Toward.X, 0.0f) * Offset.Y + FVector(0.0f, 0.0f, Offset.Z);
+    // The feet, a capsule's half height below.
+    const FVector Body(TargetLocation.X, TargetLocation.Y, TargetLocation.Z - (bThrowAtFeet ? 85.0f : 0.0f));
+    constexpr float DegreesPerRadian = 180.0f / 3.1415926535897932f;
+    FVector Aim = Body + AimError;
+    float Pitch = 0.0f;
+    float FlightTime = 0.0f;
+    // The speed depends on the pitch and the lead on the flight time: both settle in a few rounds.
+    for (int32_t Round = 0; Round < 3; ++Round)
+    {
+        const float SpeedAlpha = (FMath::Clamp(Pitch, Throwable.MinSpeedPitch, Throwable.MaxSpeedPitch) - Throwable.MinSpeedPitch) / FMath::Max(Throwable.MaxSpeedPitch - Throwable.MinSpeedPitch, 1.0f);
+        OutSpeed = FMath::Lerp(Throwable.GrenadeSpeedMin, Throwable.GrenadeSpeedMax, SpeedAlpha);
+        const float Across = FMath::Max(Dist2D(OutStart, Aim), 1.0f);
+        const float Up = Aim.Z - OutStart.Z;
+        const float SpeedSquared = OutSpeed * OutSpeed;
+        const float Root = SpeedSquared * SpeedSquared - Gravity * (Gravity * Across * Across + 2.0f * Up * SpeedSquared);
+        if (Root < 0.0f)
+        {
+            return false;
+        }
+        // The lower of the two arcs.
+        const float Angle = FMath::Atan2(SpeedSquared - FMath::Sqrt(Root), Gravity * Across);
+        Pitch = Angle * DegreesPerRadian;
+        FlightTime = Across / FMath::Max(OutSpeed * FMath::Cos(Angle), 1.0f);
+        Aim = Body + AimError + TrackedVelocity * FlightTime;
+    }
+    if (Pitch > Throwable.MaxTossPitch)
+    {
+        return false;
+    }
+    const FVector Along = Direction2D(OutStart, Aim);
+    OutDirection = Along * FMath::Cos(Pitch / DegreesPerRadian) + FVector(0.0f, 0.0f, FMath::Sin(Pitch / DegreesPerRadian));
+
+    // Nothing in the arc's way before it is about there, and no player of the bot's team where it comes down (5 m, the
+    // explosion's sphere).
+    constexpr float ExplosionRadius = 500.0f;
+    for (AFortPlayerPawnAthena* Teammate : Manager->PlayerTeammatesOf(this))
+    {
+        if ((LocationOf(Teammate) - Aim).Size() < ExplosionRadius)
+        {
+            return false;
+        }
+    }
+    constexpr int32_t Segments = 6;
+    FVector From = OutStart;
+    for (int32_t Segment = 1; Segment <= Segments; ++Segment)
+    {
+        const float Time = FlightTime * static_cast<float>(Segment) / static_cast<float>(Segments);
+        const FVector To = OutStart + OutDirection * (OutSpeed * Time) - FVector(0.0f, 0.0f, 0.5f * Gravity * Time * Time);
+        UObject* Blocker = nullptr;
+        FVector BlockedAt;
+        if (!HasClearShot(Pawn, From, To, Target, &Blocker, &BlockedAt))
+        {
+            return (BlockedAt - Aim).Size() < ExplosionRadius * 0.5f;
+        }
+        From = To;
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool FCoreAthenaBotController::StartThrow(float Now, AFortPawn* Target, float Distance)
+{
+#if WITH_SERVER_CODE
+    // Core's: never nearer than this, whatever a build's own MidRange row says (the explosion takes its thrower too).
+    constexpr float MinThrowDistance = 1500.0f;
+    // MidRange's plateau (100 at 32 to 48 m; 2 or 3 elsewhere).
+    constexpr float MinEffectiveness = 50.0f;
+    AFortPlayerPawnAthena* const Pawn = GetPawn();
+    const FCoreAthenaBotRangedWeaponSkill& Skill = AIBotSkills.RangedWeaponSkills[static_cast<int32_t>(ECoreAthenaBotRangedWeaponCategory::Throwable)];
+    if (Throwables.Num() == 0 || !Pawn || State != ECoreAthenaBotState::Landed || !bHasVisualLineOfSightOnTarget || Target->bIsDBNO || Now < NextThrowTime || Now < BurstUntil || ReloadIndex >= 0
+        || bPickaxeEquipped || EquippedIndex < 0 || bEvasiveJumping || Distance < MinThrowDistance || Now < TargetAcquiredTime + TargetSightReactionTime + Skill.DelayBeforeFirstShot || !CanFireWeapon()
+        || EffectiveDistanceValue(L"MidRange", Distance) < MinEffectiveness)
+    {
+        return false;
+    }
+    UFortItemDefinition* Definition = nullptr;
+    for (const TPair<UFortItemDefinition*, int32_t>& Stack : Throwables)
+    {
+        Definition = Stack.Value > 0 ? Stack.Key : Definition;
+    }
+    const FCoreAthenaBotThrowable* const Info = Definition ? GetThrowableInfo(Definition) : nullptr;
+    FVector Start;
+    FVector Direction;
+    float Speed = 0.0f;
+    bThrowAtFeet = FMath::FRand() < AIBotSkills.Aiming.ThrowableChanceToAimAtTargetFeet;
+    if (!Info || !AimThrow(*Info, Target, Start, Direction, Speed))
+    {
+        NextThrowTime = Now + 1.0f;
+        return false;
+    }
+    StopFiring();
+    SetTargeting(false);
+    FGuid& Guid = ThrowableWeaponGuids.FindOrAdd(Definition);
+    if (!Guid.IsValid())
+    {
+        Guid = FGuid::NewGuid();
+    }
+    AFortWeapon* const Weapon = TimedStep(*this, L"equip", Info->ItemDefinition, [&] { return Pawn->EquipWeaponDefinition(Info->ItemDefinition, Guid); });
+    if (!Weapon)
+    {
+        NextThrowTime = Now + 30.0f;
+        return false;
+    }
+    EquippedWeapon = Weapon;
+    EquippedIndex = -1;
+    EquipReadyTime = LastTickTime + EquipTimeOf(Weapon);
+    ThrowingItem = Definition;
+    ThrowStartTime = Now;
+    ThrowReleaseTime = 0.0f;
+    ThrowEndTime = 0.0f;
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool FCoreAthenaBotController::TickThrow(float Now)
+{
+#if WITH_SERVER_CODE
+    // How long the bot waits to be able to throw, and how long the arm takes to let go (Core's: the ability throws at the
+    // Triggered of its MontageInfo's GrenadeFrag_Cook_Outro).
+    constexpr float MaxWait = 3.0f;
+    constexpr float ReleaseDelay = 0.15f;
+    if (!ThrowingItem)
+    {
+        return false;
+    }
+    AFortPlayerPawnAthena* const Pawn = GetPawn();
+    AFortWeapon* const Weapon = EquippedWeapon.Get();
+    const FCoreAthenaBotThrowable* const Info = GetThrowableInfo(ThrowingItem);
+    // Something else came into its hands meanwhile (a weapon it was given).
+    if (!Pawn || !Info || !Weapon || static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData) != Info->ItemDefinition)
+    {
+        ThrowingItem = nullptr;
+        return false;
+    }
+    StopFiring();
+    SetTargeting(false);
+    StopMoving();
+    if (ThrowEndTime > 0.0f)
+    {
+        if (Now >= ThrowEndTime)
+        {
+            CancelThrow();
+        }
+        return true;
+    }
+    AFortPawn* const Target = CurrentTarget.Get();
+    FVector Start;
+    FVector Direction;
+    float Speed = 0.0f;
+    if (!Target || Target->bIsDying || Target->bIsDBNO || !bHasVisualLineOfSightOnTarget || !CanFireWeapon() || Now - ThrowStartTime > MaxWait || !AimThrow(*Info, Target, Start, Direction, Speed))
+    {
+        NextThrowTime = Now + 1.0f;
+        CancelThrow();
+        return false;
+    }
+    LastTargetInSightTime = Now;
+    FaceTowards(LocationOf(Pawn) + Direction * 1000.0f, Now, 0.5f);
+    const UObject* const Ability = WeaponFireAbilityOf(Pawn, Weapon);
+    if (ThrowReleaseTime <= 0.0f)
+    {
+        if (Now >= EquipReadyTime && FacingError() < 20.0f)
+        {
+            ThrowReleaseTime = Now + ReleaseDelay;
+            if (UObject* const Montage = ObjectOf(Ability, L"MontageInfo", L"MontageToPlay"))
+            {
+                PlayReplicatedMontage(Montage, 1.0f);
+            }
+        }
+        return true;
+    }
+    if (Now < ThrowReleaseTime)
+    {
+        return true;
+    }
+    ThrowEndTime = Now + NumberOf(Ability, L"PostThrowEndDelay", 0.4f);
+    const FCoreAthenaBotRangedWeaponSkill& Skill = AIBotSkills.RangedWeaponSkills[static_cast<int32_t>(ECoreAthenaBotRangedWeaponCategory::Throwable)];
+    NextThrowTime = Now + RollWithDeviation(Skill.TriggerHoldDuration, Skill.TriggerHoldDeviationTime) + RollWithDeviation(Skill.DelayBetweenShots, Skill.DelayDeviationTimeBetweenShots);
+    const float Distance = (LocationOf(Target) - Start).Size();
+    if (!FireProjectile(Weapon, Start, Direction, nullptr, false, Info, Speed))
+    {
+        // The game's way doesn't make this one (FireProjectile says why): the bot leaves its throwables alone.
+        NextThrowTime = Now + 600.0f;
+        return true;
+    }
+    NoteShot(Target, Distance, Now);
+    int32_t& Held = HeldCount(Throwables, ThrowingItem);
+    --Held;
+    if (Throws++ == 0)
+    {
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s throws its first %s at %s %.0f m away (%s, %.0f degrees up, %d left)"), *BotName, *NameOf(ThrowingItem), *NameOf(Target), Distance / 100.0f,
+            bThrowAtFeet ? L"at the feet" : L"at the body", Direction.Rotation().Pitch, Held);
+    }
+    if (Held <= 0)
+    {
+        Throwables.Remove(ThrowingItem);
+    }
+    SyncSpectatorInventory();
+    return true;
+#else
+    return false;
+#endif
+}
+
+void FCoreAthenaBotController::CancelThrow()
+{
+    if (!ThrowingItem)
+    {
+        return;
+    }
+    ThrowingItem = nullptr;
+    if (ThrowReleaseTime > 0.0f && ThrowEndTime <= 0.0f)
+    {
+        PlayReplicatedMontage(nullptr, 0.0f, true);
+    }
+    AFortPawn* const Target = CurrentTarget.Get();
+    const float Distance = Target && bHasVisualLineOfSightOnTarget ? (LocationOf(Target) - LastKnownPosition).Size() : AIBotSkills.DefaultWeaponSelectionDistance;
+    EquipAfterItem(LoadedWeaponIndexFor(WeaponIndexForRange(Distance), Distance));
 }
 
 bool FCoreAthenaBotController::EscapeArmedEnemy(float Now, const wchar_t*& OutIntent)
@@ -14751,9 +15192,14 @@ void FCoreAthenaBotController::RespawnPlayerAfterDeath(float Now)
     {
         KeptAmmo.Add(Stack);
     }
+    TArray<TPair<UFortItemDefinition*, int32_t>> KeptThrowables;
     for (const TPair<UFortItemDefinition*, int32_t>& Stack : Consumables)
     {
         KeptConsumables.Add(Stack);
+    }
+    for (const TPair<UFortItemDefinition*, int32_t>& Stack : Throwables)
+    {
+        KeptThrowables.Add(Stack);
     }
     const int32_t KeptMaterials[3] = { Materials[0], Materials[1], Materials[2] };
     ClearInventory();
@@ -14765,6 +15211,10 @@ void FCoreAthenaBotController::RespawnPlayerAfterDeath(float Now)
     for (const TPair<UFortItemDefinition*, int32_t>& Stack : KeptConsumables)
     {
         Consumables.Add(Stack.Key, Stack.Value);
+    }
+    for (const TPair<UFortItemDefinition*, int32_t>& Stack : KeptThrowables)
+    {
+        Throwables.Add(Stack.Key, Stack.Value);
     }
     Materials[0] = KeptMaterials[0];
     Materials[1] = KeptMaterials[1];

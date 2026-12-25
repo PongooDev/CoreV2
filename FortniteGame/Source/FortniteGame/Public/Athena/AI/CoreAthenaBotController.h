@@ -181,6 +181,8 @@ struct FCoreAthenaBotAimingSkills
     // How often the aim-down-sights choice is rolled again (TargetingUpdateInterval +- TargetingUpdateIntervalMaxDeviation).
     float TargetingUpdateInterval = 0.5f;
     float TargetingUpdateIntervalMaxDeviation = 0.3f;
+    // How often a thrown grenade is aimed at the target's feet instead of its body (ChanceToAimAtTargetFeet.Throwable).
+    float ThrowableChanceToAimAtTargetFeet = 0.55f;
     // FDigestedTrackingOffsetModifiers of the bracket (FTrackingOffsetModifierInfo MinSkill-MaxSkill) the bot's skill falls
     // in: for each ETrackingOffsetModifierCurve (Default, CombatStart, TargetLowHealthThreshold), the running total of the
     // curve's ten weights, bucket i drawing an error of i*10% to i*10+10% of the weapon's MaxTrackingOffsetError.
@@ -239,6 +241,8 @@ enum class ECoreAthenaBotRangedWeaponCategory : uint8_t
     Sniper,
     Minigun,
     GrenadeLauncher,
+    // phoebe.weapon.throwable: a category of its own beside phoebe.weapon.ranged.*.
+    Throwable,
     Count,
 };
 
@@ -490,6 +494,25 @@ struct FCoreAthenaBotConsumable
     uint8_t ShieldItemsEntries = 0;
 };
 
+// An explosive the bots throw (the grenade, the clinger), from its definition's projectile and its fire ability's
+// blueprint defaults (GA_Athena_Grenade_WithTrajectory).
+struct FCoreAthenaBotThrowable
+{
+    UFortWeaponItemDefinition* ItemDefinition = nullptr;
+    int32_t MaxStackSize = 1;
+    // The effect container of its explosion (FindExplosionDamageTag).
+    FName ExplodeTag;
+    // CalcGrenadeSpeedFromPitch: GrenadeSpeedMin to GrenadeSpeedMax over MinSpeedPitch to MaxSpeedPitch.
+    float GrenadeSpeedMin = 0.0f;
+    float GrenadeSpeedMax = 0.0f;
+    float MinSpeedPitch = -35.0f;
+    float MaxSpeedPitch = 35.0f;
+    float GravityScale = 1.0f;
+    float MaxTossPitch = 80.0f;
+    // Where it leaves the hand, from the pawn's location along its yaw.
+    FVector GrenadeTargetingOriginOffset = FVector(12.0f, 20.0f, 70.0f);
+};
+
 class FCoreAthenaBotController
 {
 public:
@@ -651,6 +674,10 @@ public:
 
     // A healing or shield item's values, or null for anything else (cached per item).
     static const FCoreAthenaBotConsumable* GetConsumableInfo(UFortItemDefinition* Definition);
+    // A throwable explosive's values, or null for anything else (cached per item).
+    static const FCoreAthenaBotThrowable* GetThrowableInfo(UFortItemDefinition* Definition);
+    // Reads (and keeps loaded) the throwables the match's loot tables give, so that none loads in the middle of a match.
+    static void PreloadThrowables();
     // Loads what the bots use later (the emotes, their animations and the emote ability) up front, so no bot's first
     // use of one loads it in the middle of a match.
     static void PreloadAssets();
@@ -896,7 +923,22 @@ private:
     // 21.40's UFortAthenaAIBotEvaluator_Heal: out of combat, a bandage, medkit, shield potion or Chug Jug the bot
     // carries, held for the item's use time. True while the bot is using one.
     bool Heal(float Now);
+    // Puts away the item in use or about to be thrown.
     void CancelHeal();
+    // Back to a gun (WeaponIndex, with ammo for one), or the pickaxe, after an item was in the bot's hands.
+    void EquipAfterItem(int32_t WeaponIndex);
+    // Phoebe's bots take a throwable out like a gun, for the range the inventory skill set gives it (EquipWeaponInfo:
+    // phoebe.weapon.throwable on the MidRange row), and throw at the range attack skill set's Throwable delays. Core's
+    // bot throws one and goes back to its gun until the next is due. StartThrow: an armed bot with its target in sight at
+    // that range takes one out; TickThrow: it faces the arc, throws and puts the hand down. True while it does.
+    bool StartThrow(float Now, AFortPawn* Target, float Distance);
+    bool TickThrow(float Now);
+    void CancelThrow();
+    // The throw that comes down on the target from where the bot stands: false when it is out of reach, something is in the
+    // arc's way, or a player of its team is where it comes down.
+    bool AimThrow(const FCoreAthenaBotThrowable& Throwable, AFortPawn* Target, FVector& OutStart, FVector& OutDirection, float& OutSpeed) const;
+    // Throwables it has no slot left for (five, a player's: guns, healing items, one kind of throwable) go on the floor.
+    void DropThrowableOverSlots();
     // In the storm with too little health left for the way out of it: OutDamagePerSecond is what the storm takes meanwhile.
     bool NeedsHealInStorm(float Now, float& OutDamagePerSecond) const;
     // Low on health with nothing that heals it: the nearest healing item on the floor within 40 m comes before the rest
@@ -1104,7 +1146,9 @@ private:
     // at, as the game passes its trace's. bForShow (the warmup brawl, #452): the rocket carries none of the effects, so it
     // flies and goes off without hurting anyone. False for a weapon that traces its shots, or where a piece is missing
     // (Core's traced shot is used then).
-    bool FireProjectile(AFortWeapon* Weapon, const FVector& Start, const FVector& Direction, AActor* HomingTarget, bool bForShow = false);
+    // Throwable: a throwable's throw, at ThrowSpeed under its own gravity, with its ability's explosion containers.
+    bool FireProjectile(AFortWeapon* Weapon, const FVector& Start, const FVector& Direction, AActor* HomingTarget, bool bForShow = false, const FCoreAthenaBotThrowable* Throwable = nullptr,
+        float ThrowSpeed = 0.0f);
     // The weapon's own fire: its primary fire ability (PrimaryAbilitySpecHandle), activated on the bot's ability system
     // as a player's input does, so the shot, its ammo, its hit and its effects are the game's. False when it didn't
     // activate (Core's shot is used then).
@@ -1162,6 +1206,19 @@ private:
     UFortItemDefinition* HealingItem = nullptr;
     float HealUntil = 0.0f;
     float HealStartTime = 0.0f;
+    // The throwables carried (one kind), the one in its hands, since when, whether it aims at the feet, when it leaves the
+    // hand (0 until the arm goes up) and when the hand is down again (0 until it left), and the earliest next throw.
+    TMap<UFortItemDefinition*, int32_t> Throwables;
+    UFortItemDefinition* ThrowingItem = nullptr;
+    float ThrowStartTime = 0.0f;
+    bool bThrowAtFeet = false;
+    float ThrowReleaseTime = 0.0f;
+    float ThrowEndTime = 0.0f;
+    float NextThrowTime = 0.0f;
+    int32_t Throws = 0;
+    // The held weapon's guid of each kind, not its inventory item's (SpectatorConsumableGuids): the last one thrown takes
+    // the item out, and the explosion's damage still reads the weapon.
+    TMap<UFortItemDefinition*, FGuid> ThrowableWeaponGuids;
     // The heal under way was started in the storm (NeedsHealInStorm).
     bool bHealingInStorm = false;
     // The far enemy's gun and its magazine at the last look (ShouldBreakOffHeal): fewer rounds since is a shot.

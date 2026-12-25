@@ -6938,6 +6938,18 @@ static void ResolveAbilitySystem()
             LockCount = *reinterpret_cast<const int32_t*>(Compare + 2);
         }
     }
+    // 14.30 (CL-14456520 0xA38860) takes the list lock itself while it adds the ability, so it loads the count first:
+    // mov eax, [rcx+AbilityScopeLockCount]; ...; test eax, eax; jle.
+    for (uintptr_t Call = !GiveAbility && ActivateOnceEnd ? FindRawCall(ActivateOnce, ActivateOnceEnd) : 0; Call && !GiveAbility; Call = FindRawCall(Call + 1, ActivateOnceEnd))
+    {
+        const uintptr_t Target = Finder::RelativeTarget(Call, 1, 5);
+        const uintptr_t Load = FindInstruction(Target, Target + 0x20, { 0x8B, 0x81, -1, -1, -1, -1 });
+        if (Load && FindInstruction(Load + 6, Load + 0x14, { 0x85, 0xC0, 0x7E }))
+        {
+            GiveAbility = Target;
+            LockCount = *reinterpret_cast<const int32_t*>(Load + 2);
+        }
+    }
 
     Natives::UAbilitySystemComponent_GiveAbility = GiveAbility;
 

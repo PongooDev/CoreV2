@@ -16,6 +16,7 @@
 #include "GameFramework/PlayerState.h"
 #include "Hooks.h"
 #include "Items/FortInventory.h"
+#include "Items/FortInventoryOwnerInterface.h"
 #include "Items/FortItem.h"
 #include "Items/FortItemDefinition.h"
 #include "Log.h"
@@ -308,9 +309,9 @@ void AFortPlayerControllerZone::OnGadgetTrackedAttributeChangedHK(AFortPlayerCon
     This->OnGadgetTrackedAttributeChanged(NewValue, ModCallbackData);
 }
 
-void AFortPlayerControllerZone::OnGadgetTrackedAttributeChangedPayloadHK(AFortPlayerControllerZone* This, float NewValue, const void* ModCallbackData, FGameplayAttribute* Attribute)
+void AFortPlayerControllerZone::OnGadgetTrackedAttributeChangedPayloadHK(uint8_t* This, float NewValue, const void* ModCallbackData, FGameplayAttribute* Attribute)
 {
-    This->OnGadgetTrackedAttributeChanged(NewValue, ModCallbackData);
+    reinterpret_cast<AFortPlayerControllerZone*>(This - GadgetOwnerOffset)->OnGadgetTrackedAttributeChanged(NewValue, ModCallbackData);
     // MSVC's callee destroys a by-value argument: the stripped stub only did this (frees AttributeName's buffer).
     if (Attribute)
     {
@@ -716,7 +717,7 @@ void AFortPlayerControllerZone::RemoveAdditionalItems(UFortAbilitySet* AbilitySe
 
 bool AFortPlayerControllerZone::ApplyItemAbilitySet(UFortAbilitySet* AbilitySet, UFortItem* Item)
 {
-    const bool bApplied = ApplyItemAbilitySetOG(this, AbilitySet, Item);
+    const bool bApplied = ApplyItemAbilitySetOG(reinterpret_cast<uint8_t*>(this) + GadgetOwnerOffset, AbilitySet, Item);
 #if WITH_SERVER_CODE
     UFortWorldItem* const WorldItem = bApplied && AbilitySet && static_cast<TArray<UFortWorldItemDefinition*>&>(AbilitySet->AdditionalItemsToAdd).Num() > 0 ? Cast<UFortWorldItem>(Item) : nullptr;
     if (WorldItem && GetWorld())
@@ -739,7 +740,7 @@ bool AFortPlayerControllerZone::ApplyItemAbilitySet(UFortAbilitySet* AbilitySet,
 
 bool AFortPlayerControllerZone::RemoveItemAbilitySet(UFortAbilitySet* AbilitySet, UFortItem* Item)
 {
-    const bool bRemoved = RemoveItemAbilitySetOG(this, AbilitySet, Item);
+    const bool bRemoved = RemoveItemAbilitySetOG(reinterpret_cast<uint8_t*>(this) + GadgetOwnerOffset, AbilitySet, Item);
 #if WITH_SERVER_CODE
     if (AbilitySet && static_cast<TArray<UFortWorldItemDefinition*>&>(AbilitySet->AdditionalItemsToAdd).Num() > 0 && GetWorld())
     {
@@ -757,14 +758,26 @@ bool AFortPlayerControllerZone::RemoveItemAbilitySet(UFortAbilitySet* AbilitySet
     return bRemoved;
 }
 
-bool AFortPlayerControllerZone::ApplyItemAbilitySetHK(AFortPlayerControllerZone* This, UFortAbilitySet* AbilitySet, UFortItem* Item)
+bool AFortPlayerControllerZone::ApplyItemAbilitySetHK(uint8_t* This, UFortAbilitySet* AbilitySet, UFortItem* Item)
 {
-    return This->ApplyItemAbilitySet(AbilitySet, Item);
+    return reinterpret_cast<AFortPlayerControllerZone*>(This - GadgetOwnerOffset)->ApplyItemAbilitySet(AbilitySet, Item);
 }
 
-bool AFortPlayerControllerZone::RemoveItemAbilitySetHK(AFortPlayerControllerZone* This, UFortAbilitySet* AbilitySet, UFortItem* Item)
+bool AFortPlayerControllerZone::RemoveItemAbilitySetHK(uint8_t* This, UFortAbilitySet* AbilitySet, UFortItem* Item)
 {
-    return This->RemoveItemAbilitySet(AbilitySet, Item);
+    return reinterpret_cast<AFortPlayerControllerZone*>(This - GadgetOwnerOffset)->RemoveItemAbilitySet(AbilitySet, Item);
+}
+
+// Where the controller's IFortInventoryOwnerInterface starts, 0 where it isn't found.
+static ptrdiff_t InventoryOwnerInterfaceOffset(UClass* ControllerClass)
+{
+    if (!Natives::UObject_GetInterfaceAddress)
+    {
+        Finder::ResolveSpottingLive(FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortSpottableActorInterface"));
+    }
+    UObject* const Default = ControllerClass && UFortInventoryOwnerInterface::StaticClass() && Natives::UObject_GetInterfaceAddress ? ControllerClass->GetDefaultObject(false) : nullptr;
+    const auto* const Interface = Default ? static_cast<const uint8_t*>(Natives::UObject_GetInterfaceAddress(Default, UFortInventoryOwnerInterface::StaticClass())) : nullptr;
+    return Interface ? Interface - reinterpret_cast<const uint8_t*>(Default) : 0;
 }
 
 void AFortPlayerControllerZone::HookItemAbilitySets()
@@ -799,6 +812,21 @@ void AFortPlayerControllerZone::HookItemAbilitySets()
                 }
             }
         }
+        // 14.30 (CL-14456520) makes them IFortInventoryOwnerInterface's (ApplyGadgetData 0x279A730 calls +0x120, RemoveGadgetData
+        // 0x27B4900 +0x128; the controller's 0x2B63910 and 0x2B7F4A0), for the AI's controllers as well.
+        const ptrdiff_t InterfaceOffset = Pairs == 0 ? InventoryOwnerInterfaceOffset(StaticClass()) : 0;
+        for (const int32_t Displacement : InterfaceOffset > 0 ? Finder::DecodedVirtualCallDisplacements(reinterpret_cast<uintptr_t>(Natives::UFortGadgetItemDefinition_ApplyGadgetData)) : std::vector<int32_t>())
+        {
+            for (const int32_t Remove : Removes)
+            {
+                if (Displacement % 8 == 0 && Displacement > 0x10 && Displacement / 8 < Natives::ProcessEventIndex && Remove == Displacement + 8 && ApplyIndex != Displacement / 8)
+                {
+                    ApplyIndex = Displacement / 8;
+                    GadgetOwnerOffset = InterfaceOffset;
+                    ++Pairs;
+                }
+            }
+        }
     }
     if (Pairs != 1)
     {
@@ -809,7 +837,7 @@ void AFortPlayerControllerZone::HookItemAbilitySets()
     {
         UClass* const Class = *It;
         UObject* const ClassDefault = Class->IsChildOf(StaticClass()) ? Class->GetDefaultObject(false) : nullptr;
-        void** const VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+        void** const VTable = ClassDefault ? *reinterpret_cast<void***>(reinterpret_cast<uint8_t*>(ClassDefault) + GadgetOwnerOffset) : nullptr;
         if (!VTable || VTable[ApplyIndex] == reinterpret_cast<void*>(&ApplyItemAbilitySetHK))
         {
             continue;
@@ -877,7 +905,20 @@ void AFortPlayerControllerZone::HookGadgetTrackedAttributeDelegate()
         return;
     }
     const bool bSingleItemGuid = HasGadgetTrackedAttributeItemInstanceId();
-    const Finder::FGadgetTrackedAttributeBind Bind = Finder::GadgetTrackedAttributeBind(UFortGadgetItemDefinition::TrackedAttributesOffset(), bSingleItemGuid);
+    Finder::FGadgetTrackedAttributeBind Bind = Finder::GadgetTrackedAttributeBind(UFortGadgetItemDefinition::TrackedAttributesOffset(), bSingleItemGuid);
+    if (Bind.Function)
+    {
+        const ptrdiff_t InterfaceOffset = InventoryOwnerInterfaceOffset(StaticClass());
+        if (InterfaceOffset > 0 && Finder::GadgetTrackedAttributeBindOfInterface(Bind, *reinterpret_cast<void***>(reinterpret_cast<uint8_t*>(StaticClass()->GetDefaultObject(false)) + InterfaceOffset)))
+        {
+            GadgetOwnerOffset = InterfaceOffset;
+            Bind.ItemInstanceIds += InterfaceOffset;
+        }
+        else
+        {
+            UE_LOG(LogFortPlayerController, Log, TEXT("Finder: ApplyGadgetItemAttributeSet binds no stripped handler: the tracked attributes' handler is native in this build"));
+        }
+    }
     const ptrdiff_t ItemInstanceIds = bSingleItemGuid ? GadgetTrackedAttributeItemInstanceIdOffset() : Bind.ItemInstanceIds;
     if (!Bind.Lea || ItemInstanceIds < 0)
     {

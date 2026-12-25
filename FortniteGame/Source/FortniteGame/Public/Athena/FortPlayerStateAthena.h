@@ -14,6 +14,15 @@
 
 class AFortPlayerStateAthena;
 
+// 14.30 on: the event a player's match counts for, as ClientNotifyMatchEntered takes it there.
+struct FEventTournamentIds
+{
+    DefineUnrealStruct(FEventTournamentIds, FortniteGame)
+    DefineUProperty(FString, EventId)
+    DefineUProperty(FString, WindowId)
+    DefineUProperty(FString, GroupId)
+};
+
 // The banner a Battle Royale player shows in the match (from 1.10: the elimination screen's), their loadout's.
 struct FPlayerBannerInfo
 {
@@ -360,7 +369,8 @@ public:
     // and TournamentUIExtensions (ShowdownScoringHUD) for any other, only with both ids (0x1A91C10), and looks only once.
     DefineUFunction(ClientNotifyMatchEntered)
     static bool TakesMatchEnteredWindow();
-    // 13.40 (CL-14113327) adds EventGroupId, the event's eventGroup; left out on the builds without it.
+    // 13.40 (CL-14113327) adds EventGroupId, the event's eventGroup; left out on the builds without it. 14.30 (CL-14456520) has
+    // them in one struct, EventIds, with a SubGroupId that Core leaves empty: what Epic had in it isn't known.
     void ClientNotifyMatchEntered(const FString& EventId, const FString& EventWindowId, const FString& EventGroupId);
     // Whether the match is a tournament's: its playlist a Showdown one (UFortPlaylist::IsShowdownPlaylist).
     bool IsTournamentMatch();

@@ -1038,8 +1038,13 @@ namespace Finder
         // 11.00: the bound handler is a stub of its own that only destroys the FGameplayAttribute payload the delegate
         // passes it by value (4th argument), not the shared empty function.
         bool bAttributePayload = false;
+        // ApplyGadgetItemAttributeSet, only where it binds no stripped handler itself.
+        uintptr_t Function = 0;
     };
     FGadgetTrackedAttributeBind GadgetTrackedAttributeBind(ptrdiff_t TrackedAttributesOffset, bool bSingleItemGuid);
+    // The same for 14.30 on, where the inventory owner binds it: InventoryOwnerVTable is the controller's table of
+    // IFortInventoryOwnerInterface, and ItemInstanceIds counts from the interface. False, with Lea null, where it doesn't.
+    bool GadgetTrackedAttributeBindOfInterface(FGadgetTrackedAttributeBind& Bind, void** InventoryOwnerVTable);
     // AFortPlayerPawnAthena::BeginSkydiving (Natives::AFortPlayerPawnAthena_BeginSkydiving), for Battle Royale's player
     // bots. IsSkydivingOffset: AFortPlayerPawnAthena's bIsSkydiving, which it checks first.
     bool ResolveBotSkydiveLive(ptrdiff_t IsSkydivingOffset);

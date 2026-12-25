@@ -183,6 +183,12 @@ DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execAddActorsInRadiusToInd
     {
         P_GET_UBOOL(Z_Param_bAddAsUnique);
     }
+    // 14.30 adds bool bReplaceExistingEntry, as for the component's.
+    static const bool bTakesReplaceExistingEntry = FindStaticFunction_AddActorsInRadiusToIndicatedList()->FindPropertyByName(FName(L"bReplaceExistingEntry", FNAME_Find)) != nullptr;
+    if (bTakesReplaceExistingEntry)
+    {
+        P_GET_UBOOL(Z_Param_bReplaceExistingEntry);
+    }
     P_FINISH;
     P_NATIVE_BEGIN;
     AddActorsInRadiusToIndicatedList(Z_Param_InstigatingController, Z_Param_IndicatedActorFilterDatas);
@@ -210,6 +216,11 @@ DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execAddActorsToIndicatedLi
     {
         P_GET_UBOOL(Z_Param_bAllowOwningPlayer);
         bAllowOwningPlayer = Z_Param_bAllowOwningPlayer;
+    }
+    static const bool bTakesReplaceExistingEntry = FindStaticFunction_AddActorsToIndicatedList()->FindPropertyByName(FName(L"bReplaceExistingEntry", FNAME_Find)) != nullptr;
+    if (bTakesReplaceExistingEntry)
+    {
+        P_GET_UBOOL(Z_Param_bReplaceExistingEntry);
     }
     P_FINISH;
     P_NATIVE_BEGIN;
@@ -260,6 +271,11 @@ DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execAddActorsInRadiusToSte
     P_STACK.StepCompiledIn<UArrayProperty>(&Z_Param_StenciledActorFilterDatas);
     // The component's add keeps one entry per actor anyway.
     P_GET_UBOOL(Z_Param_bAddAsUnique);
+    static const bool bTakesReplaceExistingEntry = FindStaticFunction_AddActorsInRadiusToStenciledList()->FindPropertyByName(FName(L"bReplaceExistingEntry", FNAME_Find)) != nullptr;
+    if (bTakesReplaceExistingEntry)
+    {
+        P_GET_UBOOL(Z_Param_bReplaceExistingEntry);
+    }
     P_FINISH;
     P_NATIVE_BEGIN;
     AddActorsInRadiusToStenciledList(Z_Param_InstigatingController, Z_Param_StenciledActorFilterDatas);
@@ -275,6 +291,11 @@ DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execAddActorsToStenciledLi
     FStructOnScope Z_Param_StenciledActorData(FStenciledActorData::StaticStruct());
     P_STACK.StepCompiledIn<UStructProperty>(Z_Param_StenciledActorData.GetStructMemory());
     P_GET_UBOOL(Z_Param_bAddAsUnique);
+    static const bool bTakesReplaceExistingEntry = FindStaticFunction_AddActorsToStenciledList()->FindPropertyByName(FName(L"bReplaceExistingEntry", FNAME_Find)) != nullptr;
+    if (bTakesReplaceExistingEntry)
+    {
+        P_GET_UBOOL(Z_Param_bReplaceExistingEntry);
+    }
     P_FINISH;
     P_NATIVE_BEGIN;
     AddActorsToStenciledList(Z_Param_InstigatingController, Z_Param_StenciledActors, *reinterpret_cast<const FStenciledActorData*>(Z_Param_StenciledActorData.GetStructMemory()));

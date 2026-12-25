@@ -22082,6 +22082,73 @@ Finder::FGadgetOverrideCalls Finder::GadgetOverrideCalls(ptrdiff_t GadgetPriorit
     return Calls;
 }
 
+// Where a function takes the address of the stripped handler 11.00 on binds (Finder::GadgetTrackedAttributeBind).
+static std::vector<uintptr_t> PayloadLeas(uintptr_t Candidate)
+{
+    std::vector<uintptr_t> Found;
+    for (const auto& [Lea, Taken] : Finder::DecodedAddressesTaken(Candidate))
+    {
+        const uint8_t* Body = reinterpret_cast<const uint8_t*>(Taken);
+        const bool bFreesName = IsInText(Taken) && IsInText(Taken + 12) && Body[0] == 0x49 && Body[1] == 0x8B && Body[2] == 0x09 && Body[3] == 0x48 && Body[4] == 0x85
+            && Body[5] == 0xC9 && Body[6] == 0x0F && Body[7] == 0x85 && Body[12] == 0xC3;
+        // 12.10 on, FGameplayAttribute has a field path, whose array is freed too: 12.61 (CL-13498980), 13.00 0x281A520,
+        // 13.20 0x28AF030 and 13.30 0x29238A0: mov rcx, [r9+20h]; ...; call Free; mov rcx, [rbx]; ...; jmp Free.
+        if (bFreesName || Finder::FreesArgumentsOnly(Taken))
+        {
+            Found.push_back(Lea);
+        }
+    }
+    return Found;
+}
+
+bool Finder::GadgetTrackedAttributeBindOfInterface(FGadgetTrackedAttributeBind& Bind, void** InventoryOwnerVTable)
+{
+    // 14.30 (CL-14456520): ApplyGadgetData's calls are IFortInventoryOwnerInterface's virtuals, which the player's and the AI's
+    // controllers implement. ApplyGadgetItemAttributeSet (0x27C1FC0) asks the owner whether the item is applied (+0xC0,
+    // 0x20B2610: add rcx, 2380h, the set in the interface's terms), adds it (+0xB0, 0x20A6B20, the same set) and has it bind
+    // the handler (+0x110, 0x2B02E80: lea rax, 0x27D2EA0, which only frees the payload).
+    int32_t Binders = 0;
+    TArray<int32_t> Members;
+    TArray<int32_t> Sets;
+    TArray<uintptr_t> Seen;
+    for (const int32_t Displacement : Finder::DecodedVirtualCallDisplacements(Bind.Function))
+    {
+        // Past the destructor, _getUObject and a soft pointer's +0x10; the interface has 47 virtuals, the item's +0x490 isn't one.
+        const uintptr_t Target = Displacement > 0x10 && Displacement < 47 * 8 && Displacement % 8 == 0 ? reinterpret_cast<uintptr_t>(InventoryOwnerVTable[Displacement / 8]) : 0;
+        if (!Target || Seen.Contains(Target) || !IsInText(Target) || Finder::FunctionStart(Target) != Target)
+        {
+            continue;
+        }
+        Seen.Add(Target);
+        const std::vector<uintptr_t> Leas = PayloadLeas(Target);
+        if (Leas.size() == 1)
+        {
+            Bind.Lea = reinterpret_cast<uint8_t*>(Leas.front());
+            ++Binders;
+        }
+        if (const uintptr_t Add = FindInstruction(Target, Target + 0x10, { 0x48, 0x81, 0xC1, -1, -1, -1, -1 }))
+        {
+            const int32_t Member = *reinterpret_cast<const int32_t*>(Add + 3);
+            if (Members.Contains(Member))
+            {
+                Sets.AddUnique(Member);
+            }
+            Members.Add(Member);
+        }
+    }
+    if (Binders != 1 || Sets.Num() != 1)
+    {
+        Bind.Lea = nullptr;
+        return false;
+    }
+    Bind.ItemInstanceIds = Sets[0];
+    Bind.bItemGuidSet = true;
+    Bind.bAttributePayload = true;
+    Log::Info(L"Finder: ApplyGadgetItemAttributeSet (0x{:X}) has the inventory owner bind the stripped tracked attribute handler at 0x{:X}, the applied gadgets at the interface's +0x{:X}",
+        Bind.Function - Finder::ImageBase(), reinterpret_cast<uintptr_t>(Bind.Lea) - Finder::ImageBase(), Bind.ItemInstanceIds);
+    return true;
+}
+
 Finder::FGadgetTrackedAttributeBind Finder::GadgetTrackedAttributeBind(ptrdiff_t TrackedAttributesOffset, bool bSingleItemGuid)
 {
     // UFortGadgetItemDefinition::ApplyGadgetData (7.20 0x111B1C0), on the authority and for a gadget whose AttributeSet
@@ -22139,24 +22206,6 @@ Finder::FGadgetTrackedAttributeBind Finder::GadgetTrackedAttributeBind(ptrdiff_t
             }
         }
     }
-    // The stripped handler 11.00 on binds, below.
-    const auto PayloadLeas = [](uintptr_t Candidate)
-    {
-        std::vector<uintptr_t> Found;
-        for (const auto& [Lea, Taken] : Finder::DecodedAddressesTaken(Candidate))
-        {
-            const uint8_t* Body = reinterpret_cast<const uint8_t*>(Taken);
-            const bool bFreesName = IsInText(Taken) && IsInText(Taken + 12) && Body[0] == 0x49 && Body[1] == 0x8B && Body[2] == 0x09 && Body[3] == 0x48 && Body[4] == 0x85
-                && Body[5] == 0xC9 && Body[6] == 0x0F && Body[7] == 0x85 && Body[12] == 0xC3;
-            // 12.10 on, FGameplayAttribute has a field path, whose array is freed too: 12.61 (CL-13498980), 13.00 0x281A520,
-            // 13.20 0x28AF030 and 13.30 0x29238A0: mov rcx, [r9+20h]; ...; call Free; mov rcx, [rbx]; ...; jmp Free.
-            if (bFreesName || Finder::FreesArgumentsOnly(Taken))
-            {
-                Found.push_back(Lea);
-            }
-        }
-        return Found;
-    };
     // 11.20 (CL-10297577 0x1C52BE0) reads the Num through r13 again (cmp dword ptr [r13+7A0h], 0), and another of
     // ApplyGadgetData's calls (0xA35040, the ability system's) reads something at the same offset plainly and binds nothing.
     if (Candidates == 1 && Leas.empty() && PayloadLeas(Function).empty())
@@ -22211,8 +22260,7 @@ Finder::FGadgetTrackedAttributeBind Finder::GadgetTrackedAttributeBind(ptrdiff_t
     }
     if (Leas.empty())
     {
-        Log::Info(L"Finder: AFortPlayerControllerZone::ApplyGadgetItemAttributeSet (0x{:X}) binds no stripped handler: the tracked attributes' handler is native in this build",
-            Function - Finder::ImageBase());
+        Bind.Function = Function;
         return Bind;
     }
     if (Leas.size() != 1)

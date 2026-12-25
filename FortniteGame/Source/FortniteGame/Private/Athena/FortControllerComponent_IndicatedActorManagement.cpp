@@ -448,6 +448,12 @@ DEFINE_FUNCTION(UFortControllerComponent_IndicatedActorManagement::execAddActors
         P_GET_UBOOL(Z_Param_bAllowOwningPlayer);
         bAllowOwningPlayer = Z_Param_bAllowOwningPlayer;
     }
+    // 14.30 (CL-14456520) adds bool bReplaceExistingEntry; Core's add always replaces an actor's entry, so it is only stepped.
+    static const bool bTakesReplaceExistingEntry = FindStaticFunction_AddActorsToIndicatedList()->FindPropertyByName(FName(L"bReplaceExistingEntry", FNAME_Find)) != nullptr;
+    if (bTakesReplaceExistingEntry)
+    {
+        P_GET_UBOOL(Z_Param_bReplaceExistingEntry);
+    }
     P_FINISH;
     P_NATIVE_BEGIN;
     static_cast<UFortControllerComponent_IndicatedActorManagement*>(Context)->AddActorsToIndicatedList(Z_Param_IndicatedActors, *reinterpret_cast<const FIndicatedActorData*>(Z_Param_IndicatedActorData.GetStructMemory()),
@@ -497,6 +503,11 @@ DEFINE_FUNCTION(UFortControllerComponent_IndicatedActorManagement::execAddActors
     P_STACK.StepCompiledIn<UStructProperty>(Z_Param_Data.GetStructMemory());
     // Core's add already replaces an actor's entry, so the list stays unique either way.
     P_GET_UBOOL(Z_Param_bAddAsUnique);
+    static const bool bTakesReplaceExistingEntry = FindStaticFunction_AddActorsToStenciledList()->FindPropertyByName(FName(L"bReplaceExistingEntry", FNAME_Find)) != nullptr;
+    if (bTakesReplaceExistingEntry)
+    {
+        P_GET_UBOOL(Z_Param_bReplaceExistingEntry);
+    }
     P_FINISH;
     P_NATIVE_BEGIN;
     static_cast<UFortControllerComponent_IndicatedActorManagement*>(Context)->AddActorsToStenciledList(Z_Param_StenciledActors, *reinterpret_cast<const FStenciledActorData*>(Z_Param_Data.GetStructMemory()));

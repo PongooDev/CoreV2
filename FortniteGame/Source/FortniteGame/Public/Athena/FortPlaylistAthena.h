@@ -63,6 +63,9 @@ public:
     // Endgame: the villains are VillainTeamNum past it).
     DefineUProperty(uint8_t, DefaultFirstTeam)
     static bool HasDefaultFirstTeam() { return Member_DefaultFirstTeam.IsAvailable(); }
+    // EFriendlyFireType: Off 0, On 1.
+    DefineUProperty(uint8_t, FriendlyFireType)
+    static bool HasFriendlyFireType() { return Member_FriendlyFireType.IsAvailable(); }
     // The name as text, from whichever class the build keeps PlaylistName in: UFortPlaylist's from 4.4, else
     // UFortPlaylistAthena's (3.5 to 4.2). "none" where neither has it, so nothing here goes through a checked accessor
     // that isn't there (4.1's first run stopped on UFortPlaylist's lookup).

@@ -5,6 +5,7 @@
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerControllerAthenaXPComponent.h"
 #include "Athena/FortPlayerStateAthena.h"
+#include "Athena/FortPlaylistAthena.h"
 #include "AthenaPlayerMatchReport.h"
 #include "BackendRequest.h"
 #include "Engine/ActorChannel.h"
@@ -130,7 +131,7 @@ static int32_t CountRangedHits(UStatManager* Manager, EStatRecordingPeriod Perio
 // Friend>", a building's "Damage.Dealt.Zone.Normal.ToStructure" and "Hit.Zone.Normal.ToStructure", and a weapon's fire
 // "Ranged.Bullets.Fired". Nothing records a weapon's eliminations or downs (the match's are in the player state).
 // The screen's accuracy is the hits over the shots: only the guns' hits count, as CountRangedHits does.
-static void AddWeaponStats(FAthenaMatchStats& Stats, UStatManager* Manager, EStatRecordingPeriod Period)
+static void AddWeaponStats(FAthenaMatchStats& Stats, UStatManager* Manager, EStatRecordingPeriod Period, bool bFriendlyFire)
 {
     static const TPair<const wchar_t*, EAthenaWeaponStat> WeaponStatNames[] = {
         { L"Ranged.Bullets.Fired", EAthenaWeaponStat::RangedShots },
@@ -205,6 +206,29 @@ static void AddWeaponStats(FAthenaMatchStats& Stats, UStatManager* Manager, ESta
         {
             Weapon.SetStat(static_cast<EAthenaWeaponStat>(Index), Values[Index]);
         }
+    }
+
+    // The damage no weapon dealt: abilities (14.20's hero powers), traps, vehicles, falls. The damage handler has it only by
+    // the gameplay tags of its source ("<Stat>:Tag:<tag>": once for each, never where the source has none), which can't be
+    // added up. Its own total is "DamageDealt_Players" (7.40 0x139FB41, 8.51 0x169F3A4, 12.61 0x2317B81, 14.20 0x2A5561B):
+    // each hit once, on another player's or player bot's pawn, whatever dealt it; not on oneself, wildlife or structures,
+    // and without what the last hit did past 0 health, which the weapons' damage has. So this entry only brings the screen's
+    // "Damage To Players" up to that total. The screen adds up every entry, whatever its WeaponId (14.20 0x2226FB0), and an
+    // empty one finds no weapon (UAthenaWeaponStatView::GetWeaponDefinition). The total counts teammates too, so it is left
+    // out where they can be hurt. Best guess: Epic's own collection is in no build. Nothing counts these hits only once.
+    if (bFriendlyFire)
+    {
+        return;
+    }
+    int32_t OtherDamage = Manager->GetStatValue(FName(L"DamageDealt_Players"), Period);
+    for (const FWeaponValues& Entry : Weapons)
+    {
+        OtherDamage -= Entry.Values[static_cast<int32_t>(EAthenaWeaponStat::NormalDamageToHostiles)] + Entry.Values[static_cast<int32_t>(EAthenaWeaponStat::CriticalDamageToHostiles)];
+    }
+    if (OtherDamage > 0)
+    {
+        FAthenaWeaponStats& Other = Stats.GetMember_WeaponStats().AddDefaulted();
+        Other.SetStat(EAthenaWeaponStat::NormalDamageToHostiles, OtherDamage);
     }
 }
 
@@ -336,7 +360,10 @@ static void SendPlayerMatchStats(AFortPlayerController* Controller, AFortPlayerC
             Stats.SetStat(EAthenaMatchStat::UsedWood, Manager->GetStatValue(FName(L"WoodExpended"), Match));
             Stats.SetStat(EAthenaMatchStat::UsedStone, Manager->GetStatValue(FName(L"StoneExpended"), Match));
             Stats.SetStat(EAthenaMatchStat::UsedMetal, Manager->GetStatValue(FName(L"MetalExpended"), Match));
-            AddWeaponStats(Stats, Manager, Match);
+            UWorld* const World = Controller->GetWorld();
+            AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+            UFortPlaylistAthena* const Playlist = GameState ? GameState->GetCurrentPlaylist() : nullptr;
+            AddWeaponStats(Stats, Manager, Match, Playlist && UFortPlaylist::HasFriendlyFireType() && Playlist->FriendlyFireType != 0);
         }
     }
 

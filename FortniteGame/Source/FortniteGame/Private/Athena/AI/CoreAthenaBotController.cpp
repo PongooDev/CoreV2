@@ -3899,6 +3899,7 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
         bRegisteredInvoker = true;
         UAthenaNavSystem::RegisterNavigationInvoker(reinterpret_cast<AActor*>(Pawn));
     }
+    TickHealOverTime(Now);
     // Hurt (by an enemy: the storm's damage outside the circle doesn't count) puts the bot in a fight for a while.
     {
         FVector Center;
@@ -5328,6 +5329,8 @@ const FCoreAthenaBotWeapon& FCoreAthenaBotController::GetWeaponInfo(UFortWeaponI
     return Weapon;
 }
 
+static float AthenaGameDataValue(const wchar_t* Row, float Default);
+
 const FCoreAthenaBotConsumable* FCoreAthenaBotController::GetConsumableInfo(UFortItemDefinition* Definition)
 {
     // A consumable is a ranged weapon that is its own ammo (Athena_Bandage's AmmoData is Athena_Bandage); what it gives
@@ -5398,10 +5401,20 @@ const FCoreAthenaBotConsumable* FCoreAthenaBotController::GetConsumableInfo(UFor
     {
         Info->Shield = 100.0f;
     }
+    // The Slurp Juice: its ability holds one tick (GA_Athena_PurpleStuff, HealingAmount 1), and the rest is its effect's. The
+    // rows are 13.00's AthenaGameData; where a build has none, the 75 in 1 every half second it is known for (a best guess
+    // for the oldest builds, whose assets weren't read).
+    if (AbilityClass->GetName().Contains(L"PurpleStuff", ESearchCase::CaseSensitive))
+    {
+        Info->OverTime = AthenaGameDataValue(L"Default.PurpleStuff.TotalEffectiveHealthGain", 75.0f);
+        Info->AmountPerTick = FMath::Max(AthenaGameDataValue(L"Default.PurpleStuff.EffectiveHealthPerTick", 1.0f), 0.1f);
+        Info->TickRate = FMath::Max(AthenaGameDataValue(L"Default.PurpleStuff.TickRate", 0.5f), 0.05f);
+        Info->Health = Info->Shield = Info->OverTime;
+        Info->HealthCap = Info->ShieldCap = 100.0f;
+    }
     Info->MaxStackSize = FMath::Max(Definition->GetMaxStackSize(), 1);
     Info->HealthItemsEntries = HealingItemsEntriesOf(Definition, PhoebeHealthItems);
     Info->ShieldItemsEntries = HealingItemsEntriesOf(Definition, PhoebeShieldItems);
-    // The Slurp Juice (GA_Athena_PurpleStuff, HealingAmount 1) heals over time through its own effect: not one of these.
     if (Info->Health < 5.0f && Info->Shield < 5.0f)
     {
         return nullptr;
@@ -14437,6 +14450,7 @@ void FCoreAthenaBotController::DropInventory()
     // no player controller to ask through, and dropped all of it on each death (CoreV2 #537); the mutator's answer for
     // the bot's item is ShouldDropBotItem. What it keeps stays with the bot through its respawn (RespawnPlayerAfterDeath).
     HealingItem = nullptr;
+    HealOverTimeLeft = 0.0f;
     ThrowingItem = nullptr;
     AFortGameModeAthena* GameMode = Manager->GetGameMode();
     UWorld* World = GameMode ? GameMode->GetWorld() : nullptr;
@@ -14590,6 +14604,34 @@ bool FCoreAthenaBotController::NeedsHealInStorm(float Now, float& OutDamagePerSe
     return Pawn->GetHealth() <= OutDamagePerSecond * (Outside / RunSpeed + (bHeldUp ? SafeZoneSpareTime : 0.0f));
 }
 
+void FCoreAthenaBotController::TickHealOverTime(float Now)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerPawnAthena* const Pawn = GetPawn();
+    if (HealOverTimeLeft <= 0.0f || !Pawn || Pawn->bIsDBNO || Pawn->bIsDying)
+    {
+        HealOverTimeLeft = 0.0f;
+        return;
+    }
+    const float MaxHealth = FMath::Max(Pawn->GetMaxHealth(), 1.0f);
+    const float MaxShield = FMath::Max(Pawn->GetMaxShield(), 1.0f);
+    while (HealOverTimeLeft > 0.0f && Now >= NextHealOverTimeTick)
+    {
+        NextHealOverTimeTick += HealOverTimeTickRate;
+        const float Amount = FMath::Min(HealOverTimeAmount, HealOverTimeLeft);
+        HealOverTimeLeft -= Amount;
+        if (const float Health = Pawn->GetHealth(); Health < MaxHealth)
+        {
+            Pawn->SetHealth(FMath::Min(Health + Amount, MaxHealth));
+        }
+        else if (const float Shield = Pawn->GetShield(); Shield < MaxShield)
+        {
+            Pawn->SetShield(FMath::Min(Shield + Amount, MaxShield));
+        }
+    }
+#endif
+}
+
 bool FCoreAthenaBotController::Heal(float Now)
 {
 #if WITH_SERVER_CODE
@@ -14617,11 +14659,18 @@ bool FCoreAthenaBotController::Heal(float Now)
         const float Shield = Pawn->GetShield();
         const float MaxHealth = FMath::Max(Pawn->GetMaxHealth(), 1.0f);
         const float MaxShield = FMath::Max(Pawn->GetMaxShield(), 1.0f);
-        if (Info && Info->Health > 0.0f && Health < FMath::Min(Info->HealthCap, MaxHealth))
+        if (Info && Info->OverTime > 0.0f)
+        {
+            HealOverTimeLeft = Info->OverTime;
+            HealOverTimeAmount = Info->AmountPerTick;
+            HealOverTimeTickRate = Info->TickRate;
+            NextHealOverTimeTick = Now + Info->TickRate;
+        }
+        else if (Info && Info->Health > 0.0f && Health < FMath::Min(Info->HealthCap, MaxHealth))
         {
             Pawn->SetHealth(FMath::Min(Health + Info->Health, FMath::Min(Info->HealthCap, MaxHealth)));
         }
-        if (Info && Info->Shield > 0.0f && Shield < FMath::Min(Info->ShieldCap, MaxShield))
+        if (Info && Info->OverTime <= 0.0f && Info->Shield > 0.0f && Shield < FMath::Min(Info->ShieldCap, MaxShield))
         {
             Pawn->SetShield(FMath::Min(Shield + Info->Shield, FMath::Min(Info->ShieldCap, MaxShield)));
         }
@@ -14669,13 +14718,14 @@ bool FCoreAthenaBotController::Heal(float Now)
     {
         UFortItemDefinition* const Definition = Held.Key;
         const FCoreAthenaBotConsumable* Info = Held.Value > 0 ? GetConsumableInfo(Definition) : nullptr;
-        if (!Info)
+        // One Slurp Juice at a time, and none in the storm, which it is too slow for.
+        if (!Info || (Info->OverTime > 0.0f && (bInStorm || HealOverTimeLeft > 0.0f)))
         {
             continue;
         }
         const float HealthGain = FMath::Min(Info->Health, FMath::Max(FMath::Min(Info->HealthCap, MaxHealth) - Health, 0.0f));
-        const float ShieldGain = FMath::Min(Info->Shield, FMath::Max(FMath::Min(Info->ShieldCap, MaxShield) - Shield, 0.0f));
-        const float Worth = Info->Health + Info->Shield;
+        const float ShieldGain = FMath::Min(Info->OverTime > 0.0f ? Info->OverTime - HealthGain : Info->Shield, FMath::Max(FMath::Min(Info->ShieldCap, MaxShield) - Shield, 0.0f));
+        const float Worth = Info->OverTime > 0.0f ? Info->OverTime : Info->Health + Info->Shield;
         // No time left for the item and the way into the circle, which would put the item away (Tick).
         if (!bInStorm && ShouldHeadForSafeZone(Now + Info->UseTime, SafeZoneHealSpareTime))
         {
@@ -14704,7 +14754,8 @@ bool FCoreAthenaBotController::Heal(float Now)
         {
             continue;
         }
-        const float Score = (HealthGain * 1.2f + ShieldGain) / Info->UseTime;
+        // The Slurp Juice's time is its ticks' as well: what restores at once comes first.
+        const float Score = (HealthGain * 1.2f + ShieldGain) / (Info->UseTime + Info->OverTime / Info->AmountPerTick * Info->TickRate);
         if (Score > BestScore)
         {
             BestScore = Score;

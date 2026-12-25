@@ -517,6 +517,11 @@ struct FCoreAthenaBotConsumable
     // for an item no entry lists (a build whose items carry none of those tags), which keeps Core's own choice.
     uint8_t HealthItemsEntries = 0;
     uint8_t ShieldItemsEntries = 0;
+    // The Slurp Juice: what it restores in all, health first and shield with what is left, a tick at a time after it is
+    // drunk (0 for the others). Health and Shield are both that much: it can go to either.
+    float OverTime = 0.0f;
+    float AmountPerTick = 1.0f;
+    float TickRate = 0.5f;
 };
 
 // An explosive the bots throw (the grenade, the clinger), from its definition's projectile and its fire ability's
@@ -972,6 +977,8 @@ private:
     bool AimThrow(const FCoreAthenaBotThrowable& Throwable, AFortPawn* Target, FVector& OutStart, FVector& OutDirection, float& OutSpeed) const;
     // Throwables it has no slot left for (five, a player's: guns, healing items, one kind of throwable) go on the floor.
     void DropThrowableOverSlots();
+    // The Slurp Juice at work (FCoreAthenaBotConsumable::OverTime): this frame's ticks.
+    void TickHealOverTime(float Now);
     // In the storm with too little health left for the way out of it: OutDamagePerSecond is what the storm takes meanwhile.
     bool NeedsHealInStorm(float Now, float& OutDamagePerSecond) const;
     // Low on health with nothing that heals it: the nearest healing item on the floor within 40 m comes before the rest
@@ -1262,6 +1269,11 @@ private:
     // The held weapon's guid of each kind, not its inventory item's (SpectatorConsumableGuids): the last one thrown takes
     // the item out, and the explosion's damage still reads the weapon.
     TMap<UFortItemDefinition*, FGuid> ThrowableWeaponGuids;
+    // The Slurp Juice at work: what it has left to give, the next tick, and its ticks.
+    float HealOverTimeLeft = 0.0f;
+    float NextHealOverTimeTick = 0.0f;
+    float HealOverTimeAmount = 1.0f;
+    float HealOverTimeTickRate = 0.5f;
     // The heal under way was started in the storm (NeedsHealInStorm).
     bool bHealingInStorm = false;
     // The far enemy's gun and its magazine at the last look (ShouldBreakOffHeal): fewer rounds since is a shot.

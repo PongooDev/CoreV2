@@ -591,7 +591,8 @@ class Placer:
             g = t.split('.')
             if len(g) == 5 and g[:2] == ['Athena', 'Location'] and g[2].lower() == 'unnamedpoi' and not hit:
                 want = 'athena.location.quest.%s.%s' % (g[3].lower(), v['name'].rsplit('_', 1)[-1].lower())
-                hit = pick(lambda q: not q['entry'] and q['tag'].lower() == want)
+                numbered = 'athena.location.unnamedlpoi.%s%s' % (g[3].lower(), g[4].lower())
+                hit = pick(lambda q: not q['entry'] and q['tag'].lower() in (want, numbered))
                 how = "the quest location table's row of the quest place it is the landmark of"
         if not hit and v['facing']:
             nm = lambda q: q['entry'] and q['text'].lower() == v['facing'].lower()
@@ -771,7 +772,7 @@ class Placer:
         if k == 'heroespark':
             c = [p for p in s.b.plots if {'landmark', 'park'} <= set(p.words)]
             if len(c) == 1: return r(c[0].org, "the park's plot (%s)" % c[0].name)
-        if k == 'bshop':
+        if k in ('bshop', 'booshop'):
             c = [p for p in s.b.plots if {'poi', 'superstore'} <= set(p.words)]
             if len(c) == 1: return r((*c[0].box.mid()[:2], c[0].org[2]), "the megastore's plot (%s)" % c[0].name)
         if k == 'tomatosphere':

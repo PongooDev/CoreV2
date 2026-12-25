@@ -1464,7 +1464,8 @@ static bool FindSeason11Landmark(const AFortPoiVolume* Volume, const FSubject& S
     // things stand around the plot's origin, not in the middle of its streaming box.
     // Hey Boo Megastore (UnNamedPOI.Bshop, 14.30): the shop west of Holly Hedges, Apollo_POI_Superstore_001. Its volume is Holly
     // Hedges' brush at 0.38, half as wide as the plot (3854 by 3840). 14.20 has the unfinished shop there and no volume for it.
-    const bool bMegastore = Key.Equals(L"bshop");
+    // 14.40 made the volume anew, as UnNamedPOI.BooShop, for the same plot.
+    const bool bMegastore = Key.Equals(L"bshop") || Key.Equals(L"booshop");
     if (bMegastore || Key.Equals(L"heroespark"))
     {
         const TArray<FPlace> Plots = PlotsOnOrOff(Data.World, [bMegastore](const TArray<FString>& LevelWords)
@@ -1841,7 +1842,8 @@ static bool SameEvents(const TArray<FString>& A, const TArray<FString>& B)
 // 3. a challenge map entry for one of its tags, the first that shares an event with it;
 // 4. the table's row for the quest place it is the landmark of: 14.10 split 14.00's awakening places in two volumes with the same
 //    middle, Athena.Location.Quest.Awake.MountainRuin and Athena.Location.UnNamedPOI.Awake.Ruins, and has a row for the first only.
-//    The second volume's own name still says which (FortPoiVolume_Unnamed_MountainRuin);
+//    The second volume's own name still says which (FortPoiVolume_Unnamed_MountainRuin). 14.40's witch shacks are such pairs too,
+//    the quest's with the number in one word and Epic's spelling: UnNamedPOI.witchshack.01 and unnamedlpoi.witchshack01;
 // 5. a challenge map entry named as the volume's map name (13.00's Flooded* volumes: UnNamedPOI.FloodedDirtyDocks is
 //    "Dirty Docks", whose entry is POI.DirtyDocks), one that shares an event with it first, then one that always holds.
 static bool FindQuestIndicatorLocation(const AFortPoiVolume* Volume, const FWorldData& Data, FVector& OutLocation, bool& bOutPivot, FString& OutSource)
@@ -1889,7 +1891,8 @@ static bool FindQuestIndicatorLocation(const AFortPoiVolume* Volume, const FWorl
         if (Segments.Num() == 5 && Segments[0] == L"Athena" && Segments[1] == L"Location" && Segments[2].Equals(L"UnNamedPOI", ESearchCase::IgnoreCase))
         {
             const FName QuestTag(*FString::Printf(L"Athena.Location.Quest.%s.%s", *Segments[3], *NamedPlaceOf(Volume)));
-            Found = Pick([&](const FQuestLocation& Place) { return !Place.bMapEntry && Place.Tag == QuestTag; });
+            const FName NumberedTag(*FString::Printf(L"Athena.Location.UnnamedLPOI.%s%s", *Segments[3], *Segments[4]));
+            Found = Pick([&](const FQuestLocation& Place) { return !Place.bMapEntry && (Place.Tag == QuestTag || Place.Tag == NumberedTag); });
             How = L"the quest location table's row of the quest place it is the landmark of";
         }
     }
@@ -4537,7 +4540,7 @@ bool AFortPoiVolume::FindTaggedLocation(UWorld* World, const FGameplayTag& Tag, 
 #endif
 }
 
-// Epic's data fault, fixed on the owner's word of 2026-12-25: 14.30's Apollo_LocationVolumes has Doctor Doom's statue as
+// Epic's data fault, fixed on the owner's word of 2026-12-25: 14.30's (and 14.40's) Apollo_LocationVolumes has Doctor Doom's statue as
 // FortPoiVolume_Quest_Statue, Athena.Location.Quest.Awake.Statue, without a discovery. In 14.10 and 14.20 it was
 // FortPoiVolume_Unnamed_Statue, Athena.Location.UnNamedPOI.Awake.Statue, and that is the place quest_awakenings_hightowerdate_q02
 // (Doom's awakening, whose steps 3 and 4 it opens) and Quest_S11_Discover_Landmarks' visit_landmark_awakestatue still ask for.
@@ -4549,7 +4552,7 @@ bool AFortPoiVolume::FindTaggedLocation(UWorld* World, const FGameplayTag& Tag, 
 void AFortPoiVolume::RestoreLandmarkTags(UWorld* World)
 {
 #if WITH_SERVER_CODE
-    if (Packed::Changelist() != 14456520 || !World || !StaticClass() || !UFortPoi_DiscoverableComponent::StaticClass() || !UFortPoi_DiscoverableComponent::HasQuestObjective()
+    if ((Packed::Changelist() != 14456520 && Packed::Changelist() != 14550713) || !World || !StaticClass() || !UFortPoi_DiscoverableComponent::StaticClass() || !UFortPoi_DiscoverableComponent::HasQuestObjective()
         || !HasInstanceComponents())
     {
         return;

@@ -130,10 +130,37 @@ static std::wstring RedirectedURL(const std::wstring& URL)
     return Configuration::Get().Backend + (PathStart == std::wstring::npos ? std::wstring(L"/") : URL.substr(PathStart));
 }
 
+// The car radio (13.40 on) and Party Royale's screens. UFortStreamMediaSource::GetExpandedBlastURL asks Epic's video CDN for a
+// stream's master.blurl over http:// up to 14.00 (CL-14211474, 0x25A5EE0), which reaches the backend through the -httpproxy, and
+// Core-Backend names playlists there that the build's player can read (services/content/radiostations.js). 14.10 (CL-14312695,
+// 0x26585A0) and 14.20 (CL-14384759, 0x26BB0D0) ask over https://: the proxy only tunnels that, so the client gets Epic's own answer of
+// today, MPEG-DASH, and every station ends with "Unsupported stream MIME type" (Core-Backend #587). So the request
+// is http:// again, as 14.00's. Only a build with the radio, whose client has the proxy: the CDN refuses plain http.
+static std::wstring ProxiedStreamURL(const std::wstring& URL)
+{
+    static constexpr std::wstring_view Secure = L"https://fortnite-vod.akamaized.net/";
+    if (!URL.starts_with(Secure) || !(URL.ends_with(L".blurl") || URL.ends_with(L"/master.json")))
+    {
+        return {};
+    }
+    static const bool bProxied = []
+    {
+        static constexpr wchar_t Radio[] = L"StreamingRadioPlayerComponent";
+        std::wstring CommandLine = GetCommandLineW();
+        std::transform(CommandLine.begin(), CommandLine.end(), CommandLine.begin(), [](wchar_t Character) { return static_cast<wchar_t>(std::towlower(Character)); });
+        return CommandLine.find(L"-httpproxy=") != std::wstring::npos && Finder::FindReadOnly(Radio, sizeof(Radio) - sizeof(wchar_t)) != 0;
+    }();
+    return bProxied ? L"http" + URL.substr(5) : std::wstring{};
+}
+
 template <FSetURL* Original>
 static void SetURL(IHttpRequest* Request, const FString& URL)
 {
-    const std::wstring Target = RedirectedURL(URL.ToStdString());
+    std::wstring Target = RedirectedURL(URL.ToStdString());
+    if (Target.empty())
+    {
+        Target = ProxiedStreamURL(URL.ToStdString());
+    }
     if (Target.empty())
     {
         (*Original)(Request, URL);

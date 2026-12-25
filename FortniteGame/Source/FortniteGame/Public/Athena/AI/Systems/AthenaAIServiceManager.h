@@ -28,4 +28,7 @@ public:
     static UAthenaAIServiceManager* GetCurrent(UWorld* World);
     // The service of Class or a child of it (13.40 0x1E17090), null until the playlist's services are made.
     UAthenaAIService* GetAIService(const UClass* Class) const;
+    // What the build's own handler of the loaded playlist does with the game mode's settings (14.20 0x1F61130): makes and
+    // starts Settings' (a UAthenaAISettings) AIServices. Only for a manager without services. False when it made none.
+    bool StartServices(UObject& Settings);
 };

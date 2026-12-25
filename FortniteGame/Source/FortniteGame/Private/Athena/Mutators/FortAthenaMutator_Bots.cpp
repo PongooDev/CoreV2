@@ -2,6 +2,7 @@
 #include "Athena/Mutators/FortAthenaMutator_Bots.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
+#include "Athena/AI/Systems/AthenaAIServiceManager.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
@@ -116,6 +117,35 @@ static TArray<UClass*> LoadModifierMutatorClasses(UObject* Modifier)
         }
     }
     return Classes;
+}
+
+// The playlists Epic gave its bots, whose AISettings (14.20: Phoebe_Default_AISettings) name the bots' AI services.
+static constexpr const wchar_t* PhoebePlaylistPaths[] = { L"/Game/Athena/Playlists/Playlist_DefaultSquad.Playlist_DefaultSquad", L"/Game/Athena/Playlists/Playlist_DefaultSolo.Playlist_DefaultSolo" };
+
+// From 13.40 the bots' loot is a service the build makes from the game mode's AISettings, the playlist's. A playlist Epic gave
+// no bots names no service (14.20: Team Rumble, Marvel Takeover and Marvel Knockout have no settings, Arena's have none):
+// "Creating 0 AI Services", and the forced bots' UFortAthenaAIBotEvaluator_Loot (its CachedAIServiceLoot null for good) found
+// nothing to loot. The build made the services before Core's bots are settled, so they start here.
+// The services only, not the settings: their goal manager would drive the mode's own creatures (AIGoalManagerBR's sharks and
+// loot gatherers), and nothing of Phoebe's asks it.
+static void StartPhoebeAIServices(AFortGameModeAthena* GameMode, UFortPlaylistAthena* Playlist)
+{
+#if WITH_SERVER_CODE
+    UAthenaAIServiceManager* const Manager = UAthenaAIServiceManager::GetCurrent(GameMode->GetWorld());
+    if (!Manager || !Playlist || !UFortPlaylistAthena::HasAISettings() || static_cast<TArray<UAthenaAIService*>&>(Manager->AIServices).Num() > 0)
+    {
+        return;
+    }
+    UObject* Settings = nullptr;
+    for (const wchar_t* const Path : PhoebePlaylistPaths)
+    {
+        UFortPlaylistAthena* const BotPlaylist = Settings ? nullptr : LoadObject<UFortPlaylistAthena>(nullptr, Path, nullptr, LOAD_NoWarn | LOAD_Quiet);
+        Settings = BotPlaylist ? static_cast<UObject*>(BotPlaylist->AISettings) : Settings;
+    }
+    const bool bStarted = Settings && Manager->StartServices(*Settings);
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s has no bot AI services, the forced bots bring %s's: %d started"), *Playlist->GetName(),
+        Settings ? *Settings->GetName() : L"nobody", bStarted ? static_cast<TArray<UAthenaAIService*>&>(Manager->AIServices).Num() : 0);
+#endif
 }
 
 static void CheckForBotBrainActivation(AFortGameModeAthena* GameMode)
@@ -355,6 +385,8 @@ AFortAthenaMutator_Bots* AFortAthenaMutator_Bots::SpawnPhoebeMutator(AFortGameMo
                 OtherMutatorClasses.Add(WinConditionClass);
             }
         }
+        // Before the mutator's BeginPlay, whose bot manager looks for the loot service (StartBotMutatorServices).
+        StartPhoebeAIServices(GameMode, Playlist);
         AFortAthenaMutator_Bots* Mutator = Cast<AFortAthenaMutator_Bots>(UGameplayStatics::BeginDeferredActorSpawnFromClass(GameMode, PlaylistMutatorClass, SpawnTransform,
             ESpawnActorCollisionHandlingMethod::AlwaysSpawn, GameState));
         if (!Mutator)

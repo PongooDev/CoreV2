@@ -30432,6 +30432,43 @@ bool Finder::ResolveAthenaAIServiceLootLive()
     return true;
 }
 
+bool Finder::ResolveAthenaAIServiceManagerLive()
+{
+    static bool bSearched = false;
+    static bool bResolved = false;
+    if (bSearched || !FindObject<UClass>(nullptr, L"/Script/FortniteGame.AthenaAIServiceManager"))
+    {
+        return bResolved;
+    }
+    bSearched = true;
+    // Each logs its count first (14.20 CL-14384759 0x1F52170 and 0x1F5B390), the string's only use.
+    const auto Owner = [](const wchar_t* Text) -> uintptr_t
+    {
+        TArray<uintptr_t> Found;
+        for (const uintptr_t Ref : Finder::StringRefs(Text))
+        {
+            if (const uintptr_t Function = Finder::FunctionStart(Ref))
+            {
+                Found.AddUnique(Function);
+            }
+        }
+        return Found.Num() == 1 ? Found[0] : 0;
+    };
+    const uintptr_t Create = Owner(L"Creating %d AI Services.");
+    const uintptr_t Initialize = Owner(L"Initializing %d AI Services.");
+    bResolved = Create && Initialize;
+    if (!bResolved)
+    {
+        Log::Error(L"Finder: UAthenaAIServiceManager's create (0x{:X}) and initialize (0x{:X}) steps not found", Create ? Create - Finder::ImageBase() : 0,
+            Initialize ? Initialize - Finder::ImageBase() : 0);
+        return false;
+    }
+    Natives::UAthenaAIServiceManager_CreateServices = reinterpret_cast<decltype(Natives::UAthenaAIServiceManager_CreateServices)>(Create);
+    Natives::UAthenaAIServiceManager_InitializeServices = reinterpret_cast<decltype(Natives::UAthenaAIServiceManager_InitializeServices)>(Initialize);
+    Log::Info(L"Finder: UAthenaAIServiceManager creates its services at 0x{:X} and initializes them at 0x{:X}", Create - Finder::ImageBase(), Initialize - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable, int32_t Slots, int32_t PlayerBotPawnOffset, int32_t InventoryOffset)
 {
     static bool bSearched = false;

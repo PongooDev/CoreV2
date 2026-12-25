@@ -456,6 +456,11 @@ namespace Natives
     inline void (*UAthenaAIServiceLoot_RegisterPickupLoot)(UObject* Service, AActor* Pickup) = nullptr;
     inline void (*UAthenaAIServiceLoot_RegisterChestLoot)(UObject* Service, AActor* Container, uint8_t State) = nullptr;
     inline void (*UAthenaAIServiceLoot_RegisterSupplyDrop)(UObject* Service, AActor* SupplyDrop) = nullptr;
+    // 13.40+: UAthenaAIServiceManager makes its AIServices from a UAthenaAISettings' classes (14.20 CL-14384759 0x1F52170), then
+    // starts them (0x1F5B390: each one's own start looks for what is in the world already). Its handler of the loaded playlist
+    // (0x1F61130) calls both with the game mode's AISettings. Finder::ResolveAthenaAIServiceManagerLive.
+    inline void (*UAthenaAIServiceManager_CreateServices)(UObject* Manager, const TArray<UClass*>* Classes) = nullptr;
+    inline void (*UAthenaAIServiceManager_InitializeServices)(UObject* Manager) = nullptr;
     // 11.00: UFortAthenaBTService_PickUpLoot::OnBecomeRelevant's lea of the observer it binds to
     // AIEvaluator_Loot_InteractionExecutionStatus (CL-9562734 0x126C4D5, CL-9603448 0x126CB95): the shared
     // `mov al, 1; ret`. Finder::ResolvePhoebeLootLive.

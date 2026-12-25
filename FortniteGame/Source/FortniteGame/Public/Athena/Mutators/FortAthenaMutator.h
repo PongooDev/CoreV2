@@ -102,10 +102,12 @@ public:
     // the fog's density and colour and, 10.00+, the post-process actor class. Clears every output first and sets those whose
     // setting isn't NoOverride. 9.30's takes no PostProcessActorClass (the extra argument is ignored). From 11.01 (CL-9728272
     // slot 0x121 0x144CF50) it takes the fog's start distance after its density, as FTimeOfDayDirectOverrides has it.
+    // By 11.21 (slot 0x125 0x1519F10; also 11.20+'s zone settings mutator, 14.20 slot 0x15E 0x21B72A0) PostProcessActorClass
+    // is a TOptional like the others: it is left alone when its bIsSet, at +8, is already on (#1229).
     // Returns 2 when it overrides any, 0 otherwise or where the build has no slot (AFortAthenaMutator_TODOverride's
     // HasShouldOverrideLighting finds it).
     uint8_t FortGameStateAthena_ShouldOverrideLighting(TOptional<float>& LightIntensity, TOptional<FLinearColor>& LightColor, TOptional<float>& SkyLightIntensity,
-        TOptional<FLinearColor>& SkyLightColor, TOptional<float>& FogDensity, TOptional<float>& FogStartDistance, TOptional<FLinearColor>& FogColor, UClass*& PostProcessActorClass);
+        TOptional<FLinearColor>& SkyLightColor, TOptional<float>& FogDensity, TOptional<float>& FogStartDistance, TOptional<FLinearColor>& FogColor, TOptional<UClass*>& PostProcessActorClass);
 
     // Core's: Count of ItemDefinition to each player still in the match (the game mode's AlivePlayers) and each of
     // Core's player bots, for the give-items mutators. Returns the players given it.

@@ -63,20 +63,30 @@ bool AFortAthenaMutator_TODOverride::HasShouldOverrideLighting()
 
 uint8_t AFortAthenaMutator::FortGameStateAthena_ShouldOverrideLighting(TOptional<float>& LightIntensity, TOptional<FLinearColor>& LightColor,
     TOptional<float>& SkyLightIntensity, TOptional<FLinearColor>& SkyLightColor, TOptional<float>& FogDensity, TOptional<float>& FogStartDistance, TOptional<FLinearColor>& FogColor,
-    UClass*& PostProcessActorClass)
+    TOptional<UClass*>& PostProcessActorClass)
 {
-    PostProcessActorClass = nullptr;
+    PostProcessActorClass.Reset();
     if (!AFortAthenaMutator_TODOverride::HasShouldOverrideLighting())
     {
         return 0;
     }
+    uint8_t Result = 0;
     if (FTimeOfDayDirectOverrides::HasFogStartDistance())
     {
-        return CallVirtual<uint8_t>(this, Natives::AFortAthenaMutator_ShouldOverrideLightingIndex, &LightIntensity, &LightColor, &SkyLightIntensity, &SkyLightColor,
+        Result = CallVirtual<uint8_t>(this, Natives::AFortAthenaMutator_ShouldOverrideLightingIndex, &LightIntensity, &LightColor, &SkyLightIntensity, &SkyLightColor,
             &FogDensity, &FogStartDistance, &FogColor, &PostProcessActorClass);
     }
-    return CallVirtual<uint8_t>(this, Natives::AFortAthenaMutator_ShouldOverrideLightingIndex, &LightIntensity, &LightColor, &SkyLightIntensity, &SkyLightColor,
-        &FogDensity, &FogColor, &PostProcessActorClass);
+    else
+    {
+        Result = CallVirtual<uint8_t>(this, Natives::AFortAthenaMutator_ShouldOverrideLightingIndex, &LightIntensity, &LightColor, &SkyLightIntensity, &SkyLightColor,
+            &FogDensity, &FogColor, &PostProcessActorClass);
+    }
+    // 10.40 writes only the class (a UClass*&), the optional's first member: set it as the later builds do.
+    if (UClass* const ActorClass = PostProcessActorClass.GetValue())
+    {
+        PostProcessActorClass = ActorClass;
+    }
+    return Result;
 }
 
 bool AFortAthenaMutator::HasShouldOverrideTimeOfDay()
@@ -178,7 +188,7 @@ void UFortVolumeTimeOfDayComponent::MutatorSettingsChanged(const FPropertyOverri
     TOptional<float> FogDensity;
     TOptional<float> FogStartDistance;
     TOptional<FLinearColor> FogColor;
-    UClass* PostProcessActorClass = nullptr;
+    TOptional<UClass*> PostProcessActorClass;
     const bool bOverridesLighting = bCanOverrideLighting
         && Mutator->FortGameStateAthena_ShouldOverrideLighting(LightIntensity, LightColor, SkyLightIntensity, SkyLightColor, FogDensity, FogStartDistance, FogColor, PostProcessActorClass) != 0;
     // FTimeOfDayDirectOverrides is plain data (WithZeroConstructor): zeroed, it overrides nothing.
@@ -295,14 +305,15 @@ void UFortVolumeTimeOfDayComponent::MutatorSettingsChanged(const FPropertyOverri
         }
         Overrides->bOverrideFogColor = FogColor.IsSet();
         Overrides->OverriddenFogColor = FogColor.IsSet() ? FogColor.GetValue() : FLinearColor{};
-        Overrides->OverriddenPostProcessActorClass = PostProcessActorClass;
+        Overrides->OverriddenPostProcessActorClass = PostProcessActorClass.IsSet() ? PostProcessActorClass.GetValue() : nullptr;
         Manager->ApplyDirectOverrides(*Overrides);
     }
     Config.bShouldOverrideTimeOfDay = true;
     Config.bUseRandomTimeOfDay = bRandom;
     Volume->FlushNetDormancy();
-    UE_LOG(LogFortCreative, Log, TEXT("MutatorSettingsChanged: %s's time of day is %.1f h (speed %.2f, override %d, lighting %s) on %s"), *Volume->GetName(), Hours, Speed,
-        static_cast<int32_t>(Override), bOverridesLighting ? TEXT("overridden") : TEXT("default"), *Manager->GetName());
+    UE_LOG(LogFortCreative, Log, TEXT("MutatorSettingsChanged: %s's time of day is %.1f h (speed %.2f, override %d, lighting %s, camera filter %s) on %s"), *Volume->GetName(), Hours, Speed,
+        static_cast<int32_t>(Override), bOverridesLighting ? TEXT("overridden") : TEXT("default"),
+        PostProcessActorClass.IsSet() ? *PostProcessActorClass.GetValue()->GetName() : TEXT("none"), *Manager->GetName());
 #endif
 }
 

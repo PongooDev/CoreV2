@@ -255,6 +255,9 @@ void AFortAthenaMutator_Hydrogen::OnGamePhaseStepChanged(uint8_t GamePhaseStep)
         return;
     }
     PositionHydrogenStormShield();
+    // Once more: as the safe zones begin the game mode goes on to safe zone phase 1 a tick later (14.20 0x2020660), whose times
+    // are the playlist's zeros, and the circle would leave the first place at once.
+    GetWorld()->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateUObject(this, &AFortAthenaMutator_Hydrogen::PositionHydrogenStormShield));
     GetWorld()->GetTimerManager().SetTimer(Timers.StormActivation, FTimerDelegate::CreateLambda([WeakThis = TWeakObjectPtr<AFortAthenaMutator_Hydrogen>(this)]()
     {
         AFortAthenaMutator_Hydrogen* const Mutator = WeakThis.Get();
@@ -278,7 +281,7 @@ void AFortAthenaMutator_Hydrogen::OnGamePhaseStepChanged(uint8_t GamePhaseStep)
                     FMath::Max(static_cast<float>(Point->CheckForStormRate), 0.1f), true, 0.1f);
             }
         }
-    }), FMath::Max(static_cast<float>(SecondsTilStormActivation), 0.01f), false);
+    }), FMath::Max(static_cast<float>(SecondsTilStormActivation), 0.1f), false);
 #endif
 }
 
@@ -298,7 +301,10 @@ void AFortAthenaMutator_Hydrogen::PositionHydrogenStormShield()
     // GotoNextStormShieldNode's index: the int before its two times, which lie before ObjectiveAccoladeTag (14.20 +0x5B8).
     const int32_t Node = *reinterpret_cast<const int32_t*>(reinterpret_cast<uintptr_t>(this) + Member_ObjectiveAccoladeTag.GetOffsetChecked() - 12);
     const AActor* const From = Nodes[Node >= 0 && Node < Nodes.Num() ? Node : 0];
-    const AActor* const To = Nodes[(Node + 1) % Nodes.Num()];
+    // Until the storm sets out the circle stands at the first place: the indicator is paused for the preview then, at the route's
+    // end, and the bus flies to the first place and lets players out only inside the circle.
+    const bool bPreview = GameState->GamePhase < EAthenaGamePhase::GetSafeZones();
+    const AActor* const To = bPreview ? From : Nodes[(Node + 1) % Nodes.Num()];
     if (!From || !To)
     {
         return;

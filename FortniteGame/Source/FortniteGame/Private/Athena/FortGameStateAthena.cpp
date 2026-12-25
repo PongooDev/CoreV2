@@ -1213,8 +1213,10 @@ void AFortGameStateAthena::AddPlayerStateToGameMemberInfo(AFortPlayerStateAthena
     {
         Natives::FGameMemberInfo_PostReplicatedAdd(&Member, &MemberInfo);
     }
+    AddActiveTeamNum(TeamIndex);
     ForceNetUpdate();
-    UE_LOG(LogFortGameStateAthena, Log, TEXT("Battle Royale: %s is a game member in squad %u of team %u (%d members)"), *PlayerState->GetPlayerName(), SquadId, TeamIndex, Members.Num());
+    UE_LOG(LogFortGameStateAthena, Log, TEXT("Battle Royale: %s is a game member in squad %u of team %u (%d members, %d teams)"), *PlayerState->GetPlayerName(), SquadId, TeamIndex, Members.Num(),
+        HasActiveTeamNums() ? static_cast<const TArray<uint8_t>&>(ActiveTeamNums).Num() : 0);
 #endif
 }
 
@@ -1282,6 +1284,26 @@ void AFortGameStateAthena::RemovePlayerStateFromGameMemberInfo(AFortPlayerStateA
     {
         MemberInfo.MarkArrayDirty();
         ForceNetUpdate();
+    }
+#endif
+}
+
+void AFortGameStateAthena::AddActiveTeamNum(uint8_t TeamNum)
+{
+#if WITH_SERVER_CODE
+    if (Role != ROLE_Authority || TeamNum == 0 || !HasActiveTeamNums())
+    {
+        return;
+    }
+    TArray<uint8_t>& TeamNums = ActiveTeamNums;
+    int32_t Index = 0;
+    while (Index < TeamNums.Num() && TeamNums[Index] < TeamNum)
+    {
+        ++Index;
+    }
+    if (Index == TeamNums.Num() || TeamNums[Index] != TeamNum)
+    {
+        TeamNums.Insert(TeamNum, Index);
     }
 #endif
 }

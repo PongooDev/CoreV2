@@ -472,6 +472,19 @@ public:
     // replication reads it, so the clients' maps stayed empty and no marker the player placed was drawn (CoreV2 #522).
     DefineUStructProperty(FGameMemberInfoArray, GameMemberInfoArray)
     static bool HasGameMemberInfoArray() { return Member_GameMemberInfoArray.IsAvailable() && FGameMemberInfo::StaticStruct(); }
+    // The numbers of the teams in the match, replicated and in rising order. UFortMiniMapTeamIndicators' colour for an
+    // enemy (7.40 0x1580E00, 11.31 0x2083450) is the entry of MinimapIconColorEnemy_MultiTeam at the enemy team's place
+    // in this list without the player's own (one less for a team above it, hence the order), with 3 teams or more and a
+    // colour for each; else every enemy has MinimapIconColorEnemy. Its writer is stripped: on 7.40, 8.51, 9.41, 10.40,
+    // 11.21 and 11.31 only the constructor, the destructor and the getter (7.40 0xD891E0, 11.31 0x1573760) take its
+    // address. On 11.21 (0x15292D0), 11.31 and 12.00 AFortAthenaMutator_SpecialEvent::ResetWinConditionProgressToZero
+    // also clears the score of each team in it, so of none.
+    DefineUProperty(TArray<uint8_t>, ActiveTeamNums)
+    static bool HasActiveTeamNums() { return Member_ActiveTeamNums.IsAvailable(); }
+    // Core's name (Epic's writer is not in the client builds): TeamNum into ActiveTeamNums, as a player or bot becomes a
+    // game member. No team leaves the list again: the colours go by the place in it and by its length, so in a match of
+    // many teams the enemies would change colour as the last few teams are left (11.00+: a dead bot is no member).
+    void AddActiveTeamNum(uint8_t TeamNum);
     // 8.30's Reboot Vans (replicated): their places, states and cooldowns. The server's writer is stripped (only the game
     // state's constructor and destructor touch the array), so the clients had no vans on their map.
     DefineUStructProperty(FSpawnMachineRepDataArray, SpawnMachineRepData)

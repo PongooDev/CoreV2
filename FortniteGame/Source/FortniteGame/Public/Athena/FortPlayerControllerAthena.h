@@ -435,6 +435,8 @@ public:
     // game's start is AFortMinigame::DelayedTeleportPlayer's.
     DefineUProperty(bool, bNextRespawnInAir)
     static bool HasNextRespawnInAir() { return Member_bNextRespawnInAir.IsAvailable(); }
+    DefineUProperty(FText, ClientRespawnText)
+    static bool HasClientRespawnText() { return Member_ClientRespawnText.IsAvailable(); }
     DefineUProperty(FText, ClientIslandTravelText)
     DefineUProperty(FText, ClientTravelToCreativeHubText)
     DefineUFunction(ClientStartRespawnPreparation)
@@ -442,6 +444,10 @@ public:
     // sides, then ServerRestartPlayer, the skydive, and DeathInfo cleared.
     DefineUFunction(RespawnPlayerAfterDeath)
     DefineUFunction(ServerSetRespawnData)
+    // Core's: another place for a player who waits to respawn, as the build does it for the waiting players when the safe
+    // zone changes (14.10 0x1FC5F70: SetRespawnData 0x20B4800, then the client's notice 0x2040FB0). False for a player who
+    // isn't waiting, or who is about to come back.
+    bool UpdateRespawnPlace(const FVector& Location, const FRotator& Rotation);
     static bool HasDelayedTeleport();
     bool IsDelayedTeleporting() const { return Member_bDelayedTeleporting.IsAvailable() && static_cast<bool>(bDelayedTeleporting); }
     // The HUD's texts (from 7.10), null where the build has none.

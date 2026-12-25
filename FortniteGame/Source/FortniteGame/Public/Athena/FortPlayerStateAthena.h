@@ -131,8 +131,10 @@ struct FFortRespawnData
     DefineUProperty(FVector, RespawnLocation)
     // Where a delayed Creative teleport (#497) faces the player, with its RespawnLocation.
     DefineUProperty(FRotator, RespawnRotation)
+    DefineUProperty(float, RespawnCameraDistance)
 
 public:
+    static bool HasRespawnCameraDistance() { return Member_RespawnCameraDistance.IsAvailable(); }
     static bool IsReadable()
     {
         return Member_bRespawnDataAvailable.IsAvailable() && Member_bClientIsReady.IsAvailable() && Member_bServerIsReady.IsAvailable() && Member_RespawnLocation.IsAvailable();

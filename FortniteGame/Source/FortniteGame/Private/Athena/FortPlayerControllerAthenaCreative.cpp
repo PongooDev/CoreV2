@@ -913,6 +913,38 @@ void AFortPlayerControllerAthena::ClientStartRespawnPreparation(const FVector& R
     Params.Call(this);
 }
 
+bool AFortPlayerControllerAthena::UpdateRespawnPlace(const FVector& Location, const FRotator& Rotation)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerStateAthena* const AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(reinterpret_cast<AController*>(this)->PlayerState)));
+    AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(this);
+    if (!AthenaState || !GameMode || !AFortPlayerStateAthena::HasRespawnData() || !FindStaticFunction_ServerSetRespawnData() || !FindStaticFunction_ClientStartRespawnPreparation())
+    {
+        return false;
+    }
+    if (AFortPlayerStateAthena::HasSetDeathInfo() && FDeathInfo::HasInitialized() && !AthenaState->DeathInfo.bInitialized)
+    {
+        return false;
+    }
+    FFortRespawnData& RespawnData = AthenaState->RespawnData;
+    if (!RespawnData.bRespawnDataAvailable || (RespawnData.bClientIsReady && RespawnData.bServerIsReady) || !GameMode->IsRespawningAllowed(AthenaState))
+    {
+        return false;
+    }
+    const float CameraDistance = FFortRespawnData::HasRespawnCameraDistance() ? static_cast<float>(RespawnData.RespawnCameraDistance) : 0.0f;
+    Reflection::FParams SetData(FindStaticFunction_ServerSetRespawnData(), true);
+    if (!SetData.Set(L"RespawnLoc", Location) || !SetData.Set(L"RespawnRot", Rotation) || !SetData.Set(L"RespawnCameraDist", CameraDistance))
+    {
+        return false;
+    }
+    SetData.Call(this);
+    ClientStartRespawnPreparation(Location, Rotation, CameraDistance, FName(), HasClientRespawnText() ? static_cast<const FText&>(ClientRespawnText) : FText());
+    return true;
+#else
+    return false;
+#endif
+}
+
 bool AFortPlayerControllerAthena::StartDelayedTeleport(const FVector& Location, const FRotator& Rotation, const wchar_t* CameraBehavior, const FText* HUDReasonText)
 {
 #if WITH_SERVER_CODE

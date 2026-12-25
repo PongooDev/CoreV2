@@ -582,9 +582,11 @@ void AFortAthenaMutator_Cobalt::TeleportPlayersToStormShields()
 {
 #if WITH_SERVER_CODE
     // Each team's players skydive in over their side of the shield, side by side. A player without a pawn comes back
-    // through the respawn, which the intact CalculateRespawnData (slot 0xE7) puts in their fight's shield.
+    // through the respawn, which the intact CalculateRespawnData (slot 0xE7) puts in their fight's shield: the last round's
+    // for one who died before ActiveRound changed, as the death stores the place, so theirs is stored anew.
     const float Height = static_cast<const FScalableFloat&>(HeightOfSpawnIntoNewStormShield).GetValueAtLevel(0.0f);
     const float TeamSpacing = static_cast<const FScalableFloat&>(DistanceBetweenPlayersOfSameTeamDuringRespawn).GetValueAtLevel(0.0f);
+    float Spacing = TeamSpacing;
     int32_t Teleported = 0;
     // Best guess at Epic's site for the two: no build on hand keeps their caller.
     const bool bResetInventory = ActiveRound != FirstRound && HasInventoryReset() && static_cast<const FScalableFloat&>(ResetPlayerInventoryBetweenRounds).GetValueAtLevel(0.0f) != 0.0f;
@@ -643,18 +645,31 @@ void AFortAthenaMutator_Cobalt::TeleportPlayersToStormShields()
                     Bot->SkydiveIntoStormShield(this);
                 }
                 AFortPlayerPawnAthena* Pawn = Controller ? Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(static_cast<APawn*>(Controller->Pawn))) : nullptr;
-                if (!Pawn)
+                const bool bWaitsToRespawn = !Pawn || Pawn->IsDead();
+                AFortPlayerControllerAthena* const Player = bWaitsToRespawn ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Controller)) : nullptr;
+                if (bWaitsToRespawn && !Player)
                 {
                     continue;
                 }
                 // The curve tables of 14.10's Operation: Knockout have no row for the distance, so it is the bare 1 there: a team's
                 // third and fourth had no room, TeleportTo refused them and they died where they had stood. No closer than
                 // two pawns wide.
-                const UCapsuleComponent* const Capsule = reinterpret_cast<ACharacter*>(Pawn)->CapsuleComponent;
-                const float Spacing = FMath::Max(TeamSpacing, Capsule ? Capsule->GetScaledCapsuleRadius() * 4.0f : 0.0f);
+                if (const UCapsuleComponent* const Capsule = !bWaitsToRespawn ? reinterpret_cast<ACharacter*>(Pawn)->CapsuleComponent : nullptr)
+                {
+                    Spacing = FMath::Max(TeamSpacing, Capsule->GetScaledCapsuleRadius() * 4.0f);
+                }
                 const float Offset = (static_cast<float>(Member) - static_cast<float>(States.Num() - 1) * 0.5f) * Spacing;
                 const FVector Location = FVector(Point.X, Point.Y, Height) + Across * Offset;
                 const FRotator Rotation(0.0f, Yaw, 0.0f);
+                if (Player)
+                {
+                    if (Player->UpdateRespawnPlace(Location, Rotation))
+                    {
+                        UE_LOG(LogFortCobalt, Log, TEXT("Knockout: round %d, %s waits to respawn and comes back at (%.0f, %.0f, %.0f)"), static_cast<int32_t>(ActiveRound), *Player->GetName(), Location.X,
+                            Location.Y, Location.Z);
+                    }
+                    continue;
+                }
                 if (HoldingTeleport)
                 {
                     FSynchronizedTeleportPlayer& Held = HeldPlayers[HeldPlayers.AddDefaulted()];

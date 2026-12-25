@@ -7396,6 +7396,7 @@ UFortServerBotManagerAthena* AFortGameModeAthena::NewServerBotManager(UClass* In
     ServerBotManager = reinterpret_cast<UObject*>(Manager);
     Manager->CachedGameMode = this;
     Manager->CachedGameState = AthenaGameStateOf(this);
+    Manager->CacheAIPopulationTracker(GetWorld());
     return Manager;
 #else
     return nullptr;
@@ -7440,6 +7441,7 @@ UObject* AFortGameModeAthena::CreateServerBotManager(UClass* InServerBotManagerC
     }
     Manager->CachedGameMode = this;
     Manager->CachedGameState = AthenaGameStateOf(this);
+    Manager->CacheAIPopulationTracker(GetWorld());
     if (IsServerBotManagerWaitingForPlaylist())
     {
         ServerBotManagerWaitingForPlaylist = FWeakObjectPtr();

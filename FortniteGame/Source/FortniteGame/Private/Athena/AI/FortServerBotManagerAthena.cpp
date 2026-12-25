@@ -7,6 +7,7 @@
 #include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/AI/FortAthenaAIBotCustomizationData.h"
 #include "Athena/AI/FortAthenaAIBotNameData.h"
+#include "Athena/AI/AthenaAISystem.h"
 #include "Athena/AI/AthenaNavSystem.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/AI/Systems/AthenaAIServiceLoot.h"
@@ -394,6 +395,24 @@ void UFortServerBotManagerAthena::CheckForBotBrainActivation()
         World->GetTimerManager().SetTimer(CheckBotReadyTimerHandle, FTimerDelegate::CreateUObject(this, &UFortServerBotManagerAthena::StartWaitingBotBrains), 1.0f, true);
     }
     UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale navigation: %s"), *UAthenaNavSystem::DescribeNavigationData(World));
+#endif
+}
+
+void UFortServerBotManagerAthena::CacheAIPopulationTracker(const UWorld* World)
+{
+#if WITH_SERVER_CODE
+    if (!Member_CachedAIPopulationTracker.IsAvailable() || !UAthenaAISystem::HasAIPopulationTracker() || CachedAIPopulationTracker)
+    {
+        return;
+    }
+    if (UAthenaAISystem* const AISystem = UAthenaAISystem::Get(World))
+    {
+        CachedAIPopulationTracker = static_cast<UObject*>(AISystem->AIPopulationTracker);
+    }
+    if (!CachedAIPopulationTracker)
+    {
+        UE_LOG(LogAthenaBots, Warning, TEXT("Battle Royale bots: the world's AI system has no AIPopulationTracker for %s"), *GetName());
+    }
 #endif
 }
 

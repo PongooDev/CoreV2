@@ -236,6 +236,11 @@ public:
     // PlayerBots, null where Finder::ResolveBotRestartInAirLive didn't find it. 14.30 (CL-14456520) moves it to the
     // UAthenaAIPopulationTracker.
     DefineUProperty(UObject*, CachedAIPopulationTracker)
+    // Sets CachedAIPopulationTracker to the world's AI system's. Everything left in 14.30 only reads it, and without it
+    // SetBotMutator (0x214D140), the removal of a dead bot (0x213FBB0), KillBots (0x213F550) and the weapon's owner count
+    // (0x213B2E0, 0x2140490) log "No CachedAIPopulationTracker present!" and return. Core's name: Epic's site is stripped,
+    // most likely the setup that also fills CachedGameMode.
+    void CacheAIPopulationTracker(const UWorld* World);
     const TStructArray<FFortServerBotInfo>* GetPlayerBots() const;
     // A bot that died before its restart: its controller is on its way out, and the list keeps plain pointers.
     void RemovePlayerBotRestartLeft(const AFortAthenaAIBotController* BotController);

@@ -60,6 +60,11 @@ public:
     DefineUProperty(UAthenaAIServiceManager*, AIServiceManager)
     static bool HasAIServiceManager() { return StaticClass() && Member_AIServiceManager.IsAvailable(); }
 
+    // 14.30+: the match's bots (its PlayerBots and NoneAthenaParticipantBots, which the server bot manager kept before).
+    // The constructor makes it.
+    DefineUProperty(UObject*, AIPopulationTracker)
+    static bool HasAIPopulationTracker() { return StaticClass() && Member_AIPopulationTracker.IsAvailable(); }
+
     // The world's AI system when it is a UAthenaAISystem, else null (builds before 6.x, Save the World's worlds).
     static UAthenaAISystem* Get(const UWorld* World);
     // Where the match's AI settings arrive after the world began play (Core's playlist steps, after the map loaded),

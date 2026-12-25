@@ -15434,8 +15434,14 @@ bool Finder::ResolvePendingTileSizeLive()
     // `mov eax, [r15+0F8h] (PendingDirtyTiles.Num()); mov edi, r12d; ...; lea esi, [rax-1]; ...; test esi, esi; js;
     // movsxd rbx, esi; shl rbx, 5`. A size that is no power of two has no shift there and stays unread.
     const uint32_t Num = static_cast<uint32_t>(Natives::FRecastNavMeshGenerator_ActiveTiles - 0x20 + 8);
-    const uintptr_t Site = FindInstruction(Finder::TextBegin(), Finder::TextEnd(), { 0x41, 0x8B, 0x87, static_cast<int32_t>(Num & 0xFF), static_cast<int32_t>((Num >> 8) & 0xFF), 0x00, 0x00, 0x41, 0x8B, 0xFC,
+    // 14.30 (CL-14456520 0x534A1C0) has the generator in r14 and the zero in r13d.
+    uintptr_t Site = FindInstruction(Finder::TextBegin(), Finder::TextEnd(), { 0x41, 0x8B, 0x87, static_cast<int32_t>(Num & 0xFF), static_cast<int32_t>((Num >> 8) & 0xFF), 0x00, 0x00, 0x41, 0x8B, 0xFC,
         0x44, 0x89, 0x64, 0x24, -1, 0x89, 0x44, 0x24, -1, 0x8D, 0x70, 0xFF, 0x89, 0x74, 0x24, -1, 0x85, 0xF6, 0x0F, 0x88, -1, -1, -1, -1, 0x48, 0x63, 0xDE, 0x48, 0xC1, 0xE3, -1 });
+    if (!Site)
+    {
+        Site = FindInstruction(Finder::TextBegin(), Finder::TextEnd(), { 0x41, 0x8B, 0x86, static_cast<int32_t>(Num & 0xFF), static_cast<int32_t>((Num >> 8) & 0xFF), 0x00, 0x00, 0x41, 0x8B, 0xFD,
+            0x44, 0x89, 0x6C, 0x24, -1, 0x89, 0x44, 0x24, -1, 0x8D, 0x70, 0xFF, 0x89, 0x74, 0x24, -1, 0x85, 0xF6, 0x0F, 0x88, -1, -1, -1, -1, 0x48, 0x63, 0xDE, 0x48, 0xC1, 0xE3, -1 });
+    }
     if (!Site || Byte(Site + 40) > 12)
     {
         Log::Info(L"Finder: the size of the navmesh generator's waiting tiles not read");

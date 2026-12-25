@@ -138,16 +138,30 @@ static void GetFireNeighbors(const AActor* Actor, TArray<AActor*>& OutActors)
 // place that keeps them. Both run once per call, in that order, on the game thread.
 static TArray<AActor*> AttachedNeighbors;
 
-// UFortCurieFirePropagationManager's entry for an actor that something next to it burns (13.20, unreflected): how many do,
-// their connections, their weight, and the interact 13.00 begins on it with no magnitude. Tick lights only what has one.
-struct FFortCurieFireNeighbor
+// The value of UFortCurieFirePropagationManager's FireNeighborHandleToSupportingFireMap (unreflected, Epic's names from
+// 21.40): for an actor that something next to it burns, how many do (21.40 has a set of them), their connections, their
+// weight, and the interact 13.00 begins on it with no magnitude. Tick lights only what has one.
+struct FFortFireNeighborData
 {
-    int32_t NumBurning = 0;
-    int32_t NumConnections = 0;
-    float Weight = 0.0f;
-    int32_t InteractHandle = 0;
+    int32_t NumIgnitedNeighbors = 0;
+    int32_t ConnectivityPointSum = 0;
+    float UpwardMobilitySum = 0.0f;
+    int32_t ZeroMagnitudeInteractHandle = 0;
 };
-static_assert(sizeof(FFortCurieFireNeighbor) == 0x10);
+static_assert(sizeof(FFortFireNeighborData) == 0x10);
+
+// 14.20 (CL-14354056): NotifyElementDetached (0x24A5A40) ends the interact at +0x10, and nothing the build kept reads what
+// is new at +0xC, where 21.40 has this bool. With an element of the wrong size (0x24 bytes there) the hash chains of the
+// build's map break and its Find never ends.
+struct FFortFireNeighborData1420
+{
+    int32_t NumIgnitedNeighbors = 0;
+    int32_t ConnectivityPointSum = 0;
+    float UpwardMobilitySum = 0.0f;
+    bool bHasPendingZeroMagnitudeInteract = false;
+    int32_t ZeroMagnitudeInteractHandle = 0;
+};
+static_assert(sizeof(FFortFireNeighborData1420) == 0x14);
 
 static Finder::FFortCurieSpatialManagerCalls InlinedCalls;
 static uintptr_t OriginalAddToFire = 0;
@@ -155,7 +169,8 @@ static uintptr_t OriginalAddToFire = 0;
 // What 13.00's NotifyElementAttached does with each neighbour CanPropagateBetweenActors lets through (0x21BBE0C to
 // 0x21BC016), gone from 13.20 with the inlined stub. NotifyElementDetached there still takes both back. Left out: the
 // interact without magnitude 13.00 then begins on a neighbour's first fire (0x21BC0B6), which lights nothing.
-static void AddFireNeighbors(uint8_t* FirePropagationManager, const AActor* Actor, const TArray<AActor*>& Neighbors)
+template <typename FEntry>
+static void AddFireNeighborsOfSize(uint8_t* FirePropagationManager, const AActor* Actor, const TArray<AActor*>& Neighbors)
 {
     UBuildingStructuralSupportSystem* const StructuralSupportSystem = UBuildingStructuralSupportSystem::GetCurrent(reinterpret_cast<const UObject*>(FirePropagationManager));
     if (!InlinedCalls.UpdateNeighbor || !StructuralSupportSystem)
@@ -163,10 +178,10 @@ static void AddFireNeighbors(uint8_t* FirePropagationManager, const AActor* Acto
         return;
     }
     using FIsPlayerBuilt = bool (*)(const void*, const AActor*);
-    using FUpdateNeighbor = void (*)(void*, UBuildingStructuralSupportSystem*, FFortCurieFireNeighbor*, AActor*, const AActor*, bool, bool);
+    using FUpdateNeighbor = void (*)(void*, UBuildingStructuralSupportSystem*, FEntry*, AActor*, const AActor*, bool, bool);
     const FIsPlayerBuilt IsPlayerBuilt = reinterpret_cast<FIsPlayerBuilt>(InlinedCalls.IsPlayerBuilt);
     TArray<FObjectKey>& ActorNeighbors = reinterpret_cast<TMap<FObjectKey, TArray<FObjectKey>>*>(FirePropagationManager + InlinedCalls.NeighborsOffset)->FindOrAdd(FObjectKey(reinterpret_cast<const UObject*>(Actor)));
-    TMap<FObjectKey, FFortCurieFireNeighbor>& Entries = *reinterpret_cast<TMap<FObjectKey, FFortCurieFireNeighbor>*>(FirePropagationManager + InlinedCalls.NeighborEntriesOffset);
+    TMap<FObjectKey, FEntry>& Entries = *reinterpret_cast<TMap<FObjectKey, FEntry>*>(FirePropagationManager + InlinedCalls.NeighborEntriesOffset);
     const bool bPlayerBuilt = IsPlayerBuilt(FirePropagationManager, Actor);
     for (AActor* const Neighbor : Neighbors)
     {
@@ -179,6 +194,25 @@ static void AddFireNeighbors(uint8_t* FirePropagationManager, const AActor* Acto
         ActorNeighbors.Add(Key);
         reinterpret_cast<FUpdateNeighbor>(InlinedCalls.UpdateNeighbor)(FirePropagationManager, StructuralSupportSystem, &Entries.FindOrAdd(Key), Neighbor, Actor, true,
             bPlayerBuilt && IsPlayerBuilt(FirePropagationManager, Neighbor));
+    }
+}
+
+// Whether an entry of the build's has a size Core knows.
+static bool HasKnownNeighborEntry()
+{
+    return InlinedCalls.NeighborEntrySize == static_cast<int32_t>(sizeof(FFortFireNeighborData)) || InlinedCalls.NeighborEntrySize == static_cast<int32_t>(sizeof(FFortFireNeighborData1420));
+}
+
+// An entry of another size is left out: Tick then drops the neighbour, and the fire stays where it is.
+static void AddFireNeighbors(uint8_t* FirePropagationManager, const AActor* Actor, const TArray<AActor*>& Neighbors)
+{
+    if (InlinedCalls.NeighborEntrySize == static_cast<int32_t>(sizeof(FFortFireNeighborData)))
+    {
+        AddFireNeighborsOfSize<FFortFireNeighborData>(FirePropagationManager, Actor, Neighbors);
+    }
+    else if (InlinedCalls.NeighborEntrySize == static_cast<int32_t>(sizeof(FFortFireNeighborData1420)))
+    {
+        AddFireNeighborsOfSize<FFortFireNeighborData1420>(FirePropagationManager, Actor, Neighbors);
     }
 }
 #endif
@@ -259,7 +293,11 @@ static void HookInlinedCalls(const Finder::FFortCurieSpatialManagerCalls& Calls)
     const bool bJoin = OriginalAddToFire
         && Hooks::RedirectCall(L"UFortCurieFirePropagationManager::NotifyElementAttached's neighbours (joined fire)", Calls.AddToFireAttached, reinterpret_cast<void*>(AddToFireCall));
     const bool bTick = Hooks::RedirectCall(L"UFortCurieSpatialManager::GetActorsInBounds (fire's Tick, inlined)", Calls.GetAttachedActorsTick, reinterpret_cast<void*>(GetAttachedActorsCall));
-    if (bFind && bKeep && bJoin && bTick && Calls.UpdateNeighbor)
+    if (Calls.UpdateNeighbor && !HasKnownNeighborEntry())
+    {
+        Log::Error(L"Fire: this build's entry for a neighbour of a fire is 0x{:X} bytes, a size Core doesn't know: fire doesn't spread between buildings", Calls.NeighborEntrySize);
+    }
+    else if (bFind && bKeep && bJoin && bTick && Calls.UpdateNeighbor)
     {
         Log::Info(L"Fire: a burning building finds the buildings around it again (UFortCurieSpatialManager's stripped members, inlined on this build)");
     }

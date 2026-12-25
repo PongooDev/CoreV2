@@ -489,6 +489,8 @@ namespace Finder
         void* UpdateNeighbor = nullptr;
         ptrdiff_t NeighborsOffset = 0;
         ptrdiff_t NeighborEntriesOffset = 0;
+        // The size of an entry in that second map: 0x10 up to 14.10, 0x14 on 14.20.
+        int32_t NeighborEntrySize = 0;
     };
     bool ResolveFortCurieSpatialManagerLive(FFortCurieSpatialManagerCalls& OutCalls);
     // 13.00+: what the build keeps around the two stripped links between burning grass and burning buildings

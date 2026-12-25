@@ -13,6 +13,7 @@
 #include "Net/DataBunch.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
+#include "UObject/ObjectKey.h"
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectArray.h"
 #include "UObject/UObjectGlobals.h"
@@ -13205,6 +13206,36 @@ bool Finder::ResolveSharedAnimLive(ptrdiff_t RepSharedAnimInfoOffset)
     return true;
 }
 
+// The size of the values in a TMap<FObjectKey, ...>, from the loop of the map's Find: it compares the key at the start of
+// an element and goes on with the element's HashNextId, which comes right after the value. 0 when Function isn't such a
+// Find, or its elements aren't as long as the key, that value and the two hash members.
+static int32_t ObjectKeyMapValueSize(uintptr_t Function)
+{
+    const uintptr_t End = IsInText(Function) && Finder::FunctionStart(Function) == Function ? Finder::FunctionEnd(Function) : 0;
+    if (!End || End - Function > 0x200)
+    {
+        return 0;
+    }
+    int32_t Stride = 0;
+    int32_t HashNextId = 0;
+    // 13.20 (0xA0A500) to 14.10 (0xFC1140): shl rcx, 5; cmp [rcx+rdx], esi; jnz; cmp [rcx+rdx+4], ebx; jz; mov eax,
+    // [rcx+rdx+18h]; cmp eax, -1.
+    if (const uintptr_t Shifted = FindInstruction(Function, End, { 0x48, 0xC1, 0xE1, -1, 0x39, 0x34, 0x11, 0x75, -1, 0x39, 0x5C, 0x11, 0x04, 0x74, -1, 0x8B, 0x44, 0x11, -1, 0x83, 0xF8, 0xFF }))
+    {
+        Stride = 1 << (Byte(Shifted + 3) & 0x1F);
+        HashNextId = Byte(Shifted + 18);
+    }
+    // 14.20 (0x2495C70): lea rdx, [rcx+rcx*8]; cmp [r8+rdx*4], esi; jnz; cmp [r8+rdx*4+4], edi; jz; mov eax,
+    // [r8+rdx*4+1Ch]; cmp eax, -1.
+    else if (const uintptr_t Scaled = FindInstruction(Function, End, { 0x48, 0x8D, 0x14, 0xC9, 0x41, 0x39, 0x34, 0x90, 0x75, -1, 0x41, 0x39, 0x7C, 0x90, 0x04, 0x74, -1, 0x41, 0x8B, 0x44, 0x90, -1, 0x83, 0xF8, 0xFF }))
+    {
+        Stride = 9 * 4;
+        HashNextId = Byte(Scaled + 21);
+    }
+    const int32_t ValueSize = HashNextId - static_cast<int32_t>(sizeof(FObjectKey));
+    return ValueSize > 0 && Stride == HashNextId + 2 * static_cast<int32_t>(sizeof(int32_t)) ? ValueSize : 0;
+}
+
 // 13.20 (CL-13777676): UFortCurieFirePropagationManager::NotifyElementAttached 0x225C310 and Tick 0x22670B0 with
 // UFortCurieSpatialManager's stubs inlined (see FFortCurieSpatialManagerCalls).
 static bool ResolveInlinedFortCurieSpatialManager(uintptr_t Attached, uintptr_t Tick, Finder::FFortCurieSpatialManagerCalls& OutCalls)
@@ -13313,19 +13344,24 @@ static bool ResolveInlinedFortCurieSpatialManager(uintptr_t Attached, uintptr_t 
     const uintptr_t UpdateFunction = Update ? Finder::RelativeTarget(Update + 10, 1, 5) : 0;
     const ptrdiff_t EntriesOffset = Entries ? Byte(Entries + 3) : 0;
     const ptrdiff_t NeighborsOffset = Neighbors ? *reinterpret_cast<const int32_t*>(Neighbors + 3) : 0;
-    if (IsInText(UpdateFunction) && EntriesOffset > 0 && NeighborsOffset == EntriesOffset + static_cast<ptrdiff_t>(sizeof(TMap<int32_t, int32_t>)))
+    // The look-up of the actor's own entry, the next call that takes that map (0x225D874, 14.20 0x24A6098: lea rcx,
+    // [rbx+68h]; call).
+    const uintptr_t Find = Entries ? FindInstruction(Entries, (std::min)(Entries + 0x80, DetachedEnd), { 0x48, 0x8D, 0x4B, static_cast<int32_t>(EntriesOffset), 0xE8 }) : 0;
+    const int32_t EntrySize = Find ? ObjectKeyMapValueSize(Finder::RelativeTarget(Find + 4, 1, 5)) : 0;
+    if (IsInText(UpdateFunction) && EntriesOffset > 0 && EntrySize > 0 && NeighborsOffset == EntriesOffset + static_cast<ptrdiff_t>(sizeof(TMap<int32_t, int32_t>)))
     {
         OutCalls.IsPlayerBuilt = reinterpret_cast<void*>(Finder::RelativeTarget(Tests[0], 1, 5));
         OutCalls.UpdateNeighbor = reinterpret_cast<void*>(UpdateFunction);
         OutCalls.NeighborsOffset = NeighborsOffset;
         OutCalls.NeighborEntriesOffset = EntriesOffset;
-        Log::Info(L"Finder: UFortCurieFirePropagationManager's neighbours are at +0x{:X}, their entries at +0x{:X}, counted by 0x{:X} (NotifyElementDetached 0x{:X})", NeighborsOffset, EntriesOffset,
-            UpdateFunction - Finder::ImageBase(), Detached - Finder::ImageBase());
+        OutCalls.NeighborEntrySize = EntrySize;
+        Log::Info(L"Finder: UFortCurieFirePropagationManager's neighbours are at +0x{:X}, their entries (0x{:X} bytes each) at +0x{:X}, counted by 0x{:X} (NotifyElementDetached 0x{:X})", NeighborsOffset,
+            EntrySize, EntriesOffset, UpdateFunction - Finder::ImageBase(), Detached - Finder::ImageBase());
     }
     else
     {
-        Log::Error(L"Finder: UFortCurieFirePropagationManager::NotifyElementDetached 0x{:X} doesn't show its neighbour maps (+0x{:X}, +0x{:X}) and their count 0x{:X}: fire doesn't spread between buildings",
-            Detached ? Detached - Finder::ImageBase() : 0, NeighborsOffset, EntriesOffset, UpdateFunction ? UpdateFunction - Finder::ImageBase() : 0);
+        Log::Error(L"Finder: UFortCurieFirePropagationManager::NotifyElementDetached 0x{:X} doesn't show its neighbour maps (+0x{:X}, +0x{:X}), the size of their entries (0x{:X}) and their count 0x{:X}: fire doesn't spread between "
+            L"buildings", Detached ? Detached - Finder::ImageBase() : 0, NeighborsOffset, EntriesOffset, EntrySize, UpdateFunction ? UpdateFunction - Finder::ImageBase() : 0);
     }
     OutCalls.IsPlayerBuiltAttached = reinterpret_cast<uint8_t*>(Tests[0]);
     OutCalls.MoveNeighborsAttached = reinterpret_cast<uint8_t*>(Moves[0]);

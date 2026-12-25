@@ -682,6 +682,7 @@ static void InstallHooks()
         FSlowHeartBeatScope SuspendHeartBeat;
         // A build that isn't held at UEngine::Start loads its first map before the detector starts (FEngineLoop::Init).
         UEngine::SuspendHeartBeatDuringLoadMap();
+        CrashLog::LogEngineHangs();
         FCommandLine::CheckServerSwitches();
         // Battle Royale servers register with the matchmaking service after "Dedicated Server Ready!" (Core-Docs
         // Athena-Boot-1.7.2.md §1 B7).

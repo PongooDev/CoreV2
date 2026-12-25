@@ -3,7 +3,10 @@
 #include "Log.h"
 
 #if WITH_SERVER_CODE
+#include "CoreGlobals.h"
 #include "Engine/ActorChannel.h"
+#include "Finder.h"
+#include "Misc/OutputDeviceRedirector.h"
 #include "Natives.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
@@ -15,6 +18,7 @@
 #include <atomic>
 #include <csignal>
 #include <cstdlib>
+#include <cwchar>
 #include <string>
 #include <vector>
 
@@ -40,8 +44,8 @@ static thread_local bool bInHandler = false;
 // survives can't use up the crashes' lines.
 // Later builds don't survive a hang: FThreadHeartBeat::OnHang (9.10 0x1D84B60, 14.00 0x32AEC60) writes the stack to the
 // engine's log and calls FPlatformMisc::RequestExit(true), which ends the process with no exception. 12.61, 13.00 and
-// 14.00 servers ended so after 30 s without a heartbeat. Core's log just stops there; FortniteGame.log has the
-// "Hang detected on GameThread" line.
+// 14.00 servers ended so after 30 s without a heartbeat. FortniteGame.log has the "Hang detected on GameThread" line, and
+// LogEngineHangs below copies it.
 static constexpr DWORD EngineErrorReportCode = 1;
 // Later engines raise a code of their own for each kind, with a pointer to an FAssertInfo { const TCHAR* ErrorMessage;
 // int32 NumStackFramesToIgnore; } as the one argument: 11.11 CL-10082788's fatal errors are 0x4000 (0x2344C70), its GPU
@@ -406,6 +410,75 @@ static void __cdecl OnInvalidParameter(const wchar_t*, const wchar_t*, const wch
     LogRuntimeError(L"A C runtime function was given an invalid parameter");
     // What the runtime does without a handler.
     __fastfail(FAST_FAIL_INVALID_ARG);
+}
+#endif
+
+#if WITH_SERVER_CODE
+// FThreadHeartBeat::OnHang (14.20 0x33C0BF0) logs the hung thread's stack from FHeartBeatThread, before it ends the server
+// ([Core.System] HangsAreFatal), and the thread runs again by then. From 1.7.2 to 14.20 the report is "Hang detected on %s
+// (thread hasn't sent a heartbeat for %.2f seconds):", a line for each frame ("  0x<address> <module>!UnknownFunction []"),
+// and "Hang detected on %s:" with the first 512 characters of those lines again. Core's log gets the frames as
+// module+offset, as a crash's stack.
+class FOutputDeviceHangReport final : public FOutputDevice
+{
+public:
+    void Serialize(const wchar_t* V, int32_t Verbosity, const FName& Category) override
+    {
+        if (!V)
+        {
+            return;
+        }
+        const uint32_t ThreadId = GetCurrentThreadId();
+        if (StartsWith(V, L"Hang detected on "))
+        {
+            if (ReportingThreadId.exchange(0) == ThreadId)
+            {
+                Log::Error(L"Engine: {}", Report);
+                return;
+            }
+            Report = V;
+            NumFrames = 0;
+            ReportingThreadId = ThreadId;
+        }
+        else if (ReportingThreadId == ThreadId && StartsWith(V, L"  0x"))
+        {
+            Report += std::format(L"\n    #{:02} {}", NumFrames++, Describe(std::wcstoull(V + 2, nullptr, 16)));
+        }
+    }
+
+    // The log hands such a device each line on the thread that logs it (older engines as OnHang flushes the log). Any other
+    // waits for the game thread.
+    bool CanBeUsedOnAnyThread() const override { return true; }
+    bool CanBeUsedOnMultipleThreads() const override { return true; }
+
+private:
+    static bool StartsWith(const wchar_t* Line, std::wstring_view Start)
+    {
+        return std::wcsncmp(Line, Start.data(), Start.size()) == 0;
+    }
+
+    // The thread in the middle of a report (only FHeartBeatThread writes one), the only one that touches the other two.
+    std::atomic<uint32_t> ReportingThreadId = 0;
+    std::wstring Report;
+    int32_t NumFrames = 0;
+};
+
+void CrashLog::LogEngineHangs()
+{
+    if (!Natives::GetGlobalLogSingleton || !Natives::FOutputDeviceRedirector_AddOutputDevice)
+    {
+        return;
+    }
+    // The log calls the device for every line: a virtual in another place would end the server.
+    if (!Finder::HasOutputDeviceLayout(GLog))
+    {
+        Log::Warning(L"CrashLog: this build's FOutputDevice isn't laid out as Core's, a hang is only reported in the engine's own log");
+        return;
+    }
+    // Never destroyed: the engine's log keeps it to the end of the process, and only tears it down.
+    static FOutputDeviceHangReport* const Device = new FOutputDeviceHangReport();
+    GLog->AddOutputDevice(Device);
+    Log::Info(L"CrashLog: the engine's report of a hung thread is copied here");
 }
 #endif
 

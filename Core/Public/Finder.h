@@ -10,6 +10,7 @@
 class ABuildingSMActor;
 class UBuildingStructuralSupportSystem;
 class UClass;
+class FOutputDeviceRedirector;
 class UFunction;
 class UObject;
 struct FVector;
@@ -430,6 +431,8 @@ namespace Finder
     int32_t DeployToVehicleOnOpenParachuteSlot(ptrdiff_t RoleOffset, ptrdiff_t SkydiveFlagsOffset, ptrdiff_t VehicleClassOffset, bool& bOutStripped);
     // Whether the function, or one it calls or jumps to directly, calls virtual slot Slot ([reg+Slot*8]).
     bool ReachesVirtualSlot(uintptr_t Function, int32_t Slot);
+    // Whether the build's FOutputDevice has its virtuals where Core's has them (Misc/OutputDevice.h), from GLog's own.
+    bool HasOutputDeviceLayout(const FOutputDeviceRedirector* Log);
     // 9.10+: AFortPlayerController::ForceEquipValidWeapon's slot, the one after SetFirstPersonCamera's (21.40 slots 724
     // and 725; 9.10 0x2C1 and 0x2C2, 9.20 0x2C4 and 0x2C5). -1 without the UFunction.
     int32_t ForceEquipValidWeaponSlot();

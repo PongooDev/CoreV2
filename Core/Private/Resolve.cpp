@@ -22697,6 +22697,28 @@ bool Finder::ReachesVirtualSlot(uintptr_t Function, int32_t Slot)
     return false;
 }
 
+bool Finder::HasOutputDeviceLayout(const FOutputDeviceRedirector* Log)
+{
+    // FOutputDeviceRedirector is a device too, and passes what it gets on to the same virtual of each of its devices. The
+    // same on 1.7.2 (0x43DFC48), 4.1, 5.41, 6.00, 7.40, 8.51, 9.41, 10.40, 11.21, 11.31, 12.00 to 12.61 and 13.00 to 14.20
+    // (0x7295F00): 1 Serialize with the time, 2 without (it calls 1), 3 Flush, 4 TearDown, 7 CanBeUsedOnAnyThread, which
+    // PanicFlushThreadedLogs (9, from 6.00 on 10) asks before it flushes a device. 8 is CanBeUsedOnMultipleThreads from 6.00,
+    // where AddOutputDevice asks for it; the redirector's own functions follow on before, and nothing asks a device for them.
+    const uintptr_t* const Virtuals = IsReadable(Log, sizeof(void*)) ? *reinterpret_cast<const uintptr_t* const*>(Log) : nullptr;
+    if (!IsReadable(Virtuals, 11 * sizeof(uintptr_t)) || !ReachesVirtualSlot(Virtuals[2], 1) || !ReachesVirtualSlot(Virtuals[3], 3) || !ReachesVirtualSlot(Virtuals[4], 4))
+    {
+        return false;
+    }
+    for (int32_t Slot = 8; Slot <= 10; ++Slot)
+    {
+        if (ReachesVirtualSlot(Virtuals[Slot], 7) && ReachesVirtualSlot(Virtuals[Slot], 3))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 int32_t Finder::VehicleOnExitVehicleSlot(void** InterfaceVTable, int32_t SeatWeaponEnterSlot)
 {
     // OnEnterVehicle: 9.10 (CL-6573057) AFortAthenaVehicle's interface slot 11 (0x105A5E0) calls the seat's

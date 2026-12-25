@@ -1093,6 +1093,7 @@ void AFortPlayerControllerAthena::PostLobbyIslandTeleport(AFortPlayerPawn* Playe
     }
     // The same pawn arrives, where Epic's stripped trip would have given a new one: no island speed or flight in the hub.
     ResetCreativeMovementState();
+    RemoveMutatorZoneEffects();
     // What they picked up or took from the Creative inventory stays on the island (#499): a game's end resets its
     // players (AFortMinigame::ClearPlayerInventory), but a player who leaves for the hub, during a game or outside one,
     // isn't one of its players any more. 7.20 strips both this function and ClearDroppableItems, and nothing in the image
@@ -1407,6 +1408,31 @@ void AFortPlayerControllerAthena::ResetCreativeMovementState()
     if (StopCreativeFlight(this))
     {
         UE_LOG(LogFortCreative, Log, TEXT("Creative: %s stops flying (ServerCreativeStopFly, ClientCreativeStopFly)"), *PlayerNameOf(this));
+    }
+#endif
+}
+
+void AFortPlayerControllerAthena::RemoveMutatorZoneEffects()
+{
+#if WITH_SERVER_CODE
+    // The Mutator Zone (Device_Floor_NoWeaponZone and its wall and ceiling) puts GE_Device_MutatorZone_NoWeapon and
+    // _NoBuilding (Infinite, stacking) on a player inside. Its end overlap takes one stack off, and only from a player its
+    // team and class options still take (14.20: Affects Target, then the use restriction's State Checks): one who has their
+    // team from before the game back, or has left the game, keeps both. A new pawn doesn't lose them either: they are on
+    // the player state's ability system.
+    AFortPlayerState* FortPlayerState = Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(reinterpret_cast<AController*>(this)->PlayerState)));
+    UAbilitySystemComponent* AbilitySystem = Role == ROLE_Authority && FortPlayerState && UAbilitySystemComponent::FindStaticFunction_RemoveActiveEffectsWithTags()
+        ? static_cast<UAbilitySystemComponent*>(FortPlayerState->AbilitySystemComponent) : nullptr;
+    const FName ZoneTag(L"GameplayEffect.Trap.MutatorZone", FNAME_Find);
+    if (!AbilitySystem || ZoneTag.IsNone())
+    {
+        return;
+    }
+    FGameplayTagContainer Tags;
+    Tags.AddTag(FGameplayTag(ZoneTag));
+    if (const int32_t Removed = AbilitySystem->RemoveActiveEffectsWithTags(Tags))
+    {
+        UE_LOG(LogFortCreative, Log, TEXT("Creative: %s loses %d effects of a Mutator Zone"), *PlayerNameOf(this), Removed);
     }
 #endif
 }

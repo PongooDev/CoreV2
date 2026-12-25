@@ -525,6 +525,9 @@ public:
     // Modulator's GE_Toy_SpeedAdjust comes off the player state's ability system, and a flying player stops flying through
     // the game's own ServerCreativeStopFly and ClientCreativeStopFly (#512). Nothing where the build has neither.
     void ResetCreativeMovementState();
+    // Core's too, from the same two places: the Mutator Zone's effects, which stay on the player state's ability system when
+    // the zone's own exit check refuses the player.
+    void RemoveMutatorZoneEffects();
     // AFortPlayerControllerGameplay's (7.30+) check while flying, which StartFly binds into VerifyAllowedToFlyTimerHandle
     // (FortPlayerControllerAthenaCreative.cpp). Restored where StartFly's bind takes the stripped method (#889).
     DefineUFunction(OnVerifyAllowedToFly)

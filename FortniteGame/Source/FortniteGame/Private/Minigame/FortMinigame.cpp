@@ -413,6 +413,11 @@ void AFortMinigame::ClearPlayerInventory(AFortPlayerControllerAthena* PlayerCont
     // taken in the game stays on the pawn at the hub and into the next game (#518). The new pawn came back at full
     // health, so restore it here with the inventory and movement resets.
     PlayerController->ResetCreativeMovementState();
+    // Not while the zones are on (Warmup and InProgress): a player already standing in one gets no second begin overlap.
+    if (!Member_CurrentState.IsAvailable() || (CurrentState != EFortMinigameState::GetWarmup() && CurrentState != EFortMinigameState::GetInProgress()))
+    {
+        PlayerController->RemoveMutatorZoneEffects();
+    }
     if (AFortPlayerPawn* FortPawn = Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(PlayerController->GetPawn())))
     {
         const float MaxHealth = FortPawn->GetMaxHealth();

@@ -226,6 +226,12 @@ static FString DescribeNpc(AController* Controller, UActorComponent* Patrolling)
         Path && *Path ? *(*Path)->GetName() : L"none", PointsOnMesh, Points ? Points->Num() : 0);
 }
 
+static UObject* BrainOf(AFortAthenaAIBotController* BotController)
+{
+    static UProperty* const BrainProperty = AAIController::StaticClass() ? AAIController::StaticClass()->FindPropertyByName(FName(L"BrainComponent", FNAME_Find)) : nullptr;
+    return BrainProperty ? *reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(BotController) + BrainProperty->GetOffset_ForInternal()) : nullptr;
+}
+
 // 13.00+: a failed patrol move ends the patrol for good. UFortAthenaNpcEvaluator_Patrolling's OnPathNotFound,
 // OnMovementPartialSuccess, OnGoalOffNavMesh, OnAgentOffNavMesh, OnAgentBlocked and OnIsolatedIsland (13.00 slots 0x56,
 // 0x5A-0x5E) all end in 0x1CC15F0, which clears the patrolling component's enabled byte (+0xED) when the evaluator's
@@ -234,12 +240,15 @@ static FString DescribeNpc(AController* Controller, UActorComponent* Patrolling)
 // the tiles, or aim past them, so the evaluators may not disable the patrol there: the next evaluation tries again. Epic's
 // server had the whole navmesh; 21.40 turns the patrol back on by a timer (SetPatrollingEnable's TimerToReenablePatrolling).
 // The evaluator is made at the tree's first use of it, so it is asked for here, before that. Whether it was changed.
+// Not before the brain is there: GetOrCreateAIEvaluator (14.20 0x1F18C00) initializes a new evaluator with the controller's
+// behavior tree component and leaves it bare without one. It then never patrols, and the tree's first way out of the patrol reads
+// its null CachedBotController (0x1F374C0). StartBotBrain asks again.
 bool UFortServerBotManagerAthena::KeepNpcPatrolling(AFortAthenaAIBotController* Controller)
 {
 #if WITH_SERVER_CODE
     static UClass* const EvaluatorClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaNpcEvaluator_Patrolling");
     static UBoolProperty* const CanDisablePatrolling = EvaluatorClass ? Cast<UBoolProperty>(EvaluatorClass->FindPropertyByName(FName(L"bCanDisablePatrolling", FNAME_Find))) : nullptr;
-    UObject* const Evaluator = CanDisablePatrolling && UAthenaNavSystem::HasGeneratedPlayerBotNavigationData(Controller->GetWorld()) ? Controller->GetOrCreateAIEvaluator(EvaluatorClass) : nullptr;
+    UObject* const Evaluator = CanDisablePatrolling && BrainOf(Controller) && UAthenaNavSystem::HasGeneratedPlayerBotNavigationData(Controller->GetWorld()) ? Controller->GetOrCreateAIEvaluator(EvaluatorClass) : nullptr;
     if (!Evaluator)
     {
         return false;
@@ -265,10 +274,9 @@ static TArray<FWaitingNpc> WaitingNpcs;
 
 static bool StartBotBrain(AFortAthenaAIBotController* BotController, UActorComponent* Patrolling, int32_t FarPoints)
 {
-    static UProperty* const BrainProperty = AAIController::StaticClass() ? AAIController::StaticClass()->FindPropertyByName(FName(L"BrainComponent", FNAME_Find)) : nullptr;
     AController* const Controller = reinterpret_cast<AController*>(BotController);
     BotController->RunBehaviorTree(nullptr);
-    UObject* const Brain = BrainProperty ? *reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(BotController) + BrainProperty->GetOffset_ForInternal()) : nullptr;
+    UObject* const Brain = BrainOf(BotController);
     UFunction* const IsRunning = Brain ? Brain->FindFunction(FName(L"IsRunning")) : nullptr;
     Reflection::FParams Params(IsRunning, true);
     const bool bRunning = IsRunning && Params.Call(Brain) && Params.Take<bool>(L"ReturnValue");

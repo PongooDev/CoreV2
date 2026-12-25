@@ -12422,6 +12422,42 @@ bool Finder::ResolveStormMutatorLive(ptrdiff_t SafeZoneLocationsInitializedOffse
     return true;
 }
 
+int32_t Finder::BoundVirtualIndex(uintptr_t Function)
+{
+    // The address a delegate binds is the compiler's thunk (14.20 0x214DD3C: mov rax, [rcx]; jmp [rax+6C0h]).
+    int32_t Displacement = 0;
+    for (const auto& [Site, Thunk] : IsInText(Function) ? DecodedAddressesTaken(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        if (!IsInText(Thunk) || Byte(Thunk) != 0x48 || Byte(Thunk + 1) != 0x8B || Byte(Thunk + 2) != 0x01 || Byte(Thunk + 3) != 0xFF || Byte(Thunk + 4) != 0xA0)
+        {
+            continue;
+        }
+        const int32_t Found = *reinterpret_cast<const int32_t*>(Thunk + 5);
+        if (Displacement != 0 && Displacement != Found)
+        {
+            return -1;
+        }
+        Displacement = Found;
+    }
+    if (Displacement <= 0 || Displacement % 8 != 0)
+    {
+        return -1;
+    }
+    // Its own use may be a tail call (14.20: jmp [rax+6C0h]), so call and jmp both count.
+    for (const auto& [Start, End] : Finder::FunctionChunks(Function))
+    {
+        for (uintptr_t At = Start; At + 6 <= End; ++At)
+        {
+            const uint8_t ModRM = Byte(At + 1);
+            if (Byte(At) == 0xFF && (ModRM & 0xC0) == 0x80 && ((ModRM & 0x38) == 0x10 || (ModRM & 0x38) == 0x20) && *reinterpret_cast<const int32_t*>(At + 2) == Displacement)
+            {
+                return Displacement / 8;
+            }
+        }
+    }
+    return -1;
+}
+
 ptrdiff_t Finder::CobaltFirstEliminationOffset(uintptr_t Handler, ptrdiff_t AwardedOffset)
 {
     if (!IsInText(Handler) || AwardedOffset < 0 || AwardedOffset > 0x7F)

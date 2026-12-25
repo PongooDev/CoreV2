@@ -1208,6 +1208,9 @@ namespace Finder
     // AFortAthenaMutator's FortGameModeAthena_InitializeSafeZoneLocations and BeginPlay slots and the game mode's
     // AFortGameModeAthena_CenterSafeZoneLocations, off AFortAthenaMutator_Storm, which keeps both.
     bool ResolveStormMutatorLive(ptrdiff_t SafeZoneLocationsInitializedOffset);
+    // The vtable slot of the one virtual Function both calls itself and binds to a delegate (AFortAthenaMutator::BeginPlay's
+    // OnAllAdditionalPlaylistLevelsVisible, 14.20 0x21505B0: slot 0xD8), -1 if there isn't exactly one.
+    int32_t BoundVirtualIndex(uintptr_t Function);
     // The game's loop over an actor's mutators (Natives::FFortMutatorIterator_StartContext and _Next) and
     // AFortAthenaMutator's ApplyContextActor slot.
     bool ResolveMutatorIteratorLive();

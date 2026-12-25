@@ -47,6 +47,7 @@
 #include "Athena/Tutorial/FortAthenaTutorialBase.h"
 #include "Athena/Mutators/FortAthenaMutator_Encounter.h"
 #include "Athena/Mutators/FortAthenaMutator_Wax.h"
+#include "Athena/Mutators/FortAthenaMutator_GameModeBase.h"
 #include "Athena/Mutators/FortAthenaMutator_GG.h"
 #include "Athena/Mutators/FortAthenaMutator_GiveItemsAtGamePhaseStep.h"
 #include "Athena/Mutators/FortAthenaMutator_GiveItemsAtPhase.h"
@@ -604,6 +605,8 @@ static void InstallHooks()
             // 14.10's Marvel Knockout: the rounds and each round's powers (stripped).
             AFortAthenaMutator_CobaltHighTower::HookVTables();
             AFortAthenaMutator_InventoryOverride_CobaltHighTower::HookVTables();
+            // 14.20+'s modes with rules of their own: their warmup waits until the mode is set up (stripped).
+            AFortAthenaMutator_GameModeBase::HookVTables();
             // 14.20's Marvel Takeover: the capture points, the storm circle's way and the win (stripped).
             AFortAthenaMutator_Hydrogen::HookVTables();
             // Its respawn waves (12.40+'s AFortAthenaMutator_RespawnWave, stripped): a team's dead come back together.

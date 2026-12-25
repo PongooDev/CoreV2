@@ -210,6 +210,7 @@ public:
     DefineUStructProperty(FScalableFloat, VehicleSpawnZOffset)
     DefineUStructProperty(FScalableFloat, NumOfExtraVehiclesToMaintain)
     DefineUProperty(FVector, VehicleOverlapCheckBoxExtent)
+    DefineUProperty(UClass*, ExplosionDamageMultiplierGE)
     DefineUProperty(FGameplayTagContainer, MatchStartVehicleCleanupTags)
     DefineUProperty(UClass*, NitrogenPlayerComponentClass)
     DefineUProperty(AFortAthenaMutator_SynchronizedTeleport*, TeleportMutator)

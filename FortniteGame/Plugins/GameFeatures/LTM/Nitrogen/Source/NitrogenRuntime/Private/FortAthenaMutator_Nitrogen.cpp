@@ -1,5 +1,7 @@
 #include "pch.h"
 #include "FortAthenaMutator_Nitrogen.h"
+#include "AbilitySystemBlueprintLibrary.h"
+#include "AbilitySystemComponent.h"
 #include "Algo/Sort.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/FortAthenaVehicle.h"
@@ -552,6 +554,15 @@ AFortAthenaVehicle* AFortAthenaMutator_Nitrogen::SpawnNitrogenVehicle(const FVec
     FNitrogenVehicle& Entry = static_cast<TStructArray<FNitrogenVehicle>&>(NitrogenVehiclesList).AddDefaulted();
     Entry.Vehicle = reinterpret_cast<AActor*>(Vehicle);
     Entry.PlayerlessStartServerTime = 0.0f;
+    // Nothing in the build reads ExplosionDamageMultiplierGE (13.40 +0x5C0, 14.00 +0x590), so where Epic applies it is Core's
+    // best guess. It adds to the taxi's DamageVulnerability to explosives. At level 0: its row (Nitrogen.ExplosiveMultiplier)
+    // is 3.5 there and 0 from level 1 on, as the mode's other rows.
+    UClass* const ExplosionEffect = Member_ExplosionDamageMultiplierGE.IsAvailable() ? static_cast<UClass*>(ExplosionDamageMultiplierGE) : nullptr;
+    UAbilitySystemComponent* const AbilitySystem = ExplosionEffect ? UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Vehicle) : nullptr;
+    if (!AbilitySystem || !AbilitySystem->BP_ApplyGameplayEffectToSelf(ExplosionEffect, 0.0f).IsSet())
+    {
+        UE_LOG(LogNitrogen, Warning, TEXT("Joy Ride: %s didn't get %s, explosions hurt it as any other car"), *Vehicle->GetName(), *GetNameSafe(ExplosionEffect));
+    }
     ForceNetUpdate();
     return Vehicle;
 #else

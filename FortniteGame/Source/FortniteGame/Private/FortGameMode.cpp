@@ -51,7 +51,7 @@ namespace
     };
 }
 
-static FString GetGameSessionId(UWorld* World)
+FString AFortGameMode::GetGameSessionId(UWorld* World)
 {
     UGameInstance* GameInstance = World ? static_cast<UGameInstance*>(World->OwningGameInstance) : nullptr;
     const TSharedPtr<const FUniqueNetId> SessionId = GameInstance ? GameInstance->GetGameSessionId() : TSharedPtr<const FUniqueNetId>();

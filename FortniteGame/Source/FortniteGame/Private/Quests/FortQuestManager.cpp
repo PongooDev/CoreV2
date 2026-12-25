@@ -1377,6 +1377,8 @@ namespace
         FDateTime Sent;
         // The player's in Battle Royale, else empty.
         FString AccountId;
+        // AFortGameModeAthena::MatchSourceJson as it was sent: it can go again once the next match has begun.
+        FString MatchSource;
         // Sent again on its own from now on (KeepSaveRequest): the game's answer no longer matters.
         bool bKept = false;
     };
@@ -1409,7 +1411,7 @@ static bool KeepSaveRequest(const FSaveRequest& Request)
     }
     return AFortGameModeAthena::KeepPlayerProgress(TEXT("A player's challenge progress"),
         FString::Printf(TEXT("/fortnite/api/game/v2/profile/%s/dedicated_server/UpdateQuests?profileId=athena&rvn=-1"), *Request.AccountId),
-        FString::Printf(TEXT("{\"build\":%u,\"advance\":[%s]}"), Packed::Changelist(), *Advance), Request.Sent);
+        FString::Printf(TEXT("{\"build\":%u,\"advance\":[%s]%s}"), Packed::Changelist(), *Advance, *Request.MatchSource), Request.Sent);
 }
 
 // The quest managers that are gone with their players: nothing hears the answer to what they sent last. The backend tells
@@ -1899,7 +1901,7 @@ static void SaveStatEvents(UFortQuestManager* QuestManager)
     FSaveRequests* Saves = bAnswered ? SaveRequestsOf(QuestManager, true) : nullptr;
     if (Saves)
     {
-        FSaveRequest& Save = Saves->Requests[Saves->Requests.Add(FSaveRequest{ MoveTemp(Request), FDateTime::UtcNow(), AthenaAccountIdOf(QuestManager) })];
+        FSaveRequest& Save = Saves->Requests[Saves->Requests.Add(FSaveRequest{ MoveTemp(Request), FDateTime::UtcNow(), AthenaAccountIdOf(QuestManager), AFortGameModeAthena::MatchSourceJson() })];
         AFortGameModeAthena* const GameMode = Save.AccountId.IsEmpty() ? nullptr : AFortGameModeAthena::GetCurrent(QuestManager);
         if (UWorld* const World = GameMode ? GameMode->GetWorld() : nullptr)
         {

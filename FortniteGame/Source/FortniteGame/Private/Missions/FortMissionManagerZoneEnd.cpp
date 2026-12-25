@@ -35,13 +35,6 @@
 DEFINE_LOG_CATEGORY_STATIC(LogFortMission, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortMission)
 
-static FString GetGameSessionId(UWorld* World)
-{
-    UGameInstance* GameInstance = World ? static_cast<UGameInstance*>(World->OwningGameInstance) : nullptr;
-    const TSharedPtr<const FUniqueNetId> SessionId = GameInstance ? GameInstance->GetGameSessionId() : TSharedPtr<const FUniqueNetId>();
-    return SessionId.IsValid() && SessionId->IsValid() ? SessionId->ToString() : FString();
-}
-
 static FString GetMissionStatusName(EFortMissionStatus Status)
 {
     UEnum* StatusEnum = EFortMissionStatus::StaticEnum();
@@ -118,7 +111,7 @@ void AFortMissionManager::OnZoneEnd(bool bZoneCompleted)
         return;
     }
     EndedFor = this;
-    const FString SessionId = GetGameSessionId(World);
+    const FString SessionId = AFortGameMode::GetGameSessionId(World);
     // The BluGlo Difficulty Pylon's tier (AFortGameStateZone::DifficultyIncreaseRewardTier), the zone's and so every
     // player's: EndPrimaryMission's DifficultyIncreaseTier, which the backend rewards when the mission succeeded.
     const AFortGameStateZone* ZoneGameState = World ? Cast<AFortGameStateZone>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;

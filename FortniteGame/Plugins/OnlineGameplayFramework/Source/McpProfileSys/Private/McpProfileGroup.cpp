@@ -1,6 +1,8 @@
 #include "pch.h"
 #include "McpProfileGroup.h"
+#include "Engine/World.h"
 #include "Finder.h"
+#include "FortGameMode.h"
 #include "Hooks.h"
 #include "Logging/LogMacros.h"
 #include "McpProfile.h"
@@ -63,6 +65,15 @@ void UMcpProfileGroup::SendRequestNow(const TSharedRef<IHttpRequest>& HttpReques
         }
         if (Permissions)
         {
+            // Core's: every server's token is the same client's, so the backend couldn't tell which of two servers a player was
+            // on reports them. The command names its game session.
+            const FString SessionId = AFortGameMode::GetGameSessionId(static_cast<UWorld*>(GWorld));
+            const FString URL = SessionId.IsEmpty() ? FString() : HttpRequest->GetURL();
+            // The game builds a request for each send (14.20 0x13FF320, 0x13FF560), but nothing here says so of one sent again.
+            if (!SessionId.IsEmpty() && !URL.Contains(L"sessionId="))
+            {
+                HttpRequest->SetURL(URL + (URL.Contains(L"?") ? L"&" : L"?") + L"sessionId=" + SessionId);
+            }
             bStarted = OnlineSubMcp->QueueRequest(*McpService, Permissions->Id, HttpRequest, ErrorStr);
         }
         else

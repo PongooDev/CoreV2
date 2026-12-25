@@ -145,6 +145,8 @@ public:
     // Core's name: Epic's own queueing went with ServerCreateBuildingActor_Implementation.
     bool AddContestedBuildingRequest(AFortPlayerController* PlayerController, const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored);
 
+    // Core's: the id of the game session the server has registered, as text; empty without one, or before the zone end finder has run.
+    static FString GetGameSessionId(UWorld* World);
     static bool ShouldPlayerEarnScore(AFortPlayerController* PlayerController);
     static int32_t GetPlayerBadgesScore(AFortPlayerController* PlayerController);
     static void SendEarnScoreCommand(AFortPlayerController* SendingPlayer, const TStructArray<FAccountIdAndScore>& PlayersAndScores);

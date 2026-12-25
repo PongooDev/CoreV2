@@ -417,6 +417,9 @@ public:
     // so its report goes out even if they leave before their team has a place. bOut false: they are back in it (rebooted).
     // 11.00+.
     void NotePlayerOut(AFortPlayerControllerAthena* Controller, bool bOut = true);
+    // Core's: the game session and match, as every report names them (",\"sessionId\":...", for the end of a JSON object):
+    // the backend tells by them another server's or an earlier match's reports of the same player.
+    static FString MatchSourceJson();
     // Core's: what else a player's match gives their profiles (its catches, its challenge progress), kept as the match's
     // results are and sent again until the backend has it. SendPlayerProgress sends it; KeepPlayerProgress takes over what
     // the game sent at Sent and got no answer to, and is false for a backend that would count it twice.

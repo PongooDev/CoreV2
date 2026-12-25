@@ -2225,8 +2225,8 @@ static void CheckMatchResults(AFortGameModeAthena* GameMode, FMatchResults& Resu
         const FString ContextTags = MatchContextTagsJson(GameMode);
         const TSharedPtr<FMatchReport, ESPMode::ThreadSafe> Report = MakeShared<FMatchReport, ESPMode::ThreadSafe>();
         Report->What = FString::Printf(TEXT("Battle Royale results of %d players"), Count);
-        Report->Body = FString::Printf(TEXT("{\"results\":[%s],\"countWins\":%s,\"matchId\":\"%s\",\"build\":%u%s%s}"), *Body,
-            Results.bCountWins ? TEXT("true") : TEXT("false"), *Results.MatchId, Packed::Changelist(), *ReportedPlaylist(GameMode),
+        Report->Body = FString::Printf(TEXT("{\"results\":[%s],\"countWins\":%s,\"matchId\":\"%s\",\"build\":%u%s%s%s}"), *Body,
+            Results.bCountWins ? TEXT("true") : TEXT("false"), *Results.MatchId, Packed::Changelist(), *ReportedPlaylist(GameMode), *AFortGameModeAthena::MatchSourceJson(),
             ContextTags.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(",\"contextTags\":[%s]"), *ContextTags));
         Report->Reported = MoveTemp(Reported);
         Report->GameMode = FWeakObjectPtr(GameMode);
@@ -2241,6 +2241,17 @@ static UWorld* MatchReportsWorld()
 {
     AFortGameModeAthena* const GameMode = MatchResults ? static_cast<AFortGameModeAthena*>(MatchResults->GameMode.Get()) : nullptr;
     return GameMode ? GameMode->GetWorld() : nullptr;
+}
+
+FString AFortGameModeAthena::MatchSourceJson()
+{
+    UWorld* const World = MatchReportsWorld();
+    const FString SessionId = GetGameSessionId(World ? World : static_cast<UWorld*>(GWorld));
+    if (SessionId.IsEmpty())
+    {
+        return FString();
+    }
+    return FString::Printf(TEXT(",\"sessionId\":\"%s\"%s"), *SessionId, World ? *FString::Printf(TEXT(",\"sessionMatchId\":\"%s\""), *MatchResults->MatchId) : TEXT(""));
 }
 
 static FMatchResults* MatchResultsOf(const AFortGameModeAthena* GameMode)
@@ -2293,7 +2304,7 @@ void AFortGameModeAthena::NotifyMatchEntered(AFortPlayerController* Player, cons
     const FWeakObjectPtr WeakPlayerState(PlayerState);
     const FWeakObjectPtr WeakGameMode(this);
     BackendRequest::PostJson(TEXT("Tournament window of a player"), TEXT("/fortnite/api/game/v2/battleroyale/matchentered"),
-        FString::Printf(TEXT("{\"playlistId\":%d,\"accountId\":\"%s\",\"build\":%u}"), static_cast<int32_t>(CurrentPlaylistId), *Id, Packed::Changelist()),
+        FString::Printf(TEXT("{\"playlistId\":%d,\"accountId\":\"%s\",\"build\":%u%s}"), static_cast<int32_t>(CurrentPlaylistId), *Id, Packed::Changelist(), *MatchSourceJson()),
         FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret, [WeakPlayerState, WeakGameMode, Id](uint32_t Status, const FString& Body)
     {
         GameThread::Enqueue([WeakPlayerState, WeakGameMode, Id, Answer = Status == 200 ? Body : FString()]()
@@ -2386,9 +2397,9 @@ void AFortGameModeAthena::ReportCreativeXP(AFortPlayerControllerAthena* Controll
     const FGuid ReportGuid = FGuid::NewGuid();
     const TSharedPtr<FMatchReport, ESPMode::ThreadSafe> Report = MakeShared<FMatchReport, ESPMode::ThreadSafe>();
     Report->What = FString::Printf(TEXT("Creative XP of %s"), *AccountId);
-    Report->Body = FString::Printf(TEXT("{\"playlistId\":%d,\"results\":[{\"accountId\":\"%s\",\"xpOnly\":true,\"accoladeXp\":%d%s,\"accolades\":[%s]}],\"matchId\":\"%08X%08X%08X%08X\"}"),
+    Report->Body = FString::Printf(TEXT("{\"playlistId\":%d,\"results\":[{\"accountId\":\"%s\",\"xpOnly\":true,\"accoladeXp\":%d%s,\"accolades\":[%s]}],\"matchId\":\"%08X%08X%08X%08X\"%s}"),
         static_cast<int32_t>(CurrentPlaylistId), *AccountId, Xp,
-        RestedXp >= 0 ? *FString::Printf(TEXT(",\"restedXp\":%d"), RestedXp) : TEXT(""), *AccoladeJson(Definition, TemplateId, 1), ReportGuid.A, ReportGuid.B, ReportGuid.C, ReportGuid.D);
+        RestedXp >= 0 ? *FString::Printf(TEXT(",\"restedXp\":%d"), RestedXp) : TEXT(""), *AccoladeJson(Definition, TemplateId, 1), ReportGuid.A, ReportGuid.B, ReportGuid.C, ReportGuid.D, *MatchSourceJson());
     Report->GameMode = FWeakObjectPtr(this);
     UE_LOG(LogFortGameModeAthena, Log, TEXT("Creative: %s earned %s, its %d XP goes to the backend"), *AccountId, *TemplateId, Xp);
     SendMatchReport(Report, false);
@@ -3535,7 +3546,7 @@ static void ReportWarmupNow(AFortGameModeAthena* GameMode)
             }
         }
     }
-    ReportWarmup(Watch, FString(GameState->GamePhase.ToString()), Accounts, SecondsLeft, ReportedPlaylist(GameMode), Watch->bMatchPlaylist);
+    ReportWarmup(Watch, FString(GameState->GamePhase.ToString()), Accounts, SecondsLeft, ReportedPlaylist(GameMode) + AFortGameModeAthena::MatchSourceJson(), Watch->bMatchPlaylist);
 }
 
 // The match's playlist is in: its mode's settings are asked for at once (a report that is out was made without it, so

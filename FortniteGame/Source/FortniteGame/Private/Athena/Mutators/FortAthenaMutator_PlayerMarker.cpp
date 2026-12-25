@@ -78,12 +78,20 @@ DEFINE_FUNCTION(AFortAthenaMutator_PlayerMarker::execCoreOnPawnDied)
 #if WITH_SERVER_CODE
     AFortAthenaMutator_PlayerMarker* const This = static_cast<AFortAthenaMutator_PlayerMarker*>(Context);
     AFortPlayerStateAthena* const Dead = Z_Param_DeadPawn ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(reinterpret_cast<APawn*>(Z_Param_DeadPawn)->PlayerState))) : nullptr;
-    UWorld* const World = This->GetWorld();
-    if (Dead && World)
+    if (Dead)
     {
-        // Whether the player comes back is known once the death has gone through the game mode.
-        const uint8_t Team = static_cast<uint8_t>(Dead->TeamIndex);
-        const FWeakObjectPtr WeakThis(reinterpret_cast<UObject*>(This));
+        This->UpdateMarkersOfTeamNextTick(static_cast<uint8_t>(Dead->TeamIndex));
+    }
+#endif
+    P_NATIVE_END;
+}
+
+void AFortAthenaMutator_PlayerMarker::UpdateMarkersOfTeamNextTick(uint8_t Team)
+{
+#if WITH_SERVER_CODE
+    if (UWorld* const World = GetWorld())
+    {
+        const FWeakObjectPtr WeakThis(reinterpret_cast<UObject*>(this));
         World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakThis, Team]()
         {
             if (AFortAthenaMutator_PlayerMarker* const Mutator = reinterpret_cast<AFortAthenaMutator_PlayerMarker*>(WeakThis.Get()))
@@ -93,7 +101,6 @@ DEFINE_FUNCTION(AFortAthenaMutator_PlayerMarker::execCoreOnPawnDied)
         }));
     }
 #endif
-    P_NATIVE_END;
 }
 
 bool AFortAthenaMutator_PlayerMarker::IsInMatch(AController* Controller)

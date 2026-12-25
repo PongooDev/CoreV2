@@ -35,6 +35,8 @@ public:
     // BasicLimitedLives' 0x2109920 in the slot takes the new player's controller), whose caller is gone. Core calls it with
     // each pawn a player or a player bot possesses: it listens to the pawn's death.
     void HandleInitNewPlayer(AController* NewPlayer);
+    // Core's: looks at the team again next frame, once a death or a player's leaving has gone through the game mode.
+    void UpdateMarkersOfTeamNextTick(uint8_t Team);
 
 private:
     // Core's: the players of the team who are in the match, marked if they are few enough.

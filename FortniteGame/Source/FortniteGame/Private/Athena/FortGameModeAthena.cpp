@@ -6189,6 +6189,11 @@ void AFortGameModeAthena::K2_OnLogout(AController* ExitingController)
     }
     // The end of the leaving: AController::Destroyed runs Logout, then AActor::Destroyed broadcasts OnDestroyed.
     reinterpret_cast<AActor*>(Player)->OnDestroyed.AddUniqueDynamic(this, PlayerDestroyedHandler->GetFName());
+    // Marvel Standoff's last three may be the ones who stay.
+    if (AFortAthenaMutator_PlayerMarker* const PlayerMarker = AFortAthenaMutator_PlayerMarker::GetCurrent(GetWorld()))
+    {
+        PlayerMarker->UpdateMarkersOfTeamNextTick(static_cast<uint8_t>(State->TeamIndex));
+    }
 
     FCoreAthenaBotManager* BotManager = FCoreAthenaBotManager::Get();
     if (!Natives::AFortPlayerControllerAthena_SetTeamPlace)

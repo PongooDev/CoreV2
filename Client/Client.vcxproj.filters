@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
+    <Filter Include="Engine\Source\Runtime\Core\Private\IO">
+      <UniqueIdentifier>{dff2db5b-636e-4ae9-8b97-437a33749f07}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Engine\Source\Runtime\Core\Public\IO">
+      <UniqueIdentifier>{7ab5daf1-b620-4155-a603-3cb29f35310b}</UniqueIdentifier>
+    </Filter>
     <Filter Include="Core">
       <UniqueIdentifier>{d07180dc-fc6b-49af-bbc3-47f1cb72bb9d}</UniqueIdentifier>
     </Filter>
@@ -789,6 +795,12 @@
     </ClInclude>
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\ThreadHeartBeat.h">
       <Filter>Engine\Source\Runtime\Core\Public\HAL</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\IO\IoDispatcher.h">
+      <Filter>Engine\Source\Runtime\Core\Public\IO</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Misc\Compression.h">
+      <Filter>Engine\Source\Runtime\Core\Public\Misc</Filter>
     </ClInclude>
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\PlatformFilemanager.h">
       <Filter>Engine\Source\Runtime\Core\Public\HAL</Filter>
@@ -2515,6 +2527,12 @@
     </ClCompile>
     <ClCompile Include="..\Engine\Source\Runtime\Launch\Private\LaunchEngineLoop.cpp">
       <Filter>Engine\Source\Runtime\Launch\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Engine\Source\Runtime\Core\Private\IO\IoDispatcher.cpp">
+      <Filter>Engine\Source\Runtime\Core\Private\IO</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Engine\Source\Runtime\Core\Private\Misc\Compression.cpp">
+      <Filter>Engine\Source\Runtime\Core\Private\Misc</Filter>
     </ClCompile>
     <ClCompile Include="..\Engine\Source\Runtime\PakFile\Private\IPlatformFilePak.cpp">
       <Filter>Engine\Source\Runtime\PakFile\Private</Filter>

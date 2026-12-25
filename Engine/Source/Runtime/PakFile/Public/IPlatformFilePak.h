@@ -14,9 +14,13 @@ public:
 
     bool Mount(const wchar_t* InPakFilename, uint32_t PakOrder, const wchar_t* InPath = nullptr, bool bLoadIndex = true);
 
-    // The files under Directory in the mounted paks, by their indexes alone: no file is opened. False where the function
-    // isn't found.
+    // The files under Directory in the mounted paks and, from 14.40, in the IoStore containers beside them, where the
+    // packages are: by their indexes alone, no file is opened. False where the paks' function isn't found.
     bool FindFilesRecursively(TArray<FString>& FoundFiles, const wchar_t* Directory, const wchar_t* FileExtension);
+
+    // 14.40+: a file out of the mounted IoStore containers ("../../../FortniteGame/Content/....uasset"), which OpenRead
+    // doesn't find. A package comes as its container has it: one chunk, without the .uasset's header.
+    bool ReadContainerFile(const FString& Filename, TArray<uint8_t>& OutBytes);
 
     // 8.40+ fallback: mounts the server assets pak the launcher installs, once PreInit's own mount of it has failed. Run
     // on the engine's thread before UEngine::Init (a packed build's InstallHooks); does nothing on older builds, without

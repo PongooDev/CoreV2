@@ -162,6 +162,8 @@
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\PlatformMisc.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\ThreadHeartBeat.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\GenericPlatform\GenericPlatformFile.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\IO\IoDispatcher.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Misc\Compression.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\PlatformFilemanager.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\PlatformProcess.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\HAL\PlatformProperties.h" />
@@ -879,6 +881,8 @@
     <ClCompile Include="..\Engine\Source\Runtime\EngineSettings\Private\EngineSettingsModule.cpp" />
     <ClCompile Include="..\Engine\Source\Runtime\GameplayTags\Private\BlueprintGameplayTagLibrary.cpp" />
     <ClCompile Include="..\Engine\Source\Runtime\Launch\Private\LaunchEngineLoop.cpp" />
+    <ClCompile Include="..\Engine\Source\Runtime\Core\Private\IO\IoDispatcher.cpp" />
+    <ClCompile Include="..\Engine\Source\Runtime\Core\Private\Misc\Compression.cpp" />
     <ClCompile Include="..\Engine\Source\Runtime\PakFile\Private\IPlatformFilePak.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\Online\OnlineSubsystem\Source\Private\OnlineSubsystemImpl.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\Online\OnlineSubsystem\Source\Private\OnlineVoiceImpl.cpp" />

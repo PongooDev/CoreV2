@@ -211,7 +211,25 @@ void AFortAthenaMutator_Bots::RegisterTables()
         Params.Set(L"InPaths", Paths);
         Params.Call(Registry);
     }
-    UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: the asset registry knows %d of the bots' %d override tables (%d before its scan of them)"), CountKnown(), Tables.Num(), KnownBefore);
+    int32_t Known = CountKnown();
+    int32_t NumLoaded = 0;
+    if (Known == 0)
+    {
+        // 14.40: a scan reads packages out of the paks, and they are in IoStore containers. The registry answers for a loaded
+        // asset first (UAssetRegistryImpl::GetAssetByObjectPath 0x48FDD20, asked by Phoebe through GetAssetDataForPath without
+        // bIncludeOnlyOnDiskAssets), so the tables are loaded and kept.
+        for (const FSoftObjectPtr::FSoftObjectPath& Table : Tables)
+        {
+            UObject* const Loaded = LoadObject<UObject>(nullptr, *Table.AssetPathName.ToString(), nullptr, LOAD_NoWarn | LOAD_Quiet);
+            if (Loaded)
+            {
+                Loaded->AddToRoot();
+                ++NumLoaded;
+            }
+        }
+        Known = CountKnown();
+    }
+    UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: the asset registry knows %d of the bots' %d override tables (%d before its scan of them, %d loaded for it)"), Known, Tables.Num(), KnownBefore, NumLoaded);
 #endif
 }
 

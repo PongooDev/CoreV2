@@ -4,6 +4,7 @@
 #include "Containers/UnrealString.h"
 #include "Finder.h"
 #include "HAL/PlatformFilemanager.h"
+#include "IO/IoDispatcher.h"
 #include "Hooks.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
@@ -570,6 +571,40 @@ bool FPakPlatformFile::Mount(const wchar_t* InPakFilename, uint32_t PakOrder, co
     return Natives::FPakPlatformFile_Mount(this, InPakFilename, PakOrder, InPath, bLoadIndex);
 }
 
+// The IoStore containers of the mounted paks, without their extension: none before 14.40. The engine keeps the readers it
+// mounts in FFileIoStore, which only knows packages by id.
+static TArray<FString> MountedContainers(FPakPlatformFile* PakPlatformFile)
+{
+    TArray<FString> Containers;
+    TArray<FString> Mounted;
+    TArray<FString> Pending;
+    TArray<FString> DiskPaks;
+    FindPaksRecursively(ProjectPaksDir(), DiskPaks);
+    const bool bKnowsMounted = ReadEnginePakRecord(PakPlatformFile, Mounted, Pending);
+    for (const FString& Pak : DiskPaks)
+    {
+        const FString Container = Pak.LeftChop(4);
+        if (GetFileAttributesW(*(Container + L".utoc")) != INVALID_FILE_ATTRIBUTES && (!bKnowsMounted || ContainsName(Mounted, LowerBaseName(*Pak))))
+        {
+            Containers.Add(Container);
+        }
+    }
+    return Containers;
+}
+
+bool FPakPlatformFile::ReadContainerFile(const FString& Filename, TArray<uint8_t>& OutBytes)
+{
+    for (const FString& Container : MountedContainers(this))
+    {
+        FIoStoreReader Reader;
+        if (Reader.Initialize(Container) && Reader.Read(Filename, OutBytes))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool FPakPlatformFile::FindFilesRecursively(TArray<FString>& FoundFiles, const wchar_t* Directory, const wchar_t* FileExtension)
 {
     if (!Finder::ResolvePakPlatformFileVTable())
@@ -604,6 +639,14 @@ bool FPakPlatformFile::FindFilesRecursively(TArray<FString>& FoundFiles, const w
     }
     // The engine grows FoundFiles and its strings with GMalloc, which FMemory frees them with.
     reinterpret_cast<void (*)(FPakPlatformFile*, TArray<FString>&, const wchar_t*, const wchar_t*)>(FindFilesRecursivelyFunction)(this, FoundFiles, Directory, FileExtension);
+    for (const FString& Container : MountedContainers(this))
+    {
+        FIoStoreReader Reader;
+        if (Reader.Initialize(Container))
+        {
+            Reader.FindFilesRecursively(FoundFiles, Directory, FileExtension);
+        }
+    }
     return true;
 }
 

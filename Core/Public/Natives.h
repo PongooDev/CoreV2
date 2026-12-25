@@ -228,6 +228,9 @@ namespace Natives
     // four arguments and never read the fifth, so it is always passed.
     inline bool (*FPakPlatformFile_Mount)(FPakPlatformFile* This, const wchar_t* InPakFilename, uint32_t PakOrder, const wchar_t* InPath, bool bLoadIndex) = nullptr;
     inline ptrdiff_t FPakPlatformFile_bSigned = -1;
+    // Finder::ResolveUncompressMemory (14.40 0x34DCFC0), UE 4.23's signature on: with the format's name.
+    inline bool (*FCompression_UncompressMemory)(FName FormatName, void* UncompressedBuffer, int32_t UncompressedSize, const void* CompressedBuffer, int32_t CompressedSize, int32_t Flags,
+        uintptr_t CompressionFormatData) = nullptr;
     // 8.40+ (Finder::ResolvePakPlatformFileVTable): FPakPlatformFile's vtable (8.40 0x4899308), found from GetName's
     // "PakFile" at slot 14. CoreRedirect takes over the OpenRead slot (25) on it to turn pak signing off: Initialize
     // (slot 4) and InitializeAfterSetActive (slot 5) are called on the concrete type here, not through the vtable, so a

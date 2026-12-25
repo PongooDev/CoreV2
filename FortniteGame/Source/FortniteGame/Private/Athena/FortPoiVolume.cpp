@@ -876,7 +876,14 @@ static bool ReadInlineTopMip(const FString& PackageName, int32_t Count, TArray<u
     int64_t SummarySize = 0;
     int64_t ExportsSize = 0;
     TArray<uint8_t> Exports;
-    if (!ReadAll(File + L".uasset", SummarySize, nullptr) || !ReadAll(File + L".uexp", ExportsSize, &Exports))
+    // 14.40's IoStore container has the package as one chunk, without the .uasset's header, whose size the offset
+    // still counts: there the flag and the two counts have to do.
+    const bool bContainer = reinterpret_cast<FPakPlatformFile*>(PakFile)->ReadContainerFile(File + L".uasset", Exports);
+    if (bContainer)
+    {
+        ExportsSize = Exports.Num();
+    }
+    else if (!ReadAll(File + L".uasset", SummarySize, nullptr) || !ReadAll(File + L".uexp", ExportsSize, &Exports))
     {
         OutWhy = FString::Printf(L"and its package %s.uasset/.uexp can't be read through the pak platform file", *File);
         return false;
@@ -891,7 +898,7 @@ static bool ReadInlineTopMip(const FString& PackageName, int32_t Count, TArray<u
             continue;
         }
         std::memcpy(&Offset, Exports.GetData() + At + sizeof(Header), sizeof(Offset));
-        if (Offset == SummarySize + At + HeaderSize)
+        if (bContainer ? Offset > 0 : Offset == SummarySize + At + HeaderSize)
         {
             OutPixels.Empty();
             OutPixels.AddUninitialized(Count);
@@ -899,7 +906,7 @@ static bool ReadInlineTopMip(const FString& PackageName, int32_t Count, TArray<u
             return true;
         }
     }
-    OutWhy = FString::Printf(L"and its package's %lld-byte .uexp has no inline payload of %d bytes", ExportsSize, Count);
+    OutWhy = FString::Printf(L"and its package's %lld bytes of exports have no inline payload of %d bytes", ExportsSize, Count);
     return false;
 }
 

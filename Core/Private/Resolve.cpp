@@ -26304,6 +26304,23 @@ bool Finder::ResolveHotfixedEncryptionKeys()
     return true;
 }
 
+bool Finder::ResolveUncompressMemory()
+{
+    static const bool bResolved = []
+    {
+        const auto Refs = Finder::StringRefs(L"FCompression::UncompressMemory - Failed to uncompress memory (%d/%d) from address %p using format %s, this may indicate the asset is corrupt!");
+        const uintptr_t Function = Refs.size() == 1 ? Finder::FunctionStart(Refs[0]) : 0;
+        if (!Function)
+        {
+            Log::Error(L"IoStore: FCompression::UncompressMemory isn't found, so no file can be read out of a container");
+            return false;
+        }
+        Natives::FCompression_UncompressMemory = reinterpret_cast<decltype(Natives::FCompression_UncompressMemory)>(Function);
+        return true;
+    }();
+    return bResolved;
+}
+
 bool Finder::ResolvePakPlatformFileMount()
 {
     static const bool bResolved = []

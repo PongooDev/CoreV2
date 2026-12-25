@@ -25,4 +25,7 @@ public:
     DefineUProperty(EAthenaTraversePointState, CurrentState)
 
     static bool IsAvailable() { return StaticClass() && Member_CurrentState.IsAvailable() && FindStaticFunction_OnNewState_Active_Server() && FindStaticFunction_OnNewState_Hidden_Server(); }
+
+protected:
+    static ptrdiff_t CurrentStateOffset() { return Member_CurrentState.GetOffsetChecked(); }
 };

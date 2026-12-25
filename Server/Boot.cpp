@@ -26,6 +26,7 @@
 #include "FortGameFeaturePluginManager.h"
 #include "FortAthenaMutator_CobaltHighTower.h"
 #include "FortAthenaMutator_InventoryOverride_CobaltHighTower.h"
+#include "FortAthenaMutator_Argon.h"
 #include "FortAthenaMutator_Hydrogen.h"
 #include "FortAthenaMutator_Nitrogen.h"
 #include "FortDagwoodVehicle.h"
@@ -609,6 +610,8 @@ static void InstallHooks()
             AFortAthenaMutator_GameModeBase::HookVTables();
             // 14.20's Marvel Takeover: the capture points, the storm circle's way and the win (stripped).
             AFortAthenaMutator_Hydrogen::HookVTables();
+            // 14.30's Rally Royale: the route, the cars, the start, the race's order and its end (stripped).
+            AFortAthenaMutator_Argon::HookVTables();
             // Its respawn waves (12.40+'s AFortAthenaMutator_RespawnWave, stripped): a team's dead come back together.
             AFortAthenaMutator_RespawnWave::HookVTables();
             AFortGameModeZone::HookCreateAIDirector();

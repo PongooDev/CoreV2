@@ -6078,7 +6078,11 @@ void AFortGameModeAthena::HandleCurrentPlaylistLoaded(const FGameplayTagContaine
         }
     }
     // A playlist that brings its players back says how far over their death once, as it loads (#411).
-    if (IsRespawningAllowed(nullptr))
+    // Where the game state has the rule it isn't asked with no player: 14.30's AFortAthenaMutator_Argon reads the player's
+    // team unchecked (0x1320790).
+    AFortGameStateAthena* const RuleState = AFortGameStateZone::HasIsRespawningAllowed() ? AthenaGameStateOf(this) : nullptr;
+    UFortPlaylistAthena* const RespawnPlaylist = RuleState && UFortPlaylistAthena::HasRespawnType() && AFortGameStateAthena::HasCurrentPlaylist() ? RuleState->GetCurrentPlaylist() : nullptr;
+    if (RespawnPlaylist ? RespawnPlaylist->RespawnType != EAthenaRespawnType::GetNone() : !AFortGameStateZone::HasIsRespawningAllowed() && IsRespawningAllowed(nullptr))
     {
         // Before 5.41 the height is the bus's over each death: said as the bus's height in the world.
         UWorld* LogWorld = GetWorld();

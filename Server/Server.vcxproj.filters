@@ -379,6 +379,21 @@
     <Filter Include="FortniteGame\Plugins\GameFeatures\LTM">
       <UniqueIdentifier>{266c6622-1e25-462f-ac9d-eefd7c454fc2}</UniqueIdentifier>
     </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Argon">
+      <UniqueIdentifier>{dfdd8906-1f85-4812-b0ae-c1a1d53d3e36}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Argon\Source">
+      <UniqueIdentifier>{6d05e62f-d86c-426f-9fb1-8d1dd96516c3}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime">
+      <UniqueIdentifier>{1285980b-959e-4e32-a8dd-02111125c772}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime\Private">
+      <UniqueIdentifier>{a8c528aa-fc7f-463f-aee1-4785cedd504c}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime\Public">
+      <UniqueIdentifier>{8db15c91-35dc-4151-b89f-95e14a36e215}</UniqueIdentifier>
+    </Filter>
     <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\HighTower_Cobalt">
       <UniqueIdentifier>{078c62e5-bc2c-4950-884f-fc44165a105a}</UniqueIdentifier>
     </Filter>
@@ -1780,6 +1795,21 @@
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime\Public\FortGameFrameworkComponent_EventMode.h">
       <Filter>FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime\Public</Filter>
     </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime\Public\ArgonPlayerComponent.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime\Public\ArgonStartingPlatform.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime\Public\ArgonTraversePoint.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime\Public\ArgonVehicleSpawner.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime\Public\FortAthenaMutator_Argon.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime\Public</Filter>
+    </ClInclude>
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\HighTower_Cobalt\Source\HighTowerCobaltRuntime\Public\FortAthenaMutator_CobaltHighTower.h">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\HighTower_Cobalt\Source\HighTowerCobaltRuntime\Public</Filter>
     </ClInclude>
@@ -3179,6 +3209,9 @@
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\AthenaBarrierObjective.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Athena</Filter>
     </ClCompile>
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\AthenaLTMTraversePoint.cpp">
+      <Filter>FortniteGame\Source\FortniteGame\Private\Athena</Filter>
+    </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\CoreGalileoMeshRoot.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Athena</Filter>
     </ClCompile>
@@ -3190,6 +3223,21 @@
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime\Private\FortGameFrameworkComponent_EventMode.cpp">
       <Filter>FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime\Private\ArgonPlayerComponent.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime\Private\ArgonStartingPlatform.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime\Private\ArgonTraversePoint.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime\Private\ArgonVehicleSpawner.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime\Private\FortAthenaMutator_Argon.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime\Private</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\HighTower_Cobalt\Source\HighTowerCobaltRuntime\Private\FortAthenaMutator_CobaltHighTower.cpp">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\HighTower_Cobalt\Source\HighTowerCobaltRuntime\Private</Filter>

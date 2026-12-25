@@ -9,6 +9,7 @@ class AFortTeamInfo;
 class AFortTeamPrivateInfo;
 class UAbilitySystemComponent;
 class UFortHero;
+class UFortHeroType;
 class UFortGadgetItemDefinition;
 class UFortItemDefinition;
 struct FVector;
@@ -133,6 +134,8 @@ public:
     DefineUProperty(UAbilitySystemComponent*, AbilitySystemComponent)
     DefineUProperty(uint8_t, CharacterGender)
     DefineUProperty(UCustomCharacterPart*, CharacterParts)
+    // The hero of the outfit, null on a build whose player state has none.
+    DefineOptionalUProperty(UFortHeroType*, HeroType)
     // An int32 before (12.00 +0x360), an int16 in 12.60 (CL-13315662 FPropertyParams 0x7FF61D50CDD8, +0x336; 21.40
     // the same, +0x41E): the int32 read of 12.60's was the fatal "not available" as a Party Royale player logged in.
     DefineNarrowedUProperty(int32_t, int16_t, WorldPlayerId)

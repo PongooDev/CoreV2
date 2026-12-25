@@ -189,7 +189,9 @@ UFortMissionGenerator* AFortGameStateZone::GetMissionGenerator() const
 // 0xFFF10), so Core's sends it.
 bool AFortGameStateZone::IsRespawningAllowed(AFortPlayerState* PlayerState) const
 {
-    UFunction* Function = FindStaticFunction_IsRespawningAllowed();
+    // Never asked with no player: the build's own rule says no to that (14.30 0x2085D70), but a mutator's may read the player
+    // unchecked (14.30's AFortAthenaMutator_Argon, 0x1320790).
+    UFunction* Function = PlayerState ? FindStaticFunction_IsRespawningAllowed() : nullptr;
     if (!Function)
     {
         return false;

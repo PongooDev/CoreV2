@@ -229,7 +229,7 @@ bool AFortAthenaMutator_Uranium::HasRoundMachine()
             && Member_StormShieldClass.GetOffsetChecked() - Member_PushCart.GetOffsetChecked() == 0x68
             && Member_MatchTimeAtStart.GetOffsetChecked() - Member_CurrentRoundPhase.GetOffsetChecked() == 0x20
             && Member_DestroyActorsOnNewRound.GetOffsetChecked() - Member_PushersAbandonedCartDuration.GetOffsetChecked() == 0x28
-            && FindStaticFunction_HandleRoundPhase() && FindStaticFunction_OnAllAdditionalPlaylistLevelsVisible() && FindStaticFunction_OnPushCartReachedCheckPoint()
+            && FindStaticFunction_HandleRoundPhase() && FindStaticFunction_OnPushCartReachedCheckPoint()
             && FindStaticFunction_StartEndOfRoundStasis() && FindStaticFunction_MulticastSetWinningTeams();
     }();
     return bAvailable;
@@ -1551,13 +1551,14 @@ void AFortAthenaMutator_Uranium::HookRoundMachine(void** VTable)
 {
 #if WITH_SERVER_CODE
     UFunction* const HandleRoundPhaseFunction = HasRoundMachine() ? FindStaticFunction_HandleRoundPhase() : nullptr;
+    // No UFunction any more in 14.20 (CL-14384759): only the game state's delegate calls it there.
     UFunction* const LevelsVisibleFunction = FindStaticFunction_OnAllAdditionalPlaylistLevelsVisible();
     if (!HandleRoundPhaseFunction)
     {
         UE_LOG(LogFortUranium, Warning, TEXT("Finder: AFortAthenaMutator_Uranium's round machine members not found, Operation: Payload has no rounds"));
         return;
     }
-    if (!IsStrippedExec(HandleRoundPhaseFunction) || !IsStrippedExec(LevelsVisibleFunction))
+    if (!IsStrippedExec(HandleRoundPhaseFunction) || (LevelsVisibleFunction && !IsStrippedExec(LevelsVisibleFunction)))
     {
         UE_LOG(LogFortUranium, Log, TEXT("Finder: AFortAthenaMutator_Uranium's HandleRoundPhase (exec 0x%llX) or OnAllAdditionalPlaylistLevelsVisible (exec 0x%llX) has a body, left alone"),
             reinterpret_cast<uintptr_t>(HandleRoundPhaseFunction->GetNativeFunc()) - Finder::ImageBase(),
@@ -1589,7 +1590,10 @@ void AFortAthenaMutator_Uranium::HookRoundMachine(void** VTable)
     // (0x752DE0) are shared stubs; OnPushCartReachedCheckPoint's body (0x1B000B0) is the client's UI half, nothing on a
     // dedicated server, which the cart's OnCheckPointReached reaches through OnRep_PushCart's binding.
     HandleRoundPhaseFunction->SetNativeFunc(&execHandleRoundPhase);
-    LevelsVisibleFunction->SetNativeFunc(&execOnAllAdditionalPlaylistLevelsVisible);
+    if (LevelsVisibleFunction)
+    {
+        LevelsVisibleFunction->SetNativeFunc(&execOnAllAdditionalPlaylistLevelsVisible);
+    }
     FindStaticFunction_OnPushCartReachedCheckPoint()->SetNativeFunc(&execOnPushCartReachedCheckPoint);
     // TickUraniumEvents' exec is the shared stub 0x752DE0 too; the round's timer calls the member itself.
     if (UFunction* const TickFunction = FindStaticFunction_TickUraniumEvents(); TickFunction && IsStrippedExec(TickFunction))

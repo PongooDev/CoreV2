@@ -158,6 +158,7 @@ static bool IsRestartPending(AFortMinigame* Minigame);
 static bool IsRestarting(AFortMinigame* Minigame);
 static int32_t ReturnSpectatorsToGame(AFortMinigame* Minigame);
 static bool StateChangedPassesMinigame();
+static void RecordPlayersBeforeMinigameStarted(AFortMinigame* Minigame);
 static void TransitionPlayersToMinigameStart(AFortMinigame* Minigame);
 static void AdvanceTransitionNextTick(AFortMinigame* Minigame);
 static void AdvanceTransitionWhenArrived(AFortMinigame* Minigame, bool bForce);
@@ -1619,6 +1620,7 @@ void AFortMinigame::HandleStateChangedForTransition(uint8_t NewState)
             UE_LOG(LogMinigame, Log, TEXT("Minigame: %s sets up round %d; its players keep what the last round's reset left them"), *GetName(), static_cast<int32_t>(CurrentRound));
             return;
         }
+        RecordPlayersBeforeMinigameStarted(this);
         int32_t Reset = 0;
         for (AFortPlayerState* PlayerState : GetParticipatingPlayers())
         {
@@ -1672,6 +1674,41 @@ DEFINE_FUNCTION(AFortMinigame::execHandleStateChangedForTransition)
     P_NATIVE_BEGIN;
     static_cast<AFortMinigame*>(Context)->HandleStateChangedForTransition(Z_Param_NewState);
     P_NATIVE_END;
+}
+
+// Core's name: the reset data of the players who are in the game before it starts, for PostGameResetPlayers. The build's own
+// AddMinigamePlayer (13.40 0x26755F0, 14.00 0x26DA4A0, 14.10 0x2776C10) records it only for one who joins a running game, and
+// AssignTeamsFromBuckets (14.10 0x27793D0) for a spectator it takes back; nothing left in the build does for a player added in
+// PreGame, so the Pre-Game Location of Post-Game Spawn Location sent nobody back. Best guess of Epic's place: Setup, before
+// the teams are assigned and anyone is sent to their start. A restart keeps the first game's. The hub's own game (#868) sends nobody
+// anywhere.
+static void RecordPlayersBeforeMinigameStarted(AFortMinigame* Minigame)
+{
+#if WITH_SERVER_CODE
+    if (!AFortMinigame::HasPlayerArray() || !FMinigamePlayer::HasResetData() || Minigame->IsCuratedHub())
+    {
+        return;
+    }
+    TStructArray<FMinigamePlayer>& Entries = Minigame->PlayerArray.Players;
+    for (int32_t Index = 0; Index < Entries.Num(); ++Index)
+    {
+        FMinigamePlayer& Entry = Entries[Index];
+        AFortPlayerStateAthena* const PlayerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(Minigame->PlayerStateOf(Entry)));
+        AActor* const Owner = PlayerState ? reinterpret_cast<AActor*>(PlayerState)->GetOwner() : nullptr;
+        AFortPlayerControllerAthena* const Controller = Owner ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Owner)) : nullptr;
+        APawn* const Pawn = Controller ? Controller->GetPawn() : nullptr;
+        if (!Pawn || Entry.bHasValidResetData)
+        {
+            continue;
+        }
+        const FTransform Transform = reinterpret_cast<AActor*>(Pawn)->GetTransform();
+        Entry.TeamBeforeMinigameStarted = static_cast<uint8_t>(PlayerState->TeamIndex);
+        Entry.LocationBeforeMinigameStarted = Transform.Translation;
+        Entry.RotationBeforeMinigameStarted = Transform.Rotation.Rotator();
+        Entry.bIsLocationBeforeGameStartedBlocked = false;
+        Entry.bHasValidResetData = true;
+    }
+#endif
 }
 
 // Core's name (21.40 names none) for Transitioning's stripped case: each player not starting where they stand goes
@@ -1867,7 +1904,8 @@ void AFortMinigame::PostGameResetPlayers()
         }
         ++Players;
         const bool bHasResetData = Entry.bHasValidResetData;
-        if (bHasResetData && SetTeamForPlayer(PlayerState, Entry.TeamBeforeMinigameStarted))
+        // A restart or the next round keeps the team and the reset data: Setup assigns the teams, and the game's end uses the data.
+        if (bHasResetData && !bRestartPending && SetTeamForPlayer(PlayerState, Entry.TeamBeforeMinigameStarted))
         {
             ++Teams;
         }
@@ -1903,7 +1941,7 @@ void AFortMinigame::PostGameResetPlayers()
             Rotation = FRotator(0.0f, Transform.Rotation.Rotator().Yaw, 0.0f);
             bDestination = true;
         }
-        Entry.bHasValidResetData = false;
+        Entry.bHasValidResetData = bHasResetData && bRestartPending;
         APawn* Pawn = Controller ? Controller->GetPawn() : nullptr;
         if (bRestartPending || !bDestination || !Pawn || Controller->IsDelayedTeleporting())
         {

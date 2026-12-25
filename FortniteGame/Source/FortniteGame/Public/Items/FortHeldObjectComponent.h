@@ -75,6 +75,8 @@ public:
     DefineOptionalUProperty(uint32_t, ReplicateAttachToOwningPawn)
     DefineBitfieldUProperty(bDroppedFromWeaponSwap)
     DefineUProperty(EHeldObjectState, HeldObjectState)
+    // A TWeakObjectPtr up to 14.10, from 14.20 (CL-14384759) a plain pointer of the same size: read and written only through
+    // GetOwningPawn and SetOwningPawn.
     DefineUProperty(TWeakObjectPtr<AFortPlayerPawn>, OwningPawn)
     DefineUProperty(TWeakObjectPtr<AFortPlayerPawn>, PreviousOwningPawn)
     DefineUStructProperty(FHeldObjectMovementReplicatedData, HeldObjectMovementReplicatedData)
@@ -116,6 +118,9 @@ private:
     void RemoveGrantedWeapon(AFortPlayerController* Controller);
     void AttachToOwningPawn();
     void BindOwningPawnWeaponUnequipped(bool bBind);
-    void OnRep_OwningPawn();
+    // LastOwningPawn: a parameter from 14.20, whose body (0x23D05D0) tells that pawn it no longer holds the object.
+    void OnRep_OwningPawn(AFortPlayerPawn* LastOwningPawn);
+    AFortPlayerPawn* GetOwningPawn() const;
+    void SetOwningPawn(AFortPlayerPawn* Pawn);
     AFortPlayerController* GetOwningController() const;
 };

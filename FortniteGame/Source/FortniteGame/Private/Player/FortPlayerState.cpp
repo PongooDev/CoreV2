@@ -612,7 +612,17 @@ int32_t AFortPlayerStateAthena::GetSecondsAlive()
     }
     // Not out of the bus yet, or a mode without one: from the aircraft phase's start, as 8.30 counts for everybody.
     const int32_t AircraftStart = AFortGameStateAthena::HasAircraftStartTime() ? static_cast<int32_t>(static_cast<float>(GameState->AircraftStartTime)) : 0;
-    const int32_t Start = FMath::Max<int32_t>(TimeOfPawnCreation, AircraftStart);
+    int32_t Start = FMath::Max<int32_t>(TimeOfPawnCreation, AircraftStart);
+    // A playlist without a bus (Operation: Payload, Infiltration and Knockout: NoAircraft) leaves AircraftStartTime at -1,
+    // and 14.10 no TimeOfPawnCreation either: everybody was 0 s alive, without the XP for the time played. From the end of
+    // the warmup there, or the player's own later join. Not in Creative and Party Royale, which have no match to survive.
+    const UFortPlaylistAthena* const Playlist = AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;
+    if (Start <= 0 && AFortGameStateAthena::HasWarmupCountdown() && GameState->GamePhase > EAthenaGamePhase::GetWarmup() && static_cast<float>(GameState->WarmupCountdownEndTime) > 0.0f
+        && Playlist && !Playlist->IsSocialGameType() && !AFortPlayerControllerAthena::IsCreativeMatch(this))
+    {
+        const float JoinTime = AActor::FindStaticFunction_GetGameTimeSinceCreation() ? World->GetTimeSeconds() - GetGameTimeSinceCreation() : 0.0f;
+        Start = static_cast<int32_t>(FMath::Max(static_cast<float>(GameState->WarmupCountdownEndTime), JoinTime));
+    }
     const int32_t Now = static_cast<int32_t>(World->GetTimeSeconds());
     if (Start <= 0 || Now <= Start)
     {

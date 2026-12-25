@@ -206,6 +206,17 @@ AActor* UFortItemEntryComponent::SpawnDroppedActor(AFortPawn* Dropper, const FFo
             const float FlyTime = (UpSpeed + FMath::Sqrt(2.0f * Gravity * (Apex - TossLocation.Z))) / Gravity;
             Velocity = FVector((TossLocation.X - Start.X) / FlyTime, (TossLocation.Y - Start.Y) / FlyTime, UpSpeed);
         }
+        // The can stays where it lands. It does not replicate its movement (bReplicateMovement is off on its class): each
+        // client flies it itself from SetVelocity, and only the stop brings the server's place, as a teleport
+        // (OnRep_FortStopSimulatingRepData). It slides down a player's ramp, but whether it starts to depends on the frame
+        // time (it stops under 5 cm/s): a client's can may lie where it landed, out of reach, while the server's slides on.
+        // BGA_HeldObject_Parent_C's own bounce handler stops it on its first floor (ImpactNormal.Z of WorldStopSlop, 0.71,
+        // or more; not on a wall, a pawn or a NoStick surface), which the can's class turns off for its throw. Best guess:
+        // Epic's own drop code is not in the build.
+        if (UBoolProperty* const StopOnFlatSurface = Cast<UBoolProperty>(ActorClass->FindPropertyByName(FName(L"StopOnFlatSurface", FNAME_Find))))
+        {
+            StopOnFlatSurface->SetPropertyValue_InContainer(Actor, true);
+        }
         Movement->SetVelocity(Velocity);
     }
     Actor->FlushNetDormancy();

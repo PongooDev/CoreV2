@@ -3847,6 +3847,33 @@ bool AFortGameModeAthena::PlaceBotOnTeam(AFortPlayerStateAthena* PlayerState, AF
 #endif
 }
 
+int32_t* AFortGameModeAthena::GetTeamAlivePlayersData() const
+{
+    return Member_TeamAlivePlayersArray.IsAvailable() ? Reflection::AccessMember<TArray<int32_t>>(this, Member_TeamAlivePlayersArray).GetData()
+        : &Reflection::AccessMember<int32_t>(this, Member_TeamAlivePlayers);
+}
+
+int32_t AFortGameModeAthena::GetNumTeamAlivePlayers() const
+{
+    constexpr int32_t MaxTeams = 100;
+    return Member_TeamAlivePlayersArray.IsAvailable() ? Reflection::AccessMember<TArray<int32_t>>(this, Member_TeamAlivePlayersArray).Num() : MaxTeams;
+}
+
+int32_t AFortGameModeAthena::GetTeamAlivePlayers(int32_t TeamIndex) const
+{
+    return TeamIndex >= 0 && TeamIndex < GetNumTeamAlivePlayers() ? GetTeamAlivePlayersData()[TeamIndex] : 0;
+}
+
+bool AFortGameModeAthena::AddTeamAlivePlayers(int32_t TeamIndex, int32_t Count)
+{
+    if (TeamIndex < 0 || TeamIndex >= GetNumTeamAlivePlayers())
+    {
+        return false;
+    }
+    GetTeamAlivePlayersData()[TeamIndex] += Count;
+    return true;
+}
+
 void AFortGameModeAthena::UpdateTeamXPlayersLeft()
 {
 #if WITH_SERVER_CODE

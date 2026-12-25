@@ -181,9 +181,18 @@ public:
     bool HasTeammateInMatch(const AController* Controller);
     // The alive players on each team (3.2's int32 TeamAlivePlayers[100], index: the team less HumanPvP_Team1), as
     // AddToAlivePlayers and RemoveFromAlivePlayers count them; TeamsLeft follows its teams above 0.
-    DefineUProperty(int32_t, TeamAlivePlayers)
-    static bool HasTeamAlivePlayers() { return Member_TeamAlivePlayers.IsAvailable(); }
-    int32_t GetTeamAlivePlayers(int32_t TeamIndex) { return TeamIndex >= 0 && TeamIndex < 100 ? (&GetMember_TeamAlivePlayers())[TeamIndex] : 0; }
+    // From 14.20 (CL-14384759) a TArray<int32> with the same index (AddToAlivePlayers 0x1FE13F0), which InitializeTeams
+    // (0x1FFD020) makes as long as the playlist has teams.
+    static bool HasTeamAlivePlayers() { return Member_TeamAlivePlayers.IsAvailable() || Member_TeamAlivePlayersArray.IsAvailable(); }
+    int32_t GetNumTeamAlivePlayers() const;
+    int32_t GetTeamAlivePlayers(int32_t TeamIndex) const;
+    // False, and nothing added, for a team the build keeps no count for.
+    bool AddTeamAlivePlayers(int32_t TeamIndex, int32_t Count);
+private:
+    static inline Reflection::FMemberInfo Member_TeamAlivePlayers{ &StaticReflectionOwner, TEXT("TeamAlivePlayers"), sizeof(int32_t), Reflection::EMemberKind::Value };
+    static inline Reflection::FMemberInfo Member_TeamAlivePlayersArray{ &StaticReflectionOwner, TEXT("TeamAlivePlayers"), sizeof(TArray<int32_t>), Reflection::EMemberKind::Value };
+    int32_t* GetTeamAlivePlayersData() const;
+public:
     // 11.00+, with Epic's own bots in a large team game: the game state's TeamXPlayersLeft (the HUD's "yours : theirs") is
     // TeamAlivePlayers. AddToAlivePlayers and RemoveFromAlivePlayers (CL-9603448 0x12CFFC0, 0x12F5DD0) count a player into
     // both, but AddToAliveBots and RemoveFromAliveBots (0x12CFE90, 0x12F5BF0) count a bot only into TeamAlivePlayers,

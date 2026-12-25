@@ -1440,10 +1440,12 @@ FCoreAthenaBotManager::FScopedTeamAliveBots::FScopedTeamAliveBots(const FCoreAth
         }
     }
     GameMode = TWeakObjectPtr<AFortGameModeAthena>(Athena);
-    int32_t* const TeamAlivePlayers = &Athena->GetMember_TeamAlivePlayers();
     for (int32_t Index = 0; Index < MaxTeams; ++Index)
     {
-        TeamAlivePlayers[Index] += Added[Index];
+        if (!Athena->AddTeamAlivePlayers(Index, Added[Index]))
+        {
+            Added[Index] = 0;
+        }
     }
 }
 
@@ -1454,10 +1456,9 @@ FCoreAthenaBotManager::FScopedTeamAliveBots::~FScopedTeamAliveBots()
     {
         return;
     }
-    int32_t* const TeamAlivePlayers = &Athena->GetMember_TeamAlivePlayers();
     for (int32_t Index = 0; Index < Added.Num(); ++Index)
     {
-        TeamAlivePlayers[Index] -= Added[Index];
+        Athena->AddTeamAlivePlayers(Index, -Added[Index]);
     }
 }
 

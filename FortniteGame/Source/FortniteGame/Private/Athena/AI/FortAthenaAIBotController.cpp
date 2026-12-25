@@ -497,6 +497,10 @@ void AFortAthenaAIBotController::InitializeInventory(const FScriptArray& ItemLis
     // invokers nowhere and the navmesh Core generates around the bots never covered them (only the henchmen): no path from
     // where they stood. Epic's server had the island's navmesh prebuilt; registered as SetStartupInventoryCall does.
     UAthenaNavSystem::RegisterPlayerBotNavigationInvoker(reinterpret_cast<AActor*>(static_cast<APawn*>(Pawn)));
+    // Their death too, as SetStartupInventoryCall binds it. The game mode binds the pawns it finds at a phase change and after
+    // a death (BindMatchPawns): with no player bots in the match hardly anyone dies, so the guards and Marauders that came
+    // after the last phase change died unbound (no DeathInfo, no ClientReportKill, a Marauder left in its squad's map).
+    BindPossessedPawnDied(this, Cast<AFortPawn>(reinterpret_cast<UObject*>(GetPawn())));
     AddGibsonBotToSquad(this, Member_CachedBotManager.IsAvailable() ? static_cast<UObject*>(CachedBotManager) : nullptr);
 
     static int32_t Logged = 0;

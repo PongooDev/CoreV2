@@ -18,6 +18,7 @@
 #include "Athena/FortAthenaMapInfo.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
+#include "Athena/FortSafeZoneIndicator.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
@@ -2371,7 +2372,8 @@ EPathFollowingRequestResult::Type AFortAthenaAIBotController::RunLegToward(const
     }
     const FVector Location = reinterpret_cast<AActor*>(static_cast<APawn*>(Pawn))->GetTransform().GetLocation();
     const float Part = Leg / FMath::Max(HorizontalDistance(Location, To), 1.0f);
-    const FVector Ahead = Location + FVector((To.X - Location.X) * Part, (To.Y - Location.Y) * Part, 0.0f);
+    // The last leg ends at To's own height: from the bot's, one at the foot of a raised place found the navmesh beside it.
+    const FVector Ahead = Part >= 1.0f ? To : Location + FVector((To.X - Location.X) * Part, (To.Y - Location.Y) * Part, 0.0f);
     FVector Goal;
     bOutOnNavMesh = UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(GetWorld()), Ahead, Goal, nullptr, FVector(1000.0f, 1000.0f, 5000.0f));
     return MoveToLocation(bOutOnNavMesh ? Goal : Ahead, 100.0f, true, bOutOnNavMesh);
@@ -2380,7 +2382,7 @@ EPathFollowingRequestResult::Type AFortAthenaAIBotController::RunLegToward(const
 #endif
 }
 
-bool AFortAthenaAIBotController::RunToObjective(const FVector* Objective, float Inside)
+bool AFortAthenaAIBotController::RunToObjective(const FVector* Objective, float Inside, float InsideHeight, bool bPastEnemies)
 {
 #if WITH_SERVER_CODE
     FBotPowers* const Held = PowersOfBots.Find(TWeakObjectPtr<AFortAthenaAIBotController>(this));
@@ -2419,7 +2421,7 @@ bool AFortAthenaAIBotController::RunToObjective(const FVector* Objective, float 
     const bool bStuck = Held->bRunsToObjective && FVector::Dist(Location, Held->RunFrom) < 100.0f;
     const bool bGivesUp = bStuck && Held->RunLeg >= Distance;
     const float Leg = FMath::Min(Distance, bStuck ? Held->RunLeg * 2.0f : 3000.0f);
-    const bool bRun = Objective && !bEnemyNear && !bFights && !bGivesUp && Distance > Inside * (Held->bRunsToObjective ? 0.6f : 1.0f);
+    const bool bRun = Objective && (bPastEnemies || (!bEnemyNear && !bFights)) && !bGivesUp && (Distance > Inside * (Held->bRunsToObjective ? 0.6f : 1.0f) || (InsideHeight > 0.0f && FMath::Abs(Location.Z - Spot.Z) > InsideHeight));
     if (bRun)
     {
         bool bOnNavMesh = false;
@@ -2468,6 +2470,15 @@ bool AFortAthenaAIBotController::RunToIntel()
 #endif
 }
 
+#if WITH_SERVER_CODE
+// The circle of Marvel Takeover once it goes from place to place, or null.
+static const AFortSafeZoneIndicator* TakeoverCircle(const AFortAthenaMutator_Hydrogen* Takeover, const AFortGameStateAthena* GameState)
+{
+    return Takeover->bStormActive && GameState && AFortSafeZoneIndicator::HasNextCenter() && AFortSafeZoneIndicator::HasShrinkTimes() && AFortSafeZoneIndicator::HasLastRadius()
+        ? static_cast<AFortSafeZoneIndicator*>(GameState->SafeZoneIndicator) : nullptr;
+}
+#endif
+
 AHydrogenObjectiveActor* AFortAthenaAIBotController::PickCapturePoint()
 {
 #if WITH_SERVER_CODE
@@ -2481,6 +2492,11 @@ AHydrogenObjectiveActor* AFortAthenaAIBotController::PickCapturePoint()
     const uint8_t Team = static_cast<uint8_t>(BotPlayerState->TeamIndex);
     const FVector Location = reinterpret_cast<const AActor*>(BotPawn)->GetTransform().GetLocation();
     FBotPowers& Held = PowersOf(this);
+    // Where the circle goes and for how long yet: a point the storm has by the time the bot is there is none to go for or stay at.
+    const AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GetWorld()->GetGameState()));
+    const AFortSafeZoneIndicator* const SafeZone = TakeoverCircle(Takeover, GameState);
+    const float TimeToNext = SafeZone ? static_cast<float>(SafeZone->SafeZoneFinishShrinkTime) - GameState->GetServerWorldTimeSeconds() : 0.0f;
+    const FVector WayToNext = TimeToNext > 0.0f ? static_cast<const FVector&>(SafeZone->NextCenter) - SafeZone->GetSafeZoneCenter() : FVector(0.0f, 0.0f, 0.0f);
     // The nearest point its team doesn't hold for good; each teammate who goes for one already makes it farther. With all of
     // them held, the nearest is kept.
     AHydrogenObjectiveActor* Best = nullptr;
@@ -2492,6 +2508,16 @@ AHydrogenObjectiveActor* AFortAthenaAIBotController::PickCapturePoint()
         {
             continue;
         }
+        const FVector Spot = Point->GetTransform().GetLocation();
+        if (TimeToNext > 0.0f)
+        {
+            // A run is some 500 a second; 10 s to take the point and to get away from it.
+            const float Part = FMath::Min((HorizontalDistance(Location, Spot) / 500.0f + 10.0f) / TimeToNext, 1.0f);
+            if (!Takeover->IsInStormShield(FVector(Spot.X - WayToNext.X * Part, Spot.Y - WayToNext.Y * Part, Spot.Z)))
+            {
+                continue;
+            }
+        }
         int32_t Teammates = 0;
         for (const auto& Other : PowersOfBots)
         {
@@ -2500,7 +2526,7 @@ AHydrogenObjectiveActor* AFortAthenaAIBotController::PickCapturePoint()
             Teammates += State && static_cast<uint8_t>(State->TeamIndex) == Team && Other.Value.CapturePoint.Get() == Point ? 1 : 0;
         }
         const bool bHeld = Point->OwningTeam == Team && Point->HydrogenCaptureStateEnum == EHydrogenCaptureStateEnum::Captured;
-        const float Cost = (HorizontalDistance(Location, Point->GetTransform().GetLocation()) + 3000.0f) * (1.0f + 0.25f * Teammates) + (bHeld ? 100000.0f : 0.0f) - (Held.CapturePoint.Get() == Point ? 1500.0f : 0.0f);
+        const float Cost = (HorizontalDistance(Location, Spot) + 3000.0f) * (1.0f + 0.25f * Teammates) + (bHeld ? 100000.0f : 0.0f) - (Held.CapturePoint.Get() == Point ? 1500.0f : 0.0f);
         if (!Best || Cost < BestCost)
         {
             Best = Point;
@@ -2544,11 +2570,22 @@ bool AFortAthenaAIBotController::RunToCapturePoint()
 {
 #if WITH_SERVER_CODE
     // Another mode's objective is not this one's to call off.
-    if (!AFortAthenaMutator_Hydrogen::GetCurrent(this))
+    const AFortAthenaMutator_Hydrogen* const Takeover = AFortAthenaMutator_Hydrogen::GetCurrent(this);
+    const APawn* const BotPawn = Pawn;
+    if (!Takeover || !BotPawn)
     {
         return false;
     }
     const AHydrogenObjectiveActor* const Point = PickCapturePoint();
+    const AFortSafeZoneIndicator* const SafeZone = Takeover->bWinnerDeclared ? nullptr : TakeoverCircle(Takeover, Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GetWorld()->GetGameState())));
+    // Out in the storm nothing holds it up: the tree fights whom it meets there, and the circle goes on without it.
+    const bool bInStorm = SafeZone && !Takeover->IsInStormShield(reinterpret_cast<const AActor*>(BotPawn)->GetTransform().GetLocation());
+    if (!Point && SafeZone)
+    {
+        // No point to go for: it goes with the circle.
+        const FVector Center = SafeZone->GetSafeZoneCenter();
+        return RunToObjective(&Center, static_cast<float>(SafeZone->Radius) * 0.6f, 0.0f, bInStorm);
+    }
     if (!Point)
     {
         return RunToObjective(nullptr, 0.0f);
@@ -2556,7 +2593,7 @@ bool AFortAthenaAIBotController::RunToCapturePoint()
     const FVector Spot = Point->GetTransform().GetLocation();
     UPrimitiveComponent* const Collision = static_cast<UPrimitiveComponent*>(Point->CaptureCollisionComponent);
     const FVector Extent = Collision ? Collision->GetBounds().BoxExtent : FVector(500.0f, 500.0f, 500.0f);
-    return RunToObjective(&Spot, FMath::Max(FMath::Min(Extent.X, Extent.Y) * 0.6f, 150.0f));
+    return RunToObjective(&Spot, FMath::Max(FMath::Min(Extent.X, Extent.Y) * 0.6f, 150.0f), FMath::Max(Extent.Z, 200.0f), bInStorm);
 #else
     return false;
 #endif

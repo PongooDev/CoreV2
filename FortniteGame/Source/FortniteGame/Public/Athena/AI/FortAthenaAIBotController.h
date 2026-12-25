@@ -270,8 +270,9 @@ private:
     // Storm evaluator (14.10 0x1ED4A70) knows only the game state's SafeZoneIndicator, which Knockout has none of.
     bool RunIntoStormShield();
     // Core's: Epic's bots know no mode's objective. The bot runs to Objective, its tree stopped meanwhile, until it is within
-    // Inside of it or an enemy is near, whom its tree fights; null when there is none. Whether it runs.
-    bool RunToObjective(const FVector* Objective, float Inside);
+    // Inside of it (and InsideHeight above or below, where given) or an enemy is near, whom its tree fights; null when there is
+    // none. bPastEnemies: no enemy holds it up. Whether it runs.
+    bool RunToObjective(const FVector* Objective, float Inside, float InsideHeight = 0.0f, bool bPastEnemies = false);
     // Core's: both sides of Operation: Infiltration go to the round's intel, one to defend it. No bot picks it up.
     bool RunToIntel();
     // Core's: a leg of at most Leg toward To, by the navmesh where it is built, the bot's tree stopped.

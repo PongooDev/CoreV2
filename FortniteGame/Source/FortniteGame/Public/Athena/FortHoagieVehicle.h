@@ -12,7 +12,7 @@ public:
     static bool HasCriticalHealth() { return StaticClass() && Member_CriticalHealth.IsAvailable(); }
 };
 
-// The Choppa (HoagieVehicle_C, 12.00+). At 0 health it catches fire and goes down; it explodes some seconds after it has
+// The Choppa (HoagieVehicle_C, 12.20+). At 0 health it catches fire and goes down; it explodes some seconds after it has
 // crashed, or at once when ServerCriticalHealth has run out too.
 class AFortHoagieVehicle : public AFortAthenaVehicle
 {
@@ -20,5 +20,6 @@ class AFortHoagieVehicle : public AFortAthenaVehicle
 
 public:
     DefineUProperty(float, ServerCriticalHealth)
+    DefineOptionalUProperty(UFortHoagieVehicleConfigs*, FortHoagieVehicleConfigs)
     static bool HasServerCriticalHealth() { return StaticClass() && Member_ServerCriticalHealth.IsAvailable(); }
 };

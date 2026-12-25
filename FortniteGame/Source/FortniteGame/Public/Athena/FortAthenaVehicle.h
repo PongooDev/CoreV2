@@ -195,6 +195,8 @@ public:
 
     // 13.00+: the replicated DamageableParts (the Choppa's windows), whose server side the client builds strip.
     void SetupToggleableShapeCollision();
+    // Core's name, for a step of 21.40's BeginPlay: the Choppa's ServerCriticalHealth, if nothing has set it. Nothing for other vehicles.
+    void InitServerCriticalHealth();
     // 13.40+: 21.40's name and signature. Takes what the struck part absorbs off Damage.
     void AbsorbDamageIntoDamagablePart(float& Damage, const FGameplayTagContainer& InTags, const FGameplayEffectContextHandle& EffectContext, AController* EventInstigator, AActor* DamageCauser,
         AFortPlayerPawn* FortPlayerPawn);

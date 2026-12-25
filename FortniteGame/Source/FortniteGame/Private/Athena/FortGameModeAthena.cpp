@@ -797,6 +797,10 @@ static void RollGatedPlacedVehicles(AFortGameModeAthena* GameMode)
         SpawnedVehicles.Add(static_cast<AFortAthenaVehicle*>(Vehicle));
     }
 #if WITH_SERVER_CODE
+    for (AFortAthenaVehicle* const Vehicle : SpawnedVehicles)
+    {
+        Vehicle->InitServerCriticalHealth();
+    }
     UFortDagwoodVehicleManager::MakeShareInoperable(SpawnedVehicles);
 #endif
     FString ClassesText;

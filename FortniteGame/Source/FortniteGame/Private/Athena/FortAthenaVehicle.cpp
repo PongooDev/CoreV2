@@ -278,6 +278,12 @@ void AFortAthenaVehicle::ServerUpdatePhysicsParams_Implementation(const FReplica
         Body->SetPhysicsAngularVelocityInRadians(State.AngularVelocity);
     }
     UpdateSurfaceTypeVehicleOn();
+    // Not once it goes down: 0 is used up then.
+    if (!SetupToggleableShapeCollisionOG && AFortHoagieVehicle::HasServerCriticalHealth() && IsA(AFortHoagieVehicle::StaticClass())
+        && static_cast<AFortHoagieVehicle*>(this)->ServerCriticalHealth == 0.0f && GetHealth() > 1.0f)
+    {
+        InitServerCriticalHealth();
+    }
 #endif
 }
 
@@ -982,22 +988,43 @@ void AFortAthenaVehicle::HookImpactDamage()
 #endif
 }
 
+// 21.40's AFortAthenaVehicle::BeginPlay (0x148E968B7) fills it from the configs' ServerExtraHealth, the later name. 12.21 to 14.20
+// only take damage off it (12.61 0x84C8F0, 14.10 0xFF90A0) and read it (0x853990, 0xFFFF70): left at 0, the Choppa exploded as soon as
+// its health was gone. 13.00+ runs this from BeginPlay's SetupToggleableShapeCollision. BeginPlay before it (12.61 0x18FC8C0, the
+// Choppa's 0x84AFD0) has no emptied call left, so there the placed vehicles get it as they are rolled (RollGatedPlacedVehicles), any
+// other Choppa from its driver's first state.
+void AFortAthenaVehicle::InitServerCriticalHealth()
+{
+    AFortHoagieVehicle* const Choppa = Role == ROLE_Authority && AFortHoagieVehicle::HasServerCriticalHealth() && UFortHoagieVehicleConfigs::HasCriticalHealth()
+        ? Cast<AFortHoagieVehicle>(reinterpret_cast<UObject*>(this)) : nullptr;
+    if (!Choppa || Choppa->ServerCriticalHealth != 0.0f)
+    {
+        return;
+    }
+    // GetVehicleConfigs is found for 13.00+ only.
+    const UFortHoagieVehicleConfigs* Configs = nullptr;
+    if (Natives::IFortVehicleInterface_GetVehicleConfigsIndex >= 0)
+    {
+        Configs = Cast<UFortHoagieVehicleConfigs>(GetVehicleConfigs());
+    }
+    else
+    {
+        Configs = Choppa->FortHoagieVehicleConfigs;
+    }
+    if (Configs)
+    {
+        Choppa->ServerCriticalHealth = Configs->CriticalHealth;
+        UE_LOG(LogFortVehicle, Log, TEXT("%s can take %.0f more damage once it goes down"), *GetName(), static_cast<float>(Choppa->ServerCriticalHealth));
+    }
+}
+
 void AFortAthenaVehicle::SetupToggleableShapeCollisionHK(AFortAthenaVehicle* This)
 {
     if (OnVehicleHitFunction && This->Role == ROLE_Authority)
     {
         This->OnActorHit.AddUniqueDynamic(This, OnVehicleHitFunction->GetFName());
     }
-    // 21.40's AFortAthenaVehicle::BeginPlay (0x148E968B7) fills it from the configs' ServerExtraHealth, the later name. 12.61 to 14.20
-    // only take damage off it (14.10 0xFF90A0) and read it (0xFFFF70): left at 0, the Choppa exploded as soon as its health was gone.
-    AFortHoagieVehicle* const Choppa = This->Role == ROLE_Authority && AFortHoagieVehicle::HasServerCriticalHealth() && UFortHoagieVehicleConfigs::HasCriticalHealth()
-        ? Cast<AFortHoagieVehicle>(reinterpret_cast<UObject*>(This)) : nullptr;
-    const UFortHoagieVehicleConfigs* const ChoppaConfigs = Choppa && Choppa->ServerCriticalHealth == 0.0f ? Cast<UFortHoagieVehicleConfigs>(This->GetVehicleConfigs()) : nullptr;
-    if (ChoppaConfigs)
-    {
-        Choppa->ServerCriticalHealth = ChoppaConfigs->CriticalHealth;
-        UE_LOG(LogFortVehicle, Log, TEXT("%s can take %.0f more damage once it goes down"), *This->GetName(), static_cast<float>(Choppa->ServerCriticalHealth));
-    }
+    This->InitServerCriticalHealth();
     This->SetupToggleableShapeCollision();
 }
 

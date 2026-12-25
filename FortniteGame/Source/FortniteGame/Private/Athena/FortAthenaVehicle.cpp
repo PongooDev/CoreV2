@@ -298,10 +298,8 @@ void AFortAthenaVehicle::SetVehicleAttribute(const FName& AttributeName, float V
 // The material each wheel's last trace hit (null in the air), as of the driver's last state.
 static TMap<FWeakObjectPtr, TArray<FWeakObjectPtr>> WheelMaterials;
 
-// The surface of a hit's material, if it is one the vehicles' surface ability acts on; else SurfaceType_Default (0).
-// Core's: the build's tags cover grass, dirt, wood and stone too, and the OnRep sends the event for each of them. The ability
-// does nothing on those but end what it did on ice or lava, so a car that goes from a road to the grass doesn't run it.
-static uint8_t GetVehicleSurfaceType(const UObject* Material)
+// Whether the vehicles' surface ability acts on a surface (ice and lava, by the build's own tag table).
+static bool IsVehicleAbilitySurface(uint8_t Surface)
 {
     static const TArray<uint8_t> Surfaces = []
     {
@@ -320,9 +318,13 @@ static uint8_t GetVehicleSurfaceType(const UObject* Material)
         UE_LOG(LogFortVehicle, Log, TEXT("Vehicle surfaces: %d the vehicles' ability acts on"), Found.Num());
         return Found;
     }();
+    return Surfaces.Contains(Surface);
+}
+
+static uint8_t GetVehicleSurfaceType(const UObject* Material)
+{
     const UProperty* const Property = Material ? Material->GetClass()->FindPropertyByName(FName(L"SurfaceType", FNAME_Find)) : nullptr;
-    const uint8_t Surface = Property && Property->ElementSize == sizeof(uint8_t) ? *(reinterpret_cast<const uint8_t*>(Material) + Property->GetOffset_ForInternal()) : 0;
-    return Surfaces.Contains(Surface) ? Surface : 0;
+    return Property && Property->ElementSize == sizeof(uint8_t) ? *(reinterpret_cast<const uint8_t*>(Material) + Property->GetOffset_ForInternal()) : 0;
 }
 
 // 7.40 to 14.20 keep all of it but the writer of SurfaceTypeVehicleOn: OnRep_SurfaceTypeVehicleOn (14.10 0x1F65920,
@@ -410,11 +412,20 @@ void AFortAthenaVehicle::UpdateSurfaceTypeVehicleOn()
     // On the same surface the OnRep only sends the event for those the game data lets send it again
     // (UFortGameData::GetPhysicalSurfaceTypeAllowsEventRetriggering, the lava), so a vehicle that lands on it bounces again.
     const uint8_t PreviousSurfaceOn = SurfaceTypeVehicleOn;
-    if (Surface == PreviousSurfaceOn && (Surface == 0 || bWasOnGround))
+    const bool bOnAbilitySurface = IsVehicleAbilitySurface(Surface);
+    if (Surface == PreviousSurfaceOn && (!bOnAbilitySurface || bWasOnGround))
     {
         return;
     }
+    // Every surface goes to the clients: the driftboard's trail turns to snow or water by it (7.40 0x15EC750, 10.40 0x1CA6E50,
+    // 14.20 0x2E7B0FD: 8 is water, 23 and 24 snow).
     SurfaceTypeVehicleOn = Surface;
+    // Core's: the server runs the OnRep only for a change to or from a surface the ability acts on. On the others it does nothing
+    // but end what it did on ice or lava, so a car that goes from a road to the grass doesn't run it.
+    if (!bOnAbilitySurface && !IsVehicleAbilitySurface(PreviousSurfaceOn))
+    {
+        return;
+    }
     Reflection::FParams Params(FindStaticFunction_OnRep_SurfaceTypeVehicleOn());
     Params.Set<uint8_t>(L"PreviousSurfaceOn", PreviousSurfaceOn);
     Params.Call(this);

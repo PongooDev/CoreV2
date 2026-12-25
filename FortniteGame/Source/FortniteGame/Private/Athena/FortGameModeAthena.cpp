@@ -2217,8 +2217,8 @@ static void CheckMatchResults(AFortGameModeAthena* GameMode, FMatchResults& Resu
         const FString ContextTags = MatchContextTagsJson(GameMode);
         const TSharedPtr<FMatchReport, ESPMode::ThreadSafe> Report = MakeShared<FMatchReport, ESPMode::ThreadSafe>();
         Report->What = FString::Printf(TEXT("Battle Royale results of %d players"), Count);
-        Report->Body = FString::Printf(TEXT("{\"results\":[%s],\"countWins\":%s,\"matchId\":\"%s\"%s%s}"), *Body,
-            Results.bCountWins ? TEXT("true") : TEXT("false"), *Results.MatchId, *ReportedPlaylist(GameMode),
+        Report->Body = FString::Printf(TEXT("{\"results\":[%s],\"countWins\":%s,\"matchId\":\"%s\",\"build\":%u%s%s}"), *Body,
+            Results.bCountWins ? TEXT("true") : TEXT("false"), *Results.MatchId, Packed::Changelist(), *ReportedPlaylist(GameMode),
             ContextTags.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(",\"contextTags\":[%s]"), *ContextTags));
         Report->Reported = MoveTemp(Reported);
         Report->GameMode = FWeakObjectPtr(GameMode);

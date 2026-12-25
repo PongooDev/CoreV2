@@ -169,7 +169,9 @@ private:
     // Why the native InternalTryActivateAbility refused a client's activation, from the state its checks read (actor
     // info, the avatar's role, UserAbilityActivationInhibited, input blocking, the ability's tag requirements, its blocked
     // tags and what can block them: the active abilities, the owned tags, the movement mode).
+public: // TEST ONLY
     FString DescribeActivationFailure(const FGameplayAbilitySpec& Spec) const;
+private:
 
     static void InternalServerTryActiveAbilityHK(UAbilitySystemComponent* This, FGameplayAbilitySpecHandle AbilityToActivate, bool InputPressed, const FPredictionKey& PredictionKey, const FGameplayEventData* TriggerEventData);
 };

@@ -14889,3 +14889,1362 @@ void FCoreAthenaBotController::OnEndSpectating()
     SpectatedPlayer = nullptr;
 #endif
 }
+
+// NPLAY TEST ONLY BELOW
+#include "Items/FortInventoryOwnerInterface.h"
+// TEST ONLY (1410gs SM1), never pushed, from here to its #endif
+#if WITH_SERVER_CODE
+// TEST ONLY (1400living), never pushed: two test accounts join through the game mode's Login and PostLogin, play and leave.
+#include "McpProfile.h"
+#include "Engine/Player.h"
+#include "GameFramework/PlayerController.h"
+#include "Online/FortMcpProfileCollections.h"
+#include "Quests/FortQuestManager.h"
+#include "Athena/FortPlayerControllerAthenaXPComponent.h"
+#include "Player/FortControllerComponent_Collections.h"
+#include "UObject/StructOnScope.h"
+#define SM1LOG(Format, ...) UE_LOG(LogAthenaBots, Log, TEXT("SM1 ") Format, ##__VA_ARGS__)
+extern "C" __declspec(dllimport) wchar_t* __stdcall GetCommandLineW();
+
+struct FSM1Account
+{
+    const wchar_t* Tag;
+    const wchar_t* Option;
+    FString Id;
+    FWeakObjectPtr Controller;
+    FWeakObjectPtr Victim;
+    int32_t LandedAt = -1;
+    int32_t JumpTries = 0;
+    int32_t GoneAt = -1;
+    bool bChest = false;
+    bool bFish = false;
+    bool bElimination = false;
+    bool bSetupRead = false;
+};
+
+static void SM1Check(const FSM1Account& P, bool bOk, const wchar_t* What, const FString& Value = FString())
+{
+    SM1LOG("%s %s: %s %s", bOk ? L"PASS" : L"FAIL", P.Tag, What, *Value);
+}
+
+static AFortPlayerControllerAthena* SM1ControllerOf(const FSM1Account& P) { return reinterpret_cast<AFortPlayerControllerAthena*>(P.Controller.Get()); }
+
+static AFortPlayerPawnAthena* SM1PawnOf(AFortPlayerControllerAthena* PC)
+{
+    return PC ? Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(static_cast<APawn*>(reinterpret_cast<AController*>(PC)->Pawn))) : nullptr;
+}
+
+static AFortPlayerStateAthena* SM1StateOf(AFortPlayerControllerAthena* PC)
+{
+    return PC ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(reinterpret_cast<AController*>(PC)->PlayerState))) : nullptr;
+}
+
+// A client's server call: run where the server receives it.
+template <typename SetType>
+static bool SM1Rpc(UObject* Object, const wchar_t* Name, SetType Set)
+{
+    UFunction* const Function = Object ? Object->FindFunction(FName(Name)) : nullptr;
+    Reflection::FParams Params(Function, true);
+    const bool bCalled = Function && Set(Params) && Params.Call(Object);
+    SM1LOG("  %s on %s: %d", Name, *NameOf(Object), bCalled ? 1 : 0);
+    return bCalled;
+}
+
+static UObject* SM1Component(AFortPlayerControllerAthena* PC, const wchar_t* Path)
+{
+    UClass* const Class = FindObject<UClass>(nullptr, Path);
+    const TArray<UActorComponent*> Found = Class ? reinterpret_cast<AActor*>(PC)->GetComponentsByClass(Class) : TArray<UActorComponent*>();
+    return Found.Num() ? reinterpret_cast<UObject*>(Found[0]) : nullptr;
+}
+
+static void SM1Login(UWorld* World, AFortGameModeAthena* GameMode, FSM1Account& P)
+{
+    static UScriptStruct* const IdStruct = FindObject<UScriptStruct>(nullptr, L"/Script/Engine.UniqueNetIdRepl");
+    UObject* const Interface = OnlineEngineInterface();
+    if (!IdStruct || !Interface || !Finder::ResolveCreateUniquePlayerIdLive(*reinterpret_cast<void* const* const*>(Interface)) || Natives::AGameModeBase_LoginIndex < 0)
+    {
+        SM1Check(P, false, L"login prepared");
+        return;
+    }
+    // What the connection's PlayerID is.
+    FStructOnScope IdScope(IdStruct);
+    void* Made[2] = {};
+    const FString IdString = P.Id;
+    CallVirtual<void**>(Interface, Natives::UOnlineEngineInterface_CreateUniquePlayerIdIndex, Made, &IdString, static_cast<FName>(NAME_None));
+    void** const Shared = reinterpret_cast<void**>(IdScope.GetStructMemory() + sizeof(void*));
+    Shared[0] = Made[0];
+    Shared[1] = Made[1];
+    const FUniqueNetIdRepl& Id = *reinterpret_cast<const FUniqueNetIdRepl*>(IdScope.GetStructMemory());
+    SM1Check(P, *reinterpret_cast<void**>(IdScope.GetStructMemory()) && Id.IsValid() && Id.ToString().Equals(P.Id), L"the id is the account's");
+
+    // UWorld::SpawnPlayActor's steps, without the connection: Login, the controller's roles, PostLogin (the next slot).
+    const FString Portal;
+    const FString Options = FString::Printf(L"?Name=Living%s?bIsFirstServerJoin=1", P.Tag);
+    FString Error;
+    APlayerController* const New = CallVirtual<APlayerController*>(reinterpret_cast<UObject*>(GameMode), Natives::AGameModeBase_LoginIndex, static_cast<UPlayer*>(nullptr), static_cast<int32_t>(ROLE_AutonomousProxy), &Portal, &Options, &Id, &Error);
+    SM1Check(P, New != nullptr, L"Login gives a controller", Error);
+    if (!New)
+    {
+        return;
+    }
+    reinterpret_cast<AActor*>(New)->RemoteRole = ROLE_AutonomousProxy;
+    P.Controller = FWeakObjectPtr(reinterpret_cast<UObject*>(New));
+    // PostLogin reads the controller's Player unchecked (CurrentNetSpeed, 14.00 0x4AE4867) and takes one that is no local
+    // player for a net connection (IsSplitscreenPlayer, 0x4D38FA0). A connection without a driver stands in that long: the
+    // engine drops every call to its client (AActor::GetFunctionCallspace, 0x483FC30). Taken off again after it: the later
+    // steps check for a missing Player, and Destroy leaves a controller with a connection to the connection.
+    static UClass* const ConnectionClass = FindObject<UClass>(nullptr, L"/Script/Engine.SimulatedClientNetConnection");
+    UProperty* const ConnectionProperty = reinterpret_cast<UObject*>(New)->GetClass()->FindPropertyByName(FName(L"NetConnection"));
+    UPlayer* const Connection = ConnectionClass && ConnectionProperty ? reinterpret_cast<UPlayer*>(NewObject<UObject>(reinterpret_cast<UObject*>(New), ConnectionClass)) : nullptr;
+    SM1Check(P, Connection != nullptr, L"a connection for PostLogin");
+    if (!Connection)
+    {
+        return;
+    }
+    reinterpret_cast<UObject*>(Connection)->AddToRoot();
+    if (ConnectionClass->GetPropertiesSize() == 0x1AB0)
+    {
+        // ClientWorldPackageName (unreflected, 14.00 +5568): set when a real client is welcomed; without it PostLogin counts
+        // the player as still travelling (HasClientLoadedCurrentLevel, 0x4D37E30).
+        *reinterpret_cast<FName*>(reinterpret_cast<uintptr_t>(Connection) + 5568) = reinterpret_cast<UObject*>(World)->GetOutermost()->GetFName();
+    }
+    New->Player = Connection;
+    *ConnectionProperty->ContainerPtrToValuePtr<UPlayer*>(New) = Connection;
+    CallVirtual<void>(reinterpret_cast<UObject*>(GameMode), Natives::AGameModeBase_LoginIndex + 1, New);
+    New->Player = nullptr;
+    *ConnectionProperty->ContainerPtrToValuePtr<UPlayer*>(New) = nullptr;
+    // Its outers are the controller, the level and the world: left rooted, it keeps the old world and the next map reload
+    // crashes (14.00 0x4ACCE9B; AC1, AC1b; clean in RC1, where the root was cleared later in the match, not here).
+    reinterpret_cast<UObject*>(Connection)->RemoveFromRoot();
+    SM1Check(P, true, L"PostLogin done", NameOf(reinterpret_cast<UObject*>(New)));
+}
+
+// TEST ONLY (1410items), never pushed: a player without a client uses 14.10's items.
+#define PLOG(Format, ...) UE_LOG(LogAthenaBots, Log, TEXT("PROBE ") Format, ##__VA_ARGS__)
+static AActor* ProbeSpawn(UWorld* World, const wchar_t* Path, const FVector& At)
+{
+    UClass* const Class = LoadObject<UClass>(nullptr, Path);
+    FTransform Transform;
+    Transform.Translation = At;
+    FActorSpawnParameters Info;
+    Info.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+    AActor* const Actor = Class ? World->SpawnActor(Class, &Transform, Info) : nullptr;
+    PLOG("spawn %s: %s", Path, *NameOf(reinterpret_cast<UObject*>(Actor)));
+    return Actor;
+}
+
+static FVector ProbeHome;
+
+static UAbilitySystemComponent* ProbeSystem(AActor* Actor) { return Actor ? UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Actor) : nullptr; }
+
+static FString ProbeTags(AActor* Actor)
+{
+    FString Text;
+    if (const UAbilitySystemComponent* const System = ProbeSystem(Actor))
+    {
+        FGameplayTagContainer Tags;
+        System->GetOwnedGameplayTags(Tags);
+        for (int32_t I = 0; I < Tags.GameplayTags.Num(); ++I)
+        {
+            Text = FString::Printf(L"%s %s", *Text, *Tags.GameplayTags[I].TagName.ToString());
+        }
+    }
+    return Text;
+}
+
+static FString ProbeAbilities(AActor* Actor)
+{
+    FString Text;
+    if (UAbilitySystemComponent* const System = ProbeSystem(Actor))
+    {
+        FGameplayAbilitySpecContainer& Specs = System->ActivatableAbilities;
+        TStructArray<FGameplayAbilitySpec>& Items = Specs.Items;
+        for (int32_t I = 0; I < Items.Num(); ++I)
+        {
+            UGameplayAbility* const Ability = Items[I].Ability;
+            const FString Name = NameOf(reinterpret_cast<UObject*>(Ability));
+            if (!Name.Contains(L"Quest") && (Name.Contains(L"HighTower") || Name.Contains(L"Flopper")))
+            {
+                Text = FString::Printf(L"%s %s(%d)", *Text, *Name, static_cast<int32_t>(Items[I].ActiveCount));
+            }
+        }
+    }
+    return Text;
+}
+
+static bool ProbeHit(AFortPlayerPawnAthena* By, AFortWeapon* Weapon, AActor* V)
+{
+    static UClass* const Effect = LoadObject<UClass>(nullptr, L"/Game/Abilities/Weapons/Ranged/GE_Ranged_GenericDamage.GE_Ranged_GenericDamage_C");
+    UAbilitySystemComponent* const Source = static_cast<UAbilitySystemComponent*>(By->AbilitySystemComponent);
+    UAbilitySystemComponent* const Target = ProbeSystem(V);
+    Reflection::FParams Context(FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemComponent:MakeEffectContext"), true);
+    if (!Effect || !Source || !Target || !Weapon || !Context.Call(reinterpret_cast<UObject*>(Source)))
+    {
+        PLOG("no hit: source %d target %d weapon %d", Source ? 1 : 0, Target ? 1 : 0, Weapon ? 1 : 0);
+        return false;
+    }
+    void* const Handle = Context.GetAddress(L"ReturnValue");
+    SetWeaponShotContext(Handle, By, Weapon);
+    AddHitToContext(Handle, reinterpret_cast<UObject*>(V), LocationOf(reinterpret_cast<AActor*>(By)));
+    Reflection::FParams Spec(FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemComponent:MakeOutgoingSpec"), true);
+    if (!Spec.Set(L"GameplayEffectClass", Effect) || !Spec.Set(L"Level", 1.0f) || !Spec.CopyStruct(L"Context", Handle) || !Spec.Call(reinterpret_cast<UObject*>(Source)))
+    {
+        return false;
+    }
+    Reflection::FParams Apply(FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemComponent:BP_ApplyGameplayEffectSpecToTarget"), true);
+    return Apply.CopyStruct(L"SpecHandle", Spec.GetAddress(L"ReturnValue")) && Apply.Set(L"Target", Target) && Apply.Call(reinterpret_cast<UObject*>(Source));
+}
+
+static void ProbeOwned(UWorld* World, const wchar_t* ClassPath, const wchar_t* Filter)
+{
+    UClass* const Class = FindObject<UClass>(nullptr, ClassPath);
+    for (AActor* const Actor : Class ? UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), Class) : TArray<AActor*>())
+    {
+        const FString Name = NameOf(reinterpret_cast<UObject*>(Actor));
+        if (Name.Contains(Filter) && (LocationOf(Actor) - ProbeHome).Size() < 8000.0f)
+        {
+            ABuildingActor* const Building = Cast<ABuildingActor>(reinterpret_cast<UObject*>(Actor));
+            const FVector L = LocationOf(Actor);
+            PLOG("   %s at (%.0f, %.0f, %.0f) owner %s instigator %s health %.1f of %.1f tags%s", *Name, L.X, L.Y, L.Z, *NameOf(reinterpret_cast<UObject*>(Actor->GetOwner())), *NameOf(reinterpret_cast<UObject*>(static_cast<APawn*>(Actor->Instigator))),
+                Building ? Building->GetHealth() : -1.0f, Building ? Building->GetMaxHealth() : -1.0f, *ProbeTags(Actor));
+        }
+    }
+}
+
+static AActor* ProbeFind(UWorld* World, const wchar_t* ClassPath, const wchar_t* Filter)
+{
+    UClass* const Class = FindObject<UClass>(nullptr, ClassPath);
+    for (AActor* const Actor : Class ? UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), Class) : TArray<AActor*>())
+    {
+        if (NameOf(reinterpret_cast<UObject*>(Actor)).Contains(Filter) && (LocationOf(Actor) - ProbeHome).Size() < 8000.0f)
+        {
+            return Actor;
+        }
+    }
+    return nullptr;
+}
+
+// The specs' handles first: an activation may change the list.
+static TArray<FGameplayAbilitySpecHandle> ProbeHandles(AActor* Actor, const wchar_t* Filter, bool bActive)
+{
+    TArray<FGameplayAbilitySpecHandle> Handles;
+    if (UAbilitySystemComponent* const System = ProbeSystem(Actor))
+    {
+        FGameplayAbilitySpecContainer& Specs = System->ActivatableAbilities;
+        TStructArray<FGameplayAbilitySpec>& Items = Specs.Items;
+        for (int32_t I = 0; I < Items.Num(); ++I)
+        {
+            UGameplayAbility* const Ability = Items[I].Ability;
+            if (NameOf(reinterpret_cast<UObject*>(Ability)).Contains(Filter) && !NameOf(reinterpret_cast<UObject*>(Ability)).Contains(L"Quest") && (static_cast<int32_t>(Items[I].ActiveCount) > 0) == bActive)
+            {
+                Handles.Add(Items[I].Handle);
+            }
+        }
+    }
+    return Handles;
+}
+
+static TMap<int32_t, int32_t> ProbeKeys;
+
+// As the client's request: an ability its client predicts starts on the server only with the client's prediction key.
+static int32_t ProbeActivate(AActor* Actor, const wchar_t* Filter)
+{
+    static UScriptStruct* const EventStruct = FindObject<UScriptStruct>(nullptr, L"/Script/GameplayAbilities.GameplayEventData");
+    static int32_t NextKey = 100;
+    int32_t Started = 0;
+    for (const FGameplayAbilitySpecHandle& Handle : ProbeHandles(Actor, Filter, false))
+    {
+        UAbilitySystemComponent* const System = ProbeSystem(Actor);
+        const FGameplayAbilitySpec* const Spec = System->FindAbilitySpecFromHandle(Handle);
+        const FString Name = Spec ? NameOf(reinterpret_cast<UObject*>(static_cast<UGameplayAbility*>(Spec->Ability))) : FString(L"gone");
+        if (!Spec || Name.Contains(L"Cancel") || Name.Contains(L"RemoveCoolDown"))
+        {
+            continue;
+        }
+        FStructValue Key(FPredictionKey::StaticStruct());
+        FStructValue Event(EventStruct);
+        static_cast<FPredictionKey*>(Key.Get())->Current = static_cast<int16_t>(NextKey);
+        ProbeKeys.FindOrAdd(Handle.Handle) = NextKey++;
+        const bool bStarted = System->InternalTryActivateAbility(Handle, *static_cast<const FPredictionKey*>(Key.Get()), nullptr, nullptr, static_cast<const FGameplayEventData*>(Event.Get()));
+        PLOG("  activate %s: %d", *Name, bStarted ? 1 : 0);
+        if (!bStarted)
+        {
+            const FString Why = System->DescribeActivationFailure(*Spec);
+            PLOG("  refused: %s", *Why);
+        }
+        Started += bStarted ? 1 : 0;
+    }
+    return Started;
+}
+
+// What the client sends: its side of WaitNetSync (EAbilityGenericReplicatedEvent::GenericSignalFromClient).
+static void ProbeSignal(AActor* Actor, const wchar_t* Filter, uint8_t Event)
+{
+    static UFunction* const Function = FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemComponent:ServerSetReplicatedEvent");
+    for (const FGameplayAbilitySpecHandle& Handle : ProbeHandles(Actor, Filter, true))
+    {
+        FStructValue Key(FPredictionKey::StaticStruct());
+        static_cast<FPredictionKey*>(Key.Get())->Current = static_cast<int16_t>(ProbeKeys.FindOrAdd(Handle.Handle));
+        Reflection::FParams Params(Function, true);
+        const bool bSent = Params.Set(L"EventType", Event) && Params.CopyStruct(L"AbilityHandle", &Handle) && Params.CopyStruct(L"AbilityOriginalPredictionKey", Key.Get()) && Params.CopyStruct(L"CurrentPredictionKey", Key.Get())
+            && Params.Call(reinterpret_cast<UObject*>(ProbeSystem(Actor)));
+        PLOG("  event %d to %d: %d", Event, Handle.Handle, bSent ? 1 : 0);
+    }
+}
+
+static AFortPlayerControllerAthena* ProbePlayer(UWorld* World, const FVector& At, uint8_t Team)
+{
+    AActor* const NewController = ProbeSpawn(World, L"/Game/Athena/Athena_PlayerController.Athena_PlayerController_C", At);
+    AActor* const NewPawn = ProbeSpawn(World, L"/Game/Athena/PlayerPawn_Athena.PlayerPawn_Athena_C", At);
+    AFortPlayerController* const NewPlayer = reinterpret_cast<AFortPlayerController*>(NewController);
+    if (NewPlayer && !NewPlayer->WorldInventory)
+    {
+        FActorSpawnParameters Info;
+        Info.Owner = NewController;
+        Info.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+        AFortInventory* const Inventory = World->SpawnActor<AFortInventory>(AFortInventory::StaticClass(), Info);
+        Inventory->InventoryType = 0;
+        NewPlayer->WorldInventory = Inventory;
+    }
+    UFunction* const Possess = NewController ? reinterpret_cast<UObject*>(NewController)->FindFunction(FName(L"Possess")) : nullptr;
+    Reflection::FParams Params(Possess, true);
+    const bool bPossessed = Possess && NewPawn && Params.Set(L"InPawn", NewPawn) && Params.Call(reinterpret_cast<UObject*>(NewController));
+    AFortPlayerStateAthena* const State = NewPawn ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(reinterpret_cast<APawn*>(NewPawn)->PlayerState))) : nullptr;
+    if (State)
+    {
+        State->TeamIndex = EFortTeam{ Team };
+        // What Login gives: whose building a piece is.
+        State->WorldPlayerId = 9000 + Team;
+    }
+    if (NewPawn)
+    {
+        reinterpret_cast<AFortPlayerPawnAthena*>(NewPawn)->SetMaxHealth(100.0f);
+        reinterpret_cast<AFortPlayerPawnAthena*>(NewPawn)->SetHealth(100.0f);
+    }
+    PLOG("player of team %d: possessed %d, state %d, abilities %s", Team, bPossessed ? 1 : 0, State ? 1 : 0, *NameOf(reinterpret_cast<UObject*>(ProbeSystem(NewPawn))));
+    return reinterpret_cast<AFortPlayerControllerAthena*>(NewController);
+}
+
+static AFortPlayerPawnAthena* ProbePawn(AFortPlayerController* Controller)
+{
+    return Controller ? Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(static_cast<APawn*>(reinterpret_cast<AController*>(Controller)->Pawn))) : nullptr;
+}
+
+static UFortWorldItem* ProbeItem(AFortPlayerController* Controller, const UFortItemDefinition* Definition)
+{
+    AFortInventory* const Inventory = Controller->WorldInventory;
+    if (!Inventory)
+    {
+        return nullptr;
+    }
+    FFortItemList& List = Inventory->Inventory;
+    TArray<UFortWorldItem*>& Instances = List.ItemInstances;
+    for (UFortWorldItem* const Item : Instances)
+    {
+        const FFortItemEntry& Entry = Item->ItemEntry;
+        if (static_cast<UFortItemDefinition*>(Entry.ItemDefinition) == Definition)
+        {
+            return Item;
+        }
+    }
+    return nullptr;
+}
+
+static bool ProbeTake(AFortPlayerController* Controller, const wchar_t* Path, int32_t Count = 1)
+{
+    UFortWorldItemDefinition* const Definition = LoadObject<UFortWorldItemDefinition>(nullptr, Path);
+    if (!Definition)
+    {
+        PLOG("no item %s", Path);
+        return false;
+    }
+    UFortKismetLibrary::K2_GiveItemToPlayer(Controller, Definition, Count, false, 1, true);
+    UFortWorldItem* const Item = ProbeItem(Controller, Definition);
+    if (Item)
+    {
+        const FFortItemEntry& Entry = Item->ItemEntry;
+        Controller->ServerExecuteInventoryItem_Implementation(Entry.ItemGuid);
+    }
+    PLOG("take %s: item %d, in hand %s", *NameOf(reinterpret_cast<UObject*>(Definition)), Item ? 1 : 0, *NameOf(reinterpret_cast<UObject*>(static_cast<AFortWeapon*>(ProbePawn(Controller)->CurrentWeapon))));
+    return Item != nullptr;
+}
+
+static void ProbeDrop(AFortPlayerController* Controller, const wchar_t* Path)
+{
+    UFortWorldItem* const Item = ProbeItem(Controller, LoadObject<UFortWorldItemDefinition>(nullptr, Path));
+    if (Item)
+    {
+        const FFortItemEntry& Entry = Item->ItemEntry;
+        const FGuid Guid = Entry.ItemGuid;
+        Controller->ServerSpawnInventoryDrop_Implementation(Guid, 1);
+    }
+    PLOG("drop: item %d, left %d", Item ? 1 : 0, ProbeItem(Controller, LoadObject<UFortWorldItemDefinition>(nullptr, Path)) ? 1 : 0);
+}
+
+static void ProbeState(const wchar_t* When, UWorld* World, AFortPlayerController* Controller)
+{
+    AFortPlayerPawnAthena* const Pawn = ProbePawn(Controller);
+    if (!Pawn)
+    {
+        PLOG("%s: no pawn", When);
+        return;
+    }
+    AActor* const Actor = reinterpret_cast<AActor*>(Pawn);
+    const FVector L = LocationOf(Actor);
+    PLOG("%s: at (%.0f, %.0f, %.0f) health %.0f shield %.0f holds %s; abilities%s; tags%s", When, L.X, L.Y, L.Z, Pawn->GetHealth(), Pawn->GetShield(), *NameOf(reinterpret_cast<UObject*>(static_cast<AFortWeapon*>(Pawn->CurrentWeapon))), *ProbeAbilities(Actor), *ProbeTags(Actor));
+    ProbeOwned(World, L"/Script/FortniteGame.BuildingGameplayActor", L"HighTower");
+    ProbeOwned(World, L"/Script/FortniteGame.BuildingGameplayActor", L"Curie");
+    ProbeOwned(World, L"/Script/FortniteGame.FortProjectileBase", L"Prj");
+}
+
+// The drone's own memory of its last death event: who the damage was by.
+static FString ProbeFrame(AActor* Actor, const wchar_t* Function, const wchar_t* Name)
+{
+    UObject* const Object = reinterpret_cast<UObject*>(Actor);
+    UFunction* const Graph = Object->FindFunction(FName(Function));
+    UProperty* const Frame = Graph ? Graph->GetOuter()->IsA(UClass::StaticClass()) ? static_cast<UClass*>(Graph->GetOuter())->FindPropertyByName(FName(L"UberGraphFrame")) : nullptr : nullptr;
+    UProperty* const Value = Graph ? Graph->FindPropertyByName(FName(Name)) : nullptr;
+    uint8_t* const Memory = Frame ? *Frame->ContainerPtrToValuePtr<uint8_t*>(Object) : nullptr;
+    return Memory && Value ? NameOf(*Value->ContainerPtrToValuePtr<UObject*>(Memory)) : FString::Printf(L"unreadable (%d %d %d)", Graph ? 1 : 0, Frame ? 1 : 0, Value ? 1 : 0);
+}
+
+static FString ProbeFinisher(AFortPlayerControllerAthena* Dead)
+{
+    UObject* const State = reinterpret_cast<UObject*>(static_cast<APlayerState*>(reinterpret_cast<AController*>(Dead)->PlayerState));
+    UProperty* const Info = State ? State->GetClass()->FindPropertyByName(FName(L"DeathInfo", FNAME_Find)) : nullptr;
+    static UScriptStruct* const Struct = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.DeathInfo");
+    UProperty* const Finisher = Struct ? Struct->FindPropertyByName(FName(L"FinisherOrDowner", FNAME_Find)) : nullptr;
+    return Info && Finisher ? NameOf(*Finisher->ContainerPtrToValuePtr<UObject*>(Info->ContainerPtrToValuePtr<uint8_t>(State))) : FString(L"unreadable");
+}
+
+
+static void ProbeInventory(AFortPlayerController* Controller)
+{
+    AFortInventory* const Inventory = Controller->WorldInventory;
+    TArray<UFortWorldItem*>& Instances = static_cast<FFortItemList&>(Inventory->Inventory).ItemInstances;
+    FString Text;
+    for (UFortWorldItem* const Item : Instances)
+    {
+        const FFortItemEntry& Entry = Item->ItemEntry;
+        Text = FString::Printf(L"%s %s x%d ammo %d%s;", *Text, *NameOf(reinterpret_cast<UObject*>(static_cast<UFortItemDefinition*>(Entry.ItemDefinition))), static_cast<int32_t>(Entry.Count), static_cast<int32_t>(Entry.LoadedAmmo),
+            Entry.inventory_overflow_date ? L" OVERFLOW" : L"");
+    }
+    PLOG("inventory, room for %d:%s", Inventory->GetBackpackSpace(), *Text);
+}
+
+static float ProbeFloat(UObject* Object, const wchar_t* Name)
+{
+    UProperty* const Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+    return Property ? *Property->ContainerPtrToValuePtr<float>(Object) : -99.0f;
+}
+
+static float ProbeHealth(AActor* Actor)
+{
+    UFunction* const Function = Actor ? reinterpret_cast<UObject*>(Actor)->FindFunction(FName(Cast<ABuildingActor>(reinterpret_cast<UObject*>(Actor)) ? L"GetHealth" : L"GetVehicleHealth", FNAME_Find)) : nullptr;
+    Reflection::FParams Params(Function, true);
+    return Function && Params.Call(reinterpret_cast<UObject*>(Actor)) ? Params.Take<float>(L"ReturnValue") : -1.0f;
+}
+
+
+static void ProbeFill(AFortPlayerController* Controller)
+{
+    if (AFortPlayerPawnAthena* const Pawn = ProbePawn(Controller))
+    {
+        Pawn->SetHealth(100.0f);
+        Pawn->SetShield(100.0f);
+    }
+}
+
+// The second logged-in player, put on the ground there with full health and shield.
+
+// Real pickups, as a player takes them (AFortPickup::GivePickupTo).
+static void ProbeListPickups(UWorld* World, const wchar_t* When, const FVector& At)
+{
+    FString Text;
+    for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), AFortPickup::StaticClass()))
+    {
+        AFortPickup* const Pickup = Cast<AFortPickup>(reinterpret_cast<UObject*>(Actor));
+        if (Pickup && !Pickup->bPickedUp && (LocationOf(Actor) - At).Size() < 1500.0f)
+        {
+            const FFortItemEntry& Entry = Pickup->PrimaryPickupItemEntry;
+            Text = FString::Printf(L"%s %s x%d;", *Text, *NameOf(reinterpret_cast<UObject*>(static_cast<UFortItemDefinition*>(Entry.ItemDefinition))), static_cast<int32_t>(Entry.Count));
+        }
+    }
+    PLOG("on the ground, %s:%s", When, *Text);
+}
+
+static void ProbePickUp(UWorld* World, AFortPlayerController* Controller, const wchar_t* Path)
+{
+    UFortWorldItemDefinition* const Definition = LoadObject<UFortWorldItemDefinition>(nullptr, Path);
+    UClass* const OwnerInterface = UFortInventoryOwnerInterface::StaticClass();
+    IFortInventoryOwnerInterface* const InventoryOwner = OwnerInterface && Natives::UObject_GetInterfaceAddress
+        ? static_cast<IFortInventoryOwnerInterface*>(Natives::UObject_GetInterfaceAddress(reinterpret_cast<UObject*>(Controller), OwnerInterface)) : nullptr;
+    const FVector At = LocationOf(reinterpret_cast<AActor*>(ProbePawn(Controller)));
+    AFortPickup* const Pickup = Definition ? UFortKismetLibrary::K2_SpawnPickupInWorld(reinterpret_cast<UObject*>(World), Definition, 1, At, FVector(0.0f, 0.0f, 0.0f), 1, false) : nullptr;
+    if (Pickup && InventoryOwner)
+    {
+        Pickup->GivePickupTo(InventoryOwner, true);
+    }
+    PLOG("pick up %s: pickup %d, owner %d", *NameOf(reinterpret_cast<UObject*>(Definition)), Pickup ? 1 : 0, InventoryOwner ? 1 : 0);
+    ProbeInventory(Controller);
+}
+
+static void ProbeHold(AFortPlayerController* Controller, const wchar_t* Path)
+{
+    if (UFortWorldItem* const Item = ProbeItem(Controller, LoadObject<UFortWorldItemDefinition>(nullptr, Path)))
+    {
+        const FFortItemEntry& Entry = Item->ItemEntry;
+        Controller->ServerExecuteInventoryItem_Implementation(Entry.ItemGuid);
+    }
+    PLOG("in hand: %s", *NameOf(reinterpret_cast<UObject*>(static_cast<AFortWeapon*>(ProbePawn(Controller)->CurrentWeapon))));
+}
+
+static void ProbeClear(AFortPlayerController* Controller)
+{
+    TArray<FGuid> Guids;
+    TArray<UFortWorldItem*>& Instances = static_cast<FFortItemList&>(static_cast<AFortInventory*>(Controller->WorldInventory)->Inventory).ItemInstances;
+    for (UFortWorldItem* const Item : Instances)
+    {
+        const FFortItemEntry& Entry = Item->ItemEntry;
+        const UFortWorldItemDefinition* const Definition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(Entry.ItemDefinition));
+        if (Definition && Definition->bInventorySizeLimited && Definition->bCanBeDropped)
+        {
+            Guids.Add(Entry.ItemGuid);
+        }
+    }
+    for (const FGuid& Guid : Guids)
+    {
+        UFortKismetLibrary::K2_RemoveItemFromPlayerByGuid(Controller, Guid, -1, true);
+    }
+}
+
+static FString ProbeMontage(AActor* Actor)
+{
+    Reflection::FParams Params(reinterpret_cast<UObject*>(Actor)->FindFunction(FName(L"GetCurrentMontage")), true);
+    return Params.Call(reinterpret_cast<UObject*>(Actor)) ? NameOf(Params.Take<UObject*>(L"ReturnValue")) : FString(L"unreadable");
+}
+
+// What another montage or a stun does to the cast: ACharacter::StopAnimMontage ends the one that plays as interrupted.
+static bool ProbeInterrupt(AActor* Actor)
+{
+    Reflection::FParams Params(reinterpret_cast<UObject*>(Actor)->FindFunction(FName(L"StopAnimMontage")), true);
+    return Params.Call(reinterpret_cast<UObject*>(Actor));
+}
+
+// A pawn without a client never lands: the game's own SetMovementMode ends its parachute.
+static void ProbeMove(AActor* Pawn, uint8_t Mode)
+{
+    UObject* const Movement = Pawn ? ObjectOf(reinterpret_cast<UObject*>(Pawn), L"CharacterMovement") : nullptr;
+    Reflection::FParams Params(Movement ? Movement->FindFunction(FName(L"SetMovementMode")) : nullptr, true);
+    const bool bCalled = Movement && Params.Set(L"NewMovementMode", Mode) && Params.Call(Movement);
+    PLOG("movement mode %d: called %d, tags%s", Mode, bCalled ? 1 : 0, *ProbeTags(Pawn));
+}
+
+
+// What a skydive leaves on the pawn: the flags, the holster, and how it moves.
+static void ProbeFlags(AActor* Pawn, const wchar_t* When)
+{
+    UObject* const Of = reinterpret_cast<UObject*>(Pawn);
+    FString Text;
+    for (const wchar_t* Name : { L"bIsSkydiving", L"bLocalIsSkydiving", L"bIsSkydivingFromBus", L"bIsParachuteOpen", L"bIsParachuteForcedOpen", L"bWeaponHolstered" })
+    {
+        const bool bThere = Of && Of->GetClass()->FindPropertyByName(FName(Name, FNAME_Find));
+        Text += FString(L" ") + Name + (!bThere ? L" (none)" : BoolOf(Of, Name) ? L" 1" : L" 0");
+    }
+    UObject* const Movement = Of ? ObjectOf(Of, L"CharacterMovement") : nullptr;
+    UProperty* const Speed = Movement ? Movement->GetClass()->FindPropertyByName(FName(L"Velocity", FNAME_Find)) : nullptr;
+    const FVector V = Speed ? *Speed->ContainerPtrToValuePtr<FVector>(Movement) : FVector(0.0f, 0.0f, 0.0f);
+    PLOG("flags %s, %s:%s; velocity (%.0f, %.0f, %.0f)", When, *NameOf(Of), *Text, V.X, V.Y, V.Z);
+}
+
+// The game's own end of the skydive, which a player's landing calls.
+static void ProbeLand(AActor* Pawn)
+{
+    UFunction* const End = Pawn ? reinterpret_cast<UObject*>(Pawn)->FindFunction(FName(L"EndSkydiving")) : nullptr;
+    Reflection::FParams Params(End, true);
+    const bool bCalled = End && Params.Call(reinterpret_cast<UObject*>(Pawn));
+    PLOG("EndSkydiving on %s: function %d, called %d", *NameOf(reinterpret_cast<UObject*>(Pawn)), End ? 1 : 0, bCalled ? 1 : 0);
+}
+
+// On the ground, with nothing left of the bus, and able to fire: else no step says anything about the powers.
+static bool ProbeStands(AFortPlayerController* Controller, const wchar_t* Who)
+{
+    AActor* const Pawn = reinterpret_cast<AActor*>(ProbePawn(Controller));
+    UObject* const Movement = Pawn ? ObjectOf(reinterpret_cast<UObject*>(Pawn), L"CharacterMovement") : nullptr;
+    UProperty* const Mode = Movement ? Movement->GetClass()->FindPropertyByName(FName(L"MovementMode", FNAME_Find)) : nullptr;
+    const int32_t Moves = Mode ? *Mode->ContainerPtrToValuePtr<uint8_t>(Movement) : -1;
+    const FString Tags = Pawn ? ProbeTags(Pawn) : FString(L"no pawn");
+    bool bClean = Pawn != nullptr;
+    for (const wchar_t* Left : { L"Parachuting", L"Skydiving", L"InAircraft", L"Soy.Boarding" }) { bClean = bClean && !Tags.Contains(Left); }
+    const int32_t Fired = Pawn ? ProbeActivate(Pawn, L"Ranged_GenericDamage") : 0;
+    const bool bOk = bClean && Moves == 1 && Fired > 0;
+    PLOG("%s %s stands on the ground: movement mode %d (1 walks), tags clean %d, rifle started %d; tags%s", bOk ? L"PASS" : L"FAIL", Who, Moves, bClean ? 1 : 0, Fired, *Tags);
+    return bOk;
+}
+
+static int32_t ProbeKills(AFortPlayerController* Controller)
+{
+    UObject* const State = reinterpret_cast<UObject*>(static_cast<APlayerState*>(reinterpret_cast<AController*>(Controller)->PlayerState));
+    UProperty* const Kills = State ? State->GetClass()->FindPropertyByName(FName(L"KillScore", FNAME_Find)) : nullptr;
+    return Kills ? *Kills->ContainerPtrToValuePtr<int32_t>(State) : -1;
+}
+
+
+static TArray<UProperty*> NPropertiesOf(const UStruct* Struct)
+{
+    TArray<UProperty*> Found;
+    for (TFieldIterator<UProperty> It(Struct); It; ++It) { Found.Add(*It); }
+    return Found;
+}
+
+// ---- nplay's own script ----
+#define NLOG(Format, ...) UE_LOG(LogAthenaBots, Log, TEXT("NPLAY ") Format, ##__VA_ARGS__)
+struct FNPlayer
+{
+    FSM1Account Login;
+    int32_t Match = 1;
+    // The client this stands in for: its moves, its camera.
+    FWeakObjectPtr DrivenPawn;
+    float ClientTime = 0.0f;
+    FVector Accel = FVector(0.0f, 0.0f, 0.0f);
+    FRotator Look = FRotator(0.0f, 0.0f, 0.0f);
+    float MaxZ = -1000000.0f;
+    float MinHealth = 1000.0f;
+    bool bDrive = true;
+    bool bKeep = true;
+    bool bOnGround = false;
+};
+static FNPlayer NP[8] = {
+    { { L"A", L"-SM1A=" }, 1 }, { { L"B", L"-SM1B=" }, 1 }, { { L"C", L"-SM1C=" }, 1 }, { { L"H", L"-SM1H=" }, 1 },
+    { { L"D", L"-SM1D=" }, 2 }, { { L"E", L"-SM1E=" }, 2 }, { { L"F", L"-SM1F=" }, 1 }, { { L"G", L"-SM1G=" }, 1 } };
+static FNPlayer& NA = NP[0]; static FNPlayer& NB = NP[1]; static FNPlayer& NC = NP[2]; static FNPlayer& NH = NP[3];
+
+static AFortPlayerControllerAthena* NPc(const FNPlayer& P) { return SM1ControllerOf(P.Login); }
+static AFortPlayerPawnAthena* NPawn(const FNPlayer& P) { return SM1PawnOf(NPc(P)); }
+static AActor* NActor(const FNPlayer& P) { return reinterpret_cast<AActor*>(NPawn(P)); }
+static void NCheck(bool bOk, const wchar_t* What, const FString& Value = FString()) { NLOG("%s %s: %s", bOk ? L"PASS" : L"FAIL", What, *Value); }
+
+static void NParams(const wchar_t* Path)
+{
+    UFunction* const Function = FindObject<UFunction>(nullptr, Path);
+    FString Text;
+    for (UProperty* Property : Function ? NPropertiesOf(Function) : TArray<UProperty*>()) { Text = FString::Printf(L"%s %s(%d)", *Text, *Property->GetName(), static_cast<int32_t>(Property->ElementSize)); }
+    NLOG("params %s: %s", Path, Function ? *Text : L"NO FUNCTION");
+}
+
+static FVector NVelocity(AActor* Pawn)
+{
+    UObject* const Movement = Pawn ? ObjectOf(reinterpret_cast<UObject*>(Pawn), L"CharacterMovement") : nullptr;
+    UProperty* const Speed = Movement ? Movement->GetClass()->FindPropertyByName(FName(L"Velocity", FNAME_Find)) : nullptr;
+    return Speed ? *Speed->ContainerPtrToValuePtr<FVector>(Movement) : FVector(0.0f, 0.0f, 0.0f);
+}
+
+static int32_t NMode(AActor* Pawn)
+{
+    UObject* const Movement = Pawn ? ObjectOf(reinterpret_cast<UObject*>(Pawn), L"CharacterMovement") : nullptr;
+    UProperty* const Mode = Movement ? Movement->GetClass()->FindPropertyByName(FName(L"MovementMode", FNAME_Find)) : nullptr;
+    return Mode ? *Mode->ContainerPtrToValuePtr<uint8_t>(Movement) : -1;
+}
+
+static AActor* NVehicle(AActor* Pawn)
+{
+    static UFunction* const Function = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerPawn:GetVehicleActor");
+    Reflection::FParams Params(Function, true);
+    return Pawn && Function && Params.Call(reinterpret_cast<UObject*>(Pawn)) ? Params.Take<AActor*>(L"ReturnValue") : nullptr;
+}
+
+static void NLine(const wchar_t* When, const FNPlayer& P)
+{
+    AFortPlayerPawnAthena* const Pawn = NPawn(P);
+    AActor* const Actor = reinterpret_cast<AActor*>(Pawn);
+    if (!Pawn) { NLOG("  %s, %s: no pawn", When, P.Login.Tag); return; }
+    const FVector L = LocationOf(Actor), V = NVelocity(Actor);
+    NLOG("  %s, %s: (%.0f, %.0f, %.0f) speed (%.0f, %.0f, %.0f) mode %d, health %.0f shield %.0f (lowest %.0f), highest z %.0f, ignores next fall %d, DBNO %d, hand %s, vehicle %s; abilities%s", When, P.Login.Tag, L.X, L.Y, L.Z, V.X, V.Y, V.Z, NMode(Actor), Pawn->GetHealth(), Pawn->GetShield(),
+        P.MinHealth, P.MaxZ, BoolOf(reinterpret_cast<UObject*>(Pawn), L"bIgnoreNextFallingDamage") ? 1 : 0, Pawn->bIsDBNO ? 1 : 0, *NameOf(reinterpret_cast<UObject*>(static_cast<AFortWeapon*>(Pawn->CurrentWeapon))), *NameOf(reinterpret_cast<UObject*>(NVehicle(Actor))), *ProbeAbilities(Actor));
+}
+
+// A client's frame: one ServerMove (its location (1, 2, 3), a double move's first half: unchecked) and one camera update.
+static void NDrive(float Delta)
+{
+    static UFunction* const Move = FindObject<UFunction>(nullptr, L"/Script/Engine.Character:ServerMove");
+    static UFunction* const Camera = FindObject<UFunction>(nullptr, L"/Script/Engine.PlayerController:ServerUpdateCamera");
+    for (FNPlayer& P : NP)
+    {
+        AFortPlayerPawnAthena* const Pawn = P.Login.LandedAt >= 0 && P.Login.GoneAt < 0 ? NPawn(P) : nullptr;
+        AActor* const Actor = reinterpret_cast<AActor*>(Pawn);
+        if (!Pawn || Pawn->bIsDying) { continue; }
+        P.MaxZ = FMath::Max(P.MaxZ, LocationOf(Actor).Z);
+        P.MinHealth = FMath::Min(P.MinHealth, Pawn->GetHealth() + Pawn->GetShield());
+        if (!P.bDrive || NVehicle(Actor)) { continue; }
+        if (P.DrivenPawn.Get() != reinterpret_cast<UObject*>(Pawn)) { P.DrivenPawn = FWeakObjectPtr(reinterpret_cast<UObject*>(Pawn)); P.ClientTime = 0.0f; }
+        P.ClientTime += Delta;
+        const uint32_t Pitch = static_cast<uint16_t>(static_cast<int32_t>(P.Look.Pitch * 65536.0f / 360.0f)), Yaw = static_cast<uint16_t>(static_cast<int32_t>(P.Look.Yaw * 65536.0f / 360.0f));
+        const FVector Unchecked(1.0f, 2.0f, 3.0f);
+        Reflection::FParams Params(Move, true);
+        if (Move && Params.Set(L"TimeStamp", P.ClientTime) && Params.CopyStruct(L"InAccel", &P.Accel) && Params.CopyStruct(L"ClientLoc", &Unchecked) && Params.Set(L"View", (Yaw << 16) | Pitch) && Params.Set(L"ClientMovementMode", static_cast<uint8_t>(FMath::Max(NMode(Actor), 0))))
+        {
+            Params.Call(reinterpret_cast<UObject*>(Pawn));
+        }
+        Reflection::FParams View(Camera, true);
+        const FVector Eye = LocationOf(Actor) + FVector(0.0f, 0.0f, 80.0f);
+        if (Camera && View.CopyStruct(L"CamLoc", &Eye) && View.Set(L"CamPitchAndYaw", static_cast<int32_t>((Yaw << 16) | Pitch)))
+        {
+            View.Call(reinterpret_cast<UObject*>(NPc(P)));
+        }
+    }
+}
+
+static bool NGround(UWorld* World, const FVector& Over, FVector& Out)
+{
+    UObject* Floor = nullptr;
+    UObject* Part = nullptr;
+    return UKismetSystemLibrary::LineTraceSingle(reinterpret_cast<UObject*>(World), Over + FVector(0.0f, 0.0f, 3000.0f), Over - FVector(0.0f, 0.0f, 6000.0f), 0, false, false, Out, Floor, Part);
+}
+
+static void NPut(UWorld* World, FNPlayer& P, const FVector& At, float Up = 110.0f)
+{
+    FVector Point;
+    AActor* const Pawn = NActor(P);
+    if (Pawn && NGround(World, At, Point)) { Pawn->TeleportTo(Point + FVector(0.0f, 0.0f, Up), P.Look); }
+    P.Accel = FVector(0.0f, 0.0f, 0.0f);
+}
+
+static void NFill(FNPlayer& P) { if (NPc(P) && NPawn(P)) { ProbeFill(NPc(P)); } P.MinHealth = 1000.0f; P.MaxZ = -1000000.0f; }
+
+static void NLookAt(FNPlayer& P, const FVector& At)
+{
+    const FVector D = At - (LocationOf(NActor(P)) + FVector(0.0f, 0.0f, 80.0f));
+    P.Look = FRotator(static_cast<float>(atan2(D.Z, sqrt(D.X * D.X + D.Y * D.Y)) * 57.29578), static_cast<float>(atan2(D.Y, D.X) * 57.29578), 0.0f);
+    NPc(P)->SetControlRotation(P.Look);
+}
+
+static void NLeave(FNPlayer& P, int32_t T)
+{
+    NLine(L"just before leaving", P);
+    P.Login.GoneAt = T;
+    reinterpret_cast<AActor*>(NPc(P))->Destroy(); // AController::Destroyed and the game mode's Logout, as a lost connection's cleanup
+    NLOG("%s has left", P.Login.Tag);
+}
+
+static void NPawnAfter(const wchar_t* When, UObject* PawnObject)
+{
+    AFortPlayerPawnAthena* const Pawn = reinterpret_cast<AFortPlayerPawnAthena*>(PawnObject);
+    if (!Pawn) { NLOG("  %s: the pawn is gone", When); return; }
+    AActor* const Actor = reinterpret_cast<AActor*>(Pawn);
+    const FVector L = LocationOf(Actor);
+    NLOG("  %s: %s at (%.0f, %.0f, %.0f) mode %d, health %.0f, DBNO %d, dying %d, controller %s, hand %s, vehicle %s, hoister %s, hoistee %s; active%s; tags%s", When, *NameOf(PawnObject), L.X, L.Y, L.Z, NMode(Actor), Pawn->GetHealth(), Pawn->bIsDBNO ? 1 : 0, Pawn->bIsDying ? 1 : 0,
+        *NameOf(reinterpret_cast<UObject*>(static_cast<AController*>(reinterpret_cast<APawn*>(Pawn)->Controller))), *NameOf(reinterpret_cast<UObject*>(static_cast<AFortWeapon*>(Pawn->CurrentWeapon))), *NameOf(reinterpret_cast<UObject*>(NVehicle(Actor))),
+        *NameOf(ObjectOf(PawnObject, L"DBNOHoister")), *NameOf(ObjectOf(PawnObject, L"DBNOHoistee")), *ProbeAbilities(Actor), *ProbeTags(Actor));
+}
+
+static void NDeath(const wchar_t* When, const FNPlayer& P)
+{
+    AFortPlayerControllerAthena* const PC = NPc(P);
+    AFortPlayerStateAthena* const State = SM1StateOf(PC);
+    if (!PC || !State) { NLOG("  %s, %s: no controller", When, P.Login.Tag); return; }
+    UObject* const Object = reinterpret_cast<UObject*>(PC);
+    FDeathInfo& Info = State->DeathInfo;
+    AActor* const Finisher = Info.FinisherOrDowner;
+    UProperty* const Report = Object->GetClass()->FindPropertyByName(FName(L"PlayerDeathReport", FNAME_Find));
+    APlayerState* const Killer = Report ? *reinterpret_cast<APlayerState**>(Report->ContainerPtrToValuePtr<uint8_t>(Object) + FFortPlayerDeathReport::KillerPlayerStateOffset()) : nullptr;
+    UProperty* const Name = Object->GetClass()->FindPropertyByName(FName(L"StateName", FNAME_Find));
+    Reflection::FParams View(FindObject<UFunction>(nullptr, L"/Script/Engine.Controller:GetViewTarget"), true);
+    AActor* const Target = View.Call(Object) ? View.Take<AActor*>(L"ReturnValue") : nullptr;
+    AFortPlayerStateAthena* const Watched = State->SpectatingTarget;
+    NLOG("  %s, %s: place %d, cause %d, distance %.0f, finisher %s, initialized %d, DBNO %d, report's killer %s; controller state %s, to spectate %s, view target %s, watches %s", When, P.Login.Tag, static_cast<int32_t>(State->Place), static_cast<int32_t>(Info.DeathCause), static_cast<float>(Info.Distance),
+        *NameOf(reinterpret_cast<UObject*>(Finisher)), Info.bInitialized ? 1 : 0, Info.bDBNO ? 1 : 0, *NameOf(reinterpret_cast<UObject*>(Killer)), Name ? *Name->ContainerPtrToValuePtr<FName>(Object)->ToString() : L"?", *NameOf(reinterpret_cast<UObject*>(static_cast<APawn*>(PC->PlayerToSpectateOnDeath))),
+        *NameOf(reinterpret_cast<UObject*>(Target)), Watched ? *Watched->GetPlayerName() : L"nobody");
+}
+
+static AActor* NWall(UWorld* World, const FVector& At, float Yaw)
+{
+    AActor* const Wall = ProbeSpawn(World, L"/Game/Building/ActorBlueprints/Player/Wood/L1/PBWA_W1_Solid.PBWA_W1_Solid_C", At);
+    if (Wall) { Wall->TeleportTo(At, FRotator(0.0f, Yaw, 0.0f)); }
+    return Wall;
+}
+
+
+// Things a client does between two of the script's seconds.
+struct FNLater { float In; void (*Run)(); };
+static TArray<FNLater> NQueue;
+static FWeakObjectPtr NWorldPtr;
+static float NWatch = 0.0f;
+static UWorld* NWorld() { return reinterpret_cast<UWorld*>(NWorldPtr.Get()); }
+static void NLater(float In, void (*Run)()) { NQueue.Add(FNLater{ In, Run }); }
+static void NFrame(float Delta)
+{
+    for (int32_t I = 0; I < NQueue.Num();)
+    {
+        NQueue[I].In -= Delta;
+        if (NQueue[I].In > 0.0f) { ++I; continue; }
+        void (*const Run)() = NQueue[I].Run;
+        NQueue.RemoveAt(I);
+        Run();
+    }
+    if (NWatch > 0.0f)
+    {
+        NWatch -= Delta;
+        static UClass* const Class = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortProjectileBase");
+        for (AActor* const Actor : Class && NWorld() ? UGameplayStatics::GetAllActorsOfClass(NWorldPtr.Get(), Class) : TArray<AActor*>())
+        {
+            const FVector L = LocationOf(Actor);
+            if (NameOf(reinterpret_cast<UObject*>(Actor)).Contains(L"SkyStrike")) { NLOG("  hammer %s at (%.0f, %.0f, %.0f)", *NameOf(reinterpret_cast<UObject*>(Actor)), L.X, L.Y, L.Z); }
+        }
+    }
+}
+
+static void NLaunch(FNPlayer& P, float Up)
+{
+    const FVector Velocity(0.0f, 0.0f, Up);
+    if (NActor(P)) { SM1Rpc(reinterpret_cast<UObject*>(NActor(P)), L"LaunchCharacter", [&](Reflection::FParams& Params) { return Params.CopyStruct(L"LaunchVelocity", &Velocity) && Params.Set(L"bXYOverride", true) && Params.Set(L"bZOverride", true); }); }
+}
+
+// The ability instance's own values, and where the server's camera of the player is.
+static void NStrike(const wchar_t* When)
+{
+    UAbilitySystemComponent* const System = ProbeSystem(NActor(NC));
+    for (const FGameplayAbilitySpecHandle& Handle : ProbeHandles(NActor(NC), L"SkyStrike", false))
+    {
+        FGameplayAbilitySpec* const Spec = const_cast<FGameplayAbilitySpec*>(System->FindAbilitySpecFromHandle(Handle));
+        TArray<UGameplayAbility*>& Instances = Spec->ReplicatedInstances;
+        TArray<UGameplayAbility*>& Others = Spec->NonReplicatedInstances;
+        for (int32_t I = 0; I < Instances.Num() + Others.Num(); ++I)
+        {
+            UObject* const Ability = reinterpret_cast<UObject*>(I < Instances.Num() ? Instances[I] : Others[I - Instances.Num()]);
+            const auto Vec = [&](const wchar_t* Name) { UProperty* const Property = Ability->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)); return Property ? *Property->ContainerPtrToValuePtr<FVector>(Ability) : FVector(-1.0f, -1.0f, -1.0f); };
+            const FVector From = Vec(L"HammerTraceStart"), To = Vec(L"HammerTraceEnd");
+            NLOG("  %s, %s: from (%.0f, %.0f, %.0f) to (%.0f, %.0f, %.0f), spawned %d", When, *NameOf(Ability), From.X, From.Y, From.Z, To.X, To.Y, To.Z, BoolOf(Ability, L"SpawnedProjectileAlready") ? 1 : 0);
+        }
+    }
+    UObject* const Camera = ObjectOf(reinterpret_cast<UObject*>(NPc(NC)), L"PlayerCameraManager");
+    UFunction* const Where = Camera ? Camera->FindFunction(FName(L"GetCameraLocation")) : nullptr;
+    UFunction* const Turned = Camera ? Camera->FindFunction(FName(L"GetCameraRotation")) : nullptr;
+    Reflection::FParams A(Where, true), B(Turned, true);
+    if (Where && Turned && A.Call(Camera) && B.Call(Camera))
+    {
+        const FVector L = A.Take<FVector>(L"ReturnValue");
+        const FRotator R = B.Take<FRotator>(L"ReturnValue");
+        NLOG("  %s, camera (%.0f, %.0f, %.0f) pitch %.1f yaw %.1f, looks %.1f %.1f; montage %s", When, L.X, L.Y, L.Z, R.Pitch, R.Yaw, NC.Look.Pitch, NC.Look.Yaw, *ProbeMontage(NActor(NC)));
+    }
+}
+
+// What a client's UFortAbilityTask_PlayMontageWaitTarget sends as its montage triggers.
+static void NTriggered(FNPlayer& P, const wchar_t* Filter)
+{
+    static UFunction* const Function = FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemComponent:ServerSetReplicatedTargetData");
+    for (const FGameplayAbilitySpecHandle& Handle : ProbeHandles(NActor(P), Filter, true))
+    {
+        FStructValue Key(FPredictionKey::StaticStruct());
+        static_cast<FPredictionKey*>(Key.Get())->Current = static_cast<int16_t>(ProbeKeys.FindOrAdd(Handle.Handle));
+        Reflection::FParams Params(Function, true);
+        const bool bSent = Function && Params.CopyStruct(L"AbilityHandle", &Handle) && Params.CopyStruct(L"AbilityOriginalPredictionKey", Key.Get()) && Params.CopyStruct(L"CurrentPredictionKey", Key.Get()) && Params.Call(reinterpret_cast<UObject*>(ProbeSystem(NActor(P))));
+        NLOG("  montage triggered, sent %d", bSent ? 1 : 0);
+    }
+}
+
+static bool NRide(FNPlayer& P, AActor* Car)
+{
+    UFunction* const Function = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortInteractInterface:ServerOnAttemptInteract");
+    UProperty* const Param = Function ? Function->FindPropertyByName(FName(L"InteractType")) : nullptr;
+    UScriptStruct* const Struct = Param ? static_cast<UStructProperty*>(Param)->Struct : nullptr;
+    void* const Interface = Car ? Natives::UObject_GetInterfaceAddress(reinterpret_cast<UObject*>(Car), FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortInteractInterface")) : nullptr;
+    if (!Struct || !Interface || !NPawn(P) || Natives::IFortInteractInterface_ServerOnAttemptInteractIndex < 0) { NLOG("MISS interaction: struct %d interface %d", Struct ? 1 : 0, Interface ? 1 : 0); return false; }
+    Reflection::FParams Params(Function, true);
+    uint8_t* const Type = static_cast<uint8_t*>(Params.GetAddress(L"InteractType"));
+    const FWeakObjectPtr Pawn(reinterpret_cast<UObject*>(NPawn(P)));
+    FMemory::Memcpy(Type + Struct->FindPropertyByName(FName(L"RequestingPawn"))->GetOffset_ForInternal(), &Pawn, sizeof(Pawn));
+    const bool bTaken = reinterpret_cast<bool (*)(void*, const void*)>((*static_cast<void***>(Interface))[Natives::IFortInteractInterface_ServerOnAttemptInteractIndex])(Interface, Type);
+    NLOG("%s takes %s: %d", P.Login.Tag, *NameOf(reinterpret_cast<UObject*>(Car)), bTaken ? 1 : 0);
+    return bTaken;
+}
+
+static const wchar_t* const NGauntlets = L"/HighTower/Items/Tomato/Repulsors/CoreBR/WID_HighTower_Tomato_Repulsor_CoreBR.WID_HighTower_Tomato_Repulsor_CoreBR";
+static const wchar_t* const NRifle = L"/Game/Athena/Items/Weapons/WID_Assault_Auto_Athena_C_Ore_T02.WID_Assault_Auto_Athena_C_Ore_T02";
+static const wchar_t* const NUnibeam = L"/HighTower/Items/Tomato/RepulsorCannon/CoreBR/WID_HighTower_Tomato_RepulsorCannon_CoreBR.WID_HighTower_Tomato_RepulsorCannon_CoreBR";
+static const wchar_t* const NMjolnir = L"/HighTower/Items/Tapas/SkyStrike/CoreBR/WID_HighTower_Tapas_SkyStrike_CoreBR.WID_HighTower_Tapas_SkyStrike_CoreBR";
+static const wchar_t* const NFlopper = L"/Game/Athena/Items/Consumables/Flopper/BattleFlopper/WID_Athena_BattleFlopper.WID_Athena_BattleFlopper";
+
+static int32_t NIndicated(FNPlayer& P, const wchar_t* List)
+{
+    UObject* const Component = ObjectOf(reinterpret_cast<UObject*>(NPc(P)), L"IndicatedActorManagementComponent");
+    UProperty* const Property = Component ? Component->GetClass()->FindPropertyByName(FName(List, FNAME_Find)) : nullptr;
+    const uint8_t* const Memory = Property ? Property->ContainerPtrToValuePtr<uint8_t>(Component) : nullptr;
+    AActor* const Near = NActor(NB);
+    AActor* const Far = NActor(NH);
+    int32_t Found = 0;
+    for (int32_t Offset = 0; Memory && Offset < 0x200; Offset += 8)
+    {
+        const int32_t Num = *reinterpret_cast<const int32_t*>(Memory + Offset + 8), Max = *reinterpret_cast<const int32_t*>(Memory + Offset + 12);
+        const uint8_t* const Data = *reinterpret_cast<const uint8_t* const*>(Memory + Offset);
+        if (!Data || Num <= 0 || Num > Max || Max >= 64) { continue; }
+        bool bNear = false, bFar = false;
+        for (int32_t In = 0; In < Num * 0x20; In += 8) // at least 0x20 a row
+        {
+            bNear = bNear || (Near && *reinterpret_cast<AActor* const*>(Data + In) == Near);
+            bFar = bFar || (Far && *reinterpret_cast<AActor* const*>(Data + In) == Far);
+        }
+        NLOG("  %s +%x: %d rows, names the near enemy %d, the far one %d", List, Offset, Num, bNear ? 1 : 0, bFar ? 1 : 0);
+        Found |= (bNear ? 1 : 0) | (bFar ? 2 : 0);
+        break;
+    }
+    return Found;
+}
+
+static FVector NHome;
+static FWeakObjectPtr NWallPtr, NCarPtr, NLeftPawn[2], NVictim, NCarrier;
+
+static bool NFindHome(UWorld* World)
+{
+    for (int32_t Spot = 0; Spot < 400; ++Spot)
+    {
+        const FVector Over(-40000.0f + 4000.0f * (Spot % 20), -40000.0f + 4000.0f * (Spot / 20), 3000.0f);
+        FVector Point[4];
+        bool bFlat = true;
+        const FVector Off[4] = { FVector(0.0f, 0.0f, 0.0f), FVector(1500.0f, 0.0f, 0.0f), FVector(3000.0f, 0.0f, 0.0f), FVector(0.0f, 1500.0f, 0.0f) };
+        for (int32_t I = 0; I < 4 && bFlat; ++I)
+        {
+            UObject* Floor = nullptr;
+            UObject* Part = nullptr;
+            const FVector From = Over + Off[I] + FVector(0.0f, 0.0f, 15000.0f);
+            bFlat = UKismetSystemLibrary::LineTraceSingle(reinterpret_cast<UObject*>(World), From, From - FVector(0.0f, 0.0f, 25000.0f), 0, false, false, Point[I], Floor, Part)
+                && NameOf(Floor).Contains(L"Landscape") && Point[I].Z > 100.0f && fabsf(Point[I].Z - Point[0].Z) < 250.0f;
+        }
+        FVector Eye;
+        UObject* Block = nullptr;
+        UObject* Part = nullptr;
+        if (bFlat && !UKismetSystemLibrary::LineTraceSingle(reinterpret_cast<UObject*>(World), Point[0] + FVector(0.0f, 0.0f, 180.0f), Point[2] + FVector(0.0f, 0.0f, 150.0f), 0, false, false, Eye, Block, Part))
+        {
+            NHome = Point[0];
+            NLOG("home (%.0f, %.0f, %.0f), flat and clear for 30 m", NHome.X, NHome.Y, NHome.Z);
+            return true;
+        }
+    }
+    return false;
+}
+
+// ---- 14.20: what a player can use ----
+static AActor* NNearest(UWorld* World, const wchar_t* Part, const FVector& To, const wchar_t* Without = nullptr)
+{
+    AActor* Best = nullptr;
+    float Distance = 0.0f;
+    for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), AActor::StaticClass()))
+    {
+        UObject* const Object = reinterpret_cast<UObject*>(Actor);
+        const FString Name = Object->GetClass()->GetName();
+        if (!Name.Contains(Part) || (Without && Name.Contains(Without)) || Object->IsPendingKill()) { continue; }
+        const float D = (LocationOf(Actor) - To).Size();
+        if (!Best || D < Distance) { Best = Actor; Distance = D; }
+    }
+    const FVector L = Best ? LocationOf(Best) : FVector(0.0f, 0.0f, 0.0f);
+    NLOG("nearest %s: %s at (%.0f, %.0f, %.0f)", Part, *NameOf(reinterpret_cast<UObject*>(Best)), L.X, L.Y, L.Z);
+    return Best;
+}
+
+static double NNumber(AActor* Actor, const wchar_t* Name)
+{
+    UObject* const Object = reinterpret_cast<UObject*>(Actor);
+    UProperty* const Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+    if (!Property) { return -1.0; }
+    const uint8_t* const Value = Property->ContainerPtrToValuePtr<uint8_t>(Object);
+    if (Property->GetClass()->HasAnyCastFlag(CASTCLASS_UBoolProperty)) { return BoolOf(Object, Name) ? 1.0 : 0.0; }
+    if (Property->ElementSize == 1) { return *Value; }
+    if (Property->GetClass()->HasAnyCastFlag(CASTCLASS_UFloatProperty)) { return *reinterpret_cast<const float*>(Value); }
+    return Property->ElementSize == 4 ? *reinterpret_cast<const int32_t*>(Value) : -1.0;
+}
+
+static float NAsk(AActor* Actor, const wchar_t* Name)
+{
+    UFunction* const Function = Actor ? reinterpret_cast<UObject*>(Actor)->FindFunction(FName(Name, FNAME_Find)) : nullptr;
+    Reflection::FParams Params(Function, true);
+    return Function && Params.Call(reinterpret_cast<UObject*>(Actor)) ? Params.Take<float>(L"ReturnValue") : -1.0f;
+}
+
+static bool NBeside(FNPlayer& P, AActor* Actor, float Distance = 150.0f, float Up = 60.0f)
+{
+    AActor* const Pawn = NActor(P);
+    if (!Pawn || !Actor) { return false; }
+    bool bMoved = false;
+    P.Accel = FVector(0.0f, 0.0f, 0.0f);
+    // In front of it first: a lock and some props take nobody from the side.
+    const FVector Front = Actor->GetTransform().TransformPosition(FVector(1.0f, 0.0f, 0.0f)) - LocationOf(Actor);
+    const double Yaw = atan2(Front.Y, Front.X);
+    static const double Turns[8] = { 0.0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 3.14 };
+    for (int32_t I = 0; I < 8 && !bMoved; ++I)
+    {
+        const FVector At = LocationOf(Actor) + FVector(Distance * static_cast<float>(cos(Yaw + Turns[I])), Distance * static_cast<float>(sin(Yaw + Turns[I])), Up);
+        bMoved = Pawn->TeleportTo(At, P.Look) != 0;
+    }
+    NLookAt(P, LocationOf(Actor));
+    NLOG("  %s beside %s: %d, %.0f away", P.Login.Tag, *NameOf(reinterpret_cast<UObject*>(Actor)), bMoved ? 1 : 0, (LocationOf(Pawn) - LocationOf(Actor)).Size());
+    return bMoved;
+}
+
+// The client's interact key. Type: 1 a press, 2 a long press. Second: the second interaction.
+static void NUse(FNPlayer& P, AActor* With, uint8_t Type, uint8_t Second = 0)
+{
+    if (!NPc(P) || !With) { NLOG("  nothing to use"); return; }
+    NLOG("  %s uses %s, type %d, interaction %d", P.Login.Tag, *NameOf(reinterpret_cast<UObject*>(With)), Type, Second);
+    SM1Rpc(SM1Component(NPc(P), L"/Script/FortniteGame.FortControllerComponent_Interaction"), L"ServerAttemptInteract", [&](Reflection::FParams& Params)
+    { return Params.Set(L"ReceivingActor", With) && Params.Set(L"InteractType", Type) && Params.Set(L"InteractionBeingAttempted", Second); });
+}
+
+static int32_t NCount(FNPlayer& P, const wchar_t* Path)
+{
+    UFortWorldItemDefinition* const Definition = LoadObject<UFortWorldItemDefinition>(nullptr, Path);
+    UFortWorldItem* const Item = Definition && NPc(P) ? ProbeItem(NPc(P), Definition) : nullptr;
+    return Item ? static_cast<int32_t>(static_cast<const FFortItemEntry&>(Item->ItemEntry).Count) : 0;
+}
+
+static TArray<AActor*> NOldPickups;
+static void NLootBefore(UWorld* World) { NOldPickups = UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), AFortPickup::StaticClass()); }
+static int32_t NLoot(UWorld* World, const wchar_t* What, const FVector& At, float Range = 1500.0f)
+{
+    FString Text;
+    int32_t Found = 0;
+    for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), AFortPickup::StaticClass()))
+    {
+        if (NOldPickups.Contains(Actor) || (LocationOf(Actor) - At).Size() > Range) { continue; }
+        ++Found;
+        const FFortItemEntry& Entry = reinterpret_cast<AFortPickup*>(Actor)->PrimaryPickupItemEntry;
+        Text = FString::Printf(L"%s %dx %s;", *Text, static_cast<int32_t>(Entry.Count), *NameOf(reinterpret_cast<UObject*>(static_cast<UFortItemDefinition*>(Entry.ItemDefinition))));
+    }
+    NLOG("  loot of %s: %d new:%s", What, Found, *Text);
+    return Found;
+}
+
+static FString NHand(FNPlayer& P) { return NPawn(P) ? NameOf(reinterpret_cast<UObject*>(static_cast<AFortWeapon*>(NPawn(P)->CurrentWeapon))) : FString(L"no pawn"); }
+static void NHurt(FNPlayer& P, float Health, float Shield) { P.bKeep = false; if (NPawn(P)) { NPawn(P)->SetHealth(Health); NPawn(P)->SetShield(Shield); } P.MinHealth = 1000.0f; }
+static float NHp(FNPlayer& P) { return NPawn(P) ? NPawn(P)->GetHealth() : -1.0f; }
+static float NSh(FNPlayer& P) { return NPawn(P) ? NPawn(P)->GetShield() : -1.0f; }
+
+static const wchar_t* const NWood = L"/Game/Items/ResourcePickups/WoodItemData.WoodItemData";
+static const wchar_t* const NStone = L"/Game/Items/ResourcePickups/StoneItemData.StoneItemData";
+static const wchar_t* const NMetal = L"/Game/Items/ResourcePickups/MetalItemData.MetalItemData";
+static const wchar_t* const NKeycard = L"/Game/Athena/Items/Gameplay/Keycards/AGID_Athena_Keycard_Tomato.AGID_Athena_Keycard_Tomato";
+static const wchar_t* const NRod = L"/Game/Athena/Items/Consumables/FloppingRabbit/WID_Athena_FloppingRabbit.WID_Athena_FloppingRabbit";
+static const wchar_t* const NStark = L"/HighTower/Items/Tomato/Tomato_Rifle/WID_Assault_Stark_Athena_SR_Ore_T03.WID_Assault_Stark_Athena_SR_Ore_T03";
+static const wchar_t* const NClaws = L"/HighTower/Items/Wasabi/Claws/CoreBR/WID_HighTower_Wasabi_Claws_CoreBR.WID_HighTower_Wasabi_Claws_CoreBR";
+static const wchar_t* const NPumpHandle = L"/Game/Athena/Items/Weapons/Prototype/PetrolPump/WID_Petrol_Pump.WID_Petrol_Pump";
+
+static void NMaterials(const wchar_t* When) { NLOG("  %s: wood %d, stone %d, metal %d, hand %s", When, NCount(NC, NWood), NCount(NC, NStone), NCount(NC, NMetal), *NHand(NC)); }
+
+static FWeakObjectPtr NThing, NOther, NCard;
+static AActor* NOf(const FWeakObjectPtr& P) { return reinterpret_cast<AActor*>(P.Get()); }
+static void NFind(UWorld* World, FWeakObjectPtr& Out, const wchar_t* Part, const FVector& To, const wchar_t* Without = nullptr) { Out = FWeakObjectPtr(reinterpret_cast<UObject*>(NNearest(World, Part, To, Without))); }
+
+static void NCensus(UWorld* World)
+{
+    TMap<FString, int32_t> Counts;
+    for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), AActor::StaticClass()))
+    {
+        const FString Name = reinterpret_cast<UObject*>(Actor)->GetClass()->GetName();
+        for (const wchar_t* Part : { L"SCMachine", L"Wumba", L"FlopperSpawn", L"GasPump", L"FactionChest", L"Keycard", L"SupplyDrop", L"CampFire", L"Campfire", L"Slurp", L"HidingProp", L"Tiered_Chest", L"Vending", L"BGA_Petrol", L"Vault_Door", L"Cake", L"Mushroom", L"Dingo", L"Drone" })
+        {
+            if (Name.Contains(Part)) { ++Counts.FindOrAdd(Name); break; }
+        }
+    }
+    FString Text;
+    for (const auto& Pair : Counts) { Text = FString::Printf(L"%s %s %d;", *Text, *Pair.Key, Pair.Value); }
+    NLOG("census:%s", *Text);
+}
+
+static bool NTour(UWorld* World, int32_t S, int32_t T)
+{
+    AFortPlayerControllerAthena* const Me = NPc(NC);
+    AActor* const Mine = NActor(NC);
+    static float Before = 0.0f, Speed = 0.0f;
+    static int32_t Items = 0, Left = 0, Opened = -1;
+    static bool bCaught = false;
+    static FVector DropAt;
+    FNPlayer& F = NP[6];
+    FNPlayer& G = NP[7];
+    if (!Me || !Mine) { NLOG("FAIL C is gone at %d", S); return false; }
+    switch (S)
+    {
+    case 0:
+        NCensus(World);
+        NPut(World, NB, NHome + FVector(300.0f, 0.0f, 0.0f)); NPut(World, NH, NHome + FVector(0.0f, 4500.0f, 0.0f)); NPut(World, F, NHome + FVector(-2500.0f, 0.0f, 0.0f)); NPut(World, G, NHome + FVector(-2500.0f, 800.0f, 0.0f));
+        ProbeClear(Me);
+        for (const wchar_t* Path : { NWood, NStone, NMetal }) { UFortKismetLibrary::K2_GiveItemToPlayer(Me, LoadObject<UFortWorldItemDefinition>(nullptr, Path), 500, false, 1, true); }
+        ProbeTake(Me, NRifle); NMaterials(L"start");
+        break;
+    case 1: NLOG("==== campfire"); NFind(World, NThing, L"EnvCampFire", NHome); NBeside(NC, NOf(NThing), 130.0f); break;
+    case 3: NHurt(NC, 30.0f, 0.0f); Items = NCount(NC, NWood); NUse(NC, NOf(NThing), 2); break;
+    case 5: NLOG("  lit %.0f, wood %d", NNumber(NOf(NThing), L"LitRepBool"), NCount(NC, NWood)); if (NNumber(NOf(NThing), L"LitRepBool") != 1.0) { NUse(NC, NOf(NThing), 1); } break;
+    case 11: Before = NHp(NC); NCheck(Before > 30.0f, L"the lit campfire heals", FString::Printf(L"30 to %.0f, wood %d to %d", Before, Items, NCount(NC, NWood))); Items = NCount(NC, NWood); NUse(NC, NOf(NThing), 2); break;
+    case 13: NCheck(NNumber(NOf(NThing), L"Stoked") == 1.0, L"stoking the fire", FString::Printf(L"wood %d to %d, health %.0f", Items, NCount(NC, NWood), NHp(NC))); break;
+    case 15: NLOG("==== slurp mushroom"); NFind(World, NThing, L"SlurpMushroom", NHome); if (!NOf(NThing)) { NFind(World, NThing, L"SlurpShroom", NHome, L"Spawner"); } NBeside(NC, NOf(NThing), 90.0f); NHurt(NC, 50.0f, 0.0f); break;
+    case 16: NUse(NC, NOf(NThing), 1); break;
+    case 18: if (NHp(NC) <= 50.0f && NSh(NC) <= 0.0f) { NUse(NC, NOf(NThing), 2); } break;
+    case 21: NCheck(NHp(NC) > 50.0f || NSh(NC) > 0.0f, L"the slurp mushroom heals", FString::Printf(L"health %.0f shield %.0f, mushroom %s", NHp(NC), NSh(NC), *NameOf(NThing.Get()))); break;
+    case 22: NLOG("==== slurp barrel"); NFind(World, NThing, L"SlurpBarrel", NHome); NBeside(NC, NOf(NThing), 160.0f); NHurt(NC, 50.0f, 0.0f); break;
+    case 24: for (Items = 0; Items < 40 && NOf(NThing) && !NThing.Get()->IsPendingKill() && ProbeHit(NPawn(NC), NPawn(NC)->CurrentWeapon, NOf(NThing)); ++Items) {} NLOG("  shot %d times", Items); break;
+    case 28: NCheck(NHp(NC) > 50.0f || NSh(NC) > 0.0f, L"the broken slurp barrel heals", FString::Printf(L"health %.0f shield %.0f", NHp(NC), NSh(NC))); NC.bKeep = true; break;
+    case 30: NLOG("==== hiding prop"); NFind(World, NThing, L"HidingProp_", NHome); NBeside(NC, NOf(NThing), 170.0f); break;
+    case 32: NUse(NC, NOf(NThing), 1); break;
+    case 35: NCheck(ProbeTags(Mine).Contains(L"HidingProp"), L"hides in the prop", ProbeTags(Mine)); NUse(NC, NOf(NThing), 1); break;
+    case 39: NCheck(!ProbeTags(Mine).Contains(L"HidingInProp") && NMode(Mine) > 0, L"out of the prop again", FString::Printf(L"mode %d,%s", NMode(Mine), *ProbeTags(Mine))); NLine(L"out of the prop", NC); break;
+    case 41:
+        NLOG("==== petrol pump"); NFind(World, NThing, L"GasPump_Valet", NHome); NBeside(NC, NOf(NThing), 130.0f);
+        if (NOf(NThing)) { NOther = FWeakObjectPtr(reinterpret_cast<UObject*>(ProbeSpawn(World, L"/Valet/BasicCar/Valet_BasicCar_Vehicle.Valet_BasicCar_Vehicle_C", LocationOf(Mine) + FVector(0.0f, 500.0f, 200.0f)))); }
+        break;
+    case 43: NUse(NC, NOf(NThing), 1); break;
+    case 45: NCheck(NHand(NC).Contains(L"Petrol_Pump"), L"the pump's handle is in the hand", FString::Printf(L"%s, in use %.0f", *NHand(NC), NNumber(NOf(NThing), L"PumpHandleInUse"))); ProbeInventory(Me);
+        if (NOf(NOther)) { SM1Rpc(NOther.Get(), L"SetFuel", [](Reflection::FParams& Params) { return Params.Set(L"NewFuel", 5.0f); }); Before = NAsk(NOf(NOther), L"GetFuel"); NBeside(NC, NOf(NOther), 230.0f); }
+        break;
+    case 46: case 47: case 48: case 49: NUse(NC, NOf(NOther), 2, 1); NLOG("  fuel %.1f of %.1f", NAsk(NOf(NOther), L"GetFuel"), NAsk(NOf(NOther), L"GetFuelCapacity")); break;
+    case 50: NCheck(NAsk(NOf(NOther), L"GetFuel") > Before + 1.0f, L"the pump fills the car", FString::Printf(L"%.1f to %.1f", Before, NAsk(NOf(NOther), L"GetFuel"))); ProbeTake(Me, NRifle); break;
+    case 52: NCheck(NCount(NC, NPumpHandle) == 0 && NNumber(NOf(NThing), L"PumpHandleInUse") == 0.0, L"the handle goes back when it is put away", FString::Printf(L"%d in the backpack, in use %.0f", NCount(NC, NPumpHandle), NNumber(NOf(NThing), L"PumpHandleInUse"))); break;
+    case 53: if (NOf(NOther)) { NBeside(NC, NOf(NOther), 230.0f); NUse(NC, NOf(NOther), 1); } break;
+    case 56: NCheck(NVehicle(Mine) == NOf(NOther) && NOf(NOther), L"C sits in the car"); SM1Rpc(reinterpret_cast<UObject*>(Me), L"ServerAttemptExitVehicle", [](Reflection::FParams&) { return true; }); break;
+    case 58: NCheck(!NVehicle(Mine), L"C is out of the car"); NLine(L"out", NC); break;
+    case 60:
+        NLOG("==== upgrade bench"); NFind(World, NThing, L"B_Athena_Wumba", NHome);
+        if (!NOf(NThing)) { NThing = FWeakObjectPtr(reinterpret_cast<UObject*>(ProbeSpawn(World, L"/Game/Athena/Items/Gameplay/Wumba/B_Athena_Wumba.B_Athena_Wumba_C", NHome))); NLOG("  none on the map, one spawned"); }
+        NBeside(NC, NOf(NThing), 150.0f); ProbeTake(Me, NRifle);
+        break;
+    case 62: NMaterials(L"before"); Items = NCount(NC, NWood); NUse(NC, NOf(NThing), 2); break;
+    case 64: NMaterials(L"after"); if (NCount(NC, NRifle)) { NUse(NC, NOf(NThing), 1); } break;
+    case 66: NMaterials(L"after"); ProbeInventory(Me); NCheck(NCount(NC, NRifle) == 0 && NCount(NC, NWood) < Items, L"the bench upgrades the rifle", FString::Printf(L"wood %d to %d, hand %s", Items, NCount(NC, NWood), *NHand(NC))); ProbeTake(Me, NRifle); break;
+    case 68: NLOG("==== faction chest"); NFind(World, NThing, L"FactionChest_C", NHome); if (NBeside(NC, NOf(NThing), 130.0f)) {} NLootBefore(World); if (NOf(NThing)) { DropAt = LocationOf(NOf(NThing)); } break;
+    case 70: NUse(NC, NOf(NThing), 2); break;
+    case 73: NCheck(NLoot(World, L"the faction chest", DropAt) > 0, L"the faction chest opens"); break;
+    case 74: NLOG("==== vault"); NFind(World, NThing, L"Keycard_Lock_Tomato", NHome); NBeside(NC, NOf(NThing), 110.0f, 20.0f); NLOG("  lock state %.0f", NNumber(NOf(NThing), L"LockState")); NUse(NC, NOf(NThing), 2); break;
+    case 76: NCheck(NNumber(NOf(NThing), L"LockState") == 1.0, L"no card, no vault", FString::Printf(L"lock state %.0f", NNumber(NOf(NThing), L"LockState"))); ProbePickUp(World, Me, NKeycard); break;
+    case 78: NCheck(NCount(NC, NKeycard) == 1, L"the keycard is picked up", ProbeTags(Mine)); NUse(NC, NOf(NThing), 2); break;
+    case 80: NLOG("  lock state %.0f, card %d", NNumber(NOf(NThing), L"LockState"), NCount(NC, NKeycard)); if (NNumber(NOf(NThing), L"LockState") == 1.0) { NUse(NC, NOf(NThing), 1); } break;
+    case 86:
+        NCheck(NNumber(NOf(NThing), L"LockState") > 1.0 || NNumber(NOf(NThing), L"LockState") == 0.0, L"the card opens the lock", FString::Printf(L"lock state %.0f, card %d", NNumber(NOf(NThing), L"LockState"), NCount(NC, NKeycard)));
+        if (NOf(NThing)) { NFind(World, NOther, L"Vault_Door", LocationOf(NOf(NThing))); NFind(World, NCard, L"FactionChest_NoLocks", LocationOf(NOf(NThing))); NBeside(NC, NOf(NCard), 130.0f); NLootBefore(World); if (NOf(NCard)) { DropAt = LocationOf(NOf(NCard)); } }
+        break;
+    case 88: NUse(NC, NOf(NCard), 2); break;
+    case 91: NCheck(NLoot(World, L"the vault's chest", DropAt) > 0, L"the vault's chest opens"); break;
+    // The rod as far as the server alone takes it; a client's bite and pull are its own.
+    case 92: NLOG("==== fishing hole"); NFind(World, NThing, L"FlopperSpawn_World", NHome); if (NOf(NThing)) { DropAt = LocationOf(NOf(NThing)); } NBeside(NC, NOf(NThing), 500.0f, 150.0f); ProbeTake(Me, NRod); NLootBefore(World); break;
+    case 94: if (NOf(NThing)) { NLookAt(NC, DropAt); } NLine(L"with the rod", NC); ProbeActivate(Mine, L"FloppingRabbit"); NLater(0.8f, []() { ProbeSignal(NActor(NC), L"FloppingRabbit", 4); NTriggered(NC, L"FloppingRabbit"); }); break;
+    case 95: case 96: case 98: { AActor* const Hook = NNearest(World, L"Prj_Athena_FloppingRabbit", DropAt); NLOG("  hook %.0f from the hole; abilities%s; montage %s", Hook ? (LocationOf(Hook) - DropAt).Size() : -1.0f, *ProbeAbilities(Mine), *ProbeMontage(Mine)); break; }
+    case 100:
+    {
+        bCaught = NLoot(World, L"the rod", LocationOf(Mine)) > 0;
+        UFunction* const Function = NThing.Get() ? NThing.Get()->FindFunction(FName(L"SpawnItem")) : nullptr;
+        FString Text;
+        for (UProperty* const Property : Function ? NPropertiesOf(Function) : TArray<UProperty*>()) { Text = FString::Printf(L"%s %s(%d)", *Text, *Property->GetName(), static_cast<int32_t>(Property->ElementSize)); }
+        NLOG("  SpawnItem:%s", *Text);
+        Reflection::FParams Params(Function, true);
+        for (UProperty* const Property : Function ? NPropertiesOf(Function) : TArray<UProperty*>())
+        {
+            if (Property->GetClass()->HasAnyCastFlag(CASTCLASS_UObjectProperty) && Property->GetName().Contains(L"Player")) { *reinterpret_cast<AActor**>(Params.GetAddress(*Property->GetName())) = Mine; }
+            else if (Property->GetClass()->HasAnyCastFlag(CASTCLASS_UBoolProperty) && Property->GetName().Contains(L"Rod")) { Params.Set(*Property->GetName(), true); }
+        }
+        NLOG("  the hole's own SpawnItem called %d", Function && Params.Call(NThing.Get()) ? 1 : 0);
+        break;
+    }
+    case 104: NCheck(NLoot(World, L"the fishing hole", DropAt, 3000.0f) > 0, L"the hole gives a catch", FString::Printf(L"uses left %.0f", NNumber(NOf(NThing), L"Uses"))); break;
+    case 106:
+        NLOG("==== reboot van"); F.bKeep = G.bKeep = false; NPut(World, NC, NHome + FVector(-2500.0f, -600.0f, 0.0f)); ProbeTake(Me, NRifle);
+        NCheck(SM1StateOf(NPc(F)) && SM1StateOf(NPc(G)) && SM1StateOf(NPc(F))->TeamIndex == SM1StateOf(NPc(G))->TeamIndex, L"F and G are a team");
+        break;
+    case 108: case 110:
+        for (int32_t Hits = 0; Hits < 60 && NPawn(F) && !NPawn(F)->bIsDying && !(S == 108 && NPawn(F)->bIsDBNO) && ProbeHit(NPawn(NC), NPawn(NC)->CurrentWeapon, NActor(F)); ++Hits) {}
+        if (S == 108) { NCheck(NPawn(F) && NPawn(F)->bIsDBNO, L"F is knocked"); } NDeath(L"F shot", F);
+        Left = static_cast<int32_t>(Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState()))->PlayersLeft);
+        break;
+    case 114: NCheck(SM1StateOf(NPc(F)) && static_cast<int32_t>(SM1StateOf(NPc(F))->Place) == 0, L"F is out, the team stays in, no place yet"); NFind(World, NCard, L"SCMachine_Pickup", NHome); if (NOf(NCard) && NActor(G)) { NActor(G)->TeleportTo(LocationOf(NOf(NCard)) + FVector(0.0f, 0.0f, 90.0f), G.Look); } break;
+    case 116: G.Accel = FVector(2048.0f, 0.0f, 0.0f); break;
+    case 117: G.Accel = FVector(0.0f, 0.0f, 0.0f); if (NOf(NCard)) { NUse(G, NOf(NCard), 1); } break;
+    case 119: NCheck(!NOf(NCard) || NNumber(NOf(NCard), L"HideAndKill") == 1.0 || NNumber(NOf(NCard), L"IsPendingKill") == 1.0, L"G has F's reboot card", NameOf(NCard.Get())); NFind(World, NThing, L"BGA_Athena_SCMachine_C", NHome); NBeside(G, NOf(NThing), 330.0f, 80.0f); NLOG("  van state %.0f", NNumber(NOf(NThing), L"SpawnMachineState")); break;
+    case 121: NUse(G, NOf(NThing), 2); break;
+    case 123: NLOG("  van state %.0f", NNumber(NOf(NThing), L"SpawnMachineState")); if (NNumber(NOf(NThing), L"SpawnMachineState") == 1.0) { NUse(G, NOf(NThing), 1); } break;
+    case 126: case 130: case 134: NLOG("  van state %.0f", NNumber(NOf(NThing), L"SpawnMachineState")); NLine(L"F", F); break;
+    case 138:
+        NCheck(NPawn(F) && !NPawn(F)->bIsDying, L"the van brings F back", FString::Printf(L"van state %.0f, PlayersLeft %d to %d", NNumber(NOf(NThing), L"SpawnMachineState"), Left, static_cast<int32_t>(Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState()))->PlayersLeft)));
+        if (NPawn(F)) { ProbeInventory(NPc(F)); } NLoot(World, L"the van", NOf(NThing) ? LocationOf(NOf(NThing)) : NHome); NDeath(L"F is back", F);
+        break;
+    case 142: NLine(L"F later", F); if (NPawn(F)) { NCheck(NMode(NActor(F)) == 1, L"F stands on the ground"); } F.bKeep = G.bKeep = true; break;
+    case 144: NLOG("==== Stark rifle"); NC.Look = FRotator(0.0f, 0.0f, 0.0f); NPut(World, NC, NHome); NPut(World, NB, NHome + FVector(220.0f, 0.0f, 0.0f)); ProbeTake(Me, NStark); NB.bKeep = false; break;
+    case 146:
+        NFill(NB); NCheck(ProbeActivate(Mine, L"Stark") > 0, L"the Stark rifle fires", ProbeAbilities(Mine)); Before = NHp(NB) + NSh(NB); ProbeHit(NPawn(NC), NPawn(NC)->CurrentWeapon, NActor(NB));
+        NCheck(NHp(NB) + NSh(NB) < Before, L"the Stark rifle hurts", FString::Printf(L"%.0f to %.0f", Before, NHp(NB) + NSh(NB)));
+        break;
+    case 148: NLOG("==== claws"); ProbeClear(Me); ProbeTake(Me, NClaws); break;
+    case 150: NLine(L"with the claws", NC); NLOG("  tags%s", *ProbeTags(Mine)); NHurt(NC, 40.0f, 0.0f); Before = 40.0f; NC.Accel = FVector(0.0f, 2048.0f, 0.0f); break;
+    case 152: Speed = NVelocity(Mine).Size(); NC.Accel = FVector(0.0f, 0.0f, 0.0f); NLOG("  walks at %.0f", Speed); break;
+    case 158: NCheck(NHp(NC) > Before, L"the claws heal their owner", FString::Printf(L"%.0f to %.0f", Before, NHp(NC))); NC.bKeep = true; NFill(NC); break;
+    case 160: NPut(World, NC, NHome); NPut(World, NB, NHome + FVector(170.0f, 0.0f, 0.0f)); break;
+    case 162: NFill(NB); NLookAt(NC, LocationOf(NActor(NB))); NLOG("  swings %d", ProbeActivate(Mine, L"Melee")); NLater(0.4f, []() { NLOG("  montage %s", *ProbeMontage(NActor(NC))); }); break;
+    case 164: NCheck(NB.MinHealth < 199.0f, L"a swing of the claws hurts", FString::Printf(L"B %.0f of 200; abilities%s", NB.MinHealth, *ProbeAbilities(Mine))); break;
+    case 165: NFill(NB); NPut(World, NC, NHome); NPut(World, NB, NHome + FVector(300.0f, 0.0f, 0.0f)); break;
+    case 167: NLaunch(NC, 700.0f); NLater(0.35f, []() { NLOG("  spin slash %d", ProbeActivate(NActor(NC), L"SpinSlash_Attack")); NLine(L"slash begins", NC); }); NLater(0.7f, []() { NLine(L"slash", NC); }); NLater(1.0f, []() { NLine(L"slash", NC); }); break;
+    case 170: NLine(L"after the slash", NC); NLine(L"after the slash", NB); NCheck(NB.MinHealth < 199.0f, L"the spin slash hurts", FString::Printf(L"B %.0f of 200", NB.MinHealth)); break;
+    case 172: ProbeDrop(Me, NClaws); ProbeTake(Me, NRifle); break;
+    case 174: NCheck(!ProbeTags(Mine).Contains(L"Wasabi"), L"nothing of the claws stays after the drop", ProbeTags(Mine)); NB.bKeep = true; break;
+    case 176: NLOG("==== llama"); NFind(World, NThing, L"SupplyDrop_Llama", NHome); NBeside(NC, NOf(NThing), 150.0f); NLootBefore(World); if (NOf(NThing)) { DropAt = LocationOf(NOf(NThing)); } break;
+    case 178: NUse(NC, NOf(NThing), 2); break;
+    case 182: NCheck(NLoot(World, L"the llama", DropAt) > 0, L"the llama opens"); NLOG("==== supply drop"); Opened = -1; NThing = FWeakObjectPtr(); break;
+    default:
+        if (S > 183 && Opened < 0 && S % 4 == 0)
+        {
+            const FVector Last = NOf(NThing) ? LocationOf(NOf(NThing)) : FVector(0.0f, 0.0f, 0.0f);
+            if (!NOf(NThing)) { NFind(World, NThing, L"AthenaSupplyDrop", NHome, L"Llama"); if (NOf(NThing) && NameOf(NThing.Get()).Contains(L"Balloon")) { NFind(World, NThing, L"AthenaSupplyDrop_", NHome, L"Balloon"); } }
+            else if ((Last - DropAt).Size() < 1.0f) { Opened = S; NBeside(NC, NOf(NThing), 190.0f); NLootBefore(World); }
+            DropAt = Last;
+        }
+        if (Opened > 0 && S == Opened + 2) { NUse(NC, NOf(NThing), 2); }
+        if (Opened > 0 && S == Opened + 6) { NCheck(NLoot(World, L"the supply drop", DropAt) > 0, L"the supply drop opens"); return false; }
+        if (S > 420) { NLOG("FAIL no supply drop landed"); return false; }
+        break;
+    }
+    return true;
+}
+
+static void NTick(UWorld* World)
+{
+    static FWeakObjectPtr Seen;
+    static int32_t Match = 0, T = 0, LoginAt = -1, AirAt = -1, StormAt = -1, FinishAt = -1, EndAt = -1, DiedAt = -1, Step = -1, OverAt = -1;
+    if (Seen.Get() != reinterpret_cast<UObject*>(World))
+    {
+        Seen = FWeakObjectPtr(reinterpret_cast<UObject*>(World));
+        ++Match;
+        T = 0;
+        LoginAt = AirAt = StormAt = FinishAt = EndAt = DiedAt = Step = OverAt = -1;
+        NHome = FVector(0.0f, 0.0f, 0.0f);
+        NLOG("match %d begins", Match);
+        if (Match == 1)
+        {
+            for (const wchar_t* Path : { L"/Script/FortniteGame.FortPlayerPawn:ServerHoistDBNOPlayer", L"/Script/FortniteGame.FortPlayerPawn:ServerDropCarriedPlayer", L"/Script/FortniteGame.FortPlayerPawn:ServerReviveFromDBNO", L"/Script/FortniteGame.FortControllerComponent_Interaction:ServerAttemptInteract",
+                     L"/Script/Engine.Character:ServerMove", L"/Script/Engine.PlayerController:ServerUpdateCamera", L"/Script/FortniteGame.FortPlayerPawn:ServerAttemptExitVehicle", L"/Script/FortniteGame.FortPlayerPawn:GetVehicleActor" }) { NParams(Path); }
+        }
+    }
+    AFortGameModeAthena* const GameMode = Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode()));
+    AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState()));
+    if (!GameMode || !GameState || Match > 2) { return; }
+    ++T;
+    const int32_t Phase = static_cast<uint8_t>(GameState->GamePhase);
+    AirAt = AirAt < 0 && Phase >= static_cast<uint8_t>(EAthenaGamePhase::GetAircraft()) ? T : AirAt;
+    StormAt = StormAt < 0 && Phase >= static_cast<uint8_t>(EAthenaGamePhase::GetSafeZones()) ? T : StormAt;
+    const auto Counts = [&](const wchar_t* When) { NLOG("match %d, %d s, %s: phase %d, PlayersLeft %d, PlayerBotsLeft %d, TeamsLeft %d", Match, T, When, Phase, static_cast<int32_t>(GameState->PlayersLeft), static_cast<int32_t>(GameState->PlayerBotsLeft), static_cast<int32_t>(GameState->TeamsLeft)); };
+    if (T % 15 == 1) { Counts(L"state"); }
+    if (EndAt < 0 && Phase >= static_cast<uint8_t>(EAthenaGamePhase::GetEndGame())) { EndAt = T; Counts(FinishAt >= 0 ? L"the match ends" : L"FAIL, the match ended by itself"); }
+
+    if (LoginAt < 0 && T >= 5 && GameState->GetCurrentPlaylist() && (!AFortGameStateAthena::HasPlaylistDataLoadState() || GameState->bPlaylistDataIsLoaded))
+    {
+        LoginAt = T;
+        NLOG("match %d's playlist: %s", Match, *NameOf(reinterpret_cast<UObject*>(GameState->GetCurrentPlaylist())));
+        for (FNPlayer& P : NP)
+        {
+            const wchar_t* const Found = P.Match == Match ? wcsstr(GetCommandLineW(), P.Login.Option) : nullptr;
+            if (Found) { P.Login.Id = FString(Found + wcslen(P.Login.Option)).Left(32); SM1Login(World, GameMode, P.Login); }
+        }
+    }
+    int32_t Out = 0, Playing = 0;
+    for (FNPlayer& P : NP)
+    {
+        AFortPlayerControllerAthena* const PC = LoginAt >= 0 && P.Match == Match ? NPc(P) : nullptr;
+        if (!PC) { continue; }
+        const int32_t S = T - LoginAt;
+        AFortPlayerPawnAthena* const Pawn = NPawn(P);
+        if (P.Login.GoneAt < 0 && PC->IsDisconnecting()) { PC->bIsDisconnecting = false; NLOG("CLEARED bIsDisconnecting of %s (no beacon client)", P.Login.Tag); }
+        if (S == 3)
+        {
+            SM1Rpc(reinterpret_cast<UObject*>(PC), L"ServerSetClientHasFinishedLoading", [](Reflection::FParams& Params) { return Params.Set(L"bInHasFinishedLoading", true); });
+            SM1Rpc(reinterpret_cast<UObject*>(PC), L"ServerLoadingScreenDropped", [](Reflection::FParams&) { return true; });
+        }
+        if (S == 4) { SM1Rpc(reinterpret_cast<UObject*>(PC), L"ServerReadyToStartMatch", [](Reflection::FParams&) { return true; }); }
+        if (S == 12)
+        {
+            AFortPlayerStateAthena* const State = SM1StateOf(PC);
+            NCheck(State && Pawn, L"player state and pawn", FString::Printf(L"%s, team %d", P.Login.Tag, State ? static_cast<int32_t>(static_cast<uint8_t>(State->TeamIndex)) : -1));
+        }
+        if (AirAt < 0 || P.Login.GoneAt >= 0) { continue; }
+        ++Playing;
+        if (!Pawn)
+        {
+            if (P.Login.LandedAt < 0 && ++P.Login.JumpTries % 3 == 0)
+            {
+                const FRotator Rotation(0.0f, 0.0f, 0.0f);
+                SM1Rpc(SM1Component(PC, L"/Script/FortniteGame.FortControllerComponent_Aircraft"), L"ServerAttemptAircraftJump", [&](Reflection::FParams& Params) { return Params.CopyStruct(L"ClientRotation", &Rotation); });
+            }
+        }
+        else if (P.Login.LandedAt < 0 && P.Login.JumpTries > 0)
+        {
+            P.Login.LandedAt = T;
+            NLOG("%s is out of the bus at %d s (%d s after the bus phase began)", P.Login.Tag, T, T - AirAt);
+            SM1Rpc(reinterpret_cast<UObject*>(PC), L"ServerAcknowledgePossession", [&](Reflection::FParams& Params) { return Params.Set(L"P", reinterpret_cast<APawn*>(Pawn)); });
+            SM1Rpc(reinterpret_cast<UObject*>(PC), L"ServerClientPawnLoaded", [](Reflection::FParams& Params) { return Params.Set(L"bIsPawnLoaded", true); });
+            if (NHome.Z != 0.0f || NFindHome(World)) { NPut(World, P, NHome + FVector(500.0f * static_cast<float>(&P - NP), 0.0f, 0.0f), 1200.0f); }
+            else { NLOG("FAIL no home"); }
+        }
+        else if (P.Login.LandedAt >= 0)
+        {
+            const int32_t Since = T - P.Login.LandedAt;
+            if (Since <= 8 && Since % 2 == 0) { NLine(L"coming down", P); }
+            if (Since == 6)
+            {
+                NCheck(NMode(NActor(P)) == 1 && !ProbeTags(NActor(P)).Contains(L"Skydiving") && !ProbeTags(NActor(P)).Contains(L"Parachuting"), L"lands by its own moves", FString::Printf(L"%s mode %d", P.Login.Tag, NMode(NActor(P))));
+                if (NMode(NActor(P)) != 1) { ProbeLand(NActor(P)); }
+            }
+            Out += Since >= 7 ? 1 : 0;
+            if (P.bKeep) { Pawn->SetHealth(100.0f); }
+        }
+    }
+
+    // Match 1: B eliminates A while the bus still flies.
+    if (Match == 1 && DiedAt < 0 && Phase == static_cast<uint8_t>(EAthenaGamePhase::GetAircraft()) && NA.Login.LandedAt >= 0 && NB.Login.LandedAt >= 0 && T >= FMath::Max(NA.Login.LandedAt, NB.Login.LandedAt) + 4 && NPawn(NA) && NPawn(NB))
+    {
+        DiedAt = T;
+        Counts(L"before A is eliminated");
+        ProbeTake(NPc(NB), NRifle);
+        int32_t Hits = 0;
+        while (Hits < 40 && NPawn(NA) && !NPawn(NA)->bIsDying && ProbeHit(NPawn(NB), NPawn(NB)->CurrentWeapon, NActor(NA))) { ++Hits; }
+        NLOG("B hit A %d times", Hits);
+        if (NPawn(NA) && !NPawn(NA)->bIsDying)
+        {
+            NLOG("still alive, health %.0f: killed by reason instead", NPawn(NA)->GetHealth());
+            NPawn(NA)->ForceKillWithReason(FGameplayTag{ FName(L"Gameplay.Damage.Physical") }, reinterpret_cast<AController*>(NPc(NB)), NActor(NB));
+        }
+        NA.Login.GoneAt = T;
+        Counts(L"A is eliminated");
+        AFortPlayerStateAthena* const State = SM1StateOf(NPc(NA));
+        NCheck(State && (State->Place > 0) == !GameMode->HasTeammateInMatch(reinterpret_cast<AController*>(NPc(NA))), L"Duos: placed in the bus phase only without a teammate left", FString::Printf(L"%d", State ? static_cast<int32_t>(State->Place) : -1));
+        NDeath(L"at the death", NA);
+    }
+    if (DiedAt >= 0 && (T == DiedAt + 1 || T == DiedAt + 6 || T == DiedAt + 12)) { NDeath(L"after the death", NA); }
+
+    if (Step == -1 && EndAt < 0 && Out > 0 && Out == Playing && (Match == 2 || T >= DiedAt + 13) && Phase > static_cast<uint8_t>(EAthenaGamePhase::GetAircraft())) { Step = 0; if (Match == 1 && DiedAt < 0) { NLOG("FAIL A was never eliminated in the bus phase"); } }
+    else if (Step >= 0 && OverAt < 0) { ++Step; }
+    if (Step >= 0 && OverAt < 0 && (Match == 2 || !NTour(World, Step, T))) { OverAt = T; Counts(L"the script is over"); }
+    if (Match == 2 && OverAt < 0 && AirAt >= 0 && T >= AirAt + 240) { OverAt = T; NLOG("FAIL match 2's script didn't end"); }
+
+    // Everyone else falls, so C wins; the second match only has to go on for a while.
+    if (Match == 1 && EndAt < 0 && OverAt >= 0 && T >= OverAt + 2)
+    {
+        NC.bKeep = true;
+        if (FinishAt < 0) { FinishAt = T; Counts(L"finish: everyone but C falls"); }
+        if ((T - FinishAt) % 4 == 0)
+        {
+            for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), AFortPlayerPawnAthena::StaticClass()))
+            {
+                AFortPlayerPawnAthena* const Pawn = reinterpret_cast<AFortPlayerPawnAthena*>(Actor);
+                if (Pawn != NPawn(NC) && !Pawn->bIsDying) { Pawn->ForceKillWithReason(FGameplayTag{ FName(L"Gameplay.Damage.Physical") }, nullptr, nullptr); }
+            }
+        }
+    }
+    if (Match == 1 && EndAt >= 0 && T == EndAt + 4)
+    {
+        AFortPlayerStateAthena* const State = SM1StateOf(NPc(NC));
+        NCheck(State && State->Place == 1, L"C wins", FString::Printf(L"place %d", State ? static_cast<int32_t>(State->Place) : -1));
+        NDeath(L"at the end", NA);
+    }
+    if (Match == 2 && OverAt >= 0 && T == OverAt + 8) { Counts(L"last look"); NLOG("ALL DONE"); }
+}
+
+void SM1Begin(UWorld* World)
+{
+    static FTimerHandle Second, Frame;
+    NQueue.Empty(); Second = FTimerHandle();
+    Frame = FTimerHandle();
+    const auto Bind = [World](FTimerHandle& Handle, float Rate, void (*Run)(UWorld*)) { World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([Weak = FWeakObjectPtr(reinterpret_cast<UObject*>(World)), Run]() { if (UWorld* const Match = reinterpret_cast<UWorld*>(Weak.Get())) Run(Match); }), Rate, true); };
+    Bind(Second, 1.0f, &NTick);
+    Bind(Frame, 1.0f / 30.0f, [](UWorld* Match) { NWorldPtr = FWeakObjectPtr(reinterpret_cast<UObject*>(Match)); NDrive(1.0f / 30.0f); NFrame(1.0f / 30.0f); });
+}
+#endif

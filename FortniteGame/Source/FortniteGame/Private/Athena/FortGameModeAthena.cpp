@@ -4372,6 +4372,8 @@ static void ApplyMatchPlaylist(AFortGameModeAthena* Athena)
     }
     const int32_t Previous = TablesPlaylistId;
     TablesPlaylistId = PlaylistId;
+    void SM1Begin(UWorld* World); // TEST ONLY (nplay)
+    SM1Begin(Athena->GetWorld());
     RebuildFlightPathsFor(Athena, PlaylistId, Previous);
     Athena->ApplyPlaylistDataTables();
     const TPair<UDataTable*, UDataTable*> Tables = PlaylistLootTables(Athena, PlaylistId);

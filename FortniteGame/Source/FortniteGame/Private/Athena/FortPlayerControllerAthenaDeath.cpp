@@ -323,6 +323,14 @@ void AFortGameModeAthena::SendRankStatEvent(AFortPlayerControllerAthena* Control
         {
             SourceTags.AddTag(PlayedWithSquadFriend);
         }
+        // 9.30's 14 Days of Summer ask for a top 20 with the bus driver thanked (quest_br_fds_thankbusdriver_and_top20:
+        // "Source.Tags HasTag Gameplay.Action.Player.ThankBusDriver" on an AthenaRank row). Natively only the thanks' own
+        // event carries the tag (9.41 0x11C5E80), so this event's stripped sender added it, from the player state.
+        const FGameplayTag ThankedBusDriver{ FName(L"Gameplay.Action.Player.ThankBusDriver", FNAME_Find) };
+        if (!ThankedBusDriver.TagName.IsNone() && PlayerState && AFortPlayerStateAthena::HasThankedBusDriver() && PlayerState->bThankedBusDriver)
+        {
+            SourceTags.AddTag(ThankedBusDriver);
+        }
         QuestManager->SendNamedStatEvent(L"AthenaRank", nullptr, NoTags, SourceTags, 1, true);
     }
 #endif

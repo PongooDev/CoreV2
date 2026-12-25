@@ -1912,15 +1912,27 @@ static void UpdateMatchAccolades(FMatchPlayer& Player, AFortPlayerStateAthena* A
 }
 
 // The player's source tags the placement challenges ask for: the outfit's (Cosmetics.QuestsMetaData.*: 14.00's "win as
-// Doctor Doom"), a quest ability's (Granted.Athena.Quest.*: 12.60's "after landing at Dirty Docks") and Quest.Metadata.*.
+// Doctor Doom"), a quest ability's (Granted.Athena.Quest.*: 12.60's "after landing at Dirty Docks"), Quest.Metadata.* and
+// the thanked bus driver (9.30's "thank the Bus Driver and finish top 20").
 // The quest manager's hold the outfit's while the pawn lives: AddCosmeticGameplayTagsToAbilityComponent (14.00 0x2940B70)
 // gives them with the loadout, and the death takes them off (0x296E5E0) after OnPawnDied (0x29977D0). With the outfit's
-// other Cosmetics tags, by which the backend knows that the outfit was read. None on a build without those quest tags.
+// other Cosmetics tags, by which the backend knows that the outfit was read. Only the thanks on a build without those quest tags.
 static FGameplayTagContainer PlacementSourceTags(AFortPlayerControllerAthena* Controller, AFortPawn* Pawn)
 {
     FGameplayTagContainer Tags;
 #if WITH_SERVER_CODE
-    if (!Controller || FName(L"Cosmetics.QuestsMetaData", FNAME_Find).IsNone())
+    if (!Controller)
+    {
+        return Tags;
+    }
+    // As SendRankStatEvent's: the player state keeps it for the whole match.
+    const FGameplayTag ThankedBusDriver{ FName(L"Gameplay.Action.Player.ThankBusDriver", FNAME_Find) };
+    AFortPlayerStateAthena* const PlayerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState)));
+    if (!ThankedBusDriver.TagName.IsNone() && PlayerState && AFortPlayerStateAthena::HasThankedBusDriver() && PlayerState->bThankedBusDriver)
+    {
+        Tags.AddTag(ThankedBusDriver);
+    }
+    if (FName(L"Cosmetics.QuestsMetaData", FNAME_Find).IsNone())
     {
         return Tags;
     }

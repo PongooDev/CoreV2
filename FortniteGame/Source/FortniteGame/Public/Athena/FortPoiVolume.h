@@ -54,6 +54,9 @@ public:
     // that level's volumes, by what their own level and the quest data give.
     static int32_t RestorePoiVolumes(UWorld* World, const ULevel* OnlyLevel = nullptr);
 
+    // Core's, 14.30: a landmark whose volume lost its landmark tag gets it back, with its discovery.
+    static void RestoreLandmarkTags(UWorld* World);
+
     // A plot turned on in the match (ABuildingFoundation::SetDynamicFoundationEnabled) has its level: 14.00's Quinjets each land
     // on one with a quest volume in it. Its volumes are placed and listed. Until then the manager's tick passes over them
     // (14.00 0x1FFBEA0 checks for the brush component). Nothing before the match starts: HandleMatchHasStarted does those.

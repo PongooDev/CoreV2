@@ -42,7 +42,9 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Natives.h"
+#include "Packed.h"
 #include "Quests/FortQuestIndicatorData.h"
+#include "Quests/FortQuestManager.h"
 #include "TimerManager.h"
 #include "Templates/Casts.h"
 #include "Templates/Function.h"
@@ -4525,6 +4527,77 @@ bool AFortPoiVolume::FindTaggedLocation(UWorld* World, const FGameplayTag& Tag, 
     return Plots.IsValid != 0;
 #else
     return false;
+#endif
+}
+
+// Epic's data fault, fixed on the owner's word of 2026-12-25: 14.30's Apollo_LocationVolumes has Doctor Doom's statue as
+// FortPoiVolume_Quest_Statue, Athena.Location.Quest.Awake.Statue, without a discovery. In 14.10 and 14.20 it was
+// FortPoiVolume_Unnamed_Statue, Athena.Location.UnNamedPOI.Awake.Statue, and that is the place quest_awakenings_hightowerdate_q02
+// (Doom's awakening, whose steps 3 and 4 it opens) and Quest_S11_Discover_Landmarks' visit_landmark_awakestatue still ask for.
+// So a place the discovery quests ask for that no volume has goes to the volume with the same place's Quest tag.
+// The volume needs the UFortPoi_DiscoverableComponent as well: without a discovery entry for a landmark's tag the build's
+// AFortPoiManager::ProcessTagDeltaForController (14.30 0x2149C20) takes every visit for the first one (Gameplay.Action.Player.Discover),
+// and AthenaObjectiveStatXPTable's Popup_LandmarkDiscovered gives its XP each time. The client has neither the tag nor the
+// component; its map draws nothing for an entry it knows no place of (0x1FC6560).
+void AFortPoiVolume::RestoreLandmarkTags(UWorld* World)
+{
+#if WITH_SERVER_CODE
+    if (Packed::Changelist() != 14456520 || !World || !StaticClass() || !UFortPoi_DiscoverableComponent::StaticClass() || !UFortPoi_DiscoverableComponent::HasQuestObjective()
+        || !HasInstanceComponents())
+    {
+        return;
+    }
+    const TArray<AActor*> Volumes = UGameplayStatics::GetAllActorsOfClass(World, StaticClass());
+    const auto FindVolume = [&Volumes](const FGameplayTag& Tag) -> AFortPoiVolume*
+    {
+        AActor* const* const Found = Volumes.FindByPredicate([&Tag](AActor* Actor) { return Actor && static_cast<AFortPoiVolume*>(Actor)->LocationTags.GameplayTags.Contains(Tag); });
+        return Found ? static_cast<AFortPoiVolume*>(*Found) : nullptr;
+    };
+    // The quests that keep the discoveries, as the other volumes' components name them.
+    TMap<FString, UObject*> DiscoveryQuests;
+    for (AActor* Actor : Volumes)
+    {
+        for (UActorComponent* Component : Actor ? Actor->GetComponentsByClass(UFortPoi_DiscoverableComponent::StaticClass()) : TArray<UActorComponent*>())
+        {
+            const TAssetPtr<UObject>& Quest = static_cast<UFortPoi_DiscoverableComponent*>(Component)->QuestPartOf;
+            const FString Path = Quest.ToStringReference().ToString();
+            if (!Path.IsEmpty() && !DiscoveryQuests.Contains(Path))
+            {
+                DiscoveryQuests.Add(Path, Quest.LoadSynchronous());
+            }
+        }
+    }
+    for (const TPair<FString, UObject*>& Quest : DiscoveryQuests)
+    {
+        for (const TPair<FName, FGameplayTag>& Place : UFortQuestManager::GetObjectivePlaces(Quest.Value))
+        {
+            const TArray<FString> Segments = TagSegments(Place.Value.TagName.ToString());
+            if (Segments.Num() != 5 || !Segments[2].Equals(L"UnNamedPOI", ESearchCase::IgnoreCase) || FindVolume(Place.Value))
+            {
+                continue;
+            }
+            const FGameplayTag QuestTag{ FName(*FString::Printf(L"Athena.Location.Quest.%s.%s", *Segments[3], *Segments[4])) };
+            AFortPoiVolume* const Volume = FindVolume(QuestTag);
+            if (!Volume || Volume->GetComponentsByClass(UFortPoi_DiscoverableComponent::StaticClass()).Num() > 0)
+            {
+                continue;
+            }
+            // Not registered: the map discovery looks its components up by class and owner (0x1FBFCE0).
+            UFortPoi_DiscoverableComponent* const Discoverable = NewObject<UFortPoi_DiscoverableComponent>(reinterpret_cast<UObject*>(Volume), UFortPoi_DiscoverableComponent::StaticClass(),
+                FName(L"FortPoi_Discoverable"));
+            if (!Discoverable)
+            {
+                continue;
+            }
+            Discoverable->QuestPartOf.SetPath(Quest.Key);
+            Discoverable->QuestObjectiveBackendName = Place.Key;
+            TArray<UActorComponent*> InstanceComponents = Volume->InstanceComponents;
+            InstanceComponents.Add(Discoverable);
+            Volume->InstanceComponents = InstanceComponents;
+            Volume->LocationTags.AddTag(Place.Value);
+            UE_LOG(LogFort, Log, TEXT("POI: %s has its landmark's tag again: %s (%s)"), *Volume->GetName(), *Volume->DescribeLocationTags(), *Place.Key.ToString());
+        }
+    }
 #endif
 }
 

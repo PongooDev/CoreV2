@@ -356,6 +356,7 @@ void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManage
         Athena->UpdateLootForBuildingContainers();
         // 3.0's POI volumes: their brush is stripped from the client paks (FortPoiVolume.cpp).
         AFortPoiVolume::RestorePoiVolumes(GetWorld());
+        AFortPoiVolume::RestoreLandmarkTags(GetWorld());
         AFortPoiManager::WatchInitialization(GetWorld());
         ABuildingContainer::LogWorldContainers(GetWorld());
         Athena->StartMatchResults();

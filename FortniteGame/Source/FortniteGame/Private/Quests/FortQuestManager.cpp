@@ -1279,6 +1279,36 @@ static bool AsksForBuildingType(const FFortQuestObjectiveStat& Stat)
     return Asked.HasTag(BuildingType);
 }
 
+TArray<TPair<FName, FGameplayTag>> UFortQuestManager::GetObjectivePlaces(UObject* QuestDefinition)
+{
+    TArray<TPair<FName, FGameplayTag>> Places;
+    UFortQuestItemDefinitionObjectives* const Definition = Cast<UFortQuestItemDefinitionObjectives>(QuestDefinition);
+    if (!Definition || !FFortMcpQuestObjectiveInfo::HasInlineObjectiveStats() || !FFortQuestObjectiveStat::HasTagConditions())
+    {
+        return Places;
+    }
+    TStructArray<FFortMcpQuestObjectiveInfo>& Objectives = Definition->Objectives;
+    for (int32_t ObjectiveIndex = 0; ObjectiveIndex < Objectives.Num(); ++ObjectiveIndex)
+    {
+        TStructArray<FFortQuestObjectiveStat>& Stats = Objectives[ObjectiveIndex].InlineObjectiveStats;
+        for (int32_t StatIndex = 0; StatIndex < Stats.Num(); ++StatIndex)
+        {
+            TStructArray<FInlineObjectiveStatTagCheckEntry>& Conditions = Stats[StatIndex].TagConditions;
+            for (int32_t Index = 0; Index < Conditions.Num(); ++Index)
+            {
+                FInlineObjectiveStatTagCheckEntry& Entry = Conditions[Index];
+                const FGameplayTag Tag = Entry.Tag;
+                // Type 1: the event's source tags, which have the player's places.
+                if (static_cast<uint8_t>(Entry.Type) == 1 && static_cast<bool>(Entry.Require) && Tag.TagName.ToString().StartsWith(L"Athena.Location.", ESearchCase::IgnoreCase))
+                {
+                    Places.Add(TPair<FName, FGameplayTag>(Objectives[ObjectiveIndex].BackendName, Tag));
+                }
+            }
+        }
+    }
+    return Places;
+}
+
 // The first of the objective's inline stats that takes the event, if the build has them. Its condition is the caller's
 // to evaluate, as the row's is.
 static const FFortQuestObjectiveStat* MatchingInlineStat(FFortMcpQuestObjectiveInfo& Objective, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags,

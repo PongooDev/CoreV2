@@ -86,6 +86,9 @@ public:
     DefineNativeMember(TEnumAsByte<ENetDormancy>, NetDormancy, AActor_NetDormancy)
     DefineNativeBitfield(bActorInitialized, AActor_bActorInitialized, Natives::AActor_bActorInitializedMask)
     DefineUProperty(USceneComponent*, RootComponent)
+    // The components a level saved with this one actor. The garbage collector finds them through it.
+    DefineOptionalUProperty(TArray<UActorComponent*>, InstanceComponents)
+    static bool HasInstanceComponents() { return Member_InstanceComponents.IsAvailable(); }
     // What AActor::EndPlay broadcasts as the actor leaves play (FActorEndPlaySignature: Actor, EndPlayReason): destroyed
     // (AActor::Destroyed routes EndPlay before its OnDestroyed, while the actor is still valid), or its level or world
     // going away. Sparse from 8.20 (SparseDelegate.h), as is OnDestroyed.

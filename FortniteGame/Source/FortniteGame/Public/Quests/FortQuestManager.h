@@ -252,6 +252,9 @@ public:
     // Whether one of the player's current quests has an objective for this event (the lists RegisterCurrentQuests fills).
     bool HasQuestsListeningTo(uint8_t Type) const;
     static bool HasPartyAssist();
+    // Core's: the places (tags under Athena.Location) the quest's objectives ask the player to be at, each with its
+    // objective's BackendName. From the objectives' own stats (13.00 on), not the stat table's rows.
+    static TArray<TPair<FName, FGameplayTag>> GetObjectivePlaces(UObject* QuestDefinition);
     // Server, Party Assist: the quest the manager's player pinned (the athena profile's PartyAssistedQuest), when it is
     // one of the current quests, still active, and its definition allows it (UFortQuestItemDefinition::CanPartyAssist).
     UFortQuestItem* GetPartyAssistedQuest() const;

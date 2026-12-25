@@ -32,6 +32,7 @@
 #include "Athena/Mutators/FortAthenaMutator_SynchronizedTeleport.h"
 #include "Athena/Mutators/FortAthenaMutator_Wax.h"
 #include "BlueprintGameplayTagLibrary.h"
+#include "Components/PrimitiveComponent.h"
 #include "Containers/Set.h"
 #include "Engine/World.h"
 #include "Finder.h"
@@ -71,7 +72,9 @@
 #include "Player/FortControllerComponent_PerkSystem.h"
 #if WITH_SERVER_CODE
 #include "FortAthenaMutator_CobaltHighTower.h"
+#include "FortAthenaMutator_Hydrogen.h"
 #include "FortAthenaMutator_InventoryOverride_CobaltHighTower.h"
+#include "HydrogenObjectiveActor.h"
 #endif
 
 DEFINE_LOG_CATEGORY_STATIC(LogAthenaBots, Log, All);
@@ -1045,6 +1048,7 @@ void AFortAthenaAIBotController::NotifyPawnLoaded()
         GivePlaylistLoadout(GameState->GamePhase == EAthenaGamePhase::GetAircraft());
     }
     UFortControllerComponent_PerkSystem::GrantSpyTechToBot(this);
+    SkydiveToCapturePoint();
     if (const AFortAthenaMutator_Cobalt* const Knockout = AFortAthenaMutator_Cobalt::GetCurrent(this); Knockout && Knockout->RespawnsPlayers())
     {
         const AFortPlayerStateAthena* const State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
@@ -1971,6 +1975,8 @@ struct FBotPowers
     // Its last leg: where the bot stood, and how long it was.
     FVector RunFrom;
     float RunLeg = 0.0f;
+    // Marvel Takeover's: the capture point it goes for.
+    TWeakObjectPtr<AHydrogenObjectiveActor> CapturePoint;
     FTimerHandle UseTimerHandle;
 };
 static TMap<TWeakObjectPtr<AFortAthenaAIBotController>, FBotPowers> PowersOfBots;
@@ -2462,6 +2468,100 @@ bool AFortAthenaAIBotController::RunToIntel()
 #endif
 }
 
+AHydrogenObjectiveActor* AFortAthenaAIBotController::PickCapturePoint()
+{
+#if WITH_SERVER_CODE
+    const AFortAthenaMutator_Hydrogen* const Takeover = AFortAthenaMutator_Hydrogen::GetCurrent(this);
+    const AFortPlayerStateAthena* const BotPlayerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
+    const APawn* const BotPawn = Pawn;
+    if (!Takeover || !BotPlayerState || !BotPawn || Takeover->bWinnerDeclared)
+    {
+        return nullptr;
+    }
+    const uint8_t Team = static_cast<uint8_t>(BotPlayerState->TeamIndex);
+    const FVector Location = reinterpret_cast<const AActor*>(BotPawn)->GetTransform().GetLocation();
+    FBotPowers& Held = PowersOf(this);
+    // The nearest point its team doesn't hold for good; each teammate who goes for one already makes it farther. With all of
+    // them held, the nearest is kept.
+    AHydrogenObjectiveActor* Best = nullptr;
+    float BestCost = 0.0f;
+    for (AHydrogenObjectiveActor* const Point : static_cast<const TArray<AHydrogenObjectiveActor*>&>(Takeover->CapturePointActors))
+    {
+        // Before the circle sets out no point is on yet: those it stands over are the first.
+        if (!Point || (!Point->bIsActive && (Takeover->bStormActive || !Takeover->IsInStormShield(Point->GetTransform().GetLocation()))))
+        {
+            continue;
+        }
+        int32_t Teammates = 0;
+        for (const auto& Other : PowersOfBots)
+        {
+            const AFortAthenaAIBotController* const Bot = Other.Key.Get();
+            const AFortPlayerStateAthena* const State = Bot && Bot != this ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Bot->PlayerState))) : nullptr;
+            Teammates += State && static_cast<uint8_t>(State->TeamIndex) == Team && Other.Value.CapturePoint.Get() == Point ? 1 : 0;
+        }
+        const bool bHeld = Point->OwningTeam == Team && Point->HydrogenCaptureStateEnum == EHydrogenCaptureStateEnum::Captured;
+        const float Cost = (HorizontalDistance(Location, Point->GetTransform().GetLocation()) + 3000.0f) * (1.0f + 0.25f * Teammates) + (bHeld ? 100000.0f : 0.0f) - (Held.CapturePoint.Get() == Point ? 1500.0f : 0.0f);
+        if (!Best || Cost < BestCost)
+        {
+            Best = Point;
+            BestCost = Cost;
+        }
+    }
+    Held.CapturePoint = Best;
+    return Best;
+#else
+    return nullptr;
+#endif
+}
+
+void AFortAthenaAIBotController::SkydiveToCapturePoint()
+{
+#if WITH_SERVER_CODE
+    if (!AFortAthenaMutator_Hydrogen::GetCurrent(this))
+    {
+        return;
+    }
+    if (const AHydrogenObjectiveActor* const Point = PickCapturePoint())
+    {
+        const FVector Spot = Point->GetTransform().GetLocation();
+        SetSkydiveDestination(FVector(Spot.X + (FMath::FRand() * 2.0f - 1.0f) * 1500.0f, Spot.Y + (FMath::FRand() * 2.0f - 1.0f) * 1500.0f, Spot.Z));
+        // SetPowers' timer: a bot without powers has the run to the point from it.
+        if (PowersOf(this).Powers.Num() == 0)
+        {
+            StartUsingPowers();
+        }
+    }
+    else if (FBotPowers* const Held = PowersOfBots.Find(TWeakObjectPtr<AFortAthenaAIBotController>(this)); Held && Held->bRunsToObjective && !IsBrainRunning(reinterpret_cast<AActor*>(this)))
+    {
+        // It died on its way and there is no point to go for now: its tree flies the fall.
+        Held->bRunsToObjective = false;
+        RunBehaviorTree(nullptr);
+    }
+#endif
+}
+
+bool AFortAthenaAIBotController::RunToCapturePoint()
+{
+#if WITH_SERVER_CODE
+    // Another mode's objective is not this one's to call off.
+    if (!AFortAthenaMutator_Hydrogen::GetCurrent(this))
+    {
+        return false;
+    }
+    const AHydrogenObjectiveActor* const Point = PickCapturePoint();
+    if (!Point)
+    {
+        return RunToObjective(nullptr, 0.0f);
+    }
+    const FVector Spot = Point->GetTransform().GetLocation();
+    UPrimitiveComponent* const Collision = static_cast<UPrimitiveComponent*>(Point->CaptureCollisionComponent);
+    const FVector Extent = Collision ? Collision->GetBounds().BoxExtent : FVector(500.0f, 500.0f, 500.0f);
+    return RunToObjective(&Spot, FMath::Max(FMath::Min(Extent.X, Extent.Y) * 0.6f, 150.0f));
+#else
+    return false;
+#endif
+}
+
 void AFortAthenaAIBotController::StartOnGround()
 {
 #if WITH_SERVER_CODE
@@ -2571,12 +2671,13 @@ void AFortAthenaAIBotController::UsePowers()
     if (BotPawn && BotPlayerState && !BotPawn->IsDead() && (BotPawn->bIsSkydiving || BotPawn->bIsParachuteOpen) && AFortPlayerStateZone::HasEverSkydivedFromBusAndLanded() && BotPlayerState->bHasEverSkydivedFromBusAndLanded)
     {
         SkydiveIntoStormShield(AFortAthenaMutator_Cobalt::GetCurrent(this));
+        SkydiveToCapturePoint();
     }
     if (!Held || !AbilitySystem || !BotPawn || BotPawn->IsDead() || BotPawn->bIsDBNO || BotPawn->bIsSkydiving || BotPawn->bIsParachuteOpen || BotPawn->StasisMode != EFortPawnStasisMode::GetNone())
     {
         return;
     }
-    if (RunIntoStormShield() || RunToIntel())
+    if (RunIntoStormShield() || RunToIntel() || RunToCapturePoint())
     {
         return;
     }

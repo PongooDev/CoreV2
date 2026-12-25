@@ -237,6 +237,8 @@ public:
     void SetSkydiveDestination(const FVector& Spot);
     // Core's: a Knockout bot's fall, a round's first and each respawn's, ends in its fight's storm shield.
     void SkydiveIntoStormShield(const AFortAthenaMutator_Cobalt* Knockout);
+    // Core's: a Marvel Takeover bot's fall ends at a capture point its team lacks. Nothing in other modes.
+    void SkydiveToCapturePoint();
     // Core's: the bot is on the ground of the match without a bus or a fall (Operation: Infiltration): BT_Phoebe's branch for the
     // ground, with all of its fight, waits for AIEvaluator_Global_HasEverJumpedFromBusAndLandedKey.
     void StartOnGround();
@@ -274,6 +276,11 @@ private:
     bool RunToIntel();
     // Core's: a leg of at most Leg toward To, by the navmesh where it is built, the bot's tree stopped.
     EPathFollowingRequestResult::Type RunLegToward(const FVector& To, float Leg, bool& bOutOnNavMesh);
+    // Core's: a Marvel Takeover bot goes to a capture point its team lacks and stays on it; whether it is on its way. Nothing in
+    // Epic's bots knows of capture points.
+    bool RunToCapturePoint();
+    // Core's: the capture point the bot goes for (14.20's Marvel Takeover); null in other modes.
+    class AHydrogenObjectiveActor* PickCapturePoint();
     // Puts Item in its slot and moves on what was there; the item that ends up without one, null when all have theirs.
     UFortWorldItem* PlaceInSlots(UFortWorldItem* Item, bool bAsLootEvaluator = false);
 

@@ -920,6 +920,40 @@ void FCoreAthenaBotManager::BindNativeBotPawnDied(AController* Controller, AFort
     }
 }
 
+// A bot restarted after its death, up to 13.40, has the health it died with. AFortGameMode::RestartPlayer gives a restarted
+// pawn the death penalty's share of its health and shield, but up to 13.40 (0x2475690) it returns first for a controller that
+// is no AFortPlayerController; 14.00 (0x24D7200) lets a bIsABot player state through. 13.40's other bot restart (0x1BD0C90, at
+// a given place) makes up for it with the penalty's two calls (0x2455A40, 0x2456C70); RespawnPlayerAfterDeath (0x1BD0A20)
+// doesn't. At health 0 the pawn counts as dead already, so AFortPawn's damage handling (14.20 0x2A54190, its test 0x2A58AA0)
+// refuses every hit until the bot heals itself (#1230). Best guess at Epic's place: with the restart, as 14.00 has it. A bot
+// with health is left alone: 14.00+, and every restart that follows no death.
+static void ApplyDeathPenaltyToRestartedBot(AFortAthenaAIBotController* Bot)
+{
+    AFortPawn* const BotPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(Bot->GetPawn()));
+    if (!BotPawn || BotPawn->bIsDying || BotPawn->GetHealth() > 0.0f)
+    {
+        return;
+    }
+    UWorld* const World = Bot->GetWorld();
+    AFortGameMode* const GameMode = World ? Cast<AFortGameMode>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr;
+    UFortGameDeathPenalty* const DeathPenalty = GameMode ? GameMode->GetDeathPenaltyData() : nullptr;
+    // Shares of the maximum, 0 to 1 (0x2455A40 multiplies by them as they are). No health share would leave the bot as it is.
+    const float PenaltyHealth = DeathPenalty && UFortGameDeathPenalty::HasPercentHealthOnRespawn() ? static_cast<float>(DeathPenalty->PercentHealthOnRespawn) : 1.0f;
+    const float PenaltyShield = DeathPenalty && UFortGameDeathPenalty::HasPercentShieldOnRespawn() ? static_cast<float>(DeathPenalty->PercentShieldOnRespawn) : 0.0f;
+    const float HealthShare = PenaltyHealth > 0.0f ? FMath::Min(PenaltyHealth, 1.0f) : 1.0f;
+    const float ShieldShare = FMath::Clamp(PenaltyShield, 0.0f, 1.0f);
+    BotPawn->SetHealth(BotPawn->GetMaxHealth() * HealthShare);
+    BotPawn->SetShield(BotPawn->GetMaxShield() * ShieldShare);
+    static int32_t Logged = 0;
+    const float Health = BotPawn->GetHealth();
+    if (Logged < 5 || Health <= 0.0f)
+    {
+        ++Logged;
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s came back with no health, it has %.0f of %.0f now (shield %.0f of %.0f)"), *Bot->GetName(), Health, BotPawn->GetMaxHealth(),
+            BotPawn->GetShield(), BotPawn->GetMaxShield());
+    }
+}
+
 void FCoreAthenaBotManager::NotifyNativeBotRestarted(AController* Controller)
 {
     AFortAthenaAIBotController* const Bot = Controller && HasNativePlayerBots() ? Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(Controller)) : nullptr;
@@ -933,6 +967,7 @@ void FCoreAthenaBotManager::NotifyNativeBotRestarted(AController* Controller)
     {
         if (AFortAthenaAIBotController* const RestartedBot = static_cast<AFortAthenaAIBotController*>(WeakBot.Get()))
         {
+            ApplyDeathPenaltyToRestartedBot(RestartedBot);
             RestartedBot->NotifyPawnLoaded();
         }
     }));

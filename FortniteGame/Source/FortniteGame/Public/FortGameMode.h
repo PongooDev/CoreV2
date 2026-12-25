@@ -30,6 +30,10 @@ class UFortGameDeathPenalty : public UObject
     DefineUnrealClass(UFortGameDeathPenalty, FortniteGame)
 
 public:
+    DefineUProperty(float, PercentHealthOnRespawn)
+    static bool HasPercentHealthOnRespawn() { return Member_PercentHealthOnRespawn.IsAvailable(); }
+    DefineUProperty(float, PercentShieldOnRespawn)
+    static bool HasPercentShieldOnRespawn() { return Member_PercentShieldOnRespawn.IsAvailable(); }
     DefineUProperty(float, SelfResurrectDurabilityPenalty)
     DefineUProperty(float, TeammateResurrectDurabilityPenalty)
 };

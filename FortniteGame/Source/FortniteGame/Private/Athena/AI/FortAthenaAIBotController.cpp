@@ -2295,6 +2295,8 @@ void AFortAthenaAIBotController::SkydiveIntoStormShield(const AFortAthenaMutator
     {
         return;
     }
+    // The last fight's move goes on in the air and steers the fall away from its destination.
+    StopMovement();
     // Toward where the shield closes in to, as the enemies do, but no further than half its radius from its middle: some of
     // the POIs' AvailableShrinkLocations lie outside the shield as it starts (14.10's PowerPlant: 24000 away, radius 20480).
     // The shield as the fall ends: it loses up to 1500 in one and moves on toward its shrink location meanwhile (14.10's
@@ -2401,6 +2403,13 @@ void AFortAthenaAIBotController::UsePowers()
     AFortPlayerPawnAthena* const BotPawn = Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(static_cast<APawn*>(Pawn)));
     AFortPlayerStateAthena* const BotPlayerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
     UAbilitySystemComponent* const AbilitySystem = BotPlayerState ? static_cast<UAbilitySystemComponent*>(BotPlayerState->AbilitySystemComponent) : nullptr;
+    // A survivor of the last round falls from where it stood: it is marked as landed again after the teleport (the build's setters:
+    // 14.10 0x2A10140, a skydive's end, and 0x1F096C0, the glide task's), and its FreeFalling evaluator then flies to its own
+    // cached place, the world's origin.
+    if (BotPawn && BotPlayerState && !BotPawn->IsDead() && (BotPawn->bIsSkydiving || BotPawn->bIsParachuteOpen) && AFortPlayerStateZone::HasEverSkydivedFromBusAndLanded() && BotPlayerState->bHasEverSkydivedFromBusAndLanded)
+    {
+        SkydiveIntoStormShield(AFortAthenaMutator_Cobalt::GetCurrent(this));
+    }
     if (!Held || !AbilitySystem || !BotPawn || BotPawn->IsDead() || BotPawn->bIsDBNO || BotPawn->bIsSkydiving || BotPawn->bIsParachuteOpen || BotPawn->StasisMode != EFortPawnStasisMode::GetNone())
     {
         return;

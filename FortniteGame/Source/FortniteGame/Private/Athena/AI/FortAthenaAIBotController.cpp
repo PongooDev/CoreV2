@@ -1038,7 +1038,7 @@ void AFortAthenaAIBotController::NotifyPawnLoaded()
     {
         GivePlaylistLoadout(GameState->GamePhase == EAthenaGamePhase::GetAircraft());
     }
-    if (const AFortAthenaMutator_CobaltHighTower* const Knockout = AFortAthenaMutator_CobaltHighTower::GetCurrent(this))
+    if (const AFortAthenaMutator_Cobalt* const Knockout = AFortAthenaMutator_Cobalt::GetCurrent(this); Knockout && Knockout->RespawnsPlayers())
     {
         const AFortPlayerStateAthena* const State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
         const bool bLost = State && static_cast<const TArray<uint8_t>&>(Knockout->TeamLosers).Contains(static_cast<uint8_t>(State->TeamIndex));
@@ -1962,6 +1962,18 @@ struct FBotPowers
     FTimerHandle UseTimerHandle;
 };
 static TMap<TWeakObjectPtr<AFortAthenaAIBotController>, FBotPowers> PowersOfBots;
+
+static FBotPowers& PowersOf(AFortAthenaAIBotController* Bot)
+{
+    for (auto It = PowersOfBots.CreateIterator(); It; ++It)
+    {
+        if (!It.Key().IsValid())
+        {
+            It.RemoveCurrent();
+        }
+    }
+    return PowersOfBots.FindOrAdd(TWeakObjectPtr<AFortAthenaAIBotController>(Bot));
+}
 #endif
 
 void AFortAthenaAIBotController::GivePlaylistLoadout(bool bInitialSpawn)
@@ -2092,15 +2104,8 @@ void AFortAthenaAIBotController::SetPowers(const TArray<UFortGadgetItemDefinitio
     {
         return;
     }
-    for (auto It = PowersOfBots.CreateIterator(); It; ++It)
-    {
-        if (!It.Key().IsValid())
-        {
-            It.RemoveCurrent();
-        }
-    }
     const TWeakObjectPtr<AFortAthenaAIBotController> WeakThis(this);
-    FBotPowers& Held = PowersOfBots.FindOrAdd(WeakThis);
+    FBotPowers& Held = PowersOf(this);
     TArray<UFortItemDefinition*>* const ItemsOfBot = GivenItemsOfBots.Find(WeakThis);
 
     // The last hero's.
@@ -2305,6 +2310,12 @@ void AFortAthenaAIBotController::SkydiveIntoStormShield(const AFortAthenaMutator
     const float Spread = FMath::Min(Radius * 0.1f, 1500.0f);
     SetSkydiveDestination(FVector(Center.X + (Goal.X - Center.X) * Part + (FMath::FRand() * 2.0f - 1.0f) * Spread,
         Center.Y + (Goal.Y - Center.Y) * Part + (FMath::FRand() * 2.0f - 1.0f) * Spread, Center.Z));
+    // SetPowers' timer: a bot without powers (Operation: Knockout) has the run into the shield from it.
+    FBotPowers& Held = PowersOf(this);
+    if (UWorld* const World = GetWorld(); World && Held.Powers.Num() == 0)
+    {
+        World->GetTimerManager().SetTimer(Held.UseTimerHandle, FTimerDelegate::CreateUObject(this, &AFortAthenaAIBotController::UsePowers), 1.5f + FMath::FRand(), true);
+    }
 #endif
 }
 
@@ -2312,7 +2323,7 @@ bool AFortAthenaAIBotController::RunIntoStormShield()
 {
 #if WITH_SERVER_CODE
     FBotPowers* const Held = PowersOfBots.Find(TWeakObjectPtr<AFortAthenaAIBotController>(this));
-    AFortAthenaMutator_CobaltHighTower* const Knockout = Held ? AFortAthenaMutator_CobaltHighTower::GetCurrent(this) : nullptr;
+    AFortAthenaMutator_Cobalt* const Knockout = Held ? AFortAthenaMutator_Cobalt::GetCurrent(this) : nullptr;
     AFortPlayerStateAthena* const BotPlayerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
     APawn* const BotPawn = Pawn;
     if (!Knockout || !BotPlayerState || !BotPawn)

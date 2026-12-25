@@ -13,12 +13,14 @@
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
 #include "Algo/Sort.h"
+#include "Components/CapsuleComponent.h"
 #include "Athena/FortPoiVolume.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortAthenaMutator_CobaltHighTower.h"
 #include "FortAthenaMutator_InventoryOverride_CobaltHighTower.h"
 #include "FortTeamInfo.h"
+#include "GameFramework/Character.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/Pawn.h"
@@ -123,6 +125,12 @@ void AAthenaCobaltStormShield::StormShieldShrinkTimerComplete()
 {
     Reflection::FParams Params(StaticFunction_StormShieldShrinkTimerComplete(), true);
     Params.Call(this);
+}
+
+AFortAthenaMutator_Cobalt* AFortAthenaMutator_Cobalt::GetCurrent(const UObject* WorldContextObject)
+{
+    const TArray<AActor*> Mutators = WorldContextObject && IsAvailable() ? UGameplayStatics::GetAllActorsOfClass(WorldContextObject, StaticClass()) : TArray<AActor*>();
+    return Mutators.Num() > 0 ? static_cast<AFortAthenaMutator_Cobalt*>(reinterpret_cast<UObject*>(Mutators[0])) : nullptr;
 }
 
 bool AFortAthenaMutator_Cobalt::IsAvailable()
@@ -576,7 +584,7 @@ void AFortAthenaMutator_Cobalt::TeleportPlayersToStormShields()
     // Each team's players skydive in over their side of the shield, side by side. A player without a pawn comes back
     // through the respawn, which the intact CalculateRespawnData (slot 0xE7) puts in their fight's shield.
     const float Height = static_cast<const FScalableFloat&>(HeightOfSpawnIntoNewStormShield).GetValueAtLevel(0.0f);
-    const float Spacing = static_cast<const FScalableFloat&>(DistanceBetweenPlayersOfSameTeamDuringRespawn).GetValueAtLevel(0.0f);
+    const float TeamSpacing = static_cast<const FScalableFloat&>(DistanceBetweenPlayersOfSameTeamDuringRespawn).GetValueAtLevel(0.0f);
     int32_t Teleported = 0;
     // Best guess at Epic's site for the two: no build on hand keeps their caller.
     const bool bResetInventory = ActiveRound != FirstRound && HasInventoryReset() && static_cast<const FScalableFloat&>(ResetPlayerInventoryBetweenRounds).GetValueAtLevel(0.0f) != 0.0f;
@@ -621,8 +629,10 @@ void AFortAthenaMutator_Cobalt::TeleportPlayersToStormShields()
                 {
                     ResetPlayerInventory(Controller);
                 }
-                AFortAthenaAIBotController* const Bot = HoldingTeleport ? Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(Controller)) : nullptr;
-                if (Bot && !bResetInventory)
+                // A bot's FreeFalling evaluator knows no storm shield: left alone it falls to a place of the whole island, and all
+                // 31 bots of 14.10's Operation: Knockout Duos died outside theirs within 20 s.
+                AFortAthenaAIBotController* const Bot = Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(Controller));
+                if (Bot && HoldingTeleport && !bResetInventory)
                 {
                     // The first hero's powers: a player has them from the warmup, a bot is told of the match's loadout only here.
                     Bot->GivePlaylistLoadout(true);
@@ -637,6 +647,11 @@ void AFortAthenaMutator_Cobalt::TeleportPlayersToStormShields()
                 {
                     continue;
                 }
+                // The curve tables of 14.10's Operation: Knockout have no row for the distance, so it is the bare 1 there: a team's
+                // third and fourth had no room, TeleportTo refused them and they died where they had stood. No closer than
+                // two pawns wide.
+                const UCapsuleComponent* const Capsule = reinterpret_cast<ACharacter*>(Pawn)->CapsuleComponent;
+                const float Spacing = FMath::Max(TeamSpacing, Capsule ? Capsule->GetScaledCapsuleRadius() * 4.0f : 0.0f);
                 const float Offset = (static_cast<float>(Member) - static_cast<float>(States.Num() - 1) * 0.5f) * Spacing;
                 const FVector Location = FVector(Point.X, Point.Y, Height) + Across * Offset;
                 const FRotator Rotation(0.0f, Yaw, 0.0f);
@@ -648,7 +663,10 @@ void AFortAthenaMutator_Cobalt::TeleportPlayersToStormShields()
                     Held.TeleportYaw = Yaw;
                     continue;
                 }
-                reinterpret_cast<AActor*>(Pawn)->TeleportTo(Location, Rotation);
+                if (!reinterpret_cast<AActor*>(Pawn)->TeleportTo(Location, Rotation))
+                {
+                    UE_LOG(LogFortCobalt, Warning, TEXT("Knockout: %s can't be teleported into its fight"), *Controller->GetName());
+                }
                 // A player's client learns of a server teleport only from the correction of its next move, a round trip
                 // later, while bIsSkydiving replicates with this frame's update: its pawn began the skydive where it
                 // stood, under the auto-deploy height, opened the glider at once and glided against the server's skydive

@@ -148,6 +148,8 @@ public:
     bool RespawnsPlayers() const { return Member_bRespawnEnabled.IsAvailable() && bRespawnEnabled; }
 
     static bool IsAvailable();
+    // Core's: the match's Knockout mutator, 14.10's CobaltHighTower too; null in any other mode.
+    static AFortAthenaMutator_Cobalt* GetCurrent(const UObject* WorldContextObject);
 
     // 21.40's AFortAthenaMutator_GameModeBase::OnGamePhaseChanged(EAthenaGamePhase), which the base's BeginPlay binds to
     // the game state's GamePhaseChanged: the bracket starts as the match reaches the safe zones.

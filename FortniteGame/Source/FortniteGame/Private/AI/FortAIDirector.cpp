@@ -1073,6 +1073,13 @@ void AFortAIDirector::ApplyAIDirectorFortniteDefaults()
     EncounterPawnSpawnInterval = 1.0f;
     DummyDebugEncounter = LoadDefault<UClass>(L"/Game/AIDirector/Encounters/DummyDebugEncounter.DummyDebugEncounter_C");
     BaseEncounterClass = LoadDefault<UClass>(L"/Game/AIDirector/Encounters/BaseGateEncounter.BaseGateEncounter_C");
+    // Battle Royale's director (its Deimos_AIDirector, a server asset) starts its encounters as this class. BaseGateEncounter
+    // keeps UFortAIEncounterInfo's bNukeWavesAtEncounterDeactivation, true (14.20 0x1CD2D30): Creative's creatures were killed
+    // each time the mission switched their encounter off (0x1CF2300), as no player stood in their rift's sphere.
+    if (UClass* const DeimosEncounter = Athena ? LoadDefault<UClass>(L"/Game/Athena/Deimos/AIDirector/Encounters/Deimos_BaseEncounterSettings.Deimos_BaseEncounterSettings_C") : nullptr)
+    {
+        BaseEncounterClass = DeimosEncounter;
+    }
     MaxActiveAlive = 60;
     NumWorldSubdivides = 7;
     MinAISpawnDistanceFromPlayers = 4000.0f;

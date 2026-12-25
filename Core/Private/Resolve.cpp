@@ -31477,6 +31477,25 @@ bool Finder::ResolveStartEndGamePhaseLive()
     return true;
 }
 
+bool Finder::ResolveStartEndGamePhaseTeamLive()
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::AFortGameModeAthena_StartEndGamePhaseTeam != nullptr;
+    }
+    bSearched = true;
+    const uintptr_t StartEndGamePhaseTeam = FunctionOf(L"[AFortGameModeAthena::StartEndGamePhaseTeam()] TeamNum [%d], WinningPS [%s], Placement [%d], FinisherPawn [%s], FinishingWeapon [%s], DeathCause [%s]");
+    if (!StartEndGamePhaseTeam)
+    {
+        Log::Info(L"Finder: AFortGameModeAthena::StartEndGamePhaseTeam not found by its parameters' log line");
+        return false;
+    }
+    Natives::AFortGameModeAthena_StartEndGamePhaseTeam = reinterpret_cast<decltype(Natives::AFortGameModeAthena_StartEndGamePhaseTeam)>(StartEndGamePhaseTeam);
+    Log::Info(L"Finder: AFortGameModeAthena::StartEndGamePhaseTeam at 0x{:X}", StartEndGamePhaseTeam - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveSetDeathInfoLive(ptrdiff_t DeathInfoOffset, ptrdiff_t DeathCauseOffset, ptrdiff_t InitializedOffset, ptrdiff_t DeathCircumstanceOffset)
 {
     static bool bSearched = false;

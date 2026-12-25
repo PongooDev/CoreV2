@@ -1558,6 +1558,10 @@ namespace Natives
     // the winner alone, they were whatever r8, r9 and the stack held, and the RPC's FinisherPawn faulted (AV reading 0xD).
     // Earlier builds ignore them.
     inline void (*AFortGameModeAthena_StartEndGamePhase)(AFortGameModeAthena* This, AFortPlayerControllerAthena* Winner, APawn* FinisherPawn, const UFortWeaponItemDefinition* FinishingWeapon, uint8_t DeathCause) = nullptr;
+    // AFortGameModeAthena::StartEndGamePhaseTeam (read alike on 12.50 to 14.20; 14.20 0x201E6C0): gives a team its place, and each of
+    // its players still here the place, their time alive and the won or lost notice. It doesn't end the match: the build's
+    // modes call it for each winner, then for the teams left (GrantLossToAllRemainingTeams). Always returns true.
+    inline bool (*AFortGameModeAthena_StartEndGamePhaseTeam)(AFortGameModeAthena* This, int32_t TeamNum, APlayerState* WinningPS, int32_t Placement, APawn* FinisherPawn, const UFortWeaponItemDefinition* FinishingWeapon, uint8_t DeathCause) = nullptr;
     // AFortGameModeAthena::StartAircraftPhase (3.0 0x9C4A60): Finder::AircraftPhasePlayerCleanupCall's function. Only
     // the bots-only test match (-CoreBotMatch) calls it, the warmup's countdown having nobody to start the bus for.
     // 7.20's (CL-4727874, 0xD1BEC0) takes a bool: set, the phase starts without spawning the aircraft (its warmup-skip

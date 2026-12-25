@@ -292,6 +292,15 @@ public:
     // Whether a mutator of the game mode has the place of a team that just went out wait for the match's end
     // (AFortAthenaMutator::FortGameModeAthena_ShouldDeferPlayerTeamPlacementOnPawnDied). The name is Core's.
     bool ShouldDeferPlayerTeamPlacementOnPawnDied(AController* Controller) const;
+    // The game state's phase is EndGame or later. The name is Core's.
+    bool IsInEndGamePhase() const;
+    // Core's, for the modes whose end is stripped (Payload, Knockout): the winners take place 1 and every other team still
+    // without one place 2, as the build's own modes do with StartEndGamePhaseTeam and GrantLossToAllRemainingTeams, then
+    // the end game phase starts. Nothing in a match that has ended (StartEndGamePhase has no guard and would replace the
+    // winner). No winners: nobody wins. False when the match didn't end here.
+    bool EndMatchForTeams(const TArray<uint8_t>& WinningTeams);
+    // Core's: Placement for each team with a player still here and no place yet. A team whose players all left alive gets none.
+    void PlaceRemainingTeams(int32_t Placement);
     // RemoveFromAlivePlayers' own first question (12.50+; 21.40 0x148FD7850, 12.61 0xFFFF80099A97DA70): unless the cause
     // is Banhammer, RemovedFromGame, LoggedOut, TeamSwitchSuicide or WonMatch, the game mode's mutators, active or not,
     // the first 2 answer (AFortAthenaMutator::FortGameModeAthena_ShouldRemoveFromAlivePlayers); true by default and on

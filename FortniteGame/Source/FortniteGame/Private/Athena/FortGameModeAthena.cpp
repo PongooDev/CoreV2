@@ -5242,6 +5242,8 @@ static void SetMatchGarbageCollection(AFortGameModeAthena* GameMode, bool bDurin
 // The game phase the game state is in, when it isn't the one handled last: the bus under way (the chests' and ammo
 // boxes' spawn percents, the Supply Llamas, the vending machines still waiting for the match's playlist), the
 // match's playlist by the warmup, the warmup's report, room and length, and the match's results.
+static void PlaceTeamsLeftAtEnd(AFortGameModeAthena* GameMode);
+
 static void RunGamePhase(AFortGameModeAthena* Athena)
 {
     FMatchEvents& Events = MatchEventsOf(Athena);
@@ -5332,6 +5334,10 @@ static void RunGamePhase(AFortGameModeAthena* Athena)
 
     SetMatchGarbageCollection(Athena, Phase >= EAthenaGamePhase::GetWarmup() && Phase < EAthenaGamePhase::GetEndGame());
     WarmupPhaseChanged(Athena);
+    if (Phase == EAthenaGamePhase::GetEndGame())
+    {
+        PlaceTeamsLeftAtEnd(Athena);
+    }
     if (FMatchResults* Results = MatchResultsOf(Athena))
     {
         CheckMatchResults(Athena, *Results);
@@ -5647,6 +5653,149 @@ TArray<UObject*>* AFortGameModeAthena::GetGameplayMutatorList() const
     }
     UFortMutatorListComponent* List = Member_MutatorListComponent.IsAvailable() && UFortMutatorListComponent::HasMutators() ? MutatorListComponent : nullptr;
     return List ? &List->GetMember_Mutators() : nullptr;
+}
+
+bool AFortGameModeAthena::IsInEndGamePhase() const
+{
+    const AFortGameStateAthena* const GameState = AthenaGameStateOf(const_cast<AFortGameModeAthena*>(this));
+    return GameState && GameState->GamePhase >= EAthenaGamePhase::GetEndGame();
+}
+
+// StartEndGamePhaseTeam, or where it isn't found the places alone: the game's SetTeamPlace for each player still here.
+static void PlaceTeamAtEnd(AFortGameModeAthena* GameMode, uint8_t Team, int32_t Placement)
+{
+#if WITH_SERVER_CODE
+    const uint8_t DeathCause = static_cast<uint8_t>(Placement == 1 ? EDeathCause::GetWonMatch() : EDeathCause::GetUnspecified());
+    AFortGameStateAthena* const GameState = AthenaGameStateOf(GameMode);
+    if (Finder::ResolveStartEndGamePhaseTeamLive())
+    {
+        // The game state's WinningPlayerState, one of the winning players: the clients of the others play the win's slow
+        // motion from its OnRep.
+        APlayerState* WinningPS = nullptr;
+        for (APlayerState* const PlayerState : GameState && Placement == 1 ? static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray) : TArray<APlayerState*>())
+        {
+            AFortPlayerStateAthena* const State = WinningPS ? nullptr : Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
+            if (State && static_cast<uint8_t>(State->TeamIndex) == Team && Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(State->GetOwner())))
+            {
+                WinningPS = PlayerState;
+            }
+        }
+        Natives::AFortGameModeAthena_StartEndGamePhaseTeam(GameMode, Team, WinningPS, Placement, nullptr, nullptr, DeathCause);
+        return;
+    }
+    for (APlayerState* const PlayerState : GameState ? static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray) : TArray<APlayerState*>())
+    {
+        AFortPlayerStateAthena* const State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
+        AFortPlayerControllerAthena* const Controller = State && static_cast<uint8_t>(State->TeamIndex) == Team ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(State->GetOwner())) : nullptr;
+        if (!Controller)
+        {
+            continue;
+        }
+        if (Natives::AFortPlayerControllerAthena_SetTeamPlace)
+        {
+            Natives::AFortPlayerControllerAthena_SetTeamPlace(Controller, Placement);
+        }
+        State->Place = Placement;
+        if (Natives::AFortPlayerStateAthena_GetSecondsAlive && static_cast<int32_t>(State->SecondsAlive) <= 0)
+        {
+            State->SecondsAlive = State->GetSecondsAlive();
+        }
+        State->ForceNetUpdate();
+        if (Placement == 1 && AFortPlayerControllerAthena::HasClientNotifyTeamWonFinisher())
+        {
+            Controller->ClientNotifyTeamWon(nullptr, nullptr, EDeathCause{ DeathCause });
+        }
+    }
+#endif
+}
+
+// The place the player's team has: any of its players', or its team info's. 0 without one.
+static int32_t PlaceOfTeam(AFortPlayerStateAthena* State)
+{
+    AFortTeamInfo* const Team = AFortPlayerState::HasPlayerTeam() ? static_cast<AFortTeamInfo*>(State->PlayerTeam) : nullptr;
+    const AFortTeamInfoAthena* const AthenaTeam = Team ? Cast<AFortTeamInfoAthena>(reinterpret_cast<UObject*>(Team)) : nullptr;
+    return FMath::Max(static_cast<int32_t>(State->Place), AthenaTeam ? AthenaTeam->GetTeamPlacement() : 0);
+}
+
+void AFortGameModeAthena::PlaceRemainingTeams(int32_t Placement)
+{
+#if WITH_SERVER_CODE
+    AFortGameStateAthena* const GameState = AthenaGameStateOf(this);
+    TArray<uint8_t> Teams;
+    // A team is placed as a whole, so one place among its players is the team's: a player of it still at 0 (a late joiner)
+    // has it from CheckMatchResults.
+    TArray<uint8_t> PlacedTeams;
+    for (APlayerState* const PlayerState : GameState ? static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray) : TArray<APlayerState*>())
+    {
+        AFortPlayerStateAthena* const State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
+        AFortPlayerControllerAthena* const Controller = State ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(State->GetOwner())) : nullptr;
+        if (State && PlaceOfTeam(State) > 0)
+        {
+            PlacedTeams.AddUnique(static_cast<uint8_t>(State->TeamIndex));
+        }
+        else if (Controller && !Controller->IsDisconnecting())
+        {
+            Teams.AddUnique(static_cast<uint8_t>(State->TeamIndex));
+        }
+    }
+    for (const uint8_t Team : PlacedTeams)
+    {
+        Teams.RemoveSingle(Team);
+    }
+    for (const uint8_t Team : Teams)
+    {
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the match ends with team %d still without a place: place %d"), static_cast<int32_t>(Team), Placement);
+        PlaceTeamAtEnd(this, Team, Placement);
+    }
+#endif
+}
+
+bool AFortGameModeAthena::EndMatchForTeams(const TArray<uint8_t>& WinningTeams)
+{
+#if WITH_SERVER_CODE
+    if (!Natives::AFortGameModeAthena_StartEndGamePhase || !AthenaGameStateOf(this) || IsInEndGamePhase())
+    {
+        return false;
+    }
+    for (const uint8_t Team : WinningTeams)
+    {
+        PlaceTeamAtEnd(this, Team, 1);
+    }
+    PlaceRemainingTeams(2);
+    // With no winning controller it only runs EndGamePhaseShared.
+    Natives::AFortGameModeAthena_StartEndGamePhase(this, nullptr, nullptr, nullptr, EDeathCause::GetUnspecified());
+    return true;
+#else
+    return false;
+#endif
+}
+
+// A match that ended with a team still in it and without a place, whose players would get no result, XP or held quest
+// progress. The build's modes place every team as they end (GrantLossToAllRemainingTeams), except in Operation:
+// Infiltration's draw (2 rounds each, 14.10 0x2127D50): it only hands both teams to EndGamePhaseShared, whose use of them
+// is stripped. Both won there. It runs the tick after the phase changed, and every end of the build's (last team standing,
+// scoring, GrantVictoryToAllRemainingTeams) and Core's writes its places in the call that changes the phase. Without
+// a winner in any other mode (an admin's end) nobody is placed.
+static void PlaceTeamsLeftAtEnd(AFortGameModeAthena* GameMode)
+{
+#if WITH_SERVER_CODE
+    AFortGameStateAthena* const GameState = AthenaGameStateOf(GameMode);
+    if (!GameState || !AFortPlayerState::HasPlayerTeam() || !Finder::ResolveStartEndGamePhaseTeamLive())
+    {
+        return;
+    }
+    bool bHasWinner = false;
+    for (APlayerState* const PlayerState : static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray))
+    {
+        AFortPlayerStateAthena* const State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
+        bHasWinner = bHasWinner || (State && PlaceOfTeam(State) == 1);
+    }
+    UClass* const InfiltrationClass = bHasWinner ? nullptr : FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaMutator_Infiltration");
+    if (bHasWinner || (InfiltrationClass && UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<const UObject*>(GameMode), InfiltrationClass).Num() > 0))
+    {
+        GameMode->PlaceRemainingTeams(bHasWinner ? 2 : 1);
+    }
+#endif
 }
 
 bool AFortGameModeAthena::ShouldDeferPlayerTeamPlacementOnPawnDied(AController* Controller) const

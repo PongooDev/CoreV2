@@ -539,6 +539,11 @@ void AFortAthenaMutator_Uranium::HandleRoundPhase(EUraniumRoundPhase NewRoundPha
         return;
     }
     GetWorld()->GetTimerManager().ClearTimer(GetRoundPhaseTimerHandle());
+    // The match may have ended without the rounds, one team having left: no round goes on, and it has its winner.
+    if (const AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(this); GameMode && GameMode->IsInEndGamePhase())
+    {
+        return;
+    }
     CurrentRoundPhase = NewRoundPhase;
     ForceNetUpdate();
     UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: round %d, phase %d"), RoundData.CurrentRoundNumber + 1, static_cast<int32_t>(NewRoundPhase));
@@ -1182,46 +1187,26 @@ void AFortAthenaMutator_Uranium::EndMatch()
             WinningTeams.Add(Pair.Key);
         }
     }
-    MulticastSetWinningTeams(WinningTeams);
     AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(this);
     if (!GameMode || !Natives::AFortGameModeAthena_StartEndGamePhase || WinningTeams.Num() == 0)
     {
         UE_LOG(LogFortUranium, Warning, TEXT("Operation: Payload: the rounds are over, but the match can't end (%d winning teams)"), WinningTeams.Num());
         return;
     }
-    AFortPlayerControllerAthena* Winner = nullptr;
-    TArray<AFortPlayerControllerAthena*> Teammates;
+    MulticastSetWinningTeams(WinningTeams);
+    // Before the end game phase, which has the match's accolades reported.
     AGameStateBase* const GameState = GetWorld() ? GetWorld()->GetGameState() : nullptr;
-    for (APlayerState* const State : GameState ? static_cast<TArray<APlayerState*>&>(GameState->PlayerArray) : TArray<APlayerState*>())
+    for (APlayerState* const State : GameState && HasAccolades() ? static_cast<TArray<APlayerState*>&>(GameState->PlayerArray) : TArray<APlayerState*>())
     {
         AFortPlayerStateAthena* const AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(State));
         AFortPlayerControllerAthena* const Controller = AthenaState ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(State->GetOwningController())) : nullptr;
-        if (!Controller || !WinningTeams.Contains(static_cast<uint8_t>(AthenaState->TeamIndex)))
-        {
-            continue;
-        }
-        AthenaState->Place = 1;
-        reinterpret_cast<AActor*>(AthenaState)->ForceNetUpdate();
-        // Before StartEndGamePhase, which has the match's accolades reported.
-        if (HasAccolades())
+        if (Controller && WinningTeams.Contains(static_cast<uint8_t>(AthenaState->TeamIndex)))
         {
             UFortAthenaMutatorUtilities::GrantAccoladeToPlayer(this, MatchWinAccoladeTag, Controller);
         }
-        if (!Winner)
-        {
-            Winner = Controller;
-        }
-        else
-        {
-            Teammates.Add(Controller);
-        }
     }
     UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: team %d wins the match with %d rounds"), static_cast<int32_t>(WinningTeams[0]), MostWins);
-    Natives::AFortGameModeAthena_StartEndGamePhase(GameMode, Winner, nullptr, nullptr, EDeathCause::GetUnspecified());
-    for (AFortPlayerControllerAthena* const Teammate : AFortPlayerControllerAthena::HasClientNotifyTeamWonFinisher() ? Teammates : TArray<AFortPlayerControllerAthena*>())
-    {
-        Teammate->ClientNotifyTeamWon(nullptr, nullptr, EDeathCause::GetUnspecified());
-    }
+    GameMode->EndMatchForTeams(WinningTeams);
 #endif
 }
 

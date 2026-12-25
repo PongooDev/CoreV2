@@ -981,7 +981,9 @@ void AFortAthenaMutator_Cobalt::OnRoundTimerComplete()
 {
 #if WITH_SERVER_CODE
     UWorld* World = GetWorld();
-    if (!World || bIsCobaltFinished)
+    // The match may have ended without the bracket, the other teams having left.
+    const AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(this);
+    if (!World || bIsCobaltFinished || (GameMode && GameMode->IsInEndGamePhase()))
     {
         return;
     }
@@ -1105,29 +1107,17 @@ static void FinishCobalt(AFortAthenaMutator_Cobalt* Mutator, uint8_t WinningTeam
         UE_LOG(LogFortCobalt, Warning, TEXT("Knockout: team %d wins the bracket, but StartEndGamePhase isn't found: the match doesn't end"), static_cast<int32_t>(WinningTeam));
         return;
     }
-    // The winning team takes place 1; the first of its players is the game's winner, the others hear of the team's win.
-    AFortPlayerControllerAthena* Winner = nullptr;
-    TArray<AFortPlayerControllerAthena*> Teammates;
-    for (AFortPlayerStateAthena* State : WinningTeam != 0 ? Mutator->GetPlayerStatesForTeam(WinningTeam) : TArray<AFortPlayerStateAthena*>())
+    if (GameMode->IsInEndGamePhase())
     {
-        State->Place = 1;
-        reinterpret_cast<AActor*>(State)->ForceNetUpdate();
-        AFortPlayerControllerAthena* Controller = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(State->GetOwningController()));
-        if (Controller && !Winner)
-        {
-            Winner = Controller;
-        }
-        else if (Controller)
-        {
-            Teammates.Add(Controller);
-        }
+        return;
     }
     UE_LOG(LogFortCobalt, Log, TEXT("Knockout: %s, the match ends"), *(WinningTeam != 0 ? FString::Printf(L"team %d wins the bracket", static_cast<int32_t>(WinningTeam)) : FString(L"nobody is left in the bracket")));
-    Natives::AFortGameModeAthena_StartEndGamePhase(GameMode, Winner, nullptr, nullptr, EDeathCause::GetUnspecified());
-    for (AFortPlayerControllerAthena* Teammate : AFortPlayerControllerAthena::HasClientNotifyTeamWonFinisher() ? Teammates : TArray<AFortPlayerControllerAthena*>())
+    TArray<uint8_t> WinningTeams;
+    if (WinningTeam != 0)
     {
-        Teammate->ClientNotifyTeamWon(nullptr, nullptr, EDeathCause::GetUnspecified());
+        WinningTeams.Add(WinningTeam);
     }
+    GameMode->EndMatchForTeams(WinningTeams);
 #endif
 }
 

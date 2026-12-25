@@ -924,6 +924,9 @@ namespace Finder
     // AFortGameModeAthena::StartEndGamePhase (Natives) where the pawn-death handler is intact (1.8), by its "%s won the
     // match!" log; kept as ResolveAthenaPawnDiedLive found it where that ran.
     bool ResolveStartEndGamePhaseLive();
+    // AFortGameModeAthena::StartEndGamePhaseTeam (Natives), by the log line that names its parameters. Builds without that
+    // line (up to 12.40) aren't searched: their parameters weren't checked.
+    bool ResolveStartEndGamePhaseTeamLive();
     // From 6.01: the player state's own store of a death and FDeathInfo::DeathCircumstance's value for a pawn (Natives),
     // the two calls the pawn's DBNO handling makes for the FDeathInfo it builds on the stack, after ToDeathCause (which
     // ResolveAthenaPawnDiedLive found). The offsets are the player state's: its DeathInfo, and DeathInfo's DeathCause,

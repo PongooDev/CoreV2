@@ -13,6 +13,7 @@
 #include "Items/FortItem.h"
 #include "Items/FortItemDefinition.h"
 #include "Items/FortPickup.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Logging/LogMacros.h"
 #include "Minigame/FortMinigame.h"
 #include "Minigame/FortMinigameItemListComponent.h"
@@ -106,6 +107,34 @@ static bool IsTossedOntoItemListDevice(AFortPawn* Dropper, const FVector& TossLo
     }
     return false;
 }
+
+// Lets a dropped actor go beside the pawn, not tossed (#1221). BGA_Petrol_Pickup's DropHeldItem can't be the drop: only a burning
+// can calls it, it gives its item to nothing and stays IsAttachedToWeapon, and it isn't there for a can that isn't in hand.
+// The side follows footage from the time: on the player's left, a little behind. Nothing in the build gives it:
+// ServerAttemptInventoryDrop's body is in none of them (21.40 has its name only), and the weapon and the ability have no drop
+// offset. Behind is how far players see the can held (ValetCone_NonTargeted_CMM); to the left it is just clear of the pawn.
+static void PlaceBesideDropper(const AFortPawn* Dropper, AActor* Actor)
+{
+    constexpr float Behind = 15.0f;
+    constexpr float Gap = 5.0f;
+    const UCapsuleComponent* const Capsule = static_cast<const ACharacter*>(static_cast<const APawn*>(Dropper))->CapsuleComponent;
+    const float DropperRadius = Capsule ? Capsule->GetScaledCapsuleRadius() : 0.0f;
+    if (DropperRadius <= Behind)
+    {
+        return;
+    }
+    FVector Origin;
+    FVector Extent;
+    float SphereRadius = 0.0f;
+    UKismetSystemLibrary::GetComponentBounds(Actor->GetRootComponent(), Origin, Extent, SphereRadius);
+    const float Distance = DropperRadius + FMath::Max(Extent.X, Extent.Y) + Gap;
+    // Swept from the pawn's middle, where its own capsule keeps the place free, with the actor's own shape and collision: a
+    // wall, a vehicle or another player on the left stops it on the pawn's side. It ignores the pawn by now
+    // (SetIgnoreInstigatorCollision adds it to the root component's MoveIgnoreActors).
+    const FTransform Transform = Dropper->GetTransform();
+    const FVector Offset(-Behind, -FMath::Sqrt(Distance * Distance - Behind * Behind), 0.0f);
+    Actor->SetActorLocation(Transform.GetLocation() + FRotator(0.0f, Transform.Rotation.Rotator().Yaw, 0.0f).Quaternion().RotateVector(Offset), true);
+}
 #endif
 
 AActor* UFortItemEntryComponent::SpawnDroppedActor(AFortPawn* Dropper, const FFortItemEntry& ItemEntry, const FVector& TossLocation, bool bOntoFloor)
@@ -134,24 +163,6 @@ AActor* UFortItemEntryComponent::SpawnDroppedActor(AFortPawn* Dropper, const FFo
         Start = AFortPlayerControllerAthena::GetInventoryDropSpots(reinterpret_cast<AActor*>(Dropper), Start, 1)[0];
         Start.Z += RiderDropHeight;
     }
-    else if (!bOntoFloor)
-    {
-        // Let go beside the player, not tossed (#1221). DropHeldItem itself can't be the drop: only a burning can calls it,
-        // it gives its item to nothing and stays IsAttachedToWeapon, and it isn't there for a can that isn't in hand.
-        // The place follows footage from the time: on the player's left, a little behind. Nothing in the build gives it:
-        // ServerAttemptInventoryDrop's body is in none of them (21.40 has its name only), and the weapon and the ability have
-        // no drop offset. Players see the can held 15 behind and 36 to the right (ValetCone_NonTargeted_CMM), so it is that
-        // far, on the other side, and never outside the capsule, so it can't land behind a wall. The hand's bone is no use
-        // here: a server doesn't pose the mesh, so weapon_r stays in the skeleton's reference pose.
-        FVector DropOffset(-15.0f, -36.0f, 0.0f);
-        const UCapsuleComponent* const Capsule = static_cast<ACharacter*>(static_cast<APawn*>(Dropper))->CapsuleComponent;
-        const float Radius = Capsule ? Capsule->GetScaledCapsuleRadius() : 0.0f;
-        if (Radius > 0.0f && DropOffset.Size() > Radius)
-        {
-            DropOffset = DropOffset * (Radius / DropOffset.Size());
-        }
-        Start = Start + FRotator(0.0f, DropperTransform.Rotation.Rotator().Yaw, 0.0f).Quaternion().RotateVector(DropOffset);
-    }
     FTransform SpawnTransform = DropperTransform;
     SpawnTransform.Translation = Start;
     SpawnTransform.Rotation = FRotator(0.0f, DropperTransform.Rotation.Rotator().Yaw, 0.0f).Quaternion();
@@ -174,6 +185,10 @@ AActor* UFortItemEntryComponent::SpawnDroppedActor(AFortPawn* Dropper, const FFo
     ItemComponent->SetOwnedItem(*OwnedItem);
     Actor->SetIgnoreInstigatorCollision(true);
     Actor->SetTeam(0);
+    if (!bRider && !bOntoFloor)
+    {
+        PlaceBesideDropper(Dropper, Actor);
+    }
 
     UObjectProperty* const MovementProperty = FindComponentProperty(ActorClass, UFortProjectileMovementComponent::StaticClass());
     UFortProjectileMovementComponent* const Movement = MovementProperty ? static_cast<UFortProjectileMovementComponent*>(*MovementProperty->ContainerPtrToValuePtr<UObject*>(Actor)) : nullptr;

@@ -29683,6 +29683,16 @@ bool Finder::ResolveAircraftJumpLive()
     }
     if (!FlagOffsetAt)
     {
+        // 14.40 CL-14550713 (0x2068957): the same with the zero in ebx, so without a prefix: cmp [rax+0FAh],bl.
+        const uintptr_t Short = End > Finish ? FindInstruction(Finish, End, { 0x48, 0x85, 0xC0, 0x74, -1, 0x38, -1, -1, -1, -1, -1, 0x74, -1, 0xF2, 0x0F, 0x10, -1, -1, -1, -1, -1 }) : 0;
+        if (Short && (Byte(Short + 6) & 0xC7) == 0x80 && (Byte(Short + 16) & 0xC0) == 0x80 && (Byte(Short + 16) & 0x07) != 0x04)
+        {
+            FlagOffsetAt = Short + 7;
+            RotationOffsetAt = Short + 17;
+        }
+    }
+    if (!FlagOffsetAt)
+    {
         Log::Warning(L"Finder: AFortGameModeAthena::FinishRestartPlayer's aircraft jump check not found (FinishRestartPlayer 0x{:X}), a jump keeps the spawn's rotation",
             Finish ? Finish - Finder::ImageBase() : 0);
         return false;
@@ -30641,7 +30651,7 @@ bool Finder::ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable
             Natives::UFortServerBotManagerAthena_LastNewPickupLootTimeOffset = Found;
             Log::Info(L"Finder: the bot manager's LastNewPickupLootTime at +0x{:X}", Found);
         }
-        else
+        else if (!bLootService)  // the service's is only the engine's to use; 14.40's observer keeps it in a virtual (0x1FA28B9)
         {
             Log::Info(L"Finder: the bot manager's LastNewPickupLootTime not found ({} candidates), bots leave a searched chest's drops behind", Matches);
         }
@@ -35487,6 +35497,15 @@ bool Finder::ResolveCreativeMoveToolLive(const FCreativeMoveToolAnchors& Anchors
                     && FindInstruction(Target, Target + 0x10, { 0x48, 0x8B, -1, 0x08 }) && Finder::ReadsMemberAt(Target, SupportOffset))
                 {
                     return Target;
+                }
+                // 14.40 (CL-14550713) doesn't inline the body: Execute (0x234F740) is add rcx, 8; jmp 0x2348920.
+                if (IsInText(Target) && FindInstruction(Target, Target + 5, { 0x48, 0x83, 0xC1, 0x08, 0xE9 }) == Target)
+                {
+                    const uintptr_t Body = Finder::RelativeTarget(Target + 4, 1, 5);
+                    if (IsInText(Body) && Finder::FunctionStart(Body) == Body && Finder::ReadsMemberAt(Body, SupportOffset))
+                    {
+                        return Target;
+                    }
                 }
             }
         }

@@ -34311,6 +34311,11 @@ bool Finder::ResolvePlaylistTimerLive(uintptr_t StartPlaylistTimer, ptrdiff_t Pl
     int32_t Matches = 0;
     for (int32_t Index = 0; BaseVTable && RumbleVTable && Index < 0x200; ++Index)
     {
+        // Core has already swapped a slot of Team Rumble's (OnAllAdditionalPlaylistLevelsVisible: 14.20 slot 0xD8, before this one, 0x124).
+        if (IsCoreFunction(reinterpret_cast<uintptr_t>(BaseVTable[Index])) || IsCoreFunction(reinterpret_cast<uintptr_t>(RumbleVTable[Index])))
+        {
+            continue;
+        }
         const uintptr_t Base = VTableEntry(BaseVTable, Index);
         const uintptr_t Rumble = VTableEntry(RumbleVTable, Index);
         if (!IsInText(Base) || !IsInText(Rumble))

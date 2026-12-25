@@ -26,6 +26,7 @@
 #include "FortGameFeaturePluginManager.h"
 #include "FortAthenaMutator_CobaltHighTower.h"
 #include "FortAthenaMutator_InventoryOverride_CobaltHighTower.h"
+#include "FortAthenaMutator_Hydrogen.h"
 #include "FortAthenaMutator_Nitrogen.h"
 #include "FortDagwoodVehicle.h"
 #include "FortGameFrameworkComponent_EventMode.h"
@@ -602,6 +603,8 @@ static void InstallHooks()
             // 14.10's Marvel Knockout: the rounds and each round's powers (stripped).
             AFortAthenaMutator_CobaltHighTower::HookVTables();
             AFortAthenaMutator_InventoryOverride_CobaltHighTower::HookVTables();
+            // 14.20's Marvel Takeover: the capture points, the storm circle's way and the win (stripped).
+            AFortAthenaMutator_Hydrogen::HookVTables();
             // Its respawn waves (12.40+'s AFortAthenaMutator_RespawnWave, stripped): a team's dead come back together.
             AFortAthenaMutator_RespawnWave::HookVTables();
             AFortGameModeZone::HookCreateAIDirector();

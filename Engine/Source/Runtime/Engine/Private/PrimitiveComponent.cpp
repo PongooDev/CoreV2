@@ -31,6 +31,13 @@ FVector UPrimitiveComponent::GetPhysicsLinearVelocity(FName BoneName) const
     return Params.Call(const_cast<UPrimitiveComponent*>(this)) ? Params.Take<FVector>(L"ReturnValue") : FVector();
 }
 
+bool UPrimitiveComponent::IsOverlappingActor(const AActor* Other) const
+{
+    Reflection::FParams Params(StaticFunction_IsOverlappingActor());
+    Params.Set(L"Other", const_cast<AActor*>(Other));
+    return Params.Call(const_cast<UPrimitiveComponent*>(this)) && Params.Take<bool>(L"ReturnValue");
+}
+
 void UPrimitiveComponent::SetPhysicsLinearVelocity(const FVector& NewVel, bool bAddToCurrent, FName BoneName)
 {
     Reflection::FParams Params(StaticFunction_SetPhysicsLinearVelocity());

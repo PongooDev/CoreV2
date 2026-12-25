@@ -1032,6 +1032,11 @@ private:
     // (GetRebootTarget, the one it is busy with).
     bool RebootTeammate(float Now);
     ABuildingActor* GetRebootTarget(float Now) const;
+    // A bot on a player's team brings a player close by what they lack and it can spare (a gun, ammo, healing), out of a
+    // fight, and drops it at their feet as a player does.
+    bool ShareWithTeammate(float Now);
+    // What it would give Player: the item, how many, and a gun's place in WeaponList (else -1).
+    UFortItemDefinition* ChooseItemToShare(AFortPlayerPawnAthena* Player, int32_t& OutCount, int32_t& OutWeaponIndex);
     // A bot in a player's squad goes to the map marker one of its players placed (FCoreAthenaBotManager::
     // GetSquadMapMarker), out of a fight, healing, reviving and the storm, takes what lies close by there, then plays on
     // from there until the marker is moved. One in the storm is left until the circle reaches it.
@@ -1098,7 +1103,7 @@ private:
     bool GiveItem(UFortItemDefinition* Definition, int32_t Count, int32_t LoadedAmmo);
     // An item dropped where the bot stands, as a player drops it (a weapon with its magazine). A death drop is tossed onto
     // DeathSpot, its spot around the body (AFortPlayerControllerAthena::GetInventoryDropSpots).
-    void DropItem(UFortItemDefinition* Definition, int32_t Count, int32_t LoadedAmmo, const FVector* DeathSpot = nullptr);
+    AFortPickup* DropItem(UFortItemDefinition* Definition, int32_t Count, int32_t LoadedAmmo, const FVector* DeathSpot = nullptr);
     void DropInventory();
     // What the bot holds, in the bot's own replicated AFortInventory (AFortAthenaAIBotController::Inventory, Net from
     // 8.20): the inventory its controller hands out as the inventory owner it is (Core restores that
@@ -1367,6 +1372,15 @@ private:
     float LastRebootPursuit = 0.0f;
     float RebootDoneAt = 0.0f;
     float NextRebootCheck = 0.0f;
+    // The playlist hands out the weapons (GiveGrantedItem had one for this bot): Gun Game, Swap, Arsenal, a loadout.
+    bool bPlaylistGivesWeapons = false;
+    // ShareWithTeammate's player and since when it is on its way to them, whom it last gave something to, when, and what.
+    TWeakObjectPtr<AFortPlayerPawnAthena> SharePlayer;
+    float ShareStartTime = 0.0f;
+    float NextShareCheck = 0.0f;
+    TWeakObjectPtr<AFortPlayerPawnAthena> LastSharedPlayer;
+    TWeakObjectPtr<AFortPickup> LastSharedPickup;
+    float LastSharedTime = -1000.0f;
     // The downed pawn whose "being revived" state the bot's revive started (BeginReviveInteraction).
     TWeakObjectPtr<AFortPlayerPawnAthena> ReviveInteractionPawn;
     // The bot's pawn shows the revive's interaction animation (AFortPlayerPawn::StartItemInteractionAbility), which

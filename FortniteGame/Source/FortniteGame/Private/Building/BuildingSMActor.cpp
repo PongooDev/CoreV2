@@ -466,9 +466,37 @@ void ABuildingSMActor::AttemptSpawnResources(AFortPawn* InstigatorPawn, float Da
 #endif
 }
 
+int32_t ABuildingSMActor::FindDestructionLootTier()
+{
+    const FName LootTierKey = DestructionLootTierKey;
+    return LootTierKey.IsNone() ? -1 : UFortLootTier::FindLootTierFromKey(LootTierKey);
+}
+
+DEFINE_FUNCTION(ABuildingSMActor::execFindDestructionLootTier)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    *static_cast<int32_t*>(RESULT_PARAM) = reinterpret_cast<ABuildingSMActor*>(Context)->FindDestructionLootTier();
+    P_NATIVE_END;
+}
+
+// mov eax, -1; ret
+static bool ReturnsNoLootTier(uintptr_t Function)
+{
+    return Finder::BodyIs(Function, { 0xB8, 0xFF, 0xFF, 0xFF, 0xFF, 0xC3 });
+}
+
 void ABuildingSMActor::HookVTables()
 {
     HookPostLevelSaveSpawnCleanup();
+
+    // 14.30's exec (0x2F0FA30) calls the shared return -1. Clip's High Caliber Harvest (GA_Perk_H_DeadDrop_T01_C) asks it
+    // for the tier of the ore vein it broke, to pay the same ore again.
+    if (UFunction* const FindTier = FindStaticFunction_FindDestructionLootTier(); FindTier && Finder::StrippedBodyCall(FindTier, &ReturnsNoLootTier))
+    {
+        FindTier->SetNativeFunc(&execFindDestructionLootTier);
+        UE_LOG(LogFortBuilding, Log, TEXT("Finder: ABuildingSMActor::FindDestructionLootTier is stripped, restored"));
+    }
 
     // 1.2: the resource spawn every building inherits is the shared empty function.
     if (Natives::ABuildingSMActor_AttemptSpawnResourcesIndex >= 0 || ResolveHarvest())

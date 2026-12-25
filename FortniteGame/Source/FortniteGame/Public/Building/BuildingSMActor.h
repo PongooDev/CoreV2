@@ -3,6 +3,7 @@
 #include "Building/BuildingActor.h"
 #include "Items/FortLootPackage.h"
 #include "StructArray.h"
+#include "UObject/Stack.h"
 
 class AFortConstructorBASE;
 class AFortPawn;
@@ -98,6 +99,7 @@ public:
     static bool HasRelevantBASE() { return Member_RelevantBASE.IsAvailable(); }
     // 12.21+ reflect it (12.30 execAddToGrid 0x2660A50 -> 0x1B31020); older builds may not.
     DefineUFunction(AddToGrid)
+    DefineUFunction(FindDestructionLootTier)
     DefineUProperty(uint8_t, BuildingAnimation)
     static ptrdiff_t BuildingAnimationOffset() { return Member_BuildingAnimation.IsAvailable() ? Member_BuildingAnimation.GetOffsetChecked() : -1; }
     static ptrdiff_t SavedDirectlySupportedStatusOffset() { return Member_SavedDirectlySupportedStatus.IsAvailable() ? Member_SavedDirectlySupportedStatus.GetOffsetChecked() : -1; }
@@ -131,6 +133,8 @@ public:
     void PostLevelSaveSpawnCleanup_Implementation();
     void DelayedRetestSupportedByWorld();
     void AddToGrid();
+    int32_t FindDestructionLootTier();
+    DECLARE_FUNCTION(execFindDestructionLootTier);
 
     static bool ResolveLootQuota();
     static ptrdiff_t EditingPlayerOffset() { return Member_EditingPlayer.GetOffsetChecked(); }

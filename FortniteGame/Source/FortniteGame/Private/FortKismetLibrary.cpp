@@ -817,6 +817,17 @@ bool UFortKismetLibrary::PickLootTierKeyAndLootTierFromTierGroup(FName& OutLootT
     float TotalWeight = 0.0f;
     UFortLootTier::GetLootTierRows(Rows, TotalWeight, TierGroupName, WorldLevel, -1, ContextTags, ELootQuotaLevel::GetUnlimited());
 
+    // GA_Perk_H_DeadDrop_T01_C::CheckQuota asks for Destruction_OreMedium_NoQuota and Destruction_OreHigh_NoQuota. The tables
+    // Core ships have no such group. Best guess from the name: the same rows, whatever their quota level.
+    if (Rows.Num() == 0)
+    {
+        FString QuotaGroup = TierGroupName.ToString();
+        if (QuotaGroup.RemoveFromEnd(L"_NoQuota"))
+        {
+            UFortLootTier::GetLootTierRows(Rows, TotalWeight, FName(*QuotaGroup), WorldLevel, -1, ContextTags, ELootQuotaLevel::GetNumLevels());
+        }
+    }
+
     if (ForcedLootTier != -1)
     {
         struct FTierGroup

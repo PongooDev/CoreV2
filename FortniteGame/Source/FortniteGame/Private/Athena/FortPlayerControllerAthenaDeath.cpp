@@ -710,16 +710,27 @@ float AFortPlayerPawnAthena::GetDeathInfoDistance(AFortPawn* Victim, APawn* Fini
 
 static bool IsTeamOut(AFortPlayerControllerAthena* PlayerController)
 {
-    // 1.9 0x42A310: not before the aircraft has gone, then once none of TeamMembers has a pawn that is still in play (a
+    // 1.9 0x42A310: not before the aircraft has gone (below), then once none of TeamMembers has a pawn that is still in play (a
     // dead pawn is torn off before its controller hears of the death, 1.9.1 0x426B90). 1.11 moved only the HUD's list to
     // SquadMembers: TeamMembers is still the team the place and the wins are for (OnPawnDied fills it), and the team is
     // out as the game counts it, when no one on the team stands (2.1's count of the team's standing players, 0x43BC30,
     // reads TeamMembers; its DBNO handling, 0x48F2E0, looks for a teammate standing on the team, not the squad).
     UWorld* World = PlayerController->GetWorld();
     AFortGameStateAthena* GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
-    if (GameState && GameState->GamePhase <= EAthenaGamePhase::GetAircraft())
+    if (GameState && GameState->GamePhase <= EAthenaGamePhase::GetWarmup())
     {
         return false;
+    }
+    // While the bus flies a teammate still aboard has no pawn, so there the game mode's alive players and bots say who is
+    // in. Nothing places a team later, and one that was out by then had no place, results or XP (14.10: the phase lasts up
+    // to 39 s, the first players land after 25 s).
+    if (GameState && GameState->GamePhase == EAthenaGamePhase::GetAircraft())
+    {
+        AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(PlayerController);
+        if (!GameMode || GameMode->HasTeammateInMatch(PlayerController))
+        {
+            return false;
+        }
     }
     // Battle Royale's player bots in the team's empty places ("Fill players' teams with bots", CoreV2 #233) keep it in:
     // its place is the bots' manager's to give once the last of them is out (FCoreAthenaBotManager::RemoveFromAliveBots).

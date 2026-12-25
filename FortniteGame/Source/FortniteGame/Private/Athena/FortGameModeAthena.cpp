@@ -6222,12 +6222,49 @@ void AFortGameModeAthena::K2_OnLogout(AController* ExitingController)
 #endif
 }
 
+bool AFortGameModeAthena::HasTeammateInMatch(const AController* Controller)
+{
+    // Without the list a teammate may be in.
+    if (!HasAlivePlayers())
+    {
+        return true;
+    }
+    const auto TeamOf = [](const AController* Member) -> int32_t
+    {
+        const AFortPlayerStateAthena* const State = Member ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Member->PlayerState))) : nullptr;
+        return State ? static_cast<int32_t>(static_cast<uint8_t>(State->TeamIndex)) : INDEX_NONE;
+    };
+    const int32_t Team = TeamOf(Controller);
+    const auto IsTeammate = [&](const AController* Member) { return Member != Controller && Team != INDEX_NONE && TeamOf(Member) == Team; };
+    const TArray<AFortPlayerControllerAthena*>& Players = AlivePlayers;
+    for (AFortPlayerControllerAthena* const Player : Players)
+    {
+        if (IsTeammate(reinterpret_cast<const AController*>(Player)))
+        {
+            return true;
+        }
+    }
+    if (HasAliveBots())
+    {
+        const TArray<AFortAthenaAIBotController*>& Bots = AliveBots;
+        for (AFortAthenaAIBotController* const Bot : Bots)
+        {
+            if (IsTeammate(reinterpret_cast<const AController*>(Bot)))
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 void AFortGameModeAthena::OnTeamBotOut(AFortAthenaAIBotController* Bot, AFortPlayerStateAthena* BotState)
 {
 #if WITH_SERVER_CODE
     AFortGameStateAthena* const GameState = AthenaGameStateOf(this);
     AFortTeamInfo* const Team = BotState && AFortPlayerState::HasPlayerTeam() && AFortTeamInfo::HasTeamMembers() ? static_cast<AFortTeamInfo*>(BotState->PlayerTeam) : nullptr;
-    if (!GameState || !Team || GameState->GamePhase <= EAthenaGamePhase::GetAircraft() || AFortAthenaAIBotController::HasTeamBotsLeft(BotState, Bot))
+    if (!GameState || !Team || GameState->GamePhase <= EAthenaGamePhase::GetWarmup() || AFortAthenaAIBotController::HasTeamBotsLeft(BotState, Bot)
+        || (GameState->GamePhase == EAthenaGamePhase::GetAircraft() && HasTeammateInMatch(reinterpret_cast<const AController*>(Bot))))
     {
         return;
     }

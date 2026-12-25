@@ -108,6 +108,39 @@ static int32_t RestartPlayersWithoutPawn(AGameStateBase* GameState, int32_t& Out
     return Restarted;
 }
 
+// Core's best guess at Epic's stripped half: a player who died too late in the last round to come back in it plays the next
+// one. The respawn they waited for is refused once the round is over (FortGameStateAthena_IsRespawningAllowed: only in
+// RoundActive), which PlayerCanRestart asks too, so not through ServerRestartPlayer as above. The round's teleport moves
+// them to their team.
+static void RestartPlayersForNextRound(AFortAthenaMutator_Uranium* Mutator)
+{
+#if WITH_SERVER_CODE
+    AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(Mutator);
+    AGameStateBase* const GameState = Mutator->GetWorld() ? Mutator->GetWorld()->GetGameState() : nullptr;
+    if (!GameMode || !GameState || !AGameModeBase::FindStaticFunction_RestartPlayer())
+    {
+        return;
+    }
+    for (APlayerState* const PlayerState : static_cast<TArray<APlayerState*>&>(GameState->PlayerArray))
+    {
+        AFortPlayerStateAthena* const State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
+        AFortPlayerControllerAthena* const Controller = State ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(State->GetOwningController())) : nullptr;
+        if (!Controller || Controller->GetPawn() || !Controller->bMarkedAlive)
+        {
+            continue;
+        }
+        GameMode->RestartPlayer(reinterpret_cast<AController*>(Controller));
+        // As RespawnPlayerAfterDeath does: the HUD draws the player dead while it is set.
+        if (Controller->GetPawn() && AFortPlayerStateAthena::HasEliminator() && FDeathInfo::HasInitialized() && State->DeathInfo.bInitialized)
+        {
+            State->ClearDeathInfo();
+        }
+        UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: %s was waiting for a respawn as the round ended, %s"), *Controller->GetName(),
+            Controller->GetPawn() ? TEXT("back for the next one") : TEXT("and got no pawn"));
+    }
+#endif
+}
+
 // Core's best guess at the round's POI camera, whose server code 12.50 strips: on the client ShowPOICamera only broadcasts
 // the HUD's delegate (OnRep_CurrentRoundPhase 0x1B00320) and OnRep_CurrentPOI (0x1B0AD40) only colours the route, so
 // nothing there views CurrentPOI's camera (the level's UraniumPOICamera, an ACobaltPOICameraActor registered by tag). Each
@@ -580,6 +613,7 @@ void AFortAthenaMutator_Uranium::HandleRoundPhase(EUraniumRoundPhase NewRoundPha
         // teams are teleported to the new route.
         SetupForNextRound();
         DestroyActorsForNewRound(this);
+        RestartPlayersForNextRound(this);
         BeginRoundTeleport();
         Next = EUraniumRoundPhase::FadeIn;
         break;

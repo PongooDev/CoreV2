@@ -1626,6 +1626,11 @@ namespace Natives
     // (8.30 CL-5793395 0x54B2FD8, broadcast at 0x30ECE5; 8.40 CL-6005771 0x54F6058 at 0x311630):
     // Finder::ResolveEngineLoopInitComplete.
     inline void* FCoreDelegates_OnFEngineLoopInitComplete = nullptr;
+    // FCoreDelegates::ConfigReadyForUse, the static FSimpleMulticastDelegate FConfigCacheIni::InitializeConfigSystem broadcasts
+    // last, and FConfigCacheIni::bIsReadyForUse, which it sets just before (14.20 CL-14354056 0x8A68940 and +0x59):
+    // Finder::ResolveConfigReadyForUse.
+    inline void* FCoreDelegates_ConfigReadyForUse = nullptr;
+    inline ptrdiff_t FConfigCacheIni_bIsReadyForUse = -1;
     // FCoreDelegates::OnExit, the static FSimpleMulticastDelegate FEngineLoop::AppPreExit broadcasts after OnPreExit
     // (12.61 CL-13498980 0x7C231F8, 13.00 CL-13649278 0x836E668): Finder::ResolveCoreDelegatesOnExit.
     inline void* FCoreDelegates_OnExit = nullptr;

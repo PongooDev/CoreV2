@@ -7,6 +7,7 @@
 #include "Hooks.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
+#include "Misc/CoreDelegates.h"
 #include "Natives.h"
 #include "Packed.h"
 
@@ -263,11 +264,14 @@ static void ClearPakPrecacherSigningKey()
     }
 }
 
-// 12.60 (CL-13315662) is the first build whose GConfig is shown without the launcher's config pak although the takeover
-// mounted it (owner's client, 2026-12-20: "LogPurchaseFlow: CreateFinalURL: https://launcher-website-prod07..." with
-// "NoRedist/DefaultGame.ini is readable through the pak file" in the same run). Its FPakPlatformFile::Initialize mounts
-// only *pakChunkEarly-*.pak at start-up (wildcard at 0x7FF615ECC310), so the takeover's first OpenRead races AppInit's
-// FConfigCacheIni::InitializeConfigSystem (0x7FF618615B20) on the engine thread. Earlier builds keep their path.
+// From 12.60 (CL-13315662) the launcher's config pak is combined into the loaded inis instead of being left to the config
+// hierarchy:
+// - 12.60 and 12.61 still have the NoRedist/ expansion the pak's paths are made for, but their FPakPlatformFile::Initialize
+//   mounts only *pakChunkEarly-*.pak at start-up (12.60 wildcard at 0x7FF615ECC310), so the takeover's first OpenRead races
+//   AppInit's FConfigCacheIni::InitializeConfigSystem (0x7FF618615B20) on the engine thread.
+// - From 13.00 (CL-13649278) the hierarchy never asks for those paths, whenever the pak is mounted: {PROJECT}/Config/
+//   expands to {RESTRICTEDPROJECT_NR}/Config/ (Restricted/NoRedist), no longer to Config/NoRedist/ (14.20 table 0x8A63B90).
+// Earlier builds keep their path.
 static constexpr uint32_t FirstLateConfigPakChangelist = 13315662;
 
 // The launcher's config pak (Core-Launcher ConfigPak, mount point ../../../), in the order the config hierarchy reads
@@ -350,32 +354,24 @@ static FString PurchaseFlowProd()
     return Prod;
 }
 
-// Diagnostic: whether the config hierarchy had already been built when the takeover mounted the config pak. GGameIni
-// is set as its LoadGlobalIniFile starts (12.60 0x7FF618617790 writes FinalIniFilename first).
-static void LogConfigStateAtTakeover()
+// Whether InitializeConfigSystem has loaded every ini (it makes GConfig first and loads them one by one after that).
+static bool IsConfigReadyForUse()
 {
-    if (!Natives::GConfig || !Natives::GGameIni || !Natives::GEngineIni)
+    if (!Natives::GConfig || !*Natives::GConfig)
     {
-        Log::Info(L"Purchase config: GConfig not found, so whether the config pak mounted before the config system can't be told");
-        return;
+        return false;
     }
-    if (!*Natives::GConfig)
-    {
-        Log::Info(L"Purchase config: the config pak mounted before GConfig was made, so the config hierarchy reads it");
-        return;
-    }
-    Log::Info(L"Purchase config: GConfig was already made when the config pak mounted (GEngineIni \"{}\", GGameIni \"{}\"; an empty one isn't loaded yet)",
-        **Natives::GEngineIni, **Natives::GGameIni);
+    return Natives::FConfigCacheIni_bIsReadyForUse < 0 || *(static_cast<const bool*>(*Natives::GConfig) + Natives::FConfigCacheIni_bIsReadyForUse);
 }
 
 static std::atomic<FPakPlatformFile*> TurnedOffPakPlatformFile = nullptr;  // set by the OpenRead takeover once the config pak is mounted
 static std::atomic<bool> bConfigPakCombined = false;
 
-// 12.60+: the config system has been built (AppInit ran just before), and nothing has read [EpicPurchaseFlow] yet, so the
-// config pak's NoRedist inis are combined into the loaded Engine and Game inis, as the hierarchy would have layered them,
-// with FConfigFile::CombineFromBuffer, the merge the online hotfix makes. Combining a layer the hierarchy already has
-// changes nothing. Epic's own late config (a plugin mounted after start-up, the hotfix) is merged into the loaded file
-// the same way; Epic has no step that re-reads a pak mounted after InitializeConfigSystem, so this is the best guess.
+// 12.60+: with the config system built and nothing having read [EpicPurchaseFlow] yet, the config pak's NoRedist inis are
+// combined into the loaded Engine and Game inis, as the hierarchy would have layered them, with
+// FConfigFile::CombineFromBuffer, the merge the online hotfix makes. Combining a layer the hierarchy already has changes
+// nothing. Epic's own late config (a plugin mounted after start-up, the hotfix) is merged into the loaded file the same way;
+// Epic has no step that re-reads a pak mounted after InitializeConfigSystem, so this is the best guess.
 static void CombineConfigPakIntoLoadedConfig()
 {
     if (Packed::Changelist() < FirstLateConfigPakChangelist)
@@ -393,23 +389,17 @@ static void CombineConfigPakIntoLoadedConfig()
             return;
         }
     }
-    // 13.00 (CL-13649278) can call InitializeNewAsyncIO before AppInit has built GConfig, and before the OpenRead
-    // takeover has mounted the config pak; 12.60/12.61 reach it after both. Neither is a loss: the hierarchy reads a pak
-    // mounted before GConfig is built, and the takeover combines it itself when it mounts it into a built GConfig.
+    // 13.00 (CL-13649278) can call InitializeNewAsyncIO before AppInit has built GConfig, and before the OpenRead takeover
+    // has mounted the config pak; the takeover then does this, or has ConfigReadyForUse do it.
     FPakPlatformFile* const This = TurnedOffPakPlatformFile;
-    if (!*Natives::GConfig)
+    if (!This || !IsConfigReadyForUse())
     {
-        Log::Info(L"Purchase config: GConfig isn't built yet, so the config hierarchy reads the config pak when it is built (the pak-signing takeover mounts it first, or combines it if GConfig comes first)");
-        return;
-    }
-    if (!This)
-    {
-        Log::Info(L"Purchase config: the config pak isn't mounted yet, so the pak-signing takeover combines it when it mounts it");
+        Log::Info(L"Purchase config: {}, so the config pak's inis are combined later", This ? L"the config system isn't ready yet" : L"the config pak isn't mounted yet");
         return;
     }
     if (bConfigPakCombined.exchange(true))
     {
-        return;  // the InitializeNewAsyncIO thunk and its catch-up can both get here
+        return;  // the takeover, ConfigReadyForUse, the InitializeNewAsyncIO thunk and its catch-up can all get here
     }
 
     Log::Info(L"Purchase config: GConfig has [EpicPurchaseFlow] Prod={} after the config system started", *PurchaseFlowProd());
@@ -433,10 +423,41 @@ static void CombineConfigPakIntoLoadedConfig()
         ++Combined;
         Log::Info(L"Purchase config: combined {} into {}", Ini.Path, *IniFilename);
     }
-    if (Combined)
+    if (!Combined)
     {
-        Log::Info(L"Purchase config: GConfig has [EpicPurchaseFlow] Prod={} after the config pak", *PurchaseFlowProd());
+        Log::Info(L"Purchase config: no NoRedist ini in a config pak, so GConfig stays as the build has it");
+        return;
     }
+    const FString Prod = PurchaseFlowProd();
+    if (Prod.Find(L"epicgames.com", ESearchCase::IgnoreCase) >= 0)
+    {
+        Log::Error(L"Purchase config: GConfig still has Epic's [EpicPurchaseFlow] Prod={} after the config pak, so the V-Bucks purchase page won't load", *Prod);
+        return;
+    }
+    Log::Info(L"Purchase config: GConfig has [EpicPurchaseFlow] Prod={} after the config pak", *Prod);
+}
+
+// Called by the OpenRead takeover, on the engine thread, once it has mounted the config pak: the combine now if the inis are
+// loaded, or else from FCoreDelegates::ConfigReadyForUse, which InitializeConfigSystem broadcasts on this same thread when
+// they are.
+static void CombineConfigPakWhenConfigIsReady()
+{
+    if (Packed::Changelist() < FirstLateConfigPakChangelist)
+    {
+        return;
+    }
+    FSimpleMulticastDelegate* const ConfigReadyForUse = FCoreDelegates::GetConfigReadyForUse();
+    if (IsConfigReadyForUse())
+    {
+        CombineConfigPakIntoLoadedConfig();
+        return;
+    }
+    if (ConfigReadyForUse && ConfigReadyForUse->AddStatic(&CombineConfigPakIntoLoadedConfig).IsValid())
+    {
+        Log::Info(L"Purchase config: the config pak mounted before the inis were loaded; its own are combined into them at FCoreDelegates::ConfigReadyForUse");
+        return;
+    }
+    Log::Warning(L"Purchase config: the config pak mounted before the inis were loaded and FCoreDelegates::ConfigReadyForUse can't be bound, so its own are only combined if InitializeNewAsyncIO comes after them");
 }
 
 // The InitializeNewAsyncIO thunk and CatchUpMissedInitializeNewAsyncIO can run at once on 13.00 (engine thread and
@@ -483,9 +504,9 @@ static void CatchUpMissedInitializeNewAsyncIO()
         return;
     }
     ClearPakPrecacherSigningKeyOnce();
-    if (!Natives::GConfig || *Natives::GConfig)
+    if (!Natives::GConfig || IsConfigReadyForUse())
     {
-        CombineConfigPakIntoLoadedConfig();  // a GConfig not built yet reads the mounted pak itself
+        CombineConfigPakIntoLoadedConfig();  // before that, ConfigReadyForUse does it
     }
     RestoreInitializeNewAsyncIO();
 }
@@ -526,12 +547,9 @@ static void* OpenReadThunk(FPakPlatformFile* This, const wchar_t* Filename, bool
         bPakSigningTurnedOff = true;  // set first: TurnOffSigningAndRemount's own file reads re-enter this thunk
         FPakPlatformFile::TurnOffSigningAndRemount(This);
         LogConfigPakIni(This);
-        if (Packed::Changelist() >= FirstLateConfigPakChangelist)
-        {
-            LogConfigStateAtTakeover();
-        }
 
         TurnedOffPakPlatformFile = This;
+        CombineConfigPakWhenConfigIsReady();
         CatchUpMissedInitializeNewAsyncIO();
 
         // Put the engine's own pointer back so the vtable is pristine for the packer's later code check and every
@@ -615,8 +633,8 @@ void FPakPlatformFile::TurnOffSigningAndRemount(FPakPlatformFile* This)
     // are mounted later by FortInstallBundleManager ("Mounting Paks for Request Startup"/"FortniteBR"), every pak in
     // Content/Paks, and unsigned now that bSigned is off. Mounting them here as well put each one in PakFiles twice (and
     // the encrypted ones in PendingEncryptedPakFiles twice), so then only Core-Launcher's own paks are mounted now, the
-    // config pak among them, which the config hierarchy has to find before GConfig is built. 12.61 and older have their
-    // paks mounted by this point and keep remounting every rejected one.
+    // config pak among them, for CombineConfigPakIntoLoadedConfig. 12.61 and older have their paks mounted by this point
+    // and keep remounting every rejected one.
     bool bStartupPaksMounted = false;
     for (const FString& Name : Mounted)
     {
@@ -695,9 +713,9 @@ bool FPakPlatformFile::TakeOverPakSigning()
     }
     if (Packed::Changelist() >= FirstLateConfigPakChangelist)
     {
-        // Before the swap, so the takeover on the engine thread can say what state GConfig was in. The InitializeNewAsyncIO
-        // thunk asks again (after a rescan) if the code wasn't readable yet.
-        Finder::ResolvePurchaseFlowConfig();
+        // Before the swap, so the takeover on the engine thread finds them ready. The InitializeNewAsyncIO thunk asks again
+        // (after a rescan) if the code wasn't readable yet.
+        Finder::ResolveConfigReadyForUse();
     }
 
     // Owner-approved exception (2026-11-24): a .rdata vtable swap so the engine treats paks as unsigned on 8.40+. Runs at
@@ -727,8 +745,7 @@ void FPakPlatformFile::MountServerAssets()
         return;
     }
 
-    // 12.60+: what the config hierarchy ended up with, whichever order CoreRedirect's takeover met (13.00 can mount the
-    // config pak before GConfig is built, and then nothing else logs it).
+    // 12.60+: what GConfig ended up with, whichever order CoreRedirect's takeover met.
     if (Packed::Changelist() >= FirstLateConfigPakChangelist && Finder::ResolvePurchaseFlowConfig() && *Natives::GConfig)
     {
         UE_LOG(LogPakFile, Log, TEXT("Purchase config: GConfig has [EpicPurchaseFlow] Prod=%s on the server"), *PurchaseFlowProd());

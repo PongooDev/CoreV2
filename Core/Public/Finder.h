@@ -315,6 +315,9 @@ namespace Finder
     // from FConfigCacheIni::InitializeConfigSystem; FConfigFile::CombineFromBuffer as ResolveConfigCombine finds it. Needs
     // no voice or online finders, so CoreRedirect can use it at its pak-signing takeover. False where any is missing.
     bool ResolvePurchaseFlowConfig();
+    // FCoreDelegates::ConfigReadyForUse and FConfigCacheIni::bIsReadyForUse, from the end of InitializeConfigSystem, and the
+    // delegate instance layout from that broadcast. Needs ResolvePurchaseFlowConfig's GConfig. Checked on 12.50 to 14.20.
+    bool ResolveConfigReadyForUse();
     // 5.21+: UFortHotfixManager's after-hotfix handler's FConfigCacheIni::GetArray, GConfig and GGameIni, and its call
     // that hashes the keychain it built from [HotfixedEncryptionKeys] (Sites::FortHotfixManagerKeyChainHashCall).
     bool ResolveHotfixedEncryptionKeys();

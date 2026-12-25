@@ -15,6 +15,13 @@ public:
         return Finder::ResolveEngineLoopInitComplete() ? static_cast<FSimpleMulticastDelegate*>(Natives::FCoreDelegates_OnFEngineLoopInitComplete) : nullptr;
     }
 
+    // Epic's ConfigReadyForUse: broadcast once, as the last step of FConfigCacheIni::InitializeConfigSystem, with every ini
+    // loaded. Null where the build's isn't found.
+    static FSimpleMulticastDelegate* GetConfigReadyForUse()
+    {
+        return Finder::ResolveConfigReadyForUse() ? static_cast<FSimpleMulticastDelegate*>(Natives::FCoreDelegates_ConfigReadyForUse) : nullptr;
+    }
+
     // Epic's OnExit: broadcast as the process exits, after the worlds are gone. The last listener added hears it first; the
     // first one, StaticExit, collects every object. Null where the build's isn't found.
     static FSimpleMulticastDelegate* GetOnExit()

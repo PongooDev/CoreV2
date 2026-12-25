@@ -14271,6 +14271,61 @@ bool Finder::ResolveLoadMapDelegatesLive()
     return true;
 }
 
+// The invocation list's lock count offset in a TMulticastDelegate<void>::Broadcast, whose first instructions take it:
+// inc dword ptr [rcx+14h] on the heap list (UE 4.21+), [rcx+64h] on 4.1's inline one. -1 when it isn't a broadcast.
+static int32_t BroadcastLockOffset(uintptr_t Broadcast)
+{
+    for (uintptr_t At = Broadcast; At < Broadcast + 0x10 && IsInText(At + 3); ++At)
+    {
+        if (Byte(At) == 0xFF && Byte(At + 1) == 0x41 && (Byte(At + 2) == 0x14 || Byte(At + 2) == 0x64))
+        {
+            return Byte(At + 2);
+        }
+    }
+    return -1;
+}
+
+// The redirect reads no console delegates, so it takes the instance layout from the broadcast of the delegate it binds:
+// call [rax+disp8], the instance's ExecuteIfSafe, four slots after GetHandle in 4.20's order and its 5.30 and 8.20 growths
+// (8.40: call [rax+50h], slot 10, GetHandle 6). The heap list (lock +0x14) holds no inline bytes; 4.1's inline list (lock
+// +0x64) walks 0x40-byte delegates (shl reg, 6 at 0x2A3B0C: 32 inline bytes, Natives' default) and calls [rax+40h] at 0x2A3B4C.
+static void ReadDelegateLayoutFromBroadcast(uintptr_t Broadcast, const wchar_t* DelegateName)
+{
+    const int32_t Lock = BroadcastLockOffset(Broadcast);
+    if (Lock < 0)
+    {
+        return;
+    }
+    int32_t GetHandleIndex = -1;
+    bool bInlineStride = false;
+    for (uintptr_t At = Broadcast; At < Broadcast + 0x80 && IsInText(At + 3) && GetHandleIndex < 0; ++At)
+    {
+        if (Byte(At) == 0xFF && Byte(At + 1) == 0x50 && Byte(At + 2) % 8 == 0)
+        {
+            GetHandleIndex = Byte(At + 2) / 8 - 4;
+        }
+        bInlineStride |= Byte(At) == 0x48 && Byte(At + 1) == 0xC1 && (Byte(At + 2) & 0xF8) == 0xE0 && Byte(At + 3) == 6;
+    }
+    const bool bHeap = Lock == 0x14;
+    if (Natives::IDelegateInstance_GetHandleIndexResolved)
+    {
+        if (GetHandleIndex != Natives::IDelegateInstance_GetHandleIndex)
+        {
+            Log::Warning(L"Finder: {}'s broadcast calls ExecuteIfSafe for GetHandle slot {}, the delegates read before say {}", DelegateName, GetHandleIndex, Natives::IDelegateInstance_GetHandleIndex);
+        }
+    }
+    else if ((GetHandleIndex == 4 || GetHandleIndex == 5 || GetHandleIndex == 6) && (bHeap || (bInlineStride && Natives::NumDelegateInlineBytes == 32)))
+    {
+        if (bHeap)
+        {
+            Natives::NumDelegateInlineBytes = 0;
+        }
+        Natives::IDelegateInstance_GetHandleIndex = GetHandleIndex;
+        Natives::IDelegateInstance_GetHandleIndexResolved = true;
+        Log::Info(L"Finder: IDelegateInstance::GetHandle is slot {} (from {}'s broadcast; delegates use the {} allocator)", GetHandleIndex, DelegateName, bHeap ? L"heap" : L"inline");
+    }
+}
+
 bool Finder::ResolveEngineLoopInitComplete()
 {
     // FEngineLoop::Init ends with
@@ -14296,19 +14351,6 @@ bool Finder::ResolveEngineLoopInitComplete()
         References = Finder::StringRefs(Name);
     }
 
-    // Broadcast's first instruction takes the invocation list's lock: inc dword ptr [rcx+14h] on the heap list (UE 4.21+),
-    // [rcx+64h] on 4.1's inline one.
-    const auto LockOffset = [](uintptr_t Broadcast) -> int32_t
-    {
-        for (uintptr_t At = Broadcast; At < Broadcast + 0x10 && IsInText(At + 3); ++At)
-        {
-            if (Byte(At) == 0xFF && Byte(At + 1) == 0x41 && (Byte(At + 2) == 0x14 || Byte(At + 2) == 0x64))
-            {
-                return Byte(At + 2);
-            }
-        }
-        return -1;
-    };
     uintptr_t Delegate = 0;
     uintptr_t Broadcast = 0;
     int32_t Candidates = 0;
@@ -14322,7 +14364,7 @@ bool Finder::ResolveEngineLoopInitComplete()
             }
             const uintptr_t Static = Finder::RelativeTarget(At + 5, 3, 7);
             const uintptr_t Target = Finder::RelativeTarget(At + 12, 1, 5);
-            if (!IsInText(Static) && IsInText(Target) && LockOffset(Target) >= 0 && Static != Delegate)
+            if (!IsInText(Static) && IsInText(Target) && BroadcastLockOffset(Target) >= 0 && Static != Delegate)
             {
                 Delegate = Static;
                 Broadcast = Target;
@@ -14360,7 +14402,7 @@ bool Finder::ResolveEngineLoopInitComplete()
             const uintptr_t Call = Lea ? Finder::TraceFind(Lea + 7, 6, IsCall) : 0;
             const uintptr_t Static = Lea ? Finder::RelativeTarget(Lea, 3, 7) : 0;
             const uintptr_t Target = Call ? Finder::RelativeTarget(Call, 1, 5) : 0;
-            if (Call && !IsInText(Static) && IsInText(Target) && LockOffset(Target) >= 0 && Static != Delegate)
+            if (Call && !IsInText(Static) && IsInText(Target) && BroadcastLockOffset(Target) >= 0 && Static != Delegate)
             {
                 Delegate = Static;
                 Broadcast = Target;
@@ -14373,7 +14415,7 @@ bool Finder::ResolveEngineLoopInitComplete()
         }
     }
 
-    const int32_t Lock = Broadcast ? LockOffset(Broadcast) : -1;
+    const int32_t Lock = Broadcast ? BroadcastLockOffset(Broadcast) : -1;
     const bool bReadable = Delegate && Finder::IsReadable(reinterpret_cast<const void*>(Delegate), Lock + 4);
     if (Candidates != 1 || !bReadable || *reinterpret_cast<const int32_t*>(Delegate + Lock) != 0)
     {
@@ -14381,41 +14423,7 @@ bool Finder::ResolveEngineLoopInitComplete()
         return false;
     }
 
-    // The redirect reads no console delegates, so it takes the instance layout from this broadcast: call [rax+disp8], the
-    // instance's ExecuteIfSafe, four slots after GetHandle in 4.20's order and its 5.30 and 8.20 growths (8.40: call
-    // [rax+50h], slot 10, GetHandle 6). The heap list (lock +0x14) holds no inline bytes; 4.1's inline list (lock +0x64)
-    // walks 0x40-byte delegates (shl reg, 6 at 0x2A3B0C: 32 inline bytes, Natives' default) and calls [rax+40h] at 0x2A3B4C.
-    if (Lock == 0x14 || Lock == 0x64)
-    {
-        int32_t GetHandleIndex = -1;
-        bool bInlineStride = false;
-        for (uintptr_t At = Broadcast; At < Broadcast + 0x80 && IsInText(At + 3) && GetHandleIndex < 0; ++At)
-        {
-            if (Byte(At) == 0xFF && Byte(At + 1) == 0x50 && Byte(At + 2) % 8 == 0)
-            {
-                GetHandleIndex = Byte(At + 2) / 8 - 4;
-            }
-            bInlineStride |= Byte(At) == 0x48 && Byte(At + 1) == 0xC1 && (Byte(At + 2) & 0xF8) == 0xE0 && Byte(At + 3) == 6;
-        }
-        const bool bHeap = Lock == 0x14;
-        if (Natives::IDelegateInstance_GetHandleIndexResolved)
-        {
-            if (GetHandleIndex != Natives::IDelegateInstance_GetHandleIndex)
-            {
-                Log::Warning(L"Finder: FCoreDelegates::OnFEngineLoopInitComplete's broadcast calls ExecuteIfSafe for GetHandle slot {}, the console's delegates say {}", GetHandleIndex, Natives::IDelegateInstance_GetHandleIndex);
-            }
-        }
-        else if ((GetHandleIndex == 4 || GetHandleIndex == 5 || GetHandleIndex == 6) && (bHeap || (bInlineStride && Natives::NumDelegateInlineBytes == 32)))
-        {
-            if (bHeap)
-            {
-                Natives::NumDelegateInlineBytes = 0;
-            }
-            Natives::IDelegateInstance_GetHandleIndex = GetHandleIndex;
-            Natives::IDelegateInstance_GetHandleIndexResolved = true;
-            Log::Info(L"Finder: IDelegateInstance::GetHandle is slot {} (from FCoreDelegates::OnFEngineLoopInitComplete's broadcast; delegates use the {} allocator)", GetHandleIndex, bHeap ? L"heap" : L"inline");
-        }
-    }
+    ReadDelegateLayoutFromBroadcast(Broadcast, L"FCoreDelegates::OnFEngineLoopInitComplete");
 
     Natives::FCoreDelegates_OnFEngineLoopInitComplete = reinterpret_cast<void*>(Delegate);
     Log::Info(L"Finder: FCoreDelegates::OnFEngineLoopInitComplete is at 0x{:X} (FEngineLoop::Init's broadcast 0x{:X})", Delegate - Finder::ImageBase(), Broadcast - Finder::ImageBase());
@@ -25942,6 +25950,62 @@ bool Finder::ResolvePurchaseFlowConfig()
     Natives::FConfigCacheIni_GetString = reinterpret_cast<decltype(Natives::FConfigCacheIni_GetString)>(GetStringTarget);
     Log::Info(L"Finder: purchase flow config: GConfig +0x{:X}, GGameIni +0x{:X}, GEngineIni +0x{:X}, FConfigCacheIni::GetString +0x{:X}, Find +0x{:X}, FConfigFile::CombineFromBuffer +0x{:X}",
         Rva(Config), Rva(GameIni), Rva(EngineIni), Rva(GetStringTarget), Rva(Find), Rva(Combine));
+    return true;
+}
+
+bool Finder::ResolveConfigReadyForUse()
+{
+    if (Natives::FCoreDelegates_ConfigReadyForUse)
+    {
+        return true;
+    }
+
+    // FConfigCacheIni::InitializeConfigSystem ends, on its IniBootstrap path and its normal one, with
+    //   GConfig->bIsReadyForUse = true;
+    //   FCoreDelegates::ConfigReadyForUse.Broadcast();
+    // mov rax, [GConfig]; lea rcx, Delegate; mov byte ptr [rax+59h], 1; call Broadcast (12.50 0x2C2E0EE and 0x2C2E963, 12.61
+    // 0x2C66313, 13.00 0x30EFDE2, 13.40 0x32B0912, 14.20 0x34423E3: delegate 0x8A68940, broadcast 0x9A4C60).
+    if (!Finder::ResolvePurchaseFlowConfig())
+    {
+        return false;
+    }
+    const uintptr_t InitializeConfigSystem = FunctionOf(L"IniBootstrap=");
+    const std::vector<std::pair<uintptr_t, uintptr_t>> References = InitializeConfigSystem ? Finder::DecodedRipReferences(InitializeConfigSystem) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    uintptr_t Delegate = 0;
+    uintptr_t Broadcast = 0;
+    int32_t ReadyOffset = -1;
+    bool bAgree = true;
+    for (size_t Index = 0; Index + 1 < References.size(); ++Index)
+    {
+        const uintptr_t Load = References[Index].first;
+        const uintptr_t Lea = References[Index + 1].first;
+        if (References[Index].second != reinterpret_cast<uintptr_t>(Natives::GConfig) || Byte(Load) != 0x48 || Byte(Load + 1) != 0x8B || Byte(Load + 2) != 0x05
+            || Lea != Load + 7 || Byte(Lea) != 0x48 || Byte(Lea + 1) != 0x8D || Byte(Lea + 2) != 0x0D
+            || Byte(Lea + 7) != 0xC6 || Byte(Lea + 8) != 0x40 || Byte(Lea + 10) != 1 || Byte(Lea + 11) != 0xE8)
+        {
+            continue;
+        }
+        const uintptr_t Target = Finder::RelativeTarget(Lea + 11, 1, 5);
+        if (!IsWritableData(References[Index + 1].second) || !IsInText(Target) || BroadcastLockOffset(Target) != 0x14)
+        {
+            continue;
+        }
+        bAgree &= !Delegate || (Delegate == References[Index + 1].second && Broadcast == Target && ReadyOffset == Byte(Lea + 9));
+        Delegate = References[Index + 1].second;
+        Broadcast = Target;
+        ReadyOffset = Byte(Lea + 9);
+    }
+    if (!Delegate || !bAgree)
+    {
+        Log::Error(L"Finder: FCoreDelegates::ConfigReadyForUse not found (InitializeConfigSystem +0x{:X})", InitializeConfigSystem ? InitializeConfigSystem - Finder::ImageBase() : 0);
+        return false;
+    }
+
+    ReadDelegateLayoutFromBroadcast(Broadcast, L"FCoreDelegates::ConfigReadyForUse");
+    Natives::FConfigCacheIni_bIsReadyForUse = ReadyOffset;
+    Natives::FCoreDelegates_ConfigReadyForUse = reinterpret_cast<void*>(Delegate);
+    Log::Info(L"Finder: FCoreDelegates::ConfigReadyForUse is at 0x{:X} (InitializeConfigSystem's broadcast 0x{:X}), FConfigCacheIni::bIsReadyForUse +0x{:X}",
+        Delegate - Finder::ImageBase(), Broadcast - Finder::ImageBase(), ReadyOffset);
     return true;
 }
 

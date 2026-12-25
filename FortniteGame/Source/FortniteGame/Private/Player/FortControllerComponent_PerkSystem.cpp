@@ -2,6 +2,7 @@
 #include "Player/FortControllerComponent_PerkSystem.h"
 #include "Abilities/FortAbilitySet.h"
 #include "AbilitySystemComponent.h"
+#include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/Mutators/FortAthenaMutator.h"
@@ -546,6 +547,138 @@ void UFortControllerComponent_PerkSystem::GrantAbilitiesFromSpyTech()
         }
     }
     UE_LOG(LogFortPerkSystem, Log, TEXT("GrantAbilitiesFromSpyTech: %s has %d tech ability sets"), *Controller->GetName(), Handles.Num());
+}
+
+// What PickSpyTechForBot gave a bot, and the handles of the sets GrantSpyTechToBot equipped.
+struct FBotSpyTech
+{
+    TArray<UFortSpyTechItemDefinition*> Tech;
+    TArray<TArray<uint8_t>> Handles;
+};
+static TMap<TWeakObjectPtr<AFortAthenaAIBotController>, FBotSpyTech> SpyTechOfBots;
+
+// The factions by name, as CacheRoundStartTech has them for a player without a profile.
+static TArray<UFortPlayerPerksItemDefinition*> FindFactions()
+{
+    static TArray<TWeakObjectPtr<UFortPlayerPerksItemDefinition>> Found;
+    TArray<UFortPlayerPerksItemDefinition*> Factions;
+    for (const TWeakObjectPtr<UFortPlayerPerksItemDefinition>& Weak : Found)
+    {
+        if (UFortPlayerPerksItemDefinition* const Faction = Weak.Get())
+        {
+            Factions.Add(Faction);
+        }
+    }
+    if ((Factions.Num() > 0 && Factions.Num() == Found.Num()) || !UFortPlayerPerksItemDefinition::HasPlayerPerkLevels())
+    {
+        return Factions;
+    }
+    Factions.Reset();
+    Found.Reset();
+    for (TObjectIterator<UObject> It; It; ++It)
+    {
+        if (!It->IsA(UFortPlayerPerksItemDefinition::StaticClass()) || It->IsTemplate())
+        {
+            continue;
+        }
+        UFortPlayerPerksItemDefinition* const Faction = static_cast<UFortPlayerPerksItemDefinition*>(*It);
+        int32_t Index = 0;
+        const FString Name = Faction->GetName();
+        while (Index < Factions.Num() && wcscmp(*Factions[Index]->GetName(), *Name) < 0)
+        {
+            ++Index;
+        }
+        Factions.Insert(Faction, Index);
+    }
+    for (UFortPlayerPerksItemDefinition* const Faction : Factions)
+    {
+        Found.Add(TWeakObjectPtr<UFortPlayerPerksItemDefinition>(Faction));
+    }
+    return Factions;
+}
+
+void UFortControllerComponent_PerkSystem::PickSpyTechForBot(AFortAthenaAIBotController* Bot, AFortAthenaMutator_PerkSystemMutator* Mutator)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerStateAthena* const PlayerState = Bot ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(reinterpret_cast<AController*>(Bot)->PlayerState))) : nullptr;
+    if (!PlayerState || !Mutator || !AFortAthenaMutator_PerkSystemMutator::HasPerkSettings())
+    {
+        return;
+    }
+    for (auto It = SpyTechOfBots.CreateIterator(); It; ++It)
+    {
+        if (!It.Key().IsValid())
+        {
+            for (TArray<uint8_t>& Handle : It.Value().Handles)
+            {
+                UnequipAbilitySet(Handle);
+            }
+            It.RemoveCurrent();
+        }
+    }
+    FBotSpyTech& Held = SpyTechOfBots.FindOrAdd(TWeakObjectPtr<AFortAthenaAIBotController>(Bot));
+    for (UFortSpyTechItemDefinition* const Item : static_cast<const TArray<UFortSpyTechItemDefinition*>&>(Mutator->DefaultPerks))
+    {
+        if (Item)
+        {
+            Held.Tech.AddUnique(Item);
+        }
+    }
+    const FPerkMutatorData& Data = Mutator->MutatorData;
+    const FGameplayTag FirstRollTag = Data.FirstRollTag;
+    const TArray<UFortPlayerPerksItemDefinition*> Factions = FindFactions();
+    UFortPlayerPerksItemDefinition* const Faction = Factions.Num() > 0 ? Factions[static_cast<int32_t>(PlayerState->TeamIndex) % Factions.Num()] : nullptr;
+    TArray<UFortSpyTechItemDefinition*> Pool;
+    if (const TArray<FPlayerPerkLevel>* const Levels = Faction ? &static_cast<TArray<FPlayerPerkLevel>&>(Faction->PlayerPerkLevels) : nullptr; Levels && Levels->Num() > 0)
+    {
+        for (UFortSpyTechItemDefinition* const Item : (*Levels)[0].PlayerPerks)
+        {
+            if (Item && FirstRollTag.IsValid() && static_cast<const FGameplayTagContainer&>(Item->FilterTags).HasTag(FirstRollTag) && !Held.Tech.Contains(Item)
+                && static_cast<const FScalableFloat&>(Item->IsEnabledAsFloat).GetValueAtLevel(0.0f) > 0.0f)
+            {
+                Pool.Add(Item);
+            }
+        }
+    }
+    UFortSpyTechItemDefinition* const Picked = Pool.Num() > 0 ? TakeRandom(Pool) : nullptr;
+    if (Picked)
+    {
+        Held.Tech.Add(Picked);
+    }
+    GrantSpyTechToBot(Bot);
+    static int32_t Logged = 0;
+    if (Logged < 12)
+    {
+        ++Logged;
+        UE_LOG(LogFortPerkSystem, Log, TEXT("PickSpyTechForBot: %s picked %s, %d tech, %d ability sets"), *Bot->GetName(), Picked ? *Picked->GetName() : TEXT("nothing"), Held.Tech.Num(), Held.Handles.Num());
+    }
+#endif
+}
+
+void UFortControllerComponent_PerkSystem::GrantSpyTechToBot(AFortAthenaAIBotController* Bot)
+{
+#if WITH_SERVER_CODE
+    FBotSpyTech* const Held = SpyTechOfBots.Num() > 0 ? SpyTechOfBots.Find(TWeakObjectPtr<AFortAthenaAIBotController>(Bot)) : nullptr;
+    AFortPlayerState* const PlayerState = Held ? Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(reinterpret_cast<AController*>(Bot)->PlayerState))) : nullptr;
+    if (!PlayerState)
+    {
+        return;
+    }
+    for (TArray<uint8_t>& Handle : Held->Handles)
+    {
+        UnequipAbilitySet(Handle);
+    }
+    Held->Handles.Reset();
+    for (UFortSpyTechItemDefinition* const Item : Held->Tech)
+    {
+        TArray<uint8_t> Handle;
+        UFortAbilitySet* const Set = Item->LoadAbilitySet();
+        if (Set && EquipAbilitySet(PlayerState, Set, Handle))
+        {
+            Held->Handles.Add(Handle);
+        }
+    }
+#endif
 }
 
 static void SetMutatorDataHK(UFortControllerComponent_PerkSystem* This, const FPerkMutatorData* InMutatorData)

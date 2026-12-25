@@ -9,6 +9,8 @@
 #include "StructArray.h"
 #include "UObject/AssetPtr.h"
 
+class AFortAthenaAIBotController;
+class AFortAthenaMutator_PerkSystemMutator;
 class AFortPlayerControllerAthena;
 class UAbilitySystemComponent;
 class UFortAbilitySet;
@@ -142,6 +144,12 @@ public:
     FGameplayTag GetAndCacheFactionTag();
 
     AFortPlayerControllerAthena* GetOwningController() const;
+
+    // Core's: the mutator makes components for player controllers only, and no weapon lies about in Operation: Infiltration, so its
+    // bots stood there with their pickaxes. With each round (PickSpyTechForBot) a bot takes one more first roll weapon of its
+    // faction's level 1, no passive; that and DefaultPerks are equipped then and with each new pawn, as a player's.
+    static void PickSpyTechForBot(AFortAthenaAIBotController* Bot, AFortAthenaMutator_PerkSystemMutator* Mutator);
+    static void GrantSpyTechToBot(AFortAthenaAIBotController* Bot);
 
     // The redirects, found from AFortAthenaMutator_PerkSystemMutator's own code (12.00+ only).
     static void HookCallSites();

@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Athena/Mutators/FortAthenaMutator.h"
+#include "GameplayEffect.h"
+#include "Player/FortControllerComponent_PerkSystem.h"
 #include "Reflection.h"
 
 class APlayerController;
@@ -16,6 +18,11 @@ class AFortAthenaMutator_PerkSystemMutator : public AFortAthenaMutator
     DefineUnrealClass(AFortAthenaMutator_PerkSystemMutator, FortniteGame)
 
 public:
+    // The tech everybody has (Infiltration's STID_DefaultPistol), and what each player's component is given of the settings.
+    DefineUProperty(TArray<UFortSpyTechItemDefinition*>, DefaultPerks)
+    DefineUStructProperty(FPerkMutatorData, MutatorData)
+    static bool HasPerkSettings() { return StaticClass() && Member_DefaultPerks.IsAvailable() && Member_MutatorData.IsAvailable(); }
+
     // 21.40's AFortAthenaMutator::HandleInitNewPlayer: 12.21's (slot 0xD6, 0xFFFF80095F140B40) makes the joined
     // controller's perk component. The game mode's own call of it (InitNewPlayer's mutator loop) isn't in the client
     // build, so Core's AFortGameModeZone::Login, which runs InitNewPlayer, calls it after. Nothing where the slot isn't found.

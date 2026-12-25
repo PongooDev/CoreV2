@@ -9,6 +9,7 @@
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
+#include "Player/FortControllerComponent_PerkSystem.h"
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
@@ -604,6 +605,8 @@ void AFortAthenaMutator_Cobalt::TeleportPlayersToStormShields()
             LoadoutMutator->SelectRandomLoadoutForAll();
         }
     }
+    UClass* const PerkMutatorClass = AFortAthenaMutator_PerkSystemMutator::StaticClass();
+    const TArray<AActor*> PerkMutators = PerkMutatorClass ? UGameplayStatics::GetAllActorsOfClass(this, PerkMutatorClass) : TArray<AActor*>();
     AFortAthenaMutator_SynchronizedTeleport* const HoldingTeleport = GetHoldingTeleportMutator();
     TArray<FSynchronizedTeleportPlayer> HeldPlayers;
     TStructArray<FCobaltCombatStormShieldDataEntry>& Entries = static_cast<FCobaltCombatStormShieldArray&>(CombatStormShieldArray).Entries;
@@ -642,6 +645,11 @@ void AFortAthenaMutator_Cobalt::TeleportPlayersToStormShields()
                 if (Bot)
                 {
                     Bot->SetCanBeRespawnedOnDeath(RespawnsPlayers());
+                    // Core's: Operation: Knockout's weapons are the perks its players pick (UnlockPerk, as the versus screen begins).
+                    for (AActor* const PerkMutator : PerkMutators)
+                    {
+                        UFortControllerComponent_PerkSystem::PickSpyTechForBot(Bot, static_cast<AFortAthenaMutator_PerkSystemMutator*>(reinterpret_cast<UObject*>(PerkMutator)));
+                    }
                     Bot->SkydiveIntoStormShield(this);
                 }
                 AFortPlayerPawnAthena* Pawn = Controller ? Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(static_cast<APawn*>(Controller->Pawn))) : nullptr;

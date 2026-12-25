@@ -67,6 +67,7 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 #include "Logging/LogMacros.h"
+#include "Player/FortControllerComponent_PerkSystem.h"
 #if WITH_SERVER_CODE
 #include "FortAthenaMutator_CobaltHighTower.h"
 #include "FortAthenaMutator_InventoryOverride_CobaltHighTower.h"
@@ -1042,6 +1043,7 @@ void AFortAthenaAIBotController::NotifyPawnLoaded()
     {
         GivePlaylistLoadout(GameState->GamePhase == EAthenaGamePhase::GetAircraft());
     }
+    UFortControllerComponent_PerkSystem::GrantSpyTechToBot(this);
     if (const AFortAthenaMutator_Cobalt* const Knockout = AFortAthenaMutator_Cobalt::GetCurrent(this); Knockout && Knockout->RespawnsPlayers())
     {
         const AFortPlayerStateAthena* const State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
@@ -1979,6 +1981,27 @@ static FBotPowers& PowersOf(AFortAthenaAIBotController* Bot)
     return PowersOfBots.FindOrAdd(TWeakObjectPtr<AFortAthenaAIBotController>(Bot));
 }
 #endif
+
+void AFortAthenaAIBotController::GiveMissingWeapon(UFortWeaponItemDefinition* Weapon)
+{
+#if WITH_SERVER_CODE
+    AFortInventory* const BotInventory = HasInventory() ? static_cast<AFortInventory*>(Inventory) : nullptr;
+    if (!Weapon || !BotInventory)
+    {
+        return;
+    }
+    for (UFortWorldItem* Item : static_cast<FFortItemList&>(BotInventory->Inventory).ItemInstances)
+    {
+        if (DefinitionOf(Item) == Weapon)
+        {
+            return;
+        }
+    }
+    TArray<UFortWeaponItemDefinition*> Given;
+    Given.Add(Weapon);
+    SwapGrantedItems(TArray<UFortWeaponItemDefinition*>(), Given);
+#endif
+}
 
 void AFortAthenaAIBotController::GivePlaylistLoadout(bool bInitialSpawn)
 {

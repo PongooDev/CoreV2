@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Abilities/FortGameplayAbility_SpyTech_GrantItem.h"
 #include "AbilitySystemComponent.h"
+#include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Finder.h"
 #include "FortKismetLibrary.h"
@@ -34,10 +35,13 @@ void UFortGameplayAbility_SpyTech_GrantItem::OnItemsLoaded()
 {
 #if WITH_SERVER_CODE
     AFortPlayerController* Controller = static_cast<AFortPlayerControllerAthena*>(FortPlayerController);
+    AFortAthenaAIBotController* Bot = nullptr;
     if (!Controller)
     {
         AFortPawn* const Pawn = GetActivatingPawn();
-        Controller = Pawn ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(Pawn->Controller))) : nullptr;
+        UObject* const Owner = Pawn ? reinterpret_cast<UObject*>(static_cast<AController*>(Pawn->Controller)) : nullptr;
+        Controller = Cast<AFortPlayerController>(Owner);
+        Bot = Controller || !AFortAthenaAIBotController::StaticClass() ? nullptr : Cast<AFortAthenaAIBotController>(Owner);
     }
     UFortItemDefinition* Base = ItemDefToGrant;
     if (!Base && Member_ItemToGrant.IsAvailable())
@@ -48,6 +52,11 @@ void UFortGameplayAbility_SpyTech_GrantItem::OnItemsLoaded()
     if (!Base && Member_ItemToGrantAssetID.IsAvailable())
     {
         Base = LoadItemDefinition(ItemToGrantAssetID);
+    }
+    if (Bot && Base)
+    {
+        Bot->GiveMissingWeapon(Cast<UFortWeaponItemDefinition>(Base));
+        return;
     }
     if (!Controller || !Base)
     {

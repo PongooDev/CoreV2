@@ -9,6 +9,7 @@
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/FortSafeZoneIndicator.h"
 #include "Athena/Mutators/FortAthenaMutatorUtilities.h"
+#include "Athena/Mutators/FortAthenaMutator_RespawnAndSpectateSelect.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortTeamInfo.h"
@@ -693,6 +694,14 @@ void AFortAthenaMutator_Hydrogen::HookVTables()
     AHydrogenObjectiveActor::HookNatives();
     Hooks::SwapVTable(L"AFortAthenaMutator_Hydrogen::BeginPlay", VTable, BeginPlayIndex, reinterpret_cast<void*>(&BeginPlayHK));
     Hooks::SwapVTable(L"AFortAthenaMutator_Hydrogen::OnGamePhaseChanged", VTable, PhaseIndex, reinterpret_cast<void*>(&OnGamePhaseChangedHK));
+    // The respawns' slot, by this class's own body; it is one of AFortAthenaMutator's, ahead of OnGamePhaseChanged's.
+    const uintptr_t CalculateRespawnData = FindFunctionByString(L"AFortAthenaMutator_Hydrogen::FortGameModeAthena_CalculateRespawnData Respawning at location: %0.f %0.f %0.f");
+    int32_t RespawnDataIndex = -1;
+    for (int32_t Index = 0; CalculateRespawnData && RespawnDataIndex < 0 && Index < PhaseIndex; ++Index)
+    {
+        RespawnDataIndex = Finder::Unthunk(reinterpret_cast<uintptr_t>(VTable[Index])) == CalculateRespawnData ? Index : -1;
+    }
+    AFortAthenaMutator_RespawnAndSpectateSelect::HookCalculateRespawnData(RespawnDataIndex);
     UE_LOG(LogFortLTMHydrogen, Log, TEXT("Finder: AFortAthenaMutator_Hydrogen's match flow is stripped, restored (BeginPlay slot 0x%X, OnGamePhaseChanged slot 0x%X)"), BeginPlayIndex, PhaseIndex);
 #endif
 }

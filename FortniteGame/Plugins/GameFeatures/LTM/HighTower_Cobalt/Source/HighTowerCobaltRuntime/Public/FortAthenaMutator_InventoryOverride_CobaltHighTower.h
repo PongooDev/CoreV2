@@ -12,7 +12,7 @@ class UFortGadgetItemDefinition;
 // One hero's loadouts (14.10: Iron Man, Doctor Doom, She-Hulk, Wolverine; 16 each, three of them on).
 struct FItemLoadoutBucket
 {
-    DefineUnrealStruct(FItemLoadoutBucket, HighTowerCobaltRuntime)
+    DefineMovedUnrealStruct(FItemLoadoutBucket, FortniteGame, HighTowerCobaltRuntime)
     DefineUStructProperty(FScalableFloat, bEnabled)
     DefineUStructArrayProperty(FItemLoadoutContainer, Loadouts)
 
@@ -32,7 +32,8 @@ public:
 // round, so no player had a power.
 class AFortAthenaMutator_InventoryOverride_CobaltHighTower : public AFortAthenaMutator_InventoryOverride
 {
-    DefineUnrealClass(AFortAthenaMutator_InventoryOverride_CobaltHighTower, HighTowerCobaltRuntime)
+    // 14.40 moved it to the game module as FortAthenaMutator_InventoryOverride_Bucket.
+    DefineMovedRenamedUnrealClass(AFortAthenaMutator_InventoryOverride_CobaltHighTower, HighTowerCobaltRuntime, AFortAthenaMutator_InventoryOverride_Bucket, FortniteGame)
 
 public:
     DefineUStructArrayProperty(FItemLoadoutBucket, LoadoutBuckets)

@@ -75,7 +75,7 @@ public:
     DefineOptionalUProperty(uint32_t, ReplicateAttachToOwningPawn)
     DefineBitfieldUProperty(bDroppedFromWeaponSwap)
     DefineUProperty(EHeldObjectState, HeldObjectState)
-    // A TWeakObjectPtr up to 14.10, from 14.20 (CL-14384759) a plain pointer of the same size: read and written only through
+    // A TWeakObjectPtr up to 14.10, from 14.20 (CL-14354056) a plain pointer of the same size: read and written only through
     // GetOwningPawn and SetOwningPawn.
     DefineUProperty(TWeakObjectPtr<AFortPlayerPawn>, OwningPawn)
     DefineUProperty(TWeakObjectPtr<AFortPlayerPawn>, PreviousOwningPawn)

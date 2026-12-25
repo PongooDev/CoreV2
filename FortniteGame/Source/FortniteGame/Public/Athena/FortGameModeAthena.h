@@ -181,7 +181,7 @@ public:
     bool HasTeammateInMatch(const AController* Controller);
     // The alive players on each team (3.2's int32 TeamAlivePlayers[100], index: the team less HumanPvP_Team1), as
     // AddToAlivePlayers and RemoveFromAlivePlayers count them; TeamsLeft follows its teams above 0.
-    // From 14.20 (CL-14384759) a TArray<int32> with the same index (AddToAlivePlayers 0x1FE13F0), which InitializeTeams
+    // From 14.20 (CL-14354056) a TArray<int32> with the same index (AddToAlivePlayers 0x1FE13F0), which InitializeTeams
     // (0x1FFD020) makes as long as the playlist has teams.
     static bool HasTeamAlivePlayers() { return Member_TeamAlivePlayers.IsAvailable() || Member_TeamAlivePlayersArray.IsAvailable(); }
     int32_t GetNumTeamAlivePlayers() const;

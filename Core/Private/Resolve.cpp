@@ -11756,7 +11756,7 @@ bool Finder::ResolveAshtonCanInteractWithGameObjectLive(ptrdiff_t VillainTeamNum
     }
     int32_t Found = -1;
     int32_t Matches = 0;
-    // 14.20 (CL-14384759): slot 0x140, so on past 0x13F when nothing is found before.
+    // 14.20 (CL-14354056): slot 0x140, so on past 0x13F when nothing is found before.
     for (int32_t Index = 0; Index < (Matches ? 0x140 : 0x160); ++Index)
     {
         const uintptr_t Own = VTableEntry(AshtonVTable, Index);

@@ -1551,7 +1551,7 @@ void AFortAthenaMutator_Uranium::HookRoundMachine(void** VTable)
 {
 #if WITH_SERVER_CODE
     UFunction* const HandleRoundPhaseFunction = HasRoundMachine() ? FindStaticFunction_HandleRoundPhase() : nullptr;
-    // No UFunction any more in 14.20 (CL-14384759): only the game state's delegate calls it there.
+    // No UFunction any more in 14.20 (CL-14354056): only the game state's delegate calls it there.
     UFunction* const LevelsVisibleFunction = FindStaticFunction_OnAllAdditionalPlaylistLevelsVisible();
     if (!HandleRoundPhaseFunction)
     {

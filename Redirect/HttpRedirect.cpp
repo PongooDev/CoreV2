@@ -133,7 +133,7 @@ static std::wstring RedirectedURL(const std::wstring& URL)
 // The car radio (13.40 on) and Party Royale's screens. UFortStreamMediaSource::GetExpandedBlastURL asks Epic's video CDN for a
 // stream's master.blurl over http:// up to 14.00 (CL-14211474, 0x25A5EE0), which reaches the backend through the -httpproxy, and
 // Core-Backend names playlists there that the build's player can read (services/content/radiostations.js). 14.10 (CL-14312695,
-// 0x26585A0) and 14.20 (CL-14384759, 0x26BB0D0) ask over https://: the proxy only tunnels that, so the client gets Epic's own answer of
+// 0x26585A0) and 14.20 (CL-14354056, 0x26BB0D0) ask over https://: the proxy only tunnels that, so the client gets Epic's own answer of
 // today, MPEG-DASH, and every station ends with "Unsupported stream MIME type" (Core-Backend #587). So the request
 // is http:// again, as 14.00's. Only a build with the radio, whose client has the proxy: the CDN refuses plain http.
 static std::wstring ProxiedStreamURL(const std::wstring& URL)

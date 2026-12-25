@@ -160,7 +160,7 @@ void UFortControllerComponent_Collections::OnFishCollected(const FFortItemEntry&
 #endif
 }
 
-// 14.20 (CL-14384759) adds the stat event AthenaCollection and Quest.Metadata.AthenaCompletedCollection for the Fishy punch
+// 14.20 (CL-14354056) adds the stat event AthenaCollection and Quest.Metadata.AthenaCompletedCollection for the Fishy punch
 // card (Quest_PunchCard_FishCollection_01), and nothing in the build sends it. Best guess: with a catch, once the player has
 // every entry of its collection; a finished quest ignores the later ones. The catch's own tag is the source's Fish.
 void UFortControllerComponent_Collections::SendCollectionStatEvent(const FGameplayTag& Variant)

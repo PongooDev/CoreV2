@@ -29,6 +29,7 @@
 #include "Athena/Mutators/FortAthenaMutator_Gibson.h"
 #include "Athena/Mutators/FortAthenaMutator_Payback.h"
 #include "Athena/Mutators/FortAthenaMutator_PlayerMarker.h"
+#include "Athena/Mutators/FortAthenaMutator_RespawnAndSpectateSelect.h"
 #include "Athena/Mutators/FortAthenaMutator_Infiltration.h"
 #include "Athena/Mutators/FortAthenaMutator_SynchronizedTeleport.h"
 #include "Athena/Mutators/FortAthenaMutator_Wax.h"
@@ -979,6 +980,11 @@ void AFortAthenaAIBotController::NotifyPawnLoaded()
     if (AFortAthenaMutator_PlayerMarker* const PlayerMarker = IsAnAthenaGameParticipant() ? AFortAthenaMutator_PlayerMarker::GetCurrent(GetWorld()) : nullptr)
     {
         PlayerMarker->HandleInitNewPlayer(this);
+    }
+    // Marvel Takeover: a bot in a player's squad is a place for the player to come back at.
+    if (AFortAthenaMutator_RespawnAndSpectateSelect* const RespawnSelect = IsAnAthenaGameParticipant() ? AFortAthenaMutator_RespawnAndSpectateSelect::GetCurrent(this) : nullptr)
+    {
+        RespawnSelect->AddRespawnTargetData(Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState))));
     }
     // Not the henchmen and bosses, which are no players of the match, nor Core's own bots (FCoreAthenaBotController).
     UWorld* const World = GetWorld();

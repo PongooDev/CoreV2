@@ -11,6 +11,9 @@ class AFortSafeZoneIndicator : public AActor
 
 public:
     DefineUProperty(float, Radius)
+    // From 1.11: the circle's mesh, at its centre.
+    DefineUProperty(USceneComponent*, SafeZoneMesh)
+    static bool HasSafeZoneMesh() { return Member_SafeZoneMesh.IsAvailable(); }
     DefineUProperty(float, LastRadius)
     static bool HasLastRadius() { return Member_LastRadius.IsAvailable(); }
     DefineUProperty(float, NextRadius)

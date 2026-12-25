@@ -363,6 +363,11 @@ public:
     // The player's pick among a mutator's offered items (12.21 Spy Games' perk panel, UInfiltrationPerkSelectionPanel::
     // OnSelectionMade). 12.21 (CL-12353830): exec 0xFFFF800960015BB0, _Implementation slot 0x493 the shared empty function.
     DefineUFunction(ServerSelectMutatorItem)
+    // A mutator's own event to its client side (AFortGameplayMutator::OnMutatorClientEvent).
+    DefineUFunction(ClientMutatorEvent)
+    // AFortPlayerControllerZone's, whole in 14.20 (0x2B3C030): views an actor or a pawn CanSpectateActor lets through,
+    // spectating from then on where bAllowStateChange.
+    DefineUFunction(ServerSpectateActor)
     void ServerSelectMutatorItem_Implementation(AFortAthenaMutator* Mutator, int32_t ItemIndex, int32_t PayloadData);
 
     // Creative (from 7.00; FortPlayerControllerAthenaCreative.cpp). The player's islands, replicated from their creative

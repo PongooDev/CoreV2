@@ -11,6 +11,8 @@
 #include "Athena/Mutators/FortAthenaMutatorUtilities.h"
 #include "Athena/Mutators/FortAthenaMutator_RespawnAndSpectateSelect.h"
 #include "Components/PrimitiveComponent.h"
+#include "Creative/CreativeQuickbarComponent.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortTeamInfo.h"
@@ -29,6 +31,7 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
+#include "UI/FortUIInfoComponent.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortLTMHydrogen, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortLTMHydrogen)
@@ -379,8 +382,49 @@ void AFortAthenaMutator_Hydrogen::PositionHydrogenStormShield()
     SafeZone->SafeZoneStartShrinkTime = GameState->GetServerWorldTimeSeconds() + (bStormActive ? 0.0f : FMath::Max(static_cast<float>(SecondsTilStormActivation), 0.0f));
     SafeZone->SafeZoneFinishShrinkTime = SafeZone->SafeZoneStartShrinkTime + TimeToNext;
     SafeZone->ForceNetUpdate();
+    SetupDefaultRespawnTarget(SafeZone);
     UE_LOG(LogFortLTMHydrogen, Log, TEXT("Marvel Takeover: the storm circle (radius %.0f) goes from %s to %s in %.0f s"), Radius, *GetNameSafe(reinterpret_cast<const UObject*>(From)),
         *GetNameSafe(reinterpret_cast<const UObject*>(To)), TimeToNext);
+#endif
+}
+
+void AFortAthenaMutator_Hydrogen::SetupDefaultRespawnTarget(AFortSafeZoneIndicator* SafeZone)
+{
+#if WITH_SERVER_CODE
+    // Core's best guess at stripped code: nothing in the build makes SafeZoneCameraActor. Hydrogen_StormCameraActor moves itself on
+    // each client around the component its root is attached to, and the screen's button wants the target's UFortUIInfoComponent.
+    AFortAthenaMutator_RespawnAndSpectateSelect* const RespawnSelect = AFortAthenaMutator_RespawnAndSpectateSelect::GetCurrent(this);
+    UClass* const CameraClass = DefaultRespawnCameraActorClass;
+    if (!RespawnSelect || !RespawnSelect->IsActive() || !CameraClass || !Member_SafeZoneCameraActor.IsAvailable() || !Member_DefaultRespawnLabelText.IsAvailable()
+        || !Member_DefaultRespawnTexture.IsAvailable() || !Member_DefaultRespawnDisplayPriority.IsAvailable() || !UFortUIInfoComponent::IsAvailable() || !AFortSafeZoneIndicator::HasSafeZoneMesh())
+    {
+        return;
+    }
+    USceneComponent* const Mesh = SafeZone->SafeZoneMesh;
+    AActor* Camera = SafeZoneCameraActor;
+    if (!Camera && Mesh)
+    {
+        FTransform At;
+        At.SetLocation(SafeZone->GetSafeZoneCenter());
+        Camera = GetWorld()->SpawnActor(CameraClass, &At);
+        SafeZoneCameraActor = Camera;
+        UFortUIInfoComponent* const Info = Camera ? static_cast<UFortUIInfoComponent*>(UCreativeQuickbarComponent::CreateFor(Camera, UFortUIInfoComponent::StaticClass())) : nullptr;
+        if (!Info)
+        {
+            UE_LOG(LogFortLTMHydrogen, Warning, TEXT("Marvel Takeover: no camera or UI info for the storm circle's respawn option"));
+            return;
+        }
+        Info->LabelText = DefaultRespawnLabelText;
+        if (UObject* const Texture = reinterpret_cast<UObject*>(static_cast<UTexture2D*>(DefaultRespawnTexture)))
+        {
+            Info->TextureSoftPointer.SetPath(Texture->GetPathName());
+        }
+        RespawnSelect->AddRespawnTargetData(Camera, Camera, 0xFF, DefaultRespawnDisplayPriority, true);
+    }
+    if (Camera && Mesh)
+    {
+        Camera->AttachToComponent(Mesh, EAttachmentRule::SnapToTarget, EAttachmentRule::KeepWorld, EAttachmentRule::KeepWorld);
+    }
 #endif
 }
 
@@ -730,7 +774,14 @@ void AFortAthenaMutator_Hydrogen::HookVTables()
     {
         RespawnDataIndex = Finder::Unthunk(reinterpret_cast<uintptr_t>(VTable[Index])) == CalculateRespawnData ? Index : -1;
     }
-    AFortAthenaMutator_RespawnAndSpectateSelect::HookCalculateRespawnData(RespawnDataIndex);
+    // Its HandleRespawnPlayerAfterDeath too, a few slots on.
+    const uintptr_t HandleRespawn = FindFunctionByString(L"AFortAthenaMutator_Hydrogen::FortGameModeAthena_HandleRespawnPlayerAfterDeath calling ClearRespawnData");
+    int32_t HandleRespawnIndex = -1;
+    for (int32_t Index = 0; HandleRespawn && HandleRespawnIndex < 0 && Index < PhaseIndex; ++Index)
+    {
+        HandleRespawnIndex = Finder::Unthunk(reinterpret_cast<uintptr_t>(VTable[Index])) == HandleRespawn ? Index : -1;
+    }
+    AFortAthenaMutator_RespawnAndSpectateSelect::HookVTables(RespawnDataIndex, HandleRespawnIndex);
     UE_LOG(LogFortLTMHydrogen, Log, TEXT("Finder: AFortAthenaMutator_Hydrogen's match flow is stripped, restored (BeginPlay slot 0x%X, OnGamePhaseChanged slot 0x%X)"), BeginPlayIndex, PhaseIndex);
 #endif
 }

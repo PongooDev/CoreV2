@@ -13,6 +13,7 @@
 #include "Athena/Mutators/FortAthenaMutator_BasicLimitedLives.h"
 #include "Athena/Mutators/FortAthenaMutator_ExternalEmote.h"
 #include "Athena/Mutators/FortAthenaMutator_PerkSystemMutator.h"
+#include "Athena/Mutators/FortAthenaMutator_RespawnAndSpectateSelect.h"
 #include "Athena/Mutators/FortAthenaMutator_Titanium.h"
 #include "Athena/FortPoiManager.h"
 #include "Athena/FortPoiVolume.h"
@@ -871,13 +872,15 @@ APlayerController* AFortGameModeZone::Login(UPlayer* NewPlayer, ENetRole InRemot
     }
     // AFortGameModeAthena::InitNewPlayer's mutator loop (ShouldInitNewPlayer, HandleInitNewPlayer) isn't in the client
     // build; Spy Games' perk mutator makes the joined player's perk component there (12.00+), and an event's emote mutator
-    // its emote component (12.41); Joy Ride's and Rags to Riches' mutators their own (13.40), Marvel Standoff's their lives (14.10).
+    // its emote component (12.41); Joy Ride's and Rags to Riches' mutators their own (13.40), Marvel Standoff's their lives (14.10),
+    // Marvel Takeover's respawn choice its component and option (14.20).
     if (FortPlayerController && Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(this)))
     {
         AFortAthenaMutator_PerkSystemMutator::HandleInitNewPlayerForAll(FortPlayerController);
         AFortAthenaMutator_ExternalEmote::HandleInitNewPlayerForAll(FortPlayerController);
         AFortAthenaMutator_Nitrogen::HandleInitNewPlayerForAll(FortPlayerController);
         AFortAthenaMutator_Titanium::HandleInitNewPlayerForAll(FortPlayerController);
+        AFortAthenaMutator_RespawnAndSpectateSelect::HandleInitNewPlayerForAll(FortPlayerController);
         if (AFortAthenaMutator_BasicLimitedLives* const LimitedLives = AFortAthenaMutator_BasicLimitedLives::GetCurrent(GetWorld()))
         {
             LimitedLives->HandleInitNewPlayer(reinterpret_cast<AController*>(FortPlayerController));

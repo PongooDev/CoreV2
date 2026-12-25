@@ -4,14 +4,17 @@
 #include "Containers/Array.h"
 #include "GameplayEffect.h"
 #include "GameplayTagContainer.h"
+#include "Internationalization/Text.h"
 #include "Reflection.h"
 #include "StructArray.h"
 #include "UObject/Stack.h"
 
 class AController;
 class AFortPlayerControllerAthena;
+class AFortSafeZoneIndicator;
 class AHydrogenObjectiveActor;
 class IFortSafeZoneInterface;
+class UTexture2D;
 
 // A team's points in Marvel Takeover.
 struct FTeamPointsEntry
@@ -82,7 +85,11 @@ public:
     DefineUProperty(TArray<AHydrogenObjectiveActor*>, CapturePointActors)
     DefineUProperty(TArray<AActor*>, NonCapturePointActorsForPath)
     DefineUStructProperty(FScalableFloat, SafeZoneRadius)
+    DefineUProperty(FText, DefaultRespawnLabelText)
+    DefineUProperty(UTexture2D*, DefaultRespawnTexture)
+    DefineUProperty(int32_t, DefaultRespawnDisplayPriority)
     DefineUProperty(UClass*, DefaultRespawnCameraActorClass)
+    DefineUProperty(AActor*, SafeZoneCameraActor)
     DefineUStructProperty(FScalableFloat, HydrogenCapturePointsPathsIndex)
     DefineUProperty(int32_t, HydrogenCapturePointsPathsIndexToUse)
     DefineUProperty(FGameplayTag, PathGameplayTagToUse)
@@ -137,4 +144,6 @@ private:
     // Core's names for the steps of the flow.
     void OnAllAdditionalPlaylistLevelsVisible();
     void OnCheckVictoryPoints();
+    // The respawn screen's place in the middle of the storm circle.
+    void SetupDefaultRespawnTarget(AFortSafeZoneIndicator* SafeZone);
 };

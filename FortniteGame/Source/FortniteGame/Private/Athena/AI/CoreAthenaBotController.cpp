@@ -13138,6 +13138,10 @@ bool FCoreAthenaBotController::FollowMapMarker(float Now)
 static constexpr float TeleportStuckSeconds = 30.0f;
 static constexpr float TeleportStuckSecondsInStorm = 15.0f;
 static constexpr float TeleportStuckArea = 2000.0f;
+// The give-ups in a row at one spot on the way into the circle after which its detours (15, 30 and 45 m, GiveUp) have all led
+// back: they leave the area, so the seconds start again with each and never got a bot held by a cliff or a pit out. Core's guess.
+static constexpr int32_t TeleportStormGiveUps = 5;
+static constexpr int32_t TeleportStormGiveUpsInStorm = 3;
 // AI_skill_phoebe_bot_unstuck (read in 14.10): no teleport within 100 m of a player who has the bot or its new spot in a
 // cone of 120 degrees.
 static constexpr float MaxDistanceToPlayerToTeleport = 10000.0f;
@@ -13326,8 +13330,8 @@ void FCoreAthenaBotController::HandleTeleport(float Now)
             if (!IsPositionInAnyPlayerVisionCone(GameMode, Location) && reinterpret_cast<AActor*>(Pawn)->TeleportTo(Arrival, FRotator(0.0f, ArrivalYaw, 0.0f)))
             {
                 const FVector NewLocation = LocationOf(Pawn);
-                UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s was stuck for %.0f s (%s, goal %s, %d ways out tried) and is teleported from (%.0f, %.0f, %.0f) to (%.0f, %.0f, %.0f), %.0f m, %s"), *BotName, StuckSeconds,
-                    LastStuckReason, GoalName(Goal), UnstuckAttempts, Location.X, Location.Y, Location.Z, NewLocation.X, NewLocation.Y, NewLocation.Z, Dist2D(Location, NewLocation) / 100.0f, bTeleportOnNavMesh ? L"on the navmesh" : L"no navmesh there");
+                UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s was stuck for %.0f s (%s, goal %s, %d ways out tried, %d give-ups in a row on its way into the safe zone) and is teleported from (%.0f, %.0f, %.0f) to (%.0f, %.0f, %.0f), %.0f m, %s"), *BotName, StuckSeconds,
+                    LastStuckReason, GoalName(Goal), UnstuckAttempts, StormGiveUpsInARow, Location.X, Location.Y, Location.Z, NewLocation.X, NewLocation.Y, NewLocation.Z, Dist2D(Location, NewLocation) / 100.0f, bTeleportOnNavMesh ? L"on the navmesh" : L"no navmesh there");
                 LastTeleportTime = Now;
                 LastTeleportLocation = NewLocation;
                 Stop(0.0f);
@@ -13393,6 +13397,13 @@ void FCoreAthenaBotController::TryToUnstuck(float Now)
     NextStuckCheck = Now + 1.5f;
     const FVector Location = LocationOf(Pawn);
     const bool bMoving = bHasMoveGoal;
+    FVector StormCenter;
+    float StormRadius = 0.0f;
+    const bool bInStorm = Manager->GetCurrentSafeZone(StormCenter, StormRadius) && Dist2D(Location, StormCenter) > StormRadius;
+    FVector WayInCenter;
+    float WayInRadius = 0.0f;
+    const bool bHeldOnWayIn = StormGiveUpsInARow >= (bInStorm ? TeleportStormGiveUpsInStorm : TeleportStormGiveUps) && Now - LastGiveUpTime < 60.0f && Dist2D(Location, LastGiveUpLocation) < 2500.0f
+        && Manager->GetSafeZone(WayInCenter, WayInRadius) && Dist2D(Location, WayInCenter) > WayInRadius;
     // Nothing below got it out: it still hasn't left the area, so it is teleported (HandleTeleport). Only the time it wanted
     // to move on counts, and only getting further than the area takes starts it again, not a new goal, a detour or a ramp.
     FBox Area = StuckArea;
@@ -13403,7 +13414,7 @@ void FCoreAthenaBotController::TryToUnstuck(float Now)
         StuckArea = FBox(Location, Location);
         StuckSeconds = 0.0f;
         UnstuckAttempts = 0;
-        TeleportPoint = -1;
+        TeleportPoint = bHeldOnWayIn ? TeleportPoint : -1;
     }
     else
     {
@@ -13412,13 +13423,14 @@ void FCoreAthenaBotController::TryToUnstuck(float Now)
         {
             StuckSeconds += 1.5f;
         }
-        FVector StormCenter;
-        float StormRadius = 0.0f;
-        const bool bInStorm = Manager->GetCurrentSafeZone(StormCenter, StormRadius) && Dist2D(Location, StormCenter) > StormRadius;
         if (TeleportPoint < 0 && Now >= NextTeleportSearch && StuckSeconds >= (bInStorm ? TeleportStuckSecondsInStorm : TeleportStuckSeconds) && UnstuckAttempts >= (bInStorm ? 1 : 2) && CanTeleport(Now))
         {
             TeleportPoint = 0;
         }
+    }
+    if (bHeldOnWayIn && TeleportPoint < 0 && Now >= NextTeleportSearch && CanTeleport(Now))
+    {
+        TeleportPoint = 0;
     }
     const auto NoteAttempt = [&](const wchar_t* Why)
     {

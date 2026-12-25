@@ -47,6 +47,23 @@ struct FConditionalFoundationQuota
     DefineUnrealStruct(FConditionalFoundationQuota, FortniteGame)
 };
 
+// A physical surface's gameplay tag (SurfaceTypeToSurfaceTypeTag), and whether an event for it may be sent again on it.
+struct FFortSurfaceTypeToSurfaceTypeTag
+{
+    DefineUnrealStruct(FFortSurfaceTypeToSurfaceTypeTag, FortniteGame)
+    // EPhysicalSurface
+    DefineUProperty(uint8_t, SurfaceType)
+    DefineUProperty(FGameplayTag, SurfaceTypeTag)
+};
+
+class UFortSurfaceTypeToSurfaceTypeTagMapping : public UObject
+{
+    DefineUnrealClass(UFortSurfaceTypeToSurfaceTypeTagMapping, FortniteGame)
+
+public:
+    DefineUStructArrayProperty(FFortSurfaceTypeToSurfaceTypeTag, TypeToTagMapping)
+};
+
 class UFortGameData : public UObject
 {
     DefineUnrealClass(UFortGameData, FortniteGame)
@@ -99,6 +116,8 @@ public:
     // 14.00+: the collections there are to complete, the fish's the only one in 14.x.
     DefineUProperty(TAssetPtr<UFortCollectionsDataTable>, CollectionsDataTable)
     static bool HasCollectionsDataTable() { return StaticClass() && Member_CollectionsDataTable.IsAvailable(); }
+    DefineUProperty(TAssetPtr<UFortSurfaceTypeToSurfaceTypeTagMapping>, SurfaceTypeToSurfaceTypeTagMapping)
+    static bool HasSurfaceTypeToSurfaceTypeTagMapping() { return StaticClass() && Member_SurfaceTypeToSurfaceTypeTagMapping.IsAvailable(); }
     DefineUStructProperty(FConditionalFoundationQuota, ConditionalFoundationQuota)
     DefineUProperty(TArray<TAssetPtr<UDataTable>>, LootTierDataTables)
     DefineUProperty(TArray<TAssetPtr<UDataTable>>, LootPackageDataTables)

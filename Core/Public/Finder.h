@@ -412,6 +412,12 @@ namespace Finder
     // AFortAthenaVehicle::PreviousLinearVelocity's offset (unreflected), from the vehicle's PutToSleep, which zeroes it. -1 when
     // not found.
     int32_t VehiclePreviousLinearVelocityOffset();
+    // The FHitResult's offset in FVehicleSpringInfo (unreflected), from the traces AFortAthenaVehicle::ComputeShocks runs for
+    // the Springs at SpringsOffset. -1 when not found.
+    int32_t VehicleSpringHitResultOffset(int32_t SpringsOffset);
+    // UFortVehicleMovementSet::PreAttributeChange's slot where its server part is stripped: it only jumps to its parent's. -1
+    // when no slot does.
+    int32_t VehicleMovementSetPreAttributeChangeSlot(void** SetVTable, void** ParentVTable);
     // ABuildingActor::GetStructuralGridWorldLocation's slot in the building actor's vtable, from the bRotateInPlaceGame bit
     // (its byte offset and mask) and BaseLocToPivotOffset. -1 when not found.
     int32_t BuildingActorGetStructuralGridWorldLocationSlot(int32_t RotateInPlaceByteOffset, uint8_t RotateInPlaceMask, int32_t BaseLocToPivotOffset);

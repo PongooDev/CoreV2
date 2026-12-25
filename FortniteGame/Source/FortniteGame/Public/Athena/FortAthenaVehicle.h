@@ -42,6 +42,18 @@ struct FReplicatedAthenaVehicleInputState
     DefineUnrealStruct(FReplicatedAthenaVehicleInputState, FortniteGame)
 };
 
+// The values of the vehicle's UFortVehicleMovementSet, one float for each attribute, by its name.
+struct FReplicatedAthenaVehicleAttributes
+{
+    DefineUnrealStruct(FReplicatedAthenaVehicleAttributes, FortniteGame)
+};
+
+// A wheel (or another of the vehicle's contacts). Its last trace's FHitResult is unreflected.
+struct FVehicleSpringInfo
+{
+    DefineUnrealStruct(FVehicleSpringInfo, FortniteGame)
+};
+
 // 13.00+: a part of a vehicle that can break: the collision shape that goes and the bone that hides with it. MaxHealth is
 // -1 unless it is set (the struct's constructor, 13.00 0x2F8D4C0).
 struct FVehicleDamageablePartConfig
@@ -145,6 +157,11 @@ class AFortAthenaVehicle : public APawn
     DefineUFunction(GetHealth)
     DefineUFunction(EjectAllPlayers)
     DefineUFunction(IsInWater)
+    DefineUStructProperty(FReplicatedAthenaVehicleAttributes, VehicleAttributes)
+    DefineUStructArrayProperty(FVehicleSpringInfo, Springs)
+    // EPhysicalSurface
+    DefineUProperty(uint8_t, SurfaceTypeVehicleOn)
+    DefineUFunction(OnRep_SurfaceTypeVehicleOn)
 
 public:
     // Broadcast when the vehicle runs out of health (DeadVehicle, InTags, EventInstigator, DamageCauser), and when its
@@ -185,6 +202,9 @@ public:
     void AbsorbDamageIntoDamagablePart(const FHitResult& Hit);
     float GetHealth() const;
     void EjectAllPlayers();
+    // VehicleAttributes' member of that name, if it has one.
+    void SetVehicleAttribute(const FName& AttributeName, float Value);
+    static bool HasVehicleAttributes();
     bool IsInWater() const;
     // How deep the vehicle is under the surface of the water it is in, IFortVehicleInterface's (13.40).
     float GetWaterDepth() const;
@@ -237,6 +257,11 @@ private:
     void SetDamageablePartHealth(int32_t PartIndex, float Health);
     static void HookDamageableParts();
     static void HookImpactDamage();
+    // Core's name: keeps SurfaceTypeVehicleOn, the surface the wheels are on.
+    void UpdateSurfaceTypeVehicleOn();
+    static void HookSurfaceType();
+    // The offset in FVehicleSpringInfo of its hit's PhysMaterial; -1 where SurfaceTypeVehicleOn isn't restored.
+    static inline int32_t SpringPhysMaterialOffset = -1;
     // OnActorHit's (FActorHitSignature).
     void OnVehicleHit(AActor* OtherActor, const FVector& NormalImpulse, const FHitResult& Hit);
     DECLARE_FUNCTION(execOnVehicleHit);

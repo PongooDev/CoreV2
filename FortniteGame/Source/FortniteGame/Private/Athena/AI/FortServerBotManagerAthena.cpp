@@ -397,13 +397,20 @@ void UFortServerBotManagerAthena::CheckForBotBrainActivation()
 #endif
 }
 
+const TStructArray<FFortServerBotInfo>* UFortServerBotManagerAthena::GetPlayerBots() const
+{
+    const ptrdiff_t Offset = Natives::UFortServerBotManagerAthena_PlayerBotsOffset;
+    const UObject* const Owner = Member_CachedAIPopulationTracker.IsAvailable() ? static_cast<UObject*>(CachedAIPopulationTracker) : reinterpret_cast<const UObject*>(this);
+    return Offset > 0 && Owner && FFortServerBotInfo::StaticStruct() ? reinterpret_cast<const TStructArray<FFortServerBotInfo>*>(reinterpret_cast<const uint8_t*>(Owner) + Offset) : nullptr;
+}
+
 void UFortServerBotManagerAthena::SetPlayerBotsRestartLeft()
 {
 #if WITH_SERVER_CODE
     AFortAthenaMutator_Bots* const BotMutator = IsAvailable() ? static_cast<AFortAthenaMutator_Bots*>(CachedBotMutator) : nullptr;
-    const ptrdiff_t PlayerBotsOffset = Natives::UFortServerBotManagerAthena_PlayerBotsOffset;
+    const TStructArray<FFortServerBotInfo>* const ManagedBots = GetPlayerBots();
     const ptrdiff_t RestartLeftOffset = Natives::UFortServerBotManagerAthena_PlayerBotsRestartLeftOffset;
-    if (!BotMutator || !BotMutator->bSpawnInAir || PlayerBotsOffset <= 0 || RestartLeftOffset <= 0 || !FCoreAthenaBotManager::HasNativePlayerBots())
+    if (!BotMutator || !BotMutator->bSpawnInAir || !ManagedBots || RestartLeftOffset <= 0 || !FCoreAthenaBotManager::HasNativePlayerBots())
     {
         return;
     }
@@ -420,7 +427,7 @@ void UFortServerBotManagerAthena::SetPlayerBotsRestartLeft()
             Volumes += Entry.POIVolume && Entry.POIVolume->RestoreActorBounds() ? 1 : 0;
         }
     }
-    const TStructArray<FFortServerBotInfo>& PlayerBots = *reinterpret_cast<const TStructArray<FFortServerBotInfo>*>(reinterpret_cast<const uint8_t*>(this) + PlayerBotsOffset);
+    const TStructArray<FFortServerBotInfo>& PlayerBots = *ManagedBots;
     TStructArray<FFortServerBotInfo>& PlayerBotsRestartLeft = *reinterpret_cast<TStructArray<FFortServerBotInfo>*>(reinterpret_cast<uint8_t*>(this) + RestartLeftOffset);
     PlayerBotsRestartLeft.Empty();
     TArray<AActor*> Bots;
@@ -2398,9 +2405,7 @@ UFortServerBotManagerAthena* UFortServerBotManagerAthena::GetServerBotManagerFor
     {
         // The component asks with the pawn's world (13.00 0x1C95AB0: GetWorld, vtable +0x150), not the pawn. Its controller,
         // which exists by then, has put itself last in PlayerBots from its BeginPlay (henchmen have MangBotControllers).
-        const ptrdiff_t PlayerBotsOffset = Natives::UFortServerBotManagerAthena_PlayerBotsOffset;
-        const TStructArray<FFortServerBotInfo>* const PlayerBots = PlayerBotsOffset > 0 && FFortServerBotInfo::StaticStruct()
-            ? reinterpret_cast<const TStructArray<FFortServerBotInfo>*>(reinterpret_cast<const uint8_t*>(Manager) + PlayerBotsOffset) : nullptr;
+        const TStructArray<FFortServerBotInfo>* const PlayerBots = Manager->GetPlayerBots();
         AFortAthenaAIBotController* const Bot = PlayerBots && PlayerBots->Num() > 0 ? static_cast<AFortAthenaAIBotController*>((*PlayerBots)[PlayerBots->Num() - 1].BotController) : nullptr;
         BotMutator->OnBotSpawnedBySpawnAI(Bot);
         // The team step comes right after this answer (14.10 0x1EE1940, 0x2090810). These bots aren't configured by

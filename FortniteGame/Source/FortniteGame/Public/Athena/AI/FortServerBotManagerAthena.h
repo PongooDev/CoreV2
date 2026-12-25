@@ -233,6 +233,10 @@ public:
     // wasn't found) as the phase leaves the warmup for the safe zones, which SkipAircraft sets right before it restarts
     // the players.
     void SetPlayerBotsRestartLeft();
+    // PlayerBots, null where Finder::ResolveBotRestartInAirLive didn't find it. 14.30 (CL-14456520) moves it to the
+    // UAthenaAIPopulationTracker.
+    DefineUProperty(UObject*, CachedAIPopulationTracker)
+    const TStructArray<FFortServerBotInfo>* GetPlayerBots() const;
     // A bot that died before its restart: its controller is on its way out, and the list keeps plain pointers.
     void RemovePlayerBotRestartLeft(const AFortAthenaAIBotController* BotController);
 

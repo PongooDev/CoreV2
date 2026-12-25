@@ -18943,6 +18943,17 @@ bool Finder::ResolvePhoebeWarmupUnpauseLive(int32_t ServerBotManagerOffset)
             ++Matches;
         }
     }
+    // 14.30 (CL-14456520 slot 0x1C0, 0x21ACF10) counts the bots of the UAthenaAIPopulationTracker instead, so it doesn't read the
+    // manager.
+    for (int32_t Index = 0; !Matches && SpawningDone && BotsVTable && ParentVTable && Index < 0x200; ++Index)
+    {
+        const uintptr_t Own = VTableEntry(BotsVTable, Index);
+        if (Own && Own != FailSafe && Own != SpawningDone && Own != VTableEntry(ParentVTable, Index) && Finder::FunctionEnd(Own) - Own <= 0x80 && CallWithin(Own, Finder::FunctionEnd(Own) - Own, SpawningDone))
+        {
+            AllSpawnedIndex = Index;
+            ++Matches;
+        }
+    }
     if (!PauseTest || !FailSafe || DoneOffset <= 0 || Bindings.size() != 1 || Matches != 1)
     {
         Log::Info(L"Finder: Phoebe's warmup unpause not resolved (pause test 0x{:X}, UnpauseWarmupFailSafe 0x{:X}, done flag {}, {} binding(s), OnAllBotsSpawned {} candidate(s))",
@@ -31041,6 +31052,15 @@ bool Finder::ResolveBotRestartInAirLive(void** SpawnInAirVTable, void** ParentVT
             PlayerBots = static_cast<ptrdiff_t>(Byte(Counts24 + 13)) - 8;
         }
     }
+    // 14.30 (CL-14456520 0x214C3E0) keeps PlayerBots in UAthenaAIPopulationTracker (the manager's CachedAIPopulationTracker,
+    // r15): mov eax, [rsi+48h]; test eax, eax; jle; cmp eax, [r15+48h]; jg, with the 24-byte entries.
+    const bool bTracker = !bCounts && RestartLeft < 0 && Counts && BotInfoSize == 0x18 && Byte(Counts - 1) != 0x41 && (Byte(Counts + 1) & 0xF8) == 0x40 && (Byte(Counts + 13) & 0xF8) == 0x40
+        && FindInFunction(AroundPlayer, { 0x48, 0xC1, -1, 0x03 });
+    if (bTracker)
+    {
+        RestartLeft = static_cast<ptrdiff_t>(Byte(Counts + 2)) - 8;
+        PlayerBots = static_cast<ptrdiff_t>(Byte(Counts + 14)) - 8;
+    }
 
     // The bot's restart it calls (0x10A7200): mov rdx, [rbx+3F0h] (PlayerBotPawn); mov rcx, rsi; call the empty function.
     uintptr_t Penalty = 0;
@@ -31057,7 +31077,7 @@ bool Finder::ResolveBotRestartInAirLive(void** SpawnInAirVTable, void** ParentVT
             }
         }
     }
-    if (Matches != 1 || RestartLeft <= 0 || PlayerBots <= 0 || RestartLeft == PlayerBots)
+    if (Matches != 1 || RestartLeft <= 0 || PlayerBots <= 0 || (RestartLeft == PlayerBots && !bTracker))
     {
         Log::Info(L"Finder: the player bots' restart in the air not found (around a player 0x{:X}, PlayerBots {}, PlayerBotsRestartLeft {}, {} stripped calls), bots stay on the warmup island where a playlist skips the aircraft",
             AroundPlayer ? AroundPlayer - Finder::ImageBase() : 0, PlayerBots, RestartLeft, Matches);
@@ -31151,8 +31171,13 @@ bool Finder::ResolveBotOverrideSkillLive(int32_t SkillOffset)
     // mov dword ptr [rcx+...], 0. The one function in .text that opens so.
     const std::initializer_list<int32_t> Opening = { 0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x48, 0x83, 0xEC, 0x20,
         0xF3, 0x0F, 0x11, 0x89, SkillOffset & 0xFF, (SkillOffset >> 8) & 0xFF, (SkillOffset >> 16) & 0xFF, 0x00, 0x48, 0x8B, 0xF9, 0xC7, 0x81 };
-    const uintptr_t Found = SkillOffset > 0 ? FindInstruction(Finder::TextBegin(), Finder::TextEnd(), Opening) : 0;
-    if (!Found || FindInstruction(Found + 1, Finder::TextEnd(), Opening))
+    // 14.30 (CL-14456520 0x1D4E4D0) has the skill sets go through the AI runtime parameters component first.
+    const std::initializer_list<int32_t> OpeningWithParameters = { 0x48, 0x89, 0x5C, 0x24, 0x20, 0x56, 0x48, 0x83, 0xEC, 0x40, 0xF3, 0x0F, 0x11, 0x89, SkillOffset & 0xFF, (SkillOffset >> 8) & 0xFF,
+        (SkillOffset >> 16) & 0xFF, 0x00, 0x48, 0x8B, 0xF1, 0x48, 0x8B, 0x89 };
+    uintptr_t Found = SkillOffset > 0 ? FindInstruction(Finder::TextBegin(), Finder::TextEnd(), Opening) : 0;
+    const bool bWithParameters = !Found && SkillOffset > 0;
+    Found = bWithParameters ? FindInstruction(Finder::TextBegin(), Finder::TextEnd(), OpeningWithParameters) : Found;
+    if (!Found || FindInstruction(Found + 1, Finder::TextEnd(), bWithParameters ? OpeningWithParameters : Opening))
     {
         Log::Info(L"Finder: AFortAthenaAIBotController::OverrideSkill {}", Found ? L"has several candidates" : L"not found");
         return false;
@@ -31175,8 +31200,13 @@ bool Finder::ResolveBotInitializeSkillsLive(int32_t SkillOffset)
     // mov [rcx+558h], eax (Skill); test r8, r8. The one function in .text that opens so.
     const std::initializer_list<int32_t> Opening = { 0x40, 0x53, 0x56, 0x57, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x28, 0x4C, 0x8B, 0xF1, 0x48, 0x85, 0xD2, 0x74, 0x08, 0x8B, 0x02,
         0x89, 0x81, SkillOffset & 0xFF, (SkillOffset >> 8) & 0xFF, (SkillOffset >> 16) & 0xFF, 0x00, 0x4D, 0x85, 0xC0 };
-    const uintptr_t Found = SkillOffset > 0 ? FindInstruction(Finder::TextBegin(), Finder::TextEnd(), Opening) : 0;
-    if (!Found || FindInstruction(Found + 1, Finder::TextEnd(), Opening))
+    // 14.30 (CL-14456520 0x1D48E90): push r14; sub rsp, 60h; then the same store.
+    const std::initializer_list<int32_t> SmallOpening = { 0x41, 0x56, 0x48, 0x83, 0xEC, 0x60, 0x4C, 0x8B, 0xF1, 0x48, 0x85, 0xD2, 0x74, 0x08, 0x8B, 0x02,
+        0x89, 0x81, SkillOffset & 0xFF, (SkillOffset >> 8) & 0xFF, (SkillOffset >> 16) & 0xFF, 0x00 };
+    uintptr_t Found = SkillOffset > 0 ? FindInstruction(Finder::TextBegin(), Finder::TextEnd(), Opening) : 0;
+    const bool bSmall = !Found && SkillOffset > 0;
+    Found = bSmall ? FindInstruction(Finder::TextBegin(), Finder::TextEnd(), SmallOpening) : Found;
+    if (!Found || FindInstruction(Found + 1, Finder::TextEnd(), bSmall ? SmallOpening : Opening))
     {
         Log::Info(L"Finder: AFortAthenaAIBotController::InitializeSkills {}", Found ? L"has several candidates" : L"not found");
         return false;

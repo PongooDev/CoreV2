@@ -403,6 +403,7 @@ namespace Natives
     // MaxNumberOfBotsToSpawnAroundPlayer) restart a share of PlayerBotsRestartLeft (+0x50) around that player. What is
     // left after 10 s restarts at the mutator's own places (0x13CEE20). Nothing in 11.00 or 11.01 fills
     // PlayerBotsRestartLeft.
+    // On 14.30 PlayerBots counts from the manager's CachedAIPopulationTracker (UFortServerBotManagerAthena::GetPlayerBots).
     inline ptrdiff_t UFortServerBotManagerAthena_PlayerBotsOffset = -1;
     inline ptrdiff_t UFortServerBotManagerAthena_PlayerBotsRestartLeftOffset = -1;
     // The third UFortGameDeathPenalty call (the penalty, PlayerBotPawn) of the bot's restart both use (0x10A7200, call

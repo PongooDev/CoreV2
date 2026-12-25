@@ -26321,6 +26321,26 @@ bool Finder::ResolveUncompressMemory()
     return bResolved;
 }
 
+bool Finder::ResolvePakSigningKeysDelegate()
+{
+    static const bool bResolved = []
+    {
+        // 14.40 CL-14550713 FIoStoreTocResource::Read (0x34B77C0) at 0x34B80AF: call FCoreDelegates::GetPakSigningKeysDelegate;
+        // cmp [rax+8], esi; jz (not bound), just before the refusal.
+        const auto Refs = Finder::StringRefs(L"Missing signature");
+        const uintptr_t Site = Refs.size() == 1 ? FindInstruction(Refs[0] - 0x60, Refs[0], { 0xE8, -1, -1, -1, -1, 0x39, -1, 0x08, 0x74 }) : 0;
+        const uintptr_t Function = Site ? Finder::RelativeTarget(Site, 1, 5) : 0;
+        if (!IsInText(Function))
+        {
+            Log::Warning(L"IoStore: FCoreDelegates::GetPakSigningKeysDelegate isn't found, so the engine refuses Core's unsigned containers");
+            return false;
+        }
+        Natives::FCoreDelegates_GetPakSigningKeysDelegate = reinterpret_cast<decltype(Natives::FCoreDelegates_GetPakSigningKeysDelegate)>(Function);
+        return true;
+    }();
+    return bResolved;
+}
+
 bool Finder::ResolvePakPlatformFileMount()
 {
     static const bool bResolved = []

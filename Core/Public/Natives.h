@@ -1642,6 +1642,8 @@ namespace Natives
     // Finder::ResolveConfigReadyForUse.
     inline void* FCoreDelegates_ConfigReadyForUse = nullptr;
     inline ptrdiff_t FConfigCacheIni_bIsReadyForUse = -1;
+    // Finder::ResolvePakSigningKeysDelegate: FCoreDelegates::GetPakSigningKeysDelegate (14.40 0x34F10B0).
+    inline void* (*FCoreDelegates_GetPakSigningKeysDelegate)() = nullptr;
     // FCoreDelegates::OnExit, the static FSimpleMulticastDelegate FEngineLoop::AppPreExit broadcasts after OnPreExit
     // (12.61 CL-13498980 0x7C231F8, 13.00 CL-13649278 0x836E668): Finder::ResolveCoreDelegatesOnExit.
     inline void* FCoreDelegates_OnExit = nullptr;

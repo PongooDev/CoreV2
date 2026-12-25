@@ -564,8 +564,53 @@ static void* OpenReadThunk(FPakPlatformFile* This, const wchar_t* Filename, bool
     return OriginalOpenRead(This, Filename, bAllowWrite);
 }
 
+// Core.dll is in servers only; it is queued with CoreRedirect.dll before the engine starts.
+static bool IsServerProcess()
+{
+    return GetModuleHandleW(L"Core.dll") != nullptr;
+}
+
+// Whether the pak is one whose IoStore container may be unsigned: on a server Core's own, on a client the ones Core-Launcher
+// installs (Core's and the player's imported ones), which TurnOffSigningAndRemount mounts unsigned as well.
+static bool AllowsUnsignedContainer(const wchar_t* PakFilename)
+{
+    const FString BaseName = LowerBaseName(PakFilename);
+    return IsServerProcess() ? BaseName.Equals(LowerBaseName(ServerAssetsPakName)) : BaseName.StartsWith(L"pakchunkcore", ESearchCase::CaseSensitive);
+}
+
+// 14.40+: FIoStoreTocResource::Read refuses an unsigned container ("Missing signature") while the signing key delegate is
+// bound, whatever bSigned says. It counts as unbound in this scope (FDelegateBase is its allocation and DelegateSize).
+class FUnsignedContainerScope
+{
+public:
+    explicit FUnsignedContainerScope(const wchar_t* PakFilename)
+    {
+        if (AllowsUnsignedContainer(PakFilename) && FIoStoreReader::IsUnsigned(FString(PakFilename).LeftChop(4)) && Finder::ResolvePakSigningKeysDelegate())
+        {
+            DelegateSize = reinterpret_cast<int32_t*>(static_cast<uint8_t*>(Natives::FCoreDelegates_GetPakSigningKeysDelegate()) + sizeof(void*));
+            BoundSize = *DelegateSize;
+            *DelegateSize = 0;
+            Log::Info(L"Pak signing: {}'s IoStore container is unsigned, mounted without the engine's signature check", *LowerBaseName(PakFilename));
+        }
+    }
+    ~FUnsignedContainerScope()
+    {
+        if (DelegateSize)
+        {
+            *DelegateSize = BoundSize;
+        }
+    }
+    FUnsignedContainerScope(const FUnsignedContainerScope&) = delete;
+    FUnsignedContainerScope& operator=(const FUnsignedContainerScope&) = delete;
+
+private:
+    int32_t* DelegateSize = nullptr;
+    int32_t BoundSize = 0;
+};
+
 bool FPakPlatformFile::Mount(const wchar_t* InPakFilename, uint32_t PakOrder, const wchar_t* InPath, bool bLoadIndex)
 {
+    const FUnsignedContainerScope UnsignedContainer(InPakFilename);  // Mount also mounts the IoStore container beside the pak
     // bLoadIndex must be set: 11.00 read it from whatever was on the stack, and when that was zero Core's paks mounted with
     // no index, so none of their files were found (Deimos_AIDirector, the Phoebe cosmetic libraries).
     return Natives::FPakPlatformFile_Mount(this, InPakFilename, PakOrder, InPath, bLoadIndex);
@@ -685,8 +730,7 @@ void FPakPlatformFile::TurnOffSigningAndRemount(FPakPlatformFile* This)
     }
 
     // A server started from the same folder while the client is open finds the player's paks too, and needs none of them.
-    // Core.dll is in servers only; it is queued with CoreRedirect.dll before the engine starts.
-    const bool bServer = GetModuleHandleW(L"Core.dll") != nullptr;
+    const bool bServer = IsServerProcess();
 
     int32_t Remounted = 0;
     for (const FString& PakPath : DiskPaks)

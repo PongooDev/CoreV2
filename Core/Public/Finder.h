@@ -340,6 +340,8 @@ namespace Finder
     bool ResolvePakPlatformFileMount();
     // 14.40+ (IoStore): FCompression::UncompressMemory.
     bool ResolveUncompressMemory();
+    // 14.40+ (IoStore): FCoreDelegates::GetPakSigningKeysDelegate, which decides whether a container has to be signed.
+    bool ResolvePakSigningKeysDelegate();
     // 8.40+: FPakPlatformFile's vtable and the InitializeAfterSetActive slot, from GetName's lea rax, [L"PakFile"]; ret
     // (its own .rdata slot is slot 14). For CoreRedirect's pak-signing takeover. False (logged once) where not found.
     bool ResolvePakPlatformFileVTable();

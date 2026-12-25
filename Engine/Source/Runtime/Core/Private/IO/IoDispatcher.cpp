@@ -49,6 +49,19 @@ static bool ReadAt(HANDLE File, int64_t Offset, void* Out, uint32_t Size)
     return SetFilePointerEx(File, Position, nullptr, FILE_BEGIN) && ReadFile(File, Out, Size, &Read, nullptr) && Read == Size;
 }
 
+bool FIoStoreReader::IsUnsigned(const FString& ContainerPath)
+{
+    const HANDLE File = OpenForRead(ContainerPath + L".utoc");
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        return false;
+    }
+    FIoStoreTocHeader Header;
+    const bool bRead = ReadAt(File, 0, &Header, sizeof(Header));
+    CloseHandle(File);
+    return bRead && Header.Version == TocVersion && !(Header.ContainerFlags & ContainerFlagSigned);
+}
+
 FIoStoreReader::~FIoStoreReader()
 {
     if (TocFile)

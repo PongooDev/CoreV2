@@ -27,6 +27,9 @@ public:
     // A file's whole chunk: of a package its summary and exports, without the header the .uasset had in a pak.
     bool Read(const FString& Filename, TArray<uint8_t>& OutBytes) const;
 
+    // Whether the container is there and its header says it isn't signed.
+    static bool IsUnsigned(const FString& ContainerPath);
+
 private:
     // FIoDirectoryIndexEntry and FIoFileIndexEntry, the file's UserData being its index in the contents.
     struct FIoDirectoryIndexEntry

@@ -28,7 +28,6 @@ public:
     DefineUProperty(FVector, RelativeScale3D)
     DefineUFunction(K2_GetComponentLocation)
     DefineUFunction(K2_GetComponentRotation)
-    DefineUFunction(GetSocketTransform)
     DefineUFunction(SetMobility)
     DefineUFunction(K2_SetRelativeTransform)
     DefineUFunction(K2_SetWorldTransform)
@@ -37,9 +36,6 @@ public:
     FVector GetComponentLocation() const;
     // Its rotation in world space (K2_GetComponentRotation); none where the build has no such function.
     FRotator GetComponentRotation() const;
-
-    // A socket's or bone's transform in world space (GetSocketTransform); the component's own where it has no such socket.
-    FTransform GetSocketTransform(FName InSocketName) const;
 
     // K2_SetRelativeTransform, without a sweep, as a teleport. False where the build lacks it.
     bool SetRelativeTransform(const FTransform& NewTransform);

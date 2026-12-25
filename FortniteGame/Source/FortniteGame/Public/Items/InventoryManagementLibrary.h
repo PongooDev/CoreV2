@@ -20,7 +20,7 @@ public:
     void SetOwnedItem(const FFortItemEntry& Item);
 
     // Core's: a dropped item whose secondary fire throws it as an actor that carries it (the Gas Can) becomes that actor,
-    // let go from the hand, or tossed onto TossLocation as AFortPickup::TossOntoFloor does. Null for every other item, which
+    // let go beside the pawn, or tossed onto TossLocation as AFortPickup::TossOntoFloor does. Null for every other item, which
     // drops as a pickup.
     static AActor* SpawnDroppedActor(AFortPawn* Dropper, const FFortItemEntry& ItemEntry, const FVector& TossLocation, bool bOntoFloor = false);
 };

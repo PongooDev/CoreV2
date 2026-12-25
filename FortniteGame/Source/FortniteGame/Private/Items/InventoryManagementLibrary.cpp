@@ -4,7 +4,7 @@
 #include "Abilities/FortGameplayAbility.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Building/BuildingGameplayActor.h"
-#include "Components/SceneComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Finder.h"
 #include "FortKismetLibrary.h"
 #include "GameFramework/Character.h"
@@ -26,7 +26,6 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 #include "Weapons/FortProjectileMovementComponent.h"
-#include "Weapons/FortWeapon.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 
@@ -68,24 +67,6 @@ static UClass* FindDroppedActorClass(const UFortItemDefinition* ItemDefinition)
     }
     UClass* const ActorClass = static_cast<UClass*>(*Property->ContainerPtrToValuePtr<UObject*>(ThrowAbility->GetDefaultObject()));
     return FindComponentProperty(ActorClass, UFortItemEntryComponent::StaticClass()) ? ActorClass : nullptr;
-}
-
-// Where the can's own DropHeldItem lets go of it: B_PetrolWeapon keeps a hidden can (AttachedBGAActor) in the pawn's hand. A can
-// that isn't in hand has none, and is let go from the hand itself.
-static FVector GetHeldActorLocation(AFortPawn* Dropper, const UClass* ActorClass)
-{
-    UObject* const Weapon = reinterpret_cast<UObject*>(static_cast<AFortWeapon*>(Dropper->CurrentWeapon));
-    UProperty* const Property = Weapon ? Weapon->GetClass()->FindPropertyByName(FName(L"AttachedBGAActor", FNAME_Find)) : nullptr;
-    if (Property && Property->GetClass()->HasAnyCastFlag(UObjectProperty::StaticClassCastFlags))
-    {
-        UObject* const HeldActor = *Property->ContainerPtrToValuePtr<UObject*>(Weapon);
-        if (HeldActor && !HeldActor->IsPendingKill() && HeldActor->GetClass()->IsChildOf(ActorClass))
-        {
-            return static_cast<AActor*>(HeldActor)->GetTransform().GetLocation();
-        }
-    }
-    USceneComponent* const Mesh = static_cast<ACharacter*>(static_cast<APawn*>(Dropper))->Mesh;
-    return Mesh && USceneComponent::FindStaticFunction_GetSocketTransform() ? Mesh->GetSocketTransform(FName(L"weapon_r")).GetLocation() : Dropper->GetTransform().GetLocation();
 }
 
 // Whether a Creative device that takes dropped items lies under the toss while no game runs. 14.00's BP_Creative_ItemSpawner
@@ -157,7 +138,19 @@ AActor* UFortItemEntryComponent::SpawnDroppedActor(AFortPawn* Dropper, const FFo
     {
         // Let go beside the player, not tossed (#1221). DropHeldItem itself can't be the drop: only a burning can calls it,
         // it gives its item to nothing and stays IsAttachedToWeapon, and it isn't there for a can that isn't in hand.
-        Start = GetHeldActorLocation(Dropper, ActorClass);
+        // The place follows footage from the time: on the player's left, a little behind. Nothing in the build gives it:
+        // ServerAttemptInventoryDrop's body is in none of them (21.40 has its name only), and the weapon and the ability have
+        // no drop offset. Players see the can held 15 behind and 36 to the right (ValetCone_NonTargeted_CMM), so it is that
+        // far, on the other side, and never outside the capsule, so it can't land behind a wall. The hand's bone is no use
+        // here: a server doesn't pose the mesh, so weapon_r stays in the skeleton's reference pose.
+        FVector DropOffset(-15.0f, -36.0f, 0.0f);
+        const UCapsuleComponent* const Capsule = static_cast<ACharacter*>(static_cast<APawn*>(Dropper))->CapsuleComponent;
+        const float Radius = Capsule ? Capsule->GetScaledCapsuleRadius() : 0.0f;
+        if (Radius > 0.0f && DropOffset.Size() > Radius)
+        {
+            DropOffset = DropOffset * (Radius / DropOffset.Size());
+        }
+        Start = Start + FRotator(0.0f, DropperTransform.Rotation.Rotator().Yaw, 0.0f).Quaternion().RotateVector(DropOffset);
     }
     FTransform SpawnTransform = DropperTransform;
     SpawnTransform.Translation = Start;

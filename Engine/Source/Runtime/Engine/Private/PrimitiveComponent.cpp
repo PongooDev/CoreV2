@@ -62,6 +62,13 @@ uint8_t UPrimitiveComponent::GetCollisionEnabled() const
     return Params.Call(const_cast<UPrimitiveComponent*>(this)) ? Params.Take<uint8_t>(L"ReturnValue") : 0;
 }
 
+uint8_t UPrimitiveComponent::GetCollisionResponseToChannel(uint8_t Channel) const
+{
+    Reflection::FParams Params(StaticFunction_GetCollisionResponseToChannel());
+    Params.Set(L"Channel", Channel);
+    return Params.Call(const_cast<UPrimitiveComponent*>(this)) ? Params.Take<uint8_t>(L"ReturnValue") : 0;
+}
+
 bool UStaticMeshComponent::GetLocalBounds(FVector& Min, FVector& Max) const
 {
     // Without a mesh the function leaves both zero.

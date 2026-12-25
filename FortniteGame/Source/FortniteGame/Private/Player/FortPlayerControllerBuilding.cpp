@@ -355,12 +355,16 @@ ABuildingSMActor* AFortPlayerController::CreateBuildingActor(const FBuildingClas
     // The piece at Location: what the grid says is in the way goes, and the piece is spawned as the player's.
     const auto Place = [&](const FVector& Location, const FRotator& Rotation, TArray<ABuildingActor*>& InTheWay) -> ABuildingSMActor*
     {
+        FTransform SpawnTransform;
+        SpawnTransform.Rotation = Rotation.Quaternion();
+        SpawnTransform.SetLocation(Location);
+
         // Props and trees in the way die as if they lost their support.
         const FGameplayTag StructuralDeath{ FName(L"Gameplay.Effect.InstantDeath.StructuralSupport") };
         for (int32_t Index = 0; Index < InTheWay.Num(); ++Index)
         {
             ABuildingActor* Existing = InTheWay[Index];
-            if (Existing && Existing->bDestroyOnPlayerBuildingPlacement)
+            if (Existing && Existing->IsDestroyedByPlacementOf(BuildingDefault, SpawnTransform))
             {
                 Existing->Die(StructuralDeath, nullptr, nullptr);
             }
@@ -368,9 +372,6 @@ ABuildingSMActor* AFortPlayerController::CreateBuildingActor(const FBuildingClas
 
         FActorSpawnParameters SpawnParameters;
         SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-        FTransform SpawnTransform;
-        SpawnTransform.Rotation = Rotation.Quaternion();
-        SpawnTransform.SetLocation(Location);
         ABuildingSMActor* Placed = Cast<ABuildingSMActor>(World->SpawnActor(BuildingClass, &SpawnTransform, SpawnParameters));
         if (!Placed)
         {

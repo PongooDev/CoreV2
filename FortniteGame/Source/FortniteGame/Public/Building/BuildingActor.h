@@ -8,6 +8,7 @@
 
 class AController;
 class AFortPlayerController;
+class ABuildingSMActor;
 class AFortPlayerState;
 class UAbilitySystemComponent;
 struct FGameplayEffectContextHandle;
@@ -101,6 +102,9 @@ public:
     bool CountsTowardStructureLimit() const;
     float GetMaxHealth() const;
     FVector GetCentroid() const;
+    // Core's: whether a piece of Piece's class (its default object or an actor) placed at PieceTransform destroys this
+    // actor, which the grid's query listed as in its way.
+    bool IsDestroyedByPlacementOf(const ABuildingSMActor* Piece, const FTransform& PieceTransform) const;
     // Epic's virtual (21.40 slot 343, Natives::ABuildingActor_GetStructuralGridWorldLocationIndex): where the piece with
     // its pivot at Location and Rotation sits on the structural grid; a null argument takes the actor's own.
     FVector GetStructuralGridWorldLocation(const FVector* Location = nullptr, const FRotator* Rotation = nullptr) const;

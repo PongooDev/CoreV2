@@ -65,6 +65,11 @@ struct FBox
         return FBox(NewOrigin - NewExtent, NewOrigin + NewExtent);
     }
 
+    bool Intersect(const FBox& Other) const
+    {
+        return !(Min.X > Other.Max.X || Other.Min.X > Max.X || Min.Y > Other.Max.Y || Other.Min.Y > Max.Y || Min.Z > Other.Max.Z || Other.Min.Z > Max.Z);
+    }
+
     bool IsInside(const FVector& Point) const
     {
         return IsValid && Point.X > Min.X && Point.X < Max.X && Point.Y > Min.Y && Point.Y < Max.Y && Point.Z > Min.Z && Point.Z < Max.Z;

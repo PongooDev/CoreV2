@@ -1,5 +1,8 @@
 #include "pch.h"
 #include "Building/BuildingActor.h"
+#include "Building/BuildingSMActor.h"
+#include "Components/ShapeComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Finder.h"
 #include "FortKismetLibrary.h"
 #include "Hooks.h"
@@ -217,6 +220,51 @@ FVector ABuildingActor::GetCentroid() const
 {
     Reflection::FParams Params(StaticFunction_GetCentroid());
     return Params.Call(const_cast<ABuildingActor*>(this)) ? Params.Take<FVector>(L"ReturnValue") : FVector();
+}
+
+bool ABuildingActor::IsDestroyedByPlacementOf(const ABuildingSMActor* Piece, const FTransform& PieceTransform) const
+{
+    if (!bDestroyOnPlayerBuildingPlacement)
+    {
+        return false;
+    }
+    // UBuildingStructuralSupportSystem::CheckStaticGeometryCollision (14.10 0x22CB0E0, 21.40 0x1496BFF60) sweeps the piece's
+    // box over every object type and lists each building it hits that has this flag, whichever component was hit.
+    // Creative's TV (BP_Creative_TV_Stream: this flag, no bUseCentroidForBlockBuildingsCheck, two spheres as wide as its View
+    // Distance, 10 m and up, that only overlap pawns) is so listed for every piece built within its view distance (#1225).
+    // The server's step that destroys the listed ones is stripped, so whether Epic's looks at more than the flag can't be
+    // read; best guess: an actor with such a trigger is only in the way of a piece that meets one of its other components.
+    // The trigger's own bounds don't say whether it was the one hit: the TV's spheres report their mesh's (14.10).
+    const UStaticMeshComponent* const PieceMesh = Piece ? static_cast<UStaticMeshComponent*>(const_cast<ABuildingSMActor*>(Piece)->StaticMeshComponent) : nullptr;
+    const UStaticMesh* const Mesh = PieceMesh ? static_cast<UStaticMesh*>(const_cast<UStaticMeshComponent*>(PieceMesh)->StaticMesh) : nullptr;
+    const FBox PieceBox = Mesh ? Mesh->GetBoundingBox().TransformBy(PieceTransform) : FBox();
+    if (!PieceBox.IsValid || !UPrimitiveComponent::FindStaticFunction_GetCollisionResponseToChannel())
+    {
+        return true;
+    }
+    constexpr uint8_t PawnChannel = 2;
+    constexpr uint8_t BlockResponse = 2;
+    bool bHasTrigger = false;
+    const TArray<UActorComponent*> Components = GetComponentsByClass(UPrimitiveComponent::StaticClass());
+    for (UActorComponent* Component : Components)
+    {
+        UPrimitiveComponent* const Primitive = static_cast<UPrimitiveComponent*>(Component);
+        if (!Primitive)
+        {
+            continue;
+        }
+        if (Primitive->IsA(UShapeComponent::StaticClass()) && Primitive->GetCollisionResponseToChannel(PawnChannel) != BlockResponse)
+        {
+            bHasTrigger = true;
+            continue;
+        }
+        const FBoxSphereBounds& Bounds = Primitive->GetBounds();
+        if (PieceBox.Intersect(FBox(Bounds.Origin - Bounds.BoxExtent, Bounds.Origin + Bounds.BoxExtent)))
+        {
+            return true;
+        }
+    }
+    return !bHasTrigger;
 }
 
 static UProperty* BaseLocToPivotOffsetProperty()

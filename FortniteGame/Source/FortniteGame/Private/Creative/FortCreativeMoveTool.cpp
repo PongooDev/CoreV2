@@ -952,7 +952,7 @@ AActor* AFortCreativeMoveTool::SpawnActorWithTransform(AActor* ActorToSpawn, FTr
             const FGameplayTag StructuralDeath{ FName(L"Gameplay.Effect.InstantDeath.StructuralSupport") };
             for (ABuildingActor* Existing : ExistingBuildings)
             {
-                if (Existing && Existing->bDestroyOnPlayerBuildingPlacement)
+                if (Existing && Existing->IsDestroyedByPlacementOf(Cast<ABuildingSMActor>(static_cast<UObject*>(ActorToSpawn)), TargetTransform))
                 {
                     Existing->Die(StructuralDeath, nullptr, nullptr);
                 }

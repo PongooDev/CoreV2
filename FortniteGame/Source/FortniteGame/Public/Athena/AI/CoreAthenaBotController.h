@@ -225,6 +225,18 @@ struct FCoreAthenaBotEvasiveManeuversSkills
     float JumpMaxDistance = 2220.0f;
 };
 
+// 21.40's UFortAthenaAIBotEmoteDigestedSkillSet, its DanceOnKill terms (Phoebe_SkillSets' Phoebe.Skill.emotes rows). The
+// defaults are 12.60's rows, flat at every skill.
+struct FCoreAthenaBotEmoteSkills
+{
+    float DanceOnKillMaxDistance = 4000.0f;
+    float DanceOnKillMaxTime = 8.0f;
+    // At least this long from one roll of the chance to the next.
+    float DanceOnKillMinTime = 20.0f;
+    float DanceOnKillChanceToDanceOnBots = 0.1f;
+    float DanceOnKillChanceToDanceOnPlayers = 0.1f;
+};
+
 // 11.40's FDigestedRangedWeaponSkill: one weapon category's FRangedWeaponSkill of AI_skill_phoebe_bot_rangeAttack
 // (FScalableFloats on Phoebe_SkillSets' Phoebe.Skill.RangeAttack rows), at the bot's skill. The defaults are the Default
 // category's rows at skill 1333 (level 5).
@@ -271,6 +283,7 @@ struct FCoreAIBotSkills
     FCoreAthenaBotRangedWeaponSkill RangedWeaponSkills[static_cast<int32_t>(ECoreAthenaBotRangedWeaponCategory::Count)];
     FCoreAthenaBotBuildingSkills Building;
     FCoreAthenaBotEvasiveManeuversSkills EvasiveManeuvers;
+    FCoreAthenaBotEmoteSkills Emotes;
     // AI_skill_phoebe_bot_healing (UFortAthenaAIBotHealingSkillSet): each HealthItems / ShieldItems entry's
     // UseItemResourceThreshold, under which the items its ItemTags list are used (FCoreAthenaBotConsumable's
     // HealthItemsEntries / ShieldItemsEntries say which entries list an item). Entry 0 is the lowest, under which every
@@ -650,7 +663,7 @@ public:
     bool IsInMatch() const { return IsAlive() || IsRespawnPending(); }
     void RespawnPlayerAfterDeath(float Now);
     static constexpr float RespawnDelay = 10.0f;
-    void AddKill();
+    void AddKill(bool bVictimIsBot);
     // The end of the match: the bot lets go of the trigger, the item, the pickaxe and the pieces it had in mind and stands
     // still; one of the winners owes a dance. TickVictoryEmote plays it (Core's: players do); true while it is still owed.
     void OnMatchEnded(float Now);
@@ -1268,6 +1281,12 @@ private:
     float EmoteUntil = 0.0f;
     float NextEmoteTime = 0.0f;
     bool bDanceOnKill = false;
+    // DanceOnKill: the last elimination (where, when, whom) and the last roll of the chance.
+    FVector LastKillPosition;
+    float LastKillTime = -100.0f;
+    bool bLastKillWasABot = false;
+    float LastDanceOnKillRollTime = -100.0f;
+    float DanceOnKillUntil = 0.0f;
     // When a winner dances (0: it doesn't, or it has).
     float VictoryEmoteTime = 0.0f;
     int32_t Emotes = 0;

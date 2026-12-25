@@ -2548,6 +2548,16 @@ void FCoreAthenaBotController::InitializeSkills(int32_t Level)
         { 15000.0f, 15000.0f, 15000.0f, 15000.0f, 15000.0f, 15000.0f, 15000.0f, 15000.0f, 20000.0f });
     Evasive.JumpMaxDistance = PhoebeSkillSetValue(L"Phoebe.Skill.EvasiveManeuvers.JumpMaxDistance", AIBotSkills.SkillLevel,
         { 2000.0f, 2000.0f, 2000.0f, 2000.0f, 2400.0f, 3000.0f, 4000.0f, 5000.0f, 6000.0f });
+    // AI_skill_phoebe_bot_emotes' DanceOnKill terms ("DanceOnKil" is the row's own spelling); fallback keys are 12.60's rows.
+    FCoreAthenaBotEmoteSkills& EmoteSkills = AIBotSkills.Emotes;
+    EmoteSkills.DanceOnKillMaxDistance = PhoebeSkillSetValue(L"Phoebe.Skill.emotes.DanceOnKillMaxDistance", AIBotSkills.SkillLevel,
+        { 4000.0f, 4000.0f, 4000.0f, 4000.0f, 4000.0f, 4000.0f, 4000.0f, 4000.0f, 4000.0f });
+    EmoteSkills.DanceOnKillMaxTime = PhoebeSkillSetValue(L"Phoebe.Skill.emotes.DanceOnKillMaxTime", AIBotSkills.SkillLevel, { 8.0f, 8.0f, 8.0f, 8.0f, 8.0f, 8.0f, 8.0f, 8.0f, 8.0f });
+    EmoteSkills.DanceOnKillMinTime = PhoebeSkillSetValue(L"Phoebe.Skill.emotes.DanceOnKilMinTime", AIBotSkills.SkillLevel, { 20.0f, 20.0f, 20.0f, 20.0f, 20.0f, 20.0f, 20.0f, 20.0f, 20.0f });
+    EmoteSkills.DanceOnKillChanceToDanceOnBots =
+        PhoebeSkillSetValue(L"Phoebe.Skill.emotes.DanceOnKillChanceToDanceOnBots", AIBotSkills.SkillLevel, { 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f });
+    EmoteSkills.DanceOnKillChanceToDanceOnPlayers =
+        PhoebeSkillSetValue(L"Phoebe.Skill.emotes.DanceOnKillChanceToDanceOnPlayers", AIBotSkills.SkillLevel, { 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f });
     // max(DefaultWeaponSelectionDistance + U(-Deviation, Deviation), 0), as 11.31 0x7FF6B9D67346 rolls it.
     AIBotSkills.DefaultWeaponSelectionDistance = RollWithDeviation(
         PhoebeSkillSetValue(L"Phoebe.Skill.Inventory.DefaultWeaponSelectionDistance", AIBotSkills.SkillLevel, { 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f, 3000.0f }),
@@ -3742,19 +3752,23 @@ void FCoreAthenaBotController::RespawnInWarmup(float Now)
 #endif
 }
 
-void FCoreAthenaBotController::AddKill()
+void FCoreAthenaBotController::AddKill(bool bVictimIsBot)
 {
     ++Kills;
     if (static int32_t Logged = 0; Kills == 1 && State == ECoreAthenaBotState::Landed && Logged++ < 100)
     {
         UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's first elimination, %.0f s after it landed: %.0f damage done to bots and %.0f taken till then, %d shots"), *BotName, LastTickTime - LandedTime, DamageDealt, DamageTaken, ShotsFired);
     }
-    bDanceOnKill = State == ECoreAthenaBotState::Landed && FMath::FRand() < 0.5f;
     // The one it was shooting at a moment ago (a teammate's or an old knock's elimination comes without a place).
     if (State == ECoreAthenaBotState::Landed && LastTickTime - LastTargetInSightTime < 3.0f)
     {
         EliminationLocation = LastSeenTargetLocation;
         EliminationLootUntil = LastTickTime + 25.0f;
+        // 21.40's AIEvaluator_Global_LastKill* blackboard keys; one without a place isn't danced on.
+        bDanceOnKill = true;
+        LastKillPosition = LastSeenTargetLocation;
+        LastKillTime = LastTickTime;
+        bLastKillWasABot = bVictimIsBot;
     }
     if (AFortPlayerStateAthena* PlayerState = GetPlayerState())
     {
@@ -3987,8 +4001,29 @@ void FCoreAthenaBotController::Tick(float Now, float DeltaSeconds)
     }
     if (bDanceOnKill && !IsInCombat(Now) && !HealingItem)
     {
+        // 21.40's UFortAthenaAIBotEvaluator_DanceOnKill::Evaluate (0x1535A30F0).
+        const FCoreAthenaBotEmoteSkills& Skills = AIBotSkills.Emotes;
         bDanceOnKill = false;
-        PlayEmote(Now, 3.0f);
+        if (Now - LastDanceOnKillRollTime >= Skills.DanceOnKillMinTime && Now - LastKillTime <= Skills.DanceOnKillMaxTime && (LastKillPosition - LocationOf(GetPawn())).Size() <= Skills.DanceOnKillMaxDistance)
+        {
+            LastDanceOnKillRollTime = Now;
+            if (FMath::FRand() < (bLastKillWasABot ? Skills.DanceOnKillChanceToDanceOnBots : Skills.DanceOnKillChanceToDanceOnPlayers))
+            {
+                DanceOnKillUntil = Now + 1.5f;
+            }
+        }
+    }
+    if (Now < DanceOnKillUntil)
+    {
+        // It stops first (PlayEmote refuses a moving bot).
+        if (IsInCombat(Now) || HealingItem || PlayEmote(Now, 3.0f))
+        {
+            DanceOnKillUntil = 0.0f;
+        }
+        else
+        {
+            return;
+        }
     }
     if (Now < EmoteUntil)
     {

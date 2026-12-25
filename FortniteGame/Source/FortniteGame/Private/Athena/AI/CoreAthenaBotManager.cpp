@@ -1470,7 +1470,7 @@ void FCoreAthenaBotManager::OnPlayerRemoved(AFortPlayerStateAthena* KillerState,
 {
     if (FCoreAthenaBotController* Killer = FindBot(KillerState))
     {
-        Killer->AddKill();
+        Killer->AddKill(false);
     }
     UpdateCounts();
     CheckWinConditionLastManStanding(FinisherPawn, FinishingWeapon, DeathCause);
@@ -1480,7 +1480,7 @@ void FCoreAthenaBotManager::OnRespawningPlayerKilled(AFortPlayerStateAthena* Kil
 {
     if (FCoreAthenaBotController* Killer = FindBot(KillerState))
     {
-        Killer->AddKill();
+        Killer->AddKill(false);
     }
 }
 
@@ -3632,7 +3632,7 @@ void FCoreAthenaBotManager::RemoveFromAliveBots(FCoreAthenaBotController* Bot, A
     FCoreAthenaBotController* KillerBot = FindBot(KillerState);
     if (KillerBot && KillerBot != Bot)
     {
-        KillerBot->AddKill();
+        KillerBot->AddKill(true);
         // A bot on a player's team: the elimination is its team's, as a player teammate's is.
         if (KillerBot->IsOnPlayersTeam())
         {

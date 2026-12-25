@@ -37,6 +37,7 @@
 #include "GameplayEffect.h"
 #include "GameplayTagContainer.h"
 #include "HAL/PlatformTime.h"
+#include "HAL/ThreadHeartBeat.h"
 #include "Heroes/FortHero.h"
 #include "Heroes/FortHeroType.h"
 #include "Items/FortItem.h"
@@ -591,6 +592,9 @@ void FCoreAthenaBotManager::Create(AFortGameModeAthena* GameMode)
         // anyone can join: each reads the bodies of functions the server hasn't run, whose pages are no longer in memory
         // by the time a match is on. AFortPawn::SetCurrentMovementStyle's vtable search, on a bot's first step in the
         // warmup, held the server for 6.9 s on a host PC (CoreV2 #427), and BeginSkydiving's held the first bot's arrival.
+        // The engine's hang detector is held off meanwhile: they took 31 s on a busy PC (6 s else), and it ends the server
+        // after 25 to 45 s without a heartbeat.
+        const FSlowHeartBeatScope SuspendHeartBeat;
         const double Started = FPlatformTime::Seconds();
         const bool bMovementStyle = AFortPawn::CurrentMovementStyleOffset() > 0 && Finder::ResolveMovementStyleLive(AFortPawn::CurrentMovementStyleOffset());
         const bool bSkydive = AFortPlayerPawnAthena::HasIsSkydiving() && Finder::ResolveBotSkydiveLive(AFortPlayerPawnAthena::IsSkydivingOffset());

@@ -52,6 +52,7 @@
 #include "Logging/LogMacros.h"
 #if WITH_SERVER_CODE
 #include "FortAthenaMutator_CobaltHighTower.h"
+#include "FortAthenaMutator_Hydrogen.h"
 #endif
 
 DEFINE_LOG_CATEGORY_STATIC(LogAthenaBots, Log, All);
@@ -603,7 +604,8 @@ void UFortServerBotManagerAthena::AssignBotUniqueId(AFortAthenaAIBotController* 
 // Whether Core's forced bots fill a match that has no more places than its teams (Team Rumble's 2 teams of 20 for 40
 // players, 50v50, Teams of 20), so the players' teams need bots too. Epic's playlists with bots (solo, duos, squads)
 // have 100 teams for 100 players. Marvel Knockout as well, whose teams are one squad each (16 teams of 2 for 32 players): its
-// bracket has no place for a 17th team, so the bot that a player without a teammate leaves over sat the match out.
+// bracket has no place for a 17th team, so the bot that a player without a teammate leaves over sat the match out. And Marvel
+// Takeover, whose 2 teams may each hold all 16 players: the build's team step put every bot on one team.
 static bool FillsPlayersTeams(const UFortServerBotManagerAthena* Manager)
 {
 #if WITH_SERVER_CODE
@@ -611,7 +613,8 @@ static bool FillsPlayersTeams(const UFortServerBotManagerAthena* Manager)
     AFortGameStateAthena* const GameState = BotMutator && BotMutator->IsForced() ? static_cast<AFortGameStateAthena*>(Manager->CachedGameState) : nullptr;
     UFortPlaylistAthena* const Playlist = GameState && AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;
     return Playlist && UFortPlaylistAthena::HasTeamSizes() && AFortPlayerStateAthena::HasSquadId() && AFortTeamInfo::HasTeamMembers() && Playlist->MaxTeamCount > 1
-        && (Playlist->MaxTeamSize > Playlist->MaxSquadSize || AFortAthenaMutator_CobaltHighTower::GetCurrent(GameState)) && Playlist->MaxTeamCount * Playlist->MaxTeamSize <= Playlist->MaxPlayers && Finder::ResolveBotTeamLive();
+        && (Playlist->MaxTeamSize > Playlist->MaxSquadSize || AFortAthenaMutator_CobaltHighTower::GetCurrent(GameState)) && (Playlist->MaxTeamCount * Playlist->MaxTeamSize <= Playlist->MaxPlayers || AFortAthenaMutator_Hydrogen::GetCurrent(GameState))
+        && Finder::ResolveBotTeamLive();
 #else
     return false;
 #endif

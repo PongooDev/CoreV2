@@ -6,9 +6,12 @@
 #include "Containers/Map.h"
 #include "Engine/World.h"
 #include "Finder.h"
+#include "FortAssetManager.h"
+#include "FortGameData.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerState.h"
 #include "GameplayTagContainer.h"
+#include "Items/FortCollectionData.h"
 #include "Items/FortItem.h"
 #include "Items/FortItemVariantData.h"
 #include "Logging/LogMacros.h"
@@ -18,6 +21,7 @@
 #include "Online/NotForLicensees/FortMcpConfig.h"
 #include "Packed.h"
 #include "Player/FortPlayerController.h"
+#include "Quests/FortQuestManager.h"
 #include "Serialization/JsonWriter.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
@@ -151,7 +155,68 @@ void UFortControllerComponent_Collections::OnFishCollected(const FFortItemEntry&
     const AActor* const Pawn = reinterpret_cast<const AActor*>(Controller->GetPawn());
     OutNewSeenState = UFortMcpCollectableFish::AddToPlayerCollection(Controller, OutFishCollectionTag, FishProperties,
         Pawn ? GameState->GetPoiGridTagsForLocation(Pawn->GetTransform().Translation) : FGameplayTagContainer());
+    SendCollectionStatEvent(OutFishCollectionTag);
     UE_LOG(LogFort, Log, TEXT("Fishing Collection: %s caught %s, length %.2f: %s"), *Controller->GetName(), *OutFishCollectionTag.TagName.ToString(), static_cast<float>(FishProperties.Length), *OutNewSeenState.ToString());
+#endif
+}
+
+// 14.20 (CL-14384759) adds the stat event AthenaCollection and Quest.Metadata.AthenaCompletedCollection for the Fishy punch
+// card (Quest_PunchCard_FishCollection_01), and nothing in the build sends it. Best guess: with a catch, once the player has
+// every entry of its collection; a finished quest ignores the later ones. The catch's own tag is the source's Fish.
+void UFortControllerComponent_Collections::SendCollectionStatEvent(const FGameplayTag& Variant)
+{
+#if WITH_SERVER_CODE
+    static const uint8_t AthenaCollection = EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"AthenaCollection");
+    const FGameplayTag CompletedCollection{ FName(L"Quest.Metadata.AthenaCompletedCollection", FNAME_Find) };
+    if (AthenaCollection == Reflection::InvalidEnumValue || CompletedCollection.TagName.IsNone() || !UFortGameData::HasCollectionsDataTable())
+    {
+        return;
+    }
+    const AFortPlayerController* const Controller = Cast<AFortPlayerController>(GetOwner());
+    UFortRegisteredPlayerInfo* const PlayerInfo = Controller ? static_cast<UFortRegisteredPlayerInfo*>(Controller->MyPlayerInfo) : nullptr;
+    UFortQuestManager* const QuestManager = PlayerInfo ? PlayerInfo->GetAthenaQuestManager() : nullptr;
+    const UFortGameData* const GameData = UFortAssetManager::Get().GetGameData();
+    UFortCollectionsDataTable* const Table = QuestManager && GameData ? GameData->CollectionsDataTable.LoadSynchronous() : nullptr;
+    if (!Table)
+    {
+        return;
+    }
+    const TMap<FString, FCollectedVariant>& Collected = CollectionOf(this).Collected;
+    const TStructArray<FFortCollectionDataMapping>& Collections = Table->Collections;
+    for (int32_t Index = 0; Index < Collections.Num(); ++Index)
+    {
+        const UFortCollectionData* const Collection = Collections[Index].Collection.LoadSynchronous();
+        if (!Collection)
+        {
+            continue;
+        }
+        const TArray<UFortCollectionDataEntry*>& Entries = Collection->Entries;
+        bool bHasVariant = false;
+        int32_t Missing = 0;
+        for (const UFortCollectionDataEntry* const Entry : Entries)
+        {
+            if (!Entry)
+            {
+                continue;
+            }
+            const FGameplayTag& EntryTag = Entry->EntryTag;
+            const FCollectedVariant* const Kind = Collected.Find(EntryTag.TagName.ToString());
+            bHasVariant |= EntryTag.TagName == Variant.TagName;
+            Missing += Kind && Kind->Count > 0 ? 0 : 1;
+        }
+        if (!bHasVariant || Missing > 0)
+        {
+            continue;
+        }
+        FGameplayTagContainer SourceTags;
+        FGameplayTagContainer ContextTags;
+        QuestManager->GetSourceAndContextTags(SourceTags, ContextTags);
+        SourceTags.AddTag(CompletedCollection);
+        SourceTags.AddTag(Variant);
+        QuestManager->SendStatEvent(EFortQuestObjectiveStatEvent{ AthenaCollection }, nullptr, FGameplayTagContainer(), SourceTags, ContextTags, 1, false);
+        UE_LOG(LogFort, Log, TEXT("Fishing Collection: %s has all %d kinds"), *Controller->GetName(), Entries.Num());
+        return;
+    }
 #endif
 }
 

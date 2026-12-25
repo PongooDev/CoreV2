@@ -17,6 +17,7 @@ class UFortResourceItemDefinition;
 struct FFortLootTierData;
 class UEnvQuery;
 class UFortAbilitySet;
+class UFortCollectionsDataTable;
 class UFortHomebaseManager;
 class UFortItemsForEventMapping;
 class UGameplayAbility;
@@ -95,6 +96,9 @@ public:
     // 9.20 to 10.0: the calendar events' named loot weights (UGameDataBR's from 10.10).
     DefineUProperty(TAssetPtr<UFortItemsForEventMapping>, FortItemsForEventMapping)
     static bool HasFortItemsForEventMapping() { return StaticClass() && Member_FortItemsForEventMapping.IsAvailable(); }
+    // 14.00+: the collections there are to complete, the fish's the only one in 14.x.
+    DefineUProperty(TAssetPtr<UFortCollectionsDataTable>, CollectionsDataTable)
+    static bool HasCollectionsDataTable() { return StaticClass() && Member_CollectionsDataTable.IsAvailable(); }
     DefineUStructProperty(FConditionalFoundationQuota, ConditionalFoundationQuota)
     DefineUProperty(TArray<TAssetPtr<UDataTable>>, LootTierDataTables)
     DefineUProperty(TArray<TAssetPtr<UDataTable>>, LootPackageDataTables)

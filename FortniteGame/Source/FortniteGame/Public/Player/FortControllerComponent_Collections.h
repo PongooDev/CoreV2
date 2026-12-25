@@ -26,6 +26,8 @@ public:
 
     // Core's names from here on. Adds a catch to the player's collection for the match, and tells their client.
     EFortCollectedState AddCollected(const FString& Variant, const TArray<FString>& ContextTags, const FFortMcpCollectedFishProperties& Props);
+    // Tells the quests of a collection the catch leaves complete.
+    void SendCollectionStatEvent(const FGameplayTag& Variant);
     // The player has looked at a new kind. Variant is the client's: it only finds one the player has.
     void MarkSeen(const FString& Variant);
     // The player's match is over: what it added goes to the collections profile.

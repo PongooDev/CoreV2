@@ -269,6 +269,8 @@ namespace Finder
     // TWeakObjectPtr's Get or IsValid among them. Also add r64, imm32 (Displacement), the object pointer moved onto it.
     bool TakesMemberAddressAt(uintptr_t Function, int32_t Displacement);
     std::vector<uintptr_t> CallsTo(uintptr_t Target, bool bIncludeJumps);
+    // The first place in [Begin, End) with these bytes, -1 for any byte, or 0.
+    uintptr_t FindBytes(uintptr_t Begin, uintptr_t End, const int32_t* Pattern, size_t Length);
 
     int32_t VTableIndex(void** VTable, void* Function, int32_t MaxSlots);
     void** VTableContaining(uintptr_t Function, int32_t Slot, int32_t Slots);

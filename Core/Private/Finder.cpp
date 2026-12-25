@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Finder.h"
+#include "Packed.h"
 #include "Log.h"
 #include "UObject/Class.h"
 #include "../../ThirdParty/MinHook/src/hde/hde64.h"
@@ -7,6 +8,7 @@
 #include <algorithm>
 #include <cstring>
 #include <cwchar>
+#include <emmintrin.h>
 #include <iterator>
 #include <mutex>
 #include <optional>
@@ -24,6 +26,68 @@ namespace
         uint32_t Target;
         uint32_t Site;
     };
+
+    // One .pdata entry under a function it belongs to: its own start, and the start of each entry its unwind chain names.
+    struct FFunctionChunk
+    {
+        uint32_t Function;
+        uint32_t Entry;
+
+        bool operator<(const FFunctionChunk& Other) const
+        {
+            return Function != Other.Function ? Function < Other.Function : Entry < Other.Entry;
+        }
+        bool operator==(const FFunctionChunk& Other) const = default;
+    };
+}
+
+// A byte of an instruction searched for: the one at Offset, with Mask, is Value.
+namespace
+{
+    struct FCodeByte
+    {
+        size_t Offset;
+        uint8_t Mask;
+        uint8_t Value;
+    };
+}
+
+// Calls Visit(Address) for each Address in order with Address + Length <= End whose bytes are First and Second, until it
+// returns false. Sixteen addresses at a time: the code is 100 MB on 14.20 and is searched some hundreds of times as a
+// server starts.
+template <typename VisitorType>
+static void ForEachCodeMatch(uintptr_t Begin, uintptr_t End, size_t Length, const FCodeByte& First, const FCodeByte& Second, VisitorType&& Visit)
+{
+    const auto Matches = [](uintptr_t Address, const FCodeByte& Byte)
+    {
+        const __m128i Bytes = _mm_and_si128(_mm_loadu_si128(reinterpret_cast<const __m128i*>(Address + Byte.Offset)), _mm_set1_epi8(static_cast<char>(Byte.Mask)));
+        return static_cast<uint32_t>(_mm_movemask_epi8(_mm_cmpeq_epi8(Bytes, _mm_set1_epi8(static_cast<char>(Byte.Value)))));
+    };
+    const auto MatchesOne = [](uintptr_t Address, const FCodeByte& Byte)
+    {
+        return (*reinterpret_cast<const uint8_t*>(Address + Byte.Offset) & Byte.Mask) == Byte.Value;
+    };
+
+    uintptr_t Address = Begin;
+    for (; Address + Length + 16 <= End; Address += 16)
+    {
+        for (uint32_t Bits = Matches(Address, First) & Matches(Address, Second); Bits; Bits &= Bits - 1)
+        {
+            unsigned long Bit = 0;
+            _BitScanForward(&Bit, Bits);
+            if (!Visit(Address + Bit))
+            {
+                return;
+            }
+        }
+    }
+    for (; Address + Length <= End; ++Address)
+    {
+        if (MatchesOne(Address, First) && MatchesOne(Address, Second) && !Visit(Address))
+        {
+            return;
+        }
+    }
 }
 
 static std::vector<FStringReference> ScanStringReferences()
@@ -59,6 +123,21 @@ static std::vector<FStringReference> ScanStringReferences()
 // Read on first use, which on a packed exe is just after its stub hands over, and again by Finder::RescanStringRefs.
 static std::mutex StringReferencesMutex;
 static std::optional<std::vector<FStringReference>> StringReferenceTable;
+
+// Every .pdata entry by function, sorted. Finders decode thousands of functions one by one, and 14.20's .pdata has
+// half a million entries: read anew for each function, that took about 5 ms each. A packed exe's is only kept from
+// Finder::RescanStringRefs on: 14.20's and 14.30's stubs leave .pdata and the unwind data alone, the older ones weren't
+// checked, and a table made while a stub still decrypts would stay wrong.
+static std::mutex FunctionChunksMutex;
+static std::vector<FFunctionChunk> FunctionChunkTable;
+static bool bCodeRescanned = false;
+
+static void ForgetFunctionChunks()
+{
+    const std::lock_guard<std::mutex> Lock(FunctionChunksMutex);
+    FunctionChunkTable.clear();
+    bCodeRescanned = true;
+}
 
 template <typename TChar>
 static std::vector<uintptr_t> FindStringReferences(const TChar* Text)
@@ -418,6 +497,7 @@ void Finder::RescanStringRefs()
     // Init's lea of "TeamChatroom" (0x5CD0E6A) among them, and the stub's worker threads finish them within about a tenth
     // of a second. They don't change after that, so whether a read at the handover has them comes down to which thread
     // wins: the reporter's server read without them and found no Init. Read again later, the table has them all.
+    ForgetFunctionChunks();
     std::vector<FStringReference> Scanned = ScanStringReferences();
     const std::lock_guard<std::mutex> Lock(StringReferencesMutex);
     const size_t Before = StringReferenceTable ? StringReferenceTable->size() : 0;
@@ -438,21 +518,15 @@ std::vector<uintptr_t> Finder::AddressRefs(uintptr_t Target)
 
     for (const auto& [Begin, End] : ExecutableSections())
     {
-        const uint8_t* Bytes = reinterpret_cast<const uint8_t*>(Begin);
-        const size_t Size = End - Begin;
-        for (size_t Index = 0; Index + 7 <= Size; ++Index)
+        // lea r64, [rip+X]: 48 or 4C, 8D, then the modrm byte.
+        ForEachCodeMatch(Begin, End, 7, { 1, 0xFF, 0x8D }, { 2, 0xC7, 0x05 }, [&Result, Target](uintptr_t Site)
         {
-            if ((Bytes[Index] != 0x48 && Bytes[Index] != 0x4C) || Bytes[Index + 1] != 0x8D || (Bytes[Index + 2] & 0xC7) != 0x05)
-            {
-                continue;
-            }
-
-            const uintptr_t Site = reinterpret_cast<uintptr_t>(Bytes + Index);
-            if (Site + 7 + *reinterpret_cast<const int32_t*>(Bytes + Index + 3) == Target)
+            if ((*reinterpret_cast<const uint8_t*>(Site) & 0xFB) == 0x48 && Finder::RelativeTarget(Site, 3, 7) == Target)
             {
                 Result.push_back(Site);
             }
-        }
+            return true;
+        });
     }
     return Result;
 }
@@ -606,6 +680,29 @@ std::vector<uintptr_t> Finder::ParkedPieceOwners(uintptr_t Address)
     return Owners;
 }
 
+// Calls Visit with the start of each function a .pdata entry belongs to, its own first, until it returns false.
+template <typename VisitorType>
+static void ForEachFunctionOfEntry(uintptr_t Base, const IMAGE_RUNTIME_FUNCTION_ENTRY* Entry, size_t ImageSize, VisitorType&& Visit)
+{
+    // UNWIND_INFO: version and flags, prologue size, code count, frame register, then the codes (padded to an even
+    // count), then the chained RUNTIME_FUNCTION when the flags have UNW_FLAG_CHAININFO (4).
+    for (int32_t Depth = 0; Depth < 8 && Visit(static_cast<uint32_t>(Entry->BeginAddress)); ++Depth)
+    {
+        const size_t UnwindRva = Entry->UnwindData & ~1u;
+        if (UnwindRva + 4 > ImageSize)
+        {
+            return;
+        }
+        const auto* Unwind = reinterpret_cast<const uint8_t*>(Base + UnwindRva);
+        const size_t Codes = (static_cast<size_t>(Unwind[2]) + 1) & ~static_cast<size_t>(1);
+        if (!((Unwind[0] >> 3) & 0x4) || UnwindRva + 4 + Codes * 2 + sizeof(IMAGE_RUNTIME_FUNCTION_ENTRY) > ImageSize)
+        {
+            return;
+        }
+        Entry = reinterpret_cast<const IMAGE_RUNTIME_FUNCTION_ENTRY*>(Unwind + 4 + Codes * 2);
+    }
+}
+
 std::vector<std::pair<uintptr_t, uintptr_t>> Finder::FunctionChunks(uintptr_t Start)
 {
     std::vector<std::pair<uintptr_t, uintptr_t>> Chunks;
@@ -619,32 +716,52 @@ std::vector<std::pair<uintptr_t, uintptr_t>> Finder::FunctionChunks(uintptr_t St
     const IMAGE_DATA_DIRECTORY& Directory = Nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
     const auto* Entries = reinterpret_cast<const IMAGE_RUNTIME_FUNCTION_ENTRY*>(Base + Directory.VirtualAddress);
     const size_t Count = Directory.Size / sizeof(IMAGE_RUNTIME_FUNCTION_ENTRY);
-    const DWORD StartRva = static_cast<DWORD>(Start - Base);
     const size_t ImageSize = Nt->OptionalHeader.SizeOfImage;
-    for (size_t Index = 0; Directory.VirtualAddress && Index < Count; ++Index)
+    const uint32_t StartRva = static_cast<uint32_t>(Start - Base);
+    if (!Directory.VirtualAddress)
     {
-        // UNWIND_INFO: version and flags, prologue size, code count, frame register, then the codes (padded to an even
-        // count), then the chained RUNTIME_FUNCTION when the flags have UNW_FLAG_CHAININFO (4).
-        const IMAGE_RUNTIME_FUNCTION_ENTRY* Entry = &Entries[Index];
-        for (int32_t Depth = 0; Depth < 8 && Entry; ++Depth)
+        return Chunks;
+    }
+    const auto AddChunk = [&Chunks, Base, Entries](size_t Index)
+    {
+        Chunks.emplace_back(Base + Entries[Index].BeginAddress, Base + Entries[Index].EndAddress);
+    };
+
+    static const bool bPacked = Packed::IsPacked();
+    const std::lock_guard<std::mutex> Lock(FunctionChunksMutex);
+    if (bPacked && !bCodeRescanned)
+    {
+        for (size_t Index = 0; Index < Count; ++Index)
         {
-            if (Entry->BeginAddress == StartRva)
+            ForEachFunctionOfEntry(Base, &Entries[Index], ImageSize, [&AddChunk, StartRva, Index](uint32_t Function)
             {
-                Chunks.emplace_back(Base + Entries[Index].BeginAddress, Base + Entries[Index].EndAddress);
-                break;
-            }
-            const DWORD UnwindRva = Entry->UnwindData & ~1u;
-            if (UnwindRva + 4 > ImageSize)
+                if (Function == StartRva)
+                {
+                    AddChunk(Index);
+                }
+                return Function != StartRva;
+            });
+        }
+    }
+    else
+    {
+        if (FunctionChunkTable.empty())
+        {
+            FunctionChunkTable.reserve(Count + Count / 4);
+            for (size_t Index = 0; Index < Count; ++Index)
             {
-                break;
+                ForEachFunctionOfEntry(Base, &Entries[Index], ImageSize, [Index](uint32_t Function)
+                {
+                    FunctionChunkTable.push_back({ Function, static_cast<uint32_t>(Index) });
+                    return true;
+                });
             }
-            const auto* Unwind = reinterpret_cast<const uint8_t*>(Base + UnwindRva);
-            const size_t Codes = (static_cast<size_t>(Unwind[2]) + 1) & ~static_cast<size_t>(1);
-            if (!((Unwind[0] >> 3) & 0x4) || UnwindRva + 4 + Codes * 2 + sizeof(IMAGE_RUNTIME_FUNCTION_ENTRY) > ImageSize)
-            {
-                break;
-            }
-            Entry = reinterpret_cast<const IMAGE_RUNTIME_FUNCTION_ENTRY*>(Unwind + 4 + Codes * 2);
+            std::sort(FunctionChunkTable.begin(), FunctionChunkTable.end());
+            FunctionChunkTable.erase(std::unique(FunctionChunkTable.begin(), FunctionChunkTable.end()), FunctionChunkTable.end());
+        }
+        for (auto Chunk = std::lower_bound(FunctionChunkTable.begin(), FunctionChunkTable.end(), FFunctionChunk{ StartRva, 0 }); Chunk != FunctionChunkTable.end() && Chunk->Function == StartRva; ++Chunk)
+        {
+            AddChunk(Chunk->Entry);
         }
     }
     std::sort(Chunks.begin(), Chunks.end());
@@ -1148,14 +1265,14 @@ std::vector<uintptr_t> Finder::RipReferencesTo(uintptr_t Target)
     std::vector<uintptr_t> References;
     for (const auto& [Begin, End] : ExecutableSections())
     {
-        for (uintptr_t Address = Begin + 1; Address + 4 <= End; ++Address)
+        ForEachCodeMatch(Begin, End, 5, { 0, 0xC7, 0x05 }, { 0, 0xC7, 0x05 }, [&References, Target](uintptr_t ModRm)
         {
-            const uint8_t ModRm = *reinterpret_cast<const uint8_t*>(Address - 1);
-            if ((ModRm & 0xC7) == 0x05 && Address + 4 + *reinterpret_cast<const int32_t*>(Address) == Target)
+            if (RelativeTarget(ModRm, 1, 5) == Target)
             {
-                References.push_back(Address - 1);
+                References.push_back(ModRm);
             }
-        }
+            return true;
+        });
     }
     return References;
 }
@@ -1324,11 +1441,44 @@ std::vector<std::pair<uintptr_t, uintptr_t>> Finder::DirectCalls(uintptr_t Begin
 std::vector<uintptr_t> Finder::CallsTo(uintptr_t Target, bool bIncludeJumps)
 {
     std::vector<uintptr_t> Result;
-    for (Memcury::Scanner& Scan : Memcury::Scanner::FindCallsTo(Target, bIncludeJumps))
+    // call rel32 (E8), and jmp rel32 (E9) with bIncludeJumps.
+    const FCodeByte Opcode = { 0, static_cast<uint8_t>(bIncludeJumps ? 0xFE : 0xFF), 0xE8 };
+    ForEachCodeMatch(TextBegin(), TextEnd(), 5, Opcode, Opcode, [&Result, Target](uintptr_t Site)
     {
-        Result.push_back(Scan.Get());
-    }
+        if (RelativeTarget(Site, 1, 5) == Target)
+        {
+            Result.push_back(Site);
+        }
+        return true;
+    });
     return Result;
+}
+
+uintptr_t Finder::FindBytes(uintptr_t Begin, uintptr_t End, const int32_t* Pattern, size_t Length)
+{
+    // The first two bytes that aren't wildcards pick the places to compare.
+    FCodeByte Fixed[2] = { { 0, 0x00, 0x00 }, { 0, 0x00, 0x00 } };
+    for (size_t Index = 0, Count = 0; Index < Length && Count < 2; ++Index)
+    {
+        if (Pattern[Index] >= 0)
+        {
+            Fixed[Count++] = { Index, 0xFF, static_cast<uint8_t>(Pattern[Index]) };
+        }
+    }
+    uintptr_t Found = 0;
+    ForEachCodeMatch(Begin, End, Length, Fixed[0], Fixed[1], [&Found, Pattern, Length](uintptr_t Address)
+    {
+        for (size_t Index = 0; Index < Length; ++Index)
+        {
+            if (Pattern[Index] >= 0 && *reinterpret_cast<const uint8_t*>(Address + Index) != static_cast<uint8_t>(Pattern[Index]))
+            {
+                return true;
+            }
+        }
+        Found = Address;
+        return false;
+    });
+    return Found;
 }
 
 int32_t Finder::VTableIndex(void** VTable, void* Function, int32_t MaxSlots)

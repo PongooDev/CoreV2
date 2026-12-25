@@ -99,6 +99,11 @@ static uint8_t Byte(uintptr_t Address)
 static uintptr_t FindInstruction(uintptr_t Begin, uintptr_t End, std::initializer_list<int32_t> Pattern)
 {
     const size_t Length = Pattern.size();
+    // The whole code; a function's few hundred bytes are read as they are.
+    if (Begin && End > Begin && End - Begin > 0x10000)
+    {
+        return Finder::FindBytes(Begin, End, Pattern.begin(), Length);
+    }
     for (uintptr_t Address = Begin; Begin && Address + Length <= End; ++Address)
     {
         size_t Index = 0;

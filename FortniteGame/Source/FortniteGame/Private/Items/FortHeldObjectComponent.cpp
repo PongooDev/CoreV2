@@ -24,9 +24,38 @@
 DEFINE_LOG_CATEGORY_STATIC(LogFortInventory, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortInventory)
 
+static bool IsOwningPawnWeak()
+{
+    static const bool bWeak = []
+    {
+        const UProperty* Property = UFortHeldObjectComponent::StaticClass()->FindPropertyByName(FName(L"OwningPawn", FNAME_Find));
+        return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UWeakObjectProperty);
+    }();
+    return bWeak;
+}
+
+AFortPlayerPawn* UFortHeldObjectComponent::GetOwningPawn() const
+{
+    TWeakObjectPtr<AFortPlayerPawn>& Member = GetMember_OwningPawn();
+    return IsOwningPawnWeak() ? Member.Get() : reinterpret_cast<AFortPlayerPawn*&>(Member);
+}
+
+void UFortHeldObjectComponent::SetOwningPawn(AFortPlayerPawn* Pawn)
+{
+    TWeakObjectPtr<AFortPlayerPawn>& Member = GetMember_OwningPawn();
+    if (IsOwningPawnWeak())
+    {
+        Member = TWeakObjectPtr<AFortPlayerPawn>(Pawn);
+    }
+    else
+    {
+        reinterpret_cast<AFortPlayerPawn*&>(Member) = Pawn;
+    }
+}
+
 AFortPlayerController* UFortHeldObjectComponent::GetOwningController() const
 {
-    AFortPlayerPawn* Pawn = OwningPawn.Get();
+    AFortPlayerPawn* Pawn = GetOwningPawn();
     return Pawn ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(Pawn->Controller))) : nullptr;
 }
 
@@ -51,9 +80,13 @@ float UFortHeldObjectComponent::GetGravityScale() const
 
 // Intact: with an owning pawn it turns the object's collision off (TurnOffCollisionSettings), without one back on. The
 // server doesn't get the call from replication, so each change of OwningPawn makes it.
-void UFortHeldObjectComponent::OnRep_OwningPawn()
+void UFortHeldObjectComponent::OnRep_OwningPawn(AFortPlayerPawn* LastOwningPawn)
 {
     Reflection::FParams Params(StaticFunction_OnRep_OwningPawn());
+    if (Params.Has(L"LastOwningPawn"))
+    {
+        Params.Set(L"LastOwningPawn", LastOwningPawn);
+    }
     Params.Call(this);
 }
 
@@ -69,7 +102,7 @@ void UFortHeldObjectComponent::AttachToOwningPawn()
 {
 #if WITH_SERVER_CODE
     AActor* HeldActor = GetOwner();
-    AFortPlayerPawn* Pawn = OwningPawn.Get();
+    AFortPlayerPawn* Pawn = GetOwningPawn();
     if (!HeldActor || !Pawn)
     {
         return;
@@ -107,7 +140,7 @@ void UFortHeldObjectComponent::AttachToOwningPawn()
 void UFortHeldObjectComponent::BindOwningPawnWeaponUnequipped(bool bBind)
 {
 #if WITH_SERVER_CODE
-    AFortPlayerPawn* Pawn = OwningPawn.Get();
+    AFortPlayerPawn* Pawn = GetOwningPawn();
     UFunction* Handler = FindStaticFunction_OnWeaponUnequipped();
     if (!Pawn || !Handler || !AFortPawn::HasOnWeaponUnEquippedDelegate())
     {
@@ -150,15 +183,16 @@ void UFortHeldObjectComponent::PickupHeldObject(AFortPlayerPawn* PlayerPawn)
         Projectile->SetUpdatedComponent(nullptr);
     }
 
-    PreviousOwningPawn = OwningPawn;
-    OwningPawn = TWeakObjectPtr<AFortPlayerPawn>(PlayerPawn);
+    AFortPlayerPawn* const LastOwningPawn = GetOwningPawn();
+    PreviousOwningPawn = TWeakObjectPtr<AFortPlayerPawn>(LastOwningPawn);
+    SetOwningPawn(PlayerPawn);
     HeldObjectState = EHeldObjectState::GetHeld();
     bDroppedFromWeaponSwap = false;
 
     // GetHeldObjectAttachedToPlayer finds the object among the pawn's attached actors, so the throw and place abilities need
     // it attached.
     AttachToOwningPawn();
-    OnRep_OwningPawn();
+    OnRep_OwningPawn(LastOwningPawn);
 
     UFortKismetLibrary::GiveItemToInventoryOwner(TScriptInterface<IFortInventoryOwnerInterface>(Controller, nullptr), WeaponDefinition, 1, false);
     AFortInventory* Inventory = static_cast<AFortInventory*>(Controller->WorldInventory);
@@ -246,9 +280,10 @@ void UFortHeldObjectComponent::DetachFromOwningPawn(const FVector& DetachLocatio
 
     BindOwningPawnWeaponUnequipped(false);
     HeldObjectState = NewState;
-    PreviousOwningPawn = OwningPawn;
-    OwningPawn = TWeakObjectPtr<AFortPlayerPawn>();
-    OnRep_OwningPawn();
+    AFortPlayerPawn* const LastOwningPawn = GetOwningPawn();
+    PreviousOwningPawn = TWeakObjectPtr<AFortPlayerPawn>(LastOwningPawn);
+    SetOwningPawn(nullptr);
+    OnRep_OwningPawn(LastOwningPawn);
     HeldActor->FlushNetDormancy();
     HeldActor->ForceNetUpdate();
 #endif
@@ -342,7 +377,7 @@ void UFortHeldObjectComponent::HandleOwnerDestroyed(AActor* DestroyedActor)
     {
         AFortPlayerController* Controller = GetOwningController();
         BindOwningPawnWeaponUnequipped(false);
-        OwningPawn = TWeakObjectPtr<AFortPlayerPawn>();
+        SetOwningPawn(nullptr);
         HeldObjectState = EHeldObjectState::GetUnheld();
         RemoveGrantedWeapon(Controller);
     }

@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Athena/Mutators/FortAthenaMutator_BasicLimitedLives.h"
 #include "Athena/FortGameStateAthena.h"
+#include "Athena/Mutators/FortAthenaMutator_PerkSystemMutator.h"
 #include "Engine/World.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
@@ -18,6 +19,19 @@ AFortAthenaMutator_BasicLimitedLives* AFortAthenaMutator_BasicLimitedLives::GetC
         }
     }
     return nullptr;
+}
+
+void AFortAthenaMutator_BasicLimitedLives::HandleInitNewPlayer(AController* NewPlayer)
+{
+#if WITH_SERVER_CODE
+    // Every mutator has it in the same slot, and the perk mutator's is the one found. Up to 14.00 nothing but the pawn step
+    // calls what adds an entry, so this one adds none there.
+    const int32_t Index = NewPlayer ? AFortAthenaMutator_PerkSystemMutator::HandleInitNewPlayerIndex() : -1;
+    if (Index >= 0)
+    {
+        CallVirtual<void>(this, Index, NewPlayer);
+    }
+#endif
 }
 
 void AFortAthenaMutator_BasicLimitedLives::FortGameStateAthena_OnClientPawnLoaded(AController* Controller)

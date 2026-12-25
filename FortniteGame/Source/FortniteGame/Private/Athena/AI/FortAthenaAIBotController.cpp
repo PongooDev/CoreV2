@@ -1029,6 +1029,7 @@ void AFortAthenaAIBotController::NotifyPawnLoaded()
     }
     if (AFortAthenaMutator_BasicLimitedLives* const LimitedLives = AFortAthenaMutator_BasicLimitedLives::GetCurrent(World))
     {
+        LimitedLives->HandleInitNewPlayer(this);
         LimitedLives->FortGameStateAthena_OnClientPawnLoaded(this);
     }
     // Only without looting: elsewhere the bots find their weapons, as before.

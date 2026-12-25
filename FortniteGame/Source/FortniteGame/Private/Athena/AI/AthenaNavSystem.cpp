@@ -1883,6 +1883,7 @@ bool UAthenaNavSystem::IsOnNavMesh(UWorld* World, const FVector& Location)
 // dynamically generated classes only, in the bounds volume's level) and registered, which the island invokers then build
 // tiles around. Only for an invoker-only UAthenaNavSystem of 11.00's shape (bSupportRuntimeNavmeshDisabling exists) that
 // has no navigation data, so Battle Royale's Phoebe navmesh and 10.40's Creative stay as they are.
+static bool RestoreAthenaNavMeshGeneration();
 void UAthenaNavSystem::SpawnMissingInvokerNavigationData(UWorld* World)
 {
 #if WITH_SERVER_CODE
@@ -1898,6 +1899,8 @@ void UAthenaNavSystem::SpawnMissingInvokerNavigationData(UWorld* World)
     {
         return;
     }
+    // Where AAthenaNavMesh's generation is stripped (13.00+), the spawned data would never get a tile, and no creature a rift.
+    const bool bGenerates = RestoreAthenaNavMeshGeneration();
     NavSys->SpawnMissingNavigationData();
     NavSys->ProcessRegistrationCandidates();
     FString Names;
@@ -1906,8 +1909,9 @@ void UAthenaNavSystem::SpawnMissingInvokerNavigationData(UWorld* World)
         Names += FString::Printf(L"%s%s%s", Names.IsEmpty() ? L"" : L", ", *NameOf(reinterpret_cast<UObject*>(NavData)),
             NavData && ANavigationData::HasRuntimeGeneration() ? *FString::Printf(L" (runtime generation %d)", static_cast<int32_t>(NavData->RuntimeGeneration)) : L"");
     }
-    UE_LOG(LogAthenaNavMesh, Log, TEXT("Creative navigation: %s had no navigation data; SpawnMissingNavigationData gave %d for %d agents (%s), main %s, build lock 0x%X"), *NameOf(reinterpret_cast<UObject*>(NavSys)),
-        NavDataSet.Num(), NavSys->SupportedAgents.Num(), *Names, *NameOf(reinterpret_cast<UObject*>(NavSys->GetDefaultNavDataInstance())), static_cast<int32_t>(NavSys->NavBuildingLockFlags));
+    UE_LOG(LogAthenaNavMesh, Log, TEXT("Creative navigation: %s had no navigation data; SpawnMissingNavigationData gave %d for %d agents (%s), main %s, build lock 0x%X, tile generation %s"), *NameOf(reinterpret_cast<UObject*>(NavSys)),
+        NavDataSet.Num(), NavSys->SupportedAgents.Num(), *Names, *NameOf(reinterpret_cast<UObject*>(NavSys->GetDefaultNavDataInstance())), static_cast<int32_t>(NavSys->NavBuildingLockFlags),
+        bGenerates ? TEXT("there") : TEXT("not found"));
 #endif
 }
 
@@ -4063,4 +4067,22 @@ FString UAthenaNavSystem::DescribeNavigationData(UWorld* World)
     return FString::Printf(L"%s has main navigation data %s, %d in all (%s); invokers only %s, auto create %s", *NameOf(reinterpret_cast<UObject*>(NavSys)),
         *NameOf(reinterpret_cast<UObject*>(NavSys->GetDefaultNavDataInstance())), NavSys->NavDataSet.Num(), *Names,
         static_cast<bool>(NavSys->bGenerateNavigationOnlyAroundNavigationInvokers) ? L"true" : L"false", static_cast<bool>(NavSys->bAutoCreateNavigationData) ? L"true" : L"false");
+}
+
+#include "Kismet/GameplayStatics.h" // TEST ONLY
+FString NCTiles(UWorld* World, bool bRebuild)
+{
+    UNavigationSystem* const NavSys = World ? World->GetNavigationSystem() : nullptr; if (!NavSys) return L"no navigation system";
+    static UClass* const BoxClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.AthenaNavInvokerBox");
+    FString Text = FString::Printf(L"build lock 0x%X, octree lock %d", static_cast<int32_t>(NavSys->NavBuildingLockFlags), NavSys->IsNavigationOctreeLocked() ? 1 : 0);
+    if (BoxClass) for (AActor* const Box : UGameplayStatics::GetAllActorsOfClass(World, BoxClass)) { const FVector At = Box->GetTransform().Translation; Text += FString::Printf(L", box %s at %.0f %.0f %.0f", *NameOf(reinterpret_cast<UObject*>(Box)), At.X, At.Y, At.Z); }
+    if (bRebuild) { NavSys->RebuildAll(); Text += L", REBUILT BY THE PROBE"; }
+    for (ANavigationData* const NavData : static_cast<TArray<ANavigationData*>&>(NavSys->NavDataSet))
+    {
+        const uint8_t* const Detour = Finder::ResolveRecastNavMeshTilesLive() ? static_cast<const uint8_t*>(reinterpret_cast<ARecastNavMesh*>(NavData)->GetRecastMesh()) : nullptr;
+        const uint8_t* const Generator = Natives::ANavigationData_NavDataGenerator >= 0 ? *reinterpret_cast<const uint8_t* const*>(reinterpret_cast<const uint8_t*>(NavData) + Natives::ANavigationData_NavDataGenerator) : nullptr;
+        Text += FString::Printf(L", %s: generator %d, detour %d, %d tiles", *NameOf(reinterpret_cast<UObject*>(NavData)), Generator ? 1 : 0, Detour ? 1 : 0, Detour ? CountBuiltTiles(Detour) : -1);
+        if (Generator) { const uint8_t* const Active = Generator + Natives::FRecastNavMeshGenerator_ActiveTiles + 8; Text += FString::Printf(L", %d pending, %d active", *reinterpret_cast<const int32_t*>(Active - 0x20), *reinterpret_cast<const int32_t*>(Active)); }
+    }
+    return Text;
 }

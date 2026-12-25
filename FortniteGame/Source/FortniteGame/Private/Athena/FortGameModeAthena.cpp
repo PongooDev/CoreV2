@@ -3995,6 +3995,7 @@ namespace
 
 static FDefaultLootRows DefaultTierRows{ L"/Game/Items/Datatables/AthenaLootTierData_Client.AthenaLootTierData_Client" };
 static FDefaultLootRows DefaultPackageRows{ L"/Game/Items/Datatables/AthenaLootPackages_Client.AthenaLootPackages_Client" };
+static FDefaultLootRows DefaultRangedWeaponRows{ L"/Game/Athena/Items/Weapons/AthenaRangedWeapons.AthenaRangedWeapons" };
 
 // The tier groups MergeDefaultLootRows gave a table. The tables are rooted (RolledLootTable) and keep the rows for the
 // process, so these stay too.
@@ -4007,6 +4008,24 @@ static bool MergesDefaultLootRows()
     return !AFortGameModeAthena::HasPlaylistDataTables() && AFortGameStateAthena::HasCurrentPlaylist();
 }
 
+// Roots the objects a copied row points at (a weapon's WeaponDurabilityRarity table and charge curve): the garbage collector
+// doesn't see the copies.
+static void RootRowObjects(UScriptStruct* Struct, const void* Row)
+{
+    for (TFieldIterator<UObjectProperty> It(Struct); It; ++It)
+    {
+        UObject* const Object = It->GetObjectPropertyValue(It->ContainerPtrToValuePtr<void>(Row));
+        if (Object && !Object->IsRooted())
+        {
+            Object->AddToRoot();
+        }
+    }
+    for (TFieldIterator<UStructProperty> It(Struct); It; ++It)
+    {
+        RootRowObjects(It->Struct, It->ContainerPtrToValuePtr<void>(Row));
+    }
+}
+
 // Copies the default tables' rows, once per process, before the first playlist's tables replace them.
 static void TakeDefaultLootRows()
 {
@@ -4016,7 +4035,7 @@ static void TakeDefaultLootRows()
         return;
     }
     bTaken = true;
-    for (FDefaultLootRows* Defaults : { &DefaultTierRows, &DefaultPackageRows })
+    for (FDefaultLootRows* Defaults : { &DefaultTierRows, &DefaultPackageRows, &DefaultRangedWeaponRows })
     {
         UDataTable* Table = LoadObject<UDataTable>(nullptr, Defaults->Path);
         UScriptStruct* Struct = Table ? static_cast<UScriptStruct*>(Table->RowStruct) : nullptr;
@@ -4031,8 +4050,33 @@ static void TakeDefaultLootRows()
             Struct->InitializeStruct(Copy);
             Struct->CopyScriptStruct(Copy, Pair.Value);
             Defaults->Rows.Add({ Pair.Key, Copy });
+            if (Defaults == &DefaultRangedWeaponRows)
+            {
+                RootRowObjects(Struct, Copy);
+            }
         }
     }
+}
+
+// ApplyPlaylistDataTables (14.10 0x1F87CC0) empties AthenaRangedWeapons for the rows of the playlist's RangedWeapons too, and
+// 14.10's AthenaCompositeARW_Infiltration (Playlist_Infiltration, Payload's, Playlist_Cobalt_Squads_P_Respawn, Playlist_Respawn_Op_16)
+// has neither rows nor ParentTables: every gun of the match had a magazine of 0. Its other tables (game data, resource rates)
+// have their rows. The default rows are a fallback: if Epic's server had rows of the mode's own, they aren't in the build.
+static void RestoreRangedWeaponRows(int32_t PlaylistId)
+{
+    UDataTable* const Table = DefaultRangedWeaponRows.Rows.Num() > 0 ? LoadObject<UDataTable>(nullptr, DefaultRangedWeaponRows.Path) : nullptr;
+    if (!Table || Table->GetRowMap().Num() > 0 || static_cast<UScriptStruct*>(Table->RowStruct) != DefaultRangedWeaponRows.Struct)
+    {
+        return;
+    }
+    for (const auto& [RowName, Row] : DefaultRangedWeaponRows.Rows)
+    {
+        if (uint8_t* const NewRow = Table->AddRow(RowName))
+        {
+            DefaultRangedWeaponRows.Struct->CopyScriptStruct(NewRow, Row);
+        }
+    }
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: playlist %d's ranged weapon table is empty, the default's %d rows are back"), PlaylistId, Table->GetRowMap().Num());
 }
 
 // The table the match's loot rolls read: from 5.21 the playlist's own (PlaylistTable, which the game mode's
@@ -4367,6 +4411,7 @@ static void ApplyMatchPlaylist(AFortGameModeAthena* Athena)
     }
     if (PlaylistId == TablesPlaylistId)
     {
+        RestoreRangedWeaponRows(PlaylistId);
         ABuildingContainer::InitializeWaitingFloorLoot(Athena->GetWorld(), L"as the match's playlist loaded");
         return;
     }
@@ -4374,6 +4419,7 @@ static void ApplyMatchPlaylist(AFortGameModeAthena* Athena)
     TablesPlaylistId = PlaylistId;
     RebuildFlightPathsFor(Athena, PlaylistId, Previous);
     Athena->ApplyPlaylistDataTables();
+    RestoreRangedWeaponRows(PlaylistId);
     const TPair<UDataTable*, UDataTable*> Tables = PlaylistLootTables(Athena, PlaylistId);
     MergeDefaultLootRows(PlaylistId, Tables);
     if (AFortGameMode::HasLootDataTables() && (Tables.Key || Tables.Value))

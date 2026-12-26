@@ -3402,9 +3402,11 @@ static void TickIslandFile()
 // 14.40's (CL-14550713) are 14.30's byte for byte but for two world and level members eight bytes on.
 // 14.50's (CL-14643651) are 14.40's but for two unreflected UWorld members 0x18 further on, which Core doesn't read here.
 // 14.60's (CL-14786821) are 14.50's, with those members where 14.50 has them.
+// 15.00's (CL-14835335) are 14.60's but for jump tables and GatherGeometry's (0x543A9A0) inlined log line; the waiting tiles are at
+// +0xF0 and 32 bytes each there too.
 // StartIslandTiles runs on 12.x too, UE 4.25, where they weren't: every tile is built there, with the engine's jobs.
 static constexpr uint32_t FirstIslandFileChangelist = 13649278;
-static constexpr uint32_t LastIslandFileChangelist = 14786821;
+static constexpr uint32_t LastIslandFileChangelist = 14835335;
 
 // With the island's fill: its file is read, or, where Core can't use one, only the tile jobs are looked after.
 static void StartIslandFile(ANavigationData* NavData)

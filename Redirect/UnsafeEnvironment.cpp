@@ -143,7 +143,10 @@ static void AddOwnerThroughEnteringJump(std::vector<uintptr_t>& Functions, uintp
 // and many jumps on. Follow the code forward from the possible entries instead. Both the notification and its handler are
 // bound, so an entry is a function whose address a lea takes and that starts with a jmp (28 on 13.40, two get there).
 // What binds a function reaches its body too, through that lea, but in more steps: the nearest entry is the owner.
-static uintptr_t ScatteredOwner(uintptr_t Site)
+// 14.60 (CL-14786821) has 11 of the moved pieces outside the executable sections, 10 in the unused end of .rdata. The way
+// from the notification's entry (0x1C6D0C0) to the title's lea (0xA8AA6E8) runs through the one at 0x8883B85: bWholeImage
+// follows those too. Only for what the executable sections alone don't lead to, so 13.40 to 14.50 resolve as before.
+static uintptr_t ScatteredOwner(uintptr_t Site, bool bWholeImage)
 {
     constexpr size_t MaxInstructions = 4096;
     static const std::vector<uintptr_t> Entries = []
@@ -175,7 +178,7 @@ static uintptr_t ScatteredOwner(uintptr_t Site)
     int32_t Nearest = 0;
     for (const uintptr_t Entry : Entries)
     {
-        const int32_t Steps = Finder::RunsInto(Entry, Site, MaxInstructions);
+        const int32_t Steps = Finder::RunsInto(Entry, Site, MaxInstructions, bWholeImage);
         if (Steps >= 0 && (!Owner || Steps < Nearest))
         {
             Owner = Entry;
@@ -208,9 +211,15 @@ void UnsafeEnvironment::Null()
         {
             return;
         }
-        for (const uintptr_t Ref : TitleRefs)
+        for (const bool bWholeImage : { false, true })
         {
-            Push(Notifications, ScatteredOwner(Ref));
+            for (const uintptr_t Ref : TitleRefs)
+            {
+                if (!bWholeImage || Notifications.empty())
+                {
+                    Push(Notifications, ScatteredOwner(Ref, bWholeImage));
+                }
+            }
         }
         if (Notifications.empty())
         {
@@ -230,7 +239,7 @@ void UnsafeEnvironment::Null()
         {
             if (bScattered)
             {
-                Push(Handlers, ScatteredOwner(Ref));
+                Push(Handlers, ScatteredOwner(Ref, false));
                 continue;
             }
             AddOwner(Handlers, Ref);
@@ -241,6 +250,18 @@ void UnsafeEnvironment::Null()
         }
     }
     std::erase_if(Handlers, [&Notifications](uintptr_t Function) { return std::find(Notifications.begin(), Notifications.end(), Function) != Notifications.end(); });
+
+    if (bScattered && Handlers.empty())
+    {
+        for (const uintptr_t Notification : Notifications)
+        {
+            for (const uintptr_t Ref : Finder::AddressRefs(Notification))
+            {
+                Push(Handlers, ScatteredOwner(Ref, true));
+            }
+        }
+        std::erase_if(Handlers, [&Notifications](uintptr_t Function) { return std::find(Notifications.begin(), Notifications.end(), Function) != Notifications.end(); });
+    }
 
     if (Handlers.empty())
     {

@@ -378,8 +378,11 @@ uintptr_t Finder::TraceFind(uintptr_t From, size_t MaxInstructions, const std::f
     return 0;
 }
 
-int32_t Finder::RunsInto(uintptr_t From, uintptr_t Goal, size_t MaxInstructions)
+int32_t Finder::RunsInto(uintptr_t From, uintptr_t Goal, size_t MaxInstructions, bool bWholeImage)
 {
+    const uintptr_t Base = ImageBase();
+    const uintptr_t ImageEnd = Base + reinterpret_cast<const IMAGE_NT_HEADERS*>(Base + reinterpret_cast<const IMAGE_DOS_HEADER*>(Base)->e_lfanew)->OptionalHeader.SizeOfImage;
+    const auto IsCode = [bWholeImage, Base, ImageEnd](uintptr_t Address) { return IsExecutable(Address) || (bWholeImage && Address >= Base && Address + 16 <= ImageEnd); };
     // Every way on from each instruction: both sides of a branch, and the code addresses moved code loads (mov r64,
     // imm64 or lea r64, [rip+X]) to branch or jump through the stack. Calls return to the next instruction.
     std::unordered_map<uintptr_t, int32_t> Steps = { { From, 0 } };
@@ -394,7 +397,7 @@ int32_t Finder::RunsInto(uintptr_t From, uintptr_t Goal, size_t MaxInstructions)
         }
         const uint8_t* Code = reinterpret_cast<const uint8_t*>(Address);
         hde64s Instruction{};
-        const uint32_t Length = IsExecutable(Address) ? hde64_disasm(Code, &Instruction) : 0;
+        const uint32_t Length = IsCode(Address) ? hde64_disasm(Code, &Instruction) : 0;
         if (!Length || (Instruction.flags & F_ERROR))
         {
             continue;
@@ -420,11 +423,13 @@ int32_t Finder::RunsInto(uintptr_t From, uintptr_t Goal, size_t MaxInstructions)
         }
         else if (Instruction.rex_w && Opcode == 0x8D && Instruction.modrm_mod == 0 && Instruction.modrm_rm == 5)
         {
-            Ways[1] = After + static_cast<int32_t>(Instruction.disp.disp32);
+            // Outside the executable sections it is data's address, not code's.
+            const uintptr_t Loaded = After + static_cast<int32_t>(Instruction.disp.disp32);
+            Ways[1] = IsExecutable(Loaded) ? Loaded : 0;
         }
         for (const uintptr_t Way : Ways)
         {
-            if (Way && IsExecutable(Way) && Steps.emplace(Way, Step + 1).second)
+            if (Way && IsCode(Way) && Steps.emplace(Way, Step + 1).second)
             {
                 Queue.push_back(Way);
             }

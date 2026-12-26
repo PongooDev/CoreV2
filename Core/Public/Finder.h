@@ -173,7 +173,8 @@ namespace Finder
     uintptr_t TraceFind(uintptr_t From, size_t MaxInstructions, const std::function<bool(uintptr_t Instruction)>& Match);
     // The fewest instructions from From to Goal over every path the code can take (both sides of each branch, and
     // moved code's branches through the stack), looking at up to MaxInstructions of them; -1 if Goal isn't reached.
-    int32_t RunsInto(uintptr_t From, uintptr_t Goal, size_t MaxInstructions);
+    // bWholeImage: also through code the packer put in the unused end of a section that isn't an executable one (14.60).
+    int32_t RunsInto(uintptr_t From, uintptr_t Goal, size_t MaxInstructions, bool bWholeImage = false);
 
     uintptr_t ImageBase();
     uintptr_t TextBegin();

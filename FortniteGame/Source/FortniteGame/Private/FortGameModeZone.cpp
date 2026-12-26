@@ -10,6 +10,7 @@
 #include "Athena/CorePapayaMeshRoot.h"
 #include "Athena/CoreSnowMeshRoot.h"
 #include "Athena/FortGameModeAthena.h"
+#include "Athena/FortPlaylistAthena.h"
 #include "Athena/Mutators/FortAthenaMutator_BasicLimitedLives.h"
 #include "Athena/Mutators/FortAthenaMutator_ExternalEmote.h"
 #include "Athena/Mutators/FortAthenaMutator_PerkSystemMutator.h"
@@ -375,7 +376,15 @@ void AFortGameModeZone::FinishWorldInitialization(AFortWorldManager* WorldManage
         // 0x116FA80) answers, which waits while the node type is Unknown, and their OnReady goes on only for Root or
         // Inner. Without a node type the default foundations stay. Epic's match servers took theirs from MeshNode=;
         // "leaf" is an Inner node.
-        if (FindObject<UClass>(nullptr, L"/Game/Athena/Prototype/Blueprints/CalendarProps/BP_CalendarDynamicPOISelect.BP_CalendarDynamicPOISelect_C"))
+        // Not on 14.60: once the event's content is in, BP_Junior_Loader (The Devourer of Worlds, on every Apollo_Terrain)
+        // loads the event's map as soon as the node is Root or Inner, whatever the playlist, and BP_Junior_Scripting's
+        // BeginPlay then blocks Gameplay.Action.Player.PlaceMapMarkerInWorld for the match (GloballyBlockAbilitiesWithTags),
+        // so no player can mark. Epic's match servers were likely no Root or Inner: an event match loads it from the tag
+        // Athena.Playlist.SpecialEvent too, the loader's other branch. The POI actors need none for a match's start there: they
+        // also read the calendar once the playlist is in (UFortAsyncAction_CurrentPlaylistReady).
+        UFortPlaylistManager* const Playlists = Athena->GetPlaylistManager();
+        const bool bHasJuniorEvent = Playlists && Playlists->GetPlaylist(FName(L"Playlist_Junior_32", FNAME_Find));
+        if (!bHasJuniorEvent && FindObject<UClass>(nullptr, L"/Game/Athena/Prototype/Blueprints/CalendarProps/BP_CalendarDynamicPOISelect.BP_CalendarDynamicPOISelect_C"))
         {
             // 11.30's Star Wars event leaves its match's world an Edge (Athena/CoreGalileoMeshRoot.h).
             FCoreGalileoMeshRoot::ResetMeshNode(Athena);

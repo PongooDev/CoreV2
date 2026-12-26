@@ -439,6 +439,11 @@ void AFortMinigame::ClearPlayerInventory(AFortPlayerControllerAthena* PlayerCont
     }
     if (AFortPlayerPawn* FortPawn = Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(PlayerController->GetPawn())))
     {
+        // Nor was the new pawn down (My Island's "Down But Not Out"): health alone leaves a knocked player crawling.
+        if (AFortPlayerPawnAthena* const AthenaPawn = Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(FortPawn)))
+        {
+            AthenaPawn->ForceReviveFromDBNO();
+        }
         const float MaxHealth = FortPawn->GetMaxHealth();
         if (MaxHealth > 0.0f && FortPawn->GetHealth() < MaxHealth)
         {

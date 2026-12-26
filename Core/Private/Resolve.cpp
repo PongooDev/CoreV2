@@ -9488,6 +9488,44 @@ uint8_t* Finder::ImplementationCall(UFunction* Function)
     return reinterpret_cast<uint8_t*>(Implementation);
 }
 
+void* Finder::GrantTransientQuest()
+{
+    // 15.00 (CL-14835335): UFortTransientQuestGameplayAbility::CompleteQuest (0x1CB2800) ends in a jump to the component's
+    // CompleteQuest (0x1FB69C0). UFortPlayerBountyGameplayAbility::BountyPoached (0x1CB07C0) calls its
+    // GrantAndCompleteTransientQuest (0x1FC0230), which binds the function to run once the quest is loaded (0x1FC1A40), and that
+    // calls GrantTransientQuest (0x1FC0390) and then CompleteQuest.
+    UFunction* const CompleteQuest = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortTransientQuestGameplayAbility:CompleteQuest");
+    UFunction* const BountyPoached = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerBountyGameplayAbility:BountyPoached");
+    const uintptr_t AbilityComplete = CompleteQuest ? ParameterlessExecTarget(reinterpret_cast<uintptr_t>(CompleteQuest->GetNativeFunc())) : 0;
+    const uintptr_t AbilityPoached = BountyPoached ? ParameterlessExecTarget(reinterpret_cast<uintptr_t>(BountyPoached->GetNativeFunc())) : 0;
+    const auto CompleteBranches = AbilityComplete ? DecodedDirectBranches(AbilityComplete) : std::vector<std::pair<uintptr_t, uintptr_t>>{};
+    const uintptr_t ComponentComplete = CompleteBranches.empty() ? 0 : CompleteBranches.back().second;
+    for (const std::pair<uintptr_t, uintptr_t>& Branch : ComponentComplete && AbilityPoached ? DecodedDirectBranches(AbilityPoached) : std::vector<std::pair<uintptr_t, uintptr_t>>{})
+    {
+        if (!IsInText(Branch.second) || FunctionStart(Branch.second) != Branch.second)
+        {
+            continue;
+        }
+        for (const std::pair<uintptr_t, uintptr_t>& Bound : DecodedAddressesTaken(Branch.second))
+        {
+            const auto Calls = IsInText(Bound.second) && FunctionStart(Bound.second) == Bound.second ? DecodedDirectCalls(Bound.second) : std::vector<std::pair<uintptr_t, uintptr_t>>{};
+            for (size_t Index = 1; Index < Calls.size(); ++Index)
+            {
+                if (Calls[Index].second == ComponentComplete)
+                {
+                    Log::Info(L"Finder: UFortControllerComponent_TransientQuests::GrantTransientQuest at +0x{:X}", Calls[Index - 1].second - ImageBase());
+                    return reinterpret_cast<void*>(Calls[Index - 1].second);
+                }
+            }
+        }
+    }
+    if (BountyPoached)
+    {
+        Log::Error(L"Finder: UFortControllerComponent_TransientQuests::GrantTransientQuest not found, so no quest can be given in a match");
+    }
+    return nullptr;
+}
+
 uint8_t* Finder::StrippedComplexCustomStatEvent(UFunction* SendComplexCustomStatEvent)
 {
     // 7.20's exec (0x1795C60; 7.40 0x17F6950) steps over the parameters, copies the two tag containers and calls the

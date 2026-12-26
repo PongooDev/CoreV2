@@ -43,6 +43,7 @@
 #include "Pawns/FortPawn.h"
 #include "Misc/CString.h"
 #include "Misc/Char.h"
+#include "Misc/Guid.h"
 #include "Misc/Optional.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "Pawns/FortPlayerPetRepState.h"
@@ -50,6 +51,7 @@
 #include "Weapons/FortWeapon.h"
 #include "Player/FortCheatManager.h"
 #include "Player/FortControllerComponent_Collections.h"
+#include "Player/FortControllerComponent_InventoryService.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerState.h"
 #include "RemoteControlledPawn/FortRemoteControlledPawnAthena.h"
@@ -327,6 +329,18 @@ namespace
         static bool HasHidden() { return Member_bHidden.IsAvailable(); }
     };
 
+    class EFortQuestType
+    {
+        DefineUnrealEnum(EFortQuestType, FortniteGame)
+    };
+
+    struct FFortQuestRewardTableRow
+    {
+        DefineUnrealStruct(FFortQuestRewardTableRow, FortniteGame)
+        DefineUProperty(FName, TemplateId)
+        DefineUProperty(int32_t, Quantity)
+    };
+
     class UFortQuestItemDefinitionObjectives : public UFortItemDefinition
     {
         DefineUnrealClass(UFortQuestItemDefinition, FortniteGame)
@@ -345,6 +359,14 @@ namespace
         // The abilities a quest gives its owner's pawn while it is active (UFortQuestManager::InitializeQuestAbilities).
         DefineUProperty(TAssetPtr<UFortAbilitySet>, QuestAbilitySet)
         static bool HasQuestAbilitySet() { return Member_QuestAbilitySet.IsAvailable(); }
+        DefineUProperty(uint8_t, QuestType)
+        DefineUProperty(UDataTable*, RewardsTable)
+        // 15.00 on: one a character or a bounty gave in the match. It is in no profile.
+        bool IsAthenaTransientQuest() const
+        {
+            static const uint8_t AthenaTransientQuest = EFortQuestType::StaticEnumInfo().FindValue(L"AthenaTransientQuest");
+            return AthenaTransientQuest != Reflection::InvalidEnumValue && Member_QuestType.IsAvailable() && QuestType == AthenaTransientQuest;
+        }
         // 8.00's Party Assist (intact, 12.50 exec +0x2A70F40): whether a party may help with the quest.
         DefineUFunction(CanPartyAssist)
         bool CanPartyAssist()
@@ -1656,6 +1678,24 @@ static FFortQuestObjectiveCompletion& AddPending(UFortQuestManager* QuestManager
     return *Entry;
 }
 
+static void HoldStatsOfQuest(UFortQuestManager* QuestManager, UFortQuestItemDefinitionObjectives* Definition, FStatCounts& Held)
+{
+    TStructArray<FFortMcpQuestObjectiveInfo>& Objectives = Definition->Objectives;
+    TStructArray<FFortQuestObjectiveCompletion>& Pending = QuestManager->PendingChanges;
+    for (int32_t Index = 0; Index < Objectives.Num(); ++Index)
+    {
+        const FString StatName = static_cast<FName>(Objectives[Index].BackendName).ToString();
+        for (int32_t PendingIndex = Pending.Num() - 1; PendingIndex >= 0; --PendingIndex)
+        {
+            if (static_cast<FString&>(Pending[PendingIndex].StatName).Equals(StatName, ESearchCase::IgnoreCase))
+            {
+                Held.Add({ StatName, static_cast<int32_t>(Pending[PendingIndex].Count) });
+                Pending.RemoveAt(PendingIndex);
+            }
+        }
+    }
+}
+
 // 3.0 0xED1EC0 (UFortQuestManager::UpdateStatsForSingleMatchQuests), which ProcessPendingStatEvents (0xEC9030) runs
 // before the pending progress is saved: a quest that must be completed in a single match (bAthenaMustCompleteInSingleMatch)
 // counts its objectives whose pending count reaches the objective's Count, and when fewer than it needs
@@ -1698,21 +1738,24 @@ FStatCounts UFortQuestManager::UpdateStatsForSingleMatchQuests()
         }
         UE_LOG(LogFortQuest, Log, TEXT("UFortQuestManager::UpdateStatsForSingleMatchQuests: %s quest is not completed in this match (%d of %d objectives), its stats are held back"),
             *Definition->GetName(), Completed, Needed);
-        TStructArray<FFortQuestObjectiveCompletion>& Pending = PendingChanges;
-        for (int32_t Index = 0; Index < Objectives.Num(); ++Index)
-        {
-            const FString StatName = static_cast<FName>(Objectives[Index].BackendName).ToString();
-            for (int32_t PendingIndex = Pending.Num() - 1; PendingIndex >= 0; --PendingIndex)
-            {
-                if (static_cast<FString&>(Pending[PendingIndex].StatName).Equals(StatName, ESearchCase::IgnoreCase))
-                {
-                    Held.Add({ StatName, static_cast<int32_t>(Pending[PendingIndex].Count) });
-                    Pending.RemoveAt(PendingIndex);
-                }
-            }
-        }
+        HoldStatsOfQuest(this, Definition, Held);
     }
     return Held;
+}
+
+// The progress of a quest given in the match goes nowhere but its own end (HandleTransientQuestObjectiveCompleted): the profile
+// doesn't have the quest.
+static void HoldTransientQuestStats(UFortQuestManager* QuestManager, FStatCounts& Held)
+{
+    const TArray<UFortQuestItem*>& Quests = QuestManager->CurrentQuests;
+    for (UFortQuestItem* const Quest : Quests)
+    {
+        UFortQuestItemDefinitionObjectives* const Definition = Quest ? Cast<UFortQuestItemDefinitionObjectives>(Quest->GetQuestDefinition()) : nullptr;
+        if (Definition && Definition->IsAthenaTransientQuest())
+        {
+            HoldStatsOfQuest(QuestManager, Definition, Held);
+        }
+    }
 }
 
 static void RestoreHeldStats(UFortQuestManager* QuestManager, const FStatCounts& Held)
@@ -1906,7 +1949,8 @@ static void SaveStatEvents(UFortQuestManager* QuestManager)
         return;
     }
     // As ProcessPendingStatEvents (3.0 0xEC9030) does first.
-    const FStatCounts Held = QuestManager->UpdateStatsForSingleMatchQuests();
+    FStatCounts Held = QuestManager->UpdateStatsForSingleMatchQuests();
+    HoldTransientQuestStats(QuestManager, Held);
     if (Pending.Num() == 0)
     {
         RestoreHeldStats(QuestManager, Held);
@@ -2791,6 +2835,60 @@ static void TriggerPetResponses(AFortPlayerController* PlayerController, uint8_t
     }
 }
 
+// An objective of a quest given in the match is done. With the quest done too, its reward is paid and the backend told: what the
+// quest counts for in the profile (its hidden token) is the backend's. Best guess at the place, as Epic's end of such a quest
+// (UFortMcpProfileAthena::EndBattleRoyaleGameV2's GrantedTransientQuests) has no caller in the build.
+static void HandleTransientQuestObjectiveCompleted(UFortQuestManager* QuestManager, AFortPlayerController* PlayerController, UFortQuestItem* Quest)
+{
+    UFortQuestItemDefinitionObjectives* const Definition = Cast<UFortQuestItemDefinitionObjectives>(Quest->GetQuestDefinition());
+    TStructArray<FFortMcpQuestObjectiveInfo>& Objectives = Definition->Objectives;
+    const int32_t CompletionCount = UFortQuestItemDefinitionObjectives::HasObjectiveCompletionCount() ? static_cast<int32_t>(Definition->ObjectiveCompletionCount) : 0;
+    int32_t Completed = 0;
+    FString Counts;
+    for (int32_t Index = 0; Index < Objectives.Num(); ++Index)
+    {
+        const FString StatName = static_cast<FName>(Objectives[Index].BackendName).ToString();
+        const FFortQuestObjectiveCompletion* const Entry = FindPending(QuestManager, StatName);
+        const int32_t Required = Objectives[Index].Count;
+        const int32_t Count = Entry ? FMath::Min<int32_t>(Entry->Count, Required) : 0;
+        Completed += Count >= Required ? 1 : 0;
+        Counts += FString::Printf(TEXT("%s{\"statName\":\"%s\",\"count\":%d}"), Counts.IsEmpty() ? TEXT("") : TEXT(","), *EscapeJsonString(StatName), Count);
+    }
+    if (Completed < (CompletionCount > 0 ? CompletionCount : Objectives.Num()))
+    {
+        return;
+    }
+    Quest->quest_state = EFortQuestState::GetCompleted();
+    // The same quest may be given again.
+    FStatCounts Held;
+    HoldStatsOfQuest(QuestManager, Definition, Held);
+
+    const UFortResourceItemDefinition* const Currency = UFortControllerComponent_InventoryService::GetDefaultGlobalCurrencyItemDefinition();
+    const FString CurrencyId = Currency ? L"WorldItem:" + Currency->GetName() : FString();
+    int32_t Bars = 0;
+    if (UDataTable* const RewardsTable = Currency ? static_cast<UDataTable*>(Definition->RewardsTable) : nullptr)
+    {
+        for (const TPair<FName, uint8_t*>& Row : RewardsTable->GetRowMap())
+        {
+            const FFortQuestRewardTableRow* const Reward = reinterpret_cast<const FFortQuestRewardTableRow*>(Row.Value);
+            Bars += Reward && static_cast<FName>(Reward->TemplateId).ToString().Equals(CurrencyId, ESearchCase::IgnoreCase) ? static_cast<int32_t>(Reward->Quantity) : 0;
+        }
+    }
+    UE_LOG(LogFortQuest, Log, TEXT("Quests: %s completed %s, given in the match, for %d bars"), *PlayerController->GetName(), *Definition->GetName(), Bars);
+    if (UFortControllerComponent_InventoryService* const InventoryService = UFortControllerComponent_InventoryService::GetInventoryServiceComponent(PlayerController))
+    {
+        InventoryService->PayGlobalCurrency(Bars);
+    }
+    const FString AccountId = AthenaAccountIdOf(QuestManager);
+    if (!AccountId.IsEmpty())
+    {
+        const FGuid Id = FGuid::NewGuid();
+        AFortGameModeAthena::SendPlayerProgress(TEXT("A quest given in the match"), FString::Printf(TEXT("/fortnite/api/game/v2/profile/%s/dedicated_server/UpdateQuests?profileId=athena&rvn=-1"), *AccountId),
+            FString::Printf(TEXT("{\"build\":%u,\"reportId\":\"%08X%08X%08X%08X\",\"advance\":[],\"grantedTransientQuests\":[{\"templateId\":\"Quest:%s\",\"objectives\":[%s]}]%s}"), Packed::Changelist(), Id.A, Id.B, Id.C, Id.D,
+                *EscapeJsonString(Definition->GetName()), *Counts, *AFortGameModeAthena::MatchSourceJson()));
+    }
+}
+
 // 1.9.1 0x8CAC40 (SendStatEventWithTags): every active quest's objectives of its current stage that listen to the
 // event (its stat row or an alternative, an item event's item, or the custom stat itself, and the row's condition)
 // add the event's count to the quest manager's pending progress for their BackendName, once per name; the player's
@@ -2857,6 +2955,7 @@ static void SendStatEventToQuests(UFortQuestManager* This, const void* CustomSta
     TArray<FName>* UpdatedThisMatch = nullptr;
 
     TArray<FName> Processed;
+    TArray<UFortQuestItem*> TransientQuests;
     bool bMatchedObjective = false;
     const TArray<UFortQuestItem*>& Quests = This->CurrentQuests;
     for (int32_t QuestIndex = 0; QuestIndex < Quests.Num(); ++QuestIndex)
@@ -3023,6 +3122,10 @@ static void SendStatEventToQuests(UFortQuestManager* This, const void* CustomSta
                 bFlush = true;
                 NewCount = Required;
                 bLastEventCompletedObjective = true;
+                if (Definition->IsAthenaTransientQuest())
+                {
+                    TransientQuests.AddUnique(Quest);
+                }
             }
             if (Cast<AFortPlayerControllerAthena>(PlayerController))
             {
@@ -3038,6 +3141,13 @@ static void SendStatEventToQuests(UFortQuestManager* This, const void* CustomSta
         UE_LOG(LogFortQuest, Log, TEXT("SendStatEvent for %s: %d objective(s) listening to event %s%s%s%s"), *This->GetName(), Processed.Num(),
             DirectQuest ? *DirectStatObjective.ToString() : bCustom ? *static_cast<FName>(CustomStat->RowName).ToString() : *EFortQuestObjectiveStatEvent{ Type }.ToString(), bFlush ? L" (flushed)" : L"",
             AssistedQuest ? L", Party Assist from " : L"", AssistedQuest ? *AssistingController->GetName() : L"");
+    }
+    // Last: what they pay is an event of its own.
+    for (UFortQuestItem* const Quest : TransientQuests)
+    {
+        HandleTransientQuestObjectiveCompleted(This, PlayerController, Quest);
+        bLastEventMatchedObjective = true;
+        bLastEventCompletedObjective = true;
     }
     bLastEventFlushed = bFlush && Processed.Num() > 0;
     if (bLastEventFlushed && !Cast<AFortPlayerControllerAthena>(PlayerController))

@@ -26,6 +26,7 @@
 #include "Packed.h"
 #include "Pawns/FortPawn.h"
 #include "Player/FortControllerComponent_InventoryService.h"
+#include "Player/FortControllerComponent_TransientQuests.h"
 #include "Player/FortPlayerControllerZone.h"
 #include "Quests/FortQuestManager.h"
 #include "Athena/FortPlayerControllerAthenaXPComponent.h"
@@ -1120,6 +1121,12 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
         GameState->OnPostEarnedKill(KillerState);
         SendEarnedEliminationEvent(KillerState, DeadPawn);
         UFortControllerComponent_InventoryService::GenerateCurrencyOnPawnDeath(Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(DeadPawn)));
+    }
+    AthenaState->BroadcastPawnDied(DeadPawn, KillerState, DamageCauser, Damage);
+    // The death took the bounty's ability, whose end would have forgotten the target: one who comes back may hunt again.
+    if (UFortControllerComponent_TransientQuests* const TransientQuests = UFortControllerComponent_TransientQuests::Get(this))
+    {
+        TransientQuests->TrackedHunterBountyTarget = nullptr;
     }
     AFortAthenaMutator_Payback::NotifyDeadStateChanged(GameState, AthenaState, true);
     if (bRespawning)

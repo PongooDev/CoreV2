@@ -28,6 +28,7 @@
 #include "StatManager.h"
 #include "Templates/Casts.h"
 #include "TimerManager.h"
+#include "UObject/StructOnScope.h"
 #include "UObject/UObjectIterator.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerController, Log, All);
@@ -720,6 +721,26 @@ void AFortPlayerStateAthena::SetDeathInfo(const FDeathInfo& InDeathInfo)
 #endif
 }
 
+// Who downed a player counts as the one who eliminated them, as everywhere.
+void AFortPlayerStateAthena::BroadcastPawnDied(AFortPawn* DeadPawn, AFortPlayerStateAthena* Eliminator, AActor* DamageCauser, float Damage)
+{
+#if WITH_SERVER_CODE
+    if (!Member_OnPawnDiedDelegate.IsAvailable() || !FPawnDamageData::StaticStruct())
+    {
+        return;
+    }
+    // The signature's one parameter, by reference, so the struct's memory is the parameters'.
+    FStructOnScope PawnDamageInfo(FPawnDamageData::StaticStruct());
+    FPawnDamageData& Data = *reinterpret_cast<FPawnDamageData*>(PawnDamageInfo.GetStructMemory());
+    Data.DamagedActor = reinterpret_cast<AActor*>(DeadPawn);
+    Data.Damage = Damage;
+    Data.InstigatedBy = Eliminator ? Cast<AController>(reinterpret_cast<UObject*>(Eliminator->GetOwner())) : nullptr;
+    Data.DamageCauser = DamageCauser;
+    const FMulticastScriptDelegate& Delegate = OnPawnDiedDelegate;
+    Delegate.ProcessMulticastDelegate(PawnDamageInfo.GetStructMemory());
+#endif
+}
+
 AActor* AFortPlayerStateAthena::StoreDeath(AFortPawn* DeadPawn, AController* InstigatedBy)
 {
 #if WITH_SERVER_CODE
@@ -792,6 +813,7 @@ AActor* AFortPlayerStateAthena::StoreDeath(AFortPawn* DeadPawn, AController* Ins
     {
         KillerState->ClientReportKill(this);
     }
+    BroadcastPawnDied(DeadPawn, KillerState, nullptr, 0.0f);
     return Eliminator;
 #else
     return nullptr;

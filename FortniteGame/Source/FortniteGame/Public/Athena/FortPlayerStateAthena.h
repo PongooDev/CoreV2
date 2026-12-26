@@ -182,6 +182,16 @@ class ETeamMemberState
     DefineUEnumValue(None)
 };
 
+// The event of OnPawnDiedDelegate.
+struct FPawnDamageData
+{
+    DefineUnrealStruct(FPawnDamageData, FortniteGame)
+    DefineUProperty(AActor*, DamagedActor)
+    DefineUProperty(float, Damage)
+    DefineUProperty(AController*, InstigatedBy)
+    DefineUProperty(AActor*, DamageCauser)
+};
+
 // Battle Royale's player state (from 1.7.2).
 class AFortPlayerStateAthena : public AFortPlayerStateZone
 {
@@ -439,6 +449,11 @@ public:
     // AFortPlayerControllerAthena::OnPawnDied stores for a player's. Returns the eliminator: the downer or InstigatedBy, by
     // the player state, or by the pawn where there is none; null for nobody. The eliminator's client is told of the kill.
     AActor* StoreDeath(AFortPawn* DeadPawn, AController* InstigatedBy);
+
+    // From 15.00: the bounties' Blueprints hear of the target's and the hunters' deaths by it.
+    DefineUProperty(FMulticastScriptDelegate, OnPawnDiedDelegate)
+    // Core's name: OnPawnDiedDelegate's broadcast, which no code left in the build makes.
+    void BroadcastPawnDied(AFortPawn* DeadPawn, AFortPlayerStateAthena* Eliminator, AActor* DamageCauser, float Damage);
 
     // From 6.00 (CL-4402180) the squad bar's states are the death info's: the player state's GetDeathInfo, IsPlayerDead
     // and IsSquadDead are new there, and the HUD's team member widget (UAthenaPlayerInfoBase::SetPlayerState, 6.00

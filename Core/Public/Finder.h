@@ -1315,6 +1315,8 @@ namespace Finder
     bool IsStrippedServerDropAllItems(uintptr_t Function);
     // The function's one direct call whose target Stripped accepts; null with none or several.
     uint8_t* StrippedCallIn(uintptr_t Function, bool (*Stripped)(uintptr_t));
+    // UFortControllerComponent_TransientQuests::GrantTransientQuest (from 15.00, not reflected); null when it isn't there.
+    void* GrantTransientQuest();
     // StrippedCallIn for an exec: its call of the native's stripped body.
     uint8_t* StrippedBodyCall(UFunction* Function, bool (*Stripped)(uintptr_t));
     // The multicast delegate UFortControllerComponent_Ghost::HandleAbilityEnded unbinds itself from, in the component's

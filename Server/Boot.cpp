@@ -129,6 +129,7 @@
 #include "Building/BuildingContainer.h"
 #include "Building/BuildingFoundation.h"
 #include "Building/BuildingGameplayActorSpawnMachine.h"
+#include "Building/BuildingGameplayActorTransientQuest.h"
 #include "Building/BuildingItemCollectorActor.h"
 #include "Building/BuildingPhoenixItemCollectorActor.h"
 #include "Minigame/FortMinigameScoreRegistry.h"
@@ -868,6 +869,8 @@ static void InstallHooks()
             UFortControllerComponent_Collections::HookNatives();
             // 15.00+: bars for the match's place.
             UFortControllerComponent_InventoryService::HookNatives();
+            // 15.00+: the bounty boards say whether there is a bounty.
+            ABuildingGameplayActorTransientQuest::HookNatives();
             // A special event's bus (12.61's Device): the boarding player's pawn goes.
             AFortPlayerStateZone::HookVTables();
             // 14.20+'s Party Royale: a player who joins or dies is queued for a pawn (stripped, #1241).

@@ -1263,7 +1263,9 @@ static bool FindDropGround(UFortServerBotManagerAthena* Manager, const FBox& Box
 // with the lists Core makes. The query itself can't run there: Epic's server has the island's navmesh as the lists are set
 // up (13.00 CachePointsOnNavMesh 0x1E33910 waits for it), Core's isn't there yet, not even a saved one, so the ground under
 // each point comes from a trace instead of the query's navmesh projection. All of it takes 70 to 90 ms, once, as the bots
-// mutator begins play (13.00, 26 POIs): before the first bot spawns.
+// mutator begins play (13.00, 26 POIs): before the first bot spawns. Where a level brought Epic's own mesh (14.40 with the
+// server assets' Apollo_Nav_Gameplay) it is there by now, and only the points on it are kept, as the query's projection
+// does: the trace also finds the crowns of Weeping Woods' giant trees, 15 to 19 m up, where Epic's mesh has nothing.
 static void AddPOIQueryGridLocations(UFortServerBotManagerAthena* Manager, const FBox& Box, uint8_t WaterTraceType, TArray<FVector>& OutLocations)
 {
 #if WITH_SERVER_CODE
@@ -1284,6 +1286,10 @@ static void AddPOIQueryGridLocations(UFortServerBotManagerAthena* Manager, const
     // UEnvQueryGenerator_SimpleGrid::GenerateItems (UE 4.26).
     const int32_t ItemCount = static_cast<int32_t>(GridSize * 2.0f / SpaceBetween) + 1;
     const FVector Center((Box.Min.X + Box.Max.X) * 0.5f, (Box.Min.Y + Box.Max.Y) * 0.5f, 0.0f);
+    AFortGameModeAthena* const GameMode = Manager->CachedGameMode;
+    UWorld* const World = GameMode ? GameMode->GetWorld() : nullptr;
+    TArray<FVector> OnGround;
+    TArray<FVector> OnNavMesh;
     for (int32_t X = 0; X < ItemCount; ++X)
     {
         for (int32_t Y = 0; Y < ItemCount; ++Y)
@@ -1293,10 +1299,17 @@ static void AddPOIQueryGridLocations(UFortServerBotManagerAthena* Manager, const
             if (Point.X > Box.Min.X && Point.X < Box.Max.X && Point.Y > Box.Min.Y && Point.Y < Box.Max.Y
                 && FindDropGround(Manager, Box, Point.X, Point.Y, WaterTraceType, Ground))
             {
-                OutLocations.Add(Ground);
+                OnGround.Add(Ground);
+                FVector Projected;
+                if (ProjectToBotNavMesh(World, Ground, Projected))
+                {
+                    OnNavMesh.Add(Projected);
+                }
             }
         }
     }
+    // None on it: no navmesh yet (Core's own is made after the lists), or none in this volume.
+    OutLocations.Append(OnNavMesh.Num() > 0 ? OnNavMesh : OnGround);
 #endif
 }
 

@@ -161,7 +161,8 @@ def extract(folder, paks, prev, engine):
               'raw:' + mask + '.uasset', 'raw:' + mask + '.uexp']
     # This season's quests: their objectives hold the location tags they count with.
     season = os.path.basename(folder).split('.')[0]
-    want = re.compile(r'/quests/.*(season%s/|_s%s_).*\.uasset$' % (season, season), re.I)
+    # From 15.00 they are in the season's own game feature.
+    want = re.compile(r'(/quests/.*(season%s/|_s%s_)|/battlepasss%s/content/items/questitems/).*\.uasset$' % (season, season, season), re.I)
     quests = [f for f in files if want.search(f)]
     # Places that are plain mesh actors (mesh_actors), which only their levels' own JSON tells apart: the Sentinels, 14.10's panther
     # statue and the land of Stark Industries.
@@ -317,14 +318,17 @@ class Build:
         s.regions = collections.defaultdict(list)
         s.mask, s.W, s.N = None, float(s.info.get('mapwidth', 259840)), 0
         base = s.folder + '/json/' + MAPNAME + '_Minimap_Discoverabilty'
-        if not os.path.exists(base + '.uexp'):
+        # From 14.40 the package is one chunk of an IoStore container: no .uexp, and its bulk data's offset still counts the
+        # header the container left out.
+        single = os.path.exists(base + '.uasset') and not os.path.exists(base + '.uexp')
+        if not single and not os.path.exists(base + '.uexp'):
             s.notes.append('no discovery mask'); return
-        head, d = os.path.getsize(base + '.uasset'), open(base + '.uexp', 'rb').read()
+        head, d = os.path.getsize(base + '.uasset'), open(base + ('.uasset' if single else '.uexp'), 'rb').read()
         for n in (4096, 2048, 1024, 512):
             c, at = n * n, -1
             pair = struct.pack('<ii', c, c)
             while (at := d.find(pair, at + 1)) >= 0:
-                if at >= 4 and struct.unpack_from('<q', d, at + 8)[0] == head + at + 16 and at + 16 + c <= len(d):
+                if at >= 4 and at + 16 + c <= len(d) and (struct.unpack_from('<q', d, at + 8)[0] > 0 if single else struct.unpack_from('<q', d, at + 8)[0] == head + at + 16):
                     s.mask, s.N = d[at + 16:at + 16 + c], n
                     break
             if s.mask: break

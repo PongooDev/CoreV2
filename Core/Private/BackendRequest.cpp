@@ -136,17 +136,36 @@ static FResponse Exchange(const wchar_t* Verb, const FString& Path, const FStrin
         WinHttpQueryHeaders(Request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &Status, &Size, WINHTTP_NO_HEADER_INDEX);
         Response.Status = Status;
         DWORD Available = 0;
-        while (WinHttpQueryDataAvailable(Request, &Available) && Available > 0)
+        bool bReadToEnd = false;
+        while ((bReadToEnd = WinHttpQueryDataAvailable(Request, &Available) != FALSE) && Available > 0)
         {
             const int32_t Offset = Response.Content.AddUninitialized(static_cast<int32_t>(Available));
             DWORD Read = 0;
             if (!WinHttpReadData(Request, Response.Content.GetData() + Offset, Available, &Read) || Read == 0)
             {
                 Response.Content.RemoveAt(Offset, static_cast<int32_t>(Available));
+                bReadToEnd = false;
                 break;
             }
             // Read is at most Available: what wasn't filled goes.
             Response.Content.RemoveAt(Offset + static_cast<int32_t>(Read), static_cast<int32_t>(Available - Read));
+        }
+        // The loop's end, false: the connection broke or timed out, or a chunked body stopped short. One with a
+        // Content-Length that the backend closes too early ends as a whole one does (WinHTTP only answers 0 bytes
+        // available), so its length is compared as well. No answer either way: an island's checkout that lost all of its
+        // file read as "no file yet", which loads the default island and saves it over the player's.
+        const DWORD ReadError = bReadToEnd ? ERROR_SUCCESS : GetLastError();
+        DWORD ContentLength = 0;
+        Size = sizeof(ContentLength);
+        const bool bHasLength = WinHttpQueryHeaders(Request, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &ContentLength, &Size, WINHTTP_NO_HEADER_INDEX);
+        // A refusal stays one, whatever is left of its text, and a 204 has no body whatever its headers say. The length is the
+        // body's as it is sent: Core asks for no compression, so WinHTTP and the backend leave it as it is.
+        const bool bHasBody = Status >= 200 && Status < 300 && Status != HTTP_STATUS_NO_CONTENT;
+        if (bHasBody && (!bReadToEnd || (bHasLength && static_cast<DWORD>(Response.Content.Num()) < ContentLength)))
+        {
+            Log::Warning(L"Backend: the answer from {} was cut off after {} bytes (HTTP {}, WinHTTP error {}), taken as none", *Url, Response.Content.Num(), Status, ReadError);
+            Response.Status = 0;
+            Response.Content.Empty();
         }
     }
     else

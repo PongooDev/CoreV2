@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Athena/FortPoiVolume.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
+#include "Athena/AI/FortAthenaPatrolPath.h"
 #include "Athena/FortArenaCamera.h"
 #include "Athena/FortControllerComponent_MapDiscoverability.h"
 #include "Athena/FortGameStateAthena.h"
@@ -145,6 +146,10 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 // out from 9.00's plots and 10.00's and 10.31's saved sizes. Season 11 has no Epic's to compare with.
 namespace
 {
+    // 15.00 (Chapter 2 Season 5). What the file does from there on only is gated by it, so the earlier builds' volumes, checked
+    // against Epic's own, stay where they are.
+    constexpr uint32_t Season15Changelist = 14835335;
+
     // A place in the world the data ties to a subject.
     struct FPlace
     {
@@ -470,6 +475,9 @@ namespace
         const FGameplayTagContainer* Tags = nullptr;
     };
 
+    // Where UModel keeps its faces (ModelGeometry).
+    struct FModelGeometry;
+
     // A streamed plot, with its level's asset name's words.
     struct FPlot
     {
@@ -532,6 +540,9 @@ namespace
         TMap<FName, TArray<FPlace>> TaggedPlots;
         // Every plot the world settings list, tagged or not, as a volume's shape was tested against them (FitToPlots).
         TArray<FMapPlot> MapPlots;
+        // 15.00 on: the same list where the map's world settings have no tags, the HLOD sublevel's (FindWithinPlotTags). Apart from
+        // MapPlots and TaggedPlots, as the quest indicator data's places are Epic's own and come first.
+        TArray<FMapPlot> SublevelPlots;
         // Season 11's sources are used (UsesMapPoiData).
         bool bMapPoiData = false;
         // What this run can't place is tried again when the match starts.
@@ -551,6 +562,7 @@ namespace
         FString QuestSource;
         // UModel::Bounds' offset (ModelBoundsOffset).
         ptrdiff_t ModelBounds = -1;
+        const FModelGeometry* Geometry = nullptr;
         // A run for one level shown in the match (AFortPoiVolume::HandleLevelShown): only its actors are walked.
         const ULevel* OnlyLevel = nullptr;
         // The boxes of the volumes already placed (Epic's brush or Core's), by the place their Athena.Location tags name
@@ -661,6 +673,24 @@ static void GatherPlots(UWorld* World, FWorldData& Data)
             Data.TaggedPlots.FindOrAdd(Tags->GameplayTags[Index].TagName).Add(Plot);
         }
         Data.Plots.Add({ Plot, Words(Name), LevelToStream, Loaded });
+    }
+    const bool bSublevels = !Data.OnlyLevel && PlotTags.Num() == 0 && Packed::Changelist() >= Season15Changelist && AFortWorldSettings::HasBuildingFoundationTags();
+    for (ULevelStreaming* const Streaming : bSublevels ? static_cast<TArray<ULevelStreaming*>&>(World->StreamingLevels) : TArray<ULevelStreaming*>())
+    {
+        // A level's world settings are the first of its actors. The engine's actor iterators leave out a sublevel's.
+        const ULevel* const Level = Streaming ? static_cast<ULevel*>(Streaming->LoadedLevel) : nullptr;
+        AFortWorldSettings* const SublevelSettings = Level && Level->GetActors().Num() > 0 && Level->GetActors()[0] ? Cast<AFortWorldSettings>(Level->GetActors()[0]) : nullptr;
+        if (!SublevelSettings)
+        {
+            continue;
+        }
+        TStructArray<FBuildingFoundationStreamingData>& StreamingData = SublevelSettings->BuildingFoundationStreamingData;
+        for (int32_t Plot = 0; Plot < StreamingData.Num(); ++Plot)
+        {
+            FBuildingFoundationStreamingData& Entry = StreamingData[Plot];
+            FGameplayTagContainer& Tags = Entry.GameplayTags;
+            Data.SublevelPlots.Add({ Entry.FoundationLocation, &Tags });
+        }
     }
     // A tagged plot that streams no level now (9.00's The Block, whose level changes): its foundation's location.
     for (const int32_t Index : Untaken)
@@ -1857,16 +1887,29 @@ static bool FindQuestIndicatorLocation(const AFortPoiVolume* Volume, const FWorl
     {
         return Place.Events.ContainsByPredicate([&Events](const FString& Event) { return Events.Contains(Event); });
     };
-    const auto Pick = [&Data](const auto& Matches) -> const FQuestLocation*
+    // 15.00's nine Bigfoot volumes share a tag, and the table has nine entries with it: each volume takes one, by its name's turn.
+    int32_t Turn = 0;
+    if (Packed::Changelist() >= Season15Changelist && Volume->LocationTags.Num() > 0)
     {
+        const TArray<const AFortPoiVolume*>* const Same = Data.SameTag.Find(Volume->LocationTags.GameplayTags[0].TagName);
+        Turn = Same ? FMath::Max(Same->Find(Volume), 0) : 0;
+    }
+    const auto Pick = [&Data, Turn](const auto& Matches) -> const FQuestLocation*
+    {
+        const FQuestLocation* Last = nullptr;
+        int32_t Left = Turn;
         for (const FQuestLocation& Place : Data.QuestLocations)
         {
             if (Matches(Place))
             {
-                return &Place;
+                Last = &Place;
+                if (Left-- == 0)
+                {
+                    break;
+                }
             }
         }
-        return nullptr;
+        return Last;
     };
     const FQuestLocation* Found = nullptr;
     const wchar_t* How = L"";
@@ -2567,6 +2610,9 @@ static bool FindKindInPlace(const AFortPoiVolume* Volume, const FWorldData& Data
 }
 
 static FVector BrushExtentOf(const AFortPoiVolume* Volume, ptrdiff_t BoundsOffset, FVector& OutOrigin);
+static FVector BrushScaleOf(const AFortPoiVolume* Volume, const FVector& BrushExtent);
+static FVector ScaledBy(const FVector& Point, const FVector& Scale);
+static TArray<TArray<FVector>> FootprintOf(const UObject* Model, const FModelGeometry& Geometry, ptrdiff_t BoundsOffset);
 
 // A quest volume drawn round a thing that stands turned in its own level: 14.00's Athena.Quests.Location.Quinjet in
 // Apollo_3x3_quinjet_a, round a jet turned 30 and 500 off the level's origin. The saved size is the squared diagonal of the
@@ -3368,14 +3414,211 @@ static bool FindLevelNames(const FPlaceQuery& Query, FResolved& Resolved, FStrin
     return Resolved.Places.Num() > 0;
 }
 
+// 15.00's three surface hubs (Athena.Location.UnNamedPOI.SurfaceHubIO.D1): brushes of 80 by 80 by 10 units scaled some 45 times,
+// each axis by its own amount, which the one saved size doesn't give. At the mean of the three the box is above the hub's roof, as
+// the brush lies below its actor. So each is the box of the plot its map entry stands on, the hub's own level (Apollo_5x9_accessHub_a).
+static bool FindSurfaceHub(const FPlaceQuery& Query, FResolved& Resolved, FString& Reason)
+{
+    FVector Marked;
+    FString MarkedSource;
+    bool bPivot = false;
+    if (!HasTagUnder(Query.Volume, L"Athena.Location.UnNamedPOI.SurfaceHubIO.") || !FindQuestIndicatorLocation(Query.Volume, Query.Data, Marked, bPivot, MarkedSource))
+    {
+        return false;
+    }
+    const FPlot* Nearest = nullptr;
+    float NearestDistance = 10000.0f;
+    for (const FPlot& Plot : Query.Data.Plots)
+    {
+        const FVector Middle = Plot.Place.Box.GetCenter();
+        const float Distance = std::hypot(Middle.X - Marked.X, Middle.Y - Marked.Y);
+        if (Distance < NearestDistance && ContainsSequence(Plot.Words, { L"access", L"hub" }))
+        {
+            Nearest = &Plot;
+            NearestDistance = Distance;
+        }
+    }
+    if (!Nearest)
+    {
+        return false;
+    }
+    Resolved.Places.Add({ Nearest->Place.Name, Nearest->Place.Box, Nearest->Place.Origin });
+    Resolved.Source = FString::Printf(L"its hub's plot, by %s at %s", *MarkedSource, *Describe(Marked));
+    Resolved.bExact = true;
+    Resolved.Kind = L"its own plot";
+    return true;
+}
+
+// 15.00 on: where the brush's outline holds the plots its tag is on and no other, for a volume no quest data has. Its plots were
+// tagged by the volume (FitToPlots), so the outline fits in few spots: the middle one of them. On 15.00 that is the farmland, whose
+// brush was drawn again, to within 3,600 of its 36,000 and the Mandalorian's part of the desert to within 1,000 of its 82,000.
+static bool FindWithinPlotTags(const FPlaceQuery& Query, FResolved& Resolved, FString& Reason)
+{
+    if (Query.Data.SublevelPlots.Num() == 0 || !Query.Data.Geometry || Query.Volume->LocationTags.Num() != 1)
+    {
+        return false;
+    }
+    const FGameplayTag& Tag = Query.Volume->LocationTags.GameplayTags[0];
+    FBox Holds;
+    for (const FMapPlot& Plot : Query.Data.SublevelPlots)
+    {
+        if (Plot.Tags->GameplayTags.Contains(Tag))
+        {
+            Holds += Plot.Location;
+        }
+    }
+    FVector Origin;
+    const FVector Extent = BrushExtentOf(Query.Volume, Query.Data.ModelBounds, Origin);
+    const FVector Scale = BrushScaleOf(Query.Volume, Extent);
+    // A few plots close together leave it anywhere round them.
+    if (!Holds.IsValid || Holds.GetExtent().X < Extent.X * Scale.X * 0.4f || Holds.GetExtent().Y < Extent.Y * Scale.Y * 0.4f)
+    {
+        return false;
+    }
+    TArray<TArray<FVector>> Faces = FootprintOf(reinterpret_cast<const UObject*>(static_cast<UModel*>(Query.Volume->Brush)), *Query.Data.Geometry, Query.Data.ModelBounds);
+    FBox Outline;
+    for (TArray<FVector>& Face : Faces)
+    {
+        for (FVector& Point : Face)
+        {
+            Point = ScaledBy(Point, Scale);
+            Outline += Point;
+        }
+    }
+    if (!Outline.IsValid)
+    {
+        return false;
+    }
+    // The faces of a brush are convex: a point is inside one when it is on the same side of all its edges.
+    const auto IsInside = [&Faces](float X, float Y)
+    {
+        return Faces.ContainsByPredicate([X, Y](const TArray<FVector>& Face)
+        {
+            bool bLeft = false;
+            bool bRight = false;
+            for (int32_t Index = 0; Index < Face.Num(); ++Index)
+            {
+                const FVector& From = Face[Index];
+                const FVector& To = Face[(Index + 1) % Face.Num()];
+                const float Side = (To.X - From.X) * (Y - From.Y) - (To.Y - From.Y) * (X - From.X);
+                bLeft |= Side > 0.0f;
+                bRight |= Side < 0.0f;
+            }
+            return !(bLeft && bRight);
+        });
+    };
+    // Epic's volumes stand on the editor's grid, the plots on 512 of it.
+    constexpr float Step = 512.0f;
+    TArray<FVector> Spots;
+    FVector Sum;
+    for (float X = Holds.Max.X - Outline.Max.X; X <= Holds.Min.X - Outline.Min.X; X += Step)
+    {
+        for (float Y = Holds.Max.Y - Outline.Max.Y; Y <= Holds.Min.Y - Outline.Min.Y; Y += Step)
+        {
+            const bool bFits = !Query.Data.SublevelPlots.ContainsByPredicate([&](const FMapPlot& Plot)
+            {
+                return IsInside(Plot.Location.X - X, Plot.Location.Y - Y) != Plot.Tags->GameplayTags.Contains(Tag);
+            });
+            if (bFits)
+            {
+                Spots.Add(FVector(X, Y, Holds.Min.Z));
+                Sum = Sum + Spots[Spots.Num() - 1];
+            }
+        }
+    }
+    if (Spots.Num() == 0)
+    {
+        return false;
+    }
+    const FVector Middle = Sum * (1.0f / Spots.Num());
+    FVector Best = Spots[0];
+    for (const FVector& Spot : Spots)
+    {
+        Best = (Spot - Middle).SizeSquared() < (Best - Middle).SizeSquared() ? Spot : Best;
+    }
+    Resolved.Places.Add({ L"plot tags", FBox(Best, Best), Best });
+    Resolved.Source = FString::Printf(L"the plots tagged %s, which its outline holds at %d spots round %s", *Tag.TagName.ToString(), Spots.Num(), *Describe(Best));
+    Resolved.bFromLandmark = true;
+    Resolved.bPivot = true;
+    Resolved.Kind = L"its outline round its plots";
+    return true;
+}
+
+// 15.00's characters are listed by the places they are met at (UFortTandemCharacterData::POILocations), and one who stands a little
+// outside a place has a small volume of its own there, named for that place: Athena.Location.POI.Tandem.PleasantPark is round Dummy,
+// 35 m east of Pleasant Park. A character stands on a patrol path tagged Athena.AI.SpawnLocation.Tandem.<name>, so the volume is
+// round the path nearest to the place it names of those in no place. On 15.00 that is a character listing the volume's tag for each of
+// the nine, and the one of them the quest location table has (PretzelRestaurant_P) stands there. No other source: the place's own plots
+// aren't where the character is.
+static bool FindCharacterPlace(const FPlaceQuery& Query, FResolved& Resolved, FString& Reason)
+{
+    static const FString CharacterPart = L".Tandem.";
+    const FString TagName = Query.Volume->LocationTags.Num() > 0 ? Query.Volume->LocationTags.GameplayTags[0].TagName.ToString() : FString();
+    const int32_t Part = TagName.Find(*CharacterPart, ESearchCase::CaseSensitive);
+    if (Part < 0 || !TagName.StartsWith(L"Athena.Location.", ESearchCase::CaseSensitive))
+    {
+        return false;
+    }
+    Resolved.Kind = L"its character's path";
+    const TArray<FBox>* const Named = Query.Data.PlacedPlaces.Find(TagName.Mid(Part + CharacterPart.Len()).ToLower());
+    if (!Named || !AFortAthenaPatrolPath::StaticClass() || !AFortAthenaPatrolPath::HasGameplayTags())
+    {
+        Reason = L"the place its character is met near isn't placed";
+        return true;
+    }
+    const auto DistanceTo = [](const FBox& Box, const FVector& Point)
+    {
+        return std::hypot(FMath::Max(FMath::Max(Box.Min.X - Point.X, Point.X - Box.Max.X), 0.0f), FMath::Max(FMath::Max(Box.Min.Y - Point.Y, Point.Y - Box.Max.Y), 0.0f));
+    };
+    TArray<FBox> Places;
+    for (AActor* Actor : GetActorsOf<AFortPoiVolume>(Query.Data.World, Query.Data.OnlyLevel))
+    {
+        const AFortPoiVolume* const Volume = static_cast<const AFortPoiVolume*>(Actor);
+        const FBox Box = Volume && IsMapPoi(Volume) && !Volume->DescribeLocationTags().Contains(*CharacterPart) ? Volume->GetShapeBox() : FBox();
+        if (Box.IsValid)
+        {
+            Places.Add(Box);
+        }
+    }
+    const AActor* Nearest = nullptr;
+    float NearestDistance = 25000.0f;
+    for (AActor* Path : GetActorsOf<AFortAthenaPatrolPath>(Query.Data.World, Query.Data.OnlyLevel))
+    {
+        if (!Path || !static_cast<AFortAthenaPatrolPath*>(Path)->GameplayTags.GameplayTags.ContainsByPredicate([](const FGameplayTag& Tag) { return Tag.TagName.ToString().StartsWith(L"Athena.AI.SpawnLocation.Tandem.", ESearchCase::CaseSensitive); }))
+        {
+            continue;
+        }
+        const FVector Location = Path->GetTransform().Translation;
+        const float Distance = DistanceTo((*Named)[0], Location);
+        if (Distance < NearestDistance && !Places.ContainsByPredicate([&](const FBox& Box) { return DistanceTo(Box, Location) == 0.0f; }))
+        {
+            Nearest = Path;
+            NearestDistance = Distance;
+        }
+    }
+    if (!Nearest)
+    {
+        Reason = L"no character's patrol path is near the place it names";
+        return true;
+    }
+    const FVector Location = const_cast<AActor*>(Nearest)->GetTransform().Translation;
+    Resolved.Places.Add({ Nearest->GetName(), FBox(Location, Location), Location });
+    Resolved.Source = FString::Printf(L"its character's patrol path %s at %s", *Nearest->GetName(), *Describe(Location));
+    Resolved.bFromLandmark = true;
+    return true;
+}
+
 // Where a volume's place can come from, the most exact first. What the running build says itself comes before what 12.61
 // said, and that before what a rule works out from names. A new build needs nothing here while Epic keeps the data: its
 // first boot's "POI: this build's locations" line (LogLocations) names the volumes that stand by a rule or not at all.
 static const FPlaceSource PlaceSources[] =
 {
     { &FindPlotTags, EPlaceTrust::BuildsOwn },
+    { &FindSurfaceHub, EPlaceTrust::BuildsOwn },
     { &FindQuestIndicatorPlace, EPlaceTrust::BuildsOwn },
     { &FindSeason12Place, EPlaceTrust::Season12 },
+    { &FindWithinPlotTags, EPlaceTrust::BuildsOwn },
+    { &FindCharacterPlace, EPlaceTrust::BuildsOwn },
     { &FindOwnLevelPlace, EPlaceTrust::BuildsOwn },
     { &FindGrownSeason12Place, EPlaceTrust::WorkedOut },
     { &FindThingOfItsTag, EPlaceTrust::WorkedOut },
@@ -3528,6 +3771,18 @@ static const FSeason12Transform Season12Transforms[] =
     { L"Athena.Quests.Location.SlurpVat", FVector(300.0f, 300.0f, 100.0f), 760000.0f, true, FVector(-62252.0f, -42760.0f, -2924.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f), L"FortPoiVolume_Quests_SlurpVat2" },
 };
 
+// The same from 14.60's server level, for 15.00: volumes whose brush, saved size and (15.00's quest location table) place are
+// 14.60's, but whose scale isn't one number for all three axes. The plots of the bridges, the gorge and GHOST House carry their tags in
+// 15.00 as well, so none of them moved. Without these the boxes under the bridges are cubes that share a fifth of Epic's.
+static const FSeason12Transform Season14Transforms[] =
+{
+    { L"Athena.Quests.Location.Under.BigBridgeGreen", FVector(100.0f, 100.0f, 100.0f), 74440000.0f, false, FVector(0.0f, 0.0f, 0.0f), -90.0f, FVector(6.0f, 40.0f, 15.0f) },
+    { L"Athena.Quests.Location.Under.BigBridgeYellow", FVector(100.0f, 100.0f, 100.0f), 75050000.0f, false, FVector(0.0f, 0.0f, 0.0f), 0.0f, FVector(6.0f, 40.0f, 15.5f) },
+    { L"Athena.Location.UnnamedPOI.WaterfallGorge", FVector(4744.0005f, 5736.001f, 7500.0f), 1130135800.0f, false, FVector(0.0f, 0.0f, 0.0f), 0.0f, FVector(1.0f, 1.0f, 2.00943f) },
+    { L"Athena.Location.UnnamedPOI.SpyObstacleCourse", FVector(100.0f, 100.0f, 100.0f), 352128900.0f, false, FVector(0.0f, 0.0f, 0.0f), 0.0f, FVector(30.0f, 25.0f, 85.3125f) },
+    { L"Athena.Quests.Location.NoSwimming.07", FVector(2560.0f, 2560.0f, 2560.0f), 66461790.0f, true, FVector(-25523.527f, 28083.004f, -2056.8643f), 0.0f, FVector(1.0196271f, 1.0065011f, 0.69471705f) },
+};
+
 // Whether a quest volume with 12.61's brush was saved larger than there. 13.20 did that to NoSwimming.07 when it became
 // Athena.Quests.Location.WaterfallGorge.Bottom too, where Quest_S13_Style_SandCastle_02's dive ends: a player has five seconds
 // from the top (GE_Quest_S13_Sandcastle_Gorge). Round 12.61's middle, and as flat as there, it reaches the foot of the fall
@@ -3547,12 +3802,26 @@ static const FSeason12Transform* FindSeason12Transform(const AFortPoiVolume* Vol
         return nullptr;
     }
     const float Size = Volume->CurrentFortPoiVolumeSize;
-    for (const FSeason12Transform& Transform : Season12Transforms)
+    const auto IsItsOwn = [&](const FSeason12Transform& Transform)
     {
         const FVector Off = Transform.BrushExtent - BrushExtent;
         const bool bBrush = FMath::Abs(Off.X) < 1.0f && FMath::Abs(Off.Y) < 1.0f && FMath::Abs(Off.Z) < 1.0f
             && (Transform.SavedSize == 0.0f ? Size > 0.0f : FMath::Abs(Size - Transform.SavedSize) <= Transform.SavedSize * 0.0001f || HasGrownSinceSeason12(Volume, Transform));
-        if (bBrush && (!Transform.Name || Volume->GetName().Equals(Transform.Name)) && Volume->LocationTags.GameplayTags.Contains(FGameplayTag(FName(Transform.Tag))))
+        return bBrush && (!Transform.Name || Volume->GetName().Equals(Transform.Name)) && Volume->LocationTags.GameplayTags.Contains(FGameplayTag(FName(Transform.Tag)));
+    };
+    if (Packed::Changelist() >= Season15Changelist)
+    {
+        for (const FSeason12Transform& Transform : Season14Transforms)
+        {
+            if (IsItsOwn(Transform))
+            {
+                return &Transform;
+            }
+        }
+    }
+    for (const FSeason12Transform& Transform : Season12Transforms)
+    {
+        if (IsItsOwn(Transform))
         {
             return &Transform;
         }
@@ -3572,6 +3841,35 @@ bool AFortPoiVolume::FindSeason12Location(const FGameplayTagContainer& Tags, con
         }
     }
     return false;
+}
+
+// The scale of a brush whose axes were scaled each by its own number of quarters, up to four times, when only one such scale gives
+// the saved size: 15.00's Hunter's Haven (3.25, 2.5, 1) and Butter Barn (0.75, 0.5, 1). 14.60's volumes have two with one answer, and
+// it is Epic's for both; the cubes among them have several, as it can't be seen which axis is which.
+static bool FindQuarterScale(double Size, const double (&Squares)[3], FVector& OutScale)
+{
+    constexpr int32_t Quarters = 16;
+    int32_t Found = 0;
+    for (int32_t X = 1; X <= Quarters; ++X)
+    {
+        for (int32_t Y = 1; Y <= Quarters && Squares[2] > 0.0; ++Y)
+        {
+            const double Rest = (Size * 4.0 - Squares[0] * X * X - Squares[1] * Y * Y) / Squares[2];
+            const int32_t Z = Rest > 0.0 ? static_cast<int32_t>(std::lround(std::sqrt(Rest))) : 0;
+            if (Z < 1 || Z > Quarters)
+            {
+                continue;
+            }
+            // Within the rounding of the saved float.
+            const double Scaled = (Squares[0] * X * X + Squares[1] * Y * Y + Squares[2] * Z * Z) / 4.0;
+            if (std::abs(Scaled - Size) <= Size * 0.00000015)
+            {
+                ++Found;
+                OutScale = FVector(X * 0.25f, Y * 0.25f, Z * 0.25f);
+            }
+        }
+    }
+    return Found == 1;
 }
 
 // How much a volume's saved size (CurrentFortPoiVolumeSize) is larger than its brush: the brush component's scale, which
@@ -3619,6 +3917,11 @@ static FVector BrushScaleOf(const AFortPoiVolume* Volume, const FVector& BrushEx
                 const float Scale = static_cast<float>(std::sqrt(Squared));
                 return FVector(Axes & 1 ? Scale : 1.0f, Axes & 2 ? Scale : 1.0f, Axes & 4 ? Scale : 1.0f);
             }
+        }
+        FVector Quarters;
+        if (Packed::Changelist() >= Season15Changelist && FindQuarterScale(Size, Squares, Quarters))
+        {
+            return Quarters;
         }
     }
     return FVector(1.0f, 1.0f, 1.0f) * static_cast<float>(Mean);
@@ -4678,8 +4981,12 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World, const ULevel* OnlyLevel
     TArray<AFortPoiVolume*> Resolving = Shapeless;
     Resolving.Append(Compared);
     // The quest volumes last: one may be a thing in a place the others give (FindKindInPlace). The biomes before them, after
-    // the places (Farmland is round Frenzy Farm).
-    const auto Turn = [](const AFortPoiVolume& Volume) { return HasTagUnder(&Volume, L"Athena.Quests.") ? 2 : HasTagUnder(&Volume, L"Athena.Location.Biome.") ? 1 : 0; };
+    // the places (Farmland is round Frenzy Farm), as are 15.00's characters outside them (FindCharacterPlace).
+    const auto Turn = [](const AFortPoiVolume& Volume)
+    {
+        const bool bAfterPlaces = HasTagUnder(&Volume, L"Athena.Location.Biome.") || HasTagUnder(&Volume, L"Athena.Location.POI.Tandem.") || HasTagUnder(&Volume, L"Athena.Location.UnNamedPOI.Tandem.");
+        return HasTagUnder(&Volume, L"Athena.Quests.") ? 2 : bAfterPlaces ? 1 : 0;
+    };
     StableSort(Resolving.GetData(), Resolving.Num(), [&Turn](const AFortPoiVolume& A, const AFortPoiVolume& B) { return Turn(A) < Turn(B); });
     TArray<AFortPoiVolume*> SetMembers = Resolving;
     SetMembers.Append(PlacedBefore);
@@ -4707,6 +5014,7 @@ int32_t AFortPoiVolume::RestorePoiVolumes(UWorld* World, const ULevel* OnlyLevel
     const bool bRetryLater = bMapPoiData && !bRetry && !bFallbackCheck;
     Data.bRetryLater = bRetryLater;
     Data.ModelBounds = BoundsOffset;
+    Data.Geometry = &Geometry;
     Data.OnlyLevel = OnlyLevel;
     GatherPlots(World, Data);
     // A level shown in the match: its own plot places its volumes, and the rest of the world's data costs a second and a half.

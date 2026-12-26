@@ -12,6 +12,9 @@ class AFortAthenaPatrolPath : public AActor
     DefineUFunction(OnCurrentPlaylistLoaded)
 
 public:
+    // From 14.00.
+    DefineOptionalUProperty(FGameplayTagContainer, GameplayTags)
+    static bool HasGameplayTags() { return Member_GameplayTags.IsAvailable(); }
     DefineUProperty(TArray<AActor*>, PatrolPoints)
 
     // Epic's binds the game state's OnCurrentPlaylistLoaded (stripped: the class has the slot of its base), whose handler

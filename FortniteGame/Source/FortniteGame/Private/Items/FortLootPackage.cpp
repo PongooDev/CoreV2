@@ -17,6 +17,7 @@
 #include "Math/UnrealMathUtility.h"
 #include "Natives.h"
 #include "Templates/Casts.h"
+#include "UObject/ObjectKey.h"
 #include "UObject/UnrealType.h"
 
 #include <cmath>
@@ -542,8 +543,23 @@ void UFortLootPackage::PickLootDropsFromLootPackage(TStructArray<FFortItemEntry>
         }
     }
 
+    // Modes take loot out of their tables with rows of weight 0 (Knockout's and Payload's roll thousands of them as the match
+    // starts), so each package is told of once a map.
+    static TSet<TPair<FName, int32_t>> ToldPackages;
+    static FObjectKey ToldWorld;
+    bool bAlreadyTold = false;
     // With every row taken out the package gives nothing.
     if (TotalWeight == 0.0f && !bAnyTakenOut)
+    {
+        const FObjectKey World(Natives::GWorld ? reinterpret_cast<const UObject*>(*Natives::GWorld) : nullptr);
+        if (!(World == ToldWorld))
+        {
+            ToldWorld = World;
+            ToldPackages.Empty();
+        }
+        ToldPackages.Add(TPair<FName, int32_t>{ LootPackageName, LootPackageCategory }, &bAlreadyTold);
+    }
+    if (TotalWeight == 0.0f && !bAnyTakenOut && !bAlreadyTold)
     {
         FString Tags;
         for (const FGameplayTag& Tag : ContextTags.GameplayTags)

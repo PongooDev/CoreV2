@@ -163,6 +163,12 @@ const wchar_t* UCreativeQuickbarComponent::GivePlaysetItem(const UFortItemDefini
     UFortWorldItem* const Added = Inventory->FindWorldItem(static_cast<FFortItemEntry&>(WorldItem->ItemEntry).ItemGuid);
     if (Added)
     {
+        // What the slot held before is replaced: UpdateSlotItems would give it back after the next game.
+        UCreativeUserContentManager* const Manager = FortPC->GetCreativeUserContentManager();
+        if (Manager && Slots[SlotIndex])
+        {
+            Manager->SetContent(Slots[SlotIndex]->UserSaveContentName, nullptr);
+        }
         OutItemGuid = static_cast<FFortItemEntry&>(Added->ItemEntry).ItemGuid;
         return nullptr;
     }

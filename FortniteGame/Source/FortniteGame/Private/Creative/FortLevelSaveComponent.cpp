@@ -88,6 +88,10 @@ static bool WaitForPlaysetRecord(UFortLevelSaveComponent* Component, TFunction<v
 // The number of the last load LoadPlotForUser or LoadPlotFromMnemonic began on each component. The plot alone doesn't
 // tell two loads of one island apart (chosen, another one chosen, and the first again before it was in).
 static TMap<const UFortLevelSaveComponent*, int32_t> PlotLoadNumbers;
+// The number of the last load that ended with the island's record whole (FinishPlotLoad).
+static TMap<const UFortLevelSaveComponent*, int32_t> SucceededPlotLoads;
+// The components whose island's file is being replaced by its checkpoint (SetRestoringFile).
+static TArray<FWeakObjectPtr> RestoringFiles;
 
 static UFortLevelSaveComponent::FPlotLoad CurrentPlotLoad(const UFortLevelSaveComponent* Component)
 {
@@ -112,7 +116,45 @@ static bool IsCurrentPlotLoad(const UFortLevelSaveComponent* Component, const UF
     return Load.Number == Current.Number && (Load.bPublished ? !static_cast<UFortCreativeRealEstatePlotItem*>(Component->LoadedPlot)
         : Load.Plot.Get() && Load.Plot.Get() == Current.Plot.Get());
 }
+
+// Whether the component's record is LoadedPlot's own island and whole: its load, the last one begun, ended with success.
+static bool IsPlotRecordWhole(const UFortLevelSaveComponent* Component)
+{
+    const int32_t* const Number = PlotLoadNumbers.Find(Component);
+    const int32_t* const Succeeded = SucceededPlotLoads.Find(Component);
+    return Component->bIsLoaded && Number && Succeeded && *Number == *Succeeded;
+}
+
+static bool IsRestoringFile(const UFortLevelSaveComponent* Component)
+{
+    for (const FWeakObjectPtr& Restoring : RestoringFiles)
+    {
+        if (Restoring.Get() == static_cast<const UObject*>(Component))
+        {
+            return true;
+        }
+    }
+    return false;
+}
 #endif
+
+void UFortLevelSaveComponent::SetRestoringFile(bool bRestoring)
+{
+#if WITH_SERVER_CODE
+    for (int32_t Index = RestoringFiles.Num() - 1; Index >= 0; --Index)
+    {
+        const UObject* const Restoring = RestoringFiles[Index].Get();
+        if (!Restoring || Restoring == this)
+        {
+            RestoringFiles.RemoveAtSwap(Index);
+        }
+    }
+    if (bRestoring)
+    {
+        RestoringFiles.Add(FWeakObjectPtr(this));
+    }
+#endif
+}
 
 namespace
 {
@@ -1279,7 +1321,7 @@ static void UndoUserIslandLoading(UFortLevelSaveComponent* Component)
 }
 #endif
 
-void UFortLevelSaveComponent::LoadPlotForUser(const FUniqueNetIdRepl& UserId, UFortCreativeRealEstatePlotItem* PlotItem)
+void UFortLevelSaveComponent::LoadPlotForUser(const FUniqueNetIdRepl& UserId, UFortCreativeRealEstatePlotItem* PlotItem, bool bAsLastSaved)
 {
 #if WITH_SERVER_CODE
     // What the build keeps of the stripped load, its log lines (7.00 0x3C79350 to 0x3C799B0), in their order: the plot
@@ -1320,8 +1362,10 @@ void UFortLevelSaveComponent::LoadPlotForUser(const FUniqueNetIdRepl& UserId, UF
         return;
     }
 
-    // The island the volume had is saved and checked in first; its actors go with the load's first step.
-    if (UFortCreativeRealEstatePlotItem* Previous = LoadedPlot; Previous && Previous != PlotItem)
+    // The island the volume had is saved and checked in first; its actors go with the load's first step. Also when it is
+    // PlotItem itself, picked again at the rift: its file is read back (once the save has its answer, WaitForCloudSave),
+    // and without the save everything built since the last periodic one was gone.
+    if (static_cast<UFortCreativeRealEstatePlotItem*>(LoadedPlot) && !bAsLastSaved)
     {
         CheckInLoadedPlot(this);
     }
@@ -2433,6 +2477,10 @@ static void FinishPlotLoad(UFortLevelSaveComponent* Component, bool bSucceeded, 
     // A published island isn't saved.
     if (bSucceeded && Plot)
     {
+        if (const int32_t* const Number = PlotLoadNumbers.Find(Component))
+        {
+            SucceededPlotLoads.Add(Component, *Number);
+        }
         Component->StartPeriodicSaveTimer();
         // 7.10's island menu offers Restore by the checkpoint's date (PongooDev/CoreV2#488).
         RefreshCheckpointDate(Component);
@@ -2500,9 +2548,13 @@ static void CheckInLoadedPlot(UFortLevelSaveComponent* Component)
     // 8.20 0x11D4F40: CheckIn alone while the volume is in a game, else SaveAndCheckIn; from 11.21 always SaveAndCheckIn).
     AFortVolume* Volume = Component->GetVolume();
     const uint32_t Operation = Natives::UFortLevelSaveComponent_CloudSaveKnowsCheckIn && Volume && Volume->VolumeState == EVolumeState::ReadOnly ? Natives::ESaveOperation::CheckIn : Natives::ESaveOperation::SaveAndCheckIn;
-    const bool bSent = Component->bIsLoaded && SendLastSave(Component, Operation, File);
+    // Only a whole island goes over its file: not one whose load failed, had no answer, or still clears and reads. The
+    // writer writes the record as it is (13.00 0x24DAFC0), so one that is read but still spawning is whole.
+    // Nor over a checkpoint that is just being copied back.
+    const bool bWhole = IsPlotRecordWhole(Component) && !IsRestoringFile(Component);
+    const bool bSent = bWhole && SendLastSave(Component, Operation, File);
     UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %s's island %s unloads%s"), *Owner.ToString(), *File,
-        !Component->bIsLoaded ? L" before it loaded: nothing to save" : !bSent ? L" unsaved (see the line above)"
+        !bWhole ? L" before it loaded or while it is restored: nothing to save" : !bSent ? L" unsaved (see the line above)"
         : Operation == Natives::ESaveOperation::CheckIn ? L": its checkin is sent, unsaved (its volume is in a game)" : L": its save and checkin are sent");
 #endif
 }
@@ -2577,7 +2629,7 @@ void UFortLevelSaveComponent::ReloadPlot()
     // The island as last saved: the same plot loaded again (the volume cleared, the file read again). The owner stays in
     // AccountIdOfOwner, which the load copies onto itself.
     const FUniqueNetIdRepl& Owner = AccountIdOfOwner;
-    LoadPlotForUser(Owner, Plot);
+    LoadPlotForUser(Owner, Plot, true);
 #endif
 }
 

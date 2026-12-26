@@ -395,14 +395,17 @@ public:
     // file from the DSS (LoadFromDssAsync). Its end, CloudLoadFinished, finds the queue empty and finishes the load
     // (bIsLoaded, the volume Ready, the rift told). 10.40+ (AppliesSaveAsQueueStep) queue the record's apply after the
     // file, as BeginRestrictedPlotLoad does, and start the queue with OnPlotLoadComplete as its completion. Steps a reset
-    // queued before (a player leaving) run first.
-    void LoadPlotForUser(const FUniqueNetIdRepl& UserId, UFortCreativeRealEstatePlotItem* PlotItem);
+    // queued before (a player leaving) run first. The island in the volume is saved first; not with bAsLastSaved
+    // (ReloadPlot's), which gives up what was built since its last save.
+    void LoadPlotForUser(const FUniqueNetIdRepl& UserId, UFortCreativeRealEstatePlotItem* PlotItem, bool bAsLastSaved = false);
     // Core's: the island's last save and checkin, then the volume back to its template for the next player (the
     // component's own EndPlay does the first half, 0xF41600, but only as the volume goes). It ends as the game's own
     // unload does, with OnPlotUnloaded, also when no island was loaded.
     void UnloadPlotForUser();
     // ServerReloadCreativePlot's: the island as it was last saved.
     void ReloadPlot();
+    // Core's: from the restore's request to its answer, when the volume's island must not be saved over the checkpoint.
+    void SetRestoringFile(bool bRestoring);
 
     // The plot's playset loaded (the game's own step, Natives::UFortLevelSaveComponent_LoadPlaysetAsync): returns
     // OnFinishedPlaysetLoad, which OnAsyncLoadingOfPlaysetComplete broadcasts once the playset is the volume's.

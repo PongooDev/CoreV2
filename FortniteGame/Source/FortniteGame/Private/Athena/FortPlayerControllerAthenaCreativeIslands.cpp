@@ -647,6 +647,7 @@ void AFortPlayerControllerAthena::ServerLoadIslandCheckpoint_Implementation(AFor
     // No save on the timer while the checkpoint goes over the island's file: the island loads again from it.
     Component->StopPeriodicSaveTimer();
     SetBackupState(Component, true, EBackupSaveState::InProgress);
+    Component->SetRestoringFile(true);
     const FString IslandFile = Component->GetCloudSaveFileName();
     const FString Path = FString::Printf(TEXT("/api/dss/v1/creative/%s/restore?from=%s"), *IslandFile, *Component->GetCheckpointFileName());
     const FWeakObjectPtr WeakComponent(reinterpret_cast<UObject*>(Component));
@@ -670,6 +671,7 @@ void AFortPlayerControllerAthena::ServerLoadIslandCheckpoint_Implementation(AFor
             {
                 Restored->StartPeriodicSaveTimer();
             }
+            Restored->SetRestoringFile(false);
             SetBackupState(Restored, true, EBackupSaveState::Ready);
             UE_LOG(LogFortCreative, Log, TEXT("Creative: %s's island %s %s"), *PlayerNameOf(static_cast<AFortPlayerControllerAthena*>(WeakController.Get())), *IslandFile,
                 bRestored ? L"is restored from its checkpoint and loads again" : L"wasn't restored (no checkpoint, or the DSS refused)");

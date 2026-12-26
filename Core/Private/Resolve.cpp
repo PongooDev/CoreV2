@@ -17538,6 +17538,11 @@ bool Finder::ResolveOnPostEarnedKillLive(ptrdiff_t MutatorGenericInt0Offset, ptr
     {
         const uintptr_t Base = reinterpret_cast<uintptr_t>(MutatorVTable[Slot]);
         const uintptr_t Own = reinterpret_cast<uintptr_t>(TdmVTable[Slot]);
+        // On 15.00 AFortAthenaMutator_GameModeBase's restored slot (0xD8) is already Core's when this runs: skip it.
+        if (IsCoreFunction(Base) || IsCoreFunction(Own))
+        {
+            continue;
+        }
         if (!IsInText(Base) || !IsInText(Own))
         {
             break;
@@ -17588,6 +17593,10 @@ bool Finder::ResolveOnPostEarnedKillLive(ptrdiff_t MutatorGenericInt0Offset, ptr
         {
             const uintptr_t Base = reinterpret_cast<uintptr_t>(MutatorVTable[Slot]);
             const uintptr_t Own = reinterpret_cast<uintptr_t>(TdmVTable[Slot]);
+            if (IsCoreFunction(Base) || IsCoreFunction(Own))
+            {
+                continue;
+            }
             if (!IsInText(Base) || !IsInText(Own))
             {
                 break;

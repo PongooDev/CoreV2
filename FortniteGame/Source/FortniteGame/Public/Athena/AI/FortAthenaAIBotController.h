@@ -21,6 +21,12 @@ class UFortWorldItem;
 class UFunction;
 class UWorld;
 
+struct EStimType
+{
+    DefineUnrealEnum(EStimType, FortniteGame)
+    DefineUEnumValue(Enemy)
+};
+
 // Epic's player bot controller (8.20+; Phoebe's BP_PhoebePlayerController_C from 10.40). The server bot manager's
 // configure step (11.00 CL-9562734 0x13C6EC0) sets its behavior tree, skill, cosmetic loadout and startup inventory.
 class AFortAthenaAIBotController : public AAIController
@@ -28,6 +34,7 @@ class AFortAthenaAIBotController : public AAIController
     DefineUnrealClass(AFortAthenaAIBotController, FortniteGame)
     // 11.10+ (CL-9901083 0x10C6260, intact): the player state's bThankedBusDriver, unless the bot has left the bus.
     DefineUFunction(ThankBusDriver)
+    DefineUFunction(QueueStim)
 
 public:
     DefineUProperty(AFortInventory*, Inventory)
@@ -148,6 +155,10 @@ public:
     DefineOptionalUProperty(UObject*, BehaviorTree)
     DefineOptionalUProperty(float, Skill)
     static int32_t SkillOffset() { return Member_Skill.IsAvailable() ? Member_Skill.GetOffsetChecked() : -1; }
+    // The build's own (14.40 0x1D88360): the bot knows of SourceActor once its reaction time for the type is over. Nothing where
+    // the build doesn't have it.
+    void QueueStim(AActor* SourceActor, const FVector& SourceLocation, const FVector& SourceDirection, EStimType NewStimType, float StimStrength, FName StimTag);
+    static bool HasQueueStim() { return FindStaticFunction_QueueStim() != nullptr; }
     // The build's own (Natives::AFortAthenaAIBotController_InitializeSkills): the skill if given, a skill set in place of
     // the bot's one of the same kind or added, then all of them digested at the skill.
     void InitializeSkills(const float* InSkill, const TArray<UClass*>* InSkillSets);

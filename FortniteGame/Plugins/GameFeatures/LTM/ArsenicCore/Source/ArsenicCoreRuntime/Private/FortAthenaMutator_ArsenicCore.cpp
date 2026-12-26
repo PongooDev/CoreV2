@@ -572,6 +572,109 @@ DEFINE_FUNCTION(AFortAthenaMutator_ArsenicCore::execGetPopulationAndGhostHumanRa
     P_NATIVE_END;
 }
 
+bool AFortAthenaMutator_ArsenicCore::HasBotScreamData()
+{
+    return Member_bBotsUseOwnScreamData.IsAvailable() && Member_bBotsUsePlayerScreamData.IsAvailable() && Member_bBotsUseOtherBotsScreamData.IsAvailable()
+        && Member_BotScreamDataShareRadius.IsAvailable() && Member_MaxBotScreamStimDistance.IsAvailable() && Member_BotChanceToIgnoreScreamStimFromPlayerScream.IsAvailable()
+        && Member_BotChanceToIgnoreScreamStimFromOtherBotScream.IsAvailable() && Member_BotChanceToIgnoreScreamStimFromOwnScream.IsAvailable() && Member_MaxNearbyGhostHumanRatioForBotScreamStim.IsAvailable()
+        && Member_MaxNearbyPopulationForBotScreamStim.IsAvailable() && Member_BotScreamStimNearbyRadius.IsAvailable();
+}
+
+// GA_ArsenicCore_Scream (CreateGhostBotStimuli) hands over whom a scream found, null for what is no player's pawn; the
+// screamer is a player or a bot. 14.40's body (exec 0x13BEB50) and 14.50's (0x13C2500) only free the array. Best guess, no
+// build has Epic's: the mutator's bot scream values say who listens and to what, and the build tells its bots of an enemy
+// another one knows in one way everywhere (14.40 0x1D86B20, OnServerMarkerAdded; 0x1FCDFE0, 0x1FCF400): QueueStim with
+// EStimType::Enemy, strength 1, no direction and no tag. The bot then heads for the enemy's last known position, for as long
+// and as far as its skills say (the ghosts' 16 + 5 s, 120 + 50 m). Guessed too: each bot rolls once a scream whether it
+// ignores it, at its own skill.
+void AFortAthenaMutator_ArsenicCore::CreateGhostBotStimuliFromScream(AFortPlayerPawnAthena* ScreamerPawn, const TArray<AFortPlayerPawnAthena*>& RevealedHumans)
+{
+#if WITH_SERVER_CODE
+    AController* const Screamer = ScreamerPawn ? static_cast<AController*>(ScreamerPawn->Controller) : nullptr;
+    if (!Screamer || !AFortAthenaAIBotController::StaticClass() || !HasBotScreamData())
+    {
+        return;
+    }
+    const auto LocationOf = [](const AFortPlayerPawnAthena* Pawn) { return reinterpret_cast<const AActor*>(Pawn)->GetTransform().GetLocation(); };
+    const auto ValueOf = [](const FScalableFloat& Value, float Level = 0.0f) { return Value.GetValueAtLevel(Level); };
+
+    TArray<AFortPlayerPawnAthena*> Humans;
+    for (AFortPlayerPawnAthena* const Human : RevealedHumans)
+    {
+        if (!Human || Human->IsDead())
+        {
+            continue;
+        }
+        float Population = 0.0f;
+        float GhostHumanRatio = 0.0f;
+        GetPopulationAndGhostHumanRatioInRadius(LocationOf(Human), ValueOf(BotScreamStimNearbyRadius), Population, GhostHumanRatio);
+        if (Population <= ValueOf(MaxNearbyPopulationForBotScreamStim) && GhostHumanRatio <= ValueOf(MaxNearbyGhostHumanRatioForBotScreamStim))
+        {
+            Humans.Add(Human);
+        }
+    }
+    if (Humans.Num() == 0)
+    {
+        return;
+    }
+
+    const bool bScreamerIsBot = Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(Screamer)) != nullptr;
+    const FVector ScreamLocation = LocationOf(ScreamerPawn);
+    const float ShareRadius = ValueOf(BotScreamDataShareRadius);
+    int32_t NumBots = 0;
+    for (AFortPlayerStateAthena* const PlayerState : GetParticipants(this))
+    {
+        AController* const Controller = ControllerOf(PlayerState);
+        AFortAthenaAIBotController* const Bot = Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(Controller));
+        const AFortPlayerPawnAthena* const BotPawn = Bot ? Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(static_cast<APawn*>(Controller->Pawn))) : nullptr;
+        const UArsenicCorePlayerComponent* const Component = BotPawn && !BotPawn->IsDead() ? UArsenicCorePlayerComponent::FindFor(Controller) : nullptr;
+        if (!Component || Component->GetStatus() != EArsenicCorePlayerStatus::Ghost)
+        {
+            continue;
+        }
+        const bool bOwnScream = Controller == Screamer;
+        const FVector BotLocation = LocationOf(BotPawn);
+        const float Skill = Bot->Skill;
+        const float UseData = bOwnScream ? ValueOf(bBotsUseOwnScreamData) : bScreamerIsBot ? ValueOf(bBotsUseOtherBotsScreamData) : ValueOf(bBotsUsePlayerScreamData);
+        const float ChanceToIgnore = bOwnScream ? ValueOf(BotChanceToIgnoreScreamStimFromOwnScream, Skill)
+            : bScreamerIsBot                    ? ValueOf(BotChanceToIgnoreScreamStimFromOtherBotScream, Skill)
+                                                : ValueOf(BotChanceToIgnoreScreamStimFromPlayerScream, Skill);
+        if (UseData == 0.0f || FVector::DistSquared(BotLocation, ScreamLocation) > FMath::Square(ShareRadius) || FMath::FRand() < ChanceToIgnore)
+        {
+            continue;
+        }
+        const float MaxDistance = ValueOf(MaxBotScreamStimDistance, Skill);
+        bool bTold = false;
+        for (AFortPlayerPawnAthena* const Human : Humans)
+        {
+            const FVector HumanLocation = LocationOf(Human);
+            if (FVector::DistSquared(BotLocation, HumanLocation) <= FMath::Square(MaxDistance))
+            {
+                Bot->QueueStim(reinterpret_cast<AActor*>(Human), HumanLocation, FVector(), EStimType::GetEnemy(), 1.0f, FName());
+                bTold = true;
+            }
+        }
+        NumBots += bTold ? 1 : 0;
+    }
+    static int32_t Logged = 0;
+    if (NumBots > 0 && Logged++ < 100)
+    {
+        UE_LOG(LogArsenicCore, Log, TEXT("Midas' Revenge: %s's scream tells %d Shadow bot(s) of %d of the %d it found"), *Screamer->GetName(), NumBots, Humans.Num(), RevealedHumans.Num());
+    }
+#endif
+}
+
+DEFINE_FUNCTION(AFortAthenaMutator_ArsenicCore::execCreateGhostBotStimuliFromScream)
+{
+    P_GET_OBJECT(AFortPlayerPawnAthena, Z_Param_ScreamerPawn);
+    TArray<AFortPlayerPawnAthena*> Z_Param_RevealedHumans;
+    P_STACK.StepCompiledIn<UArrayProperty>(&Z_Param_RevealedHumans);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortAthenaMutator_ArsenicCore*>(Context)->CreateGhostBotStimuliFromScream(Z_Param_ScreamerPawn, Z_Param_RevealedHumans);
+    P_NATIVE_END;
+}
+
 void AFortAthenaMutator_ArsenicCore::SetEliminatedWinners()
 {
 #if WITH_SERVER_CODE
@@ -727,6 +830,12 @@ void AFortAthenaMutator_ArsenicCore::HookVTables()
     {
         Function->SetNativeFunc(&execGetPopulationAndGhostHumanRatioInRadius);
         UE_LOG(LogArsenicCore, Log, TEXT("Finder: AFortAthenaMutator_ArsenicCore::GetPopulationAndGhostHumanRatioInRadius is stripped, restored"));
+    }
+    if (UFunction* const Function = FindStaticFunction_CreateGhostBotStimuliFromScream())
+    {
+        Function->SetNativeFunc(&execCreateGhostBotStimuliFromScream);
+        UE_LOG(LogArsenicCore, Log, TEXT("Finder: AFortAthenaMutator_ArsenicCore::CreateGhostBotStimuliFromScream is stripped, restored (bot scream values %d, QueueStim %d)"), HasBotScreamData() ? 1 : 0,
+            AFortAthenaAIBotController::HasQueueStim() ? 1 : 0);
     }
     void** const VTable = *reinterpret_cast<void***>(StaticClass()->GetDefaultObject(false));
     // OnGamePhaseChanged's slot is the one the base's UFunction calls.

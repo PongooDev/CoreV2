@@ -38,6 +38,7 @@ class AFortAthenaMutator_ArsenicCore : public AFortAthenaMutator_GameModeBase
     DefineUFunction(GetEliminatedPlayersTeamId)
     DefineUFunction(IsGhostThatPermaDiedTeam)
     DefineUFunction(GetPopulationAndGhostHumanRatioInRadius)
+    DefineUFunction(CreateGhostBotStimuliFromScream)
 
 public:
     DefineUProperty(UClass*, ArsenicCorePlayerComponentClass)
@@ -50,6 +51,17 @@ public:
     DefineUProperty(TArray<AFortPlayerStateAthena*>, GhostPlayerStates)
     DefineUStructArrayProperty(FArsenicCoreHumanPawnData, HumanPlayerPawnDataList)
     DefineUStructProperty(FScalableFloat, bEnablePopulationTracker)
+    DefineUStructProperty(FScalableFloat, bBotsUseOwnScreamData)
+    DefineUStructProperty(FScalableFloat, bBotsUsePlayerScreamData)
+    DefineUStructProperty(FScalableFloat, bBotsUseOtherBotsScreamData)
+    DefineUStructProperty(FScalableFloat, BotScreamDataShareRadius)
+    DefineUStructProperty(FScalableFloat, MaxBotScreamStimDistance)
+    DefineUStructProperty(FScalableFloat, BotChanceToIgnoreScreamStimFromPlayerScream)
+    DefineUStructProperty(FScalableFloat, BotChanceToIgnoreScreamStimFromOtherBotScream)
+    DefineUStructProperty(FScalableFloat, BotChanceToIgnoreScreamStimFromOwnScream)
+    DefineUStructProperty(FScalableFloat, MaxNearbyGhostHumanRatioForBotScreamStim)
+    DefineUStructProperty(FScalableFloat, MaxNearbyPopulationForBotScreamStim)
+    DefineUStructProperty(FScalableFloat, BotScreamStimNearbyRadius)
     // Not made: GetPopulationAndGhostHumanRatioInRadius counts for itself. The member after the unreflected squads.
     DefineUProperty(AActor*, PopulationTracker)
 
@@ -65,12 +77,16 @@ public:
     static void OnBotInventoryInitialized(AController* Bot);
     // Who plays within Radius of CenterLocation, and how many Shadows there are for each of the living.
     void GetPopulationAndGhostHumanRatioInRadius(const FVector& CenterLocation, float Radius, float& OutPopulation, float& OutGhostHumanRatio) const;
+    // The Shadow bots around ScreamerPawn learn where the RevealedHumans are.
+    void CreateGhostBotStimuliFromScream(AFortPlayerPawnAthena* ScreamerPawn, const TArray<AFortPlayerPawnAthena*>& RevealedHumans);
     void AFortGameModeAthena_OnLogout(AController* ExitingController);
 
     static void HookVTables();
 
 private:
     DECLARE_FUNCTION(execGetPopulationAndGhostHumanRatioInRadius);
+    DECLARE_FUNCTION(execCreateGhostBotStimuliFromScream);
+    static bool HasBotScreamData();
 
     uint8_t GetGhostLostTeam();
     bool IsPlayingTeam(uint8_t Team);

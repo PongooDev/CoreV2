@@ -553,6 +553,17 @@ static UObject* BrainOf(AActor* Controller)
     return BrainProperty && Controller ? *reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(Controller) + BrainProperty->GetOffset_ForInternal()) : nullptr;
 }
 
+void AFortAthenaAIBotController::QueueStim(AActor* SourceActor, const FVector& SourceLocation, const FVector& SourceDirection, EStimType NewStimType, float StimStrength, FName StimTag)
+{
+    UFunction* const Function = FindStaticFunction_QueueStim();
+    Reflection::FParams Params(Function, true);
+    if (Function && Params.Set(L"SourceActor", SourceActor) && Params.Set(L"SourceLocation", SourceLocation) && Params.Set(L"SourceDirection", SourceDirection)
+        && Params.Set(L"NewStimType", static_cast<uint8_t>(NewStimType)) && Params.Set(L"StimStrength", StimStrength) && Params.Set(L"StimTag", StimTag))
+    {
+        Params.Call(this);
+    }
+}
+
 // UBrainComponent::IsRunning.
 static bool IsBrainRunning(AActor* Controller)
 {

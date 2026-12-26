@@ -824,6 +824,8 @@ private:
     // 21.40's UFortAthenaAIBotEvaluator_Investigate: an armed bot with nothing left to loot heads for a player near it
     // (a few bots at most go for the same one), and for an enemy it just lost sight of.
     bool Investigate(float Now);
+    // The last metres to an enemy the bot knows of but does not see (Investigate, HuntJewelCarrier); false: it is there and gives up.
+    bool MoveToHuntedEnemy(AFortPawn* Target, float Now);
     // 21.40's UFortAthenaAIBotEvaluator_SelectNextPOI (FindNextBestPOI, SetNextDestination, ClearNextDestination): the
     // spot looted out, the next one nearby inside the safe zone (FCoreAthenaBotManager::FindNextBestPOI).
     bool SelectNextPOI(float Now);
@@ -1783,6 +1785,8 @@ private:
     // Investigate: the player the bot heads for, when it looks again, and the enemy it last saw (and where).
     TWeakObjectPtr<AFortPawn> HuntTarget;
     float NextHuntSearch = 0.0f;
+    // MoveToHuntedEnemy: since when the bot is where the enemy it can't see is (-1: it isn't).
+    float HuntReachedTime = -1.0f;
     TWeakObjectPtr<AFortPawn> LastSeenTarget;
     FVector LastSeenTargetLocation;
     int32_t Hunts = 0;

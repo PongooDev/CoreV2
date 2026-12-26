@@ -8655,6 +8655,43 @@ const wchar_t* FCoreAthenaBotController::ChooseGoal(float Now)
     return GoalName(ECoreAthenaBotGoal::Wander);
 }
 
+bool FCoreAthenaBotController::MoveToHuntedEnemy(AFortPawn* Target, float Now)
+{
+#if WITH_SERVER_CODE
+    // Up to the enemy itself, so a wall between them holds the bot up and it breaks through (TryToUnstuck). It stopped 3 m
+    // short on the ground plane and stood there for as long as the enemy sat still behind the wall or a floor away.
+    AFortPlayerPawnAthena* Pawn = GetPawn();
+    if (!Pawn)
+    {
+        return false;
+    }
+    const FVector TargetLocation = LocationOf(Target);
+    if (Dist2D(TargetLocation, LocationOf(Pawn)) > 150.0f)
+    {
+        HuntReachedTime = -1.0f;
+        MoveTowards(TargetLocation, Now, 100.0f);
+        return true;
+    }
+    if (BreakDownFromRoof(Now, TargetLocation))
+    {
+        HuntReachedTime = -1.0f;
+        return true;
+    }
+    StopMoving();
+    if (HuntReachedTime < 0.0f)
+    {
+        HuntReachedTime = Now;
+    }
+    if (Now - HuntReachedTime < 8.0f)
+    {
+        return true;
+    }
+    HuntReachedTime = -1.0f;
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is where %s is and doesn't see them (%.0f m up or down), and leaves them"), *BotName, *NameOf(Target), FMath::Abs(TargetLocation.Z - LocationOf(Pawn).Z) / 100.0f);
+#endif
+    return false;
+}
+
 bool FCoreAthenaBotController::Investigate(float Now)
 {
 #if WITH_SERVER_CODE
@@ -8706,10 +8743,16 @@ bool FCoreAthenaBotController::Investigate(float Now)
             return false;
         }
         HuntTarget = Target;
+        HuntReachedTime = -1.0f;
         ++Hunts;
         UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s goes after %s %.0f m away"), *BotName, *NameOf(Target), Best / 100.0f);
     }
-    MoveTowards(LocationOf(Target), Now, 300.0f);
+    if (!MoveToHuntedEnemy(Target, Now))
+    {
+        HuntTarget = nullptr;
+        NextHuntSearch = Now + 20.0f;
+        return false;
+    }
     return true;
 #else
     return false;
@@ -10056,6 +10099,7 @@ bool FCoreAthenaBotController::HuntJewelCarrier(float Now)
         if (Target)
         {
             JewelCarrierTarget = Target;
+            HuntReachedTime = -1.0f;
             UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s goes after the jewel carrier %s %.0f m away"), *BotName, *NameOf(Target), Best / 100.0f);
         }
     }
@@ -10063,7 +10107,12 @@ bool FCoreAthenaBotController::HuntJewelCarrier(float Now)
     {
         return false;
     }
-    MoveTowards(LocationOf(Target), Now, 300.0f);
+    if (!MoveToHuntedEnemy(Target, Now))
+    {
+        JewelCarrierTarget = nullptr;
+        NextJewelCarrierSearch = Now + 20.0f;
+        return false;
+    }
     return true;
 #else
     return false;

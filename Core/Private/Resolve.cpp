@@ -16755,6 +16755,39 @@ bool Finder::ResolveNeverPersistItemDefinitionLive()
             AddedIndex = Index;
         }
     }
+    // 15.00 (CL-14835335 slots 0x83 0x281BE00 and 0x84 0x281BEC0) broadcasts a second delegate, which also takes the owner
+    // and the definition, after the first: both broadcast through the same two calls, and Removed keeps the negated count
+    // in a register (neg esi).
+    const auto BroadcastTargets = [](uintptr_t Entry, uintptr_t& OutFirst, uintptr_t& OutLast)
+    {
+        const uintptr_t EntryEnd = Entry && IsInText(Entry) && Finder::FunctionStart(Entry) == Entry ? Finder::FunctionEnd(Entry) : 0;
+        const auto Calls = EntryEnd > Entry && EntryEnd - Entry < 0x100 ? Finder::DecodedDirectCalls(Entry) : std::vector<std::pair<uintptr_t, uintptr_t>>{};
+        OutFirst = Calls.size() >= 2 ? Calls.front().second : 0;
+        OutLast = Calls.size() >= 2 ? Calls.back().second : 0;
+        return OutFirst != 0 && OutFirst == OutLast;
+    };
+    const auto NegatesRegister = [](uintptr_t Entry)
+    {
+        for (uintptr_t At = Entry; At + 2 <= Finder::FunctionEnd(Entry); ++At)
+        {
+            if (Byte(At) == 0xF7 && (Byte(At + 1) & 0xF8) == 0xD8)
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+    for (int32_t Index = 1; WorldItemDefinitionVTable && Index < 0x100 && AddedIndex < 0; ++Index)
+    {
+        const uintptr_t Added = VTableEntry(WorldItemDefinitionVTable, Index);
+        const uintptr_t Removed = VTableEntry(WorldItemDefinitionVTable, Index + 1);
+        uintptr_t AddedFirst = 0, AddedLast = 0, RemovedFirst = 0, RemovedLast = 0;
+        if (BroadcastTargets(Added, AddedFirst, AddedLast) && BroadcastTargets(Removed, RemovedFirst, RemovedLast) && AddedFirst == RemovedFirst
+            && !NegatesRegister(Added) && NegatesRegister(Removed))
+        {
+            AddedIndex = Index;
+        }
+    }
     if (AddedIndex < 0)
     {
         Log::Error(L"Finder: UFortNeverPersistItemDefinition item count slots not found");

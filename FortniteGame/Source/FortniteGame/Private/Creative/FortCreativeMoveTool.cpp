@@ -1192,7 +1192,7 @@ static FCreativeMoveToolView ServerView(AFortPlayerControllerAthena* FortPC)
 void AFortCreativeMoveTool::CancelMovement()
 {
 #if WITH_SERVER_CODE
-    if (static_cast<UObjectInteractionBehavior*>(ActiveMovementMode))
+    if (Member_ActiveMovementMode.IsAvailable() && static_cast<UObjectInteractionBehavior*>(ActiveMovementMode))
     {
         Reflection::FParams Clear(FindStaticFunction_ServerClearMovementMode(), true);
         Clear.Set(L"bExited", true);

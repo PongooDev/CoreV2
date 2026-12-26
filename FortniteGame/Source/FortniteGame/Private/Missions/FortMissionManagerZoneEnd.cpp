@@ -584,6 +584,10 @@ void AFortMissionManager::CollectEarnedBadgeData(AFortPlayerController* PlayerCo
         TArray<UFortWorldItem*>& Instances = ItemList.ItemInstances;
         for (int32_t Index = 0; Index < Instances.Num(); ++Index)
         {
+            if (!Instances[Index])
+            {
+                continue;
+            }
             FFortItemEntry& ItemEntry = Instances[Index]->ItemEntry;
             UFortBadgeItemDefinition* Badge = Cast<UFortBadgeItemDefinition>(reinterpret_cast<UObject*>(static_cast<UFortItemDefinition*>(ItemEntry.ItemDefinition)));
             if (Badge && ItemEntry.Count > 0)

@@ -899,10 +899,13 @@ APlayerController* AFortGameModeZone::Login(UPlayer* NewPlayer, ENetRole InRemot
         {
             bHasOwner = *It != OutpostPlayerState && It->GetWorld() == World && It->IsOutpostOwner();
         }
+        // Not the edit permission: the build's getter (CanEditOutpost, from 9.00 HasPermissionToEditOutpost: 1.7.2 0x847218,
+        // 14.40 0x2D427E0) is true for bIsWorldDataOwner or the permission bit, and only the owner gives that bit
+        // (14.40 0x2D44650). PostLogin sets the owner bit again from the reservation (14.10 0x2564B00) but leaves the
+        // permission, so a friend who loaded in before the owner kept one given here for the whole session.
         if (!bHasOwner)
         {
             OutpostPlayerState->bIsOutpostOwner = true;
-            OutpostPlayerState->SetHasPermissionToEditOutpost(true);
         }
     }
 #endif

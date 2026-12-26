@@ -305,8 +305,7 @@ int32_t UFortKismetLibrary::K2_RemoveItemFromPlayer(AFortPlayerController* Playe
     TArray<UFortWorldItem*>& Instances = ItemList.ItemInstances;
     for (int32_t Index = 0; Index < Instances.Num(); ++Index)
     {
-        FFortItemEntry& Entry = Instances[Index]->ItemEntry;
-        if (static_cast<UFortItemDefinition*>(Entry.ItemDefinition) == ItemDefinition)
+        if (Instances[Index] && static_cast<UFortItemDefinition*>(static_cast<FFortItemEntry&>(Instances[Index]->ItemEntry).ItemDefinition) == ItemDefinition)
         {
             Matching.Add(Instances[Index]);
         }

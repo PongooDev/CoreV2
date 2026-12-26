@@ -737,6 +737,8 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortPlayerStateOutpost.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Quests\FortQuestIndicatorData.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Quests\FortQuestManager.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Curie\FortCurieManager.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Curie\FortCurieSettings.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Curie\FortCurieSpatialManager.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Quests\QuestInteractableComponent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\RemoteControlledPawn\FortRemoteControlledPawnAthena.h" />

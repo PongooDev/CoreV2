@@ -13411,7 +13411,12 @@ static bool ResolveInlinedFortCurieSpatialManager(uintptr_t Attached, uintptr_t 
     }
     const uintptr_t UpdateFunction = Update ? Finder::RelativeTarget(Update + 10, 1, 5) : 0;
     // 14.50 reads the map only where it looks the actor's own entry up (0x25221E6: lea rcx, [r15+68h]; call 0x2511DC0).
-    const uintptr_t LookUp = Update && !Entries ? FindInstruction(Update, DetachedEnd, { 0x49, 0x8D, 0x4F, -1, 0xE8 }) : 0;
+    uintptr_t LookUp = Update && !Entries ? FindInstruction(Update, DetachedEnd, { 0x49, 0x8D, 0x4F, -1, 0xE8 }) : 0;
+    if (Update && !Entries && !LookUp)
+    {
+        // 14.60 (0x25196DA): the manager is in rdi, lea rcx, [rdi+68h]; call 0x2509450.
+        LookUp = FindInstruction(Update, DetachedEnd, { 0x48, 0x8D, 0x4F, -1, 0xE8 });
+    }
     if (LookUp)
     {
         Entries = LookUp;
@@ -13572,24 +13577,37 @@ bool Finder::ResolveFortCurieLandscapeFireLive(FFortCurieLandscapeFire& Out)
     int32_t ParamsIndex = -1;
     int32_t Found = 0;
     const auto OverlapCalls = DecodedDirectCalls(Overlaps);
-    for (const auto& [Lea, Target] : DecodedAddressesTaken(Overlaps))
+    const auto FindInteractions = [&](const auto& IsInitialize)
     {
-        if (!IsInText(Target) || Byte(Target) != 0xF3 || Byte(Target + 1) != 0x0F || Byte(Target + 2) != 0x10 || Byte(Target + 3) != 0x05)
+        for (const auto& [Lea, Target] : DecodedAddressesTaken(Overlaps))
         {
-            continue;
-        }
-        const uintptr_t Virtual = FindInstruction(Lea, Lea + 0x40, { 0x41, 0xFF, 0x92, -1, -1, 0x00, 0x00 });
-        for (const auto& [Site, Callee] : OverlapCalls)
-        {
-            if (Virtual && Site > Virtual && Site - Virtual < 0x40)
+            if (!IsInText(Target) || !IsInitialize(Target))
             {
-                Initialize = Target;
-                ParamsIndex = *reinterpret_cast<const int32_t*>(Virtual + 3) / 8;
-                Begin = Callee;
-                ++Found;
-                break;
+                continue;
+            }
+            const uintptr_t Virtual = FindInstruction(Lea, Lea + 0x40, { 0x41, 0xFF, 0x92, -1, -1, 0x00, 0x00 });
+            for (const auto& [Site, Callee] : OverlapCalls)
+            {
+                if (Virtual && Site > Virtual && Site - Virtual < 0x40)
+                {
+                    Initialize = Target;
+                    ParamsIndex = *reinterpret_cast<const int32_t*>(Virtual + 3) / 8;
+                    Begin = Callee;
+                    ++Found;
+                    break;
+                }
             }
         }
+    };
+    FindInteractions([](uintptr_t Target) { return FindInstruction(Target, Target + 4, { 0xF3, 0x0F, 0x10, 0x05 }) == Target; });
+    if (Found == 0)
+    {
+        // 14.60 has no such variable (UFortCurieSettings::SpatialManagerConfig has the magnitude): the caller captures it after
+        // the fire (0x25026F0: mov r8, rcx; mov rcx, [rdx]; mov eax, [r8+8]; mov [rcx+28h], eax; mov rdx, [r8]; jmp).
+        FindInteractions([](uintptr_t Target)
+        {
+            return FindInstruction(Target, Target + 17, { 0x4C, 0x8B, 0xC1, 0x48, 0x8B, 0x0A, 0x41, 0x8B, 0x40, 0x08, 0x89, 0x41, -1, 0x49, 0x8B, 0x10, 0xE9 }) == Target;
+        });
     }
     if (NotifyCalls.size() != 1 || !ShouldIgnite || Areas.size() != 1 || FindCalls.size() != 2 || Found != 1)
     {

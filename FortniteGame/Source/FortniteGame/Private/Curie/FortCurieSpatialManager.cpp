@@ -2,6 +2,7 @@
 #include "Curie/FortCurieSpatialManager.h"
 #include "Building/BuildingSMActor.h"
 #include "Building/BuildingStructuralSupportSystem.h"
+#include "Curie/FortCurieManager.h"
 #include "Finder.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
@@ -43,9 +44,24 @@ static bool GetCollidingBounds(const AActor* Actor, FBox& OutBounds)
     return true;
 }
 
-// UFortCurieFirePropagationManager's config DefaultFireBoundsExpansion (13.00's DefaultGame.ini: 30 each way).
-static FVector DefaultFireBoundsExpansion()
+// 14.60 (CL-14786821) moved the managers' config members and the Curie.Fire console variables into this asset. Null before.
+static const UFortCurieSettings* GetCurieSettings(const AActor* Actor)
 {
+    if (!UFortCurieManager::HasCurieSettings() || !UFortCurieSettings::HasManagerConfigs())
+    {
+        return nullptr;
+    }
+    const UFortCurieManager* const CurieManager = Cast<UFortCurieManager>(UFortCurieBlueprintFunctionLibrary::GetCurieManager(reinterpret_cast<UObject*>(const_cast<AActor*>(Actor))));
+    return CurieManager ? CurieManager->CurieSettings : nullptr;
+}
+
+// UFortCurieFirePropagationManager's config DefaultFireBoundsExpansion (13.00's DefaultGame.ini: 30 each way).
+static FVector DefaultFireBoundsExpansion(const AActor* Actor)
+{
+    if (const UFortCurieSettings* const Settings = GetCurieSettings(Actor))
+    {
+        return Settings->FirePropagationManagerConfig.DefaultFireBoundsExpansion;
+    }
     static const UClass* const ManagerClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortCurieFirePropagationManager");
     static UProperty* const Property = ManagerClass ? const_cast<UClass*>(ManagerClass)->FindPropertyByName(FName(L"DefaultFireBoundsExpansion", FNAME_Find)) : nullptr;
     if (!Property || Property->ElementSize != sizeof(FVector))
@@ -100,7 +116,7 @@ static bool CanFireReach(const AActor* Actor, const AActor* OtherActor)
     {
         return false;
     }
-    const FVector Expansion = DefaultFireBoundsExpansion();
+    const FVector Expansion = DefaultFireBoundsExpansion(Actor);
     const FVector Min = Bounds.Min - Expansion;
     const FVector Max = Bounds.Max + Expansion;
     const bool bReaches = Min.X <= OtherBounds.Max.X && OtherBounds.Min.X <= Max.X && Min.Y <= OtherBounds.Max.Y && OtherBounds.Min.Y <= Max.Y
@@ -122,7 +138,7 @@ static void GetFireNeighbors(const AActor* Actor, TArray<AActor*>& OutActors)
     {
         return;
     }
-    const FVector Expansion = DefaultFireBoundsExpansion();
+    const FVector Expansion = DefaultFireBoundsExpansion(Actor);
     TArray<AActor*> Buildings;
     GetBuildingsInBounds(reinterpret_cast<const UObject*>(Actor), FBox(Bounds.Min - Expansion, Bounds.Max + Expansion), Buildings);
     for (AActor* const Building : Buildings)
@@ -440,12 +456,14 @@ void FFortCurieGrassGrid::NotifyActorIgnited(AActor* Actor, const TSharedPtr<FFo
     {
         return;
     }
-    const FVector Expansion = DefaultFireBoundsExpansion();
+    const FVector Expansion = DefaultFireBoundsExpansion(Actor);
     const FBox FireBounds(Bounds.Min - Expansion, Bounds.Max + Expansion);
     // Nothing the build kept reads this delay, so it was this function's.
-    static const IConsoleVariable* const InitialDelay = IConsoleManager::Get().FindConsoleVariable(L"Curie.Fire.GrassFireInitialPropagationDelay");
+    static const IConsoleVariable* const InitialDelayVariable = IConsoleManager::Get().FindConsoleVariable(L"Curie.Fire.GrassFireInitialPropagationDelay");
+    const UFortCurieSettings* const Settings = GetCurieSettings(Actor);
+    const float InitialDelay = InitialDelayVariable ? InitialDelayVariable->GetFloat() : Settings ? Settings->SpatialManagerConfig.GrassFireInitialPropagationDelay : 0.0f;
     using FIgniteGrassInBounds = void (*)(FFortCurieGrassGrid*, const FBox*, AActor*, const TSharedPtr<FFortCurieFirePropagationData>*, float);
-    reinterpret_cast<FIgniteGrassInBounds>(LandscapeFire.IgniteGrassInBounds)(this, &FireBounds, Actor, &PropagationData, InitialDelay ? InitialDelay->GetFloat() : 0.0f);
+    reinterpret_cast<FIgniteGrassInBounds>(LandscapeFire.IgniteGrassInBounds)(this, &FireBounds, Actor, &PropagationData, InitialDelay);
     static int32_t Logged = 0;
     if (Logged < LoggedFires)
     {
@@ -486,13 +504,19 @@ void UFortCurieFirePropagationManager::NotifyBuildingBeganLandscapeFireOverlap(A
         return;
     }
 
-    // Epic's TFunctionRef: the function, then what it captured (here only the propagation data).
+    // Epic's TFunctionRef: the function, then what it captured (the propagation data; from 14.60 the magnitude after it).
     struct FInitializeParams
     {
         void* Function;
         const void* Captures;
     };
-    const TSharedPtr<FFortCurieFirePropagationData>* const Capture = &PropagationData;
+    struct FCaptures
+    {
+        const TSharedPtr<FFortCurieFirePropagationData>* PropagationData;
+        float Magnitude;
+    };
+    const UFortCurieSettings* const Settings = GetCurieSettings(Building);
+    const FCaptures Capture{ &PropagationData, Settings ? Settings->SpatialManagerConfig.FireLandscapePropagationApplicationMagnitude : 0.0f };
     const FInitializeParams InitializeParams{ LandscapeFire.InitializeLandscapeInteractParams, &Capture };
     const uintptr_t Data = reinterpret_cast<uintptr_t>(PropagationData.Get());
     TSharedPtr<const uint8_t> InteractParams;

@@ -81,6 +81,24 @@ static uintptr_t FindFunctionByString(const wchar_t* Text)
     }
     return Found;
 }
+
+// The place of the path the storm circle is at, which the class doesn't reflect (HydrogenCapturePointsPathIndex in the build's log).
+static int32_t CapturePointsPathIndexOffset = 0;
+
+// GotoNextStormShieldNode logs it (14.20 0x13148C0 to 14.50, the same code): mov eax, [rbx+5B8h]; lea r8, the log line;
+// mov [rsp+28h], eax; mov r9d, 6; lea rax, the text. Not by its neighbours: 14.40 put a member between it and ObjectiveAccoladeTag.
+static bool ResolveCapturePointsPathIndex()
+{
+    for (const uintptr_t Reference : Finder::StringRefs(L"AFortAthenaMutator_Hydrogen::GotoNextStormShieldNode HydrogenCapturePointsPathIndex:%d"))
+    {
+        const uint8_t* const Load = reinterpret_cast<const uint8_t*>(Reference) - 23;
+        if (Load[0] == 0x8B && (Load[1] & 0xF8) == 0x80 && Load[1] != 0x84 && Load[13] == 0x89 && Load[14] == 0x44 && Load[15] == 0x24)
+        {
+            CapturePointsPathIndexOffset = *reinterpret_cast<const int32_t*>(Load + 2);
+        }
+    }
+    return CapturePointsPathIndexOffset > 0 && CapturePointsPathIndexOffset < AFortAthenaMutator_Hydrogen::StaticClass()->GetPropertiesSize();
+}
 #endif
 
 static AFortGameStateAthena* GameStateOf(const AFortAthenaMutator_Hydrogen* Mutator)
@@ -331,8 +349,7 @@ void AFortAthenaMutator_Hydrogen::PositionHydrogenStormShield()
     {
         return;
     }
-    // GotoNextStormShieldNode's index: the int before its two times, which lie before ObjectiveAccoladeTag (14.20 +0x5B8).
-    const int32_t Node = *reinterpret_cast<const int32_t*>(reinterpret_cast<uintptr_t>(this) + Member_ObjectiveAccoladeTag.GetOffsetChecked() - 12);
+    const int32_t Node = *reinterpret_cast<const int32_t*>(reinterpret_cast<uintptr_t>(this) + CapturePointsPathIndexOffset);
     const AActor* const From = Nodes[Node >= 0 && Node < Nodes.Num() ? Node : 0];
     // Until the storm sets out the circle stands at the first place: the indicator is paused for the preview then, at the route's
     // end, and the bus flies to the first place and lets players out only inside the circle.
@@ -737,6 +754,11 @@ void AFortAthenaMutator_Hydrogen::HookVTables()
     if (!GameModeStartEndGamePhaseTeam || !GameModeGrantLossToAllRemainingTeams)
     {
         UE_LOG(LogFortLTMHydrogen, Warning, TEXT("Finder: AFortGameModeAthena::StartEndGamePhaseTeam or GrantLossToAllRemainingTeams not found, Marvel Takeover isn't restored"));
+        return;
+    }
+    if (!ResolveCapturePointsPathIndex())
+    {
+        UE_LOG(LogFortLTMHydrogen, Warning, TEXT("Finder: the storm circle's place on its path not found, Marvel Takeover isn't restored"));
         return;
     }
     void** const VTable = *reinterpret_cast<void***>(Default);

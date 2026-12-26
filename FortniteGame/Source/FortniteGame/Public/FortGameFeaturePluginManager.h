@@ -73,4 +73,6 @@ public:
 
     // The server's wait for its own game feature, before the manager's init (UEngine::Init's engine subsystems).
     static void Hook();
+    // The pass of the plugins that aren't hotfixable, where it still waits after the code patches Hook() asked for were held.
+    static void LoadBuiltInGameFeaturePluginsMissed();
 };

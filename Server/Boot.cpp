@@ -673,6 +673,7 @@ static void InstallHooks()
                 UFortGameInstance::InitMissed();
                 UFortAssetManager::StartInitialLoadingMissed();
             }
+            UFortGameFeaturePluginManager::LoadBuiltInGameFeaturePluginsMissed();
         };
         if (!Packed::RunBeforeEngineStart(AtStart))
         {

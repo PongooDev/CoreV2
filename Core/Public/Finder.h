@@ -991,6 +991,10 @@ namespace Finder
     // state-change handler's "cmp dl, Frontend" (then "cmp r8b, Loaded"). Null where the build has no such manager.
     uint8_t* GameFeaturePluginManagerLoadFeatureSite(uint8_t Frontend, uint8_t Loaded);
     uint8_t* GameFeaturePluginManagerStateChangedFeatureSite(uint8_t Frontend, uint8_t Loaded);
+    // The member (a byte, unreflected) that handler reads and clears before it runs the pass of the plugins that aren't
+    // hotfixable, from its feature site before that is patched; and LoadBuiltInGameFeaturePlugins(this, bHotfixable). 0 where not found.
+    ptrdiff_t GameFeaturePluginManagerWaitingPass(const uint8_t* StateChangedSite);
+    void* GameFeaturePluginManagerLoadBuiltIn();
     // AFortPlayerControllerAthena::PawnPendingDestroy's call that takes a player whose pawn is destroyed without dying out of the
     // match (AFortGameModeAthena::CleanupLatePlayerRespawnAttempt), where it is stripped (9.41 to 12.61). Null on a build that
     // keeps it (9.00).

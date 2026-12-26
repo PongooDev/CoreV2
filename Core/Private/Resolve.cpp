@@ -21712,6 +21712,27 @@ uint8_t* Finder::GameFeaturePluginManagerStateChangedFeatureSite(uint8_t Fronten
     return Found ? reinterpret_cast<uint8_t*>(Found + 2) : nullptr;
 }
 
+ptrdiff_t Finder::GameFeaturePluginManagerWaitingPass(const uint8_t* StateChangedSite)
+{
+    // 15.00 (CL-14835335 0x27A9997): cmp byte ptr [rbx+0E8h], 0; jz; xor edx, edx; mov byte ptr [rbx+0E8h], 0. The pass of
+    // the hotfixable ones (dl 1, +0xE9) comes after it.
+    const uintptr_t Site = reinterpret_cast<uintptr_t>(StateChangedSite);
+    const uintptr_t End = Site ? Finder::FunctionEnd(Finder::FunctionStart(Site)) : 0;
+    const uintptr_t Test = End ? FindInstruction(Site, (std::min)(End, Site + 0x40), { 0x80, -1, -1, -1, 0x00, 0x00, 0x00, 0x74, -1, 0x33, 0xD2, 0xC6 }) : 0;
+    const uint8_t* const Bytes = reinterpret_cast<const uint8_t*>(Test);
+    if (!Test || (Bytes[1] & 0xF8) != 0xB8)
+    {
+        return 0;
+    }
+    const int32_t Offset = *reinterpret_cast<const int32_t*>(Bytes + 2);
+    return *reinterpret_cast<const int32_t*>(Bytes + 13) == Offset ? Offset : 0;
+}
+
+void* Finder::GameFeaturePluginManagerLoadBuiltIn()
+{
+    return reinterpret_cast<void*>(GameFeaturePluginManagerLoad());
+}
+
 uint8_t* Finder::PawnPendingDestroyRemovalCall()
 {
     // The call is the first after the log line (CL-10082788 0x138BDBA, CL-9380822 0x124D52A: mov rdx, PlayerController; mov rcx,

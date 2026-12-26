@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "FortGameFeaturePluginManager.h"
 #include "FortAssetManager.h"
+#include "FortGlobals.h"
 #include "Engine/CurveTable.h"
 #include "Finder.h"
 #include "Hooks.h"
@@ -24,6 +25,11 @@ namespace
 // The ones a playlist's override has replaced, all rooted: loaded again after a garbage collection, GameData would have
 // its own rows back.
 static TArray<FPluginGameData> OverriddenGameData;
+
+// UFortGameFeaturePluginManager's LoadBuiltInGameFeaturePlugins, and its byte that says the pass of the plugins that aren't
+// hotfixable waits for the feature (unreflected: Finder::GameFeaturePluginManagerWaitingPass).
+static void (*LoadBuiltInGameFeaturePlugins)(UFortGameFeaturePluginManager* This, bool bHotfixable) = nullptr;
+static ptrdiff_t WaitingPassOffset = 0;
 
 // The value of the first tag in a TMap<FGameplayTag, value> that the playlist has, or null.
 static const uint8_t* FindPlaylistOverride(const FScriptMap& Overrides, int32_t ValueSize, int32_t ValueAlignment, const FGameplayTagContainer& PlaylistTags)
@@ -154,6 +160,8 @@ void UFortGameFeaturePluginManager::Hook()
         UE_LOG(LogFortGameFeatures, Log, TEXT("UFortGameFeaturePluginManager: LoadBuiltInGameFeaturePlugins doesn't wait for the Frontend feature, the server loads the GameFeatures plugins as it is"));
         return;
     }
+    WaitingPassOffset = Finder::GameFeaturePluginManagerWaitingPass(StateChangedSite);
+    LoadBuiltInGameFeaturePlugins = reinterpret_cast<decltype(LoadBuiltInGameFeaturePlugins)>(Finder::GameFeaturePluginManagerLoadBuiltIn());
     const uint8_t Feature[] = { DedicatedServer };
     Hooks::WriteBytes(L"UFortGameFeaturePluginManager::LoadBuiltInGameFeaturePlugins (waits for DedicatedServer)", LoadSite, Feature);
     if (StateChangedSite)
@@ -162,5 +170,26 @@ void UFortGameFeaturePluginManager::Hook()
     }
     UE_LOG(LogFortGameFeatures, Log, TEXT("UFortGameFeaturePluginManager: the server loads the GameFeatures plugins once its DedicatedServer feature (%u) is loaded, not Frontend (%u)%s"),
         DedicatedServer, Frontend, StateChangedSite ? L"" : L"; the state change handler wasn't found, so only a load asked after it is ready runs");
+#endif
+}
+
+void UFortGameFeaturePluginManager::LoadBuiltInGameFeaturePluginsMissed()
+{
+#if WITH_SERVER_CODE
+    // The manager's init asks for the pass of the "Hotfixable": false plugins before StartInitialLoading, and the state
+    // change to DedicatedServer Loaded runs it then. On a packed build both come before UEngine::Start, while Hook()'s two
+    // patches are held (Hooks::HoldCode), so the handler still looked for Frontend and the pass waited for good. 15.00's
+    // BattlepassS15 is such a plugin: its characters' places (Apollo_Terrain_LevelOverlay_Islanders), quest overlays and
+    // loot tables. 14.60 has none.
+    const UFortGlobals* const Globals = LoadBuiltInGameFeaturePlugins && WaitingPassOffset > 0 ? UFortGlobals::Get() : nullptr;
+    UFortGameFeaturePluginManager* const Manager = Globals ? static_cast<UFortGameFeaturePluginManager*>(Globals->GameFeaturePluginManager) : nullptr;
+    uint8_t* const bWaits = Manager ? reinterpret_cast<uint8_t*>(Manager) + WaitingPassOffset : nullptr;
+    if (!bWaits || *bWaits != 1)
+    {
+        return;
+    }
+    *bWaits = 0;
+    LoadBuiltInGameFeaturePlugins(Manager, false);
+    UE_LOG(LogFortGameFeatures, Log, TEXT("UFortGameFeaturePluginManager: the plugins that aren't hotfixable load now, their pass waited for the held code patches"));
 #endif
 }

@@ -392,6 +392,13 @@ int32_t AFortInventory::AddWorldItemCopy(AFortPlayerController* Owner, const FFo
                 NewEntry.PhantomReserveAmmo = Source.PhantomReserveAmmo;
             }
             NewEntry.CopyAlterationsFrom(Source);
+            // A gadget's charges: ApplyGadgetItemAttributeSet sets them back from the entry as the item is added, so they go in first.
+            const EFortItemEntryState AttributesSet = EFortItemEntryState::GetGenericAttributeValueSet();
+            if (FFortItemEntry::HasGenericAttributeValues() && AttributesSet != Reflection::InvalidEnumValue && Source.GetIntValue(AttributesSet) != 0)
+            {
+                NewEntry.GenericAttributeValues = Source.GenericAttributeValues;
+                NewEntry.SetStateValue(AttributesSet, 1);
+            }
             if (FFortItemEntry::HasItemVariant())
             {
                 NewEntry.ItemVariantDataMappingIndex = Source.ItemVariantDataMappingIndex;

@@ -1956,6 +1956,8 @@ void AFortPlayerControllerAthena::ServerGiveCreativeItem_Implementation(const FF
     EntryStruct->InitializeStruct(Entry);
     EntryStruct->CopyScriptStruct(Entry, &CreativeItem);
     const int32_t Count = FMath::Max<int32_t>(1, Entry->Count);
+    // The entry is the client's: a new gadget starts at its own charges, not at any the client names.
+    Entry->RemoveStateValue(EFortItemEntryState::GetGenericAttributeValueSet());
     // A weapon comes loaded, as Battle Royale's loot does.
     if (Entry->LoadedAmmo <= 0)
     {

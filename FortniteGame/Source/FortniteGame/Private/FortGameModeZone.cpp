@@ -14,6 +14,7 @@
 #include "Athena/Mutators/FortAthenaMutator_ExternalEmote.h"
 #include "Athena/Mutators/FortAthenaMutator_PerkSystemMutator.h"
 #include "Athena/Mutators/FortAthenaMutator_RespawnAndSpectateSelect.h"
+#include "Athena/Mutators/FortAthenaMutator_SpecialEvent.h"
 #include "Athena/Mutators/FortAthenaMutator_Titanium.h"
 #include "Athena/FortPoiManager.h"
 #include "Athena/FortPoiVolume.h"
@@ -888,6 +889,13 @@ APlayerController* AFortGameModeZone::Login(UPlayer* NewPlayer, ENetRole InRemot
         if (AFortAthenaMutator_BasicLimitedLives* const LimitedLives = AFortAthenaMutator_BasicLimitedLives::GetCurrent(GetWorld()))
         {
             LimitedLives->HandleInitNewPlayer(reinterpret_cast<AController*>(FortPlayerController));
+        }
+        // 14.60: AFortGameStateAthena::OnPostLogin (slot 0x170, 0x20AC980) runs every mutator's OnLoggedIn, and nothing in
+        // the exe calls it (nor in 21.40, 0x14902AB80; AFortGameModeAthena::PostLogin, 0x148FD4A90, is intact and doesn't),
+        // so where Epic's server did is a guess. The special event's is the only override among 14.60's native mutators.
+        if (AFortAthenaMutator_SpecialEvent* const SpecialEvent = AFortAthenaMutator_SpecialEvent::GetCurrent(GetWorld()))
+        {
+            SpecialEvent->FortGameStateAthena_OnLoggedIn(FortPlayerController);
         }
     }
 

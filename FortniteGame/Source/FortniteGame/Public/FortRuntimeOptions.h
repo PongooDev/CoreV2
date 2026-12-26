@@ -81,6 +81,11 @@ public:
     // UFortGameUserSettings' UserPreferredFrontend equals it (0x15BF010), and ClientReportPhaseFound saves it there.
     DefineUProperty(FString, RockyRidgeFlags)
     static bool HasRockyRidgeFlags() { return Member_RockyRidgeFlags.IsAvailable(); }
+    // Config, off as shipped (14.60 +0xDC6): the client goes to sleep after a season's last event only with it. Its own
+    // ClientReportPhaseFound_Implementation (14.60 0x20D2D10) asks ShouldAllowNightNightMode first.
+    DefineUProperty(bool, bShouldAllowNightNightMode)
+    static bool HasNightNightMode() { return Member_bShouldAllowNightNightMode.IsAvailable(); }
+    bool ShouldAllowNightNightMode() const { return HasNightNightMode() && bShouldAllowNightNightMode; }
     // Save the World wearing the Battle Royale locker (12.21 +0x8B9 and +0x8BA; Update v12.10's locker in Save the World):
     // AFortPlayerState::ApplyCharacterCustomizationToPlayerOnAuthority (12.21 0x22B8F80) dresses the player from the
     // controller's cosmetic loadout's Character and Backpack instead of the hero's parts while these hold. Config; 12.10's

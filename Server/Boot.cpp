@@ -149,6 +149,7 @@
 #include "Athena/Mutators/FortAthenaMutator_Uranium.h"
 #include "Athena/Mutators/FortAthenaMutator_RespawnWave.h"
 #include "Athena/Mutators/FortAthenaMutator_RoundHelper.h"
+#include "Athena/Mutators/FortAthenaMutator_SpecialEvent.h"
 #include "Athena/Mutators/RegisterWithMutatorComponent.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "Quests/FortQuestManager.h"
@@ -852,6 +853,8 @@ static void InstallHooks()
             UFortAthenaAILODComponent::HookCallSites();
             // 10.40's The End (BP_NightNight_Scripting): its three natives' bodies are missing from the exe.
             ANightNightBase::HookNatives();
+            // 14.50+: a season's last event sends its players to sleep.
+            AFortAthenaMutator_SpecialEvent::HookNatives();
             Finder::ResolveLootTierRedirectLive();
             Finder::ResolvePlaylistDataTablesLive();
             AFortPlayerControllerAthena::HookCallSites();

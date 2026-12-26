@@ -1189,18 +1189,25 @@ static FCreativeMoveToolView ServerView(AFortPlayerControllerAthena* FortPC)
     return View;
 }
 
-bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* FortPC, const FCreativeUserContent& Content, const FCreativeMoveToolView* RequestView)
+void AFortCreativeMoveTool::CancelMovement()
 {
-    // What the phone holds goes first: the client let go of it on its side (11.10 0x1DDDFF0). Cancelled, as HandleExitReleased
-    // (0x1DD10E0) and putting the phone away (0x1DC6FD0) do, so the behaviour's ExitCreativeInteraction destroys a copy that
-    // wasn't placed and brings a cut prop back (0x1DC8980, 0x1DC88D0). Without bExited its EndCreativeInteraction leaves the
-    // copy standing where it was held (#915).
+#if WITH_SERVER_CODE
     if (static_cast<UObjectInteractionBehavior*>(ActiveMovementMode))
     {
         Reflection::FParams Clear(FindStaticFunction_ServerClearMovementMode(), true);
         Clear.Set(L"bExited", true);
         Clear.Call(this);
     }
+#endif
+}
+
+bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* FortPC, const FCreativeUserContent& Content, const FCreativeMoveToolView* RequestView)
+{
+    // What the phone holds goes first: the client let go of it on its side (11.10 0x1DDDFF0). Cancelled, as HandleExitReleased
+    // (0x1DD10E0) and putting the phone away (0x1DC6FD0) do, so the behaviour's ExitCreativeInteraction destroys a copy that
+    // wasn't placed and brings a cut prop back (0x1DC8980, 0x1DC88D0). Without bExited its EndCreativeInteraction leaves the
+    // copy standing where it was held (#915).
+    CancelMovement();
     APawn* const Pawn = FortPC->GetPawn();
     AFortVolumeManager* const VolumeManager = AFortVolumeManager::Get(this);
     const FCreativeMoveToolView PlayerView = RequestView ? *RequestView : ServerView(FortPC);
@@ -1979,12 +1986,7 @@ void AFortCreativeMoveTool::ServerAddItemToMoveTool_Implementation(AFortPlayerCo
         }
         if (Playset && Preview && FindStaticFunction_OnPlaysetSelected())
         {
-            if (static_cast<UObjectInteractionBehavior*>(ActiveMovementMode))
-            {
-                Reflection::FParams Clear(FindStaticFunction_ServerClearMovementMode(), true);
-                Clear.Set(L"bExited", true);
-                Clear.Call(this);
-            }
+            CancelMovement();
             OnPlaysetSelected(Playset);
         }
         if (Playset && Preview && static_cast<UObjectInteractionBehavior*>(ActiveMovementMode) == Preview)

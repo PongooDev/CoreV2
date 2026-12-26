@@ -227,6 +227,9 @@ public:
     // The selection as a quickbar slot's content (what the client's own, 11.10 0x1DD9CE0, writes to a ULevelSaveRecord), or
     // null when the phone couldn't copy it.
     TSharedPtr<FCreativeUserContent> SaveActorsToContent(AFortPlayerControllerAthena* FortPC, const TArray<AActor*>& Actors);
+    // Core's: what the phone holds let go as if it was put away: a copy goes, a cut original comes back (the game's own
+    // ServerClearMovementMode with bExited).
+    void CancelMovement();
     // Restored with the server's use of the slots: the content's actors spawned before the player and taken as a copied
     // selection is (ServerDuplicateStartInteracting), then ClientAddItemToMoveToolComplete (11.00+).
     // View: the player's as they asked for the content, where that was some frames ago; null for now.

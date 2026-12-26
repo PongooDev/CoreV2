@@ -2,6 +2,7 @@
 #include "Creative/FortAthenaCreativePortal.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
+#include "Creative/FortCreativeMoveTool.h"
 #include "Creative/FortCreativePortalManager.h"
 #include "Creative/FortLevelSaveComponent.h"
 #include "Creative/FortVolume.h"
@@ -411,6 +412,14 @@ static void ReturnIslandPlayersToHub(AFortAthenaCreativePortal* Portal, bool bOw
     {
         AFortPlayerControllerAthena* Player = Controller && !Controller->IsPendingKill() ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Controller)) : nullptr;
         APlayerState* State = Player ? static_cast<APlayerState*>(Controller->PlayerState) : nullptr;
+        // What their phone holds goes first. The held copy is an actor of the island and in its record (10.40 0x1410BC0
+        // skips no preview), and a cut original stays in it: the save that follows kept both, while the trip only starts
+        // here.
+        AFortPawn* const Pawn = Player ? static_cast<AFortPawn*>(Player->MyFortPawn) : nullptr;
+        if (AFortCreativeMoveTool* const Phone = Pawn ? Cast<AFortCreativeMoveTool>(static_cast<UObject*>(static_cast<AFortWeapon*>(Pawn->CurrentWeapon))) : nullptr)
+        {
+            Phone->CancelMovement();
+        }
         if (!State || State->IsPendingKill() || (bOwnerStays && Portal->IsOwnedBy(reinterpret_cast<const AFortPlayerState*>(State))))
         {
             continue;

@@ -485,6 +485,13 @@ void AFortAthenaMutator_ArsenicCore::SetUpGhost(AController* Controller)
             Given += Inventory->GetItemQuantity(Definition) > 0 ? 1 : 0;
         }
     }
+    // What a Shadow drops is what it fed on (AFortAthenaMutator_ConsumePickups, ItemsToDropOnDeath). Its powers' own definitions
+    // don't forbid a drop, but their pickups are placeholders ("[PH] Melee"). Best guess at Epic's switch: the
+    // pawn's own, which the bots' death (14.40 0x1D83570) and a player's (AFortPlayerControllerAthena::DropInventoryOnDeath) ask.
+    if (AFortPlayerPawnAthena::HasShouldDropItemsOnDeath())
+    {
+        Pawn->bShouldDropItemsOnDeath = false;
+    }
     // The items' effects set the maximum (Arsenic.Ghost.MaxHealth), and a Shadow has no shield.
     Pawn->SetHealth(Pawn->GetMaxHealth());
     Pawn->SetShield(0.0f);

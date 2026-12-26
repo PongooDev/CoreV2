@@ -194,6 +194,12 @@ void UFortAthenaLivingWorldManager::BeginPlay()
     {
         return;
     }
+    // 15.00's Initialize (0xB9BCB0) does nothing without CachedWorld, and nothing left in the build sets it or CachedGameState.
+    if (Member_CachedWorld.IsAvailable() && Member_CachedGameState.IsAvailable())
+    {
+        CachedWorld = Owner->GetWorld();
+        CachedGameState = reinterpret_cast<UObject*>(GameState);
+    }
     CurrentManager = FWeakObjectPtr(this);
     FMulticastScriptDelegate& PlaylistLoaded = GameState->OnCurrentPlaylistLoaded;
     PlaylistLoaded.AddUniqueDynamic(this, Handler->GetFName());

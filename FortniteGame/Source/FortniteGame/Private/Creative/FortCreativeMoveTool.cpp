@@ -205,17 +205,19 @@ static float ClampScale(float Previous, float Scale)
     return Scale < -Max ? -Max : FMath::Min(Scale, -Min);
 }
 
+// Both read a second flag, bIncludeFromChildActors, by 12.21 (12.00 has none, 12.61 0x3F64D90 takes it in r9b), and the phone's
+// own call passes false (12.61 0x2658C60, 14.50 0x2E6E160). Builds without it ignore it.
 static FBox ComponentsBoundingBox(AActor* Actor, bool bNonColliding)
 {
     FBox Box;
-    CallVirtual<FBox*>(Actor, Natives::AActor_GetComponentsBoundingBoxIndex, &Box, bNonColliding);
+    CallVirtual<FBox*>(Actor, Natives::AActor_GetComponentsBoundingBoxIndex, &Box, bNonColliding, false);
     return Box;
 }
 
 static FBox ComponentsBoundingBoxInLocalSpace(AActor* Actor, bool bNonColliding)
 {
     FBox Box;
-    CallVirtual<FBox*>(Actor, Natives::AActor_CalculateComponentsBoundingBoxInLocalSpaceIndex, &Box, bNonColliding);
+    CallVirtual<FBox*>(Actor, Natives::AActor_CalculateComponentsBoundingBoxInLocalSpaceIndex, &Box, bNonColliding, false);
     return Box;
 }
 

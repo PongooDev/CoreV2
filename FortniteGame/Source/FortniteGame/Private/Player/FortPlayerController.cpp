@@ -2641,6 +2641,22 @@ void AFortPlayerController::ServerCombineInventoryItems_Implementation(FGuid Tar
         UE_LOG(LogFort, Warning, TEXT("ServerCombineInventoryItems: %s asked to combine two different items"), *GetName());
         return;
     }
+    // The client compares the definitions only (14.40 0x5810C90). Save the World's traps of one definition differ in level and
+    // perks, and moving one onto the other would give it the other's: they stay apart, as a pickup keeps them (AddItemStacks).
+    // Battle Royale's and Creative's levels mean nothing on a stack (loot comes at 0, a give at 1), so those still combine.
+    UFortWorldItemDefinition* WorldItemDefinition = Cast<UFortWorldItemDefinition>(ItemDefinition);
+    if (WorldItemDefinition && !AFortGameModeAthena::GetCurrent(this))
+    {
+        if (!Natives::AFortInventory_CanStackWith)
+        {
+            Finder::ResolveBackpackLive(AFortPickup::PrimaryPickupItemEntryOffset(), UFortWorldItem::ItemEntryOffset());
+        }
+        if (!Inventory->CanStackWith(Target, SourceEntry, WorldItemDefinition->GetMaxDurability(SourceEntry.Level)))
+        {
+            UE_LOG(LogFort, Log, TEXT("ServerCombineInventoryItems: %s's two stacks of %s differ (level %d and %d), they stay apart"), *GetName(), *ItemDefinition->GetName(), static_cast<int32_t>(TargetEntry.Level), static_cast<int32_t>(SourceEntry.Level));
+            return;
+        }
+    }
 
     // Core's: as much of the source as the target's stack has room for goes onto it; what is left stays its own stack,
     // and a source moved whole is removed (with its quick bar slot).

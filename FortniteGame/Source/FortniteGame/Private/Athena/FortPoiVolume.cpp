@@ -4540,7 +4540,7 @@ bool AFortPoiVolume::FindTaggedLocation(UWorld* World, const FGameplayTag& Tag, 
 #endif
 }
 
-// Epic's data fault, fixed on the owner's word of 2026-12-25: 14.30's (and 14.40's) Apollo_LocationVolumes has Doctor Doom's statue as
+// Epic's data fault, fixed on the owner's word of 2026-12-25: 14.30's (and 14.40's and 14.50's) Apollo_LocationVolumes has Doctor Doom's statue as
 // FortPoiVolume_Quest_Statue, Athena.Location.Quest.Awake.Statue, without a discovery. In 14.10 and 14.20 it was
 // FortPoiVolume_Unnamed_Statue, Athena.Location.UnNamedPOI.Awake.Statue, and that is the place quest_awakenings_hightowerdate_q02
 // (Doom's awakening, whose steps 3 and 4 it opens) and Quest_S11_Discover_Landmarks' visit_landmark_awakestatue still ask for.
@@ -4552,7 +4552,7 @@ bool AFortPoiVolume::FindTaggedLocation(UWorld* World, const FGameplayTag& Tag, 
 void AFortPoiVolume::RestoreLandmarkTags(UWorld* World)
 {
 #if WITH_SERVER_CODE
-    if ((Packed::Changelist() != 14456520 && Packed::Changelist() != 14550713) || !World || !StaticClass() || !UFortPoi_DiscoverableComponent::StaticClass() || !UFortPoi_DiscoverableComponent::HasQuestObjective()
+    if ((Packed::Changelist() != 14456520 && Packed::Changelist() != 14550713 && Packed::Changelist() != 14643651) || !World || !StaticClass() || !UFortPoi_DiscoverableComponent::StaticClass() || !UFortPoi_DiscoverableComponent::HasQuestObjective()
         || !HasInstanceComponents())
     {
         return;

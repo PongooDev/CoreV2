@@ -4,6 +4,7 @@
 #include "Online/FortPartyBeaconHost.h"
 #include "Engine/World.h"
 #include "Finder.h"
+#include "HAL/IConsoleManager.h"
 #include "Hooks.h"
 #include "Log.h"
 #include "MeshNetworkSubsystem.h"
@@ -122,15 +123,21 @@ void AFortGameSession::OnVerifyAuthCompleteHK(AFortGameSession* This, bool bWasS
     }
 }
 
-void AFortGameSession::AllowFriendsToJoin()
+bool AFortGameSession::ClientsWaitForContentBeacon()
+{
+    if (!AContentBeaconHostObject::StaticClass())
+    {
+        return false;
+    }
+    static const IConsoleVariable* const EnableContentBeacon = IConsoleManager::Get().FindConsoleVariable(L"FortMatchmakingV2.EnableContentBeacon");
+    return EnableContentBeacon && EnableContentBeacon->GetInt() > 0;
+}
+
+void AFortGameSession::PauseBeaconRequests(bool bPause)
 {
 #if WITH_SERVER_CODE
-    // The beacon host first: registering with the matchmaking service paused it (RegisterWithMMS, 9.10 CL-6573057
-    // 0x1649FE0, and 11.20 alike, right after "Dedicated Server Ready!") and nothing in the build unpauses it, so a friend's
-    // ConnectToReservationBeaconForJoinPartyToGame timed out on the beacon port (Core-Backend #490). Epic's Creative
-    // servers were likely mesh nodes (OnServerMatchAssignment keeps invites only on one), which never register (the MMS step runs only without a mesh node type, 9.10 0x164FA30), and
-    // pause it only when the world's owner leaves (11.20 0x17BFE90). The session's beacon host is the live
-    // AFortOnlineBeaconHost its unreflected BeaconHost member holds, just before ReservationBeaconHost.
+    // The session's beacon host is the live AFortOnlineBeaconHost its unreflected BeaconHost member holds, just before
+    // ReservationBeaconHost.
     if (HasReservationBeacon() && AFortOnlineBeaconHost::StaticClass() && Finder::ResolveBeaconPauseLive())
     {
         TArray<AOnlineBeaconHost*> Hosts;
@@ -149,14 +156,25 @@ void AFortGameSession::AllowFriendsToJoin()
         }
         if (BeaconHost)
         {
-            BeaconHost->PauseBeaconRequests(false);
-            UE_LOG(LogOnlineGame, Log, TEXT("Creative: the game session's beacon host %s takes reservation requests again"), *BeaconHost->GetName());
+            BeaconHost->PauseBeaconRequests(bPause);
+            UE_LOG(LogOnlineGame, Log, TEXT("The game session's beacon host %s %s"), *BeaconHost->GetName(), bPause ? TEXT("is paused") : TEXT("takes requests again"));
         }
         else
         {
-            UE_LOG(LogOnlineGame, Warning, TEXT("Creative: the game session's beacon host wasn't found (%d beacon hosts), so friends can't join through the reservation beacon"), Hosts.Num());
+            UE_LOG(LogOnlineGame, Warning, TEXT("The game session's beacon host wasn't found (%d beacon hosts), so it stays as it is and clients may not reach it"), Hosts.Num());
         }
     }
+#endif
+}
+
+void AFortGameSession::AllowFriendsToJoin()
+{
+#if WITH_SERVER_CODE
+    // The beacon host first: registering with the matchmaking service paused it, so a friend's
+    // ConnectToReservationBeaconForJoinPartyToGame timed out on the beacon port (Core-Backend #490). Epic's Creative
+    // servers were likely mesh nodes (OnServerMatchAssignment keeps invites only on one), which never register (the MMS step runs only without a mesh node type, 9.10 0x164FA30), and
+    // pause it only when the world's owner leaves (11.20 0x17BFE90).
+    PauseBeaconRequests(false);
 
     // NAME_GameSession, the session the dedicated server made (AFortGameSessionDedicated::CreateDedicatedSession).
     const FName SessionName(L"GameSession");

@@ -136,3 +136,10 @@ class AFortOnlineBeaconHost : public AOnlineBeaconHost
 {
     DefineUnrealClass(AFortOnlineBeaconHost, FortniteGame)
 };
+
+// The beacon's host object that tells a client whether the match needs content it hasn't got; the game session makes it
+// with the beacon (14.40 0x29292E0) and the playlist's loading marks it ready (LoadContentPackage 0x2900570).
+class AContentBeaconHostObject : public AActor
+{
+    DefineUnrealClass(AContentBeaconHostObject, FortniteGame)
+};

@@ -7871,10 +7871,16 @@ void AFortGameModeAthena::OnGivenMatchAssignment(bool bSuccess, const void* Matc
         }
     }
     // Core's choice, not Epic's call site (owner, 2026-11-23): Creative servers take friends again after the assignment.
-    AFortGameSession* FortSession = AFortPlayerControllerAthena::IsCreativeMatch(this) ? Cast<AFortGameSession>(reinterpret_cast<UObject*>(static_cast<AGameSession*>(GameSession))) : nullptr;
-    if (FortSession)
+    AFortGameSession* FortSession = Cast<AFortGameSession>(reinterpret_cast<UObject*>(static_cast<AGameSession*>(GameSession)));
+    if (FortSession && AFortPlayerControllerAthena::IsCreativeMatch(this))
     {
         FortSession->AllowFriendsToJoin();
+    }
+    // Best guess (Core-Backend #597): Epic's server resumes its beacon somewhere between the assignment and the players'
+    // arrival, as their clients ask it before they join; that call isn't in the client builds.
+    else if (FortSession && AFortGameSession::ClientsWaitForContentBeacon())
+    {
+        FortSession->PauseBeaconRequests(false);
     }
 
     // The match is the players the assignment reserved (configuring the beacon left the game session's MaxPlayers at

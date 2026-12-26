@@ -3656,6 +3656,46 @@ void UFortQuestManager::HandlePawnDidDamage(AActor* DamagedActor, float Damage, 
 #endif
 }
 
+namespace
+{
+
+    // A delegate of a player's ability system a quest manager listens to.
+    struct FAbilitySystemBinding
+    {
+        TWeakObjectPtr<UAbilitySystemComponent> AbilitySystem;
+        TWeakObjectPtr<UFortQuestManager> QuestManager;
+        FDelegateHandle Handle;
+    };
+}
+
+// Whether QuestManager has yet to listen to AbilitySystem's Delegate; another quest manager's binding comes off. Battle
+// Royale keeps a leaver's player state, its ability system with it (AFortGameModeAthena::AddInactivePlayer, 10.40 0x11B3E40,
+// 13.00 0x1D29620), while their registered player info goes once it is saved (OnRegisteredPlayerUnregistrationComplete,
+// 14.40 0x262B540) and the next login makes a new one with its own quest manager: with the old binding taken for theirs, a
+// player who came back got no Ability and no recorded damage events.
+template <typename DelegateType>
+static bool NeedsAbilitySystemBinding(TArray<FAbilitySystemBinding>& Bound, UFortQuestManager* QuestManager, UAbilitySystemComponent* AbilitySystem, DelegateType& Delegate)
+{
+    for (int32_t Index = Bound.Num() - 1; Index >= 0; --Index)
+    {
+        UAbilitySystemComponent* const Other = Bound[Index].AbilitySystem.Get();
+        if (Other && Other != AbilitySystem)
+        {
+            continue;
+        }
+        if (Other && Bound[Index].QuestManager.Get() == QuestManager)
+        {
+            return false;
+        }
+        if (Other)
+        {
+            Delegate.Remove(Bound[Index].Handle);
+        }
+        Bound.RemoveAtSwap(Index);
+    }
+    return true;
+}
+
 // The pawn adds up the damage it deals by tags (AFortPawn's record, 9.00 slot 0x198, 10.40 0x193C5C0) and a flush sends one
 // Damage event per entry. Up to 10.20 (CL-8456527) the flush is AFortPlayerController's and whole (9.00 CL-6337466 0x17B45E0),
 // but only the pawn's death and end still call it (0x1383CBB, 0x17AF9F9). The quest manager's config
@@ -3667,24 +3707,16 @@ void UFortQuestManager::HandlePawnDidDamage(AActor* DamagedActor, float Damage, 
 void UFortQuestManager::BindDamageDone(UAbilitySystemComponent* AbilitySystem)
 {
 #if WITH_SERVER_CODE
-    static TArray<TWeakObjectPtr<UAbilitySystemComponent>> Bound;
+    static TArray<FAbilitySystemBinding> Bound;
     const bool bNativeFlush = Member_DamageEventFlushDelaySeconds.IsAvailable() && AFortPawn::HasDamageDone()
         && Finder::ResolveFlushDamageDoneLive(static_cast<uint8_t>(EFortQuestObjectiveStatEvent::GetDamage()));
     if (!AbilitySystem || (!bNativeFlush && (!HandlePawnDidDamageFunction || !AFortPawn::HasDamageDoneTrackers())) || !UAbilitySystemComponent::HasOnGameplayEffectApplied())
     {
         return;
     }
-    for (int32_t Index = Bound.Num() - 1; Index >= 0; --Index)
+    if (!NeedsAbilitySystemBinding(Bound, this, AbilitySystem, AbilitySystem->OnGameplayEffectAppliedDelegateToTarget))
     {
-        UAbilitySystemComponent* const Other = Bound[Index].Get();
-        if (Other == AbilitySystem)
-        {
-            return;
-        }
-        if (!Other)
-        {
-            Bound.RemoveAtSwap(Index);
-        }
+        return;
     }
     const FDelegateHandle Handle = AbilitySystem->OnGameplayEffectAppliedDelegateToTarget.AddLambda(
         [WeakThis = TWeakObjectPtr<UFortQuestManager>(this), bNativeFlush](UAbilitySystemComponent* Target, const FGameplayEffectSpec& Spec, FActiveGameplayEffectHandle)
@@ -3707,7 +3739,7 @@ void UFortQuestManager::BindDamageDone(UAbilitySystemComponent* AbilitySystem)
         });
     if (Handle.IsValid())
     {
-        Bound.Add(TWeakObjectPtr<UAbilitySystemComponent>(AbilitySystem));
+        Bound.Add(FAbilitySystemBinding{ TWeakObjectPtr<UAbilitySystemComponent>(AbilitySystem), TWeakObjectPtr<UFortQuestManager>(this), Handle });
     }
 #endif
 }
@@ -4220,22 +4252,14 @@ bool UFortQuestManager::HasQuestsListeningTo(uint8_t Type) const
 void UFortQuestManager::BindAbilityCommitted(UAbilitySystemComponent* AbilitySystem)
 {
 #if WITH_SERVER_CODE
-    static TArray<TWeakObjectPtr<UAbilitySystemComponent>> Bound;
+    static TArray<FAbilitySystemBinding> Bound;
     if (!AbilitySystem || !Finder::ResolveAbilityCommittedCallbacksLive())
     {
         return;
     }
-    for (int32_t Index = Bound.Num() - 1; Index >= 0; --Index)
+    if (!NeedsAbilitySystemBinding(Bound, this, AbilitySystem, AbilitySystem->AbilityCommittedCallbacks))
     {
-        UAbilitySystemComponent* const Other = Bound[Index].Get();
-        if (Other == AbilitySystem)
-        {
-            return;
-        }
-        if (!Other)
-        {
-            Bound.RemoveAtSwap(Index);
-        }
+        return;
     }
     const FDelegateHandle Handle = AbilitySystem->AbilityCommittedCallbacks.AddLambda([WeakThis = TWeakObjectPtr<UFortQuestManager>(this)](UGameplayAbility* Ability)
     {
@@ -4253,7 +4277,7 @@ void UFortQuestManager::BindAbilityCommitted(UAbilitySystemComponent* AbilitySys
     });
     if (Handle.IsValid())
     {
-        Bound.Add(TWeakObjectPtr<UAbilitySystemComponent>(AbilitySystem));
+        Bound.Add(FAbilitySystemBinding{ TWeakObjectPtr<UAbilitySystemComponent>(AbilitySystem), TWeakObjectPtr<UFortQuestManager>(this), Handle });
     }
 #endif
 }

@@ -1525,16 +1525,43 @@ static bool EndIfUnloaded(UFortLevelSaveComponent* Component, const UFortLevelSa
 }
 
 // Checks the island out and reads it. LoadFromDssAsync calls it before the queue listens to the step's delegate, so the
-// step ends only from the answer.
-static void CheckOutPlotFile(UFortLevelSaveComponent* Component, USidecarSys* Sidecar, const UFortLevelSaveComponent::FPlotLoad& PlotLoad, const FString& User, const FString& FileName)
+// step ends only from the answer. With no answer at all it is asked again: a second checkout by the same server only renews
+// the first one's lock.
+static constexpr int32_t MaxCheckoutAttempts = 3;
+static constexpr float CheckoutRetrySeconds = 3.0f;
+
+static void CheckOutPlotFile(UFortLevelSaveComponent* Component, USidecarSys* Sidecar, const UFortLevelSaveComponent::FPlotLoad& PlotLoad, const FString& User, const FString& FileName, int32_t Attempt = 1)
 {
     const FWeakObjectPtr WeakThis(Component);
     Sidecar->Checkout(FString(CreativeAppName), FileName, USidecarSys::GetCheckoutPid(), true,
-        [WeakThis, PlotLoad, User, File = FileName](bool bCheckedOut, uint32_t Status, const TArray<uint8_t>& Contents)
+        [WeakThis, PlotLoad, User, File = FileName, Attempt](bool bCheckedOut, uint32_t Status, const TArray<uint8_t>& Contents)
     {
         UFortLevelSaveComponent* This = static_cast<UFortLevelSaveComponent*>(WeakThis.Get());
         if (!This || EndIfUnloaded(This, PlotLoad, User, File))
         {
+            return;
+        }
+        UWorld* const World = This->GetOwner() ? This->GetOwner()->GetWorld() : nullptr;
+        if (Status == 0 && Attempt < MaxCheckoutAttempts && World)
+        {
+            UE_LOG(LogFortLevelSaveComponent, Warning, TEXT("Creative: %s's island %s: no answer to its checkout (%d of %d), asked again in %.0f s"), *User, *File, Attempt, MaxCheckoutAttempts, CheckoutRetrySeconds);
+            FTimerHandle Handle;
+            World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakThis, PlotLoad, User, File, Attempt]()
+            {
+                UFortLevelSaveComponent* const Waiting = static_cast<UFortLevelSaveComponent*>(WeakThis.Get());
+                if (!Waiting || EndIfUnloaded(Waiting, PlotLoad, User, File))
+                {
+                    return;
+                }
+                if (USidecarSys* const WaitingSidecar = GetSidecarFor(Waiting))
+                {
+                    CheckOutPlotFile(Waiting, WaitingSidecar, PlotLoad, User, File, Attempt + 1);
+                }
+                else
+                {
+                    FinishPlotLoad(Waiting, false, L"no_sidecar");
+                }
+            }), CheckoutRetrySeconds, false);
             return;
         }
         if (!bCheckedOut)

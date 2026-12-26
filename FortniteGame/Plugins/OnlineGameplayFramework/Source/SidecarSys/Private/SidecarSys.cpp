@@ -164,6 +164,15 @@ void USidecarSys::Checkout(const FString& AppName, const FString& FilePath, cons
                         *App, *File, Natives::USidecarSys_SetMeta ? L"found" : L"not found");
                 }
             }
+            else if (Sidecar)
+            {
+                // An island loaded again (a restore) is still checked out from its last load: without its file nothing may go
+                // over it, so the game's upload refuses it as well (10.40 0xBE1A50, "is not checked out").
+                if (FSidecarFileInfo* const Info = Sidecar->FindFileInfo(App, File))
+                {
+                    Info->bIsCheckedOut = false;
+                }
+            }
             UE_LOG(LogSidecar, Log, TEXT("Creative: DSS checkout of %s/%s: HTTP %u, %s"), *App, *File, Status,
                 *(Status == 200 && Body.Num() > 0 ? FString::Printf(TEXT("%d bytes"), Body.Num()) : FString(bCheckedOut ? TEXT("no file yet") : TEXT("not checked out"))));
             if (*Complete)

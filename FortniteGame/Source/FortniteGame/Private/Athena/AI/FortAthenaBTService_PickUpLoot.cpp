@@ -13,12 +13,16 @@
 #include "Log.h"
 #include "Natives.h"
 #include "Pawns/FortPawn.h"
+#include "Pawns/FortPlayerPawn.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/WeakObjectPtr.h"
+#if WITH_SERVER_CODE
+#include "FortControllerComponent_ConsumePickups.h"
+#endif
 
 #include <cstring>
 #include "Logging/LogMacros.h"
@@ -122,6 +126,14 @@ uint8_t UFortAthenaBTService_PickUpLoot::OnInteractionExecutionStatusChanged(UAc
                 ++Pickups;
                 UE_LOG(LogAthenaAI, Log, TEXT("Phoebe: %s reached %s, %s"), *Bot->GetName(), *Target->GetName(), InventoryOwner ? L"already picked up" : L"but the bot is no inventory owner");
             }
+            return ContinueObserving;
+        }
+        // A Shadow of Midas' Revenge (14.40) feeds on it, as a player's does (AFortPlayerPawn::ServerHandlePickup): its loot
+        // evaluator (UFortAthenaAIBotEvaluator_Loot_ArsenicCore, 0x13B76A0) picks what to go to by rarity and its own health.
+        // Taken, a gun put the claws out of their slot (the ghosts' InventorySlotPreference ranks it higher) and onto the ground,
+        // where each was a white square on the map (AGID_ArsenicCore_Wasabi_Claws' MiniMapIconBrush has no image).
+        if (UFortControllerComponent_ConsumePickups::TryConsumePickup(Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(BotPawn)), Pickup))
+        {
             return ContinueObserving;
         }
         static int32_t Given = 0;

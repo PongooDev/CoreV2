@@ -10347,6 +10347,21 @@ bool FCoreAthenaBotController::SearchSupplyDrop(float Now)
     const FVector DropLocation = LocationOf(Target);
     if (Dist2D(DropLocation, Location) > 220.0f || FMath::Abs(DropLocation.Z - Location.Z) > 300.0f)
     {
+        // Under or over it, as near as MoveTowards goes: a bot on the roof over it breaks through, any other looks elsewhere.
+        const FCoreAthenaBotSupplyDrop* const Entry = FindEntry(Target);
+        if (Entry && Entry->bLanded && Dist2D(DropLocation, Location) <= 150.0f)
+        {
+            if (BreakDownFromRoof(Now, DropLocation))
+            {
+                SupplyDropTargetTime = Now;
+                return true;
+            }
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s can't get to %s, %.0f m %s it"), *BotName, *NameOf(reinterpret_cast<UObject*>(Target)), FMath::Abs(DropLocation.Z - Location.Z) / 100.0f,
+                DropLocation.Z > Location.Z ? L"above" : L"below");
+            MarkUnreachable(Target);
+            SupplyDropTarget = nullptr;
+            return false;
+        }
         // Not reached in 60 s (on a roof, across water): given up.
         if (Now - SupplyDropTargetTime > 60.0f)
         {

@@ -83,6 +83,24 @@ namespace
 }
 
 static TArray<FTransitionFailsafe> TransitionFailsafes;
+
+static void ClearTransitionFailsafe(AFortMinigame* Minigame)
+{
+    UWorld* const World = Minigame->GetWorld();
+    for (int32_t Index = TransitionFailsafes.Num() - 1; Index >= 0; --Index)
+    {
+        AFortMinigame* const Owner = TransitionFailsafes[Index].Minigame.Get();
+        if (!Owner || Owner == Minigame)
+        {
+            if (Owner && World)
+            {
+                World->GetTimerManager().ClearTimer(TransitionFailsafes[Index].Handle);
+            }
+            TransitionFailsafes.RemoveAtSwap(Index);
+        }
+    }
+}
+
 namespace
 {
 
@@ -1211,6 +1229,17 @@ void AFortMinigame::DelayedTeleportPlayer(AFortPlayerControllerAthena* PlayerCon
         }
         return;
     }
+    // The game ended while the player was on the travel screen (EndMinigame runs in Transitioning too, 14.10 0x277EC90), and
+    // PostGameResetPlayers left their trip to finish. No start any more: OnClientFinishTeleportingForMinigame holds a pawn
+    // in stasis in every state before InProgress, PreGame too (14.50 0x2878330), and only a game's start lets it go. They
+    // stay where they were before the game.
+    const uint8_t State = CurrentState;
+    if (EFortMinigameState::HasTransitioning() && (State < EFortMinigameState::GetSetup() || State > EFortMinigameState::GetInProgress()))
+    {
+        ClearTeleportForMinigame(PlayerPawn);
+        UE_LOG(LogMinigame, Log, TEXT("Minigame: %s's game ended while %s was on the way to their start; they stay where they are"), *GetName(), *PlayerController->GetName());
+        return;
+    }
     const bool bMoved = reinterpret_cast<AActor*>(Pawn)->TeleportTo(Location, Rotation);
     const bool bSkydive = bMoved && !bRespawningOnGround;
     if (bMoved)
@@ -1615,6 +1644,9 @@ void AFortMinigame::HandleStateChangedForTransition(uint8_t NewState)
         return;
     }
     HandleStateChangedForClassSlots(this, NewState);
+    // Whatever ended the last Transitioning (AdvanceTransitionWhenArrived, or the game's end): left running, its failsafe
+    // would push the next game past its own.
+    ClearTransitionFailsafe(this);
     if (NewState == EFortMinigameState::GetSetup())
     {
         ApplyJoinInProgressSetting(this);
@@ -1845,19 +1877,7 @@ static void AdvanceTransitionWhenArrived(AFortMinigame* Minigame, bool bForce)
     {
         return;
     }
-    UWorld* World = Minigame->GetWorld();
-    for (int32_t Index = TransitionFailsafes.Num() - 1; Index >= 0; --Index)
-    {
-        AFortMinigame* Owner = TransitionFailsafes[Index].Minigame.Get();
-        if (!Owner || Owner == Minigame)
-        {
-            if (Owner && World)
-            {
-                World->GetTimerManager().ClearTimer(TransitionFailsafes[Index].Handle);
-            }
-            TransitionFailsafes.RemoveAtSwap(Index);
-        }
-    }
+    ClearTransitionFailsafe(Minigame);
     if (Teleporting > 0)
     {
         UE_LOG(LogMinigame, Warning, TEXT("Minigame: %s goes on without %d players who never reached their start"), *Minigame->GetName(), Teleporting);

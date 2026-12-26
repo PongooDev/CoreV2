@@ -10183,6 +10183,7 @@ bool FCoreAthenaBotController::HoldCapturePoint(float Now)
         {
             CapturePointTarget = Target->CapturePoint;
             CapturePointTargetTime = Now;
+            LastCapturePointPursuit = Now;
             UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s goes for the dance floor %s %.0f m away"), *BotName, *NameOf(reinterpret_cast<UObject*>(CapturePointTarget.Get())), Best / 100.0f);
         }
     }
@@ -10190,6 +10191,9 @@ bool FCoreAthenaBotController::HoldCapturePoint(float Now)
     {
         return false;
     }
+    // Only the time spent going for it counts, not a fight, a heal or a respawn on the way (as SearchContainer's).
+    CapturePointTargetTime += Now - LastCapturePointPursuit > 0.5f ? Now - LastCapturePointPursuit : 0.0f;
+    LastCapturePointPursuit = Now;
     if (Dist2D(Target->Location, Location) > FloorRadius || FMath::Abs(Target->Location.Z - Location.Z) > 500.0f)
     {
         // Not reached in 90 s: given up.

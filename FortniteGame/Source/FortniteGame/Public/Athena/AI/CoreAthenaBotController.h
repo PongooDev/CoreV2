@@ -1635,10 +1635,11 @@ private:
     // FightForMascot's last shot at a mascot, and the shots in a row that took nothing from it.
     float LastMascotShotTime = -100.0f;
     int32_t MascotMisses = 0;
-    // HoldCapturePoint's floor, when the bot set off for it (it was last on it), when it looks for another, and when it
-    // dances next.
+    // HoldCapturePoint's floor, when the bot set off for it (it was last on it), when it last went for it, when it looks
+    // for another, and when it dances next.
     TWeakObjectPtr<AAthenaCapturePoint> CapturePointTarget;
     float CapturePointTargetTime = 0.0f;
+    float LastCapturePointPursuit = 0.0f;
     float NextCapturePointSearch = 0.0f;
     float NextCapturePointDance = 0.0f;
     // HuntJewelCarrier's carrier, and when it looks for another.

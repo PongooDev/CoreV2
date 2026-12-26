@@ -814,7 +814,7 @@ AActor* AFortCreativeMoveTool::SpawnActorWithTransform(AActor* ActorToSpawn, FTr
         {
             if (IsChildOf(Spawned, ABuildingActor::StaticClass()))
             {
-                CallVirtual<void>(Spawned, Natives::ABuildingActor_ResolveCollisionTouchesIndex);
+                CallVirtual<void>(Spawned, Natives::ABuildingActor_ResolveCollisionTouchesIndex, true);
             }
             // 12.40+: the client's OnRep_NewlyPlacedActors (12.41 0x25D1490) only shows a preview pair again, where a
             // placed one goes to the active behaviour.
@@ -1305,7 +1305,7 @@ bool AFortCreativeMoveTool::AddContentToMoveTool(AFortPlayerControllerAthena* Fo
             ForceMoveActor(this, Copy, Moved);
             VolumeManager->ResaveActor(Copy);
         }
-        CallVirtual<void>(Copy, Natives::ABuildingActor_ResolveCollisionTouchesIndex);
+        CallVirtual<void>(Copy, Natives::ABuildingActor_ResolveCollisionTouchesIndex, true);
         // The pair the client reports once the copy has replicated; nothing on the island is its original. Held, not
         // placed, as a copy ServerDuplicateStartInteracting spawns for previewing.
         AddNewlyPlacedActor(Placed, Copy, Copy, true);

@@ -1409,6 +1409,8 @@ namespace Natives
     inline uintptr_t ABuildingSMActor_PrepareForMove = 0;
     // The static TMulticastDelegate<void(AActor*)> a building's move start and end broadcast (relevancy).
     inline void* BuildingActorRelevancyChanged = nullptr;
+    // From 12.00 (0x19CD2C0) it takes a bool: with it a timer runs the function again while a player it can't move is still
+    // inside (14.50 0x22F5C2F). The phone's own calls pass true (14.50 0x2E6A22E, 0x2E7AD52); older builds don't read it.
     inline int32_t ABuildingActor_ResolveCollisionTouchesIndex = -1;
     inline int32_t AActor_GetComponentsBoundingBoxIndex = -1;
     inline int32_t AActor_CalculateComponentsBoundingBoxInLocalSpaceIndex = -1;

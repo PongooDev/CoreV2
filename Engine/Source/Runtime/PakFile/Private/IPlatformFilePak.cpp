@@ -171,6 +171,8 @@ static bool ReadArray(const uint8_t* Base, ptrdiff_t Offset, size_t Stride, cons
 //   ctor 0x2874F90 builds it at +0x0). 12.00 (CL-11556442, UE 4.24) gave FPakFile a vtable: its ctor (0xffff8008926a5210
 //   in the 12.00 IDB) stores the vtable at +0x0 and PakFilename at +0x8, so the name is read at +0x0 first, then +0x8.
 //   Before that fallback every 12.00 game pak was read as unmounted and mounted a second time.
+//   15.00 (CL-14835335) counts references to it: its ctor (0x4A06C70) has the count at +0x8, a second vtable at +0x10 and
+//   PakFilename at +0x18.
 // - PendingEncryptedPakFiles: TArray<FPakListDeferredEntry> at +0x20; FPakListDeferredEntry { FString Filename;
 //   FString Path; uint32 ReadOrder; FGuid EncryptionKeyGuid; int32 PakchunkIndex } (stride 0x38, Mount's add after
 //   its "Deferring mount of pak" log at 0x2883F86).
@@ -186,9 +188,9 @@ static bool ReadEnginePakRecord(FPakPlatformFile* PakPlatformFile, TArray<FStrin
     for (int32_t i = 0; i < Num; ++i)
     {
         const uint8_t* const Pak = *reinterpret_cast<const uint8_t* const*>(Data + static_cast<size_t>(i) * 0x10 + 0x8);
-        if (!AddFStringBaseName(Pak, OutMounted) && Pak)
+        if (!AddFStringBaseName(Pak, OutMounted) && Pak && !AddFStringBaseName(Pak + 0x8, OutMounted))
         {
-            AddFStringBaseName(Pak + 0x8, OutMounted);
+            AddFStringBaseName(Pak + 0x18, OutMounted);
         }
     }
 

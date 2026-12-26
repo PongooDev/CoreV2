@@ -5,6 +5,7 @@
 #include "Athena/AI/Systems/AthenaAIServiceLoot.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
+#include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlaylistAthena.h"
 #include "Components/PrimitiveComponent.h"
 #include "Engine/Level.h"
@@ -1272,8 +1273,12 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
     {
         AFortWorldManager* WorldManager = GetWorldManager();
         // A Battle Royale container whose tier was never rolled (no PostUpdate) rolls its redirected group now; a destroyed
-        // one without a tier is one the match culled (#205).
-        if (bAthena && !bDestroyed && !LootTestingData && static_cast<FName>(ContainerLootTierKey).IsNone())
+        // one without a tier is one the match culled (#205), unless a Blueprint spawned it: InitializeKismetSpawnedBuildingActor
+        // (14.40 slot 0x103) runs no PostUpdate, and 14.40's candy buckets (B_Athena_Spawner_CandyBucket) can only be destroyed.
+        // Best guess: Epic likely rolled the tier as the container was spawned. Creative's are left as they were, and one that
+        // nobody destroyed (no looter: the match or a Blueprint took it away) has nothing to drop.
+        const bool bBrokenByPlayer = bDestroyed && Looter && !IsNetStartupActor() && !AFortPlayerControllerAthena::IsCreativeMatch(this);
+        if (bAthena && (!bDestroyed || bBrokenByPlayer) && !LootTestingData && static_cast<FName>(ContainerLootTierKey).IsNone())
         {
             FName PickedKey;
             int32_t LootTier = -1;

@@ -22,6 +22,12 @@ void UFortHomebaseManager::GetSelectableGadgetItems(const UFortMcpProfileCampaig
 {
     if (Finder::ResolveHomebaseGadgetsLive())
     {
+        if (!Natives::bGetSelectableGadgetItemsTakesAbilitySystem)
+        {
+            using FGetSelectableGadgetItems = void (*)(const UFortHomebaseManager* This, const UFortMcpProfileCampaign* AccountProfile, FScriptArray& OutItems);
+            reinterpret_cast<FGetSelectableGadgetItems>(Natives::UFortHomebaseManager_GetSelectableGadgetItems)(this, AccountProfile, OutItems);
+            return;
+        }
         Natives::UFortHomebaseManager_GetSelectableGadgetItems(this, AccountProfile, AbilitySystem, OutItems);
     }
 }

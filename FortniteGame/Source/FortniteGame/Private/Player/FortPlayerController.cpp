@@ -1968,7 +1968,7 @@ static void ApplyHomebaseGadgets(AFortPlayerController* PlayerController)
     }
 
     TStructArray<FFortItemEntry> SelectableGadgets;
-    HomebaseManager->GetSelectableGadgetItems(AccountProfile, Natives::UFortRegisteredPlayerInfo_GetAbilitySystemInterface(PlayerInfo), SelectableGadgets);
+    HomebaseManager->GetSelectableGadgetItems(AccountProfile, Natives::UFortRegisteredPlayerInfo_GetAbilitySystemInterface ? Natives::UFortRegisteredPlayerInfo_GetAbilitySystemInterface(PlayerInfo) : nullptr, SelectableGadgets);
     TArray<UFortAbilityKit*> Kits;
     HomebaseManager->GetOwnedNodeAbilityKits(AccountProfile, Kits);
 

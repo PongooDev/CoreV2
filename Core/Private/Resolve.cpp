@@ -11377,9 +11377,16 @@ bool Finder::ResolveTheaterMapDataLive()
     return true;
 }
 
+// Whether a call's arguments, set between Begin and the call, have a local's address in r8 (lea r8, [rsp+disp8] or
+// [rbp+disp8/disp32]).
+static bool PassesAddressThird(uintptr_t Begin, uintptr_t Call)
+{
+    return FindInstruction(Begin, Call, { 0x4C, 0x8D, 0x44, 0x24 }) || FindInstruction(Begin, Call, { 0x4C, 0x8D, 0x45 }) || FindInstruction(Begin, Call, { 0x4C, 0x8D, 0x85 });
+}
+
 bool Finder::ResolveHomebaseGadgetsLive()
 {
-    if (Natives::UFortMcpProfileCampaign_GetModeLoadout && Natives::UFortRegisteredPlayerInfo_GetAbilitySystemInterface && Natives::UFortHomebaseManager_GetSelectableGadgetItems
+    if (Natives::UFortMcpProfileCampaign_GetModeLoadout && Natives::UFortHomebaseManager_GetSelectableGadgetItems
         && (Natives::UFortHomebaseManager_GetOwnedNodes || Natives::UFortHomebaseNodeItem_GetAbilityKits))
     {
         return true;
@@ -11416,8 +11423,12 @@ bool Finder::ResolveHomebaseGadgetsLive()
     uintptr_t NodeItemsByType = 0;
     uintptr_t NodeItemAbilityKits = 0;
     uintptr_t Previous = 0;
+    uintptr_t PreviousCall = 0;
+    uintptr_t GadgetItemsCall = 0;
     for (uintptr_t Call = SelectableGadgetsEnd ? FindRawCall(SelectableGadgets, SelectableGadgetsEnd) : 0; Call && !GadgetItems; Call = FindRawCall(Call + 1, SelectableGadgetsEnd))
     {
+        PreviousCall = GadgetItemsCall;
+        GadgetItemsCall = Call;
         const uintptr_t Target = Finder::RelativeTarget(Call, 1, 5);
         const uintptr_t First = FindRawCall(Target, Target + 0x80);
         const uintptr_t FirstTarget = First ? Finder::RelativeTarget(First, 1, 5) : 0;
@@ -11475,7 +11486,16 @@ bool Finder::ResolveHomebaseGadgetsLive()
         ModeLoadout = 0;
     }
 
-    if (!AbilitySystemInterface || !GadgetItems || !ModeLoadout || (!OwnedNodes && !NodeItemAbilityKits))
+    // 7.40's (0x10831F0, call 0x3135E01) no longer takes the ability system: its caller passes the array third (lea r8)
+    // and gets no ability system, so the call before it is another function. The older ones pass the array fourth (6.00
+    // 0x2DD5A8E: call GetAbilitySystemInterface; mov r8, rax; lea r9; call).
+    if (GadgetItems && PassesAddressThird(PreviousCall ? PreviousCall + 5 : SelectableGadgets, GadgetItemsCall))
+    {
+        AbilitySystemInterface = 0;
+        Natives::bGetSelectableGadgetItemsTakesAbilitySystem = false;
+    }
+
+    if ((!AbilitySystemInterface && Natives::bGetSelectableGadgetItemsTakesAbilitySystem) || !GadgetItems || !ModeLoadout || (!OwnedNodes && !NodeItemAbilityKits))
     {
         Log::Error(L"Finder: homebase gadgets not found (owned nodes {}, selectable gadgets {}, gadget items {}, mode loadout {}, node item kits {})", OwnedNodes != 0, SelectableGadgets != 0, GadgetItems != 0, ModeLoadout != 0,
             NodeItemAbilityKits != 0);

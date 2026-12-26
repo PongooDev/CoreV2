@@ -107,6 +107,23 @@ public:
             && Member_ImpactDamagePerImpulse.IsAvailable() && Member_ImpactReductionPerTransverseVelocity.IsAvailable() && Member_MaxImpactDamageReduction.IsAvailable()
             && Member_PlayerImpactDamageMultiplier.IsAvailable();
     }
+    // What a pawn the vehicle runs into takes: the speeds in km/h, and the damage at each of the two.
+    DefineUProperty(float, MinSpeedToDamage)
+    DefineUProperty(float, MaxSpeedToDamage)
+    DefineUProperty(float, MinSpeedDamage)
+    DefineUProperty(float, MaxSpeedDamage)
+    DefineUProperty(float, MinSpeedDamageNoPlayer)
+    DefineUProperty(float, MaxSpeedDamageNoPlayer)
+    DefineUProperty(float, MinSpeedAIDamage)
+    DefineUProperty(float, MaxSpeedAIDamage)
+    DefineUProperty(float, MinSpeedAIDamageNoPlayer)
+    DefineUProperty(float, MaxSpeedAIDamageNoPlayer)
+    static bool HasPawnImpactDamage()
+    {
+        return StaticClass() && Member_MinSpeedToDamage.IsAvailable() && Member_MaxSpeedToDamage.IsAvailable() && Member_MinSpeedDamage.IsAvailable() && Member_MaxSpeedDamage.IsAvailable()
+            && Member_MinSpeedDamageNoPlayer.IsAvailable() && Member_MaxSpeedDamageNoPlayer.IsAvailable() && Member_MinSpeedAIDamage.IsAvailable() && Member_MaxSpeedAIDamage.IsAvailable()
+            && Member_MinSpeedAIDamageNoPlayer.IsAvailable() && Member_MaxSpeedAIDamageNoPlayer.IsAvailable();
+    }
     static int32_t ImpactDamagePerImpulseOffset() { return Member_ImpactDamagePerImpulse.GetOffsetChecked(); }
 };
 
@@ -122,6 +139,17 @@ struct FVehicleImpactBucket
     bool bHasBeenApplied = false;
 };
 static_assert(sizeof(FVehicleImpactBucket) == 0x18);
+
+// A pawn the vehicle has just damaged, which it doesn't damage again while Time (seconds) lasts.
+struct FIgnoredPawn
+{
+    DefineUnrealStruct(FIgnoredPawn, FortniteGame)
+
+public:
+    DefineUProperty(AFortPawn*, Pawn)
+    DefineUProperty(float, Time)
+    static bool IsAvailable() { return StaticStruct() && Member_Pawn.IsAvailable() && Member_Time.IsAvailable(); }
+};
 
 // Battle Royale's vehicles (the shopping cart, ShoppingCartVehicleSK_C : AFortAthenaSKPushVehicle, and its kin, 4.x+).
 // The driver's client simulates the vehicle and sends its input and its body's state through ServerUpdateInputParams
@@ -147,6 +175,9 @@ class AFortAthenaVehicle : public APawn
     // cm/s
     DefineOptionalUProperty(float, CachedSpeed)
     DefineUFunction(GetAllPassengers)
+    // Epic's spelling.
+    DefineUStructArrayProperty(FIgnoredPawn, PawnsToIgnoreForDamge)
+    DefineUProperty(TArray<AFortPawn*>, PawnsToIgnoreForCollision)
     DefineUProperty(FGameplayTagContainer, GameplayTags)
     // 13.00+: the seats' riders have left or taken one (dynamic; the vehicle's interface, the pawn, the seat).
     DefineUProperty(FMulticastScriptDelegate, OnPawnEnteredVehicleAtSeat)
@@ -236,6 +267,8 @@ public:
     // bucket alone, and nothing is left to tell what it did with AddImpact's TransverseSpeed. Speeds in cm/s.
     bool AddImpact(float ImpactMagnitude, const FVector& ImpactNormal, float TransverseSpeed, bool bIsFallingImpact);
     void ApplyImpactDamage(const FVehicleImpactBucket& Impact, float TransverseSpeed);
+    // Core's name: the damage HandleVehiclePawnImpact deals the pawn the vehicle ran into, stripped in 14.60 and in 21.40.
+    void DamageImpactedPawn(AFortPawn* Pawn);
     // Whether the build reflects what AddImpact needs (7.00+).
     static bool HasAddImpact();
 
@@ -264,6 +297,9 @@ private:
     void SetDamageablePartHealth(int32_t PartIndex, float Health);
     static void HookDamageableParts();
     static void HookImpactDamage();
+    static void HookPawnImpact();
+    static inline void (*LaunchImpactedPawnOG)(AFortAthenaVehicle* This, AFortPawn* Pawn) = nullptr;
+    static void LaunchImpactedPawnHK(AFortAthenaVehicle* This, AFortPawn* Pawn);
     // Core's name: keeps SurfaceTypeVehicleOn, the surface the wheels are on.
     void UpdateSurfaceTypeVehicleOn();
     static void HookSurfaceType();

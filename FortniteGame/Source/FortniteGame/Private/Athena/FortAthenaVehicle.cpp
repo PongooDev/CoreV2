@@ -2,6 +2,7 @@
 #include "Athena/FortAthenaVehicle.h"
 #include "Athena/FortAthenaFerretVehicle.h"
 #include "Athena/FortHoagieVehicle.h"
+#include "Athena/FortPlayerPawnAthena.h"
 #include "Abilities/FortVehicleMovementSet.h"
 #include "AbilitySystemBlueprintLibrary.h"
 #include "AbilitySystemComponent.h"
@@ -23,8 +24,10 @@
 #include "ObjectLayout.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "GameFramework/Controller.h"
+#include "Pawns/FortAIPawn.h"
 #include "Pawns/FortPawn.h"
 #include "Pawns/FortPlayerPawn.h"
+#include "Player/FortPlayerController.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
@@ -32,6 +35,7 @@
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
+#include "Vehicles/FortVehicleSeatComponent.h"
 #include "Vehicles/FortVehicleSeatWeaponComponent.h"
 
 #include <cstddef>
@@ -762,6 +766,16 @@ static TArray<TPair<FObjectKey, FVehicleImpactBucket>> ImpactBuckets;
 static constexpr float ImpactBucketTimeout = 0.5f;
 static constexpr float ImpactBucketDot = 0.7f;
 static constexpr float CmsPerKmh = 100000.0f / 3600.0f;
+// FIgnoredPawn::Time as IgnorePawnForDamage sets it (14.50 0x2021360, 14.60 0x2010850).
+static constexpr float IgnoredPawnTime = 1.5f;
+
+// The members of FGameplayEventData a run-over pawn's event fills in, in place in SendGameplayEventToActor's parameters.
+struct FVehicleDamageEventData
+{
+    DefineUnrealStruct(FGameplayEventData, GameplayAbilities)
+    DefineUProperty(AActor*, Instigator)
+    DefineUProperty(AActor*, Target)
+};
 
 // The slots Finder::VehicleGetImpactDamagePerImpulseSlot and VehicleApplyImpactDamageSlot find.
 static int32_t GetImpactDamagePerImpulseIndex = -1;
@@ -988,6 +1002,180 @@ void AFortAthenaVehicle::HookImpactDamage()
 #endif
 }
 
+// 14.50's body (0x200BBB0), which HandleVehiclePawnImpact calls for a pawn that isn't in PawnsToIgnoreForDamge. 14.60 has neither
+// the body nor the call.
+void AFortAthenaVehicle::DamageImpactedPawn(AFortPawn* Pawn)
+{
+#if WITH_SERVER_CODE
+    const UFortPhysicsVehicleConfigs* const Configs = Cast<UFortPhysicsVehicleConfigs>(reinterpret_cast<UObject*>(GetVehicleConfigs()));
+    if (Role != ROLE_Authority || !Configs || !Pawn)
+    {
+        return;
+    }
+
+    // IFortVehicleInterface::IgnorePawnForDamage (14.60 0x2010850).
+    FIgnoredPawn& Ignored = PawnsToIgnoreForDamge.AddDefaulted();
+    Ignored.Pawn = Pawn;
+    Ignored.Time = IgnoredPawnTime;
+
+    // A vehicle its driver has jumped out of is still that driver's.
+    AFortPlayerPawn* Driver = Cast<AFortPlayerPawn>(GetPawnAtSeat(0));
+    if (!Driver && UFortVehicleSeatComponent::StaticClass())
+    {
+        const TArray<UActorComponent*> SeatComponents = GetComponentsByClass(UFortVehicleSeatComponent::StaticClass());
+        const UFortVehicleSeatComponent* const Seats = SeatComponents.Num() > 0 ? reinterpret_cast<const UFortVehicleSeatComponent*>(SeatComponents[0]) : nullptr;
+        const TWeakObjectPtr<AFortPawn> PreviousDriver = Seats ? Seats->PreviousDriver : TWeakObjectPtr<AFortPawn>();
+        Driver = Cast<AFortPlayerPawn>(PreviousDriver.Get());
+    }
+
+    FGameplayTagContainer DamageTags;
+    for (const wchar_t* const TagName : { L"Gameplay.Damage.Environment", L"Gameplay.Damage.Vehicle" })
+    {
+        DamageTags.AddTag(FGameplayTag{ FName(TagName, FNAME_Find) });
+    }
+
+    // Thrown off a cliff, the pawn's fall is the driver's too.
+    if (Driver && Pawn->IsA(AFortPlayerPawnAthena::StaticClass()))
+    {
+        static UFunction* const SetFallInstigator = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerPawnAthena:SetFallInstigator");
+        Reflection::FParams Fall(SetFallInstigator, true);
+        if (SetFallInstigator && Fall.Set(L"NewFallInstigator", static_cast<AController*>(Driver->Controller)) && Fall.Set(L"NewFallingDamageTags", DamageTags))
+        {
+            Fall.Call(Pawn);
+        }
+    }
+    if (Driver && Pawn->IsA(AFortPlayerPawn::StaticClass()) && UFortKismetLibrary::OnSameTeam(reinterpret_cast<const AActor*>(Driver), reinterpret_cast<const AActor*>(Pawn)))
+    {
+        return;
+    }
+
+    UAbilitySystemComponent* const AbilitySystem = UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(reinterpret_cast<AActor*>(this));
+    UAbilitySystemComponent* const PawnAbilitySystem = Pawn->AbilitySystemComponent;
+    const float SpeedRange = Configs->MaxSpeedToDamage - Configs->MinSpeedToDamage;
+    const float SpeedKmh = CachedSpeed / CmsPerKmh;
+    const float Alpha = SpeedRange > 0.0f ? FMath::Min((SpeedKmh - Configs->MinSpeedToDamage) / SpeedRange, 1.0f) : 1.0f;
+    // Not a number fails too.
+    if (!AbilitySystem || !PawnAbilitySystem || !(Alpha >= 0.0f))
+    {
+        return;
+    }
+    const bool bHasPlayer = GetAllPassengers().Num() > 0;
+    float MinDamage = bHasPlayer ? Configs->MinSpeedDamage : Configs->MinSpeedDamageNoPlayer;
+    float MaxDamage = bHasPlayer ? Configs->MaxSpeedDamage : Configs->MaxSpeedDamageNoPlayer;
+    if (Pawn->IsA(AFortAIPawn::StaticClass()))
+    {
+        MinDamage = bHasPlayer ? Configs->MinSpeedAIDamage : Configs->MinSpeedAIDamageNoPlayer;
+        MaxDamage = bHasPlayer ? Configs->MaxSpeedAIDamage : Configs->MaxSpeedAIDamageNoPlayer;
+    }
+    const float Damage = MinDamage + (MaxDamage - MinDamage) * Alpha;
+
+    UFortGameData* const GameData = UFortAssetManager::Get().GetGameData();
+    UClass* const DamageEffect = GameData ? GameData->VehicleImpactDamageTemplateGE.LoadSynchronous() : nullptr;
+    const auto FunctionAt = [](const wchar_t* Path) { return FindObject<UFunction>(nullptr, Path); };
+    UObject* const AbilityLibrary = UAbilitySystemBlueprintLibrary::StaticClass()->GetDefaultObject(false);
+    Reflection::FParams Context(FunctionAt(L"/Script/GameplayAbilities.AbilitySystemComponent:MakeEffectContext"), true);
+    Reflection::FParams Outgoing(FunctionAt(L"/Script/GameplayAbilities.AbilitySystemComponent:MakeOutgoingSpec"), true);
+    if (!DamageEffect || !Context.Call(reinterpret_cast<UObject*>(AbilitySystem)))
+    {
+        UE_LOG(LogVehicles, Warning, TEXT("%s ran into %s: no damage effect (%s) or context"), *GetName(), *Pawn->GetName(), *GetNameSafe(DamageEffect));
+        return;
+    }
+    // FGameplayEffectContext::AddInstigator(Driver, this). The handle's shared context follows its vtable.
+    const void* const ContextHandle = Context.GetAddress(L"ReturnValue");
+    uint8_t* const ContextData = ContextHandle ? static_cast<uint8_t* const*>(ContextHandle)[1] : nullptr;
+    static const UScriptStruct* const ContextStruct = FindObject<UScriptStruct>(nullptr, L"/Script/GameplayAbilities.GameplayEffectContext");
+    if (Driver && ContextData && ContextStruct)
+    {
+        const auto SetMember = [ContextData](const wchar_t* Name, void* Object)
+        {
+            const UProperty* const Property = ContextStruct->FindPropertyByName(FName(Name, FNAME_Find));
+            if (Property && Property->ElementSize == sizeof(FWeakObjectPtr))
+            {
+                *reinterpret_cast<FWeakObjectPtr*>(ContextData + Property->GetOffset_ForInternal()) = static_cast<UObject*>(Object);
+            }
+        };
+        SetMember(L"Instigator", Driver);
+        SetMember(L"EffectCauser", this);
+        SetMember(L"InstigatorAbilitySystemComponent", static_cast<UAbilitySystemComponent*>(Driver->AbilitySystemComponent));
+    }
+    // The spec handle's first member is its spec, null when the effect class is.
+    uint8_t* Spec = nullptr;
+    const void* SpecHandle = nullptr;
+    if (Outgoing.Set(L"GameplayEffectClass", DamageEffect) && Outgoing.Set(L"Level", 0.0f) && Outgoing.CopyStruct(L"Context", ContextHandle) && Outgoing.Call(reinterpret_cast<UObject*>(AbilitySystem)))
+    {
+        SpecHandle = Outgoing.GetAddress(L"ReturnValue");
+        Spec = SpecHandle ? *static_cast<uint8_t* const*>(SpecHandle) : nullptr;
+    }
+    // CapturedSourceTags.GetSpecTags().AppendTags(DamageTags).
+    static const UScriptStruct* const SpecStruct = FindObject<UScriptStruct>(nullptr, L"/Script/GameplayAbilities.GameplayEffectSpec");
+    static const UScriptStruct* const AggregatorStruct = FindObject<UScriptStruct>(nullptr, L"/Script/GameplayAbilities.TagContainerAggregator");
+    static const UProperty* const SourceTagsProperty = SpecStruct ? SpecStruct->FindPropertyByName(FName(L"CapturedSourceTags", FNAME_Find)) : nullptr;
+    static const UProperty* const SpecTagsProperty = AggregatorStruct ? AggregatorStruct->FindPropertyByName(FName(L"CapturedSpecTags", FNAME_Find)) : nullptr;
+    if (Spec && SourceTagsProperty && SpecTagsProperty)
+    {
+        reinterpret_cast<FGameplayTagContainer*>(Spec + SourceTagsProperty->GetOffset_ForInternal() + SpecTagsProperty->GetOffset_ForInternal())->AppendTags(DamageTags);
+    }
+    Reflection::FParams SetByCaller(FunctionAt(L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary:AssignSetByCallerMagnitude"), true);
+    Reflection::FParams Apply(FunctionAt(L"/Script/GameplayAbilities.AbilitySystemComponent:BP_ApplyGameplayEffectSpecToSelf"), true);
+    const bool bApplied = Spec && SetByCaller.CopyStruct(L"SpecHandle", SpecHandle) && SetByCaller.Set(L"DataName", FName(L"EnvironmentDamage")) && SetByCaller.Set(L"Magnitude", Damage)
+        && SetByCaller.Call(AbilityLibrary) && Apply.CopyStruct(L"SpecHandle", SpecHandle) && Apply.Call(reinterpret_cast<UObject*>(PawnAbilitySystem));
+    UE_LOG(LogVehicles, Log, TEXT("%s ran into %s at %.0f km/h: %.0f damage%s, driver %s"), *GetName(), *Pawn->GetName(), SpeedKmh, Damage, bApplied ? TEXT("") : TEXT(" not applied"), *GetNameSafe(Driver));
+    if (!bApplied)
+    {
+        return;
+    }
+
+    Reflection::FParams Event(FunctionAt(L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary:SendGameplayEventToActor"), true);
+    FVehicleDamageEventData* const Payload = static_cast<FVehicleDamageEventData*>(Event.GetAddress(L"Payload"));
+    if (Payload && Event.Set(L"Actor", reinterpret_cast<AActor*>(Pawn)) && Event.Set(L"EventTag", FGameplayTag{ FName(L"Event.Damage.Received", FNAME_Find) }))
+    {
+        // The vehicle's owner is its driver's controller.
+        Payload->Instigator = reinterpret_cast<AActor*>(Cast<AFortPlayerController>(reinterpret_cast<UObject*>(GetOwner())));
+        Payload->Target = reinterpret_cast<AActor*>(Pawn);
+        Event.Call(AbilityLibrary);
+    }
+#endif
+}
+
+void AFortAthenaVehicle::LaunchImpactedPawnHK(AFortAthenaVehicle* This, AFortPawn* Pawn)
+{
+    bool bIgnored = false;
+    for (int32_t Index = 0; Index < This->PawnsToIgnoreForDamge.Num() && !bIgnored; ++Index)
+    {
+        bIgnored = This->PawnsToIgnoreForDamge[Index].Pawn == Pawn;
+    }
+    if (!bIgnored)
+    {
+        This->DamageImpactedPawn(Pawn);
+    }
+    LaunchImpactedPawnOG(This, Pawn);
+}
+
+void AFortAthenaVehicle::HookPawnImpact()
+{
+#if WITH_SERVER_CODE
+    if (!StaticClass() || Natives::IFortVehicleInterface_GetVehicleConfigsIndex < 0 || !FIgnoredPawn::IsAvailable() || !Member_PawnsToIgnoreForDamge.IsAvailable()
+        || !Member_PawnsToIgnoreForCollision.IsAvailable())
+    {
+        return;
+    }
+    // The damage's own call is compiled out, so it goes before the call that followed it: the pawn's launch.
+    bool bDamageStripped = false;
+    uint8_t* const LaunchCall = Finder::VehiclePawnImpactCall(Member_PawnsToIgnoreForDamge.GetOffsetChecked(), Member_PawnsToIgnoreForCollision.GetOffsetChecked(), bDamageStripped);
+    if (!LaunchCall || !bDamageStripped)
+    {
+        return;
+    }
+    if (!UFortPhysicsVehicleConfigs::HasPawnImpactDamage() || !UFortGameData::HasVehicleImpactDamageTemplateGE() || !Member_CachedSpeed.IsAvailable() || !HasGetPawnAtSeat() || !FindStaticFunction_GetAllPassengers())
+    {
+        UE_LOG(LogFortVehicle, Error, TEXT("Finder: a vehicle's damage to a pawn it runs into isn't restored, a member is missing"));
+        return;
+    }
+    LaunchImpactedPawnOG = reinterpret_cast<decltype(LaunchImpactedPawnOG)>(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(LaunchCall), 1, 5));
+    Hooks::RedirectCall(L"AFortAthenaVehicle::HandleVehiclePawnImpact's damage", LaunchCall, reinterpret_cast<void*>(&LaunchImpactedPawnHK));
+#endif
+}
+
 // 21.40's AFortAthenaVehicle::BeginPlay (0x148E968B7) fills it from the configs' ServerExtraHealth, the later name. 12.21 to 14.20
 // only take damage off it (12.61 0x84C8F0, 14.10 0xFF90A0) and read it (0x853990, 0xFFFF70): left at 0, the Choppa exploded as soon as
 // its health was gone. 13.00+ runs this from BeginPlay's SetupToggleableShapeCollision. BeginPlay before it (12.61 0x18FC8C0, the
@@ -1109,6 +1297,7 @@ void AFortAthenaVehicle::HookVTables()
 {
     HookDamageableParts();
     HookImpactDamage();
+    HookPawnImpact();
     HookSurfaceType();
     ResolvePhysicsStateMembers(FindStaticFunction_ServerMove() ? FindStaticFunction_ServerMove() : FindStaticFunction_ServerUpdatePhysicsParams());
     RestoreStrippedImplementation(L"AFortAthenaVehicle::ServerUpdatePhysicsParams_Implementation", FindStaticFunction_ServerUpdatePhysicsParams(), reinterpret_cast<void*>(&ServerUpdatePhysicsParams_ImplementationHK));

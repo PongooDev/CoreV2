@@ -23463,6 +23463,52 @@ bool Finder::ResolveVehicleDamageableParts(ptrdiff_t DamageablePartsOffset)
     return true;
 }
 
+uint8_t* Finder::VehiclePawnImpactCall(ptrdiff_t IgnoredForDamageOffset, ptrdiff_t IgnoredForCollisionOffset, bool& bOutDamageStripped)
+{
+    // mov rdx, pawn; mov rcx, this; call; cmp dword ptr [this+PawnsToIgnoreForCollision.Num], 10h
+    // 14.60 slot 0x1C5 0x200FF70: 0x201030A calls the launch 0x20136F0.
+    // 14.50 0x2020A40: 0x2020E14 calls the launch 0x2024200; before it, unless the pawn is in PawnsToIgnoreForDamge, the damage
+    // 0x200BBB0. The same on 13.40, 14.00, 14.30 and 14.40 (0x202C274).
+    uint8_t* Site = nullptr;
+    const int32_t Index = FirstVTableIndexWhere(CdoVTable(L"/Script/FortniteGame.FortAthenaVehicle"), [IgnoredForCollisionOffset, &Site](uintptr_t Entry)
+    {
+        for (const auto& [Call, Target] : Finder::DecodedDirectCalls(Entry))
+        {
+            if (Byte(Call - 6) == 0x48 && Byte(Call - 5) == 0x8B && Byte(Call - 3) == 0x48 && Byte(Call - 2) == 0x8B && Byte(Call + 5) == 0x83 && (Byte(Call + 6) & 0xF8) == 0xB8
+                && *reinterpret_cast<const int32_t*>(Call + 7) == IgnoredForCollisionOffset + 8 && Byte(Call + 11) == 0x10)
+            {
+                Site = reinterpret_cast<uint8_t*>(Call);
+                return true;
+            }
+        }
+        return false;
+    });
+    if (!Site)
+    {
+        return nullptr;
+    }
+    const uintptr_t Impact = VTableEntry(CdoVTable(L"/Script/FortniteGame.FortAthenaVehicle"), Index);
+    std::vector<std::pair<uintptr_t, uintptr_t>> Pieces = Finder::FunctionChunks(Impact);
+    if (Pieces.empty())
+    {
+        Pieces.emplace_back(Impact, Finder::FunctionEnd(Impact));
+    }
+    bOutDamageStripped = true;
+    for (const auto& [Begin, End] : Pieces)
+    {
+        for (uintptr_t Address = Begin; Address + sizeof(int32_t) <= End; ++Address)
+        {
+            if (*reinterpret_cast<const int32_t*>(Address) == IgnoredForDamageOffset + 8)
+            {
+                bOutDamageStripped = false;
+            }
+        }
+    }
+    Log::Info(L"Finder: AFortAthenaVehicle::HandleVehiclePawnImpact is slot 0x{:X} (0x{:X}), its last call at 0x{:X}, its damage is {}", Index, Impact - Finder::ImageBase(),
+        reinterpret_cast<uintptr_t>(Site) - Finder::ImageBase(), bOutDamageStripped ? L"stripped" : L"the build's own");
+    return Site;
+}
+
 int32_t Finder::VehicleGetImpactDamagePerImpulseSlot(ptrdiff_t ImpactDamagePerImpulseOffset)
 {
     // mov rax, [rcx+FortPhysicsVehicleConfigs]; movss xmm0, [rax+ImpactDamagePerImpulse]; ret (13.00 slot 0x132 0x1D07720).

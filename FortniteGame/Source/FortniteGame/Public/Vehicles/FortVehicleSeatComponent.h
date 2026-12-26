@@ -4,6 +4,9 @@
 #include "Reflection.h"
 #include "StructArray.h"
 #include "UObject/NameTypes.h"
+#include "UObject/WeakObjectPtr.h"
+
+class AFortPawn;
 
 struct FAthenaCarPlayerSlot
 {
@@ -24,6 +27,9 @@ class UFortVehicleSeatComponent : public UActorComponent
 
 public:
     DefineUStructArrayProperty(FAthenaCarPlayerSlot, PlayerSlots)
+
+    // Who drove last, once the driver's seat is empty.
+    DefineOptionalUProperty(TWeakObjectPtr<AFortPawn>, PreviousDriver)
 
     static bool IsAvailable() { return StaticClass() && Member_PlayerSlots.IsAvailable() && FAthenaCarPlayerSlot::IsAvailable(); }
 };

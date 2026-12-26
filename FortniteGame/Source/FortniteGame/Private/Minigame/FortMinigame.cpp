@@ -168,6 +168,7 @@ static int32_t JoinImmediatelyValue();
 static void ApplyJoinInProgressSetting(AFortMinigame* Minigame);
 static void HandleStateChangedForClassSlots(AFortMinigame* Minigame, uint8_t NewState);
 static bool SetClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, float ClassSwitchDelay);
+static bool SetClassSlotForPlayerDelayCall(AFortMinigame* This, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, float ClassSwitchDelay);
 static bool SetClassSlotForPlayerClearItemsCall(AFortMinigame* This, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, bool bClearAllItems, float ClassSwitchDelay);
 static void SetDefaultClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState);
 static void RecordTimeAliveOnDeath(AFortMinigame* Minigame, AFortPlayerState* PlayerState);
@@ -2397,6 +2398,12 @@ static bool SetClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* Pla
     return This->SetClassSlotForPlayer(PlayerState, NewClassSlot, OnComplete, bRespawnPlayer, bResetCurrentVitals, false, ClassSwitchDelay);
 }
 
+// 10.40's (call 0x1EA346C): no bResetCurrentVitals yet, the delay is the sixth.
+static bool SetClassSlotForPlayerDelayCall(AFortMinigame* This, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, float ClassSwitchDelay)
+{
+    return This->SetClassSlotForPlayer(PlayerState, NewClassSlot, OnComplete, bRespawnPlayer, false, false, ClassSwitchDelay);
+}
+
 // 11.10's arguments (call at 0x20729CB).
 static bool SetClassSlotForPlayerClearItemsCall(AFortMinigame* This, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, bool bClearAllItems, float ClassSwitchDelay)
 {
@@ -2751,7 +2758,9 @@ void AFortMinigame::HookClassSlotNatives()
         return;
     }
     const bool bClearItemsParameter = SetClassSlot->FindPropertyByName(FName(L"bClearAllItems", FNAME_Find)) != nullptr;
-    Hooks::RedirectCall(L"AFortMinigame::SetClassSlotForPlayer", SetCall, bClearItemsParameter ? reinterpret_cast<void*>(&SetClassSlotForPlayerClearItemsCall) : reinterpret_cast<void*>(&SetClassSlotForPlayerCall));
+    const bool bResetVitalsParameter = SetClassSlot->FindPropertyByName(FName(L"bResetCurrentVitals", FNAME_Find)) != nullptr;
+    Hooks::RedirectCall(L"AFortMinigame::SetClassSlotForPlayer", SetCall, bClearItemsParameter ? reinterpret_cast<void*>(&SetClassSlotForPlayerClearItemsCall)
+        : bResetVitalsParameter ? reinterpret_cast<void*>(&SetClassSlotForPlayerCall) : reinterpret_cast<void*>(&SetClassSlotForPlayerDelayCall));
     CancelPending->SetNativeFunc(&execCancelPendingClassSlotChange);
     bClassSlotsRestored = true;
 

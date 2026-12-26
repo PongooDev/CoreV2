@@ -352,6 +352,17 @@ bool AFortNavigationGraph::ResolveNatives()
             Reserve = Reserve ? Reserve : FindPattern(Site, Site + 0x20, { 0xE8, -1, -1, -1, -1, 0x48, 0x8D, -1, 0x70, 0x48, 0x89, -1, 0x68 });
             bConstructPathSearch = Reserve && FindPattern(Reserve, Reserve + 0x20, { 0x48, 0x89, -1, 0x68 }) && PathSearchSize == 0x90;
         }
+        // 15.00 (CL-14835335 0x1DE0441, 0x1DE8EF4) calls the node pool's constructor and inlines the rest: mov ecx, 90h;
+        // mov [rdi+38h], rbx; call operator new ... call NodePool's constructor; lea rcx, [rbx+70h]; mov [rbx+68h], rsi
+        // (OpenList); lea rdx, [rbx+68h]; ...; mov [rcx+18h], rdx.
+        const std::initializer_list<int32_t> OpenListLayout = { 0xE8, -1, -1, -1, -1, 0x48, 0x8D, -1, 0x70, 0x48, 0x89, -1, 0x68, 0x48, 0x8D, -1, 0x68 };
+        for (uintptr_t Site = bConstructPathSearch ? 0 : FindPattern(Finder::TextBegin(), Finder::TextEnd(), OpenListLayout); Site && !bConstructPathSearch; Site = FindPattern(Site + 1, Finder::TextEnd(), OpenListLayout))
+        {
+            // The pool's own FirstFreeIndex, Elements at +0x10: mov dword [rbx+30h], -1 (0x1DCDC93).
+            const uintptr_t PoolConstructor = FirstCallTarget(Site, 5);
+            bConstructPathSearch = PoolConstructor && FindPattern(PoolConstructor, PoolConstructor + 0x60, { 0xC7, 0x43, 0x30, 0xFF, 0xFF, 0xFF, 0xFF })
+                && FindPattern(Site - 0x30, Site, { 0xB9, 0x90, 0x00, 0x00, 0x00 }) && PathSearchSize == 0x90;
+        }
     }
     uintptr_t FloodFill = FindUnique({ 0x40, 0x57, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x48, 0x48, 0x8B, 0xF9, 0x4D, 0x8B, 0xF0, 0x48, 0x8B, 0x89 });
     uintptr_t PathSearchLoad = FloodFill ? FloodFill + 17 : 0;

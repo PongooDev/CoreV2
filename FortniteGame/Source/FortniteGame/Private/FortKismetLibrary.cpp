@@ -1,6 +1,8 @@
 #include "pch.h"
 #include "FortKismetLibrary.h"
 #include "Athena/FortGameStateAthena.h"
+#include "Athena/FortSafeZoneIndicator.h"
+#include "Athena/FortSafeZoneIndicatorFuture.h"
 #include "AI/FortAIDirector.h"
 #include "Athena/FortGameModeAthena.h"
 #include "AI/FortAIGoalManager.h"
@@ -1573,6 +1575,17 @@ DEFINE_FUNCTION(UFortKismetLibrary::execUpgradeAllWeaponsVerticalToRarity)
     P_NATIVE_END;
 }
 
+DEFINE_FUNCTION(UFortKismetLibrary::execSetExtendedSafeZoneInfo)
+{
+    // 14.40's exec (0x3100D50, shared with other functions of an object and a bool).
+    P_GET_OBJECT(AActor, Z_Param_ControllerOrPawn);
+    P_GET_UBOOL(Z_Param_bEnable);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    SetExtendedSafeZoneInfo(Z_Param_ControllerOrPawn, Z_Param_bEnable);
+    P_NATIVE_END;
+}
+
 DEFINE_FUNCTION(UFortKismetLibrary::execK2_SpawnPickupInWorldWithLootTier)
 {
     // 14.00's exec (0x300A0D0) reads these seven.
@@ -1818,7 +1831,36 @@ void UFortKismetLibrary::HookNatives()
     }
 #endif
 
+#if WITH_SERVER_CODE
+    if (UFunction* const Function = FindStaticFunction_SetExtendedSafeZoneInfo(); Function && Function->NumParms == 2 && Function->FindPropertyByName(FName(L"ControllerOrPawn", FNAME_Find))
+        && Function->FindPropertyByName(FName(L"bEnable", FNAME_Find)) && AFortSafeZoneIndicator::HasFutureReplicator() && AFortSafeZoneIndicatorFuture::HasNextNextCircle())
+    {
+        const bool bStripped = Finder::StrippedBodyCall(Function, &Finder::IsStubFunction) != nullptr;
+        const bool bRestored = bStripped && Finder::ResolveSafeZoneWhitelistedPlayersLive(AFortSafeZoneIndicator::FutureReplicatorOffset());
+        if (bRestored)
+        {
+            Function->SetNativeFunc(&execSetExtendedSafeZoneInfo);
+        }
+        UE_LOG(LogFort, Log, TEXT("Finder: UFortKismetLibrary::SetExtendedSafeZoneInfo %s"), bRestored ? L"is stripped, restored" : bStripped ? L"is stripped, not restored" : L"is native in this build");
+    }
+#endif
+
     HookSpawnPickupNatives();
+}
+
+// Epic's body is in no build Core has; the 21.40 names (AFortSafeZoneIndicatorFuture::SetWhitelistedPlayer) say what it does.
+void UFortKismetLibrary::SetExtendedSafeZoneInfo(const AActor* ControllerOrPawn, bool bEnable)
+{
+#if WITH_SERVER_CODE
+    AActor* const Actor = const_cast<AActor*>(ControllerOrPawn);
+    const APawn* const Pawn = Cast<APawn>(Actor);
+    AController* const Controller = Pawn ? static_cast<AController*>(Pawn->Controller) : Cast<AController>(Actor);
+    if (const APlayerController* const PlayerController = Cast<APlayerController>(Controller))
+    {
+        UE_LOG(LogFort, Log, TEXT("SetExtendedSafeZoneInfo: %s %s"), *PlayerController->GetName(), bEnable ? L"is sent the storm circle after the next" : L"no longer is");
+        AFortSafeZoneIndicatorFuture::SetWhitelistedPlayer(PlayerController, bEnable);
+    }
+#endif
 }
 
 void UFortKismetLibrary::ChangeTeam(AActor* PlayerToSwitch, AActor* Instigator, uint8_t NewTeam, const FGameplayTagContainer& ChangeTeamTags)

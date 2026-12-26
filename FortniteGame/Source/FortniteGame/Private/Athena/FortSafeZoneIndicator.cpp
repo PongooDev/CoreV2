@@ -2,6 +2,7 @@
 #include "Athena/FortSafeZoneIndicator.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
+#include "Athena/FortSafeZoneIndicatorFuture.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "Hooks.h"
@@ -68,6 +69,22 @@ void AFortSafeZoneIndicator::OnSafeZoneTimerPauseChanged(bool bPaused)
     TimeRemainingWhenPhasePaused = -1.0f;
 }
 
+// Epic's body is in no build Core has. The client's half (AFortSafeZoneIndicatorFuture's PostNetReceive, 14.40 0x2183870)
+// copies the same two members back into the indicator.
+void AFortSafeZoneIndicator::RequestFutureReplication()
+{
+#if WITH_SERVER_CODE
+    AFortSafeZoneIndicatorFuture* const Future = HasFutureReplicator() && AFortSafeZoneIndicatorFuture::HasNextNextCircle() ? static_cast<AFortSafeZoneIndicatorFuture*>(FutureReplicator) : nullptr;
+    if (!Future)
+    {
+        return;
+    }
+    Future->NextNextCenter = static_cast<FVector>(NextNextCenter);
+    Future->NextNextRadius = static_cast<float>(NextNextRadius);
+    Future->ForceNetUpdate();
+#endif
+}
+
 static void OffsetShrinkTimesFromServerTimeCall(AFortSafeZoneIndicator* Indicator, float ServerTimeOffset)
 {
     Indicator->OffsetShrinkTimesFromServerTime(ServerTimeOffset);
@@ -83,6 +100,11 @@ static void OnSafeZoneTimerPauseChangedCall(AFortSafeZoneIndicator* Indicator, b
     Indicator->OnSafeZoneTimerPauseChanged(bPaused);
 }
 
+static void RequestFutureReplicationCall(AFortSafeZoneIndicator* Indicator)
+{
+    Indicator->RequestFutureReplication();
+}
+
 void AFortSafeZoneIndicator::HookCallSites()
 {
 #if WITH_SERVER_CODE
@@ -92,7 +114,9 @@ void AFortSafeZoneIndicator::HookCallSites()
         return;
     }
     Finder::FFortSafeZoneIndicatorCalls Calls;
-    if (!Finder::ResolveFortSafeZoneIndicatorLive(AFortGameModeAthena::SafeZoneIndicatorOffset(), AFortGameStateAthena::SafeZoneIndicatorOffset(), Calls))
+    const bool bFutureReplicator = HasFutureReplicator();
+    if (!Finder::ResolveFortSafeZoneIndicatorLive(AFortGameModeAthena::SafeZoneIndicatorOffset(), AFortGameStateAthena::SafeZoneIndicatorOffset(),
+        bFutureReplicator ? Member_NextNextCenter.GetOffsetChecked() : -1, bFutureReplicator ? Member_NextNextRadius.GetOffsetChecked() : -1, Calls))
     {
         return;
     }
@@ -107,6 +131,10 @@ void AFortSafeZoneIndicator::HookCallSites()
     for (uint8_t* const Call : Calls.OnSafeZoneTimerPauseChanged)
     {
         Hooks::RedirectCall(L"AFortSafeZoneIndicator::OnSafeZoneTimerPauseChanged", Call, reinterpret_cast<void*>(&OnSafeZoneTimerPauseChangedCall));
+    }
+    for (uint8_t* const Call : Calls.RequestFutureReplication)
+    {
+        Hooks::RedirectCall(L"AFortSafeZoneIndicator::RequestFutureReplication", Call, reinterpret_cast<void*>(&RequestFutureReplicationCall));
     }
 #endif
 }

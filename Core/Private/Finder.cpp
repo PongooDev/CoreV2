@@ -1345,7 +1345,8 @@ bool Finder::TakesMemberAddressAt(uintptr_t Function, int32_t Displacement)
     return bTakes;
 }
 
-bool Finder::ResolveFortSafeZoneIndicatorLive(ptrdiff_t GameModeIndicatorOffset, ptrdiff_t GameStateIndicatorOffset, FFortSafeZoneIndicatorCalls& OutCalls)
+bool Finder::ResolveFortSafeZoneIndicatorLive(ptrdiff_t GameModeIndicatorOffset, ptrdiff_t GameStateIndicatorOffset, ptrdiff_t NextNextCenterOffset, ptrdiff_t NextNextRadiusOffset,
+    FFortSafeZoneIndicatorCalls& OutCalls)
 {
     // 13.20 (CL-13777676). Offset then duration: the phase's times 0x1DD6C70 (0x1DD71A8, 0x1DD7620), the shrink-now test
     // 0x1DBDA00, the console commands 0x1DB0C70 (two pairs, then STARTSHRINKSAFEZONE's offset alone), the SpecialEvent
@@ -1378,13 +1379,49 @@ bool Finder::ResolveFortSafeZoneIndicatorLive(ptrdiff_t GameModeIndicatorOffset,
         {
             continue;
         }
+        // 14.40 (CL-14550713): the game mode sets NextNextCenter and NextNextRadius (in 0x208D660, at 0x208D796 and 0x208DBF7) and then
+        // calls RequestFutureReplication (0x208E179). It takes no argument, but xmm1 still holds one of the compares before
+        // it, so the test below would take it for OffsetShrinkTimesFromServerTime.
+        uintptr_t LastCenterStore = 0;
+        uintptr_t LastRadiusStore = 0;
+        if (NextNextCenterOffset > 0 && NextNextRadiusOffset > 0)
+        {
+            ForEachInstruction(Function, [&](uintptr_t Address, const hde64s& Instruction)
+            {
+                // movss or movsd [r64+disp32], xmm
+                if (Instruction.opcode == 0x0F && Instruction.opcode2 == 0x11 && Instruction.modrm_mod == 2)
+                {
+                    const int32_t Displacement = static_cast<int32_t>(Instruction.disp.disp32);
+                    LastCenterStore = Displacement == NextNextCenterOffset ? std::max(LastCenterStore, Address) : LastCenterStore;
+                    LastRadiusStore = Displacement == NextNextRadiusOffset ? std::max(LastRadiusStore, Address) : LastRadiusStore;
+                }
+            });
+        }
+        const uintptr_t LastNextNextStore = LastCenterStore && LastRadiusStore ? std::max(LastCenterStore, LastRadiusStore) : 0;
+        uintptr_t FutureReplicationCall = 0;
+        if (LastNextNextStore)
+        {
+            ForEachInstruction(Function, [&](uintptr_t Address, const hde64s& Instruction)
+            {
+                if ((Instruction.opcode == 0xE8 || Instruction.opcode == 0xE9) && Address > LastNextNextStore && (!FutureReplicationCall || Address < FutureReplicationCall)
+                    && RelativeTarget(Address, 1, 5) == SharedEmpty)
+                {
+                    FutureReplicationCall = Address;
+                }
+            });
+        }
+        if (FutureReplicationCall)
+        {
+            OutCalls.RequestFutureReplication.push_back(reinterpret_cast<uint8_t*>(FutureReplicationCall));
+        }
+
         enum class EArgument { None, Float, Bool };
         EArgument Argument = EArgument::None;
         bool bOffsetSet = false;
         ForEachInstruction(Function, [&](uintptr_t Address, const hde64s& Instruction)
         {
             const bool bRel32 = Instruction.opcode == 0xE8 || Instruction.opcode == 0xE9;
-            if (bRel32 && RelativeTarget(Address, 1, 5) == SharedEmpty && Argument != EArgument::None)
+            if (bRel32 && RelativeTarget(Address, 1, 5) == SharedEmpty && Argument != EArgument::None && Address != FutureReplicationCall)
             {
                 std::vector<uint8_t*>& Calls = Argument == EArgument::Bool ? OutCalls.OnSafeZoneTimerPauseChanged : bOffsetSet ? OutCalls.SetShrinkDuration : OutCalls.OffsetShrinkTimesFromServerTime;
                 Calls.push_back(reinterpret_cast<uint8_t*>(Address));
@@ -1430,6 +1467,10 @@ bool Finder::ResolveFortSafeZoneIndicatorLive(ptrdiff_t GameModeIndicatorOffset,
     }
     Log::Info(L"Finder: AFortSafeZoneIndicator's members are stripped: OffsetShrinkTimesFromServerTime called at{}, SetShrinkDuration at{}, OnSafeZoneTimerPauseChanged at{}",
         List(OutCalls.OffsetShrinkTimesFromServerTime), List(OutCalls.SetShrinkDuration), List(OutCalls.OnSafeZoneTimerPauseChanged));
+    if (NextNextCenterOffset > 0)
+    {
+        Log::Info(L"Finder: AFortSafeZoneIndicator::RequestFutureReplication is stripped: called at{}", OutCalls.RequestFutureReplication.empty() ? std::wstring(L" no place found") : List(OutCalls.RequestFutureReplication));
+    }
     return true;
 }
 

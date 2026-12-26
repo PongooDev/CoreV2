@@ -2,6 +2,8 @@
 
 #include "GameFramework/Actor.h"
 
+class AFortSafeZoneIndicatorFuture;
+
 // Battle Royale's storm circle (from 1.7.2): the game mode moves it phase by phase, shrinking Radius from LastRadius to
 // NextRadius between SafeZoneStartShrinkTime and SafeZoneFinishShrinkTime.
 class AFortSafeZoneIndicator : public AActor
@@ -35,6 +37,15 @@ public:
     void SetShrinkDuration(float ShrinkDuration);
     // The game state's SafeZonePauseTime was set (bPaused) or cleared.
     void OnSafeZoneTimerPauseChanged(bool bPaused);
+    // The circle after the next. Replicated to everyone up to 14.30; on 14.40 (CL-14550713) only FutureReplicator's copies are,
+    // to AFortSafeZoneIndicatorFuture's WhitelistedPlayers. The build's BeginPlay (0x21665D0) spawns it, EndPlay destroys it.
+    DefineUProperty(FVector, NextNextCenter)
+    DefineUProperty(float, NextNextRadius)
+    DefineUProperty(AFortSafeZoneIndicatorFuture*, FutureReplicator)
+    static bool HasFutureReplicator() { return Member_FutureReplicator.IsAvailable() && Member_NextNextCenter.IsAvailable() && Member_NextNextRadius.IsAvailable(); }
+    static ptrdiff_t FutureReplicatorOffset() { return Member_FutureReplicator.IsAvailable() ? Member_FutureReplicator.GetOffsetChecked() : -1; }
+    // The game mode set NextNextCenter and NextNextRadius for a new phase (stripped).
+    void RequestFutureReplication();
     static void HookCallSites();
     // From 3.2, replicated: the circle only shows itself, on a playlist whose storm comes with the warmup or the bus
     // (ESafeZoneStartUp). The game mode's safe zone update sets it in those phases and clears it in the safe zones

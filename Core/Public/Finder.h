@@ -535,8 +535,12 @@ namespace Finder
         std::vector<uint8_t*> OffsetShrinkTimesFromServerTime;
         std::vector<uint8_t*> SetShrinkDuration;
         std::vector<uint8_t*> OnSafeZoneTimerPauseChanged;
+        // From 14.40 (CL-14550713), a fourth stripped member, without an argument.
+        std::vector<uint8_t*> RequestFutureReplication;
     };
-    bool ResolveFortSafeZoneIndicatorLive(ptrdiff_t GameModeIndicatorOffset, ptrdiff_t GameStateIndicatorOffset, FFortSafeZoneIndicatorCalls& OutCalls);
+    // The NextNext offsets are the indicator's own members, -1 on a build without RequestFutureReplication.
+    bool ResolveFortSafeZoneIndicatorLive(ptrdiff_t GameModeIndicatorOffset, ptrdiff_t GameStateIndicatorOffset, ptrdiff_t NextNextCenterOffset, ptrdiff_t NextNextRadiusOffset,
+        FFortSafeZoneIndicatorCalls& OutCalls);
     // From 5.40: UAthenaAISense_Hearing::Update's AFortAIDirector::GetCurrent call (its one call of the shared return-0
     // stub right after a GetWorld call, in a slot it overrides from UAISense_Hearing). Null (quietly) without the class.
     uint8_t* AthenaHearingDirectorGetCurrentCall();
@@ -1127,6 +1131,9 @@ namespace Finder
     // and 9.01 (CL-6428087, plain TArray) have it. 8.51 and earlier keep one LastPawn instead (8.51 +0x278) and are
     // left as they are.
     bool ResolveAlwaysRelevantPastActorsLive();
+    // Natives::AFortSafeZoneIndicatorFuture_WhitelistedPlayers, which the same GatherActorListsForConnection walks after it
+    // loads the storm circle's FutureReplicator (14.40, CL-14550713: 0x2A3BAC6, the array at 0x2A3BB2E).
+    bool ResolveSafeZoneWhitelistedPlayersLive(ptrdiff_t FutureReplicatorOffset);
     bool ResolveDecoSpawnedLive();
     bool ResolveCreateBuildingAndSpawnDecoLive();
     bool ResolveOctopusTowhookLive();

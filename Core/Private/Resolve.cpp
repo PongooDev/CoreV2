@@ -32982,6 +32982,56 @@ bool Finder::ResolveReplicationGraphActorInfoLive(void** GraphVTable)
     return true;
 }
 
+// UFortReplicationGraphNode_AlwaysRelevant_ForConnection::GatherActorListsForConnection and its slot (see
+// ResolveAlwaysRelevantPastActorsLive), 0 where the build has none of its own.
+static uintptr_t AlwaysRelevantForConnectionGather(int32_t& OutIndex)
+{
+    const std::vector<uintptr_t> StubRefs = Finder::StringRefs(L"UReplicationGraphNode::GatherActorListsForConnection");
+    const uintptr_t Stub = StubRefs.size() == 1 ? Finder::FunctionStart(StubRefs[0]) : 0;
+    void** BaseVTable = CdoVTable(L"/Script/ReplicationGraph.ReplicationGraphNode");
+    void** NodeVTable = CdoVTable(L"/Script/FortniteGame.FortReplicationGraphNode_AlwaysRelevant_ForConnection");
+    OutIndex = Stub && BaseVTable ? Finder::VTableIndex(BaseVTable, reinterpret_cast<void*>(Stub), 0x400) : -1;
+    const uintptr_t Gather = NodeVTable && OutIndex >= 0 ? reinterpret_cast<uintptr_t>(NodeVTable[OutIndex]) : 0;
+    return Gather && Gather != Stub && IsInText(Gather) && Finder::FunctionStart(Gather) == Gather ? Gather : 0;
+}
+
+bool Finder::ResolveSafeZoneWhitelistedPlayersLive(ptrdiff_t FutureReplicatorOffset)
+{
+    // 14.40 (CL-14550713, 0x2A39F60):
+    //   0x2A3BAC6 mov rdi, [rdi+478h]                  the storm circle's FutureReplicator
+    //   0x2A3BB2E mov rbx, cs:WhitelistedPlayers; movsxd rax, cs:WhitelistedPlayers+8; lea r14, [rbx+rax*8]
+    int32_t Index = -1;
+    const uintptr_t Gather = FutureReplicatorOffset > 0 ? AlwaysRelevantForConnectionGather(Index) : 0;
+    uintptr_t Found = 0;
+    for (const auto& [Begin, End] : Gather ? Finder::FunctionChunks(Gather) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        for (uintptr_t Load = Begin; !Found && Load + 7 <= End; ++Load)
+        {
+            // REX.W 8B, mod 10: mov r64, [r64+FutureReplicator]
+            if ((Byte(Load) & 0xF8) != 0x48 || Byte(Load + 1) != 0x8B || (Byte(Load + 2) & 0xC0) != 0x80 || (Byte(Load + 2) & 7) == 4
+                || *reinterpret_cast<const int32_t*>(Load + 3) != static_cast<int32_t>(FutureReplicatorOffset))
+            {
+                continue;
+            }
+            for (uintptr_t Data = Load + 7; !Found && Data + 14 <= End && Data < Load + 0x100; ++Data)
+            {
+                const bool bData = (Byte(Data) & 0xFB) == 0x48 && Byte(Data + 1) == 0x8B && (Byte(Data + 2) & 0xC7) == 0x05;
+                const bool bNum = (Byte(Data + 7) & 0xFB) == 0x48 && Byte(Data + 8) == 0x63 && (Byte(Data + 9) & 0xC7) == 0x05;
+                const uintptr_t Array = bData && bNum ? Finder::RelativeTarget(Data, 3, 7) : 0;
+                Found = Array && Array % 8 == 0 && Finder::RelativeTarget(Data + 7, 3, 7) == Array + 8 ? Array : 0;
+            }
+        }
+    }
+    if (!Found || !Finder::IsReadable(reinterpret_cast<const void*>(Found), 0x10))
+    {
+        Log::Error(L"Finder: AFortSafeZoneIndicatorFuture::WhitelistedPlayers not found: the storm circle after the next is shown to nobody");
+        return false;
+    }
+    Natives::AFortSafeZoneIndicatorFuture_WhitelistedPlayers = reinterpret_cast<void*>(Found);
+    Log::Info(L"Finder: AFortSafeZoneIndicatorFuture::WhitelistedPlayers 0x{:X} (GatherActorListsForConnection slot 0x{:X}, 0x{:X})", Found - Finder::ImageBase(), Index * 8, Gather - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveAlwaysRelevantPastActorsLive()
 {
     static bool bSearched = false;
@@ -33008,13 +33058,9 @@ bool Finder::ResolveAlwaysRelevantPastActorsLive()
         Log::Info(L"Finder: UFortReplicationGraphNode_AlwaysRelevant_ForConnection's PastRelevantActors not found ({}): its LastPawns are left as the build keeps them (#671)", Why);
         return false;
     };
-    const std::vector<uintptr_t> StubRefs = Finder::StringRefs(L"UReplicationGraphNode::GatherActorListsForConnection");
-    const uintptr_t Stub = StubRefs.size() == 1 ? Finder::FunctionStart(StubRefs[0]) : 0;
-    void** BaseVTable = CdoVTable(L"/Script/ReplicationGraph.ReplicationGraphNode");
-    void** NodeVTable = CdoVTable(L"/Script/FortniteGame.FortReplicationGraphNode_AlwaysRelevant_ForConnection");
-    const int32_t Index = Stub && BaseVTable ? Finder::VTableIndex(BaseVTable, reinterpret_cast<void*>(Stub), 0x400) : -1;
-    const uintptr_t Gather = NodeVTable && Index >= 0 ? reinterpret_cast<uintptr_t>(NodeVTable[Index]) : 0;
-    if (!Gather || Gather == Stub || !IsInText(Gather) || Finder::FunctionStart(Gather) != Gather)
+    int32_t Index = -1;
+    const uintptr_t Gather = AlwaysRelevantForConnectionGather(Index);
+    if (!Gather)
     {
         return NotFound(L"no GatherActorListsForConnection of its own");
     }

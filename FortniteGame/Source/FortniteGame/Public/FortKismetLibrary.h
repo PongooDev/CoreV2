@@ -97,6 +97,7 @@ class UFortKismetLibrary : public UObject
     DefineUFunction(K2_GiveBuildingResource)
     DefineUFunction(GetUpgradedWeaponItemVerticalToRarity)
     DefineUFunction(UpgradeAllWeaponsVerticalToRarity)
+    DefineUFunction(SetExtendedSafeZoneInfo)
     DefineUFunction(TrySmartConsumeResources)
     DefineUFunction(MakeGameplayEffectContainerSpecFromAbilityComponent)
     DefineUFunction(SpawnBuildingGameplayActor)
@@ -156,6 +157,9 @@ public:
     static UFortWorldItemDefinition* GetUpgradedWeaponItemVerticalToRarity(const UFortWorldItemDefinition* ItemToUpgrade, uint8_t NewRarity);
     // Whether a weapon of the player's was upgraded.
     static bool UpgradeAllWeaponsVerticalToRarity(AFortPlayerController* PlayerController, uint8_t NewRarity);
+    // From 14.40: whether the player is sent the storm circle after the next (the Storm Scout Sniper Rifle: true as it is taken in
+    // hand, false as it goes).
+    static void SetExtendedSafeZoneInfo(const AActor* ControllerOrPawn, bool bEnable);
     // bToss from 1.8, bRandomRotation from 3.0, bBlockedFromAutoPickup from 5.30 (their exec reads each only where the
     // build's UFunction has it).
     // PickupInstigatorHandle from 9.10: the IFortPickupInstigator's tracked index in its UFortPickupInstigatorRegistryComponent
@@ -266,6 +270,7 @@ public:
     DECLARE_FUNCTION(execSpawnItemVariantPickupInWorld);
     DECLARE_FUNCTION(execK2_GiveBuildingResource);
     DECLARE_FUNCTION(execUpgradeAllWeaponsVerticalToRarity);
+    DECLARE_FUNCTION(execSetExtendedSafeZoneInfo);
     DECLARE_FUNCTION(execDropInstancedLoot);
     DECLARE_FUNCTION(execDropInstancedLootAtLocation);
 

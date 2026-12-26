@@ -89,8 +89,9 @@ void UCaptureComponent::UpdateSmoothProgressState()
 int32_t* UCaptureComponent::GetNumOfEmotingPlayersSlot() const
 {
     // 11.30 (CL-10708866) added CaptureSpeedBoostEmoting and 8 unreflected bytes after SmoothProgressState (the timer handle moved
-    // from 0x250 to 0x258). Best guess: Epic's stripped UpdateCaptureSpeed keeps the emoting count there, as CurrentCaptureSpeed
-    // keeps the players'. Taken from the reflected neighbours, only when that room exists.
+    // from 0x250 to 0x258). The first 4 are Epic's SmoothProgressTime (21.40), which only the clients' half uses:
+    // OnRep_CaptureProgress writes it and TickComponent reads it when the owner's Role isn't ROLE_Authority (14.50 0x24BF120,
+    // 0x24C2A10). It isn't replicated, so on the server Core keeps the emoting count there; Epic's own place for it is unknown.
     if (!Member_CaptureSpeedBoostEmoting.IsAvailable())
     {
         return nullptr;

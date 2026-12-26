@@ -79,7 +79,7 @@ private:
     void TickCapture(float DeltaTime);
     void BroadcastCaptureProgress();
     void UpdateSmoothProgressState();
-    // 11.30's unreflected count of emoting capturers (nullptr before 11.30).
+    // Core's count of emoting capturers, in a member only clients use (nullptr before 11.30).
     int32_t* GetNumOfEmotingPlayersSlot() const;
 
     static void TickComponentHK(UCaptureComponent* This, float DeltaTime, int32_t TickType, void* ThisTickFunction);

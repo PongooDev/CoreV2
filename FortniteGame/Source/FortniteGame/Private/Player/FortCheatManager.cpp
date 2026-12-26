@@ -37,6 +37,7 @@
 #include "FortGameState.h"
 #include "FortKismetLibrary.h"
 #include "FortMissionTimerComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -2188,14 +2189,44 @@ void UFortCheatManager::SpawnActor(const FString& Arguments)
         return;
     }
 
-    // In front of the player, a pawn standing as they do and anything else on the floor there (#147: at the player's
-    // feet it hung in the air past a ramp or a cliff edge), facing the way they face. A pawn moves up out of what it
-    // would stand in.
+    // In front of the player, a pawn at their height and anything else on the floor there (#147: at the player's feet it
+    // hung in the air past a ramp or a cliff edge), facing the way they face. A pawn moves up out of what it would stand
+    // in, but not out of a hill: the landscape has no inside, so one put under it falls through the world.
     const bool bPawn = Class->IsChildOf(APawn::StaticClass());
     FVector PawnOrigin;
     FVector PawnExtent;
     Pawn->GetActorBounds(true, PawnOrigin, PawnExtent);
-    // The floor under a point, traced down from the player's head height; their feet's height if there is none.
+    // Distance in front of the player, or Clearance short of the wall or hill that is nearer; where that leaves no room
+    // beside them, to a side or behind them.
+    const auto WithinReach = [&](float Distance, float Clearance, const TArray<AActor*>& Ignored)
+    {
+        FVector Best = InFrontOf(Pawn, 0.0f);
+        float BestRoom = -1.0f;
+        for (const float Turn : { 0.0f, 90.0f, -90.0f, 180.0f })
+        {
+            const FVector Direction = FRotator(0.0f, Pawn->GetActorRotation().Yaw + Turn, 0.0f).Vector();
+            float Room = Distance;
+            FVector Hit;
+            if (UKismetSystemLibrary::LineTraceSingle(Pawn, PawnOrigin, PawnOrigin + Direction * (Distance + Clearance), 0, false, true, Hit, Ignored))
+            {
+                Room = FMath::Max((Hit - PawnOrigin).Size() - Clearance, 0.0f);
+            }
+            if (Room > BestRoom)
+            {
+                Best = InFrontOf(Pawn, 0.0f) + Direction * Room;
+                BestRoom = Room;
+            }
+            // The player's own capsule is about 42 wide.
+            if (Room >= Distance || Room >= Clearance + 50.0f)
+            {
+                break;
+            }
+        }
+        return Best;
+    };
+    constexpr float WallClearance = 100.0f;
+    // The floor under a point, traced down from the player's head height; their feet's height if there is none. Inside a hill
+    // there is none either, so then the floor short of it.
     const auto OnFloor = [&](FVector At)
     {
         if (PawnExtent.Z > 0.0f)
@@ -2203,14 +2234,36 @@ void UFortCheatManager::SpawnActor(const FString& Arguments)
             At.Z = PawnOrigin.Z - PawnExtent.Z;
         }
         FVector Floor;
-        if (UKismetSystemLibrary::LineTraceSingle(Pawn, FVector(At.X, At.Y, PawnOrigin.Z + PawnExtent.Z), FVector(At.X, At.Y, At.Z - 100000.0f), 0, false, true, Floor))
+        const FVector Short = WithinReach(300.0f, WallClearance, {});
+        for (const FVector& Point : { At, FVector(Short.X, Short.Y, At.Z) })
         {
-            At.Z = Floor.Z;
+            if (UKismetSystemLibrary::LineTraceSingle(Pawn, FVector(Point.X, Point.Y, PawnOrigin.Z + PawnExtent.Z), FVector(Point.X, Point.Y, Point.Z - 100000.0f), 0, false, true, Floor))
+            {
+                return FVector(Point.X, Point.Y, Floor.Z);
+            }
         }
         return At;
     };
+    // A character stands by its own capsule, whose size also says how far out it goes: its bounds take trigger volumes in
+    // (Bud the Mushroom's 3 m dance radius put him 5.7 m out, under any ground that rises).
+    const ACharacter* const CharacterDefault = Class->IsChildOf(ACharacter::StaticClass()) ? static_cast<const ACharacter*>(Class->GetDefaultObject()) : nullptr;
+    const float HalfHeight = CharacterDefault ? CharacterDefault->GetDefaultHalfHeight() * Scale3D.Z : 0.0f;
     FVector Location = InFrontOf(Pawn, 300.0f);
-    if (!bPawn)
+    if (HalfHeight > 0.0f)
+    {
+        const UCapsuleComponent* const Capsule = CharacterDefault->CapsuleComponent;
+        const float Radius = Capsule->GetScaledCapsuleRadius() * FMath::Max(Scale3D.X, Scale3D.Y);
+        Location = WithinReach(FMath::Max(300.0f, Radius + 150.0f), Radius + 10.0f, {});
+        const float Feet = PawnExtent.Z > 0.0f ? PawnOrigin.Z - PawnExtent.Z : Location.Z;
+        FVector Floor;
+        const bool bFloor = UKismetSystemLibrary::LineTraceSingle(Pawn, FVector(Location.X, Location.Y, PawnOrigin.Z), FVector(Location.X, Location.Y, Feet), 0, false, true, Floor);
+        Location.Z = (bFloor ? Floor.Z : Feet) + HalfHeight + 2.0f;
+    }
+    else if (bPawn)
+    {
+        Location = WithinReach(300.0f, WallClearance, {});
+    }
+    else
     {
         Location = OnFloor(Location);
     }
@@ -2255,7 +2308,7 @@ void UFortCheatManager::SpawnActor(const FString& Arguments)
     }
 
     const bool bScaled = Actor->GetRootComponent() != nullptr;
-    if (bScaled)
+    if (bScaled && HalfHeight <= 0.0f)
     {
         // Something bigger than the 300 units in front moves out until it clears the player. A root that can't move
         // (static mobility) is spawned again there instead; nothing has replicated it yet.
@@ -2266,7 +2319,7 @@ void UFortCheatManager::SpawnActor(const FString& Arguments)
         const float Distance = Radius + 150.0f;
         if (Distance > 300.0f && Radius < 50000.0f)
         {
-            const FVector Center = InFrontOf(Pawn, Distance);
+            const FVector Center = bPawn ? WithinReach(Distance, WallClearance, { Actor }) : InFrontOf(Pawn, Distance);
             const FVector ActorLocation = Actor->GetTransform().GetLocation();
             const FVector Clear(Center.X - (Origin.X - ActorLocation.X), Center.Y - (Origin.Y - ActorLocation.Y), ActorLocation.Z);
             if (!Actor->SetActorLocation(Clear, false, true))

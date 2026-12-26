@@ -430,6 +430,21 @@
     <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Hydrogen\Source\HydrogenRuntime\Public">
       <UniqueIdentifier>{deab7862-e1a2-46ba-99d5-1ba090c914c5}</UniqueIdentifier>
     </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore">
+      <UniqueIdentifier>{bfb15ab5-1227-49c4-bf47-f259d2598b69}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source">
+      <UniqueIdentifier>{04fc529a-facc-43f9-a534-f164a852e5c7}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime">
+      <UniqueIdentifier>{5c495dff-cd45-4345-9d89-fec9620cb5c5}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Private">
+      <UniqueIdentifier>{a6235604-5d58-4b72-bfd1-7013f18e2a51}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Public">
+      <UniqueIdentifier>{525da13f-3b9f-4cc7-90c3-ae076d719f3d}</UniqueIdentifier>
+    </Filter>
     <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Nitrogen">
       <UniqueIdentifier>{207cda37-36fb-4c86-a06b-118e30e90fb5}</UniqueIdentifier>
     </Filter>
@@ -1833,6 +1848,18 @@
     </ClInclude>
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Hydrogen\Source\HydrogenRuntime\Public\HydrogenObjectiveActor.h">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Hydrogen\Source\HydrogenRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Public\ArsenicCorePlayerComponent.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Public\FortAthenaMutator_ArsenicCore.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Public\FortAthenaMutator_ConsumePickups.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Public\FortControllerComponent_ConsumePickups.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Public</Filter>
     </ClInclude>
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Public\FortAthenaMutator_Nitrogen.h">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Public</Filter>
@@ -3271,6 +3298,18 @@
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Hydrogen\Source\HydrogenRuntime\Private\HydrogenObjectiveActor.cpp">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Hydrogen\Source\HydrogenRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Private\ArsenicCorePlayerComponent.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Private\FortAthenaMutator_ArsenicCore.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Private\FortAthenaMutator_ConsumePickups.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Private\FortControllerComponent_ConsumePickups.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Private</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Private\FortAthenaMutator_Nitrogen.cpp">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Private</Filter>

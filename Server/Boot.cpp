@@ -28,6 +28,7 @@
 #include "FortAthenaMutator_InventoryOverride_CobaltHighTower.h"
 #include "FortAthenaMutator_Argon.h"
 #include "FortAthenaMutator_Hydrogen.h"
+#include "FortAthenaMutator_ArsenicCore.h"
 #include "FortAthenaMutator_Nitrogen.h"
 #include "FortDagwoodVehicle.h"
 #include "FortGameFrameworkComponent_EventMode.h"
@@ -603,6 +604,7 @@ static void InstallHooks()
             AFortAthenaMutator_Uranium::HookVTables();
             // 13.40's Joy Ride: the way from the warmup to the squads' starts, the countdown and the respawns (stripped).
             AFortAthenaMutator_Nitrogen::HookVTables();
+            AFortAthenaMutator_ArsenicCore::HookVTables();
             // 14.10's Marvel Knockout: the rounds and each round's powers (stripped).
             AFortAthenaMutator_CobaltHighTower::HookVTables();
             AFortAthenaMutator_InventoryOverride_CobaltHighTower::HookVTables();

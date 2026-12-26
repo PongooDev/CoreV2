@@ -1,0 +1,82 @@
+#pragma once
+
+#include "ArsenicCorePlayerComponent.h"
+#include "Athena/FortPlayerControllerAthena.h"
+#include "Athena/Mutators/FortAthenaMutator_GameModeBase.h"
+#include "Containers/Array.h"
+#include "FortGameModeZone.h"
+#include "Reflection.h"
+#include "StructArray.h"
+
+class AController;
+class AFortAthenaMutator_ConsumePickups;
+class AFortPlayerPawnAthena;
+class AFortPlayerStateAthena;
+class APlayerController;
+
+struct FArsenicCoreHumanPawnData
+{
+    DefineUnrealStruct(FArsenicCoreHumanPawnData, ArsenicCoreRuntime)
+    DefineUProperty(AActor*, Pawn)
+    DefineUProperty(AFortPlayerStateAthena*, PlayerState)
+
+    static bool IsAvailable() { return Member_Pawn.IsAvailable() && Member_PlayerState.IsAvailable(); }
+};
+
+// Midas' Revenge (14.40, Playlist_ArsenicCore_*): who dies comes back as a Shadow of one team, which hunts the living and
+// wins when none is left. The build keeps the questions the game mode asks (whether, when and where a player comes back,
+// the squads' places, the winner) and the clients' side; it has lost every write they read: the players' statuses, their
+// teams, the lists of the living and the Shadows, the squads that take part and the Shadows' items.
+class AFortAthenaMutator_ArsenicCore : public AFortAthenaMutator_GameModeBase
+{
+    DefineUnrealClass(AFortAthenaMutator_ArsenicCore, ArsenicCoreRuntime)
+    DefineUFunction(GetGhostTeam)
+    DefineUFunction(GetEliminatedPlayersTeamId)
+    DefineUFunction(IsGhostThatPermaDiedTeam)
+
+public:
+    DefineUProperty(UClass*, ArsenicCorePlayerComponentClass)
+    DefineUProperty(AFortAthenaMutator_ConsumePickups*, ConsumePickupsMutator)
+    DefineUStructArrayProperty(FItemAndCount, GhostItemList)
+    DefineUProperty(UObject*, GhostContrails)
+    // Replicated, all.
+    DefineUProperty(TArray<AFortPlayerStateAthena*>, GhostPlayerStates)
+    DefineUStructArrayProperty(FArsenicCoreHumanPawnData, HumanPlayerPawnDataList)
+    // Not made: it only counts players for the bots' answer to a scream. The member after the unreflected squads.
+    DefineUProperty(AActor*, PopulationTracker)
+
+    static bool IsAvailable();
+
+    void HandleInitNewPlayer(AController* NewPlayer);
+    static void HandleInitNewPlayerForAll(APlayerController* NewPlayer);
+    void OnGamePhaseChanged(uint8_t NewPhase);
+    void AFortGameModeAthena_OnPawnDeathBeforeRespawning(AFortPlayerPawnAthena* DeadPawn);
+    void AFortGameModeAthena_OnPawnDeathNoRespawning(AFortPlayerPawnAthena* DeadPawn);
+    void FortGameModeAthena_OnFinishRestartPlayer(AController* RestartedPlayer);
+    void AFortGameModeAthena_OnLogout(AController* ExitingController);
+
+    static void HookVTables();
+
+private:
+    uint8_t GetGhostLostTeam();
+    bool IsPlayingTeam(uint8_t Team);
+    // The player's squad takes part, and the player and its squad know each other's statuses.
+    void AddToParticipatingSquads(AFortPlayerStateAthena* PlayerState);
+    // Out for good: with the Shadows that lost, whose team no longer counts.
+    void EliminatePlayer(AController* Controller);
+    void CheckWinConditionOnPlayerLeft();
+    void ChangePlayerTeam(AController* Controller, uint8_t NewTeam);
+    void SetPlayerStatus(UArsenicCorePlayerComponent* Component, EArsenicCorePlayerStatus NewStatus);
+    void SetHumanPawn(AFortPlayerStateAthena* PlayerState, AFortPlayerPawnAthena* Pawn);
+    void SetUpGhost(AController* Controller);
+    // Called before the build's win check, which places the eliminated of the winning squad with the winners' team.
+    void SetEliminatedWinners();
+    TArray<uint8_t>& GetParticipatingSquads();
+
+    static void OnGamePhaseChangedHK(AFortAthenaMutator_ArsenicCore* This, uint8_t NewPhase);
+    static uint8_t OnPawnDeathBeforeRespawningHK(AFortAthenaMutator_ArsenicCore* This, AFortPlayerPawnAthena* DeadPawn);
+    static uint8_t OnPawnDeathNoRespawningHK(AFortAthenaMutator_ArsenicCore* This, AFortPlayerPawnAthena* DeadPawn);
+    static uint8_t OnFinishRestartPlayerHK(AFortAthenaMutator_ArsenicCore* This, AController* RestartedPlayer);
+    static void OnLogoutHK(AFortAthenaMutator_ArsenicCore* This, AController* ExitingController);
+    static uint8_t CheckWinConditionOnPlayerRemovalHK(AFortAthenaMutator_ArsenicCore* This, void* Player, void* KillerPlayerState, void* FinisherPawn, void* FinishingWeapon, void* Param5, uintptr_t DeathCause, uintptr_t Param7);
+};

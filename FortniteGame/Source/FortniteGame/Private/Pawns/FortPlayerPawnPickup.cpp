@@ -17,6 +17,9 @@
 #include "Containers/Set.h"
 #include "Containers/UnrealString.h"
 #include "Engine/World.h"
+#if WITH_SERVER_CODE
+#include "FortControllerComponent_ConsumePickups.h"
+#endif
 #include "Items/FortItemDefinition.h"
 #include "Items/FortPickup.h"
 #include "Log.h"
@@ -129,6 +132,11 @@ void AFortPlayerPawn::ServerHandlePickup_Implementation(AFortPickup* Pickup, flo
     if (!CanInteractUse(this, Pickup))
     {
         UE_LOG(LogFortPickup, Log, TEXT("Pickup: %s can't interact (Gameplay.Action.Player.InteractUse is blocked), so doesn't take %s"), *GetName(), *Pickup->GetName());
+        return;
+    }
+    // Midas' Revenge's Shadows (14.40) feed on it instead.
+    if (UFortControllerComponent_ConsumePickups::TryConsumePickup(this, Pickup))
+    {
         return;
     }
     FFortItemEntry& Entry = Pickup->PrimaryPickupItemEntry;
@@ -418,6 +426,11 @@ void AFortPlayerPawnAthena::OnCapsuleBeginOverlap(UPrimitiveComponent* Overlappe
     if (!CanInteractUse(this))
     {
         LogRefusal(EAutoPickupRefusal::CannotInteractUse, this, OtherActor, L"the pawn can't interact (Gameplay.Action.Player.InteractUse is blocked)");
+        return;
+    }
+    // A Shadow (14.40) only feeds on what it holds interact on.
+    if (UFortControllerComponent_ConsumePickups::ConsumesPickups(this))
+    {
         return;
     }
 

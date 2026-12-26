@@ -84,6 +84,9 @@
 #include "Engine/NetDriver.h"
 #include "Engine/ReplicationDriver.h"
 #include "Engine/World.h"
+#if WITH_SERVER_CODE
+#include "ArsenicCorePlayerComponent.h"
+#endif
 #include "GameFramework/Controller.h"
 #include "GameFramework/GameSession.h"
 #include "GameFramework/GameStateBase.h"
@@ -4766,6 +4769,13 @@ static void CheckTeamSwitches(AFortGameModeAthena* GameMode)
         {
             continue;
         }
+#if WITH_SERVER_CODE
+        // 14.40's Midas' Revenge: a Shadow changes teams and stays in its squad, which is placed and wins together.
+        if (UArsenicCorePlayerComponent::FindFor(Cast<AController>(reinterpret_cast<UObject*>(State->GetOwner()))))
+        {
+            continue;
+        }
+#endif
         bSwitched = true;
         const auto IsPlayer = [](AFortPlayerStateAthena* Other) { return Cast<APlayerController>(reinterpret_cast<UObject*>(Other->GetOwner())) != nullptr; };
         uint8_t Squad = 0;

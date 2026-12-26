@@ -161,6 +161,7 @@
 #include "Player/FortControllerComponent_Aircraft.h"
 #include "Player/FortControllerComponent_PerkSystem.h"
 #include "Player/FortControllerComponent_Collections.h"
+#include "Player/FortControllerComponent_InventoryService.h"
 #include "Player/FortControllerComponent_RechargeWeapons.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerControllerDeployableBase.h"
@@ -865,6 +866,8 @@ static void InstallHooks()
             UFortControllerComponent_RechargeWeapons::HookVTables();
             // 14.00+: the Fishing Collection's catches.
             UFortControllerComponent_Collections::HookNatives();
+            // 15.00+: bars for the match's place.
+            UFortControllerComponent_InventoryService::HookNatives();
             // A special event's bus (12.61's Device): the boarding player's pawn goes.
             AFortPlayerStateZone::HookVTables();
             // 14.20+'s Party Royale: a player who joins or dies is queued for a pawn (stripped, #1241).

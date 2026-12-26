@@ -25,6 +25,7 @@
 #include "ObjectLayout.h"
 #include "Packed.h"
 #include "Pawns/FortPawn.h"
+#include "Player/FortControllerComponent_InventoryService.h"
 #include "Player/FortPlayerControllerZone.h"
 #include "Quests/FortQuestManager.h"
 #include "Athena/FortPlayerControllerAthenaXPComponent.h"
@@ -1118,6 +1119,7 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
         AFortAthenaAIBotController::AddPlayerBotKill(GameMode, KillerState);
         GameState->OnPostEarnedKill(KillerState);
         SendEarnedEliminationEvent(KillerState, DeadPawn);
+        UFortControllerComponent_InventoryService::GenerateCurrencyOnPawnDeath(Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(DeadPawn)));
     }
     AFortAthenaMutator_Payback::NotifyDeadStateChanged(GameState, AthenaState, true);
     if (bRespawning)

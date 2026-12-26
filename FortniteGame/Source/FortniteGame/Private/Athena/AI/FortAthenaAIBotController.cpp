@@ -60,6 +60,7 @@
 #include "Pawns/FortPawn.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "Player/FortControllerComponent_Aircraft.h"
+#include "Player/FortControllerComponent_InventoryService.h"
 #include "Player/FortPlayerState.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
@@ -3659,6 +3660,11 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
         }
         GameState->OnPostEarnedKill(KillerState);
         AFortPlayerControllerAthena::SendEarnedEliminationEvent(KillerState, DeadPawn);
+    }
+    // 15.00+: bars, a guard's as well, which awards no points.
+    if (bInMatch && KillerState && KillerState != PlayerState && !bEnvironmentDeath && static_cast<uint8_t>(KillerState->TeamIndex) != static_cast<uint8_t>(PlayerState->TeamIndex))
+    {
+        UFortControllerComponent_InventoryService::GenerateCurrencyOnPawnDeath(Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(DeadPawn)));
     }
     if (bInMatch)
     {

@@ -2,15 +2,38 @@
 
 #include "Player/FortControllerComponent_Aircraft.h"
 #include "Reflection.h"
+#include "UObject/Stack.h"
 
 class AFortPlayerController;
+class AFortPlayerPawn;
+class AFortPlayerStateAthena;
 class UCurveTable;
 class UFortResourceItemDefinition;
+
+// What an AI's spawner data says of its loot (from 15.00), on its controller's runtime parameters component.
+class UFortAthenaAIRuntimeParameters_Inventory : public UObject
+{
+    DefineUnrealClass(UFortAthenaAIRuntimeParameters_Inventory, FortniteGame)
+
+public:
+    DefineUProperty(FName, CurrencyPayoutRowName)
+    DefineBitfieldUProperty(bShouldDropCurrencyOnDeath)
+};
+
+class UFortAthenaAIRuntimeParametersComponent : public UActorComponent
+{
+    DefineUnrealClass(UFortAthenaAIRuntimeParametersComponent, FortniteGame)
+
+public:
+    DefineUProperty(TArray<UObject*>, ExtractedRuntimeParameters)
+    static bool HasExtractedRuntimeParameters() { return Member_ExtractedRuntimeParameters.IsAvailable(); }
+};
 
 // The player's bars (from 15.00): the item in the inventory, and the account's balance the backend keeps between matches.
 class UFortControllerComponent_InventoryService : public UFortControllerComponent
 {
     DefineUnrealClass(UFortControllerComponent_InventoryService, FortniteGame)
+    DefineUFunction(HandlePlacementChanged)
     DefineUFunction(GetDefaultCurrencyPayoutTable)
     DefineUFunction(GetDefaultGlobalCurrencyItemDefinition)
 
@@ -25,6 +48,25 @@ public:
     // Core's name: gives (Delta above 0, up to what a player can hold) or takes bars. False, with nothing taken, when the player
     // has fewer than asked for; false as well where none could be given.
     bool ModifyGlobalCurrency(int32_t Delta);
+    // Core's name: a payout of the match. A player who is out gets it on their balance only.
+    void PayGlobalCurrency(int32_t Payout);
     // A payout of the build's own table (CashPayouts), such as PlayerKill; 0 for a row it doesn't have.
-    int32_t GetCurrencyPayoutsValueForRow(FName RowName, float EvalInput = 0.0f) const;
+    int32_t GetCurrencyPayoutsValueForRow(FName RowName, float EvalInput = 1.0f) const;
+
+    // The match's place pays bars. Bound by the component's own setup to its player state's PlaceChanged, empty in the build.
+    void HandlePlacementChanged(AFortPlayerStateAthena* FortPlayerState, int32_t NewPlacement);
+    // The bars an eliminated player or AI leaves where it died, by the row of GetKilledPawnCurrencyPayoutRowName.
+    static void GenerateCurrencyOnPawnDeath(AFortPlayerPawn* KilledPawn);
+
+    // Core's names from here on. The player's inventory has changed: bars picked up count for the balance the backend keeps.
+    void OnInventoryUpdated();
+    // The player is leaving: the last balance goes to the backend, then the stash is unlocked.
+    void ReleaseGlobalCurrencyStash();
+
+    static void HookNatives();
+
+private:
+    static FName GetKilledPawnCurrencyPayoutRowName(const AFortPlayerPawn& KilledPawn);
+
+    DECLARE_FUNCTION(execHandlePlacementChanged);
 };

@@ -7,6 +7,7 @@
 #include "Items/FortPickup.h"
 #include "Logging/LogMacros.h"
 #include "Natives.h"
+#include "Player/FortControllerComponent_InventoryService.h"
 #include "Player/FortControllerComponent_RechargeWeapons.h"
 #include "Player/FortPlayerController.h"
 #include "Templates/Casts.h"
@@ -33,6 +34,14 @@ void AFortInventory::HandleInventoryLocalUpdate()
 {
     Reflection::FParams Params(StaticFunction_HandleInventoryLocalUpdate());
     Params.Call(this);
+#if WITH_SERVER_CODE
+    // 15.00+: the bars. Best guess: the item manager's count change (the component's HandleOnItemCountChanged), whose server part is
+    // stripped.
+    if (UFortControllerComponent_InventoryService* const InventoryService = UFortControllerComponent_InventoryService::GetInventoryServiceComponent(Cast<AFortPlayerController>(GetOwner())))
+    {
+        InventoryService->OnInventoryUpdated();
+    }
+#endif
 }
 
 void AFortInventory::ClearShuttingDown()

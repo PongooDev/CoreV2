@@ -57,6 +57,7 @@
 #include "Pawns/FortAIPawn.h"
 #include "Pawns/FortPawn.h"
 #include "Player/FortControllerComponent_Aircraft.h"
+#include "Player/FortControllerComponent_InventoryService.h"
 #include "Misc/Char.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -6543,6 +6544,11 @@ void AFortGameModeAthena::K2_OnLogout(AController* ExitingController)
     // players already out wait for, and with Core's bots in the match the win check, which reads the bots in PlayersLeft
     // and not among the alive players, gave the one other player left the win.
     AFortPlayerControllerAthena* Player = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(ExitingController));
+    // 15.00+: bars are kept however the player leaves, as Epic's stash was written all through the match.
+    if (UFortControllerComponent_InventoryService* const InventoryService = UFortControllerComponent_InventoryService::GetInventoryServiceComponent(Player))
+    {
+        InventoryService->ReleaseGlobalCurrencyStash();
+    }
     AFortGameStateAthena* GameState = Player ? AthenaGameStateOf(this) : nullptr;
     AFortPlayerStateAthena* State = GameState ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Player->PlayerState))) : nullptr;
     const TArray<AFortPlayerControllerAthena*>& Alive = AlivePlayers;

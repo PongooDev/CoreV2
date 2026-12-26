@@ -28,6 +28,9 @@ namespace
         BackendRequest::FOnContent OnContent;
         BackendRequest::FOnReport OnReport;
         bool bPost = false;
+        // A POST's verb and headers where they aren't the usual ones (SendReport).
+        const wchar_t* Verb = L"POST";
+        FString Headers;
         bool bNotFoundIsAnswer = false;
 
         bool IsAnswered() const
@@ -227,8 +230,9 @@ static void Send(const FRequest& Request)
         }
         const bool bAnswered = Request.IsAnswered();
         const bool bGet = bAnswered && !Request.bPost;
-        const FString Headers = FString(bGet ? L"Accept: application/json" : L"Content-Type: application/json") + L"\r\nAuthorization: bearer " + Token;
-        const FResponse Response = Exchange(bGet ? L"GET" : L"POST", Request.Path, Headers, Request.Body);
+        const FString Headers = FString(bGet ? L"Accept: application/json" : L"Content-Type: application/json") + L"\r\nAuthorization: bearer " + Token
+            + (Request.Headers.IsEmpty() ? FString() : FString(L"\r\n") + Request.Headers);
+        const FResponse Response = Exchange(bGet ? L"GET" : Request.Verb, Request.Path, Headers, Request.Body);
         if (Response.Status == 401)
         {
             // The backend restarted with its tokens gone, or revoked this one: once more with a new one.
@@ -317,8 +321,15 @@ void BackendRequest::PostJson(FString What, FString Path, FString Body, FString 
 
 void BackendRequest::PostReport(FString What, FString Path, FString Body, FString ClientId, FString Secret, FOnReport OnReport)
 {
+    SendReport(L"POST", MoveTemp(What), MoveTemp(Path), MoveTemp(Body), FString(), MoveTemp(ClientId), MoveTemp(Secret), MoveTemp(OnReport));
+}
+
+void BackendRequest::SendReport(const wchar_t* Verb, FString What, FString Path, FString Body, FString Headers, FString ClientId, FString Secret, FOnReport OnReport)
+{
     FRequest Request = MakeRequest(MoveTemp(What), MoveTemp(Path), MoveTemp(Body), MoveTemp(ClientId), MoveTemp(Secret));
     Request.OnReport = MoveTemp(OnReport);
+    Request.Verb = Verb;
+    Request.Headers = MoveTemp(Headers);
     Request.bPost = true;
     Enqueue(MoveTemp(Request));
 }

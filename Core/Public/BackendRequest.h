@@ -37,6 +37,8 @@ namespace BackendRequest
     // bSent false: it didn't (no connection, or no token), so sending it again can't count it twice.
     using FOnReport = TFunction<void(uint32_t Status, bool bSent, const FString& Body)>;
     void PostReport(FString What, FString Path, FString Body, FString ClientId, FString Secret, FOnReport OnReport);
+    // PostReport with another verb (DELETE), and with headers of its own ("Name: value", lines apart by \r\n).
+    void SendReport(const wchar_t* Verb, FString What, FString Path, FString Body, FString Headers, FString ClientId, FString Secret, FOnReport OnReport);
 
     // The value of a top-level "Name": "..." or "Name": number/true/false/null in a JSON object, as text (a string's
     // without its quotes, its escapes left in), or "" when it has none.

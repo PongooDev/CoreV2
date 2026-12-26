@@ -199,6 +199,10 @@ public:
     // Core's own command, "cheat spawnbot [count]" (or "bot"): up to 50 of the match's Phoebe bots around the player,
     // spawned by its bots mutator's SpawnBot with the mutator's own spawning data (11.00+, Epic's player bots).
     void SpawnBot(const FString& Arguments);
+    // Core's own command, "cheat spawnai <name>" (#1238): one AI (henchman, boss, creature...) on the ground where the player
+    // looks, by its displayed name or its AI spawner data's (12.x: bot data's), through the match's server bot manager as the
+    // living world spawns its own. Several matches are listed instead; without a name, the build's are.
+    void SpawnAI(const FString& Arguments);
     // The actor class a name or path means (SpawnActor's lookup, loading the class when a path names one not loaded).
     static UClass* FindActorClass(const FString& Query);
     // Core's own command, "cheat tpactor <class, name or path> [n]" (#146): the player's pawn goes on top of the nearest

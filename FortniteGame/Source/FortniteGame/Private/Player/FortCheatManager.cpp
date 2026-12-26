@@ -6,7 +6,11 @@
 #include "AI/FortAIDirector.h"
 #include "AI/FortAIEncounterInfo.h"
 #include "AI/Navigation/NavigationSystem.h"
+#include "Algo/Sort.h"
+#include "Athena/AI/AthenaNavSystem.h"
 #include "Athena/AI/FortAthenaAIBotCustomizationData.h"
+#include "Athena/AI/FortAthenaAISpawnerData.h"
+#include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/AthenaMarkerComponent.h"
 #include "Athena/FortAthenaMapInfo.h"
 #include "Athena/FortGameModeAthena.h"
@@ -46,6 +50,7 @@
 #include "Items/FortItem.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "Kismet/KismetTextLibrary.h"
 #include "Items/FortItemDefinition.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
@@ -56,7 +61,10 @@
 #include "ObjectLayout.h"
 #include "GameThread.h"
 #include "GameplayEffect.h"
+#include "HAL/PlatformFilemanager.h"
+#include "HAL/ThreadHeartBeat.h"
 #include "HAL/UnrealMemory.h"
+#include "IPlatformFilePak.h"
 #include "Math/UnrealMathUtility.h"
 #include "Misc/Char.h"
 #include "Misc/CommandLine.h"
@@ -834,6 +842,7 @@ static constexpr FCoreCheat CoreCheats[] = {
     { L"World", L"Summon", L"summon <class>", L"spawn an actor", ECheatMode::Both },
     { L"World", nullptr, L"spawnactor <class | path | LF_name | mesh path> [scale]", L"spawn an actor, an LF_ plot or a static mesh (spawn)", ECheatMode::Both },
     { L"World", nullptr, L"spawnbot [count]", L"Phoebe bots around you, 50 at most (bot; 11.00+)", ECheatMode::BattleRoyale },
+    { L"World", nullptr, L"spawnai [name]", L"a henchman, boss or other AI where you look, by its name or AI spawner data (alone: list some; 12.00+)", ECheatMode::BattleRoyale },
     { L"World", nullptr, L"copytargetpath [class | mesh | name]", L"copy what you look at", ECheatMode::Both },
     { L"World", L"Slomo", L"slomo <speed>", L"game speed, for everyone", ECheatMode::Both },
     { L"World", L"DestroyTarget", L"destroytarget", L"destroy what you look at", ECheatMode::Both },
@@ -3180,6 +3189,398 @@ void UFortCheatManager::SpawnBot(const FString& Arguments)
         *reinterpret_cast<UObject*>(Mutator)->GetName(), *GetNameSafe(GameMode->GetServerBotManager()), Origin.X, Origin.Y, Origin.Z);
     Reply(Spawned == Count ? FString::Printf(TEXT("Spawned %d Phoebe bot%s around you"), Spawned, Spawned == 1 ? TEXT("") : TEXT("s"))
         : FString::Printf(TEXT("Spawned %d of %d Phoebe bots around you (the server log says why the rest didn't)"), Spawned, Count));
+#endif
+}
+
+#if WITH_SERVER_CODE
+// ---- "cheat spawnai" (#1238) ---------------------------------------------------------------------------------------
+
+// What an AI is spawned from: from 13.00 a UFortAthenaAISpawnerData class (SpawnAI), on 12.x a
+// UFortAthenaAIBotCustomizationData asset (SpawnBot; 12.50 to 12.61's AISpawnerData is only a wrapper around one).
+struct FCheatAISpawnerData
+{
+    // Without the class's _C ("BP_AIBotSpawnerData_Gasket_MangAlpha").
+    FString Name;
+    FString Path;
+};
+
+static void AddAISpawnerData(TArray<FCheatAISpawnerData>& SpawnerData, FString Path)
+{
+    int32_t Separator = INDEX_NONE;
+    if (!Path.FindLastChar(L'.', Separator))
+    {
+        return;
+    }
+    FString Name = Path.Mid(Separator + 1);
+    if (UFortAthenaAISpawnerData::HasCreateComponentListFromClass())
+    {
+        // The asset registry names the blueprint or its class.
+        if (Name.EndsWith(TEXT("_C"), ESearchCase::CaseSensitive))
+        {
+            Name = Name.LeftChop(2);
+        }
+        else
+        {
+            Path += TEXT("_C");
+        }
+    }
+    if (!IsLeftoverClass(Name) && !SpawnerData.ContainsByPredicate([&Path](const FCheatAISpawnerData& Known) { return Known.Path.Equals(Path, ESearchCase::IgnoreCase); }))
+    {
+        SpawnerData.Add({ Name, Path });
+    }
+}
+
+// The build's, by name: the asset manager's "AISpawnerData" and whatever is loaded, a game feature plugin's included.
+static TArray<FCheatAISpawnerData> ListAISpawnerData()
+{
+    TArray<FCheatAISpawnerData> SpawnerData;
+    if (UFortAthenaAISpawnerData::HasCreateComponentListFromClass())
+    {
+        for (const FCheatAsset& Asset : ListAssets({ L"AISpawnerData" }))
+        {
+            AddAISpawnerData(SpawnerData, Asset.Path);
+        }
+        for (TObjectIterator<UClass> It; It; ++It)
+        {
+            if (It->IsChildOf(UFortAthenaAISpawnerData::StaticClass()) && !It->GetPathName().StartsWith(TEXT("/Script/"), ESearchCase::CaseSensitive))
+            {
+                AddAISpawnerData(SpawnerData, It->GetPathName());
+            }
+        }
+    }
+    else
+    {
+        // No asset manager type has the 12.x ones: the henchmen's and bosses' are in one folder, the others are only known once loaded.
+        static TArray<FString> Files;
+        static bool bListed = false;
+        if (!bListed)
+        {
+            bListed = true;
+            FPakPlatformFile* const PakFile = Finder::ResolvePakPlatformFileMount()
+                ? reinterpret_cast<FPakPlatformFile*>(FPlatformFileManager::Get().FindPlatformFile(FPakPlatformFile::GetTypeName())) : nullptr;
+            if (PakFile)
+            {
+                PakFile->FindFilesRecursively(Files, L"../../../FortniteGame/Content/Athena/AI/MANG/BotData/", L".uasset");
+            }
+        }
+        for (const FString& File : Files)
+        {
+            const FString Package = GamePath(File.Replace(TEXT("../../../"), TEXT(""), ESearchCase::CaseSensitive), true);
+            int32_t Slash = INDEX_NONE;
+            if (Package.FindLastChar(L'/', Slash))
+            {
+                AddAISpawnerData(SpawnerData, Package + TEXT(".") + Package.Mid(Slash + 1));
+            }
+        }
+        for (TObjectIterator<UFortAthenaAIBotCustomizationData> It(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)); It; ++It)
+        {
+            // Not the copy a bots mutator or a spawner made for itself.
+            const FString Path = reinterpret_cast<UObject*>(*It)->GetPathName();
+            if (Path.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive) && !Path.Contains(TEXT(":"), ESearchCase::CaseSensitive))
+            {
+                AddAISpawnerData(SpawnerData, Path);
+            }
+        }
+    }
+    Algo::Sort(SpawnerData, [](const FCheatAISpawnerData& A, const FCheatAISpawnerData& B) { return _wcsicmp(*A.Name, *B.Name) < 0; });
+    return SpawnerData;
+}
+
+static UObject* LoadAISpawnerData(const FCheatAISpawnerData& SpawnerData)
+{
+    if (!UFortAthenaAISpawnerData::HasCreateComponentListFromClass())
+    {
+        return reinterpret_cast<UObject*>(LoadObject<UFortAthenaAIBotCustomizationData>(nullptr, *SpawnerData.Path));
+    }
+    UClass* const Class = LoadObject<UClass>(nullptr, *SpawnerData.Path);
+    return Class && Class->IsChildOf(UFortAthenaAISpawnerData::StaticClass()) ? Class : nullptr;
+}
+
+// The name players see over the AI: its FortBotNameSettings' OverrideName, on the spawner data's gameplay component (13.00+)
+// or the bot data. Empty where it is named another way (a player bot's, or its outfit's).
+static FString AIDisplayName(UObject* SpawnerData)
+{
+    const auto ReadObject = [](UObject* Container, const wchar_t* Name) -> UObject*
+    {
+        UProperty* const Property = Container ? FindReflected(Container->GetClass(), Name, static_cast<EClassCastFlags>(CASTCLASS_UObjectProperty | CASTCLASS_UClassProperty)) : nullptr;
+        return Property ? *Property->ContainerPtrToValuePtr<UObject*>(Container) : nullptr;
+    };
+    UObject* NameSettings = nullptr;
+    if (UClass* const Class = Cast<UClass>(SpawnerData))
+    {
+        UClass* const GameplayComponent = Cast<UClass>(ReadObject(Class->GetDefaultObject(), L"GameplayComponent"));
+        NameSettings = GameplayComponent ? ReadObject(GameplayComponent->GetDefaultObject(), L"NameSettings") : nullptr;
+    }
+    else
+    {
+        NameSettings = ReadObject(SpawnerData, L"BotNameSettings");
+    }
+    constexpr uint8_t Custom = 3; // EBotNamingMode
+    UProperty* const NamingMode = NameSettings ? NameSettings->GetClass()->FindPropertyByName(FName(L"NamingMode", FNAME_Find)) : nullptr;
+    UProperty* const OverrideName = NameSettings ? NameSettings->GetClass()->FindPropertyByName(FName(L"OverrideName", FNAME_Find)) : nullptr;
+    if (!NamingMode || !OverrideName || OverrideName->ElementSize != static_cast<int32_t>(sizeof(FText)) || *NamingMode->ContainerPtrToValuePtr<uint8_t>(NameSettings) != Custom)
+    {
+        return FString();
+    }
+    const FText& Name = *OverrideName->ContainerPtrToValuePtr<FText>(NameSettings);
+    return Name.HasTextData() ? UKismetTextLibrary::Conv_TextToString(Name) : FString();
+}
+
+// The ones Query means, by the first of these that finds any: the name or path; the end of the name ("MangAlpha", "Date_AR");
+// the displayed name ("Shadow Midas"), which loads them all; a part of either name. OutDisplayNames is filled along with the
+// names read, by the index in SpawnerData.
+static TArray<int32_t> FindAISpawnerData(const TArray<FCheatAISpawnerData>& SpawnerData, const FString& Query, TMap<int32_t, FString>& OutDisplayNames)
+{
+    TArray<int32_t> Found;
+    const FString Wanted = Query.EndsWith(TEXT("_C"), ESearchCase::IgnoreCase) ? Query.LeftChop(2) : Query;
+    for (int32_t Index = 0; Index < SpawnerData.Num(); ++Index)
+    {
+        const FCheatAISpawnerData& Data = SpawnerData[Index];
+        int32_t Dot = INDEX_NONE;
+        Data.Path.FindLastChar(L'.', Dot);
+        if (Data.Name.Equals(Wanted, ESearchCase::IgnoreCase) || Data.Path.Equals(Query, ESearchCase::IgnoreCase) || Data.Path.Left(Dot).Equals(Query, ESearchCase::IgnoreCase)
+            || (Data.Path.Left(Dot) + TEXT(".") + Data.Name).Equals(Wanted, ESearchCase::IgnoreCase))
+        {
+            Found.Add(Index);
+        }
+    }
+    const FString Ending = TEXT("_") + Wanted.Replace(TEXT(" "), TEXT("_"), ESearchCase::CaseSensitive);
+    if (Found.Num() == 0)
+    {
+        for (int32_t Index = 0; Index < SpawnerData.Num(); ++Index)
+        {
+            if (SpawnerData[Index].Name.EndsWith(*Ending, ESearchCase::IgnoreCase))
+            {
+                Found.Add(Index);
+            }
+        }
+    }
+    const FString WantedSimplified = Simplified(Wanted);
+    if (Found.Num() > 0 || WantedSimplified.IsEmpty())
+    {
+        return Found;
+    }
+
+    {
+        const FSlowHeartBeatScope SuspendHeartBeat;
+        for (int32_t Index = 0; Index < SpawnerData.Num(); ++Index)
+        {
+            OutDisplayNames.Add(Index, AIDisplayName(LoadAISpawnerData(SpawnerData[Index])));
+        }
+    }
+    // The classes the others derive from carry placeholder names and gear: only by their own name.
+    const auto IsBase = [&SpawnerData](int32_t Index) { return SpawnerData[Index].Name.EndsWith(TEXT("_Base"), ESearchCase::IgnoreCase); };
+    for (int32_t Index = 0; Index < SpawnerData.Num(); ++Index)
+    {
+        if (!IsBase(Index) && Simplified(OutDisplayNames.FindChecked(Index)).Equals(WantedSimplified, ESearchCase::CaseSensitive))
+        {
+            Found.Add(Index);
+        }
+    }
+    if (Found.Num() > 0)
+    {
+        return Found;
+    }
+    for (int32_t Index = 0; Index < SpawnerData.Num(); ++Index)
+    {
+        if (!IsBase(Index) && (Simplified(SpawnerData[Index].Name).Contains(WantedSimplified, ESearchCase::CaseSensitive)
+            || Simplified(OutDisplayNames.FindChecked(Index)).Contains(WantedSimplified, ESearchCase::CaseSensitive)))
+        {
+            Found.Add(Index);
+        }
+    }
+    return Found;
+}
+
+// The ground where the player looks, up to 100 m away; a wall brings it to the wall's foot on the player's side.
+static bool GroundLookedAt(AFortPlayerController* PlayerController, APawn* Pawn, FVector& OutGround)
+{
+    constexpr float Reach = 10000.0f;
+    constexpr float NothingHit = 1000.0f;
+    constexpr float WallClearance = 100.0f;
+    TArray<AActor*> Ignored;
+    AFortPlayerPawn* const PlayerPawn = Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Pawn));
+    if (AActor* const Vehicle = PlayerPawn ? PlayerPawn->GetVehicleActor() : nullptr)
+    {
+        Ignored.Add(Vehicle);
+    }
+    // The server has no camera of the player's (GetPlayerViewPoint's cache is the client's): from the pawn's head, the way
+    // their moves say they look.
+    FVector Origin;
+    FVector Extent;
+    Pawn->GetActorBounds(true, Origin, Extent);
+    const FVector Head(Origin.X, Origin.Y, Origin.Z + Extent.Z);
+    const FVector Direction = PlayerController->GetControlRotation().Vector();
+    FVector Hit;
+    FVector Normal(0.0f, 0.0f, 1.0f);
+    UObject* HitActor = nullptr;
+    UObject* HitComponent = nullptr;
+    const bool bHit = UKismetSystemLibrary::LineTraceSingle(Pawn, Head, Head + Direction * Reach, 0, false, true, Hit, HitActor, HitComponent, &Normal, Ignored);
+    if (!bHit)
+    {
+        Hit = Head + Direction * NothingHit;
+    }
+    else if (Normal.Z < 0.7f)
+    {
+        Hit = Hit + Normal * WallClearance;
+    }
+    return UKismetSystemLibrary::LineTraceSingle(Pawn, Hit + FVector(0.0f, 0.0f, 100.0f), Hit - FVector(0.0f, 0.0f, 100000.0f), 0, false, true, OutGround, Ignored);
+}
+
+// 12.x's henchmen take their faction's outfit from their spawner (BP_MANG_Spawner's SpawnerFactionTag): the nearest one's.
+static FGameplayTag NearestSpawnerFactionTag(const UWorld* World, const FVector& Location)
+{
+    FGameplayTag Tag;
+    UClass* const SpawnerClass = FindObject<UClass>(ANY_PACKAGE, L"BP_MANG_Spawner_C");
+    UProperty* const FactionTag = FindReflected(SpawnerClass, L"SpawnerFactionTag", CASTCLASS_UStructProperty);
+    if (!FactionTag || FactionTag->ElementSize != static_cast<int32_t>(sizeof(FGameplayTag)))
+    {
+        return Tag;
+    }
+    float Nearest = 0.0f;
+    for (AActor* const Spawner : UGameplayStatics::GetAllActorsOfClass(World, SpawnerClass))
+    {
+        const float Distance = (Spawner->GetTransform().GetLocation() - Location).Size();
+        if (Tag.TagName.IsNone() || Distance < Nearest)
+        {
+            Tag = *FactionTag->ContainerPtrToValuePtr<FGameplayTag>(Spawner);
+            Nearest = Distance;
+        }
+    }
+    return Tag;
+}
+#endif
+
+void UFortCheatManager::SpawnAI(const FString& Arguments)
+{
+#if WITH_SERVER_CODE
+    // 21.40's cheat managers have nothing for it: UFortCheatManager_LivingWorldManager's LivingWorldManagerSpawn(FString
+    // EventDataName) and its SpawnAtLocation are the nearest, by the living world's events, whose bodies (0x1448464e0,
+    // 0x144846500; 14.40's exec 0xA8CC00) are compiled out.
+    constexpr int32_t MaxListed = 20;
+    const bool bSpawnerData = UFortAthenaAISpawnerData::HasCreateComponentListFromClass() && UFortServerBotManagerAthena::HasSpawnAI();
+    if (!bSpawnerData && !(UFortServerBotManagerAthena::HasSpawnBot() && UFortAthenaAIBotCustomizationData::IsAvailable()))
+    {
+        Reply(TEXT("This build has no AI spawner data: spawnai needs 12.00 or later"));
+        return;
+    }
+    AFortPlayerController* const PlayerController = GetPlayerController();
+    if (!AFortGameModeAthena::GetCurrent(PlayerController))
+    {
+        Reply(TEXT("spawnai is for Battle Royale (Save the World's is spawnaigroup)"));
+        return;
+    }
+    const TArray<FCheatAISpawnerData> SpawnerData = ListAISpawnerData();
+    if (SpawnerData.Num() == 0)
+    {
+        Reply(TEXT("No AI spawner data was found in this build"));
+        return;
+    }
+    TMap<int32_t, FString> DisplayNames;
+    const auto ReplyList = [&](const TArray<int32_t>& Indices)
+    {
+        for (int32_t Listed = 0; Listed < Indices.Num() && Listed < MaxListed; ++Listed)
+        {
+            const FCheatAISpawnerData& Data = SpawnerData[Indices[Listed]];
+            const FString* const Known = DisplayNames.Find(Indices[Listed]);
+            const FString DisplayName = Known ? *Known : AIDisplayName(FindObject<UObject>(nullptr, *Data.Path));
+            Reply(DisplayName.IsEmpty() ? FString::Printf(TEXT("  %s"), *Data.Name) : FString::Printf(TEXT("  %s (%s)"), *Data.Name, *DisplayName));
+        }
+        if (Indices.Num() > MaxListed)
+        {
+            Reply(FString::Printf(TEXT("  and %d more"), Indices.Num() - MaxListed));
+        }
+    };
+
+    const FString Query = Trim(Unquoted(Trim(Arguments)));
+    if (Query.IsEmpty())
+    {
+        Reply(TEXT("Usage: spawnai <name>, a henchman, boss or other AI where you look, by the name over its head or its AI spawner data, all or part of it. Some of this build's:"));
+        TArray<int32_t> All;
+        for (int32_t Index = 0; Index < SpawnerData.Num(); ++Index)
+        {
+            All.Add(Index);
+        }
+        ReplyList(All);
+        return;
+    }
+    const TArray<int32_t> Found = FindAISpawnerData(SpawnerData, Query, DisplayNames);
+    if (Found.Num() != 1)
+    {
+        Reply(Found.Num() == 0 ? FString::Printf(TEXT("No AI called '%s' in this build (\"cheat spawnai\" lists some)"), *Query)
+            : FString::Printf(TEXT("'%s' is %d of this build's AI, name one of them:"), *Query, Found.Num()));
+        ReplyList(Found);
+        return;
+    }
+
+    APawn* const Pawn = LivePawnOf(PlayerController);
+    UWorld* const World = Pawn ? Pawn->GetWorld() : nullptr;
+    if (!World)
+    {
+        Reply(TEXT("You have no pawn to spawn an AI in front of"));
+        return;
+    }
+    // As for SpawnBot: an island's game can't start with a bot's player state in the match.
+    if (AFortPlayerControllerAthena::IsCreativeMatch(reinterpret_cast<UObject*>(World)))
+    {
+        Reply(TEXT("spawnai is for Battle Royale matches: Creative's island games can't take bots"));
+        return;
+    }
+    UFortServerBotManagerAthena* const BotManager = UFortServerBotManagerAthena::GetServerBotManager(reinterpret_cast<UObject*>(World));
+    if (!BotManager)
+    {
+        Reply(TEXT("This match has no AI manager yet: try again when the match has started"));
+        return;
+    }
+    FVector Ground;
+    if (!GroundLookedAt(PlayerController, Pawn, Ground))
+    {
+        Reply(TEXT("There's no ground where you look"));
+        return;
+    }
+    const FCheatAISpawnerData& Data = SpawnerData[Found[0]];
+    UObject* const Loaded = LoadAISpawnerData(Data);
+    if (!Loaded)
+    {
+        Reply(FString::Printf(TEXT("%s doesn't load in this build"), *Data.Name));
+        return;
+    }
+
+    // Facing the player. Both spawns turn a zero rotation down.
+    const FVector PawnLocation = Pawn->GetTransform().GetLocation();
+    const float Yaw = FMath::Atan2(PawnLocation.Y - Ground.Y, PawnLocation.X - Ground.X) * 180.0f / 3.14159265f;
+    const FRotator Rotation(0.0f, FMath::Abs(Yaw) < 1.0f ? 1.0f : Yaw, 0.0f);
+    APawn* AIPawn = nullptr;
+    if (bSpawnerData)
+    {
+        UObject* const ComponentList = UFortAthenaAISpawnerData::CreateComponentListFromClass(static_cast<UClass*>(Loaded), reinterpret_cast<UObject*>(BotManager));
+        AIPawn = ComponentList ? BotManager->SpawnAI(Ground, Rotation, ComponentList) : nullptr;
+    }
+    else
+    {
+        AIPawn = BotManager->SpawnBot(Ground, Rotation, reinterpret_cast<UFortAthenaAIBotCustomizationData*>(Loaded), NearestSpawnerFactionTag(World, Ground));
+    }
+    if (!AIPawn)
+    {
+        UE_LOG(LogFortCheats, Warning, TEXT("SpawnAI: %s spawned nothing at %.0f, %.0f, %.0f"), *Data.Path, Ground.X, Ground.Y, Ground.Z);
+        Reply(FString::Printf(TEXT("%s couldn't be spawned there"), *Data.Name));
+        return;
+    }
+    // The spawn's own ground snap can end on what is over the point (SpawnBot above): back down to the ground looked at. By
+    // the capsule: an animal's bounds take its bite and sight volumes in (14.40's shark: 14 m).
+    const ACharacter* const AICharacter = Cast<ACharacter>(reinterpret_cast<UObject*>(AIPawn));
+    const float HalfHeight = AICharacter ? AICharacter->GetDefaultHalfHeight() : 0.0f;
+    if (HalfHeight > 0.0f && FMath::Abs(AIPawn->GetTransform().GetLocation().Z - HalfHeight - Ground.Z) > 150.0f)
+    {
+        AIPawn->TeleportTo(FVector(Ground.X, Ground.Y, Ground.Z + HalfHeight + 2.0f), Rotation);
+    }
+    UAthenaNavSystem::RegisterCreatureNavigationInvoker(reinterpret_cast<AActor*>(AIPawn));
+
+    const FString DisplayName = AIDisplayName(Loaded);
+    const FVector At = AIPawn->GetTransform().GetLocation();
+    UE_LOG(LogFortCheats, Log, TEXT("SpawnAI: %s spawned %s (%s, \"%s\") at %.0f, %.0f, %.0f, the ground looked at %.0f, %.0f, %.0f, controller %s"), *GetNameSafe(PlayerController), *AIPawn->GetName(),
+        *Data.Path, *DisplayName, At.X, At.Y, At.Z, Ground.X, Ground.Y, Ground.Z, *GetNameSafe(static_cast<AController*>(AIPawn->Controller)));
+    Reply(DisplayName.IsEmpty() ? FString::Printf(TEXT("Spawned %s"), *Data.Name) : FString::Printf(TEXT("Spawned %s (%s)"), *DisplayName, *Data.Name));
 #endif
 }
 

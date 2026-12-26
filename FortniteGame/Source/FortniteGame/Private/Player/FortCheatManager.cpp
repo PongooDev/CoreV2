@@ -3020,7 +3020,7 @@ void UFortCheatManager::TeleportToMapMarker()
     }
     // The owning client learns of a server teleport only from its next move's correction (#1089).
     const FVector Location = Pawn->GetTransform().GetLocation();
-    PlayerController->ClientSetLocation(Location, PlayerController->ControlRotation);
+    PlayerController->ClientSetLocation(Location, PlayerController->GetControlRotation());
     UE_LOG(LogFortCheats, Log, TEXT("TeleportToMapMarker: %s to X=%.1f Y=%.1f Z=%.1f (marker X=%.1f Y=%.1f Z=%.1f, floor Z=%.1f, water %d, out of %s)"), *GetNameSafe(PlayerController),
         Location.X, Location.Y, Location.Z, Position.X, Position.Y, Position.Z, Floor.Z, bWater ? 1 : 0, Vehicle ? *GetNameSafe(Vehicle) : TEXT("no vehicle"));
     Reply(TEXT("Teleported to your map marker"));

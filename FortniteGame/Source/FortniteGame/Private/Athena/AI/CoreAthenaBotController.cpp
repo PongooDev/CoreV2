@@ -13911,7 +13911,7 @@ static bool IsPositionInAnyPlayerVisionCone(AFortGameModeAthena* GameMode, const
         {
             return true;
         }
-        const FRotator View = reinterpret_cast<AController*>(Player)->ControlRotation;
+        const FRotator View = reinterpret_cast<AController*>(Player)->GetControlRotation();
         const float Yaw = View.Yaw * 0.0174532925f;
         const float Pitch = View.Pitch * 0.0174532925f;
         const FVector Forward(FMath::Cos(Yaw) * FMath::Cos(Pitch), FMath::Sin(Yaw) * FMath::Cos(Pitch), FMath::Sin(Pitch));

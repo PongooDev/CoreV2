@@ -527,6 +527,14 @@ void AFortAthenaCreativePortal::LoadPlotFromMnemonicForUser(const FUniqueNetIdRe
     }
     UE_LOG(LogFortCreative, Log, TEXT("Creative: %s loads the island %s into %s"), *UserId.ToString(), *Mnemonic, *GetName());
     SaveComponent->LoadPlotFromMnemonic(UserId, Mnemonic);
+    // Refused at once (queue_busy, invalid_mnemonic): the island the rift had is still in, and no load's end opens it
+    // again. Core's load only; it clears bIsLoaded as it starts.
+    if (Natives::UFortLevelSaveComponent_LoadPlotFromMnemonicStripped && SaveComponent->bIsLoaded)
+    {
+        RefreshPortal();
+        ForceNetUpdate();
+        return;
+    }
     SetIslandFromMnemonic(this, true);
 #endif
 }

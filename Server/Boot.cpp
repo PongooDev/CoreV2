@@ -32,6 +32,7 @@
 #include "FortAthenaMutator_Nitrogen.h"
 #include "FortDagwoodVehicle.h"
 #include "FortGameFrameworkComponent_EventMode.h"
+#include "PlayspaceComponent_PlayerSpawning.h"
 #include "FortGameInstance.h"
 #include "FortGameMode.h"
 #include "Templates/Casts.h"
@@ -862,6 +863,8 @@ static void InstallHooks()
             UFortControllerComponent_Collections::HookNatives();
             // A special event's bus (12.61's Device): the boarding player's pawn goes.
             AFortPlayerStateZone::HookVTables();
+            // 14.20+'s Party Royale: a player who joins or dies is queued for a pawn (stripped, #1241).
+            UPlayspaceComponent_PlayerSpawning::HookNatives();
             // 12.40's long-use notifies (the Spy Games' intel drop's searching sound for the other players).
             UFortControllerComponent_Interaction::HookVTables();
             AFortPlayerPawnAthena::HookNatives();

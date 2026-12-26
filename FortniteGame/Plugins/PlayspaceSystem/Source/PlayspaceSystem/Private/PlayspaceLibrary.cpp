@@ -1,0 +1,83 @@
+#include "pch.h"
+#include "PlayspaceLibrary.h"
+#include "Engine/World.h"
+#include "Finder.h"
+#include "GameFramework/Controller.h"
+#include "GameFramework/GameStateBase.h"
+#include "Hooks.h"
+#include "Logging/LogMacros.h"
+#include "Playspace.h"
+#include "PlayspaceComponent_PlayerSpawning.h"
+#include "PlayspaceControllerComponent_PlayerSpawning.h"
+#include "PlayspaceGameStateComponent_PlayerSpawningManager.h"
+#include "Templates/Casts.h"
+#include "UObject/Class.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogPlayspaceLibrary, Log, All);
+
+template <class T>
+static T* FindComponentByClass(const AActor* Actor)
+{
+    UClass* const Class = Actor ? T::StaticClass() : nullptr;
+    if (!Class)
+    {
+        return nullptr;
+    }
+    const TArray<UActorComponent*> Components = Actor->GetComponentsByClass(Class);
+    return Components.Num() > 0 ? reinterpret_cast<T*>(Components[0]) : nullptr;
+}
+
+UPlayspaceComponent_PlayerSpawning* UPlayspaceLibrary::GetPlayspacePlayerSpawningComponent(const APlayspace* Playspace)
+{
+    return FindComponentByClass<UPlayspaceComponent_PlayerSpawning>(Playspace);
+}
+
+UPlayspaceControllerComponent_PlayerSpawning* UPlayspaceLibrary::GetPlayspaceControllerPlayerSpawningComponent(const AController* InController)
+{
+    return FindComponentByClass<UPlayspaceControllerComponent_PlayerSpawning>(InController);
+}
+
+UPlayspaceGameStateComponent_PlayerSpawningManager* UPlayspaceLibrary::GetPlayspacePlayerSpawningManager(UObject* WorldContextObject)
+{
+    UWorld* const World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+    return World ? FindComponentByClass<UPlayspaceGameStateComponent_PlayerSpawningManager>(World->GetGameState()) : nullptr;
+}
+
+bool UPlayspaceLibrary::QueueUserToSpawn(const FPlayspaceUser& User)
+{
+#if WITH_SERVER_CODE
+    // The innermost playspace that spawns its users.
+    for (APlayspace* Playspace = User.LeafPlayspace; Playspace; Playspace = Cast<APlayspace>(reinterpret_cast<UObject*>(Playspace->GetOwner())))
+    {
+        if (GetPlayspacePlayerSpawningComponent(Playspace))
+        {
+            UPlayspaceGameStateComponent_PlayerSpawningManager* const Manager = GetPlayspacePlayerSpawningManager(Playspace);
+            return Manager && Manager->QueueUserToSpawn(Playspace, User);
+        }
+    }
+#endif
+    return false;
+}
+
+void UPlayspaceLibrary::HookNatives()
+{
+#if WITH_SERVER_CODE
+    // The respawn: a dead pawn's handler (14.40 0x21433F0) hands the player's user to this in place of its own respawn. What
+    // is left (14.20 0x16EAC50, 14.30 0x171E4E0, 14.40 0x17599F0, 14.50 0x176BB60, 14.60 0x1749F50; 21.40 0x143FA0870) looks for
+    // the playspace and returns false either way. 14.10 has none.
+    static constexpr int32_t Pattern[] = { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x59, -1, 0x48, 0x85, 0xDB, 0x74, -1, 0x90, 0xE8, -1, -1, -1, -1, 0x4C, 0x8B, 0x03, 0x48, 0x8B, 0xD0,
+        0x48, 0x8B, 0xCB, 0x41, 0xFF, 0x90, -1, -1, -1, -1, 0x48, 0x85, 0xC0, 0x75, -1, 0x48, 0x8B, 0x9B, -1, -1, -1, -1, 0x48, 0x85, 0xDB, 0x74, -1, 0xE8, -1, -1, -1, -1,
+        0x48, 0x8B, 0x53, 0x10, 0x4C, 0x8D, 0x40, -1, 0x48, 0x63, 0x40, -1, 0x3B, 0x42, -1, 0x7F, -1, 0x48, 0x8B, 0xC8, 0x48, 0x8B, 0x42, -1, 0x4C, 0x39, 0x04, 0xC8, 0x74, -1,
+        0x32, 0xC0, 0x48, 0x83, 0xC4, 0x20, 0x5B, 0xC3 };
+    const uintptr_t Queue = Finder::FindBytes(Finder::TextBegin(), Finder::TextEnd(), Pattern, std::size(Pattern));
+    if (!Queue || Finder::FindBytes(Queue + 1, Finder::TextEnd(), Pattern, std::size(Pattern)))
+    {
+        UE_LOG(LogPlayspaceLibrary, Log, TEXT("Finder: UPlayspaceLibrary::QueueUserToSpawn not found as a stripped function (14.10 has none)"));
+        return;
+    }
+    if (Hooks::Detour(L"UPlayspaceLibrary::QueueUserToSpawn", reinterpret_cast<void*>(Queue), reinterpret_cast<void*>(&QueueUserToSpawn), nullptr))
+    {
+        UE_LOG(LogPlayspaceLibrary, Log, TEXT("Finder: UPlayspaceLibrary::QueueUserToSpawn (0x%llX) is stripped, restored"), Queue - Finder::ImageBase());
+    }
+#endif
+}

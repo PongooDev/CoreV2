@@ -373,6 +373,21 @@
     <Filter Include="FortniteGame\Plugins\GameFeatures\EventMode\Source">
       <UniqueIdentifier>{337c27d8-4e46-467f-ab91-e8f95b22d9e9}</UniqueIdentifier>
     </Filter>
+    <Filter Include="FortniteGame\Plugins\PlayspaceSystem">
+      <UniqueIdentifier>{fb935a52-2204-4ae2-8216-033a2a7d59d3}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\PlayspaceSystem\Source">
+      <UniqueIdentifier>{3114a9a9-2a34-4338-b6a9-14baa66f1170}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem">
+      <UniqueIdentifier>{966ee5d1-1dc9-4f3d-8b47-80bc870bf762}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem\Private">
+      <UniqueIdentifier>{70ea6372-9ecd-4547-9c8c-6ea60791f374}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem\Public">
+      <UniqueIdentifier>{1ada895a-558a-4ee3-8e40-fe4c90efe91c}</UniqueIdentifier>
+    </Filter>
     <Filter Include="FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime">
       <UniqueIdentifier>{c89cc167-839e-4456-80df-ff9519b11448}</UniqueIdentifier>
     </Filter>
@@ -1821,6 +1836,21 @@
     </ClInclude>
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\CoreSnowMeshRoot.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Athena</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem\Public\Playspace.h">
+      <Filter>FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem\Public\PlayspaceComponent_PlayerSpawning.h">
+      <Filter>FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem\Public\PlayspaceControllerComponent_PlayerSpawning.h">
+      <Filter>FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem\Public\PlayspaceGameStateComponent_PlayerSpawningManager.h">
+      <Filter>FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem\Public\PlayspaceLibrary.h">
+      <Filter>FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem\Public</Filter>
     </ClInclude>
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime\Public\FortGameFrameworkComponent_EventMode.h">
       <Filter>FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime\Public</Filter>
@@ -3280,6 +3310,18 @@
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\CoreSnowMeshRoot.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Athena</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem\Private\PlayspaceComponent_PlayerSpawning.cpp">
+      <Filter>FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem\Private\PlayspaceControllerComponent_PlayerSpawning.cpp">
+      <Filter>FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem\Private\PlayspaceGameStateComponent_PlayerSpawningManager.cpp">
+      <Filter>FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem\Private\PlayspaceLibrary.cpp">
+      <Filter>FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem\Private</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime\Private\FortGameFrameworkComponent_EventMode.cpp">
       <Filter>FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime\Private</Filter>

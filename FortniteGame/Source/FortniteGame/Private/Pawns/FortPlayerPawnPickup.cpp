@@ -112,9 +112,17 @@ void AFortPlayerPawn::ServerHandlePickup(AFortPickup* Pickup, float InFlyTime, c
     Params.Call(this);
 }
 
+// Core's guess: the longest fly time taken as sent.
+static constexpr float MaxPickupFlyTime = 10.0f;
+
 void AFortPlayerPawn::ServerHandlePickup_Implementation(AFortPickup* Pickup, float InFlyTime, const FVector& InStartDirection, bool bPlayPickupSound)
 {
 #if WITH_SERVER_CODE
+    // An unusable fly time (NaN fails the comparisons too) is replaced by the pickup's own.
+    if (Pickup && !Pickup->IsPendingKill() && !(InFlyTime >= 0.0f && InFlyTime <= MaxPickupFlyTime))
+    {
+        InFlyTime = Pickup->GetFlyTime();
+    }
     // AFortPlayerPawnAthena's override (1.8.1 0x4349E0) divides the fly time by the pawn's PickupSpeedMultiplier, then
     // calls AFortPlayerPawn's (0x80A2C0), which sets a pickup that isn't pending kill flying to the pawn. On its arrival
     // the pickup gives itself to the pawn's inventory owner (AFortPickup::GivePickupTo).

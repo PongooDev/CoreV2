@@ -5,8 +5,10 @@
 #include "Athena/Mutators/FortAthenaMutator_GameModeBase.h"
 #include "Containers/Array.h"
 #include "FortGameModeZone.h"
+#include "GameplayEffect.h"
 #include "Reflection.h"
 #include "StructArray.h"
+#include "UObject/Stack.h"
 
 class AController;
 class AFortAthenaMutator_ConsumePickups;
@@ -14,6 +16,7 @@ class AFortPlayerPawnAthena;
 class AFortPlayerStateAthena;
 class APlayerController;
 class UFortWeaponItemDefinition;
+struct FVector;
 
 struct FArsenicCoreHumanPawnData
 {
@@ -34,6 +37,7 @@ class AFortAthenaMutator_ArsenicCore : public AFortAthenaMutator_GameModeBase
     DefineUFunction(GetGhostTeam)
     DefineUFunction(GetEliminatedPlayersTeamId)
     DefineUFunction(IsGhostThatPermaDiedTeam)
+    DefineUFunction(GetPopulationAndGhostHumanRatioInRadius)
 
 public:
     DefineUProperty(UClass*, ArsenicCorePlayerComponentClass)
@@ -45,7 +49,8 @@ public:
     // Replicated, all.
     DefineUProperty(TArray<AFortPlayerStateAthena*>, GhostPlayerStates)
     DefineUStructArrayProperty(FArsenicCoreHumanPawnData, HumanPlayerPawnDataList)
-    // Not made: it only counts players for the bots' answer to a scream. The member after the unreflected squads.
+    DefineUStructProperty(FScalableFloat, bEnablePopulationTracker)
+    // Not made: GetPopulationAndGhostHumanRatioInRadius counts for itself. The member after the unreflected squads.
     DefineUProperty(AActor*, PopulationTracker)
 
     static bool IsAvailable();
@@ -58,11 +63,15 @@ public:
     void FortGameModeAthena_OnFinishRestartPlayer(AController* RestartedPlayer);
     // Core's: the bot's spawner has given it its items again (AFortAthenaAIBotController::InitializeInventory).
     static void OnBotInventoryInitialized(AController* Bot);
+    // Who plays within Radius of CenterLocation, and how many Shadows there are for each of the living.
+    void GetPopulationAndGhostHumanRatioInRadius(const FVector& CenterLocation, float Radius, float& OutPopulation, float& OutGhostHumanRatio) const;
     void AFortGameModeAthena_OnLogout(AController* ExitingController);
 
     static void HookVTables();
 
 private:
+    DECLARE_FUNCTION(execGetPopulationAndGhostHumanRatioInRadius);
+
     uint8_t GetGhostLostTeam();
     bool IsPlayingTeam(uint8_t Team);
     // The player's squad takes part, and the player and its squad know each other's statuses.

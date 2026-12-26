@@ -516,6 +516,62 @@ void AFortAthenaMutator_ArsenicCore::OnBotInventoryInitialized(AController* Bot)
 #endif
 }
 
+// A Shadow's scream (GA_ArsenicCore_Scream, CheckPopulationAndRatioNearLocation) asks this for each enemy between its two
+// ranges, and leaves out who has more than Arsenic.Scream.OuterRangeMaxNearbyPopulation around or more Shadows for each of the
+// living than OuterRangeMaxNearbyGhostHumanRatio. 14.40's body (0x13B73C0) and 14.50's (0x13BAF00) only write two zeros, so all
+// of them passed. No build has Epic's body. What it counts is AArsenicCorePopulationTracker's cell
+// (FArsenicCorePopulationGridCellData: the players and the bots of both sides, on a flat grid the tracker refreshes a few
+// cells a frame); counted here as it is asked, so by the pawns' own places instead of their cells'. Best guesses: a
+// tracker that is switched off answers what the stub does, and with none of the living around the ratio is the Shadows' number.
+void AFortAthenaMutator_ArsenicCore::GetPopulationAndGhostHumanRatioInRadius(const FVector& CenterLocation, float Radius, float& OutPopulation, float& OutGhostHumanRatio) const
+{
+    OutPopulation = 0.0f;
+    OutGhostHumanRatio = 0.0f;
+#if WITH_SERVER_CODE
+    if (Radius <= 0.0f || (Member_bEnablePopulationTracker.IsAvailable() && static_cast<const FScalableFloat&>(bEnablePopulationTracker).GetValueAtLevel(0.0f) == 0.0f))
+    {
+        return;
+    }
+    int32_t NumHumans = 0;
+    int32_t NumGhosts = 0;
+    for (AFortPlayerStateAthena* const PlayerState : GetParticipants(this))
+    {
+        AController* const Controller = ControllerOf(PlayerState);
+        const AFortPlayerPawnAthena* const Pawn = Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(static_cast<APawn*>(Controller->Pawn)));
+        if (!Pawn || Pawn->IsDead())
+        {
+            continue;
+        }
+        const FVector Offset = reinterpret_cast<const AActor*>(Pawn)->GetTransform().GetLocation() - CenterLocation;
+        if (FMath::Square(Offset.X) + FMath::Square(Offset.Y) > FMath::Square(Radius))
+        {
+            continue;
+        }
+        const UArsenicCorePlayerComponent* const Component = UArsenicCorePlayerComponent::FindFor(Controller);
+        const EArsenicCorePlayerStatus Status = Component ? Component->GetStatus() : EArsenicCorePlayerStatus::None;
+        NumHumans += Status == EArsenicCorePlayerStatus::Human ? 1 : 0;
+        NumGhosts += Status == EArsenicCorePlayerStatus::Ghost ? 1 : 0;
+    }
+    OutPopulation = static_cast<float>(NumHumans + NumGhosts);
+    OutGhostHumanRatio = static_cast<float>(NumGhosts) / static_cast<float>(FMath::Max(NumHumans, 1));
+    UE_LOG(LogArsenicCore, Verbose, TEXT("Midas' Revenge: %d living and %d Shadow(s) within %.0f of (%.0f, %.0f)"), NumHumans, NumGhosts, Radius, CenterLocation.X, CenterLocation.Y);
+#endif
+}
+
+DEFINE_FUNCTION(AFortAthenaMutator_ArsenicCore::execGetPopulationAndGhostHumanRatioInRadius)
+{
+    P_GET_STRUCT(FVector, Z_Param_CenterLocation);
+    P_GET_PROPERTY(UFloatProperty, Z_Param_Radius);
+    float PopulationStorage = 0.0f;
+    float& Z_Param_Out_OutPopulation = P_STACK.StepCompiledInRef<UFloatProperty, float>(&PopulationStorage);
+    float RatioStorage = 0.0f;
+    float& Z_Param_Out_OutGhostHumanRatio = P_STACK.StepCompiledInRef<UFloatProperty, float>(&RatioStorage);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortAthenaMutator_ArsenicCore*>(Context)->GetPopulationAndGhostHumanRatioInRadius(Z_Param_CenterLocation, Z_Param_Radius, Z_Param_Out_OutPopulation, Z_Param_Out_OutGhostHumanRatio);
+    P_NATIVE_END;
+}
+
 void AFortAthenaMutator_ArsenicCore::SetEliminatedWinners()
 {
 #if WITH_SERVER_CODE
@@ -666,6 +722,11 @@ void AFortAthenaMutator_ArsenicCore::HookVTables()
     {
         UE_LOG(LogArsenicCore, Warning, TEXT("Finder: FFrame::Step not found, Midas' Revenge isn't restored"));
         return;
+    }
+    if (UFunction* const Function = FindStaticFunction_GetPopulationAndGhostHumanRatioInRadius())
+    {
+        Function->SetNativeFunc(&execGetPopulationAndGhostHumanRatioInRadius);
+        UE_LOG(LogArsenicCore, Log, TEXT("Finder: AFortAthenaMutator_ArsenicCore::GetPopulationAndGhostHumanRatioInRadius is stripped, restored"));
     }
     void** const VTable = *reinterpret_cast<void***>(StaticClass()->GetDefaultObject(false));
     // OnGamePhaseChanged's slot is the one the base's UFunction calls.

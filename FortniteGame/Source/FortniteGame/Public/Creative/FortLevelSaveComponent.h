@@ -68,6 +68,9 @@ public:
     DefineUProperty(int32_t, NumberOfTeams)
     DefineUProperty(int32_t, PlayersPerTeam)
     DefineUProperty(bool, bAllowJoinInProgress)
+    // 14.60 (CL-14786821, +0x18): the playlist the link is played with.
+    DefineUProperty(FString, Override_Playlist)
+    static bool HasOverridePlaylist() { return Member_Override_Playlist.IsAvailable(); }
     static bool IsAvailable()
     {
         return StaticStruct() && Member_MinimumNumberOfPlayers.IsAvailable() && Member_MaximumNumberOfPlayers.IsAvailable() && Member_MmsType.IsAvailable()

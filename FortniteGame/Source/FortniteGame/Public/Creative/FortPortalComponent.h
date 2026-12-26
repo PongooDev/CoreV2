@@ -35,6 +35,8 @@ class UFortPortalComponent : public UActorComponent
     DefineUProperty(EPortalLinkCodeLockMode, LinkCodeLockMode)
     DefineUProperty(EPortalLinkCodeLockStatus, LinkCodeLockStatus)
     DefineUProperty(bool, bHasValidLinkData)
+    // 14.60 (CL-14786821): replicated, read by LinkRequiresCreativeContent alone.
+    DefineUProperty(bool, bLinkRequiresCreativeContent)
     DefineUProperty(FDateTime, LinkCodeLockExpirationTime)
     DefineUFunction(ServerSetLinkCode)
     DefineUFunction(ServerSetLinkCode_Complete)

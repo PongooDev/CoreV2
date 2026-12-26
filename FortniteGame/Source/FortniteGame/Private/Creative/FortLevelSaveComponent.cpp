@@ -974,6 +974,10 @@ bool FCreativeLoadedLinkData::SetFromLink(const FString& LinkJson)
         Settings.NumberOfTeams = Number(L"numberOfTeams");
         Settings.PlayersPerTeam = Number(L"playersPerTeam");
         Settings.bAllowJoinInProgress = !Matchmaking.IsEmpty() && BackendRequest::JsonField(Matchmaking, L"bAllowJoinInProgress") == L"true";
+        if (FCreativeIslandMatchmakingSettings::HasOverridePlaylist())
+        {
+            Settings.Override_Playlist = Matchmaking.IsEmpty() ? FString() : BackendRequest::JsonText(Matchmaking, L"override_Playlist");
+        }
     }
     return true;
 #else

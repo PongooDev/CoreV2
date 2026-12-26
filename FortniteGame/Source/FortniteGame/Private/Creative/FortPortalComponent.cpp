@@ -121,6 +121,13 @@ void UFortPortalComponent::ServerSetLinkCode(const FString& InLinkCode)
             {
                 UE_LOG(LogFortPortalComponent, Warning, TEXT("Creative: the portal code %s has no link (HTTP %u, %s)"), *Code, Status, ErrorCode.IsEmpty() ? NoActiveVersionError : *ErrorCode);
             }
+            // Best guess (14.60 keeps no writer): an island's link, by the links service's own type ("Creative:Island", as the
+            // level save names it), not a playlist's ("BR:Playlist"). Party Royale's bus (BP_Papaya_MatchmakingBus) shows
+            // the client's Creative download dialog for such a link instead of queueing without the content.
+            if (bFound && Member_bLinkRequiresCreativeContent.IsAvailable())
+            {
+                This->bLinkRequiresCreativeContent = BackendRequest::JsonText(Body, L"linkType").StartsWith(L"Creative:");
+            }
             This->ServerSetLinkCode_Complete(bFound, bFound ? FString() : ErrorCode.IsEmpty() ? FString(NoActiveVersionError) : ErrorCode, LinkData);
         });
     }, true);

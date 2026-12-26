@@ -3450,8 +3450,8 @@ static bool FindSurfaceHub(const FPlaceQuery& Query, FResolved& Resolved, FStrin
 }
 
 // 15.00 on: where the brush's outline holds the plots its tag is on and no other, for a volume no quest data has. Its plots were
-// tagged by the volume (FitToPlots), so the outline fits in few spots: the middle one of them. On 15.00 that is the farmland, whose
-// brush was drawn again, to within 3,600 of its 36,000 and the Mandalorian's part of the desert to within 1,000 of its 82,000.
+// tagged by the volume (FitToPlots), so the outline fits in few spots: the middle one of them. On 15.00 that is the Mandalorian's part
+// of the desert, to within 1,000 of its 82,000.
 static bool FindWithinPlotTags(const FPlaceQuery& Query, FResolved& Resolved, FString& Reason)
 {
     if (Query.Data.SublevelPlots.Num() == 0 || !Query.Data.Geometry || Query.Volume->LocationTags.Num() != 1)
@@ -3774,6 +3774,8 @@ static const FSeason12Transform Season12Transforms[] =
 // The same from 14.60's server level, for 15.00: volumes whose brush, saved size and (15.00's quest location table) place are
 // 14.60's, but whose scale isn't one number for all three axes. The plots of the bridges, the gorge and GHOST House carry their tags in
 // 15.00 as well, so none of them moved. Without these the boxes under the bridges are cubes that share a fifth of Epic's.
+// The farmland's brush was drawn again for 15.00, with no place of its own in the build's data. The four other volumes drawn again kept
+// their actor's place (the challenge map's entries), and at 14.60's place its outline holds 11 of its 12 plots, the last one 243 outside.
 static const FSeason12Transform Season14Transforms[] =
 {
     { L"Athena.Quests.Location.Under.BigBridgeGreen", FVector(100.0f, 100.0f, 100.0f), 74440000.0f, false, FVector(0.0f, 0.0f, 0.0f), -90.0f, FVector(6.0f, 40.0f, 15.0f) },
@@ -3781,6 +3783,7 @@ static const FSeason12Transform Season14Transforms[] =
     { L"Athena.Location.UnnamedPOI.WaterfallGorge", FVector(4744.0005f, 5736.001f, 7500.0f), 1130135800.0f, false, FVector(0.0f, 0.0f, 0.0f), 0.0f, FVector(1.0f, 1.0f, 2.00943f) },
     { L"Athena.Location.UnnamedPOI.SpyObstacleCourse", FVector(100.0f, 100.0f, 100.0f), 352128900.0f, false, FVector(0.0f, 0.0f, 0.0f), 0.0f, FVector(30.0f, 25.0f, 85.3125f) },
     { L"Athena.Quests.Location.NoSwimming.07", FVector(2560.0f, 2560.0f, 2560.0f), 66461790.0f, true, FVector(-25523.527f, 28083.004f, -2056.8643f), 0.0f, FVector(1.0196271f, 1.0065011f, 0.69471705f) },
+    { L"Athena.Location.Biome.Farmland", FVector(18046.0f, 20386.002f, 10000.0f), 3364988400.0f, true, FVector(35328.0f, 43520.0f, 4096.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
 };
 
 // Whether a quest volume with 12.61's brush was saved larger than there. 13.20 did that to NoSwimming.07 when it became

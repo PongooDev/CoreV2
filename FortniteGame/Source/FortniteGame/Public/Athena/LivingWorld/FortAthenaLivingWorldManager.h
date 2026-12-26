@@ -62,6 +62,8 @@ struct FFortAthenaLivingWorldEventDataActorSpawnDescription
     DefineUnrealStruct(FFortAthenaLivingWorldEventDataActorSpawnDescription, LagerRuntime)
 
 public:
+    // 15.00 has things as well as characters (what an IO elevator may bring up in place of guards).
+    DefineOptionalUProperty(TAssetSubclassOf<AActor>, ActorClass)
     DefineUProperty(FGameplayTagQuery, SpawnerDataTagQuery)
     DefineUProperty(bool, bUseProviderTagOverrides)
     DefineUProperty(FGameplayTagQuery, ProviderFiltersTagQueryOverride)
@@ -95,6 +97,8 @@ struct FFortAthenaLivingWorldEventInstance
 {
     const FFortAthenaLivingWorldCategory* Category;
     const FFortAthenaLivingWorldEvent* Event;
+    // 15.00's counts (0xB9B2A0, 0xB9B1E0, 0xB9B130) take an instance for as many actors as its event data describes.
+    FWeakObjectPtr EventData;
 
     TArray<FWeakObjectPtr>& GetSpawnedActors() { return *reinterpret_cast<TArray<FWeakObjectPtr>*>(reinterpret_cast<uint8_t*>(this) + NextRespawnTimeOffset - sizeof(TArray<FWeakObjectPtr>)); }
     float& GetNextRespawnTime() { return *reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(this) + NextRespawnTimeOffset); }
@@ -102,6 +106,17 @@ struct FFortAthenaLivingWorldEventInstance
     static int32_t GetSize() { return NextRespawnTimeOffset + static_cast<int32_t>(sizeof(void*)); }
 
     static inline int32_t NextRespawnTimeOffset = 0x28;
+};
+
+// What the manager keeps of each event while the world runs, the value of the map after EventInstances (15.00 +0x280), which
+// Initialize fills. Unreflected; QueryEventBudget (0xB9F1E0) reads both members, and what sets them is stripped.
+struct FFortAthenaLivingWorldEventRuntimeData
+{
+    // The world's time from which on the event may come, -1 before its step of the match and storm circle.
+    float ActivationTime;
+    int32_t SpawnedCount;
+    // The tags its places need.
+    uint8_t ProviderFilters[0x70];
 };
 
 // The living world (13.00's Lager plugin, a game state component the plugin adds): 13.00's Loot Sharks. Initialize, which
@@ -118,6 +133,10 @@ struct FFortAthenaLivingWorldEventInstance
 // RuntimePointProviderList, and all of that class is intact. Initialize gives it the paths already in the world (0x1269170)
 // and binds it to the server bot manager's delegate (+0x6B8) for later ones, which AFortAthenaPatrolPath's
 // OnCurrentPlaylistLoaded broadcasts; both ask GetServerBotManager, null in this build, which Core gives back to them.
+//
+// 15.00's IO elevators (BP_IO_Slider) ask QueryEventBudget as a player comes near, enable the places on their platform, call
+// RequestEventGeneration and open their doors on whoever has come within 2 seconds. Both natives are intact, but the second
+// only sets NextEventGenerationTime for the stripped tick.
 class UFortAthenaLivingWorldManager : public UActorComponent
 {
     DefineUnrealClass(UFortAthenaLivingWorldManager, LagerRuntime)
@@ -126,6 +145,7 @@ class UFortAthenaLivingWorldManager : public UActorComponent
     DefineUFunction(LivingWorldManagerRegisterPointProvider)
     DefineUFunction(LivingWorldManagerUnregisterPointProvider)
     DefineUFunction(OnPatrolPathAdded)
+    DefineUFunction(RequestEventGeneration)
 
 public:
     DefineUProperty(TAssetPtr<UFortAthenaLivingWorldConfigData>, LagerConfig)
@@ -135,11 +155,15 @@ public:
     DefineUProperty(TArray<AActor*>, RuntimePointProviderList)
     DefineUProperty(TArray<UClass*>, LoadedSpawnerDataClass)
     DefineUProperty(UObject*, CachedGameState)
+    // From 15.00.
+    DefineOptionalUProperty(UWorld*, CachedWorld)
+    DefineUProperty(TArray<AActor*>, SpawnedPawns)
 
     void BeginPlay();
     void LivingWorldManagerRegisterPointProvider(UObject* PointProvider);
     void LivingWorldManagerUnregisterPointProvider(UObject* PointProvider);
     void GenerateEvents();
+    void RequestEventGeneration();
     // Gives the world's volumes their place and hands them OnCurrentPlaylistLoaded; with bOnlyUnplaced only those that had
     // none, once the match starts and its last POI volumes are placed (AFortPoiManager::HandleMatchHasStarted).
     void PlaceVolumes(bool bOnlyUnplaced);
@@ -161,6 +185,7 @@ private:
     DECLARE_FUNCTION(execOnCurrentPlaylistLoaded);
     DECLARE_FUNCTION(execLivingWorldManagerRegisterPointProvider);
     DECLARE_FUNCTION(execLivingWorldManagerUnregisterPointProvider);
+    DECLARE_FUNCTION(execRequestEventGeneration);
 
     void StartGeneration();
     int32_t GetTotalActorCount() const;
@@ -172,6 +197,8 @@ private:
     void SearchGroundVolumes(bool bOnlyWithoutPoints);
     bool TrySpawnEvent(const FFortAthenaLivingWorldCategory* Category, const FFortAthenaLivingWorldEvent* Event, FFortAthenaLivingWorldEventInstance* Respawn);
 
+    // Null before 15.00.
+    FFortAthenaLivingWorldEventRuntimeData* GetEventRuntimeData(const FFortAthenaLivingWorldEvent* Event) const;
     int32_t GetNumEventInstances() const;
     FFortAthenaLivingWorldEventInstance& GetEventInstance(int32_t Index) const;
     float& GetNextEventGenerationTime() const;

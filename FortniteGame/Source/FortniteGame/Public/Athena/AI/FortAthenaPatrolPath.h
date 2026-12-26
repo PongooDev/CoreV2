@@ -16,6 +16,9 @@ public:
     DefineOptionalUProperty(FGameplayTagContainer, GameplayTags)
     static bool HasGameplayTags() { return Member_GameplayTags.IsAvailable(); }
     DefineUProperty(TArray<AActor*>, PatrolPoints)
+    // From 14.00: how many may walk it (-1: no limit), and how many do.
+    DefineOptionalUProperty(int32_t, MaxConcurrentUsage)
+    DefineOptionalUProperty(int32_t, CurrentConcurrentUsage)
 
     // Epic's binds the game state's OnCurrentPlaylistLoaded (stripped: the class has the slot of its base), whose handler
     // (14.00 0x1E6F080) tells the living world manager of the path. The manager takes those there as its events start by

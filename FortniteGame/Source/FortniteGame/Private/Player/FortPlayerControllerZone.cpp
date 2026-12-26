@@ -306,12 +306,12 @@ static bool AreTrackedAttributesZero(const TArray<float>& Values, int32_t NumTra
 
 void AFortPlayerControllerZone::OnGadgetTrackedAttributeChangedHK(AFortPlayerControllerZone* This, float NewValue, const void* ModCallbackData)
 {
-    This->OnGadgetTrackedAttributeChanged(NewValue, ModCallbackData);
+    This->OnGadgetTrackedAttributeChanged(NewValue, ModCallbackData, nullptr);
 }
 
 void AFortPlayerControllerZone::OnGadgetTrackedAttributeChangedPayloadHK(uint8_t* This, float NewValue, const void* ModCallbackData, FGameplayAttribute* Attribute)
 {
-    reinterpret_cast<AFortPlayerControllerZone*>(This - GadgetOwnerOffset)->OnGadgetTrackedAttributeChanged(NewValue, ModCallbackData);
+    reinterpret_cast<AFortPlayerControllerZone*>(This - GadgetOwnerOffset)->OnGadgetTrackedAttributeChanged(NewValue, ModCallbackData, Attribute);
     // MSVC's callee destroys a by-value argument: the stripped stub only did this (frees AttributeName's buffer).
     if (Attribute)
     {
@@ -319,12 +319,12 @@ void AFortPlayerControllerZone::OnGadgetTrackedAttributeChangedPayloadHK(uint8_t
     }
 }
 
-void AFortPlayerControllerZone::OnGadgetTrackedAttributeChanged(float NewValue, const void* ModCallbackData)
+void AFortPlayerControllerZone::OnGadgetTrackedAttributeChanged(float NewValue, const void* ModCallbackData, const FGameplayAttribute* ChangedAttribute)
 {
 #if WITH_SERVER_CODE
-    // The delegate gives only the new value (and, for an effect's execution, the modifier's data): every applied gadget's
-    // tracked attributes are read again from the ability system. Which item keeps them is the map's (the gadget's latest
-    // item), as ApplyGadgetItemAttributeSet records it.
+    // The values are read again from the ability system: the delegate gives only the new current value (and, for an
+    // effect's execution, the modifier's data). Which item keeps them is the map's (the gadget's latest item), as
+    // ApplyGadgetItemAttributeSet records it.
     const ptrdiff_t ItemInstanceIdsOffset = Natives::AFortPlayerControllerZone_GadgetTrackedAttributeItemInstanceIds;
     AFortInventory* Inventory = Role == ROLE_Authority ? static_cast<AFortInventory*>(WorldInventory) : nullptr;
     AFortPawn* Pawn = MyFortPawn;
@@ -387,8 +387,27 @@ void AFortPlayerControllerZone::OnGadgetTrackedAttributeChanged(float NewValue, 
         {
             Values.AddZeroed(TrackedAttributes.Num() - Values.Num());
         }
+        // ApplyGadgetItemAttributeSet (14.50 0x2802C70) binds and sets back one attribute after the other, so the first
+        // one's change comes while the next still has its set's initial value: once the entry has its values, only the
+        // changed one is written. Without the payload the changed one is the one that has NewValue, else all are written.
+        const bool bHasValues = Entry->GetIntValue(EFortItemEntryState::GetGenericAttributeValueSet()) != 0;
+        TArray<int32_t> Changed;
+        for (int32_t Attribute = 0; bHasValues && Attribute < TrackedAttributes.Num(); ++Attribute)
+        {
+            const FGameplayAttribute& Tracked = FGameplayAttribute::At(TrackedAttributes, Attribute);
+            float Value = 0.0f;
+            if (ChangedAttribute ? Tracked.GetUProperty() == ChangedAttribute->GetUProperty()
+                    : GetNumericAttributeBase(AbilitySystemComponent, Tracked, Value) && Value == NewValue)
+            {
+                Changed.Add(Attribute);
+            }
+        }
         for (int32_t Attribute = 0; Attribute < TrackedAttributes.Num(); ++Attribute)
         {
+            if (Changed.Num() > 0 && !Changed.Contains(Attribute))
+            {
+                continue;
+            }
             float Value = 0.0f;
             if (GetNumericAttributeBase(AbilitySystemComponent, FGameplayAttribute::At(TrackedAttributes, Attribute), Value))
             {

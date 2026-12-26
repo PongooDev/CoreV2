@@ -102,8 +102,8 @@ public:
     // ApplyGadgetItemAttributeSet sets back on the next holder, and an item whose gadget has
     // bDestroyGadgetWhenTrackedAttributesIsZero goes once all of them are used up. The build binds the shared empty
     // function instead (server code); Core's name, 21.40 binds a lambda (IFortInventoryOwnerInterface::
-    // BindGadgetAttributeChangeDelegate).
-    void OnGadgetTrackedAttributeChanged(float NewValue, const void* ModCallbackData);
+    // BindGadgetAttributeChangeDelegate). ChangedAttribute: the binding's payload, null where the build's has none.
+    void OnGadgetTrackedAttributeChanged(float NewValue, const void* ModCallbackData, const FGameplayAttribute* ChangedAttribute);
 
     // Core's name (21.40's ApplyCurrentAttributeValueToPickupItemEntry is the pickup's side): the gadget item's tracked
     // attributes, read from the pawn's ability system into its entry (GenericAttributeValues, GenericAttributeValueSet)

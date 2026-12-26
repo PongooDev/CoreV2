@@ -18643,8 +18643,25 @@ static void MFire(int32_t W)
     NLater(0.15f, []() { DPRelease(NH); MLine(L"0.15 s", NA); MLine(L"0.15 s", NH); });
     NLater(1.0f, []() { MLine(L"1 s", NA); });
 }
+// A client acknowledges its pawn; before that the server drops its moves (NotifyServerReceivedClientData).
+static void MAcknowledge(FNPlayer& P)
+{
+    UObject* const Controller = reinterpret_cast<UObject*>(NPc(P));
+    UProperty* const Property = Controller ? Controller->GetClass()->FindPropertyByName(FName(L"AcknowledgedPawn", FNAME_Find)) : nullptr;
+    if (Property) { *Property->ContainerPtrToValuePtr<UObject*>(Controller) = reinterpret_cast<UObject*>(NPawn(P)); }
+}
+// Outside the warm-up a hit asks the shooter's stat manager, which a stand-in doesn't have.
+static void MPhase(UWorld* World, uint8_t Phase)
+{
+    UObject* const State = reinterpret_cast<UObject*>(World->GetGameState());
+    UProperty* const Property = State ? State->GetClass()->FindPropertyByName(FName(L"GamePhase", FNAME_Find)) : nullptr;
+    if (Property) { uint8_t& Value = *Property->ContainerPtrToValuePtr<uint8_t>(State); if (Value != Phase) { M15("phase %d for %d", Phase, Value); Value = Phase; } }
+}
 static bool BossTour(UWorld* World, int32_t S)
 {
+    MAcknowledge(NH);
+    MAcknowledge(NA);
+    MPhase(World, 2);
     static int32_t After = -1;
     FNPlayer& P = NH;
     if (S == 1) { After = -1; MRoll(L"Loot_AthenaTreasure", 1000); }
@@ -18660,6 +18677,8 @@ static bool BossTour(UWorld* World, int32_t S)
         AActor* const Orb = NNearest(World, L"BP_ZeroPoint_2Point0", NHome);
         MThing = FWeakObjectPtr(reinterpret_cast<UObject*>(Orb));
         MCentre = Orb ? LocationOf(Orb) : FVector(6144.0f, 3072.0f, 0.0f);
+        // the orb hangs high over the crater: the ground is where the crystals stand
+        if (AActor* const Shard = NNearest(World, L"Pretzel_Shard", MCentre)) { MCentre.Z = LocationOf(Shard).Z; }
     }
     if (!NHas(P)) { if (S % 10 == 0) { M15("FAIL H has no living pawn at %d", S); } return S < 200; }
     if (S < 8) { return true; }

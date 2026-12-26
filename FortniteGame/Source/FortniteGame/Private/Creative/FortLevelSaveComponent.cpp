@@ -47,6 +47,7 @@
 #include "Templates/Casts.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
+#include "UObject/ObjectKey.h"
 #include "UObject/PrimaryAssetId.h"
 #include "UObject/Stack.h"
 #include "UObject/UnrealType.h"
@@ -2137,7 +2138,8 @@ void UFortLevelSaveComponent::ResetLevelRecord()
 static UFunction* RestrictedPlotLoadedHandler = nullptr;
 // The featured island spaces with no restricted load to wait for whose fallback is already queued: the playlist's
 // levels each tell when they are shown.
-static TSet<const UFortLevelSaveComponent*> FeaturedFallbacksQueued;
+// Not by address: a server loads its map again for its next match, whose components can take the last ones' places.
+static TSet<FObjectKey> FeaturedFallbacksQueued;
 
 static DEFINE_FUNCTION(ExecHandleRestrictedPlotLoaded)
 {
@@ -2260,11 +2262,11 @@ void UFortLevelSaveComponent::BindRestrictedPlotDefaults(UObject* WorldContextOb
             continue;
         }
         // FortVolumeActor21-22: a code only, so their BeginPlay queued nothing.
-        if (FeaturedFallbacksQueued.Contains(Component))
+        if (FeaturedFallbacksQueued.Contains(FObjectKey(Component)))
         {
             continue;
         }
-        FeaturedFallbacksQueued.Add(Component);
+        FeaturedFallbacksQueued.Add(FObjectKey(Component));
         const FWeakObjectPtr WeakComponent(Component);
         World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakComponent]()
         {

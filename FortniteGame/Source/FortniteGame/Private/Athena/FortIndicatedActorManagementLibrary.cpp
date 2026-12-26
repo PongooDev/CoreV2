@@ -10,6 +10,7 @@
 #include "Log.h"
 #include "Math/Vector.h"
 #include "Quests/FortQuestManager.h"
+#include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
@@ -18,10 +19,19 @@
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
+// The library takes any AController (21.40's eight natives; 14.40's parameter too), but only a player's has the component:
+// GA_ArsenicCore_Scream (14.40, Midas' Revenge) passes a bot Shadow's AI controller, whose own list nobody would see
+// (CoreV2 #1233).
+static UFortControllerComponent_IndicatedActorManagement* GetIndicatedActorManagementComponent(AController* InstigatingController)
+{
+    AFortPlayerControllerAthena* PlayerController = Cast<AFortPlayerControllerAthena>(InstigatingController);
+    return PlayerController ? PlayerController->IndicatedActorManagementComponent : nullptr;
+}
+
 // One filter's actors around the instigator's pawn (UKismetSystemLibrary::SphereOverlapActors), kept by the actors' own
 // gameplay tags (IGameplayTagAssetInterface::HasAnyMatchingGameplayTags) and, from 14.10, by the filter's tag query;
 // Found is the overlap's count.
-static TArray<AActor*> OverlapFilteredActors(AFortPlayerControllerAthena* InstigatingController, APawn* Pawn, USceneComponent* PawnRoot, const FIndicatedActorDataWithFilter& Filter,
+static TArray<AActor*> OverlapFilteredActors(AController* InstigatingController, APawn* Pawn, USceneComponent* PawnRoot, const FIndicatedActorDataWithFilter& Filter,
     int32_t& Found)
 {
     const TArray<AActor*> ActorsToIgnore{ Pawn };
@@ -48,13 +58,13 @@ static TArray<AActor*> OverlapFilteredActors(AFortPlayerControllerAthena* Instig
     return Kept;
 }
 
-void UFortIndicatedActorManagementLibrary::AddActorsInRadiusToIndicatedList(AFortPlayerControllerAthena* InstigatingController, const TStructArray<FIndicatedActorDataWithFilter>& IndicatedActorFilterDatas)
+void UFortIndicatedActorManagementLibrary::AddActorsInRadiusToIndicatedList(AController* InstigatingController, const TStructArray<FIndicatedActorDataWithFilter>& IndicatedActorFilterDatas)
 {
 #if WITH_SERVER_CODE
     // Best guess at the stripped body (12.00's exec 0x2671060 keeps only the parameters): each filter's overlap around
     // the instigator's pawn (UKismetSystemLibrary::SphereOverlapActors), kept by the actors' own gameplay tags
     // (IGameplayTagAssetInterface::HasAnyMatchingGameplayTags), each filter's actors added with its own data.
-    UFortControllerComponent_IndicatedActorManagement* Component = InstigatingController ? InstigatingController->IndicatedActorManagementComponent : nullptr;
+    UFortControllerComponent_IndicatedActorManagement* Component = GetIndicatedActorManagementComponent(InstigatingController);
     APawn* Pawn = InstigatingController ? InstigatingController->GetPawn() : nullptr;
     USceneComponent* PawnRoot = Pawn ? Pawn->GetRootComponent() : nullptr;
     if (!Component || !PawnRoot)
@@ -76,11 +86,11 @@ void UFortIndicatedActorManagementLibrary::AddActorsInRadiusToIndicatedList(AFor
 #endif
 }
 
-void UFortIndicatedActorManagementLibrary::AddActorsToIndicatedList(AFortPlayerControllerAthena* InstigatingController, const TArray<AActor*>& IndicatedActors, const FIndicatedActorData& IndicatedActorData,
+void UFortIndicatedActorManagementLibrary::AddActorsToIndicatedList(AController* InstigatingController, const TArray<AActor*>& IndicatedActors, const FIndicatedActorData& IndicatedActorData,
     bool bAllowOwningPlayer)
 {
 #if WITH_SERVER_CODE
-    UFortControllerComponent_IndicatedActorManagement* Component = InstigatingController ? InstigatingController->IndicatedActorManagementComponent : nullptr;
+    UFortControllerComponent_IndicatedActorManagement* Component = GetIndicatedActorManagementComponent(InstigatingController);
     if (Component)
     {
         TArray<AActor*> Actors = IndicatedActors;
@@ -89,10 +99,10 @@ void UFortIndicatedActorManagementLibrary::AddActorsToIndicatedList(AFortPlayerC
 #endif
 }
 
-void UFortIndicatedActorManagementLibrary::RemoveActorFromIndicatedList(AFortPlayerControllerAthena* InstigatingController, AActor* IndicatedActor, uint8_t IndicatedType, bool bIncludeSquad)
+void UFortIndicatedActorManagementLibrary::RemoveActorFromIndicatedList(AController* InstigatingController, AActor* IndicatedActor, uint8_t IndicatedType, bool bIncludeSquad)
 {
 #if WITH_SERVER_CODE
-    UFortControllerComponent_IndicatedActorManagement* Component = InstigatingController ? InstigatingController->IndicatedActorManagementComponent : nullptr;
+    UFortControllerComponent_IndicatedActorManagement* Component = GetIndicatedActorManagementComponent(InstigatingController);
     if (Component)
     {
         Component->RemoveActorFromIndicatedList(IndicatedActor, IndicatedType, bIncludeSquad);
@@ -100,10 +110,10 @@ void UFortIndicatedActorManagementLibrary::RemoveActorFromIndicatedList(AFortPla
 #endif
 }
 
-void UFortIndicatedActorManagementLibrary::RemoveGroupFromIndicatedList(AFortPlayerControllerAthena* InstigatingController, const FString& GroupIdentifier, uint8_t IndicatedType, bool bIncludeSquad)
+void UFortIndicatedActorManagementLibrary::RemoveGroupFromIndicatedList(AController* InstigatingController, const FString& GroupIdentifier, uint8_t IndicatedType, bool bIncludeSquad)
 {
 #if WITH_SERVER_CODE
-    UFortControllerComponent_IndicatedActorManagement* Component = InstigatingController ? InstigatingController->IndicatedActorManagementComponent : nullptr;
+    UFortControllerComponent_IndicatedActorManagement* Component = GetIndicatedActorManagementComponent(InstigatingController);
     if (Component)
     {
         Component->RemoveGroupFromIndicatedList(GroupIdentifier, IndicatedType, bIncludeSquad);
@@ -111,12 +121,12 @@ void UFortIndicatedActorManagementLibrary::RemoveGroupFromIndicatedList(AFortPla
 #endif
 }
 
-void UFortIndicatedActorManagementLibrary::AddActorsInRadiusToStenciledList(AFortPlayerControllerAthena* InstigatingController, const TStructArray<FIndicatedActorDataWithFilter>& StenciledActorFilterDatas)
+void UFortIndicatedActorManagementLibrary::AddActorsInRadiusToStenciledList(AController* InstigatingController, const TStructArray<FIndicatedActorDataWithFilter>& StenciledActorFilterDatas)
 {
 #if WITH_SERVER_CODE
     // Best guess at the stripped body, as AddActorsInRadiusToIndicatedList's: each filter's actors outlined with its
     // StenciledData.
-    UFortControllerComponent_IndicatedActorManagement* Component = InstigatingController ? InstigatingController->IndicatedActorManagementComponent : nullptr;
+    UFortControllerComponent_IndicatedActorManagement* Component = GetIndicatedActorManagementComponent(InstigatingController);
     APawn* Pawn = InstigatingController ? InstigatingController->GetPawn() : nullptr;
     USceneComponent* PawnRoot = Pawn ? Pawn->GetRootComponent() : nullptr;
     if (!Component || !PawnRoot)
@@ -138,10 +148,10 @@ void UFortIndicatedActorManagementLibrary::AddActorsInRadiusToStenciledList(AFor
 #endif
 }
 
-void UFortIndicatedActorManagementLibrary::AddActorsToStenciledList(AFortPlayerControllerAthena* InstigatingController, const TArray<AActor*>& StenciledActors, const FStenciledActorData& StenciledActorData)
+void UFortIndicatedActorManagementLibrary::AddActorsToStenciledList(AController* InstigatingController, const TArray<AActor*>& StenciledActors, const FStenciledActorData& StenciledActorData)
 {
 #if WITH_SERVER_CODE
-    UFortControllerComponent_IndicatedActorManagement* Component = InstigatingController ? InstigatingController->IndicatedActorManagementComponent : nullptr;
+    UFortControllerComponent_IndicatedActorManagement* Component = GetIndicatedActorManagementComponent(InstigatingController);
     if (Component)
     {
         TArray<AActor*> Actors = StenciledActors;
@@ -150,10 +160,10 @@ void UFortIndicatedActorManagementLibrary::AddActorsToStenciledList(AFortPlayerC
 #endif
 }
 
-void UFortIndicatedActorManagementLibrary::RemoveActorFromStenciledList(AFortPlayerControllerAthena* InstigatingController, AActor* StenciledActor, bool bIncludeSquad)
+void UFortIndicatedActorManagementLibrary::RemoveActorFromStenciledList(AController* InstigatingController, AActor* StenciledActor, bool bIncludeSquad)
 {
 #if WITH_SERVER_CODE
-    UFortControllerComponent_IndicatedActorManagement* Component = InstigatingController ? InstigatingController->IndicatedActorManagementComponent : nullptr;
+    UFortControllerComponent_IndicatedActorManagement* Component = GetIndicatedActorManagementComponent(InstigatingController);
     if (Component)
     {
         Component->RemoveActorFromStenciledList(StenciledActor, bIncludeSquad);
@@ -161,10 +171,10 @@ void UFortIndicatedActorManagementLibrary::RemoveActorFromStenciledList(AFortPla
 #endif
 }
 
-void UFortIndicatedActorManagementLibrary::RemoveGroupFromStenciledList(AFortPlayerControllerAthena* InstigatingController, const FString& GroupIdentifier, bool bIncludeSquad)
+void UFortIndicatedActorManagementLibrary::RemoveGroupFromStenciledList(AController* InstigatingController, const FString& GroupIdentifier, bool bIncludeSquad)
 {
 #if WITH_SERVER_CODE
-    UFortControllerComponent_IndicatedActorManagement* Component = InstigatingController ? InstigatingController->IndicatedActorManagementComponent : nullptr;
+    UFortControllerComponent_IndicatedActorManagement* Component = GetIndicatedActorManagementComponent(InstigatingController);
     if (Component)
     {
         Component->RemoveGroupFromStenciledList(GroupIdentifier, bIncludeSquad);
@@ -174,7 +184,7 @@ void UFortIndicatedActorManagementLibrary::RemoveGroupFromStenciledList(AFortPla
 
 DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execAddActorsInRadiusToIndicatedList)
 {
-    P_GET_OBJECT(AFortPlayerControllerAthena, Z_Param_InstigatingController);
+    P_GET_OBJECT(AController, Z_Param_InstigatingController);
     TStructArray<FIndicatedActorDataWithFilter> Z_Param_IndicatedActorFilterDatas;
     P_STACK.StepCompiledIn<UArrayProperty>(&Z_Param_IndicatedActorFilterDatas);
     // 12.10 (CL-11883027) adds bool bAddAsUnique; the component's add keeps one entry per actor and type anyway.
@@ -198,7 +208,7 @@ DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execAddActorsInRadiusToInd
 
 DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execAddActorsToIndicatedList)
 {
-    P_GET_OBJECT(AFortPlayerControllerAthena, Z_Param_InstigatingController);
+    P_GET_OBJECT(AController, Z_Param_InstigatingController);
     TArray<AActor*> Z_Param_IndicatedActors;
     P_STACK.StepCompiledIn<UArrayProperty>(&Z_Param_IndicatedActors);
     FStructOnScope Z_Param_IndicatedActorData(FIndicatedActorData::StaticStruct());
@@ -231,7 +241,7 @@ DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execAddActorsToIndicatedLi
 
 DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execRemoveActorFromIndicatedList)
 {
-    P_GET_OBJECT(AFortPlayerControllerAthena, Z_Param_InstigatingController);
+    P_GET_OBJECT(AController, Z_Param_InstigatingController);
     P_GET_OBJECT(AActor, Z_Param_IndicatedActor);
     // 12.21 (CL-12353830) drops IndicatedType, as for the component's.
     static const bool bTakesIndicatedType = FindStaticFunction_RemoveActorFromIndicatedList()->FindPropertyByName(FName(L"IndicatedType", FNAME_Find)) != nullptr;
@@ -249,7 +259,7 @@ DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execRemoveActorFromIndicat
 
 DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execRemoveGroupFromIndicatedList)
 {
-    P_GET_OBJECT(AFortPlayerControllerAthena, Z_Param_InstigatingController);
+    P_GET_OBJECT(AController, Z_Param_InstigatingController);
     P_GET_PROPERTY(UStrProperty, Z_Param_GroupIdentifier);
     static const bool bTakesIndicatedType = FindStaticFunction_RemoveGroupFromIndicatedList()->FindPropertyByName(FName(L"IndicatedType", FNAME_Find)) != nullptr;
     uint8_t Z_Param_IndicatedType = 0;
@@ -266,7 +276,7 @@ DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execRemoveGroupFromIndicat
 
 DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execAddActorsInRadiusToStenciledList)
 {
-    P_GET_OBJECT(AFortPlayerControllerAthena, Z_Param_InstigatingController);
+    P_GET_OBJECT(AController, Z_Param_InstigatingController);
     TStructArray<FIndicatedActorDataWithFilter> Z_Param_StenciledActorFilterDatas;
     P_STACK.StepCompiledIn<UArrayProperty>(&Z_Param_StenciledActorFilterDatas);
     // The component's add keeps one entry per actor anyway.
@@ -285,7 +295,7 @@ DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execAddActorsInRadiusToSte
 
 DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execAddActorsToStenciledList)
 {
-    P_GET_OBJECT(AFortPlayerControllerAthena, Z_Param_InstigatingController);
+    P_GET_OBJECT(AController, Z_Param_InstigatingController);
     TArray<AActor*> Z_Param_StenciledActors;
     P_STACK.StepCompiledIn<UArrayProperty>(&Z_Param_StenciledActors);
     FStructOnScope Z_Param_StenciledActorData(FStenciledActorData::StaticStruct());
@@ -304,7 +314,7 @@ DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execAddActorsToStenciledLi
 
 DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execRemoveActorFromStenciledList)
 {
-    P_GET_OBJECT(AFortPlayerControllerAthena, Z_Param_InstigatingController);
+    P_GET_OBJECT(AController, Z_Param_InstigatingController);
     P_GET_OBJECT(AActor, Z_Param_StenciledActor);
     P_GET_UBOOL(Z_Param_bIncludeSquad);
     P_FINISH;
@@ -315,7 +325,7 @@ DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execRemoveActorFromStencil
 
 DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execRemoveGroupFromStenciledList)
 {
-    P_GET_OBJECT(AFortPlayerControllerAthena, Z_Param_InstigatingController);
+    P_GET_OBJECT(AController, Z_Param_InstigatingController);
     P_GET_PROPERTY(UStrProperty, Z_Param_GroupIdentifier);
     P_GET_UBOOL(Z_Param_bIncludeSquad);
     P_FINISH;

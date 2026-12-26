@@ -93,6 +93,7 @@ class UFortHero;
 class UFortItemDefinition;
 class UFortMcpProfileCampaign;
 class UFortMcpProfileWorld;
+class UMcpProfile;
 class UFortQuestItemDefinition;
 
 // What a quest manager's flush sends its profile as UpdateQuests' advance: an objective's BackendName and how far the
@@ -362,6 +363,8 @@ public:
     // The player's athena profile (UFortMcpProfileAthena; 12.21/12.40 +0x110), which the controller copies.
     DefineOptionalUProperty(UObject*, AthenaProfile)
     static bool HasAthenaProfile() { return StaticClass() && Member_AthenaProfile.IsAvailable(); }
+    // 13.20+: the profile of the player's collections (UFortMcpProfileCollections, +0x110).
+    DefineOptionalUProperty(UMcpProfile*, CollectionsProfile)
     DefineUFunction(GetAbilitySystemComponent)
 
     // The account's ability system, which holds its homebase stats (UFortHomebaseSet).

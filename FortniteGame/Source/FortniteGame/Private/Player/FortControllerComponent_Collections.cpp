@@ -46,8 +46,8 @@ namespace
         bool bPending = false;
     };
 
-    // Epic's component has no reflected member for its pending catches. Collected starts as the player's profile has it,
-    // or empty without bProfileRead.
+    // Epic's component has no reflected member for its pending catches. Collected starts as the player's profile has it;
+    // without bProfileRead it has the match's catches alone, until the profile is there.
     struct FPlayerCollection
     {
         FWeakObjectPtr Component;
@@ -61,6 +61,16 @@ static TArray<FPlayerCollection> PlayerCollections;
 static FString FishPropertiesJson(float Length, float Weight)
 {
     return FString::Printf(TEXT("{\"length\":%.3f,\"weight\":%.3f}"), Length, Weight);
+}
+
+// Up to 14.40 the controller copies the profile from the player's registration. 14.50 (CL-14643651) and 14.60 (CL-14786821) have
+// no CollectionsMcpProfile, only the registration's: UFortRegisteredPlayerInfo +0x110, which 14.60's 0x271C110 fills as the
+// player registers, where the game state has bFishingCollectionEnabled.
+static const UMcpProfile* CollectionsProfileOf(const AFortPlayerController* Controller)
+{
+    const UMcpProfile* const Profile = Controller && AFortPlayerController::HasCollectionsMcpProfile() ? static_cast<UMcpProfile*>(Controller->CollectionsMcpProfile) : nullptr;
+    const UFortRegisteredPlayerInfo* const PlayerInfo = !Profile && Controller ? static_cast<UFortRegisteredPlayerInfo*>(Controller->MyPlayerInfo) : nullptr;
+    return PlayerInfo ? static_cast<UMcpProfile*>(PlayerInfo->CollectionsProfile) : Profile;
 }
 
 static bool ReadProfile(const UMcpProfile* Profile, TMap<FString, FCollectedVariant>& OutCollected)
@@ -100,13 +110,50 @@ static bool ReadProfile(const UMcpProfile* Profile, TMap<FString, FCollectedVari
     return true;
 }
 
+// Reads the profile into the player's collection. What the match added before the profile was there is added to it.
+static void ReadProfile(FPlayerCollection& Collection, const AFortPlayerController* Controller)
+{
+    TMap<FString, FCollectedVariant> Saved;
+    if (Collection.bProfileRead || !ReadProfile(CollectionsProfileOf(Controller), Saved))
+    {
+        return;
+    }
+    Collection.bProfileRead = true;
+    for (const TPair<FString, FCollectedVariant>& Entry : Saved)
+    {
+        const FCollectedVariant& Before = Entry.Value;
+        FCollectedVariant& Collected = Collection.Collected.FindOrAdd(Entry.Key);
+        if (Collected.Count <= 0)
+        {
+            Collected = Before;
+            continue;
+        }
+        Collected.Count += Before.Count;
+        const bool bSeen = Collected.SeenState == EFortCollectedState::GetCollected();
+        if (Before.Length >= Collected.Length)
+        {
+            Collected.ContextTags = Before.ContextTags;
+            Collected.Length = Before.Length;
+            Collected.Weight = Before.Weight;
+            Collected.SeenState = bSeen ? Collected.SeenState : Before.SeenState;
+        }
+        else if (!bSeen && Before.SeenState != EFortCollectedState::GetNewlyCollected())
+        {
+            Collected.SeenState = EFortCollectedState::GetNewBest();
+        }
+    }
+    UE_LOG(LogFort, Log, TEXT("Fishing Collection: %s's profile has %d kind(s) of fish"), *Controller->GetName(), Saved.Num());
+}
+
 static FPlayerCollection& CollectionOf(const UFortControllerComponent_Collections* Component)
 {
+    const AFortPlayerController* const Controller = Cast<AFortPlayerController>(Component->GetOwner());
     const FWeakObjectPtr WeakComponent(Component);
     for (int32_t Index = PlayerCollections.Num() - 1; Index >= 0; --Index)
     {
         if (PlayerCollections[Index].Component == WeakComponent)
         {
+            ReadProfile(PlayerCollections[Index], Controller);
             return PlayerCollections[Index];
         }
         if (!PlayerCollections[Index].Component.Get())
@@ -115,8 +162,7 @@ static FPlayerCollection& CollectionOf(const UFortControllerComponent_Collection
         }
     }
     FPlayerCollection& Added = PlayerCollections[PlayerCollections.Add(FPlayerCollection{ WeakComponent })];
-    const AFortPlayerController* const Controller = Cast<AFortPlayerController>(Component->GetOwner());
-    Added.bProfileRead = ReadProfile(Controller && AFortPlayerController::HasCollectionsMcpProfile() ? static_cast<UMcpProfile*>(Controller->CollectionsMcpProfile) : nullptr, Added.Collected);
+    ReadProfile(Added, Controller);
     return Added;
 }
 

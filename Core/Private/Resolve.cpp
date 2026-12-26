@@ -23417,7 +23417,18 @@ bool Finder::ResolveVehicleDamageableParts(ptrdiff_t DamageablePartsOffset)
     });
     const uintptr_t OnRep = SetupIndex >= 0 ? RelativeTarget(VTableEntry(VTable, SetupIndex) + 7, 1, 5) : 0;
     // The OnRep starts with GetVehicleConfigs: add rcx, interface; mov rax, [rcx]; call [rax+18h].
-    const uintptr_t Configs = IsInText(OnRep) ? FindInstruction(OnRep, OnRep + 0x40, { 0x48, 0x81, 0xC1, -1, -1, -1, -1, 0x48, 0x8B, 0x01, 0xFF, 0x50, -1 }) : 0;
+    uintptr_t Configs = IsInText(OnRep) ? FindInstruction(OnRep, OnRep + 0x40, { 0x48, 0x81, 0xC1, -1, -1, -1, -1, 0x48, 0x8B, 0x01, 0xFF, 0x50, -1 }) : 0;
+    uintptr_t ConfigsCall = Configs + 10;
+    if (!Configs && IsInText(OnRep))
+    {
+        // 14.60 (0x20163C0): mov rax, [rcx+interface]; add rcx, interface; call [rax+38h].
+        Configs = FindInstruction(OnRep, OnRep + 0x60, { 0x48, 0x8B, 0x81, -1, -1, -1, -1, 0x48, 0x81, 0xC1, -1, -1, -1, -1, 0xFF, 0x50, -1 });
+        if (Configs && *reinterpret_cast<const int32_t*>(Configs + 3) != *reinterpret_cast<const int32_t*>(Configs + 10))
+        {
+            Configs = 0;
+        }
+        ConfigsCall = Configs + 14;
+    }
 
     // HandleDamaged (13.00 slot 0x198 0x1D0B760; 13.20 0x1D85850), with the hit it read from the effect context, unless
     // bLeakingFuel is set: lea rdx, [rsp+Hit]; mov rcx, this; call [rax+E48h]; test al, al; je; mov rax, [this];
@@ -23446,7 +23457,7 @@ bool Finder::ResolveVehicleDamageableParts(ptrdiff_t DamageablePartsOffset)
     Natives::AFortAthenaVehicle_SetupToggleableShapeCollisionIndex = SetupIndex;
     Natives::AFortAthenaVehicle_FuelLeakCheckIndex = LeakIndex;
     Natives::AFortAthenaVehicle_VehicleInterfaceOffset = *reinterpret_cast<const int32_t*>(Configs + 3);
-    Natives::IFortVehicleInterface_GetVehicleConfigsIndex = Byte(Configs + 12) / 8;
+    Natives::IFortVehicleInterface_GetVehicleConfigsIndex = Byte(ConfigsCall + 2) / 8;
     Log::Info(L"Finder: AFortAthenaVehicle::SetupToggleableShapeCollision is slot 0x{:X}, OnRep_DamageableParts 0x{:X}, HandleDamaged slot 0x{:X} with its leak check 0x{:X}, GetVehicleConfigs slot {} at +0x{:X}",
         SetupIndex, OnRep - Finder::ImageBase(), DamagedIndex, LeakIndex, Natives::IFortVehicleInterface_GetVehicleConfigsIndex, Natives::AFortAthenaVehicle_VehicleInterfaceOffset);
     return true;

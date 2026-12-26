@@ -1265,6 +1265,11 @@ private:
     float ThrowReleaseTime = 0.0f;
     float ThrowEndTime = 0.0f;
     float NextThrowTime = 0.0f;
+    // The throw that last came down on the target (AimThrow), and when that was.
+    FVector ThrowStart;
+    FVector ThrowDirection;
+    float ThrowSpeed = 0.0f;
+    float ThrowAimedTime = 0.0f;
     int32_t Throws = 0;
     // The held weapon's guid of each kind, not its inventory item's (SpectatorConsumableGuids): the last one thrown takes
     // the item out, and the explosion's damage still reads the weapon.

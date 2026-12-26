@@ -14991,6 +14991,10 @@ bool FCoreAthenaBotController::StartThrow(float Now, AFortPawn* Target, float Di
     ThrowStartTime = Now;
     ThrowReleaseTime = 0.0f;
     ThrowEndTime = 0.0f;
+    ThrowStart = Start;
+    ThrowDirection = Direction;
+    ThrowSpeed = Speed;
+    ThrowAimedTime = Now;
     return true;
 #else
     return false;
@@ -15029,22 +15033,40 @@ bool FCoreAthenaBotController::TickThrow(float Now)
         return true;
     }
     AFortPawn* const Target = CurrentTarget.Get();
-    FVector Start;
-    FVector Direction;
-    float Speed = 0.0f;
-    if (!Target || Target->bIsDying || Target->bIsDBNO || !bHasVisualLineOfSightOnTarget || !CanFireWeapon() || Now - ThrowStartTime > MaxWait || !AimThrow(*Info, Target, Start, Direction, Speed))
+    // It fights on with its gun for a while before it tries again: tried again a second later, a throw that kept failing left
+    // the bot changing between the grenade and its gun, shooting nothing for up to 37 s.
+    constexpr float RetryDelay = 20.0f;
+    // The throw's own montage holsters the grenade a frame or two after it starts (14.30: bWeaponHolstered set 0.03 to 0.1 s
+    // into GrenadeFrag_Cook_Outro), so once the arm moves only a skydive or a glide ends the throw.
+    const bool bCanThrow = ThrowReleaseTime > 0.0f ? !Pawn->bIsSkydiving && !Pawn->bIsParachuteOpen : CanFireWeapon();
+    if (!Target || Target->bIsDying || Target->bIsDBNO || !bCanThrow || Now - ThrowStartTime > MaxWait)
     {
-        NextThrowTime = Now + 1.0f;
+        NextThrowTime = Now + RetryDelay;
         CancelThrow();
         return false;
     }
-    LastTargetInSightTime = Now;
-    LastTargetSeenTime = Now;
-    FaceTowards(LocationOf(Pawn) + Direction * 1000.0f, Now, 0.5f);
+    // A target behind a tree for one frame doesn't end the throw: the bot waits for it, and lets go where it last aimed once
+    // the arm moves.
+    if (bHasVisualLineOfSightOnTarget)
+    {
+        FVector Start;
+        FVector Direction;
+        float Speed = 0.0f;
+        if (AimThrow(*Info, Target, Start, Direction, Speed))
+        {
+            ThrowStart = Start;
+            ThrowDirection = Direction;
+            ThrowSpeed = Speed;
+            ThrowAimedTime = Now;
+        }
+        LastTargetInSightTime = Now;
+        LastTargetSeenTime = Now;
+    }
+    FaceTowards(LocationOf(Pawn) + ThrowDirection * 1000.0f, Now, 0.5f);
     const UObject* const Ability = WeaponFireAbilityOf(Pawn, Weapon);
     if (ThrowReleaseTime <= 0.0f)
     {
-        if (Now >= EquipReadyTime && FacingError() < 20.0f)
+        if (ThrowAimedTime >= Now && Now >= EquipReadyTime && FacingError() < 20.0f)
         {
             ThrowReleaseTime = Now + ReleaseDelay;
             if (UObject* const Montage = ObjectOf(Ability, L"MontageInfo", L"MontageToPlay"))
@@ -15061,8 +15083,8 @@ bool FCoreAthenaBotController::TickThrow(float Now)
     ThrowEndTime = Now + NumberOf(Ability, L"PostThrowEndDelay", 0.4f);
     const FCoreAthenaBotRangedWeaponSkill& Skill = AIBotSkills.RangedWeaponSkills[static_cast<int32_t>(ECoreAthenaBotRangedWeaponCategory::Throwable)];
     NextThrowTime = Now + RollWithDeviation(Skill.TriggerHoldDuration, Skill.TriggerHoldDeviationTime) + RollWithDeviation(Skill.DelayBetweenShots, Skill.DelayDeviationTimeBetweenShots);
-    const float Distance = (LocationOf(Target) - Start).Size();
-    if (!FireProjectile(Weapon, Start, Direction, nullptr, false, Info, Speed))
+    const float Distance = (LocationOf(Target) - ThrowStart).Size();
+    if (!FireProjectile(Weapon, ThrowStart, ThrowDirection, nullptr, false, Info, ThrowSpeed))
     {
         // The game's way doesn't make this one (FireProjectile says why): the bot leaves its throwables alone.
         NextThrowTime = Now + 600.0f;
@@ -15074,7 +15096,7 @@ bool FCoreAthenaBotController::TickThrow(float Now)
     if (Throws++ == 0)
     {
         UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s throws its first %s at %s %.0f m away (%s, %.0f degrees up, %d left)"), *BotName, *NameOf(ThrowingItem), *NameOf(Target), Distance / 100.0f,
-            bThrowAtFeet ? L"at the feet" : L"at the body", Direction.Rotation().Pitch, Held);
+            bThrowAtFeet ? L"at the feet" : L"at the body", ThrowDirection.Rotation().Pitch, Held);
     }
     if (Held <= 0)
     {

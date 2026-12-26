@@ -4486,6 +4486,8 @@ static void ApplyMatchPlaylist(AFortGameModeAthena* Athena)
     }
     const int32_t Previous = TablesPlaylistId;
     TablesPlaylistId = PlaylistId;
+    void SM1Begin(UWorld* World); // TEST ONLY (nplay)
+    if (!wcsstr(GetCommandLineW(), L"-DPBoss")) { SM1Begin(Athena->GetWorld()); }
     RebuildFlightPathsFor(Athena, PlaylistId, Previous);
     Athena->ApplyPlaylistDataTables();
     RestoreRangedWeaponRows(PlaylistId);
@@ -7270,6 +7272,19 @@ bool AFortGameModeAthena::ReadyToStartMatch_Implementation()
             GameState->SetCurrentPlaylistId(static_cast<int32_t>(CurrentPlaylistId));
         }
     }
+    // TEST ONLY (1440boss, -DPBoss): nobody joins a plain start, so nobody assigns the match: the map URL's playlist is set, and no match begins.
+    static const bool bBossPlain = wcsstr(GetCommandLineW(), L"-DPBoss") != nullptr;
+    if (bBossPlain && !bBotMatch && bCanBeAssigned && GameState && !GameState->bPlaylistDataIsLoaded && !GameState->bPlaylistDataIsActivelyLoading && CurrentPlaylistId >= 0)
+    {
+        static FWeakObjectPtr BossSetFor;
+        if (BossSetFor.Get() != GameState)
+        {
+            BossSetFor = FWeakObjectPtr(GameState);
+            void SM1Begin(UWorld* World);
+            SM1Begin(GetWorld());
+            GameState->SetCurrentPlaylistId(static_cast<int32_t>(CurrentPlaylistId));
+        }
+    }
     if (!GameState || !GameState->bPlaylistDataIsLoaded)
     {
         return false;
@@ -7301,6 +7316,7 @@ bool AFortGameModeAthena::ReadyToStartMatch_Implementation()
     {
         return false;
     }
+    if (bBossPlain) { return false; } // TEST ONLY: the manager is made, the levels are in, no match
     if (bBotMatch)
     {
         if (!AreAdditionalPlaylistLevelsFoundationsVisible(GameState))

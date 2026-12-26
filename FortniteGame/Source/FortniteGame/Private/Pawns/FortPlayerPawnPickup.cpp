@@ -136,15 +136,17 @@ void AFortPlayerPawn::ServerHandlePickup_Implementation(AFortPickup* Pickup, flo
         UE_LOG(LogFortPickup, Warning, TEXT("Pickup: %s asked for %s"), *GetName(), Pickup ? L"a pickup that is pending kill" : L"no pickup");
         return;
     }
+    // Midas' Revenge's Shadows (14.40) feed on it instead. Before the blocked actions: the client's interaction (0x2448720)
+    // goes on past them when the component's IFortInterface_OverrideCanInteract (0x13BA270) says yes, and the feeding ability
+    // the player holds the button for blocks InteractUse itself, still active here as its request arrives (#1234).
+    if (UFortControllerComponent_ConsumePickups::TryConsumePickup(this, Pickup))
+    {
+        return;
+    }
     // The client asks it before it sends the RPC; asked again so a pawn that can't interact takes nothing.
     if (!CanInteractUse(this, Pickup))
     {
         UE_LOG(LogFortPickup, Log, TEXT("Pickup: %s can't interact (Gameplay.Action.Player.InteractUse is blocked), so doesn't take %s"), *GetName(), *Pickup->GetName());
-        return;
-    }
-    // Midas' Revenge's Shadows (14.40) feed on it instead.
-    if (UFortControllerComponent_ConsumePickups::TryConsumePickup(this, Pickup))
-    {
         return;
     }
     FFortItemEntry& Entry = Pickup->PrimaryPickupItemEntry;

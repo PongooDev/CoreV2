@@ -178,6 +178,8 @@ static int32_t ReturnSpectatorsToGame(AFortMinigame* Minigame);
 static bool StateChangedPassesMinigame();
 static void RecordPlayersBeforeMinigameStarted(AFortMinigame* Minigame);
 static void TransitionPlayersToMinigameStart(AFortMinigame* Minigame);
+static void LeaveVehicle(APawn* Pawn);
+static bool TeleportPlayerPawn(APawn* Pawn, const FVector& Location, const FRotator& Rotation);
 static void AdvanceTransitionNextTick(AFortMinigame* Minigame);
 static void AdvanceTransitionWhenArrived(AFortMinigame* Minigame, bool bForce);
 static bool ApplyClassSlotForPlayer(AFortMinigame* Minigame, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, bool bClearAllItems);
@@ -334,7 +336,7 @@ void AFortMinigame::TeleportPlayersToStartLocations()
         {
             continue;
         }
-        if (reinterpret_cast<AActor*>(Pawn)->TeleportTo(Location, Rotation))
+        if (TeleportPlayerPawn(Pawn, Location, Rotation))
         {
             ++Moved;
             // SpawnLocationSetting's Sky (#485): DetermineSpawnLocation gives a point in the air (GetAirSpawnLocation,
@@ -902,6 +904,28 @@ bool AFortMinigame::OverridePlayerSpawnLocation(APawn* PlayerPawn, AFortPlayerSt
     return true;
 }
 
+// Out of the seat before a game moves or holds a player. Epic's respawn gave them a new pawn, on foot; Core moves the same
+// one, and neither TeleportTo (14.50 rva 0x2AF0500) nor the volume manager up to 12.00 (AddOrRemovePawn, 10.40 0x1412140,
+// 12.00 0x1A75550, which goes by the vehicle's place) takes it out: it stayed the car's driver, and leaving the car later
+// put it back beside it. 14.50's volume manager (rva 0x239B350) forces the same exit on a rider who is off the island.
+static void LeaveVehicle(APawn* Pawn)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerPawn* const PlayerPawn = Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Pawn));
+    if (PlayerPawn && PlayerPawn->GetVehicleActor())
+    {
+        PlayerPawn->ServerOnExitVehicle();
+        UE_LOG(LogMinigame, Log, TEXT("Minigame: %s %s its vehicle before the game moves it"), *PlayerPawn->GetName(), PlayerPawn->GetVehicleActor() ? L"couldn't leave" : L"leaves");
+    }
+#endif
+}
+
+static bool TeleportPlayerPawn(APawn* Pawn, const FVector& Location, const FRotator& Rotation)
+{
+    LeaveVehicle(Pawn);
+    return reinterpret_cast<AActor*>(Pawn)->TeleportTo(Location, Rotation);
+}
+
 void AFortMinigame::RespawnMinigamePlayers()
 {
 #if WITH_SERVER_CODE
@@ -1004,6 +1028,8 @@ void AFortMinigame::RespawnMinigamePlayers()
         // controller's move input ignored, StopMovementImmediately, DisableMovement) stops it where it is, and its
         // bIsSkydiving keeps the skydive pose. HandleStateChangedForWarmup puts it back into the skydive's movement as
         // the warmup's end releases it.
+        // The seat goes before the hold: leaving it sets the movement mode too.
+        LeaveVehicle(Pawn);
         const bool bHold = bHoldInStasis;
         if (bHold && !bSkydive)
         {
@@ -1245,7 +1271,7 @@ void AFortMinigame::DelayedTeleportPlayer(AFortPlayerControllerAthena* PlayerCon
         UE_LOG(LogMinigame, Log, TEXT("Minigame: %s's game ended while %s was on the way to their start; they stay where they are"), *GetName(), *PlayerController->GetName());
         return;
     }
-    const bool bMoved = reinterpret_cast<AActor*>(Pawn)->TeleportTo(Location, Rotation);
+    const bool bMoved = TeleportPlayerPawn(Pawn, Location, Rotation);
     const bool bSkydive = bMoved && !bRespawningOnGround;
     if (bMoved)
     {
@@ -1986,14 +2012,14 @@ void AFortMinigame::PostGameResetPlayers()
                 APawn* ReadyPawn = WeakPawn.Get();
                 if (ReadyPawn && Ready->GetPawn() == ReadyPawn)
                 {
-                    reinterpret_cast<AActor*>(ReadyPawn)->TeleportTo(ReadyLocation, ReadyRotation);
+                    TeleportPlayerPawn(ReadyPawn, ReadyLocation, ReadyRotation);
                 }
             });
             ++Travelling;
         }
         else
         {
-            reinterpret_cast<AActor*>(Pawn)->TeleportTo(Location, Rotation);
+            TeleportPlayerPawn(Pawn, Location, Rotation);
         }
     }
     UE_LOG(LogMinigame, Log, TEXT("Minigame: %s resets its %d players after the game (%d of them spectators until now, %d out of its spawns): %d back on their team, %s"), *GetName(), Players,

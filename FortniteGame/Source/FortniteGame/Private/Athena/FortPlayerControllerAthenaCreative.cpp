@@ -898,6 +898,12 @@ AFortVolume* AFortPlayerControllerAthena::GetCreativeVolume()
 static bool TeleportPawnTo(AFortPlayerControllerAthena* PlayerController, const FVector& Location, const FRotator& Rotation, const wchar_t* Where)
 {
     AActor* Pawn = reinterpret_cast<AActor*>(PlayerController->GetPawn());
+    // On foot: TeleportTo leaves the pawn in its seat, still the vehicle's driver (see LeaveVehicle, FortMinigame.cpp).
+    AFortPlayerPawn* const PlayerPawn = Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Pawn));
+    if (PlayerPawn && PlayerPawn->GetVehicleActor())
+    {
+        PlayerPawn->ServerOnExitVehicle();
+    }
     const bool bMoved = Pawn && Pawn->TeleportTo(Location, Rotation);
     UE_LOG(LogFortCreative, Log, TEXT("Creative: %s %s %s (%.0f, %.0f, %.0f)"), *PlayerNameOf(PlayerController), bMoved ? L"goes to" : L"couldn't go to", Where, Location.X, Location.Y, Location.Z);
     return bMoved;

@@ -91,6 +91,11 @@ public:
     // The engine's inline AddLooseGameplayTag (UpdateTagMap): the tag's count on GameplayTagCountContainer goes up, and
     // OnTagUpdated runs when the tag is new. Server side; nothing where Finder::ResolveAshtonTeamTagLive found no parts.
     void AddLooseGameplayTag(const FGameplayTag& GameplayTag, int32_t Count = 1);
+    // Epic's names. The cue stays in ActiveGameplayCues until it is removed, with default parameters: the clients run its
+    // WhileActive on the avatar as it arrives and its Removed as it goes. Without Epic's extra multicast, which runs the cue's
+    // OnActive for who is there as it starts. Server side; nothing where the build doesn't reflect the container.
+    void AddGameplayCue(const FGameplayTag& GameplayCueTag);
+    void RemoveGameplayCue(const FGameplayTag& GameplayCueTag);
     static bool CanAddLooseGameplayTags()
     {
         return Natives::FGameplayTagCountContainer_UpdateTagCount && Natives::UAbilitySystemComponent_GameplayTagCountContainer > 0 && Natives::UAbilitySystemComponent_OnTagUpdatedIndex > 0;

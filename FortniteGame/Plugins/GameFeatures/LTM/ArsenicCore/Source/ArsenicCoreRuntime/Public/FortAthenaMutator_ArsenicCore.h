@@ -12,6 +12,7 @@
 
 class AController;
 class AFortAthenaMutator_ConsumePickups;
+class AFortAthenaVehicle;
 class AFortPlayerPawnAthena;
 class AFortPlayerStateAthena;
 class APlayerController;
@@ -47,6 +48,10 @@ public:
     // The claws' weapon, which the claws' gadget in GhostItemList equips. Nothing in the build reads it.
     DefineUProperty(UFortWeaponItemDefinition*, GhostWeaponItemDefinition)
     DefineUProperty(UObject*, GhostContrails)
+    // What a vehicle has while a Shadow drives it: GameplayCue.ArsenicCore.VehiclePossession, the purple glow and headlights
+    // (GCN_VehiclePossession, on the Valet cars' material only), and GE_ArsenicCore_VehiclePossession, a tag.
+    DefineUProperty(FGameplayTag, PossessionGameplayCueTagForVehicle)
+    DefineUProperty(TArray<UClass*>, PossessionGameplayEffectsForVehicle)
     // Replicated, all.
     DefineUProperty(TArray<AFortPlayerStateAthena*>, GhostPlayerStates)
     DefineUStructArrayProperty(FArsenicCoreHumanPawnData, HumanPlayerPawnDataList)
@@ -86,6 +91,16 @@ public:
 private:
     DECLARE_FUNCTION(execGetPopulationAndGhostHumanRatioInRadius);
     DECLARE_FUNCTION(execCreateGhostBotStimuliFromScream);
+    DECLARE_FUNCTION(execHandlePawnEnteredVehicleSeat);
+    DECLARE_FUNCTION(execHandlePawnExitedVehicleSeat);
+    static inline UFunction* HandlePawnEnteredVehicleSeatFunction = nullptr;
+    static inline UFunction* HandlePawnExitedVehicleSeatFunction = nullptr;
+    static void HookVehiclePossession();
+    // Core's names, all four.
+    void BindVehicles();
+    void BindVehicle(AFortAthenaVehicle* Vehicle);
+    void UpdateVehiclePossession(AFortAthenaVehicle* Vehicle, const AActor* LeavingPawn);
+    void SetVehiclePossessed(AFortAthenaVehicle* Vehicle, bool bPossessed);
     static bool HasBotScreamData();
 
     uint8_t GetGhostLostTeam();

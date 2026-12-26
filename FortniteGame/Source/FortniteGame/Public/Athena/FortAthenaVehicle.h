@@ -151,6 +151,10 @@ class AFortAthenaVehicle : public APawn
     // 13.00+: the seats' riders have left or taken one (dynamic; the vehicle's interface, the pawn, the seat).
     DefineUProperty(FMulticastScriptDelegate, OnPawnEnteredVehicleAtSeat)
     DefineUProperty(FMulticastScriptDelegate, OnPawnExitedVehicleFromSeat)
+    // The same for every seat, a change of seats too. 14.40 broadcasts the first from OnEnterVehicle (0x275E9D0) and the
+    // second from PostPawnExitSeat (0x2762250), which also runs after OnExitVehicle.
+    DefineUProperty(FMulticastScriptDelegate, OnPawnEnteredVehicleSeat)
+    DefineUProperty(FMulticastScriptDelegate, OnPawnExitedVehicleSeat)
     DefineUFunction(OnImpactDamageApplied)
     DefineUFunction(ModifyIncomingDamage)
     DefineUFunction(DestroyAllDamageableParts)
@@ -221,6 +225,7 @@ public:
     // Core's: AFortAthenaSKVehicle's SkeletalMesh, with the seats' sockets; null on a vehicle of another kind.
     USceneComponent* GetSkeletalMeshComponent() const;
     static bool HasSeatDelegates() { return StaticClass() && Member_OnPawnEnteredVehicleAtSeat.IsAvailable() && Member_OnPawnExitedVehicleFromSeat.IsAvailable() && FindStaticFunction_GetAllPassengers(); }
+    static bool HasEverySeatDelegates() { return StaticClass() && Member_OnPawnEnteredVehicleSeat.IsAvailable() && Member_OnPawnExitedVehicleSeat.IsAvailable() && HasGetPawnAtSeat(); }
     // Whether the vehicle has one of the tags; false where the build doesn't reflect its GameplayTags.
     bool HasAnyVehicleTag(const FGameplayTagContainer& Tags) const;
     void DestroyAllDamageableParts();

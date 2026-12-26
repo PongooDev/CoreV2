@@ -34,6 +34,32 @@ void UAbilitySystemComponent::AddLooseGameplayTag(const FGameplayTag& GameplayTa
     }
 }
 
+void UAbilitySystemComponent::AddGameplayCue(const FGameplayTag& GameplayCueTag)
+{
+#if WITH_SERVER_CODE
+    if (!HasActiveGameplayCues() || GameplayCueTag.TagName.IsNone())
+    {
+        return;
+    }
+    static_cast<FActiveGameplayCueContainer&>(ActiveGameplayCues).AddCue(GameplayCueTag);
+    if (AActor* const Owner = GetOwner())
+    {
+        Owner->ForceNetUpdate();
+    }
+#endif
+}
+
+void UAbilitySystemComponent::RemoveGameplayCue(const FGameplayTag& GameplayCueTag)
+{
+#if WITH_SERVER_CODE
+    AActor* const Owner = HasActiveGameplayCues() && static_cast<FActiveGameplayCueContainer&>(ActiveGameplayCues).RemoveCue(GameplayCueTag) ? GetOwner() : nullptr;
+    if (Owner)
+    {
+        Owner->ForceNetUpdate();
+    }
+#endif
+}
+
 FOnGameplayAttributeChange* UAbilitySystemComponent::RegisterGameplayAttributeEvent(FGameplayAttribute Attribute)
 {
     return HasGameplayAttributeEvents() ? static_cast<FActiveGameplayEffectsContainer&>(ActiveGameplayEffects).RegisterGameplayAttributeEvent(MoveTemp(Attribute)) : nullptr;

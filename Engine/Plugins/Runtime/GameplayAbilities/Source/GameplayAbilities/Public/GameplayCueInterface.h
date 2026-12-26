@@ -32,6 +32,19 @@ public:
         return NewCue;
     }
 
+    bool HasCue(const FGameplayTag& Tag)
+    {
+        TStructArray<FActiveGameplayCue>& Cues = GameplayCues;
+        for (int32_t Index = 0; Index < Cues.Num(); ++Index)
+        {
+            if (Cues[Index].GameplayCueTag == Tag)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // FActiveGameplayCueContainer::RemoveCue less its UpdateTagMap: the first cue with the tag goes.
     bool RemoveCue(const FGameplayTag& Tag)
     {

@@ -1,7 +1,10 @@
 #include "pch.h"
 #include "FortAthenaMutator_ArsenicCore.h"
+#include "AbilitySystemBlueprintLibrary.h"
+#include "AbilitySystemComponent.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
+#include "Athena/FortAthenaVehicle.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerPawnAthena.h"
@@ -45,6 +48,8 @@ static uint8_t (*ArsenicCoreCheckWinCondition)(AFortAthenaMutator_ArsenicCore* T
 static bool bChangingTeams = false;
 // Whose Logout runs: still in the PlayerArray, and part of the match no more.
 static TWeakObjectPtr<AController> LeavingPlayer;
+// The mutator whose BindVehicles listens to its world's spawns.
+static TWeakObjectPtr<AFortAthenaMutator_ArsenicCore> VehicleBinder;
 
 static AFortGameStateAthena* GameStateOf(const AFortAthenaMutator_ArsenicCore* Mutator)
 {
@@ -264,6 +269,7 @@ void AFortAthenaMutator_ArsenicCore::OnGamePhaseChanged(uint8_t NewPhase)
     {
         AddToParticipatingSquads(PlayerState);
     }
+    BindVehicles();
     UE_LOG(LogArsenicCore, Log, TEXT("Midas' Revenge: %d players in %d squads"), Participants.Num(), GetParticipatingSquads().Num());
 #endif
 }
@@ -314,6 +320,11 @@ void AFortAthenaMutator_ArsenicCore::AFortGameModeAthena_OnPawnDeathBeforeRespaw
 void AFortAthenaMutator_ArsenicCore::AFortGameModeAthena_OnPawnDeathNoRespawning(AFortPlayerPawnAthena* DeadPawn)
 {
 #if WITH_SERVER_CODE
+    // Eliminated at the wheel: the seat may not be left before the pawn goes.
+    if (AFortAthenaVehicle* const Vehicle = DeadPawn ? Cast<AFortAthenaVehicle>(reinterpret_cast<UObject*>(DeadPawn->GetVehicleActor())) : nullptr)
+    {
+        UpdateVehiclePossession(Vehicle, reinterpret_cast<const AActor*>(DeadPawn));
+    }
     EliminatePlayer(DeadPawn ? static_cast<AController*>(DeadPawn->Controller) : nullptr);
 #endif
 }
@@ -675,6 +686,148 @@ DEFINE_FUNCTION(AFortAthenaMutator_ArsenicCore::execCreateGhostBotStimuliFromScr
     P_NATIVE_END;
 }
 
+// Nothing in 14.40 reads PossessionGameplayCueTagForVehicle (+0x700) and PossessionGameplayEffectsForVehicle (+0x6F0) but
+// the constructor and destructor: the step that gives them to the vehicle is stripped, the clients' half (GCN_VehiclePossession)
+// is whole. Best guess at Epic's trigger: the vehicle's own seat events, for the driver only.
+void AFortAthenaMutator_ArsenicCore::BindVehicles()
+{
+#if WITH_SERVER_CODE
+    if (!HandlePawnEnteredVehicleSeatFunction || !HandlePawnExitedVehicleSeatFunction || VehicleBinder.Get() == this)
+    {
+        return;
+    }
+    VehicleBinder = this;
+    const TArray<AActor*> Vehicles = UGameplayStatics::GetAllActorsOfClass(this, AFortAthenaVehicle::StaticClass());
+    for (AActor* const Vehicle : Vehicles)
+    {
+        BindVehicle(static_cast<AFortAthenaVehicle*>(reinterpret_cast<UObject*>(Vehicle)));
+    }
+    const FDelegateHandle Handle = GetWorld()->AddOnActorSpawnedHandler(FOnActorSpawned::FDelegate::CreateLambda([WeakThis = TWeakObjectPtr<AFortAthenaMutator_ArsenicCore>(this)](AActor* Spawned)
+    {
+        AFortAthenaMutator_ArsenicCore* const Mutator = WeakThis.Get();
+        AFortAthenaVehicle* const Vehicle = Mutator ? Cast<AFortAthenaVehicle>(reinterpret_cast<UObject*>(Spawned)) : nullptr;
+        if (Vehicle)
+        {
+            Mutator->BindVehicle(Vehicle);
+        }
+    }));
+    UE_LOG(LogArsenicCore, Log, TEXT("Midas' Revenge: a Shadow's vehicle glows, %d vehicles so far%s"), Vehicles.Num(), Handle.IsValid() ? TEXT("") : TEXT(" (later ones don't: the world's OnActorSpawned wasn't found)"));
+#endif
+}
+
+void AFortAthenaMutator_ArsenicCore::BindVehicle(AFortAthenaVehicle* Vehicle)
+{
+#if WITH_SERVER_CODE
+    FMulticastScriptDelegate& OnEntered = Vehicle->OnPawnEnteredVehicleSeat;
+    OnEntered.AddUniqueDynamic(this, HandlePawnEnteredVehicleSeatFunction->GetFName());
+    FMulticastScriptDelegate& OnExited = Vehicle->OnPawnExitedVehicleSeat;
+    OnExited.AddUniqueDynamic(this, HandlePawnExitedVehicleSeatFunction->GetFName());
+    // OnExitVehicle's (14.40 0x275F0C0), the same parameters: for who gets out instead of changing seats.
+    FMulticastScriptDelegate& OnLeft = Vehicle->OnPawnExitedVehicleFromSeat;
+    OnLeft.AddUniqueDynamic(this, HandlePawnExitedVehicleSeatFunction->GetFName());
+#endif
+}
+
+// LeavingPawn: on its way out, whether or not its seat is empty yet.
+void AFortAthenaMutator_ArsenicCore::UpdateVehiclePossession(AFortAthenaVehicle* Vehicle, const AActor* LeavingPawn)
+{
+#if WITH_SERVER_CODE
+    if (!HandlePawnExitedVehicleSeatFunction)
+    {
+        return;
+    }
+    // The driver's seat is 0 (the vehicle interface's own check, 14.40 0x1065170).
+    AFortPawn* const Driver = Vehicle->GetPawnAtSeat(0);
+    AFortPlayerStateAthena* const PlayerState = Driver && reinterpret_cast<const AActor*>(Driver) != LeavingPawn ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Driver->PlayerState))) : nullptr;
+    const UArsenicCorePlayerComponent* const Component = UArsenicCorePlayerComponent::FindFor(ControllerOf(PlayerState));
+    SetVehiclePossessed(Vehicle, Component && Component->GetStatus() == EArsenicCorePlayerStatus::Ghost);
+#endif
+}
+
+void AFortAthenaMutator_ArsenicCore::SetVehiclePossessed(AFortAthenaVehicle* Vehicle, bool bPossessed)
+{
+#if WITH_SERVER_CODE
+    UAbilitySystemComponent* const AbilitySystem = UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Vehicle);
+    const FGameplayTag CueTag = PossessionGameplayCueTagForVehicle;
+    if (!AbilitySystem || CueTag.TagName.IsNone() || static_cast<FActiveGameplayCueContainer&>(AbilitySystem->ActiveGameplayCues).HasCue(CueTag) == bPossessed)
+    {
+        return;
+    }
+    const TArray<UClass*>& Effects = PossessionGameplayEffectsForVehicle;
+    for (UClass* const Effect : Effects)
+    {
+        if (Effect && bPossessed)
+        {
+            AbilitySystem->BP_ApplyGameplayEffectToSelf(Effect, 0.0f);
+        }
+        else if (Effect)
+        {
+            AbilitySystem->RemoveActiveGameplayEffectBySourceEffect(Effect);
+        }
+    }
+    if (bPossessed)
+    {
+        AbilitySystem->AddGameplayCue(CueTag);
+    }
+    else
+    {
+        AbilitySystem->RemoveGameplayCue(CueTag);
+    }
+    UE_LOG(LogArsenicCore, Log, TEXT("Midas' Revenge: %s is %s"), *Vehicle->GetName(), bPossessed ? TEXT("driven by a Shadow, and glows") : TEXT("no longer driven by a Shadow"));
+#endif
+}
+
+// Both seat events: the vehicle (a script interface, its object first), the pawn and the seat.
+DEFINE_FUNCTION(AFortAthenaMutator_ArsenicCore::execHandlePawnEnteredVehicleSeat)
+{
+    static UProperty* const VehicleProperty = HandlePawnEnteredVehicleSeatFunction->FindPropertyByName(FName(L"Vehicle", FNAME_Find));
+    UObject* const Vehicle = P_STACK.Locals && VehicleProperty ? *VehicleProperty->ContainerPtrToValuePtr<UObject*>(P_STACK.Locals) : nullptr;
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    if (AFortAthenaVehicle* const AthenaVehicle = Cast<AFortAthenaVehicle>(Vehicle))
+    {
+        static_cast<AFortAthenaMutator_ArsenicCore*>(Context)->UpdateVehiclePossession(AthenaVehicle, nullptr);
+    }
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(AFortAthenaMutator_ArsenicCore::execHandlePawnExitedVehicleSeat)
+{
+    static UProperty* const VehicleProperty = HandlePawnExitedVehicleSeatFunction->FindPropertyByName(FName(L"Vehicle", FNAME_Find));
+    static UProperty* const PawnProperty = HandlePawnExitedVehicleSeatFunction->FindPropertyByName(FName(L"PlayerPawn", FNAME_Find));
+    static UProperty* const SeatProperty = HandlePawnExitedVehicleSeatFunction->FindPropertyByName(FName(L"SeatIndex", FNAME_Find));
+    const bool bHasParams = P_STACK.Locals && VehicleProperty && PawnProperty && SeatProperty;
+    UObject* const Vehicle = bHasParams ? *VehicleProperty->ContainerPtrToValuePtr<UObject*>(P_STACK.Locals) : nullptr;
+    const AActor* const Pawn = bHasParams ? *PawnProperty->ContainerPtrToValuePtr<AActor*>(P_STACK.Locals) : nullptr;
+    const int32_t SeatIndex = bHasParams ? *SeatProperty->ContainerPtrToValuePtr<int32_t>(P_STACK.Locals) : -1;
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    // Who left another seat may be the driver by now.
+    AFortAthenaVehicle* const AthenaVehicle = Cast<AFortAthenaVehicle>(Vehicle);
+    if (AthenaVehicle && SeatIndex == 0)
+    {
+        static_cast<AFortAthenaMutator_ArsenicCore*>(Context)->UpdateVehiclePossession(AthenaVehicle, Pawn);
+    }
+    P_NATIVE_END;
+}
+
+void AFortAthenaMutator_ArsenicCore::HookVehiclePossession()
+{
+#if WITH_SERVER_CODE
+    const bool bAvailable = Member_PossessionGameplayCueTagForVehicle.IsAvailable() && Member_PossessionGameplayEffectsForVehicle.IsAvailable() && AFortAthenaVehicle::HasSeatDelegates() && AFortAthenaVehicle::HasEverySeatDelegates()
+        && UAbilitySystemComponent::StaticClass() && UAbilitySystemComponent::HasActiveGameplayCues();
+    const UFunction* const EnteredSignature = bAvailable ? AFortAthenaVehicle::StaticClass()->FindDelegateSignature(L"OnPawnEnteredVehicleSeat") : nullptr;
+    const UFunction* const ExitedSignature = bAvailable ? AFortAthenaVehicle::StaticClass()->FindDelegateSignature(L"OnPawnExitedVehicleSeat") : nullptr;
+    if (EnteredSignature && ExitedSignature)
+    {
+        HandlePawnEnteredVehicleSeatFunction = StaticClass()->AddNativeFunction(L"HandlePawnEnteredVehicleSeat", &execHandlePawnEnteredVehicleSeat, EnteredSignature);
+        HandlePawnExitedVehicleSeatFunction = StaticClass()->AddNativeFunction(L"HandlePawnExitedVehicleSeat", &execHandlePawnExitedVehicleSeat, ExitedSignature);
+    }
+    const bool bRestored = HandlePawnEnteredVehicleSeatFunction && HandlePawnExitedVehicleSeatFunction;
+    UE_LOG(LogArsenicCore, Log, TEXT("Finder: AFortAthenaMutator_ArsenicCore's possessed vehicles are stripped, %s"), bRestored ? TEXT("restored") : TEXT("not restored (a member, a seat event or AddNativeFunction is missing)"));
+#endif
+}
+
 void AFortAthenaMutator_ArsenicCore::SetEliminatedWinners()
 {
 #if WITH_SERVER_CODE
@@ -877,6 +1030,7 @@ void AFortAthenaMutator_ArsenicCore::HookVTables()
     Hooks::SwapVTable(L"AFortAthenaMutator_ArsenicCore::FortGameModeAthena_OnFinishRestartPlayer", VTable, RestartIndex, reinterpret_cast<void*>(&OnFinishRestartPlayerHK), reinterpret_cast<void**>(&ArsenicCoreOnFinishRestartPlayer));
     Hooks::SwapVTable(L"AFortAthenaMutator_ArsenicCore::FortGameModeAthena_CheckWinConditionOnPlayerRemoval", VTable, WinIndex, reinterpret_cast<void*>(&CheckWinConditionOnPlayerRemovalHK), reinterpret_cast<void**>(&ArsenicCoreCheckWinCondition));
     Hooks::SwapVTable(L"AFortAthenaMutator_ArsenicCore::AFortGameModeAthena_OnLogout", VTable, LogoutIndex, reinterpret_cast<void*>(&OnLogoutHK), reinterpret_cast<void**>(&ArsenicCoreOnLogout));
+    HookVehiclePossession();
     UArsenicCorePlayerComponent::HookVTables();
     AFortAthenaMutator_ConsumePickups::HookVTables(NoRespawningIndex);
     AFortAthenaMutator_ConsumePickups_ArsenicCore::HookNatives();

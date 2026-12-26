@@ -312,7 +312,8 @@ static int32_t CullContainers(const TArray<ABuildingContainer*>& Containers, int
     return Destroyed;
 }
 
-// The placed containers of ContainerClass that still stand, without the children that are of an Excluded class.
+// The placed containers of ContainerClass that still stand, without the children that are of an Excluded class: a child
+// of ContainerClass, not a parent (15.00's spawn infos have Tiered_Safe_Athena and its parent Tiered_Chest_Athena).
 static TArray<ABuildingContainer*> GetStandingContainers(const TArray<ABuildingContainer*>& PlacedContainers, UClass* ContainerClass, const TArray<UClass*>& Excluded)
 {
     TArray<ABuildingContainer*> Containers;
@@ -320,7 +321,7 @@ static TArray<ABuildingContainer*> GetStandingContainers(const TArray<ABuildingC
     {
         // An earlier spawn percent may have taken it.
         if (!Container->IsPendingKill() && Container->IsA(ContainerClass) && !Container->bDestroyed
-            && !Excluded.ContainsByPredicate([Container, ContainerClass](UClass* Other) { return Other && Other != ContainerClass && Container->IsA(Other); }))
+            && !Excluded.ContainsByPredicate([Container, ContainerClass](UClass* Other) { return Other && Other != ContainerClass && Other->IsChildOf(ContainerClass) && Container->IsA(Other); }))
         {
             Containers.Add(Container);
         }

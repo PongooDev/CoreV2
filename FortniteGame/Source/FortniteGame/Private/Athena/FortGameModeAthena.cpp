@@ -1516,8 +1516,9 @@ namespace
         // The accounts it reports and their match, to tell the players still here.
         TArray<FString> Reported;
         FWeakObjectPtr GameMode;
-        // A kept report's file, for the server's next start, and when it was made. The file stays open while this server has
-        // the report: no other server can open it, and it is free again once this process ends, however it does.
+        // The report's file, for the server's next start, from its sending until its answer (to a backend that counts it once,
+        // else only once it is kept), and when it was made. The file stays open while this server has the report: no other
+        // server can open it, and it is free again once this process ends, however it does.
         FString Path;
         HANDLE File = INVALID_HANDLE_VALUE;
         FDateTime Made;
@@ -1558,8 +1559,9 @@ static FString MatchReportsDirectory()
 static void SaveMatchReport(FMatchReport& Report)
 {
     static int32_t NumSaved = 0;
+    static bool bWarned = false;
     const FString Directory = MatchReportsDirectory();
-    if (Directory.IsEmpty())
+    if (Directory.IsEmpty() || Report.File != INVALID_HANDLE_VALUE)
     {
         return;
     }
@@ -1572,7 +1574,9 @@ static void SaveMatchReport(FMatchReport& Report)
     DWORD Written = 0;
     if (Report.File == INVALID_HANDLE_VALUE || !WriteFile(Report.File, Utf8.Get(), Size, &Written, nullptr) || Written != Size)
     {
-        UE_LOG(LogFortGameModeAthena, Warning, TEXT("%s: can't save %s (error %u), so they are lost if the server closes before the backend is back"), *Report.What, *Report.Path, GetLastError());
+        const DWORD Error = GetLastError();
+        UE_CLOG(!bWarned, LogFortGameModeAthena, Warning, TEXT("%s: can't save %s (error %u), so reports are lost if the server closes before the backend has them"), *Report.What, *Report.Path, Error);
+        bWarned = true;
     }
 }
 
@@ -1731,13 +1735,13 @@ static void MatchReportAnswered(const TSharedPtr<FMatchReport, ESPMode::ThreadSa
     }
     else if (bAgain)
     {
-        Report->Made = FDateTime::UtcNow();
         UE_LOG(LogFortGameModeAthena, Warning, TEXT("%s: the backend didn't take them (HTTP %u), so they are kept and sent again"), *Report->What, Status);
         KeepMatchReport(Report);
         return;
     }
     else
     {
+        DeleteMatchReport(*Report);
         if (bRecorded)
         {
             // The backend is there: no need to wait for the timer.
@@ -1750,6 +1754,16 @@ static void MatchReportAnswered(const TSharedPtr<FMatchReport, ESPMode::ThreadSa
 
 static void SendMatchReport(const TSharedPtr<FMatchReport, ESPMode::ThreadSafe>& Report, bool bKept)
 {
+    if (!bKept)
+    {
+        Report->Made = FDateTime::UtcNow();
+        // A server closed before the answer leaves the file to its next start, which sends the report again: only to a
+        // backend that counts it once, as it may have it already.
+        if (Report->IsResults() ? bBackendCountsResultsOnce : bBackendCountsProgressOnce)
+        {
+            SaveMatchReport(*Report);
+        }
+    }
     FString Body = Report->Body;
     if (Report->Url.Contains(L"/UpdateQuests?"))
     {

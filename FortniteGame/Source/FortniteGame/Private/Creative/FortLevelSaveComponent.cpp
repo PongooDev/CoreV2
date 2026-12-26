@@ -2849,6 +2849,142 @@ static const TArray<FPlaysetLevel>& GetPlaysetLevels()
 // The playsets no level fits: asked for on every throw, they aren't searched for again.
 static TSet<FName> UnmatchedPlaysets;
 
+// Whether a playset is a gallery ("CP_HeroVillain_Lair_Gallery_a", "PG_Obstacle_L_Course_A_G", "PG_RetailRow_L_Noms_GP"):
+// pieces to pick from, which needn't stand together.
+static bool IsGalleryKey(const FString& Key)
+{
+    return Key.Contains(L"gallery") || Key.Contains(L"_g_") || Key.EndsWith(L"_g") || Key.EndsWith(L"_gp");
+}
+
+// Pieces of a level that has more of them than a playset wants.
+struct FPlaysetPieces
+{
+    TArray<AActor*> Actors;
+    // The box their places take, and how far from its middle they are (the squares' sum).
+    FVector Min;
+    FVector Max;
+    float Spread = 0.0f;
+
+    // Whether each stands within a tile and a half of the next.
+    bool AreJoined() const;
+};
+
+static FVector GetPieceLocation(const AActor* Actor)
+{
+    return Actor->GetRootComponent()->RelativeLocation;
+}
+
+static void GetPlacesBox(const TArray<AActor*>& Actors, FVector& OutMin, FVector& OutMax)
+{
+    OutMin = OutMax = GetPieceLocation(Actors[0]);
+    for (const AActor* const Actor : Actors)
+    {
+        const FVector Location = GetPieceLocation(Actor);
+        OutMin = FVector(FMath::Min(OutMin.X, Location.X), FMath::Min(OutMin.Y, Location.Y), FMath::Min(OutMin.Z, Location.Z));
+        OutMax = FVector(FMath::Max(OutMax.X, Location.X), FMath::Max(OutMax.Y, Location.Y), FMath::Max(OutMax.Z, Location.Z));
+    }
+}
+
+bool FPlaysetPieces::AreJoined() const
+{
+    constexpr float MaxGap = 768.0f;
+    TArray<AActor*> Left = Actors;
+    TArray<AActor*> Reached;
+    Reached.Add(Left[0]);
+    Left.RemoveAt(0);
+    for (int32_t Index = 0; Index < Reached.Num(); ++Index)
+    {
+        for (int32_t Other = Left.Num() - 1; Other >= 0; --Other)
+        {
+            if (FVector::DistSquared(GetPieceLocation(Reached[Index]), GetPieceLocation(Left[Other])) <= MaxGap * MaxGap)
+            {
+                Reached.Add(Left[Other]);
+                Left.RemoveAt(Other);
+            }
+        }
+    }
+    return Left.Num() == 0;
+}
+
+// The tightest pieces with as many of each class as wanted: around every actor of the rarest class the nearest of each, and
+// again around the middle of those.
+static FPlaysetPieces FindTightestPieces(const ULevel* Level, const TMap<FName, int32_t>& Wanted)
+{
+    struct FClassActors
+    {
+        int32_t NumWanted = 0;
+        TArray<AActor*> Actors;
+    };
+    TArray<FClassActors> Classes;
+    TMap<FName, int32_t> IndexOfClass;
+    for (AActor* const Actor : Level->GetActors())
+    {
+        const FName ClassName = Actor ? Actor->GetClass()->GetFName() : FName();
+        const int32_t NumWanted = Actor && Actor->GetRootComponent() ? Wanted.FindRef(ClassName) : 0;
+        if (NumWanted <= 0)
+        {
+            continue;
+        }
+        const int32_t* const Known = IndexOfClass.Find(ClassName);
+        const int32_t Index = Known ? *Known : Classes.Emplace();
+        if (!Known)
+        {
+            IndexOfClass.Add(ClassName, Index);
+        }
+        Classes[Index].NumWanted = NumWanted;
+        Classes[Index].Actors.Add(Actor);
+    }
+
+    FPlaysetPieces Best;
+    int32_t Rarest = 0;
+    for (int32_t Index = 1; Index < Classes.Num(); ++Index)
+    {
+        // The fewest for each one wanted, then the fewest.
+        const int32_t This = Classes[Index].Actors.Num() * Classes[Rarest].NumWanted;
+        const int32_t Other = Classes[Rarest].Actors.Num() * Classes[Index].NumWanted;
+        if (This < Other || (This == Other && Classes[Index].Actors.Num() < Classes[Rarest].Actors.Num()))
+        {
+            Rarest = Index;
+        }
+    }
+    for (int32_t Seed = 0; Classes.Num() > 0 && Seed < Classes[Rarest].Actors.Num(); ++Seed)
+    {
+        FVector Middle = GetPieceLocation(Classes[Rarest].Actors[Seed]);
+        for (int32_t Pass = 0; Pass < 4; ++Pass)
+        {
+            FPlaysetPieces Pieces;
+            for (const FClassActors& Class : Classes)
+            {
+                TArray<AActor*> Left = Class.Actors;
+                for (int32_t Count = 0; Count < Class.NumWanted && Left.Num() > 0; ++Count)
+                {
+                    int32_t Nearest = 0;
+                    for (int32_t Index = 1; Index < Left.Num(); ++Index)
+                    {
+                        if (FVector::DistSquared(GetPieceLocation(Left[Index]), Middle) < FVector::DistSquared(GetPieceLocation(Left[Nearest]), Middle))
+                        {
+                            Nearest = Index;
+                        }
+                    }
+                    Pieces.Actors.Add(Left[Nearest]);
+                    Left.RemoveAt(Nearest);
+                }
+            }
+            GetPlacesBox(Pieces.Actors, Pieces.Min, Pieces.Max);
+            Middle = (Pieces.Min + Pieces.Max) * 0.5f;
+            for (const AActor* const Actor : Pieces.Actors)
+            {
+                Pieces.Spread += FVector::DistSquared(GetPieceLocation(Actor), Middle);
+            }
+            if (Best.Actors.Num() == 0 || Pieces.Spread < Best.Spread)
+            {
+                Best = MoveTemp(Pieces);
+            }
+        }
+    }
+    return Best;
+}
+
 // The search for the level a playset was made from: the candidates by name (the constructor), each one's contents once it is
 // loaded (AddLevel), and the record out of the best (MakeRecord).
 class FPlaysetLevelSearch
@@ -2886,6 +3022,12 @@ private:
     FString SourcePath;
     int32_t BestFound = 0;
     int32_t BestOthers = 0;
+    // How well the source fits: a level with just what is wanted (2), one with more of it that has the pieces standing
+    // together (1), one whose pieces can't be told apart (0), which is placed as a whole.
+    int32_t BestRank = 0;
+    bool bGallery = false;
+    // The source's pieces to take, empty for all.
+    FPlaysetPieces Pieces;
 
     void SetSource(ULevel* Level);
 };
@@ -2917,6 +3059,7 @@ FPlaysetLevelSearch::FPlaysetLevelSearch(UFortPlaysetItemDefinition* InPlayset) 
     // Kevin_Floating_Island_105x105_Mesh), so there the shared words count first. An island of one actor (the settings
     // machine: FlatGrid) can't be told from the others, so it gets none.
     const FString Key = PlaysetLevelKey(Playset->GetName());
+    bGallery = IsGalleryKey(Key);
     const FString GroundKey = PlaysetLevelKey(GroundPath.Mid(GroundPath.Find(L".", ESearchCase::CaseSensitive, ESearchDir::FromEnd) + 1));
     const TArray<FString> Words = DistinctiveWords(Key, bIsland);
     const TArray<FString> GroundWords = DistinctiveWords(GroundKey, true);
@@ -3016,12 +3159,27 @@ void FPlaysetLevelSearch::AddLevel(UWorld* CandidateWorld)
     // Another island's level may hold all of a small island's classes and much more (the Military island's, the Tropical's).
     const bool bFits = !bIsland && Distance == 0 ? NumFound * 2 >= NumWanted
         : NumFound * 100 >= NumWanted * 95 && (!bIsland || NumOthers <= NumFound);
-    if (bFits && (!Source || NumFound > BestFound || (NumFound == BestFound && NumOthers < BestOthers)))
+    if (bFits)
     {
-        SetSource(Level);
-        SourcePath = CandidatePath;
-        BestFound = NumFound;
-        BestOthers = NumOthers;
+        // A small playset may only be found inside a larger one's level (14.50: PG_Obstacle_S_2_Ramp_A's 10 pieces among the
+        // 152 of their classes in PG_Obstacle_L_Course_A).
+        FPlaysetPieces Tightest;
+        int32_t Rank = 2;
+        if (!bIsland && Distance != 0 && !bOnlyWanted)
+        {
+            Tightest = FindTightestPieces(Level, Wanted);
+            Rank = Tightest.Actors.Num() > 0 && (bGallery || Tightest.AreJoined()) ? 1 : 0;
+        }
+        const bool bNearer = Rank == 1 ? Tightest.Spread < Pieces.Spread : NumOthers < BestOthers;
+        if (!Source || Rank > BestRank || (Rank == BestRank && (NumFound > BestFound || (NumFound == BestFound && bNearer))))
+        {
+            SetSource(Level);
+            SourcePath = CandidatePath;
+            BestFound = NumFound;
+            BestOthers = NumOthers;
+            BestRank = Rank;
+            Pieces = Rank == 1 ? MoveTemp(Tightest) : FPlaysetPieces();
+        }
     }
     // Every actor there and none of them too often (the rest is the level's own: its settings, brush and lights): it is
     // the one, without loading the others.
@@ -3058,10 +3216,29 @@ bool FPlaysetLevelSearch::MakeRecord()
     int32_t NumRead = 0;
     int32_t NumMisplaced = 0;
     FString Refused;
+    // Pieces out of a larger level are moved, by whole tiles, to the corner that level itself begins at: levels stand on the
+    // ground beside their origin. AddActorToSave adds the offset.
+    FVector Offset(0.0f, 0.0f, 0.0f);
+    if (Pieces.Actors.Num() > 0)
+    {
+        TArray<AActor*> All;
+        for (AActor* const Actor : Source->GetActors())
+        {
+            if (Actor && Actor->GetRootComponent() && Wanted.Contains(Actor->GetClass()->GetFName()))
+            {
+                All.Add(Actor);
+            }
+        }
+        FVector Min;
+        FVector Max;
+        GetPlacesBox(All, Min, Max);
+        const auto WholeTiles = [](float Distance, float Tile) { return static_cast<float>(FMath::RoundToInt(Distance / Tile)) * Tile; };
+        Offset = FVector(WholeTiles(Max.X - Pieces.Max.X, 512.0f), WholeTiles(Min.Y - Pieces.Min.Y, 512.0f), WholeTiles(Min.Z - Pieces.Min.Z, 384.0f));
+    }
     for (AActor* const Actor : Source->GetActors())
     {
         USceneComponent* const Root = Actor ? Actor->GetRootComponent() : nullptr;
-        if (!Record || !Root || !Wanted.Contains(Actor->GetClass()->GetFName()))
+        if (!Record || !Root || !Wanted.Contains(Actor->GetClass()->GetFName()) || (Pieces.Actors.Num() > 0 && !Pieces.Actors.Contains(Actor)))
         {
             continue;
         }
@@ -3082,7 +3259,7 @@ bool FPlaysetLevelSearch::MakeRecord()
             ++NumMisplaced;
             continue;
         }
-        if (Natives::ULevelSaveRecord_AddActorToSave(Record, Actor, FVector(0.0f, 0.0f, 0.0f)))
+        if (Natives::ULevelSaveRecord_AddActorToSave(Record, Actor, Offset))
         {
             ++NumSaved;
         }
@@ -3105,6 +3282,15 @@ bool FPlaysetLevelSearch::MakeRecord()
     // would load it again without the record.
     Playset->AddToRoot();
     UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %s's record made from %s: %d of its %d actors (%d there%s)"), *Playset->GetName(), *SourcePath, NumSaved, NumWanted, NumRead, *Refused);
+    if (Pieces.Actors.Num() > 0)
+    {
+        const FVector Size = Pieces.Max - Pieces.Min;
+        UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %s is part of that level: its tightest pieces, %.0f x %.0f x %.0f, moved by %.0f %.0f %.0f"), *Playset->GetName(), Size.X, Size.Y, Size.Z, Offset.X, Offset.Y, Offset.Z);
+    }
+    else if (BestRank == 0)
+    {
+        UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %s is part of that level, but its pieces can't be told from the others, so all of them are placed"), *Playset->GetName());
+    }
     return true;
 }
 

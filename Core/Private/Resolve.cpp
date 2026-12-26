@@ -26233,6 +26233,17 @@ bool Finder::ResolvePurchaseFlowConfig()
             break;
         }
     }
+    // 15.00 (CL-14835335 0x29E89C5) loads the section's name first: lea r8, [L"EpicPurchaseFlow"]; lea rsi, [GGameIni];
+    // ...; call GetStr.
+    for (const std::pair<uintptr_t, uintptr_t>& Reference : SectionLea && !GameIni ? Finder::DecodedRipReferences(Registration) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        if (Reference.first > SectionLea && Reference.first - SectionLea <= 0x10 && (Byte(Reference.first) == 0x48 || Byte(Reference.first) == 0x4C) && Byte(Reference.first + 1) == 0x8D
+            && IsWritableData(Reference.second) && Reference.second != Config)
+        {
+            GameIni = Reference.second;
+            break;
+        }
+    }
     uintptr_t GetStr = 0;
     for (const std::pair<uintptr_t, uintptr_t>& Call : SectionLea ? Finder::DecodedDirectCalls(Registration) : std::vector<std::pair<uintptr_t, uintptr_t>>())
     {

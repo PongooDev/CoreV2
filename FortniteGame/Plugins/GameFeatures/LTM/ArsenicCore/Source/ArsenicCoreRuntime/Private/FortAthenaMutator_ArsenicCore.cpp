@@ -499,6 +499,23 @@ void AFortAthenaMutator_ArsenicCore::SetUpGhost(AController* Controller)
 #endif
 }
 
+// A Shadow's spawner data (RespawnSpawnerDataClass, BP_AISpawnerData_Phoebe_Arsenic_Ghost) sets the bot up only after
+// FortGameModeAthena_OnFinishRestartPlayer, and its inherited inventory component gives every new pawn the pickaxe. With one in a
+// slot the ghosts' own MeleeAttack evaluator (14.40 0x1F92A90) refuses the claws: it takes a gadget's weapon for its attack
+// only while no slot has a melee weapon (0x1D80740).
+void AFortAthenaMutator_ArsenicCore::OnBotInventoryInitialized(AController* Bot)
+{
+#if WITH_SERVER_CODE
+    const UArsenicCorePlayerComponent* const Component = UArsenicCorePlayerComponent::FindFor(Bot);
+    AFortAthenaMutator_ArsenicCore* const Mutator = Component && Component->GetStatus() == EArsenicCorePlayerStatus::Ghost ? static_cast<AFortAthenaMutator_ArsenicCore*>(Component->ManagingMutator) : nullptr;
+    AFortAthenaAIBotController* const BotController = Mutator && Member_GhostWeaponItemDefinition.IsAvailable() ? Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(Bot)) : nullptr;
+    if (BotController)
+    {
+        BotController->ReplacePickaxe(Mutator->GhostWeaponItemDefinition);
+    }
+#endif
+}
+
 void AFortAthenaMutator_ArsenicCore::SetEliminatedWinners()
 {
 #if WITH_SERVER_CODE

@@ -74,6 +74,7 @@
 #include "Player/FortControllerComponent_PerkSystem.h"
 #if WITH_SERVER_CODE
 #include "ArsenicCorePlayerComponent.h"
+#include "FortAthenaMutator_ArsenicCore.h"
 #include "FortAthenaMutator_CobaltHighTower.h"
 #include "FortAthenaMutator_Hydrogen.h"
 #include "FortAthenaMutator_InventoryOverride_CobaltHighTower.h"
@@ -486,6 +487,7 @@ void AFortAthenaAIBotController::InitializeInventory(const FScriptArray& ItemLis
     static UFunction* const GetInventoryItems = InventoryComponentClass ? InventoryComponentClass->FindFunctionByName(FName(L"GetInventoryItems", FNAME_Find)) : nullptr;
     static UProperty* const ListProperty = GetInventoryItems ? GetInventoryItems->FindPropertyByName(FName(L"OutList", FNAME_Find)) : nullptr;
     const FBotItemGrant Grant = GiveBotItems(this, StartupItemsOf(ItemList, ListProperty));
+    AFortAthenaMutator_ArsenicCore::OnBotInventoryInitialized(this);
 
     // The look: 21.40 puts the loadout's parts on the player state as the spawner's cosmetic component's OnSpawned ends
     // (UFortAthenaAISpawnerDataComponent_AIBotCosmeticBase::OnSpawned 0x153640AA0, AFortPlayerState::
@@ -1909,6 +1911,47 @@ void AFortAthenaAIBotController::SwapGrantedItems(const TArray<UFortWeaponItemDe
     if (bEquip && BotPawn && FirstGiven)
     {
         BotPawn->EquipWeaponDefinition(FirstGiven, FirstGivenGuid);
+    }
+#endif
+}
+
+void AFortAthenaAIBotController::ReplacePickaxe(UFortWeaponItemDefinition* GadgetWeapon)
+{
+#if WITH_SERVER_CODE
+    AFortInventory* const BotInventory = HasInventory() ? static_cast<AFortInventory*>(Inventory) : nullptr;
+    AFortPawn* const BotPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Pawn)));
+    if (!GadgetWeapon || !BotInventory || !BotPawn)
+    {
+        return;
+    }
+    UFortWorldItem* GadgetItem = nullptr;
+    TArray<UFortWeaponItemDefinition*> Pickaxes;
+    for (UFortWorldItem* Item : static_cast<FFortItemList&>(BotInventory->Inventory).ItemInstances)
+    {
+        UFortItemDefinition* const Definition = DefinitionOf(Item);
+        if (GadgetWeaponOf(Definition) == GadgetWeapon)
+        {
+            GadgetItem = Item;
+        }
+        else if (UFortWeaponItemDefinition* const Pickaxe = IsHarvestingTool(Definition) ? Cast<UFortWeaponItemDefinition>(Definition) : nullptr)
+        {
+            Pickaxes.AddUnique(Pickaxe);
+        }
+    }
+    if (!GadgetItem)
+    {
+        UE_LOG(LogAthenaBots, Warning, TEXT("Phoebe: %s has no gadget for %s and keeps its pickaxe"), *GetName(), *reinterpret_cast<UObject*>(GadgetWeapon)->GetName());
+        return;
+    }
+    // In hand first, as in ResetInventory.
+    AFortWeapon* const Equipped = BotPawn->EquipWeaponDefinition(GadgetWeapon, static_cast<FFortItemEntry&>(GadgetItem->ItemEntry).ItemGuid);
+    SwapGrantedItems(Pickaxes, TArray<UFortWeaponItemDefinition*>(), false);
+    static int32_t Logged = 0;
+    if (Logged < 12)
+    {
+        ++Logged;
+        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s gives up %d pickaxe(s) for %s, %s in hand"), *GetName(), Pickaxes.Num(), *reinterpret_cast<UObject*>(GadgetWeapon)->GetName(),
+            *GetNameSafe(reinterpret_cast<UObject*>(Equipped)));
     }
 #endif
 }

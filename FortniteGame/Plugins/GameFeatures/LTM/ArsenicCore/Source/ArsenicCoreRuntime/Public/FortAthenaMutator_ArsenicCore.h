@@ -13,6 +13,7 @@ class AFortAthenaMutator_ConsumePickups;
 class AFortPlayerPawnAthena;
 class AFortPlayerStateAthena;
 class APlayerController;
+class UFortWeaponItemDefinition;
 
 struct FArsenicCoreHumanPawnData
 {
@@ -38,6 +39,8 @@ public:
     DefineUProperty(UClass*, ArsenicCorePlayerComponentClass)
     DefineUProperty(AFortAthenaMutator_ConsumePickups*, ConsumePickupsMutator)
     DefineUStructArrayProperty(FItemAndCount, GhostItemList)
+    // The claws' weapon, which the claws' gadget in GhostItemList equips. Nothing in the build reads it.
+    DefineUProperty(UFortWeaponItemDefinition*, GhostWeaponItemDefinition)
     DefineUProperty(UObject*, GhostContrails)
     // Replicated, all.
     DefineUProperty(TArray<AFortPlayerStateAthena*>, GhostPlayerStates)
@@ -53,6 +56,8 @@ public:
     void AFortGameModeAthena_OnPawnDeathBeforeRespawning(AFortPlayerPawnAthena* DeadPawn);
     void AFortGameModeAthena_OnPawnDeathNoRespawning(AFortPlayerPawnAthena* DeadPawn);
     void FortGameModeAthena_OnFinishRestartPlayer(AController* RestartedPlayer);
+    // Core's: the bot's spawner has given it its items again (AFortAthenaAIBotController::InitializeInventory).
+    static void OnBotInventoryInitialized(AController* Bot);
     void AFortGameModeAthena_OnLogout(AController* ExitingController);
 
     static void HookVTables();

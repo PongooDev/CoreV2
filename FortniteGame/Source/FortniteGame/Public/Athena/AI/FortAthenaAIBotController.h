@@ -221,6 +221,9 @@ public:
     // pawn's hand), GivenItems come in loaded, the slots follow (UpdateSlotItems) and, with bEquip, the first given weapon is in hand.
     // What Gun Game's mutator does to a player's inventory at each tier (AFortAthenaMutator_GG::AwardWeapons).
     void SwapGrantedItems(const TArray<UFortWeaponItemDefinition*>& RemovedItems, const TArray<UFortWeaponItemDefinition*>& GivenItems, bool bEquip = true);
+    // Core's: the pickaxe goes, and the weapon of a gadget the bot has is in hand instead (a Shadow's claws in Midas' Revenge).
+    // Nothing without that gadget.
+    void ReplacePickaxe(UFortWeaponItemDefinition* GadgetWeapon);
     // Core's: Weapon comes in unless the bot has it (a Spy Games tech's grant, as a player's).
     void GiveMissingWeapon(UFortWeaponItemDefinition* Weapon);
     // Core's: the weapons of the playlist's loadout, in place of another of its loadouts'. With each pawn where the playlist

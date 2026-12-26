@@ -557,6 +557,8 @@ private:
     static void ServerSpawnInventoryDrop_ImplementationHK(AFortPlayerController* This, const FGuid& ItemGuid, int32_t Count);
     static void ServerAttemptInventoryDrop_ImplementationHK(AFortPlayerController* This, const FGuid& ItemGuid, int32_t Count, bool bTrash);
     static void ServerDropAllItems_ImplementationHK(AFortPlayerController* This, const UFortItemDefinition* IgnoreItemDef);
+    // UFortGadgetItemDefinition::ApplyGadgetData's stripped DropAllItems call.
+    static void ApplyGadgetDataDropAllItemsCall(AFortPlayerController* This, UFortItemDefinition* IgnoreItemDef);
     // The FGuids by value: the caller's copies, passed by address.
     static void ServerCombineInventoryItems_ImplementationHK(AFortPlayerController* This, FGuid TargetItemGuid, FGuid SourceItemGuid);
     static void MarkCollectionItemSeen_ImplementationHK(AFortPlayerController* This, const FString& CollectionType, const FString& Category, const FString& Variant);

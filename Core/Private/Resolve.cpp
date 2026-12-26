@@ -22188,6 +22188,37 @@ bool Finder::GadgetTrackedAttributeBindOfInterface(FGadgetTrackedAttributeBind& 
     return true;
 }
 
+uint8_t* Finder::GadgetDropAllItemsCall(int32_t DropAllOnEquipOffset, uint8_t DropAllOnEquipMask)
+{
+    // 8.51 (0x144F11D), on the authority and for an AFortPlayerControllerZone: test byte ptr [r14+874h], 4; jz <past the
+    // call>; ... call [rax+398h] (the item's definition); xor r8d, r8d; mov rdx, rax; mov rcx, rdi (the controller);
+    // call <empty>. The same from 7.40 to 14.20; 11.31 on also passes r9d = 0 and [rsp+20h] = 1.
+    uint8_t* Site = nullptr;
+    const uintptr_t Function = GadgetDataFunction(L"UFortGadgetItemDefinition::ApplyGadgetData - Applying Gadget Data for Gadget Item [%s]!", false);
+    for (const auto& [Call, Target] : Function ? Finder::DecodedDirectCalls(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        if (!Finder::IsStubFunction(Target))
+        {
+            continue;
+        }
+        for (uintptr_t At = Call - FMath::Min<uintptr_t>(Call - Function, 0x40); At + 9 <= Call; ++At)
+        {
+            // test byte ptr [reg+disp32], imm8; jz rel8
+            if (Byte(At) == 0xF6 && (Byte(At + 1) & 0xF8) == 0x80 && (Byte(At + 1) & 7) != 4 && *reinterpret_cast<const int32_t*>(At + 2) == DropAllOnEquipOffset
+                && Byte(At + 6) == DropAllOnEquipMask && Byte(At + 7) == 0x74 && At + 9 + Byte(At + 8) == Call + 5)
+            {
+                if (Site)
+                {
+                    return nullptr;
+                }
+                Site = reinterpret_cast<uint8_t*>(Call);
+                break;
+            }
+        }
+    }
+    return Site;
+}
+
 Finder::FGadgetTrackedAttributeBind Finder::GadgetTrackedAttributeBind(ptrdiff_t TrackedAttributesOffset, bool bSingleItemGuid)
 {
     // UFortGadgetItemDefinition::ApplyGadgetData (7.20 0x111B1C0), on the authority and for a gadget whose AttributeSet

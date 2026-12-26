@@ -2477,6 +2477,55 @@ void AFortPlayerController::TossSpecificItem(const UFortItemDefinition* DropItem
 #endif
 }
 
+namespace
+{
+    struct FItemToDrop
+    {
+        FGuid ItemGuid;
+        int32_t Count = 0;
+    };
+}
+
+static TArray<FItemToDrop> GetItemsToDrop(AFortInventory* Inventory, const UFortItemDefinition* IgnoreItemDef, const UFortItemDefinition* AdditionalIgnoreItemDef, bool bIgnoreBuildingMaterials)
+{
+    static UClass* const ResourceClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortResourceItemDefinition");
+    TArray<FItemToDrop> Drops;
+    TArray<UFortWorldItem*>& Instances = Inventory->Inventory.ItemInstances;
+    for (int32_t Index = 0; Index < Instances.Num(); ++Index)
+    {
+        FFortItemEntry* ItemEntry = Instances[Index] ? &static_cast<FFortItemEntry&>(Instances[Index]->ItemEntry) : nullptr;
+        const UFortWorldItemDefinition* ItemDefinition = ItemEntry ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry->ItemDefinition)) : nullptr;
+        if (ItemDefinition && ItemDefinition != IgnoreItemDef && ItemDefinition != AdditionalIgnoreItemDef && ItemDefinition->bCanBeDropped && ItemDefinition->CanBePickupWithCount(ItemEntry->Count)
+            && !(bIgnoreBuildingMaterials && ResourceClass && ItemDefinition->IsA(ResourceClass)))
+        {
+            Drops.Add({ ItemEntry->ItemGuid, ItemEntry->Count });
+        }
+    }
+    return Drops;
+}
+
+// Each drop changes the inventory's list, so the drops go by guid.
+static void DropItems(AFortPlayerController* PlayerController, AFortInventory* Inventory, const TArray<FItemToDrop>& Drops, bool bSpawnPickups)
+{
+    for (const FItemToDrop& Drop : Drops)
+    {
+        UFortWorldItem* const WorldItem = Inventory->FindWorldItem(Drop.ItemGuid);
+        const int32_t Count = WorldItem ? FMath::Min<int32_t>(Drop.Count, static_cast<FFortItemEntry&>(WorldItem->ItemEntry).Count) : 0;
+        if (Count <= 0)
+        {
+            continue;
+        }
+        if (bSpawnPickups)
+        {
+            PlayerController->ServerSpawnInventoryDrop_Implementation(Drop.ItemGuid, Count);
+        }
+        else
+        {
+            PlayerController->RemoveInventoryItem(Drop.ItemGuid, Count, true);
+        }
+    }
+}
+
 // 4.1 (CL-4053532; #297). Picking up a gadget whose definition has bDropAllOnEquip (AGID_CarminePack, the Infinity
 // Gauntlet) drops everything else its taker carries. The pickup's IFortInteractInterface::LocalOnAttemptInteract (4.1
 // 0xD853E0) sends ServerDropAllItems(the gadget) and then ServerHandlePickup, and UFortGadgetItemDefinition::
@@ -2502,38 +2551,8 @@ void AFortPlayerController::DropAllItems(const UFortItemDefinition* IgnoreItemDe
         return;
     }
 
-    static UClass* const ResourceClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortResourceItemDefinition");
-    TArray<FGuid> Drops;
-    TArray<UFortWorldItem*>& Instances = Inventory->Inventory.ItemInstances;
-    for (int32_t Index = 0; Index < Instances.Num(); ++Index)
-    {
-        FFortItemEntry* ItemEntry = Instances[Index] ? &static_cast<FFortItemEntry&>(Instances[Index]->ItemEntry) : nullptr;
-        const UFortWorldItemDefinition* ItemDefinition = ItemEntry ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry->ItemDefinition)) : nullptr;
-        if (ItemDefinition && ItemDefinition != IgnoreItemDef && ItemDefinition != AdditionalIgnoreItemDef && ItemDefinition->bCanBeDropped && ItemDefinition->CanBePickupWithCount(ItemEntry->Count)
-            && !(bIgnoreBuildingMaterials && ResourceClass && ItemDefinition->IsA(ResourceClass)))
-        {
-            Drops.Add(ItemEntry->ItemGuid);
-        }
-    }
-
-    // Each drop changes the inventory's list, so the drops go by guid.
-    for (const FGuid& ItemGuid : Drops)
-    {
-        UFortWorldItem* WorldItem = Inventory->FindWorldItem(ItemGuid);
-        if (WorldItem)
-        {
-            FFortItemEntry& ItemEntry = WorldItem->ItemEntry;
-            const int32_t Count = ItemEntry.Count;
-            if (bSpawnPickups)
-            {
-                ServerSpawnInventoryDrop_Implementation(ItemGuid, Count);
-            }
-            else
-            {
-                RemoveInventoryItem(ItemGuid, Count, true);
-            }
-        }
-    }
+    const TArray<FItemToDrop> Drops = GetItemsToDrop(Inventory, IgnoreItemDef, AdditionalIgnoreItemDef, bIgnoreBuildingMaterials);
+    DropItems(this, Inventory, Drops, bSpawnPickups);
     UE_LOG(LogFort, Log, TEXT("DropAllItems: %s %s %d items, keeping %s%s%s%s"), *GetName(), bSpawnPickups ? TEXT("dropped") : TEXT("lost"), Drops.Num(),
         IgnoreItemDef ? *IgnoreItemDef->GetName() : TEXT("nothing"), AdditionalIgnoreItemDef ? TEXT(", ") : TEXT(""), AdditionalIgnoreItemDef ? *AdditionalIgnoreItemDef->GetName() : TEXT(""),
         bIgnoreBuildingMaterials ? TEXT(" and the building materials") : TEXT(""));
@@ -2573,8 +2592,10 @@ static bool HoldsOrReachesItem(AFortPlayerController* PlayerController, const UF
 void AFortPlayerController::ServerDropAllItems_Implementation(const UFortItemDefinition* IgnoreItemDef)
 {
 #if WITH_SERVER_CODE
-    // The client sends it only for a gadget that drops all on equip, just before it takes that gadget's pickup; the server
-    // asks the same of the item it was given, so a client can't empty its inventory onto the floor for anything else.
+    // The client sends it only for a gadget that drops all on equip, just before it takes that gadget's pickup: both of the
+    // RPC's callers are the pickup's interact (14.50 0x28134A0, 0x28135D0). A gadget given any other way drops the rest in
+    // ApplyGadgetData. The server asks the same of the item it was given, so a client can't empty its inventory onto the
+    // floor for anything else.
     const UFortGadgetItemDefinition* Gadget = Cast<UFortGadgetItemDefinition>(const_cast<UFortItemDefinition*>(IgnoreItemDef));
     if (!Gadget || !UFortGadgetItemDefinition::HasDropAllOnEquip() || !Gadget->bDropAllOnEquip)
     {
@@ -3657,6 +3678,19 @@ void AFortPlayerController::HookVTables()
         }
     }
 
+    // The gadget's own drop, for one that comes without a pickup's interact (8.50 Endgame: the villain promoted to Thanos).
+    if (UFortGadgetItemDefinition::HasDropAllOnEquip())
+    {
+        if (uint8_t* const Site = Finder::GadgetDropAllItemsCall(UFortGadgetItemDefinition::DropAllOnEquipOffset(), UFortGadgetItemDefinition::DropAllOnEquipMask()))
+        {
+            Hooks::RedirectCall(L"UFortGadgetItemDefinition::ApplyGadgetData -> AFortPlayerController::DropAllItems", Site, reinterpret_cast<void*>(&ApplyGadgetDataDropAllItemsCall));
+        }
+        else
+        {
+            UE_LOG(LogFortPlayerController, Log, TEXT("Finder: UFortGadgetItemDefinition::ApplyGadgetData has no stripped DropAllItems call"));
+        }
+    }
+
     // ServerCombineInventoryItems: only where the build has the RPC (5.10 on) and its body is the shared empty function
     // (7.30's slot 0x208 in every controller class).
     if (UFunction* CombineFunction = FindStaticFunction_ServerCombineInventoryItems())
@@ -4493,6 +4527,42 @@ void AFortPlayerController::ServerSpotActor_ImplementationHK(AFortPlayerControll
 void AFortPlayerController::ServerDropAllItems_ImplementationHK(AFortPlayerController* This, const UFortItemDefinition* IgnoreItemDef)
 {
     This->ServerDropAllItems_Implementation(IgnoreItemDef);
+}
+
+void AFortPlayerController::ApplyGadgetDataDropAllItemsCall(AFortPlayerController* This, UFortItemDefinition* IgnoreItemDef)
+{
+#if WITH_SERVER_CODE
+    AFortInventory* const Inventory = This ? static_cast<AFortInventory*>(This->WorldInventory) : nullptr;
+    if (!Inventory || !IgnoreItemDef || !static_cast<AFortPawn*>(This->MyFortPawn) || !This->GetWorld())
+    {
+        return;
+    }
+    // Only as the gadget comes into the inventory. ApplyGadgetData also runs for a gadget its holder already had: with
+    // the inventory of a player who comes back (ReconnectWorldInventory), and from ApplyInventoryGadgetData after a respawn.
+    UFortWorldItem* const Item = AFortInventory::GetItemBeingAdded();
+    if (!Item || static_cast<UFortItemDefinition*>(static_cast<FFortItemEntry&>(Item->ItemEntry).ItemDefinition) != IgnoreItemDef || Inventory->FindWorldItem(static_cast<FFortItemEntry&>(Item->ItemEntry).ItemGuid) != Item)
+    {
+        return;
+    }
+    // What the player has now goes on the next tick, out of the inventory's update that adds the gadget; what they are
+    // given after the gadget stays. The build passes false for bIgnoreBuildingMaterials (8.51 xor r8d, r8d; 14.10 xor r9d,
+    // r9d), whatever the gadget's tags: only ServerDropAllItems asks for Weapon.KeepsMaterialsOnDropAll.
+    const TArray<FItemToDrop> Drops = GetItemsToDrop(Inventory, IgnoreItemDef, nullptr, false);
+    if (Drops.Num() == 0)
+    {
+        return;
+    }
+    const TWeakObjectPtr<AFortPlayerController> WeakThis(This);
+    const TWeakObjectPtr<AFortInventory> WeakInventory(Inventory);
+    UE_LOG(LogFort, Log, TEXT("ApplyGadgetData: %s drops %d items for %s"), *This->GetName(), Drops.Num(), *IgnoreItemDef->GetName());
+    This->GetWorld()->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakThis, WeakInventory, Drops]()
+    {
+        if (WeakThis.Get() && WeakInventory.Get() && static_cast<AFortInventory*>(WeakThis.Get()->WorldInventory) == WeakInventory.Get())
+        {
+            DropItems(WeakThis.Get(), WeakInventory.Get(), Drops, true);
+        }
+    }));
+#endif
 }
 
 void AFortPlayerController::ServerCombineInventoryItems_ImplementationHK(AFortPlayerController* This, FGuid TargetItemGuid, FGuid SourceItemGuid)

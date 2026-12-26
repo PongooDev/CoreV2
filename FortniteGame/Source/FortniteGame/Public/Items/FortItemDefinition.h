@@ -289,6 +289,8 @@ public:
     // Taking the gadget drops everything else its taker carries (4.1's Infinity Gauntlet; #297).
     DefineBitfieldUProperty(bDropAllOnEquip)
     static bool HasDropAllOnEquip() { return Member_bDropAllOnEquip.IsAvailable(); }
+    static int32_t DropAllOnEquipOffset() { return Member_bDropAllOnEquip.GetOffsetChecked(); }
+    static uint8_t DropAllOnEquipMask() { return Member_bDropAllOnEquip.GetFieldMask(); }
     // From 6.00 (ApplyGadgetData pushes them on the taker's pawn): the gadget's priority over other overrides, the anim
     // Blueprint its taker's pawn plays while it is held (6.21's AGID_Butterfly: Fortnite_Butterfly_Ghost_AnimBlueprint)
     // and the footstep bank. Only their offsets are read (Finder::GadgetOverrideCalls).

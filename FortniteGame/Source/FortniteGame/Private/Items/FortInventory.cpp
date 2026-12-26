@@ -109,12 +109,15 @@ void AFortInventory::AddWorldItem(UFortWorldItem* WorldItem)
     {
         *AllowMcpItemCreation = 1;
     }
+    UFortWorldItem* const OuterItemBeingAdded = ItemBeingAdded;
+    ItemBeingAdded = WorldItem;
     Natives::AFortInventory_InitializeExistingItem(this, WorldItem);
     if (AllowMcpItemCreation)
     {
         *AllowMcpItemCreation = bAllowMcpItemCreation;
     }
     HandleInventoryLocalUpdate();
+    ItemBeingAdded = OuterItemBeingAdded;
     // Best guess: the component's OnItemInstanceAdded, which the update has just called, turned its tick on here (13.00
     // 0x2120CA0 restores the item's start time on the authority and only tells the client).
     if (UFortControllerComponent_RechargeWeapons* const RechargeWeapons = UFortControllerComponent_RechargeWeapons::Get(Cast<AFortPlayerController>(GetOwner())))

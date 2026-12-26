@@ -39,6 +39,9 @@ public:
     // Core's: how many of the item the inventory holds, over all its stacks.
     int32_t GetItemQuantity(const UFortItemDefinition* ItemDefinition);
     void AddWorldItem(UFortWorldItem* WorldItem);
+    // Core's: the item AddWorldItem is putting in an inventory, while its update tells the owner of it. The update names
+    // every item its owner hasn't been told of, so a player who comes back gets a call for each item they had, too.
+    static UFortWorldItem* GetItemBeingAdded() { return ItemBeingAdded; }
     void UpdateWorldItemCount(UFortWorldItem* WorldItem, int32_t NewCount, bool bResetRegenCooldown = true);
     void UpdateWorldItemLoadedAmmo(UFortWorldItem* WorldItem, int32_t NewLoadedAmmo);
     void UpdateWorldItemPhantomReserveAmmo(UFortWorldItem* WorldItem, int32_t InCount);
@@ -63,4 +66,7 @@ public:
         TFunctionRef<void(UFortWorldItem* Item, int32_t Added)> TopUp, TFunctionRef<UFortWorldItem*(int32_t StackCount, bool bOverflow)> NewStack);
 
     static constexpr int32_t MaxWorldItemStacks = 512;
+
+private:
+    static inline UFortWorldItem* ItemBeingAdded = nullptr;
 };

@@ -1033,6 +1033,9 @@ namespace Finder
         uint8_t* PopAnim = nullptr;
         uint8_t* PopFootstep = nullptr;
     };
+    // UFortGadgetItemDefinition::ApplyGadgetData's stripped call of AFortPlayerController::DropAllItems, for a gadget with
+    // bDropAllOnEquip (its byte's offset and mask). Null where the build doesn't have it in that shape.
+    uint8_t* GadgetDropAllItemsCall(int32_t DropAllOnEquipOffset, uint8_t DropAllOnEquipMask);
     FGadgetOverrideCalls GadgetOverrideCalls(ptrdiff_t GadgetPriorityOffset, ptrdiff_t AnimBPOverrideOffset, ptrdiff_t FootstepBankOverrideOffset);
     // Where UFortGadgetItemDefinition::ApplyGadgetData's AFortPlayerControllerZone::ApplyGadgetItemAttributeSet (7.20
     // 0x13F3910, called from 0x111B68E) binds the controller's handler of a tracked attribute's change into the attribute's

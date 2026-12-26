@@ -78,6 +78,7 @@
 #include "Missions/FortMissionLibrary.h"
 #include "Missions/FortMissionManager.h"
 #include "Missions/FortObjectiveBase.h"
+#include "Pawns/FortAIPawn.h"
 #include "Pawns/FortPawn.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "Player/ChildCheatManager.h"
@@ -628,12 +629,77 @@ static UStaticMesh* ResolveStaticMesh(const FString& InQuery)
     return LoadObject<UStaticMesh>(nullptr, *Query, nullptr, static_cast<uint32_t>(LOAD_NoWarn | LOAD_Quiet));
 }
 
+// The build's pawn Blueprints ("FortAIPawn_Bud"), from the file list of its plugins and Battle Royale's content; Save the
+// World's enemies are left out. By name: anything with a "Pawn" in it, so what loads still has to be one. bOutRead: false where
+// the list can't be read (before 13.00).
+static const TArray<FCheatAsset>& ListPawnBlueprints(bool& bOutRead)
+{
+    static TArray<FCheatAsset> Pawns;
+    static bool bRead = false;
+#if WITH_SERVER_CODE
+    static bool bListed = false;
+    if (!bListed)
+    {
+        bListed = true;
+        const FSlowHeartBeatScope SuspendHeartBeat;
+        TArray<FString> Files;
+        FPakPlatformFile* const PakFile = Finder::ResolvePakPlatformFileMount()
+            ? reinterpret_cast<FPakPlatformFile*>(FPlatformFileManager::Get().FindPlatformFile(FPakPlatformFile::GetTypeName())) : nullptr;
+        for (const wchar_t* Directory : { L"../../../FortniteGame/Plugins/", L"../../../FortniteGame/Content/Athena/" })
+        {
+            bRead = PakFile && PakFile->FindFilesRecursively(Files, Directory, L".uasset") && Files.Num() > 0;
+        }
+        constexpr const wchar_t* ContentFolder = L"/Content/";
+        for (const FString& File : Files)
+        {
+            int32_t Slash = INDEX_NONE;
+            if (!File.FindLastChar(L'/', Slash))
+            {
+                continue;
+            }
+            const FString Name = File.Mid(Slash + 1).Replace(TEXT(".uasset"), TEXT(""), ESearchCase::IgnoreCase);
+            if (!Name.Contains(TEXT("Pawn"), ESearchCase::CaseSensitive))
+            {
+                continue;
+            }
+            // A plugin's content is mounted under the plugin's name: ".../GameFeatures/Buddy/Content/Items/..." is /Buddy/Items/...
+            FString Package = GamePath(File.Replace(TEXT("../../../"), TEXT(""), ESearchCase::CaseSensitive), true);
+            const int32_t Content = File.Find(ContentFolder, ESearchCase::IgnoreCase);
+            if (Content != INDEX_NONE && File.Contains(TEXT("/Plugins/"), ESearchCase::IgnoreCase))
+            {
+                const FString Plugin = File.Left(Content);
+                int32_t PluginSlash = INDEX_NONE;
+                Plugin.FindLastChar(L'/', PluginSlash);
+                Package = TEXT("/") + Plugin.Mid(PluginSlash + 1) + TEXT("/") + File.Mid(Content + static_cast<int32_t>(FCString::Strlen(ContentFolder))).Replace(TEXT(".uasset"), TEXT(""), ESearchCase::IgnoreCase);
+            }
+            Pawns.Add({ Package + TEXT(".") + Name + TEXT("_C"), Name });
+        }
+        UE_LOG(LogFortCheats, Log, TEXT("ListPawnBlueprints: %d of %d files (list read: %d)"), Pawns.Num(), Files.Num(), bRead ? 1 : 0);
+    }
+#endif
+    bOutRead = bRead;
+    return Pawns;
+}
+
+static bool IsNativeClass(const UClass* Class)
+{
+    return Class->GetPathName().StartsWith(TEXT("/Script/"), ESearchCase::CaseSensitive);
+}
+
+static UClass* LoadPawnBlueprint(const FCheatAsset& Asset)
+{
+    UClass* const Class = LoadObject<UClass>(nullptr, *Asset.Path, nullptr, static_cast<uint32_t>(LOAD_NoWarn | LOAD_Quiet));
+    return Class && Class->IsChildOf(APawn::StaticClass()) ? Class : nullptr;
+}
+
 // The actor class SpawnActor names, the way the native Summon finds one (1.7.2 0x1FE9A90, FindObject<UClass>), and
 // loading it when it isn't yet:
 // - a path, "/Script/Engine.StaticMeshActor", "/Game/Building/ActorBlueprints/Containers/Tiered_Chest_6_Parent.Tiered_Chest_6_Parent_C",
 //   or the package alone (".../Tiered_Chest_6_Parent", its _C class), loaded if it isn't;
 // - a loaded class's name, with or without its _C ("StaticMeshActor", "Tiered_Chest_6_Parent");
-// - else part of a loaded actor class's name, the shortest that has it.
+// - else part of a loaded actor class's name, the shortest that has it; where that is a native pawn, the game's Blueprint of
+//   it with the part in its name ("bud": FortAIPawn_Bud, not the FortAIBuddy it derives from, which has no mesh);
+// - else a pawn Blueprint of that whole name that isn't loaded.
 static UClass* ResolveActorClass(const FString& InQuery)
 {
     const FString Query = Unquoted(InQuery);
@@ -719,7 +785,46 @@ static UClass* ResolveActorClass(const FString& InQuery)
             BestLength = ClassName.Len();
         }
     }
-    return Best;
+    bool bListRead = false;
+    if (!Best)
+    {
+        for (const FCheatAsset& Asset : ListPawnBlueprints(bListRead))
+        {
+            if (Asset.Name.Equals(Name, ESearchCase::IgnoreCase) || (Asset.Name + TEXT("_C")).Equals(Name, ESearchCase::IgnoreCase))
+            {
+                return LoadPawnBlueprint(Asset);
+            }
+        }
+        return nullptr;
+    }
+    if (Wanted.IsEmpty() || !IsNativeClass(Best) || !Best->IsChildOf(APawn::StaticClass()))
+    {
+        return Best;
+    }
+    UClass* Blueprint = nullptr;
+    const auto Consider = [&](UClass* Class)
+    {
+        if (Class && Class->IsChildOf(Best) && !IsNativeClass(Class) && !IsLeftoverClass(Class->GetName())
+            && Simplified(Class->GetName()).Contains(Wanted, ESearchCase::CaseSensitive) && (!Blueprint || Class->GetName().Len() < Blueprint->GetName().Len()))
+        {
+            Blueprint = Class;
+        }
+    };
+    for (TObjectIterator<UClass> It; It; ++It)
+    {
+        Consider(*It);
+    }
+    if (!Blueprint)
+    {
+        for (const FCheatAsset& Asset : ListPawnBlueprints(bListRead))
+        {
+            if (Simplified(Asset.Name).Contains(Wanted, ESearchCase::CaseSensitive))
+            {
+                Consider(LoadPawnBlueprint(Asset));
+            }
+        }
+    }
+    return Blueprint ? Blueprint : Best;
 }
 
 static FString PlayerNameOf(const AController* Controller)
@@ -3445,6 +3550,76 @@ static TArray<int32_t> FindAISpawnerData(const TArray<FCheatAISpawnerData>& Spaw
     return Found;
 }
 
+// The AI pawn Blueprints Query means, for AI that have no spawner data (Bud the Mushroom, whose spawner names his pawn): the
+// whole name, else the end of it ("bud"), else a part.
+static TArray<UClass*> FindAIPawnClasses(const FString& Query, bool& bOutListRead)
+{
+    TArray<UClass*> Found;
+    const FString Wanted = Simplified(Query.EndsWith(TEXT("_C"), ESearchCase::IgnoreCase) ? Query.LeftChop(2) : Query);
+    const TArray<FCheatAsset>& Listed = ListPawnBlueprints(bOutListRead);
+    if (Wanted.IsEmpty() || !AFortAIPawn::StaticClass())
+    {
+        return Found;
+    }
+    int32_t FoundScore = 0;
+    const auto Consider = [&](const FString& Name, const auto& GetClass)
+    {
+        const FString Candidate = Simplified(Name);
+        const int32_t Score = Candidate.Equals(Wanted, ESearchCase::CaseSensitive) ? 3 : Candidate.EndsWith(*Wanted, ESearchCase::CaseSensitive) ? 2
+            : Candidate.Contains(Wanted, ESearchCase::CaseSensitive) ? 1 : 0;
+        UClass* const Class = Score > 0 && Score >= FoundScore ? GetClass() : nullptr;
+        if (!Class || !Class->IsChildOf(AFortAIPawn::StaticClass()) || IsNativeClass(Class) || IsLeftoverClass(Class->GetName()) || Found.Contains(Class))
+        {
+            return;
+        }
+        if (Score > FoundScore)
+        {
+            Found.Reset();
+            FoundScore = Score;
+        }
+        Found.Add(Class);
+    };
+    const FSlowHeartBeatScope SuspendHeartBeat;
+    for (const FCheatAsset& Asset : Listed)
+    {
+        Consider(Asset.Name, [&Asset]() { return LoadPawnBlueprint(Asset); });
+    }
+    for (TObjectIterator<UClass> It; It; ++It)
+    {
+        UClass* const Class = *It;
+        if (Class->IsChildOf(AFortAIPawn::StaticClass()) && Class->GetName().EndsWith(TEXT("_C"), ESearchCase::CaseSensitive))
+        {
+            Consider(Class->GetName().LeftChop(2), [Class]() { return Class; });
+        }
+    }
+    return Found;
+}
+
+// UAIBlueprintHelperLibrary::SpawnAIFromClass, with the pawn's own behaviour tree: how Bud's spawner makes him. He comes with his
+// controller; his tree runs once he is fed.
+static APawn* SpawnAIFromClass(UWorld* World, UClass* PawnClass, const FVector& Location, const FRotator& Rotation)
+{
+    static UClass* const HelperClass = FindObject<UClass>(nullptr, L"/Script/AIModule.AIBlueprintHelperLibrary");
+    UObject* const Helper = HelperClass ? HelperClass->GetDefaultObject() : nullptr;
+    UFunction* const Function = Helper ? Helper->FindFunction(FName(L"SpawnAIFromClass", FNAME_Find)) : nullptr;
+    if (!Function)
+    {
+        return nullptr;
+    }
+    Reflection::FParams Params(Function, true);
+    Params.Set(L"WorldContextObject", reinterpret_cast<UObject*>(World));
+    Params.Set(L"PawnClass", PawnClass);
+    UObject* const PawnDefault = PawnClass->GetDefaultObject();
+    if (UProperty* const BehaviorTree = PawnClass->FindPropertyByName(FName(L"BehaviorTree", FNAME_Find)))
+    {
+        Params.Set(L"BehaviorTree", *BehaviorTree->ContainerPtrToValuePtr<UObject*>(PawnDefault));
+    }
+    Params.Set(L"Location", Location);
+    Params.Set(L"Rotation", Rotation);
+    Params.Set(L"bNoCollisionFail", true);
+    return Params.Call(Helper) ? Params.Take<APawn*>(L"ReturnValue") : nullptr;
+}
+
 // The ground where the player looks, up to 100 m away; a wall brings it to the wall's foot on the player's side.
 static bool GroundLookedAt(AFortPlayerController* PlayerController, APawn* Pawn, FVector& OutGround)
 {
@@ -3558,9 +3733,22 @@ void UFortCheatManager::SpawnAI(const FString& Arguments)
         return;
     }
     const TArray<int32_t> Found = FindAISpawnerData(SpawnerData, Query, DisplayNames);
-    if (Found.Num() != 1)
+    bool bPawnListRead = true;
+    const TArray<UClass*> PawnClasses = Found.Num() == 0 ? FindAIPawnClasses(Query, bPawnListRead) : TArray<UClass*>();
+    if (PawnClasses.Num() > 1)
     {
-        Reply(Found.Num() == 0 ? FString::Printf(TEXT("No AI called '%s' in this build (\"cheat spawnai\" lists some)"), *Query)
+        Reply(FString::Printf(TEXT("'%s' is %d of this build's AI, name one of them:"), *Query, PawnClasses.Num()));
+        for (int32_t Listed = 0; Listed < PawnClasses.Num() && Listed < MaxListed; ++Listed)
+        {
+            Reply(FString::Printf(TEXT("  %s"), *PawnClasses[Listed]->GetName().LeftChop(2)));
+        }
+        return;
+    }
+    UClass* const PawnClass = PawnClasses.Num() == 1 ? PawnClasses[0] : nullptr;
+    if (Found.Num() != 1 && !PawnClass)
+    {
+        Reply(Found.Num() == 0 ? FString::Printf(TEXT("No AI called '%s' in this build (\"cheat spawnai\" lists some)%s"), *Query,
+                bPawnListRead ? TEXT("") : TEXT("; its file list can't be read, so AI without spawner data are only found once loaded"))
             : FString::Printf(TEXT("'%s' is %d of this build's AI, name one of them:"), *Query, Found.Num()));
         ReplyList(Found);
         return;
@@ -3580,7 +3768,7 @@ void UFortCheatManager::SpawnAI(const FString& Arguments)
         return;
     }
     UFortServerBotManagerAthena* const BotManager = UFortServerBotManagerAthena::GetServerBotManager(reinterpret_cast<UObject*>(World));
-    if (!BotManager)
+    if (!BotManager && !PawnClass)
     {
         Reply(TEXT("This match has no AI manager yet: try again when the match has started"));
         return;
@@ -3591,8 +3779,8 @@ void UFortCheatManager::SpawnAI(const FString& Arguments)
         Reply(TEXT("There's no ground where you look"));
         return;
     }
-    const FCheatAISpawnerData& Data = SpawnerData[Found[0]];
-    UObject* const Loaded = LoadAISpawnerData(Data);
+    const FCheatAISpawnerData Data = PawnClass ? FCheatAISpawnerData{ PawnClass->GetName().LeftChop(2), PawnClass->GetPathName() } : SpawnerData[Found[0]];
+    UObject* const Loaded = PawnClass ? PawnClass : LoadAISpawnerData(Data);
     if (!Loaded)
     {
         Reply(FString::Printf(TEXT("%s doesn't load in this build"), *Data.Name));
@@ -3604,7 +3792,12 @@ void UFortCheatManager::SpawnAI(const FString& Arguments)
     const float Yaw = FMath::Atan2(PawnLocation.Y - Ground.Y, PawnLocation.X - Ground.X) * 180.0f / 3.14159265f;
     const FRotator Rotation(0.0f, FMath::Abs(Yaw) < 1.0f ? 1.0f : Yaw, 0.0f);
     APawn* AIPawn = nullptr;
-    if (bSpawnerData)
+    if (PawnClass)
+    {
+        const float Up = static_cast<const ACharacter*>(PawnClass->GetDefaultObject())->GetDefaultHalfHeight() + 2.0f;
+        AIPawn = SpawnAIFromClass(World, PawnClass, Ground + FVector(0.0f, 0.0f, Up), Rotation);
+    }
+    else if (bSpawnerData)
     {
         UObject* const ComponentList = UFortAthenaAISpawnerData::CreateComponentListFromClass(static_cast<UClass*>(Loaded), reinterpret_cast<UObject*>(BotManager));
         AIPawn = ComponentList ? BotManager->SpawnAI(Ground, Rotation, ComponentList) : nullptr;
@@ -3629,7 +3822,7 @@ void UFortCheatManager::SpawnAI(const FString& Arguments)
     }
     UAthenaNavSystem::RegisterCreatureNavigationInvoker(reinterpret_cast<AActor*>(AIPawn));
 
-    const FString DisplayName = AIDisplayName(Loaded);
+    const FString DisplayName = PawnClass ? FString() : AIDisplayName(Loaded);
     const FVector At = AIPawn->GetTransform().GetLocation();
     UE_LOG(LogFortCheats, Log, TEXT("SpawnAI: %s spawned %s (%s, \"%s\") at %.0f, %.0f, %.0f, the ground looked at %.0f, %.0f, %.0f, controller %s"), *GetNameSafe(PlayerController), *AIPawn->GetName(),
         *Data.Path, *DisplayName, At.X, At.Y, At.Z, Ground.X, Ground.Y, Ground.Z, *GetNameSafe(static_cast<AController*>(AIPawn->Controller)));

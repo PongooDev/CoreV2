@@ -17817,7 +17817,13 @@ bool Finder::ResolveBotRespawnAfterDeathTimerLive(int32_t SuperSize, int32_t Cla
     // own member: past its parent's bytes and within its own.
     uintptr_t Function = 0;
     bool bOneFunction = true;
-    for (const uintptr_t Ref : Finder::StringRefs("Waiting to respawn.."))
+    // 14.40's (CL-14550713) and 14.50's text is wide.
+    std::vector<uintptr_t> Refs = Finder::StringRefs("Waiting to respawn..");
+    if (Refs.empty())
+    {
+        Refs = Finder::StringRefs(L"Waiting to respawn..");
+    }
+    for (const uintptr_t Ref : Refs)
     {
         const uintptr_t Owner = Finder::FunctionStart(Ref);
         bOneFunction = bOneFunction && (!Function || !Owner || Owner == Function);

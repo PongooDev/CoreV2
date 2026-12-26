@@ -3396,9 +3396,10 @@ static void TickIslandFile()
 // and TickAsyncBuild leaving early without a world. 14.10's and 14.20's are 14.00's instruction by instruction. 14.30's
 // (CL-14456520) too, but for profiling scopes, the actors' and components' virtual slots (two higher) and their flags' bits.
 // 14.40's (CL-14550713) are 14.30's byte for byte but for two world and level members eight bytes on.
+// 14.50's (CL-14643651) are 14.40's but for two unreflected UWorld members 0x18 further on, which Core doesn't read here.
 // StartIslandTiles runs on 12.x too, UE 4.25, where they weren't: every tile is built there, with the engine's jobs.
 static constexpr uint32_t FirstIslandFileChangelist = 13649278;
-static constexpr uint32_t LastIslandFileChangelist = 14550713;
+static constexpr uint32_t LastIslandFileChangelist = 14643651;
 
 // With the island's fill: its file is read, or, where Core can't use one, only the tile jobs are looked after.
 static void StartIslandFile(ANavigationData* NavData)

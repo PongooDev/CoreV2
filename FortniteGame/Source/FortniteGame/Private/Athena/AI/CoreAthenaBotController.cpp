@@ -4832,6 +4832,13 @@ void FCoreAthenaBotController::UpdateCurrentTarget(float Now)
         const FVector AttackerLocation = LocationOf(AttackerPawn);
         NewTarget = AttackerPawn;
         bInSight = HasClearShot(Pawn, Eye, FVector(AttackerLocation.X, AttackerLocation.Y, AttackerLocation.Z + 40.0f), AttackerPawn);
+        // Out of sight, only for 10 s after the last hit. A player's stayed the target for the rest of the match: the bot heard
+        // no other player any more (FindHeardEnemy), didn't heal before it ran in (Threatened), and counted as one of the bots
+        // after that player (CountBotsAfter), so with three of them nobody went to look where that player was heard.
+        if (!bInSight && Now - FMath::Max(LastHurtTime, LastAttackerTime) >= 10.0f)
+        {
+            NewTarget = nullptr;
+        }
     }
 
     // Out of sight behind the builds it just put up around itself, the last target isn't forgotten (RangeAttack breaks in).

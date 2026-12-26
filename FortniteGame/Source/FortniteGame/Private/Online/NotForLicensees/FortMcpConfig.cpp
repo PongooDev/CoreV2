@@ -29,10 +29,11 @@ void FFortMcpConfig::ConfigureServicePermissions(const FString& EpicBackendEnvir
 #endif
 }
 
-// 7.40 and before: the same function without InstanceName, so the config is the third argument.
-static void ConfigureServicePermissionsWithoutInstanceName(const FString& EpicBackendEnvironment, const FString& FortniteAppBackend, FMcpServiceConfig* OutConfigMcp)
+// 7.40 and before: the same function without InstanceName, so the config is the third argument. 4.1 has a fourth, a bool
+// its caller has from the environment (0xEDE74F), passed on as it came; 5.41 to 7.40 don't read it.
+static void ConfigureServicePermissionsWithoutInstanceName(const FString& EpicBackendEnvironment, const FString& FortniteAppBackend, FMcpServiceConfig* OutConfigMcp, void* EnvironmentFlag)
 {
-    ConfigureServicePermissionsOG(EpicBackendEnvironment, FortniteAppBackend, OutConfigMcp, nullptr);
+    ConfigureServicePermissionsOG(EpicBackendEnvironment, FortniteAppBackend, OutConfigMcp, static_cast<FMcpServiceConfig*>(EnvironmentFlag));
 
 #if WITH_SERVER_CODE
     FFortMcpConfig::AddDedicatedServerPermissions(*OutConfigMcp);

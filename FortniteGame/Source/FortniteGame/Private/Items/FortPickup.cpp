@@ -977,7 +977,22 @@ void AFortPickup::SetPickupTarget(AFortPawn* PickupTarget, float InFlyTime, cons
     // the pawn once the pickup is on its way.
     const int32_t Index = Natives::AFortPickup_SetPickupTargetIndex;
     const auto Function = Index >= 0 ? reinterpret_cast<decltype(Natives::AFortPickup_SetPickupTarget)>((*reinterpret_cast<void***>(this))[Index]) : Natives::AFortPickup_SetPickupTarget;
+    // The clients refuse a pickup that flies into another (1.7.2 0x6783E0), but one can ask for it before it hears of the
+    // combine, and SetPickupTarget looks at bPickedUp alone (21.40 0x14A2AE040): the pickup goes to the pawn, out of the
+    // combine, whose end would otherwise give its count to the other pickup and destroy it on its way.
+    bool bWasCombining = false;
+    TakeCombine(this, bWasCombining, 0);
+    if (bWasCombining)
+    {
+        FFortPickupLocationData& LocationData = PickupLocationData;
+        LocationData.CombineTarget = nullptr;
+    }
     Function(this, PickupTarget, InFlyTime, InStartDirection, bPlayPickupSound);
+    // Refused (AFortPickupCreative's cost): back to where it lay.
+    if (bWasCombining && !bPickedUp)
+    {
+        CancelCombine(this);
+    }
 }
 
 bool AFortPickup::CanInteract(AFortPlayerPawn* RequestingPawn)

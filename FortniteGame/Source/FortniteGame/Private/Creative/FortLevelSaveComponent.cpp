@@ -3018,7 +3018,6 @@ private:
     bool bDone = false;
     // Kept from the garbage collector while the others load.
     ULevel* Source = nullptr;
-    bool bRootedSource = false;
     FString SourcePath;
     int32_t BestFound = 0;
     int32_t BestOthers = 0;
@@ -3110,18 +3109,44 @@ FPlaysetLevelSearch::~FPlaysetLevelSearch()
     SetSource(nullptr);
 }
 
+namespace
+{
+    struct FSourceLevelUse
+    {
+        int32_t Searches = 0;
+        // False for a level somebody else had rooted: it stays as it was.
+        bool bRooted = false;
+    };
+}
+
+// The searches' source levels: small playsets are found inside the same larger level, and the root flag doesn't count, so
+// the first search to end must not take it from the others.
+static TMap<ULevel*, FSourceLevelUse> SourceLevels;
+
 void FPlaysetLevelSearch::SetSource(ULevel* Level)
 {
-    if (bRootedSource)
+    if (Level)
     {
-        Source->RemoveFromRoot();
+        FSourceLevelUse& Use = SourceLevels.FindOrAdd(Level);
+        if (++Use.Searches == 1 && !Level->IsRooted())
+        {
+            Use.bRooted = true;
+            Level->AddToRoot();
+        }
+    }
+    if (Source)
+    {
+        FSourceLevelUse& Use = SourceLevels.FindOrAdd(Source);
+        if (--Use.Searches == 0)
+        {
+            if (Use.bRooted)
+            {
+                Source->RemoveFromRoot();
+            }
+            SourceLevels.Remove(Source);
+        }
     }
     Source = Level;
-    bRootedSource = Level && !Level->IsRooted();
-    if (bRootedSource)
-    {
-        Level->AddToRoot();
-    }
 }
 
 void FPlaysetLevelSearch::AddLevel(UWorld* CandidateWorld)

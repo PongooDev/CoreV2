@@ -585,6 +585,8 @@ void AFortAthenaMutator_Argon::HandleGameStartCountdownEnd()
     UpdateRacingPlayersByPlace();
     // Core's rate: nothing left in the build says how often the race's order was made.
     GetWorld()->GetTimerManager().SetTimer(MatchStateOf(this).PlacementTimerHandle, FTimerDelegate::CreateUObject(this, &AFortAthenaMutator_Argon::UpdateRacingPlayersByPlace), 0.5f, true);
+    // ShouldEndGame only looks during the race: the teams that left since the teleport are missed otherwise.
+    GetWorld()->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateUObject(this, &AFortAthenaMutator_Argon::CheckForEndOfRace));
 #endif
 }
 

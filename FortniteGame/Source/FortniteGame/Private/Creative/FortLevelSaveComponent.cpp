@@ -713,7 +713,7 @@ void UFortLevelSaveComponent::LoadPlotFromMnemonic(const FUniqueNetIdRepl& UserI
         return;
     }
 
-    // 10.40's intact load (0x1FDF250) counts the load on the volume manager here, so the match doesn't start
+    // 10.40's intact load (0x161F250) counts the load on the volume manager here, so the match doesn't start
     // (ReadyToStartMatch: AreIslandsLoading) before the hub and featured islands are in; OnPlotLoadComplete undoes it. Core
     // skips a second count while one is open (Epic's sets the flag again), so a load that replaces one can't leak it.
     const ptrdiff_t CountedOffset = Natives::UFortLevelSaveComponent_UserIslandLoadingOffset;

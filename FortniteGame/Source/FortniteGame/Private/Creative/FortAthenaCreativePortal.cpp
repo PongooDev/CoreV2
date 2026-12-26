@@ -526,11 +526,14 @@ void AFortAthenaCreativePortal::LoadPlotFromMnemonicForUser(const FUniqueNetIdRe
         Params.Call(this);
     }
     UE_LOG(LogFortCreative, Log, TEXT("Creative: %s loads the island %s into %s"), *UserId.ToString(), *Mnemonic, *GetName());
+    const bool bWasPublished = Member_bIsPublishedPortal.IsAvailable() && bIsPublishedPortal;
     SaveComponent->LoadPlotFromMnemonic(UserId, Mnemonic);
     // Refused at once (queue_busy, invalid_mnemonic): the island the rift had is still in, and no load's end opens it
-    // again. Core's load only; it clears bIsLoaded as it starts.
-    if (Natives::UFortLevelSaveComponent_LoadPlotFromMnemonicStripped && SaveComponent->bIsLoaded)
+    // again. The build's own load (up to 11.01) and Core's both clear bIsLoaded only as they start (7.40 0x10B2F70,
+    // 10.40 0x161F250). Before the build's own, the rift was already marked as a published island's.
+    if (SaveComponent->bIsLoaded)
     {
+        SetIsPublishedPortal(bWasPublished);
         RefreshPortal();
         ForceNetUpdate();
         return;

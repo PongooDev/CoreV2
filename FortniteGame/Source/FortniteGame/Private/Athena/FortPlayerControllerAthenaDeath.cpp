@@ -708,6 +708,16 @@ float AFortPlayerPawnAthena::GetDeathInfoDistance(AFortPawn* Victim, APawn* Fini
     return Distance;
 }
 
+// Whether a teammate without a pawn comes back: in a mode that brings some of its players back (the playlist's respawn except
+// in the storm, a mutator's lives), one who died to respawn stays among the alive players until they do.
+static bool IsWaitingToRespawn(AFortPlayerControllerAthena* PlayerController, AFortPlayerStateAthena* Member)
+{
+    AFortPlayerControllerAthena* const Controller = Member ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Member->GetOwner())) : nullptr;
+    AFortGameModeAthena* const GameMode = Controller && Controller != PlayerController ? AFortGameModeAthena::GetCurrent(PlayerController) : nullptr;
+    return GameMode && AFortGameModeAthena::HasAlivePlayers() && static_cast<const TArray<AFortPlayerControllerAthena*>&>(GameMode->AlivePlayers).Contains(Controller)
+        && GameMode->IsRespawningAllowed(Member);
+}
+
 static bool IsTeamOut(AFortPlayerControllerAthena* PlayerController)
 {
     // 1.9 0x42A310: not before the aircraft has gone (below), then once none of TeamMembers has a pawn that is still in play (a
@@ -757,7 +767,7 @@ static bool IsTeamOut(AFortPlayerControllerAthena* PlayerController)
             }
             AFortPlayerStateAthena* Member = Controller ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
             AFortPlayerPawn* MemberPawn = Member ? Member->GetCurrentPawn() : nullptr;
-            if (MemberPawn && !MemberPawn->bTearOff)
+            if ((MemberPawn && !MemberPawn->bTearOff) || IsWaitingToRespawn(PlayerController, Member))
             {
                 return false;
             }
@@ -769,7 +779,7 @@ static bool IsTeamOut(AFortPlayerControllerAthena* PlayerController)
     {
         AFortPlayerStateAthena* Member = Members[MemberIndex];
         AFortPlayerPawn* MemberPawn = Member ? Member->GetCurrentPawn() : nullptr;
-        if (MemberPawn && !MemberPawn->bTearOff)
+        if ((MemberPawn && !MemberPawn->bTearOff) || IsWaitingToRespawn(PlayerController, Member))
         {
             return false;
         }

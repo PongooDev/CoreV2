@@ -153,6 +153,41 @@ static std::wstring ProxiedStreamURL(const std::wstring& URL)
     return bProxied ? L"http" + URL.substr(5) : std::wstring{};
 }
 
+// A URL as the log has it: the session a sessions/kill request ends and the values of its query's keys, tokens and codes
+// are left out.
+static std::wstring DescribeURL(std::wstring URL)
+{
+    static constexpr std::wstring_view LeftOut = L"***";
+    static constexpr std::wstring_view KillPath = L"/sessions/kill/";
+    if (const size_t Kill = URL.find(KillPath); Kill != std::wstring::npos)
+    {
+        const size_t Begin = Kill + KillPath.size();
+        const size_t End = std::min(URL.find_first_of(L"/?#", Begin), URL.size());
+        URL.replace(Begin, End - Begin, LeftOut);
+    }
+    for (size_t Begin = URL.find(L'?'); Begin != std::wstring::npos && ++Begin < URL.size();)
+    {
+        size_t End = std::min(URL.find(L'&', Begin), URL.size());
+        const size_t Equals = URL.find(L'=', Begin);
+        if (Equals < End)
+        {
+            std::wstring Name = URL.substr(Begin, Equals - Begin);
+            std::transform(Name.begin(), Name.end(), Name.begin(), [](wchar_t Character) { return static_cast<wchar_t>(std::towlower(Character)); });
+            for (const std::wstring_view Word : { L"key", L"token", L"code", L"secret", L"password" })
+            {
+                if (Name.find(Word) != std::wstring::npos)
+                {
+                    URL.replace(Equals + 1, End - Equals - 1, LeftOut);
+                    End = Equals + 1 + LeftOut.size();
+                    break;
+                }
+            }
+        }
+        Begin = End < URL.size() ? End : std::wstring::npos;
+    }
+    return URL;
+}
+
 template <FSetURL* Original>
 static void SetURL(IHttpRequest* Request, const FString& URL)
 {
@@ -167,7 +202,7 @@ static void SetURL(IHttpRequest* Request, const FString& URL)
         return;
     }
 
-    Log::Info(L"Redirect: {} -> {}", URL.ToStdString(), Target);
+    Log::Info(L"Redirect: {} -> {}", DescribeURL(URL.ToStdString()), DescribeURL(Target));
     (*Original)(Request, FString(Target));
 }
 
@@ -223,7 +258,7 @@ static void* CreateWebSocketHK(void* Module, void* OutWebSocket, const FString& 
         Target.replace(0, 4, L"ws");
     }
 
-    Log::Info(L"Redirect: {} -> {}", Url.ToStdString(), Target);
+    Log::Info(L"Redirect: {} -> {}", DescribeURL(Url.ToStdString()), DescribeURL(Target));
     return CreateWebSocketOG[Index](Module, OutWebSocket, FString(Target), Protocols, UpgradeHeaders);
 }
 

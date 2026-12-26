@@ -315,6 +315,9 @@ public:
     // waits on one at EndGame (HandleGamePhaseChanged).
     void CleanupLatePlayerRespawnAttempt(AFortPlayerControllerAthena* PC);
     static void CleanupLatePlayerRespawnAttemptCall(AFortGameModeAthena* GameMode, AFortPlayerControllerAthena* PC);
+    // Core's: the player's team is out and nobody can bring them back: each member's medals, before EndGame reaches their
+    // client and it makes its end-of-match screen (UFortPlayerControllerAthenaXPComponent::SendEndOfMatchMedals).
+    void SendTeamEndOfMatchMedals(const class AFortPlayerStateAthena* PlayerState);
 
     // The player bot manager (8.20+, a UFortServerBotManagerAthena), which AFortAthenaMutator_Bots' BeginPlay has the game
     // mode make (CreateServerBotManager).

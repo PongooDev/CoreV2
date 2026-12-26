@@ -5897,6 +5897,38 @@ bool AFortGameModeAthena::ShouldRemoveFromAlivePlayers(uint8_t DeathCause) const
     return true;
 }
 
+// The team's place as OnPawnDied gives it, for a player still among the alive ones who goes out without that handler, if they
+// are the last of their team. Returns whether the team got it; bOutTeamOut says whether the team is out.
+static bool PlaceTeamOutWithPlayer(AFortGameModeAthena* GameMode, AFortGameStateAthena* GameState, AFortPlayerControllerAthena* Player, AFortPlayerStateAthena* State, bool& bOutTeamOut)
+{
+    const FCoreAthenaBotManager* const BotManager = FCoreAthenaBotManager::Get();
+    const uint8_t Team = static_cast<uint8_t>(State->TeamIndex);
+    bOutTeamOut = (!BotManager || !BotManager->HasPlayersTeamBotsLeft(Team)) && !AFortAthenaAIBotController::HasTeamBotsLeft(State);
+    const TArray<AFortPlayerControllerAthena*>& Alive = GameMode->AlivePlayers;
+    for (AFortPlayerControllerAthena* Other : Alive)
+    {
+        AFortPlayerStateAthena* OtherState = Other && Other != Player ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Other->PlayerState))) : nullptr;
+        bOutTeamOut = bOutTeamOut && (!OtherState || static_cast<uint8_t>(OtherState->TeamIndex) != Team);
+    }
+    // As OnPawnDied gives it, unless the match's mutator does. Not to the only team there is (a match with one team in it
+    // from the start): its place would be 1, a win for leaving.
+    // Nor to a Getaway team that escaped, which has won though the match goes on.
+    const bool bPlace = !AFortAthenaMutator_Heist::HasEscaped(GameMode, State) && bOutTeamOut && GameState->TeamsLeft > 1
+        && !GameMode->ShouldDeferPlayerTeamPlacementOnPawnDied(reinterpret_cast<AController*>(Player));
+    if (bPlace)
+    {
+        Player->PlaceTeamOut(GameState, GameState->TeamsLeft);
+    }
+    // As OnPawnDied does for a last player who dies (OnTeamWipedOutEvent is broadcast whatever the cause). A team can be
+    // queued twice: Logout may still kill the leaver's pawn (NoteKilledLeaving), or a teammate died while this player
+    // waited to respawn. The first timer then kicks them all and the second finds nobody.
+    if (bOutTeamOut && AFortGameModeAthena::HasForceKickAfterDeath())
+    {
+        GameMode->QueueTeamForServerRemoval(Team);
+    }
+    return bPlace;
+}
+
 // 9.41 (0xFFFF8009861EFBCA) to 12.61 call the shared empty function with (this, PC), and 21.40's own copy is a bare ret
 // (client build). 8.51 (CL-6165369 0xF98A80, from FixupInvalidRespawnStats 0x1009670 and Air Royale's OnVehicleDied) still
 // has the body: RemoveFromAlivePlayers(PC, nobody, Unspecified, with the win check). The cause reaches the winners' notices
@@ -5920,7 +5952,28 @@ void AFortGameModeAthena::CleanupLatePlayerRespawnAttempt(AFortPlayerControllerA
         return;
     }
     UE_LOG(LogFortGameModeAthena, Log, TEXT("CleanupLatePlayerRespawnAttempt: %s has no pawn and no respawn (pawn destroyed without dying, or respawn no longer allowed), the player is out of the match"), *PC->GetName());
+    // Core's: they died to come back (OnPawnDied, bRespawning) or never died, so nothing of OnPawnDied's way out ran: their
+    // team's place, which its players already out wait for, the hold of the win check over Core's bots, and their screen.
+    AFortGameStateAthena* const GameState = AthenaGameStateOf(this);
+    AFortPlayerStateAthena* const State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PC->PlayerState)));
+    const TArray<AFortPlayerControllerAthena*>& Alive = AlivePlayers;
+    const bool bInMatch = GameState && State && GameState->GamePhase > EAthenaGamePhase::GetWarmup() && GameState->GamePhase < EAthenaGamePhase::GetEndGame()
+        && Alive.Contains(PC) && !AFortPlayerControllerAthena::IsCreativeMatch(this);
+    FCoreAthenaBotManager* const BotManager = bInMatch ? FCoreAthenaBotManager::Get() : nullptr;
+    bool bTeamOut = false;
+    if (bInMatch)
+    {
+        PlaceTeamOutWithPlayer(this, GameState, PC, State, bTeamOut);
+    }
+    if (BotManager)
+    {
+        BotManager->HoldNativeWinCheck(GameState, IsSquadPlay(GameState));
+    }
     Natives::AFortGameModeAthena_RemoveFromAlivePlayers(this, PC, nullptr, nullptr, nullptr, EDeathCause::GetUnspecified(), false);
+    if (BotManager)
+    {
+        BotManager->OnPlayerRemoved(nullptr, nullptr, nullptr, EDeathCause::GetUnspecified());
+    }
     // Core's: the player is out of the match, so the quest progress it held goes out, as at the end of Core's OnPawnDied
     // (UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress; where Epic's server sent it isn't in any image).
     if (UFortPlayerControllerAthenaXPComponent* MatchXPComponent = UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress()
@@ -5928,6 +5981,47 @@ void AFortGameModeAthena::CleanupLatePlayerRespawnAttempt(AFortPlayerControllerA
     {
         UFortRegisteredPlayerInfo* PlayerInfo = static_cast<UFortRegisteredPlayerInfo*>(PC->MyPlayerInfo);
         MatchXPComponent->SendEndOfMatchQuests(PlayerInfo ? PlayerInfo->GetAthenaQuestManager() : nullptr);
+    }
+    if (!bInMatch)
+    {
+        return;
+    }
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("CleanupLatePlayerRespawnAttempt: %s is out (place %d, %d players and %d teams left)"), *PC->GetName(), static_cast<int32_t>(State->Place),
+        static_cast<int32_t>(GameState->PlayersLeft), static_cast<int32_t>(GameState->TeamsLeft));
+    if (bTeamOut)
+    {
+        SendTeamEndOfMatchMedals(State);
+    }
+    if (UWorld* const World = GetWorld())
+    {
+        World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateUObject(static_cast<AFortPlayerController*>(PC), &AFortPlayerController::SendMatchStatsForPlayer));
+    }
+    Reflection::FParams Params(AFortPlayerControllerAthena::StaticFunction_ClientFinishedInteractionInZone());
+    Params.Call(PC);
+    // The match's results are looked at the tick after, as for a death.
+    HandlePawnDied();
+#endif
+}
+
+void AFortGameModeAthena::SendTeamEndOfMatchMedals(const AFortPlayerStateAthena* PlayerState)
+{
+#if WITH_SERVER_CODE
+    AFortGameStateAthena* const GameState = UFortPlayerControllerAthenaXPComponent::IsAvailable() ? AthenaGameStateOf(this) : nullptr;
+    if (!GameState || !PlayerState)
+    {
+        return;
+    }
+    const TArray<APlayerState*>& PlayerArray = GameState->PlayerArray;
+    for (APlayerState* const Member : PlayerArray)
+    {
+        AFortPlayerStateAthena* const MemberState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(Member));
+        AFortPlayerControllerAthena* const MemberController = MemberState && MemberState->TeamIndex == PlayerState->TeamIndex
+            ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(MemberState->GetOwner())) : nullptr;
+        if (UFortPlayerControllerAthenaXPComponent* const MemberXPComponent = MemberController
+            ? static_cast<UFortPlayerControllerAthenaXPComponent*>(MemberController->XPComponent) : nullptr)
+        {
+            MemberXPComponent->SendEndOfMatchMedals();
+        }
     }
 #endif
 }
@@ -6461,29 +6555,9 @@ void AFortGameModeAthena::K2_OnLogout(AController* ExitingController)
         return;
     }
     State->SecondsAlive = State->GetSecondsAlive();
-    const uint8_t Team = static_cast<uint8_t>(State->TeamIndex);
-    bool bTeamOut = (!BotManager || !BotManager->HasPlayersTeamBotsLeft(Team)) && !AFortAthenaAIBotController::HasTeamBotsLeft(State);
-    for (AFortPlayerControllerAthena* Other : Alive)
-    {
-        AFortPlayerStateAthena* OtherState = Other && Other != Player ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Other->PlayerState))) : nullptr;
-        bTeamOut = bTeamOut && (!OtherState || static_cast<uint8_t>(OtherState->TeamIndex) != Team);
-    }
-    // As OnPawnDied gives it, unless the match's mutator does. Not to the only team there is (a match with one team in it
-    // from the start): its place would be 1, a win for leaving.
-    // Nor to a Getaway team that escaped, which has won though the match goes on.
+    bool bTeamOut = false;
+    const bool bPlace = PlaceTeamOutWithPlayer(this, GameState, Player, State, bTeamOut);
     const bool bEscaped = AFortAthenaMutator_Heist::HasEscaped(this, State);
-    const bool bPlace = !bEscaped && bTeamOut && GameState->TeamsLeft > 1 && !ShouldDeferPlayerTeamPlacementOnPawnDied(reinterpret_cast<AController*>(Player));
-    if (bPlace)
-    {
-        Player->PlaceTeamOut(GameState, GameState->TeamsLeft);
-    }
-    // As OnPawnDied does for a last player who dies (OnTeamWipedOutEvent is broadcast whatever the cause). A team can be
-    // queued twice: Logout may still kill the leaver's pawn (NoteKilledLeaving), or a teammate died while this player
-    // waited to respawn. The first timer then kicks them all and the second finds nobody.
-    if (bTeamOut && HasForceKickAfterDeath())
-    {
-        QueueTeamForServerRemoval(Team);
-    }
     if (FMatchResults* Results = MatchResultsOf(this))
     {
         if (FMatchPlayer* Result = UpdateMatchPlayer(*Results, State))

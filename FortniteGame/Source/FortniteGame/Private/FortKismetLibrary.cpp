@@ -1565,9 +1565,15 @@ DEFINE_FUNCTION(UFortKismetLibrary::execK2_GiveBuildingResource)
 
 DEFINE_FUNCTION(UFortKismetLibrary::execUpgradeAllWeaponsVerticalToRarity)
 {
-    // 14.10's exec (0x30B3C50): the controller and the EFortRarity byte.
+    // 14.10's exec (0x30B3C50): the controller and the EFortRarity byte. 15.00's (0x31E9190) steps a bThrottle after them,
+    // whose use isn't known (no build has the body).
     P_GET_OBJECT(AFortPlayerController, Z_Param_PlayerController);
     P_GET_PROPERTY(UByteProperty, Z_Param_NewRarity);
+    static const bool bHasThrottle = FindStaticFunction_UpgradeAllWeaponsVerticalToRarity()->NumParms == 4;
+    if (bHasThrottle)
+    {
+        P_GET_UBOOL(Z_Param_bThrottle);
+    }
     P_FINISH;
     P_NATIVE_BEGIN;
     *static_cast<bool*>(RESULT_PARAM) = UpgradeAllWeaponsVerticalToRarity(Z_Param_PlayerController, Z_Param_NewRarity);
@@ -1787,8 +1793,10 @@ void UFortKismetLibrary::HookNatives()
         }
     }
 
-    // From 14.10, where the exec (0x30B3C50) calls the return-false stub, with the two parameters the exec steps.
-    if (UFunction* const UpgradeAllWeapons = FindStaticFunction_UpgradeAllWeaponsVerticalToRarity(); UpgradeAllWeapons && UpgradeAllWeapons->NumParms == 3
+    // From 14.10, where the exec (0x30B3C50) calls the return-false stub, with the two parameters the exec steps (15.00:
+    // three, with bThrottle).
+    if (UFunction* const UpgradeAllWeapons = FindStaticFunction_UpgradeAllWeaponsVerticalToRarity(); UpgradeAllWeapons
+        && (UpgradeAllWeapons->NumParms == 3 || (UpgradeAllWeapons->NumParms == 4 && UpgradeAllWeapons->FindPropertyByName(FName(L"bThrottle", FNAME_Find))))
         && UpgradeAllWeapons->FindPropertyByName(FName(L"NewRarity", FNAME_Find)) && FindStaticFunction_GetUpgradedWeaponItemVerticalToRarity())
     {
         const bool bStripped = Finder::StrippedBodyCall(UpgradeAllWeapons, &Finder::IsStubFunction) != nullptr;

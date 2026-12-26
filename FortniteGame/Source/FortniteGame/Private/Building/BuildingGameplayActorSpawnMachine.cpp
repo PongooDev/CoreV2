@@ -121,6 +121,15 @@ void ABuildingGameplayActorSpawnMachine::ResurrectPlayer()
     {
         UE_LOG(LogFortBuilding, Log, TEXT("Reboot Van: %s reboots %d player(s)"), *GetName(), PlayerIdsForResurrection.Num());
     }
+    // From 8.51 the interaction binds the van to the game mode's OnTeamWipedOutEvent: HandleOnTeamWipedOut (21.40 0x14957FC50,
+    // 14.20 0x229BF40, 8.51 0x10F0310; intact) calls off a reboot whose team, ActiveTeam, goes out before this timer, with
+    // OnResurrectionCompleted. It takes the binding off only then: the end of a reboot is server code, where Epic most likely
+    // takes it off too. Left on, the van went into its cooldown for every squad when that team was wiped out later in the
+    // match (the Blueprint's OnResurrectionCompleted asks no state). The delegate isn't reflected, so the van forgets the team.
+    if (HasActiveTeam())
+    {
+        ActiveTeam = 0;
+    }
     ResurrectPlayer(0);
 #endif
 }
@@ -138,6 +147,14 @@ void ABuildingGameplayActorSpawnMachine::ResurrectPlayer(int32_t Index)
 
     AFortPlayerControllerAthena* Controller = ControllerOf(World, Ids[Index]);
     AFortPlayerStateAthena* PlayerState = Controller ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
+    // The team went out between two of its players (those already back died too): it has its place, so the rest stay out, as
+    // HandleOnTeamWipedOut has it before the first.
+    if (Index > 0 && PlayerState && PlayerState->Place > 0)
+    {
+        UE_LOG(LogFortBuilding, Log, TEXT("Reboot Van: %s stops, the team of %s is out of the match"), *GetName(), *Controller->GetName());
+        OnResurrectionCompleted();
+        return;
+    }
     // Only a player the interaction marked: a teammate who left, or one already back, stays as they are.
     if (PlayerState && PlayerState->bResurrectingNow)
     {

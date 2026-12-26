@@ -65,6 +65,9 @@ public:
     // The player whose interaction started the reboot (ServerOnAttemptInteract sets it).
     DefineUProperty(FWeakObjectPtr, InstigatorPC)
     static bool HasInstigatorPC() { return Member_InstigatorPC.IsAvailable(); }
+    // The team of that player (an EFortTeam; server only), which HandleOnTeamWipedOut compares.
+    DefineUProperty(uint8_t, ActiveTeam)
+    static bool HasActiveTeam() { return Member_ActiveTeam.IsAvailable(); }
 
     // Core's: whether a bot can reboot its team's players here (CanBotsReboot), and the finished interaction of one
     // (RebootByBot). The build's ServerOnAttemptInteract (8.51 0x10FAC80, 10.40 0xFFFF800893D66590) refuses anyone but an

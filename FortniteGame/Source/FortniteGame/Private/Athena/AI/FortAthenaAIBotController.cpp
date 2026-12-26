@@ -73,6 +73,7 @@
 #include "Logging/LogMacros.h"
 #include "Player/FortControllerComponent_PerkSystem.h"
 #if WITH_SERVER_CODE
+#include "ArsenicCorePlayerComponent.h"
 #include "FortAthenaMutator_CobaltHighTower.h"
 #include "FortAthenaMutator_Hydrogen.h"
 #include "FortAthenaMutator_InventoryOverride_CobaltHighTower.h"
@@ -3587,8 +3588,12 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
     // bShouldPawnAwardPoints has no reader left in 12.00 either: it is taken as the whole elimination credit (kills, team
     // kills, the mutators' score, Event.EarnedElimination). The henchman's own accolade (AccoladeId_075_ElimMang) comes
     // from the game's XP events, not from here.
+    // Midas' Revenge (14.40) has moved a human to the Shadows' team by now: its mutator's part of the death (0x13B0770) runs
+    // before OnDied, to which it binds UpdateAnalyticsDataOnPawnDied itself. The Shadow that did it was of another team.
+    const UArsenicCorePlayerComponent* const ArsenicComponent = UArsenicCorePlayerComponent::FindFor(this);
+    const bool bDiedAsHuman = ArsenicComponent && ArsenicComponent->GetStatus() == EArsenicCorePlayerStatus::Transforming_HumanToGhost;
     if (bInMatch && bAwardsPoints && KillerState && KillerState != PlayerState && !bEnvironmentDeath
-        && static_cast<uint8_t>(KillerState->TeamIndex) != static_cast<uint8_t>(PlayerState->TeamIndex))
+        && (bDiedAsHuman || static_cast<uint8_t>(KillerState->TeamIndex) != static_cast<uint8_t>(PlayerState->TeamIndex)))
     {
         if (Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(KillerState->GetOwner())))
         {

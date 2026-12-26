@@ -245,10 +245,13 @@ EFortCollectedState UFortControllerComponent_Collections::AddCollected(const FSt
     {
         FStructOnScope Update(FFortMcpCollectedItemProperties::StaticStruct());
         FFortMcpCollectedItemProperties& Properties = *reinterpret_cast<FFortMcpCollectedItemProperties*>(Update.GetStructMemory());
+        // The catch itself, not the kind's best. 14.40 (CL-14550713): the client's profile takes only the count from a
+        // CollectedCount (0x28EE760), and the catch's popup shows this length unless the state is NewBest or NewRecord
+        // (0x566B610): then it shows the profile's best as a "Personal Best!", which a smaller catch isn't.
         Properties.VariantTag = Variant;
-        Properties.ContextTags = Collected.ContextTags;
-        static_cast<FJsonObjectWrapper&>(Properties.Properties).JsonString = FishPropertiesJson(Collected.Length, Collected.Weight);
-        Properties.SeenState = Collected.SeenState;
+        Properties.ContextTags = ContextTags;
+        static_cast<FJsonObjectWrapper&>(Properties.Properties).JsonString = FishPropertiesJson(Props.Length, Props.Weight);
+        Properties.SeenState = bBest ? Collected.SeenState : EFortCollectedState::GetCollected();
         Properties.Count = Collected.Count;
         Controller->UpdateClientCollection(UFortMcpCollectableFish::ItemType, UFortMcpCollectableFish::SpeciesOf(Variant), Properties, bNew ? EFortCollectedVariantClientUpdate::GetNewVariant()
             : bBest ? EFortCollectedVariantClientUpdate::GetImprovement() : EFortCollectedVariantClientUpdate::GetCollectedCount());

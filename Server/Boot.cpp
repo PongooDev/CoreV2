@@ -155,6 +155,7 @@
 #include "Player/FortControllerComponent_Interaction.h"
 #include "STW/FortGameStateBoss.h"
 #include "Player/FortCheatManager.h"
+#include "Player/FortHostCommands.h"
 #include "Player/FortControllerComponent_Aircraft.h"
 #include "Player/FortControllerComponent_PerkSystem.h"
 #include "Player/FortControllerComponent_Collections.h"
@@ -419,6 +420,7 @@ static void Start()
     }
     FCommandLine::ApproveServerSwitches();
     HonourTimerResolution();
+    FortHostCommands::Listen();
 
     // Without its hooks the process would carry on as a game client (a window and a front end, Core-Launcher #4), which
     // the launcher would keep counting as a server: a server that can't start stops.

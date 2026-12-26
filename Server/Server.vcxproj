@@ -103,6 +103,7 @@
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Misc\Crc.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\FortContentEncryptionManager.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Online\FortHotfixManager.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortHostCommands.h" />
     <ClInclude Include="Boot.h" />
     <ClInclude Include="..\Core\Public\BackendRequest.h" />
     <ClInclude Include="..\Core\Public\Configuration.h" />
@@ -761,6 +762,7 @@
     <ClCompile Include="..\Engine\Source\Runtime\Core\Private\Misc\Base64.cpp" />
     <ClCompile Include="..\Engine\Source\Runtime\Core\Private\Misc\Crc.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Online\FortHotfixManager.cpp" />
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortHostCommands.cpp" />
     <ClCompile Include="Boot.cpp" />
     <ClCompile Include="dllmain.cpp" />
     <ClCompile Include="..\Core\Private\BackendRequest.cpp" />

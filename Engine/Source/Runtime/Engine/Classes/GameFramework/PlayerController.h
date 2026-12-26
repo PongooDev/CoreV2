@@ -37,6 +37,8 @@ public:
     void ToggleSpeaking(bool bInSpeaking);
     FString ConsoleCommand(const FString& Command, bool bWriteToLog);
     void ClientMessage(const FString& S);
+    // While the host's own command runs (FortHostCommands): Core's answers go to the server's log instead of the player.
+    static inline bool bMessagesToLog = false;
     // Server: the client's camera views A at once (the engine's ClientSetViewTarget RPC, default transition: no blend).
     // The server's camera manager sends it only when its own view target changes, so a view the client set on its own
     // (a camera actor) is only left through this. False where the build has no such function.

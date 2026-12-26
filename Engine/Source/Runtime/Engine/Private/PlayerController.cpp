@@ -6,6 +6,7 @@
 #include "Engine/LocalPlayer.h"
 #include "Finder.h"
 #include "Hooks.h"
+#include "Log.h"
 #include "Logging/LogMacros.h"
 #include "Natives.h"
 #include "ReflectionParams.h"
@@ -78,6 +79,13 @@ void APlayerController::EnsureLocalCheatManager(UGameInstance* GameInstance)
 
 void APlayerController::ClientMessage(const FString& S)
 {
+#if WITH_SERVER_CODE
+    if (bMessagesToLog)
+    {
+        Log::Info(L"Host command: {}", S.ToStdString());
+        return;
+    }
+#endif
     Reflection::FParams Params(StaticFunction_ClientMessage());
     Params.Set(L"S", S);
     Params.Call(this);

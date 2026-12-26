@@ -28,6 +28,7 @@
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
+#include "Creative/FortCreativeMoveTool.h"
 #include "Creative/FortLevelSaveComponent.h"
 #include "Creative/FortMinigameSettingsBuilding.h"
 #include "Creative/FortVolume.h"
@@ -1696,6 +1697,15 @@ void AFortMinigame::HandleStateChangedForTransition(uint8_t NewState)
             AActor* Owner = PlayerState ? reinterpret_cast<AActor*>(PlayerState)->GetOwner() : nullptr;
             if (AFortPlayerControllerAthena* Controller = Owner ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Owner)) : nullptr)
             {
+                // What their phone holds goes while the island still follows its actors: Setup's last step makes the island
+                // ReadOnly (14.50 rva 0x23AC6D0), and only that takes the phone away. The held copy is in the island's record
+                // (12.00 0x1A93F60 skips no preview) and one destroyed under ReadOnly stays in it (0x1A94790), so the
+                // reset after the game would put it on the island.
+                AFortPawn* const Pawn = Controller->MyFortPawn;
+                if (AFortCreativeMoveTool* const Phone = Pawn ? Cast<AFortCreativeMoveTool>(static_cast<UObject*>(static_cast<AFortWeapon*>(Pawn->CurrentWeapon))) : nullptr)
+                {
+                    Phone->CancelMovement();
+                }
                 ClearPlayerInventory(Controller);
                 ++Reset;
             }

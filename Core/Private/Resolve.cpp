@@ -13377,19 +13377,30 @@ static bool ResolveInlinedFortCurieSpatialManager(uintptr_t Attached, uintptr_t 
     const uintptr_t Detached = FunctionOf(L"STAT_FortCurieFirePropagationManager_NotifyElementDetached");
     const uintptr_t DetachedEnd = Detached ? Finder::FunctionEnd(Detached) : 0;
     const uintptr_t Update = Detached ? FindInstruction(Detached, DetachedEnd, { 0xC6, 0x44, 0x24, 0x28, 0x00, 0x48, 0x89, 0x44, 0x24, 0x20, 0xE8 }) : 0;
-    const uintptr_t Entries = Update ? FindInstruction(Update, DetachedEnd, { 0x48, 0x83, 0xC1, -1, 0xE8 }) : 0;
+    uintptr_t Entries = Update ? FindInstruction(Update, DetachedEnd, { 0x48, 0x83, 0xC1, -1, 0xE8 }) : 0;
     uintptr_t Neighbors = Update ? FindInstruction(Detached, Update, { 0x49, 0x8D, 0x8F, -1, -1, 0x00, 0x00 }) : 0;
     if (Update && !Neighbors)
     {
         // 14.20 (0x24A5BE0): lea rbx, [r15+0B8h].
         Neighbors = FindInstruction(Detached, Update, { 0x49, 0x8D, 0x9F, -1, -1, 0x00, 0x00 });
     }
+    if (Update && !Neighbors)
+    {
+        // 14.50 (0x2521D44): the manager is in r14, lea rcx, [r14+0B8h].
+        Neighbors = FindInstruction(Detached, Update, { 0x49, 0x8D, 0x8E, -1, -1, 0x00, 0x00 });
+    }
     const uintptr_t UpdateFunction = Update ? Finder::RelativeTarget(Update + 10, 1, 5) : 0;
+    // 14.50 reads the map only where it looks the actor's own entry up (0x25221E6: lea rcx, [r15+68h]; call 0x2511DC0).
+    const uintptr_t LookUp = Update && !Entries ? FindInstruction(Update, DetachedEnd, { 0x49, 0x8D, 0x4F, -1, 0xE8 }) : 0;
+    if (LookUp)
+    {
+        Entries = LookUp;
+    }
     const ptrdiff_t EntriesOffset = Entries ? Byte(Entries + 3) : 0;
     const ptrdiff_t NeighborsOffset = Neighbors ? *reinterpret_cast<const int32_t*>(Neighbors + 3) : 0;
     // The look-up of the actor's own entry, the next call that takes that map (0x225D874, 14.20 0x24A6098: lea rcx,
     // [rbx+68h]; call).
-    const uintptr_t Find = Entries ? FindInstruction(Entries, (std::min)(Entries + 0x80, DetachedEnd), { 0x48, 0x8D, 0x4B, static_cast<int32_t>(EntriesOffset), 0xE8 }) : 0;
+    const uintptr_t Find = LookUp ? LookUp : Entries ? FindInstruction(Entries, (std::min)(Entries + 0x80, DetachedEnd), { 0x48, 0x8D, 0x4B, static_cast<int32_t>(EntriesOffset), 0xE8 }) : 0;
     const int32_t EntrySize = Find ? ObjectKeyMapValueSize(Finder::RelativeTarget(Find + 4, 1, 5)) : 0;
     if (IsInText(UpdateFunction) && EntriesOffset > 0 && EntrySize > 0 && NeighborsOffset == EntriesOffset + static_cast<ptrdiff_t>(sizeof(TMap<int32_t, int32_t>)))
     {

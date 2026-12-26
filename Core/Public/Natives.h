@@ -893,7 +893,10 @@ namespace Natives
     inline bool (*AFortPlayerController_DisassembleInventoryItem)(AFortPlayerController* This, const FGuid& ItemGuid) = nullptr;
     // 1.10's batch check, over { FGuid ItemGuid; int32_t Count; } pairs (20 bytes each).
     inline bool (*AFortPlayerController_DisassembleInventoryItems)(AFortPlayerController* This, const FScriptArray& GuidsAndCounts) = nullptr;
-    inline FScriptArray* (*UFortWorldItemDefinition_GetDisassemblyResults)(const UFortWorldItemDefinition* This, FScriptArray* OutResults, int32_t Unused, float NormalizedDurability) = nullptr;
+    // The last flag (from 8.51 at the latest, up to 9.41; the game's callers pass true) scales the amounts by the
+    // durability; older builds don't read it. By 10.40 the third and last arguments are gone and the durability is third.
+    inline FScriptArray* (*UFortWorldItemDefinition_GetDisassemblyResults)(const UFortWorldItemDefinition* This, FScriptArray* OutResults, int32_t Unused, float NormalizedDurability, bool bScaleByDurability) = nullptr;
+    inline bool bGetDisassemblyResultsTakesDurabilityThird = false;
     inline int32_t UFortWorldItem_SetLoadedAmmoIndex = -1;
     // 13.20+ (0xA4), with the item entry's PhantomReserveAmmo.
     inline int32_t UFortWorldItem_SetPhantomReserveAmmoIndex = -1;

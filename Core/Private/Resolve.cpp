@@ -16809,7 +16809,12 @@ bool Finder::ResolveDisassemblyLive(UFunction* ServerDisassembleInventoryItem, U
         Natives::AFortPlayerController_DisassembleInventoryItem = reinterpret_cast<decltype(Natives::AFortPlayerController_DisassembleInventoryItem)>(Disassemble);
     }
     Natives::UFortWorldItemDefinition_GetDisassemblyResults = reinterpret_cast<decltype(Natives::UFortWorldItemDefinition_GetDisassemblyResults)>(Results);
-    Log::Info(L"Finder: AFortPlayerController::DisassembleInventoryItem{} +0x{:X}, UFortWorldItemDefinition::GetDisassemblyResults +0x{:X}", bBatch ? L"s" : L"", Disassemble - Finder::ImageBase(), Results - Finder::ImageBase());
+    // It keeps the durability before its first call: movaps xmm7, xmm3 up to 9.41 (4.1 0xD79929, 9.41 0x16DC7AA),
+    // movaps xmm7, xmm2 from 10.40 (0x172CD1A).
+    const uintptr_t ResultsFirstCall = FindRawCall(Results, Finder::FunctionEnd(Results));
+    Natives::bGetDisassemblyResultsTakesDurabilityThird = FindInstruction(Results, ResultsFirstCall, { 0x0F, 0x28, 0xFA }) && !FindInstruction(Results, ResultsFirstCall, { 0x0F, 0x28, 0xFB });
+    Log::Info(L"Finder: AFortPlayerController::DisassembleInventoryItem{} +0x{:X}, UFortWorldItemDefinition::GetDisassemblyResults +0x{:X}{}", bBatch ? L"s" : L"", Disassemble - Finder::ImageBase(), Results - Finder::ImageBase(),
+        Natives::bGetDisassemblyResultsTakesDurabilityThird ? L" (the durability third)" : L"");
     return true;
 }
 

@@ -397,10 +397,17 @@ float UFortWorldItemDefinition::GetMaxDurability(int32_t ItemLevel) const
 
 void UFortWorldItemDefinition::GetDisassemblyResults(TStructArray<FFortItemEntry>& OutResults, float NormalizedDurability) const
 {
-    if (Natives::UFortWorldItemDefinition_GetDisassemblyResults)
+    if (!Natives::UFortWorldItemDefinition_GetDisassemblyResults)
     {
-        Natives::UFortWorldItemDefinition_GetDisassemblyResults(this, &OutResults, 0, NormalizedDurability);
+        return;
     }
+    if (Natives::bGetDisassemblyResultsTakesDurabilityThird)
+    {
+        using FGetDisassemblyResults = FScriptArray* (*)(const UFortWorldItemDefinition* This, FScriptArray* OutResults, float NormalizedDurability);
+        reinterpret_cast<FGetDisassemblyResults>(Natives::UFortWorldItemDefinition_GetDisassemblyResults)(this, &OutResults, NormalizedDurability);
+        return;
+    }
+    Natives::UFortWorldItemDefinition_GetDisassemblyResults(this, &OutResults, 0, NormalizedDurability, true);
 }
 
 void UFortNeverPersistItemDefinition::OnItemCountAdded(IFortInventoryOwnerInterface* InventoryOwner, int32_t Count, bool bUnused)

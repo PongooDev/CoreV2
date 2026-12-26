@@ -908,20 +908,24 @@ static void OnCachedTileRefused(uint32_t Status)
     }
 }
 
-// Puts every layer of Layers into the navmesh; false when one was refused.
+// Puts every layer of Layers into the navmesh; false when one was refused. Layers may be Base's own record, which
+// OnCachedTileRefused empties, so a refusal is handled after the last layer and Layers isn't used again.
 static bool AddCachedTiles(const FTileLayers& Layers)
 {
-    bool bAdded = true;
+    uint32_t Refused = 0;
     for (const FTileLayer& Layer : Layers)
     {
         const uint32_t Status = AddCachedTile(Layer.Data);
         if (Status & Detour::Failure)
         {
-            OnCachedTileRefused(Status);
-            bAdded = false;
+            Refused |= Status;
         }
     }
-    return bAdded;
+    if (Refused)
+    {
+        OnCachedTileRefused(Refused);
+    }
+    return Refused == 0;
 }
 
 static const FTileLayers* CachedTile(uint64_t Key)

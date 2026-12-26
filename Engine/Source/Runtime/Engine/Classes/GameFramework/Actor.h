@@ -68,6 +68,7 @@ public:
     DefineBitfieldUProperty(bActorIsBeingDestroyed)
     static bool HasActorIsBeingDestroyed() { return Member_bActorIsBeingDestroyed.IsAvailable(); }
     DefineUProperty(FName, NetDriverName)
+    DefineUProperty(float, CustomTimeDilation)
     DefineUProperty(TEnumAsByte<ENetRole>, Role)
     static ptrdiff_t RoleOffset() { return Member_Role.GetOffsetChecked(); }
     DefineUProperty(TEnumAsByte<ENetRole>, RemoteRole)

@@ -70,6 +70,9 @@ public:
     DefineUStructProperty(FFortGameplayAttributeData, WalkSpeed)
     DefineUStructProperty(FFortGameplayAttributeData, RunSpeed)
     DefineUStructProperty(FFortGameplayAttributeData, SprintSpeed)
+    // GetMovementSpeed multiplies every speed by it (7.40 to 14.40; not 6.00).
+    DefineUStructProperty(FFortGameplayAttributeData, SpeedMultiplier)
+    static bool HasSpeedMultiplier() { return StaticClass() && Member_SpeedMultiplier.IsAvailable(); }
 
     // Every speed but RunSpeed: walking, sprinting, and the crouched run and sprint where the build has them.
     TArray<FFortGameplayAttributeData*> SpeedsBesidesRun();

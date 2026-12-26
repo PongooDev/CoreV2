@@ -43,7 +43,6 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/GameModeBase.h"
-#include "GameFramework/GameNetworkManager.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerState.h"
 #include "GameFramework/Pawn.h"
@@ -5790,34 +5789,32 @@ namespace
 
 static TArray<FSpeedPlayer> SpeedPlayers;
 
-// SetMovementSpeedMultiplier's attribute is the pawn's CustomTimeDilation (13.00 UFortMovementSet::PreAttributeChange
-// 0x1FC3D80 -> 0x2789320). When a client's moves stop for MAXCLIENTUPDATEINTERVAL (0.35 s, one hitch),
-// APlayerController::TickActor (0x4A49310) calls ForcePositionUpdate with that time multiplied by the dilation,
-// and it adds the result to CurrentClientTimeStamp (0x46722D0). The client's stamps don't run faster, so every
-// move after it is "TimeStamp expired": 366 seconds of them at "speed 999". No forced updates while such a speed is on.
-static void SetForcedPositionUpdates()
+// The movement set's SpeedMultiplier, through Epic's setter. Both sides multiply the pawn's speed by it (14.40
+// AFortPlayerPawnAthena::GetMovementSpeed 0x2B051E0) and it replicates, but the server's set also makes it the pawn's and
+// its weapon's CustomTimeDilation (UFortMovementSet::PreAttributeChange 0x22E6210). The owning client only follows that
+// while an effect holds the attribute (OnRep_SpeedMultiplier 0x22DE400 leaves a player's own pawn alone, its ability system
+// replicates Mixed), so its moves come at normal time. The server then expected Multiplier times as much time from them:
+// UFortMovementComp_Character::ProcessClientTimeStampForTimeDiscrepancy (0x28CFB50) takes a falling pawn a second behind
+// for a stalled one and moves it on by itself, down to the ground (#1239), and a forced position update after a hitch put
+// the client's clock Multiplier times too far ahead ("TimeStamp expired"). So the server's dilation goes back.
+static void SetPlayerSpeedMultiplier(AFortPawn* Pawn, float Multiplier)
 {
-    AGameNetworkManager* const Default = GetMutableDefault<AGameNetworkManager>();
-    if (!Default || Default->MAXCLIENTUPDATEINTERVAL <= 0.0f)
+    UFortMovementSet* const Set = Pawn->MovementSet;
+    const bool bHasEffect = Set && UFortMovementSet::HasSpeedMultiplier()
+        && FMath::Abs(static_cast<float>(Set->SpeedMultiplier.CurrentValue) - static_cast<float>(Set->SpeedMultiplier.BaseValue)) > 0.001f;
+    AFortWeapon* const Weapon = Pawn->CurrentWeapon;
+    const float PawnDilation = Pawn->CustomTimeDilation;
+    const float WeaponDilation = Weapon ? static_cast<float>(Weapon->CustomTimeDilation) : 1.0f;
+    Pawn->SetMovementSpeedMultiplier(Multiplier);
+    // With an effect on the attribute the owning client dilates its pawn too.
+    if (bHasEffect)
     {
         return;
     }
-    static TOptional<float> GameInterval;
-    const bool bNativeSpeed = SpeedPlayers.ContainsByPredicate([](const FSpeedPlayer& Entry) { return Entry.bNative && Entry.Multiplier > 1.0f && Entry.Player.Get(); });
-    if (bNativeSpeed == GameInterval.IsSet())
+    Pawn->CustomTimeDilation = PawnDilation;
+    if (Weapon)
     {
-        return;
-    }
-    if (bNativeSpeed)
-    {
-        // Not 0: only the later engines read that as off.
-        GameInterval = Default->MAXCLIENTUPDATEINTERVAL;
-        Default->MAXCLIENTUPDATEINTERVAL = 1.0e6f;
-    }
-    else
-    {
-        Default->MAXCLIENTUPDATEINTERVAL = GameInterval.GetValue();
-        GameInterval.Reset();
+        Weapon->CustomTimeDilation = WeaponDilation;
     }
 }
 
@@ -5830,7 +5827,7 @@ static void KeepSpeed(FSpeedPlayer& Entry)
         if (Pawn && Pawn != Entry.Pawn.Get() && !Pawn->IsDead())
         {
             Entry.Pawn = Pawn;
-            Pawn->SetMovementSpeedMultiplier(Entry.Multiplier);
+            SetPlayerSpeedMultiplier(Pawn, Entry.Multiplier);
         }
     }
     else if (Pawn && Pawn != Entry.Pawn.Get() && !Pawn->IsDead() && Pawn->MovesWithMovementSet())
@@ -6019,8 +6016,6 @@ void UFortCheatManager::ReapplyBoosts(AFortPlayerController* PlayerController)
     // hero kit) when it gets here.
     // A disguise or possession the controller is in sees whether this possession (a respawn) ended it.
     OnPossessedForDisguises(PlayerController);
-    // A player whose speed was on may have left.
-    SetForcedPositionUpdates();
     const auto IsPlayers = [PlayerController](const auto& Entry) { return Entry.Player.Get() == PlayerController; };
     if (!PlayerController || (!AttributeBoosts.ContainsByPredicate(IsPlayers) && !SpeedPlayers.ContainsByPredicate(IsPlayers)
             && !HasNoCooldown(PlayerController)))
@@ -7213,11 +7208,10 @@ void UFortCheatManager::Speed(const FString& Arguments)
     Pawn->SetCheatSpeedMultiplier(1.0f);
     if (bHadNativeSpeed)
     {
-        Pawn->SetMovementSpeedMultiplier(1.0f);
+        SetPlayerSpeedMultiplier(Pawn, 1.0f);
     }
     if (bReset || Multiplier.GetValue() == 1.0f)
     {
-        SetForcedPositionUpdates();
         Reply(TEXT("Speed reset: you move at your own speed again"));
         return;
     }
@@ -7226,13 +7220,12 @@ void UFortCheatManager::Speed(const FString& Arguments)
     // stats row's scaling below stay for the older ones.
     if (AFortPawn::FindStaticFunction_SetMovementSpeedMultiplier())
     {
-        Pawn->SetMovementSpeedMultiplier(Multiplier.GetValue());
+        SetPlayerSpeedMultiplier(Pawn, Multiplier.GetValue());
         FSpeedPlayer& Entry = SpeedPlayers[SpeedPlayers.Emplace()];
         Entry.Player = PlayerController;
         Entry.Pawn = Pawn;
         Entry.Multiplier = Multiplier.GetValue();
         Entry.bNative = true;
-        SetForcedPositionUpdates();
         UE_LOG(LogFortCheats, Log, TEXT("Speed: %s moves at %.2fx (AFortPawn::SetMovementSpeedMultiplier)"), *GetNameSafe(PlayerController), Multiplier.GetValue());
         Reply(FString::Printf(TEXT("Speed set to %.2fx (speed reset: your own speed)"), Multiplier.GetValue()));
         return;

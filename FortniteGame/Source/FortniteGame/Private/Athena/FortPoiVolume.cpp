@@ -5252,10 +5252,13 @@ void AFortPoiManager::HandleMatchHasStarted()
             // the tick's list, as ShouldTickUpdate says of its box. Only one no cell holds may go: in both, the tick's 3D
             // test takes back the tags the cell gave. It had no shape when the cells were made, or its box misses their
             // height (BuildPOIGrid tests 50 either side of Z 0, 13.00 0x1E32300). A later rebuild reads LargePoiVolumes.
+            // A large one whose box misses that height never gets a cell, so it goes too: 14.00's FortPoiVolume_Quest_BiFrostMarks
+            // (Z 641 to 8935, #1232, Thor's quest_awakenings_hightowertapas_q02). Not a map POI: its shape is the column.
             const float LargeGameVolume = Volume->LargeGameVolume;
             const bool bSmall = LargeGameVolume * LargeGameVolume > (Box.Max - Box.Min).SizeSquared();
-            const bool bInNoCell = ShapelessOnGrid.Contains(Volume) || Box.Min.Z > 50.0f || Box.Max.Z < -50.0f;
-            if (bSmall && bInNoCell && LargeVolumes.Contains(Volume))
+            const bool bMissesCells = Box.Min.Z > 50.0f || Box.Max.Z < -50.0f;
+            const bool bInNoCell = bSmall ? bMissesCells || ShapelessOnGrid.Contains(Volume) : bMissesCells && !IsMapPoi(Volume);
+            if (bInNoCell && LargeVolumes.Contains(Volume))
             {
                 TArray<AFortPoiVolume*>& GridVolumes = Reflection::AccessMember<TArray<AFortPoiVolume*>>(this, Member_LargePoiVolumes);
                 GridVolumes.RemoveSingle(Volume);

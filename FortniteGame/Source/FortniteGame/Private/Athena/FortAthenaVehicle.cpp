@@ -30,6 +30,7 @@
 #include "Player/FortPlayerController.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
+#include "TimerManager.h"
 #include "UObject/Class.h"
 #include "UObject/ObjectKey.h"
 #include "UObject/UnrealType.h"
@@ -768,6 +769,8 @@ static constexpr float ImpactBucketDot = 0.7f;
 static constexpr float CmsPerKmh = 100000.0f / 3600.0f;
 // FIgnoredPawn::Time as IgnorePawnForDamage sets it (14.50 0x2021360, 14.60 0x2010850).
 static constexpr float IgnoredPawnTime = 1.5f;
+// What Core leaves there once a timer counts it, so a pawn gets one timer. An entry the game counted down itself is neither.
+static constexpr float TimedIgnoredPawnTime = 1.499f;
 
 // The members of FGameplayEventData a run-over pawn's event fills in, in place in SendGameplayEventToActor's parameters.
 struct FVehicleDamageEventData
@@ -1137,9 +1140,44 @@ void AFortAthenaVehicle::DamageImpactedPawn(AFortPawn* Pawn)
 #endif
 }
 
-void AFortAthenaVehicle::LaunchImpactedPawnHK(AFortAthenaVehicle* This, AFortPawn* Pawn)
+// 21.40's (0x148F3E660) takes the frame's seconds off each entry's Time and removes the ones that ran out, from
+// AFortAthenaVehicle::Update. 14.50 and 14.60 have that step compiled out of Update without an emptied call, and nothing else
+// touches Time there, so a vehicle damaged the same pawn only once. A timer per entry stands in for it.
+void AFortAthenaVehicle::UpdateIgnoredPawnsForDamage(AFortPawn* Pawn)
 {
-    bool bIgnored = false;
+#if WITH_SERVER_CODE
+    UWorld* const World = Role == ROLE_Authority ? GetWorld() : nullptr;
+    for (int32_t Index = 0; World && Index < PawnsToIgnoreForDamge.Num(); ++Index)
+    {
+        FIgnoredPawn& Ignored = PawnsToIgnoreForDamge[Index];
+        if (Ignored.Pawn != Pawn || Ignored.Time != IgnoredPawnTime)
+        {
+            continue;
+        }
+        Ignored.Time = TimedIgnoredPawnTime;
+        const FWeakObjectPtr WeakPawn(reinterpret_cast<const UObject*>(Pawn));
+        FTimerHandle Handle;
+        World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this, WeakPawn]()
+        {
+            const UObject* const IgnoredPawn = WeakPawn.Get();
+            for (int32_t Entry = PawnsToIgnoreForDamge.Num() - 1; Entry >= 0; --Entry)
+            {
+                // A pawn that is gone leaves an empty entry.
+                const UObject* const Listed = reinterpret_cast<const UObject*>(static_cast<AFortPawn*>(PawnsToIgnoreForDamge[Entry].Pawn));
+                if (!Listed || (Listed == IgnoredPawn && PawnsToIgnoreForDamge[Entry].Time == TimedIgnoredPawnTime))
+                {
+                    PawnsToIgnoreForDamge.RemoveAt(Entry);
+                }
+            }
+        }), IgnoredPawnTime, false);
+        return;
+    }
+#endif
+}
+
+void AFortAthenaVehicle::PawnImpactHK(AFortAthenaVehicle* This, AFortPawn* Pawn)
+{
+    bool bIgnored = !bPawnImpactDamageStripped;
     for (int32_t Index = 0; Index < This->PawnsToIgnoreForDamge.Num() && !bIgnored; ++Index)
     {
         bIgnored = This->PawnsToIgnoreForDamge[Index].Pawn == Pawn;
@@ -1148,7 +1186,8 @@ void AFortAthenaVehicle::LaunchImpactedPawnHK(AFortAthenaVehicle* This, AFortPaw
     {
         This->DamageImpactedPawn(Pawn);
     }
-    LaunchImpactedPawnOG(This, Pawn);
+    PawnImpactOG(This, Pawn);
+    This->UpdateIgnoredPawnsForDamage(Pawn);
 }
 
 void AFortAthenaVehicle::HookPawnImpact()
@@ -1159,20 +1198,19 @@ void AFortAthenaVehicle::HookPawnImpact()
     {
         return;
     }
-    // The damage's own call is compiled out, so it goes before the call that followed it: the pawn's launch.
-    bool bDamageStripped = false;
-    uint8_t* const LaunchCall = Finder::VehiclePawnImpactCall(Member_PawnsToIgnoreForDamge.GetOffsetChecked(), Member_PawnsToIgnoreForCollision.GetOffsetChecked(), bDamageStripped);
-    if (!LaunchCall || !bDamageStripped)
+    // The damage's own call is compiled out of 14.60, so it goes before the call that followed it: the pawn's launch.
+    uint8_t* const ImpactCall = Finder::VehiclePawnImpactCall(Member_PawnsToIgnoreForDamge.GetOffsetChecked(), Member_PawnsToIgnoreForCollision.GetOffsetChecked(), bPawnImpactDamageStripped);
+    if (!ImpactCall)
     {
         return;
     }
     if (!UFortPhysicsVehicleConfigs::HasPawnImpactDamage() || !UFortGameData::HasVehicleImpactDamageTemplateGE() || !Member_CachedSpeed.IsAvailable() || !HasGetPawnAtSeat() || !FindStaticFunction_GetAllPassengers())
     {
-        UE_LOG(LogFortVehicle, Error, TEXT("Finder: a vehicle's damage to a pawn it runs into isn't restored, a member is missing"));
+        UE_CLOG(bPawnImpactDamageStripped, LogFortVehicle, Error, TEXT("Finder: a vehicle's damage to a pawn it runs into isn't restored, a member is missing"));
         return;
     }
-    LaunchImpactedPawnOG = reinterpret_cast<decltype(LaunchImpactedPawnOG)>(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(LaunchCall), 1, 5));
-    Hooks::RedirectCall(L"AFortAthenaVehicle::HandleVehiclePawnImpact's damage", LaunchCall, reinterpret_cast<void*>(&LaunchImpactedPawnHK));
+    PawnImpactOG = reinterpret_cast<decltype(PawnImpactOG)>(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(ImpactCall), 1, 5));
+    Hooks::RedirectCall(L"AFortAthenaVehicle::HandleVehiclePawnImpact's pawn", ImpactCall, reinterpret_cast<void*>(&PawnImpactHK));
 #endif
 }
 

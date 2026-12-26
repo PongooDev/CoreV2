@@ -298,8 +298,12 @@ private:
     static void HookDamageableParts();
     static void HookImpactDamage();
     static void HookPawnImpact();
-    static inline void (*LaunchImpactedPawnOG)(AFortAthenaVehicle* This, AFortPawn* Pawn) = nullptr;
-    static void LaunchImpactedPawnHK(AFortAthenaVehicle* This, AFortPawn* Pawn);
+    static inline bool bPawnImpactDamageStripped = false;
+    // The last call of HandleVehiclePawnImpact.
+    static inline void (*PawnImpactOG)(AFortAthenaVehicle* This, AFortPawn* Pawn) = nullptr;
+    static void PawnImpactHK(AFortAthenaVehicle* This, AFortPawn* Pawn);
+    // 21.40's name; its own takes the frame's seconds. Takes the pawn off PawnsToIgnoreForDamge once its Time is over.
+    void UpdateIgnoredPawnsForDamage(AFortPawn* Pawn);
     // Core's name: keeps SurfaceTypeVehicleOn, the surface the wheels are on.
     void UpdateSurfaceTypeVehicleOn();
     static void HookSurfaceType();

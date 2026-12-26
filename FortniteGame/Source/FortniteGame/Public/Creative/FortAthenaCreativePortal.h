@@ -80,6 +80,8 @@ public:
     // there, once it has checked the rift and has the player's id): the island of the code Mnemonic, a published island,
     // loads into the rift's island space for UserId (UFortLevelSaveComponent::LoadPlotFromMnemonic).
     void LoadPlotFromMnemonicForUser(const FUniqueNetIdRepl& UserId, const FString& Mnemonic);
+    // Core's: whether the rift's owner last picked a published island by its code.
+    bool HasIslandFromMnemonic() const;
     static void LoadPlotFromMnemonicForUserHK(AFortAthenaCreativePortal* This, const FUniqueNetIdRepl& UserId, const FString& Mnemonic);
 
     // Restored (the call AFortCreativePortalManager::ReleasePortal makes on the rift it gives back; from 7.40 it calls

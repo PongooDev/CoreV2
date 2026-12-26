@@ -33,6 +33,9 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFortCreative)
 static UFunction* HandleClientVolumeChangedFunction = nullptr;
 // Whether AFortCreativePortalManager::ReleasePortal's stripped call of the rift's own ReleasePortal is Core's (HookNatives).
 static bool bReleasePortalCallRestored = false;
+// The rifts whose owner picked a published island by its code (LoadPlotFromMnemonicForUser): its volume has no LoadedPlot,
+// and bIsPublishedPortal is for the rifts nobody owns.
+static TArray<TWeakObjectPtr<AFortAthenaCreativePortal>> PortalsWithIslandFromMnemonic;
 
 static void FinishTeleportPlayer(AFortAthenaCreativePortal* Portal, AFortPlayerPawn* PlayerPawn, const FVector& Location, const FRotator& Rotation);
 static void FinishTeleportToLinkedVolume(AFortAthenaCreativePortal* Portal, AFortPlayerPawn* PlayerPawn, AFortVolume* Volume, const FVector& Location, const FRotator& Rotation, bool bInAir, const wchar_t* What);
@@ -430,6 +433,34 @@ static void ReturnIslandPlayersToHub(AFortAthenaCreativePortal* Portal, bool bOw
 #endif
 }
 
+static void SetIslandFromMnemonic(AFortAthenaCreativePortal* Portal, bool bFromMnemonic)
+{
+    for (int32_t Index = PortalsWithIslandFromMnemonic.Num() - 1; Index >= 0; --Index)
+    {
+        const AFortAthenaCreativePortal* const Other = PortalsWithIslandFromMnemonic[Index].Get();
+        if (!Other || Other == Portal)
+        {
+            PortalsWithIslandFromMnemonic.RemoveAt(Index);
+        }
+    }
+    if (bFromMnemonic)
+    {
+        PortalsWithIslandFromMnemonic.Add(TWeakObjectPtr<AFortAthenaCreativePortal>(Portal));
+    }
+}
+
+bool AFortAthenaCreativePortal::HasIslandFromMnemonic() const
+{
+    for (const TWeakObjectPtr<AFortAthenaCreativePortal>& Portal : PortalsWithIslandFromMnemonic)
+    {
+        if (Portal.Get() == this)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 void AFortAthenaCreativePortal::LoadPlotForUser(const FUniqueNetIdRepl& UserId, UFortCreativeRealEstatePlotItem* PlotItem)
 {
 #if WITH_SERVER_CODE
@@ -450,6 +481,7 @@ void AFortAthenaCreativePortal::LoadPlotForUser(const FUniqueNetIdRepl& UserId, 
     ReturnIslandPlayersToHub(this, false, L"its rift's owner picked another island");
     // A player's own island: no longer a published one.
     SetIsPublishedPortal(false);
+    SetIslandFromMnemonic(this, false);
     // Shut while the island loads: CloudLoadFinished opens it (the rift's FinishedReadingCloudFiles, 0xBAF020).
     bPortalOpen = false;
     if (UFunction* OnRep = FindStaticFunction_OnRep_PortalOpen())
@@ -495,6 +527,7 @@ void AFortAthenaCreativePortal::LoadPlotFromMnemonicForUser(const FUniqueNetIdRe
     }
     UE_LOG(LogFortCreative, Log, TEXT("Creative: %s loads the island %s into %s"), *UserId.ToString(), *Mnemonic, *GetName());
     SaveComponent->LoadPlotFromMnemonic(UserId, Mnemonic);
+    SetIslandFromMnemonic(this, true);
 #endif
 }
 
@@ -529,6 +562,7 @@ void AFortAthenaCreativePortal::ReleasePortal()
     // 0x455), and nothing in the reset (ResetVolumeAndLevelRecord 0x102DB00) or the portal's OnUnloadPlotComplete
     // (0xE1F790) moves a pawn, so they were left standing in the emptied island.
     ReturnIslandPlayersToHub(this, true, L"its owner gave up the rift (left the game or released it)");
+    SetIslandFromMnemonic(this, false);
     if (UFortLevelSaveComponent* SaveComponent = GetLevelSaveComponent(this))
     {
         SaveComponent->UnloadPlotForUser();

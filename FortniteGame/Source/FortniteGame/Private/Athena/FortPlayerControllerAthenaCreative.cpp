@@ -825,21 +825,32 @@ static void LoadLastUsedPlotIntoPortal(AFortPlayerControllerAthena* PlayerContro
     AFortAthenaCreativePortal* Portal = PlayerController->GetOwnedPortal();
     AFortVolume* Volume = Portal ? static_cast<AFortVolume*>(Portal->LinkedVolume) : nullptr;
     UFortLevelSaveComponent* SaveComponent = UFortLevelSaveComponent::GetForVolume(reinterpret_cast<AActor*>(Volume));
-    if (!Portal || (SaveComponent && static_cast<UFortCreativeRealEstatePlotItem*>(SaveComponent->LoadedPlot)))
+    // A code's island has no plot, but it is what its owner picked: a change to their islands meanwhile leaves it.
+    if (!Portal || Portal->HasIslandFromMnemonic() || (SaveComponent && static_cast<UFortCreativeRealEstatePlotItem*>(SaveComponent->LoadedPlot)))
     {
         return;
     }
-    FString PlotItemId = AFortPlayerControllerAthena::HasLastUsedCreativeIsland() ? static_cast<FString>(PlayerController->LastUsedCreativeIsland) : FString();
-    if (PlotItemId.IsEmpty() && AFortPlayerControllerAthena::HasCreativeIslands())
+    const FString LastUsed = AFortPlayerControllerAthena::HasLastUsedCreativeIsland() ? static_cast<FString>(PlayerController->LastUsedCreativeIsland) : FString();
+    FString PlotItemId = LastUsed;
+    if (AFortPlayerControllerAthena::HasCreativeIslands())
     {
+        // LastUsedCreativeIsland keeps the id of an island deleted since.
         TStructArray<FCreativeIslandData>& Islands = PlayerController->CreativeIslands;
-        for (int32_t Index = 0; Index < Islands.Num() && PlotItemId.IsEmpty(); ++Index)
+        FString First;
+        bool bDeleted = false;
+        for (int32_t Index = 0; Index < Islands.Num(); ++Index)
         {
+            const FString Id = Islands[Index].McpId;
             if (!Islands[Index].bIsDeleted)
             {
-                PlotItemId = Islands[Index].McpId;
+                First = First.IsEmpty() ? Id : First;
+            }
+            else
+            {
+                bDeleted |= Id.Equals(LastUsed, ESearchCase::IgnoreCase);
             }
         }
+        PlotItemId = LastUsed.IsEmpty() || bDeleted ? First : LastUsed;
     }
     if (PlotItemId.IsEmpty())
     {
@@ -847,7 +858,7 @@ static void LoadLastUsedPlotIntoPortal(AFortPlayerControllerAthena* PlayerContro
         return;
     }
     UE_LOG(LogFortCreative, Log, TEXT("Creative: %s's %s island %s loads into their rift"), *PlayerNameOf(PlayerController),
-        AFortPlayerControllerAthena::HasLastUsedCreativeIsland() && !static_cast<FString>(PlayerController->LastUsedCreativeIsland).IsEmpty() ? L"last used" : L"first", *PlotItemId);
+        !LastUsed.IsEmpty() && PlotItemId == LastUsed ? L"last used" : L"first", *PlotItemId);
     LoadPlotForPortal(PlayerController, Portal, PlotItemId);
 #endif
 }

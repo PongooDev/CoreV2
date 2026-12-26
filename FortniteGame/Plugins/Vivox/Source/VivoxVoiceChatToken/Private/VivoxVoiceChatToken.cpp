@@ -268,11 +268,12 @@ void FVivoxVoiceChatTokenModule::StartupModule()
     // (8.30 0xBCDCE0, this line its complaint) and whose game mode calls the feature with channel types; 8.00 is FVivox.
     static constexpr wchar_t VivoxConfigLine[] = L"[Vivox] ServerUrl or Domain is not set";
     static constexpr wchar_t VivoxVoiceChatConfigLine[] = L"[VoiceChat.Vivox] ServerUrl, Domain, or Issuer is not set";
+    // 14.50 (CL-14643651) has neither line: Vivox is out of the exe, which only has EOSVoiceChat.
     const bool bFVivox = Finder::FindReadOnly(VivoxConfigLine, sizeof(VivoxConfigLine) - sizeof(wchar_t));
     const bool bVivoxVoiceChat = !bFVivox && Finder::FindReadOnly(VivoxVoiceChatConfigLine, sizeof(VivoxVoiceChatConfigLine) - sizeof(wchar_t));
     if (!bFVivox && !bVivoxVoiceChat)
     {
-        UE_LOG(LogOnlineVoice, Log, TEXT("VoiceChatToken: this build's Vivox, if it has one, has Epic's server built in (before 5.10), which Core's Vivox can't stand in for, so no feature is registered"));
+        UE_LOG(LogOnlineVoice, Log, TEXT("VoiceChatToken: this build has no Vivox that takes its server from the game's settings (before 5.10 Epic's server is built in, 14.50 has no Vivox at all), so no feature is registered"));
         return;
     }
     // And where its game mode asks for the feature (1.7.2 on), which is where its lookups give the registry.

@@ -2283,7 +2283,7 @@ static TArray<int32_t> LoadMinusJoinImmediatelyDisplacements(uintptr_t Function,
     const int8_t Value = static_cast<int8_t>(JoinImmediatelyValue());
     for (const auto& [Begin, End] : Finder::FunctionChunks(Function))
     {
-        for (uintptr_t At = Begin; At + 10 <= End; ++At)
+        for (uintptr_t At = Begin; At + 9 <= End; ++At)
         {
             const uint8_t* Code = reinterpret_cast<const uint8_t*>(At);
             const uint8_t Load = Code[1];

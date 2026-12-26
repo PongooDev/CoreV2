@@ -647,34 +647,43 @@ void AFortPlayerControllerAthena::ServerLoadIslandCheckpoint_Implementation(AFor
     // No save on the timer while the checkpoint goes over the island's file: the island loads again from it.
     Component->StopPeriodicSaveTimer();
     SetBackupState(Component, true, EBackupSaveState::InProgress);
-    Component->SetRestoringFile(true);
     const FString IslandFile = Component->GetCloudSaveFileName();
+    UFortLevelSaveComponent::SetRestoringFile(IslandFile, true);
     const FString Path = FString::Printf(TEXT("/api/dss/v1/creative/%s/restore?from=%s"), *IslandFile, *Component->GetCheckpointFileName());
     const FWeakObjectPtr WeakComponent(reinterpret_cast<UObject*>(Component));
     const FWeakObjectPtr WeakController(reinterpret_cast<UObject*>(this));
-    BackendRequest::PostJson(FString::Printf(TEXT("restore of %s"), *IslandFile), Path, FString(), FFortMcpConfig::DedicatedServerClientId,
-        FFortMcpConfig::DedicatedServerClientSecret, [WeakComponent, WeakController, IslandFile](uint32_t Status, const FString&)
+    BackendRequest::PostReport(FString::Printf(TEXT("restore of %s"), *IslandFile), Path, FString(), FFortMcpConfig::DedicatedServerClientId,
+        FFortMcpConfig::DedicatedServerClientSecret, [WeakComponent, WeakController, IslandFile](uint32_t Status, bool bSent, const FString&)
     {
-        GameThread::Enqueue([WeakComponent, WeakController, IslandFile, Status]()
+        GameThread::Enqueue([WeakComponent, WeakController, IslandFile, Status, bSent]()
         {
+            const bool bRestored = Status >= 200 && Status < 300;
+            // The backend may have restored it although no answer (or a server error) came: which file is there isn't known,
+            // so the island is read from it as well, and what the volume holds never goes over it.
+            const bool bMayBeRestored = !bRestored && bSent && (Status == 0 || Status >= 500);
             UFortLevelSaveComponent* Restored = static_cast<UFortLevelSaveComponent*>(WeakComponent.Get());
+            // Another island may be in the volume by now. A load of this one begun meanwhile reads the restored file anyway:
+            // its checkout is behind the restore in the same queue.
+            if (Restored && Restored->GetCloudSaveFileName().Equals(IslandFile, ESearchCase::IgnoreCase))
+            {
+                if (bRestored || bMayBeRestored)
+                {
+                    Restored->ReloadPlot();
+                }
+                else if (Restored->bIsLoaded)
+                {
+                    Restored->StartPeriodicSaveTimer();
+                }
+            }
+            // The load begun above keeps the old island from being saved from here on (IsPlotRecordWhole).
+            UFortLevelSaveComponent::SetRestoringFile(IslandFile, false);
             if (!Restored)
             {
                 return;
             }
-            const bool bRestored = Status >= 200 && Status < 300;
-            if (bRestored)
-            {
-                Restored->ReloadPlot();
-            }
-            else
-            {
-                Restored->StartPeriodicSaveTimer();
-            }
-            Restored->SetRestoringFile(false);
             SetBackupState(Restored, true, EBackupSaveState::Ready);
             UE_LOG(LogFortCreative, Log, TEXT("Creative: %s's island %s %s"), *PlayerNameOf(static_cast<AFortPlayerControllerAthena*>(WeakController.Get())), *IslandFile,
-                bRestored ? L"is restored from its checkpoint and loads again" : L"wasn't restored (no checkpoint, or the DSS refused)");
+                bRestored ? L"is restored from its checkpoint and loads again" : bMayBeRestored ? L"may be restored (the DSS gave no answer), so it loads again from its file" : L"wasn't restored (no checkpoint, or the DSS refused)");
         });
     });
 #endif

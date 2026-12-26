@@ -90,8 +90,8 @@ static bool WaitForPlaysetRecord(UFortLevelSaveComponent* Component, TFunction<v
 static TMap<const UFortLevelSaveComponent*, int32_t> PlotLoadNumbers;
 // The number of the last load that ended with the island's record whole (FinishPlotLoad).
 static TMap<const UFortLevelSaveComponent*, int32_t> SucceededPlotLoads;
-// The components whose island's file is being replaced by its checkpoint (SetRestoringFile).
-static TArray<FWeakObjectPtr> RestoringFiles;
+// The islands' files that are being replaced by their checkpoints (SetRestoringFile).
+static TArray<FString> RestoringFiles;
 
 static UFortLevelSaveComponent::FPlotLoad CurrentPlotLoad(const UFortLevelSaveComponent* Component)
 {
@@ -125,33 +125,19 @@ static bool IsPlotRecordWhole(const UFortLevelSaveComponent* Component)
     return Component->bIsLoaded && Number && Succeeded && *Number == *Succeeded;
 }
 
-static bool IsRestoringFile(const UFortLevelSaveComponent* Component)
+static bool IsRestoringFile(const FString& FileName)
 {
-    for (const FWeakObjectPtr& Restoring : RestoringFiles)
-    {
-        if (Restoring.Get() == static_cast<const UObject*>(Component))
-        {
-            return true;
-        }
-    }
-    return false;
+    return RestoringFiles.IndexOfByPredicate([&FileName](const FString& Restoring) { return Restoring.Equals(FileName, ESearchCase::IgnoreCase); }) >= 0;
 }
 #endif
 
-void UFortLevelSaveComponent::SetRestoringFile(bool bRestoring)
+void UFortLevelSaveComponent::SetRestoringFile(const FString& FileName, bool bRestoring)
 {
 #if WITH_SERVER_CODE
-    for (int32_t Index = RestoringFiles.Num() - 1; Index >= 0; --Index)
-    {
-        const UObject* const Restoring = RestoringFiles[Index].Get();
-        if (!Restoring || Restoring == this)
-        {
-            RestoringFiles.RemoveAtSwap(Index);
-        }
-    }
+    RestoringFiles.RemoveAll([&FileName](const FString& Restoring) { return Restoring.Equals(FileName, ESearchCase::IgnoreCase); });
     if (bRestoring)
     {
-        RestoringFiles.Add(FWeakObjectPtr(this));
+        RestoringFiles.Add(FileName);
     }
 #endif
 }
@@ -2551,7 +2537,7 @@ static void CheckInLoadedPlot(UFortLevelSaveComponent* Component)
     // Only a whole island goes over its file: not one whose load failed, had no answer, or still clears and reads. The
     // writer writes the record as it is (13.00 0x24DAFC0), so one that is read but still spawning is whole.
     // Nor over a checkpoint that is just being copied back.
-    const bool bWhole = IsPlotRecordWhole(Component) && !IsRestoringFile(Component);
+    const bool bWhole = IsPlotRecordWhole(Component) && !IsRestoringFile(File);
     const bool bSent = bWhole && SendLastSave(Component, Operation, File);
     UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %s's island %s unloads%s"), *Owner.ToString(), *File,
         !bWhole ? L" before it loaded or while it is restored: nothing to save" : !bSent ? L" unsaved (see the line above)"

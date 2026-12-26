@@ -404,8 +404,8 @@ public:
     void UnloadPlotForUser();
     // ServerReloadCreativePlot's: the island as it was last saved.
     void ReloadPlot();
-    // Core's: from the restore's request to its answer, when the volume's island must not be saved over the checkpoint.
-    void SetRestoringFile(bool bRestoring);
+    // Core's: from the restore's request to its answer, when no island may be saved over the checkpoint in FileName.
+    static void SetRestoringFile(const FString& FileName, bool bRestoring);
 
     // The plot's playset loaded (the game's own step, Natives::UFortLevelSaveComponent_LoadPlaysetAsync): returns
     // OnFinishedPlaysetLoad, which OnAsyncLoadingOfPlaysetComplete broadcasts once the playset is the volume's.

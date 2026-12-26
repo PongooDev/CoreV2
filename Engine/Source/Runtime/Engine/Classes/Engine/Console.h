@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+class APlayerController;
 class ULocalPlayer;
 class UTexture2D;
 
@@ -79,6 +80,9 @@ public:
     static constexpr FRegisterConsoleAutoCompleteEntriesGlobal RegisterConsoleAutoCompleteEntries{};
 
     static void Hook();
+
+    // Client: whether the line, typed without "cheat", goes to the server as "cheat <line>".
+    static inline bool (*IsServerCommand)(APlayerController* PlayerController, const FString& Command) = nullptr;
 
 private:
     static void BuildRuntimeAutoCompleteListHK(UConsole* This, bool bForce);

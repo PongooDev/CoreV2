@@ -20,6 +20,7 @@
 #include "Building/BuildingTrap.h"
 #include "Engine/AssetManager.h"
 #include "Engine/CollisionProfile.h"
+#include "Engine/Console.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
@@ -8248,8 +8249,116 @@ static void HideCompiledOutChildCheats()
     }
 }
 
+TArray<TTuple<UFunction*, FNativeFuncPtr, const wchar_t*>> UFortCheatManager::RestoredCheats()
+{
+    // Each of these is stripped on 1.2, 1.7.2 and 1.8 alike (Cheats.md): GiveWeapon, GiveAmmo, GiveTrap, GiveGadget(s),
+    // GiveSpecificItem only free their string (1.7.2 0x7D01A0), GiveResources/Wood/Stone/Metal, GiveWeapons, GiveAllTraps,
+    // GiveAllConsumables, GiveAllIngredients, RespawnPlayerServer and WannaGun are the shared "ret 0", and the rest call one of
+    // those or something else compiled out (TeleportToLocation a virtual in Battle Royale, SetSafeZoneLocationToPlayer and
+    // SetSafeZoneRadius the game mode's setters, GiveCheatInventory its load callback). The second batch (TestInfJumps,
+    // GiveBluGlo, SpawnAIGroup(FromExternalSpawner), SendMissionEvent, LoadMission, TeleportToMissionActor,
+    // DumpAllActiveMissions, SimulateLoot, ToggleInvincibleCornerstones, SetCapturePercentage) is empty or only frees or
+    // reads its argument the same way. A build without one of them (1.1 and 1.2 have no Battle Royale safe zone cheats,
+    // CoreV2 #118; 1.1 no TestInfJumps or DumpAllActiveMissions) skips it instead of stopping the server.
+    // CountPlayerBuiltBuildingActors keeps its body, but it only writes to the server's log, so Core's answers the player.
+    return {
+        MakeTuple(FindStaticFunction_GiveWeapon(), &execGiveWeapon, L"UFortCheatManager::GiveWeapon"),
+        MakeTuple(FindStaticFunction_GiveAmmo(), &execGiveAmmo, L"UFortCheatManager::GiveAmmo"),
+        MakeTuple(FindStaticFunction_GiveTrap(), &execGiveTrap, L"UFortCheatManager::GiveTrap"),
+        MakeTuple(FindStaticFunction_GiveGadget(), &execGiveGadget, L"UFortCheatManager::GiveGadget"),
+        MakeTuple(FindStaticFunction_GiveGadgets(), &execGiveGadgets, L"UFortCheatManager::GiveGadgets"),
+        MakeTuple(FindStaticFunction_GiveSpecificItem(), &execGiveSpecificItem, L"UFortCheatManager::GiveSpecificItem"),
+        MakeTuple(FindStaticFunction_GiveResources(), &execGiveResources, L"UFortCheatManager::GiveResources"),
+        MakeTuple(FindStaticFunction_GiveWood(), &execGiveWood, L"UFortCheatManager::GiveWood"),
+        MakeTuple(FindStaticFunction_GiveStone(), &execGiveStone, L"UFortCheatManager::GiveStone"),
+        MakeTuple(FindStaticFunction_GiveMetal(), &execGiveMetal, L"UFortCheatManager::GiveMetal"),
+        MakeTuple(FindStaticFunction_GiveWeapons(), &execGiveWeapons, L"UFortCheatManager::GiveWeapons"),
+        MakeTuple(FindStaticFunction_GiveAllMelee(), &execGiveAllMelee, L"UFortCheatManager::GiveAllMelee"),
+        MakeTuple(FindStaticFunction_GiveAllPistols(), &execGiveAllPistols, L"UFortCheatManager::GiveAllPistols"),
+        MakeTuple(FindStaticFunction_GiveAllRifles(), &execGiveAllRifles, L"UFortCheatManager::GiveAllRifles"),
+        MakeTuple(FindStaticFunction_GiveAllShotguns(), &execGiveAllShotguns, L"UFortCheatManager::GiveAllShotguns"),
+        MakeTuple(FindStaticFunction_GiveAllWeapons(), &execGiveAllWeapons, L"UFortCheatManager::GiveAllWeapons"),
+        MakeTuple(FindStaticFunction_GiveAllTraps(), &execGiveAllTraps, L"UFortCheatManager::GiveAllTraps"),
+        MakeTuple(FindStaticFunction_GiveAllConsumables(), &execGiveAllConsumables, L"UFortCheatManager::GiveAllConsumables"),
+        MakeTuple(FindStaticFunction_GiveAllIngredients(), &execGiveAllIngredients, L"UFortCheatManager::GiveAllIngredients"),
+        MakeTuple(FindStaticFunction_GiveUsefulThings(), &execGiveUsefulThings, L"UFortCheatManager::GiveUsefulThings"),
+        MakeTuple(FindStaticFunction_GiveCheatInventory(), &execGiveCheatInventory, L"UFortCheatManager::GiveCheatInventory"),
+        MakeTuple(FindStaticFunction_WannaGun(), &execWannaGun, L"UFortCheatManager::WannaGun"),
+        MakeTuple(FindStaticFunction_TeleportToLocation(), &execTeleportToLocation, L"UFortCheatManager::TeleportToLocation"),
+        MakeTuple(FindStaticFunction_SetSafeZoneLocationToPlayer(), &execSetSafeZoneLocationToPlayer, L"UFortCheatManager::SetSafeZoneLocationToPlayer"),
+        MakeTuple(FindStaticFunction_SetSafeZoneRadius(), &execSetSafeZoneRadius, L"UFortCheatManager::SetSafeZoneRadius"),
+        MakeTuple(FindStaticFunction_RespawnPlayerServer(), &execRespawnPlayerServer, L"UFortCheatManager::RespawnPlayerServer"),
+        MakeTuple(FindStaticFunction_TestInfJumps(), &execTestInfJumps, L"UFortCheatManager::TestInfJumps"),
+        MakeTuple(FindStaticFunction_GiveBluGlo(), &execGiveBluGlo, L"UFortCheatManager::GiveBluGlo"),
+        MakeTuple(FindStaticFunction_SpawnAIGroup(), &execSpawnAIGroup, L"UFortCheatManager::SpawnAIGroup"),
+        MakeTuple(FindStaticFunction_SpawnAIGroupFromExternalSpawner(), &execSpawnAIGroupFromExternalSpawner, L"UFortCheatManager::SpawnAIGroupFromExternalSpawner"),
+        MakeTuple(FindStaticFunction_SendMissionEvent(), &execSendMissionEvent, L"UFortCheatManager::SendMissionEvent"),
+        MakeTuple(FindStaticFunction_LoadMission(), &execLoadMission, L"UFortCheatManager::LoadMission"),
+        MakeTuple(FindStaticFunction_TeleportToMissionActor(), &execTeleportToMissionActor, L"UFortCheatManager::TeleportToMissionActor"),
+        MakeTuple(FindStaticFunction_DumpAllActiveMissions(), &execDumpAllActiveMissions, L"UFortCheatManager::DumpAllActiveMissions"),
+        MakeTuple(FindStaticFunction_SimulateLoot(), &execSimulateLoot, L"UFortCheatManager::SimulateLoot"),
+        MakeTuple(FindStaticFunction_ToggleInvincibleCornerstones(), &execToggleInvincibleCornerstones, L"UFortCheatManager::ToggleInvincibleCornerstones"),
+        MakeTuple(FindStaticFunction_SetCapturePercentage(), &execSetCapturePercentage, L"UFortCheatManager::SetCapturePercentage"),
+        MakeTuple(FindStaticFunction_CountPlayerBuiltBuildingActors(), &execCountPlayerBuiltBuildingActors, L"UFortCheatManager::CountPlayerBuiltBuildingActors"),
+    };
+}
+
+bool UFortCheatManager::IsCompiledOutCommand(APlayerController* PlayerController, const FString& Command)
+{
+    // A joined client only: in the lobby, and on a host, there is no other game to run it. By the controller's role, as
+    // TeleportToMapMarker.
+    if (!PlayerController || static_cast<ENetRole>(PlayerController->Role) == ROLE_Authority || !AFortPlayerController::FindStaticFunction_Cheat())
+    {
+        return false;
+    }
+    const TArray<FString> Words = SplitWords(Command);
+    const FName FunctionName = Words.Num() > 0 ? FName(*Words[0], FNAME_Find) : FName();
+    if (FunctionName.IsNone())
+    {
+        return false;
+    }
+
+    // Where the console looks (APlayerController::ProcessConsoleExec). One body left in any of them runs here, as typed
+    // (#75): the camera cheats, and the flags this game predicts with (infinite stamina, ammo).
+    UObject* const CheatManagerObject = static_cast<UObject*>(PlayerController->CheatManager);
+    APawn* const Pawn = PlayerController->GetPawn();
+    TArray<UClass*> Classes = {
+        PlayerController->GetClass(),
+        CheatManagerObject ? CheatManagerObject->GetClass() : UFortCheatManager::StaticClass(),
+        Pawn ? Pawn->GetClass() : nullptr,
+        // GiveAthenaXp (12.21+): the console lists it, but the server passes it on (AFortPlayerController::RunServerCheat).
+        UFortQuestManager::FindStaticFunction_GiveAthenaXp() ? UFortQuestManager::StaticClass() : nullptr,
+    };
+    // A client has no child cheat managers (12.21+): only the server makes them.
+    Classes.Append(ChildCheatManagerClasses());
+
+    const auto Restored = RestoredCheats();
+    bool bCompiledOut = false;
+    for (UClass* const Class : Classes)
+    {
+        UFunction* const Function = Class ? Class->FindFunctionByName(FunctionName) : nullptr;
+        if (!Function || !Function->HasAnyFunctionFlags(FUNC_Exec))
+        {
+            continue;
+        }
+        // Older builds' GiveAllRifles and its kind keep a body, which only calls the empty one (1.7.2 0x7CFB00).
+        const bool bRestored = Restored.ContainsByPredicate([Function](const auto& Cheat) { return Cheat.template Get<0>() == Function; });
+        if (!bRestored && !IsCompiledOutCheat(Class, Function))
+        {
+            return false;
+        }
+        bCompiledOut = true;
+    }
+    if (bCompiledOut)
+    {
+        UE_LOG(LogFortCheat, Log, TEXT("%s is compiled out of this game: it goes to the server"), *Words[0]);
+    }
+    return bCompiledOut;
+}
+
 void UFortCheatManager::HookClientNatives()
 {
+    UConsole::IsServerCommand = &IsCompiledOutCommand;
     if (!Natives::FFrame_Step && !Finder::ResolveScriptFrame())
     {
         return;
@@ -8269,61 +8378,12 @@ void UFortCheatManager::HookClientNatives()
 
 void UFortCheatManager::HookNatives()
 {
-    // Each of these is stripped on 1.2, 1.7.2 and 1.8 alike (Cheats.md): GiveWeapon, GiveAmmo, GiveTrap, GiveGadget(s),
-    // GiveSpecificItem only free their string (1.7.2 0x7D01A0), GiveResources/Wood/Stone/Metal, GiveWeapons, GiveAllTraps,
-    // GiveAllConsumables, GiveAllIngredients, RespawnPlayerServer and WannaGun are the shared "ret 0", and the rest call one of
-    // those or something else compiled out (TeleportToLocation a virtual in Battle Royale, SetSafeZoneLocationToPlayer and
-    // SetSafeZoneRadius the game mode's setters, GiveCheatInventory its load callback). The second batch (TestInfJumps,
-    // GiveBluGlo, SpawnAIGroup(FromExternalSpawner), SendMissionEvent, LoadMission, TeleportToMissionActor,
-    // DumpAllActiveMissions, SimulateLoot, ToggleInvincibleCornerstones, SetCapturePercentage) is empty or only frees or
-    // reads its argument the same way. A build without one of them (1.1 and 1.2 have no Battle Royale safe zone cheats,
-    // CoreV2 #118; 1.1 no TestInfJumps or DumpAllActiveMissions) skips it instead of stopping the server.
-    // CountPlayerBuiltBuildingActors keeps its body, but it only writes to the server's log, so Core's answers the player.
     if (!Natives::FFrame_Step && !Finder::ResolveScriptFrame())
     {
         return;
     }
 
-    for (const auto& [Function, Native, Name] : {
-             MakeTuple(FindStaticFunction_GiveWeapon(), &execGiveWeapon, L"UFortCheatManager::GiveWeapon"),
-             MakeTuple(FindStaticFunction_GiveAmmo(), &execGiveAmmo, L"UFortCheatManager::GiveAmmo"),
-             MakeTuple(FindStaticFunction_GiveTrap(), &execGiveTrap, L"UFortCheatManager::GiveTrap"),
-             MakeTuple(FindStaticFunction_GiveGadget(), &execGiveGadget, L"UFortCheatManager::GiveGadget"),
-             MakeTuple(FindStaticFunction_GiveGadgets(), &execGiveGadgets, L"UFortCheatManager::GiveGadgets"),
-             MakeTuple(FindStaticFunction_GiveSpecificItem(), &execGiveSpecificItem, L"UFortCheatManager::GiveSpecificItem"),
-             MakeTuple(FindStaticFunction_GiveResources(), &execGiveResources, L"UFortCheatManager::GiveResources"),
-             MakeTuple(FindStaticFunction_GiveWood(), &execGiveWood, L"UFortCheatManager::GiveWood"),
-             MakeTuple(FindStaticFunction_GiveStone(), &execGiveStone, L"UFortCheatManager::GiveStone"),
-             MakeTuple(FindStaticFunction_GiveMetal(), &execGiveMetal, L"UFortCheatManager::GiveMetal"),
-             MakeTuple(FindStaticFunction_GiveWeapons(), &execGiveWeapons, L"UFortCheatManager::GiveWeapons"),
-             MakeTuple(FindStaticFunction_GiveAllMelee(), &execGiveAllMelee, L"UFortCheatManager::GiveAllMelee"),
-             MakeTuple(FindStaticFunction_GiveAllPistols(), &execGiveAllPistols, L"UFortCheatManager::GiveAllPistols"),
-             MakeTuple(FindStaticFunction_GiveAllRifles(), &execGiveAllRifles, L"UFortCheatManager::GiveAllRifles"),
-             MakeTuple(FindStaticFunction_GiveAllShotguns(), &execGiveAllShotguns, L"UFortCheatManager::GiveAllShotguns"),
-             MakeTuple(FindStaticFunction_GiveAllWeapons(), &execGiveAllWeapons, L"UFortCheatManager::GiveAllWeapons"),
-             MakeTuple(FindStaticFunction_GiveAllTraps(), &execGiveAllTraps, L"UFortCheatManager::GiveAllTraps"),
-             MakeTuple(FindStaticFunction_GiveAllConsumables(), &execGiveAllConsumables, L"UFortCheatManager::GiveAllConsumables"),
-             MakeTuple(FindStaticFunction_GiveAllIngredients(), &execGiveAllIngredients, L"UFortCheatManager::GiveAllIngredients"),
-             MakeTuple(FindStaticFunction_GiveUsefulThings(), &execGiveUsefulThings, L"UFortCheatManager::GiveUsefulThings"),
-             MakeTuple(FindStaticFunction_GiveCheatInventory(), &execGiveCheatInventory, L"UFortCheatManager::GiveCheatInventory"),
-             MakeTuple(FindStaticFunction_WannaGun(), &execWannaGun, L"UFortCheatManager::WannaGun"),
-             MakeTuple(FindStaticFunction_TeleportToLocation(), &execTeleportToLocation, L"UFortCheatManager::TeleportToLocation"),
-             MakeTuple(FindStaticFunction_SetSafeZoneLocationToPlayer(), &execSetSafeZoneLocationToPlayer, L"UFortCheatManager::SetSafeZoneLocationToPlayer"),
-             MakeTuple(FindStaticFunction_SetSafeZoneRadius(), &execSetSafeZoneRadius, L"UFortCheatManager::SetSafeZoneRadius"),
-             MakeTuple(FindStaticFunction_RespawnPlayerServer(), &execRespawnPlayerServer, L"UFortCheatManager::RespawnPlayerServer"),
-             MakeTuple(FindStaticFunction_TestInfJumps(), &execTestInfJumps, L"UFortCheatManager::TestInfJumps"),
-             MakeTuple(FindStaticFunction_GiveBluGlo(), &execGiveBluGlo, L"UFortCheatManager::GiveBluGlo"),
-             MakeTuple(FindStaticFunction_SpawnAIGroup(), &execSpawnAIGroup, L"UFortCheatManager::SpawnAIGroup"),
-             MakeTuple(FindStaticFunction_SpawnAIGroupFromExternalSpawner(), &execSpawnAIGroupFromExternalSpawner, L"UFortCheatManager::SpawnAIGroupFromExternalSpawner"),
-             MakeTuple(FindStaticFunction_SendMissionEvent(), &execSendMissionEvent, L"UFortCheatManager::SendMissionEvent"),
-             MakeTuple(FindStaticFunction_LoadMission(), &execLoadMission, L"UFortCheatManager::LoadMission"),
-             MakeTuple(FindStaticFunction_TeleportToMissionActor(), &execTeleportToMissionActor, L"UFortCheatManager::TeleportToMissionActor"),
-             MakeTuple(FindStaticFunction_DumpAllActiveMissions(), &execDumpAllActiveMissions, L"UFortCheatManager::DumpAllActiveMissions"),
-             MakeTuple(FindStaticFunction_SimulateLoot(), &execSimulateLoot, L"UFortCheatManager::SimulateLoot"),
-             MakeTuple(FindStaticFunction_ToggleInvincibleCornerstones(), &execToggleInvincibleCornerstones, L"UFortCheatManager::ToggleInvincibleCornerstones"),
-             MakeTuple(FindStaticFunction_SetCapturePercentage(), &execSetCapturePercentage, L"UFortCheatManager::SetCapturePercentage"),
-             MakeTuple(FindStaticFunction_CountPlayerBuiltBuildingActors(), &execCountPlayerBuiltBuildingActors, L"UFortCheatManager::CountPlayerBuiltBuildingActors"),
-         })
+    for (const auto& [Function, Native, Name] : RestoredCheats())
     {
         if (Function)
         {

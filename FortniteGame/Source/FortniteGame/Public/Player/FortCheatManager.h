@@ -3,6 +3,7 @@
 #include "Containers/Array.h"
 #include "Containers/UnrealString.h"
 #include "GameFramework/CheatManager.h"
+#include "Templates/Tuple.h"
 #include "UObject/Class.h"
 #include "UObject/NameTypes.h"
 #include "UObject/Stack.h"
@@ -400,6 +401,10 @@ public:
 
     // Client: TeleportToMapMarker typed without "cheat" goes to the server.
     static void HookClientNatives();
+    // Client, UConsole::IsServerCommand: the line is a cheat this build compiled out, typed without "cheat".
+    static bool IsCompiledOutCommand(APlayerController* PlayerController, const FString& Command);
+    // The stripped cheats Core gives a body on every build that has them, with it.
+    static TArray<TTuple<UFunction*, FNativeFuncPtr, const wchar_t*>> RestoredCheats();
     // Server: the stripped cheats run Core's bodies.
     static void HookNatives();
     // Server, before any player has a cheat manager: InitCheatManager restored in UFortCheatManager's vtable where the

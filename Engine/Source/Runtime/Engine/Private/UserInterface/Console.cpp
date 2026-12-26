@@ -285,19 +285,22 @@ void UConsole::ConsoleCommandHK(UConsole* This, const FString& Command)
 {
     // Cheats are on for every player (#65): the controller the line runs on gets a cheat manager before the command runs,
     // so a cheat typed here runs on this player's game, and "cheat <command>" runs it on the server (through
-    // AFortPlayerController::Cheat). A line runs as typed (#75).
+    // AFortPlayerController::Cheat). A line runs as typed (#75), except one this game can't run at all: a cheat whose
+    // body the build compiled out goes to the server (IsServerCommand).
     APlayerController* const PlayerController = ConsolePlayerController(This);
     if (PlayerController && !PlayerController->CheatManager)
     {
         PlayerController->AddCheats(true);
     }
+    const bool bServerCommand = PlayerController && IsServerCommand && IsServerCommand(PlayerController, Command);
+    const FString Line = bServerCommand ? TEXT("cheat ") + Command : Command;
 
     void* const* const VTable = *reinterpret_cast<void* const* const*>(This);
     for (const auto& [ConsoleVTable, Original] : ConsoleCommandOriginals)
     {
         if (ConsoleVTable == VTable)
         {
-            reinterpret_cast<void (*)(UConsole*, const FString&)>(Original)(This, Command);
+            reinterpret_cast<void (*)(UConsole*, const FString&)>(Original)(This, Line);
             return;
         }
     }

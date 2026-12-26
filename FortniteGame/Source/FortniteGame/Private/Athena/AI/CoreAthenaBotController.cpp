@@ -14083,6 +14083,20 @@ void FCoreAthenaBotController::HandleTeleport(float Now)
         FVector OnNavMesh;
         bTeleportOnNavMesh = UAthenaNavSystem::ProjectPointToNavigation(World, Location, OnNavMesh, FVector(1000.0f, 1000.0f, 1000.0f));
         TeleportAngle = RandomRange(0.0f, 360.0f);
+        // Stuck again where the last teleport left it: the nearest ground was still on this side of what holds it (bots went
+        // back into the same trap up to six times). A ring further out each time, the points towards its goal first.
+        TeleportFirstPoint = 0;
+        if (Now - LastTeleportTime < 120.0f && Dist2D(Location, LastTeleportLocation) < 2500.0f)
+        {
+            TeleportFirstPoint = FMath::Min(TeleportsInARow, 3) * TeleportPointsPerRing;
+            FVector Center;
+            float Radius = 0.0f;
+            const FVector Onwards = Goal != ECoreAthenaBotGoal::Storm && bHasMoveGoal ? Direction2D(Location, MoveGoal) : Manager->GetSafeZone(Center, Radius) ? Direction2D(Location, Center) : FVector();
+            if (Onwards.SizeSquared() > 0.01f)
+            {
+                TeleportAngle = FMath::Atan2(Onwards.Y, Onwards.X) * 57.29578f;
+            }
+        }
     }
     FVector ZoneCenter;
     float ZoneRadius = 0.0f;
@@ -14094,8 +14108,10 @@ void FCoreAthenaBotController::HandleTeleport(float Now)
     constexpr int32_t NumPoints = TeleportPointsPerRing * static_cast<int32_t>(sizeof(TeleportRings) / sizeof(TeleportRings[0]));
     for (int32_t Looked = 0; Looked < 4 && TeleportPoint < NumPoints; ++Looked)
     {
-        const int32_t Point = TeleportPoint++;
-        const FVector Way = RotateYaw(FVector(1.0f, 0.0f, 0.0f), TeleportAngle + 360.0f / TeleportPointsPerRing * (Point % TeleportPointsPerRing));
+        const int32_t Point = (TeleportFirstPoint + TeleportPoint++) % NumPoints;
+        // From TeleportAngle outwards to both sides: 0, 1, -1, 2, -2...
+        const int32_t InRing = Point % TeleportPointsPerRing;
+        const FVector Way = RotateYaw(FVector(1.0f, 0.0f, 0.0f), TeleportAngle + 360.0f / TeleportPointsPerRing * static_cast<float>((InRing + 1) / 2) * (InRing % 2 ? 1.0f : -1.0f));
         FVector Ground;
         if (!FindOpenGround(Pawn, Location + Way * TeleportRings[Point / TeleportPointsPerRing], Ground))
         {
@@ -14135,6 +14151,7 @@ void FCoreAthenaBotController::HandleTeleport(float Now)
                 const FVector NewLocation = LocationOf(Pawn);
                 UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s was stuck for %.0f s (%s, goal %s, %d ways out tried, %d give-ups in a row on its way into the safe zone) and is teleported from (%.0f, %.0f, %.0f) to (%.0f, %.0f, %.0f), %.0f m, %s"), *BotName, StuckSeconds,
                     LastStuckReason, GoalName(Goal), UnstuckAttempts, StormGiveUpsInARow, Location.X, Location.Y, Location.Z, NewLocation.X, NewLocation.Y, NewLocation.Z, Dist2D(Location, NewLocation) / 100.0f, bTeleportOnNavMesh ? L"on the navmesh" : L"no navmesh there");
+                TeleportsInARow = Now - LastTeleportTime < 120.0f && Dist2D(Location, LastTeleportLocation) < 2500.0f ? TeleportsInARow + 1 : 1;
                 LastTeleportTime = Now;
                 LastTeleportLocation = NewLocation;
                 Stop(0.0f);

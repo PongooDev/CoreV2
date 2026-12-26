@@ -1582,7 +1582,8 @@ private:
     float ConfineSince = -1.0f;
     // The area the bot has stayed within while it wanted to move on (a basement it walks round in), for how long, how often
     // it tried to get out since, and why last. HandleTeleport's search: the next of its points (-1: no search on), the
-    // first one's angle, whether the bot has a navmesh around it, and when the next search may start.
+    // first one's angle, whether the bot has a navmesh around it, and when the next search may start. Then the teleports in
+    // a row that didn't get it away, and the point the search begins at for them.
     FBox StuckArea;
     float StuckSeconds = 0.0f;
     int32_t UnstuckAttempts = 0;
@@ -1593,6 +1594,8 @@ private:
     float NextTeleportSearch = 0.0f;
     float LastTeleportTime = -1000.0f;
     FVector LastTeleportLocation;
+    int32_t TeleportsInARow = 0;
+    int32_t TeleportFirstPoint = 0;
     // Its unstick builds: none before NextUnstickBuildTime, and at most a few in a minute (from UnstickBuildWindowStart).
     float NextUnstickBuildTime = 0.0f;
     float NextGapProbe = 0.0f;

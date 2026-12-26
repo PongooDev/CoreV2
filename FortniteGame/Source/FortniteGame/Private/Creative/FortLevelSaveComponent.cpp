@@ -1262,6 +1262,22 @@ static void UpdatePlotPermissionsFromPlot(UFortLevelSaveComponent* Component)
 #endif
 }
 
+#if WITH_SERVER_CODE
+// A published island's load that ends before it is in: its count on the volume manager (LoadPlotFromMnemonic) is undone,
+// which its completion would have done.
+static void UndoUserIslandLoading(UFortLevelSaveComponent* Component)
+{
+    const ptrdiff_t CountedOffset = Natives::UFortLevelSaveComponent_UserIslandLoadingOffset;
+    uint8_t* const Counted = CountedOffset > 0 ? reinterpret_cast<uint8_t*>(Component) + CountedOffset : nullptr;
+    AFortVolumeManager* const VolumeManager = Counted && *Counted ? AFortVolumeManager::Get(Component) : nullptr;
+    if (VolumeManager)
+    {
+        *Counted = 0;
+        VolumeManager->DecrementUserIslandLoading();
+    }
+}
+#endif
+
 void UFortLevelSaveComponent::LoadPlotForUser(const FUniqueNetIdRepl& UserId, UFortCreativeRealEstatePlotItem* PlotItem)
 {
 #if WITH_SERVER_CODE
@@ -1315,17 +1331,8 @@ void UFortLevelSaveComponent::LoadPlotForUser(const FUniqueNetIdRepl& UserId, UF
     }
     LoadedPlot = PlotItem;
     const FPlotLoad Load = StartPlotLoad(this, false);
-    // A published island still loading here gives way: its count on the volume manager (LoadPlotFromMnemonic) is undone,
-    // which its completion would have done.
-    const ptrdiff_t CountedOffset = Natives::UFortLevelSaveComponent_UserIslandLoadingOffset;
-    if (CountedOffset > 0 && *(reinterpret_cast<uint8_t*>(this) + CountedOffset))
-    {
-        if (AFortVolumeManager* const VolumeManager = AFortVolumeManager::Get(this))
-        {
-            *(reinterpret_cast<uint8_t*>(this) + CountedOffset) = 0;
-            VolumeManager->DecrementUserIslandLoading();
-        }
-    }
+    // A published island still loading here gives way.
+    UndoUserIslandLoading(this);
     LoadedPlotInstanceId = PlotItem->GetItemId();
     UpdateLoadedLinkDataFromPlot();
     UpdatePlotPermissionsFromPlot(this);
@@ -2567,6 +2574,13 @@ void UFortLevelSaveComponent::UnloadPlotForUser()
         UpdateLoadedLinkDataFromPlot();
         bIsLoaded = false;
         reinterpret_cast<AActor*>(Volume)->ForceNetUpdate();
+    }
+    else
+    {
+        // The island of a code the player entered may still be loading. Its steps stop here (IsCurrentPlotLoad): the link's
+        // answer would mark the rift, nobody's by then, as a published one, which no player is given any more.
+        StartPlotLoad(this, false);
+        UndoUserIslandLoading(this);
     }
     // The unload's end, as the game's own has it: UnloadPlot (11.21 CL-10481509 0x1855020, intact; its one caller left
     // is OnDestroyCreativePlotComplete) queues the save, the volume's and the record's clear and the playset's unload,

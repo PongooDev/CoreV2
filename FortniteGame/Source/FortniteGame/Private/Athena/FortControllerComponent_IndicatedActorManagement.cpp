@@ -13,6 +13,7 @@
 #include "GameFramework/Actor.h"
 #include "GameFramework/Pawn.h"
 #include "Algo/StableSort.h"
+#include "Hooks.h"
 #include "Log.h"
 #include "Math/Vector.h"
 #include "Natives.h"
@@ -423,6 +424,123 @@ void UFortControllerComponent_IndicatedActorManagement::RemoveGroupFromStenciled
 #endif
 }
 
+// Moves a deferred list's started entries into the replicated one, as 14.30's tick (0x23F8E40) does.
+template <class ArrayType, class EntryType, class DataType>
+static int32_t MoveStartedEntries(ArrayType& List, ArrayType& DeferredList, float Now)
+{
+    TStructArray<EntryType>& Entries = List.Entries;
+    TStructArray<EntryType>& DeferredEntries = DeferredList.Entries;
+    int32_t Moved = 0;
+    for (int32_t Index = 0; Index < DeferredEntries.Num();)
+    {
+        EntryType& Deferred = DeferredEntries[Index];
+        if (static_cast<float>(Deferred.StartTime) > Now)
+        {
+            ++Index;
+            continue;
+        }
+        EntryType& Entry = Entries.AddDefaulted();
+        Entry.Actor = static_cast<AActor*>(Deferred.Actor);
+        Entry.StartTime = static_cast<float>(Deferred.StartTime);
+        Entry.EndTime = static_cast<float>(Deferred.EndTime);
+        DataType& Data = Entry.Data;
+        const DataType& DeferredData = Deferred.Data;
+        DataType::StaticStruct()->CopyScriptStruct(&Data, &DeferredData);
+        List.MarkItemDirty(Entry);
+        DeferredEntries.RemoveAt(Index);
+        ++Moved;
+    }
+    return Moved;
+}
+
+void UFortControllerComponent_IndicatedActorManagement::TickComponent()
+{
+#if WITH_SERVER_CODE
+    UWorld* const World = GetWorld();
+    AActor* const Owner = GetOwner();
+    if (!World || !Owner || Owner->Role != ROLE_Authority)
+    {
+        return;
+    }
+    const float Now = World->GetTimeSeconds();
+    FIndicatedActorInfoArray* const DeferredIndicated = GetDeferredIndicatedActorList();
+    FStenciledActorInfoArray* const DeferredStenciled = HasStenciledActorList() ? GetDeferredStenciledActorList() : nullptr;
+    const int32_t Indicated = DeferredIndicated ? MoveStartedEntries<FIndicatedActorInfoArray, FIndicatedActorInfoEntry, FIndicatedActorData>(GetMember_IndicatedActorList(), *DeferredIndicated, Now) : 0;
+    const int32_t Stenciled = DeferredStenciled ? MoveStartedEntries<FStenciledActorInfoArray, FStenciledActorInfoEntry, FStenciledActorData>(GetMember_StenciledActorList(), *DeferredStenciled, Now) : 0;
+    if (Indicated > 0 || Stenciled > 0)
+    {
+        Owner->ForceNetUpdate();
+        UE_LOG(LogFort, Log, TEXT("IndicatedActorManagement: %s is shown %d deferred icon(s) and %d outline(s)"), *Owner->GetName(), Indicated, Stenciled);
+    }
+#endif
+}
+
+void UFortControllerComponent_IndicatedActorManagement::TickComponentHK(UFortControllerComponent_IndicatedActorManagement* This, float DeltaTime, int32_t TickType, void* ThisTickFunction)
+{
+    // First: the build's own body throws the started entries away.
+    This->TickComponent();
+    TickComponentOG(This, DeltaTime, TickType, ThisTickFunction);
+}
+
+void UFortControllerComponent_IndicatedActorManagement::HookTickComponent()
+{
+#if WITH_SERVER_CODE
+    // The tick is the virtual that reads both lists' Entries. One that moves the started entries comes back to
+    // IndicatedActorList's after it has read the deferred ones (12.00 to 14.30: 0x1B0BC20, 0x23F8E40); 14.40's (0x24390C0,
+    // slot 0x69) and 14.50's (0x24334D0) never do.
+    UFortControllerComponent_IndicatedActorManagement* const Default = static_cast<UFortControllerComponent_IndicatedActorManagement*>(StaticClass()->GetDefaultObject(false));
+    FIndicatedActorInfoArray* const DeferredList = Default ? Default->GetDeferredIndicatedActorList() : nullptr;
+    if (!DeferredList || TickComponentOG)
+    {
+        return;
+    }
+    TStructArray<FIndicatedActorInfoEntry>& Entries = Default->GetMember_IndicatedActorList().Entries;
+    TStructArray<FIndicatedActorInfoEntry>& DeferredEntries = DeferredList->Entries;
+    const int32_t EntriesOffset = static_cast<int32_t>(reinterpret_cast<uint8_t*>(&Entries) - reinterpret_cast<uint8_t*>(Default));
+    const int32_t DeferredEntriesOffset = static_cast<int32_t>(reinterpret_cast<uint8_t*>(&DeferredEntries) - reinterpret_cast<uint8_t*>(Default));
+    void** const VTable = *reinterpret_cast<void***>(Default);
+    for (int32_t Index = 0x40; Index < 0x80; ++Index)
+    {
+        const uintptr_t Function = Finder::Unthunk(reinterpret_cast<uintptr_t>(VTable[Index]));
+        if (Function < Finder::TextBegin() || Function >= Finder::TextEnd())
+        {
+            continue;
+        }
+        uintptr_t FirstEntries = 0;
+        uintptr_t LastEntries = 0;
+        uintptr_t FirstDeferred = 0;
+        for (const auto& [Begin, End] : Finder::FunctionChunks(Function))
+        {
+            for (uintptr_t Address = Begin; Address + sizeof(int32_t) <= End; ++Address)
+            {
+                const int32_t Value = *reinterpret_cast<const int32_t*>(Address);
+                if (Value == EntriesOffset)
+                {
+                    FirstEntries = FirstEntries ? FMath::Min(FirstEntries, Address) : Address;
+                    LastEntries = FMath::Max(LastEntries, Address);
+                }
+                else if (Value == DeferredEntriesOffset)
+                {
+                    FirstDeferred = FirstDeferred ? FMath::Min(FirstDeferred, Address) : Address;
+                }
+            }
+        }
+        if (!FirstEntries || !FirstDeferred)
+        {
+            continue;
+        }
+        if (FirstEntries < FirstDeferred && LastEntries < FirstDeferred)
+        {
+            TickComponentOG = reinterpret_cast<decltype(TickComponentOG)>(VTable[Index]);
+            Hooks::SwapVTable(L"UFortControllerComponent_IndicatedActorManagement::TickComponent", VTable, Index, reinterpret_cast<void*>(&TickComponentHK));
+            UE_LOG(LogFort, Log, TEXT("Finder: UFortControllerComponent_IndicatedActorManagement::TickComponent (slot 0x%X) no longer shows deferred entries, restored"), Index);
+        }
+        return;
+    }
+    UE_LOG(LogFort, Warning, TEXT("Finder: UFortControllerComponent_IndicatedActorManagement::TickComponent not found"));
+#endif
+}
+
 DEFINE_FUNCTION(UFortControllerComponent_IndicatedActorManagement::execAddActorsToIndicatedList)
 {
     // IndicatedActors is a reference parameter: Blueprint bytecode steps a copy of it into the array (a ProcessEvent
@@ -554,6 +672,7 @@ void UFortControllerComponent_IndicatedActorManagement::HookNatives()
     AddActors->SetNativeFunc(&execAddActorsToIndicatedList);
     RemoveActor->SetNativeFunc(&execRemoveActorFromIndicatedList);
     RemoveGroup->SetNativeFunc(&execRemoveGroupFromIndicatedList);
+    HookTickComponent();
     const UFortControllerComponent_IndicatedActorManagement* Default = static_cast<const UFortControllerComponent_IndicatedActorManagement*>(StaticClass()->GetDefaultObject());
     UE_LOG(LogFort, Log, TEXT("Hook UFortControllerComponent_IndicatedActorManagement: AddActorsToIndicatedList, RemoveActorFromIndicatedList, RemoveGroupFromIndicatedList natives%s"),
         Default && Default->GetDeferredIndicatedActorList() ? L"" : L" (no deferred list: every entry starts at once)");

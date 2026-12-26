@@ -89,6 +89,8 @@ struct FStenciledActorInfoArray : public FFastArraySerializer
 // IndicatedActorList (MarkItemDirty); its bIncludeSquad branch is stripped to a GroupIdentifier copy. The three natives
 // are stripped: AddActorsToIndicatedList's exec (0x25CD970) only frees its array copy (0x1AE11D0), the two Removes' execs
 // (0x25CE3F0, 0x25CE500) call the shared empty function. Core restores them (HookNatives).
+// 14.40 (CL-14550713) lost the move too: its tick (0x24390C0) takes a started deferred entry out and shows it nowhere, so
+// nothing revealed with a StepTime was seen. TickComponent restores it.
 class UFortControllerComponent_IndicatedActorManagement : public UFortControllerComponent
 {
     DefineUnrealClass(UFortControllerComponent_IndicatedActorManagement, FortniteGame)
@@ -124,6 +126,10 @@ public:
 
 private:
     static void HookStenciledNatives();
+    static void HookTickComponent();
+    void TickComponent();
+    static void TickComponentHK(UFortControllerComponent_IndicatedActorManagement* This, float DeltaTime, int32_t TickType, void* ThisTickFunction);
+    static inline void (*TickComponentOG)(UFortControllerComponent_IndicatedActorManagement* This, float DeltaTime, int32_t TickType, void* ThisTickFunction) = nullptr;
 
     DECLARE_FUNCTION(execAddActorsToIndicatedList);
     DECLARE_FUNCTION(execRemoveActorFromIndicatedList);

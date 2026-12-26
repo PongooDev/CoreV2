@@ -81,7 +81,7 @@ public:
     // UFortGameUserSettings' UserPreferredFrontend equals it (0x15BF010), and ClientReportPhaseFound saves it there.
     DefineUProperty(FString, RockyRidgeFlags)
     static bool HasRockyRidgeFlags() { return Member_RockyRidgeFlags.IsAvailable(); }
-    // Config, off as shipped (14.60 +0xDC6): the client goes to sleep after a season's last event only with it. Its own
+    // Config, off in the constructor (14.60 +0xDC6, 0x2EF4510): the client goes to sleep after a season's last event only with it. Its own
     // ClientReportPhaseFound_Implementation (14.60 0x20D2D10) asks ShouldAllowNightNightMode first.
     DefineUProperty(bool, bShouldAllowNightNightMode)
     static bool HasNightNightMode() { return Member_bShouldAllowNightNightMode.IsAvailable(); }

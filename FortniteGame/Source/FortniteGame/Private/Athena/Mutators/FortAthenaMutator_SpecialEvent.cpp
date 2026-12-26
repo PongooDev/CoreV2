@@ -12,7 +12,9 @@
 #include "ObjectLayout.h"
 #include "Player/FortPlayerController.h"
 #include "Templates/Casts.h"
+#include "TimerManager.h"
 #include "UObject/Class.h"
+#include "UObject/WeakObjectPtr.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogSpecialEvent, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogSpecialEvent)
@@ -128,8 +130,9 @@ void AFortAthenaMutator_SpecialEvent::SendToNightNight()
     // No build has the body (21.40's is empty too); inferred from what the client still answers. As 10.40's
     // ANightNightBase::ReturnToNight: ClientReportPhaseFound, a client RPC nothing in the exe sends. Its _Implementation
     // (14.60 0x20D2D10, 21.40 0x1490E2D70) takes the phase "TeddyItIsBedTime" and only while its own
-    // bShouldAllowNightNightMode is on, puts the game instance to sleep and leaves the match. While the backend leaves
-    // that option off (as shipped) the RPC would do nothing, so the players go back to the lobby.
+    // bShouldAllowNightNightMode is on, puts the game instance to sleep (+0x1A5, in memory alone) and leaves the match;
+    // the menu then shows FrontEnd_RockyRidgeV2_Final_New ("To be Continued...") in place of the lobby. While the backend
+    // leaves that option off the RPC would do nothing, so the players go back to the lobby.
     UWorld* const World = Role == ROLE_Authority ? GetWorld() : nullptr;
     AGameStateBase* const GameState = World ? World->GetGameState() : nullptr;
     if (!GameState)
@@ -163,6 +166,32 @@ void AFortAthenaMutator_SpecialEvent::SendToNightNight()
         {
             Controller->ProcessEvent(ReturnToMainMenu, nullptr);
         }
+    }
+
+    // Core's: a client whose hotfix predates the option ignores the RPC and would stay in the ended event. Whoever is
+    // still here then goes back to the lobby; one that only leaves slowly is asleep by then and gets the screen anyway.
+    if (bToTheNight && ReturnToMainMenu)
+    {
+        TArray<FWeakObjectPtr> WeakControllers;
+        for (AFortPlayerController* const Controller : Controllers)
+        {
+            WeakControllers.Add(FWeakObjectPtr(Controller));
+        }
+        constexpr float StayedBehindDelay = 5.0f;
+        FTimerHandle Handle;
+        World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakControllers, ReturnToMainMenu]()
+        {
+            int32_t Remaining = 0;
+            for (const FWeakObjectPtr& WeakController : WeakControllers)
+            {
+                if (AFortPlayerController* const Controller = static_cast<AFortPlayerController*>(WeakController.Get()))
+                {
+                    ++Remaining;
+                    Controller->ProcessEvent(ReturnToMainMenu, nullptr);
+                }
+            }
+            UE_LOG(LogSpecialEvent, Log, TEXT("[AFortAthenaMutator_SpecialEvent::SendToNightNight()] %d players stayed and go back to the lobby"), Remaining);
+        }), StayedBehindDelay, false);
     }
 #endif
 }

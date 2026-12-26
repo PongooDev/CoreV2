@@ -5253,11 +5253,15 @@ void AFortPoiManager::HandleMatchHasStarted()
             // test takes back the tags the cell gave. It had no shape when the cells were made, or its box misses their
             // height (BuildPOIGrid tests 50 either side of Z 0, 13.00 0x1E32300). A later rebuild reads LargePoiVolumes.
             // A large one whose box misses that height never gets a cell, so it goes too: 14.00's FortPoiVolume_Quest_BiFrostMarks
-            // (Z 641 to 8935, #1232, Thor's quest_awakenings_hightowertapas_q02). Not a map POI: its shape is the column.
+            // (Z 641 to 8935, #1232, Thor's quest_awakenings_hightowertapas_q02). Not a map POI: its shape is the column. Nor one
+            // whose place is worked out: 12.41's five FrenzyFarmBarn boxes cover the whole farm, and a revive anywhere on it would
+            // give the barn's feat.
             const float LargeGameVolume = Volume->LargeGameVolume;
             const bool bSmall = LargeGameVolume * LargeGameVolume > (Box.Max - Box.Min).SizeSquared();
             const bool bMissesCells = Box.Min.Z > 50.0f || Box.Max.Z < -50.0f;
-            const bool bInNoCell = bSmall ? bMissesCells || ShapelessOnGrid.Contains(Volume) : bMissesCells && !IsMapPoi(Volume);
+            const auto* const By = PlacedBy().Find(Volume);
+            const bool bOwnPlace = By && By->Trust == EPlaceTrust::BuildsOwn;
+            const bool bInNoCell = bSmall ? bMissesCells || ShapelessOnGrid.Contains(Volume) : bMissesCells && bOwnPlace && !IsMapPoi(Volume);
             if (bInNoCell && LargeVolumes.Contains(Volume))
             {
                 TArray<AFortPoiVolume*>& GridVolumes = Reflection::AccessMember<TArray<AFortPoiVolume*>>(this, Member_LargePoiVolumes);

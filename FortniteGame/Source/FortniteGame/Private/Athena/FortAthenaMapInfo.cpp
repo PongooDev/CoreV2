@@ -4,7 +4,6 @@
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
 #include "Building/BuildingItemCollectorActor.h"
-#include "Conversation/FortConversationTaskNode.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/World.h"
 #include "Finder.h"
@@ -480,7 +479,7 @@ static bool ShouldSpawnWeaponUpgradeMachine(const AFortAthenaMapInfo* MapInfo)
         // that only a playlist's 0 over a base above 0 counts, as the base value on 11.00 to 12.50 isn't known.
         const FCurveTableRowHandle& Row = SpawnChance.Curve;
         float RowValue = 0.0f;
-        const bool bRetired = UFortConversationTaskNode_UpgradeItem::StaticClass() && Row.Eval(0.0f, &RowValue, L"ShouldSpawnWeaponUpgradeMachine");
+        const bool bRetired = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortConversationTaskNode_UpgradeItem") && Row.Eval(0.0f, &RowValue, L"ShouldSpawnWeaponUpgradeMachine");
         return !bRetired && !AFortAthenaMapInfo::IsZeroedByPlaylist(SpawnChance);
     }
     const float Chance = Value > 1.0f ? Value / 100.0f : Value;

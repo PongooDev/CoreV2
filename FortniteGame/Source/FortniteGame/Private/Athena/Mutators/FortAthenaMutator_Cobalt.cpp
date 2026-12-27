@@ -36,6 +36,7 @@
 #include "Math/Transform.h"
 #include "Math/UnrealMathUtility.h"
 #include "Natives.h"
+#include "Packed.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "TimerManager.h"
@@ -937,6 +938,9 @@ void AFortAthenaMutator_Cobalt::SpawnSupplyDrop(AAthenaCobaltStormShield* Shield
 #endif
 }
 
+// 14.40, the first build whose AwardTeamScore looks at TeamWinners.
+static constexpr uint32_t FirstTeamWinnersScoreCheckChangelist = 14550713;
+
 void AFortAthenaMutator_Cobalt::BeginRoundTimer()
 {
 #if WITH_SERVER_CODE
@@ -968,6 +972,14 @@ void AFortAthenaMutator_Cobalt::BeginRoundTimer()
             }
         }), ShrinkDelay, false);
         ScheduleSupplyDrop(Entry);
+    }
+    // From 14.40 AwardTeamScore (14.60 0x21B2BB0) gives nothing while a team of the fight is in TeamWinners, so with the last
+    // round's winners still there every fight after the first round stayed at 0 to 0 (CoreV2 #1247; 14.10 to 14.30 have no
+    // such check). Best guess at Epic's site, whose round code is stripped: once the versus screen, which shows them, is
+    // down. OnRep_TeamWinners (0x21CEB60) does nothing for an empty list.
+    if (Packed::Changelist() >= FirstTeamWinnersScoreCheckChangelist)
+    {
+        static_cast<TArray<uint8_t>&>(TeamWinners).Empty();
     }
     bClientPlaylistTimerStarted = true;
     ForceNetUpdate();

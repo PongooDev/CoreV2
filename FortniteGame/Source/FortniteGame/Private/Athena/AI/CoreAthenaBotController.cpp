@@ -18667,6 +18667,7 @@ static void MPhase(UWorld* World, uint8_t Phase)
 #include "Kismet/KismetTextLibrary.h"
 #include "Pawns/FortPawnComponent_Convert.h"
 #include "Player/FortControllerComponent_InventoryService.h"
+#include "Player/FortControllerComponent_TransientQuests.h"
 #define T15(Format, ...) NLOG("TALK " Format, ##__VA_ARGS__)
 static TArray<FWeakObjectPtr> TCharacters;
 static int32_t TWho = 0, TOption = 0, TAt = 0, TWheel = -1, TTalks = 0;
@@ -18699,6 +18700,22 @@ static void THave(const wchar_t* When, FNPlayer& P)
     T15("%s: bars %d, in hand %s, quests of the match %d, character hired %d", When, Bars ? Bars->GetGlobalCurrencyBalance() : -1, *NHand(P), Quests ? static_cast<TArray<UFortQuestItem*>>(Quests->ActiveTransientQuests).Num() : -1,
         Converted && static_cast<AFortPlayerState*>(Converted->ConverterPlayerState) ? 1 : 0);
 }
+struct FTStep { const wchar_t* Who; const wchar_t* Service; const wchar_t* Weapon; };
+static const FTStep TPlan[] = {
+    { L"BeefBoss", L"UpgradeItem", L"/Game/Athena/Items/Weapons/WID_Assault_Auto_Athena_UC_Ore_T03.WID_Assault_Auto_Athena_UC_Ore_T03" },
+    { L"TomatoHead", L"UpgradeItem", L"/Game/Athena/Items/Weapons/WID_Shotgun_SemiAuto_Athena_UC_Ore_T03.WID_Shotgun_SemiAuto_Athena_UC_Ore_T03" },
+    { L"TheReaper", L"UpgradeItem", L"/Game/Athena/Items/Weapons/WID_Sniper_BoltAction_Scope_Athena_R_Ore_T03.WID_Sniper_BoltAction_Scope_Athena_R_Ore_T03" },
+    { L"Guide", L"Sell", nullptr }, { L"Guide", L"Intel", nullptr }, { L"Sleuth", L"Intel", nullptr }, { L"Outlaw", L"Hire", nullptr }, { L"FarmerSteel", L"Bounty", nullptr }, { L"Gladiator", L"Duel", nullptr } };
+static TArray<int32_t> TSteps;
+static void TQuests(FNPlayer& P, const wchar_t* When)
+{
+    UFortQuestManager* const Quests = NPc(P)->GetQuestManager(ESubGame::GetAthena());
+    if (!Quests) { T15("FAIL no quest manager"); return; }
+    for (UFortQuestItem* const Quest : static_cast<TArray<UFortQuestItem*>>(Quests->ActiveTransientQuests))
+    {
+        if (Quest) { T15("   quest %s: %s active", When, *NameOf(reinterpret_cast<UObject*>(Quest->GetQuestDefinition()))); }
+    }
+}
 static void TPick(UWorld* World)
 {
     TArray<FString> Covered;
@@ -18723,7 +18740,10 @@ static void TPick(UWorld* World)
         (void)bNew; if (Component->bCanStartConversation) { TCharacters.Add(FWeakObjectPtr(reinterpret_cast<UObject*>(Actor))); }
     }
     TArray<FWeakObjectPtr> Ordered;
-    for (const bool bFull : { true, false }) { for (const FWeakObjectPtr& C : TCharacters) { if (TFull(reinterpret_cast<AActor*>(C.Get())) == bFull) { Ordered.Add(C); } } }
+    for (int32_t Step = 0; Step < static_cast<int32_t>(sizeof(TPlan) / sizeof(TPlan[0])); ++Step)
+    {
+        for (const FWeakObjectPtr& C : TCharacters) { if (TNameOf(reinterpret_cast<AActor*>(C.Get())).Contains(TPlan[Step].Who)) { Ordered.Add(C); TSteps.Add(Step); break; } }
+    }
     TCharacters = Ordered;
     T15("%s characters %d, ready %d, to talk to %d, kinds of service %d", Count > 0 && Ready == Count ? L"PASS" : L"FAIL", Count, Ready, TCharacters.Num(), Covered.Num());
 }
@@ -18802,7 +18822,16 @@ static bool BossTour(UWorld* World, int32_t S)
     {
         UFortControllerComponent_InventoryService* const Bars = UFortControllerComponent_InventoryService::GetInventoryServiceComponent(NPc(P));
         T15("%s 9000 bars to start with, conversation component %d", Bars && Bars->ModifyGlobalCurrency(9000) ? L"PASS" : L"FAIL", TPlayer(P) ? 1 : 0);
-        ProbeTake(NPc(P), L"/Game/Athena/Items/Weapons/WID_Assault_Auto_Athena_UC_Ore_T03.WID_Assault_Auto_Athena_UC_Ore_T03");
+        UFortControllerComponent_TransientQuests* const Mine = UFortControllerComponent_TransientQuests::Get(NPc(P));
+        for (const wchar_t* Name : { L"Quest_S15_W1_VR_Q02", L"Quest_S15_Transient_Brutus_Q01", L"Quest_S15_Milestone_UpgradeWeapons_Q01", L"Repeatables/Quest_Repeatable_Bandolier_Upgrade_Shotgun", L"Repeatables/Quest_Repeatable_Longshot_Upgrade_Sniper" })
+        {
+            const FString Full(Name); const wchar_t* const Slash = wcsrchr(Name, L'/');
+            UFortItemDefinition* const Quest = LoadObject<UFortItemDefinition>(nullptr, *FString::Printf(L"/BattlepassS15/Items/QuestItems/%s.%s", Name, Slash ? Slash + 1 : Name));
+            T15("%s quest %s loaded, component %d", Quest ? L"PASS" : L"FAIL", Name, Mine ? 1 : 0);
+            if (Quest && Mine) { Mine->GrantTransientQuest(Quest); }
+        }
+        TQuests(P, L"given");
+        bTEnding = true; MPhase(World, 4); // the Interact event moves nothing in the warmup
     }
     static bool bDying = false;
     if (bDying)
@@ -18817,6 +18846,7 @@ static bool BossTour(UWorld* World, int32_t S)
     if (TWho >= TCharacters.Num())
     {
         static int32_t End = -1;
+        if (End < 0) { TQuests(P, L"at the end"); }
         if (++End == 0) { T15("the tour is over: %d talks, quest %d, hired %d, bought %d", TTalks, bTQuest ? 1 : 0, bTHired ? 1 : 0, bTBought ? 1 : 0); return true; }
         if (End < 5) { return true; }
         T15("the player is eliminated in the match's own phase");
@@ -18934,6 +18964,8 @@ static bool BossTour(UWorld* World, int32_t S)
         TWheel = -1;
         T15("==== %s %s, option %d", *TNameOf(Character), *NameOf(reinterpret_cast<UObject*>(Character)), TOption);
         if (!Component->bCanStartConversation) { T15("can't be talked to any more"); NextCharacter(); return true; }
+        TQuests(P, L"before");
+        if (TPlan[TSteps[TWho]].Weapon) { ProbeTake(NPc(P), TPlan[TSteps[TWho]].Weapon); }
         NBeside(P, Character, 130.0f, 20.0f);
         return true;
     }
@@ -18994,8 +19026,11 @@ static bool BossTour(UWorld* World, int32_t S)
     if (T == 1)
     {
         if (TOption == 0) { TOffers = Real.Num(); }
-        TWheel = TFull(Character) ? TOffers : 0;
-        if (TOption >= Real.Num() || TWheel == 0) { TAt = 100; return true; }
+        TWheel = 1;
+        int32_t At = -1;
+        for (int32_t I = 0; I < Real.Num(); ++I) { if (Types[I].Contains(TPlan[TSteps[TWho]].Service) && At < 0) { At = I; } }
+        if (At < 0) { T15("FAIL no %s here", TPlan[TSteps[TWho]].Service); TAt = 100; return true; }
+        TOption = At;
         First = UKismetTextLibrary::Conv_TextToString(State.CurrentUserChoices[Real[TOption]].ChoiceText) + L" " + Types[TOption];
         Pick(Real[TOption]);
         return true;
@@ -19007,7 +19042,7 @@ static bool BossTour(UWorld* World, int32_t S)
         const bool bQuest = !bTQuest && Who.Contains(L"Outlaw") && First.Contains(L"Quest");
         const bool bHire = !bTHired && Who.Contains(L"Bandolier") && First.Contains(L"Hire");
         const bool bBuy = !bTBought && Who.Contains(L"Guide") && First.Contains(L"Sell");
-        if (Real.Num() > 0 && (bQuest || bHire || bBuy)) { bTQuest |= bQuest; bTHired |= bHire; bTBought |= bBuy; T15("   and takes it, %s", *Type); Pick(Real[0]); return true; }
+        if (Real.Num() > 0) { bTQuest |= bQuest; bTHired |= bHire; bTBought |= bBuy; T15("   and takes it, %s", *Type); Pick(Real[0]); return true; }
     }
     if (State.CurrentUserChoices.Num() == 0) { Pick(-1); return true; }
     TAt = 100;

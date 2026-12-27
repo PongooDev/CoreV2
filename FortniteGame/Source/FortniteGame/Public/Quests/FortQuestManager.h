@@ -353,6 +353,17 @@ public:
     static void SendTeamStatEvent(uint8_t Type, AFortPlayerController* PlayerController, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count, bool bFlush);
 };
 
+// Why the server put the player out of its game session.
+enum class EFortKickReason : uint8_t
+{
+    NotKicked,
+    GenericKick,
+    WasBanned,
+    EncryptionRequired,
+    CrossPlayRestriction,
+    ClientIdRestriction,
+};
+
 class UFortRegisteredPlayerInfo : public UObject
 {
     using FQuestManagers = TMap<uint8_t, UFortQuestManager*>;
@@ -374,6 +385,10 @@ public:
 
     // The account's ability system, which holds its homebase stats (UFortHomebaseSet).
     class UAbilitySystemComponent* GetAbilitySystemComponent() const;
+
+    // Server: AFortGameSession::KickPlayer calls it. NotifyLogout then takes the player for one who gave up the match, so the
+    // reservation goes at once instead of being kept for a rejoin.
+    void MarkKicked(EFortKickReason Reason);
 
 private:
     // 1.8: a quest manager per sub game (ESubGame: Campaign 0, Athena 1) instead of QuestManager. A TMap can't be copied,

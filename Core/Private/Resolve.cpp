@@ -25992,6 +25992,67 @@ bool Finder::ResolveGameSessionKickLive()
     return true;
 }
 
+uint8_t* Finder::ResolveMarkKicked(ptrdiff_t MyPlayerInfoOffset)
+{
+    // mov rcx, [PlayerController + MyPlayerInfo]; test rcx, rcx; jz +7; mov dl, 1 (GenericKick); call <ret 0>
+    // (the overload that takes the player's net id logs the same line)
+    uint8_t* Call = nullptr;
+    for (const uintptr_t Ref : MyPlayerInfoOffset > 0 ? Finder::StringRefs(L"KickPlayer %s Reason %s") : std::vector<uintptr_t>())
+    {
+        const uintptr_t Kick = Finder::FunctionStart(Ref);
+        for (const auto& [Site, Target] : Kick ? Finder::DecodedDirectCalls(Kick) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            const uint8_t* const Code = reinterpret_cast<const uint8_t*>(Site) - 14;
+            if (Site - Kick < 14 || !IsStubFunction(Target) || Code[0] != 0x48 || Code[1] != 0x8B || (Code[2] & 0xF8) != 0x88
+                || *reinterpret_cast<const int32_t*>(Code + 3) != MyPlayerInfoOffset || memcmp(Code + 7, "\x48\x85\xC9\x74\x07\xB2\x01", 7) != 0)
+            {
+                continue;
+            }
+            if (Call && Call != reinterpret_cast<uint8_t*>(Site))
+            {
+                return nullptr;
+            }
+            Call = reinterpret_cast<uint8_t*>(Site);
+        }
+    }
+
+    // NotifyLogout: `PlayerInfo->bDidAbandonedSession || PlayerInfo->KickedFromSessionReason != NotKicked`, two byte compares
+    // with zero (a zeroed register, or cmp byte ptr [reg + disp32], 0), the second one byte further.
+    const uintptr_t Logout = Call ? Finder::FunctionStart(First(Finder::StringRefs(L"Notify player log out: end zone %d, no player info %d, abandoned %d, tutorial %d"))) : 0;
+    const uintptr_t LogoutEnd = Logout ? Finder::FunctionEnd(Logout) : 0;
+    const auto ByteCompare = [](uintptr_t Address) -> int32_t
+    {
+        const uint8_t* const Code = reinterpret_cast<const uint8_t*>(Address);
+        const bool bRegister = Code[0] == 0x38;
+        const bool bZero = Code[0] == 0x80 && (Code[1] & 0x38) == 0x38 && Code[6] == 0;
+        return (bRegister || bZero) && (Code[1] & 0xC0) == 0x80 && (Code[1] & 0x07) != 0x04 ? *reinterpret_cast<const int32_t*>(Code + 2) : -1;
+    };
+    ptrdiff_t Reason = -1;
+    for (uintptr_t Address = Logout; Address + 32 < LogoutEnd; ++Address)
+    {
+        const int32_t Abandoned = ByteCompare(Address);
+        for (uintptr_t Next = Address + 6; Abandoned > 0 && Next < Address + 20; ++Next)
+        {
+            if (ByteCompare(Next) == Abandoned + 1)
+            {
+                if (Reason >= 0 && Reason != Abandoned + 1)
+                {
+                    return nullptr;
+                }
+                Reason = Abandoned + 1;
+            }
+        }
+    }
+    if (!Call || Reason < 0)
+    {
+        return nullptr;
+    }
+    Natives::UFortRegisteredPlayerInfo_KickedFromSessionReasonOffset = Reason;
+    Log::Info(L"Finder: UFortRegisteredPlayerInfo's KickedFromSessionReason +0x{:X} (NotifyLogout 0x{:X}), KickPlayer's MarkKicked call at 0x{:X}",
+        Reason, Logout - Finder::ImageBase(), reinterpret_cast<uintptr_t>(Call) - Finder::ImageBase());
+    return Call;
+}
+
 bool Finder::ResolveSessionJoinabilityLive(ptrdiff_t MaxPlayersOffset)
 {
     static bool bSearched = false;

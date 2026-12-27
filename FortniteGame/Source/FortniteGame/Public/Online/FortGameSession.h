@@ -19,6 +19,7 @@ public:
     static bool HasReservationBeacon() { return Member_ReservationBeaconHost.IsAvailable(); }
 
     static void HookVTables();
+    static void HookCallSites();
 
     // Server, Creative: turns invites and join in progress back on after the match assignment turned them off
     // (OnServerMatchAssignment, 8.20 0x13DCC70, keeps them only on a mesh node), with the game's own

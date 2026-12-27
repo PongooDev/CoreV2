@@ -9,6 +9,8 @@
 #include "Log.h"
 #include "MeshNetworkSubsystem.h"
 #include "Natives.h"
+#include "Player/FortPlayerController.h"
+#include "Quests/FortQuestManager.h"
 #include "Templates/SharedPointer.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
@@ -30,6 +32,11 @@ namespace
         void** VTable = nullptr;
         FOnVerifyAuthComplete Original = nullptr;
     };
+}
+
+static void MarkKickedCall(UFortRegisteredPlayerInfo* PlayerInfo, EFortKickReason Reason)
+{
+    PlayerInfo->MarkKicked(Reason);
 }
 
 static FVerifyAuthOriginal VerifyAuthOriginals[8];
@@ -63,6 +70,17 @@ void AFortGameSessionDedicated::ClearReservationAbandonedTimer()
     {
         World->GetTimerManager().ClearTimer(TimerHandle);
         UE_LOG(LogOnlineGame, Log, TEXT("%s: a player came, the reservation's abandonment timer (%.0f s) is off"), *GetName(), static_cast<float>(ReservationAbandonmentTime));
+    }
+#endif
+}
+
+void AFortGameSession::HookCallSites()
+{
+#if WITH_SERVER_CODE
+    const ptrdiff_t MyPlayerInfo = AFortPlayerController::StaticClass() ? AFortPlayerController::MyPlayerInfoOffset() : -1;
+    if (uint8_t* const Call = Finder::ResolveMarkKicked(MyPlayerInfo))
+    {
+        Hooks::RedirectCall(L"AFortGameSession::KickPlayer -> UFortRegisteredPlayerInfo::MarkKicked", Call, reinterpret_cast<void*>(&MarkKickedCall));
     }
 #endif
 }

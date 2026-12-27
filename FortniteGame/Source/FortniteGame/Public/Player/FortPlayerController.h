@@ -494,6 +494,7 @@ public:
     static ptrdiff_t CriticalMatchBonusOffset();
     static ptrdiff_t QuickBarsOffset();
     static ptrdiff_t MyFortPawnOffset() { return Member_MyFortPawn.GetOffsetChecked(); }
+    static ptrdiff_t MyPlayerInfoOffset() { return Member_MyPlayerInfo.IsAvailable() ? Member_MyPlayerInfo.GetOffsetChecked() : -1; }
     static bool ResolveDurability();
     // The RPC 8.00 dropped; from there on Core restores the wear itself, for Save the World.
     static bool HasServerModDurability();

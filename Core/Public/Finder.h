@@ -806,6 +806,10 @@ namespace Finder
     bool ResolveQuestStatEventListenersLive(int32_t NumLists);
     // Natives::AGameSession_KickPlayerIndex.
     bool ResolveGameSessionKickLive();
+    // AFortGameSession::KickPlayer's call of the stripped UFortRegisteredPlayerInfo::MarkKicked on the player's MyPlayerInfo
+    // (5.41 0x100F1D1, 15.10 0x29CC49A), with Natives::UFortRegisteredPlayerInfo_KickedFromSessionReasonOffset set. Null where
+    // either isn't there: before 8.51 NotifyLogout doesn't read the reason.
+    uint8_t* ResolveMarkKicked(ptrdiff_t MyPlayerInfoOffset);
     // Natives::AGameSession_GetSessionJoinabilityIndex and UpdateSessionJoinabilityIndex, Online_GetSessionInterface and
     // IOnlineSession_GetSessionSettingsIndex. MaxPlayersOffset is AGameSession::MaxPlayers'.
     bool ResolveSessionJoinabilityLive(ptrdiff_t MaxPlayersOffset);

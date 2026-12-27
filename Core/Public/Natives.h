@@ -1698,6 +1698,9 @@ namespace Natives
     // AGameSession::KickPlayer(APlayerController* KickedPlayer, const FText& KickReason)'s slot, as the game mode's kick of
     // a player who didn't load calls it (7.20 0xD0D76B, slot 0xCD): Finder::ResolveGameSessionKickLive.
     inline int32_t AGameSession_KickPlayerIndex = -1;
+    // UFortRegisteredPlayerInfo::KickedFromSessionReason's offset (not reflected), as AFortGameSession::NotifyLogout reads it
+    // right after bDidAbandonedSession (15.10 0x29CCA13, +0x1E9): Finder::ResolveMarkKicked.
+    inline ptrdiff_t UFortRegisteredPlayerInfo_KickedFromSessionReasonOffset = -1;
     // Finder::ResolveSessionJoinabilityLive, for Creative's friends' joins (Core-Backend #411):
     // AGameSession::GetSessionJoinability(FName, FJoinabilitySettings&) and UpdateSessionJoinability(FName, bool x4), the
     // slots after it (8.20 0x6A8/0x6B0, 0x29D5600 and AFortGameSession's 0x13B5A00); Online::GetSessionInterface(const

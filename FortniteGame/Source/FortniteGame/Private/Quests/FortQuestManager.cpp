@@ -5832,6 +5832,17 @@ UFortQuestManager* UFortRegisteredPlayerInfo::FindQuestManager(uint8_t SubGame)
     return SubGame < Property->ArrayDim ? *Property->ContainerPtrToValuePtr<UFortQuestManager*>(this, SubGame) : nullptr;
 }
 
+// Stripped in every build (21.40 0x14A023AB0). KickedFromSessionReason isn't reflected, so its offset is NotifyLogout's.
+void UFortRegisteredPlayerInfo::MarkKicked(EFortKickReason Reason)
+{
+#if WITH_SERVER_CODE
+    if (Natives::UFortRegisteredPlayerInfo_KickedFromSessionReasonOffset > 0)
+    {
+        *reinterpret_cast<EFortKickReason*>(reinterpret_cast<uint8_t*>(this) + Natives::UFortRegisteredPlayerInfo_KickedFromSessionReasonOffset) = Reason;
+    }
+#endif
+}
+
 UAbilitySystemComponent* UFortRegisteredPlayerInfo::GetAbilitySystemComponent() const
 {
     Reflection::FParams Params(StaticFunction_GetAbilitySystemComponent());

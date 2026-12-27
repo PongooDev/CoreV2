@@ -18715,6 +18715,27 @@ static void TPick(UWorld* World)
     }
     T15("%s characters %d, ready %d, to talk to %d, kinds of service %d", Count > 0 && Ready == Count ? L"PASS" : L"FAIL", Count, Ready, TCharacters.Num(), Covered.Num());
 }
+static UObject* TObjectOf(UObject* Object, const wchar_t* Name) { UProperty* const Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name)) : nullptr; return Property ? *Property->ContainerPtrToValuePtr<UObject*>(Object) : nullptr; }
+static float TNumberOf(UObject* Object, const wchar_t* Name) { UProperty* const Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name)) : nullptr; return Property ? *Property->ContainerPtrToValuePtr<float>(Object) : -1.0f; }
+// The hired one's blackboard, its data and whom it is after.
+static void TBrain(UWorld* World, AActor* Actor)
+{
+    UObject* const Controller = reinterpret_cast<UObject*>(static_cast<AController*>(reinterpret_cast<APawn*>(Actor)->Controller));
+    UObject* const Blackboard = TObjectOf(Controller, L"Blackboard");
+    UObject* const Component = reinterpret_cast<UObject*>(UFortPawnComponent_Convert::Get(reinterpret_cast<AFortPawn*>(Actor)));
+    UObject* const Data = TObjectOf(Component, L"CachedAIBotConvertParameters");
+    UProperty* const Flags = Data ? Data->GetClass()->FindPropertyByName(FName(L"bShouldLeashFollowConverter")) : nullptr;
+    const auto Ask = [&](const wchar_t* Function, const wchar_t* Key, auto Take) { UFunction* const Get = Blackboard ? Blackboard->FindFunction(FName(Function)) : nullptr; Reflection::FParams Params(Get, true); return Get && Params.Set(L"KeyName", FName(Key)) && Params.Call(Blackboard) ? Take(Params) : decltype(Take(Params)){}; };
+    const auto Bool = [&](const wchar_t* Key) { return Ask(L"GetValueAsBool", Key, [](Reflection::FParams& Params) { return Params.Take<bool>(L"ReturnValue") ? 1 : 0; }); };
+    const auto Enum = [&](const wchar_t* Key) { return Ask(L"GetValueAsEnum", Key, [](Reflection::FParams& Params) { return static_cast<int32_t>(Params.Take<uint8_t>(L"ReturnValue")); }); };
+    const auto Place = [&](const wchar_t* Key) { return Ask(L"GetValueAsVector", Key, [](Reflection::FParams& Params) { return Params.Take<FVector>(L"ReturnValue"); }); };
+    UObject* const Target = Ask(L"GetValueAsObject", L"AIEvaluator_Global_TargetActor", [](Reflection::FParams& Params) { return Params.Take<UObject*>(L"ReturnValue"); });
+    const FVector D = Place(L"AIEvaluator_Converted_Destination"), L = Place(L"AIEvaluator_Leash_Destination"), Me = LocationOf(NActor(NH));
+    T15("   brain: data %d flags 0x%X leash %.0f to %.0f rate %.1f move %.0f to %.0f; alert %d target %s; converted: move %d patrol %d to (%.0f, %.0f, %.0f); leash %d to (%.0f, %.0f, %.0f); player at (%.0f, %.0f, %.0f) on the navmesh %d, character %d",
+        Data ? 1 : 0, Flags ? *Flags->ContainerPtrToValuePtr<uint8_t>(Data) : 0, TNumberOf(Data, L"InnerLeashRadius"), TNumberOf(Data, L"OuterLeashRadius"), TNumberOf(Data, L"LeashFollowActorUpdateRate"), FMath::Sqrt(TNumberOf(Data, L"MoveTowardsConverterInnerDistanceSq")), FMath::Sqrt(TNumberOf(Data, L"MoveTowardsConverterOuterDistanceSq")),
+        Enum(L"AIEvaluator_Global_AlertLevel"), *NameOf(Target), Bool(L"AIEvaluator_Converted_ShouldMoveTowardsConverter"), Bool(L"AIEvaluator_Converted_AllowPatrolAround"), D.X, D.Y, D.Z, Enum(L"AIEvaluator_Leash_ExecutionStatus"), L.X, L.Y, L.Z, Me.X, Me.Y, Me.Z,
+        UAthenaNavSystem::IsOnNavMesh(World, Me) ? 1 : 0, UAthenaNavSystem::IsOnNavMesh(World, LocationOf(Actor)) ? 1 : 0);
+}
 static bool BossTour(UWorld* World, int32_t S)
 {
     FNPlayer& P = NH;
@@ -18783,7 +18804,8 @@ static bool BossTour(UWorld* World, int32_t S)
             if (!Hired) { T15("nobody hired"); F = 99; return true; }
             if (F == 20) { NFill(P); NBeside(P, Hired, 400.0f, 20.0f); }
             if (F == 45 || F == 70) { NBeside(P, Hired, 2500.0f, 20.0f); }
-            if (F % 4 == 0) { Watch(L"hired", Hired); }
+            if (F % 4 == 0) { Watch(L"hired", Hired); TBrain(World, Hired); if (F >= 76 && NPawn(NA)) { T15("   the enemy A: lowest health %.0f, now %.0f", NA.MinHealth, NHp(NA)); } }
+            if (F == 76 && NPawn(NA)) { NFill(NA); NBeside(NA, Hired, 900.0f, 20.0f); }
             return true;
         }
         if (F == 100 && Fresh) { NBeside(P, Fresh, 130.0f, 20.0f); return true; }

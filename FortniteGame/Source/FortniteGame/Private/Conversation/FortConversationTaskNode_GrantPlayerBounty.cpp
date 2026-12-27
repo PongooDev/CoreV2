@@ -19,6 +19,7 @@ bool UFortConversationTaskNode_GrantPlayerBounty::GrantPlayerBounty(AFortPlayerC
     const UFortItemDefinition* const HunterQuest = QuestToGrantPtr.LoadSynchronous();
     // The hunters' quest is the squad's (bGrantTransientQuestToSquad).
     const TArray<UFortControllerComponent_TransientQuests*> Hunters = UFortControllerComponent_TransientQuests::GetLivingSquadComponents(HunterState);
+    UE_LOG(LogFortQuest, Log, TEXT("NPLAY TALK bounty asked: quest %d, hunters %d, state %d team %d squad %d"), HunterQuest ? 1 : 0, Hunters.Num(), HunterState ? 1 : 0, HunterState ? static_cast<int32_t>(static_cast<uint8_t>(HunterState->TeamIndex)) : -1, HunterState ? static_cast<int32_t>(HunterState->SquadId) : -1);
     if (!HunterQuest || Hunters.Num() == 0)
     {
         return false;

@@ -18702,10 +18702,11 @@ static void THave(const wchar_t* When, FNPlayer& P)
 }
 struct FTStep { const wchar_t* Who; const wchar_t* Service; const wchar_t* Weapon; };
 static const FTStep TPlan[] = {
+    { L"Guide", L"Sell", nullptr }, { L"Guide", L"Intel", nullptr }, // the same one twice first (W1_VR_Q02)
     { L"BeefBoss", L"UpgradeItem", L"/Game/Athena/Items/Weapons/WID_Assault_Auto_Athena_UC_Ore_T03.WID_Assault_Auto_Athena_UC_Ore_T03" },
     { L"TomatoHead", L"UpgradeItem", L"/Game/Athena/Items/Weapons/WID_Shotgun_SemiAuto_Athena_UC_Ore_T03.WID_Shotgun_SemiAuto_Athena_UC_Ore_T03" },
     { L"TheReaper", L"UpgradeItem", L"/Game/Athena/Items/Weapons/WID_Sniper_BoltAction_Scope_Athena_R_Ore_T03.WID_Sniper_BoltAction_Scope_Athena_R_Ore_T03" },
-    { L"Guide", L"Sell", nullptr }, { L"Guide", L"Intel", nullptr }, { L"Sleuth", L"Intel", nullptr }, { L"Outlaw", L"Hire", nullptr }, { L"FarmerSteel", L"Bounty", nullptr }, { L"Gladiator", L"Duel", nullptr } };
+    { L"Sleuth", L"Intel", nullptr }, { L"Outlaw", L"Hire", nullptr }, { L"FarmerSteel", L"Bounty", nullptr }, { L"Gladiator", L"Duel", nullptr } };
 static TArray<int32_t> TSteps;
 static void TQuests(FNPlayer& P, const wchar_t* When)
 {
@@ -18713,7 +18714,10 @@ static void TQuests(FNPlayer& P, const wchar_t* When)
     if (!Quests) { T15("FAIL no quest manager"); return; }
     for (UFortQuestItem* const Quest : static_cast<TArray<UFortQuestItem*>>(Quests->ActiveTransientQuests))
     {
-        if (Quest) { T15("   quest %s: %s active", When, *NameOf(reinterpret_cast<UObject*>(Quest->GetQuestDefinition()))); }
+        if (!Quest) { continue; }
+        FString Counts;
+        for (UFortQuestObjectiveInfo* const Objective : static_cast<TArray<UFortQuestObjectiveInfo*>>(Quest->Objectives)) { if (Objective) { Counts = FString::Printf(L"%s %d/%d", *Counts, static_cast<int32_t>(Objective->AchievedCount), Quest->GetCompletionCount(Objective->BackendName)); } }
+        T15("   quest %s: %s active, counts%s", When, *NameOf(reinterpret_cast<UObject*>(Quest->GetQuestDefinition())), *Counts);
     }
 }
 static void TPick(UWorld* World)

@@ -582,6 +582,24 @@ static void LoadPlotForPortal(AFortPlayerControllerAthena* PlayerController, AFo
     }
 }
 
+// The plot the player last used. LastUsedCreativeIsland holds it up to 10.40; the controller of 11.31 and later has none, so
+// there it is the creative profile's last_used_plot, which SetLastUsedCreativePlot's answer brings up to date (#1246).
+static FString GetLastUsedCreativePlot(const AFortPlayerControllerAthena* PlayerController)
+{
+    if (AFortPlayerControllerAthena::HasLastUsedCreativeIsland())
+    {
+        return PlayerController->LastUsedCreativeIsland;
+    }
+    FString LastUsed;
+    UMcpProfile* const Profile = PlayerController->GetCreativeProfile();
+    const TSharedPtr<FJsonValue, ESPMode::Fast> LastUsedStat = Profile ? Profile->GetStat(FString(L"last_used_plot")) : nullptr;
+    if (LastUsedStat.IsValid())
+    {
+        LastUsedStat->TryGetString(LastUsed);
+    }
+    return LastUsed;
+}
+
 bool AFortPlayerControllerAthena::ServerLoadPlotForPortal_Validate(AFortAthenaCreativePortal* Portal, const FString& PlotItemId)
 {
 #if WITH_SERVER_CODE
@@ -637,14 +655,17 @@ void AFortPlayerControllerAthena::ServerLoadPlotForPortal_Implementation(AFortAt
     // 0x1608550), unless it already is (FString's case-insensitive compare); the plot item's id is its GetInstanceId
     // (slot 0x83).
     const FString ItemId = PlotItem->GetItemId();
-    if (Member_LastUsedCreativeIsland.IsAvailable() && _wcsicmp(*static_cast<FString&>(LastUsedCreativeIsland), *ItemId) != 0)
+    if (!GetLastUsedCreativePlot(this).Equals(ItemId, ESearchCase::IgnoreCase))
     {
         UFortMcpProfileCreative* CreativeProfile = Cast<UFortMcpProfileCreative>(static_cast<UObject*>(Profile));
         if (!CreativeProfile || !CreativeProfile->SetLastUsedCreativePlot(ItemId))
         {
             UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s's last used island isn't saved to their profile: UFortMcpProfileCreative::SetLastUsedCreativePlot wasn't found"), *PlayerNameOf(this));
         }
-        LastUsedCreativeIsland = ItemId;
+        if (Member_LastUsedCreativeIsland.IsAvailable())
+        {
+            LastUsedCreativeIsland = ItemId;
+        }
     }
     UE_LOG(LogFortCreative, Log, TEXT("Creative: %s loads their island %s into %s"), *PlayerNameOf(this), *ItemId, *Portal->GetName());
 #endif
@@ -830,27 +851,24 @@ static void LoadLastUsedPlotIntoPortal(AFortPlayerControllerAthena* PlayerContro
     {
         return;
     }
-    const FString LastUsed = AFortPlayerControllerAthena::HasLastUsedCreativeIsland() ? static_cast<FString>(PlayerController->LastUsedCreativeIsland) : FString();
+    const FString LastUsed = GetLastUsedCreativePlot(PlayerController);
     FString PlotItemId = LastUsed;
     if (AFortPlayerControllerAthena::HasCreativeIslands())
     {
-        // LastUsedCreativeIsland keeps the id of an island deleted since.
+        // The last used one may have been deleted since, or be gone.
         TStructArray<FCreativeIslandData>& Islands = PlayerController->CreativeIslands;
         FString First;
-        bool bDeleted = false;
+        bool bLastUsedIsIsland = false;
         for (int32_t Index = 0; Index < Islands.Num(); ++Index)
         {
             const FString Id = Islands[Index].McpId;
             if (!Islands[Index].bIsDeleted)
             {
                 First = First.IsEmpty() ? Id : First;
-            }
-            else
-            {
-                bDeleted |= Id.Equals(LastUsed, ESearchCase::IgnoreCase);
+                bLastUsedIsIsland |= Id.Equals(LastUsed, ESearchCase::IgnoreCase);
             }
         }
-        PlotItemId = LastUsed.IsEmpty() || bDeleted ? First : LastUsed;
+        PlotItemId = bLastUsedIsIsland ? LastUsed : First;
     }
     if (PlotItemId.IsEmpty())
     {

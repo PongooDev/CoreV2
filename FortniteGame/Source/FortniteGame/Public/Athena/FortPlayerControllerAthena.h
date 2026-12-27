@@ -615,6 +615,8 @@ public:
     // CreativeIslands, which replicates to them (the rift's "Set Rift Destination" list and the island menu read it), and
     // their last used one (the profile's last_used_plot stat) into LastUsedCreativeIsland.
     void LoadCreativePlots();
+    // The player's creative profile on the server (AFortPlayerController::CreativeModeProfile), null without one.
+    UMcpProfile* GetCreativeProfile() const;
     static void ReleaseCreativePortal(AFortPlayerState* PlayerState);
     // Whether the world's match is a Creative playlist's (bEnableCreativeMode, from 6.01).
     static bool IsCreativeMatch(const UObject* WorldContextObject);
@@ -779,8 +781,6 @@ private:
     // The creative profile's ItemsUpdatedDelegate (its query's answer, or a command that changed its plots): the islands
     // again, and the last used one into the player's rift if it has none yet.
     void OnCreativeProfileItemsUpdated(int64_t UpdateArgument);
-    // The player's creative profile on the server (AFortPlayerController::CreativeModeProfile), null without one.
-    UMcpProfile* GetCreativeProfile() const;
 
 
     // FortPlayerControllerAthenaDeath.cpp: 1.9's AFortPlayerControllerAthena::OnPawnDied (0x42DB20), which 1.9.1 strips.

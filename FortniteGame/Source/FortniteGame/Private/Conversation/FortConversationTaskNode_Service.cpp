@@ -184,11 +184,17 @@ EConversationRequirementResult UFortConversationTaskNode_SellItem::IsRequirement
     return Memory->Remaining > 0 && CanAfford(Context, Price) ? EConversationRequirementResult::Passed : EConversationRequirementResult::FailedButVisible;
 }
 
-static void AddExtraData(FClientConversationOptionEntry& ChoiceEntry, const wchar_t* Name, const FString& Value)
+// The preview on the wheel before (UFortConversationTaskNode::FillPreviewData, intact, 15.00 CL-14835335 0x2465E70) takes the
+// choice's NodeParameters and not its ExtraData: without "remaining" there the wheel said OUT OF STOCK.
+static void AddChoiceData(FClientConversationOptionEntry& ChoiceEntry, const wchar_t* Name, const FString& Value)
 {
-    const int32_t Index = ChoiceEntry.ExtraData.AddDefaulted();
-    ChoiceEntry.ExtraData[Index].Name = FString(Name);
-    ChoiceEntry.ExtraData[Index].Value = Value;
+    TArray<FConversationNodeParameterPair>& NodeParameters = ChoiceEntry.ChoiceReference.NodeParameters;
+    for (TArray<FConversationNodeParameterPair>* const Parameters : { &NodeParameters, &ChoiceEntry.ExtraData })
+    {
+        const int32_t Index = Parameters->AddDefaulted();
+        (*Parameters)[Index].Name = FString(Name);
+        (*Parameters)[Index].Value = Value;
+    }
 }
 
 // SellLoot_C has no choice node, so its one choice is made here: the names are the build's own (the client's sale widget
@@ -219,10 +225,10 @@ void UFortConversationTaskNode_SellItem::GatherDynamicChoices(FConversationBranc
     ChoiceEntry.ChoiceType = RequirementResult == EConversationRequirementResult::Passed ? EConversationChoiceType::UserChoiceAvailable : EConversationChoiceType::UserChoiceUnavailable;
     ChoiceEntry.ChoiceReference = FConversationChoiceReference(GetNodeHandle());
     GatherStaticExtraData(Context, ChoiceEntry.ExtraData);
-    AddExtraData(ChoiceEntry, TEXT("item"), Memory->ItemDefinition->GetPathName());
-    AddExtraData(ChoiceEntry, TEXT("cost"), FString::FromInt(GetPrice(*Memory).GetValue()));
-    AddExtraData(ChoiceEntry, TEXT("stacksize"), FString::FromInt(Memory->StackSize));
-    AddExtraData(ChoiceEntry, TEXT("remaining"), FString::FromInt(Memory->Remaining));
+    AddChoiceData(ChoiceEntry, TEXT("item"), Memory->ItemDefinition->GetPathName());
+    AddChoiceData(ChoiceEntry, TEXT("cost"), FString::FromInt(GetPrice(*Memory).GetValue()));
+    AddChoiceData(ChoiceEntry, TEXT("stacksize"), FString::FromInt(Memory->StackSize));
+    AddChoiceData(ChoiceEntry, TEXT("remaining"), FString::FromInt(Memory->Remaining));
     BranchBuilder.BranchPoints.Add(BranchPoint);
 }
 

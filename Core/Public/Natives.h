@@ -1316,7 +1316,9 @@ namespace Natives
     // GetOrInitializeHero (0x2341040) sets as the controller's cosmetic loadout. bForceRefresh has the profile rebuild its
     // loadout from the locker first; bOutValid is false while the profile isn't there.
     inline FFortAthenaLoadout* (*AFortPlayerController_GetAthenaLoadoutWithOverridesInternal)(AFortPlayerController* This, FFortAthenaLoadout* OutLoadout, bool bForceRefresh, bool* bOutValid) = nullptr;
-    inline int32_t AFortPlayerController_DecoSpawnedIndex = -1;
+    // Finder::ResolvePostPlaceDecoActorLive: AFortPlayerController::PostPlaceDecoActor (21.40's name; 1.7.2 slot 0x2A0, 15.10
+    // 0x339), empty in the builds.
+    inline int32_t AFortPlayerController_PostPlaceDecoActorIndex = -1;
     // From 7.40 (Finder::ResolveCreateBuildingAndSpawnDecoLive): the call in AFortDecoTool::ServerCreateBuildingAndSpawnDeco_
     // Implementation (7.40 0x15C20D0, 8.00 0x15F9AE5) that should create the floor or wall a trap is placed on, a call into
     // the shared return-zero stub. Null on builds without the RPC.

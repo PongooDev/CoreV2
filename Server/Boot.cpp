@@ -143,7 +143,6 @@
 #include "Minigame/FortMinigameScoreRegistry.h"
 #include "Minigame/FortMinigameState.h"
 #include "Building/BuildingStructuralSupportSystem.h"
-#include "Building/BuildingTrap.h"
 #include "Building/BuildingTrapDefender.h"
 #include "Building/FortConstructorBASE.h"
 #include "AI/FortBTContext_SuppressGoalUpdate.h"
@@ -1001,7 +1000,7 @@ static void InstallHooks()
             // The X-4 Stormwing: the damage it takes from the buildings it flies through (AddImpact, stripped).
             AFortAthenaFerretVehicle::HookCallSites();
             Finder::ResolveAthenaHeroLive();
-            ABuildingTrap::HookVTables();
+            AFortPlayerController::HookPostPlaceDecoActor();
             ABuildingItemCollectorActor::HookVTables();
             // 8.30's Reboot Van: the reboot its interaction's timer runs.
             ABuildingGameplayActorSpawnMachine::HookNatives();

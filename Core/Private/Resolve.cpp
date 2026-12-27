@@ -21317,19 +21317,19 @@ int32_t Finder::HandleDeathIndex(ptrdiff_t IsDBNOOffset, ptrdiff_t SpecContextOf
     return Index;
 }
 
-bool Finder::ResolveDecoSpawnedLive()
+bool Finder::ResolvePostPlaceDecoActorLive()
 {
     static bool bSearched = false;
-    if (Natives::AFortPlayerController_DecoSpawnedIndex >= 0 || bSearched)
+    if (Natives::AFortPlayerController_PostPlaceDecoActorIndex >= 0 || bSearched)
     {
-        return Natives::AFortPlayerController_DecoSpawnedIndex >= 0;
+        return Natives::AFortPlayerController_PostPlaceDecoActorIndex >= 0;
     }
     bSearched = true;
 
     // AFortDecoTool's spawn (1.7.2 0x91B370, slot 0x124) is its only virtual that initializes what it spawned through
     // ABuildingTrap's InitializeKismetSpawnedBuildingActor slot (0x4A63C0, slot 0xF7, by its log string). It hands the
     // new actor to two of the placer's controller slots, 0x29F before the initialize and 0x2A0 after it, both the shared
-    // empty function in 1.7.2: the second is the first virtual call from slot 0x200 up after the initialize.
+    // empty function in 1.7.2 (21.40's PrePlaceDecoActor and PostPlaceDecoActor): the second is the first virtual call from slot 0x200 up after the initialize.
     const uintptr_t Initialize = FunctionOf(L"Trap %s was loaded from a world record with a missing FortTrapItemDefinition. Destroying next frame.");
     const int32_t InitializeIndex = FirstVTableIndex(CdoVTable(L"/Script/FortniteGame.BuildingTrap"), Initialize);
     const auto FindInitializeCall = [InitializeIndex](uintptr_t Function)
@@ -21372,8 +21372,8 @@ bool Finder::ResolveDecoSpawnedLive()
         return false;
     }
 
-    Natives::AFortPlayerController_DecoSpawnedIndex = SpawnedIndex;
-    Log::Info(L"Finder: AFortDecoTool's spawn (0x{:X}) hands what it placed to AFortPlayerController slot 0x{:X}", Spawn - Finder::ImageBase(), SpawnedIndex);
+    Natives::AFortPlayerController_PostPlaceDecoActorIndex = SpawnedIndex;
+    Log::Info(L"Finder: AFortDecoTool's spawn (0x{:X}) hands what it placed to AFortPlayerController::PostPlaceDecoActor, slot 0x{:X}", Spawn - Finder::ImageBase(), SpawnedIndex);
     return true;
 }
 

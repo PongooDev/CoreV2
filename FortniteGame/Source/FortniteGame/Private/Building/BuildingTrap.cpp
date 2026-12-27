@@ -4,16 +4,12 @@
 #include "AbilitySystemComponent.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
-#include "Finder.h"
 #include "FortKismetLibrary.h"
-#include "Hooks.h"
 #include "Logging/LogMacros.h"
-#include "Natives.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerState.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
-#include "UObject/UObjectIterator.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortTrap, Log, All);
 
@@ -116,38 +112,13 @@ static void LetEnemiesUse(ABuildingTrap* Trap)
     UE_LOG(LogFortTrap, Log, TEXT("%s helps everyone, enemies of team %d included (%d filters opened)"), *Trap->GetName(), static_cast<uint8_t>(Trap->Team), Changed);
 }
 
-void ABuildingTrap::HookVTables()
+void ABuildingTrap::OnPlacedBy(AFortPlayerController* Placer)
 {
-    if (!Finder::ResolveDecoSpawnedLive())
-    {
-        return;
-    }
-
-    const int32_t Index = Natives::AFortPlayerController_DecoSpawnedIndex;
-    void* const Empty = Natives::SharedEmptyFunction;
-    DecoSpawnedOG = reinterpret_cast<decltype(DecoSpawnedOG)>(Empty);
-    for (TObjectIterator<UClass> It; It; ++It)
-    {
-        UClass* Class = *It;
-        UObject* ClassDefault = Class->IsChildOf(AFortPlayerController::StaticClass()) ? Class->GetDefaultObject(false) : nullptr;
-        void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
-        if (VTable && VTable[Index] == Empty)
-        {
-            Hooks::SwapVTable(L"AFortPlayerController deco spawned", VTable, Index, reinterpret_cast<void*>(&DecoSpawnedHK));
-        }
-    }
-}
-
-void ABuildingTrap::DecoSpawnedHK(AFortPlayerController* Placer, ABuildingSMActor* Spawned, void* Arg)
-{
-    DecoSpawnedOG(Placer, Spawned, Arg);
-
 #if WITH_SERVER_CODE
-    ABuildingTrap* Trap = Cast<ABuildingTrap>(reinterpret_cast<UObject*>(Spawned));
-    if (Trap && Trap->Role == ROLE_Authority && AFortGameModeAthena::GetCurrent(Trap))
+    if (Role == ROLE_Authority && AFortGameModeAthena::GetCurrent(this))
     {
-        TakePlacerTeam(Trap, Placer);
-        LetEnemiesUse(Trap);
+        TakePlacerTeam(this, Placer);
+        LetEnemiesUse(this);
     }
 #endif
 }

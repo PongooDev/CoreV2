@@ -23,9 +23,6 @@ public:
     DefineOptionalUProperty(ABuildingSMActor*, AttachedTo)
     static bool HasAttachedTo() { return Member_AttachedTo.IsAvailable(); }
 
-    static void HookVTables();
-
-private:
-    static void DecoSpawnedHK(AFortPlayerController* Placer, ABuildingSMActor* Spawned, void* Arg);
-    static inline void (*DecoSpawnedOG)(AFortPlayerController* Placer, ABuildingSMActor* Spawned, void* Arg) = nullptr;
+    // Core's: what AFortPlayerController::PostPlaceDecoActor does for a trap in Battle Royale: it gets its placer's team.
+    void OnPlacedBy(AFortPlayerController* Placer);
 };

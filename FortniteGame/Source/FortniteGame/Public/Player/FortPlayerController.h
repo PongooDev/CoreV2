@@ -402,14 +402,14 @@ public:
     void ServerCreateBuildingActor_Implementation(const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored);
     // 8.30 on: the same build, from the one FCreateBuildingActorData parameter.
     void ServerCreateBuildingActor_Implementation(const FCreateBuildingActorData& CreateBuildingData);
-    // 21.40's ServerCreateBuildingActorInternal, stripped where AFortGameMode::ProcessContestedBuildingRequests calls it.
+    // ServerCreateBuildingActorInternal's call, stripped where AFortGameMode::ProcessContestedBuildingRequests calls it.
     static ABuildingSMActor* ServerCreateBuildingActorInternalHK(AFortPlayerController* This, const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored,
         float SyncKey, bool bIgnoreInteractBuildCheck, bool bIgnoreCost, bool bIgnoreBuildingValidity);
-    // The piece ServerCreateBuildingActor_Implementation places, returned; 7.40's AFortDecoTool::ServerCreateBuildingAndSpawnDeco_
-    // Implementation calls it for a trap's floor (Core's name: the build's call is into the stub, 21.40 has no name for it).
-    // The bIgnore flags are a trap's (CreateBuildingActorHK), false for a piece the player builds.
-    ABuildingSMActor* CreateBuildingActor(const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored, bool bIgnoreInteractBuildCheck = false,
-        bool bIgnoreCost = false, bool bIgnoreBuildingValidity = false);
+    // The piece ServerCreateBuildingActor_Implementation places, returned; from 7.40 AFortDecoTool::
+    // ServerCreateBuildingAndSpawnDeco_Implementation calls it for a trap's floor. The bIgnore flags are a trap's, false for
+    // a piece the player builds. SyncKey pairs the client's predicted piece with the server's; Core's aren't predicted.
+    ABuildingSMActor* ServerCreateBuildingActorInternal(const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored, float SyncKey,
+        bool bIgnoreInteractBuildCheck, bool bIgnoreCost, bool bIgnoreBuildingValidity);
     // 21.40 takes TSubclassOf<ABuildingSMActor> and uint8; kept UClass* and int32 (old builds' UFunction): the builds'
     // exec (3.5.1 0x118A7A0) steps the class with no IsChildOf, so a TSubclassOf would add a filter they don't run.
     void ServerEditBuildingActor_Implementation(ABuildingSMActor* BuildingActorToEdit, UClass* NewBuildingClass, int32_t RotationIterations, bool bMirrored);
@@ -509,6 +509,7 @@ public:
     // The stripped death drop in AFortPlayerControllerZone's pawn-death handler (both modes).
     static void HookDropItemsOnPawnDestruction();
     static void HookBuildingVTables();
+    static void HookPostPlaceDecoActor();
     static void HookEmoteVTables();
     static void HookSprayVTables();
     static void HookToyNatives();
@@ -572,8 +573,11 @@ private:
     bool ShouldDestroyBuildingsOnPlacement() const;
     static void ServerCreateBuildingActor_ImplementationHK(AFortPlayerController* This, const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored);
     static void ServerCreateBuildingActor_ImplementationHK(AFortPlayerController* This, const FCreateBuildingActorData& CreateBuildingData);
-    static ABuildingSMActor* CreateBuildingActorHK(AFortPlayerController* This, const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored, float SyncKey,
+    // ... and where AFortDecoTool::ServerCreateBuildingAndSpawnDeco_Implementation does.
+    static ABuildingSMActor* ServerCreateBuildingAndSpawnDecoCreateBuildingCall(AFortPlayerController* This, const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored, float SyncKey,
         bool bIgnoreInteractBuildCheck, bool bIgnoreCost, bool bIgnoreBuildingValidity);
+    // Empty in every build (21.40's name): AFortDecoTool::SpawnDeco calls it with the actor it placed and the item.
+    static void PostPlaceDecoActorHK(AFortPlayerController* This, ABuildingActor* DecoActor, const UFortItemDefinition* DecoItemDef);
     static void ServerEditBuildingActor_ImplementationHK(AFortPlayerController* This, ABuildingSMActor* BuildingActorToEdit, UClass* NewBuildingClass, int32_t RotationIterations, bool bMirrored);
     static void ServerBeginEditingBuildingActor_ImplementationHK(AFortPlayerController* This, ABuildingSMActor* BuildingActorToEdit);
     static void ServerEndEditingBuildingActor_ImplementationHK(AFortPlayerController* This, ABuildingSMActor* BuildingActorToStopEditing);

@@ -7,6 +7,7 @@
 #include "Athena/FortGameStateAthena.h"
 #include "Building/BuildingSMActor.h"
 #include "Building/BuildingStructuralSupportSystem.h"
+#include "Building/BuildingTrap.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortAssetManager.h"
@@ -214,13 +215,39 @@ void AFortPlayerController::HookBuildingVTables()
     // nothing and the trap isn't placed. It goes to the piece ServerCreateBuildingActor_Implementation places instead.
     if (Finder::ResolveCreateBuildingAndSpawnDecoLive())
     {
-        Hooks::RedirectCall(L"AFortDecoTool::ServerCreateBuildingAndSpawnDeco_Implementation -> AFortPlayerController::CreateBuildingActor",
-            Natives::AFortDecoTool_ServerCreateBuildingAndSpawnDeco_CreateBuildingCall, reinterpret_cast<void*>(&CreateBuildingActorHK));
+        Hooks::RedirectCall(L"AFortDecoTool::ServerCreateBuildingAndSpawnDeco_Implementation -> AFortPlayerController::ServerCreateBuildingActorInternal",
+            Natives::AFortDecoTool_ServerCreateBuildingAndSpawnDeco_CreateBuildingCall, reinterpret_cast<void*>(&ServerCreateBuildingAndSpawnDecoCreateBuildingCall));
         if (Natives::AFortDecoTool_ContextTrap_ServerCreateBuildingAndSpawnDeco_CreateBuildingCall)
         {
-            Hooks::RedirectCall(L"AFortDecoTool_ContextTrap::ServerCreateBuildingAndSpawnDeco_Implementation -> AFortPlayerController::CreateBuildingActor",
-                Natives::AFortDecoTool_ContextTrap_ServerCreateBuildingAndSpawnDeco_CreateBuildingCall, reinterpret_cast<void*>(&CreateBuildingActorHK));
+            Hooks::RedirectCall(L"AFortDecoTool_ContextTrap::ServerCreateBuildingAndSpawnDeco_Implementation -> AFortPlayerController::ServerCreateBuildingActorInternal",
+                Natives::AFortDecoTool_ContextTrap_ServerCreateBuildingAndSpawnDeco_CreateBuildingCall, reinterpret_cast<void*>(&ServerCreateBuildingAndSpawnDecoCreateBuildingCall));
         }
+    }
+}
+
+void AFortPlayerController::HookPostPlaceDecoActor()
+{
+    if (!Finder::ResolvePostPlaceDecoActorLive())
+    {
+        return;
+    }
+    for (TObjectIterator<UClass> It; It; ++It)
+    {
+        UClass* Class = *It;
+        UObject* ClassDefault = Class->IsChildOf(AFortPlayerController::StaticClass()) ? Class->GetDefaultObject(false) : nullptr;
+        void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+        if (VTable && VTable[Natives::AFortPlayerController_PostPlaceDecoActorIndex] == Natives::SharedEmptyFunction)
+        {
+            Hooks::SwapVTable(L"AFortPlayerController::PostPlaceDecoActor", VTable, Natives::AFortPlayerController_PostPlaceDecoActorIndex, reinterpret_cast<void*>(&PostPlaceDecoActorHK));
+        }
+    }
+}
+
+void AFortPlayerController::PostPlaceDecoActorHK(AFortPlayerController* This, ABuildingActor* DecoActor, const UFortItemDefinition* DecoItemDef)
+{
+    if (ABuildingTrap* Trap = Cast<ABuildingTrap>(DecoActor))
+    {
+        Trap->OnPlacedBy(This);
     }
 }
 
@@ -271,7 +298,7 @@ bool AFortPlayerController::ShouldDestroyBuildingsOnPlacement() const
 
 void AFortPlayerController::ServerCreateBuildingActor_Implementation(const FBuildingClassData& InBuildingClassData, const FVector& InBuildLoc, const FRotator& InBuildRot, bool bMirrored)
 {
-    CreateBuildingActor(InBuildingClassData, InBuildLoc, InBuildRot, bMirrored);
+    ServerCreateBuildingActorInternal(InBuildingClassData, InBuildLoc, InBuildRot, bMirrored, 0.0f, false, false, false);
 }
 
 void AFortPlayerController::ServerCreateBuildingActor_Implementation(const FCreateBuildingActorData& CreateBuildingData)
@@ -301,12 +328,12 @@ void AFortPlayerController::ServerCreateBuildingActor_Implementation(const FCrea
     {
         return;
     }
-    CreateBuildingActor(BuildingClassData, CreateBuildingData.BuildLoc, CreateBuildingData.BuildRot, CreateBuildingData.bMirrored);
+    ServerCreateBuildingActorInternal(BuildingClassData, CreateBuildingData.BuildLoc, CreateBuildingData.BuildRot, CreateBuildingData.bMirrored, 0.0f, false, false, false);
 #endif
 }
 
-ABuildingSMActor* AFortPlayerController::CreateBuildingActor(const FBuildingClassData& InBuildingClassData, const FVector& InBuildLoc, const FRotator& InBuildRot, bool bMirrored,
-    bool bIgnoreInteractBuildCheck, bool bIgnoreCost, bool bIgnoreBuildingValidity)
+ABuildingSMActor* AFortPlayerController::ServerCreateBuildingActorInternal(const FBuildingClassData& InBuildingClassData, const FVector& InBuildLoc, const FRotator& InBuildRot, bool bMirrored,
+    float SyncKey, bool bIgnoreInteractBuildCheck, bool bIgnoreCost, bool bIgnoreBuildingValidity)
 {
 #if WITH_SERVER_CODE
     FBuildingClassData BuildingClassData = InBuildingClassData;
@@ -719,10 +746,10 @@ ABuildingSMActor* AFortPlayerController::ServerCreateBuildingActorInternalHK(AFo
 {
     // The queued request's class data is the one ServerCreateBuildingActor_Implementation made. The contested call passes
     // true as its last flag; which check that skips on a class the server took from its own list makes no difference here.
-    return This ? This->CreateBuildingActor(BuildingClassData, BuildLoc, BuildRot, bMirrored, bIgnoreInteractBuildCheck, bIgnoreCost, bIgnoreBuildingValidity) : nullptr;
+    return This ? This->ServerCreateBuildingActorInternal(BuildingClassData, BuildLoc, BuildRot, bMirrored, SyncKey, bIgnoreInteractBuildCheck, bIgnoreCost, bIgnoreBuildingValidity) : nullptr;
 }
 
-ABuildingSMActor* AFortPlayerController::CreateBuildingActorHK(AFortPlayerController* This, const FBuildingClassData& InBuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored,
+ABuildingSMActor* AFortPlayerController::ServerCreateBuildingAndSpawnDecoCreateBuildingCall(AFortPlayerController* This, const FBuildingClassData& InBuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored,
     float SyncKey, bool bIgnoreInteractBuildCheck, bool bIgnoreCost, bool bIgnoreBuildingValidity)
 {
     FBuildingClassData BuildingClassData = InBuildingClassData;
@@ -740,7 +767,7 @@ ABuildingSMActor* AFortPlayerController::CreateBuildingActorHK(AFortPlayerContro
     bIgnoreCost = bFlags && bIgnoreCost;
     bIgnoreBuildingValidity = bFlags && bIgnoreBuildingValidity;
     ABuildingSMActor* Building =
-        Placer ? Placer->CreateBuildingActor(BuildingClassData, BuildLoc, BuildRot, bMirrored, bIgnoreInteractBuildCheck, bIgnoreCost, bIgnoreBuildingValidity) : nullptr;
+        Placer ? Placer->ServerCreateBuildingActorInternal(BuildingClassData, BuildLoc, BuildRot, bMirrored, SyncKey, bIgnoreInteractBuildCheck, bIgnoreCost, bIgnoreBuildingValidity) : nullptr;
     UE_LOG(LogFortBuilding, Log, TEXT("%s's trap has nothing under it: %s %s for it at (%.0f, %.0f, %.0f), ignoring interact build %d, cost %d, validity %d"),
         Placer ? *Placer->GetName() : TEXT("nobody"), BuildingClassData.BuildingClass ? *BuildingClassData.BuildingClass->GetName() : TEXT("(no class)"),
         Building ? TEXT("placed") : TEXT("can't be placed"), BuildLoc.X, BuildLoc.Y, BuildLoc.Z, bIgnoreInteractBuildCheck ? 1 : 0, bIgnoreCost ? 1 : 0, bIgnoreBuildingValidity ? 1 : 0);

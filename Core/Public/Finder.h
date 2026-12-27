@@ -1179,7 +1179,7 @@ namespace Finder
     // Natives::AFortSafeZoneIndicatorFuture_WhitelistedPlayers, which the same GatherActorListsForConnection walks after it
     // loads the storm circle's FutureReplicator (14.40, CL-14550713: 0x2A3BAC6, the array at 0x2A3BB2E).
     bool ResolveSafeZoneWhitelistedPlayersLive(ptrdiff_t FutureReplicatorOffset);
-    bool ResolveDecoSpawnedLive();
+    bool ResolvePostPlaceDecoActorLive();
     bool ResolveCreateBuildingAndSpawnDecoLive();
     bool ResolveOctopusTowhookLive();
     // 8.10+: what AFortOctopusVehicle::DispatchPhysicsCollisionHit still calls round the building damage the builds cut out

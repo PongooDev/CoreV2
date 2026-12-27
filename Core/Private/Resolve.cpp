@@ -22895,9 +22895,14 @@ uint8_t* Finder::GadgetDropAllItemsCall(int32_t DropAllOnEquipOffset, uint8_t Dr
 {
     // 8.51 (0x144F11D), on the authority and for an AFortPlayerControllerZone: test byte ptr [r14+874h], 4; jz <past the
     // call>; ... call [rax+398h] (the item's definition); xor r8d, r8d; mov rdx, rax; mov rcx, rdi (the controller);
-    // call <empty>. The same from 7.40 to 14.20; 11.31 on also passes r9d = 0 and [rsp+20h] = 1.
+    // call <empty>. The same from 7.40 to 14.20; 11.31 on also passes r9d = 0 and [rsp+20h] = 1. From 14.30 (0x279AC56) a
+    // branch for the owning client follows the call, so a jmp there leads to where the jz does.
     uint8_t* Site = nullptr;
     const uintptr_t Function = GadgetDataFunction(L"UFortGadgetItemDefinition::ApplyGadgetData - Applying Gadget Data for Gadget Item [%s]!", false);
+    const auto EndsBranch = [](uintptr_t Target, uintptr_t AfterCall)
+    {
+        return Target == AfterCall || (Byte(AfterCall) == 0xEB && Target == AfterCall + 2 + Byte(AfterCall + 1));
+    };
     for (const auto& [Call, Target] : Function ? Finder::DecodedDirectCalls(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>())
     {
         if (!Finder::IsStubFunction(Target))
@@ -22908,7 +22913,7 @@ uint8_t* Finder::GadgetDropAllItemsCall(int32_t DropAllOnEquipOffset, uint8_t Dr
         {
             // test byte ptr [reg+disp32], imm8; jz rel8
             if (Byte(At) == 0xF6 && (Byte(At + 1) & 0xF8) == 0x80 && (Byte(At + 1) & 7) != 4 && *reinterpret_cast<const int32_t*>(At + 2) == DropAllOnEquipOffset
-                && Byte(At + 6) == DropAllOnEquipMask && Byte(At + 7) == 0x74 && At + 9 + Byte(At + 8) == Call + 5)
+                && Byte(At + 6) == DropAllOnEquipMask && Byte(At + 7) == 0x74 && EndsBranch(At + 9 + Byte(At + 8), Call + 5))
             {
                 if (Site)
                 {

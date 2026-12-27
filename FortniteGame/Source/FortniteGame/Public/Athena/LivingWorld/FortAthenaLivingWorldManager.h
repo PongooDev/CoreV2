@@ -6,6 +6,7 @@
 #include "GameplayTagContainer.h"
 #include "Reflection.h"
 #include "UObject/AssetPtr.h"
+#include "UObject/ScriptInterface.h"
 #include "UObject/Stack.h"
 #include "UObject/WeakObjectPtr.h"
 
@@ -116,22 +117,37 @@ struct FFortAthenaLivingWorldEventInstance
     static inline int32_t NextRespawnTimeOffset = 0x28;
 };
 
-// What the manager keeps of each event while the world runs, the value of the map after EventInstances (15.00 +0x280), which
-// Initialize fills. Unreflected; QueryEventBudget (0xB9F1E0) reads both members, and what sets them is stripped.
+// An event GenerateEventRequests has decided on and ProcessEventRequests is to spawn, an element of the manager's
+// PendingEventRequests (21.40's names), the array before EventInstances (15.00 +0x260, 15.10 +0x278). Unreflected: 15.10's counts
+// (0xBA5740, 0xBA5810, 0xBA58D0) step 0x28 bytes and read the first three members, the place fills the rest.
+struct FFortAthenaLivingWorldEventRequest
+{
+    const FFortAthenaLivingWorldCategory* Category = nullptr;
+    const FFortAthenaLivingWorldEvent* Event = nullptr;
+    FWeakObjectPtr EventData;
+    FScriptInterface PointProvider;
+};
+static_assert(sizeof(FFortAthenaLivingWorldEventRequest) == 0x28);
+
+// What the manager keeps of each event while the world runs, the value of EventRuntimeDataMap (21.40's name), the map after
+// EventInstances (15.00 +0x280), which Initialize fills. Unreflected; QueryEventBudget (0xB9F1E0) reads both members, and what
+// sets them is stripped.
 struct FFortAthenaLivingWorldEventRuntimeData
 {
     // The world's time from which on the event may come, -1 before its step of the match and storm circle.
-    float ActivationTime;
-    int32_t SpawnedCount;
-    // The tags its places need.
-    uint8_t ProviderFilters[0x70];
+    float ActivationTime = -1.0f;
+    // The actors of it asked for so far, less those that didn't spawn.
+    int32_t SpawnedCount = 0;
+    // What its places' tags have to match, and the places that do.
+    uint8_t ProviderFilters[0x70]{};
 };
 
 // The living world (13.00's Lager plugin, a game state component the plugin adds): 13.00's Loot Sharks. Initialize, which
 // OnCurrentPlaylistLoaded's native inlines (13.00 0xFFFF8008C93857E0), the spawner data's preload and
 // OnSpawnedActorDestroy are intact; what binds OnCurrentPlaylistLoaded, the tick, the event generation and the point
-// providers' registration are stripped. 21.40 keeps GenerateEvents (0x1448381D0) and GenerateEventsFromCategories, which
-// the ones here follow; its TrySpawnEvent is an empty stub.
+// providers' registration are stripped. 21.40 keeps the generation, from GenerateEvents (0x1448381D0) to RegisterSpawnedEvent
+// (0x1448510C0), and the ones here follow it. 15.10's counts and budget (0xBA5520 to 0xBA58D0, behind QueryEventBudget) are the same
+// ones: in actors, an instance or a request standing for as many as its event data describes until it is released.
 //
 // Initialize does nothing while LagerEnabled is 0: the build's own Default.Lager.Enable (AthenaGameData) is, and Epic's
 // hotfix turned it on. Core-Backend serves that row.
@@ -201,16 +217,38 @@ private:
     void StartGeneration();
     UFortAthenaLivingWorldConfigData* GetLagerConfig() const;
     int32_t GetTotalActorCount() const;
-    int32_t NumCreaturesIn(const AFortAthenaLivingWorldVolume* Volume) const;
-    void GenerateEventsFromCategories(const TArray<const FFortAthenaLivingWorldCategory*>& Categories, int32_t& InOutBudget, int32_t GlobalAIBudget);
+    // Actors of the category or the event (null: any) there, waiting for their respawn time or asked for (15.10 0xBA5810, 0xBA58D0).
+    int32_t GetActorCount(const FFortAthenaLivingWorldCategory* Category, const FFortAthenaLivingWorldEvent* Event) const;
+    int32_t GetActorCountToSpawn(const FFortAthenaLivingWorldEvent* Event) const;
+    UFortAthenaLivingWorldEventData* GetEventData(const FFortAthenaLivingWorldEvent* Event) const;
+    void GenerateEventsFromCategories(const TArray<const FFortAthenaLivingWorldCategory*>& Categories);
+    void ProcessCategory(const FFortAthenaLivingWorldCategory* Category);
+    int32_t ComputeCategoryRemainingBudget(const FFortAthenaLivingWorldCategory* Category) const;
+    void GenerateEventRequests(const FFortAthenaLivingWorldCategory* Category, const UDataTable* EventTable, int32_t RemainingBudget);
+    void ComputeActiveEvents(const UDataTable* EventTable, TArray<const FFortAthenaLivingWorldEvent*>& ActiveEvents, float& ActiveEventsTotalWeight);
     bool IsEventActive(const FFortAthenaLivingWorldEvent* Event) const;
+    int32_t GetEventBudget(const FFortAthenaLivingWorldEvent* Event, const FFortAthenaLivingWorldEventRuntimeData& EventRuntimeData, int32_t CurrentSafeZonePhase) const;
+    const FFortAthenaLivingWorldEvent* GetRandomEventFromEvents(const TArray<const FFortAthenaLivingWorldEvent*>& ActiveEvents, float ActiveEventsTotalWeight) const;
+    void GetSpawnerDatasFromTagQuery(const FGameplayTagQuery& TagQuery, TArray<UClass*>& OutSpawnerDatas) const;
+    void GetPointProvidersFromTagQuery(const FGameplayTagQuery& TagQuery, TArray<AActor*>& OutPointProviders) const;
+    bool HasActivePointProviders(const TArray<AActor*>& InPointProviders, bool bOnlyInSafeZone) const;
+    AActor* GetRandomPointProviderFromTagQuery(const FGameplayTagQuery& TagQuery, bool bOnlyInSafeZone) const;
+    bool GetValidLocation(AActor* PointProvider, bool bOnlyInSafeZone, FVector& OutPosition, FRotator& OutRotation) const;
+    void ProcessEventRequestsNextTick();
+    void ProcessEventRequests();
+    void CreateSpawnRequestFromEventRequest(const FFortAthenaLivingWorldEventRequest& Request);
+    // PointProvider is null once the request's is gone.
+    void CancelEventRequest(const FFortAthenaLivingWorldEventRequest& Request, AActor* PointProvider);
+    void OnActorSpawned(AActor* SpawnedActor, AActor* PointProvider);
+    void RegisterSpawnedEvent(const FFortAthenaLivingWorldEventRequest& Request, const TArray<AActor*>& SpawnedActors);
+    void ReleaseInstances();
     int32_t GetSafeZonePhase() const;
     void RegisterPatrolPathProviders();
     void SearchGroundVolumes(bool bOnlyWithoutPoints);
-    bool TrySpawnEvent(const FFortAthenaLivingWorldCategory* Category, const FFortAthenaLivingWorldEvent* Event, FFortAthenaLivingWorldEventInstance* Respawn);
 
-    // Null before 15.00.
-    FFortAthenaLivingWorldEventRuntimeData* GetEventRuntimeData(const FFortAthenaLivingWorldEvent* Event) const;
+    // The manager's own members from 15.00, Core's before.
+    FFortAthenaLivingWorldEventRuntimeData& FindOrCreateEventRuntimeData(const FFortAthenaLivingWorldEvent* Event) const;
+    TArray<FFortAthenaLivingWorldEventRequest>& GetPendingEventRequests() const;
     int32_t GetNumEventInstances() const;
     FFortAthenaLivingWorldEventInstance& GetEventInstance(int32_t Index) const;
     float& GetNextEventGenerationTime() const;

@@ -794,7 +794,7 @@ bool UFortAthenaLivingWorldManager::TrySpawnEvent(const FFortAthenaLivingWorldCa
         const FFortAthenaLivingWorldEventDataActorSpawnDescription& Description = Descriptions[Index];
         const FGameplayTagQuery& PlaceQuery = Description.bUseProviderTagOverrides ? Description.ProviderFiltersTagQueryOverride : EventData->ProviderFiltersTagQuery;
         // The rows name their spawner data by tag only (13.00 to 15.00: SpawnerData is empty).
-        UClass* const ActorClass = Description.ActorClass.LoadSynchronous();
+        UClass* const ActorClass = Description.HasActorClass() ? static_cast<const TAssetSubclassOf<AActor>&>(Description.ActorClass).LoadSynchronous() : nullptr;
         TArray<UClass*> SpawnerClasses;
         for (UClass* const SpawnerClass : LoadedSpawnerDataClass)
         {

@@ -63,7 +63,8 @@ struct FFortAthenaLivingWorldEventDataActorSpawnDescription
 
 public:
     // 15.00 has things as well as characters (what an IO elevator may bring up in place of guards).
-    DefineOptionalUProperty(TAssetSubclassOf<AActor>, ActorClass)
+    DefineUProperty(TAssetSubclassOf<AActor>, ActorClass)
+    static bool HasActorClass() { return Member_ActorClass.IsAvailable(); }
     DefineUProperty(FGameplayTagQuery, SpawnerDataTagQuery)
     DefineUProperty(bool, bUseProviderTagOverrides)
     DefineUProperty(FGameplayTagQuery, ProviderFiltersTagQueryOverride)

@@ -14,6 +14,7 @@
 #include "BlueprintGameplayTagLibrary.h"
 #include "Building/BuildingFoundation.h"
 #include "Components/BrushComponent.h"
+#include "Creative/FortVolumeTimeOfDayComponent.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "GameFramework/Pawn.h"
@@ -105,6 +106,32 @@ static bool MatchesPlaylist(const FGameplayTagContainer& Required, const FGamepl
 static UClass* GetActorClassFromSpawnDescription(const FFortAthenaLivingWorldEventDataActorSpawnDescription& Description)
 {
     return Description.HasActorClass() ? static_cast<const TAssetSubclassOf<AActor>&>(Description.ActorClass).LoadSynchronous() : nullptr;
+}
+
+static UClass* GetSpawnerDataFromSpawnDescription(const FFortAthenaLivingWorldEventDataActorSpawnDescription& Description)
+{
+    return Description.HasSpawnerData() ? static_cast<const TAssetSubclassOf<UObject>&>(Description.SpawnerData).LoadSynchronous() : nullptr;
+}
+
+// The water subsystem's flood height in levels of 384 (15.10 0xBA6E40), -1 without one.
+static float GetWaterLevelIndex(UWorld* World)
+{
+    static UClass* const SubsystemClass = FindObject<UClass>(nullptr, L"/Script/Water.WaterSubsystem");
+    static UFunction* const GetOceanFloodHeight = SubsystemClass ? SubsystemClass->FindFunctionByName(FName(L"GetOceanFloodHeight", FNAME_Find)) : nullptr;
+    UClass* const LibraryClass = GetOceanFloodHeight ? FindObject<UClass>(nullptr, L"/Script/Engine.SubsystemBlueprintLibrary") : nullptr;
+    UObject* const Library = LibraryClass ? LibraryClass->GetDefaultObject() : nullptr;
+    if (!Library)
+    {
+        return -1.0f;
+    }
+    Reflection::FParams Subsystem(Library->FindFunction(FName(L"GetWorldSubsystem", FNAME_Find)));
+    if (!Subsystem.Set(L"ContextObject", static_cast<UObject*>(World)) || !Subsystem.Set(L"Class", reinterpret_cast<UObject*>(SubsystemClass)) || !Subsystem.Call(Library))
+    {
+        return -1.0f;
+    }
+    UObject* const WaterSubsystem = Subsystem.Take<UObject*>(L"ReturnValue");
+    Reflection::FParams FloodHeight(GetOceanFloodHeight, true);
+    return WaterSubsystem && FloodHeight.Call(WaterSubsystem) ? FloodHeight.Take<float>(L"ReturnValue") / 384.0f : -1.0f;
 }
 
 // 14.00's rows say so in the hotfixable Default.Lager.Event.*.Enabled (LagerGameData), 1 at 0 and 0 from 1 on.
@@ -498,7 +525,32 @@ bool UFortAthenaLivingWorldManager::IsEventActive(const FFortAthenaLivingWorldEv
         return false;
     }
     const AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GetOwner()));
-    const uint8_t Step = GameState && AFortGameStateAthena::HasGamePhaseStep() ? static_cast<uint8_t>(GameState->GamePhaseStep) : 0;
+    UFortAthenaLivingWorldEventData* const EventData = GetEventData(Event);
+    if (!GameState || !EventData)
+    {
+        return false;
+    }
+    if (UFortAthenaLivingWorldEventData::HasWorldFilters())
+    {
+        const AFortTimeOfDayManager* const TimeOfDayManager = AFortTimeOfDayManager::HasCurrentDayNightPhase() ? static_cast<AFortTimeOfDayManager*>(GameState->FortTimeOfDayManager) : nullptr;
+        const uint8_t TimeOfDayFilters = EventData->TimeOfDayFilters;
+        // No phase at all would mean never: taken as no filter.
+        if (TimeOfDayManager && TimeOfDayFilters != 0 && (TimeOfDayFilters & (1 << TimeOfDayManager->CurrentDayNightPhase)) == 0)
+        {
+            return false;
+        }
+        const float WaterLevelIndexMin = EventData->WaterLevelIndexMin;
+        const float WaterLevelIndexMax = EventData->WaterLevelIndexMax;
+        if (WaterLevelIndexMin != -1.0f || WaterLevelIndexMax != -1.0f)
+        {
+            const float WaterLevelIndex = GetWaterLevelIndex(GetOwner()->GetWorld());
+            if (WaterLevelIndex != -1.0f && ((WaterLevelIndexMin != -1.0f && WaterLevelIndex < WaterLevelIndexMin) || (WaterLevelIndexMax != -1.0f && WaterLevelIndex > WaterLevelIndexMax)))
+            {
+                return false;
+            }
+        }
+    }
+    const uint8_t Step = AFortGameStateAthena::HasGamePhaseStep() ? static_cast<uint8_t>(GameState->GamePhaseStep) : 0;
     return Step >= Event->ActivationGamePhaseStep && GetSafeZonePhase() >= Event->ActivationSafeZoneIndex;
 }
 
@@ -780,6 +832,61 @@ static AFortAthenaPatrolPathPointProvider* CastToPathProvider(AActor* PointProvi
     return AFortAthenaPatrolPathPointProvider::IsAvailable() ? Cast<AFortAthenaPatrolPathPointProvider>(reinterpret_cast<UObject*>(PointProvider)) : nullptr;
 }
 
+void UFortAthenaLivingWorldManager::GetMatchingPointProviders(UFortAthenaLivingWorldEventData* EventData, TArray<AActor*>& OutPointProviders) const
+{
+    bool bEntries = false;
+    if (UFortAthenaLivingWorldEventData::HasProviderFiltersEntries())
+    {
+        // Initialize (15.10 0xBA6700) leaves out those with an empty query.
+        TStructArray<FPointProviderFilterEntry>& Entries = EventData->ProviderFiltersEntries;
+        for (int32_t Index = 0; Index < Entries.Num(); ++Index)
+        {
+            const FGameplayTagQuery& TagQuery = Entries[Index].ProviderFiltersTagQuery;
+            if (TagQuery.IsEmpty())
+            {
+                continue;
+            }
+            bEntries = true;
+            TArray<AActor*> Matching;
+            GetPointProvidersFromTagQuery(TagQuery, Matching);
+            for (AActor* const PointProvider : Matching)
+            {
+                OutPointProviders.AddUnique(PointProvider);
+            }
+        }
+    }
+    if (!bEntries)
+    {
+        GetPointProvidersFromTagQuery(EventData->ProviderFiltersTagQuery, OutPointProviders);
+    }
+}
+
+// 21.40's GetRandomPointProviderFromEventRuntimeData: one of the event's queries by weight, then any of its places that is on.
+AActor* UFortAthenaLivingWorldManager::GetRandomPointProviderFromEventData(UFortAthenaLivingWorldEventData* EventData, bool bOnlyInSafeZone) const
+{
+    if (UFortAthenaLivingWorldEventData::HasProviderFiltersEntries())
+    {
+        TStructArray<FPointProviderFilterEntry>& Entries = EventData->ProviderFiltersEntries;
+        float TotalWeight = 0.0f;
+        for (int32_t Index = 0; Index < Entries.Num(); ++Index)
+        {
+            const FGameplayTagQuery& TagQuery = Entries[Index].ProviderFiltersTagQuery;
+            TotalWeight += TagQuery.IsEmpty() ? 0.0f : Entries[Index].Weight.GetValueAtLevel(0.0f);
+        }
+        float Roll = FMath::FRand() * TotalWeight;
+        for (int32_t Index = 0; Index < Entries.Num() && TotalWeight > 0.0f; ++Index)
+        {
+            const FGameplayTagQuery& TagQuery = Entries[Index].ProviderFiltersTagQuery;
+            Roll -= TagQuery.IsEmpty() ? 0.0f : Entries[Index].Weight.GetValueAtLevel(0.0f);
+            if (!TagQuery.IsEmpty() && Roll <= 0.0f)
+            {
+                return GetRandomPointProviderFromTagQuery(TagQuery, bOnlyInSafeZone);
+            }
+        }
+    }
+    return GetRandomPointProviderFromTagQuery(EventData->ProviderFiltersTagQuery, bOnlyInSafeZone);
+}
+
 void UFortAthenaLivingWorldManager::GetPointProvidersFromTagQuery(const FGameplayTagQuery& TagQuery, TArray<AActor*>& OutPointProviders) const
 {
     // The registered ones, and the paths' that OnPatrolPathAdded made (14.00 never registers those).
@@ -871,14 +978,14 @@ void UFortAthenaLivingWorldManager::GenerateEventRequests(const FFortAthenaLivin
             for (int32_t Index = 0; Index < Descriptions.Num(); ++Index)
             {
                 TArray<UClass*> SpawnerDatas;
-                if (!GetActorClassFromSpawnDescription(Descriptions[Index]))
+                if (!GetActorClassFromSpawnDescription(Descriptions[Index]) && !GetSpawnerDataFromSpawnDescription(Descriptions[Index]))
                 {
                     GetSpawnerDatasFromTagQuery(Descriptions[Index].SpawnerDataTagQuery, SpawnerDatas);
                     Refusal |= SpawnerDatas.Num() == 0 ? NoSpawnerData : 0;
                 }
             }
             TArray<AActor*> MatchingPointProviders;
-            GetPointProvidersFromTagQuery(EventData->ProviderFiltersTagQuery, MatchingPointProviders);
+            GetMatchingPointProviders(EventData, MatchingPointProviders);
             Refusal |= MatchingPointProviders.Num() == 0 ? NoPlace : HasActivePointProviders(MatchingPointProviders, Event->bOnlyInSafeZone) ? 0 : PlacesDisabled;
             bCanSpawn = Refusal == 0;
             if (!bCanSpawn)
@@ -892,7 +999,7 @@ void UFortAthenaLivingWorldManager::GenerateEventRequests(const FFortAthenaLivin
             ActiveEventsTotalWeight -= Event->Weight;
             continue;
         }
-        AActor* const PointProvider = GetRandomPointProviderFromTagQuery(EventData->ProviderFiltersTagQuery, Event->bOnlyInSafeZone);
+        AActor* const PointProvider = GetRandomPointProviderFromEventData(EventData, Event->bOnlyInSafeZone);
         if (!PointProvider)
         {
             continue;
@@ -984,7 +1091,7 @@ void UFortAthenaLivingWorldManager::CreateSpawnRequestFromEventRequest(const FFo
     TArray<AActor*> MatchingPointProviders;
     if (EventData)
     {
-        GetPointProvidersFromTagQuery(EventData->ProviderFiltersTagQuery, MatchingPointProviders);
+        GetMatchingPointProviders(EventData, MatchingPointProviders);
     }
     AActor* const Requested = reinterpret_cast<AActor*>(Request.PointProvider.GetObject());
     AActor* const PointProvider = MatchingPointProviders.Contains(Requested) ? Requested : nullptr;
@@ -1029,7 +1136,14 @@ void UFortAthenaLivingWorldManager::CreateSpawnRequestFromEventRequest(const FFo
         else
         {
             TArray<UClass*> SpawnerDatas;
-            GetSpawnerDatasFromTagQuery(Description.SpawnerDataTagQuery, SpawnerDatas);
+            if (UClass* const SpawnerData = GetSpawnerDataFromSpawnDescription(Description))
+            {
+                SpawnerDatas.Add(SpawnerData);
+            }
+            else
+            {
+                GetSpawnerDatasFromTagQuery(Description.SpawnerDataTagQuery, SpawnerDatas);
+            }
             UObject* const ComponentList = SpawnerDatas.Num() > 0 ? UFortAthenaAISpawnerData::CreateComponentListFromClass(SpawnerDatas[FMath::RandRange(0, SpawnerDatas.Num() - 1)], reinterpret_cast<UObject*>(BotManager)) : nullptr;
             APawn* const Pawn = ComponentList ? BotManager->SpawnAI(SpawnLocation, SpawnRotation, ComponentList) : nullptr;
             if (Pawn)

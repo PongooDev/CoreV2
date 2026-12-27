@@ -55,6 +55,9 @@ class AFortTimeOfDayManager : public AInfo
 public:
     DefineUProperty(float, TimeOfDay)
     DefineUProperty(float, TimeOfDaySpeed)
+    // EFortDayPhase.
+    DefineOptionalUProperty(uint8_t, CurrentDayNightPhase)
+    static bool HasCurrentDayNightPhase() { return StaticClass() && Member_CurrentDayNightPhase.IsAvailable(); }
 
     // BlueprintAuthorityOnly: the time in hours, [0, 24) (8.40 0x1330420 sets TimeOfDay and the replicated
     // TimeOfDayReplicated), and how fast it goes (0x1330980, TimeOfDaySpeed replicates; 0 stops it).

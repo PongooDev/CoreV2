@@ -73,9 +73,22 @@ public:
     // 15.00 has things as well as characters (what an IO elevator may bring up in place of guards).
     DefineUProperty(TAssetSubclassOf<AActor>, ActorClass)
     static bool HasActorClass() { return Member_ActorClass.IsAvailable(); }
+    // One spawner data by name, none in the rows of 13.00 to 15.10: those go by tag.
+    DefineOptionalUProperty(TAssetSubclassOf<UObject>, SpawnerData)
+    static bool HasSpawnerData() { return Member_SpawnerData.IsAvailable(); }
     DefineUProperty(FGameplayTagQuery, SpawnerDataTagQuery)
     DefineUProperty(bool, bUseProviderTagOverrides)
     DefineUProperty(FGameplayTagQuery, ProviderFiltersTagQueryOverride)
+};
+
+// One of several kinds of place an event may take, by weight.
+struct FPointProviderFilterEntry
+{
+    DefineUnrealStruct(FPointProviderFilterEntry, LagerRuntime)
+
+public:
+    DefineUProperty(FGameplayTagQuery, ProviderFiltersTagQuery)
+    DefineUStructProperty(FScalableFloat, Weight)
 };
 
 class UFortAthenaLivingWorldEventData : public UObject
@@ -84,6 +97,14 @@ class UFortAthenaLivingWorldEventData : public UObject
 
 public:
     DefineUProperty(FGameplayTagQuery, ProviderFiltersTagQuery)
+    // From 15.00, in place of the one query when there are any.
+    DefineUStructArrayProperty(FPointProviderFilterEntry, ProviderFiltersEntries)
+    static bool HasProviderFiltersEntries() { return Member_ProviderFiltersEntries.IsAvailable(); }
+    // From 14.00: the phases of the day (a bit for each EFortDayPhase) and the water levels it may come in, -1 for any.
+    DefineOptionalUProperty(uint8_t, TimeOfDayFilters)
+    DefineOptionalUProperty(float, WaterLevelIndexMin)
+    DefineOptionalUProperty(float, WaterLevelIndexMax)
+    static bool HasWorldFilters() { return Member_TimeOfDayFilters.IsAvailable() && Member_WaterLevelIndexMin.IsAvailable() && Member_WaterLevelIndexMax.IsAvailable(); }
     DefineUStructArrayProperty(FFortAthenaLivingWorldEventDataActorSpawnDescription, ActorDescriptions)
 };
 
@@ -230,6 +251,9 @@ private:
     int32_t GetEventBudget(const FFortAthenaLivingWorldEvent* Event, const FFortAthenaLivingWorldEventRuntimeData& EventRuntimeData, int32_t CurrentSafeZonePhase) const;
     const FFortAthenaLivingWorldEvent* GetRandomEventFromEvents(const TArray<const FFortAthenaLivingWorldEvent*>& ActiveEvents, float ActiveEventsTotalWeight) const;
     void GetSpawnerDatasFromTagQuery(const FGameplayTagQuery& TagQuery, TArray<UClass*>& OutSpawnerDatas) const;
+    // The places of any of the event's queries (21.40 keeps them in FLivingWorldEventRuntimeData::MatchingPointProviders).
+    void GetMatchingPointProviders(UFortAthenaLivingWorldEventData* EventData, TArray<AActor*>& OutPointProviders) const;
+    AActor* GetRandomPointProviderFromEventData(UFortAthenaLivingWorldEventData* EventData, bool bOnlyInSafeZone) const;
     void GetPointProvidersFromTagQuery(const FGameplayTagQuery& TagQuery, TArray<AActor*>& OutPointProviders) const;
     bool HasActivePointProviders(const TArray<AActor*>& InPointProviders, bool bOnlyInSafeZone) const;
     AActor* GetRandomPointProviderFromTagQuery(const FGameplayTagQuery& TagQuery, bool bOnlyInSafeZone) const;

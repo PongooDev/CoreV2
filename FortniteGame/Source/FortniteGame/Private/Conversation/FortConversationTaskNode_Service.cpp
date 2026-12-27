@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Conversation/FortConversationTaskNode.h"
+#include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/AthenaMarkerComponent.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
@@ -17,6 +18,7 @@
 #include "Items/FortItem.h"
 #include "Items/FortItemDefinition.h"
 #include "Items/FortLootPackage.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Kismet/KismetTextLibrary.h"
 #include "Logging/LogMacros.h"
 #include "Pawns/FortPawn.h"
@@ -256,6 +258,24 @@ void UFortConversationTaskNode_SellItem::GatherDynamicChoices(FConversationBranc
     BranchBuilder.BranchPoints.Add(BranchPoint);
 }
 
+// Two guesses. Nothing left in 15.00 CL-14835335 reads ExpensivePurchaseEmote (Make It Rain, on SellLoot_C), and neither the
+// reflection, CashPricing nor the names of 21.40 say who plays it or what is expensive. The character plays it, as an emote
+// could cost the buyer a fight, and expensive is an Exotic: EFortRarity::Transcendent on the WID_WaffleTruck_ weapons, or Mythic.
+void UFortConversationTaskNode_SellItem::PlayExpensivePurchaseEmote(const FConversationSellTaskMemory& SellingData) const
+{
+    constexpr uint8_t MythicRarity = 5;
+    UFortMontageItemDefinitionBase* const Emote = Member_ExpensivePurchaseEmote.IsAvailable() && SellingData.ItemDefinition->GetRarity() >= MythicRarity ? static_cast<UFortMontageItemDefinitionBase*>(ExpensivePurchaseEmote) : nullptr;
+    UFortNPCConversationParticipantComponent* const Seller = SellingData.Seller.Get();
+    AFortAthenaAIBotController* const Controller = Emote && Seller ? static_cast<AFortAthenaAIBotController*>(Seller->BotControllerOwner) : nullptr;
+    // A character that is alerted, knocked or dead can't be talked to; one in a second talk is busy with somebody else.
+    if (!Controller || !Seller->bCanStartConversation || static_cast<TArray<UConversationInstance*>>(Seller->Auth_Conversations).Num() > 1)
+    {
+        return;
+    }
+    UE_LOG(LogFortConversation, Log, TEXT("%s plays %s for the sale of %s"), *Controller->GetName(), *Emote->GetName(), *SellingData.ItemDefinition->GetName());
+    Controller->PlayEmote(UKismetSystemLibrary::GetPrimaryAssetIdFromObject(Emote));
+}
+
 FConversationTaskResult UFortConversationTaskNode_SellItem::ExecuteTaskNode_Implementation(const FConversationContext& Context) const
 {
     AFortPlayerControllerAthena* const Player = GetPlayer(Context);
@@ -270,6 +290,7 @@ FConversationTaskResult UFortConversationTaskNode_SellItem::ExecuteTaskNode_Impl
     // What doesn't fit into the inventory lies at the player's feet.
     UFortKismetLibrary::K2_GiveItemToPlayer(Player, Memory->ItemDefinition, Memory->StackSize, true, 1, true, true);
     SendServiceStatEvent(Player, L"Athena.Quests.TandemService.SellItem");
+    PlayExpensivePurchaseEmote(*Memory);
     return AdvanceConversation();
 }
 

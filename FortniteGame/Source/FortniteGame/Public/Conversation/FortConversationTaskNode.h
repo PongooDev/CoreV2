@@ -12,6 +12,7 @@ class AActor;
 class AFortPlayerController;
 class AFortPlayerPawn;
 class UFortItemDefinition;
+class UFortMontageItemDefinitionBase;
 class UFortNPCConversationParticipantComponent;
 class UFortWeaponItemDefinition;
 
@@ -61,6 +62,7 @@ public:
     DefineUProperty(int32_t, SellSlot)
     DefineUProperty(FText, BuyTextFormat)
     DefineUProperty(FText, SoldOutTextFormat)
+    DefineOptionalUProperty(UFortMontageItemDefinitionBase*, ExpensivePurchaseEmote)
 
     FConversationTaskResult ExecuteTaskNode_Implementation(const FConversationContext& Context) const;
     EConversationRequirementResult IsRequirementSatisfied_Implementation(const FConversationContext& Context) const;
@@ -70,6 +72,7 @@ private:
     // What the slot sells for the rest of the match. Epic's is the talk's task memory; Core keeps it by character.
     struct FConversationSellTaskMemory* GetSellingData(const FConversationContext& Context) const;
     TOptional<int32_t> GetPrice(const FConversationSellTaskMemory& SellingData) const;
+    void PlayExpensivePurchaseEmote(const FConversationSellTaskMemory& SellingData) const;
 };
 
 class UFortConversationTaskNode_UpgradeItem : public UFortConversationTaskNode_Service

@@ -66,6 +66,7 @@
 #include "Templates/Casts.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
+#include "UObject/PrimaryAssetId.h"
 #include "UObject/ScriptInterface.h"
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
@@ -555,6 +556,16 @@ static UObject* BrainOf(AActor* Controller)
 {
     static UProperty* const BrainProperty = AAIController::StaticClass() ? AAIController::StaticClass()->FindPropertyByName(FName(L"BrainComponent", FNAME_Find)) : nullptr;
     return BrainProperty && Controller ? *reinterpret_cast<UObject**>(reinterpret_cast<uint8_t*>(Controller) + BrainProperty->GetOffset_ForInternal()) : nullptr;
+}
+
+void AFortAthenaAIBotController::PlayEmote(const FPrimaryAssetId& EmotePrimaryAssetId)
+{
+    UFunction* const Function = FindStaticFunction_PlayEmote();
+    Reflection::FParams Params(Function, true);
+    if (Function && Params.Set(L"EmotePrimaryAssetId", EmotePrimaryAssetId))
+    {
+        Params.Call(this);
+    }
 }
 
 void AFortAthenaAIBotController::QueueStim(AActor* SourceActor, const FVector& SourceLocation, const FVector& SourceDirection, EStimType NewStimType, float StimStrength, FName StimTag)

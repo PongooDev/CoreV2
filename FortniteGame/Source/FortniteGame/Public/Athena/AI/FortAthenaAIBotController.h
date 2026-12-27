@@ -21,6 +21,7 @@ class UFortWeaponItemDefinition;
 class UFortWorldItem;
 class UFunction;
 class UWorld;
+struct FPrimaryAssetId;
 
 struct EStimType
 {
@@ -37,6 +38,7 @@ class AFortAthenaAIBotController : public AAIController
     DefineUFunction(OnPossessedPawnReceiveDamage)
     DefineUFunction(ThankBusDriver)
     DefineUFunction(QueueStim)
+    DefineUFunction(PlayEmote)
 
 public:
     DefineUProperty(AFortInventory*, Inventory)
@@ -164,6 +166,8 @@ public:
     // The build's own (14.40 0x1D88360): the bot knows of SourceActor once its reaction time for the type is over. Nothing where
     // the build doesn't have it.
     void QueueStim(AActor* SourceActor, const FVector& SourceLocation, const FVector& SourceDirection, EStimType NewStimType, float StimStrength, FName StimTag);
+    // The build's own (15.00 CL-14835335 0x1D54E70): the emote's ability on the bot's pawn. Nothing where the build doesn't have it.
+    void PlayEmote(const FPrimaryAssetId& EmotePrimaryAssetId);
     static bool HasQueueStim() { return FindStaticFunction_QueueStim() != nullptr; }
     // The build's own (Natives::AFortAthenaAIBotController_InitializeSkills): the skill if given, a skill set in place of
     // the bot's one of the same kind or added, then all of them digested at the skill.

@@ -21,8 +21,15 @@ struct FFortAthenaLivingWorldCategory
 public:
     DefineUProperty(TAssetPtr<UDataTable>, EventTable)
     DefineUProperty(int32_t, MaxCount)
-    DefineUProperty(float, Weight)
+    // Priority from 15.10.
+    DefineOptionalUProperty(float, Weight)
+    DefineOptionalUProperty(float, Priority)
+    // From 15.10: its actors don't count towards the config's MaxActorCount, which doesn't hold it back either.
+    DefineOptionalUProperty(bool, bExcludeFromGlobalAIBudget)
     DefineUProperty(FGameplayTagContainer, RequirePlaylistTags)
+
+    float GetPriority() const { return Member_Priority.IsAvailable() ? Priority : Weight; }
+    bool IsExcludedFromGlobalAIBudget() const { return Member_bExcludeFromGlobalAIBudget.IsAvailable() && bExcludeFromGlobalAIBudget; }
 };
 
 // Something that may appear at a place (13.00: a Loot Shark at one POI's water).
@@ -149,7 +156,10 @@ class UFortAthenaLivingWorldManager : public UActorComponent
     DefineUFunction(RequestEventGeneration)
 
 public:
-    DefineUProperty(TAssetPtr<UFortAthenaLivingWorldConfigData>, LagerConfig)
+    DefineOptionalUProperty(TAssetPtr<UFortAthenaLivingWorldConfigData>, LagerConfig)
+    // From 15.10, where LagerConfig became DefaultLagerConfig: the one Initialize (0xBA62E0) chose, from LagerConfigOverrides
+    // by the world and the playlist's tags or the default.
+    DefineOptionalUProperty(UFortAthenaLivingWorldConfigData*, CachedConfig)
     // Actors, not interfaces (13.00 to 14.00 reflect an object as the inner): the garbage collector walks it so.
     DefineUProperty(TArray<AActor*>, PointProviders)
     // From 14.00: the providers OnPatrolPathAdded made.
@@ -189,9 +199,10 @@ private:
     DECLARE_FUNCTION(execRequestEventGeneration);
 
     void StartGeneration();
+    UFortAthenaLivingWorldConfigData* GetLagerConfig() const;
     int32_t GetTotalActorCount() const;
     int32_t NumCreaturesIn(const AFortAthenaLivingWorldVolume* Volume) const;
-    void GenerateEventsFromCategories(const TArray<const FFortAthenaLivingWorldCategory*>& Categories, int32_t& InOutBudget);
+    void GenerateEventsFromCategories(const TArray<const FFortAthenaLivingWorldCategory*>& Categories, int32_t& InOutBudget, int32_t GlobalAIBudget);
     bool IsEventActive(const FFortAthenaLivingWorldEvent* Event) const;
     int32_t GetSafeZonePhase() const;
     void RegisterPatrolPathProviders();

@@ -28142,6 +28142,7 @@ bool Finder::ResolvePickupCanInteractLive(ptrdiff_t PickedUpOffset)
     // 80 7D 00 01): only tried where neither window finds the slot, as [rbp] is a frame's elsewhere.
     // 13.40 (CL-14113327, slot 4 0x26199E0) lets the game state change the wanted type first, so it compares with a local:
     // movzx ecx, byte ptr [rsi]; mov r12, rax; cmp ecx, [rsp+24h] (0x2619AD8), 0x100 bytes in.
+    // 15.10 (CL-15014719, slot 4 0x28ABA20) does so from rbp: movzx ecx, byte ptr [rbp+0]; mov r12, rax; cmp ecx, [rsp+38h].
     for (const auto& [Window, bFromRbp] : { std::pair{ uintptr_t(0x60), false }, std::pair{ uintptr_t(0xA0), false }, std::pair{ uintptr_t(0xA0), true }, std::pair{ uintptr_t(0x140), true } })
     for (int32_t Index = 2; InterfaceVTable && PickedUpDisplacement > 0 && Index < 0x10 && CanInteractIndex < 0; ++Index)
     {
@@ -28167,6 +28168,8 @@ bool Finder::ResolvePickupCanInteractLive(ptrdiff_t PickedUpOffset)
             bChecksType |= bFromRbp && Opcode == 0x80 && ModRm == 0x7D && Byte(Site + 2) == 0x00 && Byte(Site + 3) == 0x01;
             bChecksType |= Window > 0xA0 && Opcode == 0x0F && ModRm == 0xB6 && (Byte(Site + 2) & 0xF8) == 0x08 && (Byte(Site + 2) & 0x07) != 0x04 && (Byte(Site + 2) & 0x07) != 0x05
                 && FindInstruction(Site + 3, Site + 0x0C, { 0x3B, 0x4C, 0x24 });
+            bChecksType |= Window > 0xA0 && Opcode == 0x0F && ModRm == 0xB6 && Byte(Site + 2) == 0x4D && Byte(Site + 3) == 0x00
+                && FindInstruction(Site + 4, Site + 0x0D, { 0x3B, 0x4C, 0x24 });
             // cmp [reg + disp32], reg8 (or an imm8)
             bChecksPickedUp |= (Opcode == 0x38 || Opcode == 0x80) && (ModRm & 0xC0) == 0x80 && Base != 0x04 && *reinterpret_cast<const int32_t*>(Site + 2) == static_cast<int32_t>(PickedUpDisplacement);
         }

@@ -232,7 +232,7 @@ void UFortAthenaLivingWorldManager::StartGeneration()
 #if WITH_SERVER_CODE
     AActor* const Owner = GetOwner();
     UWorld* const World = Owner ? Owner->GetWorld() : nullptr;
-    UFortAthenaLivingWorldConfigData* const Config = World ? LoadAndKeep(LagerConfig) : nullptr;
+    UFortAthenaLivingWorldConfigData* const Config = World ? GetLagerConfig() : nullptr;
     FLivingWorldGeneration& Match = Generation();
     if (World)
     {
@@ -541,12 +541,18 @@ DEFINE_FUNCTION(UFortAthenaLivingWorldManager::execLivingWorldManagerUnregisterP
     P_NATIVE_END;
 }
 
+UFortAthenaLivingWorldConfigData* UFortAthenaLivingWorldManager::GetLagerConfig() const
+{
+    return Member_CachedConfig.IsAvailable() ? static_cast<UFortAthenaLivingWorldConfigData*>(CachedConfig) : LoadAndKeep(LagerConfig);
+}
+
 int32_t UFortAthenaLivingWorldManager::GetTotalActorCount() const
 {
     int32_t Count = 0;
     for (int32_t Index = 0; Index < GetNumEventInstances(); ++Index)
     {
-        Count += GetEventInstance(Index).GetSpawnedActors().Num();
+        const FFortAthenaLivingWorldEventInstance& Instance = GetEventInstance(Index);
+        Count += Instance.Category && Instance.Category->IsExcludedFromGlobalAIBudget() ? 0 : const_cast<FFortAthenaLivingWorldEventInstance&>(Instance).GetSpawnedActors().Num();
     }
     return Count;
 }
@@ -623,7 +629,7 @@ void UFortAthenaLivingWorldManager::GenerateEvents()
         SearchGroundVolumes(true);
     }
     RegisterPatrolPathProviders();
-    UFortAthenaLivingWorldConfigData* const Config = LoadAndKeep(LagerConfig);
+    UFortAthenaLivingWorldConfigData* const Config = GetLagerConfig();
     UDataTable* const CategoryTable = Config ? LoadAndKeep(Config->CategoryTable) : nullptr;
     // The spawner data's preload (Initialize) is asynchronous.
     if (!CategoryTable || LoadedSpawnerDataClass.Num() == 0 || !UFortServerBotManagerAthena::GetServerBotManager(GetOwner()))
@@ -643,24 +649,21 @@ void UFortAthenaLivingWorldManager::GenerateEvents()
         UE_LOG(LogLivingWorld, Log, TEXT("Living world: %d spawner data loaded:%s"), LoadedSpawnerDataClass.Num(), *Names);
     }
     const int32_t MaxActors = static_cast<int32_t>(Config->MaxActorCount.GetValueAtLevel(0.0f));
-    int32_t Budget = FMath::Min(MaxActors - GetTotalActorCount(), FMath::Max(1, static_cast<int32_t>(Config->MaxEventSpawnPerTick.GetValueAtLevel(0.0f))));
+    int32_t Budget = FMath::Max(1, static_cast<int32_t>(Config->MaxEventSpawnPerTick.GetValueAtLevel(0.0f)));
     const int32_t Wanted = Budget;
-    if (Budget > 0)
+    TArray<const FFortAthenaLivingWorldCategory*> Categories;
+    for (auto& Pair : CategoryTable->GetRowMap())
     {
-        TArray<const FFortAthenaLivingWorldCategory*> Categories;
-        for (auto& Pair : CategoryTable->GetRowMap())
-        {
-            Categories.Add(reinterpret_cast<const FFortAthenaLivingWorldCategory*>(Pair.Value));
-        }
-        GenerateEventsFromCategories(Categories, Budget);
+        Categories.Add(reinterpret_cast<const FFortAthenaLivingWorldCategory*>(Pair.Value));
     }
-    Match.Spawned += Wanted > 0 ? Wanted - Budget : 0;
-    if (Wanted > 0 && Budget < Wanted && FindStaticFunction_RequestEventGeneration())
+    GenerateEventsFromCategories(Categories, Budget, MaxActors - GetTotalActorCount());
+    Match.Spawned += Wanted - Budget;
+    if (Budget < Wanted && FindStaticFunction_RequestEventGeneration())
     {
         RequestEventGeneration();
     }
     // The first pass with no room or nothing left to add; the queries behind the points take a few frames each.
-    if (!Match.bReported && Match.Passes > 2 && (Wanted <= 0 || Budget == Wanted))
+    if (!Match.bReported && Match.Passes > 2 && Budget == Wanted)
     {
         Match.bReported = true;
         // Their behaviour tree swims along a navmesh: without one they stay where they spawned.
@@ -680,7 +683,7 @@ void UFortAthenaLivingWorldManager::GenerateEvents()
 #endif
 }
 
-void UFortAthenaLivingWorldManager::GenerateEventsFromCategories(const TArray<const FFortAthenaLivingWorldCategory*>& Categories, int32_t& InOutBudget)
+void UFortAthenaLivingWorldManager::GenerateEventsFromCategories(const TArray<const FFortAthenaLivingWorldCategory*>& Categories, int32_t& InOutBudget, int32_t GlobalAIBudget)
 {
 #if WITH_SERVER_CODE
     // 21.40's: the enabled categories whose playlist tags match, the heaviest first (0x1448386E0), each given to
@@ -691,7 +694,7 @@ void UFortAthenaLivingWorldManager::GenerateEventsFromCategories(const TArray<co
         if (Category && MatchesPlaylist(Category->RequirePlaylistTags, GetCachedPlaylistContextTags()))
         {
             int32_t Index = 0;
-            while (Index < ActiveCategories.Num() && ActiveCategories[Index]->Weight >= Category->Weight)
+            while (Index < ActiveCategories.Num() && ActiveCategories[Index]->GetPriority() >= Category->GetPriority())
             {
                 ++Index;
             }
@@ -717,7 +720,8 @@ void UFortAthenaLivingWorldManager::GenerateEventsFromCategories(const TArray<co
                 Candidates.Add(Event);
             }
         }
-        while (InOutBudget > 0 && Candidates.Num() > 0)
+        const bool bGlobalBudget = !Category->IsExcludedFromGlobalAIBudget();
+        while (InOutBudget > 0 && (!bGlobalBudget || GlobalAIBudget > 0) && Candidates.Num() > 0)
         {
             float Total = 0.0f;
             for (const FFortAthenaLivingWorldEvent* const Event : Candidates)
@@ -756,6 +760,7 @@ void UFortAthenaLivingWorldManager::GenerateEventsFromCategories(const TArray<co
             {
                 ++SpawnedCount;
                 --InOutBudget;
+                GlobalAIBudget -= bGlobalBudget ? 1 : 0;
                 if (FFortAthenaLivingWorldEventRuntimeData* const RuntimeData = GetEventRuntimeData(Event))
                 {
                     RuntimeData->SpawnedCount = SpawnedCount;
@@ -982,7 +987,7 @@ void UFortAthenaLivingWorldManager::HookVTables()
     UFunction* const Unregister = FindStaticFunction_LivingWorldManagerUnregisterPointProvider();
     PointProviderInterfaceClass = FindObject<UClass>(nullptr, L"/Script/LagerRuntime.FortAthenaLivingWorldPointProviderInterface");
     const int32_t BeginPlayIndex = Natives::UActorComponent_BeginPlayIndex;
-    if (!Default || BeginPlayIndex < 0 || !ActorDestroyed || !Register || !Unregister || !PointProviderInterfaceClass || !Member_LagerConfig.IsAvailable() || !Member_PointProviders.IsAvailable()
+    if (!Default || BeginPlayIndex < 0 || !ActorDestroyed || !Register || !Unregister || !PointProviderInterfaceClass || (!Member_LagerConfig.IsAvailable() && !Member_CachedConfig.IsAvailable()) || !Member_PointProviders.IsAvailable()
         || !Member_LoadedSpawnerDataClass.IsAvailable() || !Member_CachedGameState.IsAvailable() || !UFortAthenaAISpawnerData::HasDescriptorTag() || !AActor::HasOnDestroyed()
         || !UFortServerBotManagerAthena::HasSpawnAI())
     {
@@ -990,7 +995,7 @@ void UFortAthenaLivingWorldManager::HookVTables()
         return;
     }
     // EventInstances: OnSpawnedActorDestroy's body (13.00 0xFFFF8008C9385C60) reads its data and count.
-    const int32_t Expected = Member_CachedGameState.GetOffsetChecked() + (Member_CachedWorld.IsAvailable() ? 5 : 4) * static_cast<int32_t>(sizeof(void*));
+    const int32_t Expected = Member_CachedGameState.GetOffsetChecked() + (Member_CachedConfig.IsAvailable() ? 6 : Member_CachedWorld.IsAvailable() ? 5 : 4) * static_cast<int32_t>(sizeof(void*));
     for (const auto& [Site, Body] : Finder::DecodedDirectCalls(reinterpret_cast<uintptr_t>(ActorDestroyed->GetNativeFunc())))
     {
         const uintptr_t End = Finder::FunctionEnd(Body);

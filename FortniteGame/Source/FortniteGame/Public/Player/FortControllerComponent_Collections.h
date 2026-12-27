@@ -31,6 +31,8 @@ public:
     void OnCharacterEncountered(const FGameplayTag& Character, const AActor* Actor, ECharacterEncounterType EncounterType);
     // The same for whatever a player hurts: only a character of the collection counts.
     void OnActorAttacked(AActor* Actor);
+    // Whether the build's bot controller tells of an attacked character itself (HookAttackedCall).
+    static bool IsToldOfAttacks();
     // The character of the season's collection with that tag; null without one.
     const UFortTandemCharacterData* FindCharacterData(const FGameplayTag& Character) const;
     // Adds a character met at Places, some of the NumListed places it is listed at. An attack counts only with a new place.
@@ -47,5 +49,6 @@ public:
     static void HookNatives();
 
 private:
+    static void HookAttackedCall();
     DECLARE_FUNCTION(execOnFishCollected);
 };

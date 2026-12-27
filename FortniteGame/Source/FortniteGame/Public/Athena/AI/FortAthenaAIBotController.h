@@ -34,6 +34,7 @@ class AFortAthenaAIBotController : public AAIController
 {
     DefineUnrealClass(AFortAthenaAIBotController, FortniteGame)
     // 11.10+ (CL-9901083 0x10C6260, intact): the player state's bThankedBusDriver, unless the bot has left the bus.
+    DefineUFunction(OnPossessedPawnReceiveDamage)
     DefineUFunction(ThankBusDriver)
     DefineUFunction(QueueStim)
 

@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Player/FortControllerComponent_Collections.h"
+#include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPoiVolume.h"
@@ -12,6 +13,7 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerState.h"
 #include "GameplayTagContainer.h"
+#include "Hooks.h"
 #include "Items/FortCollectionData.h"
 #include "Items/FortItem.h"
 #include "Items/FortItemVariantData.h"
@@ -697,9 +699,55 @@ DEFINE_FUNCTION(UFortControllerComponent_Collections::execOnFishCollected)
     P_NATIVE_END;
 }
 
+#if WITH_SERVER_CODE
+static bool bToldOfAttacks = false;
+
+static void CharacterEncounteredCall(UFortControllerComponent_Collections* This, AActor* Character, uint8_t EncounterType)
+{
+    if (EncounterType == static_cast<uint8_t>(ECharacterEncounterType::GetAttack()))
+    {
+        This->OnActorAttacked(Character);
+    }
+}
+#endif
+
+bool UFortControllerComponent_Collections::IsToldOfAttacks()
+{
+#if WITH_SERVER_CODE
+    return bToldOfAttacks;
+#else
+    return false;
+#endif
+}
+
+// 15.00 (CL-14835335): AFortAthenaAIBotController::OnPossessedPawnReceiveDamage (0x1D53FE0, bound to its pawn's damage) ends with a
+// stripped call (0x1D54101) on the attacker's Collections component, with the pawn and ECharacterEncounterType::Attack, for a
+// character whose faction is hostile to the player's (Ruckus, The Mandalorian: nobody talks to them). A neutral one that a hit turns
+// against the player isn't: 0x1FBB950's last argument leaves out the attitude between the two actors.
+void UFortControllerComponent_Collections::HookAttackedCall()
+{
+#if WITH_SERVER_CODE
+    UFunction* const Function = !bToldOfAttacks && AFortGameStateAthena::HasCharacterCollectionEnabled() && UFortTandemCharacterData::StaticClass() && AFortAthenaAIBotController::StaticClass()
+        ? AFortAthenaAIBotController::FindStaticFunction_OnPossessedPawnReceiveDamage() : nullptr;
+    if (!Function)
+    {
+        return;
+    }
+    // Finder's result (std::vector), kept by rule. The exec's last call is the native.
+    const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = Finder::DecodedDirectCalls(reinterpret_cast<uintptr_t>(Function->GetNativeFunc()));
+    uint8_t* const Call = Calls.empty() ? nullptr : Finder::StrippedCallIn(Calls.back().second, &Finder::IsStubFunction);
+    bToldOfAttacks = Call && Hooks::RedirectCall(L"AFortAthenaAIBotController::OnPossessedPawnReceiveDamage -> UFortControllerComponent_Collections", Call, reinterpret_cast<void*>(&CharacterEncounteredCall));
+    if (!bToldOfAttacks)
+    {
+        UE_LOG(LogFort, Warning, TEXT("Character Collection: OnPossessedPawnReceiveDamage's stripped call wasn't found, the player's own damage events tell of an attacked character"));
+    }
+#endif
+}
+
 void UFortControllerComponent_Collections::HookNatives()
 {
 #if WITH_SERVER_CODE
+    HookAttackedCall();
     // 14.00 (CL-14211474): the exec (0x2F0C370) steps its five parameters and calls the shared empty function.
     UFunction* const Function = ReportsCatches() ? FindStaticFunction_OnFishCollected() : nullptr;
     if (!Function)

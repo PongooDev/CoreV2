@@ -3811,8 +3811,8 @@ void UFortQuestManager::HandlePawnDidDamage(AActor* DamagedActor, float Damage, 
         }
     }
     SendDamageEvent(this, DamagedActor, Count, DamageCauser, DamageTags);
-    // Best guess: 15.00's ECharacterEncounterType::Attack has no user left.
-    if (UFortControllerComponent_Collections* const Collections = UFortControllerComponent_Collections::Get(PlayerController))
+    // Only where the bot controller's own call isn't found (UFortControllerComponent_Collections::HookAttackedCall).
+    if (UFortControllerComponent_Collections* const Collections = UFortControllerComponent_Collections::IsToldOfAttacks() ? nullptr : UFortControllerComponent_Collections::Get(PlayerController))
     {
         Collections->OnActorAttacked(DamagedActor);
     }

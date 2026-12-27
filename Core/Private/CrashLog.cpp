@@ -19,6 +19,7 @@
 #include <csignal>
 #include <cstdlib>
 #include <cwchar>
+#include <intrin.h>
 #include <string>
 #include <vector>
 
@@ -330,6 +331,78 @@ static void LogObjectsUnguarded(const CONTEXT& Fault)
     Log::Error(L"{}", Text);
 }
 
+// Two 14.60 servers on one PC (CoreV2 #1247, an AMD Ryzen 7 1700) died in the significance manager's ParallelFor, in the two
+// getters of a vehicle's driver and seat component (IFortVehicleInterface, +0x3B0), in states their code can't reach:
+//   0x2054F30  sub rsp,28; mov rax,[rcx]; (+7) call [rax+4A8]; ...      0x1024F70  mov rax,[rcx+888]; (+7) ret
+// One faulted at 0x2054F37 with rsp as on entry and rax the seat component: 0x1024F70's first 7 bytes had run there. The
+// other had called 0x1024F70 and ran on from a stale stack word, rsp 0x20 below the return address and rax the vtable:
+// 0x2054F30's first 7 bytes, then the ret. The vehicles were alive, the image has both functions intact and Core patches
+// neither. 🟡 Best guess: that processor ran the wrong instructions. The code as it is in memory settles it: intact
+// bytes here mean the processor, changed ones mean something wrote over them.
+static std::wstring CodeAt(uintptr_t Address, int32_t Before, int32_t After)
+{
+    std::wstring Text = Describe(Address) + L":";
+    for (int32_t Offset = -Before; Offset < After; ++Offset)
+    {
+        uint8_t Byte = 0;
+        const std::wstring_view Separator = Offset == 0 && Before ? L" | " : L" ";
+        Text += SafeRead(Address + Offset, Byte) ? std::format(L"{}{:02X}", Separator, Byte) : std::format(L"{}??", Separator);
+    }
+    return Text;
+}
+
+static void LogCodeUnguarded(const CONTEXT& Fault)
+{
+    constexpr int32_t NumStackSlots = 32;
+    constexpr int32_t MaxCallers = 3;
+
+    int32_t Processor[12] = {};
+    for (int32_t Leaf = 0; Leaf < 3; ++Leaf)
+    {
+        __cpuid(&Processor[Leaf * 4], static_cast<int32_t>(0x80000002 + Leaf));
+    }
+    const char* Name = reinterpret_cast<const char*>(Processor);
+    std::wstring Text = std::format(L"The code in memory at the exception, on {}:\n    rip {}", std::wstring(Name, Name + strnlen(Name, sizeof(Processor))), CodeAt(Fault.Rip, 16, 16));
+
+    const DWORD64 Registers[] = { Fault.Rax, Fault.Rcx, Fault.Rdx, Fault.Rbx, Fault.Rsp, Fault.Rbp, Fault.Rsi, Fault.Rdi };
+    int32_t Callers = 0;
+    for (int32_t Slot = 0; Slot < NumStackSlots && Callers < MaxCallers; ++Slot)
+    {
+        uintptr_t Return = 0;
+        HMODULE Module = nullptr;
+        if (!SafeRead(static_cast<uintptr_t>(Fault.Rsp) + Slot * sizeof(uintptr_t), Return) || !Return
+            || !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(Return), &Module))
+        {
+            continue;
+        }
+        ++Callers;
+        Text += std::format(L"\n    [rsp+{:X}] {}", Slot * sizeof(uintptr_t), CodeAt(Return, 16, 8));
+
+        // call [reg+disp32]: what it calls, if the register still holds the vtable.
+        uint8_t Opcode = 0;
+        uint8_t ModRm = 0;
+        int32_t Displacement = 0;
+        uintptr_t Callee = 0;
+        if (SafeRead(Return - 6, Opcode) && SafeRead(Return - 5, ModRm) && SafeRead(Return - 4, Displacement) && Opcode == 0xFF && (ModRm & 0xF8) == 0x90 && (ModRm & 7) != 4
+            && SafeRead(static_cast<uintptr_t>(Registers[ModRm & 7]) + Displacement, Callee))
+        {
+            Text += std::format(L"\n        calls {}", CodeAt(Callee, 0, 16));
+        }
+    }
+    Log::Error(L"{}", Text);
+}
+
+static void LogCode(const CONTEXT* Fault)
+{
+    __try
+    {
+        LogCodeUnguarded(*Fault);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+    }
+}
+
 // The names are the game's (FName::ToString, on the game's allocator), in a process that has just faulted: a second
 // fault in here ends this part only, the report itself is in the log by then.
 static void LogObjects(const CONTEXT* Fault)
@@ -543,6 +616,7 @@ static LONG CALLBACK OnException(PEXCEPTION_POINTERS Pointers)
     // A fault in code (not a stack overflow, which leaves no room for it, nor a report the code raised itself).
     if (bCrash && Record->ExceptionCode != EXCEPTION_STACK_OVERFLOW && !IsSurvivableEngineReport(Record) && !IsFatalEngineError(Record) && Record->ExceptionCode != CppExceptionCode)
     {
+        LogCode(&Fault);
         LogObjects(&Fault);
     }
 #endif

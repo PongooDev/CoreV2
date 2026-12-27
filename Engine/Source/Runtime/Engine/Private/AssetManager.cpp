@@ -12,7 +12,7 @@ static size_t LegacyAssetDataSize()
     return ObjectLayout::Current.bSoftObjectPaths ? 0x50 : 0x58;
 }
 
-// The reflected FAssetData's size where it differs from the layout Core knows (6.30's 0x70), else 0.
+// The reflected FAssetData's size where it differs from the layout Core knows (6.30's 0x70, 15.10's 0x58), else 0.
 static size_t ReflectedAssetDataSize()
 {
     static size_t Size = 0;
@@ -37,6 +37,15 @@ void FAssetData::DestroyElements(uint8_t* Data, int32_t Count)
 {
     if (!Data || Count <= 0)
     {
+        return;
+    }
+    // 15.10's struct has no struct ops, so DestroyStruct would only see its names.
+    if (ObjectLayout::Current.bSoftObjectPaths && ReflectedAssetDataSize() == 0x58)
+    {
+        for (int32_t Index = 0; Index < Count; ++Index)
+        {
+            reinterpret_cast<FAssetData*>(Data + static_cast<size_t>(Index) * 0x58)->DestroyTaggedBundlesLayout();
+        }
         return;
     }
     if (ReflectedAssetDataSize())

@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <memory>
 
+struct FAssetBundleData;
 struct FAssetDataTagMap;
 
 // What the asset registry knows of one asset without loading it. Up to 1.9.1 (UE 4.16) it is 0x58 bytes, the stride
@@ -20,7 +21,8 @@ struct FAssetDataTagMap;
 // bSoftObjectPaths marks 4.19), from AssetName on.
 struct FAssetData
 {
-    DefineUnrealStruct(FAssetData, AssetRegistry)
+    // Later builds reflect it from NoExportTypes.h, in CoreUObject and without struct ops (15.00 0x50 bytes, 15.10 0x58).
+    DefineMovedUnrealStruct(FAssetData, AssetRegistry, CoreUObject)
 
 public:
     FName ObjectPath;
@@ -40,7 +42,7 @@ public:
     __declspec(property(get = GetPackageFlags)) uint32_t PackageFlags;
 
     // The build's size: 4.16's 0x58 or 4.19's 0x50, or the reflected struct's where it says otherwise (6.30,
-    // CL-4573096: 0x70, its members past AssetClass in another layout).
+    // CL-4573096: 0x70, its members past AssetClass in another layout; 15.10: 0x58, see DestroyTaggedBundlesLayout).
     static size_t GetStructureSize();
     // Destroys Count elements in place: by the members below on the layouts Core knows, else through the reflected
     // struct (its C++ destructor).
@@ -55,6 +57,16 @@ public:
     {
         std::destroy_at(&GetTagsAndValues());
         std::destroy_at(&GetChunkIDs());
+    }
+
+    // 15.10's 0x58 bytes (its copy constructor, 0xBA30E0): TagsAndValues is one word at +0x28 (FAssetDataTagMapSharedView: a
+    // counted handle of the registry's own map), then TaggedAssetBundles, ChunkIDs and PackageFlags. The word's reference
+    // stays taken: the registry keeps the map for the whole session anyway.
+    void DestroyTaggedBundlesLayout()
+    {
+        const uintptr_t Base = reinterpret_cast<uintptr_t>(this);
+        std::destroy_at(reinterpret_cast<TSharedPtr<FAssetBundleData, ESPMode::ThreadSafe>*>(Base + 0x30));
+        std::destroy_at(reinterpret_cast<TArray<int32_t>*>(Base + 0x40));
     }
 
 private:

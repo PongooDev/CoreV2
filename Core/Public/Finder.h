@@ -477,6 +477,9 @@ namespace Finder
     // AISettingsOffset: AFortGameModeAthena's AISettings, which the function tests first. Null where the build's Athena
     // game mode has no CreateAIDirector of its own (the zone's slot, already swapped) or none of that shape.
     uint8_t* AthenaCreateAIDirectorSuperCall(ptrdiff_t AISettingsOffset);
+    // AFortGameModeZone::LandscapeFailsafeKillTick's call of the stripped AFortPlayerPawn::LandscapeFailsafeKill (12.00 on;
+    // 15.10 0x26D2FE2). Null where the build has no such tick, or its call isn't stripped.
+    uint8_t* LandscapeFailsafeKillCall();
     // From 6.x (AI pawns that animate through the animation sharing system: 6.20's Fortnitemares Cube Monsters): what
     // the build keeps of UFortAbilitySystemComponent::PlaySharedAnim (a call of UFortAbilityTask_PlayAnimWaitTarget's
     // overrides whose target only writes RepSharedAnimInfoOffset), every call of it, and AFortPawn::

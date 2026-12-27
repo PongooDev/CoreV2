@@ -807,6 +807,7 @@ static void InstallHooks()
         AFortPlayerPawn::HookVTables();
         AFortPlayerPawn::HookPickupVTables();
         AFortPlayerPawn::HookZiplineVTables();
+        AFortPlayerPawn::HookCallSites();
         AFortPlayerPawn::HookLastEquippedWeaponVTables();
         AFortPlayerPawn::HookNatives();
         AFortPlayerPawn::HookManualReviveNative();

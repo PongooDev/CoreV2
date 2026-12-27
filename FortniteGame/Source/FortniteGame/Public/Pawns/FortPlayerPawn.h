@@ -289,6 +289,10 @@ public:
     // Restored (7.20 strips it, 7.10 0x129AAB0): the owning client's ride state, taken when newer than the server's.
     void ServerSendZiplineState_Implementation(const FZiplinePawnState& InZiplineState);
 
+    // Restored: AFortGameModeZone::LandscapeFailsafeKillTick's kill of a player who fell through the landscape.
+    void LandscapeFailsafeKill(uint8_t UnderLandscapeFailsafe);
+    static void HookCallSites();
+
     static void HookVTables();
     static void HookPickupVTables();
     // ServerSendZiplineState_Implementation where the build strips it (7.20).

@@ -13493,6 +13493,34 @@ bool Finder::ResolveVoiceChatChannelLive(ptrdiff_t VoiceChatChannelOffset)
     return true;
 }
 
+uint8_t* Finder::LandscapeFailsafeKillCall()
+{
+    // The tick (15.10 0x26D2F20, 12.61 0x1E91520) is the only function that names its stat. For each player state that has
+    // started playing with a living pawn: "mov dl, 2; mov rcx, rbx; call" of the shared empty function.
+    const uintptr_t Tick = FunctionOf(L"STAT_LandscapeFailsafeKill");
+    if (!Tick)
+    {
+        return nullptr;
+    }
+    std::vector<uintptr_t> StubCalls;
+    for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Tick))
+    {
+        if (reinterpret_cast<void*>(Target) == Natives::SharedEmptyFunction)
+        {
+            StubCalls.push_back(Site);
+        }
+    }
+    if (StubCalls.size() != 1)
+    {
+        Log::Info(L"Finder: AFortGameModeZone::LandscapeFailsafeKillTick (0x{:X}) makes {} calls to the shared empty function, not the one to AFortPlayerPawn::LandscapeFailsafeKill",
+            Tick - Finder::ImageBase(), StubCalls.size());
+        return nullptr;
+    }
+    Log::Info(L"Finder: AFortPlayerPawn::LandscapeFailsafeKill is stripped, called by AFortGameModeZone::LandscapeFailsafeKillTick (0x{:X}) at 0x{:X}", Tick - Finder::ImageBase(),
+        StubCalls[0] - Finder::ImageBase());
+    return reinterpret_cast<uint8_t*>(StubCalls[0]);
+}
+
 uint8_t* Finder::AthenaCreateAIDirectorSuperCall(ptrdiff_t AISettingsOffset)
 {
     // 6.20 (CL-4497486) gives Battle Royale an AI of its own for the Fortnitemares Cube Monsters (the Deimos playlists'

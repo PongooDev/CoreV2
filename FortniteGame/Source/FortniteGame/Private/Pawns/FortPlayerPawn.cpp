@@ -15,12 +15,15 @@
 #include "FortGameMode.h"
 #include "FortGameModeZone.h"
 #include "FortGameState.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Controller.h"
 #include "Hooks.h"
 #include "Items/FortItem.h"
 #include "Items/FortItemDefinition.h"
 #include "Items/FortPersonalVehicleItem.h"
 #include "Items/FortPersonalVehicleItemDefinition.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
 #include "Math/UnrealMathUtility.h"
@@ -972,6 +975,141 @@ void AFortPlayerPawn::ServerSendZiplineState_Implementation(const FZiplinePawnSt
 void AFortPlayerPawn::ServerSendZiplineState_ImplementationHK(AFortPlayerPawn* This, const FZiplinePawnState& InZiplineState)
 {
     This->ServerSendZiplineState_Implementation(InZiplineState);
+}
+
+#if WITH_SERVER_CODE
+// A pawn's last failsafe tick below the landscape: where it was, and when.
+struct FUnderLandscapeSample
+{
+    float Height = 0.0f;
+    float Time = 0.0f;
+};
+
+// Core's: only pawns that fell below the landscape at their last failsafe tick are in it.
+static TMap<FWeakObjectPtr, FUnderLandscapeSample> UnderLandscapeSamples;
+
+// 15.00's sand tunnelling (GA_SurfaceChange_Sand_Burrowed) moves the pawn inside the landscape. No build before has the tag.
+static bool IsBurrowedInSand(AFortPlayerPawn* Pawn)
+{
+    const FName BurrowedTagName(L"Gameplay.Status.Sand.Burrowed", FNAME_Find);
+    const UAbilitySystemComponent* const AbilitySystem = BurrowedTagName.IsNone() ? nullptr : UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Pawn);
+    if (!AbilitySystem)
+    {
+        return false;
+    }
+    FGameplayTagContainer OwnedTags;
+    AbilitySystem->GetOwnedGameplayTags(OwnedTags);
+    return OwnedTags.HasTag(FGameplayTag{ BurrowedTagName });
+}
+
+// The pawn falls (not on its glider, in a vehicle or in the sand) with the landscape above it and nothing below.
+static bool IsFallingUnderLandscape(AFortPlayerPawn* Pawn, const FVector& TestLocation, float& OutLandscapeHeight)
+{
+    constexpr uint8_t MOVE_Falling = 3;
+    constexpr float TraceHeight = 200000.0f;
+    constexpr int32_t MaxActorsAbove = 16;
+    static UClass* const LandscapeClass = FindObject<UClass>(nullptr, L"/Script/Landscape.LandscapeProxy");
+    UCharacterMovementComponent* const Movement = static_cast<ACharacter*>(static_cast<APawn*>(Pawn))->CharacterMovement;
+    if (!LandscapeClass || !Movement || static_cast<uint8_t>(Movement->MovementMode) != MOVE_Falling || Pawn->GetVehicleActor())
+    {
+        return false;
+    }
+    const AFortPlayerPawnAthena* const AthenaPawn = Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(Pawn));
+    if ((AthenaPawn && AFortPlayerPawnAthena::HasIsSkydiving() && (AthenaPawn->bIsSkydiving || AthenaPawn->bIsParachuteOpen)) || IsBurrowedInSand(Pawn))
+    {
+        return false;
+    }
+    FVector Ground;
+    if (UKismetSystemLibrary::LineTraceSingle(Pawn, TestLocation, FVector(TestLocation.X, TestLocation.Y, TestLocation.Z - TraceHeight), 0, false, true, Ground))
+    {
+        return false;
+    }
+    // The heightfield is hit from above only, past whatever stands on it.
+    TArray<AActor*> ActorsAbove;
+    ActorsAbove.Add(Pawn);
+    for (int32_t Try = 0; Try < MaxActorsAbove; ++Try)
+    {
+        UObject* HitActor = nullptr;
+        UObject* HitComponent = nullptr;
+        if (!UKismetSystemLibrary::LineTraceSingle(Pawn, FVector(TestLocation.X, TestLocation.Y, TestLocation.Z + TraceHeight), TestLocation, 0, false, true, Ground, HitActor, HitComponent, nullptr,
+            ActorsAbove) || !HitActor)
+        {
+            return false;
+        }
+        if (HitActor->IsA(LandscapeClass))
+        {
+            OutLandscapeHeight = Ground.Z;
+            return true;
+        }
+        ActorsAbove.Add(static_cast<AActor*>(HitActor));
+    }
+    return false;
+}
+#endif
+
+void AFortPlayerPawn::LandscapeFailsafeKill(uint8_t UnderLandscapeFailsafe)
+{
+#if WITH_SERVER_CODE
+    // Best guess: the body is in no build (21.40 0x14AA07440 is empty too). Known are its caller (every 10 s, each living
+    // player), its death (Gameplay.Effect.InstantDeath.Environment.UnderLandscape, EDeathCause::
+    // InstantEnvironmentalUnderLandscape) and what its analytics event names: TestLocation, Depth, CanKill, Settings.
+    // Epic's depths aren't known, and players do stand below the landscape (caves, vaults, bunkers), so only one who falls
+    // with the landscape above and nothing below is killed. Core's caution, not Epic's: two ticks in a row must find that,
+    // the second clearly lower, as a player can float below the island in a live event's level.
+    constexpr float MaxSampleAge = 15.0f;
+    constexpr float MinFall = 1000.0f;
+    const UWorld* const World = GetWorld();
+    const FName DeathTagName(L"Gameplay.Effect.InstantDeath.Environment.UnderLandscape", FNAME_Find);
+    if (!World || DeathTagName.IsNone())
+    {
+        return;
+    }
+    const FWeakObjectPtr WeakPawn(reinterpret_cast<UObject*>(this));
+    const FVector TestLocation = GetTransform().GetLocation();
+    float LandscapeHeight = 0.0f;
+    if (!IsFallingUnderLandscape(this, TestLocation, LandscapeHeight))
+    {
+        UnderLandscapeSamples.Remove(WeakPawn);
+        return;
+    }
+    const float Now = World->GetTimeSeconds();
+    const FUnderLandscapeSample* const Last = UnderLandscapeSamples.Find(WeakPawn);
+    if (Last && Now - Last->Time <= MaxSampleAge && Last->Height - TestLocation.Z >= MinFall)
+    {
+        UE_LOG(LogFortPlayerPawn, Log, TEXT("LandscapeFailsafeKill: %s falls below the landscape (%.0f) with nothing under it, at %.0f and %.1f s before at %.0f (failsafe %d)"), *GetName(),
+            LandscapeHeight, TestLocation.Z, Now - Last->Time, Last->Height, static_cast<int32_t>(UnderLandscapeFailsafe));
+        UnderLandscapeSamples.Remove(WeakPawn);
+        ForceKillWithReason(FGameplayTag{ DeathTagName }, nullptr, nullptr);
+        return;
+    }
+    // A pawn that went away has no tick to drop its own.
+    for (auto It = UnderLandscapeSamples.CreateIterator(); It; ++It)
+    {
+        if (!It.Key().IsValid())
+        {
+            It.RemoveCurrent();
+        }
+    }
+    UnderLandscapeSamples.Add(WeakPawn, FUnderLandscapeSample{ TestLocation.Z, Now });
+#endif
+}
+
+static void LandscapeFailsafeKillCall(AFortPlayerPawn* Pawn, uint8_t UnderLandscapeFailsafe)
+{
+    if (Pawn)
+    {
+        Pawn->LandscapeFailsafeKill(UnderLandscapeFailsafe);
+    }
+}
+
+void AFortPlayerPawn::HookCallSites()
+{
+#if WITH_SERVER_CODE
+    if (uint8_t* const Call = Finder::LandscapeFailsafeKillCall())
+    {
+        Hooks::RedirectCall(L"AFortGameModeZone::LandscapeFailsafeKillTick -> AFortPlayerPawn::LandscapeFailsafeKill", Call, reinterpret_cast<void*>(&LandscapeFailsafeKillCall));
+    }
+#endif
 }
 
 void AFortPlayerPawn::HookZiplineVTables()

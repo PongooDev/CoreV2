@@ -26,6 +26,10 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 
+#if WITH_SERVER_CODE
+#include "FortPlayerConversationComponent.h"
+#endif
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerPawnAthena, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerPawnAthena)
 
@@ -163,6 +167,11 @@ void AFortPlayerPawnAthena::StartDBNO()
     // 21.40 names nothing else for it (its only drops are AFortPlayerController's DropItemsOnPawnDestruction, for
     // EPawnDestructionReason Death and Logout). The items go as a death's do: whole stacks, each its own pickup tossed
     // around the pawn (AFortPlayerControllerAthena::DropInventoryOnDeath).
+    if (Role == ROLE_Authority && bIsDBNO)
+    {
+        // Best guess, 15.00+: a knocked player's talk ends as a dead one's.
+        UFortPlayerConversationComponent::ServerAbortConversation(Controller);
+    }
     if (Role != ROLE_Authority || !bIsDBNO || !UFortWorldItemDefinition::HasDropOnDBNO())
     {
         return;

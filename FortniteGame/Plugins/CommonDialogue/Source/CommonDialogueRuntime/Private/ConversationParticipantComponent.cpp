@@ -102,10 +102,19 @@ void UConversationParticipantComponent::SendClientConversationMessage(const FCon
 
 void UConversationParticipantComponent::ServerAdvanceConversation_ImplementationHK(UConversationParticipantComponent* Component, const FAdvanceConversationRequest& InChoicePicked)
 {
-    if (UConversationInstance* const Conversation = Component->Auth_CurrentConversation)
+    UConversationInstance* const Conversation = Component->Auth_CurrentConversation;
+    if (!Conversation)
     {
-        Conversation->ServerAdvanceConversation(InChoicePicked);
+        return;
     }
+    if (UFortPlayerConversationComponent::StaticClass() && Component->IsA<UFortPlayerConversationComponent>()
+        && !static_cast<UFortPlayerConversationComponent*>(Component)->CanServerAdvanceConversation())
+    {
+        UE_LOG(LogConversationParticipant, Log, TEXT("%s can't go on with the conversation from where it is, it ends"), *GetNameSafe(reinterpret_cast<const UObject*>(Component->GetOwner())));
+        Conversation->ServerAbortConversation();
+        return;
+    }
+    Conversation->ServerAdvanceConversation(InChoicePicked);
 }
 
 void UConversationParticipantComponent::HookVTables()

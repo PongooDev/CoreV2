@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "ConversationInstance.h"
+#include "Conversation/FortNPCConversationParticipantComponent.h"
 #include "ConversationLibrary.h"
 #include "ConversationNode.h"
 #include "ConversationParticipantComponent.h"
@@ -24,6 +25,12 @@ bool UConversationInstance::IsAvailable()
     {
         if (!StaticClass() || !Member_Participants.IsAvailable())
         {
+            return false;
+        }
+        // 14.60 (CL-14786821) has the plugin, with other layouts, and no characters to talk to.
+        if (!UFortTandemCharacterData::StaticClass())
+        {
+            UE_LOG(LogCommonConversation, Log, TEXT("Finder: this build has no characters to talk to, so no conversation starts"));
             return false;
         }
         struct FStructSize

@@ -135,6 +135,10 @@
 #include "FortAthenaMutator_CobaltHighTower.h"
 #endif
 
+#if WITH_SERVER_CODE
+#include "FortPlayerConversationComponent.h"
+#endif
+
 // Core's helpers declared ahead of the members and file statics that call them.
 static void StartTimeElapsedStatEvents(AFortGameModeAthena* GameMode);
 static void ReportGamePhaseStep(AFortGameModeAthena* GameMode, const wchar_t* Event);
@@ -6544,6 +6548,8 @@ void AFortGameModeAthena::K2_OnLogout(AController* ExitingController)
     // players already out wait for, and with Core's bots in the match the win check, which reads the bots in PlayersLeft
     // and not among the alive players, gave the one other player left the win.
     AFortPlayerControllerAthena* Player = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(ExitingController));
+    // 15.00+: before anything else, as the character stays in the talk otherwise.
+    UFortPlayerConversationComponent::ServerAbortConversation(Player);
     // 15.00+: bars are kept however the player leaves, as Epic's stash was written all through the match.
     if (UFortControllerComponent_InventoryService* const InventoryService = UFortControllerComponent_InventoryService::GetInventoryServiceComponent(Player))
     {

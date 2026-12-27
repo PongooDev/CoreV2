@@ -103,13 +103,31 @@ static void GatherDynamicChoicesHK(const UFortConversationTaskNode_SellItem* Nod
     Node->GatherDynamicChoices(BranchBuilder, Context);
 }
 
+// A condition that answers a constant: ret 0 or 1, or refused (mov al, 2).
+static bool IsConstantRequirement(void* Function)
+{
+    return Finder::IsStubFunction(reinterpret_cast<uintptr_t>(Function)) || Finder::BodyIs(reinterpret_cast<uintptr_t>(Function), { 0xB0, 0x02, 0xC3 });
+}
+
 template <class T>
 static void RestoreExecuteTaskNode(const wchar_t* Name, int32_t Index)
 {
-    if (void** const VTable = GetVTable(T::StaticClass()))
+    void** const VTable = GetVTable(T::StaticClass());
+    void** const Base = GetVTable(UConversationTaskNode::StaticClass());
+    if (!VTable || !Base)
     {
-        Hooks::SwapVTable(Name, VTable, Index, reinterpret_cast<void*>(&ExecuteTaskNodeHK<T>));
+        return;
     }
+    // Stripped is the base's, or one that only hands back one of the context helpers' results (15.00 CL-14835335 0x2465C90,
+    // 0x2465CB0: 0x1A bytes).
+    const uintptr_t Function = reinterpret_cast<uintptr_t>(VTable[Index]);
+    const uintptr_t End = Finder::FunctionEnd(Function);
+    if (VTable[Index] != Base[Index] && (End <= Function || End - Function > 0x20))
+    {
+        UE_LOG(LogFortConversation, Log, TEXT("Finder: %s is the build's own, left alone"), Name);
+        return;
+    }
+    Hooks::SwapVTable(Name, VTable, Index, reinterpret_cast<void*>(&ExecuteTaskNodeHK<T>));
 }
 
 void UFortConversationTaskNode::HookVTables()
@@ -146,8 +164,12 @@ void UFortConversationTaskNode::HookVTables()
     RestoreExecuteTaskNode<UFortConversationTaskNode_GrantSlottedQuest>(L"UFortConversationTaskNode_GrantSlottedQuest::ExecuteTaskNode_Implementation", ExecuteIndex);
 
     // Hire, upgrade and intel keep their own conditions; these two answer a constant.
-    Hooks::SwapVTable(L"UFortConversationTaskNode_SellItem::IsRequirementSatisfied_Implementation", SellItem, RequirementIndex, reinterpret_cast<void*>(&IsRequirementSatisfiedHK<UFortConversationTaskNode_SellItem>));
-    if (void** const GrantPlayerBounty = GetVTable(UFortConversationTaskNode_GrantPlayerBounty::StaticClass()))
+    if (IsConstantRequirement(SellItem[RequirementIndex]))
+    {
+        Hooks::SwapVTable(L"UFortConversationTaskNode_SellItem::IsRequirementSatisfied_Implementation", SellItem, RequirementIndex, reinterpret_cast<void*>(&IsRequirementSatisfiedHK<UFortConversationTaskNode_SellItem>));
+    }
+    void** const GrantPlayerBounty = GetVTable(UFortConversationTaskNode_GrantPlayerBounty::StaticClass());
+    if (GrantPlayerBounty && IsConstantRequirement(GrantPlayerBounty[RequirementIndex]))
     {
         Hooks::SwapVTable(L"UFortConversationTaskNode_GrantPlayerBounty::IsRequirementSatisfied_Implementation", GrantPlayerBounty, RequirementIndex,
             reinterpret_cast<void*>(&IsRequirementSatisfiedHK<UFortConversationTaskNode_GrantPlayerBounty>));
@@ -157,7 +179,12 @@ void UFortConversationTaskNode::HookVTables()
     // GenerateChoice is a choice node's first virtual, as IsRequirementSatisfied is a requirement's.
     const int32_t GenerateChoiceIndex = Finder::ImplementationIndex(UConversationRequirementNode::FindStaticFunction_IsRequirementSatisfied());
     void** const ChoiceWithPreview = GetVTable(UFortConversationChoiceWithPreviewNode::StaticClass());
-    if (ChoiceWithPreview && GenerateChoiceIndex > 0)
+    // Stripped is a jump to the base's.
+    if (ChoiceWithPreview && GenerateChoiceIndex > 0 && *static_cast<const uint8_t*>(ChoiceWithPreview[GenerateChoiceIndex]) != 0xE9)
+    {
+        UE_LOG(LogFortConversation, Log, TEXT("Finder: UFortConversationChoiceWithPreviewNode::GenerateChoice is the build's own, left alone"));
+    }
+    else if (ChoiceWithPreview && GenerateChoiceIndex > 0)
     {
         Hooks::SwapVTable(L"UFortConversationChoiceWithPreviewNode::GenerateChoice", ChoiceWithPreview, GenerateChoiceIndex, reinterpret_cast<void*>(&UFortConversationChoiceWithPreviewNode::GenerateChoiceHK),
             reinterpret_cast<void**>(&UFortConversationChoiceWithPreviewNode::GenerateChoiceOG));

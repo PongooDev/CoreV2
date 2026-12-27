@@ -2345,8 +2345,10 @@ void UFortLevelSaveComponent::HandleRestrictedPlotLoaded(bool bSucceeded, const 
 #if WITH_SERVER_CODE
     // The restricted load's title file step: OnPlotLoadComplete runs twice on its failure (CloudLoadFinished's call, then
     // the queue's completion, after which the queue empties itself), so the handler unbinds and the load starts on the
-    // next tick, with the queue idle.
-    if (bSucceeded || !ErrorCode.Equals(TEXT("enumerate_title_file_not_found")) || !RestrictedPlotLoadedHandler)
+    // next tick, with the queue idle. The step (15.00 0x26DC4A0, its answer 0x26EC5F0) has three codes, none with a file:
+    // enumerate_title_file_not_found, _failed (the title file interface is one for all the level's components, and its
+    // answer to another one's request can be a failure) and _start_failed.
+    if (bSucceeded || !ErrorCode.StartsWith(TEXT("enumerate_title_file_")) || !RestrictedPlotLoadedHandler)
     {
         return;
     }

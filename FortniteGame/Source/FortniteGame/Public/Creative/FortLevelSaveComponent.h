@@ -468,7 +468,7 @@ public:
     //   published. Such a space loads a featured code again (CuratedLinkCodes[index % count]) or, with none at all, its
     //   plot's own record (LoadFeaturedIslandFallback).
     static void BindRestrictedPlotDefaults(UObject* WorldContextObject);
-    // The bound handler: on the restricted load's enumerate_title_file_not_found, the default on the next tick.
+    // The bound handler: when the restricted load ends at its title file step (enumerate_title_file_*), the default on the next tick.
     void HandleRestrictedPlotLoaded(bool bSucceeded, const FString& ErrorCode);
     // The island's file, as the game names it (0xF476E0): islands/personal/<owner's account id>/<plot item id>.island.
     FString GetCloudSaveFileName() const;

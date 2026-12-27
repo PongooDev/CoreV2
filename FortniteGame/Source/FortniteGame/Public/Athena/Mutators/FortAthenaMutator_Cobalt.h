@@ -129,6 +129,8 @@ public:
     DefineUStructProperty(FScalableFloat, DelayBeforePushToSpectateMode)
     DefineUStructProperty(FScalableFloat, RadiusRatioForRespawn)
     DefineUStructProperty(FScalableFloat, HeightOfSpawnIntoNewStormShield)
+    DefineUProperty(float, RespawnFallbackHeight)
+    static bool HasRespawnFallbackHeight() { return Member_RespawnFallbackHeight.IsAvailable(); }
     DefineUStructProperty(FScalableFloat, DistanceBetweenPlayersOfSameTeamDuringRespawn)
     DefineUStructProperty(FScalableFloat, RoundDuration)
     DefineUStructProperty(FScalableFloat, MinimumVersusScreenDuration)

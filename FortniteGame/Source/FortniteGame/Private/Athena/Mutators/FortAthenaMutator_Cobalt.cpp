@@ -493,6 +493,26 @@ void AFortAthenaMutator_Cobalt::SetupStormShieldsForNextRound_Bracket()
                 static_cast<int32_t>(EntryTeams[0]), *POI.POITag.TagName.ToString(), Location.X, Location.Y, Location.Z, Radius);
         }
     }
+    // Marvel Knockout's Helicarrier (its POI: Coral Cove's tag, a SpawnOffset off the island, the deck at 21120). The intact
+    // CalculateRespawnData (14.60 0x21BB2F0) finds no place of the island there and AdjustLocationToValidHeight (0x21B1F30)
+    // falls back to RespawnFallbackHeight, 15000, under the deck: who was eliminated fell into the sea below it and the fight
+    // had no opponents left (#1247). Core's: such a round falls back to the height its players came in from.
+    if (const AFortAthenaMutator_Cobalt* const Defaults = HasRespawnFallbackHeight() ? reinterpret_cast<const AFortAthenaMutator_Cobalt*>(reinterpret_cast<UObject*>(this)->GetClass()->GetDefaultObject()) : nullptr)
+    {
+        float FallbackHeight = static_cast<float>(Defaults->RespawnFallbackHeight);
+        for (int32_t Fight = 0; Fight < NumFights; ++Fight)
+        {
+            if (CandidateLocations[Chosen[Fight]].Z > static_cast<float>(Defaults->RespawnFallbackHeight))
+            {
+                FallbackHeight = FMath::Max(FallbackHeight, static_cast<const FScalableFloat&>(HeightOfSpawnIntoNewStormShield).GetValueAtLevel(0.0f));
+            }
+        }
+        if (static_cast<float>(RespawnFallbackHeight) != FallbackHeight)
+        {
+            RespawnFallbackHeight = FallbackHeight;
+            UE_LOG(LogFortCobalt, Log, TEXT("Knockout: round %d, a respawn off the island comes in from %.0f"), static_cast<int32_t>(ActiveRound), FallbackHeight);
+        }
+    }
     const bool bFirstRound = ActiveRound == FirstRound;
     bTeleportComplete = false;
     bRoundStartWidgetSequenceRunning = true;

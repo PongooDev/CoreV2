@@ -17,6 +17,7 @@ class AFortPickup;
 class AFortPlayerController;
 class UFortItemDefinition;
 class UFortVehicleItemDefinition;
+class UFortWeaponItemDefinition;
 class UFortWorldItemDefinition;
 struct FTransform;
 
@@ -92,6 +93,8 @@ public:
     // Set on Party Royale's machines (14.00's B_Papaya_VendingMachine), off on B_Athena_VendingMachine: a weapon comes with
     // ammo of its own, and a player who carries that weapon already gets the ammo alone (best guess, see GrantOutput).
     DefineBitfieldUProperty(bSpawnAmmoOnlyWhenCarryingWeapon)
+    DefineBitfieldUProperty(bPickupOwnedByLooter)
+    bool IsPickupOwnedByLooter() const { return Member_bPickupOwnedByLooter.IsAvailable() && bPickupOwnedByLooter; }
     static bool HasSpawnAmmoOnlyWhenCarryingWeapon() { return Member_bSpawnAmmoOnlyWhenCarryingWeapon.IsAvailable(); }
     // Replicated: the inputs' InputCount level, and a vending machine's rarity (its screen and lights: StartingSeedValue
     // of UpdateCollectorsActiveItem, 0 Common to 4 Legendary). BeginPlay sets it to 0 (0xA84BEA); nothing else does.
@@ -155,8 +158,8 @@ private:
     // VehicleSpawned broadcast with it. Core's name: the server code isn't in any client build.
     bool SpawnVehicleOutput(UFortVehicleItemDefinition* VehicleItem, const FTransform& SpawnTransform);
     // GrantOutput's ammo for a weapon (bSpawnAmmoOnlyWhenCarryingWeapon), null for one without ammo of its own (a
-    // grenade, a fishing rod) or none to spawn. Core's name, as above.
-    AFortPickup* SpawnAmmoOutput(UFortItemDefinition* ItemDefinition, const FVector& Location, AFortPawn* Pawn);
+    // grenade, a fishing rod) or none to spawn. 21.40's (0x149591B90), which works Location out itself.
+    AFortPickup* SpawnAmmoForWeapon(AFortPlayerController* LootingController, AFortPawn* PlayerPawn, const UFortWeaponItemDefinition* WeaponItemDefinition, const FVector& Location);
     // A collector beginning play once the playlist's tables are applied (a Playground playset's, streamed with its level):
     // the build's FinishItemSelectionSetup, then the server half (AFortAthenaMapInfo::SetUpLateVendingMachine).
     static void FinishItemSelectionSetupHK(ABuildingItemCollectorActor* This);

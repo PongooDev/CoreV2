@@ -293,17 +293,26 @@ bool ABuildingItemCollectorActor::SpawnVehicleOutput(UFortVehicleItemDefinition*
 #endif
 }
 
-AFortPickup* ABuildingItemCollectorActor::SpawnAmmoOutput(UFortItemDefinition* ItemDefinition, const FVector& Location, AFortPawn* Pawn)
+AFortPickup* ABuildingItemCollectorActor::SpawnAmmoForWeapon(AFortPlayerController* LootingController, AFortPawn* PlayerPawn, const UFortWeaponItemDefinition* WeaponItemDefinition, const FVector& Location)
 {
 #if WITH_SERVER_CODE
     // The build's own function counts the ammo (FortWeaponPickupSpawnAmmoData, whose multiplier for a
-    // Building.Type.ItemContainer.VendingMachine source, the machine's StaticGameplayTags, is 2) and tosses it.
-    UFortWeaponItemDefinition* WeaponDefinition = UFortKismetLibrary::ShouldTossAmmoForWeaponPickup() ? Cast<UFortWeaponItemDefinition>(ItemDefinition) : nullptr;
-    const uint8_t Container = AFortPickup::HasPickupSourceTypeFlags() ? static_cast<uint8_t>(EFortPickupSourceTypeFlag::GetContainer()) : 0;
-    AFortPickup* Pickup = WeaponDefinition ? UFortKismetLibrary::CreateTossAmmoPickupForWeaponItemDefinitionAtLocation(this, WeaponDefinition, StaticGameplayTags, Location, Container, 0) : nullptr;
-    if (Pickup && Pawn && !bTossOnGround)
+    // Building.Type.ItemContainer.VendingMachine source, the machine's StaticGameplayTags, is 2) and tosses it. Epic's
+    // passes the source type Other.
+    const uint8_t Other = AFortPickup::HasPickupSourceTypeFlags() ? static_cast<uint8_t>(EFortPickupSourceTypeFlag::GetOther()) : 0;
+    AFortPickup* const Pickup = WeaponItemDefinition && UFortKismetLibrary::ShouldTossAmmoForWeaponPickup()
+        ? UFortKismetLibrary::CreateTossAmmoPickupForWeaponItemDefinitionAtLocation(this, WeaponItemDefinition, StaticGameplayTags, Location, Other, 0) : nullptr;
+    if (!Pickup)
     {
-        Pickup->SetPickupTarget(Pawn, -1.0f, FVector(0.0f, 0.0f, 1.0f), true);
+        return nullptr;
+    }
+    if (IsPickupOwnedByLooter())
+    {
+        Pickup->SetOptionalOwner(LootingController, true);
+    }
+    if (PlayerPawn && !bTossOnGround)
+    {
+        Pickup->SetPickupTarget(PlayerPawn, -1.0f, FVector(0.0f, 0.0f, 1.0f), true);
     }
     return Pickup;
 #else
@@ -446,7 +455,7 @@ void ABuildingItemCollectorActor::GrantOutput(AFortPlayerController* PlayerContr
         {
             UFortItemDefinition* const ItemDefinition = Entry->ItemDefinition;
             const bool bCarried = PlayerController->GetItemQuantity(ItemDefinition) > 0;
-            if (SpawnAmmoOutput(ItemDefinition, SpawnLocation, Pawn) && bCarried)
+            if (SpawnAmmoForWeapon(PlayerController, Pawn, Cast<UFortWeaponItemDefinition>(ItemDefinition), SpawnLocation) && bCarried)
             {
                 ++Spawned;
                 if (Member_PickupSpawned.IsAvailable())
@@ -462,6 +471,11 @@ void ABuildingItemCollectorActor::GrantOutput(AFortPlayerController* PlayerContr
         if (!Pickup)
         {
             continue;
+        }
+        // As 21.40's SpawnAmmoForWeapon makes its ammo the looter's.
+        if (IsPickupOwnedByLooter())
+        {
+            Pickup->SetOptionalOwner(PlayerController, true);
         }
         const float Yaw = (FMath::FRand() * 2.0f - 1.0f) * ConeHalfAngle;
         const FVector Direction(Forward.X * FMath::Cos(Yaw) - Forward.Y * FMath::Sin(Yaw), Forward.X * FMath::Sin(Yaw) + Forward.Y * FMath::Cos(Yaw), 0.0f);

@@ -55,12 +55,11 @@ void UFortConversationTaskNode::FillPreviewData(const FConversationContext& Cont
 
 // 15.00 (CL-14835335) 0x2465E60 only jumps to the base's (0xB77480), so FillPreviewData (0x2465E70) has no caller left. Best
 // guess: the first service behind the choice is the one shown.
+// The base's returns nothing in 15.00 (21.40's a bool, always true): what is left in al is the low byte of ChoiceEntry's address,
+// which is 0 for some depths of the stack.
 bool UFortConversationChoiceWithPreviewNode::GenerateChoiceHK(const UFortConversationChoiceWithPreviewNode* Node, const FConversationContext& Context, FClientConversationOptionEntry& ChoiceEntry)
 {
-    if (!GenerateChoiceOG(Node, Context, ChoiceEntry))
-    {
-        return false;
-    }
+    GenerateChoiceOG(Node, Context, ChoiceEntry);
     // What is behind the choice may lead back to it.
     static bool bGatheringPreview = false;
     if (bGatheringPreview || !Context.bServer || !Context.ActiveConversation || !Context.ConversationRegistry || !Context.TaskBeingConsidered)

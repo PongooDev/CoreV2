@@ -18670,7 +18670,7 @@ static void MPhase(UWorld* World, uint8_t Phase)
 #define T15(Format, ...) NLOG("TALK " Format, ##__VA_ARGS__)
 static TArray<FWeakObjectPtr> TCharacters;
 static int32_t TWho = 0, TOption = 0, TAt = 0, TWheel = -1, TTalks = 0;
-static TArray<FString> TTaken;
+static TArray<FString> TTaken; static AActor* TRivalActor = nullptr;
 static int32_t TBuys = 0;
 static UFortNPCConversationParticipantComponent* TComponent(AActor* Pawn)
 {
@@ -18814,7 +18814,15 @@ static bool BossTour(UWorld* World, int32_t S)
                 if (bHired) { Hired = Actor; } else if (!C->bCanStartConversation) { Rival = Actor; } else if (!Fresh) { Fresh = Actor; } else if (!Fresh2) { Fresh2 = Actor; }
             }
             T15("navmesh: %s", *UAthenaNavSystem::DescribePlayerBotTiles(World));
+            Rival = TRivalActor ? TRivalActor : Rival;
+            if (Fresh == Rival) { Fresh = Fresh2; Fresh2 = nullptr; }
         }
+        const auto Bring = [&](AActor* Who, AActor* To, float Distance)
+        {
+            bool bMoved = false;
+            for (int32_t I = 0; I < 8 && !bMoved; ++I) { bMoved = Who->TeleportTo(LocationOf(To) + FVector(Distance * static_cast<float>(cos(I * 0.785)), Distance * static_cast<float>(sin(I * 0.785)), 40.0f), P.Look) != 0; }
+            T15("   %s comes to %s: %d, %.0f away", *NameOf(reinterpret_cast<UObject*>(Who)), *NameOf(reinterpret_cast<UObject*>(To)), bMoved ? 1 : 0, (LocationOf(Who) - LocationOf(To)).Size());
+        };
         const auto Watch = [&](const wchar_t* What, AActor* Actor)
         {
             if (!Actor || reinterpret_cast<UObject*>(Actor)->IsPendingKill()) { T15("%s is gone", What); return; }
@@ -18837,13 +18845,17 @@ static bool BossTour(UWorld* World, int32_t S)
             if (F == 45 || F == 70) { NBeside(P, Hired, 2500.0f, 20.0f); }
             if (F % 5 == 0) { T15("   relations: %s", *TRelations(Hired)); T15("   relations: %s", *TRelations(NActor(P))); }
             if (F % 4 == 0) { Watch(L"hired", Hired); TBrain(World, Hired); if (F >= 76 && NPawn(NA)) { T15("   the enemy A: lowest health %.0f, now %.0f", NA.MinHealth, NHp(NA)); } }
-            if (F == 76 && NPawn(NA)) { NFill(NA); NBeside(NA, Hired, 900.0f, 20.0f); }
-            if (F >= 76 && NPawn(NA)) { NPawn(NA)->bCanBeDamaged = true; reinterpret_cast<AFortPawn*>(Hired)->bCanBeDamaged = true; }
-            if (F == 78 && NPawn(NA) && NPawn(P)) { const float Before = NHp(NA); const bool bControl = ProbeHit(NPawn(P), NPawn(P)->CurrentWeapon, NActor(NA)); T15("   control: the player shoots A: %d, %.0f to %.0f", bControl ? 1 : 0, Before, NHp(NA)); }
-            if (F == 86 && NPawn(NA)) { T15("   A shoots the hired one: %d", ProbeHit(NPawn(NA), NPawn(NA)->CurrentWeapon, Hired) ? 1 : 0); }
+            if (F == 76 && Rival) { Bring(Rival, Hired, 900.0f); }
+            if (F >= 76 && Rival) { reinterpret_cast<AFortPawn*>(Rival)->bCanBeDamaged = true; reinterpret_cast<AFortPawn*>(Hired)->bCanBeDamaged = true; if (F % 3 == 0) { Watch(L"rival", Rival); } }
+            if (F % 2 == 0) { UObject* const Board = TObjectOf(reinterpret_cast<UObject*>(static_cast<AController*>(reinterpret_cast<APawn*>(Hired)->Controller)), L"Blackboard"); Reflection::FParams Alert(Board ? Board->FindFunction(FName(L"GetValueAsEnum")) : nullptr, true); if (Board && Alert.Set(L"KeyName", FName(L"AIEvaluator_Global_AlertLevel")) && Alert.Call(Board) && Alert.Take<uint8_t>(L"ReturnValue") > 0) { TBrain(World, Hired); T15("   alerted: %s", *TRelations(Hired)); T15("   alerted: %s", *TRelations(NActor(P))); } }
             return true;
         }
-        if (F == 100 && Fresh) { NBeside(P, Fresh, 130.0f, 20.0f); return true; }
+        if (F == 100 && Fresh)
+        {
+            NBeside(P, Fresh, 130.0f, 20.0f);
+            if (Rival && !reinterpret_cast<UObject*>(Rival)->IsPendingKill()) { UFortAffiliationFunctionLibrary::ChangeAttitudeBetweenActors(reinterpret_cast<UObject*>(Rival), Rival, NActor(P), EFortFactionAttitude::GetNeutral()); Bring(Rival, Fresh, 700.0f); }
+            return true;
+        }
         if (F == 101 && Fresh)
         {
             NUse(P, Fresh, 1); const int32_t Talks = static_cast<TArray<UConversationInstance*>>(TComponent(Fresh)->Auth_Conversations).Num();
@@ -18853,7 +18865,9 @@ static bool BossTour(UWorld* World, int32_t S)
             T15("%s shot at in a talk: hit %d, talks %d before, %d after, can talk %d", Talks == 1 && After == 0 ? L"PASS" : L"FAIL", bHit ? 1 : 0, Talks, After, TComponent(Fresh)->bCanStartConversation ? 1 : 0);
             return true;
         }
-        if (F == 105 && Fresh)
+        if (F == 102 && Fresh && Rival && !reinterpret_cast<UObject*>(Rival)->IsPendingKill()) { UFortAffiliationFunctionLibrary::ChangeAttitudeBetweenActors(reinterpret_cast<UObject*>(Rival), Rival, Fresh, EFortFactionAttitude::GetHostile()); T15("   the rival is after the one that talks: %s", *TRelations(Rival)); }
+        if (F > 102 && F < 125 && F % 3 == 0 && Rival) { Watch(L"rival", Rival); }
+        if (F == 118 && Fresh)
         {
             T15("   hostile now: %d", UFortAffiliationFunctionLibrary::ChangeAttitudeBetweenActors(reinterpret_cast<UObject*>(Fresh), Fresh, NActor(P), EFortFactionAttitude::GetHostile()) ? 1 : 0);
             T15("   relations: %s", *TRelations(Fresh));
@@ -18915,7 +18929,7 @@ static bool BossTour(UWorld* World, int32_t S)
         const bool bIsBack = Extra.Contains(L"Category.Back");
         bBack |= bIsBack;
         T15("   [%d] '%s' type %d%s", I, *UKismetTextLibrary::Conv_TextToString(Entry.ChoiceText), static_cast<int32_t>(Entry.ChoiceType), *Extra);
-        if (Take < 0 && !bIsBack && Entry.ChoiceType == EConversationChoiceType::UserChoiceAvailable && (T > 1 || (!TTaken.Contains(Type) && (Type == L"DuelNPC" || (Type == L"HireNPC" && TTaken.Contains(FString(L"DuelNPC"))))))) { Take = I; TakeType = Type; }
+        if (Take < 0 && !bIsBack && Entry.ChoiceType == EConversationChoiceType::UserChoiceAvailable && (T > 1 || (!TTaken.Contains(Type) && (Type != L"HireNPC" || TTaken.Contains(FString(L"DuelNPC")))))) { Take = I; TakeType = Type; }
     }
     if (T == 1) { TBuys = 0; if (Take >= 0 && State.CurrentUserChoices.Num() > 1) { TTaken.Add(TakeType); } }
     // Back at the wheel, or bought twice, or nothing new here.
@@ -18924,6 +18938,7 @@ static bool BossTour(UWorld* World, int32_t S)
     FAdvanceConversationRequest Request;
     if (Take >= 0) { Request.Choice = State.CurrentUserChoices[Take].ChoiceReference; }
     T15("   takes %d", Take);
+    if (T > 1 && TakeType == L"DuelNPC") { TRivalActor = Character; }
     SM1Rpc(reinterpret_cast<UObject*>(Mine), L"ServerAdvanceConversation", [&](Reflection::FParams& Params) { return Params.Set(L"InChoicePicked", Request); });
     return true;
 }

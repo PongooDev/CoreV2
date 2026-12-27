@@ -3063,11 +3063,6 @@ static void SendStatEventToQuests(UFortQuestManager* This, const void* CustomSta
             KillerState->IncrementKillStreak();
         }
     }
-    if (PlayerController && !AssistedQuest && !bCustom && !bSendingBuildingDamage && !bSendingRecordedBuildingDamage && !bSendingSocialMatchEvent)
-    {
-        CheckForXPTriggerOnStatEvent(This, PlayerController, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count);
-        CheckForTakedownXPEvents(This, PlayerController, Type, TargetObject, TargetTags, SourceTags, ContextTags);
-    }
     if (!PlayerController || !UFortQuestManager::HasCurrentQuests())
     {
         TraceQuestDamage(This, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count, PlayerController ? L"no current quest list" : L"no player controller");
@@ -3296,6 +3291,18 @@ static void SendStatEventToQuests(UFortQuestManager* This, const void* CustomSta
 static void SendStatEventWithTagsCore(UFortQuestManager* This, const void* CustomStatName, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags, int32_t Count, bool bFlush)
 {
     SendStatEventToQuests(This, CustomStatName, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count, bFlush, nullptr, nullptr);
+    // After the quests, as 21.40's UFortQuestManagerComponent_Athena::HandleSendStatEvent (0x14AD080A0): the client is told of
+    // the challenge's progress first, then of the XP.
+    const FDataTableRowHandle* const CustomStat = static_cast<const FDataTableRowHandle*>(CustomStatName);
+    const bool bCustom = (Type == EFortQuestObjectiveStatEvent::GetCustom() && DirectStatQuest)
+        || (CustomStat && (static_cast<UDataTable*>(CustomStat->DataTable) || !static_cast<FName>(CustomStat->RowName).IsNone()));
+    UFortRegisteredPlayerInfo* const PlayerInfo = This ? Cast<UFortRegisteredPlayerInfo>(This->GetOuter()) : nullptr;
+    AFortPlayerController* const PlayerController = PlayerInfo ? PlayerControllerOf(PlayerInfo) : nullptr;
+    if (PlayerController && !bCustom && !bSendingBuildingDamage && !bSendingRecordedBuildingDamage && !bSendingSocialMatchEvent)
+    {
+        CheckForXPTriggerOnStatEvent(This, PlayerController, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count);
+        CheckForTakedownXPEvents(This, PlayerController, Type, TargetObject, TargetTags, SourceTags, ContextTags);
+    }
 }
 #endif
 

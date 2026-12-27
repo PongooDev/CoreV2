@@ -3,6 +3,7 @@
 #include "AIController.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Reflection.h"
+#include "UObject/ScriptDelegates.h"
 #include "UObject/Stack.h"
 
 class AActor;
@@ -48,6 +49,10 @@ public:
     // controller, the player state and the spawner's bot affiliation. Builds without it have only player bots.
     DefineBitfieldUProperty(bIsAnAthenaGameParticipant)
     DefineBitfieldUProperty(bCanBeRespawnedOnDeath)
+    // What the bot broadcasts as it notices somebody (EAlertLevel) and as it is knocked.
+    DefineUProperty(FMulticastScriptDelegate, OnAlertLevelChangedEventDelegate)
+    DefineUProperty(FMulticastScriptDelegate, OnAgentDBNOStatusChangedEventDelegate)
+    static bool HasStatusDelegates() { return StaticClass() && Member_OnAlertLevelChangedEventDelegate.IsAvailable() && Member_OnAgentDBNOStatusChangedEventDelegate.IsAvailable(); }
     bool IsAnAthenaGameParticipant() const { return !Member_bIsAnAthenaGameParticipant.IsAvailable() || bIsAnAthenaGameParticipant; }
     static bool HasIsAnAthenaGameParticipant() { return StaticClass() && Member_bIsAnAthenaGameParticipant.IsAvailable(); }
     static bool HasInventory() { return StaticClass() && Member_Inventory.IsAvailable(); }

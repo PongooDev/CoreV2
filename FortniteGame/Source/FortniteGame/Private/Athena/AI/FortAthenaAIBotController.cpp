@@ -75,6 +75,7 @@
 #include "Player/FortControllerComponent_PerkSystem.h"
 #if WITH_SERVER_CODE
 #include "ArsenicCorePlayerComponent.h"
+#include "Conversation/FortNPCConversationParticipantComponent.h"
 #include "FortAthenaMutator_ArsenicCore.h"
 #include "FortAthenaMutator_CobaltHighTower.h"
 #include "FortAthenaMutator_Hydrogen.h"
@@ -513,6 +514,8 @@ void AFortAthenaAIBotController::InitializeInventory(const FScriptArray& ItemLis
     // after the last phase change died unbound (no DeathInfo, no ClientReportKill, a Marauder left in its squad's map).
     BindPossessedPawnDied(this, Cast<AFortPawn>(reinterpret_cast<UObject*>(GetPawn())));
     AddGibsonBotToSquad(this, Member_CachedBotManager.IsAvailable() ? static_cast<UObject*>(CachedBotManager) : nullptr);
+    // 15.00+: the island's characters.
+    UFortNPCConversationParticipantComponent::OnBotConfigured(this);
 
     static int32_t Logged = 0;
     if (Logged < 3)

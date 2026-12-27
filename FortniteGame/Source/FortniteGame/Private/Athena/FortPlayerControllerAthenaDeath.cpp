@@ -45,6 +45,11 @@
 
 #include <cstring>
 
+#if WITH_SERVER_CODE
+#include "ConversationInstance.h"
+#include "ConversationParticipantComponent.h"
+#endif
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerController, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerController)
 
@@ -850,6 +855,12 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
         || !IsSwitchingToSpectate(AFortPlayerStateAthena::ToDeathCause(DyingPawn, DamageTags, DyingPawn->bIsDBNO)))
     {
         SendMinigameDeathStatEvent(this, Instigator && Instigator != this ? Instigator->GetPawn() : nullptr, DamageTags);
+    }
+    // Best guess: the component's own tick only looks at a player who has a pawn (15.00 CL-14835335 0x9E8220).
+    const UConversationParticipantComponent* const Participant = UConversationContextHelpers::FindConversationComponent(reinterpret_cast<AActor*>(this));
+    if (UConversationInstance* const Conversation = Participant ? static_cast<UConversationInstance*>(Participant->Auth_CurrentConversation) : nullptr)
+    {
+        Conversation->ServerAbortConversation();
     }
 #endif
     // 1.9 0x42DB20. Zone's handler first: the death report and ClientOnPawnDied, the inventory drop and where the

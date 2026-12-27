@@ -481,6 +481,30 @@
     <Filter Include="FortniteGame\Plugins\GameFeatures\Valet\Source">
       <UniqueIdentifier>{ad2aef82-b983-4c38-993f-31c834203b1c}</UniqueIdentifier>
     </Filter>
+    <Filter Include="FortniteGame\Plugins\CommonDialogue">
+      <UniqueIdentifier>{dc7e8c18-8c2c-459a-85d8-d7f1e791a552}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\CommonDialogue\Source">
+      <UniqueIdentifier>{a5131dd9-295e-4897-9115-7c9f8fb6cb0f}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime">
+      <UniqueIdentifier>{6af6dde7-d951-40af-bb37-4c0c0fff4405}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Private">
+      <UniqueIdentifier>{46f74003-d2cc-4b0b-8c16-1d924ba5e012}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Public">
+      <UniqueIdentifier>{a69c48c6-2b6d-4627-9866-5b42c0fb967a}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\CommonDialogue\Source\FortniteConversationRuntime">
+      <UniqueIdentifier>{380ab013-da97-41b6-a9a3-74d6ad2b68ce}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\CommonDialogue\Source\FortniteConversationRuntime\Private">
+      <UniqueIdentifier>{911d0d7b-04dc-4939-9410-c3cd0bdea975}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\CommonDialogue\Source\FortniteConversationRuntime\Public">
+      <UniqueIdentifier>{fc48424b-b7d3-403c-a99a-99daefd28500}</UniqueIdentifier>
+    </Filter>
     <Filter Include="FortniteGame\Plugins\GameFeatures\Valet\Source\ValetRuntime">
       <UniqueIdentifier>{7f660832-065c-4647-8a6e-047a91ed6a40}</UniqueIdentifier>
     </Filter>
@@ -1936,6 +1960,30 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Vehicles\FortVehicleSeatComponent.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Vehicles</Filter>
     </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Public\ConversationTypes.h">
+      <Filter>FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Public\ConversationNode.h">
+      <Filter>FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Public\ConversationRegistry.h">
+      <Filter>FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Public\ConversationInstance.h">
+      <Filter>FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Public\ConversationParticipantComponent.h">
+      <Filter>FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Public\ConversationLibrary.h">
+      <Filter>FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\CommonDialogue\Source\FortniteConversationRuntime\Public\FortPlayerConversationComponent.h">
+      <Filter>FortniteGame\Plugins\CommonDialogue\Source\FortniteConversationRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Public\ConversationContext.h">
+      <Filter>FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Public</Filter>
+    </ClInclude>
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\Valet\Source\ValetRuntime\Public\FortDagwoodVehicle.h">
       <Filter>FortniteGame\Plugins\GameFeatures\Valet\Source\ValetRuntime\Public</Filter>
     </ClInclude>
@@ -2677,6 +2725,15 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Conversation\FortConversationTaskNode_GrantPlayerBounty.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Conversation</Filter>
     </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Conversation\FortConversationContextLibrary.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\Conversation</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Conversation\FortNPCConversationParticipantComponent.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\Conversation</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Quests\FortQuestItemDefinition.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\Quests</Filter>
+    </ClInclude>
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortPlayerController.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Player</Filter>
     </ClInclude>
@@ -3404,6 +3461,30 @@
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Private\NitrogenTraversePoint.cpp">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Private</Filter>
     </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Private\ConversationTypes.cpp">
+      <Filter>FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Private\ConversationNode.cpp">
+      <Filter>FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Private\ConversationRegistry.cpp">
+      <Filter>FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Private\ConversationInstance.cpp">
+      <Filter>FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Private\ConversationParticipantComponent.cpp">
+      <Filter>FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Private\ConversationLibrary.cpp">
+      <Filter>FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\CommonDialogue\Source\FortniteConversationRuntime\Private\FortPlayerConversationComponent.cpp">
+      <Filter>FortniteGame\Plugins\CommonDialogue\Source\FortniteConversationRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Private\ConversationContext.cpp">
+      <Filter>FortniteGame\Plugins\CommonDialogue\Source\CommonDialogueRuntime\Private</Filter>
+    </ClCompile>
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\Valet\Source\ValetRuntime\Private\FortDagwoodVehicle.cpp">
       <Filter>FortniteGame\Plugins\GameFeatures\Valet\Source\ValetRuntime\Private</Filter>
     </ClCompile>
@@ -4035,6 +4116,12 @@
       <Filter>FortniteGame\Source\FortniteGame\Private\Player</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Conversation\FortConversationTaskNode_GrantPlayerBounty.cpp">
+      <Filter>FortniteGame\Source\FortniteGame\Private\Conversation</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Conversation\FortConversationContextLibrary.cpp">
+      <Filter>FortniteGame\Source\FortniteGame\Private\Conversation</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Conversation\FortNPCConversationParticipantComponent.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Conversation</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortPlayerController.cpp">

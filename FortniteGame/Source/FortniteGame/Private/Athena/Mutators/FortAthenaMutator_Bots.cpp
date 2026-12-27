@@ -238,12 +238,29 @@ void AFortAthenaMutator_Bots::RegisterTables()
 #endif
 }
 
+IConsoleVariable* AFortAthenaMutator_Bots::FindOverrideMMRValue(IConsoleVariable** OutOverrideMMR)
+{
+    // 14.20 renamed Phoebe.OverrideMMR and its value to Athena.* (15.10 0x57C6D0, 0x57C740).
+    static const wchar_t* const Names[][2] = { { L"Phoebe.OverrideMMR", L"Phoebe.OverrideMMRValue" }, { L"Athena.OverrideMMR", L"Athena.OverrideMMRValue" } };
+    IConsoleManager& Console = IConsoleManager::Get();
+    for (const auto& Name : Names)
+    {
+        IConsoleVariable* const OverrideMMR = Console.FindConsoleVariable(Name[0]);
+        if (IConsoleVariable* const Value = OverrideMMR ? Console.FindConsoleVariable(Name[1]) : nullptr)
+        {
+            *OutOverrideMMR = OverrideMMR;
+            return Value;
+        }
+    }
+    *OutOverrideMMR = nullptr;
+    return nullptr;
+}
+
 void AFortAthenaMutator_Bots::ApplyMatchAverageMMR(const FJsonObject* MatchOptions)
 {
 #if WITH_SERVER_CODE
-    IConsoleManager& Console = IConsoleManager::Get();
-    IConsoleVariable* const OverrideMMR = Console.FindConsoleVariable(L"Phoebe.OverrideMMR");
-    IConsoleVariable* const OverrideMMRValue = OverrideMMR ? Console.FindConsoleVariable(L"Phoebe.OverrideMMRValue") : nullptr;
+    IConsoleVariable* OverrideMMR = nullptr;
+    IConsoleVariable* const OverrideMMRValue = FindOverrideMMRValue(&OverrideMMR);
     if (!OverrideMMRValue)
     {
         return;

@@ -3,6 +3,7 @@
 #include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
+#include "Athena/Mutators/FortAthenaMutator_Bots.h"
 #include "Engine/DataTable.h"
 #include "Engine/World.h"
 #include "Finder.h"
@@ -46,9 +47,12 @@ void UFortAthenaAISpawnerDataComponent_AIBotSkillset::OnSpawned(APawn& PawnAI) c
     // The match's average MMR (13.40 0x20168E0) is Phoebe.OverrideMMRValue under Phoebe.OverrideMMR, which
     // AFortAthenaMutator_Bots::ApplyMatchAverageMMR sets; the rest of it is stripped to -99999. Without it the component's
     // own skill stands.
-    IConsoleManager& Console = IConsoleManager::Get();
-    IConsoleVariable* const OverrideMMR = Playlist && Playlist->UsesPlayerRating() ? Console.FindConsoleVariable(L"Phoebe.OverrideMMR") : nullptr;
-    IConsoleVariable* const OverrideMMRValue = OverrideMMR && OverrideMMR->GetInt() != 0 ? Console.FindConsoleVariable(L"Phoebe.OverrideMMRValue") : nullptr;
+    IConsoleVariable* OverrideMMR = nullptr;
+    IConsoleVariable* OverrideMMRValue = Playlist && Playlist->UsesPlayerRating() ? AFortAthenaMutator_Bots::FindOverrideMMRValue(&OverrideMMR) : nullptr;
+    if (OverrideMMRValue && OverrideMMR->GetInt() == 0)
+    {
+        OverrideMMRValue = nullptr;
+    }
     float Skill = -1.0f;
     if (OverrideMMRValue)
     {

@@ -76,6 +76,9 @@ public:
     // bracket of the mutator's MMRSpawnSpec, the lobby Epic gave its lowest-MMR players. A value set by anyone else
     // (hotfix, command line) is left alone.
     static void ApplyMatchAverageMMR(const class FJsonObject* MatchOptions);
+
+    // Core's: the build's console variables for the match's average MMR, by whichever name it has them; null without them.
+    static class IConsoleVariable* FindOverrideMMRValue(class IConsoleVariable** OutOverrideMMR);
     // Core's: whether this is the mutator SpawnPhoebeMutator placed on a playlist Epic gave no bots (11.00+).
     bool IsForced() const;
     // Core's: whether World's match has such a mutator.

@@ -16,6 +16,15 @@
 DEFINE_LOG_CATEGORY_STATIC(LogCommonConversation, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogCommonConversation)
 
+// A step's task is at work. What it gives and takes sets off the players' inventory events, and the step sends its own choices.
+static int32_t RunningTasks = 0;
+
+struct FRunningTaskScope
+{
+    FRunningTaskScope() { ++RunningTasks; }
+    ~FRunningTaskScope() { --RunningTasks; }
+};
+
 // The flow is Epic's CommonConversation's. 21.40's build still holds ResetConversationProgress (0x1440D4080),
 // SetNextChoices (0x1440D55A0), UpdateNextChoices (0x1440D84C0) and FindBranchPointFromClientChoice (0x1440C8CF0).
 
@@ -264,6 +273,7 @@ void UConversationInstance::ModifyCurrentConversationNode(const FConversationBra
 
 void UConversationInstance::OnCurrentConversationNodeModified()
 {
+    const FRunningTaskScope TaskScope;
     const FConversationNodeHandle CurrentNode = GetCurrentNodeHandle();
     FConversationContext Context = FConversationContext::CreateServerContext(this, nullptr);
     UConversationNode* const Node = Context.ConversationRegistry ? Context.ConversationRegistry->GetRuntimeNodeFromGUID(CurrentNode.NodeGUID) : nullptr;
@@ -346,6 +356,60 @@ void UConversationInstance::PauseConversationAndSendClientChoices(const FConvers
         if (UConversationParticipantComponent* const Component = ParticipantEntry.GetParticipantComponent())
         {
             Component->SendClientConversationMessage(Context, Payload);
+        }
+    }
+}
+
+static bool HasSameChoices(const TArray<FClientConversationOptionEntry>& Left, const TArray<FClientConversationOptionEntry>& Right)
+{
+    if (Left.Num() != Right.Num())
+    {
+        return false;
+    }
+    for (int32_t Index = 0; Index < Left.Num(); ++Index)
+    {
+        const TArray<FConversationNodeParameterPair>& LeftData = Left[Index].ExtraData;
+        const TArray<FConversationNodeParameterPair>& RightData = Right[Index].ExtraData;
+        if (Left[Index].ChoiceType != Right[Index].ChoiceType || !(Left[Index].ChoiceReference == Right[Index].ChoiceReference) || LeftData.Num() != RightData.Num())
+        {
+            return false;
+        }
+        for (int32_t Pair = 0; Pair < LeftData.Num(); ++Pair)
+        {
+            if (!(LeftData[Pair].Name == RightData[Pair].Name) || !(LeftData[Pair].Value == RightData[Pair].Value))
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+void UConversationInstance::ServerRefreshConversationChoices()
+{
+    FServerState& State = GetServerState();
+    if (!State.bConversationStarted || RunningTasks > 0)
+    {
+        return;
+    }
+    const FConversationContext Context = FConversationContext::CreateServerContext(this, nullptr);
+    if (!Context.ConversationRegistry)
+    {
+        return;
+    }
+    const TArray<FClientConversationOptionEntry> OldChoices = State.CurrentUserChoices;
+    UpdateNextChoices(Context);
+    if (HasSameChoices(OldChoices, State.CurrentUserChoices))
+    {
+        return;
+    }
+    UE_LOG(LogCommonConversation, Log, TEXT("Conversation %s: the choices changed while it waits, %d are sent"), *State.StartingEntryGameplayTag.TagName.ToString(), State.CurrentUserChoices.Num());
+    const TArray<FConversationParticipantEntry> ListCopy = Participants.List;
+    for (const FConversationParticipantEntry& ParticipantEntry : ListCopy)
+    {
+        if (UConversationParticipantComponent* const Component = ParticipantEntry.GetParticipantComponent())
+        {
+            Component->SendClientUpdatedChoices(Context, State.CurrentUserChoices);
         }
     }
 }

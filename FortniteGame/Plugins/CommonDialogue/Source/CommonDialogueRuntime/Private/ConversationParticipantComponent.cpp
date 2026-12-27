@@ -6,11 +6,25 @@
 #include "FortPlayerConversationComponent.h"
 #include "Hooks.h"
 #include "ReflectionParams.h"
+#include "UObject/WeakObjectPtr.h"
 
 #include "Logging/LogMacros.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogConversationParticipant, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogConversationParticipant)
+
+// Epic's LastMessage is a member of the component without reflection, so its place isn't known.
+struct FSentMessage
+{
+    FWeakObjectPtr Component;
+    FClientConversationMessagePayload LastMessage;
+};
+static TArray<FSentMessage> SentMessages;
+
+static int32_t FindSentMessage(const UConversationParticipantComponent* Component)
+{
+    return SentMessages.IndexOfByPredicate([Component](const FSentMessage& Sent) { return Sent.Component.Get() == reinterpret_cast<const UObject*>(Component); });
+}
 
 bool UConversationParticipantComponent::HasOwningClient() const
 {
@@ -73,6 +87,14 @@ void UConversationParticipantComponent::ServerNotifyConversationEnded(UConversat
     {
         return;
     }
+    for (int32_t Index = SentMessages.Num() - 1; Index >= 0; --Index)
+    {
+        const UObject* const Component = SentMessages[Index].Component.Get();
+        if (!Component || Component == reinterpret_cast<const UObject*>(this))
+        {
+            SentMessages.RemoveAt(Index);
+        }
+    }
     if (Auth_CurrentConversation == Conversation)
     {
         Auth_CurrentConversation = Conversations.Num() > 0 ? Conversations.Last() : nullptr;
@@ -96,12 +118,32 @@ void UConversationParticipantComponent::SendClientConversationMessage(const FCon
 {
     if (HasOwningClient())
     {
+        int32_t Index = FindSentMessage(this);
+        if (Index == INDEX_NONE)
+        {
+            Index = SentMessages.Add(FSentMessage{ FWeakObjectPtr(reinterpret_cast<const UObject*>(this)) });
+        }
+        SentMessages[Index].LastMessage = Payload;
+
         Reflection::FParams Params(FindStaticFunction_ClientUpdateConversation());
         if (Params.Set(L"Message", Payload))
         {
             Params.Call(this);
         }
     }
+}
+
+void UConversationParticipantComponent::SendClientUpdatedChoices(const FConversationContext& Context, const TArray<FClientConversationOptionEntry>& Options)
+{
+    const int32_t Index = FindSentMessage(this);
+    if (Index == INDEX_NONE || !Context.ActiveConversation)
+    {
+        return;
+    }
+    FClientConversationMessagePayload Payload = SentMessages[Index].LastMessage;
+    Payload.Options = Options;
+    Payload.Participants = Context.ActiveConversation->Participants;
+    SendClientConversationMessage(Context, Payload);
 }
 
 void UConversationParticipantComponent::ServerAdvanceConversation_ImplementationHK(UConversationParticipantComponent* Component, const FAdvanceConversationRequest& InChoicePicked)

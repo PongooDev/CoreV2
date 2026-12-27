@@ -5,9 +5,11 @@
 #include "Finder.h"
 #include "GameFramework/Controller.h"
 #include "Hooks.h"
+#include "Natives.h"
 #include "Pawns/FortPawn.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
+#include "UObject/UnrealType.h"
 
 #include "Logging/LogMacros.h"
 
@@ -61,8 +63,83 @@ void UFortPlayerConversationComponent::RequestServerAbortConversation_Implementa
     }
 }
 
+// OnEnterConversationState and OnLeaveConversationState bind and unbind both on the server (21.40's BindExternalRefreshTriggers,
+// UnbindExternalRefreshTriggers, 15.00 CL-14835335 0x9E5C80 and 0x9E8F80), and both bodies are stripped. Best guess at them: the
+// upgrade on offer is the held weapon's, and what can be bought depends on the bars.
+void UFortPlayerConversationComponent::HandleInventoryChanged()
+{
+    if (UConversationInstance* const Conversation = Auth_CurrentConversation)
+    {
+        Conversation->ServerRefreshConversationChoices();
+    }
+}
+
+void UFortPlayerConversationComponent::HandleWaponEquipped(AFortWeapon* NewWeapon, AFortWeapon* PrevWeapon)
+{
+    if (UConversationInstance* const Conversation = Auth_CurrentConversation)
+    {
+        Conversation->ServerRefreshConversationChoices();
+    }
+}
+
+void UFortPlayerConversationComponent::HandleInventoryChangedHK(UFortPlayerConversationComponent* Component)
+{
+    Component->HandleInventoryChanged();
+}
+
+DEFINE_FUNCTION(UFortPlayerConversationComponent::execHandleWaponEquipped)
+{
+    P_GET_OBJECT(AFortWeapon, Z_Param_NewWeapon);
+    P_GET_OBJECT(AFortWeapon, Z_Param_PrevWeapon);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortPlayerConversationComponent*>(Context)->HandleWaponEquipped(Z_Param_NewWeapon, Z_Param_PrevWeapon);
+    P_NATIVE_END;
+}
+
+void UFortPlayerConversationComponent::HookExternalRefreshTriggers()
+{
+    UFunction* const Equipped = FindStaticFunction_HandleWaponEquipped();
+    if (!Equipped || !Natives::SharedEmptyFunction)
+    {
+        return;
+    }
+    if (!Finder::StrippedCallIn(reinterpret_cast<uintptr_t>(Equipped->GetNativeFunc()), &Finder::IsStubFunction))
+    {
+        UE_LOG(LogFortPlayerConversation, Log, TEXT("Finder: UFortPlayerConversationComponent::HandleWaponEquipped is native in this build"));
+        return;
+    }
+    Equipped->SetNativeFunc(&execHandleWaponEquipped);
+
+    // The inventory's delegate is bound first, the weapon's (by its name, the address isn't used) after it.
+    uintptr_t InventoryLea = 0;
+    int32_t Leas = 0;
+    for (const uintptr_t Reference : Finder::StringRefs(L"&UFortPlayerConversationComponent::HandleWaponEquipped"))
+    {
+        for (const uintptr_t Function : Finder::OwningFunctions(Reference))
+        {
+            for (const auto& [Site, Taken] : Finder::DecodedAddressesTaken(Function))
+            {
+                if (Taken == reinterpret_cast<uintptr_t>(Natives::SharedEmptyFunction))
+                {
+                    InventoryLea = InventoryLea == 0 || Site < InventoryLea ? Site : InventoryLea;
+                    ++Leas;
+                }
+            }
+        }
+    }
+    if (Leas != 2)
+    {
+        UE_LOG(LogFortPlayerConversation, Error, TEXT("Finder: BindExternalRefreshTriggers takes the shared empty function's address %d times, not twice, so a wheel doesn't follow the player's bars"), Leas);
+        return;
+    }
+    Hooks::RedirectAddress(L"UFortPlayerConversationComponent::HandleInventoryChanged (BindExternalRefreshTriggers)", reinterpret_cast<uint8_t*>(InventoryLea), reinterpret_cast<void*>(&HandleInventoryChangedHK));
+    UE_LOG(LogFortPlayerConversation, Log, TEXT("Finder: UFortPlayerConversationComponent::HandleInventoryChanged (0x%llX) and HandleWaponEquipped are stripped, restored"), InventoryLea - Finder::ImageBase());
+}
+
 void UFortPlayerConversationComponent::HookVTable()
 {
+    HookExternalRefreshTriggers();
     UFunction* const Function = StaticClass() ? FindStaticFunction_RequestServerAbortConversation() : nullptr;
     const int32_t Index = Function ? Finder::ImplementationIndex(Function) : -1;
     UObject* const Default = Index > 0 ? StaticClass()->GetDefaultObject() : nullptr;

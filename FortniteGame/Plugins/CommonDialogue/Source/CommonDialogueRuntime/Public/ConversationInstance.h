@@ -20,6 +20,8 @@ public:
     void ServerStartConversation(const FGameplayTag& EntryPoint);
     void ServerAdvanceConversation(const FAdvanceConversationRequest& InChoicePicked);
     void ServerAbortConversation();
+    // What the player can pick, worked out again while the talk waits: sent where it changed.
+    void ServerRefreshConversationChoices();
 
     FConversationNodeHandle GetCurrentNodeHandle() const { return GetServerState().CurrentBranchPoint.ClientChoice.ChoiceReference.NodeReference; }
 

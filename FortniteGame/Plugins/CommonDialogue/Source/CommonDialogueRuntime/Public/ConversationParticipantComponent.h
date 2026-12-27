@@ -26,6 +26,8 @@ public:
     void ServerNotifyConversationEnded(UConversationInstance* Conversation);
     void ServerNotifyExecuteTaskAndSideEffects(const FConversationNodeHandle& Handle);
     void SendClientConversationMessage(const FConversationContext& Context, const FClientConversationMessagePayload& Payload);
+    // The last message again, with other choices.
+    void SendClientUpdatedChoices(const FConversationContext& Context, const TArray<FClientConversationOptionEntry>& Options);
 
     // The component's class and Fortnite's player component, whose client sends the choices.
     static void HookVTables();

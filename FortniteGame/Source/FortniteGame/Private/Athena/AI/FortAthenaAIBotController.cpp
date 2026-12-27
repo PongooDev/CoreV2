@@ -1726,6 +1726,19 @@ UFortWorldItem* AFortAthenaAIBotController::PlaceInSlots(UFortWorldItem* Item, b
         Slot.ItemType = ItemTypeOf(Definition);
         Slot.WeaponType = WeaponTypeOf(Definition);
         Item = Displaced;
+        // No slot's preference names a hero's weapon, so the loot check gives its slot to any gun the slot likes, and the bot
+        // threw its powers away for a rifle off the floor (#1247). It moves to a free slot, as SetPowers gives it one.
+        for (int32_t Free = Property->ArrayDim - 1; Free > 0 && IsPower(Item); --Free)
+        {
+            if (!Slots[Free].FortItem)
+            {
+                Slots[Free].ItemDefinition = DefinitionOf(Item);
+                Slots[Free].FortItem = Item;
+                Slots[Free].ItemType = ItemTypeOf(DefinitionOf(Item));
+                Slots[Free].WeaponType = WeaponTypeOf(DefinitionOf(Item));
+                return nullptr;
+            }
+        }
     }
     return Item;
 #else
@@ -2070,6 +2083,17 @@ static FBotPowers& PowersOf(AFortAthenaAIBotController* Bot)
     return PowersOfBots.FindOrAdd(TWeakObjectPtr<AFortAthenaAIBotController>(Bot));
 }
 #endif
+
+bool AFortAthenaAIBotController::IsPower(const UFortWorldItem* Item) const
+{
+#if WITH_SERVER_CODE
+    const FBotPowers* const Held = Item ? PowersOfBots.Find(TWeakObjectPtr<AFortAthenaAIBotController>(const_cast<AFortAthenaAIBotController*>(this))) : nullptr;
+    const FGuid ItemGuid = Held ? static_cast<const FFortItemEntry&>(Item->ItemEntry).ItemGuid : FGuid();
+    return Held && ItemGuid.IsValid() && Held->Powers.ContainsByPredicate([&ItemGuid](const FBotPower& Power) { return Power.ItemGuid == ItemGuid; });
+#else
+    return false;
+#endif
+}
 
 void AFortAthenaAIBotController::GiveMissingWeapon(UFortWeaponItemDefinition* Weapon)
 {

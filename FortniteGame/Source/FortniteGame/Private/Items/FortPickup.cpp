@@ -1959,7 +1959,9 @@ static void GivePickupToBot(AFortPickup* Pickup, AFortAthenaAIBotController* Bot
     // (CL-9562734 0x1093C90) runs from the evaluators' attack and loot steps, so until then it ran about with the pickaxe.
     AFortWeapon* const Held = BotPawn->CurrentWeapon;
     const bool bHoldsMelee = !Held || !Cast<UFortWeaponRangedItemDefinition>(reinterpret_cast<UObject*>(static_cast<UFortWeaponItemDefinition*>(Held->WeaponData)));
-    AFortWeapon* const Equipped = NewWeapon && bHoldsMelee ? BotPawn->EquipWeaponDefinition(NewWeapon, static_cast<FFortItemEntry&>(NewWeaponItem->ItemEntry).ItemGuid) : nullptr;
+    // A hero's fists or claws stay in hand.
+    const bool bHoldsPower = Held && Bot->IsPower(Inventory->FindWorldItem(Held->ItemEntryGuid));
+    AFortWeapon* const Equipped = NewWeapon && bHoldsMelee && !bHoldsPower ? BotPawn->EquipWeaponDefinition(NewWeapon, static_cast<FFortItemEntry&>(NewWeaponItem->ItemEntry).ItemGuid) : nullptr;
     static int32_t Logged = 0;
     if (Logged < 8)
     {

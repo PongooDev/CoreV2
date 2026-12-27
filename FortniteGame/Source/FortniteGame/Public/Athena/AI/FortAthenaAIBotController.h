@@ -104,6 +104,8 @@ public:
     // was there to its next one; the one left over is tossed at the bot's feet as a player's swap drops it. True when
     // NewItem has a slot after it.
     bool SwapForBetterItem(UFortWorldItem* NewItem);
+    // Core's: whether Item is the gadget of one of the bot's superpowers (SetPowers).
+    bool IsPower(const UFortWorldItem* Item) const;
     // The slot Item belongs in, or -1 when the bot doesn't want it. The loot evaluator decides with the same rules which
     // pickups a bot goes for (11.11 CL-10082788 0x10CC870, which returns the slot too; the writer that used it is compiled
     // out): a slot that wants Item more than what it holds (InventorySlotPreference: 0 the pickaxe, 1 SMG, pistol or

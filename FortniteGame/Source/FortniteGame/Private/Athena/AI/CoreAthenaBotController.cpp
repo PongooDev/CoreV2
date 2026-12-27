@@ -18657,113 +18657,181 @@ static void MPhase(UWorld* World, uint8_t Phase)
     UProperty* const Property = State ? State->GetClass()->FindPropertyByName(FName(L"GamePhase", FNAME_Find)) : nullptr;
     if (Property) { uint8_t& Value = *Property->ContainerPtrToValuePtr<uint8_t>(State); if (Value != Phase) { M15("phase %d for %d", Phase, Value); Value = Phase; } }
 }
+// TEST ONLY (1500npc): the stand-in H talks to 15.00's characters and takes every option of their wheels once.
+#include "Conversation/FortConversationTaskNode.h"
+#include "Conversation/FortNPCConversationParticipantComponent.h"
+#include "ConversationInstance.h"
+#include "ConversationRegistry.h"
+#include "FortPlayerConversationComponent.h"
+#include "Kismet/KismetTextLibrary.h"
+#include "Pawns/FortPawnComponent_Convert.h"
+#include "Player/FortControllerComponent_InventoryService.h"
+#define T15(Format, ...) NLOG("TALK " Format, ##__VA_ARGS__)
+static TArray<FWeakObjectPtr> TCharacters;
+static int32_t TWho = 0, TOption = 0, TAt = 0, TWheel = -1, TTalks = 0;
+static TArray<FString> TTaken;
+static int32_t TBuys = 0;
+static UFortNPCConversationParticipantComponent* TComponent(AActor* Pawn)
+{
+    const TArray<UActorComponent*> Found = Pawn ? Pawn->GetComponentsByClass(UFortNPCConversationParticipantComponent::StaticClass()) : TArray<UActorComponent*>();
+    return Found.Num() ? static_cast<UFortNPCConversationParticipantComponent*>(Found[0]) : nullptr;
+}
+static UFortPlayerConversationComponent* TPlayer(FNPlayer& P)
+{
+    const TArray<UActorComponent*> Found = NPc(P) ? reinterpret_cast<AActor*>(NPc(P))->GetComponentsByClass(UFortPlayerConversationComponent::StaticClass()) : TArray<UActorComponent*>();
+    return Found.Num() ? static_cast<UFortPlayerConversationComponent*>(Found[0]) : nullptr;
+}
+static void THave(const wchar_t* When, FNPlayer& P)
+{
+    UFortControllerComponent_InventoryService* const Bars = UFortControllerComponent_InventoryService::GetInventoryServiceComponent(NPc(P));
+    AFortPawn* const Pawn = TCharacters.Num() > TWho ? reinterpret_cast<AFortPawn*>(TCharacters[TWho].Get()) : nullptr;
+    const UFortPawnComponent_Convert* const Converted = Pawn ? UFortPawnComponent_Convert::Get(Pawn) : nullptr;
+    UFortQuestManager* const Quests = NPc(P)->GetQuestManager(ESubGame::GetAthena());
+    T15("%s: bars %d, in hand %s, quests of the match %d, character hired %d", When, Bars ? Bars->GetGlobalCurrencyBalance() : -1, *NHand(P), Quests ? static_cast<TArray<UFortQuestItem*>>(Quests->ActiveTransientQuests).Num() : -1,
+        Converted && static_cast<AFortPlayerState*>(Converted->ConverterPlayerState) ? 1 : 0);
+}
+static void TPick(UWorld* World)
+{
+    TArray<FString> Covered;
+    int32_t Count = 0, Ready = 0;
+    for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), AFortPlayerPawn::StaticClass()))
+    {
+        UFortNPCConversationParticipantComponent* const Component = TComponent(Actor);
+        if (!Component) { continue; }
+        ++Count;
+        Ready += Component->bCanStartConversation ? 1 : 0;
+        bool bNew = false;
+        FString Text;
+        const FGameplayTagContainer& Services = Component->SupportedServices;
+        for (int32_t I = 0; I < Services.GameplayTags.Num(); ++I)
+        {
+            const FString Tag = Services.GameplayTags[I].TagName.ToString();
+            Text = FString::Printf(L"%s %s", *Text, *Tag);
+            if (Component->bCanStartConversation && !Covered.Contains(Tag)) { bNew = true; Covered.Add(Tag); }
+        }
+        const FVector L = LocationOf(Actor);
+        T15("character %s at (%.0f, %.0f, %.0f) can talk %d entry %s:%s", *NameOf(reinterpret_cast<UObject*>(Actor)), L.X, L.Y, L.Z, Component->bCanStartConversation ? 1 : 0, *NameOf(reinterpret_cast<UObject*>(static_cast<UFortTandemCharacterData*>(Component->CharacterData))), *Text);
+        if (bNew) { TCharacters.Add(FWeakObjectPtr(reinterpret_cast<UObject*>(Actor))); }
+    }
+    T15("%s characters %d, ready %d, to talk to %d, kinds of service %d", Count > 0 && Ready == Count ? L"PASS" : L"FAIL", Count, Ready, TCharacters.Num(), Covered.Num());
+}
 static bool BossTour(UWorld* World, int32_t S)
 {
-    MAcknowledge(NH);
-    MAcknowledge(NA);
-    MPhase(World, 2);
-    static int32_t After = -1;
     FNPlayer& P = NH;
-    if (S == 1) { After = -1; MRoll(L"Loot_AthenaTreasure", 1000); }
-    if (S == 2) { MRoll(L"Loot_AthenaFloorLoot", 1000); }
-    if (S == 3) { MRoll(L"Loot_AthenaSupplyDrop", 300); MRoll(L"Loot_ApolloTreasure_Rare", 200); }
-    if (S == 4) { MRoll(L"Loot_Cosmos", 5); MRoll(L"Loot_ForagedItem_ZeroPoint", 5); MRoll(L"Loot_AthenaFlopper_High", 300); }
-    if (S == 5)
+    MAcknowledge(P);
+    MPhase(World, 2);
+    if (AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState()))) { if (GameState->HasWarmupCountdown()) { GameState->WarmupCountdownEndTime = World->GetTimeSeconds() + 300.0f; } }
+    if (S == 1) { T15("navigation data asked for: %d", UAthenaNavSystem::SpawnMissingPlayerBotNavigationData(World) ? 1 : 0); }
+    // The living world starts its characters a few a second: wait until their number stays the same for 10 s.
+    static int32_t TLast = -1, TSame = 0; static bool bTPicked = false;
+    if (S >= 2 && !bTPicked)
     {
-        NA.Login.Controller = FWeakObjectPtr(reinterpret_cast<UObject*>(ProbePlayer(World, NHome + FVector(2700.0f, 0.0f, 300.0f), 78)));
-        NA.bKeep = false; NA.Login.LandedAt = 0; NA.Login.GoneAt = -1; NA.bDrive = true;
-        ProbeLand(NActor(NA));
-        M15("orbs %d, crystals %d, H's abilities%s", MCount(World, L"BP_ZeroPoint", NHome, 0.0f), MCount(World, L"Pretzel_Shard", NHome, 0.0f), *ProbeAbilities(NActor(P)));
-        AActor* const Orb = NNearest(World, L"BP_ZeroPoint_2Point0", NHome);
-        MThing = FWeakObjectPtr(reinterpret_cast<UObject*>(Orb));
-        MCentre = Orb ? LocationOf(Orb) : FVector(6144.0f, 3072.0f, 0.0f);
-        // the orb hangs high over the crater: the ground is where the crystals stand
-        if (AActor* const Shard = NNearest(World, L"Pretzel_Shard", MCentre)) { MCentre.Z = LocationOf(Shard).Z; }
+        int32_t Count = 0;
+        for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), AFortPlayerPawn::StaticClass())) { Count += TComponent(Actor) ? 1 : 0; }
+        TSame = Count == TLast ? TSame + 1 : 0; TLast = Count;
+        if ((Count > 0 && TSame >= 10) || S == 100) { bTPicked = true; T15("picked at %d s", S); TPick(World); }
     }
-    if (!NHas(P)) { if (S % 10 == 0) { M15("FAIL H has no living pawn at %d", S); } return S < 200; }
-    if (S < 8) { return true; }
-    if (After < 0) { if (!MSandStep(World, S - 8)) { After = S + 2; } return true; }
-    const int32_t T = S - After;
-    // The orb: health and shield low, dropped into it.
-    if (T == 1 && NOf(MThing))
+    if (S == 12 && NHas(P))
     {
-        P.bKeep = false; NPawn(P)->SetHealth(40.0f); NPawn(P)->SetShield(0.0f);
-        NActor(P)->TeleportTo(LocationOf(NOf(MThing)) + FVector(0.0f, 0.0f, 1500.0f), P.Look);
-        MLine(L"above the orb", P);
-        for (int32_t I = 1; I <= 16; ++I) { NLater(0.5f * static_cast<float>(I), []() { MLine(L"orb", NH); }); }
+        UFortControllerComponent_InventoryService* const Bars = UFortControllerComponent_InventoryService::GetInventoryServiceComponent(NPc(P));
+        T15("%s 9000 bars to start with, conversation component %d", Bars && Bars->ModifyGlobalCurrency(9000) ? L"PASS" : L"FAIL", TPlayer(P) ? 1 : 0);
+        ProbeTake(NPc(P), L"/Game/Athena/Items/Weapons/WID_Assault_Auto_Athena_UC_Ore_T03.WID_Assault_Auto_Athena_UC_Ore_T03");
     }
-    if (T == 14) { NFill(P); P.bKeep = true; ProbeLand(NActor(P)); }
-    // A crystal prop dies, its crystal is used, the dash goes through a player's wall.
-    if (T == 16)
+    static bool bDying = false;
+    if (bDying)
     {
-        AActor* const Shard = NNearest(World, L"Pretzel_Shard", MCentre, L"NoDestroy");
-        if (Shard) { NBeside(P, Shard, 400.0f, 150.0f); MFrom = LocationOf(Shard); }
-        MThing = FWeakObjectPtr(reinterpret_cast<UObject*>(Shard));
+        int32_t Left = 0;
+        for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), AFortPlayerPawn::StaticClass())) { UFortNPCConversationParticipantComponent* const C = TComponent(Actor); Left += C ? static_cast<TArray<UConversationInstance*>>(C->Auth_Conversations).Num() : 0; }
+        T15("%s after the player's death %d talks are left", Left == 0 ? L"PASS" : L"FAIL", Left);
+        return false;
     }
-    if (T == 18 && NOf(MThing))
+    if (S < 14 || !bTPicked || !NHas(P)) { return S < 200; }
+    if (TWho >= TCharacters.Num() || TWho >= 14)
     {
-        // As a drop roll is a chance: ten props.
-        int32_t Killed = 0;
-        for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), AActor::StaticClass()))
+        // Who was hired comes along: the stand-in goes 30 m away and waits.
+        static int32_t F = 0;
+        if (F++ == 0) { const FVector L = LocationOf(NActor(P)); NPut(World, P, FVector(L.X + 3000.0f, L.Y, L.Z), 200.0f); }
+        if (F % 4 == 1)
         {
-            const FString Name = reinterpret_cast<UObject*>(Actor)->GetClass()->GetName();
-            if (Killed >= 10 || !Name.Contains(L"Pretzel_Shard") || Name.Contains(L"NoDestroy")) { continue; }
-            UFunction* const Kill = reinterpret_cast<UObject*>(Actor)->FindFunction(FName(L"ForceDeath"));
-            UAbilitySystemComponent* const System = ProbeSystem(Actor);
-            Reflection::FParams Params(Kill, true);
-            const bool bCalled = Kill && Params.Call(reinterpret_cast<UObject*>(Actor));
-            if (!bCalled && NPawn(P)->CurrentWeapon) { for (int32_t I = 0; I < 40 && ProbeHealth(Actor) > 0.0f; ++I) { ProbeHit(NPawn(P), NPawn(P)->CurrentWeapon, Actor); } }
-            M15("shard %s: called %d, system %d, health now %.0f", *Name, bCalled ? 1 : 0, System ? 1 : 0, ProbeHealth(Actor));
-            ++Killed;
+            for (const FWeakObjectPtr& Weak : TCharacters)
+            {
+                AFortPawn* const Pawn = reinterpret_cast<AFortPawn*>(Weak.Get());
+                UFortPawnComponent_Convert* const Converted = Pawn ? UFortPawnComponent_Convert::Get(Pawn) : nullptr;
+                if (!Converted || !static_cast<AFortPlayerState*>(Converted->ConverterPlayerState)) { continue; }
+                const FVector A = LocationOf(reinterpret_cast<AActor*>(Pawn)), B = LocationOf(NActor(P));
+                T15("hired %s: %.0f from the player, %d s, health %.0f", *NameOf(reinterpret_cast<UObject*>(Pawn)), FMath::Sqrt((A.X - B.X) * (A.X - B.X) + (A.Y - B.Y) * (A.Y - B.Y)), F, Pawn->GetHealth());
+            }
         }
+        if (F == 20) { T15("navmesh: %s", *UAthenaNavSystem::DescribePlayerBotTiles(World)); }
+        if (F < 60) { return true; }
+        static AActor* Last = nullptr;
+        if (F == 60) { for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), AFortPlayerPawn::StaticClass())) { UFortNPCConversationParticipantComponent* const C = TComponent(Actor); if (C && C->bCanStartConversation && !Last) { Last = Actor; } } if (Last) { NBeside(P, Last, 130.0f, 20.0f); } return true; }
+        if (F == 61 && Last) { NUse(P, Last, 1); T15("talks before the death: %d", static_cast<TArray<UConversationInstance*>>(TComponent(Last)->Auth_Conversations).Num()); P.bKeep = false; NPawn(P)->ForceKillWithReason(FGameplayTag{ FName(L"Gameplay.Damage.Physical") }, nullptr, nullptr); bDying = true; return true; }
+        T15("DONE, %d talks", TTalks); return false;
     }
-    if (T == 21)
+    AActor* const Character = reinterpret_cast<AActor*>(TCharacters[TWho].Get());
+    UFortNPCConversationParticipantComponent* const Component = TComponent(Character);
+    UFortPlayerConversationComponent* const Mine = TPlayer(P);
+    const auto NextCharacter = []() { ++TWho; TOption = 0; TAt = 0; };
+    if (!Character || !Component || !Mine) { T15("FAIL character or component gone"); NextCharacter(); return true; }
+    const int32_t T = TAt++;
+    if (T == 0)
     {
-        AActor* const Crystal = NNearest(World, L"CBGA_Athena_ZeroPoint", MFrom);
-        M15("%s crystals lying: %d", Crystal ? L"PASS" : L"FAIL", MCount(World, L"CBGA_Athena_ZeroPoint", MFrom, 0.0f));
-        MThing = FWeakObjectPtr(reinterpret_cast<UObject*>(Crystal ? Crystal : ProbeSpawn(World, L"/Game/Athena/Items/ForagedItems/ZeroPoint/CBGA_Athena_ZeroPoint.CBGA_Athena_ZeroPoint_C", NHome + FVector(600.0f, 0.0f, 60.0f))));
-        NBeside(P, NOf(MThing), 120.0f, 60.0f);
-    }
-    if (T == 23) { NUse(P, NOf(MThing), 0); }
-    if (T == 26)
-    {
-        M15("%s after the crystal: abilities%s", ProbeAbilities(NActor(P)).Contains(L"ZeroPoint_Dash") ? L"PASS" : L"FAIL no dash", *ProbeAbilities(NActor(P)));
-        NPut(World, P, NHome); P.Look = FRotator(0.0f, 0.0f, 0.0f); NPc(P)->SetControlRotation(P.Look);
-        NWall(World, NHome + FVector(400.0f, 0.0f, 0.0f), 0.0f);
-    }
-    if (T == 28)
-    {
-        MFrom = LocationOf(NActor(P));
-        P.Accel = FVector(2048.0f, 0.0f, 0.0f);
-        M15("dash: %d", BTry(P, L"GA_Athena_ZeroPoint_Dash_C") ? 1 : 0);
-        NLater(0.6f, []() { NH.Accel = FVector(0.0f, 0.0f, 0.0f); const FVector L = LocationOf(NActor(NH)); M15("%s dashed %.0f units, %.0f forward, the wall at 400", (L - MFrom).X > 450.0f ? L"PASS" : L"FAIL", (L - MFrom).Size(), (L - MFrom).X); });
-    }
-    if (T == 31) { ProbeTake(NPc(P), MZeroFish); }
-    if (T == 33) { M15("eat the zero point fish: %d", DPTry(P, L"GA_Athena_Flopper_Zero") ? 1 : 0); }
-    if (T == 37) { MLine(L"after the zero point fish", P); M15("abilities%s, fish left %d", *ProbeAbilities(NActor(P)), NCount(P, MZeroFish)); }
-    if (T == 38) { ProbeTake(NPc(P), MRiftFish); }
-    if (T == 40) { M15("eat the rift fish: %d", DPTry(P, L"GA_Athena_Rift_Flopper") ? 1 : 0); }
-    if (T == 42 || T == 44 || T == 46) { MLine(L"after the rift fish", P); M15("rift portals %d", MCount(World, L"RiftPortal_Item", NHome, 0.0f)); }
-    if (T == 48) { ProbeLand(NActor(P)); }
-    // Every new weapon at A, 700 units away.
-    const int32_t First = 52, Each = 7, W = (T - First) / Each, At = T >= First ? (T - First) % Each : -1;
-    if (T >= First && W < 8)
-    {
-        if (At == 0) { NFill(NA); NPut(World, P, NHome + FVector(1500.0f, 0.0f, 0.0f)); NPut(World, NA, NHome + FVector(2200.0f, 0.0f, 0.0f)); }
-        if (At == 1) { ProbeTake(NPc(P), MWeapons[W][0]); }
-        if (At == 3) { MFire(W); }
-        if (At == 5) { M15("abilities%s", *ProbeAbilities(NActor(P))); if (W == 6) { M15("melee: %d", DPTry(P, L"GA_Cosmos_MeleeAttack") ? 1 : 0); NLater(0.8f, []() { MLine(L"after the melee", NA); }); } }
-        if (At == 6) { ProbeDrop(NPc(P), MWeapons[W][0]); }
+        TWheel = -1;
+        T15("==== %s, option %d", *NameOf(reinterpret_cast<UObject*>(Character)), TOption);
+        if (!Component->bCanStartConversation) { T15("can't be talked to any more"); NextCharacter(); return true; }
+        NBeside(P, Character, 130.0f, 20.0f);
         return true;
     }
-    const int32_t J = T - First - Each * 8;
-    if (J == 1) { ProbeTake(NPc(P), MJetpack); }
-    if (J == 3) { MLine(L"with the jetpack", P); M15("abilities%s, fuel %.0f", *ProbeAbilities(NActor(P)), NAsk(NActor(P), L"Fuel")); M15("jump: %d", DPTry(P, L"GA_Cosmos_Jump") ? 1 : 0); }
-    if (J == 4) { M15("hover: %d", BTry(P, L"GA_Cosmos_Jelly_JumpHover_C") ? 1 : 0); }
-    if (J >= 4 && J < 8) { MLine(L"hovering", P); }
-    if (J == 8) { DPRelease(P); ProbeDrop(NPc(P), MJetpack); }
-    if (J == 10) { MLine(L"jetpack dropped", P); M15("DONE"); }
-    return J < 11;
+    if (T == 1) { THave(L"before", P); NUse(P, Character, 1); }
+    UConversationInstance* Talk = Mine->Auth_CurrentConversation;
+    if (T == 1) { T15("%s the talk starts by the interaction; character in it %d, active %d", Talk ? L"PASS" : L"FAIL", static_cast<TArray<UConversationInstance*>>(Component->Auth_Conversations).Num(), Component->bConversationModeActive ? 1 : 0); }
+    if (T == 1 && !Talk)
+    {
+        Reflection::FParams Params(FindObject<UFunction>(nullptr, L"/Script/CommonDialogueRuntime.ConversationLibrary:StartConversation"), true);
+        const auto Tag = [&](const wchar_t* Name) { return *reinterpret_cast<UObject*>(Component)->GetClass()->FindPropertyByName(FName(Name))->ContainerPtrToValuePtr<FGameplayTag>(reinterpret_cast<UObject*>(Component)); };
+        Params.Set(L"ConversationEntryTag", Tag(L"ConversationEntryTag")); Params.Set(L"Instigator", reinterpret_cast<AActor*>(NPc(P))); Params.Set(L"InstigatorTag", Tag(L"InteractorParticipantTag"));
+        Params.Set(L"Target", Character); Params.Set(L"TargetTag", Tag(L"SelfParticipantTag"));
+        Params.Call(UObject::StaticClass() ? FindObject<UClass>(nullptr, L"/Script/CommonDialogueRuntime.ConversationLibrary")->GetDefaultObject() : nullptr);
+        T15("started without the interaction: entry %s, mine %d", *Tag(L"ConversationEntryTag").TagName.ToString(), static_cast<UConversationInstance*>(Mine->Auth_CurrentConversation) ? 1 : 0);
+        Talk = Mine->Auth_CurrentConversation;
+        if (!Talk) { NextCharacter(); return true; }
+    }
+    if (!Talk) { T15("the talk is over after %d steps", T - 1); THave(L"after", P); ++TTalks; ++TOption; TAt = 0; if (TWheel >= 0 && TOption >= TWheel) { NextCharacter(); } return true; }
+    if (T > 9)
+    {
+        SM1Rpc(reinterpret_cast<UObject*>(Mine), L"RequestServerAbortConversation", [](Reflection::FParams&) { return true; });
+        T15("%s leaving ends it", static_cast<UConversationInstance*>(Mine->Auth_CurrentConversation) ? L"FAIL" : L"PASS");
+        THave(L"after", P); ++TTalks; ++TOption; TAt = 0; if (TWheel >= 0 && TOption >= TWheel) { NextCharacter(); } return true;
+    }
+    const auto& State = Talk->GetServerState();
+    UClass* const RegistryClass = UConversationRegistry::StaticClass();
+    (void)RegistryClass;
+    const FConversationContext Context = FConversationContext::CreateServerContext(Talk, nullptr);
+    UConversationNode* const Node = Context.ConversationRegistry ? Context.ConversationRegistry->GetRuntimeNodeFromGUID(Talk->GetCurrentNodeHandle().NodeGUID) : nullptr;
+    T15("step %d at %s, %d choices", T, *NameOf(reinterpret_cast<UObject*>(Node)), State.CurrentUserChoices.Num());
+    int32_t Take = -1;
+    bool bBack = false;
+    FString TakeType;
+    for (int32_t I = 0; I < State.CurrentUserChoices.Num(); ++I)
+    {
+        const FClientConversationOptionEntry& Entry = State.CurrentUserChoices[I];
+        FString Extra, Type;
+        for (const FConversationNodeParameterPair& Pair : Entry.ExtraData) { Extra = FString::Printf(L"%s %s=%s", *Extra, *Pair.Name, *Pair.Value); if (static_cast<const FString&>(Pair.Name) == L"Type") { Type = Pair.Value; } }
+        const bool bIsBack = Extra.Contains(L"Category.Back");
+        bBack |= bIsBack;
+        T15("   [%d] '%s' type %d%s", I, *UKismetTextLibrary::Conv_TextToString(Entry.ChoiceText), static_cast<int32_t>(Entry.ChoiceType), *Extra);
+        if (Take < 0 && !bIsBack && Entry.ChoiceType == EConversationChoiceType::UserChoiceAvailable && (T > 1 || !TTaken.Contains(Type))) { Take = I; TakeType = Type; }
+    }
+    if (T == 1) { TBuys = 0; if (Take >= 0 && State.CurrentUserChoices.Num() > 1) { TTaken.Add(TakeType); } }
+    // Back at the wheel, or bought twice, or nothing new here.
+    if (State.CurrentUserChoices.Num() > 0 && (Take < 0 || (T > 1 && !bBack) || (bBack && ++TBuys > 2))) { TWheel = T == 1 && Take < 0 ? 0 : 99; TAt = 10; return true; }
+    TWheel = 99;
+    FAdvanceConversationRequest Request;
+    if (Take >= 0) { Request.Choice = State.CurrentUserChoices[Take].ChoiceReference; }
+    T15("   takes %d", Take);
+    SM1Rpc(reinterpret_cast<UObject*>(Mine), L"ServerAdvanceConversation", [&](Reflection::FParams& Params) { return Params.Set(L"InChoicePicked", Request); });
+    return true;
 }
 // Once a second. The stand-in is H's place in the helpers: a pawn and a controller made here, no login, so no countdown.
 static void BossPlain(UWorld* World)
@@ -18778,7 +18846,7 @@ static void BossPlain(UWorld* World)
     const int32_t Phase = static_cast<uint8_t>(GameState->GamePhase);
     const bool bBus = Phase >= static_cast<int32_t>(static_cast<uint8_t>(EAthenaGamePhase::GetAircraft()));
     const bool bBots = static_cast<int32_t>(GameState->PlayerBotsLeft) > 0;
-    if (bBus || bBots || T > 520) { NLOG("BOSS STOP: %s", bBus ? L"the bus phase begins" : bBots ? L"Epic's bots are here" : L"the time is up"); NLOG("ALL DONE"); bDone = true; return; }
+    if (bBus || bBots || T > 700) { NLOG("BOSS STOP: %s", bBus ? L"the bus phase begins" : bBots ? L"Epic's bots are here" : L"the time is up"); NLOG("ALL DONE"); bDone = true; return; }
     if (T % 20 == 1) { NLOG("BOSS plain start, %d s: phase %d, playlist %s, guards %d", T, Phase, *NameOf(reinterpret_cast<UObject*>(GameState->GetCurrentPlaylist())), BGuards(World, L"Gasket").Num()); }
     if (T == 45) // for 1440map
     {
@@ -18794,12 +18862,41 @@ static void BossPlain(UWorld* World)
     {
         if (T < 60) { return; }
         if (!NFindHome(World)) { NLOG("BOSS FAIL no home"); NLOG("ALL DONE"); bDone = true; return; }
-        NH.Login.Controller = FWeakObjectPtr(reinterpret_cast<UObject*>(ProbePlayer(World, NHome + FVector(1500.0f, 0.0f, 300.0f), 77)));
+        // Accounts (-SM1H=, -SM1A=) have quests; without them it is the stand-in.
+        AFortGameModeAthena* const GameMode = Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode()));
+        for (FNPlayer* const P : { &NH, &NA })
+        {
+            const wchar_t* const Found = wcsstr(GetCommandLineW(), P->Login.Option);
+            if (Found && GameMode) { P->Login.Id = FString(Found + wcslen(P->Login.Option)).Left(32); SM1Login(World, GameMode, P->Login); }
+        }
+        if (!NPc(NH)) { NH.Login.Controller = FWeakObjectPtr(reinterpret_cast<UObject*>(ProbePlayer(World, NHome + FVector(1500.0f, 0.0f, 300.0f), 77))); }
         NH.bKeep = true; NH.Login.LandedAt = 0; NH.Login.GoneAt = -1; NH.bDrive = true; // ServerMove each frame: he falls and lands
         ProbeLand(NActor(NH));
         Begun = T;
     }
     if (NH.bKeep && NPawn(NH) && !NPawn(NH)->bIsDying) { NPawn(NH)->SetHealth(100.0f); }
+    const int32_t Since = T - Begun;
+    for (FNPlayer* const P : { &NH, &NA })
+    {
+        UObject* const PC = wcsstr(GetCommandLineW(), P->Login.Option) ? reinterpret_cast<UObject*>(NPc(*P)) : nullptr;
+        if (!PC) { continue; }
+        if (Since == 4) { SM1Rpc(PC, L"ServerSetClientHasFinishedLoading", [](Reflection::FParams& Params) { return Params.Set(L"bInHasFinishedLoading", true); }); SM1Rpc(PC, L"ServerLoadingScreenDropped", [](Reflection::FParams&) { return true; }); }
+        if (Since == 5) { SM1Rpc(PC, L"ServerReadyToStartMatch", [](Reflection::FParams&) { return true; }); }
+        AFortPlayerStateAthena* const State = SM1StateOf(NPc(*P));
+        if (Since == 8 && State && !NPawn(*P))
+        {
+            const uint8_t Team = P == &NH ? 77 : 78;
+            State->TeamIndex = EFortTeam{ Team }; State->SquadId = Team;
+            AActor* const Pawn = ProbeSpawn(World, L"/Game/Athena/PlayerPawn_Athena.PlayerPawn_Athena_C", NHome + FVector(100.0f * static_cast<float>(Team), 0.0f, 300.0f));
+            Reflection::FParams Params(PC->FindFunction(FName(L"Possess")), true);
+            if (Pawn && Params.Set(L"InPawn", Pawn)) { Params.Call(PC); }
+            if (NPawn(*P)) { NPawn(*P)->SetMaxHealth(100.0f); NPawn(*P)->SetHealth(100.0f); ProbeLand(NActor(*P)); }
+            AFortGameModeAthena* const GameMode = Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode()));
+            TArray<AFortPlayerControllerAthena*>& Alive = GameMode->AlivePlayers;
+            if (!Alive.Contains(NPc(*P))) { Alive.Add(NPc(*P)); }
+            NLOG("TALK %s has a pawn: %d", P->Login.Tag, NPawn(*P) ? 1 : 0);
+        }
+    }
     if (!BossTour(World, T - Begun)) { NLOG("ALL DONE"); bDone = true; }
 }
 

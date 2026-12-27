@@ -32,7 +32,7 @@ public:
     // False where the build's instance isn't laid out as below: no conversation starts there.
     static bool IsAvailable();
 
-private:
+public:
     struct FCheckpoint
     {
         FConversationBranchPoint ClientBranchPoint;

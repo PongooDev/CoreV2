@@ -75,6 +75,30 @@ static bool ModifyCurrency(const AFortPlayerControllerAthena* Player, int32_t De
     return Delta == 0 || (InventoryService && InventoryService->ModifyGlobalCurrency(Delta));
 }
 
+// The build keeps a native tag for each service (15.00 CL-14835335 0x2668250: Athena.Quests.TandemService.UpgradeWeapon,
+// SellItem, Hire, PlayerBounty, Intel, Duel) and no code that reads them, as the actions are stripped. The quests ask for a
+// ComplexCustom event with the service's tag among the source tags, and for a shotgun or a sniper rifle the upgraded
+// weapon's own tags with it. Best guess of the place: once the service is done.
+static void SendServiceStatEvent(const AFortPlayerControllerAthena* Player, const wchar_t* ServiceTag, const UFortItemDefinition* Item = nullptr)
+{
+    UFortQuestManager* const QuestManager = Player->GetQuestManager(ESubGame::GetAthena());
+    if (!QuestManager)
+    {
+        return;
+    }
+    FGameplayTagContainer SourceTags;
+    if (Item)
+    {
+        SourceTags.AppendTags(Item->GameplayTags);
+    }
+    SourceTags.AddTag(FGameplayTag{ FName(ServiceTag) });
+    const FGameplayTagContainer NoTargetTags;
+    bool QuestActive = false;
+    bool QuestCompleted = false;
+    QuestManager->SendComplexCustomStatEvent(nullptr, SourceTags, NoTargetTags, QuestActive, QuestCompleted, 1);
+    UE_LOG(LogFortConversation, Log, TEXT("%s's %s event: %s"), *Player->GetName(), ServiceTag, QuestActive ? (QuestCompleted ? TEXT("completes a quest") : TEXT("moves a quest")) : TEXT("no quest asks for it"));
+}
+
 TOptional<int32_t> UFortConversationTaskNode_Service::FindServicePrice(FName RowName, int32_t Level) const
 {
     using FFindServicePrice = TOptional<int32_t>* (*)(const UFortConversationTaskNode_Service*, TOptional<int32_t>*, FName, int32_t);
@@ -245,6 +269,7 @@ FConversationTaskResult UFortConversationTaskNode_SellItem::ExecuteTaskNode_Impl
     UE_LOG(LogFortConversation, Log, TEXT("%s buys %s x%d for %d bars, %d left"), *Player->GetName(), *Memory->ItemDefinition->GetName(), Memory->StackSize, Price.GetValue(), Memory->Remaining);
     // What doesn't fit into the inventory lies at the player's feet.
     UFortKismetLibrary::K2_GiveItemToPlayer(Player, Memory->ItemDefinition, Memory->StackSize, true, 1, true, true);
+    SendServiceStatEvent(Player, L"Athena.Quests.TandemService.SellItem");
     return AdvanceConversation();
 }
 
@@ -294,6 +319,7 @@ FConversationTaskResult UFortConversationTaskNode_UpgradeItem::ExecuteTaskNode_I
         }
     }
     UE_LOG(LogFortConversation, Log, TEXT("%s has %s upgraded to %s for %d bars"), *Player->GetName(), *Weapon->GetName(), *Upgraded->GetName(), Price.GetValue());
+    SendServiceStatEvent(Player, L"Athena.Quests.TandemService.UpgradeWeapon", Upgraded);
     return AdvanceConversation();
 }
 
@@ -315,6 +341,7 @@ FConversationTaskResult UFortConversationTaskNode_HireNPC::ExecuteTaskNode_Imple
         return ReturnToCurrentClientChoice();
     }
     UE_LOG(LogFortConversation, Log, TEXT("%s hires %s for %d bars"), *Player->GetName(), *Character->GetName(), Price.GetValue());
+    SendServiceStatEvent(Player, L"Athena.Quests.TandemService.Hire");
     return AdvanceConversation();
 }
 
@@ -323,13 +350,15 @@ FConversationTaskResult UFortConversationTaskNode_HireNPC::ExecuteTaskNode_Imple
 FConversationTaskResult UFortConversationTaskNode_DuelNPC::ExecuteTaskNode_Implementation(const FConversationContext& Context) const
 {
     AActor* const Character = UFortConversationContextLibrary::GetParticipantActorNPC(Context);
-    AFortPawn* const Challenger = GetPlayerPawn(GetPlayer(Context));
+    const AFortPlayerControllerAthena* const Player = GetPlayer(Context);
+    AFortPawn* const Challenger = GetPlayerPawn(Player);
     if (!Character || !Challenger)
     {
         return ReturnToCurrentClientChoice();
     }
     UFortAffiliationFunctionLibrary::ChangeAttitudeBetweenActors(reinterpret_cast<UObject*>(Character), Character, reinterpret_cast<AActor*>(Challenger), EFortFactionAttitude::GetHostile());
     UE_LOG(LogFortConversation, Log, TEXT("%s duels %s"), *Challenger->GetName(), *Character->GetName());
+    SendServiceStatEvent(Player, L"Athena.Quests.TandemService.Duel");
     return AdvanceConversation();
 }
 
@@ -437,6 +466,7 @@ FConversationTaskResult UFortConversationTaskNode_FindActorByClass::ExecuteTaskN
         Markers->AddServerMarker(Actor, bShowToSquad, bShowMarkerDetails);
     }
     UE_LOG(LogFortConversation, Log, TEXT("%s learns of %d places for %d bars"), *Player->GetName(), FoundActors.Num(), Price);
+    SendServiceStatEvent(Player, L"Athena.Quests.TandemService.Intel");
     return AdvanceConversation();
 }
 
@@ -464,5 +494,6 @@ FConversationTaskResult UFortConversationTaskNode_GrantPlayerBounty::ExecuteTask
         return ReturnToCurrentClientChoice();
     }
     ModifyCurrency(Player, -BountyPrice.GetValue());
+    SendServiceStatEvent(Player, L"Athena.Quests.TandemService.PlayerBounty");
     return AdvanceConversation();
 }

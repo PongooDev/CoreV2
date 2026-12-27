@@ -19,6 +19,7 @@ bool UPlayspaceGameStateComponent_PlayerSpawningManager::QueueUserToSpawn(const 
     FStructOnScope InfoOnScope(SpawningComponent ? FPlayspaceSpawningInfo::StaticStruct() : nullptr);
     if (!InfoOnScope.IsValid())
     {
+        UE_LOG(LogPlayspaceSpawning, Warning, TEXT("QueueUserToSpawn: %s has no PlayerSpawning component, %s gets no pawn"), *GetNameSafe(Playspace), *GetNameSafe(static_cast<AController*>(User.ControllerCached)));
         return false;
     }
     FPlayspaceSpawningInfo& SpawningInfo = *reinterpret_cast<FPlayspaceSpawningInfo*>(InfoOnScope.GetStructMemory());

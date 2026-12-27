@@ -3,6 +3,7 @@
 #include "Log.h"
 #include "../../ThirdParty/MinHook/src/hde/hde64.h"
 
+#include <atomic>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -108,6 +109,9 @@ static bool Write(std::wstring_view Name, void* Address, std::span<const uint8_t
     return true;
 }
 
+// Set once EnableAll's detours are in: one that is made later goes in by itself. The server's only: the client DLLs keep theirs as they were.
+static std::atomic<bool> bDetoursEnabled = false;
+
 static bool EnableDetours()
 {
     const MH_STATUS Status = MH_EnableHook(MH_ALL_HOOKS);
@@ -116,6 +120,9 @@ static bool EnableDetours()
         Log::Error(L"Hooks: MH_EnableHook failed ({})", static_cast<int32_t>(Status));
         return false;
     }
+#if WITH_SERVER_CODE
+    bDetoursEnabled = true;
+#endif
     return true;
 }
 
@@ -165,7 +172,19 @@ bool Hooks::Detour(std::wstring_view Name, void* Target, void* Replacement, void
         return false;
     }
 
-    Log::Info(L"Hook {}: detour at 0x{:X}", Name, reinterpret_cast<uintptr_t>(Target));
+    // The server's hooks of the first frame with the map come after EnableAll. Party Royale's (#1241) were made and
+    // logged there, but never ran.
+    if (bDetoursEnabled)
+    {
+        const MH_STATUS EnableStatus = MH_EnableHook(Target);
+        if (EnableStatus != MH_OK)
+        {
+            Log::Error(L"Hook {}: MH_EnableHook failed ({})", Name, static_cast<int32_t>(EnableStatus));
+            return false;
+        }
+    }
+
+    Log::Info(L"Hook {}: detour at 0x{:X}{}", Name, reinterpret_cast<uintptr_t>(Target), bDetoursEnabled ? L", enabled" : L"");
     return true;
 }
 

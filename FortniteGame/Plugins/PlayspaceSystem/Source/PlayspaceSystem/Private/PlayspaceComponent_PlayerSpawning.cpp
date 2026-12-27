@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "PlayspaceComponent_PlayerSpawning.h"
 #include "Finder.h"
+#include "GameFramework/Controller.h"
 #include "Hooks.h"
 #include "Logging/LogMacros.h"
 #include "ObjectLayout.h"
@@ -30,6 +31,10 @@ void UPlayspaceComponent_PlayerSpawning::OnPlayspaceUserAdded(FPlayspaceUser& Ad
         if (UPlayspaceGameStateComponent_PlayerSpawningManager* const Manager = UPlayspaceLibrary::GetPlayspacePlayerSpawningManager(this))
         {
             Manager->QueueUserToSpawn(Playspace, AddedUser);
+        }
+        else
+        {
+            UE_LOG(LogPlayspace, Warning, TEXT("OnPlayspaceUserAdded: the game state has no PlayerSpawningManager, %s gets no pawn"), *GetNameSafe(static_cast<AController*>(AddedUser.ControllerCached)));
         }
     }
 #endif

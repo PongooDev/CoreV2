@@ -6,6 +6,7 @@
 
 namespace Hooks
 {
+    /// <summary>Goes in with EnableAll, or at once when that has run.</summary>
     bool Detour(std::wstring_view Name, void* Target, void* Replacement, void** Original);
     bool SwapVTable(std::wstring_view Name, void** VTable, int32_t Index, void* Replacement, void** Original = nullptr);
     bool RedirectCall(std::wstring_view Name, uint8_t* CallSite, void* Destination);

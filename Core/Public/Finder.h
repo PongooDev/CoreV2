@@ -1005,6 +1005,9 @@ namespace Finder
     // match (AFortGameModeAthena::CleanupLatePlayerRespawnAttempt), where it is stripped (9.41 to 12.61). Null on a build that
     // keeps it (9.00).
     uint8_t* PawnPendingDestroyRemovalCall();
+    // AFortPlayerPawnAthena::HandleDeath's stripped call of AFortMinigame::SetTimeAliveStat(AController*, float) (21.40's
+    // name, 0x14914EA13), null where it isn't found.
+    uint8_t* HandleDeathSetTimeAliveStatCall();
     // The same stripped call in AFortPlayerControllerAthena::FixupInvalidRespawnStats, which the respawn invalidation
     // watcher reaches once a waiting player's respawn is no longer allowed: read through the watcher's start that
     // StrippedAthenaPawnDiedIndex resolved (its first lea is the watcher, whose last branch is FixupInvalidRespawnStats).

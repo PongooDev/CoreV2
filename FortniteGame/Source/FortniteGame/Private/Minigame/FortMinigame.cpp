@@ -140,6 +140,8 @@ static int32_t JoinInProgressTypeOffset = -1;
 // [rdi+0B0Ch] at 0x1ECC65A, a 0-based bucket): the struct's JoinInProgressTeam, reflected from 12.10. -1 before.
 static int32_t JoinInProgressTeamOffset = -1;
 static bool bTimeAliveRestored = false;
+// AFortPlayerPawnAthena::HandleDeath's own call reaches SetTimeAliveStat, so the count of a death doesn't set it too.
+static bool bTimeAliveSetByHandleDeath = false;
 static bool bVoiceRestored = false;
 static bool bClassSlotsRestored = false;
 static void (*SetupGameRules)(AFortMinigame* This, bool bPreview) = nullptr;
@@ -194,6 +196,7 @@ static bool SetClassSlotForPlayerDelayCall(AFortMinigame* This, AFortPlayerState
 static bool SetClassSlotForPlayerClearItemsCall(AFortMinigame* This, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, bool bClearAllItems, float ClassSwitchDelay);
 static void SetDefaultClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState);
 static void RecordTimeAliveOnDeath(AFortMinigame* Minigame, AFortPlayerState* PlayerState);
+static void SetTimeAliveStatCall(AFortMinigame* This, AController* Controller, float TimeAliveSeconds);
 static void BindGameEvents(AFortMinigame* Minigame);
 
 // The build's shared empty exec: the one exec many UFunctions have is the empty native the build gives the
@@ -863,7 +866,7 @@ void AFortMinigame::NotifyStatEvent(uint8_t Type, UObject* TargetObject, AFortPl
                     AddStatToPlayerBucket(BucketIndex, Filter, Count);
                 }
             }
-            if (bTimeAliveRestored && PlayerState && Filter == static_cast<UClass*>(PlayerDeathsStatFilter))
+            if (bTimeAliveRestored && !bTimeAliveSetByHandleDeath && PlayerState && Filter == static_cast<UClass*>(PlayerDeathsStatFilter))
             {
                 RecordTimeAliveOnDeath(this, PlayerState);
             }
@@ -2594,6 +2597,15 @@ void AFortMinigame::HookLapTimeNative()
     }
     TimeAlive->SetNativeFunc(&execSetTimeAliveStat);
     bTimeAliveRestored = true;
+    if (uint8_t* const Call = Finder::HandleDeathSetTimeAliveStatCall())
+    {
+        bTimeAliveSetByHandleDeath = Hooks::RedirectCall(L"AFortPlayerPawnAthena::HandleDeath -> AFortMinigame::SetTimeAliveStat", Call, reinterpret_cast<void*>(&SetTimeAliveStatCall));
+    }
+    if (bTimeAliveSetByHandleDeath)
+    {
+        UE_LOG(LogMinigame, Log, TEXT("Hook AFortMinigame::SetTimeAliveStat: native, set by AFortPlayerPawnAthena::HandleDeath"));
+        return;
+    }
     UE_LOG(LogMinigame, Log, TEXT("Hook AFortMinigame::SetTimeAliveStat: native, set as the game counts a player's elimination%s"), NotifyStatEventOG ? L"" : L" (NotifyStatEvent's adds aren't restored: no elimination reaches it)");
 #endif
 }
@@ -2647,7 +2659,13 @@ DEFINE_FUNCTION(AFortMinigame::execSetTimeAliveStat)
     P_NATIVE_END;
 }
 
-// Core's moment for SetTimeAliveStat: the player's death as the game counts it (PlayerDeathsStatFilter in NotifyStatEvent).
+// AFortPlayerPawnAthena::HandleDeath's call: the shorter of the game's time and the pawn's, so a respawned player's is that life.
+static void SetTimeAliveStatCall(AFortMinigame* This, AController* Controller, float TimeAliveSeconds)
+{
+    This->SetTimeAliveStat(Controller ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(Controller)) : nullptr, TimeAliveSeconds);
+}
+
+// Where HandleDeath's call isn't found: the player's death as the game counts it (PlayerDeathsStatFilter in NotifyStatEvent).
 static void RecordTimeAliveOnDeath(AFortMinigame* Minigame, AFortPlayerState* PlayerState)
 {
 #if WITH_SERVER_CODE

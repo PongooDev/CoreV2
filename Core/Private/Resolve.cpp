@@ -22158,6 +22158,43 @@ uint8_t* Finder::PawnPendingDestroyRemovalCall()
     return nullptr;
 }
 
+uint8_t* Finder::HandleDeathSetTimeAliveStatCall()
+{
+    // 21.40: SetTimeAliveStat(Controller, FMath::Min(World->GetTimeSeconds() - MinigameStartTime, GetGameTimeSinceCreation())).
+    // The one function of the Athena pawn's vtable with a stub call whose third argument was just moved from another xmm
+    // register after a minss: 15.10 (CL-15014719) 0x219EBA5 "movaps xmm2, xmm6; mov rdx, rbx; mov rcx, r15; call", 15.00
+    // 0x2129065, 14.60 0x212BAD5, 14.00 0x1FD5E6B, 13.00 0x1E0E17C, 12.21 0x192CA8D, 11.21 0x1458D64.
+    uintptr_t Found = 0;
+    FirstVTableIndexWhere(CdoVTable(L"/Script/FortniteGame.FortPlayerPawnAthena"), [&Found](uintptr_t Entry)
+    {
+        const uintptr_t End = Finder::FunctionStart(Entry) == Entry ? Finder::FunctionEnd(Entry) : 0;
+        for (const auto& [Site, Target] : End ? Finder::DirectCalls(Entry, End) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            if (Site < Entry + 0x60 || !Finder::IsStubFunction(Target))
+            {
+                continue;
+            }
+            bool bMovesFloat = false;
+            for (uintptr_t Move = Site - 12; Move + 3 <= Site; ++Move)
+            {
+                bMovesFloat |= Byte(Move) == 0x0F && Byte(Move + 1) == 0x28 && (Byte(Move + 2) & 0xF8) == 0xD0;
+            }
+            for (uintptr_t Min = Site - 0x60; bMovesFloat && Min + 4 <= Site; ++Min)
+            {
+                // minss, with or without a REX prefix.
+                const uintptr_t Opcode = Min + ((Byte(Min + 1) & 0xF0) == 0x40 ? 2 : 1);
+                if (Byte(Min) == 0xF3 && Byte(Opcode) == 0x0F && Byte(Opcode + 1) == 0x5D)
+                {
+                    Found = Site;
+                    return true;
+                }
+            }
+        }
+        return false;
+    });
+    return reinterpret_cast<uint8_t*>(Found);
+}
+
 uint8_t* Finder::FixupInvalidRespawnStatsRemovalCall()
 {
     // StartRespawnInvalidationWatcher (12.61 0xFFFF80099AA1B780, 12.00 0xFFFF8008903F8C40, 11.31 0xFFFF8008916C21B0, 10.40

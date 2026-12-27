@@ -14,6 +14,22 @@ public:
     TArray<FString> CreateTableFromOtherTable(const UCurveTable* InTable);
 };
 
+// From UE 4.21's engine, as UCompositeDataTable.
+class UCompositeCurveTable : public UCurveTable
+{
+    DefineUnrealClass(UCompositeCurveTable, Engine)
+
+public:
+    DefineUProperty(TArray<UCurveTable*>, ParentTables)
+
+    static bool HasParentTables() { return StaticClass() && Member_ParentTables.IsAvailable(); }
+
+    // Fills the table from its ParentTables again.
+    void UpdateCachedRowMap(bool bWarnOnInvalidChildren);
+    // Whether one of its ParentTables is a composite too.
+    bool HasCompositeParent();
+};
+
 struct FCurveTableRowHandle
 {
     DefineUnrealStruct(FCurveTableRowHandle, Engine)

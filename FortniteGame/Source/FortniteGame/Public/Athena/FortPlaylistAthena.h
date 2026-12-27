@@ -11,6 +11,7 @@
 #include "UObject/AssetPtr.h"
 #include "UObject/Object.h"
 
+class UCurveTable;
 class UDataTable;
 class UFortSupplyDropInfo;
 class UPlaylistUserOptions;
@@ -101,8 +102,10 @@ public:
     TArray<FString> GetAdditionalLevelServerOnlyPackageNames() const;
     DefineUProperty(TArray<TAssetPtr<UFortSupplyDropInfo>>, SupplyDropInfoList)
     static bool HasSupplyDropInfoList() { return Member_SupplyDropInfoList.IsAvailable(); }
+    DefineUProperty(TAssetPtr<UCurveTable>, GameData)
     DefineUProperty(TAssetPtr<UDataTable>, LootTierData)
     DefineUProperty(TAssetPtr<UDataTable>, LootPackages)
+    static bool HasGameData() { return Member_GameData.IsAvailable(); }
     static bool HasLootTables() { return Member_LootTierData.IsAvailable() && Member_LootPackages.IsAvailable(); }
     static ptrdiff_t LootTierDataOffset() { return Member_LootTierData.GetOffsetChecked(); }
     static ptrdiff_t LootPackagesOffset() { return Member_LootPackages.GetOffsetChecked(); }

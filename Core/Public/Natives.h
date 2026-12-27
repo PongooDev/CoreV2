@@ -141,6 +141,7 @@ struct FGameplayAbilitySpec;
 struct FGameplayAbilitySpecHandle;
 struct FActiveGameplayEffectHandle;
 struct FGameplayEventData;
+class UCompositeCurveTable;
 class UCurveTable;
 class UDataTable;
 class UWorld;
@@ -1194,6 +1195,8 @@ namespace Natives
     inline void (*AFortGameModeAthena_ApplyPlaylistDataTables)(AFortGameModeAthena* This) = nullptr;
     // Found with it. Returns Result, which it constructs.
     inline TArray<FString>* (*UCurveTable_CreateTableFromOtherTable)(UCurveTable* This, TArray<FString>* Result, const UCurveTable* InTable) = nullptr;
+    // Found with it, by the only use of its text namespace (7.40 to 15.10).
+    inline void (*UCompositeCurveTable_UpdateCachedRowMap)(UCompositeCurveTable* This, bool bWarnOnInvalidChildren) = nullptr;
     // From 3.0 (Finder::ResolvePoiVolumeLive): the two calls that make a POI volume's body in
     // AFortPoiVolume::PostInitializeComponents (3.0 0x9FDF20): FInitBodySpawnParams' constructor (0x21F5570) and
     // FBodyInstance::InitBody (0x2206250).

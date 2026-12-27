@@ -17414,6 +17414,13 @@ bool Finder::ResolvePlaylistDataTablesLive()
     {
         Log::Info(L"Finder: UCurveTable::CreateTableFromOtherTable at 0x{:X}", reinterpret_cast<uintptr_t>(Natives::UCurveTable_CreateTableFromOtherTable) - Finder::ImageBase());
     }
+    // UCompositeCurveTable::UpdateCachedRowMap (15.10 0x4D6C110): the loop error's text namespace (UCompositeDataTable's is another).
+    const std::vector<uintptr_t> LoopRefs = Finder::StringRefs(L"CompositeCurveTables");
+    if (const uintptr_t Update = LoopRefs.size() == 1 ? Finder::FunctionStart(LoopRefs[0]) : 0)
+    {
+        Natives::UCompositeCurveTable_UpdateCachedRowMap = reinterpret_cast<decltype(Natives::UCompositeCurveTable_UpdateCachedRowMap)>(Update);
+        Log::Info(L"Finder: UCompositeCurveTable::UpdateCachedRowMap at 0x{:X}", Update - Finder::ImageBase());
+    }
     return true;
 }
 

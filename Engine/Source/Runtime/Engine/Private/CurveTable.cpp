@@ -15,6 +15,27 @@ TArray<FString> UCurveTable::CreateTableFromOtherTable(const UCurveTable* InTabl
     return Problems;
 }
 
+void UCompositeCurveTable::UpdateCachedRowMap(bool bWarnOnInvalidChildren)
+{
+    if (Natives::UCompositeCurveTable_UpdateCachedRowMap)
+    {
+        Natives::UCompositeCurveTable_UpdateCachedRowMap(this, bWarnOnInvalidChildren);
+    }
+}
+
+bool UCompositeCurveTable::HasCompositeParent()
+{
+    const TArray<UCurveTable*>& Parents = ParentTables;
+    for (UCurveTable* const Parent : Parents)
+    {
+        if (Parent && Parent->IsA(UCompositeCurveTable::StaticClass()))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool FCurveTableRowHandle::Eval(float XValue, float* YValue, const wchar_t* ContextString) const
 {
     (void)ContextString;

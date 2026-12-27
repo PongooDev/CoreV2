@@ -79,6 +79,7 @@
 #include "Building/BuildingSMActor.h"
 #include "Configuration.h"
 #include "CoreGlobals.h"
+#include "Engine/CurveTable.h"
 #include "Engine/DataTable.h"
 #include "Engine/EngineTypes.h"
 #include "Engine/Level.h"
@@ -4437,6 +4438,25 @@ static void AddGameFeatureLootTable(FScriptArray& OutTables, const TAssetPtr<UDa
     Element->WeakPtr = reinterpret_cast<const UObject*>(Table);
 }
 
+// The game applies a playlist's tables once and Core again for the match's playlist (ApplyMatchPlaylist). The first time changes AthenaGameData,
+// so every composite on it fills itself again, and tells the composites on it as it is emptied, before it has its rows: a GameData whose
+// parent is a composite too is left with its own rows alone. The second time then took AthenaGameData's 2920 rows and gave it 109: Snowdown
+// Shuffle's Shockwave (15.10, AthenaCompositeGD_PhosphorusWipeout on AthenaCompositeGD_Phosphorus) had no storm circles, and its warmup ended
+// in no phase. So such a table is filled from its parents, which have their rows by now.
+static void UpdateNestedGameData(AFortGameModeAthena* GameMode)
+{
+    const AFortGameStateAthena* const GameState = UCompositeCurveTable::HasParentTables() && UFortPlaylistAthena::HasGameData() && AFortGameStateAthena::HasCurrentPlaylist()
+        ? AthenaGameStateOf(GameMode) : nullptr;
+    UFortPlaylistAthena* const Playlist = GameState ? GameState->GetCurrentPlaylist() : nullptr;
+    UCurveTable* const GameData = Playlist ? Playlist->GameData.LoadSynchronous() : nullptr;
+    UCompositeCurveTable* const Composite = GameData && GameData->IsA(UCompositeCurveTable::StaticClass()) ? static_cast<UCompositeCurveTable*>(GameData) : nullptr;
+    if (Composite && Composite->HasCompositeParent())
+    {
+        Composite->UpdateCachedRowMap(false);
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s is filled from its parents again before it is applied"), *Composite->GetName());
+    }
+}
+
 // The client build's ApplyPlaylistDataTables ends with the active plugins' data (14.00 0x26105C0) and an empty loop over
 // it. Best guess of the loop: the plugins' tables for the playlist, which their data names by playlist tag (14.00's
 // HighTower: the Stark drones' Loot_HighTowerDrone, Battle Royale's own Bramble Shield and Doom values). The world's
@@ -4455,6 +4475,7 @@ void AFortGameModeAthena::ApplyPlaylistDataTables()
     {
         FeatureData->ApplyPlaylistGameData(PlaylistTags);
     }
+    UpdateNestedGameData(this);
     Natives::AFortGameModeAthena_ApplyPlaylistDataTables(this);
     if (!PluginManager)
     {

@@ -265,6 +265,10 @@ public:
     // with the matchmaking service; before 5.0 AFortGameMode's (AFortGameSessionDedicated) does.
     TSubclassOf<AGameSession> GetGameSessionClass() const;
 
+    // Server: AFortGameSessionDedicated::CheckForPossibleIdleRestart asks (after a hotfix, a data asset update or a graceful
+    // shutdown request) before it restarts a session that hasn't started and has nobody in its zone.
+    bool ShouldWaitToRestart() const;
+
     // The loot tier group Battle Royale rolls in place of a container's or building's own (None: no loot).
     FName RedirectLootTierGroup(FName TierGroup);
 

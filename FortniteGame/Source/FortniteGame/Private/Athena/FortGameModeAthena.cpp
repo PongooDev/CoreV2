@@ -2647,6 +2647,26 @@ static UPartyBeaconState* BeaconStateOf(AFortGameModeAthena* GameMode)
     return Beacon ? static_cast<UPartyBeaconState*>(Beacon->State) : nullptr;
 }
 
+// Stripped to "return false" in every build (21.40 0x148FE07B0), so this body is a best guess. For Battle Royale the check
+// restarts even with reservations (its NumReservations is only tested for the other game modes), so the game mode is what
+// can hold it back: here while the matchmaking service's players have a place and are still on their way, whom a restart
+// would send back to the menu. The match's end restarts the server anyway.
+bool AFortGameModeAthena::ShouldWaitToRestart() const
+{
+#if WITH_SERVER_CODE
+    const UPartyBeaconState* const State = UPartyBeaconState::IsReflected() ? BeaconStateOf(const_cast<AFortGameModeAthena*>(this)) : nullptr;
+    for (int32_t TeamIdx = 0; State && TeamIdx < State->NumTeams; ++TeamIdx)
+    {
+        if (State->GetNumPlayersOnTeam(TeamIdx) > 0)
+        {
+            UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: no restart now, players with a reservation are on their way"));
+            return true;
+        }
+    }
+#endif
+    return false;
+}
+
 // The most players a match on this server can have: the playlist's teams, the reservation beacon's NumTeams x
 // NumPlayersPerTeam (GetMaxTeamInfoForPlaylist's, 1.10 0x7EA1F0: 100 x 1, 2 or 4, and 50v50's 2 x 50; the beacon has
 // them from the server's start and again when the match is assigned, "Reconfiguring to team count (2), team size

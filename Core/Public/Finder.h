@@ -810,6 +810,9 @@ namespace Finder
     // (5.41 0x100F1D1, 15.10 0x29CC49A), with Natives::UFortRegisteredPlayerInfo_KickedFromSessionReasonOffset set. Null where
     // either isn't there: before 8.51 NotifyLogout doesn't read the reason.
     uint8_t* ResolveMarkKicked(ptrdiff_t MyPlayerInfoOffset);
+    // AFortGameSessionDedicated::CheckForPossibleIdleRestart's call of the stripped AFortGameModeAthena::ShouldWaitToRestart
+    // (8.51 0x151F404, 15.10 0x29B7AF7). Null where it isn't there.
+    uint8_t* ShouldWaitToRestartCall();
     // Natives::AGameSession_GetSessionJoinabilityIndex and UpdateSessionJoinabilityIndex, Online_GetSessionInterface and
     // IOnlineSession_GetSessionSettingsIndex. MaxPlayersOffset is AGameSession::MaxPlayers'.
     bool ResolveSessionJoinabilityLive(ptrdiff_t MaxPlayersOffset);

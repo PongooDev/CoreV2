@@ -2,6 +2,7 @@
 #include "Online/FortGameSession.h"
 #include "Online/FortGameSessionDedicated.h"
 #include "Online/FortPartyBeaconHost.h"
+#include "Athena/FortGameModeAthena.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "HAL/IConsoleManager.h"
@@ -37,6 +38,11 @@ namespace
 static void MarkKickedCall(UFortRegisteredPlayerInfo* PlayerInfo, EFortKickReason Reason)
 {
     PlayerInfo->MarkKicked(Reason);
+}
+
+static bool ShouldWaitToRestartCall(const AFortGameModeAthena* GameMode)
+{
+    return GameMode->ShouldWaitToRestart();
 }
 
 static FVerifyAuthOriginal VerifyAuthOriginals[8];
@@ -81,6 +87,11 @@ void AFortGameSession::HookCallSites()
     if (uint8_t* const Call = Finder::ResolveMarkKicked(MyPlayerInfo))
     {
         Hooks::RedirectCall(L"AFortGameSession::KickPlayer -> UFortRegisteredPlayerInfo::MarkKicked", Call, reinterpret_cast<void*>(&MarkKickedCall));
+    }
+    uint8_t* const RestartCall = AFortGameModeAthena::StaticClass() ? Finder::ShouldWaitToRestartCall() : nullptr;
+    if (RestartCall)
+    {
+        Hooks::RedirectCall(L"AFortGameSessionDedicated::CheckForPossibleIdleRestart -> AFortGameModeAthena::ShouldWaitToRestart", RestartCall, reinterpret_cast<void*>(&ShouldWaitToRestartCall));
     }
 #endif
 }

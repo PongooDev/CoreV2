@@ -26053,6 +26053,18 @@ uint8_t* Finder::ResolveMarkKicked(ptrdiff_t MyPlayerInfoOffset)
     return Call;
 }
 
+uint8_t* Finder::ShouldWaitToRestartCall()
+{
+    // Its one stripped call ("xor al, al; ret"), on the game mode once that is an AFortGameModeAthena.
+    const uintptr_t Check = Finder::FunctionStart(First(Finder::StringRefs(L"CheckForPossibleIdleRestart [%s] NumInZonePlayers: %d NumLobbyConnections: %d NumReservations: %d")));
+    uint8_t* const Call = StrippedCallIn(Check, [](uintptr_t Target) { return IsInText(Target) && (Finder::BodyIs(Target, { 0x32, 0xC0, 0xC3 }) || Finder::BodyIs(Target, { 0x33, 0xC0, 0xC3 })); });
+    if (Call)
+    {
+        Log::Info(L"Finder: CheckForPossibleIdleRestart 0x{:X}, its ShouldWaitToRestart call at 0x{:X}", Check - Finder::ImageBase(), reinterpret_cast<uintptr_t>(Call) - Finder::ImageBase());
+    }
+    return Call;
+}
+
 bool Finder::ResolveSessionJoinabilityLive(ptrdiff_t MaxPlayersOffset)
 {
     static bool bSearched = false;

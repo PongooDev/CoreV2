@@ -18806,18 +18806,21 @@ static bool BossTour(UWorld* World, int32_t S)
             if (F == 45 || F == 70) { NBeside(P, Hired, 2500.0f, 20.0f); }
             if (F % 4 == 0) { Watch(L"hired", Hired); TBrain(World, Hired); if (F >= 76 && NPawn(NA)) { T15("   the enemy A: lowest health %.0f, now %.0f", NA.MinHealth, NHp(NA)); } }
             if (F == 76 && NPawn(NA)) { NFill(NA); NBeside(NA, Hired, 900.0f, 20.0f); }
+            if (F >= 76 && NPawn(NA)) { NPawn(NA)->bCanBeDamaged = true; reinterpret_cast<AFortPawn*>(Hired)->bCanBeDamaged = true; }
+            if (F == 86 && NPawn(NA)) { T15("   A shoots the hired one: %d", ProbeHit(NPawn(NA), NPawn(NA)->CurrentWeapon, Hired) ? 1 : 0); }
             return true;
         }
         if (F == 100 && Fresh) { NBeside(P, Fresh, 130.0f, 20.0f); return true; }
         if (F == 101 && Fresh)
         {
             NUse(P, Fresh, 1); const int32_t Talks = static_cast<TArray<UConversationInstance*>>(TComponent(Fresh)->Auth_Conversations).Num();
+            reinterpret_cast<AFortPawn*>(Fresh)->bCanBeDamaged = true;
             const bool bHit = ProbeHit(NPawn(P), NPawn(P)->CurrentWeapon, Fresh);
             const int32_t After = static_cast<TArray<UConversationInstance*>>(TComponent(Fresh)->Auth_Conversations).Num();
             T15("%s shot at in a talk: hit %d, talks %d before, %d after, can talk %d", Talks == 1 && After == 0 ? L"PASS" : L"FAIL", bHit ? 1 : 0, Talks, After, TComponent(Fresh)->bCanStartConversation ? 1 : 0);
             return true;
         }
-        if (F < 125) { if (Fresh && F % 3 == 0) { Watch(L"shot at", Fresh); T15("   can talk %d", TComponent(Fresh) && TComponent(Fresh)->bCanStartConversation ? 1 : 0); } return true; }
+        if (F < 125) { if (Fresh && F % 3 == 0) { Watch(L"shot at", Fresh); T15("   can talk %d, talks %d", TComponent(Fresh) && TComponent(Fresh)->bCanStartConversation ? 1 : 0, TComponent(Fresh) ? static_cast<TArray<UConversationInstance*>>(TComponent(Fresh)->Auth_Conversations).Num() : -1); TBrain(World, Fresh); } return true; }
         if (F == 125 && Fresh2) { NBeside(P, Fresh2, 130.0f, 20.0f); return true; }
         if (F == 126 && Fresh2) { NUse(P, Fresh2, 1); T15("talks before the death: %d", static_cast<TArray<UConversationInstance*>>(TComponent(Fresh2)->Auth_Conversations).Num()); P.bKeep = false; NPawn(P)->ForceKillWithReason(FGameplayTag{ FName(L"Gameplay.Damage.Physical") }, nullptr, nullptr); bDying = true; return true; }
         T15("DONE, %d talks", TTalks); return false;

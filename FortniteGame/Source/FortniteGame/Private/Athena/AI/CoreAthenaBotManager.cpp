@@ -958,6 +958,29 @@ static void ApplyDeathPenaltyToRestartedBot(AFortAthenaAIBotController* Bot)
     }
 }
 
+// The playlist's health and shield mutator (Marvel Knockout's Mutator_HealthAndShieldSet: 200 of each) for a restarted bot.
+// AFortGameModeAthena::RestartPlayer's last step gives a restarted pawn its values, but only an AFortPlayerControllerAthena's
+// (14.60 0x2070D90), so a bot came back without the shield a player has (#1247). Best guess at Epic's place: with the
+// restart, as for a player. Match bots only; henchmen have their spawner's health.
+static void ApplyMutatorHealthAndShieldToRestartedBot(AFortAthenaAIBotController* Bot)
+{
+    AFortPawn* const BotPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(Bot->GetPawn()));
+    AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(Bot->GetWorld()->GetGameState()));
+    if (Packed::Changelist() < 14211474 || !BotPawn || BotPawn->bIsDying || !GameState || !Bot->IsAnAthenaGameParticipant() || !GameState->HasActiveHealthAndShieldMutator())
+    {
+        return;
+    }
+    const float HealthBefore = BotPawn->GetHealth();
+    const float ShieldBefore = BotPawn->GetShield();
+    const bool bApplied = GameState->ApplyMutatorHealthAndShield(Bot);
+    static int32_t Logged = 0;
+    if (Logged++ < 5)
+    {
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s came back and %s the playlist's health and shield mutator's values (health %.0f -> %.0f of %.0f, shield %.0f -> %.0f of %.0f)"),
+            *Bot->GetName(), bApplied ? L"has" : L"didn't get", HealthBefore, BotPawn->GetHealth(), BotPawn->GetMaxHealth(), ShieldBefore, BotPawn->GetShield(), BotPawn->GetMaxShield());
+    }
+}
+
 void FCoreAthenaBotManager::NotifyNativeBotRestarted(AController* Controller)
 {
     AFortAthenaAIBotController* const Bot = Controller && HasNativePlayerBots() ? Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(Controller)) : nullptr;
@@ -972,6 +995,7 @@ void FCoreAthenaBotManager::NotifyNativeBotRestarted(AController* Controller)
         if (AFortAthenaAIBotController* const RestartedBot = static_cast<AFortAthenaAIBotController*>(WeakBot.Get()))
         {
             ApplyDeathPenaltyToRestartedBot(RestartedBot);
+            ApplyMutatorHealthAndShieldToRestartedBot(RestartedBot);
             RestartedBot->NotifyPawnLoaded();
         }
     }));

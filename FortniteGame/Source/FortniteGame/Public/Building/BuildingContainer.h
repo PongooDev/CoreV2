@@ -37,6 +37,19 @@ public:
     static bool IsAvailable() { return StaticStruct() && Member_LootTierGroupIfApplied.IsAvailable() && Member_ChanceToApplyPerContainer.IsAvailable() && Member_Enabled.IsAvailable(); }
 };
 
+// A tier group a container opens with instead of its own for a looter whose tags match (14.00+: Tiered_Safe_Athena_Physics's
+// Loot_Hightower_* groups, by the hero powers the looter has).
+struct FLootTierGroupTagOverride
+{
+    DefineUnrealStruct(FLootTierGroupTagOverride, FortniteGame)
+
+public:
+    DefineUStructProperty(FScalableFloat, IsEnabled)
+    DefineUProperty(FName, OverrideLootTierGroup)
+    DefineUProperty(FGameplayTagQuery, PlayerTagQuery)
+    static bool IsAvailable() { return StaticStruct() && Member_IsEnabled.IsAvailable() && Member_OverrideLootTierGroup.IsAvailable() && Member_PlayerTagQuery.IsAvailable(); }
+};
+
 class ABuildingContainer : public ABuildingSMActor
 {
     DefineUnrealClass(ABuildingContainer, FortniteGame)
@@ -46,6 +59,7 @@ class ABuildingContainer : public ABuildingSMActor
 public:
     DefineUProperty(FName, SearchLootTierGroup)
     DefineUStructArrayProperty(FRandomUpgradeData, PotentialRandomUpgrades)
+    DefineUStructArrayProperty(FLootTierGroupTagOverride, LootTierGroupTagOverrideData)
     DefineUStructProperty(FChosenQuotaInfo, SearchLootTierChosenQuotaInfo)
     DefineUProperty(FName, ContainerLootTierKey)
     DefineUProperty(UFortWorldItemDefinition*, LootTestingData)
@@ -96,6 +110,7 @@ public:
     // 21.40's ABuildingContainer::GetSearchTime (virtual; 11.30 0x1734600): SearchSpeed's row at 0, 0 without one.
     float GetSearchTime();
     static bool HasSearchSpeed() { return Member_SearchSpeed.IsAvailable(); }
+    static bool HasLootTierGroupTagOverrideData() { return Member_LootTierGroupTagOverrideData.IsAvailable() && FLootTierGroupTagOverride::IsAvailable(); }
     static bool HasPotentialRandomUpgrades() { return Member_PotentialRandomUpgrades.IsAvailable(); }
     static bool HasStartAlreadySearchedAthena() { return Member_bStartAlreadySearched_Athena.IsAvailable(); }
     static bool HasForceTossLootOnSpawn() { return Member_bForceTossLootOnSpawn.IsAvailable(); }

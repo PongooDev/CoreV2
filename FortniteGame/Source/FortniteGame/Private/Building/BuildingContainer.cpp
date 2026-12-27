@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Building/BuildingContainer.h"
 #include "AbilitySystemBlueprintLibrary.h"
+#include "BlueprintGameplayTagLibrary.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/AI/Systems/AthenaAIServiceLoot.h"
 #include "Athena/FortGameModeAthena.h"
@@ -1247,6 +1248,32 @@ void ABuildingContainer::InitializeTierGroupData(EFortBuildingPersistentState St
 #endif
 }
 
+// The group of the container's first enabled LootTierGroupTagOverrideData the looter's tags match, else none. Nothing intact
+// reads the member (15.10: only the constructor and the destructor), so its reader went with the search; best guess from
+// its names: the group is picked for the player who opens the container.
+static FName GetLootTierGroupTagOverride(ABuildingContainer* Container, UAbilitySystemComponent* LooterAbilitySystem)
+{
+    if (!LooterAbilitySystem || !ABuildingContainer::HasLootTierGroupTagOverrideData())
+    {
+        return FName();
+    }
+    TStructArray<FLootTierGroupTagOverride>& Overrides = Container->LootTierGroupTagOverrideData;
+    FGameplayTagContainer LooterTags;
+    if (Overrides.Num() > 0)
+    {
+        LooterAbilitySystem->GetOwnedGameplayTags(LooterTags);
+    }
+    for (int32_t Index = 0; Index < Overrides.Num(); ++Index)
+    {
+        FLootTierGroupTagOverride& Override = Overrides[Index];
+        if (Override.IsEnabled.GetValueAtLevel(0.0f) > 0.0f && UBlueprintGameplayTagLibrary::DoesContainerMatchTagQuery(LooterTags, Override.PlayerTagQuery))
+        {
+            return Override.OverrideLootTierGroup;
+        }
+    }
+    return FName();
+}
+
 bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceTypeFlag, uint8_t InPickupSpawnSource)
 {
 #if WITH_SERVER_CODE
@@ -1284,6 +1311,17 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
             int32_t LootTier = -1;
             UFortKismetLibrary::PickLootTierKeyAndLootTierFromTierGroup(PickedKey, LootTier, GetSearchLootTierGroup(this), WorldManager ? GetWorldLevel() : -1, -1, StaticGameplayTags);
             ContainerLootTierKey = PickedKey;
+        }
+        // A container without a tier has nothing to override: it is one the match emptied.
+        const FName OverrideTierGroup = !LootTestingData && !static_cast<FName>(ContainerLootTierKey).IsNone() ? GetLootTierGroupTagOverride(this, Looter ? UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Looter) : nullptr) : FName();
+        if (!OverrideTierGroup.IsNone())
+        {
+            FName PickedKey;
+            int32_t LootTier = -1;
+            if (UFortKismetLibrary::PickLootTierKeyAndLootTierFromTierGroup(PickedKey, LootTier, OverrideTierGroup, WorldManager ? GetWorldLevel() : -1, -1, StaticGameplayTags))
+            {
+                ContainerLootTierKey = PickedKey;
+            }
         }
         const FVector SpawnLocation = bAthena ? GetAthenaLootSpawnLocation(this) : ContainerTransform.TransformPosition(LootSpawnLocation);
         const FRotator SpawnRotation(0.0f, 0.0f, 0.0f);

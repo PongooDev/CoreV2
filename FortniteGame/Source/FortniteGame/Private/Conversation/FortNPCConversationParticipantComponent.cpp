@@ -9,8 +9,11 @@
 #include "GameFramework/Pawn.h"
 #include "Logging/LogMacros.h"
 #include "Math/UnrealMathUtility.h"
+#include "Online/FortMcpProfileCollections.h"
 #include "Pawns/FortPawn.h"
 #include "Pawns/FortPlayerPawn.h"
+#include "Player/FortControllerComponent_Collections.h"
+#include "Player/FortPlayerController.h"
 #include "Quests/FortQuestItemDefinition.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
@@ -161,6 +164,20 @@ void UFortNPCConversationParticipantComponent::RollOffers()
 void UFortNPCConversationParticipantComponent::SetConversationModeActive(bool bActive)
 {
     bConversationModeActive = bActive;
+}
+
+// Best guess: nothing in 15.00 (CL-14835335) calls UFortMcpCollectableCharacter::AddToPlayerCollection (0x28F7610), neither its code nor
+// a Blueprint; its ECharacterEncounterType says that a talk is one of the two ways a character gets into a collection.
+void UFortNPCConversationParticipantComponent::OnConversationStarted(UConversationInstance* Conversation)
+{
+#if WITH_SERVER_CODE
+    const UFortTandemCharacterData* const Character = CharacterData;
+    AFortPlayerController* const Player = Character ? UFortConversationContextLibrary::GetParticipantPlayerController(FConversationContext::CreateServerContext(Conversation, nullptr)) : nullptr;
+    if (UFortControllerComponent_Collections* const Collections = UFortControllerComponent_Collections::Get(Player))
+    {
+        Collections->OnCharacterEncountered(Character->GameplayTag, GetOwner(), ECharacterEncounterType::GetConverstation());
+    }
+#endif
 }
 
 void UFortNPCConversationParticipantComponent::ServerAbortConversations()

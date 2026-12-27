@@ -12,10 +12,13 @@
 #include "Finder.h"
 #include "GameFramework/Pawn.h"
 #include "Items/FortItemDefinition.h"
+#include "Items/FortTandemCharacterData.h"
 #include "Logging/LogMacros.h"
 #include "Math/UnrealMathUtility.h"
+#include "Online/FortMcpProfileCollections.h"
 #include "Pawns/FortPawn.h"
 #include "Player/FortPlayerController.h"
+#include "Quests/FortQuestItemDefinition.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "TimerManager.h"
@@ -33,6 +36,12 @@ UFortControllerComponent_TransientQuests* UFortControllerComponent_TransientQues
     return Components.Num() > 0 ? static_cast<UFortControllerComponent_TransientQuests*>(Components[0]) : nullptr;
 }
 
+const UFortTandemCharacterData* UFortControllerComponent_TransientQuests::GetCharacterOf(const UFortItemDefinition* QuestDefAthena)
+{
+    const UFortQuestItemDefinition* const Quest = UFortTandemCharacterData::StaticClass() ? Cast<UFortQuestItemDefinition>(QuestDefAthena) : nullptr;
+    return Quest ? Cast<UFortTandemCharacterData>(Quest->TandemCharacterData.LoadSynchronous()) : nullptr;
+}
+
 void UFortControllerComponent_TransientQuests::GrantTransientQuest(const UFortItemDefinition* QuestDefAthenaToGrant)
 {
 #if WITH_SERVER_CODE
@@ -42,6 +51,11 @@ void UFortControllerComponent_TransientQuests::GrantTransientQuest(const UFortIt
         return;
     }
     Native(this, QuestDefAthenaToGrant);
+    // The build's grant calls the build's own (15.00 0x2C386F0, 0x2918F40), whose end is stripped.
+    if (const UFortTandemCharacterData* const Character = GetCharacterOf(QuestDefAthenaToGrant))
+    {
+        UFortMcpCollectableCharacter::SavePlayerQuestUpdate(Cast<AFortPlayerController>(reinterpret_cast<UObject*>(GetOwner())), Character->GameplayTag, ESavePlayerQuestUpdate::GetQuestGiven());
+    }
     UE_LOG(LogFortQuest, Log, TEXT("Quests: %s is given %s"), *GetOwner()->GetName(), *QuestDefAthenaToGrant->GetName());
 #endif
 }

@@ -60,6 +60,10 @@ void UConversationParticipantComponent::ServerNotifyConversationStarted(UConvers
         }
     }
     SetConversationsActive(GetMember_Auth_Conversations().Num());
+    if (UFortNPCConversationParticipantComponent::StaticClass() && IsA<UFortNPCConversationParticipantComponent>())
+    {
+        static_cast<UFortNPCConversationParticipantComponent*>(this)->OnConversationStarted(Conversation);
+    }
 }
 
 void UConversationParticipantComponent::ServerNotifyConversationEnded(UConversationInstance* Conversation)

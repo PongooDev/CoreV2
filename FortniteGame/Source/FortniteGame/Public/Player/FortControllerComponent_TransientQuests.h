@@ -9,6 +9,7 @@ class AFortPlayerStateAthena;
 class UAbilitySystemComponent;
 class UFortAbilitySet;
 class UFortItemDefinition;
+class UFortTandemCharacterData;
 
 // How near a hunter is to the hunted player (from 15.00).
 class EPlayerBountyThreatLevel
@@ -33,6 +34,9 @@ public:
 
     // Core's name. Null where the build has no such quests, and for the AI's controllers.
     static UFortControllerComponent_TransientQuests* Get(const AFortPlayerController* PlayerController);
+
+    // Core's name: the character who gives the quest; null for a bounty's.
+    static const UFortTandemCharacterData* GetCharacterOf(const UFortItemDefinition* QuestDefAthena);
 
     // The build's own (15.00 CL-14835335 0x1FC0390): makes the quest, tells the client and gives the quest's abilities. Nothing for a
     // player without a pawn.

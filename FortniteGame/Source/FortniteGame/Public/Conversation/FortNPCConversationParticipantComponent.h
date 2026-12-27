@@ -2,6 +2,7 @@
 
 #include "ConversationParticipantComponent.h"
 #include "GameplayTagContainer.h"
+#include "Items/FortTandemCharacterData.h"
 #include "Reflection.h"
 #include "StructArray.h"
 #include "UObject/AssetPtr.h"
@@ -12,15 +13,6 @@ class AFortPawn;
 class AFortPlayerPawn;
 class UDataTable;
 class UFortQuestItemDefinition;
-
-// A character of the island (from 15.00).
-class UFortTandemCharacterData : public UObject
-{
-    DefineUnrealClass(UFortTandemCharacterData, FortniteGame)
-
-public:
-    DefineUProperty(FGameplayTag, GameplayTag)
-};
 
 // The rows of the characters' tables: which services, sales and quests each can have.
 struct FNPCDynamicServiceRow
@@ -86,6 +78,8 @@ public:
 
     // Core's name: the character talks to somebody, or to nobody any more.
     void SetConversationModeActive(bool bActive);
+    // Core's name: a player begins to talk to the character.
+    void OnConversationStarted(UConversationInstance* Conversation);
     // Core's name: a character's bot is configured, with its pawn possessed. Nothing for any other bot.
     static void OnBotConfigured(AFortAthenaAIBotController* BotController);
     // The two natives Core adds to the class.

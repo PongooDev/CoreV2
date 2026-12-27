@@ -33,6 +33,9 @@
 #include "UObject/UObjectIterator.h"
 #include "Items/FortItemDefinition.h"
 #include "Weapons/FortWeapon.h"
+#if WITH_SERVER_CODE
+#include "FortAthenaMutator_Score.h"
+#endif
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerController, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerController)
@@ -951,12 +954,20 @@ void AFortPlayerStateAthena::SetKillScore(int32_t NewKillScore)
     }
     if (KillScore != NewKillScore)
     {
+        [[maybe_unused]] const int32_t NewEliminations = NewKillScore - static_cast<int32_t>(KillScore);
         KillScore = NewKillScore;
         ForceNetUpdate();
 #if WITH_SERVER_CODE
+        // 15.00+: the points are the mutator's own. OnRep_Kills adds up the player state's old counters, which no event
+        // reaches any more, and would set the score back to 0.
+        AFortAthenaMutator_Score* const ScoreMutator = Role == ROLE_Authority ? AFortAthenaMutator_Score::GetCurrent(GetWorld()) : nullptr;
+        if (ScoreMutator)
+        {
+            ScoreMutator->OnPlayerEliminations(this, NewEliminations);
+        }
         // Score Royale's eliminations (5.30's OnRep_Kills, 0xC4FA60: the playlist's Elimination points for each kill,
         // into TotalPlayerScore and the team's score, which AFortGameModeAthena's Tick checks against the GoalScore).
-        UFunction* OnRep = Role == ROLE_Authority && IsScoringMatch() ? FindStaticFunction_OnRep_Kills() : nullptr;
+        UFunction* OnRep = Role == ROLE_Authority && !ScoreMutator && IsScoringMatch() ? FindStaticFunction_OnRep_Kills() : nullptr;
         if (OnRep)
         {
             const int32_t ScoreBefore = HasTotalPlayerScore() ? static_cast<int32_t>(TotalPlayerScore) : 0;

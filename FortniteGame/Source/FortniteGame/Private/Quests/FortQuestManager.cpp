@@ -71,6 +71,9 @@
 
 #include <utility>
 #include "Logging/LogMacros.h"
+#if WITH_SERVER_CODE
+#include "FortAthenaMutator_Score.h"
+#endif
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortQuest, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortQuest)
@@ -5680,6 +5683,9 @@ static void SendStatEventWithTagsHK(UFortQuestManager* This, const void* CustomS
     {
         AppendRiddenCreatureTags(PlayerControllerOf(PlayerInfo), EventSourceTags);
         AppendDeadshotTag(PlayerControllerOf(PlayerInfo), EventSourceTags);
+        // Score Royale's points for a boss, a guard or a Loot Shark (15.10's AFortAthenaMutator_Score::OnAIPawnKilled, which
+        // nothing calls any more). Best guess at the place: the game mode's Killed, which sends this event once a death.
+        AFortAthenaMutator_Score::NotifyAIPawnKilled(Cast<APawn>(TargetObject), reinterpret_cast<AController*>(PlayerControllerOf(PlayerInfo)));
     }
     else if (Type == EFortQuestObjectiveStatEvent::GetKillContribution())
     {

@@ -403,17 +403,32 @@
     <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Argon">
       <UniqueIdentifier>{dfdd8906-1f85-4812-b0ae-c1a1d53d3e36}</UniqueIdentifier>
     </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Score">
+      <UniqueIdentifier>{da5cb77f-beb4-43fe-a227-df4e6fcc4820}</UniqueIdentifier>
+    </Filter>
     <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Argon\Source">
       <UniqueIdentifier>{6d05e62f-d86c-426f-9fb1-8d1dd96516c3}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Score\Source">
+      <UniqueIdentifier>{75ff5421-51aa-433c-b0ef-cfba45d5a206}</UniqueIdentifier>
     </Filter>
     <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime">
       <UniqueIdentifier>{1285980b-959e-4e32-a8dd-02111125c772}</UniqueIdentifier>
     </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Score\Source\ScoreRuntime">
+      <UniqueIdentifier>{ee9d96a2-2cc3-40ab-a290-98b91a6fec1a}</UniqueIdentifier>
+    </Filter>
     <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime\Private">
       <UniqueIdentifier>{a8c528aa-fc7f-463f-aee1-4785cedd504c}</UniqueIdentifier>
     </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Score\Source\ScoreRuntime\Private">
+      <UniqueIdentifier>{2465e348-d0ba-49f1-ad5d-46cf5a08897b}</UniqueIdentifier>
+    </Filter>
     <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime\Public">
       <UniqueIdentifier>{8db15c91-35dc-4151-b89f-95e14a36e215}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Score\Source\ScoreRuntime\Public">
+      <UniqueIdentifier>{ead062d9-b169-49c1-81fe-1d091acd0928}</UniqueIdentifier>
     </Filter>
     <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\HighTower_Cobalt">
       <UniqueIdentifier>{078c62e5-bc2c-4950-884f-fc44165a105a}</UniqueIdentifier>
@@ -1899,6 +1914,9 @@
     </ClInclude>
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime\Public\FortAthenaMutator_Argon.h">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Score\Source\ScoreRuntime\Public\FortAthenaMutator_Score.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Score\Source\ScoreRuntime\Public</Filter>
     </ClInclude>
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\HighTower_Cobalt\Source\HighTowerCobaltRuntime\Public\FortAthenaMutator_CobaltHighTower.h">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\HighTower_Cobalt\Source\HighTowerCobaltRuntime\Public</Filter>
@@ -3433,6 +3451,9 @@
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime\Private\FortAthenaMutator_Argon.cpp">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Argon\Source\ArgonRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Score\Source\ScoreRuntime\Private\FortAthenaMutator_Score.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Score\Source\ScoreRuntime\Private</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\HighTower_Cobalt\Source\HighTowerCobaltRuntime\Private\FortAthenaMutator_CobaltHighTower.cpp">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\HighTower_Cobalt\Source\HighTowerCobaltRuntime\Private</Filter>

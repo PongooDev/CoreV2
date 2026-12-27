@@ -717,3 +717,14 @@ void UAbilitySystemComponent::ServerSetInputReleased(FGameplayAbilitySpecHandle 
     Params.Set(L"AbilityHandle", AbilityHandle);
     Params.Call(this);
 }
+
+void UAbilitySystemComponent::ServerSetReplicatedEvent(EAbilityGenericReplicatedEvent::Type EventType, FGameplayAbilitySpecHandle AbilityHandle, const FPredictionKey& AbilityOriginalPredictionKey, const FPredictionKey& CurrentPredictionKey)
+{
+    Reflection::FParams Params(StaticFunction_ServerSetReplicatedEvent(), true);
+    Params.Set(L"EventType", static_cast<uint8_t>(EventType));
+    Params.Set(L"AbilityHandle", AbilityHandle);
+    if (Params.CopyStruct(L"AbilityOriginalPredictionKey", &AbilityOriginalPredictionKey) && Params.CopyStruct(L"CurrentPredictionKey", &CurrentPredictionKey))
+    {
+        Params.Call(this);
+    }
+}

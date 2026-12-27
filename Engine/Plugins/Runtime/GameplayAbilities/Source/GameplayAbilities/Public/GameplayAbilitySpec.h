@@ -10,6 +10,18 @@
 class UGameplayAbility;
 class UObject;
 
+// The engine's; the reflected parameter is a byte.
+namespace EAbilityGenericReplicatedEvent
+{
+    enum Type : uint8_t
+    {
+        GenericConfirm = 0,
+        GenericCancel,
+        InputPressed,
+        InputReleased,
+    };
+}
+
 struct FGameplayAbilitySpecHandle
 {
     int32_t Handle = INDEX_NONE;

@@ -62,6 +62,7 @@ public:
     DefineUFunction(ClientActivateAbilityFailed)
     DefineUFunction(ServerTryActivateAbility)
     DefineUFunction(ServerSetInputReleased)
+    DefineUFunction(ServerSetReplicatedEvent)
     DefineUFunction(MakeEffectContext)
     DefineUFunction(MakeOutgoingSpec)
     DefineUFunction(BP_ApplyGameplayEffectToSelf)
@@ -142,6 +143,9 @@ public:
     // The ability's input was let go (a server RPC: on the server it runs here, AbilitySpecInputReleased): an active
     // ability waiting for its release (an automatic weapon's fire) ends.
     void ServerSetInputReleased(FGameplayAbilitySpecHandle AbilityHandle);
+    // The ability tasks' generic events (WaitInputRelease): the delegate bound for the event, the spec and the activation's
+    // prediction key runs. A server RPC: on the server it runs here.
+    void ServerSetReplicatedEvent(EAbilityGenericReplicatedEvent::Type EventType, FGameplayAbilitySpecHandle AbilityHandle, const FPredictionKey& AbilityOriginalPredictionKey, const FPredictionKey& CurrentPredictionKey);
     void ClientActivateAbilityFailed(FGameplayAbilitySpecHandle AbilityToActivate, int16_t PredictionKey);
     void InternalServerTryActiveAbility(FGameplayAbilitySpecHandle AbilityToActivate, bool InputPressed, const FPredictionKey& PredictionKey, const FGameplayEventData* TriggerEventData);
 

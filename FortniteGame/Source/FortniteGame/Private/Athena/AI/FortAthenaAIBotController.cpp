@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
 #include "Abilities/FortAbilitySet.h"
+#include "Abilities/GameplayAbility.h"
 #include "AbilitySystemComponent.h"
 #include "AbilitySystemInterface.h"
 #include "AI/Navigation/NavigationSystem.h"
@@ -2317,7 +2318,9 @@ void AFortAthenaAIBotController::SetPowers(const TArray<UFortGadgetItemDefinitio
         HeroWeaponGuid = Power.ItemGuid;
         Held.bMelee = IsHarvestingTool(Weapon);
         // A slot of its own beside the pickaxe's: by the slots' rules (FindSlotFor) She-Hulk's fists and Wolverine's claws
-        // would only replace the pickaxe or stay out. The bot's weapon pick (14.10 0x1CB3460) takes the last of its melee weapons.
+        // would only replace the pickaxe or stay out. Near a target the bot's weapon pick (14.10 0x1CB3460) still takes the
+        // pickaxe: no EquipWeaponInfo rule of its skill set knows their tag (Weapon.Melee), so they score 0 (14.20 0x1F338D0).
+        // A rule for them made bots hold them, but no kill came from one on 14.30: 13 against 20, 3 against 17 without it.
         FFortBotInventoryInfo* const Slots = SlotProperty->ContainerPtrToValuePtr<FFortBotInventoryInfo>(this);
         int32_t Slot = -1;
         for (int32_t Other = SlotProperty->ArrayDim - 1; Other > 0; --Other)
@@ -2793,6 +2796,184 @@ static bool IsLeapAbility(const UClass* Ability)
     }
     return false;
 }
+
+static UProperty* PropertyOf(const UObject* Object, const wchar_t* Name)
+{
+    return Object ? Object->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+}
+
+// An ability of GA_Athena_ActivePower_StandardActivation_Parent that casts as the input is let go (Mjolnir's Strike). On the
+// server a bot is its own input: with nothing held down its WaitInputRelease (bTestAlreadyReleased) fires before the montage
+// plays, the jump to the montage's Cast section fails, and the bot loops in the aim until the ability's 30 s failsafe.
+// Ball Lightning lets go late enough by its own MinHoldTime.
+static bool CastsOnRelease(const UObject* Ability)
+{
+    UProperty* const OnRelease = PropertyOf(Ability, L"ActivatesOnRelease");
+    UProperty* const JumpToCast = PropertyOf(Ability, L"OnActivatedJumpToCastSection");
+    return OnRelease && JumpToCast && !PropertyOf(Ability, L"MinHoldTime")
+        && OnRelease->GetClass()->HasAnyCastFlag(CASTCLASS_UBoolProperty) && JumpToCast->GetClass()->HasAnyCastFlag(CASTCLASS_UBoolProperty)
+        && static_cast<UBoolProperty*>(OnRelease)->GetPropertyValue_InContainer(Ability)
+        && static_cast<UBoolProperty*>(JumpToCast)->GetPropertyValue_InContainer(Ability);
+}
+
+// The strike's GetAimedAtPoint is where the player's camera looks (AFortPlayerController), which a bot hasn't: its path comes
+// out at the map's middle. FindHammerPath's variables, for where the bot's target stands; the Cast section's notify spawns the
+// hammer from them. FindHammerPath has played its cue (the clouds) at the wrong place; again with the same parameters.
+static void AimHammer(UObject* Ability, const FVector& Location)
+{
+    UProperty* const Start = PropertyOf(Ability, L"HammerTraceStart");
+    UProperty* const End = PropertyOf(Ability, L"HammerTraceEnd");
+    UProperty* const Offset = PropertyOf(Ability, L"SpawnOffset");
+    if (!Start || !End || !Offset || Start->ElementSize != sizeof(FVector) || End->ElementSize != sizeof(FVector) || Offset->ElementSize != sizeof(FVector))
+    {
+        return;
+    }
+    *End->ContainerPtrToValuePtr<FVector>(Ability) = Location;
+    *Start->ContainerPtrToValuePtr<FVector>(Ability) = Location + *Offset->ContainerPtrToValuePtr<FVector>(Ability);
+    UProperty* const Cue = PropertyOf(Ability, L"GC_CloudFormation");
+    UFunction* const PlayBurstGC = Ability->FindFunction(FName(L"PlayBurstGC", FNAME_Find));
+    UProperty* const Parameters = PlayBurstGC ? PlayBurstGC->FindPropertyByName(FName(L"GameplayCueParameters", FNAME_Find)) : nullptr;
+    if (!Cue || !Parameters || !Parameters->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty))
+    {
+        return;
+    }
+    UScriptStruct* const ParametersStruct = static_cast<UStructProperty*>(Parameters)->Struct;
+    UProperty* const CueLocation = ParametersStruct->FindPropertyByName(FName(L"Location", FNAME_Find));
+    UProperty* const CueNormal = ParametersStruct->FindPropertyByName(FName(L"Normal", FNAME_Find));
+    Reflection::FParams Params(PlayBurstGC, true);
+    if (CueLocation && CueNormal && CueLocation->ElementSize == sizeof(FVector) && CueNormal->ElementSize == sizeof(FVector) && Params.CopyStruct(L"GameplayCueTag", Cue->ContainerPtrToValuePtr<void>(Ability)) && Params.Set(L"WithParams", true))
+    {
+        void* const CueParameters = Params.GetAddress(L"GameplayCueParameters");
+        *CueLocation->ContainerPtrToValuePtr<FVector>(CueParameters) = *Start->ContainerPtrToValuePtr<FVector>(Ability);
+        *CueNormal->ContainerPtrToValuePtr<FVector>(CueParameters) = Location;
+        Params.Call(Ability);
+    }
+}
+
+// What a player's client sends as the key goes up: the input is no longer held (ServerSetInputReleased), and the ability
+// task's event for this activation (ServerSetReplicatedEvent).
+static void LetGoOfPower(UAbilitySystemComponent* AbilitySystem, FGameplayAbilitySpecHandle Handle, AFortPawn* Target)
+{
+    FGameplayAbilitySpec* const Spec = AbilitySystem->FindAbilitySpecFromHandle(Handle);
+    if (!Spec || !Spec->InputPressed)
+    {
+        return;
+    }
+    const TArray<UGameplayAbility*>& Instances = Spec->ReplicatedInstances.Num() > 0 ? Spec->ReplicatedInstances : Spec->NonReplicatedInstances;
+    UGameplayAbility* const Ability = Instances.Num() > 0 ? Instances[Instances.Num() - 1] : nullptr;
+    const bool bCasts = Ability && Spec->ActiveCount > 0;
+    // Before the ability can end and take its instance along.
+    Spec->InputPressed = false;
+    AbilitySystem->ServerSetInputReleased(Handle);
+    if (!bCasts)
+    {
+        return;
+    }
+    const FPredictionKey& Key = Ability->CurrentActivationInfo.PredictionKeyWhenActivated;
+    AbilitySystem->ServerSetReplicatedEvent(EAbilityGenericReplicatedEvent::InputReleased, Handle, Key, Key);
+    if (Target)
+    {
+        AimHammer(Ability, Target->GetTransform().GetLocation());
+    }
+    static int32_t Logged = 0;
+    if (Logged < 10)
+    {
+        ++Logged;
+        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: a bot lets go of %s"), *GetNameSafe(Ability));
+    }
+}
+
+// The power's input goes down: its first ability whose query the bot's tags match, as for a player's (AbilitiesActivatedByInput).
+// OutIndex is that ability's; false when it doesn't start.
+static bool PressPowerInput(AFortAthenaAIBotController* Bot, UAbilitySystemComponent* AbilitySystem, const UFortAbilitySet* AbilitySet, AFortPawn* Target, float Distance, bool bSkipLeaps, int32_t& OutIndex)
+{
+    FGameplayTagContainer OwnedTags;
+    AbilitySystem->GetOwnedGameplayTags(OwnedTags);
+    const TStructArray<FAbilityActivatedByInputData>& Abilities = AbilitySet->AbilitiesActivatedByInput;
+    for (int32_t Index = 0; Index < Abilities.Num(); ++Index)
+    {
+        UClass* const Ability = Abilities[Index].Ability;
+        const FGameplayTagQuery Query = Abilities[Index].ActivationTagQuery;
+        if (!Ability || (bSkipLeaps && IsLeapAbility(Ability)) || (!Query.IsEmpty() && !UBlueprintGameplayTagLibrary::DoesContainerMatchTagQuery(OwnedTags, Query)))
+        {
+            continue;
+        }
+        FGameplayAbilitySpec* const Spec = AbilitySystem->FindAbilitySpecFromClass(Ability);
+        if (!Spec || Spec->ActiveCount != 0)
+        {
+            return false;
+        }
+        const FGameplayAbilitySpecHandle Handle = Spec->Handle;
+        UWorld* const World = Bot->GetWorld();
+        const bool bHold = World && UGameplayAbility::HasCurrentActivationInfo() && UAbilitySystemComponent::FindStaticFunction_ServerSetReplicatedEvent() && CastsOnRelease(Ability->GetDefaultObject(false));
+        if (bHold)
+        {
+            Spec->InputPressed = true;
+        }
+        if (!AbilitySystem->TryActivateAbility(Handle))
+        {
+            FGameplayAbilitySpec* const Refused = bHold ? AbilitySystem->FindAbilitySpecFromHandle(Handle) : nullptr;
+            if (Refused)
+            {
+                Refused->InputPressed = false;
+            }
+            return false;
+        }
+        if (bHold)
+        {
+            // The montage's lead-in is 1 s; the ability lets a player aim for 4 (HoverTimeLimit).
+            const TWeakObjectPtr<UAbilitySystemComponent> WeakAbilitySystem(AbilitySystem);
+            const TWeakObjectPtr<AFortPawn> WeakTarget(Target);
+            FTimerHandle TimerHandle;
+            World->GetTimerManager().SetTimer(TimerHandle, FTimerDelegate::CreateLambda([WeakAbilitySystem, WeakTarget, Handle]()
+            {
+                if (UAbilitySystemComponent* const Held = WeakAbilitySystem.Get())
+                {
+                    LetGoOfPower(Held, Handle, WeakTarget.Get());
+                }
+            }), 1.0f, false);
+        }
+        static TMap<FName, int32_t> Uses;
+        int32_t& Used = Uses.FindOrAdd(reinterpret_cast<UObject*>(Ability)->GetFName());
+        if (++Used <= 3 || Used % 50 == 0)
+        {
+            UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s uses %s on %s, %.0f away (use %d of it)"), *Bot->GetName(), *reinterpret_cast<UObject*>(Ability)->GetName(), *GetNameSafe(reinterpret_cast<UObject*>(Target)), Distance, Used);
+        }
+        OutIndex = Index;
+        return true;
+    }
+    return false;
+}
+
+// A jump power is the input's second press: on the ground it only jumps (GA_HighTower_Jump), the power asks for
+// MovementMode.Falling. UsePowers' next look comes after the landing.
+static void PressJumpPowerAgain(AFortAthenaAIBotController* Bot, UAbilitySystemComponent* AbilitySystem, const UFortAbilitySet* AbilitySet, AFortPawn* Target)
+{
+    UWorld* const World = Bot->GetWorld();
+    if (!World)
+    {
+        return;
+    }
+    const TWeakObjectPtr<AFortAthenaAIBotController> WeakBot(Bot);
+    const TWeakObjectPtr<UAbilitySystemComponent> WeakAbilitySystem(AbilitySystem);
+    const TWeakObjectPtr<UFortAbilitySet> WeakAbilitySet(const_cast<UFortAbilitySet*>(AbilitySet));
+    const TWeakObjectPtr<AFortPawn> WeakTarget(Target);
+    FTimerHandle Handle;
+    World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakBot, WeakAbilitySystem, WeakAbilitySet, WeakTarget]()
+    {
+        AFortAthenaAIBotController* const Jumper = WeakBot.Get();
+        APawn* const JumperPawn = Jumper ? static_cast<APawn*>(Jumper->Pawn) : nullptr;
+        UCharacterMovementComponent* const Movement = JumperPawn ? static_cast<UCharacterMovementComponent*>(reinterpret_cast<ACharacter*>(JumperPawn)->CharacterMovement) : nullptr;
+        AFortPawn* const Victim = WeakTarget.Get();
+        // MOVE_Falling.
+        if (!Movement || static_cast<int32_t>(Movement->MovementMode) != 3 || !WeakAbilitySystem.IsValid() || !WeakAbilitySet.IsValid() || !Victim || Victim->IsDead())
+        {
+            return;
+        }
+        int32_t Index = 0;
+        PressPowerInput(Jumper, WeakAbilitySystem.Get(), WeakAbilitySet.Get(), Victim, FVector::Dist(reinterpret_cast<AActor*>(JumperPawn)->GetTransform().GetLocation(), Victim->GetTransform().GetLocation()), false, Index);
+    }), 0.3f, false);
+}
 #endif
 
 void AFortAthenaAIBotController::UsePowers()
@@ -2833,8 +3014,6 @@ void AFortAthenaAIBotController::UsePowers()
     const AAthenaCobaltStormShield* const Shield = Knockout ? Knockout->GetStormShieldForTeam(static_cast<uint8_t>(BotPlayerState->TeamIndex)) : nullptr;
     const bool bLeapsOut = Shield && AFortMissionStormShield::HasCurrentLocalRadius()
         && HorizontalDistance(BotPawn->GetTransform().GetLocation(), reinterpret_cast<const AActor*>(Shield)->GetTransform().GetLocation()) + 6000.0f > static_cast<float>(Shield->CurrentLocalRadius) * 0.9f;
-    FGameplayTagContainer OwnedTags;
-    AbilitySystem->GetOwnedGameplayTags(OwnedTags);
     const int32_t First = Held->Powers.Num() > 0 ? FMath::RandHelper(Held->Powers.Num()) : 0;
     for (int32_t Offset = 0; Offset < Held->Powers.Num(); ++Offset)
     {
@@ -2852,27 +3031,14 @@ void AFortAthenaAIBotController::UsePowers()
         {
             continue;
         }
-        const TStructArray<FAbilityActivatedByInputData>& Abilities = AbilitySet->AbilitiesActivatedByInput;
-        for (int32_t Index = 0; Index < Abilities.Num(); ++Index)
+        int32_t Index = 0;
+        if (PressPowerInput(this, AbilitySystem, AbilitySet, Target, Distance, (bLeapsOut || Distance < 1500.0f) && Input.EndsWith(L".Utility"), Index))
         {
-            UClass* const Ability = Abilities[Index].Ability;
-            const FGameplayTagQuery Query = Abilities[Index].ActivationTagQuery;
-            if (!Ability || ((bLeapsOut || Distance < 1500.0f) && Input.EndsWith(L".Utility") && IsLeapAbility(Ability)) || (!Query.IsEmpty() && !UBlueprintGameplayTagLibrary::DoesContainerMatchTagQuery(OwnedTags, Query)))
+            if (Index > 0 && Input.EndsWith(L".Jump"))
             {
-                continue;
+                PressJumpPowerAgain(this, AbilitySystem, AbilitySet, Target);
             }
-            const FGameplayAbilitySpec* const Spec = AbilitySystem->FindAbilitySpecFromClass(Ability);
-            if (Spec && Spec->ActiveCount == 0 && AbilitySystem->TryActivateAbility(Spec->Handle))
-            {
-                static TMap<FName, int32_t> Uses;
-                int32_t& Used = Uses.FindOrAdd(reinterpret_cast<UObject*>(Ability)->GetFName());
-                if (++Used <= 3 || Used % 50 == 0)
-                {
-                    UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s uses %s on %s, %.0f away (use %d of it)"), *GetName(), *reinterpret_cast<UObject*>(Ability)->GetName(), *GetNameSafe(reinterpret_cast<UObject*>(Target)), Distance, Used);
-                }
-                return;
-            }
-            break;
+            return;
         }
     }
 #endif

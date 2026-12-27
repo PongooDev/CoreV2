@@ -18754,6 +18754,10 @@ static FString TRelations(AActor* Actor)
         Text = FString::Printf(L"%s; %d:", *Text, I);
         for (const uint32_t Id : List) { Text = FString::Printf(L"%s %u", *Text, Id); }
     }
+    const uint8_t* const Factions = At(C, L"CurrentFactions");
+    Text = FString::Printf(L"%s; in", *Text);
+    for (int32_t I = 0; Factions && I < reinterpret_cast<const TArray<FName>*>(Factions)->Num(); ++I) { Text = FString::Printf(L"%s %s", *Text, *(*reinterpret_cast<const TArray<FName>*>(Factions))[I].ToString()); }
+    if (NPawn(NH)) { Text = FString::Printf(L"%s; to the player %d", *Text, static_cast<int32_t>(UFortKismetLibrary::GetTeamAffiliation(Actor, NActor(NH)))); }
     UObject* const Manager = TObjectOf(C, L"CachedAffiliationManager");
     const uint8_t* const Infos = Manager ? At(Manager, L"FactionInfos") : nullptr;
     for (int32_t F = 0; Infos && F < reinterpret_cast<const TArray<uint8_t>*>(Infos)->Num(); ++F)
@@ -18808,7 +18812,7 @@ static bool BossTour(UWorld* World, int32_t S)
             for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), AFortPlayerPawn::StaticClass()))
             {
                 UFortNPCConversationParticipantComponent* const C = TComponent(Actor);
-                if (!C || reinterpret_cast<AFortPlayerPawn*>(Actor)->bIsDying) { continue; }
+                if (!C || Actor == TRivalActor || reinterpret_cast<AFortPlayerPawn*>(Actor)->bIsDying) { continue; }
                 UFortPawnComponent_Convert* const Converted = UFortPawnComponent_Convert::Get(reinterpret_cast<AFortPawn*>(Actor));
                 const bool bHired = Converted && static_cast<AFortPlayerState*>(Converted->ConverterPlayerState);
                 if (bHired) { Hired = Actor; } else if (!C->bCanStartConversation) { Rival = Actor; } else if (!Fresh) { Fresh = Actor; } else if (!Fresh2) { Fresh2 = Actor; }
@@ -18845,7 +18849,7 @@ static bool BossTour(UWorld* World, int32_t S)
             if (F == 45 || F == 70) { NBeside(P, Hired, 2500.0f, 20.0f); }
             if (F % 5 == 0) { T15("   relations: %s", *TRelations(Hired)); T15("   relations: %s", *TRelations(NActor(P))); }
             if (F % 4 == 0) { Watch(L"hired", Hired); TBrain(World, Hired); if (F >= 76 && NPawn(NA)) { T15("   the enemy A: lowest health %.0f, now %.0f", NA.MinHealth, NHp(NA)); } }
-            if (F == 76 && Rival) { Bring(Rival, Hired, 900.0f); }
+            if (F == 76 && Rival) { Bring(Rival, Hired, 500.0f); }
             if (F >= 76 && Rival) { reinterpret_cast<AFortPawn*>(Rival)->bCanBeDamaged = true; reinterpret_cast<AFortPawn*>(Hired)->bCanBeDamaged = true; if (F % 3 == 0) { Watch(L"rival", Rival); } }
             if (F % 2 == 0) { UObject* const Board = TObjectOf(reinterpret_cast<UObject*>(static_cast<AController*>(reinterpret_cast<APawn*>(Hired)->Controller)), L"Blackboard"); Reflection::FParams Alert(Board ? Board->FindFunction(FName(L"GetValueAsEnum")) : nullptr, true); if (Board && Alert.Set(L"KeyName", FName(L"AIEvaluator_Global_AlertLevel")) && Alert.Call(Board) && Alert.Take<uint8_t>(L"ReturnValue") > 0) { TBrain(World, Hired); T15("   alerted: %s", *TRelations(Hired)); T15("   alerted: %s", *TRelations(NActor(P))); } }
             return true;
@@ -18853,7 +18857,7 @@ static bool BossTour(UWorld* World, int32_t S)
         if (F == 100 && Fresh)
         {
             NBeside(P, Fresh, 130.0f, 20.0f);
-            if (Rival && !reinterpret_cast<UObject*>(Rival)->IsPendingKill()) { UFortAffiliationFunctionLibrary::ChangeAttitudeBetweenActors(reinterpret_cast<UObject*>(Rival), Rival, NActor(P), EFortFactionAttitude::GetNeutral()); Bring(Rival, Fresh, 700.0f); }
+            if (Rival && !reinterpret_cast<UObject*>(Rival)->IsPendingKill()) { UFortAffiliationFunctionLibrary::ChangeAttitudeBetweenActors(reinterpret_cast<UObject*>(Rival), Rival, NActor(P), EFortFactionAttitude::GetNeutral()); Bring(Rival, Fresh, 350.0f); }
             return true;
         }
         if (F == 101 && Fresh)
@@ -18865,9 +18869,9 @@ static bool BossTour(UWorld* World, int32_t S)
             T15("%s shot at in a talk: hit %d, talks %d before, %d after, can talk %d", Talks == 1 && After == 0 ? L"PASS" : L"FAIL", bHit ? 1 : 0, Talks, After, TComponent(Fresh)->bCanStartConversation ? 1 : 0);
             return true;
         }
-        if (F == 102 && Fresh && Rival && !reinterpret_cast<UObject*>(Rival)->IsPendingKill()) { UFortAffiliationFunctionLibrary::ChangeAttitudeBetweenActors(reinterpret_cast<UObject*>(Rival), Rival, Fresh, EFortFactionAttitude::GetHostile()); T15("   the rival is after the one that talks: %s", *TRelations(Rival)); }
-        if (F > 102 && F < 125 && F % 3 == 0 && Rival) { Watch(L"rival", Rival); }
-        if (F == 118 && Fresh)
+        if ((F == 102 || F == 106) && Fresh && Rival && !reinterpret_cast<UObject*>(Rival)->IsPendingKill()) { UFortAffiliationFunctionLibrary::ChangeAttitudeBetweenActors(reinterpret_cast<UObject*>(Rival), Rival, Fresh, EFortFactionAttitude::GetHostile()); T15("   the rival is after the one that talks: %s", *TRelations(Rival)); if (F == 106) { Bring(Rival, Fresh, 250.0f); } }
+        if (F > 102 && F < 125 && F % 3 == 0 && Rival) { Watch(L"rival", Rival); TBrain(World, Rival); }
+        if (F == 116 && Fresh)
         {
             T15("   hostile now: %d", UFortAffiliationFunctionLibrary::ChangeAttitudeBetweenActors(reinterpret_cast<UObject*>(Fresh), Fresh, NActor(P), EFortFactionAttitude::GetHostile()) ? 1 : 0);
             T15("   relations: %s", *TRelations(Fresh));
@@ -19022,6 +19026,15 @@ static void BossPlain(UWorld* World)
             TArray<AFortPlayerControllerAthena*>& Alive = Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode()))->AlivePlayers;
             if (!Alive.Contains(NPc(*P))) { Alive.Add(NPc(*P)); }
             NLOG("TALK %s has a pawn of the game's, team %d", P->Login.Tag, Team);
+        }
+        if (Since == 9 && State && NPawn(*P))
+        {
+            const uint8_t Team = P == &NH ? 77 : 78;
+            State->TeamIndex = EFortTeam{ 0 };
+            const bool bPut = Finder::ResolveTeamChangeLive() && CallVirtual<bool>(static_cast<AFortGameMode*>(Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode()))), Natives::AFortGameMode_AttemptChangeTeamInfoForControllerIndex, static_cast<uint32_t>(Team), reinterpret_cast<AController*>(NPc(*P)));
+            NLOG("TALK %s put on team %d by the game mode: %d, now %d", P->Login.Tag, Team, bPut ? 1 : 0, static_cast<int32_t>(static_cast<uint8_t>(State->TeamIndex)));
+            if (static_cast<uint8_t>(State->TeamIndex) != Team) { State->TeamIndex = EFortTeam{ Team }; }
+            State->SquadId = Team;
         }
         if (Since == 8 && State && !NPawn(*P))
         {

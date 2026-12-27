@@ -224,7 +224,7 @@ FVector AFortAthenaMutator_Cobalt::KeepInsideWalls(const FVector& Middle, const 
 {
 #if WITH_SERVER_CODE
     // 14.40's Helicarrier stands in a box of blocking volumes (Apollo_BR_Boundary; 14.60 BlockingVolume6 and 15 to 17), solid,
-    // 12000 thick and nearer than the shield's radius: 13275 west of the POI, 20133 east, 23006 south, 26914 north. A team that
+    // 12000 thick and nearer than the shield's radius: 13275 west of the POI, 20133 east, 17925 south, 22192 north. A team that
     // came in behind one fell into the sea and died in the storm, and TeleportTo refused a place inside one (#1247). Traced
     // at the height a round's players come in from, over all terrain, as the pawn's capsule collides; the engine's Pawn
     // profile for a capsule whose responses are its own (Custom).

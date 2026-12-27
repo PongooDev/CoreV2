@@ -19385,6 +19385,8 @@ bool Finder::ResolveCachePointsOnNavMeshTimerLive()
 }
 
 static std::vector<uint8_t*> StrippedStatEventCalls;
+// The empty function those calls went to in the image. The calls themselves go to Core from UFortQuestManager::HookNatives on.
+static uintptr_t StrippedStatEventTarget = 0;
 static std::vector<uint8_t*> StrippedTeamStatEventCalls;
 // Of the first, those whose empty target tags are a local at [rsp+40h]: the flush of a pawn's recorded damage (IsStatEventCall).
 static std::vector<uint8_t*> StrippedDamageFlushCalls;
@@ -19671,6 +19673,7 @@ static bool ResolveStrippedQuestStatEvents()
     }
 
     StrippedStatEventCalls = std::move(Calls);
+    StrippedStatEventTarget = SharedEmpty;
     StrippedTeamStatEventCalls = std::move(TeamCalls);
     StrippedDamageFlushCalls = LocalFifthSlotCalls;
     StrippedStatEventsGetterSlot = GetterDisplacement % 8 == 0 ? GetterDisplacement / 8 : -1;
@@ -19715,7 +19718,6 @@ uint8_t* Finder::StrippedPoiVisitCall(uint8_t VisitDiscoverPOIType)
         {
             continue;
         }
-        const uintptr_t Empty = RelativeTarget(Site, 1, 5);
         uintptr_t Mark = 0;
         uintptr_t Test = 0;
         for (uintptr_t Call = Site - 0x20; Call + 0x400 > Site; --Call)
@@ -19735,9 +19737,15 @@ uint8_t* Finder::StrippedPoiVisitCall(uint8_t VisitDiscoverPOIType)
                 Test = Call;
             }
         }
-        if (!Mark || RelativeTarget(Mark, 1, 5) != Empty)
+        if (!Mark)
         {
-            Log::Info(L"Finder: the map discovery's visits are {}", Mark ? L"the build's own" : L"not marked in AFortPoiManager::ProcessTagDeltaForController");
+            Log::Info(L"Finder: the map discovery's visits are not marked in AFortPoiManager::ProcessTagDeltaForController");
+            return nullptr;
+        }
+        const uintptr_t Marker = RelativeTarget(Mark, 1, 5);
+        if (Marker != StrippedStatEventTarget)
+        {
+            Log::Info(L"Finder: the map discovery's visits are the build's own (0x{:X} calls 0x{:X}, the empty function is 0x{:X})", Mark - ImageBase(), Marker - ImageBase(), StrippedStatEventTarget - ImageBase());
             return nullptr;
         }
         if (!Test)

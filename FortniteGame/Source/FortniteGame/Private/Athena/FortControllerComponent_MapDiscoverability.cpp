@@ -44,13 +44,41 @@ static bool IsDiscovered(const UFortPoi_DiscoverableComponent* Discoverable, UFo
     });
 }
 
+// Why a player has no list of places (yet), once for each reason: every OnQuestsUpdated comes here.
+static void LogNoList(const AFortPlayerController* PlayerController, const wchar_t* Reason)
+{
+    static TArray<TPair<FWeakObjectPtr, const wchar_t*>> Logged;
+    const FWeakObjectPtr Controller(reinterpret_cast<UObject*>(const_cast<AFortPlayerController*>(PlayerController)));
+    if (Logged.ContainsByPredicate([&Controller, Reason](const TPair<FWeakObjectPtr, const wchar_t*>& Entry) { return Entry.Key == Controller && Entry.Value == Reason; }))
+    {
+        return;
+    }
+    Logged.RemoveAll([](const TPair<FWeakObjectPtr, const wchar_t*>& Entry) { return !Entry.Key.IsValid(); });
+    Logged.Add(TPair<FWeakObjectPtr, const wchar_t*>(Controller, Reason));
+    UE_LOG(LogFort, Log, TEXT("Map discovery: %s has no list of places: %s"), *GetNameSafe(PlayerController), Reason);
+}
+
 void UFortControllerComponent_MapDiscoverability::QueryLocationDiscoverState(AFortPlayerController* PlayerController)
 {
     FPoiDiscoverabilityDataArray& Data = DiscoveredData;
     UFortQuestManager* const QuestManager = PlayerController->GetQuestManager(ESubGame::GetAthena());
     UWorld* const World = PlayerController->GetWorld();
-    if (Data.Owner || !World || !QuestManager || !UFortQuestManager::HasCurrentQuests() || QuestManager->CurrentQuests.Num() == 0)
+    if (Data.Owner)
     {
+        if (Data.Entries.Num() == 0)
+        {
+            LogNoList(PlayerController, L"DiscoveredData has an Owner and no entries");
+        }
+        return;
+    }
+    if (!World || !QuestManager || !UFortQuestManager::HasCurrentQuests())
+    {
+        LogNoList(PlayerController, !World ? L"no world" : !QuestManager ? L"no athena quest manager" : L"the build's quest manager has no CurrentQuests");
+        return;
+    }
+    if (QuestManager->CurrentQuests.Num() == 0)
+    {
+        LogNoList(PlayerController, L"the athena quest manager has no quests yet");
         return;
     }
     Data.Owner = this;
@@ -178,13 +206,19 @@ void UFortControllerComponent_MapDiscoverability::Hook()
 void UFortControllerComponent_MapDiscoverability::HandleQuestsReady(AFortPlayerController* PlayerController)
 {
 #if WITH_SERVER_CODE
-    AFortPlayerControllerAthena* const AthenaController = bServerHalfStripped ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(PlayerController)) : nullptr;
+    AFortPlayerControllerAthena* const AthenaController = bServerHalfStripped && PlayerController ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(PlayerController)) : nullptr;
     UFortControllerComponent_MapDiscoverability* const Discoverability = AthenaController ? AthenaController->DiscoverabilityComponent : nullptr;
-    // StartDiscoverInitializationFlow leaves Creative and playground playlists alone.
-    if (Discoverability && !AFortPlayerControllerAthena::IsCreativeMatch(reinterpret_cast<UObject*>(AthenaController)))
+    if (!AthenaController)
     {
-        Discoverability->QueryLocationDiscoverState(AthenaController);
+        return;
     }
+    // StartDiscoverInitializationFlow leaves Creative and playground playlists alone.
+    if (!Discoverability || AFortPlayerControllerAthena::IsCreativeMatch(reinterpret_cast<UObject*>(AthenaController)))
+    {
+        LogNoList(AthenaController, Discoverability ? L"a Creative match has none" : L"no DiscoverabilityComponent");
+        return;
+    }
+    Discoverability->QueryLocationDiscoverState(AthenaController);
 #else
     (void)PlayerController;
 #endif

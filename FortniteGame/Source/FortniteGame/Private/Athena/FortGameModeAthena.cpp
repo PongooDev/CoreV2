@@ -143,6 +143,10 @@
 static void StartTimeElapsedStatEvents(AFortGameModeAthena* GameMode);
 static void ReportGamePhaseStep(AFortGameModeAthena* GameMode, const wchar_t* Event);
 
+#if WITH_SERVER_CODE
+#include "FortPlayerConversationComponent.h"
+#endif
+
 DEFINE_LOG_CATEGORY_STATIC(LogFortGameModeAthena, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortGameModeAthena)
 

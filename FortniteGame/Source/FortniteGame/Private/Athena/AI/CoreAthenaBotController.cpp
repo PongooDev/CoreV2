@@ -18873,8 +18873,31 @@ static bool BossTour(UWorld* World, int32_t S)
             T15("   relations: %s", *TRelations(Fresh));
         }
         if (F < 125) { if (Fresh && F % 3 == 0) { Watch(L"shot at", Fresh); T15("   can talk %d, talks %d", TComponent(Fresh) && TComponent(Fresh)->bCanStartConversation ? 1 : 0, TComponent(Fresh) ? static_cast<TArray<UConversationInstance*>>(TComponent(Fresh)->Auth_Conversations).Num() : -1); TBrain(World, Fresh); } return true; }
-        if (F == 125 && Fresh2) { NBeside(P, Fresh2, 130.0f, 20.0f); return true; }
-        if (F == 126 && Fresh2) { NUse(P, Fresh2, 1); T15("talks before the death: %d", static_cast<TArray<UConversationInstance*>>(TComponent(Fresh2)->Auth_Conversations).Num()); P.bKeep = false; NPawn(P)->ForceKillWithReason(FGameplayTag{ FName(L"Gameplay.Damage.Physical") }, nullptr, nullptr); bDying = true; return true; }
+        // Too far away, then a logout; then the death as before, all in a talk with the same one.
+        const auto TalksOf = [&](AActor* Who) { return static_cast<TArray<UConversationInstance*>>(TComponent(Who)->Auth_Conversations).Num(); };
+        if (F < 131 && Fresh2)
+        {
+            if (F == 125 || F == 127 || F == 129) { NFill(P); NBeside(P, Fresh2, 130.0f, 20.0f); }
+            if (F == 126 || F == 128) { NUse(P, Fresh2, 1); }
+            const int32_t Before = TalksOf(Fresh2);
+            if (F == 126)
+            {
+                UConversationInstance* const Talk = TPlayer(P)->Auth_CurrentConversation;
+                FAdvanceConversationRequest Request;
+                if (Talk && Talk->GetServerState().CurrentUserChoices.Num() > 0) { Request.Choice = Talk->GetServerState().CurrentUserChoices[0].ChoiceReference; }
+                NBeside(P, Fresh2, 4000.0f, 20.0f);
+                SM1Rpc(reinterpret_cast<UObject*>(TPlayer(P)), L"ServerAdvanceConversation", [&](Reflection::FParams& Params) { return Params.Set(L"InChoicePicked", Request); });
+                T15("%s too far away: talks %d before, %d after, range %.0f", Before == 1 && TalksOf(Fresh2) == 0 ? L"PASS" : L"FAIL", Before, TalksOf(Fresh2), TPlayer(P)->GetMember_AbortConversationRange());
+            }
+            if (F == 128)
+            {
+                Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode()))->K2_OnLogout(reinterpret_cast<AController*>(NPc(P)));
+                T15("%s the player leaves: talks %d before, %d after", Before == 1 && TalksOf(Fresh2) == 0 ? L"PASS" : L"FAIL", Before, TalksOf(Fresh2));
+            }
+            return true;
+        }
+        if (F == 131 && Fresh2) { NBeside(P, Fresh2, 130.0f, 20.0f); return true; }
+        if (F == 132 && Fresh2) { NUse(P, Fresh2, 1); T15("talks before the death: %d", static_cast<TArray<UConversationInstance*>>(TComponent(Fresh2)->Auth_Conversations).Num()); P.bKeep = false; NPawn(P)->ForceKillWithReason(FGameplayTag{ FName(L"Gameplay.Damage.Physical") }, nullptr, nullptr); bDying = true; return true; }
         T15("DONE, %d talks", TTalks); return false;
     }
     AActor* const Character = reinterpret_cast<AActor*>(TCharacters[TWho].Get());

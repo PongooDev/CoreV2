@@ -1264,6 +1264,9 @@ namespace Finder
     // AFortAthenaMutator's FortGameStateAthena_IsBlockingXP (Natives::AFortAthenaMutator_IsBlockingXPIndex), off
     // AFortAthenaMutator_SpecialEvent's vtable. False before 11.31 (11.21's has no such override).
     bool ResolveMutatorIsBlockingXPLive();
+    // AFortGameStateAthena::ShouldBlockBuilding (Natives::AFortGameStateAthena_ShouldBlockBuildingIndex), the game state's loop over
+    // FortGameStateAthena_ShouldBlockBuilding, off AFortAthenaMutator_BlockBuilding's vtable. False on builds without either.
+    bool ResolveShouldBlockBuildingLive(ptrdiff_t AllowBuildingOffset);
     // AFortAthenaMutator's FortGameModeAthena_InitializeSafeZoneLocations and BeginPlay slots and the game mode's
     // AFortGameModeAthena_CenterSafeZoneLocations, off AFortAthenaMutator_Storm, which keeps both.
     bool ResolveStormMutatorLive(ptrdiff_t SafeZoneLocationsInitializedOffset);

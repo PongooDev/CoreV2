@@ -1005,6 +1005,9 @@ namespace Natives
     // AFortAthenaMutator's FortGameStateAthena_IsBlockingXP (21.40's name, slot 0x155 there; 12.61 slot 0x119): bool
     // (Mutator). AFortAthenaMutator_SpecialEvent alone has a body (12.61 0x1B0E670). -1 where not found.
     inline int32_t AFortAthenaMutator_IsBlockingXPIndex = -1;
+    // AFortGameStateAthena::ShouldBlockBuilding (21.40's name; 15.00 slot 0xF4 0x20B2AF0): bool (const AActor* Context), the
+    // answer of the mutators around Context (its volume's and the match's). -1 where not found.
+    inline int32_t AFortGameStateAthena_ShouldBlockBuildingIndex = -1;
     // AFortAthenaMutator's FortGameModeAthena_InitializeSafeZoneLocations (21.40's name; CL-9901083 slot 0xDC, CL-9728272
     // 0xDC): char (Mutator); 2 answers. And its BeginPlay (slot 0x61). -1 where not found.
     inline int32_t AFortAthenaMutator_InitializeSafeZoneLocationsIndex = -1;

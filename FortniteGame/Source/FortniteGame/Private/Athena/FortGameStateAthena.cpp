@@ -1421,6 +1421,17 @@ DEFINE_FUNCTION(AFortGameStateAthena::execOnAdditionalPlaylistLevelShown)
     P_NATIVE_END;
 }
 
+bool AFortGameStateAthena::ShouldBlockBuilding(const AActor* ContextActor) const
+{
+#if WITH_SERVER_CODE
+    if (Finder::ResolveShouldBlockBuildingLive(AFortAthenaMutator_BlockBuilding::AllowBuildingOffset()))
+    {
+        return CallVirtual<bool>(const_cast<AFortGameStateAthena*>(this), Natives::AFortGameStateAthena_ShouldBlockBuildingIndex, ContextActor);
+    }
+#endif
+    return false;
+}
+
 bool AFortGameStateAthena::IsBlockingXP() const
 {
 #if WITH_SERVER_CODE

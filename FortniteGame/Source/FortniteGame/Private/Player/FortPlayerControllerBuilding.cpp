@@ -4,6 +4,7 @@
 #include "Abilities/GameplayAbility.h"
 #include "AbilitySystemComponent.h"
 #include "Athena/AI/AthenaNavSystem.h"
+#include "Athena/FortGameStateAthena.h"
 #include "Building/BuildingSMActor.h"
 #include "Building/BuildingStructuralSupportSystem.h"
 #include "Engine/World.h"
@@ -325,6 +326,16 @@ ABuildingSMActor* AFortPlayerController::CreateBuildingActor(const FBuildingClas
     FRotator BuildRot = InBuildRot;
     if (CallVirtual<bool>(this, Natives::AFortPlayerController_IsBuildingRestrictedIndex, &BuildingClassData, &BuildLoc, &BuildRot))
     {
+        return nullptr;
+    }
+    // Creative's hub, and an island whose game doesn't allow building: the volume's CreativeMutator_Minigame_BlockBuilding. The
+    // stripped body's own call (best guess of its place): no code in the client asks the game state on the server.
+    UWorld* const BuildWorld = GetWorld();
+    AFortGameStateAthena* const AthenaGameState = BuildWorld ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(BuildWorld->GetGameState())) : nullptr;
+    AFortPawn* const BuildPawn = MyFortPawn;
+    if (!bIgnoreInteractBuildCheck && AthenaGameState && BuildPawn && AthenaGameState->ShouldBlockBuilding(reinterpret_cast<const AActor*>(BuildPawn)))
+    {
+        UE_LOG(LogFortBuilding, Log, TEXT("%s can't build here: its volume's mutators block building"), *GetName());
         return nullptr;
     }
     FBuildingClassData AffordClassData = BuildingClassData;

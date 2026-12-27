@@ -1239,7 +1239,7 @@ void FPropertyOverrideData::HookCallSites(int32_t GetOptionValueFromNameOffset)
 // 0 team only, 1 always show, 2 always hide, taken to be the byte enum AFortAthenaMutator_NamePlate::DisplayMode had (both
 // are one byte in 21.40; 11.11's enum not checked).
 // CreativeMutator_Minigame_BlockBuilding:bBlockBuilding has no row: 11.20's MinigameAllowBuilding_UserKnob (AllowBuilding)
-// is a four-way enum, not the bool.
+// is a four-way enum, not the bool (MigrateBlockBuilding).
 struct FRenamedIslandSetting
 {
     const wchar_t* OldPropertyScope;
@@ -1296,6 +1296,37 @@ static TArray<FPropertyOverrideRedirect> MakeKnobRedirects(const FString& ClassN
     return Redirects;
 }
 
+// What the mutator's own MigrateBlockBuildingUserKnob does (15.00's CreativeMutator_Minigame_BlockBuilding, bytecode): a set
+// bBlockBuilding over the default AllowBuilding (All) becomes TrapsOnly. The mutator never gets to it on a server, whose list
+// drops the old key before it reaches the mutator (15.00 0x20DB1A0). Creative's hub (Hub_S11_01_Meshing) is saved with it.
+static bool MigrateBlockBuilding(const TArray<FPropertyOverrideRedirect>& Redirects, const TSet<FString>& KnobKeys, TMap<FString, FString>& InOutPropertyOverrides, FString& OutNewKey)
+{
+    const FString OldKey = L"CreativeMutator_Minigame_BlockBuilding:bBlockBuilding";
+    const FString* const Blocked = KnobKeys.Contains(OldKey) ? nullptr : InOutPropertyOverrides.Find(OldKey);
+    if (!Blocked || Blocked->ToLower() != FString(L"true"))
+    {
+        return false;
+    }
+    for (const FPropertyOverrideRedirect& Redirect : Redirects)
+    {
+        if (Redirect.NewPropertyName != FString(L"AllowBuilding"))
+        {
+            continue;
+        }
+        OutNewKey = FString::Printf(L"%s:%s", *Redirect.NewPropertyScope, *Redirect.NewPropertyName);
+        const FString* const Current = InOutPropertyOverrides.Find(OutNewKey);
+        if (Current && *Current != FString(L"All"))
+        {
+            return false;
+        }
+        InOutPropertyOverrides.Remove(OldKey);
+        InOutPropertyOverrides.Remove(OutNewKey);
+        InOutPropertyOverrides.Add(OutNewKey, FString(L"TrapsOnly"));
+        return true;
+    }
+    return false;
+}
+
 const UFortPropertyOverrideRedirects* UFortPropertyOverrideRedirects::Get()
 {
     UClass* const Class = StaticClass();
@@ -1312,6 +1343,12 @@ void UFortPropertyOverrideRedirects::ApplyPropertyOverrideRedirect(const FString
     }
     TSet<FString> KnobKeys;
     const TArray<FPropertyOverrideRedirect> Redirects = MakeKnobRedirects(ClassName, UserOptions, KnobKeys);
+    FString AllowBuildingKey;
+    if (MigrateBlockBuilding(Redirects, KnobKeys, InOutPropertyOverrides, AllowBuildingKey))
+    {
+        OutRedirected = FString::Printf(L"bBlockBuilding=True -> %s=TrapsOnly", *AllowBuildingKey);
+        ++OutNumRedirected;
+    }
     TArray<FString> OldKeys;
     for (const TPair<FString, FString>& PropertyOverride : InOutPropertyOverrides)
     {

@@ -391,6 +391,17 @@ public:
     uint8_t FortGameStateAthena_OnMutatorAdded(AFortGameStateAthena& GameState);
 };
 
+// Who builds in a volume or match: the island setting "Allow Building" (from 11.20; bBlockBuilding before).
+class AFortAthenaMutator_BlockBuilding : public AFortAthenaMutator
+{
+    DefineUnrealClass(AFortAthenaMutator_BlockBuilding, FortniteGame)
+
+public:
+    // None 0, BuildingsOnly 1, TrapsOnly 2, All 3 (the constructor's).
+    DefineUProperty(uint8_t, AllowBuilding)
+    static ptrdiff_t AllowBuildingOffset() { return StaticClass() && Member_AllowBuilding.IsAvailable() ? Member_AllowBuilding.GetOffsetChecked() : -1; }
+};
+
 // How much damage the environment takes (Party Royale's EnvironmentalDamageMutator, 13.00 to 13.20: DamageMultiplier 0).
 class AFortAthenaMutator_EnvironmentalDamage : public AFortAthenaMutator
 {

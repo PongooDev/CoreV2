@@ -12368,6 +12368,71 @@ bool Finder::ResolveMutatorOnGameModeMutatorRegisteredLive(ptrdiff_t DamageMulti
     return true;
 }
 
+bool Finder::ResolveShouldBlockBuildingLive(ptrdiff_t AllowBuildingOffset)
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::AFortGameStateAthena_ShouldBlockBuildingIndex >= 0;
+    }
+    bSearched = true;
+    void** const BuildingVTable = AllowBuildingOffset > 0 ? CdoVTable(L"/Script/FortniteGame.FortAthenaMutator_BlockBuilding") : nullptr;
+    void** const MutatorVTable = BuildingVTable ? CdoVTable(L"/Script/FortniteGame.FortAthenaMutator") : nullptr;
+    void** const GameStateVTable = MutatorVTable ? CdoVTable(L"/Script/FortniteGame.FortGameStateAthena") : nullptr;
+    if (!GameStateVTable)
+    {
+        return false;
+    }
+    // The class's FortGameStateAthena_ShouldBlockBuilding: "movzx eax, byte ptr [rcx+AllowBuilding]; mov rbx, rdx; dec al; test
+    // al, 0FDh" (blocked unless BuildingsOnly 1 or All 3), 14.60 and 15.00 (slot 0x177, 0x21DC460). The two overrides after it
+    // are ShouldBlockTrapPlacement and ShouldBlockEditing, which answers without rdx kept in rbx.
+    int32_t Mutator = -1;
+    for (int32_t Index = 0; Index < 0x400 && Mutator < 0; ++Index)
+    {
+        const uintptr_t Base = VTableEntry(MutatorVTable, Index);
+        const uintptr_t Own = VTableEntry(BuildingVTable, Index);
+        if (!Base || !Own)
+        {
+            break;
+        }
+        const uintptr_t Read = Own != Base && Finder::IsStubFunction(Base) ? FindInstruction(Own, Own + 0x20, { 0x0F, 0xB6, 0x81, -1, -1, -1, -1, 0x48, 0x8B, 0xDA, 0xFE, 0xC8, 0xA8, 0xFD }) : 0;
+        if (Read && *reinterpret_cast<const int32_t*>(Read + 3) == AllowBuildingOffset)
+        {
+            Mutator = Index;
+        }
+    }
+    // The game state's own is the one of its virtuals that calls that slot (call qword ptr [rax+0BB8h]).
+    int32_t Found = -1;
+    const int32_t Displacement = Mutator * 8;
+    for (int32_t Index = 0; Mutator >= 0 && Index < 0x400; ++Index)
+    {
+        const uintptr_t Own = VTableEntry(GameStateVTable, Index);
+        if (!Own)
+        {
+            break;
+        }
+        const uintptr_t End = Finder::FunctionEnd(Own);
+        if (End <= Own || End - Own > 0x140 || !FindInstruction(Own, End, { 0xFF, 0x90, Displacement & 0xFF, (Displacement >> 8) & 0xFF, 0x00, 0x00 }))
+        {
+            continue;
+        }
+        if (Found >= 0 && VTableEntry(GameStateVTable, Found) != Own)
+        {
+            Log::Warning(L"Finder: AFortGameStateAthena::ShouldBlockBuilding could be slot 0x{:X} or 0x{:X}, players build where a mutator blocks it", Found, Index);
+            return false;
+        }
+        Found = Found >= 0 ? Found : Index;
+    }
+    if (Found < 0)
+    {
+        Log::Warning(L"Finder: AFortGameStateAthena::ShouldBlockBuilding not found (the mutator's slot {}), players build where a mutator blocks it", Mutator);
+        return false;
+    }
+    Natives::AFortGameStateAthena_ShouldBlockBuildingIndex = Found;
+    Log::Info(L"Finder: AFortGameStateAthena::ShouldBlockBuilding is slot 0x{:X} (0x{:X}, the mutator's 0x{:X})", Found, VTableEntry(GameStateVTable, Found) - Finder::ImageBase(), Mutator);
+    return true;
+}
+
 bool Finder::ResolveMutatorIsBlockingXPLive()
 {
     static bool bSearched = false;

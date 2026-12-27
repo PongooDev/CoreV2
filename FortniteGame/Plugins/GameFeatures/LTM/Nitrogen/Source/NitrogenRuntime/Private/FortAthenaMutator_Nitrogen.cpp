@@ -1515,7 +1515,11 @@ void AFortAthenaMutator_Nitrogen::HookVTables()
     {
         ANitrogenPickup::HookNatives();
         const int32_t DeathIndex = FindPawnDeathBeforeRespawningSlot(0x120);
-        if (DeathIndex >= 0 && Finder::IsStubFunction(Finder::Unthunk(reinterpret_cast<uintptr_t>(VTable[DeathIndex]))))
+        const uintptr_t OwnDeath = DeathIndex >= 0 ? Finder::Unthunk(reinterpret_cast<uintptr_t>(VTable[DeathIndex])) : 0;
+        // 15.10 (0xF80DE0) has a body again: it credits the taxi that hit the pawn and still drops nothing.
+        const int32_t DropItems = static_cast<int32_t>(Member_PickupItemsToDropOnDeath.GetOffsetChecked());
+        if (OwnDeath && (Finder::IsStubFunction(OwnDeath)
+            || (Finder::FunctionStart(OwnDeath) == OwnDeath && !Finder::ReadsMemberAt(OwnDeath, DropItems) && !Finder::ReadsMemberAt(OwnDeath, DropItems + static_cast<int32_t>(sizeof(void*))))))
         {
             NitrogenOnPawnDeathBeforeRespawning = reinterpret_cast<decltype(NitrogenOnPawnDeathBeforeRespawning)>(VTable[DeathIndex]);
             Hooks::SwapVTable(L"AFortAthenaMutator_Nitrogen::AFortGameModeAthena_OnPawnDeathBeforeRespawning", VTable, DeathIndex, reinterpret_cast<void*>(&OnPawnDeathBeforeRespawningHK));

@@ -542,6 +542,8 @@ void AFortAthenaAIBotController::InitializeInventoryHK(void* InventoryOwner, con
     // SlotItems.
     InitializeInventoryOG(InventoryOwner, ItemList);
 #if WITH_SERVER_CODE
+    // Every configure of a bot comes here, a respawn's too, in the same call that adds it to the population tracker.
+    UAthenaAIPopulationTracker::RemoveRepeatedBotsNextTick(reinterpret_cast<AActor*>(static_cast<uint8_t*>(InventoryOwner) - InventoryOwnerInterfaceOffset)->GetWorld());
     // Inside SetStartupInventory the grant and the dressing are SetStartupInventory's, after the body returns.
     if (bInSetStartupInventory)
     {

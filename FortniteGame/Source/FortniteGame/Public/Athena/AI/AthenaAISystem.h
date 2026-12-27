@@ -1,7 +1,9 @@
 #pragma once
 
 #include "Containers/Array.h"
+#include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Natives.h"
+#include "StructArray.h"
 #include "UObject/Object.h"
 
 class AActor;
@@ -36,6 +38,28 @@ public:
             Natives::UAthenaAISystem_StartPlayPerceptionSettings(this);
         }
     }
+};
+
+// 14.30+: the match's bots, which the server bot manager kept before.
+class UAthenaAIPopulationTracker : public UObject
+{
+    DefineUnrealClass(UAthenaAIPopulationTracker, FortniteGame)
+
+public:
+    // UPROPERTYs: the garbage collector clears the BotController of an entry whose bot is destroyed, the entry stays.
+    DefineUStructArrayProperty(FFortServerBotInfo, PlayerBots)
+    DefineUStructArrayProperty(FFortServerBotInfo, NoneAthenaParticipantBots)
+    static bool HasBots() { return StaticClass() && FFortServerBotInfo::StaticStruct() && Member_PlayerBots.IsAvailable() && Member_NoneAthenaParticipantBots.IsAvailable(); }
+
+    // Leaves each bot its newest entry only, and none to a destroyed one. The build's respawn of a bot (14.60 CL-14786821
+    // 0x1D6D180) ends in OnAISpawned (0x1FAC180), which adds the controller again without looking for it (0x1FAFD00), while
+    // OnAgentGameOver (0x1FAC2A0) takes out one entry and comes only for a bot that doesn't respawn. In a mode that brings
+    // its bots back every elimination left an entry, and the bot manager's UpdateControlRotations (0x2149D40) turned the
+    // bot once per entry each frame; once the bots were out and collected it logged "condition failed: BotController"
+    // for each entry instead (458 a frame in a Marvel Knockout, #1247). Core's name.
+    void RemoveRepeatedBots();
+    // RemoveRepeatedBots on the next tick, once: a bot's configure comes before its OnAISpawned.
+    static void RemoveRepeatedBotsNextTick(UWorld* World);
 };
 
 // From 6.x, the AI system of an Athena game mode's world (AFortWorldSettings::GetAISystemClassName, 6.20 0xFF0050).

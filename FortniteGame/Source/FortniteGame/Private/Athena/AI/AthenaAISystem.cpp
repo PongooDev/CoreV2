@@ -5,6 +5,7 @@
 #include "Athena/AI/AthenaNavSystem.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
+#include "Containers/Set.h"
 #include "Delegates/Delegate.h"
 #include "Engine/World.h"
 #include "Finder.h"
@@ -13,6 +14,7 @@
 #include "Log.h"
 #include "Natives.h"
 #include "Templates/Casts.h"
+#include "TimerManager.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UnrealType.h"
@@ -25,6 +27,65 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogAthenaAISystem)
 // The systems whose lists each garbage collection's start clears of pending-kill controllers (one per match world;
 // a world's goes once its world is torn down, when the collector no longer walks its lists).
 static TArray<FWeakObjectPtr> WatchedSystems;
+
+void UAthenaAIPopulationTracker::RemoveRepeatedBots()
+{
+#if WITH_SERVER_CODE
+    if (!HasBots())
+    {
+        return;
+    }
+    int32_t Removed = 0;
+    for (TStructArray<FFortServerBotInfo>* const Bots : { &GetMember_PlayerBots(), &GetMember_NoneAthenaParticipantBots() })
+    {
+        TSet<const AFortAthenaAIBotController*> Listed;
+        for (int32_t Index = Bots->Num() - 1; Index >= 0; --Index)
+        {
+            const AFortAthenaAIBotController* const Bot = (*Bots)[Index].BotController;
+            bool bAlreadyListed = false;
+            if (Bot)
+            {
+                Listed.Add(Bot, &bAlreadyListed);
+            }
+            if (!Bot || bAlreadyListed)
+            {
+                Bots->RemoveAt(Index);
+                ++Removed;
+            }
+        }
+    }
+    static int32_t Logged = 0;
+    if (Removed > 0 && Logged < 3)
+    {
+        ++Logged;
+        UE_LOG(LogAthenaAISystem, Log, TEXT("Battle Royale bots: %d repeated entries of respawned bots left %s (%d player bots, %d others)"), Removed, *GetName(),
+            GetMember_PlayerBots().Num(), GetMember_NoneAthenaParticipantBots().Num());
+    }
+#endif
+}
+
+void UAthenaAIPopulationTracker::RemoveRepeatedBotsNextTick(UWorld* World)
+{
+#if WITH_SERVER_CODE
+    static TWeakObjectPtr<UAthenaAIPopulationTracker> Pending;
+    UAthenaAISystem* const AISystem = World && HasBots() && UAthenaAISystem::HasAIPopulationTracker() ? UAthenaAISystem::Get(World) : nullptr;
+    UAthenaAIPopulationTracker* const Tracker = AISystem ? Cast<UAthenaAIPopulationTracker>(static_cast<UObject*>(AISystem->AIPopulationTracker)) : nullptr;
+    if (!Tracker || Pending.Get() == Tracker)
+    {
+        return;
+    }
+    Pending = Tracker;
+    const TWeakObjectPtr<UAthenaAIPopulationTracker> WeakTracker(Tracker);
+    World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakTracker]
+    {
+        Pending = nullptr;
+        if (UAthenaAIPopulationTracker* const BotTracker = WeakTracker.Get())
+        {
+            BotTracker->RemoveRepeatedBots();
+        }
+    }));
+#endif
+}
 
 UAthenaAISystem* UAthenaAISystem::Get(const UWorld* World)
 {

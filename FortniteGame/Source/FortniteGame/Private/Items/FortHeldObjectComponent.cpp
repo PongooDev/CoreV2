@@ -9,6 +9,7 @@
 #include "Items/FortInventory.h"
 #include "Items/FortItem.h"
 #include "Items/FortItemDefinition.h"
+#include "Hooks.h"
 #include "Log.h"
 #include "Natives.h"
 #include "Pawns/FortPlayerPawn.h"
@@ -339,6 +340,11 @@ void UFortHeldObjectComponent::DropHeldObject()
 #endif
 }
 
+void UFortHeldObjectComponent::DropHeldObjectCall(UFortHeldObjectComponent* This)
+{
+    This->DropHeldObject();
+}
+
 void UFortHeldObjectComponent::PlaceHeldObject()
 {
 #if WITH_SERVER_CODE
@@ -511,5 +517,11 @@ void UFortHeldObjectComponent::HookNatives()
         }
     }
     UE_LOG(LogFortInventory, Log, TEXT("Finder: UFortHeldObjectComponent's held object natives: %d of %d stripped, restored (natives)"), Restored, static_cast<int32_t>(std::size(Restores)));
+    // AFortPlayerController::DropCarriedObject (a knock, a zipline, the drop RPC) calls DropHeldObject directly, not
+    // through its UFunction.
+    if (uint8_t* const Call = Restored > 0 ? Finder::DropCarriedObjectDropHeldObjectCall() : nullptr)
+    {
+        Hooks::RedirectCall(L"AFortPlayerController::DropCarriedObject -> UFortHeldObjectComponent::DropHeldObject", Call, reinterpret_cast<void*>(&UFortHeldObjectComponent::DropHeldObjectCall));
+    }
 #endif
 }

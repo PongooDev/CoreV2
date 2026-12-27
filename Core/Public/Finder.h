@@ -1008,6 +1008,9 @@ namespace Finder
     // AFortPlayerPawnAthena::HandleDeath's stripped call of AFortMinigame::SetTimeAliveStat(AController*, float) (21.40's
     // name, 0x14914EA13), null where it isn't found.
     uint8_t* HandleDeathSetTimeAliveStatCall();
+    // AFortPlayerController::DropCarriedObject's stripped last call, UFortHeldObjectComponent::DropHeldObject (21.40
+    // 0x14AB35AFB), null where it isn't found.
+    uint8_t* DropCarriedObjectDropHeldObjectCall();
     // The same stripped call in AFortPlayerControllerAthena::FixupInvalidRespawnStats, which the respawn invalidation
     // watcher reaches once a waiting player's respawn is no longer allowed: read through the watcher's start that
     // StrippedAthenaPawnDiedIndex resolved (its first lea is the watcher, whose last branch is FixupInvalidRespawnStats).

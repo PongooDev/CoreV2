@@ -87,6 +87,8 @@ public:
     void PickupHeldObject(AFortPlayerPawn* PlayerPawn);
     void ThrowHeldObject(const FVector& DetachLocation, const FRotator& ThrowDirection);
     void DropHeldObject();
+    // For AFortPlayerController::DropCarriedObject's direct call.
+    static void DropHeldObjectCall(UFortHeldObjectComponent* This);
     void PlaceHeldObject();
     void OnThrowComplete();
     void OnWeaponUnequipped();

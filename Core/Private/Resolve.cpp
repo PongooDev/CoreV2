@@ -22195,6 +22195,45 @@ uint8_t* Finder::HandleDeathSetTimeAliveStatCall()
     return reinterpret_cast<uint8_t*>(Found);
 }
 
+uint8_t* Finder::DropCarriedObjectDropHeldObjectCall()
+{
+    // "call GetHeldObjectComponentAttachedToPlayer; test rax, rax; je; mov rcx, rax; call" (15.10 0x2C011FB, 15.00
+    // 0x2B744DB, 14.60 0x2B5D55B, 14.00 0x29BE79B, 13.00 0x27B4969, 12.21 0x2229989, 11.21 0x1C146F9), the getter the one
+    // the Kismet library's native calls.
+    const UFunction* const Getter = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortKismetLibrary:GetHeldObjectComponentAttachedToPlayer");
+    const uintptr_t Exec = Getter ? reinterpret_cast<uintptr_t>(Getter->GetNativeFunc()) : 0;
+    const uintptr_t ExecEnd = Exec && Finder::FunctionStart(Exec) == Exec ? Finder::FunctionEnd(Exec) : 0;
+    const std::vector<std::pair<uintptr_t, uintptr_t>> ExecCalls = ExecEnd ? Finder::DirectCalls(Exec, ExecEnd) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    if (ExecCalls.empty())
+    {
+        return nullptr;
+    }
+    uintptr_t Found = 0;
+    FirstVTableIndexWhere(CdoVTable(L"/Script/FortniteGame.FortPlayerController"), [&Found, &ExecCalls](uintptr_t Entry)
+    {
+        const uintptr_t End = Finder::FunctionStart(Entry) == Entry ? Finder::FunctionEnd(Entry) : 0;
+        for (const auto& [Site, Target] : End ? Finder::DirectCalls(Entry, End) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            if (Site < Entry + 13 || !Finder::IsStubFunction(Target) || Byte(Site - 13) != 0xE8 || Byte(Site - 8) != 0x48 || Byte(Site - 7) != 0x85 || Byte(Site - 6) != 0xC0
+                || Byte(Site - 5) != 0x74 || Byte(Site - 3) != 0x48 || Byte(Site - 2) != 0x8B || Byte(Site - 1) != 0xC8)
+            {
+                continue;
+            }
+            const uintptr_t Called = Finder::RelativeTarget(Site - 13, 1, 5);
+            for (const auto& [ExecSite, ExecTarget] : ExecCalls)
+            {
+                if (ExecTarget == Called)
+                {
+                    Found = Site;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }, 0x800);
+    return reinterpret_cast<uint8_t*>(Found);
+}
+
 uint8_t* Finder::FixupInvalidRespawnStatsRemovalCall()
 {
     // StartRespawnInvalidationWatcher (12.61 0xFFFF80099AA1B780, 12.00 0xFFFF8008903F8C40, 11.31 0xFFFF8008916C21B0, 10.40

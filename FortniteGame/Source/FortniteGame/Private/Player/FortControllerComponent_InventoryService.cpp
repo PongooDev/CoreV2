@@ -555,15 +555,46 @@ FName UFortControllerComponent_InventoryService::GetKilledPawnCurrencyPayoutRowN
     return FName();
 }
 
+// Nothing reads the two settings in the build. A player's come from the playlist's game data: Default.Currency.GenerateOnDeath (0 in
+// Battle Lab, Creative and Air Royale) and, from 15.10, Default.Currency.NumDeathsThatDrop (1: one who comes back leaves
+// none the next time). The class's own, which the bots have, are 1 and -1, for every death.
+bool UFortControllerComponent_InventoryService::TakeDeathThatDropsCurrency() const
+{
+    if (Member_ShouldDropCurrencyOnDeath.IsAvailable() && static_cast<const FScalableFloat&>(ShouldDropCurrencyOnDeath).GetValueAtLevel(0.0f) <= 0.0f)
+    {
+        return false;
+    }
+    const float NumDeaths = Member_NumDeathsThatDropCurrency.IsAvailable() ? static_cast<const FScalableFloat&>(NumDeathsThatDropCurrency).GetValueAtLevel(0.0f) : -1.0f;
+    if (NumDeaths < 0.0f)
+    {
+        return true;
+    }
+    // Epic's count isn't a reflected member.
+    static TMap<FWeakObjectPtr, int32_t> DeathsThatDroppedCurrency;
+    int32_t& Deaths = DeathsThatDroppedCurrency.FindOrAdd(FWeakObjectPtr(this));
+    if (static_cast<float>(Deaths) >= NumDeaths)
+    {
+        return false;
+    }
+    ++Deaths;
+    return true;
+}
+
 // Best guess: Epic's caller (the CVar Athena.GenerateCurrencyOnPawnDeath's reader) is stripped. The bars are new ones: the
 // eliminated player keeps their own.
-void UFortControllerComponent_InventoryService::GenerateCurrencyOnPawnDeath(AFortPlayerPawn* KilledPawn)
+void UFortControllerComponent_InventoryService::GenerateCurrencyOnPawnDeath(AFortPlayerPawn* KilledPawn, const AController* KilledController)
 {
 #if WITH_SERVER_CODE
     UFortResourceItemDefinition* const Currency = KilledPawn && StaticClass() ? GetDefaultGlobalCurrencyItemDefinition() : nullptr;
     const FName RowName = Currency ? GetKilledPawnCurrencyPayoutRowName(*KilledPawn) : FName();
     if (RowName == FName())
     {
+        return;
+    }
+    const TArray<UActorComponent*> Components = KilledController ? KilledController->GetComponentsByClass(StaticClass()) : TArray<UActorComponent*>();
+    if (Components.Num() > 0 && !static_cast<const UFortControllerComponent_InventoryService*>(Components[0])->TakeDeathThatDropsCurrency())
+    {
+        UE_LOG(LogFort, Log, TEXT("Bars: %s leaves none (this mode or this death)"), *KilledPawn->GetName());
         return;
     }
     const int32_t Payout = static_cast<const UFortControllerComponent_InventoryService*>(StaticClass()->GetDefaultObject())->GetCurrencyPayoutsValueForRow(RowName);

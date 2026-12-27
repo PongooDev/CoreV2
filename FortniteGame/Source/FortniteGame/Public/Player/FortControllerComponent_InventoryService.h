@@ -1,9 +1,11 @@
 #pragma once
 
+#include "GameplayEffect.h"
 #include "Player/FortControllerComponent_Aircraft.h"
 #include "Reflection.h"
 #include "UObject/Stack.h"
 
+class AController;
 class AFortPlayerController;
 class AFortPlayerPawn;
 class AFortPlayerStateAthena;
@@ -38,6 +40,10 @@ class UFortControllerComponent_InventoryService : public UFortControllerComponen
     DefineUFunction(GetDefaultGlobalCurrencyItemDefinition)
 
 public:
+    DefineUStructProperty(FScalableFloat, ShouldDropCurrencyOnDeath)
+    // From 15.10.
+    DefineUStructProperty(FScalableFloat, NumDeathsThatDropCurrency)
+
     // Null where the build has no bars, and for the AI's controllers.
     static UFortControllerComponent_InventoryService* GetInventoryServiceComponent(const AFortPlayerController* FortPC);
     static UFortResourceItemDefinition* GetDefaultGlobalCurrencyItemDefinition();
@@ -56,7 +62,7 @@ public:
     // The match's place pays bars. Bound by the component's own setup to its player state's PlaceChanged, empty in the build.
     void HandlePlacementChanged(AFortPlayerStateAthena* FortPlayerState, int32_t NewPlacement);
     // The bars an eliminated player or AI leaves where it died, by the row of GetKilledPawnCurrencyPayoutRowName.
-    static void GenerateCurrencyOnPawnDeath(AFortPlayerPawn* KilledPawn);
+    static void GenerateCurrencyOnPawnDeath(AFortPlayerPawn* KilledPawn, const AController* KilledController);
 
     // Core's names from here on. The player's inventory has changed: bars picked up count for the balance the backend keeps.
     void OnInventoryUpdated();
@@ -66,6 +72,8 @@ public:
     static void HookNatives();
 
 private:
+    // Core's name: whether this death of the component's owner is one that leaves bars. Counts it if so.
+    bool TakeDeathThatDropsCurrency() const;
     static FName GetKilledPawnCurrencyPayoutRowName(const AFortPlayerPawn& KilledPawn);
 
     DECLARE_FUNCTION(execHandlePlacementChanged);

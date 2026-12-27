@@ -3943,7 +3943,7 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
     // 15.00+: bars, a guard's as well, which awards no points.
     if (bInMatch && KillerState && KillerState != PlayerState && !bEnvironmentDeath && static_cast<uint8_t>(KillerState->TeamIndex) != static_cast<uint8_t>(PlayerState->TeamIndex))
     {
-        UFortControllerComponent_InventoryService::GenerateCurrencyOnPawnDeath(Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(DeadPawn)));
+        UFortControllerComponent_InventoryService::GenerateCurrencyOnPawnDeath(Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(DeadPawn)), reinterpret_cast<const AController*>(this));
     }
     if (bInMatch)
     {

@@ -1179,7 +1179,7 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
         AFortAthenaAIBotController::AddPlayerBotKill(GameMode, KillerState);
         GameState->OnPostEarnedKill(KillerState);
         SendEarnedEliminationEvent(KillerState, DeadPawn);
-        UFortControllerComponent_InventoryService::GenerateCurrencyOnPawnDeath(Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(DeadPawn)));
+        UFortControllerComponent_InventoryService::GenerateCurrencyOnPawnDeath(Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(DeadPawn)), reinterpret_cast<const AController*>(this));
     }
     AthenaState->BroadcastPawnDied(DeadPawn, KillerState, DamageCauser, Damage);
     // The death took the bounty's ability, whose end would have forgotten the target: one who comes back may hunt again.

@@ -779,6 +779,10 @@ namespace Finder
     // last write to edx before the call): 11.00's 20 load Kill, KillContribution, Visit, Land, Interact, Heal, PlaceTrap,
     // DownOrElim, StormPhase, WaveComplete, DistanceTraveled, the vehicle events and ComplexCustom, and no Damage.
     bool StrippedQuestStatEventCallsSend(uint8_t Type);
+    // 15.00: AFortPoiManager::ProcessTagDeltaForController's call to the shared empty function in place of the visit's mark on
+    // the controller's UFortControllerComponent_MapDiscoverability (component, tag), with
+    // Natives::AFortPoiManager_CanControllerVisitPOI. Null where the build still has the mark (logged once).
+    uint8_t* StrippedPoiVisitCall(uint8_t VisitDiscoverPOIType);
     // Natives::AFortPlayerController_FlushDamageDone, once (logged): the function holding the stripped calls that send Damage
     // with empty target tags of its own. False where the build has none of them (10.30 on).
     bool ResolveFlushDamageDoneLive(uint8_t DamageType);

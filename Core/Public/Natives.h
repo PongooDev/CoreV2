@@ -1129,6 +1129,9 @@ namespace Natives
     // empty function in place of the typed wrapper (Finder::StrippedQuestStatEventCalls). Core sends the events itself.
     inline void (*UFortQuestManager_SendCustomStatEvent)(UFortQuestManager* This, const void* ObjectiveStat, int32_t Count, bool bForceFlush) = nullptr;
     inline bool UFortQuestManager_bStatEventsStripped = false;
+    // 15.00: whether the controller's visits count now (0x214C340: not a spectator, and its pawn not in the bus or on the way
+    // down from it), as ProcessTagDeltaForController asks before it sends Visit (Finder::StrippedPoiVisitCall). Core's name.
+    inline bool (*AFortPoiManager_CanControllerVisitPOI)(AFortPlayerController* Controller) = nullptr;
     // 12.00 on: the quest managers' shared copy of the XP event table and the function that makes it for a world
     // (Finder::ResolveQuestXPEventTable). Core's names: unnamed in the builds.
     inline bool (*UFortQuestManager_InitializeXPEventTable)(UWorld* World) = nullptr;

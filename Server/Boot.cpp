@@ -75,6 +75,7 @@
 #include "Athena/FortAthenaFerretVehicle.h"
 #include "Athena/FortOctopusVehicle.h"
 #include "Athena/FortGameModeAthena.h"
+#include "Athena/FortControllerComponent_MapDiscoverability.h"
 #include "Athena/FortIndicatedActorManagementLibrary.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
@@ -837,6 +838,8 @@ static void InstallHooks()
         UFortControllerComponent_IndicatedActorManagement::HookNatives();
         // 7.40 on: the quest lists the native senders' listener check reads (#738, #740).
         UFortQuestManager::HookNatives();
+        // 15.00: the server half of the map discovery (#1245).
+        UFortControllerComponent_MapDiscoverability::Hook();
         // 9.00's Wargames: the Time Cheats' wave timer and the Safety Zone's generator bubbles (#655).
         UFortMissionTimerComponent::HookNatives();
         AFortMissionStormShield::HookNatives();

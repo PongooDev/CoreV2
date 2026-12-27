@@ -2,6 +2,7 @@
 #include "Quests/FortQuestManager.h"
 #include "Abilities/GameplayAbility.h"
 #include "AbilitySystemComponent.h"
+#include "Athena/FortControllerComponent_MapDiscoverability.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
@@ -3539,6 +3540,9 @@ DEFINE_FUNCTION(UFortQuestManager::execHandleQuestsUpdated)
     QuestManager->UpdatePartyAssistedMemberData();
     RegisterCurrentQuests(QuestManager);
     RestoreAchievedCounts(QuestManager);
+#if WITH_SERVER_CODE
+    UFortControllerComponent_MapDiscoverability::HandleQuestsReady(PlayerControllerOf(Cast<UFortRegisteredPlayerInfo>(QuestManager->GetOuter())));
+#endif
     P_NATIVE_END;
 }
 
@@ -3553,6 +3557,7 @@ void UFortQuestManager::BindQuestsUpdated()
     Delegate.AddUniqueDynamic(this, HandleQuestsUpdatedFunction->GetFName());
     UpdatePartyAssistedMemberData();
     RegisterCurrentQuests(this);
+    UFortControllerComponent_MapDiscoverability::HandleQuestsReady(PlayerControllerOf(Cast<UFortRegisteredPlayerInfo>(GetOuter())));
     AFortPlayerController* const PlayerController = bInitializeQuestAbilitiesUnbound && AFortPlayerController::HasOnPlayerPawnPossessed() ? PlayerControllerOf(Cast<UFortRegisteredPlayerInfo>(GetOuter())) : nullptr;
     if (PlayerController)
     {

@@ -3527,6 +3527,9 @@
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\FortControllerComponent_IndicatedActorManagement.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Athena</Filter>
     </ClCompile>
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\FortControllerComponent_MapDiscoverability.cpp">
+      <Filter>FortniteGame\Source\FortniteGame\Private\Athena</Filter>
+    </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\FortIndicatedActorManagementLibrary.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Athena</Filter>
     </ClCompile>

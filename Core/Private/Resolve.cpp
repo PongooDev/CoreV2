@@ -19703,6 +19703,55 @@ const std::vector<uint8_t*>& Finder::StrippedQuestStatEventCalls()
     return StrippedStatEventCalls;
 }
 
+uint8_t* Finder::StrippedPoiVisitCall(uint8_t VisitDiscoverPOIType)
+{
+    // The stripped VisitDiscoverPOI send is in the same function, after both: 15.00 (CL-14835335) 0x2163966, the mark
+    // 0x2163730 (GetComponentByClass's answer: test rax, rax; jz; mov rdx, [tags]; mov rcx, rax; add rdx, offset; call) and
+    // the visit test 0x2163770 (cmp byte [this+Role], ROLE_Authority; jnz; mov rcx, controller; call; test al, al; jz).
+    for (const uint8_t* const Send : StrippedStatEventCalls)
+    {
+        const uintptr_t Site = reinterpret_cast<uintptr_t>(Send);
+        if (!StatEventCallLoadsType(Site, VisitDiscoverPOIType))
+        {
+            continue;
+        }
+        const uintptr_t Empty = RelativeTarget(Site, 1, 5);
+        uintptr_t Mark = 0;
+        uintptr_t Test = 0;
+        for (uintptr_t Call = Site - 0x20; Call + 0x400 > Site; --Call)
+        {
+            if (Byte(Call) != 0xE8)
+            {
+                continue;
+            }
+            if (!Mark && Byte(Call - 14) == 0x48 && Byte(Call - 13) == 0x85 && Byte(Call - 12) == 0xC0 && Byte(Call - 11) == 0x74 && Byte(Call - 8) == 0x8B && Byte(Call - 6) == 0x48
+                && Byte(Call - 5) == 0x8B && Byte(Call - 4) == 0xC8 && Byte(Call - 2) == 0x03)
+            {
+                Mark = Call;
+            }
+            else if (!Test && Byte(Call - 10) == 0x03 && Byte(Call - 9) == 0x0F && Byte(Call - 8) == 0x85 && Byte(Call - 3) == 0x48 && Byte(Call - 2) == 0x8B && Byte(Call + 5) == 0x84
+                && Byte(Call + 6) == 0xC0 && Byte(Call + 7) == 0x0F && Byte(Call + 8) == 0x84)
+            {
+                Test = Call;
+            }
+        }
+        if (!Mark || RelativeTarget(Mark, 1, 5) != Empty)
+        {
+            Log::Info(L"Finder: the map discovery's visits are {}", Mark ? L"the build's own" : L"not marked in AFortPoiManager::ProcessTagDeltaForController");
+            return nullptr;
+        }
+        if (!Test)
+        {
+            Log::Error(L"Finder: the map discovery's visits are stripped (0x{:X}), but the test for them isn't found: places unlock on the map only in the next match", Mark - ImageBase());
+            return nullptr;
+        }
+        Natives::AFortPoiManager_CanControllerVisitPOI = reinterpret_cast<bool (*)(AFortPlayerController*)>(RelativeTarget(Test, 1, 5));
+        Log::Info(L"Finder: the map discovery's visits are stripped at 0x{:X}, restored; they count by 0x{:X}", Mark - ImageBase(), RelativeTarget(Test, 1, 5) - ImageBase());
+        return reinterpret_cast<uint8_t*>(Mark);
+    }
+    return nullptr;
+}
+
 bool Finder::ResolveFlushDamageDoneLive(uint8_t DamageType)
 {
     static bool bSearched = false;

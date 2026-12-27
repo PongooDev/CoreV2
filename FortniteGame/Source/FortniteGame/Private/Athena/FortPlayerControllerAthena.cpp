@@ -322,9 +322,8 @@ void AFortPlayerControllerAthena::SwapLoadoutPickaxe()
     }
 }
 
-bool AFortPlayerControllerAthena::PlaylistRequiresPickaxe() const
+bool AFortPlayerControllerAthena::PlaylistRequiresPickaxe(const UWorld* World)
 {
-    UWorld* const World = GetWorld();
     const AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     const UFortPlaylistAthena* const Playlist = GameState && AFortGameStateAthena::HasCurrentPlaylist() && UFortPlaylistAthena::HasRequirePickaxeInStartingInventory()
         ? GameState->GetCurrentPlaylist() : nullptr;

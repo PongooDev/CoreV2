@@ -312,7 +312,8 @@ public:
     // The loadout's pickaxe, changed during the match, takes the old one's place. Core's name (21.40 names none).
     void SwapLoadoutPickaxe();
     // False in a playlist whose players start with no pickaxe (Party Royale's). Core's name (21.40 names none).
-    bool PlaylistRequiresPickaxe() const;
+    static bool PlaylistRequiresPickaxe(const UWorld* World);
+    bool PlaylistRequiresPickaxe() const { return PlaylistRequiresPickaxe(GetWorld()); }
     // The guided tutorial's pickaxe (10.20 to 11.11), given at login, ahead of the StartingItems. Core's name (21.40
     // names none).
     void GiveTutorialPickaxe();

@@ -2236,6 +2236,46 @@ static UFortAbilitySet* AbilitySetOf(UFortGadgetItemDefinition* Gadget)
 }
 #endif
 
+#if WITH_SERVER_CODE
+// The bot's weapon pick scores a slot by the first EquipWeaponInfo whose TagQuery the weapon's tags match, and by 0 without one
+// (UFortAthenaAIBotInventoryDigestedSkillSet::GetWeaponEffectiveness, 14.20 0x1F338D0, which logs an error each time). Epic
+// added the repulsors and the chain lightning to them, not She-Hulk's fists and Wolverine's claws, whose only weapon tag is
+// Weapon.Melee. The pickaxe's rule in the bot's own copy takes any melee weapon then (a query matches a tag's children too).
+static void LetPickaxeRuleTakeMeleeWeapons(AFortAthenaAIBotController* Bot, const UFortWeaponItemDefinition* Weapon)
+{
+    static UClass* const SkillSetClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotInventoryDigestedSkillSet");
+    static UProperty* const ListProperty = SkillSetClass ? SkillSetClass->FindPropertyByName(FName(L"EquipWeaponInfo", FNAME_Find)) : nullptr;
+    static UProperty* const Element = ListProperty && ListProperty->GetClass()->HasAnyCastFlag(CASTCLASS_UArrayProperty) ? static_cast<UArrayProperty*>(ListProperty)->Inner : nullptr;
+    static UScriptStruct* const InfoStruct = Element && Element->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty) ? static_cast<UStructProperty*>(Element)->Struct : nullptr;
+    static UProperty* const QueryProperty = InfoStruct ? InfoStruct->FindPropertyByName(FName(L"TagQuery", FNAME_Find)) : nullptr;
+    static const bool bTagQuery = QueryProperty && QueryProperty->GetSize() == sizeof(FGameplayTagQuery);
+    UObject* const SkillSet = bTagQuery ? static_cast<UObject*>(Bot->CacheInventoryDigestedSkillSet) : nullptr;
+    // Without skill sets of its own the bot reads the class default object, which every bot shares.
+    if (!SkillSet || !Weapon || !SkillSet->IsA(SkillSetClass) || SkillSet->HasAnyFlags(RF_ClassDefaultObject))
+    {
+        return;
+    }
+    const FGameplayTag Pickaxe{ FName(L"Weapon.Melee.Impact.Pickaxe", FNAME_Find) };
+    const FGameplayTag Melee{ FName(L"Weapon.Melee", FNAME_Find) };
+    if (!static_cast<const FGameplayTagContainer&>(Weapon->GameplayTags).HasTag(Melee))
+    {
+        return;
+    }
+    FScriptArray& Infos = *ListProperty->ContainerPtrToValuePtr<FScriptArray>(SkillSet);
+    for (int32_t Index = 0; Index < Infos.Num(); ++Index)
+    {
+        uint8_t* const Info = static_cast<uint8_t*>(Infos.GetData()) + static_cast<size_t>(Index) * InfoStruct->GetStructureSize();
+        for (FGameplayTag& Tag : QueryProperty->ContainerPtrToValuePtr<FGameplayTagQuery>(Info)->TagDictionary)
+        {
+            if (Tag == Pickaxe)
+            {
+                Tag = Melee;
+            }
+        }
+    }
+}
+#endif
+
 void AFortAthenaAIBotController::SetPowers(const TArray<UFortGadgetItemDefinition*>& Gadgets)
 {
 #if WITH_SERVER_CODE
@@ -2274,6 +2314,9 @@ void AFortAthenaAIBotController::SetPowers(const TArray<UFortGadgetItemDefinitio
     }
     Held.bMelee = false;
 
+    // Marvel Knockout's playlist has no pickaxe for its players (bRequirePickaxeInStartingInventory): its bots fight with their
+    // powers alone too, once they have a hero's weapon.
+    const bool bOnlyPowers = !AFortPlayerControllerAthena::PlaylistRequiresPickaxe(GetWorld());
     UFortWeaponItemDefinition* HeroWeapon = nullptr;
     FGuid HeroWeaponGuid;
     TArray<UFortGadgetItemDefinition*> Jumps;
@@ -2320,12 +2363,25 @@ void AFortAthenaAIBotController::SetPowers(const TArray<UFortGadgetItemDefinitio
         HeroWeaponGuid = Power.ItemGuid;
         Held.bMelee = IsHarvestingTool(Weapon);
         // A slot of its own beside the pickaxe's: by the slots' rules (FindSlotFor) She-Hulk's fists and Wolverine's claws
-        // would only replace the pickaxe or stay out. Near a target the bot's weapon pick (14.10 0x1CB3460) still takes the
-        // pickaxe: no EquipWeaponInfo rule of its skill set knows their tag (Weapon.Melee), so they score 0 (14.20 0x1F338D0).
-        // A rule for them made bots hold them, but no kill came from one on 14.30: 13 against 20, 3 against 17 without it.
+        // would only replace the pickaxe or stay out. Beside a pickaxe they get no rule for the weapon pick (14.10 0x1CB3460): with
+        // one, bots held them but no kill came from them on 14.30, 13 against 20 and 3 against 17 without it. With no pickaxe
+        // they do: 164 of 224 deaths by the fists and 67 of 79 by the claws in a round of 14.60's Knockout.
         FFortBotInventoryInfo* const Slots = SlotProperty->ContainerPtrToValuePtr<FFortBotInventoryInfo>(this);
         int32_t Slot = -1;
-        for (int32_t Other = SlotProperty->ArrayDim - 1; Other > 0; --Other)
+        if (Held.bMelee && bOnlyPowers)
+        {
+            // The pickaxe's own slot, as the pickaxe goes.
+            for (int32_t Other = 1; Other < SlotProperty->ArrayDim; ++Other)
+            {
+                if (Slots[Other].FortItem == Item)
+                {
+                    FMemory::Memzero(&Slots[Other], sizeof(FFortBotInventoryInfo));
+                }
+            }
+            Slot = 0;
+            LetPickaxeRuleTakeMeleeWeapons(this, Weapon);
+        }
+        for (int32_t Other = SlotProperty->ArrayDim - 1; Other > 0 && Slot != 0; --Other)
         {
             if (Slots[Other].FortItem == Item)
             {
@@ -2334,7 +2390,7 @@ void AFortAthenaAIBotController::SetPowers(const TArray<UFortGadgetItemDefinitio
             }
             Slot = !Slots[Other].FortItem || !static_cast<FFortItemList&>(BotInventory->Inventory).ItemInstances.Contains(Slots[Other].FortItem) ? Other : Slot;
         }
-        if (Slot > 0)
+        if (Slot >= 0)
         {
             Slots[Slot].ItemDefinition = Gadget;
             Slots[Slot].FortItem = Item;
@@ -2354,6 +2410,19 @@ void AFortAthenaAIBotController::SetPowers(const TArray<UFortGadgetItemDefinitio
     if (HeroWeapon)
     {
         BotPawn->EquipWeaponDefinition(HeroWeapon, HeroWeaponGuid);
+        if (bOnlyPowers)
+        {
+            TArray<UFortWeaponItemDefinition*> Others;
+            for (UFortWorldItem* Item : static_cast<FFortItemList&>(BotInventory->Inventory).ItemInstances)
+            {
+                UFortWeaponItemDefinition* const Other = Cast<UFortWeaponItemDefinition>(DefinitionOf(Item));
+                if (Other && (IsHarvestingTool(Other) || Other->ItemType == EFortItemType::GetWeaponRanged()))
+                {
+                    Others.AddUnique(Other);
+                }
+            }
+            SwapGrantedItems(Others, TArray<UFortWeaponItemDefinition*>(), false);
+        }
     }
     // Epic's bots know Iron Man's repulsors and Doctor Doom's lightning (phoebe.weapon.ranged.hightower.*), not the two melee
     // heroes' weapons: their MeleeAttack evaluator only goes for a target within 1.5 m that holds no ranged weapon. With one

@@ -1299,6 +1299,9 @@ namespace Finder
     // AFortGameStateAthena::ShouldBlockBuilding (Natives::AFortGameStateAthena_ShouldBlockBuildingIndex), the game state's loop over
     // FortGameStateAthena_ShouldBlockBuilding, off AFortAthenaMutator_BlockBuilding's vtable. False on builds without either.
     bool ResolveShouldBlockBuildingLive(ptrdiff_t AllowBuildingOffset);
+    // Natives::AFortPlayerController_ShouldDestroyBuildingsOnPlacementIndex. False, without a word, on a build that has no
+    // AFortAthenaMutator_ShouldDestroyActorsOnPlacement.
+    bool ResolveShouldDestroyBuildingsOnPlacementLive();
     // AFortAthenaMutator's FortGameModeAthena_InitializeSafeZoneLocations and BeginPlay slots and the game mode's
     // AFortGameModeAthena_CenterSafeZoneLocations, off AFortAthenaMutator_Storm, which keeps both.
     bool ResolveStormMutatorLive(ptrdiff_t SafeZoneLocationsInitializedOffset);

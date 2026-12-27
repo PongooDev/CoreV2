@@ -1015,6 +1015,9 @@ namespace Natives
     // AFortGameStateAthena::ShouldBlockBuilding (21.40's name; 15.00 slot 0xF4 0x20B2AF0): bool (const AActor* Context), the
     // answer of the mutators around Context (its volume's and the match's). -1 where not found.
     inline int32_t AFortGameStateAthena_ShouldBlockBuildingIndex = -1;
+    // AFortPlayerController::ShouldDestroyBuildingsOnPlacement (21.40's name; 15.10 slot 0x372, Athena's 0x2180930): bool ().
+    // Finder::ResolveShouldDestroyBuildingsOnPlacementLive. -1 where not found.
+    inline int32_t AFortPlayerController_ShouldDestroyBuildingsOnPlacementIndex = -1;
     // AFortAthenaMutator's FortGameModeAthena_InitializeSafeZoneLocations (21.40's name; CL-9901083 slot 0xDC, CL-9728272
     // 0xDC): char (Mutator); 2 answers. And its BeginPlay (slot 0x61). -1 where not found.
     inline int32_t AFortAthenaMutator_InitializeSafeZoneLocationsIndex = -1;

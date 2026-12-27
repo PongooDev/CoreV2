@@ -263,6 +263,12 @@ bool AFortPlayerController::HasRequiredBuildingLevel(int32_t BuildingLevel, EFor
     return BuildingLevel > 0 && BuildingLevel <= UFortCheatManager::BuildWithLevel(this);
 }
 
+bool AFortPlayerController::ShouldDestroyBuildingsOnPlacement() const
+{
+    return !Finder::ResolveShouldDestroyBuildingsOnPlacementLive()
+        || CallVirtual<bool>(const_cast<AFortPlayerController*>(this), Natives::AFortPlayerController_ShouldDestroyBuildingsOnPlacementIndex);
+}
+
 void AFortPlayerController::ServerCreateBuildingActor_Implementation(const FBuildingClassData& InBuildingClassData, const FVector& InBuildLoc, const FRotator& InBuildRot, bool bMirrored)
 {
     CreateBuildingActor(InBuildingClassData, InBuildLoc, InBuildRot, bMirrored);
@@ -372,7 +378,10 @@ ABuildingSMActor* AFortPlayerController::CreateBuildingActor(const FBuildingClas
 
         // Props and trees in the way die as if they lost their support.
         const FGameplayTag StructuralDeath{ FName(L"Gameplay.Effect.InstantDeath.StructuralSupport") };
-        for (int32_t Index = 0; Index < InTheWay.Num(); ++Index)
+        // 21.40 has ShouldDestroyBuildingsOnPlacement on the controller; the build's one caller left is SetBuildingHighlight,
+        // the preview's "will be destroyed" colour, so asking it here is the stripped placement's likely use.
+        const bool bDestroy = InTheWay.Num() > 0 && ShouldDestroyBuildingsOnPlacement();
+        for (int32_t Index = 0; bDestroy && Index < InTheWay.Num(); ++Index)
         {
             ABuildingActor* Existing = InTheWay[Index];
             if (Existing && Existing->IsDestroyedByPlacementOf(BuildingDefault, SpawnTransform))

@@ -567,6 +567,9 @@ private:
     static void ServerCombineInventoryItems_ImplementationHK(AFortPlayerController* This, FGuid TargetItemGuid, FGuid SourceItemGuid);
     static void MarkCollectionItemSeen_ImplementationHK(AFortPlayerController* This, const FString& CollectionType, const FString& Category, const FString& Variant);
     bool HasRequiredBuildingLevel(int32_t BuildingLevel, EFortResourceType ResourceType);
+    // Whether a piece the player places destroys the props in its way (true unless a mutator answers for the match or the
+    // player's volume, as a Creative island's setting does; intact in the build).
+    bool ShouldDestroyBuildingsOnPlacement() const;
     static void ServerCreateBuildingActor_ImplementationHK(AFortPlayerController* This, const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored);
     static void ServerCreateBuildingActor_ImplementationHK(AFortPlayerController* This, const FCreateBuildingActorData& CreateBuildingData);
     static ABuildingSMActor* CreateBuildingActorHK(AFortPlayerController* This, const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored, float SyncKey,

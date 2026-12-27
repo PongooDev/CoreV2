@@ -12578,6 +12578,80 @@ bool Finder::ResolveShouldBlockBuildingLive(ptrdiff_t AllowBuildingOffset)
     return true;
 }
 
+bool Finder::ResolveShouldDestroyBuildingsOnPlacementLive()
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::AFortPlayerController_ShouldDestroyBuildingsOnPlacementIndex >= 0;
+    }
+    bSearched = true;
+    void** const PlacementVTable = CdoVTable(L"/Script/FortniteGame.FortAthenaMutator_ShouldDestroyActorsOnPlacement");
+    void** const MutatorVTable = PlacementVTable ? CdoVTable(L"/Script/FortniteGame.FortAthenaMutator") : nullptr;
+    void** const AthenaVTable = MutatorVTable ? CdoVTable(L"/Script/FortniteGame.FortPlayerControllerAthena") : nullptr;
+    void** const ControllerVTable = AthenaVTable ? CdoVTable(L"/Script/FortniteGame.FortPlayerController") : nullptr;
+    if (!ControllerVTable)
+    {
+        return false;
+    }
+    // The mutator's answer: "movzx eax, byte ptr [rcx+2C0h]; mov [rdx], al; mov al, 2; ret" (15.10 slot 0x1AD 0x22240E0; the
+    // same bytes on 10.40 to 15.00).
+    int32_t Mutator = -1;
+    for (int32_t Index = 0; Index < 0x400 && Mutator < 0; ++Index)
+    {
+        const uintptr_t Base = VTableEntry(MutatorVTable, Index);
+        const uintptr_t Own = VTableEntry(PlacementVTable, Index);
+        if (!Base || !Own)
+        {
+            break;
+        }
+        if (Own != Base && FindInstruction(Own, Own + 0xD, { 0x0F, 0xB6, 0x81, -1, -1, -1, -1, 0x88, 0x02, 0xB0, 0x02, 0xC3 }) == Own)
+        {
+            Mutator = Index;
+        }
+    }
+    // AFortPlayerControllerAthena's override ends in a jump to AFortGameStateAthena::ShouldDestroyActorsOnPlacement (15.10
+    // 0x2127C70), which asks the mutators through that slot (call qword ptr [rax+0D68h]).
+    int32_t Found = -1;
+    const int32_t Displacement = Mutator * 8;
+    for (int32_t Index = 0; Mutator >= 0 && Index < 0x800; ++Index)
+    {
+        const uintptr_t Base = VTableEntry(ControllerVTable, Index);
+        const uintptr_t Own = VTableEntry(AthenaVTable, Index);
+        if (!Base || !Own)
+        {
+            break;
+        }
+        const uintptr_t OwnEnd = Own != Base && Finder::IsStubFunction(Base) ? Finder::FunctionEnd(Own) : 0;
+        if (OwnEnd <= Own || OwnEnd - Own > 0x60)
+        {
+            continue;
+        }
+        for (const std::pair<uintptr_t, uintptr_t>& Branch : Finder::DecodedDirectBranches(Own))
+        {
+            const uintptr_t End = Finder::FunctionStart(Branch.second) == Branch.second ? Finder::FunctionEnd(Branch.second) : 0;
+            if (End <= Branch.second || End - Branch.second > 0x200 || !FindInstruction(Branch.second, End, { 0xFF, 0x90, Displacement & 0xFF, (Displacement >> 8) & 0xFF, 0x00, 0x00 }))
+            {
+                continue;
+            }
+            if (Found >= 0 && Found != Index)
+            {
+                Log::Warning(L"Finder: AFortPlayerController::ShouldDestroyBuildingsOnPlacement could be slot 0x{:X} or 0x{:X}, a placed piece always destroys what is in its way", Found, Index);
+                return false;
+            }
+            Found = Index;
+        }
+    }
+    if (Found < 0)
+    {
+        Log::Warning(L"Finder: AFortPlayerController::ShouldDestroyBuildingsOnPlacement not found (the mutator's slot {}), a placed piece always destroys what is in its way", Mutator);
+        return false;
+    }
+    Natives::AFortPlayerController_ShouldDestroyBuildingsOnPlacementIndex = Found;
+    Log::Info(L"Finder: AFortPlayerController::ShouldDestroyBuildingsOnPlacement is slot 0x{:X} (0x{:X}, the mutator's 0x{:X})", Found, VTableEntry(AthenaVTable, Found) - Finder::ImageBase(), Mutator);
+    return true;
+}
+
 bool Finder::ResolveMutatorIsBlockingXPLive()
 {
     static bool bSearched = false;

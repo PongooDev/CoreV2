@@ -66,10 +66,15 @@ public:
     // Queues a message from Sender on ChannelId; the receivers on the channel get it from the next tick on.
     void EnqueueMessage(UFortGameplayTriggerMessageComponent* Sender, const FGameplayTag& ChannelId, AController* TriggerInstigator);
 
+    // Drops the messages sent and not yet delivered, as a game is set up and as it ends.
+    void CancelAllTriggersInFlight();
+
     // Restores the channels where the build strips them (9.20, 9.21). Run once at boot.
     static void HookMessageComponents();
 
 private:
+    static void CancelAllTriggersInFlightCall(UFortGameplayMessageDispatcherComponent* This);
+    static void HookCancelCalls();
     // Delivers the active message, then the queued ones, to at most CreativeMessageDispatcher.NumReceiversToProcessEachFrame
     // receivers; the rest go on the next tick.
     void ProcessTriggerMessages();

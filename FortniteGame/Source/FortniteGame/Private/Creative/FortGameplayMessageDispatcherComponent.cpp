@@ -263,6 +263,67 @@ void UFortGameplayMessageDispatcherComponent::ProcessTriggerMessages()
     }
 }
 
+// AFortMinigame::SetMinigameState's Setup and EndGame call it on the island's dispatcher (15.10 0x290B580, 0x28E35C5), so
+// a message from before a game doesn't reach a device in it, nor one of the ended game a device after it.
+// Best guess from the name and the dispatcher's members: no build has the body (21.40 0x149A61210 is empty too).
+void UFortGameplayMessageDispatcherComponent::CancelAllTriggersInFlight()
+{
+    TArray<FFortTriggeredGameplayMessage>& Messages = EnqueuedMessages;
+    if (Messages.Num() > 0 || ActiveMessage.Sender)
+    {
+        UE_LOG(LogFortCreative, Log, TEXT("Message dispatcher %s: %d message(s) in flight cancelled"), *GetName(), Messages.Num() + (ActiveMessage.Sender ? 1 : 0));
+    }
+    // ProcessTriggerMessages may be the caller (an End Game device that receives the active message): its loop finds nothing left.
+    Messages.Empty();
+    ActiveMessageReceivers.Receivers.Empty();
+    ActiveMessage = FFortTriggeredGameplayMessage();
+}
+
+void UFortGameplayMessageDispatcherComponent::CancelAllTriggersInFlightCall(UFortGameplayMessageDispatcherComponent* This)
+{
+    This->CancelAllTriggersInFlight();
+}
+
+// The minigame's two calls of the shared empty function on the dispatcher it finds on its volume: each follows the cast's
+// call of the dispatcher's StaticClass. Exactly two on 9.41 to 15.10.
+void UFortGameplayMessageDispatcherComponent::HookCancelCalls()
+{
+#if WITH_SERVER_CODE
+    TArray<uintptr_t> Sites;
+    for (const uintptr_t Reference : Finder::StringRefs(L"FortGameplayMessageDispatcherComponent"))
+    {
+        const uintptr_t StaticClassGetter = Finder::FunctionStart(Reference);
+        for (const uintptr_t Call : StaticClassGetter ? Finder::CallsTo(StaticClassGetter, false) : decltype(Finder::CallsTo(0, false))())
+        {
+            const uintptr_t Function = Finder::FunctionStart(Call);
+            for (const auto& [Site, Target] : Function ? Finder::DecodedDirectCalls(Function) : decltype(Finder::DecodedDirectCalls(0))())
+            {
+                if (Site > Call && Site < Call + 0x40)
+                {
+                    if (Target == reinterpret_cast<uintptr_t>(Natives::SharedEmptyFunction))
+                    {
+                        Sites.AddUnique(Site);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    if (Sites.Num() != 2)
+    {
+        UE_LOG(LogFort, Warning, TEXT("Finder: UFortGameplayMessageDispatcherComponent::CancelAllTriggersInFlight: %d calls found, not restored"), Sites.Num());
+        return;
+    }
+    for (const uintptr_t Site : Sites)
+    {
+        Hooks::RedirectCall(L"AFortMinigame -> UFortGameplayMessageDispatcherComponent::CancelAllTriggersInFlight", reinterpret_cast<uint8_t*>(Site),
+            reinterpret_cast<void*>(&CancelAllTriggersInFlightCall));
+    }
+    UE_LOG(LogFort, Log, TEXT("Finder: UFortGameplayMessageDispatcherComponent::CancelAllTriggersInFlight is stripped, restored at the minigame's calls 0x%llX and 0x%llX"),
+        Sites[0] - Finder::ImageBase(), Sites[1] - Finder::ImageBase());
+#endif
+}
+
 // 9.20 and 9.21 (CL-6822798, CL-6922310) strip the Creative channels' server code:
 // - UFortGameplayTriggerMessageComponent::execSendTriggerMessage (9.21 0x1ABC560) steps the controller and calls the
 //   shared empty function, so a Trigger device (BP_Creative_Trigger_C's SendTriggerEvent) sends nothing;
@@ -271,7 +332,7 @@ void UFortGameplayMessageDispatcherComponent::ProcessTriggerMessages()
 // - AFortPlayerController::ServerUpdateMessageComponents_Implementation (9.21 0x18AC370) calls the shared empty
 //   function where it sets each component's channels (SetChannelId), so a channel picked in the device's menu isn't kept;
 // - the dispatcher has no server code at all (its vtable overrides only the destructor; AFortMinigame's calls of it,
-//   0x1624B2B and 0x164500B, call the shared empty function). Those minigame calls aren't restored.
+//   0x1624B2B and 0x164500B, call the shared empty function): HookCancelCalls.
 // The game's own triggers are used: the exec, the vtable slots and the _Implementation's call. 9.10 and older have no
 // message components.
 void UFortGameplayMessageDispatcherComponent::HookMessageComponents()
@@ -400,5 +461,6 @@ void UFortGameplayMessageDispatcherComponent::HookMessageComponents()
     UE_LOG(LogFort, Log, TEXT("Finder: Creative's channels are stripped (SendTriggerMessage's exec +0x%llX), restored: the message components register on their island's ")
         TEXT("dispatcher (OnRegister slot 0x%X, EndPlay 0x%X, %d classes), ServerUpdateMessageComponents_Implementation's SetChannelId call +0x%llX"),
         GameExec - Base, OnRegisterIndex, EndPlayIndex, Swapped, SetChannelIdCall - Base);
+    HookCancelCalls();
 #endif
 }

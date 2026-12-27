@@ -29,6 +29,10 @@ class UFortAccoladeItemDefinition : public UFortItemDefinition
 {
     DefineUnrealClass(UFortAccoladeItemDefinition, FortniteGame)
     DefineUFunction(GetAccoladeXpValue)
+    // GetAccoladeXpValue times XpRewardScalarByCount at Count (1 when the accolade sets none).
+    DefineUFunction(GetAccoladeXpValueWithCountScalar)
+    // 15.00 on.
+    DefineUFunction(GetAccoladeSubtype)
     DefineUFunction(GetAccoladeType)
     DefineUFunction(GetPriority)
     // 11.00: an accolade the account earns once a day (AccoladeId_FirstMatchOfDay).
@@ -41,7 +45,19 @@ public:
     static bool HasOnlyAllowOncePerDay() { return Member_bOnlyAllowOncePerDay.IsAvailable(); }
     static bool HasXpRewardAmount() { return Member_XpRewardAmount.IsAvailable(); }
     static bool HasSecondaryXpValues() { return FAccoladeSecondaryXpType::StaticStruct() && Member_SecondaryXpValues.IsAvailable(); }
+    static bool HasAccoladeSubtype() { return FindStaticFunction_GetAccoladeSubtype() != nullptr; }
     int32_t GetAccoladeXpValue() const { return CallGetter<int32_t>(FindStaticFunction_GetAccoladeXpValue()); }
+    int32_t GetAccoladeXpValueWithCountScalar(int32_t Count) const
+    {
+        UFunction* const Function = FindStaticFunction_GetAccoladeXpValueWithCountScalar();
+        if (!Function)
+        {
+            return GetAccoladeXpValue();
+        }
+        Reflection::FParams Params(Function);
+        Params.Set(L"Count", Count);
+        return Params.Call(const_cast<UFortAccoladeItemDefinition*>(this)) ? Params.Take<int32_t>(L"ReturnValue") : 0;
+    }
     uint8_t GetAccoladeType() const { return CallGetter<uint8_t>(FindStaticFunction_GetAccoladeType()); }
     uint8_t GetPriority() const { return CallGetter<uint8_t>(FindStaticFunction_GetPriority()); }
 

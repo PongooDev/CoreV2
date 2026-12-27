@@ -2511,11 +2511,67 @@ static bool IsCreativeXPEvent(UWorld* World, FName EventName)
     return Row && static_cast<const FGameplayTagContainer&>(Row->ContextTags).HasTag(Creative);
 }
 
+// 15.00 on (GetAccoladeSubtype, which 21.40's CheckForXPTriggerOnStatEvent keeps with the row's count): the XP rules of
+// that function. Before, Core's own reading of the table stays, whose medals the challenges of 11.00 to 12.61 count even
+// where the build's data gives them no XP.
+static bool UsesXPTriggerRules()
+{
+    static const bool bUses = UFortAccoladeItemDefinition::HasAccoladeSubtype();
+    return bUses;
+}
+
+// 21.40's ExpectedStatEventWhenNotAlive (0x14ACFCFC0): the events of a player who is out.
+static bool ExpectedStatEventWhenNotAlive(uint8_t Type)
+{
+    static const uint8_t AthenaRank = EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"AthenaRank");
+    static const uint8_t AthenaOutlive = EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"AthenaOutlive");
+    static const uint8_t Death = EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"Death");
+    static const uint8_t PlacementUpdate = EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"PlacementUpdate");
+    return Type == AthenaRank || Type == AthenaOutlive || Type == Death || Type == PlacementUpdate;
+}
+
+// 21.40's ExpectedStatEventInAnyGamePhase (0x14ACFCFB0).
+static bool ExpectedStatEventInAnyGamePhase(uint8_t Type)
+{
+    static const uint8_t Win = EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"Win");
+    return Type == Win || Type == EFortQuestObjectiveStatEvent::GetComplexCustom();
+}
+
+// 21.40's CheckForXPTriggerOnStatEvent (0x14ACF3350): XP is for the match from the aircraft until it is decided.
+static bool IsXPGamePhase(const AFortGameStateAthena* GameState, uint8_t Type)
+{
+    if (!UsesXPTriggerRules() || !GameState || ExpectedStatEventWhenNotAlive(Type) || ExpectedStatEventInAnyGamePhase(Type))
+    {
+        return true;
+    }
+    const uint8_t Phase = static_cast<uint8_t>(GameState->GamePhase);
+    return Phase > EAthenaGamePhase::GetWarmup() && Phase != EAthenaGamePhase::GetEndGame();
+}
+
+// 21.40's bBlockBRXPWhenDead (on by default): a dead player earns no XP, but for the events above and the accolades
+// tagged Accolade.Metadata.AllowWhenEliminated (the weapons' damage medals, whose damage is only sent as the pawn dies).
+static bool IsXPBlockedWhenDead(const UFortPlayerControllerAthenaXPComponent* XPComponent, const UFortAccoladeItemDefinition* Definition, uint8_t Type)
+{
+    if (!UsesXPTriggerRules() || ExpectedStatEventWhenNotAlive(Type))
+    {
+        return false;
+    }
+    AFortPlayerControllerAthena* const PlayerController = Cast<AFortPlayerControllerAthena>(XPComponent->GetOuter());
+    // AFortPlayerController::IsPlayerAlive.
+    const AFortPawn* const Pawn = PlayerController ? static_cast<AFortPawn*>(PlayerController->MyFortPawn) : nullptr;
+    if (!PlayerController || (Pawn && !Pawn->IsDead()))
+    {
+        return false;
+    }
+    const FGameplayTag AllowWhenEliminated{ FName(L"Accolade.Metadata.AllowWhenEliminated", FNAME_Find) };
+    return !AllowWhenEliminated.IsValid() || !static_cast<const FGameplayTagContainer&>(Definition->GameplayTags).HasTag(AllowWhenEliminated);
+}
+
 // The XP event a row earns: the accolade's XP goes to the registered XP component's totals by the accolade's kind
 // (Accolade.Metadata.Combat, Survival, BonusMedals; the rest as match XP) through OnXpValueDeltasUpdate, then to its
 // OnXPEvent through OnObjectiveStatXPGranted, which shows the popup and keeps the accolade for the match's report
 // (AFortGameModeAthena's recordresults).
-static void GrantXPEvent(UFortQuestManager* QuestManager, UFortPlayerControllerAthenaXPComponent* XPComponent, FName EventName, const FPrimaryAssetId& Accolade)
+static void GrantXPEvent(UFortQuestManager* QuestManager, UFortPlayerControllerAthenaXPComponent* XPComponent, FName EventName, const FPrimaryAssetId& Accolade, uint8_t Type, int32_t ScalarCount)
 {
     UFortAccoladeItemDefinition* Definition = LoadAccolade(Accolade);
     FName StandInRow;
@@ -2546,9 +2602,22 @@ static void GrantXPEvent(UFortQuestManager* QuestManager, UFortPlayerControllerA
             return;
         }
     }
-    const int32_t AccoladeXp = FMath::Max(StandInXp.IsSet() ? StandInXp.GetValue() : Definition->GetAccoladeXpValue(), 0);
+    if (IsXPBlockedWhenDead(XPComponent, Definition, Type))
+    {
+        UE_LOG(LogFortQuest, Log, TEXT("XP events: %s is out of the match, no %s"), XPComponent->GetOuter() ? *XPComponent->GetOuter()->GetName() : L"", *EventName.ToString());
+        return;
+    }
+    // A row without a CountThreshhold scales its XP by how often it was earned (15.10: Operation Infiltration's).
+    const int32_t AccoladeXp = FMath::Max(StandInXp.IsSet() ? StandInXp.GetValue()
+        : UsesXPTriggerRules() && ScalarCount > 0 ? Definition->GetAccoladeXpValueWithCountScalar(ScalarCount) : Definition->GetAccoladeXpValue(), 0);
     const float PlaylistScalar = PlaylistXPScalar(XPComponent->GetWorld());
     const int32_t Xp = PlaylistScalar == 1.0f ? AccoladeXp : FMath::TruncToInt(static_cast<float>(AccoladeXp) * PlaylistScalar + 0.5f);
+    // An accolade whose XP is 0 is switched off: no popup, no medal and no Accolade event (15.10's Medal_FirstMatchOfTheDay,
+    // Popup_TimeElapsed, Splash_20Bomb and other rows AthenaAccoladeXP gives 0).
+    if (Xp <= 0 && UsesXPTriggerRules() && !(UFortAccoladeItemDefinition::HasSecondaryXpValues() && Definition->SecondaryXpValues.Num() > 0))
+    {
+        return;
+    }
     const FGameplayTagContainer& Tags = Definition->GameplayTags;
     const auto HasKind = [&Tags](const wchar_t* Name)
     {
@@ -2556,9 +2625,11 @@ static void GrantXPEvent(UFortQuestManager* QuestManager, UFortPlayerControllerA
         Tag.TagName = FName(Name, FNAME_Find);
         return !Tag.TagName.IsNone() && Tags.HasTag(Tag);
     };
-    const bool bCombat = HasKind(L"Accolade.Metadata.Combat");
-    const bool bSurvival = !bCombat && HasKind(L"Accolade.Metadata.Survival");
-    const bool bBonusMedal = !bCombat && !bSurvival && HasKind(L"Accolade.Metadata.BonusMedals");
+    // 21.40 asks in this order (its CheckForXPTriggerOnStatEvent).
+    const bool bBonusMedal = HasKind(L"Accolade.Metadata.BonusMedals");
+    const bool bChallenge = !bBonusMedal && HasKind(L"Accolade.Metadata.ChallengeCredit");
+    const bool bSurvival = !bBonusMedal && !bChallenge && HasKind(L"Accolade.Metadata.Survival");
+    const bool bCombat = !bBonusMedal && !bChallenge && !bSurvival && HasKind(L"Accolade.Metadata.Combat");
     // Supercharged XP: while the player has rested XP left, the event is worth the season's RestedXpMultiplier times its
     // XP, the part past its XP (RestedValuePortion) taken from the rested XP, except for an accolade tagged
     // Accolade.Metadata.NoRestedXPContribution. The match report leaves it out of the XP it sends (GetRestedXPAccum),
@@ -2568,11 +2639,12 @@ static void GrantXPEvent(UFortQuestManager* QuestManager, UFortPlayerControllerA
     int32_t Rested = 0;
     if (RestedState && RestXP > 0 && RestedState->Multiplier > 1.0f && !HasKind(L"Accolade.Metadata.NoRestedXPContribution"))
     {
-        Rested = FMath::Min(RestXP, static_cast<int32_t>(static_cast<float>(Xp) * (RestedState->Multiplier - 1.0f)));
+        Rested = FMath::Min(RestXP, FMath::TruncToInt(static_cast<float>(Xp) * (RestedState->Multiplier - 1.0f) + 0.5f));
         RestedState->RestedXPAccum += Rested;
     }
     const int32_t EventXp = Xp + Rested;
-    BroadcastXpValueDeltasUpdate(QuestManager, bCombat ? EventXp : 0, bSurvival ? EventXp : 0, bBonusMedal ? EventXp : 0, 0, bCombat || bSurvival || bBonusMedal ? 0 : EventXp, EventXp);
+    BroadcastXpValueDeltasUpdate(QuestManager, bCombat ? EventXp : 0, bSurvival ? EventXp : 0, bBonusMedal ? EventXp : 0, bChallenge ? EventXp : 0,
+        bCombat || bSurvival || bBonusMedal || bChallenge ? 0 : EventXp, EventXp);
     const int32_t TotalXp = XPComponent->TotalXpEarned;
     BroadcastObjectiveStatXPGranted(QuestManager, EventName, Definition->GetPriority(), EventXp, TotalXp, StandInXp.IsSet() ? StandInAccolade : Accolade, Rested, RestXP - Rested);
     UE_LOG(LogFortQuest, Log, TEXT("XP events: %s earned %s (%d XP%s, %d XP in the match)"), XPComponent->GetOuter() ? *XPComponent->GetOuter()->GetName() : L"",
@@ -2585,8 +2657,9 @@ static void GrantXPEvent(UFortQuestManager* QuestManager, UFortPlayerControllerA
                 Accolade.PrimaryAssetType.Name.ToString() + L":" + Accolade.PrimaryAssetName.ToString(), Xp, XPComponent->HasRestedXPMultiplier() ? Rested : -1);
         }
     }
-    // A stand-in's tags are the fragment's, not the missing accolade's: no Accolade event for it.
-    if (!StandInXp.IsSet())
+    // A stand-in's tags are the fragment's, not the missing accolade's: no Accolade event for it. 21.40 (SendEventsForAccolade,
+    // 0x14AD1D320) sends it only for an accolade tagged Accolade.Metadata.AdditionalStatEvent.
+    if (!StandInXp.IsSet() && (!UsesXPTriggerRules() || HasKind(L"Accolade.Metadata.AdditionalStatEvent")))
     {
         SendAccoladeStatEvent(QuestManager, Definition);
     }
@@ -2633,8 +2706,8 @@ void UFortQuestManager::GiveAthenaXp(float XpAmount)
 // OnXpUpdated and OnXPEvent (0x139F1E0) are intact.
 // A row whose event matches (its type, all its target, source and context tags, none of its excluded context tags,
 // and its condition) counts the event: a row with a CountThreshhold earns its accolade once the count reaches it (a
-// medal tier), one without earns it at each event, up to MaxCount times. 🟡 These rules are Core's reading of the
-// row's fields (Epic's function isn't in any build on hand). bOnceOnly is once in the match, for the first player of all
+// medal tier), one without earns it at each event, up to MaxCount (of what the events count, from 15.00 on; 21.40's 0x14ACF3040
+// still has the function). bOnceOnly is once in the match, for the first player of all
 // who gets there: its accolades (Splash_First_*) say "First player in the match to touch the ground", "... to get an
 // Elim" (11.11's and 11.20's AccoladeId_018_First_Landing, _017_First_Elimination and the other twelve).
 static void CheckForXPTriggerOnStatEvent(UFortQuestManager* QuestManager, AFortPlayerController* PlayerController, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags,
@@ -2660,6 +2733,10 @@ static void CheckForXPTriggerOnStatEvent(UFortQuestManager* QuestManager, AFortP
         }
         return;
     }
+    if (!IsXPGamePhase(GameState, Type))
+    {
+        return;
+    }
     if (PlaylistXPScalar(PlayerController->GetWorld()) <= 0.0f)
     {
         static const AFortGameStateAthena* Reported = nullptr;
@@ -2680,6 +2757,7 @@ static void CheckForXPTriggerOnStatEvent(UFortQuestManager* QuestManager, AFortP
     static FCaseSensitiveStringSet ReportedConditions;
     TArray<FName> EarnedEvents;
     TArray<FPrimaryAssetId> EarnedAccolades;
+    TArray<int32_t> EarnedScalarCounts;
     for (auto& Pair : Table->GetRowMap())
     {
         const FFortQuestObjectiveStatXPTableRow* Row = reinterpret_cast<const FFortQuestObjectiveStatXPTableRow*>(Pair.Value);
@@ -2719,7 +2797,7 @@ static void CheckForXPTriggerOnStatEvent(UFortQuestManager* QuestManager, AFortP
         const int32_t MaxCount = Row->MaxCount;
         const int32_t Before = State.Count;
         State.Count += Count;
-        const bool bEarned = Threshold > 0 ? Before < Threshold && State.Count >= Threshold : MaxCount <= 0 || State.TimesGranted < MaxCount;
+        const bool bEarned = Threshold > 0 ? Before < Threshold && State.Count >= Threshold : MaxCount <= 0 || (UsesXPTriggerRules() ? Before : State.TimesGranted) < MaxCount;
         if (bEarned)
         {
             ++State.TimesGranted;
@@ -2729,11 +2807,12 @@ static void CheckForXPTriggerOnStatEvent(UFortQuestManager* QuestManager, AFortP
             }
             EarnedEvents.Add(Pair.Key);
             EarnedAccolades.Add(Accolade);
+            EarnedScalarCounts.Add(Threshold > 0 ? 0 : State.Count);
         }
     }
     for (int32_t Index = 0; Index < EarnedEvents.Num(); ++Index)
     {
-        GrantXPEvent(QuestManager, XPComponent, EarnedEvents[Index], EarnedAccolades[Index]);
+        GrantXPEvent(QuestManager, XPComponent, EarnedEvents[Index], EarnedAccolades[Index], Type, EarnedScalarCounts[Index]);
     }
 }
 
@@ -2746,7 +2825,7 @@ static void SendCustomXPEvent(UFortQuestManager* QuestManager, AFortPlayerContro
     UDataTable* Table = XPComponent && PlaylistXPScalar(PlayerController->GetWorld()) > 0.0f ? QuestEventXPTable(PlayerController->GetWorld()) : nullptr;
     const FName Name(RowName, FNAME_Find);
     const FFortQuestObjectiveStatXPTableRow* Row = Table && !Name.IsNone() ? Table->FindRow<FFortQuestObjectiveStatXPTableRow>(Name, L"SendCustomXPEvent", false) : nullptr;
-    if (!Row)
+    if (!Row || !IsXPGamePhase(Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(PlayerController->GetWorld()->GetGameState())), EFortQuestObjectiveStatEvent::GetCustom()))
     {
         return;
     }
@@ -2762,7 +2841,7 @@ static void SendCustomXPEvent(UFortQuestManager* QuestManager, AFortPlayerContro
         return;
     }
     ++State.TimesGranted;
-    GrantXPEvent(QuestManager, XPComponent, Name, Accolade);
+    GrantXPEvent(QuestManager, XPComponent, Name, Accolade, EFortQuestObjectiveStatEvent::GetCustom(), State.TimesGranted);
 }
 
 // The accolades for a way of eliminating (11.00 on), Custom rows of the XP table that no Blueprint and no code of the

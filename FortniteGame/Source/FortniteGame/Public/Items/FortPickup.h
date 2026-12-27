@@ -277,6 +277,9 @@ public:
     // Finder::ResolveClassFunctionMap.
     static void HookNatives();
 
+    // 21.40's (0x14A2B7780; 15.10 0x28C0300): an item with a variant (a fish) merges with no other, its variant would be
+    // lost. Intact, the last of the class's virtuals; read here from the entry, so no slot has to be found per build.
+    bool SupportsPickupCombine() const;
     // 21.40's name: the resting pickup of the same stack within reach with room for this one, or null. Except is left
     // out (a pickup that is being picked up).
     AFortPickup* FindExistingPickupNear(const AFortPickup* Except);

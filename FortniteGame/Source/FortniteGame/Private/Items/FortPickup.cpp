@@ -739,7 +739,7 @@ static bool CanCombine(AFortPickup* Pickup)
     FFortPickupLocationData& LocationData = Pickup->PickupLocationData;
     const int32_t MaxStackSize = GetPickupMaxStackSize(Entry);
     return Pickup->Role == ROLE_Authority && !Pickup->bPickedUp && !LocationData.CombineTarget && IsTossOver(Pickup)
-        && Pickup->MultiItemPickupEntries.Num() == 0 && MaxStackSize > 1 && Entry.Count > 0 && Entry.Count < MaxStackSize;
+        && Pickup->SupportsPickupCombine() && Pickup->MultiItemPickupEntries.Num() == 0 && MaxStackSize > 1 && Entry.Count > 0 && Entry.Count < MaxStackSize;
 }
 
 // Whether two pickups hold the same stack: item, level and durability (AFortInventory::CanStackWith's rules for an
@@ -1335,6 +1335,11 @@ static void CombinePickups(AFortPickup* Pickup, const AFortPickup* Except)
         StartCombine(Pickup, Target);
     }
 #endif
+}
+
+bool AFortPickup::SupportsPickupCombine() const
+{
+    return !FFortItemEntry::HasItemVariant() || static_cast<const FFortItemEntry&>(PrimaryPickupItemEntry).PickupVariantIndex == INDEX_NONE;
 }
 
 AFortPickup* AFortPickup::FindExistingPickupNear(const AFortPickup* Except)

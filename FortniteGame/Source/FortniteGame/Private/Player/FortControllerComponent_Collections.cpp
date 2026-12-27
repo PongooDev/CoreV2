@@ -21,6 +21,7 @@
 #include "Math/UnrealMathUtility.h"
 #include "McpProfile.h"
 #include "Misc/Guid.h"
+#include "Online/FortMcpProfileAthena.h"
 #include "Online/NotForLicensees/FortMcpConfig.h"
 #include "Packed.h"
 #include "Player/FortPlayerController.h"
@@ -213,6 +214,33 @@ static FPlayerCollection& CollectionOf(const UFortControllerComponent_Collection
     return Added;
 }
 
+#if WITH_SERVER_CODE
+// The build's collections: the game data's up to 14.60, the player's season's from 15.00 (CL-14835335).
+static UFortCollectionsDataTable* GetCollectionsDataTable(const AFortPlayerController* Controller)
+{
+    UFortCollectionsDataTable* Table = nullptr;
+    if (UFortGameData::HasCollectionsDataTable())
+    {
+        const UFortGameData* const GameData = UFortAssetManager::Get().GetGameData();
+        Table = GameData ? GameData->CollectionsDataTable.LoadSynchronous() : nullptr;
+    }
+    else if (UAthenaSeasonItemDefinition::HasCollectionsDataTable())
+    {
+        const UFortMcpProfileAthena* const Profile = Controller && AFortPlayerController::HasAthenaProfile() ? Cast<UFortMcpProfileAthena>(static_cast<UObject*>(Controller->AthenaProfile)) : nullptr;
+        const UAthenaSeasonItemDefinition* const Season = Profile ? Profile->GetActiveSeasonDefinition() : nullptr;
+        Table = Season ? Season->CollectionsDataTable.LoadSynchronous() : nullptr;
+    }
+    static bool bWarned = false;
+    if (!Table && !bWarned)
+    {
+        bWarned = true;
+        UE_LOG(LogFort, Warning, TEXT("Fishing Collection: this build's collections weren't found (the game data %s, the player's season %s): none can be completed, and no character is added"),
+            UFortGameData::HasCollectionsDataTable() ? L"has them" : L"hasn't them", UAthenaSeasonItemDefinition::HasCollectionsDataTable() ? L"has them" : L"hasn't them");
+    }
+    return Table;
+}
+#endif
+
 bool UFortControllerComponent_Collections::ReportsCatches()
 {
     const UFunction* const Function = FindStaticFunction_OnFishCollected();
@@ -261,15 +289,14 @@ void UFortControllerComponent_Collections::SendCollectionStatEvent(const FGamepl
 #if WITH_SERVER_CODE
     static const uint8_t AthenaCollection = EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"AthenaCollection");
     const FGameplayTag CompletedCollection{ FName(L"Quest.Metadata.AthenaCompletedCollection", FNAME_Find) };
-    if (AthenaCollection == Reflection::InvalidEnumValue || CompletedCollection.TagName.IsNone() || !UFortGameData::HasCollectionsDataTable())
+    if (AthenaCollection == Reflection::InvalidEnumValue || CompletedCollection.TagName.IsNone())
     {
         return;
     }
     const AFortPlayerController* const Controller = Cast<AFortPlayerController>(GetOwner());
     UFortRegisteredPlayerInfo* const PlayerInfo = Controller ? static_cast<UFortRegisteredPlayerInfo*>(Controller->MyPlayerInfo) : nullptr;
     UFortQuestManager* const QuestManager = PlayerInfo ? PlayerInfo->GetAthenaQuestManager() : nullptr;
-    const UFortGameData* const GameData = UFortAssetManager::Get().GetGameData();
-    UFortCollectionsDataTable* const Table = QuestManager && GameData ? GameData->CollectionsDataTable.LoadSynchronous() : nullptr;
+    UFortCollectionsDataTable* const Table = QuestManager ? GetCollectionsDataTable(Controller) : nullptr;
     if (!Table)
     {
         return;
@@ -292,7 +319,8 @@ void UFortControllerComponent_Collections::SendCollectionStatEvent(const FGamepl
             {
                 continue;
             }
-            const FGameplayTag& EntryTag = Entry->EntryTag;
+            const FGameplayTag EntryTag = UFortCollectionDataEntry::HasEntryTag() ? Entry->EntryTag
+                : UFortCollectionDataEntryFish::StaticClass() && Entry->IsA<UFortCollectionDataEntryFish>() ? static_cast<const UFortCollectionDataEntryFish*>(Entry)->EntryTag : FGameplayTag();
             const FCollectedVariant* const Kind = Collected.Find(EntryTag.TagName.ToString());
             bHasVariant |= EntryTag.TagName == Variant.TagName;
             Missing += Kind && Kind->Count > 0 ? 0 : 1;
@@ -410,14 +438,17 @@ const UFortTandemCharacterData* UFortControllerComponent_Collections::FindCharac
     const auto IsCharacter = [&Character](const FListedCharacter& Listed) { return Listed.Tag == Character; };
     const FListedCharacter* const Known = Characters.FindByPredicate(IsCharacter);
     const UFortTandemCharacterData* const KnownData = Known ? Known->Data.Get() : nullptr;
-    if (KnownData || (Characters.Num() > 0 && !Known) || !UFortTandemCharacterData::StaticClass() || !UFortCollectionDataEntryCharacter::StaticClass() || !UFortGameData::HasCollectionsDataTable())
+    if (KnownData || (Characters.Num() > 0 && !Known) || !UFortTandemCharacterData::StaticClass() || !UFortCollectionDataEntryCharacter::StaticClass())
     {
         return KnownData;
     }
     Characters.Empty();
-    const UFortGameData* const GameData = UFortAssetManager::Get().GetGameData();
-    UFortCollectionsDataTable* const Table = GameData ? GameData->CollectionsDataTable.LoadSynchronous() : nullptr;
-    const int32_t NumCollections = Table ? static_cast<const TStructArray<FFortCollectionDataMapping>&>(Table->Collections).Num() : 0;
+    UFortCollectionsDataTable* const Table = GetCollectionsDataTable(Cast<AFortPlayerController>(GetOwner()));
+    if (!Table)
+    {
+        return nullptr;
+    }
+    const int32_t NumCollections = static_cast<const TStructArray<FFortCollectionDataMapping>&>(Table->Collections).Num();
     for (int32_t Index = 0; Index < NumCollections; ++Index)
     {
         const UFortCollectionData* const Collection = static_cast<const TStructArray<FFortCollectionDataMapping>&>(Table->Collections)[Index].Collection.LoadSynchronous();

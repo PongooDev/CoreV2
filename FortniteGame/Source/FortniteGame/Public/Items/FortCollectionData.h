@@ -13,7 +13,17 @@ class UFortCollectionDataEntry : public UObject
     DefineUnrealClass(UFortCollectionDataEntry, FortniteGame)
 
 public:
-    DefineUProperty(FGameplayTag, EntryTag)
+    DefineOptionalUProperty(FGameplayTag, EntryTag)
+    static bool HasEntryTag() { return Member_EntryTag.IsAvailable(); }
+};
+
+// Up to 14.60 the tag is every entry's, from 15.00 a fish's alone.
+class UFortCollectionDataEntryFish : public UFortCollectionDataEntry
+{
+    DefineUnrealClass(UFortCollectionDataEntryFish, FortniteGame)
+
+public:
+    DefineOptionalUProperty(FGameplayTag, EntryTag)
 };
 
 class UFortTandemCharacterData;

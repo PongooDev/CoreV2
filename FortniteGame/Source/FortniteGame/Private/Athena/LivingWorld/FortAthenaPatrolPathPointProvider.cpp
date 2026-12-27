@@ -81,6 +81,31 @@ AFortAthenaPatrolPath* AFortAthenaPatrolPathPointProvider::GetPatrolPath() const
     return reinterpret_cast<AFortAthenaPatrolPath*>(Path.Get());
 }
 
+// How far the provider lies outside the storm circle less its path's length (14.60 keeps that squared at +0x38), below 0
+// inside; none without a circle. The circle's centre is the indicator's mesh, its actor stays where it was spawned (15.00's
+// SetSafeZoneRadiusAndCenter, 0x2167AC0, moves the mesh only).
+static TOptional<float> DistanceOutsideSafeZone(const AFortAthenaPatrolPathPointProvider* Provider, const AFortAthenaPatrolPath* Path)
+{
+    UWorld* const World = Provider->GetWorld();
+    AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    AFortSafeZoneIndicator* const SafeZone = GameState && AFortGameStateAthena::HasSafeZoneIndicator() ? GameState->SafeZoneIndicator : nullptr;
+    if (!SafeZone)
+    {
+        return TOptional<float>();
+    }
+    const auto DistanceTo = [Provider](const FVector& Point)
+    {
+        const FVector Offset = Point - Provider->GetTransform().GetLocation();
+        return FMath::Sqrt(Offset.X * Offset.X + Offset.Y * Offset.Y);
+    };
+    float PathRadius = 0.0f;
+    for (AActor* const Point : static_cast<const TArray<AActor*>&>(Path->PatrolPoints))
+    {
+        PathRadius = Point ? FMath::Max(PathRadius, DistanceTo(Point->GetTransform().GetLocation())) : PathRadius;
+    }
+    return DistanceTo(SafeZone->GetSafeZoneCenter()) - PathRadius - SafeZone->Radius;
+}
+
 // 14.60's (0x130EA80), which 15.00 has stripped: the path has room for one more, and with bOnlyInSafeZone some of it may lie
 // inside the storm circle.
 bool AFortAthenaPatrolPathPointProvider::IsEnabled_Implementation(const FFortAthenaLivingWorldPointProviderFilterRules& PointFilter) const
@@ -91,24 +116,8 @@ bool AFortAthenaPatrolPathPointProvider::IsEnabled_Implementation(const FFortAth
     {
         return false;
     }
-    UWorld* const World = PointFilter.bOnlyInSafeZone ? GetWorld() : nullptr;
-    AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
-    AFortSafeZoneIndicator* const SafeZone = GameState && AFortGameStateAthena::HasSafeZoneIndicator() ? GameState->SafeZoneIndicator : nullptr;
-    if (!SafeZone)
-    {
-        return true;
-    }
-    const auto DistanceTo = [this](const FVector& Point)
-    {
-        const FVector Offset = Point - GetTransform().GetLocation();
-        return FMath::Sqrt(Offset.X * Offset.X + Offset.Y * Offset.Y);
-    };
-    float PathRadius = 0.0f;
-    for (AActor* const Point : static_cast<const TArray<AActor*>&>(Path->PatrolPoints))
-    {
-        PathRadius = Point ? FMath::Max(PathRadius, DistanceTo(Point->GetTransform().GetLocation())) : PathRadius;
-    }
-    return DistanceTo(SafeZone->GetTransform().GetLocation()) - PathRadius <= SafeZone->Radius;
+    const TOptional<float> Outside = PointFilter.bOnlyInSafeZone ? DistanceOutsideSafeZone(this, Path) : TOptional<float>();
+    return !Outside.IsSet() || Outside.GetValue() <= 0.0f;
 #else
     return false;
 #endif
@@ -124,6 +133,11 @@ void AFortAthenaPatrolPathPointProvider::EnablePointProvider()
     if (UFortAthenaLivingWorldManager* const Manager = AssociatedPatrolPath ? UFortAthenaLivingWorldManager::Get(this) : nullptr)
     {
         Manager->LivingWorldManagerRegisterPointProvider(reinterpret_cast<UObject*>(this));
+        // 15.00's elevators do this once a player came near, so this and "spawned at" tell one that nobody came up with.
+        const FVector At = GetTransform().GetLocation();
+        const TOptional<float> Outside = DistanceOutsideSafeZone(this, AssociatedPatrolPath);
+        UE_LOG(LogLivingWorld, Log, TEXT("Living world: %s of %s is switched on at (%.0f, %.0f, %.0f), %s"), *GetName(), *reinterpret_cast<UObject*>(this)->GetOuter()->GetOuter()->GetName(), At.X, At.Y, At.Z,
+            !Outside.IsSet() ? L"no storm circle yet" : *FString::Printf(L"%.0f m %s the storm circle", FMath::Abs(Outside.GetValue()) / 100.0f, Outside.GetValue() <= 0.0f ? L"inside" : L"outside"));
     }
 }
 

@@ -10,6 +10,7 @@
 #include "Athena/FortPoi_DiscoverableComponent.h"
 #include "Athena/FortPoiManager.h"
 #include "Athena/LivingWorld/FortAthenaLivingWorldManager.h"
+#include "Athena/LivingWorld/FortAthenaPatrolPathPointProvider.h"
 #include "Building/BGAConsumableSpawner.h"
 #include "Building/BuildingContainer.h"
 #include "Building/BuildingFoundation.h"
@@ -3609,7 +3610,7 @@ static bool FindCharacterPlace(const FPlaceQuery& Query, FResolved& Resolved, FS
     }
     const TArray<FBox>* const Named = Query.Data.PlacedPlaces.Find(TagName.Mid(Part + CharacterPart.Len()).ToLower());
     // 15.10's five Snowmando volumes are named for him, not for a place (Athena.Location.UnNamedPOI.Tandem.Snomando): one round
-    // each of his five paths, by the turn of their names.
+    // each of his five paths, by the turn of their names. Those paths have no tags; the point providers they are given out by do.
     const TArray<const AFortPoiVolume*>* const Same = Named ? nullptr : Query.Data.SameTag.Find(Query.Volume->LocationTags.GameplayTags[0].TagName);
     if (Same)
     {
@@ -3620,6 +3621,17 @@ static bool FindCharacterPlace(const FPlaceQuery& Query, FResolved& Resolved, FS
             if (Path && static_cast<AFortAthenaPatrolPath*>(Path)->GameplayTags.GameplayTags.Contains(OwnTag))
             {
                 Own.Add(Path);
+            }
+        }
+        if (!Own.Num() && AFortAthenaPatrolPathPointProvider::IsAvailable())
+        {
+            for (AActor* Actor : GetActorsOf<AFortAthenaPatrolPathPointProvider>(Query.Data.World, Query.Data.OnlyLevel))
+            {
+                AFortAthenaPatrolPathPointProvider* const Provider = static_cast<AFortAthenaPatrolPathPointProvider*>(Actor);
+                if (Provider && Provider->AssociatedPatrolPath && Provider->FiltersTags.GameplayTags.Contains(OwnTag))
+                {
+                    Own.AddUnique(Provider->AssociatedPatrolPath);
+                }
             }
         }
         const int32_t Turn = Same->Find(Query.Volume);

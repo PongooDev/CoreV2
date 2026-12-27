@@ -9,8 +9,23 @@ class UConversationNode : public UObject
     DefineUnrealClass(UConversationNode, CommonDialogueRuntime)
 
 public:
-    // The world context of a node's Blueprint code while it runs.
+    // What a node's GetWorld answers from, set while its code runs: some of it reads the world unchecked (15.00 CL-14835335 0x246948D).
     DefineUProperty(UObject*, EvalWorldContextObj)
+};
+
+// Epic's TGuardValue on EvalWorldContextObj.
+struct FEvalWorldContextGuard
+{
+    FEvalWorldContextGuard(const UConversationNode* Node, UObject* NewValue)
+        : Reference(Node->GetMember_EvalWorldContextObj())
+        , OldValue(Reference)
+    {
+        Reference = NewValue;
+    }
+    ~FEvalWorldContextGuard() { Reference = OldValue; }
+
+    UObject*& Reference;
+    UObject* OldValue;
 };
 
 class UConversationNodeWithLinks : public UConversationNode

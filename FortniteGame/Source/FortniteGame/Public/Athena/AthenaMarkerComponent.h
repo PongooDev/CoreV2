@@ -132,6 +132,8 @@ class UAthenaMarkerComponent : public UActorComponent
 public:
     void ServerAddMapMarker_Implementation(const FFortClientMarkerRequest& MarkerRequest);
     void ServerRemoveMapMarker_Implementation(FMarkerID MarkerID, uint32_t CancelReason);
+    // Core's name: the server marks an actor for the component's player, and for the squad with bIncludeSquad (12.40+).
+    void AddServerMarker(AActor* MarkedActor, bool bIncludeSquad, bool bUseHoveredMarkerDetail);
 
     // The server's half of a marked actor going away: the marker goes from this component's player (see the .cpp).
     void PickedUp(AFortPickup* Pickup, AActor* InteractingPawn);

@@ -1,0 +1,462 @@
+#include "pch.h"
+#include "Conversation/FortConversationTaskNode.h"
+#include "Athena/AthenaMarkerComponent.h"
+#include "Athena/FortPlayerControllerAthena.h"
+#include "Athena/FortPlayerStateAthena.h"
+#include "Conversation/FortConversationContextLibrary.h"
+#include "Conversation/FortConversationTaskNode_GrantPlayerBounty.h"
+#include "Conversation/FortNPCConversationParticipantComponent.h"
+#include "Finder.h"
+#include "FortAffiliationFunctionLibrary.h"
+#include "FortAssetManager.h"
+#include "FortGameData.h"
+#include "FortKismetLibrary.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerState.h"
+#include "Items/FortInventory.h"
+#include "Items/FortItem.h"
+#include "Items/FortItemDefinition.h"
+#include "Items/FortLootPackage.h"
+#include "Kismet/KismetTextLibrary.h"
+#include "Logging/LogMacros.h"
+#include "Pawns/FortPawn.h"
+#include "Pawns/FortPawnComponent_Convert.h"
+#include "Player/FortControllerComponent_InventoryService.h"
+#include "Player/FortControllerComponent_TransientQuests.h"
+#include "Quests/FortQuestItemDefinition.h"
+#include "Quests/FortQuestManager.h"
+#include "Templates/Casts.h"
+#include "UObject/Class.h"
+#include "UObject/WeakObjectPtr.h"
+#include "Weapons/FortWeapon.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortConversation, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortConversation)
+
+static FConversationTaskResult MakeResult(uint8_t Type)
+{
+    FConversationTaskResult Result;
+    Result.Type = Type;
+    return Result;
+}
+
+// The task did its part: on to what follows it (Repeat_C, or the end of the talk).
+static FConversationTaskResult AdvanceConversation()
+{
+    return MakeResult(EConversationTaskResultType::GetAdvanceConversation());
+}
+
+// Nothing was sold: the same choices again, as they are now.
+static FConversationTaskResult ReturnToCurrentClientChoice()
+{
+    return MakeResult(EConversationTaskResultType::GetReturnToCurrentClientChoice());
+}
+
+static AFortPlayerControllerAthena* GetPlayer(const FConversationContext& Context)
+{
+    return Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(UFortConversationContextLibrary::GetParticipantPlayerController(Context)));
+}
+
+static AFortPawn* GetPlayerPawn(const AFortPlayerControllerAthena* Player)
+{
+    return Player ? Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Player->Pawn))) : nullptr;
+}
+
+static bool CanAfford(const FConversationContext& Context, const TOptional<int32_t>& Price)
+{
+    const UFortControllerComponent_InventoryService* const InventoryService = UFortControllerComponent_InventoryService::GetInventoryServiceComponent(GetPlayer(Context));
+    return Price.IsSet() && InventoryService && InventoryService->GetGlobalCurrencyBalance() >= Price.GetValue();
+}
+
+// Delta below 0 takes bars; false, with nothing taken, when the player hasn't that many.
+static bool ModifyCurrency(const AFortPlayerControllerAthena* Player, int32_t Delta)
+{
+    UFortControllerComponent_InventoryService* const InventoryService = UFortControllerComponent_InventoryService::GetInventoryServiceComponent(Player);
+    return Delta == 0 || (InventoryService && InventoryService->ModifyGlobalCurrency(Delta));
+}
+
+TOptional<int32_t> UFortConversationTaskNode_Service::FindServicePrice(FName RowName, int32_t Level) const
+{
+    using FFindServicePrice = TOptional<int32_t>* (*)(const UFortConversationTaskNode_Service*, TOptional<int32_t>*, FName, int32_t);
+    static const FFindServicePrice FindServicePriceNative = reinterpret_cast<FFindServicePrice>(Finder::FindServicePrice());
+    TOptional<int32_t> Price;
+    if (FindServicePriceNative && !RowName.IsNone())
+    {
+        FindServicePriceNative(this, &Price, RowName, Level);
+    }
+    return Price;
+}
+
+// Epic's is the memory of one talk's task; a character's stock is the same for everyone who talks to it.
+struct FConversationSellTaskMemory
+{
+    TWeakObjectPtr<UFortNPCConversationParticipantComponent> Seller;
+    int32_t SellSlot = 0;
+    UFortWorldItemDefinition* ItemDefinition = nullptr;
+    int32_t StackSize = 0;
+    int32_t Remaining = 0;
+};
+static TArray<FConversationSellTaskMemory> SellingData;
+
+// Best guess (nothing of it is left in 15.00 CL-14835335; 21.40's FortConversationLootUtils::GetTierDataNumDrops
+// 0x1498E7330 reads the stock): the slot's row names a loot tier group. One of its tiers by weight is what the character
+// has this match: one pick of its package, NumLootPackageDrops times.
+FConversationSellTaskMemory* UFortConversationTaskNode_SellItem::GetSellingData(const FConversationContext& Context) const
+{
+    UFortNPCConversationParticipantComponent* const Seller = UFortNPCConversationParticipantComponent::Get(Context);
+    const int32_t Slot = SellSlot;
+    if (!Seller || Slot < 1 || Slot > static_cast<int32_t>(Seller->SupportedSales.Num()))
+    {
+        return nullptr;
+    }
+    for (int32_t Index = SellingData.Num() - 1; Index >= 0; --Index)
+    {
+        if (!SellingData[Index].Seller.Get())
+        {
+            SellingData.RemoveAt(Index);
+        }
+        else if (SellingData[Index].Seller.Get() == Seller && SellingData[Index].SellSlot == Slot)
+        {
+            return SellingData[Index].ItemDefinition ? &SellingData[Index] : nullptr;
+        }
+    }
+
+    const FNPCSaleInventoryRow& Sale = Seller->SupportedSales[Slot - 1];
+    const FName TierGroupName = Sale.LootTier;
+    const int32_t WorldLevel = Sale.LootLevel;
+    const FGameplayTagContainer LootTags = Sale.LootTags;
+    FConversationSellTaskMemory Memory;
+    Memory.Seller = Seller;
+    Memory.SellSlot = Slot;
+
+    TArray<FFortLootTierRow> Rows;
+    float TotalWeight = 0.0f;
+    FName LootTierKey;
+    int32_t LootTier = 0;
+    UFortLootTier::GetLootTierRows(Rows, TotalWeight, TierGroupName, WorldLevel, -1, LootTags, Reflection::InvalidEnumValue);
+    UFortGameData* const GameData = UFortAssetManager::Get().GetGameData();
+    const FFortLootTierData* const TierData = GameData && UFortLootTier::PickLootTierFromRows(LootTierKey, LootTier, TotalWeight, Rows, nullptr)
+        ? GameData->FindLootTierDataRow(LootTierKey, L"UFortConversationTaskNode_SellItem") : nullptr;
+    if (TierData)
+    {
+        TStructArray<FFortItemEntry> Items;
+        UFortLootPackage::PickLootDropsFromLootPackage(Items, TierData->LootPackage, WorldLevel, 0, nullptr, LootTags, false);
+        if (Items.Num() > 0)
+        {
+            Memory.ItemDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(Items[0].ItemDefinition));
+            Memory.StackSize = Items[0].Count;
+            Memory.Remaining = static_cast<int32_t>(TierData->NumLootPackageDrops);
+        }
+    }
+    if (Memory.ItemDefinition)
+    {
+        // Nothing but this holds it until it is sold.
+        Memory.ItemDefinition->AddToRoot();
+    }
+    UE_LOG(LogFortConversation, Log, TEXT("%s sells %s x%d, %d times (slot %d, %s)"), *Seller->GetName(), Memory.ItemDefinition ? *Memory.ItemDefinition->GetName() : TEXT("nothing"), Memory.StackSize, Memory.Remaining,
+        Slot, *TierGroupName.ToString());
+    SellingData.Add(Memory);
+    return Memory.ItemDefinition ? &SellingData[SellingData.Num() - 1] : nullptr;
+}
+
+// The node's PricingTables: CashPricingItemDef by the item's path, CashPricing by what kind of item it is, both by rarity and
+// for one of the item.
+TOptional<int32_t> UFortConversationTaskNode_SellItem::GetPrice(const FConversationSellTaskMemory& InSellingData) const
+{
+    const int32_t Rarity = InSellingData.ItemDefinition->GetRarity();
+    TOptional<int32_t> Price = FindServicePrice(FName(*InSellingData.ItemDefinition->GetPathName()), Rarity);
+    const FGameplayTagContainer& ItemTags = InSellingData.ItemDefinition->GameplayTags;
+    for (int32_t Index = 0; !Price.IsSet() && Index < ItemTags.GameplayTags.Num(); ++Index)
+    {
+        Price = FindServicePrice(ItemTags.GameplayTags[Index].TagName, Rarity);
+    }
+    return Price.IsSet() ? TOptional<int32_t>(Price.GetValue() * InSellingData.StackSize) : Price;
+}
+
+EConversationRequirementResult UFortConversationTaskNode_SellItem::IsRequirementSatisfied_Implementation(const FConversationContext& Context) const
+{
+    const FConversationSellTaskMemory* const Memory = GetSellingData(Context);
+    const TOptional<int32_t> Price = Memory ? GetPrice(*Memory) : TOptional<int32_t>();
+    if (!Price.IsSet())
+    {
+        return EConversationRequirementResult::FailedAndHidden;
+    }
+    return Memory->Remaining > 0 && CanAfford(Context, Price) ? EConversationRequirementResult::Passed : EConversationRequirementResult::FailedButVisible;
+}
+
+static void AddExtraData(FClientConversationOptionEntry& ChoiceEntry, const wchar_t* Name, const FString& Value)
+{
+    const int32_t Index = ChoiceEntry.ExtraData.AddDefaulted();
+    ChoiceEntry.ExtraData[Index].Name = FString(Name);
+    ChoiceEntry.ExtraData[Index].Value = Value;
+}
+
+// SellLoot_C has no choice node, so its one choice is made here: the names are the build's own (the client's sale widget
+// reads them).
+void UFortConversationTaskNode_SellItem::GatherDynamicChoices(FConversationBranchPointBuilder& BranchBuilder, const FConversationContext& Context) const
+{
+    if (!Context.bServer || !Context.ActiveConversation)
+    {
+        return;
+    }
+    const EConversationRequirementResult RequirementResult = CheckRequirements(Context);
+    const FConversationSellTaskMemory* const Memory = RequirementResult != EConversationRequirementResult::FailedAndHidden ? GetSellingData(Context) : nullptr;
+    if (!Memory)
+    {
+        return;
+    }
+    FConversationBranchPoint BranchPoint;
+    BranchPoint.ReturnScopeStack = Context.ReturnScopeStack;
+    FClientConversationOptionEntry& ChoiceEntry = BranchPoint.ClientChoice;
+    TArray<FFormatArgumentData> Arguments;
+    FFormatArgumentData& ItemName = Arguments[Arguments.AddDefaulted()];
+    ItemName.ArgumentName = TEXT("0");
+    ItemName.ArgumentValue = Memory->ItemDefinition->DisplayName;
+    if (ItemName.ArgumentValue.HasTextData())
+    {
+        ChoiceEntry.ChoiceText = UKismetTextLibrary::Format(Memory->Remaining > 0 ? BuyTextFormat : SoldOutTextFormat, Arguments);
+    }
+    ChoiceEntry.ChoiceType = RequirementResult == EConversationRequirementResult::Passed ? EConversationChoiceType::UserChoiceAvailable : EConversationChoiceType::UserChoiceUnavailable;
+    ChoiceEntry.ChoiceReference = FConversationChoiceReference(GetNodeHandle());
+    GatherStaticExtraData(Context, ChoiceEntry.ExtraData);
+    AddExtraData(ChoiceEntry, TEXT("item"), Memory->ItemDefinition->GetPathName());
+    AddExtraData(ChoiceEntry, TEXT("cost"), FString::FromInt(GetPrice(*Memory).GetValue()));
+    AddExtraData(ChoiceEntry, TEXT("stacksize"), FString::FromInt(Memory->StackSize));
+    AddExtraData(ChoiceEntry, TEXT("remaining"), FString::FromInt(Memory->Remaining));
+    BranchBuilder.BranchPoints.Add(BranchPoint);
+}
+
+FConversationTaskResult UFortConversationTaskNode_SellItem::ExecuteTaskNode_Implementation(const FConversationContext& Context) const
+{
+    AFortPlayerControllerAthena* const Player = GetPlayer(Context);
+    FConversationSellTaskMemory* const Memory = GetPlayerPawn(Player) ? GetSellingData(Context) : nullptr;
+    const TOptional<int32_t> Price = Memory && Memory->Remaining > 0 ? GetPrice(*Memory) : TOptional<int32_t>();
+    if (!Price.IsSet() || !ModifyCurrency(Player, -Price.GetValue()))
+    {
+        return ReturnToCurrentClientChoice();
+    }
+    --Memory->Remaining;
+    UE_LOG(LogFortConversation, Log, TEXT("%s buys %s x%d for %d bars, %d left"), *Player->GetName(), *Memory->ItemDefinition->GetName(), Memory->StackSize, Price.GetValue(), Memory->Remaining);
+    // What doesn't fit into the inventory lies at the player's feet.
+    UFortKismetLibrary::K2_GiveItemToPlayer(Player, Memory->ItemDefinition, Memory->StackSize, true, 1, true, true);
+    return AdvanceConversation();
+}
+
+// The requirement (intact, 15.00 0x246DFD0) has checked the weapon in hand and the price. The swap is the upgrade bench's: the
+// old weapon goes, the new one comes loaded and is held.
+FConversationTaskResult UFortConversationTaskNode_UpgradeItem::ExecuteTaskNode_Implementation(const FConversationContext& Context) const
+{
+    AFortPlayerControllerAthena* const Player = GetPlayer(Context);
+    const AFortPawn* const Pawn = GetPlayerPawn(Player);
+    const AFortWeapon* const HeldWeapon = Pawn ? static_cast<AFortWeapon*>(Pawn->CurrentWeapon) : nullptr;
+    AFortInventory* const Inventory = Player ? static_cast<AFortInventory*>(Player->WorldInventory) : nullptr;
+    if (!HeldWeapon || !Inventory)
+    {
+        return ReturnToCurrentClientChoice();
+    }
+    const FGuid HeldGuid = HeldWeapon->ItemEntryGuid;
+    TArray<UFortWorldItem*>& Items = static_cast<FFortItemList&>(Inventory->Inventory).ItemInstances;
+    const UFortWorldItemDefinition* Weapon = nullptr;
+    for (UFortWorldItem* const Item : Items)
+    {
+        const FFortItemEntry* const Entry = Item ? &static_cast<const FFortItemEntry&>(Item->ItemEntry) : nullptr;
+        if (Entry && Entry->ItemGuid == HeldGuid)
+        {
+            Weapon = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(Entry->ItemDefinition));
+        }
+    }
+    UFortWorldItemDefinition* const Upgraded = Weapon ? UFortKismetLibrary::GetUpgradedWeaponItemVerticalToRarity(Weapon, Weapon->GetRarity() + 1) : nullptr;
+    const TOptional<int32_t> Price = Upgraded && Upgraded != Weapon ? FindServicePrice(FName(L"UpgradeItem"), Upgraded->GetRarity()) : TOptional<int32_t>();
+    if (!Price.IsSet() || !ModifyCurrency(Player, -Price.GetValue()))
+    {
+        return ReturnToCurrentClientChoice();
+    }
+    if (UFortKismetLibrary::K2_RemoveItemFromPlayerByGuid(Player, HeldGuid, -1, true) <= 0)
+    {
+        ModifyCurrency(Player, Price.GetValue());
+        return ReturnToCurrentClientChoice();
+    }
+    const TArray<UFortWorldItem*> Before = Items;
+    UFortKismetLibrary::K2_GiveItemToPlayer(Player, Upgraded, 1, true, 1, true);
+    for (UFortWorldItem* const Item : Items)
+    {
+        const FFortItemEntry* const Entry = Item && !Before.Contains(Item) ? &static_cast<const FFortItemEntry&>(Item->ItemEntry) : nullptr;
+        if (Entry && static_cast<UFortItemDefinition*>(Entry->ItemDefinition) == Upgraded && AFortPlayerController::FindStaticFunction_ClientEquipItem())
+        {
+            Player->ClientEquipItem(Entry->ItemGuid, true);
+            break;
+        }
+    }
+    UE_LOG(LogFortConversation, Log, TEXT("%s has %s upgraded to %s for %d bars"), *Player->GetName(), *Weapon->GetName(), *Upgraded->GetName(), Price.GetValue());
+    return AdvanceConversation();
+}
+
+// The requirement (intact, 15.00 0x246DDA0) has checked who can hire whom, how many and the price.
+FConversationTaskResult UFortConversationTaskNode_HireNPC::ExecuteTaskNode_Implementation(const FConversationContext& Context) const
+{
+    AFortPlayerControllerAthena* const Player = GetPlayer(Context);
+    UFortPawnComponent_Convert* const Converter = UFortPawnComponent_Convert::Get(GetPlayerPawn(Player));
+    AFortPawn* const Character = Cast<AFortPawn>(reinterpret_cast<UObject*>(UFortConversationContextLibrary::GetParticipantActorNPC(Context)));
+    const TOptional<int32_t> Price = Converter && Character ? FindServicePrice(FName(L"HireNPC"), 0) : TOptional<int32_t>();
+    if (!Price.IsSet() || !ModifyCurrency(Player, -Price.GetValue()))
+    {
+        return ReturnToCurrentClientChoice();
+    }
+    if (!Converter->ConvertPawn(Character))
+    {
+        UE_LOG(LogFortConversation, Warning, TEXT("%s can't take %s into service, the %d bars go back"), *Player->GetName(), *Character->GetName(), Price.GetValue());
+        ModifyCurrency(Player, Price.GetValue());
+        return ReturnToCurrentClientChoice();
+    }
+    UE_LOG(LogFortConversation, Log, TEXT("%s hires %s for %d bars"), *Player->GetName(), *Character->GetName(), Price.GetValue());
+    return AdvanceConversation();
+}
+
+// ChallengeNPC_C has told the character's Blueprint who challenges it (SetChallenger: the duel's effect, its prize) and calls
+// this. Best guess of what is left to do: they are enemies from now on.
+FConversationTaskResult UFortConversationTaskNode_DuelNPC::ExecuteTaskNode_Implementation(const FConversationContext& Context) const
+{
+    AActor* const Character = UFortConversationContextLibrary::GetParticipantActorNPC(Context);
+    AFortPawn* const Challenger = GetPlayerPawn(GetPlayer(Context));
+    if (!Character || !Challenger)
+    {
+        return ReturnToCurrentClientChoice();
+    }
+    UFortAffiliationFunctionLibrary::ChangeAttitudeBetweenActors(reinterpret_cast<UObject*>(Character), Character, reinterpret_cast<AActor*>(Challenger), EFortFactionAttitude::GetHostile());
+    UE_LOG(LogFortConversation, Log, TEXT("%s duels %s"), *Challenger->GetName(), *Character->GetName());
+    return AdvanceConversation();
+}
+
+UFortItemDefinition* UFortConversationTaskNode_GrantQuest::GetQuest(const FConversationContext& Context) const
+{
+    if (IsA<UFortConversationTaskNode_GrantSlottedQuest>())
+    {
+        const UFortNPCConversationParticipantComponent* const Component = UFortNPCConversationParticipantComponent::Get(Context);
+        return Component ? Component->GetSupportedQuest(static_cast<const UFortConversationTaskNode_GrantSlottedQuest*>(this)->QuestSlot) : nullptr;
+    }
+    return IsA<UFortConversationTaskNode_GrantStaticQuest>() ? static_cast<const UFortConversationTaskNode_GrantStaticQuest*>(this)->QuestToGrantPtr.LoadSynchronous() : nullptr;
+}
+
+static bool HasOrDidQuest(const AFortPlayerController* Player, const UFortItemDefinition* Quest)
+{
+    UFortQuestManager* const QuestManager = Player ? Player->GetQuestManager(ESubGame::GetAthena()) : nullptr;
+    if (!QuestManager)
+    {
+        return true;
+    }
+    for (UFortQuestItem* const Active : QuestManager->ActiveTransientQuests)
+    {
+        if (Active && static_cast<const UFortItemDefinition*>(Active->GetQuestDefinition()) == Quest)
+        {
+            return true;
+        }
+    }
+    return QuestManager->HasCompletedTransientQuest(Quest);
+}
+
+FConversationTaskResult UFortConversationTaskNode_GrantQuest::ExecuteTaskNode_Implementation(const FConversationContext& Context) const
+{
+    const AFortPlayerControllerAthena* const Player = GetPlayer(Context);
+    const UFortQuestItemDefinition* const Quest = Cast<UFortQuestItemDefinition>(static_cast<UObject*>(GetQuest(Context)));
+    UFortControllerComponent_TransientQuests* const PlayerQuests = UFortControllerComponent_TransientQuests::Get(Player);
+    if (!Quest || !PlayerQuests || HasOrDidQuest(Player, Quest))
+    {
+        return ReturnToCurrentClientChoice();
+    }
+    const bool bToSquad = Quest->bGrantTransientQuestToSquad
+        || (IsA<UFortConversationTaskNode_GrantSlottedQuest>() && static_cast<const UFortConversationTaskNode_GrantSlottedQuest*>(this)->bGrantQuestToSquad);
+    PlayerQuests->GrantTransientQuest(Quest);
+    // The build's grant is one player's (15.00 CL-14835335 0x1FC0390).
+    const AFortPlayerStateAthena* const PlayerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Player->PlayerState)));
+    const TArray<UFortControllerComponent_TransientQuests*> Squad = bToSquad ? UFortControllerComponent_TransientQuests::GetLivingSquadComponents(PlayerState) : TArray<UFortControllerComponent_TransientQuests*>();
+    for (UFortControllerComponent_TransientQuests* const Squadmate : Squad)
+    {
+        const AFortPlayerController* const Controller = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(Squadmate->GetOwner()));
+        if (Squadmate != PlayerQuests && !HasOrDidQuest(Controller, Quest))
+        {
+            Squadmate->GrantTransientQuest(Quest);
+        }
+    }
+    UE_LOG(LogFortConversation, Log, TEXT("%s takes the quest %s%s"), *Player->GetName(), *Quest->GetName(), bToSquad ? TEXT(" for the squad") : TEXT(""));
+    return AdvanceConversation();
+}
+
+TArray<AActor*> UFortConversationTaskNode_FindActorByClass::GetFoundActors(const FConversationContext& Context, FFindActorByClassData& OutFilterData) const
+{
+    using FGetFoundActors = TArray<AActor*>* (*)(const UFortConversationTaskNode_FindActorByClass*, TArray<AActor*>*, const FConversationContext&, FFindActorByClassData*);
+    static const FGetFoundActors GetFoundActorsNative = [this]() -> FGetFoundActors
+    {
+        void* const* const VTable = *reinterpret_cast<void* const* const*>(this);
+        const int32_t Index = GetGatherChoicesIndex();
+        return reinterpret_cast<FGetFoundActors>(Finder::FindActorByClassGetFoundActors(reinterpret_cast<uintptr_t>(VTable[Index - 2]), reinterpret_cast<uintptr_t>(VTable[Index + 3])));
+    }();
+    // The native makes the array in place.
+    alignas(TArray<AActor*>) uint8_t Storage[sizeof(TArray<AActor*>)];
+    if (!GetFoundActorsNative)
+    {
+        return TArray<AActor*>();
+    }
+    TArray<AActor*>* const Found = GetFoundActorsNative(this, reinterpret_cast<TArray<AActor*>*>(Storage), Context, &OutFilterData);
+    TArray<AActor*> Result = *Found;
+    Found->~TArray();
+    return Result;
+}
+
+// Best guess: what was found is marked for the player, and for the squad where the data says so. The requirement (intact, 15.00
+// 0x246DC90) has checked that there is something and the price.
+FConversationTaskResult UFortConversationTaskNode_FindActorByClass::ExecuteTaskNode_Implementation(const FConversationContext& Context) const
+{
+    AFortPlayerControllerAthena* const Player = GetPlayer(Context);
+    UAthenaMarkerComponent* const Markers = Player && AFortPlayerControllerAthena::MarkerComponentOffset() >= 0 ? static_cast<UAthenaMarkerComponent*>(Player->MarkerComponent) : nullptr;
+    const UScriptStruct* const DataStruct = FFindActorByClassData::StaticStruct();
+    if (!Markers || !DataStruct)
+    {
+        return ReturnToCurrentClientChoice();
+    }
+    TArray<uint8_t> Buffer;
+    Buffer.AddZeroed(DataStruct->GetStructureSize());
+    DataStruct->InitializeStruct(Buffer.GetData());
+    FFindActorByClassData& FilterData = *reinterpret_cast<FFindActorByClassData*>(Buffer.GetData());
+    const TArray<AActor*> FoundActors = GetFoundActors(Context, FilterData);
+    const int32_t Price = static_cast<int32_t>(FilterData.Price.GetValueAtLevel(FilterData.Rarity.GetValueAtLevel(0.0f)));
+    const bool bShowToSquad = FilterData.ShowToSquad.GetValueAtLevel(0.0f) > 0.0f;
+    const bool bShowMarkerDetails = FilterData.ShowMarkerDetails.GetValueAtLevel(0.0f) > 0.0f;
+    DataStruct->DestroyStruct(Buffer.GetData());
+    if (FoundActors.Num() == 0 || !ModifyCurrency(Player, -Price))
+    {
+        return ReturnToCurrentClientChoice();
+    }
+    for (AActor* const Actor : FoundActors)
+    {
+        Markers->AddServerMarker(Actor, bShowToSquad, bShowMarkerDetails);
+    }
+    UE_LOG(LogFortConversation, Log, TEXT("%s learns of %d places for %d bars"), *Player->GetName(), FoundActors.Num(), Price);
+    return AdvanceConversation();
+}
+
+EConversationRequirementResult UFortConversationTaskNode_GrantPlayerBounty::IsRequirementSatisfied_Implementation(const FConversationContext& Context) const
+{
+    const AFortPlayerControllerAthena* const Player = GetPlayer(Context);
+    const UFortControllerComponent_TransientQuests* const PlayerQuests = UFortControllerComponent_TransientQuests::Get(Player);
+    const AFortPlayerStateAthena* const PlayerState = Player ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Player->PlayerState))) : nullptr;
+    if (!PlayerQuests || !PlayerState)
+    {
+        return EConversationRequirementResult::FailedAndHidden;
+    }
+    const TOptional<int32_t> BountyPrice(static_cast<int32_t>(Price.GetValueAtLevel(Rarity.GetValueAtLevel(0.0f))));
+    return !static_cast<AFortPlayerStateAthena*>(PlayerQuests->TrackedHunterBountyTarget) && CanAfford(Context, BountyPrice)
+            && UFortControllerComponent_TransientQuests::FindBountyTarget(PlayerState, TargetFilter, ChanceToBeHuman.GetValueAtLevel(0.0f))
+        ? EConversationRequirementResult::Passed : EConversationRequirementResult::FailedButVisible;
+}
+
+FConversationTaskResult UFortConversationTaskNode_GrantPlayerBounty::ExecuteTaskNode_Implementation(const FConversationContext& Context) const
+{
+    AFortPlayerControllerAthena* const Player = GetPlayer(Context);
+    const TOptional<int32_t> BountyPrice(static_cast<int32_t>(Price.GetValueAtLevel(Rarity.GetValueAtLevel(0.0f))));
+    if (!Player || !CanAfford(Context, BountyPrice) || !GrantPlayerBounty(Player, UFortConversationContextLibrary::GetParticipantActorNPC(Context)))
+    {
+        return ReturnToCurrentClientChoice();
+    }
+    ModifyCurrency(Player, -BountyPrice.GetValue());
+    return AdvanceConversation();
+}

@@ -1,0 +1,166 @@
+#include "pch.h"
+#include "Conversation/FortConversationTaskNode.h"
+#include "Conversation/FortConversationTaskNode_GrantPlayerBounty.h"
+#include "ConversationInstance.h"
+#include "ConversationRegistry.h"
+#include "Engine/World.h"
+#include "Finder.h"
+#include "Hooks.h"
+#include "Logging/LogMacros.h"
+#include "UObject/Class.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFortConversation, Log, All);
+CORE_LOG_WITHOUT_EVENT_TAG(LogFortConversation)
+
+// The task's virtuals by their distance from GatherChoices, in the order Epic declares them (15.00 CL-14835335 0x51 to 0x59
+// around 0x54, as in 21.40).
+enum ETaskNodeSlot : int32_t
+{
+    TaskNodeSlot_ExecuteTaskNode = -3,
+    TaskNodeSlot_IsRequirementSatisfied = -2,
+    TaskNodeSlot_GatherDynamicChoices = 2,
+    TaskNodeSlot_GatherStaticExtraData = 3,
+    TaskNodeSlot_HasPreviewData = 4,
+    TaskNodeSlot_FillPreviewData = 5,
+};
+
+static void** GetVTable(UClass* Class)
+{
+    UObject* const Default = Class ? Class->GetDefaultObject() : nullptr;
+    return Default ? *reinterpret_cast<void***>(Default) : nullptr;
+}
+
+template <class TFunction>
+static TFunction GetTaskNodeVirtual(const UFortConversationTaskNode* Node, ETaskNodeSlot Slot)
+{
+    return reinterpret_cast<TFunction>((*reinterpret_cast<void** const*>(Node))[UConversationTaskNode::GetGatherChoicesIndex() + Slot]);
+}
+
+void UFortConversationTaskNode::GatherStaticExtraData(const FConversationContext& Context, TArray<FConversationNodeParameterPair>& InOutExtraData) const
+{
+    using FGatherStaticExtraData = void (*)(const UFortConversationTaskNode*, const FConversationContext&, TArray<FConversationNodeParameterPair>&);
+    GetTaskNodeVirtual<FGatherStaticExtraData>(this, TaskNodeSlot_GatherStaticExtraData)(this, Context, InOutExtraData);
+}
+
+bool UFortConversationTaskNode::HasPreviewData(const FConversationContext& Context, const FClientConversationOptionEntry& PreviewedChoice) const
+{
+    return GetTaskNodeVirtual<bool (*)(const UFortConversationTaskNode*, const FConversationContext&, const FClientConversationOptionEntry&)>(this, TaskNodeSlot_HasPreviewData)(this, Context, PreviewedChoice);
+}
+
+void UFortConversationTaskNode::FillPreviewData(const FConversationContext& Context, const FClientConversationOptionEntry& PreviewedChoice, TArray<FConversationNodeParameterPair>& InOutExtraData) const
+{
+    using FFillPreviewData = void (*)(const UFortConversationTaskNode*, const FConversationContext&, const FClientConversationOptionEntry&, TArray<FConversationNodeParameterPair>&);
+    GetTaskNodeVirtual<FFillPreviewData>(this, TaskNodeSlot_FillPreviewData)(this, Context, PreviewedChoice, InOutExtraData);
+}
+
+// 15.00 (CL-14835335) 0x2465E60 only jumps to the base's (0xB77480), so FillPreviewData (0x2465E70) has no caller left. Best
+// guess: the first service behind the choice is the one shown.
+bool UFortConversationChoiceWithPreviewNode::GenerateChoiceHK(const UFortConversationChoiceWithPreviewNode* Node, const FConversationContext& Context, FClientConversationOptionEntry& ChoiceEntry)
+{
+    if (!GenerateChoiceOG(Node, Context, ChoiceEntry))
+    {
+        return false;
+    }
+    // What is behind the choice may lead back to it.
+    static bool bGatheringPreview = false;
+    if (bGatheringPreview || !Context.bServer || !Context.ActiveConversation || !Context.ConversationRegistry || !Context.TaskBeingConsidered)
+    {
+        return true;
+    }
+    bGatheringPreview = true;
+    FConversationBranchPointBuilder BranchBuilder;
+    UConversationTaskNode::GenerateChoicesForDestinations(BranchBuilder, Context, Context.TaskBeingConsidered->OutputConnections);
+    bGatheringPreview = false;
+    for (const FConversationBranchPoint& BranchPoint : BranchBuilder.BranchPoints)
+    {
+        UConversationNode* const Previewed = Context.ConversationRegistry->GetRuntimeNodeFromGUID(BranchPoint.ClientChoice.ChoiceReference.NodeReference.NodeGUID);
+        const UFortConversationTaskNode* const Task = Previewed && Previewed->IsA<UFortConversationTaskNode>() ? static_cast<UFortConversationTaskNode*>(Previewed) : nullptr;
+        if (Task && Task->HasPreviewData(Context, BranchPoint.ClientChoice))
+        {
+            const FEvalWorldContextGuard Guard(Task, Context.ActiveConversation->GetWorld());
+            Task->FillPreviewData(Context.CreateChildContext(Task), BranchPoint.ClientChoice, ChoiceEntry.ExtraData);
+            break;
+        }
+    }
+    return true;
+}
+
+// The virtuals' own names for a class's bodies: a result comes back through the caller's storage.
+template <class T>
+static FConversationTaskResult* ExecuteTaskNodeHK(const T* Node, void* Result, const FConversationContext& Context)
+{
+    return new (Result) FConversationTaskResult(Node->ExecuteTaskNode_Implementation(Context));
+}
+
+template <class T>
+static EConversationRequirementResult IsRequirementSatisfiedHK(const T* Node, const FConversationContext& Context)
+{
+    return Node->IsRequirementSatisfied_Implementation(Context);
+}
+
+static void GatherDynamicChoicesHK(const UFortConversationTaskNode_SellItem* Node, FConversationBranchPointBuilder& BranchBuilder, const FConversationContext& Context)
+{
+    Node->GatherDynamicChoices(BranchBuilder, Context);
+}
+
+template <class T>
+static void RestoreExecuteTaskNode(const wchar_t* Name, int32_t Index)
+{
+    if (void** const VTable = GetVTable(T::StaticClass()))
+    {
+        Hooks::SwapVTable(Name, VTable, Index, reinterpret_cast<void*>(&ExecuteTaskNodeHK<T>));
+    }
+}
+
+void UFortConversationTaskNode::HookVTables()
+{
+#if WITH_SERVER_CODE
+    if (!StaticClass() || !UConversationInstance::IsAvailable() || GetGatherChoicesIndex() < 0)
+    {
+        return;
+    }
+    const int32_t ExecuteIndex = GetGatherChoicesIndex() + TaskNodeSlot_ExecuteTaskNode;
+    const int32_t RequirementIndex = GetGatherChoicesIndex() + TaskNodeSlot_IsRequirementSatisfied;
+    const int32_t DynamicChoicesIndex = GetGatherChoicesIndex() + TaskNodeSlot_GatherDynamicChoices;
+    void** const Base = GetVTable(StaticClass());
+    void** const SellItem = GetVTable(UFortConversationTaskNode_SellItem::StaticClass());
+    void** const HireNPC = GetVTable(UFortConversationTaskNode_HireNPC::StaticClass());
+    void** const GrantQuest = GetVTable(UFortConversationTaskNode_GrantQuest::StaticClass());
+    // One body for all of them, and none of its own for the quests': that is how the stripped ones look (15.00 CL-14835335
+    // 0x2465C90 and the base's 0xB77430).
+    if (!Base || !SellItem || !HireNPC || !GrantQuest || Finder::ImplementationIndex(FindStaticFunction_ExecuteTaskNode()) != ExecuteIndex
+        || Finder::ImplementationIndex(FindStaticFunction_IsRequirementSatisfied()) != RequirementIndex || SellItem[ExecuteIndex] != HireNPC[ExecuteIndex] || GrantQuest[ExecuteIndex] != Base[ExecuteIndex]
+        || SellItem[DynamicChoicesIndex] != Base[DynamicChoicesIndex])
+    {
+        UE_LOG(LogFortConversation, Warning, TEXT("Finder: the characters' services aren't stripped as expected (slot %d), left alone"), ExecuteIndex);
+        return;
+    }
+    RestoreExecuteTaskNode<UFortConversationTaskNode_SellItem>(L"UFortConversationTaskNode_SellItem::ExecuteTaskNode_Implementation", ExecuteIndex);
+    RestoreExecuteTaskNode<UFortConversationTaskNode_UpgradeItem>(L"UFortConversationTaskNode_UpgradeItem::ExecuteTaskNode_Implementation", ExecuteIndex);
+    RestoreExecuteTaskNode<UFortConversationTaskNode_HireNPC>(L"UFortConversationTaskNode_HireNPC::ExecuteTaskNode_Implementation", ExecuteIndex);
+    RestoreExecuteTaskNode<UFortConversationTaskNode_DuelNPC>(L"UFortConversationTaskNode_DuelNPC::ExecuteTaskNode_Implementation", ExecuteIndex);
+    RestoreExecuteTaskNode<UFortConversationTaskNode_FindActorByClass>(L"UFortConversationTaskNode_FindActorByClass::ExecuteTaskNode_Implementation", ExecuteIndex);
+    RestoreExecuteTaskNode<UFortConversationTaskNode_GrantPlayerBounty>(L"UFortConversationTaskNode_GrantPlayerBounty::ExecuteTaskNode_Implementation", ExecuteIndex);
+    // The two that say which quest; the class between them is abstract.
+    RestoreExecuteTaskNode<UFortConversationTaskNode_GrantStaticQuest>(L"UFortConversationTaskNode_GrantStaticQuest::ExecuteTaskNode_Implementation", ExecuteIndex);
+    RestoreExecuteTaskNode<UFortConversationTaskNode_GrantSlottedQuest>(L"UFortConversationTaskNode_GrantSlottedQuest::ExecuteTaskNode_Implementation", ExecuteIndex);
+
+    // Hire, upgrade and intel keep their own conditions; these two answer a constant.
+    Hooks::SwapVTable(L"UFortConversationTaskNode_SellItem::IsRequirementSatisfied_Implementation", SellItem, RequirementIndex, reinterpret_cast<void*>(&IsRequirementSatisfiedHK<UFortConversationTaskNode_SellItem>));
+    if (void** const GrantPlayerBounty = GetVTable(UFortConversationTaskNode_GrantPlayerBounty::StaticClass()))
+    {
+        Hooks::SwapVTable(L"UFortConversationTaskNode_GrantPlayerBounty::IsRequirementSatisfied_Implementation", GrantPlayerBounty, RequirementIndex,
+            reinterpret_cast<void*>(&IsRequirementSatisfiedHK<UFortConversationTaskNode_GrantPlayerBounty>));
+    }
+    Hooks::SwapVTable(L"UFortConversationTaskNode_SellItem::GatherDynamicChoices", SellItem, DynamicChoicesIndex, reinterpret_cast<void*>(&GatherDynamicChoicesHK));
+
+    // GenerateChoice is a choice node's first virtual, as IsRequirementSatisfied is a requirement's.
+    const int32_t GenerateChoiceIndex = Finder::ImplementationIndex(UConversationRequirementNode::FindStaticFunction_IsRequirementSatisfied());
+    void** const ChoiceWithPreview = GetVTable(UFortConversationChoiceWithPreviewNode::StaticClass());
+    if (ChoiceWithPreview && GenerateChoiceIndex > 0)
+    {
+        Hooks::SwapVTable(L"UFortConversationChoiceWithPreviewNode::GenerateChoice", ChoiceWithPreview, GenerateChoiceIndex, reinterpret_cast<void*>(&UFortConversationChoiceWithPreviewNode::GenerateChoiceHK),
+            reinterpret_cast<void**>(&UFortConversationChoiceWithPreviewNode::GenerateChoiceOG));
+    }
+#endif
+}

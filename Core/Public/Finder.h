@@ -1320,6 +1320,13 @@ namespace Finder
     // The component's EquipQuestAbility and FailQuest, not reflected either.
     void* EquipTransientQuestAbility();
     void* FailTransientQuest();
+    // UFortConversationTaskNode_Service::FindServicePrice (from 15.00, not reflected); null when it isn't there.
+    void* FindServicePrice();
+    // UFortPawnComponent_Convert::InternalConvertPawn (from 15.00, not reflected); null when it isn't there.
+    void* InternalConvertPawn();
+    // UFortConversationTaskNode_FindActorByClass::GetFoundActors, which the node's IsRequirementSatisfied_Implementation and
+    // GatherStaticExtraData_Implementation call (from 15.00); null when it isn't there.
+    void* FindActorByClassGetFoundActors(uintptr_t IsRequirementSatisfied, uintptr_t GatherStaticExtraData);
     // StrippedCallIn for an exec: its call of the native's stripped body.
     uint8_t* StrippedBodyCall(UFunction* Function, bool (*Stripped)(uintptr_t));
     // The multicast delegate UFortControllerComponent_Ghost::HandleAbilityEnded unbinds itself from, in the component's

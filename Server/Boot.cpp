@@ -1,5 +1,7 @@
 #include "pch.h"
 #include "Boot.h"
+#include "Conversation/FortConversationRequirement.h"
+#include "Conversation/FortConversationTaskNode.h"
 #include "Conversation/FortNPCConversationParticipantComponent.h"
 #include "ConversationInstance.h"
 #include "Configuration.h"
@@ -589,6 +591,8 @@ static void InstallHooks()
             // 15.00+: conversations with characters, their server side (stripped).
             UConversationInstance::HookNatives();
             UFortNPCConversationParticipantComponent::HookNatives();
+            UFortConversationRequirement_HasService::HookVTables();
+            UFortConversationTaskNode::HookVTables();
             AFortAthenaVehicleSpawner::HookVTables();
             // 13.40's cars: their starting fuel (stripped). After the spawners, which find the actors' BeginPlay slot.
             AFortDagwoodVehicle::HookVTables();

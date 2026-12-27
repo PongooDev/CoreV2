@@ -212,6 +212,8 @@ class UFortQuestManager : public UObject
     DefineUFunction(InitializeQuestAbilities)
     // 12.21+ (Exec, Final, Private; 21.40's UFortCheatManager::Quests_GiveAthenaXp).
     DefineUFunction(GiveAthenaXp)
+    // From 15.00, intact: whether the player has done that quest of the match.
+    DefineUFunction(HasCompletedTransientQuest)
     // 12.60 (CL-13315662; not in 12.50 CL-13137020): BlueprintAuthorityOnly. Its native (+0x244F9C0) only builds the
     // one-quest array for the stripped SendStatEventWithTags and frees it, so Core's native runs instead (Hook).
     DefineUFunction(SendCustomStatEventDirect)
@@ -223,6 +225,8 @@ class UFortQuestManager : public UObject
 public:
     // The quests the manager's profile holds, as quest items (the server's copy for a player).
     DefineUProperty(TArray<UFortQuestItem*>, CurrentQuests)
+    // From 15.00: the quests given in the match.
+    DefineOptionalUProperty(TArray<UFortQuestItem*>, ActiveTransientQuests)
     // The progress stat events made since the last flush, which the flush sends as UpdateQuests.
     DefineUStructArrayProperty(FFortQuestObjectiveCompletion, PendingChanges)
     // The account profile the progress goes to.
@@ -277,6 +281,7 @@ public:
     void GetSourceAndContextTags(FGameplayTagContainer& OutSourceTags, FGameplayTagContainer& OutContextTags);
     UFortQuestItem* GetQuestWithDefinition(UFortQuestItemDefinition* Definition);
     bool HasActiveQuest(UFortQuestItemDefinition* Definition);
+    bool HasCompletedTransientQuest(const UFortItemDefinition* Definition);
     // Server, Battle Royale: whether stat events may move the challenges now, which they don't while the match is still
     // on the warmup island (#475).
     bool CanMakeQuestProgression() const;

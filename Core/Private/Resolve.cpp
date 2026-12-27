@@ -9563,6 +9563,58 @@ void* Finder::FailTransientQuest()
     return reinterpret_cast<void*>(Fail);
 }
 
+static void* SingleFunctionNaming(const wchar_t* Text)
+{
+    uintptr_t Found = 0;
+    for (const uintptr_t Ref : Finder::StringRefs(Text))
+    {
+        const uintptr_t Function = Finder::FunctionStart(Ref);
+        if (!Function || (Found && Function != Found))
+        {
+            return nullptr;
+        }
+        Found = Function;
+    }
+    return reinterpret_cast<void*>(Found);
+}
+
+void* Finder::FindServicePrice()
+{
+    // 15.00 (CL-14835335) 0x24661C0 (service, TOptional<int32>& result, row, level): its first use keeps this name for the curve
+    // table's warnings.
+    void* const Function = SingleFunctionNaming(L"UFortConversationTaskNode_Service::FindServicePrice");
+    Function ? Log::Info(L"Finder: UFortConversationTaskNode_Service::FindServicePrice at +0x{:X}", reinterpret_cast<uintptr_t>(Function) - ImageBase())
+             : Log::Error(L"Finder: UFortConversationTaskNode_Service::FindServicePrice not found, so characters sell nothing");
+    return Function;
+}
+
+void* Finder::InternalConvertPawn()
+{
+    // 15.00 (CL-14835335) 0x246D380 (component, pawn, the pawn's component): the only one that binds OnConvertedPawnDied.
+    void* const Function = SingleFunctionNaming(L"&UFortPawnComponent_Convert::OnConvertedPawnDied");
+    Function ? Log::Info(L"Finder: UFortPawnComponent_Convert::InternalConvertPawn at +0x{:X}", reinterpret_cast<uintptr_t>(Function) - ImageBase())
+             : Log::Error(L"Finder: UFortPawnComponent_Convert::InternalConvertPawn not found, so characters can't be hired");
+    return Function;
+}
+
+void* Finder::FindActorByClassGetFoundActors(uintptr_t IsRequirementSatisfied, uintptr_t GatherStaticExtraData)
+{
+    // 15.00 (CL-14835335): both (0x246DC90, 0x2466D20) make an FFindActorByClassData (0x2453550) and call GetFoundActors
+    // (0x24693E0: node, TArray<AActor*>& result, context, the data) right after.
+    const auto Calls = DecodedDirectCalls(IsRequirementSatisfied);
+    const auto Others = DecodedDirectCalls(GatherStaticExtraData);
+    for (size_t Index = 1; Calls.size() > 1 && Index < Others.size(); ++Index)
+    {
+        if (Others[Index - 1].second == Calls[0].second && Others[Index].second == Calls[1].second)
+        {
+            Log::Info(L"Finder: UFortConversationTaskNode_FindActorByClass::GetFoundActors at +0x{:X}", Calls[1].second - ImageBase());
+            return reinterpret_cast<void*>(Calls[1].second);
+        }
+    }
+    Log::Error(L"Finder: UFortConversationTaskNode_FindActorByClass::GetFoundActors not found, so characters sell no intel");
+    return nullptr;
+}
+
 uint8_t* Finder::StrippedComplexCustomStatEvent(UFunction* SendComplexCustomStatEvent)
 {
     // 7.20's exec (0x1795C60; 7.40 0x17F6950) steps over the parameters, copies the two tag containers and calls the

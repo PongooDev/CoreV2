@@ -12,21 +12,6 @@
 DEFINE_LOG_CATEGORY_STATIC(LogCommonDialogueNodes, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogCommonDialogueNodes)
 
-// Epic's TGuardValue on EvalWorldContextObj.
-struct FEvalWorldContextGuard
-{
-    FEvalWorldContextGuard(const UConversationNode* Node, UObject* NewValue)
-        : Reference(Node->GetMember_EvalWorldContextObj())
-        , OldValue(Reference)
-    {
-        Reference = NewValue;
-    }
-    ~FEvalWorldContextGuard() { Reference = OldValue; }
-
-    UObject*& Reference;
-    UObject* OldValue;
-};
-
 // The Blueprint native events' own C++ calls (FindFunctionChecked by name): a node's Blueprint may override each, as Speech_C
 // does ExecuteTaskNode, and ProcessEvent runs the function it is given.
 static UFunction* FindEvent(const UConversationNode* Node, const UFunction* Function)

@@ -6,6 +6,7 @@
 #include "Engine/DataTable.h"
 #include "GameplayEffect.h"
 #include "GameplayTagContainer.h"
+#include "Internationalization/Text.h"
 #include "StructArray.h"
 #include "UObject/AssetPtr.h"
 #include "UObject/Object.h"
@@ -108,6 +109,8 @@ class UFortItemDefinition : public UObject
 public:
     DefineUProperty(EFortItemType, ItemType)
     DefineUProperty(int32_t, MaxStackSize)
+    // Up to 21.x or so; a text without data where the build has none.
+    DefineOptionalUProperty(FText, DisplayName)
     // 12.10 (CL-11883027) makes MaxStackSize an FScalableFloat, whose Value comes first. Read it through here, not
     // MaxStackSize (21.40: the virtual GetMaxStackSize(UAbilitySystemComponent*), slot 127, evaluates the float).
     int32_t GetMaxStackSize() const;

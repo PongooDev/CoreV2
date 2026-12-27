@@ -190,6 +190,40 @@ static void AddReplicatedMarker(UAthenaMarkerComponent* MarkerComponent, const F
     BindMarkedActor(MarkerComponent, MarkerRequest.MarkedActor);
 }
 
+void UAthenaMarkerComponent::AddServerMarker(AActor* MarkedActor, bool bIncludeSquad, bool bUseHoveredMarkerDetail)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerControllerAthena* const Controller = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(GetOwner()));
+    AFortPlayerState* const MarkerOwner = Controller ? Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
+    static const uint8_t SpecialServer = EFortWorldMarkerType::StaticEnumInfo().FindValue(L"SpecialServer");
+    if (!MarkerOwner || !MarkedActor || !HasMarkerContainer() || !FFortClientMarkerRequest::StaticStruct() || SpecialServer == Reflection::InvalidEnumValue)
+    {
+        return;
+    }
+    // The player's client counts its own markers up from 0.
+    static int32_t NextInstanceID = 1 << 24;
+    TArray<uint8_t> Buffer;
+    Buffer.AddZeroed(FFortClientMarkerRequest::StaticStruct()->GetStructureSize());
+    FFortClientMarkerRequest& Request = *reinterpret_cast<FFortClientMarkerRequest*>(Buffer.GetData());
+    FFortClientMarkerRequest::StaticStruct()->InitializeStruct(&Request);
+    Request.InstanceID = NextInstanceID++;
+    Request.MarkerType = SpecialServer;
+    Request.BasePosition = MarkedActor->GetTransform().GetLocation();
+    Request.MarkedActor = MarkedActor;
+    Request.bIncludeSquad = bIncludeSquad;
+    Request.bUseHoveredMarkerDetail = bUseHoveredMarkerDetail;
+    if (!IsBeingPickedUpOrGone(Request))
+    {
+        AddReplicatedMarker(this, Request, MarkerOwner, Controller);
+        for (UAthenaMarkerComponent* const Squadmate : bIncludeSquad ? GetSquadMarkerComponents(this) : TArray<UAthenaMarkerComponent*>())
+        {
+            AddReplicatedMarker(Squadmate, Request, MarkerOwner, Controller);
+        }
+    }
+    FFortClientMarkerRequest::StaticStruct()->DestroyStruct(&Request);
+#endif
+}
+
 // A marker goes with its actor. Epic's UFortWorldMarker::InitializeMarker (21.40 0x149239DC0; 13.00 CL-13649278 0x1E79BF0)
 // binds the marker object to the marked pickup's OnPickup and OnPickupAttempted (PickedUp) and to the actor's OnDestroyed
 // (ActorDestroyed). Both run NotifyRemove (13.00 0x1E7C880), whose OnMarkerIrrelevantEvent is

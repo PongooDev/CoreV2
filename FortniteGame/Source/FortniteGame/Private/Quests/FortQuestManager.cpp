@@ -4878,6 +4878,12 @@ void UFortQuestManager::GetSourceAndContextTags(FGameplayTagContainer& OutSource
     }
 }
 
+bool UFortQuestManager::HasCompletedTransientQuest(const UFortItemDefinition* Definition)
+{
+    Reflection::FParams Params(FindStaticFunction_HasCompletedTransientQuest(), true);
+    return Definition && FindStaticFunction_HasCompletedTransientQuest() && Params.Set(L"Definition", const_cast<UFortItemDefinition*>(Definition)) && Params.Call(this) && Params.Take<bool>(L"ReturnValue");
+}
+
 UFortQuestItem* UFortQuestManager::GetQuestWithDefinition(UFortQuestItemDefinition* Definition)
 {
     Reflection::FParams Params(StaticFunction_GetQuestWithDefinition());

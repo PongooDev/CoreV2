@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ConversationNode.h"
 #include "GameplayEffect.h"
 #include "GameplayTagContainer.h"
 #include "Items/FortItemDefinition.h"
@@ -9,7 +10,7 @@
 class AFortPlayerControllerAthena;
 
 // The bounty a character or a bounty board offers (from 15.00).
-class UFortConversationTaskNode_GrantPlayerBounty : public UObject
+class UFortConversationTaskNode_GrantPlayerBounty : public UConversationTaskNode
 {
     DefineUnrealClass(UFortConversationTaskNode_GrantPlayerBounty, FortniteGame)
 
@@ -23,6 +24,12 @@ public:
     DefineUStructProperty(FScalableFloat, MediumThreatRange)
     DefineUStructProperty(FScalableFloat, HighThreatRange)
     DefineUStructProperty(FScalableFloat, ThreatRefreshRate)
+    // What it costs: Price's curve at Rarity.
+    DefineUStructProperty(FScalableFloat, Price)
+    DefineUStructProperty(FScalableFloat, Rarity)
+
+    FConversationTaskResult ExecuteTaskNode_Implementation(const FConversationContext& Context) const;
+    EConversationRequirementResult IsRequirementSatisfied_Implementation(const FConversationContext& Context) const;
 
     // Core's name: starts the bounty for Hunter's squad. BountyGiver is the character or the board they talk to. False, with
     // nothing started, when the squad has one already or there is nobody to hunt.

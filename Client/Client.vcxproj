@@ -578,6 +578,7 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Online\FortMcpProfileWorld.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Online\FortMcpProfileCollections.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Items\FortCollectionData.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Items\FortTandemCharacterData.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortControllerComponent_Collections.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortControllerComponent_InventoryService.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortControllerComponent_TransientQuests.h" />

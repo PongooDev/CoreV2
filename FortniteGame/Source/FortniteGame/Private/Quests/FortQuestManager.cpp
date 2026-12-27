@@ -33,6 +33,7 @@
 #include "Hooks.h"
 #include "Items/FortItem.h"
 #include "Items/FortItemDefinition.h"
+#include "Items/FortTandemCharacterData.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "McpProfile.h"
 #include "Missions/FortMission.h"
@@ -2880,6 +2881,11 @@ static void HandleTransientQuestObjectiveCompleted(UFortQuestManager* QuestManag
         }
     }
     UE_LOG(LogFortQuest, Log, TEXT("Quests: %s completed %s, given in the match, for %d bars"), *PlayerController->GetName(), *Definition->GetName(), Bars);
+    // Best guess: only the build's grant (0x2C386F0) still reaches SavePlayerQuestUpdate, with QuestGiven.
+    if (const UFortTandemCharacterData* const Character = UFortControllerComponent_TransientQuests::GetCharacterOf(Definition))
+    {
+        UFortMcpCollectableCharacter::SavePlayerQuestUpdate(PlayerController, Character->GameplayTag, ESavePlayerQuestUpdate::GetQuestCompleted());
+    }
     if (UFortControllerComponent_InventoryService* const InventoryService = UFortControllerComponent_InventoryService::GetInventoryServiceComponent(PlayerController))
     {
         InventoryService->PayGlobalCurrency(Bars);
@@ -3794,6 +3800,11 @@ void UFortQuestManager::HandlePawnDidDamage(AActor* DamagedActor, float Damage, 
         }
     }
     SendDamageEvent(this, DamagedActor, Count, DamageCauser, DamageTags);
+    // Best guess: 15.00's ECharacterEncounterType::Attack has no user left.
+    if (UFortControllerComponent_Collections* const Collections = UFortControllerComponent_Collections::Get(PlayerController))
+    {
+        Collections->OnActorAttacked(DamagedActor);
+    }
 #endif
 }
 

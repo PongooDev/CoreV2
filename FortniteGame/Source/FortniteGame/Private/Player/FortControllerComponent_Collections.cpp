@@ -2,6 +2,7 @@
 #include "Player/FortControllerComponent_Collections.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
+#include "Athena/FortPoiVolume.h"
 #include "BackendRequest.h"
 #include "Containers/Map.h"
 #include "Engine/World.h"
@@ -14,6 +15,8 @@
 #include "Items/FortCollectionData.h"
 #include "Items/FortItem.h"
 #include "Items/FortItemVariantData.h"
+#include "Items/FortTandemCharacterData.h"
+#include "Kismet/GameplayStatics.h"
 #include "Logging/LogMacros.h"
 #include "Math/UnrealMathUtility.h"
 #include "McpProfile.h"
@@ -39,6 +42,11 @@ namespace
         TArray<FString> ContextTags;
         float Length = 0.0f;
         float Weight = 0.0f;
+        // A character's, whose ContextTags are the places it was met at.
+        bool bCharacter = false;
+        bool bMetInMatch = false;
+        int32_t QuestsGiven = 0;
+        int32_t QuestsCompleted = 0;
         int32_t Count = 0;
         EFortCollectedState SeenState{};
         // Added in the match, and whether the profile has to hear of the kind.
@@ -63,6 +71,21 @@ static FString FishPropertiesJson(float Length, float Weight)
     return FString::Printf(TEXT("{\"length\":%.3f,\"weight\":%.3f}"), Length, Weight);
 }
 
+static FString PropertiesJson(const FCollectedVariant& Collected)
+{
+    return Collected.bCharacter ? FString::Printf(TEXT("{\"questsGiven\":%d,\"questsCompleted\":%d}"), Collected.QuestsGiven, Collected.QuestsCompleted) : FishPropertiesJson(Collected.Length, Collected.Weight);
+}
+
+static const wchar_t* ItemTypeOf(const FCollectedVariant& Collected)
+{
+    return Collected.bCharacter ? UFortMcpCollectableCharacter::ItemType : UFortMcpCollectableFish::ItemType;
+}
+
+static FString SpeciesOf(const FString& Variant, const FCollectedVariant& Collected)
+{
+    return Collected.bCharacter ? UFortMcpCollectableCharacter::SpeciesOf(Variant) : UFortMcpCollectableFish::SpeciesOf(Variant);
+}
+
 // Up to 14.40 the controller copies the profile from the player's registration. 14.50 (CL-14643651) and 14.60 (CL-14786821) have
 // no CollectionsMcpProfile, only the registration's: UFortRegisteredPlayerInfo +0x110, which 14.60's 0x271C110 fills as the
 // player registers, where the game state has bFishingCollectionEnabled.
@@ -81,12 +104,13 @@ static bool ReadProfile(const UMcpProfile* Profile, TMap<FString, FCollectedVari
         return false;
     }
     // The profile makes its items with itself as their outer.
-    for (TObjectIterator<UFortMcpCollectableFish> It; It; ++It)
+    for (TObjectIterator<UFortMcpCollectionBase> It; It; ++It)
     {
         if (It->GetOuter() != Profile)
         {
             continue;
         }
+        const bool bCharacter = UFortMcpCollectableCharacter::StaticClass() && It->IsA<UFortMcpCollectableCharacter>();
         const TStructArray<FFortMcpCollectedItemProperties>& Collected = It->Collected;
         for (int32_t Index = 0; Index < Collected.Num(); ++Index)
         {
@@ -94,7 +118,14 @@ static bool ReadProfile(const UMcpProfile* Profile, TMap<FString, FCollectedVari
             const FJsonObject* const Properties = static_cast<const FJsonObjectWrapper&>(Item.Properties).JsonObject.Get();
             double Length = 0.0;
             double Weight = 0.0;
-            if (Properties)
+            double QuestsGiven = 0.0;
+            double QuestsCompleted = 0.0;
+            if (Properties && bCharacter)
+            {
+                Properties->TryGetNumberField(L"questsGiven", QuestsGiven);
+                Properties->TryGetNumberField(L"questsCompleted", QuestsCompleted);
+            }
+            else if (Properties)
             {
                 Properties->TryGetNumberField(L"length", Length);
                 Properties->TryGetNumberField(L"weight", Weight);
@@ -103,6 +134,9 @@ static bool ReadProfile(const UMcpProfile* Profile, TMap<FString, FCollectedVari
             Variant.ContextTags = Item.ContextTags;
             Variant.Length = static_cast<float>(Length);
             Variant.Weight = static_cast<float>(Weight);
+            Variant.bCharacter = bCharacter;
+            Variant.QuestsGiven = static_cast<int32_t>(QuestsGiven);
+            Variant.QuestsCompleted = static_cast<int32_t>(QuestsCompleted);
             Variant.Count = Item.Count;
             Variant.SeenState = Item.SeenState;
         }
@@ -129,6 +163,18 @@ static void ReadProfile(FPlayerCollection& Collection, const AFortPlayerControll
             continue;
         }
         Collected.Count += Before.Count;
+        if (Collected.bCharacter)
+        {
+            for (const FString& Place : Before.ContextTags)
+            {
+                Collected.ContextTags.AddUnique(Place);
+            }
+            Collected.QuestsGiven += Before.QuestsGiven;
+            Collected.QuestsCompleted += Before.QuestsCompleted;
+            // Nothing new, if every place of the match was held.
+            Collected.SeenState = Collected.ContextTags.Num() == Before.ContextTags.Num() ? Before.SeenState : Collected.SeenState;
+            continue;
+        }
         const bool bSeen = Collected.SeenState == EFortCollectedState::GetCollected();
         if (Before.Length >= Collected.Length)
         {
@@ -142,7 +188,8 @@ static void ReadProfile(FPlayerCollection& Collection, const AFortPlayerControll
             Collected.SeenState = EFortCollectedState::GetNewBest();
         }
     }
-    UE_LOG(LogFort, Log, TEXT("Fishing Collection: %s's profile has %d kind(s) of fish"), *Controller->GetName(), Saved.Num());
+    UE_LOG(LogFort, Log, TEXT("Fishing Collection: %s's profile has %d kind(s) of fish%s"), *Controller->GetName(), Saved.Num(),
+        UFortMcpCollectableCharacter::StaticClass() ? L" and characters" : L"");
 }
 
 static FPlayerCollection& CollectionOf(const UFortControllerComponent_Collections* Component)
@@ -266,6 +313,24 @@ void UFortControllerComponent_Collections::SendCollectionStatEvent(const FGamepl
 #endif
 }
 
+#if WITH_SERVER_CODE
+static void SendCharacterToClient(AFortPlayerController* Controller, const FString& Variant, const FCollectedVariant& Collected, EFortCollectedVariantClientUpdate UpdateKind)
+{
+    if (!Controller)
+    {
+        return;
+    }
+    FStructOnScope Update(FFortMcpCollectedItemProperties::StaticStruct());
+    FFortMcpCollectedItemProperties& Properties = *reinterpret_cast<FFortMcpCollectedItemProperties*>(Update.GetStructMemory());
+    Properties.VariantTag = Variant;
+    Properties.ContextTags = Collected.ContextTags;
+    static_cast<FJsonObjectWrapper&>(Properties.Properties).JsonString = PropertiesJson(Collected);
+    Properties.SeenState = Collected.SeenState;
+    Properties.Count = Collected.Count;
+    Controller->UpdateClientCollection(ItemTypeOf(Collected), SpeciesOf(Variant, Collected), Properties, UpdateKind);
+}
+#endif
+
 EFortCollectedState UFortControllerComponent_Collections::AddCollected(const FString& Variant, const TArray<FString>& ContextTags, const FFortMcpCollectedFishProperties& Props)
 {
 #if WITH_SERVER_CODE
@@ -312,11 +377,219 @@ void UFortControllerComponent_Collections::MarkSeen(const FString& Variant)
 {
 #if WITH_SERVER_CODE
     FCollectedVariant* const Collected = CollectionOf(this).Collected.Find(Variant);
+    if (Collected && Collected->bCharacter)
+    {
+        // As the client's own (15.00 0x29111D0): one met at every place it is listed at is Complete.
+        const bool bComplete = Collected->SeenState == EFortCollectedState::GetNewlyCompleted();
+        if (bComplete || Collected->SeenState == EFortCollectedState::GetNewLocation())
+        {
+            Collected->SeenState = bComplete ? EFortCollectedState::GetComplete() : EFortCollectedState::GetCollected();
+            Collected->bPending = true;
+        }
+        return;
+    }
     if (Collected && Collected->Count > 0 && Collected->SeenState != EFortCollectedState::GetCollected())
     {
         Collected->SeenState = EFortCollectedState::GetCollected();
         Collected->bPending = true;
     }
+#endif
+}
+
+const UFortTandemCharacterData* UFortControllerComponent_Collections::FindCharacterData(const FGameplayTag& Character) const
+{
+#if WITH_SERVER_CODE
+    // Epic's looks through every loaded UFortTandemCharacterData (0x2F1BA70), once a talk. Core's asks at each hit too, and The
+    // Mandalorian's data, which nothing on a server loads, is only in the collection: so its list is kept.
+    struct FListedCharacter
+    {
+        FGameplayTag Tag;
+        TWeakObjectPtr<UFortTandemCharacterData> Data;
+    };
+    static TArray<FListedCharacter> Characters;
+    const auto IsCharacter = [&Character](const FListedCharacter& Listed) { return Listed.Tag == Character; };
+    const FListedCharacter* const Known = Characters.FindByPredicate(IsCharacter);
+    const UFortTandemCharacterData* const KnownData = Known ? Known->Data.Get() : nullptr;
+    if (KnownData || (Characters.Num() > 0 && !Known) || !UFortTandemCharacterData::StaticClass() || !UFortCollectionDataEntryCharacter::StaticClass() || !UFortGameData::HasCollectionsDataTable())
+    {
+        return KnownData;
+    }
+    Characters.Empty();
+    const UFortGameData* const GameData = UFortAssetManager::Get().GetGameData();
+    UFortCollectionsDataTable* const Table = GameData ? GameData->CollectionsDataTable.LoadSynchronous() : nullptr;
+    const int32_t NumCollections = Table ? static_cast<const TStructArray<FFortCollectionDataMapping>&>(Table->Collections).Num() : 0;
+    for (int32_t Index = 0; Index < NumCollections; ++Index)
+    {
+        const UFortCollectionData* const Collection = static_cast<const TStructArray<FFortCollectionDataMapping>&>(Table->Collections)[Index].Collection.LoadSynchronous();
+        const TArray<UFortCollectionDataEntry*> Entries = Collection ? static_cast<const TArray<UFortCollectionDataEntry*>&>(Collection->Entries) : TArray<UFortCollectionDataEntry*>();
+        for (UFortCollectionDataEntry* const Entry : Entries)
+        {
+            UFortTandemCharacterData* const Data = Entry && Entry->IsA<UFortCollectionDataEntryCharacter>() ? static_cast<UFortCollectionDataEntryCharacter*>(Entry)->CharacterData.LoadSynchronous() : nullptr;
+            if (Data)
+            {
+                Characters.Add({ Data->GameplayTag, Data });
+            }
+        }
+    }
+    UE_LOG(LogFort, Log, TEXT("Character Collection: %d characters"), Characters.Num());
+    const FListedCharacter* const Loaded = Characters.FindByPredicate(IsCharacter);
+    return Loaded ? Loaded->Data.Get() : nullptr;
+#else
+    return nullptr;
+#endif
+}
+
+#if WITH_SERVER_CODE
+// The places of a character's list it stands at. A character walks its path, and Core's volumes are boxes round the places
+// (AFortPoiVolume::RestorePoiVolumes), so one a little outside all of them is at the nearest.
+static FGameplayTagContainer PlacesOfCharacter(const AFortGameStateAthena* GameState, const UFortTandemCharacterData* Character, const FVector& Location)
+{
+    const FGameplayTagContainer& Listed = Character->POILocations;
+    FGameplayTagContainer Places;
+    for (const FGameplayTag& Tag : GameState->GetPoiGridTagsForLocation(Location).GameplayTags)
+    {
+        if (Listed.GameplayTags.Contains(Tag))
+        {
+            Places.AddTag(Tag);
+        }
+    }
+    if (Places.Num() > 0)
+    {
+        return Places;
+    }
+    float NearestSquared = FMath::Square(5000.0f);
+    for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(GameState, AFortPoiVolume::StaticClass()))
+    {
+        const AFortPoiVolume* const Volume = static_cast<const AFortPoiVolume*>(Actor);
+        const FGameplayTagContainer& VolumeTags = Volume->LocationTags;
+        const FGameplayTag* const Tag = VolumeTags.GameplayTags.FindByPredicate([&Listed](const FGameplayTag& VolumeTag) { return Listed.GameplayTags.Contains(VolumeTag); });
+        const FBox Box = Tag ? Volume->GetShapeBox() : FBox();
+        if (!Tag || !Box.IsValid)
+        {
+            continue;
+        }
+        const float X = FMath::Max(FMath::Max(Box.Min.X - Location.X, Location.X - Box.Max.X), 0.0f);
+        const float Y = FMath::Max(FMath::Max(Box.Min.Y - Location.Y, Location.Y - Box.Max.Y), 0.0f);
+        if (X * X + Y * Y < NearestSquared)
+        {
+            NearestSquared = X * X + Y * Y;
+            Places = FGameplayTagContainer();
+            Places.AddTag(*Tag);
+        }
+    }
+    return Places;
+}
+#endif
+
+void UFortControllerComponent_Collections::OnCharacterEncountered(const FGameplayTag& Character, const AActor* Actor, ECharacterEncounterType EncounterType)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerController* const Controller = Cast<AFortPlayerController>(GetOwner());
+    const UWorld* const World = Controller ? Controller->GetWorld() : nullptr;
+    const AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    if (!GameState || !Actor || !AFortGameStateAthena::HasCharacterCollectionEnabled() || !GameState->bCharacterCollectionEnabled)
+    {
+        return;
+    }
+    const UFortTandemCharacterData* const Data = FindCharacterData(Character);
+    if (!Data)
+    {
+        return;
+    }
+    const EFortCollectedState NewState = UFortMcpCollectableCharacter::AddToPlayerCollection(Controller, Character, PlacesOfCharacter(GameState, Data, Actor->GetTransform().Translation), EncounterType);
+    if (NewState != EFortCollectedState::GetUnknown())
+    {
+        UE_LOG(LogFort, Log, TEXT("Character Collection: %s met %s: %s"), *Controller->GetName(), *Character.TagName.ToString(), *NewState.ToString());
+    }
+#endif
+}
+
+void UFortControllerComponent_Collections::OnActorAttacked(AActor* Actor)
+{
+#if WITH_SERVER_CODE
+    if (!Actor || !AFortGameStateAthena::HasCharacterCollectionEnabled() || !UFortTandemCharacterData::StaticClass())
+    {
+        return;
+    }
+    // A character's pawn owns its spawner data's tag (UFortAthenaAISpawnerDataComponent_AbilitySystem's LooseTagsToApplyToPawn), The
+    // Mandalorian's too, who can't be talked to.
+    FGameplayTagContainer Tags;
+    UFortQuestManager::AppendOwnedGameplayTags(reinterpret_cast<UObject*>(Actor), Tags);
+    for (const FGameplayTag& Tag : Tags.GameplayTags)
+    {
+        const FString Variant = Tag.TagName.ToString();
+        if (!Variant.StartsWith(L"AISpawnerData.") || !FindCharacterData(Tag))
+        {
+            continue;
+        }
+        // Once a match: it doesn't move to another of its places.
+        const FCollectedVariant* const Collected = CollectionOf(this).Collected.Find(Variant);
+        if (!Collected || !Collected->bMetInMatch)
+        {
+            OnCharacterEncountered(Tag, Actor, ECharacterEncounterType::GetAttack());
+        }
+    }
+#endif
+}
+
+// The changes and the states as the client's profile has them (15.00 0x28F7610, 0x2920390): a character is new at each new place, and
+// complete with all of them.
+EFortCollectedState UFortControllerComponent_Collections::AddMetCharacter(const FString& Variant, const TArray<FString>& Places, int32_t NumListed, bool bAttack)
+{
+#if WITH_SERVER_CODE
+    TMap<FString, FCollectedVariant>& Characters = CollectionOf(this).Collected;
+    const FCollectedVariant* const Before = Characters.Find(Variant);
+    const auto IsNewPlace = [Before](const FString& Place) { return !Before || !Before->ContextTags.ContainsByPredicate([&Place](const FString& Held) { return Held.Equals(Place, ESearchCase::IgnoreCase); }); };
+    const bool bNewPlace = Places.ContainsByPredicate(IsNewPlace);
+    const bool bNew = !Before || Before->Count <= 0;
+    if ((bAttack && !bNewPlace) || (Before && Before->bMetInMatch && !bNewPlace))
+    {
+        return EFortCollectedState::GetUnknown();
+    }
+    TArray<FString> NewPlaces;
+    for (const FString& Place : Places)
+    {
+        if (IsNewPlace(Place))
+        {
+            NewPlaces.Add(Place);
+        }
+    }
+
+    FCollectedVariant& Collected = Characters.FindOrAdd(Variant);
+    Collected.bCharacter = true;
+    Collected.ContextTags.Append(NewPlaces);
+    // Counted once a match, however often they talk.
+    if (!Collected.bMetInMatch)
+    {
+        Collected.bMetInMatch = true;
+        ++Collected.Count;
+        ++Collected.PendingCount;
+    }
+    Collected.bPending = true;
+    if (!bNew && !bNewPlace)
+    {
+        return EFortCollectedState::GetCollected();
+    }
+    Collected.SeenState = Collected.ContextTags.Num() >= NumListed ? EFortCollectedState::GetNewlyCompleted() : EFortCollectedState::GetNewLocation();
+    SendCharacterToClient(Cast<AFortPlayerController>(GetOwner()), Variant, Collected, bNew ? EFortCollectedVariantClientUpdate::GetNewVariant() : EFortCollectedVariantClientUpdate::GetImprovement());
+    return Collected.SeenState;
+#else
+    return EFortCollectedState::GetUnknown();
+#endif
+}
+
+void UFortControllerComponent_Collections::AddCharacterQuest(const FString& Variant, bool bCompleted)
+{
+#if WITH_SERVER_CODE
+    // Epic's makes a character the player hasn't met a New one, for a quest a squadmate took. The profile keeps no such one here.
+    FCollectedVariant* const Collected = CollectionOf(this).Collected.Find(Variant);
+    if (!Collected || !Collected->bCharacter || Collected->Count <= 0)
+    {
+        return;
+    }
+    ++(bCompleted ? Collected->QuestsCompleted : Collected->QuestsGiven);
+    Collected->bPending = true;
+    SendCharacterToClient(Cast<AFortPlayerController>(GetOwner()), Variant, *Collected, EFortCollectedVariantClientUpdate::GetHiddenImprovement());
 #endif
 }
 
@@ -348,10 +621,10 @@ void UFortControllerComponent_Collections::FlushPending()
         {
             ContextTags += FString::Printf(TEXT("%s\"%s\""), ContextTags.IsEmpty() ? TEXT("") : TEXT(","), *EscapeJsonString(ContextTag));
         }
-        Items += FString::Printf(TEXT("%s{\"category\":\"%s:%s\",\"variant\":\"%s\",\"contextTags\":["), Kinds > 0 ? TEXT(",") : TEXT(""), UFortMcpCollectableFish::ItemType,
-            *EscapeJsonString(UFortMcpCollectableFish::SpeciesOf(Entry.Key)), *EscapeJsonString(Entry.Key));
+        Items += FString::Printf(TEXT("%s{\"category\":\"%s:%s\",\"variant\":\"%s\",\"contextTags\":["), Kinds > 0 ? TEXT(",") : TEXT(""), ItemTypeOf(Collected),
+            *EscapeJsonString(SpeciesOf(Entry.Key, Collected)), *EscapeJsonString(Entry.Key));
         Items += ContextTags;
-        Items += FString::Printf(TEXT("],\"properties\":%s,\"count\":%d"), *FishPropertiesJson(Collected.Length, Collected.Weight), Collected.PendingCount);
+        Items += FString::Printf(TEXT("],\"properties\":%s,\"count\":%d"), *PropertiesJson(Collected), Collected.PendingCount);
         // Whether a kind is new isn't known without the profile: the backend tells from its own.
         if (Collection.bProfileRead || Collected.SeenState == EFortCollectedState::GetCollected())
         {
@@ -366,7 +639,7 @@ void UFortControllerComponent_Collections::FlushPending()
     {
         return;
     }
-    UE_LOG(LogFort, Log, TEXT("Fishing Collection: %s's match is over, %d kind(s) of fish go to the profile%s"), *Controller->GetName(), Kinds,
+    UE_LOG(LogFort, Log, TEXT("Fishing Collection: %s's match is over, %d kind(s) of fish%s go to the profile%s"), *Controller->GetName(), Kinds, UFortMcpCollectableCharacter::StaticClass() ? L" and characters" : L"",
         Collection.bProfileRead ? L"" : L", which the server hadn't read");
     // The catches add up in the profile: the backend counts a reportId once, however often it is sent.
     const FGuid Id = FGuid::NewGuid();

@@ -16,6 +16,17 @@ public:
     DefineUProperty(FGameplayTag, EntryTag)
 };
 
+class UFortTandemCharacterData;
+
+// 15.00+: a character of the island.
+class UFortCollectionDataEntryCharacter : public UFortCollectionDataEntry
+{
+    DefineUnrealClass(UFortCollectionDataEntryCharacter, FortniteGame)
+
+public:
+    DefineUProperty(TAssetPtr<UFortTandemCharacterData>, CharacterData)
+};
+
 class UFortCollectionData : public UObject
 {
     DefineUnrealClass(UFortCollectionData, FortniteGame)

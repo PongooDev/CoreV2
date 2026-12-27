@@ -290,6 +290,9 @@ public:
     // 14.00+: set by the game mode's ApplyPlaylistDataTables from the game data's Default.Collections.Fishing.Enabled.
     DefineBitfieldUProperty(bFishingCollectionEnabled)
     static bool HasFishingCollectionEnabled() { return Member_bFishingCollectionEnabled.IsAvailable(); }
+    // 14.60+, the same for Default.Collections.Character.Enabled. True without a row, which 15.00 hasn't.
+    DefineBitfieldUProperty(bCharacterCollectionEnabled)
+    static bool HasCharacterCollectionEnabled() { return Member_bCharacterCollectionEnabled.IsAvailable(); }
     // Makes Playlist the game state's, where the build keeps it. 3.5 to 6.00: CurrentPlaylistData, which replicates as
     // the pointer it is. From 6.01: CurrentPlaylistInfo's BasePlaylist, which FPlaylistPropertyArray::NetDeltaSerialize
     // (6.01 0xEF6450) sends to a connection whose last state has another PlaylistReplicationKey (every new connection

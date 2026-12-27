@@ -130,12 +130,12 @@ public:
     // The collector's ItemCollectorHandle row, or null (no handle on this build, or none set).
     const FItemCollectorRow* GetItemCollectorRow() const;
 
-    // 21.40's name, server only: rolls each input's OutputItemEntry from the rarity's loot tier group where the tables
+    // 21.40's name (11.00+ a virtual FinishItemSelectionSetup calls), server only: rolls each input's OutputItemEntry from the rarity's loot tier group where the tables
     // have one, else its own (the input's OverrideOutputItemLootTierGroupName, else DefaultItemLootTierGroupName) at the
     // StartingGoalLevel loot tier, so the three inputs of a vending machine sell three items of its rarity. From 6.20 a
     // collector whose ItemCollectorHandle row overrides the loot sells that row's items instead, and one with
     // bUseInstanceLootValueOverrides its own OverrideOutputItems.
-    void FinishItemSelectionSetup();
+    void FillOutRandomLoot();
     // 21.40's name, server only: what the collector gives a player who reached the goal of InputItem's input, as
     // pickups out of its front (LootSpawnLocation, LootTossDirection), or from 12.50 a vehicle for a vehicle item.
     void GrantOutput(AFortPlayerController* PlayerController, UFortWorldItemDefinition* InputItem);

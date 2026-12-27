@@ -158,7 +158,7 @@ static bool ApplyInstanceOverrideItems(ABuildingItemCollectorActor* Collector)
     return true;
 }
 
-void ABuildingItemCollectorActor::FinishItemSelectionSetup()
+void ABuildingItemCollectorActor::FillOutRandomLoot()
 {
 #if WITH_SERVER_CODE
     if (Role != ROLE_Authority || !HasOutputItems())

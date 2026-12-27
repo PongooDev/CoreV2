@@ -16,7 +16,7 @@
 DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortBuilding)
 
-void ABuildingPhoenixItemCollectorActor::SelectOutputItems()
+void ABuildingPhoenixItemCollectorActor::FillOutRandomLoot()
 {
 #if WITH_SERVER_CODE
     UWorld* World = GetWorld();
@@ -94,13 +94,13 @@ void ABuildingPhoenixItemCollectorActor::HookVTables()
         UE_LOG(LogFortBuilding, Error, TEXT("Ventures vending machine: the choice of its items wasn't found, it sells nothing"));
         return;
     }
-    Hooks::SwapVTable(L"ABuildingPhoenixItemCollectorActor item selection", VTable, SelectIndex, reinterpret_cast<void*>(&SelectOutputItemsHK));
+    Hooks::SwapVTable(L"ABuildingPhoenixItemCollectorActor::FillOutRandomLoot", VTable, SelectIndex, reinterpret_cast<void*>(&FillOutRandomLootHK));
 #endif
 }
 
-void ABuildingPhoenixItemCollectorActor::SelectOutputItemsHK(ABuildingPhoenixItemCollectorActor* This)
+void ABuildingPhoenixItemCollectorActor::FillOutRandomLootHK(ABuildingPhoenixItemCollectorActor* This)
 {
-    This->SelectOutputItems();
+    This->FillOutRandomLoot();
 }
 
 void ABuildingPhoenixItemCollectorActor::GrantOutputHK(ABuildingPhoenixItemCollectorActor* This, AFortPlayerController* PlayerController, UFortWorldItemDefinition* InputItem)

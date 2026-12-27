@@ -293,7 +293,7 @@ void AFortAthenaMapInfo::UpdateVendingMachines() const
         }
 
         Machine->StartingGoalLevel = Level - 1;
-        Machine->FinishItemSelectionSetup();
+        Machine->FillOutRandomLoot();
         Machine->ForceNetUpdate();
         ++ByRarity[FMath::Clamp<int32_t>(Machine->StartingGoalLevel, 0, RarityCount - 1)];
     }
@@ -376,7 +376,7 @@ void AFortAthenaMapInfo::SetUpLateVendingMachine(ABuildingItemCollectorActor* Ma
         return;
     }
     Machine->StartingGoalLevel = RollVendingMachineLevel(MapInfo, false) - 1;
-    Machine->FinishItemSelectionSetup();
+    Machine->FillOutRandomLoot();
     Machine->ForceNetUpdate();
     UE_LOG(LogFort, Log, TEXT("Battle Royale: vending machine %s began play after the others were set up (its level streamed in), rarity %d"), *Machine->GetName(),
         static_cast<int32_t>(Machine->StartingGoalLevel));

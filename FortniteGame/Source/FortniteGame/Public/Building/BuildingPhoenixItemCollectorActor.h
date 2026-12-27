@@ -15,13 +15,13 @@ class ABuildingPhoenixItemCollectorActor : public ABuildingItemCollectorActor
 
 public:
     // Server only: rolls each input's OutputItemEntry from its loot tier group (Loot_Phoenix_VendingMachine). The body of
-    // the stripped virtual the parent's FinishItemSelectionSetup calls first; Epic's name for it isn't known.
-    void SelectOutputItems();
+    // the stripped virtual the parent's FinishItemSelectionSetup calls first (21.40's name).
+    void FillOutRandomLoot();
 
     // Save the World's own: ABuildingItemCollectorActor::HookVTables is for Battle Royale servers.
     static void HookVTables();
 
 private:
-    static void SelectOutputItemsHK(ABuildingPhoenixItemCollectorActor* This);
+    static void FillOutRandomLootHK(ABuildingPhoenixItemCollectorActor* This);
     static void GrantOutputHK(ABuildingPhoenixItemCollectorActor* This, AFortPlayerController* PlayerController, UFortWorldItemDefinition* InputItem);
 };

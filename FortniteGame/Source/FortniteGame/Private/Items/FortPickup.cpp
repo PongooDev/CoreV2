@@ -21,6 +21,7 @@
 #include "GameThread.h"
 #include "Math/UnrealMathUtility.h"
 #include "Hooks.h"
+#include "Abilities/FortAbilitySet.h"
 #include "Items/AthenaGadgetItemDefinition.h"
 #include "Items/FortInventory.h"
 #include "Items/FortInventoryOwnerInterface.h"
@@ -545,6 +546,66 @@ static bool DropSingletonItemForSwap(AFortPlayerController* PlayerController, co
     UE_LOG(LogFortPickup, Log, TEXT("Battle Royale: %s swaps its %s for the one picked up (a gadget has one stack, quickbar slot %d)"), *PlayerController->GetName(), *GadgetDefinition->GetName(), OutSlot);
     OutDroppedDefinition = GadgetDefinition;
     return true;
+}
+
+// 14.60: the action a power is on (Trait.HighTower.Power.Type.Primary, .Secondary, .Utility), empty for any other item and
+// for the Battle Royale versions of the powers, which are held like weapons.
+static FName GetActionTagForItem(const UFortItemDefinition* ItemDefinition)
+{
+    UFortGadgetItemDefinition* const Gadget = Cast<UFortGadgetItemDefinition>(const_cast<UFortItemDefinition*>(ItemDefinition));
+    UFortAbilitySet* const AbilitySet = Gadget && UFortGadgetItemDefinition::HasAbilitySet() && UFortAbilitySet::HasAbilitiesActivatedByInput()
+        ? static_cast<const TAssetPtr<UFortAbilitySet>&>(Gadget->AbilitySet).LoadSynchronous() : nullptr;
+    return AbilitySet ? static_cast<const FGameplayTag&>(AbilitySet->AbilityActivatedByInputTag).TagName : FName();
+}
+
+// The Marvel modes' powers have one item per action (#1247). 14.60's client counts on it: the walk-over pickup leaves an
+// Item.DisableAutoPickup.InputTag item alone while one with its ability set's AbilityActivatedByInputTag is held
+// (TryToAutoPickupWeapon, 0x2B39200), so only an interact brings a second one; the icon is the first held item's with that
+// tag (UFortInventorySubsystem::GetItemForActionTag, 0x2809E10), while the button goes to the last one given, whose input
+// component is on top (ClientApplyItemAbilitySet, 0x2BB5DD0). She-Hulk's fists and Wolverine's claws held together showed
+// the one's icon and used the other. Best guess: the give drops the held one, as for a full backpack. Its jump's item goes
+// with its ability set (AFortPlayerControllerZone::RemoveAdditionalItems).
+static bool DropItemOfSameActionForSwap(AFortPlayerController* PlayerController, const FFortItemEntry& ItemEntry, const UFortItemDefinition*& OutDroppedDefinition)
+{
+    UFortWorldItemDefinition* const ItemDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry.ItemDefinition));
+    AFortInventory* const Inventory = PlayerController->WorldInventory;
+    const FName ActionTag = ItemDefinition && Inventory && ItemEntry.Count > 0 ? GetActionTagForItem(ItemDefinition) : FName();
+    if (ActionTag == FName() || !ItemDefinition->bCanBeDropped)
+    {
+        return false;
+    }
+    TArray<FGuid> HeldItems;
+    FFortItemList& ItemList = Inventory->Inventory;
+    for (UFortWorldItem* const Item : ItemList.ItemInstances)
+    {
+        const FFortItemEntry* const Entry = Item ? &static_cast<const FFortItemEntry&>(Item->ItemEntry) : nullptr;
+        UFortWorldItemDefinition* const Held = Entry ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(Entry->ItemDefinition)) : nullptr;
+        if (Held && Held->bCanBeDropped && GetActionTagForItem(Held) == ActionTag)
+        {
+            HeldItems.Add(Entry->ItemGuid);
+        }
+    }
+    bool bDropped = false;
+    for (const FGuid& HeldGuid : HeldItems)
+    {
+        UFortWorldItem* const Item = Inventory->FindWorldItem(HeldGuid);
+        if (!Item)
+        {
+            continue;
+        }
+        const FFortItemEntry& Entry = Item->ItemEntry;
+        const UFortItemDefinition* const Held = Entry.ItemDefinition;
+        PlayerController->ServerSpawnInventoryDrop_Implementation(HeldGuid, Entry.Count);
+        const bool bGone = !Inventory->FindWorldItem(HeldGuid);
+        UE_LOG(LogFortPickup, Log, TEXT("Battle Royale: %s's %s %s for %s (one item for %s)"), *PlayerController->GetName(), *Held->GetName(), bGone ? L"is swapped" : L"wasn't dropped",
+            *ItemDefinition->GetName(), *ActionTag.ToString());
+        if (bGone)
+        {
+            OutDroppedDefinition = Held;
+            bDropped = true;
+        }
+    }
+    return bDropped;
 }
 
 // How close two pickups of the same item must lie to merge, and how long the one flies into the other. The search
@@ -1754,6 +1815,10 @@ void AFortPickup::GivePickupToPlayer(AFortPlayerController* PlayerController)
         {
             // The held one is gone; the pickup has room, so it is given into the slot the held one left.
             SwappedSlot = EntrySwappedSlot = SingletonSlot;
+        }
+        else if (DropItemOfSameActionForSwap(PlayerController, *Entry, DroppedDefinition))
+        {
+            bRequestedSwapDone = true;
         }
         else if (!AFortPlayerController::HasQuickBars())
         {

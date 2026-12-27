@@ -2412,6 +2412,8 @@ void AFortAthenaAIBotController::SetPowers(const TArray<UFortGadgetItemDefinitio
     if (HeroWeapon)
     {
         BotPawn->EquipWeaponDefinition(HeroWeapon, HeroWeaponGuid);
+        // The last hero's weapon went without its unequip: Iron Man's gauntlets stayed on the hands with Wolverine's claws (#1247).
+        BotPlayerState->RemoveStaleWeaponCharacterParts(Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(BotPawn)));
         if (bOnlyPowers)
         {
             TArray<UFortWeaponItemDefinition*> Others;

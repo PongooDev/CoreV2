@@ -322,6 +322,11 @@ public:
     // Core's: the player's team is out and nobody can bring them back: each member's medals, before EndGame reaches their
     // client and it makes its end-of-match screen (UFortPlayerControllerAthenaXPComponent::SendEndOfMatchMedals).
     void SendTeamEndOfMatchMedals(const class AFortPlayerStateAthena* PlayerState);
+    // Core's: the match was decided in this very tick, so what decided it may still be under way (IsXPGamePhase). A pawn's
+    // way out (15.10 0x219E230) first has the controller's OnPawnDied (slot 0x2A3), whose RemoveFromAlivePlayers ends the
+    // match and sets EndGame at once (0x20BC2B0, 0x20CAA00), and only then HandleDeath (slot 0x159), which sends DownOrElim
+    // and, through AFortPawn's (0x2B6FDF0), the game mode's Killed: the eliminator's and the assists' events.
+    bool IsMatchEndUnderWay() const;
 
     // The player bot manager (8.20+, a UFortServerBotManagerAthena), which AFortAthenaMutator_Bots' BeginPlay has the game
     // mode make (CreateServerBotManager).

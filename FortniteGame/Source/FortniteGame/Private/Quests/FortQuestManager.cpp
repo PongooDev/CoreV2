@@ -2537,7 +2537,8 @@ static bool ExpectedStatEventInAnyGamePhase(uint8_t Type)
     return Type == Win || Type == EFortQuestObjectiveStatEvent::GetComplexCustom();
 }
 
-// 21.40's CheckForXPTriggerOnStatEvent (0x14ACF3350): XP is for the match from the aircraft until it is decided.
+// 21.40's CheckForXPTriggerOnStatEvent (0x14ACF3350): XP is for the match from the aircraft until it is decided. The
+// elimination that decides it still counts: its events come after EndGame is set (AFortGameModeAthena::IsMatchEndUnderWay).
 static bool IsXPGamePhase(const AFortGameStateAthena* GameState, uint8_t Type)
 {
     if (!UsesXPTriggerRules() || !GameState || ExpectedStatEventWhenNotAlive(Type) || ExpectedStatEventInAnyGamePhase(Type))
@@ -2545,7 +2546,12 @@ static bool IsXPGamePhase(const AFortGameStateAthena* GameState, uint8_t Type)
         return true;
     }
     const uint8_t Phase = static_cast<uint8_t>(GameState->GamePhase);
-    return Phase > EAthenaGamePhase::GetWarmup() && Phase != EAthenaGamePhase::GetEndGame();
+    if (Phase == EAthenaGamePhase::GetEndGame())
+    {
+        const AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(GameState);
+        return GameMode && GameMode->IsMatchEndUnderWay();
+    }
+    return Phase > EAthenaGamePhase::GetWarmup();
 }
 
 // 21.40's bBlockBRXPWhenDead (on by default): a dead player earns no XP, but for the events above and the accolades

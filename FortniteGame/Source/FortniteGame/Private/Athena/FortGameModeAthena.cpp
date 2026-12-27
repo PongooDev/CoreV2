@@ -5470,6 +5470,17 @@ static void RunGamePhase(AFortGameModeAthena* Athena)
     BindMatchPawns(Athena);
 }
 
+bool AFortGameModeAthena::IsMatchEndUnderWay() const
+{
+#if WITH_SERVER_CODE
+    // RunGamePhase handles EndGame the tick after its broadcast, before the results read the winner's XP.
+    const AFortGameStateAthena* const GameState = AthenaGameStateOf(const_cast<AFortGameModeAthena*>(this));
+    return GameState && GameState->GamePhase == EAthenaGamePhase::GetEndGame() && MatchEventsOf(this).HandledPhase != EAthenaGamePhase::GetEndGame();
+#else
+    return false;
+#endif
+}
+
 // The tick after the game state's GamePhaseChanged.
 static void AfterGamePhaseChanged(AFortGameModeAthena* Athena)
 {

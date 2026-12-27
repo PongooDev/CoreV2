@@ -432,8 +432,12 @@ void AFortPlayerPawnAthena::OnCapsuleBeginOverlap(UPrimitiveComponent* Overlappe
         LogRefusal(EAutoPickupRefusal::DBNO, this, OtherActor, L"the pawn is down (DBNO)");
         return;
     }
-    // 4.1's (0xA9A0E0) asks CanPerformAction(InteractUse) next (#297).
-    if (!CanInteractUse(this))
+    // 4.1's (0xA9A0E0) asks CanPerformAction(InteractUse) next (#297). 15.10's (0x2BDB4C0, all its checks intact) asks it of
+    // no pawn in a vehicle or skydiving, nor whether the one in the vehicle moves (11.01 0x1AE64F0).
+    // Only on the builds with the pickup's SpawnedTime (12.30 to 15.10 known); what older ones ask isn't checked.
+    const bool bInVehicle = AFortPickup::HasSpawnedTime() && GetVehicleActor();
+    const bool bSkydiving = AFortPickup::HasSpawnedTime() && HasLocalIsSkydiving() && bLocalIsSkydiving;
+    if (!bInVehicle && !bSkydiving && !CanInteractUse(this))
     {
         LogRefusal(EAutoPickupRefusal::CannotInteractUse, this, OtherActor, L"the pawn can't interact (Gameplay.Action.Player.InteractUse is blocked)");
         return;
@@ -444,14 +448,15 @@ void AFortPlayerPawnAthena::OnCapsuleBeginOverlap(UPrimitiveComponent* Overlappe
         return;
     }
 
-    // Not a pickup the pawn dropped itself (Core's give drops what didn't fit at the pawn's feet as the pawn's).
+    // Not a pickup the pawn dropped itself (Core's give drops what didn't fit at the pawn's feet as the pawn's), until
+    // the build's delay is over.
     AFortPickup* Pickup = Cast<AFortPickup>(OtherActor);
     if (!Pickup)
     {
         LogRefusal(EAutoPickupRefusal::NotPickup, this, OtherActor, L"not a pickup");
         return;
     }
-    if (static_cast<AFortPawn*>(Pickup->PawnWhoDroppedPickup) == this)
+    if (!Pickup->CheckForRePickup(this))
     {
         LogRefusal(EAutoPickupRefusal::OwnDrop, this, OtherActor, L"the pawn dropped it");
         return;
@@ -467,7 +472,7 @@ void AFortPlayerPawnAthena::OnCapsuleBeginOverlap(UPrimitiveComponent* Overlappe
     }
     const FVector Velocity = Movement->Velocity;
     constexpr float KindaSmallNumber = 1.e-4f;
-    if (FMath::Abs(Velocity.X) <= KindaSmallNumber && FMath::Abs(Velocity.Y) <= KindaSmallNumber && FMath::Abs(Velocity.Z) <= KindaSmallNumber)
+    if (!bInVehicle && FMath::Abs(Velocity.X) <= KindaSmallNumber && FMath::Abs(Velocity.Y) <= KindaSmallNumber && FMath::Abs(Velocity.Z) <= KindaSmallNumber)
     {
         LogRefusal(EAutoPickupRefusal::Standing, this, OtherActor, FString::Printf(L"the pawn isn't moving (velocity %.1f, %.1f, %.1f)", Velocity.X, Velocity.Y, Velocity.Z));
         return;

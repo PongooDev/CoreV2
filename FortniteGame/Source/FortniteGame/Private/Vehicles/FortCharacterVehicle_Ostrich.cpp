@@ -27,7 +27,7 @@ void AFortCharacterVehicle_Ostrich::OnPickupCapsuleBeginOverlap(UPrimitiveCompon
 {
 #if WITH_SERVER_CODE
     AFortPickup* Pickup = Role == ROLE_Authority ? Cast<AFortPickup>(OtherActor) : nullptr;
-    if (!Pickup || Pickup->IsPendingKill() || static_cast<AFortPawn*>(Pickup->PawnWhoDroppedPickup) == this)
+    if (!Pickup || Pickup->IsPendingKill() || !Pickup->CheckForRePickup(this))
     {
         return;
     }

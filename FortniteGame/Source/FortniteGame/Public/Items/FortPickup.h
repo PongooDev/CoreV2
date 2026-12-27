@@ -229,6 +229,9 @@ public:
     // Core's: the same question for the player driving a character vehicle that walks over the pickup (Vehicle, which they
     // possess). CanInteract refuses the vehicle itself, as it does any pawn that drives.
     bool CanInteractFromVehicle(AFortPlayerPawn* Vehicle, AFortPlayerController* Driver);
+    // 21.40's (0x14A289680; 15.10 0x28ADF80, intact): whether FortPlayerPawn may walk
+    // over the pickup and take it although it dropped it: once the pawn's AutoPickupDropRepickupDelay is over.
+    bool CheckForRePickup(AFortPlayerPawn* FortPlayerPawn);
     // Whether walking over the pickup takes it on the server (21.40's, the virtual takes the requesting controller).
     bool IsAllowedToAutoPickUpItemOnServer(const AFortPlayerController* PlayerController);
     // bDestroyPickup (9.10+): false keeps the pickup in the world, as AFortPickupCreative::GivePickupToPawn(Pawn, false)

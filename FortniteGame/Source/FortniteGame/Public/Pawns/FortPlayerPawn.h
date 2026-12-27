@@ -152,6 +152,10 @@ public:
     DefineUProperty(UClass*, SelfReviveGameplayEffect)
     DefineUProperty(UClass*, TeammateReviveGameplayEffect)
     DefineUStructProperty(FScalableFloat, SetByCallerReviveHealth)
+    // How long a pawn doesn't pick its own drop up again by walking over it (Default.AutoPickup.DropRepickupDelay, 10s in
+    // 15.10): AFortPickup::CheckForRePickup.
+    DefineUStructProperty(FScalableFloat, AutoPickupDropRepickupDelay)
+    static bool HasAutoPickupDropRepickupDelay() { return Member_AutoPickupDropRepickupDelay.IsAvailable(); }
     DefineUProperty(FGameplayTag, EventReviveTag)
     // The hero the pawn plays (set with the controller's hero; not replicated).
     DefineUProperty(TWeakObjectPtr<UFortHero>, Hero)

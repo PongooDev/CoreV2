@@ -1132,6 +1132,28 @@ static bool AskCanInteract(AFortPickup* Pickup, AFortPlayerPawn* RequestingPawn,
     return bCanInteract;
 }
 
+bool AFortPickup::CheckForRePickup(AFortPlayerPawn* FortPlayerPawn)
+{
+    UWorld* const World = AFortPlayerPawn::HasAutoPickupDropRepickupDelay() && HasSpawnedTime() ? GetWorld() : nullptr;
+    if (World && World->GetTimeSeconds() - SpawnedTime > static_cast<FScalableFloat&>(FortPlayerPawn->AutoPickupDropRepickupDelay).GetValueAtLevel(0.0f))
+    {
+        return true;
+    }
+    AFortPawn* const Dropper = PawnWhoDroppedPickup;
+    if (Dropper == FortPlayerPawn)
+    {
+        return false;
+    }
+    // A mech and its riders are one.
+    const auto GetCharacterVehicle = [](AFortPlayerPawn* Pawn) -> AActor*
+    {
+        AFortCharacterVehicle* const Vehicle = Pawn ? Cast<AFortCharacterVehicle>(Pawn) : nullptr;
+        return Vehicle || !Pawn ? Vehicle : Cast<AFortCharacterVehicle>(Pawn->GetVehicleActor());
+    };
+    AActor* const DropperVehicle = Dropper && AFortCharacterVehicle::StaticClass() ? GetCharacterVehicle(Cast<AFortPlayerPawn>(Dropper)) : nullptr;
+    return !DropperVehicle || GetCharacterVehicle(FortPlayerPawn) != DropperVehicle;
+}
+
 bool AFortPickup::IsAllowedToAutoPickUpItemOnServer(const AFortPlayerController* PlayerController)
 {
     // 11.10+: the build's own rule is whole (CL-10082788 0x188E420, slot 0xCB): ammo, ingredients, traps and resources; and, while

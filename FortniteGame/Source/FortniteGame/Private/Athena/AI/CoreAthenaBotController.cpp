@@ -18748,25 +18748,56 @@ static bool BossTour(UWorld* World, int32_t S)
     if (S < 14 || !bTPicked || !NHas(P)) { return S < 200; }
     if (TWho >= TCharacters.Num() || TWho >= 14)
     {
-        // Who was hired comes along: the stand-in goes 30 m away and waits.
-        static int32_t F = 0;
-        if (F++ == 0) { const FVector L = LocationOf(NActor(P)); NPut(World, P, FVector(L.X + 3000.0f, L.Y, L.Z), 200.0f); }
-        if (F % 4 == 1)
+        static int32_t F = -1;
+        static AActor* Hired = nullptr; static AActor* Rival = nullptr; static AActor* Fresh = nullptr; static AActor* Fresh2 = nullptr;
+        ++F;
+        if (F == 0)
         {
-            for (const FWeakObjectPtr& Weak : TCharacters)
+            for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), AFortPlayerPawn::StaticClass()))
             {
-                AFortPawn* const Pawn = reinterpret_cast<AFortPawn*>(Weak.Get());
-                UFortPawnComponent_Convert* const Converted = Pawn ? UFortPawnComponent_Convert::Get(Pawn) : nullptr;
-                if (!Converted || !static_cast<AFortPlayerState*>(Converted->ConverterPlayerState)) { continue; }
-                const FVector A = LocationOf(reinterpret_cast<AActor*>(Pawn)), B = LocationOf(NActor(P));
-                T15("hired %s: %.0f from the player, %d s, health %.0f", *NameOf(reinterpret_cast<UObject*>(Pawn)), FMath::Sqrt((A.X - B.X) * (A.X - B.X) + (A.Y - B.Y) * (A.Y - B.Y)), F, Pawn->GetHealth());
+                UFortNPCConversationParticipantComponent* const C = TComponent(Actor);
+                if (!C || reinterpret_cast<AFortPlayerPawn*>(Actor)->bIsDying) { continue; }
+                UFortPawnComponent_Convert* const Converted = UFortPawnComponent_Convert::Get(reinterpret_cast<AFortPawn*>(Actor));
+                const bool bHired = Converted && static_cast<AFortPlayerState*>(Converted->ConverterPlayerState);
+                if (bHired) { Hired = Actor; } else if (!C->bCanStartConversation) { Rival = Actor; } else if (!Fresh) { Fresh = Actor; } else if (!Fresh2) { Fresh2 = Actor; }
             }
+            T15("navmesh: %s", *UAthenaNavSystem::DescribePlayerBotTiles(World));
         }
-        if (F == 20) { T15("navmesh: %s", *UAthenaNavSystem::DescribePlayerBotTiles(World)); }
-        if (F < 60) { return true; }
-        static AActor* Last = nullptr;
-        if (F == 60) { for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), AFortPlayerPawn::StaticClass())) { UFortNPCConversationParticipantComponent* const C = TComponent(Actor); if (C && C->bCanStartConversation && !Last) { Last = Actor; } } if (Last) { NBeside(P, Last, 130.0f, 20.0f); } return true; }
-        if (F == 61 && Last) { NUse(P, Last, 1); T15("talks before the death: %d", static_cast<TArray<UConversationInstance*>>(TComponent(Last)->Auth_Conversations).Num()); P.bKeep = false; NPawn(P)->ForceKillWithReason(FGameplayTag{ FName(L"Gameplay.Damage.Physical") }, nullptr, nullptr); bDying = true; return true; }
+        const auto Watch = [&](const wchar_t* What, AActor* Actor)
+        {
+            if (!Actor || reinterpret_cast<UObject*>(Actor)->IsPendingKill()) { T15("%s is gone", What); return; }
+            AFortPawn* const Pawn = reinterpret_cast<AFortPawn*>(Actor);
+            const FVector A = LocationOf(Actor);
+            T15("%s %s: at (%.0f, %.0f, %.0f) %.0f from the player, speed %.0f, health %.0f, in hand %s, tags%s; player's lowest health %.0f, now %.0f", What, *NameOf(reinterpret_cast<UObject*>(Actor)), A.X, A.Y, A.Z, (A - LocationOf(NActor(P))).Size(), NVelocity(Actor).Size(),
+                Pawn->GetHealth(), *NameOf(reinterpret_cast<UObject*>(static_cast<AFortWeapon*>(Pawn->CurrentWeapon))), *ProbeTags(Actor), P.MinHealth, NHp(P));
+        };
+        if (F < 20)
+        {
+            if (!Rival) { if (F == 0) { T15("no rival"); } F = 19; return true; }
+            if (F == 0) { NFill(P); NBeside(P, Rival, 900.0f, 20.0f); }
+            if (F % 3 == 1) { Watch(L"rival", Rival); }
+            return true;
+        }
+        if (F < 100)
+        {
+            if (!Hired) { T15("nobody hired"); F = 99; return true; }
+            if (F == 20) { NFill(P); NBeside(P, Hired, 400.0f, 20.0f); }
+            if (F == 45 || F == 70) { NBeside(P, Hired, 2500.0f, 20.0f); }
+            if (F % 4 == 0) { Watch(L"hired", Hired); }
+            return true;
+        }
+        if (F == 100 && Fresh) { NBeside(P, Fresh, 130.0f, 20.0f); return true; }
+        if (F == 101 && Fresh)
+        {
+            NUse(P, Fresh, 1); const int32_t Talks = static_cast<TArray<UConversationInstance*>>(TComponent(Fresh)->Auth_Conversations).Num();
+            const bool bHit = ProbeHit(NPawn(P), NPawn(P)->CurrentWeapon, Fresh);
+            const int32_t After = static_cast<TArray<UConversationInstance*>>(TComponent(Fresh)->Auth_Conversations).Num();
+            T15("%s shot at in a talk: hit %d, talks %d before, %d after, can talk %d", Talks == 1 && After == 0 ? L"PASS" : L"FAIL", bHit ? 1 : 0, Talks, After, TComponent(Fresh)->bCanStartConversation ? 1 : 0);
+            return true;
+        }
+        if (F < 125) { if (Fresh && F % 3 == 0) { Watch(L"shot at", Fresh); T15("   can talk %d", TComponent(Fresh) && TComponent(Fresh)->bCanStartConversation ? 1 : 0); } return true; }
+        if (F == 125 && Fresh2) { NBeside(P, Fresh2, 130.0f, 20.0f); return true; }
+        if (F == 126 && Fresh2) { NUse(P, Fresh2, 1); T15("talks before the death: %d", static_cast<TArray<UConversationInstance*>>(TComponent(Fresh2)->Auth_Conversations).Num()); P.bKeep = false; NPawn(P)->ForceKillWithReason(FGameplayTag{ FName(L"Gameplay.Damage.Physical") }, nullptr, nullptr); bDying = true; return true; }
         T15("DONE, %d talks", TTalks); return false;
     }
     AActor* const Character = reinterpret_cast<AActor*>(TCharacters[TWho].Get());
@@ -18845,7 +18876,7 @@ static void BossPlain(UWorld* World)
     ++T;
     const int32_t Phase = static_cast<uint8_t>(GameState->GamePhase);
     const bool bBus = Phase >= static_cast<int32_t>(static_cast<uint8_t>(EAthenaGamePhase::GetAircraft()));
-    const bool bBots = static_cast<int32_t>(GameState->PlayerBotsLeft) > 0;
+    const bool bBots = false;
     if (bBus || bBots || T > 700) { NLOG("BOSS STOP: %s", bBus ? L"the bus phase begins" : bBots ? L"Epic's bots are here" : L"the time is up"); NLOG("ALL DONE"); bDone = true; return; }
     if (T % 20 == 1) { NLOG("BOSS plain start, %d s: phase %d, playlist %s, guards %d", T, Phase, *NameOf(reinterpret_cast<UObject*>(GameState->GetCurrentPlaylist())), BGuards(World, L"Gasket").Num()); }
     if (T == 45) // for 1440map

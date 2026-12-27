@@ -15,6 +15,7 @@
 #include "Athena/FortPlaylistAthena.h"
 #include "Algo/Sort.h"
 #include "Components/CapsuleComponent.h"
+#include "Engine/CollisionProfile.h"
 #include "Athena/FortPoiVolume.h"
 #include "Engine/World.h"
 #include "Finder.h"
@@ -84,6 +85,58 @@ static void SwapElements(TArray<T>& Array, int32_t A, int32_t B)
     const T Temp = Array[A];
     Array[A] = Array[B];
     Array[B] = Temp;
+}
+
+// How many places on the way in from Location + Direction to Location are ground, not open water.
+static int32_t CountGroundOnTheWayIn(UWorld* World, const FVector& Location, const FVector2D& Direction, uint8_t WaterTraceType)
+{
+    int32_t NumGround = 0;
+    for (float Part : { 1.0f, 0.75f, 0.5f, 0.25f })
+    {
+        const FVector Top(Location.X + Direction.X * Part, Location.Y + Direction.Y * Part, Location.Z + 20000.0f);
+        const FVector Bottom(Top.X, Top.Y, Location.Z - 30000.0f);
+        UObject* const Context = reinterpret_cast<UObject*>(World);
+        FVector Ground;
+        FVector Surface;
+        // A water body doesn't block the first trace, which goes on to its bed.
+        if (UKismetSystemLibrary::LineTraceSingle(Context, Top, Bottom, 0, false, false, Ground)
+            && (!UKismetSystemLibrary::LineTraceSingle(Context, Top, Bottom, WaterTraceType, false, false, Surface) || Surface.Z <= Ground.Z + 1.0f))
+        {
+            ++NumGround;
+        }
+    }
+    return NumGround;
+}
+
+// Which side of a fight's shield the first team comes in on, the second opposite. How Epic picks it isn't in the build;
+// Core's is random. At the Lighthouse (14.60) that put a team over the open sea: a bot that landed in the water has no
+// navmesh there and stood until the storm took it (CoreV2 #1247). So of a few directions from a random start, the one that
+// gives the worse off team the most ground on its way in. Without the Water plugin (before 13.00) it stays random.
+static FVector2D PickEntryDirection(UWorld* World, const FVector& Location, float Distance)
+{
+    static constexpr int32_t NumDirections = 8;
+    const uint8_t WaterTraceType = AFortAthenaMapInfo::GetWaterTraceType();
+    const float Start = RandomRange(0.0f, 2.0f * 3.1415926535897932f);
+    FVector2D Best(FMath::Cos(Start) * Distance, FMath::Sin(Start) * Distance);
+    if (WaterTraceType == UCollisionProfile::TraceTypeQuery_MAX)
+    {
+        return Best;
+    }
+    int32_t BestGround = -1;
+    for (int32_t Index = 0; Index < NumDirections; ++Index)
+    {
+        // Half a turn holds them all: the other half swaps the two teams, which the random start already does.
+        const float Angle = Start + 3.1415926535897932f * static_cast<float>(Index) / static_cast<float>(NumDirections);
+        const FVector2D Direction(FMath::Cos(Angle) * Distance, FMath::Sin(Angle) * Distance);
+        const int32_t NumGround = FMath::Min(CountGroundOnTheWayIn(World, Location, Direction, WaterTraceType),
+            CountGroundOnTheWayIn(World, Location, FVector2D(-Direction.X, -Direction.Y), WaterTraceType));
+        if (NumGround > BestGround)
+        {
+            BestGround = NumGround;
+            Best = Direction;
+        }
+    }
+    return Best;
 }
 
 // Core's: the rounds a bracket of NumTeams needs to leave one team (byes for an odd count).
@@ -494,8 +547,7 @@ void AFortAthenaMutator_Cobalt::SetupStormShieldsForNextRound_Bracket()
         Shield->SetCobaltStormShieldActive(true);
 
         // The two teams come in on opposite sides of the shield (Core's: RadiusRatioForRespawn of its radius out).
-        const float Angle = RandomRange(0.0f, 2.0f * 3.1415926535897932f);
-        const FVector2D Direction(FMath::Cos(Angle) * Radius * RespawnRatio, FMath::Sin(Angle) * Radius * RespawnRatio);
+        const FVector2D Direction = PickEntryDirection(World, Location, Radius * RespawnRatio);
 
         FCobaltCombatStormShieldDataEntry& Entry = Entries.AddDefaulted();
         TArray<uint8_t>& EntryTeams = Entry.Teams;

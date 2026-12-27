@@ -3305,28 +3305,6 @@ void FPlaysetLevelSearch::LogCost(bool bAsync) const
         GameThreadSeconds * 1000.0, (FPlatformTime::Seconds() - Started) * 1000.0, Try, Nearest.Num(), bAsync ? TEXT("in the background") : TEXT("at once"));
 }
 
-// Whether a curated hub in the world stands on Playset (its plot's BasePlayset).
-static bool IsCuratedHubPlayset(const UFortPlaysetItemDefinition* Playset)
-{
-    UWorld* const World = GWorld;
-    UClass* const VolumeClass = AFortVolume::StaticClass();
-    if (!World || !VolumeClass || !UFortLevelSaveComponent::HasCuratedHub())
-    {
-        return false;
-    }
-    for (AActor* const Volume : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), VolumeClass))
-    {
-        const UFortLevelSaveComponent* const Component = UFortLevelSaveComponent::GetForVolume(Volume);
-        if (Component && UsesCuratedHubDefault(Component)
-            && static_cast<const TAssetPtr<UObject>&>(reinterpret_cast<UFortCreativeRealEstatePlotItemDefinition*>(static_cast<UObject*>(Component->RestrictedPlotDefinition))->BasePlayset).LoadSynchronous()
-                == reinterpret_cast<const UObject*>(Playset))
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
 bool FPlaysetLevelSearch::MakeRecord()
 {
     UWorld* const World = GWorld;
@@ -3370,10 +3348,9 @@ bool FPlaysetLevelSearch::MakeRecord()
         Offset = FVector(WholeTiles(Max.X - Pieces.Max.X, 512.0f), WholeTiles(Min.Y - Pieces.Min.Y, 512.0f), WholeTiles(Min.Z - Pieces.Min.Z, 384.0f));
     }
     // The settings machine's root is its Blueprint's default one, made by a construction script the loaded level never ran (15.00
-    // Hub_S11_01_Meshing: RootComponent null), and AddActorToSave takes an actor without one at the origin. The hub's rules are
-    // in it (no building, no damage to the hub). An island's stays out, and the island gets one with the default settings
-    // (RestoreSettingsMachine).
-    UClass* const MachineClass = IsCuratedHubPlayset(Playset) ? AFortMinigameSettingsBuilding::StaticClass() : nullptr;
+    // Hub_S11_01_Meshing: RootComponent null), and AddActorToSave takes an actor without one at the origin. The template's own
+    // rules are in it (the hub: no building, no damage), as in Epic's record. Only an island's: a prefab has none to bring.
+    UClass* const MachineClass = bIsland ? AFortMinigameSettingsBuilding::StaticClass() : nullptr;
     for (AActor* const Actor : Source->GetActors())
     {
         USceneComponent* const Root = Actor ? Actor->GetRootComponent() : nullptr;

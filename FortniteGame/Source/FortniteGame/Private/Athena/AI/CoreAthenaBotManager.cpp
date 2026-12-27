@@ -4526,9 +4526,22 @@ void FCoreAthenaBotManager::CheckWinConditionLastManStanding(APawn* FinisherPawn
                     State->ForceNetUpdate();
                 }
             }
+            // As the game's own check ends a team's match (15.10 0x20B5270, MaxTeamSize above 1): StartEndGamePhaseTeam, which
+            // puts the whole team in WinningPlayerList, places it and tells each of its players (ClientNotifyTeamWon,
+            // ClientFinishedInteractionInZone), then EndGamePhaseShared, all StartEndGamePhase does without a winner. It does
+            // nothing for a team outside the playlist's, hence the place asked after.
+            if (bTeamWin && WinnerState && Finder::ResolveStartEndGamePhaseTeamLive())
+            {
+                Natives::AFortGameModeAthena_StartEndGamePhaseTeam(Athena, static_cast<uint8_t>(WinnerState->TeamIndex), WinnerState, 1, FinisherPawn, FinishingWeapon, DeathCause);
+                if (static_cast<int32_t>(WinnerState->Place) == 1)
+                {
+                    Natives::AFortGameModeAthena_StartEndGamePhase(Athena, nullptr, nullptr, nullptr, EDeathCause::GetUnspecified());
+                    return;
+                }
+            }
             Natives::AFortGameModeAthena_StartEndGamePhase(Athena, Winner, FinisherPawn, FinishingWeapon, DeathCause);
-            // StartEndGamePhase is the solo win: only the winner hears of it (ClientNotifyWon). The game's team placement
-            // (5.10 0xBDCD70) tells every player of the winning team, alive or out (CoreV2 #378: a duo's other player had
+            // Without it (before 12.50), StartEndGamePhase is the solo win: only the winner hears of it (ClientNotifyWon). The
+            // game's team placement (5.10 0xBDCD70) tells every player of the winning team, alive or out (CoreV2 #378: a duo's other player had
             // no Victory Royale and kept moving); their clients then play the slow motion from the game state's
             // OnRep_WinningPlayerState (0xBCF480: a winner's player state that isn't their own), the finisher's from
             // its notice. From 4.4, where the notice takes the finisher.

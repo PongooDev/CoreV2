@@ -1579,6 +1579,20 @@ static TArray<FPlace> Innermost(const TArray<FPlace>& Places)
     return Result;
 }
 
+// What the warmup's player starts take up.
+static FBox FindWarmupStarts(const FWorldData& Data)
+{
+    FBox Starts;
+    for (const FActorClass& Class : Data.ActorClasses)
+    {
+        for (int32_t Index = 0; Class.Name.Equals(L"FortPlayerStartWarmup") && Index < Class.Locations.Num(); ++Index)
+        {
+            Starts += Class.Locations[Index];
+        }
+    }
+    return Starts;
+}
+
 static void SortByPosition(TArray<FPlace>& Places)
 {
     // Stable: places at the same position keep their order, as the std::sort this was (insertion sort at these counts) kept them.
@@ -2377,14 +2391,7 @@ static bool ResolveByName(const AFortPoiVolume* Volume, const FSubject& Subject,
     if (bBiome && Data.HasQuestLocations() && Key.Equals(L"starterisland"))
     {
         // Where the warmup's player starts are (12.61's own is 1,700 from their middle, 42,000 across).
-        FBox Starts;
-        for (const FActorClass& Class : Data.ActorClasses)
-        {
-            for (int32_t Index = 0; Class.Name.Equals(L"FortPlayerStartWarmup") && Index < Class.Locations.Num(); ++Index)
-            {
-                Starts += Class.Locations[Index];
-            }
-        }
+        const FBox Starts = FindWarmupStarts(Data);
         if (Starts.IsValid)
         {
             const FVector Stand(Starts.GetCenter().X, Starts.GetCenter().Y, Starts.Min.Z);
@@ -2853,6 +2860,8 @@ static bool FindEndOfPlace(const AFortPoiVolume* Volume, const TArray<FString>& 
 // - 13.20's Athena.Location.Quest.SmokeStack.Bottom (two, 44 m across; Season 13's quest for landing a Choppa at Steamy
 //   Stacks): the updraft actors in its two cooling towers. Nothing names a smoke stack there, so this rests on the quest's
 //   place and on there being two of them.
+// - 15.10's Athena.Quests.Location.TomatoShrine (two, near Pizza Pit and the Pizza Food Truck; "Ignite and dance at a Tomato Shrine"):
+//   the shrines' fire pots, in the quest's own overlay levels. The food truck's is the first by position and its volume the second by name.
 static bool FindSameTagActors(const AFortPoiVolume* Volume, const FWorldData& Data, FResolved& Resolved)
 {
     if (Volume->LocationTags.Num() == 0)
@@ -2863,7 +2872,8 @@ static bool FindSameTagActors(const AFortPoiVolume* Volume, const FWorldData& Da
     const TArray<const AFortPoiVolume*>* Same = Data.SameTag.Find(TagName);
     const bool bVat = TagName == FName(L"Athena.Quests.Location.SlurpVat");
     const bool bStack = TagName == FName(L"Athena.Location.Quest.SmokeStack.Bottom");
-    if (!Same || (!bVat && !bStack))
+    const bool bShrine = TagName == FName(L"Athena.Quests.Location.TomatoShrine");
+    if (!Same || (!bVat && !bStack && !bShrine))
     {
         return false;
     }
@@ -2882,7 +2892,8 @@ static bool FindSameTagActors(const AFortPoiVolume* Volume, const FWorldData& Da
     }
     for (const FActorClass& Class : Data.ActorClasses)
     {
-        for (int32_t Index = 0; bStack && Class.Name.Equals(L"BGA_Vortex_Area_Effect_CoolingTower_C") && Index < Class.Locations.Num(); ++Index)
+        const bool bIsOne = bStack ? Class.Name.Equals(L"BGA_Vortex_Area_Effect_CoolingTower_C") : bShrine && Class.Name.Equals(L"B_TomatoHead_TomatoFirePot_C");
+        for (int32_t Index = 0; bIsOne && Index < Class.Locations.Num(); ++Index)
         {
             Places.Add({ Class.Name, FBox(Class.Locations[Index], Class.Locations[Index]), Class.Locations[Index] });
         }
@@ -2893,9 +2904,10 @@ static bool FindSameTagActors(const AFortPoiVolume* Volume, const FWorldData& Da
         return false;
     }
     SortByPosition(Places);
-    Resolved.Places.Add(Places[Rank]);
+    const int32_t Turn = bShrine ? Places.Num() - 1 - Rank : Rank;
+    Resolved.Places.Add(Places[Turn]);
     Resolved.bPivot = bVat;
-    Resolved.Source = FString::Printf(L"%s, no. %d of %d by position, at %s", *Places[Rank].Name, Rank + 1, Places.Num(), *Describe(Places[Rank].Origin));
+    Resolved.Source = FString::Printf(L"%s, no. %d of %d by position, at %s", *Places[Turn].Name, Turn + 1, Places.Num(), *Describe(Places[Turn].Origin));
     Resolved.bFromLandmark = true;
     Resolved.Kind = L"actor names";
     return true;
@@ -2976,6 +2988,8 @@ static bool FindQuestMesh(const AFortPoiVolume* Volume, const FWorldData& Data, 
 // - Athena.Quests.Vault.DoomsDomain (quest_s14_w7_q03, "Enter the Vault in Doom's Domain"): the inside of the Vault of Doom.
 // - Athena.Quests.Location.TomatoHouse.Lettuce.* (quest_s14_w7_q05, "Discover Tony Stark's hidden Lake House laboratory"; any of the
 //   four counts): the rooms of the cellar under the Stark Lake House.
+// And 15.10's Athena.Location.Quest.EmpBox (FortPoiVolume_Quest_EmporersBox): the emperor's box of the Colossal Coliseum, where its two
+// thrones are.
 static bool FindQuestRoom(const AFortPoiVolume* Volume, const FWorldData& Data, FResolved& Resolved)
 {
     const auto HasTag = [Volume](const wchar_t* Tag) { return Volume->LocationTags.GameplayTags.Contains(FGameplayTag(FName(Tag))); };
@@ -2990,6 +3004,25 @@ static bool FindQuestRoom(const AFortPoiVolume* Volume, const FWorldData& Data, 
         Resolved.Source = FString::Printf(L"the vault behind Doom's keycard lock at %s", *Describe(Vault.GetCenter()));
         Resolved.bFromLandmark = true;
         Resolved.Kind = L"actor names";
+        return true;
+    }
+    if (HasTag(L"Athena.Location.Quest.EmpBox"))
+    {
+        const FActorClass* const Thrones = Data.ActorClasses.FindByPredicate([](const FActorClass& Class) { return Class.Name.Equals(L"Apollo_Coliseum_Chair_01_C"); });
+        if (!Thrones || Thrones->Locations.Num() == 0)
+        {
+            return false;
+        }
+        FBox Seats;
+        for (const FVector& Location : Thrones->Locations)
+        {
+            Seats += Location;
+        }
+        const FVector Middle = Seats.GetCenter();
+        Resolved.Places.Add({ Thrones->Name, FBox(Middle, Middle), Middle });
+        Resolved.Source = FString::Printf(L"the middle of the Coliseum's %d thrones at %s", Thrones->Locations.Num(), *Describe(Middle));
+        Resolved.bFromLandmark = true;
+        Resolved.Kind = L"actor classes";
         return true;
     }
     // The middles of the rooms in the house's own frame, as the walls and doorways of Apollo_5x5_SL_House_a's cellar have them. Nothing in
@@ -3235,6 +3268,15 @@ static bool FindSeason12Place(const FPlaceQuery& Query, FResolved& Resolved, FSt
     if (!Query.Data.HasQuestLocations() || !Query.OwnLocation || Query.bOwnGrown)
     {
         return false;
+    }
+    // 15.00 moved the starter island to the other side of the sea and kept its volume's size: its warmup starts tell.
+    if (Query.Volume->LocationTags.GameplayTags.Contains(FGameplayTag(FName(L"Athena.Location.Biome.StarterIsland"))))
+    {
+        const FBox Starts = FindWarmupStarts(Query.Data);
+        if (Starts.IsValid && std::hypot(Starts.GetCenter().X - Query.OwnLocation->X, Starts.GetCenter().Y - Query.OwnLocation->Y) > Query.OwnMargin)
+        {
+            return false;
+        }
     }
     Resolved.Places.Add({ L"12.61's volume", FBox(*Query.OwnLocation, *Query.OwnLocation), *Query.OwnLocation });
     Resolved.Source = FString::Printf(L"where 12.61 has it, at %s", *Describe(*Query.OwnLocation));
@@ -3560,8 +3602,38 @@ static bool FindCharacterPlace(const FPlaceQuery& Query, FResolved& Resolved, FS
         return false;
     }
     Resolved.Kind = L"its character's path";
+    if (!AFortAthenaPatrolPath::StaticClass() || !AFortAthenaPatrolPath::HasGameplayTags())
+    {
+        Reason = L"the build's patrol paths have no tags";
+        return true;
+    }
     const TArray<FBox>* const Named = Query.Data.PlacedPlaces.Find(TagName.Mid(Part + CharacterPart.Len()).ToLower());
-    if (!Named || !AFortAthenaPatrolPath::StaticClass() || !AFortAthenaPatrolPath::HasGameplayTags())
+    // 15.10's five Snowmando volumes are named for him, not for a place (Athena.Location.UnNamedPOI.Tandem.Snomando): one round
+    // each of his five paths, by the turn of their names.
+    const TArray<const AFortPoiVolume*>* const Same = Named ? nullptr : Query.Data.SameTag.Find(Query.Volume->LocationTags.GameplayTags[0].TagName);
+    if (Same)
+    {
+        const FGameplayTag OwnTag(FName(*(L"Athena.AI.SpawnLocation.Tandem." + TagName.Mid(Part + CharacterPart.Len()))));
+        TArray<const AActor*> Own;
+        for (AActor* Path : GetActorsOf<AFortAthenaPatrolPath>(Query.Data.World, Query.Data.OnlyLevel))
+        {
+            if (Path && static_cast<AFortAthenaPatrolPath*>(Path)->GameplayTags.GameplayTags.Contains(OwnTag))
+            {
+                Own.Add(Path);
+            }
+        }
+        const int32_t Turn = Same->Find(Query.Volume);
+        if (Own.Num() == Same->Num() && Turn >= 0)
+        {
+            Sort(Own.GetData(), Own.Num(), [](const AActor& A, const AActor& B) { return FCString::Strcmp(*A.GetName(), *B.GetName()) < 0; });
+            const FVector Location = const_cast<AActor*>(Own[Turn])->GetTransform().Translation;
+            Resolved.Places.Add({ Own[Turn]->GetName(), FBox(Location, Location), Location });
+            Resolved.Source = FString::Printf(L"its character's own patrol path %s at %s", *Own[Turn]->GetName(), *Describe(Location));
+            Resolved.bFromLandmark = true;
+            return true;
+        }
+    }
+    if (!Named)
     {
         Reason = L"the place its character is met near isn't placed";
         return true;

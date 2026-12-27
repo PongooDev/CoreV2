@@ -40,6 +40,18 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
 
+bool ABuildingSMActor::CanBeEditedInto(UClass* NewBuildingClass) const
+{
+    // Every piece an edit makes can be edited again, so it has a pattern, and it keeps the old one's material. The client
+    // picks the class from the tiles it cut, which the server isn't told.
+    const ABuildingSMActor* NewDefault = NewBuildingClass && NewBuildingClass->IsChildOf(StaticClass()) ? Cast<ABuildingSMActor>(NewBuildingClass->GetDefaultObject()) : nullptr;
+    if (!NewDefault)
+    {
+        return false;
+    }
+    return !Member_EditModePatternData.IsAvailable() || !EditModePatternData || (NewDefault->EditModePatternData && NewDefault->ResourceType == ResourceType);
+}
+
 AFortWorldManager* ABuildingSMActor::GetWorldManager() const
 {
     UWorld* World = GetWorld();

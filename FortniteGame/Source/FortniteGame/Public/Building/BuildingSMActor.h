@@ -67,9 +67,14 @@ class ABuildingSMActor : public ABuildingActor
     DefineUnrealClass(ABuildingSMActor, FortniteGame)
 
 public:
+    // Core's: whether an edit of this piece can end in NewBuildingClass.
+    bool CanBeEditedInto(UClass* NewBuildingClass) const;
+
     DefineUStructArrayProperty(FTierMeshSets, AlternateMeshes)
     DefineUProperty(int32_t, AltMeshIdx)
     DefineUProperty(EFortResourceType, ResourceType)
+    // The tile pattern the piece is edited from (a UBuildingEditModeMetadata): SupportsEditing (15.10 0x23D2E40) needs one.
+    DefineUProperty(UObject*, EditModePatternData)
     DefineUProperty(ELootQuotaLevel, MaximumQuotaLevelBound)
     DefineBitfieldUProperty(bCanSpawnAtLowerQuotaLevels)
     DefineUProperty(FName, DestructionLootTierGroup)

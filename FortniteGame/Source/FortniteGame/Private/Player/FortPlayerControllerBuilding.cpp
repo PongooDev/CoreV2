@@ -502,6 +502,11 @@ void AFortPlayerController::ServerEditBuildingActor_Implementation(ABuildingSMAc
     {
         return;
     }
+    if (!Building->CanBeEditedInto(NewBuildingClass))
+    {
+        UE_LOG(LogFortBuilding, Warning, TEXT("%s's edit of %s asks for %s, refused"), *GetName(), *Building->GetName(), NewBuildingClass ? *NewBuildingClass->GetName() : TEXT("(no class)"));
+        return;
+    }
 
     SetEditingPlayer(Building, nullptr);
     // Replacement type 1 (edited): the new piece takes the old one's place and team (ReplaceBuildingActor, 1.8.1 0x4A3760).

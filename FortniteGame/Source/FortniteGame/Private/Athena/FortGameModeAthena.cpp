@@ -4487,7 +4487,7 @@ static void ApplyMatchPlaylist(AFortGameModeAthena* Athena)
     const int32_t Previous = TablesPlaylistId;
     TablesPlaylistId = PlaylistId;
     void SM1Begin(UWorld* World); // TEST ONLY (nplay)
-    if (!wcsstr(GetCommandLineW(), L"-DPBoss")) { SM1Begin(Athena->GetWorld()); }
+    if (!wcsstr(GetCommandLineW(), L"-DPBoss") || Configuration::Get().bBotMatch) { SM1Begin(Athena->GetWorld()); }
     RebuildFlightPathsFor(Athena, PlaylistId, Previous);
     Athena->ApplyPlaylistDataTables();
     RestoreRangedWeaponRows(PlaylistId);
@@ -7316,7 +7316,7 @@ bool AFortGameModeAthena::ReadyToStartMatch_Implementation()
     {
         return false;
     }
-    if (bBossPlain) { return false; } // TEST ONLY: the manager is made, the levels are in, no match
+    if (bBossPlain && !bBotMatch) { return false; } // TEST ONLY: the manager is made, the levels are in, no match
     if (bBotMatch)
     {
         if (!AreAdditionalPlaylistLevelsFoundationsVisible(GameState))

@@ -150,6 +150,8 @@ namespace
     // 15.00 (Chapter 2 Season 5). What the file does from there on only is gated by it, so the earlier builds' volumes, checked
     // against Epic's own, stay where they are.
     constexpr uint32_t Season15Changelist = 14835335;
+    // 15.10 (two PC builds, CL-14937640 the first).
+    constexpr uint32_t Snowdown2020Changelist = 14937640;
 
     // A place in the world the data ties to a subject.
     struct FPlace
@@ -3279,8 +3281,10 @@ static bool FindSeason12Place(const FPlaceQuery& Query, FResolved& Resolved, FSt
             return false;
         }
     }
-    Resolved.Places.Add({ L"12.61's volume", FBox(*Query.OwnLocation, *Query.OwnLocation), *Query.OwnLocation });
-    Resolved.Source = FString::Printf(L"where 12.61 has it, at %s", *Describe(*Query.OwnLocation));
+    // 15.10's own rows come first there, and it keeps few of the older ones' volumes.
+    const bool bSnowdown = Packed::Changelist() >= Snowdown2020Changelist;
+    Resolved.Places.Add({ bSnowdown ? L"Epic's volume" : L"12.61's volume", FBox(*Query.OwnLocation, *Query.OwnLocation), *Query.OwnLocation });
+    Resolved.Source = FString(bSnowdown ? L"where Epic's server level has it, at " : L"where 12.61 has it, at ") + Describe(*Query.OwnLocation);
     Resolved.bFromLandmark = true;
     Resolved.bPivot = true;
     Resolved.Kind = L"12.61's own transforms";
@@ -3459,13 +3463,14 @@ static bool FindLevelNames(const FPlaceQuery& Query, FResolved& Resolved, FStrin
 
 // 15.00's three surface hubs (Athena.Location.UnNamedPOI.SurfaceHubIO.D1): brushes of 80 by 80 by 10 units scaled some 45 times,
 // each axis by its own amount, which the one saved size doesn't give. At the mean of the three the box is above the hub's roof, as
-// the brush lies below its actor. So each is the box of the plot its map entry stands on, the hub's own level (Apollo_5x9_accessHub_a).
+// the brush lies below its actor. So each is the box of the plot its map entry stands on, the hub's own level (Apollo_5x9_accessHub_a),
+// unless the volume's own scales are known (15.10).
 static bool FindSurfaceHub(const FPlaceQuery& Query, FResolved& Resolved, FString& Reason)
 {
     FVector Marked;
     FString MarkedSource;
     bool bPivot = false;
-    if (!HasTagUnder(Query.Volume, L"Athena.Location.UnNamedPOI.SurfaceHubIO.") || !FindQuestIndicatorLocation(Query.Volume, Query.Data, Marked, bPivot, MarkedSource))
+    if (Query.OwnLocation || !HasTagUnder(Query.Volume, L"Athena.Location.UnNamedPOI.SurfaceHubIO.") || !FindQuestIndicatorLocation(Query.Volume, Query.Data, Marked, bPivot, MarkedSource))
     {
         return false;
     }
@@ -3870,6 +3875,41 @@ static const FSeason12Transform Season14Transforms[] =
     { L"Athena.Location.Biome.Farmland", FVector(18046.0f, 20386.002f, 10000.0f), 3364988400.0f, true, FVector(35328.0f, 43520.0f, 4096.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
 };
 
+// The same from 15.10's server level: the volumes the rules find no place for, or one that shares little with Epic's. A streamed level's own
+// plot has its volume beside the tree or the character, not in the plot's middle; the dances and Doom's vault are Season 14's, whose things are
+// gone; and the surface hubs' and the Viking ship's scales aren't one number for all three axes (the ship's place is the build's own).
+static const FSeason12Transform Snowdown2020Transforms[] =
+{
+    { L"Athena.Location.POI.Tandem.PleasantPark", FVector(1024.0f, 1024.0f, 1024.0f), 12582912.0f, true, FVector(83932.0f, -15420.0f, -1060.0f), 90.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.POI.Tandem.RetailRow", FVector(1596.0f, 1280.0f, 1024.0f), 20936768.0f, true, FVector(-23108.0f, 91484.0f, 7848.0f), 90.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.POI.Tandem.WeepingWoods", FVector(1596.0f, 1596.0f, 1024.0f), 24572032.0f, true, FVector(-45496.0f, -48836.0f, -2496.0f), 90.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.Quest.EmpBox", FVector(1024.0f, 1024.0f, 512.0f), 9437184.0f, true, FVector(31216.0f, 39196.0f, -256.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.Quest.SmokeStack.Bottom", FVector(2200.0002f, 2200.0005f, 5000.0f), 138720000.0f, true, FVector(79920.6f, 100843.9f, -4881.6f), 0.0f, FVector(1.0f, 1.0f, 1.0f), L"FortPoiVolume_Quest_SmokeStack_Bottom_02" },
+    { L"Athena.Location.Quest.SmokeStack.Bottom", FVector(2200.0002f, 2200.0005f, 5000.0f), 138720000.0f, true, FVector(88563.1f, 96750.6f, -4881.7f), 0.0f, FVector(1.0f, 1.0f, 1.0f), L"FortPoiVolume_Quest_SmokeStack_Bottom_01" },
+    { L"Athena.Location.UnNamedPOI.ArenaFloor03", FVector(3719.3684f, 4298.3154f, 2000.0f), 61992700.0f, true, FVector(32628.2f, 41525.8f, -88.0f), 0.0f, FVector(0.74f, 0.47f, 0.98f) },
+    { L"Athena.Location.UnNamedPOI.CarMan", FVector(2000.0002f, 2000.0002f, 7500.0f), 257000000.0f, true, FVector(32480.0f, 124864.0f, -6752.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.UnNamedPOI.Outpost.Alpha", FVector(3000.0005f, 3070.4004f, 2500.0f), 53792750.0f, true, FVector(58164.0f, 111440.0f, -2296.0f), 0.0f, FVector(0.625f, 0.625f, 1.0f) },
+    { L"Athena.Location.UnNamedPOI.Outpost.Delta", FVector(3000.0005f, 3000.0005f, 12500.0f), 653125000.0f, true, FVector(-83008.0f, 85656.0f, 9344.0f), -90.0f, FVector(0.625f, 0.625f, 1.0f) },
+    { L"Athena.Location.UnNamedPOI.Tandem.PowerDam", FVector(1596.0f, 1280.0f, 1024.0f), 20936774.0f, true, FVector(-88296.0f, -6232.0f, 2392.0f), 90.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.UnNamedPOI.Tandem.RadioStation", FVector(1024.0f, 1024.0f, 1024.0f), 12582912.0f, true, FVector(87356.0f, 40360.0f, 2384.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Quests.Location.HolidayTree.DirtyDocks", FVector(750.0f, 750.0f, 750.0f), 6750000.0f, true, FVector(19800.0f, 110120.0f, -1136.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Quests.Location.HolidayTree.FrenzyFarm", FVector(750.0f, 750.0f, 750.0f), 6750000.0f, true, FVector(61864.0f, 50296.0f, -672.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Quests.Location.HolidayTree.HollyHedges", FVector(750.0f, 750.0f, 750.0f), 6750000.0f, true, FVector(-6712.0f, -79600.0f, -1016.0f), -90.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Quests.Location.HolidayTree.MistyMeadows", FVector(750.0f, 750.0f, 750.0f), 6750000.0f, true, FVector(-85968.0f, 28008.0f, 1728.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Quests.Location.HolidayTree.PleasantPark", FVector(750.0f, 750.0f, 750.0f), 6750006.0f, true, FVector(63232.0f, -18320.0f, -1568.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Quests.Location.TomatoShrine", FVector(250.0f, 500.0f, 150.0f), 1340000.0f, true, FVector(51693.0f, 54042.0f, -177.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f), L"FortPoiVolume_Quest_TomatoShrine_PizzaPit" },
+    { L"Athena.Quests.Location.TomatoShrine", FVector(500.0f, 500.0f, 150.0f), 2090000.0f, true, FVector(-98857.0f, -17577.0f, 202.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f), L"FortPoiVolume_Quest_TomatoShrine_PizzaTruck" },
+    { L"Athena.Quests.SentDance.01", FVector(210.0f, 210.0f, 210.0f), 529200.0f, true, FVector(-31180.0f, 11384.0f, 6700.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Quests.SentDance.03", FVector(210.0f, 210.0f, 210.0f), 529200.0f, true, FVector(-32088.0f, 19684.0f, 6300.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Quests.SentDance.04", FVector(210.0f, 210.0f, 210.0f), 876643.7f, true, FVector(-40284.0f, 18888.0f, 4892.0f), 40.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Quests.Vault.DoomsDomain", FVector(727.0012f, 741.33936f, 202.34149f), 4476223.5f, true, FVector(55296.0f, -16384.0f, -3264.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Quests.Wasabi.HeadActivate", FVector(300.0f, 300.0f, 300.0f), 1227512.0f, true, FVector(-36597.6f, 22664.6f, 6398.0f), -5.911f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.UnNamedPOI.SurfaceHubIO.D1", FVector(42.4f, 41.120018f, 4.7267456f), 27148564.0f, true, FVector(96204.0f, -30414.0f, 2371.0f), 0.0f, FVector(30.0f, 25.0f, 85.3125f) },
+    { L"Athena.Location.UnNamedPOI.SurfaceHubIO.E6", FVector(38.13334f, 36.00001f, 4.7267456f), 20209880.0f, true, FVector(-40884.0f, 6066.0f, 5955.0f), 0.0f, FVector(30.0f, 25.0f, 85.3125f) },
+    { L"Athena.Location.UnNamedPOI.SurfaceHubIO.F4", FVector(38.13333f, 36.000015f, 4.7267456f), 23731876.0f, true, FVector(28748.0f, 41394.0f, 579.0f), 0.0f, FVector(30.0f, 25.0f, 85.3125f) },
+    { L"Athena.Location.UnNamedPOI.VikingShip", FVector(10144.0f, 9916.0f, 3648.0f), 123870540.0f, false, FVector(0.0f, 0.0f, 0.0f), 0.0f, FVector(0.2630092f, 0.3274298f, 1.0f) },
+};
+
 // Whether a quest volume with 12.61's brush was saved larger than there. 13.20 did that to NoSwimming.07 when it became
 // Athena.Quests.Location.WaterfallGorge.Bottom too, where Quest_S13_Style_SandCastle_02's dive ends: a player has five seconds
 // from the top (GE_Quest_S13_Sandcastle_Gorge). Round 12.61's middle, and as flat as there, it reaches the foot of the fall
@@ -3896,6 +3936,16 @@ static const FSeason12Transform* FindSeason12Transform(const AFortPoiVolume* Vol
             && (Transform.SavedSize == 0.0f ? Size > 0.0f : FMath::Abs(Size - Transform.SavedSize) <= Transform.SavedSize * 0.0001f || HasGrownSinceSeason12(Volume, Transform));
         return bBrush && (!Transform.Name || Volume->GetName().Equals(Transform.Name)) && Volume->LocationTags.GameplayTags.Contains(FGameplayTag(FName(Transform.Tag)));
     };
+    if (Packed::Changelist() >= Snowdown2020Changelist)
+    {
+        for (const FSeason12Transform& Transform : Snowdown2020Transforms)
+        {
+            if (IsItsOwn(Transform))
+            {
+                return &Transform;
+            }
+        }
+    }
     if (Packed::Changelist() >= Season15Changelist)
     {
         for (const FSeason12Transform& Transform : Season14Transforms)

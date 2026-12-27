@@ -110,7 +110,7 @@ public:
     DefineUStructProperty(FScalableFloat, VendingMachineRarityCount)
     static bool HasVendingMachines() { return Member_VendingMachineClass.IsAvailable() && Member_VendingMachineRarityCount.IsAvailable(); }
     // The weapon upgrade bench (from 11.00; B_Athena_Wumba_C) and the chance that a placed one stands (AthenaGameData's
-    // Default.Wumba.SpawnChance: 1 from 12.61 to 14.10, 0 in the game data of 13.30's Unvaulted, Snipers, Blitz, One Shot,
+    // Default.Wumba.SpawnChance: 1 on 12.61 to 14.60, 0 in the game data of 13.30's Unvaulted, Snipers, Blitz, One Shot,
     // High Explosives, Solid Gold and others, and 0 in every table of 15.00 and 15.10).
     DefineUProperty(UClass*, WeaponUpgradeMachineClass)
     DefineUStructProperty(FScalableFloat, WeaponUpgradeMachineSpawnChance)

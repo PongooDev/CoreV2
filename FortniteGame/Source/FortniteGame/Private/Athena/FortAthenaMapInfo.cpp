@@ -4,6 +4,7 @@
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
 #include "Building/BuildingItemCollectorActor.h"
+#include "Conversation/FortConversationTaskNode.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/World.h"
 #include "Finder.h"
@@ -474,12 +475,13 @@ static bool ShouldSpawnWeaponUpgradeMachine(const AFortAthenaMapInfo* MapInfo)
     const float Value = SpawnChance.GetValueAtLevel(0.0f);
     if (Value <= 0.0f)
     {
-        // A row that reads 0 means no bench, in the base game data too: AthenaGameData has 1 from 12.61 to 14.10, and 0 on
-        // 15.00 and 15.10, where no playlist's table raises it (Season 5's characters sell the upgrades instead). Without
-        // the row the benches stand.
+        // Where characters sell the upgrades (from 15.00) a row that reads 0 means no bench, in the base game data too:
+        // AthenaGameData has 1 on 12.61 to 14.60 and 0 on 15.00 and 15.10, where no playlist's table raises it. Before
+        // that only a playlist's 0 over a base above 0 counts, as the base value on 11.00 to 12.50 isn't known.
         const FCurveTableRowHandle& Row = SpawnChance.Curve;
         float RowValue = 0.0f;
-        return !Row.Eval(0.0f, &RowValue, L"ShouldSpawnWeaponUpgradeMachine");
+        const bool bRetired = UFortConversationTaskNode_UpgradeItem::StaticClass() && Row.Eval(0.0f, &RowValue, L"ShouldSpawnWeaponUpgradeMachine");
+        return !bRetired && !AFortAthenaMapInfo::IsZeroedByPlaylist(SpawnChance);
     }
     const float Chance = Value > 1.0f ? Value / 100.0f : Value;
     return Chance >= 1.0f || FMath::FRand() < Chance;

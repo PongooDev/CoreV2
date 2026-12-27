@@ -128,7 +128,7 @@ static FName DirectStatObjective;
 static bool bInTimedDamageFlush = false;
 // Set while SendBuildingDamageEvent sends its event: only an objective that names a Building.Type takes it.
 static bool bSendingBuildingDamage = false;
-// Set while FlushDamageDone sends the damage recorded against a building: only a row that names one of RecordedBuildingTags takes it.
+// Set while FlushDamageDone sends the damage recorded against a building: only a row or inline stat that names one of RecordedBuildingTags takes it.
 static bool bSendingRecordedBuildingDamage = false;
 
 // The target tags by which a recorded entry is a building's that a row asks for: an opponent's structure, or a supply drop
@@ -1284,12 +1284,10 @@ static bool InlineStatMatches(const FFortQuestObjectiveStat& Stat, uint8_t Type,
     return true;
 }
 
-// Whether the inline stat asks for a target of some Building.Type (13.00's feat_damage_dumpster_fire,
-// Building.Type.Prop.Hiding.Dumpster, and feat_damage_structure_burning_flaregun, Building.Type.Player).
-static bool AsksForBuildingType(const FFortQuestObjectiveStat& Stat)
+// Whether the inline stat asks for a target with one of the tags or a child of one.
+static bool AsksForTarget(const FFortQuestObjectiveStat& Stat, const FGameplayTagContainer& Tags)
 {
-    const FGameplayTag BuildingType{ FName(L"Building.Type", FNAME_Find) };
-    if (!BuildingType.IsValid() || !FFortQuestObjectiveStat::HasTagConditions())
+    if (Tags.Num() == 0 || !FFortQuestObjectiveStat::HasTagConditions())
     {
         return false;
     }
@@ -1303,7 +1301,20 @@ static bool AsksForBuildingType(const FFortQuestObjectiveStat& Stat)
             Asked.AddTag(Entry.Tag);
         }
     }
-    return Asked.HasTag(BuildingType);
+    return Asked.HasAny(Tags);
+}
+
+// 13.00's feat_damage_dumpster_fire (Building.Type.Prop.Hiding.Dumpster) and feat_damage_structure_burning_flaregun
+// (Building.Type.Player).
+static bool AsksForBuildingType(const FFortQuestObjectiveStat& Stat)
+{
+    FGameplayTagContainer Tags;
+    const FGameplayTag BuildingType{ FName(L"Building.Type", FNAME_Find) };
+    if (BuildingType.IsValid())
+    {
+        Tags.AddTag(BuildingType);
+    }
+    return AsksForTarget(Stat, Tags);
 }
 
 TArray<TPair<FName, FGameplayTag>> UFortQuestManager::GetObjectivePlaces(UObject* QuestDefinition)
@@ -1348,7 +1359,7 @@ static const FFortQuestObjectiveStat* MatchingInlineStat(FFortMcpQuestObjectiveI
     TStructArray<FFortQuestObjectiveStat>& Stats = Objective.InlineObjectiveStats;
     for (int32_t Index = 0; Index < Stats.Num(); ++Index)
     {
-        if (bSendingRecordedBuildingDamage || (bSendingBuildingDamage && !AsksForBuildingType(Stats[Index])))
+        if ((bSendingRecordedBuildingDamage && !AsksForTarget(Stats[Index], RecordedBuildingTags())) || (bSendingBuildingDamage && !AsksForBuildingType(Stats[Index])))
         {
             continue;
         }
@@ -3940,10 +3951,11 @@ static void FlushDamageDone(UFortQuestManager* QuestManager, AFortPawn* Pawn)
     const FGameplayTag VehicleTag{ FName(L"Athena.Vehicle") };
     // A vehicle's entry is only there with an opponent in it (AFortAthenaVehicle's damage handling, 0x1363690). An
     // opponent's building has one of its own (Building.Resource is one of UFortGameData's DamageDoneTargetQuest_AllowedTags),
-    // with the hit's tags: Season 10's "structures with a minigun" and Season 11's "with explosives" (10.30 to 12.61's rows;
-    // no challenge 13.00 on gives asks for one). So has a falling supply drop: Season 10's Shootout At Sundown mission and
-    // Season 11's week 7.
-    const FGameplayTagContainer BuildingTags = FFortQuestObjectiveStat::HasTagConditions() ? FGameplayTagContainer() : RecordedBuildingTags();
+    // with the hit's tags: Season 10's "structures with a minigun" and Season 11's "with explosives" (rows), Season 15's
+    // "explosive damage to structures" and "melee damage to structures" (inline stats). The build records a player's
+    // building of another team, not the world's walls or one's own team's (15.00 0x22F6820 calls slot 0xDD0, 0x2AF4A10).
+    // So has a falling supply drop: Season 10's Shootout At Sundown mission and Season 11's week 7.
+    const FGameplayTagContainer BuildingTags = RecordedBuildingTags();
     for (const FDamageDoneTargetInfo& Target : Targets)
     {
         const bool bBuilding = Target.TrackedTargetTags.HasAny(BuildingTags);

@@ -166,6 +166,11 @@ private:
     static inline UFunction* HandlePlayerStartDBNOFunction = nullptr;
 
     // Swaps PreReplication's slot where the build's own doesn't copy the tags or the cues.
+    // 21.40's name; stripped in every client. AFortPlayerPawn has the virtual, the Athena pawn an override.
+    void PerformSupplementalKillVolumeSweep();
+    static void PerformSupplementalKillVolumeSweepHK(AFortPlayerPawnAthena* This);
+    static void HookSupplementalKillVolumeSweep();
+
     static void HookPreReplication();
     static void PreReplicationHK(AFortPlayerPawnAthena* This, IRepChangedPropertyTracker& ChangedPropertyTracker);
     static inline bool bCopyReplicationTags = false;

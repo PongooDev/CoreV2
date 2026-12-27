@@ -1011,6 +1011,11 @@ namespace Finder
     // AFortPlayerController::DropCarriedObject's stripped last call, UFortHeldObjectComponent::DropHeldObject (21.40
     // 0x14AB35AFB), null where it isn't found.
     uint8_t* DropCarriedObjectDropHeldObjectCall();
+    // The slot of AFortPlayerPawn::PerformSupplementalKillVolumeSweep (21.40's name) where AFortPlayerPawnAthena's is
+    // stripped, or -1. OutPreviousPosition: the unreflected FVector it sweeps from.
+    int32_t PerformSupplementalKillVolumeSweepIndex(ptrdiff_t& OutPreviousPosition);
+    // The slot of AKillZVolume::ActorEnteredVolume (APhysicsVolume's), or -1.
+    int32_t ActorEnteredVolumeIndex();
     // The same stripped call in AFortPlayerControllerAthena::FixupInvalidRespawnStats, which the respawn invalidation
     // watcher reaches once a waiting player's respawn is no longer allowed: read through the watcher's start that
     // StrippedAthenaPawnDiedIndex resolved (its first lea is the watcher, whose last branch is FixupInvalidRespawnStats).

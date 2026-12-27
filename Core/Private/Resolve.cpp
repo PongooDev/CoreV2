@@ -22234,6 +22234,63 @@ uint8_t* Finder::DropCarriedObjectDropHeldObjectCall()
     return reinterpret_cast<uint8_t*>(Found);
 }
 
+int32_t Finder::PerformSupplementalKillVolumeSweepIndex(ptrdiff_t& OutPreviousPosition)
+{
+    // UpdatePreviousPositionAndVelocity(float DeltaSeconds, FVector OldPosition, FVector OldVelocity), which BeginPlay binds
+    // to OnCharacterMovementUpdated, keeps both and tail-jumps to the sweep: 15.10 0x2BE2CE0 "movsd [rcx+1318h], xmm0; ...;
+    // jmp [rax+10B0h]", 15.00 slot 0x216, 14.60 0x215, 14.00 0x20D, 13.00 0x208, 12.21 0x1F5, 11.21 0x1EB.
+    OutPreviousPosition = 0;
+    const UFunction* const Update = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerPawn:UpdatePreviousPositionAndVelocity");
+    const uintptr_t Exec = Update ? reinterpret_cast<uintptr_t>(Update->GetNativeFunc()) : 0;
+    const uintptr_t ExecEnd = Exec && Finder::FunctionStart(Exec) == Exec ? Finder::FunctionEnd(Exec) : 0;
+    const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = ExecEnd ? Finder::DirectCalls(Exec, ExecEnd) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    void** const PawnVTable = CdoVTable(L"/Script/FortniteGame.FortPlayerPawnAthena");
+    for (const auto& [Call, Body] : Calls)
+    {
+        ptrdiff_t Position = 0;
+        for (uintptr_t Site = Body; Site < Body + 0x50 && Site + 0x50 < TextEnd(); ++Site)
+        {
+            if (!Position && Byte(Site) == 0xF2 && Byte(Site + 1) == 0x0F && Byte(Site + 2) == 0x11 && Byte(Site + 3) == 0x81)
+            {
+                Position = *reinterpret_cast<const int32_t*>(Site + 4);
+            }
+            if (Position && Byte(Site) == 0xFF && Byte(Site + 1) == 0xA0)
+            {
+                const int32_t Slot = *reinterpret_cast<const int32_t*>(Site + 2);
+                const uintptr_t Entry = Slot > 0 && Slot < 0x2000 && (Slot & 7) == 0 ? VTableEntry(PawnVTable, Slot / 8) : 0;
+                if (!Entry || !IsStubFunction(Entry))
+                {
+                    return -1;
+                }
+                OutPreviousPosition = Position;
+                return Slot / 8;
+            }
+        }
+    }
+    return -1;
+}
+
+int32_t Finder::ActorEnteredVolumeIndex()
+{
+    // The first slot after AActor's own that AKillZVolume overrides of APhysicsVolume's (15.10: its only one, 0xCC).
+    void** const KillZ = CdoVTable(L"/Script/Engine.KillZVolume");
+    void** const Physics = CdoVTable(L"/Script/Engine.PhysicsVolume");
+    for (int32_t Index = 0x80; KillZ && Physics && Index < 0x180; ++Index)
+    {
+        const uintptr_t Entry = VTableEntry(KillZ, Index);
+        const uintptr_t Super = VTableEntry(Physics, Index);
+        if (!Entry || !Super)
+        {
+            break;
+        }
+        if (Entry != Super)
+        {
+            return Index;
+        }
+    }
+    return -1;
+}
+
 uint8_t* Finder::FixupInvalidRespawnStatsRemovalCall()
 {
     // StartRespawnInvalidationWatcher (12.61 0xFFFF80099AA1B780, 12.00 0xFFFF8008903F8C40, 11.31 0xFFFF8008916C21B0, 10.40

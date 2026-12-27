@@ -7,7 +7,10 @@
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Engine/World.h"
 #include "Finder.h"
+#include "Components/CapsuleComponent.h"
+#include "GameFramework/Character.h"
 #include "GameFramework/PlayerController.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "GameplayEffect.h"
 #include "GameFramework/Controller.h"
 #include "Hooks.h"
@@ -485,9 +488,95 @@ void AFortPlayerPawnAthena::HookPreReplication()
     }
 }
 
+// Unreflected: where the pawn was before its last move (15.10 +0x1318), and AKillZVolume::ActorEnteredVolume's slot.
+static ptrdiff_t PreviousPositionOffset = 0;
+static int32_t ActorEnteredVolumeSlot = -1;
+
+void AFortPlayerPawnAthena::PerformSupplementalKillVolumeSweep()
+{
+#if WITH_SERVER_CODE
+    // 🟡 The body is gone from every client; inferred from its name and its one caller, UpdatePreviousPositionAndVelocity,
+    // after each move. A physics volume is only looked up where a move ends, so a fast pawn can pass through one of the
+    // map's AKillZVolumes under the terrain (Apollo_KillVolumes_*) and be saved from it: the way between is looked at here,
+    // and a volume on it is entered as the engine would (ActorEnteredVolume: FellOutOfWorld).
+    const UCapsuleComponent* const Capsule = static_cast<UCapsuleComponent*>(static_cast<ACharacter*>(static_cast<APawn*>(this))->CapsuleComponent);
+    if (Role != ROLE_Authority || !Capsule || bIsDying)
+    {
+        return;
+    }
+    const float Radius = Capsule->GetScaledCapsuleRadius();
+    const float HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
+    const FVector Start = *reinterpret_cast<const FVector*>(reinterpret_cast<const uint8_t*>(this) + PreviousPositionOffset);
+    const FVector End = GetTransform().GetLocation();
+    const FVector Move = End - Start;
+    // A shorter move can't skip a volume: the capsule touches it at one of the two ends. A longer one than MaxSteps is no
+    // fall but a teleport within the move (2,700 units with the pawn's 42), whose way isn't the pawn's.
+    constexpr int32_t MaxSteps = 64;
+    if (Radius <= 0.0f || Move.SizeSquared() <= FMath::Square(2.0f * Radius) || Move.SizeSquared() > FMath::Square(MaxSteps * Radius))
+    {
+        return;
+    }
+    static UClass* const KillZVolumeClass = FindObject<UClass>(nullptr, L"/Script/Engine.KillZVolume");
+    // A volume's brush is WorldStatic, the first object type.
+    TArray<uint8_t> ObjectTypes;
+    ObjectTypes.Add(0);
+    const FVector Extent(FMath::Abs(Move.X) * 0.5f + Radius, FMath::Abs(Move.Y) * 0.5f + Radius, FMath::Abs(Move.Z) * 0.5f + HalfHeight);
+    if (UKismetSystemLibrary::BoxOverlapActors(reinterpret_cast<UObject*>(this), Start + Move * 0.5f, Extent, ObjectTypes, KillZVolumeClass, TArray<AActor*>()).Num() == 0)
+    {
+        return;
+    }
+    // The ends are the engine's own.
+    const int32_t Steps = static_cast<int32_t>(Move.Size() / Radius);
+    for (int32_t Step = 1; Step < Steps; ++Step)
+    {
+        const TArray<AActor*> Volumes = UKismetSystemLibrary::CapsuleOverlapActors(reinterpret_cast<UObject*>(this), Start + Move * (static_cast<float>(Step) / Steps), Radius, HalfHeight, ObjectTypes,
+            KillZVolumeClass, TArray<AActor*>());
+        if (Volumes.Num() > 0)
+        {
+            AActor* const Volume = Volumes[0];
+            UE_LOG(LogFortPlayerPawnAthena, Log, TEXT("PerformSupplementalKillVolumeSweep: %s passed through %s"), *GetName(), *GetNameSafe(reinterpret_cast<UObject*>(Volume)));
+            reinterpret_cast<void (*)(AActor*, AActor*)>((*reinterpret_cast<void***>(Volume))[ActorEnteredVolumeSlot])(Volume, this);
+            return;
+        }
+    }
+#endif
+}
+
+void AFortPlayerPawnAthena::PerformSupplementalKillVolumeSweepHK(AFortPlayerPawnAthena* This)
+{
+    This->PerformSupplementalKillVolumeSweep();
+}
+
+void AFortPlayerPawnAthena::HookSupplementalKillVolumeSweep()
+{
+#if WITH_SERVER_CODE
+    const int32_t Index = Finder::PerformSupplementalKillVolumeSweepIndex(PreviousPositionOffset);
+    ActorEnteredVolumeSlot = Index >= 0 ? Finder::ActorEnteredVolumeIndex() : -1;
+    UObject* const PawnDefault = ActorEnteredVolumeSlot >= 0 ? StaticClass()->GetDefaultObject(false) : nullptr;
+    void* const Original = PawnDefault ? (*reinterpret_cast<void***>(PawnDefault))[Index] : nullptr;
+    if (!Original)
+    {
+        return;
+    }
+    for (TObjectIterator<UClass> It; It; ++It)
+    {
+        UClass* Class = *It;
+        UObject* ClassDefault = Class->IsChildOf(StaticClass()) ? Class->GetDefaultObject(false) : nullptr;
+        void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+        if (VTable && VTable[Index] == Original)
+        {
+            Hooks::SwapVTable(L"AFortPlayerPawnAthena::PerformSupplementalKillVolumeSweep", VTable, Index, reinterpret_cast<void*>(&PerformSupplementalKillVolumeSweepHK));
+        }
+    }
+    UE_LOG(LogFortPlayerPawnAthena, Log, TEXT("Finder: AFortPlayerPawnAthena::PerformSupplementalKillVolumeSweep is slot 0x%X (stripped, restored), the previous position +0x%llX, ActorEnteredVolume slot 0x%X"), Index,
+        static_cast<unsigned long long>(PreviousPositionOffset), ActorEnteredVolumeSlot);
+#endif
+}
+
 void AFortPlayerPawnAthena::HookVTables()
 {
     HookPreReplication();
+    HookSupplementalKillVolumeSweep();
 
     // Only the builds whose items can drop on DBNO (5.40 on); before, StartDBNO has no server part Core restores.
     if (!UFortWorldItemDefinition::HasDropOnDBNO())

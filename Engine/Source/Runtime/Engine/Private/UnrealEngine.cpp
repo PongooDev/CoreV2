@@ -83,15 +83,17 @@ void UEngine::SuspendHeartBeatDuringLoadMap()
 #if WITH_SERVER_CODE
 static void OnNetworkFailure(UWorld* World, UNetDriver* NetDriver, ENetworkFailure::Type FailureType, const FString& ErrorString)
 {
-    Log::Warning(L"Network Failure: type {} (ENetworkFailure, {} is ConnectionTimeout): {}", static_cast<int32_t>(FailureType), static_cast<int32_t>(ENetworkFailure::ConnectionTimeout), *ErrorString);
+    // Without the connection's description at its end, which has the player's address: players share these logs.
+    const int32_t Description = ErrorString.Find(L"RemoteAddr");
+    const FString Reason = Description == -1 ? ErrorString : ErrorString.Left(Description);
+    Log::Warning(L"Network Failure: type {} (ENetworkFailure, {} is ConnectionTimeout): {}", static_cast<int32_t>(FailureType), static_cast<int32_t>(ENetworkFailure::ConnectionTimeout), *Reason);
 }
 #endif
 
 void UEngine::BindNetworkFailureLog()
 {
 #if WITH_SERVER_CODE
-    // A connection that times out broadcasts ConnectionTimeout (UNetConnection::Tick, 15.00 0x4E9CF30,
-    // through slot 0x52); a client that
+    // A connection that times out broadcasts ConnectionTimeout (UNetConnection::Tick, 15.00 0x4E9CF30, through slot 0x52); a client that
     // leaves by itself doesn't, so the log tells the two apart (#1244). From 15.00, where the event's offset was checked.
     static bool bBound = false;
     if (bBound || Packed::Changelist() < 14835335 || Natives::UEngine_NetworkFailureEvent <= 0 || !GEngine.operator->())

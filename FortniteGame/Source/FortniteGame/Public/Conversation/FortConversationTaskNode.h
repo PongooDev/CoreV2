@@ -40,7 +40,7 @@ class UFortConversationChoiceWithPreviewNode : public UConversationSubNode
 
 public:
     static bool GenerateChoiceHK(const UFortConversationChoiceWithPreviewNode* Node, const FConversationContext& Context, FClientConversationOptionEntry& ChoiceEntry);
-    static inline bool (*GenerateChoiceOG)(const UFortConversationChoiceWithPreviewNode*, const FConversationContext&, FClientConversationOptionEntry&) = nullptr;
+    static inline void (*GenerateChoiceOG)(const UFortConversationChoiceWithPreviewNode*, const FConversationContext&, FClientConversationOptionEntry&) = nullptr;
 };
 
 class UFortConversationTaskNode_Service : public UFortConversationTaskNode

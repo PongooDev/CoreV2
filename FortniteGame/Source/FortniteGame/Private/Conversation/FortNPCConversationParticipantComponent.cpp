@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Conversation/FortNPCConversationParticipantComponent.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
+#include "Athena/AthenaSpecialActorComponent.h"
 #include "Conversation/FortConversationContextLibrary.h"
 #include "ConversationInstance.h"
 #include "Engine/DataTable.h"
@@ -9,6 +10,7 @@
 #include "Logging/LogMacros.h"
 #include "Math/UnrealMathUtility.h"
 #include "Pawns/FortPawn.h"
+#include "Pawns/FortPlayerPawn.h"
 #include "Quests/FortQuestItemDefinition.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
@@ -192,6 +194,11 @@ DEFINE_FUNCTION(UFortNPCConversationParticipantComponent::execOnPlayerPawnOwnerD
     UFortNPCConversationParticipantComponent* const Component = static_cast<UFortNPCConversationParticipantComponent*>(Context);
     Component->bCanStartConversation = false;
     Component->ServerAbortConversations();
+    // The body 21.40 has (0x4B bytes): the character's icon goes off the map.
+    if (UAthenaSpecialActorComponent* const SpecialActorComponent = UAthenaSpecialActorComponent::Get(static_cast<AFortPlayerPawn*>(Component->PlayerPawnOwner)))
+    {
+        SpecialActorComponent->UnregisterSpecialActor();
+    }
     P_NATIVE_END;
 }
 

@@ -9597,6 +9597,28 @@ void* Finder::InternalConvertPawn()
     return Function;
 }
 
+uint8_t* Finder::InternalConvertPawnUnregisterSpecialActorCall()
+{
+    // 15.00 (CL-14835335) 0x246D641: test rax, rax; jz +8; mov rcx, rax; call (an empty function), after the pawn's
+    // FindComponentByClass(UAthenaSpecialActorComponent). Its other empty call has another object in rcx.
+    const uintptr_t Function = reinterpret_cast<uintptr_t>(InternalConvertPawn());
+    const uintptr_t End = Function ? FunctionEnd(Function) : 0;
+    uintptr_t Call = 0;
+    for (uintptr_t Site = End ? FindInstruction(Function, End, { 0x48, 0x85, 0xC0, 0x74, 0x08, 0x48, 0x8B, 0xC8, 0xE8 }) : 0; Site;
+        Site = FindInstruction(Site + 1, End, { 0x48, 0x85, 0xC0, 0x74, 0x08, 0x48, 0x8B, 0xC8, 0xE8 }))
+    {
+        if (IsStubFunction(RelativeTarget(Site + 8, 1, 5)))
+        {
+            if (Call)
+            {
+                return nullptr;
+            }
+            Call = Site + 8;
+        }
+    }
+    return reinterpret_cast<uint8_t*>(Call);
+}
+
 void* Finder::FindActorByClassGetFoundActors(uintptr_t IsRequirementSatisfied, uintptr_t GatherStaticExtraData)
 {
     // 15.00 (CL-14835335): both (0x246DC90, 0x2466D20) make an FFindActorByClassData (0x2453550) and call GetFoundActors

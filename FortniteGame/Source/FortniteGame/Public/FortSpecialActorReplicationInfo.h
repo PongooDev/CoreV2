@@ -15,7 +15,9 @@ class APlayerState;
 // types, defaulted as Epic's are (RepInterval 0.5, RepIntervalDev 0.1, scales 1). The members are at 5.40's offsets, and
 // the constructors of 5.41 (0xECFCD0) to 13.20 (0x243E990) write the same ones up to DisplayName; only their raw storage
 // is Core's. After DisplayName the struct grew: 0x178 bytes to 7.40 (0x110A720), 0x180 by 8.51 (0x13A5F80: a float, -1,
-// before StatsToTrack), 0x1A0 by 12.61 (0x1F43180: a tag container between them).
+// before StatsToTrack), 0x1A0 by 12.61 (0x1F43180: a tag container between them). Those two are RenderDistance and
+// RenderTags, by where FSpecialActorRepData's constructor (15.00 0x270AA10) puts them. There bDrawCompassIcon is the first
+// of the three flags before DisplayName, then bReplicateHealth and bReplicateShield.
 struct FSpecialActorInitData
 {
     // The build's constructor; only where AFortSpecialActorReplicationInfo::ResolveNatives found it.
@@ -37,13 +39,21 @@ struct FSpecialActorInitData
     FVector2D MinimapScale;
     alignas(8) uint8_t CompassIconBrush[0x88];
     FVector2D CompassScale;
+    // 15.00's; which flags the builds before it have here isn't known.
+    bool bDrawCompassIcon;
     bool bReplicateHealth;
     bool bReplicateShield;
     // FText (0x18 bytes).
     alignas(8) uint8_t DisplayName[0x18];
+    // Only where HasRenderDistance, with RenderTags (an FGameplayTagContainer) from 12.61.
+    float RenderDistance;
+    alignas(8) uint8_t RenderTags[0x20];
     // Room for the rest of the build's struct, StatsToTrack (TArray<FSpecialActorSingleStatData>) last, whose place moves
     // with it: the constructor writes it all, on the caller's stack. 21.40's whole struct is 0x3D0 bytes.
-    alignas(8) uint8_t Rest[0x400 - 0x168];
+    alignas(8) uint8_t Rest[0x400 - 0x190];
+
+    // As the build's constructor leaves it: -1, everywhere.
+    bool HasRenderDistance() const { return RenderDistance == -1.0f; }
 };
 static_assert(offsetof(FSpecialActorInitData, UniqueID) == 0x8);
 static_assert(offsetof(FSpecialActorInitData, CategoryTag) == 0x10);
@@ -52,9 +62,11 @@ static_assert(offsetof(FSpecialActorInitData, MinimapIconBrush) == 0x28);
 static_assert(offsetof(FSpecialActorInitData, MinimapScale) == 0xB0);
 static_assert(offsetof(FSpecialActorInitData, CompassIconBrush) == 0xB8);
 static_assert(offsetof(FSpecialActorInitData, CompassScale) == 0x140);
-static_assert(offsetof(FSpecialActorInitData, bReplicateHealth) == 0x148);
+static_assert(offsetof(FSpecialActorInitData, bDrawCompassIcon) == 0x148);
 static_assert(offsetof(FSpecialActorInitData, DisplayName) == 0x150);
-static_assert(offsetof(FSpecialActorInitData, Rest) == 0x168);
+static_assert(offsetof(FSpecialActorInitData, RenderDistance) == 0x168);
+static_assert(offsetof(FSpecialActorInitData, RenderTags) == 0x170);
+static_assert(offsetof(FSpecialActorInitData, Rest) == 0x190);
 static_assert(sizeof(FSpecialActorInitData) == 0x400);
 
 // From 5.40: the game state's list of the actors every client's map and compass show wherever they are (The Getaway's

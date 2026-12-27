@@ -1328,6 +1328,8 @@ namespace Finder
     void* FindServicePrice();
     // UFortPawnComponent_Convert::InternalConvertPawn (from 15.00, not reflected); null when it isn't there.
     void* InternalConvertPawn();
+    // Its stripped call of UAthenaSpecialActorComponent::UnregisterSpecialActor on the pawn it takes; null when it isn't there.
+    uint8_t* InternalConvertPawnUnregisterSpecialActorCall();
     // UFortConversationTaskNode_FindActorByClass::GetFoundActors, which the node's IsRequirementSatisfied_Implementation and
     // GatherStaticExtraData_Implementation call (from 15.00); null when it isn't there.
     void* FindActorByClassGetFoundActors(uintptr_t IsRequirementSatisfied, uintptr_t GatherStaticExtraData);

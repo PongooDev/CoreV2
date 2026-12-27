@@ -44,6 +44,7 @@
 #include "FortGameModeZone.h"
 #include "Athena/AthenaFillFloor.h"
 #include "Athena/AthenaMarkerComponent.h"
+#include "Athena/AthenaSpecialActorComponent.h"
 #include "Athena/FortAthenaExitCraftSpawner.h"
 #include "Athena/Mutators/FortAthenaMutator_Ashton.h"
 #include "Athena/Mutators/FortAthenaMutator_DeployToVehicle.h"
@@ -592,6 +593,7 @@ static void InstallHooks()
             // 15.00+: conversations with characters, their server side (stripped).
             UConversationInstance::HookNatives();
             UFortNPCConversationParticipantComponent::HookNatives();
+            UAthenaSpecialActorComponent::HookVTables();
             UFortConversationRequirement_HasService::HookVTables();
             UFortConversationTaskNode::HookVTables();
             AFortAthenaVehicleSpawner::HookVTables();

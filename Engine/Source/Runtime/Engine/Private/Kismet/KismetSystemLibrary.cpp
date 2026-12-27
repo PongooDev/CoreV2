@@ -113,6 +113,31 @@ bool UKismetSystemLibrary::LineTraceSingle(UObject* WorldContextObject, const FV
     return true;
 }
 
+bool UKismetSystemLibrary::LineTraceSingleByProfile(UObject* WorldContextObject, const FVector& Start, const FVector& End, FName ProfileName, bool bTraceComplex, FVector& OutImpactPoint)
+{
+    UFunction* const Function = FindStaticFunction_LineTraceSingleByProfile();
+    const UStructProperty* const OutHitProperty = Function ? static_cast<const UStructProperty*>(Function->FindPropertyByName(FName(L"OutHit", FNAME_Find))) : nullptr;
+    const UProperty* const ImpactPointProperty = OutHitProperty && OutHitProperty->Struct ? OutHitProperty->Struct->FindPropertyByName(FName(L"ImpactPoint", FNAME_Find)) : nullptr;
+    if (!WorldContextObject || !ImpactPointProperty || ImpactPointProperty->ElementSize != sizeof(FVector))
+    {
+        return false;
+    }
+    Reflection::FParams Params(Function, true);
+    Params.Set(L"WorldContextObject", WorldContextObject);
+    Params.Set(L"Start", Start);
+    Params.Set(L"End", End);
+    Params.Set(L"ProfileName", ProfileName);
+    Params.Set(L"bTraceComplex", bTraceComplex);
+    TArray<uint8_t> Hit;
+    Hit.AddZeroed(OutHitProperty->ElementSize);
+    if (!Params.Call(StaticClass()->GetDefaultObject()) || !Params.Take<bool>(L"ReturnValue") || !Params.Relocate(L"OutHit", Hit.GetData(), static_cast<size_t>(Hit.Num())))
+    {
+        return false;
+    }
+    OutImpactPoint = *reinterpret_cast<const FVector*>(Hit.GetData() + ImpactPointProperty->GetOffset_ForInternal());
+    return true;
+}
+
 TArray<AActor*> UKismetSystemLibrary::CapsuleOverlapActors(UObject* WorldContextObject, const FVector& CapsulePos, float Radius, float HalfHeight, const TArray<uint8_t>& ObjectTypes, UClass* ActorClassFilter, const TArray<AActor*>& ActorsToIgnore)
 {
     // ObjectTypes is a TArray<TEnumAsByte<EObjectTypeQuery>>, a byte each.

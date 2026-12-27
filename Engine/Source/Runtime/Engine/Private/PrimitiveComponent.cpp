@@ -62,6 +62,12 @@ uint8_t UPrimitiveComponent::GetCollisionEnabled() const
     return Params.Call(const_cast<UPrimitiveComponent*>(this)) ? Params.Take<uint8_t>(L"ReturnValue") : 0;
 }
 
+FName UPrimitiveComponent::GetCollisionProfileName() const
+{
+    Reflection::FParams Params(FindStaticFunction_GetCollisionProfileName(), true);
+    return FindStaticFunction_GetCollisionProfileName() && Params.Call(const_cast<UPrimitiveComponent*>(this)) ? Params.Take<FName>(L"ReturnValue") : FName();
+}
+
 uint8_t UPrimitiveComponent::GetCollisionResponseToChannel(uint8_t Channel) const
 {
     Reflection::FParams Params(StaticFunction_GetCollisionResponseToChannel());

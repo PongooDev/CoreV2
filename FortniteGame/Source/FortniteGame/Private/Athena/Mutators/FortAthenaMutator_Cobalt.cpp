@@ -30,6 +30,7 @@
 #include "Items/FortInventory.h"
 #include "Items/FortItemDefinition.h"
 #include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
 #include "Math/Rotator.h"
@@ -217,6 +218,40 @@ float AFortAthenaMutator_Cobalt::GetStormShieldRadiusForTeams(const TArray<uint8
     UFortPlaylistAthena* Playlist = GameState && UFortPlaylistAthena::HasTeamSizes() ? GameState->GetCurrentPlaylist() : nullptr;
     const int32_t FullFight = 2 * FMath::Max(Playlist ? static_cast<int32_t>(Playlist->MaxTeamSize) : 1, 1);
     return FMath::Max(PerPlayer * NumPlayers, MinMultiplier * PerPlayer * FullFight);
+}
+
+FVector AFortAthenaMutator_Cobalt::KeepInsideWalls(const FVector& Middle, const FVector& Place) const
+{
+#if WITH_SERVER_CODE
+    // 14.40's Helicarrier stands in a box of blocking volumes (Apollo_BR_Boundary; 14.60 BlockingVolume6 and 15 to 17), solid,
+    // 12000 thick and nearer than the shield's radius: 13275 west of the POI, 20133 east, 23006 south, 26914 north. A team that
+    // came in behind one fell into the sea and died in the storm, and TeleportTo refused a place inside one (#1247). Traced
+    // at the height a round's players come in from, over all terrain, as the pawn's capsule collides; the engine's Pawn
+    // profile for a capsule whose responses are its own (Custom).
+    static const FName Profile = []()
+    {
+        const ACharacter* const Default = AFortPlayerPawnAthena::StaticClass() ? reinterpret_cast<const ACharacter*>(AFortPlayerPawnAthena::StaticClass()->GetDefaultObject()) : nullptr;
+        const UCapsuleComponent* const Capsule = Default ? static_cast<UCapsuleComponent*>(Default->CapsuleComponent) : nullptr;
+        return Capsule ? Capsule->GetCollisionProfileName() : FName();
+    }();
+    const float Height = FMath::Max(static_cast<const FScalableFloat&>(HeightOfSpawnIntoNewStormShield).GetValueAtLevel(0.0f), Place.Z);
+    const FVector Start(Middle.X, Middle.Y, Height);
+    FVector Wall;
+    UObject* const Self = const_cast<UObject*>(reinterpret_cast<const UObject*>(this));
+    const FVector End(Place.X, Place.Y, Height);
+    if (!(!Profile.IsNone() && UKismetSystemLibrary::LineTraceSingleByProfile(Self, Start, End, Profile, false, Wall))
+        && !UKismetSystemLibrary::LineTraceSingleByProfile(Self, Start, End, FName(L"Pawn"), false, Wall))
+    {
+        return Place;
+    }
+    const FVector ToPlace(Place.X - Middle.X, Place.Y - Middle.Y, 0.0f);
+    const float ToWall = FVector(Wall.X - Middle.X, Wall.Y - Middle.Y, 0.0f).Size();
+    // Room for a team side by side (TeleportPlayersToStormShields).
+    const float Part = FMath::Max(ToWall - 1500.0f, ToWall * 0.5f) / FMath::Max(ToPlace.Size(), 1.0f);
+    return FVector(Middle.X + ToPlace.X * Part, Middle.Y + ToPlace.Y * Part, Place.Z);
+#else
+    return Place;
+#endif
 }
 
 // Core's: the teams still in the bracket that have a player state, in team order.
@@ -479,13 +514,16 @@ void AFortAthenaMutator_Cobalt::SetupStormShieldsForNextRound_Bracket()
         Entry.StormShieldPOILocation = Location;
         Entry.POITag = POI.POITag;
         Entry.RoundIndex = ActiveRound;
-        Entry.Team0RespawnPoint = FVector2D(Location.X + Direction.X, Location.Y + Direction.Y);
-        Entry.Team1RespawnPoint = FVector2D(Location.X - Direction.X, Location.Y - Direction.Y);
+        const FVector Team0Point = KeepInsideWalls(Location, Location + FVector(Direction.X, Direction.Y, 0.0f));
+        const FVector Team1Point = KeepInsideWalls(Location, Location - FVector(Direction.X, Direction.Y, 0.0f));
+        Entry.Team0RespawnPoint = FVector2D(Team0Point.X, Team0Point.Y);
+        Entry.Team1RespawnPoint = FVector2D(Team1Point.X, Team1Point.Y);
         Array.MarkItemDirty(Entry);
         if (EntryTeams.Num() > 1)
         {
-            UE_LOG(LogFortCobalt, Log, TEXT("Knockout: round %d, teams %d and %d fight at %s (%.0f, %.0f, %.0f), radius %.0f"), static_cast<int32_t>(ActiveRound),
-                static_cast<int32_t>(EntryTeams[0]), static_cast<int32_t>(EntryTeams[1]), *POI.POITag.TagName.ToString(), Location.X, Location.Y, Location.Z, Radius);
+            UE_LOG(LogFortCobalt, Log, TEXT("Knockout: round %d, teams %d and %d fight at %s (%.0f, %.0f, %.0f), radius %.0f; they come in at (%.0f, %.0f) and (%.0f, %.0f)"), static_cast<int32_t>(ActiveRound),
+                static_cast<int32_t>(EntryTeams[0]), static_cast<int32_t>(EntryTeams[1]), *POI.POITag.TagName.ToString(), Location.X, Location.Y, Location.Z, Radius, Team0Point.X, Team0Point.Y, Team1Point.X,
+                Team1Point.Y);
         }
         else
         {

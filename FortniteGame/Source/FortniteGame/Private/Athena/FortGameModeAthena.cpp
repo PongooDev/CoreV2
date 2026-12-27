@@ -1235,7 +1235,14 @@ APawn* AFortGameModeAthena::SpawnDefaultPawnFor_Implementation(AController* NewP
             RespawnLocation = DeathLocation + FVector(0.0f, 0.0f, RespawnHeight);
             if (bStoredDeath && AFortPlayerStateAthena::HasRespawnData() && AthenaState->RespawnData.bRespawnDataAvailable)
             {
-                const FFortRespawnData& RespawnData = AthenaState->RespawnData;
+                FFortRespawnData& RespawnData = AthenaState->RespawnData;
+                // Knockout's intact CalculateRespawnData (14.60 0x21BB2F0) knows the shield alone, not the walls inside it (#1247).
+                const AFortAthenaMutator_Cobalt* const Knockout = AFortAthenaMutator_Cobalt::GetCurrent(this);
+                const AAthenaCobaltStormShield* const Shield = Knockout ? Knockout->GetStormShieldForTeam(static_cast<uint8_t>(AthenaState->TeamIndex)) : nullptr;
+                if (Shield)
+                {
+                    RespawnData.RespawnLocation = Knockout->KeepInsideWalls(reinterpret_cast<const AActor*>(Shield)->GetTransform().GetLocation(), RespawnData.RespawnLocation);
+                }
                 const FVector Place = RespawnData.RespawnLocation;
                 // FinishRestartPlayer makes the move once both sides are ready (RespawnPlayerAfterDeath waits for that).
                 const bool bClientIsReady = RespawnData.bClientIsReady;

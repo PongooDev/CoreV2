@@ -194,6 +194,8 @@ public:
     TArray<AFortPlayerStateAthena*> GetPlayerStatesForTeam(uint8_t Team) const;
     // Core's: the shield of the team's fight in this round, null once the round is decided.
     AAthenaCobaltStormShield* GetStormShieldForTeam(uint8_t Team) const;
+    // Core's: Place, or as far toward it from the shield's middle as the map's invisible walls let a player go.
+    FVector KeepInsideWalls(const FVector& Middle, const FVector& Place) const;
     // The radius of a fight's storm shield for the teams in it: StormShieldRadius up to 12.61, from the per-player
     // multipliers on 13.00.
     float GetStormShieldRadiusForTeams(const TArray<uint8_t>& FightTeams) const;

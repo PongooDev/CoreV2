@@ -25,6 +25,7 @@ class UKismetSystemLibrary : public UObject
     DefineUnrealClass(UKismetSystemLibrary, Engine)
     DefineUFunction(GetComponentBounds)
     DefineUFunction(LineTraceSingle)
+    DefineUFunction(LineTraceSingleByProfile)
     DefineUFunction(K2_SetTimer)
     DefineUFunction(K2_ClearTimer)
     DefineUFunction(K2_SetTimerDelegate)
@@ -62,6 +63,9 @@ public:
     // The same, with the hit's actor and component (FHitResult's weak Actor and Component; null when the hit has none),
     // and its ImpactNormal when OutImpactNormal is given.
     static bool LineTraceSingle(UObject* WorldContextObject, const FVector& Start, const FVector& End, uint8_t TraceChannel, bool bTraceComplex, bool bIgnoreSelf, FVector& OutImpactPoint, UObject*& OutActor, UObject*& OutComponent, FVector* OutImpactNormal = nullptr, const TArray<AActor*>& ActorsToIgnore = {});
+    // The first hit's impact point from Start to End of what blocks a collision profile. False when nothing does, and where
+    // the build has no such function.
+    static bool LineTraceSingleByProfile(UObject* WorldContextObject, const FVector& Start, const FVector& End, FName ProfileName, bool bTraceComplex, FVector& OutImpactPoint);
     // Runs Object's UFunction FunctionName (no parameters) every Time seconds when bLooping, else once after Time, on
     // Object's world's timer manager. K2_ClearTimer clears the timers set for it so.
     static bool K2_SetTimer(UObject* Object, const wchar_t* FunctionName, float Time, bool bLooping);

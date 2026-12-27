@@ -19,6 +19,7 @@ public:
     DefineUFunction(SetPhysicsAngularVelocityInRadians)
     DefineUFunction(GetCollisionEnabled)
     DefineUFunction(GetCollisionResponseToChannel)
+    DefineUFunction(GetCollisionProfileName)
     DefineUFunction(GetPhysicsLinearVelocity)
     DefineUFunction(IsOverlappingActor)
     // FComponentHitSignature: HitComponent, OtherActor, OtherComp, NormalImpulse, Hit.
@@ -36,6 +37,8 @@ public:
     // ECollisionResponse (0 ignore, 1 overlap, 2 block) to an ECollisionChannel (2 Pawn). Callers gate on
     // FindStaticFunction_GetCollisionResponseToChannel.
     uint8_t GetCollisionResponseToChannel(uint8_t Channel) const;
+    // None where the build has no such function.
+    FName GetCollisionProfileName() const;
     FVector GetPhysicsLinearVelocity(FName BoneName = FName()) const;
     bool IsOverlappingActor(const AActor* Other) const;
 };

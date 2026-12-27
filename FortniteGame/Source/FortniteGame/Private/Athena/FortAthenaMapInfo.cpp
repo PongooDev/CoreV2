@@ -474,7 +474,12 @@ static bool ShouldSpawnWeaponUpgradeMachine(const AFortAthenaMapInfo* MapInfo)
     const float Value = SpawnChance.GetValueAtLevel(0.0f);
     if (Value <= 0.0f)
     {
-        return !AFortAthenaMapInfo::IsZeroedByPlaylist(SpawnChance);
+        // A row that reads 0 means no bench, in the base game data too: AthenaGameData has 1 from 12.61 to 14.10, and 0 on
+        // 15.00 and 15.10, where no playlist's table raises it (Season 5's characters sell the upgrades instead). Without
+        // the row the benches stand.
+        const FCurveTableRowHandle& Row = SpawnChance.Curve;
+        float RowValue = 0.0f;
+        return !Row.Eval(0.0f, &RowValue, L"ShouldSpawnWeaponUpgradeMachine");
     }
     const float Chance = Value > 1.0f ? Value / 100.0f : Value;
     return Chance >= 1.0f || FMath::FRand() < Chance;

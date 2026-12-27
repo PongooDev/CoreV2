@@ -18672,6 +18672,7 @@ static TArray<FWeakObjectPtr> TCharacters;
 static int32_t TWho = 0, TOption = 0, TAt = 0, TWheel = -1, TTalks = 0;
 static TArray<FString> TTaken; static AActor* TRivalActor = nullptr;
 static int32_t TBuys = 0;
+static bool bTSoldOut = false;
 static UFortNPCConversationParticipantComponent* TComponent(AActor* Pawn)
 {
     const TArray<UActorComponent*> Found = Pawn ? Pawn->GetComponentsByClass(UFortNPCConversationParticipantComponent::StaticClass()) : TArray<UActorComponent*>();
@@ -18933,7 +18934,7 @@ static bool BossTour(UWorld* World, int32_t S)
         if (!Talk) { NextCharacter(); return true; }
     }
     if (!Talk) { T15("the talk is over after %d steps", T - 1); THave(L"after", P); ++TTalks; ++TOption; TAt = 0; if (TWheel >= 0 && TOption >= TWheel) { NextCharacter(); } return true; }
-    if (T > 9)
+    if (T > 40)
     {
         SM1Rpc(reinterpret_cast<UObject*>(Mine), L"RequestServerAbortConversation", [](Reflection::FParams&) { return true; });
         T15("%s leaving ends it", static_cast<UConversationInstance*>(Mine->Auth_CurrentConversation) ? L"FAIL" : L"PASS");
@@ -18956,11 +18957,26 @@ static bool BossTour(UWorld* World, int32_t S)
         const bool bIsBack = Extra.Contains(L"Category.Back");
         bBack |= bIsBack;
         T15("   [%d] '%s' type %d%s", I, *UKismetTextLibrary::Conv_TextToString(Entry.ChoiceText), static_cast<int32_t>(Entry.ChoiceType), *Extra);
-        if (Take < 0 && !bIsBack && Entry.ChoiceType == EConversationChoiceType::UserChoiceAvailable && (T > 1 || (!TTaken.Contains(Type) && (Type != L"HireNPC" || TTaken.Contains(FString(L"DuelNPC")))))) { Take = I; TakeType = Type; }
+        if (Take < 0 && !bIsBack && Entry.ChoiceType == EConversationChoiceType::UserChoiceAvailable && (T > 1 || Type == L"SellItem")) { Take = I; TakeType = Type; }
+    }
+    if (T == 1 && bTSoldOut) { T15("the wheel once it is sold out is above"); NLOG("ALL DONE"); TAt = 100000; return false; }
+    if (T > 1 && Take < 0 && !bTSoldOut)
+    {
+        for (const FClientConversationOptionEntry& Entry : State.CurrentUserChoices)
+        {
+            bool bSale = false; for (const FConversationNodeParameterPair& Pair : Entry.ExtraData) { bSale |= static_cast<const FString&>(Pair.Value) == L"SellItem"; }
+            if (!bSale || bTSoldOut) { continue; }
+            bTSoldOut = true;
+            FAdvanceConversationRequest Refused; Refused.Choice = Entry.ChoiceReference;
+            THave(L"sold out, before asking for one more", P);
+            SM1Rpc(reinterpret_cast<UObject*>(Mine), L"ServerAdvanceConversation", [&](Reflection::FParams& Params) { return Params.Set(L"InChoicePicked", Refused); });
+            THave(L"sold out, after asking for one more", P);
+        }
+        TWheel = 99; TAt = 100; return true;
     }
     if (T == 1) { TBuys = 0; if (Take >= 0 && State.CurrentUserChoices.Num() > 1) { TTaken.Add(TakeType); } }
     // Back at the wheel, or bought twice, or nothing new here.
-    if (State.CurrentUserChoices.Num() > 0 && (Take < 0 || (T > 1 && !bBack) || (bBack && ++TBuys > 2))) { TWheel = T == 1 && Take < 0 ? 0 : 99; TAt = 10; return true; }
+    if (State.CurrentUserChoices.Num() > 0 && (Take < 0 || (T > 1 && !bBack) || (bBack && ++TBuys > 30))) { TWheel = T == 1 && Take < 0 ? 0 : 99; TAt = 10; return true; }
     TWheel = 99;
     FAdvanceConversationRequest Request;
     if (Take >= 0) { Request.Choice = State.CurrentUserChoices[Take].ChoiceReference; }

@@ -835,7 +835,7 @@ void AFortPlayerControllerAthena::PawnDiedInventoryDropCall(AFortPlayerControlle
     }
 }
 
-void AFortPlayerControllerAthena::ResetToStartingItems()
+void AFortPlayerControllerAthena::RemoveAllInventoryItems()
 {
 #if WITH_SERVER_CODE
     // What the warmup island gave stayed for the whole match (#86). The aircraft phase (StartAircraftPhase, 1.7.2 0x3FFB60)
@@ -910,7 +910,7 @@ void AFortPlayerControllerAthena::ResetToStartingItems()
         RemoveInventoryItem(ItemGuid, Count, true);
     }
     GiveStartingItems(StartingItems);
-    UE_LOG(LogFort, Log, TEXT("ResetToStartingItems: %s boards the aircraft with its starting items, %d warmup items taken"), *GetName(), Removals.Num());
+    UE_LOG(LogFort, Log, TEXT("RemoveAllInventoryItems: %s boards the aircraft with its starting items, %d warmup items taken"), *GetName(), Removals.Num());
 #endif
 }
 

@@ -3125,7 +3125,7 @@ void FCoreAthenaBotController::EnterAircraft(AFortAthenaAircraft* InAircraft, fl
         Pawn->K2_DestroyActor();
     }
     PlayerBotPawn = nullptr;
-    // The warmup's pickups don't come along (ResetToStartingItems takes a player's).
+    // The warmup's pickups don't come along (RemoveAllInventoryItems takes a player's).
     ClearInventory();
     // The Swap playlist's first loadout, given as the phase changed, before this (CoreV2 #964).
     AFortAthenaMutator_LoadoutSwap::GiveCurrentLoadoutToBot(this);

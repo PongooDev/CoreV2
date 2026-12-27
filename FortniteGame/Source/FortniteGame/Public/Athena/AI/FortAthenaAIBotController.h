@@ -237,7 +237,7 @@ public:
     // eliminated the bot goes in its death info before the broadcast's listeners read it. The rest is OnPossesedPawnDied's.
     void OnFortPlayerDied(AFortPlayerPawnAthena* DeadPawn);
     // 21.40's name (0x1533D6C00, stripped to a return): all but its pickaxe, its building pieces and what it was given goes,
-    // without a pickup, and the pickaxe is in hand. AFortPlayerControllerAthena::ResetToStartingItems for a bot; it runs
+    // without a pickup, and the pickaxe is in hand. AFortPlayerControllerAthena::RemoveAllInventoryItems for a bot; it runs
     // once, as the bot boards the bus (EnterAircraft) or, without one, as it restarts in the air (RestartInAir).
     void ResetInventory();
     // A playlist's grant to the bot (Core's name; 21.40 names none): the items of RemovedItems go (the held one leaves the

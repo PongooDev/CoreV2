@@ -322,8 +322,9 @@ public:
     void GiveTutorialPickaxe();
     // The inventory's first item of the definition, or of any harvesting tool for none. Core's name (21.40 names none).
     const FFortItemEntry* FindPickaxeEntry(const UFortWorldItemDefinition* Pickaxe);
-    // Takes back what the player picked up in warmup: the inventory is the game mode's StartingItems again.
-    void ResetToStartingItems();
+    // Stripped (21.40 0x149119A60): StartAircraftPhase's per-player call once the warmup pawn is gone. Core leaves the game
+    // mode's StartingItems, which nothing left in the builds gives again.
+    void RemoveAllInventoryItems();
 
     // An eliminated player's inventory lies around where they died: everything that can be dropped, one pickup each.
     void DropInventoryOnDeath(AFortPawn* DeadPawn);

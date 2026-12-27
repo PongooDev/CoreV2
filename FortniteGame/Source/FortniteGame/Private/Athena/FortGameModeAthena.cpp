@@ -1328,7 +1328,7 @@ static void GiveMutatorStartingItems(AFortGameModeAthena* GameMode, AController*
     // (AircraftPhaseOnly). Nothing left in the build calls GetStartingItems. Core's: each time the player possesses a
     // new pawn (OnPlayerPossessedPawn), from the warmup island on (the kit's GA_AshtonPack_EquipWeapon_Milo reads
     // Default.Ashton.Milo.JetpackOnStarter for the starter island), at the aircraft's exit (StartAircraftPhase's stripped
-    // per-player call, Core's ResetToStartingItems, takes the warmup's items before the phase is set) and at each respawn
+    // per-player call, Core's RemoveAllInventoryItems, takes the warmup's items before the phase is set) and at each respawn
     // (a villain's death takes the Chitauri kit, VillainItemDefs, the death handler 0x106F380; CoreV2 #640). After the
     // possession, because a gadget's ability set is passive: GA_AshtonPack_EquipWeapon_Milo (the Milo rifle, the
     // launcher, the jetpack) and GA_AshtonPack_Milo_BlockAbilities activate as they are granted and need the new pawn as
@@ -7791,7 +7791,7 @@ void AFortGameModeAthena::AircraftPhasePlayerCleanupCall(AController* Controller
 
     if (PlayerController)
     {
-        PlayerController->ResetToStartingItems();
+        PlayerController->RemoveAllInventoryItems();
     }
 
     // Nobody has left this match's bus yet (#708). 9.01 (CL-6428087) sets bHasEverSkydivedFromBus at every landing, the

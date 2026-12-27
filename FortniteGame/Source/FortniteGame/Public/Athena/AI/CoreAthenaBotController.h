@@ -775,7 +775,7 @@ private:
     void ChooseWarmupActivity(float Now, bool bFightBack);
     bool WarmupGlide(float Now);
     void RespawnInWarmup(float Now);
-    // What the bot carries goes (the bus leaving, a warmup respawn: a player's ResetToStartingItems).
+    // What the bot carries goes (the bus leaving, a warmup respawn: a player's RemoveAllInventoryItems).
     void ClearInventory();
     // The loadout the playlist's AFortAthenaMutator_InventoryOverride gives a player at this point of the match (6.30+,
     // FortGameModeAthena_GetInventoryOverride), into the bot's inventory. bInitialSpawn: the bot's first pawn of the match.

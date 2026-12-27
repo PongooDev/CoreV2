@@ -3316,7 +3316,7 @@ static bool IsCuratedHubPlayset(const UFortPlaysetItemDefinition* Playset)
     {
         const UFortLevelSaveComponent* const Component = UFortLevelSaveComponent::GetForVolume(Volume);
         if (Component && UsesCuratedHubDefault(Component)
-            && static_cast<const TAssetPtr<UObject>&>(reinterpret_cast<UFortCreativeRealEstatePlotItemDefinition*>(static_cast<UObject*>(Component->RestrictedPlotDefinition))->BasePlayset).Get()
+            && static_cast<const TAssetPtr<UObject>&>(reinterpret_cast<UFortCreativeRealEstatePlotItemDefinition*>(static_cast<UObject*>(Component->RestrictedPlotDefinition))->BasePlayset).LoadSynchronous()
                 == reinterpret_cast<const UObject*>(Playset))
         {
             return true;

@@ -1255,6 +1255,10 @@ namespace Finder
     // (Natives::AFortAthenaMutator_ShouldDeferPlayerTeamPlacementOnPawnDiedIndex), where the Storm King's mutator
     // answers it. False on a build without that mutator.
     bool ResolveShouldDeferPlayerTeamPlacementOnPawnDiedLive();
+    // AFortAthenaMutator's FortGameModeAthena_TryToApplyGameplayEffect (Natives::AFortAthenaMutator_TryToApplyGameplayEffectIndex),
+    // off its one override, AFortAthenaMutator_GameplayEffect's, which tests bEnableMutator (at bEnableMutatorOffset) first.
+    // False on a build without that mutator (before 15.10).
+    bool ResolveTryToApplyGameplayEffectLive(ptrdiff_t bEnableMutatorOffset);
     // AFortAthenaMutator's FortGameStateAthena_OnMutatorAdded (Natives::AFortAthenaMutator_OnMutatorAddedIndex), off
     // AFortAthenaMutator_GameDifficulty's vtable. False on builds without that class.
     bool ResolveMutatorOnMutatorAddedLive();

@@ -2,6 +2,7 @@
 #include "AbilitySystemComponent.h"
 #include "AsyncTaskQueue.h"
 #include "Athena/FortGameModeAthena.h"
+#include "Athena/Mutators/FortAthenaMutator.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
@@ -1454,20 +1455,29 @@ void AFortPlayerControllerAthena::RemoveMutatorZoneEffects()
     // _NoBuilding (Infinite, stacking) on a player inside. Its end overlap takes one stack off, and only from a player its
     // team and class options still take (14.20: Affects Target, then the use restriction's State Checks): one who has their
     // team from before the game back, or has left the game, keeps both. A new pawn doesn't lose them either: they are on
-    // the player state's ability system.
+    // the player state's ability system. So is the game setting Player Collision's (15.10: GE_DisablePawnCollisions,
+    // infinite), which goes with the game.
     AFortPlayerState* FortPlayerState = Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(reinterpret_cast<AController*>(this)->PlayerState)));
     UAbilitySystemComponent* AbilitySystem = Role == ROLE_Authority && FortPlayerState && UAbilitySystemComponent::FindStaticFunction_RemoveActiveEffectsWithTags()
         ? static_cast<UAbilitySystemComponent*>(FortPlayerState->AbilitySystemComponent) : nullptr;
     const FName ZoneTag(L"GameplayEffect.Trap.MutatorZone", FNAME_Find);
-    if (!AbilitySystem || ZoneTag.IsNone())
+    const FName NoCollisionTag(AFortAthenaMutator_GameplayEffect::StaticClass() ? L"Gameplay.Collision.Pawn.Ignore" : L"None", FNAME_Find);
+    FGameplayTagContainer Tags;
+    if (!ZoneTag.IsNone())
+    {
+        Tags.AddTag(FGameplayTag(ZoneTag));
+    }
+    if (!NoCollisionTag.IsNone())
+    {
+        Tags.AddTag(FGameplayTag(NoCollisionTag));
+    }
+    if (!AbilitySystem || (ZoneTag.IsNone() && NoCollisionTag.IsNone()))
     {
         return;
     }
-    FGameplayTagContainer Tags;
-    Tags.AddTag(FGameplayTag(ZoneTag));
     if (const int32_t Removed = AbilitySystem->RemoveActiveEffectsWithTags(Tags))
     {
-        UE_LOG(LogFortCreative, Log, TEXT("Creative: %s loses %d effects of a Mutator Zone"), *PlayerNameOf(this), Removed);
+        UE_LOG(LogFortCreative, Log, TEXT("Creative: %s loses %d effects of a Mutator Zone or of the game's settings"), *PlayerNameOf(this), Removed);
     }
 #endif
 }

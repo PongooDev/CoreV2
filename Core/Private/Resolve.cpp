@@ -12275,6 +12275,49 @@ bool Finder::ResolveShouldDeferPlayerTeamPlacementOnPawnDiedLive()
     return true;
 }
 
+bool Finder::ResolveTryToApplyGameplayEffectLive(ptrdiff_t bEnableMutatorOffset)
+{
+    static bool bSearched = false;
+    void** const EffectVTable = bSearched ? nullptr : CdoVTable(L"/Script/FortniteGame.FortAthenaMutator_GameplayEffect");
+    void** const MutatorVTable = EffectVTable ? CdoVTable(L"/Script/FortniteGame.FortAthenaMutator") : nullptr;
+    if (!MutatorVTable || bEnableMutatorOffset <= 0)
+    {
+        return Natives::AFortAthenaMutator_TryToApplyGameplayEffectIndex >= 0;
+    }
+    bSearched = true;
+    // 15.10 (CL-15014719) 0x2270A60: test byte ptr [rcx+2CCh], 1 (bEnableMutator) in its first instructions, then the class's
+    // effect on the pawn's ability system. AFortAthenaMutator's only answers 0. Nothing in the build calls the slot.
+    static constexpr int32_t MaxSlots = 0x400;
+    static constexpr size_t PrologueSize = 0x30;
+    for (int32_t Index = 1; Index < MaxSlots; ++Index)
+    {
+        const uintptr_t Base = VTableEntry(MutatorVTable, Index);
+        const uintptr_t Own = VTableEntry(EffectVTable, Index);
+        if (!Base || !Own)
+        {
+            break;
+        }
+        if (Own == Base || !Finder::IsStubFunction(Base))
+        {
+            continue;
+        }
+        for (size_t At = 0; At < PrologueSize; ++At)
+        {
+            const uint8_t* const Code = reinterpret_cast<const uint8_t*>(Own + At);
+            int32_t Displacement = 0;
+            std::memcpy(&Displacement, Code + 2, sizeof(Displacement));
+            if (Code[0] == 0xF6 && Code[1] == 0x81 && Displacement == bEnableMutatorOffset)
+            {
+                Natives::AFortAthenaMutator_TryToApplyGameplayEffectIndex = Index;
+                Log::Info(L"Finder: AFortAthenaMutator's FortGameModeAthena_TryToApplyGameplayEffect is slot 0x{:X} (AFortAthenaMutator_GameplayEffect's 0x{:X})", Index, Own - Finder::ImageBase());
+                return true;
+            }
+        }
+    }
+    Log::Error(L"Finder: AFortAthenaMutator_GameplayEffect's FortGameModeAthena_TryToApplyGameplayEffect not found, Creative's Player Collision setting does nothing");
+    return false;
+}
+
 bool Finder::ResolveMutatorOnMutatorAddedLive()
 {
     static bool bSearched = false;

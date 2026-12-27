@@ -572,6 +572,13 @@ public:
     // or is destroyed and when the player leaves, and a player the game moved to another team comes back in its squad.
     void OnPlayerPossessedPawn(AFortPlayerController* Player, APawn* Pawn);
 
+    // Asks the mutators around the pawn, its island game's first, for the effect they give it (15.10's
+    // FortGameModeAthena_TryToApplyGameplayEffect, which no code of the build calls and 21.40's names no caller of). Best
+    // guess: for each pawn a restarted player gets (OnPlayerPossessedPawn), and as an island game's start, which in Core
+    // moves the same pawn, puts its players at their starts. An effect the player still has isn't given twice: it is on the
+    // player state's ability system, which outlives the pawn.
+    void TryToApplyGameplayEffect(AFortPlayerPawn* Pawn);
+
     // Reports each player's place, kills and time alive to Core-Backend once their team is out of the match or has won,
     // for Battle Royale's stats (Core-Backend #59): looked at when a pawn of the match dies, a player leaves and the game
     // phase changes.

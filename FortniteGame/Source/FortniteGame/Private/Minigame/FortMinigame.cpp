@@ -24,6 +24,7 @@
 #include "Natives.h"
 #include "Packed.h"
 #include "Athena/FortGameModeAthena.h"
+#include "Athena/Mutators/FortAthenaMutator.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerPawnAthena.h"
@@ -218,11 +219,16 @@ static bool HasStrippedExec(UFunction* Function)
 
 // Epic's start of an island game respawned its players (#581): AFortGameModeAthena::RestartPlayer, whose last step
 // gives the new pawn the health and shield the island's mutators answer (My Island's starting health and shield).
-// Core moves the same pawn instead, so that step runs as each player reaches their start.
+// Core moves the same pawn instead, so that step runs as each player reaches their start, and with it the effect the game's
+// mutators give a restarted player's pawn (15.10's Player Collision).
 static bool ApplyStartingHealthAndShield(AFortMinigame* Minigame, AController* Controller)
 {
     UWorld* const World = Minigame ? Minigame->GetWorld() : nullptr;
     AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    if (AFortGameModeAthena* const GameMode = Controller && AFortAthenaMutator_GameplayEffect::StaticClass() ? AFortGameModeAthena::GetCurrent(Minigame) : nullptr)
+    {
+        GameMode->TryToApplyGameplayEffect(Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Controller->GetPawn())));
+    }
     if (!GameState || !GameState->ApplyMutatorHealthAndShield(Controller))
     {
         return false;

@@ -996,6 +996,9 @@ namespace Natives
     // AFortAthenaMutator's FortGameModeAthena_ShouldDeferPlayerTeamPlacementOnPawnDied (21.40's name; from 11.10, CL-9901083
     // slot 0xE1): char (Mutator, bool& bOutShouldDefer, AController*); 2 answers. -1 where not found.
     inline int32_t AFortAthenaMutator_ShouldDeferPlayerTeamPlacementOnPawnDiedIndex = -1;
+    // AFortAthenaMutator's FortGameModeAthena_TryToApplyGameplayEffect (21.40's name; 15.10 slot 0x17A): char (Mutator,
+    // AFortPlayerPawn*); 2 when it gave the effect. -1 where not found.
+    inline int32_t AFortAthenaMutator_TryToApplyGameplayEffectIndex = -1;
     // AFortAthenaMutator's FortGameStateAthena_OnMutatorAdded (21.40's name, slot 0x140 there; CL-5046157 slot 0xDB): char
     // (Mutator, AFortGameStateAthena&). AFortAthenaMutator_GameDifficulty alone has a body (0xE00740). -1 where not found.
     inline int32_t AFortAthenaMutator_OnMutatorAddedIndex = -1;

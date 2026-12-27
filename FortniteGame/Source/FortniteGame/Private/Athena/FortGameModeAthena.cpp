@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Athena/FortGameModeAthena.h"
+#include "AbilitySystemComponent.h"
 #include "AI/FortAIDirector.h"
 #include "AI/FortAIGoalManager.h"
 #include "AI/Navigation/NavCollision.h"
@@ -6902,6 +6903,32 @@ void AFortGameModeAthena::OnPlayerPossessedPawn(AFortPlayerController* Player, A
     if (Pawn && GameState && GameState->GamePhase >= EAthenaGamePhase::GetWarmup() && GameState->GamePhase < EAthenaGamePhase::GetEndGame())
     {
         GiveMutatorStartingItems(this, reinterpret_cast<AController*>(Player), GameState->GamePhase == EAthenaGamePhase::GetAircraft());
+    }
+    TryToApplyGameplayEffect(Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Pawn)));
+#endif
+}
+
+void AFortGameModeAthena::TryToApplyGameplayEffect(AFortPlayerPawn* Pawn)
+{
+#if WITH_SERVER_CODE
+    if (!Pawn || !Finder::ResolveTryToApplyGameplayEffectLive(AFortAthenaMutator_GameplayEffect::EnableMutatorOffset()) || !FFortMutatorIterator::IsAvailable())
+    {
+        return;
+    }
+    UAbilitySystemComponent* const AbilitySystem = static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent);
+    for (FFortMutatorIterator It(reinterpret_cast<const AActor*>(Pawn), AthenaGameStateOf(this)); It; ++It)
+    {
+        AFortAthenaMutator_GameplayEffect* const EffectMutator = AFortAthenaMutator_GameplayEffect::HasGameplayEffectClass() ? Cast<AFortAthenaMutator_GameplayEffect>(It.operator->()) : nullptr;
+        UClass* const EffectClass = EffectMutator ? static_cast<UClass*>(EffectMutator->GameplayEffectClass) : nullptr;
+        if (EffectClass && AbilitySystem && AbilitySystem->GetGameplayEffectCount(EffectClass) > 0)
+        {
+            continue;
+        }
+        if (It->FortGameModeAthena_TryToApplyGameplayEffect(Pawn) == 2)
+        {
+            UE_LOG(LogFortGameModeAthena, Log, TEXT("TryToApplyGameplayEffect: %s gets %s"), *Pawn->GetName(), EffectClass ? *EffectClass->GetName() : L"a mutator's effect");
+            break;
+        }
     }
 #endif
 }

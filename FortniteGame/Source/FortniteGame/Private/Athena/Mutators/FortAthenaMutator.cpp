@@ -172,6 +172,17 @@ uint8_t AFortAthenaMutator::FortGameModeAthena_ShouldDeferPlayerTeamPlacementOnP
     return 0;
 }
 
+uint8_t AFortAthenaMutator::FortGameModeAthena_TryToApplyGameplayEffect(AFortPlayerPawn* Pawn)
+{
+#if WITH_SERVER_CODE
+    if (Finder::ResolveTryToApplyGameplayEffectLive(AFortAthenaMutator_GameplayEffect::EnableMutatorOffset()))
+    {
+        return CallVirtual<uint8_t>(this, Natives::AFortAthenaMutator_TryToApplyGameplayEffectIndex, Pawn);
+    }
+#endif
+    return 0;
+}
+
 uint8_t AFortAthenaMutator::FortGameStateAthena_AdjustResourcesEarned(APawn* Pawn, float& ResourcesEarned)
 {
 #if WITH_SERVER_CODE

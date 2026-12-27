@@ -20,6 +20,7 @@ class AFortGameStateAthena;
 class AFortPawn;
 class AFortPlayerController;
 class AFortPlayerControllerAthena;
+class AFortPlayerPawn;
 class AFortPlayerStateAthena;
 class APawn;
 class APlayerState;
@@ -76,6 +77,10 @@ public:
     // 21.40's FortGameModeAthena_ShouldDeferPlayerTeamPlacementOnPawnDied (from 11.10, CL-9901083 slot 0xE1): whether a team
     // whose last player died waits for the match's end for its place. Returns the slot's answer, 0 where the build has no slot.
     uint8_t FortGameModeAthena_ShouldDeferPlayerTeamPlacementOnPawnDied(bool& bOutShouldDefer, AController* Controller);
+
+    // 21.40's FortGameModeAthena_TryToApplyGameplayEffect (from 15.10, slot 0x17A): the mutator's gameplay effect for a player's
+    // pawn (AFortAthenaMutator_GameplayEffect's alone gives one). Returns the slot's answer, 0 where the build has no slot.
+    uint8_t FortGameModeAthena_TryToApplyGameplayEffect(AFortPlayerPawn* Pawn);
 
     // 21.40's FortGameStateAthena_OnMutatorControlledWinConditionTimeExpired: the playlist's timer ran out. Team Rumble's
     // (13.20 0x1F992B0) gives the win to every team with the best score and the loss to the others, once. Returns the
@@ -400,6 +405,20 @@ public:
     // None 0, BuildingsOnly 1, TrapsOnly 2, All 3 (the constructor's).
     DefineUProperty(uint8_t, AllowBuilding)
     static ptrdiff_t AllowBuildingOffset() { return StaticClass() && Member_AllowBuilding.IsAvailable() ? Member_AllowBuilding.GetOffsetChecked() : -1; }
+};
+
+// Gives each player's pawn an effect (from 15.10): Creative's game setting "Player Collision", whose Off turns on
+// CreativeMutator_DisablePawnCollisions_C (GE_DisablePawnCollisions, infinite, grants Gameplay.Collision.Pawn.Ignore).
+class AFortAthenaMutator_GameplayEffect : public AFortAthenaMutator
+{
+    DefineUnrealClass(AFortAthenaMutator_GameplayEffect, FortniteGame)
+
+public:
+    DefineUProperty(UClass*, GameplayEffectClass)
+    DefineBitfieldUProperty(bEnableMutator)
+    // -1 on a build without the class.
+    static ptrdiff_t EnableMutatorOffset() { return StaticClass() && Member_bEnableMutator.IsAvailable() ? Member_bEnableMutator.GetOffsetChecked() : -1; }
+    static bool HasGameplayEffectClass() { return Member_GameplayEffectClass.IsAvailable(); }
 };
 
 // How much damage the environment takes (Party Royale's EnvironmentalDamageMutator, 13.00 to 13.20: DamageMultiplier 0).

@@ -806,6 +806,8 @@ namespace Natives
     // AFortPickup::OnPickupGivenTo(IFortInventoryOwnerInterface*), the slot after GivePickupTo. 9.00+ only (proven by
     // AFortGameModePickup_Wax's override); -1 elsewhere.
     inline int32_t AFortPickup_OnPickupGivenToIndex = -1;
+    // AFortPickup::SupportsPickupCombine(), the last of the class's virtuals (15.10 0xEB); -1 where it isn't found.
+    inline int32_t AFortPickup_SupportsPickupCombineIndex = -1;
     // The B.R.U.T.E.'s own IFortVehicleInterface::AttemptSharePickupWithAllSeats and AttemptShareInventoryWithAllSeats, slots
     // in the interface's vtable (10.40 0xDB and 0xDC), and the second's call of the stripped give of a building's resources.
     inline int32_t IFortVehicleInterface_AttemptSharePickupWithAllSeatsIndex = -1;

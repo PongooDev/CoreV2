@@ -457,6 +457,8 @@ namespace Finder
     int32_t ForceEquipValidWeaponSlot();
     bool ResolvePickupLive();
     bool ResolvePickupGiveLive();
+    // AFortPickup::SupportsPickupCombine's slot, after GivePickupTo's (ResolvePickupGiveLive first).
+    bool ResolvePickupCombineLive(ptrdiff_t PrimaryPickupItemEntryOffset);
     // The call or tail jump to the stripped AFortPickup::GivePickupTo in a class's own native override of it
     // (Super::GivePickupTo), or 0.
     uintptr_t PickupGiveSuperCall(uintptr_t Override);

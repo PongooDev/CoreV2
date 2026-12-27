@@ -244,6 +244,9 @@ public:
     // at the pawn.
     static bool DropHeldItemForSwap(AFortPlayerController* PlayerController, const FFortItemEntry& ItemEntry);
     static bool GiveItemEntryToPlayer(AFortPlayerController* PlayerController, const FFortItemEntry& ItemEntry);
+    // 21.40's (0x14A2AD8E0): the pickup is this player's alone to take, and with bPickupOnlyRelevantToOwner, outside
+    // Battle Royale, to see.
+    void SetOptionalOwner(const AFortPlayerController* PlayerController, bool bPickupOnlyRelevantToOwner);
     void SetOptionalMissionGuid(const FGuid& InMissionGuid);
     void OnRep_PickupLocationData();
 
@@ -278,8 +281,9 @@ public:
     static void HookNatives();
 
     // 21.40's (0x14A2B7780; 15.10 0x28C0300): an item with a variant (a fish) merges with no other, its variant would be
-    // lost. Intact, the last of the class's virtuals; read here from the entry, so no slot has to be found per build.
-    bool SupportsPickupCombine() const;
+    // lost. Intact and virtual: Wick's Bounty coins never merge (AFortGameModePickup_Wax), nor do Creative's pickups with
+    // a class of their own (AFortPickupCreative, 15.10 0x21846E0). Without its slot, from the entry.
+    bool SupportsPickupCombine();
     // 21.40's name: the resting pickup of the same stack within reach with room for this one, or null. Except is left
     // out (a pickup that is being picked up).
     AFortPickup* FindExistingPickupNear(const AFortPickup* Except);

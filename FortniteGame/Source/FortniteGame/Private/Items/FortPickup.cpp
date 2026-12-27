@@ -1182,6 +1182,21 @@ bool AFortPickup::IsAllowedToAutoPickUpItemOnServer(const AFortPlayerController*
     return false;
 }
 
+void AFortPickup::SetOptionalOwner(const AFortPlayerController* PlayerController, bool bPickupOnlyRelevantToOwner)
+{
+    const AFortPlayerState* const PlayerState = PlayerController ? Cast<AFortPlayerState>(static_cast<APlayerState*>(PlayerController->PlayerState)) : nullptr;
+    const int32_t WorldPlayerId = PlayerState ? static_cast<int32_t>(PlayerState->WorldPlayerId) : -1;
+    if (Role != ROLE_Authority)
+    {
+        return;
+    }
+    OptionalOwnerID = WorldPlayerId;
+    if (WorldPlayerId != -1 && !AFortGameModeAthena::GetCurrent(this))
+    {
+        bOnlyRelevantToOwner = bPickupOnlyRelevantToOwner;
+    }
+}
+
 void AFortPickup::SetOptionalMissionGuid(const FGuid& InMissionGuid)
 {
     if (Role == ROLE_Authority)
@@ -1337,8 +1352,13 @@ static void CombinePickups(AFortPickup* Pickup, const AFortPickup* Except)
 #endif
 }
 
-bool AFortPickup::SupportsPickupCombine() const
+bool AFortPickup::SupportsPickupCombine()
 {
+    const int32_t Index = Natives::AFortPickup_SupportsPickupCombineIndex;
+    if (Index >= 0)
+    {
+        return CallVirtual<bool>(this, Index);
+    }
     return !FFortItemEntry::HasItemVariant() || static_cast<const FFortItemEntry&>(PrimaryPickupItemEntry).PickupVariantIndex == INDEX_NONE;
 }
 
@@ -2294,6 +2314,11 @@ void AFortPickup::HookVTables()
     if (Natives::AFortPickup_GivePickupToIndex < 0 && !Finder::ResolvePickupGiveLive())
     {
         return;
+    }
+
+    if (FFortItemEntry::HasItemVariant())
+    {
+        Finder::ResolvePickupCombineLive(PrimaryPickupItemEntryOffset());
     }
 
     const int32_t GiveIndex = Natives::AFortPickup_GivePickupToIndex;

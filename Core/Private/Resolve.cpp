@@ -8990,6 +8990,36 @@ bool Finder::ResolvePickupGiveLive()
     return true;
 }
 
+bool Finder::ResolvePickupCombineLive(ptrdiff_t PrimaryPickupItemEntryOffset)
+{
+    // 15.10 0x28C0300: sub rsp, 28h; add rcx, PrimaryPickupItemEntry; call (mov eax, [rcx+PickupVariantIndex]; ret);
+    // cmp eax, -1; sete al; add rsp, 28h; ret. Anything else leaves the slot unknown.
+    void** PickupVTable = CdoVTable(L"/Script/FortniteGame.FortPickup");
+    const int32_t GiveIndex = Natives::AFortPickup_GivePickupToIndex;
+    if (!PickupVTable || GiveIndex < 0)
+    {
+        return false;
+    }
+    constexpr uint8_t Head[] = { 0x48, 0x83, 0xEC, 0x28, 0x48, 0x81, 0xC1 };
+    constexpr uint8_t Tail[] = { 0x83, 0xF8, 0xFF, 0x0F, 0x94, 0xC0, 0x48, 0x83, 0xC4, 0x28, 0xC3 };
+    for (int32_t Index = GiveIndex + 1; Index < GiveIndex + 0x60; ++Index)
+    {
+        const uintptr_t Entry = VTableEntry(PickupVTable, Index);
+        if (!Entry)
+        {
+            break;
+        }
+        if (IsInText(Entry + 0x1A) && std::memcmp(reinterpret_cast<const void*>(Entry), Head, sizeof(Head)) == 0 && *reinterpret_cast<const int32_t*>(Entry + 7) == PrimaryPickupItemEntryOffset
+            && Byte(Entry + 0xB) == 0xE8 && std::memcmp(reinterpret_cast<const void*>(Entry + 0x10), Tail, sizeof(Tail)) == 0)
+        {
+            Natives::AFortPickup_SupportsPickupCombineIndex = Index;
+            Log::Info(L"Finder: AFortPickup::SupportsPickupCombine is slot 0x{:X}, +0x{:X}", Index, Entry - Finder::ImageBase());
+            return true;
+        }
+    }
+    return false;
+}
+
 uintptr_t Finder::PickupGiveSuperCall(uintptr_t Override)
 {
     // 9.00's AFortPickupCreative::GivePickupTo (CL-6337466 0x1081380, its vtable's slot 0xC0) gives each of its entries

@@ -26,19 +26,25 @@ static UFunction* FindInterfaceFunction(const wchar_t* Name)
     return InterfaceClass ? InterfaceClass->FindFunctionByName(FName(Name, FNAME_Find)) : nullptr;
 }
 
-void FFortAthenaLivingWorldPointProviderFilterRules::Set(Reflection::FParams& Params, bool bOnlyInSafeZone)
+void FFortAthenaLivingWorldPointProviderFilterRules::Set(Reflection::FParams& Params, const FFortAthenaLivingWorldPointProviderFilterRules& PointFilter)
 {
     if (Params.Has(L"PointFilter"))
     {
-        *static_cast<bool*>(Params.GetAddress(L"PointFilter")) = bOnlyInSafeZone;
+        static UScriptStruct* const Struct = FindObject<UScriptStruct>(nullptr, L"/Script/LagerRuntime.FortAthenaLivingWorldPointProviderFilterRules");
+        bool* const Rules = static_cast<bool*>(Params.GetAddress(L"PointFilter"));
+        Rules[0] = PointFilter.bOnlyInSafeZone;
+        if (Struct && Struct->GetStructureSize() >= 2)
+        {
+            Rules[1] = PointFilter.bCheckForActorDensity;
+        }
     }
 }
 
-bool AFortAthenaPatrolPathPointProvider::IsEnabled(bool bOnlyInSafeZone)
+bool AFortAthenaPatrolPathPointProvider::IsEnabled(const FFortAthenaLivingWorldPointProviderFilterRules& PointFilter)
 {
     static UFunction* const Function = FindInterfaceFunction(L"IsEnabled");
     Reflection::FParams Params(Function, true);
-    FFortAthenaLivingWorldPointProviderFilterRules::Set(Params, bOnlyInSafeZone);
+    FFortAthenaLivingWorldPointProviderFilterRules::Set(Params, PointFilter);
     return Function && Params.Call(reinterpret_cast<UObject*>(this)) && Params.Take<bool>(L"ReturnValue");
 }
 
@@ -107,12 +113,18 @@ static TOptional<float> DistanceOutsideSafeZone(const AFortAthenaPatrolPathPoint
 }
 
 // 14.60's (0x130EA80), which 15.00 has stripped: the path has room for one more, and with bOnlyInSafeZone some of it may lie
-// inside the storm circle.
+// inside the storm circle. 15.00's bCheckForActorDensity as 21.40's IsPointWithinDensityRules, by 15.00's own count.
 bool AFortAthenaPatrolPathPointProvider::IsEnabled_Implementation(const FFortAthenaLivingWorldPointProviderFilterRules& PointFilter) const
 {
 #if WITH_SERVER_CODE
     const AFortAthenaPatrolPath* const Path = GetPatrolPath();
     if (!Path || (Path->MaxConcurrentUsage > -1 && Path->CurrentConcurrentUsage >= Path->MaxConcurrentUsage))
+    {
+        return false;
+    }
+    // Only builds that have it stripped come here (IsEnabledHK), and their rules have both members.
+    const UFortAthenaLivingWorldManager* const Manager = PointFilter.bCheckForActorDensity ? UFortAthenaLivingWorldManager::Get(this) : nullptr;
+    if (Manager && !Manager->HasRoomForActorDensity(GetTransform().GetLocation()))
     {
         return false;
     }

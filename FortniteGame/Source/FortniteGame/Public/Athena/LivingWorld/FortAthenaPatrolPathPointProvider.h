@@ -13,14 +13,16 @@ namespace Reflection
 }
 
 // What a point provider's IsEnabled and GetValidLocation are asked to look at, from 14.10: one byte, which the build doesn't
-// reflect, for places inside the storm circle only (0x12B92E0 and 0x12B8C50 read it). 15.00 has a second, for places with
-// room by the density, whose check is stripped: GetValidLocation (0xB9B6F0) finds none when it is set.
+// reflect, for places inside the storm circle only (0x12B92E0 and 0x12B8C50 read it). 15.00 has a second (21.40's names), for
+// places with room by the density. The patrol paths' check of it is stripped: GetValidLocation (0xB9B6F0) finds none when it is
+// set. The volumes' own (15.10 0xBA6C60, 0xBA5990) only log that they don't support it.
 struct FFortAthenaLivingWorldPointProviderFilterRules
 {
     bool bOnlyInSafeZone;
+    bool bCheckForActorDensity;
 
     // Sets the PointFilter of a call to either; nothing before 14.10, whose functions don't have one.
-    static void Set(Reflection::FParams& Params, bool bOnlyInSafeZone);
+    static void Set(Reflection::FParams& Params, const FFortAthenaLivingWorldPointProviderFilterRules& PointFilter);
 };
 
 // A patrol path as one of the living world's places (from 14.00). The manager's OnPatrolPathAdded makes it, with the path's
@@ -51,7 +53,7 @@ public:
 
     // IFortAthenaLivingWorldPointProviderInterface's: whether the path has room for one more (MaxConcurrentUsage), one more
     // asked for, spawned (its controller gets the path) or not spawned after all.
-    bool IsEnabled(bool bOnlyInSafeZone);
+    bool IsEnabled(const FFortAthenaLivingWorldPointProviderFilterRules& PointFilter);
     void OnEventRequested();
     void OnSpawnedActor(AActor* SpawnedActor);
     void OnSpawnedActorFailed();

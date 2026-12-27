@@ -484,7 +484,7 @@ void AFortAthenaLivingWorldVolume::OnPointProviderRegistered(AActor* PointProvid
 #endif
 }
 
-bool AFortAthenaLivingWorldVolume::IsEnabled(bool bOnlyInSafeZone)
+bool AFortAthenaLivingWorldVolume::IsEnabled(const FFortAthenaLivingWorldPointProviderFilterRules& PointFilter)
 {
     // Before 14.10 a registered volume always is a place (0x12B91B0 asks for its points and the storm circle).
     if (!Member_CachedGameState.IsAvailable())
@@ -494,7 +494,7 @@ bool AFortAthenaLivingWorldVolume::IsEnabled(bool bOnlyInSafeZone)
     static UClass* const InterfaceClass = FindObject<UClass>(nullptr, L"/Script/LagerRuntime.FortAthenaLivingWorldPointProviderInterface");
     static UFunction* const Function = InterfaceClass ? InterfaceClass->FindFunctionByName(FName(L"IsEnabled", FNAME_Find)) : nullptr;
     Reflection::FParams Params(Function, true);
-    FFortAthenaLivingWorldPointProviderFilterRules::Set(Params, bOnlyInSafeZone);
+    FFortAthenaLivingWorldPointProviderFilterRules::Set(Params, { PointFilter.bOnlyInSafeZone, false });
     return Function && Params.Call(reinterpret_cast<UObject*>(this)) && Params.Take<bool>(L"ReturnValue");
 }
 

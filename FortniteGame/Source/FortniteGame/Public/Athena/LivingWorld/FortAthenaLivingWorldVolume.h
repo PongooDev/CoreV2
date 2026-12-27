@@ -10,6 +10,7 @@ class ABuildingFoundation;
 class AFortPoiVolume;
 class UEnvQuery;
 class UFortAthenaLivingWorldManager;
+struct FFortAthenaLivingWorldPointProviderFilterRules;
 
 // Where the living world's creatures may appear (13.00's Lager plugin): a named place's water, valid between two water
 // levels. As the playlist loads, OnCurrentPlaylistLoaded checks the level and runs EnvironmentQuery over the volume's
@@ -45,7 +46,7 @@ public:
     void OnEnvQueryFinished(void* Result);
     void OnPointProviderRegistered(AActor* PointProvider);
     // IFortAthenaLivingWorldPointProviderInterface's, which has something to say from 14.10 on.
-    bool IsEnabled(bool bOnlyInSafeZone);
+    bool IsEnabled(const FFortAthenaLivingWorldPointProviderFilterRules& PointFilter);
 
     // The query's points, which GetValidLocation picks from. Unreflected: right after the last member (13.00
     // WaterLevelIndexMax, +0x2C8; 14.10 CachedGameState, +0x320).

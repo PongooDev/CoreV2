@@ -12,6 +12,7 @@
 
 class AFortAthenaLivingWorldVolume;
 class AFortAthenaPatrolPath;
+struct FFortAthenaLivingWorldPointProviderFilterRules;
 class UFortServerBotManagerAthena;
 
 // A kind of event (13.00's one row: Wildlife; 14.00 adds Gasket, its bosses, henchmen and Stark robots).
@@ -44,6 +45,8 @@ public:
     DefineUStructProperty(FScalableFloat, IsEnabled)
     DefineUProperty(float, Weight)
     DefineUProperty(FGameplayTagContainer, RequirePlaylistTags)
+    // From 15.00: only where the creatures around are fewer than the config's MaxActorDensity.
+    DefineOptionalUProperty(bool, bCheckForActorDensity)
     // From 14.10: the event's place has to be inside the storm circle, and when it may come first: from a step of the
     // match and a storm circle on, a random delay after.
     DefineOptionalUProperty(bool, bOnlyInSafeZone)
@@ -117,6 +120,10 @@ public:
     DefineUStructProperty(FScalableFloat, MaxActorCount)
     DefineUStructProperty(FScalableFloat, MaxEventSpawnPerTick)
     DefineUStructProperty(FScalableFloat, MinimumEventGenerationInterval)
+    // From 15.00, for the events with bCheckForActorDensity.
+    DefineUStructProperty(FScalableFloat, MaxActorDensity)
+    DefineUStructProperty(FScalableFloat, DensityComputationDistance)
+    static bool HasActorDensity() { return Member_MaxActorDensity.IsAvailable() && Member_DensityComputationDistance.IsAvailable(); }
 };
 
 // An event in the world, an element of the manager's EventInstances. It stays once its actors are gone, until
@@ -223,6 +230,10 @@ public:
     bool IsGenerating() const;
     void OnPatrolPathAdded(AFortAthenaPatrolPath* PatrolPath);
 
+    // Whether one more creature at the place keeps to MaxActorDensity, as QueryEventBudget counts it (15.10 0xBA5220): the
+    // SpawnedPawns within DensityComputationDistance and their own net cull distance.
+    bool HasRoomForActorDensity(const FVector& Location) const;
+
     // The manager of the world's game state, null without the plugin.
     static UFortAthenaLivingWorldManager* Get(const AActor* Actor);
     static void HookVTables();
@@ -253,11 +264,11 @@ private:
     void GetSpawnerDatasFromTagQuery(const FGameplayTagQuery& TagQuery, TArray<UClass*>& OutSpawnerDatas) const;
     // The places of any of the event's queries (21.40 keeps them in FLivingWorldEventRuntimeData::MatchingPointProviders).
     void GetMatchingPointProviders(UFortAthenaLivingWorldEventData* EventData, TArray<AActor*>& OutPointProviders) const;
-    AActor* GetRandomPointProviderFromEventData(UFortAthenaLivingWorldEventData* EventData, bool bOnlyInSafeZone) const;
+    AActor* GetRandomPointProviderFromEventData(UFortAthenaLivingWorldEventData* EventData, const FFortAthenaLivingWorldPointProviderFilterRules& ProviderFilterRules) const;
     void GetPointProvidersFromTagQuery(const FGameplayTagQuery& TagQuery, TArray<AActor*>& OutPointProviders) const;
-    bool HasActivePointProviders(const TArray<AActor*>& InPointProviders, bool bOnlyInSafeZone) const;
-    AActor* GetRandomPointProviderFromTagQuery(const FGameplayTagQuery& TagQuery, bool bOnlyInSafeZone) const;
-    bool GetValidLocation(AActor* PointProvider, bool bOnlyInSafeZone, FVector& OutPosition, FRotator& OutRotation) const;
+    bool HasActivePointProviders(const TArray<AActor*>& InPointProviders, const FFortAthenaLivingWorldPointProviderFilterRules& ProviderFilterRules) const;
+    AActor* GetRandomPointProviderFromTagQuery(const FGameplayTagQuery& TagQuery, const FFortAthenaLivingWorldPointProviderFilterRules& ProviderFilterRules) const;
+    bool GetValidLocation(AActor* PointProvider, const FFortAthenaLivingWorldPointProviderFilterRules& ProviderFilterRules, FVector& OutPosition, FRotator& OutRotation) const;
     void ProcessEventRequestsNextTick();
     void ProcessEventRequests();
     void CreateSpawnRequestFromEventRequest(const FFortAthenaLivingWorldEventRequest& Request);

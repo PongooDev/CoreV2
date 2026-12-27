@@ -621,6 +621,27 @@ int32_t UFortAthenaLivingWorldManager::GetActorCount(const FFortAthenaLivingWorl
     return Count;
 }
 
+bool UFortAthenaLivingWorldManager::HasRoomForActorDensity(const FVector& Location) const
+{
+    UFortAthenaLivingWorldConfigData* const Config = GetLagerConfig();
+    if (!Config || !UFortAthenaLivingWorldConfigData::HasActorDensity() || !Member_SpawnedPawns.IsAvailable())
+    {
+        return true;
+    }
+    const float Distance = Config->DensityComputationDistance.GetValueAtLevel(0.0f);
+    float ActorDensity = 0.0f;
+    for (AActor* const SpawnedPawn : static_cast<const TArray<AActor*>&>(SpawnedPawns))
+    {
+        if (SpawnedPawn)
+        {
+            const FVector Offset = SpawnedPawn->GetTransform().GetLocation() - Location;
+            const float Reach = FMath::Sqrt(SpawnedPawn->NetCullDistanceSquared) + Distance;
+            ActorDensity += FMath::Sqrt(Offset.X * Offset.X + Offset.Y * Offset.Y) <= Reach ? 1.0f : 0.0f;
+        }
+    }
+    return ActorDensity < Config->MaxActorDensity.GetValueAtLevel(0.0f);
+}
+
 // A volume on the ground takes its points from the island's navmesh, which has no tiles yet as the playlist loads (Epic's
 // server had them by then). So every one of them searches again once the island is built: what it found before may be a part.
 void UFortAthenaLivingWorldManager::OnNavigationGenerationFinished()
@@ -862,7 +883,7 @@ void UFortAthenaLivingWorldManager::GetMatchingPointProviders(UFortAthenaLivingW
 }
 
 // 21.40's GetRandomPointProviderFromEventRuntimeData: one of the event's queries by weight, then any of its places that is on.
-AActor* UFortAthenaLivingWorldManager::GetRandomPointProviderFromEventData(UFortAthenaLivingWorldEventData* EventData, bool bOnlyInSafeZone) const
+AActor* UFortAthenaLivingWorldManager::GetRandomPointProviderFromEventData(UFortAthenaLivingWorldEventData* EventData, const FFortAthenaLivingWorldPointProviderFilterRules& ProviderFilterRules) const
 {
     if (UFortAthenaLivingWorldEventData::HasProviderFiltersEntries())
     {
@@ -880,11 +901,11 @@ AActor* UFortAthenaLivingWorldManager::GetRandomPointProviderFromEventData(UFort
             Roll -= TagQuery.IsEmpty() ? 0.0f : Entries[Index].Weight.GetValueAtLevel(0.0f);
             if (!TagQuery.IsEmpty() && Roll <= 0.0f)
             {
-                return GetRandomPointProviderFromTagQuery(TagQuery, bOnlyInSafeZone);
+                return GetRandomPointProviderFromTagQuery(TagQuery, ProviderFilterRules);
             }
         }
     }
-    return GetRandomPointProviderFromTagQuery(EventData->ProviderFiltersTagQuery, bOnlyInSafeZone);
+    return GetRandomPointProviderFromTagQuery(EventData->ProviderFiltersTagQuery, ProviderFilterRules);
 }
 
 void UFortAthenaLivingWorldManager::GetPointProvidersFromTagQuery(const FGameplayTagQuery& TagQuery, TArray<AActor*>& OutPointProviders) const
@@ -915,25 +936,25 @@ void UFortAthenaLivingWorldManager::GetPointProvidersFromTagQuery(const FGamepla
     }
 }
 
-static bool IsPointProviderEnabled(AActor* PointProvider, bool bOnlyInSafeZone)
+static bool IsPointProviderEnabled(AActor* PointProvider, const FFortAthenaLivingWorldPointProviderFilterRules& ProviderFilterRules)
 {
     AFortAthenaPatrolPathPointProvider* const PathProvider = CastToPathProvider(PointProvider);
-    return PathProvider ? PathProvider->IsEnabled(bOnlyInSafeZone) : reinterpret_cast<AFortAthenaLivingWorldVolume*>(PointProvider)->IsEnabled(bOnlyInSafeZone);
+    return PathProvider ? PathProvider->IsEnabled(ProviderFilterRules) : reinterpret_cast<AFortAthenaLivingWorldVolume*>(PointProvider)->IsEnabled(ProviderFilterRules);
 }
 
-bool UFortAthenaLivingWorldManager::HasActivePointProviders(const TArray<AActor*>& InPointProviders, bool bOnlyInSafeZone) const
+bool UFortAthenaLivingWorldManager::HasActivePointProviders(const TArray<AActor*>& InPointProviders, const FFortAthenaLivingWorldPointProviderFilterRules& ProviderFilterRules) const
 {
-    return InPointProviders.ContainsByPredicate([bOnlyInSafeZone](AActor* PointProvider) { return IsPointProviderEnabled(PointProvider, bOnlyInSafeZone); });
+    return InPointProviders.ContainsByPredicate([&ProviderFilterRules](AActor* PointProvider) { return IsPointProviderEnabled(PointProvider, ProviderFilterRules); });
 }
 
-AActor* UFortAthenaLivingWorldManager::GetRandomPointProviderFromTagQuery(const FGameplayTagQuery& TagQuery, bool bOnlyInSafeZone) const
+AActor* UFortAthenaLivingWorldManager::GetRandomPointProviderFromTagQuery(const FGameplayTagQuery& TagQuery, const FFortAthenaLivingWorldPointProviderFilterRules& ProviderFilterRules) const
 {
     TArray<AActor*> Matching;
     GetPointProvidersFromTagQuery(TagQuery, Matching);
     TArray<AActor*> ValidPointProviders;
     for (AActor* const PointProvider : Matching)
     {
-        if (IsPointProviderEnabled(PointProvider, bOnlyInSafeZone))
+        if (IsPointProviderEnabled(PointProvider, ProviderFilterRules))
         {
             ValidPointProviders.Add(PointProvider);
         }
@@ -942,15 +963,15 @@ AActor* UFortAthenaLivingWorldManager::GetRandomPointProviderFromTagQuery(const 
 }
 
 // Why an event has to wait, once for each reason.
-static void ReportRefusal(const FFortAthenaLivingWorldEvent* Event, int32_t Refusal, int32_t SafeZonePhase)
+static void ReportRefusal(const FFortAthenaLivingWorldEvent* Event, const UFortAthenaLivingWorldEventData* EventData, int32_t Refusal, int32_t SafeZonePhase)
 {
     int32_t& Reported = Generation().Refusals.FindOrAdd(Event);
     if ((Refusal & ~Reported) != 0)
     {
         Reported |= Refusal;
-        UE_LOG(LogLivingWorld, Log, TEXT("Living world: %s has to wait in storm circle %d:%s%s%s%s"), *Event->EventData.ToStringReference().ToString(), SafeZonePhase,
+        UE_LOG(LogLivingWorld, Log, TEXT("Living world: %s has to wait in storm circle %d:%s%s%s%s"), *EventData->GetName(), SafeZonePhase,
             (Refusal & NoSpawnerData) != 0 ? L" its spawner data isn't loaded" : L"", (Refusal & NoPlace) != 0 ? L" none of its places is registered" : L"",
-            (Refusal & PlacesDisabled) != 0 ? L" its places are full, without points or outside the storm circle" : L"", (Refusal & NoLocation) != 0 ? L" its place has no point in the storm circle" : L"");
+            (Refusal & PlacesDisabled) != 0 ? L" its places are full, without points, outside the storm circle or among too many others" : L"", (Refusal & NoLocation) != 0 ? L" its place has no point in the storm circle" : L"");
     }
 }
 
@@ -967,6 +988,7 @@ void UFortAthenaLivingWorldManager::GenerateEventRequests(const FFortAthenaLivin
     {
         const FFortAthenaLivingWorldEvent* const Event = GetRandomEventFromEvents(ActiveEvents, ActiveEventsTotalWeight);
         UFortAthenaLivingWorldEventData* const EventData = GetEventData(Event);
+        const FFortAthenaLivingWorldPointProviderFilterRules ProviderFilterRules{ Event->bOnlyInSafeZone, Event->bCheckForActorDensity };
         const int32_t ActorCountToSpawn = GetActorCountToSpawn(Event);
         const int32_t EventBudget = FMath::Min(GetEventBudget(Event, FindOrCreateEventRuntimeData(Event), CurrentSafeZonePhase), RemainingBudget - ActorCount);
         bool bCanSpawn = ActorCountToSpawn > 0 && ActorCountToSpawn <= EventBudget;
@@ -986,11 +1008,11 @@ void UFortAthenaLivingWorldManager::GenerateEventRequests(const FFortAthenaLivin
             }
             TArray<AActor*> MatchingPointProviders;
             GetMatchingPointProviders(EventData, MatchingPointProviders);
-            Refusal |= MatchingPointProviders.Num() == 0 ? NoPlace : HasActivePointProviders(MatchingPointProviders, Event->bOnlyInSafeZone) ? 0 : PlacesDisabled;
+            Refusal |= MatchingPointProviders.Num() == 0 ? NoPlace : HasActivePointProviders(MatchingPointProviders, ProviderFilterRules) ? 0 : PlacesDisabled;
             bCanSpawn = Refusal == 0;
             if (!bCanSpawn)
             {
-                ReportRefusal(Event, Refusal, CurrentSafeZonePhase);
+                ReportRefusal(Event, EventData, Refusal, CurrentSafeZonePhase);
             }
         }
         if (!bCanSpawn)
@@ -999,7 +1021,7 @@ void UFortAthenaLivingWorldManager::GenerateEventRequests(const FFortAthenaLivin
             ActiveEventsTotalWeight -= Event->Weight;
             continue;
         }
-        AActor* const PointProvider = GetRandomPointProviderFromEventData(EventData, Event->bOnlyInSafeZone);
+        AActor* const PointProvider = GetRandomPointProviderFromEventData(EventData, ProviderFilterRules);
         if (!PointProvider)
         {
             continue;
@@ -1100,6 +1122,7 @@ void UFortAthenaLivingWorldManager::CreateSpawnRequestFromEventRequest(const FFo
         CancelEventRequest(Request, PointProvider);
         return;
     }
+    const FFortAthenaLivingWorldPointProviderFilterRules ProviderFilterRules{ Event->bOnlyInSafeZone, Event->bCheckForActorDensity };
     TArray<AActor*> SpawnedActors;
     TStructArray<FFortAthenaLivingWorldEventDataActorSpawnDescription>& Descriptions = EventData->ActorDescriptions;
     for (int32_t Index = 0; Index < Descriptions.Num(); ++Index)
@@ -1108,7 +1131,7 @@ void UFortAthenaLivingWorldManager::CreateSpawnRequestFromEventRequest(const FFo
         AActor* Place = PointProvider;
         if (Description.bUseProviderTagOverrides)
         {
-            Place = GetRandomPointProviderFromTagQuery(Description.ProviderFiltersTagQueryOverride, Event->bOnlyInSafeZone);
+            Place = GetRandomPointProviderFromTagQuery(Description.ProviderFiltersTagQueryOverride, ProviderFilterRules);
             if (AFortAthenaPatrolPathPointProvider* const PathProvider = CastToPathProvider(PointProvider))
             {
                 PathProvider->OnSpawnedActorFailed();
@@ -1120,9 +1143,9 @@ void UFortAthenaLivingWorldManager::CreateSpawnRequestFromEventRequest(const FFo
         }
         FVector SpawnLocation;
         FRotator SpawnRotation;
-        if (!Place || !GetValidLocation(Place, Event->bOnlyInSafeZone, SpawnLocation, SpawnRotation))
+        if (!Place || !GetValidLocation(Place, ProviderFilterRules, SpawnLocation, SpawnRotation))
         {
-            ReportRefusal(Event, NoLocation, GetSafeZonePhase());
+            ReportRefusal(Event, EventData, NoLocation, GetSafeZonePhase());
             OnActorSpawned(nullptr, Place);
             continue;
         }
@@ -1169,11 +1192,16 @@ void UFortAthenaLivingWorldManager::CreateSpawnRequestFromEventRequest(const FFo
 #endif
 }
 
-bool UFortAthenaLivingWorldManager::GetValidLocation(AActor* PointProvider, bool bOnlyInSafeZone, FVector& OutPosition, FRotator& OutRotation) const
+bool UFortAthenaLivingWorldManager::GetValidLocation(AActor* PointProvider, const FFortAthenaLivingWorldPointProviderFilterRules& ProviderFilterRules, FVector& OutPosition, FRotator& OutRotation) const
 {
     static UFunction* const Function = PointProviderInterfaceClass->FindFunctionByName(FName(L"GetValidLocation", FNAME_Find));
+    // The build's own answers no to every place asked for with a density (its check is stripped), so it isn't told of it.
+    if (ProviderFilterRules.bCheckForActorDensity && CastToPathProvider(PointProvider) && !HasRoomForActorDensity(PointProvider->GetTransform().GetLocation()))
+    {
+        return false;
+    }
     Reflection::FParams Params(Function, true);
-    FFortAthenaLivingWorldPointProviderFilterRules::Set(Params, bOnlyInSafeZone);
+    FFortAthenaLivingWorldPointProviderFilterRules::Set(Params, { ProviderFilterRules.bOnlyInSafeZone, false });
     if (!Function || !Params.Call(reinterpret_cast<UObject*>(PointProvider)) || !Params.Take<bool>(L"ReturnValue"))
     {
         return false;

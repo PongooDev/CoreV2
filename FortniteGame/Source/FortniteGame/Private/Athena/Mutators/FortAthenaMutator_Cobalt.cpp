@@ -13,6 +13,7 @@
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
+#include "AbilitySystemComponent.h"
 #include "Algo/Sort.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/CollisionProfile.h"
@@ -931,6 +932,35 @@ void AFortAthenaMutator_Cobalt::TeleportPlayersToStormShields()
 #endif
 }
 
+#if WITH_SERVER_CODE
+// Core's, for #1247: which tags could refuse a hero's powers. The player state's ability system outlives the round and the
+// pawn. 14.60's client says "Not Ready Yet" (0x2B6BCB0) for Activate.Failed.Cooldown and .OutOfCharges alone; a blocked tag
+// (Granted.Athena.Power.Cancel) gives "Cannot Do That Now". A power refused with no such tag here is so on the client only.
+static void LogHeroPowerTags(AFortPlayerController* PlayerController, const wchar_t* When, int32_t Round)
+{
+    AFortPlayerState* const PlayerState = PlayerController ? Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState))) : nullptr;
+    UAbilitySystemComponent* const AbilitySystem = PlayerState ? static_cast<UAbilitySystemComponent*>(PlayerState->AbilitySystemComponent) : nullptr;
+    if (!AbilitySystem)
+    {
+        return;
+    }
+    FGameplayTagContainer Owned;
+    AbilitySystem->GetOwnedGameplayTags(Owned);
+    FString Tags;
+    const TArray<FGameplayTag>& OwnedTags = Owned.GameplayTags;
+    for (const FGameplayTag& Tag : OwnedTags)
+    {
+        const FString Name = Tag.TagName.ToString();
+        if (Name.StartsWith(L"Granted.") || Name.StartsWith(L"Gameplay."))
+        {
+            Tags += Tags.IsEmpty() ? L"" : L", ";
+            Tags += Name;
+        }
+    }
+    UE_LOG(LogFortCobalt, Log, TEXT("Marvel Knockout: %s, %s round %d's powers, owns: %s"), *PlayerController->GetName(), When, Round, Tags.IsEmpty() ? L"no granted tags" : *Tags);
+}
+#endif
+
 void AFortAthenaMutator_Cobalt::ResetPlayerInventory(AController* Controller) const
 {
 #if WITH_SERVER_CODE
@@ -961,6 +991,10 @@ void AFortAthenaMutator_Cobalt::ResetPlayerInventory(AController* Controller) co
     }
     // Marvel Knockout's last hero: no list of item types names the powers.
     AFortAthenaMutator_InventoryOverride_CobaltHighTower* const HighTowerLoadouts = AFortAthenaMutator_InventoryOverride::GetHighTowerLoadouts(LoadoutMutator);
+    if (HighTowerLoadouts)
+    {
+        LogHeroPowerTags(PlayerController, L"before", static_cast<int32_t>(ActiveRound));
+    }
     const TArray<UFortGadgetItemDefinition*> RemovedGadgets = HighTowerLoadouts ? HighTowerLoadouts->GetGadgetsToRemoveOnReset() : TArray<UFortGadgetItemDefinition*>();
     TArray<FGuid> Removals;
     FFortItemList& ItemList = Inventory->Inventory;
@@ -998,6 +1032,10 @@ void AFortAthenaMutator_Cobalt::ResetPlayerInventory(AController* Controller) co
         }
         PlayerController->GiveStartingItems(Items);
         Items.Empty();
+    }
+    if (HighTowerLoadouts)
+    {
+        LogHeroPowerTags(PlayerController, L"with", static_cast<int32_t>(ActiveRound));
     }
 #endif
 }

@@ -8,6 +8,14 @@
 class AController;
 class UAnimMontage;
 
+// Who may start and end an ability, whatever its net execution policy.
+class EGameplayAbilityNetSecurityPolicy
+{
+    DefineUnrealEnum(EGameplayAbilityNetSecurityPolicy, GameplayAbilities)
+    DefineUEnumValue(ServerOnlyExecution)
+    DefineUEnumValue(ServerOnly)
+};
+
 class UGameplayAbility : public UObject
 {
     DefineUnrealClass(UGameplayAbility, GameplayAbilities)
@@ -26,6 +34,7 @@ public:
     static bool HasCurrentActivationInfo() { return Member_CurrentActivationInfo.IsAvailable(); }
     DefineUProperty(uint8_t, NetExecutionPolicy)
     DefineUProperty(uint8_t, InstancingPolicy)
+    DefineUProperty(EGameplayAbilityNetSecurityPolicy, NetSecurityPolicy)
     // The montage the ability plays (Epic's SetCurrentMontage, which UAbilitySystemComponent::PlayMontage calls), what
     // AFortPawn::TriggerAbilityFromAnimation finds the ability by.
     DefineUProperty(UAnimMontage*, CurrentMontage)
@@ -45,6 +54,8 @@ public:
     // The InstancingPolicy and NetExecutionPolicy values, or -1 when the build doesn't reflect them.
     int32_t GetInstancingPolicyValue() const;
     int32_t GetNetExecutionPolicyValue() const;
+    // The NetSecurityPolicy lets no client start the ability; false where the build doesn't reflect the policy.
+    bool IsServerOnlyExecution() const;
 
     void K2_EndAbility();
     // CancelAbility on the current activation, replicated: K2_OnEndAbility runs with bWasCancelled, on the server and on

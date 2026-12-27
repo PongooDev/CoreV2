@@ -136,6 +136,16 @@ int32_t UGameplayAbility::GetNetExecutionPolicyValue() const
     return Member_NetExecutionPolicy.IsAvailable() ? static_cast<int32_t>(NetExecutionPolicy) : -1;
 }
 
+bool UGameplayAbility::IsServerOnlyExecution() const
+{
+    if (!Member_NetSecurityPolicy.IsAvailable())
+    {
+        return false;
+    }
+    const EGameplayAbilityNetSecurityPolicy Policy = NetSecurityPolicy;
+    return Policy == EGameplayAbilityNetSecurityPolicy::GetServerOnlyExecution() || Policy == EGameplayAbilityNetSecurityPolicy::GetServerOnly();
+}
+
 void UGameplayAbility::K2_CancelAbility()
 {
     Reflection::FParams Params(StaticFunction_K2_CancelAbility());
@@ -515,6 +525,25 @@ void UAbilitySystemComponent::InternalServerTryActiveAbility(FGameplayAbilitySpe
         ClientActivateAbilityFailed(Handle, PredictionKey.Current);
         return;
     }
+
+    const UGameplayAbility* const AbilityToActivate = Spec->Ability;
+    if (!AbilityToActivate)
+    {
+        ABILITY_LOG(Error, TEXT("InternalServerTryActiveAbility. Rejecting ClientActivation of unconfigured spec ability!"));
+        ClientActivateAbilityFailed(Handle, PredictionKey.Current);
+        return;
+    }
+
+    // A client can't start an ability only the server may (15.10: GA_Athena_ZeroPoint_HealAndShields and other passives).
+    if (AbilityToActivate->IsServerOnlyExecution())
+    {
+        ABILITY_LOG(Display, TEXT("InternalServerTryActiveAbility. Rejecting ClientActivation of %s due to security policy violation."), *AbilityToActivate->GetName());
+        ClientActivateAbilityFailed(Handle, PredictionKey.Current);
+        return;
+    }
+
+    // Epic's next call, ConsumeAllReplicatedData(Handle, PredictionKey), has no body left in the client builds (21.40 keeps
+    // it at 0x1424F9A30, uncalled). It only empties what an earlier activation with the same key left behind.
 
     FScopedPredictionWindow ScopedPredictionWindow(this, PredictionKey);
 

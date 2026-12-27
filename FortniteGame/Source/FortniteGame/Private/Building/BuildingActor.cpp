@@ -3,6 +3,7 @@
 #include "Building/BuildingSMActor.h"
 #include "Components/ShapeComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/World.h"
 #include "Finder.h"
 #include "FortKismetLibrary.h"
 #include "Hooks.h"
@@ -220,6 +221,16 @@ FVector ABuildingActor::GetCentroid() const
 {
     Reflection::FParams Params(StaticFunction_GetCentroid());
     return Params.Call(const_cast<ABuildingActor*>(this)) ? Params.Take<FVector>(L"ReturnValue") : FVector();
+}
+
+ABuildingActor* ABuildingActor::SpawnBuildingActor(UWorld* World, UClass* Class, const FTransform& Transform, const FActorSpawnParameters& SpawnParameters)
+{
+    if (Natives::ABuildingActor_SpawnBuildingActor)
+    {
+        const FActorSpawnParameters Parameters = SpawnParameters.ForBuild();
+        return Natives::ABuildingActor_SpawnBuildingActor(World, Class, &Transform, &Parameters);
+    }
+    return World && Class ? static_cast<ABuildingActor*>(World->SpawnActor(Class, &Transform, SpawnParameters)) : nullptr;
 }
 
 bool ABuildingActor::IsDestroyedByPlacementOf(const ABuildingSMActor* Piece, const FTransform& PieceTransform) const

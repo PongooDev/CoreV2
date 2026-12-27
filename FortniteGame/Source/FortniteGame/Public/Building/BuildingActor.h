@@ -9,6 +9,8 @@
 class AController;
 class AFortPlayerController;
 class ABuildingSMActor;
+class UWorld;
+struct FActorSpawnParameters;
 class AFortPlayerState;
 class UAbilitySystemComponent;
 struct FGameplayEffectContextHandle;
@@ -102,6 +104,8 @@ public:
     bool CountsTowardStructureLimit() const;
     float GetMaxHealth() const;
     FVector GetCentroid() const;
+    // UWorld::SpawnActor, on a Creative island into the level of the volume the building stands in (from 10.30).
+    static ABuildingActor* SpawnBuildingActor(UWorld* World, UClass* Class, const FTransform& Transform, const FActorSpawnParameters& SpawnParameters);
     // Core's: whether a piece of Piece's class (its default object or an actor) placed at PieceTransform destroys this
     // actor, which the grid's query listed as in its way.
     bool IsDestroyedByPlacementOf(const ABuildingSMActor* Piece, const FTransform& PieceTransform) const;

@@ -52,6 +52,9 @@ public:
     uint16_t bDeferConstruction : 1;
     uint16_t bAllowDuringConstructionScript : 1;
     EObjectFlags ObjectFlags;
+
+    // Core's: the same parameters as the running build lays them out (Natives::bSpawnParametersFlagsAt29).
+    FActorSpawnParameters ForBuild() const;
 };
 
 static_assert(sizeof(FActorSpawnParameters) == 0x30);

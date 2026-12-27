@@ -383,7 +383,7 @@ ABuildingSMActor* AFortPlayerController::CreateBuildingActor(const FBuildingClas
 
         FActorSpawnParameters SpawnParameters;
         SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-        ABuildingSMActor* Placed = Cast<ABuildingSMActor>(World->SpawnActor(BuildingClass, &SpawnTransform, SpawnParameters));
+        ABuildingSMActor* Placed = Cast<ABuildingSMActor>(ABuildingActor::SpawnBuildingActor(World, BuildingClass, SpawnTransform, SpawnParameters));
         if (!Placed)
         {
             return nullptr;

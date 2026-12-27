@@ -73,6 +73,7 @@ class AFortGameStateAthena;
 class AFortAthenaSupplyDrop;
 class AFortSpecialActorReplicationInfo;
 struct FSpecialActorInitData;
+class ABuildingActor;
 class ABuildingFoundation;
 struct FFortBuildingRandomList;
 class APlayerState;
@@ -1352,6 +1353,10 @@ namespace Natives
     // ABuildingActor::GetStructuralGridWorldLocation (21.40 slot 343; 3.5.2 and 4.2 slot 281, 9.00 300, 12.10 308).
     // Finder::BuildingActorGetStructuralGridWorldLocationSlot.
     inline int32_t ABuildingActor_GetStructuralGridWorldLocationIndex = -1;
+    // ABuildingActor::SpawnBuildingActor (21.40's name), what ReplaceBuildingActor spawns the new piece through: UWorld::SpawnActor
+    // with the level of the Creative volume the piece stands in as OverrideLevel (15.10 0x237A770, 10.40 0x1381740). Null
+    // before 10.30, whose ReplaceBuildingActor calls UWorld::SpawnActor. Takes FActorSpawnParameters in the build's layout.
+    inline ABuildingActor* (*ABuildingActor_SpawnBuildingActor)(UWorld* World, UClass* Class, const FTransform* Transform, const FActorSpawnParameters* SpawnParameters) = nullptr;
     inline int32_t ABuildingActor_InitializeBuildingActorIndex = -1;
     inline int32_t ABuildingActor_PostInitializeSpawnedBuildingActorIndex = -1;
     inline int32_t ABuildingSMActor_SetMirroredIndex = -1;

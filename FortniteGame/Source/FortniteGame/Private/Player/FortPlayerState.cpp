@@ -781,6 +781,10 @@ void AFortPlayerStateAthena::BroadcastPawnDied(AFortPawn* DeadPawn, AFortPlayerS
     Data.InstigatedBy = Eliminator ? Cast<AController>(reinterpret_cast<UObject*>(Eliminator->GetOwner())) : nullptr;
     Data.DamageCauser = DamageCauser;
     const FMulticastScriptDelegate& Delegate = OnPawnDiedDelegate;
+    if (Delegate.IsBound())
+    {
+        UE_LOG(LogFort, Log, TEXT("OnPawnDiedDelegate: %s is out, a bounty waited for it"), *GetName());
+    }
     Delegate.ProcessMulticastDelegate(PawnDamageInfo.GetStructMemory());
 #endif
 }

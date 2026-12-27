@@ -5100,6 +5100,45 @@ static void AppendDestroyLocationTags(const UFortQuestManager* QuestManager, UOb
 }
 #endif
 
+#if WITH_SERVER_CODE
+// The completion of a quest given in the match, sent once more: the component's CompleteQuest (15.00 CL-14835335 0x1FB69C0) sends
+// the last objective's tags at itself whether or not the quest is still active. The quest's own objective doesn't take the second
+// one, but the challenges that count such quests did: "Complete Bounties" moved by two for one bounty. Best guess: Epic's test is in
+// the stripped send. Each grant is a quest item of its own (0x2C386F0), so the same quest given again counts again.
+static bool IsGivenQuestCompletedBefore(UFortQuestManager* This, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags)
+{
+    if (!UFortControllerComponent_TransientQuests::StaticClass() || !Cast<UFortControllerComponent_TransientQuests>(TargetObject) || !UFortQuestManager::HasCurrentQuests())
+    {
+        return false;
+    }
+    bool bCompletedBefore = false;
+    const TArray<UFortQuestItem*>& Quests = This->CurrentQuests;
+    for (UFortQuestItem* const Quest : Quests)
+    {
+        UFortQuestItemDefinitionObjectives* const Definition = Quest ? Cast<UFortQuestItemDefinitionObjectives>(Quest->GetQuestDefinition()) : nullptr;
+        if (!Definition || !Definition->IsAthenaTransientQuest())
+        {
+            continue;
+        }
+        const bool bActive = Quest->quest_state == EFortQuestState::GetActive();
+        TStructArray<FFortMcpQuestObjectiveInfo>& Objectives = Definition->Objectives;
+        for (int32_t Index = 0; Index < Objectives.Num(); ++Index)
+        {
+            if (!MatchingInlineStat(Objectives[Index], EFortQuestObjectiveStatEvent::GetComplexCustom(), TargetObject, TargetTags, SourceTags, ContextTags))
+            {
+                continue;
+            }
+            if (bActive)
+            {
+                return false;
+            }
+            bCompletedBefore |= Quest->quest_state == EFortQuestState::GetCompleted();
+        }
+    }
+    return bCompletedBefore;
+}
+#endif
+
 void UFortQuestManager::SendComplexCustomStatEvent(UObject* TargetObject, const FGameplayTagContainer& AdditionalSourceTags, const FGameplayTagContainer& TargetTags, bool& QuestActive, bool& QuestCompleted,
     int32_t Count)
 {
@@ -5120,6 +5159,13 @@ void UFortQuestManager::SendComplexCustomStatEvent(UObject* TargetObject, const 
     if (Packed::Changelist() >= 9562734)
     {
         AppendLocationTags(this, SourceTags);
+    }
+    if (IsGivenQuestCompletedBefore(this, TargetObject, TargetTags, SourceTags, ContextTags))
+    {
+        QuestActive = false;
+        QuestCompleted = false;
+        UE_LOG(LogFortQuest, Log, TEXT("Quests: %s is told again that a quest given in the match is completed, it counts once"), *GetName());
+        return;
     }
     bLastEventMatchedObjective = false;
     bLastEventCompletedObjective = false;

@@ -28,6 +28,7 @@
 #include "FortGameState.h"
 #include "FortKismetLibrary.h"
 #include "Customization/CustomCharacterPart.h"
+#include "FortAffiliationFunctionLibrary.h"
 #include "Finder.h"
 #include "GameplayCueInterface.h"
 #include "GameplayEffect.h"
@@ -18736,6 +18737,36 @@ static void TBrain(UWorld* World, AActor* Actor)
         Enum(L"AIEvaluator_Global_AlertLevel"), *NameOf(Target), Bool(L"AIEvaluator_Converted_ShouldMoveTowardsConverter"), Bool(L"AIEvaluator_Converted_AllowPatrolAround"), D.X, D.Y, D.Z, Enum(L"AIEvaluator_Leash_ExecutionStatus"), L.X, L.Y, L.Z, Me.X, Me.Y, Me.Z,
         UAthenaNavSystem::IsOnNavMesh(World, Me) ? 1 : 0, UAthenaNavSystem::IsOnNavMesh(World, LocationOf(Actor)) ? 1 : 0);
 }
+// Whom an actor's affiliation component, and the manager's factions, are hostile, neutral or friendly to by name.
+static FString TRelations(AActor* Actor)
+{
+    UClass* const Class = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortActorComponent_Affiliation");
+    const TArray<UActorComponent*> Components = Actor && Class ? Actor->GetComponentsByClass(Class) : TArray<UActorComponent*>();
+    if (Components.Num() == 0) { return FString(L"no component"); }
+    UObject* const C = reinterpret_cast<UObject*>(Components[0]);
+    const auto At = [](UObject* Object, const wchar_t* Name) { UProperty* const Property = Object->GetClass()->FindPropertyByName(FName(Name)); return Property ? Property->ContainerPtrToValuePtr<uint8_t>(Object) : nullptr; };
+    const uint8_t* const Uid = At(C, L"AffiliationUID"); uint8_t* const Relations = At(C, L"SpecificRelations");
+    AFortPlayerState* const State = Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(reinterpret_cast<APawn*>(Actor)->PlayerState)));
+    FString Text = FString::Printf(L"%s uid %u state %s team %d", *NameOf(reinterpret_cast<UObject*>(Actor)), Uid ? *reinterpret_cast<const uint32_t*>(Uid) : 0u, *NameOf(reinterpret_cast<UObject*>(State)), State ? static_cast<int32_t>(static_cast<uint8_t>(Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(State))->TeamIndex)) : -1);
+    for (int32_t I = 0; Relations && I < 3; ++I)
+    {
+        const TArray<uint32_t>& List = *reinterpret_cast<const TArray<uint32_t>*>(Relations + 32 * I);
+        Text = FString::Printf(L"%s; %d:", *Text, I);
+        for (const uint32_t Id : List) { Text = FString::Printf(L"%s %u", *Text, Id); }
+    }
+    UObject* const Manager = TObjectOf(C, L"CachedAffiliationManager");
+    const uint8_t* const Infos = Manager ? At(Manager, L"FactionInfos") : nullptr;
+    for (int32_t F = 0; Infos && F < reinterpret_cast<const TArray<uint8_t>*>(Infos)->Num(); ++F)
+    {
+        const uint8_t* const Info = reinterpret_cast<const TArray<uint8_t>*>(Infos)->GetData() + 176 * F;
+        for (int32_t I = 0; I < 3; ++I)
+        {
+            const TArray<uint32_t>& List = *reinterpret_cast<const TArray<uint32_t>*>(Info + 112 + 16 * I);
+            if (List.Num() > 0) { Text = FString::Printf(L"%s; %s %d:", *Text, *reinterpret_cast<const FName*>(Info)->ToString(), I); for (const uint32_t Id : List) { Text = FString::Printf(L"%s %u", *Text, Id); } }
+        }
+    }
+    return Text;
+}
 static bool BossTour(UWorld* World, int32_t S)
 {
     FNPlayer& P = NH;
@@ -18804,9 +18835,11 @@ static bool BossTour(UWorld* World, int32_t S)
             if (!Hired) { T15("nobody hired"); F = 99; return true; }
             if (F == 20) { NFill(P); NBeside(P, Hired, 400.0f, 20.0f); }
             if (F == 45 || F == 70) { NBeside(P, Hired, 2500.0f, 20.0f); }
+            if (F % 5 == 0) { T15("   relations: %s", *TRelations(Hired)); T15("   relations: %s", *TRelations(NActor(P))); }
             if (F % 4 == 0) { Watch(L"hired", Hired); TBrain(World, Hired); if (F >= 76 && NPawn(NA)) { T15("   the enemy A: lowest health %.0f, now %.0f", NA.MinHealth, NHp(NA)); } }
             if (F == 76 && NPawn(NA)) { NFill(NA); NBeside(NA, Hired, 900.0f, 20.0f); }
             if (F >= 76 && NPawn(NA)) { NPawn(NA)->bCanBeDamaged = true; reinterpret_cast<AFortPawn*>(Hired)->bCanBeDamaged = true; }
+            if (F == 78 && NPawn(NA) && NPawn(P)) { const float Before = NHp(NA); const bool bControl = ProbeHit(NPawn(P), NPawn(P)->CurrentWeapon, NActor(NA)); T15("   control: the player shoots A: %d, %.0f to %.0f", bControl ? 1 : 0, Before, NHp(NA)); }
             if (F == 86 && NPawn(NA)) { T15("   A shoots the hired one: %d", ProbeHit(NPawn(NA), NPawn(NA)->CurrentWeapon, Hired) ? 1 : 0); }
             return true;
         }
@@ -18819,6 +18852,11 @@ static bool BossTour(UWorld* World, int32_t S)
             const int32_t After = static_cast<TArray<UConversationInstance*>>(TComponent(Fresh)->Auth_Conversations).Num();
             T15("%s shot at in a talk: hit %d, talks %d before, %d after, can talk %d", Talks == 1 && After == 0 ? L"PASS" : L"FAIL", bHit ? 1 : 0, Talks, After, TComponent(Fresh)->bCanStartConversation ? 1 : 0);
             return true;
+        }
+        if (F == 105 && Fresh)
+        {
+            T15("   hostile now: %d", UFortAffiliationFunctionLibrary::ChangeAttitudeBetweenActors(reinterpret_cast<UObject*>(Fresh), Fresh, NActor(P), EFortFactionAttitude::GetHostile()) ? 1 : 0);
+            T15("   relations: %s", *TRelations(Fresh));
         }
         if (F < 125) { if (Fresh && F % 3 == 0) { Watch(L"shot at", Fresh); T15("   can talk %d, talks %d", TComponent(Fresh) && TComponent(Fresh)->bCanStartConversation ? 1 : 0, TComponent(Fresh) ? static_cast<TArray<UConversationInstance*>>(TComponent(Fresh)->Auth_Conversations).Num() : -1); TBrain(World, Fresh); } return true; }
         if (F == 125 && Fresh2) { NBeside(P, Fresh2, 130.0f, 20.0f); return true; }
@@ -18877,7 +18915,7 @@ static bool BossTour(UWorld* World, int32_t S)
         const bool bIsBack = Extra.Contains(L"Category.Back");
         bBack |= bIsBack;
         T15("   [%d] '%s' type %d%s", I, *UKismetTextLibrary::Conv_TextToString(Entry.ChoiceText), static_cast<int32_t>(Entry.ChoiceType), *Extra);
-        if (Take < 0 && !bIsBack && Entry.ChoiceType == EConversationChoiceType::UserChoiceAvailable && (T > 1 || !TTaken.Contains(Type))) { Take = I; TakeType = Type; }
+        if (Take < 0 && !bIsBack && Entry.ChoiceType == EConversationChoiceType::UserChoiceAvailable && (T > 1 || (!TTaken.Contains(Type) && (Type == L"DuelNPC" || (Type == L"HireNPC" && TTaken.Contains(FString(L"DuelNPC"))))))) { Take = I; TakeType = Type; }
     }
     if (T == 1) { TBuys = 0; if (Take >= 0 && State.CurrentUserChoices.Num() > 1) { TTaken.Add(TakeType); } }
     // Back at the wheel, or bought twice, or nothing new here.

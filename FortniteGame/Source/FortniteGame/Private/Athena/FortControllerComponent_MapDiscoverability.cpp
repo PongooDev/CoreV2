@@ -63,7 +63,18 @@ void UFortControllerComponent_MapDiscoverability::QueryLocationDiscoverState(AFo
     }
 
     TStructArray<FPoiDiscoverabilityDataEntry>& Entries = Data.Entries;
+    const auto AddEntry = [&Data, &Entries](const FGameplayTag& PoiTag, bool bDiscovered)
+    {
+        FPoiDiscoverabilityDataEntry& Entry = Entries.AddDefaulted();
+        Entry.ReplicationID = INDEX_NONE;
+        Entry.ReplicationKey = INDEX_NONE;
+        Entry.PoiTag = PoiTag;
+        Entry.bDiscovered = bDiscovered;
+        Entry.bWasInitiallyDiscovered = bDiscovered;
+        Data.MarkItemDirty(Entry);
+    };
     TArray<FGameplayTag> Known;
+    TArray<FGameplayTag> NotDiscoverable;
     for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(World, AFortPoiVolume::StaticClass()))
     {
         AFortPoiVolume* const Volume = static_cast<AFortPoiVolume*>(Actor);
@@ -76,21 +87,31 @@ void UFortControllerComponent_MapDiscoverability::QueryLocationDiscoverState(AFo
         {
             continue;
         }
-        for (UActorComponent* const Component : Volume->GetComponentsByClass(UFortPoi_DiscoverableComponent::StaticClass()))
+        const TArray<UActorComponent*> Components = Volume->GetComponentsByClass(UFortPoi_DiscoverableComponent::StaticClass());
+        if (Components.Num() == 0)
+        {
+            NotDiscoverable.AddUnique(*Place);
+        }
+        for (UActorComponent* const Component : Components)
         {
             if (!Component || Known.Contains(*Place))
             {
                 continue;
             }
             Known.Add(*Place);
-            const bool bDiscovered = IsDiscovered(static_cast<const UFortPoi_DiscoverableComponent*>(Component), QuestManager);
-            FPoiDiscoverabilityDataEntry& Entry = Entries.AddDefaulted();
-            Entry.ReplicationID = INDEX_NONE;
-            Entry.ReplicationKey = INDEX_NONE;
-            Entry.PoiTag = *Place;
-            Entry.bDiscovered = bDiscovered;
-            Entry.bWasInitiallyDiscovered = bDiscovered;
-            Data.MarkItemDirty(Entry);
+            AddEntry(*Place, IsDiscovered(static_cast<const UFortPoi_DiscoverableComponent*>(Component), QuestManager));
+        }
+    }
+    // Core's best guess: a place without the component is no discovery, so it is listed as discovered. 15.00's nine character
+    // places (Athena.Location.POI.Tandem.RetailRow) are the first ones; 14.60's volumes all have it. The build's
+    // ProcessTagDeltaForController (15.00 0x21632B0) takes a tag without an entry for a first visit every time, and
+    // AthenaObjectiveStatXPTable's Popup_NamedLocationDiscovered pays 8000 XP for each, up to 100 times a match (#1245).
+    // What Epic's server listed for them isn't known.
+    for (const FGameplayTag& Place : NotDiscoverable)
+    {
+        if (!Known.Contains(Place))
+        {
+            AddEntry(Place, true);
         }
     }
     UE_LOG(LogFort, Log, TEXT("Map discovery: %s starts with %s"), *GetNameSafe(PlayerController), *DescribeDiscoveredData());

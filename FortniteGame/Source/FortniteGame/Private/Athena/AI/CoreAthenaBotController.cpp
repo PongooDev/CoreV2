@@ -18936,6 +18936,14 @@ static void BossPlain(UWorld* World)
         if (Since == 4) { SM1Rpc(PC, L"ServerSetClientHasFinishedLoading", [](Reflection::FParams& Params) { return Params.Set(L"bInHasFinishedLoading", true); }); SM1Rpc(PC, L"ServerLoadingScreenDropped", [](Reflection::FParams&) { return true; }); }
         if (Since == 5) { SM1Rpc(PC, L"ServerReadyToStartMatch", [](Reflection::FParams&) { return true; }); }
         AFortPlayerStateAthena* const State = SM1StateOf(NPc(*P));
+        if (Since == 8 && State && NPawn(*P))
+        {
+            const uint8_t Team = P == &NH ? 77 : 78;
+            State->TeamIndex = EFortTeam{ Team }; State->SquadId = Team;
+            TArray<AFortPlayerControllerAthena*>& Alive = Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode()))->AlivePlayers;
+            if (!Alive.Contains(NPc(*P))) { Alive.Add(NPc(*P)); }
+            NLOG("TALK %s has a pawn of the game's, team %d", P->Login.Tag, Team);
+        }
         if (Since == 8 && State && !NPawn(*P))
         {
             const uint8_t Team = P == &NH ? 77 : 78;

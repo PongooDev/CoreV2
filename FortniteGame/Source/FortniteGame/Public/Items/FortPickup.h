@@ -258,7 +258,7 @@ public:
     void SetCombinePickupsWhenTossCompletes(const bool CombinePickupsWhenTossCompletes);
     // The server's end of a toss: the movement component's OnProjectileStop (StopSimulating) calls it. The build's own
     // part (4.0 on, 4.1 0xD87880 to 5.40 0xFA2520) sets bServerStoppedSimulation, so clients stop simulating the toss;
-    // the server code the client build leaves out merges the pickup into one near it (CombinePickups).
+    // the server code the client build leaves out merges the pickup into one near it (ConfigureDataForCombine).
     void OnServerStopCallback(const FHitResult& Hit);
     // 21.40's server bounce callback (OnProjectileBounce): from 4.5, a bounce the pickup's NotifyHit played the landed
     // sound for bumps ServerImpactSoundFlash.
@@ -287,9 +287,15 @@ public:
     // lost. Intact and virtual: Wick's Bounty coins never merge (AFortGameModePickup_Wax), nor do Creative's pickups with
     // a class of their own (AFortPickupCreative, 15.10 0x21846E0). Without its slot, from the entry.
     bool SupportsPickupCombine();
-    // 21.40's name: the resting pickup of the same stack within reach with room for this one, or null. Except is left
-    // out (a pickup that is being picked up).
-    AFortPickup* FindExistingPickupNear(const AFortPickup* Except);
+    // 21.40's name: the resting pickup of the same stack within reach with room for this one, or null.
+    // OverrideMaxStackCount 0: the item's own max stack.
+    AFortPickup* FindExistingPickupNear(const FVector& Location, uint32_t OverrideMaxStackCount) const;
+    // 21.40's (0x14A28AD40): flies the pickup, its toss complete, into the nearest pickup of the same stack with room for
+    // it, when there is one: PickupLocationData's CombineTarget, over FlyTime. Whether it does.
+    bool ConfigureDataForCombine(int32_t OverrideMaxStackCount);
+    // 21.40's (0x14A2A8930, no body in a client build): FlyTime is up, the target takes what fits of the pickup's count,
+    // or the pickup goes back.
+    void ReachedCombineTarget();
 
 private:
     void GivePickupToPlayer(AFortPlayerController* PlayerController);

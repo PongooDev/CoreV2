@@ -620,7 +620,7 @@ namespace
 {
 
     // A combine in flight: the pickup flying into its target, the count it brings, and the timer that ends it when
-    // CombineFlyTime is up (EndCombine), with the serial its timer calls back with.
+    // CombineFlyTime is up (ReachedCombineTarget), with the serial its timer calls back with.
     struct FPickupCombine
     {
         TWeakObjectPtr<AFortPickup> Pickup;
@@ -674,19 +674,11 @@ static bool AskCanInteract(AFortPickup* Pickup, AFortPlayerPawn* RequestingPawn,
 // Binds what the server's toss calls on Core's tosses: OnServerStopCallback before 4.0 (4.0 on, the build's
 // PostInitializeComponents binds it) and OnServerBounceCallback.
 static void BindServerMovementCallbacks(AFortPickup* Pickup);
-// Merges the pickup, its toss complete, into the nearest pickup of the same stack with room for it
-// (FindExistingPickupNear): it flies in over CombineFlyTime (StartCombine), then the target takes what fits.
-static void CombinePickups(AFortPickup* Pickup, const AFortPickup* Except = nullptr);
-static void StartCombine(AFortPickup* Pickup, AFortPickup* Target);
-// Takes the pickup's combine off the combines in flight: Serial's (the timer's own call) or, with 0, whichever it has,
-// clearing its timer. It no longer hears its target's OnPickupAttempted. Returns the target (null when it is gone)
-// and in bOutFound whether there was one.
-static AFortPickup* TakeCombine(AFortPickup* Pickup, bool& bOutFound, uint64_t Serial);
-// CombineFlyTime is up (the timer StartCombine sets, Serial): the target takes what fits, or the pickup goes back.
-static void EndCombine(AFortPickup* Pickup, uint64_t Serial);
-static void FinishCombine(AFortPickup* Pickup, AFortPickup* Target);
+// Takes the pickup's combine off the combines in flight, clearing its timer. It no longer hears its target's
+// OnPickupAttempted. Returns the target (null when it is gone) and in bOutFound whether there was one.
+static AFortPickup* TakeCombine(AFortPickup* Pickup, bool& bOutFound);
 // Ends a combine that didn't take the whole pickup: it goes back to where it lay when the combine started, at rest,
-// and tries again (CombinePickups), leaving Except out.
+// and tries again (ConfigureDataForCombine), leaving Except out.
 static void CancelCombine(AFortPickup* Pickup, const AFortPickup* Except = nullptr);
 // Where Core can't hear a toss end (no OnServerStopCallback of the build's or its own), the tossed pickups it watches.
 static void WatchTossedPickups();
@@ -744,7 +736,7 @@ static bool CanCombine(AFortPickup* Pickup)
 
 // Whether two pickups hold the same stack: item, level and durability (AFortInventory::CanStackWith's rules for an
 // inventory, 1.7.2 0x62E040), for the same owner and mission (Save the World's loot can be for one player).
-static bool IsSameStack(AFortPickup* Pickup, AFortPickup* Other)
+static bool IsSameStack(const AFortPickup* Pickup, const AFortPickup* Other)
 {
     FFortItemEntry& Entry = Pickup->PrimaryPickupItemEntry;
     FFortItemEntry& OtherEntry = Other->PrimaryPickupItemEntry;
@@ -802,7 +794,7 @@ void AFortPickup::CombineItemEntries(TStructArray<FFortItemEntry>& Entries, AFor
 {
     // UFortLootPackage::PickLootDrops (as the game's) only merges items that can't take more than one stack (resources,
     // ammo), so every roll of an ingredient such as planks stays its own entry. Core merges them before spawning, so a
-    // drop is one pickup per stack; pickups that land near each other merge afterwards too (CombinePickups). Weapons and
+    // drop is one pickup per stack; pickups that land near each other merge afterwards too (ConfigureDataForCombine). Weapons and
     // other single items keep a stack size of 1 and stay apart.
     for (int32_t Index = 0; Index < Entries.Num(); ++Index)
     {
@@ -954,7 +946,7 @@ void AFortPickup::TossPickup(const FVector& FinalLocation, AFortPawn* ItemOwner,
     }
     Params.Call(this);
 #if WITH_SERVER_CODE
-    // Core's tosses merge into a pickup of the same stack near where they land (CombinePickups), as 21.40's server sets
+    // Core's tosses merge into a pickup of the same stack near where they land (ConfigureDataForCombine), as 21.40's server sets
     // a toss to (SetCombinePickupsWhenTossCompletes). A pickup placed rather than tossed (bToss false, as K2_SpawnPickupInWorld
     // passes it for 7.00+ Creative's Item Spawner, #485) stays its own: the spawner keeps the pickup it spawned
     // (SpawnedPickups) until its OnPickup, so merging it into a drop nearby would leave the spawner waiting on it.
@@ -1042,7 +1034,7 @@ void AFortPickup::SetPickupTarget(AFortPawn* PickupTarget, float InFlyTime, cons
     // combine, and SetPickupTarget looks at bPickedUp alone (21.40 0x14A2AE040): the pickup goes to the pawn, out of the
     // combine, whose end would otherwise give its count to the other pickup and destroy it on its way.
     bool bWasCombining = false;
-    TakeCombine(this, bWasCombining, 0);
+    TakeCombine(this, bWasCombining);
     if (bWasCombining)
     {
         FFortPickupLocationData& LocationData = PickupLocationData;
@@ -1297,7 +1289,7 @@ void AFortPickup::OnServerStopCallback(const FHitResult& Hit)
     // Before 4.0 Core binds this to its own tosses alone, and each of those combines.
     if (Role == ROLE_Authority && (!Member_bCombinePickupsWhenTossCompletes.IsAvailable() || bCombinePickupsWhenTossCompletes))
     {
-        CombinePickups(this);
+        ConfigureDataForCombine(0);
     }
     if (UAthenaAIServiceLoot* const LootService = Role == ROLE_Authority ? UAthenaAIServiceLoot::GetCurrent(GetWorld()) : nullptr)
     {
@@ -1329,7 +1321,7 @@ void AFortPickup::OnServerBounceCallback(const FHitResult& Hit, const FVector& I
 #endif
 }
 
-static void CombinePickups(AFortPickup* Pickup, const AFortPickup* Except)
+bool AFortPickup::ConfigureDataForCombine(int32_t OverrideMaxStackCount)
 {
 #if WITH_SERVER_CODE
     // Pickups of the same item that come to rest near each other merge into one (pickup combining did nothing). The client
@@ -1340,7 +1332,7 @@ static void CombinePickups(AFortPickup* Pickup, const AFortPickup* Except)
     // doesn't have: the timer is bound to the shared empty function, and nothing sets a CombineTarget. It starts as the
     // toss completes (OnServerStopCallback): the pickup flies into the nearest resting pickup of the same stack within
     // CombineRadius with room for it (FindExistingPickupNear), and when FlyTime is up the target takes what fits of its
-    // count (EndCombine). What doesn't fit stays in the pickup, which goes back to where it landed (CancelCombine). A
+    // count (ReachedCombineTarget). What doesn't fit stays in the pickup, which goes back to where it landed (CancelCombine). A
     // landed pickup stays one of the resting ones, so two pickups are compared when the later of them comes to rest,
     // wherever the earlier one landed.
     static const bool bCombineAvailable = []()
@@ -1353,24 +1345,73 @@ static void CombinePickups(AFortPickup* Pickup, const AFortPickup* Except)
         }
         return bAvailable;
     }();
-    if (!bCombineAvailable || !CanCombine(Pickup))
+    if (!bCombineAvailable || !CanCombine(this))
     {
-        return;
+        return false;
     }
 
     // One of the resting pickups from now on, in the cell it lies in.
-    const UFortItemDefinition* Definition = static_cast<FFortItemEntry&>(Pickup->PrimaryPickupItemEntry).ItemDefinition;
-    RestingPickupCells.FindOrAdd(CombineCell(Definition, GetPickupLocation(Pickup), 0, 0)).AddUnique(TWeakObjectPtr<AFortPickup>(Pickup));
+    const UFortItemDefinition* Definition = static_cast<FFortItemEntry&>(PrimaryPickupItemEntry).ItemDefinition;
+    const FVector Location = GetPickupLocation(this);
+    RestingPickupCells.FindOrAdd(CombineCell(Definition, Location, 0, 0)).AddUnique(TWeakObjectPtr<AFortPickup>(this));
 
     // A pickup that others fly into stays.
-    if (GetIncomingCount(Pickup) > 0)
+    if (GetIncomingCount(this) > 0)
     {
-        return;
+        return false;
     }
-    if (AFortPickup* Target = Pickup->FindExistingPickupNear(Except))
+    AFortPickup* const Target = FindExistingPickupNear(Location, static_cast<uint32_t>(FMath::Max(OverrideMaxStackCount, 0)));
+    UWorld* World = Target ? GetWorld() : nullptr;
+    if (!World)
     {
-        StartCombine(Pickup, Target);
+        return false;
     }
+    FFortPickupLocationData& LocationData = PickupLocationData;
+    LocationData.CombineTarget = Target;
+    LocationData.LootInitialPosition = GetTransform().GetLocation();
+    LocationData.FlyTime = CombineFlyTime;
+    OnRep_PickupLocationData();
+    ForceNetUpdate();
+
+    // The combine branch's timer for FlyTime runs here too, but it is bound to server code a client build doesn't have
+    // (the shared empty function): Core's calls ReachedCombineTarget. The serial tells a combine from a later one of
+    // the same pickup.
+    static uint64_t LastSerial = 0;
+    const uint64_t Serial = ++LastSerial;
+    FPickupCombine Combine{ this, Target, static_cast<FFortItemEntry&>(PrimaryPickupItemEntry).Count, {}, Serial };
+    World->GetTimerManager().SetTimer(Combine.TimerHandle, FTimerDelegate::CreateLambda([Serial]()
+    {
+        FPickupCombine* const Ended = PickupCombines.FindByPredicate([Serial](const FPickupCombine& InFlight) { return InFlight.Serial == Serial; });
+        if (!Ended)
+        {
+            return;
+        }
+        // This call has nothing left to clear.
+        Ended->TimerHandle = {};
+        if (AFortPickup* Combining = Ended->Pickup.Get())
+        {
+            Combining->ReachedCombineTarget();
+        }
+        else
+        {
+            PickupCombines.RemoveAll([Serial](const FPickupCombine& InFlight) { return InFlight.Serial == Serial; });
+        }
+    }), CombineFlyTime, false);
+    PickupCombines.Add(Combine);
+
+    // A pawn starting to pick the target up sends this one back at once (HandleCombineTargetPickupAttempted): the
+    // pickup's tick moves it toward the target as it is now (5.0 CL-4204761 0xF55420: VInterpTo from LootInitialPosition
+    // to the CombineTarget's root, then SetActorLocation), on the server and on each client, so it would follow the
+    // target to the pawn (#344: light bullets from a chest flying into floor ammo the player then walked over ended up at
+    // the player).
+    if (HandleCombineTargetPickupAttemptedFunction)
+    {
+        FMulticastScriptDelegate& TargetPickupAttempted = Target->OnPickupAttempted;
+        TargetPickupAttempted.AddUniqueDynamic(this, HandleCombineTargetPickupAttemptedFunction->GetFName());
+    }
+    return true;
+#else
+    return false;
 #endif
 }
 
@@ -1384,12 +1425,14 @@ bool AFortPickup::SupportsPickupCombine()
     return !FFortItemEntry::HasItemVariant() || static_cast<const FFortItemEntry&>(PrimaryPickupItemEntry).PickupVariantIndex == INDEX_NONE;
 }
 
-AFortPickup* AFortPickup::FindExistingPickupNear(const AFortPickup* Except)
+// The pickup CancelCombine leaves out of the search below: a pawn is picking it up, but its bPickedUp isn't set yet.
+static const AFortPickup* PickupBeingTaken = nullptr;
+
+AFortPickup* AFortPickup::FindExistingPickupNear(const FVector& Location, uint32_t OverrideMaxStackCount) const
 {
-    FFortItemEntry& Entry = PrimaryPickupItemEntry;
+    const FFortItemEntry& Entry = PrimaryPickupItemEntry;
     const UFortItemDefinition* Definition = Entry.ItemDefinition;
-    const int32_t MaxStackSize = GetPickupMaxStackSize(Entry);
-    const FVector Location = GetPickupLocation(this);
+    const int32_t MaxStackSize = OverrideMaxStackCount > 0 ? static_cast<int32_t>(OverrideMaxStackCount) : GetPickupMaxStackSize(Entry);
     AFortPickup* Nearest = nullptr;
     float NearestDistanceSquared = CombineRadius * CombineRadius;
     // The closest pickup of the item it passed over, and why, for the line below when a pawn's drop merges with none
@@ -1415,7 +1458,7 @@ AFortPickup* AFortPickup::FindExistingPickupNear(const AFortPickup* Except)
             for (const TWeakObjectPtr<AFortPickup>& Resting : *Cell)
             {
                 AFortPickup* Other = Resting.Get();
-                if (Other == this || Other == Except)
+                if (Other == this || Other == PickupBeingTaken)
                 {
                     continue;
                 }
@@ -1451,58 +1494,10 @@ AFortPickup* AFortPickup::FindExistingPickupNear(const AFortPickup* Except)
     return Nearest;
 }
 
-static void StartCombine(AFortPickup* Pickup, AFortPickup* Target)
-{
-    UWorld* World = Pickup->GetWorld();
-    if (!World)
-    {
-        return;
-    }
-    FFortPickupLocationData& LocationData = Pickup->PickupLocationData;
-    LocationData.CombineTarget = Target;
-    LocationData.LootInitialPosition = Pickup->GetTransform().GetLocation();
-    LocationData.FlyTime = CombineFlyTime;
-    Pickup->OnRep_PickupLocationData();
-    Pickup->ForceNetUpdate();
-
-    // The combine branch's timer for FlyTime runs here too, but it is bound to server code a client build doesn't have
-    // (the shared empty function): Core's ends the combine (EndCombine). The serial tells a combine from a later one of
-    // the same pickup.
-    static uint64_t LastSerial = 0;
-    const uint64_t Serial = ++LastSerial;
-    FPickupCombine Combine{ Pickup, Target, static_cast<FFortItemEntry&>(Pickup->PrimaryPickupItemEntry).Count, {}, Serial };
-    World->GetTimerManager().SetTimer(Combine.TimerHandle, FTimerDelegate::CreateLambda([WeakPickup = TWeakObjectPtr<AFortPickup>(Pickup), Serial]()
-    {
-        if (AFortPickup* Combining = WeakPickup.Get())
-        {
-            EndCombine(Combining, Serial);
-        }
-        else
-        {
-            PickupCombines.RemoveAll([Serial](const FPickupCombine& Ended) { return Ended.Serial == Serial; });
-        }
-    }), CombineFlyTime, false);
-    PickupCombines.Add(Combine);
-
-    // A pawn starting to pick the target up sends this one back at once (HandleCombineTargetPickupAttempted): the
-    // pickup's tick moves it toward the target as it is now (5.0 CL-4204761 0xF55420: VInterpTo from LootInitialPosition
-    // to the CombineTarget's root, then SetActorLocation), on the server and on each client, so it would follow the
-    // target to the pawn (#344: light bullets from a chest flying into floor ammo the player then walked over ended up at
-    // the player).
-    if (HandleCombineTargetPickupAttemptedFunction)
-    {
-        FMulticastScriptDelegate& TargetPickupAttempted = Target->OnPickupAttempted;
-        TargetPickupAttempted.AddUniqueDynamic(Pickup, HandleCombineTargetPickupAttemptedFunction->GetFName());
-    }
-}
-
-static AFortPickup* TakeCombine(AFortPickup* Pickup, bool& bOutFound, uint64_t Serial)
+static AFortPickup* TakeCombine(AFortPickup* Pickup, bool& bOutFound)
 {
     bOutFound = false;
-    const int32_t FoundIndex = PickupCombines.IndexOfByPredicate([Pickup, Serial](const FPickupCombine& Combine)
-    {
-        return Combine.Pickup.Get(true) == Pickup && (Serial == 0 || Combine.Serial == Serial);
-    });
+    const int32_t FoundIndex = PickupCombines.IndexOfByPredicate([Pickup](const FPickupCombine& Combine) { return Combine.Pickup.Get(true) == Pickup; });
     if (FoundIndex < 0)
     {
         return nullptr;
@@ -1512,8 +1507,8 @@ static AFortPickup* TakeCombine(AFortPickup* Pickup, bool& bOutFound, uint64_t S
     AFortPickup* Target = Found->Target.Get();
     FTimerHandle TimerHandle = Found->TimerHandle;
     PickupCombines.RemoveAt(FoundIndex);
-    // The timer's own call (Serial) has nothing left to clear; an early end clears it (InRate 0).
-    UWorld* World = Serial == 0 && TimerHandle.IsValid() ? Pickup->GetWorld() : nullptr;
+    // An early end clears the timer (InRate 0).
+    UWorld* World = TimerHandle.IsValid() ? Pickup->GetWorld() : nullptr;
     if (World)
     {
         World->GetTimerManager().SetTimer(TimerHandle, FTimerDelegate(), 0.0f, false);
@@ -1526,34 +1521,29 @@ static AFortPickup* TakeCombine(AFortPickup* Pickup, bool& bOutFound, uint64_t S
     return Target;
 }
 
-static void EndCombine(AFortPickup* Pickup, uint64_t Serial)
+void AFortPickup::ReachedCombineTarget()
 {
+#if WITH_SERVER_CODE
     bool bFound = false;
-    AFortPickup* Target = TakeCombine(Pickup, bFound, Serial);
+    AFortPickup* Target = TakeCombine(this, bFound);
     if (!bFound)
     {
         return;
     }
+    FFortItemEntry& Entry = PrimaryPickupItemEntry;
+    const UFortItemDefinition* Definition = Entry.ItemDefinition;
+    const int32_t Count = Entry.Count;
     // A target picked up where its OnPickupAttempted couldn't send this one back, or one that is gone.
     if (!Target || Target->bPickedUp)
     {
-        const FFortItemEntry& Entry = Pickup->PrimaryPickupItemEntry;
-        const UFortItemDefinition* Definition = Entry.ItemDefinition;
-        UE_LOG(LogFortPickup, Log, TEXT("Pickup: %d %s was flying into %s, which %s, so it goes back"), static_cast<int32_t>(Entry.Count), Definition ? *Definition->GetName() : TEXT("None"),
+        UE_LOG(LogFortPickup, Log, TEXT("Pickup: %d %s was flying into %s, which %s, so it goes back"), Count, Definition ? *Definition->GetName() : TEXT("None"),
             Target ? *Target->GetName() : TEXT("a pickup"), Target ? L"was picked up" : L"is gone");
-        CancelCombine(Pickup);
+        CancelCombine(this);
         return;
     }
-    FinishCombine(Pickup, Target);
-}
 
-static void FinishCombine(AFortPickup* Pickup, AFortPickup* Target)
-{
-    FFortItemEntry& Entry = Pickup->PrimaryPickupItemEntry;
-    const UFortItemDefinition* Definition = Entry.ItemDefinition;
-    const int32_t Count = Entry.Count;
     int32_t Moved = 0;
-    if (Target && Target->Role == ROLE_Authority && !Target->bPickedUp && !static_cast<FFortPickupLocationData&>(Target->PickupLocationData).CombineTarget && IsSameStack(Pickup, Target))
+    if (Target->Role == ROLE_Authority && !static_cast<FFortPickupLocationData&>(Target->PickupLocationData).CombineTarget && IsSameStack(this, Target))
     {
         FFortItemEntry& TargetEntry = Target->PrimaryPickupItemEntry;
         Moved = FMath::Clamp(GetPickupMaxStackSize(TargetEntry) - static_cast<int32_t>(TargetEntry.Count), 0, Count);
@@ -1566,20 +1556,21 @@ static void FinishCombine(AFortPickup* Pickup, AFortPickup* Target)
     if (Moved >= Count)
     {
         UE_LOG(LogFortPickup, Log, TEXT("Pickup: %d %s combined into %s (%d now)"), Count, Definition ? *Definition->GetName() : TEXT("None"), *Target->GetName(), static_cast<int32_t>(static_cast<FFortItemEntry&>(Target->PrimaryPickupItemEntry).Count));
-        Pickup->K2_DestroyActor();
+        K2_DestroyActor();
         return;
     }
 
     Entry.Count = Count - Moved;
-    UE_LOG(LogFortPickup, Log, TEXT("Pickup: %d of %d %s combined into %s, the rest goes back"), Moved, Count, Definition ? *Definition->GetName() : TEXT("None"), Target ? *Target->GetName() : TEXT("a pickup that is gone"));
-    CancelCombine(Pickup);
+    UE_LOG(LogFortPickup, Log, TEXT("Pickup: %d of %d %s combined into %s, the rest goes back"), Moved, Count, Definition ? *Definition->GetName() : TEXT("None"), *Target->GetName());
+    CancelCombine(this);
+#endif
 }
 
 static void CancelCombine(AFortPickup* Pickup, const AFortPickup* Except)
 {
     // Off the combines in flight, if it still is: its timer cleared, its target's OnPickupAttempted no longer bound.
     bool bFound = false;
-    TakeCombine(Pickup, bFound, 0);
+    TakeCombine(Pickup, bFound);
 
     // With no target, OnRep_PickupLocationData takes the toss branch (AFortPickup::SetupForMovementCompToss, 4.5 0xDC75B0,
     // 5.0 0xF533F0). A toss still InProgress there is launched again, from where the pickup is, at a velocity solved from
@@ -1587,7 +1578,7 @@ static void CancelCombine(AFortPickup* Pickup, const AFortPickup* Except)
     // player (#344). A toss AtRest stops the movement and puts the pickup on FinalTossRestLocation, on the server and on
     // each client. Core's combine starts once the pickup lies still (its movement's OnProjectileStop), well before the 5s
     // after which its tick sets AtRest, so it was still InProgress. The pickup now goes back AtRest to where it lay when the
-    // combine started (StartCombine's LootInitialPosition).
+    // combine started (ConfigureDataForCombine's LootInitialPosition).
     FFortPickupLocationData& LocationData = Pickup->PickupLocationData;
     const FVector RestLocation = LocationData.LootInitialPosition;
     LocationData.CombineTarget = nullptr;
@@ -1604,7 +1595,9 @@ static void CancelCombine(AFortPickup* Pickup, const AFortPickup* Except)
     }
     Pickup->ForceNetUpdate();
     // At rest again where it lay: it may merge into another.
-    CombinePickups(Pickup, Except);
+    PickupBeingTaken = Except;
+    Pickup->ConfigureDataForCombine(0);
+    PickupBeingTaken = nullptr;
 }
 
 void AFortPickup::HandleCombineTargetPickupAttempted(AFortPickup* AttemptedPickup)
@@ -1655,7 +1648,7 @@ static void WatchTossedPickups()
     });
     for (AFortPickup* Pickup : Landed)
     {
-        CombinePickups(Pickup);
+        Pickup->ConfigureDataForCombine(0);
     }
     if (TossedPickups.Num() > 0 && !bWatchTossedPickupsQueued)
     {
@@ -2323,7 +2316,7 @@ void AFortPickup::HookNatives()
     }
 
     // A combine target being picked up sends what flies into it back at once (HandleCombineTargetPickupAttempted). Without
-    // OnPickupAttempted it goes back when its fly time is up (EndCombine).
+    // OnPickupAttempted it goes back when its fly time is up (ReachedCombineTarget).
     if (const UFunction* AttemptedSignature = PickupClass->FindDelegateSignature(L"OnPickupAttempted"))
     {
         HandleCombineTargetPickupAttemptedFunction = PickupClass->AddNativeFunction(L"HandleCombineTargetPickupAttempted", &execHandleCombineTargetPickupAttempted, AttemptedSignature);

@@ -607,6 +607,10 @@ void AFortPlayerPawnAthena::HookNatives()
             ForceRevive->SetNativeFunc(&execForceReviveFromDBNO);
             UE_LOG(LogFortPlayerPawnAthena, Log, TEXT("Hook AFortPlayerPawnAthena::ForceReviveFromDBNO: native (the build's exec +0x%llX ends in the stub +0x%llX)"), Exec - Finder::ImageBase(),
                 ExecNative - Finder::ImageBase());
+            // A knocked character can be taken on from 15.00. 14.40 to 14.60 have the convert component without this setting (and
+            // the characters' component class too), and keep their call as it is.
+            const UClass* const ConvertClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortPawnComponent_Convert");
+            const bool bConvertsKnockedPawns = ConvertClass && ConvertClass->FindPropertyByName(FName(L"CanBeConvertedFromDBNO", FNAME_Find));
             // All found before the first is patched: from 12.00 the two mutators' call is the same one.
             const struct
             {
@@ -618,7 +622,7 @@ void AFortPlayerPawnAthena::HookNatives()
                 { L"AFortGameModeAthena::EndGamePhaseShared -> AFortPlayerPawnAthena::ForceReviveFromDBNO", Finder::EndGamePhaseForceReviveCall(IsDBNOOffset()) },
                 // 15.00: a knocked character that is taken on. 21.40's name for it is ForceSelfReviveFromDBNO.
                 { L"UFortPawnComponent_Convert::InternalConvertPawn -> AFortPlayerPawnAthena::ForceReviveFromDBNO",
-                    FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortNPCConversationParticipantComponent") ? Finder::InternalConvertPawnForceReviveCall() : nullptr },
+                    bConvertsKnockedPawns ? Finder::InternalConvertPawnForceReviveCall() : nullptr },
             };
             TArray<uint8_t*> Redirected;
             for (const auto& [Name, Call] : ReviveCalls)

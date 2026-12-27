@@ -3089,6 +3089,11 @@ public:
     bool MakeRecord();
     void LogCost(bool bAsync) const;
 
+    // 15.10: the devices in GameFeatures plugins (Player Spawn Pad, Player Reference) name a level in their plugin, which no
+    // other device does, and the spawn pad's was left out of the build. A device's level holds the device alone, as its class
+    // makes it (CP_Devices_PlayerReference), so the record is made from the class.
+    bool MakeRecordFromClass();
+
     UFortPlaysetItemDefinition* const Playset;
     // The game thread's part of the search, and when it began.
     double GameThreadSeconds = 0.0;
@@ -3098,6 +3103,8 @@ private:
     TMap<FName, int32_t> Wanted;
     int32_t NumWanted = 0;
     bool bIsland = false;
+    // The class of a playset that is one device in a plugin, none for the others.
+    FString DeviceClassPath;
     // The candidates (into GetPlaysetLevels), the best first, and how far each is.
     TArray<int32_t> Nearest;
     TArray<int32_t> Distances;
@@ -3125,7 +3132,6 @@ FPlaysetLevelSearch::FPlaysetLevelSearch(UFortPlaysetItemDefinition* InPlayset) 
     // (Hub_S11_01_Meshing: all 218, the 17 rift pads right under the hub's rifts). 13.20's paks lack most of those levels.
     const FSoftObjectPtr& GroundLevel = Playset->PlaysetToSpawn;
     const FString GroundPath = GroundLevel.ObjectID.AssetPathName != FName() ? GroundLevel.ObjectID.AssetPathName.ToString() : FString();
-    bIsland = !GroundPath.IsEmpty();
     const FScriptMap& Counts = Playset->ActorClassCount;
     const FScriptMapLayout Layout = FScriptMap::GetScriptLayout(sizeof(FSoftObjectPtr), alignof(FSoftObjectPtr), sizeof(int32_t), alignof(int32_t));
     for (int32_t Index = 0; Index < Counts.GetMaxIndex(); ++Index)
@@ -3137,7 +3143,18 @@ FPlaysetLevelSearch::FPlaysetLevelSearch(UFortPlaysetItemDefinition* InPlayset) 
             const int32_t Count = *reinterpret_cast<const int32_t*>(Pair + Layout.ValueOffset);
             Wanted.FindOrAdd(FName(*Path.Mid(Path.Find(L".", ESearchCase::CaseSensitive, ESearchDir::FromEnd) + 1))) += Count;
             NumWanted += Count;
+            DeviceClassPath = Path;
         }
+    }
+    // Every island's level is in /Game/.
+    if (NumWanted != 1 || GroundPath.IsEmpty() || GroundPath.StartsWith(L"/Game/", ESearchCase::IgnoreCase))
+    {
+        DeviceClassPath = FString();
+    }
+    bIsland = !GroundPath.IsEmpty() && DeviceClassPath.IsEmpty();
+    if (!DeviceClassPath.IsEmpty())
+    {
+        return;
     }
 
     // The levels with the nearest names, the contents decide: nearly every actor there, and the fewest others. An island's
@@ -3305,8 +3322,37 @@ void FPlaysetLevelSearch::LogCost(bool bAsync) const
         GameThreadSeconds * 1000.0, (FPlatformTime::Seconds() - Started) * 1000.0, Try, Nearest.Num(), bAsync ? TEXT("in the background") : TEXT("at once"));
 }
 
+bool FPlaysetLevelSearch::MakeRecordFromClass()
+{
+    UWorld* const World = GWorld;
+    ULevel* const Level = World ? static_cast<ULevel*>(World->PersistentLevel) : nullptr;
+    UClass* const DeviceClass = Level ? LoadObject<UClass>(nullptr, *DeviceClassPath, nullptr, LOAD_NoWarn | LOAD_Quiet) : nullptr;
+    // Only made, not spawned: the level doesn't list it, so it neither begins play nor reaches a player, and the garbage
+    // collector takes it. Its outer gives it the world AddActorToSave's CanBeSavedToCreativeVolume needs.
+    AActor* const Device = DeviceClass && DeviceClass->IsChildOf(AActor::StaticClass())
+        ? NewObject<AActor>(reinterpret_cast<UObject*>(Level), DeviceClass, FName(), RF_Transient) : nullptr;
+    ULevelSaveRecord* const Record = Device ? NewObject<ULevelSaveRecord>(Playset, ULevelSaveRecord::StaticClass()) : nullptr;
+    if (!Record || !Natives::ULevelSaveRecord_AddActorToSave(Record, Device, FVector(0.0f, 0.0f, 0.0f)))
+    {
+        UnmatchedPlaysets.Add(Playset->GetFName());
+        UE_LOG(LogFortLevelSaveComponent, Warning, TEXT("Creative: %s places nothing: its device %s %s"), *Playset->GetName(), *DeviceClassPath,
+            !Device ? L"isn't in this build" : L"isn't taken into a record");
+        return false;
+    }
+    // As MakeRecord leaves the playset.
+    Playset->LevelSaveRecord = Record;
+    Playset->bUsePlaysetProps = false;
+    Playset->AddToRoot();
+    UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %s's record made from its device's class, %s"), *Playset->GetName(), *DeviceClass->GetName());
+    return true;
+}
+
 bool FPlaysetLevelSearch::MakeRecord()
 {
+    if (!DeviceClassPath.IsEmpty())
+    {
+        return MakeRecordFromClass();
+    }
     UWorld* const World = GWorld;
     if (!Source || !World || (Source->OwningWorld && Source->OwningWorld != Source->GetOuter()))
     {

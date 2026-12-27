@@ -761,6 +761,37 @@ AFortAthenaMutator_SynchronizedTeleport* AFortAthenaMutator_Cobalt::GetHoldingTe
     return Teleport;
 }
 
+// A player's pawns share the player state's ability system, and SetInsideSafeZone (14.60 0x2B320C0, a pawn's virtual) writes
+// Gameplay.InsideSafeZone there, which holds the storm's damage off, only as that pawn goes in or out. The last fight's shield
+// goes with the teleport: a body still lying in it was then outside and took the tag from the living pawn, which had been
+// inside all along and never got it back. Most who had come back less than 2.8 s before the teleport died of the storm 8 s into
+// the round, in the middle of the new shield (CoreV2 #1247). Best guess: the build keeps no code of Epic's for it.
+static void DestroyBodiesOf(const AFortPlayerPawnAthena* LivingPawn, const TArray<AActor*>& Pawns)
+{
+#if WITH_SERVER_CODE
+    const UAbilitySystemComponent* const AbilitySystem = LivingPawn->AbilitySystemComponent;
+    const APlayerState* const PlayerState = LivingPawn->PlayerState;
+    for (AActor* const Actor : Pawns)
+    {
+        AFortPlayerPawnAthena* const Body = reinterpret_cast<AFortPlayerPawnAthena*>(Actor);
+        if (Body == LivingPawn || Actor->IsPendingKill() || !Body->IsDead())
+        {
+            continue;
+        }
+        if ((AbilitySystem && static_cast<UAbilitySystemComponent*>(Body->AbilitySystemComponent) == AbilitySystem) || (PlayerState && static_cast<APlayerState*>(Body->PlayerState) == PlayerState))
+        {
+            static int32_t Logged = 0;
+            if (Logged < 20)
+            {
+                ++Logged;
+                UE_LOG(LogFortCobalt, Log, TEXT("Knockout: %s's body %s goes before its shield does"), *LivingPawn->GetName(), *Body->GetName());
+            }
+            Actor->Destroy();
+        }
+    }
+#endif
+}
+
 void AFortAthenaMutator_Cobalt::TeleportPlayersToStormShields()
 {
 #if WITH_SERVER_CODE
@@ -791,6 +822,7 @@ void AFortAthenaMutator_Cobalt::TeleportPlayersToStormShields()
     const TArray<AActor*> PerkMutators = PerkMutatorClass ? UGameplayStatics::GetAllActorsOfClass(this, PerkMutatorClass) : TArray<AActor*>();
     AFortAthenaMutator_SynchronizedTeleport* const HoldingTeleport = GetHoldingTeleportMutator();
     TArray<FSynchronizedTeleportPlayer> HeldPlayers;
+    const TArray<AActor*> Pawns = HoldingTeleport ? UGameplayStatics::GetAllActorsOfClass(this, AFortPlayerPawnAthena::StaticClass()) : TArray<AActor*>();
     TStructArray<FCobaltCombatStormShieldDataEntry>& Entries = static_cast<FCobaltCombatStormShieldArray&>(CombatStormShieldArray).Entries;
     for (int32_t Index = 0; Index < Entries.Num(); ++Index)
     {
@@ -862,6 +894,7 @@ void AFortAthenaMutator_Cobalt::TeleportPlayersToStormShields()
                 }
                 if (HoldingTeleport)
                 {
+                    DestroyBodiesOf(Pawn, Pawns);
                     FSynchronizedTeleportPlayer& Held = HeldPlayers[HeldPlayers.AddDefaulted()];
                     Held.FortPlayerState = States[Member];
                     Held.TeleportLocation = Location;

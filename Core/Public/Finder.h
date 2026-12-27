@@ -1317,6 +1317,9 @@ namespace Finder
     uint8_t* StrippedCallIn(uintptr_t Function, bool (*Stripped)(uintptr_t));
     // UFortControllerComponent_TransientQuests::GrantTransientQuest (from 15.00, not reflected); null when it isn't there.
     void* GrantTransientQuest();
+    // The component's EquipQuestAbility and FailQuest, not reflected either.
+    void* EquipTransientQuestAbility();
+    void* FailTransientQuest();
     // StrippedCallIn for an exec: its call of the native's stripped body.
     uint8_t* StrippedBodyCall(UFunction* Function, bool (*Stripped)(uintptr_t));
     // The multicast delegate UFortControllerComponent_Ghost::HandleAbilityEnded unbinds itself from, in the component's

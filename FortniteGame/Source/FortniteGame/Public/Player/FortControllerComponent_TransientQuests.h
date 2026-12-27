@@ -6,6 +6,8 @@
 
 class AFortPlayerController;
 class AFortPlayerStateAthena;
+class UAbilitySystemComponent;
+class UFortAbilitySet;
 class UFortItemDefinition;
 
 // How near a hunter is to the hunted player (from 15.00).
@@ -35,6 +37,10 @@ public:
     // The build's own (15.00 CL-14835335 0x1FC0390): makes the quest, tells the client and gives the quest's abilities. Nothing for a
     // player without a pawn.
     void GrantTransientQuest(const UFortItemDefinition* QuestDefAthenaToGrant);
+
+    // Core's name: the abilities of an active quest of the match for a pawn that has them no more (they went with the last one).
+    // A bounty doesn't start over, so it has failed.
+    void RestoreQuestAbility(const UFortItemDefinition* QuestDefAthena, const UFortAbilitySet* AbilitySet, UAbilitySystemComponent* AbilitySystem);
 
     // Core's names: the components of the player's squad, themselves included, who are still standing; and the player a bounty
     // of Hunter's would be on, null when there is none.

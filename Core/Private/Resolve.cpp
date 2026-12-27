@@ -9526,6 +9526,43 @@ void* Finder::GrantTransientQuest()
     return nullptr;
 }
 
+void* Finder::EquipTransientQuestAbility()
+{
+    // 15.00 (CL-14835335): GrantTransientQuest (0x1FC0390) ends on it (0x1FB9D40), with the same two parameters.
+    const uintptr_t Grant = reinterpret_cast<uintptr_t>(GrantTransientQuest());
+    const auto Branches = Grant ? DecodedDirectBranches(Grant) : std::vector<std::pair<uintptr_t, uintptr_t>>{};
+    const uintptr_t Equip = Branches.empty() ? 0 : Branches.back().second;
+    if (!Equip || !IsInText(Equip) || FunctionStart(Equip) != Equip)
+    {
+        if (Grant)
+        {
+            Log::Error(L"Finder: UFortControllerComponent_TransientQuests::EquipQuestAbility not found, so a new pawn doesn't get the match quests' abilities");
+        }
+        return nullptr;
+    }
+    Log::Info(L"Finder: UFortControllerComponent_TransientQuests::EquipQuestAbility at +0x{:X}", Equip - ImageBase());
+    return reinterpret_cast<void*>(Equip);
+}
+
+void* Finder::FailTransientQuest()
+{
+    // 15.00 (CL-14835335): UFortTransientQuestGameplayAbility::FailQuest (0x1CB5CB0) ends on the component's (0x1FC3BB0).
+    UFunction* const FailQuest = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortTransientQuestGameplayAbility:FailQuest");
+    const uintptr_t AbilityFail = FailQuest ? ParameterlessExecTarget(reinterpret_cast<uintptr_t>(FailQuest->GetNativeFunc())) : 0;
+    const auto Branches = AbilityFail ? DecodedDirectBranches(AbilityFail) : std::vector<std::pair<uintptr_t, uintptr_t>>{};
+    const uintptr_t Fail = Branches.empty() ? 0 : Branches.back().second;
+    if (!Fail || !IsInText(Fail) || FunctionStart(Fail) != Fail)
+    {
+        if (FailQuest)
+        {
+            Log::Error(L"Finder: UFortControllerComponent_TransientQuests::FailQuest not found, so a bounty that ended with its player's pawn stays in their list");
+        }
+        return nullptr;
+    }
+    Log::Info(L"Finder: UFortControllerComponent_TransientQuests::FailQuest at +0x{:X}", Fail - ImageBase());
+    return reinterpret_cast<void*>(Fail);
+}
+
 uint8_t* Finder::StrippedComplexCustomStatEvent(UFunction* SendComplexCustomStatEvent)
 {
     // 7.20's exec (0x1795C60; 7.40 0x17F6950) steps over the parameters, copies the two tag containers and calls the

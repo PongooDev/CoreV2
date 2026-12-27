@@ -1,5 +1,7 @@
 #include "pch.h"
 #include "Player/FortControllerComponent_TransientQuests.h"
+#include "Abilities/FortAbilitySet.h"
+#include "Abilities/GameplayAbility.h"
 #include "AbilitySystemComponent.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/FortGameModeAthena.h"
@@ -41,6 +43,43 @@ void UFortControllerComponent_TransientQuests::GrantTransientQuest(const UFortIt
     }
     Native(this, QuestDefAthenaToGrant);
     UE_LOG(LogFortQuest, Log, TEXT("Quests: %s is given %s"), *GetOwner()->GetName(), *QuestDefAthenaToGrant->GetName());
+#endif
+}
+
+void UFortControllerComponent_TransientQuests::RestoreQuestAbility(const UFortItemDefinition* QuestDefAthena, const UFortAbilitySet* AbilitySet, UAbilitySystemComponent* AbilitySystem)
+{
+#if WITH_SERVER_CODE
+    using FQuestFunction = void (*)(UFortControllerComponent_TransientQuests*, const UFortItemDefinition*);
+    static const auto Equip = reinterpret_cast<FQuestFunction>(Finder::EquipTransientQuestAbility());
+    static const auto Fail = reinterpret_cast<FQuestFunction>(Finder::FailTransientQuest());
+    static UClass* const BountyAbility = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortPlayerBountyGameplayAbility");
+    if (!QuestDefAthena || !AbilitySet || !AbilitySystem)
+    {
+        return;
+    }
+    const TArray<UClass*>& Abilities = AbilitySet->GameplayAbilities;
+    bool bBounty = false;
+    for (const UClass* const Ability : Abilities)
+    {
+        bBounty |= Ability && BountyAbility && Ability->IsChildOf(BountyAbility);
+    }
+    TStructArray<FGameplayAbilitySpec>& Specs = static_cast<FGameplayAbilitySpecContainer&>(AbilitySystem->ActivatableAbilities).Items;
+    for (int32_t Index = 0; Index < Specs.Num(); ++Index)
+    {
+        const UGameplayAbility* const Ability = Specs[Index].Ability;
+        if (Ability && Abilities.Contains(reinterpret_cast<const UObject*>(Ability)->GetClass()))
+        {
+            // The same pawn again, or one whose player kept their abilities.
+            return;
+        }
+    }
+    // The build's equip gives the set as its own source and refuses what it already gave (15.00 CL-14835335 0x1C86340).
+    const FQuestFunction Function = bBounty ? Fail : Equip;
+    if (Function)
+    {
+        Function(this, QuestDefAthena);
+        UE_LOG(LogFortQuest, Log, TEXT("Quests: %s %s %s on the new pawn"), *GetOwner()->GetName(), bBounty ? TEXT("has lost the bounty") : TEXT("gets the abilities again of"), *QuestDefAthena->GetName());
+    }
 #endif
 }
 

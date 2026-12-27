@@ -52,6 +52,7 @@
 #include "Player/FortCheatManager.h"
 #include "Player/FortControllerComponent_Collections.h"
 #include "Player/FortControllerComponent_InventoryService.h"
+#include "Player/FortControllerComponent_TransientQuests.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerState.h"
 #include "RemoteControlledPawn/FortRemoteControlledPawnAthena.h"
@@ -106,6 +107,9 @@ static constexpr float SaveDelay = 5.0f;
 // Whether the last event Core's SendStatEventWithTags took flushed (it asked to, or it completed an objective), for
 // SendStatEventWithTagsHK. The builds that keep the native one leave it false.
 static bool bLastEventFlushed = false;
+// 10.40 to 14.60: InitQuests binds InitializeQuestAbilities to the player controller's OnPlayerPawnPossessed and calls it for the
+// pawn there is (14.60 CL-14786821 0x2C2E5A5). 15.00 (CL-14835335 0x2C44CD7) has only the empty scope left, no name bound.
+static bool bInitializeQuestAbilitiesUnbound = false;
 // Whether the last event Core's SendStatEventWithTags took matched an objective of an active quest, and whether it
 // brought one to its count (SendComplexCustomStatEvent's QuestActive and QuestCompleted, 7.30 on).
 static bool bLastEventMatchedObjective = false;
@@ -3549,6 +3553,13 @@ void UFortQuestManager::BindQuestsUpdated()
     Delegate.AddUniqueDynamic(this, HandleQuestsUpdatedFunction->GetFName());
     UpdatePartyAssistedMemberData();
     RegisterCurrentQuests(this);
+    AFortPlayerController* const PlayerController = bInitializeQuestAbilitiesUnbound && AFortPlayerController::HasOnPlayerPawnPossessed() ? PlayerControllerOf(Cast<UFortRegisteredPlayerInfo>(GetOuter())) : nullptr;
+    if (PlayerController)
+    {
+        // The possession this runs in broadcasts it next.
+        FMulticastScriptDelegate& OnPlayerPawnPossessed = PlayerController->OnPlayerPawnPossessed;
+        OnPlayerPawnPossessed.AddUniqueDynamic(this, FindStaticFunction_InitializeQuestAbilities()->GetFName());
+    }
 #endif
 }
 
@@ -3620,6 +3631,7 @@ void UFortQuestManager::InitializeQuestAbilities(APawn* PlayerPawn)
     }
     const TArray<UFortQuestItem*>& Quests = CurrentQuests;
     TArray<UFortAbilitySet*> EquippedSets;
+    TArray<UFortQuestItemDefinitionObjectives*> TransientQuests;
     for (int32_t QuestIndex = 0; QuestIndex < Quests.Num(); ++QuestIndex)
     {
         UFortQuestItem* Quest = Quests[QuestIndex];
@@ -3629,11 +3641,25 @@ void UFortQuestManager::InitializeQuestAbilities(APawn* PlayerPawn)
         {
             continue;
         }
+        if (Definition->IsAthenaTransientQuest() && UFortControllerComponent_TransientQuests::StaticClass())
+        {
+            // Its component gives and takes these. After the loop, as a bounty that failed leaves the current quests.
+            TransientQuests.AddUnique(Definition);
+            continue;
+        }
         EquippedSets.Add(AbilitySet);
         // 🟡 The quest is the source object, so an ability can tell which quest gave it: the first of the set's.
         FFortAbilitySetHandle& Handle = Equipped.AddDefaulted();
         UFortKismetLibrary::EquipFortAbilitySet(TScriptInterface<IAbilitySystemInterface>(Pawn, static_cast<IAbilitySystemInterface*>(Interface)), AbilitySet, reinterpret_cast<UObject*>(Quest), Handle);
         UE_LOG(LogFortQuest, Log, TEXT("Quests: %s equips %s for %s on %s"), *GetName(), *AbilitySet->GetName(), *Definition->GetName(), *Pawn->GetName());
+    }
+    AFortPlayerPawn* const FortPawn = TransientQuests.Num() > 0 ? Cast<AFortPlayerPawn>(Pawn) : nullptr;
+    if (UFortControllerComponent_TransientQuests* const Component = FortPawn ? UFortControllerComponent_TransientQuests::Get(PlayerControllerOf(Cast<UFortRegisteredPlayerInfo>(GetOuter()))) : nullptr)
+    {
+        for (UFortQuestItemDefinitionObjectives* const Definition : TransientQuests)
+        {
+            Component->RestoreQuestAbility(Definition, Definition->QuestAbilitySet.LoadSynchronous(), FortPawn->AbilitySystemComponent);
+        }
     }
     if (EquippedSets.Num() == 0)
     {
@@ -4433,6 +4459,7 @@ void UFortQuestManager::HookInitializeQuestAbilities()
         return;
     }
     Function->SetNativeFunc(&execInitializeQuestAbilities);
+    bInitializeQuestAbilitiesUnbound = Finder::StringRefs(L"&ThisClass::InitializeQuestAbilities").empty();
     // The pawn's OnDidDamage handler: only where none of the stripped sender calls sends Damage itself.
     UFunction* DidDamageSignature = AFortPawn::StaticClass()->FindDelegateSignature(L"OnDidDamage");
     if (DidDamageSignature && !Finder::StrippedQuestStatEventCallsSend(static_cast<uint8_t>(EFortQuestObjectiveStatEvent::GetDamage())))

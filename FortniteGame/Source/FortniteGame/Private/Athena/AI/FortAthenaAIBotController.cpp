@@ -542,8 +542,6 @@ void AFortAthenaAIBotController::InitializeInventoryHK(void* InventoryOwner, con
     // SlotItems.
     InitializeInventoryOG(InventoryOwner, ItemList);
 #if WITH_SERVER_CODE
-    // Every configure of a bot comes here, a respawn's too, in the same call that adds it to the population tracker.
-    UAthenaAIPopulationTracker::RemoveRepeatedBotsNextTick(reinterpret_cast<AActor*>(static_cast<uint8_t*>(InventoryOwner) - InventoryOwnerInterfaceOffset)->GetWorld());
     // Inside SetStartupInventory the grant and the dressing are SetStartupInventory's, after the body returns.
     if (bInSetStartupInventory)
     {
@@ -1003,6 +1001,10 @@ void AFortAthenaAIBotController::RestartInAir()
 void AFortAthenaAIBotController::NotifyPawnLoaded()
 {
 #if WITH_SERVER_CODE
+    // Every pawn of a bot comes here, by its configure or by the game mode's restart, which the build's respawn of a bot
+    // calls just before it adds the bot to the population tracker again. A respawn needn't configure its inventory
+    // (InitializeInventory): Marvel Knockout's don't.
+    UAthenaAIPopulationTracker::RemoveRepeatedBotsNextTick(GetWorld());
     // The bus exit and a respawn have the game mode restart the bot, which possesses its pawn (again): the build's OnUnPossess
     // (14.00 0x1C23710) takes every handler of the bot's off the pawn's OnDied and its OnPossess (0x1C21960) binds only its own.
     // Until the next match event bound the pawns again, the first bot eliminated while the bus still flew was nobody's

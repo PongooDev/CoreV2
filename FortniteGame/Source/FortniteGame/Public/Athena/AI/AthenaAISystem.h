@@ -58,7 +58,7 @@ public:
     // bot once per entry each frame; once the bots were out and collected it logged "condition failed: BotController"
     // for each entry instead (458 a frame in a Marvel Knockout, #1247). Core's name.
     void RemoveRepeatedBots();
-    // RemoveRepeatedBots on the next tick, once: a bot's configure comes before its OnAISpawned.
+    // RemoveRepeatedBots on the next tick, once: a bot's configure and its restart come before its OnAISpawned.
     static void RemoveRepeatedBotsNextTick(UWorld* World);
 };
 

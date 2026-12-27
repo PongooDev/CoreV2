@@ -2276,6 +2276,10 @@ void AFortPlayerController::ServerExecuteInventoryItem_Implementation(FGuid Item
             }
         }
         ItemDefinition->ServerExecute(WorldItem, this);
+        if (AFortPlayerState* const FortPlayerState = Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState))))
+        {
+            FortPlayerState->RemoveStaleWeaponCharacterParts(Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(static_cast<AFortPawn*>(MyFortPawn))));
+        }
     }
 #endif
 }

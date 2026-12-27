@@ -22,6 +22,7 @@
 #include "Logging/LogMacros.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
+#include "Packed.h"
 #include "Player/FortControllerComponent_Aircraft.h"
 #include "Player/FortPlayerController.h"
 #include "ReflectionParams.h"
@@ -30,6 +31,8 @@
 #include "TimerManager.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UObjectIterator.h"
+#include "Items/FortItemDefinition.h"
+#include "Weapons/FortWeapon.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerController, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerController)
@@ -182,8 +185,49 @@ void AFortPlayerState::ApplyCharacterCustomization(AFortPlayerPawn* Pawn)
 
     const EFortCustomPartType NumTypes = EFortCustomPartType::GetNumTypes();
     const auto PartOf = [this, NumTypes](EFortCustomPartType PartType) { return PartType < NumTypes && HasCharacterParts() ? GetCharacterPart(PartType) : nullptr; };
-    UE_LOG(LogFort, Log, TEXT("ApplyCharacterCustomization: %s wears %s, %s, backpack %s"), *GetName(), *GetNameSafe(PartOf(EFortCustomPartType::GetHead())),
-        *GetNameSafe(PartOf(EFortCustomPartType::GetBody())), *GetNameSafe(PartOf(EFortCustomPartType::GetBackpack())));
+    UE_LOG(LogFort, Log, TEXT("ApplyCharacterCustomization: %s wears %s, %s, backpack %s, charm %s"), *GetName(), *GetNameSafe(PartOf(EFortCustomPartType::GetHead())),
+        *GetNameSafe(PartOf(EFortCustomPartType::GetBody())), *GetNameSafe(PartOf(EFortCustomPartType::GetBackpack())), *GetNameSafe(PartOf(EFortCustomPartType::GetCharm())));
+#endif
+}
+
+void AFortPlayerState::RemoveStaleWeaponCharacterParts(AFortPlayerPawn* Pawn)
+{
+#if WITH_SERVER_CODE
+    // 14.60: a weapon's EquippedCharacterParts are put among the player state's by ApplyCharacterCustomization (0x2BEE4C0),
+    // which AFortWeapon's OnEquip (0x2EAD9C0) and OnUnEquip (0x2EB0340) call only for a weapon that has such parts, and only
+    // with a controller and a pawn. A weapon that goes without that leaves its parts on, and the next one, if it has none of
+    // its own, doesn't take them off: Iron Man's gauntlets stayed on She-Hulk's hands (#1247). As OnUnEquip does it.
+    if (Role != ROLE_Authority || !Pawn || Packed::Changelist() < 14211474 || !UFortWeaponItemDefinition::HasEquippedCharacterParts() || !HasCharacterParts()
+        || !CanApplyCharacterCustomization())
+    {
+        return;
+    }
+    // The parts seen on held weapons: only those are a weapon's to leave behind, an outfit's own stay out of it.
+    static TArray<FWeakObjectPtr> WeaponParts;
+    AFortWeapon* const Weapon = Pawn->CurrentWeapon;
+    UFortWeaponItemDefinition* const WeaponDefinition = Weapon ? static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData) : nullptr;
+    const TArray<UCustomCharacterPart*> HeldParts = WeaponDefinition ? static_cast<const TArray<UCustomCharacterPart*>&>(WeaponDefinition->EquippedCharacterParts) : TArray<UCustomCharacterPart*>();
+    for (UCustomCharacterPart* const Part : HeldParts)
+    {
+        if (Part)
+        {
+            WeaponParts.AddUnique(FWeakObjectPtr(reinterpret_cast<UObject*>(Part)));
+        }
+    }
+    const EFortCustomPartType NumTypes = EFortCustomPartType::GetNumTypes();
+    for (uint8_t PartType = 0; PartType < static_cast<uint8_t>(NumTypes); ++PartType)
+    {
+        UCustomCharacterPart* const Part = GetCharacterPart(EFortCustomPartType{ PartType });
+        if (!Part || HeldParts.Contains(Part) || !WeaponParts.Contains(FWeakObjectPtr(reinterpret_cast<UObject*>(Part))))
+        {
+            continue;
+        }
+        ApplyCharacterCustomization(Pawn);
+        ForceNetUpdate();
+        UE_LOG(LogFort, Log, TEXT("RemoveStaleWeaponCharacterParts: %s holds %s and still wore %s, now %s"), *GetName(), *GetNameSafe(WeaponDefinition), *GetNameSafe(Part),
+            *GetNameSafe(GetCharacterPart(EFortCustomPartType{ PartType })));
+        return;
+    }
 #endif
 }
 

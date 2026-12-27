@@ -184,6 +184,8 @@ public:
     void ApplyCharacterCustomization(AFortPlayerPawn* Pawn);
     // Whether the build has ApplyCharacterCustomization (1.9 on).
     static bool CanApplyCharacterCustomization();
+    // Core's: takes off the parts of a weapon (UFortWeaponItemDefinition::EquippedCharacterParts) the pawn no longer holds.
+    void RemoveStaleWeaponCharacterParts(AFortPlayerPawn* Pawn);
     // OnRep_CharacterParts, or 10.00's OnRep_CharacterData, which takes its place.
     void OnRep_CharacterParts();
     // The player pawn whose player state this is (1.9: AFortPlayerState::GetCurrentPawn), or null.

@@ -15,6 +15,7 @@
 class AFortPlayerController;
 struct FFortItemEntry;
 class IFortInventoryOwnerInterface;
+class UCustomCharacterPart;
 class UFortAbilitySet;
 class UFortItem;
 class UFortWorldItem;
@@ -509,6 +510,9 @@ public:
     static bool HasSecondaryFireAbility() { return Member_SecondaryFireAbility.IsAvailable(); }
     // 13.20+: its spare ammo is a count on the item, not ammo items in the inventory (the Flare Gun).
     DefineBitfieldUProperty(bUsesPhantomReserveAmmo)
+    // 13.20+: the character parts whoever holds it wears (14.40's Repulsors: the gauntlets).
+    DefineUProperty(TArray<UCustomCharacterPart*>, EquippedCharacterParts)
+    static bool HasEquippedCharacterParts() { return Member_EquippedCharacterParts.IsAvailable(); }
     bool UsesPhantomReserveAmmo() const { return Member_bUsesPhantomReserveAmmo.IsAvailable() && bUsesPhantomReserveAmmo; }
 
     // The magazine of the weapon's stats row (FFortBaseWeaponStats::ClipSize), 0 without one.

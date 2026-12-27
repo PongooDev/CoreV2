@@ -4,7 +4,8 @@
 #include "GameplayTagContainer.h"
 #include "Reflection.h"
 
-// The conditions of a character's lines and choices (from 15.00). All answer FailedAndHidden without server code.
+// The conditions of a character's lines and choices (from 15.00). Without server code ChildRequirements answers Passed, the others
+// FailedAndHidden.
 class UFortConversationRequirement_HasService : public UConversationRequirementNode
 {
     DefineUnrealClass(UFortConversationRequirement_HasService, FortniteGame)
@@ -13,7 +14,7 @@ public:
     DefineUProperty(FGameplayTag, ServiceTag)
 
     EConversationRequirementResult IsRequirementSatisfied_Implementation(const FConversationContext& Context) const;
-    // For the four classes here, which share their vtables with others (HasNoActiveQuests with the base class).
+    // For the classes here, some of which share their vtables with others (HasNoActiveQuests with the base class).
     static void HookVTables();
 };
 
@@ -43,5 +44,13 @@ class UFortConversationRequirement_AllSlottedQuestPrerequisitesCompleted : publi
 public:
     DefineUProperty(int32_t, QuestSlot)
 
+    EConversationRequirementResult IsRequirementSatisfied_Implementation(const FConversationContext& Context) const;
+};
+
+class UFortConversationRequirement_ChildRequirements : public UConversationRequirementNode
+{
+    DefineUnrealClass(UFortConversationRequirement_ChildRequirements, FortniteGame)
+
+public:
     EConversationRequirementResult IsRequirementSatisfied_Implementation(const FConversationContext& Context) const;
 };

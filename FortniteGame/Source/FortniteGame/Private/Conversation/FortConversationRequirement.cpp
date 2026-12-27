@@ -3,6 +3,7 @@
 #include "Conversation/FortConversationContextLibrary.h"
 #include "Conversation/FortNPCConversationParticipantComponent.h"
 #include "ConversationInstance.h"
+#include "ConversationRegistry.h"
 #include "Finder.h"
 #include "Hooks.h"
 #include "Logging/LogMacros.h"
@@ -78,6 +79,29 @@ EConversationRequirementResult UFortConversationRequirement_AllSlottedQuestPrere
     return EConversationRequirementResult::Passed;
 }
 
+// Best guess (stripped in 21.40 too, 0x1498EB4D0): the strictest answer of the tasks the choice leads to, folded as
+// CheckRequirements does. The ten intel choices have it: with nothing in reach the search (15.00 CL-14835335 0x246DC90) hides
+// its own choice, and only BACK would be behind theirs.
+EConversationRequirementResult UFortConversationRequirement_ChildRequirements::IsRequirementSatisfied_Implementation(const FConversationContext& Context) const
+{
+    EConversationRequirementResult FinalResult = EConversationRequirementResult::Passed;
+    if (!Context.bServer || !Context.ActiveConversation || !Context.ConversationRegistry || !Context.TaskBeingConsidered)
+    {
+        return FinalResult;
+    }
+    const TArray<FGuid>& Children = Context.TaskBeingConsidered->OutputConnections;
+    for (const FGuid& ChildGUID : Children)
+    {
+        UConversationNode* const Child = Context.ConversationRegistry->GetRuntimeNodeFromGUID(ChildGUID);
+        if (Child && Child->IsA<UConversationTaskNode>())
+        {
+            const EConversationRequirementResult ChildResult = static_cast<UConversationTaskNode*>(Child)->CheckRequirements(Context);
+            FinalResult = ChildResult > FinalResult ? ChildResult : FinalResult;
+        }
+    }
+    return FinalResult;
+}
+
 static EConversationRequirementResult IsRequirementSatisfied_ImplementationHK(const UConversationRequirementNode* Node, const FConversationContext& Context)
 {
     if (Node->IsA<UFortConversationRequirement_HasService>())
@@ -96,6 +120,10 @@ static EConversationRequirementResult IsRequirementSatisfied_ImplementationHK(co
     {
         return static_cast<const UFortConversationRequirement_AllSlottedQuestPrerequisitesCompleted*>(Node)->IsRequirementSatisfied_Implementation(Context);
     }
+    if (Node->IsA<UFortConversationRequirement_ChildRequirements>())
+    {
+        return static_cast<const UFortConversationRequirement_ChildRequirements*>(Node)->IsRequirementSatisfied_Implementation(Context);
+    }
     // The base class's answer, as before.
     return EConversationRequirementResult::FailedAndHidden;
 }
@@ -109,8 +137,9 @@ void UFortConversationRequirement_HasService::HookVTables()
     }
     const int32_t Index = Finder::ImplementationIndex(UConversationRequirementNode::FindStaticFunction_IsRequirementSatisfied());
     UClass* const Classes[] = { StaticClass(), UFortConversationRequirement_HasNoActiveQuests::StaticClass(), UFortConversationRequirement_SlottedQuestNotCompletedThisMatch::StaticClass(),
-        UFortConversationRequirement_AllSlottedQuestPrerequisitesCompleted::StaticClass() };
-    // Stripped is the override: what stands in its place is the base class's own answer (mov al, 2; 15.00 CL-14835335 0xB78510).
+        UFortConversationRequirement_AllSlottedQuestPrerequisitesCompleted::StaticClass(), UFortConversationRequirement_ChildRequirements::StaticClass() };
+    // Stripped is the override: what stands in its place is the base class's own answer (mov al, 2; 15.00 CL-14835335 0xB78510),
+    // or Passed for ChildRequirements (0x9CF770).
     UClass* const BaseClass = UConversationRequirementNode::StaticClass();
     void** const BaseVTable = BaseClass ? *reinterpret_cast<void***>(BaseClass->GetDefaultObject()) : nullptr;
     TArray<void**> Swapped;
@@ -121,7 +150,7 @@ void UFortConversationRequirement_HasService::HookVTables()
         {
             continue;
         }
-        if (Index < 0 || !BaseVTable || VTable[Index] != BaseVTable[Index])
+        if (Index < 0 || !BaseVTable || (VTable[Index] != BaseVTable[Index] && !Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Index]))))
         {
             UE_LOG(LogFortConversation, Warning, TEXT("Finder: %s::IsRequirementSatisfied isn't stripped where it is expected (slot %d), left alone"), *Class->GetName(), Index);
             continue;

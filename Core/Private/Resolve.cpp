@@ -11839,7 +11839,7 @@ bool Finder::ResolveFillFloorSetCapHeightLive(int32_t CapHeightOffset)
     return true;
 }
 
-bool Finder::ResolveGooseMutatorLive(FGooseMutatorSites& OutSites)
+bool Finder::ResolveGooseMutatorLive(ptrdiff_t SleepingPlanesOffset, ptrdiff_t PickupIntervalOffset, ptrdiff_t PickupClassOffset, FGooseMutatorSites& OutSites)
 {
     // 8.40 (CL-6005771), Air Royale. SpawnPlane (Core's name, 0xFF2460) keeps only its loop over SpawnedVehicles and
     // returns null: no call is left in it. It is the one callee OnPlaylistLoaded's native (0xFEA1D0, in its loop of
@@ -11848,14 +11848,37 @@ bool Finder::ResolveGooseMutatorLive(FGooseMutatorSites& OutSites)
     // OnGamePhaseChanged's native 0xFE7900) calls the shared return-zero function with the world in rcx
     // (0xFF5E91: mov rcx, rax; call) where the pickup spawn was.
     OutSites = FGooseMutatorSites();
-    if (!FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaMutator_Goose") || (!Natives::FFrame_Step && !Finder::ResolveScriptFrame()))
+    // 14.30 moved the class to its own module.
+    const std::wstring ClassPath = FindObject<UClass>(nullptr, L"/Script/GooseRuntime.FortAthenaMutator_Goose") ? L"/Script/GooseRuntime.FortAthenaMutator_Goose" : L"/Script/FortniteGame.FortAthenaMutator_Goose";
+    if (!FindObject<UClass>(nullptr, ClassPath.c_str()) || (!Natives::FFrame_Step && !Finder::ResolveScriptFrame()))
     {
         return false;
     }
-    const uintptr_t PlaylistLoaded = ExecImplementation(L"/Script/FortniteGame.FortAthenaMutator_Goose:OnPlaylistLoaded");
-    const uintptr_t VehicleDied = ExecImplementation(L"/Script/FortniteGame.FortAthenaMutator_Goose:OnVehicleDied");
-    const uintptr_t VehicleStolen = ExecImplementation(L"/Script/FortniteGame.FortAthenaMutator_Goose:OnVehicleStolen");
-    const uintptr_t PhaseChanged = ExecImplementation(L"/Script/FortniteGame.FortAthenaMutator_Goose:OnGamePhaseChanged");
+    uintptr_t PlaylistLoaded = ExecImplementation((ClassPath + L":OnPlaylistLoaded").c_str());
+    const uintptr_t VehicleDied = ExecImplementation((ClassPath + L":OnVehicleDied").c_str());
+    const uintptr_t VehicleStolen = ExecImplementation((ClassPath + L":OnVehicleStolen").c_str());
+    uintptr_t PhaseChanged = ExecImplementation((ClassPath + L":OnGamePhaseChanged").c_str());
+    // 15.10 (CL-15014719) reflects neither of the two on the class: they override the mutator base's (0xF6A150, slot
+    // 0x1D6; 0xF699F0, slot 0x1D4), the ones that read InitialNumOfSleepingPlanes and HowOftenToUpdatePickupCount.
+    void** const OwnVTable = !PlaylistLoaded && !PhaseChanged ? CdoVTable(ClassPath.c_str()) : nullptr;
+    void** const ParentVTable = OwnVTable ? CdoVTable(L"/Script/FortniteGame.FortAthenaMutator_GameModeBase") : nullptr;
+    // Core swaps some of the slots before this runs, so one outside the game's code is passed over and doesn't end the table.
+    for (int32_t Slot = 1; ParentVTable && Slot < 0x260; ++Slot)
+    {
+        const uintptr_t Own = VTableEntry(OwnVTable, Slot);
+        if (!IsInText(Own) || Own == VTableEntry(ParentVTable, Slot))
+        {
+            continue;
+        }
+        if (!PlaylistLoaded && SleepingPlanesOffset > 0 && Finder::ReadsMemberAt(Own, static_cast<int32_t>(SleepingPlanesOffset)))
+        {
+            PlaylistLoaded = Own;
+        }
+        if (!PhaseChanged && PickupIntervalOffset > 0 && Finder::ReadsMemberAt(Own, static_cast<int32_t>(PickupIntervalOffset)))
+        {
+            PhaseChanged = Own;
+        }
+    }
     const std::vector<uintptr_t> SeatRefs = Finder::StringRefs(L"[AFortAthenaMutator_Goose::SeatPlayer()] No vehicle, or sleeping vehicle, found! Spawning a new one");
     const uintptr_t SeatPlayer = SeatRefs.size() == 1 ? Finder::FunctionStart(SeatRefs[0]) : 0;
     if (!IsInText(PlaylistLoaded) || !IsInText(VehicleDied) || !IsInText(VehicleStolen) || !IsInText(PhaseChanged) || !IsInText(SeatPlayer))
@@ -11886,8 +11909,11 @@ bool Finder::ResolveGooseMutatorLive(FGooseMutatorSites& OutSites)
             PlaylistLoaded - Finder::ImageBase(), VehicleStolen - Finder::ImageBase());
         return false;
     }
-    // A real body spawns the plane (UWorld::SpawnActor): a stripped one calls nothing.
-    if (!Finder::DecodedDirectCalls(SpawnPlane).empty())
+    // A real body spawns the plane (UWorld::SpawnActor): a stripped one calls nothing, or from 14.30 only reads
+    // PlaneSpawnZHeight (15.10 0xF6B220: add rcx, 438h; xor edx, edx; call), whose value it drops.
+    const std::vector<std::pair<uintptr_t, uintptr_t>> SpawnPlaneDirectCalls = Finder::DecodedDirectCalls(SpawnPlane);
+    const bool bOnlyReadsHeight = SpawnPlaneDirectCalls.size() == 1 && Finder::FunctionEnd(SpawnPlane) - SpawnPlane < 0x140 && SpawnPlaneDirectCalls[0].first - SpawnPlane < 0x30;
+    if (!SpawnPlaneDirectCalls.empty() && !bOnlyReadsHeight)
     {
         Log::Info(L"Finder: AFortAthenaMutator_Goose's plane spawn 0x{:X} has a body in this build, nothing to restore", SpawnPlane - Finder::ImageBase());
         return false;
@@ -11951,14 +11977,38 @@ bool Finder::ResolveGooseMutatorLive(FGooseMutatorSites& OutSites)
             }
         }
     }
-    if (PickupCalls != 1)
+    // 15.10: the timer (0xF6B3A0, it tests PickupClass) has no spawn call left, only the one that fills the spawn info in
+    // (0xF6B3F7: lea rdx, [rsp+20h]; mov rcx, rbx; call).
+    int32_t InfoCalls = 0;
+    for (const auto& [Lea, Taken] : PickupCalls == 0 && PickupClassOffset > 0 ? Finder::DecodedAddressesTaken(PhaseChanged) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        if (!IsInText(Taken) || Finder::FunctionStart(Taken) != Taken || !Finder::ReadsMemberAt(Taken, static_cast<int32_t>(PickupClassOffset)))
+        {
+            continue;
+        }
+        for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Taken))
+        {
+            const uint8_t* Code = reinterpret_cast<const uint8_t*>(Site);
+            if (Code[-8] == 0x48 && Code[-7] == 0x8D && Code[-6] == 0x54 && Code[-5] == 0x24 && Code[-3] == 0x48 && Code[-2] == 0x8B && Code[-1] == 0xCB)
+            {
+                OutSites.PickupSpawnInfoCall = const_cast<uint8_t*>(Code);
+                ++InfoCalls;
+            }
+        }
+    }
+    if (InfoCalls != 1)
+    {
+        OutSites.PickupSpawnInfoCall = nullptr;
+    }
+    if (PickupCalls != 1 && !OutSites.PickupSpawnInfoCall)
     {
         OutSites.SpawnPickupCall = nullptr;
         Log::Error(L"Finder: AFortAthenaMutator_Goose's pickup timer's stripped spawn not found ({} candidates off OnGamePhaseChanged 0x{:X})", PickupCalls, PhaseChanged - Finder::ImageBase());
     }
-    Log::Info(L"Finder: AFortAthenaMutator_Goose's plane spawn 0x{:X} is stripped, {} calls to it (OnPlaylistLoaded 0x{:X}, OnVehicleDied 0x{:X}, OnVehicleStolen 0x{:X}, SeatPlayer 0x{:X}); the pickup spawn call 0x{:X}",
+    Log::Info(L"Finder: AFortAthenaMutator_Goose's plane spawn 0x{:X} is stripped, {} calls to it (OnPlaylistLoaded 0x{:X}, OnVehicleDied 0x{:X}, OnVehicleStolen 0x{:X}, SeatPlayer 0x{:X}); the pickup spawn call 0x{:X}, spawn info call 0x{:X}",
         SpawnPlane - Finder::ImageBase(), OutSites.NumSpawnPlaneCalls, PlaylistLoaded - Finder::ImageBase(), VehicleDied - Finder::ImageBase(), VehicleStolen - Finder::ImageBase(),
-        SeatPlayer - Finder::ImageBase(), OutSites.SpawnPickupCall ? reinterpret_cast<uintptr_t>(OutSites.SpawnPickupCall) - Finder::ImageBase() : 0);
+        SeatPlayer - Finder::ImageBase(), OutSites.SpawnPickupCall ? reinterpret_cast<uintptr_t>(OutSites.SpawnPickupCall) - Finder::ImageBase() : 0,
+        OutSites.PickupSpawnInfoCall ? reinterpret_cast<uintptr_t>(OutSites.PickupSpawnInfoCall) - Finder::ImageBase() : 0);
     return true;
 }
 

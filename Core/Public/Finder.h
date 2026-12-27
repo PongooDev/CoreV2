@@ -104,6 +104,8 @@ namespace Finder
         uint8_t* SpawnPlaneCalls[8] = {};
         int32_t NumSpawnPlaneCalls = 0;
         uint8_t* SpawnPickupCall = nullptr;
+        // 15.10, whose timer has no spawn call left: its call that fills the spawn info in.
+        uint8_t* PickupSpawnInfoCall = nullptr;
     };
 
     // 8.50's Endgame mutator (AFortAthenaMutator_Ashton): the stripped calls left in its intact code. LeaderGiveCall: the
@@ -1231,7 +1233,8 @@ namespace Finder
     bool ResolveConditionalFoundationQuotaLive(ptrdiff_t QuotaOffset, FConditionalFoundationQuotaSites& OutSites);
     bool ResolvePlayerSpawnQueriesLive(FPlayerSpawnQuerySites& OutSites);
     // False (and OutSites empty) where the build has no Air Royale mutator or SpawnPlane has a body.
-    bool ResolveGooseMutatorLive(FGooseMutatorSites& OutSites);
+    // The offsets are the mutator's InitialNumOfSleepingPlanes, HowOftenToUpdatePickupCount and PickupClass (-1 without).
+    bool ResolveGooseMutatorLive(ptrdiff_t SleepingPlanesOffset, ptrdiff_t PickupIntervalOffset, ptrdiff_t PickupClassOffset, FGooseMutatorSites& OutSites);
     // False (and OutSites empty) where the build has no Endgame mutator or its calls aren't the stripped ones.
     bool ResolveAshtonMutatorLive(ptrdiff_t VillainLeaderPCOffset, ptrdiff_t VillainLeaderItemDefOffset, ptrdiff_t VillainItemDefsOffset, ptrdiff_t RespawnsRemainingOffset, FAshtonMutatorSites& OutSites);
     // False (and OutSites empty) where the build has no Swap mutator or its SetLoadout doesn't read CurrentLoadoutIndexOffset.

@@ -17,7 +17,7 @@ class UWorld;
 // the medkit for GooseHealth). OnRep_DisplayIndex sets DisplayData[DisplayIndex]'s mesh.
 struct FGooseDisplayData
 {
-    DefineUnrealStruct(FGooseDisplayData, FortniteGame)
+    DefineMovedUnrealStruct(FGooseDisplayData, GooseRuntime, FortniteGame)
     DefineUProperty(FName, LootTableName)
 };
 
@@ -49,7 +49,7 @@ static_assert(offsetof(FGoosePickupSpawnInfo, LootTableName) == 0x24);
 // and gives the plane that flies into it (OnCollide) its loot table's effect or weapon.
 class AAthenaGoosePickup : public AActor
 {
-    DefineUnrealClass(AAthenaGoosePickup, FortniteGame)
+    DefineMovedUnrealClass(AAthenaGoosePickup, GooseRuntime, FortniteGame)
     DefineUFunction(OnRep_DisplayIndex)
 
 public:

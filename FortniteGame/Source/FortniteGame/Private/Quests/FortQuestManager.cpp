@@ -131,6 +131,8 @@ static bool bInTimedDamageFlush = false;
 static bool bSendingBuildingDamage = false;
 // Set while FlushDamageDone sends the damage recorded against a building: only a row or inline stat that names one of RecordedBuildingTags takes it.
 static bool bSendingRecordedBuildingDamage = false;
+// Set while SendStatEventWithTagsHK sends an event of Party Royale: only an inline stat whose context names that playlist's own tag takes it.
+static bool bSendingSocialMatchEvent = false;
 
 // The target tags by which a recorded entry is a building's that a row asks for: an opponent's structure, or a supply drop
 // still in the air (10.30 to 12.61's damage_falling_supplydrops). AthenaSupplyDrop's own Building.Quests.TrackDamage has the
@@ -1305,6 +1307,36 @@ static bool AsksForTarget(const FFortQuestObjectiveStat& Stat, const FGameplayTa
     return Asked.HasAny(Tags);
 }
 
+// Whether the inline stat asks for the match's playlist by its own tag (Party Royale's Athena.Playlist.Papaya), not by a parent of it: nearly
+// every challenge asks for Athena.Playlist.
+static bool AsksForCurrentPlaylist(const FFortQuestObjectiveStat& Stat)
+{
+    UFortPlaylistAthena* const Playlist = CurrentPlaylistOf(AFortGameModeAthena::GetCurrent(GWorld));
+    if (!Playlist || !FFortQuestObjectiveStat::HasTagConditions())
+    {
+        return false;
+    }
+    const FGameplayTagContainer PlaylistTags = Playlist->GameplayTagContainer;
+    TStructArray<FInlineObjectiveStatTagCheckEntry>& Conditions = Stat.TagConditions;
+    for (int32_t Index = 0; Index < Conditions.Num(); ++Index)
+    {
+        FInlineObjectiveStatTagCheckEntry& Entry = Conditions[Index];
+        if (static_cast<uint8_t>(Entry.Type) != 2 || !static_cast<bool>(Entry.Require))
+        {
+            continue;
+        }
+        const FName Asked = static_cast<FGameplayTag>(Entry.Tag).TagName;
+        for (const FGameplayTag& Tag : PlaylistTags.GameplayTags)
+        {
+            if (Tag.TagName == Asked)
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 // 13.00's feat_damage_dumpster_fire (Building.Type.Prop.Hiding.Dumpster) and feat_damage_structure_burning_flaregun
 // (Building.Type.Player).
 static bool AsksForBuildingType(const FFortQuestObjectiveStat& Stat)
@@ -1360,7 +1392,8 @@ static const FFortQuestObjectiveStat* MatchingInlineStat(FFortMcpQuestObjectiveI
     TStructArray<FFortQuestObjectiveStat>& Stats = Objective.InlineObjectiveStats;
     for (int32_t Index = 0; Index < Stats.Num(); ++Index)
     {
-        if ((bSendingRecordedBuildingDamage && !AsksForTarget(Stats[Index], RecordedBuildingTags())) || (bSendingBuildingDamage && !AsksForBuildingType(Stats[Index])))
+        if ((bSendingRecordedBuildingDamage && !AsksForTarget(Stats[Index], RecordedBuildingTags())) || (bSendingBuildingDamage && !AsksForBuildingType(Stats[Index]))
+            || (bSendingSocialMatchEvent && !AsksForCurrentPlaylist(Stats[Index])))
         {
             continue;
         }
@@ -2948,7 +2981,7 @@ static void SendStatEventToQuests(UFortQuestManager* This, const void* CustomSta
             KillerState->IncrementKillStreak();
         }
     }
-    if (PlayerController && !AssistedQuest && !bCustom && !bSendingBuildingDamage && !bSendingRecordedBuildingDamage)
+    if (PlayerController && !AssistedQuest && !bCustom && !bSendingBuildingDamage && !bSendingRecordedBuildingDamage && !bSendingSocialMatchEvent)
     {
         CheckForXPTriggerOnStatEvent(This, PlayerController, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count);
         CheckForTakedownXPEvents(This, PlayerController, Type, TargetObject, TargetTags, SourceTags, ContextTags);
@@ -3034,7 +3067,7 @@ static void SendStatEventToQuests(UFortQuestManager* This, const void* CustomSta
                 }
                 else if (static_cast<uint8_t>(Objective.ItemEvent) == NoItemEvent)
                 {
-                    bMatches = !bSendingBuildingDamage && ObjectiveMatches(Objective, Type, TargetTags, SourceTags, ContextTags, *DefinitionName);
+                    bMatches = !bSendingBuildingDamage && !bSendingSocialMatchEvent && ObjectiveMatches(Objective, Type, TargetTags, SourceTags, ContextTags, *DefinitionName);
                     // 12.50 on, an objective can hold its stats itself (Storm the Agency's "Land at The Agency" has no row).
                     // One with both moves once: the inline stats are only asked when no row took the event.
                     if (!bMatches)
@@ -5631,7 +5664,12 @@ static void SendStatEventWithTagsHK(UFortQuestManager* This, const void* CustomS
     // the next match (CoreV2 #1220). No other objective of 12.50 to 14.00 matches a discovery there.
     const bool bIgnoresDefaultQuests = IgnoresDefaultQuests(GameMode);
     const bool bSocialDiscovery = bIgnoresDefaultQuests && Type == EFortQuestObjectiveStatEvent::GetVisitDiscoverPOI() && IsSocialMatch(GameMode);
-    if (bIgnoresDefaultQuests && !bSocialDiscovery && !AFortPlayerControllerAthena::IsCreativeMatch(GameMode))
+    // A challenge that asks for Party Royale itself counts there too: 15.00's Quest_Repeatable_BriteBomber_CompleteATVRace, a Quick Challenge
+    // (ComplexCustom from BP_RaceTrack, context Athena.Playlist.Papaya). Best guess: Epic's test of the flag is in the stripped
+    // SendStatEventWithTags. Only with the tag conditions of 13.00 on.
+    const bool bSocialMatchEvent = bIgnoresDefaultQuests && !bSocialDiscovery && Type != EFortQuestObjectiveStatEvent::GetCustom() && FFortMcpQuestObjectiveInfo::HasInlineObjectiveStats()
+        && FFortQuestObjectiveStat::HasTagConditions() && IsSocialMatch(GameMode);
+    if (bIgnoresDefaultQuests && !bSocialDiscovery && !bSocialMatchEvent && !AFortPlayerControllerAthena::IsCreativeMatch(GameMode))
     {
         TraceQuestDamage(This, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count, L"ignored by playlist");
         static bool bLoggedIgnored = false;
@@ -5662,7 +5700,7 @@ static void SendStatEventWithTagsHK(UFortQuestManager* This, const void* CustomS
     const bool bBlueprintStatEvent = Type == EFortQuestObjectiveStatEvent::GetCustom()
         || (bSendingComplexCustomStatEvent && Type == EFortQuestObjectiveStatEvent::GetComplexCustom());
     // Party Royale has no warmup island, and a place's discovery is sent once a match.
-    if (!bBlueprintStatEvent && !bSocialDiscovery && !This->CanMakeQuestProgression())
+    if (!bBlueprintStatEvent && !bSocialDiscovery && !bSocialMatchEvent && !This->CanMakeQuestProgression())
     {
         TraceQuestDamage(This, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count, L"ignored during warmup");
         static FWeakObjectPtr LoggedFor;
@@ -5681,6 +5719,7 @@ static void SendStatEventWithTagsHK(UFortQuestManager* This, const void* CustomS
         GameMode->AddPlaylistContextTag(EventContextTags);
     }
     bLastEventFlushed = false;
+    bSendingSocialMatchEvent = bSocialMatchEvent;
     SendStatEventWithTagsOG(This, CustomStatName, Type, TargetObject, EventTargetTags, EventSourceTags, EventContextTags, Count, bFlush);
 
     // Second, SendStatEventWithTags (0x890730) adds what the event advanced to the quest manager's pending progress
@@ -5711,6 +5750,7 @@ static void SendStatEventWithTagsHK(UFortQuestManager* This, const void* CustomS
     // and asks for Deimos.Spawner and Gameplay.Damage in the row.
     SaveProgressAfterStatEvent(This, GameMode, Type, TargetObject, bFlush);
     SendStatEventToPartyAssistedQuests(This, GameMode, CustomStatName, Type, TargetObject, EventTargetTags, EventSourceTags, EventContextTags, Count, bFlush);
+    bSendingSocialMatchEvent = false;
 #else
     SendStatEventWithTagsOG(This, CustomStatName, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count, bFlush);
 #endif

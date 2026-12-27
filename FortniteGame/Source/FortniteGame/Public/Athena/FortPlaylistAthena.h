@@ -100,8 +100,6 @@ public:
     TArray<FString> GetAdditionalLevelPackageNames() const;
     // The package names of AdditionalLevelsServerOnly (empty before 12.00; Core's name, 21.40 names none).
     TArray<FString> GetAdditionalLevelServerOnlyPackageNames() const;
-    DefineUProperty(TArray<TAssetPtr<UFortSupplyDropInfo>>, SupplyDropInfoList)
-    static bool HasSupplyDropInfoList() { return Member_SupplyDropInfoList.IsAvailable(); }
     DefineUProperty(TAssetPtr<UCurveTable>, GameData)
     DefineUProperty(TAssetPtr<UDataTable>, LootTierData)
     DefineUProperty(TAssetPtr<UDataTable>, LootPackages)
@@ -265,6 +263,8 @@ public:
     // The search that read it, ABuildingContainer::SpawnLoot, is stripped from 5.10's and 5.21's client builds, whose
     // servers run Core's (Building/BuildingContainer.cpp), and nothing else in them reads it.
     DefineUProperty(int32_t, LootDropRounds)
+    DefineUProperty(TArray<TAssetPtr<UFortSupplyDropInfo>>, SupplyDropInfoList)
+    static bool HasSupplyDropInfoList() { return Member_SupplyDropInfoList.IsAvailable(); }
     static bool HasLootDropRounds() { return Member_LootDropRounds.IsAvailable(); }
     // Set on Playground: its players change teams with the pause menu's team select (TeamSelectWidget, which calls
     // AFortPlayerControllerAthena::SetTeam, a server RPC; 5.10's SetTeam_Implementation 0xC0DD10 checks the team is in

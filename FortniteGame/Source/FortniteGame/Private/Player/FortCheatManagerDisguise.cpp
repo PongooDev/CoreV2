@@ -3231,6 +3231,12 @@ namespace
         DefineUStructArrayProperty(FInterpOffsetData, SamplePoints)
     };
 
+    // 15.00's sand tunnelling mound (B_SurfaceChange_Sand_BurrowedMound's native parent). An older build has no such class.
+    class ABuildingGameplayActorSandMoundType : public UObject
+    {
+        DefineUnrealClass(ABuildingGameplayActorSandMound, FortniteGame)
+    };
+
     // UFortCameraMode_ThirdPerson: the camera sits CameraSpaceForwardDistance along the view (-280 in
     // Athena_PlayerCameraModeBase and v3_PlayerCameraModeBase: behind) and CameraSpaceViewOffset off its origin, and
     // ViewTargetSpaceViewOffset (45 to the right, 75 up) off the pawn. Its UpdateCamera (1.10 0x530C00, 2.1 0x5359C0):
@@ -3709,11 +3715,14 @@ static void ScanDisguises(UWorld* World, APawn* LocalPawn)
         {
             continue;
         }
+        // The game's own hidden pawns aren't disguises (#1245): GA_SurfaceChange_Sand_Burrowed hides the pawn and attaches a
+        // mound it owns, whose bounds take in its sand trail, so the camera pulled back while the player moved.
         const TArray<AActor*> Attached = reinterpret_cast<AActorAttachments*>(Pawn)->GetAttachedActors();
         for (int32_t AttachedIndex = 0; AttachedIndex < Attached.Num(); ++AttachedIndex)
         {
             AActor* Child = Attached[AttachedIndex];
-            if (Child && Child->GetOwner() == Pawn && !Child->bHidden && !IsA(Child, APawn::StaticClass()) && !IsA(Child, AFortWeapon::StaticClass()))
+            if (Child && Child->GetOwner() == Pawn && !Child->bHidden && !IsA(Child, APawn::StaticClass()) && !IsA(Child, AFortWeapon::StaticClass())
+                && !IsA(Child, ABuildingGameplayActorSandMoundType::StaticClass()))
             {
                 Consider(Child, Pawn);
             }

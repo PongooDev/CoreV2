@@ -2,6 +2,7 @@
 #include "Creative/PropertyOverrideData.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/Mutators/FortMutatorListComponent.h"
+#include "Containers/Set.h"
 #include "Creative/FortActorOptionsComponent.h"
 #include "Creative/FortPropertyOverrideReplComponent.h"
 #include "Engine/World.h"
@@ -969,13 +970,20 @@ bool FPropertyOverrideData::MutatorListGetPropertyOverrideDataForUserOptionsHK(u
     return true;
 }
 
-// Logged: which settings component gives the ability set it grants how many values, for a live check.
+// Logged once per option and value: the settings are given again at every spawn and settings change, for each component.
+// Knob_fMoveSpeedMultiplier's value is empty on an island with no class or team device, on 14.30 to 14.50 as on 15.00.
 bool FPropertyOverrideData::SetAbilitySetOptionDataCall(FPropertyOverrideData* This, const FPropertyOverrideData& Other, bool bClobberExisting)
 {
     const bool bResult = SetPropertyOverridesFromDataCall(This, Other, bClobberExisting);
+    static TSet<FString> Logged;
     for (const FPropertyOverrideMk2& PropertyOverride : Other.PropertyOverrides)
     {
-        UE_LOG(LogFortCreative, Log, TEXT("PLAYER OPTIONS: a class or team's ability set takes %s = '%s'"), *PropertyOverride.PropertyName, *PropertyOverride.PropertyData);
+        const FString Option = FString::Printf(TEXT("%s = '%s'"), *PropertyOverride.PropertyName, *PropertyOverride.PropertyData);
+        if (!Logged.Contains(Option))
+        {
+            Logged.Add(Option);
+            UE_LOG(LogFortCreative, Log, TEXT("PLAYER OPTIONS: a class or team's ability set takes %s (logged once)"), *Option);
+        }
     }
     return bResult;
 }

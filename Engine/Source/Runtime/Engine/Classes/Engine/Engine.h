@@ -47,6 +47,9 @@ public:
     // A server's map load runs with the hang detector's heartbeat suspended. Bound once, on the game thread, after the
     // engine's first tick.
     static void SuspendHeartBeatDuringLoadMap();
+
+    // Puts the engine's network failures, which only FortniteGame.log has, in the server log. Bound once, on the game thread.
+    static void BindNetworkFailureLog();
 };
 
 class FEngineGlobal

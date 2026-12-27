@@ -667,6 +667,7 @@ static void InstallHooks()
             Hooks::ReleaseCode();
             FEngineLoop::ServerAtStart();
             UEngine::SuspendHeartBeatDuringLoadMap();
+            UEngine::BindNetworkFailureLog();
             // UGameEngine::Start's StartGameInstance moves a dedicated server's game instance to the DedicatedServer
             // feature (8.30+), which it refuses until the asset manager has it: without these the server stayed in
             // /Temp/Untitled_0, never loaded its map or registered its session.
@@ -694,6 +695,7 @@ static void InstallHooks()
         FSlowHeartBeatScope SuspendHeartBeat;
         // A build that isn't held at UEngine::Start loads its first map before the detector starts (FEngineLoop::Init).
         UEngine::SuspendHeartBeatDuringLoadMap();
+        UEngine::BindNetworkFailureLog();
         CrashLog::LogEngineHangs();
         FCommandLine::CheckServerSwitches();
         // Battle Royale servers register with the matchmaking service after "Dedicated Server Ready!" (Core-Docs

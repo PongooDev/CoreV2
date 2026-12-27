@@ -6,6 +6,7 @@
 #include "Hooks.h"
 #include "Log.h"
 #include "Natives.h"
+#include "Packed.h"
 #include "UObject/UObjectGlobals.h"
 
 #if WITH_SERVER_CODE
@@ -76,6 +77,29 @@ void UEngine::SuspendHeartBeatDuringLoadMap()
     {
         Log::Info(L"UEngine::LoadMap: the hang detector's heartbeat is suspended while a map loads");
     }
+#endif
+}
+
+#if WITH_SERVER_CODE
+static void OnNetworkFailure(UWorld* World, UNetDriver* NetDriver, ENetworkFailure::Type FailureType, const FString& ErrorString)
+{
+    Log::Warning(L"Network Failure: type {} (ENetworkFailure, {} is ConnectionTimeout): {}", static_cast<int32_t>(FailureType), static_cast<int32_t>(ENetworkFailure::ConnectionTimeout), *ErrorString);
+}
+#endif
+
+void UEngine::BindNetworkFailureLog()
+{
+#if WITH_SERVER_CODE
+    // A connection that times out broadcasts ConnectionTimeout (UNetConnection::Tick, 15.00 0x4E9CF30,
+    // through slot 0x52); a client that
+    // leaves by itself doesn't, so the log tells the two apart (#1244). From 15.00, where the event's offset was checked.
+    static bool bBound = false;
+    if (bBound || Packed::Changelist() < 14835335 || Natives::UEngine_NetworkFailureEvent <= 0 || !GEngine.operator->())
+    {
+        return;
+    }
+    bBound = true;
+    reinterpret_cast<TMulticastDelegate<UWorld*, UNetDriver*, ENetworkFailure::Type, const FString&>*>(&GEngine->OnNetworkFailure())->AddStatic(&::OnNetworkFailure);
 #endif
 }
 

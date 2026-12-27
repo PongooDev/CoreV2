@@ -133,10 +133,13 @@ static void RestoreExecuteTaskNode(const wchar_t* Name, int32_t Index)
 void UFortConversationTaskNode::HookVTables()
 {
 #if WITH_SERVER_CODE
-    if (!StaticClass() || !UConversationInstance::IsAvailable() || GetGatherChoicesIndex() < 0)
+    // Once, as UConversationInstance::HookNatives.
+    static bool bHooked = false;
+    if (bHooked || !StaticClass() || !UConversationInstance::IsAvailable() || GetGatherChoicesIndex() < 0)
     {
         return;
     }
+    bHooked = true;
     const int32_t ExecuteIndex = GetGatherChoicesIndex() + TaskNodeSlot_ExecuteTaskNode;
     const int32_t RequirementIndex = GetGatherChoicesIndex() + TaskNodeSlot_IsRequirementSatisfied;
     const int32_t DynamicChoicesIndex = GetGatherChoicesIndex() + TaskNodeSlot_GatherDynamicChoices;

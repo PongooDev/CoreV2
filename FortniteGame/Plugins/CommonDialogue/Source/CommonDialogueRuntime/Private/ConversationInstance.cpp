@@ -64,10 +64,13 @@ bool UConversationInstance::IsAvailable()
 void UConversationInstance::HookNatives()
 {
 #if WITH_SERVER_CODE
-    if (!StaticClass() || !IsAvailable())
+    // Asked for each world: the next match's would find Core's own in place of the stripped ones.
+    static bool bHooked = false;
+    if (bHooked || !StaticClass() || !IsAvailable())
     {
         return;
     }
+    bHooked = true;
     UConversationContextHelpers::HookNatives();
     UConversationLinkNode::HookVTable();
     UConversationParticipantComponent::HookVTables();

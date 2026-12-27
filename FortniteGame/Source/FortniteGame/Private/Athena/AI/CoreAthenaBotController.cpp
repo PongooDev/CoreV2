@@ -18673,6 +18673,12 @@ static int32_t TWho = 0, TOption = 0, TAt = 0, TWheel = -1, TTalks = 0;
 static TArray<FString> TTaken; static AActor* TRivalActor = nullptr;
 static int32_t TBuys = 0;
 static bool bTSoldOut = false;
+static bool bTEnding = false;
+static bool bTQuest = false, bTHired = false, bTBought = false;
+static int32_t TOffers = 0;
+static FString TNameOf(AActor* Actor);
+// Every option's second wheel is opened at these; the others only show their first wheel.
+static bool TFull(AActor* Actor) { const FString Name = TNameOf(Actor); for (const wchar_t* Part : { L"Guide", L"Outlaw", L"Bandolier", L"Sleuth", L"Turk", L"Kyle", L"BunkerJonesy", L"Rapscallion", L"Grimbles", L"Burnout" }) { if (Name.Contains(Part)) { return true; } } return false; }
 static UFortNPCConversationParticipantComponent* TComponent(AActor* Pawn)
 {
     const TArray<UActorComponent*> Found = Pawn ? Pawn->GetComponentsByClass(UFortNPCConversationParticipantComponent::StaticClass()) : TArray<UActorComponent*>();
@@ -18683,6 +18689,7 @@ static UFortPlayerConversationComponent* TPlayer(FNPlayer& P)
     const TArray<UActorComponent*> Found = NPc(P) ? reinterpret_cast<AActor*>(NPc(P))->GetComponentsByClass(UFortPlayerConversationComponent::StaticClass()) : TArray<UActorComponent*>();
     return Found.Num() ? static_cast<UFortPlayerConversationComponent*>(Found[0]) : nullptr;
 }
+static FString TNameOf(AActor* Actor) { UFortNPCConversationParticipantComponent* const C = TComponent(Actor); return C ? NameOf(reinterpret_cast<UObject*>(static_cast<UFortTandemCharacterData*>(C->CharacterData))) : FString(L"none"); }
 static void THave(const wchar_t* When, FNPlayer& P)
 {
     UFortControllerComponent_InventoryService* const Bars = UFortControllerComponent_InventoryService::GetInventoryServiceComponent(NPc(P));
@@ -18713,8 +18720,11 @@ static void TPick(UWorld* World)
         }
         const FVector L = LocationOf(Actor);
         T15("character %s at (%.0f, %.0f, %.0f) can talk %d entry %s:%s", *NameOf(reinterpret_cast<UObject*>(Actor)), L.X, L.Y, L.Z, Component->bCanStartConversation ? 1 : 0, *NameOf(reinterpret_cast<UObject*>(static_cast<UFortTandemCharacterData*>(Component->CharacterData))), *Text);
-        if (bNew) { TCharacters.Add(FWeakObjectPtr(reinterpret_cast<UObject*>(Actor))); }
+        (void)bNew; if (Component->bCanStartConversation) { TCharacters.Add(FWeakObjectPtr(reinterpret_cast<UObject*>(Actor))); }
     }
+    TArray<FWeakObjectPtr> Ordered;
+    for (const bool bFull : { true, false }) { for (const FWeakObjectPtr& C : TCharacters) { if (TFull(reinterpret_cast<AActor*>(C.Get())) == bFull) { Ordered.Add(C); } } }
+    TCharacters = Ordered;
     T15("%s characters %d, ready %d, to talk to %d, kinds of service %d", Count > 0 && Ready == Count ? L"PASS" : L"FAIL", Count, Ready, TCharacters.Num(), Covered.Num());
 }
 static UObject* TObjectOf(UObject* Object, const wchar_t* Name) { UProperty* const Property = Object ? Object->GetClass()->FindPropertyByName(FName(Name)) : nullptr; return Property ? *Property->ContainerPtrToValuePtr<UObject*>(Object) : nullptr; }
@@ -18776,7 +18786,7 @@ static bool BossTour(UWorld* World, int32_t S)
 {
     FNPlayer& P = NH;
     MAcknowledge(P);
-    MPhase(World, 2);
+    if (!bTEnding) { MPhase(World, 2); }
     if (AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState()))) { if (GameState->HasWarmupCountdown()) { GameState->WarmupCountdownEndTime = World->GetTimeSeconds() + 300.0f; } }
     if (S == 1) { T15("navigation data asked for: %d", UAthenaNavSystem::SpawnMissingPlayerBotNavigationData(World) ? 1 : 0); }
     // The living world starts its characters a few a second: wait until their number stays the same for 10 s.
@@ -18799,12 +18809,20 @@ static bool BossTour(UWorld* World, int32_t S)
     {
         int32_t Left = 0;
         for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), AFortPlayerPawn::StaticClass())) { UFortNPCConversationParticipantComponent* const C = TComponent(Actor); Left += C ? static_cast<TArray<UConversationInstance*>>(C->Auth_Conversations).Num() : 0; }
-        T15("%s after the player's death %d talks are left", Left == 0 ? L"PASS" : L"FAIL", Left);
-        return false;
+        static int32_t Wait = 0;
+        if (Wait == 0) { T15("%s after the player's death %d talks are left", Left == 0 ? L"PASS" : L"FAIL", Left); }
+        return ++Wait < 20;
     }
     if (S < 14 || !bTPicked || !NHas(P)) { return S < 200; }
-    if (TWho >= TCharacters.Num() || TWho >= 14)
+    if (TWho >= TCharacters.Num())
     {
+        static int32_t End = -1;
+        if (++End == 0) { T15("the tour is over: %d talks, quest %d, hired %d, bought %d", TTalks, bTQuest ? 1 : 0, bTHired ? 1 : 0, bTBought ? 1 : 0); return true; }
+        if (End < 5) { return true; }
+        T15("the player is eliminated in the match's own phase");
+        bTEnding = true; bDying = true; P.bKeep = false; MPhase(World, 4);
+        NPawn(P)->ForceKillWithReason(FGameplayTag{ FName(L"Gameplay.Damage.Physical") }, nullptr, nullptr);
+        if (End >= 0) { return true; }
         static int32_t F = -1;
         static AActor* Hired = nullptr; static AActor* Rival = nullptr; static AActor* Fresh = nullptr; static AActor* Fresh2 = nullptr;
         ++F;
@@ -18914,7 +18932,7 @@ static bool BossTour(UWorld* World, int32_t S)
     if (T == 0)
     {
         TWheel = -1;
-        T15("==== %s, option %d", *NameOf(reinterpret_cast<UObject*>(Character)), TOption);
+        T15("==== %s %s, option %d", *TNameOf(Character), *NameOf(reinterpret_cast<UObject*>(Character)), TOption);
         if (!Component->bCanStartConversation) { T15("can't be talked to any more"); NextCharacter(); return true; }
         NBeside(P, Character, 130.0f, 20.0f);
         return true;
@@ -18946,43 +18964,53 @@ static bool BossTour(UWorld* World, int32_t S)
     const FConversationContext Context = FConversationContext::CreateServerContext(Talk, nullptr);
     UConversationNode* const Node = Context.ConversationRegistry ? Context.ConversationRegistry->GetRuntimeNodeFromGUID(Talk->GetCurrentNodeHandle().NodeGUID) : nullptr;
     T15("step %d at %s, %d choices", T, *NameOf(reinterpret_cast<UObject*>(Node)), State.CurrentUserChoices.Num());
-    int32_t Take = -1;
-    bool bBack = false;
-    FString TakeType;
+    static FString First;
+    const FString Who = TNameOf(Character);
+    TArray<int32_t> Real;
+    TArray<FString> Types;
     for (int32_t I = 0; I < State.CurrentUserChoices.Num(); ++I)
     {
         const FClientConversationOptionEntry& Entry = State.CurrentUserChoices[I];
-        FString Extra, Type;
-        for (const FConversationNodeParameterPair& Pair : Entry.ExtraData) { Extra = FString::Printf(L"%s %s=%s", *Extra, *Pair.Name, *Pair.Value); if (static_cast<const FString&>(Pair.Name) == L"Type") { Type = Pair.Value; } }
-        const bool bIsBack = Extra.Contains(L"Category.Back");
-        bBack |= bIsBack;
-        T15("   [%d] '%s' type %d%s", I, *UKismetTextLibrary::Conv_TextToString(Entry.ChoiceText), static_cast<int32_t>(Entry.ChoiceType), *Extra);
-        if (Take < 0 && !bIsBack && Entry.ChoiceType == EConversationChoiceType::UserChoiceAvailable && (T > 1 || Type == L"SellItem")) { Take = I; TakeType = Type; }
-    }
-    if (T == 1 && bTSoldOut) { T15("the wheel once it is sold out is above"); NLOG("ALL DONE"); TAt = 100000; return false; }
-    if (T > 1 && Take < 0 && !bTSoldOut)
-    {
-        for (const FClientConversationOptionEntry& Entry : State.CurrentUserChoices)
+        FString Extra, Type, Item, Cost;
+        for (const FConversationNodeParameterPair& Pair : Entry.ExtraData)
         {
-            bool bSale = false; for (const FConversationNodeParameterPair& Pair : Entry.ExtraData) { bSale |= static_cast<const FString&>(Pair.Value) == L"SellItem"; }
-            if (!bSale || bTSoldOut) { continue; }
-            bTSoldOut = true;
-            FAdvanceConversationRequest Refused; Refused.Choice = Entry.ChoiceReference;
-            THave(L"sold out, before asking for one more", P);
-            SM1Rpc(reinterpret_cast<UObject*>(Mine), L"ServerAdvanceConversation", [&](Reflection::FParams& Params) { return Params.Set(L"InChoicePicked", Refused); });
-            THave(L"sold out, after asking for one more", P);
+            const FString& Name = Pair.Name; const FString& Value = Pair.Value;
+            Extra = FString::Printf(L"%s %s=%s", *Extra, *Name, *Value);
+            if (Name == L"Type") { Type = Value; } else if (Name.Equals(L"item", ESearchCase::IgnoreCase)) { Item = Value; } else if (Name.Equals(L"cost", ESearchCase::IgnoreCase)) { Cost = Value; }
         }
-        TWheel = 99; TAt = 100; return true;
+        const bool bIsBack = Extra.Contains(L"Category.Back");
+        T15("   [%d] '%s' type %d%s", I, *UKismetTextLibrary::Conv_TextToString(Entry.ChoiceText), static_cast<int32_t>(Entry.ChoiceType), *Extra);
+        if (bIsBack) { continue; }
+        Real.Add(I); Types.Add(Type);
+        if (T == 1 && TOption == 0 && (Type.Contains(L"Sell") || Type.Contains(L"Quest"))) { T15("%s FIRST WHEEL of %s: %s item %s cost %s", !Item.IsEmpty() && (Type.Contains(L"Quest") || !Cost.IsEmpty()) ? L"PASS" : L"FAIL", *Who, *Type, *Item, *Cost); }
     }
-    if (T == 1) { TBuys = 0; if (Take >= 0 && State.CurrentUserChoices.Num() > 1) { TTaken.Add(TakeType); } }
-    // Back at the wheel, or bought twice, or nothing new here.
-    if (State.CurrentUserChoices.Num() > 0 && (Take < 0 || (T > 1 && !bBack) || (bBack && ++TBuys > 30))) { TWheel = T == 1 && Take < 0 ? 0 : 99; TAt = 10; return true; }
-    TWheel = 99;
-    FAdvanceConversationRequest Request;
-    if (Take >= 0) { Request.Choice = State.CurrentUserChoices[Take].ChoiceReference; }
-    T15("   takes %d", Take);
-    if (T > 1 && TakeType == L"DuelNPC") { TRivalActor = Character; }
-    SM1Rpc(reinterpret_cast<UObject*>(Mine), L"ServerAdvanceConversation", [&](Reflection::FParams& Params) { return Params.Set(L"InChoicePicked", Request); });
+    const auto Pick = [&](int32_t At)
+    {
+        FAdvanceConversationRequest Request;
+        if (At >= 0) { Request.Choice = State.CurrentUserChoices[At].ChoiceReference; }
+        T15("   takes %d", At);
+        SM1Rpc(reinterpret_cast<UObject*>(Mine), L"ServerAdvanceConversation", [&](Reflection::FParams& Params) { return Params.Set(L"InChoicePicked", Request); });
+    };
+    if (T == 1)
+    {
+        if (TOption == 0) { TOffers = Real.Num(); }
+        TWheel = TFull(Character) ? TOffers : 0;
+        if (TOption >= Real.Num() || TWheel == 0) { TAt = 100; return true; }
+        First = UKismetTextLibrary::Conv_TextToString(State.CurrentUserChoices[Real[TOption]].ChoiceText) + L" " + Types[TOption];
+        Pick(Real[TOption]);
+        return true;
+    }
+    if (T == 2 && State.CurrentUserChoices.Num() > 0)
+    {
+        T15("%s SECOND WHEEL of %s after '%s': %d choices without BACK", Real.Num() > 0 ? L"PASS" : L"FAIL", *Who, *First, Real.Num());
+        const FString Type = Real.Num() > 0 ? Types[0] : FString();
+        const bool bQuest = !bTQuest && Who.Contains(L"Outlaw") && First.Contains(L"Quest");
+        const bool bHire = !bTHired && Who.Contains(L"Bandolier") && First.Contains(L"Hire");
+        const bool bBuy = !bTBought && Who.Contains(L"Guide") && First.Contains(L"Sell");
+        if (Real.Num() > 0 && (bQuest || bHire || bBuy)) { bTQuest |= bQuest; bTHired |= bHire; bTBought |= bBuy; T15("   and takes it, %s", *Type); Pick(Real[0]); return true; }
+    }
+    if (State.CurrentUserChoices.Num() == 0) { Pick(-1); return true; }
+    TAt = 100;
     return true;
 }
 // Once a second. The stand-in is H's place in the helpers: a pawn and a controller made here, no login, so no countdown.
@@ -18996,7 +19024,7 @@ static void BossPlain(UWorld* World)
     if (!GameState || bDone) { return; }
     ++T;
     const int32_t Phase = static_cast<uint8_t>(GameState->GamePhase);
-    const bool bBus = Phase >= static_cast<int32_t>(static_cast<uint8_t>(EAthenaGamePhase::GetAircraft()));
+    const bool bBus = !bTEnding && Phase >= static_cast<int32_t>(static_cast<uint8_t>(EAthenaGamePhase::GetAircraft()));
     const bool bBots = false;
     if (bBus || bBots || T > 700) { NLOG("BOSS STOP: %s", bBus ? L"the bus phase begins" : bBots ? L"Epic's bots are here" : L"the time is up"); NLOG("ALL DONE"); bDone = true; return; }
     if (T % 20 == 1) { NLOG("BOSS plain start, %d s: phase %d, playlist %s, guards %d", T, Phase, *NameOf(reinterpret_cast<UObject*>(GameState->GetCurrentPlaylist())), BGuards(World, L"Gasket").Num()); }

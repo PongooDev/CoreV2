@@ -2,11 +2,13 @@
 #include "Player/FortControllerComponent_Aircraft.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/AI/FortAthenaBTService_ManageWeapon.h"
+#include "Athena/FortPlayerControllerAthena.h"
 #include "Configuration.h"
 #include "Finder.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "Hooks.h"
+#include "Kismet/GameplayStatics.h"
 #include "Log.h"
 #include "Natives.h"
 #include "Player/FortPlayerController.h"
@@ -18,6 +20,33 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerController, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerController)
+
+#if WITH_SERVER_CODE
+// Who follows a skydive leader (split screen's second player, AFortGameModeAthena::PlacePlayerOnTeam, 15.10 0x20D8BE0) can't
+// jump on their own: the client's jump asks that the leader is the player themselves (0x216C590). They go with the leader.
+static void JumpWithSkydiveLeader(AFortPlayerControllerAthena* Leader, const FRotator& ClientRotation)
+{
+    APlayerState* const LeaderState = Leader ? static_cast<APlayerState*>(Leader->PlayerState) : nullptr;
+    if (!LeaderState || Leader->SkydiveLeader != LeaderState)
+    {
+        return;
+    }
+    for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(Leader, AFortPlayerControllerAthena::StaticClass()))
+    {
+        AFortPlayerControllerAthena* const Follower = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Actor));
+        if (!Follower || Follower == Leader || Follower->SkydiveLeader != LeaderState)
+        {
+            continue;
+        }
+        const TArray<UActorComponent*> Components = Actor->GetComponentsByClass(UFortControllerComponent_Aircraft::StaticClass());
+        UFortControllerComponent_Aircraft* const Component = Components.Num() > 0 ? reinterpret_cast<UFortControllerComponent_Aircraft*>(Components[0]) : nullptr;
+        if (Component && Component->IsInAircraft())
+        {
+            Component->ServerAttemptAircraftJump_Implementation(ClientRotation);
+        }
+    }
+}
+#endif
 
 bool UFortControllerComponent_Aircraft::IsInAircraft() const
 {
@@ -40,9 +69,8 @@ void UFortControllerComponent_Aircraft::EnterAircraft(AFortAthenaAircraft* InAir
 
 // 10.40 CL-9380822's AFortPlayerController::ServerAttemptAircraftJump_Implementation (0x19C5C00), with 11.00's places:
 // the jump flag is the component's and the controller keeps the rotation (both read by FinishRestartPlayer, Natives).
-// Core's: 10.40's Save the World part (the teleport for a PvE game state) has no Battle Royale use, and
-// AFortPlayerControllerAthena's override (0x1251A50), which had the skydive leader's followers jump with them, isn't
-// restored: their list isn't reflected.
+// Core's: 10.40's Save the World part (the teleport for a PvE game state) has no Battle Royale use. The followers' jump is
+// AFortPlayerControllerAthena's override there (0x1251A50).
 void UFortControllerComponent_Aircraft::ServerAttemptAircraftJump_Implementation(const FRotator& ClientRotation)
 {
 #if WITH_SERVER_CODE
@@ -77,6 +105,7 @@ void UFortControllerComponent_Aircraft::ServerAttemptAircraftJump_Implementation
             reinterpret_cast<void (*)(AFortPlayerController*)>((*reinterpret_cast<void***>(Controller))[RestartIndex])(Controller);
         }
         Controller->SetControlRotation(ClientRotation);
+        JumpWithSkydiveLeader(Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Controller)), ClientRotation);
     }
     if (Jumped)
     {

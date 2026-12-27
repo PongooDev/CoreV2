@@ -213,6 +213,8 @@ public:
     DefineOptionalUProperty(UFortControllerComponent_MapDiscoverability*, DiscoverabilityComponent)
     // 12.00 (Chapter 2 Season 2): the actors the player is shown through walls (a shakedown's reveal).
     DefineOptionalUProperty(UFortControllerComponent_IndicatedActorManagement*, IndicatedActorManagementComponent)
+    // Whom the player leaves the bus with: themselves, or split screen's first player (PlacePlayerOnTeam, 15.10 0x20D8BE0).
+    DefineOptionalUProperty(APlayerState*, SkydiveLeader)
     DefineUFunction(GetSquadMemberPlayerStates)
     // 8.00: the reboot van's resurrection component; 11.00's pawn-death handler ends with a call on it (see
     // Finder::StrippedAthenaPawnDiedIndex).

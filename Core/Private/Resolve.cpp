@@ -9619,6 +9619,28 @@ uint8_t* Finder::InternalConvertPawnUnregisterSpecialActorCall()
     return reinterpret_cast<uint8_t*>(Call);
 }
 
+uint8_t* Finder::InternalConvertPawnForceReviveCall()
+{
+    // 15.00 (CL-14835335) 0x246D73C, behind `if (Pawn->bIsDBNO)`: mov rcx, rdi; call (an empty function); mov rax, [rdi];
+    // mov rcx, rdi (GetMaxHealth, then SetHealth and UnCrouch).
+    const uintptr_t Function = reinterpret_cast<uintptr_t>(InternalConvertPawn());
+    const uintptr_t End = Function ? FunctionEnd(Function) : 0;
+    uintptr_t Call = 0;
+    for (uintptr_t Site = End ? FindInstruction(Function, End, { 0x48, 0x8B, 0xCF, 0xE8 }) : 0; Site; Site = FindInstruction(Site + 1, End, { 0x48, 0x8B, 0xCF, 0xE8 }))
+    {
+        static constexpr uint8_t Next[] = { 0x48, 0x8B, 0x07, 0x48, 0x8B, 0xCF };
+        if (Site + 8 + sizeof(Next) <= End && memcmp(reinterpret_cast<const void*>(Site + 8), Next, sizeof(Next)) == 0 && IsStubFunction(RelativeTarget(Site + 3, 1, 5)))
+        {
+            if (Call)
+            {
+                return nullptr;
+            }
+            Call = Site + 3;
+        }
+    }
+    return reinterpret_cast<uint8_t*>(Call);
+}
+
 void* Finder::FindActorByClassGetFoundActors(uintptr_t IsRequirementSatisfied, uintptr_t GatherStaticExtraData)
 {
     // 15.00 (CL-14835335): both (0x246DC90, 0x2466D20) make an FFindActorByClassData (0x2453550) and call GetFoundActors

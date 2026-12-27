@@ -581,8 +581,9 @@ void AFortPlayerPawnAthena::HookNatives()
 {
     // ForceReviveFromDBNO (6.21 on). Its exec steps the frame (no parameters) and tail-jumps to the native: the shared
     // empty function where the build strips it. Core's exec takes the UFunction (BlueprintAuthorityOnly callers), and
-    // the direct calls of the Butterfly's mutator, the live events' and the win (Finder::ButterflyEventForceReviveCall,
-    // SpecialEventForceReviveCall, EndGamePhaseForceReviveCall) go to Core's body, when they go to the stub the exec ends in.
+    // the direct calls of the Butterfly's mutator, the live events', the win and the hire (Finder::ButterflyEventForceReviveCall,
+    // SpecialEventForceReviveCall, EndGamePhaseForceReviveCall, InternalConvertPawnForceReviveCall) go to Core's body, when they
+    // go to the stub the exec ends in.
     // Builds without it (1.1 to 6.20) and builds that keep it are left alone.
     if (UFunction* ForceRevive = FindStaticFunction_ForceReviveFromDBNO())
     {
@@ -615,6 +616,9 @@ void AFortPlayerPawnAthena::HookNatives()
                 { L"AFortAthenaMutator_ButterflyEvent::UpdatePawnBroadcasting -> AFortPlayerPawnAthena::ForceReviveFromDBNO", Finder::ButterflyEventForceReviveCall(IsDBNOOffset()) },
                 { L"AFortAthenaMutator_SpecialEvent::Tick -> AFortPlayerPawnAthena::ForceReviveFromDBNO", Finder::SpecialEventForceReviveCall(IsDBNOOffset()) },
                 { L"AFortGameModeAthena::EndGamePhaseShared -> AFortPlayerPawnAthena::ForceReviveFromDBNO", Finder::EndGamePhaseForceReviveCall(IsDBNOOffset()) },
+                // 15.00: a knocked character that is taken on. 21.40's name for it is ForceSelfReviveFromDBNO.
+                { L"UFortPawnComponent_Convert::InternalConvertPawn -> AFortPlayerPawnAthena::ForceReviveFromDBNO",
+                    FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortNPCConversationParticipantComponent") ? Finder::InternalConvertPawnForceReviveCall() : nullptr },
             };
             TArray<uint8_t*> Redirected;
             for (const auto& [Name, Call] : ReviveCalls)

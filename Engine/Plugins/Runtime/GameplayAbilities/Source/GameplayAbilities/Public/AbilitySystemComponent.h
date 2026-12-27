@@ -36,6 +36,11 @@ public:
     // Called on server whenever a GE is applied to someone else. This includes instant and duration based GEs (Epic's
     // comment). Found with it.
     DefineNativeObject(FOnGameplayEffectAppliedDelegate, OnGameplayEffectAppliedDelegateToTarget, UAbilitySystemComponent_OnGameplayEffectAppliedDelegateToTarget)
+    // DECLARE_MULTICAST_DELEGATE_TwoParams(FGameplayEventTagMulticastDelegate, FGameplayTag, const FGameplayEventData*).
+    using FGameplayEventTagMulticastDelegate = TMulticastDelegate<FGameplayTag, const FGameplayEventData*>;
+    // The engine's: calls the delegate for each gameplay event of this component whose tag matches any of TagFilter's. An
+    // invalid handle where the build's function wasn't found.
+    FDelegateHandle AddGameplayEventTagContainerDelegate(const FGameplayTagContainer& TagFilter, const FGameplayEventTagMulticastDelegate::FDelegate& Delegate);
     // DECLARE_MULTICAST_DELEGATE_OneParam(FGenericAbilityDelegate, UGameplayAbility*).
     using FGenericAbilityDelegate = TMulticastDelegate<UGameplayAbility*>;
     // Called with any ability that commits (NotifyAbilityCommit, CommitAbility's last call). Unreflected: only where

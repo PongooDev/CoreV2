@@ -8,6 +8,7 @@
 #include "ObjectLayout.h"
 #include "Templates/UnrealTemplate.h"
 #include "UObject/Class.h"
+#include "UObject/UObjectGlobals.h"
 
 // std::vector: Finder's results, kept by rule.
 #include <vector>
@@ -214,4 +215,57 @@ bool UAbilitySystemComponent::ResolveNatives()
         *SignedHex(Natives::UAbilitySystemComponent_OnActiveGameplayEffectAddedDelegateToSelf), *SignedHex(Natives::UAbilitySystemComponent_OnGameplayEffectAppliedDelegateToSelf), Rva(FindOrAdd), *SignedHex(MapOffset), *SignedHex(ContainerOffset));
     bResolved = Natives::UAbilitySystemComponent_OnActiveGameplayEffectAddedDelegateToSelf > 0 && Natives::FActiveGameplayEffectsContainer_RegisterGameplayAttributeEvent;
     return bResolved.GetValue();
+}
+
+FDelegateHandle UAbilitySystemComponent::AddGameplayEventTagContainerDelegate(const FGameplayTagContainer& TagFilter, const FGameplayEventTagMulticastDelegate::FDelegate& Delegate)
+{
+    using FAddFunction = FDelegateHandle* (*)(UAbilitySystemComponent* This, FDelegateHandle* Result, const FGameplayTagContainer& TagFilter, const FGameplayEventTagMulticastDelegate::FDelegate& Delegate);
+    static const FAddFunction AddFunction = []() -> FAddFunction
+    {
+        // UAbilityTask_WaitGameplayEvent::Activate (15.10 CL-15014719 0xA10B70) is the first virtual its class fills in where
+        // UAbilityTask has an empty one. It listens by the exact tag itself, or by this function (0xA50FF0): its one callee
+        // that steps through the pairs of a container and its delegate, 0x38 bytes each (imul reg, reg, 38h).
+        UClass* const TaskClass = FindObject<UClass>(nullptr, L"/Script/GameplayAbilities.AbilityTask_WaitGameplayEvent");
+        UClass* const BaseClass = FindObject<UClass>(nullptr, L"/Script/GameplayAbilities.AbilityTask");
+        if (!TaskClass || !BaseClass || !DelegateInstance::IsLayoutResolved())
+        {
+            return nullptr;
+        }
+        void** const TaskVTable = *reinterpret_cast<void***>(TaskClass->GetDefaultObject(false));
+        void** const BaseVTable = *reinterpret_cast<void***>(BaseClass->GetDefaultObject(false));
+        uintptr_t Activate = 0;
+        for (int32_t Index = 0; Index < 0x58 && !Activate; ++Index)
+        {
+            const uintptr_t Own = Finder::Unthunk(reinterpret_cast<uintptr_t>(TaskVTable[Index]));
+            if (TaskVTable[Index] != BaseVTable[Index] && Finder::IsStubFunction(reinterpret_cast<uintptr_t>(BaseVTable[Index])) && Finder::FunctionStart(Own) == Own)
+            {
+                Activate = Own;
+            }
+        }
+        uintptr_t Found = 0;
+        int32_t Candidates = 0;
+        for (const auto& [Call, Target] : Activate ? Finder::DecodedDirectCalls(Activate) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            const uintptr_t End = Target != Found && Finder::FunctionStart(Target) == Target ? Finder::FunctionEnd(Target) : 0;
+            for (uintptr_t Site = Target; Site + 4 <= End && Site < Target + 0x80; ++Site)
+            {
+                const uint8_t* const Code = reinterpret_cast<const uint8_t*>(Site);
+                if ((Code[0] & 0xF8) == 0x48 && Code[1] == 0x6B && (Code[2] & 0xC0) == 0xC0 && Code[3] == 0x38)
+                {
+                    Found = Target;
+                    ++Candidates;
+                    break;
+                }
+            }
+        }
+        UE_LOG(LogAbilitySystem, Log, TEXT("Finder: UAbilitySystemComponent::AddGameplayEventTagContainerDelegate 0x%llX (%d candidates, UAbilityTask_WaitGameplayEvent::Activate 0x%llX)"),
+            static_cast<unsigned long long>(Found ? Found - Finder::ImageBase() : 0), Candidates, static_cast<unsigned long long>(Activate ? Activate - Finder::ImageBase() : 0));
+        return Candidates == 1 ? reinterpret_cast<FAddFunction>(Found) : nullptr;
+    }();
+    FDelegateHandle Result;
+    if (AddFunction)
+    {
+        AddFunction(this, &Result, TagFilter, Delegate);
+    }
+    return Result;
 }

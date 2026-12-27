@@ -227,6 +227,50 @@ void AFortPlayerControllerAthena::SpectateOnDeath()
     Params.Call(this);
 }
 
+void AFortPlayerControllerAthena::ClearSpectateAfterDeathTimer()
+{
+#if WITH_SERVER_CODE
+    // The handle isn't reflected (15.10 +0x2A10). SpectateOnDeath's UFunction jumps to its virtual (jmp [rax+2200h]), whose body
+    // (0x2181FB0) has one lea rdi, [rbx+disp32]: the handle it clears and then empties (mov qword ptr [rdi], 0).
+    static const int32_t HandleOffset = [this]() -> int32_t
+    {
+        const UFunction* const Function = FindStaticFunction_SpectateOnDeath();
+        const uint8_t* const Exec = Function ? reinterpret_cast<const uint8_t*>(Function->GetNativeFunc()) : nullptr;
+        uintptr_t Body = 0;
+        for (int32_t Index = 0; Exec && Index < 0x30 && !Body; ++Index)
+        {
+            if (Exec[Index] == 0x48 && Exec[Index + 1] == 0xFF && Exec[Index + 2] == 0xA0)
+            {
+                Body = Finder::Unthunk(*reinterpret_cast<const uintptr_t*>(*reinterpret_cast<const uintptr_t*>(this) + *reinterpret_cast<const int32_t*>(Exec + Index + 3)));
+            }
+        }
+        const uintptr_t End = Body && Finder::FunctionStart(Body) == Body ? Finder::FunctionEnd(Body) : 0;
+        int32_t Offset = 0;
+        int32_t Leas = 0;
+        bool bEmptied = false;
+        for (uintptr_t Site = Body; End && Site + 7 <= End; ++Site)
+        {
+            const uint8_t* const Code = reinterpret_cast<const uint8_t*>(Site);
+            if (Code[0] == 0x48 && Code[1] == 0x8D && Code[2] == 0xBB)
+            {
+                Offset = *reinterpret_cast<const int32_t*>(Code + 3);
+                ++Leas;
+            }
+            bEmptied |= Leas == 1 && Code[0] == 0x48 && Code[1] == 0xC7 && Code[2] == 0x07 && *reinterpret_cast<const int32_t*>(Code + 3) == 0;
+        }
+        const int32_t Found = Leas == 1 && bEmptied && Offset > 0 && Offset + 8 <= StaticClass()->GetPropertiesSize() ? Offset : 0;
+        UE_LOG(LogFortDeath, Log, TEXT("Finder: the spectate after death timer's handle is at 0x%X"), Found);
+        return Found;
+    }();
+    UWorld* const World = HandleOffset ? GetWorld() : nullptr;
+    FTimerHandle* const Handle = World ? reinterpret_cast<FTimerHandle*>(reinterpret_cast<uintptr_t>(this) + HandleOffset) : nullptr;
+    if (Handle && Handle->IsValid())
+    {
+        World->GetTimerManager().ClearTimer(*Handle);
+    }
+#endif
+}
+
 void AFortPlayerControllerAthena::ClientClearDeathNotification()
 {
     if (UFunction* Function = FindStaticFunction_ClientClearDeathNotification())

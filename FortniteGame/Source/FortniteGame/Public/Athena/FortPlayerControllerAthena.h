@@ -225,6 +225,9 @@ public:
     // The build's SpectateOnDeath (1.9 0x438550, 3.3 0xA31650, 4.5 0xAAC400, 5.40 0xC34710), through its UFunction: what
     // the death's spectate timer calls (OnPawnDied).
     void SpectateOnDeath();
+    // Core's name: ends the looping timer the zone's OnPawnDied started for SpectateOnDeath, as SpectateOnDeath itself does for
+    // a player whose respawn is under way. Shockwave's rounds (15.10) bring their players back without one.
+    void ClearSpectateAfterDeathTimer();
     // AFortPlayerControllerZone's client RPC (12.21 _Implementation 0x...F9AE570): the client resets PlayerDeathReport and
     // bClientNotifiedOfPawnDied, which ClientOnPawnDied set for a report with bNotifyUI. Nothing else clears that flag, and
     // the HUD's IsClientNotifiedOfPawnDied keeps its death and spectating layout up while it is set (#1082). Through its

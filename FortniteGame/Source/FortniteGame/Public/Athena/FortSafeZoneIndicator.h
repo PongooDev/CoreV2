@@ -19,6 +19,9 @@ public:
     DefineUProperty(float, LastRadius)
     static bool HasLastRadius() { return Member_LastRadius.IsAvailable(); }
     DefineUProperty(float, NextRadius)
+    // Where the circle was as it started to move to the next.
+    DefineUProperty(FVector, LastCenter)
+    static bool HasLastCenter() { return Member_LastCenter.IsAvailable(); }
     // The next circle's centre (an FVector_NetQuantize100, an FVector).
     DefineUProperty(FVector, NextCenter)
     static bool HasNextCenter() { return Member_NextCenter.IsAvailable(); }

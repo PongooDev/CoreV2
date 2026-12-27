@@ -34,6 +34,7 @@
 #include "FortAthenaMutator_Hydrogen.h"
 #include "FortAthenaMutator_ArsenicCore.h"
 #include "FortAthenaMutator_Nitrogen.h"
+#include "FortAthenaMutator_Phosphorus.h"
 #include "FortAthenaMutator_Score.h"
 #include "FortDagwoodVehicle.h"
 #include "FortGameFrameworkComponent_EventMode.h"
@@ -635,6 +636,8 @@ static void InstallHooks()
             AFortAthenaMutator_Argon::HookVTables();
             // 15.00+'s Score Royale: the points, the teams' list and the bonus windows (stripped).
             AFortAthenaMutator_Score::HookVTables();
+            // 15.10's Shockwave: the rounds, the pods and the end (stripped).
+            AFortAthenaMutator_Phosphorus::HookVTables();
             // Its respawn waves (12.40+'s AFortAthenaMutator_RespawnWave, stripped): a team's dead come back together.
             AFortAthenaMutator_RespawnWave::HookVTables();
             AFortGameModeZone::HookCreateAIDirector();

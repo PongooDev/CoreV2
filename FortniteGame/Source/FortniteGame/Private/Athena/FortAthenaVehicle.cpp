@@ -22,12 +22,14 @@
 #include "Math/Transform.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
+#include "Packed.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "GameFramework/Controller.h"
 #include "Pawns/FortAIPawn.h"
 #include "Pawns/FortPawn.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "Player/FortPlayerController.h"
+#include "Quests/FortQuestManager.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "TimerManager.h"
@@ -1005,6 +1007,64 @@ void AFortAthenaVehicle::HookImpactDamage()
 #endif
 }
 
+// 15.00's Quest_Transient_Triggerfish_UC_Q04 (destroy boats) asks for a Destroy event whose target is a Building.Type.Prop.Boat or
+// an Athena.Vehicle.Meatball. ScoreBuildingEvent sends the first; nothing in the build sends one for a vehicle, and the motorboat's
+// Blueprint sends only its own ComplexCustom (Athena.Quests.DestroyVehicle.Meatball). Best guess: Epic sent it where the vehicle
+// dies (0x201B180, which broadcasts OnHandleOutOfHealthDelegate first), to the player who destroyed it, as for a building.
+void AFortAthenaVehicle::OnVehicleOutOfHealth(AController* EventInstigator)
+{
+#if WITH_SERVER_CODE
+    // Once: a vehicle can be told to die again before it is gone.
+    FMulticastScriptDelegate& OnOutOfHealth = OnHandleOutOfHealthDelegate;
+    OnOutOfHealth.RemoveDynamic(this, OnVehicleOutOfHealthFunction->GetFName());
+    AFortPlayerController* const PlayerController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(EventInstigator));
+    UFortQuestManager* const QuestManager = PlayerController ? PlayerController->GetQuestManager(ESubGame::GetAthena()) : nullptr;
+    const UAbilitySystemComponent* const AbilitySystem = UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(reinterpret_cast<AActor*>(this));
+    if (!QuestManager || !AbilitySystem)
+    {
+        return;
+    }
+    static const EFortQuestObjectiveStatEvent Destroy{ EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"Destroy") };
+    FGameplayTagContainer TargetTags;
+    AbilitySystem->GetOwnedGameplayTags(TargetTags);
+    FGameplayTagContainer SourceTags;
+    FGameplayTagContainer ContextTags;
+    QuestManager->GetSourceAndContextTags(SourceTags, ContextTags);
+    QuestManager->SendStatEvent(Destroy, reinterpret_cast<UObject*>(this), TargetTags, SourceTags, ContextTags, 1, false);
+#endif
+}
+
+DEFINE_FUNCTION(AFortAthenaVehicle::execOnVehicleOutOfHealth)
+{
+    // Called by the broadcast only: the parameters are the signature's struct at P_STACK.Locals.
+    static const UProperty* const EventInstigatorProperty = OnVehicleOutOfHealthFunction->FindPropertyByName(FName(L"EventInstigator", FNAME_Find));
+    const uint8_t* const Parameters = P_STACK.Locals;
+    P_FINISH;
+    if (!Parameters || !EventInstigatorProperty)
+    {
+        return;
+    }
+    P_NATIVE_BEGIN;
+    static_cast<AFortAthenaVehicle*>(Context)->OnVehicleOutOfHealth(*reinterpret_cast<AController* const*>(Parameters + EventInstigatorProperty->GetOffset_ForInternal()));
+    P_NATIVE_END;
+}
+
+void AFortAthenaVehicle::HookOutOfHealth()
+{
+#if WITH_SERVER_CODE
+    // Bound from the BeginPlay step HookDamageableParts restores. No objective before 15.00 (CL-14835335) is known to ask for a
+    // destroyed vehicle.
+    if (Packed::Changelist() < 14835335 || !SetupToggleableShapeCollisionOG || !Member_OnHandleOutOfHealthDelegate.IsAvailable()
+        || EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"Destroy") == Reflection::InvalidEnumValue)
+    {
+        return;
+    }
+    const UFunction* const Signature = StaticClass()->FindDelegateSignature(L"OnHandleOutOfHealthDelegate");
+    OnVehicleOutOfHealthFunction = Signature ? StaticClass()->AddNativeFunction(L"OnVehicleOutOfHealth", &AFortAthenaVehicle::execOnVehicleOutOfHealth, Signature) : nullptr;
+    UE_LOG(LogFortVehicle, Log, TEXT("Finder: a destroyed vehicle's Destroy event is %s"), OnVehicleOutOfHealthFunction ? TEXT("restored") : TEXT("not restored"));
+#endif
+}
+
 // 14.50's body (0x200BBB0), which HandleVehiclePawnImpact calls for a pawn that isn't in PawnsToIgnoreForDamge. 14.60 has neither
 // the body nor the call.
 void AFortAthenaVehicle::DamageImpactedPawn(AFortPawn* Pawn)
@@ -1250,6 +1310,11 @@ void AFortAthenaVehicle::SetupToggleableShapeCollisionHK(AFortAthenaVehicle* Thi
     {
         This->OnActorHit.AddUniqueDynamic(This, OnVehicleHitFunction->GetFName());
     }
+    if (OnVehicleOutOfHealthFunction && This->Role == ROLE_Authority)
+    {
+        FMulticastScriptDelegate& OnOutOfHealth = This->OnHandleOutOfHealthDelegate;
+        OnOutOfHealth.AddUniqueDynamic(This, OnVehicleOutOfHealthFunction->GetFName());
+    }
     This->InitServerCriticalHealth();
     This->SetupToggleableShapeCollision();
 }
@@ -1335,6 +1400,7 @@ void AFortAthenaVehicle::HookVTables()
 {
     HookDamageableParts();
     HookImpactDamage();
+    HookOutOfHealth();
     HookPawnImpact();
     HookSurfaceType();
     ResolvePhysicsStateMembers(FindStaticFunction_ServerMove() ? FindStaticFunction_ServerMove() : FindStaticFunction_ServerUpdatePhysicsParams());

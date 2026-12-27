@@ -313,6 +313,11 @@ private:
     void OnVehicleHit(AActor* OtherActor, const FVector& NormalImpulse, const FHitResult& Hit);
     DECLARE_FUNCTION(execOnVehicleHit);
     static inline UFunction* OnVehicleHitFunction = nullptr;
+    // OnHandleOutOfHealthDelegate's.
+    void OnVehicleOutOfHealth(AController* EventInstigator);
+    DECLARE_FUNCTION(execOnVehicleOutOfHealth);
+    static inline UFunction* OnVehicleOutOfHealthFunction = nullptr;
+    static void HookOutOfHealth();
     static inline void (*SetupToggleableShapeCollisionOG)(AFortAthenaVehicle* This) = nullptr;
     static void SetupToggleableShapeCollisionHK(AFortAthenaVehicle* This);
     static bool FuelLeakCheckHK(AFortAthenaVehicle* This, const FHitResult& Hit);

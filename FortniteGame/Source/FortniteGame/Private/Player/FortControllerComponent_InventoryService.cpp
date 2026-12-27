@@ -235,22 +235,29 @@ static void ChangeStash(const FGlobalCurrencyStashPtr& Stash, int32_t Delta)
 
 static void LockStash(const FGlobalCurrencyStashPtr& Stash);
 
-// Bars picked up or paid: Athena.GoldBars.Collected, whose count is the bars' (Quest_S15_W1_VR_Q03, Milestone_CollectGold). No
-// Blueprint and no code left in the build sends it.
-static void SendCurrencyCollected(const AFortPlayerController* Controller, int32_t Count)
+// Bars picked up or paid out to the player: Athena.GoldBars.Collected (Quest_S15_W1_VR_Q03, Quest_S15_Cosmos_Q03b,
+// Milestone_CollectGold), and bars the player pays: Athena.GoldBars.Spent (Quest_S15_Transient_Guide_Spend). The count is the
+// bars'. No Blueprint sends them, and of the build's code only the native tags (15.00 CL-14835335 0x267185D, 0x267187B) are left.
+static void SendCurrencyStatEvent(const AFortPlayerController* Controller, const wchar_t* TagName, int32_t Count)
 {
     UFortRegisteredPlayerInfo* const PlayerInfo = Controller ? static_cast<UFortRegisteredPlayerInfo*>(Controller->MyPlayerInfo) : nullptr;
     UFortQuestManager* const QuestManager = PlayerInfo && Count > 0 ? PlayerInfo->GetAthenaQuestManager() : nullptr;
-    const FName Collected(L"Athena.GoldBars.Collected", FNAME_Find);
-    if (!QuestManager || Collected.IsNone())
+    const FName Tag(TagName, FNAME_Find);
+    if (!QuestManager || Tag.IsNone())
     {
         return;
     }
     FGameplayTagContainer TargetTags;
-    TargetTags.AddTag(FGameplayTag{ Collected });
+    TargetTags.AddTag(FGameplayTag{ Tag });
     bool QuestActive = false;
     bool QuestCompleted = false;
     QuestManager->SendComplexCustomStatEvent(nullptr, FGameplayTagContainer(), TargetTags, QuestActive, QuestCompleted, Count);
+    UE_LOG(LogFort, Log, TEXT("Bars: %s, %d by %s: %s"), TagName, Count, *Controller->GetName(), QuestCompleted ? TEXT("completes a quest's objective") : QuestActive ? TEXT("counts for a quest") : TEXT("no quest asks for it"));
+}
+
+static void SendCurrencyCollected(const AFortPlayerController* Controller, int32_t Count)
+{
+    SendCurrencyStatEvent(Controller, L"Athena.GoldBars.Collected", Count);
 }
 
 static void OnStashLocked(const FGlobalCurrencyStashPtr& Stash, uint32_t Status, const FString& Answer)
@@ -402,7 +409,9 @@ bool UFortControllerComponent_InventoryService::ModifyGlobalCurrency(int32_t Del
         }
         // Forced: the definition's bCanBeDropped is false.
         UFortKismetLibrary::K2_RemoveItemFromPlayer(Controller, Currency, -Delta, true);
-        return Changed() == Delta;
+        const int32_t Paid = -Changed();
+        SendCurrencyStatEvent(Controller, L"Athena.GoldBars.Spent", Paid);
+        return Paid == -Delta;
     }
     // Default.ResourceWadCap: what is above it isn't given, or it would lie on the ground as a second stack.
     const int32_t Given = FMath::Min(Delta, Currency->GetMaxStackSize() - Balance);

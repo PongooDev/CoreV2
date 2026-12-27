@@ -17,6 +17,7 @@ class UFortWeaponItemDefinition;
 class UFortWorldItem;
 class UPrimitiveComponent;
 class UProjectileMovementComponent;
+struct FHitResult;
 
 class EHeldObjectState
 {
@@ -45,7 +46,7 @@ public:
 // abilities call ThrowHeldObject and OnThrowComplete (GA_HeldObject_Throw_Component), PlaceHeldObject
 // (GA_HeldObject_Place_Component) and DropHeldObject (GA_HeldObject_Component_Passive's cancelled end). The getters,
 // CanInteract, OnRep_OwningPawn and BeginPlay (which binds HandleOwnerDestroyed and HandleOwnerAsBuildingActorDestroyed)
-// are intact; those eight are stripped (11.30: execs ending in the shared empty function 0x...92b85450, 0x...915f4130,
+// are intact; those eight and ThrownObjectStopped are stripped (11.30: execs ending in the shared empty function 0x...92b85450, 0x...915f4130,
 // 0x...92d2f4b0, 0x...92c50ee0), so nothing could be picked up.
 class UFortHeldObjectComponent : public UActorComponent
 {
@@ -62,6 +63,7 @@ class UFortHeldObjectComponent : public UActorComponent
     DefineUFunction(PickupHeldObject)
     DefineUFunction(PlaceHeldObject)
     DefineUFunction(ThrowHeldObject)
+    DefineUFunction(ThrownObjectStopped)
 
 public:
     DefineUProperty(TAssetPtr<UFortWeaponItemDefinition>, EquippedWeaponItemDefinition)
@@ -70,6 +72,8 @@ public:
     DefineUProperty(FMulticastScriptDelegate, OnHeldObjectPlaced)
     DefineUProperty(FMulticastScriptDelegate, OnHeldObjectDropped)
     DefineUProperty(FMulticastScriptDelegate, OnHeldObjectThrown)
+    // The propane tank's Blueprint (BGA_HeldObject_Explosive) turns its water interaction back on here.
+    DefineUProperty(FMulticastScriptDelegate, OnHeldObjectThrownLanded)
     DefineUProperty(FMulticastScriptDelegate, OnHeldObjectDestroy)
     // Gone from 13.20 (CL-13777676): the attachment replicates by itself.
     DefineOptionalUProperty(uint32_t, ReplicateAttachToOwningPawn)
@@ -90,6 +94,7 @@ public:
     // For AFortPlayerController::DropCarriedObject's direct call.
     static void DropHeldObjectCall(UFortHeldObjectComponent* This);
     void PlaceHeldObject();
+    void ThrownObjectStopped(const FHitResult& ImpactResult);
     void OnThrowComplete();
     void OnWeaponUnequipped();
     void HandleOwnerDestroyed(AActor* DestroyedActor);
@@ -105,6 +110,7 @@ public:
     DECLARE_FUNCTION(execThrowHeldObject);
     DECLARE_FUNCTION(execDropHeldObject);
     DECLARE_FUNCTION(execPlaceHeldObject);
+    DECLARE_FUNCTION(execThrownObjectStopped);
     DECLARE_FUNCTION(execOnThrowComplete);
     DECLARE_FUNCTION(execOnWeaponUnequipped);
     DECLARE_FUNCTION(execHandleOwnerDestroyed);

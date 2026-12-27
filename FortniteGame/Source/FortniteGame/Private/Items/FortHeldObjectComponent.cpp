@@ -305,8 +305,26 @@ void UFortHeldObjectComponent::ThrowHeldObject(const FVector& DetachLocation, co
     {
         Projectile->MaxSpeed = Speed;
     }
+    // Best guess at the stripped throw's bind: nothing the build keeps binds ThrownObjectStopped, whose parameter is
+    // OnProjectileStop's.
+    if (UProjectileMovementComponent* Projectile = ProjectileMovementComponent; Projectile && FindStaticFunction_ThrownObjectStopped() && Member_OnHeldObjectThrownLanded.IsAvailable())
+    {
+        FMulticastScriptDelegate& StopDelegate = Projectile->OnProjectileStop;
+        StopDelegate.AddUniqueDynamic(this, FindStaticFunction_ThrownObjectStopped()->GetFName());
+    }
     DetachFromOwningPawn(DetachLocation, ThrowDirection, ThrowDirection.Vector() * Speed, EHeldObjectState::GetThrown());
     static_cast<FMulticastScriptDelegate&>(OnHeldObjectThrown).ProcessMulticastDelegate(nullptr);
+#endif
+}
+
+void UFortHeldObjectComponent::ThrownObjectStopped(const FHitResult& ImpactResult)
+{
+#if WITH_SERVER_CODE
+    // The bind outlives the throw: a dropped or placed object that comes to rest hasn't landed from one.
+    if (HeldObjectState == EHeldObjectState::GetThrown() && Member_OnHeldObjectThrownLanded.IsAvailable())
+    {
+        static_cast<FMulticastScriptDelegate&>(OnHeldObjectThrownLanded).ProcessMulticastDelegate(nullptr);
+    }
 #endif
 }
 
@@ -448,6 +466,17 @@ DEFINE_FUNCTION(UFortHeldObjectComponent::execOnWeaponUnequipped)
     P_NATIVE_END;
 }
 
+DEFINE_FUNCTION(UFortHeldObjectComponent::execThrownObjectStopped)
+{
+    // Only the projectile's delegate calls it (not BlueprintCallable): no bytecode to step, the one parameter is the frame's
+    // first bytes. FHitResult's size differs by build.
+    const FHitResult& Z_Param_Out_ImpactResult = *reinterpret_cast<const FHitResult*>(P_STACK.Locals);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortHeldObjectComponent*>(Context)->ThrownObjectStopped(Z_Param_Out_ImpactResult);
+    P_NATIVE_END;
+}
+
 DEFINE_FUNCTION(UFortHeldObjectComponent::execHandleOwnerDestroyed)
 {
     P_GET_OBJECT(AActor, Z_Param_DestroyedActor);
@@ -498,6 +527,7 @@ void UFortHeldObjectComponent::HookNatives()
         { FindStaticFunction_OnWeaponUnequipped(), &execOnWeaponUnequipped },
         { FindStaticFunction_HandleOwnerDestroyed(), &execHandleOwnerDestroyed },
         { FindStaticFunction_HandleOwnerAsBuildingActorDestroyed(), &execHandleOwnerAsBuildingActorDestroyed },
+        { FindStaticFunction_ThrownObjectStopped(), &execThrownObjectStopped },
     };
     if (!FindStaticFunction_CanInteract() || !FindStaticFunction_OnRep_OwningPawn() || !FindStaticFunction_GetMaxSpeed() || !FindStaticFunction_GetGravityScale()
         || !Member_EquippedWeaponItemDefinition.IsAvailable() || !Member_OwningPawn.IsAvailable() || !Member_PreviousOwningPawn.IsAvailable() || !Member_HeldObjectState.IsAvailable()

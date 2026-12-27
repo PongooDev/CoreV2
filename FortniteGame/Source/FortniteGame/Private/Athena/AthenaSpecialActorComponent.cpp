@@ -114,10 +114,10 @@ void UAthenaSpecialActorComponent::UnregisterSpecialActorHK(UAthenaSpecialActorC
 void UAthenaSpecialActorComponent::HookVTables()
 {
 #if WITH_SERVER_CODE
-    // Each world's UWorld::OnBeforeBeginPlay runs it. The class is older than 15.00, but the characters are the first known
-    // to carry one.
+    // Each world's UWorld::OnBeforeBeginPlay runs it. The class is older than 15.00: 14.40 (CL-14550713) to 14.60 (CL-14786821)
+    // have it on their actors, without a RenderDistance, and have the characters' component class already. They keep what they had.
     static bool bHooked = false;
-    if (bHooked || !StaticClass() || !UFortNPCConversationParticipantComponent::StaticClass())
+    if (bHooked || !StaticClass() || !HasRenderDistance() || !UFortNPCConversationParticipantComponent::StaticClass())
     {
         return;
     }

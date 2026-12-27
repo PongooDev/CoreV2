@@ -25,6 +25,8 @@ public:
     DefineUProperty(bool, bUseCompassIcon)
     DefineUStructProperty(FScalableFloat, RenderDistance)
     DefineUProperty(FGameplayTagContainer, RenderTags)
+    // False on 14.40 to 14.60, whose actors carry the component too.
+    static bool HasRenderDistance() { return Member_RenderDistance.IsAvailable() && Member_RenderTags.IsAvailable(); }
     // The owner's id on the list; none while it isn't there.
     DefineUProperty(FName, SpecialActorID)
 

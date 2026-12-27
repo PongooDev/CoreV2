@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Building/BuildingContainer.h"
 #include "AbilitySystemBlueprintLibrary.h"
+#include "AbilitySystemComponent.h"
 #include "BlueprintGameplayTagLibrary.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/AI/Systems/AthenaAIServiceLoot.h"

@@ -18,6 +18,7 @@
 #include "GameFramework/Pawn.h"
 #include "GameplayTagContainer.h"
 #include "Hooks.h"
+#include "Items/FortInventory.h"
 #include "Logging/LogMacros.h"
 #include "Minigame/FortMinigame.h"
 #include "Minigame/FortMinigameManager.h"
@@ -861,6 +862,14 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
     {
         Natives::AFortPlayerControllerZone_OnPawnDied(this, Damage, DamageTags, Momentum, Instigator, DamageCauser, Downer);
     }
+#if WITH_SERVER_CODE
+    // What the game's own code changed in the inventory without an update of Core's: from 15.00 it keeps the dead pawn
+    // possessed (AFortInventory::HandleInventoryLocalUpdate).
+    if (AFortInventory* const DeadInventory = WorldInventory; DeadInventory && AFortInventory::HasPendingLocalUpdate(DeadInventory))
+    {
+        DeadInventory->HandleInventoryLocalUpdate();
+    }
+#endif
     // 3.5 keeps this much of its own body (3.5.1 0xA27A00): the player's map marker goes on the server.
     if (Natives::AFortPlayerControllerAthena_RemoveMapCursor && Role == ROLE_Authority)
     {

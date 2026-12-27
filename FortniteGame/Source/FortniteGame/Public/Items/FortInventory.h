@@ -30,9 +30,14 @@ public:
     // Set when the owning controller goes (1.10 0x6D23B0): a player with a world profile keeps the inventory, ownerless,
     // for their return; anyone else's is destroyed.
     DefineUProperty(bool, bIsShuttingDown)
+    // Set by every change of the item list (15.00 0x2821510 and 0x28194B0, with bRequiresSaving), cleared by the
+    // server's update of the inventory, which no build has.
+    DefineOptionalUProperty(bool, bRequiresLocalUpdate)
     DefineUFunction(HandleInventoryLocalUpdate)
 
     void HandleInventoryLocalUpdate();
+    // 15.00+: changes the owner hasn't been updated with, which a death waits for.
+    static bool HasPendingLocalUpdate(const AFortInventory* Inventory);
     // The inventory is in use again (a rejoining player's): bIsShuttingDown off, where the build reflects it.
     void ClearShuttingDown();
     UFortWorldItem* FindWorldItem(const FGuid& ItemGuid);

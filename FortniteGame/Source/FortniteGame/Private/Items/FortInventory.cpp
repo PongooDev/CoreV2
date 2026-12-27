@@ -7,6 +7,7 @@
 #include "Items/FortPickup.h"
 #include "Logging/LogMacros.h"
 #include "Natives.h"
+#include "Packed.h"
 #include "Player/FortControllerComponent_InventoryService.h"
 #include "Player/FortControllerComponent_RechargeWeapons.h"
 #include "Player/FortPlayerController.h"
@@ -35,6 +36,15 @@ void AFortInventory::HandleInventoryLocalUpdate()
     Reflection::FParams Params(StaticFunction_HandleInventoryLocalUpdate());
     Params.Call(this);
 #if WITH_SERVER_CODE
+    // From 15.00 a dead player's pawn is only let go once their world inventory has no update left: AFortPawn::OnDeathServer
+    // (0x2AE35D0) calls 0x2ACD750, which tries again every tick while bRequiresLocalUpdate is set (up to 14.60 it detached
+    // the pawn at once, 0x2AD18C5). Epic's code that clears it is stripped: in the client only 0x2820F10 does, for an AI
+    // pawn's inventory. Best guess: it was cleared by the server's caller of this update, whose place Core's changes take.
+    // Left set, the pawn stayed possessed until it was destroyed (#1244).
+    if (Packed::Changelist() >= 14835335 && Member_bRequiresLocalUpdate.IsAvailable() && Role == ROLE_Authority)
+    {
+        bRequiresLocalUpdate = false;
+    }
     // 15.00+: the bars. Best guess: the item manager's count change (the component's HandleOnItemCountChanged), whose server part is
     // stripped.
     if (UFortControllerComponent_InventoryService* const InventoryService = UFortControllerComponent_InventoryService::GetInventoryServiceComponent(Cast<AFortPlayerController>(GetOwner())))
@@ -42,6 +52,11 @@ void AFortInventory::HandleInventoryLocalUpdate()
         InventoryService->OnInventoryUpdated();
     }
 #endif
+}
+
+bool AFortInventory::HasPendingLocalUpdate(const AFortInventory* Inventory)
+{
+    return Inventory && Packed::Changelist() >= 14835335 && Member_bRequiresLocalUpdate.IsAvailable() && Inventory->bRequiresLocalUpdate;
 }
 
 void AFortInventory::ClearShuttingDown()

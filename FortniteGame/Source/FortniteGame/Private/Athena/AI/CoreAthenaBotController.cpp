@@ -5203,6 +5203,8 @@ bool FCoreAthenaBotController::HasUsableWeapon() const
 
 // Nearer than this a launcher is no choice while another gun has a round: RangeAttack doesn't fire one under 6 m.
 static constexpr float LauncherMinDistance = 800.0f;
+// Within it a bot changes from an empty gun to any loaded one (LoadedWeaponIndexFor). Core's.
+static constexpr float CloseRangeSwapDistance = 1250.0f;
 
 int32_t FCoreAthenaBotController::BestWeaponIndex() const
 {
@@ -5215,7 +5217,24 @@ int32_t FCoreAthenaBotController::BestWeaponIndex() const
 
 float FCoreAthenaBotController::GetWeaponEffectiveness(const FCoreAthenaBotWeapon& Weapon, float Distance)
 {
-    return Weapon.EffectiveDistanceRow ? EffectiveDistanceValue(Weapon.EffectiveDistanceRow, Distance) : 0.0f;
+    float Effectiveness = Weapon.EffectiveDistanceRow ? EffectiveDistanceValue(Weapon.EffectiveDistanceRow, Distance) : 0.0f;
+    // Core's: Epic's row alone is 100 for pistol, SMG and shotgun alike up to 28 m and 2 for a rifle. A bot took its pistol
+    // over its shotgun at 4 m, and its shotgun over its rifle at 25 m, where it doesn't fire it (MaxAttackRange 22.5 m).
+    if (Weapon.Type == ECoreAthenaBotWeaponType::Pistol)
+    {
+        // Under a rifle (2), over a sniper close by (1).
+        Effectiveness = FMath::Min(Effectiveness, 1.9f);
+    }
+    else if ((Weapon.Type == ECoreAthenaBotWeaponType::Shotgun || Weapon.Type == ECoreAthenaBotWeaponType::SMG) && Distance > Weapon.TargetingIdealAttackRange)
+    {
+        Effectiveness = FMath::Min(Effectiveness, 1.5f);
+    }
+    if (Distance > Weapon.MaxAttackRange)
+    {
+        Effectiveness = 0.0f;
+    }
+    // Of two as effective, the kind the bot wants more; a launcher and a rifle stay equal.
+    return Effectiveness + 0.01f * TypePriority(Weapon.Type == ECoreAthenaBotWeaponType::Launcher ? ECoreAthenaBotWeaponType::AssaultRifle : Weapon.Type);
 }
 
 int32_t FCoreAthenaBotController::WeaponIndexForRange(float Distance) const
@@ -5250,7 +5269,8 @@ int32_t FCoreAthenaBotController::LoadedWeaponIndexFor(int32_t Best, float Dista
         return Best;
     }
     int32_t Loaded = -1;
-    float LoadedScore = GetWeaponEffectiveness(WeaponList[Best], Distance) * 0.5f;
+    // Close by any loaded gun but a sniper beats a reload in the enemy's face.
+    float LoadedScore = Distance < CloseRangeSwapDistance ? 1.5f : GetWeaponEffectiveness(WeaponList[Best], Distance) * 0.5f;
     for (int32_t Index = 0; Index < WeaponList.Num(); ++Index)
     {
         const FCoreAthenaBotWeapon& Weapon = WeaponList[Index];
@@ -5859,7 +5879,7 @@ void FCoreAthenaBotController::ManageWeapon(float Now)
             // A loaded weapon as effective stays out (Core's: Epic's EquipBestWeapon would take the later of the two), and
             // a swap waits 3 s, which keeps a target at the edge of two guns' ranges from swapping them back and forth.
             // A launcher goes away for any other gun close by (WeaponIndexForRange).
-            if (Entry.LoadedAmmo == 0 || GetWeaponEffectiveness(Next, Distance) > GetWeaponEffectiveness(Entry, Distance) || (Entry.Type == ECoreAthenaBotWeaponType::Launcher && Distance < LauncherMinDistance))
+            if (Entry.LoadedAmmo == 0 || GetWeaponEffectiveness(Next, Distance) > GetWeaponEffectiveness(Entry, Distance) + 0.05f || (Entry.Type == ECoreAthenaBotWeaponType::Launcher && Distance < LauncherMinDistance))
             {
                 NextWeaponSwitch = Now + 3.0f;
                 static int32_t LoggedSwitches = 0;

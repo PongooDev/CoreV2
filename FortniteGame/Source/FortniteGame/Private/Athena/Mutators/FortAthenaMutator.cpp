@@ -242,8 +242,14 @@ FFortMutatorIterator::FFortMutatorIterator(const AActor* Actor, AFortGameStateAt
     {
         return;
     }
-    // CL-10082788 0x1365710: the actor's own contexts where it is an IFortMutatorContext, else the volume it is in; then the
-    // game state. No pawn or controller is one.
+    // A player's pawn is an IFortMutatorContext, whose own contexts are the island and the island's game (Creative's
+    // CreativeMinigameMutatorList: Player Collision, Harvest Multiplier): the build's constructor asks it.
+    if (Natives::FFortMutatorIterator_Constructor)
+    {
+        Natives::FFortMutatorIterator_Constructor(this, Actor, GameState, bOnlyActive);
+        return;
+    }
+    // Where the constructor is inline (CL-10082788 0x1365710), without the pawn's own: the volume it is in, then the game state.
     AFortVolumeManager* const VolumeManager = Actor && AFortVolumeManager::StaticClass() ? AFortVolumeManager::Get(reinterpret_cast<const UObject*>(Actor)) : nullptr;
     if (AFortVolume* const Volume = VolumeManager ? VolumeManager->GetVolumeForActor(Actor) : nullptr)
     {

@@ -1027,6 +1027,8 @@ namespace Natives
     // context's mutators (CL-10082788 0x13939F0) and to one of them (0x1393B90), which leave Current null at the end.
     inline void (*FFortMutatorIterator_StartContext)(void* This, int32_t ContextIndex) = nullptr;
     inline void (*FFortMutatorIterator_Next)(void* This, int32_t MutatorIndex) = nullptr;
+    // The loop's constructor (15.10 0x2133400, 14.00 0x1F70F10), which starts it. Null where the build has it inline.
+    inline void (*FFortMutatorIterator_Constructor)(void* This, const void* Actor, void* GameState, bool bOnlyActive) = nullptr;
     // AFortAthenaMutator::ApplyContextActor (21.40's name; CL-10082788 slot 0xCE): void (Mutator, const AActor*). -1 where not found.
     inline int32_t AFortAthenaMutator_ApplyContextActorIndex = -1;
     // AFortAthenaMutator's FortGameStateAthena_AdjustResourcesEarned (21.40's name; CL-10082788 slot 0x151): char (Mutator,

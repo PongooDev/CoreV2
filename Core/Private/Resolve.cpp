@@ -12589,8 +12589,21 @@ bool Finder::ResolveMutatorIteratorLive()
                     Natives::AFortAthenaMutator_ApplyContextActorIndex = *reinterpret_cast<const int32_t*>(Call + 2) / 8;
                     Natives::FFortMutatorIterator_StartContext = reinterpret_cast<decltype(Natives::FFortMutatorIterator_StartContext)>(StartContext);
                     Natives::FFortMutatorIterator_Next = reinterpret_cast<decltype(Natives::FFortMutatorIterator_Next)>(Next);
-                    Log::Info(L"Finder: the mutator iterator: next context 0x{:X}, next mutator 0x{:X}, AFortAthenaMutator::ApplyContextActor slot 0x{:X}", StartContext - Finder::ImageBase(),
-                        Next - Finder::ImageBase(), Natives::AFortAthenaMutator_ApplyContextActorIndex);
+                    // Its constructor is the step's one caller that sets the object up: mov dword ptr [rcx+10h], -1 (the context
+                    // actor's index) and mov [rcx+38h], r9b (bOnlyActive).
+                    for (const uintptr_t Caller : Finder::CallsTo(StartContext, false))
+                    {
+                        const uintptr_t Constructor = Finder::FunctionStart(Caller);
+                        if (Constructor && Constructor != StartContext && FindInstruction(Constructor, Constructor + 0x60, { 0xC7, 0x41, 0x10, 0xFF, 0xFF, 0xFF, 0xFF })
+                            && FindInstruction(Constructor, Constructor + 0x60, { 0x44, 0x88, 0x49, 0x38 }))
+                        {
+                            Natives::FFortMutatorIterator_Constructor = reinterpret_cast<decltype(Natives::FFortMutatorIterator_Constructor)>(Constructor);
+                            break;
+                        }
+                    }
+                    Log::Info(L"Finder: the mutator iterator: next context 0x{:X}, next mutator 0x{:X}, constructor 0x{:X}, AFortAthenaMutator::ApplyContextActor slot 0x{:X}", StartContext - Finder::ImageBase(),
+                        Next - Finder::ImageBase(), Natives::FFortMutatorIterator_Constructor ? reinterpret_cast<uintptr_t>(Natives::FFortMutatorIterator_Constructor) - Finder::ImageBase() : 0,
+                        Natives::AFortAthenaMutator_ApplyContextActorIndex);
                     return true;
                 }
             }

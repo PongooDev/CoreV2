@@ -1467,15 +1467,18 @@ void AFortPlayerControllerAthena::RemoveMutatorZoneEffects()
     {
         Tags.AddTag(FGameplayTag(ZoneTag));
     }
+    // Only granted by its effect, which has no tag of its own.
+    FGameplayTagContainer GrantedTags;
     if (!NoCollisionTag.IsNone())
     {
-        Tags.AddTag(FGameplayTag(NoCollisionTag));
+        GrantedTags.AddTag(FGameplayTag(NoCollisionTag));
     }
     if (!AbilitySystem || (ZoneTag.IsNone() && NoCollisionTag.IsNone()))
     {
         return;
     }
-    if (const int32_t Removed = AbilitySystem->RemoveActiveEffectsWithTags(Tags))
+    if (const int32_t Removed = (ZoneTag.IsNone() ? 0 : AbilitySystem->RemoveActiveEffectsWithTags(Tags))
+        + (NoCollisionTag.IsNone() ? 0 : AbilitySystem->RemoveActiveEffectsWithGrantedTags(GrantedTags)))
     {
         UE_LOG(LogFortCreative, Log, TEXT("Creative: %s loses %d effects of a Mutator Zone or of the game's settings"), *PlayerNameOf(this), Removed);
     }

@@ -428,6 +428,17 @@ int32_t UAbilitySystemComponent::RemoveActiveEffectsWithTags(const FGameplayTagC
     return Params.CopyStruct(L"Tags", &Tags) && Params.Call(this) ? Params.Take<int32_t>(L"ReturnValue") : 0;
 }
 
+int32_t UAbilitySystemComponent::RemoveActiveEffectsWithGrantedTags(const FGameplayTagContainer& Tags)
+{
+    UFunction* const Function = FindStaticFunction_RemoveActiveEffectsWithGrantedTags();
+    if (!Function)
+    {
+        return 0;
+    }
+    Reflection::FParams Params(Function, true);
+    return Params.CopyStruct(L"Tags", &Tags) && Params.Call(this) ? Params.Take<int32_t>(L"ReturnValue") : 0;
+}
+
 bool UAbilitySystemComponent::RemoveActiveGameplayEffectBySourceEffect(UClass* GameplayEffect, UAbilitySystemComponent* InstigatorAbilitySystemComponent, int32_t StacksToRemove)
 {
     UFunction* Function = FindStaticFunction_RemoveActiveGameplayEffectBySourceEffect();

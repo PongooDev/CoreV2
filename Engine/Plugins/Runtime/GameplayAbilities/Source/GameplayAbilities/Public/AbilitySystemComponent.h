@@ -70,6 +70,7 @@ public:
     DefineUFunction(BP_ApplyGameplayEffectSpecToSelf)
     DefineUFunction(RemoveActiveGameplayEffect)
     DefineUFunction(RemoveActiveEffectsWithTags)
+    DefineUFunction(RemoveActiveEffectsWithGrantedTags)
     DefineUFunction(RemoveActiveGameplayEffectBySourceEffect)
     DefineUFunction(GetGameplayEffectCount)
     DefineUFunction(SetActiveGameplayEffectLevelUsingQuery)
@@ -131,6 +132,8 @@ public:
     bool RemoveActiveGameplayEffect(FActiveGameplayEffectHandle Handle, int32_t StacksToRemove = -1);
     // Removes the effects that have any of the tags, and gives their number. Server only.
     int32_t RemoveActiveEffectsWithTags(const FGameplayTagContainer& Tags);
+    // Also the effects whose tag is only one they give the player.
+    int32_t RemoveActiveEffectsWithGrantedTags(const FGameplayTagContainer& Tags);
     // Removes StacksToRemove stacks (-1: all) of every active effect of the class, from any instigator. Server only; false
     // when the build reflects no such function.
     bool RemoveActiveGameplayEffectBySourceEffect(UClass* GameplayEffect, UAbilitySystemComponent* InstigatorAbilitySystemComponent = nullptr, int32_t StacksToRemove = -1);

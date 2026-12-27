@@ -16,6 +16,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Finder.h"
 #include "Hooks.h"
+#include "IPlatformFilePak.h"
 #include "Log.h"
 #include "Natives.h"
 #include "Engine/World.h"
@@ -201,7 +202,11 @@ void AFortAthenaMutator_Bots::RegisterTables()
         return Known;
     };
     const int32_t KnownBefore = CountKnown();
-    if (KnownBefore < Tables.Num())
+    // Not where the packages are in IoStore containers: a scan finds none there, and the cache it then saves for the next start
+    // (<user folder>/FortniteGame/Intermediate/AssetRegistryCache/<hash>NoDeps.bin) is its magic and version alone, 24 bytes.
+    // The next start's scan reads a name table after those (15.10 FAssetDataGatherer::Run 0x4A5CE80, no check of
+    // the archive's error) and asks for memory by whatever is there: "Ran out of memory" as the world starts.
+    if (KnownBefore < Tables.Num() && !FPakPlatformFile::UsesIoStore())
     {
         // Phoebe's folder: the mutator Blueprint's, with the tables below it.
         const FString MutatorPath(PhoebeMutatorClassPath);
@@ -215,7 +220,7 @@ void AFortAthenaMutator_Bots::RegisterTables()
     int32_t NumLoaded = 0;
     if (Known == 0)
     {
-        // 14.40: a scan reads packages out of the paks, and they are in IoStore containers. The registry answers for a loaded
+        // 14.40: the packages are in IoStore containers. The registry answers for a loaded
         // asset first (UAssetRegistryImpl::GetAssetByObjectPath 0x48FDD20, asked by Phoebe through GetAssetDataForPath without
         // bIncludeOnlyOnDiskAssets), so the tables are loaded and kept.
         for (const FSoftObjectPtr::FSoftObjectPath& Table : Tables)
@@ -229,7 +234,7 @@ void AFortAthenaMutator_Bots::RegisterTables()
         }
         Known = CountKnown();
     }
-    UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: the asset registry knows %d of the bots' %d override tables (%d before its scan of them, %d loaded for it)"), Known, Tables.Num(), KnownBefore, NumLoaded);
+    UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: the asset registry knows %d of the bots' %d override tables (%d before, %d loaded for it)"), Known, Tables.Num(), KnownBefore, NumLoaded);
 #endif
 }
 

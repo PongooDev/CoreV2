@@ -27,6 +27,10 @@ public:
     // the pak, or when the pak-signing takeover (TakeOverPakSigning) has already mounted it.
     static void MountServerAssets();
 
+    // 14.40+: whether the game's packages are in IoStore containers, which this file doesn't list. The engine asks
+    // FIoDispatcher::IsValidEnvironment for the same global container.
+    static bool UsesIoStore();
+
     // The paks in Content/Paks no start-up install bundle asked for (13.00: Save the World's pakchunk11). Run on the
     // engine's thread after PreInit; does nothing on builds that mounted them all by then.
     static void MountUnrequestedPaks();

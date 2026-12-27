@@ -639,6 +639,11 @@ static TArray<FString> MountedContainers(FPakPlatformFile* PakPlatformFile)
     return Containers;
 }
 
+bool FPakPlatformFile::UsesIoStore()
+{
+    return GetFileAttributesW(*(ProjectPaksDir() + L"global.utoc")) != INVALID_FILE_ATTRIBUTES;
+}
+
 bool FPakPlatformFile::ReadContainerFile(const FString& Filename, TArray<uint8_t>& OutBytes)
 {
     for (const FString& Container : MountedContainers(this))

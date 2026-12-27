@@ -135,6 +135,11 @@ class AFortPlayerPawn : public AFortPawn
     // 12.00 on: carrying a downed player.
     DefineUFunction(ServerThrowCarriedPlayer)
     DefineUFunction(LocalThrowCarriedPlayer)
+    // 12.61 on, with the replicated bHasStartedFloating (12.60 has StartFloating and EndFloating alone).
+    DefineUFunction(StartFloating)
+    DefineUFunction(EndFloating)
+    DefineUFunction(HasStartedFloating)
+    DefineUFunction(IsInFloatingMovement)
 
 public:
     DefineUProperty(FGuid, LastEquippedWeaponGUID)
@@ -206,6 +211,14 @@ public:
     void ServerOnExitVehicle();
     // 13.00 and later: the pawn this one is tethered to (the Loot Shark it rides), null where the build has no such function.
     AActor* GetTetherPawn() const;
+    // The build's own (12.61, CL-13498980): swimming in the water storm, the custom movement mode Floating. StartFloating
+    // (0x23420B0) sets bHasStartedFloating, whose OnRep (0x232D6B0) starts it on the clients; until EndFloating (0x23028B0)
+    // UFortMovementComp_Character::SetMovementMode (0x20DD2E0) turns every other mode into it (Fort.ForceFloatingMode).
+    static bool HasFloating();
+    void StartFloating();
+    void EndFloating();
+    bool HasStartedFloating() const;
+    bool IsInFloatingMovement() const;
     // A long interaction's animation (holding interact on a container or a downed teammate), which the controller's
     // long-interaction start asks of its pawn after OnStartLongInteract unless that skips it: the pawn's virtual (5.30
     // AFortPlayerPawnAthena slot 0x1B8, 0x117EAE0; 5.40 slot 0x1C4, 0x118B8E0) activates the abilities tagged

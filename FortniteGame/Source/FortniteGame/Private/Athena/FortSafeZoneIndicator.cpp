@@ -21,6 +21,12 @@ FVector AFortSafeZoneIndicator::GetSafeZoneCenter() const
     return GetTransform().GetLocation();
 }
 
+bool AFortSafeZoneIndicator::IsOceanActive() const
+{
+    const UProperty* const OceanActive = GetClass()->FindPropertyByName(FName(L"OceanActive", FNAME_Find));
+    return OceanActive && OceanActive->GetSize() == sizeof(int32_t) && *OceanActive->ContainerPtrToValuePtr<int32_t>(this) == 1;
+}
+
 static float GetServerWorldTimeSeconds(const AFortSafeZoneIndicator* Indicator)
 {
     UWorld* const World = Indicator->GetWorld();

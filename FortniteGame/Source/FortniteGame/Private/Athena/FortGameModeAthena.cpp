@@ -29,6 +29,7 @@
 #include "Containers/StringConv.h"
 #include "Dom/JsonObject.h"
 #include "Athena/FortSafeZoneIndicator.h"
+#include "Athena/Mutators/FortAthenaMutator_StormVehicleHelper.h"
 #include "Athena/Mutators/FortAthenaMutator_Ashton.h"
 #include "Athena/Mutators/FortAthenaMutator_Barrier.h"
 #include "Athena/Mutators/FortAthenaMutator_Bots.h"
@@ -694,6 +695,8 @@ namespace
         FTimerHandle CreativeHubTimer;
         // What the calendar put on the island, logged once the playlist's actors have asked for it (ReportIslandEvent).
         FTimerHandle IslandEventTimer;
+        // 12.61's water storm: who swims in it (UpdateFloatingPlayers).
+        FTimerHandle FloatingTimer;
         // The playlist context tags SetPlaylistContextTags put in the game mode's GameContextTags, which the next
         // playlist's replace.
         TArray<FName> PlaylistContextTagNames;
@@ -5584,9 +5587,68 @@ void AFortGameModeAthena::HandleGamePhaseStepChanged()
 #endif
 }
 
+// 12.61 (CL-13498980): a player in the water storm swims. The build has the movement (AFortPlayerPawn::StartFloating,
+// replicated to the clients from 12.61) and nothing that starts it: neither its code nor the storm's Blueprint calls
+// StartFloating or EndFloating, so Epic's server most likely did, in code the client build doesn't have. The water is
+// where AFortAthenaMutator_StormVehicleHelper's Tick (0x1B1B960) has it for the vehicles: outside the circle and below
+// WallHeight. A player also swims in and out through its top, which no event of the build tells, hence the timer.
+#if WITH_SERVER_CODE
+static constexpr float FloatingInterval = 0.1f;
+
+static void UpdateFloatingPlayers(AFortGameModeAthena* GameMode)
+{
+    AFortSafeZoneIndicator* const Indicator = static_cast<AFortSafeZoneIndicator*>(GameMode->SafeZoneIndicator);
+    if (!Indicator || !Indicator->IsOceanActive())
+    {
+        return;
+    }
+    const float WallHeight = GetDefault<AFortAthenaMutator_StormVehicleHelper>()->WallHeight;
+    const FVector Center = Indicator->GetSafeZoneCenter();
+    const float Radius = Indicator->Radius;
+    // The players only: a bot's path following can't steer the floating movement.
+    const TArray<AFortPlayerControllerAthena*>& Alive = GameMode->AlivePlayers;
+    for (int32_t Index = 0; Index < Alive.Num(); ++Index)
+    {
+        AController* const Controller = reinterpret_cast<AController*>(Alive[Index]);
+        AFortPlayerPawn* const Pawn = Controller ? Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Controller->GetPawn())) : nullptr;
+        // The mutator takes a player out of a vehicle first.
+        if (!Pawn || Pawn->IsDead() || Pawn->GetVehicleActor())
+        {
+            continue;
+        }
+        const FVector Location = Pawn->GetTransform().GetLocation();
+        const float X = Location.X - Center.X;
+        const float Y = Location.Y - Center.Y;
+        if (X * X + Y * Y > Radius * Radius && Location.Z < WallHeight)
+        {
+            // A first call on a skydiving or gliding player only ends that; the next one floats them.
+            if (!Pawn->IsInFloatingMovement())
+            {
+                if (!Pawn->HasStartedFloating())
+                {
+                    UE_LOG(LogFortGameModeAthena, Log, TEXT("Water storm: %s swims (%.0f below the top, %.0f outside the circle)"), *Pawn->GetName(), WallHeight - Location.Z,
+                        FMath::Sqrt(X * X + Y * Y) - Radius);
+                }
+                Pawn->StartFloating();
+            }
+        }
+        else if (Pawn->HasStartedFloating())
+        {
+            UE_LOG(LogFortGameModeAthena, Log, TEXT("Water storm: %s is out of the water"), *Pawn->GetName());
+            Pawn->EndFloating();
+        }
+    }
+    SetGameModeTimer(GameMode, MatchEventsOf(GameMode).FloatingTimer, FloatingInterval, &UpdateFloatingPlayers);
+}
+#endif
+
 void AFortGameModeAthena::HandleSafeZoneUpdated()
 {
 #if WITH_SERVER_CODE
+    if (AFortPlayerPawn::HasFloating() && AFortAthenaMutator_StormVehicleHelper::HasWallHeight())
+    {
+        UpdateFloatingPlayers(this);
+    }
     ReportGamePhaseStep(this, L"a new storm circle");
     // Food Fight (6.30): the storm has its circles now, which the restaurants stand around.
     AFortAthenaMutator_Barrier::ForEachBarrierMutator(this, [](AFortAthenaMutator_Barrier* Barrier, AFortGameModeAthena* GameMode, uint8_t) { Barrier->OnSafeZoneUpdated(GameMode); }, 0);

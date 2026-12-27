@@ -204,6 +204,35 @@ void AFortPlayerPawn::ServerOnExitVehicle()
     Params.Call(this);
 }
 
+bool AFortPlayerPawn::HasFloating()
+{
+    return FindStaticFunction_StartFloating() && FindStaticFunction_EndFloating() && FindStaticFunction_HasStartedFloating() && FindStaticFunction_IsInFloatingMovement();
+}
+
+void AFortPlayerPawn::StartFloating()
+{
+    Reflection::FParams Params(FindStaticFunction_StartFloating(), true);
+    Params.Call(this);
+}
+
+void AFortPlayerPawn::EndFloating()
+{
+    Reflection::FParams Params(FindStaticFunction_EndFloating(), true);
+    Params.Call(this);
+}
+
+bool AFortPlayerPawn::HasStartedFloating() const
+{
+    Reflection::FParams Params(FindStaticFunction_HasStartedFloating(), true);
+    return Params.Call(const_cast<AFortPlayerPawn*>(this)) && Params.Take<bool>(L"ReturnValue");
+}
+
+bool AFortPlayerPawn::IsInFloatingMovement() const
+{
+    Reflection::FParams Params(FindStaticFunction_IsInFloatingMovement(), true);
+    return Params.Call(const_cast<AFortPlayerPawn*>(this)) && Params.Take<bool>(L"ReturnValue");
+}
+
 AActor* AFortPlayerPawn::GetTetherPawn() const
 {
     UFunction* Function = FindStaticFunction_GetTetherPawn();

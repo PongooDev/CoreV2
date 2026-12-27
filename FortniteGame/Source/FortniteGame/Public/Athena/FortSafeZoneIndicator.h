@@ -47,6 +47,9 @@ public:
     // The game mode set NextNextCenter and NextNextRadius for a new phase (stripped).
     void RequestFutureReplication();
     static void HookCallSites();
+    // 12.61 (CL-13498980): whether the storm is water. SafeZoneIndicator_C's replicated OceanActive, which its server side
+    // sets to 1 when the calendar's FSGA01 is on (not in a special event or Creative). False where the Blueprint has none.
+    bool IsOceanActive() const;
     // From 3.2, replicated: the circle only shows itself, on a playlist whose storm comes with the warmup or the bus
     // (ESafeZoneStartUp). The game mode's safe zone update sets it in those phases and clears it in the safe zones
     // phase (6.00 0xC3DDD0), and the indicator's Tick moves nothing while it is set (0xC9E450).

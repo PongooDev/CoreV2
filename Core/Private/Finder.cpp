@@ -952,8 +952,34 @@ ptrdiff_t Finder::LastBroadcastDelegateOffset(uintptr_t Function)
     };
     int32_t ThisLoaded = -1;
     ptrdiff_t ThisDisplacement = 0;
+    // 15.10 AFortGameplayEffectDeliveryActor::BroadcastExplosion_Implementation (0x2F4C670) keeps `this` in rbp, which the
+    // forms above take for a frame pointer: mov rbp, rcx; ...; lea rsi, [rbp+450h]; xor r14b, r14b; inc dword ptr
+    // [rsi+14h]. Only after that move, and only when nothing else matched.
+    ptrdiff_t InlinedRbp = -1;
+    bool bThisInRbp = false;
+    int32_t RbpLeaDestination = -1;
+    int32_t RbpLeaAge = 0;
+    ptrdiff_t RbpLeaDisplacement = 0;
     ForEachInstruction(Function, [&](uintptr_t, const hde64s& Instruction)
     {
+        if (RbpLeaDestination >= 0 && IsLockIncrement(Instruction, RbpLeaDestination))
+        {
+            InlinedRbp = RbpLeaDisplacement;
+        }
+        if (++RbpLeaAge > 1)
+        {
+            RbpLeaDestination = -1;
+        }
+        // mov rbp, rcx (48 8B E9 or 48 89 CD).
+        const bool bRegisterMove = Instruction.rex_w && !Instruction.rex_b && !Instruction.rex_r && Instruction.modrm_mod == 3;
+        bThisInRbp = bThisInRbp || (bRegisterMove && ((Instruction.opcode == 0x8B && Instruction.modrm_reg == 5 && Instruction.modrm_rm == 1)
+            || (Instruction.opcode == 0x89 && Instruction.modrm_reg == 1 && Instruction.modrm_rm == 5)));
+        if (bThisInRbp && Instruction.opcode == 0x8D && Instruction.rex_w && !Instruction.rex_b && Instruction.modrm_mod == 2 && Instruction.modrm_rm == 5)
+        {
+            RbpLeaDestination = Instruction.modrm_reg | (Instruction.rex_r << 3);
+            RbpLeaDisplacement = static_cast<int32_t>(Instruction.disp.disp32);
+            RbpLeaAge = 0;
+        }
         if (LeaDestination >= 0 && IsLockIncrement(Instruction, LeaDestination))
         {
             Inlined = LeaDisplacement;
@@ -997,7 +1023,7 @@ ptrdiff_t Finder::LastBroadcastDelegateOffset(uintptr_t Function)
             ThisDisplacement = LeaDisplacement;
         }
     });
-    return Inlined >= 0 ? Inlined : InlinedAfterOne >= 0 ? InlinedAfterOne : InlinedSib >= 0 ? InlinedSib : Called;
+    return Inlined >= 0 ? Inlined : InlinedAfterOne >= 0 ? InlinedAfterOne : InlinedSib >= 0 ? InlinedSib : Called >= 0 ? Called : InlinedRbp;
 }
 
 ptrdiff_t Finder::UserIslandLoadingFlagOffset(uintptr_t PlotLoadComplete, uintptr_t DecrementExec)

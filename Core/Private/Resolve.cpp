@@ -33398,6 +33398,58 @@ bool Finder::ResolveTeamPrivateHealthAndShieldLive(ptrdiff_t PlayerTeamPrivateOf
             return true;
         }
     }
+    // 15.10 (slot 0x186, 0x20E1AA0; 15.00 0x206D100) calls a setter for each of the four, so there is no store of 100. It
+    // still reads MaxShield for the shield percent (movss xmm1, [rbx+0D10h] at +0x275) and ends in 10.30's shape: mov rdi,
+    // [rbx+690h]; test rdi, rdi; jz short; mov rdx, rbx; mov rcx, rdi; call SetHealthAndShield (+0x3DC, 0x2CB7010).
+    // Only when one slot has both on the same player state.
+    uintptr_t SetterFormFunction = 0;
+    uintptr_t SetterFormTarget = 0;
+    int32_t SetterFormIndex = -1;
+    int32_t SetterFormMatches = 0;
+    for (int32_t Index = 0x120; GameModeVTable && PlayerTeamPrivateOffset > 0 && MaxShieldOffset > 0 && Index < 0x1C0; ++Index)
+    {
+        const uintptr_t Function = reinterpret_cast<uintptr_t>(GameModeVTable[Index]);
+        const uintptr_t End = IsInText(Function) ? Finder::FunctionEnd(Function) : 0;
+        if (!End || End <= Function + 23 || End - Function > 0x800 || !IsInText(End - 1))
+        {
+            continue;
+        }
+        for (uintptr_t Site = Function; Site + 23 <= End; ++Site)
+        {
+            const uint8_t ModRM = Byte(Site + 2);
+            const uint8_t Base = ModRM & 7;
+            const uint8_t Loaded = (ModRM >> 3) & 7;
+            if (Byte(Site) != 0x48 || Byte(Site + 1) != 0x8B || (ModRM & 0xC0) != 0x80 || Base == 4
+                || *reinterpret_cast<const int32_t*>(Site + 3) != static_cast<int32_t>(PlayerTeamPrivateOffset) || Byte(Site + 7) != 0x48 || Byte(Site + 8) != 0x85
+                || Byte(Site + 9) != (0xC0 | (Loaded << 3) | Loaded) || Byte(Site + 10) != 0x74 || Byte(Site + 12) != 0x48 || Byte(Site + 13) != 0x8B
+                || Byte(Site + 14) != (0xD0 | Base) || Byte(Site + 15) != 0x48 || Byte(Site + 16) != 0x8B || Byte(Site + 17) != (0xC8 | Loaded) || Byte(Site + 18) != 0xE8)
+            {
+                continue;
+            }
+            // movss xmm0-7, [Base + MaxShield] (F3 0F 10, modrm 10 xxx Base).
+            bool bReadsMaxShield = false;
+            for (uintptr_t Read = Function; Read + 8 <= Site && !bReadsMaxShield; ++Read)
+            {
+                bReadsMaxShield = Byte(Read) == 0xF3 && Byte(Read + 1) == 0x0F && Byte(Read + 2) == 0x10 && (Byte(Read + 3) & 0xC7) == (0x80 | Base)
+                    && *reinterpret_cast<const int32_t*>(Read + 4) == static_cast<int32_t>(MaxShieldOffset);
+            }
+            const uintptr_t Target = Finder::RelativeTarget(Site + 18, 1, 5);
+            if (bReadsMaxShield && IsInText(Target))
+            {
+                ++SetterFormMatches;
+                SetterFormFunction = Function;
+                SetterFormTarget = Target;
+                SetterFormIndex = Index;
+            }
+        }
+    }
+    if (SetterFormMatches == 1)
+    {
+        Natives::AFortTeamPrivateInfo_SetHealthAndShield = reinterpret_cast<decltype(Natives::AFortTeamPrivateInfo_SetHealthAndShield)>(SetterFormTarget);
+        Log::Info(L"Finder: AFortGameModeAthena::ReplicateHealthAndShield is slot 0x{:X} (0x{:X}, its members set through setters), its AFortTeamPrivateInfo::SetHealthAndShield 0x{:X}",
+            SetterFormIndex * 8, SetterFormFunction - Finder::ImageBase(), SetterFormTarget - Finder::ImageBase());
+        return true;
+    }
     Log::Warning(L"Finder: AFortTeamPrivateInfo::SetHealthAndShield not found, player bots' squad bar health stays empty");
     return false;
 }

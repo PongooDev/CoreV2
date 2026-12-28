@@ -1370,9 +1370,11 @@ static FCoreAthenaBotPerceptionSkills PerceptionSkillsAt(float SkillLevel)
     Perception.DefaultLoudness = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.DefaultLoudness", SkillLevel, { 20.0f, 20.0f, 20.0f, 20.0f, 20.0f, 20.0f, 20.0f, 20.0f, 20.0f });
     Perception.AlertedAccumulatedLoudnessLimit = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertedAccumulatedLoudnessLimit", SkillLevel, { 250.0f, 250.0f, 250.0f, 250.0f, 250.0f, 250.0f, 250.0f, 250.0f, 250.0f });
     Perception.LKPAccumulatedLoudnessLimit = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.LKPAccumulatedLoudnessLimit", SkillLevel, { 300.0f, 300.0f, 300.0f, 300.0f, 300.0f, 300.0f, 300.0f, 300.0f, 300.0f });
-    Perception.UnawareSightRadius = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertLevel.Unaware.SightRadius", SkillLevel,
+    // Core's: no farther than at 1400 (180 m). The rows jump to 400 m by 1800, and every enemy in range costs each bot's look.
+    const float UnawareSightSkillLevel = FMath::Min(SkillLevel, 1400.0f);
+    Perception.UnawareSightRadius = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertLevel.Unaware.SightRadius", UnawareSightSkillLevel,
         { 11000.0f, 11000.0f, 12500.0f, 15000.0f, 18000.0f, 40000.0f, 40000.0f, 40000.0f, 40000.0f });
-    Perception.UnawareLoseSightRadius = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertLevel.Unaware.LoseSightRadius", SkillLevel,
+    Perception.UnawareLoseSightRadius = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertLevel.Unaware.LoseSightRadius", UnawareSightSkillLevel,
         { 15000.0f, 15000.0f, 15000.0f, 20000.0f, 23000.0f, 45000.0f, 45000.0f, 45000.0f, 45000.0f });
     Perception.UnawarePeripheralVisionHalfAngle = PhoebeSkillSetValue(L"Phoebe.Skill.Perception.AlertLevel.Unaware.PeripheralVisionHalfAngle", SkillLevel,
         { 45.0f, 45.0f, 45.0f, 45.0f, 45.0f, 45.0f, 45.0f, 45.0f, 45.0f });

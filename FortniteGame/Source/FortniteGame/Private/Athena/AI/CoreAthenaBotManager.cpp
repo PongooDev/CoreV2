@@ -1250,11 +1250,14 @@ bool FCoreAthenaBotManager::IsFillPlayer(const FString& AccountId) const
 
 FCoreAIBotSkills FCoreAthenaBotManager::SkillsForLevel(int32_t Level)
 {
-    // Core's levels 🟡 (Epic's bot skill came from matchmaking): levels 1-10 spread over Phoebe_SkillSets' x (Epic's bot
-    // skill rating; 11.40's rows are keyed 0-3000). InitializeSkills reads the perception, aiming and shot-timing rows at it.
-    const float T = FMath::Clamp((static_cast<float>(Level) - 1.0f) / 9.0f, 0.0f, 1.0f);
+    // Core's levels 🟡 (Epic's bot skill came from matchmaking): levels 1-10 as Phoebe_SkillSets' x (Epic's bot skill
+    // rating; 11.40's rows are keyed 0-3000). InitializeSkills reads the perception, aiming and shot-timing rows at it.
+    // Level 5, the default, is the skill of the panel's Hard for Chapter 2's bots, 6 of its Very hard. They were spread
+    // evenly (5 was 1333, a beginner's bot). None is above 2400: from there to 3000 the aim gets as good as perfect.
+    static constexpr float SkillLevels[10] = { 0.0f, 900.0f, 1250.0f, 1550.0f, 1800.0f, 2000.0f, 2100.0f, 2333.0f, 2367.0f, 2400.0f };
     FCoreAIBotSkills Skills;
-    Skills.SkillLevel = FMath::Lerp(0.0f, 3000.0f, T);
+    Skills.SkillLevel = SkillLevels[FMath::Clamp(Level, 1, 10) - 1];
+    const float T = Skills.SkillLevel / SkillLevels[9];
     // Building (Chapter 2's bots, 21.40's building skill set and bunker perk, scaled by level as their FScalableFloats
     // are): a better bot builds faster and boxes up more. The defensive builds' delay and templates are Phoebe's own
     // rows, read in InitializeSkills.

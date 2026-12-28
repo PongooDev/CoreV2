@@ -591,7 +591,11 @@ static void ApplySpawnPercents(AFortGameModeAthena* GameMode, TArray<ABuildingCo
             PlacedContainers = MoveTemp(OtherContainers);
         }
     }
-    if (AFortAthenaMapInfo::HasTreasureChestSpawnPercent())
+    if (AFortGameModeAthena::IsPlayground())
+    {
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Playground: every placed treasure chest stays"));
+    }
+    else if (AFortAthenaMapInfo::HasTreasureChestSpawnPercent())
     {
         ApplySpawnPercent(PlacedContainers, MapInfo->TreasureChestClass, MapInfo->TreasureChestMinSpawnPercent, MapInfo->TreasureChestMaxSpawnPercent, true, L"treasure chests");
     }
@@ -686,6 +690,8 @@ namespace
         FTimerHandle PlayersTimer;
         // Each minute from the bus on: the players' TimeElapsed events (StartTimeElapsedStatEvents).
         FTimerHandle TimeElapsedTimer;
+        // Playground: the match's end, PlaygroundLength from the bus on (also whether RunGamePhase has set the match up).
+        FTimerHandle PlaygroundEndTimer;
         // The tick after OnCurrentPlaylistLoaded; before 4.4, CheckMatchPlaylist's.
         FTimerHandle PlaylistTimer;
         // 7.30+: the placed spawners' vehicles spawned while ShouldSpawnVehicle's gate was open, rolled the tick after
@@ -712,6 +718,10 @@ namespace
 // game mode's StartAircraftPhase, a pawn's death, the game state's OnPlaylistDataLoadCompleted), as Core's timers do.
 static constexpr float NextTickDelay = 0.001f;
 static FMatchEvents MatchEvents;
+
+// Playground: the player RespawnPlaygroundPlayer is restarting and where they died, for the pawn's spawn inside that call.
+static AController* PlaygroundRespawning = nullptr;
+static FVector PlaygroundDeathLocation;
 
 // Core's natives on the Battle Royale game mode's class, which the game's delegates call
 // (AFortGameModeAthena::AddDelegateHandlers, at boot); null where the build has no such delegate or Core couldn't
@@ -1180,7 +1190,9 @@ APawn* AFortGameModeAthena::SpawnDefaultPawnFor_Implementation(AController* NewP
     // aircraft again, five times, then fails. So only the first of them left the bus and the rest stayed inside (#80). The
     // aircraft spawns the pawn where it is, whatever is there, as the engine's default spawn does (the spot's location and
     // yaw); the warmup island's spots keep AFortGameMode's spawn.
-    AFortAthenaAircraft* Aircraft = Cast<AFortAthenaAircraft>(StartSpot);
+    // A Playground respawn while the bus still flies isn't an exit from it, whatever start spot the game mode chose.
+    const bool bPlaygroundRespawn = NewPlayer && NewPlayer == PlaygroundRespawning;
+    AFortAthenaAircraft* Aircraft = bPlaygroundRespawn ? nullptr : Cast<AFortAthenaAircraft>(StartSpot);
     // 11.00: where the player's map discovery stands (a new match's map stayed fogged over the profile's discoveries).
     AFortPlayerControllerAthena* SpawningController = UFortControllerComponent_MapDiscoverability::IsAvailable() && NewPlayer
         ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(NewPlayer)) : nullptr;
@@ -1216,7 +1228,13 @@ APawn* AFortGameModeAthena::SpawnDefaultPawnFor_Implementation(AController* NewP
     // Operation: Infiltration's players restart at their side's start (FortGameModeAthena_ChoosePlayerStartCustom, 14.10
     // 0x2176B70), and its FortGameModeAthena_OnFinishRestartPlayer (0x2177440) clears the respawn place.
     const bool bRoundStart = !Aircraft && AFortAthenaMutator_RoundHelper::IsUsedSpawnSlot(StartSpot);
-    if (!Aircraft && !bRebooting && !bRoundStart && StartSpot && NewPlayer && FDeathInfo::HasDeathLocation() && AFortPlayerStateAthena::HasEliminator())
+    if (bPlaygroundRespawn && StartSpot)
+    {
+        bRespawnInAir = true;
+        RespawnHeight = GetRespawnHeight(PlaygroundDeathLocation);
+        RespawnLocation = PlaygroundDeathLocation + FVector(0.0f, 0.0f, RespawnHeight);
+    }
+    else if (!Aircraft && !bRebooting && !bRoundStart && StartSpot && NewPlayer && FDeathInfo::HasDeathLocation() && AFortPlayerStateAthena::HasEliminator())
     {
         UWorld* SpotWorld = GetWorld();
         AFortGameStateAthena* GameState = SpotWorld ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(SpotWorld->GetGameState())) : nullptr;
@@ -2685,8 +2703,12 @@ static int32_t MatchCapacity(AFortGameModeAthena* GameMode)
         const int32_t Teams = State->NumTeams * State->NumPlayersPerTeam;
         if (Teams > 0)
         {
-            return Teams;
+            return AFortGameModeAthena::IsPlayground() ? FMath::Min(Teams, AFortGameModeAthena::PlaygroundMaxPlayers) : Teams;
         }
+    }
+    if (AFortGameModeAthena::IsPlayground())
+    {
+        return AFortGameModeAthena::PlaygroundMaxPlayers;
     }
     AGameSession* Session = static_cast<AGameSession*>(GameMode->GameSession);
     const UObject* Default = Session && AGameSession::HasMaxPlayers() ? Session->GetClass()->GetDefaultObject(false) : nullptr;
@@ -3074,7 +3096,11 @@ static void OpenMatch(AFortGameModeAthena* GameMode, FWarmupWatch& Watch)
         }
         return;
     }
-    const int32_t Room = FMath::Min(Watch.MaxPlayers, State->NumTeams * State->NumPlayersPerTeam);
+    int32_t Room = FMath::Min(Watch.MaxPlayers, State->NumTeams * State->NumPlayersPerTeam);
+    if (AFortGameModeAthena::IsPlayground())
+    {
+        Room = FMath::Min(Room, AFortGameModeAthena::PlaygroundMaxPlayers);
+    }
     if (Room <= 0)
     {
         return;
@@ -4962,8 +4988,79 @@ static void CheckTeamSwitches(AFortGameModeAthena* GameMode)
     }
 }
 
+bool AFortGameModeAthena::IsPlayground()
+{
+    constexpr uint32_t PlaygroundChangelist = 3807424;
+    static const bool bPlayground = Configuration::Get().bPlayground && Configuration::Get().IsBattleRoyale() && Packed::Changelist() == PlaygroundChangelist;
+    return bPlayground;
+}
+
+void AFortGameModeAthena::SchedulePlaygroundRespawn(AFortPlayerControllerAthena* Controller, const FVector& DeathLocation)
+{
+#if WITH_SERVER_CODE
+    UWorld* const World = Controller ? GetWorld() : nullptr;
+    if (!World)
+    {
+        return;
+    }
+    const FVector Location = DeathLocation;
+    FTimerHandle Handle;
+    World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(Controller, [Controller, Location]()
+    {
+        if (AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(Controller))
+        {
+            GameMode->RespawnPlaygroundPlayer(Controller, Location);
+        }
+    }), PlaygroundRespawnDelay, false);
+#endif
+}
+
+void AFortGameModeAthena::RespawnPlaygroundPlayer(AFortPlayerControllerAthena* Controller, const FVector& DeathLocation)
+{
+#if WITH_SERVER_CODE
+    AFortGameStateAthena* const GameState = AthenaGameStateOf(this);
+    AFortPawn* const OldPawn = Controller->MyFortPawn;
+    if (!GameState || GameState->GamePhase >= EAthenaGamePhase::GetEndGame() || Controller->IsDisconnecting() || (OldPawn && !OldPawn->IsDead()))
+    {
+        return;
+    }
+    // RestartPlayer keeps a pawn the controller still has.
+    if (Controller->GetPawn())
+    {
+        Controller->UnPossess();
+    }
+    PlaygroundRespawning = reinterpret_cast<AController*>(Controller);
+    PlaygroundDeathLocation = DeathLocation;
+    RestartPlayer(reinterpret_cast<AController*>(Controller));
+    PlaygroundRespawning = nullptr;
+
+    AFortPlayerPawnAthena* const Pawn = Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(Controller->GetPawn()));
+    if (!Pawn)
+    {
+        UE_LOG(LogFortGameModeAthena, Error, TEXT("Playground: %s got no pawn, trying again in %.0f s"), *Controller->GetName(), PlaygroundRespawnDelay);
+        SchedulePlaygroundRespawn(Controller, DeathLocation);
+        return;
+    }
+    const bool bSkydive = AFortPlayerPawnAthena::HasIsSkydiving() && Finder::ResolveBotSkydiveLive(AFortPlayerPawnAthena::IsSkydivingOffset());
+    if (bSkydive)
+    {
+        // As TeleportToSkyDive has it.
+        Pawn->BeginSkydiving(true);
+    }
+    Controller->ClientClearDeathNotification();
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Playground: %s is back as %s%s"), *Controller->GetName(), *Pawn->GetName(), bSkydive ? L", skydiving" : L", but BeginSkydiving wasn't found");
+#endif
+}
+
 bool AFortGameModeAthena::IsRespawningAllowed(AFortPlayerState* PlayerState)
 {
+    if (IsPlayground())
+    {
+        const AFortGameStateAthena* const PlaygroundState = AthenaGameStateOf(this);
+        const AFortPlayerStateAthena* const DeadState = Cast<AFortPlayerStateAthena>(PlayerState);
+        return PlaygroundState && DeadState && PlaygroundState->GamePhase > EAthenaGamePhase::GetWarmup() && PlaygroundState->GamePhase < EAthenaGamePhase::GetEndGame()
+            && (!AFortPlayerStateAthena::HasEliminator() || DeadState->DeathInfo.DeathCause != EDeathCause::GetOutsideSafeZone());
+    }
     // From 5.41 the build's own, intact and virtual (HookVTables finds its slot), which is what the pawn's death handler
     // goes by when it has the player respawn (6.02 AFortPlayerPawnAthena 0xC486D0: "call [rax+9A8h]", then the respawn
     // time and RespawnPlayerAfterDeath's timer). Core's reading of the playlist below said no for a playlist whose
@@ -5229,6 +5326,157 @@ static int32_t NumSafeZoneDefinitions(AFortAthenaMapInfo* MapInfo)
     return MapInfo && AFortAthenaMapInfo::HasSafeZoneDefinitions() ? MapInfo->SafeZoneDefinitions.Num() : -1;
 }
 
+// Playground's storm: the circles of the match's own playlist, each holding and shrinking longer by the one factor that has
+// the last close PlaygroundStormLength after the storm starts. StartNewSafeZonePhase reads these rows (Value times the
+// curve's) as each circle begins.
+static void SlowPlaygroundStorm(AFortGameModeAthena* Athena)
+{
+#if WITH_SERVER_CODE
+    AFortGameStateAthena* const GameState = AthenaGameStateOf(Athena);
+    AFortAthenaMapInfo* const MapInfo = GameState ? static_cast<AFortAthenaMapInfo*>(GameState->MapInfo) : nullptr;
+    if (!MapInfo || !AFortAthenaMapInfo::HasSafeZoneDefinitions())
+    {
+        UE_LOG(LogFortGameModeAthena, Warning, TEXT("Playground: no storm circles to slow (map info %s)"), MapInfo ? L"without them" : L"missing");
+        return;
+    }
+    TArray<FScalableFloat*> Times;
+    if (AFortAthenaMapInfo::HasSafeZoneStartDelay())
+    {
+        Times.Add(&MapInfo->GetMember_SafeZoneStartDelay());
+    }
+    TStructArray<FFortSafeZoneDefinition>& Definitions = MapInfo->SafeZoneDefinitions;
+    for (int32_t Index = 0; Index < Definitions.Num(); ++Index)
+    {
+        Times.Add(&Definitions[Index].GetMember_WaitTime());
+        Times.Add(&Definitions[Index].GetMember_ShrinkTime());
+    }
+    float Length = 0.0f;
+    for (const FScalableFloat* const Time : Times)
+    {
+        Length += Time->GetValueAtLevel(0.0f);
+    }
+    const float Factor = Length > 0.0f ? AFortGameModeAthena::PlaygroundStormLength / Length : 1.0f;
+    if (Factor > 1.0f)
+    {
+        for (FScalableFloat* const Time : Times)
+        {
+            const float Value = Time->Value;
+            Time->Value = Value * Factor;
+        }
+    }
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Playground: the storm's %d circles take %.0f s, slowed %.2f times"), Definitions.Num(), Length, FMath::Max(Factor, 1.0f));
+#endif
+}
+
+// Playground is everyone against everyone, and the game lets no one hurt their own team: as the bus leaves, a player who
+// shares a team (a duo's or a squad's playlist) moves to one of their own, the way the game puts a joining player on theirs
+// (AttemptChangeTeamInfoForController). In a solo playlist everyone already has one.
+// 🟡 Best guess: whether 1.11's SetTeam moves the player's count in the alive teams itself wasn't read, so Core moves what
+// the call left as it was.
+static void SplitPlaygroundTeams(AFortGameModeAthena* Athena)
+{
+#if WITH_SERVER_CODE
+    AFortGameStateAthena* const GameState = AthenaGameStateOf(Athena);
+    if (!GameState || !AFortGameModeAthena::HasAlivePlayers())
+    {
+        return;
+    }
+    TSet<uint8_t> Used;
+    for (APlayerState* const PlayerState : static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray))
+    {
+        if (const AFortPlayerStateAthena* const State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState)))
+        {
+            Used.Add(static_cast<uint8_t>(State->TeamIndex));
+        }
+    }
+    constexpr int32_t MaxTeams = 100;
+    const int32_t FirstTeam = EFortTeam::GetHumanPvP_Team1();
+    // A copy: a change of team may take the player out of the list and add them again.
+    const TArray<AFortPlayerControllerAthena*> Players = static_cast<const TArray<AFortPlayerControllerAthena*>&>(Athena->AlivePlayers);
+    TSet<uint8_t> Kept;
+    int32_t Moved = 0;
+    for (AFortPlayerControllerAthena* const Player : Players)
+    {
+        AFortPlayerStateAthena* const State = Player ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Player->PlayerState))) : nullptr;
+        const uint8_t OldTeam = State ? static_cast<uint8_t>(State->TeamIndex) : 0;
+        if (!State || !Kept.Contains(OldTeam))
+        {
+            if (State)
+            {
+                Kept.Add(OldTeam);
+            }
+            continue;
+        }
+        int32_t NewTeam = FirstTeam;
+        while (NewTeam < FirstTeam + MaxTeams && Used.Contains(static_cast<uint8_t>(NewTeam)))
+        {
+            ++NewTeam;
+        }
+        if (NewTeam >= FirstTeam + MaxTeams || !Finder::ResolveTeamChangeLive())
+        {
+            UE_LOG(LogFortGameModeAthena, Warning, TEXT("Playground: %s stays on a teammate's team %d, where they can't hurt each other"), *State->GetPlayerName(), static_cast<int32_t>(OldTeam));
+            continue;
+        }
+        const int32_t OldAlive = Athena->HasTeamAlivePlayers() ? Athena->GetTeamAlivePlayers(OldTeam - FirstTeam) : 0;
+        const int32_t NewAlive = Athena->HasTeamAlivePlayers() ? Athena->GetTeamAlivePlayers(NewTeam - FirstTeam) : 0;
+        const int32_t TeamsLeft = GameState->TeamsLeft;
+        CallVirtual<bool>(static_cast<AFortGameMode*>(Athena), Natives::AFortGameMode_AttemptChangeTeamInfoForControllerIndex, static_cast<uint32_t>(NewTeam), reinterpret_cast<AController*>(Player));
+        if (static_cast<uint8_t>(State->TeamIndex) != static_cast<uint8_t>(NewTeam))
+        {
+            UE_LOG(LogFortGameModeAthena, Warning, TEXT("Playground: %s couldn't leave team %d for team %d"), *State->GetPlayerName(), static_cast<int32_t>(OldTeam), NewTeam);
+            continue;
+        }
+        Used.Add(static_cast<uint8_t>(NewTeam));
+        Kept.Add(static_cast<uint8_t>(NewTeam));
+        if (Athena->HasTeamAlivePlayers() && Athena->GetTeamAlivePlayers(OldTeam - FirstTeam) == OldAlive && Athena->GetTeamAlivePlayers(NewTeam - FirstTeam) == NewAlive)
+        {
+            Athena->AddTeamAlivePlayers(OldTeam - FirstTeam, -1);
+            Athena->AddTeamAlivePlayers(NewTeam - FirstTeam, 1);
+        }
+        if (GameState->TeamsLeft == TeamsLeft)
+        {
+            GameState->TeamsLeft = TeamsLeft + 1;
+        }
+        // The team the place is for (IsTeamOut) is the player alone, and no one else's.
+        if (AFortPlayerControllerAthena::HasTeamMembers())
+        {
+            for (AFortPlayerControllerAthena* const Other : Players)
+            {
+                AFortPlayerStateAthena* const OtherState = Other && Other != Player ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Other->PlayerState))) : nullptr;
+                if (OtherState)
+                {
+                    Other->GetMember_TeamMembers().RemoveSingle(State);
+                    Player->GetMember_TeamMembers().RemoveSingle(OtherState);
+                }
+            }
+        }
+        State->ForceNetUpdate();
+        ++Moved;
+    }
+    if (FCoreAthenaBotManager* const BotManager = Moved > 0 ? FCoreAthenaBotManager::Get() : nullptr)
+    {
+        BotManager->PostTeamChange();
+    }
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Playground: %d players, %d moved to a team of their own (%d teams left)"), Players.Num(), Moved, static_cast<int32_t>(GameState->TeamsLeft));
+#endif
+}
+
+static void EndPlayground(AFortGameModeAthena* Athena)
+{
+#if WITH_SERVER_CODE
+    // Nobody wins on time: every team still in shares the end's place.
+    Finder::ResolveStartEndGamePhaseLive();
+    if (Athena->EndMatchForTeams(TArray<uint8_t>()))
+    {
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Playground: the match ends, its %.0f minutes are over"), AFortGameModeAthena::PlaygroundLength / 60.0f);
+    }
+    else if (!Athena->IsInEndGamePhase())
+    {
+        UE_LOG(LogFortGameModeAthena, Error, TEXT("Playground: the match's time is over, but StartEndGamePhase wasn't found: it goes on"));
+    }
+#endif
+}
+
 // How long each of the match's storm circles holds and shrinks for, as the map info's definitions read now (the
 // match's playlist's game data): what StartNewSafeZonePhase sets the storm circle's times from.
 static void ReportSafeZoneDefinitions(AFortGameModeAthena* Athena)
@@ -5463,6 +5711,12 @@ static void RunGamePhase(AFortGameModeAthena* Athena)
         // Epic's CheckBotReadyTimerHandle check (21.40) is stripped; a no-op once the aircraft or the Combine set it.
         CheckForBotBrainActivation(Athena);
     }
+    if (AFortGameModeAthena::IsPlayground() && Phase >= EAthenaGamePhase::GetAircraft() && Phase < EAthenaGamePhase::GetEndGame() && !Events.PlaygroundEndTimer.IsValid())
+    {
+        SetGameModeTimer(Athena, Events.PlaygroundEndTimer, AFortGameModeAthena::PlaygroundLength, &EndPlayground);
+        SlowPlaygroundStorm(Athena);
+        SplitPlaygroundTeams(Athena);
+    }
     // The storm's circles as the match's playlist has them, once the bus is under way and again as the storm starts.
     if (Phase == EAthenaGamePhase::GetAircraft() || Phase == EAthenaGamePhase::GetSafeZones())
     {
@@ -5516,6 +5770,11 @@ static void RunGamePhase(AFortGameModeAthena* Athena)
         // Core.
         ApplyMatchPlaylist(Athena);
         SpawnPlaylistLlamas(Athena);
+        // OnGivenMatchAssignment may have made room for more.
+        if (AFortGameModeAthena::IsPlayground() && AFortGameModeAthena::HasMaxPlayerCount() && Athena->MaxPlayerCount > AFortGameModeAthena::PlaygroundMaxPlayers)
+        {
+            Athena->MaxPlayerCount = AFortGameModeAthena::PlaygroundMaxPlayers;
+        }
     }
 
     SetMatchGarbageCollection(Athena, Phase >= EAthenaGamePhase::GetWarmup() && Phase < EAthenaGamePhase::GetEndGame());
@@ -5576,6 +5835,10 @@ void AFortGameModeAthena::BindMatchEvents()
     AFortGameStateAthena* GameState = AthenaGameStateOf(this);
     Events.HandledPhase = GameState ? static_cast<uint8_t>(GameState->GamePhase) : 0xFF;
     Events.bPawnsBound = PawnDiedHandler != nullptr;
+    if (Configuration::Get().bPlayground)
+    {
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Playground: %s"), IsPlayground() ? L"on" : L"off, -CorePlayground is for 1.11 (CL-3807424) alone");
+    }
     // The last world's match may have gone without its EndGame.
     SetMatchGarbageCollection(this, false);
 
@@ -6142,6 +6405,12 @@ void AFortGameModeAthena::CleanupLatePlayerRespawnAttempt(AFortPlayerControllerA
 #if WITH_SERVER_CODE
     if (!PC || !Natives::AFortGameModeAthena_RemoveFromAlivePlayers)
     {
+        return;
+    }
+    // Playground: the dead pawn of a player who waits for RespawnPlaygroundPlayer goes; the build knows of no respawn.
+    if (IsPlayground() && !PC->IsDisconnecting() && IsRespawningAllowed(Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PC->PlayerState)))))
+    {
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("CleanupLatePlayerRespawnAttempt: %s waits to come back (Playground), still in the match"), *PC->GetName());
         return;
     }
     // A player a mode's mutator keeps among the alive players (12.50+, ShouldRemoveFromAlivePlayers) stays bMarkedAlive after

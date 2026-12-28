@@ -475,6 +475,19 @@ bool UFortLootPackage::PickLootDrops(TStructArray<FFortItemEntry>& OutLootToDrop
     return bDroppedAny;
 }
 
+// Whether a package row gives a weapon that is rare (EFortRarity's Sturdy, 2) or better. Battle Royale's consumables are
+// weapon definitions too, so the weapons are told by their WID_ names.
+static bool IsRareWeaponRow(FFortLootPackageData& Row)
+{
+    constexpr uint8_t RareRarity = 2;
+    if (Row.ItemDefinition.ToStringReference().IsNull() || !UFortItemDefinition::HasRarity())
+    {
+        return false;
+    }
+    UFortItemDefinition* const ItemDefinition = Row.ItemDefinition.LoadSynchronous();
+    return ItemDefinition && ItemDefinition->GetName().StartsWith(L"WID_") && ItemDefinition->GetRarity() >= RareRarity;
+}
+
 void UFortLootPackage::PickLootDropsFromLootPackage(TStructArray<FFortItemEntry>& OutLootToDrop, FName LootPackageName, int32_t WorldLevel, int32_t LootPackageCategory, UAbilitySystemComponent* AbilitySystemComponent, const FGameplayTagContainer& ContextTags, bool bAllowBonusDrops, const TMap<FName, float>* NamedWeightsMap, FFortBuildingRandomList* RandomList)
 {
     UFortGameData* GameData = GetGameData();
@@ -491,7 +504,8 @@ void UFortLootPackage::PickLootDropsFromLootPackage(TStructArray<FFortItemEntry>
     // The named weight takes the row out when it isn't above 0 (the dungeons' -10000 for ingredients).
     const auto RowWeight = [NamedWeightsMap, bNamedWeights](FFortLootPackageData& Row, bool* bOutTakenOut = nullptr)
     {
-        const float Weight = Row.Weight;
+        const float RowsOwn = Row.Weight;
+        const float Weight = RareWeaponWeightMult != 1.0f && RowsOwn > 0.0f && IsRareWeaponRow(Row) ? RowsOwn * RareWeaponWeightMult : RowsOwn;
         if (!bNamedWeights)
         {
             return Weight;

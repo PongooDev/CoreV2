@@ -1359,8 +1359,10 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
                 LogAthenaLootLevel(this, LootLevel);
             }
             // A Battle Royale search picks once for each of the match's playlist's loot drop rounds (5.10's Playground: 3).
+            UFortLootPackage::RareWeaponWeightMult = bAthena && AFortGameModeAthena::IsPlayground() ? AFortGameModeAthena::PlaygroundRareWeaponWeight : 1.0f;
             PickLootDropRounds(World, LootDrops, bAthena ? GetLootDropRounds(World) : 1, LootLevel, ContainerLootTierKey, Looter ? UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Looter) : nullptr,
                 StaticGameplayTags);
+            UFortLootPackage::RareWeaponWeightMult = 1.0f;
 
             AFortPlayerController* LooterController = Looter ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(Looter->Controller))) : nullptr;
             ModifyLootDrops(LootDrops, LooterController);

@@ -373,6 +373,10 @@ void ABuildingSMActor::AttemptSpawnResources(AFortPawn* InstigatorPawn, float Da
             GameState->AdjustResourcesEarned(InstigatorPawn, Amount);
             bEarnsResources = Amount > 0.0f;
         }
+        if (AFortGameModeAthena::IsPlayground())
+        {
+            Amount *= AFortGameModeAthena::PlaygroundHarvestMultiplier;
+        }
         Amount += ResourceRemainder(this);
         ResourceCount = static_cast<int32_t>(Amount);
         ResourceRemainder(this) = Amount - static_cast<float>(ResourceCount);

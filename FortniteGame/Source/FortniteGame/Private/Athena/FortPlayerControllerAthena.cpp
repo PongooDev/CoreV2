@@ -430,6 +430,12 @@ void AFortPlayerControllerAthena::DropInventoryOnDeath(AFortPawn* DeadPawn)
     {
         UE_LOG(LogFort, Log, TEXT("DropInventoryOnDeath: %s had %d pickups on their way"), *GetName(), Incoming);
     }
+    if (AFortGameModeAthena* const PlaygroundMode = AFortGameModeAthena::IsPlayground() && !IsDisconnecting() ? AFortGameModeAthena::GetCurrent(this) : nullptr;
+        PlaygroundMode && PlaygroundMode->IsRespawningAllowed(Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)))))
+    {
+        UE_LOG(LogFort, Log, TEXT("DropInventoryOnDeath: %s keeps their inventory (Playground)"), *GetName());
+        return;
+    }
 
     // From 6.01 the game state's mutators have a say in each item (ShouldDropItem; 21.40's death drop asks
     // ShouldDropOrDestroyByItemType the same way): Playground's "Drop Items When Eliminated" set to Off is its

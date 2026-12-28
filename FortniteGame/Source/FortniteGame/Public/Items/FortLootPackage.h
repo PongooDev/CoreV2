@@ -127,6 +127,9 @@ public:
     // every package the pick calls into. Null: the rows' own weights.
     // RandomList: the numbers the pick draws (the wave modifiers', from a seed). Null: random ones.
     static bool PickLootDrops(TStructArray<FFortItemEntry>& OutLootToDrop, int32_t WorldLevel, FName LootTierKey, UAbilitySystemComponent* AbilitySystemComponent, const FGameplayTagContainer& ContextTags, bool bAllowBonusDrops, bool bPreview, const TMap<FName, float>* NamedWeightsMap = nullptr, FFortBuildingRandomList* RandomList = nullptr);
+    // Core's, for Playground's chests: the weight of a package row whose item is a rare weapon or better is multiplied by it
+    // while it isn't 1 (ABuildingContainer sets it around its own pick).
+    static inline float RareWeaponWeightMult = 1.0f;
     static void PickLootDropsFromLootPackage(TStructArray<FFortItemEntry>& OutLootToDrop, FName LootPackageName, int32_t WorldLevel, int32_t LootPackageCategory, UAbilitySystemComponent* AbilitySystemComponent, const FGameplayTagContainer& ContextTags, bool bAllowBonusDrops, const TMap<FName, float>* NamedWeightsMap = nullptr, FFortBuildingRandomList* RandomList = nullptr);
 };
 

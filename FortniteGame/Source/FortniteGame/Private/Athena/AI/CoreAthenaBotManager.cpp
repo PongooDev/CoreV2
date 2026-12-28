@@ -2069,6 +2069,10 @@ int32_t FCoreAthenaBotManager::MatchCapacity() const
     {
         PlaylistMaxPlayers = FMath::Min(static_cast<int32_t>(Playlist->MaxPlayers), PlaylistMaxPlayers);
     }
+    if (AFortGameModeAthena::IsPlayground())
+    {
+        PlaylistMaxPlayers = AFortGameModeAthena::PlaygroundMaxPlayers;
+    }
     const int32_t Slots = PlaylistTeams > 0 ? PlaylistTeams * PlaylistTeamSize : Athena ? Athena->GetMatchCapacity() : 0;
     return Slots > 0 ? FMath::Min(Slots, PlaylistMaxPlayers) : 0;
 }

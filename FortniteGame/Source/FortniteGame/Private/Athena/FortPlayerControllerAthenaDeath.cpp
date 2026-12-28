@@ -726,6 +726,11 @@ void AFortPlayerControllerAthena::PrepareDeathReport(float LethalDamage, const F
         {
             PlayerDeathReport.bNotifyUI = false;
         }
+        if (UWorld* const World = AFortGameModeAthena::IsPlayground() && FFortPlayerDeathReport::HasServerTimeForRespawn() ? GetWorld() : nullptr;
+            World && GameMode->IsRespawningAllowed(AthenaStateOf(this)))
+        {
+            PlayerDeathReport.ServerTimeForRespawn = World->GetTimeSeconds() + AFortGameModeAthena::PlaygroundRespawnDelay;
+        }
         GameMode->ModifyDeathReport(this, PlayerDeathReport);
     }
 #endif
@@ -898,6 +903,15 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
         || !IsSwitchingToSpectate(AFortPlayerStateAthena::ToDeathCause(DyingPawn, DamageTags, DyingPawn->bIsDBNO)))
     {
         SendMinigameDeathStatEvent(this, Instigator && Instigator != this ? Instigator->GetPawn() : nullptr, DamageTags);
+    }
+    // Playground asks whether the player comes back from inside the Zone's handler too (the inventory drop, the death
+    // report), so what killed them is stored ahead of it.
+    if (AFortPlayerStateAthena* const PlaygroundState = AFortGameModeAthena::IsPlayground() && AFortPlayerStateAthena::HasToDeathCause() ? AthenaStateOf(this) : nullptr)
+    {
+        if (AFortPawn* const DyingPawn = MyFortPawn)
+        {
+            PlaygroundState->DeathInfo.DeathCause = AFortPlayerStateAthena::ToDeathCause(DyingPawn, DamageTags, DyingPawn->bIsDBNO);
+        }
     }
     // Best guess: the component's own tick only looks at a player who has a pawn (15.00 CL-14835335 0x9E8220).
     UFortPlayerConversationComponent::ServerAbortConversation(this);
@@ -1112,7 +1126,8 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
     // after the death, before a 10 s countdown (5.0's Anthem_DeathPenalty, AthenaRespawnDelayOverTime) is over, and not
     // at all where the countdown is shorter (6.01 and later, 3 s): the respawn stops it (StopSpectatingOnDeath). From 8.x
     // the zone's own OnPawnDied starts the game's timer instead (AFortGameModeZone::StartsSpectateAfterDeathTimer).
-    if (GameMode && GameMode->bAllowSpectateAfterDeath)
+    // Not in Playground, whose respawn comes as the first spectate would.
+    if (GameMode && GameMode->bAllowSpectateAfterDeath && !(bRespawning && AFortGameModeAthena::IsPlayground()))
     {
         if (Instigator)
         {
@@ -1201,6 +1216,12 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
         if (FCoreAthenaBotManager* BotManager = FCoreAthenaBotManager::Get(); BotManager && KillerState)
         {
             BotManager->OnRespawningPlayerKilled(KillerState);
+        }
+        if (AFortGameModeAthena::IsPlayground())
+        {
+            GameMode->SchedulePlaygroundRespawn(this, (DeadPawn ? reinterpret_cast<AActor*>(DeadPawn) : reinterpret_cast<AActor*>(this))->GetTransform().GetLocation());
+            UE_LOG(LogFortDeath, Log, TEXT("OnPawnDied: %s comes back in %.0f s (Playground)"), *GetName(), AFortGameModeAthena::PlaygroundRespawnDelay);
+            return;
         }
         // For #1247: a death with Venom's block on is what should leave the client with it (AFortAthenaMutator_Cobalt's
         // ClearClientPowerCancelTag). Powers that die with no such line before them have another cause.

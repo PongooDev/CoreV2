@@ -402,6 +402,23 @@ public:
     // TeleportToSkyDive's height above a spot (AFortPlayerPawnAthena 4.2 0xA98690: 10000 for any height up to 1000).
     static constexpr float DefaultRespawnHeight = 10000.0f;
 
+    // Core's Playground on 1.11 (CL-3807424), which has no such playlist nor any respawn in a match: a Battle Royale server
+    // started with -CorePlayground. Everyone against everyone, up to PlaygroundMaxPlayers; a player who dies comes back
+    // over that place PlaygroundRespawnDelay seconds later with their inventory, unless the storm killed them; the storm is
+    // slowed to close at PlaygroundStormLength and the match ends at PlaygroundLength, both from the bus on; every placed
+    // chest is there, with rare weapons more often, and harvesting gives PlaygroundHarvestMultiplier times the materials.
+    static bool IsPlayground();
+    static constexpr int32_t PlaygroundMaxPlayers = 16;
+    static constexpr float PlaygroundRespawnDelay = 5.0f;
+    static constexpr float PlaygroundLength = 3600.0f;
+    static constexpr float PlaygroundStormLength = 3300.0f;
+    static constexpr float PlaygroundHarvestMultiplier = 3.0f;
+    // How much more often than its row says a chest's weapon is one of rare (blue) or better.
+    static constexpr float PlaygroundRareWeaponWeight = 4.0f;
+    // Server: has Controller, who died at DeathLocation, restart in PlaygroundRespawnDelay seconds.
+    void SchedulePlaygroundRespawn(AFortPlayerControllerAthena* Controller, const FVector& DeathLocation);
+    void RespawnPlaygroundPlayer(AFortPlayerControllerAthena* Controller, const FVector& DeathLocation);
+
     // Battle Royale's changes to a dead player's death report, after AFortPlayerControllerZone::PrepareDeathReport
     // filled it (AFortPlayerControllerAthena's override calls it; 1.9.1 and 1.10 strip it).
     void ModifyDeathReport(APlayerController* Player, FFortPlayerDeathReport& DeathReport);

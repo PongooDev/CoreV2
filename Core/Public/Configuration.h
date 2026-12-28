@@ -28,6 +28,10 @@ struct FCoreConfiguration
     // -CoreBotTeamSize=N (testing only): a bots-only match plays teams of N (2 duos, 4 squads) whatever its playlist.
     int32_t BotTeamSize = 0;
 
+    // -CorePlayground: a Battle Royale server on 1.11 hosts Core's Playground, a mode that build doesn't have
+    // (AFortGameModeAthena::IsPlayground). Nothing on any other build.
+    bool bPlayground = false;
+
     bool IsBattleRoyale() const;
 };
 

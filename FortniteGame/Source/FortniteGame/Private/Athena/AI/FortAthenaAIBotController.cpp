@@ -2949,11 +2949,44 @@ static FVector LeadForHammer(const UObject* Ability, const AActor* Target)
     return Lead;
 }
 
+// Both of the Cast section's notifies can come in one animation update (0.087 s apart; #1248's log has the path found up to
+// 0.14 s after the release): the hammer is then out before AimHammer, over the map's middle, and falls where nobody is. The
+// strike's hammer there goes over the target instead. The projectile falls straight down, so its place is all there is to set.
+static bool MoveHammerThatIsOut(UObject* Ability, APawn* Thrower, const FVector& Found, const FVector& Location)
+{
+    UProperty* const Projectile = PropertyOf(Ability, L"ProjToSpawn");
+    UProperty* const Offset = PropertyOf(Ability, L"SpawnOffset");
+    if (!Thrower || !Projectile || !Projectile->GetClass()->HasAnyCastFlag(CASTCLASS_UClassProperty) || !Offset || Offset->ElementSize != sizeof(FVector))
+    {
+        return false;
+    }
+    UClass* const HammerClass = *Projectile->ContainerPtrToValuePtr<UClass*>(Ability);
+    if (!HammerClass)
+    {
+        return false;
+    }
+    for (AActor* const Hammer : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(Thrower), HammerClass))
+    {
+        if (!Hammer || static_cast<APawn*>(Hammer->Instigator) != Thrower)
+        {
+            continue;
+        }
+        // An earlier strike's hammer lies where it landed for 2 s.
+        FVector Away = Hammer->GetTransform().GetLocation() - Found;
+        Away.Z = 0.0f;
+        if (Away.Size() < 10.0f)
+        {
+            return Hammer->SetActorLocation(Location + *Offset->ContainerPtrToValuePtr<FVector>(Ability), false, true);
+        }
+    }
+    return false;
+}
+
 // The Cast section's first notify (HighTower_Tapas_SkyStrike_CMM_M 2.4 s) commits the ability and runs FindHammerPath, its
 // second (2.487 s) spawns the hammer from HammerTraceStart. For a bot FindHammerPath writes the map's middle over any earlier
 // aim, so the aim goes in between: once HammerTraceEnd is no longer what LetGoOfPower put there. Blueprint calls it inside the
 // ability, with no delegate to bind; the timer ends with the hammer's aim, after 1 s, or with the ability.
-static void AimHammerWhenFound(UObject* Ability, AFortPawn* Target, const FVector& Placed, int32_t Tries)
+static void AimHammerWhenFound(UObject* Ability, APawn* Thrower, AFortPawn* Target, const FVector& Placed, int32_t Tries)
 {
     UWorld* const World = reinterpret_cast<AActor*>(Target)->GetWorld();
     if (!World)
@@ -2961,9 +2994,10 @@ static void AimHammerWhenFound(UObject* Ability, AFortPawn* Target, const FVecto
         return;
     }
     const TWeakObjectPtr<UObject> WeakAbility(Ability);
+    const TWeakObjectPtr<APawn> WeakThrower(Thrower);
     const TWeakObjectPtr<AFortPawn> WeakTarget(Target);
     FTimerHandle TimerHandle;
-    World->GetTimerManager().SetTimer(TimerHandle, FTimerDelegate::CreateLambda([WeakAbility, WeakTarget, Placed, Tries]()
+    World->GetTimerManager().SetTimer(TimerHandle, FTimerDelegate::CreateLambda([WeakAbility, WeakThrower, WeakTarget, Placed, Tries]()
     {
         UObject* const Strike = WeakAbility.Get();
         AFortPawn* const Victim = WeakTarget.Get();
@@ -2977,18 +3011,19 @@ static void AimHammerWhenFound(UObject* Ability, AFortPawn* Target, const FVecto
         {
             if (Tries > 1)
             {
-                AimHammerWhenFound(Strike, Victim, Placed, Tries - 1);
+                AimHammerWhenFound(Strike, WeakThrower.Get(), Victim, Placed, Tries - 1);
             }
             return;
         }
         const FVector Lead = LeadForHammer(Strike, reinterpret_cast<AActor*>(Victim));
         const FVector Location = reinterpret_cast<AActor*>(Victim)->GetTransform().GetLocation() + Lead;
         AimHammer(Strike, Location);
+        const bool bMoved = MoveHammerThatIsOut(Strike, WeakThrower.Get(), Found, Location);
         static int32_t Logged = 0;
         if (Logged < 10)
         {
             ++Logged;
-            UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s aimed at (%.0f, %.0f, %.0f), %.0f ahead of its target, its own aim was (%.0f, %.0f, %.0f)"), *GetNameSafe(Strike), Location.X, Location.Y, Location.Z, Lead.Size(), Found.X, Found.Y, Found.Z);
+            UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s aimed at (%.0f, %.0f, %.0f), %.0f ahead of its target, its own aim was (%.0f, %.0f, %.0f), the hammer was %s"), *GetNameSafe(Strike), Location.X, Location.Y, Location.Z, Lead.Size(), Found.X, Found.Y, Found.Z, bMoved ? L"out already and moved" : L"not out yet");
         }
     }), 0.02f, false);
 }
@@ -3018,7 +3053,8 @@ static void LetGoOfPower(UAbilitySystemComponent* AbilitySystem, FGameplayAbilit
     {
         const FVector Placed = Target->GetTransform().GetLocation();
         *End->ContainerPtrToValuePtr<FVector>(Ability) = Placed;
-        AimHammerWhenFound(Ability, Target, Placed, 50);
+        APawn* const Thrower = UAbilitySystemComponent::HasAvatarActor() ? Cast<APawn>(reinterpret_cast<UObject*>(static_cast<AActor*>(AbilitySystem->AvatarActor))) : nullptr;
+        AimHammerWhenFound(Ability, Thrower, Target, Placed, 50);
     }
     AbilitySystem->ServerSetReplicatedEvent(EAbilityGenericReplicatedEvent::InputReleased, Handle, Key, Key);
     static int32_t Logged = 0;

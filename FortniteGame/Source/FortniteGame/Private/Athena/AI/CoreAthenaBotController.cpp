@@ -4840,6 +4840,41 @@ void FCoreAthenaBotController::UpdateCurrentTarget(float Now)
             NewTarget = nullptr;
         }
     }
+    // Core's: shot by another enemy than the one it is on, it turns on the shooter if it sees them and they are nearer, or
+    // its target is a bot busy with somebody else. A shooter behind it was no candidate above (the view cone), so it went on
+    // shooting the other way until it died.
+    else if (NewTarget && bInSight && AttackerPawn && AttackerPawn != NewTarget && !AttackerPawn->bIsDying && !AttackerPawn->bIsDBNO && Now - LastHurtTime < 4.0f)
+    {
+        const FVector AttackerLocation = LocationOf(AttackerPawn);
+        const float AttackerDistance = (AttackerLocation - Location).Size();
+        const FCoreAthenaBotController* const TargetBot = Manager->FindBot(reinterpret_cast<UObject*>(NewTarget));
+        const bool bBusy = TargetBot && TargetBot->GetCurrentTarget() != reinterpret_cast<AFortPawn*>(Pawn);
+        if (AttackerDistance <= Perception.AlertedLoseSightRadius && (bBusy || AttackerDistance < (LocationOf(NewTarget) - Location).Size())
+            && HasClearShot(Pawn, Eye, FVector(AttackerLocation.X, AttackerLocation.Y, AttackerLocation.Z + 40.0f), AttackerPawn))
+        {
+            static int32_t LoggedTurns = 0;
+            if (AttackerPawn != Previous && LoggedTurns++ < 40)
+            {
+                UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s turns on %s, who shoots at it from %.0f m away"), *BotName,
+                    *NameOf(reinterpret_cast<UObject*>(static_cast<APlayerState*>(AttackerPawn->PlayerState))), AttackerDistance / 100.0f);
+            }
+            NewTarget = AttackerPawn;
+        }
+    }
+    // A hit from out of its sight tells it where the shooter was (Epic's damage sense reports the instigator's location to the
+    // threat's last known position): it goes to look there, if it is fit to. The place is from the hit, not followed.
+    if (NewTarget && NewTarget == AttackerPawn && !bInSight && Now >= HideEndTime && BuildQueue.Descriptors.Num() == 0 && Now - LastHurtTime < 0.5f && LastHurtTime > LastTargetInSightTime
+        && (LastSeenTarget.Get() == AttackerPawn || CanGoAfter(AttackerPawn, LocationOf(AttackerPawn), Now)))
+    {
+        SetLastKnownPosition(AttackerPawn, LocationOf(AttackerPawn), RollWithDeviation(Perception.ThreatLKPForgetTime, Perception.ThreatLKPForgetTimeDeviation),
+            RollWithDeviation(Perception.ThreatLKPForgetDistance, Perception.ThreatLKPForgetDistanceDeviation), Now);
+        static int32_t LoggedHits = 0;
+        if (LoggedHits++ < 40)
+        {
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s goes for %s, who hit it unseen from %.0f m away"), *BotName,
+                *NameOf(reinterpret_cast<UObject*>(static_cast<APlayerState*>(AttackerPawn->PlayerState))), (LastSeenTargetLocation - Location).Size() / 100.0f);
+        }
+    }
 
     // Out of sight behind the builds it just put up around itself, the last target isn't forgotten (RangeAttack breaks in).
     if (!NewTarget && Previous && !Previous->bIsDying && Now - LastTargetSeenTime < 15.0f && (LocationOf(Previous) - Location).Size() < 3000.0f && IsTargetBoxedIn(Previous))
@@ -5126,12 +5161,7 @@ AFortPawn* FCoreAthenaBotController::FindHeardEnemy(const AFortPawn* Known, floa
     {
         return Heard;
     }
-    // Whether it goes there is Core's: a fit, armed bot with nothing else on its hands, out of the storm's way, and no more
-    // than MaxHuntersPerPlayer bots at one player (every bot within 50 m would come). A player's own bots stay with them.
-    SafeLocationCheckInputData SafeLocation;
-    PrepareSafeLocationBatchCheck(SafeLocation, Now);
-    if (HealingItem || IsReviving() || bHeadingForSafeZone || !HasUsableWeapon() || Pawn->GetHealth() < Pawn->GetMaxHealth() * 0.5f || Manager->PlayerTeammatesOf(this).Num() > 0
-        || !EstimateIfSafeToReachLocationBatch(SafeLocation, HeardSoundLocation) || Manager->CountBotsAfter(Heard, this) >= MaxHuntersPerPlayer)
+    if (!CanGoAfter(Heard, HeardSoundLocation, Now))
     {
         return nullptr;
     }
@@ -5144,6 +5174,24 @@ AFortPawn* FCoreAthenaBotController::FindHeardEnemy(const AFortPawn* Known, floa
     return Heard;
 #else
     return nullptr;
+#endif
+}
+
+bool FCoreAthenaBotController::CanGoAfter(const AFortPawn* Enemy, const FVector& Location, float Now) const
+{
+#if WITH_SERVER_CODE
+    // A fit, armed bot with nothing else on its hands, out of the storm's way, and no more than MaxHuntersPerPlayer bots at
+    // one player (every bot within 50 m would come). A player's own bots stay with them.
+    AFortPlayerPawnAthena* const Pawn = GetPawn();
+    if (!Pawn || HealingItem || IsReviving() || bHeadingForSafeZone || !HasUsableWeapon() || Pawn->GetHealth() < Pawn->GetMaxHealth() * 0.5f || Manager->PlayerTeammatesOf(this).Num() > 0)
+    {
+        return false;
+    }
+    SafeLocationCheckInputData SafeLocation;
+    PrepareSafeLocationBatchCheck(SafeLocation, Now);
+    return EstimateIfSafeToReachLocationBatch(SafeLocation, Location) && Manager->CountBotsAfter(Enemy, this) < MaxHuntersPerPlayer;
+#else
+    return false;
 #endif
 }
 

@@ -809,6 +809,8 @@ private:
     // The player whose shots add up to a last known position: Known, the enemy the bot remembers, or a new one when it has
     // none and goes to look; null otherwise.
     AFortPawn* FindHeardEnemy(const AFortPawn* Known, float Now);
+    // Whether the bot goes to look for an enemy it doesn't see at Location (Core's).
+    bool CanGoAfter(const AFortPawn* Enemy, const FVector& Location, float Now) const;
     // An enemy the bot knows of without seeing it: Location is its last known position, which RangeAttack closes in on.
     void SetLastKnownPosition(AFortPawn* Threat, const FVector& Location, float ForgetTime, float ForgetDistance, float Now);
     // Whether the bot holds off finishing a knocked (DBNO) enemy for now, so a teammate gets a chance to revive it

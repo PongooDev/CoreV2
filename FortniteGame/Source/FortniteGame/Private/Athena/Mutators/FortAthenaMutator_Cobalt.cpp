@@ -823,6 +823,12 @@ void AFortAthenaMutator_Cobalt::TeleportPlayersToStormShields()
     UClass* const PerkMutatorClass = AFortAthenaMutator_PerkSystemMutator::StaticClass();
     const TArray<AActor*> PerkMutators = PerkMutatorClass ? UGameplayStatics::GetAllActorsOfClass(this, PerkMutatorClass) : TArray<AActor*>();
     AFortAthenaMutator_SynchronizedTeleport* const HoldingTeleport = GetHoldingTeleportMutator();
+    // Whoever lives through a round keeps the pawn here, where Epic's respawns it (AFortAthenaMutator_SynchronizedTeleport::
+    // HandlePlayerPawnPossessedPostRespawn), so each round starts with what AFortGameModeAthena::RestartPlayer's last step
+    // gives a new pawn: the playlist's health and shield mutator's values (Marvel Knockout's: 200 of each, #1247).
+    AFortGameStateAthena* const HealthGameState = ActiveRound != FirstRound ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GetWorld() ? GetWorld()->GetGameState() : nullptr)) : nullptr;
+    const bool bResetHealthAndShield = HealthGameState && HealthGameState->HasActiveHealthAndShieldMutator();
+    int32_t Restored = 0;
     TArray<FSynchronizedTeleportPlayer> HeldPlayers;
     const TArray<AActor*> Pawns = HoldingTeleport ? UGameplayStatics::GetAllActorsOfClass(this, AFortPlayerPawnAthena::StaticClass()) : TArray<AActor*>();
     TStructArray<FCobaltCombatStormShieldDataEntry>& Entries = static_cast<FCobaltCombatStormShieldArray&>(CombatStormShieldArray).Entries;
@@ -874,6 +880,10 @@ void AFortAthenaMutator_Cobalt::TeleportPlayersToStormShields()
                 if (bWaitsToRespawn && !Player)
                 {
                     continue;
+                }
+                if (bResetHealthAndShield && !bWaitsToRespawn)
+                {
+                    Restored += HealthGameState->ApplyMutatorHealthAndShield(Controller) ? 1 : 0;
                 }
                 // The curve tables of 14.10's Operation: Knockout have no row for the distance, so it is the bare 1 there: a team's
                 // third and fourth had no room, TeleportTo refused them and they died where they had stood. No closer than
@@ -928,6 +938,10 @@ void AFortAthenaMutator_Cobalt::TeleportPlayersToStormShields()
     if (HoldingTeleport)
     {
         Teleported = HoldingTeleport->BeginGroupTeleport(HeldPlayers);
+    }
+    if (bResetHealthAndShield)
+    {
+        UE_LOG(LogFortCobalt, Log, TEXT("Knockout: round %d, %d players have the playlist's health and shield again"), static_cast<int32_t>(ActiveRound), Restored);
     }
     UE_LOG(LogFortCobalt, Log, TEXT("Knockout: round %d, %d players teleported into their fights%s"), static_cast<int32_t>(ActiveRound), Teleported, HoldingTeleport ? L", held there" : L"");
 #endif

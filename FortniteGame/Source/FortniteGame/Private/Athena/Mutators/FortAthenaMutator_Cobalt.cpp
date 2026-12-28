@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Athena/Mutators/FortAthenaMutator_Cobalt.h"
+#include "Athena/FortAthenaCustomTimeDilationManager.h"
 #include "Athena/Mutators/FortAthenaMutator_PerkSystemMutator.h"
 #include "Athena/Mutators/FortAthenaMutator_SynchronizedTeleport.h"
 #include "Athena/Mutators/FortAthenaMutatorUtilities.h"
@@ -1293,6 +1294,12 @@ void AFortAthenaMutator_Cobalt::OnRoundTimerComplete()
     // Cleared only here, not as a round starts, so a loser's post-game screen isn't held back by the next round.
     bIsFinishedDisplayingRoundEndUI = false;
     ForceNetUpdate();
+    // Best guess at the moment. The timers from here on run in the slowed time.
+    if (UFortAthenaCustomTimeDilationManager* const Manager = HasEndRoundTimeDilation() ? UFortAthenaCustomTimeDilationManager::FindOrCreate(this, TimeDilationManager) : nullptr)
+    {
+        const bool bSlowed = Manager->StartTimeDilation(EndRoundTimeDilationCurve, EndRoundTimeDilationDuration, nullptr);
+        UE_LOG(LogFortCobalt, Log, TEXT("Knockout: the round's end is %s"), bSlowed ? TEXT("in slow motion") : TEXT("at normal speed"));
+    }
 
     // The losers' screens show the round's result (OnRep_TeamWinners) before they go to spectate.
     const FWeakObjectPtr WeakThis(reinterpret_cast<UObject*>(this));

@@ -11,6 +11,8 @@
 #include "UObject/Stack.h"
 #include "UObject/WeakObjectPtr.h"
 
+class UCurveFloat;
+class UFortAthenaCustomTimeDilationManager;
 class AFortAthenaMutator_SynchronizedTeleport;
 class AFortCheckPointSplineActor;
 class AFortPlayerPushableCart;
@@ -116,6 +118,12 @@ class AFortAthenaMutator_Uranium : public AFortAthenaMutator
     DefineUFunction(OnRep_TeleportComplete)
 
 public:
+    // The slow motion as a round ends (UFortAthenaCustomTimeDilationManager).
+    DefineUProperty(const UCurveFloat*, EndRoundTimeDilationCurve)
+    DefineUProperty(float, EndRoundTimeDilationDuration)
+    DefineUProperty(UFortAthenaCustomTimeDilationManager*, TimeDilationManager)
+    static bool HasEndRoundTimeDilation() { return Member_EndRoundTimeDilationCurve.IsAvailable() && Member_EndRoundTimeDilationDuration.IsAvailable() && Member_TimeDilationManager.IsAvailable(); }
+
     DefineUProperty(UClass*, PushCartClass)
     DefineUProperty(TWeakObjectPtr<AFortPlayerPushableCart>, PushCart)
     DefineUProperty(UClass*, StormShieldClass)

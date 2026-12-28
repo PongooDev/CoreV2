@@ -12,6 +12,8 @@
 #include "Reflection.h"
 #include "StructArray.h"
 
+class UCurveFloat;
+class UFortAthenaCustomTimeDilationManager;
 class AController;
 class AFortAthenaMutator_Cobalt;
 class AFortAthenaMutator_SynchronizedTeleport;
@@ -115,6 +117,12 @@ class AFortAthenaMutator_Cobalt : public AFortAthenaMutator
     DefineUnrealClass(AFortAthenaMutator_Cobalt, FortniteGame)
 
 public:
+    // The slow motion as a round ends (UFortAthenaCustomTimeDilationManager).
+    DefineUProperty(const UCurveFloat*, EndRoundTimeDilationCurve)
+    DefineUProperty(float, EndRoundTimeDilationDuration)
+    DefineUProperty(UFortAthenaCustomTimeDilationManager*, TimeDilationManager)
+    static bool HasEndRoundTimeDilation() { return Member_EndRoundTimeDilationCurve.IsAvailable() && Member_EndRoundTimeDilationDuration.IsAvailable() && Member_TimeDilationManager.IsAvailable(); }
+
     DefineUProperty(UClass*, StormShieldClass)
     DefineUStructArrayProperty(FTaggedPOI, POIList)
     DefineUStructProperty(FScalableFloat, MinimumDistanceBetweenPOIs)

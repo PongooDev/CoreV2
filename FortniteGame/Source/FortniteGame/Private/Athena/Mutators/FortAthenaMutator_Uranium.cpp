@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Athena/Mutators/FortAthenaMutator_Uranium.h"
+#include "Athena/FortAthenaCustomTimeDilationManager.h"
 #include "Athena/Mutators/FortAthenaMutator_PerkSystemMutator.h"
 #include "Athena/Mutators/FortAthenaMutator_SynchronizedTeleport.h"
 #include "Athena/Mutators/FortAthenaMutatorUtilities.h"
@@ -1190,6 +1191,12 @@ void AFortAthenaMutator_Uranium::EndRound(uint8_t WinningTeam)
     // later round end showed the round before's result. During play it stays the round's 0-based index.
     ++Data.CurrentRoundNumber;
     ForceNetUpdate();
+    // Best guess at the moment. The timers from here on run in the slowed time.
+    if (UFortAthenaCustomTimeDilationManager* const Manager = HasEndRoundTimeDilation() ? UFortAthenaCustomTimeDilationManager::FindOrCreate(this, TimeDilationManager) : nullptr)
+    {
+        const bool bSlowed = Manager->StartTimeDilation(EndRoundTimeDilationCurve, EndRoundTimeDilationDuration, nullptr);
+        UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: the round's end is %s"), bSlowed ? TEXT("in slow motion") : TEXT("at normal speed"));
+    }
     HandleRoundPhase(EUraniumRoundPhase::EndOfRoundStart);
 #endif
 }

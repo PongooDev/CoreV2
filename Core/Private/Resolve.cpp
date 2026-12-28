@@ -12611,16 +12611,17 @@ bool Finder::ResolveShouldDestroyBuildingsOnPlacementLive()
         }
     }
     // AFortPlayerControllerAthena's override ends in a jump to AFortGameStateAthena::ShouldDestroyActorsOnPlacement (15.10
-    // 0x2127C70), which asks the mutators through that slot (call qword ptr [rax+0D68h]).
+    // 0x2127C70), which asks the mutators through that slot (call qword ptr [rax+0D68h]). Slots Core has swapped are
+    // stepped over, and the scan running on into the next vtable meets the same function again: the first is the class's own.
     int32_t Found = -1;
     const int32_t Displacement = Mutator * 8;
     for (int32_t Index = 0; Mutator >= 0 && Index < 0x800; ++Index)
     {
         const uintptr_t Base = VTableEntry(ControllerVTable, Index);
         const uintptr_t Own = VTableEntry(AthenaVTable, Index);
-        if (!Base || !Own)
+        if (!Base || !Own || (Found >= 0 && Own == VTableEntry(AthenaVTable, Found)))
         {
-            break;
+            continue;
         }
         const uintptr_t OwnEnd = Own != Base && Finder::IsStubFunction(Base) ? Finder::FunctionEnd(Own) : 0;
         if (OwnEnd <= Own || OwnEnd - Own > 0x60)

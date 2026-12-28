@@ -59,6 +59,13 @@ public:
     // function; AFortAthenaMutator_PerkSystemMutator's 0xFFFF80095F1430B0 grants Spy Games' perk. The slot is read from
     // that override (its log line names it); -1 on builds without it.
     static int32_t OnMutatorItemSelectedIndex();
+
+    // 21.40's AFortGameplayMutator::OnGameModeMutatorRegistered (12.61 slot 0xC5, 15.10 0xC6): the game mode took the mutator.
+    // AFortAthenaMutator_EnvironmentalDamage's (12.61 0x1ACC690) with DamageMultiplier 0 sets the game state's
+    // bEnvironmentDamageBlocked (21.40's name, not reflected), whose one reader skips a vehicle breaking what it drives into
+    // (12.61 0x1A6C9E0). AFortAthenaMutator_SafezoneBlacklist's (15.10 0x22BC2E0) drops the entries switched off, shows the
+    // rest every AFortPoiVolume, and has the game mode choose the storm's places again. False where the build has no slot.
+    bool OnGameModeMutatorRegistered();
     void OnMutatorItemSelected(AFortPlayerControllerAthena* Controller, int32_t ItemIndex, int32_t PayloadData);
 
     // 21.40's FortGameModeAthena_CheckWinConditionOnPlayerRemoval (8.50/8.51 slot 0xD2): the mutator's say on the win as
@@ -428,11 +435,18 @@ class AFortAthenaMutator_EnvironmentalDamage : public AFortAthenaMutator
 
 public:
     DefineUProperty(float, DamageMultiplier)
-    // 21.40's OnGameModeMutatorRegistered (12.61 slot 0xC5, 0x1ACC690, intact), a virtual of AFortGameplayMutator, which Core
-    // doesn't declare: with DamageMultiplier 0 it sets the game state's bEnvironmentDamageBlocked (21.40's name, not
-    // reflected). Its one reader skips a vehicle breaking what it drives into (12.61 0x1A6C9E0). Nothing where the build has
-    // no slot.
-    void OnGameModeMutatorRegistered();
+    static ptrdiff_t DamageMultiplierOffset() { return StaticClass() && Member_DamageMultiplier.IsAvailable() ? Member_DamageMultiplier.GetOffsetChecked() : -1; }
+};
+
+// The places the storm's circles stay out of (15.10's Pickaxe Frenzy, Mutator_Nickel_SafezoneBlacklist).
+class AFortAthenaMutator_SafezoneBlacklist : public AFortAthenaMutator
+{
+    DefineUnrealClass(AFortAthenaMutator_SafezoneBlacklist, FortniteGame)
+
+public:
+    // UBlacklistEntryBase objects.
+    DefineUProperty(TArray<UObject*>, BlacklistEntries)
+    static bool HasBlacklistEntries() { return StaticClass() && Member_BlacklistEntries.IsAvailable(); }
 };
 
 // The playlist's low gravity (6.01 on; 7.30's One Shot, Playlist_Low_Squads: ModifierDefinition_Low's Mutator_Low_C,

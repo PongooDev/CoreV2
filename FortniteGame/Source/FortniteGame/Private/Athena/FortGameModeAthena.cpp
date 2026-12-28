@@ -6247,14 +6247,33 @@ void AFortGameModeAthena::HandleCurrentPlaylistLoaded(const FGameplayTagContaine
         }
     }
     // Best guess: Epic's game mode calls OnGameModeMutatorRegistered as each mutator registers with it. No call of the slot on
-    // a mutator was found on 12.61, so it runs here, once the playlist's have all registered. For this class alone: VehicleSwap's
-    // would add the surfboards' vehicle override, whose event Core-Backend doesn't send, and no 13.00 or 13.20 playlist has
-    // the only other override's class, SafezoneBlacklist.
+    // a mutator was found on 12.61 or 15.10, so it runs here, once the playlist's have all registered. For two of the three
+    // classes with a body: VehicleSwap's would add the surfboards' vehicle override, whose event Core-Backend doesn't send.
     if (AFortAthenaMutator_EnvironmentalDamage::StaticClass())
     {
         for (AActor* const Mutator : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(this), AFortAthenaMutator_EnvironmentalDamage::StaticClass()))
         {
-            reinterpret_cast<AFortAthenaMutator_EnvironmentalDamage*>(Mutator)->OnGameModeMutatorRegistered();
+            AFortAthenaMutator_EnvironmentalDamage* const EnvironmentalDamage = reinterpret_cast<AFortAthenaMutator_EnvironmentalDamage*>(Mutator);
+            if (EnvironmentalDamage->OnGameModeMutatorRegistered())
+            {
+                const float Multiplier = EnvironmentalDamage->DamageMultiplier;
+                UE_LOG(LogFortGameModeAthena, Log, TEXT("%s registered with the game mode: environment damage x%.2f%s"), *EnvironmentalDamage->GetName(), Multiplier,
+                    Multiplier == 0.0f ? L", vehicles break nothing" : L"");
+            }
+        }
+    }
+    if (AFortAthenaMutator_SafezoneBlacklist::HasBlacklistEntries())
+    {
+        for (AActor* const Mutator : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(this), AFortAthenaMutator_SafezoneBlacklist::StaticClass()))
+        {
+            AFortAthenaMutator_SafezoneBlacklist* const Blacklist = reinterpret_cast<AFortAthenaMutator_SafezoneBlacklist*>(Mutator);
+            const TArray<UObject*>& Entries = Blacklist->BlacklistEntries;
+            const int32_t NumEntries = Entries.Num();
+            if (NumEntries > 0 && Blacklist->OnGameModeMutatorRegistered())
+            {
+                UE_LOG(LogFortGameModeAthena, Log, TEXT("%s registered with the game mode: the storm stays out of the places of %d of its %d entries"), *Blacklist->GetName(), Entries.Num(),
+                    NumEntries);
+            }
         }
     }
     RequestNativeBotSettings(this);

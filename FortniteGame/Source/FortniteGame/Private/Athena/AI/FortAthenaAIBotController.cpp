@@ -2958,13 +2958,22 @@ static void LetGoOfPower(UAbilitySystemComponent* AbilitySystem, FGameplayAbilit
     }
 }
 
-// A leap that glides (the Silver Surfer's board) grants the tag its own query asks for not having, and takes it back in
-// CleanupAbility, which it runs when the pawn's movement mode changes after the glide. A bot on its feet can still have the
-// tag (#1248: 1700 presses of the board's Cancel, which only ends a skydive, in place of its powers). Best guess: Epic's
-// ability always sees the landing; here the bot's next look runs its CleanupAbility. True while the bot is still in the leap.
-static bool FinishLeap(UAbilitySystemComponent* AbilitySystem, const UFortAbilitySet* AbilitySet, bool bFalling)
+// GE_HighTower_Soy_Boarding_Active_Tag's one tag, which the Silver Surfer's board gives the bot while it rides. The board's
+// query is NONE of this tag (14.10, 14.20, 14.60). Named here as its CleanupAbility names it, in its bytecode: no property
+// has it. The other leaps ask for MovementMode.Falling and have no CleanupAbility.
+// The ability takes the tag back in CleanupAbility, when the pawn's movement mode changes after the glide. A bot on its feet
+// can still have it (#1248: 1700 presses of the board's Cancel, which only ends a skydive, in place of its powers). Best guess:
+// Epic's ability always sees the landing; here the bot's next look runs its CleanupAbility. True while the bot is still riding.
+static bool FinishLeap(UAbilitySystemComponent* AbilitySystem, const UFortAbilitySet* AbilitySet, bool bOnFeet)
 {
-    if (!UAbilitySystemComponent::FindStaticFunction_RemoveActiveEffectsWithGrantedTags())
+    const FGameplayTag Riding{ FName(L"Granted.HighTower.Power.Soy.Boarding.Active", FNAME_Find) };
+    if (Riding.TagName.IsNone() || !UAbilitySystemComponent::FindStaticFunction_RemoveActiveEffectsWithGrantedTags())
+    {
+        return false;
+    }
+    FGameplayTagContainer OwnedTags;
+    AbilitySystem->GetOwnedGameplayTags(OwnedTags);
+    if (!OwnedTags.HasTag(Riding))
     {
         return false;
     }
@@ -2973,18 +2982,12 @@ static bool FinishLeap(UAbilitySystemComponent* AbilitySystem, const UFortAbilit
     {
         UClass* const Ability = Abilities[Index].Ability;
         UFunction* const CleanupAbility = Ability && IsLeapAbility(Ability) ? Ability->GetDefaultObject(false)->FindFunction(FName(L"CleanupAbility", FNAME_Find)) : nullptr;
-        if (!CleanupAbility)
-        {
-            continue;
-        }
-        FGameplayTagContainer OwnedTags;
-        AbilitySystem->GetOwnedGameplayTags(OwnedTags);
         const FGameplayTagQuery Query = Abilities[Index].ActivationTagQuery;
-        if (Query.IsEmpty() || UBlueprintGameplayTagLibrary::DoesContainerMatchTagQuery(OwnedTags, Query))
+        if (!CleanupAbility || Query.TagDictionary.Num() != 1 || !(Query.TagDictionary[0] == Riding))
         {
             continue;
         }
-        if (bFalling)
+        if (!bOnFeet)
         {
             return true;
         }
@@ -3001,13 +3004,9 @@ static bool FinishLeap(UAbilitySystemComponent* AbilitySystem, const UFortAbilit
             Reflection::FParams Params(CleanupAbility, true);
             Params.Call(Instance);
         }
-        int32_t Removed = 0;
-        for (const FGameplayTag& Tag : Query.TagDictionary)
-        {
-            FGameplayTagContainer GrantedTags;
-            GrantedTags.AddTag(Tag);
-            Removed += AbilitySystem->RemoveActiveEffectsWithGrantedTags(GrantedTags);
-        }
+        FGameplayTagContainer GrantedTags;
+        GrantedTags.AddTag(Riding);
+        const int32_t Removed = AbilitySystem->RemoveActiveEffectsWithGrantedTags(GrantedTags);
         static int32_t Logged = 0;
         if (++Logged <= 5 || Logged % 50 == 0)
         {
@@ -3142,13 +3141,15 @@ void AFortAthenaAIBotController::UsePowers()
     {
         return;
     }
-    // MOVE_Falling.
+    // MOVE_Walking or MOVE_NavWalking. The board's launch is MOVE_Falling, its glide MOVE_Custom (Parachuting or Skydiving), left
+    // out above by bIsSkydiving and bIsParachuteOpen too.
     UCharacterMovementComponent* const Movement = static_cast<UCharacterMovementComponent*>(reinterpret_cast<ACharacter*>(BotPawn)->CharacterMovement);
-    const bool bFalling = Movement && static_cast<int32_t>(Movement->MovementMode) == 3;
+    const int32_t MovementMode = Movement ? static_cast<int32_t>(Movement->MovementMode) : 0;
+    const bool bOnFeet = MovementMode == 1 || MovementMode == 2;
     for (const FBotPower& Power : Held->Powers)
     {
         const UFortAbilitySet* const AbilitySet = Power.AbilitySet.IsValid() ? Power.AbilitySet.Get() : AbilitySetOf(Power.Gadget.Get());
-        if (AbilitySet && Power.Handle.Num() > 0 && FinishLeap(AbilitySystem, AbilitySet, bFalling))
+        if (AbilitySet && Power.Handle.Num() > 0 && FinishLeap(AbilitySystem, AbilitySet, bOnFeet))
         {
             return;
         }

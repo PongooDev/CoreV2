@@ -203,6 +203,8 @@ public:
     AFortWeapon* EquipWeaponDefinition(const UFortWeaponItemDefinition* WeaponData, const FGuid& ItemEntryGuid);
     // The owning client equips the weapon the server has equipped; none empties its hands.
     void ClientInternalEquipWeapon(AFortWeapon* Weapon);
+    // Its body, InternalEquipWeapon, on this side; nothing where the exec doesn't give its slot.
+    void ClientInternalEquipWeapon_Implementation(AFortWeapon* Weapon);
     bool EquipDefaultWeapon();
     // Server: takes an ability's weapon out of the pawn's hands and its weapon list, putting the last weapon (or the
     // default one) back in hand when it was held. bDestroyWeapon false leaves the actor to whoever ends its life: an

@@ -4691,15 +4691,26 @@ static bool EquipLastOrDefaultWeapon(AFortPlayerController* Controller, AFortPla
     FFortItemEntry* const LastEntry = LastItem ? &LastItem->ItemEntry : nullptr;
     const UFortWeaponItemDefinition* const LastDefinition = LastEntry ? Cast<UFortWeaponItemDefinition>(static_cast<UFortItemDefinition*>(LastEntry->ItemDefinition)) : nullptr;
     AFortWeapon* Held = LastDefinition ? PlayerPawn->EquipWeaponDefinition(LastDefinition, LastGuid) : nullptr;
-    const bool bEquipped = Held || PlayerPawn->EquipDefaultWeapon();
+    bool bEquipped = Held || PlayerPawn->EquipDefaultWeapon();
     Held = static_cast<AFortWeapon*>(PlayerPawn->CurrentWeapon);
+    const AFortPlayerControllerAthena* const AthenaController = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Controller));
+    const bool bNoPickaxe = AthenaController && !AthenaController->PlaylistRequiresPickaxe() && !(AFortPlayerPawn::HasVehicleStateLocal() && PlayerPawn->VehicleStateLocal.Vehicle);
+    // EquipDefaultWeapon equips the first of CurrentWeaponList and answers true (14.60 0x2ABDCA0). Without a pickaxe that
+    // can be a weapon whose item is gone: a gas pump's nozzle, which the Marvel modes' players kept in hand when they
+    // walked away from the pump (#1247; the drop takes only the item). The server's hands are emptied first, then the
+    // client's below, as EquipWeapon (14.60 0x2ABDCD0) does for no weapon.
+    if (Held && bNoPickaxe && Inventory && !Inventory->FindWorldItem(Held->ItemEntryGuid))
+    {
+        PlayerPawn->ClientInternalEquipWeapon_Implementation(nullptr);
+        Held = nullptr;
+        bEquipped = false;
+    }
     UE_LOG(LogFortPlayerController, Log, TEXT("ForceEquipValidWeapon: %s now holds %s%s"), *PlayerPawn->GetName(), Held ? *Held->GetName() : L"nothing",
         LastDefinition ? L"" : L" (no last weapon to go back to)");
     // Nothing to equip in a playlist without a pickaxe (#1207): only an equip is sent to the owning client, which would
     // keep the seat's weapon in hand. 13.00's client empties the hands for no weapon (0x276BE00). Not while the pawn is in
     // its seat: ForceEquipValidWeapon asks again then.
-    const AFortPlayerControllerAthena* const AthenaController = Held ? nullptr : Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Controller));
-    if (AthenaController && !AthenaController->PlaylistRequiresPickaxe() && !(AFortPlayerPawn::HasVehicleStateLocal() && PlayerPawn->VehicleStateLocal.Vehicle) && AFortPawn::FindStaticFunction_ClientInternalEquipWeapon())
+    if (!Held && bNoPickaxe && AFortPawn::FindStaticFunction_ClientInternalEquipWeapon())
     {
         PlayerPawn->ClientInternalEquipWeapon(nullptr);
     }

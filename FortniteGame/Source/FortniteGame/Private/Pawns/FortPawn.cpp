@@ -442,6 +442,15 @@ void AFortPawn::ClientInternalEquipWeapon(AFortWeapon* Weapon)
     Params.Call(this);
 }
 
+void AFortPawn::ClientInternalEquipWeapon_Implementation(AFortWeapon* Weapon)
+{
+    static const int32_t Index = Finder::ImplementationIndex(FindStaticFunction_ClientInternalEquipWeapon());
+    if (Index >= 0)
+    {
+        CallVirtual<void>(this, Index, Weapon);
+    }
+}
+
 bool AFortPawn::EquipDefaultWeapon()
 {
     if (!Finder::ResolveAbilityWeaponLive(CurrentWeaponListOffset(), AFortPlayerPawn::LastEquippedWeaponGUIDOffset()))

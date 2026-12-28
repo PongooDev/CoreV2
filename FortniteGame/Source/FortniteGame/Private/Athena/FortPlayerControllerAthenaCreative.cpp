@@ -2006,11 +2006,13 @@ void AFortPlayerControllerAthena::ServerGiveCreativeItem_Implementation(const FF
     const int32_t Count = FMath::Max<int32_t>(1, Entry->Count);
     // The entry is the client's: a new gadget starts at its own charges, not at any the client names.
     Entry->RemoveStateValue(EFortItemEntryState::GetGenericAttributeValueSet());
-    // A weapon comes loaded, as Battle Royale's loot does.
-    if (Entry->LoadedAmmo <= 0)
+    // So does its ammunition: a weapon comes loaded, as Battle Royale's loot does, never with the rounds the client names.
+    Entry->LoadedAmmo = 0;
+    if (FFortItemEntry::HasPhantomReserveAmmo())
     {
-        Entry->LoadFullClip();
+        Entry->PhantomReserveAmmo = 0;
     }
+    Entry->LoadFullClip();
     TArray<UFortWorldItem*> NewItems;
     const int32_t Added = Inventory->AddWorldItemCopy(this, *Entry, Count, Count, &NewItems);
     EntryStruct->DestroyStruct(Entry);

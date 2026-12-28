@@ -1,5 +1,8 @@
 #include "pch.h"
 #include "FortGameState.h"
+#include "AbilitySystemBlueprintLibrary.h"
+#include "AbilitySystemComponent.h"
+#include "AbilitySystemInterface.h"
 #include "AI/FortAIEncounterInfo.h"
 #include "Building/BuildingActor.h"
 #include "Building/BuildingSMActor.h"
@@ -9,6 +12,7 @@
 #include "Engine/World.h"
 #include "Finder.h"
 #include "GameFramework/PlayerState.h"
+#include "Heroes/FortHeroType.h"
 #include "Hooks.h"
 #include "Items/FortItem.h"
 #include "Items/FortItemDefinition.h"
@@ -237,11 +241,59 @@ void AFortGameStateZone::SetGameplayState(EFortGameplayState NewGameplayState)
     }
 }
 
+// Takes the game state's gameplay modifiers' persistent effects off the player's ability system before they are given again.
+// It is the player state's and outlives the pawn, and the build's own function applies every effect anew on each call
+// (15.10 0x1CEB4B0: ApplyGameplayEffectSpecToTarget, no look at the active ones), so a zone's modifier counted once more
+// after each respawn, and a Battle Royale bot of Core's had the playlist's from its warmup pawn and from the one off the
+// bus. Only those the global environment ability actor gave; the ability sets skip what is there already.
+static void RemovePersistentGameplayEffects(AFortGameStateZone* GameStateZone, UAbilitySystemComponent* AbilitySystem)
+{
+    if (!UAbilitySystemComponent::FindStaticFunction_RemoveActiveGameplayEffectBySourceEffect() || !AFortGameStateZone::HasActiveGameplayModifiers()
+        || !UFortGameplayModifierItemDefinition::HasPersistentGameplayEffects())
+    {
+        return;
+    }
+    AActor* const EnvironmentActor = reinterpret_cast<AActor*>(static_cast<AFortGlobalEnvironmentAbilityActor*>(GameStateZone->GlobalEnvironmentAbilityActor));
+    UAbilitySystemComponent* const Source = EnvironmentActor ? UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(EnvironmentActor) : nullptr;
+    if (!Source)
+    {
+        return;
+    }
+    const FActiveGameplayModifierArray& Active = GameStateZone->ActiveGameplayModifiers;
+    const TStructArray<FActiveGameplayModifier>& Items = Active.Items;
+    for (int32_t Index = 0; Index < Items.Num(); ++Index)
+    {
+        const UFortGameplayModifierItemDefinition* const Modifier = Items[Index].ModifierDef;
+        if (!Modifier)
+        {
+            continue;
+        }
+        const TStructArray<FFortGameplayEffectDeliveryInfo>& Deliveries = Modifier->PersistentGameplayEffects;
+        for (int32_t DeliveryIndex = 0; DeliveryIndex < Deliveries.Num(); ++DeliveryIndex)
+        {
+            const TStructArray<FGameplayEffectApplicationInfo>& Effects = Deliveries[DeliveryIndex].GameplayEffects;
+            for (int32_t EffectIndex = 0; EffectIndex < Effects.Num(); ++EffectIndex)
+            {
+                // One that is active is loaded.
+                const TAssetSubclassOf<UGameplayEffect>& EffectClass = Effects[EffectIndex].GameplayEffect;
+                if (UClass* const Effect = EffectClass.Get())
+                {
+                    AbilitySystem->RemoveActiveGameplayEffectBySourceEffect(Effect, Source);
+                }
+            }
+        }
+    }
+}
+
 bool AFortGameStateZone::OnAbilitySystemInterfaceReadyForPersistentGameplayEffects(IAbilitySystemInterface* AbilitySystemInterface)
 {
     if (!AbilitySystemInterface || !Finder::ResolvePersistentGameplayEffectsLive())
     {
         return false;
+    }
+    if (UAbilitySystemComponent* const AbilitySystem = AbilitySystemInterface->GetAbilitySystemComponent())
+    {
+        RemovePersistentGameplayEffects(this, AbilitySystem);
     }
     Natives::AFortGameStateZone_OnAbilitySystemInterfaceReadyForPersistentGameplayEffects(this, AbilitySystemInterface);
     return true;

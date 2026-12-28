@@ -34,7 +34,6 @@
 #include "GameThread.h"
 #include "HAL/PlatformTime.h"
 #include "Heroes/FortHero.h"
-#include "AI/FortAIEncounterInfo.h"
 #include "Heroes/FortHeroType.h"
 #include "Homebase/FortHomebaseManager.h"
 #include "Hooks.h"
@@ -90,49 +89,6 @@ DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerController, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerController)
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
-
-// Takes the game state's gameplay modifiers' persistent effects off the player's ability system before they are given again.
-// It is the player state's and outlives the pawn, and the build's own function applies every effect anew on each call
-// (15.10 0x1CEB4B0: ApplyGameplayEffectSpecToTarget, no look at the active ones), so a zone's modifier counted once more
-// after each respawn. Only those the global environment ability actor gave; the ability sets skip what is there already.
-static void RemovePersistentGameplayEffects(AFortGameStateZone* GameStateZone, UAbilitySystemComponent* AbilitySystem)
-{
-    if (!UAbilitySystemComponent::FindStaticFunction_RemoveActiveGameplayEffectBySourceEffect() || !AFortGameStateZone::HasActiveGameplayModifiers()
-        || !UFortGameplayModifierItemDefinition::HasPersistentGameplayEffects())
-    {
-        return;
-    }
-    AActor* const EnvironmentActor = reinterpret_cast<AActor*>(static_cast<AFortGlobalEnvironmentAbilityActor*>(GameStateZone->GlobalEnvironmentAbilityActor));
-    UAbilitySystemComponent* const Source = EnvironmentActor ? UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(EnvironmentActor) : nullptr;
-    if (!Source)
-    {
-        return;
-    }
-    const FActiveGameplayModifierArray& Active = GameStateZone->ActiveGameplayModifiers;
-    const TStructArray<FActiveGameplayModifier>& Items = Active.Items;
-    for (int32_t Index = 0; Index < Items.Num(); ++Index)
-    {
-        const UFortGameplayModifierItemDefinition* const Modifier = Items[Index].ModifierDef;
-        if (!Modifier)
-        {
-            continue;
-        }
-        const TStructArray<FFortGameplayEffectDeliveryInfo>& Deliveries = Modifier->PersistentGameplayEffects;
-        for (int32_t DeliveryIndex = 0; DeliveryIndex < Deliveries.Num(); ++DeliveryIndex)
-        {
-            const TStructArray<FGameplayEffectApplicationInfo>& Effects = Deliveries[DeliveryIndex].GameplayEffects;
-            for (int32_t EffectIndex = 0; EffectIndex < Effects.Num(); ++EffectIndex)
-            {
-                // One that is active is loaded.
-                const TAssetSubclassOf<UGameplayEffect>& EffectClass = Effects[EffectIndex].GameplayEffect;
-                if (UClass* const Effect = EffectClass.Get())
-                {
-                    AbilitySystem->RemoveActiveGameplayEffectBySourceEffect(Effect, Source);
-                }
-            }
-        }
-    }
-}
 
 // #469 diagnostics: the homebase stats the server's homebase effects gave the player, which the in-game power level is
 // worked out from (UHomeBaseContext::GetTotalHomebaseRating, 6.31 0xFB5880, sums four of them for the player's
@@ -840,10 +796,6 @@ void AFortPlayerController::Possess(APawn* InPawn)
     {
         static UClass* const AbilitySystemInterfaceClass = FindObject<UClass>(nullptr, L"/Script/GameplayAbilities.AbilitySystemInterface");
         void* const PawnInterface = AbilitySystemInterfaceClass ? Natives::UObject_GetInterfaceAddress(PossessedPlayerPawn, AbilitySystemInterfaceClass) : nullptr;
-        if (PawnInterface)
-        {
-            RemovePersistentGameplayEffects(GameStateZone, PawnAbilitySystem);
-        }
         if (GameStateZone->OnAbilitySystemInterfaceReadyForPersistentGameplayEffects(static_cast<IAbilitySystemInterface*>(PawnInterface)))
         {
             UE_LOG(LogFort, Log, TEXT("Possess: %s's %s has the game state's gameplay modifiers"), *GetNameSafe(this), *GetNameSafe(PossessedPlayerPawn));

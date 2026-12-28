@@ -58,3 +58,18 @@ APlayerController* UGameplayStatics::GetPlayerController(const UObject* WorldCon
     Params.Set(L"PlayerIndex", PlayerIndex);
     return Params.Call(StaticClass()->GetDefaultObject()) ? reinterpret_cast<APlayerController*>(Params.Take<UObject*>(L"ReturnValue")) : nullptr;
 }
+
+float UGameplayStatics::GetRealTimeSeconds(const UObject* WorldContextObject)
+{
+    Reflection::FParams Params(StaticFunction_GetRealTimeSeconds());
+    Params.Set(L"WorldContextObject", WorldContextObject);
+    return Params.Call(StaticClass()->GetDefaultObject()) ? Params.Take<float>(L"ReturnValue") : 0.0f;
+}
+
+void UGameplayStatics::SetGlobalTimeDilation(const UObject* WorldContextObject, float TimeDilation)
+{
+    Reflection::FParams Params(StaticFunction_SetGlobalTimeDilation());
+    Params.Set(L"WorldContextObject", WorldContextObject);
+    Params.Set(L"TimeDilation", TimeDilation);
+    Params.Call(StaticClass()->GetDefaultObject());
+}

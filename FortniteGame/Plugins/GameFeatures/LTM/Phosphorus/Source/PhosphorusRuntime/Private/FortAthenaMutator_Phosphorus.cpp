@@ -3,6 +3,7 @@
 #include "Abilities/FortAbilitySet.h"
 #include "AbilitySystemInterface.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
+#include "Athena/FortAthenaCustomTimeDilationManager.h"
 #include "Athena/FortAthenaMapInfo.h"
 #include "Athena/FortAthenaSupplyDrop.h"
 #include "Athena/FortGameModeAthena.h"
@@ -14,6 +15,7 @@
 #include "Athena/FortPoiVolume.h"
 #include "Athena/FortSafeZoneIndicator.h"
 #include "Athena/Mutators/FortAthenaMutator_SynchronizedTeleport.h"
+#include "Curves/CurveBase.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortAthenaMutator_PlayerSpawnPod.h"
@@ -711,9 +713,23 @@ void AFortAthenaMutator_Phosphorus::EndRound(uint8_t WinningTeam)
     TakeLeaderAbilitySets();
     UE_LOG(LogPhosphorus, Log, TEXT("Shockwave: team %d wins round %d, its %d. of %.0f"), static_cast<int32_t>(WinningTeam), static_cast<int32_t>(CurrentRound), Data ? static_cast<int32_t>(Data->NumRoundsWon) : 0,
         NumRoundsToWin.GetValueAtLevel(0.0f));
-    // Epic slows the time here by a curve (AFortAthenaCustomTimeDilationManager): not restored, the time it takes is kept.
     SetPhosphorusPhase(EPhosphorusPhase::RoundEnd);
-    SetPhaseTimer(&AFortAthenaMutator_Phosphorus::ShowRoundEnd, EndRoundTimeDilationDuration.GetValueAtLevel(0.0f));
+    const float Duration = EndRoundTimeDilationDuration.GetValueAtLevel(0.0f);
+    UFortAthenaCustomTimeDilationManager* const Manager = HasEndRoundTimeDilation() ? UFortAthenaCustomTimeDilationManager::FindOrCreate(this, TimeDilationManager) : nullptr;
+    // The next step comes at the slow motion's end: a timer of the same length would run in the slowed time.
+    const FWeakObjectPtr WeakThis(reinterpret_cast<const UObject*>(this));
+    const bool bSlowed = Manager && Duration > 0.0f && Manager->StartTimeDilation(EndRoundTimeDilationCurve, Duration, [WeakThis]()
+    {
+        if (AFortAthenaMutator_Phosphorus* const Mutator = reinterpret_cast<AFortAthenaMutator_Phosphorus*>(WeakThis.Get()))
+        {
+            Mutator->ShowRoundEnd();
+        }
+    });
+    UE_LOG(LogPhosphorus, Log, TEXT("Shockwave: the round's end takes %.1f s%s"), Duration, bSlowed ? TEXT(" in slow motion") : TEXT(""));
+    if (!bSlowed)
+    {
+        SetPhaseTimer(&AFortAthenaMutator_Phosphorus::ShowRoundEnd, Duration);
+    }
 #endif
 }
 

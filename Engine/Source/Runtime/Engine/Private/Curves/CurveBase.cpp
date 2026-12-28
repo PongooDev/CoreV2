@@ -13,3 +13,10 @@ void UCurveBase::GetTimeRange(float& MinTime, float& MaxTime) const
         MaxTime = Params.Take<float>(L"MaxTime");
     }
 }
+
+float UCurveFloat::GetFloatValue(float InTime) const
+{
+    Reflection::FParams Params(StaticFunction_GetFloatValue());
+    Params.Set(L"InTime", InTime);
+    return Params.Call(const_cast<UCurveFloat*>(this)) ? Params.Take<float>(L"ReturnValue") : 0.0f;
+}

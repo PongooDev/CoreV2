@@ -11,7 +11,9 @@ class AController;
 class AFortAthenaMutator_PlayerSpawnPod;
 class AFortPlayerPawnAthena;
 class AFortPlayerStateAthena;
+class UCurveFloat;
 class UFortAbilitySet;
+class UFortAthenaCustomTimeDilationManager;
 
 // 15.10's order. The clients' round screens (OnRep_PhosphorusPhase) and what the build still answers for the mode go by it:
 // a respawn is allowed from RoundSetup to PodsLaunched, damage is dealt in RoundInProgress alone.
@@ -60,7 +62,10 @@ public:
     DefineUStructProperty(FScalableFloat, EndRoundUIDuration)
     DefineUStructProperty(FScalableFloat, PreFirstRoundFadeOutDuration)
     DefineUProperty(int32_t, CurrentRound)
+    DefineUProperty(const UCurveFloat*, EndRoundTimeDilationCurve)
     DefineUStructProperty(FScalableFloat, EndRoundTimeDilationDuration)
+    DefineUProperty(UFortAthenaCustomTimeDilationManager*, TimeDilationManager)
+    static bool HasEndRoundTimeDilation() { return Member_EndRoundTimeDilationCurve.IsAvailable() && Member_TimeDilationManager.IsAvailable(); }
     DefineUStructProperty(FScalableFloat, NumRoundsToWin)
     DefineUProperty(uint8_t, RoundWinningTeamNum)
     DefineUStructProperty(FScalableFloat, DesiredSupplyDrops)

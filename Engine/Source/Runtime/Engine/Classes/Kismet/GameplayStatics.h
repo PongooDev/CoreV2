@@ -16,6 +16,8 @@ class UGameplayStatics : public UObject
     DefineUFunction(FlushLevelStreaming)
     DefineUFunction(GetAllActorsOfClass)
     DefineUFunction(GetPlayerController)
+    DefineUFunction(GetRealTimeSeconds)
+    DefineUFunction(SetGlobalTimeDilation)
 
 public:
     static AActor* BeginDeferredActorSpawnFromClass(const UObject* WorldContextObject, UClass* ActorClass, const FTransform& SpawnTransform, ESpawnActorCollisionHandlingMethod CollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::Undefined, AActor* Owner = nullptr);
@@ -26,4 +28,7 @@ public:
     static TArray<AActor*> GetAllActorsOfClass(const UObject* WorldContextObject, UClass* ActorClass);
     // The world's PlayerIndex-th player controller (its PlayerControllerList order); null when the build has no GetPlayerController.
     static APlayerController* GetPlayerController(const UObject* WorldContextObject, int32_t PlayerIndex);
+    static float GetRealTimeSeconds(const UObject* WorldContextObject);
+    // The world settings' SetTimeDilation, which keeps it between their MinGlobalTimeDilation and MaxGlobalTimeDilation.
+    static void SetGlobalTimeDilation(const UObject* WorldContextObject, float TimeDilation);
 };

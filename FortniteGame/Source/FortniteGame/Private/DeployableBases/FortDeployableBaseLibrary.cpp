@@ -15,7 +15,9 @@
 #include "Items/FortItem.h"
 #include "Items/FortItemDefinition.h"
 #include "Log.h"
+#include "Misc/Optional.h"
 #include "Natives.h"
+#include "Online/FortGameSession.h"
 #include "Pawns/FortAIPawn.h"
 #include "Pawns/FortPawn.h"
 #include "Pawns/FortPlayerPawn.h"
@@ -28,6 +30,7 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
+#include "UObject/WeakObjectPtr.h"
 #include "Logging/LogMacros.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogDeployableBase, Log, All);
@@ -323,6 +326,10 @@ void UFortDeployableBaseLibrary::ForceClearAllDefenders(UObject* WorldContextObj
 #endif
 }
 
+// How the match could be joined before the tier that closed it, and whose match that was.
+static TOptional<FJoinabilitySettings> JoinabilityBeforeTier;
+static TWeakObjectPtr<AFortGameModeZone> JoinabilityBeforeTierGameMode;
+
 void UFortDeployableBaseLibrary::SetDeployableBaseMatchJoinability(UObject* WorldContextObject, bool bMatchJoinable)
 {
 #if WITH_SERVER_CODE
@@ -335,8 +342,39 @@ void UFortDeployableBaseLibrary::SetDeployableBaseMatchJoinability(UObject* Worl
     {
         return;
     }
-    UE_LOG(LogDeployableBase, Log, TEXT("Horde: the match is %s to new players"), bMatchJoinable ? TEXT("open") : TEXT("closed"));
-    GameMode->SetJoinability(bMatchJoinable);
+    // SetJoinability writes one value to the session's advertising, invites, join via presence and friends only flags, so
+    // true alone would open a match its players keep private. The flags from before the tier go back after it.
+    const FName SessionName(L"GameSession");
+    AFortGameSession* const GameSession = AFortGameSession::MaxPlayersOffset() > 0 ? static_cast<AFortGameSession*>(GameMode->FortGameSession) : nullptr;
+    const bool bHasJoinability = GameSession && Finder::ResolveSessionJoinabilityLive(AFortGameSession::MaxPlayersOffset());
+    if (JoinabilityBeforeTierGameMode.Get() != GameMode)
+    {
+        JoinabilityBeforeTierGameMode = GameMode;
+        JoinabilityBeforeTier.Reset();
+    }
+    if (!bMatchJoinable)
+    {
+        FJoinabilitySettings Joinability;
+        if (!JoinabilityBeforeTier.IsSet() && bHasJoinability && GameSession->GetSessionJoinability(SessionName, Joinability))
+        {
+            JoinabilityBeforeTier = Joinability;
+        }
+        GameMode->SetJoinability(false);
+        UE_LOG(LogDeployableBase, Log, TEXT("Horde: the match is closed to new players"));
+        return;
+    }
+    const bool bWasPrivate = JoinabilityBeforeTier.IsSet() && !JoinabilityBeforeTier.GetValue().bPublicSearchable;
+    if (!bWasPrivate)
+    {
+        GameMode->SetJoinability(true);
+    }
+    if (JoinabilityBeforeTier.IsSet())
+    {
+        const FJoinabilitySettings& Before = JoinabilityBeforeTier.GetValue();
+        GameSession->UpdateSessionJoinability(SessionName, Before.bPublicSearchable, Before.bAllowInvites, Before.bJoinViaPresence, Before.bJoinViaPresenceFriendsOnly);
+        JoinabilityBeforeTier.Reset();
+    }
+    UE_LOG(LogDeployableBase, Log, TEXT("Horde: the match is %s"), bWasPrivate ? TEXT("private again") : TEXT("open to new players"));
 #endif
 }
 

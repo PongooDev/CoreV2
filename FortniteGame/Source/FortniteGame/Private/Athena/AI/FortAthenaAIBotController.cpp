@@ -3199,6 +3199,20 @@ bool AFortAthenaAIBotController::SwapForBetterItem(UFortWorldItem* NewItem)
     {
         return true;
     }
+    // Marvel Knockout: SetPowers takes the guns a bot had, and one it finds later goes the same way. Tossed at its feet it would
+    // be the bot's next loot.
+    const FBotPowers* const Held = PowersOfBots.Find(TWeakObjectPtr<AFortAthenaAIBotController>(this));
+    if (Held && Held->Powers.Num() > 0 && NewDefinition->ItemType == EFortItemType::GetWeaponRanged() && !IsPower(NewItem) && !AFortPlayerControllerAthena::PlaylistRequiresPickaxe(GetWorld()))
+    {
+        static int32_t LoggedGuns = 0;
+        if (LoggedGuns < 5)
+        {
+            ++LoggedGuns;
+            UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s has its powers and doesn't keep %s"), *GetName(), *reinterpret_cast<const UObject*>(NewDefinition)->GetName());
+        }
+        BotInventory->RemoveWorldItem(NewItem);
+        return false;
+    }
     // More of a stack it holds.
     const FFortBotInventoryInfo* const Slots = SlotItemsProperty()->ContainerPtrToValuePtr<FFortBotInventoryInfo>(this);
     for (int32_t Index = 0; Index < SlotItemsProperty()->ArrayDim; ++Index)

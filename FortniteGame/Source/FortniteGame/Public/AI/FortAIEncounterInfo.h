@@ -2,6 +2,7 @@
 
 #include "Containers/Array.h"
 #include "GameplayTagContainer.h"
+#include "Heroes/FortHeroType.h"
 #include "Items/FortItemDefinition.h"
 #include "Math/Rotator.h"
 #include "Math/Vector.h"
@@ -10,9 +11,23 @@
 #include "UObject/NameTypes.h"
 #include "UObject/Object.h"
 
+struct FFortGameplayEffectDeliveryInfo
+{
+    DefineUnrealStruct(FFortGameplayEffectDeliveryInfo, FortniteGame)
+
+public:
+    DefineUStructArrayProperty(FGameplayEffectApplicationInfo, GameplayEffects)
+
+    static bool IsAvailable() { return Member_GameplayEffects.IsAvailable(); }
+};
+
 class UFortGameplayModifierItemDefinition : public UFortItemDefinition
 {
     DefineUnrealClass(UFortGameplayModifierItemDefinition, FortniteGame)
+
+public:
+    DefineUStructArrayProperty(FFortGameplayEffectDeliveryInfo, PersistentGameplayEffects)
+    static bool HasPersistentGameplayEffects() { return Member_PersistentGameplayEffects.IsAvailable() && FFortGameplayEffectDeliveryInfo::IsAvailable(); }
 };
 
 class AFortAIPawn;

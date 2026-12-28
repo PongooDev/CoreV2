@@ -342,6 +342,7 @@ public:
     bool OnAbilitySystemInterfaceReadyForPersistentGameplayEffects(IAbilitySystemInterface* AbilitySystemInterface);
 
     DefineUStructProperty(FActiveGameplayModifierArray, ActiveGameplayModifiers)
+    static bool HasActiveGameplayModifiers() { return Member_ActiveGameplayModifiers.IsAvailable() && Member_GlobalEnvironmentAbilityActor.IsAvailable() && FActiveGameplayModifierArray::IsAvailable() && FActiveGameplayModifier::IsAvailable(); }
     static ptrdiff_t ActiveGameplayModifiersOffset() { return Member_ActiveGameplayModifiers.GetOffsetChecked(); }
     DefineUProperty(AFortGlobalEnvironmentAbilityActor*, GlobalEnvironmentAbilityActor)
     DefineUFunction(RegisterGameplayModifier)

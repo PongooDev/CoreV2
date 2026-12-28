@@ -532,6 +532,7 @@ void AFortPlayerController::ServerEditBuildingActor_Implementation(ABuildingSMAc
     if (!Building->CanBeEditedInto(NewBuildingClass))
     {
         UE_LOG(LogFortBuilding, Warning, TEXT("%s's edit of %s asks for %s, refused"), *GetName(), *Building->GetName(), NewBuildingClass ? *NewBuildingClass->GetName() : TEXT("(no class)"));
+        SetEditingPlayer(Building, nullptr);
         return;
     }
 

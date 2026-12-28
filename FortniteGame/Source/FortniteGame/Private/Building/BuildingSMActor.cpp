@@ -42,14 +42,24 @@ DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
 
 bool ABuildingSMActor::CanBeEditedInto(UClass* NewBuildingClass) const
 {
-    // Every piece an edit makes can be edited again, so it has a pattern, and it keeps the old one's material. The client
-    // picks the class from the tiles it cut, which the server isn't told.
+    // The client picks the class from the tiles it cut, which the server isn't told. Its candidates are the zone game
+    // state's buildable classes with the old piece's ResourceType, building type and level (15.10: UBuildingEditModeSupport
+    // 0x2430250 asks 0x270CBE0, which walks the ResourceType's list), told apart by their EditModePatternData. The query is
+    // the same from 4.1 (0xC4E250) on.
     const ABuildingSMActor* NewDefault = NewBuildingClass && NewBuildingClass->IsChildOf(StaticClass()) ? Cast<ABuildingSMActor>(NewBuildingClass->GetDefaultObject()) : nullptr;
     if (!NewDefault)
     {
         return false;
     }
-    return !Member_EditModePatternData.IsAvailable() || !EditModePatternData || (NewDefault->EditModePatternData && NewDefault->ResourceType == ResourceType);
+    if (!Member_EditModePatternData.IsAvailable() || !EditModePatternData || (NewDefault->EditModePatternData && NewDefault->ResourceType == ResourceType))
+    {
+        return true;
+    }
+    // Refused only on builds whose zone game state has AllPlayerBuildableClasses (8.51 0x130B810); older ones only tell it.
+    const bool bRefused = AFortGameStateZone::HasAllPlayerBuildableClasses();
+    UE_LOG(LogFortBuilding, Warning, TEXT("%s edited into %s: %s%s"), *GetName(), *NewBuildingClass->GetName(),
+        NewDefault->EditModePatternData ? TEXT("another material") : TEXT("a piece without an edit pattern"), bRefused ? TEXT("") : TEXT(", let through"));
+    return !bRefused;
 }
 
 AFortWorldManager* ABuildingSMActor::GetWorldManager() const

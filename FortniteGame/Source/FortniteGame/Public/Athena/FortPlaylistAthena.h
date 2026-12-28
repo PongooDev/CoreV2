@@ -205,6 +205,10 @@ public:
     DefineUProperty(uint8_t, AirCraftBehavior)
     // From 9.00: the bus drops its players only inside the safe zone (Arsenal's, Team Rumble's).
     DefineOptionalUProperty(bool, bAircraftDropOnlyWithinSafeZone)
+    // Players may join after the bus has left: StartAircraftPhase then leaves bBlockingNewPlayers off (15.10 0x20EE079; 12.61, where
+    // 11.31 still asks only the session's bAllowJoinInProgress).
+    DefineUProperty(bool, bAllowBackfill)
+    static bool HasAllowBackfill() { return Member_bAllowBackfill.IsAvailable(); }
     // The AI of the playlist's match (UAthenaAISettings), which the game mode takes as its AISettings; Battle Royale's
     // own playlists have none.
     DefineUProperty(UObject*, AISettings)

@@ -3628,7 +3628,14 @@ static void ReportWarmupNow(AFortGameModeAthena* GameMode)
             }
         }
     }
-    ReportWarmup(Watch, FString(GameState->GamePhase.ToString()), Accounts, SecondsLeft, ReportedPlaylist(GameMode) + AFortGameModeAthena::MatchSourceJson(), Watch->bMatchPlaylist);
+    // Whether players may come back once the bus has left, for the backend's offer to rejoin.
+    FString Backfill;
+    UFortPlaylistAthena* Playlist = UFortPlaylistAthena::HasAllowBackfill() && AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;
+    if (Playlist)
+    {
+        Backfill = Playlist->bAllowBackfill ? TEXT(",\"allowBackfill\":true") : TEXT(",\"allowBackfill\":false");
+    }
+    ReportWarmup(Watch, FString(GameState->GamePhase.ToString()), Accounts, SecondsLeft, ReportedPlaylist(GameMode) + Backfill + AFortGameModeAthena::MatchSourceJson(), Watch->bMatchPlaylist);
 }
 
 // The match's playlist is in: its mode's settings are asked for at once (a report that is out was made without it, so

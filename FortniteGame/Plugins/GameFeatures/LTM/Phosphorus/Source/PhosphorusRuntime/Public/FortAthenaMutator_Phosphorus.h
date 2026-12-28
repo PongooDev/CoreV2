@@ -11,6 +11,7 @@ class AController;
 class AFortAthenaMutator_PlayerSpawnPod;
 class AFortPlayerPawnAthena;
 class AFortPlayerStateAthena;
+class UFortAbilitySet;
 
 // 15.10's order. The clients' round screens (OnRep_PhosphorusPhase) and what the build still answers for the mode go by it:
 // a respawn is allowed from RoundSetup to PodsLaunched, damage is dealt in RoundInProgress alone.
@@ -45,6 +46,9 @@ class AFortAthenaMutator_Phosphorus : public AFortAthenaMutator_GameModeBase
     DefineUFunction(OnRep_CurrentRound)
 
 public:
+    DefineUProperty(UFortAbilitySet*, EjectAbilitySet)
+    DefineUProperty(UFortAbilitySet*, LeaderAbilitySet)
+    static bool HasAbilitySets() { return Member_EjectAbilitySet.IsAvailable() && Member_LeaderAbilitySet.IsAvailable(); }
     DefineUProperty(EPhosphorusPhase, PhosphorusPhase)
     DefineUProperty(AFortAthenaMutator_CustomStormMovement*, StormMutator)
     DefineUStructArrayProperty(FPhosphorusTeamData, TeamDataArray)
@@ -73,6 +77,7 @@ public:
     void OnPrePodLaunch();
     void OnAllPodsLaunched();
     void OnAllPodsLanded();
+    void OnPawnEjectedFromPod(AFortPlayerPawnAthena* Pawn);
 
     static void HookVTables();
 
@@ -94,6 +99,7 @@ private:
     void FinishRound();
     void SpawnSupplyDrop();
     FPhosphorusTeamData* GetTeamData(uint8_t Team) const;
+    bool IsLeadingTeam(uint8_t Team) const;
 
     static void OnGamePhaseChangedHK(AFortAthenaMutator_Phosphorus* This, uint8_t NewPhase);
     static uint8_t ShouldRemoveFromAlivePlayersHK(AFortAthenaMutator_Phosphorus* This, bool& bShouldRemove);

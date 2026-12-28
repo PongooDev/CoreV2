@@ -1,5 +1,7 @@
 #include "pch.h"
 #include "FortAthenaMutator_Phosphorus.h"
+#include "Abilities/FortAbilitySet.h"
+#include "AbilitySystemInterface.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/FortAthenaMapInfo.h"
 #include "Athena/FortAthenaSupplyDrop.h"
@@ -16,6 +18,7 @@
 #include "Finder.h"
 #include "FortAthenaMutator_PlayerSpawnPod.h"
 #include "FortAthenaMutator_ReroutePlayerEvent.h"
+#include "FortKismetLibrary.h"
 #include "GA_Wipeout_PlayerKnockBackNative.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/GameStateBase.h"
@@ -34,6 +37,7 @@
 #include "Templates/Casts.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
+#include "UObject/ScriptInterface.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
@@ -59,6 +63,8 @@ struct FPhosphorusMatchState
     FTimerHandle SupplyDropTimerHandle;
 };
 static FPhosphorusMatchState PhosphorusMatchState;
+// The round's LeaderAbilitySet grants. Each names its ability system by a weak pointer: one of a match before does nothing.
+static TStructArray<FFortAbilitySetHandle> PhosphorusLeaderAbilitySetHandles;
 
 static FPhosphorusMatchState& MatchStateOf(const AFortAthenaMutator_Phosphorus* Mutator)
 {
@@ -229,6 +235,66 @@ FPhosphorusTeamData* AFortAthenaMutator_Phosphorus::GetTeamData(uint8_t Team) co
         }
     }
     return nullptr;
+}
+
+// As the build's GetLeadingTeamNums (0xFA43A0): the most rounds won of the teams with members, nobody before the first win.
+bool AFortAthenaMutator_Phosphorus::IsLeadingTeam(uint8_t Team) const
+{
+    int32_t MostRounds = 0;
+    for (const uint8_t Other : TeamsOf(ParticipantsOf(this), false))
+    {
+        const FPhosphorusTeamData* const Data = GetTeamData(Other);
+        MostRounds = FMath::Max(MostRounds, Data ? static_cast<int32_t>(Data->NumRoundsWon) : 0);
+    }
+    const FPhosphorusTeamData* const Data = GetTeamData(Team);
+    return MostRounds > 0 && Data && static_cast<int32_t>(Data->NumRoundsWon) == MostRounds;
+}
+
+#if WITH_SERVER_CODE
+static bool GiveAbilitySet(AFortPlayerStateAthena* PlayerState, UFortAbilitySet* AbilitySet, FFortAbilitySetHandle& OutHandle)
+{
+    static UClass* const InterfaceClass = FindObject<UClass>(nullptr, L"/Script/GameplayAbilities.AbilitySystemInterface");
+    void* const Interface = InterfaceClass && Natives::UObject_GetInterfaceAddress ? Natives::UObject_GetInterfaceAddress(reinterpret_cast<UObject*>(PlayerState), InterfaceClass) : nullptr;
+    if (!Interface || !AbilitySet || !UFortKismetLibrary::FindStaticFunction_EquipFortAbilitySet())
+    {
+        return false;
+    }
+    UFortKismetLibrary::EquipFortAbilitySet(TScriptInterface<IAbilitySystemInterface>(reinterpret_cast<UObject*>(PlayerState), static_cast<IAbilitySystemInterface*>(Interface)), AbilitySet, nullptr, OutHandle);
+    return true;
+}
+
+static void TakeLeaderAbilitySets()
+{
+    if (FFortAbilitySetHandle::StaticStruct() && UFortKismetLibrary::FindStaticFunction_UnequipFortAbilitySet())
+    {
+        for (int32_t Index = 0; Index < PhosphorusLeaderAbilitySetHandles.Num(); ++Index)
+        {
+            UFortKismetLibrary::UnequipFortAbilitySet(PhosphorusLeaderAbilitySetHandles[Index]);
+        }
+        PhosphorusLeaderAbilitySetHandles.Empty();
+    }
+}
+#endif
+
+// Best guess, the handler's body is stripped: EjectAbilitySet is the screen effect of the shot out of the pod, and
+// LeaderAbilitySet shows a player of a leading team to the others (GA_Phosphorus_ApplyLeaderMarker, 2 s later, until the
+// ability ends). The round's end takes it.
+void AFortAthenaMutator_Phosphorus::OnPawnEjectedFromPod(AFortPlayerPawnAthena* Pawn)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerStateAthena* const PlayerState = Pawn ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Pawn->PlayerState))) : nullptr;
+    if (!PlayerState || !HasAbilitySets() || !FFortAbilitySetHandle::StaticStruct())
+    {
+        return;
+    }
+    TStructArray<FFortAbilitySetHandle> EjectHandle;
+    GiveAbilitySet(PlayerState, EjectAbilitySet, EjectHandle.AddDefaulted());
+    EjectHandle.Empty();
+    if (IsLeadingTeam(TeamOf(PlayerState)) && GiveAbilitySet(PlayerState, LeaderAbilitySet, PhosphorusLeaderAbilitySetHandles.AddDefaulted()))
+    {
+        UE_LOG(LogPhosphorus, Log, TEXT("Shockwave: %s is of a leading team and is shown to the others"), *PlayerState->GetPlayerName());
+    }
+#endif
 }
 
 void AFortAthenaMutator_Phosphorus::SetPhosphorusPhase(EPhosphorusPhase NewPhase)
@@ -568,6 +634,10 @@ void AFortAthenaMutator_Phosphorus::OnAllPodsLanded()
     }
     int32_t Ejected = 0;
     Pods->EjectPlayers(State.StartCenter, Ejected);
+    for (AFortPlayerStateAthena* const PlayerState : ParticipantsOf(this))
+    {
+        OnPawnEjectedFromPod(LivingPawnOf(PlayerState->GetOwningController()));
+    }
     SetPhosphorusPhase(EPhosphorusPhase::RoundInProgress);
     UE_LOG(LogPhosphorus, Log, TEXT("Shockwave: round %d is on, %d players out of their pods"), static_cast<int32_t>(CurrentRound), Ejected);
     if (DesiredSupplyDrops.GetValueAtLevel(0.0f) >= 1.0f)
@@ -638,6 +708,7 @@ void AFortAthenaMutator_Phosphorus::EndRound(uint8_t WinningTeam)
         Data->NumRoundsWon = static_cast<uint8_t>(Data->NumRoundsWon + 1);
     }
     RoundWinningTeamNum = WinningTeam;
+    TakeLeaderAbilitySets();
     UE_LOG(LogPhosphorus, Log, TEXT("Shockwave: team %d wins round %d, its %d. of %.0f"), static_cast<int32_t>(WinningTeam), static_cast<int32_t>(CurrentRound), Data ? static_cast<int32_t>(Data->NumRoundsWon) : 0,
         NumRoundsToWin.GetValueAtLevel(0.0f));
     // Epic slows the time here by a curve (AFortAthenaCustomTimeDilationManager): not restored, the time it takes is kept.

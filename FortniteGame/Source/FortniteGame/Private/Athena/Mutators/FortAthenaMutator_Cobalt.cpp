@@ -506,6 +506,32 @@ void AFortAthenaMutator_Cobalt::SetupStormShieldsForNextRound_Bracket()
     const float MaxOffset = static_cast<const FScalableFloat&>(StormShieldShrinkLocationMaxOffset).GetValueAtLevel(0.0f);
     FCobaltCombatStormShieldArray& Array = CombatStormShieldArray;
     TStructArray<FCobaltCombatStormShieldDataEntry>& Entries = Array.Entries;
+    // A Cobalt shield isn't always relevant (its constructor clears AFortMissionStormShield's bAlwaysRelevant, 14.60 0x1FBE070) and
+    // CobaltStormShield_C is culled at 35000, but Marvel Knockout's players come in at 30000 (12.30's: 13500), 0.8 of a
+    // radius of 30720 to 40960 out: their own storm didn't exist on their client until well into the drop (#1247). Core's: the
+    // class reaches the highest entry point. On the default object, since UFortReplicationGraph takes a class's cull distance
+    // from there with its first actor (0x2A43130).
+    if (AActor* const DefaultShield = reinterpret_cast<AActor*>(ShieldClass->GetDefaultObject()))
+    {
+        const float EntryHeight = static_cast<const FScalableFloat&>(HeightOfSpawnIntoNewStormShield).GetValueAtLevel(0.0f);
+        float ReachSquared = 0.0f;
+        for (int32_t Fight = 0; Fight < NumFights; ++Fight)
+        {
+            TArray<uint8_t> FightTeams;
+            for (int32_t Slot = Fight * 2; Slot < FMath::Min(Fight * 2 + 2, Teams.Num()); ++Slot)
+            {
+                FightTeams.Add(Teams[Slot]);
+            }
+            const float EntryRadius = GetStormShieldRadiusForTeams(FightTeams) * RespawnRatio;
+            ReachSquared = FMath::Max(ReachSquared, FMath::Square(EntryRadius) + FMath::Square(EntryHeight - CandidateLocations[Chosen[Fight]].Z));
+        }
+        const float CullDistanceSquared = DefaultShield->NetCullDistanceSquared;
+        if (CullDistanceSquared > 0.0f && CullDistanceSquared < ReachSquared)
+        {
+            UE_LOG(LogFortCobalt, Log, TEXT("Knockout: the storm shields are seen from %.0f, not %.0f"), FMath::Sqrt(ReachSquared), FMath::Sqrt(CullDistanceSquared));
+            DefaultShield->NetCullDistanceSquared = ReachSquared;
+        }
+    }
     for (int32_t Fight = 0; Fight < NumFights; ++Fight)
     {
         const FTaggedPOI& POI = POIs[Candidates[Chosen[Fight]]];

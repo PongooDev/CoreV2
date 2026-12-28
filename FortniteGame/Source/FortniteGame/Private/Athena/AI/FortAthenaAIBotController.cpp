@@ -2925,6 +2925,49 @@ static void AimHammer(UObject* Ability, const FVector& Location)
     }
 }
 
+// The Cast section's first notify (HighTower_Tapas_SkyStrike_CMM_M 2.4 s) commits the ability and runs FindHammerPath, its
+// second (2.487 s) spawns the hammer from HammerTraceStart. For a bot FindHammerPath writes the map's middle over any earlier
+// aim, so the aim goes in between: once HammerTraceEnd is no longer what LetGoOfPower put there. Blueprint calls it inside the
+// ability, with no delegate to bind; the timer ends with the hammer's aim, after 1 s, or with the ability.
+static void AimHammerWhenFound(UObject* Ability, AFortPawn* Target, const FVector& Placed, int32_t Tries)
+{
+    UWorld* const World = reinterpret_cast<AActor*>(Target)->GetWorld();
+    if (!World)
+    {
+        return;
+    }
+    const TWeakObjectPtr<UObject> WeakAbility(Ability);
+    const TWeakObjectPtr<AFortPawn> WeakTarget(Target);
+    FTimerHandle TimerHandle;
+    World->GetTimerManager().SetTimer(TimerHandle, FTimerDelegate::CreateLambda([WeakAbility, WeakTarget, Placed, Tries]()
+    {
+        UObject* const Strike = WeakAbility.Get();
+        AFortPawn* const Victim = WeakTarget.Get();
+        UProperty* const End = PropertyOf(Strike, L"HammerTraceEnd");
+        if (!Victim || !End)
+        {
+            return;
+        }
+        const FVector Found = *End->ContainerPtrToValuePtr<FVector>(Strike);
+        if (Found.X == Placed.X && Found.Y == Placed.Y && Found.Z == Placed.Z)
+        {
+            if (Tries > 1)
+            {
+                AimHammerWhenFound(Strike, Victim, Placed, Tries - 1);
+            }
+            return;
+        }
+        const FVector Location = reinterpret_cast<AActor*>(Victim)->GetTransform().GetLocation();
+        AimHammer(Strike, Location);
+        static int32_t Logged = 0;
+        if (Logged < 10)
+        {
+            ++Logged;
+            UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s aimed at (%.0f, %.0f, %.0f), its own aim was (%.0f, %.0f, %.0f)"), *GetNameSafe(Strike), Location.X, Location.Y, Location.Z, Found.X, Found.Y, Found.Z);
+        }
+    }), 0.02f, false);
+}
+
 // What a player's client sends as the key goes up: the input is no longer held (ServerSetInputReleased), and the ability
 // task's event for this activation (ServerSetReplicatedEvent).
 static void LetGoOfPower(UAbilitySystemComponent* AbilitySystem, FGameplayAbilitySpecHandle Handle, AFortPawn* Target)
@@ -2945,11 +2988,14 @@ static void LetGoOfPower(UAbilitySystemComponent* AbilitySystem, FGameplayAbilit
         return;
     }
     const FPredictionKey& Key = Ability->CurrentActivationInfo.PredictionKeyWhenActivated;
-    AbilitySystem->ServerSetReplicatedEvent(EAbilityGenericReplicatedEvent::InputReleased, Handle, Key, Key);
-    if (Target)
+    UProperty* const End = Target ? PropertyOf(Ability, L"HammerTraceEnd") : nullptr;
+    if (End && End->ElementSize == sizeof(FVector))
     {
-        AimHammer(Ability, Target->GetTransform().GetLocation());
+        const FVector Placed = Target->GetTransform().GetLocation();
+        *End->ContainerPtrToValuePtr<FVector>(Ability) = Placed;
+        AimHammerWhenFound(Ability, Target, Placed, 50);
     }
+    AbilitySystem->ServerSetReplicatedEvent(EAbilityGenericReplicatedEvent::InputReleased, Handle, Key, Key);
     static int32_t Logged = 0;
     if (Logged < 10)
     {

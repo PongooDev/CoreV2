@@ -184,7 +184,23 @@ void AFortPlayerState::ApplyCharacterCustomization(AFortPlayerPawn* Pawn)
     {
         return;
     }
+    // 14.60: a bot's part list (0x2BFACD0) names the held weapon's EquippedCharacterParts only while the weapon's bIsEquippingWeapon
+    // is on (a player's, 0x2BF9870, has a second condition), and OnEquip (0x2EAD9C0) comes here only then too.
+    // PlayWeaponEquipAnimation sets it for as long as the equip montage runs, so a bot whose montage didn't play had no gauntlets,
+    // and this call took them off (#1248: four bots with Doctor Doom's). On for the call.
+    AFortWeapon* const Weapon = Pawn && Packed::Changelist() >= 14211474 && UFortWeaponItemDefinition::HasEquippedCharacterParts() ? static_cast<AFortWeapon*>(Pawn->CurrentWeapon) : nullptr;
+    UFortWeaponItemDefinition* const HeldDefinition = Weapon ? static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData) : nullptr;
+    const bool bKeepsParts = HeldDefinition && AFortWeapon::HasIsEquippingWeapon() && static_cast<const TArray<UCustomCharacterPart*>&>(HeldDefinition->EquippedCharacterParts).Num() > 0;
+    const bool bWasEquipping = bKeepsParts && Weapon->bIsEquippingWeapon;
+    if (bKeepsParts)
+    {
+        Weapon->bIsEquippingWeapon = true;
+    }
     Natives::AFortPlayerState_ApplyCharacterCustomization(this, Pawn);
+    if (bKeepsParts)
+    {
+        Weapon->bIsEquippingWeapon = bWasEquipping;
+    }
 
     const EFortCustomPartType NumTypes = EFortCustomPartType::GetNumTypes();
     const auto PartOf = [this, NumTypes](EFortCustomPartType PartType) { return PartType < NumTypes && HasCharacterParts() ? GetCharacterPart(PartType) : nullptr; };

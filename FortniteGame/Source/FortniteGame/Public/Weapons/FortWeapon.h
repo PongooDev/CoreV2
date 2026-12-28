@@ -46,6 +46,8 @@ class AFortWeapon : public AActor
 
 public:
     DefineUProperty(UFortWeaponItemDefinition*, WeaponData)
+    DefineUProperty(bool, bIsEquippingWeapon)
+    static bool HasIsEquippingWeapon() { return Member_bIsEquippingWeapon.IsAvailable(); }
     DefineUProperty(FGuid, ItemEntryGuid)
     DefineUProperty(int32_t, AmmoCount)
     // The montage the pawn plays as it equips the weapon.

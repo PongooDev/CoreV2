@@ -2958,6 +2958,66 @@ static void LetGoOfPower(UAbilitySystemComponent* AbilitySystem, FGameplayAbilit
     }
 }
 
+// A leap that glides (the Silver Surfer's board) grants the tag its own query asks for not having, and takes it back in
+// CleanupAbility, which it runs when the pawn's movement mode changes after the glide. A bot on its feet can still have the
+// tag (#1248: 1700 presses of the board's Cancel, which only ends a skydive, in place of its powers). Best guess: Epic's
+// ability always sees the landing; here the bot's next look runs its CleanupAbility. True while the bot is still in the leap.
+static bool FinishLeap(UAbilitySystemComponent* AbilitySystem, const UFortAbilitySet* AbilitySet, bool bFalling)
+{
+    if (!UAbilitySystemComponent::FindStaticFunction_RemoveActiveEffectsWithGrantedTags())
+    {
+        return false;
+    }
+    const TStructArray<FAbilityActivatedByInputData>& Abilities = AbilitySet->AbilitiesActivatedByInput;
+    for (int32_t Index = 0; Index < Abilities.Num(); ++Index)
+    {
+        UClass* const Ability = Abilities[Index].Ability;
+        UFunction* const CleanupAbility = Ability && IsLeapAbility(Ability) ? Ability->GetDefaultObject(false)->FindFunction(FName(L"CleanupAbility", FNAME_Find)) : nullptr;
+        if (!CleanupAbility)
+        {
+            continue;
+        }
+        FGameplayTagContainer OwnedTags;
+        AbilitySystem->GetOwnedGameplayTags(OwnedTags);
+        const FGameplayTagQuery Query = Abilities[Index].ActivationTagQuery;
+        if (Query.IsEmpty() || UBlueprintGameplayTagLibrary::DoesContainerMatchTagQuery(OwnedTags, Query))
+        {
+            continue;
+        }
+        if (bFalling)
+        {
+            return true;
+        }
+        FGameplayAbilitySpec* const Spec = AbilitySystem->FindAbilitySpecFromClass(Ability);
+        UGameplayAbility* Instance = nullptr;
+        if (Spec)
+        {
+            const TArray<UGameplayAbility*>& Instances = Spec->ReplicatedInstances.Num() > 0 ? Spec->ReplicatedInstances : Spec->NonReplicatedInstances;
+            Instance = Instances.Num() > 0 ? Instances[Instances.Num() - 1] : nullptr;
+        }
+        const bool bActive = Spec && Spec->ActiveCount != 0;
+        if (Instance)
+        {
+            Reflection::FParams Params(CleanupAbility, true);
+            Params.Call(Instance);
+        }
+        int32_t Removed = 0;
+        for (const FGameplayTag& Tag : Query.TagDictionary)
+        {
+            FGameplayTagContainer GrantedTags;
+            GrantedTags.AddTag(Tag);
+            Removed += AbilitySystem->RemoveActiveEffectsWithGrantedTags(GrantedTags);
+        }
+        static int32_t Logged = 0;
+        if (++Logged <= 5 || Logged % 50 == 0)
+        {
+            UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: a bot on its feet was still in %s (%s, %s), ended; %d effects its CleanupAbility left (time %d)"), *reinterpret_cast<UObject*>(Ability)->GetName(),
+                bActive ? L"active" : L"not active", Instance ? L"instanced" : L"no instance", Removed, Logged)
+        }
+    }
+    return false;
+}
+
 // The power's input goes down: its first ability whose query the bot's tags match, as for a player's (AbilitiesActivatedByInput).
 // OutIndex is that ability's; false when it doesn't start.
 static bool PressPowerInput(AFortAthenaAIBotController* Bot, UAbilitySystemComponent* AbilitySystem, const UFortAbilitySet* AbilitySet, AFortPawn* Target, float Distance, bool bSkipLeaps, int32_t& OutIndex)
@@ -3081,6 +3141,17 @@ void AFortAthenaAIBotController::UsePowers()
     if (!Target || Target->IsDead() || BlackboardBool(Blackboard, HasLoSKey) == 0)
     {
         return;
+    }
+    // MOVE_Falling.
+    UCharacterMovementComponent* const Movement = static_cast<UCharacterMovementComponent*>(reinterpret_cast<ACharacter*>(BotPawn)->CharacterMovement);
+    const bool bFalling = Movement && static_cast<int32_t>(Movement->MovementMode) == 3;
+    for (const FBotPower& Power : Held->Powers)
+    {
+        const UFortAbilitySet* const AbilitySet = Power.AbilitySet.IsValid() ? Power.AbilitySet.Get() : AbilitySetOf(Power.Gadget.Get());
+        if (AbilitySet && Power.Handle.Num() > 0 && FinishLeap(AbilitySystem, AbilitySet, bFalling))
+        {
+            return;
+        }
     }
     const float Distance = FVector::Dist(BotPawn->GetTransform().GetLocation(), Target->GetTransform().GetLocation());
     // The Silver Surfer's board carries a bot some 6000 on, and it doesn't steer: out of a small storm shield,

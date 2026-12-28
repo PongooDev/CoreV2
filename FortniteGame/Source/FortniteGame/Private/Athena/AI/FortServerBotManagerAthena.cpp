@@ -27,6 +27,7 @@
 #include "FortTeamInfo.h"
 #include "Items/FortPickup.h"
 #include "Engine/World.h"
+#include "UObject/UObjectIterator.h"
 #include "Containers/Map.h"
 #include "Containers/Set.h"
 #include "Engine/CollisionProfile.h"
@@ -274,8 +275,53 @@ struct FWaitingNpc
 };
 static TArray<FWaitingNpc> WaitingNpcs;
 
+// Phoebe_Evaluator_Healing allows no heal under a Gameplay.Status.Sand tag (UFortAthenaAIBotEvaluator_Heal's
+// RequiredTagQuery, read in its evaluation, 15.10 CL-15014719 0x1FD7EA0). That is meant for sinking and burrowing, but the
+// parent also takes Gameplay.Status.Sand.EnableApplication, which 15.10's desert gives every pawn in it, on sand or not: no
+// bot healed in the middle third of the map (51 of 99 bots were there, half of all the time a bot had a heal it wanted).
+// The query asks for Gameplay.Status.Sand.Surface instead: every bot on sand has it, sinking and burrowed ones too. 🟡 Not
+// Epic's: a correction of the asset on its class default object, before the first bot's tree makes its evaluators.
+static void LetBotsHealInTheDesert()
+{
+    static TWeakObjectPtr<UClass> Done;
+    const FGameplayTag Sand{ FName(L"Gameplay.Status.Sand", FNAME_Find) };
+    const FGameplayTag Surface{ FName(L"Gameplay.Status.Sand.Surface", FNAME_Find) };
+    if (Done.IsValid() || Sand.TagName.IsNone() || Surface.TagName.IsNone() || FName(L"Gameplay.Status.Sand.EnableApplication", FNAME_Find).IsNone())
+    {
+        return;
+    }
+    UClass* const HealClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaAIBotEvaluator_Heal");
+    UProperty* const QueryProperty = HealClass ? HealClass->FindPropertyByName(FName(L"RequiredTagQuery", FNAME_Find)) : nullptr;
+    if (!QueryProperty || QueryProperty->GetSize() != sizeof(FGameplayTagQuery))
+    {
+        return;
+    }
+    for (TObjectIterator<UClass> It; It; ++It)
+    {
+        UClass* const Class = *It;
+        UObject* const Default = Class != HealClass && Class->IsChildOf(HealClass) ? Class->GetDefaultObject(false) : nullptr;
+        if (!Default)
+        {
+            continue;
+        }
+        for (FGameplayTag& Tag : QueryProperty->ContainerPtrToValuePtr<FGameplayTagQuery>(Default)->TagDictionary)
+        {
+            if (Tag == Sand)
+            {
+                Tag = Surface;
+                UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s lets bots heal in the desert, off its sand"), *Class->GetName());
+            }
+        }
+        Done = Class;
+    }
+}
+
 static bool StartBotBrain(AFortAthenaAIBotController* BotController, UActorComponent* Patrolling, int32_t FarPoints)
 {
+    if (!Patrolling)
+    {
+        LetBotsHealInTheDesert();
+    }
     AController* const Controller = reinterpret_cast<AController*>(BotController);
     BotController->RunBehaviorTree(nullptr);
     UObject* const Brain = BrainOf(BotController);

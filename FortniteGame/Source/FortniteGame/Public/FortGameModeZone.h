@@ -132,6 +132,9 @@ public:
     static UFunction* GetOnPlayerSpawnPadQueryFinishedFunction() { return OnPlayerSpawnPadQueryFinishedFunction; }
 
     void OnZoneEnd();
+    // The game's own (a UFunction): whether matchmaking may send new players here.
+    DefineUFunction(SetJoinability)
+    void SetJoinability(bool bMatchJoinable);
 
     static ptrdiff_t EndOfZoneRemainTimeOffset();
     static ptrdiff_t StartingItemsOffset();

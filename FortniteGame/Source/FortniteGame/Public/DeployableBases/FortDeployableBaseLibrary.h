@@ -10,8 +10,8 @@ class UFortWorldItemDefinition;
 // Challenge the Horde's Blueprint helpers. 5.0 strips the server side of these (their execs call the shared empty function
 // after reading the parameters; the three without any share 0x1366AA0): the combat zone's starting loot, the loot of each
 // wave won, and at a tier's end the reset of the players' combat zone inventories, the return of downed and dead players and
-// the defenders' leaving. Core restores those. SetDeployableBaseMatchJoinability (0x1366B10: no joining during a tier) is
-// stripped too and stays so: it only told Epic's matchmaking. The rest are the build's.
+// the defenders' leaving, and SetDeployableBaseMatchJoinability (0x1366B10: no joining during a tier). Core restores
+// those. The rest are the build's.
 class UFortDeployableBaseLibrary : public UObject
 {
     DefineUnrealClass(UFortDeployableBaseLibrary, FortniteGame)
@@ -21,6 +21,7 @@ class UFortDeployableBaseLibrary : public UObject
     DefineUFunction(IsWorldItemDefValidToPersistForDeployableBasePlayerInventory)
     DefineUFunction(ForceDeployableBaseHordePlayersToResetAndRespawn)
     DefineUFunction(ForceClearAllDefenders)
+    DefineUFunction(SetDeployableBaseMatchJoinability)
     // The tier's wave modifiers: AFortGameStateZone::HookApplyTieredModifierSet.
     DefineUFunction(ApplyTieredModifierSet)
 
@@ -39,12 +40,15 @@ public:
     static void ForceDeployableBaseHordePlayersToResetAndRespawn(UObject* WorldContextObject);
     // A tier's end: every defender post lets its defender go.
     static void ForceClearAllDefenders(UObject* WorldContextObject);
+    // Mission_ChallengeTheHorde: false as a tier starts, true once it is over.
+    static void SetDeployableBaseMatchJoinability(UObject* WorldContextObject, bool bMatchJoinable);
 
     DECLARE_FUNCTION(execSetupDeployableBaseCombatZoneInventoriesOnPlayers);
     DECLARE_FUNCTION(execGrantPlayersCompletedWaveRewards);
     DECLARE_FUNCTION(execResetDeployableBaseHordePlayerInventories);
     DECLARE_FUNCTION(execForceDeployableBaseHordePlayersToResetAndRespawn);
     DECLARE_FUNCTION(execForceClearAllDefenders);
+    DECLARE_FUNCTION(execSetDeployableBaseMatchJoinability);
 
     static void HookNatives();
 };

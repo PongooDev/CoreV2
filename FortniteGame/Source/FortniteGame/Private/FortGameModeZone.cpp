@@ -1178,6 +1178,20 @@ void AFortGameModeZone::UpdateVoiceChatChannel(AFortPlayerControllerZone* Player
     }
 }
 
+void AFortGameModeZone::SetJoinability(bool bMatchJoinable)
+{
+    UFunction* const Function = FindStaticFunction_SetJoinability();
+    if (!Function)
+    {
+        return;
+    }
+    Reflection::FParams Params(Function);
+    if (Params.Set(L"bMatchJoinable", bMatchJoinable))
+    {
+        Params.Call(this);
+    }
+}
+
 void AFortGameModeZone::OnZoneEnd()
 {
     if (Natives::AFortGameModeZone_OnZoneEndIndex >= 0)

@@ -323,6 +323,33 @@ void UFortDeployableBaseLibrary::ForceClearAllDefenders(UObject* WorldContextObj
 #endif
 }
 
+void UFortDeployableBaseLibrary::SetDeployableBaseMatchJoinability(UObject* WorldContextObject, bool bMatchJoinable)
+{
+#if WITH_SERVER_CODE
+    // Best guess: the body is gone from every build. What it can have called is the zone's own SetJoinability, which 15.10
+    // keeps whole (0x26E0840: the session's advertising, its GATHERABLE setting and the game state's flag, then the session
+    // update) and which no code of the client build calls.
+    UWorld* const World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+    AFortGameModeZone* const GameMode = World ? Cast<AFortGameModeZone>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr;
+    if (!GameMode)
+    {
+        return;
+    }
+    UE_LOG(LogDeployableBase, Log, TEXT("Horde: the match is %s to new players"), bMatchJoinable ? TEXT("open") : TEXT("closed"));
+    GameMode->SetJoinability(bMatchJoinable);
+#endif
+}
+
+DEFINE_FUNCTION(UFortDeployableBaseLibrary::execSetDeployableBaseMatchJoinability)
+{
+    P_GET_OBJECT(UObject, Z_Param_WorldContextObject);
+    P_GET_UBOOL(Z_Param_bMatchJoinable);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    SetDeployableBaseMatchJoinability(Z_Param_WorldContextObject, Z_Param_bMatchJoinable);
+    P_NATIVE_END;
+}
+
 DEFINE_FUNCTION(UFortDeployableBaseLibrary::execForceDeployableBaseHordePlayersToResetAndRespawn)
 {
     FExecParms Parms(TheStack, StaticFunction_ForceDeployableBaseHordePlayersToResetAndRespawn());
@@ -409,6 +436,7 @@ void UFortDeployableBaseLibrary::HookNatives()
         { FindStaticFunction_ResetDeployableBaseHordePlayerInventories(), &execResetDeployableBaseHordePlayerInventories, L"UFortDeployableBaseLibrary::ResetDeployableBaseHordePlayerInventories" },
         { FindStaticFunction_ForceDeployableBaseHordePlayersToResetAndRespawn(), &execForceDeployableBaseHordePlayersToResetAndRespawn, L"UFortDeployableBaseLibrary::ForceDeployableBaseHordePlayersToResetAndRespawn" },
         { FindStaticFunction_ForceClearAllDefenders(), &execForceClearAllDefenders, L"UFortDeployableBaseLibrary::ForceClearAllDefenders" },
+        { FindStaticFunction_SetDeployableBaseMatchJoinability(), &execSetDeployableBaseMatchJoinability, L"UFortDeployableBaseLibrary::SetDeployableBaseMatchJoinability" },
     };
     for (const FStrippedNative& Entry : StrippedNatives)
     {

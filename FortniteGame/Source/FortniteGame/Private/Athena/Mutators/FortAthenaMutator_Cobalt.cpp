@@ -1180,6 +1180,14 @@ void AFortAthenaMutator_Cobalt::BeginRoundTimer()
     bClientPlaylistTimerStarted = true;
     ForceNetUpdate();
     const float Duration = FMath::Max(static_cast<const FScalableFloat&>(RoundDuration).GetValueAtLevel(0.0f), 1.0f);
+    // The round's clock is the game state's playlist timer: the countdown widget (LTMCobaltRoundCountdownWidget, an
+    // UAthenaCountdownWidgetBase) shows its last FinalWinConditionTime seconds (Cobalt.FinalCountdown.Timer, 60), and the
+    // mutator answers its end (FortGameStateAthena_OnMutatorControlledWinConditionTimeExpired, 14.60 slot 0x128 0xE8F830,
+    // stripped to "handled"). Best guess at the site. Core's own timer below still ends the round.
+    if (AFortGameStateAthena* const GameState = AFortGameStateAthena::HasPlaylistTimer() ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr)
+    {
+        GameState->StartPlaylistTimer(Duration, false);
+    }
     const FWeakObjectPtr WeakThis(reinterpret_cast<UObject*>(this));
     World->GetTimerManager().SetTimer(MatchStateOf(this).RoundTimerHandle, FTimerDelegate::CreateLambda([WeakThis]()
     {
@@ -1298,6 +1306,13 @@ void AFortAthenaMutator_Cobalt::OnRoundTimerComplete()
         const TArray<int32_t>& Scores = Entry.TeamScores;
         UE_LOG(LogFortCobalt, Log, TEXT("Knockout: round %d at %s, %s (%d to %d)"), static_cast<int32_t>(ActiveRound), *static_cast<FGameplayTag>(Entry.POITag).TagName.ToString(),
             *(Winner != 0 ? FString::Printf(L"team %d wins", static_cast<int32_t>(Winner)) : FString(L"nobody is left")), Scores.Num() > 0 ? Scores[0] : 0, Scores.Num() > 1 ? Scores[1] : 0);
+    }
+    // The clients' OnRep_bClientPlaylistTimerStarted (14.60 0x21CF3E0) has a branch for false and tells the HUD of each new
+    // round's clock (OnPlaylistTimerValueUpdated), so it goes back between two rounds. Set once, only the first round had one.
+    bClientPlaylistTimerStarted = false;
+    if (AFortGameStateAthena* const GameState = AFortGameStateAthena::HasPlaylistTimer() ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr)
+    {
+        GameState->StopPlaylistTimer();
     }
     // Every team but one is out: the bracket is over (with respawns on, the mutator's CheckWinConditionOnPlayerRemoval
     // keeps the game's own last-team check from ending it).

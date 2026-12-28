@@ -1305,7 +1305,11 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
         // (14.40 slot 0x103) runs no PostUpdate, and 14.40's candy buckets (B_Athena_Spawner_CandyBucket) can only be destroyed.
         // Best guess: Epic likely rolled the tier as the container was spawned. Creative's are left as they were, and one that
         // nobody destroyed (no looter: the match or a Blueprint took it away) has nothing to drop.
-        const bool bBrokenByPlayer = bDestroyed && Looter && !IsNetStartupActor() && !AFortPlayerControllerAthena::IsCreativeMatch(this);
+        // The map's faction chests have no tier either until they are searched (#1247): their class names no group, their Blueprint
+        // sets it as the match starts (execSetSearchLootTierGroup). The culled ones' classes name theirs.
+        const ABuildingContainer* const ClassDefault = static_cast<const ABuildingContainer*>(GetClass()->GetDefaultObject(false));
+        const bool bGroupSetInMatch = ClassDefault && static_cast<FName>(ClassDefault->SearchLootTierGroup).IsNone() && !static_cast<FName>(SearchLootTierGroup).IsNone();
+        const bool bBrokenByPlayer = bDestroyed && Looter && (!IsNetStartupActor() || bGroupSetInMatch) && !AFortPlayerControllerAthena::IsCreativeMatch(this);
         if (bAthena && (!bDestroyed || bBrokenByPlayer) && !LootTestingData && static_cast<FName>(ContainerLootTierKey).IsNone())
         {
             FName PickedKey;

@@ -273,7 +273,7 @@ void UFortGameplayMessageDispatcherComponent::CancelAllTriggersInFlight()
     {
         UE_LOG(LogFortCreative, Log, TEXT("Message dispatcher %s: %d message(s) in flight cancelled"), *GetName(), Messages.Num() + (ActiveMessage.Sender ? 1 : 0));
     }
-    // ProcessTriggerMessages may be the caller (an End Game device that receives the active message): its loop finds nothing left.
+    // ProcessTriggerMessages may be the caller (a Round Settings device that receives the active message ends the round): its loop finds nothing left.
     Messages.Empty();
     ActiveMessageReceivers.Receivers.Empty();
     ActiveMessage = FFortTriggeredGameplayMessage();

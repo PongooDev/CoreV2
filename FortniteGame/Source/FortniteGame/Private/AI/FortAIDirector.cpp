@@ -1056,12 +1056,39 @@ void AFortAIDirector::ApplyAIDirectorFortniteDefaults()
     // Where a Battle Royale or Creative encounter whose options say Search (EFortEncounterSpawnLocationManagementMode) looks for
     // its rifts, by EFortEncounterSpawnLocationPlacementMode. All of theirs are Custom, the last of the four elements, which
     // gives Creative's creature spawners their own rift. Without it the encounter took BaseGateEncounter's queries, which found
-    // no place (14.20: "No EQS query set from difficulty options!", "Encounter fallback EQS Query failed!"). Save the World's
-    // director (12.61's AIDirector_Fortnite) also has elements 0 and 1, which only its Starlight camps use: not set here.
+    // no place (14.20: "No EQS query set from difficulty options!", "Encounter fallback EQS Query failed!").
     AFortGameModeAthena* const Athena = bApply1261 && GetWorld() ? Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(GetWorld()->GetAuthGameMode())) : nullptr;
+    static constexpr int32_t RingPlacement = 1;
     static constexpr int32_t CustomPlacement = 3;
-    UProperty* const SearchQueries = Athena ? StaticClass()->FindPropertyByName(FName(L"SpawnLocationActorSearchQueries", FNAME_Find)) : nullptr;
-    if (SearchQueries && SearchQueries->ArrayDim > CustomPlacement)
+    UProperty* const SearchQueries = StaticClass()->FindPropertyByName(FName(L"SpawnLocationActorSearchQueries", FNAME_Find));
+    if (!Athena && SearchQueries && SearchQueries->ArrayDim > RingPlacement)
+    {
+        // Save the World's (12.61's AIDirector_Fortnite): a random direction and the ring around the objective, both among
+        // the rifts the mission placed. InitializeEncounter (15.10 0x1D8E310) copies the element for the encounter's
+        // placement mode; without it the dungeons' camps (Mission_Starlight, all Ring) used the encounter's
+        // default or fallback query, which looks for a spawn place by distance and not for the camp's own rifts.
+        uint8_t* const Elements = SearchQueries->ContainerPtrToValuePtr<uint8_t>(this);
+        FEncounterEnvironmentQueryInfo& RandomDirectionSearch = *reinterpret_cast<FEncounterEnvironmentQueryInfo*>(Elements);
+        FEncounterEnvironmentQueryInfo& RingSearch = *reinterpret_cast<FEncounterEnvironmentQueryInfo*>(Elements + RingPlacement * QueryInfoSize);
+        if (UEnvQuery* const Query = LoadObject<UEnvQuery>(nullptr, L"/Game/AIDirector/EQS/EncounterRandomDirectionQuery_Search.EncounterRandomDirectionQuery_Search"))
+        {
+            RandomDirectionSearch.EnvironmentQuery = Query;
+            TStructArray<FEnvNamedValue>& SearchParams = RandomDirectionSearch.QueryParams;
+            SearchParams.Empty();
+            FEnvNamedValue& SearchAngle = SearchParams.AddDefaulted();
+            SearchAngle.ParamName = FName(L"Angle");
+            SearchAngle.ParamType = EnumValue<EAIParamType>(L"Float");
+            SearchAngle.Value = 0.95f;
+            RandomDirectionSearch.bIsDirectional = true;
+        }
+        if (UEnvQuery* const Query = LoadObject<UEnvQuery>(nullptr, L"/Game/AIDirector/EQS/EncounterRing_Search.EncounterRing_Search"))
+        {
+            RingSearch.EnvironmentQuery = Query;
+        }
+        UE_LOG(LogFortAIDirector, Log, TEXT("AIDirector: encounters on placed rifts search with %s and %s"), *GetNameSafe(reinterpret_cast<UObject*>(static_cast<UEnvQuery*>(RandomDirectionSearch.EnvironmentQuery))),
+            *GetNameSafe(reinterpret_cast<UObject*>(static_cast<UEnvQuery*>(RingSearch.EnvironmentQuery))));
+    }
+    if (Athena && SearchQueries && SearchQueries->ArrayDim > CustomPlacement)
     {
         uint8_t* const Element = SearchQueries->ContainerPtrToValuePtr<uint8_t>(this) + CustomPlacement * QueryInfoSize;
         reinterpret_cast<FEncounterEnvironmentQueryInfo*>(Element)->EnvironmentQuery = LoadDefault<UEnvQuery>(L"/Game/Athena/Deimos/AIDirector/EQS/Deimos_EQS_RiftSpawner_Search.Deimos_EQS_RiftSpawner_Search");

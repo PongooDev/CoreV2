@@ -43,6 +43,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/Pawn.h"
+#include "GameplayEffect.h"
 #include "GameplayTagContainer.h"
 #include "HAL/UnrealMemory.h"
 #include "Hooks.h"
@@ -2926,6 +2927,28 @@ static void AimHammer(UObject* Ability, const FVector& Location)
     }
 }
 
+// Where the target is as the hammer lands, SpawnOffset (5000) at ProjDownwardSpeed (7500) later: a running target is out of
+// B_Prj_HighTower_Tapas_SkyStrike's 375 by then. A player aims ahead by eye. Best guess: Phoebe's own aim predicts its target
+// too (MaxTrackingPredictionError).
+static FVector LeadForHammer(const UObject* Ability, const AActor* Target)
+{
+    UProperty* const Offset = PropertyOf(Ability, L"SpawnOffset");
+    UProperty* const DownwardSpeed = PropertyOf(Ability, L"ProjDownwardSpeed");
+    if (!Offset || Offset->ElementSize != sizeof(FVector) || !DownwardSpeed || !FScalableFloat::StaticStruct() || !DownwardSpeed->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty)
+        || static_cast<UScriptStruct*>(static_cast<UStructProperty*>(DownwardSpeed)->Struct) != FScalableFloat::StaticStruct())
+    {
+        return FVector();
+    }
+    const float Speed = DownwardSpeed->ContainerPtrToValuePtr<FScalableFloat>(Ability)->GetValueAtLevel(0.0f);
+    if (Speed <= 0.0f)
+    {
+        return FVector();
+    }
+    FVector Lead = Target->GetVelocity() * (Offset->ContainerPtrToValuePtr<FVector>(Ability)->Size() / Speed);
+    Lead.Z = 0.0f;
+    return Lead;
+}
+
 // The Cast section's first notify (HighTower_Tapas_SkyStrike_CMM_M 2.4 s) commits the ability and runs FindHammerPath, its
 // second (2.487 s) spawns the hammer from HammerTraceStart. For a bot FindHammerPath writes the map's middle over any earlier
 // aim, so the aim goes in between: once HammerTraceEnd is no longer what LetGoOfPower put there. Blueprint calls it inside the
@@ -2958,13 +2981,14 @@ static void AimHammerWhenFound(UObject* Ability, AFortPawn* Target, const FVecto
             }
             return;
         }
-        const FVector Location = reinterpret_cast<AActor*>(Victim)->GetTransform().GetLocation();
+        const FVector Lead = LeadForHammer(Strike, reinterpret_cast<AActor*>(Victim));
+        const FVector Location = reinterpret_cast<AActor*>(Victim)->GetTransform().GetLocation() + Lead;
         AimHammer(Strike, Location);
         static int32_t Logged = 0;
         if (Logged < 10)
         {
             ++Logged;
-            UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s aimed at (%.0f, %.0f, %.0f), its own aim was (%.0f, %.0f, %.0f)"), *GetNameSafe(Strike), Location.X, Location.Y, Location.Z, Found.X, Found.Y, Found.Z);
+            UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s aimed at (%.0f, %.0f, %.0f), %.0f ahead of its target, its own aim was (%.0f, %.0f, %.0f)"), *GetNameSafe(Strike), Location.X, Location.Y, Location.Z, Lead.Size(), Found.X, Found.Y, Found.Z);
         }
     }), 0.02f, false);
 }

@@ -290,6 +290,10 @@ void ANitrogenFare::SpawnPassenger()
         Component->SetPassengerState(ENitrogenPassengerState::HailingCab);
         Component->SpawnFareValueIndicator(static_cast<uint8_t>(FMath::Clamp(static_cast<int32_t>(RewardValue), 0, 255)));
     }
+    if (AFortAthenaMutator_Nitrogen* const Mutator = GetMutator())
+    {
+        Mutator->SetPassengerOnMap(Pawn, true);
+    }
 #endif
 }
 
@@ -500,6 +504,7 @@ void ANitrogenFare::PickUpPassenger(AFortPlayerStateAthena* PlayerState)
     AssignedPlayerState = PlayerState;
     ForceNetUpdate();
     Mutator->SetFareActive(this, true);
+    Mutator->SetPassengerOnMap(Passenger, false);
     ANitrogenTraversePoint* const Stop = PickUpPoint;
     Stop->SetTraversePointActive(false);
     static_cast<ANitrogenTraversePoint*>(DropOffPoint)->SetTraversePointActive(true);
@@ -616,6 +621,7 @@ void ANitrogenFare::OnVehicleDestroyed(AActor* DestroyedVehicle)
     AssignedPlayerState = nullptr;
     bPassengerPickedUp = false;
     Mutator->SetFareActive(this, false);
+    Mutator->SetPassengerOnMap(Passenger, true);
     UnseatPassenger(State->StandingLocation, Stop->GetActorRotation().Yaw);
     if (UNitrogenPassengerPawnComponent* const Component = GetPassengerComponent())
     {

@@ -24,7 +24,9 @@ class AFortPlayerPawnAthena;
 class AFortPlayerStateAthena;
 class AFortTeamInfoAthena;
 class ANitrogenTraversePoint;
+class APawn;
 class APlayerController;
+class APlayerState;
 class UFortItemDefinition;
 class UNitrogenPlayerComponent;
 
@@ -231,6 +233,13 @@ public:
     FCashbagDataMap& GetCashbagDataMap() const { return Reflection::AccessMember<FCashbagDataMap>(this, Member_CashbagDataMap); }
     // 14.00, replicated: the fares under way, whose passengers the clients keep in their seats (0x127DA00).
     DefineUProperty(TArray<ANitrogenFare*>, CurrentActiveFares)
+    // The categories of the special actors the clients' maps draw with the mode's own icons (15.10 0xF86C20): the best teams'
+    // players, by their player states' place and score, the waiting passengers and the free taxis.
+    DefineUProperty(FGameplayTag, PlayerSpecialActorTag)
+    DefineUProperty(FGameplayTag, PassengerSpecialActorTag)
+    DefineUProperty(FGameplayTag, VehicleSpecialActorTag)
+    DefineUStructProperty(FScalableFloat, PlayerSpecialActorRepInterval)
+    DefineUStructProperty(FScalableFloat, NumOfTopTeamsToShowOnMap)
 
     static bool IsAvailable();
     static bool HasNitrogenSpawnInfo() { return Member_NitrogenSpawnInfo.IsAvailable() && FNitrogenSpawnData::IsAvailable(); }
@@ -240,6 +249,8 @@ public:
     static bool HasFares();
     // The stars' members and class.
     static bool HasPickups();
+    // The map's categories and the special actor list.
+    static bool HasSpecialActors();
 
     void OnAllAdditionalPlaylistLevelsVisible();
     void OnGamePhaseChanged(uint8_t NewPhase);
@@ -264,6 +275,8 @@ public:
     void OnFareDelivered(ANitrogenFare* Fare);
     // Whether the fare is among CurrentActiveFares. Nothing on a build without them.
     void SetFareActive(ANitrogenFare* Fare, bool bActive);
+    // The fare's passenger is on every map while it waits.
+    void SetPassengerOnMap(APawn* Passenger, bool bOnMap);
     void AddTeamScore(AFortPlayerStateAthena* PlayerState, int32_t Points, ENitrogenScoreReason Reason);
     // Hides a drop-off no fare under way goes to.
     void ReleaseDropOffPoint(ANitrogenTraversePoint* DropOffPoint);
@@ -298,6 +311,9 @@ private:
     // The mode's own taxi with nobody in it that stands within VehicleOverlapCheckBoxExtent of the place.
     AFortAthenaVehicle* FindPlayerlessVehicleAt(const FVector& Location) const;
     void UpdatePlayerlessVehicles();
+    // Puts the actor on the game state's special actor list under the category, or takes it off.
+    void SetSpecialActor(AActor* Actor, const FGameplayTag& CategoryTag, bool bRegister, APlayerState* PlayerState = nullptr, float RepInterval = 0.0f);
+    void UpdateTopTeamsOnMap(const AFortPlayerPawnAthena* DyingPawn = nullptr);
     void OnVehicleRidersChanged(TWeakObjectPtr<AFortAthenaVehicle> ChangedVehicle);
     void SetUpTeamData();
     void CreateFares();

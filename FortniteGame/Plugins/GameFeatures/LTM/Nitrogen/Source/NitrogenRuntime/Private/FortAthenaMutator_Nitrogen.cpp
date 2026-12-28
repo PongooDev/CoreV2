@@ -18,6 +18,7 @@
 #include "Creative/CreativeQuickbarComponent.h"
 #include "Engine/World.h"
 #include "Finder.h"
+#include "FortSpecialActorReplicationInfo.h"
 #include "FortTeamInfo.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/GameStateBase.h"
@@ -74,6 +75,9 @@ struct FNitrogenMatchState
     TArray<FWeakObjectPtr> PlayersSetUp;
     TArray<TWeakObjectPtr<ANitrogenTraversePoint>> PickUpPoints;
     uint32_t LastTeamUpdateId = 0;
+    // On the special actor list, by their unique ids.
+    TArray<FName> SpecialActors;
+    TArray<TWeakObjectPtr<AFortPlayerPawnAthena>> TopTeamPawns;
 };
 static FNitrogenMatchState NitrogenMatchState;
 
@@ -181,6 +185,108 @@ bool AFortAthenaMutator_Nitrogen::HasPickups()
     static const bool bAvailable = HasFares() && ANitrogenPickup::IsAvailable() && FNitrogenPickupItemToDropOnDeath::IsAvailable() && FNitrogenPickupCashbagData::IsAvailable()
         && Member_PickupItemsToDropOnDeath.IsAvailable() && Member_PickupCashbagSearchParam.IsAvailable() && Member_CashbagSelectedPercentage.IsAvailable() && Member_CashbagDataMap.IsAvailable();
     return bAvailable;
+}
+
+bool AFortAthenaMutator_Nitrogen::HasSpecialActors()
+{
+    static const bool bAvailable = Member_PlayerSpecialActorTag.IsAvailable() && Member_PassengerSpecialActorTag.IsAvailable() && Member_VehicleSpecialActorTag.IsAvailable()
+        && Member_PlayerSpecialActorRepInterval.IsAvailable() && Member_NumOfTopTeamsToShowOnMap.IsAvailable();
+    return bAvailable && AFortSpecialActorReplicationInfo::ResolveNatives();
+}
+
+void AFortAthenaMutator_Nitrogen::SetSpecialActor(AActor* Actor, const FGameplayTag& CategoryTag, bool bRegister, APlayerState* PlayerState, float RepInterval)
+{
+#if WITH_SERVER_CODE
+    AFortGameStateAthena* const GameState = Actor && CategoryTag.IsValid() && HasSpecialActors() ? GameStateOf(this) : nullptr;
+    AFortSpecialActorReplicationInfo* const SpecialActorData = GameState ? static_cast<AFortSpecialActorReplicationInfo*>(GameState->SpecialActorData) : nullptr;
+    if (!SpecialActorData)
+    {
+        return;
+    }
+    // The registrations are stripped in every build with the mode, so where they are made is Core's best guess. The list's
+    // own update drops an actor that is destroyed (15.10 0x27CF930).
+    const FName UniqueID(*FString::Printf(TEXT("%s_%s"), *CategoryTag.TagName.ToString(), *Actor->GetName()));
+    TArray<FName>& SpecialActors = MatchStateOf(this).SpecialActors;
+    if (SpecialActors.Contains(UniqueID) == bRegister)
+    {
+        return;
+    }
+    if (!bRegister)
+    {
+        SpecialActorData->RemoveActorFromReplicationList(UniqueID);
+        SpecialActors.RemoveSingle(UniqueID);
+        UE_LOG(LogNitrogen, Log, TEXT("Joy Ride: %s is off the map"), *UniqueID.ToString());
+        return;
+    }
+    FSpecialActorInitData InitData;
+    InitData.SpecialActorRef = Actor;
+    InitData.UniqueID = UniqueID;
+    InitData.CategoryTag = CategoryTag;
+    InitData.PlayerState = PlayerState;
+    InitData.RepInterval = RepInterval > 0.0f ? RepInterval : InitData.RepInterval;
+    // The mutator draws the icon, so the list's own has no size (21.40's
+    // AFortAthenaMutator_MarkerUtilities::RegisterRankedTeamsSpecialActors).
+    InitData.MinimapScale = FVector2D(0.0f, 0.0f);
+    InitData.bDrawCompassIcon = false;
+    if (SpecialActorData->AddActorToReplicationList(InitData) != INDEX_NONE)
+    {
+        SpecialActors.Add(UniqueID);
+        UE_LOG(LogNitrogen, Log, TEXT("Joy Ride: %s is on the map"), *UniqueID.ToString());
+    }
+#endif
+}
+
+void AFortAthenaMutator_Nitrogen::SetPassengerOnMap(APawn* Passenger, bool bOnMap)
+{
+    if (HasSpecialActors())
+    {
+        SetSpecialActor(Passenger, PassengerSpecialActorTag, bOnMap);
+    }
+}
+
+void AFortAthenaMutator_Nitrogen::UpdateTopTeamsOnMap(const AFortPlayerPawnAthena* DyingPawn)
+{
+#if WITH_SERVER_CODE
+    AFortGameStateAthena* const GameState = HasFares() && HasSpecialActors() ? GameStateOf(this) : nullptr;
+    if (!GameState)
+    {
+        return;
+    }
+    const FGameplayTag Tag = PlayerSpecialActorTag;
+    const float RepInterval = PlayerSpecialActorRepInterval.GetValueAtLevel(0.0f);
+    TStructArray<FNitrogenTeamData>& Teams = SortedTeamDataByScore;
+    const int32_t NumTeams = FMath::Min(static_cast<int32_t>(NumOfTopTeamsToShowOnMap.GetValueAtLevel(0.0f)), Teams.Num());
+    TArray<TWeakObjectPtr<AFortPlayerPawnAthena>> Shown;
+    for (APlayerState* const State : static_cast<TArray<APlayerState*>&>(GameState->PlayerArray))
+    {
+        AFortPlayerStateAthena* const PlayerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(State));
+        AFortPlayerPawnAthena* const Pawn = LivingPawnOf(ControllerOf(PlayerState));
+        bool bTopTeam = false;
+        for (int32_t Index = 0; Index < NumTeams && Pawn && Pawn != DyingPawn; ++Index)
+        {
+            bTopTeam |= Teams[Index].TeamId == static_cast<uint8_t>(PlayerState->TeamIndex) && Teams[Index].TeamScore > 0;
+        }
+        if (bTopTeam)
+        {
+            Shown.Add(TWeakObjectPtr<AFortPlayerPawnAthena>(Pawn));
+        }
+    }
+    TArray<TWeakObjectPtr<AFortPlayerPawnAthena>>& TopTeamPawns = MatchStateOf(this).TopTeamPawns;
+    for (const TWeakObjectPtr<AFortPlayerPawnAthena>& Old : TopTeamPawns)
+    {
+        AFortPlayerPawnAthena* const Pawn = Old.Get();
+        if (Pawn && !Shown.ContainsByPredicate([Pawn](const TWeakObjectPtr<AFortPlayerPawnAthena>& Other) { return Other.Get() == Pawn; }))
+        {
+            SetSpecialActor(reinterpret_cast<AActor*>(Pawn), Tag, false);
+        }
+    }
+    for (const TWeakObjectPtr<AFortPlayerPawnAthena>& New : Shown)
+    {
+        AFortPlayerPawnAthena* const Pawn = New.Get();
+        SetSpecialActor(reinterpret_cast<AActor*>(Pawn), Tag, true, static_cast<APawn*>(Pawn)->PlayerState, RepInterval);
+    }
+    TopTeamPawns = Shown;
+#endif
 }
 
 TArray<FNitrogenRespawnData>* AFortAthenaMutator_Nitrogen::GetNitrogenRespawnInfo() const
@@ -663,11 +769,20 @@ void AFortAthenaMutator_Nitrogen::UpdatePlayerlessVehicles()
         if (static_cast<AFortAthenaVehicle*>(reinterpret_cast<UObject*>(Actor))->GetAllPassengers().Num() > 0)
         {
             Entry.PlayerlessStartServerTime = 0.0f;
+            if (HasSpecialActors())
+            {
+                SetSpecialActor(Actor, VehicleSpecialActorTag, false);
+            }
             continue;
         }
         if (Entry.PlayerlessStartServerTime <= 0.0f)
         {
             Entry.PlayerlessStartServerTime = Now;
+        }
+        // Best guess: only the free taxis, as the one the client's compass picks (15.10 0xF8D3C0).
+        if (HasSpecialActors())
+        {
+            SetSpecialActor(Actor, VehicleSpecialActorTag, true);
         }
         Playerless.Add(TPair<float, AActor*>{ Entry.PlayerlessStartServerTime, Actor });
     }
@@ -697,6 +812,10 @@ void AFortAthenaMutator_Nitrogen::OnNitrogenVehicleDestroyed(AActor* VehicleDest
         {
             Vehicles.RemoveAt(Index);
         }
+    }
+    if (HasSpecialActors())
+    {
+        SetSpecialActor(VehicleDestroyed, VehicleSpecialActorTag, false);
     }
     ForceNetUpdate();
     if (ANitrogenFare* const Fare = HasFares() ? FindFareIn(static_cast<AFortAthenaVehicle*>(reinterpret_cast<UObject*>(VehicleDestroyed))) : nullptr)
@@ -828,6 +947,7 @@ void AFortAthenaMutator_Nitrogen::AddTeamScore(AFortPlayerStateAthena* PlayerSta
         Teams[Index].TeamPlacement = Index + 1;
     }
     ForceNetUpdate();
+    UpdateTopTeamsOnMap();
     UE_LOG(LogNitrogen, Log, TEXT("Joy Ride: %d points for team %d (reason %d), %d now, place %d"), Points, static_cast<int32_t>(static_cast<uint8_t>(PlayerState->TeamIndex)), static_cast<int32_t>(Reason), CurrentTeamScore, Place + 1);
 #endif
 }
@@ -1295,6 +1415,7 @@ uint8_t AFortAthenaMutator_Nitrogen::OnClientPawnLoadedHK(AFortAthenaMutator_Nit
     if (Result)
     {
         This->SetUpPlayerInVehicle(Controller);
+        This->UpdateTopTeamsOnMap();
     }
     return Result;
 }
@@ -1302,6 +1423,7 @@ uint8_t AFortAthenaMutator_Nitrogen::OnClientPawnLoadedHK(AFortAthenaMutator_Nit
 uint8_t AFortAthenaMutator_Nitrogen::OnPawnDeathBeforeRespawningHK(AFortAthenaMutator_Nitrogen* This, AFortPlayerPawnAthena* Pawn)
 {
     This->AFortGameModeAthena_OnPawnDeathBeforeRespawning(Pawn);
+    This->UpdateTopTeamsOnMap(Pawn);
     return NitrogenOnPawnDeathBeforeRespawning(This, Pawn);
 }
 

@@ -28341,15 +28341,19 @@ bool Finder::ResolveBuildingRestorationLive(ptrdiff_t EditingPlayerOffset)
     // The Athena helper is ABuildingActor::SpawnBuildingActor(World, Class, Transform, SpawnParameters): it tests its world and
     // its class for null first (test rcx, rcx; test rdx, rdx: 10.40, 11.21, 12.61, 14.00, 15.10), which UWorld::SpawnActor's
     // location and rotation overload, with other parameters, doesn't.
+    // Null, and so UWorld::SpawnActor, where ReplaceBuildingActor calls two such functions.
     uintptr_t SpawnBuildingActor = 0;
-    for (uintptr_t Call = bReplaceSpawns ? FindRawCall(ReplaceEntry, ReplaceEnd) : 0; Call && !SpawnBuildingActor; Call = FindRawCall(Call + 1, ReplaceEnd))
+    bool bOneSpawnBuildingActor = true;
+    for (uintptr_t Call = bReplaceSpawns ? FindRawCall(ReplaceEntry, ReplaceEnd) : 0; Call; Call = FindRawCall(Call + 1, ReplaceEnd))
     {
         const uintptr_t Target = Finder::RelativeTarget(Call, 1, 5);
         if (Target != SpawnActor && IsLongSpawnHelper(Target) && FindInstruction(Target, Target + 0x40, { 0x48, 0x85, 0xC9, 0x0F, 0x84 }) && FindInstruction(Target, Target + 0x48, { 0x48, 0x85, 0xD2, 0x0F, 0x84 }))
         {
+            bOneSpawnBuildingActor = bOneSpawnBuildingActor && (!SpawnBuildingActor || SpawnBuildingActor == Target);
             SpawnBuildingActor = Target;
         }
     }
+    SpawnBuildingActor = bOneSpawnBuildingActor ? SpawnBuildingActor : 0;
     const uintptr_t SetEditingEntry = VTableEntry(BuildingVTable, SetEditing);
     bool bSetEditingStores = SetEditingEntry && FindInstruction(SetEditingEntry, SetEditingEntry + 0x60, { 0x48, 0x89, -1, O0, O1, O2, O3 });
     // 12.60 (CL-13315662, 0x1C1B840; 12.41 CL-12905909 stores within 0x60, 12.50 unchecked) first updates the editing

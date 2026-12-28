@@ -40,6 +40,39 @@ void Log::Initialize(const wchar_t* Name)
     LogFile = _wfsopen(std::format(L"{}{}_log_{}.txt", ExecutableDirectory(), Name, GetCurrentProcessId()).c_str(), L"w, ccs=UTF-8", _SH_DENYWR);
 }
 
+// The launcher reads "Server ready" from this log, so a server without one looks as if it never started, and nothing said
+// why it had none (#1252). This runs in DllMain, under the loader lock: beside the _wfsopen Initialize uses already (the CRT
+// is linked in), only GetEnvironmentVariableW and CreateDirectoryW, both kernel32's, which every process has loaded; they
+// load no DLL and wait for no other thread. Not SHGetKnownFolderPath (it loads DLLs) or FormatMessageW (it may).
+void Log::InitializeOrFallBack(const wchar_t* Name)
+{
+    Initialize(Name);
+    unsigned long Error = 0;
+    {
+        std::scoped_lock Lock(LogMutex);
+        if (LogFile)
+        {
+            return;
+        }
+        // Windows' own code of the failed open; the CRT's clean-up may have changed GetLastError since.
+        _get_doserrno(&Error);
+
+        wchar_t LocalAppData[MAX_PATH] = {};
+        const DWORD Length = GetEnvironmentVariableW(L"LOCALAPPDATA", LocalAppData, MAX_PATH);
+        if (Length == 0 || Length >= MAX_PATH)
+        {
+            return;
+        }
+        // Without the launcher's own folder both fail, and so does the open: nothing is left on a PC without the launcher.
+        const std::wstring Logs = std::format(L"{}\\Core-Launcher\\Logs", LocalAppData);
+        CreateDirectoryW(Logs.c_str(), nullptr);
+        CreateDirectoryW((Logs + L"\\Core").c_str(), nullptr);
+        LogFile = _wfsopen(std::format(L"{}\\Core\\{}_log_{}.txt", Logs, Name, GetCurrentProcessId()).c_str(), L"w, ccs=UTF-8", _SH_DENYWR);
+    }
+    // The folder by its variable: the real path has the user's name in it, and players post these logs.
+    Log::Warning(L"This log is in %LOCALAPPDATA%\\Core-Launcher\\Logs\\Core: it couldn't be opened beside the game's exe (Windows error {})", Error);
+}
+
 void Log::KeepFromChildProcesses()
 {
     // The CRT's file handles are inheritable unless opened with 'N', and the engine's crash handler starts

@@ -396,7 +396,7 @@ static void CombineServerConfig()
 void Boot::Initialize()
 {
     Configuration::Load();
-    Log::Initialize(L"Server");
+    Log::InitializeOrFallBack(L"Server");
     Log::KeepFromChildProcesses();
     // Which build this is, so a reporter's Server_log says whether a fix was in it: the release workflow passes the run
     // number (the release's build-N tag) and the commit (its first seven hex digits) to the compiler. A local build has

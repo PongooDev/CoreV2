@@ -15,6 +15,9 @@ enum class ELogLevel : uint8_t
 namespace Log
 {
     void Initialize(const wchar_t* Name);
+    // Initialize, and when the log beside the exe can't be opened, the same name in the launcher's log folder. For Core.dll
+    // and CoreRedirect.dll; CoreClient.dll calls Initialize.
+    void InitializeOrFallBack(const wchar_t* Name);
     // Keeps the log's handle out of the processes this one starts (the crash reporter among them).
     void KeepFromChildProcesses();
     void Write(ELogLevel Level, std::wstring_view Message);

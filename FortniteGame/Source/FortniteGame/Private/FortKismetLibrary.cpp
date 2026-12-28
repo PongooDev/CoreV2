@@ -135,8 +135,8 @@ void UFortKismetLibrary::GiveItemToInventoryOwner(TScriptInterface<IFortInventor
     UFortPickupInstigatorRegistryComponent::SetTrackedIndex(*ItemEntry, PickupInstigatorHandle);
 
     // The game's give keeps a backpack-limited item (a weapon, a trap) past the backpack's size, marked as overflow. A
-    // cheat's (#188) and an ability's in Battle Royale (DropsAbilityGiveOverflow) give only what fits, as a pickup does
-    // (GiveItemEntry): the overflow is measured for those items too, existing stacks fill first, no new stack goes in once
+    // cheat's (#188), an ability's and a foraged item's in Battle Royale (DropsGiveOverflow) give only what fits, as a
+    // pickup does (GiveItemEntry): the overflow is measured for those items too, existing stacks fill first, no new stack goes in once
     // the backpack is full, and the rest drops below.
     const bool bBackpack = PlayerController && static_cast<AFortInventory*>(PlayerController->WorldInventory) == Inventory;
     const bool bFitOnly = bDropOverflow && bBackpack;
@@ -1163,16 +1163,24 @@ DEFINE_FUNCTION(UFortKismetLibrary::execGetAIGoalManager)
     P_NATIVE_END;
 }
 
+// A foraged item's actor (15.10: CBGA_Parent's Gather gives each of its loot drops to the player).
+static bool IsConsumableActor(const UObject* Giver)
+{
+    static UClass* const ConsumableClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.BuildingGameplayActorConsumable");
+    return Giver && ConsumableClass && Giver->IsA(ConsumableClass);
+}
+
 // An actor picked up through its own Blueprint gives its item here (13.40's Gas Can, BGA_Petrol_Pickup; 13.20's bouncer and remote
 // explosive). With a full backpack its client lets the player take it only where the held item can go (CountInventoryOverflowFromAddingItem
 // with bFromPickup, 13.40 0x294BA30 -> AFortPlayerControllerAthena's 0x1F44D50), so the server swaps, as for a pickup. Without it the item
 // went past the backpack, where Battle Royale shows nothing. Only a BuildingGameplayActor's give: Creative's devices are props, and
-// loadouts, abilities and game modes give items the player didn't pick up.
+// loadouts, abilities and game modes give items the player didn't pick up. Not a foraged item's (IsConsumableActor): its
+// Blueprint asks for no room, and what doesn't fit drops (DropsGiveOverflow).
 static bool SwapForGivingActor(const UObject* Giver, UObject* InventoryOwner, UFortWorldItemDefinition* ItemDefinition, int32_t NumberToGive, int32_t Level)
 {
 #if WITH_SERVER_CODE
     static UClass* const GameplayActorClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.BuildingGameplayActor");
-    AFortPlayerController* const PlayerController = Giver && GameplayActorClass && Giver->IsA(GameplayActorClass) ? Cast<AFortPlayerController>(InventoryOwner) : nullptr;
+    AFortPlayerController* const PlayerController = Giver && GameplayActorClass && Giver->IsA(GameplayActorClass) && !IsConsumableActor(Giver) ? Cast<AFortPlayerController>(InventoryOwner) : nullptr;
     if (!PlayerController || !ItemDefinition || NumberToGive <= 0 || !AFortGameModeAthena::GetCurrent(PlayerController))
     {
         return false;
@@ -1186,16 +1194,16 @@ static bool SwapForGivingActor(const UObject* Giver, UObject* InventoryOwner, UF
 #endif
 }
 
-// An ability gives a player an item there is no room for (GA_Athena_Fireflies_Grant's jar): it drops at the pawn instead of
-// lying past the backpack, where Battle Royale shows nothing. Best guess, the give's body is cut (21.40 0x149EE8BD0). Epic
+// An ability (GA_Athena_Fireflies_Grant's jar) or a foraged item's actor gives a player an item there is no room for: it drops
+// at the pawn instead of lying past the backpack, where Battle Royale shows nothing. Best guess, the give's body is cut (21.40 0x149EE8BD0). Epic
 // likely asked CountInventoryOverflowFromAddingItem (13.40 0x294BA30), whose IsItemDescriptionAllowedInOverflow (21.40's
 // name, 13.40 0x1F44D50) refuses a weapon or consumable while the held item can't be replaced (the pickaxe). While it can,
 // bDropCurrentItemOnOverflow, on by default, suggests that Epic dropped the held item; here it stays, as the player asked
 // for no swap. A gadget is its ability's own equipment (the Shadow Bomb's) and stays past the backpack.
-static bool DropsAbilityGiveOverflow(const UObject* Giver, UObject* InventoryOwner, UFortWorldItemDefinition* ItemDefinition, int32_t NumberToGive)
+static bool DropsGiveOverflow(const UObject* Giver, UObject* InventoryOwner, UFortWorldItemDefinition* ItemDefinition, int32_t NumberToGive)
 {
 #if WITH_SERVER_CODE
-    const AFortPlayerController* const PlayerController = Cast<UGameplayAbility>(Giver) ? Cast<AFortPlayerController>(InventoryOwner) : nullptr;
+    const AFortPlayerController* const PlayerController = Cast<UGameplayAbility>(Giver) || IsConsumableActor(Giver) ? Cast<AFortPlayerController>(InventoryOwner) : nullptr;
     return PlayerController && PlayerController->MyFortPawn && AFortGameModeAthena::GetCurrent(PlayerController)
         && ItemDefinition && !Cast<UFortGadgetItemDefinition>(ItemDefinition) && UFortWorldItemDefinition::HasForceStayInOverflow()
         && ItemDefinition->bInventorySizeLimited && !ItemDefinition->bForceIntoOverflow && !ItemDefinition->bForceStayInOverflow
@@ -1234,7 +1242,7 @@ DEFINE_FUNCTION(UFortKismetLibrary::execGiveItemToInventoryOwner)
     P_NATIVE_BEGIN;
     const bool bSwapped = SwapForGivingActor(P_STACK.Object, Z_Param_InventoryOwner.GetObject(), Z_Param_ItemDefinition, Z_Param_NumberToGive, Z_Param_ItemLevel);
     GiveItemToInventoryOwner(Z_Param_InventoryOwner, Z_Param_ItemDefinition, Z_Param_NumberToGive, Z_Param_bNotifyPlayer, Z_Param_ItemLevel,
-        GivesLoadedWeapons(Z_Param_InventoryOwner.GetObject()), DropsAbilityGiveOverflow(P_STACK.Object, Z_Param_InventoryOwner.GetObject(), Z_Param_ItemDefinition, Z_Param_NumberToGive),
+        GivesLoadedWeapons(Z_Param_InventoryOwner.GetObject()), DropsGiveOverflow(P_STACK.Object, Z_Param_InventoryOwner.GetObject(), Z_Param_ItemDefinition, Z_Param_NumberToGive),
         Z_Param_PickupInstigatorHandle);
     if (bSwapped && AFortPlayerController::FindStaticFunction_ClientEquipItem())
     {

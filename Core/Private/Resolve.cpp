@@ -24904,6 +24904,54 @@ bool Finder::ResolveTryReloadAmmo(UFunction* Reload, ptrdiff_t AmmoCountOffset)
     return false;
 }
 
+bool Finder::FindStrippedWeaponAlterationsCalls(ptrdiff_t InitializedWeaponItemOffset, uintptr_t& OutOnEquipCall, uintptr_t& OutInitWeaponCall)
+{
+    const auto FindOnly = [](const int32_t* Pattern, size_t Length) -> uintptr_t
+    {
+        uintptr_t Found = 0;
+        for (const auto& [Begin, End] : ExecutableSections())
+        {
+            for (uintptr_t Site = FindBytes(Begin, End, Pattern, Length); Site; Site = FindBytes(Site + 1, End, Pattern, Length))
+            {
+                if (Found)
+                {
+                    return 0;
+                }
+                Found = Site;
+            }
+        }
+        return Found;
+    };
+    const int32_t Low = static_cast<int32_t>(InitializedWeaponItemOffset) & 0xFF;
+    const int32_t High = (static_cast<int32_t>(InitializedWeaponItemOffset) >> 8) & 0xFF;
+
+    // 13.00 (CL-13649278 0x2AE537A): test al, bInitializedWeaponItem; je; ...; call 0x2ADE470 (the perks); jmp; or eax, 2;
+    // mov [rdi+flags], eax; jmp; lea r15, [r13+AbilitySystemInterface]; mov rcx, rdi; call. From 13.40 (0x2C8D331) to 15.10
+    // (0x2F51702) the first branch is empty: test al, 1; jne; or eax, 2; the rest is the same.
+    const int32_t OnEquip[] = { 0xA8, 0x01, 0x75, 0x12, 0x83, 0xC8, 0x02, 0x89, 0x87, Low, High, 0x00, 0x00, 0xEB, 0x07, 0x4D, 0x8D, 0xBD, -1, -1, 0x00, 0x00, 0x48, 0x8B, 0xCF, 0xE8 };
+    // InitWeapon's end (13.00 0x2ADEFD3, 13.40 0x2C8677A, 15.10 0x2F4AC50): test dword [rbx+flags],
+    // bCompletedAppliedAlterationsLoad; je; the cosmetics' virtual; lea rax, [the timer's function]; mov [rsp+x], r14d;
+    // mov rcx, rbx; mov [rsp+x], rax; call the weapon's GetWorldTimerManager.
+    const int32_t Initialize[] = { 0xF7, 0x83, Low, High, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x74, 0x22, 0x48, 0x8D, 0x4D, -1, 0xE8, -1, -1, -1, -1, 0x48, 0x8B, 0x03, 0x48, 0x8D, 0x55, -1, 0x48, 0x8B, 0xCB, 0xFF, 0x90, -1, -1,
+        0x00, 0x00, 0x48, 0x8D, 0x4D, -1, 0xE8, -1, -1, -1, -1, 0x48, 0x8D, 0x05, -1, -1, -1, -1, 0x44, 0x89, 0x74, 0x24, -1, 0x48, 0x8B, 0xCB, 0x48, 0x89, 0x44, 0x24, -1, 0xE8 };
+    constexpr size_t OnEquipLength = sizeof(OnEquip) / sizeof(OnEquip[0]);
+    constexpr size_t InitializeLength = sizeof(Initialize) / sizeof(Initialize[0]);
+    const uintptr_t OnEquipSite = FindOnly(OnEquip, OnEquipLength);
+    if (!OnEquipSite)
+    {
+        return false;
+    }
+    const uintptr_t InitializeSite = FindOnly(Initialize, InitializeLength);
+    if (!InitializeSite)
+    {
+        Log::Error(L"Finder: AFortWeapon's perks are stripped from OnEquip (0x{:X}), InitWeapon not found", OnEquipSite - ImageBase());
+        return false;
+    }
+    OutOnEquipCall = OnEquipSite + OnEquipLength - 1;
+    OutInitWeaponCall = InitializeSite + InitializeLength - 1;
+    return true;
+}
+
 // AFortWeapon::UseWeaponDurability (10.40 0x1C66F30, 12.61 0x26AA6A0, 13.00 0x2AF7BE3, 13.20 0x2B92053) ends with the owner's
 // ModDurability(ItemEntryGuid, wear, false): movups xmm, [weapon+ItemEntryGuid]; xor r9d, r9d; movaps xmm2, xmm; call
 // [rax+disp8]. The only such call in 5.41 to 13.20: slot 0xC up to 7.40, 0xD from 8.51, 0xF on 13.00 and 13.20.

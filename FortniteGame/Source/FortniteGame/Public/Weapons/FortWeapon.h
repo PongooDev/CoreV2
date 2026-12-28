@@ -8,6 +8,7 @@
 #include "UObject/Stack.h"
 
 class UAnimMontage;
+class UFortAlterationItemDefinition;
 class UFortWeaponItemDefinition;
 
 // 14.10+.
@@ -68,6 +69,9 @@ public:
     DefineUProperty(FGameplayAbilitySpecHandle, ImpactAbilitySpecHandle)
     DefineUProperty(TArray<FGameplayAbilitySpecHandle>, EquippedAbilityHandles)
     DefineUStructArrayProperty(FFortAbilitySetHandle, EquippedAbilitySetHandles)
+    // The item's perks, from UFortItem::GetActiveAlterations as the weapon takes its item (15.10 0x2F4A7B0).
+    DefineUProperty(TArray<UFortAlterationItemDefinition*>, AppliedAlterations)
+    DefineBitfieldUProperty(bInitializedWeaponItem)
     // 14.10+: the first of a fixed array, one for each EFortWeaponAbilityRemovalReason. Nothing in the build reads it.
     DefineUProperty(EFortWeaponAbilityRemovalPolicy, GrantedAbilityRemovalPolicy)
     DefineBitfieldUProperty(bPendingDestroyDueToDurability)
@@ -90,6 +94,9 @@ public:
     static void HookNatives();
     // Takes back what OnEquip gave the owner's ability system (14.10+, see HookAbilityRemoval; Epic's name isn't known).
     void RemoveGrantedAbilities(EFortWeaponAbilityRemovalReason Reason);
+    // Gives the owner's ability system what the weapon's perks do (empty from 13.40 to 21.40, see
+    // HookInitAlterationAbilities).
+    void InitAlterationAbilities();
     void DestroyedDueToDurability();
     bool IsPendingDestroyDueToDurability() const;
     void SetPendingDestroyDueToDurability();
@@ -104,6 +111,12 @@ public:
 private:
     static Reflection::FMemberInfo& PendingDestroyDueToDurabilityMember();
     static void HookAbilityRemoval();
+    static void HookInitAlterationAbilities();
+    // What OnEquip and InitWeapon call after the places the perks were given from, and what the calls run instead.
+    static inline bool (*OnEquipAfterAlterations)(AFortWeapon* This) = nullptr;
+    static inline void* (*InitWeaponAfterAlterations)(AFortWeapon* This) = nullptr;
+    static bool OnEquipInitAlterationAbilities(AFortWeapon* This);
+    static void* InitWeaponInitAlterationAbilities(AFortWeapon* This);
     bool ShouldRemoveGrantedAbilities(EFortWeaponAbilityRemovalReason Reason) const;
     // AFortWeapon::ClearMobileProjectileTrajectory (Core's name for it), and what its calls in OnUnEquip and EndPlay run instead.
     static inline void (*ClearMobileProjectileTrajectory)(AFortWeapon* This) = nullptr;

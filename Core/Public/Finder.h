@@ -1342,6 +1342,9 @@ namespace Finder
     bool ResolveWeaponEquipEndLive(ptrdiff_t CurrentWeaponOffset, ptrdiff_t EquipAnimationOffset);
     bool ResolveWeaponAmmoLive(ptrdiff_t AmmoCountOffset, ptrdiff_t ItemEntryGuidOffset);
     bool ResolveTryReloadAmmo(UFunction* Reload, ptrdiff_t AmmoCountOffset);
+    // The calls in AFortWeapon::OnEquip and InitWeapon right after the places the weapon's perks' ability sets were
+    // given from. False where the build still gives them (up to 13.30) or doesn't have both places.
+    bool FindStrippedWeaponAlterationsCalls(ptrdiff_t InitializedWeaponItemOffset, uintptr_t& OutOnEquipCall, uintptr_t& OutInitWeaponCall);
     bool IsStubFunction(uintptr_t Function);
     // The stub a stripped native that returns a TArray is left with (12.21 0x...5DDDC700, 340 callers): the empty array.
     bool IsEmptyArrayReturn(uintptr_t Function);

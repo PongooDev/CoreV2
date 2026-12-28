@@ -282,10 +282,111 @@ void AFortWeapon::HookAbilityRemoval()
 #endif
 }
 
+void AFortWeapon::InitAlterationAbilities()
+{
+#if WITH_SERVER_CODE
+    // 13.00's body (CL-13649278 0x2ADE470): each perk's set, with the weapon as its source, kept with the sets OnEquip gave,
+    // so they are taken back with them.
+    APawn* const Pawn = Instigator;
+    const TArray<UFortAlterationItemDefinition*>& Alterations = AppliedAlterations;
+    if (Role != ROLE_Authority || !Pawn || !WeaponData || !bInitializedWeaponItem || Alterations.Num() == 0)
+    {
+        return;
+    }
+    // 13.00 keeps this in an unreflected bit beside bInitializedWeaponItem. A weapon that kept its sets while it was put away
+    // has more of them than OnEquip gives, which is the definition's own one.
+    TStructArray<FFortAbilitySetHandle>& SetHandles = EquippedAbilitySetHandles;
+    UFortWeaponItemDefinition* const Definition = WeaponData;
+    if (SetHandles.Num() > (Definition->EquippedAbilitySet.LoadSynchronous() ? 1 : 0))
+    {
+        return;
+    }
+    static UClass* const InterfaceClass = FindObject<UClass>(nullptr, L"/Script/GameplayAbilities.AbilitySystemInterface");
+    void* const Interface = InterfaceClass ? Natives::UObject_GetInterfaceAddress(Pawn, InterfaceClass) : nullptr;
+    if (!Interface)
+    {
+        return;
+    }
+    int32_t NumGiven = 0;
+    for (UFortAlterationItemDefinition* const Alteration : Alterations)
+    {
+        UFortAbilitySet* const AbilitySet = Alteration ? Alteration->AlterationAbilitySet.LoadSynchronous() : nullptr;
+        if (!AbilitySet)
+        {
+            continue;
+        }
+        FFortAbilitySetHandle& Handle = SetHandles.AddDefaulted();
+        UFortKismetLibrary::EquipFortAbilitySet(TScriptInterface<IAbilitySystemInterface>(Pawn, static_cast<IAbilitySystemInterface*>(Interface)), AbilitySet, this, Handle);
+        ++NumGiven;
+    }
+    static int32_t NumLogged = 0;
+    if (NumGiven > 0 && NumLogged < 10)
+    {
+        ++NumLogged;
+        UE_LOG(LogFortWeapon, Log, TEXT("InitAlterationAbilities: %s gives %s the ability sets of %d of its %d perks (first 10 logged)"), *GetName(), *Pawn->GetName(), NumGiven, Alterations.Num());
+    }
+#endif
+}
+
+bool AFortWeapon::OnEquipInitAlterationAbilities(AFortWeapon* This)
+{
+    This->InitAlterationAbilities();
+    return OnEquipAfterAlterations(This);
+}
+
+void* AFortWeapon::InitWeaponInitAlterationAbilities(AFortWeapon* This)
+{
+    // Equipped before it had its item, which it takes once its data is loaded. The build still asks for the pawn's
+    // CurrentWeapon here (15.10 0x2F4ABB9), for a log line.
+    AFortPawn* const Pawn = Cast<AFortPawn>(static_cast<APawn*>(This->Instigator));
+    if (Pawn && Pawn->CurrentWeapon == This)
+    {
+        This->InitAlterationAbilities();
+    }
+    return InitWeaponAfterAlterations(This);
+}
+
+void AFortWeapon::HookInitAlterationAbilities()
+{
+#if WITH_SERVER_CODE
+    // 13.40 (CL-14113327) to 15.10 compiled the perks' ability sets out of OnEquip (13.40 0x2C8D331, 15.10 0x2F51702) and
+    // InitWeapon (13.00 0x2ADEFA9, 15.10 0x2F4AB92), whichever comes last: a weapon's perks were shown and did
+    // nothing. The code around them is all still there, so the next call in each gives them first.
+    // A placed trap's (15.10 0x23E18F0) and a defender's own are the game's.
+    if (!StaticClass() || !UFortAlterationItemDefinition::StaticClass() || !Member_bInitializedWeaponItem.IsAvailable() || OnEquipAfterAlterations)
+    {
+        return;
+    }
+    uintptr_t OnEquipCall = 0;
+    uintptr_t InitializeCall = 0;
+    if (!Finder::FindStrippedWeaponAlterationsCalls(Member_bInitializedWeaponItem.GetOffsetChecked(), OnEquipCall, InitializeCall))
+    {
+        return;
+    }
+    if (!Natives::UObject_GetInterfaceAddress)
+    {
+        Finder::ResolveSpottingLive(FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortSpottableActorInterface"));
+    }
+    if (!Member_AppliedAlterations.IsAvailable() || !UFortWeaponItemDefinition::HasEquippedAbilitySet() || !Member_EquippedAbilitySetHandles.IsAvailable() || !UFortAlterationItemDefinition::HasAlterationAbilitySet() || !FFortAbilitySetHandle::StaticStruct()
+        || !UFortKismetLibrary::FindStaticFunction_EquipFortAbilitySet() || !Natives::UObject_GetInterfaceAddress || !AFortPawn::HasCurrentWeapon())
+    {
+        UE_LOG(LogFortWeapon, Error, TEXT("Finder: AFortWeapon's perks are stripped and not restored (a member is missing)"));
+        return;
+    }
+    OnEquipAfterAlterations = reinterpret_cast<decltype(OnEquipAfterAlterations)>(Finder::RelativeTarget(OnEquipCall, 1, 5));
+    InitWeaponAfterAlterations = reinterpret_cast<decltype(InitWeaponAfterAlterations)>(Finder::RelativeTarget(InitializeCall, 1, 5));
+    const bool bOnEquip = Hooks::RedirectCall(L"AFortWeapon::OnEquip InitAlterationAbilities", reinterpret_cast<uint8_t*>(OnEquipCall), reinterpret_cast<void*>(&OnEquipInitAlterationAbilities));
+    const bool bInitialize = Hooks::RedirectCall(L"AFortWeapon::InitWeapon InitAlterationAbilities", reinterpret_cast<uint8_t*>(InitializeCall), reinterpret_cast<void*>(&InitWeaponInitAlterationAbilities));
+    UE_LOG(LogFortWeapon, Log, TEXT("Finder: AFortWeapon's perks are stripped, restored in OnEquip (0x%llX: %s) and InitWeapon (0x%llX: %s)"),
+        static_cast<unsigned long long>(OnEquipCall - Finder::ImageBase()), bOnEquip ? TEXT("yes") : TEXT("no"), static_cast<unsigned long long>(InitializeCall - Finder::ImageBase()), bInitialize ? TEXT("yes") : TEXT("no"));
+#endif
+}
+
 void AFortWeapon::HookNatives()
 {
 #if WITH_SERVER_CODE
     HookAbilityRemoval();
+    HookInitAlterationAbilities();
     // Its exec is shared with other stubs, so the UFunction gets its own native.
     UFunction* const Function = FindStaticFunction_TryReloadAmmoFromAbility();
     if (!Function || !Finder::ExecRunsStub(Function))

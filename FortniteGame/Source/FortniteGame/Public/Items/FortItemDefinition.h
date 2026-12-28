@@ -285,6 +285,16 @@ private:
     static void OnItemCountRemovedHK(UFortNeverPersistItemDefinition* This, IFortInventoryOwnerInterface* InventoryOwner, int32_t Count);
 };
 
+// A perk of a weapon or trap. Where it isn't a soft pointer the member isn't there for Core.
+class UFortAlterationItemDefinition : public UFortItemDefinition
+{
+    DefineUnrealClass(UFortAlterationItemDefinition, FortniteGame)
+
+public:
+    DefineUProperty(TAssetPtr<UFortAbilitySet>, AlterationAbilitySet)
+    static bool HasAlterationAbilitySet() { return Member_AlterationAbilitySet.IsAvailable(); }
+};
+
 class UFortGadgetItemDefinition : public UFortWorldItemDefinition
 {
     DefineUnrealClass(UFortGadgetItemDefinition, FortniteGame)
@@ -513,6 +523,9 @@ public:
     // 13.20+: the character parts whoever holds it wears (14.40's Repulsors: the gauntlets).
     DefineUProperty(TArray<UCustomCharacterPart*>, EquippedCharacterParts)
     static bool HasEquippedCharacterParts() { return Member_EquippedCharacterParts.IsAvailable(); }
+    // The ability set its holder has while it is equipped.
+    DefineUProperty(TAssetPtr<UFortAbilitySet>, EquippedAbilitySet)
+    static bool HasEquippedAbilitySet() { return Member_EquippedAbilitySet.IsAvailable(); }
     bool UsesPhantomReserveAmmo() const { return Member_bUsesPhantomReserveAmmo.IsAvailable() && bUsesPhantomReserveAmmo; }
 
     // The magazine of the weapon's stats row (FFortBaseWeaponStats::ClipSize), 0 without one.

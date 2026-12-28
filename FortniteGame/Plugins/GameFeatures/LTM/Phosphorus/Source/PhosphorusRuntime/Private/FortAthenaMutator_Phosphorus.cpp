@@ -30,6 +30,7 @@
 #include "Math/Transform.h"
 #include "Math/UnrealMathUtility.h"
 #include "Natives.h"
+#include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
@@ -138,7 +139,31 @@ static float RandomRange(float Min, float Max)
 }
 
 #if WITH_SERVER_CODE
-// Best guess: a round's loadout is a new one (the mode's loadout mutator gives one with every pawn) and nothing of the last
+// OnRoundAdvanced's for the mode's loadout mutator, whose binding is stripped (15.10: AFortAthenaMutator_InventoryOverride_Phosphorus::
+// OnAllGameplayModifiersRegistered is empty). SaveRoundNumber is intact (0xFA6270): in round 0 its FortGameStateAthena_
+// GetInventoryOverride (0xFA4880) leaves a player the loadout they had in the warmup, unless
+// bEnableRandomizingLoadoutsOnFirstRound, and from then on takes the base's, which is the one drawn for everyone. Best guess:
+// each round after the first draws another; only the base's BeginPlay (0x226A8D0) still does.
+static void AdvanceLoadoutRound(AFortAthenaMutator_Phosphorus* Mutator, int32_t Round)
+{
+    AFortAthenaMutator_InventoryOverride* const LoadoutMutator = AFortAthenaMutator_InventoryOverride::GetActiveLoadoutMutator(GameStateOf(Mutator));
+    UClass* const RoundLoadoutClass = FindObject<UClass>(nullptr, L"/Script/PhosphorusRuntime.FortAthenaMutator_InventoryOverride_Phosphorus");
+    UFunction* const SaveRoundNumber = FindObject<UFunction>(nullptr, L"/Script/PhosphorusRuntime.FortAthenaMutator_InventoryOverride_Phosphorus:SaveRoundNumber");
+    if (!LoadoutMutator || !RoundLoadoutClass || !SaveRoundNumber || !reinterpret_cast<UObject*>(LoadoutMutator)->IsA(RoundLoadoutClass))
+    {
+        return;
+    }
+    Reflection::FParams Params(SaveRoundNumber);
+    Params.Set(L"Mutator", reinterpret_cast<UObject*>(Mutator));
+    Params.Set(L"Round", Round);
+    Params.Call(reinterpret_cast<UObject*>(LoadoutMutator));
+    if (Round > 0)
+    {
+        LoadoutMutator->SelectRandomLoadoutForAll();
+    }
+}
+
+// Best guess: a round's loadout is a new one (AdvanceLoadoutRound) and nothing of the last
 // round stays, but the pickaxe and what the playlist gives besides.
 static void ResetPlayerInventory(AFortAthenaMutator_Phosphorus* Mutator, AFortPlayerControllerAthena* Player)
 {
@@ -279,6 +304,7 @@ void AFortAthenaMutator_Phosphorus::AdvanceRound()
     // The clients show a round's end once CurrentRound is past the last one they showed, which starts at -1.
     CurrentRound = CurrentRound + 1;
     ProcessEvent(FindStaticFunction_OnRep_CurrentRound(), nullptr);
+    AdvanceLoadoutRound(this, CurrentRound);
     RoundWinningTeamNum = 0;
     if (PhosphorusPhase != EPhosphorusPhase::RoundSetup)
     {

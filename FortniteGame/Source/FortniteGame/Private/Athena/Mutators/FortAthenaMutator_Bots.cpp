@@ -286,7 +286,7 @@ void AFortAthenaMutator_Bots::ApplyMatchAverageMMR(const FJsonObject* MatchOptio
         OverrideMMR->SetWithCurrentPriority(1);
         CoreValue = OverrideMMRValue->GetInt();
         bCoreSet = true;
-        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: the match's average MMR is %d, its assignment's (match.option.averageMMR, the party leader's; Phoebe.OverrideMMR %d)"), CoreValue,
+        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: the match's average MMR is %d, its assignment's (match.option.averageMMR; Phoebe.OverrideMMR %d)"), CoreValue,
             OverrideMMR->GetInt());
         return;
     }

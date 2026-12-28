@@ -4204,15 +4204,19 @@ static UDataTable* RolledLootTable(const FDefaultLootRows& Defaults, UDataTable*
     return Table;
 }
 
-// Adds back the default rows whose key (a tier row's TierGroup, a package row's LootPackageID) Table has no row of.
+// Adds back the default rows whose key (a tier row's TierGroup, a package row's LootPackageID) Table has no row of, but LeftOut's.
 template <class RowType, class KeyOf>
-static int32_t MergeDefaultRows(const FDefaultLootRows& Defaults, UDataTable* Table, KeyOf Key)
+static int32_t MergeDefaultRows(const FDefaultLootRows& Defaults, UDataTable* Table, KeyOf Key, FName LeftOut = FName())
 {
     if (!Table || static_cast<UScriptStruct*>(Table->RowStruct) != Defaults.Struct)
     {
         return 0;
     }
     TSet<FName> Present;
+    if (!LeftOut.IsNone())
+    {
+        Present.Add(LeftOut);
+    }
     for (auto& Pair : Table->GetRowMap())
     {
         Present.Add(Key(*reinterpret_cast<RowType*>(Pair.Value)));
@@ -4233,8 +4237,37 @@ static int32_t MergeDefaultRows(const FDefaultLootRows& Defaults, UDataTable* Ta
     return Added;
 }
 
+// The Helicarrier's 136 spawners (Tiered_Athena_FloorLoot_Warmup) roll Loot_AthenaFloorLoot_Warmup. Marvel Knockout's own table
+// (14.60 OverrideLootTierData_Cobalt) has no row of it, and its Loot_AthenaFloorLoot weighs 0: no floor loot anywhere.
+static FName WarmupGroupLeftOut(const AFortGameModeAthena* GameMode, UDataTable* TierTable)
+{
+#if WITH_SERVER_CODE
+    if (!TierTable || static_cast<UScriptStruct*>(TierTable->RowStruct) != DefaultTierRows.Struct || !AFortAthenaMutator_CobaltHighTower::GetCurrent(GameMode))
+    {
+        return FName();
+    }
+    static const FName FloorLoot(L"Loot_AthenaFloorLoot");
+    bool bHasFloorLoot = false;
+    for (auto& Pair : TierTable->GetRowMap())
+    {
+        const FFortLootTierData* const Row = reinterpret_cast<const FFortLootTierData*>(Pair.Value);
+        if (static_cast<FName>(Row->TierGroup) == FloorLoot)
+        {
+            if (static_cast<float>(Row->Weight) > 0.0f)
+            {
+                return FName();
+            }
+            bHasFloorLoot = true;
+        }
+    }
+    return bHasFloorLoot ? FName(L"Loot_AthenaFloorLoot_Warmup") : FName();
+#else
+    return FName();
+#endif
+}
+
 // PlaylistTables: the playlist's own loot tables (PlaylistLootTables).
-static void MergeDefaultLootRows(int32_t PlaylistId, const TPair<UDataTable*, UDataTable*>& PlaylistTables)
+static void MergeDefaultLootRows(const AFortGameModeAthena* GameMode, int32_t PlaylistId, const TPair<UDataTable*, UDataTable*>& PlaylistTables)
 {
     if (!MergesDefaultLootRows())
     {
@@ -4250,7 +4283,7 @@ static void MergeDefaultLootRows(int32_t PlaylistId, const TPair<UDataTable*, UD
         }
     }
     const int32_t Tiers = MergeDefaultRows<FFortLootTierData>(DefaultTierRows, TierTable,
-        [](FFortLootTierData& Row) { return static_cast<FName>(Row.TierGroup); });
+        [](FFortLootTierData& Row) { return static_cast<FName>(Row.TierGroup); }, WarmupGroupLeftOut(GameMode, TierTable));
     if (Tiers > 0)
     {
         for (auto& Pair : TierTable->GetRowMap())
@@ -4549,7 +4582,7 @@ static void ApplyMatchPlaylist(AFortGameModeAthena* Athena)
     Athena->ApplyPlaylistDataTables();
     RestoreRangedWeaponRows(PlaylistId);
     const TPair<UDataTable*, UDataTable*> Tables = PlaylistLootTables(Athena, PlaylistId);
-    MergeDefaultLootRows(PlaylistId, Tables);
+    MergeDefaultLootRows(Athena, PlaylistId, Tables);
     if (AFortGameMode::HasLootDataTables() && (Tables.Key || Tables.Value))
     {
         UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the loot rolls read playlist %d's own tables (%s, %s), the game mode's GetLootTierDataTables and GetLootPackageDataTables give them"), PlaylistId,
@@ -5078,7 +5111,7 @@ void AFortGameModeAthena::ApplyPlaylistDataTablesOnce()
     TablesLoot = PlaylistLootTables(this, TablesPlaylistId);
     if (TablesPlaylistId >= 0)
     {
-        MergeDefaultLootRows(TablesPlaylistId, TablesLoot);
+        MergeDefaultLootRows(this, TablesPlaylistId, TablesLoot);
     }
     const auto [LootTierData, LootPackages] = TablesLoot;
     UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the world's loot tables are %s (%s, %s)"), TablesPlaylistId >= 0 ? *FString::Printf(TEXT("playlist %d's"), TablesPlaylistId)

@@ -2191,6 +2191,9 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\STW\FortGameStateBoss.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\STW</Filter>
     </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\STW\FortPlayerStateEndless.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\STW</Filter>
+    </ClInclude>
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\UI\AthenaHUDContext.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\UI</Filter>
     </ClInclude>
@@ -3177,6 +3180,9 @@
       <Filter>FortniteGame\Source\FortniteGame\Private\STW</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\STW\FortGameStateBoss.cpp">
+      <Filter>FortniteGame\Source\FortniteGame\Private\STW</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\STW\FortPlayerStateEndless.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\STW</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\UI\AthenaHUDContext.cpp">

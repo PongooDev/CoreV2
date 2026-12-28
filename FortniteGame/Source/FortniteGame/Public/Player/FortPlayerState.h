@@ -24,6 +24,7 @@ class EFortReplicatedStat
     DefineUEnumValue(StoneGathered)
     DefineUEnumValue(MetalGathered)
     DefineUEnumValue(Deaths)
+    DefineUEnumValue(BluGloActivity)
     DefineUEnumValue(BuildingsBuilt)
     DefineUEnumValue(BuildingsBuilt_Wood)
     DefineUEnumValue(BuildingsBuilt_Stone)

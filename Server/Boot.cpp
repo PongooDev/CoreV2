@@ -166,6 +166,7 @@
 #include "Player/FortControllerComponent_Ghost.h"
 #include "Player/FortControllerComponent_Interaction.h"
 #include "STW/FortGameStateBoss.h"
+#include "STW/FortPlayerStateEndless.h"
 #include "Player/FortCheatManager.h"
 #include "Player/FortHostCommands.h"
 #include "Player/FortControllerComponent_Aircraft.h"
@@ -869,6 +870,8 @@ static void InstallHooks()
         }
         // The Storm King's fight reports (Mission_DUDEBRO).
         AFortGameStateBoss::HookNatives();
+        // Frostnite: the score for putting BluGlo in the Burner.
+        AFortPlayerStateEndless::HookNatives();
         // The dungeons' ghosts (Mission_Starlight).
         UFortControllerComponent_Ghost::HookNatives();
         if (Configuration::Get().IsBattleRoyale())

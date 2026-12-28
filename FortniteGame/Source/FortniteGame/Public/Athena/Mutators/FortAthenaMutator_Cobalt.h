@@ -17,6 +17,7 @@ class UFortAthenaCustomTimeDilationManager;
 class AController;
 class AFortAthenaMutator_Cobalt;
 class AFortPlayerController;
+class AFortPlayerPawnAthena;
 class AFortAthenaMutator_SynchronizedTeleport;
 class AFortGameStateAthena;
 class AFortPlayerStateAthena;
@@ -197,7 +198,8 @@ public:
     void IncrementActiveRound();
     // Core's names: the stripped code behind ResetPlayerInventoryBetweenRounds and NextSupplyDropSpawnTime.
     void ResetPlayerInventory(AController* Controller) const;
-    static void ClearClientPowerCancelTag(AFortPlayerController* PlayerController);
+    static void ClearClientPowerCancelTag(AFortPlayerController* PlayerController, float StepSeconds = 0.4f);
+    static void BindPowerCancelTagClearing(AFortPlayerPawnAthena* Pawn);
     void ScheduleSupplyDrop(FCobaltCombatStormShieldDataEntry& Entry);
     void SpawnSupplyDrop(AAthenaCobaltStormShield* Shield);
     int32_t GetFinalRoundIndex() const;

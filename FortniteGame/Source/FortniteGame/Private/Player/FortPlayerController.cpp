@@ -9,6 +9,7 @@
 #include "Athena/FortPlayerControllerAthenaXPComponent.h"
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
+#include "Athena/Mutators/FortAthenaMutator_Cobalt.h"
 #include "Abilities/FortPlayerAttrSet.h"
 #include "Abilities/GameplayAbility.h"
 #include "AbilitySystemBlueprintLibrary.h"
@@ -745,6 +746,7 @@ void AFortPlayerController::Possess(APawn* InPawn)
     {
         AthenaPawn->BindPlayerStartDBNO();
         AthenaPawn->BindMedConsumableCueForDrinker();
+        AFortAthenaMutator_Cobalt::BindPowerCancelTagClearing(AthenaPawn);
     }
 
     // Battle Royale: the match hears when this pawn dies and when the player leaves (their results), and a player the

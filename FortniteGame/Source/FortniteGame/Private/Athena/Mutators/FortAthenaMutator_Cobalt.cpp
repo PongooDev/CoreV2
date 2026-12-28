@@ -1031,10 +1031,10 @@ static FActiveGameplayEffect* FindActiveEffect(UAbilitySystemComponent* AbilityS
 // Spec.DynamicGrantedTags off its counts (0xA63DA0), but counts them on only as the effect arrives (0xA2F740), not as it
 // changes. So the punch's own block effect goes on, gets the tag once the client has it, and is taken off. A count
 // doesn't go under 0, so a client without the leftover loses nothing.
-void AFortAthenaMutator_Cobalt::ClearClientPowerCancelTag(AFortPlayerController* PlayerController)
+// StepSeconds is the time for the client to get each step by itself; the effect lasts 1 s and blocks the powers as long as it is on.
+void AFortAthenaMutator_Cobalt::ClearClientPowerCancelTag(AFortPlayerController* PlayerController, float StepSeconds)
 {
 #if WITH_SERVER_CODE
-    constexpr float StepSeconds = 0.4f; // Time for the client to get each step by itself; the effect lasts 1 s.
     AFortPlayerState* const PlayerState = PlayerController ? Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState))) : nullptr;
     UAbilitySystemComponent* const AbilitySystem = PlayerState ? static_cast<UAbilitySystemComponent*>(PlayerState->AbilitySystemComponent) : nullptr;
     UWorld* const World = PlayerController ? PlayerController->GetWorld() : nullptr;
@@ -1082,6 +1082,64 @@ void AFortAthenaMutator_Cobalt::ClearClientPowerCancelTag(AFortPlayerController*
             UE_LOG(LogFortCobalt, Log, TEXT("Marvel Knockout: %s's client is told to take a left-over Granted.Athena.Power.Cancel off (changed %d, removed %d)"), *Owner->GetName(), bChanged ? 1 : 0, bRemoved ? 1 : 0);
         }
     }), StepSeconds * 2.0f, false);
+#endif
+}
+
+#if WITH_SERVER_CODE
+// The ability systems BindPowerCancelTagClearing has bound (a player's lives on the player state and outlasts their pawns).
+static TArray<TWeakObjectPtr<UAbilitySystemComponent>> PowerCancelTagAbilitySystems;
+#endif
+
+// Core's, for #1247: the fist's 0.3 s timer goes with the fist, so a client whose fist is destroyed sooner keeps the tag without a
+// death too. The hit puts GE_HighTower_Vertigo_Punch_Damage on its victim (GA_Hightower_Vertigo_Punch's effect container), and the
+// clearing starts there. Its steps are short, so the powers are blocked for about as long as the hit blocks them anyway.
+void AFortAthenaMutator_Cobalt::BindPowerCancelTagClearing(AFortPlayerPawnAthena* Pawn)
+{
+#if WITH_SERVER_CODE
+    // The Marvel powers' builds, 14.10 on.
+    static UClass* const HighTowerClass = FindObject<UClass>(nullptr, L"/Script/HighTowerCobaltRuntime.FortAthenaMutator_CobaltHighTower");
+    UAbilitySystemComponent* const AbilitySystem = Pawn && HighTowerClass ? static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent) : nullptr;
+    if (!AbilitySystem || !UAbilitySystemComponent::HasOnGameplayEffectApplied() || !UAbilitySystemComponent::HasAvatarActor() || !FActiveGameplayEffectsContainer::HasGameplayEffects())
+    {
+        return;
+    }
+    for (int32_t Index = PowerCancelTagAbilitySystems.Num() - 1; Index >= 0; --Index)
+    {
+        UAbilitySystemComponent* const Bound = PowerCancelTagAbilitySystems[Index].Get();
+        if (Bound == AbilitySystem)
+        {
+            return;
+        }
+        if (!Bound)
+        {
+            PowerCancelTagAbilitySystems.RemoveAtSwap(Index);
+        }
+    }
+    const TWeakObjectPtr<UAbilitySystemComponent> WeakAbilitySystem(AbilitySystem);
+    const FDelegateHandle Handle = AbilitySystem->OnGameplayEffectAppliedDelegateToSelf.AddLambda(
+        [WeakAbilitySystem](UAbilitySystemComponent*, const FGameplayEffectSpec& Spec, FActiveGameplayEffectHandle)
+        {
+            static const FName PunchDamageName(L"GE_HighTower_Vertigo_Punch_Damage_C");
+            UObject* const Def = reinterpret_cast<UObject*>(static_cast<UGameplayEffect*>(Spec.Def));
+            UAbilitySystemComponent* const Target = Def && Def->GetClass()->GetFName() == PunchDamageName ? WeakAbilitySystem.Get() : nullptr;
+            APawn* const Victim = Target ? Cast<APawn>(reinterpret_cast<UObject*>(static_cast<AActor*>(Target->AvatarActor))) : nullptr;
+            AFortPlayerController* const Controller = Victim ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(Victim->Controller))) : nullptr;
+            UWorld* const World = Controller ? Controller->GetWorld() : nullptr;
+            if (!World)
+            {
+                return;
+            }
+            // Not from here: the hit's effect is still being applied.
+            const TWeakObjectPtr<AFortPlayerController> WeakController(Controller);
+            World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakController]()
+            {
+                ClearClientPowerCancelTag(WeakController.Get(), 0.2f);
+            }));
+        });
+    if (Handle.IsValid())
+    {
+        PowerCancelTagAbilitySystems.Add(WeakAbilitySystem);
+    }
 #endif
 }
 

@@ -157,6 +157,7 @@
 #include "Pawns/FortMovementComp_GroundSpline.h"
 #include "Athena/Mutators/FortAthenaMutator_Uranium.h"
 #include "Athena/Mutators/FortAthenaMutator_RespawnWave.h"
+#include "Athena/Mutators/FortAthenaMutator_MarkerUtilities.h"
 #include "Athena/Mutators/FortAthenaMutator_RoundHelper.h"
 #include "Athena/Mutators/FortAthenaMutator_SpecialEvent.h"
 #include "Athena/Mutators/RegisterWithMutatorComponent.h"
@@ -937,6 +938,8 @@ static void InstallHooks()
             AFortAthenaMutator_Cobalt::HookVTables();
             // 12.60 to 14.20's Operation: Infiltration: its rounds.
             AFortAthenaMutator_RoundHelper::HookNatives();
+            // Score Royale: the best teams' players on every map.
+            AFortAthenaMutator_MarkerUtilities::HookNatives();
             // 13.40+: Knockout: Shuffle's random loadouts.
             AFortAthenaMutator_InventoryOverride::HookNatives();
             // 9.00+ deploy-to-vehicle mutators (9.30's Storm Chasers Driftboard): the bus jump's vehicle and its seating (#728).

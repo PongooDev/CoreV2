@@ -8,6 +8,7 @@
 class AActor;
 class UAbilitySystemComponent;
 struct FGameplayEffectContextHandle;
+struct FGameplayEventData;
 struct FHitResult;
 
 class UAbilitySystemBlueprintLibrary : public UObject
@@ -17,8 +18,11 @@ class UAbilitySystemBlueprintLibrary : public UObject
     DefineUFunction(EvaluateAttributeValueWithTags)
     DefineUFunction(EvaluateAttributeValueWithTagsAndBase)
     DefineUFunction(EffectContextGetHitResult)
+    DefineUFunction(SendGameplayEventToActor)
 
 public:
+    // FillPayload gets the empty payload of the call (Epic's takes it by value; Core doesn't know its size).
+    static void SendGameplayEventToActor(AActor* Actor, const FGameplayTag& EventTag, TFunctionRef<void(FGameplayEventData&)> FillPayload);
     // Runs Function on the context's hit (an empty one when it has none), which lives only as long as the call.
     static void EffectContextGetHitResult(const FGameplayEffectContextHandle& EffectContext, TFunctionRef<void(const FHitResult&)> Function);
     static bool HasEffectContextGetHitResult() { return StaticClass() && FindStaticFunction_EffectContextGetHitResult(); }

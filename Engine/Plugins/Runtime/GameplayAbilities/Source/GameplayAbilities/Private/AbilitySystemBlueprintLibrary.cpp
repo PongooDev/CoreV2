@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "AbilitySystemBlueprintLibrary.h"
+#include "Abilities/GameplayAbilityTypes.h"
 #include "AbilitySystemComponent.h"
 #include "ReflectionParams.h"
 #include "UObject/Class.h"
@@ -156,6 +157,19 @@ static void SetAttributeParam(Reflection::FParams& Params, const FGameplayAttrib
         return;
     }
     Params.CopyStruct(L"Attribute", &Attribute);
+}
+
+void UAbilitySystemBlueprintLibrary::SendGameplayEventToActor(AActor* Actor, const FGameplayTag& EventTag, TFunctionRef<void(FGameplayEventData&)> FillPayload)
+{
+    UFunction* const Send = StaticClass() ? FindStaticFunction_SendGameplayEventToActor() : nullptr;
+    Reflection::FParams Params(Send, true);
+    FGameplayEventData* const Payload = Send ? static_cast<FGameplayEventData*>(Params.GetAddress(L"Payload")) : nullptr;
+    if (!Payload || EventTag.TagName.IsNone() || !Params.Set(L"Actor", Actor) || !Params.Set(L"EventTag", EventTag))
+    {
+        return;
+    }
+    FillPayload(*Payload);
+    Params.Call(StaticClass()->GetDefaultObject());
 }
 
 UAbilitySystemComponent* UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(AActor* Actor)

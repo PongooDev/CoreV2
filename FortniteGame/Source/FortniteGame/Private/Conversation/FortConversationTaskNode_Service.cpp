@@ -1,5 +1,7 @@
 #include "pch.h"
 #include "Conversation/FortConversationTaskNode.h"
+#include "Abilities/GameplayAbilityTypes.h"
+#include "AbilitySystemBlueprintLibrary.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/AthenaMarkerComponent.h"
 #include "Athena/FortPlayerControllerAthena.h"
@@ -379,6 +381,15 @@ FConversationTaskResult UFortConversationTaskNode_DuelNPC::ExecuteTaskNode_Imple
     }
     UFortAffiliationFunctionLibrary::ChangeAttitudeBetweenActors(reinterpret_cast<UObject*>(Character), Character, reinterpret_cast<AActor*>(Challenger), EFortFactionAttitude::GetHostile());
     UE_LOG(LogFortConversation, Log, TEXT("%s duels %s"), *Challenger->GetName(), *Character->GetName());
+    // Best guess at place and order: 21.40's body is stripped too, and nothing left in 15.00 CL-14835335 or 15.10 CL-15014719
+    // reads the native tag Event.Tandem.Duel.BounceBack. It is the only trigger of GAB_Tandem_KnockbackPlayers, which every
+    // character holds (GAS_Tandem): that throws every player near it, the challenger too, but no Pawn.Athena.NPC, away
+    // from the payload's Instigator, which has to be a pawn. Who is hostile makes no difference to it.
+    UAbilitySystemBlueprintLibrary::SendGameplayEventToActor(Character, FGameplayTag{ FName(L"Event.Tandem.Duel.BounceBack", FNAME_Find) }, [&](FGameplayEventData& Payload)
+    {
+        Payload.Instigator = Character;
+        Payload.Target = reinterpret_cast<AActor*>(Challenger);
+    });
     SendServiceStatEvent(Player, L"Athena.Quests.TandemService.Duel");
     return AdvanceConversation();
 }

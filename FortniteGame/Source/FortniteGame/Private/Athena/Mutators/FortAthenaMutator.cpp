@@ -355,6 +355,58 @@ bool AFortAthenaMutator_TDM::HasUpdateTeamScore()
     return Natives::AFortAthenaMutator_TDM_UpdateTeamScoreIndex >= 0;
 }
 
+void AFortAthenaMutator_TDM::GiveItemToPlayerCall(AFortPlayerController* PlayerController, UFortWorldItemDefinition* ItemDefinition, int32_t NumberToGive, bool bNotifyPlayer)
+{
+    UFortKismetLibrary::K2_GiveItemToPlayer(PlayerController, ItemDefinition, NumberToGive, bNotifyPlayer);
+}
+
+void AFortAthenaMutator_TDM::HookNatives()
+{
+#if WITH_SERVER_CODE
+    UClass* const MutatorClass = AFortAthenaMutator::StaticClass();
+    UObject* const Default = StaticClass() && MutatorClass ? StaticClass()->GetDefaultObject(false) : nullptr;
+    UObject* const MutatorDefault = Default ? MutatorClass->GetDefaultObject(false) : nullptr;
+    if (!MutatorDefault)
+    {
+        return;
+    }
+    void** const VTable = *reinterpret_cast<void***>(Default);
+    void** const MutatorVTable = *reinterpret_cast<void***>(MutatorDefault);
+    // Of the class's own overrides the one with an empty call that gets false for bNotifyPlayer and a count just returned:
+    // xor r9d, r9d; mov rdx, r64; mov r8d, eax; mov rcx, r64; call.
+    uint8_t* Site = nullptr;
+    int32_t NumSites = 0;
+    for (int32_t Slot = 0x80; Slot < 0x200; ++Slot)
+    {
+        const uintptr_t Entry = reinterpret_cast<uintptr_t>(VTable[Slot]);
+        const uintptr_t Base = reinterpret_cast<uintptr_t>(MutatorVTable[Slot]);
+        if (Base < Finder::TextBegin() || Base >= Finder::TextEnd())
+        {
+            break;
+        }
+        if (Entry == Base || Entry < Finder::TextBegin() || Entry >= Finder::TextEnd() || Finder::FunctionStart(Entry) != Entry)
+        {
+            continue;
+        }
+        for (const auto& [Call, Target] : Finder::DecodedDirectCalls(Entry))
+        {
+            const uint8_t* const Code = reinterpret_cast<const uint8_t*>(Call) - 12;
+            if (Finder::IsStubFunction(Target) && Code[0] == 0x45 && Code[1] == 0x33 && Code[2] == 0xC9 && Code[4] == 0x8B && Code[6] == 0x44 && Code[7] == 0x8B && Code[8] == 0xC0 && Code[10] == 0x8B)
+            {
+                Site = reinterpret_cast<uint8_t*>(Call);
+                ++NumSites;
+            }
+        }
+    }
+    if (NumSites != 1)
+    {
+        UE_LOG(LogFort, Log, TEXT("Team Rumble: no single stripped item grant for who joins late (%d)"), NumSites);
+        return;
+    }
+    Hooks::RedirectCall(L"AFortAthenaMutator_TDM::FortGameModeAthena_OnPostLogin -> UFortKismetLibrary::GiveItemToPlayer", Site, reinterpret_cast<void*>(&GiveItemToPlayerCall));
+#endif
+}
+
 void AFortAthenaMutator_TDM::UpdateTeamScore(int32_t ScoreToAdd, uint8_t Team)
 {
 #if WITH_SERVER_CODE

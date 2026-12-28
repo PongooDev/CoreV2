@@ -918,6 +918,8 @@ static void InstallHooks()
             UAthenaMarkerComponent::HookVTables();
             // 8.40's Air Royale: the mutator's planes and its floating upgrades (#609, #611).
             AFortAthenaMutator_Goose::HookNatives();
+            // Team Rumble's items for who joins late (off unless a config turns it on).
+            AFortAthenaMutator_TDM::HookNatives();
             // 8.50's Endgame: the stone capture, the gauntlet's give, the team loadouts and the death removals.
             AFortAthenaMutator_Ashton::HookNatives();
             // 9.01's Wick's Bounty: the bots' pawns told of as a client's loaded pawn is (the token payout on death).

@@ -188,6 +188,13 @@ public:
     // has none (its OnPostEarnedKill override keeps the score itself).
     static bool HasUpdateTeamScore();
     void UpdateTeamScore(int32_t ScoreToAdd, uint8_t Team);
+
+    // FortGameModeAthena_OnPostLogin (12.61 0x1B0C7D0, 15.10 0x22B3EF0, 21.40 0x149375A20): with the console variable
+    // Fort.LTM.TDM.EnableGrantItemOnJIP (0 unless a config sets it) and bShouldGrantInventoryToNewPlayers, who joins once
+    // the storm is on gets what the player with the most eliminations carries. Its UFortKismetLibrary::GiveItemToPlayer is
+    // stripped (15.10's call 0x22B4105).
+    static void HookNatives();
+    static void GiveItemToPlayerCall(AFortPlayerController* PlayerController, UFortWorldItemDefinition* ItemDefinition, int32_t NumberToGive, bool bNotifyPlayer);
 };
 
 // What an inventory override mutator says about one kind of item (from 6.01).

@@ -24174,6 +24174,24 @@ uint8_t* Finder::VehiclePawnImpactCall(ptrdiff_t IgnoredForDamageOffset, ptrdiff
     return Site;
 }
 
+int32_t Finder::VehicleTryGiveMetalOnHarvestSlot(ptrdiff_t MetalOnHitOffset)
+{
+    // HandleDamaged, for a player's hit (21.40 0x148EE6100 names the call): add rcx, MetalOnHit; call FScalableFloat::GetValue;
+    // cvttss2si r9d, xmm0; mov rcx, interface; call [rax+slot] (15.10 0x208C9E5: slot 0xAE; 13.20 0x1D859F5: slot 0x9E).
+    int32_t Slot = -1;
+    const uint8_t* const Offset = reinterpret_cast<const uint8_t*>(&MetalOnHitOffset);
+    FirstVTableIndexWhere(CdoVTable(L"/Script/FortniteGame.FortAthenaVehicle"), [&Slot, Offset](uintptr_t Entry)
+    {
+        const uintptr_t End = Finder::FunctionEnd(Entry);
+        const uintptr_t Config = End > Entry ? FindInstruction(Entry, End, { 0x48, 0x81, 0xC1, Offset[0], Offset[1], Offset[2], Offset[3] }) : 0;
+        const uintptr_t Metal = Config ? FindInstruction(Config, (std::min)(End, Config + 0x40), { 0xF3, 0x44, 0x0F, 0x2C, 0xC8 }) : 0;
+        const uintptr_t Call = Metal ? FindInstruction(Metal, (std::min)(End, Metal + 0x10), { 0xFF, 0x90, -1, -1, -1, -1 }) : 0;
+        Slot = Call ? VirtualSlot(Call) : -1;
+        return Slot >= 0;
+    });
+    return Slot;
+}
+
 int32_t Finder::VehicleGetImpactDamagePerImpulseSlot(ptrdiff_t ImpactDamagePerImpulseOffset)
 {
     // mov rax, [rcx+FortPhysicsVehicleConfigs]; movss xmm0, [rax+ImpactDamagePerImpulse]; ret (13.00 slot 0x132 0x1D07720).

@@ -6,6 +6,7 @@
 #include "Abilities/FortVehicleMovementSet.h"
 #include "AbilitySystemBlueprintLibrary.h"
 #include "AbilitySystemComponent.h"
+#include "Building/BuildingSMActor.h"
 #include "Components/PrimitiveComponent.h"
 #include "Engine/World.h"
 #include "Finder.h"
@@ -40,6 +41,7 @@
 #include "UObject/UObjectIterator.h"
 #include "Vehicles/FortVehicleSeatComponent.h"
 #include "Vehicles/FortVehicleSeatWeaponComponent.h"
+#include "Weapons/FortWeapon.h"
 
 #include <cstddef>
 #include <cstring>
@@ -1347,6 +1349,61 @@ float AFortAthenaVehicle::ModifyIncomingDamageHK(AFortAthenaVehicle* This, float
     return Modified < This->GetHealth() ? Modified * (Remaining / Damage) : FMath::Min(Modified, Remaining);
 }
 
+// HandleDamaged calls it for every hit a player controller deals, with the vehicle's MetalOnHit (15.10 0x208CA19), whatever dealt
+// it: what counts as a harvest is up to this function. No build has its body left; the pickaxe test is a best guess.
+void AFortAthenaVehicle::TryGiveMetalOnHarvest(AActor* DamageCauser, AController* InController, int32_t MetalToGive)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerController* const PlayerController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(InController));
+    const AFortWeapon* const Weapon = Cast<AFortWeapon>(reinterpret_cast<UObject*>(DamageCauser));
+    const UFortWeaponItemDefinition* const WeaponData = Weapon ? static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData) : nullptr;
+    if (Role != ROLE_Authority || !PlayerController || MetalToGive <= 0 || !WeaponData || WeaponData->ItemType != EFortItemType::GetWeaponHarvest())
+    {
+        return;
+    }
+    UFortWorldItemDefinition* const Metal = UFortKismetLibrary::K2_GetResourceItemDefinition(EFortResourceType::GetMetal());
+    if (!Metal)
+    {
+        return;
+    }
+    UFortKismetLibrary::K2_GiveItemToPlayer(PlayerController, Metal, MetalToGive, false);
+    PlayerController->ClientReportGotResourceFromVehicle(this, MetalToGive);
+    static bool bLogged = false;
+    UE_CLOG(!bLogged, LogFortVehicle, Log, TEXT("Vehicle harvest: a pickaxe's hit on %s gives %d metal"), *GetName(), MetalToGive);
+    bLogged = true;
+#endif
+}
+
+void AFortAthenaVehicle::TryGiveMetalOnHarvestHK(IFortVehicleInterface* This, AActor* DamageCauser, AController* InController, int32_t MetalToGive)
+{
+    reinterpret_cast<AFortAthenaVehicle*>(reinterpret_cast<uint8_t*>(This) - Natives::AFortAthenaVehicle_VehicleInterfaceOffset)->TryGiveMetalOnHarvest(DamageCauser, InController, MetalToGive);
+}
+
+void AFortAthenaVehicle::HookMetalOnHarvest()
+{
+#if WITH_SERVER_CODE
+    // HookDamageableParts finds the interface's offset (13.00+).
+    const ptrdiff_t InterfaceOffset = Natives::AFortAthenaVehicle_VehicleInterfaceOffset;
+    if (!StaticClass() || InterfaceOffset <= 0 || !UFortPhysicsVehicleConfigs::HasMetalOnHit())
+    {
+        return;
+    }
+    const int32_t Slot = Finder::VehicleTryGiveMetalOnHarvestSlot(UFortPhysicsVehicleConfigs::MetalOnHitOffset());
+    int32_t Swapped = 0;
+    for (TObjectIterator<UClass> It; Slot >= 0 && It; ++It)
+    {
+        UObject* const ClassDefault = It->IsChildOf(StaticClass()) ? It->GetDefaultObject(false) : nullptr;
+        void** const VTable = ClassDefault ? *reinterpret_cast<void***>(reinterpret_cast<uint8_t*>(ClassDefault) + InterfaceOffset) : nullptr;
+        if (VTable && Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Slot])))
+        {
+            Hooks::SwapVTable(L"IFortVehicleInterface::TryGiveMetalOnHarvest", VTable, Slot, reinterpret_cast<void*>(&TryGiveMetalOnHarvestHK));
+            ++Swapped;
+        }
+    }
+    UE_LOG(LogFortVehicle, Log, TEXT("Finder: IFortVehicleInterface::TryGiveMetalOnHarvest is slot %d, restored in %d interface vtables"), Slot, Swapped);
+#endif
+}
+
 void AFortAthenaVehicle::HookDamageableParts()
 {
 #if WITH_SERVER_CODE
@@ -1402,6 +1459,7 @@ void AFortAthenaVehicle::HookVTables()
     HookImpactDamage();
     HookOutOfHealth();
     HookPawnImpact();
+    HookMetalOnHarvest();
     HookSurfaceType();
     ResolvePhysicsStateMembers(FindStaticFunction_ServerMove() ? FindStaticFunction_ServerMove() : FindStaticFunction_ServerUpdatePhysicsParams());
     RestoreStrippedImplementation(L"AFortAthenaVehicle::ServerUpdatePhysicsParams_Implementation", FindStaticFunction_ServerUpdatePhysicsParams(), reinterpret_cast<void*>(&ServerUpdatePhysicsParams_ImplementationHK));

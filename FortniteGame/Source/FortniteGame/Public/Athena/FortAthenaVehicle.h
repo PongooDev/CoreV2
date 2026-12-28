@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GameFramework/Pawn.h"
+#include "GameplayEffect.h"
 #include "GameplayTagContainer.h"
 #include "Math/Quat.h"
 #include "Math/Vector.h"
@@ -124,6 +125,10 @@ public:
             && Member_MinSpeedDamageNoPlayer.IsAvailable() && Member_MaxSpeedDamageNoPlayer.IsAvailable() && Member_MinSpeedAIDamage.IsAvailable() && Member_MaxSpeedAIDamage.IsAvailable()
             && Member_MinSpeedAIDamageNoPlayer.IsAvailable() && Member_MaxSpeedAIDamageNoPlayer.IsAvailable();
     }
+    // The metal a pickaxe's hit gives (FScalableFloat; the cars' row Default.Valet.MetalHarvestedPerHit is 2).
+    DefineUStructProperty(FScalableFloat, MetalOnHit)
+    static bool HasMetalOnHit() { return StaticClass() && Member_MetalOnHit.IsAvailable(); }
+    static int32_t MetalOnHitOffset() { return Member_MetalOnHit.GetOffsetChecked(); }
     static int32_t ImpactDamagePerImpulseOffset() { return Member_ImpactDamagePerImpulse.GetOffsetChecked(); }
 };
 
@@ -272,6 +277,9 @@ public:
     // Whether the build reflects what AddImpact needs (7.00+).
     static bool HasAddImpact();
 
+    // IFortVehicleInterface's (21.40's name and signature): what a player's hit on the vehicle gives, stripped.
+    void TryGiveMetalOnHarvest(AActor* DamageCauser, AController* InController, int32_t MetalToGive);
+
     static void HookVTables();
     // After UFortVehicleSeatWeaponComponent::HookVTables, which finds the seat weapon's slots.
     static void HookVehicleInterfaceVTables();
@@ -298,6 +306,8 @@ private:
     static void HookDamageableParts();
     static void HookImpactDamage();
     static void HookPawnImpact();
+    static void HookMetalOnHarvest();
+    static void TryGiveMetalOnHarvestHK(IFortVehicleInterface* This, AActor* DamageCauser, AController* InController, int32_t MetalToGive);
     static inline bool bPawnImpactDamageStripped = false;
     // The last call of HandleVehiclePawnImpact.
     static inline void (*PawnImpactOG)(AFortAthenaVehicle* This, AFortPawn* Pawn) = nullptr;

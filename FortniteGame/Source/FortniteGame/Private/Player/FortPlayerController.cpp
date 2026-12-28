@@ -3968,6 +3968,18 @@ void AFortPlayerController::ClientReportDamagedResourceBuilding(ABuildingSMActor
     Params.Call(this);
 }
 
+void AFortPlayerController::ClientReportGotResourceFromVehicle(AActor* Vehicle, int32_t ResourceCount)
+{
+    if (!FindStaticFunction_ClientReportGotResourceFromVehicle())
+    {
+        return;
+    }
+    Reflection::FParams Params(FindStaticFunction_ClientReportGotResourceFromVehicle());
+    Params.Set(L"Vehicle", Vehicle);
+    Params.Set(L"ResourceCount", ResourceCount);
+    Params.Call(this);
+}
+
 void AFortPlayerController::ClientExecuteInventoryItem(FGuid ItemGuid, float Delay, bool bForceExecute, bool bActivateSlotAfterSettingFocused)
 {
     Reflection::FParams Params(StaticFunction_ClientExecuteInventoryItem());

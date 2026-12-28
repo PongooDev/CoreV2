@@ -255,6 +255,7 @@ public:
     DefineUFunction(GivePlayerAmmo)
     DefineUFunction(SwapQuickBarFocus)
     DefineUFunction(ClientReportDamagedResourceBuilding)
+    DefineUFunction(ClientReportGotResourceFromVehicle)
     // From 8.30: the server's answer to a gun's shot (UFortGameplayAbility_RangedWeapon::ConfirmTargetData).
     DefineUFunction(ClientConfirmTargetData)
     DefineUFunction(ClientExecuteInventoryItem)
@@ -304,6 +305,8 @@ public:
     // The client shows the hit markers of its shot UniqueId, all but those at HitReplaces' indices.
     void ClientConfirmTargetData(uint16_t UniqueId, bool bSuccess, const TArray<uint8_t>& HitReplaces);
     void ClientReportDamagedResourceBuilding(ABuildingSMActor* BuildingSMActor, EFortResourceType PotentialResourceType, int32_t PotentialResourceCount, bool bDestroyed, bool bJustHitWeakspot);
+    // 13.00+; nothing on the older builds.
+    void ClientReportGotResourceFromVehicle(AActor* Vehicle, int32_t ResourceCount);
     // bActivateSlotAfterSettingFocused (3.5): the client sends ServerExecuteInventoryItem for the item it focused and
     // equipped. A server slot activation sets it (ServerActivateSlotInternal_Implementation 3.5.2 0xD08860 -> 0xD09920
     // -> AFortPlayerController::ExecuteInventoryItem 0xECE9F0).

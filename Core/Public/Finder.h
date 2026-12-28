@@ -423,6 +423,8 @@ namespace Finder
     // PawnsToIgnoreForCollision, from the reflected offsets of its two lists. bOutDamageStripped: the function no longer
     // reads PawnsToIgnoreForDamge, so its damage is gone (14.60). Null when not found (before 13.40).
     uint8_t* VehiclePawnImpactCall(ptrdiff_t IgnoredForDamageOffset, ptrdiff_t IgnoredForCollisionOffset, bool& bOutDamageStripped);
+    // IFortVehicleInterface::TryGiveMetalOnHarvest's slot, from the reflected offset of the config's MetalOnHit. -1 when not found.
+    int32_t VehicleTryGiveMetalOnHarvestSlot(ptrdiff_t MetalOnHitOffset);
     // AFortAthenaVehicle::GetImpactDamagePerImpulse's slot, from the reflected offset of the config's ImpactDamagePerImpulse.
     // -1 when not found.
     int32_t VehicleGetImpactDamagePerImpulseSlot(ptrdiff_t ImpactDamagePerImpulseOffset);

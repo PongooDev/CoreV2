@@ -33,6 +33,7 @@
 #include "Athena/Mutators/FortAthenaMutator_Ashton.h"
 #include "Athena/Mutators/FortAthenaMutator_Barrier.h"
 #include "Athena/Mutators/FortAthenaMutator_Bots.h"
+#include "Athena/Mutators/FortAthenaMutator_Cobalt.h"
 #include "Athena/Mutators/FortAthenaMutator_Crucible.h"
 #include "Athena/Mutators/FortAthenaMutator_DadBro.h"
 #include "Athena/Mutators/FortAthenaMutator_Encounter.h"
@@ -1357,6 +1358,10 @@ static void GiveMutatorStartingItems(AFortGameModeAthena* GameMode, AController*
     // Core's: bInitialSpawn true at the aircraft's exit, the match's first spawn after the warmup.
     GameMode->GetStartingItems(Items, bInitialSpawn, NewPlayer);
     PlayerController->GiveStartingItems(Items);
+    if (!bInitialSpawn)
+    {
+        AFortAthenaMutator_Cobalt::ClearClientPowerCancelTag(PlayerController);
+    }
     UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s takes the playlist's %s with its new pawn (%d starting items%s)"), *NewPlayer->GetName(), bWax ? L"tokens and lives" : L"loadout",
         Items.Num(), bInitialSpawn ? L", leaving the aircraft" : L"");
     Items.Empty();

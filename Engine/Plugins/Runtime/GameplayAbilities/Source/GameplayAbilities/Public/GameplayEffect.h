@@ -3,6 +3,7 @@
 #include "AttributeSet.h"
 #include "Delegates/Delegate.h"
 #include "Engine/CurveTable.h"
+#include "Engine/NetSerialization.h"
 #include "GameplayTagContainer.h"
 #include "Misc/Optional.h"
 #include "StructArray.h"
@@ -168,6 +169,9 @@ struct FGameplayEffectSpec
     DefineUnrealStruct(FGameplayEffectSpec, GameplayAbilities)
     DefineUProperty(UGameplayEffect*, Def)
     DefineUStructArrayProperty(FGameplayEffectModifiedAttribute, ModifiedAttributes)
+    // Tags the effect grants beside its definition's, replicated with the spec.
+    DefineUProperty(FGameplayTagContainer, DynamicGrantedTags)
+    static bool HasDynamicGrantedTags() { return Member_Def.IsAvailable() && Member_DynamicGrantedTags.IsAvailable(); }
     static bool HasModifiedAttributes()
     {
         return Member_ModifiedAttributes.IsAvailable() && FGameplayEffectModifiedAttribute::StaticStruct();
@@ -180,11 +184,21 @@ struct FGameplayEffectSpec
 // beside it, and every build up to 5.40 broadcasts both.
 using FOnGameplayAttributeChange = TMulticastDelegate<float, const FGameplayEffectModCallbackData*>;
 
+// Epic's FActiveGameplayEffect: an effect that is on, an item of the container's fast array.
+struct FActiveGameplayEffect : public FFastArraySerializerItem
+{
+    DefineUnrealStruct(FActiveGameplayEffect, GameplayAbilities)
+    DefineUStructProperty(FGameplayEffectSpec, Spec)
+    static bool HasSpec() { return Member_Spec.IsAvailable() && FGameplayEffectSpec::HasDynamicGrantedTags(); }
+};
+
 // Epic's FActiveGameplayEffectsContainer (UAbilitySystemComponent::ActiveGameplayEffects): the active effects, the
 // attributes' aggregators and the delegates their changes broadcast.
-struct FActiveGameplayEffectsContainer
+struct FActiveGameplayEffectsContainer : public FFastArraySerializer
 {
     DefineUnrealStruct(FActiveGameplayEffectsContainer, GameplayAbilities)
+    DefineUStructArrayProperty(FActiveGameplayEffect, GameplayEffects_Internal)
+    static bool HasGameplayEffects() { return Member_GameplayEffects_Internal.IsAvailable() && FActiveGameplayEffect::HasSpec(); }
 
 public:
     // AttributeChangeDelegates.FindOrAdd(Attribute), through the build's own (UAbilitySystemComponent::ResolveNatives):

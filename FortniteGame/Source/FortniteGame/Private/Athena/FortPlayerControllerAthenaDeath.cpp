@@ -1202,6 +1202,17 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
         {
             BotManager->OnRespawningPlayerKilled(KillerState);
         }
+        // For #1247: a death with Venom's block on is what should leave the client with it (AFortAthenaMutator_Cobalt's
+        // ClearClientPowerCancelTag). Powers that die with no such line before them have another cause.
+        FGameplayTagContainer DeathTags;
+        if (UAbilitySystemComponent* const AbilitySystem = static_cast<UAbilitySystemComponent*>(AthenaState->AbilitySystemComponent))
+        {
+            AbilitySystem->GetOwnedGameplayTags(DeathTags);
+        }
+        if (static_cast<const TArray<FGameplayTag>&>(DeathTags.GameplayTags).Contains(FGameplayTag{ FName(L"Granted.Athena.Power.Cancel") }))
+        {
+            UE_LOG(LogFortDeath, Log, TEXT("OnPawnDied: %s dies with Granted.Athena.Power.Cancel on, their client may keep it"), *GetName());
+        }
         // The countdown the client shows (the death report's ServerTimeForRespawn, which AFortPlayerControllerZone's
         // PrepareDeathReport filled above), against the spectating's first five seconds.
         const float RespawnIn = Member_PlayerDeathReport.IsAvailable() && FFortPlayerDeathReport::HasServerTimeForRespawn()

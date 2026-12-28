@@ -1002,6 +1002,89 @@ static void LogHeroPowerTags(AFortPlayerController* PlayerController, const wcha
 }
 #endif
 
+#if WITH_SERVER_CODE
+// The newest of the player's active effects of the class, or null.
+static FActiveGameplayEffect* FindActiveEffect(UAbilitySystemComponent* AbilitySystem, UClass* EffectClass)
+{
+    TStructArray<FActiveGameplayEffect>& Effects = static_cast<FActiveGameplayEffectsContainer&>(AbilitySystem->ActiveGameplayEffects).GameplayEffects_Internal;
+    for (int32_t Index = Effects.Num() - 1; Index >= 0; --Index)
+    {
+        UObject* const Def = reinterpret_cast<UObject*>(static_cast<UGameplayEffect*>(static_cast<FGameplayEffectSpec&>(Effects[Index].Spec).Def));
+        if (Def && Def->IsA(EffectClass))
+        {
+            return &Effects[Index];
+        }
+    }
+    return nullptr;
+}
+#endif
+
+// Core's, for #1247 (14.60): powers dead on the client alone for the rest of the match. Venom's fist
+// (Prj_HighTower_Vertigo_Punch) puts Granted.Athena.Power.Cancel on whoever it hits, on the client too and not replicated
+// (AddNonReplicatedTagToPawn), and takes it off 0.3 s later through the pawn. A pawn without a player state has no ability
+// system (0x2B1C460 clears it), and a dead pawn's player state is gone from the client within a frame or two: a punch just
+// before a death leaves the tag on the player state's ability system. Claws, fists and jumps refuse to start with it, and a
+// power that does start is cancelled at once on the client only (GA_Athena_ActivePower_StandardActivation_Parent's
+// WaitGameplayTagAdd), which leaves its pose and camera.
+// Best guess: Epic clears the client with ClientResetAbilitySystemComponent, whose body is empty in 14.60, and
+// MinimalReplicationTags skips the owner. An effect does reach it: the client takes a removed effect's
+// Spec.DynamicGrantedTags off its counts (0xA63DA0), but counts them on only as the effect arrives (0xA2F740), not as it
+// changes. So the punch's own block effect goes on, gets the tag once the client has it, and is taken off. A count
+// doesn't go under 0, so a client without the leftover loses nothing.
+void AFortAthenaMutator_Cobalt::ClearClientPowerCancelTag(AFortPlayerController* PlayerController)
+{
+#if WITH_SERVER_CODE
+    constexpr float StepSeconds = 0.4f; // Time for the client to get each step by itself; the effect lasts 1 s.
+    AFortPlayerState* const PlayerState = PlayerController ? Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState))) : nullptr;
+    UAbilitySystemComponent* const AbilitySystem = PlayerState ? static_cast<UAbilitySystemComponent*>(PlayerState->AbilitySystemComponent) : nullptr;
+    UWorld* const World = PlayerController ? PlayerController->GetWorld() : nullptr;
+    if (!AbilitySystem || !World || !FActiveGameplayEffectsContainer::HasGameplayEffects())
+    {
+        return;
+    }
+    // Loaded with the fist, so only where a player can have been hit by one.
+    UClass* const EffectClass = FindObject<UClass>(nullptr, L"/HighTower/Items/Vertigo/GE_HighTower_Vertigo_Pull_AbilityBlock.GE_HighTower_Vertigo_Pull_AbilityBlock_C");
+    if (!EffectClass || !AbilitySystem->BP_ApplyGameplayEffectToSelf(EffectClass, 1.0f).IsSet() || !FindActiveEffect(AbilitySystem, EffectClass))
+    {
+        return;
+    }
+    PlayerState->ForceNetUpdate();
+    const TWeakObjectPtr<AFortPlayerState> WeakPlayerState(PlayerState);
+    const TWeakObjectPtr<UClass> WeakEffectClass(EffectClass);
+    FTimerHandle ChangeTimer;
+    World->GetTimerManager().SetTimer(ChangeTimer, FTimerDelegate::CreateLambda([WeakPlayerState, WeakEffectClass]()
+    {
+        AFortPlayerState* const Owner = WeakPlayerState.Get();
+        UAbilitySystemComponent* const Abilities = Owner ? static_cast<UAbilitySystemComponent*>(Owner->AbilitySystemComponent) : nullptr;
+        FActiveGameplayEffect* const Effect = Abilities && WeakEffectClass.Get() ? FindActiveEffect(Abilities, WeakEffectClass.Get()) : nullptr;
+        if (Effect)
+        {
+            static_cast<FGameplayTagContainer&>(static_cast<FGameplayEffectSpec&>(Effect->Spec).DynamicGrantedTags).AddTag(FGameplayTag{ FName(L"Granted.Athena.Power.Cancel") });
+            static_cast<FActiveGameplayEffectsContainer&>(Abilities->ActiveGameplayEffects).MarkItemDirty(*Effect);
+            Owner->ForceNetUpdate();
+        }
+    }), StepSeconds, false);
+    FTimerHandle RemoveTimer;
+    World->GetTimerManager().SetTimer(RemoveTimer, FTimerDelegate::CreateLambda([WeakPlayerState, WeakEffectClass]()
+    {
+        AFortPlayerState* const Owner = WeakPlayerState.Get();
+        UAbilitySystemComponent* const Abilities = Owner ? static_cast<UAbilitySystemComponent*>(Owner->AbilitySystemComponent) : nullptr;
+        FActiveGameplayEffect* const Effect = Abilities && WeakEffectClass.Get() ? FindActiveEffect(Abilities, WeakEffectClass.Get()) : nullptr;
+        if (Effect)
+        {
+            // The server never counted the tag on, so it doesn't count it off; not marked dirty, the client only sees the removal.
+            FGameplayTagContainer& Tags = static_cast<FGameplayEffectSpec&>(Effect->Spec).DynamicGrantedTags;
+            const bool bChanged = static_cast<const TArray<FGameplayTag>&>(Tags.GameplayTags).Num() > 0;
+            static_cast<TArray<FGameplayTag>&>(Tags.GameplayTags).Empty();
+            static_cast<TArray<FGameplayTag>&>(Tags.ParentTags).Empty();
+            const bool bRemoved = Abilities->RemoveActiveGameplayEffectBySourceEffect(WeakEffectClass.Get());
+            Owner->ForceNetUpdate();
+            UE_LOG(LogFortCobalt, Log, TEXT("Marvel Knockout: %s's client is told to take a left-over Granted.Athena.Power.Cancel off (changed %d, removed %d)"), *Owner->GetName(), bChanged ? 1 : 0, bRemoved ? 1 : 0);
+        }
+    }), StepSeconds * 2.0f, false);
+#endif
+}
+
 void AFortAthenaMutator_Cobalt::ResetPlayerInventory(AController* Controller) const
 {
 #if WITH_SERVER_CODE
@@ -1077,6 +1160,7 @@ void AFortAthenaMutator_Cobalt::ResetPlayerInventory(AController* Controller) co
     if (HighTowerLoadouts)
     {
         LogHeroPowerTags(PlayerController, L"with", static_cast<int32_t>(ActiveRound));
+        ClearClientPowerCancelTag(PlayerController);
     }
 #endif
 }

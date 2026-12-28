@@ -2,9 +2,11 @@
 #include "Athena/Mutators/FortAthenaMutator_Goose.h"
 #include "Athena/AthenaGoosePickup.h"
 #include "Athena/FortAthenaVehicle.h"
+#include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
+#include "Containers/Set.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "Hooks.h"
@@ -183,6 +185,40 @@ void AFortAthenaMutator_Goose::HookOnPawnDied()
 #endif
 }
 
+void AFortAthenaMutator_Goose::HookOnVehicleDied()
+{
+#if WITH_SERVER_CODE
+    uint8_t* Site = nullptr;
+    int32_t NumSites = 0;
+    TSet<uintptr_t> Functions;
+    for (const uintptr_t Reference : Finder::StringRefs(L"Player was trying to respawn when their last plane died."))
+    {
+        const uintptr_t Function = Finder::FunctionStart(Reference);
+        if (!Function || Functions.Contains(Function))
+        {
+            continue;
+        }
+        Functions.Add(Function);
+        for (const auto& [Call, Target] : Finder::DecodedDirectCalls(Function))
+        {
+            // mov rdx, Controller; mov rcx, GameMode; call, right behind the call of ClientNotifyAbortRespawn(Controller).
+            const uint8_t* const Code = reinterpret_cast<const uint8_t*>(Call) - 11;
+            if (Call > Reference && Finder::IsStubFunction(Target) && Code[0] == 0xE8 && Code[6] == 0x8B && Code[9] == 0x8B)
+            {
+                Site = reinterpret_cast<uint8_t*>(Call);
+                ++NumSites;
+            }
+        }
+    }
+    if (NumSites != 1)
+    {
+        UE_LOG(LogFort, Log, TEXT("Air Royale: no single stripped removal of who waits to respawn as the last plane dies (%d)"), NumSites);
+        return;
+    }
+    Hooks::RedirectCall(L"AFortAthenaMutator_Goose::OnVehicleDied -> AFortGameModeAthena::CleanupLatePlayerRespawnAttempt", Site, reinterpret_cast<void*>(&AFortGameModeAthena::CleanupLatePlayerRespawnAttemptCall));
+#endif
+}
+
 void AFortAthenaMutator_Goose::HookNatives()
 {
 #if WITH_SERVER_CODE
@@ -198,6 +234,7 @@ void AFortAthenaMutator_Goose::HookNatives()
         return;
     }
     HookOnPawnDied();
+    HookOnVehicleDied();
     for (int32_t Index = 0; Index < Sites.NumSpawnPlaneCalls; ++Index)
     {
         Hooks::RedirectCall(L"AFortAthenaMutator_Goose::SpawnPlane", Sites.SpawnPlaneCalls[Index], reinterpret_cast<void*>(&SpawnPlaneCall));

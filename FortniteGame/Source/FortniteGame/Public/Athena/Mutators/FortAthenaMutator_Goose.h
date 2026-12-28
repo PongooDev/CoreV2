@@ -122,4 +122,9 @@ private:
     static inline FOnPawnDied NativeOnPawnDied = nullptr;
     DECLARE_FUNCTION(execOnPawnDied);
     static void HookOnPawnDied();
+
+    // OnVehicleDied's last step (15.10 0xF6A280): a member still waiting to respawn when the squad's last plane goes is told
+    // (ClientNotifyAbortRespawn) and leaves the match by AFortGameModeAthena::CleanupLatePlayerRespawnAttempt, whose body
+    // 8.51 still has; later builds call the shared empty function (15.10 at 0xF6A94D).
+    static void HookOnVehicleDied();
 };

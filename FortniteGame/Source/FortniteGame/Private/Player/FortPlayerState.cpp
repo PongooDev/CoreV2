@@ -234,6 +234,49 @@ void AFortPlayerState::RemoveStaleWeaponCharacterParts(AFortPlayerPawn* Pawn)
 #endif
 }
 
+void AFortPlayerState::ApplyHeldWeaponCharacterParts(AFortPlayerPawn* Pawn)
+{
+#if WITH_SERVER_CODE
+    // 14.60: for a bot too AFortWeapon::OnEquip runs ApplyCharacterCustomization (its bot branch, 0x2BEE8C0), whose part list
+    // (0x2BFACD0) takes the current weapon's EquippedCharacterParts. The gauntlets of Doctor Doom and Iron Man are such a part
+    // and nothing else: without it the hands stay bare (#1248).
+    if (Role != ROLE_Authority || !Pawn || Packed::Changelist() < 14211474 || !UFortWeaponItemDefinition::HasEquippedCharacterParts() || !HasCharacterParts()
+        || !CanApplyCharacterCustomization())
+    {
+        return;
+    }
+    AFortWeapon* const Weapon = Pawn->CurrentWeapon;
+    UFortWeaponItemDefinition* const WeaponDefinition = Weapon ? static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData) : nullptr;
+    if (!WeaponDefinition)
+    {
+        return;
+    }
+    const EFortCustomPartType NumTypes = EFortCustomPartType::GetNumTypes();
+    for (UCustomCharacterPart* const Part : static_cast<const TArray<UCustomCharacterPart*>&>(WeaponDefinition->EquippedCharacterParts))
+    {
+        if (!Part || !(Part->CharacterPartType < NumTypes))
+        {
+            continue;
+        }
+        const bool bWorn = GetCharacterPart(Part->CharacterPartType) == Part;
+        if (!bWorn)
+        {
+            ApplyCharacterCustomization(Pawn);
+            ForceNetUpdate();
+        }
+        static int32_t Logged = 0;
+        if (Logged < 30)
+        {
+            ++Logged;
+            const EFortCustomPartType BackpackType = EFortCustomPartType::GetBackpack();
+            UE_LOG(LogFort, Log, TEXT("ApplyHeldWeaponCharacterParts: %s holds %s, its %s was %s, now %s; backpack %s"), *GetName(), *GetNameSafe(WeaponDefinition), *GetNameSafe(Part),
+                bWorn ? L"on" : L"missing", *GetNameSafe(GetCharacterPart(Part->CharacterPartType)), *GetNameSafe(BackpackType < NumTypes ? GetCharacterPart(BackpackType) : nullptr));
+        }
+        return;
+    }
+#endif
+}
+
 void AFortPlayerState::OnRep_CharacterParts()
 {
     UFunction* Function = FindStaticFunction_OnRep_CharacterParts();

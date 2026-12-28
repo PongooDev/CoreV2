@@ -4237,21 +4237,26 @@ static int32_t MergeDefaultRows(const FDefaultLootRows& Defaults, UDataTable* Ta
     return Added;
 }
 
-// The Helicarrier's 136 spawners (Tiered_Athena_FloorLoot_Warmup) roll Loot_AthenaFloorLoot_Warmup. Marvel Knockout's own table
-// (14.60 OverrideLootTierData_Cobalt) has no row of it, and its Loot_AthenaFloorLoot weighs 0: no floor loot anywhere.
+// The Helicarrier's 136 spawners (Tiered_Athena_FloorLoot_Warmup) roll Loot_AthenaFloorLoot_Warmup. Marvel Knockout's, Takeover's and
+// Standoff's own tables (14.60 OverrideLootTierData_Cobalt, HighTower_Hydro's and HighTower's OverrideLootTierData) have no row
+// of it, and their Loot_AthenaFloorLoot weighs 0: no floor loot anywhere. Of 14.60's playlists only theirs have the meteors'
+// Loot_HighTowerMeteorDrop_ groups. A Knockout table without them is known by its mutator, there before the tables are merged.
 static FName WarmupGroupLeftOut(const AFortGameModeAthena* GameMode, UDataTable* TierTable)
 {
 #if WITH_SERVER_CODE
-    if (!TierTable || static_cast<UScriptStruct*>(TierTable->RowStruct) != DefaultTierRows.Struct || !AFortAthenaMutator_CobaltHighTower::GetCurrent(GameMode))
+    if (!TierTable || static_cast<UScriptStruct*>(TierTable->RowStruct) != DefaultTierRows.Struct)
     {
         return FName();
     }
     static const FName FloorLoot(L"Loot_AthenaFloorLoot");
     bool bHasFloorLoot = false;
+    bool bMarvel = AFortAthenaMutator_CobaltHighTower::GetCurrent(GameMode) != nullptr;
     for (auto& Pair : TierTable->GetRowMap())
     {
         const FFortLootTierData* const Row = reinterpret_cast<const FFortLootTierData*>(Pair.Value);
-        if (static_cast<FName>(Row->TierGroup) == FloorLoot)
+        const FName TierGroup = Row->TierGroup;
+        bMarvel = bMarvel || TierGroup.ToString().StartsWith(L"Loot_HighTowerMeteorDrop_");
+        if (TierGroup == FloorLoot)
         {
             if (static_cast<float>(Row->Weight) > 0.0f)
             {
@@ -4260,7 +4265,7 @@ static FName WarmupGroupLeftOut(const AFortGameModeAthena* GameMode, UDataTable*
             bHasFloorLoot = true;
         }
     }
-    return bHasFloorLoot ? FName(L"Loot_AthenaFloorLoot_Warmup") : FName();
+    return bMarvel && bHasFloorLoot ? FName(L"Loot_AthenaFloorLoot_Warmup") : FName();
 #else
     return FName();
 #endif

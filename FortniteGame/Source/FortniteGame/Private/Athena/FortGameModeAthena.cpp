@@ -5370,6 +5370,17 @@ static void SetMatchGarbageCollection(AFortGameModeAthena* GameMode, bool bDurin
 #endif
 }
 
+static void CheckForBotBrainActivation(AFortGameModeAthena* GameMode)
+{
+#if WITH_SERVER_CODE
+    UObject* const BotManager = GameMode->GetServerBotManager();
+    if (BotManager && UFortServerBotManagerAthena::StaticClass() && BotManager->IsA(UFortServerBotManagerAthena::StaticClass()))
+    {
+        reinterpret_cast<UFortServerBotManagerAthena*>(BotManager)->CheckForBotBrainActivation();
+    }
+#endif
+}
+
 // The game phase the game state is in, when it isn't the one handled last: the bus under way (the chests' and ammo
 // boxes' spawn percents, the Supply Llamas, the vending machines still waiting for the match's playlist), the
 // match's playlist by the warmup, the warmup's report, room and length, and the match's results.
@@ -5384,6 +5395,13 @@ static void RunGamePhase(AFortGameModeAthena* Athena)
     {
         return;
     }
+    // The guided tutorial (CoreV2 #1253): from 13.00 on SkipAircraft (13.00 0x1D6C550, 15.10 0x20F7030) starts the safe zones
+    // only for a playlist whose SafeZoneStartUp is StartsWithNoAirCraft (or a sandbox's), and Playlist_Tutorial_1's is the
+    // default, so its warmup ends in phase None. The enemy of its ambush lesson comes after that, and its brain goes on here.
+    if (Phase == EAthenaGamePhase::GetNone() && Events.HandledPhase == EAthenaGamePhase::GetWarmup())
+    {
+        CheckForBotBrainActivation(Athena);
+    }
     Events.HandledPhase = Phase;
     // The players are aboard (the game state's OnRep_GamePhase ran PlacePlayersInAircraft): Epic's bots too.
     if (Phase == EAthenaGamePhase::GetAircraft() && GameState)
@@ -5396,17 +5414,11 @@ static void RunGamePhase(AFortGameModeAthena* Athena)
         GameState->JumpBotsOffAircraft();
         // The Combine has no warmup and no aircraft: its course bots' brains go on here.
         AFortAthenaMutator_Crucible::ActivateCourseBotBrains(Athena);
-#if WITH_SERVER_CODE
         // Battle Lab (Playlist_BattleLab) has no aircraft either, so PlaceBotsInAircraft never got to the brains: the
         // bots its Bot Grenades spawn (B_Athena_FrenchYedoc's BeginPlay: the server bot manager's SpawnBot) stood
         // still, their configure step's tree start (11.31 CL-10800459 0x12B4B40) refused by bCanActivateBotsBrain.
         // Epic's CheckBotReadyTimerHandle check (21.40) is stripped; a no-op once the aircraft or the Combine set it.
-        UObject* const BotManager = Athena->GetServerBotManager();
-        if (BotManager && UFortServerBotManagerAthena::StaticClass() && BotManager->IsA(UFortServerBotManagerAthena::StaticClass()))
-        {
-            reinterpret_cast<UFortServerBotManagerAthena*>(BotManager)->CheckForBotBrainActivation();
-        }
-#endif
+        CheckForBotBrainActivation(Athena);
     }
     // The storm's circles as the match's playlist has them, once the bus is under way and again as the storm starts.
     if (Phase == EAthenaGamePhase::GetAircraft() || Phase == EAthenaGamePhase::GetSafeZones())

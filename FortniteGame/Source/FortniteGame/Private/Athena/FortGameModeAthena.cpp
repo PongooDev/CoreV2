@@ -2505,14 +2505,16 @@ namespace
         FTimerHandle LatePlayersTimer;
 
         // The backend's answer: the warmup's length (0: the game's own), whether it answered and has late joining on,
-        // whether the matchmaking service sends parties here, the match's room, and the late parties it sent (their
-        // account ids).
+        // whether the matchmaking service sends parties here, the match's room, and the match's parties, the assigned and
+        // the late ones (their account ids; a backend from before Core-Launcher #36 sends only the late ones).
         int32_t WarmupSeconds = 0;
         bool bAnswered = false;
         bool bLateJoin = false;
         bool bOpen = false;
         int32_t MaxPlayers = 0;
         TArray<TArray<FString>> Parties;
+        // The squads the match was assigned, the session's squad 1 first (Core-Launcher #36; empty from an older backend).
+        TArray<TArray<FString>> Squads;
         // The match's players whose party plays without fill (the answer's noFill: the party leader's
         // player.option.fillTeam=false), who don't share a squad with others.
         TSet<FString> NoFill;
@@ -2586,6 +2588,27 @@ static const TArray<FString>* PartyOf(const FWarmupWatch& Watch, const FString& 
     return nullptr;
 }
 
+// The squad the match assignment gave the player (1 up), or 0.
+static uint8_t AssignedSquadOf(const FWarmupWatch& Watch, const FString& Id)
+{
+    for (int32_t Index = 0; Index < Watch.Squads.Num() && Index < 255; ++Index)
+    {
+        if (Watch.Squads[Index].Contains(Id))
+        {
+            return static_cast<uint8_t>(Index + 1);
+        }
+    }
+    return 0;
+}
+
+// The players the player shares a squad with: their party, else the squad they were assigned.
+static const TArray<FString>* SquadmatesOf(const FWarmupWatch& Watch, const FString& Id)
+{
+    const TArray<FString>* const Party = PartyOf(Watch, Id);
+    const uint8_t Squad = Party && Party->Num() > 1 ? 0 : AssignedSquadOf(Watch, Id);
+    return Squad != 0 ? &Watch.Squads[Squad - 1] : Party;
+}
+
 // Json's first Character at or after From, or -1.
 static int32_t FindJsonChar(const FString& Json, const wchar_t* Character, int32_t From = 0)
 {
@@ -2606,11 +2629,11 @@ static int32_t SkipToJsonValue(const FString& Json, int32_t From)
     return -1;
 }
 
-// The answer's "parties": [["<accountId>", ...], ...].
-static TArray<TArray<FString>> JsonParties(const FString& Json)
+// The answer's "parties" or "squads" (Name, quoted): [["<accountId>", ...], ...].
+static TArray<TArray<FString>> JsonParties(const FString& Json, const wchar_t* Name)
 {
     TArray<TArray<FString>> Parties;
-    const int32_t Key = FindJsonChar(Json, L"\"parties\"");
+    const int32_t Key = FindJsonChar(Json, Name);
     int32_t Index = Key < 0 ? -1 : FindJsonChar(Json, L"[", Key);
     int32_t Depth = 0;
     for (; Index >= 0 && Index < Json.Len(); ++Index)
@@ -2874,7 +2897,8 @@ static void ReportWarmup(const TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe>& Wa
         const bool bLateJoin = bAnswered && BackendRequest::JsonField(Body, L"lateJoin").Equals(TEXT("true"));
         const bool bOpen = bAnswered && BackendRequest::JsonField(Body, L"open").Equals(TEXT("true"));
         const int32_t MaxPlayers = bAnswered ? FMath::Clamp(FCString::Atoi(*BackendRequest::JsonField(Body, L"maxPlayers")), 0, 1000) : 0;
-        TArray<TArray<FString>> Parties = bAnswered ? JsonParties(Body) : TArray<TArray<FString>>();
+        TArray<TArray<FString>> Parties = bAnswered ? JsonParties(Body, L"\"parties\"") : TArray<TArray<FString>>();
+        TArray<TArray<FString>> Squads = bAnswered ? JsonParties(Body, L"\"squads\"") : TArray<TArray<FString>>();
         FCoreAthenaBotSettings BotSettings;
         // A mode the admin panel has the bots off in gets none, whatever the bots block (Core-Backend #352; the backend
         // sends none then too).
@@ -2891,7 +2915,7 @@ static void ReportWarmup(const TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe>& Wa
         const FString StormPercent = bAnswered ? BackendRequest::JsonField(Body, L"stormDestructionPercent") : FString();
         const int32_t MegaStormPercent = !StormPercent.IsEmpty() && StormPercent[0] >= L'0' && StormPercent[0] <= L'9'
             ? FMath::Clamp(FCString::Atoi(*StormPercent), 0, 100) : -1;
-        GameThread::Enqueue([Watch, AccountIds, Status, bAnswered, bResultsOnce, bProgressOnce, WarmupSeconds, bLateJoin, bOpen, MaxPlayers, Parties = MoveTemp(Parties), bBots, BotSettings, NoFill = MoveTemp(NoFill),
+        GameThread::Enqueue([Watch, AccountIds, Status, bAnswered, bResultsOnce, bProgressOnce, WarmupSeconds, bLateJoin, bOpen, MaxPlayers, Parties = MoveTemp(Parties), Squads = MoveTemp(Squads), bBots, BotSettings, NoFill = MoveTemp(NoFill),
             MegaStormPercent, bMatchPlaylist, bModeOff, BotsModeOff = MoveTemp(BotsModeOff), bTakenBotNames, TakenBotNames = MoveTemp(TakenBotNames)]() mutable
         {
             Watch->bAsking = false;
@@ -2928,6 +2952,7 @@ static void ReportWarmup(const TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe>& Wa
                 Watch->bOpen = bOpen;
                 Watch->MaxPlayers = MaxPlayers;
                 Watch->Parties = MoveTemp(Parties);
+                Watch->Squads = MoveTemp(Squads);
                 Watch->NoFill.Empty();
                 for (const FString& Id : NoFill)
                 {
@@ -3157,6 +3182,9 @@ static void OpenCreativeMatch(AFortGameModeAthena* GameMode)
 // So once the game has placed them they join their party's squad when a member of it is on their team, as the
 // assignment puts a party in one squad, else a squad of their own. The assignment's squads count up from 1 and its
 // players may still be loading, so Core's count down from 255, clear of them. Returns whether the player is placed.
+// An assigned player can be without a squad too (Core-Launcher #36): leaving takes a player's entry out of the session's
+// squads (15.10 0x29E2F50), so one whose connection to the last match closed after the new one was assigned came
+// back with none. They, and whoever joins an assigned party late, get the assignment's squad.
 static bool PlaceLatePlayerInSquad(AFortGameModeAthena* GameMode, FWarmupWatch& Watch, const FString& Id, APlayerController* Controller)
 {
     if (!AFortPlayerStateAthena::HasSquadId())
@@ -3175,8 +3203,9 @@ static bool PlaceLatePlayerInSquad(AFortGameModeAthena* GameMode, FWarmupWatch& 
         return true;
     }
 
-    const TArray<FString>* const Party = PartyOf(Watch, Id);
+    const TArray<FString>* const Party = SquadmatesOf(Watch, Id);
     TSet<uint8_t> Used;
+    TSet<uint8_t> OtherTeams;
     for (const uint8_t LateSquad : Watch.LateSquads)
     {
         Used.Add(LateSquad);
@@ -3197,6 +3226,10 @@ static bool PlaceLatePlayerInSquad(AFortGameModeAthena* GameMode, FWarmupWatch& 
             continue;
         }
         Used.Add(OtherSquad);
+        if (Other->TeamIndex != State->TeamIndex)
+        {
+            OtherTeams.Add(OtherSquad);
+        }
         if (Squad == 0 && Party && Other->TeamIndex == State->TeamIndex && Party->Contains(Other->UniqueId.ToString()))
         {
             Squad = OtherSquad;
@@ -3211,6 +3244,14 @@ static bool PlaceLatePlayerInSquad(AFortGameModeAthena* GameMode, FWarmupWatch& 
     {
         Watch.FillSquads.Remove(Id);
     }
+    // Their squadmates still loading get the assignment's squad when they join.
+    bool bAssigned = false;
+    for (int32_t Index = -1; Squad == 0 && Index < (Party ? Party->Num() : 0); ++Index)
+    {
+        const uint8_t Assigned = AssignedSquadOf(Watch, Index < 0 ? Id : (*Party)[Index]);
+        Squad = Assigned != 0 && !OtherTeams.Contains(Assigned) ? Assigned : 0;
+        bAssigned = Squad != 0;
+    }
     for (uint32_t Candidate = 255; Squad == 0 && Candidate > 0; --Candidate)
     {
         Squad = Used.Contains(static_cast<uint8_t>(Candidate)) ? 0 : static_cast<uint8_t>(Candidate);
@@ -3220,7 +3261,10 @@ static bool PlaceLatePlayerInSquad(AFortGameModeAthena* GameMode, FWarmupWatch& 
         UE_LOG(LogFortGameModeAthena, Warning, TEXT("Battle Royale: no squad is free for %s, so they have none"), *Id);
         return true;
     }
-    Watch.LateSquads.Add(Squad);
+    if (!bAssigned)
+    {
+        Watch.LateSquads.Add(Squad);
+    }
     State->SquadId = Squad;
     State->ForceNetUpdate();
     GameState->AddPlayerStateToGameMemberInfo(State);
@@ -3316,6 +3360,9 @@ static int32_t FindFillSquad(AFortGameModeAthena* GameMode, FWarmupWatch& Watch,
 // connection with the game's own struct copy, and a player is looked at again until they have a player controller,
 // in case the beacon dropped one that took too long to load (APartyBeaconHost's session timeout), and from 1.11
 // until they have a squad (PlaceLatePlayerInSquad).
+// Up to the warmup's end the assigned players (the answer's squads) are looked at the same way, late joining on or off:
+// their reservation goes when an older connection of theirs closes (AFortGameSession::NotifyLogout) or they load for
+// longer than the beacon waits, and they then played as a Spectator or without a squad (Core-Launcher #36).
 static void ReserveLatePlayers(AFortGameModeAthena* GameMode, FWarmupWatch& Watch, bool bWarmup)
 {
     UPartyBeaconState* State = BeaconStateOf(GameMode);
@@ -3327,6 +3374,8 @@ static void ReserveLatePlayers(AFortGameModeAthena* GameMode, FWarmupWatch& Watc
         return;
     }
 
+    const AFortGameStateAthena* const GameState = AthenaGameStateOf(GameMode);
+    const bool bAssignedLook = GameState && GameState->GamePhase <= EAthenaGamePhase::GetWarmup();
     TArray<TPair<FString, UNetConnection*>> Unsettled;
     for (UNetConnection* Connection : static_cast<TArray<UNetConnection*>&>(Driver->ClientConnections))
     {
@@ -3338,7 +3387,8 @@ static void ReserveLatePlayers(AFortGameModeAthena* GameMode, FWarmupWatch& Watc
             Watch.Settled.Remove(Id);
         }
         // After the bus has left a new player is turned away ("Match has started"): only those who came before.
-        if (BackendRequest::IsAccountId(Id) && !Watch.Settled.Contains(Id) && (bWarmup || Watch.LateIds.Contains(Id)))
+        if (BackendRequest::IsAccountId(Id) && !Watch.Settled.Contains(Id)
+            && ((bWarmup && Watch.bOpened) || Watch.LateIds.Contains(Id) || (bAssignedLook && AssignedSquadOf(Watch, Id) != 0)))
         {
             Unsettled.Add({ Id, Connection });
         }
@@ -3366,9 +3416,17 @@ static void ReserveLatePlayers(AFortGameModeAthena* GameMode, FWarmupWatch& Watc
         const bool bJoined = Controller != nullptr;
         if (ReservationOf.Contains(Id))
         {
-            if (bJoined && (!Watch.LateIds.Contains(Id) || PlaceLatePlayerInSquad(GameMode, Watch, Id, Controller)))
+            if (!bJoined)
+            {
+                continue;
+            }
+            if ((!Watch.LateIds.Contains(Id) && AssignedSquadOf(Watch, Id) == 0) || PlaceLatePlayerInSquad(GameMode, Watch, Id, Controller))
             {
                 Watch.Settled.Add(Id);
+            }
+            else
+            {
+                Watch.LateIds.Add(Id);
             }
             continue;
         }
@@ -3386,7 +3444,7 @@ static void ReserveLatePlayers(AFortGameModeAthena* GameMode, FWarmupWatch& Watc
         // which a late player doesn't join.
         const bool bSoloReservations = GameMode->CurrentPlaylistId == 15;
         int32_t Index = -1;
-        const TArray<FString>* const Party = PartyOf(Watch, Id);
+        const TArray<FString>* const Party = SquadmatesOf(Watch, Id);
         for (const FString& Member : Party ? *Party : TArray<FString>())
         {
             const int32_t* const Found = ReservationOf.Find(Member);
@@ -3541,7 +3599,8 @@ static void UpdateWarmup(AFortGameModeAthena* GameMode, FWarmupWatch& Watch)
     {
         OpenMatch(GameMode, Watch);
     }
-    if (!Watch.bOpened)
+    // The assigned players are looked at before the match opens too, and with late joining off.
+    if (!Watch.bOpened && (Watch.Squads.Num() == 0 || Phase > EAthenaGamePhase::GetWarmup() || !UNetConnection::HasPlayerID()))
     {
         return;
     }
@@ -3582,7 +3641,7 @@ void AFortGameModeAthena::UpdateLatePlayersOnLogin()
     // 0xFFFF800895B1BFA0 (0xE3, 0x17D, 0xE4). So a reservation the beacon dropped while the player loaded is made again
     // here, before PickTeam, and the player is settled on the tick after, with their controller and team.
     TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe> Watch = WarmupOf(this);
-    AFortGameStateAthena* const GameState = Watch && Watch->bOpened ? AthenaGameStateOf(this) : nullptr;
+    AFortGameStateAthena* const GameState = Watch && (Watch->bOpened || (Watch->Squads.Num() > 0 && UNetConnection::HasPlayerID())) ? AthenaGameStateOf(this) : nullptr;
     const uint8_t Phase = GameState ? static_cast<uint8_t>(GameState->GamePhase) : 0xFF;
     if (!GameState || Phase > EAthenaGamePhase::GetAircraft())
     {

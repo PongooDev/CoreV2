@@ -9608,10 +9608,24 @@ void* Finder::GrantTransientQuest()
 
 void* Finder::EquipTransientQuestAbility()
 {
-    // 15.00 (CL-14835335): GrantTransientQuest (0x1FC0390) ends on it (0x1FB9D40), with the same two parameters.
+    // 15.00 (CL-14835335): GrantTransientQuest (0x1FC0390) ends on it (0x1FB9D40), with the same two parameters. 15.20 (CL-15070882
+    // 0x203FED0) goes on with the urgent quest after it (0x203A600), so it is the last call to a function that binds another: what
+    // runs once the ability set is loaded (0x2040530).
     const uintptr_t Grant = reinterpret_cast<uintptr_t>(GrantTransientQuest());
     const auto Branches = Grant ? DecodedDirectBranches(Grant) : std::vector<std::pair<uintptr_t, uintptr_t>>{};
-    const uintptr_t Equip = Branches.empty() ? 0 : Branches.back().second;
+    uintptr_t Equip = 0;
+    for (size_t Index = Branches.size(); Index-- > 0 && !Equip;)
+    {
+        const uintptr_t Target = Branches[Index].second;
+        for (const std::pair<uintptr_t, uintptr_t>& Bound : IsInText(Target) && FunctionStart(Target) == Target ? DecodedAddressesTaken(Target) : std::vector<std::pair<uintptr_t, uintptr_t>>{})
+        {
+            if (IsInText(Bound.second) && FunctionStart(Bound.second) == Bound.second)
+            {
+                Equip = Target;
+                break;
+            }
+        }
+    }
     if (!Equip || !IsInText(Equip) || FunctionStart(Equip) != Equip)
     {
         if (Grant)

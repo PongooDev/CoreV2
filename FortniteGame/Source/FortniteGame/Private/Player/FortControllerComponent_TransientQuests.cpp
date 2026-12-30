@@ -2,6 +2,7 @@
 #include "Player/FortControllerComponent_TransientQuests.h"
 #include "Abilities/FortAbilitySet.h"
 #include "Abilities/GameplayAbility.h"
+#include "Algo/Sort.h"
 #include "AbilitySystemComponent.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/FortGameModeAthena.h"
@@ -133,9 +134,9 @@ TArray<UFortControllerComponent_TransientQuests*> UFortControllerComponent_Trans
     return Components;
 }
 
-// Best guess: the build has the filter and the chance of a human, nothing of the choice. Any other team's player still standing
-// can be the one.
-AFortPlayerStateAthena* UFortControllerComponent_TransientQuests::FindBountyTarget(const AFortPlayerStateAthena* Hunter, const FGameplayTagQuery& TargetFilter, float ChanceToBeHuman)
+// Best guess: the build has the filter and the chance of a human (until 15.10) or the number of players to select from (15.20),
+// nothing of the choice. Any other team's player still standing can be the one; from 15.20 any of the nearest few, human or bot.
+AFortPlayerStateAthena* UFortControllerComponent_TransientQuests::FindBountyTarget(const AFortPlayerStateAthena* Hunter, const FGameplayTagQuery& TargetFilter, float ChanceToBeHuman, int32_t NumberOfPlayersToSelectFrom)
 {
 #if WITH_SERVER_CODE
     AFortGameModeAthena* const GameMode = Hunter ? AFortGameModeAthena::GetCurrent(Hunter) : nullptr;
@@ -189,6 +190,27 @@ AFortPlayerStateAthena* UFortControllerComponent_TransientQuests::FindBountyTarg
             }
         }
     }
+    const AController* const HunterController = NumberOfPlayersToSelectFrom > 0 ? Cast<AController>(Hunter->GetOwner()) : nullptr;
+    if (const APawn* const HunterPawn = HunterController ? HunterController->GetPawn() : nullptr)
+    {
+        const FVector Location = reinterpret_cast<const AActor*>(HunterPawn)->GetTransform().GetLocation();
+        TArray<TPair<float, AFortPlayerStateAthena*>> Nearest;
+        const auto AddByDistance = [&](const TArray<AFortPlayerStateAthena*>& States)
+        {
+            for (AFortPlayerStateAthena* const State : States)
+            {
+                const AController* const Controller = Cast<AController>(State->GetOwner());
+                if (const APawn* const Pawn = Controller ? Controller->GetPawn() : nullptr)
+                {
+                    Nearest.Add(TPair<float, AFortPlayerStateAthena*>(FVector::DistSquared(reinterpret_cast<const AActor*>(Pawn)->GetTransform().GetLocation(), Location), State));
+                }
+            }
+        };
+        AddByDistance(Humans);
+        AddByDistance(Bots);
+        Algo::Sort(Nearest, [](const TPair<float, AFortPlayerStateAthena*>& A, const TPair<float, AFortPlayerStateAthena*>& B) { return A.Key < B.Key; });
+        return Nearest.Num() > 0 ? Nearest[FMath::RandHelper(FMath::Min(Nearest.Num(), NumberOfPlayersToSelectFrom))].Value : nullptr;
+    }
     const bool bHuman = Humans.Num() > 0 && (Bots.Num() == 0 || FMath::FRand() * 100.0f < ChanceToBeHuman);
     const TArray<AFortPlayerStateAthena*>& Candidates = bHuman ? Humans : Bots;
     return Candidates.Num() > 0 ? Candidates[FMath::RandHelper(Candidates.Num())] : nullptr;
@@ -206,8 +228,10 @@ void UFortControllerComponent_TransientQuests::StartPlayerBountyThreatLevelUpdat
     {
         return;
     }
-    // Not reflected: it follows TrackedBountyHunters (15.00 CL-14835335 +0xD8, read by 0x1FD0540).
-    FTimerHandle& ThreatLevelTimerHandle = *reinterpret_cast<FTimerHandle*>(reinterpret_cast<uintptr_t>(&GetMember_TrackedBountyHunters()) + sizeof(TArray<AFortPlayerStateAthena*>));
+    // Not reflected: it follows TrackedBountyHunters (15.00 CL-14835335 +0xD8, read by 0x1FD0540), or the ActiveUrgentQuests that
+    // 15.20 put in between (CL-15070882 +0xF8, read by 0x2050CF0).
+    const uintptr_t LastReflected = Member_ActiveUrgentQuests.IsAvailable() ? reinterpret_cast<uintptr_t>(&GetMember_ActiveUrgentQuests()) : reinterpret_cast<uintptr_t>(&GetMember_TrackedBountyHunters());
+    FTimerHandle& ThreatLevelTimerHandle = *reinterpret_cast<FTimerHandle*>(LastReflected + sizeof(TArray<AFortPlayerStateAthena*>));
     World->GetTimerManager().ClearTimer(ThreatLevelTimerHandle);
     // The client only hears of a change, as from 21.40's (0x148DAED40).
     uint8_t ThreatLevel = UpdatePlayerBountyThreatLevel(MediumThreatRange, HighThreatRange);

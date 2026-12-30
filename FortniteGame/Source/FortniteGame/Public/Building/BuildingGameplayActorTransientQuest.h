@@ -19,7 +19,9 @@ class ABuildingGameplayActorTransientQuest : public ABuildingGameplayActor
 public:
     DefineUProperty(TArray<AActor*>, PawnsInTriggerVolume)
     DefineUProperty(FGameplayTagQuery, TargetFilter)
+    // ChanceToBeHuman until 15.10, NumberOfPlayersToSelectFrom from 15.20.
     DefineUStructProperty(FScalableFloat, ChanceToBeHuman)
+    DefineUStructProperty(FScalableFloat, NumberOfPlayersToSelectFrom)
     DefineUProperty(float, InteractionTextRefreshRate)
 
     // The Blueprint calls these on the server as an actor comes near and goes. Empty in the build.
@@ -33,6 +35,8 @@ public:
     static void HookNatives();
 
 private:
+    // Core's name: the player a bounty of this board would be on, null when there is none.
+    AFortPlayerStateAthena* FindBountyTarget(const AFortPlayerStateAthena* Hunter) const;
     void QueueInteractionTextUpdate();
     void MulticastSetInteractionText(AActor* PawnInTriggerVolume, bool bBountyAvailable, bool bBountyInProgress);
 

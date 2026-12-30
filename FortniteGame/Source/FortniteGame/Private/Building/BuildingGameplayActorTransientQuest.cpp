@@ -69,6 +69,12 @@ void ABuildingGameplayActorTransientQuest::QueueInteractionTextUpdate()
 #endif
 }
 
+AFortPlayerStateAthena* ABuildingGameplayActorTransientQuest::FindBountyTarget(const AFortPlayerStateAthena* Hunter) const
+{
+    return UFortControllerComponent_TransientQuests::FindBountyTarget(Hunter, TargetFilter, Member_ChanceToBeHuman.IsAvailable() ? ChanceToBeHuman.GetValueAtLevel(0.0f) : 0.0f,
+        Member_NumberOfPlayersToSelectFrom.IsAvailable() ? static_cast<int32_t>(NumberOfPlayersToSelectFrom.GetValueAtLevel(0.0f)) : 0);
+}
+
 void ABuildingGameplayActorTransientQuest::ServerUpdateInteractionText()
 {
 #if WITH_SERVER_CODE
@@ -85,7 +91,7 @@ void ABuildingGameplayActorTransientQuest::ServerUpdateInteractionText()
         }
         const bool bBountyInProgress = static_cast<AFortPlayerStateAthena*>(Component->TrackedHunterBountyTarget) != nullptr;
         const AFortPlayerStateAthena* const State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Player->PlayerState)));
-        const bool bBountyAvailable = !bBountyInProgress && UFortControllerComponent_TransientQuests::FindBountyTarget(State, TargetFilter, ChanceToBeHuman.GetValueAtLevel(0.0f));
+        const bool bBountyAvailable = !bBountyInProgress && FindBountyTarget(State);
         MulticastSetInteractionText(Actor, bBountyAvailable, bBountyInProgress);
     }
 #endif

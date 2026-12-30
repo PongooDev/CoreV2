@@ -9,6 +9,12 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortQuest, Log, All);
 
+AFortPlayerStateAthena* UFortConversationTaskNode_GrantPlayerBounty::FindBountyTarget(const AFortPlayerStateAthena* Hunter) const
+{
+    return UFortControllerComponent_TransientQuests::FindBountyTarget(Hunter, TargetFilter, Member_ChanceToBeHuman.IsAvailable() ? ChanceToBeHuman.GetValueAtLevel(0.0f) : 0.0f,
+        Member_NumberOfPlayersToSelectFrom.IsAvailable() ? static_cast<int32_t>(NumberOfPlayersToSelectFrom.GetValueAtLevel(0.0f)) : 0);
+}
+
 // Best guess: the action is stripped (ExecuteTaskNode_Implementation, 15.00 CL-14835335 0x2465C90, only ends the talk). Who is
 // tracked is set before the quests are given, as the quests' abilities read it when they start. Those do the rest: the time, the
 // circle on the map, who eliminated the target, the poached bounty's part and the end.
@@ -33,7 +39,7 @@ bool UFortConversationTaskNode_GrantPlayerBounty::GrantPlayerBounty(AFortPlayerC
         const AFortPlayerControllerAthena* const Controller = Cast<AFortPlayerControllerAthena>(Component->GetOwner());
         HunterStates.Add(static_cast<AFortPlayerStateAthena*>(static_cast<APlayerState*>(Controller->PlayerState)));
     }
-    AFortPlayerStateAthena* const Target = UFortControllerComponent_TransientQuests::FindBountyTarget(HunterState, TargetFilter, ChanceToBeHuman.GetValueAtLevel(0.0f));
+    AFortPlayerStateAthena* const Target = FindBountyTarget(HunterState);
     if (!Target)
     {
         return false;

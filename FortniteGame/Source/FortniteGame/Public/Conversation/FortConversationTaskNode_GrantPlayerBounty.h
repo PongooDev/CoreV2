@@ -8,6 +8,7 @@
 #include "UObject/Object.h"
 
 class AFortPlayerControllerAthena;
+class AFortPlayerStateAthena;
 
 // The bounty a character or a bounty board offers (from 15.00).
 class UFortConversationTaskNode_GrantPlayerBounty : public UConversationTaskNode
@@ -20,7 +21,9 @@ public:
     DefineUProperty(TAssetPtr<UFortItemDefinition>, TargetQuestToGrantPtr)
     DefineUProperty(TAssetPtr<UFortItemDefinition>, ProtectorQuestToGrantPtr)
     DefineUProperty(FGameplayTagQuery, TargetFilter)
+    // ChanceToBeHuman until 15.10, NumberOfPlayersToSelectFrom from 15.20.
     DefineUStructProperty(FScalableFloat, ChanceToBeHuman)
+    DefineUStructProperty(FScalableFloat, NumberOfPlayersToSelectFrom)
     DefineUStructProperty(FScalableFloat, MediumThreatRange)
     DefineUStructProperty(FScalableFloat, HighThreatRange)
     DefineUStructProperty(FScalableFloat, ThreatRefreshRate)
@@ -34,4 +37,7 @@ public:
     // Core's name: starts the bounty for Hunter's squad. BountyGiver is the character or the board they talk to. False, with
     // nothing started, when the squad has one already or there is nobody to hunt.
     bool GrantPlayerBounty(AFortPlayerControllerAthena* Hunter, AActor* BountyGiver) const;
+
+    // Core's name: the player this bounty would be on, null when there is none.
+    AFortPlayerStateAthena* FindBountyTarget(const AFortPlayerStateAthena* Hunter) const;
 };

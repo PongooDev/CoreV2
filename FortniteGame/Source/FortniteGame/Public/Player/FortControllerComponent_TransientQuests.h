@@ -29,6 +29,8 @@ class UFortControllerComponent_TransientQuests : public UFortControllerComponent
 
 public:
     DefineUProperty(TArray<AFortPlayerStateAthena*>, TrackedBountyHunters)
+    // The player's quests that run against the clock (TArray<FUrgentQuestData>, from 15.20). Only its place is used.
+    DefineUProperty(TArray<uint8_t>, ActiveUrgentQuests)
     DefineUProperty(AFortPlayerStateAthena*, TrackedProtectorBountyTarget)
     DefineUProperty(AFortPlayerStateAthena*, TrackedHunterBountyTarget)
 
@@ -47,9 +49,9 @@ public:
     void RestoreQuestAbility(const UFortItemDefinition* QuestDefAthena, const UFortAbilitySet* AbilitySet, UAbilitySystemComponent* AbilitySystem);
 
     // Core's names: the components of the player's squad, themselves included, who are still standing; and the player a bounty
-    // of Hunter's would be on, null when there is none.
+    // of Hunter's would be on, null when there is none. NumberOfPlayersToSelectFrom is 0 where the build only has a chance.
     static TArray<UFortControllerComponent_TransientQuests*> GetLivingSquadComponents(const AFortPlayerStateAthena* PlayerState);
-    static AFortPlayerStateAthena* FindBountyTarget(const AFortPlayerStateAthena* Hunter, const FGameplayTagQuery& TargetFilter, float ChanceToBeHuman);
+    static AFortPlayerStateAthena* FindBountyTarget(const AFortPlayerStateAthena* Hunter, const FGameplayTagQuery& TargetFilter, float ChanceToBeHuman, int32_t NumberOfPlayersToSelectFrom);
 
     // The hunted player's threat meter. The build's StopPlayerBountyThreatLevelUpdates, which the bounty's Blueprints call, ends it.
     void StartPlayerBountyThreatLevelUpdates(float MediumThreatRange, float HighThreatRange, float RefreshRate);

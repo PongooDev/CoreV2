@@ -513,7 +513,7 @@ EConversationRequirementResult UFortConversationTaskNode_GrantPlayerBounty::IsRe
     }
     const TOptional<int32_t> BountyPrice(static_cast<int32_t>(Price.GetValueAtLevel(Rarity.GetValueAtLevel(0.0f))));
     return !static_cast<AFortPlayerStateAthena*>(PlayerQuests->TrackedHunterBountyTarget) && CanAfford(Context, BountyPrice)
-            && UFortControllerComponent_TransientQuests::FindBountyTarget(PlayerState, TargetFilter, ChanceToBeHuman.GetValueAtLevel(0.0f))
+            && FindBountyTarget(PlayerState)
         ? EConversationRequirementResult::Passed : EConversationRequirementResult::FailedButVisible;
 }
 

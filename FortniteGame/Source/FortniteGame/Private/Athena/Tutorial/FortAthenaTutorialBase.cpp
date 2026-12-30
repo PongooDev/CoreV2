@@ -10,6 +10,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Log.h"
 #include "Natives.h"
+#include "Packed.h"
 #include "Pawns/FortAIPawn.h"
 #include "Pawns/FortPawn.h"
 #include "Player/FortPlayerController.h"
@@ -255,7 +256,31 @@ void AFortAthenaTutorial_Ambush::HandleOnPlayerDamaged(AActor* DamagedActor, flo
     {
         SetAIPaused(true, 0.0f);
         CompleteCurrentStep();
+        EndHealthScreenAfterDelay();
     }
+#endif
+}
+
+void AFortAthenaTutorial_Ambush::EndHealthScreenAfterDelay()
+{
+#if WITH_SERVER_CODE
+    // 13.00, the first of the builds no player is known to have got past this screen on; players finish it up to 12.61.
+    static constexpr uint32_t FirstChangelist = 13649278;
+    // The button comes 1.5 s after the text (Tutorial_TextPrompt_Regular_Press); the rest is time to read and press it.
+    static constexpr float HealthScreenTime = 8.0f;
+    UWorld* const World = GetWorld();
+    if (!World || CurrentStepIndex != 2 || Packed::Changelist() < FirstChangelist)
+    {
+        return;
+    }
+    World->GetTimerManager().SetTimer(HealthScreenTimer, FTimerDelegate::CreateWeakLambda(this, [this]()
+    {
+        if (bExecuting && CurrentStepIndex == 2)
+        {
+            UE_LOG(LogFort, Log, TEXT("Tutorial: no Next from the player's health screen in %.0f s, the ambush goes on"), HealthScreenTime);
+            CompleteCurrentStep();
+        }
+    }), HealthScreenTime, false);
 #endif
 }
 

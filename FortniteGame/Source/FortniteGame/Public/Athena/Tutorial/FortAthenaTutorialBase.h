@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Engine/EngineTypes.h"
 #include "GameFramework/Actor.h"
 #include "Reflection.h"
 #include "StructArray.h"
@@ -124,8 +125,14 @@ private:
     // 21.40's (0x14948BAA0). The build's own where it has one (11.21+), which pauses a bot enemy's tree; else the Blueprint's event (the turret's).
     void SetAIPaused(bool bPaused, float Delay);
 
+    // Core's: ends step 2 (the "you lost health" screen) for a client that doesn't. In the build only that screen's Next button ends it
+    // (Server_OnTutorialScreenCompleted, 15.20 0x232A990), and the client gives the camera and the input it took at step 1 back at step 3
+    // (0x2314A20), so a player whose screen has no button, or whose press goes nowhere, stays frozen (#1270, 14.60).
+    void EndHealthScreenAfterDelay();
+
     // 21.40's private member of the class, unreflected (11.10 +0x33C, 100 in the constructor). A server plays one tutorial at a time.
     static inline float RealPlayerHealth = 100.0f;
+    static inline FTimerHandle HealthScreenTimer;
 };
 
 // The pickup lesson. Its server start (OnStartTutorial) is intact up to 11.31 (11.21 0x...96C0B20, 88 bytes): the world's first

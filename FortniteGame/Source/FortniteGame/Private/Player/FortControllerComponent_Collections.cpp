@@ -426,25 +426,30 @@ void UFortControllerComponent_Collections::MarkSeen(const FString& Variant)
 #endif
 }
 
+#if WITH_SERVER_CODE
+struct FListedCharacter
+{
+    FGameplayTag Tag;
+    TWeakObjectPtr<UFortTandemCharacterData> Data;
+};
+
+// The season's characters, listed by the first FindCharacterData.
+static TArray<FListedCharacter> SeasonCharacters;
+#endif
+
 const UFortTandemCharacterData* UFortControllerComponent_Collections::FindCharacterData(const FGameplayTag& Character) const
 {
 #if WITH_SERVER_CODE
     // Epic's looks through every loaded UFortTandemCharacterData (0x2F1BA70), once a talk. Core's asks at each hit too, and The
     // Mandalorian's data, which nothing on a server loads, is only in the collection: so its list is kept.
-    struct FListedCharacter
-    {
-        FGameplayTag Tag;
-        TWeakObjectPtr<UFortTandemCharacterData> Data;
-    };
-    static TArray<FListedCharacter> Characters;
     const auto IsCharacter = [&Character](const FListedCharacter& Listed) { return Listed.Tag == Character; };
-    const FListedCharacter* const Known = Characters.FindByPredicate(IsCharacter);
+    const FListedCharacter* const Known = SeasonCharacters.FindByPredicate(IsCharacter);
     const UFortTandemCharacterData* const KnownData = Known ? Known->Data.Get() : nullptr;
-    if (KnownData || (Characters.Num() > 0 && !Known) || !UFortTandemCharacterData::StaticClass() || !UFortCollectionDataEntryCharacter::StaticClass())
+    if (KnownData || (SeasonCharacters.Num() > 0 && !Known) || !UFortTandemCharacterData::StaticClass() || !UFortCollectionDataEntryCharacter::StaticClass())
     {
         return KnownData;
     }
-    Characters.Empty();
+    SeasonCharacters.Empty();
     UFortCollectionsDataTable* const Table = GetCollectionsDataTable(Cast<AFortPlayerController>(GetOwner()));
     if (!Table)
     {
@@ -460,12 +465,12 @@ const UFortTandemCharacterData* UFortControllerComponent_Collections::FindCharac
             UFortTandemCharacterData* const Data = Entry && Entry->IsA<UFortCollectionDataEntryCharacter>() ? static_cast<UFortCollectionDataEntryCharacter*>(Entry)->CharacterData.LoadSynchronous() : nullptr;
             if (Data)
             {
-                Characters.Add({ Data->GameplayTag, Data });
+                SeasonCharacters.Add({ Data->GameplayTag, Data });
             }
         }
     }
-    UE_LOG(LogFort, Log, TEXT("Character Collection: %d characters"), Characters.Num());
-    const FListedCharacter* const Loaded = Characters.FindByPredicate(IsCharacter);
+    UE_LOG(LogFort, Log, TEXT("Character Collection: %d characters"), SeasonCharacters.Num());
+    const FListedCharacter* const Loaded = SeasonCharacters.FindByPredicate(IsCharacter);
     return Loaded ? Loaded->Data.Get() : nullptr;
 #else
     return nullptr;
@@ -608,6 +613,27 @@ EFortCollectedState UFortControllerComponent_Collections::AddMetCharacter(const 
     return Collected.SeenState;
 #else
     return EFortCollectedState::GetUnknown();
+#endif
+}
+
+int32_t UFortControllerComponent_Collections::AddMatchingCharacters(const FString& TagMatch)
+{
+#if WITH_SERVER_CODE
+    // Lists the characters.
+    FindCharacterData(FGameplayTag());
+    int32_t NumCharacters = 0;
+    for (const FListedCharacter& Listed : SeasonCharacters)
+    {
+        const UFortTandemCharacterData* const Data = Listed.Data.Get();
+        if (Data && Listed.Tag.TagName.ToString().Contains(TagMatch))
+        {
+            UFortMcpCollectableCharacter::AddToPlayerCollection(Cast<AFortPlayerController>(GetOwner()), Listed.Tag, Data->POILocations, ECharacterEncounterType::GetConverstation());
+            ++NumCharacters;
+        }
+    }
+    return NumCharacters;
+#else
+    return 0;
 #endif
 }
 

@@ -10,6 +10,7 @@
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
+#include "Containers/Set.h"
 #include "Player/FortControllerComponent_PerkSystem.h"
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
@@ -1413,6 +1414,38 @@ void AFortAthenaMutator_Cobalt::SpawnSupplyDrop(AAthenaCobaltStormShield* Shield
     }
     ScheduleSupplyDrop(*Fight);
 #endif
+}
+
+bool AFortAthenaMutator_Cobalt::AwardTeamScore(int32_t Score, uint8_t Team)
+{
+#if WITH_SERVER_CODE
+    // 15.30 0x22A3750, found by the line it logs.
+    static void (*AwardTeamScoreNative)(AFortAthenaMutator_Cobalt* This, int32_t Score, uint8_t Team) = nullptr;
+    static bool bResolved = false;
+    if (!bResolved)
+    {
+        bResolved = true;
+        TSet<uintptr_t> Functions;
+        for (const uintptr_t Reference : Finder::StringRefs(L"AFortAthenaMutator_Cobalt::AwardTeamScore: Score for team index [%d] increased by [%d] to [%d] in round [%d] at POI [%s]."))
+        {
+            if (const uintptr_t Start = Finder::FunctionStart(Reference))
+            {
+                Functions.Add(Start);
+            }
+        }
+        for (const uintptr_t Function : Functions)
+        {
+            AwardTeamScoreNative = Functions.Num() == 1 ? reinterpret_cast<decltype(AwardTeamScoreNative)>(Function) : nullptr;
+        }
+        UE_LOG(LogFortCobalt, Log, TEXT("Finder: AFortAthenaMutator_Cobalt::AwardTeamScore +0x%llX"), AwardTeamScoreNative ? reinterpret_cast<uintptr_t>(AwardTeamScoreNative) - Finder::ImageBase() : 0);
+    }
+    if (AwardTeamScoreNative)
+    {
+        AwardTeamScoreNative(this, Score, Team);
+        return true;
+    }
+#endif
+    return false;
 }
 
 // 14.40, the first build whose AwardTeamScore looks at TeamWinners.

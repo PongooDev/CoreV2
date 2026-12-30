@@ -78,6 +78,7 @@ class UFortCheatManager : public UCheatManager
     DefineUFunction(AthenaForceVictory_Delayed)
     DefineUFunction(StartMinigame)
     DefineUFunction(BotFillUp)
+    DefineUFunction(Collection_NpcBulkUpdateCollections) // 15.30+
     DefineUFunction(BotSpectate)
     DefineUFunction(BotStartDogpile)
     DefineUFunction(BotStopDogpile)
@@ -233,6 +234,7 @@ public:
     void StartFillFloorMovement();
     void BringDownWall();
     void CheatMountExitVan();
+    void Collection_NpcBulkUpdateCollections(const FString& TagMatch);
     // Core's own command, "cheat spawnai <name>" (#1238): one AI (henchman, boss, creature...) on the ground where the player
     // looks, by its displayed name or its AI spawner data's (12.x: bot data's), through the match's server bot manager as the
     // living world spawns its own. Several matches are listed instead; without a name, the build's are.
@@ -510,6 +512,7 @@ public:
     DECLARE_FUNCTION(execStartLavaMovement);
     DECLARE_FUNCTION(execStartFillFloorMovement);
     DECLARE_FUNCTION(execBringDownWall);
+    DECLARE_FUNCTION(execCollection_NpcBulkUpdateCollections);
     DECLARE_FUNCTION(execCheatMountExitVan);
 
 private:

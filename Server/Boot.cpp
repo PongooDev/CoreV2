@@ -173,6 +173,7 @@
 #include "STW/FortGameStateBoss.h"
 #include "STW/FortPlayerStateEndless.h"
 #include "Player/FortCheatManager.h"
+#include "Player/FortCheatManager_Cobalt.h"
 #include "Player/FortCheatManager_Coupled.h"
 #include "Player/FortHostCommands.h"
 #include "Player/FortControllerComponent_Aircraft.h"
@@ -837,6 +838,7 @@ static void InstallHooks()
         // Before UFortCheatManager's, which hides the child cheat managers' cheats without a body.
         UFortCheatManager_ArsenicInterface::HookNatives();
         UFortCheatManager_Vendetta::HookNatives();
+        UFortCheatManager_Cobalt::HookNatives();
         UFortCheatManager::HookNatives();
         UFortCheatManager::HookVTables();
         UFortCheatManager_Coupled::HookVTables();

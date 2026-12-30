@@ -95,6 +95,7 @@
 #include "Player/ChildCheatManager.h"
 #include "Player/FortCheatManagerMissions.h"
 #include "Player/FortCheatManagerSTW.h"
+#include "Player/FortControllerComponent_Collections.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerState.h"
 #include "Quests/FortQuestManager.h"
@@ -9113,6 +9114,22 @@ void UFortCheatManager::CheatMountExitVan()
 #endif
 }
 
+// Empty in 15.30. Best guess from its name and the profile's BulkUpdateCollections command: the characters TagMatch finds are met,
+// and go to the profile at once.
+void UFortCheatManager::Collection_NpcBulkUpdateCollections(const FString& TagMatch)
+{
+#if WITH_SERVER_CODE
+    UFortControllerComponent_Collections* const Collections = UFortControllerComponent_Collections::Get(GetPlayerController());
+    const int32_t NumCharacters = Collections && !TagMatch.IsEmpty() ? Collections->AddMatchingCharacters(TagMatch) : 0;
+    if (NumCharacters > 0)
+    {
+        Collections->FlushPending();
+    }
+    Reply(TagMatch.IsEmpty() ? FString(L"Usage: collection_npcbulkupdatecollections <part of the characters' tags>")
+                             : FString::Printf(TEXT("%d character(s) with \"%s\" in their tag are in your collection"), NumCharacters, *TagMatch));
+#endif
+}
+
 void UFortCheatManager::DBNO()
 {
 #if WITH_SERVER_CODE
@@ -9440,6 +9457,15 @@ DEFINE_FUNCTION(UFortCheatManager::execBringDownWall)
     P_NATIVE_END;
 }
 
+DEFINE_FUNCTION(UFortCheatManager::execCollection_NpcBulkUpdateCollections)
+{
+    P_GET_PROPERTY(UStrProperty, Z_Param_TagMatch);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortCheatManager*>(Context)->Collection_NpcBulkUpdateCollections(Z_Param_TagMatch);
+    P_NATIVE_END;
+}
+
 DEFINE_FUNCTION(UFortCheatManager::execCheatMountExitVan)
 {
     P_FINISH;
@@ -9707,6 +9733,7 @@ TArray<TTuple<UFunction*, FNativeFuncPtr, const wchar_t*>> UFortCheatManager::Re
         MakeTuple(FindStaticFunction_StartFillFloorMovement(), &execStartFillFloorMovement, L"UFortCheatManager::StartFillFloorMovement"),
         MakeTuple(FindStaticFunction_BringDownWall(), &execBringDownWall, L"UFortCheatManager::BringDownWall"),
         MakeTuple(FindStaticFunction_CheatMountExitVan(), &execCheatMountExitVan, L"UFortCheatManager::CheatMountExitVan"),
+        MakeTuple(FindStaticFunction_Collection_NpcBulkUpdateCollections(), &execCollection_NpcBulkUpdateCollections, L"UFortCheatManager::Collection_NpcBulkUpdateCollections"),
     };
 }
 

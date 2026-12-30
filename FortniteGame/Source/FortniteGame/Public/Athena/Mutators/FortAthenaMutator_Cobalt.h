@@ -197,6 +197,8 @@ public:
     void BeginRoundTimer();
     void OnRoundTimerComplete();
     void IncrementActiveRound();
+    // The build's own, intact: the team's score in its fight of this round. False where the build's isn't found.
+    bool AwardTeamScore(int32_t Score, uint8_t Team);
     // Core's names: the stripped code behind ResetPlayerInventoryBetweenRounds and NextSupplyDropSpawnTime.
     void ResetPlayerInventory(AController* Controller) const;
     static void ClearClientPowerCancelTag(AFortPlayerController* PlayerController);

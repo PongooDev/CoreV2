@@ -35,6 +35,8 @@ public:
     static bool IsToldOfAttacks();
     // The character of the season's collection with that tag; null without one.
     const UFortTandemCharacterData* FindCharacterData(const FGameplayTag& Character) const;
+    // Every character of the season's collection whose tag has TagMatch in it, met at all its places. How many there are.
+    int32_t AddMatchingCharacters(const FString& TagMatch);
     // Adds a character met at Places, some of the NumListed places it is listed at. An attack counts only with a new place.
     EFortCollectedState AddMetCharacter(const FString& Variant, const TArray<FString>& Places, int32_t NumListed, bool bAttack);
     // The character gave the player a quest, or the player completed one of its.

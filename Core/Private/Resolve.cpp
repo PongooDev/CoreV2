@@ -13586,6 +13586,17 @@ bool Finder::ResolvePickupGivenLive()
     Natives::IFortInventoryOwnerInterface_OnPickupPostGivenIndex = Found + 1;
     Natives::AFortGameStateAthena_OnPickupPreGivenToPlayerIndex = FoundGameStateSlot;
     Natives::AFortGameStateAthena_OnPickupPostGivenToPlayerIndex = FoundGameStateSlot + 1;
+    // Its loop over the mutators has one virtual call, theirs (15.20 0x21324F0: call [rax+9E8h]).
+    UClass* const GameStateClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortGameStateAthena");
+    UObject* const GameStateDefault = GameStateClass ? GameStateClass->GetDefaultObject() : nullptr;
+    const uintptr_t PostGiven = GameStateDefault ? VTableEntry(*reinterpret_cast<void***>(GameStateDefault), FoundGameStateSlot + 1) : 0;
+    const uintptr_t PostGivenEnd = PostGiven ? Finder::FunctionEnd(PostGiven) : 0;
+    const uintptr_t MutatorCall = PostGivenEnd && PostGivenEnd - PostGiven <= 0x100 ? FindVirtualCall(PostGiven, PostGivenEnd) : 0;
+    if (MutatorCall && !FindVirtualCall(MutatorCall + 1, PostGivenEnd))
+    {
+        Natives::AFortAthenaMutator_OnPickupPostGivenToPlayerIndex = VirtualSlot(MutatorCall);
+        Log::Info(L"Finder: AFortAthenaMutator's FortGameStateAthena_OnPickupPostGivenToPlayer is slot 0x{:X}", VirtualSlot(MutatorCall));
+    }
     Log::Info(L"Finder: IFortInventoryOwnerInterface::OnPickupPreGiven is slot 0x{:X}, OnPickupPostGiven 0x{:X} (the player controller's 0x{:X}, 0x{:X}; the game state's slots 0x{:X}, 0x{:X})", Found,
         Found + 1, VTableEntry(InterfaceVTable, Found) - Finder::ImageBase(), VTableEntry(InterfaceVTable, Found + 1) - Finder::ImageBase(), FoundGameStateSlot, FoundGameStateSlot + 1);
     return true;

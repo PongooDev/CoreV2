@@ -1768,6 +1768,8 @@ namespace Natives
     // The game state's two slots those call (8.50: 0x11E, 0x11F), found with them.
     inline int32_t AFortGameStateAthena_OnPickupPreGivenToPlayerIndex = -1;
     inline int32_t AFortGameStateAthena_OnPickupPostGivenToPlayerIndex = -1;
+    // AFortAthenaMutator's FortGameStateAthena_OnPickupPostGivenToPlayer (15.20 slot 0x13D), which the second asks. Found with them.
+    inline int32_t AFortAthenaMutator_OnPickupPostGivenToPlayerIndex = -1;
     // 8.50: AFortGameModeAthena's (0xFA3A20, slot 0x190): StartingItems, then each mutator's
     // FortGameModeAthena_GetInventoryOverride. Finder::ResolveGetStartingItemsLive.
     inline int32_t AFortGameModeZone_GetStartingItemsIndex = -1;

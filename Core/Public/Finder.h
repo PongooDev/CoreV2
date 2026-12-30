@@ -1272,7 +1272,8 @@ namespace Finder
     bool ResolveLoadoutSwapMutatorLive(ptrdiff_t CurrentLoadoutIndexOffset, FLoadoutSwapSites& OutSites);
     bool ResolveCrucibleMutatorLive(ptrdiff_t DetermineControlTypeTimerHandleOffset, FCrucibleMutatorSites& OutSites);
     // IFortInventoryOwnerInterface::OnPickupPreGiven and OnPickupPostGiven (Natives::IFortInventoryOwnerInterface_OnPickupPreGivenIndex,
-    // _OnPickupPostGivenIndex), from the player controller's interface vtable; needs ResolveInventoryOwnerLive first.
+    // _OnPickupPostGivenIndex), from the player controller's interface vtable; needs ResolveInventoryOwnerLive first. Also
+    // the mutators' slot the second ends in (Natives::AFortAthenaMutator_OnPickupPostGivenToPlayerIndex), where found.
     // AFortAthenaMutator_Ashton's override of FortGameStateAthena_CanInteractWithGameObject: the vtable slot
     // (Natives::AFortAthenaMutator_Ashton_CanInteractWithGameObjectIndex). False on builds without Endgame.
     bool ResolveAshtonCanInteractWithGameObjectLive(ptrdiff_t VillainTeamNumOffset);

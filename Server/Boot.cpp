@@ -65,6 +65,7 @@
 #include "Athena/Mutators/FortAthenaMutator_Crucible.h"
 #include "Athena/Mutators/FortAthenaMutator_LoadoutSwap.h"
 #include "Athena/Mutators/FortAthenaMutator_Payback.h"
+#include "Athena/Mutators/FortAthenaMutator_GiveCosmeticsOnItemPickup.h"
 #include "Athena/Mutators/FortAthenaMutator_Mash.h"
 #include "Athena/Mutators/FortAthenaMutator_Goose.h"
 #include "Athena/FortAthenaSupplyDrop.h"
@@ -973,6 +974,8 @@ static void InstallHooks()
             UFortKismetLibrary::HookChangeTeam();
             // 9.21 on, Horde Rush: each area's enemies drop from the area's loot tier group.
             AFortAthenaMutator_Mash::HookNatives();
+            // 15.20's The Floor is Lava tournament: the outfit and pickaxe that come with the bucket (stripped).
+            AFortAthenaMutator_GiveCosmeticsOnItemPickup::HookVTables();
             // 10.40's Arsenal (Gun Game): the tier weapons, the server half of OnGamePhaseChanged and the kill handler (#888).
             AFortAthenaMutator_GG::HookNatives();
             // 12.00+'s Spy Games: the perk component's stripped bodies (the perk screen's offer, the pick, the tech; Core-Backend #518).

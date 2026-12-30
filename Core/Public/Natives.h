@@ -577,9 +577,11 @@ namespace Natives
     inline void (*UAbilitySystemComponent_DecrementAbilityListLock)(UAbilitySystemComponent* This) = nullptr;
     // AbilityScopeLockCount, for builds that inline every IncrementAbilityListLock (11.31); 0 when the native is found.
     inline int32_t UAbilitySystemComponent_AbilityScopeLockCount = 0;
-    // GiveAbilityAndActivateOnce(const FGameplayAbilitySpec&) returns its handle through Result, and the static counter
+    // GiveAbilityAndActivateOnce(const FGameplayAbilitySpec&) returns its handle through Result. 15.20 (0xA6F200) also takes
+    // the event data, hands it to InternalTryActivateAbility and copies it unless it is null: always pass it, the builds
+    // that don't take it ignore it. The static counter
     // FGameplayAbilitySpecHandle::GenerateNewHandle takes handles from (Finder::ResolveAbilitySpecLive).
-    inline FGameplayAbilitySpecHandle* (*UAbilitySystemComponent_GiveAbilityAndActivateOnce)(UAbilitySystemComponent* This, FGameplayAbilitySpecHandle* Result, const FGameplayAbilitySpec& Spec) = nullptr;
+    inline FGameplayAbilitySpecHandle* (*UAbilitySystemComponent_GiveAbilityAndActivateOnce)(UAbilitySystemComponent* This, FGameplayAbilitySpecHandle* Result, const FGameplayAbilitySpec& Spec, const FGameplayEventData* GameplayEventData) = nullptr;
     inline int32_t* FGameplayAbilitySpecHandle_GHandleID = nullptr;
     // 3.0's AFortPlayerController::GetCurrentlySelectedPersonalVehicle (0xE31910): the MainMcpProfile's campaign loadout
     // vehicle, else its first EFortItemType::PersonalVehicle item (Finder::ResolvePersonalVehicleLive).

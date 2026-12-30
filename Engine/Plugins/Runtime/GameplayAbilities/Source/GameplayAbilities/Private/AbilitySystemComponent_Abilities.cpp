@@ -264,7 +264,7 @@ FGameplayAbilitySpecHandle UAbilitySystemComponent::GiveAbilityAndActivateOnce(c
     }
     if (Natives::UAbilitySystemComponent_GiveAbilityAndActivateOnce)
     {
-        Natives::UAbilitySystemComponent_GiveAbilityAndActivateOnce(this, &Handle, Spec);
+        Natives::UAbilitySystemComponent_GiveAbilityAndActivateOnce(this, &Handle, Spec, nullptr);
     }
     return Handle;
 }

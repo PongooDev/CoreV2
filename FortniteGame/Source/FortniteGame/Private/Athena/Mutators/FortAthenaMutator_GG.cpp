@@ -14,11 +14,13 @@
 #include "GameplayTagContainer.h"
 #include "Items/FortInventoryOwnerInterface.h"
 #include "Items/FortItemDefinition.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Algo/AllOf.h"
 #include "Algo/Sort.h"
 #include "Log.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
+#include "UObject/UObjectGlobals.h"
 #include "UObject/UnrealType.h"
 
 #include <format>
@@ -30,6 +32,18 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 // WeaponEntries' curves are playlist game data (AthenaCompositeGD_GG), read at level 0 as BeginPlay reads them
 // (FScalableFloat's AsBool and AsInteger).
 static constexpr float GunGameCurveLevel = 0.0f;
+
+UFortWeaponItemDefinition* FGunGameGunEntry::GetWeapon() const
+{
+    if (UFortWeaponItemDefinition* Definition = Weapon)
+    {
+        return Definition;
+    }
+    // The build asks UAssetManager::GetPrimaryAssetObject, which only finds a loaded asset; the path loads it as well.
+    const FPrimaryAssetId AssetId = Member_WeaponAssetId.IsAvailable() ? static_cast<FPrimaryAssetId>(WeaponAssetId) : FPrimaryAssetId();
+    const FString Path = AssetId.IsValid() ? UKismetSystemLibrary::GetSoftObjectReferenceFromPrimaryAssetId(AssetId) : FString();
+    return Path.Len() > 0 ? Cast<UFortWeaponItemDefinition>(LoadObject<UObject>(nullptr, *Path)) : nullptr;
+}
 
 bool AFortAthenaMutator_GG::HasGunGameMembers()
 {
@@ -66,7 +80,7 @@ static void GetAwardElims(const AFortAthenaMutator_GG* Mutator, TArray<int32_t>&
     for (int32_t Index = 0; Index < Entries.Num(); ++Index)
     {
         const FGunGameGunEntry& Entry = Entries[Index];
-        if (!Entry.Weapon || Entry.Enabled.GetValueAtLevel(GunGameCurveLevel) <= 0.0f)
+        if (!Entry.GetWeapon() || Entry.Enabled.GetValueAtLevel(GunGameCurveLevel) <= 0.0f)
         {
             continue;
         }
@@ -128,9 +142,13 @@ static void GetWeaponsAtElim(const AFortAthenaMutator_GG* Mutator, int32_t Elim,
     for (int32_t Index = 0; Index < Entries.Num(); ++Index)
     {
         const FGunGameGunEntry& Entry = Entries[Index];
-        if (Entry.Weapon && Entry.Enabled.GetValueAtLevel(GunGameCurveLevel) > 0.0f && static_cast<int32_t>(Entry.AwardAtElim.GetValueAtLevel(GunGameCurveLevel)) == Elim)
+        if (Entry.Enabled.GetValueAtLevel(GunGameCurveLevel) <= 0.0f || static_cast<int32_t>(Entry.AwardAtElim.GetValueAtLevel(GunGameCurveLevel)) != Elim)
         {
-            OutWeapons.Add(Entry.Weapon);
+            continue;
+        }
+        if (UFortWeaponItemDefinition* Weapon = Entry.GetWeapon())
+        {
+            OutWeapons.Add(Weapon);
         }
     }
 }

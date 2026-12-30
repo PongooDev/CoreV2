@@ -4,6 +4,7 @@
 #include "Containers/Map.h"
 #include "GameplayEffect.h"
 #include "Reflection.h"
+#include "UObject/PrimaryAssetId.h"
 #include "UObject/Stack.h"
 
 class AController;
@@ -11,14 +12,19 @@ class AFortPlayerStateAthena;
 class UFortWeaponItemDefinition;
 class UWorld;
 
-// One weapon of Gun Game's progression: Weapon, given at the AwardAtElim elimination tier while Enabled (both
+// One weapon of Gun Game's progression: Weapon (or, from 13.00, the one WeaponAssetId names), given at the AwardAtElim elimination tier while Enabled (both
 // playlist curves, AthenaCompositeGD_GG's GG.WeaponEntry.*).
 struct FGunGameGunEntry
 {
     DefineUnrealStruct(FGunGameGunEntry, FortniteGame)
     DefineUProperty(UFortWeaponItemDefinition*, Weapon)
+    DefineUProperty(FPrimaryAssetId, WeaponAssetId)
     DefineUStructProperty(FScalableFloat, Enabled)
     DefineUStructProperty(FScalableFloat, AwardAtElim)
+
+    // The build's own (14.60 0x21F7630, 15.21 0x2290A80, not in 21.40's names): Weapon, else WeaponAssetId's asset. 14.60's
+    // Arsenal names She-Hulk's fists (tier 29) and Wolverine's claws (tier 25) so, as they're in the HighTower plugin (#1272).
+    UFortWeaponItemDefinition* GetWeapon() const;
 };
 
 // What the mutator gave a player (PlayerData's value, 0x10 from 9.20 to 11.00).

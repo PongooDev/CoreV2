@@ -23,6 +23,7 @@
 #include "Finder.h"
 #include "FortAthenaMutator_CobaltHighTower.h"
 #include "FortAthenaMutator_InventoryOverride_CobaltHighTower.h"
+#include "FortKismetLibrary.h"
 #include "FortTeamInfo.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/Controller.h"
@@ -1003,143 +1004,255 @@ static void LogHeroPowerTags(AFortPlayerController* PlayerController, const wcha
 #endif
 
 #if WITH_SERVER_CODE
-// The newest of the player's active effects of the class, or null.
-static FActiveGameplayEffect* FindActiveEffect(UAbilitySystemComponent* AbilitySystem, UClass* EffectClass)
+// A clearing of ClearClientPowerCancelTag on its way: one a player, as two of them would lose track of each other's effect.
+struct FPowerCancelTagClearing
+{
+    TWeakObjectPtr<AFortPlayerState> PlayerState;
+    FActiveGameplayEffectHandle Handle;
+    // The effect among the player's active ones, which don't reflect their handles.
+    int32_t ReplicationID = INDEX_NONE;
+    int32_t Waits = 0;
+    // Another fist came in the meantime.
+    bool bAgain = false;
+};
+static TArray<FPowerCancelTagClearing> PowerCancelTagClearings;
+
+static constexpr const wchar_t* PowerCancelTagName = L"Granted.Athena.Power.Cancel";
+// The time for the client to get each step by itself.
+static constexpr float PowerCancelTagStepSeconds = 0.4f;
+
+static FActiveGameplayEffect* FindActiveEffect(UAbilitySystemComponent* AbilitySystem, int32_t ReplicationID)
 {
     TStructArray<FActiveGameplayEffect>& Effects = static_cast<FActiveGameplayEffectsContainer&>(AbilitySystem->ActiveGameplayEffects).GameplayEffects_Internal;
-    for (int32_t Index = Effects.Num() - 1; Index >= 0; --Index)
+    for (int32_t Index = 0; Index < Effects.Num(); ++Index)
     {
-        UObject* const Def = reinterpret_cast<UObject*>(static_cast<UGameplayEffect*>(static_cast<FGameplayEffectSpec&>(Effects[Index].Spec).Def));
-        if (Def && Def->IsA(EffectClass))
+        if (Effects[Index].ReplicationID == ReplicationID)
         {
             return &Effects[Index];
         }
     }
     return nullptr;
 }
+
+// The newest of the player's active effects of exactly this class (others derive from it), or null.
+static FActiveGameplayEffect* FindActiveEffect(UAbilitySystemComponent* AbilitySystem, const UClass* EffectClass)
+{
+    TStructArray<FActiveGameplayEffect>& Effects = static_cast<FActiveGameplayEffectsContainer&>(AbilitySystem->ActiveGameplayEffects).GameplayEffects_Internal;
+    for (int32_t Index = Effects.Num() - 1; Index >= 0; --Index)
+    {
+        UObject* const Def = reinterpret_cast<UObject*>(static_cast<UGameplayEffect*>(static_cast<FGameplayEffectSpec&>(Effects[Index].Spec).Def));
+        if (Def && Def->GetClass() == EffectClass)
+        {
+            return &Effects[Index];
+        }
+    }
+    return nullptr;
+}
+
+static int32_t FindPowerCancelTagClearing(const AFortPlayerState* PlayerState)
+{
+    return PowerCancelTagClearings.IndexOfByPredicate([PlayerState](const FPowerCancelTagClearing& Clearing) { return Clearing.PlayerState.Get() == PlayerState; });
+}
+
+static void SetPowerCancelTagTimer(AFortPlayerState* PlayerState, void (*Step)(AFortPlayerState*))
+{
+    FTimerHandle Timer;
+    PlayerState->GetWorld()->GetTimerManager().SetTimer(Timer, FTimerDelegate::CreateLambda([WeakPlayerState = TWeakObjectPtr<AFortPlayerState>(PlayerState), Step]()
+    {
+        if (AFortPlayerState* const Owner = WeakPlayerState.Get())
+        {
+            Step(Owner);
+        }
+    }), PowerCancelTagStepSeconds, false);
+}
+
+// The last step: the effect goes, with the tag still on it for the client.
+static void RemovePowerCancelTagEffect(AFortPlayerState* PlayerState)
+{
+    const int32_t Index = FindPowerCancelTagClearing(PlayerState);
+    if (Index == INDEX_NONE)
+    {
+        return;
+    }
+    const FPowerCancelTagClearing Clearing = PowerCancelTagClearings[Index];
+    PowerCancelTagClearings.RemoveAtSwap(Index);
+    UAbilitySystemComponent* const AbilitySystem = PlayerState->AbilitySystemComponent;
+    FActiveGameplayEffect* const Effect = AbilitySystem ? FindActiveEffect(AbilitySystem, Clearing.ReplicationID) : nullptr;
+    if (Effect)
+    {
+        // The server never counted the tag on, so it doesn't count it off; not marked dirty, the client only sees the removal.
+        FGameplayTagContainer& Tags = static_cast<FGameplayEffectSpec&>(Effect->Spec).DynamicGrantedTags;
+        const bool bChanged = Tags.Num() > 0;
+        static_cast<TArray<FGameplayTag>&>(Tags.GameplayTags).Empty();
+        static_cast<TArray<FGameplayTag>&>(Tags.ParentTags).Empty();
+        const bool bRemoved = AbilitySystem->RemoveActiveGameplayEffect(Clearing.Handle);
+        PlayerState->ForceNetUpdate();
+        UE_LOG(LogFortCobalt, Log, TEXT("Marvel powers: %s's client is told to take a left-over %s off (changed %d, removed %d)"), *PlayerState->GetName(), PowerCancelTagName, bChanged ? 1 : 0, bRemoved ? 1 : 0);
+    }
+    if (Clearing.bAgain)
+    {
+        AFortAthenaMutator_Cobalt::ClearClientPowerCancelTag(Cast<AFortPlayerController>(reinterpret_cast<UObject*>(PlayerState->GetOwningController())));
+    }
+}
+
+// The step between: the client has the effect, and gets the tag on it.
+static void AddPowerCancelTagToEffect(AFortPlayerState* PlayerState)
+{
+    const int32_t Index = FindPowerCancelTagClearing(PlayerState);
+    if (Index == INDEX_NONE)
+    {
+        return;
+    }
+    FPowerCancelTagClearing& Clearing = PowerCancelTagClearings[Index];
+    UAbilitySystemComponent* const AbilitySystem = PlayerState->AbilitySystemComponent;
+    FActiveGameplayEffect* const Effect = AbilitySystem ? FindActiveEffect(AbilitySystem, Clearing.ReplicationID) : nullptr;
+    if (!Effect)
+    {
+        PowerCancelTagClearings.RemoveAtSwap(Index);
+        return;
+    }
+    // While a grab blocks the powers on the server too, the client's count is right and stays.
+    const FGameplayTag CancelTag{ FName(PowerCancelTagName) };
+    FGameplayTagContainer OwnedTags;
+    AbilitySystem->GetOwnedGameplayTags(OwnedTags);
+    if (OwnedTags.HasTag(CancelTag) && Clearing.Waits < 5)
+    {
+        ++Clearing.Waits;
+        SetPowerCancelTagTimer(PlayerState, &AddPowerCancelTagToEffect);
+        return;
+    }
+    // Several times over: the client takes one count off for each, and every fist that hit it can have left one.
+    FGameplayTagContainer& Tags = static_cast<FGameplayEffectSpec&>(Effect->Spec).DynamicGrantedTags;
+    Tags.AddTag(CancelTag);
+    for (int32_t Count = 1; Count < 4; ++Count)
+    {
+        static_cast<TArray<FGameplayTag>&>(Tags.GameplayTags).Add(CancelTag);
+    }
+    static_cast<FActiveGameplayEffectsContainer&>(AbilitySystem->ActiveGameplayEffects).MarkItemDirty(*Effect);
+    PlayerState->ForceNetUpdate();
+    SetPowerCancelTagTimer(PlayerState, &RemovePowerCancelTagEffect);
+}
 #endif
 
 // Core's, for #1247 (14.60): powers dead on the client alone for the rest of the match. Venom's fist
 // (Prj_HighTower_Vertigo_Punch) puts Granted.Athena.Power.Cancel on whoever it hits, on the client too and not replicated
-// (AddNonReplicatedTagToPawn), and takes it off 0.3 s later through the pawn. A pawn without a player state has no ability
-// system (0x2B1C460 clears it), and a dead pawn's player state is gone from the client within a frame or two: a punch just
-// before a death leaves the tag on the player state's ability system. Claws, fists and jumps refuse to start with it, and a
+// (AddNonReplicatedTagToPawn), and takes it off 0.3 s later through the pawn, by a timer of its own. The client's copy can hit
+// a player the server's misses, and a fist that is destroyed before its timer leaves the tag. A pawn without a player state has
+// no ability system (0x2B1C460 clears it), and a dead pawn's player state is gone from the client within a frame or two: a punch
+// just before a death leaves the tag on the player state's ability system. Claws, fists and jumps refuse to start with it, and a
 // power that does start is cancelled at once on the client only (GA_Athena_ActivePower_StandardActivation_Parent's
 // WaitGameplayTagAdd), which leaves its pose and camera.
 // Best guess: Epic clears the client with ClientResetAbilitySystemComponent, whose body is empty in 14.60, and
 // MinimalReplicationTags skips the owner. An effect does reach it: the client takes a removed effect's
 // Spec.DynamicGrantedTags off its counts (0xA63DA0), but counts them on only as the effect arrives (0xA2F740), not as it
-// changes. So the punch's own block effect goes on, gets the tag once the client has it, and is taken off. A count
-// doesn't go under 0, so a client without the leftover loses nothing.
-// StepSeconds is the time for the client to get each step by itself; the effect lasts 1 s and blocks the powers as long as it is on.
-void AFortAthenaMutator_Cobalt::ClearClientPowerCancelTag(AFortPlayerController* PlayerController, float StepSeconds)
+// changes. So an effect goes on, gets the tag once the client has it, and is taken off. A count doesn't go under 0, so a client
+// without the leftover loses nothing.
+void AFortAthenaMutator_Cobalt::ClearClientPowerCancelTag(AFortPlayerController* PlayerController)
 {
 #if WITH_SERVER_CODE
     AFortPlayerState* const PlayerState = PlayerController ? Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState))) : nullptr;
     UAbilitySystemComponent* const AbilitySystem = PlayerState ? static_cast<UAbilitySystemComponent*>(PlayerState->AbilitySystemComponent) : nullptr;
-    UWorld* const World = PlayerController ? PlayerController->GetWorld() : nullptr;
-    if (!AbilitySystem || !World || !FActiveGameplayEffectsContainer::HasGameplayEffects())
+    if (!AbilitySystem || !PlayerState->GetWorld() || !FActiveGameplayEffectsContainer::HasGameplayEffects())
     {
         return;
     }
-    // Loaded with the fist, so only where a player can have been hit by one.
-    UClass* const EffectClass = FindObject<UClass>(nullptr, L"/HighTower/Items/Vertigo/GE_HighTower_Vertigo_Pull_AbilityBlock.GE_HighTower_Vertigo_Pull_AbilityBlock_C");
-    if (!EffectClass || !AbilitySystem->BP_ApplyGameplayEffectToSelf(EffectClass, 1.0f).IsSet() || !FindActiveEffect(AbilitySystem, EffectClass))
+    const int32_t Pending = FindPowerCancelTagClearing(PlayerState);
+    if (Pending != INDEX_NONE)
+    {
+        PowerCancelTagClearings[Pending].bAgain = true;
+        return;
+    }
+    // The parent of the powers' own tag effects, so loaded with any of them. It lasts until it is removed and does nothing itself:
+    // no tag, no modifier.
+    UClass* const EffectClass = FindObject<UClass>(nullptr, L"/HighTower/Items/Parents/GE_HighTower_GrantedTag_Parent.GE_HighTower_GrantedTag_Parent_C");
+    const TOptional<FActiveGameplayEffectHandle> Handle = EffectClass ? AbilitySystem->BP_ApplyGameplayEffectToSelf(EffectClass, 1.0f) : TOptional<FActiveGameplayEffectHandle>();
+    const FActiveGameplayEffect* const Effect = Handle.IsSet() && Handle.GetValue().IsValid() ? FindActiveEffect(AbilitySystem, EffectClass) : nullptr;
+    if (!Effect)
     {
         return;
     }
+    for (int32_t Index = PowerCancelTagClearings.Num() - 1; Index >= 0; --Index)
+    {
+        if (!PowerCancelTagClearings[Index].PlayerState.Get())
+        {
+            PowerCancelTagClearings.RemoveAtSwap(Index);
+        }
+    }
+    FPowerCancelTagClearing Clearing;
+    Clearing.PlayerState = TWeakObjectPtr<AFortPlayerState>(PlayerState);
+    Clearing.Handle = Handle.GetValue();
+    Clearing.ReplicationID = Effect->ReplicationID;
+    PowerCancelTagClearings.Add(Clearing);
     PlayerState->ForceNetUpdate();
-    const TWeakObjectPtr<AFortPlayerState> WeakPlayerState(PlayerState);
-    const TWeakObjectPtr<UClass> WeakEffectClass(EffectClass);
-    FTimerHandle ChangeTimer;
-    World->GetTimerManager().SetTimer(ChangeTimer, FTimerDelegate::CreateLambda([WeakPlayerState, WeakEffectClass]()
-    {
-        AFortPlayerState* const Owner = WeakPlayerState.Get();
-        UAbilitySystemComponent* const Abilities = Owner ? static_cast<UAbilitySystemComponent*>(Owner->AbilitySystemComponent) : nullptr;
-        FActiveGameplayEffect* const Effect = Abilities && WeakEffectClass.Get() ? FindActiveEffect(Abilities, WeakEffectClass.Get()) : nullptr;
-        if (Effect)
-        {
-            static_cast<FGameplayTagContainer&>(static_cast<FGameplayEffectSpec&>(Effect->Spec).DynamicGrantedTags).AddTag(FGameplayTag{ FName(L"Granted.Athena.Power.Cancel") });
-            static_cast<FActiveGameplayEffectsContainer&>(Abilities->ActiveGameplayEffects).MarkItemDirty(*Effect);
-            Owner->ForceNetUpdate();
-        }
-    }), StepSeconds, false);
-    FTimerHandle RemoveTimer;
-    World->GetTimerManager().SetTimer(RemoveTimer, FTimerDelegate::CreateLambda([WeakPlayerState, WeakEffectClass]()
-    {
-        AFortPlayerState* const Owner = WeakPlayerState.Get();
-        UAbilitySystemComponent* const Abilities = Owner ? static_cast<UAbilitySystemComponent*>(Owner->AbilitySystemComponent) : nullptr;
-        FActiveGameplayEffect* const Effect = Abilities && WeakEffectClass.Get() ? FindActiveEffect(Abilities, WeakEffectClass.Get()) : nullptr;
-        if (Effect)
-        {
-            // The server never counted the tag on, so it doesn't count it off; not marked dirty, the client only sees the removal.
-            FGameplayTagContainer& Tags = static_cast<FGameplayEffectSpec&>(Effect->Spec).DynamicGrantedTags;
-            const bool bChanged = static_cast<const TArray<FGameplayTag>&>(Tags.GameplayTags).Num() > 0;
-            static_cast<TArray<FGameplayTag>&>(Tags.GameplayTags).Empty();
-            static_cast<TArray<FGameplayTag>&>(Tags.ParentTags).Empty();
-            const bool bRemoved = Abilities->RemoveActiveGameplayEffectBySourceEffect(WeakEffectClass.Get());
-            Owner->ForceNetUpdate();
-            UE_LOG(LogFortCobalt, Log, TEXT("Marvel Knockout: %s's client is told to take a left-over Granted.Athena.Power.Cancel off (changed %d, removed %d)"), *Owner->GetName(), bChanged ? 1 : 0, bRemoved ? 1 : 0);
-        }
-    }), StepSeconds * 2.0f, false);
+    SetPowerCancelTagTimer(PlayerState, &AddPowerCancelTagToEffect);
 #endif
 }
 
 #if WITH_SERVER_CODE
-// The ability systems BindPowerCancelTagClearing has bound (a player's lives on the player state and outlasts their pawns).
-static TArray<TWeakObjectPtr<UAbilitySystemComponent>> PowerCancelTagAbilitySystems;
+// Core's handler for the fists' OnDestroyed, on the class of the game mode it is bound with.
+static UFunction* PunchProjectileDestroyedHandler = nullptr;
+static TWeakObjectPtr<UWorld> PunchProjectileWorld;
 #endif
 
-// Core's, for #1247: the fist's 0.3 s timer goes with the fist, so a client whose fist is destroyed sooner keeps the tag without a
-// death too. The hit puts GE_HighTower_Vertigo_Punch_Damage on its victim (GA_Hightower_Vertigo_Punch's effect container), and the
-// clearing starts there. Its steps are short, so the powers are blocked for about as long as the hit blocks them anyway.
-void AFortAthenaMutator_Cobalt::BindPowerCancelTagClearing(AFortPlayerPawnAthena* Pawn)
+// The server doesn't see whom a client's copy of the fist hit, so its end is the moment: every player it could have hit is cleared.
+void AFortAthenaMutator_Cobalt::HandlePunchProjectileDestroyed(AActor* Projectile)
+{
+#if WITH_SERVER_CODE
+    UWorld* const World = Projectile ? Projectile->GetWorld() : nullptr;
+    AGameStateBase* const GameState = World ? World->GetGameState() : nullptr;
+    if (!GameState)
+    {
+        return;
+    }
+    const AActor* const Thrower = reinterpret_cast<const AActor*>(static_cast<APawn*>(Projectile->Instigator));
+    for (APlayerState* const State : static_cast<TArray<APlayerState*>&>(GameState->PlayerArray))
+    {
+        AFortPlayerController* const Player = State ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(State->GetOwningController())) : nullptr;
+        const AActor* const Pawn = Player ? reinterpret_cast<const AActor*>(static_cast<APawn*>(Player->Pawn)) : nullptr;
+        // As the fist's ReceiveHit asks. A player without a pawn is cleared with the next one (GiveMutatorStartingItems).
+        if (Pawn && Pawn != Thrower && (!Thrower || !UFortKismetLibrary::OnSameTeam(Thrower, Pawn)))
+        {
+            ClearClientPowerCancelTag(Player);
+        }
+    }
+#endif
+}
+
+DEFINE_FUNCTION(AFortAthenaMutator_Cobalt::execHandlePunchProjectileDestroyed)
+{
+    P_GET_OBJECT(AActor, DestroyedActor);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    HandlePunchProjectileDestroyed(DestroyedActor);
+    P_NATIVE_END;
+}
+
+void AFortAthenaMutator_Cobalt::BindPowerCancelTagClearing(UWorld* World)
 {
 #if WITH_SERVER_CODE
     // The Marvel powers' builds, 14.10 on.
     static UClass* const HighTowerClass = FindObject<UClass>(nullptr, L"/Script/HighTowerCobaltRuntime.FortAthenaMutator_CobaltHighTower");
-    UAbilitySystemComponent* const AbilitySystem = Pawn && HighTowerClass ? static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent) : nullptr;
-    if (!AbilitySystem || !UAbilitySystemComponent::HasOnGameplayEffectApplied() || !UAbilitySystemComponent::HasAvatarActor() || !FActiveGameplayEffectsContainer::HasGameplayEffects())
+    if (!World || !HighTowerClass || PunchProjectileWorld.Get() == World || !AActor::HasOnDestroyed() || !FActiveGameplayEffectsContainer::HasGameplayEffects())
     {
         return;
     }
-    for (int32_t Index = PowerCancelTagAbilitySystems.Num() - 1; Index >= 0; --Index)
+    PunchProjectileWorld = TWeakObjectPtr<UWorld>(World);
+    if (!PunchProjectileDestroyedHandler)
     {
-        UAbilitySystemComponent* const Bound = PowerCancelTagAbilitySystems[Index].Get();
-        if (Bound == AbilitySystem)
-        {
-            return;
-        }
-        if (!Bound)
-        {
-            PowerCancelTagAbilitySystems.RemoveAtSwap(Index);
-        }
+        const UFunction* const Signature = AActor::StaticClass()->FindDelegateSignature(L"OnDestroyed");
+        PunchProjectileDestroyedHandler = Signature && AFortGameModeAthena::StaticClass()
+            ? AFortGameModeAthena::StaticClass()->AddNativeFunction(L"HandlePunchProjectileDestroyed", &execHandlePunchProjectileDestroyed, Signature) : nullptr;
     }
-    const TWeakObjectPtr<UAbilitySystemComponent> WeakAbilitySystem(AbilitySystem);
-    const FDelegateHandle Handle = AbilitySystem->OnGameplayEffectAppliedDelegateToSelf.AddLambda(
-        [WeakAbilitySystem](UAbilitySystemComponent*, const FGameplayEffectSpec& Spec, FActiveGameplayEffectHandle)
-        {
-            static const FName PunchDamageName(L"GE_HighTower_Vertigo_Punch_Damage_C");
-            UObject* const Def = reinterpret_cast<UObject*>(static_cast<UGameplayEffect*>(Spec.Def));
-            UAbilitySystemComponent* const Target = Def && Def->GetClass()->GetFName() == PunchDamageName ? WeakAbilitySystem.Get() : nullptr;
-            APawn* const Victim = Target ? Cast<APawn>(reinterpret_cast<UObject*>(static_cast<AActor*>(Target->AvatarActor))) : nullptr;
-            AFortPlayerController* const Controller = Victim ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(Victim->Controller))) : nullptr;
-            UWorld* const World = Controller ? Controller->GetWorld() : nullptr;
-            if (!World)
-            {
-                return;
-            }
-            // Not from here: the hit's effect is still being applied.
-            const TWeakObjectPtr<AFortPlayerController> WeakController(Controller);
-            World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakController]()
-            {
-                ClearClientPowerCancelTag(WeakController.Get(), 0.2f);
-            }));
-        });
-    if (Handle.IsValid())
+    const FDelegateHandle Handle = PunchProjectileDestroyedHandler ? World->AddOnActorSpawnedHandler(FOnActorSpawned::FDelegate::CreateLambda([](AActor* Actor)
     {
-        PowerCancelTagAbilitySystems.Add(WeakAbilitySystem);
-    }
+        static const FName PunchProjectileName(L"Prj_HighTower_Vertigo_Punch_C");
+        AFortGameModeAthena* const GameMode = Actor && reinterpret_cast<const UObject*>(Actor)->GetClass()->GetFName() == PunchProjectileName ? AFortGameModeAthena::GetCurrent(Actor) : nullptr;
+        if (GameMode)
+        {
+            Actor->OnDestroyed.AddUniqueDynamic(GameMode, PunchProjectileDestroyedHandler->GetFName());
+        }
+    })) : FDelegateHandle();
+    UE_LOG(LogFortCobalt, Log, TEXT("Marvel powers: the end of a Venom's fist %s"), Handle.IsValid() ? L"clears the players' left-over tags" : L"isn't heard, a left-over tag stays until the next respawn");
 #endif
 }
 

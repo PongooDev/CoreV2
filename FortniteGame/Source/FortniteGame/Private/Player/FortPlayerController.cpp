@@ -746,7 +746,7 @@ void AFortPlayerController::Possess(APawn* InPawn)
     {
         AthenaPawn->BindPlayerStartDBNO();
         AthenaPawn->BindMedConsumableCueForDrinker();
-        AFortAthenaMutator_Cobalt::BindPowerCancelTagClearing(AthenaPawn);
+        AFortAthenaMutator_Cobalt::BindPowerCancelTagClearing(GetWorld());
     }
 
     // Battle Royale: the match hears when this pawn dies and when the player leaves (their results), and a player the

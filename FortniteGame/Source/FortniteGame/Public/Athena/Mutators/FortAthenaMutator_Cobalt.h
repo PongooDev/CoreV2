@@ -11,6 +11,7 @@
 #include "Missions/FortMissionStormShield.h"
 #include "Reflection.h"
 #include "StructArray.h"
+#include "UObject/Stack.h"
 
 class UCurveFloat;
 class UFortAthenaCustomTimeDilationManager;
@@ -198,8 +199,9 @@ public:
     void IncrementActiveRound();
     // Core's names: the stripped code behind ResetPlayerInventoryBetweenRounds and NextSupplyDropSpawnTime.
     void ResetPlayerInventory(AController* Controller) const;
-    static void ClearClientPowerCancelTag(AFortPlayerController* PlayerController, float StepSeconds = 0.4f);
-    static void BindPowerCancelTagClearing(AFortPlayerPawnAthena* Pawn);
+    static void ClearClientPowerCancelTag(AFortPlayerController* PlayerController);
+    static void HandlePunchProjectileDestroyed(AActor* Projectile);
+    static void BindPowerCancelTagClearing(UWorld* World);
     void ScheduleSupplyDrop(FCobaltCombatStormShieldDataEntry& Entry);
     void SpawnSupplyDrop(AAthenaCobaltStormShield* Shield);
     int32_t GetFinalRoundIndex() const;
@@ -219,6 +221,7 @@ protected:
     static void HookVTables(UClass* Class);
 
 private:
+    DECLARE_FUNCTION(execHandlePunchProjectileDestroyed);
     // Core's names: WidgetRoundData from ActiveRound's fights as the versus screen comes up, and closed as it goes down.
     void UpdateWidgetRoundData();
     void CloseWidgetRoundData();

@@ -5,7 +5,8 @@
 #include <cstddef>
 #include <cstring>
 
-// FIoStoreTocHeader, version 2 (14.40's FIoStoreTocResource::Read, 0x34B77C0). The parts follow each other in the .utoc:
+// FIoStoreTocHeader, version 2 (14.40's FIoStoreTocResource::Read, 0x34B77C0) and 3 (15.20 CL-15070882's containers: the .ucas may be
+// split in partitions, the two members version 2 has as padding; all of 15.20's have one). The parts follow each other in the .utoc:
 // the header, a 12-byte FIoChunkId and a 10-byte FIoOffsetAndLength for each chunk, the 12-byte compressed blocks, the
 // compression methods' names, a signed container's signatures, the directory index.
 struct FIoStoreTocHeader
@@ -20,15 +21,19 @@ struct FIoStoreTocHeader
     uint32_t CompressionMethodNameLength;
     uint32_t CompressionBlockSize;
     uint32_t DirectoryIndexSize;
-    uint32_t Pad;
+    uint32_t PartitionCount;
     uint64_t ContainerId;
     uint32_t EncryptionKeyGuid[4];
     uint32_t ContainerFlags;
-    uint8_t Reserved[60];
-};
-static_assert(offsetof(FIoStoreTocHeader, ContainerFlags) == 80 && sizeof(FIoStoreTocHeader) == 144);
+    uint32_t Pad;
+    uint64_t PartitionSize;
+    uint8_t Reserved[48];
 
-static constexpr uint32_t TocVersion = 2;
+    // Version 4 has more parts after the chunks' offsets.
+    bool HasKnownVersion() const { return Version == 2 || (Version == 3 && PartitionCount <= 1); }
+};
+static_assert(offsetof(FIoStoreTocHeader, ContainerFlags) == 80 && offsetof(FIoStoreTocHeader, PartitionSize) == 88 && sizeof(FIoStoreTocHeader) == 144);
+
 static constexpr uint32_t ContainerFlagEncrypted = 1 << 1;
 static constexpr uint32_t ContainerFlagSigned = 1 << 2;
 static constexpr int64_t ChunkIdSize = 12;
@@ -59,7 +64,7 @@ bool FIoStoreReader::IsUnsigned(const FString& ContainerPath)
     FIoStoreTocHeader Header;
     const bool bRead = ReadAt(File, 0, &Header, sizeof(Header));
     CloseHandle(File);
-    return bRead && Header.Version == TocVersion && !(Header.ContainerFlags & ContainerFlagSigned);
+    return bRead && Header.HasKnownVersion() && !(Header.ContainerFlags & ContainerFlagSigned);
 }
 
 FIoStoreReader::~FIoStoreReader()
@@ -83,7 +88,7 @@ bool FIoStoreReader::Initialize(const FString& ContainerPath)
     FIoStoreTocHeader Header;
     LARGE_INTEGER Size = {};
     if (!GetFileSizeEx(File, &Size) || !ReadAt(File, 0, &Header, sizeof(Header)) || std::memcmp(Header.TocMagic, "-==--==--==--==-", sizeof(Header.TocMagic)) != 0
-        || Header.Version != TocVersion || Header.TocHeaderSize != sizeof(Header) || Header.TocCompressedBlockEntrySize != CompressedBlockEntrySize
+        || !Header.HasKnownVersion() || Header.TocHeaderSize != sizeof(Header) || Header.TocCompressedBlockEntrySize != CompressedBlockEntrySize
         || (Header.ContainerFlags & ContainerFlagEncrypted) || Header.DirectoryIndexSize < sizeof(int32_t) || Header.DirectoryIndexSize > INT_MAX || Header.CompressionBlockSize == 0
         || Header.CompressionMethodNameCount > 16 || Header.CompressionMethodNameLength > 64)
     {

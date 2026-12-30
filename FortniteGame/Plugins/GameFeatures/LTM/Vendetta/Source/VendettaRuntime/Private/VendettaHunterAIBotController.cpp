@@ -28,8 +28,8 @@ TWeakObjectPtr<AFortPlayerStateAthena>* AVendettaHunterAIBotController::GetBount
         const int32_t Expected = static_cast<int32_t>(Member_bHostileTowardTargetSquad.GetOffsetChecked()) + FScalableFloat::StaticStruct()->GetStructureSize() + 4;
         void** const VTable = *reinterpret_cast<void***>(Default);
         void** const ParentVTable = *reinterpret_cast<void***>(ParentDefault);
-        // The class has 263 slots, as its parent.
-        for (int32_t Index = 1; Index < 0x100; ++Index)
+        // The class has 0x107 slots, as its parent, and the last one is it (15.30 0xFC6270).
+        for (int32_t Index = 1; Index < 0x107; ++Index)
         {
             const uintptr_t Own = VTable[Index] != ParentVTable[Index] ? Finder::Unthunk(reinterpret_cast<uintptr_t>(VTable[Index])) : 0;
             const uintptr_t End = Own ? Finder::FunctionEnd(Own) : 0;

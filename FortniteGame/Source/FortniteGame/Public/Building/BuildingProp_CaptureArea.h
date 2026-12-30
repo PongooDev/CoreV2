@@ -46,6 +46,7 @@ class ABuildingProp_CaptureArea : public ABuildingSMActor
     DefineUFunction(UnbindToControllerInventoryChangedEvent)
     DefineUFunction(UnbindAllControllersToInventoryChangedEvent)
     DefineUFunction(OnOverlappedPlayerInventoryValidated)
+    DefineUFunction(OnOverlappedPlayerInventoryChanged)
     DefineUFunction(RegisterPlayerInsideArea)
     DefineUFunction(UnregisterPlayerInsideArea)
     DefineUFunction(UnregisterAllRegisteredPlayerInsideArea)
@@ -81,6 +82,8 @@ public:
     void UnbindToControllerInventoryChangedEvent(AFortPlayerController* PlayerController);
     void UnbindAllControllersToInventoryChangedEvent();
     void OnOverlappedPlayerInventoryValidated(AFortPlayerController* PlayerController);
+    // The Blueprint works out again who takes and who scores the area (TryToUpdateCaptureState, TryToUpdatePeriodicScoring).
+    void OnOverlappedPlayerInventoryChanged();
 
     DECLARE_FUNCTION(execBindToControllerInventoryChangedEvent);
     DECLARE_FUNCTION(execUnbindToControllerInventoryChangedEvent);
@@ -103,5 +106,5 @@ public:
 private:
     // Core's names: no build has Epic's handler.
     void OnControllerInventoryChanged(const TArray<const UFortItem*>& AddedItems, const TArray<const UFortItem*>& RemovedItems, const TArray<const UFortItem*>& ChangedItems, AFortPlayerController* PlayerController);
-    void ValidateOverlappedPlayerInventory(TWeakObjectPtr<AFortPlayerController> WeakPlayerController);
+    void ValidateOverlappedPlayerInventory(TWeakObjectPtr<AFortPlayerController> WeakPlayerController, bool bGained);
 };

@@ -237,6 +237,18 @@ void ABuildingProp_CaptureArea::OnOverlappedPlayerInventoryValidated(AFortPlayer
     Params.Call(this);
 }
 
+void ABuildingProp_CaptureArea::OnOverlappedPlayerInventoryChanged()
+{
+    // Not in every build that has the validated event.
+    const UFunction* const Event = FindStaticFunction_OnOverlappedPlayerInventoryChanged();
+    UFunction* const Function = Event ? FindFunction(Event->GetFName()) : nullptr;
+    if (Function)
+    {
+        Reflection::FParams Params(Function, true);
+        Params.Call(this);
+    }
+}
+
 // A controller destroyed inside the area (a player who leaves the game) takes its delegate with it, but the Blueprint
 // doesn't unbind it: the pawn has no controller any more when its overlap ends.
 static void ForgetDestroyedControllers(ABuildingProp_CaptureArea* CaptureArea)
@@ -267,13 +279,15 @@ void ABuildingProp_CaptureArea::OnControllerInventoryChanged(const TArray<const 
 #if WITH_SERVER_CODE
     // Core's guess: only an item of the filter's that the player gained counts. The Blueprint captures everything it finds
     // each time it is asked, so with ConsumeItemOnScoring off any other change (a shot's ammo, another pickup) would score
-    // the held items again. Losing one needs nothing: UpdatePlayerCapture checks the inventory as its time runs out.
-    if (AddedItems.Num() == 0)
+    // the held items again. One the player lost goes to OnOverlappedPlayerInventoryChanged, whose thunk 15.21 no longer has
+    // (only its name is registered, 0x688630): without it a player who drops the item keeps taking or scoring the area.
+    if (AddedItems.Num() == 0 && RemovedItems.Num() == 0)
     {
         return;
     }
     const TArray<UActorComponent*> ItemLists = GetComponentsByClass(UFortMinigameItemListComponent::StaticClass());
     bool bGained = false;
+    bool bLost = false;
     for (const UActorComponent* ItemList : ItemLists)
     {
         const TArray<UFortWorldItemDefinition*> ContainedItems = static_cast<const UFortMinigameItemListComponent*>(ItemList)->GetContainedItems();
@@ -282,18 +296,23 @@ void ABuildingProp_CaptureArea::OnControllerInventoryChanged(const TArray<const 
             UFortWorldItemDefinition* const ItemDefinition = Item ? static_cast<UFortWorldItemDefinition*>(Item->GetItemDefinitionBP()) : nullptr;
             bGained |= ItemDefinition && ContainedItems.Contains(ItemDefinition);
         }
+        for (const UFortItem* Item : RemovedItems)
+        {
+            UFortWorldItemDefinition* const ItemDefinition = Item ? static_cast<UFortWorldItemDefinition*>(Item->GetItemDefinitionBP()) : nullptr;
+            bLost |= ItemDefinition && ContainedItems.Contains(ItemDefinition);
+        }
     }
-    UWorld* const World = bGained ? GetWorld() : nullptr;
+    UWorld* const World = bGained || bLost ? GetWorld() : nullptr;
     if (World)
     {
         // Core's: on the next tick. The broadcast comes from inside the grant or pickup, which still uses the new item, and
         // the capture can take it.
-        World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateUObject(this, &ABuildingProp_CaptureArea::ValidateOverlappedPlayerInventory, TWeakObjectPtr<AFortPlayerController>(PlayerController)));
+        World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateUObject(this, &ABuildingProp_CaptureArea::ValidateOverlappedPlayerInventory, TWeakObjectPtr<AFortPlayerController>(PlayerController), bGained));
     }
 #endif
 }
 
-void ABuildingProp_CaptureArea::ValidateOverlappedPlayerInventory(TWeakObjectPtr<AFortPlayerController> WeakPlayerController)
+void ABuildingProp_CaptureArea::ValidateOverlappedPlayerInventory(TWeakObjectPtr<AFortPlayerController> WeakPlayerController, bool bGained)
 {
 #if WITH_SERVER_CODE
     AFortPlayerController* const PlayerController = WeakPlayerController.Get();
@@ -306,6 +325,12 @@ void ABuildingProp_CaptureArea::ValidateOverlappedPlayerInventory(TWeakObjectPtr
     if (!Pawn || !IsOverlappingActor(Pawn))
     {
         UnbindToControllerInventoryChangedEvent(PlayerController);
+        return;
+    }
+    if (!bGained)
+    {
+        UE_LOG(LogFortCaptureArea, Log, TEXT("ABuildingProp_CaptureArea::OnOverlappedPlayerInventoryChanged: %s lost an item %s asks for"), *PlayerController->GetName(), *GetName());
+        OnOverlappedPlayerInventoryChanged();
         return;
     }
     UE_LOG(LogFortCaptureArea, Log, TEXT("ABuildingProp_CaptureArea::OnOverlappedPlayerInventoryValidated: %s checks %s again"), *GetName(), *PlayerController->GetName());

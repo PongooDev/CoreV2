@@ -345,10 +345,34 @@ static void CreateMissingPhoenixTables()
         PackageTable->GetRowMap().Num());
 }
 
+// 15.30 (CL-15341163) has UGameDataSTW in the Save the World plugin ("BuiltInAutoLoad": false), which
+// UFortAssetManager::ChangeGameSubMode (0x267DD70, 0x269AD70) loads. Asked before that, GetGameDataSTW gives a new object
+// of the class, without a table; ChangeGameSubMode puts the plugin's in its place.
+static bool IsGameDataSTWLoaded()
+{
+    if (UFortGameData::HasLootTierDataTablesMember() || Configuration::Get().IsBattleRoyale() || !UGameDataSTW::HasTagRestrictedLootTables())
+    {
+        return true;
+    }
+    UGameDataSTW* const GameDataSTW = UFortAssetManager::Get().GetGameDataSTW();
+    if (!GameDataSTW || GameDataSTW->GetTagRestrictedLootTierDataTables().Num() > 0)
+    {
+        return true;
+    }
+    static bool bLogged = false;
+    UE_CLOG(!bLogged, LogFortLoot, Log, TEXT("Loot tables: %s has none yet, Save the World's plugin isn't loaded"), *GameDataSTW->GetPathName());
+    bLogged = true;
+    return false;
+}
+
 void FortLootTablesCert::CreateMissingTables(UFortGameData* GameData)
 {
     static bool bChecked = false;
     if (bChecked || !GameData)
+    {
+        return;
+    }
+    if (!IsGameDataSTWLoaded())
     {
         return;
     }

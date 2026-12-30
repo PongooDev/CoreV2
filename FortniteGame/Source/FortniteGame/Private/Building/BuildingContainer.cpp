@@ -1306,11 +1306,12 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Looter, uint8_t InPickupSourceType
         // Best guess: Epic likely rolled the tier as the container was spawned. Creative's are left as they were, and one that
         // nobody destroyed (no looter: the match or a Blueprint took it away) has nothing to drop.
         // The map's faction chests have no tier either until they are searched (#1247): their class names no group, their Blueprint
-        // sets it as the match starts (execSetSearchLootTierGroup). The culled ones' classes name theirs.
+        // sets it as the match starts (execSetSearchLootTierGroup). The culled ones' classes name theirs. They need no looter: a
+        // piece placed into one kills it with nobody's name (StructuralSupport), and a cull doesn't get here (OnDeathServer).
         const ABuildingContainer* const ClassDefault = static_cast<const ABuildingContainer*>(GetClass()->GetDefaultObject(false));
         const bool bGroupSetInMatch = ClassDefault && static_cast<FName>(ClassDefault->SearchLootTierGroup).IsNone() && !static_cast<FName>(SearchLootTierGroup).IsNone();
-        const bool bBrokenByPlayer = bDestroyed && Looter && (!IsNetStartupActor() || bGroupSetInMatch) && !AFortPlayerControllerAthena::IsCreativeMatch(this);
-        if (bAthena && (!bDestroyed || bBrokenByPlayer) && !LootTestingData && static_cast<FName>(ContainerLootTierKey).IsNone())
+        const bool bBroken = bDestroyed && (bGroupSetInMatch || (Looter && !IsNetStartupActor())) && !AFortPlayerControllerAthena::IsCreativeMatch(this);
+        if (bAthena && (!bDestroyed || bBroken) && !LootTestingData && static_cast<FName>(ContainerLootTierKey).IsNone())
         {
             FName PickedKey;
             int32_t LootTier = -1;

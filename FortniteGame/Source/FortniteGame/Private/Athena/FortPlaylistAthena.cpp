@@ -2,6 +2,7 @@
 #include "Athena/FortPlaylistAthena.h"
 #include "FortPlaylistUserOptions.h"
 #include "FortRuntimeOptions.h"
+#include "Containers/ScriptArray.h"
 #include "Misc/StringAssetReference.h"
 #include "UObject/UnrealType.h"
 #include "Log.h"
@@ -62,6 +63,32 @@ static void AddLevelPackageNames(TArray<FString>& PackageNames, const TArray<TAs
         {
             PackageNames.Add(Level.GetLongPackageName());
         }
+    }
+}
+
+void UFortPlaylist::TakeAdditionalLevelsOf(const UFortPlaylist* Other)
+{
+    if (!Other || Other == this || !HasAdditionalLevels())
+    {
+        return;
+    }
+    using FLevel = TAssetPtr<UWorld>;
+    const TArray<FLevel>& Source = Other->AdditionalLevels;
+    TArray<FLevel>& Levels = AdditionalLevels;
+    for (int32_t Index = 0; Index < Levels.Num(); ++Index)
+    {
+        SoftElementAt(Levels, Index).SetPath(FString());
+    }
+    // The elements' stride is the build's (SoftElementAt), so the array is made anew untyped.
+    FScriptArray& Storage = reinterpret_cast<FScriptArray&>(Levels);
+    Storage.Empty();
+    if (Source.Num() > 0)
+    {
+        Storage.AddZeroed(Source.Num(), static_cast<int32_t>(sizeof(FLevel) + (ObjectLayout::Current.bSoftObjectPaths ? Reflection::SoftPathGrowth<FLevel> : 0)));
+    }
+    for (int32_t Index = 0; Index < Levels.Num(); ++Index)
+    {
+        SoftElementAt(Levels, Index).SetPath(SoftElementAt(Source, Index).ToStringReference().ToString());
     }
 }
 

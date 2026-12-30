@@ -860,10 +860,13 @@ static void LoadLastUsedPlotIntoPortal(AFortPlayerControllerAthena* PlayerContro
         TStructArray<FCreativeIslandData>& Islands = PlayerController->CreativeIslands;
         FString First;
         bool bLastUsedIsIsland = false;
+        UMcpProfile* const Profile = PlayerController->GetCreativeProfile();
         for (int32_t Index = 0; Index < Islands.Num(); ++Index)
         {
             const FString Id = Islands[Index].McpId;
-            if (!Islands[Index].bIsDeleted)
+            // The Battle Royale map's plot loads on its own server alone, and nothing else does there.
+            const UFortCreativeRealEstatePlotItem* const Plot = Islands[Index].bIsDeleted ? nullptr : FindPlotItem(Profile, Id);
+            if (!Islands[Index].bIsDeleted && AFortCreativePortalManager::CanLoadPlot(Volume, Plot ? static_cast<UObject*>(Plot->ItemDefinition) : nullptr))
             {
                 First = First.IsEmpty() ? Id : First;
                 bLastUsedIsIsland |= Id.Equals(LastUsed, ESearchCase::IgnoreCase);

@@ -25,6 +25,9 @@ struct FCoreConfiguration
     // select or reset button confirms the edit (AFortPlayerController::HookEditActions).
     bool bEditOnRelease = false;
     bool bResetOnRelease = false;
+    // -CoreCreativeBattleRoyaleIsland: a server on the Battle Royale map serves Creative alone, with the whole map as one
+    // Creative island (AFortCreativePortalManager::SpawnBattleRoyaleIsland).
+    bool bCreativeBattleRoyaleIsland = false;
     // -CoreBotTeamSize=N (testing only): a bots-only match plays teams of N (2 duos, 4 squads) whatever its playlist.
     int32_t BotTeamSize = 0;
 

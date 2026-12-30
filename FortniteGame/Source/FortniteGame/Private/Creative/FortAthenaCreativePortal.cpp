@@ -2,10 +2,13 @@
 #include "Creative/FortAthenaCreativePortal.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
+#include "Athena/FortPlaylistAthena.h"
 #include "Creative/FortCreativeMoveTool.h"
 #include "Creative/FortCreativePortalManager.h"
 #include "Creative/FortLevelSaveComponent.h"
 #include "Creative/FortVolume.h"
+#include "Configuration.h"
+#include "Engine/World.h"
 #include "Finder.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/Pawn.h"
@@ -16,6 +19,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Log.h"
 #include "Natives.h"
+#include "Online/FortMcpProfileCreative.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "PlaysetLevelStreamComponent.h"
 #include "Player/FortPlayerState.h"
@@ -70,7 +74,8 @@ static bool LinkedVolumeSpawn(AFortVolume* Volume, bool bUseSpawnTags, const FVe
     {
         Start = Volume->FindPlayerStart(L"Creative.Island.Spawn", From);
     }
-    if (!Start)
+    // The Battle Royale map's island takes in Battle Lab's platform, whose starts are the way in, not the island.
+    if (!Start && !AFortCreativePortalManager::IsBattleRoyaleIsland(Volume))
     {
         Start = Volume->FindPlayerStart(nullptr, From);
     }
@@ -474,6 +479,12 @@ void AFortAthenaCreativePortal::LoadPlotForUser(const FUniqueNetIdRepl& UserId, 
             !static_cast<AFortVolume*>(LinkedVolume) ? L"it has no linked volume" : L"its volume has no UFortLevelSaveComponent");
         return;
     }
+    if (!AFortCreativePortalManager::CanLoadPlot(LinkedVolume, PlotItem ? static_cast<UObject*>(PlotItem->ItemDefinition) : nullptr))
+    {
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s can't load %s's island %s: %s"), *GetName(), *UserId.ToString(), PlotItem ? *PlotItem->GetItemId() : L"None",
+            AFortCreativePortalManager::IsBattleRoyaleIsland(LinkedVolume) ? L"this server's island is the Battle Royale map" : L"the Battle Royale map needs a server of its own (-CoreCreativeBattleRoyaleIsland)");
+        return;
+    }
     // The island space is cleared for the new island (the load's first step), so whoever still stands on the old one
     // goes back to the hub first (#955). The rift's server half is compiled out of every build (the stripped call in
     // ServerLoadPlotForPortal_Implementation); the rift keeps a TeleportingPlayersText status for it (11.10 +0x7F0).
@@ -514,6 +525,11 @@ void AFortAthenaCreativePortal::LoadPlotFromMnemonicForUser(const FUniqueNetIdRe
     {
         UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s can't load the island %s: %s"), *GetName(), *Mnemonic,
             !static_cast<AFortVolume*>(LinkedVolume) ? L"it has no linked volume" : L"its volume has no UFortLevelSaveComponent");
+        return;
+    }
+    if (AFortCreativePortalManager::IsBattleRoyaleIsland(LinkedVolume))
+    {
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s can't load the island %s: this server's island is the Battle Royale map"), *GetName(), *Mnemonic);
         return;
     }
     // As for a player's island: the old island's players go back to the hub before its space is cleared (#955).
@@ -776,6 +792,111 @@ AFortCreativePortalManager* AFortCreativePortalManager::Get(const UObject* World
     UClass* Class = StaticClass();
     const TArray<AActor*> Managers = Class && WorldContextObject ? UGameplayStatics::GetAllActorsOfClass(WorldContextObject, Class) : TArray<AActor*>();
     return Managers.Num() > 0 ? static_cast<AFortCreativePortalManager*>(Managers[0]) : nullptr;
+}
+
+// The island space SpawnBattleRoyaleIsland made in the running world.
+static TWeakObjectPtr<AFortVolume> BattleRoyaleIsland;
+
+bool AFortCreativePortalManager::HasBattleRoyaleIsland()
+{
+    // The plot is the build's (13.00 on). An older build ignores the option.
+    static const bool bHasIsland = Configuration::Get().bCreativeBattleRoyaleIsland && StaticClass() && UFortMcpProfileCreative::HasDefaultBattleLabPlot();
+    return bHasIsland;
+}
+
+void AFortCreativePortalManager::SetBattleRoyaleIslandLevels(UFortPlaylist* Playlist)
+{
+#if WITH_SERVER_CODE
+    if (!Playlist || !HasBattleRoyaleIsland() || _wcsicmp(*Playlist->PlaylistNameText(), L"Playlist_PlaygroundV2") != 0)
+    {
+        return;
+    }
+    const UFortPlaylist* const BattleLab = LoadObject<UFortPlaylistAthena>(nullptr, L"/Game/Athena/Playlists/BattleLab/Playlist_BattleLab.Playlist_BattleLab");
+    if (!BattleLab)
+    {
+        UE_LOG(LogFortCreative, Error, TEXT("Creative: this build has no Playlist_BattleLab, so the Battle Royale map can't be an island"));
+        return;
+    }
+    Playlist->TakeAdditionalLevelsOf(BattleLab);
+#endif
+}
+
+bool AFortCreativePortalManager::IsBattleRoyaleIsland(const AFortVolume* Volume)
+{
+    return Volume && BattleRoyaleIsland.Get() == Volume;
+}
+
+bool AFortCreativePortalManager::CanLoadPlot(const AFortVolume* Volume, const UObject* PlotDefinition)
+{
+    return IsBattleRoyaleIsland(Volume) == UFortMcpProfileCreative::IsBattleLabPlot(PlotDefinition);
+}
+
+void AFortCreativePortalManager::SpawnBattleRoyaleIsland(const UObject* WorldContextObject)
+{
+#if WITH_SERVER_CODE
+    UWorld* const World = HasBattleRoyaleIsland() && WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+    UClass* const PortalBaseClass = AFortAthenaCreativePortal::StaticClass();
+    if (!World || !PortalBaseClass || (BattleRoyaleIsland.Get() && BattleRoyaleIsland->GetWorld() == World))
+    {
+        return;
+    }
+    // Battle Lab's rifts, a row with room in the middle (15.30: four, x 137194 to 139241); each leads to a place on the map.
+    // Called for each level that is shown, so none yet means their level is still to come.
+    FVector Middle(0.0f, 0.0f, 0.0f);
+    int32_t Rifts = 0;
+    AFortAthenaCreativePortal* Model = nullptr;
+    for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(WorldContextObject, PortalBaseClass))
+    {
+        AFortAthenaCreativePortal* const Portal = static_cast<AFortAthenaCreativePortal*>(Actor);
+        if (Portal && static_cast<AActor*>(Portal->DestinationActor) && !static_cast<AFortVolume*>(Portal->LinkedVolume))
+        {
+            Middle = Middle + Portal->GetTransform().GetLocation();
+            Model = Model ? Model : Portal;
+            ++Rifts;
+        }
+    }
+    if (!Model)
+    {
+        return;
+    }
+    UClass* const VolumeClass = LoadObject<UClass>(nullptr, L"/Game/Athena/BuildingActors/FortVolumeActor.FortVolumeActor_C");
+    // Centred on the map, its floor where the hub's own island space has it (15.30's CP_Island_GroupMaster: Z -4224). The
+    // plot's playset gives it its size as it loads. AFortVolumeManager::SpawnVolume (15.30 0x24A08A0) isn't for it: it places
+    // a volume beside the ones there are, and there are none.
+    FTransform VolumeTransform;
+    VolumeTransform.SetLocation(FVector(0.0f, 0.0f, -4224.0f));
+    FActorSpawnParameters SpawnParameters;
+    SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+    AFortVolume* const Volume = VolumeClass ? Cast<AFortVolume>(reinterpret_cast<UObject*>(World->SpawnActor(VolumeClass, &VolumeTransform, SpawnParameters))) : nullptr;
+    FTransform PortalTransform = Model->GetTransform();
+    PortalTransform.SetLocation(Middle * (1.0f / static_cast<float>(Rifts)));
+    AFortAthenaCreativePortal* const Portal = Volume ? Cast<AFortAthenaCreativePortal>(reinterpret_cast<UObject*>(World->SpawnActor(Model->GetClass(), &PortalTransform, SpawnParameters))) : nullptr;
+    if (!Portal)
+    {
+        UE_LOG(LogFortCreative, Error, TEXT("Creative: the Battle Royale map's island can't be made: no %s"), Volume ? L"rift" : L"FortVolumeActor_C");
+        return;
+    }
+    BattleRoyaleIsland = Volume;
+    Portal->LinkedVolume = Volume;
+    // The first of the platform's starts (Playground.LobbyIsland.Spawn, PortalIndex 1 to 16).
+    Portal->PortalIndex = 1;
+    if (AFortVolume::HasLinkedPortals())
+    {
+        TArray<AFortAthenaCreativePortal*>& Linked = Volume->LinkedPortals;
+        if (!Linked.Contains(Portal))
+        {
+            Linked.Add(Portal);
+        }
+    }
+    Portal->RefreshPortal();
+    Portal->ForceNetUpdate();
+    const FVector RiftLocation = PortalTransform.GetLocation();
+    const AFortVolumeManager* const Volumes = AFortVolumeManager::Get(WorldContextObject);
+    const AFortCreativePortalManager* const Portals = Get(WorldContextObject);
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: the Battle Royale map is an island: %s, with the rift %s at %.0f, %.0f, %.0f (%s; %s)"), *Volume->GetName(), *Portal->GetName(),
+        RiftLocation.X, RiftLocation.Y, RiftLocation.Z, Volumes ? L"volume manager there" : L"no volume manager",
+        Portals && static_cast<const TArray<AFortAthenaCreativePortal*>&>(Portals->AllPortals).Contains(Portal) ? L"the rift registered" : L"the rift did not register");
+#endif
 }
 
 void AFortCreativePortalManager::LogHub(const UObject* WorldContextObject)

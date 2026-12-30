@@ -14,6 +14,7 @@
 #include "Athena/Mutators/FortAthenaMutator_Titanium.h"
 #include "Athena/Mutators/FortMutatorListComponent.h"
 #include "Containers/Map.h"
+#include "Creative/FortCreativePortalManager.h"
 #include "Creative/FortLevelSaveComponent.h"
 #include "Engine/LevelStreaming.h"
 #include "Engine/World.h"
@@ -62,6 +63,7 @@ static bool IsPlaylistLoadedOrLoading(AFortGameStateAthena* GameState)
 // then its additional levels (0xBE7080).
 static void TakePlaylist(AFortGameStateAthena* GameState, AFortGameModeAthena* GameMode, UFortPlaylistAthena* Playlist)
 {
+    AFortCreativePortalManager::SetBattleRoyaleIslandLevels(Playlist);
     GameState->SetCurrentPlaylist(Playlist);
     if (AFortGameStateAthena::HasAirCraftBehavior())
     {
@@ -1410,6 +1412,7 @@ void AFortGameStateAthena::OnAdditionalPlaylistLevelShown()
 #if WITH_SERVER_CODE
     UAthenaNavSystem::SpawnMissingInvokerNavigationData(GetWorld());
     UFortLevelSaveComponent::BindRestrictedPlotDefaults(this);
+    AFortCreativePortalManager::SpawnBattleRoyaleIsland(this);
 #endif
 }
 

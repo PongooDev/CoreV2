@@ -5,6 +5,7 @@
 #include "Containers/Map.h"
 #include "Containers/ScriptArray.h"
 #include "CoreGlobals.h"
+#include "Creative/FortCreativePortalManager.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "Athena/FortGameModeAthena.h"
@@ -96,6 +97,17 @@ static constexpr FPlaylistMap PlaylistMaps[] =
     { L"Playlist_PapayaBig", L"/Game/Athena/Apollo/Maps/Special/Papaya/Apollo_Papaya", true, L"edge" },
 };
 
+// Whether a server on MapPackage serves only Entry's playlist: started on its map, or Creative's on the Battle Royale map
+// with -CoreCreativeBattleRoyaleIsland.
+static bool ServesOnly(const FPlaylistMap& Entry, const FString& MapPackage)
+{
+    if (AFortCreativePortalManager::HasBattleRoyaleIsland() && _wcsicmp(Entry.PlaylistName, L"Playlist_PlaygroundV2") == 0)
+    {
+        return true;
+    }
+    return MapPackage.Len() > 0 && _wcsicmp(*MapPackage, Entry.MapPackage) == 0;
+}
+
 void AFortGameMode::SetPlaylistsToServe()
 {
     UWorld* World = GetWorld();
@@ -120,7 +132,7 @@ void AFortGameMode::SetPlaylistsToServe()
         FString Excludes;
         for (const FPlaylistMap& Entry : PlaylistMaps)
         {
-            const bool bOnItsMap = MapPackage.Len() > 0 && _wcsicmp(*MapPackage, Entry.MapPackage) == 0;
+            const bool bOnItsMap = ServesOnly(Entry, MapPackage);
             if (!bOnItsMap && !Entry.bExcludedElsewhere)
             {
                 continue;
@@ -151,7 +163,7 @@ void AFortGameMode::SetPlaylistsToServe()
     // world's game mode gets them.
     for (const FPlaylistMap& Entry : PlaylistMaps)
     {
-        const bool bOnItsMap = MapPackage.Len() > 0 && _wcsicmp(*MapPackage, Entry.MapPackage) == 0;
+        const bool bOnItsMap = ServesOnly(Entry, MapPackage);
         if (!bOnItsMap && !Entry.bExcludedElsewhere)
         {
             continue;

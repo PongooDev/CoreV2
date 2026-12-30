@@ -79,6 +79,8 @@ public:
     // The levels the match streams in with the playlist (AFortGameState::StartStreamingAdditionalPlaylistLevel).
     DefineUProperty(TArray<TAssetPtr<UWorld>>, AdditionalLevels)
     static bool HasAdditionalLevels() { return Member_AdditionalLevels.IsAvailable(); }
+    // Core's: AdditionalLevels as Other's, on this process's copy of the playlist.
+    void TakeAdditionalLevelsOf(const UFortPlaylist* Other);
     // The playlist's own tags (12.30 +0xC8: Battle Lab's Athena.Playground, Athena.BattleLab, Plugin.Playlist.BattleLab),
     // which UFortPlaylistAthenaHelper's playlist-kind checks look in.
     DefineOptionalUProperty(FGameplayTagContainer, GameplayTagContainer)

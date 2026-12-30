@@ -54,6 +54,10 @@ void Configuration::Load()
         {
             Current.bResetOnRelease = true;
         }
+        if (EqualsNoCase(Argument, L"-CoreCreativeBattleRoyaleIsland"))
+        {
+            Current.bCreativeBattleRoyaleIsland = true;
+        }
         constexpr std::wstring_view TeamSizeOption = L"-CoreBotTeamSize=";
         if (Argument.size() > TeamSizeOption.size() && EqualsNoCase(Argument.substr(0, TeamSizeOption.size()), TeamSizeOption))
         {

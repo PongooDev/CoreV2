@@ -7,6 +7,7 @@
 #include "Finder.h"
 #include "Online/FortMcpProfileWorld.h"
 #include "ReflectionParams.h"
+#include "UObject/AssetPtr.h"
 #include "UObject/Class.h"
 #include "UObject/UnrealType.h"
 
@@ -22,6 +23,24 @@ class UFortMcpProfileCreative : public UMcpProfile
     DefineUFunction(UpdatePlotPublishInfo)
 
 public:
+    // Config (13.00 on; 15.30's DefaultEngine.ini: /Game/Playgrounds/Items/Plots/BRIsland_Mega, 775 x 775 cells): the plot
+    // whose island is the Battle Royale map. Its playset has no level of its own. Read in place: Core's copy of a soft
+    // pointer hasn't the build's layout, so DefineOptionalUProperty, which returns one, isn't for it.
+    DefineUProperty(TAssetPtr<UObject>, DefaultBattleLabPlot)
+    static bool HasDefaultBattleLabPlot() { return StaticClass() && Member_DefaultBattleLabPlot.IsAvailable(); }
+    // Core's: whether Definition is that plot.
+    static bool IsBattleLabPlot(const UObject* Definition)
+    {
+        UObject* const Default = HasDefaultBattleLabPlot() ? StaticClass()->GetDefaultObject(false) : nullptr;
+        if (!Default || !Definition)
+        {
+            return false;
+        }
+        const TAssetPtr<UObject>& Plot = static_cast<UFortMcpProfileCreative*>(Default)->DefaultBattleLabPlot;
+        const FStringAssetReference& Reference = Plot.ToStringReference();
+        return Reference.IsValid() && Reference.GetLongPackageName().Equals(Definition->GetOutermost()->GetName(), ESearchCase::IgnoreCase);
+    }
+
     // FBaseUrlContext's Callback, TDelegate<void(const FMcpQueryResult&)>: the command's answer.
     using FOnQueryComplete = TBaseDelegate<void, const FMcpQueryResult&>;
 

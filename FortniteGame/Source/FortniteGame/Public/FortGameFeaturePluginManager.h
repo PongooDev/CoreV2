@@ -48,14 +48,15 @@ public:
 
 struct FGameFeaturePluginStateMachineProperties
 {
-    DefineUnrealStruct(FGameFeaturePluginStateMachineProperties, FortniteGame)
-    // Set once the plugin's data is loaded.
-    DefineUProperty(UFortGameFeatureData*, GameFeatureData)
+    DefineMovedUnrealStruct(FGameFeaturePluginStateMachineProperties, GameFeatures, FortniteGame)
+    // Set once the plugin's data is loaded. From 15.30 a UGameFeatureData, UFortGameFeatureData's base.
+    DefineUProperty(UObject*, GameFeatureData)
 };
 
+// UGameFeaturePluginStateMachine from 15.30.
 class UFortGameFeaturePluginStateMachine : public UObject
 {
-    DefineUnrealClass(UFortGameFeaturePluginStateMachine, FortniteGame)
+    DefineMovedRenamedUnrealClass(UFortGameFeaturePluginStateMachine, FortniteGame, UGameFeaturePluginStateMachine, GameFeatures)
     DefineUStructProperty(FGameFeaturePluginStateMachineProperties, StateProperties)
 };
 
@@ -64,10 +65,12 @@ class UFortGameFeaturePluginStateMachine : public UObject
 class UFortGameFeaturePluginManager : public UObject
 {
     DefineUnrealClass(UFortGameFeaturePluginManager, FortniteGame)
-    // TMap<FString, UFortGameFeaturePluginStateMachine*>, by the plugin's URL.
+    // TMap<FString, UFortGameFeaturePluginStateMachine*>, by the plugin's URL. From 15.30 UGameFeaturesSubsystem has it.
     DefineUProperty(FScriptMap, GameFeaturePluginStateMachines)
 
 public:
+    // UFortGlobals' manager, from 15.30 the UGameFeaturesSubsystem's policies; null where there is none (yet).
+    static UFortGameFeaturePluginManager* Get();
     // The data of every plugin that has it loaded.
     TArray<UFortGameFeatureData*> GetGameFeatureData() const;
 

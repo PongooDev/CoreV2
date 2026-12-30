@@ -22538,7 +22538,14 @@ ptrdiff_t Finder::GameFeaturePluginManagerWaitingPass(const uint8_t* StateChange
     const uintptr_t End = Site ? Finder::FunctionEnd(Finder::FunctionStart(Site)) : 0;
     const uintptr_t Test = End ? FindInstruction(Site, (std::min)(End, Site + 0x40), { 0x80, -1, -1, -1, 0x00, 0x00, 0x00, 0x74, -1, 0x33, 0xD2, 0xC6 }) : 0;
     const uint8_t* const Bytes = reinterpret_cast<const uint8_t*>(Test);
-    if (!Test || (Bytes[1] & 0xF8) != 0xB8)
+    if (!Test)
+    {
+        // 15.30 (0x289244F): the byte is at +0x28 there, both offsets are a byte.
+        const uintptr_t Short = End ? FindInstruction(Site, (std::min)(End, Site + 0x40), { 0x80, -1, -1, 0x00, 0x74, -1, 0x33, 0xD2, 0xC6 }) : 0;
+        const uint8_t* const ShortBytes = reinterpret_cast<const uint8_t*>(Short);
+        return Short && (ShortBytes[1] & 0xF8) == 0x78 && ShortBytes[2] < 0x80 && ShortBytes[10] == ShortBytes[2] ? ShortBytes[2] : 0;
+    }
+    if ((Bytes[1] & 0xF8) != 0xB8)
     {
         return 0;
     }

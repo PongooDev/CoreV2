@@ -2,6 +2,7 @@
 #include "FortGameFeaturePluginManager.h"
 #include "FortAssetManager.h"
 #include "FortGlobals.h"
+#include "GameFeaturesSubsystem.h"
 #include "Engine/CurveTable.h"
 #include "Finder.h"
 #include "Hooks.h"
@@ -98,22 +99,36 @@ void UFortGameFeatureData::ApplyPlaylistGameData(const FGameplayTagContainer& Pl
     UE_LOG(LogFortGameFeatures, Log, TEXT("UFortGameFeatureData: %s has the rows of %s, %d problem(s)"), *GameData->GetName(), *OverrideTable->GetPathName(), Problems.Num());
 }
 
+UFortGameFeaturePluginManager* UFortGameFeaturePluginManager::Get()
+{
+    if (UGameFeaturesSubsystem::StaticClass())
+    {
+        const UGameFeaturesSubsystem* const Subsystem = UGameFeaturesSubsystem::Get();
+        UObject* const Policies = Subsystem ? Subsystem->GameSpecificPolicies : nullptr;
+        return Policies && Policies->IsA(StaticClass()) ? static_cast<UFortGameFeaturePluginManager*>(Policies) : nullptr;
+    }
+    const UFortGlobals* const Globals = UFortGlobals::Get();
+    return Globals ? Globals->GameFeaturePluginManager : nullptr;
+}
+
 TArray<UFortGameFeatureData*> UFortGameFeaturePluginManager::GetGameFeatureData() const
 {
     TArray<UFortGameFeatureData*> Loaded;
-    if (!Member_GameFeaturePluginStateMachines.IsAvailable() || !UFortGameFeaturePluginStateMachine::StaticClass() || !FGameFeaturePluginStateMachineProperties::StaticStruct())
+    const UGameFeaturesSubsystem* const Subsystem = UGameFeaturesSubsystem::StaticClass() ? UGameFeaturesSubsystem::Get() : nullptr;
+    if ((!Subsystem && !Member_GameFeaturePluginStateMachines.IsAvailable()) || !UFortGameFeaturePluginStateMachine::StaticClass() || !FGameFeaturePluginStateMachineProperties::StaticStruct())
     {
         return Loaded;
     }
     const FScriptMapLayout Layout = FScriptMap::GetScriptLayout(sizeof(FString), alignof(FString), sizeof(void*), alignof(void*));
-    const FScriptMap& StateMachines = GameFeaturePluginStateMachines;
+    const FScriptMap& StateMachines = Subsystem ? Subsystem->GetMember_GameFeaturePluginStateMachines() : GetMember_GameFeaturePluginStateMachines();
     for (int32_t Index = 0; Index < StateMachines.GetMaxIndex(); ++Index)
     {
         const UFortGameFeaturePluginStateMachine* const StateMachine = StateMachines.IsValidIndex(Index)
             ? *reinterpret_cast<UFortGameFeaturePluginStateMachine* const*>(StateMachines.GetData(Index, Layout) + Layout.ValueOffset) : nullptr;
-        if (UFortGameFeatureData* const Data = StateMachine ? StateMachine->StateProperties.GameFeatureData : nullptr)
+        UObject* const Data = StateMachine ? StateMachine->StateProperties.GameFeatureData : nullptr;
+        if (Data && Data->IsA(UFortGameFeatureData::StaticClass()))
         {
-            Loaded.Add(Data);
+            Loaded.Add(static_cast<UFortGameFeatureData*>(Data));
         }
     }
     return Loaded;
@@ -181,8 +196,7 @@ void UFortGameFeaturePluginManager::LoadBuiltInGameFeaturePluginsMissed()
     // patches are held (Hooks::HoldCode), so the handler still looked for Frontend and the pass waited for good. 15.00's
     // BattlepassS15 is such a plugin: its characters' places (Apollo_Terrain_LevelOverlay_Islanders), quest overlays and
     // loot tables. 14.60 has none.
-    const UFortGlobals* const Globals = LoadBuiltInGameFeaturePlugins && WaitingPassOffset > 0 ? UFortGlobals::Get() : nullptr;
-    UFortGameFeaturePluginManager* const Manager = Globals ? static_cast<UFortGameFeaturePluginManager*>(Globals->GameFeaturePluginManager) : nullptr;
+    UFortGameFeaturePluginManager* const Manager = LoadBuiltInGameFeaturePlugins && WaitingPassOffset > 0 ? Get() : nullptr;
     uint8_t* const bWaits = Manager ? reinterpret_cast<uint8_t*>(Manager) + WaitingPassOffset : nullptr;
     if (!bWaits || *bWaits != 1)
     {

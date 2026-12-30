@@ -4600,8 +4600,7 @@ static void UpdateNestedGameData(AFortGameModeAthena* GameMode)
 void AFortGameModeAthena::ApplyPlaylistDataTables()
 {
 #if WITH_SERVER_CODE
-    const UFortGlobals* const Globals = HasGameFeatureLootData() && UFortGameFeatureData::HasPlaylistTables() ? UFortGlobals::Get() : nullptr;
-    const UFortGameFeaturePluginManager* const PluginManager = Globals ? Globals->GameFeaturePluginManager : nullptr;
+    const UFortGameFeaturePluginManager* const PluginManager = HasGameFeatureLootData() && UFortGameFeatureData::HasPlaylistTables() ? UFortGameFeaturePluginManager::Get() : nullptr;
     const AFortGameStateAthena* const GameState = PluginManager && AFortGameStateAthena::HasCurrentPlaylist() ? AthenaGameStateOf(this) : nullptr;
     const UFortPlaylistAthena* const Playlist = GameState ? GameState->GetCurrentPlaylist() : nullptr;
     const FGameplayTagContainer PlaylistTags = Playlist ? static_cast<FGameplayTagContainer>(Playlist->GameplayTagContainer) : FGameplayTagContainer();

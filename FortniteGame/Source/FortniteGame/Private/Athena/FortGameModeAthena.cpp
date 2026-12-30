@@ -6373,6 +6373,12 @@ static void MakeServerBotManager(AFortGameModeAthena* GameMode, AFortGameStateAt
         {
             GameMode->GetServerBotManager()->StartBotMutatorServices();
         }
+        // A mode the panel has the bots off in has its line already (ReportWarmup).
+        const FCoreAthenaBotManager* const BotManager = FCoreAthenaBotManager::Get();
+        if (BotManager && !(Watch && Watch->bLoggedBotsModeOff))
+        {
+            BotManager->LogNoNativeBots(GameState->GetCurrentPlaylist());
+        }
     }
 }
 #endif

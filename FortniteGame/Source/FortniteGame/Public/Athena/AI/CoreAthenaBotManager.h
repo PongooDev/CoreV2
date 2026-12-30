@@ -154,6 +154,8 @@ public:
     // haven't answered yet, or they have it on and ForceNativeBots hasn't run). Until then the game mode makes no server
     // bot manager without a mutator, so a forced mutator still finds none and gets its own.
     bool IsNativeBotsForcePending() const { return !bNativeBotsSettled && (!bHasSettings || bSettingsEnabled); }
+    // Why a match whose playlist places none of Epic's bots has no player bots, for the log. ForceNativeBots says its own.
+    void LogNoNativeBots(const UFortPlaylistAthena* Playlist) const;
     // Where Core runs them: the bot controller hears its pawn's death (AFortAthenaAIBotController::BindPossessedPawnDied),
     // for the game mode, whose translation unit can't include the controller's header (its AAIController is
     // AI/FortAIGoalManager.h's).

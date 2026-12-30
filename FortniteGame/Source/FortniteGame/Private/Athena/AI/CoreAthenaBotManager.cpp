@@ -1132,6 +1132,33 @@ void FCoreAthenaBotManager::SetSettings(bool bInEnabled, const FCoreAthenaBotSet
     }
 }
 
+void FCoreAthenaBotManager::LogNoNativeBots(const UFortPlaylistAthena* Playlist) const
+{
+    if (!Playlist || bNativeBotsSettled)
+    {
+        return;
+    }
+    const wchar_t* const SandboxKind = SandboxPlaylistKind(Playlist);
+    FString Reason;
+    if (SandboxKind)
+    {
+        Reason = FString::Printf(TEXT("it is %s, with no place for them"), SandboxKind);
+    }
+    else if (!bHasSettings)
+    {
+        Reason = TEXT("Epic's data gives it none and the backend sent no bot settings");
+    }
+    else if (!bSettingsEnabled)
+    {
+        Reason = TEXT("Epic's data gives it none and the host hasn't turned them on (admin panel, Player bots: Force player AIs with a Bot count above 0)");
+    }
+    else
+    {
+        Reason = TEXT("Epic's data gives it none and the host's bot settings came after the warmup");
+    }
+    UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s has no player bots: %s"), *Playlist->GetName(), *Reason);
+}
+
 void FCoreAthenaBotManager::ForceNativeBots(bool bMatchPlaylist, bool bChanged)
 {
 #if WITH_SERVER_CODE
@@ -1174,13 +1201,17 @@ void FCoreAthenaBotManager::ForceNativeBots(bool bMatchPlaylist, bool bChanged)
     // gave these no bots, and the mode can't carry them. The playlist has one team, the players', and the bots' spawner
     // wants a team of its own for each ("No more team for this Bot"); the only navmesh is the Fiends', around the
     // objective, so a bot that lands off it stands there until the storm has it (#905, live: 15 of 15 bots).
+    // Operation: Payload's teams wait for its end too: Core's restored rounds teleport and hold players only
+    // (AFortAthenaMutator_Uranium), and nothing has a bot push the cart.
+    UFortPlaylistAthena* const Playlist = GameState->GetCurrentPlaylist();
     if (Athena->ShouldDeferPlayerTeamPlacementOnPawnDied(nullptr))
     {
-        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: the match is one team against the AI, with no place for player bots: none are forced"));
+        const bool bTeams = Playlist && UFortPlaylistAthena::HasTeamSizes() && Playlist->MaxTeamCount > 1;
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s, with no place for player bots: none are forced"),
+            bTeams ? L"the match's rounds are for players only" : L"the match is one team against the AI");
         return;
     }
     // Forced onto Battle Lab, all 15 bots joined the player's team and could not be hurt.
-    UFortPlaylistAthena* const Playlist = GameState->GetCurrentPlaylist();
     if (const wchar_t* const SandboxKind = SandboxPlaylistKind(Playlist))
     {
         UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s is %s, with no place for player bots: none are forced"), *Playlist->GetName(), SandboxKind);

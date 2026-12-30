@@ -190,6 +190,8 @@ namespace Natives
     // UE 4.24's FNamePool (11.00 CL-9603448 first): an FName's ComparisonIndex is a pool handle (block << 16 | offset),
     // FName(EName) looks the hardcoded name up (11.00 0x22E8F10), and GetTypeHash(FNameEntryId) mixes the handle (0x22ED9D0).
     inline bool bNamePool = false;
+    // The pool's lazy-init flag, set once its constructor is done.
+    inline const uint8_t* bNamePoolInitialized = nullptr;
     inline FName* (*FName_FromEName)(FName* This, int32_t Name) = nullptr;
     inline FString* (*FName_ToString)(const FName* This, FString* Out) = nullptr;
     // From 8.20 (UE 4.23's sparse delegates; Finder::ResolveSparseDelegateStorageLive): FSparseDelegateStorage::Add (8.20
@@ -613,6 +615,8 @@ namespace Natives
     inline void (*UMcpProfile_QueryProfile)(UMcpProfile* This, const void* OnComplete, bool bImmediateMode) = nullptr;
     inline bool (*FOnlineSubsystemMcp_QueueRequestForUser)(FOnlineSubsystemMcp* This, FGameServiceMcp& Service, const FUniqueNetId& UserId, const TSharedRef<IHttpRequest>& HttpRequest, FString& OutError) = nullptr;
     inline bool (*FOnlineSubsystemMcp_QueueRequestForClient)(FOnlineSubsystemMcp* This, FGameServiceMcp& Service, const FString& ClientId, const TSharedRef<IHttpRequest>& HttpRequest, FString& OutError) = nullptr;
+    // From 15.50 both take no OutError and return nothing: a request that can't start fails through its own delegate.
+    inline bool FOnlineSubsystemMcp_QueueRequestHasNoOutError = false;
     inline bool (*FOnlineSubsystemImpl_IsDedicated)(const FOnlineSubsystemImpl* This) = nullptr;
     inline void (*UGameEngine_Tick)(UGameEngine* This, float DeltaSeconds, bool bIdleMode) = nullptr;
     // UGameEngine::GameViewportWindow (TWeakPtr<SWindow>); GameViewportWidget is 0x20 after it. 0 when not found.

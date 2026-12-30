@@ -8,7 +8,9 @@ bool FName::GetIsInitialized()
     static constinit bool bInitialized = false;
     if (!bInitialized) [[unlikely]]
     {
-        bInitialized = Natives::GMalloc && *Natives::GMalloc;
+        // The allocator comes before the name pool. A name asked for between the two makes the pool on Core's thread while the
+        // game's static initialisers make it too (15.50 CL-15526472 crashed so at 0x38D1705).
+        bInitialized = Natives::GMalloc && *Natives::GMalloc && (!Natives::bNamePoolInitialized || *Natives::bNamePoolInitialized);
     }
     return bInitialized;
 }

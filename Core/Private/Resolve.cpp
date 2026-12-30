@@ -431,6 +431,7 @@ static void ResolveNames()
             AppendString = Candidate;
             GNames = Finder::RelativeTarget(Pool, 3, 7);
             Natives::bNamePool = true;
+            Natives::bNamePoolInitialized = reinterpret_cast<const uint8_t*>(Finder::RelativeTarget(Flag, 2, 7));
             break;
         }
     }
@@ -6657,6 +6658,45 @@ static void ResolveMcpProfile()
             }
         }
     }
+    bool bRequestWithoutError = false;
+    if (!bService)
+    {
+        // 15.50 (CL-15526472 0x1250C88) loads the access as 8.40 does, mov rdi, [rdi+0D0h]; mov rcx, [rdi]; call 0x1694D30, and
+        // the getter is 12.10's (mov rdx, [rcx+2D8h] ... mov rax, [rcx+2E0h]).
+        const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = SendRequestNowEnd ? Finder::DecodedDirectCalls(SendRequestNow) : std::vector<std::pair<uintptr_t, uintptr_t>>{};
+        for (const auto& [Call, Getter] : Calls)
+        {
+            if (bService || Call < SendRequestNow + 10 || Byte(Call - 10) != 0x48 || Byte(Call - 9) != 0x8B || Byte(Call - 3) != 0x48 || Byte(Call - 2) != 0x8B)
+            {
+                continue;
+            }
+            const uint8_t AccessModRm = Byte(Call - 8);
+            const uint8_t SubsystemModRm = Byte(Call - 1);
+            const uint8_t AccessRegister = (AccessModRm >> 3) & 0x07;
+            if ((AccessModRm & 0xC0) != 0x80 || (AccessModRm & 0x07) == 0x04 || (SubsystemModRm & 0xF8) != 0x08 || (SubsystemModRm & 0x07) != AccessRegister || AccessRegister == 0x04 || AccessRegister == 0x05)
+            {
+                continue;
+            }
+            uintptr_t Read = 0;
+            for (uintptr_t Load = FindInstruction(Getter, Getter + 0x20, { 0x48, 0x8B }); Load && !Read; Load = FindInstruction(Load + 1, Getter + 0x20, { 0x48, 0x8B }))
+            {
+                Read = (Byte(Load + 2) & 0xC7) == 0x81 ? Load : 0;
+            }
+            const int32_t Object = Read ? *reinterpret_cast<const int32_t*>(Read + 3) : 0;
+            for (uintptr_t Candidate = Read ? FindInstruction(Read + 7, Read + 0x40, { 0x48, 0x8B }) : 0; Candidate && !bService; Candidate = FindInstruction(Candidate + 1, Read + 0x40, { 0x48, 0x8B }))
+            {
+                if ((Byte(Candidate + 2) & 0xC7) == 0x81 && *reinterpret_cast<const int32_t*>(Candidate + 3) == Object + 8)
+                {
+                    ServiceObject = Object;
+                    McpAccess = *reinterpret_cast<const int32_t*>(Call - 7);
+                    bService = true;
+                    // QueueRequest is called right after it, with no OutError on the stack.
+                    bRequestWithoutError = !FindInstruction(Call, Call + 0x20, { 0x48, 0x89, -1, 0x24, 0x20 });
+                }
+            }
+        }
+    }
+    Natives::FOnlineSubsystemMcp_QueueRequestHasNoOutError = bRequestWithoutError;
     Natives::UMcpProfileGroup_Mcp = McpAccess > 0 ? McpAccess : -1;
     if (McpAccess > 0)
     {
@@ -6767,7 +6807,12 @@ static void ResolveMcpProfile()
     const uintptr_t QueueForClient = FunctionOf(L"Queuing Mcp request for client=%s url=%s");
     Require(L"FOnlineSubsystemMcp::QueueRequest (client)", Natives::FOnlineSubsystemMcp_QueueRequestForClient, QueueForClient);
 
-    const uintptr_t Dispatch = FunctionOf(L"UFortMcpResource: Failed to start mcp resource request. Error: %s");
+    uintptr_t Dispatch = FunctionOf(L"UFortMcpResource: Failed to start mcp resource request. Error: %s");
+    if (!Dispatch)
+    {
+        // 15.50 0x2D12000
+        Dispatch = FunctionOf(L"[UFortMcpResource::SendRequest] Failed to start mcp resource request. Error: %s");
+    }
     const uintptr_t DispatchEnd = Dispatch ? Finder::FunctionEnd(Dispatch) : 0;
     uintptr_t ClientCall = 0;
     for (uintptr_t Call = QueueForClient && DispatchEnd ? FindRawCall(Dispatch, DispatchEnd) : 0; Call && !ClientCall; Call = FindRawCall(Call + 1, DispatchEnd))

@@ -22,6 +22,7 @@
 #include "Quests/FortQuestItemDefinition.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
+#include "Templates/SharedPointer.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
 
@@ -217,6 +218,66 @@ AFortPlayerStateAthena* UFortControllerComponent_TransientQuests::FindBountyTarg
 #else
     return nullptr;
 #endif
+}
+
+// Best guess, all of it stripped: the abilities only read these (15.30 CL-15341163 GetIsPrimaryHunter 0x1D6F250, GetTrackedPrimaryHunter
+// 0x1D70280), and the distance's OnRep passes it to the card.
+void UFortControllerComponent_TransientQuests::SetTrackedHunterBountyTarget(AFortPlayerStateAthena* Target, AFortPlayerStateAthena* PrimaryHunter, int32_t Price, float RefreshRate)
+{
+#if WITH_SERVER_CODE
+    TrackedHunterBountyTarget = Target;
+    if (Member_TrackedPrimaryHunter.IsAvailable())
+    {
+        TrackedPrimaryHunter = PrimaryHunter;
+        // Whether that is this player: not reflected, the byte after it (0x1D6F250 reads +0xF0).
+        const AController* const Controller = Cast<AController>(GetOwner());
+        *reinterpret_cast<bool*>(reinterpret_cast<uintptr_t>(&GetMember_TrackedPrimaryHunter()) + sizeof(AFortPlayerStateAthena*)) = PrimaryHunter && AthenaStateOf(Controller) == PrimaryHunter;
+    }
+    UWorld* const World = GetWorld();
+    if (!World || !Member_TrackedHunterBountyTargetPrice.IsAvailable() || !Member_TrackedHunterBountyTargetDistance.IsAvailable())
+    {
+        return;
+    }
+    TrackedHunterBountyTargetPrice = Price;
+    UpdateTrackedHunterBountyTargetDistance();
+    // Ends with the bounty (CleanupBountyHunter forgets the target) or for the next one.
+    const TSharedRef<FTimerHandle> TimerHandle = MakeShared<FTimerHandle>();
+    World->GetTimerManager().SetTimer(*TimerHandle, FTimerDelegate::CreateWeakLambda(this, [this, Target, TimerHandle]()
+    {
+        if (static_cast<AFortPlayerStateAthena*>(TrackedHunterBountyTarget) != Target)
+        {
+            // A copy: clearing the running timer frees this lambda with its captures.
+            FTimerHandle Handle = *TimerHandle;
+            if (UWorld* const TimerWorld = GetWorld())
+            {
+                TimerWorld->GetTimerManager().ClearTimer(Handle);
+            }
+            return;
+        }
+        UpdateTrackedHunterBountyTargetDistance();
+    }), FMath::Max(RefreshRate, 0.1f), true);
+#endif
+}
+
+// 21.40's (0x148D9EF80) keeps it too, for its own GetBountyHunterNPCIcon; the RPC is what the player sees.
+void UFortControllerComponent_TransientQuests::SetBountyHunterNPCIcon(const FSoftObjectPtr& NPCIcon)
+{
+    Reflection::FParams Params(FindStaticFunction_ClientSetBountyHunterNPCIcon(), true);
+    if (FindStaticFunction_ClientSetBountyHunterNPCIcon() && Params.Set(L"NPCIcon", NPCIcon))
+    {
+        Params.Call(this);
+    }
+}
+
+void UFortControllerComponent_TransientQuests::UpdateTrackedHunterBountyTargetDistance()
+{
+    const auto PawnOf = [](const AController* Controller) { return Controller ? Controller->GetPawn() : nullptr; };
+    const AFortPlayerStateAthena* const Target = TrackedHunterBountyTarget;
+    const APawn* const Pawn = PawnOf(Cast<AController>(GetOwner()));
+    const APawn* const TargetPawn = Target ? PawnOf(Cast<AController>(Target->GetOwner())) : nullptr;
+    TrackedHunterBountyTargetDistance = Pawn && TargetPawn
+        ? static_cast<int32_t>((reinterpret_cast<const AActor*>(Pawn)->GetTransform().GetLocation() - reinterpret_cast<const AActor*>(TargetPawn)->GetTransform().GetLocation()).Size() / 100.0f)
+        : -1;
 }
 
 // As 21.40's (0x148DA2A10): once now, then by a timer whose handle the build's StopPlayerBountyThreatLevelUpdates clears.

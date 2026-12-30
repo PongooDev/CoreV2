@@ -420,7 +420,7 @@ void AFortAthenaMutator_Vendetta::GrantBountyQuests(AFortPlayerStateAthena* Owne
     UFortControllerComponent_TransientQuests* const OwnerQuests = UFortControllerComponent_TransientQuests::Get(PlayerControllerOf(Owner));
     if (OwnerQuests && LivingPawnOf(Owner))
     {
-        OwnerQuests->TrackedHunterBountyTarget = Target;
+        OwnerQuests->SetTrackedHunterBountyTarget(Target, Owner, GetBountyBonus(Target), static_cast<FBountyQuestSettings&>(BountyQuestSettings).ThreatRefreshRate.GetValueAtLevel(0.0f));
         OwnerQuests->GrantTransientQuest(ActiveBountyQuestToGrantDef);
     }
     UFortControllerComponent_TransientQuests* const TargetQuests = UFortControllerComponent_TransientQuests::Get(PlayerControllerOf(Target));

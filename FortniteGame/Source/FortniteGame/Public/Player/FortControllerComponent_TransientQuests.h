@@ -4,6 +4,7 @@
 #include "Player/FortControllerComponent_Aircraft.h"
 #include "Reflection.h"
 #include "StructArray.h"
+#include "UObject/AssetPtr.h"
 
 class AFortPlayerController;
 class AFortPlayerStateAthena;
@@ -34,6 +35,7 @@ class UFortControllerComponent_TransientQuests : public UFortControllerComponent
 {
     DefineUnrealClass(UFortControllerComponent_TransientQuests, FortniteGame)
     DefineUFunction(ClientBroadcastOnPlayerBountyThreatLevelUpdated)
+    DefineUFunction(ClientSetBountyHunterNPCIcon)
 
 public:
     DefineUProperty(TArray<AFortPlayerStateAthena*>, TrackedBountyHunters)
@@ -42,6 +44,14 @@ public:
     static bool HasActiveUrgentQuests() { return Member_ActiveUrgentQuests.IsAvailable(); }
     DefineUProperty(AFortPlayerStateAthena*, TrackedProtectorBountyTarget)
     DefineUProperty(AFortPlayerStateAthena*, TrackedHunterBountyTarget)
+    // From 15.30: who of the squad took the bounty, and for Mando's Bounty's card (bShowBountyPriceAndDistance) what the target is
+    // worth and how far they are, in metres: the card prints the number as it comes, or "----" for a negative one (15.30 CL-15341163 0x5A1D310).
+    DefineUProperty(AFortPlayerStateAthena*, TrackedPrimaryHunter)
+    DefineUProperty(int32_t, TrackedHunterBountyTargetPrice)
+    DefineUProperty(int32_t, TrackedHunterBountyTargetDistance)
+
+    // Core's name: whom this player hunts, before they get the quest, whose ability reads it.
+    void SetTrackedHunterBountyTarget(AFortPlayerStateAthena* Target, AFortPlayerStateAthena* PrimaryHunter, int32_t Price, float RefreshRate);
 
     // Core's name. Null where the build has no such quests, and for the AI's controllers.
     static UFortControllerComponent_TransientQuests* Get(const AFortPlayerController* PlayerController);
@@ -62,10 +72,14 @@ public:
     static TArray<UFortControllerComponent_TransientQuests*> GetLivingSquadComponents(const AFortPlayerStateAthena* PlayerState);
     static AFortPlayerStateAthena* FindBountyTarget(const AFortPlayerStateAthena* Hunter, const FGameplayTagQuery& TargetFilter, float ChanceToBeHuman, int32_t NumberOfPlayersToSelectFrom);
 
+    // From 15.30: the picture of the character who gave the bounty, for the hunter's notice (21.40: UFortNotificationEntry_Quest::UpdateSourceIcon).
+    void SetBountyHunterNPCIcon(const FSoftObjectPtr& NPCIcon);
+
     // The hunted player's threat meter. The build's StopPlayerBountyThreatLevelUpdates, which the bounty's Blueprints call, ends it.
     void StartPlayerBountyThreatLevelUpdates(float MediumThreatRange, float HighThreatRange, float RefreshRate);
 
 private:
+    void UpdateTrackedHunterBountyTargetDistance();
     uint8_t UpdatePlayerBountyThreatLevel(float MediumThreatRange, float HighThreatRange) const;
     void ClientBroadcastOnPlayerBountyThreatLevelUpdated(uint8_t NewPlayerBountyThreatLevel);
 };

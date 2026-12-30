@@ -3,6 +3,8 @@
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Building/BuildingGameplayActorTransientQuest.h"
+#include "Conversation/FortNPCConversationParticipantComponent.h"
+#include "Items/FortTandemCharacterData.h"
 #include "Logging/LogMacros.h"
 #include "Player/FortControllerComponent_TransientQuests.h"
 #include "Player/FortPlayerStateComponent_Quests.h"
@@ -53,9 +55,16 @@ bool UFortConversationTaskNode_GrantPlayerBounty::GrantPlayerBounty(AFortPlayerC
     const TArray<UFortControllerComponent_TransientQuests*> TargetSquad = UFortControllerComponent_TransientQuests::GetLivingSquadComponents(Target);
     UE_LOG(LogFortQuest, Log, TEXT("Bounty: %s and %d of the squad hunt %s, %d of the target's squad with the quest"), *Hunter->GetName(), Hunters.Num() - 1, *Target->GetName(), TargetSquad.Num());
     UFortPlayerStateComponent_Quests::OnTargetedByBounty(Target);
+    const TArray<UActorComponent*> Participants = BountyGiver && UFortNPCConversationParticipantComponent::StaticClass() && UFortTandemCharacterData::HasToastIcon()
+        ? BountyGiver->GetComponentsByClass(UFortNPCConversationParticipantComponent::StaticClass()) : TArray<UActorComponent*>();
+    UFortTandemCharacterData* const Giver = Participants.Num() > 0 ? static_cast<UFortTandemCharacterData*>(static_cast<UFortNPCConversationParticipantComponent*>(Participants[0])->CharacterData) : nullptr;
     for (UFortControllerComponent_TransientQuests* const Component : Hunters)
     {
-        Component->TrackedHunterBountyTarget = Target;
+        Component->SetTrackedHunterBountyTarget(Target, HunterState, static_cast<int32_t>(Price.GetValueAtLevel(Rarity.GetValueAtLevel(0.0f))), RefreshRate);
+        if (Giver && UFortControllerComponent_TransientQuests::FindStaticFunction_ClientSetBountyHunterNPCIcon())
+        {
+            Component->SetBountyHunterNPCIcon(Giver->ToastIcon);
+        }
         Component->GrantTransientQuest(HunterQuest);
     }
     for (UFortControllerComponent_TransientQuests* const Component : TargetSquad)

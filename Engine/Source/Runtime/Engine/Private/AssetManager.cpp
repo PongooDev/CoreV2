@@ -40,15 +40,16 @@ void FAssetData::DestroyElements(uint8_t* Data, int32_t Count)
         return;
     }
     // 15.10's struct has no struct ops, so DestroyStruct would only see its names.
-    if (ObjectLayout::Current.bSoftObjectPaths && ReflectedAssetDataSize() == 0x58)
+    const size_t Reflected = ReflectedAssetDataSize();
+    if (ObjectLayout::Current.bSoftObjectPaths && (Reflected == 0x58 || Reflected == 0x60))
     {
         for (int32_t Index = 0; Index < Count; ++Index)
         {
-            reinterpret_cast<FAssetData*>(Data + static_cast<size_t>(Index) * 0x58)->DestroyTaggedBundlesLayout();
+            reinterpret_cast<FAssetData*>(Data + static_cast<size_t>(Index) * Reflected)->DestroyTaggedBundlesLayout(Reflected);
         }
         return;
     }
-    if (ReflectedAssetDataSize())
+    if (Reflected)
     {
         StaticStruct()->DestroyStruct(Data, Count);
         return;

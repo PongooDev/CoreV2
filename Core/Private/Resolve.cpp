@@ -3352,6 +3352,23 @@ static int32_t VirtualSlot(uintptr_t Site)
     return Displacement > 0 && Displacement % 8 == 0 ? Displacement / 8 : -1;
 }
 
+// The slot of the virtual an interface's exec ends in, on the vtable of the interface it is given: `call [rax+disp8]`, or
+// `call [rax+disp32]` from slot 16 on (15.50 0x34E8C6B: IFortInteractInterface::ServerOnAttemptInteract is slot 17).
+static int32_t ExecVirtualSlot(uintptr_t Exec)
+{
+    const uintptr_t End = IsInText(Exec) ? Finder::FunctionEnd(Exec) : 0;
+    int32_t Slot = -1;
+    for (uintptr_t Site = End ? FindInstruction(Exec, End, { 0xFF, 0x50, -1 }) : 0; Site; Site = FindInstruction(Site + 1, End, { 0xFF, 0x50, -1 }))
+    {
+        Slot = Byte(Site + 2) % 8 == 0 ? Byte(Site + 2) / 8 : -1;
+    }
+    for (uintptr_t Site = End && Slot < 0 ? FindInstruction(Exec, End, { 0xFF, 0x90, -1, -1, 0x00, 0x00 }) : 0; Site; Site = FindInstruction(Site + 1, End, { 0xFF, 0x90, -1, -1, 0x00, 0x00 }))
+    {
+        Slot = VirtualSlot(Site) >= 0 ? VirtualSlot(Site) : Slot;
+    }
+    return Slot;
+}
+
 // 0 where the slot holds none of the game's code: the table's end, or a function of Core's. A walk that runs after a swap in
 // its table steps over the latter (IsCoreFunction).
 static uintptr_t VTableEntry(void** VTable, int32_t Index)
@@ -26191,15 +26208,9 @@ bool Finder::ResolveLootLive()
 {
     const uintptr_t GetItemLevel = FunctionOf(L"UFortLootLevel::GetItemLevel");
 
-    // The interface exec ends in `call [rax+disp8]` on the interface vtable.
     UFunction* GetOwnedGameplayTagsFunction = FindObject<UFunction>(nullptr, L"/Script/GameplayTags.GameplayTagAssetInterface:GetOwnedGameplayTags");
     const uintptr_t Exec = GetOwnedGameplayTagsFunction ? reinterpret_cast<uintptr_t>(GetOwnedGameplayTagsFunction->GetNativeFunc()) : 0;
-    const uintptr_t ExecEnd = IsInText(Exec) ? Finder::FunctionEnd(Exec) : 0;
-    int32_t GetOwnedGameplayTagsIndex = -1;
-    for (uintptr_t Site = ExecEnd ? FindInstruction(Exec, ExecEnd, { 0xFF, 0x50, -1 }) : 0; Site; Site = FindInstruction(Site + 1, ExecEnd, { 0xFF, 0x50, -1 }))
-    {
-        GetOwnedGameplayTagsIndex = Byte(Site + 2) % 8 == 0 ? Byte(Site + 2) / 8 : -1;
-    }
+    const int32_t GetOwnedGameplayTagsIndex = ExecVirtualSlot(Exec);
 
     // 5.0 (UE 4.21) inlines GetItemLevel(LootLevelData, WorldLevel) into a caller that takes a world context in rdx and
     // works out the world level itself (CL-4214610 0xF33D40: test rdx, rdx; jz; mov rax, [rdx]; call [rax+140h]
@@ -26236,17 +26247,6 @@ bool Finder::ResolveBuildingLootLive()
         return true;
     }
 
-    const auto LastByteSlot = [](UFunction* Function)
-    {
-        const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
-        const uintptr_t ExecEnd = IsInText(Exec) ? Finder::FunctionEnd(Exec) : 0;
-        int32_t Slot = -1;
-        for (uintptr_t Site = ExecEnd ? FindInstruction(Exec, ExecEnd, { 0xFF, 0x50, -1 }) : 0; Site; Site = FindInstruction(Site + 1, ExecEnd, { 0xFF, 0x50, -1 }))
-        {
-            Slot = Byte(Site + 2) % 8 == 0 ? Byte(Site + 2) / 8 : -1;
-        }
-        return Slot;
-    };
     const auto Calls = [](uintptr_t Function)
     {
         return Function ? Finder::DirectCalls(Function, Finder::FunctionEnd(Function)) : std::vector<std::pair<uintptr_t, uintptr_t>>();
@@ -26293,7 +26293,8 @@ bool Finder::ResolveBuildingLootLive()
         ResolveSpottingLive(FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortSpottableActorInterface"));
     }
     UClass* InteractInterface = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortInteractInterface");
-    const int32_t InteractSlot = LastByteSlot(FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortInteractInterface:ServerOnAttemptInteract"));
+    UFunction* const InteractFunction = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortInteractInterface:ServerOnAttemptInteract");
+    const int32_t InteractSlot = InteractFunction ? ExecVirtualSlot(reinterpret_cast<uintptr_t>(InteractFunction->GetNativeFunc())) : -1;
     UClass* ContainerClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.BuildingContainer");
     UObject* ContainerDefault = ContainerClass ? ContainerClass->GetDefaultObject() : nullptr;
     void* InteractAddress = ContainerDefault && InteractInterface && Natives::UObject_GetInterfaceAddress ? Natives::UObject_GetInterfaceAddress(ContainerDefault, InteractInterface) : nullptr;
@@ -29232,7 +29233,7 @@ bool Finder::ResolveServerOnAttemptInteractLive()
     bTried = true;
 
     // IFortInteractInterface::execServerOnAttemptInteract reads the FInteractionType and ends in the interface's own
-    // virtual, `call [rax+disp8]` on the vtable of the interface it is given (3.1 0x1051530: call [rax+28h], slot 5;
+    // virtual, on the vtable of the interface it is given (3.1 0x1051530: call [rax+28h], slot 5;
     // the wall's override there is 0xA86DB0).
     if (!Natives::UObject_GetInterfaceAddress)
     {
@@ -29240,12 +29241,7 @@ bool Finder::ResolveServerOnAttemptInteractLive()
     }
     UFunction* Function = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortInteractInterface:ServerOnAttemptInteract");
     const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
-    const uintptr_t ExecEnd = IsInText(Exec) ? Finder::FunctionEnd(Exec) : 0;
-    int32_t Slot = -1;
-    for (uintptr_t Site = ExecEnd ? FindInstruction(Exec, ExecEnd, { 0xFF, 0x50, -1 }) : 0; Site; Site = FindInstruction(Site + 1, ExecEnd, { 0xFF, 0x50, -1 }))
-    {
-        Slot = Byte(Site + 2) % 8 == 0 ? Byte(Site + 2) / 8 : -1;
-    }
+    const int32_t Slot = ExecVirtualSlot(Exec);
     if (Slot < 2 || !Natives::UObject_GetInterfaceAddress)
     {
         Log::Error(L"Finder: IFortInteractInterface::ServerOnAttemptInteract not found (exec {}, slot {}, GetInterfaceAddress {})", Exec != 0, Slot, Natives::UObject_GetInterfaceAddress != nullptr);

@@ -147,9 +147,10 @@ void UFortConversationTaskNode::HookVTables()
     void** const HireNPC = GetVTable(UFortConversationTaskNode_HireNPC::StaticClass());
     void** const GrantQuest = GetVTable(UFortConversationTaskNode_GrantQuest::StaticClass());
     // One body for all of them, and none of its own for the quests': that is how the stripped ones look (15.00 CL-14835335
-    // 0x2465C90 and the base's 0xB77430).
+    // 0x2465C90 and the base's 0xB77430). On 15.50 (CL-15526472) the quests' has the others' body (0x2726610).
     if (!Base || !SellItem || !HireNPC || !GrantQuest || Finder::ImplementationIndex(FindStaticFunction_ExecuteTaskNode()) != ExecuteIndex
-        || Finder::ImplementationIndex(FindStaticFunction_IsRequirementSatisfied()) != RequirementIndex || SellItem[ExecuteIndex] != HireNPC[ExecuteIndex] || GrantQuest[ExecuteIndex] != Base[ExecuteIndex]
+        || Finder::ImplementationIndex(FindStaticFunction_IsRequirementSatisfied()) != RequirementIndex || SellItem[ExecuteIndex] != HireNPC[ExecuteIndex]
+        || (GrantQuest[ExecuteIndex] != Base[ExecuteIndex] && GrantQuest[ExecuteIndex] != SellItem[ExecuteIndex])
         || SellItem[DynamicChoicesIndex] != Base[DynamicChoicesIndex])
     {
         UE_LOG(LogFortConversation, Warning, TEXT("Finder: the characters' services aren't stripped as expected (slot %d), left alone"), ExecuteIndex);

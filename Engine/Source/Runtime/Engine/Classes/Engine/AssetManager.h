@@ -61,12 +61,13 @@ public:
 
     // 15.10's 0x58 bytes (its copy constructor, 0xBA30E0): TagsAndValues is one word at +0x28 (FAssetDataTagMapSharedView: a
     // counted handle of the registry's own map), then TaggedAssetBundles, ChunkIDs and PackageFlags. The word's reference
-    // stays taken: the registry keeps the map for the whole session anyway.
-    void DestroyTaggedBundlesLayout()
+    // stays taken: the registry keeps the map for the whole session anyway. 15.50's 0x60 bytes have ChunkIDs at +0x48 (the
+    // struct GetAssetByObjectPath's exec frees, 0x4D1C860).
+    void DestroyTaggedBundlesLayout(size_t StructureSize)
     {
         const uintptr_t Base = reinterpret_cast<uintptr_t>(this);
         std::destroy_at(reinterpret_cast<TSharedPtr<FAssetBundleData, ESPMode::ThreadSafe>*>(Base + 0x30));
-        std::destroy_at(reinterpret_cast<TArray<int32_t>*>(Base + 0x40));
+        std::destroy_at(reinterpret_cast<TArray<int32_t>*>(Base + (StructureSize == 0x60 ? 0x48 : 0x40)));
     }
 
 private:

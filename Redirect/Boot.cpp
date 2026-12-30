@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Boot.h"
+#include "EpicGamesLauncher.h"
 #include "Configuration.h"
 #include "Finder.h"
 #include "Hooks.h"
@@ -33,6 +34,9 @@ void Boot::Initialize()
     Log::KeepFromChildProcesses();
     Log::Info(L"Core Redirect starting");
 
+    // Now, not after the stub: the engine reaches FLauncherCheckModule soon after the handover.
+    EpicGamesLauncher::KeepClosed();
+
     // On a packed build the image is still ciphertext at this point and the stub would overwrite anything patched
     // into it, so hand the rest over to a watcher that runs once the stub has finished.
     if (Packed::RunAfterStub(&Start))
@@ -45,6 +49,8 @@ void Boot::Initialize()
 
 static void Start()
 {
+    EpicGamesLauncher::KeepClosed();  // again, where the key wasn't readable before the stub ran
+
     if (MH_Initialize() != MH_OK)
     {
         Log::Error(L"MinHook failed to initialize");

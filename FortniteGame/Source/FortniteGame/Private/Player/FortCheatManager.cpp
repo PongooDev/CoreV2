@@ -1141,6 +1141,11 @@ void UFortCheatManager::InitCheatManager()
          })
     {
         UClass* const ChildClass = bWanted ? FindObject<UClass>(nullptr, ChildClassPath) : nullptr;
+        // From 15.20 the engine's own (0x4CA3E80) broadcasts the new cheat manager, and an extension can have added itself.
+        if (ChildCheatManagers.ContainsByPredicate([ChildClass](const UObject* Child) { return Child && Child->GetClass() == ChildClass; }))
+        {
+            continue;
+        }
         if (UObject* const Child = ChildClass && ChildCheatManagerClasses().Contains(ChildClass) ? NewObject<UObject>(this, ChildClass) : nullptr)
         {
             ChildCheatManagers.Add(Child);

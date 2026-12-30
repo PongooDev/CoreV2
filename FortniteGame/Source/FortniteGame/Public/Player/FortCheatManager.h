@@ -97,7 +97,9 @@ public:
     static bool HasInfiniteStaminaFlag() { return Member_bInfiniteStamina.IsAvailable(); }
     // The child cheat managers (UChildCheatManager, 12.21 +0xC8) ProcessConsoleExec forwards commands to; builds before
     // the split (10.40 has it) have none.
-    DefineUProperty(TArray<UObject*>, ChildCheatManagers)
+    // 15.20 (UE 4.26's CheatManagerExtension): the engine's UCheatManager keeps them, as its CheatManagerExtensions, and its
+    // ProcessConsoleExec (0x4CA74F0) asks them first.
+    DefineRenamedUProperty(TArray<UObject*>, ChildCheatManagers, CheatManagerExtensions)
     static bool HasChildCheatManagers() { return Member_ChildCheatManagers.IsAvailable(); }
     // UCheatManager::InitCheatManager's override, which APlayerController::AddCheats calls on the cheat manager it made.
     // 21.40's (0x14AAB2190; its children are UCheatManagerExtensions given to AddCheatManagerExtension) runs Super, the

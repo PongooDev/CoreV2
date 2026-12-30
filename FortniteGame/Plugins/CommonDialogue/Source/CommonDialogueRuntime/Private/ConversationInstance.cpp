@@ -49,8 +49,7 @@ bool UConversationInstance::IsAvailable()
         };
         const FStructSize Structs[] = { { FConversationContext::StaticStruct(), sizeof(FConversationContext) }, { FConversationTaskResult::StaticStruct(), sizeof(FConversationTaskResult) },
             { FConversationBranchPoint::StaticStruct(), sizeof(FConversationBranchPoint) }, { FClientConversationMessagePayload::StaticStruct(), sizeof(FClientConversationMessagePayload) },
-            { FAdvanceConversationRequest::StaticStruct(), sizeof(FAdvanceConversationRequest) }, { FConversationParticipantEntry::StaticStruct(), sizeof(FConversationParticipantEntry) },
-            { FConversationEntryList::StaticStruct(), sizeof(FConversationEntryList) } };
+            { FAdvanceConversationRequest::StaticStruct(), sizeof(FAdvanceConversationRequest) }, { FConversationParticipantEntry::StaticStruct(), sizeof(FConversationParticipantEntry) } };
         for (const FStructSize& Entry : Structs)
         {
             if (!Entry.Struct || static_cast<size_t>(Entry.Struct->GetStructureSize()) != Entry.Size)
@@ -58,6 +57,11 @@ bool UConversationInstance::IsAvailable()
                 UE_LOG(LogCommonConversation, Error, TEXT("Finder: one of the conversation's structs has another size in this build, so no conversation starts"));
                 return false;
             }
+        }
+        if (!UConversationRegistry::IsAvailable())
+        {
+            UE_LOG(LogCommonConversation, Error, TEXT("Finder: UConversationRegistry has another layout in this build, so no conversation starts"));
+            return false;
         }
         const size_t End = static_cast<size_t>(Member_Participants.GetOffsetChecked()) + sizeof(FConversationParticipants) + sizeof(FServerState);
         if (static_cast<size_t>(StaticClass()->GetStructureSize()) != End)

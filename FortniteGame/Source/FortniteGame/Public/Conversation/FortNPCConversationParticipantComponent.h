@@ -56,6 +56,8 @@ class UFortNPCConversationParticipantComponent : public UConversationParticipant
     DefineUFunction(OnBotControllerDBNOStatusChanged)
 
 public:
+    // UFortNonPlayerConversationParticipantComponent's.
+    DefineUProperty(FGameplayTag, ConversationEntryTag)
     DefineUProperty(UDataTable*, SalesInventory)
     DefineUProperty(UDataTable*, Services)
     DefineUProperty(UDataTable*, Quests)

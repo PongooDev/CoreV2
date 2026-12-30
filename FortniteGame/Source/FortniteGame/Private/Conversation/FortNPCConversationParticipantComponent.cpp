@@ -4,6 +4,7 @@
 #include "Athena/AthenaSpecialActorComponent.h"
 #include "Conversation/FortConversationContextLibrary.h"
 #include "ConversationInstance.h"
+#include "ConversationRegistry.h"
 #include "Engine/DataTable.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
@@ -295,6 +296,9 @@ void UFortNPCConversationParticipantComponent::SetBotControllerOwner(AFortAthena
     {
         Params.Call(Listener);
     }
-    UE_LOG(LogFortConversation, Log, TEXT("%s %s"), *Pawn->GetName(), bCanStartConversation ? TEXT("can be talked to") : TEXT("can't be talked to yet"));
+    const UConversationRegistry* const Registry = UConversationRegistry::GetFromWorld(BotController->GetWorld());
+    const bool bHasEntryTag = Registry && Member_ConversationEntryTag.IsAvailable();
+    UE_LOG(LogFortConversation, Log, TEXT("%s %s: %s, %d entry points"), *Pawn->GetName(), bCanStartConversation ? TEXT("can be talked to") : TEXT("can't be talked to yet"),
+        bHasEntryTag ? *ConversationEntryTag.TagName.ToString() : TEXT("no conversation"), bHasEntryTag ? Registry->GetEntryPointGUIDs(ConversationEntryTag).Num() : 0);
 #endif
 }

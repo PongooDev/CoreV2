@@ -350,6 +350,14 @@ static void HookInlinedCalls(const Finder::FFortCurieSpatialManagerCalls& Calls)
 }
 #endif
 
+// 15.50 (CL-15526472): UFortCurieFirePropagationManager spreads fire between buildings and over the grass itself
+// (NotifyFireAttached, TickBuildingFirePropagation, IgniteGrassInBounds), without the functions restored here.
+static bool FirePropagationManagerOwnsGrass()
+{
+    static const bool bOwnsGrass = !Finder::StringRefs(L"UFortCurieFirePropagationManager::NotifyFireAttached").empty();
+    return bOwnsGrass;
+}
+
 void UFortCurieSpatialManager::HookCalls()
 {
 #if WITH_SERVER_CODE
@@ -359,6 +367,11 @@ void UFortCurieSpatialManager::HookCalls()
         return;
     }
     bHooked = true;
+    if (FirePropagationManagerOwnsGrass())
+    {
+        Log::Warning(L"Fire: this build's fire propagation isn't restored yet, fire doesn't spread");
+        return;
+    }
     Finder::FFortCurieSpatialManagerCalls Calls;
     if (!Finder::ResolveFortCurieSpatialManagerLive(Calls))
     {
@@ -642,7 +655,7 @@ void UFortCurieSpatialManager::HookLandscapeFireCalls()
         return;
     }
     bHooked = true;
-    if (!Finder::ResolveFortCurieLandscapeFireLive(LandscapeFire))
+    if (FirePropagationManagerOwnsGrass() || !Finder::ResolveFortCurieLandscapeFireLive(LandscapeFire))
     {
         return;
     }

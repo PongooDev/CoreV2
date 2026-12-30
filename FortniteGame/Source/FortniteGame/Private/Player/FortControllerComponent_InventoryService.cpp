@@ -20,6 +20,7 @@
 #include "Math/UnrealMathUtility.h"
 #include "Misc/CString.h"
 #include "Misc/Guid.h"
+#include "Natives.h"
 #include "Online/NotForLicensees/FortMcpConfig.h"
 #include "Packed.h"
 #include "Pawns/FortPlayerPawn.h"
@@ -528,6 +529,32 @@ void UFortControllerComponent_InventoryService::HandlePlacementChanged(AFortPlay
 #endif
 }
 
+UObject* UFortAthenaAIRuntimeParametersComponent::GetOrCreateAIRuntimeParameters(UClass* InParametersClass)
+{
+    if (Natives::UFortAthenaAIRuntimeParametersComponent_GetOrCreateAIRuntimeParameters)
+    {
+        // Level 0 and conflict behaviour 2, as DropLootOnDeath (15.21 0x1DC2580) and 21.40's payout pass.
+        return Natives::UFortAthenaAIRuntimeParametersComponent_GetOrCreateAIRuntimeParameters(this, &InParametersClass, 0, 2, nullptr);
+    }
+    const TArray<UObject*>& Extracted = ExtractedRuntimeParameters;
+    for (UObject* const Parameters : Extracted)
+    {
+        if (Parameters && Parameters->IsA(InParametersClass))
+        {
+            return Parameters;
+        }
+    }
+    return nullptr;
+}
+
+void UFortAthenaAIRuntimeParametersComponent::ResolveNatives()
+{
+    if (StaticClass() && HasExtractedRuntimeParameters())
+    {
+        Finder::ResolveGetOrCreateAIRuntimeParametersLive(Member_ExtractedRuntimeParameters.GetOffsetChecked());
+    }
+}
+
 FName UFortControllerComponent_InventoryService::GetKilledPawnCurrencyPayoutRowName(const AFortPlayerPawn& KilledPawn)
 {
     // As 21.40's (0x148D8B490): an AI that isn't one of the match's players has its own, or none.
@@ -540,19 +567,9 @@ FName UFortControllerComponent_InventoryService::GetKilledPawnCurrencyPayoutRowN
     UClass* const ParametersClass = UFortAthenaAIRuntimeParameters_Inventory::StaticClass();
     UClass* const ComponentClass = UFortAthenaAIRuntimeParametersComponent::HasExtractedRuntimeParameters() ? UFortAthenaAIRuntimeParametersComponent::StaticClass() : nullptr;
     const TArray<UActorComponent*> Components = ParametersClass && ComponentClass ? reinterpret_cast<const AActor*>(Bot)->GetComponentsByClass(ComponentClass) : TArray<UActorComponent*>();
-    if (Components.Num() > 0)
-    {
-        const TArray<UObject*>& ExtractedRuntimeParameters = static_cast<UFortAthenaAIRuntimeParametersComponent*>(Components[0])->ExtractedRuntimeParameters;
-        for (UObject* const Parameters : ExtractedRuntimeParameters)
-        {
-            if (Parameters && Parameters->IsA(ParametersClass))
-            {
-                const UFortAthenaAIRuntimeParameters_Inventory* const Inventory = static_cast<UFortAthenaAIRuntimeParameters_Inventory*>(Parameters);
-                return Inventory->bShouldDropCurrencyOnDeath ? static_cast<FName>(Inventory->CurrencyPayoutRowName) : FName();
-            }
-        }
-    }
-    return FName();
+    UObject* const Parameters = Components.Num() > 0 ? static_cast<UFortAthenaAIRuntimeParametersComponent*>(Components[0])->GetOrCreateAIRuntimeParameters(ParametersClass) : nullptr;
+    const UFortAthenaAIRuntimeParameters_Inventory* const Inventory = Parameters && Parameters->IsA(ParametersClass) ? static_cast<UFortAthenaAIRuntimeParameters_Inventory*>(Parameters) : nullptr;
+    return Inventory && Inventory->bShouldDropCurrencyOnDeath ? static_cast<FName>(Inventory->CurrencyPayoutRowName) : FName();
 }
 
 // Nothing reads the two settings in the build. A player's come from the playlist's game data: Default.Currency.GenerateOnDeath (0 in
@@ -625,6 +642,7 @@ void UFortControllerComponent_InventoryService::HookNatives()
     {
         return;
     }
+    UFortAthenaAIRuntimeParametersComponent::ResolveNatives();
     if (!Finder::StrippedCallIn(reinterpret_cast<uintptr_t>(Function->GetNativeFunc()), &Finder::IsStubFunction))
     {
         UE_LOG(LogFort, Log, TEXT("Finder: UFortControllerComponent_InventoryService::HandlePlacementChanged is native in this build"));

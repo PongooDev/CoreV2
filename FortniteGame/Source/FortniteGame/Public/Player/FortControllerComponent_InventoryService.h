@@ -29,6 +29,9 @@ class UFortAthenaAIRuntimeParametersComponent : public UActorComponent
 public:
     DefineUProperty(TArray<UObject*>, ExtractedRuntimeParameters)
     static bool HasExtractedRuntimeParameters() { return Member_ExtractedRuntimeParameters.IsAvailable(); }
+    // The AI's parameters of a class, taken from its spawner data the first time somebody asks for them. nullptr: it has none.
+    UObject* GetOrCreateAIRuntimeParameters(UClass* InParametersClass);
+    static void ResolveNatives();
 };
 
 // The player's bars (from 15.00): the item in the inventory, and the account's balance the backend keeps between matches.

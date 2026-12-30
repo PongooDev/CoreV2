@@ -690,6 +690,9 @@ namespace Finder
     // 12.00+: CostUsedByActors, the asset maps' FindId and Emplace and the volume's ShouldSave check, which the restored
     // FFortCreativeBudgetTracker::AddActorInternal/RemoveActorInternal call. Needs FFortCreativeBudgetTracker_CanAddActors.
     bool ResolveCreativeBudgetTrackingLive();
+    // 15.00+: an AI's runtime parameters by class (Natives::UFortAthenaAIRuntimeParametersComponent_GetOrCreateAIRuntimeParameters).
+    // ExtractedParametersOffset: the component's ExtractedRuntimeParameters.
+    bool ResolveGetOrCreateAIRuntimeParametersLive(ptrdiff_t ExtractedParametersOffset);
 
     bool ResolveSpottingLive(UClass* SpottableActorInterface);
     bool ResolveNavigationSystemLive();

@@ -37218,3 +37218,34 @@ bool Finder::ResolveCreativeBudgetTrackingLive()
     return Natives::FFortCreativeBudgetTracker_CostUsedByActors && Natives::FortCreativeAssetCountMap_FindId && Natives::FortCreativeAssetCountMap_Emplace
         && Natives::FortVolume_ShouldSaveActor;
 }
+
+bool Finder::ResolveGetOrCreateAIRuntimeParametersLive(ptrdiff_t ExtractedParametersOffset)
+{
+    // It only gives GetOrCreateAIRuntimeParametersInternal, the call right behind it, a CRC of its own where the caller has none:
+    // the same bytes on 15.00 (0x1F95FA0), 15.10 (0x2006610), 15.20 (0x2017A10) and 15.21 (0x2018E70), once each.
+    static constexpr int32_t Pattern[] = { 0x48, 0x83, 0xEC, 0x48, 0x48, 0x8B, 0x44, 0x24, 0x70, 0x4C, 0x8D, 0x54, 0x24, 0x30, 0x48, 0x85, 0xC0, 0xC7, 0x44, 0x24, 0x30,
+        0x00, 0x00, 0x00, 0x00, 0x4C, 0x0F, 0x45, 0xD0, 0x4C, 0x89, 0x54, 0x24, 0x20, 0xE8 };
+    constexpr size_t Length = sizeof(Pattern) / sizeof(Pattern[0]);
+    uintptr_t Found = 0;
+    int32_t Matches = 0;
+    for (const auto& [Begin, End] : ExecutableSections())
+    {
+        for (uintptr_t Site = FindBytes(Begin, End, Pattern, Length); Site; Site = FindBytes(Site + 1, End, Pattern, Length))
+        {
+            const uintptr_t Call = Site + Length - 1;
+            if (Finder::ReadsMemberAt(Call + 5 + *reinterpret_cast<const int32_t*>(Call + 1), ExtractedParametersOffset))
+            {
+                Found = Site;
+                ++Matches;
+            }
+        }
+    }
+    if (Matches != 1)
+    {
+        Log::Warning(L"Finder: UFortAthenaAIRuntimeParametersComponent::GetOrCreateAIRuntimeParameters not found ({} matches)", Matches);
+        return false;
+    }
+    Natives::UFortAthenaAIRuntimeParametersComponent_GetOrCreateAIRuntimeParameters = reinterpret_cast<UObject* (*)(UActorComponent*, UClass* const*, int32_t, uint8_t, uint32_t*)>(Found);
+    Log::Info(L"Finder: UFortAthenaAIRuntimeParametersComponent::GetOrCreateAIRuntimeParameters at 0x{:X}", Found - Finder::ImageBase());
+    return true;
+}

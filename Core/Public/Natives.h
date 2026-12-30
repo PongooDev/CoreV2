@@ -127,6 +127,7 @@ class UGameEngine;
 class UGameInstance;
 class UNetDriver;
 class UObject;
+class UActorComponent;
 class UAbilitySystemComponent;
 class IAbilitySystemInterface;
 class UFortHero;
@@ -1413,6 +1414,8 @@ namespace Natives
     inline bool (*FPropertyOverrideData_SetBaseTarget)(void* This, void* Target, uint8_t OverrideMode) = nullptr;
     inline bool (*FPropertyOverrideMk2_ImportPropertyData)(const void* PropertyData, void* Property, void* Target) = nullptr;
     inline int32_t UPlaylistUserOptionBase_GetDefaultOptionValueOffset = -1;
+    // 15.00+: UFortAthenaAIRuntimeParametersComponent::GetOrCreateAIRuntimeParameters (15.21 0x2018E70; 21.40 0x153631C40).
+    inline UObject* (*UFortAthenaAIRuntimeParametersComponent_GetOrCreateAIRuntimeParameters)(UActorComponent* This, UClass* const* InParametersClass, int32_t Level, uint8_t ExtractedLevelConflictBehavior, uint32_t* CRC) = nullptr;
     inline uintptr_t LevelSave_CreateTemplate = 0;
     inline uintptr_t LevelSave_ApplyTemplate = 0;
     // 12.00 (CL-11556442 0x1E231C0) puts the actor's saved GUID before the transform:

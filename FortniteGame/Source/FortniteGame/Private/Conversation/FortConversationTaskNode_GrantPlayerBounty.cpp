@@ -5,6 +5,7 @@
 #include "Building/BuildingGameplayActorTransientQuest.h"
 #include "Logging/LogMacros.h"
 #include "Player/FortControllerComponent_TransientQuests.h"
+#include "Player/FortPlayerStateComponent_Quests.h"
 #include "Templates/Casts.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortQuest, Log, All);
@@ -51,6 +52,7 @@ bool UFortConversationTaskNode_GrantPlayerBounty::GrantPlayerBounty(AFortPlayerC
     const UFortItemDefinition* const ProtectorQuest = ProtectorQuestToGrantPtr.LoadSynchronous();
     const TArray<UFortControllerComponent_TransientQuests*> TargetSquad = UFortControllerComponent_TransientQuests::GetLivingSquadComponents(Target);
     UE_LOG(LogFortQuest, Log, TEXT("Bounty: %s and %d of the squad hunt %s, %d of the target's squad with the quest"), *Hunter->GetName(), Hunters.Num() - 1, *Target->GetName(), TargetSquad.Num());
+    UFortPlayerStateComponent_Quests::OnTargetedByBounty(Target);
     for (UFortControllerComponent_TransientQuests* const Component : Hunters)
     {
         Component->TrackedHunterBountyTarget = Target;

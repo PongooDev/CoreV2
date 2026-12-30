@@ -25,6 +25,7 @@
 #include "Packed.h"
 #include "Player/FortControllerComponent_Aircraft.h"
 #include "Player/FortPlayerController.h"
+#include "Player/FortPlayerStateComponent_Quests.h"
 #include "ReflectionParams.h"
 #include "StatManager.h"
 #include "Templates/Casts.h"
@@ -1240,6 +1241,7 @@ void AFortPlayerStateAthena::BeginSpectating(AFortPlayerStateAthena* PlayerToSpe
     }
     PlayerToSpectate->Spectators.AddSpectatingPlayer(this);
     Spectators.AddSpectatingPlayer(this);
+    UFortPlayerStateComponent_Quests::OnBeginSpectating(this, PlayerToSpectate);
 #endif
 }
 

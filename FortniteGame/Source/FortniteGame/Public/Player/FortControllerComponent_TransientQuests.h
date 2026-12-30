@@ -3,6 +3,7 @@
 #include "GameplayTagContainer.h"
 #include "Player/FortControllerComponent_Aircraft.h"
 #include "Reflection.h"
+#include "StructArray.h"
 
 class AFortPlayerController;
 class AFortPlayerStateAthena;
@@ -20,6 +21,13 @@ class EPlayerBountyThreatLevel
     DefineUEnumValue(High)
 };
 
+// A quest that runs against the clock, as the HUD shows it (from 15.20).
+struct FUrgentQuestData
+{
+    DefineUnrealStruct(FUrgentQuestData, FortniteGame)
+    DefineUProperty(FGameplayTag, EventTag)
+};
+
 // The quests a player gets in the match, from a character or a bounty, and the bounty they hunt, are hunted for or protect a
 // squadmate from (from 15.00). Completing and failing a quest are the build's own.
 class UFortControllerComponent_TransientQuests : public UFortControllerComponent
@@ -29,8 +37,9 @@ class UFortControllerComponent_TransientQuests : public UFortControllerComponent
 
 public:
     DefineUProperty(TArray<AFortPlayerStateAthena*>, TrackedBountyHunters)
-    // The player's quests that run against the clock (TArray<FUrgentQuestData>, from 15.20). Only its place is used.
-    DefineUProperty(TArray<uint8_t>, ActiveUrgentQuests)
+    // The player's quests that run against the clock (from 15.20).
+    DefineUStructArrayProperty(FUrgentQuestData, ActiveUrgentQuests)
+    static bool HasActiveUrgentQuests() { return Member_ActiveUrgentQuests.IsAvailable(); }
     DefineUProperty(AFortPlayerStateAthena*, TrackedProtectorBountyTarget)
     DefineUProperty(AFortPlayerStateAthena*, TrackedHunterBountyTarget)
 

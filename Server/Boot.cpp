@@ -189,6 +189,7 @@
 #include "Abilities/FortGameplayAbilityAthena_PeriodicItemGrant.h"
 #include "Abilities/FortGameplayAbility_SpyTech_GrantItem.h"
 #include "Abilities/FortGameplayAbility_SpyTech_GrantItemMulti.h"
+#include "Abilities/FortPlayerBountyGameplayAbility.h"
 #include "Items/FortHeldObjectComponent.h"
 #include "Items/InventoryManagementLibrary.h"
 #include "Missions/FortMissionLibrary.h"
@@ -901,6 +902,8 @@ static void InstallHooks()
             UFortControllerComponent_InventoryService::HookNatives();
             // 15.00+: the bounty boards say whether there is a bounty.
             ABuildingGameplayActorTransientQuest::HookNatives();
+            // 15.20+: who spectates a player with a bounty sees it.
+            UFortPlayerBountyGameplayAbility::HookNatives();
             // A special event's bus (12.61's Device): the boarding player's pawn goes.
             AFortPlayerStateZone::HookVTables();
             // 14.20+'s Party Royale: a player who joins or dies is queued for a pawn (stripped, #1241).

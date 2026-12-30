@@ -28219,6 +28219,15 @@ bool Finder::ResolveFortAssetManagerGameFeatures()
             const bool bBool = FindInstruction(State - 0x10, State, { 0x41, 0xB1, 0x01 }) || FindInstruction(State - 0x10, State, { 0x45, 0x33, 0xC9 });
             Setter = bRcx && bBool ? Finder::RelativeTarget(State + 8, 1, 5) : 0;
         }
+        // 15.30 (CL-15341163) sets one more byte of the feature between the state and the feature: xor r9d, r9d; mov
+        // [rax+6Ch], r14d; mov r8b, 7; mov [rax+2], r14b; mov dl, 6; mov rcx, r15; call 0x267D9D0 (0x26A66DD).
+        for (uintptr_t State = !IsInText(Setter) && End ? FindInstruction(Entry, End, { 0x41, 0xB0, 0x07, 0x44, 0x88, -1, -1, 0xB2, -1, -1, 0x8B, -1, 0xE8 }) : 0; State && !IsInText(Setter);
+             State = FindInstruction(State + 1, End, { 0x41, 0xB0, 0x07, 0x44, 0x88, -1, -1, 0xB2, -1, -1, 0x8B, -1, 0xE8 }))
+        {
+            const bool bRcx = (Byte(State + 9) & 0xFE) == 0x48 && (Byte(State + 11) & 0xF8) == 0xC8 && Byte(State + 8) < 0x10;
+            const bool bBool = FindInstruction(State - 0x10, State, { 0x41, 0xB1, 0x01 }) || FindInstruction(State - 0x10, State, { 0x45, 0x33, 0xC9 });
+            Setter = bRcx && bBool ? Finder::RelativeTarget(State + 12, 1, 5) : 0;
+        }
         if (IsInText(Setter))
         {
             Natives::UFortAssetManager_StartInitialLoadingIndex = Index;
@@ -28326,6 +28335,22 @@ bool Finder::ResolveFortAssetManagerGameDataLive(ptrdiff_t CommonOffset, ptrdiff
             {
                 Getters[Part] = Start;
                 ++Matches[Part];
+            }
+        }
+    }
+    // 15.30 (CL-15341163) has no GameDataNameSTW: GetGameDataSTW (0x2686690) asks for its class's primary asset type and starts
+    // with cmp qword ptr [rcx+598h], 0; mov rdi, rcx, alone with that at a function's start.
+    if (Matches[3] == 0 && Offsets[3] > 0)
+    {
+        const int32_t Member = static_cast<int32_t>(Offsets[3]);
+        const std::initializer_list<int32_t> Test = { 0x48, 0x83, 0xB9, Member & 0xFF, (Member >> 8) & 0xFF, (Member >> 16) & 0xFF, (Member >> 24) & 0xFF, 0x00, 0x48, 0x8B };
+        for (uintptr_t Site = FindInstruction(Finder::TextBegin(), Finder::TextEnd(), Test); Site; Site = FindInstruction(Site + 1, Finder::TextEnd(), Test))
+        {
+            const uintptr_t Start = Finder::FunctionStart(Site);
+            if (Start && Site - Start <= 0x10)
+            {
+                Getters[3] = Start;
+                ++Matches[3];
             }
         }
     }

@@ -96,6 +96,26 @@ static void DisableServerGameplayCues()
     UE_LOG(LogInit, Log, TEXT("FEngineLoop: AbilitySystem.DisableGameplayCues set to %d (a dedicated server plays none itself)"), DisableGameplayCues->GetInt());
 }
 
+// 15.20's DefaultEngine.ini lost 15.10's "p.UseAsyncInterpolation = 0", so its own default runs: 1 (0x8FA9EA0; 15.21 0x8FAE820).
+// Chaos steps on its own time (p.DefaultAsyncDt, 0.03333 in both inis) and with it the game reads each body between two steps, late.
+// The boat's floats push by the speed the game reads (UFortVehiclePontoonsComponent, BuoyancyDamp2 with its square), so they
+// pushed on after it had stopped sinking: MeatballVehicle_L_C jumped 300 to 400 out of every lake for good, without a driver too,
+// and a driven body stood still for three ticks after each of the driver's states. A driver's client simulates the boat itself: the
+// backend's DefaultEngine.ini gives it the same value.
+static void DisableServerPhysicsInterpolation()
+{
+    constexpr uint32_t FirstChangelistWithoutLine = 15070882;
+    IConsoleVariable* UseAsyncInterpolation = Packed::Changelist() >= FirstChangelistWithoutLine && Natives::IConsoleManager_Singleton
+        ? IConsoleManager::Get().FindConsoleVariable(L"p.UseAsyncInterpolation") : nullptr;
+    if (!UseAsyncInterpolation || UseAsyncInterpolation->GetInt() == 0)
+    {
+        return;
+    }
+
+    UseAsyncInterpolation->Set(0, ECVF_SetByCode);
+    UE_LOG(LogInit, Log, TEXT("FEngineLoop: p.UseAsyncInterpolation set to %d, as 15.10's ini has it (a boat bounces on the water with it)"), UseAsyncInterpolation->GetInt());
+}
+
 // From UE 4.26 (13.00) the navigation system keeps the task of its asynchronous path searches (14.00 TriggerAsyncQueries
 // 0x5194A50) and the game thread waits for it at the end of every world tick (PostponeAsyncQueries 0x5189F80, on
 // FWorldDelegates::OnWorldPostActorTick). The task goes to the Background threads by default, which Windows runs at -2
@@ -163,6 +183,7 @@ void FEngineLoop::HookAfterPreInit()
     RestoreServerTimeSlice();
     DisableServerAnimationBudget();
     DisableServerGameplayCues();
+    DisableServerPhysicsInterpolation();
     RaiseServerPathfindingPriority();
 }
 
@@ -182,6 +203,7 @@ void FEngineLoop::HookAfterPreInitUntilStart()
     RestoreServerTimeSlice();
     DisableServerAnimationBudget();
     DisableServerGameplayCues();
+    DisableServerPhysicsInterpolation();
     RaiseServerPathfindingPriority();
 }
 

@@ -7307,6 +7307,7 @@ static void ResolveSession()
     // IsDedicatedServerInstance (0x40FBEF0: mov rax, [rcx+30h]; ...; movzx eax, byte ptr [rax+24Ch]) is the one function
     // of that shape that UFortGameInstance::StartGameInstance calls in its dedicated check (0x1DA08AD in 0x1DA0890: call;
     // test al, al; jnz; mov rcx, [rbx+UpdateManager]; test rcx, rcx; jz; mov rax, [rcx]; xor edx, edx; call [rax+...]).
+    // 15.30 (0x271F60D in StartGameInstance) keeps the game instance in rdi: rbx first, as every build before has it, then any base.
     if (!PatchCheck)
     {
         const std::initializer_list<int32_t> Shape = { 0x48, 0x8B, 0x41, -1, 0x48, 0x85, 0xC0, 0x74, -1, 0x0F, 0xB6, 0x80, -1, -1, 0x00, 0x00, 0xC3 };
@@ -7314,15 +7315,23 @@ static void ResolveSession()
             0x48, 0x85, 0xC9, 0x74, -1, 0x48, 0x8B, 0x01, 0x33, 0xD2, 0xFF, 0x90 };
         int32_t Candidates = 0;
         uintptr_t Candidate = 0;
-        for (uintptr_t Site = FindInstruction(Finder::TextBegin(), Finder::TextEnd(), Shape); Site; Site = FindInstruction(Site + 1, Finder::TextEnd(), Shape))
+        for (const bool bAnyBase : { false, true })
         {
-            for (const uintptr_t Call : Finder::CallsTo(Site, false))
+            if (bAnyBase && Candidates > 0)
             {
-                if (FindInstruction(Call, Call + 28, StartCall) == Call && Byte(Call + 11) == 0x8B)
+                break;
+            }
+            for (uintptr_t Site = FindInstruction(Finder::TextBegin(), Finder::TextEnd(), Shape); Site; Site = FindInstruction(Site + 1, Finder::TextEnd(), Shape))
+            {
+                for (const uintptr_t Call : Finder::CallsTo(Site, false))
                 {
-                    Candidate = Site;
-                    ++Candidates;
-                    break;
+                    const bool bLoadsUpdateManager = bAnyBase ? (Byte(Call + 11) & 0xF8) == 0x88 && (Byte(Call + 11) & 0x07) != 0x04 : Byte(Call + 11) == 0x8B;
+                    if (FindInstruction(Call, Call + 28, StartCall) == Call && bLoadsUpdateManager)
+                    {
+                        Candidate = Site;
+                        ++Candidates;
+                        break;
+                    }
                 }
             }
         }

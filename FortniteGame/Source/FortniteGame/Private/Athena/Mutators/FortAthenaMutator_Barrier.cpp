@@ -14,13 +14,17 @@
 #include "Components/SceneComponent.h"
 #include "Containers/UnrealString.h"
 #include "Engine/World.h"
+#include "Finder.h"
 #include "FortKismetLibrary.h"
+#include "GameFramework/Controller.h"
+#include "Hooks.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Log.h"
 #include "Math/Box.h"
 #include "Math/Rotator.h"
 #include "Math/Transform.h"
 #include "Math/Vector.h"
+#include "Natives.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "TimerManager.h"
@@ -734,6 +738,72 @@ void AFortAthenaMutator_Barrier::OnWallIsDown()
         }
     }
     UE_LOG(LogFort, Log, TEXT("Food Fight: the barrier is down, the mascots can be damaged"));
+#endif
+}
+
+uint8_t AFortAthenaMutator_Barrier::FortGameStateAthena_GetRespawnTimeOverride(const AController& Controller, float& OutRespawnTime)
+{
+#if WITH_SERVER_CODE
+    // Up to 14.10 the four Food Fight playlists' RespawnTime is 1.0 x Barrier.RespawnTime. 14.20 pointed it at AthenaGameData
+    // instead of the mode's AthenaCompositeGD_Barrier and left it 0.0 x the same row, in these four only (the same up to
+    // 15.21). The pawn's death handler (15.20 0x21B4290) starts no respawn at 0, for a player or a bot, though the mutator's
+    // own IsRespawningAllowed still says the team respawns. So the row the playlist names answers: 5 s, the mode's own
+    // OverrideGameData being loaded over AthenaGameData's 7 s.
+    // The build's Barrier has the base class's empty body here, and a stripped override would look the same: that Epic
+    // answered from here is a guess.
+    if (OutRespawnTime > 0.0f)
+    {
+        return 0;
+    }
+    AFortGameStateAthena* const GameState = GetWorld() ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GetWorld()->GetGameState())) : nullptr;
+    UFortPlaylistAthena* const Playlist = GameState && UFortPlaylistAthena::HasRespawnTime() ? GameState->GetCurrentPlaylist() : nullptr;
+    if (!Playlist)
+    {
+        return 0;
+    }
+    const FScalableFloat& PlaylistTime = Playlist->RespawnTime;
+    const FCurveTableRowHandle& Row = PlaylistTime.Curve;
+    float RowTime = 0.0f;
+    if (!Row.Eval(0.0f, &RowTime, TEXT("AFortAthenaMutator_Barrier::FortGameStateAthena_GetRespawnTimeOverride")) || RowTime <= 0.0f)
+    {
+        return 0;
+    }
+    OutRespawnTime = RowTime;
+    UE_LOG(LogFort, Log, TEXT("Food Fight: %s respawns after %.1f s, the playlist's own time is 0"), *Controller.GetName(), RowTime);
+    return 1;
+#else
+    return 0;
+#endif
+}
+
+uint8_t AFortAthenaMutator_Barrier::GetRespawnTimeOverrideHK(AFortAthenaMutator_Barrier* This, const AController* Controller, float* OutRespawnTime)
+{
+    return Controller && OutRespawnTime ? This->FortGameStateAthena_GetRespawnTimeOverride(*Controller, *OutRespawnTime) : 0;
+}
+
+void AFortAthenaMutator_Barrier::HookVTables()
+{
+#if WITH_SERVER_CODE
+    static bool bHooked = false;
+    if (bHooked)
+    {
+        return;
+    }
+    bHooked = true;
+    // Mutator_Barrier_C and Mutator_Barrier_Lava_C run on this class's vtable. Before 12.40 no mutator is asked for the time.
+    UObject* const Default = StaticClass() ? StaticClass()->GetDefaultObject(false) : nullptr;
+    if (!Default || !UFortPlaylistAthena::HasRespawnTime() || !Finder::ResolveGetRespawnTimeOverrideLive())
+    {
+        return;
+    }
+    void** const VTable = *reinterpret_cast<void***>(Default);
+    const int32_t Index = Natives::AFortAthenaMutator_GetRespawnTimeOverrideIndex;
+    if (!Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Index])))
+    {
+        UE_LOG(LogFort, Log, TEXT("Finder: AFortAthenaMutator_Barrier::FortGameStateAthena_GetRespawnTimeOverride has a body in this build, left alone"));
+        return;
+    }
+    Hooks::SwapVTable(L"AFortAthenaMutator_Barrier::FortGameStateAthena_GetRespawnTimeOverride", VTable, Index, reinterpret_cast<void*>(&GetRespawnTimeOverrideHK));
 #endif
 }
 

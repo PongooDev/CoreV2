@@ -54,6 +54,7 @@
 #include "Athena/Mutators/FortAthenaMutator_Ashton.h"
 #include "Athena/Mutators/FortAthenaMutator_DeployToVehicle.h"
 #include "Athena/FortSafeZoneIndicator.h"
+#include "Athena/Mutators/FortAthenaMutator_Barrier.h"
 #include "Athena/Mutators/FortAthenaMutator_CenterSafezonesOnPOIs.h"
 #include "Athena/Mutators/FortAthenaMutator_Cobalt.h"
 #include "Athena/Mutators/FortAthenaMutator_DadBro.h"
@@ -647,6 +648,8 @@ static void InstallHooks()
             AFortAthenaMutator_Phosphorus::HookVTables();
             // Its respawn waves (12.40+'s AFortAthenaMutator_RespawnWave, stripped): a team's dead come back together.
             AFortAthenaMutator_RespawnWave::HookVTables();
+            // 14.20+'s Food Fight: a player whose team still respawns comes back (the playlist's time is 0).
+            AFortAthenaMutator_Barrier::HookVTables();
             AFortGameModeZone::HookCreateAIDirector();
             if (Packed::Changelist() >= 5793395)
             {

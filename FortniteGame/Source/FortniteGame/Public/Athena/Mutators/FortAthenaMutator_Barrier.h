@@ -9,6 +9,7 @@
 
 class AAthenaBarrierFlag;
 class AAthenaBigBaseWall;
+class AController;
 class AFortGameModeAthena;
 class UClass;
 class UCustomCharacterPart;
@@ -123,9 +124,15 @@ public:
     void OnWallStartingToComeDown();
     // 21.40's OnWallIsDown: GameMsg_WallDown (EventId 2), and the mascots can be damaged from now on.
     void OnWallIsDown();
+    // AFortAthenaMutator's virtual (12.40+): the game state's respawn time, OutRespawnTime being the playlist's own. True
+    // when it is changed. Answers only where the playlist's comes out at 0 (14.20+, see the .cpp).
+    uint8_t FortGameStateAthena_GetRespawnTimeOverride(const AController& Controller, float& OutRespawnTime);
+
+    static void HookVTables();
 
 private:
     // Core's name: OnObjectiveDestroyed's write of the unreflected WinningTeam, found from the reflected ObjectiveFlag
     // before it, unless a team has won already. False where what is there isn't the build's WinningTeam.
     bool SetWinningTeam(uint8_t TeamNum);
+    static uint8_t GetRespawnTimeOverrideHK(AFortAthenaMutator_Barrier* This, const AController* Controller, float* OutRespawnTime);
 };

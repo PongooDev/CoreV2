@@ -44,6 +44,15 @@ public:
     // the replicated FloorZ (OnRep_FloorZ), which needs no steps.
     void SetStepOfPlainHeight();
 
+    // Core's name. The Fill mutator's OnPlaylistLoaded (15.20 0x22946A0) spawns every floor at X and Y 0 in its own size,
+    // and LavaFloor_C's mesh (SM_LavaGround, its collision -92400, -148078 to 149070, 97860) is Chapter 1's island: on Apollo
+    // it ends well inside the coasts to -X and +Y. Epic's floor for Apollo came with 15.20 (LavaFloor_Apollo_C, Melt's
+    // parent), the same mesh moved and scaled under a root of its own; the older modes still name LavaFloor_C there. So
+    // LavaFloor_C and its children get that place and size on an Apollo map, the tick after they spawn: a client gets both
+    // with the floor's first bunch, once it has loaded the map, and never again (the floor doesn't replicate its movement).
+    // Its own movement keeps X and Y (MoveTo 0x2392D80, OnRep_FloorZ 0x238B520).
+    void PlaceOnApollo();
+
     // Core's name, for the cheats: the build's StartMovement without its InitialDelay (at 0 or less it calls
     // UpdateToNextStep itself). StartMovement never clears the timer a call before it set (a local handle, 15.20 0x2392B20),
     // and one that fires on a floor on its last step ends bIsMoving, after which the tick (0x2393B70) leaves FloorZ as it

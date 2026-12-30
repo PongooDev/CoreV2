@@ -4871,7 +4871,7 @@ static void SpawnMapItemsFromPlaylist(AFortGameModeAthena* Athena)
 
 // The Fill mutators' floors. Their OnPlaylistLoaded (15.20 0x22946A0) spawns them in the same broadcast, and their
 // OnGamePhaseChanged only starts them (InitialDelay, then the first step) as the aircraft starts.
-static void SetStepsOfFillFloors(AFortGameModeAthena* Athena)
+static void SetUpFillFloors(AFortGameModeAthena* Athena)
 {
     const TArray<UObject*>* const Mutators = AFortAthenaMutator_Fill::StaticClass() ? Athena->GetGameplayMutatorList() : nullptr;
     for (int32_t Index = 0; Mutators && Index < Mutators->Num(); ++Index)
@@ -4879,6 +4879,7 @@ static void SetStepsOfFillFloors(AFortGameModeAthena* Athena)
         AFortAthenaMutator_Fill* const Fill = Cast<AFortAthenaMutator_Fill>((*Mutators)[Index]);
         if (AAthenaFillFloor* const Floor = Fill ? static_cast<AAthenaFillFloor*>(Fill->LavaFloor) : nullptr)
         {
+            Floor->PlaceOnApollo();
             Floor->SetStepOfPlainHeight();
         }
     }
@@ -4890,7 +4891,7 @@ static void AfterCurrentPlaylistLoaded(AFortGameModeAthena* Athena)
     MatchEventsOf(Athena).PlaylistTimer.Invalidate();
     ApplyMatchPlaylist(Athena);
     SpawnMapItemsFromPlaylist(Athena);
-    SetStepsOfFillFloors(Athena);
+    SetUpFillFloors(Athena);
     UFortQuestManager::PrepareXPEventTable(Athena->GetWorld());
 }
 

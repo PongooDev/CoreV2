@@ -51,6 +51,37 @@ void AAthenaFillFloor::SetStepOfPlainHeight()
 #endif
 }
 
+void AAthenaFillFloor::PlaceOnApollo()
+{
+#if WITH_SERVER_CODE
+    UWorld* const World = GetWorld();
+    if (!World || !reinterpret_cast<UObject*>(World)->GetOutermost()->GetName().Contains(TEXT("/Apollo/")))
+    {
+        return;
+    }
+    UClass* Class = reinterpret_cast<UObject*>(this)->GetClass();
+    while (Class && Class->GetName() != TEXT("LavaFloor_C"))
+    {
+        Class = Class->GetSuperClass();
+    }
+    if (!Class)
+    {
+        return;
+    }
+    // LavaFloor_Apollo_C's RootMesh: RelativeLocation and RelativeScale3D. Fixed, as no map data says which part of the
+    // mesh is flat, and the builds before 15.20 don't have the class to read them from.
+    const FVector ApolloLocation(-35000.0f, 42000.0f, 0.0f);
+    const FVector ApolloScale(1.25f, 1.25f, 1.0f);
+    AActor* const Actor = reinterpret_cast<AActor*>(this);
+    const FVector Spawned = Actor->GetTransform().GetLocation();
+    Actor->SetActorScale3D(ApolloScale);
+    Actor->SetActorLocationAndRotation(FVector(ApolloLocation.X, ApolloLocation.Y, Spawned.Z), Actor->GetActorRotation(), false, true);
+    const FVector Location = Actor->GetTransform().GetLocation();
+    const FVector Scale = Actor->GetActorScale3D();
+    UE_LOG(LogFillFloorLTM, Log, TEXT("Lava: %s is Chapter 1's, so on this map it stands at (%.0f, %.0f, %.0f), %.2f times as wide"), *reinterpret_cast<UObject*>(this)->GetName(), Location.X, Location.Y, Location.Z, Scale.X);
+#endif
+}
+
 FString AAthenaFillFloor::StartMovementNow(AFortAthenaMutator_Fill* Fill)
 {
 #if WITH_SERVER_CODE

@@ -378,6 +378,20 @@ void AFortAthenaMutator_Phosphorus::AdvanceRound()
     {
         SetPhosphorusPhase(EPhosphorusPhase::RoundSetup);
     }
+    // Best guess: 15.20's new member is there to take a round's supply drops away before the next one (only the constructor
+    // and the destructor use it in the build). 15.10 has no such list and leaves them.
+    if (HasSupplyDrops())
+    {
+        TArray<AFortAthenaSupplyDrop*>& Drops = SupplyDrops;
+        for (AFortAthenaSupplyDrop* const SupplyDrop : Drops)
+        {
+            if (SupplyDrop && !SupplyDrop->IsPendingKill())
+            {
+                SupplyDrop->Destroy();
+            }
+        }
+        Drops.Empty();
+    }
     if (!SelectRoute())
     {
         UE_LOG(LogPhosphorus, Warning, TEXT("Shockwave: no enabled route of the storm, the round doesn't begin"));
@@ -675,8 +689,13 @@ void AFortAthenaMutator_Phosphorus::SpawnSupplyDrop()
             continue;
         }
         const FVector Location = MapInfo->PickSupplyDropLocation(State.EndCenter, State.StartRadius * SupplyDropPercentSafeZoneRadiusToUse.GetValueAtLevel(0.0f));
-        const AFortAthenaSupplyDrop* const SupplyDrop = MapInfo->SpawnSupplyDropAtLocation(Location, FRotator(0.0f, FMath::FRand() * 360.0f, 0.0f), SupplyDropClass,
+        AFortAthenaSupplyDrop* const SupplyDrop = MapInfo->SpawnSupplyDropAtLocation(Location, FRotator(0.0f, FMath::FRand() * 360.0f, 0.0f), SupplyDropClass,
             MapInfo->SupplyDropMaxPlacementHeight.GetValueAtLevel(0.0f), MapInfo->SupplyDropMinPlacementHeight.GetValueAtLevel(0.0f));
+        if (SupplyDrop && HasSupplyDrops())
+        {
+            TArray<AFortAthenaSupplyDrop*>& Drops = SupplyDrops;
+            Drops.Add(SupplyDrop);
+        }
         UE_LOG(LogPhosphorus, Log, TEXT("Shockwave: round %d, supply drop %s at (%.0f, %.0f)"), static_cast<int32_t>(CurrentRound), *GetNameSafe(SupplyDrop), Location.X, Location.Y);
     }
 #endif

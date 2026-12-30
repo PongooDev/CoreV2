@@ -9,6 +9,7 @@
 
 class AController;
 class AFortAthenaMutator_PlayerSpawnPod;
+class AFortAthenaSupplyDrop;
 class AFortPlayerPawnAthena;
 class AFortPlayerStateAthena;
 class UCurveFloat;
@@ -72,6 +73,9 @@ public:
     DefineUStructProperty(FScalableFloat, SupplyDropPercentSafeZoneRadiusToUse)
     DefineUStructProperty(FScalableFloat, SupplyDropMinTimeUntilSpawn)
     DefineUStructProperty(FScalableFloat, SupplyDropMaxTimeUntilSpawn)
+    // From 15.20.
+    DefineUProperty(TArray<AFortAthenaSupplyDrop*>, SupplyDrops)
+    static bool HasSupplyDrops() { return Member_SupplyDrops.IsAvailable(); }
 
     static bool IsAvailable();
 

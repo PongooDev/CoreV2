@@ -3479,6 +3479,142 @@ static bool FindSwampHouse(const AFortPoiVolume* Volume, const FWorldData& Data,
     return true;
 }
 
+// 15.50's Athena.Quests.RestaurantKitchen.01 to .07 (Quest_S15_W14_VR_Q04, "Visit different restaurant kitchens", any two), in the quest
+// overlay levels of the restaurants' places (BattlepassS15_LevelOverlay_Config): each is 1.5 to 4 times a kitchen of its base level's, and
+// its place in that level is cooked out. So: the building with the restaurant, its floor (two volumes one storey high in Craggy Cliffs,
+// whose fish restaurant has a kitchen on both) and the turn from the building to the brush that fits the kitchen's shape. A best guess:
+// of Sweaty Sands' three shops with a kitchen, the two largest.
+struct FRestaurantKitchen
+{
+    const wchar_t* Tag;
+    const wchar_t* Level;
+    int32_t Floor;
+    float Turn;
+};
+static constexpr FRestaurantKitchen RestaurantKitchens[] =
+{
+    { L"Athena.Quests.RestaurantKitchen.01", L"Apollo_BB_7x12_Restaurant_a", 0, 0.0f },
+    { L"Athena.Quests.RestaurantKitchen.02", L"Apollo_Pretzel_5x9_DB", 0, 90.0f },
+    { L"Athena.Quests.RestaurantKitchen.03", L"Apollo_BB_3x3_House_c", 0, 0.0f },
+    { L"Athena.Quests.RestaurantKitchen.04", L"Apollo_BB_3x3_House_c", 1, 0.0f },
+    { L"Athena.Quests.RestaurantKitchen.05", L"Apollo_5x5_SS_ResCom3", 0, 90.0f },
+    { L"Athena.Quests.RestaurantKitchen.06", L"Apollo_5x5_SS_ResCom1", 0, 90.0f },
+    { L"Athena.Quests.RestaurantKitchen.07", L"Apollo_5x5_Pretzel_Restaurant_01", 0, 0.0f },
+};
+
+static bool FindRestaurantKitchen(const AFortPoiVolume* Volume, const FWorldData& Data, FResolved& Resolved)
+{
+    if (!HasTagUnder(Volume, L"Athena.Quests.RestaurantKitchen."))
+    {
+        return false;
+    }
+    const FRestaurantKitchen* Kitchen = nullptr;
+    for (const FRestaurantKitchen& Entry : RestaurantKitchens)
+    {
+        Kitchen = Volume->LocationTags.GameplayTags.Contains(FGameplayTag(FName(Entry.Tag))) ? &Entry : Kitchen;
+    }
+    const FPlot* const Plot = !Kitchen ? nullptr : Data.Plots.FindByPredicate([Kitchen](const FPlot& Each) { return Each.Loaded && Each.Place.Name.StartsWith(Kitchen->Level, ESearchCase::IgnoreCase); });
+    if (!Plot)
+    {
+        return false;
+    }
+    constexpr float WallHeight = 384.0f;
+    constexpr float WallWidth = 512.0f;
+    const float Floor = Plot->Place.Origin.Z + Kitchen->Floor * WallHeight;
+    FBox Fittings;
+    FBox Building;
+    for (AActor* Actor : GetActorsOf<ABuildingActor>(Data.World, Plot->Loaded))
+    {
+        const FVector Location = Actor->GetTransform().Translation;
+        Building += Location;
+        const TArray<FString> ClassWords = Words(Actor->GetClass()->GetName());
+        if (Location.Z >= Floor - 1.0f && Location.Z < Floor + WallHeight - 1.0f && ClassWords.Contains(FString(L"kitchen")) && !ClassWords.Contains(FString(L"chair")))
+        {
+            Fittings += Location;
+        }
+    }
+    // Its level isn't there yet: tried again when the match starts.
+    if (!Fittings.IsValid)
+    {
+        return false;
+    }
+    FVector BrushOrigin;
+    const FVector Brush = BrushExtentOf(Volume, Data.ModelBounds, BrushOrigin);
+    const float Yaw = Plot->Place.Yaw + Kitchen->Turn;
+    const FVector AlongX = TurnedBy(FVector(Brush.X, 0.0f, 0.0f), Yaw);
+    const FVector AlongY = TurnedBy(FVector(0.0f, Brush.Y, 0.0f), Yaw);
+    // Over the kitchen. A brush the whole restaurant fits in lies over the building, as far as the kitchen stays a wall's width inside it.
+    const auto Toward = [](float From, float To, float Room) { return From + FMath::Clamp(To - From, -FMath::Max(Room, 0.0f), FMath::Max(Room, 0.0f)); };
+    const FVector Half = Fittings.GetExtent();
+    const FVector Over = Fittings.GetCenter();
+    const FVector Middle(Toward(Over.X, Building.GetCenter().X, FMath::Abs(AlongX.X) + FMath::Abs(AlongY.X) - Half.X - WallWidth),
+        Toward(Over.Y, Building.GetCenter().Y, FMath::Abs(AlongX.Y) + FMath::Abs(AlongY.Y) - Half.Y - WallWidth), Floor + FMath::Min(Brush.Z, WallHeight));
+    Resolved.Places.Add({ Plot->Place.Name, FBox(Middle, Middle), Middle });
+    Resolved.Source = FString::Printf(L"its restaurant's kitchen at %s - %s", *Describe(Fittings.Min), *Describe(Fittings.Max));
+    Resolved.Yaw = Yaw;
+    Resolved.bFromLandmark = true;
+    Resolved.bUnscaled = true;
+    Resolved.Kind = L"actor classes";
+    return true;
+}
+
+// 15.50's Athena.Quests.GasStation.CattyCorner and .LazyLake (Quest_S15_W14_VR_Q06, "Drop off a vehicle at the gas station"): round the
+// place's fuel pumps. The station's signs stand out on the roads (FindKindInPlace's box over them took half of Catty Corner).
+static bool FindGasPumps(const AFortPoiVolume* Volume, const FWorldData& Data, FResolved& Resolved)
+{
+    static constexpr const wchar_t* Family = L"Athena.Quests.GasStation.";
+    if (!HasTagUnder(Volume, Family))
+    {
+        return false;
+    }
+    const TArray<FString> Segments = TagSegments(Volume->LocationTags.GameplayTags[0].TagName.ToString());
+    const TArray<FBox>* const Places = Data.PlacedPlaces.Find(Segments[Segments.Num() - 1].ToLower());
+    for (const FActorClass& Class : Data.ActorClasses)
+    {
+        const bool bPump = Places && ContainsSequence(Class.Words, { L"gas", L"pump" });
+        for (int32_t Index = 0; bPump && Index < Class.Locations.Num(); ++Index)
+        {
+            const FVector& Location = Class.Locations[Index];
+            if (Places->ContainsByPredicate([&Location](const FBox& Place) { return Location.X >= Place.Min.X && Location.X <= Place.Max.X && Location.Y >= Place.Min.Y && Location.Y <= Place.Max.Y; }))
+            {
+                Resolved.Places.Add({ Class.Name, FBox(Location, Location), Location });
+            }
+        }
+    }
+    if (Resolved.Places.Num() == 0)
+    {
+        return false;
+    }
+    Resolved.Source = L"the place's fuel pumps";
+    Resolved.bInPlace = true;
+    Resolved.Kind = L"things in a placed volume";
+    return true;
+}
+
+// 15.50's Athena.Location.Quests.PowerPlantPool (Quest_S15_W13_VR_Q05, "Bathe in the Purple Pool at Steamy Stacks"): the reactor's pool, 3
+// walls by 2 and 3 storeys deep round Apollo_PowerPlant_ReactorCore_01. The volume is Steamy Stacks' river's brush scaled down, each axis by
+// its own amount, which the saved size doesn't give: the pool with a tile's rim, up to two storeys above the water.
+static bool FindReactorPool(const AFortPoiVolume* Volume, const FWorldData& Data, FResolved& Resolved)
+{
+    if (!Volume->LocationTags.GameplayTags.Contains(FGameplayTag(FName(L"Athena.Location.Quests.PowerPlantPool"))))
+    {
+        return false;
+    }
+    for (const FActorClass& Class : Data.ActorClasses)
+    {
+        if (Class.Locations.Num() == 1 && ContainsSequence(Class.Words, { L"reactor", L"core" }))
+        {
+            const FVector Core = Class.Locations[0];
+            Resolved.Places.Add({ Class.Name, FBox(Core - FVector(1024.0f, 1024.0f, 256.0f), Core + FVector(1024.0f, 1024.0f, 1920.0f)), Core });
+            Resolved.Source = FString::Printf(L"the pool round the reactor's core at %s", *Describe(Core));
+            Resolved.bExact = true;
+            Resolved.Kind = L"actor classes";
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool FindOwnLevelPlace(const FPlaceQuery& Query, FResolved& Resolved, FString& Reason)
 {
     return Query.Data.HasQuestLocations() && FindInOwnLevel(Query.Volume, Query.Subject, Query.Data, Resolved);
@@ -3490,7 +3626,8 @@ static bool FindThingOfItsTag(const FPlaceQuery& Query, FResolved& Resolved, FSt
         && (FindEndOfPlace(Query.Volume, Query.SubjectWords, Query.Data, Resolved) || FindSameTagActors(Query.Volume, Query.Data, Resolved)
             || FindSentinelHead(Query.Subject, Query.Data, Resolved) || FindQuestMesh(Query.Volume, Query.Data, Resolved)
             || FindQuestRoom(Query.Volume, Query.Data, Resolved) || FindKitsCantina(Query.Volume, Query.Data, Resolved) || FindMysteriousPod(Query.Volume, Query.Data, Resolved) || FindPredatorsApartment(Query.Volume, Query.Data, Resolved)
-            || FindSwampHouse(Query.Volume, Query.Data, Resolved));
+            || FindSwampHouse(Query.Volume, Query.Data, Resolved) || FindRestaurantKitchen(Query.Volume, Query.Data, Resolved) || FindGasPumps(Query.Volume, Query.Data, Resolved)
+            || FindReactorPool(Query.Volume, Query.Data, Resolved));
 }
 
 // Season 11's landmarks are its UnnamedPOI volumes (Athena.Location.UnnamedPOI.MountF8).

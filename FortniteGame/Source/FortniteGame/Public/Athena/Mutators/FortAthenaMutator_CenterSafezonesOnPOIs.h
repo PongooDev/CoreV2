@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Athena/Mutators/FortAthenaMutator.h"
-#include "Containers/Map.h"
+#include "Containers/ScriptMap.h"
 #include "GameplayEffect.h"
 #include "GameplayTagContainer.h"
 #include "Math/Vector.h"
@@ -19,18 +19,14 @@ struct FCenterOnLocationPOI
     DefineUStructProperty(FScalableFloat, WithinRadius)
 };
 
-// A storm circle's places (CenterSafezonesOnLiteralLocation's value, 0x50 on 11.01 and 11.10).
-struct alignas(8) FLocationPOIList
+// A storm circle's places (CenterSafezonesOnLiteralLocation's value, 0x50 on 11.01 and 11.10, 0x60 on 15.30).
+struct FLocationPOIList
 {
     DefineUnrealStruct(FLocationPOIList, FortniteGame)
     DefineUStructProperty(FScalableFloat, Enabled)
     DefineUStructProperty(FScalableFloat, ChanceToApply)
     DefineUStructArrayProperty(FCenterOnLocationPOI, List)
-
-private:
-    uint8_t Storage[0x50];
 };
-static_assert(sizeof(FLocationPOIList) == 0x50);
 
 // One place a storm circle may be centred on, by its location tag.
 struct FCenterOnTaggedPOI
@@ -41,18 +37,14 @@ struct FCenterOnTaggedPOI
     DefineUStructProperty(FScalableFloat, WithinRadius)
 };
 
-// A storm circle's places by tag (CenterSafezonesOnPOITag's value, 0x50 on 9.30 to 11.11).
-struct alignas(8) FTaggedPOIList
+// A storm circle's places by tag (CenterSafezonesOnPOITag's value, 0x50 on 9.30 to 11.11, 0x60 on 15.30).
+struct FTaggedPOIList
 {
     DefineUnrealStruct(FTaggedPOIList, FortniteGame)
     DefineUStructProperty(FScalableFloat, Enabled)
     DefineUStructProperty(FScalableFloat, ChanceToApply)
     DefineUStructArrayProperty(FCenterOnTaggedPOI, List)
-
-private:
-    uint8_t Storage[0x50];
 };
-static_assert(sizeof(FTaggedPOIList) == 0x50);
 
 // Centres the match's storm circles on given places (11.10's Storm King: Mutator_DADBRO_StayOnTheGuy_C, every circle on
 // (5321, 4956, 3456), where he stands; 10.10's Arsenal: GGCustomSafezones_C, every circle on one of 24 named places, in half
@@ -70,13 +62,9 @@ public:
     DefineUStructProperty(FScalableFloat, InitialSafezoneForcedToMapCenter)
 
 private:
-    // By circle index. A TMap can't be copied, so it has no DefineUProperty accessors.
-    using FLocationMap = TMap<int32_t, FLocationPOIList>;
-    static inline Reflection::FMemberInfo Member_CenterSafezonesOnLiteralLocation{ &StaticReflectionOwner, TEXT("CenterSafezonesOnLiteralLocation"), sizeof(FLocationMap), Reflection::EMemberKind::Value };
-    FLocationMap& GetCenterSafezonesOnLiteralLocation() const { return Reflection::AccessMember<FLocationMap>(this, Member_CenterSafezonesOnLiteralLocation); }
-    using FTaggedMap = TMap<int32_t, FTaggedPOIList>;
-    static inline Reflection::FMemberInfo Member_CenterSafezonesOnPOITag{ &StaticReflectionOwner, TEXT("CenterSafezonesOnPOITag"), sizeof(FTaggedMap), Reflection::EMemberKind::Value };
-    FTaggedMap& GetCenterSafezonesOnPOITag() const { return Reflection::AccessMember<FTaggedMap>(this, Member_CenterSafezonesOnPOITag); }
+    // TMap<int32, FLocationPOIList> and TMap<int32, FTaggedPOIList>, by circle index; the values' size is the build's.
+    DefineUProperty(FScriptMap, CenterSafezonesOnLiteralLocation)
+    DefineUProperty(FScriptMap, CenterSafezonesOnPOITag)
 
 public:
     void BeginPlay();

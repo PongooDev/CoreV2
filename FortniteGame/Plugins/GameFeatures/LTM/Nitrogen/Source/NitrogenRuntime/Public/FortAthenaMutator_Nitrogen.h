@@ -4,6 +4,7 @@
 #include "Athena/Mutators/FortAthenaMutator.h"
 #include "Containers/Array.h"
 #include "Containers/Map.h"
+#include "Containers/ScriptMap.h"
 #include "GameplayEffect.h"
 #include "GameplayTagContainer.h"
 #include "Internationalization/Text.h"
@@ -147,17 +148,7 @@ struct FNitrogenPickupCashbagData
     DefineUProperty(UClass*, PickupClass)
     DefineUProperty(UFortItemDefinition*, PickupItemDef)
 
-    // The map's values: IsAvailable checks the size.
-    struct alignas(8) FStorage
-    {
-        uint8_t Bytes[0x78];
-        FNitrogenPickupCashbagData& Get() { return *reinterpret_cast<FNitrogenPickupCashbagData*>(Bytes); }
-    };
-    static bool IsAvailable()
-    {
-        return Member_MinValue.IsAvailable() && Member_MaxValue.IsAvailable() && Member_PickupClass.IsAvailable() && Member_PickupItemDef.IsAvailable()
-            && StaticStruct()->GetPropertiesSize() == static_cast<int32_t>(sizeof(FStorage));
-    }
+    static bool IsAvailable() { return Member_MinValue.IsAvailable() && Member_MaxValue.IsAvailable() && Member_PickupClass.IsAvailable() && Member_PickupItemDef.IsAvailable(); }
 };
 
 // 13.40: 0x10 bytes, only RespawnSquadStart reflected. The rest is Core's reading of "Starting cooldown on [%s] since a
@@ -228,9 +219,8 @@ public:
     DefineUStructProperty(FFortSquadStartSearchParamData, PickupCashbagSearchParam)
     DefineUStructProperty(FScalableFloat, CashbagSelectedPercentage)
     // Read only: a TMap isn't copied, so it has no setter.
-    using FCashbagDataMap = TMap<FGameplayTag, FNitrogenPickupCashbagData::FStorage>;
-    static inline Reflection::FMemberInfo Member_CashbagDataMap{ &StaticReflectionOwner, TEXT("CashbagDataMap"), sizeof(FCashbagDataMap), Reflection::EMemberKind::Value };
-    FCashbagDataMap& GetCashbagDataMap() const { return Reflection::AccessMember<FCashbagDataMap>(this, Member_CashbagDataMap); }
+    // TMap<FGameplayTag, FNitrogenPickupCashbagData>; the values' size is the build's.
+    DefineUProperty(FScriptMap, CashbagDataMap)
     // 14.00, replicated: the fares under way, whose passengers the clients keep in their seats (0x127DA00).
     DefineUProperty(TArray<ANitrogenFare*>, CurrentActiveFares)
     // The categories of the special actors the clients' maps draw with the mode's own icons (15.10 0xF86C20): the best teams'

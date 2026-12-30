@@ -32,13 +32,51 @@ static void MoveWithinRadius(FVector& Location, float WithinRadius)
     }
 }
 
+template <typename PlacesType>
+static FScriptMapLayout GetPlacesLayout()
+{
+    const UScriptStruct* const ValueStruct = PlacesType::StaticStruct();
+    return FScriptMap::GetScriptLayout(sizeof(int32_t), alignof(int32_t), ValueStruct->GetStructureSize(), ValueStruct->GetMinAlignment());
+}
+
+// A circle's places, or null.
+template <typename PlacesType>
+static const PlacesType* FindPlaces(const FScriptMap& Map, int32_t SafeZoneIndex)
+{
+    const FScriptMapLayout Layout = GetPlacesLayout<PlacesType>();
+    for (int32_t Index = 0; Index < Map.GetMaxIndex(); ++Index)
+    {
+        if (Map.IsValidIndex(Index) && *reinterpret_cast<const int32_t*>(Map.GetData(Index, Layout)) == SafeZoneIndex)
+        {
+            return reinterpret_cast<const PlacesType*>(Map.GetData(Index, Layout) + Layout.ValueOffset);
+        }
+    }
+    return nullptr;
+}
+
+// The first circle that has places, INT32_MAX with none.
+template <typename PlacesType>
+static int32_t FirstSafeZoneIndex(const FScriptMap& Map)
+{
+    const FScriptMapLayout Layout = GetPlacesLayout<PlacesType>();
+    int32_t FirstIndex = INT32_MAX;
+    for (int32_t Index = 0; Index < Map.GetMaxIndex(); ++Index)
+    {
+        if (Map.IsValidIndex(Index))
+        {
+            FirstIndex = FMath::Min(FirstIndex, *reinterpret_cast<const int32_t*>(Map.GetData(Index, Layout)));
+        }
+    }
+    return FirstIndex;
+}
+
 static bool ChooseTaggedLocation(const AFortAthenaMutator_CenterSafezonesOnPOIs* Mutator, const FTaggedPOIList& Entry, FVector& OutLocation);
 static bool ChooseLiteralLocation(const FLocationPOIList& Entry, const FVector& PreviousLocation, FVector& OutLocation);
 
 bool AFortAthenaMutator_CenterSafezonesOnPOIs::ChooseLocation(int32_t SafeZoneIndex, const FVector& PreviousLocation, FVector& OutLocation) const
 {
-    const FTaggedPOIList* const Tagged = Member_CenterSafezonesOnPOITag.IsAvailable() ? GetCenterSafezonesOnPOITag().Find(SafeZoneIndex) : nullptr;
-    const FLocationPOIList* const Literal = GetCenterSafezonesOnLiteralLocation().Find(SafeZoneIndex);
+    const FTaggedPOIList* const Tagged = Member_CenterSafezonesOnPOITag.IsAvailable() ? FindPlaces<FTaggedPOIList>(GetMember_CenterSafezonesOnPOITag(), SafeZoneIndex) : nullptr;
+    const FLocationPOIList* const Literal = FindPlaces<FLocationPOIList>(GetMember_CenterSafezonesOnLiteralLocation(), SafeZoneIndex);
     return (Tagged && ChooseTaggedLocation(this, *Tagged, OutLocation)) || (Literal && ChooseLiteralLocation(*Literal, PreviousLocation, OutLocation));
 }
 
@@ -127,17 +165,10 @@ bool AFortAthenaMutator_CenterSafezonesOnPOIs::CenterSafezones()
         return false;
     }
     // The first circle with an entry: the Storm King's is 0, Arsenal's 1 (0 is the whole map there).
-    int32_t FirstIndex = INT32_MAX;
-    for (const auto& Entry : GetCenterSafezonesOnLiteralLocation())
-    {
-        FirstIndex = FMath::Min(FirstIndex, Entry.Key);
-    }
+    int32_t FirstIndex = FirstSafeZoneIndex<FLocationPOIList>(GetMember_CenterSafezonesOnLiteralLocation());
     if (Member_CenterSafezonesOnPOITag.IsAvailable())
     {
-        for (const auto& Entry : GetCenterSafezonesOnPOITag())
-        {
-            FirstIndex = FMath::Min(FirstIndex, Entry.Key);
-        }
+        FirstIndex = FMath::Min(FirstIndex, FirstSafeZoneIndex<FTaggedPOIList>(GetMember_CenterSafezonesOnPOITag()));
     }
     FVector Location(0.0f, 0.0f, 0.0f);
     if (!ChooseLocation(FirstIndex, Location, Location))
@@ -220,8 +251,7 @@ void AFortAthenaMutator_CenterSafezonesOnPOIs::HookVTables()
 #if WITH_SERVER_CODE
     UObject* const Default = StaticClass() ? StaticClass()->GetDefaultObject(false) : nullptr;
     if (!Default || !Member_CenterSafezonesOnLiteralLocation.IsAvailable() || !FLocationPOIList::StaticStruct()
-        || FLocationPOIList::StaticStruct()->GetPropertiesSize() != static_cast<int32_t>(sizeof(FLocationPOIList))
-        || (Member_CenterSafezonesOnPOITag.IsAvailable() && (!FTaggedPOIList::StaticStruct() || FTaggedPOIList::StaticStruct()->GetPropertiesSize() != static_cast<int32_t>(sizeof(FTaggedPOIList))))
+        || (Member_CenterSafezonesOnPOITag.IsAvailable() && !FTaggedPOIList::StaticStruct())
         || !Finder::ResolveStormMutatorLive(AFortGameModeAthena::SafeZoneLocationsInitializedOffset()))
     {
         return;

@@ -708,12 +708,14 @@ bool AFortAthenaMutator_InventoryOverride::GetInventoryOverrideForBot(bool bInit
 bool AFortAthenaMutator_InventoryOverride::HasLoadoutRandomization()
 {
     // The class ends with LoadoutRandomizationForAll right after its last map; a build that keeps more there is left alone.
+    // 15.30 (CL-15341163) adds one bool after it (+0x510: a player's kept loadout must still be in range, 0x22D2823).
     // The map's elements follow the struct's size.
     static const UScriptStruct* const RandomizationStruct = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.InventoryOverrideLoadoutRandomization");
     return RandomizationStruct && RandomizationStruct->GetStructureSize() == sizeof(FInventoryOverrideLoadoutRandomization)
         && StaticClass() && Member_bSelectRandomLoadoutForAll.IsAvailable() && Member_bNoRepeat.IsAvailable() && Member_LoadoutRandomizationPerPlayer.IsAvailable()
         && Member_InventoryLoadouts.IsAvailable() && FItemLoadoutContainer::StaticStruct() && FItemLoadoutContainer::HasEnabled()
-        && StaticClass()->GetPropertiesSize() == GetLoadoutRandomizationForAllOffset() + static_cast<int32_t>(sizeof(FInventoryOverrideLoadoutRandomization));
+        && (StaticClass()->GetPropertiesSize() == GetLoadoutRandomizationForAllOffset() + static_cast<int32_t>(sizeof(FInventoryOverrideLoadoutRandomization))
+            || StaticClass()->GetPropertiesSize() == GetLoadoutRandomizationForAllOffset() + static_cast<int32_t>(sizeof(FInventoryOverrideLoadoutRandomization) + alignof(FInventoryOverrideLoadoutRandomization)));
 }
 
 int32_t AFortAthenaMutator_InventoryOverride::GetLoadoutRandomizationForAllOffset()

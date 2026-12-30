@@ -1141,18 +1141,21 @@ void AFortAthenaMutator_Nitrogen::SpawnCashbags()
     const int32_t NumPlaces = Places.Num();
     const int32_t NumWanted = FMath::Min(static_cast<int32_t>(static_cast<float>(NumPlaces) * CashbagSelectedPercentage.GetValueAtLevel(0.0f) + 0.5f), NumPlaces);
     int32_t NumSpawned = 0;
+    const UScriptStruct* const DataStruct = FNitrogenPickupCashbagData::StaticStruct();
+    const FScriptMapLayout Layout = FScriptMap::GetScriptLayout(sizeof(FGameplayTag), alignof(FGameplayTag), DataStruct->GetStructureSize(), DataStruct->GetMinAlignment());
+    const FScriptMap& DataMap = GetMember_CashbagDataMap();
     for (int32_t Index = 0; Index < NumWanted; ++Index)
     {
         const int32_t Chosen = FMath::RandHelper(Places.Num());
         AFortSquadStart* const Place = Places[Chosen];
         Places.RemoveAt(Chosen);
-        for (auto& Pair : GetCashbagDataMap())
+        for (int32_t DataIndex = 0; DataIndex < DataMap.GetMaxIndex(); ++DataIndex)
         {
-            if (!static_cast<const FGameplayTagContainer&>(Place->GameplayTags).HasTag(Pair.Key))
+            if (!DataMap.IsValidIndex(DataIndex) || !static_cast<const FGameplayTagContainer&>(Place->GameplayTags).HasTag(*reinterpret_cast<const FGameplayTag*>(DataMap.GetData(DataIndex, Layout))))
             {
                 continue;
             }
-            FNitrogenPickupCashbagData& Data = Pair.Value.Get();
+            const FNitrogenPickupCashbagData& Data = *reinterpret_cast<const FNitrogenPickupCashbagData*>(DataMap.GetData(DataIndex, Layout) + Layout.ValueOffset);
             const int32_t MinValue = static_cast<int32_t>(Data.MinValue.GetValueAtLevel(0.0f));
             const int32_t MaxValue = FMath::Max(static_cast<int32_t>(Data.MaxValue.GetValueAtLevel(0.0f)), MinValue);
             const FVector Location = reinterpret_cast<AActor*>(Place)->GetTransform().GetLocation();

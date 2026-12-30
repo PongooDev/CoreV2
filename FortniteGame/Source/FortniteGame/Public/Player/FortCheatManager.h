@@ -242,6 +242,9 @@ public:
     // Core's own command, "cheat tpactor <class, name or path> [n]" (#146): the player's pawn goes on top of the nearest
     // (or nth nearest) actor that matches, traced down to what is there so it doesn't land inside it or under the map.
     void TpActor(const FString& Arguments);
+    // Core's own command, "cheat tvvideo <id | reset>" (#1226): the whole video ID on the Creative device looked at that has
+    // the option, whose text box cuts it on the client (EntryCharLimit 16) where Epic's own IDs reach 18.
+    void TvVideo(const FString& Arguments);
     void FiendSenses(const FString& Arguments);
     // Core's own command, "cheat nocooldown [on | off]" (#148; "cheat ToggleNoCoolDown" too): the player's hero abilities
     // and gadgets have no cooldown until it is turned off, respawns included. The game's ToggleNoCoolDown only sets a flag

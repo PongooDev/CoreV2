@@ -4214,6 +4214,7 @@ void AFortPlayerController::RunServerCheat(const FString& Msg)
     // (#1238) spawns a henchman, boss or other AI where they look (12.00+), "skin <HID or CID>"
     // (or "hero"; #134, #136) gives them a hero's look, "disguise <class> [scale]" and "undisguise" (#134, #136) turn them
     // into a prop or a pawn, "tpactor <class, name or path> [n]" (#146) puts them on top of the nearest actor that matches,
+    // "tvvideo <id | reset>" (#1226) gives the Creative TV they look at a video ID longer than its option takes,
     // "nocooldown [on | off]" (#148; also for the game's ToggleNoCoolDown, which sets a flag nothing reads) ends their
     // ability and gadget cooldowns, "infinitemag [on | off]" (#149) keeps their magazine full, "infiniteammo [on | off]"
     // (#155; also for the game's ToggleInfiniteAmmo, whose flag it sets and answers for) keeps their reserve from running
@@ -4241,6 +4242,7 @@ void AFortPlayerController::RunServerCheat(const FString& Msg)
         { L"spawnai", &UFortCheatManager::SpawnAI },
         { L"fiendsenses", &UFortCheatManager::FiendSenses },
         { L"tpactor", &UFortCheatManager::TpActor },
+        { L"tvvideo", &UFortCheatManager::TvVideo },
         { L"nocooldown", &UFortCheatManager::NoCooldown },
         { L"togglenocooldown", &UFortCheatManager::NoCooldown },
         { L"stoptimer", &UFortCheatManager::StopTimer },

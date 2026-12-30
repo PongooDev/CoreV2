@@ -31,6 +31,7 @@
 #include "Building/BuildingSMActor.h"
 #include "Building/BuildingTrap.h"
 #include "Camera/PlayerCameraManager.h"
+#include "Creative/FortActorOptionsComponent.h"
 #include "Engine/AssetManager.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/Console.h"
@@ -45,6 +46,7 @@
 #include "STW/GameDataSTW.h"
 #include "FortGameState.h"
 #include "FortKismetLibrary.h"
+#include "FortPlaylistUserOptions.h"
 #include "FortMissionTimerComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/PrimitiveComponent.h"
@@ -962,6 +964,7 @@ static constexpr FCoreCheat CoreCheats[] = {
     { L"World", L"BotStartDogpile", L"botstartdogpile", L"bots come to where you stand (botstopdogpile)", ECheatMode::BattleRoyale },
     { L"World", nullptr, L"spawnai [name]", L"a henchman, boss or other AI where you look, by its name or AI spawner data (alone: list some; 12.00+)", ECheatMode::BattleRoyale },
     { L"World", nullptr, L"copytargetpath [class | mesh | name]", L"copy what you look at", ECheatMode::Both },
+    { L"World", nullptr, L"tvvideo <id | reset>", L"the video of the Creative TV you look at, with IDs longer than its option takes (12.41+)", ECheatMode::BattleRoyale },
     { L"World", L"Slomo", L"slomo <speed>", L"game speed, for everyone", ECheatMode::Both },
     { L"World", L"DestroyTarget", L"destroytarget", L"destroy what you look at", ECheatMode::Both },
     { L"World", L"DamageTarget", L"damagetarget <amount>", L"damage what you look at", ECheatMode::Both },
@@ -2801,6 +2804,119 @@ void UFortCheatManager::FiendSenses(const FString& Arguments)
         Reply(FString::Printf(TEXT("FiendSenses %s configs:%s"), *Sample.Pawn->GetName(), *DescribeSenseConfigs(Perception)));
         Reply(FString::Printf(TEXT("FiendSenses %s player stimuli:%s"), *Sample.Pawn->GetName(), *DescribePlayerStimuli(Perception, Player)));
     }
+#endif
+}
+
+void UFortCheatManager::TvVideo(const FString& Arguments)
+{
+#if WITH_SERVER_CODE
+    // The option is plain text: only the options menu's text box has a limit (15.20 0x5BE8980), so the values travel, save and
+    // replicate whole. Set as the menu's own change is (ServerUpdateActorOptions -> SetPropertyOverrides).
+    constexpr int32_t LongestId = 64;
+    const TArray<FString> Words = SplitWords(Arguments);
+    bool bIsId = Words.Num() == 1 && Words[0].Len() <= LongestId;
+    for (int32_t Index = 0; bIsId && Index < Words[0].Len(); ++Index)
+    {
+        const wchar_t Char = Words[0][Index];
+        bIsId = (Char >= L'0' && Char <= L'9') || (Char >= L'A' && Char <= L'Z') || (Char >= L'a' && Char <= L'z');
+    }
+    if (!bIsId)
+    {
+        Reply(TEXT("Usage: tvvideo <id | reset>, looking at a Creative TV; an id is letters and digits, and capitals count"));
+        return;
+    }
+    FVector Start;
+    FRotator View;
+    if (!GetPlayerViewPoint(Start, View))
+    {
+        Reply(TEXT("You have no pawn to look with"));
+        return;
+    }
+    if (!UFortActorOptionsComponent::StaticClass() || !UGameplayStatics::FindStaticFunction_GetAllActorsOfClass())
+    {
+        Reply(TEXT("This build has no Creative device options"));
+        return;
+    }
+
+    const auto FindVideoOption = [](AActor* Device, UFortActorOptionsComponent*& OutComponent) -> UPlaylistUserOptionBase*
+    {
+        for (UActorComponent* const Component : Device->GetComponentsByClass(UFortActorOptionsComponent::StaticClass()))
+        {
+            OutComponent = static_cast<UFortActorOptionsComponent*>(Component);
+            UPlaylistUserOptions* const Options = OutComponent->PlayerOptions;
+            if (!Options)
+            {
+                continue;
+            }
+            for (UPlaylistUserOptionBase* const Option : Options->Options)
+            {
+                if (Option && static_cast<FString>(Option->OptionKey) == FString(TEXT("VideoID")))
+                {
+                    return Option;
+                }
+            }
+        }
+        return nullptr;
+    };
+    // The one the line of sight passes closest to; its screen doesn't block every trace. Its centre is its base's, the range
+    // spheres being the largest part of its bounds, so the screen is off it by up to a wall's height.
+    constexpr float FarthestMiss = 450.0f;
+    const FVector Direction = View.Vector();
+    float BestMissSquared = FarthestMiss * FarthestMiss;
+    AActor* Device = nullptr;
+    UFortActorOptionsComponent* DeviceOptions = nullptr;
+    UPlaylistUserOptionBase* VideoOption = nullptr;
+    // Each class is asked once: an island has thousands of pieces.
+    TMap<UClass*, bool> ClassHasOption;
+    for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(GetPlayerController(), ABuildingActor::StaticClass()))
+    {
+        if (!Actor)
+        {
+            continue;
+        }
+        const bool* const Known = ClassHasOption.Find(Actor->GetClass());
+        if (Known && !*Known)
+        {
+            continue;
+        }
+        UFortActorOptionsComponent* Component = nullptr;
+        UPlaylistUserOptionBase* const Option = FindVideoOption(Actor, Component);
+        if (!Known)
+        {
+            ClassHasOption.Add(Actor->GetClass(), Option != nullptr);
+        }
+        if (!Option)
+        {
+            continue;
+        }
+        FVector Origin;
+        FVector Extent;
+        Actor->GetActorBounds(true, Origin, Extent);
+        const FVector Offset = Origin - Start;
+        const float Ahead = Offset.X * Direction.X + Offset.Y * Direction.Y + Offset.Z * Direction.Z;
+        const float MissSquared = Offset.X * Offset.X + Offset.Y * Offset.Y + Offset.Z * Offset.Z - Ahead * Ahead;
+        if (Ahead > 0.0f && MissSquared < BestMissSquared)
+        {
+            BestMissSquared = MissSquared;
+            Device = Actor;
+            DeviceOptions = Component;
+            VideoOption = Option;
+        }
+    }
+    if (!Device)
+    {
+        Reply(TEXT("You aren't looking at a Creative TV"));
+        return;
+    }
+    const bool bReset = Words[0].Equals(TEXT("reset"), ESearchCase::IgnoreCase);
+    TMap<FString, FString> Values;
+    Values.Add(VideoOption->GetOptionKey(true), bReset ? FString() : Words[0]);
+    if (!DeviceOptions->SetPropertyOverrideValues(Values))
+    {
+        Reply(TEXT("The TV didn't take the video ID"));
+        return;
+    }
+    Reply(bReset ? FString(TEXT("The TV shows its default stream again")) : FString::Printf(TEXT("The TV's video ID is %s. If it keeps showing the old one, turn it off and on"), *Words[0]));
 #endif
 }
 

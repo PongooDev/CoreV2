@@ -34,9 +34,10 @@ class UConversationNodeWithLinks : public UConversationNode
 
 public:
     DefineUProperty(TArray<FGuid>, OutputConnections)
-    DefineUProperty(FGuid, NodeGUID)
+    // UConversationNode's from 15.20 (CL-15070882), which a lookup from here finds as well.
+    DefineRenamedUProperty(FGuid, Compiled_NodeGUID, NodeGUID)
 
-    FConversationNodeHandle GetNodeHandle() const { return FConversationNodeHandle(NodeGUID); }
+    FConversationNodeHandle GetNodeHandle() const { return FConversationNodeHandle(Compiled_NodeGUID); }
 };
 
 class UConversationSubNode : public UConversationNode

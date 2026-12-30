@@ -22,6 +22,7 @@
 #include "Building/BuildingFoundation.h"
 #include "Building/BuildingSMActor.h"
 #include "Building/BuildingTrap.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Engine/AssetManager.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/Console.h"
@@ -3089,6 +3090,47 @@ void UFortCheatManager::TeleportTo(const FString& Arguments)
 #endif
 }
 
+#if WITH_SERVER_CODE
+// The player's pawn to the first of Spots with room for it, out of its vehicle and without its speed, and its client told
+// at once: it learns of a server teleport only from its next move's correction (#1089), and then without the levels there.
+static bool TeleportPlayerPawn(AFortPlayerController* PlayerController, APawn* Pawn, const TArray<FVector>& Spots, FString& OutError)
+{
+    // Out of the vehicle first: its seat holds the pawn.
+    AFortPlayerPawn* const PlayerPawn = Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Pawn));
+    if (PlayerPawn && PlayerPawn->GetVehicleActor())
+    {
+        PlayerPawn->ServerOnExitVehicle();
+        if (PlayerPawn->GetVehicleActor())
+        {
+            OutError = TEXT("Can't teleport: you can't leave your vehicle here");
+            return false;
+        }
+    }
+    // A fall or a skydive ends here: its speed would count as the landing's.
+    ACharacter* const Character = Cast<ACharacter>(reinterpret_cast<UObject*>(Pawn));
+    if (UCharacterMovementComponent* const Movement = Character ? static_cast<UCharacterMovementComponent*>(Character->CharacterMovement) : nullptr)
+    {
+        Movement->Velocity = FVector(0.0f, 0.0f, 0.0f);
+    }
+    const FVector Before = Pawn->GetTransform().GetLocation();
+    const FRotator Rotation = Pawn->GetActorRotation();
+    if (!Spots.ContainsByPredicate([Pawn, &Rotation](const FVector& Spot) { return Pawn->TeleportTo(Spot, Rotation); }))
+    {
+        OutError = TEXT("Can't teleport: there's no room there");
+        return false;
+    }
+    const FVector After = Pawn->GetTransform().GetLocation();
+    PlayerController->ClientSetLocation(After, PlayerController->GetControlRotation());
+    // The client waits for its loading there, so not for a place it already has around it.
+    constexpr float LoadedDistance = 10000.0f;
+    if ((After - Before).Size() > LoadedDistance)
+    {
+        PlayerController->ClientFlushLevelStreaming();
+    }
+    return true;
+}
+#endif
+
 bool UFortCheatManager::HasTeleportToMapMarker()
 {
     return FindStaticFunction_TeleportToMapMarker() || AFortPlayerControllerAthena::HasTeleportToMapMarker();
@@ -3151,45 +3193,24 @@ void UFortCheatManager::TeleportToMapMarker()
         return;
     }
 
-    // Out of the vehicle first: its seat holds the pawn.
-    AFortPlayerPawn* const PlayerPawn = Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Pawn));
-    AActor* const Vehicle = PlayerPawn ? PlayerPawn->GetVehicleActor() : nullptr;
-    if (Vehicle)
-    {
-        PlayerPawn->ServerOnExitVehicle();
-        if (PlayerPawn->GetVehicleActor())
-        {
-            Reply(TEXT("Can't teleport: you can't leave your vehicle here"));
-            return;
-        }
-    }
-    // A fall or a skydive ends here: its speed would count as the landing's.
-    ACharacter* const Character = Cast<ACharacter>(reinterpret_cast<UObject*>(Pawn));
-    if (UCharacterMovementComponent* const Movement = Character ? static_cast<UCharacterMovementComponent*>(Character->CharacterMovement) : nullptr)
-    {
-        Movement->Velocity = FVector(0.0f, 0.0f, 0.0f);
-    }
-
     FVector PawnOrigin;
     FVector PawnExtent;
     Pawn->GetActorBounds(true, PawnOrigin, PawnExtent);
     const float FeetOffset = PawnExtent.Z > 0.0f ? Pawn->GetTransform().GetLocation().Z - (PawnOrigin.Z - PawnExtent.Z) : 90.0f;
-    const FRotator Rotation = Pawn->GetActorRotation();
-    bool bTeleported = false;
-    for (int32_t Attempt = 0; Attempt < 4 && !bTeleported; ++Attempt)
+    TArray<FVector> Spots;
+    for (int32_t Attempt = 0; Attempt < 4; ++Attempt)
     {
-        bTeleported = Pawn->TeleportTo(FVector(Floor.X, Floor.Y, Floor.Z + FeetOffset + 2.0f + 100.0f * static_cast<float>(Attempt)), Rotation);
+        Spots.Add(FVector(Floor.X, Floor.Y, Floor.Z + FeetOffset + 2.0f + 100.0f * static_cast<float>(Attempt)));
     }
-    if (!bTeleported)
+    FString Error;
+    if (!TeleportPlayerPawn(PlayerController, Pawn, Spots, Error))
     {
-        Reply(TEXT("Can't teleport to your marker: there's no room there"));
+        Reply(Error);
         return;
     }
-    // The owning client learns of a server teleport only from its next move's correction (#1089).
     const FVector Location = Pawn->GetTransform().GetLocation();
-    PlayerController->ClientSetLocation(Location, PlayerController->GetControlRotation());
-    UE_LOG(LogFortCheats, Log, TEXT("TeleportToMapMarker: %s to X=%.1f Y=%.1f Z=%.1f (marker X=%.1f Y=%.1f Z=%.1f, floor Z=%.1f, water %d, out of %s)"), *GetNameSafe(PlayerController),
-        Location.X, Location.Y, Location.Z, Position.X, Position.Y, Position.Z, Floor.Z, bWater ? 1 : 0, Vehicle ? *GetNameSafe(Vehicle) : TEXT("no vehicle"));
+    UE_LOG(LogFortCheats, Log, TEXT("TeleportToMapMarker: %s to X=%.1f Y=%.1f Z=%.1f (marker X=%.1f Y=%.1f Z=%.1f, floor Z=%.1f, water %d)"), *GetNameSafe(PlayerController),
+        Location.X, Location.Y, Location.Z, Position.X, Position.Y, Position.Z, Floor.Z, bWater ? 1 : 0);
     Reply(TEXT("Teleported to your map marker"));
 #endif
 }
@@ -8450,13 +8471,114 @@ void UFortCheatManager::God()
 #endif
 }
 
+bool UFortCheatManager::GetPlayerViewPoint(FVector& OutLocation, FRotator& OutRotation) const
+{
+    AFortPlayerController* const PlayerController = GetPlayerController();
+    APawn* const Pawn = PlayerController ? PlayerController->GetPawn() : nullptr;
+    if (!Pawn)
+    {
+        return false;
+    }
+    // On a server the camera manager's view is the one the player's client sends (ServerUpdateCamera). From the pawn's
+    // head, the way its moves say it looks, where there is none, or an old one from somewhere else.
+    constexpr float FarthestCamera = 5000.0f;
+    FVector Origin;
+    FVector Extent;
+    Pawn->GetActorBounds(true, Origin, Extent);
+    APlayerCameraManager* const CameraManager = APlayerCameraManager::HasCameraView() ? static_cast<APlayerCameraManager*>(PlayerController->PlayerCameraManager) : nullptr;
+    const FVector Camera = CameraManager ? CameraManager->GetCameraLocation() : FVector();
+    const bool bCamera = CameraManager && (Camera - Origin).Size() < FarthestCamera;
+    OutLocation = bCamera ? Camera : FVector(Origin.X, Origin.Y, Origin.Z + Extent.Z);
+    OutRotation = bCamera ? CameraManager->GetCameraRotation() : PlayerController->GetControlRotation();
+    return true;
+}
+
 void UFortCheatManager::Teleport()
 {
 #if WITH_SERVER_CODE
-    // 5.21 and 5.30 give UFortCheatManager an override of UCheatManager::Teleport (vtable slot 74, 5.30 0x3A74248), and
-    // compile its body out to the shared empty function (5.30 0x2C79C0, 5.21 0x2BA450), so "cheat teleport" did nothing
-    // (#370). 5.10 and before inherit UCheatManager's (5.10 0x22A7E80); that body runs again here, as Super::Teleport.
-    UCheatManager::Teleport();
+    // From 5.21 UFortCheatManager's override of UCheatManager::Teleport (vtable slot 74, 5.30 0x3A74248) is the shared empty
+    // function (5.30 0x2C79C0, 14.40 0x9B38A0; #370). 21.40's (0x14AAF2EC0) marks the camera and calls UCheatManager's:
+    // a trace from the view point, then the pawn's TeleportTo 4 uu off what it hit. That failed more often than not
+    // (#1259): the pawn's middle goes there, so its capsule starts in the ground and AActor::TeleportTo gives up when one
+    // step doesn't free it; nothing hit means the world's origin; nobody is told either way. The same steps here, with the
+    // capsule clear of the surface.
+    AFortPlayerController* const PlayerController = GetPlayerController();
+    APawn* const Pawn = LivePawnOf(PlayerController);
+    FVector Start;
+    FRotator View;
+    if (!Pawn || !GetPlayerViewPoint(Start, View))
+    {
+        Reply(TEXT("You have no pawn to teleport (dead, or in the aircraft)"));
+        return;
+    }
+    // UCheatManager's own reach.
+    constexpr float Reach = 1000000.0f;
+    constexpr float Clearance = 4.0f;
+    const FVector Direction = View.Vector();
+    const FVector End = Start + Direction * Reach;
+    TArray<AActor*> Ignored;
+    AFortPlayerPawn* const PlayerPawn = Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Pawn));
+    if (AActor* const Vehicle = PlayerPawn ? PlayerPawn->GetVehicleActor() : nullptr)
+    {
+        Ignored.Add(Vehicle);
+    }
+    // Simple collision, which the pawn stands on, not a tree's leaves. From Chapter 2 a water body doesn't block the
+    // Visibility trace, which goes on to its bed: the nearer of the two.
+    FVector Hit;
+    FVector Normal(0.0f, 0.0f, 1.0f);
+    UObject* HitActor = nullptr;
+    UObject* HitComponent = nullptr;
+    bool bHit = UKismetSystemLibrary::LineTraceSingle(Pawn, Start, End, 0, false, true, Hit, HitActor, HitComponent, &Normal, Ignored);
+    const uint8_t WaterTraceType = AFortAthenaMapInfo::GetWaterTraceType();
+    FVector Surface;
+    if (WaterTraceType != UCollisionProfile::TraceTypeQuery_MAX && UKismetSystemLibrary::LineTraceSingle(Pawn, Start, End, WaterTraceType, false, true, Surface, Ignored)
+        && (!bHit || (Surface - Start).Size() < (Hit - Start).Size()))
+    {
+        Hit = Surface;
+        Normal = FVector(0.0f, 0.0f, 1.0f);
+        HitActor = nullptr;
+        bHit = true;
+    }
+    if (!bHit)
+    {
+        UE_LOG(LogFortCheats, Log, TEXT("Teleport: %s looks at nothing from X=%.1f Y=%.1f Z=%.1f (pitch %.1f, yaw %.1f)"), *GetNameSafe(PlayerController), Start.X, Start.Y, Start.Z, View.Pitch, View.Yaw);
+        Reply(TEXT("There's nothing to teleport to where you look"));
+        return;
+    }
+
+    // As far off the surface as the capsule reaches towards it, then higher, then back towards the player.
+    ACharacter* const Character = Cast<ACharacter>(reinterpret_cast<UObject*>(Pawn));
+    UCapsuleComponent* const Capsule = Character ? static_cast<UCapsuleComponent*>(Character->CapsuleComponent) : nullptr;
+    const float CapsuleHalfHeight = Capsule ? Capsule->GetScaledCapsuleHalfHeight() : 0.0f;
+    const float CapsuleRadius = Capsule ? Capsule->GetScaledCapsuleRadius() : 0.0f;
+    // The player's capsule standing, where the build can't say.
+    const float HalfHeight = CapsuleHalfHeight > 0.0f ? CapsuleHalfHeight : 96.0f;
+    const float Radius = CapsuleRadius > 0.0f ? CapsuleRadius : 42.0f;
+    const FVector Beside = Hit + Normal * ((HalfHeight - Radius) * FMath::Abs(Normal.Z) + Radius + Clearance);
+    TArray<FVector> Spots;
+    for (const float Up : { 0.0f, 50.0f, 100.0f, 200.0f })
+    {
+        Spots.Add(Beside + FVector(0.0f, 0.0f, Up));
+    }
+    const float Distance = (Hit - Start).Size();
+    for (const float Back : { 150.0f, 300.0f, 600.0f })
+    {
+        if (Back < Distance)
+        {
+            Spots.Add(Beside - Direction * Back);
+        }
+    }
+    FString Error;
+    if (!TeleportPlayerPawn(PlayerController, Pawn, Spots, Error))
+    {
+        UE_LOG(LogFortCheats, Log, TEXT("Teleport: no room for %s at X=%.1f Y=%.1f Z=%.1f (%s)"), *GetNameSafe(PlayerController), Hit.X, Hit.Y, Hit.Z, *GetNameSafe(HitActor));
+        Reply(Error);
+        return;
+    }
+    const FVector Location = Pawn->GetTransform().GetLocation();
+    UE_LOG(LogFortCheats, Log, TEXT("Teleport: %s to X=%.1f Y=%.1f Z=%.1f, %.0f m away (hit %s at Z=%.1f)"), *GetNameSafe(PlayerController), Location.X, Location.Y, Location.Z,
+        Distance / 100.0f, *GetNameSafe(HitActor), Hit.Z);
+    Reply(FString::Printf(TEXT("Teleported %.0f m"), Distance / 100.0f));
 #endif
 }
 

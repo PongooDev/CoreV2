@@ -175,6 +175,8 @@ public:
     // "cheat teleport": the pawn goes where the player looks; UCheatManager::Teleport's override. 5.21 and 5.30 compile it
     // out (#370), where 5.10 and before have no override and run UCheatManager's.
     void Teleport();
+    // Where the player looks from and the way, as the server knows it. False without a pawn.
+    bool GetPlayerViewPoint(FVector& OutLocation, FRotator& OutRotation) const;
     // The player goes down where the mode lets them (a teammate stands), else they die. 4.2 compiles it out (#859).
     void DBNO();
     // Toggles the controller's bCraftFree and says which it is. 4.2 compiles it out (#312).

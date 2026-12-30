@@ -4409,6 +4409,17 @@ void AFortPlayerController::RunServerCheat(const FString& Msg)
         UFortCheatManager::ReplyTo = PreviousReplyTo;
         return;
     }
+    // Up to 5.10 the exec reaches UCheatManager's own body, which fails without a word (UFortCheatManager::Teleport, #1259):
+    // Core's on every build.
+    if (Name.Equals(TEXT("teleport"), ESearchCase::IgnoreCase))
+    {
+        if (UFortCheatManager* const RunnerCheats = Cast<UFortCheatManager>(static_cast<UObject*>(Runner->CheatManager)))
+        {
+            RunnerCheats->Teleport();
+            UFortCheatManager::ReplyTo = PreviousReplyTo;
+            return;
+        }
+    }
     // Builds before the game's own TeleportToMapMarker (4.1 has none, 5.41 does): Core's body, typed the same.
     if (Name.Equals(TEXT("teleporttomapmarker"), ESearchCase::IgnoreCase) && !UFortCheatManager::HasTeleportToMapMarker())
     {

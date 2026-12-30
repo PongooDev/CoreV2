@@ -25,6 +25,7 @@ public:
     DefineUFunction(SetViewTargetWithBlend)
     DefineUFunction(ServerRestartPlayer)
     DefineUFunction(ClientSetLocation)
+    DefineUFunction(ClientFlushLevelStreaming)
     // The engine's "waiting to respawn": ServerRestartPlayer restarts a Spectating controller only with it.
     DefineBitfieldUProperty(bPlayerIsWaiting)
     static bool HasPlayerIsWaiting() { return Member_bPlayerIsWaiting.IsAvailable(); }
@@ -49,6 +50,9 @@ public:
     // Server: the engine's ClientSetLocation RPC (reliable): the client's pawn is put at NewLocation at once, without
     // waiting for the movement's correction of its next move. False where the build has no such UFunction.
     bool ClientSetLocation(const FVector& NewLocation, const FRotator& NewRotation);
+    // Server: the engine's ClientFlushLevelStreaming RPC (reliable; 14.40 0x4F06FE0): the client updates its streaming
+    // levels and waits for the ones around its view. False where the build has no such UFunction.
+    bool ClientFlushLevelStreaming();
 
     static void Hook();
     // Client: every local player controller gets its cheat manager as soon as it exists (#75), the way the controller's

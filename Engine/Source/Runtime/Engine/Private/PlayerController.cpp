@@ -109,6 +109,13 @@ bool APlayerController::ClientSetLocation(const FVector& NewLocation, const FRot
     return Params.Set(L"NewLocation", NewLocation) && Params.Set(L"NewRotation", NewRotation) && Params.Call(this);
 }
 
+bool APlayerController::ClientFlushLevelStreaming()
+{
+    UFunction* const Function = FindStaticFunction_ClientFlushLevelStreaming();
+    Reflection::FParams Params(Function, true);
+    return Function && Params.Call(this);
+}
+
 void APlayerController::SendToConsole(const FString& Command)
 {
 #if ALLOW_CONSOLE

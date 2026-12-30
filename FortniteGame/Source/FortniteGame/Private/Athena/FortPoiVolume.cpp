@@ -3355,6 +3355,28 @@ static bool FindMysteriousPod(const AFortPoiVolume* Volume, const FWorldData& Da
     return false;
 }
 
+// 15.30's Kit's Cantina (Athena.Location.UnNamedPOI.KitsKantina, in Butter Barn's place): its own level is Apollo_9x12_WateringHole_001, which
+// the name says nothing of.
+static bool FindKitsCantina(const AFortPoiVolume* Volume, const FWorldData& Data, FResolved& Resolved)
+{
+    if (!Volume->LocationTags.GameplayTags.Contains(FGameplayTag(FName(L"Athena.Location.UnNamedPOI.KitsKantina"))))
+    {
+        return false;
+    }
+    for (const auto& [Plot, PlotWords, Level, Loaded] : Data.Plots)
+    {
+        if (ContainsSequence(PlotWords, { L"watering", L"hole" }))
+        {
+            Resolved.Places.Add({ Plot.Name, FBox(Plot.Origin, Plot.Origin), Plot.Origin });
+            Resolved.Source = FString::Printf(L"the plot of the cantina at %s", *Describe(Plot.Origin));
+            Resolved.bFromLandmark = true;
+            Resolved.Kind = L"actor names";
+            return true;
+        }
+    }
+    return false;
+}
+
 // 15.21's Athena.Quests.Location.NightmareApartment (quest_s15_nightmare_q07, "Visit Predator's apartment in Hunter's Haven as Predator"):
 // the room of the Predator's things (Apollo_HH_Nightmare_Medkit, _Platform, _WeaponRack) in Apollo_HH_5x9_a.
 static bool FindPredatorsApartment(const AFortPoiVolume* Volume, const FWorldData& Data, FResolved& Resolved)
@@ -3467,7 +3489,7 @@ static bool FindThingOfItsTag(const FPlaceQuery& Query, FResolved& Resolved, FSt
     return Query.Data.HasQuestLocations()
         && (FindEndOfPlace(Query.Volume, Query.SubjectWords, Query.Data, Resolved) || FindSameTagActors(Query.Volume, Query.Data, Resolved)
             || FindSentinelHead(Query.Subject, Query.Data, Resolved) || FindQuestMesh(Query.Volume, Query.Data, Resolved)
-            || FindQuestRoom(Query.Volume, Query.Data, Resolved) || FindMysteriousPod(Query.Volume, Query.Data, Resolved) || FindPredatorsApartment(Query.Volume, Query.Data, Resolved)
+            || FindQuestRoom(Query.Volume, Query.Data, Resolved) || FindKitsCantina(Query.Volume, Query.Data, Resolved) || FindMysteriousPod(Query.Volume, Query.Data, Resolved) || FindPredatorsApartment(Query.Volume, Query.Data, Resolved)
             || FindSwampHouse(Query.Volume, Query.Data, Resolved));
 }
 

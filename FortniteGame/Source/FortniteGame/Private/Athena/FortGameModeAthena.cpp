@@ -1355,8 +1355,13 @@ static void GiveMutatorStartingItems(AFortGameModeAthena* GameMode, AController*
         return;
     }
     TStructArray<FItemAndCount> Items;
-    // Core's: bInitialSpawn true at the aircraft's exit, the match's first spawn after the warmup.
-    GameMode->GetStartingItems(Items, bInitialSpawn, NewPlayer);
+    // Core's: bInitialSpawn true at the aircraft's exit, the match's first spawn after the warmup. 14.10's Marvel Takeover and
+    // Standoff give their powers with IntialSpawn alone and have no pickaxe (bRequirePickaxeInStartingInventory), so without
+    // them a player on the warmup island held nothing but the building pieces: best guess, that spawn is an initial one too, as
+    // Marvel Knockout's. Boarding takes them away (RemoveAllInventoryItems), and the aircraft's exit gives them again.
+    const AFortAthenaMutator_InventoryOverride* const Loadouts = AFortAthenaMutator_InventoryOverride::GetActiveLoadoutMutator(GameState);
+    const bool bWarmupPowers = !bInitialSpawn && GameState && GameState->GamePhase == EAthenaGamePhase::GetWarmup() && Loadouts && Loadouts->GivesPowers();
+    GameMode->GetStartingItems(Items, bInitialSpawn || bWarmupPowers, NewPlayer);
     PlayerController->GiveStartingItems(Items);
     if (!bInitialSpawn)
     {

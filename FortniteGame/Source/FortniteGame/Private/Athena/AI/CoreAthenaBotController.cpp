@@ -8310,6 +8310,10 @@ void FCoreAthenaBotController::GiveStartingItems(bool bInitialSpawn)
     // tokens, as for a player (FortGameModeAthena.cpp's GiveMutatorStartingItems); the answer reads only the controller's
     // player state and adds no item. Asked through the game mode's own GetStartingItems: in 9.01 only Wick's Bounty and
     // the loadout mutators (handled below) answer it, so not with a loadout up.
+    if (AFortAthenaMutator_Wax* const Wax = AFortAthenaMutator_Wax::IsPlayerSetupStripped() ? AFortAthenaMutator_Wax::GetCurrent(World) : nullptr)
+    {
+        Wax->FortGameModeAthena_GetInventoryOverride(bInitialSpawn, reinterpret_cast<AController*>(Controller.Get()));
+    }
     if (AAIController* AIController = Controller.Get(); AIController && AFortAthenaMutator_Wax::GetCurrent(World) && AFortGameModeZone::HasGetStartingItems()
         && !AFortAthenaMutator_InventoryOverride::HasActiveLoadouts(GameState))
     {

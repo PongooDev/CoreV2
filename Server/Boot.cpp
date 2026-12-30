@@ -34,6 +34,8 @@
 #include "FortAthenaMutator_Hydrogen.h"
 #include "FortAthenaMutator_ArsenicCore.h"
 #include "FortCheatManager_ArsenicInterface.h"
+#include "FortAthenaMutator_Vendetta.h"
+#include "FortCheatManager_Vendetta.h"
 #include "FortAthenaMutator_Nitrogen.h"
 #include "FortAthenaMutator_Phosphorus.h"
 #include "FortAthenaMutator_Score.h"
@@ -830,6 +832,7 @@ static void InstallHooks()
         ACharacter::OnCheatMovement = &UFortCheatManager::OnCheatMovement;
         // Before UFortCheatManager's, which hides the child cheat managers' cheats without a body.
         UFortCheatManager_ArsenicInterface::HookNatives();
+        UFortCheatManager_Vendetta::HookNatives();
         UFortCheatManager::HookNatives();
         UFortCheatManager::HookVTables();
         UFortCheatManager_Coupled::HookVTables();
@@ -936,6 +939,8 @@ static void InstallHooks()
             AFortAthenaMutator_Ashton::HookNatives();
             // 9.01's Wick's Bounty: the bots' pawns told of as a client's loaded pawn is (the token payout on death).
             AFortAthenaMutator_Wax::HookNatives();
+            // 15.30's Mando's Bounty, after its parent's: the bounties, the hunters' credits, the Mandalorian (stripped).
+            AFortAthenaMutator_Vendetta::HookVTables();
             // 10.10's Retail Row Rift Zone: the encounter mutator kills the rifts it is told of (#792).
             AFortAthenaMutator_Encounter::HookNatives();
             // 11.10's Storm King: the team's place only at the end, his weak points' challenge (#905).

@@ -1,14 +1,20 @@
 #pragma once
 
 #include "Athena/Mutators/FortAthenaMutator.h"
+#include "Engine/NetSerialization.h"
 #include "GameplayTagContainer.h"
 #include "StructArray.h"
 
 class AController;
+class AFortPickup;
 class AFortPlayerPawnAthena;
+class AFortPlayerStateAthena;
 class UAthenaCharacterItemDefinition;
 class UCustomCharacterPart;
+class UFortWorldItemDefinition;
 class UWorld;
+struct FRotator;
+struct FVector;
 
 // One gender's suit (OverrideParts; Mutator_Wax_C: CP_Athena_Body_M_AssassinSuit / CP_Body_Commando_F_AssassinSuit, and for
 // a headless outfit a head and Hat_None as DefaultParts).
@@ -19,6 +25,24 @@ struct FWaxPartOverrideData
     DefineUProperty(uint8_t, Gender)
     DefineUProperty(TArray<UCustomCharacterPart*>, PartsToSwapIn)
     DefineUProperty(TArray<UCustomCharacterPart*>, DefaultParts)
+};
+
+// A player's tokens and lives.
+struct FWaxPlayerDataEntry : public FFastArraySerializerItem
+{
+    DefineUnrealStruct(FWaxPlayerDataEntry, FortniteGame)
+    DefineUProperty(AFortPlayerStateAthena*, PlayerState)
+    DefineUProperty(int32_t, TokenBasedPlacement)
+    DefineUProperty(int32_t, CurrentTokens)
+    DefineUProperty(int32_t, CurrentLives)
+    static bool IsAvailable() { return Member_PlayerState.IsAvailable() && Member_TokenBasedPlacement.IsAvailable() && Member_CurrentTokens.IsAvailable() && Member_CurrentLives.IsAvailable(); }
+};
+
+struct FWaxPlayerDataArray : public FFastArraySerializer
+{
+    DefineUnrealStruct(FWaxPlayerDataArray, FortniteGame)
+    DefineUStructArrayProperty(FWaxPlayerDataEntry, Entries)
+    static bool IsAvailable() { return Member_Entries.IsAvailable(); }
 };
 
 // 9.01's Wick's Bounty (Playlist_Wax_Solo, _Duos, _Squads; Mutator_Wax_C). Each player's tokens and lives are an entry
@@ -52,8 +76,46 @@ public:
     // only the controller's Pawn and its team's controllers.
     void FortGameStateAthena_OnClientPawnLoaded(AController* Controller);
 
-    // From 9.01: the slot of FortGameStateAthena_OnClientPawnLoaded. Nothing on builds without the mutator.
+    // From 9.01: the slot of FortGameStateAthena_OnClientPawnLoaded. Nothing on builds without the mutator. From the build that
+    // lost them (15.30's Mando's Bounty, whose mutator is a child), the two bodies below and the coin's too.
     static void HookNatives();
+
+    // Whether the build lost SetupInitialPlayerDataForPlayer and SpawnWaxPickup, and Core has what their bodies need. The builds
+    // up to 13.00 have both, within the functions that call them.
+    static bool IsPlayerSetupStripped();
+
+    // 13.00's (0x1F3D560): a player who has no entry gets one, with the lives and tokens to start with. One who has one keeps it,
+    // with at least the tokens to start with. No item. Called where the match's own call of GetStartingItems is.
+    int32_t FortGameModeAthena_GetInventoryOverride(bool bInitialSpawn, AController* NewPlayer);
+    // 15.30 calls it nowhere. The answer above is what held its body.
+    void SetupInitialPlayerDataForPlayer(AFortPlayerStateAthena* PlayerState);
+
+    // The coins a player leaves who had no eliminator, which CommonDeadPawn (15.30 0x232A4C0) asks for. 13.00's body is in it
+    // (0x1F36C10).
+    void SpawnWaxPickup(const FVector& Location, const FRotator& Rotation, int32_t NumTokens, AFortPlayerPawnAthena* DeadPawn);
+    // Core's: one coin of it.
+    AFortPickup* SpawnOneWaxPickup(const FVector& Location, const FRotator& Rotation, int32_t NumTokens, AFortPlayerPawnAthena* DeadPawn);
+
+    // The build's own (15.30 0x233E600): the tier, the places, the leaders and the player's score go with it. Core's name for it.
+    void SetTokens(AFortPlayerStateAthena* PlayerState, int32_t NewTokens);
+    // The build's own: the dead player's eliminator, null for one of their team, the storm or a fall.
+    AFortPlayerStateAthena* GetKillerOfDeadPlayerIfEnemy(AFortPlayerStateAthena* DeadPlayer);
+    FWaxPlayerDataEntry* FindPlayerData(const AFortPlayerStateAthena* PlayerState);
+    int32_t GetTokensForPlayer(const AFortPlayerStateAthena* PlayerState);
+
+    DefineUStructProperty(FWaxPlayerDataArray, PlayerData)
+
+protected:
+    DefineUFunction(CommonDeadPawn)
+    DefineUFunction(ShouldBeUI_Visible)
+
+    // Core's: the level the settings by team size are read at, as the build's TokensToWin is (15.30 0x2336D80): 0 alone, 1 in
+    // duos, 3 in trios, 2 in any other squad.
+    float GetTeamSizeLevel() const;
+
+    // Set where IsPlayerSetupStripped.
+    static inline int32_t CommonDeadPawnIndex = -1;
+    static int32_t SpawnWaxPickupIndex() { return CommonDeadPawnIndex - 6; }
 
     // 21.40's FortGameStateAthena_GatherCustomCharacterPartOverrides: the suit a wearer of Character puts on over its
     // outfit's parts (each part takes the place of the part of its type). The build's own (9.41 CL-7609292 slot 0x120,
@@ -66,6 +128,13 @@ public:
     void FortGameStateAthena_GatherCustomCharacterPartOverrides(UAthenaCharacterItemDefinition* Character, TArray<UCustomCharacterPart*>& OutParts) const;
 
 private:
+    static void HookPlayerSetup();
+    static void SpawnWaxPickupHK(AFortAthenaMutator_Wax* This, const FVector& Location, const FRotator& Rotation, int32_t NumTokens, AFortPlayerPawnAthena* DeadPawn);
+
+    DefineUStructProperty(FScalableFloat, LivesToStartPlayerWith)
+    DefineUStructProperty(FScalableFloat, TokensToStartWith)
+    DefineUProperty(UFortWorldItemDefinition*, PickupItemDef)
+    DefineUProperty(UClass*, TokenPickupClass)
     DefineUStructProperty(FScalableFloat, ShouldSwapSkins)
     DefineUProperty(FGameplayTagContainer, SkinMetaTagsToSkip)
     DefineUStructArrayProperty(FWaxPartOverrideData, OverrideParts)

@@ -5,6 +5,7 @@
 #include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/AI/Systems/AthenaAIServiceLoot.h"
 #include "Athena/FortGameModeAthena.h"
+#include "Athena/FortGameModePickup_Wax.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SceneComponent.h"
@@ -1953,6 +1954,10 @@ void AFortPickup::OnPickupGivenTo(IFortInventoryOwnerInterface* InventoryOwner)
     const uintptr_t Override = Index >= 0 ? reinterpret_cast<uintptr_t>((*reinterpret_cast<void***>(this))[Index]) : 0;
     if (!Override || Finder::IsStubFunction(Override))
     {
+        if (AFortGameModePickup_Wax* const Coins = Cast<AFortGameModePickup_Wax>(reinterpret_cast<UObject*>(this)))
+        {
+            Coins->OnPickupGivenTo(InventoryOwner);
+        }
         return;
     }
     UObject* OwnerObject = InventoryOwner->_getUObject();

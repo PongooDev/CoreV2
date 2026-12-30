@@ -91,6 +91,9 @@ public:
     DefineUProperty(int32_t, PickupVariantIndex)
     static bool HasItemVariant() { return Member_ItemVariantDataMappingIndex.IsAvailable() && Member_PickupVariantIndex.IsAvailable(); }
     DefineUProperty(FGuid, ItemGuid)
+    // Whose the item is to a mode that keeps track of it (15.30's bounty pucks); the weapon takes it as it is equipped.
+    DefineOptionalUProperty(FGuid, TrackerGuid)
+    static bool HasTrackerGuid() { return Member_TrackerGuid.IsAvailable(); }
     DefineBitfieldUProperty(inventory_overflow_date)
     DefineUProperty(bool, bIsDirty)
     DefineUProperty(FWeakObjectPtr, ParentInventory)

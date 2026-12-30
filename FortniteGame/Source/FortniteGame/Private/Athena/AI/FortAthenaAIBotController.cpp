@@ -80,6 +80,8 @@
 #include "ArsenicCorePlayerComponent.h"
 #include "Conversation/FortNPCConversationParticipantComponent.h"
 #include "FortAthenaMutator_ArsenicCore.h"
+#include "FortAthenaMutator_Vendetta.h"
+#include "VendettaHunterAIBotController.h"
 #include "FortAthenaMutator_CobaltHighTower.h"
 #include "FortAthenaMutator_Hydrogen.h"
 #include "FortAthenaMutator_InventoryOverride_CobaltHighTower.h"
@@ -1025,6 +1027,21 @@ void AFortAthenaAIBotController::NotifyPawnLoaded()
     UWorld* const World = GetWorld();
     AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     UObject* const LoadedPawn = reinterpret_cast<UObject*>(GetPawn());
+    // Mando's Bounty's hunters: no participants, and they have credits as the players do, which their death pays out.
+    if (AVendettaHunterAIBotController* const Hunter = LoadedPawn && AVendettaHunterAIBotController::StaticClass() ? Cast<AVendettaHunterAIBotController>(reinterpret_cast<UObject*>(this)) : nullptr)
+    {
+        if (AFortAthenaMutator_Vendetta* const Vendetta = AFortAthenaMutator_Vendetta::GetCurrent(World))
+        {
+            BindCoreBotFortPlayerDied(this, Cast<AFortPlayerPawnAthena>(LoadedPawn));
+            if (AFortPawn* const HunterPawn = Cast<AFortPawn>(LoadedPawn))
+            {
+                HunterPawn->BindLastHitBy();
+            }
+            Vendetta->AFortAthenaMutator_Wax::FortGameStateAthena_OnClientPawnLoaded(this);
+            Vendetta->OnHunterAIPawnLoaded(Hunter);
+        }
+        return;
+    }
     if (!GameState || !LoadedPawn || !IsAnAthenaGameParticipant() || !FCoreAthenaBotManager::HasNativePlayerBots())
     {
         return;
@@ -1065,6 +1082,10 @@ void AFortAthenaAIBotController::NotifyPawnLoaded()
     AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(this);
     if (AFortAthenaMutator_Wax* const Wax = GameMode ? AFortAthenaMutator_Wax::GetCurrent(World) : nullptr)
     {
+        if (AFortAthenaMutator_Wax::IsPlayerSetupStripped())
+        {
+            Wax->FortGameModeAthena_GetInventoryOverride(true, this);
+        }
         if (AFortGameModeZone::HasGetStartingItems() && !AFortAthenaMutator_InventoryOverride::HasActiveLoadouts(GameState))
         {
             TStructArray<FItemAndCount> StartingItems;

@@ -1360,7 +1360,13 @@ static void GiveMutatorStartingItems(AFortGameModeAthena* GameMode, AController*
     {
         GunGame->FortGameModeAthena_GetInventoryOverride(bInitialSpawn, NewPlayer);
     }
-    const bool bWax = AFortAthenaMutator_Wax::GetCurrent(World) != nullptr;
+    AFortAthenaMutator_Wax* const Wax = AFortAthenaMutator_Wax::GetCurrent(World);
+    // 15.30's Mando's Bounty lost its answer.
+    if (Wax && PlayerController && AFortAthenaMutator_Wax::IsPlayerSetupStripped())
+    {
+        Wax->FortGameModeAthena_GetInventoryOverride(bInitialSpawn, NewPlayer);
+    }
+    const bool bWax = Wax != nullptr;
     if (!PlayerController || !AFortGameModeZone::HasGetStartingItems() || !(bWax || AFortAthenaMutator_InventoryOverride::HasActiveLoadouts(GameState)))
     {
         return;

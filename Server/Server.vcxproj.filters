@@ -490,6 +490,21 @@
     <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Hydrogen\Source\HydrogenRuntime\Public">
       <UniqueIdentifier>{deab7862-e1a2-46ba-99d5-1ba090c914c5}</UniqueIdentifier>
     </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Vendetta">
+      <UniqueIdentifier>{2bd87b09-e559-56c9-83ef-c2dabc3d24e4}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source">
+      <UniqueIdentifier>{a4afcc3f-8891-5066-9a4d-b92b62690e12}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime">
+      <UniqueIdentifier>{0e64341f-ab00-5615-8595-86ee82b7c3a5}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime\Private">
+      <UniqueIdentifier>{b975562a-fa32-502d-b3e3-71652832ef91}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime\Public">
+      <UniqueIdentifier>{7560a911-827b-5a73-b623-9c21f0162b86}</UniqueIdentifier>
+    </Filter>
     <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore">
       <UniqueIdentifier>{bfb15ab5-1227-49c4-bf47-f259d2598b69}</UniqueIdentifier>
     </Filter>
@@ -1978,6 +1993,21 @@
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Hydrogen\Source\HydrogenRuntime\Public\HydrogenObjectiveActor.h">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Hydrogen\Source\HydrogenRuntime\Public</Filter>
     </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime\Public\EnvQueryContext_VendettaLeadingPlayerLocation.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime\Public\FortAthenaMutator_Vendetta.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime\Public\FortCheatManager_Vendetta.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime\Public\VendettaHunterAIBotController.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime\Public\VendettaPlayerComponent.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime\Public</Filter>
+    </ClInclude>
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Public\ArsenicCorePlayerComponent.h">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Public</Filter>
     </ClInclude>
@@ -2295,6 +2325,9 @@
     </ClInclude>
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\Mutators\FortAthenaMutator_BasicLimitedLives.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Athena\Mutators</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\FortGameModePickup_Wax.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\Athena</Filter>
     </ClInclude>
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\Mutators\FortAthenaMutator_Wax.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Athena\Mutators</Filter>
@@ -3560,6 +3593,21 @@
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Hydrogen\Source\HydrogenRuntime\Private\HydrogenObjectiveActor.cpp">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Hydrogen\Source\HydrogenRuntime\Private</Filter>
     </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime\Private\EnvQueryContext_VendettaLeadingPlayerLocation.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime\Private\FortAthenaMutator_Vendetta.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime\Private\FortCheatManager_Vendetta.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime\Private\VendettaHunterAIBotController.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime\Private\VendettaPlayerComponent.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime\Private</Filter>
+    </ClCompile>
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Private\ArsenicCorePlayerComponent.cpp">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Private</Filter>
     </ClCompile>
@@ -3826,6 +3874,9 @@
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\Mutators\FortAthenaMutator_BasicLimitedLives.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Athena\Mutators</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\FortGameModePickup_Wax.cpp">
+      <Filter>FortniteGame\Source\FortniteGame\Private\Athena</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\Mutators\FortAthenaMutator_Wax.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Athena\Mutators</Filter>

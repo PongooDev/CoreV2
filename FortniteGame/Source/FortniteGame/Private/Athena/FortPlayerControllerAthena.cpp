@@ -289,6 +289,12 @@ void AFortPlayerControllerAthena::GiveLoadoutPickaxe()
         UE_LOG(LogFort, Log, TEXT("GiveLoadoutPickaxe: %s gets none, the playlist asks for no pickaxe"), *GetName());
         return;
     }
+    // A Creative game without pickaxes (15.30's "Start With Pickaxe"): a respawn in it gives none either.
+    if (AFortAthenaMutator_CreativeWeaponSettings::FindPreventingPickaxe(this))
+    {
+        AFortAthenaMutator_CreativeWeaponSettings::UpdatePlayerPickaxe(this);
+        return;
+    }
     UFortKismetLibrary::K2_GiveItemToPlayer(this, Pickaxe, 1, false);
     UE_LOG(LogFort, Log, TEXT("GiveLoadoutPickaxe: %s gets %s"), *GetName(), *Pickaxe->GetName());
 
@@ -312,7 +318,7 @@ void AFortPlayerControllerAthena::SwapLoadoutPickaxe()
 {
     // In a playlist without a pickaxe the harvesting slot holds something else, which stays: Party Royale's
     // WID_EventMode_Activator (UFortGameFrameworkComponent_EventMode) was gone after a phone booth (#1216).
-    const FFortItemEntry* const OldPickaxe = PlaylistRequiresPickaxe() ? FindPickaxeEntry(nullptr) : nullptr;
+    const FFortItemEntry* const OldPickaxe = PlaylistRequiresPickaxe() && !AFortAthenaMutator_CreativeWeaponSettings::FindPreventingPickaxe(this) ? FindPickaxeEntry(nullptr) : nullptr;
     const UFortWorldItemDefinition* const NewPickaxe = OldPickaxe ? GetLoadoutPickaxe() : nullptr;
     if (NewPickaxe && static_cast<UFortItemDefinition*>(OldPickaxe->ItemDefinition) != NewPickaxe)
     {

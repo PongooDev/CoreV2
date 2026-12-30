@@ -232,6 +232,11 @@ static bool ApplyStartingHealthAndShield(AFortMinigame* Minigame, AController* C
     {
         GameMode->TryToApplyGameplayEffect(Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Controller->GetPawn())));
     }
+    // 15.30's "Start With Pickaxe": the starting inventory of that respawn.
+    if (AFortAthenaMutator_CreativeWeaponSettings::HasEmptyHandsWeapon())
+    {
+        AFortAthenaMutator_CreativeWeaponSettings::UpdatePlayerPickaxe(Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Controller)));
+    }
     if (!GameState || !GameState->ApplyMutatorHealthAndShield(Controller))
     {
         return false;
@@ -439,6 +444,8 @@ void AFortMinigame::ClearPlayerInventory(AFortPlayerControllerAthena* PlayerCont
             UE_LOG(LogMinigame, Log, TEXT("Minigame: %s loses %d items as %s's inventory is reset"), *PlayerController->GetName(), Removed, *GetName());
         }
     }
+    // The pickaxe back once the game is over (PostGameReset).
+    AFortAthenaMutator_CreativeWeaponSettings::UpdatePlayerPickaxe(PlayerController);
     // The game's start and end move each player's same pawn (Core's RespawnMinigamePlayers, the post-game place), where
     // Epic's stripped respawn gave a new one: a Movement Modulator's speed and flight don't come along, and the damage
     // taken in the game stays on the pawn at the hub and into the next game (#518). The new pawn came back at full

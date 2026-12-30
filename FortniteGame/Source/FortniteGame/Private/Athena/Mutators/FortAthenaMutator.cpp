@@ -2,12 +2,14 @@
 #include "Athena/Mutators/FortAthenaMutator.h"
 #include "Abilities/FortAbilitySet.h"
 #include "Containers/Set.h"
+#include "Engine/World.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Creative/FortVolume.h"
+#include "Minigame/FortMinigame.h"
 #include "Finder.h"
 #include "FortKismetLibrary.h"
 #include "FortTeamInfo.h"
@@ -16,7 +18,9 @@
 #include "Hooks.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
+#include "Items/FortItem.h"
 #include "Items/FortItemDefinition.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Pawns/FortPawn.h"
 #include "Player/FortPlayerController.h"
 #include "Templates/Function.h"
@@ -935,4 +939,95 @@ bool AFortAthenaMutator_GravityMultiplier::GetGravityData(FGravityMovementData& 
     }
     OutData = Data[Index];
     return true;
+}
+
+AFortAthenaMutator_CreativeWeaponSettings* AFortAthenaMutator_CreativeWeaponSettings::FindPreventingPickaxe(AFortPlayerControllerAthena* PlayerController)
+{
+#if WITH_SERVER_CODE
+    // The rule is AFortAthenaMutator_WeaponSettings::FortGameModeAthena_ShouldPreventPickaxeInStartingInventory's (15.30
+    // 0x2330380): prevented unless the pickaxe component's Enabled is 1. The Creative class overrides it to say nothing
+    // (0x9DC160), as its option is for the island's game only.
+    if (!PlayerController || !HasEmptyHandsWeapon() || !AFortMinigame::HasCurrentState() || !FFortMutatorIterator::IsAvailable()
+        || !AFortPlayerControllerAthena::FindStaticFunction_GetMinigame())
+    {
+        return nullptr;
+    }
+    const AFortMinigame* const Minigame = PlayerController->GetMinigame();
+    const uint8_t State = Minigame ? static_cast<uint8_t>(Minigame->CurrentState) : 0;
+    if (!Minigame || State < EFortMinigameState::GetSetup() || State > EFortMinigameState::GetInProgress())
+    {
+        return nullptr;
+    }
+    const APawn* const Pawn = PlayerController->GetPawn();
+    const UWorld* const World = PlayerController->GetWorld();
+    AFortGameStateAthena* const GameState = Pawn && World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    if (!GameState)
+    {
+        return nullptr;
+    }
+    for (FFortMutatorIterator It(reinterpret_cast<const AActor*>(Pawn), GameState); It; ++It)
+    {
+        AFortAthenaMutator_CreativeWeaponSettings* const Mutator = Cast<AFortAthenaMutator_CreativeWeaponSettings>(It.operator->());
+        const UFortWeaponSettingsComponent* const Settings = Mutator ? static_cast<UFortWeaponSettingsComponent*>(Mutator->PickAxeWeaponSettingsComponent) : nullptr;
+        if (Settings && Settings->Enabled != 1)
+        {
+            return Mutator;
+        }
+    }
+#endif
+    return nullptr;
+}
+
+UFortWorldItemDefinition* AFortAthenaMutator_CreativeWeaponSettings::LoadEmptyHandsWeapon()
+{
+    const FPrimaryAssetId AssetId = EmptyHandsWeaponAssetId;
+    const FString Path = AssetId.IsValid() ? UKismetSystemLibrary::GetSoftObjectReferenceFromPrimaryAssetId(AssetId) : FString();
+    return Path.Len() > 0 ? Cast<UFortWorldItemDefinition>(LoadObject<UObject>(nullptr, *Path)) : nullptr;
+}
+
+void AFortAthenaMutator_CreativeWeaponSettings::UpdatePlayerPickaxe(AFortPlayerControllerAthena* PlayerController)
+{
+#if WITH_SERVER_CODE
+    // Best guess: Epic's is likely in BeginPlay and EndPlay, which 21.40 has as overrides that only call the base.
+    if (!PlayerController || !HasEmptyHandsWeapon())
+    {
+        return;
+    }
+    AFortAthenaMutator_CreativeWeaponSettings* const Mutator = FindPreventingPickaxe(PlayerController);
+    const FFortItemEntry* const Held = PlayerController->FindPickaxeEntry(nullptr);
+    const UFortItemDefinition* const HeldDefinition = Held ? static_cast<UFortItemDefinition*>(Held->ItemDefinition) : nullptr;
+    if (Mutator)
+    {
+        UFortWorldItemDefinition* const EmptyHands = Mutator->LoadEmptyHandsWeapon();
+        if (HeldDefinition && HeldDefinition == EmptyHands)
+        {
+            return;
+        }
+        if (Held)
+        {
+            const FGuid HeldGuid = Held->ItemGuid;
+            PlayerController->RemoveInventoryItem(HeldGuid, 1, true, true);
+        }
+        if (EmptyHands)
+        {
+            UFortKismetLibrary::K2_GiveItemToPlayer(PlayerController, EmptyHands, 1, false);
+            const FFortItemEntry* const Entry = PlayerController->FindPickaxeEntry(EmptyHands);
+            if (Entry && AFortPlayerController::FindStaticFunction_ClientEquipItem())
+            {
+                PlayerController->ClientEquipItem(Entry->ItemGuid, true);
+            }
+        }
+        UE_LOG(LogFort, Log, TEXT("CreativeWeaponSettings: %s plays without a pickaxe (%s)"), *PlayerController->GetName(), *GetNameSafe(EmptyHands));
+        return;
+    }
+    // The game is over, or the player left it: only the empty hands go, whatever else a playlist put in the slot stays.
+    // The name CreativeMutator_WeaponSettings_C's EmptyHandsWeaponAssetId has: its mutator may be gone with the game.
+    static const FName EmptyHandsName(L"WID_EventMode_Hands_Activator");
+    if (HeldDefinition && HeldDefinition->GetFName() == EmptyHandsName)
+    {
+        const FGuid HeldGuid = Held->ItemGuid;
+        PlayerController->RemoveInventoryItem(HeldGuid, 1, true, true);
+        PlayerController->GiveLoadoutPickaxe();
+    }
+#endif
 }

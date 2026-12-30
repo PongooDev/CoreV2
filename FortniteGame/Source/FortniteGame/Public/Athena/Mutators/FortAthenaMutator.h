@@ -10,6 +10,7 @@
 #include "Math/Color.h"
 #include "Misc/Optional.h"
 #include "Reflection.h"
+#include "UObject/PrimaryAssetId.h"
 #include "UObject/WeakObjectPtr.h"
 
 #include <map>
@@ -433,6 +434,39 @@ public:
     // -1 on a build without the class.
     static ptrdiff_t EnableMutatorOffset() { return StaticClass() && Member_bEnableMutator.IsAvailable() ? Member_bEnableMutator.GetOffsetChecked() : -1; }
     static bool HasGameplayEffectClass() { return Member_GameplayEffectClass.IsAvailable(); }
+};
+
+// One weapon group's options on AFortAthenaMutator_WeaponSettings.
+class UFortWeaponSettingsComponent : public UObject
+{
+    DefineUnrealClass(UFortWeaponSettingsComponent, FortniteGame)
+
+public:
+    DefineUProperty(uint8_t, Enabled)
+    static bool HasEnabled() { return StaticClass() && Member_Enabled.IsAvailable(); }
+};
+
+// Creative's weapon options (CreativeMutator_WeaponSettings_C). 15.30's My Island option "Start With Pickaxe"
+// (PlayerPickaxeEnabled_UserKnob) sets the pickaxe component's Enabled, and EmptyHandsWeaponAssetId
+// (WID_EventMode_Hands_Activator) is what a player holds in its place.
+class AFortAthenaMutator_CreativeWeaponSettings : public AFortAthenaMutator
+{
+    DefineUnrealClass(AFortAthenaMutator_CreativeWeaponSettings, FortniteGame)
+
+public:
+    // AFortAthenaMutator_WeaponSettings' own.
+    DefineUProperty(UFortWeaponSettingsComponent*, PickAxeWeaponSettingsComponent)
+    DefineUProperty(FPrimaryAssetId, EmptyHandsWeaponAssetId)
+    static bool HasEmptyHandsWeapon()
+    {
+        return StaticClass() && Member_EmptyHandsWeaponAssetId.IsAvailable() && Member_PickAxeWeaponSettingsComponent.IsAvailable() && UFortWeaponSettingsComponent::HasEnabled();
+    }
+
+    // The mutator that has this player play their Creative game without a pickaxe, or null.
+    static AFortAthenaMutator_CreativeWeaponSettings* FindPreventingPickaxe(AFortPlayerControllerAthena* PlayerController);
+    // Gives the player what their harvesting slot should hold now: the pickaxe, or the empty hands during such a game.
+    static void UpdatePlayerPickaxe(AFortPlayerControllerAthena* PlayerController);
+    class UFortWorldItemDefinition* LoadEmptyHandsWeapon();
 };
 
 // How much damage the environment takes (Party Royale's EnvironmentalDamageMutator, 13.00 to 13.20: DamageMultiplier 0).

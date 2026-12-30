@@ -1130,6 +1130,7 @@ void AFortPlayerControllerAthena::PostLobbyIslandTeleport(AFortPlayerPawn* Playe
     // The same pawn arrives, where Epic's stripped trip would have given a new one: no island speed or flight in the hub.
     ResetCreativeMovementState();
     RemoveMutatorZoneEffects();
+    AFortAthenaMutator_CreativeWeaponSettings::UpdatePlayerPickaxe(this);
     // What they picked up or took from the Creative inventory stays on the island (#499): a game's end resets its
     // players (AFortMinigame::ClearPlayerInventory), but a player who leaves for the hub, during a game or outside one,
     // isn't one of its players any more. 7.20 strips both this function and ClearDroppableItems, and nothing in the image

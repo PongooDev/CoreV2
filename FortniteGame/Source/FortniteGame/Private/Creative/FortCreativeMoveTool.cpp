@@ -803,6 +803,9 @@ static AActor* SpawnActorFromTemplate(UWorld* World, const FActorTemplateRecord&
     return Spawned;
 }
 
+// What ServerSpawnSelectedActorsWithTransform_Implementation has placed so far, while it runs.
+static TArray<AActor*>* PlacedBySelection = nullptr;
+
 AActor* AFortCreativeMoveTool::SpawnActorWithTransform(AActor* ActorToSpawn, FTransform TargetTransform, bool bAllowGravity, bool bAllowOverlap, bool bIgnoreStructuralIssues,
     bool bForPreviewing)
 {
@@ -900,6 +903,16 @@ AActor* AFortCreativeMoveTool::SpawnActorWithTransform(AActor* ActorToSpawn, FTr
     uint8_t MarkerOptionalAdjustment = 0;
     const int32_t QueryResult = CallVirtual<int32_t>(Controller, Natives::AFortPlayerController_CanPlaceBuildableClassInStructuralGridIndex, ActorToSpawn->GetClass(), &Location,
         &Rotation, false, &ExistingBuildings, &MarkerOptionalAdjustment);
+    // A selection's pieces don't replace each other. A gallery's walls stand closer than the grid's 512, so two of them share
+    // an edge (15.20's Lazy Links gallery: 7 of its 110), and the later one destroyed the earlier. 9.00+ place the whole
+    // selection in one request, whose body is stripped: best guess, Epic's likely leaves the selection out as well.
+    for (int32_t Index = ExistingBuildings.Num() - 1; PlacedBySelection && Index >= 0; --Index)
+    {
+        if (PlacedBySelection->Contains(static_cast<AActor*>(ExistingBuildings[Index])))
+        {
+            ExistingBuildings.RemoveAt(Index);
+        }
+    }
 
     AFortVolumeManager* const VolumeManager = AFortVolumeManager::Get(this);
     ULevel* Level = nullptr;
@@ -2085,6 +2098,8 @@ void AFortCreativeMoveTool::ServerSpawnSelectedActorsWithTransform_Implementatio
     TArray<AActor*> NotPlaced;
     StableSort(Actors.GetData(), Actors.Num(), [](AActor& A, AActor& B) { return A.GetTransform().Translation.Z < B.GetTransform().Translation.Z; });
     const TStructArray<FOriginalAndSpawnedPair>& Placed = NewlyPlacedActors;
+    TArray<AActor*> PlacedPieces;
+    PlacedBySelection = &PlacedPieces;
     for (AActor* Actor : Actors)
     {
         const int32_t PlacedBefore = Placed.Num();
@@ -2094,7 +2109,12 @@ void AFortCreativeMoveTool::ServerSpawnSelectedActorsWithTransform_Implementatio
             UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: %s didn't place %s (%s)"), *NameOf(this), *NameOf(Actor), *ClassNameOf(Actor));
             NotPlaced.Add(Actor);
         }
+        else if (AActor* const Piece = Placed[Placed.Num() - 1].SpawnedActor)
+        {
+            PlacedPieces.Add(Piece);
+        }
     }
+    PlacedBySelection = nullptr;
     // A cut piece that couldn't be placed beside others that were (memory, a class limit, a top outside the island) stays
     // where it was: the interaction's end destroys what CutActors still holds. With nothing placed it restores them itself.
     // The multicast shows every cut actor, so the placed ones' originals are cut again: here, and on the clients as the

@@ -547,8 +547,17 @@ void UFortCurieFirePropagationManager::NotifyBuildingBeganLandscapeFireOverlap(A
     const uintptr_t Data = reinterpret_cast<uintptr_t>(PropagationData.Get());
     TSharedPtr<const uint8_t> InteractParams;
     // The propagation data starts with the two shared pointers the call takes: the instigator and the effects.
-    CallVirtual<void*>(CurieManager, LandscapeFire.CreateInteractParamsIndex, &InteractParams, ContainerHandle, FireTag, reinterpret_cast<const void*>(Data), reinterpret_cast<const void*>(Data + 0x10),
-        &InitializeParams);
+    if (LandscapeFire.bInteractParamsTakeSource)
+    {
+        const int32_t SourceContainerHandle = 0;
+        CallVirtual<void*>(CurieManager, LandscapeFire.CreateInteractParamsIndex, &InteractParams, ContainerHandle, FireTag, reinterpret_cast<const void*>(Data), reinterpret_cast<const void*>(Data + 0x10),
+            &SourceContainerHandle, &InitializeParams);
+    }
+    else
+    {
+        CallVirtual<void*>(CurieManager, LandscapeFire.CreateInteractParamsIndex, &InteractParams, ContainerHandle, FireTag, reinterpret_cast<const void*>(Data), reinterpret_cast<const void*>(Data + 0x10),
+            &InitializeParams);
+    }
     if (!InteractParams.IsValid())
     {
         return;

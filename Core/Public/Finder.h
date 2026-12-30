@@ -549,6 +549,8 @@ namespace Finder
         uint8_t* FindElementEffectAreaCalls[2] = {};
         // How the spatial manager's Tick starts burning grass's interaction with an actor.
         int32_t CreateInteractParamsIndex = -1;
+        // 15.20 (CL-15070882): one more parameter before the function, the container the interaction comes from (0 for grass).
+        bool bInteractParamsTakeSource = false;
         void* InitializeLandscapeInteractParams = nullptr;
         void* BeginInteract = nullptr;
     };

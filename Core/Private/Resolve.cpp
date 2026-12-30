@@ -14217,6 +14217,7 @@ bool Finder::ResolveFortCurieLandscapeFireLive(FFortCurieLandscapeFire& Out)
     uintptr_t Initialize = 0;
     uintptr_t Begin = 0;
     int32_t ParamsIndex = -1;
+    bool bTakesSource = false;
     int32_t Found = 0;
     const auto OverlapCalls = DecodedDirectCalls(Overlaps);
     const auto FindInteractions = [&](const auto& IsInitialize)
@@ -14234,6 +14235,8 @@ bool Finder::ResolveFortCurieLandscapeFireLive(FFortCurieLandscapeFire& Out)
                 {
                     Initialize = Target;
                     ParamsIndex = *reinterpret_cast<const int32_t*>(Virtual + 3) / 8;
+                    // An eighth argument (0x25D836D: mov [rsp+38h], rcx; ...; mov [rsp+30h], rcx) means the function moved one on.
+                    bTakesSource = FindInstruction(Lea - 0x20, Virtual, { 0x48, 0x89, -1, 0x24, 0x38 }) != 0;
                     Begin = Callee;
                     ++Found;
                     break;
@@ -14265,6 +14268,7 @@ bool Finder::ResolveFortCurieLandscapeFireLive(FFortCurieLandscapeFire& Out)
     Out.FindElementEffectAreaCalls[0] = reinterpret_cast<uint8_t*>(FindCalls[0]);
     Out.FindElementEffectAreaCalls[1] = reinterpret_cast<uint8_t*>(FindCalls[1]);
     Out.CreateInteractParamsIndex = ParamsIndex;
+    Out.bInteractParamsTakeSource = bTakesSource;
     Out.InitializeLandscapeInteractParams = reinterpret_cast<void*>(Initialize);
     Out.BeginInteract = reinterpret_cast<void*>(Begin);
     Log::Info(L"Finder: FFortCurieGrassGrid::NotifyActorIgnited 0x{:X} is stripped (called at 0x{:X}), IgniteGrassInBounds is 0x{:X}; ProcessLocationToIgnite's buildings are stripped at 0x{:X}, their end at 0x{:X} and 0x{:X}; "

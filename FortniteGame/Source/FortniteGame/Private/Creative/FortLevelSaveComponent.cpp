@@ -2391,68 +2391,6 @@ void UFortLevelSaveComponent::HandleRestrictedPlotLoaded(bool bSucceeded, const 
 #endif
 }
 
-// A featured island space the level gives no plot: the island of another one, by its index. Its playset streams in as a
-// published island's does, then its record is applied. False when the hub has no featured plot.
-static bool LoadOtherFeaturedPlot(UFortLevelSaveComponent* Component)
-{
-#if WITH_SERVER_CODE
-    AFortVolume* const Volume = Component->GetVolume();
-    UAsyncTaskQueue* const Queue = Volume && UAsyncTaskQueue::IsAvailable() ? Volume->GetTaskQueue() : nullptr;
-    UClass* const DefinitionClass = UFortCreativeRealEstatePlotItemDefinition::StaticClass();
-    if (!Queue || !DefinitionClass)
-    {
-        return false;
-    }
-    TArray<UFortCreativeRealEstatePlotItemDefinition*> Definitions;
-    for (AActor* Other : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(Volume), AFortVolume::StaticClass()))
-    {
-        UFortLevelSaveComponent* const Featured = UFortLevelSaveComponent::GetForVolume(Other);
-        UObject* const Definition = Featured && Featured->IsFeaturedIslandSpace() ? static_cast<UObject*>(Featured->RestrictedPlotDefinition) : nullptr;
-        if (Definition && Definition->IsA(DefinitionClass))
-        {
-            Definitions.Add(reinterpret_cast<UFortCreativeRealEstatePlotItemDefinition*>(Definition));
-        }
-    }
-    if (Definitions.Num() == 0)
-    {
-        return false;
-    }
-    UFortCreativeRealEstatePlotItemDefinition* const Definition = Definitions[Component->LinkCodeNumberToAutoLoad % Definitions.Num()];
-    if (!QueuePlayset(Component, Queue, Volume, &static_cast<const TAssetPtr<UObject>&>(Definition->BasePlayset)))
-    {
-        return false;
-    }
-    // The level has bNeverAllowSaving on the four spaces with a plot only.
-    Component->SetAllowVolumeSavingAsync(false);
-    const FWeakObjectPtr WeakComponent(Component);
-    Queue->Start(UAsyncTaskQueue::FOnQueueComplete::CreateLambda([WeakComponent](const FAsyncTaskResult&)
-    {
-        // On the next tick, with the queue idle.
-        const UFortLevelSaveComponent* const Loading = static_cast<UFortLevelSaveComponent*>(WeakComponent.Get());
-        AActor* const Owner = Loading ? Loading->GetOwner() : nullptr;
-        UWorld* const World = Owner ? Owner->GetWorld() : nullptr;
-        if (!World)
-        {
-            return;
-        }
-        World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakComponent]()
-        {
-            UFortLevelSaveComponent* const This = static_cast<UFortLevelSaveComponent*>(WeakComponent.Get());
-            // A player's or a published island put into the space meanwhile keeps it.
-            if (This && !static_cast<UFortCreativeRealEstatePlotItem*>(This->LoadedPlot) && This->GetLoadedMnemonic().IsEmpty())
-            {
-                LoadRestrictedPlotFromDefault(This);
-            }
-        }));
-    }));
-    UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: the featured island space %s (index %d) has no plot of its own, so it loads %s's island"),
-        *reinterpret_cast<AActor*>(Volume)->GetName(), static_cast<int32_t>(Component->LinkCodeNumberToAutoLoad), *Definition->GetName());
-    return true;
-#else
-    return false;
-#endif
-}
-
 // A featured island space with no code of its own: a featured code by its index, else its plot's own record.
 static void LoadFeaturedIslandFallback(UFortLevelSaveComponent* Component)
 {
@@ -2484,12 +2422,6 @@ static void LoadFeaturedIslandFallback(UFortLevelSaveComponent* Component)
     if (Component->RestrictedPlotDefinition)
     {
         LoadRestrictedPlotFromDefault(Component);
-        return;
-    }
-    // FortVolumeActor21-22, whose rifts BGA_Featured05 and 06 are the middle pair of the hub's front: one of the build's
-    // featured islands again (#1255). Epic's hotfix always had codes for them, so the level gives them no plot.
-    if (LoadOtherFeaturedPlot(Component))
-    {
         return;
     }
     UE_LOG(LogFortLevelSaveComponent, Warning, TEXT("Creative: the featured island space %s (index %d) has no code and no plot of its own, so its rift stays shut: publish an island for it"), *VolumeName, Index);

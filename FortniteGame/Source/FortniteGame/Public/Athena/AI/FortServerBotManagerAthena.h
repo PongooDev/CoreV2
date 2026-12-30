@@ -295,6 +295,8 @@ public:
     // AFortAthenaAIBotController::SetStartupInventory, a respawned bot's too): the HUD's team counts, and with Core's
     // forced bots in full teams the bot's place in its squad and the next bot's team (PickNextBotTeam).
     void OnBotConfigured(AFortAthenaAIBotController* Bot);
+    // Puts a respawning bot back on its team and squad once the respawn's team step has run (Core's name).
+    void KeepTeamAfterRespawn(AFortPlayerStateAthena* State);
     // Whether Controller is AI that isn't one of the match's players (Core's name). On a player's team that is a Decoy
     // Grenade's copy, with the players' SquadId for its marker (OnBotConfigured): what
     // counts a team's or squad's members by their player states or controllers leaves it out. Here and not on the

@@ -969,8 +969,16 @@ void UFortServerBotManagerAthena::PickNextBotTeam()
 // PreTeamChange (+0x1949820: RemoveFromAliveBots(.., bIsTeamSwitching true), +0x194D860) and PostTeamChange (+0x19491D0:
 // AddToAliveBots, +0x1922F70) move the bot's count between the teams. So the build's step to a fresh team counts that
 // team in TeamsLeft for the tick it holds the bot, and the move back here takes it off again: no team is left over.
-static void KeepTeamAfterRespawn(AFortGameModeAthena* GameMode, AFortGameStateAthena* GameState, AFortPlayerStateAthena* State)
+// On 15.10 a respawn runs no SetStartupInventory, and its team step (0x21ED1B0) is over by the next tick, so the team is
+// read before the new pawn is spawned (FCoreAthenaBotManager::NotifyNativeBotRestarted).
+void UFortServerBotManagerAthena::KeepTeamAfterRespawn(AFortPlayerStateAthena* State)
 {
+    AFortGameModeAthena* const GameMode = State && IsAvailable() ? static_cast<AFortGameModeAthena*>(CachedGameMode) : nullptr;
+    if (!GameMode)
+    {
+        return;
+    }
+    AFortGameStateAthena* const GameState = CachedGameState;
     AFortTeamInfo* const Team = State->PlayerTeam;
     UWorld* const World = GameMode->GetWorld();
     if (!Team || !World || !AFortPlayerStateAthena::HasSquadId() || static_cast<uint8_t>(State->SquadId) == 0 || !Finder::ResolvePlaceBotOnTeamLive())
@@ -1171,7 +1179,7 @@ void UFortServerBotManagerAthena::OnBotConfigured(AFortAthenaAIBotController* Bo
     {
         return;
     }
-    KeepTeamAfterRespawn(GameMode, static_cast<AFortGameStateAthena*>(CachedGameState), State);
+    KeepTeamAfterRespawn(State);
     if (!FillsPlayersTeams(this))
     {
         PickNextBotTeam();

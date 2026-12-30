@@ -21,6 +21,7 @@
 #include "Athena/FortAthenaExitCraft.h"
 #include "Athena/FortAthenaSupplyDrop.h"
 #include "Athena/Mutators/FortAthenaMutator_Barrier.h"
+#include "Athena/Mutators/FortAthenaMutator_Cobalt.h"
 #include "Athena/Mutators/FortAthenaMutator_Payback.h"
 #include "Configuration.h"
 #include "Engine/Level.h"
@@ -989,6 +990,16 @@ void FCoreAthenaBotManager::NotifyNativeBotRestarted(AController* Controller)
     {
         return;
     }
+#if WITH_SERVER_CODE
+    // Knockout: its team's fight, and a player's squad it fills, are where it comes back to (#1265). Not every mode: some
+    // move a respawning bot to another team.
+    const AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState()));
+    const AFortAthenaMutator_Cobalt* const Knockout = GameState && GameState->GamePhase >= EAthenaGamePhase::GetAircraft() ? AFortAthenaMutator_Cobalt::GetCurrent(Bot) : nullptr;
+    if (UFortServerBotManagerAthena* const Manager = Knockout && Knockout->RespawnsPlayers() ? UFortServerBotManagerAthena::GetServerBotManager(Bot) : nullptr)
+    {
+        Manager->KeepTeamAfterRespawn(Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))));
+    }
+#endif
     const FWeakObjectPtr WeakBot(Bot);
     World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakBot]()
     {

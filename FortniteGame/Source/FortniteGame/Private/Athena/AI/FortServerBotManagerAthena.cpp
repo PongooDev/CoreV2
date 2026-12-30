@@ -53,7 +53,7 @@
 #include "UObject/WeakObjectPtr.h"
 #include "Logging/LogMacros.h"
 #if WITH_SERVER_CODE
-#include "FortAthenaMutator_CobaltHighTower.h"
+#include "Athena/Mutators/FortAthenaMutator_Cobalt.h"
 #include "FortAthenaMutator_Hydrogen.h"
 #endif
 
@@ -675,8 +675,9 @@ void UFortServerBotManagerAthena::AssignBotUniqueId(AFortAthenaAIBotController* 
 
 // Whether Core's forced bots fill a match that has no more places than its teams (Team Rumble's 2 teams of 20 for 40
 // players, 50v50, Teams of 20), so the players' teams need bots too. Epic's playlists with bots (solo, duos, squads)
-// have 100 teams for 100 players. Marvel Knockout as well, whose teams are one squad each (16 teams of 2 for 32 players): its
-// bracket has no place for a 17th team, so the bot that a player without a teammate leaves over sat the match out. And Marvel
+// have 100 teams for 100 players. The Knockouts as well (12.20's Operation: Knockout, 14.10's Marvel Knockout), whose teams
+// are one squad each (16 teams of 4 for 64 players): their bracket has no place for a 17th team, so a player who filled
+// stood alone and the bots they left over sat the match out (#1265). And Marvel
 // Takeover, whose 2 teams may each hold all 16 players: the build's team step put every bot on one team.
 static bool FillsPlayersTeams(const UFortServerBotManagerAthena* Manager)
 {
@@ -685,28 +686,165 @@ static bool FillsPlayersTeams(const UFortServerBotManagerAthena* Manager)
     AFortGameStateAthena* const GameState = BotMutator && BotMutator->IsForced() ? static_cast<AFortGameStateAthena*>(Manager->CachedGameState) : nullptr;
     UFortPlaylistAthena* const Playlist = GameState && AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;
     return Playlist && UFortPlaylistAthena::HasTeamSizes() && AFortPlayerStateAthena::HasSquadId() && AFortTeamInfo::HasTeamMembers() && Playlist->MaxTeamCount > 1
-        && (Playlist->MaxTeamSize > Playlist->MaxSquadSize || AFortAthenaMutator_CobaltHighTower::GetCurrent(GameState)) && (Playlist->MaxTeamCount * Playlist->MaxTeamSize <= Playlist->MaxPlayers || AFortAthenaMutator_Hydrogen::GetCurrent(GameState))
+        && (Playlist->MaxTeamSize > Playlist->MaxSquadSize || AFortAthenaMutator_Cobalt::GetCurrent(GameState)) && (Playlist->MaxTeamCount * Playlist->MaxTeamSize <= Playlist->MaxPlayers || AFortAthenaMutator_Hydrogen::GetCurrent(GameState))
         && Finder::ResolveBotTeamLive();
 #else
     return false;
 #endif
 }
 
+#if WITH_SERVER_CODE
+// Whether the bots of a playlist whose teams are one squad (duos, trios, squads) take the places players who fill leave open:
+// the panel's "Fill players' teams with bots", off by default, on the playlists Epic gave its bots too. In the warmup only.
+static bool FillsPlayersSquads(const UFortServerBotManagerAthena* Manager)
+{
+    const FCoreAthenaBotManager* const CoreBotManager = FCoreAthenaBotManager::Get();
+    if (!CoreBotManager || !CoreBotManager->GetSettings().bFillPlayerTeams || !UFortServerBotManagerAthena::IsAvailable())
+    {
+        return false;
+    }
+    const AFortAthenaMutator_Bots* const BotMutator = static_cast<AFortAthenaMutator_Bots*>(Manager->CachedBotMutator);
+    AFortGameStateAthena* const GameState = Manager->CachedGameState;
+    UFortPlaylistAthena* const Playlist = BotMutator && GameState && AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;
+    return Playlist && UFortPlaylistAthena::HasTeamSizes() && AFortPlayerStateAthena::HasSquadId() && AFortTeamInfo::HasTeamMembers() && !BotMutator->bBotHostileToHumanPlayersOnly
+        && GameState->GamePhase <= EAthenaGamePhase::GetWarmup() && Playlist->MaxTeamCount > 1 && Playlist->MaxTeamSize > 1 && Playlist->MaxTeamSize <= Playlist->MaxSquadSize
+        && Finder::ResolveBotTeamLive();
+}
+
+// The bot team and squad the build goes on with once no player's team has room. The team step (12.21 0x...F07D0E0, 15.20
+// 0x2202DB0) numbers a new bot squad from the last one's (12.21 0x...F089010), so left on a player's it would give one twice.
+struct FInterruptedBotTeam
+{
+    TWeakObjectPtr<UFortServerBotManagerAthena> Manager;
+    TWeakObjectPtr<AFortTeamInfo> Team;
+    uint8_t Squad = 0;
+    AFortTeamInfo* PlayersTeam = nullptr; // only compared
+};
+static FInterruptedBotTeam InterruptedBotTeam;
+
+// The next bot's team where FillsPlayersSquads: the lowest team with a player and room whose players all fill, those still
+// loading counted. Without one the build's own team step goes on where it was. The spawning policy brings as many bots as
+// the players leave places in the match, so these are none on top.
+static void PickPlayersSquadForNextBot(UFortServerBotManagerAthena* Manager, AFortGameModeAthena* GameMode)
+{
+    const bool bFills = FillsPlayersSquads(Manager);
+    bool bInterrupted = InterruptedBotTeam.Manager.Get() == Manager;
+    if (!bFills && !bInterrupted)
+    {
+        return;
+    }
+    AFortTeamInfo*& LastTeam = *reinterpret_cast<AFortTeamInfo**>(reinterpret_cast<uint8_t*>(Manager) + Natives::UFortServerBotManagerAthena_LastBotTeamOffset);
+    uint8_t& LastSquad = *(reinterpret_cast<uint8_t*>(Manager) + Natives::UFortServerBotManagerAthena_LastBotSquadOffset);
+    // The build has moved on by itself.
+    bInterrupted = bInterrupted && LastTeam == InterruptedBotTeam.PlayersTeam;
+
+    AFortTeamInfo* NextTeam = nullptr;
+    uint8_t NextSquad = 0;
+    int32_t NextRoom = 0;
+    if (bFills)
+    {
+        const FCoreAthenaBotManager* const CoreBotManager = FCoreAthenaBotManager::Get();
+        AFortGameStateAthena* const GameState = Manager->CachedGameState;
+        UFortPlaylistAthena* const Playlist = GameState->GetCurrentPlaylist();
+        const int32_t FirstTeam = EFortTeam::GetHumanPvP_Team1();
+        TMap<uint8_t, int32_t> Reserved;
+        TSet<uint8_t> KeptTeams;
+        for (const auto& [Team, Id] : GameMode->GetTeamReservations())
+        {
+            ++Reserved.FindOrAdd(Team);
+            if (!CoreBotManager->IsFillPlayer(Id))
+            {
+                KeptTeams.Add(Team);
+            }
+        }
+        for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(GameMode), AFortTeamInfo::StaticClass()))
+        {
+            AFortTeamInfo* const Team = reinterpret_cast<AFortTeamInfo*>(Actor);
+            const uint8_t TeamNumber = static_cast<uint8_t>(Team->Team);
+            if (TeamNumber < FirstTeam || TeamNumber >= FirstTeam + Playlist->MaxTeamCount || KeptTeams.Contains(TeamNumber)
+                || (NextTeam && TeamNumber > static_cast<uint8_t>(NextTeam->Team)))
+            {
+                continue;
+            }
+            const TArray<AController*>& Members = Team->TeamMembers;
+            int32_t Players = 0;
+            uint8_t Squad = 0;
+            bool bFill = true;
+            for (AController* const Member : Members)
+            {
+                if (!Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Member)))
+                {
+                    continue;
+                }
+                ++Players;
+                AFortPlayerStateAthena* const State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Member->PlayerState)));
+                bFill = bFill && State && State->UniqueId.IsValid() && CoreBotManager->IsFillPlayer(State->UniqueId.ToString());
+                Squad = State && Squad == 0 ? static_cast<uint8_t>(State->SquadId) : Squad;
+            }
+            const int32_t* const Places = Reserved.Find(TeamNumber);
+            const int32_t Room = Playlist->MaxTeamSize - Members.Num() - FMath::Max((Places ? *Places : 0) - Players, 0);
+            if (Players > 0 && bFill && Squad != 0 && Room > 0)
+            {
+                NextTeam = Team;
+                NextSquad = Squad;
+                NextRoom = Room;
+            }
+        }
+    }
+
+    if (!NextTeam)
+    {
+        if (bInterrupted)
+        {
+            LastTeam = InterruptedBotTeam.Team.Get();
+            LastSquad = InterruptedBotTeam.Squad;
+        }
+        InterruptedBotTeam = FInterruptedBotTeam();
+        return;
+    }
+    if (!bInterrupted)
+    {
+        InterruptedBotTeam.Manager = TWeakObjectPtr<UFortServerBotManagerAthena>(Manager);
+        InterruptedBotTeam.Team = TWeakObjectPtr<AFortTeamInfo>(LastTeam);
+        InterruptedBotTeam.Squad = LastSquad;
+    }
+    if (!bInterrupted || InterruptedBotTeam.PlayersTeam != NextTeam)
+    {
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: the next bots fill %d place(s) of the players' squad %d on %s"), NextRoom, static_cast<int32_t>(NextSquad),
+            *EFortTeam{ static_cast<uint8_t>(NextTeam->Team) }.ToString());
+    }
+    InterruptedBotTeam.PlayersTeam = NextTeam;
+    LastTeam = NextTeam;
+    LastSquad = NextSquad;
+}
+#endif
+
 void UFortServerBotManagerAthena::PickNextBotTeam()
 {
 #if WITH_SERVER_CODE
     AFortGameModeAthena* const GameMode = IsAvailable() ? static_cast<AFortGameModeAthena*>(CachedGameMode) : nullptr;
-    if (!GameMode || !FillsPlayersTeams(this))
+    if (!GameMode)
     {
+        return;
+    }
+    if (!FillsPlayersTeams(this))
+    {
+        PickPlayersSquadForNextBot(this, GameMode);
         return;
     }
     AFortGameStateAthena* const GameState = CachedGameState;
     UFortPlaylistAthena* const Playlist = GameState->GetCurrentPlaylist();
+    const bool bSquadTeams = Playlist->MaxTeamSize <= Playlist->MaxSquadSize;
+    // Later only respawns come, which keep their team (KeepTeamAfterRespawn).
+    if (bSquadTeams && GameState->GamePhase > EAthenaGamePhase::GetWarmup())
+    {
+        return;
+    }
     const int32_t FirstTeam = EFortTeam::GetHumanPvP_Team1();
     // The places kept for the match's players, those still loading in included.
     TMap<uint8_t, int32_t> Reserved;
     // Where a team is one squad, a player without Fill keeps the team to their party.
-    const FCoreAthenaBotManager* const FillManager = Playlist->MaxTeamSize <= Playlist->MaxSquadSize ? FCoreAthenaBotManager::Get() : nullptr;
+    const FCoreAthenaBotManager* const FillManager = bSquadTeams ? FCoreAthenaBotManager::Get() : nullptr;
     TSet<uint8_t> KeptTeams;
     for (const auto& [Team, Id] : GameMode->GetTeamReservations())
     {
@@ -738,7 +876,9 @@ void UFortServerBotManagerAthena::PickNextBotTeam()
         const int32_t* const Places = Reserved.Find(TeamNumber);
         const int32_t Loading = FMath::Max((Places ? *Places : 0) - Players, 0);
         const int32_t Size = Members.Num() + Loading;
-        if (!NextTeam || Size < NextTeamSize || (Size == NextTeamSize && TeamNumber < static_cast<uint8_t>(NextTeam->Team)))
+        // Where a team is one squad, one whose players are still loading comes last: their squad isn't known before they are in.
+        const bool bLoadingLast = bSquadTeams && NextTeam && (Loading > 0) != (PlayersLoading > 0);
+        if (!NextTeam || (bLoadingLast ? Loading == 0 : Size < NextTeamSize || (Size == NextTeamSize && TeamNumber < static_cast<uint8_t>(NextTeam->Team))))
         {
             NextTeam = Team;
             NextTeamSize = Size;
@@ -964,6 +1104,18 @@ bool UFortServerBotManagerAthena::IsNonParticipant(const UObject* Controller)
 }
 
 #if WITH_SERVER_CODE
+static bool HasPlayer(AFortTeamInfo* Team)
+{
+    for (AController* const Member : static_cast<const TArray<AController*>&>(Team->TeamMembers))
+    {
+        if (Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Member)))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 // A bot of a match whose bots fill the players' teams, once it is on its team.
 static void ShowBotToTeam(AFortGameModeAthena* GameMode, AFortGameStateAthena* GameState, AFortPlayerStateAthena* State)
 {
@@ -984,6 +1136,25 @@ static void ShowBotToTeam(AFortGameModeAthena* GameMode, AFortGameStateAthena* G
             static_cast<int32_t>(static_cast<uint8_t>(State->SquadId)), *GameMode->DescribeTeamXPlayersLeft());
     }
 }
+
+// The tick after, for a bot whose team step is still to come. Where FillsPlayersSquads, only one on a player's team.
+static void ShowBotToTeamNextTick(UFortServerBotManagerAthena* Manager, UWorld* World, AFortAthenaAIBotController* Bot)
+{
+    const TWeakObjectPtr<UFortServerBotManagerAthena> WeakManager(Manager);
+    const TWeakObjectPtr<AFortAthenaAIBotController> WeakBot(Bot);
+    World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakManager, WeakBot]()
+    {
+        UFortServerBotManagerAthena* const BotManager = WeakManager.Get();
+        AController* const Controller = reinterpret_cast<AController*>(WeakBot.Get());
+        AFortPlayerStateAthena* const State = Controller ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
+        AFortGameModeAthena* const GameMode = BotManager ? static_cast<AFortGameModeAthena*>(BotManager->CachedGameMode) : nullptr;
+        AFortGameStateAthena* const TeamGameState = BotManager ? static_cast<AFortGameStateAthena*>(BotManager->CachedGameState) : nullptr;
+        if (State && GameMode && TeamGameState && (FillsPlayersTeams(BotManager) || (State->PlayerTeam && HasPlayer(State->PlayerTeam))))
+        {
+            ShowBotToTeam(GameMode, TeamGameState, State);
+        }
+    }));
+}
 #endif
 
 void UFortServerBotManagerAthena::OnBotConfigured(AFortAthenaAIBotController* Bot)
@@ -1003,6 +1174,7 @@ void UFortServerBotManagerAthena::OnBotConfigured(AFortAthenaAIBotController* Bo
     KeepTeamAfterRespawn(GameMode, static_cast<AFortGameStateAthena*>(CachedGameState), State);
     if (!FillsPlayersTeams(this))
     {
+        PickNextBotTeam();
         // A bot spawned once the match is on (a Bot Grenade's; a respawn) never boards, so Core's PlaceBotsInAircraft
         // never makes it a game member.
         // The clients' team and squad maps come only from GameMemberInfoArray (12.10 NotifyGameMemberAdded 0x1879840,
@@ -1015,6 +1187,10 @@ void UFortServerBotManagerAthena::OnBotConfigured(AFortAthenaAIBotController* Bo
         AFortGameStateAthena* const GameState = static_cast<AFortGameStateAthena*>(CachedGameState);
         if (!GameState || GameState->GamePhase <= EAthenaGamePhase::GetWarmup())
         {
+            if (UWorld* const WarmupWorld = GameState && FillsPlayersSquads(this) ? GameState->GetWorld() : nullptr)
+            {
+                ShowBotToTeamNextTick(this, WarmupWorld, Bot);
+            }
             return;
         }
         if (!Bot->IsAnAthenaGameParticipant())
@@ -1049,7 +1225,16 @@ void UFortServerBotManagerAthena::OnBotConfigured(AFortAthenaAIBotController* Bo
         }));
         return;
     }
-    ShowBotToTeam(GameMode, static_cast<AFortGameStateAthena*>(CachedGameState), State);
+    UWorld* const World = GameMode->GetWorld();
+    if (World && (!State->PlayerTeam || static_cast<uint8_t>(State->SquadId) == 0))
+    {
+        // 12.21 configures a bot (0x...F08FF40) right before its team step, so it is on no team yet.
+        ShowBotToTeamNextTick(this, World, Bot);
+    }
+    else
+    {
+        ShowBotToTeam(GameMode, static_cast<AFortGameStateAthena*>(CachedGameState), State);
+    }
     PickNextBotTeam();
 #endif
 }
@@ -2490,23 +2675,15 @@ UFortServerBotManagerAthena* UFortServerBotManagerAthena::GetServerBotManagerFor
         // SetStartupInventory, so OnBotConfigured never picked a team for them. Only in the warmup: a respawn keeps its team.
         AFortGameStateAthena* const GameState = Manager->CachedGameState;
         UWorld* const World = GameState ? GameState->GetWorld() : nullptr;
-        if (World && static_cast<uint8_t>(GameState->GamePhase) <= EAthenaGamePhase::GetWarmup() && FillsPlayersTeams(Manager))
+        const bool bWarmup = World && GameState->GamePhase <= EAthenaGamePhase::GetWarmup();
+        const bool bPlayersTeams = FillsPlayersTeams(Manager);
+        if (bWarmup || !bPlayersTeams)
         {
             Manager->PickNextBotTeam();
-            const TWeakObjectPtr<UFortServerBotManagerAthena> WeakManager(Manager);
-            const TWeakObjectPtr<AFortAthenaAIBotController> WeakBot(Bot);
-            World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakManager, WeakBot]()
-            {
-                UFortServerBotManagerAthena* const BotManager = WeakManager.Get();
-                AController* const Controller = reinterpret_cast<AController*>(WeakBot.Get());
-                AFortPlayerStateAthena* const State = Controller ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
-                AFortGameModeAthena* const GameMode = BotManager ? static_cast<AFortGameModeAthena*>(BotManager->CachedGameMode) : nullptr;
-                AFortGameStateAthena* const TeamGameState = BotManager ? static_cast<AFortGameStateAthena*>(BotManager->CachedGameState) : nullptr;
-                if (State && GameMode && TeamGameState)
-                {
-                    ShowBotToTeam(GameMode, TeamGameState, State);
-                }
-            }));
+        }
+        if (bWarmup && Bot && (bPlayersTeams || FillsPlayersSquads(Manager)))
+        {
+            ShowBotToTeamNextTick(Manager, World, Bot);
         }
     }
 #endif

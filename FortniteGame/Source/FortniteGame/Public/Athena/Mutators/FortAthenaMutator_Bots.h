@@ -41,6 +41,8 @@ public:
     // 11.00+: the bots leave the warmup in the air with the players (BP_Phoebe_Mutator_DM_SpawnInAir, the Chapter 2 intro's
     // playlists): UFortServerBotManagerAthena::SetPlayerBotsRestartLeft. False on builds without it.
     DefineOptionalUProperty(bool, bSpawnInAir)
+    // 11.00+: the bots fight only the players (the players against bots playlists).
+    DefineOptionalUProperty(bool, bBotHostileToHumanPlayersOnly)
     DefineUStructProperty(FMMRSpawningBotsRuntimeInfo, CachedMMRSpawningInfo)
     // 11.00+ (CL-9562734 0x1401230, intact): spawns BotPawnClass through the game mode's server bot manager's SpawnBot
     // with CacheBotData, at InSpawnLocation (InSpawnLocator's when given; a random yaw without a rotation), then hands the

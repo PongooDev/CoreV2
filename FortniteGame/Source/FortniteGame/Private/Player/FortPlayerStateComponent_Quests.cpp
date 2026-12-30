@@ -3,6 +3,7 @@
 #include "AbilitySystemComponent.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
+#include "Finder.h"
 #include "Logging/LogMacros.h"
 #include "Player/FortControllerComponent_TransientQuests.h"
 #include "ReflectionParams.h"
@@ -19,6 +20,16 @@ UFortPlayerStateComponent_Quests* UFortPlayerStateComponent_Quests::Get(const AF
     }
     const TArray<UActorComponent*> Components = PlayerState->GetComponentsByClass(StaticClass());
     return Components.Num() > 0 ? static_cast<UFortPlayerStateComponent_Quests*>(Components[0]) : nullptr;
+}
+
+FMulticastScriptDelegate* UFortPlayerStateComponent_Quests::GetOnNoLongerTargetingBotUrgentQuest() const
+{
+#if WITH_SERVER_CODE
+    static const int32_t Offset = Finder::OnNoLongerTargetingBotUrgentQuestOffset();
+    return Offset > 0 ? reinterpret_cast<FMulticastScriptDelegate*>(reinterpret_cast<uintptr_t>(this) + Offset) : nullptr;
+#else
+    return nullptr;
+#endif
 }
 
 #if WITH_SERVER_CODE
@@ -84,11 +95,12 @@ void UFortPlayerStateComponent_Quests::OnTargetedByBounty(AFortPlayerStateAthena
     if (Target->bIsABot)
     {
         UFunction* const Handler = FindStaticFunction_HandleNoLongerTargetingBotUrgentQuest();
-        if (!Handler || !Member_OnNoLongerTargetingBotUrgentQuest.IsAvailable())
+        FMulticastScriptDelegate* const OnNoLongerTargeting = Component->GetOnNoLongerTargetingBotUrgentQuest();
+        if (!Handler || !OnNoLongerTargeting)
         {
             return;
         }
-        Component->GetMember_OnNoLongerTargetingBotUrgentQuest().AddUniqueDynamic(Component, Handler->GetFName());
+        OnNoLongerTargeting->AddUniqueDynamic(Component, Handler->GetFName());
     }
     AbilitySystem->AddLooseGameplayTag(FGameplayTag{ FName(L"Athena.Bounty.IsTargeted", FNAME_Find) });
 #endif

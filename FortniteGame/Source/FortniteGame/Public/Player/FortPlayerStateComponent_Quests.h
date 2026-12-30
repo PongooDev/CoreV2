@@ -19,8 +19,8 @@ class UFortPlayerStateComponent_Quests : public UActorComponent
     DefineUFunction(HandleNoLongerTargetingBotUrgentQuest)
 
 public:
-    // The hunter's CleanupBountyHunter broadcasts it for a bot.
-    DefineUProperty(FMulticastScriptDelegate, OnNoLongerTargetingBotUrgentQuest)
+    // The hunter's CleanupBountyHunter broadcasts it for a bot. Not reflected; null where the build has none.
+    FMulticastScriptDelegate* GetOnNoLongerTargetingBotUrgentQuest() const;
 
     // Core's name. Null where the build has none.
     static UFortPlayerStateComponent_Quests* Get(const AFortPlayerStateAthena* PlayerState);

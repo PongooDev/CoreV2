@@ -14,6 +14,7 @@
 #include "Net/DataBunch.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
+#include "UObject/ScriptDelegates.h"
 #include "UObject/ObjectKey.h"
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectArray.h"
@@ -9655,6 +9656,27 @@ void* Finder::FailTransientQuest()
     }
     Log::Info(L"Finder: UFortControllerComponent_TransientQuests::FailQuest at +0x{:X}", Fail - ImageBase());
     return reinterpret_cast<void*>(Fail);
+}
+
+int32_t Finder::OnNoLongerTargetingBotUrgentQuestOffset()
+{
+    // 15.20 (CL-15070882): HandleNoLongerTargetingBotUrgentQuest (0x2503900) ends with RemoveDynamic on it: lea r14, [rbp+110h];
+    // mov r15, [r14]; movsxd rsi, dword ptr [r14+8] (0x25039E6). CleanupBountyHunter (0x2036CF0) broadcasts the same +0x110.
+    UFunction* const Handler = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerStateComponent_Quests:HandleNoLongerTargetingBotUrgentQuest");
+    UClass* const ComponentClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortPlayerStateComponent_Quests");
+    if (!Handler || !ComponentClass)
+    {
+        return -1;
+    }
+    const uintptr_t Implementation = ParameterlessExecTarget(reinterpret_cast<uintptr_t>(Handler->GetNativeFunc()));
+    const std::vector<int32_t> Offsets = Implementation ? DecodedMemberArrayDisplacements(Implementation) : std::vector<int32_t>{};
+    if (Offsets.size() != 1 || Offsets[0] <= 0 || Offsets[0] + static_cast<int32_t>(sizeof(FMulticastScriptDelegate)) > ComponentClass->GetPropertiesSize())
+    {
+        Log::Error(L"Finder: UFortPlayerStateComponent_Quests::OnNoLongerTargetingBotUrgentQuest not found, so a hunted bot isn't marked");
+        return -1;
+    }
+    Log::Info(L"Finder: UFortPlayerStateComponent_Quests::OnNoLongerTargetingBotUrgentQuest at 0x{:X}", Offsets[0]);
+    return Offsets[0];
 }
 
 static void* SingleFunctionNaming(const wchar_t* Text)

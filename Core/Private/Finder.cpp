@@ -1324,6 +1324,39 @@ bool Finder::ReadsMemberAt(uintptr_t Function, int32_t Displacement, bool bR13Ba
     return bReads;
 }
 
+std::vector<int32_t> Finder::DecodedMemberArrayDisplacements(uintptr_t Function)
+{
+    std::vector<int32_t> Displacements;
+    int32_t Taken = 0;
+    int32_t TakenRegister = -1;
+    bool bReadsData = false;
+    ForEachInstruction(Function, [&](uintptr_t, const hde64s& Instruction)
+    {
+        if (!(Instruction.flags & F_MODRM) || !Instruction.rex_w || Instruction.modrm_mod == 3 || Instruction.modrm_rm == 4)
+        {
+            return;
+        }
+        const int32_t Base = Instruction.modrm_rm | (Instruction.rex_b << 3);
+        if (Instruction.opcode == 0x8D && Instruction.modrm_mod == 2)
+        {
+            Taken = static_cast<int32_t>(Instruction.disp.disp32);
+            TakenRegister = Instruction.modrm_reg | (Instruction.rex_r << 3);
+            bReadsData = false;
+        }
+        else if (Instruction.opcode == 0x8B && Instruction.modrm_mod == 0 && Base == TakenRegister)
+        {
+            bReadsData = true;
+        }
+        else if (bReadsData && Instruction.opcode == 0x63 && Instruction.modrm_mod == 1 && Instruction.disp.disp8 == 8 && Base == TakenRegister)
+        {
+            Displacements.push_back(Taken);
+            TakenRegister = -1;
+            bReadsData = false;
+        }
+    });
+    return Displacements;
+}
+
 bool Finder::KeepsSecondArgument(uintptr_t Function)
 {
     // Up to the first call or return: mov r64, rdx (8B /r, rm rdx) or mov r/m64, rdx (89 /r, reg rdx: a home-space spill).

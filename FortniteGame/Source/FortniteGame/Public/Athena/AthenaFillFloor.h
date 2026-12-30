@@ -1,7 +1,17 @@
 #pragma once
 
 #include "Building/BuildingActor.h"
+#include "GameplayEffect.h"
 #include "Reflection.h"
+
+// One entry holds every step: a curve has a key per step (Height's key at level StepIndex, reached in MoveTime's seconds).
+struct FFillFloorPositionData
+{
+    DefineUnrealStruct(FFillFloorPositionData, FortniteGame)
+    DefineUStructProperty(FScalableFloat, MoveTime)
+    DefineUStructProperty(FScalableFloat, Height)
+    static bool IsAvailable() { return Member_MoveTime.IsAvailable() && Member_Height.IsAvailable(); }
+};
 
 // The rising floor of the Fill mutator (from 8.40; LavaFloor_C, Food Fight: Deep Fried's LavaFloor_Child_C), an
 // ABuildingFillFloor in 21.40 (Core declares no ABuildingGameplayActor, so this derives from its ABuildingActor). Its
@@ -15,6 +25,17 @@ class AAthenaFillFloor : public ABuildingActor
 
 public:
     DefineUProperty(float, FloorZ)
+    DefineUStructProperty(FFillFloorPositionData, FloorPositionData)
+    // Reflected from 11.21 (8.51 and 10.40 have it unreflected, +0x738 and +0x7B8).
+    DefineUProperty(int32_t, NumStepsToUse)
+
+    // A floor whose data is a plain height gets the one step it describes (Core's name). The build's BeginPlay (11.31
+    // 0x1731650, 15.20 0x2379500, 21.40 the same) sets NumStepsToUse from the keys of Height's curve and leaves 0
+    // without one, and UpdateToNextStep (11.31 0x174FC80, 15.20 0x2397A80) then ends before the first step: "Out of
+    // Steps! Done moving!". 15.20's LavaFloor_C (the Fill playlists, Team Rumble: Lava) and its child LavaFloor_Child_C
+    // (Food Fight: Deep Fried) are such floors, 18000 in 1020 s; only Melt's have Fill.Height's curve. A client follows
+    // the replicated FloorZ (OnRep_FloorZ), which needs no steps.
+    void SetStepOfPlainHeight();
 
     // The build's CapHeight setter (8.40 0xEA91B0; Core's name, 21.40's PDB names only the member, ABuildingFillFloor::
     // CapHeight): the height the floor stops at (the unreflected CapHeight, right after FloorZ). With bUpdateMovement a moving floor is sent to it, a waiting one's next step ends there.

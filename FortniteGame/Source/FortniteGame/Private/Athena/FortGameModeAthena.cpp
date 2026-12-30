@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Athena/FortGameModeAthena.h"
+#include "Athena/AthenaFillFloor.h"
 #include "AbilitySystemComponent.h"
 #include "AI/FortAIDirector.h"
 #include "AI/FortAIGoalManager.h"
@@ -37,6 +38,7 @@
 #include "Athena/Mutators/FortAthenaMutator_Crucible.h"
 #include "Athena/Mutators/FortAthenaMutator_DadBro.h"
 #include "Athena/Mutators/FortAthenaMutator_Encounter.h"
+#include "Athena/Mutators/FortAthenaMutator_Fill.h"
 #include "Athena/Mutators/FortAthenaMutator_GG.h"
 #include "Athena/Mutators/FortAthenaMutator_Gibson.h"
 #include "Athena/Mutators/FortAthenaMutator_Heist.h"
@@ -4867,12 +4869,28 @@ static void SpawnMapItemsFromPlaylist(AFortGameModeAthena* Athena)
     SpawnPlaylistLlamas(Athena);
 }
 
+// The Fill mutators' floors. Their OnPlaylistLoaded (15.20 0x22946A0) spawns them in the same broadcast, and their
+// OnGamePhaseChanged only starts them (InitialDelay, then the first step) as the aircraft starts.
+static void SetStepsOfFillFloors(AFortGameModeAthena* Athena)
+{
+    const TArray<UObject*>* const Mutators = AFortAthenaMutator_Fill::StaticClass() ? Athena->GetGameplayMutatorList() : nullptr;
+    for (int32_t Index = 0; Mutators && Index < Mutators->Num(); ++Index)
+    {
+        AFortAthenaMutator_Fill* const Fill = Cast<AFortAthenaMutator_Fill>((*Mutators)[Index]);
+        if (AAthenaFillFloor* const Floor = Fill ? static_cast<AAthenaFillFloor*>(Fill->LavaFloor) : nullptr)
+        {
+            Floor->SetStepOfPlainHeight();
+        }
+    }
+}
+
 // From 4.4, the tick after the game state's OnCurrentPlaylistLoaded.
 static void AfterCurrentPlaylistLoaded(AFortGameModeAthena* Athena)
 {
     MatchEventsOf(Athena).PlaylistTimer.Invalidate();
     ApplyMatchPlaylist(Athena);
     SpawnMapItemsFromPlaylist(Athena);
+    SetStepsOfFillFloors(Athena);
     UFortQuestManager::PrepareXPEventTable(Athena->GetWorld());
 }
 

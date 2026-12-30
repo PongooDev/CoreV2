@@ -178,14 +178,23 @@ FString AFortGameModeAthena::DefaultMatchURL()
     }
     UFortZoneTheme* Theme = ThemeClass ? Cast<UFortZoneTheme>(ThemeClass->GetDefaultObject()) : nullptr;
     const TAssetPtr<UWorld>* Zone = Theme ? &static_cast<TAssetPtr<UWorld>&>(Theme->ZoneToUse) : nullptr;
-    const FString Map = Zone ? Zone->ToStringReference().GetLongPackageName() : FString();
+    FString Map = Zone ? Zone->ToStringReference().GetLongPackageName() : FString();
+    // 15.30 (CL-15341163) has no Battle Royale zone theme any more: the map UFortGlobals' config names
+    // (DefaultGame.ini [/Script/FortniteGame.FortGlobals] BRMapFullName).
+    const UFortGlobals* const Globals = Map.Len() == 0 && UFortGlobals::StaticClass() ? static_cast<const UFortGlobals*>(UFortGlobals::StaticClass()->GetDefaultObject()) : nullptr;
+    if (Globals)
+    {
+        Map = Globals->BRMapFullName;
+    }
     if (Map.Len() == 0)
     {
         UE_LOG(LogFortGameModeAthena, Error, TEXT("Battle Royale: no map from %s, the server starts on its default map"), ThemeClassPath);
         return FString();
     }
 
-    const FString URL = FString::Printf(L"%s?playlistId=%d", *Map, static_cast<int32_t>(Theme->PlaylistId));
+    // The themes' PlaylistId, both of them.
+    constexpr int32_t SoloPlaylistId = 2;
+    const FString URL = FString::Printf(L"%s?playlistId=%d", *Map, Zone ? static_cast<int32_t>(Theme->PlaylistId) : SoloPlaylistId);
     UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the server starts on %s"), *URL);
     Cached = URL;
     return Cached;

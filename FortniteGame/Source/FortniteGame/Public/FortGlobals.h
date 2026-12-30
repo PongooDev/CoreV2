@@ -16,6 +16,8 @@ class UFortGlobals : public UObject
     DefineUnrealClass(UFortGlobals, FortniteGame)
     // From 7.30: how long Creative flight goes between checks (AFortPlayerControllerGameplay::OnVerifyAllowedToFly).
     DefineOptionalUProperty(float, FlyVerificationInterval)
+    // Battle Royale's map (config), "/Game/Athena/Apollo/Maps/Apollo_Terrain".
+    DefineOptionalUProperty(FString, BRMapFullName)
     DefineUFunction(IsBROnly)
 
 public:

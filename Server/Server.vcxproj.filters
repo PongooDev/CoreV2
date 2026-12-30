@@ -1984,6 +1984,9 @@
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Public\FortAthenaMutator_ConsumePickups.h">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Public</Filter>
     </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Public\FortCheatManager_ArsenicInterface.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Public</Filter>
+    </ClInclude>
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Public\FortControllerComponent_ConsumePickups.h">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Public</Filter>
     </ClInclude>
@@ -3549,6 +3552,9 @@
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Private</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Private\FortAthenaMutator_ConsumePickups.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Private\FortCheatManager_ArsenicInterface.cpp">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Private</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Private\FortControllerComponent_ConsumePickups.cpp">

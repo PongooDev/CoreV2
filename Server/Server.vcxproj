@@ -485,6 +485,7 @@
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Public\ArsenicCorePlayerComponent.h" />
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Public\FortAthenaMutator_ArsenicCore.h" />
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Public\FortAthenaMutator_ConsumePickups.h" />
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Public\FortCheatManager_ArsenicInterface.h" />
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Public\FortControllerComponent_ConsumePickups.h" />
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Public\FortAthenaMutator_Nitrogen.h" />
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Public\NitrogenPlayerComponent.h" />
@@ -959,6 +960,7 @@
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Private\ArsenicCorePlayerComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Private\FortAthenaMutator_ArsenicCore.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Private\FortAthenaMutator_ConsumePickups.cpp" />
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Private\FortCheatManager_ArsenicInterface.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Private\FortControllerComponent_ConsumePickups.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Private\FortAthenaMutator_Nitrogen.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Private\NitrogenFare.cpp" />

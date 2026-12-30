@@ -33,6 +33,7 @@
 #include "FortAthenaMutator_Argon.h"
 #include "FortAthenaMutator_Hydrogen.h"
 #include "FortAthenaMutator_ArsenicCore.h"
+#include "FortCheatManager_ArsenicInterface.h"
 #include "FortAthenaMutator_Nitrogen.h"
 #include "FortAthenaMutator_Phosphorus.h"
 #include "FortAthenaMutator_Score.h"
@@ -824,6 +825,8 @@ static void InstallHooks()
         UNetDriver::AddPreReplicationCallback(&AFortPawn::RemoveDestroyedWeaponsFromLists);
         ACharacter::HookCheatMovement();
         ACharacter::OnCheatMovement = &UFortCheatManager::OnCheatMovement;
+        // Before UFortCheatManager's, which hides the child cheat managers' cheats without a body.
+        UFortCheatManager_ArsenicInterface::HookNatives();
         UFortCheatManager::HookNatives();
         UFortCheatManager::HookVTables();
         Finder::ResolveNavigationSystemLive();

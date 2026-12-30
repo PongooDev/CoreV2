@@ -30,6 +30,7 @@ class AAthenaBigBaseWall : public ABuildingActor
 
 public:
     DefineUProperty(EBarrierState, BarrierState)
+    DefineOptionalUProperty(float, TimeUntilWallComesDown)
     // How low the wall's origin goes before it is down (Barrier.Wall.KillZlevel).
     DefineUStructProperty(FScalableFloat, ZKillLevel)
 

@@ -73,6 +73,18 @@ class UFortCheatManager : public UCheatManager
     DefineUFunction(ToggleInfiniteStamina)
     DefineUFunction(MakeBuildingActorsGod)
     DefineUFunction(MissionForcePrimarySuccess)
+    DefineUFunction(SwitchTeam)
+    DefineUFunction(AthenaForceVictory)
+    DefineUFunction(AthenaForceVictory_Delayed)
+    DefineUFunction(StartMinigame)
+    DefineUFunction(BotFillUp)
+    DefineUFunction(BotSpectate)
+    DefineUFunction(BotStartDogpile)
+    DefineUFunction(BotStopDogpile)
+    DefineUFunction(StartLavaMovement)
+    DefineUFunction(StartFillFloorMovement)
+    DefineUFunction(BringDownWall)
+    DefineUFunction(CheatMountExitVan)
 
 public:
     // ToggleUnlimitedHealth's flag: the player's pawn can't be damaged while its controller's cheat manager has it (1.9
@@ -201,6 +213,24 @@ public:
     // Core's own command, "cheat spawnbot [count]" (or "bot"): up to 50 of the match's Phoebe bots around the player,
     // spawned by its bots mutator's SpawnBot with the mutator's own spawning data (11.00+, Epic's player bots).
     void SpawnBot(const FString& Arguments);
+    // The next of the playlist's teams, the first after the last.
+    void SwitchTeam();
+    // The match ends: the player's team wins it, or without bVictory another team still in it.
+    void AthenaForceVictory(bool bVictory);
+    void AthenaForceVictory_Delayed(bool bVictory, float DelayTime);
+    // The game of the Creative island or Playground the player is on, as its own start does.
+    void StartMinigame();
+    // Phoebe bots around the player until Amount players and bots are in the match (SpawnBot's limits).
+    void BotFillUp(int32_t Amount);
+    // The player's camera goes to a bot: the next one without BotCommand, the one it names, back with "stop".
+    void BotSpectate(const FString& BotCommand);
+    // The match's Phoebe bots come to where the player stands now, until BotStopDogpile.
+    void BotStartDogpile();
+    void BotStopDogpile();
+    void StartLavaMovement();
+    void StartFillFloorMovement();
+    void BringDownWall();
+    void CheatMountExitVan();
     // Core's own command, "cheat spawnai <name>" (#1238): one AI (henchman, boss, creature...) on the ground where the player
     // looks, by its displayed name or its AI spawner data's (12.x: bot data's), through the match's server bot manager as the
     // living world spawns its own. Several matches are listed instead; without a name, the build's are.
@@ -464,6 +494,18 @@ public:
     DECLARE_FUNCTION(execToggleInfiniteStamina);
     DECLARE_FUNCTION(execMakeBuildingActorsGod);
     DECLARE_FUNCTION(execMissionForcePrimarySuccess);
+    DECLARE_FUNCTION(execSwitchTeam);
+    DECLARE_FUNCTION(execAthenaForceVictory);
+    DECLARE_FUNCTION(execAthenaForceVictory_Delayed);
+    DECLARE_FUNCTION(execStartMinigame);
+    DECLARE_FUNCTION(execBotFillUp);
+    DECLARE_FUNCTION(execBotSpectate);
+    DECLARE_FUNCTION(execBotStartDogpile);
+    DECLARE_FUNCTION(execBotStopDogpile);
+    DECLARE_FUNCTION(execStartLavaMovement);
+    DECLARE_FUNCTION(execStartFillFloorMovement);
+    DECLARE_FUNCTION(execBringDownWall);
+    DECLARE_FUNCTION(execCheatMountExitVan);
 
 private:
     static void InitCheatManagerHK(UFortCheatManager* This);

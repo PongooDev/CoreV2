@@ -8,14 +8,22 @@
 #include "AI/Navigation/NavigationSystem.h"
 #include "Algo/Sort.h"
 #include "Athena/AI/AthenaNavSystem.h"
+#include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/AI/FortAthenaAIBotCustomizationData.h"
 #include "Athena/AI/FortAthenaAISpawnerData.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
+#include "Athena/AthenaBigBaseWall.h"
+#include "Athena/AthenaFillFloor.h"
 #include "Athena/AthenaMarkerComponent.h"
+#include "Athena/FortAthenaExitCraft.h"
 #include "Athena/FortAthenaMapInfo.h"
 #include "Athena/FortGameModeAthena.h"
+#include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
+#include "Athena/FortPlaylistAthena.h"
+#include "Athena/Mutators/FortAthenaMutator_Barrier.h"
 #include "Athena/Mutators/FortAthenaMutator_Bots.h"
+#include "Athena/Mutators/FortAthenaMutator_Fill.h"
 #include "Athena/Mutators/FortAthenaMutator_SpawningPolicyData.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/FortSafeZoneIndicator.h"
@@ -72,6 +80,7 @@
 #include "Misc/CString.h"
 #include "Misc/Optional.h"
 #include "Misc/Parse.h"
+#include "Minigame/FortMinigame.h"
 #include "Missions/FortMission.h"
 #include "Missions/FortMissionForceSuccessParams.h"
 #include "Missions/FortMissionInfo.h"
@@ -948,6 +957,9 @@ static constexpr FCoreCheat CoreCheats[] = {
     { L"World", L"Summon", L"summon <class>", L"spawn an actor", ECheatMode::Both },
     { L"World", nullptr, L"spawnactor <class | path | LF_name | mesh path> [scale]", L"spawn an actor, an LF_ plot or a static mesh (spawn)", ECheatMode::Both },
     { L"World", nullptr, L"spawnbot [count]", L"Phoebe bots around you, 50 at most (bot; 11.00+)", ECheatMode::BattleRoyale },
+    { L"World", L"BotFillUp", L"botfillup <players>", L"bots until so many are in the match (11.00+)", ECheatMode::BattleRoyale },
+    { L"World", L"BotSpectate", L"botspectate [name | stop]", L"watch a bot, the next without a name", ECheatMode::BattleRoyale },
+    { L"World", L"BotStartDogpile", L"botstartdogpile", L"bots come to where you stand (botstopdogpile)", ECheatMode::BattleRoyale },
     { L"World", nullptr, L"spawnai [name]", L"a henchman, boss or other AI where you look, by its name or AI spawner data (alone: list some; 12.00+)", ECheatMode::BattleRoyale },
     { L"World", nullptr, L"copytargetpath [class | mesh | name]", L"copy what you look at", ECheatMode::Both },
     { L"World", L"Slomo", L"slomo <speed>", L"game speed, for everyone", ECheatMode::Both },
@@ -959,6 +971,12 @@ static constexpr FCoreCheat CoreCheats[] = {
     { L"World", L"MakeBuildingActorsGod", L"makebuildingactorsgod", L"buildings can't be damaged, toggles", ECheatMode::Both },
     { L"World", L"KillPawns", L"killpawns [class]", L"kill every pawn", ECheatMode::Both },
     { L"World", L"SimulateLoot", L"simulateloot <group> <tier> <level>", L"roll a loot group", ECheatMode::Both },
+    { L"Match", L"SwitchTeam", L"switchteam", L"to the next team", ECheatMode::BattleRoyale },
+    { L"Match", L"AthenaForceVictory", L"athenaforcevictory <1 | 0>", L"end the match, your team wins (1) or loses (0)", ECheatMode::BattleRoyale },
+    { L"Match", L"StartMinigame", L"startminigame", L"start your island's game", ECheatMode::BattleRoyale },
+    { L"Match", L"StartLavaMovement", L"startlavamovement", L"The Floor Is Lava: the lava rises (startfillfloormovement)", ECheatMode::BattleRoyale },
+    { L"Match", L"BringDownWall", L"bringdownwall", L"Food Fight: the barrier comes down", ECheatMode::BattleRoyale },
+    { L"Match", L"CheatMountExitVan", L"cheatmountexitvan", L"The Getaway: to the nearest van", ECheatMode::BattleRoyale },
     { L"Storm", L"SetSafeZoneLocationToPlayer", L"safezonelocationtoplayer", L"storm closes on you", ECheatMode::BattleRoyale },
     { L"Storm", L"SetSafeZoneRadius", L"safezoneradius <radius>", L"storm circle radius", ECheatMode::BattleRoyale },
     { L"Save the World", L"SpawnAIGroup", L"spawnaigroup <group>", L"spawn husks", ECheatMode::SaveTheWorld },
@@ -8582,6 +8600,414 @@ void UFortCheatManager::Teleport()
 #endif
 }
 
+#if WITH_SERVER_CODE
+static uint8_t TeamOf(AController* Controller)
+{
+    AFortPlayerStateAthena* const PlayerState = Controller ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
+    return PlayerState ? static_cast<uint8_t>(PlayerState->TeamIndex) : 0;
+}
+
+// The match's Epic bots still in it.
+static TArray<AFortAthenaAIBotController*> AliveBotsOf(AFortGameModeAthena* GameMode)
+{
+    TArray<AFortAthenaAIBotController*> Bots;
+    if (GameMode && AFortGameModeAthena::HasAliveBots())
+    {
+        for (AFortAthenaAIBotController* const Bot : static_cast<const TArray<AFortAthenaAIBotController*>&>(GameMode->AliveBots))
+        {
+            if (LivePawnOf(reinterpret_cast<AController*>(Bot)))
+            {
+                Bots.Add(Bot);
+            }
+        }
+    }
+    return Bots;
+}
+
+// AFortGameModeAthena::GetCurrent for a Battle Royale match, not a Creative island: its games end and fill up their own way.
+static AFortGameModeAthena* BattleRoyaleMatchOf(AFortPlayerController* PlayerController)
+{
+    UWorld* const World = PlayerController ? PlayerController->GetWorld() : nullptr;
+    return World && !AFortPlayerControllerAthena::IsCreativeMatch(reinterpret_cast<UObject*>(World)) ? AFortGameModeAthena::GetCurrent(PlayerController) : nullptr;
+}
+#endif
+
+// The cheats from here to CheatMountExitVan are empty (#1260; 14.40: the shared execs 0xA8CA20,
+// 0x1333350, 0x135AFD0, and 0xA8CC00, which only frees its string). Each does what its name says through the
+// game's own function for it: best guesses, as no build shows Epic's.
+
+void UFortCheatManager::SwitchTeam()
+{
+#if WITH_SERVER_CODE
+    AFortPlayerController* const PlayerController = GetPlayerController();
+    AFortGameModeAthena* const GameMode = BattleRoyaleMatchOf(PlayerController);
+    AFortGameStateAthena* const GameState = GameMode ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GameMode->GetWorld()->GetGameState())) : nullptr;
+    UFortPlaylistAthena* const Playlist = GameState && AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;
+    if (!Playlist || !UFortPlaylist::HasDefaultFirstTeam() || !UFortPlaylist::HasDefaultLastTeam()
+        || !Finder::ResolveAttemptChangeTeamLive(FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerControllerAthena:ServerSetTeam")))
+    {
+        Reply(TEXT("SwitchTeam needs a Battle Royale match with teams"));
+        return;
+    }
+    const uint8_t First = Playlist->DefaultFirstTeam;
+    const uint8_t Last = Playlist->DefaultLastTeam;
+    const uint8_t Team = TeamOf(PlayerController);
+    if (First >= Last || !LivePawnOf(PlayerController))
+    {
+        Reply(First >= Last ? TEXT("This playlist has no other team") : TEXT("You can only switch teams while you're in the match"));
+        return;
+    }
+    const uint8_t NewTeam = Team < First || Team >= Last ? First : static_cast<uint8_t>(Team + 1);
+    UFortKismetLibrary::ChangeTeam(reinterpret_cast<AActor*>(PlayerController), nullptr, NewTeam, FGameplayTagContainer());
+    const uint8_t Now = TeamOf(PlayerController);
+    Reply(Now == NewTeam ? FString::Printf(TEXT("You are on team %d now (it was %d; teams %d to %d)"), Now, Team, First, Last)
+                         : FString::Printf(TEXT("The game didn't let you change to team %d"), NewTeam));
+#endif
+}
+
+void UFortCheatManager::AthenaForceVictory(bool bVictory)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerController* const PlayerController = GetPlayerController();
+    AFortGameModeAthena* const GameMode = BattleRoyaleMatchOf(PlayerController);
+    if (!GameMode || !AFortGameModeAthena::HasAlivePlayers())
+    {
+        Reply(TEXT("AthenaForceVictory needs a Battle Royale match"));
+        return;
+    }
+    const uint8_t Team = TeamOf(PlayerController);
+    TArray<uint8_t> Winners;
+    if (bVictory)
+    {
+        Winners.Add(Team);
+    }
+    else
+    {
+        TArray<AController*> Others;
+        for (AFortPlayerControllerAthena* const Player : static_cast<const TArray<AFortPlayerControllerAthena*>&>(GameMode->AlivePlayers))
+        {
+            Others.Add(reinterpret_cast<AController*>(Player));
+        }
+        for (AFortAthenaAIBotController* const Bot : AliveBotsOf(GameMode))
+        {
+            Others.Add(reinterpret_cast<AController*>(Bot));
+        }
+        const int32_t Winner = Others.IndexOfByPredicate([Team](AController* Other) { return Other && TeamOf(Other) != Team; });
+        if (Winner != INDEX_NONE)
+        {
+            Winners.Add(TeamOf(Others[Winner]));
+        }
+    }
+    const int32_t WinningTeam = Winners.Num() > 0 ? static_cast<int32_t>(Winners[0]) : 0;
+    if (!GameMode->EndMatchForTeams(Winners))
+    {
+        Reply(TEXT("The match can't be ended (it's over already, or this build has no way to)"));
+        return;
+    }
+    UE_LOG(LogFortCheats, Log, TEXT("AthenaForceVictory: %s ends the match, team %d wins"), *GetNameSafe(PlayerController), WinningTeam);
+    Reply(bVictory ? FString(TEXT("Your team wins the match")) : WinningTeam ? FString::Printf(TEXT("Your team loses the match to team %d"), WinningTeam) : FString(TEXT("Your team loses the match")));
+#endif
+}
+
+void UFortCheatManager::AthenaForceVictory_Delayed(bool bVictory, float DelayTime)
+{
+#if WITH_SERVER_CODE
+    AFortGameModeAthena* const GameMode = BattleRoyaleMatchOf(GetPlayerController());
+    if (DelayTime <= 0.0f || !GameMode)
+    {
+        AthenaForceVictory(bVictory);
+        return;
+    }
+    FTimerHandle Handle;
+    GameMode->GetWorld()->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakThis = TWeakObjectPtr<UFortCheatManager>(this), bVictory]()
+    {
+        if (UFortCheatManager* const This = WeakThis.Get())
+        {
+            This->AthenaForceVictory(bVictory);
+        }
+    }), DelayTime, false);
+    Reply(FString::Printf(TEXT("The match ends in %.0f s"), DelayTime));
+#endif
+}
+
+void UFortCheatManager::StartMinigame()
+{
+#if WITH_SERVER_CODE
+    AFortPlayerControllerAthena* const PlayerController = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(GetPlayerController()));
+    AFortMinigame* const Minigame = PlayerController ? PlayerController->GetMinigame() : nullptr;
+    UFunction* const Function = Minigame ? AFortMinigame::FindStaticFunction_StartMinigame() : nullptr;
+    if (!Function)
+    {
+        Reply(TEXT("You aren't on an island with a game to start"));
+        return;
+    }
+    // The build's own, intact (14.40).
+    Reflection::FParams Params(Function, true);
+    Params.Set(L"InstigatorPC", PlayerController);
+    Params.Call(reinterpret_cast<UObject*>(Minigame));
+    Reply(FString::Printf(TEXT("%s asked to start"), *Minigame->GetName()));
+#endif
+}
+
+void UFortCheatManager::BotFillUp(int32_t Amount)
+{
+#if WITH_SERVER_CODE
+    AFortGameModeAthena* const GameMode = BattleRoyaleMatchOf(GetPlayerController());
+    if (Amount < 1 || !GameMode || !AFortGameModeAthena::HasAlivePlayers() || !AFortGameModeAthena::HasAliveBots())
+    {
+        Reply(Amount < 1 ? TEXT("Usage: botfillup <players>: Phoebe bots until so many players and bots are in the match")
+                         : TEXT("BotFillUp needs a Battle Royale match with Epic's player bots (11.00+)"));
+        return;
+    }
+    const int32_t Now = static_cast<const TArray<AFortPlayerControllerAthena*>&>(GameMode->AlivePlayers).Num() + static_cast<const TArray<AFortAthenaAIBotController*>&>(GameMode->AliveBots).Num();
+    if (Now >= Amount)
+    {
+        Reply(FString::Printf(TEXT("There are %d players and bots already"), Now));
+        return;
+    }
+    // SpawnBot says how many came, 50 at most.
+    SpawnBot(FString::Printf(TEXT("%d"), Amount - Now));
+#endif
+}
+
+void UFortCheatManager::BotSpectate(const FString& BotCommand)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerController* const PlayerController = GetPlayerController();
+    const TArray<AFortAthenaAIBotController*> Bots = AliveBotsOf(BattleRoyaleMatchOf(PlayerController));
+    const FString Name = JoinedName(BotCommand);
+    if (Name.Equals(TEXT("stop"), ESearchCase::IgnoreCase) || Name.Equals(TEXT("off"), ESearchCase::IgnoreCase))
+    {
+        APawn* const Pawn = PlayerController ? PlayerController->GetPawn() : nullptr;
+        if (PlayerController)
+        {
+            PlayerController->SetViewTargetWithBlend(Pawn ? reinterpret_cast<AActor*>(Pawn) : reinterpret_cast<AActor*>(PlayerController));
+        }
+        Reply(TEXT("You see yourself again"));
+        return;
+    }
+    if (Bots.Num() == 0)
+    {
+        Reply(TEXT("No Phoebe bots are alive in this match (11.00+)"));
+        return;
+    }
+    int32_t Index = 0;
+    if (Name.IsEmpty())
+    {
+        const AActor* const Viewed = Natives::AController_GetViewTargetIndex >= 0 ? PlayerController->GetViewTarget() : nullptr;
+        const int32_t Current = Bots.IndexOfByPredicate([Viewed](AFortAthenaAIBotController* Bot) { return reinterpret_cast<const AActor*>(reinterpret_cast<AController*>(Bot)->GetPawn()) == Viewed; });
+        Index = (Current + 1) % Bots.Num();
+    }
+    else
+    {
+        Index = Bots.IndexOfByPredicate([&Name](AFortAthenaAIBotController* Bot) { return PlayerNameOf(reinterpret_cast<AController*>(Bot)).StartsWith(*Name, ESearchCase::IgnoreCase); });
+        if (Index == INDEX_NONE)
+        {
+            Reply(FString::Printf(TEXT("No living bot's name starts with '%s'"), *Name));
+            return;
+        }
+    }
+    AController* const Bot = reinterpret_cast<AController*>(Bots[Index]);
+    // The player keeps their pawn, and their camera comes back to it when the bot's is gone.
+    if (!PlayerController->SetViewTargetWithBlend(reinterpret_cast<AActor*>(Bot->GetPawn())))
+    {
+        Reply(TEXT("This build can't move your camera"));
+        return;
+    }
+    Reply(FString::Printf(TEXT("You watch %s (%d of %d; botspectate: the next one, botspectate stop: yourself). Your own pawn stays where it is"), *PlayerNameOf(Bot), Index + 1, Bots.Num()));
+#endif
+}
+
+#if WITH_SERVER_CODE
+// One dogpile a match, whoever asked last.
+static FTimerHandle DogpileTimer;
+static TWeakObjectPtr<UWorld> DogpileWorld;
+
+static bool ClearDogpile()
+{
+    UWorld* const World = DogpileWorld.Get();
+    if (World)
+    {
+        World->GetTimerManager().ClearTimer(DogpileTimer);
+    }
+    DogpileWorld = nullptr;
+    return World != nullptr;
+}
+#endif
+
+void UFortCheatManager::BotStartDogpile()
+{
+#if WITH_SERVER_CODE
+    // Epic's likely sent AFortPlayerControllerAthena::ClientBotStartDogpile (DogpilePosition) to its automated clients, which
+    // no one here has: the match's own bots hear of the player there, as of a fight, until told to stop.
+    AFortPlayerController* const PlayerController = GetPlayerController();
+    APawn* const Pawn = LivePawnOf(PlayerController);
+    AFortGameModeAthena* const GameMode = BattleRoyaleMatchOf(PlayerController);
+    const int32_t NumBots = AliveBotsOf(GameMode).Num();
+    if (!Pawn || NumBots == 0 || !AFortAthenaAIBotController::HasQueueStim())
+    {
+        Reply(Pawn ? TEXT("No Phoebe bots to call in this match (11.00+)") : TEXT("You have no pawn for the bots to come to"));
+        return;
+    }
+    ClearDogpile();
+    const auto CallBots = [WeakPlayer = TWeakObjectPtr<AFortPlayerController>(PlayerController), Location = Pawn->GetTransform().GetLocation()]()
+    {
+        AFortPlayerController* const Player = WeakPlayer.Get();
+        APawn* const Target = LivePawnOf(Player);
+        if (!Target)
+        {
+            return;
+        }
+        const uint8_t Team = TeamOf(Player);
+        for (AFortAthenaAIBotController* const Bot : AliveBotsOf(BattleRoyaleMatchOf(Player)))
+        {
+            if (TeamOf(reinterpret_cast<AController*>(Bot)) != Team)
+            {
+                Bot->QueueStim(reinterpret_cast<AActor*>(Target), Location, FVector(), EStimType::GetEnemy(), 1.0f, FName());
+            }
+        }
+    };
+    // Core's rate: a bot forgets what it hears of once.
+    constexpr float CallInterval = 5.0f;
+    CallBots();
+    DogpileWorld = GameMode->GetWorld();
+    GameMode->GetWorld()->GetTimerManager().SetTimer(DogpileTimer, FTimerDelegate::CreateLambda(CallBots), CallInterval, true);
+    Reply(FString::Printf(TEXT("%d bots are called to where you stand (botstopdogpile ends it)"), NumBots));
+#endif
+}
+
+void UFortCheatManager::BotStopDogpile()
+{
+#if WITH_SERVER_CODE
+    Reply(ClearDogpile() ? TEXT("The bots go their own way again") : TEXT("No dogpile is on"));
+#endif
+}
+
+#if WITH_SERVER_CODE
+// ABuildingFillFloor::StartMovement where the build has it as a UFunction (11.31; 14.40 0x2F2A0B0). False for a floor on
+// its way already.
+static bool StartFillFloor(AActor* Floor)
+{
+    UObject* const Object = reinterpret_cast<UObject*>(Floor);
+    UFunction* const Function = Object->FindFunction(FName(L"StartMovement", FNAME_Find));
+    const UBoolProperty* const Moving = Cast<UBoolProperty>(Object->GetClass()->FindPropertyByName(FName(L"bIsMoving", FNAME_Find)));
+    if (!Function || (Moving && Moving->GetPropertyValue(Moving->ContainerPtrToValuePtr<uint8_t>(Object))))
+    {
+        return false;
+    }
+    return Reflection::FParams(Function, true).Call(Object);
+}
+#endif
+
+void UFortCheatManager::StartLavaMovement()
+{
+#if WITH_SERVER_CODE
+    AFortPlayerController* const PlayerController = GetPlayerController();
+    UClass* const MutatorClass = AFortAthenaMutator_Fill::StaticClass();
+    int32_t Started = 0;
+    int32_t Floors = 0;
+    for (AActor* const Actor : PlayerController && MutatorClass ? UGameplayStatics::GetAllActorsOfClass(PlayerController, MutatorClass) : TArray<AActor*>())
+    {
+        AFortAthenaMutator_Fill* const Mutator = Cast<AFortAthenaMutator_Fill>(reinterpret_cast<UObject*>(Actor));
+        AActor* const Lava = Mutator ? reinterpret_cast<AActor*>(static_cast<AAthenaFillFloor*>(Mutator->LavaFloor)) : nullptr;
+        if (!Lava)
+        {
+            continue;
+        }
+        ++Floors;
+        if (StartFillFloor(Lava))
+        {
+            ++Started;
+            continue;
+        }
+        // A build without that UFunction (8.51): the mutator's own, which starts its floor in the storm's phase (14.40 0x22109E0).
+        UFunction* const OnGamePhaseChanged = AFortAthenaMutator_Fill::FindStaticFunction_OnGamePhaseChanged();
+        if (OnGamePhaseChanged && !reinterpret_cast<UObject*>(Lava)->FindFunction(FName(L"StartMovement", FNAME_Find)))
+        {
+            Reflection::FParams Params(OnGamePhaseChanged, true);
+            Params.Set(L"GamePhase", static_cast<uint8_t>(EAthenaGamePhase::GetSafeZones()));
+            Started += Params.Call(reinterpret_cast<UObject*>(Mutator)) ? 1 : 0;
+        }
+    }
+    Reply(Floors == 0 ? TEXT("There's no lava in this match (The Floor Is Lava)") : Started > 0 ? TEXT("The lava starts to rise") : TEXT("The lava is rising already"));
+#endif
+}
+
+void UFortCheatManager::StartFillFloorMovement()
+{
+#if WITH_SERVER_CODE
+    // Any ABuildingFillFloor, not only The Floor Is Lava's.
+    AFortPlayerController* const PlayerController = GetPlayerController();
+    UClass* const FloorClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.BuildingFillFloor");
+    int32_t Started = 0;
+    int32_t Floors = 0;
+    for (AActor* const Floor : PlayerController && FloorClass ? UGameplayStatics::GetAllActorsOfClass(PlayerController, FloorClass) : TArray<AActor*>())
+    {
+        ++Floors;
+        Started += StartFillFloor(Floor) ? 1 : 0;
+    }
+    Reply(Floors == 0 ? FString(TEXT("There's no rising floor in this match")) : FString::Printf(TEXT("%d of %d floors start to rise"), Started, Floors));
+#endif
+}
+
+void UFortCheatManager::BringDownWall()
+{
+#if WITH_SERVER_CODE
+    AFortPlayerController* const PlayerController = GetPlayerController();
+    AFortGameModeAthena* const GameMode = BattleRoyaleMatchOf(PlayerController);
+    UClass* const MutatorClass = AFortAthenaMutator_Barrier::StaticClass();
+    bool bWall = false;
+    bool bDown = false;
+    for (AActor* const Actor : GameMode && MutatorClass ? UGameplayStatics::GetAllActorsOfClass(PlayerController, MutatorClass) : TArray<AActor*>())
+    {
+        AFortAthenaMutator_Barrier* const Mutator = Cast<AFortAthenaMutator_Barrier>(reinterpret_cast<UObject*>(Actor));
+        bWall = bWall || (Mutator && static_cast<AAthenaBigBaseWall*>(Mutator->BigBaseWall));
+        bDown = (Mutator && Mutator->BringDownWall(GameMode)) || bDown;
+    }
+    Reply(!bWall ? TEXT("There's no barrier in this match (Food Fight)") : bDown ? TEXT("The barrier comes down") : TEXT("The barrier is down already, or can't be brought down here"));
+#endif
+}
+
+void UFortCheatManager::CheatMountExitVan()
+{
+#if WITH_SERVER_CODE
+    // The van takes no one by itself: The Getaway's mutator lets a team in once its jewel's carrier is at a waiting van
+    // (AFortAthenaMutator_Heist's tick, 7.40 0x11DB0D0). Best guess: the player next to the nearest van, for that to run.
+    AFortPlayerController* const PlayerController = GetPlayerController();
+    APawn* const Pawn = LivePawnOf(PlayerController);
+    if (!Pawn)
+    {
+        Reply(TEXT("You have no pawn to put in the van"));
+        return;
+    }
+    const FVector Location = Pawn->GetTransform().GetLocation();
+    AActor* Nearest = nullptr;
+    float NearestDistance = 0.0f;
+    for (AActor* const Van : AFortAthenaExitCraft::StaticClass() ? UGameplayStatics::GetAllActorsOfClass(PlayerController, AFortAthenaExitCraft::StaticClass()) : TArray<AActor*>())
+    {
+        const float Distance = (Van->GetTransform().GetLocation() - Location).Size();
+        if (!Nearest || Distance < NearestDistance)
+        {
+            Nearest = Van;
+            NearestDistance = Distance;
+        }
+    }
+    if (!Nearest)
+    {
+        Reply(TEXT("There's no getaway van on the island now (The Getaway)"));
+        return;
+    }
+    const float Yaw = Nearest->GetActorRotation().Yaw;
+    if (!TeleportNextTo(Pawn, Nearest, 200.0f, Yaw, Yaw + 180.0f))
+    {
+        Reply(TEXT("There's no room at the van"));
+        return;
+    }
+    PlayerController->ClientSetLocation(Pawn->GetTransform().GetLocation(), PlayerController->GetControlRotation());
+    Reply(TEXT("You're at the van: it takes your team in when you carry the jewel and it's waiting"));
+#endif
+}
+
 void UFortCheatManager::DBNO()
 {
 #if WITH_SERVER_CODE
@@ -8813,6 +9239,107 @@ DEFINE_FUNCTION(UFortCheatManager::execMakeBuildingActorsGod)
     P_FINISH;
     P_NATIVE_BEGIN;
     static_cast<UFortCheatManager*>(Context)->MakeBuildingActorsGod();
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortCheatManager::execSwitchTeam)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortCheatManager*>(Context)->SwitchTeam();
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortCheatManager::execAthenaForceVictory)
+{
+    P_GET_UBOOL(Z_Param_bVictory);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortCheatManager*>(Context)->AthenaForceVictory(Z_Param_bVictory);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortCheatManager::execAthenaForceVictory_Delayed)
+{
+    P_GET_UBOOL(Z_Param_bVictory);
+    P_GET_PROPERTY(UFloatProperty, Z_Param_DelayTime);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortCheatManager*>(Context)->AthenaForceVictory_Delayed(Z_Param_bVictory, Z_Param_DelayTime);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortCheatManager::execStartMinigame)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortCheatManager*>(Context)->StartMinigame();
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortCheatManager::execBotFillUp)
+{
+    P_GET_PROPERTY(UIntProperty, Z_Param_Amount);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortCheatManager*>(Context)->BotFillUp(Z_Param_Amount);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortCheatManager::execBotSpectate)
+{
+    P_GET_PROPERTY(UStrProperty, Z_Param_BotCommand);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortCheatManager*>(Context)->BotSpectate(Z_Param_BotCommand);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortCheatManager::execBotStartDogpile)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortCheatManager*>(Context)->BotStartDogpile();
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortCheatManager::execBotStopDogpile)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortCheatManager*>(Context)->BotStopDogpile();
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortCheatManager::execStartLavaMovement)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortCheatManager*>(Context)->StartLavaMovement();
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortCheatManager::execStartFillFloorMovement)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortCheatManager*>(Context)->StartFillFloorMovement();
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortCheatManager::execBringDownWall)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortCheatManager*>(Context)->BringDownWall();
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortCheatManager::execCheatMountExitVan)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortCheatManager*>(Context)->CheatMountExitVan();
     P_NATIVE_END;
 }
 
@@ -9062,6 +9589,19 @@ TArray<TTuple<UFunction*, FNativeFuncPtr, const wchar_t*>> UFortCheatManager::Re
         MakeTuple(FindStaticFunction_ToggleInvincibleCornerstones(), &execToggleInvincibleCornerstones, L"UFortCheatManager::ToggleInvincibleCornerstones"),
         MakeTuple(FindStaticFunction_SetCapturePercentage(), &execSetCapturePercentage, L"UFortCheatManager::SetCapturePercentage"),
         MakeTuple(FindStaticFunction_CountPlayerBuiltBuildingActors(), &execCountPlayerBuiltBuildingActors, L"UFortCheatManager::CountPlayerBuiltBuildingActors"),
+        // #1260: 14.40's are empty, and every build's use the execs its other empty cheats share (7.40 to 15.10).
+        MakeTuple(FindStaticFunction_SwitchTeam(), &execSwitchTeam, L"UFortCheatManager::SwitchTeam"),
+        MakeTuple(FindStaticFunction_AthenaForceVictory(), &execAthenaForceVictory, L"UFortCheatManager::AthenaForceVictory"),
+        MakeTuple(FindStaticFunction_AthenaForceVictory_Delayed(), &execAthenaForceVictory_Delayed, L"UFortCheatManager::AthenaForceVictory_Delayed"),
+        MakeTuple(FindStaticFunction_StartMinigame(), &execStartMinigame, L"UFortCheatManager::StartMinigame"),
+        MakeTuple(FindStaticFunction_BotFillUp(), &execBotFillUp, L"UFortCheatManager::BotFillUp"),
+        MakeTuple(FindStaticFunction_BotSpectate(), &execBotSpectate, L"UFortCheatManager::BotSpectate"),
+        MakeTuple(FindStaticFunction_BotStartDogpile(), &execBotStartDogpile, L"UFortCheatManager::BotStartDogpile"),
+        MakeTuple(FindStaticFunction_BotStopDogpile(), &execBotStopDogpile, L"UFortCheatManager::BotStopDogpile"),
+        MakeTuple(FindStaticFunction_StartLavaMovement(), &execStartLavaMovement, L"UFortCheatManager::StartLavaMovement"),
+        MakeTuple(FindStaticFunction_StartFillFloorMovement(), &execStartFillFloorMovement, L"UFortCheatManager::StartFillFloorMovement"),
+        MakeTuple(FindStaticFunction_BringDownWall(), &execBringDownWall, L"UFortCheatManager::BringDownWall"),
+        MakeTuple(FindStaticFunction_CheatMountExitVan(), &execCheatMountExitVan, L"UFortCheatManager::CheatMountExitVan"),
     };
 }
 

@@ -11,6 +11,7 @@ class AAthenaFillFloor;
 class AFortAthenaMutator_Fill : public AInfo
 {
     DefineUnrealClass(AFortAthenaMutator_Fill, FortniteGame)
+    DefineUFunction(OnGamePhaseChanged)
 
 public:
     DefineUProperty(AAthenaFillFloor*, LavaFloor)

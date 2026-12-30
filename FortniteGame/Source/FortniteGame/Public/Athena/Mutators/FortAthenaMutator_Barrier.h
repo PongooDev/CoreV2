@@ -60,6 +60,7 @@ class AFortAthenaMutator_Barrier : public AInfo
 {
     DefineUnrealClass(AFortAthenaMutator_Barrier, FortniteGame)
     DefineUFunction(CheckHealthThreshold)
+    DefineUFunction(OnGamePhaseStepChanged)
 
 public:
     DefineUProperty(UClass*, BigBaseWallClass)
@@ -116,6 +117,8 @@ public:
     // (WinningTeam, which the mutator's own game mode tick then places and ends the match with), and every client is
     // told (EventId 3, the losing team: "Your team's mascot has been destroyed -- game over!" for it).
     void OnObjectiveDestroyed(AAthenaBarrierObjective* Objective);
+    // Core's, for the cheat of that name: the wall falls now. False when it is down or on its way, or there is none.
+    bool BringDownWall(AFortGameModeAthena* GameMode);
     // The wall starts to fall: GameMsg_WallComingDown (EventId 1).
     void OnWallStartingToComeDown();
     // 21.40's OnWallIsDown: GameMsg_WallDown (EventId 2), and the mascots can be damaged from now on.

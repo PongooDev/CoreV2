@@ -64,6 +64,8 @@ public:
     // Endgame: the villains are VillainTeamNum past it).
     DefineUProperty(uint8_t, DefaultFirstTeam)
     static bool HasDefaultFirstTeam() { return Member_DefaultFirstTeam.IsAvailable(); }
+    DefineUProperty(uint8_t, DefaultLastTeam)
+    static bool HasDefaultLastTeam() { return Member_DefaultLastTeam.IsAvailable(); }
     // EFriendlyFireType: Off 0, On 1.
     DefineUProperty(uint8_t, FriendlyFireType)
     static bool HasFriendlyFireType() { return Member_FriendlyFireType.IsAvailable(); }

@@ -10,6 +10,7 @@
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/Mutators/FortAthenaMutator_Fill.h"
 #include "Building/BuildingStructuralSupportSystem.h"
+#include "Engine/CurveTable.h"
 #include "Components/SceneComponent.h"
 #include "Containers/UnrealString.h"
 #include "Engine/World.h"
@@ -24,6 +25,7 @@
 #include "Templates/Casts.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
+#include "UObject/ScriptInterface.h"
 #include "Logging/LogMacros.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
@@ -665,6 +667,50 @@ void AFortAthenaMutator_Barrier::OnObjectiveDestroyed(AAthenaBarrierObjective* O
     SendMutatorEvent(this, 3, static_cast<uint8_t>(Loser->TeamNum));
     UE_LOG(LogFort, Log, TEXT("Food Fight: team %s's mascot is destroyed, team %s wins%s"), *Loser->TeamNum.ToString(), *Winner.TeamNum.ToString(),
         bWinningTeamSet ? L"" : L" (WinningTeam wasn't found: the match won't end)");
+#endif
+}
+
+bool AFortAthenaMutator_Barrier::BringDownWall(AFortGameModeAthena* GameMode)
+{
+#if WITH_SERVER_CODE
+    AFortGameStateAthena* const GameState = GameStateOf(GameMode);
+    AAthenaBigBaseWall* const Wall = BigBaseWall;
+    UFunction* const Function = FindStaticFunction_OnGamePhaseStepChanged();
+    if (!GameState || !Wall || !Function || Wall->BarrierState != EBarrierState::GetBarrierUp())
+    {
+        return false;
+    }
+    // AAthenaBigBaseWall::SetWallDropTimer has no UFunction. Its one caller is the mutator's own OnGamePhaseStepChanged
+    // (14.40 0x21E08E0), when the storm shrinks in the circle before SafeZonePhaseWhenToBringDownWall, with
+    // TimeToBringDownWall (0: at once): asked with this circle as that one, and both put back after.
+    FScalableFloat& Phase = SafeZonePhaseWhenToBringDownWall;
+    FScalableFloat& Time = TimeToBringDownWall;
+    FCurveTableRowHandle& PhaseCurve = Phase.Curve;
+    FCurveTableRowHandle& TimeCurve = Time.Curve;
+    const float OldPhase = Phase.Value;
+    const float OldTime = Time.Value;
+    UCurveTable* const OldPhaseTable = PhaseCurve.CurveTable;
+    UCurveTable* const OldTimeTable = TimeCurve.CurveTable;
+    Phase.Value = static_cast<float>(static_cast<uint8_t>(GameState->SafeZonePhase)) + 1.0f;
+    PhaseCurve.CurveTable = nullptr;
+    Time.Value = 0.0f;
+    TimeCurve.CurveTable = nullptr;
+    Reflection::FParams Params(Function, true);
+    // 7.40 and 8.51 take the step alone, 14.40 the game state's IFortSafeZoneInterface too, of which it only reads the object.
+    if (Function->FindPropertyByName(FName(L"SafeZoneInterface", FNAME_Find)))
+    {
+        Params.Set(L"SafeZoneInterface", FScriptInterface(reinterpret_cast<UObject*>(GameState), nullptr));
+    }
+    Params.Set(L"GamePhaseStep", static_cast<uint8_t>(EAthenaGamePhaseStep::GetStormShrinking()));
+    Params.Call(this);
+    Phase.Value = OldPhase;
+    PhaseCurve.CurveTable = OldPhaseTable;
+    Time.Value = OldTime;
+    TimeCurve.CurveTable = OldTimeTable;
+    // SetWallDropTimer waits 10 s at least where it is given a time.
+    return Wall->BarrierState != EBarrierState::GetBarrierUp() || Wall->TimeUntilWallComesDown > 0.0f;
+#else
+    return false;
 #endif
 }
 

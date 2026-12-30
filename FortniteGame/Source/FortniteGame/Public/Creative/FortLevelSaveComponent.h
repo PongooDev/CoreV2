@@ -337,6 +337,11 @@ public:
     // and FortVolumeActor21-22 (a code only).
     DefineOptionalUProperty(int32_t, LinkCodeNumberToAutoLoad)
     static bool HasLinkCodeNumberToAutoLoad() { return Member_LinkCodeNumberToAutoLoad.IsAvailable(); }
+    // Whether the hub keeps this island space for a featured island: the level gives it a place in CuratedLinkCodes, a
+    // player's own space keeps the class's -1.
+    bool IsFeaturedIslandSpace() const;
+    // Whether CuratedLinkCodes names any island (each featured space then loads one of them).
+    static bool HasFeaturedCodes();
     static bool HasCuratedHub() { return Member_bCuratedHub.IsAvailable(); }
     // Broadcast by OnPlotLoadComplete (11.00 CL-9562734 0x1752430, +0x180) with the load's result.
     DefineUProperty(FMulticastScriptDelegate, OnFinishedReadingCloudFiles)

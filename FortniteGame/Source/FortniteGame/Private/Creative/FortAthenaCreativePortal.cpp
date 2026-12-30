@@ -735,7 +735,39 @@ static bool IsFreeHubPortal(AFortAthenaCreativePortal* Portal, bool bFromAllPort
     {
         return false;
     }
-    return !bFromAllPortals || (!Portal->bIsPublishedPortal && !static_cast<AActor*>(Portal->DestinationActor));
+    // The hub's featured spaces aren't the players' (#1255), also while their rifts aren't marked as published ones yet.
+    // On 15.10 (CP_Island_GroupMaster) BGA_Featured05 and 06 have no console (bUseCodeEntryScreen off in
+    // the level), so a player given one couldn't pick an island at all.
+    const UFortLevelSaveComponent* const SaveComponent = GetLevelSaveComponent(Portal);
+    return !bFromAllPortals || (!Portal->bIsPublishedPortal && !static_cast<AActor*>(Portal->DestinationActor)
+        && !(SaveComponent && SaveComponent->IsFeaturedIslandSpace()));
+}
+
+// Core's: the rift for a player who finds none of the players' rifts free. Chapter 2's hub has six of them for sixteen
+// players; Epic's ReservePortal lets the others wait. A featured rift with no featured island to show and nobody on its
+// island serves them instead, one with a console first.
+static AFortAthenaCreativePortal* FindSpareFeaturedPortal(const TArray<AFortAthenaCreativePortal*>& Portals)
+{
+    AFortAthenaCreativePortal* Spare = nullptr;
+    if (UFortLevelSaveComponent::HasFeaturedCodes())
+    {
+        return nullptr;
+    }
+    for (AFortAthenaCreativePortal* Portal : Portals)
+    {
+        const UFortLevelSaveComponent* const SaveComponent = Portal && !Portal->bReturnToCreativeHub && !Portal->HasOwner() ? GetLevelSaveComponent(Portal) : nullptr;
+        if (!SaveComponent || !SaveComponent->IsFeaturedIslandSpace() || !SaveComponent->GetLoadedMnemonic().IsEmpty() || Portal->CurrentPopulation > 0)
+        {
+            continue;
+        }
+        const UProperty* const Screen = Portal->GetClass()->FindPropertyByName(FName(L"bUseCodeEntryScreen", FNAME_Find));
+        if (!Screen || !Screen->GetClass()->HasAnyCastFlag(CASTCLASS_UBoolProperty) || static_cast<const UBoolProperty*>(Screen)->GetPropertyValue_InContainer(Portal))
+        {
+            return Portal;
+        }
+        Spare = Spare ? Spare : Portal;
+    }
+    return Spare;
 }
 
 AFortCreativePortalManager* AFortCreativePortalManager::Get(const UObject* WorldContextObject)
@@ -870,6 +902,10 @@ AFortAthenaCreativePortal* AFortCreativePortalManager::ClaimPortal(AFortPlayerCo
             Portal = Candidate;
             break;
         }
+    }
+    if (!Portal && !bHasPortalLists)
+    {
+        Portal = FindSpareFeaturedPortal(AllPortals);
     }
     if (!Portal)
     {

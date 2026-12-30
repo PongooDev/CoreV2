@@ -2242,6 +2242,17 @@ static const TArray<FString>* FeaturedCodes()
     return &Codes;
 }
 
+bool UFortLevelSaveComponent::IsFeaturedIslandSpace() const
+{
+    return HasLinkCodeNumberToAutoLoad() && LinkCodeNumberToAutoLoad >= 0 && !(HasCuratedHub() && bCuratedHub);
+}
+
+bool UFortLevelSaveComponent::HasFeaturedCodes()
+{
+    const TArray<FString>* const Codes = FeaturedCodes();
+    return Codes && Codes->Num() > 0;
+}
+
 // Whether this is a curated hub that loads its plot definition with no title file.
 static bool UsesCuratedHubDefault(const UFortLevelSaveComponent* Component)
 {
@@ -2390,6 +2401,12 @@ static void LoadFeaturedIslandFallback(UFortLevelSaveComponent* Component)
     if (Component->bIsLoaded || !Codes || !UFortLevelSaveComponent::HasLinkCodeNumberToAutoLoad())
     {
         return;
+    }
+    // Its rift is a published island's with the build's own island too: BGA_IslandPortal shows the console a player enters a
+    // code at only on such a rift, or an owned one (PortalUsesCodeScreen), and no player is given it as theirs.
+    if (!AFortCreativePortalManager::HasPortalLists() && Component->IsFeaturedIslandSpace())
+    {
+        SetLinkedRiftsPublished(Component);
     }
     // A featured code again, by the space's index: what the component's BeginPlay does with its own (the mnemonic load
     // with the space's owner, none). A player can still put another island in through the rift's Enter Code.

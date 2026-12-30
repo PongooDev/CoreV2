@@ -251,6 +251,17 @@ void AFortAthenaMutator_Hydrogen::OnAllAdditionalPlaylistLevelsVisible()
             }
         }
     }
+    // Best guess, with the stripped set-up: the levels hold the points of all paths (14.60: some 80, 13 of them on a path), and
+    // nothing left in the build takes the others away. Their platforms stood all over the island, and CheckForStorm let them be
+    // captured inside the circle, though the mutator counts only its CapturePointActors.
+    int32_t NumRemoved = 0;
+    for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(this, AHydrogenObjectiveActor::StaticClass()))
+    {
+        if (Points.Num() > 0 && !Points.Contains(static_cast<AHydrogenObjectiveActor*>(Actor)) && !Nodes.Contains(Actor) && Actor->Destroy())
+        {
+            ++NumRemoved;
+        }
+    }
     CapturePointActors = Points;
     PutPlatformsInNavigation(Points);
     NonCapturePointActorsForPath = Others;
@@ -286,8 +297,8 @@ void AFortAthenaMutator_Hydrogen::OnAllAdditionalPlaylistLevelsVisible()
         }
     }
     OnInitialized.ProcessMulticastDelegate(nullptr);
-    UE_LOG(LogFortLTMHydrogen, Log, TEXT("Marvel Takeover: path %d of %d (%s), %d capture points, %d places of the storm circle, %d teams, %d points win"), PathIndex, Paths.Num(),
-        *PathTag.TagName.ToString(), Points.Num(), Nodes.Num(), NumTeams, static_cast<int32_t>(WinningScore));
+    UE_LOG(LogFortLTMHydrogen, Log, TEXT("Marvel Takeover: path %d of %d (%s), %d capture points (%d of other paths removed), %d places of the storm circle, %d teams, %d points win"), PathIndex, Paths.Num(),
+        *PathTag.TagName.ToString(), Points.Num(), NumRemoved, Nodes.Num(), NumTeams, static_cast<int32_t>(WinningScore));
 #endif
 }
 

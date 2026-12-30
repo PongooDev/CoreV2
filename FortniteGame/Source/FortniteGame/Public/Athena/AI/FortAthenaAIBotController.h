@@ -13,6 +13,7 @@ class AFortAthenaMutator_Cobalt;
 class AFortGameModeAthena;
 class AFortInventory;
 class AFortPawn;
+class AFortPickup;
 class AFortPlayerPawnAthena;
 class UFortAthenaAIBotInventoryItems;
 class UFortAthenaAIEvaluatorComponent;
@@ -119,7 +120,8 @@ public:
     // compiled-out drop (Core's name; 21.40 names none): the droppable items it gathered (bCanBeDropped and its drop
     // rule), the dead PlayerBotPawn and the bot's Inventory. Each item leaves the inventory as a pickup tossed onto the
     // floor around the body, as a player's death drop (AFortPlayerControllerAthena::DropInventoryOnDeath) does.
-    static void DropItemsOnDeath(const TArray<UFortWorldItem*>& Items, AFortPawn* DeadPawn, AFortInventory* InInventory);
+    // Returns the pickups.
+    static TArray<AFortPickup*> DropItemsOnDeath(const TArray<UFortWorldItem*>& Items, AFortPawn* DeadPawn, AFortInventory* InInventory);
     // IFortInventoryOwnerInterface::RemoveInventoryItem: the bot controller's slot (CL-9562734 interface +0x330, slot 0x17)
     // is the stripped `xor al, al; ret`, so a reload took no ammo and a used consumable stayed (and a weapon's or
     // consumable's use that asks for the removal failed). Restored as AFortAIPawn's: Count taken off the item's stack, the
@@ -356,6 +358,8 @@ private:
     static bool ExitAircraftCall(AFortAthenaAIBotController* This);
     static void RestartInAirPenaltyCall(UObject* DeathPenalty, AFortPlayerPawnAthena* BotPawn);
     static void DropItemsOnDeathCall(const TArray<UFortWorldItem*>* Items, AFortPawn* DeadPawn, AFortInventory* InInventory, int32_t Unused);
+    // 15.30's: OutPickups is the caller's empty array, which it frees.
+    static TArray<AFortPickup*>* DropItemsOnDeathReturningPickupsCall(TArray<AFortPickup*>* OutPickups, const TArray<UFortWorldItem*>* Items, AFortPawn* DeadPawn, AFortInventory* InInventory);
     static bool RemoveInventoryItemHK(void* InventoryOwner, const FGuid& ItemGuid, int32_t Count, bool bForceRemoveFromQuickBars, bool bForceRemoval);
     static inline ptrdiff_t InventoryOwnerInterfaceOffset = -1;
     static bool CreateInventoryHK(void* InventoryOwner);

@@ -32210,6 +32210,22 @@ bool Finder::ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable
                 {
                     ++Matches;
                     Found = Call;
+                    continue;
+                }
+                // 15.30 (CL-15341163 0x1DFCB50, call 0x1DFCD6D): the drop returns the pickups (lea rcx, [rbp+7], an empty array the
+                // caller frees), so every argument is one further on: mov r9, [r13+688h] (the inventory); ...; mov r8, [rbp+77h]
+                // (the pawn); lea rdx, [rbp-9] (the items); mov dword ptr [rsp+30h], -1; ...; mov dword ptr [rsp+28h], -1; ...; call.
+                bool bInventoryFourth = false;
+                for (uintptr_t At = Call - 0x40; At + 7 <= Call; ++At)
+                {
+                    bInventoryFourth = bInventoryFourth || ((Byte(At) & 0xFE) == 0x4C && Byte(At + 1) == 0x8B && (Byte(At + 2) & 0xF8) == 0x88 && Disp32(At + 3) == InventoryOffset);
+                }
+                if (bInventoryFourth && FindInstruction(Call - 0x30, Call, { 0xC7, 0x44, 0x24, 0x30, 0xFF, 0xFF, 0xFF, 0xFF }) && FindInstruction(Call - 0x30, Call, { 0xC7, 0x44, 0x24, 0x28, 0xFF, 0xFF, 0xFF, 0xFF })
+                    && FindInstruction(Call - 0x30, Call, { 0x4C, 0x8B, 0x45 }) && FindInstruction(Call - 0x30, Call, { 0x48, 0x8D, 0x55 }) && FindInstruction(Call - 0x10, Call, { 0x48, 0x8D, 0x4D }))
+                {
+                    ++Matches;
+                    Found = Call;
+                    Natives::bAFortAthenaAIBotController_DropItemsOnDeathReturnsPickups = true;
                 }
             }
         }

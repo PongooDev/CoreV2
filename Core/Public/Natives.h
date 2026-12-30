@@ -485,6 +485,8 @@ namespace Natives
     // that hands the droppable items it gathered, PlayerBotPawn and Inventory to the shared empty function.
     // Finder::ResolvePhoebeLootLive.
     inline uint8_t* AFortAthenaAIBotController_DropItemsOnDeathCall = nullptr;
+    // From 15.30 the call returns the pickups (TArray<AFortPickup*>, by its hidden first argument).
+    inline bool bAFortAthenaAIBotController_DropItemsOnDeathReturnsPickups = false;
     // 11.00+: the bot controller's check whether it wants an item, and the slot it goes in (OutSlot -1 for none or a stack
     // it tops up): 12.00 CL-11556442 0x1538590 (11.11 CL-10082788 0x10CC870). Its name isn't in the 21.40 PDB; Core's
     // best guess. The loot evaluator's EvaluateNearestLoots asks it for each pickup near the bot (on the bot's

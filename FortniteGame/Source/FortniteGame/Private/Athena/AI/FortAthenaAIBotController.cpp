@@ -3516,20 +3516,30 @@ void AFortAthenaAIBotController::DropItemsOnDeathCall(const TArray<UFortWorldIte
     }
 }
 
-void AFortAthenaAIBotController::DropItemsOnDeath(const TArray<UFortWorldItem*>& Items, AFortPawn* DeadPawn, AFortInventory* InInventory)
+TArray<AFortPickup*>* AFortAthenaAIBotController::DropItemsOnDeathReturningPickupsCall(TArray<AFortPickup*>* OutPickups, const TArray<UFortWorldItem*>* Items, AFortPawn* DeadPawn, AFortInventory* InInventory)
 {
+    if (Items && OutPickups)
+    {
+        *OutPickups = DropItemsOnDeath(*Items, DeadPawn, InInventory);
+    }
+    return OutPickups;
+}
+
+TArray<AFortPickup*> AFortAthenaAIBotController::DropItemsOnDeath(const TArray<UFortWorldItem*>& Items, AFortPawn* DeadPawn, AFortInventory* InInventory)
+{
+    TArray<AFortPickup*> Pickups;
 #if WITH_SERVER_CODE
     // The handler runs for every bot controller's pawn; Core's backport bots (8.20-10.40) drop theirs themselves.
     UWorld* const World = DeadPawn ? DeadPawn->GetWorld() : nullptr;
     if (!World || !InInventory || Items.Num() == 0 || !FCoreAthenaBotManager::HasNativePlayerBots())
     {
-        return;
+        return Pickups;
     }
     // A death on the warmup island drops nothing, as a player's (AFortPlayerControllerAthena::DropInventoryOnDeath).
     AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState()));
     if (!GameState || GameState->GamePhase <= EAthenaGamePhase::GetWarmup())
     {
-        return;
+        return Pickups;
     }
     const FVector DeathLocation = DeadPawn->GetTransform().GetLocation();
     const TArray<FVector> Spots = AFortPlayerControllerAthena::GetInventoryDropSpots(DeadPawn, DeathLocation, Items.Num());
@@ -3556,6 +3566,7 @@ void AFortAthenaAIBotController::DropItemsOnDeath(const TArray<UFortWorldItem*>&
         }
         else if (AFortPickup* const Pickup = AFortPickup::CreatePickup(World, *Copy, &DeathLocation))
         {
+            Pickups.Add(Pickup);
             Pickup->PawnWhoDroppedPickup = DeadPawn;
             if (Spots.Num() > 0)
             {
@@ -3579,6 +3590,7 @@ void AFortAthenaAIBotController::DropItemsOnDeath(const TArray<UFortWorldItem*>&
             Described.IsEmpty() ? L"none" : *Described);
     }
 #endif
+    return Pickups;
 }
 
 bool AFortAthenaAIBotController::ExitAircraftCall(AFortAthenaAIBotController* This)
@@ -3645,7 +3657,8 @@ void AFortAthenaAIBotController::HookCallSites()
         Finder::ResolveAthenaAIServiceLootLive();
         if (Natives::AFortAthenaAIBotController_DropItemsOnDeathCall)
         {
-            Hooks::RedirectCall(L"AFortAthenaAIBotController::DropItemsOnDeath", Natives::AFortAthenaAIBotController_DropItemsOnDeathCall, reinterpret_cast<void*>(&DropItemsOnDeathCall));
+            Hooks::RedirectCall(L"AFortAthenaAIBotController::DropItemsOnDeath", Natives::AFortAthenaAIBotController_DropItemsOnDeathCall,
+                Natives::bAFortAthenaAIBotController_DropItemsOnDeathReturnsPickups ? reinterpret_cast<void*>(&DropItemsOnDeathReturningPickupsCall) : reinterpret_cast<void*>(&DropItemsOnDeathCall));
         }
         // 8.51 and 10.40 (CL-9380822) have the service but no InteractContextInfo on the controller for its observer to read.
         if (Member_InteractContextInfo.IsAvailable())

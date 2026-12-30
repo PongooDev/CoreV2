@@ -11975,7 +11975,14 @@ bool Finder::ResolveGooseMutatorLive(ptrdiff_t SleepingPlanesOffset, ptrdiff_t P
     }
     const std::vector<uintptr_t> SeatRefs = Finder::StringRefs(L"[AFortAthenaMutator_Goose::SeatPlayer()] No vehicle, or sleeping vehicle, found! Spawning a new one");
     const uintptr_t SeatPlayer = SeatRefs.size() == 1 ? Finder::FunctionStart(SeatRefs[0]) : 0;
-    if (!IsInText(PlaylistLoaded) || !IsInText(VehicleDied) || !IsInText(VehicleStolen) || !IsInText(PhaseChanged) || !IsInText(SeatPlayer))
+    // 15.20 (CL-15070882) has no SeatPlayer, nor its call in FortGameStateAthena_OnClientPawnLoaded (slot 0x186, 0xEC3350).
+    void** const MutatorVTable = SeatRefs.empty() ? CdoVTable(ClassPath.c_str()) : nullptr;
+    int32_t PawnLoaded = -1;
+    for (const uintptr_t Reference : MutatorVTable ? Finder::StringRefs(L"[AFortAthenaMutator_Goose::FortGameStateAthena_OnClientPawnLoaded()] PlayerController [%s]") : std::vector<uintptr_t>())
+    {
+        PawnLoaded = PawnLoaded >= 0 ? PawnLoaded : FirstVTableIndex(MutatorVTable, Finder::FunctionStart(Reference));
+    }
+    if (!IsInText(PlaylistLoaded) || !IsInText(VehicleDied) || !IsInText(VehicleStolen) || !IsInText(PhaseChanged) || (!IsInText(SeatPlayer) && PawnLoaded < 0))
     {
         // 7.30 to 8.30 have the class while Air Royale was being made, without all of these.
         Log::Info(L"Finder: AFortAthenaMutator_Goose's natives not all in this build (OnPlaylistLoaded 0x{:X}, OnVehicleDied 0x{:X}, OnVehicleStolen 0x{:X}, OnGamePhaseChanged 0x{:X}, SeatPlayer 0x{:X})",
@@ -12014,7 +12021,7 @@ bool Finder::ResolveGooseMutatorLive(ptrdiff_t SleepingPlanesOffset, ptrdiff_t P
     }
     for (const uintptr_t Function : { PlaylistLoaded, VehicleDied, VehicleStolen, SeatPlayer })
     {
-        for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Function))
+        for (const auto& [Site, Target] : Function ? Finder::DecodedDirectCalls(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>())
         {
             if (Target == SpawnPlane && OutSites.NumSpawnPlaneCalls < static_cast<int32_t>(std::size(OutSites.SpawnPlaneCalls)))
             {
@@ -12023,6 +12030,18 @@ bool Finder::ResolveGooseMutatorLive(ptrdiff_t SleepingPlanesOffset, ptrdiff_t P
         }
     }
     OutSites.SpawnPlane = SpawnPlane;
+    // What SeatPlayer called, off OnVehicleStolen: GetPlaneForSquad(0), SpawnPlane when that finds none, then the plane's
+    // SetSquadId (15.20 0xEC6F82, 0xEC6F8F, 0xEC6FA0: mov rcx, rax; call). Both names are Core's.
+    for (size_t Call = 1; PawnLoaded >= 0 && Call + 1 < StolenCalls.size(); ++Call)
+    {
+        const uint8_t* const Code = reinterpret_cast<const uint8_t*>(StolenCalls[Call + 1].first);
+        if (StolenCalls[Call].second == SpawnPlane && Code[-3] == 0x48 && Code[-2] == 0x8B && Code[-1] == 0xC8 && IsInText(StolenCalls[Call - 1].second) && IsInText(StolenCalls[Call + 1].second))
+        {
+            OutSites.GetPlaneForSquad = StolenCalls[Call - 1].second;
+            OutSites.SetSquadId = StolenCalls[Call + 1].second;
+            OutSites.ClientPawnLoadedIndex = PawnLoaded;
+        }
+    }
 
     // The pickup timer: the function OnGamePhaseChanged binds whose one call to a stub has the world in rcx.
     int32_t PickupCalls = 0;
@@ -12101,9 +12120,39 @@ bool Finder::ResolveGooseMutatorLive(ptrdiff_t SleepingPlanesOffset, ptrdiff_t P
     }
     Log::Info(L"Finder: AFortAthenaMutator_Goose's plane spawn 0x{:X} is stripped, {} calls to it (OnPlaylistLoaded 0x{:X}, OnVehicleDied 0x{:X}, OnVehicleStolen 0x{:X}, SeatPlayer 0x{:X}); the pickup spawn call 0x{:X}, spawn info call 0x{:X}",
         SpawnPlane - Finder::ImageBase(), OutSites.NumSpawnPlaneCalls, PlaylistLoaded - Finder::ImageBase(), VehicleDied - Finder::ImageBase(), VehicleStolen - Finder::ImageBase(),
-        SeatPlayer - Finder::ImageBase(), OutSites.SpawnPickupCall ? reinterpret_cast<uintptr_t>(OutSites.SpawnPickupCall) - Finder::ImageBase() : 0,
+        SeatPlayer ? SeatPlayer - Finder::ImageBase() : 0, OutSites.SpawnPickupCall ? reinterpret_cast<uintptr_t>(OutSites.SpawnPickupCall) - Finder::ImageBase() : 0,
         OutSites.PickupSpawnInfoCall ? reinterpret_cast<uintptr_t>(OutSites.PickupSpawnInfoCall) - Finder::ImageBase() : 0);
+    if (OutSites.ClientPawnLoadedIndex >= 0)
+    {
+        Log::Info(L"Finder: AFortAthenaMutator_Goose's SeatPlayer is gone: FortGameStateAthena_OnClientPawnLoaded is slot 0x{:X}, a squad's plane 0x{:X}, the plane's squad setter 0x{:X}",
+            OutSites.ClientPawnLoadedIndex, OutSites.GetPlaneForSquad - Finder::ImageBase(), OutSites.SetSquadId - Finder::ImageBase());
+    }
     return true;
+}
+
+int32_t Finder::VehicleHasBeenEnteredSlot()
+{
+    // IFortVehicleInterface's getter of the bit OnPawnEnterSeat sets, two slots before IsAsleep (15.10 0xE1, 0x208DF30:
+    // movzx eax, byte ptr [rcx+0D7h]; and al, 1; ret, set at 0x209478A; 15.20 0xE2, 0x20A2620). IsAsleep's exec calls its own slot.
+    if (!Natives::UObject_GetInterfaceAddress)
+    {
+        Finder::ResolveSpottingLive(FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortSpottableActorInterface"));
+    }
+    UFunction* const IsAsleep = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortAthenaVehicle:IsAsleep");
+    const std::vector<int32_t> Calls = IsAsleep ? Finder::DecodedVirtualCallDisplacements(reinterpret_cast<uintptr_t>(IsAsleep->GetNativeFunc())) : std::vector<int32_t>();
+    UClass* const Interface = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortVehicleInterface");
+    UClass* const Vehicle = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAthenaVehicle");
+    UObject* const Default = Vehicle ? Vehicle->GetDefaultObject() : nullptr;
+    void* const Object = Default && Interface && Natives::UObject_GetInterfaceAddress ? Natives::UObject_GetInterfaceAddress(Default, Interface) : nullptr;
+    const int32_t Index = Calls.size() == 1 ? Calls[0] / 8 - 2 : -1;
+    const uintptr_t Getter = Object && Index >= 0 ? VTableEntry(*reinterpret_cast<void***>(Object), Index) : 0;
+    if (!IsInText(Getter) || Byte(Getter) != 0x0F || Byte(Getter + 1) != 0xB6 || Byte(Getter + 2) != 0x81 || Byte(Getter + 7) != 0x24 || Byte(Getter + 8) != 0x01 || Byte(Getter + 9) != 0xC3)
+    {
+        Log::Info(L"Finder: IFortVehicleInterface's \"has been entered\" getter not found (slot {})", Index);
+        return -1;
+    }
+    Log::Info(L"Finder: IFortVehicleInterface's \"has been entered\" getter is slot 0x{:X} (0x{:X})", Index, Getter - Finder::ImageBase());
+    return Index;
 }
 
 bool Finder::ResolveAshtonCanInteractWithGameObjectLive(ptrdiff_t VillainTeamNumOffset)

@@ -1670,6 +1670,24 @@ bool AFortAthenaVehicle::ForceSeatSinglePawn(AFortPlayerPawn* Pawn, int32_t Seat
     return Pawn && HasForceSeatSinglePawn() && CallVirtual<bool>(this, Natives::AFortAthenaVehicle_ForceSeatSinglePawnIndex, Pawn, SeatIdx);
 }
 
+static int32_t HasBeenEnteredIndex()
+{
+    static const int32_t Index = Finder::VehicleHasBeenEnteredSlot();
+    return Index;
+}
+
+bool AFortAthenaVehicle::CanTellIfEntered()
+{
+    return StaticClass() && HasBeenEnteredIndex() >= 0;
+}
+
+bool AFortAthenaVehicle::HasBeenEntered() const
+{
+    UClass* const VehicleInterface = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortVehicleInterface");
+    void* const Interface = CanTellIfEntered() ? Natives::UObject_GetInterfaceAddress(const_cast<AFortAthenaVehicle*>(this), VehicleInterface) : nullptr;
+    return Interface && CallVirtual<bool>(Interface, HasBeenEnteredIndex());
+}
+
 void AFortAthenaVehicle::OnExitVehicleHK(IFortVehicleInterface* This, AFortPawn* Pawn, int32_t SeatIdx)
 {
     if (const FOnExitVehicleFunction* Original = OnExitVehicleOGs.Find(*reinterpret_cast<void***>(This)))

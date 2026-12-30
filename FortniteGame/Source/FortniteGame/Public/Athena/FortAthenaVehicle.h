@@ -232,6 +232,10 @@ public:
     // False where it refused or the slot wasn't found (HasForceSeatSinglePawn).
     bool ForceSeatSinglePawn(AFortPlayerPawn* Pawn, int32_t SeatIdx);
     static bool HasForceSeatSinglePawn();
+    // Whether a pawn ever took a seat (IFortVehicleInterface's, unreflected; the name is Core's). False where the slot
+    // wasn't found (CanTellIfEntered).
+    bool HasBeenEntered() const;
+    static bool CanTellIfEntered();
 
     // 13.00+: the replicated DamageableParts (the Choppa's windows), whose server side the client builds strip.
     void SetupToggleableShapeCollision();

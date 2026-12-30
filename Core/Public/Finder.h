@@ -106,6 +106,10 @@ namespace Finder
         uint8_t* SpawnPickupCall = nullptr;
         // 15.10, whose timer has no spawn call left: its call that fills the spawn info in.
         uint8_t* PickupSpawnInfoCall = nullptr;
+        // 15.20, whose OnClientPawnLoaded no longer calls SeatPlayer: its slot (-1 before), and what SeatPlayer called.
+        int32_t ClientPawnLoadedIndex = -1;
+        uintptr_t GetPlaneForSquad = 0;
+        uintptr_t SetSquadId = 0;
     };
 
     // 8.50's Endgame mutator (AFortAthenaMutator_Ashton): the stripped calls left in its intact code. LeaderGiveCall: the
@@ -416,6 +420,8 @@ namespace Finder
     bool ResolveVehicleShareLive(void** InterfaceVTable);
     // AFortAthenaVehicle::ForceSeatSinglePawn(AFortPlayerPawn*, int32)'s slot, two after ForceSeatPawns. -1 when not found.
     int32_t VehicleForceSeatSinglePawnSlot();
+    // IFortVehicleInterface's getter of whether a pawn ever entered the vehicle. -1 when not found.
+    int32_t VehicleHasBeenEnteredSlot();
     // 13.00+: the vehicle's damageable parts (Natives::AFortAthenaVehicle_OnRep_DamageableParts, SetupToggleableShapeCollision's
     // and HandleDamaged's fuel leak check's slots, GetVehicleConfigs), from the reflected offset of DamageableParts.
     bool ResolveVehicleDamageableParts(ptrdiff_t DamageablePartsOffset);

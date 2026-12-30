@@ -10,6 +10,7 @@
 #include "UObject/Stack.h"
 #include "UObject/Class.h"
 
+class AController;
 class AFortAthenaVehicle;
 class AFortPlayerPawnAthena;
 class UClass;
@@ -54,7 +55,8 @@ struct FPlaneSquadInfoArray : public FFastArraySerializer
 // 14.30 moved it to the GooseRuntime module, with the planes' height (PlaneSpawnZHeight) and spacing
 // (PlaneSpawnOffsetFromPreviouslySpawnedPlane) as settings. 15.10 (CL-15014719) no longer reflects OnPlaylistLoaded and
 // OnGamePhaseChanged: they are overrides of the mutator base's (0xF6A150, slot 0x1D6; 0xF699F0, slot 0x1D4). SpawnPlane
-// (0xF6B220) is as stripped as before, and of the pickup timer's spawn (0xF6B3A0) not even the call is left.
+// (0xF6B220) is as stripped as before, and of the pickup timer's spawn (0xF6B3A0) not even the call is left. 15.20
+// (CL-15070882) has no SeatPlayer any more either: nobody was put in a plane.
 class AFortAthenaMutator_Goose : public AInfo
 {
     DefineMovedUnrealClass(AFortAthenaMutator_Goose, GooseRuntime, FortniteGame)
@@ -72,6 +74,14 @@ public:
     DefineUStructProperty(FScalableFloat, MaxNumOfAlivePickups)
     DefineOptionalUProperty(UClass*, PickupClass)
     DefineUProperty(UClass*, VehicleClass)
+    // What SeatPlayer reads (14.30+).
+    DefineUStructProperty(FScalableFloat, InitialRadius)
+    DefineUStructProperty(FScalableFloat, PlaneSpawnHeight)
+    DefineUStructProperty(FScalableFloat, PlaneSkyCapOffset)
+    DefineUStructProperty(FScalableFloat, PlaneSpawnStormRadiusMultiplier)
+    DefineUStructProperty(FScalableFloat, GroundTestValue)
+    DefineUStructProperty(FScalableFloat, bPlayerImmuneToStormDamageEnabled)
+    DefineOptionalUProperty(UClass*, ImmuneToStormDamageEffect)
     DefineUProperty(TArray<AFortAthenaVehicle*>, SpawnedVehicles)
     DefineUStructProperty(FPlaneSquadInfoArray, SquadInfoArray)
     static bool HasPlaneSpawning()
@@ -88,6 +98,14 @@ public:
     // squad in it.
     AFortAthenaVehicle* SpawnPlane();
 
+    // 15.10's body (0xF6AAD0): Controller's pawn goes into its squad's plane, else one without a squad, else a new one. A
+    // plane nobody sat in yet is first put in the sky (GetSpawnLocation).
+    void SeatPlayer(AController* Controller);
+    // Where a plane starts (15.10 0xF65670, Core's name): over a random point near the storm's centre whose ground is
+    // well below, the wider the more seats have failed (Attempt); from the sixth on over the centre, at any height. It
+    // faces the centre.
+    FVector GetSpawnLocation(int32_t Attempt, FRotator& OutRotation);
+
     // From 8.40: SpawnPlane at the build's four calls to the stripped body (OnPlaylistLoaded, SeatPlayer,
     // OnVehicleDied, OnVehicleStolen), and the pickup timer's stripped spawn (AAthenaGoosePickup::SpawnGoosePickup).
     // Nothing on builds without Air Royale.
@@ -99,6 +117,17 @@ private:
     static constexpr float SleepingPlaneSpacing = 1500.0f;
 
     static AFortAthenaVehicle* SpawnPlaneCall(AFortAthenaMutator_Goose* This);
+
+    // 15.20 0xEC3350: a player's client has their pawn. The build's does all but its last step, SeatPlayer.
+    using FOnClientPawnLoaded = uint8_t (*)(AFortAthenaMutator_Goose* This, AController* Controller);
+    static inline FOnClientPawnLoaded OnClientPawnLoadedOG = nullptr;
+    static uint8_t FortGameStateAthena_OnClientPawnLoadedHK(AFortAthenaMutator_Goose* This, AController* Controller);
+    static void HookSeatPlayer(int32_t ClientPawnLoadedIndex, uintptr_t InGetPlaneForSquad, uintptr_t InSetSquadId);
+    using FGetPlaneForSquad = AFortAthenaVehicle* (*)(AFortAthenaMutator_Goose* This, int32_t SquadId);
+    static inline FGetPlaneForSquad GetPlaneForSquad = nullptr;
+    // The vehicle's: broadcasts OnVehicleSquadChanged.
+    using FSetSquadId = void (*)(AFortAthenaVehicle* Vehicle, uint8_t SquadId);
+    static inline FSetSquadId SetSquadId = nullptr;
 
     // 15.10's pickup timer (0xF6B3A0) works out where the next floating upgrade goes (0xF67D30, Core's name
     // GetPickupSpawnInfo) and then only asks for the world: the spawn after it is gone with its call. So the spawn is made

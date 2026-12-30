@@ -2919,6 +2919,24 @@ static const TArray<FPlaysetLevel>& GetPlaysetLevels()
         }
     }
     const bool bFromPaks = Levels.Num() > 0;
+    // 15.20: prefabs in GameFeatures plugins (CRG_LazyLinks, CRP_LazyLinks). The Lazy Links gallery's only level is there, as
+    // /CRG_LazyLinks/SetupAssets/CP_LazyLinks_Gallery_aa.
+    const FString PluginDir = L"../../../FortniteGame/Plugins/GameFeatures/Creative/";
+    TArray<FString> PluginFiles;
+    if (bFromPaks && PakFile->FindFilesRecursively(PluginFiles, *PluginDir, L".umap"))
+    {
+        Algo::Sort(PluginFiles, [](const FString& A, const FString& B) { return _wcsicmp(*A, *B) < 0; });
+        for (const FString& File : PluginFiles)
+        {
+            const FString Relative = File.StartsWith(*PluginDir, ESearchCase::IgnoreCase) ? File.Mid(PluginDir.Len(), File.Len() - PluginDir.Len() - 5) : FString();
+            const int32_t Content = Relative.Find(L"/Content/", ESearchCase::IgnoreCase);
+            if (Content > 0)
+            {
+                const FString Name = Relative.Mid(Relative.Find(L"/", ESearchCase::CaseSensitive, ESearchDir::FromEnd) + 1);
+                AddPlaysetLevel(Levels, Name, L"/" + Relative.Left(Content) + L"/" + Relative.Mid(Content + 9) + L"." + Name);
+            }
+        }
+    }
     if (!bFromPaks)
     {
         ScanPlaysetLevels(Levels);

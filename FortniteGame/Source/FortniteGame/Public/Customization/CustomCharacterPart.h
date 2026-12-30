@@ -9,7 +9,6 @@ class EFortCustomPartType
     DefineUEnumValue(Body)
     DefineUEnumValue(Hat)
     DefineUEnumValue(Backpack)
-    DefineUEnumValue(Charm)
     DefineUEnumValue(Face)
     DefineUEnumValue(NumTypes)
 };

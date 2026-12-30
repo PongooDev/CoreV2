@@ -205,8 +205,9 @@ void AFortPlayerState::ApplyCharacterCustomization(AFortPlayerPawn* Pawn)
 
     const EFortCustomPartType NumTypes = EFortCustomPartType::GetNumTypes();
     const auto PartOf = [this, NumTypes](EFortCustomPartType PartType) { return PartType < NumTypes && HasCharacterParts() ? GetCharacterPart(PartType) : nullptr; };
+    // Later builds have no Charm among the parts (15.10 and 15.20: MiscOrTail in its place).
     UE_LOG(LogFort, Log, TEXT("ApplyCharacterCustomization: %s wears %s, %s, backpack %s, charm %s"), *GetName(), *GetNameSafe(PartOf(EFortCustomPartType::GetHead())),
-        *GetNameSafe(PartOf(EFortCustomPartType::GetBody())), *GetNameSafe(PartOf(EFortCustomPartType::GetBackpack())), *GetNameSafe(PartOf(EFortCustomPartType::GetCharm())));
+        *GetNameSafe(PartOf(EFortCustomPartType::GetBody())), *GetNameSafe(PartOf(EFortCustomPartType::GetBackpack())), *GetNameSafe(PartOf(EFortCustomPartType{ EFortCustomPartType::StaticEnumInfo().FindValue(TEXT("Charm")) })));
 #endif
 }
 

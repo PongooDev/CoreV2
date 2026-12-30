@@ -405,6 +405,29 @@ static bool IsFalseStub(uintptr_t Function)
     return false;
 }
 
+// The same check where the build keeps its body (15.30 0x27A1E60, a jump to 0xF0F210): whether this is the mobile game, by
+// -FortniteMobile or fort.forcefortnitemobile. Never on a server, so what follows it is refused as with the stub.
+static bool IsFortniteMobileCheck(uintptr_t Function)
+{
+    static constexpr wchar_t Name[] = L"fort.forcefortnitemobile";
+    if (Finder::BodyIs(Function, { 0xE9 }))
+    {
+        Function = Finder::RelativeTarget(Function, 1, 5);
+    }
+    if (Function < Finder::TextBegin() || Function >= Finder::TextEnd() || Finder::FunctionStart(Function) != Function)
+    {
+        return false;
+    }
+    for (const auto& [Site, Address] : Finder::DecodedAddressesTaken(Function))
+    {
+        if (Finder::IsReadable(reinterpret_cast<const void*>(Address), sizeof(Name)) && FMemory::Memcmp(reinterpret_cast<const void*>(Address), Name, sizeof(Name)) == 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 void AFortPlayerPawnAthena::OnCapsuleBeginOverlap(UPrimitiveComponent* OverlappedComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32_t OtherBodyIndex, bool bFromSweep, const void* SweepResult)
 {
 #if WITH_SERVER_CODE
@@ -616,7 +639,8 @@ void AFortPlayerPawnAthena::HookPickupNatives()
     const std::vector<std::pair<uintptr_t, uintptr_t>> InnerHandlingCalls = InnerHandlingEnd > InnerHandling ? Finder::DirectCalls(InnerHandling, InnerHandlingEnd) : std::vector<std::pair<uintptr_t, uintptr_t>>();
     for (size_t Index = 0; Index < InnerHandlingCalls.size() && Index < 3 && !StrippedCheck; ++Index)
     {
-        StrippedCheck = IsFalseStub(InnerHandlingCalls[Index].second) ? InnerHandlingCalls[Index].second : 0;
+        // 15.30 (CL-15341163, 0x2C3AC90) asks the check with its body.
+        StrippedCheck = IsFalseStub(InnerHandlingCalls[Index].second) || IsFortniteMobileCheck(InnerHandlingCalls[Index].second) ? InnerHandlingCalls[Index].second : 0;
     }
     const bool bGatedByStub = StrippedCheck != 0;
     if (!Finder::IsStubFunction(Native) && !bGatedByStub)

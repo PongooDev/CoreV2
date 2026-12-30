@@ -5084,7 +5084,8 @@ FBox AFortPoiVolume::GetShapeBox() const
 
 bool AFortPoiVolume::RestoreActorBounds()
 {
-    const FBox Box = GetFallbackBox();
+    // Epic's own brush (server assets) counts too: it is registered, so the volume's actor bounds hold it as they are.
+    const FBox Box = GetShapeBox();
     UFortPoiCollisionComponent* const Collision = PoiCollisionComp;
     if (!Box.IsValid || !Collision)
     {

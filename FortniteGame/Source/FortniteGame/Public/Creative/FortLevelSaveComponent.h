@@ -471,7 +471,7 @@ public:
     //   11.00 IDB 0x7FF6F97A0A50: bPortalOpen from the component's bIsLoaded, or from the volume's streamed playset), so
     //   such rifts stayed shut and invisible. Epic's hotfix had a code for each; Core's backend has as many as are
     //   published. Such a space loads a featured code again (CuratedLinkCodes[index % count]) or, with none at all, its
-    //   plot's own record (LoadFeaturedIslandFallback).
+    //   plot's own record (LoadFeaturedIslandFallback); FortVolumeActor21-22 then load the island of one of the other four.
     static void BindRestrictedPlotDefaults(UObject* WorldContextObject);
     // The bound handler: when the restricted load ends at its title file step (enumerate_title_file_*), the default on the next tick.
     void HandleRestrictedPlotLoaded(bool bSucceeded, const FString& ErrorCode);

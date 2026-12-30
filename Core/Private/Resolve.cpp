@@ -24505,12 +24505,13 @@ uint8_t* Finder::VehiclePawnImpactCall(ptrdiff_t IgnoredForDamageOffset, ptrdiff
     // 14.60 slot 0x1C5 0x200FF70: 0x201030A calls the launch 0x20136F0.
     // 14.50 0x2020A40: 0x2020E14 calls the launch 0x2024200; before it, unless the pawn is in PawnsToIgnoreForDamge, the damage
     // 0x200BBB0. The same on 13.40, 14.00, 14.30 and 14.40 (0x202C274).
+    // 15.30 0x20DAA70 keeps the pawn in r14 (0x20DAC42).
     uint8_t* Site = nullptr;
     const int32_t Index = FirstVTableIndexWhere(CdoVTable(L"/Script/FortniteGame.FortAthenaVehicle"), [IgnoredForCollisionOffset, &Site](uintptr_t Entry)
     {
         for (const auto& [Call, Target] : Finder::DecodedDirectCalls(Entry))
         {
-            if (Byte(Call - 6) == 0x48 && Byte(Call - 5) == 0x8B && Byte(Call - 3) == 0x48 && Byte(Call - 2) == 0x8B && Byte(Call + 5) == 0x83 && (Byte(Call + 6) & 0xF8) == 0xB8
+            if ((Byte(Call - 6) & 0xFE) == 0x48 && Byte(Call - 5) == 0x8B && Byte(Call - 3) == 0x48 && Byte(Call - 2) == 0x8B && Byte(Call + 5) == 0x83 && (Byte(Call + 6) & 0xF8) == 0xB8
                 && *reinterpret_cast<const int32_t*>(Call + 7) == IgnoredForCollisionOffset + 8 && Byte(Call + 11) == 0x10)
             {
                 Site = reinterpret_cast<uint8_t*>(Call);

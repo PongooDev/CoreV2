@@ -51,8 +51,8 @@ public:
     // The game's own UFunction (intact in 12.21): false where the build has none.
     bool CanSetLinkCode() const;
     // Restored (12.10 and 12.21 compile it out): looks InLinkCode up in the links service and hands the answer to
-    // ServerSetLinkCode_Complete.
-    void ServerSetLinkCode(const FString& InLinkCode);
+    // ServerSetLinkCode_Complete. bIgnoreCanSetLinkCode is 15.30's; before it nothing is asked here.
+    void ServerSetLinkCode(const FString& InLinkCode, bool bIgnoreCanSetLinkCode = true);
 
     static void HookNatives();
     // The WindowLocked lock ("Code Override: On With Timeout"): BeginPlay and EndPlay, compiled out to Super's, and

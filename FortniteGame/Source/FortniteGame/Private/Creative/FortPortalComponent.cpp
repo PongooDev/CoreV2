@@ -79,12 +79,17 @@ bool UFortPortalComponent::CanSetLinkCode() const
 // Epic's asks the online subsystem's links service by mnemonic and finishes in ServerSetLinkCode_Complete (Private, a
 // UFunction so the query can call it back); Core asks its backend's links service itself, as UFortLevelSaveComponent::
 // QueryLinkByMnemonicAsync does for a rift. An empty code clears the link without an error.
-void UFortPortalComponent::ServerSetLinkCode(const FString& InLinkCode)
+void UFortPortalComponent::ServerSetLinkCode(const FString& InLinkCode, bool bIgnoreCanSetLinkCode)
 {
 #if WITH_SERVER_CODE
     AActor* const Owner = GetOwner();
     if (!Owner || Owner->Role != ROLE_Authority || !FCreativeLoadedLinkData::StaticStruct())
     {
+        return;
+    }
+    if (!bIgnoreCanSetLinkCode && !CanSetLinkCode())
+    {
+        UE_LOG(LogFortPortalComponent, Log, TEXT("Creative: %s's island code is locked; %s isn't set"), *Owner->GetName(), *InLinkCode);
         return;
     }
     FStructOnScope NoLink(FCreativeLoadedLinkData::StaticStruct());
@@ -287,9 +292,16 @@ DEFINE_FUNCTION(UFortPortalComponent::execOnMinigameStarted)
 DEFINE_FUNCTION(UFortPortalComponent::execServerSetLinkCode)
 {
     P_GET_PROPERTY(UStrProperty, Z_Param_InLinkCode);
+    // From 15.30 a second parameter.
+    bool Z_Param_bIgnoreCanSetLinkCode = true;
+    if (FindStaticFunction_ServerSetLinkCode()->NumParms > 1)
+    {
+        P_GET_UBOOL(Z_Param_bIgnore);
+        Z_Param_bIgnoreCanSetLinkCode = Z_Param_bIgnore;
+    }
     P_FINISH;
     P_NATIVE_BEGIN;
-    static_cast<UFortPortalComponent*>(Context)->ServerSetLinkCode(Z_Param_InLinkCode);
+    static_cast<UFortPortalComponent*>(Context)->ServerSetLinkCode(Z_Param_InLinkCode, Z_Param_bIgnoreCanSetLinkCode);
     P_NATIVE_END;
 }
 

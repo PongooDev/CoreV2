@@ -86,6 +86,7 @@ struct FFortQuestEarnedBadgeData
 class AActor;
 class AFortPawn;
 class AFortPlayerController;
+class AFortPlayerControllerAthena;
 class AFortPlayerState;
 class APawn;
 class UAbilitySystemComponent;
@@ -207,6 +208,11 @@ class UFortQuestManager : public UObject
     // takes their parameters plus AssistingPlayer and sends the owner's controller AFortPlayerControllerAthena::
     // Client_DisplayQuestUpdate(FFortUpdatedObjectiveStat, QuestOwner's player state, AssistingPlayer), the challenge toast.
     DefineUFunction(HandleQuestUpdated)
+    // 21.40's UFortQuestManagerComponent_Athena::UpdateQuestDisplay (0x14AD239C0). From 15.20 (CL-15070882) HandleQuestUpdated
+    // only queues its update and sends the queue itself just when that was the quest's last objective. The other send, after
+    // each stat event (21.40's HandleSendStatEvent 0x14AD08153), went with the server code: a taken XP coin stayed on its
+    // player's screen (UQuestInteractableComponent::OnDisplayDynamicQuestUpdate, 15.30 0x254C740, waits for the update).
+    void UpdateQuestDisplay(AFortPlayerControllerAthena* PlayerController);
     // 11.00: InitQuests binds it to the player controller's OnPlayerPawnPossessed (CL-9562734 +0x1BC5A90); its exec
     // (CL-9603448 +0x1E45FB0) reads the pawn and calls the shared empty function, so Core's native runs instead.
     DefineUFunction(InitializeQuestAbilities)

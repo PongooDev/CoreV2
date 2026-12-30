@@ -3272,6 +3272,7 @@ static void SendStatEventToQuests(UFortQuestManager* This, const void* CustomSta
             ShowObjectiveCount(This, PlayerController, Quest, BackendName, NewCount, AssistingPlayer);
         }
     }
+    This->UpdateQuestDisplay(Cast<AFortPlayerControllerAthena>(PlayerController));
 
     TraceQuestDamage(This, Type, TargetObject, TargetTags, SourceTags, ContextTags, Count, bMatchedObjective ? L"matched" : L"no matching objective");
     if (Processed.Num() > 0)
@@ -3291,6 +3292,14 @@ static void SendStatEventToQuests(UFortQuestManager* This, const void* CustomSta
     if (bLastEventFlushed && !Cast<AFortPlayerControllerAthena>(PlayerController))
     {
         SaveStatEvents(This);
+    }
+}
+
+void UFortQuestManager::UpdateQuestDisplay(AFortPlayerControllerAthena* PlayerController)
+{
+    if (PlayerController && Natives::UFortQuestManager_UpdateQuestDisplay)
+    {
+        Natives::UFortQuestManager_UpdateQuestDisplay(this, PlayerController);
     }
 }
 
@@ -4633,6 +4642,10 @@ void UFortQuestManager::HookNatives()
 #if WITH_SERVER_CODE
     HookInitializeQuestAbilities();
     HookGiveAthenaXp();
+    if (FindStaticFunction_HandleQuestUpdated())
+    {
+        Finder::ResolveUpdateQuestDisplayLive();
+    }
     // Looked up here, so the boot log says it (BindDamageDone uses it from the first player on).
     if (Member_DamageEventFlushDelaySeconds.IsAvailable())
     {
@@ -5018,6 +5031,7 @@ int32_t UFortQuestManager::AdvanceObjective(AFortPlayerController* PlayerControl
 
     // The objective's new count for the client.
     ShowObjectiveCount(this, PlayerController, Quest, Objective->BackendName, NewCount);
+    UpdateQuestDisplay(Cast<AFortPlayerControllerAthena>(PlayerController));
     return NewCount;
 #else
     return -1;

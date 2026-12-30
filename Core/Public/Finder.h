@@ -797,6 +797,8 @@ namespace Finder
     // AFortAthenaMapInfo's LlamaClass.
     bool ResolveSupplyDropSpawnLive(ptrdiff_t LlamaClassOffset);
     bool ResolveQuestStatEvents();
+    // Natives::UFortQuestManager_UpdateQuestDisplay, once (logged). False where HandleQuestUpdated queues nothing (to 15.10).
+    bool ResolveUpdateQuestDisplayLive();
     // Natives::AFortPlayerStateAthena_WeakSpotCount, from the condition context's read of it. False where the build has no
     // Athena.WeakSpotCount variable.
     bool ResolvePlayerStateWeakSpotCount();

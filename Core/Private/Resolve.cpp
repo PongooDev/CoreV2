@@ -20450,6 +20450,64 @@ const std::vector<uint8_t*>& Finder::StrippedQuestTeamStatEventCalls()
     return StrippedTeamStatEventCalls;
 }
 
+bool Finder::ResolveUpdateQuestDisplayLive()
+{
+    static bool bSearched = false;
+    if (Natives::UFortQuestManager_UpdateQuestDisplay || bSearched)
+    {
+        return Natives::UFortQuestManager_UpdateQuestDisplay != nullptr;
+    }
+    bSearched = true;
+
+    // HandleQuestUpdated's body (15.10 0x2CD0C90, 15.21 0x2CED3C0, 15.30 0x2D2F2A0) names itself in its log. To 15.10 it calls
+    // Client_DisplayQuestUpdate itself; from 15.20 it adds to a TArray of the quest manager, and only once the whole quest is
+    // done calls the function that sends it (15.20 0x2CFADA0, 15.21 0x2CFCB70, 15.30 0x2D3EC50):
+    // cmp dword ptr [rcx+Num], 0; mov rdi, rdx; mov rbx, rcx; jle; then the array's address, Num - 8.
+    const uintptr_t HandleQuestUpdated = FunctionOf(L"%s updated their own quest %s");
+    uintptr_t Display = 0;
+    for (const auto& [Site, Target] : HandleQuestUpdated ? DecodedDirectCalls(HandleQuestUpdated) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        const uintptr_t End = IsInText(Target) && Target != Display ? FunctionEnd(Target) : 0;
+        if (End < Target + 0x40 || End - Target > 0x100)
+        {
+            continue;
+        }
+        for (uintptr_t At = Target; At < Target + 0x18; ++At)
+        {
+            const uint8_t* const Code = reinterpret_cast<const uint8_t*>(At);
+            if (Code[0] != 0x83 || Code[1] != 0xB9 || Code[6] != 0 || Code[7] != 0x48 || Code[8] != 0x8B || Code[9] != 0xFA || Code[10] != 0x48 || Code[11] != 0x8B || Code[12] != 0xD9
+                || Code[13] != 0x7E)
+            {
+                continue;
+            }
+            const int32_t ArrayOffset = *reinterpret_cast<const int32_t*>(Code + 2) - 8;
+            bool bPassesArray = false;
+            for (uintptr_t Lea = At + 14; Lea + 7 <= End && !bPassesArray; ++Lea)
+            {
+                // lea rdx, [rbx+disp32]
+                const uint8_t* const Bytes = reinterpret_cast<const uint8_t*>(Lea);
+                bPassesArray = Bytes[0] == 0x48 && Bytes[1] == 0x8D && Bytes[2] == 0x93 && *reinterpret_cast<const int32_t*>(Bytes + 3) == ArrayOffset;
+            }
+            if (bPassesArray && Display)
+            {
+                Log::Error(L"Finder: UFortQuestManager's display of queued quest updates is ambiguous (0x{:X}, 0x{:X}): they reach the client when a quest is done", Display - ImageBase(),
+                    Target - ImageBase());
+                return false;
+            }
+            Display = bPassesArray ? Target : Display;
+            break;
+        }
+    }
+    if (!Display)
+    {
+        Log::Info(L"Finder: UFortQuestManager::HandleQuestUpdated (0x{:X}) queues no updates in this build", HandleQuestUpdated ? HandleQuestUpdated - ImageBase() : 0);
+        return false;
+    }
+    Natives::UFortQuestManager_UpdateQuestDisplay = reinterpret_cast<decltype(Natives::UFortQuestManager_UpdateQuestDisplay)>(Display);
+    Log::Info(L"Finder: UFortQuestManager::HandleQuestUpdated (0x{:X}) queues its updates, sent at 0x{:X} after each stat event", HandleQuestUpdated - ImageBase(), Display - ImageBase());
+    return true;
+}
+
 bool Finder::ResolveQuestStatEvents()
 {
     static bool bSearched = false;

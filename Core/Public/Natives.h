@@ -1149,6 +1149,9 @@ namespace Natives
     // empty function in place of the typed wrapper (Finder::StrippedQuestStatEventCalls). Core sends the events itself.
     inline void (*UFortQuestManager_SendCustomStatEvent)(UFortQuestManager* This, const void* ObjectiveStat, int32_t Count, bool bForceFlush) = nullptr;
     inline bool UFortQuestManager_bStatEventsStripped = false;
+    // 15.20 on: sends the updates HandleQuestUpdated queued to the controller's client and empties the queue
+    // (Finder::ResolveUpdateQuestDisplayLive). Null where HandleQuestUpdated sends each itself.
+    inline void (*UFortQuestManager_UpdateQuestDisplay)(UFortQuestManager* This, AFortPlayerControllerAthena* PlayerController) = nullptr;
     // 15.00: whether the controller's visits count now (0x214C340: not a spectator, and its pawn not in the bus or on the way
     // down from it), as ProcessTagDeltaForController asks before it sends Visit (Finder::StrippedPoiVisitCall). Core's name.
     inline bool (*AFortPoiManager_CanControllerVisitPOI)(AFortPlayerController* Controller) = nullptr;

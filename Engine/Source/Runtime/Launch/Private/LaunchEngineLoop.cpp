@@ -77,6 +77,25 @@ static void DisableServerAnimationBudget()
     UE_LOG(LogInit, Log, TEXT("FEngineLoop: a.Budget.Enabled set to %d (a client's scalability setting)"), AnimationBudget->GetInt());
 }
 
+// UGameplayCueManager::ShouldSuppressGameplayCues (15.20 0xA8EE50) keeps a dedicated server from playing cues itself
+// (IsDedicatedServerForGameplayCue, IsRunningDedicatedServer: false in a client build, so Core's servers play them). 15.20's sand
+// tunnelling cue (GCNL_SurfaceChange_Sand_Burrowed_C, native tick 0x1D45640) reads its audio component without a test, which a server
+// doesn't have, and the server crashed as a bot tunnelled. The manager's own switch for the same early out; what is sent to the clients
+// doesn't ask it. Older builds play them too, without a crash known.
+static void DisableServerGameplayCues()
+{
+    constexpr uint32_t FirstChangelistWithoutTest = 15070882;
+    IConsoleVariable* DisableGameplayCues = Packed::Changelist() >= FirstChangelistWithoutTest && Natives::IConsoleManager_Singleton
+        ? IConsoleManager::Get().FindConsoleVariable(L"AbilitySystem.DisableGameplayCues") : nullptr;
+    if (!DisableGameplayCues)
+    {
+        return;
+    }
+
+    DisableGameplayCues->Set(1, ECVF_SetByCode);
+    UE_LOG(LogInit, Log, TEXT("FEngineLoop: AbilitySystem.DisableGameplayCues set to %d (a dedicated server plays none itself)"), DisableGameplayCues->GetInt());
+}
+
 // From UE 4.26 (13.00) the navigation system keeps the task of its asynchronous path searches (14.00 TriggerAsyncQueries
 // 0x5194A50) and the game thread waits for it at the end of every world tick (PostponeAsyncQueries 0x5189F80, on
 // FWorldDelegates::OnWorldPostActorTick). The task goes to the Background threads by default, which Windows runs at -2
@@ -143,6 +162,7 @@ void FEngineLoop::HookAfterPreInit()
     HookIdleMode(true);
     RestoreServerTimeSlice();
     DisableServerAnimationBudget();
+    DisableServerGameplayCues();
     RaiseServerPathfindingPriority();
 }
 
@@ -161,6 +181,7 @@ void FEngineLoop::HookAfterPreInitUntilStart()
     HookIdleMode(true);
     RestoreServerTimeSlice();
     DisableServerAnimationBudget();
+    DisableServerGameplayCues();
     RaiseServerPathfindingPriority();
 }
 

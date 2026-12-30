@@ -480,6 +480,9 @@ namespace Finder
     // From 8.40 (Food Fight: Deep Fried): Natives::ABuildingFillFloor_SetCapHeight, off the Fill mutator's OnPlaylistLoaded
     // native. CapHeightOffset is the floor's unreflected CapHeight. False (logged once) where it isn't found.
     bool ResolveFillFloorSetCapHeightLive(int32_t CapHeightOffset);
+    // The floor's NumStepsToUse where the build doesn't reflect it (8.40 to 10.40): off SetCapHeight, which has to be
+    // found first. 0 (logged once) where it isn't found.
+    int32_t ResolveFillFloorNumStepsToUseLive(int32_t CapHeightOffset);
     // From 6.20 (Battle Royale's AI, the Fortnitemares Cube Monsters): the direct call AFortGameModeAthena's own
     // CreateAIDirector makes to AFortGameModeZone::CreateAIDirector (Super::), stripped into the shared empty function.
     // AISettingsOffset: AFortGameModeAthena's AISettings, which the function tests first. Null where the build's Athena

@@ -11933,6 +11933,47 @@ bool Finder::ResolveFillFloorSetCapHeightLive(int32_t CapHeightOffset)
     return true;
 }
 
+int32_t Finder::ResolveFillFloorNumStepsToUseLive(int32_t CapHeightOffset)
+{
+    // SetCapHeight compares the step it is on and the next one with NumStepsToUse (8.51 0xF29958 and 0xF29A59: cmp ecx,
+    // [rbx+738h]), and no other member after CapHeight with a register. The same two compares: 9.41 (+0x748), 10.40
+    // (+0x7B8), and 11.21 (+0x860), 11.31, 12.00, 12.61, 14.40, 15.10 and 15.20, where it is the reflected member's offset.
+    static bool bLogged = false;
+    static int32_t Resolved = 0;
+    if (bLogged)
+    {
+        return Resolved;
+    }
+    bLogged = true;
+    const uintptr_t SetCapHeight = reinterpret_cast<uintptr_t>(Natives::ABuildingFillFloor_SetCapHeight);
+    const uintptr_t End = SetCapHeight ? Finder::FunctionEnd(SetCapHeight) : 0;
+    int32_t Offset = 0;
+    int32_t Compares = 0;
+    bool bAgree = true;
+    for (uintptr_t At = End ? FindInstruction(SetCapHeight, End, { 0x3B, -1, -1, -1, 0x00, 0x00 }) : 0; At; At = FindInstruction(At + 1, End, { 0x3B, -1, -1, -1, 0x00, 0x00 }))
+    {
+        // cmp r32, [r64+disp32] (mod 2, no SIB byte).
+        const uint8_t ModRM = Byte(At + 1);
+        const int32_t Displacement = *reinterpret_cast<const int32_t*>(At + 2);
+        if ((ModRM & 0xC0) != 0x80 || (ModRM & 7) == 4 || Displacement <= CapHeightOffset || Displacement > CapHeightOffset + 0x100 || Displacement % 4 != 0)
+        {
+            continue;
+        }
+        bAgree = bAgree && (Offset == 0 || Offset == Displacement);
+        Offset = Displacement;
+        ++Compares;
+    }
+    if (Compares != 2 || !bAgree)
+    {
+        Log::Error(L"Finder: ABuildingFillFloor::NumStepsToUse not found ({} compares in SetCapHeight 0x{:X}), a lava floor without a curve stays where it is", Compares,
+            SetCapHeight ? SetCapHeight - Finder::ImageBase() : 0);
+        return 0;
+    }
+    Log::Info(L"Finder: ABuildingFillFloor::NumStepsToUse +0x{:X}, off SetCapHeight 0x{:X}", Offset, SetCapHeight - Finder::ImageBase());
+    Resolved = Offset;
+    return Offset;
+}
+
 bool Finder::ResolveGooseMutatorLive(ptrdiff_t SleepingPlanesOffset, ptrdiff_t PickupIntervalOffset, ptrdiff_t PickupClassOffset, FGooseMutatorSites& OutSites)
 {
     // 8.40 (CL-6005771), Air Royale. SpawnPlane (Core's name, 0xFF2460) keeps only its loop over SpawnedVehicles and

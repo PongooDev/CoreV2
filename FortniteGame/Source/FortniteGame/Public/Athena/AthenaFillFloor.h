@@ -26,8 +26,10 @@ class AAthenaFillFloor : public ABuildingActor
 public:
     DefineUProperty(float, FloorZ)
     DefineUStructProperty(FFillFloorPositionData, FloorPositionData)
-    // Reflected from 11.21 (8.51 and 10.40 have it unreflected, +0x738 and +0x7B8).
+    // Reflected from 11.21 or somewhat before; FindNumStepsToUse has it on the builds before (8.51 +0x738, 10.40 +0x7B8).
     DefineUProperty(int32_t, NumStepsToUse)
+    // Null where the build neither reflects it nor has it found (Finder::ResolveFillFloorNumStepsToUseLive).
+    int32_t* FindNumStepsToUse();
 
     // A floor whose data is a plain height gets the one step it describes (Core's name). The build's BeginPlay (11.31
     // 0x1731650, 15.20 0x2379500, 21.40 the same) sets NumStepsToUse from the keys of Height's curve and leaves 0

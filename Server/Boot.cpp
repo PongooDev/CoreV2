@@ -89,6 +89,7 @@
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPoiManager.h"
+#include "Athena/PapayaPlayerSpawningComponent.h"
 #include "Athena/LivingWorld/FortAthenaLivingWorldManager.h"
 #include "Misc/CommandLine.h"
 #include "FortVisibilityComponent.h"
@@ -917,6 +918,8 @@ static void InstallHooks()
             AFortPlayerStateZone::HookVTables();
             // 14.20+'s Party Royale: a player who joins or dies is queued for a pawn (stripped, #1241).
             UPlayspaceComponent_PlayerSpawning::HookNatives();
+            // 15.30+: Party Royale's own places to spawn (stripped).
+            UPapayaPlayerSpawningComponent::HookVTables();
             // 12.40's long-use notifies (the Spy Games' intel drop's searching sound for the other players).
             UFortControllerComponent_Interaction::HookVTables();
             AFortPlayerPawnAthena::HookNatives();

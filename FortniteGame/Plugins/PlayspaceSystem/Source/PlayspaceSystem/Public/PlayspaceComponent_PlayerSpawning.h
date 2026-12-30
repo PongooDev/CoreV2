@@ -15,6 +15,8 @@ class UPlayspaceComponent_PlayerSpawning : public UActorComponent
 
 public:
     DefineBitfieldUProperty(bQueueUserForSpawnWhenAdded)
+    DefineUProperty(float, SpawnDelayMin)
+    DefineUProperty(float, SpawnDelayMax)
 
     // Where and when the user's pawn comes. False where the playspace has no place for it.
     bool GetSpawnInfo(const FPlayspaceUser& User, FPlayspaceSpawningInfo& OutSpawnInfo);
@@ -22,7 +24,11 @@ public:
 
     static void HookNatives();
 
+protected:
+    static int32_t GetSpawnInfoSlot() { return GetSpawnInfoIndex; }
+
 private:
+    static bool GetSpawnInfoHK(UPlayspaceComponent_PlayerSpawning* This, const FPlayspaceUser& User, FPlayspaceSpawningInfo& OutSpawnInfo);
     static void OnPlayspaceUserAddedHK(UPlayspaceComponent_PlayerSpawning* This, FPlayspaceUser& AddedUser);
     static int32_t FindGetSpawnInfoIndex();
 

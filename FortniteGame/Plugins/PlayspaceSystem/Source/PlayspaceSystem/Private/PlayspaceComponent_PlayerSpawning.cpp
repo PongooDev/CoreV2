@@ -1,15 +1,20 @@
 #include "pch.h"
 #include "PlayspaceComponent_PlayerSpawning.h"
+#include "Engine/World.h"
 #include "Finder.h"
 #include "GameFramework/Controller.h"
+#include "GameFramework/PlayerStart.h"
 #include "Hooks.h"
+#include "Kismet/GameplayStatics.h"
 #include "Logging/LogMacros.h"
+#include "Math/UnrealMathUtility.h"
 #include "ObjectLayout.h"
 #include "Playspace.h"
 #include "PlayspaceGameStateComponent_PlayerSpawningManager.h"
 #include "PlayspaceLibrary.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
+#include "UObject/UObjectGlobals.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPlayspace, Log, All);
 
@@ -45,7 +50,42 @@ void UPlayspaceComponent_PlayerSpawning::OnPlayspaceUserAddedHK(UPlayspaceCompon
     This->OnPlayspaceUserAdded(AddedUser);
 }
 
+// The class's own body, stripped on 15.50 (15.30 0x17CE5E0): a random player start of the world, or the editor's.
+bool UPlayspaceComponent_PlayerSpawning::GetSpawnInfoHK(UPlayspaceComponent_PlayerSpawning* This, const FPlayspaceUser& User, FPlayspaceSpawningInfo& OutSpawnInfo)
+{
+#if WITH_SERVER_CODE
+    const UWorld* const World = This->GetWorld();
+    const TArray<AActor*> Starts = World ? UGameplayStatics::GetAllActorsOfClass(This, APlayerStart::StaticClass()) : TArray<AActor*>();
+    if (Starts.Num() == 0)
+    {
+        return false;
+    }
+    static UClass* const PlayerStartPIE = FindObject<UClass>(nullptr, L"/Script/Engine.PlayerStartPIE");
+    AActor* Start = nullptr;
+    for (AActor* const Candidate : Starts)
+    {
+        if (PlayerStartPIE && Candidate && reinterpret_cast<UObject*>(Candidate)->IsA(PlayerStartPIE))
+        {
+            Start = Candidate;
+            break;
+        }
+    }
+    if (!Start)
+    {
+        Start = Starts[FMath::RandHelper(Starts.Num())];
+    }
+    FUniqueNetIdRepl::StaticStruct()->CopyScriptStruct(&OutSpawnInfo.UserId, &User.UserId);
+    OutSpawnInfo.SpawnLocationActor = TWeakObjectPtr<AActor>(Start);
+    const float DelayMin = This->SpawnDelayMin;
+    OutSpawnInfo.SpawnTimeServer = World->GetTimeSeconds() + DelayMin + FMath::FRand() * (This->SpawnDelayMax - DelayMin);
+    return true;
+#else
+    return false;
+#endif
+}
+
 // The class's own GetSpawnInfo (14.40 0x175B090), by its start: slot 0x7E on 14.10 and 14.20, 0x80 on 14.30 to 14.60.
+// Where it is stripped (15.50, slot 0x81), the class's only new virtual: the first slot behind UActorComponent's.
 int32_t UPlayspaceComponent_PlayerSpawning::FindGetSpawnInfoIndex()
 {
     static constexpr int32_t Pattern1410[] = { 0x40, 0x55, 0x53, 0x41, 0x57, 0x48, 0x8D, 0x6C, 0x24, -1, 0x48, 0x81, 0xEC, -1, -1, 0x00, 0x00, 0x48, 0x8B, 0x05, -1, -1, -1, -1,
@@ -65,6 +105,16 @@ int32_t UPlayspaceComponent_PlayerSpawning::FindGetSpawnInfoIndex()
             || Finder::FindBytes(Function, Function + std::size(Pattern1430), Pattern1430, std::size(Pattern1430)) == Function)
         {
             return Index;
+        }
+    }
+    UObject* const Parent = UActorComponent::StaticClass() ? UActorComponent::StaticClass()->GetDefaultObject(false) : nullptr;
+    void** const ParentVTable = Parent ? *reinterpret_cast<void***>(Parent) : nullptr;
+    // Its other overrides are lower (InitializeComponent and UninitializeComponent, 0x66 and 0x68).
+    for (int32_t Index = 0x70; VTable && ParentVTable && Index < 0xA0; ++Index)
+    {
+        if (VTable[Index] != ParentVTable[Index])
+        {
+            return Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[Index])) ? Index : -1;
         }
     }
     return -1;
@@ -97,6 +147,11 @@ void UPlayspaceComponent_PlayerSpawning::HookNatives()
     if (Hooks::Detour(L"UPlayspaceComponent_PlayerSpawning::OnPlayspaceUserAdded", reinterpret_cast<void*>(UserAdded), reinterpret_cast<void*>(&OnPlayspaceUserAddedHK), nullptr))
     {
         UE_LOG(LogPlayspace, Log, TEXT("Finder: UPlayspaceComponent_PlayerSpawning::OnPlayspaceUserAdded (0x%llX) is stripped, restored; GetSpawnInfo is slot 0x%X"), UserAdded - Finder::ImageBase(), GetSpawnInfoIndex);
+    }
+    void** const VTable = *reinterpret_cast<void***>(StaticClass()->GetDefaultObject(false));
+    if (Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[GetSpawnInfoIndex])))
+    {
+        Hooks::SwapVTable(L"UPlayspaceComponent_PlayerSpawning::GetSpawnInfo", VTable, GetSpawnInfoIndex, reinterpret_cast<void*>(&GetSpawnInfoHK));
     }
     UPlayspaceLibrary::HookNatives();
 #endif

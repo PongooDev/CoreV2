@@ -1233,3 +1233,23 @@ DEFINE_FUNCTION(AFortPlayerControllerAthena::execTeleportToMapMarker)
     static_cast<AFortPlayerControllerAthena*>(Context)->TeleportToMapMarker();
     P_NATIVE_END;
 }
+
+void AFortPlayerControllerAthena::SetWarmupPlayerStart(AFortPlayerStartWarmup* InWarmupPlayerStart)
+{
+#if WITH_SERVER_CODE
+    static const uintptr_t Function = []
+    {
+        const std::vector<uintptr_t> Refs = Finder::StringRefs(L"Assigning FortPlayerStartWarmup [%s] with PlayerClaimedCount [%d] to FortPlayerControllerAthena [%s]");
+        const uintptr_t Found = Refs.size() == 1 ? Finder::FunctionStart(Refs[0]) : 0;
+        if (!Found)
+        {
+            Log::Error(L"Finder: AFortPlayerControllerAthena::SetWarmupPlayerStart not found, players may share a warmup start");
+        }
+        return Found;
+    }();
+    if (Function)
+    {
+        reinterpret_cast<void (*)(AFortPlayerControllerAthena*, AFortPlayerStartWarmup*)>(Function)(this, InWarmupPlayerStart);
+    }
+#endif
+}

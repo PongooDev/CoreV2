@@ -27,6 +27,7 @@ class APawn;
 class AFortPawn;
 class AFortPlayerPawn;
 class AFortPlayerPawnAthena;
+class AFortPlayerStartWarmup;
 class AFortPlayerStateAthena;
 class AFortPhysicsPawnObject;
 class UAthenaMarkerComponent;
@@ -468,6 +469,8 @@ public:
     // sides, then ServerRestartPlayer, the skydive, and DeathInfo cleared.
     DefineUFunction(RespawnPlayerAfterDeath)
     DefineUFunction(ServerSetRespawnData)
+    // The build's own (15.21 0x2193BD0, 15.50 0x23C8EF0): stores WarmupPlayerStart and counts the claims of the old and new.
+    void SetWarmupPlayerStart(AFortPlayerStartWarmup* InWarmupPlayerStart);
     // Core's: another place for a player who waits to respawn, as the build does it for the waiting players when the safe
     // zone changes (14.10 0x1FC5F70: SetRespawnData 0x20B4800, then the client's notice 0x2040FB0). False for a player who
     // isn't waiting, or who is about to come back.

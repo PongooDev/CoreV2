@@ -14159,6 +14159,11 @@ static bool ResolveInlinedFortCurieSpatialManager(uintptr_t Attached, uintptr_t 
         // 14.50 (0x2521D44): the manager is in r14, lea rcx, [r14+0B8h].
         Neighbors = FindInstruction(Detached, Update, { 0x49, 0x8D, 0x8E, -1, -1, 0x00, 0x00 });
     }
+    if (Update && !Neighbors)
+    {
+        // 15.30 (0x260E64F): the manager is in r13, lea rcx, [r13+0B8h].
+        Neighbors = FindInstruction(Detached, Update, { 0x49, 0x8D, 0x8D, -1, -1, 0x00, 0x00 });
+    }
     const uintptr_t UpdateFunction = Update ? Finder::RelativeTarget(Update + 10, 1, 5) : 0;
     // 14.50 reads the map only where it looks the actor's own entry up (0x25221E6: lea rcx, [r15+68h]; call 0x2511DC0).
     uintptr_t LookUp = Update && !Entries ? FindInstruction(Update, DetachedEnd, { 0x49, 0x8D, 0x4F, -1, 0xE8 }) : 0;
@@ -14166,6 +14171,11 @@ static bool ResolveInlinedFortCurieSpatialManager(uintptr_t Attached, uintptr_t 
     {
         // 14.60 (0x25196DA): the manager is in rdi, lea rcx, [rdi+68h]; call 0x2509450.
         LookUp = FindInstruction(Update, DetachedEnd, { 0x48, 0x8D, 0x4F, -1, 0xE8 });
+    }
+    if (Update && !Entries && !LookUp)
+    {
+        // 15.30 (0x260EB65): lea rcx, [r13+68h]; call 0x2604D90.
+        LookUp = FindInstruction(Update, DetachedEnd, { 0x49, 0x8D, 0x4D, -1, 0xE8 });
     }
     if (LookUp)
     {

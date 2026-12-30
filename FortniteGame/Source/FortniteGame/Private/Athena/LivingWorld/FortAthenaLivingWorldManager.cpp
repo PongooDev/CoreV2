@@ -15,11 +15,14 @@
 #include "Building/BuildingFoundation.h"
 #include "Components/BrushComponent.h"
 #include "Creative/FortVolumeTimeOfDayComponent.h"
+#include "Engine/Level.h"
+#include "Engine/LevelStreaming.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "GameFramework/Pawn.h"
 #include "HAL/PlatformTime.h"
 #include "Hooks.h"
+#include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Natives.h"
 #include "ReflectionParams.h"
@@ -78,6 +81,7 @@ enum ELivingWorldRefusal
     NoPlace = 2,
     PlacesDisabled = 4,
     NoLocation = 8,
+    NoGround = 16,
 };
 
 static FLivingWorldGeneration& Generation()
@@ -969,9 +973,10 @@ static void ReportRefusal(const FFortAthenaLivingWorldEvent* Event, const UFortA
     if ((Refusal & ~Reported) != 0)
     {
         Reported |= Refusal;
-        UE_LOG(LogLivingWorld, Log, TEXT("Living world: %s has to wait in storm circle %d:%s%s%s%s"), *EventData->GetName(), SafeZonePhase,
+        UE_LOG(LogLivingWorld, Log, TEXT("Living world: %s has to wait in storm circle %d:%s%s%s%s%s"), *EventData->GetName(), SafeZonePhase,
             (Refusal & NoSpawnerData) != 0 ? L" its spawner data isn't loaded" : L"", (Refusal & NoPlace) != 0 ? L" none of its places is registered" : L"",
-            (Refusal & PlacesDisabled) != 0 ? L" its places are full, without points, outside the storm circle or among too many others" : L"", (Refusal & NoLocation) != 0 ? L" its place has no point in the storm circle" : L"");
+            (Refusal & PlacesDisabled) != 0 ? L" its places are full, without points, outside the storm circle or among too many others" : L"", (Refusal & NoLocation) != 0 ? L" its place has no point in the storm circle" : L"",
+            (Refusal & NoGround) != 0 ? L" the plot under its place has no level yet" : L"");
     }
 }
 
@@ -1149,6 +1154,13 @@ void UFortAthenaLivingWorldManager::CreateSpawnRequestFromEventRequest(const FFo
             OnActorSpawned(nullptr, Place);
             continue;
         }
+        // Not spawned, so a later generation asks for it again.
+        if (CastToPathProvider(Place) && WaitsForGround(SpawnLocation))
+        {
+            ReportRefusal(Event, EventData, NoGround, GetSafeZonePhase());
+            OnActorSpawned(nullptr, Place);
+            continue;
+        }
         AActor* SpawnedActor = nullptr;
         if (UClass* const ActorClass = GetActorClassFromSpawnDescription(Description))
         {
@@ -1190,6 +1202,47 @@ void UFortAthenaLivingWorldManager::CreateSpawnRequestFromEventRequest(const FFo
     }
     RegisterSpawnedEvent(Request, SpawnedActors);
 #endif
+}
+
+// Whether Location stands on a dynamic plot whose level isn't in yet. The Colossal Coliseum (15.00 on) has no ground of its own:
+// Apollo_Arena_Swap turns on one of the three or four LF_Apollo_9x12_ArenaFloor plots, all StartDisabled in one spot, up to half
+// a second after the initial navigation lock goes, and the first generation is before that. The Gladiator then stood on the
+// terrain 290 under the arena for the whole match (#1269). The plots are picked before the bus, so nothing waits longer.
+bool UFortAthenaLivingWorldManager::WaitsForGround(const FVector& Location) const
+{
+    UWorld* const World = GetOwner()->GetWorld();
+    const AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GetOwner()));
+    if (!GameState || GameState->GamePhase > EAthenaGamePhase::GetWarmup() || !ABuildingFoundation::HasLevelStreamInfo() || !ULevel::HasIsVisible())
+    {
+        return false;
+    }
+    TOptional<float> PlotHeight;
+    for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(reinterpret_cast<UObject*>(World), ABuildingFoundation::StaticClass()))
+    {
+        ABuildingFoundation* const Foundation = reinterpret_cast<ABuildingFoundation*>(Actor);
+        if (Foundation->DynamicFoundationType == static_cast<uint8_t>(EDynamicFoundationType::Static))
+        {
+            continue;
+        }
+        // The plot's slab (the arena's is 32 high, just under its floor), so only its outline counts.
+        const FBox Box = Foundation->StreamingBoundingBox;
+        const FVector Local = Foundation->GetTransform().InverseTransformPosition(Location);
+        if (!Box.IsValid || Local.X < Box.Min.X || Local.X > Box.Max.X || Local.Y < Box.Min.Y || Local.Y > Box.Max.Y || Local.Z < 0.0f)
+        {
+            continue;
+        }
+        const ULevelStreaming* const Streaming = Foundation->LevelStreamInfo;
+        const ULevel* const Level = Streaming ? static_cast<ULevel*>(Streaming->LoadedLevel) : nullptr;
+        if (Level && Level->bIsVisible)
+        {
+            return false;
+        }
+        const float Height = Foundation->GetTransform().GetLocation().Z;
+        PlotHeight = FMath::Max(PlotHeight.Get(Height), Height);
+    }
+    // A plot the calendar leaves off can have the map's own ground at its height.
+    FVector Ground;
+    return PlotHeight.IsSet() && !(UKismetSystemLibrary::LineTraceSingle(reinterpret_cast<UObject*>(World), Location, Location - FVector(0.0f, 0.0f, 50000.0f), 0, false, false, Ground) && Ground.Z >= PlotHeight.GetValue() - 10.0f);
 }
 
 bool UFortAthenaLivingWorldManager::GetValidLocation(AActor* PointProvider, const FFortAthenaLivingWorldPointProviderFilterRules& ProviderFilterRules, FVector& OutPosition, FRotator& OutRotation) const

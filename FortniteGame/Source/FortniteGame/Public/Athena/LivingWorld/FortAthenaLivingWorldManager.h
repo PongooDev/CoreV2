@@ -269,6 +269,7 @@ private:
     bool HasActivePointProviders(const TArray<AActor*>& InPointProviders, const FFortAthenaLivingWorldPointProviderFilterRules& ProviderFilterRules) const;
     AActor* GetRandomPointProviderFromTagQuery(const FGameplayTagQuery& TagQuery, const FFortAthenaLivingWorldPointProviderFilterRules& ProviderFilterRules) const;
     bool GetValidLocation(AActor* PointProvider, const FFortAthenaLivingWorldPointProviderFilterRules& ProviderFilterRules, FVector& OutPosition, FRotator& OutRotation) const;
+    bool WaitsForGround(const FVector& Location) const;
     void ProcessEventRequestsNextTick();
     void ProcessEventRequests();
     void CreateSpawnRequestFromEventRequest(const FFortAthenaLivingWorldEventRequest& Request);

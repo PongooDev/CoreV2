@@ -516,6 +516,10 @@ namespace Finder
         // the fire's set of actors takes a new element. The fire's list of neighbours is PendingFromActors bytes after it.
         uint8_t* AddToFireAttached = nullptr;
         ptrdiff_t PendingFromActors = 0;
+        // 15.20 (CL-15070882) inlines that move too. Instead of it: the same call for the new fire's own set of actors, and
+        // the manager's tick being switched on, the first call after the entry has its list.
+        uint8_t* AddToNewFireAttached = nullptr;
+        uint8_t* EnableTickAttached = nullptr;
         uint8_t* GetAttachedActorsTick = nullptr;
         // What NotifyElementAttached did with each neighbour that passed is gone with the stubs too. NotifyElementDetached
         // still undoes it: the player-built test's function, the function that counts a burning actor in or out of its

@@ -13985,6 +13985,32 @@ static bool ResolveInlinedFortCurieSpatialManager(uintptr_t Attached, uintptr_t 
         FindJoin({ 0x48, 0x8D, 0x55, -1, 0x48, 0x8D, 0x4B, -1, 0xE8, -1, -1, -1, -1, 0x4C, 0x8B, 0x4D, -1, 0x4D, 0x85, 0xC9 }, 7, 8);
     }
 
+    // 15.20 (0x25C5AC8) moves the array in place. The new fire's entry takes the actor in with the function the joined fire
+    // uses (0x25C5A0F: lea rcx, [r14+20h]; ...; call 0xBC26B0), its array follows (lea rbx, [r14+120h]), and the manager's
+    // tick is switched on after both (0x25C5B25: lea rcx, [rax+28h]; mov dl, 1; call).
+    if (Moves.empty() && OutCalls.AddToFireAttached)
+    {
+        const uintptr_t Join = reinterpret_cast<uintptr_t>(OutCalls.AddToFireAttached);
+        std::vector<uintptr_t> Adds;
+        for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Attached))
+        {
+            if (Site != Join && Target == Finder::RelativeTarget(Join, 1, 5))
+            {
+                Adds.push_back(Site);
+            }
+        }
+        const uintptr_t Actors = Adds.size() == 1 ? FindInstruction(Adds[0] - 0x14, Adds[0], { 0x49, 0x8D, 0x4E, -1 }) : 0;
+        const int32_t Array = Actors ? static_cast<int8_t>(Byte(Actors + 3)) + static_cast<int32_t>(OutCalls.PendingFromActors) : 0;
+        const uintptr_t Move = Actors ? FindInstruction(Adds[0], AttachedEnd, { 0x49, 0x8D, 0x9E, Array & 0xFF, (Array >> 8) & 0xFF, 0x00, 0x00 }) : 0;
+        const uintptr_t Enable = Move ? FindInstruction(Move, AttachedEnd, { 0x48, 0x8D, 0x48, -1, 0xB2, 0x01, 0xE8 }) : 0;
+        if (Enable)
+        {
+            OutCalls.AddToNewFireAttached = reinterpret_cast<uint8_t*>(Adds[0]);
+            OutCalls.EnableTickAttached = reinterpret_cast<uint8_t*>(Enable + 6);
+            Moves.push_back(Enable + 6);
+        }
+    }
+
     // The copy of ABuildingSMActor::AttachedBuildingActors (0x2254DC0, called at 0x2267C09): reads the array and its count.
     std::vector<uintptr_t> Copies;
     for (const auto& [Site, Target] : Offset > 0 ? Finder::DecodedDirectCalls(Tick) : std::vector<std::pair<uintptr_t, uintptr_t>>())
@@ -14059,7 +14085,7 @@ static bool ResolveInlinedFortCurieSpatialManager(uintptr_t Attached, uintptr_t 
             L"buildings", Detached ? Detached - Finder::ImageBase() : 0, NeighborsOffset, EntriesOffset, EntrySize, UpdateFunction ? UpdateFunction - Finder::ImageBase() : 0);
     }
     OutCalls.IsPlayerBuiltAttached = reinterpret_cast<uint8_t*>(Tests[0]);
-    OutCalls.MoveNeighborsAttached = reinterpret_cast<uint8_t*>(Moves[0]);
+    OutCalls.MoveNeighborsAttached = OutCalls.EnableTickAttached ? nullptr : reinterpret_cast<uint8_t*>(Moves[0]);
     OutCalls.GetAttachedActorsTick = reinterpret_cast<uint8_t*>(Copies[0]);
     Log::Info(L"Finder: UFortCurieSpatialManager's members are stripped and inlined: UFortCurieFirePropagationManager::NotifyElementAttached 0x{:X} looks for neighbours at 0x{:X} and keeps them at "
         L"0x{:X} (new fire) and 0x{:X} (joined fire, list +0x{:X}), Tick 0x{:X} at 0x{:X}", Attached - Finder::ImageBase(), Tests[0] - Finder::ImageBase(), Moves[0] - Finder::ImageBase(),

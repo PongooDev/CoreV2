@@ -181,6 +181,9 @@ static_assert(sizeof(FFortFireNeighborData1420) == 0x14);
 
 static Finder::FFortCurieSpatialManagerCalls InlinedCalls;
 static uintptr_t OriginalAddToFire = 0;
+static uintptr_t OriginalEnableTick = 0;
+// 15.20: the new fire's actors, from the call that puts the first one in until the entry is complete.
+static uint8_t* NewFireActors = nullptr;
 
 // What 13.00's NotifyElementAttached does with each neighbour CanPropagateBetweenActors lets through (0x21BBE0C to
 // 0x21BC016), gone from 13.20 with the inlined stub. NotifyElementDetached there still takes both back. Left out: the
@@ -292,6 +295,25 @@ static void HookInlinedCalls(const Finder::FFortCurieSpatialManagerCalls& Calls)
         }
         return Result;
     };
+    // The build frees and replaces the new fire's list right after this, so its neighbours go in at the tick's call.
+    const auto AddToNewFireCall = +[](uint8_t* FireActors, void* Allocation)
+    {
+        NewFireActors = FireActors;
+        return reinterpret_cast<void* (*)(void*, void*)>(OriginalAddToFire)(FireActors, Allocation);
+    };
+    const auto EnableTickCall = +[](void* TickFunction, bool bInEnabled)
+    {
+        if (uint8_t* const FireActors = std::exchange(NewFireActors, nullptr))
+        {
+            TArray<AActor*>& Pending = *reinterpret_cast<TArray<AActor*>*>(FireActors + InlinedCalls.PendingFromActors);
+            for (AActor* const Actor : AttachedNeighbors)
+            {
+                Pending.AddUnique(Actor);
+            }
+            AttachedNeighbors.Reset();
+        }
+        reinterpret_cast<void (*)(void*, bool)>(OriginalEnableTick)(TickFunction, bInEnabled);
+    };
     // Returns by value: the caller hands over uninitialized memory for the array and frees it.
     const auto GetAttachedActorsCall = +[](const ABuildingSMActor* Building, void* Result)
     {
@@ -304,8 +326,12 @@ static void HookInlinedCalls(const Finder::FFortCurieSpatialManagerCalls& Calls)
         return Actors;
     };
     const bool bFind = Hooks::RedirectCall(L"UFortCurieSpatialManager::GetActorsInBounds (fire's NotifyElementAttached, inlined)", Calls.IsPlayerBuiltAttached, reinterpret_cast<void*>(IsPlayerBuiltCall));
-    const bool bKeep = Hooks::RedirectCall(L"UFortCurieFirePropagationManager::NotifyElementAttached's neighbours", Calls.MoveNeighborsAttached, reinterpret_cast<void*>(MoveNeighborsCall));
     OriginalAddToFire = Calls.AddToFireAttached ? Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Calls.AddToFireAttached), 1, 5) : 0;
+    OriginalEnableTick = Calls.EnableTickAttached ? Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Calls.EnableTickAttached), 1, 5) : 0;
+    const bool bKeep = OriginalEnableTick
+        ? Hooks::RedirectCall(L"UFortCurieFirePropagationManager::NotifyElementAttached's new fire", Calls.AddToNewFireAttached, reinterpret_cast<void*>(AddToNewFireCall))
+            && Hooks::RedirectCall(L"UFortCurieFirePropagationManager::NotifyElementAttached's neighbours", Calls.EnableTickAttached, reinterpret_cast<void*>(EnableTickCall))
+        : Hooks::RedirectCall(L"UFortCurieFirePropagationManager::NotifyElementAttached's neighbours", Calls.MoveNeighborsAttached, reinterpret_cast<void*>(MoveNeighborsCall));
     const bool bJoin = OriginalAddToFire
         && Hooks::RedirectCall(L"UFortCurieFirePropagationManager::NotifyElementAttached's neighbours (joined fire)", Calls.AddToFireAttached, reinterpret_cast<void*>(AddToFireCall));
     const bool bTick = Hooks::RedirectCall(L"UFortCurieSpatialManager::GetActorsInBounds (fire's Tick, inlined)", Calls.GetAttachedActorsTick, reinterpret_cast<void*>(GetAttachedActorsCall));

@@ -627,7 +627,7 @@ void AFortAthenaMutator_Vendetta::GrantEliminationAccolades(AFortPlayerStateAthe
     }
     if (HunterOf(Victim))
     {
-        if (Victim == static_cast<AFortPlayerStateAthena*>(MasterHunterPlayerState))
+        if (Victim == MasterHunterPlayerState.Get())
         {
             Grant(EliminateMasterHunterAccoladeTag);
         }
@@ -673,7 +673,7 @@ void AFortAthenaMutator_Vendetta::CommonDeadPawn(AFortPawn* DeadPawn)
         return;
     }
     const int32_t Reward = Killer ? GetTokensForPlayer(Killer) - KillerTokens : 0;
-    const bool bIsMasterHunter = Victim == static_cast<AFortPlayerStateAthena*>(MasterHunterPlayerState);
+    const bool bIsMasterHunter = Victim == MasterHunterPlayerState.Get();
     const FVendettaBountyPuckTargetData* const VictimBounty = FindBounty(Victim);
     const bool bVictimHuntedKiller = Killer && VictimBounty && static_cast<AFortPlayerStateAthena*>(VictimBounty->TargetPlayerState) == Killer;
 
@@ -738,7 +738,7 @@ void AFortAthenaMutator_Vendetta::CommonDeadPawn(AFortPawn* DeadPawn)
     }
     else if (UVendettaPlayerComponent* const VictimComponent = UVendettaPlayerComponent::FindFor(ControllerOf(Victim)))
     {
-        VictimComponent->ClientPlayDeathMusic(Killer && Killer == static_cast<AFortPlayerStateAthena*>(MasterHunterPlayerState) ? static_cast<UObject*>(LocalPlayerKilledByMasterHunterSound) : static_cast<UObject*>(LocalPlayerKilledSound));
+        VictimComponent->ClientPlayDeathMusic(Killer && Killer == MasterHunterPlayerState.Get() ? static_cast<UObject*>(LocalPlayerKilledByMasterHunterSound) : static_cast<UObject*>(LocalPlayerKilledSound));
     }
 #endif
 }
@@ -753,14 +753,16 @@ void AFortAthenaMutator_Vendetta::UpdateHuntedStatuses()
     FVendettaMatchState& State = MatchStateOf(this);
     const TArray<AFortPlayerStateAthena*> Competitors = GetCompetitors(this);
 
-    // Who left, or has nobody to hunt: another bounty. A dead target who comes back keeps the one on them.
+    // Who left, or has nobody to hunt: another bounty. A dead target who comes back keeps the one on them, and one on the last
+    // life has no lives left and is still in.
     TArray<AFortPlayerStateAthena*> Without;
     for (AFortPlayerStateAthena* const Owner : Competitors)
     {
         const FVendettaBountyPuckTargetData* const Bounty = FindBounty(Owner);
         const FWaxPlayerDataEntry* const TargetData = Bounty ? FindPlayerData(Bounty->TargetPlayerState) : nullptr;
-        const bool bTargetIsIn = TargetData && ControllerOf(Bounty->TargetPlayerState) && static_cast<int32_t>(TargetData->CurrentLives) > 0 && (!HunterOf(Bounty->TargetPlayerState) || LivingPawnOf(Bounty->TargetPlayerState));
-        if (!bTargetIsIn && LivingPawnOf(Owner) && Owner != static_cast<AFortPlayerStateAthena*>(MasterHunterPlayerState))
+        const bool bTargetIsIn = TargetData && ControllerOf(Bounty->TargetPlayerState)
+            && (LivingPawnOf(Bounty->TargetPlayerState) || (!HunterOf(Bounty->TargetPlayerState) && static_cast<int32_t>(TargetData->CurrentLives) > 0));
+        if (!bTargetIsIn && LivingPawnOf(Owner) && Owner != MasterHunterPlayerState.Get())
         {
             Without.Add(Owner);
         }
@@ -805,7 +807,7 @@ void AFortAthenaMutator_Vendetta::UpdateHuntedStatuses()
                 State.NearOwners.Remove(Owner);
             }
             FStatus& TargetStatus = Statuses.FindOrAdd(Target);
-            EVendettaHuntedStatus& Kind = Owner == static_cast<AFortPlayerStateAthena*>(MasterHunterPlayerState) ? TargetStatus.ByMaster : TargetStatus.Hunted;
+            EVendettaHuntedStatus& Kind = Owner == MasterHunterPlayerState.Get() ? TargetStatus.ByMaster : TargetStatus.Hunted;
             Kind = FMath::Max(Kind, Status);
         }
         if (UVendettaPlayerComponent* const Component = UVendettaPlayerComponent::FindFor(ControllerOf(Owner)))
@@ -900,7 +902,7 @@ void AFortAthenaMutator_Vendetta::TrySpawnMasterHunter()
 #if WITH_SERVER_CODE
     FVendettaMatchState& State = MatchStateOf(this);
     AFortGameStateAthena* const GameState = GameStateOf(this);
-    if (!GameState || State.bMasterHunterPending || static_cast<AFortPlayerStateAthena*>(MasterHunterPlayerState) || GameState->GetServerWorldTimeSeconds() < State.NextMasterHunterTime)
+    if (!GameState || State.bMasterHunterPending || MasterHunterPlayerState.Get() || GameState->GetServerWorldTimeSeconds() < State.NextMasterHunterTime)
     {
         return;
     }
@@ -944,6 +946,7 @@ void AFortAthenaMutator_Vendetta::SpawnMasterHunter(const FVector& Location)
     if (!Master)
     {
         State.NextMasterHunterTime = GameStateOf(this)->GetServerWorldTimeSeconds() + MasterHunterRetrySpawnDelayDuration.GetValueAtLevel(0.0f);
+        UE_LOG(LogVendetta, Log, TEXT("Mando's Bounty: the Mandalorian didn't come (%s)"), !LivingPawnOf(Target) ? TEXT("the leader is dead") : Pawn ? TEXT("he has no player state") : TEXT("SpawnAI made no pawn"));
         return;
     }
     // The client's OnRep (15.30 0xFC8790) announces him.

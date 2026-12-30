@@ -521,6 +521,12 @@ void AFortAthenaAIBotController::InitializeInventory(const FScriptArray& ItemLis
     AddGibsonBotToSquad(this, Member_CachedBotManager.IsAvailable() ? static_cast<UObject*>(CachedBotManager) : nullptr);
     // 15.00+: the island's characters.
     UFortNPCConversationParticipantComponent::OnBotConfigured(this);
+    // 15.30's Mando's Bounty: its hunters come from UAthenaAISpawner and this is their only configure step (NotifyPawnLoaded's
+    // other callers are the bot manager's SetStartupInventory, the bus and a respawn).
+    if (AVendettaHunterAIBotController::StaticClass() && Cast<AVendettaHunterAIBotController>(reinterpret_cast<UObject*>(this)))
+    {
+        NotifyPawnLoaded();
+    }
 
     static int32_t Logged = 0;
     if (Logged < 3)

@@ -11,6 +11,7 @@
 #include "StructArray.h"
 #include "UObject/AssetPtr.h"
 #include "UObject/Stack.h"
+#include "UObject/WeakObjectPtr.h"
 #include "VendettaPlayerComponent.h"
 
 class AController;
@@ -153,7 +154,7 @@ private:
 
     // Both replicated.
     DefineUStructProperty(FVendettaBountyPuckTargetingDataArray, BountyPuckTargetingData)
-    DefineUProperty(AFortPlayerStateAthena*, MasterHunterPlayerState)
+    DefineUProperty(TWeakObjectPtr<AFortPlayerStateAthena>, MasterHunterPlayerState)
     DefineUStructArrayProperty(FVendettaPlayerData, VendettaPlayerDataList)
 
     DefineUProperty(uint8_t, StartingBountyPuckGiveGamePhase)

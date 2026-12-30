@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GameFramework/Info.h"
+#include "GameplayEffect.h"
 #include "Reflection.h"
 
 class AAthenaFillFloor;
@@ -15,4 +16,6 @@ class AFortAthenaMutator_Fill : public AInfo
 
 public:
     DefineUProperty(AAthenaFillFloor*, LavaFloor)
+    DefineUStructProperty(FScalableFloat, ZKillOffset)
+    static bool HasZKillOffset() { return Member_ZKillOffset.IsAvailable(); }
 };

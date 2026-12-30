@@ -29,6 +29,7 @@ public:
     DefineUProperty(float, FloorZ)
     DefineUStructProperty(FFillFloorPositionData, FloorPositionData)
     DefineUProperty(int32_t, StepIndex)
+    DefineUStructProperty(FScalableFloat, ZKillOffset)
     DefineUProperty(float, InitialDelay)
     DefineBitfieldUProperty(bIsMoving)
     // Reflected from 11.21 or somewhat before; FindNumStepsToUse has it on the builds before (8.51 +0x738, 10.40 +0x7B8).
@@ -52,6 +53,13 @@ public:
     // with the floor's first bunch, once it has loaded the map, and never again (the floor doesn't replicate its movement).
     // Its own movement keeps X and Y (MoveTo 0x2392D80, OnRep_FloorZ 0x238B520).
     void PlaceOnApollo();
+
+    // Core's name. The floor's tick (15.20 0x2396A40) calls FellOutOfWorld on every player pawn more than ZKillOffset below
+    // it, before it moves too. That spares Chapter 1's starter island; Apollo's lies lower (its warmup starts at Z -3352 on
+    // 15.20, the floor waits at the Fill mutator's SpawnHeight, -2000), so most of the match's bots died as they spawned
+    // there (11.00: 29 of 39, 15.20: 21 of 32). Held, no pawn is that far below it; released, the offset is Fill's again,
+    // which the mutator's OnPlaylistLoaded (15.20 0x22946A0) gave the floor.
+    void HoldKillHeight(const AFortAthenaMutator_Fill* Fill, bool bHold);
 
     // Core's name, for the cheats: the build's StartMovement without its InitialDelay (at 0 or less it calls
     // UpdateToNextStep itself). StartMovement never clears the timer a call before it set (a local handle, 15.20 0x2392B20),

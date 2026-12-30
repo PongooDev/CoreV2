@@ -4871,7 +4871,8 @@ static void SpawnMapItemsFromPlaylist(AFortGameModeAthena* Athena)
 
 // The Fill mutators' floors. Their OnPlaylistLoaded (15.20 0x22946A0) spawns them in the same broadcast, and their
 // OnGamePhaseChanged only starts them (InitialDelay, then the first step) as the aircraft starts.
-static void SetUpFillFloors(AFortGameModeAthena* Athena)
+template <typename TFunc>
+static void ForEachFillFloor(AFortGameModeAthena* Athena, TFunc&& Func)
 {
     const TArray<UObject*>* const Mutators = AFortAthenaMutator_Fill::StaticClass() ? Athena->GetGameplayMutatorList() : nullptr;
     for (int32_t Index = 0; Mutators && Index < Mutators->Num(); ++Index)
@@ -4879,10 +4880,24 @@ static void SetUpFillFloors(AFortGameModeAthena* Athena)
         AFortAthenaMutator_Fill* const Fill = Cast<AFortAthenaMutator_Fill>((*Mutators)[Index]);
         if (AAthenaFillFloor* const Floor = Fill ? static_cast<AAthenaFillFloor*>(Fill->LavaFloor) : nullptr)
         {
-            Floor->PlaceOnApollo();
-            Floor->SetStepOfPlainHeight();
+            Func(Floor, Fill);
         }
     }
+}
+
+static void SetUpFillFloors(AFortGameModeAthena* Athena)
+{
+    const AFortGameStateAthena* const GameState = AthenaGameStateOf(Athena);
+    const bool bWarmup = GameState && GameState->GamePhase <= EAthenaGamePhase::GetWarmup();
+    ForEachFillFloor(Athena, [bWarmup](AAthenaFillFloor* Floor, AFortAthenaMutator_Fill* Fill)
+    {
+        Floor->PlaceOnApollo();
+        Floor->SetStepOfPlainHeight();
+        if (bWarmup)
+        {
+            Floor->HoldKillHeight(Fill, true);
+        }
+    });
 }
 
 // From 4.4, the tick after the game state's OnCurrentPlaylistLoaded.
@@ -5538,6 +5553,8 @@ static void RunGamePhase(AFortGameModeAthena* Athena)
     if (Phase == EAthenaGamePhase::GetSafeZones() && GameState)
     {
         GameState->JumpBotsOffAircraft();
+        // Only now is nobody left on the starter island: a bot's warmup pawn stands there until its exit.
+        ForEachFillFloor(Athena, [](AAthenaFillFloor* Floor, AFortAthenaMutator_Fill* Fill) { Floor->HoldKillHeight(Fill, false); });
         // The Combine has no warmup and no aircraft: its course bots' brains go on here.
         AFortAthenaMutator_Crucible::ActivateCourseBotBrains(Athena);
         // Battle Lab (Playlist_BattleLab) has no aircraft either, so PlaceBotsInAircraft never got to the brains: the

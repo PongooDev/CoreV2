@@ -82,6 +82,34 @@ void AAthenaFillFloor::PlaceOnApollo()
 #endif
 }
 
+void AAthenaFillFloor::HoldKillHeight(const AFortAthenaMutator_Fill* Fill, bool bHold)
+{
+#if WITH_SERVER_CODE
+    if (!Fill || !Member_ZKillOffset.IsAvailable() || !AFortAthenaMutator_Fill::HasZKillOffset())
+    {
+        return;
+    }
+    // Deeper than any world.
+    constexpr float HeldOffset = 2097152.0f;
+    FScalableFloat& Offset = ZKillOffset;
+    const float FillValue = static_cast<const FScalableFloat&>(Fill->ZKillOffset).Value;
+    Offset.Value = FillValue;
+    const float FillOffset = Offset.GetValueAtLevel(0.0f);
+    if (bHold)
+    {
+        // A curve's row scales Value.
+        const bool bCurve = static_cast<UCurveTable*>(static_cast<FCurveTableRowHandle&>(Offset.Curve).CurveTable) != nullptr;
+        if (bCurve && FillOffset <= 0.0f)
+        {
+            return;
+        }
+        Offset.Value = bCurve ? FillValue * (HeldOffset / FillOffset) : HeldOffset;
+    }
+    UE_LOG(LogFillFloorLTM, Log, TEXT("Lava: %s at Z %.0f %s who is %.0f below it"), *reinterpret_cast<UObject*>(this)->GetName(), static_cast<float>(FloorZ),
+        bHold ? L"kills nobody until the bus is empty, then" : L"kills", FillOffset);
+#endif
+}
+
 FString AAthenaFillFloor::StartMovementNow(AFortAthenaMutator_Fill* Fill)
 {
 #if WITH_SERVER_CODE

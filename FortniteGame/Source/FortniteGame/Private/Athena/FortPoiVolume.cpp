@@ -3246,11 +3246,17 @@ static bool IsOnlyMarked(bool bPivot, const FVector* Season12Location, bool bGro
 
 // Season 11 on, where no plot is tagged for it (12.50 on: none is): the place the challenge map marks for its tag, the
 // build's own location for it, standing over it as over a landmark (its own size).
+static constexpr const wchar_t* RiverTag = L"Athena.Location.Quests.PowerPlantRiver";
 static bool FindQuestIndicatorPlace(const FPlaceQuery& Query, FResolved& Resolved, FString& Reason)
 {
     FVector Marked;
     FString MarkedSource;
     if (!Query.Data.bMapPoiData || !FindQuestIndicatorLocation(Query.Volume, Query.Data, Marked, Resolved.bPivot, MarkedSource))
+    {
+        return false;
+    }
+    // The table's one row for the river is the first of its three volumes' (Winter2021Transforms).
+    if (Query.OwnLocation && HasTagUnder(Query.Volume, RiverTag))
     {
         return false;
     }
@@ -3283,8 +3289,9 @@ static bool FindSeason12Place(const FPlaceQuery& Query, FResolved& Resolved, FSt
     }
     // 15.10's own rows come first there, and it keeps few of the older ones' volumes.
     const bool bSnowdown = Packed::Changelist() >= Snowdown2020Changelist;
-    Resolved.Places.Add({ bSnowdown ? L"Epic's volume" : L"12.61's volume", FBox(*Query.OwnLocation, *Query.OwnLocation), *Query.OwnLocation });
-    Resolved.Source = FString(bSnowdown ? L"where Epic's server level has it, at " : L"where 12.61 has it, at ") + Describe(*Query.OwnLocation);
+    const bool bRiver = HasTagUnder(Query.Volume, RiverTag);
+    Resolved.Places.Add({ bRiver ? L"the river" : bSnowdown ? L"Epic's volume" : L"12.61's volume", FBox(*Query.OwnLocation, *Query.OwnLocation), *Query.OwnLocation });
+    Resolved.Source = FString(bRiver ? L"its stretch of the river, at " : bSnowdown ? L"where Epic's server level has it, at " : L"where 12.61 has it, at ") + Describe(*Query.OwnLocation);
     Resolved.bFromLandmark = true;
     Resolved.bPivot = true;
     Resolved.Kind = L"12.61's own transforms";
@@ -3305,6 +3312,101 @@ static bool FindGrownSeason12Place(const FPlaceQuery& Query, FResolved& Resolved
     return true;
 }
 
+// 15.20's Athena.Quests.Location.Nightmarepod (quest_s15_nightmare_q01, "Find mysterious pod"): the plot of the crashed pod in Stealthy
+// Stronghold, Apollo_1x1_NightmareShip.
+static bool FindMysteriousPod(const AFortPoiVolume* Volume, const FWorldData& Data, FResolved& Resolved)
+{
+    if (!Volume->LocationTags.GameplayTags.Contains(FGameplayTag(FName(L"Athena.Quests.Location.Nightmarepod"))))
+    {
+        return false;
+    }
+    for (const auto& [Plot, PlotWords, Level, Loaded] : Data.Plots)
+    {
+        if (ContainsSequence(PlotWords, { L"nightmare", L"ship" }))
+        {
+            Resolved.Places.Add({ Plot.Name, FBox(Plot.Origin, Plot.Origin), Plot.Origin });
+            Resolved.Source = FString::Printf(L"the plot of the pod at %s", *Describe(Plot.Origin));
+            Resolved.bFromLandmark = true;
+            Resolved.Kind = L"actor names";
+            return true;
+        }
+    }
+    return false;
+}
+
+// 15.20's Athena.Location.Quests.SwampHouse.01 to .10 (Quest_S15_W7_VR_Q01, "Visit Houses in Slurpy Swamp in One Match", any three), in a
+// quest overlay level of the whole island (Apollo_SlurpySwamp_QuestOverlay), so nothing says where they stood: the swamp's houses and
+// shacks. A best guess which is which, the larger volumes on the larger houses, as each counts the same. The build has twelve such plots,
+// the two smallest shacks get none.
+static bool FindSwampHouse(const AFortPoiVolume* Volume, const FWorldData& Data, FResolved& Resolved)
+{
+    static constexpr const wchar_t* Family = L"Athena.Location.Quests.SwampHouse.";
+    if (!HasTagUnder(Volume, Family))
+    {
+        return false;
+    }
+    struct FRanked
+    {
+        FString Name;
+        float Size;
+        FVector Middle;
+    };
+    const auto LargestFirst = [](const FRanked& A, const FRanked& B)
+    {
+        return A.Size != B.Size ? A.Size > B.Size : FCString::Strcmp(*A.Name, *B.Name) < 0;
+    };
+    TArray<FRanked> Numbers;
+    for (const TPair<FName, TArray<const AFortPoiVolume*>>& Same : Data.SameTag)
+    {
+        const FString Name = Same.Key.ToString();
+        if (Name.StartsWith(Family, ESearchCase::IgnoreCase))
+        {
+            float Size = 0.0f;
+            for (const AFortPoiVolume* Other : Same.Value)
+            {
+                Size = FMath::Max(Size, Other->CurrentFortPoiVolumeSize);
+            }
+            Numbers.Add({ Name, Size, FVector() });
+        }
+    }
+    TArray<FRanked> Houses;
+    for (const auto& [Plot, PlotWords, Level, Loaded] : Data.Plots)
+    {
+        if (!PlotWords.Contains(FString(L"swamp")) || (!PlotWords.Contains(FString(L"house")) && !PlotWords.Contains(FString(L"shack"))))
+        {
+            continue;
+        }
+        FBox Built;
+        for (AActor* Actor : Loaded ? GetActorsOf<ABuildingActor>(Data.World, Loaded) : TArray<AActor*>())
+        {
+            Built += Actor->GetTransform().Translation;
+        }
+        // Its level isn't there yet: tried again when the match starts.
+        if (!Built.IsValid)
+        {
+            return false;
+        }
+        // The brushes are 512 high: from the house's foundation on, or a dock house's dock.
+        const FVector Middle(Built.GetCenter().X, Built.GetCenter().Y, Plot.Origin.Z + 256.0f);
+        // Two of the plots stream the same shack.
+        Houses.Add({ Plot.Name + Describe(Plot.Origin), static_cast<float>((Built.Max - Built.Min).SizeSquared()), Middle });
+    }
+    Sort(Numbers.GetData(), Numbers.Num(), LargestFirst);
+    Sort(Houses.GetData(), Houses.Num(), LargestFirst);
+    const FString Own = Volume->LocationTags.GameplayTags[0].TagName.ToString();
+    const int32_t Rank = Numbers.IndexOfByPredicate([&Own](const FRanked& Number) { return Number.Name.Equals(Own); });
+    if (Rank < 0 || Rank >= Houses.Num())
+    {
+        return false;
+    }
+    const FVector Middle = Houses[Rank].Middle;
+    Resolved.Places.Add({ Houses[Rank].Name, FBox(Middle, Middle), Middle });
+    Resolved.Source = FString::Printf(L"the swamp's house no. %d of %d by size", Rank + 1, Houses.Num());
+    Resolved.bFromLandmark = true;
+    Resolved.Kind = L"actor names";
+    return true;
+}
+
 static bool FindOwnLevelPlace(const FPlaceQuery& Query, FResolved& Resolved, FString& Reason)
 {
     return Query.Data.HasQuestLocations() && FindInOwnLevel(Query.Volume, Query.Subject, Query.Data, Resolved);
@@ -3315,7 +3417,8 @@ static bool FindThingOfItsTag(const FPlaceQuery& Query, FResolved& Resolved, FSt
     return Query.Data.HasQuestLocations()
         && (FindEndOfPlace(Query.Volume, Query.SubjectWords, Query.Data, Resolved) || FindSameTagActors(Query.Volume, Query.Data, Resolved)
             || FindSentinelHead(Query.Subject, Query.Data, Resolved) || FindQuestMesh(Query.Volume, Query.Data, Resolved)
-            || FindQuestRoom(Query.Volume, Query.Data, Resolved));
+            || FindQuestRoom(Query.Volume, Query.Data, Resolved) || FindMysteriousPod(Query.Volume, Query.Data, Resolved)
+            || FindSwampHouse(Query.Volume, Query.Data, Resolved));
 }
 
 // Season 11's landmarks are its UnnamedPOI volumes (Athena.Location.UnnamedPOI.MountF8).
@@ -3910,6 +4013,15 @@ static const FSeason12Transform Snowdown2020Transforms[] =
     { L"Athena.Location.UnNamedPOI.VikingShip", FVector(10144.0f, 9916.0f, 3648.0f), 123870540.0f, false, FVector(0.0f, 0.0f, 0.0f), 0.0f, FVector(0.2630092f, 0.3274298f, 1.0f) },
 };
 
+// 15.20's second and third volume of Steamy Stacks' river (Quest_S15_W6_VR_Q06's fish). Not Epic's transforms, worked out: the saved size is
+// the box's diagonal, which a turn alone changes, so the third stands turned 90 and the second 40 or 50, unscaled. So turned they cover the two
+// stretches of the river (Apollo_Waterbody_River_Wide_West3's spline) that lead to the first one's.
+static const FSeason12Transform Winter2021Transforms[] =
+{
+    { RiverTag, FVector(5350.0f, 15000.0f, 5000.0f), 1746736100.0f, true, FVector(57500.0f, 85500.0f, -2308.0f), -40.0f, FVector(1.0f, 1.0f, 1.0f), L"FortPoiVolume_UnNamed_PowerPlantRiver_Quest2" },
+    { RiverTag, FVector(5350.0f, 15000.0f, 5000.0f), 1114492300.0f, true, FVector(39000.0f, 79000.0f, -2308.0f), 90.0f, FVector(1.0f, 1.0f, 1.0f), L"FortPoiVolume_UnNamed_PowerPlantRiver_Quest3" },
+};
+
 // Whether a quest volume with 12.61's brush was saved larger than there. 13.20 did that to NoSwimming.07 when it became
 // Athena.Quests.Location.WaterfallGorge.Bottom too, where Quest_S13_Style_SandCastle_02's dive ends: a player has five seconds
 // from the top (GE_Quest_S13_Sandcastle_Gorge). Round 12.61's middle, and as flat as there, it reaches the foot of the fall
@@ -3936,6 +4048,13 @@ static const FSeason12Transform* FindSeason12Transform(const AFortPoiVolume* Vol
             && (Transform.SavedSize == 0.0f ? Size > 0.0f : FMath::Abs(Size - Transform.SavedSize) <= Transform.SavedSize * 0.0001f || HasGrownSinceSeason12(Volume, Transform));
         return bBrush && (!Transform.Name || Volume->GetName().Equals(Transform.Name)) && Volume->LocationTags.GameplayTags.Contains(FGameplayTag(FName(Transform.Tag)));
     };
+    for (const FSeason12Transform& Transform : Winter2021Transforms)
+    {
+        if (IsItsOwn(Transform))
+        {
+            return &Transform;
+        }
+    }
     if (Packed::Changelist() >= Snowdown2020Changelist)
     {
         for (const FSeason12Transform& Transform : Snowdown2020Transforms)

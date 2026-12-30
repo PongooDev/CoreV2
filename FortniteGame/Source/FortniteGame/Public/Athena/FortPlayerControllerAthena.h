@@ -108,12 +108,19 @@ class UAthenaPickaxeItemDefinition : public UFortItemDefinition
 
 public:
     DefineUProperty(UFortWeaponItemDefinition*, WeaponDefinition)
+    // 14.00+, UAthenaCosmeticItemDefinition's: the outfit tags the item asks for (Mjolnir: Cosmetics.Exclusives.HightowerTapasPickaxe).
+    DefineUProperty(FGameplayTagContainer, ExclusiveRequiresOutfitTags)
+    static bool HasExclusiveRequiresOutfitTags() { return StaticClass() && Member_ExclusiveRequiresOutfitTags.IsAvailable(); }
 };
 
 // A Battle Royale glider (from 1.8; DefaultGlider, Glider_ID_*).
 class UAthenaGliderItemDefinition : public UFortItemDefinition
 {
     DefineUnrealClass(UAthenaGliderItemDefinition, FortniteGame)
+
+public:
+    DefineUProperty(FGameplayTagContainer, ExclusiveRequiresOutfitTags)
+    static bool HasExclusiveRequiresOutfitTags() { return StaticClass() && Member_ExclusiveRequiresOutfitTags.IsAvailable(); }
 };
 
 // The cosmetics a player wears in Battle Royale (from 1.8), from their athena profile's favorite_* items.
@@ -312,6 +319,8 @@ public:
     UFortWorldItemDefinition* GetLoadoutPickaxe();
     // 1.8: puts the class's default loadout's glider and pickaxe where the loadout, and Pawn's copy of it, have none.
     void FillEmptyLoadout(AFortPlayerPawnAthena* Pawn);
+    // 14.00+, the host's choice (Core-Backend #586): the loadout again with the glider and pickaxe that need another outfit.
+    void RestoreOutfitLockedCosmetics(AFortPlayerPawnAthena* Pawn);
     const UFortHero* GetOrInitializeHero();
     const UFortHero* SetupHero();
     void SetupBackpackSize();

@@ -827,7 +827,9 @@ void AFortPlayerController::Possess(APawn* InPawn)
     // by the Possess above, and replicates once this returns.
     if (AthenaController)
     {
-        AthenaController->FillEmptyLoadout(Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(static_cast<AFortPawn*>(MyFortPawn))));
+        AFortPlayerPawnAthena* const AthenaPawn = Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(static_cast<AFortPawn*>(MyFortPawn)));
+        AthenaController->RestoreOutfitLockedCosmetics(AthenaPawn);
+        AthenaController->FillEmptyLoadout(AthenaPawn);
     }
 
     if (AFortPlayerPawn* PlayerPawn = PossessedPlayerPawn)

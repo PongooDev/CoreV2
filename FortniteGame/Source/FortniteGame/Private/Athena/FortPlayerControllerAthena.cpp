@@ -17,6 +17,8 @@
 #include "GameFramework/PlayerState.h"
 #include "Finder.h"
 #include "FortKismetLibrary.h"
+#include "GameplayTagContainer.h"
+#include "HAL/IConsoleManager.h"
 #include "Heroes/FortHero.h"
 #include "Heroes/FortHeroType.h"
 #include "Hooks.h"
@@ -40,6 +42,7 @@
 #include "Templates/Casts.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
+#include "UObject/StructOnScope.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
@@ -95,6 +98,83 @@ UFortWorldItemDefinition* AFortPlayerControllerAthena::GetLoadoutPickaxe()
         Pickaxe = Default ? static_cast<UAthenaPickaxeItemDefinition*>(Default->GetCosmeticLoadout()->Pickaxe) : nullptr;
     }
     return Pickaxe ? static_cast<UFortWeaponItemDefinition*>(Pickaxe->WeaponDefinition) : nullptr;
+}
+
+// Takes the outfit off the loaded definitions of T that ask for one (this server's copies only); whether any did.
+template <class T>
+static bool ClearRequiredOutfits()
+{
+    bool bCleared = false;
+    for (TObjectIterator<T> It; It && T::HasExclusiveRequiresOutfitTags(); ++It)
+    {
+        FGameplayTagContainer& Tags = It->ExclusiveRequiresOutfitTags;
+        if (Tags.Num() > 0)
+        {
+            Tags.GameplayTags.Empty();
+            Tags.ParentTags.Empty();
+            bCleared = true;
+        }
+    }
+    return bCleared;
+}
+
+void AFortPlayerControllerAthena::RestoreOutfitLockedCosmetics(AFortPlayerPawnAthena* Pawn)
+{
+#if WITH_SERVER_CODE
+    // The athena profile's loadout (15.30 0x2564A20) ends by dropping a glider or pickaxe whose ExclusiveRequiresOutfitTags
+    // the outfit hasn't (0x2589FE0). The host's switch is the build's own console variable for the emotes with such a rule
+    // (UFortMontageItemDefinitionBase::CanActivateMontageItem, 0x25A2060), which the backend's DefaultEngine.ini sets here and
+    // on the clients; Core reads it for these two as well. The build that dropped them loaded their definitions, so the rule
+    // is taken off those and the loadout built again; later builds of it find no rule.
+    IConsoleVariable* const Forced = Role == ROLE_Authority && HasCosmeticLoadout() && UAthenaPickaxeItemDefinition::HasExclusiveRequiresOutfitTags() && Natives::IConsoleManager_Singleton
+        ? IConsoleManager::Get().FindConsoleVariable(L"ItemAccess.ForcedMontageAccess") : nullptr;
+    if (!Forced || Forced->GetInt() == 0)
+    {
+        return;
+    }
+    const bool bGliders = ClearRequiredOutfits<UAthenaGliderItemDefinition>();
+    const bool bPickaxes = ClearRequiredOutfits<UAthenaPickaxeItemDefinition>();
+    UScriptStruct* const LoadoutStruct = FFortAthenaLoadout::StaticStruct();
+    if (!(bGliders || bPickaxes) || !LoadoutStruct || !FFortAthenaLoadout::HasGlider() || !Finder::ResolveAthenaLoadoutWithOverridesLive())
+    {
+        return;
+    }
+    FStructOnScope Built(LoadoutStruct);
+    const FFortAthenaLoadout* const New = reinterpret_cast<const FFortAthenaLoadout*>(Built.GetStructMemory());
+    bool bValid = false;
+    Natives::AFortPlayerController_GetAthenaLoadoutWithOverridesInternal(this, reinterpret_cast<FFortAthenaLoadout*>(Built.GetStructMemory()), true, &bValid);
+    if (!bValid)
+    {
+        return;
+    }
+    const auto Take = [New](FFortAthenaLoadout& Loadout)
+    {
+        UAthenaGliderItemDefinition* const Glider = New->Glider;
+        UAthenaPickaxeItemDefinition* const Pickaxe = New->Pickaxe;
+        const bool bChanged = (Glider && Glider != static_cast<UAthenaGliderItemDefinition*>(Loadout.Glider)) || (Pickaxe && Pickaxe != static_cast<UAthenaPickaxeItemDefinition*>(Loadout.Pickaxe));
+        if (Glider)
+        {
+            Loadout.Glider = Glider;
+        }
+        if (Pickaxe)
+        {
+            Loadout.Pickaxe = Pickaxe;
+        }
+        return bChanged;
+    };
+    const bool bChanged = Take(*GetCosmeticLoadout());
+    if (Pawn && Pawn->HasCustomizationLoadout() && Take(*Pawn->GetCosmeticLoadout()))
+    {
+        Pawn->CallCosmeticLoadoutOnRep();
+        Pawn->ForceNetUpdate();
+    }
+    if (bChanged)
+    {
+        SwapLoadoutPickaxe();
+        UE_LOG(LogFort, Log, TEXT("RestoreOutfitLockedCosmetics: %s keeps the glider %s and the pickaxe %s with their outfit"), *GetName(),
+            *GetNameSafe(static_cast<UAthenaGliderItemDefinition*>(New->Glider)), *GetNameSafe(static_cast<UAthenaPickaxeItemDefinition*>(New->Pickaxe)));
+    }
+#endif
 }
 
 void AFortPlayerControllerAthena::FillEmptyLoadout(AFortPlayerPawnAthena* Pawn)

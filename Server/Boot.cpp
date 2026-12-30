@@ -169,6 +169,7 @@
 #include "STW/FortGameStateBoss.h"
 #include "STW/FortPlayerStateEndless.h"
 #include "Player/FortCheatManager.h"
+#include "Player/FortCheatManager_Coupled.h"
 #include "Player/FortHostCommands.h"
 #include "Player/FortControllerComponent_Aircraft.h"
 #include "Player/FortControllerComponent_PerkSystem.h"
@@ -831,6 +832,7 @@ static void InstallHooks()
         UFortCheatManager_ArsenicInterface::HookNatives();
         UFortCheatManager::HookNatives();
         UFortCheatManager::HookVTables();
+        UFortCheatManager_Coupled::HookVTables();
         Finder::ResolveNavigationSystemLive();
         // Save the World (#469): the zones' static meshes get the navigation collision a server's have, which the husks'
         // navmeshes are built on. Battle Royale from 8.30 gets it before the map's components register (OnBeforeBeginPlay

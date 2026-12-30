@@ -1,7 +1,7 @@
 #pragma once
 
 #include "ArsenicCorePlayerComponent.h"
-#include "Player/ChildCheatManager.h"
+#include "Player/FortCheatManager_Coupled.h"
 #include "UObject/Class.h"
 #include "UObject/Stack.h"
 
@@ -13,7 +13,7 @@ class AFortPlayerController;
 // from. Not the rest: ArsenicCoreConvert...ToHuman, as nothing in the mode goes back from a Shadow (its squad, team and
 // items are gone); the population grid and the bots' highlight, which draw for whoever runs the server;
 // ArsenicCoreSpawnScriptedPawn, whose profiles no build names.
-class UFortCheatManager_ArsenicInterface : public UChildCheatManager
+class UFortCheatManager_ArsenicInterface : public UFortCheatManager_Coupled
 {
     DefineUnrealClass(UFortCheatManager_ArsenicInterface, ArsenicCoreRuntime)
     DefineUFunction(ArsenicCoreConvertToGhost)

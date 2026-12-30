@@ -31,6 +31,22 @@ bool UObjectInitialized()
     return bInitialized;
 }
 
+bool GetSaveTheWorldPluginPath(const wchar_t* Path, FString& OutPath)
+{
+    static constexpr wchar_t GameRoot[] = L"/Game/";
+    static constexpr int32_t GameRootLen = 6;
+    if (!Path || _wcsnicmp(Path, GameRoot, GameRootLen) != 0)
+    {
+        return false;
+    }
+    static const bool bMoved = !Finder::StringRefs(L"/SaveTheWorld/").empty();
+    if (bMoved)
+    {
+        OutPath = FString(L"/SaveTheWorld/") + (Path + GameRootLen);
+    }
+    return bMoved;
+}
+
 UObject* StaticFindObject(UClass* Class, UObject* InOuter, const wchar_t* Name, bool ExactClass)
 {
     if (!UObjectInitialized()) [[unlikely]]
@@ -38,7 +54,9 @@ UObject* StaticFindObject(UClass* Class, UObject* InOuter, const wchar_t* Name, 
         Reflection::ReportEarlyLookup(L"object", Name);
         return nullptr;
     }
-    return Natives::StaticFindObject(Class, InOuter, Name, ExactClass);
+    UObject* const Found = Natives::StaticFindObject(Class, InOuter, Name, ExactClass);
+    FString PluginPath;
+    return !Found && !InOuter && GetSaveTheWorldPluginPath(Name, PluginPath) ? Natives::StaticFindObject(Class, InOuter, *PluginPath, ExactClass) : Found;
 }
 
 UObject* StaticLoadObject(UClass* Class, UObject* InOuter, const wchar_t* Name, const wchar_t* Filename, uint32_t LoadFlags, void* Sandbox, bool bAllowObjectReconciliation, const FLinkerInstancingContext* InstancingContext)
@@ -50,7 +68,10 @@ UObject* StaticLoadObject(UClass* Class, UObject* InOuter, const wchar_t* Name, 
     }
     // 8.30 (CL-5793395) added InstancingContext and passes it on to StaticLoadObjectInternal; older builds ignore the
     // extra argument.
-    return Natives::StaticLoadObject(Class, InOuter, Name, Filename, LoadFlags, Sandbox, bAllowObjectReconciliation, InstancingContext);
+    UObject* const Loaded = Natives::StaticLoadObject(Class, InOuter, Name, Filename, LoadFlags, Sandbox, bAllowObjectReconciliation, InstancingContext);
+    FString PluginPath;
+    return !Loaded && !InOuter && GetSaveTheWorldPluginPath(Name, PluginPath)
+        ? Natives::StaticLoadObject(Class, InOuter, *PluginPath, Filename, LoadFlags, Sandbox, bAllowObjectReconciliation, InstancingContext) : Loaded;
 }
 
 UObject* StaticConstructObject_Internal(UClass* Class, UObject* InOuter, FName Name, EObjectFlags SetFlags, EInternalObjectFlags InternalSetFlags, UObject* Template, bool bCopyTransientsFromClassDefaults, void* InstanceGraph, bool bAssumeTemplateIsArchetype)

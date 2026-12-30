@@ -119,10 +119,18 @@ static ELootQuotaLevel QuotaLevelOf(const wchar_t* Name)
     return ELootQuotaLevel{ ELootQuotaLevel::StaticEnumInfo().FindValue(Name) };
 }
 
+// Where the build's game data names the table: 15.30 on, in the Save the World plugin.
+static FString GetTablePath(const wchar_t* Path)
+{
+    FString PluginPath;
+    return GetSaveTheWorldPluginPath(Path, PluginPath) ? PluginPath : FString(Path);
+}
+
 static UDataTable* CreateTable(const wchar_t* ObjectPath, UScriptStruct* RowStruct)
 {
-    const FString PackageName = FPackageName::ObjectPathToPackageName(ObjectPath);
-    const FString ObjectName = FPackageName::ObjectPathToObjectName(ObjectPath);
+    const FString TablePath = GetTablePath(ObjectPath);
+    const FString PackageName = FPackageName::ObjectPathToPackageName(TablePath);
+    const FString ObjectName = FPackageName::ObjectPathToObjectName(TablePath);
 
     UClass* PackageClass = FindObject<UClass>(nullptr, L"/Script/CoreUObject.Package");
     UObject* Package = StaticFindObject(PackageClass, nullptr, *PackageName);
@@ -258,7 +266,7 @@ static UDataTable* CreateQuotaTable()
 
 static bool IsNamed(const TAssetPtr<UDataTable>& Table, const wchar_t* Path)
 {
-    return _wcsicmp(*Table.ToStringReference().ToString(), Path) == 0;
+    return _wcsicmp(*Table.ToStringReference().ToString(), *GetTablePath(Path)) == 0;
 }
 
 // True when the game data names the table and it does not load (1.2's pak ships neither of Cert's two tables).

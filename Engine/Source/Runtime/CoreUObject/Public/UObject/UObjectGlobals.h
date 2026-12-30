@@ -41,6 +41,12 @@ struct FCoreUObjectDelegates
 // sections may not be constructed, and log the name (Reflection::ReportEarlyLookup).
 bool UObjectInitialized();
 
+// 15.30 (CL-15341163) moved Save the World's content from /Game/ to its game feature plugin, /SaveTheWorld/, the rest of
+// each path unchanged. The game looks there itself for the old paths its data still names (0x27DC8E0: the /Game/ path,
+// then "/SaveTheWorld/" and the rest); StaticFindObject and StaticLoadObject do the same for Core's. False on builds
+// without the plugin and for paths outside /Game/.
+bool GetSaveTheWorldPluginPath(const wchar_t* Path, FString& OutPath);
+
 UObject* StaticFindObject(UClass* Class, UObject* InOuter, const wchar_t* Name, bool ExactClass = false);
 UObject* StaticLoadObject(UClass* Class, UObject* InOuter, const wchar_t* Name, const wchar_t* Filename = nullptr, uint32_t LoadFlags = LOAD_None, void* Sandbox = nullptr, bool bAllowObjectReconciliation = true, const FLinkerInstancingContext* InstancingContext = nullptr);
 UObject* StaticConstructObject_Internal(UClass* Class, UObject* InOuter = nullptr, FName Name = FName(), EObjectFlags SetFlags = RF_NoFlags, EInternalObjectFlags InternalSetFlags = EInternalObjectFlags::None, UObject* Template = nullptr, bool bCopyTransientsFromClassDefaults = false, void* InstanceGraph = nullptr, bool bAssumeTemplateIsArchetype = false);

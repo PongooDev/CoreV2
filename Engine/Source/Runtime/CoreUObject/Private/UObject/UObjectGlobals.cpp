@@ -39,7 +39,9 @@ bool GetSaveTheWorldPluginPath(const wchar_t* Path, FString& OutPath)
     {
         return false;
     }
-    static const bool bMoved = !Finder::StringRefs(L"/SaveTheWorld/").empty();
+    // The game copies the string with movups (0x27DCB74), so StringRefs, which reads leas, doesn't have it.
+    static constexpr wchar_t PluginRoot[] = L"/SaveTheWorld/";
+    static const bool bMoved = Finder::FindReadOnly(PluginRoot, sizeof(PluginRoot)) != 0;
     if (bMoved)
     {
         OutPath = FString(L"/SaveTheWorld/") + (Path + GameRootLen);

@@ -1,9 +1,15 @@
 #include "pch.h"
 #include "Athena/AthenaFillFloor.h"
+#include "Athena/FortGameStateAthena.h"
+#include "Athena/Mutators/FortAthenaMutator_Fill.h"
+#include "Containers/UnrealString.h"
 #include "Engine/CurveTable.h"
+#include "Engine/World.h"
 #include "Finder.h"
 #include "Logging/LogMacros.h"
 #include "Natives.h"
+#include "ReflectionParams.h"
+#include "TimerManager.h"
 #include "UObject/Class.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFillFloorLTM, Log, All);
@@ -42,6 +48,60 @@ void AAthenaFillFloor::SetStepOfPlainHeight()
     *Steps = 1;
     UE_LOG(LogFillFloorLTM, Log, TEXT("Lava: %s has a plain height and no curve, so it gets one step: from Z %.0f to %.0f in %.0f s"), *reinterpret_cast<UObject*>(this)->GetName(), static_cast<float>(FloorZ), HeightValue,
         static_cast<FScalableFloat&>(Data.MoveTime).GetValueAtLevel(0.0f));
+#endif
+}
+
+FString AAthenaFillFloor::StartMovementNow(AFortAthenaMutator_Fill* Fill)
+{
+#if WITH_SERVER_CODE
+    const auto Height = [this]() { return static_cast<float>(FloorZ); };
+    if (!Member_FloorZ.IsAvailable() || !Member_StepIndex.IsAvailable() || !Member_InitialDelay.IsAvailable() || !Member_bIsMoving.IsAvailable())
+    {
+        return TEXT("The lava can't be started in this build");
+    }
+    if (bIsMoving)
+    {
+        return FString::Printf(TEXT("The lava is rising already, it's at Z %.0f"), Height());
+    }
+    if (static_cast<int32_t>(StepIndex) >= 0)
+    {
+        return FString::Printf(TEXT("The lava has risen already and stands at Z %.0f"), Height());
+    }
+    SetStepOfPlainHeight();
+    UObject* const Object = reinterpret_cast<UObject*>(this);
+    UFunction* const StartMovement = Object->FindFunction(FName(L"StartMovement", FNAME_Find));
+    UFunction* const OnGamePhaseChanged = !StartMovement && Fill ? AFortAthenaMutator_Fill::FindStaticFunction_OnGamePhaseChanged() : nullptr;
+    UWorld* const World = GetWorld();
+    if ((!StartMovement && !OnGamePhaseChanged) || !World || !World->GetTimerManager().ClearAllTimersForObject(this))
+    {
+        return FString::Printf(TEXT("The lava can't be started early in this build, it's at Z %.0f and starts on its own %.0f seconds after the bus"), Height(), static_cast<float>(InitialDelay));
+    }
+    InitialDelay = 0.0f;
+    if (StartMovement)
+    {
+        Reflection::FParams(StartMovement, true).Call(Object);
+    }
+    else
+    {
+        // It starts its floor as the aircraft starts (8.51 0x1068160: cmp dl, 3).
+        Reflection::FParams Params(OnGamePhaseChanged, true);
+        Params.Set(L"GamePhase", static_cast<uint8_t>(EAthenaGamePhase::GetAircraft()));
+        Params.Call(reinterpret_cast<UObject*>(Fill));
+    }
+    if (!bIsMoving)
+    {
+        return FString::Printf(TEXT("The lava doesn't rise: it has no height to rise to, it stays at Z %.0f"), Height());
+    }
+    if (!FFillFloorPositionData::IsAvailable() || !Member_FloorPositionData.IsAvailable())
+    {
+        return FString::Printf(TEXT("The lava rises now, from Z %.0f"), Height());
+    }
+    const float Level = static_cast<float>(static_cast<int32_t>(StepIndex));
+    FFillFloorPositionData& Data = FloorPositionData;
+    return FString::Printf(TEXT("The lava rises now, from Z %.0f to %.0f in %.0f seconds"), Height(), static_cast<FScalableFloat&>(Data.Height).GetValueAtLevel(Level),
+        static_cast<FScalableFloat&>(Data.MoveTime).GetValueAtLevel(Level));
+#else
+    return FString();
 #endif
 }
 

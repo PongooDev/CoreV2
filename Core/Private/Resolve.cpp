@@ -11974,6 +11974,42 @@ int32_t Finder::ResolveFillFloorNumStepsToUseLive(int32_t CapHeightOffset)
     return Offset;
 }
 
+bool Finder::ResolveInternalClearAllTimersLive()
+{
+    // UUserWidget::CancelLatentActions (21.40 0x15058E4F0) is the latent actions' RemoveActionsForObject and the timer
+    // manager's ClearAllTimersForObject(this). InternalClearAllTimers lies shortly before InternalSetTimer, and nothing else
+    // it calls does: 8.51 0x2FAA510 and 0x2FAA9F0, 10.40 0x346B160 and 0x346B640, 11.31 0x3B0C9A0 and 0x3B0CDB0, 13.00
+    // 0x4BB4020 and 0x4BB44C0, 15.20 0x524CE50 and 0x524D290.
+    static bool bLogged = false;
+    if (Natives::FTimerManager_InternalClearAllTimers || bLogged)
+    {
+        return Natives::FTimerManager_InternalClearAllTimers != nullptr;
+    }
+    bLogged = true;
+    const uintptr_t SetTimer = reinterpret_cast<uintptr_t>(Natives::FTimerManager_InternalSetTimer);
+    UFunction* const Function = SetTimer ? FindObject<UFunction>(nullptr, L"/Script/UMG.UserWidget:CancelLatentActions") : nullptr;
+    const uintptr_t CancelLatentActions = Function ? Finder::ParameterlessExecTarget(reinterpret_cast<uintptr_t>(Function->GetNativeFunc())) : 0;
+    uintptr_t ClearAllTimers = 0;
+    int32_t Matches = 0;
+    for (const auto& [Site, Target] : IsInText(CancelLatentActions) ? Finder::DecodedDirectCalls(CancelLatentActions) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        if (Target != ClearAllTimers && Target < SetTimer && SetTimer - Target < 0x800)
+        {
+            ClearAllTimers = Target;
+            ++Matches;
+        }
+    }
+    if (Matches != 1)
+    {
+        Log::Error(L"Finder: FTimerManager::InternalClearAllTimers not found ({} callees of CancelLatentActions 0x{:X} before InternalSetTimer 0x{:X})", Matches,
+            CancelLatentActions ? CancelLatentActions - Finder::ImageBase() : 0, SetTimer ? SetTimer - Finder::ImageBase() : 0);
+        return false;
+    }
+    Natives::FTimerManager_InternalClearAllTimers = reinterpret_cast<decltype(Natives::FTimerManager_InternalClearAllTimers)>(ClearAllTimers);
+    Log::Info(L"Finder: FTimerManager::InternalClearAllTimers 0x{:X}, off UUserWidget::CancelLatentActions 0x{:X}", ClearAllTimers - Finder::ImageBase(), CancelLatentActions - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveGooseMutatorLive(ptrdiff_t SleepingPlanesOffset, ptrdiff_t PickupIntervalOffset, ptrdiff_t PickupClassOffset, FGooseMutatorSites& OutSites)
 {
     // 8.40 (CL-6005771), Air Royale. SpawnPlane (Core's name, 0xFF2460) keeps only its loop over SpawnedVehicles and

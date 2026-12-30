@@ -4,6 +4,8 @@
 #include "GameplayEffect.h"
 #include "Reflection.h"
 
+class AFortAthenaMutator_Fill;
+
 // One entry holds every step: a curve has a key per step (Height's key at level StepIndex, reached in MoveTime's seconds).
 struct FFillFloorPositionData
 {
@@ -26,6 +28,9 @@ class AAthenaFillFloor : public ABuildingActor
 public:
     DefineUProperty(float, FloorZ)
     DefineUStructProperty(FFillFloorPositionData, FloorPositionData)
+    DefineUProperty(int32_t, StepIndex)
+    DefineUProperty(float, InitialDelay)
+    DefineBitfieldUProperty(bIsMoving)
     // Reflected from 11.21 or somewhat before; FindNumStepsToUse has it on the builds before (8.51 +0x738, 10.40 +0x7B8).
     DefineUProperty(int32_t, NumStepsToUse)
     // Null where the build neither reflects it nor has it found (Finder::ResolveFillFloorNumStepsToUseLive).
@@ -38,6 +43,15 @@ public:
     // (Food Fight: Deep Fried) are such floors, 18000 in 1020 s; only Melt's have Fill.Height's curve. A client follows
     // the replicated FloorZ (OnRep_FloorZ), which needs no steps.
     void SetStepOfPlainHeight();
+
+    // Core's name, for the cheats: the build's StartMovement without its InitialDelay (at 0 or less it calls
+    // UpdateToNextStep itself). StartMovement never clears the timer a call before it set (a local handle, 15.20 0x2392B20),
+    // and one that fires on a floor on its last step ends bIsMoving, after which the tick (0x2393B70) leaves FloorZ as it
+    // is: so the floor's timers are cleared first. InitialDelay stays 0, so the aircraft's own start sends a floor on its
+    // way on from where it is instead of having it wait there. Only a floor before its first step is started. Fill: the
+    // floor's mutator, whose OnGamePhaseChanged starts it where StartMovement isn't a UFunction yet (8.51). Returns what
+    // the floor does now, for the reply.
+    FString StartMovementNow(AFortAthenaMutator_Fill* Fill);
 
     // The build's CapHeight setter (8.40 0xEA91B0; Core's name, 21.40's PDB names only the member, ABuildingFillFloor::
     // CapHeight): the height the floor stops at (the unreflected CapHeight, right after FloorZ). With bUpdateMovement a moving floor is sent to it, a waiting one's next step ends there.

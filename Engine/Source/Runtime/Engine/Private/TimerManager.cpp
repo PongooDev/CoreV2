@@ -102,6 +102,16 @@ static void RunFallbackTimers()
     }
 }
 
+bool FTimerManager::ClearAllTimersForObject(const void* Object)
+{
+    if (!Object || this == &Fallback() || !Finder::ResolveInternalClearAllTimersLive())
+    {
+        return false;
+    }
+    Natives::FTimerManager_InternalClearAllTimers(this, Object);
+    return true;
+}
+
 bool FTimerManager::ResolveNatives()
 {
     static TOptional<bool> bResolved;

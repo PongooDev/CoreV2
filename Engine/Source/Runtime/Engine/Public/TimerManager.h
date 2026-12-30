@@ -33,6 +33,10 @@ public:
         InHandle.Invalidate();
     }
 
+    // Epic's ClearAllTimersForObject: the game's own timers bound to Object. False, and nothing cleared, where the build's
+    // InternalClearAllTimers isn't found or this is Core's fallback.
+    bool ClearAllTimersForObject(const void* Object);
+
     // Epic's SetTimerForNextTick: InDelegate runs once, on the timer manager's next tick. Core's goes through
     // InternalSetTimer at a rate any tick passes (the build's InternalSetTimerForNextTick isn't looked for), so one set
     // while the timer manager ticks runs on the tick after, as Epic's does.

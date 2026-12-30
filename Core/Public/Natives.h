@@ -2001,6 +2001,8 @@ namespace Natives
     inline ptrdiff_t UGameInstance_TimerManager = -1;
     inline ptrdiff_t UWorld_TimerManager = -1;
     inline void (*FTimerManager_InternalSetTimer)(void* TimerManager, void* InOutHandle, void* InDelegate, float InRate, bool InbLoop, float InFirstDelay) = nullptr;
+    // Finder::ResolveInternalClearAllTimersLive.
+    inline void (*FTimerManager_InternalClearAllTimers)(void* TimerManager, const void* Object) = nullptr;
 
     // FTickFunction::ResolveNatives, from FTickTaskManager::Get (the "dumpticks" command its constructor registers):
     // FTickFunction's RegisterTickFunction(ULevel*), UnRegisterTickFunction() and SetTickFunctionEnable(bool), and its

@@ -8888,70 +8888,54 @@ void UFortCheatManager::BotStopDogpile()
 #endif
 }
 
-#if WITH_SERVER_CODE
-// ABuildingFillFloor::StartMovement where the build has it as a UFunction (11.31; 14.40 0x2F2A0B0). False for a floor on
-// its way already.
-static bool StartFillFloor(AActor* Floor)
-{
-    UObject* const Object = reinterpret_cast<UObject*>(Floor);
-    UFunction* const Function = Object->FindFunction(FName(L"StartMovement", FNAME_Find));
-    const UBoolProperty* const Moving = Cast<UBoolProperty>(Object->GetClass()->FindPropertyByName(FName(L"bIsMoving", FNAME_Find)));
-    if (!Function || (Moving && Moving->GetPropertyValue(Moving->ContainerPtrToValuePtr<uint8_t>(Object))))
-    {
-        return false;
-    }
-    return Reflection::FParams(Function, true).Call(Object);
-}
-#endif
-
 void UFortCheatManager::StartLavaMovement()
 {
 #if WITH_SERVER_CODE
     AFortPlayerController* const PlayerController = GetPlayerController();
     UClass* const MutatorClass = AFortAthenaMutator_Fill::StaticClass();
-    int32_t Started = 0;
     int32_t Floors = 0;
     for (AActor* const Actor : PlayerController && MutatorClass ? UGameplayStatics::GetAllActorsOfClass(PlayerController, MutatorClass) : TArray<AActor*>())
     {
         AFortAthenaMutator_Fill* const Mutator = Cast<AFortAthenaMutator_Fill>(reinterpret_cast<UObject*>(Actor));
-        AActor* const Lava = Mutator ? reinterpret_cast<AActor*>(static_cast<AAthenaFillFloor*>(Mutator->LavaFloor)) : nullptr;
-        if (!Lava)
+        if (AAthenaFillFloor* const Lava = Mutator ? static_cast<AAthenaFillFloor*>(Mutator->LavaFloor) : nullptr)
         {
-            continue;
-        }
-        ++Floors;
-        if (StartFillFloor(Lava))
-        {
-            ++Started;
-            continue;
-        }
-        // A build without that UFunction (8.51): the mutator's own, which starts its floor in the storm's phase (14.40 0x22109E0).
-        UFunction* const OnGamePhaseChanged = AFortAthenaMutator_Fill::FindStaticFunction_OnGamePhaseChanged();
-        if (OnGamePhaseChanged && !reinterpret_cast<UObject*>(Lava)->FindFunction(FName(L"StartMovement", FNAME_Find)))
-        {
-            Reflection::FParams Params(OnGamePhaseChanged, true);
-            Params.Set(L"GamePhase", static_cast<uint8_t>(EAthenaGamePhase::GetSafeZones()));
-            Started += Params.Call(reinterpret_cast<UObject*>(Mutator)) ? 1 : 0;
+            ++Floors;
+            Reply(Lava->StartMovementNow(Mutator));
         }
     }
-    Reply(Floors == 0 ? TEXT("There's no lava in this match (The Floor Is Lava)") : Started > 0 ? TEXT("The lava starts to rise") : TEXT("The lava is rising already"));
+    if (Floors == 0)
+    {
+        Reply(TEXT("There's no lava in this match (The Floor Is Lava)"));
+    }
 #endif
 }
 
 void UFortCheatManager::StartFillFloorMovement()
 {
 #if WITH_SERVER_CODE
-    // Any ABuildingFillFloor, not only The Floor Is Lava's.
+    // Any ABuildingFillFloor, not only The Floor Is Lava's (15.20: Save the World's LavaFloor_Starlight). Before 11.21 the
+    // class is the mutator's AAthenaFillFloor.
     AFortPlayerController* const PlayerController = GetPlayerController();
-    UClass* const FloorClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.BuildingFillFloor");
-    int32_t Started = 0;
+    UClass* const BaseClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.BuildingFillFloor");
+    UClass* const FloorClass = BaseClass ? BaseClass : AAthenaFillFloor::StaticClass();
+    UClass* const MutatorClass = AFortAthenaMutator_Fill::StaticClass();
+    const TArray<AActor*> Mutators = PlayerController && MutatorClass ? UGameplayStatics::GetAllActorsOfClass(PlayerController, MutatorClass) : TArray<AActor*>();
     int32_t Floors = 0;
-    for (AActor* const Floor : PlayerController && FloorClass ? UGameplayStatics::GetAllActorsOfClass(PlayerController, FloorClass) : TArray<AActor*>())
+    for (AActor* const Actor : PlayerController && FloorClass ? UGameplayStatics::GetAllActorsOfClass(PlayerController, FloorClass) : TArray<AActor*>())
     {
+        AFortAthenaMutator_Fill* Fill = nullptr;
+        for (AActor* const Mutator : Mutators)
+        {
+            AFortAthenaMutator_Fill* const Candidate = reinterpret_cast<AFortAthenaMutator_Fill*>(Mutator);
+            Fill = reinterpret_cast<AActor*>(static_cast<AAthenaFillFloor*>(Candidate->LavaFloor)) == Actor ? Candidate : Fill;
+        }
         ++Floors;
-        Started += StartFillFloor(Floor) ? 1 : 0;
+        Reply(reinterpret_cast<AAthenaFillFloor*>(Actor)->StartMovementNow(Fill));
     }
-    Reply(Floors == 0 ? FString(TEXT("There's no rising floor in this match")) : FString::Printf(TEXT("%d of %d floors start to rise"), Started, Floors));
+    if (Floors == 0)
+    {
+        Reply(TEXT("There's no rising floor in this match"));
+    }
 #endif
 }
 

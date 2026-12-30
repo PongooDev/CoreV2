@@ -483,6 +483,9 @@ namespace Finder
     // The floor's NumStepsToUse where the build doesn't reflect it (8.40 to 10.40): off SetCapHeight, which has to be
     // found first. 0 (logged once) where it isn't found.
     int32_t ResolveFillFloorNumStepsToUseLive(int32_t CapHeightOffset);
+    // FTimerManager::InternalClearAllTimers(const void*), off UUserWidget::CancelLatentActions' native; FTimerManager::
+    // ResolveNatives has to have found InternalSetTimer. False (logged once) where it isn't found.
+    bool ResolveInternalClearAllTimersLive();
     // From 6.20 (Battle Royale's AI, the Fortnitemares Cube Monsters): the direct call AFortGameModeAthena's own
     // CreateAIDirector makes to AFortGameModeZone::CreateAIDirector (Super::), stripped into the shared empty function.
     // AISettingsOffset: AFortGameModeAthena's AISettings, which the function tests first. Null where the build's Athena

@@ -572,12 +572,15 @@ static bool IsServerProcess()
     return GetModuleHandleW(L"Core.dll") != nullptr;
 }
 
-// Whether the pak is one whose IoStore container may be unsigned: on a server Core's own, on a client the ones Core-Launcher
-// installs (Core's and the player's imported ones), which TurnOffSigningAndRemount mounts unsigned as well.
+// Whether the pak is one whose IoStore container may be unsigned: the ones Core-Launcher installs (Core's and the player's
+// imported ones), which TurnOffSigningAndRemount mounts unsigned as well, and on a server any other pakchunkCore* pak the
+// operator put in Content/Paks (a weapon ported from a later build needs its container on the server as well as the client).
+// A player's own paks stay client-only: TurnOffSigningAndRemount already leaves them out on a server.
 static bool AllowsUnsignedContainer(const wchar_t* PakFilename)
 {
     const FString BaseName = LowerBaseName(PakFilename);
-    return IsServerProcess() ? BaseName.Equals(LowerBaseName(ServerAssetsPakName)) : BaseName.StartsWith(L"pakchunkcore", ESearchCase::CaseSensitive);
+    return BaseName.StartsWith(L"pakchunkcore", ESearchCase::CaseSensitive)
+        && !(IsServerProcess() && BaseName.StartsWith(UserPakPrefix, ESearchCase::CaseSensitive));
 }
 
 // 14.40+: FIoStoreTocResource::Read refuses an unsigned container ("Missing signature") while the signing key delegate is

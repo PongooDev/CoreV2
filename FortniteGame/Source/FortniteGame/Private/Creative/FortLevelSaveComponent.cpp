@@ -2428,6 +2428,167 @@ static void LoadFeaturedIslandFallback(UFortLevelSaveComponent* Component)
 #endif
 }
 
+// The hub's rift spots in its island's record, in the world: the props Epic left in it where the rifts stand
+// (CP_Prop_Island_Portal; they destroy themselves in the curated hub, so only the record still has them).
+static TArray<FTransform> GetHubRiftSpots(const ULevelSaveRecord* Record, const FTransform& VolumeTransform)
+{
+    TArray<FTransform> Spots;
+#if WITH_SERVER_CODE
+    const UScriptStruct* const InstanceStruct = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.ActorInstanceRecord");
+    const UScriptStruct* const TemplateStruct = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.ActorTemplateRecord");
+    const int32_t InstanceSize = InstanceStruct ? InstanceStruct->GetStructureSize() : 0;
+    if (!ULevelSaveRecord::HasActorInstanceRecords() || (InstanceSize != sizeof(FActorInstanceRecord) && InstanceSize != sizeof(FActorInstanceRecordGuid))
+        || !TemplateStruct || TemplateStruct->GetStructureSize() != sizeof(FActorTemplateRecord))
+    {
+        return Spots;
+    }
+    const TMap<int32_t, FActorTemplateRecord>& Templates = reinterpret_cast<const TMap<int32_t, FActorTemplateRecord>&>(Record->TemplateRecords);
+    const auto AddSpot = [&](int32_t TemplateRecordID, const FTransform& RelativeTransform)
+    {
+        const FActorTemplateRecord* const Template = Templates.Find(TemplateRecordID);
+        if (Template && Template->ActorClassPath.ToString().EndsWith(TEXT("CP_Prop_Island_Portal_C")))
+        {
+            Spots.Add(RelativeTransform * VolumeTransform);
+        }
+    };
+    if (InstanceSize == sizeof(FActorInstanceRecordGuid))
+    {
+        for (const TPair<FGuid, FActorInstanceRecordGuid>& Pair : reinterpret_cast<const TMap<FGuid, FActorInstanceRecordGuid>&>(Record->ActorInstanceRecords))
+        {
+            AddSpot(Pair.Value.TemplateRecordID, Pair.Value.RelativeTransform);
+        }
+    }
+    else
+    {
+        for (const TPair<FName, FActorInstanceRecord>& Pair : reinterpret_cast<const TMap<FName, FActorInstanceRecord>&>(Record->ActorInstanceRecords))
+        {
+            AddSpot(Pair.Value.TemplateRecordID, Pair.Value.RelativeTransform);
+        }
+    }
+#endif
+    return Spots;
+}
+
+// Core's: puts the featured rifts where the build's own hub island has their spots (#1255). From 14.60 on
+// CP_Island_GroupMaster has them in a slanted row past the bridge's end (15.20: 512 further), most likely for a
+// hub island Epic served; the build's own hub, which loads here instead, is still 14.50's, where the same rifts stood on
+// the spots: 01, 02, 05, 03 and 04 along the bridge, 06 on the slope. Epic has no such step. Rifts that already stand on
+// a spot stay (all of them on 14.40 and 14.50), and nothing moves where no player's rift stands on one (the spots aren't
+// this hub's).
+static void PlaceFeaturedRiftsOnHub(UFortLevelSaveComponent* Component, const ULevelSaveRecord* Record)
+{
+#if WITH_SERVER_CODE
+    AActor* const Volume = Component->GetOwner();
+    AFortCreativePortalManager* const Manager = Volume ? AFortCreativePortalManager::Get(Volume) : nullptr;
+    TArray<FTransform> Spots = Manager ? GetHubRiftSpots(Record, Volume->GetTransform()) : TArray<FTransform>();
+    if (Spots.Num() == 0)
+    {
+        return;
+    }
+    struct FFeaturedRift
+    {
+        AFortAthenaCreativePortal* Portal;
+        int32_t Number;
+        bool bHasPlot;
+    };
+    TArray<FFeaturedRift> Rifts;
+    bool bPlayersFit = false;
+    const TArray<AFortAthenaCreativePortal*>& All = Manager->AllPortals;
+    for (AFortAthenaCreativePortal* Portal : All)
+    {
+        AFortVolume* const Island = Portal && !Portal->bReturnToCreativeHub ? static_cast<AFortVolume*>(Portal->LinkedVolume) : nullptr;
+        UFortLevelSaveComponent* const Space = Island ? UFortLevelSaveComponent::GetForVolume(reinterpret_cast<AActor*>(Island)) : nullptr;
+        if (!Space)
+        {
+            continue;
+        }
+        const bool bFeatured = Space->IsFeaturedIslandSpace();
+        bool bOnSpot = false;
+        const FVector Location = Portal->GetTransform().Translation;
+        for (int32_t Index = Spots.Num() - 1; Index >= 0; --Index)
+        {
+            if (FVector::DistSquared(Spots[Index].Translation, Location) < 100.0f * 100.0f)
+            {
+                bOnSpot = true;
+                bPlayersFit |= !bFeatured;
+                Spots.RemoveAt(Index);
+            }
+        }
+        if (bFeatured && !bOnSpot)
+        {
+            Rifts.Add(FFeaturedRift{ Portal, static_cast<int32_t>(Space->LinkCodeNumberToAutoLoad), static_cast<UObject*>(Space->RestrictedPlotDefinition) != nullptr });
+        }
+    }
+    if (!bPlayersFit || Rifts.Num() == 0 || Spots.Num() == 0)
+    {
+        return;
+    }
+    Algo::Sort(Rifts, [](const FFeaturedRift& A, const FFeaturedRift& B) { return A.Number < B.Number; });
+    const auto TakeNearest = [&Spots](const FVector& Location)
+    {
+        int32_t Nearest = 0;
+        for (int32_t Index = 1; Index < Spots.Num(); ++Index)
+        {
+            if (FVector::DistSquared(Spots[Index].Translation, Location) < FVector::DistSquared(Spots[Nearest].Translation, Location))
+            {
+                Nearest = Index;
+            }
+        }
+        const FTransform Spot = Spots[Nearest];
+        Spots.RemoveAt(Nearest);
+        return Spot;
+    };
+    // The bridge's row: the free spots level with the nearest one that face the same way, left to right for a player
+    // who faces them.
+    TArray<FTransform> Row;
+    Row.Add(TakeNearest(Rifts[0].Portal->GetTransform().Translation));
+    const FVector Forward = Row[0].Rotation.RotateVector(FVector(1.0f, 0.0f, 0.0f));
+    const FVector Right = Row[0].Rotation.RotateVector(FVector(0.0f, 1.0f, 0.0f));
+    for (int32_t Index = Spots.Num() - 1; Index >= 0; --Index)
+    {
+        const FVector Offset = Spots[Index].Translation - Row[0].Translation;
+        if (FMath::Abs(Offset | Forward) < 100.0f && FMath::Abs(Offset.Z) < 100.0f && (Spots[Index].Rotation.RotateVector(FVector(1.0f, 0.0f, 0.0f)) | Forward) > 0.99f)
+        {
+            Row.Add(Spots[Index]);
+            Spots.RemoveAt(Index);
+        }
+    }
+    Algo::Sort(Row, [&Right](const FTransform& A, const FTransform& B) { return (A.Translation | Right) > (B.Translation | Right); });
+    // As in 14.50's level: the first rift without a plot in the row's middle, the ones with a plot on the row's other
+    // spots by their numbers, any rift left on the spot nearest to the row.
+    const int32_t MiddleIndex = Row.Num() / 2;
+    const FVector Middle = Row[MiddleIndex].Translation;
+    TArray<FFeaturedRift> Order;
+    TArray<FFeaturedRift> Others;
+    for (const FFeaturedRift& Rift : Rifts)
+    {
+        (Rift.bHasPlot ? Order : Others).Add(Rift);
+    }
+    if (Others.Num() > 0 && Order.Num() >= MiddleIndex)
+    {
+        Order.Insert(Others[0], MiddleIndex);
+        Others.RemoveAt(0);
+    }
+    for (const FFeaturedRift& Rift : Others)
+    {
+        Order.Add(Rift);
+    }
+    for (int32_t Index = 0; Index < Order.Num(); ++Index)
+    {
+        if (Index >= Row.Num() && Spots.Num() == 0)
+        {
+            break;
+        }
+        const FTransform Spot = Index < Row.Num() ? Row[Index] : TakeNearest(Middle);
+        AFortAthenaCreativePortal* const Portal = Order[Index].Portal;
+        const FVector From = Portal->GetTransform().Translation;
+        const bool bMoved = Portal->SetActorLocationAndRotation(Spot.Translation, Spot.Rotation.Rotator(), false, true);
+        UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: the featured rift %s (index %d) %s its spot on the build's own hub, from (%.0f %.0f %.0f) to (%.0f %.0f %.0f)"),
+            *Portal->GetName(), Order[Index].Number, bMoved ? L"moves to" : L"can't move to", From.X, From.Y, From.Z, Spot.Translation.X, Spot.Translation.Y, Spot.Translation.Z);
+    }
+#endif
+}
+
 // ResetLevelRecord, the record's NotifyFinishedRead(true), then BeginRestrictedPlotLoad's last steps: the queue's
 // ApplySaveToWorldAsync(false) with OnPlotLoadComplete as completion. No save timer: the space has no owner.
 static void LoadRestrictedPlotFromDefault(UFortLevelSaveComponent* Component)
@@ -2462,6 +2623,10 @@ static void LoadRestrictedPlotFromDefault(UFortLevelSaveComponent* Component)
         return;
     }
     Record->NotifyFinishedRead(true);
+    if (Component->bCuratedHub)
+    {
+        PlaceFeaturedRiftsOnHub(Component, Record);
+    }
     Queue->Add(Component, UAsyncTaskQueue::FAsyncTaskDelegate::CreateUObject(Component, &ULevelSaveBaseComponent::ApplySaveToWorldAsync, false));
     Queue->Start(UAsyncTaskQueue::FOnQueueComplete::CreateUObject(Component, &UFortLevelSaveComponent::OnPlotLoadComplete));
     UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %s has no title file for its plot, so it loads its playset's own record (%s)"), *VolumeName, *Record->GetName());

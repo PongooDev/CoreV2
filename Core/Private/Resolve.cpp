@@ -3365,10 +3365,17 @@ static uintptr_t VTableEntry(void** VTable, int32_t Index)
     return IsInText(Entry) ? Entry : 0;
 }
 
+// 15.20 (CL-15070882) has AFortPlayerControllerZone's pawn-death handler (0x2C883C0) in slot 0x400. Older builds keep their
+// limit: a function they don't have must not be met in the tables after the class's own.
+static int32_t MaxVTableSlots()
+{
+    return Packed::Changelist() >= 15070882 ? 0x500 : 0x400;
+}
+
 // Without RTTI the vtables sit back to back, so a scan runs on into the subclasses' vtables and meets the same
 // function again: the class's own slot is the first match. Slots Core has already swapped are stepped over.
 template <typename TPredicate>
-static int32_t FirstVTableIndexWhere(void** VTable, TPredicate&& Predicate, int32_t Limit = 0x400)
+static int32_t FirstVTableIndexWhere(void** VTable, TPredicate&& Predicate, int32_t Limit = MaxVTableSlots())
 {
     for (int32_t Index = 0; VTable && Index < Limit; ++Index)
     {
@@ -3388,7 +3395,7 @@ static int32_t FirstVTableIndexWhere(void** VTable, TPredicate&& Predicate, int3
     return -1;
 }
 
-static int32_t FirstVTableIndex(void** VTable, uintptr_t Function, int32_t Limit = 0x400)
+static int32_t FirstVTableIndex(void** VTable, uintptr_t Function, int32_t Limit = MaxVTableSlots())
 {
     return Function ? FirstVTableIndexWhere(VTable, [Function](uintptr_t Entry) { return Entry == Function; }, Limit) : -1;
 }
@@ -12760,9 +12767,26 @@ bool Finder::ResolveMutatorIteratorLive()
     // xor edx, edx; mov rcx, this; call Next. Next (0x1393B90, 0x121F0B0, 0x1064150) tells the last mutator that it is done
     // and the new one whose turn it is through the same slot (call qword ptr [rax+disp32]; 0xCE, 0xCD, 0xC6), and jumps back
     // to the step once the context has no more.
+    std::vector<uintptr_t> StartContexts;
     for (const uintptr_t StringRef : Finder::StringRefs(L"STAT_Fort_Mutator_Iterator"))
     {
-        const uintptr_t StartContext = Finder::FunctionStart(StringRef);
+        StartContexts.push_back(Finder::FunctionStart(StringRef));
+    }
+    if (StartContexts.empty() && Packed::Changelist() > 15014719)
+    {
+        // 15.20 has no such stat. Next (0x2190180) itself is found then: mov rcx, [rbx+30h] (Current); mov [rbx+1Ch], edx
+        // (MutatorIndex); test rcx, rcx; jz; mov rax, [rcx]; xor edx, edx; call qword ptr [rax+disp32]; mov edx, [rbx+1Ch]; test
+        // edx, edx. It is the one function of that shape (15.10's 0x217A5B0 too), and ends in the jump to the step (0x2190050).
+        const uintptr_t Site = UniqueFunction({ 0x48, 0x8B, 0x4B, 0x30, 0x89, 0x53, 0x1C, 0x48, 0x85, 0xC9, 0x74, -1, 0x48, 0x8B, 0x01, 0x33, 0xD2, 0xFF, 0x90, -1, -1, -1, -1, 0x8B, 0x53, 0x1C, 0x85, 0xD2 });
+        const uintptr_t Next = Site ? Finder::FunctionStart(Site) : 0;
+        const uintptr_t NextEnd = Next ? Finder::FunctionEnd(Next) : 0;
+        if (NextEnd > Site && Byte(NextEnd - 5) == 0xE9)
+        {
+            StartContexts.push_back(Finder::RelativeTarget(NextEnd - 5, 1, 5));
+        }
+    }
+    for (const uintptr_t StartContext : StartContexts)
+    {
         const uintptr_t StartContextEnd = StartContext ? Finder::FunctionEnd(StartContext) : 0;
         for (const auto& [Site, Next] : StartContextEnd ? Finder::DirectCalls(StartContext, StartContextEnd) : std::vector<std::pair<uintptr_t, uintptr_t>>())
         {
@@ -12775,10 +12799,10 @@ bool Finder::ResolveMutatorIteratorLive()
             {
                 if (Byte(Call) == 0xFF && Byte(Call + 1) == 0x90 && *reinterpret_cast<const int32_t*>(Call + 2) > 0 && *reinterpret_cast<const int32_t*>(Call + 2) % 8 == 0)
                 {
-                    // Core's FFortMutatorIterator: mov [rcx+18h], esi (ContextIndex) in the step; mov [rbx+1Ch], edx (MutatorIndex),
+                    // Core's FFortMutatorIterator: mov [rcx+18h], esi (ContextIndex; 15.20: mov [rdi+18h], ebx) in the step; mov [rbx+1Ch], edx (MutatorIndex),
                     // mov [rbx+30h], rdi (Current) and cmp byte ptr [rbx+38h], 0 (bOnlyActive, the last member) in Next. The same on
                     // 8.51 to 14.20; the build writes into Core's object, so one after that must show it.
-                    if (Packed::Changelist() > 14354056 && (!FindInstruction(StartContext, StartContext + 0x60, { 0x89, 0x71, 0x18 }) || !FindInstruction(Next, NextEnd, { 0x89, 0x53, 0x1C })
+                    if (Packed::Changelist() > 14354056 && ((!FindInstruction(StartContext, StartContext + 0x60, { 0x89, 0x71, 0x18 }) && !FindInstruction(StartContext, StartContext + 0x60, { 0x89, 0x5F, 0x18 })) || !FindInstruction(Next, NextEnd, { 0x89, 0x53, 0x1C })
                         || !FindInstruction(Next, NextEnd, { 0x48, 0x89, 0x7B, 0x30 }) || !FindInstruction(Next, NextEnd, { 0x80, 0x7B, 0x38, 0x00 })))
                     {
                         Log::Warning(L"Finder: the mutator iterator (0x{:X}, 0x{:X}) isn't as Core knows it", StartContext - Finder::ImageBase(), Next - Finder::ImageBase());
@@ -31895,7 +31919,14 @@ bool Finder::ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable
         // with the dead pawn spilled to its frame: mov r8, [r13+4A0h]; ...; mov rdx, [rbp+arg_8] (the pawn); lea rcx, [rbp+...]
         // (the items); xor r9d, r9d; call the shared empty function (0x12F52E8).
         std::vector<uintptr_t> DropFunctions;
-        for (const uintptr_t Ref : Matches == 0 && InventoryOffset > 0 ? Finder::StringRefs(L"Death") : std::vector<uintptr_t>{})
+        std::vector<uintptr_t> DropCallers = Matches == 0 && InventoryOffset > 0 ? Finder::StringRefs(L"Death") : std::vector<uintptr_t>{};
+        if (Matches == 0 && InventoryOffset > 0)
+        {
+            // 15.20's handler calls DropLootOnDeath (0x1DC1520), which drops the inventory (0x1DC1240) if the bot's loot row says so.
+            const std::vector<uintptr_t> LootRefs = Finder::StringRefs(L"AFortAthenaAIBotController::DropLootOnDeath");
+            DropCallers.insert(DropCallers.end(), LootRefs.begin(), LootRefs.end());
+        }
+        for (const uintptr_t Ref : DropCallers)
         {
             const uintptr_t Handler = Finder::FunctionStart(Ref);
             for (const auto& [Site, Callee] : Handler ? Finder::DecodedDirectCalls(Handler) : std::vector<std::pair<uintptr_t, uintptr_t>>())

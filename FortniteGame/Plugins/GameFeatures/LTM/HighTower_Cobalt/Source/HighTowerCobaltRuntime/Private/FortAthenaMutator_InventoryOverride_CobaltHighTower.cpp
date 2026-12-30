@@ -156,11 +156,11 @@ void AFortAthenaMutator_InventoryOverride_CobaltHighTower::HookVTables()
     void** const VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
     void** const BaseVTable = BaseDefault ? *reinterpret_cast<void***>(BaseDefault) : nullptr;
     // GetLoadoutForPlayer is the one slot where this class returns null (xor eax, eax; ret) and the parent has a body (14.10
-    // 0x1B1, 14.20 0x1B6, 14.30 0x1B9, 14.40 0x1C0, 14.50 0x1C2, 14.60 0x1C5, 15.00 0x1C6, 15.10 0x1D2: AFortAthenaMutator has five more virtuals, then three, seven, two, three, one and twelve). The parent has 0x1B2 slots on 14.10,
-    // 0x1B7 on 14.20, 0x1BA on 14.30, 0x1C1 on 14.40, 0x1C3 on 14.50, 0x1C6 on 14.60, 0x1C7 on 15.00, 0x1D3 on 15.10.
+    // 0x1B1, 14.20 0x1B6, 14.30 0x1B9, 14.40 0x1C0, 14.50 0x1C2, 14.60 0x1C5, 15.00 0x1C6, 15.10 0x1D2, 15.20 0x1D5: AFortAthenaMutator has five more virtuals, then three, seven, two, three, one, twelve and three). The parent has 0x1B2 slots on 14.10,
+    // 0x1B7 on 14.20, 0x1BA on 14.30, 0x1C1 on 14.40, 0x1C3 on 14.50, 0x1C6 on 14.60, 0x1C7 on 15.00, 0x1D3 on 15.10, 0x1D6 on 15.20.
     int32_t Index = -1;
     int32_t Found = 0;
-    for (int32_t Slot = 0; VTable && BaseVTable && Slot < (Found ? 0x1B2 : 0x1D3); ++Slot)
+    for (int32_t Slot = 0; VTable && BaseVTable && Slot < (Found ? 0x1B2 : 0x1D6); ++Slot)
     {
         const auto* const Entry = static_cast<const uint8_t*>(VTable[Slot]);
         if (VTable[Slot] != BaseVTable[Slot] && Entry && Entry[0] == 0x33 && Entry[1] == 0xC0 && Entry[2] == 0xC3)

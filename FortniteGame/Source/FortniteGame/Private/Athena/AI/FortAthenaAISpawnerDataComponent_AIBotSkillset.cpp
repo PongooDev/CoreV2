@@ -135,18 +135,23 @@ void UFortAthenaAISpawnerDataComponent_AIBotSkillset::HookVTables()
     const int32_t End = Finder::ImplementationIndex(FindStaticFunction_GetSkillSets());
     int32_t OnSpawnedIndex = -1;
     int32_t Found = 0;
-    for (int32_t Index = 0; VTable && BaseVTable && Index < End; ++Index)
+    // 15.20 gives the inventory (0x2024AE0) a virtual of its own right after OnSpawned (0x50), so there the first two
+    // siblings say which slot is OnSpawned (0x4F).
+    for (int32_t Siblings = 3; Siblings >= 2 && Found == 0; --Siblings)
     {
-        bool bFilled = IsStub(BaseVTable, Index);
-        for (const wchar_t* const Path : SiblingPaths)
+        for (int32_t Index = 0; VTable && BaseVTable && Index < End; ++Index)
         {
-            void** const Sibling = bFilled ? VTableOf(FindObject<UClass>(nullptr, Path)) : nullptr;
-            bFilled = Sibling && Sibling[Index] != BaseVTable[Index] && !IsStub(Sibling, Index);
-        }
-        if (bFilled)
-        {
-            OnSpawnedIndex = Index;
-            ++Found;
+            bool bFilled = IsStub(BaseVTable, Index);
+            for (int32_t SiblingIndex = 0; SiblingIndex < Siblings; ++SiblingIndex)
+            {
+                void** const Sibling = bFilled ? VTableOf(FindObject<UClass>(nullptr, SiblingPaths[SiblingIndex])) : nullptr;
+                bFilled = Sibling && Sibling[Index] != BaseVTable[Index] && !IsStub(Sibling, Index);
+            }
+            if (bFilled)
+            {
+                OnSpawnedIndex = Index;
+                ++Found;
+            }
         }
     }
     const bool bStripped = Found == 1 && IsStub(VTable, OnSpawnedIndex);

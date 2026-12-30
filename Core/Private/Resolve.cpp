@@ -14353,8 +14353,9 @@ bool Finder::ResolveFortCurieLandscapeFireLive(FFortCurieLandscapeFire& Out)
                 {
                     Initialize = Target;
                     ParamsIndex = *reinterpret_cast<const int32_t*>(Virtual + 3) / 8;
-                    // An eighth argument (0x25D836D: mov [rsp+38h], rcx; ...; mov [rsp+30h], rcx) means the function moved one on.
-                    bTakesSource = FindInstruction(Lea - 0x20, Virtual, { 0x48, 0x89, -1, 0x24, 0x38 }) != 0;
+                    // An eighth argument (15.20 0x25D836D: mov [rsp+38h], rcx; ...; mov [rsp+30h], rcx) means the function moved one on.
+                    // 15.30 stores it 0x21 bytes ahead (0x2620BDB); 13.00 to 15.10 have no such store in reach.
+                    bTakesSource = FindInstruction(Lea - 0x40, Virtual, { 0x48, 0x89, -1, 0x24, 0x38 }) != 0;
                     Begin = Callee;
                     ++Found;
                     break;

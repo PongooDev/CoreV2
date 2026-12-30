@@ -2865,6 +2865,8 @@ static bool FindEndOfPlace(const AFortPoiVolume* Volume, const TArray<FString>& 
 //   place and on there being two of them.
 // - 15.10's Athena.Quests.Location.TomatoShrine (two, near Pizza Pit and the Pizza Food Truck; "Ignite and dance at a Tomato Shrine"):
 //   the shrines' fire pots, in the quest's own overlay levels. The food truck's is the first by position and its volume the second by name.
+// - 15.21's Athena.Quests.Location.StoneStatue (22; Quest_S15_W9_VR_Q05, "Emote at stone statues"): Misty Meadows' 22 stone Fishsticks, the
+//   only place on the island with that many of one kind (Steamy Stacks' side has one more). Which has which volume is a guess, any counts.
 static bool FindSameTagActors(const AFortPoiVolume* Volume, const FWorldData& Data, FResolved& Resolved)
 {
     if (Volume->LocationTags.Num() == 0)
@@ -2876,7 +2878,8 @@ static bool FindSameTagActors(const AFortPoiVolume* Volume, const FWorldData& Da
     const bool bVat = TagName == FName(L"Athena.Quests.Location.SlurpVat");
     const bool bStack = TagName == FName(L"Athena.Location.Quest.SmokeStack.Bottom");
     const bool bShrine = TagName == FName(L"Athena.Quests.Location.TomatoShrine");
-    if (!Same || (!bVat && !bStack && !bShrine))
+    const bool bStatue = TagName == FName(L"Athena.Quests.Location.StoneStatue");
+    if (!Same || (!bVat && !bStack && !bShrine && !bStatue))
     {
         return false;
     }
@@ -2899,6 +2902,24 @@ static bool FindSameTagActors(const AFortPoiVolume* Volume, const FWorldData& Da
         for (int32_t Index = 0; bIsOne && Index < Class.Locations.Num(); ++Index)
         {
             Places.Add({ Class.Name, FBox(Class.Locations[Index], Class.Locations[Index]), Class.Locations[Index] });
+        }
+    }
+    if (bStatue)
+    {
+        TMap<FName, TArray<FPlace>> StatuesOfLevel;
+        for (const FActorClass& Class : Data.ActorClasses)
+        {
+            for (int32_t Index = 0; Class.Name.StartsWith(L"Apollo_Coastal_FishStick_Statue_") && Index < Class.Locations.Num(); ++Index)
+            {
+                StatuesOfLevel.FindOrAdd(Class.Levels[Index]).Add({ Class.Name, FBox(Class.Locations[Index], Class.Locations[Index]), Class.Locations[Index] });
+            }
+        }
+        for (const TPair<FName, TArray<FPlace>>& Statues : StatuesOfLevel)
+        {
+            if (Statues.Value.Num() == Same->Num())
+            {
+                Places = Statues.Value;
+            }
         }
     }
     const int32_t Rank = Same->Find(Volume);
@@ -3334,6 +3355,35 @@ static bool FindMysteriousPod(const AFortPoiVolume* Volume, const FWorldData& Da
     return false;
 }
 
+// 15.21's Athena.Quests.Location.NightmareApartment (quest_s15_nightmare_q07, "Visit Predator's apartment in Hunter's Haven as Predator"):
+// the room of the Predator's things (Apollo_HH_Nightmare_Medkit, _Platform, _WeaponRack) in Apollo_HH_5x9_a.
+static bool FindPredatorsApartment(const AFortPoiVolume* Volume, const FWorldData& Data, FResolved& Resolved)
+{
+    if (!Volume->LocationTags.GameplayTags.Contains(FGameplayTag(FName(L"Athena.Quests.Location.NightmareApartment"))))
+    {
+        return false;
+    }
+    FBox Things;
+    for (const FActorClass& Class : Data.ActorClasses)
+    {
+        for (int32_t Index = 0; Class.Name.StartsWith(L"Apollo_HH_Nightmare_") && Index < Class.Locations.Num(); ++Index)
+        {
+            Things += Class.Locations[Index];
+        }
+    }
+    // Its level isn't there yet: tried again when the match starts.
+    if (!Things.IsValid)
+    {
+        return false;
+    }
+    const FVector Middle = Things.GetCenter();
+    Resolved.Places.Add({ L"the Predator's apartment", FBox(Middle, Middle), Middle });
+    Resolved.Source = FString::Printf(L"the middle of the Predator's things at %s", *Describe(Middle));
+    Resolved.bFromLandmark = true;
+    Resolved.Kind = L"actor classes";
+    return true;
+}
+
 // 15.20's Athena.Location.Quests.SwampHouse.01 to .10 (Quest_S15_W7_VR_Q01, "Visit Houses in Slurpy Swamp in One Match", any three), in a
 // quest overlay level of the whole island (Apollo_SlurpySwamp_QuestOverlay), so nothing says where they stood: the swamp's houses and
 // shacks. A best guess which is which, the larger volumes on the larger houses, as each counts the same. The build has twelve such plots,
@@ -3417,7 +3467,7 @@ static bool FindThingOfItsTag(const FPlaceQuery& Query, FResolved& Resolved, FSt
     return Query.Data.HasQuestLocations()
         && (FindEndOfPlace(Query.Volume, Query.SubjectWords, Query.Data, Resolved) || FindSameTagActors(Query.Volume, Query.Data, Resolved)
             || FindSentinelHead(Query.Subject, Query.Data, Resolved) || FindQuestMesh(Query.Volume, Query.Data, Resolved)
-            || FindQuestRoom(Query.Volume, Query.Data, Resolved) || FindMysteriousPod(Query.Volume, Query.Data, Resolved)
+            || FindQuestRoom(Query.Volume, Query.Data, Resolved) || FindMysteriousPod(Query.Volume, Query.Data, Resolved) || FindPredatorsApartment(Query.Volume, Query.Data, Resolved)
             || FindSwampHouse(Query.Volume, Query.Data, Resolved));
 }
 

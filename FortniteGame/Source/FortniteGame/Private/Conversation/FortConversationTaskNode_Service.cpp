@@ -123,12 +123,19 @@ struct FConversationSellTaskMemory
     UFortWorldItemDefinition* ItemDefinition = nullptr;
     int32_t StackSize = 0;
     int32_t Remaining = 0;
+    // What comes with each one sold (15.30).
+    FName LootPackage;
+    int32_t WorldLevel = 0;
+    int32_t ExtraDrops = 0;
 };
 static TArray<FConversationSellTaskMemory> SellingData;
 
 // Best guess (nothing of it is left in 15.00 CL-14835335; 21.40's FortConversationLootUtils::GetTierDataNumDrops
 // 0x1498E7330 reads the stock): the slot's row names a loot tier group. One of its tiers by weight is what the character
 // has this match: one pick of its package, NumLootPackageDrops times.
+// 15.30 counts a second category in: a weapon's tier has [stock, n] as its minimums (LTG_NPC_Item_Dummy_TheDub_01 [1, 5] with 6
+// drops, one Dub in 15.21 as in 15.30). So the first is the stock. The second is most likely the ammo that comes with the weapon:
+// only the server's packages can have its rows (AthenaNPCBundleLootPackages_Client has none), and without them nothing is given.
 FConversationSellTaskMemory* UFortConversationTaskNode_SellItem::GetSellingData(const FConversationContext& Context) const
 {
     UFortNPCConversationParticipantComponent* const Seller = UFortNPCConversationParticipantComponent::Get(Context);
@@ -174,6 +181,14 @@ FConversationSellTaskMemory* UFortConversationTaskNode_SellItem::GetSellingData(
             Memory.ItemDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(Items[0].ItemDefinition));
             Memory.StackSize = Items[0].Count;
             Memory.Remaining = static_cast<int32_t>(TierData->NumLootPackageDrops);
+            const TArray<int32_t>& Minimums = TierData->LootPackageCategoryMinArray;
+            if (Minimums.Num() > 1 && Minimums[0] > 0 && Minimums[1] > 0)
+            {
+                Memory.Remaining = Minimums[0];
+                Memory.LootPackage = TierData->LootPackage;
+                Memory.WorldLevel = WorldLevel;
+                Memory.ExtraDrops = Minimums[1];
+            }
         }
     }
     if (Memory.ItemDefinition)
@@ -291,6 +306,18 @@ FConversationTaskResult UFortConversationTaskNode_SellItem::ExecuteTaskNode_Impl
     UE_LOG(LogFortConversation, Log, TEXT("%s buys %s x%d for %d bars, %d left"), *Player->GetName(), *Memory->ItemDefinition->GetName(), Memory->StackSize, Price.GetValue(), Memory->Remaining);
     // What doesn't fit into the inventory lies at the player's feet.
     UFortKismetLibrary::K2_GiveItemToPlayer(Player, Memory->ItemDefinition, Memory->StackSize, true, 1, true, true);
+    for (int32_t Drop = 0; Drop < Memory->ExtraDrops; ++Drop)
+    {
+        TStructArray<FFortItemEntry> Extras;
+        UFortLootPackage::PickLootDropsFromLootPackage(Extras, Memory->LootPackage, Memory->WorldLevel, 1, nullptr, FGameplayTagContainer(), false);
+        for (int32_t Index = 0; Index < Extras.Num(); ++Index)
+        {
+            if (UFortWorldItemDefinition* const Extra = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(Extras[Index].ItemDefinition)))
+            {
+                UFortKismetLibrary::K2_GiveItemToPlayer(Player, Extra, Extras[Index].Count, true, 1, true, true);
+            }
+        }
+    }
     SendServiceStatEvent(Player, L"Athena.Quests.TandemService.SellItem");
     PlayExpensivePurchaseEmote(*Memory);
     return AdvanceConversation();

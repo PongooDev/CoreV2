@@ -2,11 +2,13 @@
 
 #include "GameFramework/Actor.h"
 #include "Reflection.h"
+#include "StructArray.h"
 #include "UObject/Stack.h"
 
 class AController;
 class AFortAIPawn;
 class AFortPawn;
+class ABuildingActor;
 class UFortItemDefinition;
 
 // The guided tutorial (Playlist_Tutorial_1, CoreV2 #912), finished from 10.20 on. The level places one
@@ -49,6 +51,46 @@ class AFortAthenaTutorialManager : public AActor
 public:
     // Whether the world is the tutorial's: its level places the manager. Core's name (21.40 names none).
     static bool IsInWorld(const UObject* WorldContextObject);
+};
+
+// One of the shooting lesson's targets, with its marker and an unreflected bDestroyed.
+struct FFortAthenaTutorial_TargetInfo
+{
+    DefineUnrealStruct(FFortAthenaTutorial_TargetInfo, FortniteGame)
+    DefineUProperty(ABuildingActor*, TargetActor)
+    static bool HasTargetActor() { return Member_TargetActor.IsAvailable(); }
+};
+
+// The shooting lesson. Step 0: shoot, until the client's Tick finds AmmoCountToTriggerReload (2) rounds or fewer in the weapon. Step 1:
+// reload. Step 2: shoot the rest; the step ends itself when none is left (ExecuteTutorialStep, 15.20 0x23149D0). Each step's
+// client half shows the next of the lesson's three screens.
+//
+// OnTargetDestroyed (intact; 12.50 0x1B5A81F, 12.61, 13.00, 14.60 0x2294ABF, 15.20 0x2326FF0) ends the whole lesson with its last
+// target at any step but 1. The map has 5 targets and the shotgun 8 rounds, so five or six shots end it at step 0 with two screens
+// never shown. The client's UFortAthenaTutorialHUDContainer only counts screens up (ShowNextTutorialScreen, 15.20 0x5FE4BB0), so
+// every later one is two behind: the ambush's "you lost health" is then the second "shoot the targets", which has no Next button,
+// the only way out of that step, with the camera and the input held (read, and what fits #1270).
+class AFortAthenaTutorial_Shoot : public AFortAthenaTutorialBase
+{
+    DefineUnrealClass(AFortAthenaTutorial_Shoot, FortniteGame)
+
+public:
+    DefineUStructArrayProperty(FFortAthenaTutorial_TargetInfo, FirstShootTargets)
+
+    // Server start, empty in every build read: has HandleOnTargetDamaged hear the targets.
+    void OnStartTutorial();
+
+    // Core's, on the targets' OnDamaged, which the building's attribute set raises before the target goes out of health (15.20 0x2A376D0,
+    // 0x2A37720) and OnTargetDestroyed runs; OnDied comes after it. Epic's server ran the same OnTargetDestroyed; what kept its
+    // screens in step isn't in the client builds.
+    void HandleOnTargetDamaged();
+    DECLARE_FUNCTION(execHandleOnTargetDamaged);
+
+    // Adds HandleOnTargetDamaged to the class.
+    static void AddNatives();
+
+private:
+    static inline UFunction* HandleOnTargetDamagedFunction = nullptr;
 };
 
 // The lesson with the enemy. Step 0: the player reaches the marker. Step 1: the enemy comes up, its first shot accurate. Step 2: the

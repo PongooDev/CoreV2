@@ -2,6 +2,7 @@
 #include "Athena/Tutorial/FortAthenaTutorialBase.h"
 #include "Finder.h"
 #include "FortKismetLibrary.h"
+#include "Building/BuildingActor.h"
 #include "Engine/World.h"
 #include "GameFramework/Controller.h"
 #include "Hooks.h"
@@ -14,6 +15,7 @@
 #include "Player/FortPlayerController.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
+#include "TimerManager.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 #include "Logging/LogMacros.h"
@@ -102,6 +104,10 @@ void AFortAthenaTutorialBase::OnStartTutorial_ServerHK(AFortAthenaTutorialBase* 
     {
         Build->OnStartTutorial();
     }
+    else if (AFortAthenaTutorial_Shoot* const Shoot = Cast<AFortAthenaTutorial_Shoot>(This))
+    {
+        Shoot->OnStartTutorial();
+    }
     // 21.40's Pickup has no OnStartTutorial of its own (the base's), unlike Build's stripped one (0x14947BD50), so on the later
     // layout the infinite ammo of 11.21's intact body isn't given.
     else if (AFortAthenaTutorial_Pickup* const Pickup = TutorialSlotShift == 0 ? Cast<AFortAthenaTutorial_Pickup>(This) : nullptr)
@@ -141,6 +147,7 @@ void AFortAthenaTutorialBase::HookVTables()
     {
         return;
     }
+    AFortAthenaTutorial_Shoot::AddNatives();
     const int32_t StartSlot = Index + ServerStartSlot + TutorialSlotShift;
     const int32_t StopSlot = Index + ServerStopSlot + TutorialSlotShift;
     static constexpr const wchar_t* Tutorials[] = { L"Look", L"Move", L"Harvest", L"Pickup", L"Shoot", L"Ambush", L"Heal", L"Build", L"Chest", L"Scoping", L"Completed" };
@@ -274,6 +281,74 @@ void AFortAthenaTutorial_Ambush::HandleOnAIDummyDied(AActor* DamagedActor)
 #endif
 }
 
+void AFortAthenaTutorial_Shoot::AddNatives()
+{
+#if WITH_SERVER_CODE
+    UFunction* const Damaged = StaticClass() && Member_FirstShootTargets.IsAvailable() && FFortAthenaTutorial_TargetInfo::HasTargetActor() && ABuildingActor::HasOnDamaged()
+        ? ABuildingActor::StaticClass()->FindDelegateSignature(L"OnDamaged") : nullptr;
+    HandleOnTargetDamagedFunction = Damaged ? StaticClass()->AddNativeFunction(L"HandleOnTargetDamaged", &execHandleOnTargetDamaged, Damaged) : nullptr;
+#endif
+}
+
+void AFortAthenaTutorial_Shoot::OnStartTutorial()
+{
+#if WITH_SERVER_CODE
+    if (Role != ROLE_Authority || !HandleOnTargetDamagedFunction)
+    {
+        return;
+    }
+    int32_t Targets = 0;
+    TStructArray<FFortAthenaTutorial_TargetInfo>& Infos = FirstShootTargets;
+    for (int32_t Index = 0; Index < Infos.Num(); ++Index)
+    {
+        if (ABuildingActor* const Target = Infos[Index].TargetActor)
+        {
+            Target->OnDamaged.AddUniqueDynamic(this, HandleOnTargetDamagedFunction->GetFName());
+            ++Targets;
+        }
+    }
+    UE_LOG(LogFort, Log, TEXT("Tutorial: %s hears its %d targets"), *GetName(), Targets);
+#endif
+}
+
+void AFortAthenaTutorial_Shoot::HandleOnTargetDamaged()
+{
+#if WITH_SERVER_CODE
+    if (Role != ROLE_Authority || !bExecuting || CurrentStepIndex != 0)
+    {
+        return;
+    }
+    TStructArray<FFortAthenaTutorial_TargetInfo>& Infos = FirstShootTargets;
+    for (int32_t Index = 0; Index < Infos.Num(); ++Index)
+    {
+        ABuildingActor* const Target = Infos[Index].TargetActor;
+        if (Target && Target->GetHealth() > 0.0f)
+        {
+            return;
+        }
+    }
+    // Step 0 only: OnTargetDestroyed, about to run for this hit, leaves the lesson alone at step 1 but ends it at 2 or past its end
+    // (it doesn't look at bExecuting), which would end it twice and skip the next lesson. Step 1 ends once the hit is through.
+    if (!CompleteCurrentStep())
+    {
+        return;
+    }
+    UE_LOG(LogFort, Log, TEXT("Tutorial: %s's targets are all down before the reload, its other screens are shown too"), *GetName());
+    UWorld* const World = GetWorld();
+    if (!World)
+    {
+        return;
+    }
+    World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this]()
+    {
+        if (CurrentStepIndex == 1)
+        {
+            CompleteCurrentStep();
+        }
+    }));
+#endif
+}
+
 void AFortAthenaTutorial_Pickup::OnStartTutorial()
 {
 #if WITH_SERVER_CODE
@@ -307,6 +382,22 @@ void AFortAthenaTutorial_Build::OnStartTutorial()
     UFortKismetLibrary::K2_GiveItemToPlayer(PlayerController, Wood, Quantity, true);
     UE_LOG(LogFort, Log, TEXT("Tutorial: %s gives %s %d %s for the building lesson"), *GetName(), *PlayerController->GetName(), Quantity, *Wood->GetName());
 #endif
+}
+
+DEFINE_FUNCTION(AFortAthenaTutorial_Shoot::execHandleOnTargetDamaged)
+{
+    P_GET_OBJECT(AActor, Z_Param_DamagedActor);
+    P_GET_PROPERTY(UFloatProperty, Z_Param_Damage);
+    P_GET_OBJECT(AController, Z_Param_InstigatedBy);
+    P_GET_OBJECT(AActor, Z_Param_DamageCauser);
+    P_GET_STRUCT(FVector, Z_Param_HitLocation);
+    P_GET_OBJECT(UObject, Z_Param_HitComponent);
+    P_GET_PROPERTY(UNameProperty, Z_Param_BoneName);
+    P_GET_STRUCT(FVector, Z_Param_Momentum);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortAthenaTutorial_Shoot*>(Context)->HandleOnTargetDamaged();
+    P_NATIVE_END;
 }
 
 DEFINE_FUNCTION(AFortAthenaTutorial_Ambush::execHandleOnPlayerDamaged)

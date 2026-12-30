@@ -36777,6 +36777,13 @@ bool Finder::ResolveCreativeMoveToolLive(const FCreativeMoveToolAnchors& Anchors
             {
                 bPassesActors = Byte(Site) == (Kept >= 8 ? 0x49 : 0x48) && Byte(Site + 1) == 0x8B && Byte(Site + 2) == (0xD0 | (Kept & 7));
             }
+            // 15.30 (CL-15341163 0x26F0470) hands the actor cost a copy of the array: movsxd rbx, [rsi+8] (0x26F050D) and
+            // lea rdx, [rsp+60h] (0x26F055B) before the call (0x26F056F).
+            const bool bCopy = KeepsActors && !bPassesActors && TestsBudgetFirst(Caller) && FindInstruction(Call - 0x18, Call, { 0x48, 0x8D, 0x54, 0x24 });
+            for (uintptr_t Site = bCopy ? Call - 0x80 : Call; Site + 4 <= Call && !bPassesActors; ++Site)
+            {
+                bPassesActors = Site > KeepsActors && (Byte(Site) & 0xFB) == (Kept >= 8 ? 0x49 : 0x48) && Byte(Site + 1) == 0x63 && (Byte(Site + 2) & 0xC7) == (0x40 | (Kept & 7)) && Byte(Site + 3) == 0x08;
+            }
             if (bPassesActors)
             {
                 Natives::FFortCreativeBudgetTracker_CanAddActors = Caller;

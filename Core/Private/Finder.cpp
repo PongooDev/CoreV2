@@ -449,21 +449,26 @@ uintptr_t Finder::MostReferencedFunction()
         const auto* End = reinterpret_cast<const uintptr_t*>(ReadOnly.GetSectionEnd().Get() & ~static_cast<uintptr_t>(7));
         std::unordered_map<uintptr_t, uint32_t> Counts;
         Counts.reserve(1 << 18);
-        uintptr_t Best = 0;
-        uint32_t BestCount = 0;
         for (const uintptr_t* Slot = Begin; Slot < End; ++Slot)
         {
             if (*Slot >= TextBegin() && *Slot < TextEnd())
             {
-                const uint32_t Count = ++Counts[*Slot];
-                if (Count > BestCount)
-                {
-                    Best = *Slot;
-                    BestCount = Count;
-                }
+                ++Counts[*Slot];
             }
         }
-        return Best;
+        // 15.20 (CL-15070882) holds more return-false stubs (0x9DBB60, 233,427) than empty functions (0x9DBAF0,
+        // 228,916), so functions that only return false, true or 0 are passed over.
+        while (!Counts.empty())
+        {
+            const auto Best = std::max_element(Counts.begin(), Counts.end(), [](const auto& Left, const auto& Right) { return Left.second < Right.second; });
+            const uintptr_t Function = Best->first;
+            if (!BodyIs(Function, { 0x32, 0xC0, 0xC3 }) && !BodyIs(Function, { 0xB0, 0x01, 0xC3 }) && !BodyIs(Function, { 0x33, 0xC0, 0xC3 }))
+            {
+                return Function;
+            }
+            Counts.erase(Best);
+        }
+        return uintptr_t(0);
     }();
     return Most;
 }

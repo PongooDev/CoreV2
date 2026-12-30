@@ -2419,7 +2419,7 @@ AActor* AFortPlayerController::TossDropPickup(const FFortItemEntry& DropEntry, c
             UFortItemDefinition* ItemDef;
             FGameplayTagContainer ItemTags;
         } Parms{ Pickup, ItemDefinition, ItemTags };
-        const FMulticastScriptDelegate& ItemDropSpawned = AthenaController->OnItemDropSpawned;
+        const FMulticastScriptDelegate& ItemDropSpawned = AthenaController->OnItemDropSpawnedDelegate;
         ItemDropSpawned.ProcessMulticastDelegate(&Parms);
     }
     return Pickup;

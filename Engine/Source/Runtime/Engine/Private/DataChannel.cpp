@@ -81,7 +81,11 @@ void UActorChannel::SetChannelActorForDestroy(FActorDestructionInfo* DestructInf
     check(!CloseBunch.IsError());
     check(CloseBunch.bClose);
     CloseBunch.bReliable = 1;
-    CloseBunch.bDormant = 0;
+    // 15.20 took the bit out: the close reason alone says that a channel goes dormant.
+    if (Natives::FOutBunch_bDormantMask)
+    {
+        CloseBunch.bDormant = 0;
+    }
     // 4.22's networking (7.20): the bunch says why the channel closes. The engine's own (7.20 0x27DEA40) copies the
     // destruction info's reason; the bunch's constructor starts it at Destroyed, which is kept where the info's reason
     // wasn't found.

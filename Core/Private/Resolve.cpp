@@ -4246,6 +4246,7 @@ static void ResolveReplication()
     ptrdiff_t BunchReliable = 0;
     uint32_t DormantMask = 0;
     uint32_t ReliableMask = 0;
+    bool bNoDormantBit = false;
     const ptrdiff_t CloseBunchLocal = CloseBunch ? Byte(CloseBunch + 7) : 0;
     if (CloseBunch && CloseMask == 1)
     {
@@ -4275,13 +4276,25 @@ static void ResolveReplication()
             DormantMask = 1u << Byte(Shl + 2);
             ReliableMask = static_cast<uint32_t>(Byte(Or + 2)) << Byte(Shl + 2);
         }
+        // 15.20 (CL-15070882) has no bDormant bit: the close reason alone says it. UChannel::Close (0x4D859B7) and
+        // UActorChannel::SetChannelActorForDestroy (0x4DA3C5B) only set bReliable: or byte [bunch+0F4h], 10h.
+        const uintptr_t SetReliable = !Load ? FindInstruction(CloseBunch + 16, CloseBunch + 0x60, { 0x80, 0x8C, 0x24, F0, F1, F2, F3, static_cast<int32_t>(CloseMask << 2) }) : 0;
+        if (SetReliable)
+        {
+            BunchReliable = BunchClose;
+            ReliableMask = Byte(SetReliable + 7);
+            bNoDormantBit = true;
+        }
     }
     // UE 4.16 declares bOpen, bClose, bDormant, bIsReplicationPaused, bReliable in this order, as bytes or as bits.
-    const bool bBunchFlags = BunchClose > 0 && (CloseMask == 1
+    const bool bBunchFlags = BunchClose > 0 && (bNoDormantBit || (CloseMask == 1
         ? BunchDormant == BunchClose + 1 && BunchReliable == BunchClose + 3
-        : CloseMask && BunchDormant == BunchClose && BunchReliable == BunchClose && DormantMask == CloseMask << 1 && ReliableMask == CloseMask << 3);
+        : CloseMask && BunchDormant == BunchClose && BunchReliable == BunchClose && DormantMask == CloseMask << 1 && ReliableMask == CloseMask << 3));
     RequireOffset(L"FOutBunch::bClose", Natives::FOutBunch_bClose, bBunchFlags ? BunchClose : 0);
-    RequireOffset(L"FOutBunch::bDormant", Natives::FOutBunch_bDormant, bBunchFlags ? BunchDormant : 0);
+    if (!bNoDormantBit)
+    {
+        RequireOffset(L"FOutBunch::bDormant", Natives::FOutBunch_bDormant, bBunchFlags ? BunchDormant : 0);
+    }
     RequireOffset(L"FOutBunch::bReliable", Natives::FOutBunch_bReliable, bBunchFlags ? BunchReliable : 0);
     Natives::FOutBunch_bCloseMask = bBunchFlags ? CloseMask : 0;
     Natives::FOutBunch_bDormantMask = bBunchFlags ? DormantMask : 0;
@@ -4333,6 +4346,13 @@ static void ResolveReplication()
                 && Byte(Load + 3) == Natives::FActorDestructionInfo_StreamingLevelName + 8)
             {
                 Natives::FActorDestructionInfo_Reason = Byte(Load + 3);
+            }
+            // 15.20 (0x4DA3C52) has two instructions between them: movzx eax, byte [r14+38h]; lea rdx, [r14+20h];
+            // or byte [rbp+54h], 10h; mov [rbp+56h], al.
+            const uintptr_t Reason = Target == OutBunch && !Load ? FindInstruction(Site + 5, Site + 0x10, { 0x0F, 0xB6, -1, static_cast<int32_t>(Natives::FActorDestructionInfo_StreamingLevelName + 8) }) : 0;
+            if (Reason && (Byte(Reason + 2) & 0xF8) == 0x40 && (Byte(Reason + 2) & 0x07) != 0x04 && FindInstruction(Reason + 4, Reason + 0x10, { 0x88, 0x45 }))
+            {
+                Natives::FActorDestructionInfo_Reason = Byte(Reason + 3);
             }
             if (Target == OutBunch)
             {
@@ -5114,6 +5134,17 @@ static void ResolveReplication()
             ++ReplicationFrameReads;
         }
     }
+    // 15.20 (CL-15070882, 0x4DCF718) keeps the driver in rcx: mov rcx, [rax+58h]; mov eax, [rcx+418h];
+    // lea rcx, [rbp+80h]; mov [rsp+28h], rcx; mov rcx, [rbx+20h]; mov [rsp+20h], eax; call.
+    for (uintptr_t Load = ReplicationFrameReads == 0 && ReplicatePropertiesEnd ? FindInstruction(ReplicateProperties, ReplicatePropertiesEnd, { 0x48, 0x8B, 0x48, 0x58, 0x8B, 0x81 }) : 0; Load; Load = FindInstruction(Load + 1, ReplicatePropertiesEnd, { 0x48, 0x8B, 0x48, 0x58, 0x8B, 0x81 }))
+    {
+        const uintptr_t Store = FindInstruction(Load + 10, Load + 0x28, { 0x89, 0x44, 0x24, 0x20 });
+        if (Store && FindRawCall(Store + 4, Store + 0x14))
+        {
+            ReplicationFrame = *reinterpret_cast<const int32_t*>(Load + 6);
+            ++ReplicationFrameReads;
+        }
+    }
     RequireOffset(L"UNetDriver::ReplicationFrame", Natives::UNetDriver_ReplicationFrame, ReplicationFrameReads == 1 ? ReplicationFrame : 0);
 
     const uintptr_t DumpRelevantRef = OnlyRef(L"net.DumpRelevantActors");
@@ -5678,6 +5709,18 @@ static void ResolveReplication()
             0x8B, 0x88, static_cast<int32_t>(ActorChannelBits & 0xFF), static_cast<int32_t>((ActorChannelBits >> 8) & 0xFF), 0x00, 0x00 };
         const uintptr_t Load = FindInstruction(ReplicateProperties, ReplicatePropertiesEnd, ChannelSpillAndBits);
         if (Load && (Byte(Load + 10) & 0xC7) == 0x84 && !FindInstruction(Load + 1, ReplicatePropertiesEnd, ChannelSpillAndBits))
+        {
+            OwningChannel = static_cast<int8_t>(Byte(Load + 3));
+            ++OwningChannelLoads;
+        }
+    }
+    // 15.20 (CL-15070882, 0x4DCF6ED) tests the bit in memory: mov rax, [rbx+58h]; test byte [rax+88h], 2.
+    if (!OwningChannelLoads && ReplicatePropertiesEnd && ActorChannelBits > 0)
+    {
+        const std::initializer_list<int32_t> ChannelAndTest = { 0x48, 0x8B, 0x43, -1,
+            0xF6, 0x80, static_cast<int32_t>(ActorChannelBits & 0xFF), static_cast<int32_t>((ActorChannelBits >> 8) & 0xFF), 0x00, 0x00 };
+        const uintptr_t Load = FindInstruction(ReplicateProperties, ReplicatePropertiesEnd, ChannelAndTest);
+        if (Load && !FindInstruction(Load + 1, ReplicatePropertiesEnd, ChannelAndTest))
         {
             OwningChannel = static_cast<int8_t>(Byte(Load + 3));
             ++OwningChannelLoads;

@@ -90,12 +90,12 @@ void UFortAthenaAISpawnerDataComponent_CosmeticLibrary::HookVTables()
         return;
     }
     bHooked = true;
-    UClass* const BaseClass = UFortAthenaAISpawnerDataComponent_CosmeticBase::StaticClass();
     UObject* const Default = StaticClass()->GetDefaultObject(false);
     void** const VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
-    // The slots the BlueprintNativeEvents' execs call (GetLoadout: call [rax+270h] in 13.00's 0x2C18640).
-    UFunction* const GetLoadout = BaseClass->FindFunctionByName(FName(L"GetLoadout", FNAME_Find));
-    UFunction* const GetDances = BaseClass->FindFunctionByName(FName(L"GetDances", FNAME_Find));
+    // The slots the BlueprintNativeEvents' execs call (GetLoadout: call [rax+270h] in 13.00's 0x2C18640). 15.20 declares
+    // them on UFortAthenaAISpawnerDataComponent_AIBotCosmeticBase, between CosmeticBase and this class.
+    UFunction* const GetLoadout = StaticClass()->FindFunctionByName(FName(L"GetLoadout", FNAME_Find));
+    UFunction* const GetDances = StaticClass()->FindFunctionByName(FName(L"GetDances", FNAME_Find));
     const int32_t LoadoutIndex = GetLoadout ? Finder::ImplementationIndex(GetLoadout) : -1;
     const int32_t DancesIndex = GetDances ? Finder::ImplementationIndex(GetDances) : -1;
     const bool bLoadoutStripped = VTable && LoadoutIndex >= 0 && Finder::IsStubFunction(reinterpret_cast<uintptr_t>(VTable[LoadoutIndex]));

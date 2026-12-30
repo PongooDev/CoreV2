@@ -75,6 +75,8 @@ struct FCreativePublishOptions
     DefineUProperty(FString, UserLocale)
     // The publish menu's YouTube video (7.40+; 12.21 CL-12353830 at +0x20, EditText_YoutubeVideoId); empty before.
     DefineOptionalUProperty(FString, UserYoutubeVideoId)
+    // The island's tags (in 14.50 to 15.30; empty on builds without them).
+    DefineOptionalUProperty(TArray<FString>, DescriptionTags)
 };
 
 // An island's name and description as the island menu's Description tab sends them (7.40, CL-5046157:

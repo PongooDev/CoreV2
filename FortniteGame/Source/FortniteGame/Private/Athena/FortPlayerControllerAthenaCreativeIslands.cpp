@@ -87,6 +87,7 @@ namespace
         FString Tagline;
         FString Locale;
         FString YoutubeVideoId;
+        TArray<FString> DescriptionTags;
     };
 }
 
@@ -130,6 +131,17 @@ static FString JsonString(const FString& Text)
         }
     }
     return Out + TEXT("\"");
+}
+
+// The link's top-level descriptionTags for a publish (15.21's link parser 0x12A3F20 reads them beside metadata), or nothing.
+static FString JsonDescriptionTags(const TArray<FString>& Tags)
+{
+    FString Out;
+    for (const FString& Tag : Tags)
+    {
+        Out += (Out.IsEmpty() ? FString(TEXT("\"descriptionTags\":[")) : FString(TEXT(","))) + JsonString(Tag);
+    }
+    return Out.IsEmpty() ? Out : Out + TEXT("],");
 }
 
 // Whether the island's tool (0 publish, 1 backup, 2 restore) is within its rate limit (the component's config, else a
@@ -256,8 +268,8 @@ static void OnIslandSaved(UFortLevelSaveComponent* Component, bool bSucceeded)
     // source, whose save the backend publishes.
     // youtube_video_id: the publish menu's video, which Epic's links carried in their metadata and Core-Backend makes the
     // island's picture from (PongooDev/CoreV2#1087).
-    const FString Body = FString::Printf(TEXT("{\"linkType\":\"Creative:Island\",\"metadata\":{\"title\":%s,\"tagline\":%s,\"locale\":%s,\"islandType\":%s,\"youtube_video_id\":%s,\"_sourcePath\":%s}}"),
-        *JsonString(Pending.Title), *JsonString(Pending.Tagline), *JsonString(Pending.Locale), *JsonString(Pending.IslandType), *JsonString(Pending.YoutubeVideoId),
+    const FString Body = FString::Printf(TEXT("{\"linkType\":\"Creative:Island\",%s\"metadata\":{\"title\":%s,\"tagline\":%s,\"locale\":%s,\"islandType\":%s,\"youtube_video_id\":%s,\"_sourcePath\":%s}}"),
+        *JsonDescriptionTags(Pending.DescriptionTags), *JsonString(Pending.Title), *JsonString(Pending.Tagline), *JsonString(Pending.Locale), *JsonString(Pending.IslandType), *JsonString(Pending.YoutubeVideoId),
         *JsonString(Pending.IslandFile));
     BackendRequest::PostJson(FString::Printf(TEXT("publish of %s"), *Pending.IslandFile), FString::Printf(TEXT("/links/api/fn/author/%s"), *Pending.AccountId), Body,
         FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret, [WeakController, Pending](uint32_t Status, const FString& Answer)
@@ -498,6 +510,7 @@ void AFortPlayerControllerAthena::PublishCreativePlot_Implementation(AFortVolume
     Pending.Tagline = MyPublishOptions.UserDescription;
     Pending.Locale = MyPublishOptions.UserLocale;
     Pending.YoutubeVideoId = MyPublishOptions.UserYoutubeVideoId;
+    Pending.DescriptionTags = MyPublishOptions.DescriptionTags;
     if (!SaveIslandFor(Component, MoveTemp(Pending)))
     {
         UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s's publish refused: the island is being saved for another tool, or its save wasn't found"), *PlayerNameOf(this));
@@ -516,7 +529,7 @@ void AFortPlayerControllerAthena::UpdateCreativePlotData_Implementation(AFortVol
     // its CreativePlotLinkedVolume; ClientPublishCreativePlotComplete (0xD80DC0) broadcasts it, and an empty result
     // closes the tab as saved, any other shows "Try Again later. Error: <result>". The game's _Validate (0xDB4340) has
     // checked the lengths (a title of 3 to 40, an introduction up to 1024, a locale up to 10). The island is the
-    // volume's, theirs and loaded; FCreativeIslandInfo has no tagline or video, so the plot keeps its own.
+    // volume's, theirs and loaded; FCreativeIslandInfo has no tagline, tags or video, so the plot keeps its own.
     const wchar_t* Why = nullptr;
     UFortLevelSaveComponent* Component = GetOwnLoadedIslandIn(this, VolumeToPublish, Why);
     UMcpProfile* Profile = Component ? GetCreativeProfile() : nullptr;
@@ -531,6 +544,7 @@ void AFortPlayerControllerAthena::UpdateCreativePlotData_Implementation(AFortVol
     {
         UFortMcpProfileCreative::FOnQueryComplete Callback = UFortMcpProfileCreative::FOnQueryComplete::CreateUObject(this, &AFortPlayerControllerAthena::OnUpdateCreativePlotDataComplete);
         const FString Tagline = Plot->IslandTagline;
+        const TArray<FString> DescriptionTags = Plot->DescriptionTags;
         const FString Video = Plot->YoutubeVideoId;
         const auto Completed = [](UObject* Object, const void* Result)
         {
@@ -539,7 +553,7 @@ void AFortPlayerControllerAthena::UpdateCreativePlotData_Implementation(AFortVol
                 reinterpret_cast<AFortPlayerControllerAthena*>(Object)->OnUpdateCreativePlotDataComplete(*static_cast<const FMcpQueryResult*>(Result));
             }
         };
-        if (CreativeProfile->SetCreativePlotMetadata(Plot->GetItemId(), MyInfo.UserLocale, MyInfo.IslandTitle, Tagline, Video, MyInfo.IslandIntroduction, Callback,
+        if (CreativeProfile->SetCreativePlotMetadata(Plot->GetItemId(), MyInfo.UserLocale, MyInfo.IslandTitle, Tagline, DescriptionTags, Video, MyInfo.IslandIntroduction, Callback,
             reinterpret_cast<UObject*>(this), +Completed))
         {
             UE_LOG(LogFortCreative, Log, TEXT("Creative: %s renames their island %s to \"%s\""), *PlayerNameOf(this), *Plot->GetItemId(), *MyInfo.IslandTitle);

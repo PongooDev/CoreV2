@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Containers/Array.h"
 #include "Containers/UnrealString.h"
 #include "Delegates/Delegate.h"
 #include "McpProfile.h"
@@ -41,9 +42,10 @@ public:
     // Callback in the context. From 4.2 the context is 0x38 bytes and its Callback (a heap FDelegateBase) is at +8 (7.40's
     // permissions request, 0x10C35F0, copies its delegate there). 8.20 (CL-5625478) grows the context to 0x80 bytes: there
     // Object's Completed gets the answer, bound as the server's other commands are (FDedicatedServerUrlContext::Bind with
-    // the layout decoded from a McpDedicatedServerCommandUrl sender). False when the command isn't sent.
-    bool SetCreativePlotMetadata(const FString& PlotItemId, const FString& Locale, const FString& Title, const FString& Tagline, const FString& YoutubeVideoId,
-        const FString& Introduction, FOnQueryComplete& Callback, UObject* Object, void (*Completed)(UObject* Object, const void* Result))
+    // the layout decoded from a McpDedicatedServerCommandUrl sender). False when the command isn't sent. DescriptionTags is a
+    // parameter only on builds with island tags (in 14.50 to 15.30); the command replaces all of them.
+    bool SetCreativePlotMetadata(const FString& PlotItemId, const FString& Locale, const FString& Title, const FString& Tagline, const TArray<FString>& DescriptionTags,
+        const FString& YoutubeVideoId, const FString& Introduction, FOnQueryComplete& Callback, UObject* Object, void (*Completed)(UObject* Object, const void* Result))
     {
         constexpr int32_t ContextSize = 0x38;
         constexpr int32_t CallbackOffset = 0x08;
@@ -60,7 +62,7 @@ public:
         }
         Reflection::FParams Params(Function, true);
         if (!Params.Set(L"PlotItemId", PlotItemId) || !Params.Set(L"Locale", Locale) || !Params.Set(L"Title", Title) || !Params.Set(L"Tagline", Tagline)
-            || !Params.Set(L"YoutubeVideoId", YoutubeVideoId) || !Params.Set(L"Introduction", Introduction))
+            || (Params.Has(L"DescriptionTags") && !Params.Set(L"DescriptionTags", DescriptionTags)) || !Params.Set(L"YoutubeVideoId", YoutubeVideoId) || !Params.Set(L"Introduction", Introduction))
         {
             return false;
         }

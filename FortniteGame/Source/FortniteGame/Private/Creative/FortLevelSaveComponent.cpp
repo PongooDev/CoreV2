@@ -918,6 +918,29 @@ static void SetLoadedLinkData(UFortLevelSaveComponent* Component, const FString&
 #endif
 }
 
+// A link's top-level descriptionTags, an array of strings beside metadata (15.21's link parser 0x12A3F20). Core-Backend
+// keeps no tag with a quote or a backslash, so none has an escape.
+static TArray<FString> DescriptionTagsOfLink(const FString& LinkJson)
+{
+    TArray<FString> Tags;
+    const FString Key = TEXT("\"descriptionTags\":[");
+    const int32_t Start = LinkJson.Find(*Key, ESearchCase::CaseSensitive);
+    for (int32_t At = Start < 0 ? LinkJson.Len() : Start + Key.Len(); At < LinkJson.Len() && LinkJson[At] != L']'; ++At)
+    {
+        if (LinkJson[At] != L'"')
+        {
+            continue;
+        }
+        const int32_t First = ++At;
+        while (At < LinkJson.Len() && LinkJson[At] != L'"')
+        {
+            ++At;
+        }
+        Tags.Add(LinkJson.Mid(First, At - First));
+    }
+    return Tags;
+}
+
 bool FCreativeLoadedLinkData::SetFromLink(const FString& LinkJson)
 {
 #if WITH_SERVER_CODE
@@ -952,6 +975,7 @@ bool FCreativeLoadedLinkData::SetFromLink(const FString& LinkJson)
     Link.CreatorName = Creator;
     Link.SupportCode = bHasSupportCode ? BackendRequest::JsonText(LinkJson, L"supportCode") : Creator;
     Link.LinkYoutubeId = BackendRequest::JsonText(LinkJson, L"youtube_video_id");
+    Link.DescriptionTags = DescriptionTagsOfLink(LinkJson);
     Link.ImageUrl = BackendRequest::JsonText(LinkJson, L"image_url");
     Link.IslandType = BackendRequest::JsonText(LinkJson, L"islandType");
     Link.QuestContextTag = BackendRequest::JsonText(LinkJson, L"questContextTag");
@@ -1271,6 +1295,8 @@ void UFortLevelSaveComponent::UpdateLoadedLinkDataFromPlot()
         Link.IslandIntroductionString = Introduction;
     }
     Link.LinkYoutubeId = Plot ? Plot->YoutubeVideoId : FString();
+    // As the game's own fill does after a tag change (15.21 0x25762D0).
+    Link.DescriptionTags = Plot ? Plot->DescriptionTags : TArray<FString>();
     Volume->ForceNetUpdate();
 #endif
 }

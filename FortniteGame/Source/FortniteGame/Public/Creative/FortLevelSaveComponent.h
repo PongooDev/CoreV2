@@ -98,6 +98,9 @@ public:
     DefineRenamedUProperty(FString, LinkTaglineString, LinkTagline)
     DefineRenamedUProperty(FString, IslandIntroductionString, IslandIntroduction)
     DefineOptionalUProperty(FString, LinkYoutubeId)
+    // The island's tags (in 14.50 to 15.30). The publish menu counts these, not the plot item's, against its
+    // NumTagsRequiredToPublish (15.21 0x5B97040, through 0x2566F10).
+    DefineOptionalUProperty(TArray<FString>, DescriptionTags)
     DefineUProperty(FString, CreatorName)
     DefineUProperty(FString, SupportCode)
     DefineUProperty(int32_t, Version)
@@ -154,6 +157,8 @@ public:
     DefineOptionalUProperty(FString, IslandTagline)
     DefineOptionalUProperty(FString, YoutubeVideoId)
     DefineOptionalUProperty(FString, IslandInfoLocale)
+    // The item's descriptionTags attribute (in 14.50 to 15.30; 15.21's item loader 0x28B9500).
+    DefineOptionalUProperty(TArray<FString>, DescriptionTags)
     // 7.30+: the island's own edit permissions, from the item's "permissions" attribute (10.40's loader 0x16DF540).
     DefineUStructProperty(FFortCreativePlotPermissionData, PermissionData)
     static bool HasPermissionData() { return Member_PermissionData.IsAvailable(); }

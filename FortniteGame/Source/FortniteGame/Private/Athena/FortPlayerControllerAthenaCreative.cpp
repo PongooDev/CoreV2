@@ -1303,6 +1303,12 @@ bool AFortPlayerControllerAthena::HasItemsCall(AFortPlayerControllerAthena* This
 
 DEFINE_FUNCTION(AFortPlayerControllerAthena::execClearDroppableItems)
 {
+    // 15.50 gave it bAllowShouldDropItemOverride, which has to be stepped; its body is gone, and so what it changed.
+    static const bool bHasOverrideParam = FindStaticFunction_ClearDroppableItems()->FindPropertyByName(FName(L"bAllowShouldDropItemOverride")) != nullptr;
+    if (bHasOverrideParam)
+    {
+        P_GET_UBOOL(bAllowShouldDropItemOverride);
+    }
     P_FINISH;
     P_NATIVE_BEGIN;
     AFortPlayerControllerAthena* const This = static_cast<AFortPlayerControllerAthena*>(Context);

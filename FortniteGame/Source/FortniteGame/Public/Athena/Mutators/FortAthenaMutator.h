@@ -178,6 +178,10 @@ public:
     // Whether it keeps the two teams' scores in the game state's MutatorGenericInt_0 and _1.
     DefineUProperty(bool, bIsTwoTeamTDM)
 
+    static bool HasIsTwoTeamTDM() { return StaticClass() && Member_bIsTwoTeamTDM.IsAvailable(); }
+    // The match's, nullptr without one.
+    static AFortAthenaMutator_TDM* GetCurrent(UWorld* World);
+
     // A kill whose earner the override can't take: by Core's player bot where it takes a player controller (a bot's is a
     // stock AAIController, which has no team member interface; Epic's 6.31 has no AI players to ask for), or by someone
     // whose pawn is gone by now where it takes that. So this does what 0xD3C1B0 does, with the earner's team

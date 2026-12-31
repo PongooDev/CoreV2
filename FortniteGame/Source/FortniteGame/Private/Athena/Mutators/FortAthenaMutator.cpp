@@ -317,6 +317,20 @@ int32_t AFortAthenaMutator::GiveItemToAllPlayers(UFortWorldItemDefinition* ItemD
 #endif
 }
 
+AFortAthenaMutator_TDM* AFortAthenaMutator_TDM::GetCurrent(UWorld* World)
+{
+    AFortGameStateAthena* const GameState = World && StaticClass() ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    const TArray<UObject*>* const MutatorList = GameState ? GameState->GetGameplayMutatorList() : nullptr;
+    for (int32_t Index = 0; MutatorList && Index < MutatorList->Num(); ++Index)
+    {
+        if (AFortAthenaMutator_TDM* const TDM = Cast<AFortAthenaMutator_TDM>((*MutatorList)[Index]))
+        {
+            return TDM;
+        }
+    }
+    return nullptr;
+}
+
 void AFortAthenaMutator_TDM::ScoreBotKill(AFortGameStateAthena* GameState, AFortPlayerStateAthena* KillerPlayerState)
 {
 #if WITH_SERVER_CODE

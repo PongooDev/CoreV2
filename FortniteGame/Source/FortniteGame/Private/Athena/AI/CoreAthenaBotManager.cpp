@@ -1037,11 +1037,14 @@ void FCoreAthenaBotManager::NotifyNativeBotRestarted(AController* Controller)
 #if WITH_SERVER_CODE
     // Knockout: its team's fight, and a player's squad it fills, are where it comes back to (#1265). Wick's and Mando's
     // Bounty: its squad's credits and lives (a 15.30 squad's four came back on teams 15 to 18, and the squad counted as out
-    // with its first member's last life). Not every mode: some move a respawning bot to another team.
+    // with its first member's last life). Team Rumble: its two teams never change (15.21: the bots came back on teams 5 and 6,
+    // against both sides, their eliminations scored for the second team, and the losers' place was 3). Not every mode: some
+    // move a respawning bot to another team.
     const AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState()));
     const bool bInMatch = GameState && GameState->GamePhase >= EAthenaGamePhase::GetAircraft();
     const AFortAthenaMutator_Cobalt* const Knockout = bInMatch ? AFortAthenaMutator_Cobalt::GetCurrent(Bot) : nullptr;
-    const bool bKeepsTeam = Knockout ? Knockout->RespawnsPlayers() : bInMatch && AFortAthenaMutator_Wax::GetCurrent(World);
+    const AFortAthenaMutator_TDM* const TDM = bInMatch && AFortAthenaMutator_TDM::HasIsTwoTeamTDM() ? AFortAthenaMutator_TDM::GetCurrent(World) : nullptr;
+    const bool bKeepsTeam = Knockout ? Knockout->RespawnsPlayers() : bInMatch && (AFortAthenaMutator_Wax::GetCurrent(World) || (TDM && TDM->bIsTwoTeamTDM));
     if (UFortServerBotManagerAthena* const Manager = bKeepsTeam ? UFortServerBotManagerAthena::GetServerBotManager(Bot) : nullptr)
     {
         Manager->KeepTeamAfterRespawn(Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))));

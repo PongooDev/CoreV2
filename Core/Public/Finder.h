@@ -245,6 +245,9 @@ namespace Finder
     // inc dword ptr [r14+14h], the invocation list's lock count) wins over a call of the out-of-line one (UE 4.16-4.20:
     // lea rcx, [rdx+2D0h]; call). -1 when neither is there.
     ptrdiff_t LastBroadcastDelegateOffset(uintptr_t Function);
+    // The one delegate between the two offsets the function hands to an out-of-line TMulticastDelegate::Broadcast, whichever other
+    // members it counts or locks; -1 when there is none or more than one.
+    ptrdiff_t CalledBroadcastDelegateOffset(uintptr_t Function, ptrdiff_t Above, ptrdiff_t Below);
     // The UFortLevelSaveComponent flag OnPlotLoadComplete reads before it calls AFortVolumeManager::DecrementUserIslandLoading
     // and clears after (the load counted on the volume manager); -1 when the function has no such end.
     ptrdiff_t UserIslandLoadingFlagOffset(uintptr_t PlotLoadComplete, uintptr_t DecrementExec);

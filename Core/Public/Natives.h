@@ -2144,6 +2144,9 @@ namespace Natives
     // Where a FGameplayAbilityTargetDataHandle has its Data: behind UniqueId from 8.30, at the start before it (7.40).
     inline ptrdiff_t FGameplayAbilityTargetDataHandle_Data = 8;
     inline void* (*FActiveGameplayEffectsContainer_RegisterGameplayAttributeEvent)(void* This, void* Attribute) = nullptr;
+    // Where the container is in the object that function takes: 0, or the container's offset in the ability system, whose own
+    // RegisterGameplayAttributeEvent 16.00 has instead.
+    inline ptrdiff_t FActiveGameplayEffectsContainer_RegisterGameplayAttributeEventOwner = 0;
     // UWorld::AddOnActorSpawnedHandler: the world's unreflected OnActorSpawned, which UWorld::SpawnActor broadcasts last
     // (1.8.1 +0x390, 3.2, 4.4 and 5.0-5.40 +0x3E0).
     inline ptrdiff_t UWorld_OnActorSpawned = -1;

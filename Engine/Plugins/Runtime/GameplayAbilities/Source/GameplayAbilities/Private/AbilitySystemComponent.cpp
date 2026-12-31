@@ -86,7 +86,12 @@ bool UAbilitySystemComponent::ResolveNatives()
     // members (OnGameplayEffectAppliedDelegateToSelf and ...ToTarget before it) and before ActiveGameplayEffects.
     const std::vector<uintptr_t> AddedRefs = Finder::StringRefs(L"AddActiveGameplayEffectGrantedTagsAndModifiers called with null Def!");
     const uintptr_t AddTagsAndModifiers = AddedRefs.empty() ? 0 : Finder::FunctionStart(AddedRefs.front());
-    const ptrdiff_t AddedDelegate = AddTagsAndModifiers ? Finder::LastBroadcastDelegateOffset(AddTagsAndModifiers) : -1;
+    ptrdiff_t AddedDelegate = AddTagsAndModifiers ? Finder::LastBroadcastDelegateOffset(AddTagsAndModifiers) : -1;
+    if (AddTagsAndModifiers && Finder::HasColdPieces() && (AddedDelegate <= SuperSize || AddedDelegate >= ContainerOffset))
+    {
+        // 16.00 calls the broadcast again, before other code of the function.
+        AddedDelegate = Finder::CalledBroadcastDelegateOffset(AddTagsAndModifiers, SuperSize, ContainerOffset);
+    }
     // The ability system's default object has it as Epic's constructor left it.
     UObject* const AbilitySystemDefault = StaticClass() ? StaticClass()->GetDefaultObject(false) : nullptr;
     if (AddedDelegate > SuperSize && ContainerOffset > AddedDelegate && AbilitySystemDefault
@@ -122,7 +127,31 @@ bool UAbilitySystemComponent::ResolveNatives()
     const std::vector<uintptr_t> UpdateRefs = Finder::StringRefs(L"Property %s new value is: %.2f");
     const uintptr_t InternalUpdate = UpdateRefs.empty() ? 0 : Finder::FunctionStart(UpdateRefs.front());
     const std::vector<std::pair<ptrdiff_t, uintptr_t>> Lookups = InternalUpdate ? Finder::MemberThisCalls(InternalUpdate) : std::vector<std::pair<ptrdiff_t, uintptr_t>>();
-    const ptrdiff_t MapOffset = Lookups.empty() ? -1 : Lookups.front().first;
+    ptrdiff_t MapOffset = Lookups.empty() ? -1 : Lookups.front().first;
+    if (MapOffset < 0 && InternalUpdate && Finder::HasColdPieces())
+    {
+        // 16.00 (CL-15685441) 0x15594BC inlines the FindId; it starts with TMap::Num() (Num +8, NumFreeIndices +0x34), first of
+        // AttributeChangeDelegates: mov eax, [rdi+1A0h]; mov r12, [rdi+140h]; cmp eax, [rdi+1CCh].
+        const uintptr_t UpdateEnd = Finder::FunctionEnd(InternalUpdate);
+        for (uintptr_t Site = InternalUpdate; MapOffset < 0 && Site + 6 <= UpdateEnd; ++Site)
+        {
+            const uint8_t* const Num = reinterpret_cast<const uint8_t*>(Site);
+            if (Num[0] != 0x8B || (Num[1] & 0xF8) != 0x80 || (Num[1] & 7) == 4)
+            {
+                continue;
+            }
+            const int32_t NumOffset = *reinterpret_cast<const int32_t*>(Num + 2);
+            for (uintptr_t Compare = Site + 6; Compare < Site + 0x10 && Compare + 6 <= UpdateEnd; ++Compare)
+            {
+                const uint8_t* const Free = reinterpret_cast<const uint8_t*>(Compare);
+                if (Free[0] == 0x3B && Free[1] == Num[1] && *reinterpret_cast<const int32_t*>(Free + 2) == NumOffset + 0x2C)
+                {
+                    MapOffset = NumOffset - 8;
+                    break;
+                }
+            }
+        }
+    }
     const uintptr_t FindId = Lookups.empty() ? 0 : Lookups.front().second;
     uintptr_t FindOrAdd = 0;
     int32_t Candidates = 0;
@@ -179,7 +208,10 @@ bool UAbilitySystemComponent::ResolveNatives()
     // 12.10 (CL-11883027) hashes the attribute's TFieldPath in a call and adds by that hash: RegisterGameplayAttributeEvent
     // 0xD62C60 calls GetTypeHash (0xD158D0), then lea rcx, [rbx+1A0h]; mov r8, rdi; mov edx, eax; call the map's
     // FindOrAddByHash (0xD34BA0), and frees the by-value attribute's path and name.
-    if (Candidates == 0 && MapOffset > 0)
+    // 16.00 has the container's only inside the ability system's own of that name (0x3458E94: lea rcx, [rdi+9E8h], the container's
+    // offset and the map's; it also sets a flag of the component's, or byte ptr [rcx+0BCh], 2), so that one is called there.
+    ptrdiff_t FindOrAddMap = MapOffset;
+    const auto FindByHash = [&]()
     {
         for (const auto& [Begin, End] : Finder::ExecutableSections())
         {
@@ -187,7 +219,7 @@ bool UAbilitySystemComponent::ResolveNatives()
             {
                 // call GetTypeHash; lea rcx, [reg+Map]; mov r8, reg; mov edx, eax; call
                 const uint8_t* Code = reinterpret_cast<const uint8_t*>(Site);
-                if (Code[0] != 0x48 || Code[1] != 0x8D || (Code[2] & 0xF8) != 0x88 || (Code[2] & 0x07) == 0x04 || *reinterpret_cast<const int32_t*>(Site + 3) != MapOffset
+                if (Code[0] != 0x48 || Code[1] != 0x8D || (Code[2] & 0xF8) != 0x88 || (Code[2] & 0x07) == 0x04 || *reinterpret_cast<const int32_t*>(Site + 3) != FindOrAddMap
                     || Code[7] != 0x4C || Code[8] != 0x8B || Code[10] != 0x8B || Code[11] != 0xD0 || Code[12] != 0xE8 || *(Code - 5) != 0xE8)
                 {
                     continue;
@@ -200,9 +232,19 @@ bool UAbilitySystemComponent::ResolveNatives()
                 }
             }
         }
+    };
+    if (Candidates == 0 && MapOffset > 0)
+    {
+        FindByHash();
+        if (Candidates == 0 && ContainerOffset > 0 && Finder::HasColdPieces())
+        {
+            FindOrAddMap = ContainerOffset + MapOffset;
+            FindByHash();
+        }
     }
     if (Candidates == 1)
     {
+        Natives::FActiveGameplayEffectsContainer_RegisterGameplayAttributeEventOwner = FindOrAddMap - MapOffset;
         Natives::FActiveGameplayEffectsContainer_RegisterGameplayAttributeEvent = reinterpret_cast<decltype(Natives::FActiveGameplayEffectsContainer_RegisterGameplayAttributeEvent)>(FindOrAdd);
     }
     else

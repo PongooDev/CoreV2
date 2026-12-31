@@ -101,7 +101,8 @@ FOnGameplayAttributeChange* FActiveGameplayEffectsContainer::RegisterGameplayAtt
         memcpy(Argument, &Attribute, 0x20);
         memset(Argument, 0, sizeof(FString));
     }
-    return static_cast<FOnGameplayAttributeChange*>(Natives::FActiveGameplayEffectsContainer_RegisterGameplayAttributeEvent(this, Argument));
+    return static_cast<FOnGameplayAttributeChange*>(Natives::FActiveGameplayEffectsContainer_RegisterGameplayAttributeEvent(
+        reinterpret_cast<uint8_t*>(this) - Natives::FActiveGameplayEffectsContainer_RegisterGameplayAttributeEventOwner, Argument));
 }
 
 float FGameplayModifierInfo::GetAdditiveConstant(const UProperty* InAttribute) const

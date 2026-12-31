@@ -1219,6 +1219,48 @@ ptrdiff_t Finder::LastBroadcastDelegateOffset(uintptr_t Function)
     return Inlined >= 0 ? Inlined : InlinedAfterOne >= 0 ? InlinedAfterOne : InlinedSib >= 0 ? InlinedSib : Called >= 0 ? Called : InlinedRbp;
 }
 
+ptrdiff_t Finder::CalledBroadcastDelegateOffset(uintptr_t Function, ptrdiff_t Above, ptrdiff_t Below)
+{
+    // 16.00 (CL-15685441) FActiveGameplayEffectsContainer::AddActiveGameplayEffectGrantedTagsAndModifiers 0xF6F760: mov r9, [r14+0Ch];
+    // lea rcx, [rbx+1B0h]; mov r8, r15; mov rdx, rbx; call 0xF6FCD8, whose first step is inc dword ptr [rcx+14h].
+    constexpr int32_t MaxMovesBeforeCall = 3;
+    ptrdiff_t Found = -1;
+    bool bAmbiguous = false;
+    int32_t ThisLoaded = -1;
+    ptrdiff_t ThisDisplacement = 0;
+    ForEachInstruction(Function, [&](uintptr_t Address, const hde64s& Instruction)
+    {
+        if (Instruction.opcode == 0xE8 && ThisLoaded >= 0)
+        {
+            const uintptr_t Broadcast = RelativeTarget(Address, 1, 5);
+            bool bTakesLock = false;
+            for (uintptr_t At = Broadcast; At < Broadcast + 0x28 && At >= TextBegin() && At + 3 < TextEnd() && !bTakesLock; ++At)
+            {
+                const uint8_t* const Code = reinterpret_cast<const uint8_t*>(At);
+                bTakesLock = Code[0] == 0xFF && Code[1] == 0x41 && Code[2] == 0x14;
+            }
+            if (bTakesLock)
+            {
+                bAmbiguous |= Found >= 0 && Found != ThisDisplacement;
+                Found = ThisDisplacement;
+            }
+            ThisLoaded = -1;
+        }
+        else if (ThisLoaded >= 0)
+        {
+            // Only moves into other registers.
+            const bool bMove = Instruction.opcode == 0x8B || Instruction.opcode == 0x8D;
+            ThisLoaded = bMove && (Instruction.modrm_reg | (Instruction.rex_r << 3)) != 1 && ThisLoaded < MaxMovesBeforeCall ? ThisLoaded + 1 : -1;
+        }
+        if (MemberLeaDestination(Instruction) == 1)
+        {
+            ThisDisplacement = static_cast<int32_t>(Instruction.disp.disp32);
+            ThisLoaded = ThisDisplacement > Above && ThisDisplacement < Below ? 0 : -1;
+        }
+    });
+    return bAmbiguous ? -1 : Found;
+}
+
 ptrdiff_t Finder::UserIslandLoadingFlagOffset(uintptr_t PlotLoadComplete, uintptr_t DecrementExec)
 {
     // UFortLevelSaveComponent::OnPlotLoadComplete's end (10.40 0x1623070, 11.40 0x1A7D990): cmp byte ptr [rdi+disp32], 0;

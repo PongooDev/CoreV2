@@ -96,6 +96,11 @@ public:
     // the van.
     static void HookNatives();
 
+    // Core's: Controller gets a new pawn. One a van reboots, whose client wasn't ready in time, is finished then.
+    static void NotifyPlayerRestarted(class AFortPlayerControllerAthena* Controller);
+    // Core's: Team is out of the match, so its players still waiting for their client stay out.
+    static void CancelWaitingReboots(uint8_t Team);
+
 private:
     // 21.40's name and signature (0x14958D850, empty there too; its ServerOnAttemptInteract binds a lambda to
     // StartResurrectionTimerHandle, 8.30's a method taking only the van): what the interaction's timer runs once
@@ -107,6 +112,8 @@ private:
     // Core's: rebooting the player at Index of the van's PlayerIdsForResurrection, then the next one after
     // ResurrectionNextPlayerDelay, then OnResurrectionCompleted.
     void ResurrectPlayer(int32_t Index);
+    // Core's: what the reboot does once the player has their pawn.
+    void OnPlayerResurrected(class AFortPlayerControllerAthena* Controller, class AFortPlayerController* Rebooter);
     void OnPlayerPawnResurrected(class APawn* PlayerPawn);
     void OnResurrectionCompleted();
     bool RebootPlayersInAir();

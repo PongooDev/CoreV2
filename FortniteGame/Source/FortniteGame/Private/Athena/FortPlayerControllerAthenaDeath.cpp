@@ -33,6 +33,7 @@
 #include "Athena/FortPlayerControllerAthenaXPComponent.h"
 #include "Athena/Mutators/FortAthenaMutator_Heist.h"
 #include "Athena/Mutators/FortAthenaMutator_Payback.h"
+#include "Building/BuildingGameplayActorSpawnMachine.h"
 #include "ReflectionParams.h"
 #include "RemoteControlledPawn/FortRemoteControlledPawnAthena.h"
 #include "Templates/Casts.h"
@@ -853,6 +854,9 @@ void AFortPlayerControllerAthena::PlaceTeamOut(AFortGameStateAthena* GameState, 
     }
 #endif
     Natives::AFortPlayerControllerAthena_SetTeamPlace(this, Place);
+#if WITH_SERVER_CODE
+    ABuildingGameplayActorSpawnMachine::CancelWaitingReboots(static_cast<uint8_t>(AthenaState->TeamIndex));
+#endif
     // The team info's bTeamIsDead (CoreV2 #1022): from 11.00 the bots' win, the end once no player is left (12.00
     // 0x17AF9C0, from the RemoveFromAlivePlayers that follows), places every AFortTeamInfoAthena with members that has neither
     // TeamPlacement 1 nor bTeamIsDead, the first ones as winners: with it unset, the last players' own team (the

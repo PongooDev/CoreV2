@@ -61,13 +61,11 @@ static AFortPlayerControllerAthena* ControllerOf(UWorld* World, const FUniqueNet
 // target, which 11.00's XP table asks for (Popup_RebootedTeammate, AccoladeId_RebootPlayer, up to 10 a match). No build
 // keeps the sender (the reboot is stripped, ResurrectPlayer); Core sends it for each player the van brings back. The
 // tag is no native one: it is the XP row's own, so it exists wherever a row asks for it.
-static void SendRebootStatEvent(ABuildingGameplayActorSpawnMachine* SpawnMachine, APawn* RebootedPawn)
+static void SendRebootStatEvent(AFortPlayerController* Rebooter, APawn* RebootedPawn)
 {
 #if WITH_SERVER_CODE
     static const FName RebootTag(L"Athena.Quests.SecondChanceMachineRevive", FNAME_Find);
-    FWeakObjectPtr* const Instigator = ABuildingGameplayActorSpawnMachine::HasInstigatorPC() ? &static_cast<FWeakObjectPtr&>(SpawnMachine->InstigatorPC) : nullptr;
-    AFortPlayerController* Rebooter = Instigator && !RebootTag.IsNone() ? Cast<AFortPlayerController>(Instigator->Get()) : nullptr;
-    UFortRegisteredPlayerInfo* PlayerInfo = Rebooter ? static_cast<UFortRegisteredPlayerInfo*>(Rebooter->MyPlayerInfo) : nullptr;
+    UFortRegisteredPlayerInfo* PlayerInfo = Rebooter && !RebootTag.IsNone() ? static_cast<UFortRegisteredPlayerInfo*>(Rebooter->MyPlayerInfo) : nullptr;
     UFortQuestManager* QuestManager = PlayerInfo ? PlayerInfo->GetAthenaQuestManager() : nullptr;
     if (!QuestManager)
     {
@@ -77,6 +75,25 @@ static void SendRebootStatEvent(ABuildingGameplayActorSpawnMachine* SpawnMachine
     TargetTags.AddTag(FGameplayTag{ RebootTag });
     QuestManager->SendNamedStatEvent(L"RevivePlayer", reinterpret_cast<UObject*>(RebootedPawn), TargetTags, FGameplayTagContainer(), 1, false);
 #endif
+}
+
+// Core's: the players a van reboots whose respawn still waits for their client (ResurrectPlayer), with who used the van.
+struct FWaitingReboot
+{
+    FWeakObjectPtr SpawnMachine;
+    FWeakObjectPtr Controller;
+    FWeakObjectPtr Rebooter;
+};
+static TArray<FWaitingReboot> WaitingReboots;
+
+// No pawn came of a reboot. The game waits for a player with bResurrectingNow: their squad isn't out while they have it.
+static void GiveUpReboot(AFortPlayerControllerAthena* Controller)
+{
+    UE_LOG(LogFortBuilding, Warning, TEXT("Reboot Van: couldn't reboot %s (no pawn after RespawnPlayerAfterDeath)"), *Controller->GetName());
+    if (AFortPlayerStateAthena* const PlayerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))))
+    {
+        PlayerState->bResurrectingNow = false;
+    }
 }
 
 bool ABuildingGameplayActorSpawnMachine::CanBotsReboot()
@@ -173,40 +190,23 @@ void ABuildingGameplayActorSpawnMachine::ResurrectPlayer(int32_t Index)
         {
             Respawn.Call(Controller);
         }
-        APawn* Pawn = Controller->GetPawn();
-        if (Pawn)
+        AFortPlayerController* const Rebooter = HasInstigatorPC() ? Cast<AFortPlayerController>(static_cast<FWeakObjectPtr&>(InstigatorPC).Get()) : nullptr;
+        if (Controller->GetPawn())
         {
-            // Back among the alive players (RemoveFromAlivePlayers took them out at the death); the game's restart
-            // path has no AddToAlivePlayers of its own (8.30 calls it from the starting player's and the team change's
-            // slots only).
-            AFortGameModeAthena* GameMode = AFortGameModeAthena::GetCurrent(this);
-            if (GameMode && !Controller->bMarkedAlive && Finder::ResolveAddToAlivePlayersLive())
-            {
-                Natives::AFortGameModeAthena_AddToAlivePlayers(GameMode, Controller);
-            }
-            // 11.00+: their match isn't over any more, for its report and the quest progress held in it.
-            if (UFortPlayerControllerAthenaXPComponent* XPComponent = Controller->bMarkedAlive && UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress()
-                ? static_cast<UFortPlayerControllerAthenaXPComponent*>(Controller->XPComponent) : nullptr)
-            {
-                UFortRegisteredPlayerInfo* PlayerInfo = static_cast<UFortRegisteredPlayerInfo*>(Controller->MyPlayerInfo);
-                XPComponent->ResumeMatchAfterReboot(PlayerInfo ? PlayerInfo->GetAthenaQuestManager() : nullptr);
-            }
-            // Core's: their elimination sent their end-of-match stats (SendMatchStatsForPlayer, once a match). The next end
-            // sends them again, or the screen kept the first life's. The client takes them each time (UAthenaPlayerMatchReport::
-            // AttachStats, 13.30 0x203F180, 21.40 0x148D1D2E0). No build shows where Epic's server cleared its own flag.
-            if (UAthenaPlayerMatchReport* const Report = UAthenaPlayerMatchReport::HasStats() ? Controller->GetMatchReport() : nullptr)
-            {
-                Report->SetStatsSent(false);
-            }
-            // Core's: the rebooted player's count; no code left in the build writes it.
-            PlayerState->RebootCounter = PlayerState->RebootCounter + 1;
-            OnPlayerPawnResurrected(Pawn);
-            SendRebootStatEvent(this, Pawn);
-            UE_LOG(LogFortBuilding, Log, TEXT("Reboot Van: %s rebooted %s as %s"), *GetName(), *Controller->GetName(), *Pawn->GetName());
+            OnPlayerResurrected(Controller, Rebooter);
+        }
+        // The interaction had the client load the van's place (ClientStartRespawnPreparation). Until it answers with
+        // ServerClientIsReadyToRespawn, RespawnPlayerAfterDeath (15.21 0x218B630) only sets bServerIsReady and runs itself
+        // again on a timer of the controller's, so the pawn comes later: NotifyPlayerRestarted.
+        else if (AFortPlayerStateAthena::HasRespawnData() && PlayerState->RespawnData.bRespawnDataAvailable && !PlayerState->RespawnData.bClientIsReady)
+        {
+            WaitingReboots.RemoveAll([Controller](const FWaitingReboot& Waiting) { return !Waiting.Controller.Get() || Waiting.Controller.Get() == reinterpret_cast<UObject*>(Controller); });
+            WaitingReboots.Add({ FWeakObjectPtr(reinterpret_cast<UObject*>(this)), FWeakObjectPtr(reinterpret_cast<UObject*>(Controller)), FWeakObjectPtr(reinterpret_cast<UObject*>(Rebooter)) });
+            UE_LOG(LogFortBuilding, Log, TEXT("Reboot Van: %s's client isn't ready yet, %s reboots them once it is"), *Controller->GetName(), *GetName());
         }
         else
         {
-            UE_LOG(LogFortBuilding, Warning, TEXT("Reboot Van: %s couldn't reboot %s (no pawn after RespawnPlayerAfterDeath)"), *GetName(), *Controller->GetName());
+            GiveUpReboot(Controller);
         }
     }
 
@@ -225,6 +225,101 @@ void ABuildingGameplayActorSpawnMachine::ResurrectPlayer(int32_t Index)
             SpawnMachine->ResurrectPlayer(Next);
         }
     }), ResurrectionNextPlayerDelay.GetValueAtLevel(0.0f), false);
+#endif
+}
+
+void ABuildingGameplayActorSpawnMachine::NotifyPlayerRestarted(AFortPlayerControllerAthena* Controller)
+{
+#if WITH_SERVER_CODE
+    const int32_t Index = WaitingReboots.IndexOfByPredicate([Controller](const FWaitingReboot& Waiting) { return Controller && Waiting.Controller.Get() == reinterpret_cast<UObject*>(Controller); });
+    UWorld* const World = Index != INDEX_NONE ? Controller->GetWorld() : nullptr;
+    if (!World)
+    {
+        return;
+    }
+    const FWaitingReboot Waiting = WaitingReboots[Index];
+    WaitingReboots.RemoveAt(Index);
+    // The pawn is being spawned: the rest follows once RespawnPlayerAfterDeath has given it to the player, as in ResurrectPlayer.
+    FTimerHandle Handle;
+    World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([Waiting]()
+    {
+        ABuildingGameplayActorSpawnMachine* const SpawnMachine = static_cast<ABuildingGameplayActorSpawnMachine*>(Waiting.SpawnMachine.Get());
+        AFortPlayerControllerAthena* const Player = Cast<AFortPlayerControllerAthena>(Waiting.Controller.Get());
+        if (Player && !Player->GetPawn())
+        {
+            GiveUpReboot(Player);
+        }
+        else if (SpawnMachine && Player)
+        {
+            SpawnMachine->OnPlayerResurrected(Player, Cast<AFortPlayerController>(Waiting.Rebooter.Get()));
+        }
+    }), 0.01f, false);
+#endif
+}
+
+void ABuildingGameplayActorSpawnMachine::CancelWaitingReboots(uint8_t Team)
+{
+#if WITH_SERVER_CODE
+    // As HandleOnTeamWipedOut calls off a reboot whose team goes out before the van's timer.
+    for (int32_t Index = WaitingReboots.Num() - 1; Index >= 0; --Index)
+    {
+        AFortPlayerControllerAthena* const Controller = Cast<AFortPlayerControllerAthena>(WaitingReboots[Index].Controller.Get());
+        AFortPlayerStateAthena* const PlayerState = Controller ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr;
+        if (PlayerState && static_cast<uint8_t>(PlayerState->TeamIndex) != Team)
+        {
+            continue;
+        }
+        WaitingReboots.RemoveAt(Index);
+        if (PlayerState)
+        {
+            // Without them ServerRestartPlayer and PlayerCanRestart give no pawn when the client is ready after all.
+            PlayerState->bResurrectingNow = false;
+            if (APlayerController::HasPlayerIsWaiting())
+            {
+                Controller->bPlayerIsWaiting = false;
+            }
+            UE_LOG(LogFortBuilding, Log, TEXT("Reboot Van: %s isn't rebooted any more, their team is out of the match"), *Controller->GetName());
+        }
+    }
+#endif
+}
+
+void ABuildingGameplayActorSpawnMachine::OnPlayerResurrected(AFortPlayerControllerAthena* Controller, AFortPlayerController* Rebooter)
+{
+#if WITH_SERVER_CODE
+    APawn* const Pawn = Controller->GetPawn();
+    AFortPlayerStateAthena* const PlayerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState)));
+    if (!Pawn || !PlayerState)
+    {
+        return;
+    }
+    // Back among the alive players (RemoveFromAlivePlayers took them out at the death); the game's restart
+    // path has no AddToAlivePlayers of its own (8.30 calls it from the starting player's and the team change's
+    // slots only).
+    AFortGameModeAthena* GameMode = AFortGameModeAthena::GetCurrent(this);
+    if (GameMode && !Controller->bMarkedAlive && Finder::ResolveAddToAlivePlayersLive())
+    {
+        Natives::AFortGameModeAthena_AddToAlivePlayers(GameMode, Controller);
+    }
+    // 11.00+: their match isn't over any more, for its report and the quest progress held in it.
+    if (UFortPlayerControllerAthenaXPComponent* XPComponent = Controller->bMarkedAlive && UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress()
+        ? static_cast<UFortPlayerControllerAthenaXPComponent*>(Controller->XPComponent) : nullptr)
+    {
+        UFortRegisteredPlayerInfo* PlayerInfo = static_cast<UFortRegisteredPlayerInfo*>(Controller->MyPlayerInfo);
+        XPComponent->ResumeMatchAfterReboot(PlayerInfo ? PlayerInfo->GetAthenaQuestManager() : nullptr);
+    }
+    // Core's: their elimination sent their end-of-match stats (SendMatchStatsForPlayer, once a match). The next end
+    // sends them again, or the screen kept the first life's. The client takes them each time (UAthenaPlayerMatchReport::
+    // AttachStats, 13.30 0x203F180, 21.40 0x148D1D2E0). No build shows where Epic's server cleared its own flag.
+    if (UAthenaPlayerMatchReport* const Report = UAthenaPlayerMatchReport::HasStats() ? Controller->GetMatchReport() : nullptr)
+    {
+        Report->SetStatsSent(false);
+    }
+    // Core's: the rebooted player's count; no code left in the build writes it.
+    PlayerState->RebootCounter = PlayerState->RebootCounter + 1;
+    OnPlayerPawnResurrected(Pawn);
+    SendRebootStatEvent(Rebooter, Pawn);
+    UE_LOG(LogFortBuilding, Log, TEXT("Reboot Van: %s rebooted %s as %s"), *GetName(), *Controller->GetName(), *Pawn->GetName());
 #endif
 }
 

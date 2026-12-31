@@ -1235,6 +1235,7 @@ APawn* AFortGameModeAthena::SpawnDefaultPawnFor_Implementation(AController* NewP
     if (AFortPlayerControllerAthena* AthenaController = !Aircraft && NewPlayer ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(NewPlayer)) : nullptr)
     {
         AthenaController->StopSpectatingOnDeath();
+        ABuildingGameplayActorSpawnMachine::NotifyPlayerRestarted(AthenaController);
         AFortAthenaMutator_Payback::NotifyDeadStateChanged(AthenaGameStateOf(this), Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(AthenaController->PlayerState))), false);
     }
     if (!Aircraft)

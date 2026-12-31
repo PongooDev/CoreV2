@@ -27,6 +27,7 @@
 #include "Configuration.h"
 #include "Engine/Level.h"
 #include "Engine/NetDriver.h"
+#include "BackendRequest.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "Packed.h"
@@ -47,8 +48,11 @@
 #include "Items/FortPickup.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "GameThread.h"
 #include "Log.h"
 #include "Natives.h"
+#include "Online/NotForLicensees/FortMcpConfig.h"
+#include "Serialization/JsonWriter.h"
 #include "FortKismetLibrary.h"
 #include "Pawns/FortAIPawn.h"
 #include "Pawns/FortPawn.h"
@@ -890,6 +894,45 @@ const wchar_t* FCoreAthenaBotManager::SandboxPlaylistKind(const UFortPlaylistAth
         return L"one team";
     }
     return nullptr;
+}
+
+#if WITH_SERVER_CODE
+// The bots not yet reported, as JSON, and whether a report is on its way: the ones named meanwhile go together in the next.
+static FString PendingBotAccounts;
+static bool bReportingBotAccounts = false;
+
+static void SendBotAccounts()
+{
+    if (bReportingBotAccounts || PendingBotAccounts.IsEmpty())
+    {
+        return;
+    }
+    bReportingBotAccounts = true;
+    const FString Body = FString::Printf(TEXT("{\"bots\":[%s]}"), *PendingBotAccounts);
+    PendingBotAccounts.Empty();
+    BackendRequest::PostJson(TEXT("Bots' accounts"), TEXT("/core/api/bots/accounts"), Body, FFortMcpConfig::DedicatedServerClientId,
+        FFortMcpConfig::DedicatedServerClientSecret, [](uint32_t, const FString&)
+    {
+        GameThread::Enqueue([]
+        {
+            bReportingBotAccounts = false;
+            SendBotAccounts();
+        });
+    });
+}
+#endif
+
+void FCoreAthenaBotManager::ReportBotAccount(const FString& Id, const FString& Name)
+{
+#if WITH_SERVER_CODE
+    if (Id.IsEmpty() || Name.IsEmpty())
+    {
+        return;
+    }
+    PendingBotAccounts += FString::Printf(TEXT("%s{\"id\":\"%s\",\"displayName\":\"%s\"}"), PendingBotAccounts.IsEmpty() ? TEXT("") : TEXT(","),
+        *EscapeJsonString(Id), *EscapeJsonString(Name));
+    SendBotAccounts();
+#endif
 }
 
 bool FCoreAthenaBotManager::HasNativePlayerBots()

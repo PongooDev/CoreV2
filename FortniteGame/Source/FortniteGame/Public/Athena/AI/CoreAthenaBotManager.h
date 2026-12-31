@@ -144,6 +144,13 @@ public:
     static void Create(AFortGameModeAthena* GameMode);
     static FCoreAthenaBotManager* Get();
 
+    // Tells the backend a bot's id and name, for its account service. The squad bar's portrait (UAthenaPlayerInfoBase::
+    // AttachToPlayerState -> UpdateIconAvatarSocialUser, 15.30 0x59597A0) is set by an action queued on the social user of the
+    // player state's UniqueId, which runs only once the account service has answered that id (USocialUser::
+    // TryBroadcastInitializationComplete, 15.30 0x111A140, wants its FOnlineUser); the icon then shows the player state's
+    // HeroType (UFortSocialAvatarIcon::InitializeSocialUser, 0x5CC5670). Epic's bots had real accounts' ids.
+    static void ReportBotAccount(const FString& Id, const FString& Name);
+
     // Whether Core runs the build's own Phoebe player bots instead of the backport (none yet; see the definition).
     static bool HasNativePlayerBots();
     // A sandbox playlist (11.00+): Creative-mode ones (12.00's Playlist_BattleLab: bEnableCreativeMode, GameType Creative,

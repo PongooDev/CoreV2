@@ -657,6 +657,10 @@ void UFortServerBotManagerAthena::AssignBotUniqueId(AFortAthenaAIBotController* 
     const FString Id = AccountId.Len() > 0 && UsesValidAccountIdForBots() ? AccountId
         : FString::Printf(L"PhoebeBot%d%s", NextBotId, *(Name.Len() > 0 ? Name : reinterpret_cast<UObject*>(Bot)->GetName()));
     const bool bAssigned = FCoreAthenaBotController::MakeUniqueId(State, Id);
+    if (bAssigned)
+    {
+        FCoreAthenaBotManager::ReportBotAccount(State->UniqueId.ToString(), Name);
+    }
     AFortPlayerStateAthena* const AthenaState = bAssigned && AFortPlayerStateAthena::HasBotUniqueId() ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(State)) : nullptr;
     if (AthenaState)
     {

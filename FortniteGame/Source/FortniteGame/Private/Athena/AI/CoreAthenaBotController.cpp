@@ -2471,6 +2471,10 @@ void FCoreAthenaBotController::AssignDisplayName(const FString& Name)
         State->PlayerId = (*Natives::AGameSession_NextPlayerID)++;
     }
     const bool bHasId = AssignUniqueId(State, FString::Printf(L"CoreBot%d%s", BotIndex, *Name));
+    if (bHasId)
+    {
+        FCoreAthenaBotManager::ReportBotAccount(State->UniqueId.ToString(), Name);
+    }
     if (APlayerState::HasPlayerName())
     {
         State->PlayerName = Name;
